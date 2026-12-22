@@ -17,6 +17,9 @@ import 'package:fushi_core/fushi_core.dart'
 import 'package:fushi_engine/media/video/video_book_repository.dart'
     show VideoBookDeleteFailure;
 
+import 'package:fushi/src/media/novel/online/lnreader_ctl.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_book_descriptor.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_installed.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/downloads/download_start_result.dart';
 import 'package:fushi/src/media/novel/online/lnreader_book_download.dart';

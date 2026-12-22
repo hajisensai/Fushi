@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi/src/media/novel/online_book/lnreader_installed.dart';
 import 'package:fushi/src/media/online/host/online_write_gate.dart';
 import 'package:flutter/foundation.dart';
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart';
@@ -10,7 +11,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/novel/online/lnreader_cloudflare.dart';
 import 'package:fushi/src/media/novel/online/lnreader_download_counts.dart';
-import 'package:fushi/src/media/novel/online/lnreader_legacy_state.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_legacy_state.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_runtime.dart';
 import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';

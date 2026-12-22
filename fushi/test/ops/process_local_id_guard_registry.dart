@@ -456,7 +456,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'LNReader plugin id',
   'lib/src/media/novel/online/lnreader_runtime.dart#LnReaderPluginLedger._loaded':
       'LNReader plugin id',
-  'lib/src/media/novel/online/online_novel_chapter_loader.dart#SerialOnlineNovelChapterLoader._jobs':
+  'lib/src/media/novel/online_book/online_novel_chapter_loader.dart#SerialOnlineNovelChapterLoader._jobs':
       'chapter index of the open book',
   'lib/src/media/panorama/panorama_stage.dart#_PanoramaPainter._pagePaints':
       'page index of the open book',
@@ -1336,7 +1336,7 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'temporary chapter cache directory name suffix',
   'lib/src/media/manga/web/web_comic_scanner.dart#WebComicScanDriver.scan:_counter(interpolated)':
       'scan request id paired with the page script in one webview',
-  'lib/src/media/novel/online/online_novel_chapter_loader.dart#writeOnlineNovelFileAtomically:_tempSeq(interpolated)':
+  'lib/src/media/novel/online_book/online_novel_chapter_loader.dart#writeOnlineNovelFileAtomically:_tempSeq(interpolated)':
       'temporary file name suffix',
   'lib/src/media/tracking/plugin/tracking_plugin_manager.dart#TrackingPluginManager._writeState:_stateWrites(interpolated)':
       'temporary file name suffix',
@@ -1464,6 +1464,6 @@ const Map<String, String> processLocalIdGuardLengthIds = <String, String>{
       'spine position of a fallback chapter, derived from the extracted book directory; same book -> same ids across restarts',
   'lib/src/media/manga/audio/manga_audio_package_export.dart#planMangaAudioPackageExport(length id)':
       'series ordinal inside one exported package manifest',
-  'lib/src/media/novel/online/lnreader_epub_assembler.dart#LnReaderEpubAssembler.build(length id)':
+  'lib/src/media/novel/online_book/lnreader_epub_assembler.dart#LnReaderEpubAssembler.build(length id)':
       'OPF image manifest ordinal scoped to the assembled EPUB file',
 };

@@ -4,8 +4,8 @@ import 'dart:io';
 import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:fushi/src/media/novel/online/lnreader_epub_assembler.dart';
-import 'package:fushi/src/media/novel/online/online_novel_missing_images.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_epub_assembler.dart';
+import 'package:fushi/src/media/novel/online_book/online_novel_missing_images.dart';
 import 'package:fushi_engine/epub/epub_extract_root.dart';
 
 /// 网文章节里「没取到的插图」的落盘标记。

@@ -1,13 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/host_steps.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:fushi/src/media/novel/online/lnreader_models.dart';
-import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_installed.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// v182 及以前版本留在 `<数据根>/lnreader/` 的 JSON 状态：一次性读出来，交给宿主
@@ -17,12 +17,6 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 ///
 /// 只认「上一个正式版 v182」写出的形态：`state.json`（`stores` / `installed` /
 /// `legacyBuiltinStoreMigrated`）与 `storage/<插件 id 的安全文件名>.json`。
-
-/// LNReader 官方插件仓库地址。**不再内置**（2026-10-09 用户口径：「扩展仓库内置
-/// 仓库全部不内置」）。只服务存量导入：2026-09-25 ~ 2026-10-09 的版本把它当成
-/// 运行时合成、不落盘、不可删的内置项，见 [migrateLegacyBuiltinLnReaderStore]。
-const String kLnReaderLegacyOfficialStoreUrl =
-    'https://raw.githubusercontent.com/LNReader/lnreader-plugins/plugins/v3.0.0/.dist/plugins.min.json';
 
 /// 旧 `state.json` 里「旧内置仓库迁移已做过」的标记键（v182 持久化名，冻结）。
 const String kLnReaderLegacyStoreMigratedKey = 'legacyBuiltinStoreMigrated';
@@ -96,7 +90,7 @@ class LnReaderLegacySnapshot {
 
   /// [storage] 里没有对应已装插件的条目（卸载后保留的登录态）。v182 只按安全文件名
   /// 落盘，这些条目的 plugin_id 是安全名；重装时由
-  /// [LnReaderStateStore.upsertPlugin] 认领到真实 id 下。只进账本诊断。
+  /// `LnReaderStateStore.upsertPlugin` 认领到真实 id 下。只进账本诊断。
   final List<String> storageWithoutPlugin;
 
   bool get isEmpty => stores.isEmpty && plugins.isEmpty && storage.isEmpty;
@@ -130,9 +124,12 @@ Directory _storageDirectory(Directory root) =>
 /// （字段类型不对、数组变对象）也**不抛**：解析只做类型检查不做类型断言，
 /// 对不上的同样记进 unreadable——这里抛出的 `Error` 会绕过宿主步骤的失败策略、
 /// 拖垮整个初始化。
+///
+/// [legacyBuiltinStoreUrl] 是旧版内置仓库的地址（在线小说源的实现给出）；本构建不带
+/// 在线小说源（iOS 商店版）时为 null，不补那条仓库登记，其余照导。
 Future<LnReaderLegacySnapshot> readLnReaderLegacyState(
   Directory root, {
-  String legacyBuiltinStoreUrl = kLnReaderLegacyOfficialStoreUrl,
+  String? legacyBuiltinStoreUrl,
 }) async {
   final List<String> unreadable = <String>[];
   final File stateFile = _stateFile(root);
@@ -192,12 +189,14 @@ Future<LnReaderLegacySnapshot> readLnReaderLegacyState(
   if (migrated != null && migrated is! bool) {
     unreadable.add('state.json:$kLnReaderLegacyStoreMigratedKey');
   }
-  final List<LnReaderStore> stores = migrateLegacyBuiltinLnReaderStore(
-    stores: stored,
-    installed: plugins,
-    legacyUrl: legacyBuiltinStoreUrl,
-    migrated: migrated == true,
-  );
+  final List<LnReaderStore> stores = legacyBuiltinStoreUrl == null
+      ? stored
+      : migrateLegacyBuiltinLnReaderStore(
+          stores: stored,
+          installed: plugins,
+          legacyUrl: legacyBuiltinStoreUrl,
+          migrated: migrated == true,
+        );
 
   // 安全文件名 → 插件 id：已装插件按它反查；卸载后保留下来的存储（卸载默认留
   // 登录态）没有登记可查，安全名就是它的 id（插件 id 实际都是安全字符）。
@@ -357,7 +356,7 @@ Future<void> retireLnReaderLegacyFiles(Directory root) async {
 /// 只可能有 v182 留下的这三种。
 ///
 /// 这些副本里是与 `lnreader_plugin_storage` 行同一份登录态 / token：「清除数据」
-/// （[LnReaderStateStore.clearStorage] 删行）**必须**同时调它，否则 token 会在
+/// （`LnReaderStateStore.clearStorage` 删行）**必须**同时调它，否则 token 会在
 /// 盘上再留一个发版周期（v182 `_deleteStorage` 的不变量）。只认 [pluginId] 的
 /// 安全名精确匹配——别的插件的副本（安全名恰好以它为前缀）不受影响。删除失败抛
 /// [FileSystemException]，由调用方当成「清除失败」交给用户重试。
@@ -384,6 +383,80 @@ Future<void> purgeLnReaderLegacyStorageCopies(
   }
 }
 
+/// 已装插件 → 表行。
+LnreaderPluginsCompanion lnReaderPluginCompanion(
+  LnReaderInstalledPlugin plugin,
+) => LnreaderPluginsCompanion.insert(
+  pluginId: plugin.id,
+  name: plugin.name,
+  site: plugin.site,
+  lang: plugin.lang,
+  version: plugin.version,
+  url: plugin.url,
+  iconUrl: plugin.iconUrl,
+  storeUrl: plugin.storeUrl,
+  enabled: plugin.enabled,
+  pinned: plugin.pinned,
+  sortOrder: plugin.sortOrder,
+  installedAt: plugin.installedAt,
+  mergeLineBreaks: Value<bool>(plugin.mergeLineBreaks),
+);
+
+/// 写一个插件的存储行。[valueJsonByKey]：存储键 → 已编码好的值 JSON 文本。
+Future<void> insertLnReaderPluginStorage(
+  FushiDatabase db,
+  String pluginId,
+  Map<String, String> valueJsonByKey, {
+  required int updatedAt,
+  InsertMode mode = InsertMode.insert,
+}) => db.batch((Batch batch) {
+  batch.insertAll(db.lnreaderPluginStorage, <LnreaderPluginStorageCompanion>[
+    for (final MapEntry<String, String> entry in valueJsonByKey.entries)
+      LnreaderPluginStorageCompanion.insert(
+        pluginId: pluginId,
+        storageKey: entry.key,
+        valueJson: entry.value,
+        updatedAt: updatedAt,
+      ),
+  ], mode: mode);
+});
+
+/// 把旧文件快照写进三张表。调用方（宿主步骤 `m2/lnreader_import`）负责把它和
+/// 账本行放在同一个事务里。已有的行不覆盖（`INSERT OR IGNORE`）：步骤只在账本
+/// 没记完成时跑，而写入口在导入完成前一律被拒，正常不会有已有行。存储表没有
+/// 外键，已卸载插件保留下来的存储照常导入。
+Future<void> importLnReaderLegacySnapshot(
+  FushiDatabase db,
+  LnReaderLegacySnapshot snapshot, {
+  required int importedAt,
+}) async {
+  await db.batch((Batch batch) {
+    batch.insertAll(db.lnreaderStores, <LnreaderStoresCompanion>[
+      for (int i = 0; i < snapshot.stores.length; i++)
+        LnreaderStoresCompanion.insert(
+          indexUrl: snapshot.stores[i].indexUrl,
+          name: snapshot.stores[i].name,
+          sortOrder: i,
+          addedAt: importedAt,
+        ),
+    ], mode: InsertMode.insertOrIgnore);
+    batch.insertAll(db.lnreaderPlugins, <LnreaderPluginsCompanion>[
+      for (final LnReaderInstalledPlugin plugin in snapshot.plugins)
+        lnReaderPluginCompanion(plugin),
+    ], mode: InsertMode.insertOrIgnore);
+  });
+  for (final MapEntry<String, Map<String, String>> entry
+      in snapshot.storage.entries) {
+    await insertLnReaderPluginStorage(
+      db,
+      entry.key,
+      entry.value,
+      updatedAt: importedAt,
+      mode: InsertMode.insertOrIgnore,
+    );
+  }
+}
+
 /// 宿主步骤 `m2/lnreader_import`（第 3 批设计 §2.5 文件步骤的崩溃纪律，由
 /// [HostStepRunner] 执行——启动表与 LNReader 面的重试走同一个执行器）：
 ///
@@ -394,12 +467,18 @@ Future<void> purgeLnReaderLegacyStorageCopies(
 /// 中途崩溃：1、2 之间或 2 回滚——账本没写、旧文件原样，下次整步重做；2 提交之后、
 /// 3 之前——账本已完成，下次启动执行器补调 [finish]。
 final class LnReaderLegacyImportStep extends FileHostStep {
-  LnReaderLegacyImportStep({required this.root, int Function()? clock})
-    : _clock = clock ?? (() => DateTime.now().millisecondsSinceEpoch),
-      super(V183HostStepId.m2LnreaderImport);
+  LnReaderLegacyImportStep({
+    required this.root,
+    this.legacyBuiltinStoreUrl,
+    int Function()? clock,
+  }) : _clock = clock ?? (() => DateTime.now().millisecondsSinceEpoch),
+       super(V183HostStepId.m2LnreaderImport);
 
   /// `<support>/lnreader`。
   final Directory root;
+
+  /// 见 [readLnReaderLegacyState]。
+  final String? legacyBuiltinStoreUrl;
   final int Function() _clock;
 
   /// 读旧文件的 IO 失败不拖住启动：LNReader 面据「账本没写」显示「状态读取失败」，
@@ -413,7 +492,10 @@ final class LnReaderLegacyImportStep extends FileHostStep {
 
   @override
   Future<void> prepare() async {
-    _snapshot = await readLnReaderLegacyState(root);
+    _snapshot = await readLnReaderLegacyState(
+      root,
+      legacyBuiltinStoreUrl: legacyBuiltinStoreUrl,
+    );
   }
 
   @override
@@ -422,7 +504,7 @@ final class LnReaderLegacyImportStep extends FileHostStep {
     if (snapshot == null) {
       throw StateError('LnReaderLegacyImportStep.apply before prepare');
     }
-    await LnReaderStateStore(db).importLegacy(snapshot, importedAt: _clock());
+    await importLnReaderLegacySnapshot(db, snapshot, importedAt: _clock());
     return snapshot.toDetail();
   }
 

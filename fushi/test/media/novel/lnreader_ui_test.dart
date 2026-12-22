@@ -16,6 +16,8 @@ import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_novel_detail_page.dart';
 import 'package:fushi/src/media/novel/online/lnreader_source_browse_page.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_book_descriptor.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_installed.dart';
 import 'package:fushi/src/media/online/host/online_extensions_section.dart';
 import 'package:fushi/src/media/online/host/online_source_host.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -65,7 +67,7 @@ void main() {
     // 是导入时由旧内置仓库迁移来的那条普通记录（migrateLegacyBuiltinLnReaderStore）。
     (:db, :store) = newLnReaderTestStore();
     await seedLnReaderState(
-      store,
+      db,
       stores: const <LnReaderStore>[
         LnReaderStore(indexUrl: builtin, name: 'LNReader'),
       ],

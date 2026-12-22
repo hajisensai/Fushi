@@ -13,11 +13,10 @@ import 'package:archive/archive.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/novel/online/lnreader_missing_images.dart';
-import 'package:fushi/src/media/novel/online/lnreader_online_book.dart'
-    show kLnReaderPendingChapterAttribute, lnReaderOnlineChapterFile;
-import 'package:fushi/src/media/novel/online/online_novel_chapter_loader.dart';
-import 'package:fushi/src/media/novel/online/online_novel_missing_images.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_missing_images.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_online_epub.dart';
+import 'package:fushi/src/media/novel/online_book/online_novel_chapter_loader.dart';
+import 'package:fushi/src/media/novel/online_book/online_novel_missing_images.dart';
 import 'package:fushi/src/media/novel/web/web_novel_library.dart';
 import 'package:fushi/src/media/novel/web/web_novel_page_fetcher.dart';
 import 'package:fushi_core/fushi_core.dart';

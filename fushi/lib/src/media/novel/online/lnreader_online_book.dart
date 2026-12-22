@@ -10,180 +10,30 @@ import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/epub/epub_parser.dart';
-import 'package:fushi_engine/sync/online_novel_book.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/novel/online/lnreader_book_download.dart';
-import 'package:fushi/src/media/novel/online/lnreader_epub_assembler.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_book_descriptor.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_epub_assembler.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
-import 'package:fushi/src/media/novel/online/lnreader_missing_images.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_installed.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_missing_images.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_online_epub.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
-import 'package:fushi/src/media/novel/online/online_novel_chapter_loader.dart';
-import 'package:fushi/src/media/novel/online/online_novel_missing_images.dart';
+import 'package:fushi/src/media/novel/online_book/online_novel_chapter_loader.dart';
+import 'package:fushi/src/media/novel/online_book/online_novel_missing_images.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
-/// 在线小说书的重启安全描述符，存在 `EpubBooks.sourceMetadata`。
-///
-/// 在线阅读不另起数据模型：作品第一次在线打开时建成一本**全章占位**的普通
-/// EPUB（章节标题、目录、封面齐全，正文是占位页）进书架，阅读器开到哪一章，
-/// 那一章才经插件取正文写回解压树（[LnReaderOnlineChapterLoader]）。所以阅读
-/// 位置、查词、制卡、统计、同步全部复用普通书的链路，与在线漫画「点章节即入库」
-/// 同一个形态。
-///
-/// 描述符只含插件 id、作品路径、章节路径 / 标题，以及作品页头部要画的简介 /
-/// 作者 / 状态 / 类型标签（**不含** cookie / 请求头）。头部字段让已上架作品的
-/// 作品页在源站详情回来之前就画出完整头部，详情回来时章节列表不再整体下移
-/// （拍板台 design-nmv-novel-header-shift 选 a）。它们是可选键：这几个键出现
-/// 之前建的书没有它们，下一次取到源站详情时补上（[LnReaderOnlineLibrary.refreshDetails]）。
-@immutable
-class LnReaderOnlineBookDescriptor {
-  const LnReaderOnlineBookDescriptor({
-    required this.pluginId,
-    required this.novelPath,
-    required this.chapters,
-    this.details = LnReaderNovelDetails.empty,
-  });
-
-  static const String marker = kLnReaderOnlineBookMarker;
-  static const int version = 1;
-
-  final String pluginId;
-  final String novelPath;
-
-  /// 章节按 spine 顺序：第 i 项就是 `OEBPS/chapter-(i+1).xhtml`。
-  final List<LnReaderChapter> chapters;
-
-  /// 上次从源站取到的作品头部信息。
-  final LnReaderNovelDetails details;
-
-  bool isNovel(String otherPluginId, String otherNovelPath) =>
-      pluginId == otherPluginId && novelPath == otherNovelPath;
-
-  String encode() => jsonEncode(<String, Object?>{
-    'type': marker,
-    'version': version,
-    'pluginId': pluginId,
-    'novelPath': novelPath,
-    'chapters': <Map<String, String>>[
-      for (final LnReaderChapter chapter in chapters)
-        <String, String>{'path': chapter.path, 'name': chapter.name},
-    ],
-    ...details.toJson(),
-  });
-
-  /// 换掉头部信息，章节列表（= 解压树的 spine）原样保留。
-  LnReaderOnlineBookDescriptor withDetails(LnReaderNovelDetails next) =>
-      LnReaderOnlineBookDescriptor(
-        pluginId: pluginId,
-        novelPath: novelPath,
-        chapters: chapters,
-        details: next,
-      );
-
-  /// 不是在线小说描述符（普通书 / 在线漫画 / 损坏）一律 null——描述符坏了只该
-  /// 让这本书退化成普通书，不该让阅读器或书架炸。
-  static LnReaderOnlineBookDescriptor? tryParse(String? value) {
-    if (value == null || !value.contains(marker)) return null;
-    try {
-      final Object? decoded = jsonDecode(value);
-      if (decoded is! Map<String, Object?>) return null;
-      if (decoded['type'] != marker || decoded['version'] != version) {
-        return null;
-      }
-      final String pluginId = (decoded['pluginId'] ?? '').toString();
-      final String novelPath = (decoded['novelPath'] ?? '').toString();
-      final Object? rawChapters = decoded['chapters'];
-      if (pluginId.isEmpty || rawChapters is! List<Object?>) return null;
-      return LnReaderOnlineBookDescriptor(
-        pluginId: pluginId,
-        novelPath: novelPath,
-        chapters: <LnReaderChapter>[
-          for (final Object? raw in rawChapters)
-            if (raw is Map<String, Object?>)
-              LnReaderChapter(
-                name: (raw['name'] ?? '').toString(),
-                path: (raw['path'] ?? '').toString(),
-              ),
-        ],
-        details: LnReaderNovelDetails.fromJson(decoded),
-      );
-    } on FormatException {
-      return null;
-    }
-  }
-}
-
-/// 作品页头部的源站信息（简介 / 作者 / 状态 / 类型标签），原样存插件给的值
-/// （简介可能是 HTML 片段，显示时再 `stripLnReaderHtml`）。
-@immutable
-class LnReaderNovelDetails {
-  const LnReaderNovelDetails({
-    this.summary,
-    this.author,
-    this.status,
-    this.genres,
-  });
-
-  factory LnReaderNovelDetails.of(LnReaderNovel novel) => LnReaderNovelDetails(
-    summary: novel.summary,
-    author: novel.author,
-    status: novel.status,
-    genres: novel.genres,
-  );
-
-  factory LnReaderNovelDetails.fromJson(Map<String, Object?> json) =>
-      LnReaderNovelDetails(
-        summary: _optionalText(json['summary']),
-        author: _optionalText(json['author']),
-        status: _optionalText(json['status']),
-        genres: _optionalText(json['genres']),
-      );
-
-  static const LnReaderNovelDetails empty = LnReaderNovelDetails();
-
-  final String? summary;
-  final String? author;
-  final String? status;
-  final String? genres;
-
-  /// 只写有值的键：没取到的字段不占描述符。
-  Map<String, String> toJson() => <String, String>{
-    if (summary != null) 'summary': summary!,
-    if (author != null) 'author': author!,
-    if (status != null) 'status': status!,
-    if (genres != null) 'genres': genres!,
-  };
-
-  @override
-  bool operator ==(Object other) =>
-      other is LnReaderNovelDetails &&
-      other.summary == summary &&
-      other.author == author &&
-      other.status == status &&
-      other.genres == genres;
-
-  @override
-  int get hashCode => Object.hash(summary, author, status, genres);
-
-  static String? _optionalText(Object? value) =>
-      value is String && value.isNotEmpty ? value : null;
-}
-
-/// 占位章正文上的标记属性：解压树里的章节文件带它 = 还没取过正文。
-const String kLnReaderPendingChapterAttribute = 'data-fushi-lnreader-pending';
-
-/// 占位章正文（`<section>` 内部）。[text] 是给读者看的说明（联网失败时就停在
-/// 这一页）。
-String lnReaderPendingChapterBody(String text) =>
-    '<p $kLnReaderPendingChapterAttribute="1">${_escXml(text)}</p>';
-
-String _escXml(String value) => value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
+/// 插件给的作品详情 → 描述符里存的头部信息。
+LnReaderNovelDetails lnReaderNovelDetailsOf(LnReaderNovel novel) =>
+    LnReaderNovelDetails(
+      summary: novel.summary,
+      author: novel.author,
+      status: novel.status,
+      genres: novel.genres,
+    );
 
 /// 章内插图文件名前缀：按章节路径而不是章序号派生，章节列表变动（站点插入 /
 /// 删除章）后重建占位书时，已取过的章原样搬过去也不会和新章的图撞名。
@@ -322,7 +172,7 @@ class LnReaderOnlineLibrary {
             pluginId: plugin.id,
             novelPath: novel.path,
             chapters: novel.chapters,
-            details: LnReaderNovelDetails.of(novel),
+            details: lnReaderNovelDetailsOf(novel),
           ).encode(),
         ),
       ),
@@ -342,7 +192,7 @@ class LnReaderOnlineLibrary {
         final LnReaderOnlineBookDescriptor? descriptor =
             LnReaderOnlineBookDescriptor.tryParse(row?.sourceMetadata);
         if (row == null || descriptor == null) return;
-        final LnReaderNovelDetails details = LnReaderNovelDetails.of(novel);
+        final LnReaderNovelDetails details = lnReaderNovelDetailsOf(novel);
         if (descriptor.details == details) return;
         await (database.update(
           database.epubBooks,
@@ -404,7 +254,7 @@ class LnReaderOnlineLibrary {
           pluginId: plugin.id,
           novelPath: novel.path,
           chapters: novel.chapters,
-          details: LnReaderNovelDetails.of(novel),
+          details: lnReaderNovelDetailsOf(novel),
         ).encode(),
         chapterCount: rebuilt.chapterCount,
         chaptersJson: rebuilt.chaptersJson,
@@ -443,145 +293,6 @@ class LnReaderOnlineLibrary {
     cover: cover,
     reuse: reuse,
   );
-}
-
-/// 就地重建时从旧解压树搬已取过的章：旧树位置、旧描述符的章节路径（第 i 项
-/// 就是旧树里的 `chapter-(i+1).xhtml`）、旧封面（相对 [extractDir]）。
-typedef LnReaderOnlineEpubReuse = ({
-  String extractDir,
-  List<String> previousChapterPaths,
-  String? coverPath,
-});
-
-/// 建 / 重建在线书 EPUB 的全部输入。只含可跨 isolate 的值（字符串、列表、
-/// 记录、字节），交给 [buildLnReaderOnlineEpubInBackground]。
-@immutable
-class LnReaderOnlineEpubRequest {
-  const LnReaderOnlineEpubRequest({
-    required this.title,
-    required this.languageTag,
-    required this.identifier,
-    required this.chapters,
-    required this.pendingText,
-    this.author,
-    this.description,
-    this.cover,
-    this.reuse,
-  });
-
-  final String title;
-  final String languageTag;
-  final String identifier;
-  final String? author;
-  final String? description;
-
-  /// 新章节列表（spine 顺序）。
-  final List<({String name, String path})> chapters;
-
-  /// 占位页上给读者看的说明。
-  final String pendingText;
-
-  /// 首次建书时取回的封面；就地重建时为 null，封面从 [reuse] 的旧树读。
-  final LnReaderEpubImage? cover;
-
-  /// null = 首次建书（全章占位）。
-  final LnReaderOnlineEpubReuse? reuse;
-}
-
-/// 按 [request] 组装在线书 EPUB（同步）。就地重建时已取过的章按章节路径从旧
-/// 解压树原样搬过去，其余章是占位页。
-Uint8List buildLnReaderOnlineEpub(LnReaderOnlineEpubRequest request) {
-  final LnReaderOnlineEpubReuse? reuse = request.reuse;
-  final Map<String, int> oldIndexByPath = <String, int>{
-    if (reuse != null)
-      for (int i = 0; i < reuse.previousChapterPaths.length; i++)
-        reuse.previousChapterPaths[i]: i,
-  };
-  final LnReaderEpubImage? cover =
-      request.cover ??
-      (reuse == null
-          ? null
-          : _readLnReaderCover(reuse.extractDir, reuse.coverPath));
-  return LnReaderEpubAssembler.build(
-    title: request.title,
-    languageTag: request.languageTag,
-    identifier: request.identifier,
-    author: request.author,
-    description: request.description,
-    cover: cover,
-    chapters: <LnReaderEpubChapter>[
-      for (final ({String name, String path}) chapter in request.chapters)
-        () {
-          final int? oldIndex = oldIndexByPath[chapter.path];
-          final ({String body, List<LnReaderEpubImage> images})? loaded =
-              reuse == null || oldIndex == null
-              ? null
-              : readLnReaderLoadedChapter(reuse.extractDir, oldIndex);
-          return (
-            title: chapter.name,
-            xhtmlBody:
-                loaded?.body ?? lnReaderPendingChapterBody(request.pendingText),
-            images: loaded?.images ?? const <LnReaderEpubImage>[],
-          );
-        }(),
-    ],
-  );
-}
-
-/// [buildLnReaderOnlineEpub] 放进一次性后台 isolate；产物经 `Isolate.exit` 交回。
-///
-/// 顶层函数：闭包只捕获 [request]，不把调用方（持有数据库句柄的
-/// [LnReaderOnlineLibrary]）带过 isolate 边界。
-Future<Uint8List> buildLnReaderOnlineEpubInBackground(
-  LnReaderOnlineEpubRequest request,
-) => runIsolateWithRoots<Uint8List>(
-  () => buildLnReaderOnlineEpub(request),
-  debugName: 'LnReaderOnlineEpub.build',
-);
-
-LnReaderEpubImage? _readLnReaderCover(String extractDir, String? coverPath) {
-  if (coverPath == null || coverPath.isEmpty) return null;
-  final File file = File(p.join(extractDir, coverPath));
-  if (!file.existsSync()) return null;
-  final Uint8List bytes = file.readAsBytesSync();
-  final String? mediaType = sniffLnReaderImageMediaType(bytes);
-  if (mediaType == null) return null;
-  return (fileName: p.basename(coverPath), bytes: bytes, mediaType: mediaType);
-}
-
-/// 解压树里第 [index] 章（0 基）的正文文件。
-File lnReaderOnlineChapterFile(String extractDir, int index) =>
-    File(p.join(extractDir, 'OEBPS', 'chapter-${index + 1}.xhtml'));
-
-/// 读一章已取过的正文（`<section>` 内部）与它引用的插图；占位章 / 读不到返回
-/// null。在线书与网页小说书就地重建解压树时用它把已取过的章原样搬过去。
-({String body, List<LnReaderEpubImage> images})? readLnReaderLoadedChapter(
-  String extractDir,
-  int index,
-) {
-  final File file = lnReaderOnlineChapterFile(extractDir, index);
-  if (!file.existsSync()) return null;
-  final String xhtml = file.readAsStringSync();
-  if (xhtml.contains(kLnReaderPendingChapterAttribute)) return null;
-  final int start = xhtml.indexOf('<section>\n');
-  final int end = xhtml.lastIndexOf('\n</section>');
-  if (start < 0 || end <= start) return null;
-  final String body = xhtml.substring(start + '<section>\n'.length, end);
-  final List<LnReaderEpubImage> images = <LnReaderEpubImage>[];
-  for (final RegExpMatch match in RegExp(
-    r'src="(images/[^"]+)"',
-  ).allMatches(body)) {
-    final String name = match.group(1)!;
-    // 正文来自站点，src 名字不可信：只认生成规则下、在本书图片目录里的文件
-    // （HBK-AUDIT-002）。
-    final File? image = lnReaderBookImageFile(extractDir, name);
-    if (image == null || !image.existsSync()) continue;
-    final Uint8List bytes = image.readAsBytesSync();
-    final String? mediaType = sniffLnReaderImageMediaType(bytes);
-    if (mediaType == null) continue;
-    images.add((fileName: name, bytes: bytes, mediaType: mediaType));
-  }
-  return (body: body, images: images);
 }
 
 /// 在线书的插件没装 / 被删了：章节取不到。

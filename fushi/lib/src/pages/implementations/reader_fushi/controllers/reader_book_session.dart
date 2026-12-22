@@ -12,8 +12,8 @@ import 'package:fushi/src/media/audiobook/audiobook_bridge.dart'
     show TtuTocEntry;
 import 'package:fushi/src/media/kavita/kavita_epub_sync.dart';
 import 'package:fushi/src/media/kavita/kavita_open_books.dart';
-import 'package:fushi/src/media/novel/online/online_novel_chapter_loader.dart';
-import 'package:fushi/src/media/novel/online/reader_missing_images_wiring.dart';
+import 'package:fushi/src/media/novel/online_book/online_novel_chapter_loader.dart';
+import 'package:fushi/src/media/novel/online_book/reader_missing_images_wiring.dart';
 import 'package:fushi/src/media/sources/book_cover_file_resolver.dart';
 import 'package:fushi/src/models/content_font_chain.dart'
     show resolveContentLanguage;

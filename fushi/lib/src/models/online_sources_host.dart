@@ -14,11 +14,8 @@ import 'dart:io';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart';
 import 'package:fushi_engine/updates/update_feed_kind.dart';
-import 'package:fushi_engine/utils/net/app_http.dart';
-import 'package:path/path.dart' as path;
 
 import 'package:fushi/src/media/favorites/favorite_video_origin.dart';
-import 'package:fushi/src/media/manga/cookie/manga_cookie_jar.dart';
 import 'package:fushi/src/media/manga/interconnect/interconnect_manga_source.dart';
 import 'package:fushi/src/media/manga/kavita/kavita_library_adapter.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
@@ -29,17 +26,12 @@ import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
 import 'package:fushi/src/media/manga/web/web_comic_runtime_adapter.dart';
-import 'package:fushi/src/media/novel/online/lnreader_cloudflare.dart';
-import 'package:fushi/src/media/novel/online/lnreader_fetch_bridge.dart';
-import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
-import 'package:fushi/src/media/novel/online/lnreader_models.dart';
-import 'package:fushi/src/media/novel/online/lnreader_runtime.dart';
-import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';
 import 'package:fushi/src/media/online/host/online_host_usage.dart';
 import 'package:fushi/src/media/online/host/online_source_host.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/models/app_updates_host.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/restricted/online_novel_feature.dart';
 import 'package:fushi/src/startup/database_session.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
@@ -200,7 +192,7 @@ class OnlineSourcesHost {
   /// 扩展后台自动更新的「在用」判据，按宿主运行时登记（见 [OnlineHostUsage]）。
   ///
   /// 宿主都装在 [OnlineHostSlot] 里：用户侧只有 [OnlineHostSlot.obtain]（公开
-  /// getter [mihonManager] / [animeMihonManager] / [lnReaderManager]，取即标在用）；
+  /// getter [mihonManager] / [animeMihonManager] / [novelSourceHost]，取即标在用）；
   /// 后台检查的取法由槽位自己产出（[_extensionHostsForUpdateCheck]），本类里
   /// 没有「返回宿主但不标在用」的成员。
   final OnlineHostUsage _onlineHostUsage = OnlineHostUsage();
@@ -245,19 +237,15 @@ class OnlineSourcesHost {
         ),
     // 小说插件：与 Mihon 同一口径（建 manager 不起插件运行时），建好后确有已装
     // 插件才查。
-    UpdateFeedKind.novelExtension: _lnReaderManagerSlot.updateCheckRegistration(
+    UpdateFeedKind.novelExtension: _novelSourceHostSlot.updateCheckRegistration(
       shouldCreate: () async =>
           _prefsRepo.mihonExtensionAutoUpdate &&
           OnlineSourceKind.novel.isAvailable,
-      prepareCreated: (LnReaderManager manager) async {
-        await manager.initialise();
-        // 导入失败（[LnReaderLoadFailed]）已落进 loadError 由扩展页画「状态读取
-        // 失败」，此时没有可信的已装列表，不查更新。
-        return switch (manager.state) {
-          LnReaderReady(:final List<LnReaderInstalledPlugin> installed) =>
-            installed.isNotEmpty,
-          LnReaderLoading() || LnReaderLoadFailed() => false,
-        };
+      prepareCreated: (OnlineNovelHost host) async {
+        await host.initialise();
+        // 导入失败已落进 loadError 由扩展页画「状态读取失败」，此时已装列表是空占位，
+        // 不查更新。
+        return host.loadError == null && host.installedExtensions.isNotEmpty;
       },
     ),
   };
@@ -366,57 +354,36 @@ class OnlineSourcesHost {
     }
   }
 
-  /// 小说在线源（LNReader 插件）管理器。按首次访问懒建，只有进入书的「导入」
+  /// 小说在线源（LNReader 插件）宿主。按首次访问懒建，只有进入书的「导入」
   /// 视图在线源三段才会碰；插件运行时（headless WebView）更要等第一次真正调用
-  /// 插件才起。平台门在 [OnlineSourceKind.novel.isAvailable]，没过门的平台别来取。
-  late final OnlineHostSlot<LnReaderManager> _lnReaderManagerSlot =
-      OnlineHostSlot<LnReaderManager>(
-        label: 'lnReaderManager',
+  /// 插件才起。平台门在 [OnlineSourceKind.novel.isAvailable]，没过门的平台别来取；
+  /// 实现经 [onlineNovelFeature] 装入（商店版 iOS 不带）。
+  late final OnlineHostSlot<OnlineNovelHost> _novelSourceHostSlot =
+      OnlineHostSlot<OnlineNovelHost>(
+        label: 'novelSourceHost',
         runtime: OnlineHostRuntime.lnReader,
         usage: _onlineHostUsage,
         // 状态在主库的 `lnreader_*` 表里（第 3 批 M2b），所以与 [mihonManager] 一样跟着
         // 库的这一代走，换代后按新库重建。
         scope: () => _context.databaseOwnerScope,
-        create: _createLnReaderManager,
-        close: (LnReaderManager manager) => manager.dispose(),
+        create: _createNovelSourceHost,
+        close: (OnlineNovelHost host) =>
+            onlineNovelFeature.required.disposeHost(host),
       );
 
   /// 用户侧取小说插件宿主（取即标 LNReader 运行时在用）。
-  LnReaderManager get lnReaderManager => _lnReaderManagerSlot.obtain();
+  OnlineNovelHost get novelSourceHost => _novelSourceHostSlot.obtain();
 
-  LnReaderManager _createLnReaderManager() {
-    late final LnReaderManager manager;
-    final Directory root = Directory(
-      AppStorageArea.lnreader.pathUnder(_databaseDirectory.path),
-    );
-    // Cloudflare 放行 cookie 落在 LNReader 根目录下（删目录即彻底卸载）。
-    final LnReaderCloudflare cloudflare = LnReaderCloudflare(
-      MangaCookieJar(File(path.join(root.path, 'cookies.json'))),
-    );
-    final WebViewLnReaderRuntime runtime = WebViewLnReaderRuntime(
-      fetchBridge: LnReaderFetchBridge(
-        clientFactory: createAppHttpClient,
-        cloudflare: cloudflare,
-      ),
-      onStoragePersist: (String pluginId, Map<String, Object?> data) =>
-          manager.persistStorage(pluginId, data),
-    );
-    manager = LnReaderManager(
-      rootDirectory: root,
-      store: LnReaderStateStore(_database),
-      // v182 旧状态导入走本代的宿主步骤执行器（与启动表同一个实例、同一份崩溃纪律）。
-      ensureImported: () =>
-          _context.runHostStep(V183HostStepId.m2LnreaderImport),
-      runtime: runtime,
-      cloudflare: cloudflare,
-      httpClientFactory: createAppHttpClient,
-      // 只有真实 app 进页即刷新用户添加的仓库（单测构造的 manager 不碰外网）。
-      refreshOnInitialise: true,
-      fetchDownloadCounts: true,
-    );
-    unawaited(manager.initialise());
-    return manager;
-  }
+  OnlineNovelHost _createNovelSourceHost() =>
+      onlineNovelFeature.required.createHost(
+        database: _database,
+        rootDirectory: Directory(
+          AppStorageArea.lnreader.pathUnder(_databaseDirectory.path),
+        ),
+        // v182 旧状态导入走本代的宿主步骤执行器（与启动表同一个实例、同一份崩溃纪律）。
+        ensureImported: () =>
+            _context.runHostStep(V183HostStepId.m2LnreaderImport),
+      );
 
   /// 在 [manager] 上的 Mihon 书架服务。用户侧经 [onlineMangaLibraryService] 取
   /// （取宿主即标在用）；后台追更探针传已建的那份（不标在用）。

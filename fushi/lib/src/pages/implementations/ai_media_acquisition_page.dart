@@ -20,6 +20,7 @@ import 'package:fushi/src/media/acquisition/media_acquisition_backends.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/ai_settings_route.dart';
+import 'package:fushi/src/restricted/online_novel_acquisition_feature.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -49,8 +50,7 @@ List<MediaAcquisitionBackend> mediaAcquisitionBackendsFor({
         DiscoveryMediaKind.audiobook,
       ],
     ),
-    if (includeOnlineSources)
-      LnReaderNovelAcquisitionBackend(appModel: appModel),
+    if (includeOnlineSources) onlineNovelAcquisitionBackend.required(appModel),
   ],
   AiMediaAcquisitionDomain.manga => <MediaAcquisitionBackend>[
     if (includeOnlineSources && OnlineSourceKind.manga.isAvailable)

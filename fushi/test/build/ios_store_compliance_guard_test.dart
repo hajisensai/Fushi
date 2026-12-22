@@ -1022,8 +1022,8 @@ void main() {
         compactCode(
           read('lib/src/pages/implementations/book_import_page.dart'),
         ),
-        isNot(contains('lnReaderManager')),
-        reason: '书导入页只剩本地来源，不得再取 lnReaderManager。',
+        isNot(contains('novelSourceHost')),
+        reason: '书导入页只剩本地来源，不得再取 novelSourceHost。',
       );
       final String sources = compactCode(
         read('lib/src/pages/implementations/browse_online_sources_view.dart'),
@@ -1031,18 +1031,28 @@ void main() {
       expect(
         sources,
         contains(
-          'LnReaderManager?get_novelManager=>'
-          'OnlineSourceKind.novel.isAvailable?_appModel.onlineSourcesHost.lnReaderManager:null;',
+          'OnlineNovelHost?get_novelHost=>'
+          'OnlineSourceKind.novel.isAvailable?_appModel.onlineSourcesHost.novelSourceHost:null;',
         ),
-        reason: '浏览页取 lnReaderManager（仓库 / 扩展 / 在线源）必须挂在这个门后。',
+        reason: '浏览页取 novelSourceHost（仓库 / 扩展 / 在线源）必须挂在这个门后。',
       );
       expect(
         sources,
-        contains('finalLnReaderManagermanager=>_novelSlivers(manager),'),
+        contains('finalOnlineNovelHosthost=>_novelSlivers(host),'),
         reason: '三段的 sliver 只在拿到 manager 时才进树，门失效时整段不出现。',
       );
       // 在线小说书的描述符会随备份恢复到 iOS：阅读器开书建取章加载器（它会拉起
-      // lnReaderManager、联网刷仓库、跑插件）也必须挂在同一个门后。
+      // 小说宿主、联网刷仓库、跑插件）也必须挂在同一个门后。
+      expect(
+        compactCode(
+          read('lib/src/pages/implementations/reader_fushi_page.dart'),
+        ),
+        contains(
+          'finalOnlineNovelFeature?onlineNovel=OnlineSourceKind.novel.isAvailable'
+          '?onlineNovelFeature.orNull:null;',
+        ),
+        reason: '阅读器只在在线小说门后取实现。',
+      );
       final String onlineBook = compactCode(
         read('lib/src/media/novel/online/lnreader_online_book.dart'),
       );
@@ -1052,7 +1062,7 @@ void main() {
           'if(!(onlineSourcesAvailable??OnlineSourceKind.novel.isAvailable))'
           '{returnnull;}',
         ),
-        reason: '阅读器开在线书时取 lnReaderManager 必须先过在线小说门。',
+        reason: '阅读器开在线书时取小说宿主必须先过在线小说门。',
       );
     });
   });

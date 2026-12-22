@@ -48,11 +48,8 @@ import 'package:path/path.dart' as p;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/library/online_manga_shelf_row.dart';
-import 'package:fushi/src/media/novel/online/lnreader_book_download.dart'
-    show lnReaderBookIdentifier, lnReaderSafeFileName, stripLnReaderHtml;
-import 'package:fushi/src/media/novel/online/lnreader_models.dart'
-    show LnReaderChapter;
-import 'package:fushi/src/media/novel/online/lnreader_online_book.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_book_descriptor.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_online_epub.dart';
 import 'package:fushi/src/models/preference_keys.dart'
     show kOnlineLibraryLedgerPrefKey;
 import 'package:fushi/src/media/video/media_server/media_server_book_spec.dart'

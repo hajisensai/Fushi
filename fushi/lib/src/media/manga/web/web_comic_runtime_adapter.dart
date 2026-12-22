@@ -10,7 +10,7 @@ import 'package:fushi/src/media/manga/web/web_comic_chapter.dart';
 import 'package:fushi/src/media/manga/web/web_comic_scan.dart';
 import 'package:fushi/src/media/manga/web/web_comic_scanner.dart';
 import 'package:fushi/src/media/manga/web/web_comic_site_rule.dart';
-import 'package:fushi/src/media/novel/online/lnreader_fetch_bridge.dart'
+import 'package:fushi/src/utils/net/local_host_guard.dart'
     show guardLnReaderConnections, isLnReaderBlockedHost;
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/utils/misc/bounded_concurrency.dart';

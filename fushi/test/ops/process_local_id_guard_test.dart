@@ -72,6 +72,11 @@ const List<String> _opsRoots = <String>[
   '../packages/fushi_server/lib/src/admin/',
 ];
 
+/// 商店受限能力的实现经登记槽（`RestrictedSlot`）接到操作层，两边没有 import 边
+/// （`docs/agent/ios-store-split.md`）；装配目录另作扫描面的起点，否则那些实现会从面里
+/// 消失。它们不是操作层本身，不套操作层专用的判据。
+const String _restrictedInstallRoot = 'lib/src/restricted/full/';
+
 const String _definingFile =
     '../packages/fushi_cli/lib/src/process_local_id.dart';
 
@@ -127,12 +132,14 @@ String? _resolve(String from, String uri) {
 
 bool _isOpsLayer(String path) => _opsRoots.any(path.startsWith);
 
-/// 扫描面：操作层文件，加上沿 import / export / part 传递可达的全部仓内文件
+/// 扫描面：操作层文件与受限能力的装配文件，加上沿 import / export / part 传递可达的全部仓内文件
 /// （[sources] 只含 `lib/` 与 `packages/*/lib/`，`dart:` 与第三方包解析不到、不进面）。
 Set<String> _surface(Map<String, String> sources) {
   final Set<String> surface = <String>{};
   final List<String> pending = <String>[];
-  for (final String path in sources.keys.where(_isOpsLayer)) {
+  for (final String path in sources.keys.where(
+    (String p) => _isOpsLayer(p) || p.startsWith(_restrictedInstallRoot),
+  )) {
     if (surface.add(path)) pending.add(path);
   }
   while (pending.isNotEmpty) {

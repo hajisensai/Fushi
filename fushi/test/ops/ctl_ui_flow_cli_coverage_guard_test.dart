@@ -110,8 +110,8 @@ const Map<String, String> _notRouted = <String, String>{
       'internal: 来源扫描引擎（fushi_engine）的 PdfImportPort 在 app 上的实现（source_library_scanner 的 _AppPdfImport），扫描 / 重扫时由引擎调用；用户入口是 fushi_cli library import <pdf> 与 library.source.add（登记来源即扫描）',
   'importManga':
       'internal: 来源扫描引擎（fushi_engine）的 PdfImportPort 在 app 上的实现（source_library_scanner 的 _AppPdfImport），扫描 / 重扫时由引擎调用；用户入口是 fushi_cli library import --kind manga <pdf> 与 library.source.add（登记来源即扫描）',
-  'importLegacy':
-      'internal: v183 宿主步骤 m2/lnreader_import 把旧 LNReader 状态文件一次性导入专用表（LnreaderStateStore），是迁移内部一步，不是用户动作',
+  'importLnReaderLegacySnapshot':
+      'internal: v183 宿主步骤 m2/lnreader_import 把旧 LNReader 状态文件一次性导入专用表（LnReaderLegacyImportStep），是迁移内部一步，不是用户动作',
   'importLegacyMainDatabase':
       'internal: 复习库换代迁移的前置一步（SrsGen4MigrationController 在换代迁移之前调，把主库里协议 1 的 srs_* 表导成协议 3 库），是迁移内部一步，不是单独的用户动作',
   'importModels':

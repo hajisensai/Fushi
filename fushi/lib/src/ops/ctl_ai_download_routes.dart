@@ -1,16 +1,11 @@
 import 'package:flutter/widgets.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi_cli/fushi_cli.dart';
-import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
 
 import 'package:fushi/src/ai/ai_media_acquisition_assistant.dart';
 import 'package:fushi/src/media/acquisition/media_acquisition_backends.dart';
 import 'package:fushi/src/media/downloads/download_start_result.dart';
-import 'package:fushi/src/media/novel/online/lnreader_book_download.dart';
-import 'package:fushi/src/media/novel/online/lnreader_models.dart';
-import 'package:fushi/src/media/sources/reader_fushi_source.dart'
-    show fushiBooksProvider, srtBooksProvider;
 import 'package:fushi/src/media/video/acquisition/app_video_acquisition_assembly.dart'
     show createVideoAcquisitionAssistantHost;
 import 'package:fushi/src/models/app_model.dart';
@@ -21,11 +16,9 @@ import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/pages/implementations/browse_online_sources_view.dart'
     show visibleOnlineSourceKinds;
 import 'package:fushi/src/ops/ctl_ai_download_session.dart';
-import 'package:fushi/src/ops/ctl_online_routes.dart'
-    show startCtlNovelDownloadTask;
 import 'package:fushi/src/ops/ctl_online_support.dart';
 import 'package:fushi/src/ops/op_context.dart';
-import 'package:fushi_engine/utils/net/app_http.dart';
+import 'package:fushi/src/restricted/online_novel_ops_feature.dart';
 
 /// 「AI 下载」会话路由（CLI 侧命令见 `packages/fushi_cli/lib/src/commands/ai_download_commands.dart`）。
 ///
@@ -197,38 +190,10 @@ class _AiDownloadCtl {
   Future<CtlMediaAcquireOutcome> _acquire(
     MediaAcquisitionCandidate candidate,
   ) async {
-    final Object payload = candidate.payload;
-    if (payload is LnReaderAcquisitionHit) {
-      final LnReaderNovel novel;
-      await appModel.onlineSourcesHost.lnReaderManager.load(payload.plugin);
-      novel = await appModel.onlineSourcesHost.lnReaderManager.runtime.novel(
-        payload.plugin.id,
-        payload.item.path,
-      );
-      if (novel.chapters.isEmpty) {
-        return const CtlMediaAcquireOutcome(started: false, message: '作品没有章节');
-      }
-      final CtlOnlineTask task = startCtlNovelDownloadTask(
-        download: LnReaderBookDownload(
-          manager: appModel.onlineSourcesHost.lnReaderManager,
-          database: appModel.database,
-          httpClientFactory: createAppHttpClient,
-        ),
-        plugin: payload.plugin,
-        novel: novel,
-        chapters: novel.chapters,
-        onShelfChanged: () {
-          context.ref.invalidate(fushiBooksProvider(JapaneseLanguage.instance));
-          context.ref.invalidate(srtBooksProvider);
-        },
-      );
-      return CtlMediaAcquireOutcome(
-        started: true,
-        taskId: task.id,
-        message:
-            '整本 ${novel.chapters.length} 章（fushi_cli source task ${task.id}）',
-      );
-    }
+    final Future<CtlMediaAcquireOutcome>? novelTask = onlineNovelOpsFeature
+        .orNull
+        ?.startAcquisitionTask(context, candidate);
+    if (novelTask != null) return novelTask;
     await context.focusMainWindow();
     final BuildContext? buildContext = context.navigator?.context;
     if (buildContext == null || !buildContext.mounted) {
