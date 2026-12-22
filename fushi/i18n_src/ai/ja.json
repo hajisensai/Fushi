@@ -116,7 +116,7 @@
   "ai_error_relay_unavailable": "このデバイスは AI 用のインターコネクトホストに接続できません",
   "ai_error_timeout": "The model did not finish its reply in time. A local model may be too slow for this task: try a smaller or faster one",
   "ai_error_unauthorized": "API キーが拒否されました",
-  "ai_error_unexpected": "Something went wrong. See the error log for details",
+  "ai_error_unexpected": "問題が発生しました。詳細はエラーログを確認してください",
   "ai_error_unsupported_protocol": "このプロバイダーのプロトコルには文字起こしエンドポイントがありません（OpenAI 互換のプロバイダーを使用してください）",
   "ai_feature_acquire": "AI ダウンロード",
   "ai_feature_acquire_summary": "欲しいものを AI に伝えます：動画、または「ブラウズ › 発見」の小説・漫画・ゲーム。要望を解析し、一致する作品とバージョンから選びます。動画はそのままダウンロードまたは購読し、それ以外は毎回ダウンロード前に確認します。",

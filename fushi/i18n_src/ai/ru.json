@@ -116,7 +116,7 @@
   "ai_error_relay_unavailable": "Это устройство не может обращаться к ИИ хостов Interconnect",
   "ai_error_timeout": "The model did not finish its reply in time. A local model may be too slow for this task: try a smaller or faster one",
   "ai_error_unauthorized": "API-ключ отклонён",
-  "ai_error_unexpected": "Something went wrong. See the error log for details",
+  "ai_error_unexpected": "Что-то пошло не так. Подробности в журнале ошибок",
   "ai_error_unsupported_protocol": "В протоколе этого провайдера нет конечной точки транскрипции (используйте OpenAI-совместимого провайдера)",
   "ai_feature_acquire": "ИИ-загрузка",
   "ai_feature_acquire_summary": "Скажите ИИ, что вам нужно — видео либо книги, мангу и игры в разделе «Обзор › Поиск». Он разбирает запрос и подбирает подходящие произведения и версии; видео затем скачиваются или оформляется подписка, для остальных медиа каждая загрузка требует вашего подтверждения.",

@@ -116,7 +116,7 @@
   "ai_error_relay_unavailable": "อุปกรณ์นี้ติดต่อโฮสต์interconnectเพื่อใช้ AI ไม่ได้",
   "ai_error_timeout": "The model did not finish its reply in time. A local model may be too slow for this task: try a smaller or faster one",
   "ai_error_unauthorized": "API key ถูกปฏิเสธ",
-  "ai_error_unexpected": "Something went wrong. See the error log for details",
+  "ai_error_unexpected": "เกิดข้อผิดพลาดบางอย่าง ดูรายละเอียดในบันทึกข้อผิดพลาด",
   "ai_error_unsupported_protocol": "โปรโตคอลของผู้ให้บริการนี้ไม่มีเอนด์พอยต์ถอดเสียง (ใช้ผู้ให้บริการที่เข้ากันได้กับ OpenAI)",
   "ai_feature_acquire": "ดาวน์โหลดด้วย AI",
   "ai_feature_acquire_summary": "บอก AI ว่าคุณต้องการอะไร — วิดีโอ หรือหนังสือ มังงะ และเกมใน เรียกดู › ค้นพบ AI จะแยกคำขอและเลือกผลงานและเวอร์ชันที่ตรงกัน จากนั้นวิดีโอจะถูกดาวน์โหลดหรือสมัครรับ ส่วนสื่ออื่นต้องให้คุณยืนยันทุกการดาวน์โหลด",
