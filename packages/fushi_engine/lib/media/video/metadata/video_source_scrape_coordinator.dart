@@ -4535,8 +4535,10 @@ class VideoSourceScrapeCoordinator
       return _HydratedWork(metadata: work, complete: false);
     }
     bool complete = true;
-    bool incompleteMalEpisodes = false;
-    final bool isMal = provider.providerKind == VideoMetadataProviderKind.mal;
+    bool incompleteEpisodeList = false;
+    final bool needsCompleteEpisodeList =
+        provider.providerKind == VideoMetadataProviderKind.mal ||
+        provider.providerKind == VideoMetadataProviderKind.bangumi;
     List<VideoMetadataExtra> extras = work.extras;
     try {
       final List<VideoMetadataExtra> fetched =
@@ -4563,7 +4565,9 @@ class VideoSourceScrapeCoordinator
       final List<VideoMetadataSeason> fetched = await provider.fetchSeasons(
         lookup,
       );
-      if (isMal && fetched.isEmpty) incompleteMalEpisodes = true;
+      if (needsCompleteEpisodeList && fetched.isEmpty) {
+        incompleteEpisodeList = true;
+      }
       if (fetched.isNotEmpty) seasons = fetched;
     } catch (error) {
       complete = false;
@@ -4582,7 +4586,9 @@ class VideoSourceScrapeCoordinator
           lookup,
           seasonNumber: season.seasonNumber,
         );
-        if (isMal && fetched.isEmpty) incompleteMalEpisodes = true;
+        if (needsCompleteEpisodeList && fetched.isEmpty) {
+          incompleteEpisodeList = true;
+        }
         if (fetched.isNotEmpty) episodes = fetched;
       } catch (error) {
         complete = false;
@@ -4600,7 +4606,7 @@ class VideoSourceScrapeCoordinator
         ),
       );
     }
-    if (isMal) {
+    if (needsCompleteEpisodeList) {
       final Set<(int, int)> episodeKeys = <(int, int)>{};
       for (final VideoMetadataSeason season in hydrated) {
         final Set<int> seasonEpisodes = <int>{
@@ -4614,22 +4620,22 @@ class VideoSourceScrapeCoordinator
         if (seasonEpisodes.isEmpty ||
             (season.episodeCount != null &&
                 seasonEpisodes.length < season.episodeCount!)) {
-          incompleteMalEpisodes = true;
+          incompleteEpisodeList = true;
         }
       }
       if (hydrated.isEmpty ||
           episodeKeys.isEmpty ||
           (work.episodeCount != null &&
               episodeKeys.length < work.episodeCount!)) {
-        incompleteMalEpisodes = true;
+        incompleteEpisodeList = true;
       }
-      if (incompleteMalEpisodes) {
+      if (incompleteEpisodeList) {
         complete = false;
         warnings.add(
           SourceScrapeIssue(
             workTitle: localTitle,
             message:
-                'MAL 季集资料不完整：实际取得 ${episodeKeys.length} 集'
+                '${provider.providerKind == VideoMetadataProviderKind.mal ? 'MAL' : 'Bangumi'} 季集资料不完整：实际取得 ${episodeKeys.length} 集'
                 '${work.episodeCount == null ? '' : '，作品声明 ${work.episodeCount} 集'}。'
                 '保留已有季集记录，并尝试 TMDB 补充；空响应或缺集不作为删除依据。',
           ),

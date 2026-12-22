@@ -218,7 +218,7 @@ class HostDownloadAddRequest {
   ///   metainfo 文件下标（要求 `torrent`，下标必须存在）；选中全部文件 = 整颗 torrent（管线
   ///   `enqueueManual` 统一降级，单文件种子传 `[0]` 同理）；
   /// * `year`：作品年份；
-  /// * `metadataProvider` + `externalId`：成对给出，`anidb` | `mal` | `tmdb` + 正整数
+  /// * `metadataProvider` + `externalId`：成对给出，可选主源 + 正整数
   ///   id；入库后按这个身份直接刮削，不再按标题搜。只用于视频任务；
   /// * `subtitlePolicy`：`none` | `bestEffort` | `required`（缺省 none）；
   /// * `title` 缺省取磁链的显示名（`dn`）或种子名，都没有才 400。

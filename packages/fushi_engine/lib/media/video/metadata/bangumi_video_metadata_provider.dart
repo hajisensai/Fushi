@@ -61,10 +61,11 @@ class BangumiVideoMetadataProvider implements VideoMetadataProvider {
 
   static List<Object?> _rows(Map<String, Object?> page) {
     final Object? rows = page['data'];
-    if (rows is! List<Object?>)
+    if (rows is! List<Object?>) {
       throw const VideoMetadataNetworkException(
         'Bangumi returned an invalid page',
       );
+    }
     return rows;
   }
 
@@ -146,8 +147,9 @@ class BangumiVideoMetadataProvider implements VideoMetadataProvider {
     VideoMetadataSearchRequest request,
   ) async {
     final String keyword = request.title.trim();
-    if (keyword.isEmpty || request.limit <= 0)
+    if (keyword.isEmpty || request.limit <= 0) {
       return const <VideoMetadataWork>[];
+    }
     final List<Object?> data = _rows(
       await _request(
         'search/subjects',
@@ -172,8 +174,9 @@ class BangumiVideoMetadataProvider implements VideoMetadataProvider {
 
   int? _id(VideoMetadataLookup lookup) {
     if (lookup.provider != providerKind ||
-        !RegExp(r'^[1-9][0-9]*$').hasMatch(lookup.externalId))
+        !RegExp(r'^[1-9][0-9]*$').hasMatch(lookup.externalId)) {
       return null;
+    }
     return int.tryParse(lookup.externalId);
   }
 
@@ -183,10 +186,11 @@ class BangumiVideoMetadataProvider implements VideoMetadataProvider {
     if (id == null) return null;
     try {
       final Map<String, Object?> item = await _request('subjects/$id');
-      if (item['id'] != id)
+      if (item['id'] != id) {
         throw const VideoMetadataNetworkException(
           'Bangumi subject identity mismatch',
         );
+      }
       if (item['type'] != 2) return null;
       return _work(item) ??
           (throw const VideoMetadataNetworkException('Invalid Bangumi anime'));
@@ -201,8 +205,9 @@ class BangumiVideoMetadataProvider implements VideoMetadataProvider {
     VideoMetadataLookup lookup,
   ) async {
     final VideoMetadataWork? work = await fetchWork(lookup);
-    if (work == null || work.kind == VideoMetadataMediaKind.movie)
+    if (work == null || work.kind == VideoMetadataMediaKind.movie) {
       return const <VideoMetadataSeason>[];
+    }
     return <VideoMetadataSeason>[
       VideoMetadataSeason(
         seasonNumber: 1,
@@ -224,8 +229,9 @@ class BangumiVideoMetadataProvider implements VideoMetadataProvider {
     final int? id = _id(lookup);
     if (id == null ||
         seasonNumber != 1 ||
-        lookup.mediaKind == VideoMetadataMediaKind.movie)
+        lookup.mediaKind == VideoMetadataMediaKind.movie) {
       return const <VideoMetadataEpisode>[];
+    }
     final Map<int, VideoMetadataEpisode> episodes =
         <int, VideoMetadataEpisode>{};
     final Set<int> conflicts = <int>{};
@@ -243,8 +249,9 @@ class BangumiVideoMetadataProvider implements VideoMetadataProvider {
       final List<Object?> rows = _rows(payload);
       for (final Object? node in rows) {
         final Map<String, Object?>? row = metadataObject(node);
-        if (row == null || row['type'] != 0 || row['subject_id'] != id)
+        if (row == null || row['type'] != 0 || row['subject_id'] != id) {
           continue;
+        }
         final int? epId = _positive(row['id']);
         final double? order = metadataDouble(row['sort']);
         final String? title = _title(row);
@@ -254,8 +261,9 @@ class BangumiVideoMetadataProvider implements VideoMetadataProvider {
             !order.isFinite ||
             order < 1 ||
             order != order.floor() ||
-            title == null)
+            title == null) {
           continue;
+        }
         final int number = order.toInt();
         if (conflicts.contains(number)) continue;
         if (episodes[number] != null &&
