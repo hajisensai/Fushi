@@ -3,6 +3,7 @@
 // 墓碑扫描）。真实临时目录 + 内存库。
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show max;
 
 import 'package:drift/drift.dart' show QueryRow, Variable;
 import 'package:drift/native.dart';
@@ -34,11 +35,28 @@ void main() {
 
   File file(String root, String rel) => File(p.join(root, rel));
 
+  /// 库触发器记释放时刻用的钟（毫秒，与 `managed_file_triggers.dart` 同一表达式）。
+  Future<int> databaseNow() async =>
+      (await db
+              .customSelect(
+                "SELECT CAST((julianday('now') - 2440587.5) * 86400000 AS "
+                'INTEGER) AS ms',
+              )
+              .getSingle())
+          .read<int>('ms');
+
   Future<File> write(String root, String rel, {DateTime? modified}) async {
     final File f = file(root, rel);
     await f.parent.create(recursive: true);
     await f.writeAsString(rel);
     if (modified != null) await f.setLastModified(modified);
+    // 释放时刻由库触发器按 SQLite 的钟记，它按浮点儒略日截断，常比文件系统的钟早 1 毫秒：
+    // 写完紧接着删行会被判成「释放后又写过」。等库的钟走到这次写入（文件与所在目录）再返回。
+    final int written = <int>[
+      (await f.stat()).modified.millisecondsSinceEpoch,
+      (await f.parent.stat()).modified.millisecondsSinceEpoch,
+    ].reduce(max);
+    while (modified == null && await databaseNow() < written) {}
     return f;
   }
 
