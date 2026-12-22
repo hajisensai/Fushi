@@ -27,6 +27,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_batch.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_narrator.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render_plan.dart';
@@ -333,7 +334,7 @@ class MangaAudioRenderer {
     );
     // 每句生效的演出指纹（开跑前整批算好，沿用判定与新出的清单行共用）。
     final List<String?> directions = List<String?>.filled(items.length, null);
-    final _AudioBatch batch = _AudioBatch(directory);
+    final MangaAudioBatch batch = MangaAudioBatch(directory);
     // 配上音的句子（沿用或新出），提交时才从账本出账：取消了它们仍是旧清单里的样子。
     final Set<String> resolved = <String>{};
     int produced = 0;
@@ -429,8 +430,7 @@ class MangaAudioRenderer {
         lineExtras: previous?.liveLineExtras,
         pageExtras: previous?.pageExtras,
       );
-      await batch.publish();
-      await manifest.save(manifestFile);
+      await batch.publishAndCommit(() => manifest.save(manifestFile));
       resolved.forEach(ledger.resolve);
       ledger.retainOnly(plan.lineIds);
     } finally {
@@ -456,7 +456,7 @@ class MangaAudioRenderer {
     String shape,
     String? direction,
     CastVoicingLedger ledger,
-    _AudioBatch batch,
+    MangaAudioBatch batch,
     Set<String> resolved,
     TtsRenderCancelToken cancel,
   ) async {
@@ -521,7 +521,7 @@ class MangaAudioRenderer {
   Future<({String file, int durationMs})> _produce(
     MangaRenderItem item,
     String fileName,
-    _AudioBatch batch,
+    MangaAudioBatch batch,
     TtsRenderCancelToken cancel,
   ) async {
     cancel.throwIfCancelled();
@@ -661,7 +661,7 @@ class MangaAudioRenderer {
       for (final Object plan in plans)
         if (plan is _BackfillPlan) plan.item,
     ];
-    final _AudioBatch batch = _AudioBatch(directory);
+    final MangaAudioBatch batch = MangaAudioBatch(directory);
     // 配上音的句子提交时要做的改动（清单 / 演出稿 / 账本），按请求顺序。
     final List<void Function()> commits = <void Function()>[];
     try {
@@ -769,7 +769,7 @@ class MangaAudioRenderer {
     required CastVoicingLedger ledger,
     required MangaBackfillRequest req,
     required _BackfillPlan plan,
-    required _AudioBatch batch,
+    required MangaAudioBatch batch,
     required List<void Function()> commits,
     required TtsRenderCancelToken cancel,
   }) async {
@@ -888,7 +888,7 @@ class MangaAudioRenderer {
       final ({String file, int durationMs}) r = await _produce(
         item,
         mangaCandidateFileName(lineId, seed),
-        _AudioBatch(directory),
+        MangaAudioBatch(directory),
         cancel,
       );
       return MangaRegenerateCandidate(
@@ -923,7 +923,7 @@ class MangaAudioRenderer {
       await discardCandidate(candidate);
       return false;
     }
-    final _AudioBatch batch = _AudioBatch(directory)
+    final MangaAudioBatch batch = MangaAudioBatch(directory)
       ..adopt(candidate.file, candidate.stagedFile);
     // 等用户定夺时候选可能被别的操作（整卷生成 / 补回）的清扫删掉：没了就不保留，
     // 不能让清单这句挂上不存在 / 旧内容的文件。
@@ -982,7 +982,7 @@ class MangaAudioRenderer {
         <String, ({String file, int durationMs})>{};
     final Set<String> unchanged = <String>{};
     final Map<String, MangaLineFailure> failures = <String, MangaLineFailure>{};
-    final _AudioBatch batch = _AudioBatch(directory);
+    final MangaAudioBatch batch = MangaAudioBatch(directory);
     try {
       for (final MapEntry<String, MangaLocalAudio> e in bindings.entries) {
         final MangaScriptLine? line = script.lineById(e.key);
@@ -1190,105 +1190,4 @@ List<String> mangaUnreadRenderedLines({
           !(script.lineById(l.lineId)?.kind.isAudible ?? false))
         l.lineId,
   ];
-}
-
-/// 一次提交新出的音频（HBK-AUDIT-201 / 207）：目标文件名 → 暂存文件名（都相对
-/// [directory]）。出音频只写暂存文件（[mangaStagedFileName]，清单从不引用）；
-/// [publish] 把它们改名成目标文件（目标正被旧清单引用时整个换掉），调用方紧接着存
-/// 清单；[discard] 只删本批自己还没发布的暂存文件，绝不碰目标文件。
-class _AudioBatch {
-  _AudioBatch(this.directory);
-
-  final Directory directory;
-  final Map<String, String> _staged = <String, String>{};
-
-  /// 目标 [file] 的暂存文件（记进本批）；同一目标再出一次复用同一个暂存文件。
-  File stage(String file) {
-    final String staged = mangaStagedFileName(file);
-    _staged[file] = staged;
-    return File(p.join(directory.path, staged));
-  }
-
-  /// 收下别处已经出好的暂存文件（单句候选）。
-  void adopt(String file, String staged) => _staged[file] = staged;
-
-  /// 这一句没出成：删它的暂存文件、不再记在本批。
-  Future<void> drop(String file) async {
-    final String? staged = _staged.remove(file);
-    if (staged == null) return;
-    final File f = File(p.join(directory.path, staged));
-    if (await f.exists()) await f.delete();
-  }
-
-  /// 本批的暂存文件都在吗（单句候选等用户定夺时可能被别的操作的清扫删掉）。
-  Future<bool> allStaged() async {
-    for (final String staged in _staged.values) {
-      if (!await File(p.join(directory.path, staged)).exists()) return false;
-    }
-    return true;
-  }
-
-  /// 暂存文件改名成目标文件，整批要么全换上、要么一个都不换：
-  /// - 先确认暂存文件都在，缺了（被别的操作清扫掉）就什么都不换、抛 [StateError]——
-  ///   不能拿旧文件冒充新音频去配新的时长 / 文本；
-  /// - 目标已存在（旧清单正引用）时先挪到备份名（[_backupName]）再换上新文件；中途
-  ///   有一步失败（Windows 上目标被占用等）就把已换上的逐个还原、往外抛，旧清单引用
-  ///   的音频保持原样，没发布的暂存文件留给 [discard]；
-  /// - 全部换上后删掉备份（删不掉的不引用，下次 `sweepUnreferenced` 清）。
-  Future<void> publish() async {
-    final List<MapEntry<String, String>> entries = _staged.entries.toList();
-    if (!await allStaged()) {
-      throw StateError('manga audio: staged file vanished before commit');
-    }
-    final List<({File target, File? backup, bool placed})> done =
-        <({File target, File? backup, bool placed})>[];
-    try {
-      for (final MapEntry<String, String> e in entries) {
-        final File target = File(p.join(directory.path, e.key));
-        File? backup;
-        if (await target.exists()) {
-          backup = File(p.join(directory.path, _backupName(e.key)));
-          if (await backup.exists()) await backup.delete();
-          await target.rename(backup.path);
-        }
-        done.add((target: target, backup: backup, placed: false));
-        await File(p.join(directory.path, e.value)).rename(target.path);
-        done[done.length - 1] = (target: target, backup: backup, placed: true);
-      }
-    } catch (_) {
-      for (final ({File target, File? backup, bool placed}) d
-          in done.reversed) {
-        try {
-          if (d.placed && await d.target.exists()) await d.target.delete();
-          if (d.backup case final File b) await b.rename(d.target.path);
-        } on FileSystemException catch (err, stack) {
-          engineLog.log('MangaAudioRenderer.publishRollback', err, stack);
-        }
-      }
-      rethrow;
-    }
-    _staged.clear();
-    for (final ({File target, File? backup, bool placed}) d in done) {
-      if (d.backup case final File b) {
-        try {
-          await b.delete();
-        } on FileSystemException catch (err, stack) {
-          engineLog.log('MangaAudioRenderer.publish', err, stack);
-        }
-      }
-    }
-  }
-
-  /// 发布时目标文件的备份名（`p0b1.m4a` → `p0b1.prev.m4a`；清单从不引用）。
-  static String _backupName(String file) =>
-      '${p.withoutExtension(file)}.prev${p.extension(file)}';
-
-  /// 删掉本批还没发布的暂存文件（发布过的已不在表里）。
-  Future<void> discard() async {
-    for (final String staged in _staged.values.toList()) {
-      final File f = File(p.join(directory.path, staged));
-      if (await f.exists()) await f.delete();
-    }
-    _staged.clear();
-  }
 }

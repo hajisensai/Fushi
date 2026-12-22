@@ -32,6 +32,7 @@ import 'package:fushi_audio/fushi_audio_core.dart'
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_batch.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart'
@@ -590,8 +591,14 @@ class MangaDramaEmptyTranscript implements Exception {
 String mangaDramaSegmentFileName(int index) =>
     'drama_${index.toString().padLeft(5, '0')}.m4a';
 
-/// 整条流水线：逐个文件转录 → 按页 section 匹配 → 按段剪音频 → 写清单（不登记库：
-/// 登记由应用层在停掉播放之后做）。清单目录里不再被引用的旧段文件会被清掉。
+/// 整条流水线：逐个文件转录 → 按页 section 匹配 → 按段剪进暂存文件 →
+/// 原子发布并提交清单 / 登记（BUG-6319）。
+///
+/// 逐段剪辑阶段绝不碰目标文件（`drama_NNNNN.m4a` / `manifest.json`）：中途取消或
+/// 失败时删掉暂存文件，旧成品与清单原样保留。全部剪完后经 [beforePublish]（应用层
+/// 停掉播放与最后一次取消检查）再由 [MangaAudioBatch.publishAndCommit] 整批换上段
+/// 文件与清单并调用 [onCommit]（应用层入库登记）；换名或 [onCommit] 任一步失败时
+/// 全部从备份还原。提交成功后才清掉目录里不再被引用的旧段文件。
 ///
 /// [audioPaths] 按播放顺序（广播剧多轨时第 1 轨在前）。[ocrSignature] 记进清单，播放 /
 /// 导入核对 OCR 用。
@@ -608,6 +615,8 @@ Future<MangaDramaOutcome> runMangaDramaTrack({
   MangaDramaProgress? onProgress,
   MangaAudiobookNormalizer normalize = _defaultNormalize,
   int minChars = kMangaDramaMinChars,
+  Future<void> Function()? beforePublish,
+  Future<void> Function(MangaRenderManifest manifest)? onCommit,
 }) async {
   final List<MangaDramaCue> cues = <MangaDramaCue>[];
   for (int f = 0; f < audioPaths.length; f++) {
@@ -664,25 +673,30 @@ Future<MangaDramaOutcome> runMangaDramaTrack({
 
   final Directory dir = manifestFile.parent;
   await dir.create(recursive: true);
+  final MangaAudioBatch batch = MangaAudioBatch(dir);
   final List<MangaRenderedLine> lines = <MangaRenderedLine>[];
-  for (int i = 0; i < track.segments.length; i++) {
-    cancel.throwIfCancelled();
-    onProgress?.call(MangaDramaPhase.cutting, i, track.segments.length);
-    final MangaDramaSegment s = track.segments[i];
-    final String name = mangaDramaSegmentFileName(i);
-    final File target = File(p.join(dir.path, name));
-    final File part = File('${target.path}.part');
-    if (await part.exists()) await part.delete();
-    try {
-      final int ms = await cutter.cut(
-        sourcePath: audioPaths[s.fileIndex],
-        startMs: s.startMs,
-        endMs: s.endMs,
-        outputPath: part.path,
-        cancel: cancel,
-      );
-      if (await target.exists()) await target.delete();
-      await part.rename(target.path);
+  final MangaRenderManifest manifest;
+  try {
+    for (int i = 0; i < track.segments.length; i++) {
+      cancel.throwIfCancelled();
+      onProgress?.call(MangaDramaPhase.cutting, i, track.segments.length);
+      final MangaDramaSegment s = track.segments[i];
+      final String name = mangaDramaSegmentFileName(i);
+      final File staged = batch.stage(name);
+      if (await staged.exists()) await staged.delete();
+      final int ms;
+      try {
+        ms = await cutter.cut(
+          sourcePath: audioPaths[s.fileIndex],
+          startMs: s.startMs,
+          endMs: s.endMs,
+          outputPath: staged.path,
+          cancel: cancel,
+        );
+      } catch (_) {
+        await batch.drop(name);
+        rethrow;
+      }
       lines.add(
         MangaRenderedLine(
           lineId: '$kMangaDramaLinePrefix$i',
@@ -696,22 +710,37 @@ Future<MangaDramaOutcome> runMangaDramaTrack({
           text: s.text,
         ),
       );
-    } finally {
-      if (await part.exists()) await part.delete();
     }
+    cancel.throwIfCancelled();
+    onProgress?.call(
+      MangaDramaPhase.cutting,
+      track.segments.length,
+      track.segments.length,
+    );
+    if (beforePublish != null) {
+      await beforePublish();
+      cancel.throwIfCancelled();
+    }
+    manifest = MangaRenderManifest(
+      pageCount: pageCount,
+      lines: lines,
+      engineSignature: ocrSignature,
+      continuous: true,
+    );
+    final File stagedManifest = batch.stage(p.basename(manifestFile.path));
+    try {
+      await manifest.save(stagedManifest);
+    } catch (_) {
+      final File tmp = File('${stagedManifest.path}.tmp');
+      if (await tmp.exists()) await tmp.delete();
+      rethrow;
+    }
+    await batch.publishAndCommit(() async {
+      if (onCommit != null) await onCommit(manifest);
+    });
+  } finally {
+    await batch.discard();
   }
-  onProgress?.call(
-    MangaDramaPhase.cutting,
-    track.segments.length,
-    track.segments.length,
-  );
-  final MangaRenderManifest manifest = MangaRenderManifest(
-    pageCount: pageCount,
-    lines: lines,
-    engineSignature: ocrSignature,
-    continuous: true,
-  );
-  await manifest.save(manifestFile);
   final Set<String> keep = <String>{
     p.basename(manifestFile.path),
     for (final MangaRenderedLine l in lines) l.file,
