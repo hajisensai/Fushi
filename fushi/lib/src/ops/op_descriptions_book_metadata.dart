@@ -364,7 +364,7 @@ OpUndo _applyUndo(OpDescribeKit kit) => opCustomUndo(
       kit.context.appModel,
       '${payload['key']}',
     );
-    final BookMetadataScrapeFacade facade = BookMetadataScrapeFacade();
+    final BookMetadataScrapeFacade facade = createBookMetadataScrapeFacade();
     try {
       if (!await facade.restore(
         appModel: kit.context.appModel,
@@ -377,6 +377,8 @@ OpUndo _applyUndo(OpDescribeKit kit) => opCustomUndo(
       }
     } on StateError catch (e) {
       return OpUndoOutcome.failed(e.message);
+    } finally {
+      facade.close();
     }
     kit.context.ref
       ..invalidate(fushiBooksProvider(JapaneseLanguage.instance))

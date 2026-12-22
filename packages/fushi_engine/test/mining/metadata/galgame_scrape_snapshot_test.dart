@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/item_scrape/item_scrape_store.dart';
 import 'package:fushi_engine/mining/metadata/galgame_scrape_snapshot.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -407,5 +408,167 @@ void main() {
       File(after2.coverPath!).readAsStringSync(),
       'user picked a different one',
     );
+  });
+
+  test('BUG-6325：游戏横版背景随刮削快照备份与撤销（已有恢复、新增清除、后改判 superseded）', () async {
+    final Directory itemImages = Directory(p.join(root.path, 'item_images'))
+      ..createSync(recursive: true);
+    List<int> jpeg(int seed) => <int>[
+      0xFF,
+      0xD8,
+      0xFF,
+      0xE0,
+      ...List<int>.filled(16, seed & 0xFF),
+      0xFF,
+      0xD9,
+    ];
+    final ItemScrapeStore itemStore = ItemScrapeStore(
+      db,
+      imagesDirectory: itemImages,
+      downloadImage: (String url) async {
+        final int seed = url.hashCode & 0xFF;
+        final File f = File(
+          p.join(root.path, 'dl_${DateTime.now().microsecondsSinceEpoch}.jpg'),
+        )..writeAsBytesSync(jpeg(seed));
+        return f;
+      },
+    );
+    final ItemScrapeKey gameKey = ItemScrapeKey(MediaKind.game, 'g1');
+
+    // (1) 先前已有横幅 → 覆盖写新横幅 → 撤销精确恢复原横幅内容与 sourceUrl。
+    final File oldBanner = File(p.join(root.path, 'old_banner.jpg'))
+      ..writeAsBytesSync(jpeg(11));
+    await itemStore.writeScrapedImageFromFile(
+      gameKey,
+      MediaImageKind.backdrop,
+      oldBanner,
+      sourceUrl: 'https://img/old_11.jpg',
+    );
+
+    final GalgameScrapeJournal journal1 = GalgameScrapeJournal(backups);
+    await journal1.beforeMetadata(db, 'g1', 'vndb');
+    await apply(source: 'vndb', externalId: 'v10');
+    journal1.metadataWritten(
+      GalgameScrapeSourceRow.fromRow((await db.getGalgameSources('g1')).single),
+      'vndb',
+      '2020-01-01',
+    );
+    final ItemImageBackup? prev1 = await journal1.beforeBackdrop(
+      itemStore,
+      'g1',
+    );
+    final String? written1 = await itemStore.writeScrapedImageFromUrl(
+      gameKey,
+      MediaImageKind.backdrop,
+      'https://img/new_22.jpg',
+    );
+    expect(written1, isNotNull);
+    journal1.backdropWritten(
+      backup: prev1,
+      writtenPath: written1!,
+      sourceUrl: 'https://img/new_22.jpg',
+    );
+
+    final Map<String, Object?> raw1 = journal1.toJson();
+    final GalgameScrapeRevertResult r1 = await revertGalgameScrape(
+      db,
+      GalgameScrapeSnapshot.fromJson(raw1['snapshot']),
+      after: GalgameScrapeAfter.fromJson(raw1['after']),
+      itemScrapeStore: itemStore,
+    );
+    expect(r1.status, GalgameScrapeRevertStatus.restored);
+    final ItemImageRow? restored1 = await itemStore.firstImage(
+      gameKey,
+      MediaImageKind.backdrop,
+    );
+    expect(restored1, isNotNull);
+    expect(restored1!.sourceUrl, 'https://img/old_11.jpg');
+    expect(
+      File(rootRegistry.resolve(restored1.path)).readAsBytesSync(),
+      jpeg(11),
+    );
+
+    // (2) 先前没有横幅 → 新增横幅 → 撤销清除横幅。
+    await itemStore.clearUserImage(gameKey, MediaImageKind.backdrop);
+    final GalgameScrapeJournal journal2 = GalgameScrapeJournal(backups);
+    await journal2.beforeMetadata(db, 'g1', 'vndb');
+    await apply(source: 'vndb', externalId: 'v11');
+    journal2.metadataWritten(
+      GalgameScrapeSourceRow.fromRow((await db.getGalgameSources('g1')).single),
+      'vndb',
+      '2020-01-01',
+    );
+    final ItemImageBackup? prev2 = await journal2.beforeBackdrop(
+      itemStore,
+      'g1',
+    );
+    final String? written2 = await itemStore.writeScrapedImageFromUrl(
+      gameKey,
+      MediaImageKind.backdrop,
+      'https://img/new_33.jpg',
+    );
+    journal2.backdropWritten(
+      backup: prev2,
+      writtenPath: written2!,
+      sourceUrl: 'https://img/new_33.jpg',
+    );
+    final Map<String, Object?> raw2 = journal2.toJson();
+    final GalgameScrapeRevertResult r2 = await revertGalgameScrape(
+      db,
+      GalgameScrapeSnapshot.fromJson(raw2['snapshot']),
+      after: GalgameScrapeAfter.fromJson(raw2['after']),
+      itemScrapeStore: itemStore,
+    );
+    expect(r2.status, GalgameScrapeRevertStatus.restored);
+    expect(
+      await itemStore.firstImage(gameKey, MediaImageKind.backdrop),
+      isNull,
+    );
+
+    // (3) 写完横幅后用户手动换了横幅 → 撤销判 superseded、不覆盖用户横幅。
+    final GalgameScrapeJournal journal3 = GalgameScrapeJournal(backups);
+    await journal3.beforeMetadata(db, 'g1', 'vndb');
+    await apply(source: 'vndb', externalId: 'v12');
+    journal3.metadataWritten(
+      GalgameScrapeSourceRow.fromRow((await db.getGalgameSources('g1')).single),
+      'vndb',
+      '2020-01-01',
+    );
+    final ItemImageBackup? prev3 = await journal3.beforeBackdrop(
+      itemStore,
+      'g1',
+    );
+    final String? written3 = await itemStore.writeScrapedImageFromUrl(
+      gameKey,
+      MediaImageKind.backdrop,
+      'https://img/new_44.jpg',
+    );
+    journal3.backdropWritten(
+      backup: prev3,
+      writtenPath: written3!,
+      sourceUrl: 'https://img/new_44.jpg',
+    );
+    final File userBanner = File(p.join(root.path, 'user_banner.jpg'))
+      ..writeAsBytesSync(jpeg(99));
+    await itemStore.setUserImageFromFile(
+      gameKey,
+      MediaImageKind.backdrop,
+      userBanner,
+      sourceUrl: 'https://img/user_99.jpg',
+    );
+    final Map<String, Object?> raw3 = journal3.toJson();
+    final GalgameScrapeRevertResult r3 = await revertGalgameScrape(
+      db,
+      GalgameScrapeSnapshot.fromJson(raw3['snapshot']),
+      after: GalgameScrapeAfter.fromJson(raw3['after']),
+      itemScrapeStore: itemStore,
+    );
+    expect(r3.status, GalgameScrapeRevertStatus.superseded);
+    final ItemImageRow? kept = await itemStore.firstImage(
+      gameKey,
+      MediaImageKind.backdrop,
+    );
+    expect(kept?.userChosen, isTrue);
+    expect(kept?.sourceUrl, 'https://img/user_99.jpg');
   });
 }

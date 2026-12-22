@@ -123,7 +123,7 @@ class BookMetadataState {
   };
 }
 
-/// 写回前的快照：[state] + 被替换前那张 override 封面的备份文件（可恢复）。
+/// 写回前的快照：[state] + 被替换前那张 override 封面与横版背景的备份文件（可恢复）。
 class BookMetadataSnapshot {
   const BookMetadataSnapshot({
     required this.state,
@@ -131,6 +131,9 @@ class BookMetadataSnapshot {
     this.hadBackdrop = false,
     this.titleVersions = const <String, int?>{},
     this.writtenBackdrop,
+    this.backdropBackup,
+    this.writtenBackdropModifiedUs,
+    this.writtenBackdropSourceUrl,
   });
 
   factory BookMetadataSnapshot.fromJson(Map<String, Object?> json) =>
@@ -144,6 +147,14 @@ class BookMetadataSnapshot {
             (json['titleVersions'] as Map?)?.cast<String, int?>() ??
             const <String, int?>{},
         writtenBackdrop: json['writtenBackdrop'] as String?,
+        backdropBackup: json['backdropBackup'] is Map
+            ? ItemImageBackup.fromJson(
+                Map<String, Object?>.from(json['backdropBackup']! as Map),
+              )
+            : null,
+        writtenBackdropModifiedUs: (json['writtenBackdropModifiedUs'] as num?)
+            ?.toInt(),
+        writtenBackdropSourceUrl: json['writtenBackdropSourceUrl'] as String?,
       );
 
   final BookMetadataState state;
@@ -151,15 +162,24 @@ class BookMetadataSnapshot {
   /// 执行前有 override 封面且要求留备份时，那张图的备份路径。
   final String? coverBackupPath;
 
-  /// 执行前条目已有横版背景（有则撤销不清背景——旧图已被同路径覆盖，无从恢复；
-  /// 没有则撤销连这次写入的背景一起清掉）。
+  /// 执行前条目已有横版背景（兼容旧载荷：旧载荷没有 [backdropBackup]，有旧图时
+  /// 撤销不动背景；新载荷带 [backdropBackup] 时按备份精确还原）。
   final bool hadBackdrop;
 
   /// 显示名属于偏好，撤销需同时核对所有实际写入的键的版本，避免改回相同值后误撤。
   final Map<String, int?> titleVersions;
 
-  /// 只有本次新增的横幅才可以随详情撤销。
+  /// 本次写入的横版背景的编码逻辑路径（`StoredPath.encode()`）。
   final String? writtenBackdrop;
+
+  /// 执行前已有横版背景且要求留备份时的快照（含共用图 / 来源锁标记，BUG-6325）。
+  final ItemImageBackup? backdropBackup;
+
+  /// 本次写入横版背景落盘后的文件修改时间微秒戳，用于同路径覆盖下的条件撤销判定。
+  final int? writtenBackdropModifiedUs;
+
+  /// 本次写入横版背景的 `sourceUrl`。
+  final String? writtenBackdropSourceUrl;
 
   Map<String, Object?> toJson() => <String, Object?>{
     'state': state.toJson(),
@@ -167,6 +187,9 @@ class BookMetadataSnapshot {
     'hadBackdrop': hadBackdrop,
     if (titleVersions.isNotEmpty) 'titleVersions': titleVersions,
     'writtenBackdrop': ?writtenBackdrop,
+    if (backdropBackup != null) 'backdropBackup': backdropBackup!.toJson(),
+    'writtenBackdropModifiedUs': ?writtenBackdropModifiedUs,
+    'writtenBackdropSourceUrl': ?writtenBackdropSourceUrl,
   };
 }
 
@@ -206,15 +229,18 @@ class BookMetadataScrapeFacade {
     BookCoverDownloader? downloadImage,
     DateTime Function() now = DateTime.now,
     RakutenBooksCredentials? rakuten,
+    Directory? itemImagesDirectory,
   }) : _injected = scraper,
        _download = downloadImage ?? _defaultDownload,
        _now = now,
-       _rakuten = rakuten;
+       _rakuten = rakuten,
+       _itemImagesDirectory = itemImagesDirectory;
 
   final BookMetadataScraper? _injected;
   final BookCoverDownloader _download;
   final DateTime Function() _now;
   final RakutenBooksCredentials? _rakuten;
+  final Directory? _itemImagesDirectory;
   BookMetadataScraper? _owned;
 
   BookMetadataScraper get _scraper =>
@@ -563,6 +589,9 @@ class BookMetadataScrapeFacade {
     final String? trimmedTitle = title?.trim();
     String? backupPath;
     String? writtenBackdrop;
+    ItemImageBackup? backdropBackup;
+    int? writtenBackdropModifiedUs;
+    String? writtenBackdropSourceUrl;
     late final BookMetadataState beforeState;
     late final bool hadBackdrop;
     // 先在一个事务中抓取实际写入的元数据与版本。后续图像下载可能很慢，
@@ -622,12 +651,28 @@ class BookMetadataScrapeFacade {
         backupPath = null;
       }
     }
-    if (details != null && itemKey != null) {
+    if (details != null &&
+        itemKey != null &&
+        (backdrop != null || details.backdropUrl != null)) {
       // 资料先落（简介 / 评分 / 标签本身就够画系列色块）；横版图下载失败只记日志，
       // 不让整次写回失败——封面 / 书名已经写进去了。横版图走刮削口径：用户在
       // 「横幅…」里选过的不被覆盖（v187 段 8 来源锁）。
+      // 换图之前先备份现在那张（BUG-6325）：备份不下来就不换，撤不回来的图不动。
       final ItemScrapeStore store = _itemStore(appModel.database);
       try {
+        if (keepBackup) {
+          final Directory backupDir = _backdropBackupDir(appModel);
+          await _pruneBackups(backupDir);
+          backdropBackup = await store.backupImage(
+            itemKey,
+            MediaImageKind.backdrop,
+            backupDir,
+          );
+          if (backdropBackup != null) {
+            // 复制沿用源文件的修改时间，保留期却按备份建立的时刻算。
+            await File(backdropBackup.path).setLastModified(_now());
+          }
+        }
         if (backdrop != null) {
           writtenBackdrop = await store.writeScrapedImageFromFile(
             itemKey,
@@ -649,16 +694,35 @@ class BookMetadataScrapeFacade {
           stack,
         );
       }
+      if (writtenBackdrop == null) {
+        if (backdropBackup != null) {
+          await _deleteQuietly(backdropBackup.path);
+          backdropBackup = null;
+        }
+      } else {
+        final FileStat stat = File(writtenBackdrop).statSync();
+        if (stat.type == FileSystemEntityType.file) {
+          writtenBackdropModifiedUs = stat.modified.microsecondsSinceEpoch;
+        }
+        writtenBackdropSourceUrl = details.backdropUrl;
+      }
     }
     return BookMetadataApplyResult(
       before: BookMetadataSnapshot(
         state: beforeState,
         coverBackupPath: backupPath,
-        hadBackdrop: hadBackdrop,
+        // 留了备份的写回按备份说话：旧行的文件早已不在时没有东西可还原，撤销就是
+        // 清掉这次写的。
+        hadBackdrop: keepBackup && writtenBackdrop != null
+            ? backdropBackup != null
+            : hadBackdrop,
         titleVersions: titleVersions,
         writtenBackdrop: rootRegistry
             .toStoredNullable(writtenBackdrop)
             ?.encode(),
+        backdropBackup: backdropBackup,
+        writtenBackdropModifiedUs: writtenBackdropModifiedUs,
+        writtenBackdropSourceUrl: writtenBackdropSourceUrl,
       ),
       after: BookMetadataState(
         overrideTitle: applied.contains(BookMetadataField.title)
@@ -744,6 +808,34 @@ class BookMetadataScrapeFacade {
     Set<BookMetadataField> fields,
   ) async {
     final MediaSource source = item.getMediaSource(appModel: appModel);
+    // 先核验要恢复的备份文件仍在，避免动了一半磁盘文件后才失败。
+    final ItemScrapeKey? detailsItemKey =
+        fields.contains(BookMetadataField.details)
+        ? await itemScrapeKeyForBook(appModel.database, item)
+        : null;
+    if (fields.contains(BookMetadataField.cover) &&
+        snapshot.state.coverSha != null) {
+      final String? backup = snapshot.coverBackupPath;
+      if (backup == null || !File(backup).existsSync()) {
+        throw StateError('封面备份已不在（超过 ${backupRetention.inDays} 天会被清理）');
+      }
+    }
+    if (detailsItemKey != null &&
+        snapshot.writtenBackdrop != null &&
+        snapshot.backdropBackup != null) {
+      final ItemImageBackup backup = snapshot.backdropBackup!;
+      final ItemImageRow? currentBackdrop = await _itemStore(
+        appModel.database,
+      ).firstImage(detailsItemKey, MediaImageKind.backdrop);
+      if (_matchesWrittenBackdrop(currentBackdrop, snapshot) &&
+          (!p.isWithin(
+                platformPathKey(_backdropBackupDir(appModel).path),
+                platformPathKey(backup.path),
+              ) ||
+              !File(backup.path).existsSync())) {
+        throw StateError('横幅备份已不在（超过 ${backupRetention.inDays} 天会被清理）');
+      }
+    }
     if (fields.contains(BookMetadataField.cover)) {
       final String? backup = snapshot.coverBackupPath;
       if (snapshot.state.coverSha == null) {
@@ -754,17 +846,15 @@ class BookMetadataScrapeFacade {
           file: null,
           clearOverrideImage: true,
         );
-      } else if (backup != null && File(backup).existsSync()) {
+      } else {
         await MediaCoverService.applyBookCoverOverride(
           appModel: appModel,
           mediaSource: source,
           item: item,
-          file: File(backup),
+          file: File(backup!),
           clearOverrideImage: false,
         );
         await _deleteQuietly(backup);
-      } else {
-        throw StateError('封面备份已不在（超过 ${backupRetention.inDays} 天会被清理）');
       }
     }
     if (fields.contains(BookMetadataField.title)) {
@@ -781,38 +871,79 @@ class BookMetadataScrapeFacade {
       );
     }
     if (fields.contains(BookMetadataField.details)) {
-      final ItemScrapeKey? itemKey = await itemScrapeKeyForBook(
-        appModel.database,
-        item,
-      );
-      if (itemKey != null) {
+      if (detailsItemKey != null) {
+        final ItemScrapeStore store = _itemStore(appModel.database);
         final Map<String, Object?>? previous = snapshot.state.details;
         if (previous == null) {
           await appModel.database.deleteItemScrapeMeta(
-            itemKey.mediaType,
-            itemKey.entryKey,
+            detailsItemKey.mediaType,
+            detailsItemKey.entryKey,
           );
         } else {
           // 原样写回（含字段锁）：撤销不该被现有的锁挡住。
-          await _itemStore(
-            appModel.database,
-          ).restoreMeta(itemKey, itemScrapeDetailsFromJson(previous));
-        }
-        // 撤销的是刮削写回：只清刮削来的横版图，用户之后选的横幅保留。
-        if (!snapshot.hadBackdrop && snapshot.writtenBackdrop != null) {
-          await _itemStore(appModel.database).clearScrapedImage(
-            itemKey,
-            MediaImageKind.backdrop,
-            when: (ItemImageRow? current) =>
-                current?.path.encode() == snapshot.writtenBackdrop,
+          await store.restoreMeta(
+            detailsItemKey,
+            itemScrapeDetailsFromJson(previous),
           );
+        }
+        // BUG-6325：撤销写回横版图（仅当前行仍匹配本次写入时还原或清除，用户之后选的保留）。
+        if (snapshot.writtenBackdrop != null) {
+          final ItemImageBackup? backup = snapshot.backdropBackup;
+          if (backup != null) {
+            await store.restoreImageIfCurrent(
+              detailsItemKey,
+              MediaImageKind.backdrop,
+              backup,
+              when: (ItemImageRow? current) =>
+                  _matchesWrittenBackdrop(current, snapshot),
+            );
+          } else if (!snapshot.hadBackdrop) {
+            await store.restoreImageIfCurrent(
+              detailsItemKey,
+              MediaImageKind.backdrop,
+              null,
+              when: (ItemImageRow? current) =>
+                  _matchesWrittenBackdrop(current, snapshot),
+            );
+          }
         }
       }
     }
   }
 
-  ItemScrapeStore _itemStore(FushiDatabase db) =>
-      ItemScrapeStore(db, downloadImage: _download, now: _now);
+  ItemScrapeStore _itemStore(FushiDatabase db) => ItemScrapeStore(
+    db,
+    imagesDirectory: _itemImagesDirectory,
+    downloadImage: _download,
+    now: _now,
+  );
+
+  static Directory _backdropBackupDir(AppModel appModel) => Directory(
+    p.join(appModel.thumbnailsDirectory.path, 'undo_backups', 'item_images'),
+  );
+
+  static bool _matchesWrittenBackdrop(
+    ItemImageRow? current,
+    BookMetadataSnapshot snapshot,
+  ) {
+    if (current == null || current.userChosen) return false;
+    if (current.path.encode() != snapshot.writtenBackdrop) return false;
+    if (snapshot.writtenBackdropSourceUrl != null &&
+        current.sourceUrl != snapshot.writtenBackdropSourceUrl) {
+      return false;
+    }
+    if (snapshot.writtenBackdropModifiedUs != null) {
+      final String? local = rootRegistry.tryResolve(current.path);
+      if (local == null) return false;
+      final FileStat stat = File(local).statSync();
+      if (stat.type != FileSystemEntityType.file ||
+          stat.modified.microsecondsSinceEpoch !=
+              snapshot.writtenBackdropModifiedUs) {
+        return false;
+      }
+    }
+    return true;
+  }
 
   /// 关闭自建的 scraper（注入的不关）。
   void close() {
