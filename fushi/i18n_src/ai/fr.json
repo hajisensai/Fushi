@@ -37,6 +37,7 @@
   "ai_agent_remote_not_ready": "$device n'est pas encore prêt. Réessayez dans un instant.",
   "ai_agent_remote_unreachable": "Impossible de joindre $device, l'appareil d'exécution des téléchargements.",
   "ai_agent_remote_unsupported": "$device ne peut pas exécuter l'assistant IA. Mettez à jour Fushi sur cet appareil.",
+  "ai_agent_reply_truncated": "Cette réponse a été coupée à la limite de sortie. Envoyez « continue » pour obtenir la suite.",
   "ai_agent_risk_irreversible": "Irréversible",
   "ai_agent_screen_image_chip": "Capture d'écran",
   "ai_agent_screen_text_chip": "Texte de l'écran (${n} caractères)",

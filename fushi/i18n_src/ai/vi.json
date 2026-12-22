@@ -37,6 +37,7 @@
   "ai_agent_remote_not_ready": "$device chưa sẵn sàng. Hãy thử lại sau giây lát.",
   "ai_agent_remote_unreachable": "Không kết nối được $device, thiết bị thực thi tải xuống.",
   "ai_agent_remote_unsupported": "$device không chạy được trợ lý AI. Hãy cập nhật Fushi trên thiết bị đó.",
+  "ai_agent_reply_truncated": "Câu trả lời này bị cắt do đạt giới hạn đầu ra. Gửi “tiếp tục” để nhận phần còn lại.",
   "ai_agent_risk_irreversible": "Không thể hoàn tác",
   "ai_agent_screen_image_chip": "Ảnh chụp màn hình",
   "ai_agent_screen_text_chip": "Văn bản trên màn hình (${n} ký tự)",

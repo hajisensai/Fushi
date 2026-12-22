@@ -37,6 +37,7 @@
   "ai_agent_remote_not_ready": "$device ist noch nicht bereit. Versuche es gleich noch einmal.",
   "ai_agent_remote_unreachable": "$device, das Ausführungsgerät für Downloads, ist nicht erreichbar.",
   "ai_agent_remote_unsupported": "$device kann den KI-Assistenten nicht ausführen. Aktualisiere Fushi auf diesem Gerät.",
+  "ai_agent_reply_truncated": "Diese Antwort wurde am Ausgabelimit abgeschnitten. Sende „weiter“, um den Rest zu erhalten.",
   "ai_agent_risk_irreversible": "Nicht rückgängig zu machen",
   "ai_agent_screen_image_chip": "Screenshot",
   "ai_agent_screen_text_chip": "Bildschirmtext (${n} Zeichen)",

@@ -37,6 +37,7 @@
   "ai_agent_remote_not_ready": "$device가 아직 준비되지 않았습니다. 잠시 후 다시 시도하세요.",
   "ai_agent_remote_unreachable": "다운로드 실행 기기인 $device에 연결할 수 없습니다.",
   "ai_agent_remote_unsupported": "$device에서 AI 어시스턴트를 실행할 수 없습니다. 해당 기기의 Fushi를 업데이트하세요.",
+  "ai_agent_reply_truncated": "출력 한도에 도달해 답변이 중간에 끊겼습니다. \"계속\"이라고 보내면 이어서 작성합니다.",
   "ai_agent_risk_irreversible": "되돌릴 수 없음",
   "ai_agent_screen_image_chip": "스크린샷",
   "ai_agent_screen_text_chip": "화면 텍스트 (${n}자)",

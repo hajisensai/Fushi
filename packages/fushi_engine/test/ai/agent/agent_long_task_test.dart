@@ -518,6 +518,34 @@ void main() {
     });
   });
 
+  test('正文写到输出上限被截断：留下半截回复，后面跟一条「没写完」通知；正常结束没有', () async {
+    for (final String stop in <String>['max_tokens', 'length', 'MAX_TOKENS']) {
+      final AgentSession session = _session(
+        _Llm(<AiChatTurn>[
+          AiChatTurn(
+            text: 'half',
+            toolCalls: const <AiChatToolCall>[],
+            stopReason: stop,
+          ),
+          const AiChatTurn(
+            text: 'rest',
+            toolCalls: <AiChatToolCall>[],
+            stopReason: 'end_turn',
+          ),
+        ]),
+        _Toolbox(),
+      );
+      await session.send('write');
+      expect(session.entries[1].text, 'half');
+      expect(session.entries.last.kind, AgentEntryKind.notice);
+      expect(session.entries.last.errorCode, AgentStopCode.replyTruncated);
+
+      await session.send('continue');
+      expect(session.entries.last.kind, AgentEntryKind.assistant);
+      expect(session.entries.last.text, 'rest');
+    }
+  });
+
   group('会话 token 上限 maxSessionTokens（BUG-5365）', () {
     AiChatTurn costly(AiChatTurn turn, int tokens) => AiChatTurn(
       text: turn.text,

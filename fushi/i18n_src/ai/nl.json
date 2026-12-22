@@ -37,6 +37,7 @@
   "ai_agent_remote_not_ready": "$device is nog niet gereed. Probeer het zo opnieuw.",
   "ai_agent_remote_unreachable": "Kan $device, het apparaat dat downloads uitvoert, niet bereiken.",
   "ai_agent_remote_unsupported": "$device kan de AI-assistent niet uitvoeren. Werk Fushi op dat apparaat bij.",
+  "ai_agent_reply_truncated": "Dit antwoord is afgekapt bij de uitvoerlimiet. Stuur “ga verder” voor de rest.",
   "ai_agent_risk_irreversible": "Kan niet ongedaan worden gemaakt",
   "ai_agent_screen_image_chip": "Schermafbeelding",
   "ai_agent_screen_text_chip": "Schermtekst (${n} tekens)",

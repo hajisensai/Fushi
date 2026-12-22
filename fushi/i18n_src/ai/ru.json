@@ -37,6 +37,7 @@
   "ai_agent_remote_not_ready": "$device ещё не готово. Повторите попытку чуть позже.",
   "ai_agent_remote_unreachable": "Не удаётся связаться с $device — устройством выполнения загрузок.",
   "ai_agent_remote_unsupported": "$device не может запускать ИИ-ассистента. Обновите Fushi на том устройстве.",
+  "ai_agent_reply_truncated": "Ответ обрезан: достигнут лимит вывода. Отправьте «продолжай», чтобы получить остальное.",
   "ai_agent_risk_irreversible": "Нельзя отменить",
   "ai_agent_screen_image_chip": "Снимок экрана",
   "ai_agent_screen_text_chip": "Текст с экрана (символов: ${n})",

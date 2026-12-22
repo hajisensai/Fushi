@@ -216,8 +216,10 @@ bool isAiChatStopRefusal(String? stopReason) =>
       (AiWireProtocol p) => p.adapter.refusalStopReasons.contains(stopReason),
     );
 
-/// 一轮应答能不能交给调用方：拒答（不论有没有正文）→ [kAiRefusalCode]；正文为空
-/// 且没有工具调用 → [aiChatEmptyReplyFailure]；否则 null。直连三家协议与互联主机
+/// 一轮应答能不能交给调用方：拒答（不论有没有正文）→ [kAiRefusalCode]；带工具
+/// 调用却被截断 → [kAiOutputLimitCode]（参数可能只写了半截，照着执行会拿空参数 /
+/// 残缺参数去跑写操作，BUG-6288）；正文为空且没有工具调用 →
+/// [aiChatEmptyReplyFailure]；否则 null。直连三家协议与互联主机
 /// 转发的 complete / chat 四条路径共用这一个判据。
 AiChatFailure? aiChatReplyFailure({
   required String text,
@@ -226,6 +228,9 @@ AiChatFailure? aiChatReplyFailure({
 }) {
   if (isAiChatStopRefusal(stopReason)) {
     return const AiChatFailure(kAiRefusalCode);
+  }
+  if (hasToolCalls && isAiChatStopTruncated(stopReason)) {
+    return const AiChatFailure(kAiOutputLimitCode);
   }
   if (text.trim().isEmpty && !hasToolCalls) {
     return aiChatEmptyReplyFailure(stopReason);

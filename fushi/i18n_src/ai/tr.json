@@ -37,6 +37,7 @@
   "ai_agent_remote_not_ready": "$device henüz hazır değil. Birazdan tekrar deneyin.",
   "ai_agent_remote_unreachable": "İndirme yürütme cihazı olan $device cihazına ulaşılamıyor.",
   "ai_agent_remote_unsupported": "$device yapay zeka asistanını çalıştıramıyor. O cihazda Fushi'yi güncelleyin.",
+  "ai_agent_reply_truncated": "Bu yanıt çıktı sınırında kesildi. Kalanını almak için “devam et” yazıp gönder.",
   "ai_agent_risk_irreversible": "Geri alınamaz",
   "ai_agent_screen_image_chip": "Ekran görüntüsü",
   "ai_agent_screen_text_chip": "Ekran metni (${n} karakter)",

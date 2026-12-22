@@ -37,6 +37,7 @@
   "ai_agent_remote_not_ready": "$device はまだ準備ができていません。しばらくしてからもう一度お試しください。",
   "ai_agent_remote_unreachable": "ダウンロード実行デバイスの $device に接続できません。",
   "ai_agent_remote_unsupported": "$device では AI アシスタントを実行できません。そのデバイスの Fushi を更新してください。",
+  "ai_agent_reply_truncated": "回答は出力上限に達したため途中で切れています。「続けて」と送ると続きを書きます。",
   "ai_agent_risk_irreversible": "元に戻せません",
   "ai_agent_screen_image_chip": "スクリーンショット",
   "ai_agent_screen_text_chip": "画面テキスト（${n} 文字）",

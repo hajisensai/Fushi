@@ -355,7 +355,7 @@ class AnthropicWireAdapter implements AiWireAdapter {
 ///
 /// 块按类型通用地拼：`text_delta` 接 `text`、`thinking_delta` 接 `thinking`、
 /// `signature_delta` 接 `signature`、`citations_delta` 追加进 `citations`、
-/// `input_json_delta` 攒齐后在 `content_block_stop` 解成 `input`。思考块因此与
+/// `input_json_delta` 攒到流末再解成 `input`（见 [finish]：停止原因在块之后才到）。思考块因此与
 /// 非流式逐字相同（签名完整），回放（[AnthropicWireAdapter.parseReplayContent]）不受影响。
 class _AnthropicStreamAccumulator implements AiWireStreamAccumulator {
   Map<Object?, Object?>? _message;
@@ -398,18 +398,6 @@ class _AnthropicStreamAccumulator implements AiWireStreamAccumulator {
           () => <Object?, Object?>{},
         );
         return _applyDelta(index, block, delta);
-      case 'content_block_stop':
-        final Object? index = data['index'];
-        if (index is! int) return false;
-        final StringBuffer? json = _partialJson.remove(index);
-        final Map<Object?, Object?>? block = _blocks[index];
-        if (json != null && block != null) {
-          final String raw = json.toString();
-          block['input'] = raw.trim().isEmpty
-              ? <String, Object?>{}
-              : jsonDecode(raw);
-        }
-        return false;
       case 'message_delta':
         final Object? delta = data['delta'];
         if (delta is Map) {
@@ -427,7 +415,7 @@ class _AnthropicStreamAccumulator implements AiWireStreamAccumulator {
         }
         return false;
       default:
-        // message_stop、ping 与日后新增的事件：没有要拼的内容。
+        // content_block_stop、message_stop、ping 与日后新增的事件：没有要拼的内容。
         return false;
     }
   }
@@ -489,6 +477,15 @@ class _AnthropicStreamAccumulator implements AiWireStreamAccumulator {
   Map<Object?, Object?> finish() {
     final Map<Object?, Object?>? message = _message;
     if (message == null) return <Object?, Object?>{};
+    // 输出到上限时参数会断在半截：这里不解，调用层按停止原因报 `output_limit`、
+    // 不把调用交出去（BUG-6288）。没截断却解不开才是坏应答（抛 FormatException）。
+    final bool truncated = message['stop_reason'] == 'max_tokens';
+    for (final MapEntry<int, StringBuffer> e in _partialJson.entries) {
+      final String raw = e.value.toString();
+      _blocks[e.key]?['input'] = truncated || raw.trim().isEmpty
+          ? <String, Object?>{}
+          : jsonDecode(raw);
+    }
     final List<int> order = _blocks.keys.toList()..sort();
     return <Object?, Object?>{
       ...message,
