@@ -864,6 +864,9 @@ class AudiobookPlaybackCoordinator {
 
   int _effectiveMs(int posMs) => (posMs - _facts.delayMs).clamp(0, 1 << 30);
 
+  /// 最佳已知位置在句子时间轴上的毫秒数：本类按位置取句 / 判屏的唯一取数出口。
+  int _effectiveMsAt(BestKnownPositionMs at) => _effectiveMs(at.sinkMs);
+
   // ── 会话生命周期 ────────────────────────────────────────────────────────────
 
   /// 换书（`load`）：上一本书的协调状态全部作废（主播放器的按住账连同欠的续播一起
@@ -1749,7 +1752,7 @@ class AudiobookPlaybackCoordinator {
     return textLeadsAudioLeftPage(
       cue: cue,
       fileIndex: at.fileIndex,
-      effectiveMs: _effectiveMs(at.sinkMs), // 汇点：按位置判音频在不在本屏。
+      effectiveMs: _effectiveMsAt(at), // 按位置判音频在不在本屏。
       bounds: bounds,
     );
   }
@@ -1779,7 +1782,7 @@ class AudiobookPlaybackCoordinator {
     final TextLeadsPageDecision decision = decideTextLeadsPageChange(
       audioOnPage: textLeadsAudioOnPage(
         fileIndex: at.fileIndex,
-        effectiveMs: _effectiveMs(at.sinkMs), // 汇点：按位置判句在不在本屏。
+        effectiveMs: _effectiveMsAt(at), // 按位置判句在不在本屏。
         bounds: bounds,
       ),
       pausedAtPageEnd: pausedAtPageEnd,
@@ -1906,7 +1909,7 @@ class AudiobookPlaybackCoordinator {
     final int idx = AudiobookCueIndex.allBookIndexAt(
       cues: _allBookCues,
       audioFileIndex: at.fileIndex,
-      effectiveMs: _effectiveMs(at.sinkMs), // 汇点：按位置取句。
+      effectiveMs: _effectiveMsAt(at), // 按位置取句。
     );
     return idx >= 0 ? _allBookCues[idx] : _currentCue;
   }
@@ -1947,7 +1950,7 @@ class AudiobookPlaybackCoordinator {
     if (fileCues.isEmpty) return _currentCue;
     return AudiobookCueIndex.displayCueFor(
       cues: fileCues,
-      effectiveMs: _effectiveMs(at.sinkMs), // 汇点：按位置取显示句。
+      effectiveMs: _effectiveMsAt(at), // 按位置取显示句。
     );
   }
 }

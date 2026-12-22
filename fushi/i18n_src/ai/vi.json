@@ -116,7 +116,7 @@
   "ai_error_relay_unavailable": "Thiết bị này không kết nối được máy chủ interconnect để dùng AI",
   "ai_error_timeout": "The model did not finish its reply in time. A local model may be too slow for this task: try a smaller or faster one",
   "ai_error_unauthorized": "API key bị từ chối",
-  "ai_error_unexpected": "Something went wrong. See the error log for details",
+  "ai_error_unexpected": "Đã xảy ra sự cố. Xem nhật ký lỗi để biết chi tiết",
   "ai_error_unsupported_protocol": "Giao thức của nhà cung cấp này không có endpoint phiên âm (hãy dùng nhà cung cấp tương thích OpenAI)",
   "ai_feature_acquire": "Tải bằng AI",
   "ai_feature_acquire_summary": "Hãy nói với AI điều bạn muốn — video, hoặc sách, manga và game trong Duyệt › Khám phá. Nó phân tích yêu cầu và chọn tác phẩm cùng phiên bản phù hợp; video sau đó được tải hoặc đăng ký, còn các loại phương tiện khác cần bạn xác nhận cho từng lượt tải.",

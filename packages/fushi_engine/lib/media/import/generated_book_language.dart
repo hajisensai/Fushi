@@ -14,8 +14,8 @@
 ///    `media.metadata.language`、在线源插件语言、网页 `<html lang>`）；
 /// 3. 字幕 / 文本自己的证据：文件名语言标记（`book.zh.srt`、`[CHS]`，[fileNameLanguageTag]）
 ///    与正文文字判定（[detectSubtitleTextLanguage]），两者按字幕域既有的合成规则
-///    [resolveSubtitleEvidenceLanguage] 合并——文字判得出就信文字（文件名标签常是错的），
-///    拉丁系只判得出 `en` 时信标签；
+///    [resolveSubtitleEvidenceLanguage] 合并——文字只判得出书写系统：标签的语言就用这种
+///    书写系统时信标签（乌克兰语、法语、`zh-Hant`），不符时信文字（文件名标签常是错的）；
 /// 4. 都没有 → null = 未知：`dc:language` 写 `und`、文档不标 `lang`、不落库，阅读器开书时
 ///    按当前 Profile 的默认内容语言兜底（`resolveContentLanguage` 的全局默认档）。默认内容
 ///    语言**不**烤进书里：它是读的时候的偏好，换 Profile / 改默认后应当跟着变。
@@ -28,8 +28,6 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_evidenc
     show detectSubtitleTextLanguage, resolveSubtitleEvidenceLanguage;
 import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart'
     show normalizeSubtitleLanguageCode;
-import 'package:fushi_engine/models/content_language.dart'
-    show contentLanguageKey;
 import 'package:path/path.dart' as p;
 
 /// 调用方手上关于一本待生成的书的语言证据（文字判定由生成器拿正文做）。
@@ -68,8 +66,11 @@ final class BookLanguageEvidence {
 const int _kSampleChars = 20000;
 
 final RegExp _markup = RegExp(r'<[^>]*>');
+final RegExp _whitespace = RegExp(r'\s+');
 
-/// 见 library doc。[sampleText] 是要生成的正文（字幕 cue 文本 / TXT 全文，HTML 标签会剥掉）。
+/// 见 library doc。[sampleText] 是要生成的**正文文字**（字幕 cue 文本 / 解析后的各段正文），
+/// 按需逐段取。源码不行：HTML 的 `<style>` / `<script>` 内容会占满取样，解析过的文档用
+/// `xhtmlReadableText` 取。文字里残留的行内标记（cue 的 `<font …>`）会剥掉。
 /// 返回 BCP 47 标签；null = 语言未知（生成器写 `und`、不标 `lang`）。
 String? resolveGeneratedBookLanguage(
   BookLanguageEvidence evidence, {
@@ -87,8 +88,6 @@ String? resolveGeneratedBookLanguage(
   // 没有标签时文字只判得出 `en` = 「拉丁字母」：法 / 德 / 西语也是这个结果，标成英文会把
   // 查词带到英文词典上，不如按未知交给默认内容语言。
   if (tagged == null && detected == 'en') return null;
-  // 标签与文字是同一种语言时留标签：它可能带着文字判不出的 script（`zh-Hant`）。
-  if (tagged != null && contentLanguageKey(tagged) == detected) return tagged;
   return resolveSubtitleEvidenceLanguage(tagged: tagged, detected: detected);
 }
 
@@ -124,7 +123,11 @@ List<String> _sample(Iterable<String> texts) {
     final String head = text.length > budget * 4
         ? text.substring(0, budget * 4)
         : text;
-    final String plain = head.replaceAll(_markup, ' ');
+    // 空白不是证据：排版缩进不许吃掉取样额度。
+    final String plain = head
+        .replaceAll(_markup, ' ')
+        .replaceAll(_whitespace, ' ');
+    if (plain.isEmpty || plain == ' ') continue;
     final String taken = plain.length > budget
         ? plain.substring(0, budget)
         : plain;
@@ -209,4 +212,10 @@ const List<(String, String)> _kLanguageNames = <(String, String)>[
   ('polish', 'pl'),
   ('українська', 'uk'),
   ('ukrainian', 'uk'),
+  ('български', 'bg'),
+  ('bulgarian', 'bg'),
+  ('српски', 'sr'),
+  ('serbian', 'sr'),
+  ('فارسی', 'fa'),
+  ('persian', 'fa'),
 ];

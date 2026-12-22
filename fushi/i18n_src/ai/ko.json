@@ -116,7 +116,7 @@
   "ai_error_relay_unavailable": "이 기기는 AI용 연동 호스트에 연결할 수 없습니다",
   "ai_error_timeout": "The model did not finish its reply in time. A local model may be too slow for this task: try a smaller or faster one",
   "ai_error_unauthorized": "API 키가 거부되었습니다",
-  "ai_error_unexpected": "Something went wrong. See the error log for details",
+  "ai_error_unexpected": "문제가 발생했습니다. 자세한 내용은 오류 로그를 확인하세요",
   "ai_error_unsupported_protocol": "이 제공자의 프로토콜에는 전사 엔드포인트가 없습니다(OpenAI 호환 제공자를 사용하세요)",
   "ai_feature_acquire": "AI 다운로드",
   "ai_feature_acquire_summary": "원하는 것을 AI에게 알려 주세요. 비디오, 또는 찾아보기 › 발견의 책, 만화, 게임이 해당됩니다. 요청을 분석해 알맞은 작품과 버전을 고르며, 비디오는 다운로드하거나 구독하고 다른 미디어는 다운로드마다 확인이 필요합니다.",

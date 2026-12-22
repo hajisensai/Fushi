@@ -10,6 +10,7 @@
 /// 端到端（BUG-5948：桌面标了读完，手机只拿到位置）。
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
@@ -21,8 +22,10 @@ import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_module_gate.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
+import 'package:fushi/src/sync/sync_state_apply_lock.dart';
 import 'package:fushi/src/updates/update_feed_service.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/media_path_probe.dart';
 import 'package:fushi_engine/sync/aggregate_peer_snapshot_cache.dart';
 import 'package:fushi_engine/sync/kinds/host_capability.dart';
 import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
@@ -630,6 +633,52 @@ void main() {
     });
 
     test('文件箱：同上', () => roundTrip(() => FakeSyncBackend(store)));
+  });
+
+  test('视频归档标记：等网络盘答原件在不在时，不占同步状态锁', () async {
+    final FushiDatabase desk = memDb();
+    final FushiDatabase phone = memDb();
+    final File kept = File(p.join(work.path, 'lib', 'other.mkv'));
+    await kept.create(recursive: true);
+    for (final FushiDatabase db in <FushiDatabase>[desk, phone]) {
+      await db.upsertVideoBook(
+        VideoBooksCompanion.insert(
+          bookUid: 'video/movie',
+          title: 'movie',
+          videoPath: rootRegistry.toStored(
+            p.join(work.path, 'lib', 'movie.mkv'),
+          ),
+        ),
+      );
+    }
+    await desk.markVideoBooksArchived(<String>['video/movie'], 5, share: true);
+    const Set<SyncKindId> marks = <SyncKindId>{SyncKindId.videoArchiveMarks};
+    await run(desk, FakeSyncBackend(store), 'desk', marks);
+
+    final Completer<void> asked = Completer<void>();
+    final Completer<bool> stat = Completer<bool>();
+    debugOverrideMediaPathExists((String _) {
+      if (!asked.isCompleted) asked.complete();
+      return stat.future;
+    });
+    addTearDown(() => debugOverrideMediaPathExists(null));
+    final Future<SyncRunReport> syncing = run(
+      phone,
+      FakeSyncBackend(store),
+      'phone',
+      marks,
+    );
+    await Future.any(<Future<void>>[asked.future, syncing]);
+    expect(asked.isCompleted, isTrue, reason: '原件在不在要经有界异步探测');
+    await runExclusiveWithSyncStateApply(
+      () async {},
+    ).timeout(const Duration(seconds: 1));
+    expect(stat.isCompleted, isFalse);
+    stat.complete(false);
+    final SyncRunReport report = await syncing;
+    expect(report.errors, isEmpty, reason: report.errors.join(' | '));
+    expect(report.videoArchiveMarksApplied, 2, reason: '并入 1 + 落到条目 1');
+    expect((await phone.getVideoBookByBookUid('video/movie'))!.archivedAt, 5);
   });
 
   group('书的读完标记（BUG-5948）', () {

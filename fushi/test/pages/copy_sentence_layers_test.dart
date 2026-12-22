@@ -1,5 +1,6 @@
 // tests-for-changes: fushi/lib/**
 
+import 'package:analyzer/dart/ast/ast.dart' show Expression, MethodInvocation;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -8,6 +9,8 @@ import 'package:fushi/src/pages/implementations/dictionary_page_mixin.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_corpus.dart';
 
 class _Host with DictionaryPageMixin {
@@ -87,12 +90,21 @@ void main() {
   });
 
   test('每处 onCopySentence 接线都经 copyHandlerOf，不自己给恒非空的回调', () {
-    final RegExp wiring = RegExp(r'\bonCopySentence:\s*([\w.]+)');
     final List<String> found = <String>[];
     final List<String> bad = <String>[];
     for (final SourceFile file in dartSourcesUnder('lib')) {
-      for (final RegExpMatch m in wiring.allMatches(file.masked)) {
-        final String value = m.group(1)!;
+      if (!file.masked.contains('onCopySentence:')) continue;
+      for (final Expression e in namedArgumentNodes(
+        DartSource.file(file.path).unit,
+        'onCopySentence',
+      )) {
+        final String value = switch (e) {
+          MethodInvocation(:final methodName) =>
+            isBareCall(e)
+                ? methodName.name
+                : '${receiverOf(e)}.${methodName.name}',
+          _ => e.toSource(),
+        };
         found.add('${file.path}: $value');
         if (value != 'PopupSentenceBridge.copyHandlerOf' &&
             value != 'copySentenceHandlerForLayer' &&

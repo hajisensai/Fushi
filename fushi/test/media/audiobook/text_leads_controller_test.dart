@@ -93,6 +93,9 @@ void main() {
     final (AudiobookPlayerController c, _HangingAudioPlayer player) =
         await setUpPlaying();
     await c.onReaderPageBounds(page1);
+    // 平台位置与手动 tick 对齐：停播那一下 just_audio 会按平台位置补发一次位置。
+    player.emitPosition(0, const Duration(milliseconds: 1100));
+    await pumpEventQueue();
     c.debugUpdateCueForPosition(1100);
     expect(c.currentCue, same(cues[1]));
     expect(c.coordinator.textLeadsPageStopTick(1520), isTrue);

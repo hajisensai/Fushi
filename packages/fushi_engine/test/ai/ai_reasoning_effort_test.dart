@@ -369,7 +369,7 @@ void main() {
         effort: AiReasoningEffort.none,
         baseUrl: baseUrl,
       ).toJson()..remove('reasoningEffort');
-      return AiProviderConfig.fromJson(json)!;
+      return AiProviderConfig.fromJson(json);
     }
 
     test('旧配置缺字段：读回「关闭」，键与升级前逐字相同', () {

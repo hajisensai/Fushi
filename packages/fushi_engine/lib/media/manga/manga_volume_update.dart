@@ -9,7 +9,6 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:drift/drift.dart';
 import 'package:fushi_audio/fushi_audio_core.dart'
@@ -125,6 +124,15 @@ MangaPageRelocation carryMangaVolumeState({
     final int? old = oldOfNew[i];
     if (old != null && newPages[i].id == oldPages[old].id) {
       _keepModifiedTime(from: oldPages[old].file, to: newPages[i].file);
+    }
+  }
+  // 逐页缓存与整卷 OCR 收尾都按「页名 + 大小 + 修改时间」认页（[MangaOcrPageKey]）。
+  // 换过的图偏偏三样全同（等尺寸的无压缩图、整包同一时刻解出来的文件顺次改名）时，
+  // 旧图的文字会被当成它的：这里已经逐字节比过，给它换一个修改时间。
+  for (int i = 0; i < newPages.length; i++) {
+    final int? sameName = oldById[newPages[i].id];
+    if (sameName != null && oldOfNew[i] != sameName) {
+      _separateFrom(oldPages[sameName], newPages[i]);
     }
   }
   // 3. 同名、图换过：同一个位置，只供进度 / 书签对应。
@@ -268,6 +276,18 @@ final class _PageFile {
       a.closeSync();
     }
   }
+}
+
+/// [to] 与同名旧页 [from] 不是同一张图：大小、修改时间也都相同时把 [to] 的修改时间
+/// 往后挪一点。挪不动就抛（这次更新作罢、书保持旧版本），不放一张会被认错的图进去。
+void _separateFrom(_PageFile from, _PageFile to) {
+  if (to.size < 0 || to.size != from.size) return;
+  final DateTime modified = to.file.lastModifiedSync();
+  if (modified.millisecondsSinceEpoch !=
+      from.file.lastModifiedSync().millisecondsSinceEpoch) {
+    return;
+  }
+  to.file.setLastModifiedSync(modified.add(const Duration(seconds: 2)));
 }
 
 /// 改不了修改时间只是逐页缓存不命中（那一页要重认），不影响内容。

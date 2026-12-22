@@ -11,6 +11,8 @@ import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/manga/manga_json_writeback.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
+import '../../helpers/dart_decl_ast.dart';
+
 String _mangaJson() {
   return jsonEncode(<String, Object?>{
     'ocr': <String, Object?>{
@@ -158,10 +160,32 @@ void main() {
       // 2026-09-12 起阅读器不再写任何 manga.json（在线几何回填 / 章节引导重写随
       // 「先下载再读」一起删除）；章 manga.json 由下载服务落盘。
       'lib/src/media/manga/download/manga_download_service.dart',
+    ];
+    // 整卷 OCR 结果只有一个落盘口（persistMangaOcrResult：锁内读-合并-写）。绕过它就
+    // 会漏掉「识别期间页图换过」的核对，把旧图的字写到同名新图上（BUG-6329）。
+    const List<String> ocrResultWriters = <String>[
       'lib/src/media/manga/manga_ocr_wizard_dialog.dart',
-      // BUG-2449：整卷 OCR 的完成落盘随任务所有权搬到了注册表。
       'lib/src/media/manga/ocr/manga_ocr_job_registry.dart',
     ];
+
+    test('整卷 OCR 结果都经 persistMangaOcrResult，且它整段在锁内', () {
+      for (final String path in ocrResultWriters) {
+        final String body = File(path).readAsStringSync();
+        expect(body, contains('persistMangaOcrResult('), reason: path);
+        expect(
+          body,
+          isNot(contains('writeMangaJsonAtomically(')),
+          reason: '$path 不得绕过 persistMangaOcrResult 自己落盘',
+        );
+      }
+      final String fn = DartSource.file(
+        'lib/src/media/manga/manga_json_writeback.dart',
+      ).bodyCode('persistMangaOcrResult');
+      final int lock = fn.indexOf('runExclusiveOnMangaJson');
+      expect(lock, greaterThan(0));
+      expect(fn.indexOf('mergeMangaOcrResult('), greaterThan(lock));
+      expect(fn.indexOf('writeMangaJsonAtomically('), greaterThan(lock));
+    });
 
     test('每处 writeMangaJsonAtomically 调用都由 runExclusiveOnMangaJson 包住', () {
       for (final String path in consumers) {
@@ -224,10 +248,8 @@ void main() {
       ).readAsStringSync();
       final int at = body.indexOf('MangaStorage.kMangaJsonFileName');
       expect(at, greaterThan(0));
-      // 书根 manga.json 的那处落盘必须紧跟锁 + 原子写，而不是自己拼 .tmp。
       final String after = body.substring(at, at + 400);
-      expect(after, contains('runExclusiveOnMangaJson'));
-      expect(after, contains('writeMangaJsonAtomically'));
+      expect(after, contains('persistMangaOcrResult('));
       expect(after, isNot(contains('.tmp')));
     });
   });

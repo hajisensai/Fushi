@@ -1,0 +1,6 @@
+## BUG-6337 · 视频归档标记落地时在主 isolate、同步状态锁内同步探测原件，网络盘卡住就连界面和互联 host 一起冻结
+- **报告**：2026-12-22（独立审查读码指出，BUG-3756 / BUG-5605 同类）
+- **真实性**：✅ 真 bug（读码 + 假网络盘用例复现；未在真实卡住的网络盘上实测）。根因（修前行号）：`packages/fushi_engine/lib/media/video/video_archive_sync.dart:232` 的 `existsSync`、`:248` 的 `listSync` 与 `isPathInDetachedSubtree` 对每条同步来的归档标记逐集同步看用户原件；两个调用面都把它放在同步状态窄锁里——client 侧 `fushi/lib/src/sync/sync_orchestrator/manifest_sync.part.dart` 的 `_LwwManifestRound.mergeLocked`，host 侧 `packages/fushi_engine/lib/sync/local_library_host_service/sync_state.part.dart` 的 `mergeManifestBody` 与 `_mergeLwwManifest`。打开已归档条目的 `unarchiveVideoIfOriginalPresent` 同样同步探测。
+- **[x] ① 已修复** — 探测全部走 `media_path_probe.dart` 的有界异步三态（新增同类的目录探测 `probeMediaDirectory`，与文件探测共用同卷并发上限与卡住标记）；卷没答复就是 unknown，这一轮不判。`LwwManifestKind.settle` 的契约改为锁外调用，三处调用点都移到放锁之后；落库沿用判定前读的 `basis` 逐条核对，等的期间账本变过的跳过。同卷逐条、不同卷并行：一个卷卡住只等一次超时。覆写 `settle` 的只有视频归档标记这一个种类，通知已读等其余清单种类没有看文件的收尾。
+- **[x] ② 已加自动化测试** — `packages/fushi_engine/test/media/video/video_archive_sync_probe_test.dart`（零同步文件调用、host 两条并入路径等网络盘时不持锁、卷不答复不判、等待期间本机的决定不被覆盖；旧代码上变红）；`fushi/test/sync/manifest_sync_kernel_test.dart` 钉 client 侧锁外探测；`fushi/test/build/video_playback_sync_io_guard_test.dart` 第 1 层把 `video_archive_sync.dart` 收进「整份文件禁同步文件 IO」。
+- **备注**：库扫描对账（`video_library_prune.dart` / `book_library_prune.dart`）仍用同步的 `isPathInDetachedSubtree`，不在同步状态锁内，本次未改。

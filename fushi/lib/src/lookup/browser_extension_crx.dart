@@ -1,11 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:fushi_compute/fushi_compute.dart' show FushiComputeCrypto;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:fushi_engine/leaderboard/leaderboard_identity.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart'
     show nativeDeflatedArchiveFile;
@@ -44,7 +44,9 @@ Future<File> writeBrowserExtensionCrx({
 }) async {
   final LeaderboardIdentity identity = await _loadOrCreateKey(keyFile);
   final String directory = extensionDirectory.path;
-  final Uint8List zip = await Isolate.run(() => _zipDirectory(directory));
+  final Uint8List zip = await runIsolateWithRoots<Uint8List>(
+    () => _zipDirectory(directory),
+  );
   final File out = File(browserExtensionCrxPath(directory));
   await out.writeAsBytes(buildCrx3(zip: zip, identity: identity), flush: true);
   return out;

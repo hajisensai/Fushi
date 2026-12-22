@@ -77,9 +77,9 @@ void main() {
           MangaOcrPageFile(file: page, relativeUrl: '001.png'),
         ],
       );
-      await cache.write(
+      await cache.fill(
         0,
-        const OcrPageResult(
+        () async => const OcrPageResult(
           pageIndex: 0,
           imageWidth: 4,
           imageHeight: 4,

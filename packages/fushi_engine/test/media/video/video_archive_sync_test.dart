@@ -228,13 +228,13 @@ void main() {
     await send(a.db, b.db);
     expect(await archivedAt(b.db), isNull);
     expect(
-      probeVideoOriginals(<String>[
+      await probeVideoOriginals(<String>[
         p.join(temp.path, 'nowhere', 'x.mkv'),
       ], sourceRoot: p.join(temp.path, 'nowhere')),
       VideoOriginalPresence.unknown,
     );
     expect(
-      probeVideoOriginals(const <String>[]),
+      await probeVideoOriginals(const <String>[]),
       VideoOriginalPresence.unknown,
     );
   });

@@ -7,6 +7,7 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/diagnostic/diagnostic.dart';
 import 'package:analyzer_testing/analysis_rule/analysis_rule.dart'
     show PackageBuilder;
+import 'package:fushi_lints/src/ledger/ledger.dart' show Allowance;
 import 'package:fushi_lints/src/ledger/seek_landing_guess.dart';
 import 'package:fushi_lints/src/ledger/seek_target_unwrap.dart';
 import 'package:fushi_lints/src/rules/seek_landing_guess.dart';
@@ -408,30 +409,19 @@ int f(BestKnownPositionMs p, BestKnownPositionMs? q, Object o) {
     },
     // 账上登记的文件按额度放行。
     'allowance_exact_clean': (_UnwrapTest t) async {
-      const String src = '''
-import 'package:fushi_core/src/utils/seek_target.dart';
-
-int f(BestKnownPositionMs a, BestKnownPositionMs b, BestKnownPositionMs c) =>
-    a.sinkMs + b.sinkMs + c.sinkMs;
-''';
-      final String path = t.writePackageFile(_coordinatorFile, src);
+      final String path = t.writePackageFile(
+        _coordinatorFile,
+        _sinkReads(_coordinatorAllowance),
+      );
       await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[]);
     },
     // 多读一处，这个文件的读全部报出（额度不自动涨）。
     'allowance_overflow_reported': (_UnwrapTest t) async {
-      const String src = '''
-import 'package:fushi_core/src/utils/seek_target.dart';
-
-int f(BestKnownPositionMs a, BestKnownPositionMs b, BestKnownPositionMs c) =>
-    a.sinkMs + b.sinkMs + c.sinkMs;
-int g(BestKnownPositionMs d) => d.sinkMs;
-''';
+      final String src = _sinkReads(_coordinatorAllowance + 1);
       final String path = t.writePackageFile(_coordinatorFile, src);
       await t.assertDiagnosticsInFile(path, <ExpectedDiagnostic>[
-        t.lintAt(src, 'sinkMs + b', length: 6),
-        t.lintAt(src, 'sinkMs + c', length: 6),
-        t.lintAt(src, 'sinkMs;', length: 6),
-        t.lintAt(src, 'sinkMs;', occurrence: 1, length: 6),
+        for (int i = 0; i <= _coordinatorAllowance; i++)
+          t.lintAt(src, 'sinkMs;', occurrence: i, length: 6),
       ]);
     },
   });
@@ -443,8 +433,23 @@ const String _videoFile = 'lib/src/media/video/seek_target_probe.dart';
 /// fushi_audio 里、seek 规则作用域外的文件。
 const String _audioFile = 'lib/src/audiobook/seek_target_probe.dart';
 
-/// 取数登记账上有 3 处 `bestKnownSink` 额度的文件（fushi_audio，有声书协调器）。
+/// 取数登记账上有 `bestKnownSink` 额度的文件（fushi_audio，有声书协调器）。
 const String _coordinatorFile = 'lib/src/audiobook/playback_coordinator.dart';
+
+/// [_coordinatorFile] 现在的额度，直接读账本：额度随代码增减时这组用例不用跟着改。
+final int _coordinatorAllowance = SeekTargetUnwrap.ledger.allowances
+    .singleWhere(
+      (Allowance a) => a.path == 'packages/fushi_audio/$_coordinatorFile',
+    )
+    .count;
+
+/// 恰好读 [count] 处 `sinkMs` 的源码。
+String _sinkReads(int count) => <String>[
+  "import 'package:fushi_core/src/utils/seek_target.dart';",
+  '',
+  for (int i = 0; i < count; i++) 'int f$i(BestKnownPositionMs a) => a.sinkMs;',
+  '',
+].join('\n');
 
 /// 真实的 `packages/fushi_core/lib/src/utils/seek_target.dart`（测试的工作目录是
 /// `packages/fushi_lints`）：类型边界按仓库里的那份断言，不另抄一份。

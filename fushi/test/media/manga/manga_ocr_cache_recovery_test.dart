@@ -34,10 +34,10 @@ void main() {
     'recovers partial local and Lens pages without replacing formal OCR',
     () async {
       final MangaOcrFilePageCache local = _localCache(temporary, pages);
-      await local.write(0, _localResult(pageIndex: 0, text: '本地'));
+      await local.fill(0, () async => _localResult(pageIndex: 0, text: '本地'));
 
       final MangaOcrImagePageCache lens = _lensCache(temporary);
-      await lens.write(1, _page(pages[1].relativeUrl, 'Lens'));
+      await lens.fill(1, () async => _page(pages[1].relativeUrl, 'Lens'));
 
       final MokuroPayload formal = MokuroPayload(
         images: <MokuroImage>[
@@ -64,11 +64,11 @@ void main() {
     'uses newest valid engine cache and ignores stale fingerprints',
     () async {
       final MangaOcrImagePageCache lens = _lensCache(temporary);
-      await lens.write(0, _page(pages[0].relativeUrl, '旧 Lens'));
+      await lens.fill(0, () async => _page(pages[0].relativeUrl, '旧 Lens'));
       await Future<void>.delayed(const Duration(milliseconds: 20));
       final MangaOcrFilePageCache local = _localCache(temporary, pages);
-      await local.write(0, _localResult(pageIndex: 0, text: '新本地'));
-      await local.write(1, _localResult(pageIndex: 1, text: '即将失效'));
+      await local.fill(0, () async => _localResult(pageIndex: 0, text: '新本地'));
+      await local.fill(1, () async => _localResult(pageIndex: 1, text: '即将失效'));
       await pages[1].file.writeAsBytes(<int>[9, 9, 9], flush: true);
 
       final MangaOcrCacheRecovery recovery = await recoverCachedMangaOcr(
@@ -96,9 +96,9 @@ void main() {
     'without a local engine signature only language caches recover',
     () async {
       final MangaOcrFilePageCache local = _localCache(temporary, pages);
-      await local.write(0, _localResult(pageIndex: 0, text: '本地'));
+      await local.fill(0, () async => _localResult(pageIndex: 0, text: '本地'));
       final MangaOcrImagePageCache lens = _lensCache(temporary);
-      await lens.write(1, _page(pages[1].relativeUrl, 'Lens'));
+      await lens.fill(1, () async => _page(pages[1].relativeUrl, 'Lens'));
 
       final MangaOcrCacheRecovery recovery = await recoverCachedMangaOcr(
         managedDirectory: temporary.path,
@@ -128,7 +128,7 @@ void main() {
         pages,
         signature: oldSignature,
       );
-      await stale.write(0, _localResult(pageIndex: 0, text: '旧模型'));
+      await stale.fill(0, () async => _localResult(pageIndex: 0, text: '旧模型'));
 
       final MangaOcrCacheRecovery recovery = await recoverCachedMangaOcr(
         managedDirectory: temporary.path,
@@ -169,7 +169,7 @@ void main() {
       temporary,
       MangaOcrEngineId.systemOcr.languageSignature('ja'),
     );
-    await system.write(1, _page(pages[1].relativeUrl, 'システム'));
+    await system.fill(1, () async => _page(pages[1].relativeUrl, 'システム'));
 
     final MangaOcrCacheRecovery recovery = await recoverCachedMangaOcr(
       managedDirectory: temporary.path,
@@ -196,7 +196,7 @@ void main() {
       await _pageJsonCache(
         temporary,
         retired,
-      ).write(0, _page(pages[0].relativeUrl, '旧版'));
+      ).fill(0, () async => _page(pages[0].relativeUrl, '旧版'));
     }
 
     final MangaOcrCacheRecovery recovery = await recoverCachedMangaOcr(
@@ -242,7 +242,7 @@ void main() {
 
   test('recovers pages cached by a non-Japanese Lens run', () async {
     final MangaOcrImagePageCache lens = _lensCache(temporary, language: 'en');
-    await lens.write(0, _page(pages[0].relativeUrl, 'Hello world'));
+    await lens.fill(0, () async => _page(pages[0].relativeUrl, 'Hello world'));
 
     final MokuroPayload formal = MokuroPayload(
       images: <MokuroImage>[
@@ -305,7 +305,7 @@ void main() {
         await _pageJsonCache(
           temporary,
           system,
-        ).write(0, _page(pages[0].relativeUrl, '過期システム'));
+        ).fill(0, () async => _page(pages[0].relativeUrl, '過期システム'));
         await touch(system, 0, formalAt.subtract(const Duration(hours: 1)));
 
         final MangaOcrCacheRecovery recovery = await recoverCachedMangaOcr(
@@ -332,7 +332,7 @@ void main() {
           await _pageJsonCache(
             temporary,
             lens,
-          ).write(0, _page(pages[0].relativeUrl, '同引擎'));
+          ).fill(0, () async => _page(pages[0].relativeUrl, '同引擎'));
           await touch(lens, 0, formalAt.subtract(const Duration(hours: 1)));
 
           final MangaOcrCacheRecovery recovery = await recoverCachedMangaOcr(
@@ -356,11 +356,14 @@ void main() {
         await _pageJsonCache(
           temporary,
           system,
-        ).write(1, _page(pages[1].relativeUrl, '後発システム'));
+        ).fill(1, () async => _page(pages[1].relativeUrl, '後発システム'));
         await touch(system, 1, formalAt.add(const Duration(hours: 1)));
         // 本地模型缓存也走同一判据：比整卷早的不收。
         final MangaOcrFilePageCache local = _localCache(temporary, pages);
-        await local.write(2, _localResult(pageIndex: 2, text: '旧本地'));
+        await local.fill(
+          2,
+          () async => _localResult(pageIndex: 2, text: '旧本地'),
+        );
         await File(
           p.join(
             local.directory.path,
@@ -396,8 +399,8 @@ void main() {
             temporary,
             system,
           );
-          await cache.write(0, _page(pages[0].relativeUrl, '過期'));
-          await cache.write(1, _page(pages[1].relativeUrl, '後発'));
+          await cache.fill(0, () async => _page(pages[0].relativeUrl, '過期'));
+          await cache.fill(1, () async => _page(pages[1].relativeUrl, '後発'));
           await touch(system, 0, formalAt.subtract(const Duration(hours: 1)));
           await touch(system, 1, formalAt.add(const Duration(hours: 1)));
           final File mangaJson = File(_mangaJson(temporary));

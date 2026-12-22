@@ -58,7 +58,7 @@ void main() {
     addTearDown(container.dispose);
     final SrsPickedMedia? media = await container
         .read(srsFieldMediaSourceProvider)
-        .synthesizeSpeech!('にほんご');
+        .synthesizeSpeech!('にほんご', TtsVoiceUse.word);
 
     expect(media, isNull);
     expect(

@@ -97,7 +97,7 @@ void main() {
           pages: pages,
         );
         for (int i = 0; i < pages.length; i++) {
-          await cache.write(i, _page(pages[i].relativeUrl, '旧'));
+          await cache.fill(i, () async => _page(pages[i].relativeUrl, '旧'));
         }
       }
 

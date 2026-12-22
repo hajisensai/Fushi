@@ -174,9 +174,9 @@ void main() {
         ),
       ),
     );
-    await cache.write(
+    await cache.fill(
       0,
-      MokuroImage(
+      () async => MokuroImage(
         url: pages[0].relativeUrl,
         size: const MokuroSize(101, 200),
         blocks: const <MokuroBlock>[
@@ -220,9 +220,9 @@ void main() {
         directory: directory,
         pages: pages,
       );
-      await writer.write(
+      await writer.fill(
         0,
-        MokuroImage(
+        () async => MokuroImage(
           url: pages[0].relativeUrl,
           size: const MokuroSize(101, 200),
           blocks: const <MokuroBlock>[
@@ -295,9 +295,9 @@ void main() {
             utf16End: i + 1,
           ),
     ];
-    await MangaOcrImagePageCache(directory: directory, pages: pages).write(
+    await MangaOcrImagePageCache(directory: directory, pages: pages).fill(
       0,
-      MokuroImage(
+      () async => MokuroImage(
         url: pages[0].relativeUrl,
         size: const MokuroSize(101, 200),
         blocks: <MokuroBlock>[

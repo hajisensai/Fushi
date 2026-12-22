@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/android/app/src/main/**
 import 'dart:io';
 
 import 'package:test/test.dart';

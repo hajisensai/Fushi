@@ -72,6 +72,7 @@ void main() {
                   uid: bookUid,
                   collectionId: playlistCollectionId,
                 )),
+            channelLogo: (_) => null,
             onImport: () async => imports++,
             navigation: const SizedBox.shrink(),
           ),

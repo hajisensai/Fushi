@@ -30,6 +30,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:drift/native.dart';
 import 'package:path/path.dart' as p;
 import '../../helpers/glass_unwrap.dart';
+import '../../helpers/pump_real_until.dart';
 
 /// 移动端形态的内置服务：平台不支持（远程是唯一可用引擎）。
 class _UnsupportedOcrService implements MangaOcrService {
@@ -136,6 +137,14 @@ void main() {
     if (imageDir.existsSync()) imageDir.deleteSync(recursive: true);
   });
 
+  /// 点了「开始」之后等远端任务真的起来：起跑前要先拍页图快照（真实 IO）。
+  Future<void> runStarted(WidgetTester tester, _FakeRemoteRunner remote) =>
+      pumpRealUntil(
+        tester,
+        () => remote.controller != null,
+        what: 'the remote OCR run is subscribed',
+      );
+
   Future<String? Function()> pumpWizard(
     WidgetTester tester, {
     required _FakeRemoteRunner remote,
@@ -212,7 +221,7 @@ void main() {
       isNotNull,
     );
     await tester.tap(runBtn);
-    await tester.pump();
+    await runStarted(tester, remote);
     expect(remote.lastImageDir, imageDir.path);
 
     // 上传阶段文案。
@@ -431,7 +440,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.tap(find.widgetWithText(FilledButton, t.manga_ocr_wizard_run));
-    await tester.pump();
+    await runStarted(tester, remote);
     remote.controller!.add(
       const MangaOcrRemoteEvent.uploading(done: 1, total: 3),
     );
@@ -471,7 +480,7 @@ void main() {
       await tester.tap(
         find.widgetWithText(FilledButton, t.manga_ocr_wizard_run),
       );
-      await tester.pump();
+      await runStarted(tester, remote);
       remote.controller!.addError(
         const MangaOcrRemoteException('models_not_ready'),
       );

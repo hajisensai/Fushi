@@ -209,14 +209,14 @@ Map<String, Object?>? _rootStrip(String renderJson) {
   );
   expect(root['id'], 'global-lookup-root');
   final String js = '${root['entriesJs']}${root['renderJs']}';
-  // 渲染负载里的 JS 一个赋值一行：取 `window.__fushiSourceStrip = <json>;` 的 json。
-  const String marker = 'window.__fushiSourceStrip = ';
+  return _windowJson(js, '__fushiSourceStrip');
+}
+
+/// 渲染负载里的 JS 一个赋值一行：取 `window.<name> = <json>;` 的 json。
+Map<String, Object?>? _windowJson(String js, String name) {
+  final String marker = 'window.$name = ';
   final int at = js.indexOf(marker);
-  expect(
-    at,
-    greaterThanOrEqualTo(0),
-    reason: 'renderJs 必须每次都写 __fushiSourceStrip',
-  );
+  expect(at, greaterThanOrEqualTo(0), reason: 'renderJs 必须每次都写 $name');
   final int start = at + marker.length;
   final String line = js.substring(start, js.indexOf('\n', start));
   expect(line, endsWith(';'));
@@ -233,12 +233,7 @@ Map<String, Object?>? _rootNotice(String renderJson) {
     (payload['popups'] as List<Object?>).first as Map,
   );
   final String js = '${root['entriesJs']}${root['renderJs']}';
-  final RegExpMatch? match = RegExp(
-    r'window\.__fushiNotice = (.*);\n',
-  ).firstMatch(js);
-  expect(match, isNotNull, reason: 'renderJs 必须每次都写 __fushiNotice');
-  final Object? decoded = jsonDecode(match!.group(1)!);
-  return decoded == null ? null : Map<String, Object?>.from(decoded as Map);
+  return _windowJson(js, '__fushiNotice');
 }
 
 ({String source, int routeEpoch, int lookupEpoch}) _beginRoute(String json) {

@@ -104,14 +104,17 @@ class TextToEpub {
     String? author,
     String extension = 'txt',
   }) {
-    final String? bookLanguage = resolveGeneratedBookLanguage(
-      language,
-      sampleText: <String>[content],
-    );
-    final List<String> chapters = _splitIntoChapters(
+    final List<XhtmlNode> blocks = _parseBlocks(
       content,
       extension.toLowerCase(),
     );
+    // Sample the parsed body, never the source: an HTML head full of CSS /
+    // scripts would drown the text.
+    final String? bookLanguage = resolveGeneratedBookLanguage(
+      language,
+      sampleText: xhtmlReadableText(blocks),
+    );
+    final List<String> chapters = _packChapters(blocks);
 
     final List<String> chapterXhtmls = <String>[
       for (int i = 0; i < chapters.length; i++)
@@ -142,22 +145,14 @@ class TextToEpub {
   // 每章都是良构 XHTML。旧实现只在 `<p` 前切，单换行 / 无换行的 TXT、Markdown
   // 以及只有一个巨大块的 HTML 都会整本落进一章（BUG-5069）。
 
-  static List<String> _splitIntoChapters(String content, String ext) {
-    final List<XhtmlNode> blocks;
-    switch (ext) {
-      case 'html':
-      case 'htm':
-      case 'xhtml':
-        blocks = _htmlBlocks(content);
-        break;
-      case 'md':
-      case 'markdown':
-        blocks = _markdownBlocks(content);
-        break;
-      default:
-        blocks = _plainTextBlocks(content);
-        break;
-    }
+  static List<XhtmlNode> _parseBlocks(String content, String ext) =>
+      switch (ext) {
+        'html' || 'htm' || 'xhtml' => _htmlBlocks(content),
+        'md' || 'markdown' => _markdownBlocks(content),
+        _ => _plainTextBlocks(content),
+      };
+
+  static List<String> _packChapters(List<XhtmlNode> blocks) {
     final List<String> chapters = _packInner(blocks, kMaxCharsPerChapter);
     return chapters.isEmpty ? <String>['<p></p>'] : chapters;
   }
