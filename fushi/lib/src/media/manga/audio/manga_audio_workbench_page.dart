@@ -241,6 +241,7 @@ Future<MangaAudioWorkbenchSnapshot> loadMangaAudioWorkbenchSnapshot(
   return mangaAudioWorkbenchSnapshotOf(
     volume.payload,
     volume.script,
+    language: volume.row.language,
     speakers: mangaAssignableSpeakers(volume),
     seriesVoices: volume.series?.voices,
     stale: volume.freshness == MangaScriptFreshness.needsReannotation,
@@ -256,6 +257,7 @@ Future<MangaAudioWorkbenchSnapshot> loadMangaAudioWorkbenchSnapshot(
 MangaAudioWorkbenchSnapshot mangaAudioWorkbenchSnapshotOf(
   MokuroPayload payload,
   MangaAudioScript script, {
+  required String? language,
   required List<String> speakers,
   required bool stale,
   required bool hasAudio,
@@ -322,7 +324,7 @@ MangaAudioWorkbenchSnapshot mangaAudioWorkbenchSnapshotOf(
         ? MangaScriptCoverage.empty
         : mangaScriptCoverage(script, <List<MokuroBlock>>[
             for (final MokuroImage image in payload.images) image.blocks,
-          ]),
+          ], language: language),
     hasAudio: hasAudio,
     preview: <MangaAudioWorkbenchLine>[
       for (final MangaScriptLine line in audible.take(previewCount))

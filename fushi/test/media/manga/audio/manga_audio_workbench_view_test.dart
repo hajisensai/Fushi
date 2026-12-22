@@ -258,6 +258,29 @@ void main() {
       ],
     );
 
+    test('没进句子的台词块按内容语言认：英文卷的漏念照样报', () {
+      final MokuroPayload english = MokuroPayload(
+        images: <MokuroImage>[
+          MokuroImage(
+            url: '1.jpg',
+            size: MokuroSize(100, 200),
+            blocks: <MokuroBlock>[bubble('WAIT FOR ME!')],
+          ),
+        ],
+      );
+      int speechBlocks(String? language) => mangaAudioWorkbenchSnapshotOf(
+        english,
+        MangaAudioScript(annotatedPages: <int>{0}),
+        language: language,
+        speakers: const <String>[],
+        stale: false,
+        hasAudio: false,
+      ).coverage.speechBlocks;
+      expect(speechBlocks('en'), 1);
+      expect(speechBlocks(null), 1);
+      expect(speechBlocks('ja'), 0);
+    });
+
     test('没进稿的页数用同一份判据；演出稿过期时不报', () {
       MangaAudioScript script() => MangaAudioScript(
         annotatedPages: <int>{1},
@@ -274,6 +297,7 @@ void main() {
         mangaAudioWorkbenchSnapshotOf(
           payload,
           script(),
+          language: null,
           speakers: const <String>[],
           stale: false,
           hasAudio: false,
@@ -284,6 +308,7 @@ void main() {
         mangaAudioWorkbenchSnapshotOf(
           payload,
           script(),
+          language: null,
           speakers: const <String>[],
           stale: true,
           hasAudio: false,

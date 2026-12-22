@@ -26,6 +26,7 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_narrator.dart'
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render_plan.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_renderer.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_coverage.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_unscripted.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart'
@@ -87,6 +88,13 @@ class MangaAudioVolume {
       freshness == MangaScriptFreshness.needsReannotation
       ? const <int>[]
       : mangaUnscriptedPages(script, pageBlocks);
+
+  /// 已标注的页上没归进任何一句的文字块（[mangaScriptCoverage]，按本卷的内容语言分像
+  /// 台词的与杂讯）。演出稿过期时同样不另报。
+  MangaScriptCoverage get coverage =>
+      freshness == MangaScriptFreshness.needsReannotation
+      ? MangaScriptCoverage.empty
+      : mangaScriptCoverage(script, pageBlocks, language: row.language);
 }
 
 /// 载入一卷；不是本地漫画卷 / `manga.json` 读不出 → null。

@@ -2,26 +2,26 @@
 /// 一个字都不会念，也没有任何提示）。这是这件事的**唯一**判据（[mangaScriptCoverage]）：
 /// `tts script` / `tts page`、控制通道的演出稿摘要、工作台「演出稿」一步都用这一份。
 ///
-/// 与「没进稿的页」（页上有字、整页还没标注过；PR #5419 的 `mangaUnscriptedPages`）互补
-/// 不重叠：那边管整页漏标，这里只看**已标注的页**里漏掉的块。块是不是「该念」与那边同一
-/// 口径：文字不是空白、不是页面印着的注音（注音跟着底本那句念，见 `manga_ruby.dart`）、
-/// 不在该页任何一句的块里（不读类型的句子也算归过：标注判过它不念）。
+/// 与「没进稿的页」（页上有字、整页还没标注过；`mangaUnscriptedPages`）互补
+/// 不重叠：那边管整页漏标，这里只看**已标注的页**里漏掉的块。块是不是「该念」与那边同
+/// 一份判据（[mangaOpenBlocksOnPage]）；不读类型的句子也算归过：标注判过它不念。
 ///
-/// 没归进句子的块里有大量杂讯（页码、拟声词碎片、OCR 认出的拉丁字母乱码），按文字粗分
+/// 没归进句子的块里有大量杂讯（页码、拟声词碎片、OCR 认花的外文乱码），按内容语言粗分
 /// （[MangaUncoveredKind]）：只有 [MangaUncoveredKind.speech] 像台词，界面与摘要先报它；
 /// 其余照样列出，免得启发式误判时用户看不见。这里只报告，不补句子。
 library;
 
-import 'package:fushi_engine/media/manga/manga_ruby.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi_engine/models/content_language.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_unscripted.dart';
 
 /// 没归进句子的块像什么（粗分，按文字判，不看几何）。
 enum MangaUncoveredKind {
-  /// 像台词：至少两个假名 / 汉字 / 韩文字母。
+  /// 像台词：至少两个字母（哪些文字算，按这一卷的内容语言定，见 [mangaSpeechIsCjk]）。
   speech('speech'),
 
-  /// 只有一个假名 / 汉字 / 韩文字母（「ッ」「あ」这类拟声碎片或小字）。
+  /// 只有一个字母（「ッ」「あ」「A」这类拟声碎片或小字）。
   short('short'),
 
   /// 没有字母或数字，全是标点 / 符号（「……」「！？」「♡」）。
@@ -30,8 +30,9 @@ enum MangaUncoveredKind {
   /// 只有数字（与标点）：页码、编号。
   digits('digits'),
 
-  /// 只有拉丁字母（与数字、标点）：多是 OCR 把拟声词 / 花纹认成的乱码。
-  latin('latin');
+  /// 只有内容语言用不到的文字（与数字、标点）：日文 / 中文 / 韩文漫画里的拉丁字母等，
+  /// 多是 OCR 把拟声词 / 花纹认成的乱码。
+  foreign('foreign');
 
   const MangaUncoveredKind(this.wire);
 
@@ -110,42 +111,36 @@ class MangaScriptCoverage {
 }
 
 /// 算 [script] 在 [pageBlocks]（逐页 OCR 块）上的覆盖：只看已标注的页
-/// （[MangaAudioScript.annotatedPages]）；页码越界的标注忽略。
+/// （[MangaAudioScript.annotatedPages]）；页码越界的标注忽略。[language] 是这一卷的内容
+/// 语言（没声明时传 null，按卷里的文字判，见 [mangaSpeechIsCjk]）。
 ///
 /// 调用方先确认演出稿没过期（OCR 重跑过时块下标对不上，整卷要重新标注；见
 /// `MangaAudioScript.freshness`）——过期的稿子算出来的覆盖没有意义。
 MangaScriptCoverage mangaScriptCoverage(
   MangaAudioScript script,
-  List<List<MokuroBlock>> pageBlocks,
-) {
-  final Map<int, Set<int>> claimed = <int, Set<int>>{};
-  for (final MangaScriptLine l in script.lines) {
-    (claimed[l.page] ??= <int>{}).addAll(l.blocks);
-  }
+  List<List<MokuroBlock>> pageBlocks, {
+  required String? language,
+}) {
+  final Map<int, Set<int>> claimed = mangaClaimedBlocksByPage(script);
   final List<int> annotated = <int>[
     for (final int p in script.annotatedPages)
       if (p >= 0 && p < pageBlocks.length) p,
   ]..sort();
+  final bool cjk = mangaSpeechIsCjk(language, pageBlocks);
   final List<MangaUncoveredPage> pages = <MangaUncoveredPage>[];
   for (final int page in annotated) {
     final List<MokuroBlock> blocks = pageBlocks[page];
-    final Set<int> mine = claimed[page] ?? const <int>{};
-    final List<int> open = <int>[
-      for (int b = 0; b < blocks.length; b++)
-        if (!mine.contains(b) && _textOf(blocks[b]).isNotEmpty) b,
-    ];
-    if (open.isEmpty) continue;
-    // 判注音要两两比几何：只在真有没归进句子的块时才算。
-    final MangaPageRuby ruby = detectMangaPageRuby(blocks);
     final List<MangaUncoveredBlock> out = <MangaUncoveredBlock>[
-      for (final int b in open)
-        if (!ruby.isRuby(b))
-          MangaUncoveredBlock(
-            page: page,
-            block: b,
-            text: _textOf(blocks[b]),
-            kind: mangaUncoveredKindOf(_textOf(blocks[b])),
-          ),
+      for (final int b in mangaOpenBlocksOnPage(
+        blocks,
+        claimed[page] ?? const <int>{},
+      ))
+        MangaUncoveredBlock(
+          page: page,
+          block: b,
+          text: _textOf(blocks[b]),
+          kind: mangaUncoveredKindOf(_textOf(blocks[b]), cjk: cjk),
+        ),
     ];
     if (out.isNotEmpty) {
       pages.add(MangaUncoveredPage(page: page, blocks: out));
@@ -156,28 +151,74 @@ MangaScriptCoverage mangaScriptCoverage(
 
 String _textOf(MokuroBlock block) => block.lines.join().trim();
 
-/// 按文字粗分一个没归进句子的块（见 [MangaUncoveredKind]）。
-MangaUncoveredKind mangaUncoveredKindOf(String text) {
-  int script = 0, latin = 0, digits = 0;
-  for (final int rune in text.runes) {
-    if (_isSpeechScript(rune)) {
-      script++;
-    } else if (_isLatinLetter(rune)) {
-      latin++;
-    } else if (_isDigit(rune)) {
-      digits++;
+/// 台词用假名 / 汉字 / 韩文写的内容语言（主语言子标签，见 [contentLanguageKey]）。
+const Set<String> _kCjkLanguages = <String>{
+  'ja',
+  'zh',
+  'ko',
+  'cmn',
+  'yue',
+  'wuu',
+  'nan',
+  'hak',
+  'lzh',
+};
+
+/// 有标签但没说是哪种语言：和没声明一样按文字判。
+const Set<String> _kUndeterminedLanguages = <String>{'mul', 'mis', 'zxx'};
+
+/// 这一卷的台词是不是用假名 / 汉字 / 韩文写的。[language] 声明了就按它；没声明
+/// （本地导入的卷大多没有）时看全卷 OCR 文字里哪一类字母多——日文漫画里零星的拉丁
+/// 字母乱码、英文漫画里没翻译的日文拟声词都改不了多数。
+bool mangaSpeechIsCjk(String? language, List<List<MokuroBlock>> pageBlocks) {
+  final String key = contentLanguageKey(language);
+  if (key.isNotEmpty && !_kUndeterminedLanguages.contains(key)) {
+    return _kCjkLanguages.contains(key);
+  }
+  int cjk = 0, other = 0;
+  for (final List<MokuroBlock> blocks in pageBlocks) {
+    for (final MokuroBlock block in blocks) {
+      final ({int cjk, int other, int digits}) n = _count(_textOf(block));
+      cjk += n.cjk;
+      other += n.other;
     }
   }
-  if (script >= 2) return MangaUncoveredKind.speech;
-  if (script == 1) return MangaUncoveredKind.short;
-  if (latin > 0) return MangaUncoveredKind.latin;
-  if (digits > 0) return MangaUncoveredKind.digits;
+  return cjk >= other;
+}
+
+/// 按文字粗分一个没归进句子的块（见 [MangaUncoveredKind]）。[cjk]：这一卷的台词用
+/// 假名 / 汉字 / 韩文写（[mangaSpeechIsCjk]）——这时别的文字多是认花了的拟声词，算
+/// 杂讯；否则任何文字的字母都算台词（英文、俄文、泰文、阿拉伯文……，以及没翻译的原文）。
+MangaUncoveredKind mangaUncoveredKindOf(String text, {required bool cjk}) {
+  final ({int cjk, int other, int digits}) n = _count(text);
+  final int speech = cjk ? n.cjk : n.cjk + n.other;
+  if (speech >= 2) return MangaUncoveredKind.speech;
+  if (speech == 1) return MangaUncoveredKind.short;
+  if (n.other > 0) return MangaUncoveredKind.foreign;
+  if (n.digits > 0) return MangaUncoveredKind.digits;
   return MangaUncoveredKind.symbols;
 }
 
-/// 假名（含半角片假名）、汉字（含扩展 A 与兼容汉字）、韩文音节 / 字母。长音符「ー」与
+({int cjk, int other, int digits}) _count(String text) {
+  int cjk = 0, other = 0, digits = 0;
+  for (final int rune in text.runes) {
+    if (_isCjkLetter(rune)) {
+      cjk++;
+    } else if (_isDigit(rune)) {
+      digits++;
+    } else if (_letter.hasMatch(String.fromCharCode(rune))) {
+      other++;
+    }
+  }
+  return (cjk: cjk, other: other, digits: digits);
+}
+
+/// 字母（任何文字），不含 \p{Lm}：长音符「ー」单独出现是拟声 / 符号。
+final RegExp _letter = RegExp(r'[\p{Lu}\p{Ll}\p{Lt}\p{Lo}]', unicode: true);
+
+/// 假名（含半角片假名）、汉字（含扩展区与兼容汉字）、韩文音节 / 字母。长音符「ー」与
 /// 中点不算（它们单独出现是拟声 / 符号）。
-bool _isSpeechScript(int r) =>
+bool _isCjkLetter(int r) =>
     (r >= 0x3041 && r <= 0x3096) || // 平假名
     (r >= 0x30A1 && r <= 0x30FA) || // 片假名
     (r >= 0x31F0 && r <= 0x31FF) || // 片假名音标扩展
@@ -185,17 +226,11 @@ bool _isSpeechScript(int r) =>
     (r >= 0x3400 && r <= 0x4DBF) || // CJK 扩展 A
     (r >= 0x4E00 && r <= 0x9FFF) || // CJK 统一汉字
     (r >= 0xF900 && r <= 0xFAFF) || // CJK 兼容汉字
+    (r >= 0x20000 && r <= 0x323AF) || // CJK 扩展 B 及以后
     r == 0x3005 || // 々
     (r >= 0xAC00 && r <= 0xD7A3) || // 韩文音节
     (r >= 0x1100 && r <= 0x11FF) || // 韩文字母
     (r >= 0x3131 && r <= 0x318E); // 韩文兼容字母
-
-bool _isLatinLetter(int r) =>
-    (r >= 0x41 && r <= 0x5A) ||
-    (r >= 0x61 && r <= 0x7A) ||
-    (r >= 0xFF21 && r <= 0xFF3A) || // 全角 A-Z
-    (r >= 0xFF41 && r <= 0xFF5A) || // 全角 a-z
-    (r >= 0xC0 && r <= 0x24F && r != 0xD7 && r != 0xF7);
 
 bool _isDigit(int r) =>
     (r >= 0x30 && r <= 0x39) ||

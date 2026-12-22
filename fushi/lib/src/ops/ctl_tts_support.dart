@@ -538,10 +538,7 @@ Map<String, Object?> ttsMangaScriptSummary(
 /// 已标注的页上没归进任何一句的 OCR 块的摘要：总块数、像台词的块数、有像台词的块的
 /// 页（1 起）。
 Map<String, Object?> ttsMangaCoverageJson(MangaAudioVolume volume) {
-  final MangaScriptCoverage coverage = mangaScriptCoverage(
-    volume.script,
-    volume.pageBlocks,
-  );
+  final MangaScriptCoverage coverage = volume.coverage;
   return <String, Object?>{
     'blocks': coverage.blocks,
     'speechBlocks': coverage.speechBlocks,
@@ -553,18 +550,10 @@ Map<String, Object?> ttsMangaCoverageJson(MangaAudioVolume volume) {
 List<Map<String, Object?>> ttsMangaUncoveredBlocksJson(
   MangaAudioVolume volume,
   int page,
-) {
-  if (volume.freshness == MangaScriptFreshness.needsReannotation) {
-    return const <Map<String, Object?>>[];
-  }
-  return <Map<String, Object?>>[
-    for (final MangaUncoveredBlock b in mangaScriptCoverage(
-      volume.script,
-      volume.pageBlocks,
-    ).blocksOn(page))
-      <String, Object?>{'block': b.block, 'text': b.text, 'kind': b.kind.wire},
-  ];
-}
+) => <Map<String, Object?>>[
+  for (final MangaUncoveredBlock b in volume.coverage.blocksOn(page))
+    <String, Object?>{'block': b.block, 'text': b.text, 'kind': b.kind.wire},
+];
 
 Map<String, String> _kindVoices(MangaAudioScript script, String name) =>
     <String, String>{
