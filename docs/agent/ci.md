@@ -48,7 +48,7 @@ develop 那条被驱逐，下一个 PR run 就 miss 并在自己的 PR 桶里存
 
 - **macOS 不缓存 Flutter SDK**（`setup-fushi-flutter`）：一条 2,022 MB。实测安装步骤命中 38～101 s（中位约 67 s），
   现下 90～119 s，没命中还要再花 28～62 s 回存。Linux 那条（1.6 GB）几十个 job 共用、命中约 25 s，留着；Windows 本来就不缓存。
-- **develop 会存的，PR 一律只读**：`native-fsrs-gate` 的 rust-cache 带 `save-if`，`jammy-gcc14` 只恢复、由 `native-cache-warm.yml` 入库。
+- **develop 会存的，PR 一律只读**：`native-fsrs-gate` 的 rust-cache 带 `save-if`。
   新加缓存先看有没有 develop 生产方，有就照这样写。
 - 上限可以在仓库 Settings › Actions 里调大，超出 10 GB 的部分按占用计费，由所有者决定。先瘦身再调。
 - 这个 10 GB 只管 GitHub。本机与 dist 节点的缓存不受它限制，留得更多：`tool/native_libs.ps1` 每个产物 16 棵源码树、

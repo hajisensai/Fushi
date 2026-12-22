@@ -4,13 +4,6 @@ inputs:
   warm-only:
     description: Populate the cache without installing when all native artifacts exist
     default: 'false'
-outputs:
-  cache-key:
-    description: Exact key of the APT archive cache.
-    value: ${{ steps.packages.outputs.cache-primary-key }}
-  cache-hit:
-    description: Whether the archives were restored from that key.
-    value: ${{ steps.packages.outputs.cache-hit }}
 runs:
   using: composite
   steps:
@@ -29,8 +22,7 @@ runs:
         test -s "$index"
         echo "file=$index" >> "$GITHUB_OUTPUT"
         echo "digest=$(sha256sum "$index" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-    # 只恢复；入库只由 native-cache-warm.yml 在 develop 上做，PR 不在自己的桶里再存一份（每份 64 MB）。
-    - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+    - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       id: packages
       if: ${{ success() }}
       env:

@@ -169,15 +169,6 @@ jobs:
         uses: ./.github/actions/jammy-gcc14
         with:
           warm-only: ${{ steps.torrent_store.outputs.hit == 'true' && steps.p2p_store.outputs.hit == 'true' && steps.anki_sync_store.outputs.hit == 'true' }}
-      - name: Save the APT archives
-        if: ${{ !cancelled() && steps.deps.outcome == 'success' && steps.deps.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        env:
-          FUSHI_CI_CACHE_PRODUCER: deps
-          FUSHI_CI_EFFECT: cache
-        with:
-          path: ${{ runner.temp }}/jammy-gcc14
-          key: ${{ steps.deps.outputs.cache-key }}
       # FFI 真调用测试（与 PR 门同一套）要 Dart；只在真要构建 torrent / p2p 时装。
       - uses: ./.github/actions/setup-fushi-flutter
         id: flutter
