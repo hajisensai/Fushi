@@ -6,6 +6,12 @@
 /// - **一句失败不让整卷失败，也不悄悄跳过**：失败的句子写一段按字数估长的静音占位
 ///   （`placeholder: true`），记进 [CastVoicingLedger]；只有取消与「占位静音都写不出」
 ///   这类整卷级问题才往外抛；
+/// - **但成品不能大半是静音**（判据只在 `tts_unvoiced.dart`，与小说制作同一份）：任务级
+///   引擎失败（凭据 / 额度 / 限流 / 参数配置……）、同一个声音连续
+///   [kTtsUnvoicedAbortStreak] 句失败（按声音分别计，别的声音成功不清零它的连败），或
+///   整卷生成里没配上的比新配上的多，都抛 [TtsRenderStopped] 停下：什么都不提交，旧清单
+///   与它引用的音频原样可播，停下前这次失败的句子照常记账。整卷生成、补回（含按角色换种子
+///   重出）都走这一条；单句换种子本来就把失败原样抛给调用方；
 /// - 重跑时音频没变的句子（文字 / 声音 / 种子 / 整形版本都相同、文件还在）原样沿用，
 ///   不重录；整形版本由后端给（[MangaRenderBackend.shapeVersion]），历史清单没记版本的
 ///   句子按版本不符重出；
@@ -32,15 +38,26 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render_plan.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
+import 'package:fushi_engine/tts/render/tts_unvoiced.dart';
 import 'package:fushi_engine/tts/tts_silence.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 
 /// 一句出不了声的原因（[code] 进未配音账本，界面按它出文案）。
 class MangaLineFailure implements Exception {
-  const MangaLineFailure(this.code, [this.detail]);
+  const MangaLineFailure(this.code, [this.detail])
+    : scope = TtsFailureScope.line;
+
+  /// 引擎失败（码记成 `tts_<码>`），影响范围随失败码（[TtsFailureCode.scope]）：任务级
+  /// 的失败让整次生成停下，不一句句占位下去。
+  MangaLineFailure.tts(TtsFailureCode code, [this.detail])
+    : code = 'tts_${code.name}',
+      scope = code.scope;
 
   final String code;
   final String? detail;
+
+  /// 影响范围：只这一句（占位、记账、接着做）还是整个任务（停下）。
+  final TtsFailureScope scope;
 
   @override
   String toString() => detail == null
@@ -336,6 +353,7 @@ class MangaAudioRenderer {
     final _AudioBatch batch = _AudioBatch(directory);
     // 配上音的句子（沿用或新出），提交时才从账本出账：取消了它们仍是旧清单里的样子。
     final Set<String> resolved = <String>{};
+    final _UnvoicedWatch watch = _UnvoicedWatch();
     int produced = 0;
     int reused = 0;
     int done = 0;
@@ -372,6 +390,7 @@ class MangaAudioRenderer {
               ledger,
               batch,
               resolved,
+              watch,
               cancel,
             );
             if (!results[i]!.placeholder) produced++;
@@ -414,6 +433,10 @@ class MangaAudioRenderer {
         Error.throwWithStackTrace(error, fatalStack ?? StackTrace.current);
       }
       cancel.throwIfCancelled();
+      // 没有哪个声音连败到熔断线，但没配上的比新配上的多：成品大半会是静音，不提交。
+      if (ttsMostlyUnvoiced(failed: watch.counted, voiced: produced)) {
+        throw TtsRenderStopped(kTtsMostlyUnvoicedCode, causes: watch.causes);
+      }
 
       lines = <MangaRenderedLine>[
         for (final MangaRenderedLine? l in results) l!,
@@ -458,6 +481,7 @@ class MangaAudioRenderer {
     CastVoicingLedger ledger,
     _AudioBatch batch,
     Set<String> resolved,
+    _UnvoicedWatch watch,
     TtsRenderCancelToken cancel,
   ) async {
     try {
@@ -468,6 +492,7 @@ class MangaAudioRenderer {
         cancel,
       );
       resolved.add(item.lineId);
+      watch.voiced(item);
       return item.rendered(
         file: r.file,
         durationMs: r.durationMs,
@@ -484,6 +509,7 @@ class MangaAudioRenderer {
         detail: failure.detail,
         now: _now(),
       );
+      watch.failed(item, failure);
       final String file = mangaPlaceholderFileName(item.lineId);
       final File target = File(_pathOf(file));
       int ms = entry.placeholderMs;
@@ -598,7 +624,7 @@ class MangaAudioRenderer {
     return switch (e) {
       MangaLineFailure() => e,
       TtsFailure(:final TtsFailureCode code, :final String? detail) =>
-        MangaLineFailure('tts_${code.name}', detail),
+        MangaLineFailure.tts(code, detail),
       TtsRenderFailure(:final String code, :final String? detail) =>
         MangaLineFailure(code, detail),
       _ => _internal(e, stack),
@@ -664,6 +690,7 @@ class MangaAudioRenderer {
     final _AudioBatch batch = _AudioBatch(directory);
     // 配上音的句子提交时要做的改动（清单 / 演出稿 / 账本），按请求顺序。
     final List<void Function()> commits = <void Function()>[];
+    final _UnvoicedWatch watch = _UnvoicedWatch();
     try {
       if (pending.isNotEmpty) {
         await backend.prepare(items: pending, cancel: cancel);
@@ -680,6 +707,7 @@ class MangaAudioRenderer {
             plan: plan,
             batch: batch,
             commits: commits,
+            watch: watch,
             cancel: cancel,
           ),
           final MangaBackfillStatus status => status,
@@ -771,6 +799,7 @@ class MangaAudioRenderer {
     required _BackfillPlan plan,
     required _AudioBatch batch,
     required List<void Function()> commits,
+    required _UnvoicedWatch watch,
     required TtsRenderCancelToken cancel,
   }) async {
     final _BackfillPlan(
@@ -792,6 +821,7 @@ class MangaAudioRenderer {
       );
       final String shape = backend.shapeVersion;
       final String? direction = await _directionKeyOf(item);
+      watch.voiced(item);
       commits.add(() {
         script.replaceLine(
           req.lineId,
@@ -829,16 +859,17 @@ class MangaAudioRenderer {
       );
       if (req.seed != null && voicedBefore) {
         engineLog.log('MangaAudioRenderer.reroll', failure, StackTrace.current);
-        return MangaBackfillStatus.failed;
+      } else {
+        ledger.recordFailure(
+          lineId: req.lineId,
+          text: text,
+          voice: voice,
+          code: failure.code,
+          detail: failure.detail,
+          now: _now(),
+        );
       }
-      ledger.recordFailure(
-        lineId: req.lineId,
-        text: text,
-        voice: voice,
-        code: failure.code,
-        detail: failure.detail,
-        now: _now(),
-      );
+      watch.failed(item, failure);
       return MangaBackfillStatus.failed;
     }
   }
@@ -1291,4 +1322,53 @@ class _AudioBatch {
     }
     _staged.clear();
   }
+}
+
+/// 一次生成 / 补回里没配上的句子：按声音的熔断（[TtsVoiceBreaker]）+ 失败汇总。判据
+/// 全在 `tts_unvoiced.dart`，这里只把一句的结果喂进去，到线了抛 [TtsRenderStopped]。
+class _UnvoicedWatch {
+  final TtsVoiceBreaker _breaker = TtsVoiceBreaker();
+  final List<({String? voice, String code})> _failures =
+      <({String? voice, String code})>[];
+
+  /// 算进「这次大半没配上」的失败句数（不含与引擎无关的内容问题）。
+  int counted = 0;
+
+  List<TtsUnvoicedCause> get causes => ttsUnvoicedCauses(_failures);
+
+  void voiced(MangaRenderItem item) {
+    if (item.assignedVoice case final String voice) {
+      _breaker.recordSuccess(voice);
+    }
+  }
+
+  /// 记一句失败；任务级失败或这句的声音连败到熔断线时抛 [TtsRenderStopped]。
+  void failed(MangaRenderItem item, MangaLineFailure failure) {
+    final String? voice = item.assignedVoice;
+    _failures.add((voice: voice, code: failure.code));
+    if (failure.scope == TtsFailureScope.task) {
+      throw TtsRenderStopped(
+        failure.code,
+        detail: failure.detail,
+        voice: voice,
+        causes: causes,
+      );
+    }
+    // 没有可念的文字 / 本地音频文件不在：这一句自己的内容问题，与引擎好坏无关。
+    if (_kContentFailures.contains(failure.code)) return;
+    counted++;
+    if (voice != null && _breaker.recordFailure(voice)) {
+      throw TtsRenderStopped(
+        kTtsVoiceFailingCode,
+        detail: voice,
+        voice: voice,
+        causes: causes,
+      );
+    }
+  }
+
+  static const Set<String> _kContentFailures = <String>{
+    'empty_text',
+    'local_audio_missing',
+  };
 }

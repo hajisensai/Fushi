@@ -622,6 +622,8 @@ void main() {
       'clip_source_missing',
       'ffmpeg_missing',
       'line_not_read',
+      'voice_failing',
+      'mostly_unvoiced',
       kMangaAudioDramaFailure,
     ]) {
       expect(

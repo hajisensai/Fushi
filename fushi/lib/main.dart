@@ -42,6 +42,8 @@ import 'package:fushi/src/prefs/pref_providers.dart';
 import 'package:fushi/src/startup/root_app_view.dart';
 import 'package:fushi/src/prefs/app_pref_keys.dart'
     show kDesktopCloseToTrayPref;
+import 'package:fushi/src/media/audiobook/tts/studio/tts_render_job_notices.dart'
+    show registerTtsRenderJobNotices;
 import 'package:fushi/src/media/manga/audio/manga_audio_workbench_page.dart'
     show registerMangaAudioWorkbenchEntry;
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
@@ -429,6 +431,8 @@ void main([List<String> args = const <String>[]]) {
   armStartupStallDeadline();
   // 有声漫画工作台挂到环外入口（书卡菜单 / 侧栏速览经入口打开，见入口文件注释）。
   registerMangaAudioWorkbenchEntry();
+  // 制作任务失败 / 完成但有静音占位时的全局提示（挂到唯一的制作队列上）。
+  registerTtsRenderJobNotices();
   // 桌面端：从 args 里挑出外部打开的视频路径（Windows / Linux runner 传 argv）。
   if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
     final String? videoArg = firstExternalVideoArg(args);

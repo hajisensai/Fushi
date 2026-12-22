@@ -4,8 +4,10 @@
 /// 悄悄跳过：成品里按字数放一段占位静音（[estimatePlaceholderMs]），cue 照常排，账本
 /// （[CastVoicingLedger]）记下这次尝试，之后在制作台补回。
 ///
-/// 例外：整个服务挂了（连续 [kTtsUnvoicedAbortStreak] 句失败、中间一句都没成功）时
-/// 不再一句句占位下去，整个任务按那个失败码失败——那不是「某句没配上」，是引擎不可用。
+/// 例外：某个声音的服务挂了（这个声音连续 `kTtsUnvoicedAbortStreak` 句失败、中间它
+/// 一句都没成功；按声音分别计数）时不再一句句占位下去，整个任务按那个失败码失败——那
+/// 不是「某句没配上」，是引擎不可用。占位 / 熔断 / 汇总的判据与漫画生成共用
+/// `package:fushi_engine/tts/render/tts_unvoiced.dart`。
 library;
 
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
@@ -22,9 +24,6 @@ const String kTtsPlaceholderKeyPrefix = 'unvoiced:';
 /// 占位句在章清单里的键。
 String ttsPlaceholderManifestKey(String key) => '$kTtsPlaceholderKeyPrefix$key';
 
-/// 连续这么多句失败且中间没有一句成功：判定引擎不可用，整个任务失败。
-const int kTtsUnvoicedAbortStreak = 12;
-
 /// 句子的行身份（账本键）：与选角表同一套坐标，不随计划下标平移。
 String ttsSentenceLineId(TtsPlanSentence sentence) =>
     ttsLineKey(sentence.section, sentence.matchStart);
@@ -32,13 +31,6 @@ String ttsSentenceLineId(TtsPlanSentence sentence) =>
 /// 这句实际要念的文字：选角表里手动填写的念法优先，否则计划里的念法。
 String ttsSentenceSpokenText(TtsCast cast, TtsPlanSentence sentence) =>
     cast.sayFor(sentence.section, sentence.matchStart) ?? sentence.spokenText;
-
-/// 一句合成失败能不能占位（而不是让任务失败）：只认引擎报的、影响范围是
-/// [TtsFailureScope.line] 的失败。范围由 [TtsFailureCode.scope] 在每个失败码声明处
-/// 逐一决定（取消 / 限流 / 凭据 / 额度 / 套餐 / 参数配置错都是任务级，占位只会把后面
-/// 一串句子都变成静音）；其它异常（文件系统、程序错误）也不算。
-bool ttsFailureIsPerLine(Object error) =>
-    error is TtsFailure && error.code.scope == TtsFailureScope.line;
 
 /// 记进账本的失败码：引擎失败用 `TtsFailureCode.name`，声音解析失败用制作的错误码。
 String ttsUnvoicedCode(Object error) => switch (error) {
@@ -52,22 +44,6 @@ String? ttsUnvoicedDetail(Object error) => switch (error) {
   TtsRenderFailure(detail: final String? detail) => detail,
   _ => null,
 };
-
-/// 熔断计数：连续失败数，任一成功清零。
-class TtsUnvoicedBreaker {
-  TtsUnvoicedBreaker({this.threshold = kTtsUnvoicedAbortStreak})
-    : assert(threshold > 0);
-
-  final int threshold;
-  int _streak = 0;
-
-  int get streak => _streak;
-
-  void recordSuccess() => _streak = 0;
-
-  /// 记一次失败；返回是否到了熔断线。
-  bool recordFailure() => ++_streak >= threshold;
-}
 
 /// 本次渲染里没配上的一句。
 class TtsUnvoicedLine {

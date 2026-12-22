@@ -8,6 +8,8 @@ import 'package:fushi_engine/tts/providers/openai_compatible_tts_provider.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/render/tts_pause.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
+import 'package:fushi_engine/tts/render/tts_unvoiced.dart'
+    show kTtsMostlyUnvoicedCode, kTtsVoiceFailingCode;
 import 'package:fushi_engine/tts/tts_provider.dart' show kTtsMaxConcurrency;
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
@@ -47,6 +49,10 @@ String ttsRenderFailureText(String? code, [String? detail]) {
       return t.audiobook_studio_failure_verify_failed;
     case 'rate_limited_paused':
       return t.audiobook_studio_failure_rate_limited_paused;
+    case kTtsVoiceFailingCode:
+      return t.audiobook_studio_failure_voice_failing;
+    case kTtsMostlyUnvoicedCode:
+      return t.audiobook_studio_failure_mostly_unvoiced;
     // 漫画有声（任务级与一句级失败码，见 `manga_audio_render_service.dart` /
     // `manga_audio_renderer.dart`）。
     case 'manga_script_empty':
@@ -121,7 +127,10 @@ List<int> ttsStudioConcurrencySegments(int concurrency) {
 /// 任务状态行文案（运行中按阶段带进度）。
 String ttsRenderJobStatusText(TtsRenderJob job) => switch (job.status) {
   TtsRenderJobStatus.queued => t.audiobook_studio_status_queued,
-  TtsRenderJobStatus.done => t.audiobook_studio_status_done,
+  TtsRenderJobStatus.done =>
+    job.unvoiced > 0
+        ? t.audiobook_studio_status_done_unvoiced(n: job.unvoiced)
+        : t.audiobook_studio_status_done,
   TtsRenderJobStatus.cancelled => t.audiobook_studio_status_cancelled,
   TtsRenderJobStatus.failed => t.audiobook_studio_status_failed(
     reason: ttsRenderFailureText(job.error, job.errorDetail),
@@ -143,6 +152,48 @@ String ttsRenderJobStatusText(TtsRenderJob job) => switch (job.status) {
     TtsRenderJobPhase.importing => t.audiobook_studio_phase_importing,
   },
 };
+
+/// 声音 id → 显示名：声音预设 / 声音包分组的名字，找不到时原样显示 id；null（不是合成
+/// 的句子：有声书片段 / 本地音频）显示「—」。
+String Function(String? voice) ttsVoiceLabeler(List<TtsVoicePreset> presets) {
+  final Map<String, String> names = <String, String>{
+    for (final TtsVoicePreset p in presets)
+      if (p.name.trim().isNotEmpty) p.id: p.name,
+  };
+  return (String? voice) => voice == null ? '—' : names[voice] ?? voice;
+}
+
+/// 一类没配上的句子：「声音：N 句 · 原因」（汇总见 `ttsUnvoicedCauses`）。
+String ttsUnvoicedCauseText(
+  TtsUnvoicedCause cause,
+  String Function(String? voice) voiceLabel,
+) => t.audiobook_studio_unvoiced_cause(
+  voice: voiceLabel(cause.voice),
+  n: cause.lines,
+  reason: ttsRenderFailureText(cause.code),
+);
+
+/// 任务结束时要不要提示、提示什么：失败（含因声音一直失败而停下）与「完成但有静音占位」
+/// 要提示，干净完成 / 取消 / 还没结束返回 null。文案带书名、状态与最主要的一类失败。
+({String message, bool error})? ttsRenderJobOutcomeNotice(
+  TtsRenderJob job,
+  String Function(String? voice) voiceLabel,
+) {
+  final bool failed = job.status == TtsRenderJobStatus.failed;
+  final bool silent = job.status == TtsRenderJobStatus.done && job.unvoiced > 0;
+  if (!failed && !silent) return null;
+  final TtsUnvoicedCause? top = job.unvoicedCauses.firstOrNull;
+  final String status = <String>[
+    ttsRenderJobStatusText(job),
+    if (top != null) ttsUnvoicedCauseText(top, voiceLabel),
+  ].join(' · ');
+  return (
+    message: job.title.isEmpty
+        ? status
+        : t.audiobook_studio_job_notice(title: job.title, status: status),
+    error: failed,
+  );
+}
 
 /// 这次因 `unsupportedParameter`（`instructions` / null）失败的任务，哪些 OpenAI 兼容
 /// 声音预设（含被任务 / 选角表 / 系列引用的预设，以及同端点未关 `instructions` 的

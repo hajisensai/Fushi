@@ -19,14 +19,21 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_coverage.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_unscripted.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
+import 'package:fushi_engine/tts/render/tts_unvoiced.dart'
+    show ttsLedgerUnvoicedCauses;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/audiobook/tts/irodori_voice_packs.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart'
+    show ttsVoicingStoreFor;
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_layout.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_text.dart';
@@ -36,7 +43,9 @@ import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
     show showFushiConfirmDialog;
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_package_page.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_review_page.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_workbench_entry.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_script_page.dart';
@@ -138,8 +147,11 @@ class MangaAudioWorkbenchSnapshot {
     this.speakerCount = 0,
     this.assignedSpeakers = 0,
     this.renderedLines = 0,
+    this.silentLines = 0,
+    this.silentCauses = const <TtsUnvoicedCause>[],
     this.hasAudio = false,
     this.preview = const <MangaAudioWorkbenchLine>[],
+    this.coverage = MangaScriptCoverage.empty,
   });
 
   /// 这一卷做不了有声的原因（已本地化，在线章节 / 读不出）；null = 能做。
@@ -171,6 +183,13 @@ class MangaAudioWorkbenchSnapshot {
 
   /// 成品清单里已配上音的句数（不含静音占位）。
   final int renderedLines;
+
+  /// 成品清单里是静音占位（合成失败）的句数，与它们最近一次失败的汇总（账本）。
+  final int silentLines;
+  final List<TtsUnvoicedCause> silentCauses;
+
+  /// 已标注的页上没归进任何一句的 OCR 块（[mangaScriptCoverage]；演出稿过期时为空）。
+  final MangaScriptCoverage coverage;
 
   /// 已登记漫画有声成品（[mangaHasAudio]）。
   final bool hasAudio;
@@ -226,6 +245,9 @@ Future<MangaAudioWorkbenchSnapshot> loadMangaAudioWorkbenchSnapshot(
     seriesVoices: volume.series?.voices,
     stale: volume.freshness == MangaScriptFreshness.needsReannotation,
     manifest: manifest,
+    ledger: manifest == null || manifest.placeholderCount == 0
+        ? null
+        : await ttsVoicingStoreFor(appModel).load(bookKey),
     hasAudio: hasAudio,
   );
 }
@@ -239,6 +261,7 @@ MangaAudioWorkbenchSnapshot mangaAudioWorkbenchSnapshotOf(
   required bool hasAudio,
   CastVoiceAssignment? seriesVoices,
   MangaRenderManifest? manifest,
+  CastVoicingLedger? ledger,
   int previewCount = 6,
 }) {
   int ocrPages = 0, blocks = 0;
@@ -271,6 +294,11 @@ MangaAudioWorkbenchSnapshot mangaAudioWorkbenchSnapshotOf(
   final int rendered = manifest == null
       ? 0
       : manifest.lines.length - manifest.placeholderCount;
+  final List<String> silent = <String>[
+    for (final MangaRenderedLine l
+        in manifest?.lines ?? const <MangaRenderedLine>[])
+      if (l.placeholder) l.lineId,
+  ];
   return MangaAudioWorkbenchSnapshot(
     pageCount: payload.images.length,
     ocrPages: ocrPages,
@@ -286,6 +314,15 @@ MangaAudioWorkbenchSnapshot mangaAudioWorkbenchSnapshotOf(
         )
         .length,
     renderedLines: rendered.clamp(0, audible.length),
+    silentLines: silent.length,
+    silentCauses: ledger == null || silent.isEmpty
+        ? const <TtsUnvoicedCause>[]
+        : ttsLedgerUnvoicedCauses(ledger, silent),
+    coverage: stale
+        ? MangaScriptCoverage.empty
+        : mangaScriptCoverage(script, <List<MokuroBlock>>[
+            for (final MokuroImage image in payload.images) image.blocks,
+          ]),
     hasAudio: hasAudio,
     preview: <MangaAudioWorkbenchLine>[
       for (final MangaScriptLine line in audible.take(previewCount))
@@ -308,6 +345,7 @@ String? mangaAudioWorkbenchStatusText(
       <String>[
         t.manga_audio_workbench_ready,
         if (s.lineCount > 0) lines,
+        if (s.silentLines > 0) t.manga_audio_workbench_silent(n: s.silentLines),
       ].join(' · '),
     );
   }
@@ -498,6 +536,12 @@ class _MangaAudioWorkbenchPageState extends State<MangaAudioWorkbenchPage>
                 return MangaAudioWorkbenchView(
                   snapshot: snapshot,
                   job: _queue.latestFor(widget.bookKey),
+                  voiceLabel: ttsVoiceLabeler(
+                    ttsProductionPresets(
+                      TtsServices.of(widget.appModel.prefsRepo),
+                      widget.appModel,
+                    ),
+                  ),
                   ocrRunning: _ocrRunning,
                   includeAudioSteps: widget.appModel.moduleVisibility.isEnabled(
                     ModuleId.listening,
@@ -521,6 +565,16 @@ class _MangaAudioWorkbenchPageState extends State<MangaAudioWorkbenchPage>
                         context,
                         appModel: widget.appModel,
                         bookKey: widget.bookKey,
+                      ),
+                    ),
+                  ),
+                  onOpenReviewPage: (int page) => unawaited(
+                    _after(
+                      openMangaAudioReviewPage(
+                        context,
+                        appModel: widget.appModel,
+                        bookKey: widget.bookKey,
+                        startPage: page,
                       ),
                     ),
                   ),
@@ -592,11 +646,15 @@ class MangaAudioWorkbenchView extends StatelessWidget {
     this.onManageAudio,
     this.onExportPackage,
     this.onImportPackage,
+    this.onOpenReviewPage,
     this.job,
+    this.voiceLabel = _voiceId,
     this.ocrRunning = false,
     this.includeAudioSteps = true,
     super.key,
   });
+
+  static String _voiceId(String? voice) => voice ?? '—';
 
   final MangaAudioWorkbenchSnapshot snapshot;
   final MangaAudioWorkbenchStep selected;
@@ -624,6 +682,12 @@ class MangaAudioWorkbenchView extends StatelessWidget {
 
   /// 导入有声漫画包；null = 不显示入口。
   final VoidCallback? onImportPackage;
+
+  /// 打开逐页复核并停在第 [page] 页（0 起）：看没归进句子的文字块；null = 行不可点。
+  final ValueChanged<int>? onOpenReviewPage;
+
+  /// 声音 id → 显示名（没配上音的来由里用）。
+  final String Function(String? voice) voiceLabel;
 
   static const String keyPrefix = 'manga-audio-workbench';
 
@@ -669,7 +733,11 @@ class MangaAudioWorkbenchView extends StatelessWidget {
             ? t.manga_audio_stale
             : s.annotatedPages == 0
             ? t.manga_audio_page_not_annotated
-            : _scriptProgress(s),
+            : <String>[
+                _scriptProgress(s),
+                if (s.coverage.speechBlocks > 0)
+                  t.manga_audio_uncovered_count(n: s.coverage.speechBlocks),
+              ].join(' · '),
       MangaAudioWorkbenchStep.voices =>
         s.speakerCount == 0
             ? null
@@ -682,22 +750,29 @@ class MangaAudioWorkbenchView extends StatelessWidget {
             ? ttsRenderJobStatusText(job!)
             : _withUnscripted(
                 s,
-                s.hasAudio
-                    ? t.manga_audio_workbench_ready
-                    : s.renderedLines > 0
-                    ? t.manga_audio_workbench_render_progress(
-                        done: s.renderedLines,
-                        total: s.lineCount,
-                      )
-                    : t.manga_audio_lines_empty,
+                <String>[
+                  if (s.hasAudio)
+                    t.manga_audio_workbench_ready
+                  else if (s.renderedLines > 0)
+                    t.manga_audio_workbench_render_progress(
+                      done: s.renderedLines,
+                      total: s.lineCount,
+                    )
+                  else
+                    t.manga_audio_lines_empty,
+                  if (s.silentLines > 0)
+                    t.manga_audio_workbench_silent(n: s.silentLines),
+                ].join(' · '),
               ),
     };
   }
 
   bool _attention(MangaAudioWorkbenchStep step) => switch (step) {
-    MangaAudioWorkbenchStep.script => snapshot.scriptStale,
+    MangaAudioWorkbenchStep.script =>
+      snapshot.scriptStale || snapshot.coverage.speechBlocks > 0,
     MangaAudioWorkbenchStep.render =>
       job?.status == TtsRenderJobStatus.failed ||
+          snapshot.silentLines > 0 ||
           (snapshot.unscriptedPages > 0 && snapshot.lineCount > 0),
     _ => false,
   };
@@ -850,6 +925,10 @@ class MangaAudioWorkbenchView extends StatelessWidget {
         ],
       ),
       if (s.supported) ..._notices(step),
+      if (step == MangaAudioWorkbenchStep.script &&
+          s.supported &&
+          s.coverage.blocks > 0)
+        _uncoveredSection(),
       if (step == MangaAudioWorkbenchStep.script && s.preview.isNotEmpty)
         AdaptiveSettingsSection(
           key: const ValueKey<String>('$keyPrefix-script-preview'),
@@ -965,8 +1044,57 @@ class MangaAudioWorkbenchView extends StatelessWidget {
       ? t.manga_audio_failure_script_stale
       : null;
 
+  /// 演出稿一步：已标注的页上没归进任何一句的文字块（生成时不会念）。像台词的按页列出，
+  /// 点一页打开逐页复核停在那页；其余（页码、符号、拟声碎片）只给个数。
+  Widget _uncoveredSection() {
+    final MangaScriptCoverage coverage = snapshot.coverage;
+    final int noise = coverage.blocks - coverage.speechBlocks;
+    return AdaptiveSettingsSection(
+      key: const ValueKey<String>('$keyPrefix-uncovered'),
+      title: t.manga_audio_uncovered_title,
+      children: <Widget>[
+        AdaptiveSettingsRow(
+          icon: FushiIcons.warning,
+          showIcon: true,
+          title: coverage.speechBlocks > 0
+              ? t.manga_audio_uncovered_count(n: coverage.speechBlocks)
+              : t.manga_audio_uncovered_none_speech,
+          subtitle: t.manga_audio_uncovered_hint,
+          subtitleMaxLines: 4,
+        ),
+        for (final MangaUncoveredPage page in coverage.pages)
+          if (page.speech.isNotEmpty)
+            AdaptiveSettingsRow(
+              key: ValueKey<String>('$keyPrefix-uncovered-page-${page.page}'),
+              title: t.manga_audio_uncovered_page(
+                page: page.page + 1,
+                n: page.speech.length,
+              ),
+              subtitle: <String>[
+                for (final MangaUncoveredBlock b in page.speech) '「${b.text}」',
+              ].join(' '),
+              subtitleMaxLines: 3,
+              onTap: onOpenReviewPage == null
+                  ? null
+                  : () => onOpenReviewPage!(page.page),
+            ),
+        if (noise > 0)
+          AdaptiveSettingsRow(
+            key: const ValueKey<String>('$keyPrefix-uncovered-noise'),
+            title: t.manga_audio_uncovered_noise(n: noise),
+            titleMaxLines: 3,
+          ),
+      ],
+    );
+  }
+
   List<Widget> _notices(MangaAudioWorkbenchStep step) {
     final MangaAudioWorkbenchSnapshot s = snapshot;
+    if (step == MangaAudioWorkbenchStep.render &&
+        s.lineCount > 0 &&
+        !s.scriptStale) {
+      return _renderNotices();
+    }
     final String? message = switch (step) {
       MangaAudioWorkbenchStep.recognize => null,
       MangaAudioWorkbenchStep.script =>
@@ -989,6 +1117,42 @@ class MangaAudioWorkbenchView extends StatelessWidget {
         severity: FushiNoticeSeverity.warning,
         message: message,
       ),
+    ];
+  }
+
+  /// 生成一步：上次任务失败（含因某个声音一直失败而停下）与成品里的静音占位，各带按
+  /// 声音的来由；有静音占位时给「打开制作台」去补回。
+  List<Widget> _renderNotices() {
+    final MangaAudioWorkbenchSnapshot s = snapshot;
+    final TtsRenderJob? last = job;
+    return <Widget>[
+      if (last != null && last.status == TtsRenderJobStatus.failed)
+        FushiInlineNotice(
+          key: const ValueKey<String>('$keyPrefix-render-failed'),
+          severity: FushiNoticeSeverity.error,
+          message: <String>[
+            ttsRenderJobStatusText(last),
+            for (final TtsUnvoicedCause c in last.unvoicedCauses)
+              ttsUnvoicedCauseText(c, voiceLabel),
+          ].join('\n'),
+        ),
+      if (s.silentLines > 0)
+        FushiInlineNotice(
+          key: const ValueKey<String>('$keyPrefix-silent'),
+          severity: FushiNoticeSeverity.warning,
+          message: <String>[
+            t.manga_audio_workbench_silent_notice(n: s.silentLines),
+            for (final TtsUnvoicedCause c in s.silentCauses)
+              ttsUnvoicedCauseText(c, voiceLabel),
+          ].join('\n'),
+          actions: <Widget>[
+            FushiTextButton(
+              key: const ValueKey<String>('$keyPrefix-silent-open'),
+              onPressed: onOpenStudio,
+              child: Text(t.manga_audio_workbench_render_open),
+            ),
+          ],
+        ),
     ];
   }
 }

@@ -31,6 +31,8 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_unscripted.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart'
     show mangaPayloadOcrSignature;
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
+import 'package:fushi_engine/tts/render/tts_unvoiced.dart'
+    show ttsLedgerUnvoicedCauses;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/manga/audio/manga_audio_write_gate.dart';
@@ -191,7 +193,12 @@ Future<void> _ensureFfmpeg(FfmpegBackend backend) async {
 
 /// 制作队列里一个漫画任务：`lineRequests` 为空 = 整卷生成，否则 = 补回这些句子。
 /// 一句失败不让任务失败（占位 + 记账）；整卷级问题（不是漫画卷、演出稿过期、没生成过
-/// 却要补回、ffmpeg 不可用）抛 [TtsRenderFailure]。
+/// 却要补回、ffmpeg 不可用）抛 [TtsRenderFailure]；某个声音一直失败 / 大半没配上时
+/// 渲染器抛 [TtsRenderStopped]，旧成品不换（判据见 `tts_unvoiced.dart`）。
+///
+/// 任务结果记下成品里还是占位静音的句数与来由（[TtsRenderJob.unvoiced] /
+/// [TtsRenderJob.unvoicedCauses]）：整卷生成是整卷的占位句，补回是这次请求里还没配上
+/// 的句子。
 Future<({bool verified, List<TtsRenderFlag> flags})> runMangaRenderJob(
   AudioProductionHost appModel,
   TtsRenderJob job, {
@@ -249,6 +256,7 @@ Future<({bool verified, List<TtsRenderFlag> flags})> runMangaRenderJob(
         cancel: cancel,
       );
       manifest = outcome.manifest;
+      _recordUnvoiced(job, ledger, outcome.placeholders);
     } else {
       if (previous == null) throw const TtsRenderFailure('manga_not_rendered');
       final Map<String, MangaBackfillStatus> statuses = await renderer.backfill(
@@ -272,6 +280,14 @@ Future<({bool verified, List<TtsRenderFlag> flags})> runMangaRenderJob(
         cancel: cancel,
       );
       manifest = previous;
+      final Set<String> silent = <String>{
+        for (final MangaRenderedLine l in previous.lines)
+          if (l.placeholder) l.lineId,
+      };
+      _recordUnvoiced(job, ledger, <String>[
+        for (final TtsRenderLineRequest r in job.lineRequests)
+          if (silent.contains(r.lineId)) r.lineId,
+      ]);
       voicedLines = <String>[
         for (final MapEntry<String, MangaBackfillStatus> e in statuses.entries)
           if (e.value == MangaBackfillStatus.voiced) e.key,
@@ -307,6 +323,16 @@ Future<({bool verified, List<TtsRenderFlag> flags})> runMangaRenderJob(
   onProgress(TtsRenderJobPhase.importing, 1, 1);
   return (verified: false, flags: const <TtsRenderFlag>[]);
 });
+
+void _recordUnvoiced(
+  TtsRenderJob job,
+  CastVoicingLedger ledger,
+  List<String> lineIds,
+) {
+  job
+    ..unvoiced = lineIds.length
+    ..unvoicedCauses = ttsLedgerUnvoicedCauses(ledger, lineIds);
+}
 
 /// 调用方持卷锁。单句换种子重生成（不经队列：一句、要立刻试听）。失败抛 [MangaLineFailure] /
 /// [TtsRenderFailure]（登记的是广播剧时 [kMangaAudioDramaFailure]，不合成）。

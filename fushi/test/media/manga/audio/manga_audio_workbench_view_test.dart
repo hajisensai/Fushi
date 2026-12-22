@@ -1,6 +1,8 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_coverage.dart';
+import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_workbench_page.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
@@ -36,6 +38,7 @@ Future<List<String>> _pump(
   MangaAudioWorkbenchSnapshot snapshot = _midway,
   MangaAudioWorkbenchStep selected = MangaAudioWorkbenchStep.recognize,
   bool glass = false,
+  TtsRenderJob? job,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -56,6 +59,10 @@ Future<List<String>> _pump(
             builder: (BuildContext context, StateSetter setState) =>
                 MangaAudioWorkbenchView(
                   snapshot: snapshot,
+                  job: job,
+                  voiceLabel: (String? v) =>
+                      v == 'irodori' ? '本机 Irodori' : '—',
+                  onOpenReviewPage: (int page) => calls.add('review:$page'),
                   selected: step,
                   onSelect: (MangaAudioWorkbenchStep s) {
                     calls.add('select:${s.name}');
@@ -286,6 +293,158 @@ void main() {
     });
   });
 
+  // 真实事故：本机 Irodori 起不来，整卷 1300 句里 730 句成了静音占位，任务却显示完成；
+  // 另有 48 个台词气泡在已标注的页上没进任何一句，从来不会念，也没有任何提示。
+  const MangaAudioWorkbenchSnapshot gaps = MangaAudioWorkbenchSnapshot(
+    pageCount: 10,
+    ocrPages: 10,
+    annotatedPages: 10,
+    lineCount: 40,
+    renderedLines: 37,
+    silentLines: 3,
+    silentCauses: <TtsUnvoicedCause>[
+      TtsUnvoicedCause(voice: 'irodori', code: 'tts_serverError', lines: 3),
+    ],
+    hasAudio: true,
+    coverage: MangaScriptCoverage(<MangaUncoveredPage>[
+      MangaUncoveredPage(
+        page: 4,
+        blocks: <MangaUncoveredBlock>[
+          MangaUncoveredBlock(
+            page: 4,
+            block: 1,
+            text: '待って！',
+            kind: MangaUncoveredKind.speech,
+          ),
+          MangaUncoveredBlock(
+            page: 4,
+            block: 2,
+            text: '12',
+            kind: MangaUncoveredKind.digits,
+          ),
+        ],
+      ),
+      MangaUncoveredPage(
+        page: 6,
+        blocks: <MangaUncoveredBlock>[
+          MangaUncoveredBlock(
+            page: 6,
+            block: 0,
+            text: '……',
+            kind: MangaUncoveredKind.symbols,
+          ),
+        ],
+      ),
+    ]),
+  );
+
+  for (final bool glass in <bool>[false, true]) {
+    testWidgets('演出稿一步（${glass ? 'Apple' : 'MD3'}）：列出没进稿的台词块所在的页，点开复核停在那页', (
+      WidgetTester tester,
+    ) async {
+      final List<String> calls = await _pump(
+        tester,
+        size: const Size(1280, 900),
+        snapshot: gaps,
+        selected: MangaAudioWorkbenchStep.script,
+        glass: glass,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('$_p-uncovered')),
+        findsOneWidget,
+      );
+      expect(find.text('1 个像台词的文字块没进任何一句'), findsWidgets);
+      expect(find.text('第 5 页：1 块'), findsOneWidget);
+      expect(find.text('「待って！」'), findsOneWidget);
+      // 只有杂讯的页不单列，杂讯只给个数。
+      expect(
+        find.byKey(const ValueKey<String>('$_p-uncovered-page-6')),
+        findsNothing,
+      );
+      expect(find.text('另有 2 块像杂讯（页码、符号、拟声碎片）'), findsOneWidget);
+      final Finder row = find.byKey(
+        const ValueKey<String>('$_p-uncovered-page-4'),
+      );
+      await tester.ensureVisible(row);
+      await tester.pumpAndSettle();
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(calls.last, 'review:4');
+    });
+  }
+
+  testWidgets('生成一步：成品里的静音占位与按声音的来由，给打开制作台去补回', (WidgetTester tester) async {
+    final List<String> calls = await _pump(
+      tester,
+      size: const Size(1280, 900),
+      snapshot: gaps,
+      selected: MangaAudioWorkbenchStep.render,
+    );
+    expect(find.text('有声版已就绪 · 3 句静音'), findsWidgets);
+    final Finder notice = find.byKey(const ValueKey<String>('$_p-silent'));
+    expect(notice, findsOneWidget);
+    expect(
+      find.descendant(
+        of: notice,
+        matching: find.textContaining('本机 Irodori：3 句'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey<String>('$_p-silent-open')));
+    await tester.pumpAndSettle();
+    expect(calls.last, 'studio');
+  });
+
+  testWidgets('生成一步：上次因某个声音一直失败而停下，说清停下与原因、旧音频保留', (WidgetTester tester) async {
+    await _pump(
+      tester,
+      size: const Size(1280, 900),
+      snapshot: const MangaAudioWorkbenchSnapshot(
+        ocrPages: 10,
+        annotatedPages: 10,
+        lineCount: 40,
+        hasAudio: true,
+      ),
+      selected: MangaAudioWorkbenchStep.render,
+      job: TtsRenderJob(
+        id: 'j',
+        bookKey: 'k',
+        title: '第1巻',
+        presetId: 'v',
+        sections: const <int>[],
+        verify: false,
+        createdAt: 1,
+        updatedAt: 1,
+        kind: TtsRenderJobKind.manga,
+        status: TtsRenderJobStatus.failed,
+        error: 'voice_failing',
+        errorDetail: 'irodori',
+        unvoicedCauses: const <TtsUnvoicedCause>[
+          TtsUnvoicedCause(
+            voice: 'irodori',
+            code: 'tts_serverError',
+            lines: 12,
+          ),
+        ],
+      ),
+    );
+    final Finder notice = find.byKey(
+      const ValueKey<String>('$_p-render-failed'),
+    );
+    expect(notice, findsOneWidget);
+    expect(
+      find.descendant(of: notice, matching: find.textContaining('原有音频保留')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: notice,
+        matching: find.textContaining('本机 Irodori：12 句'),
+      ),
+      findsOneWidget,
+    );
+  });
+
   group('菜单副行 mangaAudioWorkbenchStatusText', () {
     test('没开始 / 做不了 → null（菜单显示「把漫画做成有声版」）', () {
       expect(
@@ -322,6 +481,7 @@ void main() {
         ),
         '有声版已就绪 · 128 句台词',
       );
+      expect(mangaAudioWorkbenchStatusText(gaps), '有声版已就绪 · 40 句台词 · 3 句静音');
     });
 
     test('有字却没进演出稿的页接在状态后面（生成前就看得到）', () {
