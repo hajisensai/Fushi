@@ -12,6 +12,11 @@ import 'package:drift/isolate.dart' show DriftIsolate, ComputeWithDriftIsolate;
 // 抛错的唯一载体，迁移钩子里抛的开库拒绝要靠它还原类型（见 _TypedOpenErrorInterceptor）。
 // ignore: experimental_member_use
 import 'package:drift/remote.dart' show DriftRemoteException;
+// 事务帧要按「提交 / 丢弃」扣住 drift 的表更新（[FushiDatabase.transaction]），drift 没有公开
+// 这个类型；drift 版本在 pubspec 里钉死在一个小版本内，升级时编译与守卫测试会先红。
+// ignore: implementation_imports, invalid_use_of_internal_member
+import 'package:drift/src/runtime/executor/stream_queries.dart'
+    show StreamQueryStore;
 import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 import 'package:meta/meta.dart' show nonVirtual, visibleForTesting;
 import 'package:path/path.dart' as p;
