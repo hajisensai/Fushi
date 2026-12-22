@@ -6,6 +6,7 @@ library;
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/models/content_language.dart';
@@ -90,6 +91,9 @@ class TtsServices {
   final PrefStore prefs;
 
   final TtsPresetStore store;
+
+  /// 撤销删除把声音放回预设仓时递增：开着的声音列表据此重读。
+  final ValueNotifier<int> voicesRestored = ValueNotifier<int>(0);
 
   /// 文本处理规则（发音词典 / 合成前替换 / 识别后替换）：朗读、制作与设置页共用
   /// 这一份。

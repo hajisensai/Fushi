@@ -810,6 +810,35 @@ void main() {
     });
   });
 
+  test('voice rm 的结果列出还用着它的地方与后果', () {
+    String render(Map<String, Object?> usedBy, {String? activeId = 'v2'}) =>
+        settingsCommandGroups
+            .firstWhere((CtlCommandGroup g) => g.name == 'voice')
+            .find('rm')!
+            .render!(<String, Object?>{
+          'deleted': <String, Object?>{'id': 'v1', 'name': 'Mia'},
+          'activeId': activeId,
+          'usedBy': usedBy,
+        });
+    expect(render(const <String, Object?>{}), '已删除：v1 Mia');
+    final String used = render(const <String, Object?>{
+      'readAloud': true,
+      'works': 2,
+      'sentenceAudio': true,
+      'gameLines': false,
+      'productions': 3,
+    });
+    expect(used, contains('朗读改用 v2'));
+    expect(used, contains('2 处书'));
+    expect(used, contains('例句音频'));
+    expect(used, contains('3 份有声书'));
+    expect(used, isNot(contains('游戏台词')));
+    expect(
+      render(const <String, Object?>{'readAloud': true}, activeId: null),
+      contains('没有可用来朗读的声音'),
+    );
+  });
+
   test('新命令的 render 不抛且给出摘要', () {
     CtlCommandSpec spec(String g, String c) => settingsCommandGroups
         .firstWhere((CtlCommandGroup x) => x.name == g)

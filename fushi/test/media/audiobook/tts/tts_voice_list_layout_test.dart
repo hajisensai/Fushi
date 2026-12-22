@@ -61,7 +61,16 @@ void main() {
                     calls.add('use:$id');
                     setState(() => active = id);
                   },
-                  onDelete: (Set<String> ids) {
+                  onDelete: (Set<String> ids) async {
+                    final bool confirmed = await confirmTtsVoicesDelete(
+                      context,
+                      names: <String>[
+                        for (final TtsVoiceListEntry v in list)
+                          if (ids.contains(v.id)) v.title,
+                      ],
+                      message: 'what happens to ${ids.join('+')}',
+                    );
+                    if (!confirmed) return false;
                     calls.add('delete:${ids.join('+')}');
                     setState(() {
                       list = <TtsVoiceListEntry>[
@@ -72,6 +81,7 @@ void main() {
                         active = list.isEmpty ? null : list.first.id;
                       }
                     });
+                    return true;
                   },
                   onMoveToGroup: (Set<String> ids) async {
                     calls.add('move:${ids.join('+')}');
@@ -394,6 +404,13 @@ void main() {
       await tester.tap(key('tts-voice-delete-selected'));
       await tester.pumpAndSettle();
       expect(find.text('Delete 2 voices?'), findsOne);
+      expect(find.text('what happens to n1+n2'), findsOne);
+      // 取消：留在多选里，勾选不丢。
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('2 selected'), findsOne);
+      await tester.tap(key('tts-voice-delete-selected'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text(t.audiobook_tts_voice_delete_selected).last);
       await tester.pumpAndSettle();
       expect(calls.last, 'delete:n1+n2');
@@ -458,7 +475,7 @@ void main() {
                   onSelect: (_) {},
                   onOpen: (_) {},
                   onUse: (_) {},
-                  onDelete: (_) {},
+                  onDelete: (_) async => true,
                   onMoveToGroup: (_) async => true,
                   onAdd: (_) {},
                   detailBuilder: (_, _) => const SizedBox(),

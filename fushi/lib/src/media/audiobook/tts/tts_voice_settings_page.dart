@@ -30,6 +30,8 @@ import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi_engine/tts/tts_voice_groups.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_preview.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_voice_removal.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -65,6 +67,9 @@ import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/misc/engine_listenable.dart';
 
 const Duration _kSaveDebounce = Duration(milliseconds: 600);
+
+/// 「已删除 · 撤销」停留多久：过了就不能再撤销。
+const Duration kTtsVoiceDeleteUndoVisible = Duration(seconds: 10);
 
 /// 声音参数旁边存显示名的键后缀（`voice` → `voice_name`）。
 const String _kVoiceNameSuffix = '_name';
@@ -169,67 +174,6 @@ String? ttsPromptTextFromFileName(String path) {
 final String kTtsReferenceAudioDirName =
     AppStorageArea.ttsReferenceAudio.relativePath;
 
-/// 删掉 [removed] 这份声音后，它的参考音频副本能不能一起删：只认 app 复制进
-/// [referenceDir] 的文件（用户手填的任意路径绝不碰），且 [remaining] 里没有别的
-/// 声音还在用。能删返回该路径，否则 null。
-String? ttsOrphanedReferenceAudio({
-  required TtsVoicePreset removed,
-  required Iterable<TtsVoicePreset> remaining,
-  required String referenceDir,
-}) {
-  if (removed.providerId != GptSovitsTtsDescriptor.providerId) return null;
-  final String path = removed.param(GptSovitsTtsDescriptor.refAudioKey).trim();
-  if (path.isEmpty || !p.isWithin(referenceDir, path)) return null;
-  final String normalized = p.normalize(path);
-  for (final TtsVoicePreset other in remaining) {
-    final String used = other.param(GptSovitsTtsDescriptor.refAudioKey).trim();
-    if (used.isNotEmpty && p.equals(p.normalize(used), normalized)) {
-      return null;
-    }
-  }
-  return path;
-}
-
-/// 删掉 [id] 这份声音后的清单与使用中的声音：删的正是使用中的就退回第一份
-/// （一份不剩则为 null）。设置页与 `fushi_cli voice rm` 共用。
-({List<TtsVoicePreset> presets, String? activeId}) ttsPresetsAfterDelete(
-  List<TtsVoicePreset> presets,
-  String? activeId,
-  String id,
-) {
-  final List<TtsVoicePreset> remaining = <TtsVoicePreset>[
-    for (final TtsVoicePreset preset in presets)
-      if (preset.id != id) preset,
-  ];
-  return (
-    presets: remaining,
-    activeId: activeId == id
-        ? (remaining.isEmpty ? null : remaining.first.id)
-        : activeId,
-  );
-}
-
-/// 删声音时一并清掉它独占的参考音频副本（「选择文件」复制进数据目录的那份）。
-/// 设置页与 `fushi_cli voice rm` 共用。
-Future<void> deleteOrphanedTtsReferenceAudio(
-  TtsVoicePreset removed,
-  Iterable<TtsVoicePreset> remaining,
-) async {
-  try {
-    final Directory support = await enginePaths.supportRootDirectory();
-    final String? orphan = ttsOrphanedReferenceAudio(
-      removed: removed,
-      remaining: remaining,
-      referenceDir: AppStorageArea.ttsReferenceAudio.pathUnder(support.path),
-    );
-    if (orphan == null) return;
-    final File file = File(orphan);
-    if (await file.exists()) await file.delete();
-  } on FileSystemException {
-    // 删不掉（被占用）只是留一个小文件，不影响删除声音本身。
-  }
-}
-
 /// 新建 / 换引擎时的初始参数：引擎声明的非凭据默认值。
 Map<String, String> ttsDefaultParams(TtsProviderDescriptor descriptor) =>
     <String, String>{
@@ -296,6 +240,7 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
   void initState() {
     super.initState();
     unawaited(_refreshCacheSize());
+    widget.services.voicesRestored.addListener(_onVoicesRestored);
     final String? open = widget.openPresetId;
     if (open != null) _focusPreset(open);
   }
@@ -359,6 +304,7 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
 
   @override
   void dispose() {
+    widget.services.voicesRestored.removeListener(_onVoicesRestored);
     final bool pending = _saveDebounce?.isActive ?? false;
     _saveDebounce?.cancel();
     if (pending) unawaited(_store.savePresets(_presets));
@@ -388,26 +334,73 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
     await _store.setActivePresetId(id, selected: true);
   }
 
+  /// 说清后果并确认。[context] 是发起删除的那一页（列表或推进的编辑页）。
+  Future<bool> _confirmDelete(BuildContext context, Set<String> ids) async {
+    final String message = await widget.services.voiceDeleteMessage(ids);
+    if (!context.mounted) return false;
+    return confirmTtsVoicesDelete(
+      context,
+      names: <String>[
+        for (final TtsVoicePreset p in _presets)
+          if (ids.contains(p.id)) ttsVoiceDisplayName(p),
+      ],
+      message: message,
+    );
+  }
+
+  /// 删除（已确认过）并弹「已删除 · 撤销」。
   Future<void> _delete(Set<String> ids) async {
-    final List<TtsVoicePreset> removed = <TtsVoicePreset>[
-      for (final TtsVoicePreset p in _presets)
-        if (ids.contains(p.id)) p,
-    ];
-    setState(() {
-      for (final TtsVoicePreset p in removed) {
-        final ({List<TtsVoicePreset> presets, String? activeId}) next =
-            ttsPresetsAfterDelete(_presets, _activeId, p.id);
-        _presets = next.presets;
-        _activeId = next.activeId;
-      }
-    });
+    final ScaffoldMessengerState? messenger = ScaffoldMessenger.maybeOf(
+      context,
+    );
+    final bool pending = _saveDebounce?.isActive ?? false;
     _saveDebounce?.cancel();
-    await _store.savePresets(_presets);
-    await _store.setFallbackPresetId(_activeId);
-    for (final TtsVoicePreset p in removed) {
-      await _store.forgetMediaVoicePreset(p.id);
-      await deleteOrphanedTtsReferenceAudio(p, _presets);
-    }
+    final List<TtsVoicePreset> edited = _presets;
+    // 先从草稿清单里拿掉：落盘途中再有编辑，存回去的也不会带上已删的。
+    setState(() {
+      final ({List<TtsVoicePreset> presets, String? activeId}) next =
+          ttsPresetsAfterDelete(_presets, _activeId, ids);
+      _presets = next.presets;
+      _activeId = next.activeId;
+    });
+    if (pending) await _store.savePresets(edited);
+    final TtsServices services = widget.services;
+    final TtsVoiceRemoval removal = await services.removeVoices(ids);
+    if (messenger == null || !messenger.mounted) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        FushiSnackBar(
+          key: const ValueKey<String>('tts-voice-deleted-snack'),
+          content: Text(
+            t.audiobook_tts_voice_deleted_count(n: removal.removed.length),
+          ),
+          duration: kTtsVoiceDeleteUndoVisible,
+          persist: false,
+          action: SnackBarAction(
+            key: const ValueKey<String>('tts-voice-deleted-undo'),
+            label: t.undo,
+            onPressed: () => unawaited(services.restoreVoices(removal)),
+          ),
+        ),
+      );
+  }
+
+  /// 撤销把声音放回了预设仓：重读清单；还没落盘的编辑并进去，不丢也不盖掉放回来的。
+  void _onVoicesRestored() {
+    final bool pending = _saveDebounce?.isActive ?? false;
+    _saveDebounce?.cancel();
+    final Map<String, TtsVoicePreset> edited = <String, TtsVoicePreset>{
+      if (pending)
+        for (final TtsVoicePreset p in _presets) p.id: p,
+    };
+    setState(() {
+      _presets = <TtsVoicePreset>[
+        for (final TtsVoicePreset p in _store.loadPresets()) edited[p.id] ?? p,
+      ];
+      _activeId = _store.activePreset()?.id;
+    });
+    if (pending) unawaited(_store.savePresets(_presets));
   }
 
   /// 换成改过分组的清单并立刻落盘。
@@ -471,10 +464,7 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
             preset,
             embedded: false,
             onDelete: () async {
-              if (!await confirmTtsVoiceDelete(
-                pageContext,
-                ttsVoiceDisplayName(preset),
-              )) {
+              if (!await _confirmDelete(pageContext, <String>{preset.id})) {
                 return;
               }
               if (pageContext.mounted) Navigator.of(pageContext).pop();
@@ -561,7 +551,11 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
               unawaited(_openEditor(id));
             },
             onUse: (String id) => unawaited(_setActive(id)),
-            onDelete: (Set<String> ids) => unawaited(_delete(ids)),
+            onDelete: (Set<String> ids) async {
+              if (!await _confirmDelete(context, ids) || !mounted) return false;
+              unawaited(_delete(ids));
+              return true;
+            },
             onMoveToGroup: (Set<String> ids) => _moveToGroup(context, ids),
             suggestedGroups: suggestTtsVoiceGroups(_presets).keys.toList(),
             onGroupByName: () => unawaited(_groupByName()),
@@ -574,10 +568,7 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
                 preset,
                 embedded: true,
                 onDelete: () async {
-                  if (await confirmTtsVoiceDelete(
-                    context,
-                    ttsVoiceDisplayName(preset),
-                  )) {
+                  if (await _confirmDelete(context, <String>{preset.id})) {
                     await _delete(<String>{preset.id});
                   }
                 },

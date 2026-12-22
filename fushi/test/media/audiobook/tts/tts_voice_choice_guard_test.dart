@@ -1,8 +1,10 @@
-import 'dart:io';
+// tests-for-changes: fushi/lib/src/**
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_choice.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
+
+import '../../../helpers/source_corpus.dart';
 
 /// 声音选择弹窗只有一套推导：条目经 [ttsVoiceChoiceOption]，对话框带
 /// [ttsVoiceChoiceSearch]。漏了哪一处，那里的声音就搜不到。
@@ -14,13 +16,10 @@ void main() {
     );
     final List<String> offenders = <String>[];
     int users = 0;
-    for (final FileSystemEntity file in Directory(
-      'lib/src',
-    ).listSync(recursive: true)) {
-      if (file is! File || !file.path.endsWith('.dart')) continue;
-      final String path = file.path.replaceAll(r'\', '/');
+    for (final SourceFile file in dartSourcesUnder('lib/src')) {
+      final String path = file.path;
       if (path.endsWith('/tts_voice_choice.dart')) continue;
-      final String source = file.readAsStringSync();
+      final String source = file.masked;
       if (!source.contains('TtsVoicePreset')) continue;
       if (handmade.hasMatch(source)) offenders.add('$path: hand-made option');
       if (!source.contains('ttsVoiceChoiceOption')) continue;

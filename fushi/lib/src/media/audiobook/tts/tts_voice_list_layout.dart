@@ -65,25 +65,24 @@ class TtsVoiceListEntry {
   final String group;
 }
 
-/// 删除声音前的确认（列表行与编辑页共用）。返回 true = 确认删除。
-Future<bool> confirmTtsVoiceDelete(BuildContext context, String name) =>
-    showFushiConfirmDialog(
-      context: context,
-      title: name,
-      icon: FushiIcons.delete,
-      confirmLabel: t.audiobook_tts_voice_delete,
-      destructive: true,
-    );
-
-/// 一次删 [count] 个声音前的确认。
-Future<bool> confirmTtsVoicesDelete(BuildContext context, int count) =>
-    showFushiConfirmDialog(
-      context: context,
-      title: t.audiobook_tts_voice_delete_confirm_count(n: count),
-      icon: FushiIcons.delete,
-      confirmLabel: t.audiobook_tts_voice_delete_selected,
-      destructive: true,
-    );
+/// 删除声音前的确认（列表行、多选与编辑页共用）。[message]：删掉之后各处会怎样。
+/// 返回 true = 确认删除。
+Future<bool> confirmTtsVoicesDelete(
+  BuildContext context, {
+  required List<String> names,
+  required String message,
+}) => showFushiConfirmDialog(
+  context: context,
+  title: names.length == 1
+      ? names.single
+      : t.audiobook_tts_voice_delete_confirm_count(n: names.length),
+  message: message,
+  icon: FushiIcons.delete,
+  confirmLabel: names.length == 1
+      ? t.audiobook_tts_voice_delete
+      : t.audiobook_tts_voice_delete_selected,
+  destructive: true,
+);
 
 /// 宽形态下右侧实际显示的声音：[selectedId] 不在列表里时退回使用中的声音，再退回
 /// 第一个；列表为空返回 null。
@@ -136,8 +135,9 @@ class TtsVoiceListLayout extends StatefulWidget {
   /// 行首单选：设为使用中。
   final ValueChanged<String> onUse;
 
-  /// 删除（已确认过）：行尾删一个，或多选后一起删。
-  final ValueChanged<Set<String>> onDelete;
+  /// 删除：行尾删一个，或多选后一起删。宿主负责说明后果并确认；返回 false = 用户取消
+  /// （留在多选里）。
+  final Future<bool> Function(Set<String> ids) onDelete;
 
   /// 多选后「移到分组」；返回 false = 用户取消（留在多选里）。
   final Future<bool> Function(Set<String> ids) onMoveToGroup;
@@ -225,17 +225,9 @@ class _TtsVoiceListLayoutState extends State<TtsVoiceListLayout> {
 
   Future<void> _deleteChecked() async {
     final Set<String> ids = <String>{..._checked!};
-    final bool confirmed = ids.length == 1
-        ? await confirmTtsVoiceDelete(
-            context,
-            voices
-                .firstWhere((TtsVoiceListEntry v) => v.id == ids.single)
-                .title,
-          )
-        : await confirmTtsVoicesDelete(context, ids.length);
-    if (!confirmed || !mounted) return;
-    setState(() => _checked = null);
-    widget.onDelete(ids);
+    if (await widget.onDelete(ids) && mounted) {
+      setState(() => _checked = null);
+    }
   }
 
   /// 声音够多才出搜索框；已经输入了查询就一直留着，删到不够多时也能清掉它。
@@ -481,11 +473,7 @@ class _TtsVoiceListLayoutState extends State<TtsVoiceListLayout> {
         ? widget.onSelect(voice.id)
         : widget.onOpen(voice.id),
     onUse: () => widget.onUse(voice.id),
-    onDelete: () async {
-      if (await confirmTtsVoiceDelete(context, voice.title)) {
-        widget.onDelete(<String>{voice.id});
-      }
-    },
+    onDelete: () => unawaited(widget.onDelete(<String>{voice.id})),
   );
 
   Widget _buildNarrow(BuildContext context) {

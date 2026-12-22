@@ -36,12 +36,9 @@ import 'package:fushi/src/media/audiobook/audiobook_speed_slider.dart'
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart'
     show localInstallRemoveFailureText, ttsProviderLabel;
+import 'package:fushi/src/media/audiobook/tts/tts_voice_removal.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart'
-    show
-        deleteOrphanedTtsReferenceAudio,
-        newTtsPresetId,
-        ttsDefaultParams,
-        ttsPresetsAfterDelete;
+    show newTtsPresetId, ttsDefaultParams;
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_local_model_labels.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_model_downloads.dart';
@@ -1298,18 +1295,18 @@ class _CtlModelState {
     if (call.optBool('confirm') != true) {
       throw const CtlFailure.badRequest('删除声音需要 confirm=true');
     }
-    final TtsPresetStore store = _tts.store;
-    final List<TtsVoicePreset> presets = store.loadPresets();
-    final TtsVoicePreset target = resolveCtlTtsPreset(presets, ref);
-    final ({List<TtsVoicePreset> presets, String? activeId}) next =
-        ttsPresetsAfterDelete(presets, store.activePresetId, target.id);
-    await store.savePresets(next.presets);
-    await store.setFallbackPresetId(next.activeId);
-    await store.forgetMediaVoicePreset(target.id);
-    await deleteOrphanedTtsReferenceAudio(target, next.presets);
+    final TtsVoicePreset target = resolveCtlTtsPreset(
+      _tts.store.loadPresets(),
+      ref,
+    );
+    final Set<String> ids = <String>{target.id};
+    // 删之前查：删完默认声音已经换了、作品表里的条目也清了。
+    final TtsVoiceUsage usage = await _tts.voiceUsage(ids);
+    final TtsVoiceRemoval removal = await _tts.removeVoices(ids);
     return <String, Object?>{
       'deleted': <String, Object?>{'id': target.id, 'name': target.name},
-      'activeId': next.activeId,
+      'activeId': removal.activeId,
+      'usedBy': usage.toJson(),
     };
   }
 

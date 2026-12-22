@@ -121,6 +121,7 @@ const List<CtlCommandGroup> settingsModelCommandGroups = <CtlCommandGroup>[
         usage: '<id|名字>',
         configure: _configureYes,
         build: _buildVoiceRm,
+        render: _renderVoiceRm,
       ),
       CtlCommandSpec(
         name: 'speed',
@@ -561,6 +562,33 @@ String _renderVoice(Object? data) {
   return '${data['action']}：${voice['id']} ${voice['name']}（${voice['engine']}）'
       '${voice['active'] == true ? ' · 默认' : ''}'
       '${problems is List && problems.isNotEmpty ? '\n  还缺参数：${problems.join(', ')}' : ''}';
+}
+
+/// 删声音的结果：删之前还用着它的地方逐条列出来（那些地方要另选声音才会再出声）。
+String _renderVoiceRm(Object? data) {
+  if (data is! Map) return renderCtlJson(data);
+  final Object? deleted = data['deleted'], used = data['usedBy'];
+  if (deleted is! Map) return renderCtlJson(data);
+  final Map<Object?, Object?> usedBy = used is Map
+      ? used
+      : const <Object?, Object?>{};
+  int count(String key) => switch (usedBy[key]) {
+    final int n => n,
+    _ => 0,
+  };
+  return <String>[
+    '已删除：${deleted['id']} ${deleted['name']}',
+    if (usedBy['readAloud'] == true)
+      data['activeId'] == null
+          ? '  原是默认声音：现在没有可用来朗读的声音'
+          : '  原是默认声音：朗读改用 ${data['activeId']}',
+    if (count('works') > 0) '  ${count('works')} 处书 / 系列改回默认声音',
+    if (usedBy['wordAudio'] == true) '  单词音频用着它：另选声音前不再生成',
+    if (usedBy['sentenceAudio'] == true) '  例句音频用着它：另选声音前不再生成',
+    if (usedBy['gameLines'] == true) '  游戏台词用着它：另选声音前不再朗读',
+    if (count('productions') > 0)
+      '  ${count('productions')} 份有声书 / 漫画配音表用着它：重新指定声音前这些句子生成不了',
+  ].join('\n');
 }
 
 String _renderProviderVoices(Object? data) =>
