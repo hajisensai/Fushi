@@ -411,6 +411,38 @@ void main() {
     expect(await rows(), isEmpty);
   });
 
+  test('目录与它里面的文件一起待删：目录登记得晚也先处理，没登记的文件跟着目录走', () async {
+    const String rel = 'audiobooks/b/rev-1';
+    final File audio = await write(documents, '$rel/a.mp3');
+    final File sidecar = await write(documents, '$rel/a.tokens.jsonl');
+    await db.customStatement(
+      'INSERT INTO srt_books (uid, title, audio_paths_json, srt_path, '
+      'imported_at, book_key, audiobook_id) VALUES '
+      "('u', 'u', '[\"fushi-root://documents/$rel/a.mp3\"]', "
+      "'fushi-ext:E:/s/u.srt', 1, '', 'srt:u')",
+    );
+    await keeper.runPass();
+    expect(await state('$rel/a.mp3'), 'live');
+    await db.customStatement("UPDATE srt_books SET audio_paths_json = '[]'");
+    // 目录的释放时刻记得比文件晚（两只钟），但早于删文件会刷出来的修改时刻。
+    final int released = DateTime.now().millisecondsSinceEpoch;
+    await db.customStatement(
+      'UPDATE managed_files SET state_since = ?',
+      <Object>[released - 1],
+    );
+    await ManagedFileLedger(
+      db,
+      _areas,
+      now: () => released,
+    ).discard(rootRegistry.toStored(p.join(documents, rel)), isDir: true);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await keeper.runPass();
+    expect(audio.existsSync(), isFalse);
+    expect(sidecar.existsSync(), isFalse);
+    expect(Directory(p.join(documents, rel)).existsSync(), isFalse);
+    expect(await rows(), everyElement(isNot(contains(rel))));
+  });
+
   test('墓碑删到一半失败后 mtime 被刷新：下一轮照样接着删，不当同名覆盖作废', () async {
     // 上一轮改名成墓碑后递归删到一半失败（目录里有文件被占用）或中途崩溃：账本记着墓碑、
     // 释放时刻沿用改名前的，删掉的子项把墓碑目录的 mtime 刷成了删的那一刻。

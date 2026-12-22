@@ -797,8 +797,11 @@ final class ManagedFileLedger {
   ///
   /// 回收器一轮从头走到尾，每条待删都会被看到一次：删不掉的行停在原位不挡后面的
   /// （不是只看头部一页）。
+  ///
+  /// [isDir] 只取目录型 / 只取文件型的条目。
   Future<List<ManagedFileRow>> pendingDeletions({
     required int releasedBy,
+    required bool isDir,
     ManagedFileRow? after,
     int limit = 50,
   }) =>
@@ -806,6 +809,7 @@ final class ManagedFileLedger {
             ..where(($ManagedFilesTable t) {
               Expression<bool> where =
                   t.state.equals(ManagedFileState.pendingDelete.sqlValue) &
+                  t.isDir.equals(isDir) &
                   t.stateSince.isSmallerOrEqualValue(releasedBy);
               if (after != null) {
                 where =
