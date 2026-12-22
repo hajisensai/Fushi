@@ -240,7 +240,7 @@ void main() {
       at,
       controller.indexOf('\n  }\n', at),
     );
-    expect(capture, contains('.screenshot('));
+    expect(capture, contains('_captureNativeFrame('));
     expect(
       capture,
       contains('synchronized: false'),
@@ -248,7 +248,7 @@ void main() {
     );
     expect(
       capture,
-      contains('fushiRawTransform: rawVideoFrameRgbaTransform'),
+      contains('rawTransform: rawVideoFrameRgbaTransform'),
       reason: 'libmpv 截帧要走原始 BGRA → RGBA 变换，不经 PNG 编码 / 解码',
     );
 
@@ -257,8 +257,10 @@ void main() {
         '../ci/patches/hosted/media_kit-1.2.6/lib/src/player/native/player/real.dart',
       ).readAsStringSync(),
     );
-    final int s = patch.indexOf('Future<Uint8List?> screenshot(');
-    expect(s, isNonNegative, reason: '补丁里找不到 screenshot(');
+    final int s = patch.indexOf(
+      'Future<NativeScreenshotResult> screenshotWithResult(',
+    );
+    expect(s, isNonNegative, reason: '补丁里找不到 screenshotWithResult(');
     final String screenshot = patch.substring(s, patch.indexOf('\n  }\n', s));
     expect(screenshot, contains('compute('));
     expect(
@@ -286,7 +288,7 @@ void main() {
     }
 
     final String screenshot = slice(
-      'Future<Uint8List?> screenshot(',
+      'Future<NativeScreenshotResult> screenshotWithResult(',
       '\n  }\n',
     );
     expect(screenshot, contains('lock.synchronized(capture)'));
@@ -325,6 +327,57 @@ void main() {
       transformed,
       lessThan(encode),
       reason: '变换产出在编码前返回，不进 _encodeScreenshot',
+    );
+  });
+
+  // BUG-6269：截帧失败的原因不许丢。补丁的 `_screenshotRaw` 要留住
+  // `mpv_command_ret` 的结果码（上游丢掉了，失败与「还没有帧」同是 null），参数表
+  // 要按指针个数 + 1 分配并以 nullptr 收尾（上游按参数文本长度分配字节，结尾的
+  // NULL 有一部分落在分配区外）。app 里 libmpv 截帧只许经
+  // `native_frame_capture.dart` 的 `captureNativeVideoFrame`，别处直接调
+  // `NativePlayer.screenshot` 会把原因再丢一次。
+  test('native frame captures keep libmpv\'s result code', () {
+    final String patch = maskComments(
+      File(
+        '../ci/patches/hosted/media_kit-1.2.6/lib/src/player/native/player/real.dart',
+      ).readAsStringSync(),
+    );
+    final int s = patch.indexOf('_CapturedScreenshot? _screenshotRaw(');
+    expect(s, isNonNegative, reason: '补丁里找不到 _screenshotRaw(');
+    final String raw = patch.substring(s, patch.indexOf('\n}\n', s));
+    expect(raw, contains('calloc<Pointer<Utf8>>(args.length + 1)'));
+    expect(raw, contains('arr[args.length] = nullptr'));
+    expect(raw, isNot(contains('args.join().length')));
+    expect(raw, contains('final error = mpv.mpv_command_ret('));
+    expect(raw, contains('_FailedScreenshot(error)'));
+
+    final List<String> offenders = <String>[];
+    final RegExp direct = RegExp(
+      r'(native|platform|_player|player)\??\.screenshot(WithResult)?\(',
+    );
+    for (final FileSystemEntity e in Directory(
+      'lib',
+    ).listSync(recursive: true)) {
+      if (e is! File || !e.path.endsWith('.dart')) continue;
+      final String path = e.path.replaceAll(r'\', '/');
+      if (path.endsWith('media/video/native_frame_capture.dart')) continue;
+      // 网页播放后端走 HTML video 截图，不经 libmpv。
+      if (path.endsWith('media/video/web_video_platform_player.dart')) continue;
+      final String text = maskComments(e.readAsStringSync());
+      for (final RegExpMatch m in direct.allMatches(text)) {
+        final int line = '\n'.allMatches(text.substring(0, m.start)).length + 1;
+        offenders.add('$path:$line ${m.group(0)}');
+      }
+    }
+    expect(
+      offenders,
+      <String>[
+        // 非 libmpv 后端（网页播放）的回退分支：Player.screenshot 转给网页后端。
+        'lib/src/media/video/video_player_controller.dart',
+        'lib/src/media/video/video_player_controller.dart',
+        'lib/src/pages/implementations/srs/srs_card_video_clip.dart',
+      ].map((String f) => startsWith(f)).toList(),
+      reason: 'libmpv 截帧经 captureNativeVideoFrame，结果码不丢',
     );
   });
 }

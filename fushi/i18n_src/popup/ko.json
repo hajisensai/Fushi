@@ -50,6 +50,7 @@
   "popup_advanced_mining_image_first_frame": "첫 프레임 ${time}",
   "popup_advanced_mining_image_frame_back": "이전 프레임",
   "popup_advanced_mining_image_frame_forward": "다음 프레임",
+  "popup_advanced_mining_image_frame_unavailable": "이 프레임을 캡처할 수 없습니다",
   "popup_advanced_mining_image_last_frame": "마지막 프레임 ${time}",
   "popup_advanced_mining_image_mode_animated": "애니메이션",
   "popup_advanced_mining_image_mode_clip": "비디오 클립",

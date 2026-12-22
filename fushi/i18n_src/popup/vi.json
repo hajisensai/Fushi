@@ -50,6 +50,7 @@
   "popup_advanced_mining_image_first_frame": "Khung hình đầu ${time}",
   "popup_advanced_mining_image_frame_back": "Khung hình trước",
   "popup_advanced_mining_image_frame_forward": "Khung hình sau",
+  "popup_advanced_mining_image_frame_unavailable": "Không thể chụp khung hình này",
   "popup_advanced_mining_image_last_frame": "Khung hình cuối ${time}",
   "popup_advanced_mining_image_mode_animated": "Ảnh động",
   "popup_advanced_mining_image_mode_clip": "Đoạn video",
