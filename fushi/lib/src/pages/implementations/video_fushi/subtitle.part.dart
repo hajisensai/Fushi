@@ -3613,10 +3613,13 @@ extension _VideoSubtitle on _VideoFushiPageState {
     } on AppVideoSubtitleTargetNotFound {
       return null;
     }
-    // 播放器里正对照着的其它语言字幕交给 AI 校对当参考：工作台盖着播放页期间换不了
-    // 副字幕，打开时取一次即可。
-    final Map<String, List<SubtitleEvidenceTrack>> pinnedEvidence =
-        _playerSubtitleEvidence(controller, videoPath);
+    // 播放器里正对照着的其它语言字幕交给 AI 校对当参考：点「开始」时现取，工作台里换过
+    // 的字幕、调过的时间都算进去。连播换了集就不再是这一集的字幕，不给。
+    final VideoEpisodeSession session = _episodeSlot.current;
+    Map<String, List<SubtitleEvidenceTrack>> pinnedEvidence() =>
+        session.isCurrent && identical(_controller, controller)
+        ? _playerSubtitleEvidence(controller, videoPath)
+        : const <String, List<SubtitleEvidenceTrack>>{};
     return (BuildContext context) => VideoSubtitleGenerateSheet(
       embedded: true,
       service: service,
@@ -3677,7 +3680,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 网页档的画面在站点页面里、嵌不进来，返回 null，工作台退回截图。
   WidgetBuilder? _subtitleStudioPicture(VideoPlayerController controller) {
     final VideoController? video = controller.videoController;
-    if (video == null || controller.isWebBackend) return null;
+    if (video == null || !controller.hasNativePlayer) return null;
     return (BuildContext context) => Video(
       controller: video,
       controls: NoVideoControls,
@@ -3828,10 +3831,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
       aiReference: aiReference,
       actions: VideoSubtitleStudioActions(
         // 网页档的字幕轨由站点与它自己的导入管（[VideoWebSubtitleTrackRows]）。
-        searchOnline: controller.isWebBackend || _jimakuQuery() == null
+        searchOnline: !_driver.offersSubtitleFiles || _jimakuQuery() == null
             ? null
             : () => guarded(() => _openSubtitleWorkbench(controller)),
-        importFile: controller.isWebBackend
+        importFile: !_driver.offersSubtitleFiles
             ? null
             : () => guarded(
                 () => _driver.subtitleRoute.pickAndImportPrimary(controller),
@@ -3842,7 +3845,18 @@ extension _VideoSubtitle on _VideoFushiPageState {
         ),
         alignToCue: (AudioCue cue) =>
             guarded(() => _alignSubtitleCueToPlayhead(cue)),
-        editCue: (AudioCue cue) => guarded(() => _editCueText(cue)),
+        editCue: (AudioCue cue, {String? text, int? startMs, int? endMs}) =>
+            guarded(
+              () => _editStudioCue(
+                cue,
+                text: text,
+                startMs: startMs,
+                endMs: endMs,
+              ),
+            ),
+        loadWaveform: _canResolveSubtitleAlignAudio
+            ? _loadSubtitleWaveformSegment
+            : null,
         restoreCue: (AudioCue cue) => guarded(() => _restoreCue(cue)),
         exportCopy: (BuildContext context) =>
             guarded(() => _exportStudioSubtitle(context, controller)),
@@ -3858,9 +3872,6 @@ extension _VideoSubtitle on _VideoFushiPageState {
         alignEmbedded: _currentVideoPath != null
             ? () => _alignSubtitleToEmbeddedTracks(controller)
             : null,
-        // 选中句的终点设到播放头（与字幕列表行菜单同一条保存路径）。
-        setCueEnd: _setCueEndToPlayhead,
-        canSetCueEnd: live,
       ),
     );
   }
@@ -4148,7 +4159,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
           unawaited(_applyPipelineSubtitleWhenDone(controller, job, videoPath)),
       onTranscribeInApp: onTranscribeInApp,
       // 播放器里正对照着的其它语言字幕交给 AI 校对当参考（工作台的「参考」不只给人看）。
-      pinnedEvidence: _playerSubtitleEvidence(controller, videoPath),
+      pinnedEvidence: () => _playerSubtitleEvidence(controller, videoPath),
     );
   }
 
@@ -4677,7 +4688,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       ),
       onTranscribeInApp: onTranscribeInApp,
       // 播放器里正对照着的其它语言字幕交给 AI 校对当参考（按副本路径对上这一集）。
-      pinnedEvidence: _playerSubtitleEvidence(controller, audio.path),
+      pinnedEvidence: () => _playerSubtitleEvidence(controller, audio.path),
     );
   }
 
@@ -4723,9 +4734,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
           audio,
         );
         if (target == null || !isCurrent()) return null;
-        // 工作台里的拆分 / 对轴可能换过主字幕：参考取拉好那一刻播放器上的现值。
-        final Map<String, List<SubtitleEvidenceTrack>> pinnedEvidence =
-            _playerSubtitleEvidence(controller, audio.path);
+        // 参考点「开始」时现取（工作台里会换字幕、调时间）；换了集就不给。
+        Map<String, List<SubtitleEvidenceTrack>> pinnedEvidence() => isCurrent()
+            ? _playerSubtitleEvidence(controller, audio.path)
+            : const <String, List<SubtitleEvidenceTrack>>{};
         return (BuildContext context) => VideoSubtitleGenerateSheet(
           embedded: true,
           service: service,

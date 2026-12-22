@@ -1,20 +1,24 @@
 /// 「字幕工作台」**全屏页面**：把正在看的这份内容的字幕弄到能用，然后回去接着看。
 ///
 /// 用户带着三类问题进来，操作就按这三类分（[VideoSubtitleStudioTask]），不按实现手段分：
-/// - **换字幕**：没有字幕 / 这份不行 → 在线搜索、导入文件、从语音生成（含交给 AI 的参考）；
+/// - **换字幕**：没有字幕 / 这份不行 → 从语音生成（含 AI 校对与它的参考）、在线搜索、导入文件；
 /// - **对时间**：字幕和声音对不上 → 整体平移、「这一句就在现在说」、逐句对轴、按内嵌轨对齐；
-/// - **改文字**：字不对、混着别的语言 → 逐句改、拆出日语。
+/// - **逐句改**：个别句子起止不准、字不对 → 打轴：波形上拖两端、按键打点、文字就地改；
+///   混着别的语言 → 拆出日语。
 ///
 /// 没有字幕时打开就在「换字幕」，有字幕时在「对时间」。改完好不好只有听得到才知道，所以
 /// 画面是**能播的**（[VideoSubtitleStudioPlayback]），带播放 / 重播本句 / 上下句 / 进度条；
 /// 选中的那一句（[_VideoSubtitleStudioPageState._selected]）整句显示在画面下面，逐句的动作
-/// （改字、起点 / 终点设到播放头、还原）都作用在它身上。没选句时跟着播放头走。
+/// 都作用在它身上。没选句时跟着播放头走。
+///
+/// 「逐句改」的操作参照 Aegisub 与 Subtitle Edit：时间轴（[SubtitleTimingStrip]）、逐句
+/// 表格、文字框同屏；按键见 [_VideoSubtitleStudioPageState._onKey]，触屏有等价按钮。
 ///
 /// 所有修改当场在播放器里生效并记住，不需要「保存」；页头的「另存为」只在想把结果带到
 /// 别处用时才需要（[VideoSubtitleStudioActions.exportCopy]，手改与整体偏移都写进文件）。
 ///
 /// 三种版面（[videoSubtitleStudioLayoutFor]）：宽屏左画面 + 逐句表格、右任务栏；矮而宽
-/// （手机横屏）左画面、右任务栏；窄屏上下排。后两种没有常驻表格的地方，表格放进「改文字」。
+/// （手机横屏）左画面、右任务栏；窄屏上下排。后两种没有常驻表格的地方，表格放进「逐句改」。
 ///
 /// 音乐歌词也进这一页（[VideoSubtitleStudioToolset.music]，拍板台 niQk_Ns4OV）。
 ///
@@ -24,9 +28,12 @@
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart' show ValueNotifier;
+import 'package:flutter/services.dart';
 import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_evidence.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_content_language.dart';
@@ -34,6 +41,9 @@ import 'package:fushi_engine/media/video/subtitle/subtitle_content_language.dart
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/video/subtitle/subtitle_edit_export.dart';
 import 'package:fushi/src/media/video/subtitle/subtitle_span_overlap.dart';
+import 'package:fushi/src/media/video/subtitle/subtitle_timing_strip.dart';
+import 'package:fushi/src/media/video/subtitle_waveform_segments.dart'
+    show SubtitleWaveformSegmentLoader;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -185,7 +195,7 @@ enum VideoSubtitleStudioTask {
   /// 对时间：字幕和声音对不上。
   timing,
 
-  /// 改文字：字不对、混着别的语言。
+  /// 逐句改：起止不准、字不对、混着别的语言。
   text,
 }
 
@@ -194,10 +204,10 @@ enum VideoSubtitleStudioLayout {
   /// 左画面 + 逐句表格，右任务栏。
   wide,
 
-  /// 左画面，右任务栏（矮窗口 / 手机横屏）：表格在「改文字」里。
+  /// 左画面，右任务栏（矮窗口 / 手机横屏）：表格在「逐句改」里。
   short,
 
-  /// 上画面、下任务栏：表格在「改文字」里。
+  /// 上画面、下任务栏：表格在「逐句改」里。
   stacked,
 }
 
@@ -236,9 +246,8 @@ class VideoSubtitleStudioActions {
     this.canSyncPlainText,
     this.setCueStart,
     this.canSetCueStart,
-    this.setCueEnd,
-    this.canSetCueEnd,
     this.editCue,
+    this.loadWaveform,
     this.restoreCue,
     this.exportCopy,
   });
@@ -258,10 +267,20 @@ class VideoSubtitleStudioActions {
   /// 「这一句就在现在说」：整条平移，让这一句的起点落在播放头。null = 不列。
   final Future<void> Function(AudioCue cue)? alignToCue;
 
-  /// 改这一句的文字（播放立即生效并记住）；null = 这条轨不能就地改字。
-  final Future<void> Function(AudioCue cue)? editCue;
+  /// 改这一句的文字 / 起点 / 终点（字幕时间），没给的保持不变；播放立即生效并记住。
+  /// null = 这条轨不能就地改，「逐句改」没有时间轴与文字框。
+  final Future<void> Function(
+    AudioCue cue, {
+    String? text,
+    int? startMs,
+    int? endMs,
+  })?
+  editCue;
 
-  /// 把这一句的手改（文字、终点）全部还原；只在这一句改过时出按钮。
+  /// 给时间轴抽一段波形；null = 拿不到音频，时间轴只画字幕块。
+  final SubtitleWaveformSegmentLoader? loadWaveform;
+
+  /// 把这一句的手改（文字、起止）全部还原；只在这一句改过时出按钮。
   final Future<void> Function(AudioCue cue)? restoreCue;
 
   /// 把现在的样子（手改 + 整体偏移）另存成 SRT。null = 页头不出这个按钮。
@@ -308,18 +327,6 @@ class VideoSubtitleStudioActions {
   /// 逐行微调此刻可用。
   bool get cueStartEditable =>
       setCueStart != null && (canSetCueStart?.call() ?? true);
-
-  /// 选中句的微调：把这一句的终点设成播放头。参数只有句子——播放头由实现方按
-  /// 自己的时间轴现取（视频要扣调轴，与当前句判定同一口径），不晚于起点等拒绝情形的
-  /// 提示也在实现方。null = 这条轨不能逐行改终点（每行不出按钮）。
-  final Future<void> Function(AudioCue cue)? setCueEnd;
-
-  /// [setCueEnd] 此刻可不可用；null = 只看 [setCueEnd] 是否为 null。
-  final bool Function()? canSetCueEnd;
-
-  /// 逐行改终点此刻可用。
-  bool get cueEndEditable =>
-      setCueEnd != null && (canSetCueEnd?.call() ?? true);
 }
 
 /// 逐句表格的一行：主字幕一句 + 同一时刻的其它语言字幕。
@@ -559,7 +566,23 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
   int? _anchor;
 
   /// 拖进度条时的临时位置（松手才 seek）。
-  double? _scrubMs;
+  final ValueNotifier<double?> _scrubMs = ValueNotifier<double?>(null);
+
+  /// 页面自己的焦点：停在这里时单键（空格、Z、X……）是打轴按键。
+  final FocusNode _keys = FocusNode(debugLabel: 'video-subtitle-studio-keys');
+
+  /// 逐句文字框。
+  final FocusNode _textFocus = FocusNode(
+    debugLabel: 'video-subtitle-studio-text',
+  );
+
+  /// 时间轴缩放按钮：加一放大一档、减一缩小一档。
+  final ValueNotifier<int> _stripZoom = ValueNotifier<int>(0);
+
+  /// 只听一小段（[_playSpan]）：播到这里停（媒体时间）。[_stopArmed] = 已经看到播放头
+  /// 落进这一段；跳转刚发出时位置还是旧的，不能拿它判「播过头了」。
+  int? _stopAtMs;
+  bool _stopArmed = false;
 
   // 逐句表格按「cue 列表 + 两轨相对偏移」缓存：播放位置每次推送都要读它，不能每一帧
   // 重算重叠配对。
@@ -616,6 +639,10 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
   void dispose() {
     releaseResources();
     _tableScroll.dispose();
+    _scrubMs.dispose();
+    _stripZoom.dispose();
+    _keys.dispose();
+    _textFocus.dispose();
     super.dispose();
   }
 
@@ -649,16 +676,26 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
     _rowsPrimary = primary;
     _rowsSecondary = secondary;
     _rowsShift = shift;
-    final int before = _rows.length;
+    final int? selected = _selected;
+    final AudioCue? picked = selected != null && selected < _rows.length
+        ? _sourceOf(_rows[selected].cue)
+        : null;
     _rows = videoSubtitleStudioTable(
       primary: primary,
       secondary: secondary,
       secondaryShiftMs: shift,
     );
-    // 换了一份字幕：旧下标指的不再是用户选的那一句。
-    if (_rows.length != before) _selected = null;
+    // 选中认的是那一句、不是行号：改起点会重排，换了一份字幕则不再有那一句。
+    if (picked != null) {
+      final int at = _rows.indexWhere(
+        (VideoSubtitleStudioRow r) => identical(_sourceOf(r.cue), picked),
+      );
+      _selected = at < 0 ? null : at;
+    }
     return _rows;
   }
+
+  static AudioCue _sourceOf(AudioCue cue) => cue.uneditedCue ?? cue;
 
   int? _anchorNow() =>
       videoSubtitleStudioAnchorIndex(_tableRows(), _ref.primaryPositionMs());
@@ -689,6 +726,7 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
   double get _rowExtent => _secondaryColumnShown ? 64 : 48;
 
   void _onPosition() {
+    _stopSpanIfDone();
     final List<VideoSubtitleStudioRow> before = _rows;
     final int? anchor = _anchorNow();
     // 播放器里的字幕被换掉 / 改掉了（生成完成、手改生效）：整页跟着变。
@@ -706,9 +744,11 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
     }
   }
 
-  /// 把当前句滚到表格中间。筛选着的时候不滚：列出来的是用户在找的句子。
-  void _scrollToAnchor({required bool animate}) {
-    final int? anchor = _anchor;
+  void _scrollToAnchor({required bool animate}) =>
+      _scrollToRow(_anchor, animate: animate);
+
+  /// 把一行滚到表格中间。筛选着的时候不滚：列出来的是用户在找的句子。
+  void _scrollToRow(int? anchor, {required bool animate}) {
     if (anchor == null || _query.isNotEmpty || !_tableScroll.hasClients) return;
     final ScrollPosition position = _tableScroll.position;
     final double extent = _rowExtent;
@@ -753,7 +793,18 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
       _selected = index;
       _follow = false;
     });
+    _stopAtMs = null;
     _ref.jumpToCue?.call(rows[index].cue);
+  }
+
+  /// 把选中挪到 [index]，播放头不动。
+  void _pin(int index) {
+    if (_selected == index && !_follow) return;
+    setState(() {
+      _selected = index;
+      _follow = false;
+    });
+    _scrollToRow(index, animate: true);
   }
 
   /// 上 / 下一句：跟随着就只是跳播，选着一句就把选中挪过去。
@@ -762,11 +813,174 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
     final int? from = _focusIndex();
     if (from == null) return;
     final int to = (from + delta).clamp(0, rows.length - 1);
-    if (_selected == null) {
+    if (_selected == null && !_editing) {
       _ref.jumpToCue?.call(rows[to].cue);
     } else {
       _select(to);
+      _scrollToRow(to, animate: true);
     }
+  }
+
+  // ── 打轴 ────────────────────────────────────────────────────────────────
+
+  /// 「逐句改」开着、这条轨也能就地改：画面下面是时间轴与文字框。
+  bool get _editing =>
+      _task == VideoSubtitleStudioTask.text &&
+      _actions.editCue != null &&
+      _tableRows().isNotEmpty;
+
+  /// 提交一句的改动。不走 [_run]：打轴是连着按的，不能每次都把别的按钮锁住；先后由
+  /// 宿主排队。
+  Future<void> _edit(AudioCue cue, {String? text, int? startMs, int? endMs}) =>
+      _actions.editCue?.call(cue, text: text, startMs: startMs, endMs: endMs) ??
+      Future<void>.value();
+
+  /// 起点设到播放头。播放头已经过了这一句的终点时整句挪过去，时长不变。
+  void _markStart() {
+    final int? at = _focusIndex();
+    if (at == null) return;
+    final AudioCue cue = _tableRows()[at].cue;
+    final int start = math.max(0, _ref.primaryPositionMs());
+    _pin(at);
+    unawaited(
+      _edit(
+        cue,
+        startMs: start,
+        endMs: start + kSubtitleTimingMinDurationMs <= cue.endMs
+            ? null
+            : start + (cue.endMs - cue.startMs),
+      ),
+    );
+  }
+
+  /// 终点设到播放头，接着选中下一句（播放头不动，边放边打不会被拽走）。
+  void _markEnd() {
+    final int? at = _focusIndex();
+    if (at == null) return;
+    final List<VideoSubtitleStudioRow> rows = _tableRows();
+    final AudioCue cue = rows[at].cue;
+    final int end = _ref.primaryPositionMs();
+    if (end < cue.startMs + kSubtitleTimingMinDurationMs) {
+      setState(
+        () => _notice = VideoSubtitleStudioNotice(
+          message: t.video_subtitle_list_end_before_start,
+          severity: ToastSeverity.warning,
+        ),
+      );
+      return;
+    }
+    unawaited(_edit(cue, endMs: end));
+    _pin(math.min(at + 1, rows.length - 1));
+  }
+
+  void _replayFocused() {
+    final int? at = _focusIndex();
+    if (at == null) return;
+    _stopAtMs = null;
+    unawaited(widget.playback?.replayCue(_tableRows()[at].cue));
+  }
+
+  /// 只听句首 / 句尾半秒：切得准不准一听就知道。
+  void _playEdge({required bool head}) {
+    final int? at = _focusIndex();
+    if (at == null) return;
+    final AudioCue cue = _tableRows()[at].cue;
+    unawaited(
+      head
+          ? _playSpan(cue.startMs, math.min(cue.startMs + 500, cue.endMs))
+          : _playSpan(math.max(cue.startMs, cue.endMs - 500), cue.endMs),
+    );
+  }
+
+  Future<void> _playSpan(int startMs, int endMs) async {
+    final VideoSubtitleStudioPlayback? playback = widget.playback;
+    if (playback == null) return;
+    final int delay = _ref.delayMs?.call() ?? 0;
+    _stopAtMs = null;
+    await playback.seek(math.max(0, startMs + delay));
+    if (!mounted) return;
+    _stopArmed = false;
+    _stopAtMs = endMs + delay;
+    if (!playback.isPlaying()) await playback.togglePlay();
+  }
+
+  void _stopSpanIfDone() {
+    final int? stopAt = _stopAtMs;
+    final VideoSubtitleStudioPlayback? playback = widget.playback;
+    if (stopAt == null || playback == null) return;
+    final int position = playback.positionMs();
+    if (position < stopAt) {
+      _stopArmed = _stopArmed || position >= stopAt - 1000;
+      return;
+    }
+    if (!_stopArmed) return;
+    _stopAtMs = null;
+    if (playback.isPlaying()) unawaited(playback.togglePlay());
+  }
+
+  void _togglePlay() {
+    _stopAtMs = null;
+    unawaited(widget.playback?.togglePlay());
+  }
+
+  void _seekTo(int mediaMs) {
+    _stopAtMs = null;
+    unawaited(widget.playback?.seek(mediaMs));
+  }
+
+  /// 去改这一句：切到「逐句改」并把光标放进文字框。
+  void _beginEdit() {
+    final int? at = _focusIndex();
+    if (at == null) return;
+    _setTask(VideoSubtitleStudioTask.text);
+    _pin(at);
+    schedulePostFrame((_) => _textFocus.requestFocus());
+  }
+
+  /// 打轴按键。焦点在输入框里时一律不管；空格 / 回车只在焦点停在页面本身时才收，按钮
+  /// 上的照常是按下按钮。方向键留给焦点导航，上下句用 Alt + ↑ / ↓。
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent || _tableRows().isEmpty) {
+      return KeyEventResult.ignored;
+    }
+    final BuildContext? focused = FocusManager.instance.primaryFocus?.context;
+    if (focused?.findAncestorStateOfType<EditableTextState>() != null) {
+      return KeyEventResult.ignored;
+    }
+    final HardwareKeyboard keyboard = HardwareKeyboard.instance;
+    if (keyboard.isControlPressed || keyboard.isMetaPressed) {
+      return KeyEventResult.ignored;
+    }
+    final LogicalKeyboardKey key = event.logicalKey;
+    if (keyboard.isAltPressed) {
+      if (key != LogicalKeyboardKey.arrowUp &&
+          key != LogicalKeyboardKey.arrowDown) {
+        return KeyEventResult.ignored;
+      }
+      _step(key == LogicalKeyboardKey.arrowUp ? -1 : 1);
+      return KeyEventResult.handled;
+    }
+    final bool playable = widget.playback != null;
+    final VoidCallback? action = switch (key) {
+      LogicalKeyboardKey.space when playable && node.hasPrimaryFocus =>
+        _togglePlay,
+      LogicalKeyboardKey.keyS when playable => _replayFocused,
+      LogicalKeyboardKey.keyE when playable && _editing => () => _playEdge(
+        head: true,
+      ),
+      LogicalKeyboardKey.keyD when playable && _editing => () => _playEdge(
+        head: false,
+      ),
+      LogicalKeyboardKey.keyZ when _editing => _markStart,
+      LogicalKeyboardKey.keyX when _editing => _markEnd,
+      LogicalKeyboardKey.keyG when _editing => () => _step(1),
+      LogicalKeyboardKey.enter when _editing && node.hasPrimaryFocus =>
+        _beginEdit,
+      _ => null,
+    };
+    if (action == null) return KeyEventResult.ignored;
+    action();
+    return KeyEventResult.handled;
   }
 
   void _setTask(VideoSubtitleStudioTask task) {
@@ -775,8 +989,11 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
       _task = task;
       if (task == VideoSubtitleStudioTask.source) _sourceBuilt = true;
     });
-    // 表格刚随「改文字」出现时停在当前句上。
-    schedulePostFrame((_) => _jumpToAnchorNow());
+    // 表格刚随「逐句改」出现时停在当前句上。
+    schedulePostFrame((_) {
+      _jumpToAnchorNow();
+      if (mounted && !_follow) _scrollToRow(_selected, animate: false);
+    });
   }
 
   Future<void> _capture() async {
@@ -858,21 +1075,41 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
           context,
           EdgeInsets.fromLTRB(tokens.spacing.card, 4, tokens.spacing.card, 8),
         ),
-        child: FushiEntranceScope(
-          child: LayoutBuilder(
-            builder: (BuildContext context, BoxConstraints constraints) =>
-                _layout(context, constraints.biggest),
+        child: Focus(
+          focusNode: _keys,
+          autofocus: true,
+          onKeyEvent: _onKey,
+          child: FushiEntranceScope(
+            child: LayoutBuilder(
+              builder: (BuildContext context, BoxConstraints constraints) =>
+                  _layout(context, constraints.biggest),
+            ),
           ),
         ),
       ),
     );
   }
 
+  // 「逐句改」时画面以外几块的高度：播放条、时间轴、当前句（时间 + 文字框 + 一行按钮）。
+  static const double _transportHeight = 48;
+  static const double _stripHeight = 96;
+  static const double _stripHeightCompact = 72;
+  static const double _editorHeight = 148;
+
+  /// 画面矮于这个就不画：看不清，不如把地方让给时间轴与表格。
+  static const double _pictureMinHeight = 96;
+
+  static double _pictureFit(double room, double limit) {
+    final double height = math.min(room, limit);
+    return height < _pictureMinHeight ? 0 : height;
+  }
+
   Widget _layout(BuildContext context, Size size) {
     final double gap = FushiDesignTokens.of(context).spacing.card;
-    final VideoSubtitleStudioLayout layout = videoSubtitleStudioLayoutFor(size);
-    switch (layout) {
+    final bool editing = _editing;
+    switch (videoSubtitleStudioLayoutFor(size)) {
       case VideoSubtitleStudioLayout.wide:
+        const double tableMin = 160;
         return Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
@@ -882,8 +1119,19 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
                 children: <Widget>[
                   ..._stage(
                     context,
-                    pictureHeight: size.height * 0.4,
+                    pictureHeight: editing
+                        ? _pictureFit(
+                            size.height -
+                                _transportHeight -
+                                _stripHeight -
+                                _editorHeight -
+                                tableMin,
+                            size.height * 0.4,
+                          )
+                        : size.height * 0.4,
+                    stripHeight: _stripHeight,
                     lineActions: true,
+                    compact: size.width < 1120,
                   ),
                   Expanded(child: _table(context)),
                 ],
@@ -906,8 +1154,18 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: _stage(
                     context,
-                    pictureHeight: size.height * 0.5,
+                    pictureHeight: editing
+                        ? _pictureFit(
+                            size.height -
+                                _transportHeight -
+                                _stripHeightCompact -
+                                _editorHeight,
+                            size.height * 0.5,
+                          )
+                        : size.height * 0.5,
+                    stripHeight: _stripHeightCompact,
                     lineActions: true,
+                    compact: true,
                   ),
                 ),
               ),
@@ -917,16 +1175,39 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
           ],
         );
       case VideoSubtitleStudioLayout.stacked:
+        // 状态行 + 任务切换 + 表格工具条 + 至少两行句子。
+        const double paneMin = 260;
+        // 软键盘弹起后剩得太矮：先让出时间轴与画面，保住正在改的句子与表格。
+        final double strip = size.height < 520 ? 0 : _stripHeightCompact;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             ..._stage(
               context,
-              // 软键盘弹起后剩得太矮：先让出画面，保住正在改的句子与表格。
-              pictureHeight: size.height < 440 ? 0 : size.height * 0.26,
+              pictureHeight: editing
+                  ? _pictureFit(
+                      size.height -
+                          _transportHeight -
+                          strip -
+                          _editorHeight -
+                          paneMin,
+                      size.height * 0.26,
+                    )
+                  : size.height < 440
+                  ? 0
+                  : size.height * 0.26,
+              stripHeight: strip,
               lineActions: _task == VideoSubtitleStudioTask.text,
+              compact: true,
             ),
-            Expanded(child: _taskPane(context, tableHere: true)),
+            Expanded(
+              child: _taskPane(
+                context,
+                tableHere: true,
+                // 剩得太矮时先省掉「这是哪份字幕」那行，留给表格。
+                showStatus: !editing || size.height >= 520,
+              ),
+            ),
           ],
         );
     }
@@ -937,27 +1218,205 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
 
   // ── 画面 + 播放 + 当前句 ──────────────────────────────────────────────────
 
-  /// [pictureHeight] = 0 时不画画面；[lineActions] = 当前句下面摆不摆逐句动作。
+  /// [pictureHeight] / [stripHeight] = 0 时不画那一块；[lineActions] = 当前句下面摆不摆
+  /// 逐句动作；[compact] = 逐句动作只给图标。
   List<Widget> _stage(
     BuildContext context, {
     required double pictureHeight,
+    required double stripHeight,
     required bool lineActions,
-  }) => <Widget>[
-    if (pictureHeight > 0 &&
-        (widget.playback?.picture != null || _ref.captureFrame != null))
-      FushiStaggeredEntrance(index: 0, child: _picture(context, pictureHeight)),
-    ListenableBuilder(
-      listenable: _ref.listenable,
-      builder: (BuildContext context, _) => Column(
+    required bool compact,
+  }) {
+    final VideoSubtitleStudioPlayback? playback = widget.playback;
+    final bool editing = _editing;
+    return <Widget>[
+      if (pictureHeight > 0 &&
+          (playback?.picture != null || _ref.captureFrame != null))
+        FushiStaggeredEntrance(
+          index: 0,
+          child: _picture(context, pictureHeight),
+        ),
+      if (playback != null)
+        ListenableBuilder(
+          listenable: Listenable.merge(<Listenable>[_ref.listenable, _scrubMs]),
+          builder: (BuildContext context, _) => _transport(context, playback),
+        ),
+      if (editing && stripHeight > 0 && playback != null)
+        SubtitleTimingStrip(
+          key: const ValueKey<String>('video-subtitle-studio-strip'),
+          height: stripHeight,
+          listenable: _ref.listenable,
+          positionMs: playback.positionMs,
+          delayMs: () => _ref.delayMs?.call() ?? 0,
+          durationMs: playback.durationMs,
+          cues: () => <AudioCue>[
+            for (final VideoSubtitleStudioRow row in _tableRows()) row.cue,
+          ],
+          focus: _focusIndex,
+          onSelect: (int index) {
+            _keys.requestFocus();
+            _pin(index);
+          },
+          onSeek: (int ms) {
+            _keys.requestFocus();
+            _seekTo(ms);
+          },
+          onTimingChanged: (AudioCue cue, SubtitleTimingSpan span) =>
+              _edit(cue, startMs: span.startMs, endMs: span.endMs),
+          loadWaveform: _actions.loadWaveform,
+          zoom: _stripZoom,
+        ),
+      ListenableBuilder(
+        listenable: _ref.listenable,
+        builder: (BuildContext context, _) => editing
+            ? _lineEditor(
+                context,
+                compact: compact,
+                zoomable: stripHeight > 0 && playback != null,
+              )
+            : _currentLine(context, actions: lineActions),
+      ),
+    ];
+  }
+
+  /// 「逐句改」的当前句：时间、就地改的文字、打点按钮（与按键一一对应）。
+  Widget _lineEditor(
+    BuildContext context, {
+    required bool compact,
+    required bool zoomable,
+  }) {
+    final int? focus = _focusIndex();
+    if (focus == null) return const SizedBox.shrink();
+    final VideoSubtitleStudioRow row = _tableRows()[focus];
+    final AudioCue cue = row.cue;
+    final Future<void> Function(AudioCue cue)? restore = _actions.restoreCue;
+    final bool playable = widget.playback != null;
+    Widget button(
+      String key,
+      IconData icon,
+      String label,
+      VoidCallback onTap, {
+      bool iconOnly = false,
+    }) {
+      final ValueKey<String> id = ValueKey<String>(
+        'video-subtitle-studio-$key',
+      );
+      final bool enabled = _busyTool == null;
+      if (compact || iconOnly) {
+        return KeyedSubtree(
+          key: id,
+          child: FushiIconButton(
+            icon: icon,
+            tooltip: label,
+            enabled: enabled,
+            onTap: onTap,
+          ),
+        );
+      }
+      return FushiPressScale(
+        child: FushiOutlinedButton.icon(
+          key: id,
+          icon: FushiIcon(icon, size: 18),
+          label: Text(label),
+          onPressed: enabled ? onTap : null,
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
+      child: Column(
+        key: const ValueKey<String>('video-subtitle-studio-line'),
         crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 4,
         children: <Widget>[
-          if (widget.playback case final VideoSubtitleStudioPlayback playback)
-            _transport(context, playback),
-          _currentLine(context, actions: lineActions),
+          _lineTime(context, focus, cue),
+          _CueTextField(
+            cue: cue,
+            focusNode: _textFocus,
+            onEditing: () {
+              final int? at = _focusIndex();
+              if (at != null) _pin(at);
+            },
+            onCommit: (AudioCue cue, String text) =>
+                unawaited(_edit(cue, text: text)),
+            onNext: () => _step(1),
+            onExit: _keys.requestFocus,
+          ),
+          // 图标一行放不下时横着滚，不换行：换行会把表格挤没。
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              spacing: compact ? 0 : 8,
+              children: <Widget>[
+                button(
+                  'set-start',
+                  FushiIcons.firstPage,
+                  t.video_subtitle_studio_line_start_here,
+                  _markStart,
+                ),
+                button(
+                  'set-end',
+                  FushiIcons.lastPage,
+                  t.video_subtitle_studio_line_end_next,
+                  _markEnd,
+                ),
+                if (playable) ...<Widget>[
+                  button(
+                    'play-head',
+                    FushiIcons.fastRewind,
+                    t.video_subtitle_studio_play_head,
+                    () => _playEdge(head: true),
+                    iconOnly: true,
+                  ),
+                  button(
+                    'play-tail',
+                    FushiIcons.fastForward,
+                    t.video_subtitle_studio_play_tail,
+                    () => _playEdge(head: false),
+                    iconOnly: true,
+                  ),
+                ],
+                if (restore != null && cue.uneditedCue != null)
+                  button(
+                    'restore',
+                    FushiIcons.undo,
+                    t.video_subtitle_studio_line_restore,
+                    () => unawaited(_run('restore', () => restore(cue))),
+                  ),
+                if (zoomable) ...<Widget>[
+                  button(
+                    'zoom-out',
+                    FushiIcons.zoomOut,
+                    t.video_subtitle_waveform_zoom_out,
+                    () => _stripZoom.value--,
+                    iconOnly: true,
+                  ),
+                  button(
+                    'zoom-in',
+                    FushiIcons.zoomIn,
+                    t.video_subtitle_waveform_zoom_in,
+                    () => _stripZoom.value++,
+                    iconOnly: true,
+                  ),
+                ],
+              ],
+            ),
+          ),
         ],
       ),
+    );
+  }
+
+  Widget _lineTime(BuildContext context, int index, AudioCue cue) => Text(
+    '${index + 1} · ${videoSubtitleStudioTimecode(cue.startMs)} – '
+    '${videoSubtitleStudioTimecode(cue.endMs)} · '
+    '${((cue.endMs - cue.startMs) / 1000).toStringAsFixed(1)}s',
+    style: context.fushiType.labelSmall.copyWith(
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+      fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
     ),
-  ];
+  );
 
   Widget _picture(BuildContext context, double height) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
@@ -1006,10 +1465,8 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
     final bool hasLines = focus != null;
     final int duration = playback.durationMs();
     final double max = duration <= 0 ? 1 : duration.toDouble();
-    final double value = (_scrubMs ?? playback.positionMs().toDouble()).clamp(
-      0,
-      max,
-    );
+    final double value = (_scrubMs.value ?? playback.positionMs().toDouble())
+        .clamp(0, max);
     Widget button(
       String key,
       IconData icon,
@@ -1038,7 +1495,7 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
           'play',
           playback.isPlaying() ? FushiIcons.pause : FushiIcons.play,
           t.video_control_play_pause,
-          () => unawaited(playback.togglePlay()),
+          _togglePlay,
         ),
         button(
           'next',
@@ -1047,12 +1504,13 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
           () => _step(1),
           enabled: hasLines,
         ),
-        button('replay', FushiIcons.replay, t.video_subtitle_replay, () {
-          final int? at = _focusIndex();
-          if (at != null) {
-            unawaited(playback.replayCue(_tableRows()[at].cue));
-          }
-        }, enabled: hasLines),
+        button(
+          'replay',
+          FushiIcons.replay,
+          t.video_subtitle_replay,
+          _replayFocused,
+          enabled: hasLines,
+        ),
         Expanded(
           child: KeyedSubtree(
             key: const ValueKey<String>('video-subtitle-studio-seek'),
@@ -1063,10 +1521,10 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
               label: videoSubtitleStudioTimecode(value.round()),
               onChanged: duration <= 0
                   ? null
-                  : (double v) => setState(() => _scrubMs = v),
+                  : (double v) => _scrubMs.value = v,
               onChangeEnd: (double v) {
-                setState(() => _scrubMs = null);
-                unawaited(playback.seek(v.round()));
+                _scrubMs.value = null;
+                _seekTo(v.round());
               },
             ),
           ),
@@ -1091,14 +1549,7 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
         crossAxisAlignment: CrossAxisAlignment.start,
         spacing: 4,
         children: <Widget>[
-          Text(
-            '${focus + 1} · ${videoSubtitleStudioTimecode(cue.startMs)} – '
-            '${videoSubtitleStudioTimecode(cue.endMs)}',
-            style: context.fushiType.labelSmall.copyWith(
-              color: colors.onSurfaceVariant,
-              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-            ),
-          ),
+          _lineTime(context, focus, cue),
           Text(
             cue.text.trim(),
             key: const ValueKey<String>('video-subtitle-studio-line-text'),
@@ -1123,18 +1574,16 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
   }
 
   List<Widget> _lineActions(AudioCue cue) {
-    final Future<void> Function(AudioCue cue)? edit = _actions.editCue;
     final Future<void> Function(AudioCue cue, int startMs)? start =
         _actions.setCueStart;
-    final Future<void> Function(AudioCue cue)? end = _actions.setCueEnd;
     final Future<void> Function(AudioCue cue)? restore = _actions.restoreCue;
     return <Widget>[
-      if (edit != null)
+      if (_actions.editCue != null)
         _lineButton(
           'edit',
           FushiIcons.edit,
           t.video_subtitle_list_edit,
-          () => edit(cue),
+          () async => _beginEdit(),
         ),
       if (start != null && _actions.cueStartEditable)
         _lineButton(
@@ -1142,13 +1591,6 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
           FushiIcons.flag,
           t.video_subtitle_studio_line_start_here,
           () => start(cue, _ref.primaryPositionMs()),
-        ),
-      if (end != null && _actions.cueEndEditable)
-        _lineButton(
-          'set-end',
-          FushiIcons.lastPage,
-          t.video_subtitle_studio_line_end_here,
-          () => end(cue),
         ),
       if (restore != null && cue.uneditedCue != null)
         _lineButton(
@@ -1176,7 +1618,11 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
 
   // ── 逐句表格 ──────────────────────────────────────────────────────────────
 
-  Widget _table(BuildContext context) {
+  /// [tools]：没有任务栏说明的版面里，这一类的工具收在表格工具条左边。
+  Widget _table(
+    BuildContext context, {
+    List<_StudioTool> tools = const <_StudioTool>[],
+  }) {
     if (_tableRows().isEmpty) {
       return Align(
         alignment: AlignmentDirectional.topStart,
@@ -1192,7 +1638,7 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        _tableBar(context),
+        _tableBar(context, tools),
         Expanded(
           child: ListenableBuilder(
             listenable: _ref.listenable,
@@ -1203,7 +1649,7 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
     );
   }
 
-  Widget _tableBar(BuildContext context) => Row(
+  Widget _tableBar(BuildContext context, List<_StudioTool> tools) => Row(
     children: <Widget>[
       Expanded(
         child: _searching
@@ -1214,7 +1660,27 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
                 onQueryChanged: (String value) =>
                     setState(() => _query = value.trim().toLowerCase()),
               )
-            : const SizedBox.shrink(),
+            : Row(
+                children: <Widget>[
+                  for (final _StudioTool tool in tools)
+                    KeyedSubtree(
+                      key: ValueKey<String>(
+                        'video-subtitle-studio-${tool.key}',
+                      ),
+                      child: FushiIconButton(
+                        icon: tool.icon,
+                        tooltip: tool.title,
+                        enabled: tool.action != null && _busyTool == null,
+                        onTap: () {
+                          if (tool.action
+                              case final Future<void> Function() action) {
+                            unawaited(_run(tool.key, action));
+                          }
+                        },
+                      ),
+                    ),
+                ],
+              ),
       ),
       KeyedSubtree(
         key: const ValueKey<String>('video-subtitle-studio-search'),
@@ -1328,7 +1794,10 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: () => _select(index),
+        onTap: () {
+          _keys.requestFocus();
+          _select(index);
+        },
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Row(
@@ -1395,12 +1864,17 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
 
   // ── 任务栏 ────────────────────────────────────────────────────────────────
 
-  /// [tableHere]：版面里没有常驻表格，「改文字」自己带一张。
-  Widget _taskPane(BuildContext context, {required bool tableHere}) {
+  /// [tableHere]：版面里没有常驻表格，「逐句改」自己带一张。
+  Widget _taskPane(
+    BuildContext context, {
+    required bool tableHere,
+    bool showStatus = true,
+  }) {
     final VideoSubtitleStudioNotice? notice = _notice;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
+        if (showStatus)
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
           child: ListenableBuilder(
@@ -1544,28 +2018,37 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
 
   // ── 换字幕 ────────────────────────────────────────────────────────────────
 
+  /// 生成排最前：多数人来这里就是要它。面板里直接列着语言、模型、AI 校对和它的三样参考。
   List<Widget> _sourceTask(BuildContext context) {
     final VideoSubtitleStudioAiReference? ai = widget.aiReference;
     final WidgetBuilder? generatePanel = _actions.generatePanel;
+    final List<_StudioTool> existing = <_StudioTool>[
+      if (_actions.searchOnline != null)
+        (
+          key: 'search-online',
+          icon: FushiIcons.cloudDownload,
+          title: t.video_subtitle_search_open,
+          hint: t.video_subtitle_studio_search_hint,
+          action: _actions.searchOnline,
+        ),
+      if (_actions.importFile != null)
+        (
+          key: 'import',
+          icon: FushiIcons.importFile,
+          title: t.video_subtitle_import_file,
+          hint: null,
+          action: _actions.importFile,
+        ),
+    ];
     return <Widget>[
-      ..._toolRows(<_StudioTool>[
-        if (_actions.searchOnline != null)
-          (
-            key: 'search-online',
-            icon: FushiIcons.cloudDownload,
-            title: t.video_subtitle_search_open,
-            hint: t.video_subtitle_studio_search_hint,
-            action: _actions.searchOnline,
-          ),
-        if (_actions.importFile != null)
-          (
-            key: 'import',
-            icon: FushiIcons.importFile,
-            title: t.video_subtitle_import_file,
-            hint: null,
-            action: _actions.importFile,
-          ),
-        if (generatePanel == null)
+      _sectionTitle(t.video_subtitle_ai_generate_title),
+      if (generatePanel != null)
+        KeyedSubtree(
+          key: const ValueKey<String>('video-subtitle-studio-generate-panel'),
+          child: generatePanel(context),
+        )
+      else ...<Widget>[
+        ..._toolRows(<_StudioTool>[
           (
             key: 'generate',
             icon: FushiIcons.subtitles,
@@ -1575,18 +2058,16 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
                 : t.video_subtitle_generate_entry_hint,
             action: _actions.generate,
           ),
-      ]),
-      if (generatePanel != null) ...<Widget>[
-        _sectionTitle(t.video_subtitle_ai_generate_title),
-        KeyedSubtree(
-          key: const ValueKey<String>('video-subtitle-studio-generate-panel'),
-          child: generatePanel(context),
-        ),
+        ]),
+        // 面板自己带着参考开关；没有面板时在这里说明。
+        if (ai != null) ...<Widget>[
+          _sectionTitle(t.video_subtitle_studio_ai_label),
+          ..._aiRows(context, ai),
+        ],
       ],
-      if (ai != null) ...<Widget>[
-        _sectionTitle(t.video_subtitle_studio_ai_label),
-        // 生成面板嵌进来时「参考画面」开关在面板的 AI 校对那一项里，不摆两个。
-        ..._aiRows(context, ai, showFrames: generatePanel == null),
+      if (existing.isNotEmpty) ...<Widget>[
+        _sectionTitle(t.video_subtitle_studio_existing_label),
+        ..._toolRows(existing),
       ],
     ];
   }
@@ -1611,9 +2092,8 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
 
   List<Widget> _aiRows(
     BuildContext context,
-    VideoSubtitleStudioAiReference ai, {
-    required bool showFrames,
-  }) {
+    VideoSubtitleStudioAiReference ai,
+  ) {
     final VideoSubtitleStudioFramesProblem? problem = ai.framesProblem();
     final bool framesOn = ai.framesEnabled();
     final String framesHint = switch (problem) {
@@ -1629,38 +2109,35 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
         problem == VideoSubtitleStudioFramesProblem.notLocalFile;
     final String? secondaryLanguage = _secondaryLanguageLabel();
     return <Widget>[
-      if (showFrames)
-        FushiGroupedListItem(
-          index: 0,
-          count: 2,
-          child: FushiListTileControl(
-            key: const ValueKey<String>('video-subtitle-studio-ai-frames'),
-            leading: const FushiIcon(FushiIcons.image),
-            title: Text(t.video_subtitle_ai_frames_label),
-            subtitle: Text(
-              framesHint,
-              key: const ValueKey<String>(
-                'video-subtitle-studio-ai-frames-hint',
-              ),
+      FushiGroupedListItem(
+        index: 0,
+        count: 2,
+        child: FushiListTileControl(
+          key: const ValueKey<String>('video-subtitle-studio-ai-frames'),
+          leading: const FushiIcon(FushiIcons.image),
+          title: Text(t.video_subtitle_ai_frames_label),
+          subtitle: Text(
+            framesHint,
+            key: const ValueKey<String>('video-subtitle-studio-ai-frames-hint'),
+          ),
+          enabled: !framesLocked,
+          trailing: KeyedSubtree(
+            key: const ValueKey<String>(
+              'video-subtitle-studio-ai-frames-switch',
             ),
-            enabled: !framesLocked,
-            trailing: KeyedSubtree(
-              key: const ValueKey<String>(
-                'video-subtitle-studio-ai-frames-switch',
-              ),
-              child: adaptiveSwitch(
-                context: context,
-                value: framesOn && !framesLocked,
-                onChanged: framesLocked
-                    ? null
-                    : (bool v) => unawaited(_setAiFrames(ai, v)),
-              ),
+            child: adaptiveSwitch(
+              context: context,
+              value: framesOn && !framesLocked,
+              onChanged: framesLocked
+                  ? null
+                  : (bool v) => unawaited(_setAiFrames(ai, v)),
             ),
           ),
         ),
+      ),
       FushiGroupedListItem(
-        index: showFrames ? 1 : 0,
-        count: showFrames ? 2 : 1,
+        index: 1,
+        count: 2,
         child: FushiListTileControl(
           key: const ValueKey<String>('video-subtitle-studio-ai-subtitles'),
           leading: const FushiIcon(FushiIcons.language),
@@ -1761,53 +2238,218 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
     ];
   }
 
-  // ── 改文字 ────────────────────────────────────────────────────────────────
+  // ── 逐句改 ────────────────────────────────────────────────────────────────
 
   Widget _textTask(BuildContext context, {required bool tableHere}) {
     final bool hasLines = _tableRows().isNotEmpty;
-    final List<Widget> tools = <Widget>[
+    final List<_StudioTool> tools = <_StudioTool>[
+      // 只在当前字幕真是中日双语时才列：别的字幕没有东西可拆。
+      if (_bilingual && _actions.splitBilingual != null)
+        (
+          key: 'split',
+          icon: FushiIcons.splitscreen,
+          title: t.video_subtitle_studio_split_action,
+          hint: t.video_subtitle_studio_split_hint,
+          action: _actions.splitBilingual,
+        ),
+      // 不能就地改字的宿主（音乐歌词）：改的是导出的那一份。
+      if (hasLines && _actions.editCue == null)
+        (
+          key: 'edit-export',
+          icon: FushiIcons.edit,
+          title: t.video_subtitle_studio_edit_export,
+          hint: t.video_subtitle_studio_export_hint,
+          action: () async {
+            await openSubtitleExportEditor(
+              context: context,
+              timeline: _ref.primaryCues(),
+              sourcePath: _ref.exportSourcePath?.call(),
+            );
+          },
+        ),
+    ];
+    if (tableHere && hasLines) return _table(context, tools: tools);
+    return _scroll(<Widget>[
       if (!hasLines) _hint(t.video_subtitle_studio_nothing_to_fix),
-      if (hasLines && _actions.editCue != null && !tableHere)
+      if (_editing) ...<Widget>[
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
           child: _hint(t.video_subtitle_studio_text_hint),
         ),
-      ..._toolRows(<_StudioTool>[
-        // 只在当前字幕真是中日双语时才列：别的字幕没有东西可拆。
-        if (_bilingual && _actions.splitBilingual != null)
-          (
-            key: 'split',
-            icon: FushiIcons.language,
-            title: t.video_subtitle_studio_split_action,
-            hint: t.video_subtitle_studio_split_hint,
-            action: _actions.splitBilingual,
+        _sectionTitle(t.video_subtitle_studio_keys_label),
+        for (final (String keys, String label) in _keyHelp())
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                SizedBox(
+                  width: 96,
+                  child: Text(
+                    keys,
+                    style: context.fushiType.labelLargeEmphasized,
+                  ),
+                ),
+                Expanded(
+                  child: Text(label, style: context.fushiType.bodyMedium),
+                ),
+              ],
+            ),
           ),
-        // 不能就地改字的宿主（音乐歌词）：改的是导出的那一份。
-        if (hasLines && _actions.editCue == null)
-          (
-            key: 'edit-export',
-            icon: FushiIcons.edit,
-            title: t.video_subtitle_studio_edit_export,
-            hint: t.video_subtitle_studio_export_hint,
-            action: () async {
-              await openSubtitleExportEditor(
-                context: context,
-                timeline: _ref.primaryCues(),
-                sourcePath: _ref.exportSourcePath?.call(),
-              );
-            },
-          ),
-      ]),
-    ];
-    if (!tableHere || !hasLines) return _scroll(tools);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        ...tools,
-        Expanded(child: _table(context)),
       ],
-    );
+      ..._toolRows(tools),
+    ]);
   }
+
+  /// 与 [_onKey] 对应的按键表。
+  List<(String, String)> _keyHelp() => <(String, String)>[
+    if (widget.playback != null) ...<(String, String)>[
+      ('Space', t.video_control_play_pause),
+      ('S', t.video_subtitle_replay),
+      ('E / D', t.video_subtitle_studio_key_edges),
+    ],
+    ('Z', t.video_subtitle_studio_line_start_here),
+    ('X', t.video_subtitle_studio_line_end_next),
+    ('G', t.video_double_tap_next_cue),
+    ('Alt + ↑ / ↓', t.video_subtitle_studio_key_step),
+    ('Enter', t.video_subtitle_studio_key_text),
+    ('Esc', t.video_subtitle_studio_key_exit),
+  ];
+}
+
+/// 当前句的文字框：就地改。Enter 保存并到下一句（Shift + Enter 换行），Esc 放弃这次输入
+/// 并回到打轴按键；失焦、换句、关页面时也保存。清空不算改动（删句子不在这里做）。
+class _CueTextField extends StatefulWidget {
+  const _CueTextField({
+    required this.cue,
+    required this.focusNode,
+    required this.onEditing,
+    required this.onCommit,
+    required this.onNext,
+    required this.onExit,
+  });
+
+  final AudioCue cue;
+  final FocusNode focusNode;
+
+  /// 光标进来了：把这一句钉住，播放往前走也不换句。
+  final VoidCallback onEditing;
+  final void Function(AudioCue cue, String text) onCommit;
+  final VoidCallback onNext;
+  final VoidCallback onExit;
+
+  @override
+  State<_CueTextField> createState() => _CueTextFieldState();
+}
+
+class _CueTextFieldState extends State<_CueTextField> {
+  late final TextEditingController _text = TextEditingController(
+    text: widget.cue.text,
+  );
+
+  /// 已经提交过的（或字幕里现有的）文字。提交是异步落库的，换句、失焦可能紧接着再来
+  /// 一次，跟它一样就不重复提交；自己提交的结果回来时也不动正在输入的内容。
+  late String _saved = widget.cue.text;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.focusNode.addListener(_onFocus);
+  }
+
+  @override
+  void didUpdateWidget(_CueTextField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final AudioCue old = oldWidget.cue;
+    final AudioCue now = widget.cue;
+    if (!identical(old.uneditedCue ?? old, now.uneditedCue ?? now)) {
+      _commit(oldWidget);
+      _text.text = _saved = now.text;
+    } else if (old.text != now.text) {
+      if (now.text != _saved) _text.text = now.text;
+      _saved = now.text;
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.focusNode.removeListener(_onFocus);
+    _commit(widget);
+    _text.dispose();
+    super.dispose();
+  }
+
+  void _onFocus() {
+    if (widget.focusNode.hasFocus) {
+      widget.onEditing();
+    } else {
+      _commit(widget);
+    }
+  }
+
+  void _commit(_CueTextField from) {
+    final String text = _text.text.trim();
+    if (text.isEmpty || text == _saved.trim()) return;
+    _saved = text;
+    // 可能在 build / dispose 里（换句、关页面）：保存会通知整页，挪出这一帧。
+    scheduleMicrotask(() => from.onCommit(from.cue, text));
+  }
+
+  void _submit() {
+    _commit(widget);
+    widget.onNext();
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    // 输入法还在选字：回车 / Esc 归它。
+    final TextEditingValue value = _text.value;
+    if (value.isComposingRangeValid && !value.composing.isCollapsed) {
+      return KeyEventResult.ignored;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.escape) {
+      _text.text = widget.cue.text;
+      widget.onExit();
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey != LogicalKeyboardKey.enter &&
+        event.logicalKey != LogicalKeyboardKey.numpadEnter) {
+      return KeyEventResult.ignored;
+    }
+    if (HardwareKeyboard.instance.isShiftPressed) {
+      final TextSelection at = value.selection;
+      if (at.isValid) {
+        _text.value = value.replaced(
+          TextRange(start: at.start, end: at.end),
+          '\n',
+        );
+      }
+    } else {
+      _submit();
+    }
+    return KeyEventResult.handled;
+  }
+
+  @override
+  Widget build(BuildContext context) => Focus(
+    canRequestFocus: false,
+    skipTraversal: true,
+    onKeyEvent: _onKey,
+    child: FushiTextField(
+      key: const ValueKey<String>('video-subtitle-studio-line-text'),
+      controller: _text,
+      focusNode: widget.focusNode,
+      minLines: 1,
+      maxLines: 2,
+      showInputAssist: false,
+      textInputAction: TextInputAction.done,
+      // 软键盘的「完成」：同样保存并到下一句，光标留在框里接着改。
+      onSubmitted: (_) {
+        _submit();
+        widget.focusNode.requestFocus();
+      },
+    ),
+  );
 }
 
 /// 任务栏里的一行动作。

@@ -39,6 +39,18 @@ class _FakePrefs implements VideoSubtitleGeneratePrefs {
   });
 
   @override
+  bool otherSubtitles = true;
+
+  @override
+  bool useGlossary = true;
+
+  @override
+  Future<void> setOtherSubtitles(bool value) async => otherSubtitles = value;
+
+  @override
+  Future<void> setUseGlossary(bool value) async => useGlossary = value;
+
+  @override
   bool frames;
 
   @override
@@ -650,8 +662,10 @@ void main() {
       ],
     );
     final String videoPath = target.episodes.single.videoPath;
+    SubtitleEvidenceTrack? playing;
 
     Future<AppVideoSubtitleOptions> startWith(_FakePrefs prefs) async {
+      playing = null;
       final AppVideoSubtitleService service = buildService();
       await tester.pumpWidget(
         MaterialApp(
@@ -664,8 +678,8 @@ void main() {
                 target: target,
                 prefs: prefs,
                 openAiSettings: (BuildContext _) async {},
-                pinnedEvidence: <String, List<SubtitleEvidenceTrack>>{
-                  videoPath: const <SubtitleEvidenceTrack>[pinned],
+                pinnedEvidence: () => <String, List<SubtitleEvidenceTrack>>{
+                  videoPath: <SubtitleEvidenceTrack>[?playing],
                 },
               ),
             ),
@@ -679,6 +693,8 @@ void main() {
         ),
         findsNothing,
       );
+      // 面板开着期间换上的对照字幕：点「开始」时现取，不是打开那一刻的快照。
+      playing = pinned;
       await tester.tap(
         find.byKey(const ValueKey<String>('video-subtitle-ai-start')),
       );

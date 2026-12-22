@@ -1775,7 +1775,8 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
         ),
       ),
       // 播放器里正显示的站点字幕交给 AI 校对当参考（按副本路径对上这一集）。
-      pinnedEvidence: _state._playerSubtitleEvidence(controller, audio.path),
+      pinnedEvidence: () =>
+          _state._playerSubtitleEvidence(controller, audio.path),
     );
   }
 
@@ -1809,8 +1810,9 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
         if (!isCurrent()) return null;
         final AppVideoSubtitleTarget? target = await _webSubtitleTarget(audio);
         if (target == null || !isCurrent()) return null;
-        final Map<String, List<SubtitleEvidenceTrack>> pinnedEvidence = _state
-            ._playerSubtitleEvidence(controller, audio.path);
+        Map<String, List<SubtitleEvidenceTrack>> pinnedEvidence() => isCurrent()
+            ? _state._playerSubtitleEvidence(controller, audio.path)
+            : const <String, List<SubtitleEvidenceTrack>>{};
         return (BuildContext context) => VideoSubtitleGenerateSheet(
           embedded: true,
           service: service,
@@ -2776,6 +2778,10 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
   /// 右键菜单不给音轨 / 截图 / 片段导出（硬件 DRM 画面、没有本地媒体）。
   @override
   bool get offersPlayerContextItems => false;
+
+  /// 字幕轨由站点与它自己的导入管（[VideoWebSubtitleTrackRows]）。
+  @override
+  bool get offersSubtitleFiles => false;
 
   /// 站点视频每次 seek 都是一次站点跳转：只在松手时 seek。
   @override

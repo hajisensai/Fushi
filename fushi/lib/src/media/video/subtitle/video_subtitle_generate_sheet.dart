@@ -16,7 +16,11 @@ import 'package:fushi_engine/model_assets/model_asset_manager.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/ai_text_completer.dart'
     show SubtitleAiUsageTally, kSubtitleAiReplyIncomplete;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_evidence.dart'
-    show SubtitleEvidenceTrack;
+    show SubtitleEvidenceTrack, sameSubtitleLanguage;
+import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossary.dart'
+    show SubtitleGlossary;
+import 'package:fushi_engine/media/video/jimaku_client.dart'
+    show jimakuLanguageLabel;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_frame_reference.dart'
     show kSubtitleReferenceFramesPerBatch;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossary_builder.dart'
@@ -55,6 +59,7 @@ import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
+import 'package:fushi/src/media/video/subtitle/video_subtitle_ai_reference_row.dart';
 
 /// 识别模型判定 / 下载所属的那一套选择（见 `_planKey`）。
 typedef _AsrPlanKey = ({VideoSubtitleLanguage language, bool separateVocals});
@@ -73,6 +78,12 @@ abstract interface class VideoSubtitleGeneratePrefs {
   Future<void> setFrames(bool value);
   bool get framesConsented;
   Future<void> setFramesConsented(bool value);
+
+  /// 另外两样 AI 参考：视频已有的其它语言字幕、本作专名表。
+  bool get otherSubtitles;
+  Future<void> setOtherSubtitles(bool value);
+  bool get useGlossary;
+  Future<void> setUseGlossary(bool value);
 
   VideoSubtitleSegmenterMode get segmenter;
   Future<void> setSegmenter(VideoSubtitleSegmenterMode value);
@@ -121,6 +132,20 @@ class PrefsRepoVideoSubtitleGeneratePrefs
   @override
   Future<void> setFramesConsented(bool value) =>
       prefs.setVideoSubtitleAiFramesConsented(value);
+
+  @override
+  bool get otherSubtitles => prefs.videoSubtitleAiOtherSubtitles;
+
+  @override
+  Future<void> setOtherSubtitles(bool value) =>
+      prefs.setVideoSubtitleAiOtherSubtitles(value);
+
+  @override
+  bool get useGlossary => prefs.videoSubtitleAiGlossary;
+
+  @override
+  Future<void> setUseGlossary(bool value) =>
+      prefs.setVideoSubtitleAiGlossary(value);
 
   @override
   VideoSubtitleSegmenterMode get segmenter => prefs.videoSubtitleSegmenter;
@@ -249,9 +274,14 @@ String videoSubtitleTokenCount(int n) {
   return '$n';
 }
 
+/// 播放器里正对照着的字幕（视频路径 → 轨）的现值。
+typedef VideoSubtitlePinnedEvidence =
+    Map<String, List<SubtitleEvidenceTrack>> Function();
+
 /// 打开面板。[onJobStarted]：任务一起就回调（视频页据此在任务结束时把字幕切过去，
-/// 面板关了也照样切）。[pinnedEvidence]：视频页交过来的、播放器里正对照着的其它
-/// 语言字幕（视频路径 → 轨），随任务交给 AI 校对当参考。
+/// 面板关了也照样切）。[pinnedEvidence]：播放器里正对照着的其它语言字幕（视频路径 →
+/// 轨），随任务交给 AI 校对当参考。读取函数：点「开始」时现取，面板开着期间换过的字幕、
+/// 调过的时间都算进去。
 Future<void> showVideoSubtitleGenerateSheet({
   required BuildContext context,
   required AppVideoSubtitleService service,
@@ -260,8 +290,7 @@ Future<void> showVideoSubtitleGenerateSheet({
   required Future<void> Function(BuildContext context) openAiSettings,
   void Function(AppVideoSubtitleJob job)? onJobStarted,
   VideoSubtitleInAppTranscribe? onTranscribeInApp,
-  Map<String, List<SubtitleEvidenceTrack>> pinnedEvidence =
-      const <String, List<SubtitleEvidenceTrack>>{},
+  VideoSubtitlePinnedEvidence? pinnedEvidence,
 }) {
   Widget build(BuildContext ctx) => VideoSubtitleGenerateSheet(
     service: service,
@@ -294,7 +323,7 @@ Future<void> showVideoSubtitleGenerateSheet({
 }
 
 /// 这次任务要不要带画面：[wanted]（AI 校对与「参考画面」都开着，且提供商能收图）并且
-/// 用户知情。画面参考默认开，首次开 AI 校对的说明里已写明会发画面；只有在旧版说明
+/// 用户知情。首次开 AI 校对的说明里已写明会发画面；只有在旧版说明
 /// （写着「不发送画面」）下同意过的用户会在这里补看一次——点「不发画面」就把开关
 /// 关掉，任务照常按纯文字校对。
 Future<bool> resolveVideoSubtitleAiFrames(
@@ -339,7 +368,7 @@ class VideoSubtitleGenerateSheet extends StatefulWidget {
     required this.openAiSettings,
     this.onJobStarted,
     this.onTranscribeInApp,
-    this.pinnedEvidence = const <String, List<SubtitleEvidenceTrack>>{},
+    this.pinnedEvidence,
     this.embedded = false,
   });
 
@@ -358,7 +387,7 @@ class VideoSubtitleGenerateSheet extends StatefulWidget {
   final VideoSubtitleInAppTranscribe? onTranscribeInApp;
 
   /// 用户指定的参考字幕（见 [showVideoSubtitleGenerateSheet]）。
-  final Map<String, List<SubtitleEvidenceTrack>> pinnedEvidence;
+  final VideoSubtitlePinnedEvidence? pinnedEvidence;
 
   @override
   State<VideoSubtitleGenerateSheet> createState() =>
@@ -374,6 +403,38 @@ class _VideoSubtitleGenerateSheetState extends State<VideoSubtitleGenerateSheet>
   bool _cloud = false;
   late bool _proofread = widget.prefs.proofread;
   late bool _frames = widget.prefs.frames;
+  late bool _otherSubtitles = widget.prefs.otherSubtitles;
+  late bool _useGlossary = widget.prefs.useGlossary;
+
+  /// 本作专名表已有几条；null = 还没生成过（或还在读）。
+  int? _glossaryEntries;
+
+  /// 播放器里对照着的、会交给 AI 的字幕语言（去掉与识别语言相同的）。
+  List<String> _pinnedLanguages = const <String>[];
+
+  void _refreshPinnedLanguages() {
+    _pinnedLanguages = <String>{
+      for (final List<SubtitleEvidenceTrack> tracks
+          in widget.pinnedEvidence?.call().values ??
+              const <List<SubtitleEvidenceTrack>>[])
+        for (final SubtitleEvidenceTrack track in tracks)
+          if (track.language case final String language
+              when !sameSubtitleLanguage(language, _language.tag))
+            language,
+    }.toList();
+  }
+
+  Future<void> _refreshGlossary() async {
+    final VideoSubtitleLanguage language = _language;
+    final SubtitleGlossary? glossary = await _service.loadGlossary(
+      _target.work,
+      language: language,
+    );
+    if (!mounted || language != _language) return;
+    final int count = glossary?.entries.length ?? 0;
+    setState(() => _glossaryEntries = count == 0 ? null : count);
+  }
+
   late VideoSubtitleSegmenterMode _segmenter = widget.prefs.segmenter;
 
   /// 写到视频旁边（走管线）；false = 只在 Fushi 里转录。没有
@@ -480,7 +541,10 @@ class _VideoSubtitleGenerateSheetState extends State<VideoSubtitleGenerateSheet>
       _asrDownloadError = null;
       _existing = const <String>{};
       _estimate = null;
+      _glossaryEntries = null;
+      _refreshPinnedLanguages();
     });
+    unawaited(_refreshGlossary());
     _resumeAsrDownload();
     unawaited(_loadExisting());
     unawaited(_refreshPlan());
@@ -529,6 +593,8 @@ class _VideoSubtitleGenerateSheetState extends State<VideoSubtitleGenerateSheet>
       // 音乐只生成日语字幕（入口与批量标题都写明日语），不猜语言、不给语言选项。
       unawaited(_guessLanguage());
     }
+    _refreshPinnedLanguages();
+    unawaited(_refreshGlossary());
     unawaited(_loadExisting());
     unawaited(_refreshPlan());
     unawaited(_refreshMoss());
@@ -546,6 +612,13 @@ class _VideoSubtitleGenerateSheetState extends State<VideoSubtitleGenerateSheet>
       _mossDownload = _starting;
       unawaited(_followMoss(moss));
     }
+  }
+
+  @override
+  void didUpdateWidget(VideoSubtitleGenerateSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 工作台里换了字幕会重建本面板：说明里写的语言跟着变。
+    _refreshPinnedLanguages();
   }
 
   void _attach(AppVideoSubtitleJob job) {
@@ -632,6 +705,7 @@ class _VideoSubtitleGenerateSheetState extends State<VideoSubtitleGenerateSheet>
         _target,
         language: language,
         frames: _frames,
+        useGlossary: _useGlossary,
       );
     } catch (error, stack) {
       // 预估只是参考：读不出时长 / 缓存坏了就不显示，不拦用户（但留日志可查）。
@@ -764,6 +838,17 @@ class _VideoSubtitleGenerateSheetState extends State<VideoSubtitleGenerateSheet>
     if (_proofread) unawaited(_refreshEstimate());
   }
 
+  Future<void> _setOtherSubtitles(bool on) async {
+    setState(() => _otherSubtitles = on);
+    await widget.prefs.setOtherSubtitles(on);
+  }
+
+  Future<void> _setUseGlossary(bool on) async {
+    setState(() => _useGlossary = on);
+    await widget.prefs.setUseGlossary(on);
+    if (_proofread) unawaited(_refreshEstimate());
+  }
+
   Future<void> _setSaveBeside(bool on) async {
     setState(() {
       _saveBeside = on;
@@ -809,7 +894,9 @@ class _VideoSubtitleGenerateSheetState extends State<VideoSubtitleGenerateSheet>
         ),
       ),
     );
-    if (mounted && _proofread) unawaited(_refreshEstimate());
+    if (!mounted) return;
+    unawaited(_refreshGlossary());
+    if (_proofread) unawaited(_refreshEstimate());
   }
 
   /// 这次要不要带画面（[resolveVideoSubtitleAiFrames]）；用户点了「不发画面」时开关
@@ -844,7 +931,11 @@ class _VideoSubtitleGenerateSheetState extends State<VideoSubtitleGenerateSheet>
           mossBackend: widget.prefs.mossBackend,
           language: _language,
           frames: frames,
-          pinnedEvidence: widget.pinnedEvidence,
+          otherSubtitles: _otherSubtitles,
+          useGlossary: _useGlossary,
+          pinnedEvidence:
+              widget.pinnedEvidence?.call() ??
+              const <String, List<SubtitleEvidenceTrack>>{},
           cloudTranscription: _cloud,
           audioProfile: _cloud ? null : _audioProfile,
         ),
@@ -890,6 +981,7 @@ class _VideoSubtitleGenerateSheetState extends State<VideoSubtitleGenerateSheet>
         if (!_cloud) (t.video_subtitle_ai_segmenter_label, _segmenterControl()),
       ],
       (t.video_subtitle_ai_proofread_label, _proofreadControl()),
+      (t.video_subtitle_ai_reference_label, _referenceControl()),
     ];
     final List<Widget> sections = <Widget>[
       for (int i = 0; i < parts.length; i++)
@@ -1403,22 +1495,8 @@ class _VideoSubtitleGenerateSheetState extends State<VideoSubtitleGenerateSheet>
                             'video-subtitle-ai-provider',
                           ),
                         ),
-                      // 画面参考两条路都用（转录弹层的校对同样附画面）。
-                      if (provider != null) _framesControl(provider),
-                      // 费用预估与专名表只属于管线校对；转录弹层的校对不用专名表。
-                      if (_saveBeside) ...<Widget>[
-                        _estimateLine(),
-                        FushiPressScale(
-                          child: FushiOutlinedButton.icon(
-                            key: const ValueKey<String>(
-                              'video-subtitle-ai-glossary',
-                            ),
-                            icon: const FushiIcon(FushiIcons.edit, size: 18),
-                            label: Text(t.video_subtitle_glossary_open),
-                            onPressed: () => unawaited(_openGlossary()),
-                          ),
-                        ),
-                      ],
+                      // 费用预估只属于管线校对。
+                      if (_saveBeside) _estimateLine(),
                     ],
                   ),
                 ),
@@ -1427,45 +1505,80 @@ class _VideoSubtitleGenerateSheetState extends State<VideoSubtitleGenerateSheet>
     );
   }
 
-  /// 「参考画面」：AI 校对时每批附上对应时刻的视频画面（默认开）。开着但提供商没开
-  /// 图片输入时直说画面不会发送（任务照常按纯文字校对）——只是说明，不标成错误：
-  /// 纯文字提供商是常态。
-  Widget _framesControl(AiProviderConfig provider) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    spacing: 4,
-    children: <Widget>[
-      Row(
-        children: <Widget>[
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  t.video_subtitle_ai_frames_label,
-                  style: context.fushiType.bodyMedium,
+  /// 「AI 参考」：AI 校对会看的三样东西，不管校对开没开都列出来，各自能关。用不上的写明
+  /// 原因：其它语言字幕与专名表只有管线（保存字幕文件）会用，画面要提供商收得了图。
+  Widget _referenceControl() {
+    final AiProviderConfig? provider = _service.proofreadProvider;
+    final int? glossary = _glossaryEntries;
+    final String? needsSave = _saveBeside
+        ? null
+        : t.video_subtitle_ai_reference_needs_save;
+    final bool canChange = !_running;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 12,
+      children: <Widget>[
+        if (!_proofread) _hint(t.video_subtitle_ai_reference_off_hint),
+        VideoSubtitleAiReferenceRow(
+          switchKey: const ValueKey<String>('video-subtitle-ai-subtitles'),
+          icon: FushiIcons.language,
+          label: t.video_subtitle_studio_show_secondary,
+          hint: _pinnedLanguages.isEmpty
+              ? t.video_subtitle_ai_subtitles_hint
+              : t.video_subtitle_ai_subtitles_hint_pinned(
+                  languages: <String>[
+                    for (final String code in _pinnedLanguages)
+                      jimakuLanguageLabel(code),
+                  ].join(' / '),
                 ),
-                _hint(t.video_subtitle_ai_frames_hint),
-              ],
-            ),
-          ),
-          SizedBox(width: FushiDesignTokens.of(context).spacing.gap),
-          KeyedSubtree(
-            key: const ValueKey<String>('video-subtitle-ai-frames'),
-            child: adaptiveSwitch(
-              context: context,
-              value: _frames,
-              onChanged: _running ? null : (bool v) => unawaited(_setFrames(v)),
-            ),
-          ),
-        ],
-      ),
-      if (_frames && !provider.acceptsImages)
-        _hint(
-          t.video_subtitle_ai_frames_unsupported,
-          key: const ValueKey<String>('video-subtitle-ai-frames-unsupported'),
+          note: needsSave,
+          value: _otherSubtitles && _saveBeside,
+          onChanged: canChange && _saveBeside
+              ? (bool v) => unawaited(_setOtherSubtitles(v))
+              : null,
         ),
-    ],
-  );
+        VideoSubtitleAiReferenceRow(
+          switchKey: const ValueKey<String>('video-subtitle-ai-use-glossary'),
+          icon: FushiIcons.dictionary,
+          label: t.video_subtitle_glossary_title,
+          hint: glossary == null
+              ? t.video_subtitle_ai_glossary_hint
+              : t.video_subtitle_ai_glossary_hint_count(n: glossary),
+          note: needsSave,
+          value: _useGlossary && _saveBeside,
+          onChanged: canChange && _saveBeside
+              ? (bool v) => unawaited(_setUseGlossary(v))
+              : null,
+          action: !_saveBeside
+              ? null
+              : FushiPressScale(
+                  child: FushiOutlinedButton.icon(
+                    key: const ValueKey<String>('video-subtitle-ai-glossary'),
+                    icon: const FushiIcon(FushiIcons.edit, size: 18),
+                    label: Text(t.video_subtitle_ai_glossary_edit),
+                    onPressed: () => unawaited(_openGlossary()),
+                  ),
+                ),
+        ),
+        // 音乐没有画面。转录弹层的校对同样附画面，不看「保存字幕文件」。
+        if (!_target.isMusic)
+          VideoSubtitleAiReferenceRow(
+            switchKey: const ValueKey<String>('video-subtitle-ai-frames'),
+            icon: FushiIcons.image,
+            label: t.video_subtitle_ai_frames_label,
+            hint: t.video_subtitle_ai_frames_hint,
+            note: _frames && provider != null && !provider.acceptsImages
+                ? t.video_subtitle_ai_frames_unsupported
+                : null,
+            noteKey: const ValueKey<String>(
+              'video-subtitle-ai-frames-unsupported',
+            ),
+            value: _frames,
+            onChanged: canChange ? (bool v) => unawaited(_setFrames(v)) : null,
+          ),
+      ],
+    );
+  }
 
   Widget _estimateLine() {
     final AppVideoSubtitleCostEstimate? estimate = _estimate;

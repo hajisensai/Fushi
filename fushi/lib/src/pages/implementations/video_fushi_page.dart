@@ -2805,6 +2805,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 页面不再各记一个「是不是我停的」布尔量。
   late final _VideoPlaybackHoldTarget _playbackHoldTarget =
       _VideoPlaybackHoldTarget(this);
+
+  /// 字幕工作台逐句改动的提交队列（[_editStudioCue]）。
+  Future<void> _studioCueEdits = Future<void>.value();
+
   late final PlaybackHoldSet _playbackHolds = PlaybackHoldSet(
     _playbackHoldTarget,
   );

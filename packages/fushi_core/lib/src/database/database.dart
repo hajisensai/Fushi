@@ -4325,7 +4325,8 @@ base class FushiDatabase extends _$FushiDatabase
         // 章状态的 progress-only 记录两表（同一拍板，外部 PR #4666，段 10）、手改字幕覆盖层的
         // 终点列 `video_subtitle_text_overrides.edited_end_ms`（拍板台 N1s4veFrjT，段 11）、
         // 制卡历史 note id 的收藏身份列 `mined_sentences.anki_collection`（拍板台 pr5240a，段 12）、
-        // 视频「已归档」列 `video_books.archived_at` + 读模型视图重建（段 13）。见
+        // 视频「已归档」列 `video_books.archived_at` + 读模型视图重建（段 13）、手改字幕
+        // 覆盖层的起点列 `video_subtitle_text_overrides.edited_start_ms`（段 14）。见
         // migrations/v187/runner.dart；各段可重跑。
         await runV187Upgrade(
           db: this,

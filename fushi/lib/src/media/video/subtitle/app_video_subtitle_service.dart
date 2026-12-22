@@ -302,6 +302,8 @@ class AppVideoSubtitleOptions {
     this.regenerateGlossary = false,
     this.language = VideoSubtitleLanguage.japanese,
     this.frames = false,
+    this.otherSubtitles = true,
+    this.useGlossary = true,
     this.pinnedEvidence = const <String, List<SubtitleEvidenceTrack>>{},
     this.audioProfile,
   });
@@ -319,6 +321,10 @@ class AppVideoSubtitleOptions {
   /// 画面参考：AI 校对时每批附上对应时刻的视频画面。只在 [proofread] 开着、且指派的
   /// 提供商能收图（`AiProviderConfig.acceptsImages`）时生效，否则照常纯文字校对。
   final bool frames;
+
+  /// AI 校对对照视频已有的其它语言字幕（含 [pinnedEvidence]）/ 用本作专名表。
+  final bool otherSubtitles;
+  final bool useGlossary;
 
   /// 用户指定的参考字幕（视频路径 → 轨）：播放器里正对照着的其它语言字幕，时间轴已
   /// 按用户的调轴摆到视频时间上（`SubtitleEvidenceWithPinnedTracks`）。不进 [toJson]：
@@ -339,6 +345,8 @@ class AppVideoSubtitleOptions {
     'language': language.tag,
     if (regenerateGlossary) 'regenerateGlossary': true,
     if (frames) 'frames': true,
+    if (!otherSubtitles) 'otherSubtitles': false,
+    if (!useGlossary) 'glossary': false,
     if (audioProfile != null) 'audioProfile': audioProfile!.name,
   };
 }
@@ -1221,6 +1229,7 @@ class AppVideoSubtitleService {
     if (active == null ||
         !active.isRunning ||
         !active.options.proofread ||
+        !active.options.useGlossary ||
         active._glossarySettled ||
         active.options.language != language ||
         active.target.work.workKey != work.workKey) {
@@ -1425,6 +1434,7 @@ class AppVideoSubtitleService {
     AppVideoSubtitleTarget target, {
     VideoSubtitleLanguage language = VideoSubtitleLanguage.japanese,
     bool frames = false,
+    bool useGlossary = true,
   }) async {
     final Directory root = await _jobsRoot();
     final List<List<SubtitleDraftCue>> lists = <List<SubtitleDraftCue>>[];
@@ -1475,9 +1485,9 @@ class AppVideoSubtitleService {
           ),
       ]);
     }
-    final SubtitleGlossary? glossary = await glossaryStore.load(
-      language.glossaryKey(target.work.workKey),
-    );
+    final SubtitleGlossary? glossary = useGlossary
+        ? await glossaryStore.load(language.glossaryKey(target.work.workKey))
+        : null;
     return AppVideoSubtitleCostEstimate(
       basis: lists.isEmpty
           ? AppVideoSubtitleEstimateBasis.nothing
@@ -1630,6 +1640,7 @@ class AppVideoSubtitleService {
     // 校对任务的 S0 会读整表、生成、整表写回：同一张表正在单独重新生成时不起
     // （HBK-AUDIT-039；反方向见 [glossaryWriterFor]）。
     if (options.proofread &&
+        options.useGlossary &&
         isGlossaryRegenerating(target.work, language: options.language)) {
       throw const AppVideoSubtitleStartRefused(
         AppVideoSubtitleStartProblem.glossaryRegenerating,
@@ -1684,6 +1695,7 @@ class AppVideoSubtitleService {
       VideoSubtitleSegmenterMode mode = job.options.segmenter;
       AsrAudioProfile? audioProfile = job.options.audioProfile;
       bool wantFrames = job.options.frames;
+      bool otherSubtitles = job.options.otherSubtitles;
       String? cloudId = cloud == null
           ? null
           : cloudVideoSubtitleRecognizerId(cloud);
@@ -1705,6 +1717,10 @@ class AppVideoSubtitleService {
           rerun.add(video);
           recognizerId ??= _recordedRecognizer(dir);
           if (_recordedFrames(dir)) wantFrames = true;
+          // 证据集合得与跑校对时一致，否则管线会判成证据变了、把校对整个作废重来。
+          if (_recordedState(dir)['otherSubtitles'] == false) {
+            otherSubtitles = false;
+          }
         }
         if (rerun.isEmpty) {
           job.errorMessage = t.video_subtitle_ai_nothing_to_rerun;
@@ -1771,6 +1787,8 @@ class AppVideoSubtitleService {
           frames: wantFrames && provider.acceptsImages
               ? target.frameSource ?? _frameSource
               : null,
+          otherSubtitles: otherSubtitles,
+          useGlossary: job.options.useGlossary,
         );
       }
       final SubtitleEvidenceSource? collected = _evidenceSource == null
@@ -1903,14 +1921,18 @@ class AppVideoSubtitleService {
   };
 
   /// 任务目录记的「上次校对带没带画面参考」（`state.json` 的 `frames`）。
-  static bool _recordedFrames(Directory dir) {
+  static bool _recordedFrames(Directory dir) =>
+      _recordedState(dir)['frames'] == true;
+
+  /// 任务目录里记下的上一次运行状态；没有 / 读不了是空表。
+  static Map<Object?, Object?> _recordedState(Directory dir) {
     final File state = File(p.join(dir.path, VideoSubtitleJobFiles.state));
-    if (!state.existsSync()) return false;
+    if (!state.existsSync()) return const <Object?, Object?>{};
     try {
       final Object? decoded = jsonDecode(state.readAsStringSync());
-      return decoded is Map && decoded['frames'] == true;
+      return decoded is Map ? decoded : const <Object?, Object?>{};
     } on FormatException {
-      return false;
+      return const <Object?, Object?>{};
     }
   }
 

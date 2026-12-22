@@ -843,6 +843,7 @@ void _subtitleOverrideEndColumn() {
     required int startMs,
     required String edited,
     int? editedEndMs,
+    int? editedStartMs,
   }) => VideoSubtitleTextOverridesCompanion.insert(
     videoKey: 'vid-uid',
     sourceKey: 'file:ep01.srt',
@@ -850,10 +851,11 @@ void _subtitleOverrideEndColumn() {
     originalText: '元の字幕',
     editedText: edited,
     editedEndMs: Value<int?>(editedEndMs),
+    editedStartMs: Value<int?>(editedStartMs),
     updatedAt: 1,
   );
 
-  test('DDL：edited_end_ms 补齐，存量手改字幕不丢、终点为空；新列往返；重开幂等', () async {
+  test('DDL：edited_end_ms / edited_start_ms 补齐，存量手改字幕不丢、起终点为空；新列往返；重开幂等', () async {
     final FushiDatabase seed = FushiDatabase(
       tmp.path,
       hostContext: DatabaseHostContext.forTests(),
@@ -863,6 +865,9 @@ void _subtitleOverrideEndColumn() {
     );
     await seed.customStatement(
       'ALTER TABLE video_subtitle_text_overrides DROP COLUMN edited_end_ms',
+    );
+    await seed.customStatement(
+      'ALTER TABLE video_subtitle_text_overrides DROP COLUMN edited_start_ms',
     );
     await seed.customStatement('PRAGMA user_version = 186');
     expect(
@@ -878,7 +883,7 @@ void _subtitleOverrideEndColumn() {
     expect(await _userVersion(db), kFushiDbSchemaVersion);
     expect(
       await _columns(db, 'video_subtitle_text_overrides'),
-      contains('edited_end_ms'),
+      containsAll(<String>['edited_end_ms', 'edited_start_ms']),
     );
     final VideoSubtitleTextOverrideRow old =
         (await db.getVideoSubtitleTextOverrides(
@@ -887,10 +892,16 @@ void _subtitleOverrideEndColumn() {
         )).single;
     expect(old.editedText, '直した字幕');
     expect(old.editedEndMs, isNull, reason: '存量行的终点没改过');
+    expect(old.editedStartMs, isNull, reason: '存量行的起点没改过');
 
     // 只改终点的行：文本列存原文。
     await db.upsertVideoSubtitleTextOverride(
-      row(startMs: 5000, edited: '元の字幕', editedEndMs: 7400),
+      row(
+        startMs: 5000,
+        edited: '元の字幕',
+        editedEndMs: 7400,
+        editedStartMs: 4800,
+      ),
     );
     await db.close();
 
@@ -908,6 +919,13 @@ void _subtitleOverrideEndColumn() {
           r.startMs: r.editedEndMs,
       },
       <int, int?>{1000: null, 5000: 7400},
+    );
+    expect(
+      <int, int?>{
+        for (final VideoSubtitleTextOverrideRow r in rows)
+          r.startMs: r.editedStartMs,
+      },
+      <int, int?>{1000: null, 5000: 4800},
     );
   });
 }

@@ -3091,6 +3091,19 @@ class SyncRepository implements InterconnectPairingSource {
     // 画面参考（AI 校对时附上视频画面）与它的同意：发图的同意同样只对点它的那台设备成立。
     PrefKey<bool>(
       'video_subtitle_ai_frames',
+      defaultValue: false,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    // AI 校对的另外两样参考：其它语言字幕、专名表。
+    PrefKey<bool>(
+      'video_subtitle_ai_other_subtitles',
+      defaultValue: true,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey<bool>(
+      'video_subtitle_ai_glossary',
       defaultValue: true,
       policy: PrefPolicy.local,
       kind: PrefKind.setting,

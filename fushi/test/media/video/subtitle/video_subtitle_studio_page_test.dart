@@ -1,6 +1,7 @@
 // 反馈 E1pq561P2q：字幕工作台（生成 / 拆分双语 / 逐句对轴 / 参考面板）。
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/video/subtitle/subtitle_edit_export.dart'
@@ -244,10 +245,18 @@ void main() {
                           const Text('timing panel'),
                       alignToCue: (AudioCue c) async =>
                           calls.add('here ${c.text}'),
-                      editCue: (AudioCue c) async =>
-                          calls.add('edit ${c.text}'),
-                      setCueEnd: (AudioCue c) async =>
-                          calls.add('end ${c.text}'),
+                      editCue:
+                          (
+                            AudioCue c, {
+                            String? text,
+                            int? startMs,
+                            int? endMs,
+                          }) async => calls.add(
+                            'edit ${c.text}'
+                            '${text == null ? '' : ' text=$text'}'
+                            '${startMs == null ? '' : ' start=$startMs'}'
+                            '${endMs == null ? '' : ' end=$endMs'}',
+                          ),
                       restoreCue: (AudioCue c) async =>
                           calls.add('restore ${c.text}'),
                       exportCopy: (BuildContext context) async =>
@@ -441,7 +450,11 @@ void main() {
         'line with timecodes and the other-language subtitle', (
       WidgetTester tester,
     ) async {
-      await pump(tester, language: SubtitleContentLanguage.bilingualJaZh);
+      await pump(
+        tester,
+        language: SubtitleContentLanguage.bilingualJaZh,
+        size: const Size(1200, 1500),
+      );
       expect(byKey('video-subtitle-studio-language'), findsOneWidget);
       expect(find.textContaining('中日双语'), findsOneWidget);
       // 全集都在表里，不再只有播放头前后两句。
@@ -506,7 +519,13 @@ void main() {
       await tester.pumpAndSettle();
       pos.value = 6500;
       await tester.pumpAndSettle();
-      expect(find.text('長い3'), findsNothing);
+      expect(
+        find.descendant(
+          of: byKey('video-subtitle-studio-table'),
+          matching: find.text('長い3'),
+        ),
+        findsNothing,
+      );
 
       await tester.tap(byKey('video-subtitle-studio-follow'));
       await tester.pumpAndSettle();
@@ -580,18 +599,14 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(byKey('video-subtitle-studio-align-here'));
       await tester.pumpAndSettle();
-      await tester.tap(byKey('video-subtitle-studio-edit'));
-      await tester.pumpAndSettle();
-      await tester.tap(byKey('video-subtitle-studio-set-end'));
-      await tester.pumpAndSettle();
-      expect(calls, <String>['here 日本語4', 'edit 日本語4', 'end 日本語4']);
+      expect(calls, <String>['here 日本語4']);
       calls.clear();
 
       await tester.tap(byKey('video-subtitle-studio-follow'));
       await tester.pumpAndSettle();
-      await tester.tap(byKey('video-subtitle-studio-edit'));
+      await tester.tap(byKey('video-subtitle-studio-align-here'));
       await tester.pumpAndSettle();
-      expect(calls, <String>['edit 日本語1']);
+      expect(calls, <String>['here 日本語1']);
     });
 
     testWidgets('an edited line is marked, shows its new text at once and can '
@@ -717,7 +732,7 @@ void main() {
       expect(byKey('video-subtitle-studio-busy'), findsOneWidget);
       // 跑着的时候别的动作点不动。
       await tester.tap(
-        byKey('video-subtitle-studio-edit'),
+        byKey('video-subtitle-studio-set-end'),
         warnIfMissed: false,
       );
       await tester.pump();
@@ -736,9 +751,9 @@ void main() {
       expect(byKey('video-subtitle-studio-busy'), findsNothing);
       expect(find.text('split into 5 lines'), findsOneWidget);
 
-      await tester.tap(byKey('video-subtitle-studio-edit'));
+      await tester.tap(byKey('video-subtitle-studio-set-end'));
       await tester.pumpAndSettle();
-      expect(calls, <String>['edit 日本語3']);
+      expect(calls, <String>['edit 日本語3 end=6500']);
     });
 
     testWidgets('the generate panel keeps its state while another task is '
@@ -759,8 +774,14 @@ void main() {
       expect(byKey('video-subtitle-studio-generate-panel'), findsOneWidget);
       expect(byKey('video-subtitle-studio-generate'), findsNothing);
       expect(byKey('video-subtitle-studio-ai-frames'), findsNothing);
-      // 其它语言字幕那一行（说明哪些字幕会交给 AI）仍在。
-      expect(byKey('video-subtitle-studio-ai-subtitles'), findsOneWidget);
+      // 三样 AI 参考都在面板里，不再另列一份；生成排在搜索 / 导入前面。
+      expect(byKey('video-subtitle-studio-ai-subtitles'), findsNothing);
+      expect(
+        tester.getTopLeft(byKey('video-subtitle-studio-generate-panel')).dy,
+        lessThan(
+          tester.getTopLeft(byKey('video-subtitle-studio-search-online')).dy,
+        ),
+      );
       await tester.tap(find.text(t.video_subtitle_studio_task_timing));
       await tester.pumpAndSettle();
       expect(byKey('video-subtitle-studio-generate-panel'), findsNothing);
@@ -790,6 +811,122 @@ void main() {
       await tester.tap(byKey('video-subtitle-studio-export'));
       await tester.pumpAndSettle();
       expect(calls, <String>['retime', 'align', 'export']);
+    });
+
+    VideoSubtitleStudioPlayback player(
+      List<String> calls,
+      ValueNotifier<int> pos,
+    ) => VideoSubtitleStudioPlayback(
+      isPlaying: () => false,
+      togglePlay: () async => calls.add('toggle'),
+      positionMs: () => pos.value,
+      durationMs: () => 20000,
+      seek: (int ms) async => calls.add('seek $ms'),
+      replayCue: (AudioCue c) async => calls.add('replay ${c.text}'),
+    );
+
+    testWidgets('keys time the line: start, end and on to the next, replay', (
+      WidgetTester tester,
+    ) async {
+      final ValueNotifier<int> pos = ValueNotifier<int>(6300);
+      final List<String> calls = await pump(
+        tester,
+        language: SubtitleContentLanguage.japanese,
+        task: VideoSubtitleStudioTask.text,
+        position: pos,
+        playback: (List<String> calls) => player(calls, pos),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+      await tester.pump();
+      pos.value = 6900;
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      expect(calls, <String>[
+        'edit 日本語3 start=6300',
+        'edit 日本語3 end=6900',
+        // 打完终点已经在下一句上，播放头没动。
+        'replay 日本語4',
+        'toggle',
+      ]);
+      // 播放头还没到这一句的起点：终点设不过去，说明原因。
+      calls.clear();
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyX);
+      await tester.pumpAndSettle();
+      expect(calls, isEmpty);
+      expect(find.text(t.video_subtitle_list_end_before_start), findsOneWidget);
+    });
+
+    testWidgets('text is edited in place: Enter saves and moves on, Esc drops '
+        'the edit, typing never triggers timing keys', (
+      WidgetTester tester,
+    ) async {
+      final ValueNotifier<int> pos = ValueNotifier<int>(6300);
+      final List<String> calls = await pump(
+        tester,
+        language: SubtitleContentLanguage.japanese,
+        task: VideoSubtitleStudioTask.text,
+        position: pos,
+        playback: (List<String> calls) => player(calls, pos),
+      );
+      final Finder field = find.descendant(
+        of: byKey('video-subtitle-studio-line-text'),
+        matching: find.byType(EditableText),
+      );
+      String shown() => tester.widget<EditableText>(field).controller.text;
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(tester.widget<EditableText>(field).focusNode.hasFocus, isTrue);
+      await tester.enterText(field, '直した');
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(calls, <String>['jump 日本語4', 'edit 日本語3 text=直した']);
+      expect(shown(), '日本語4');
+      calls.clear();
+
+      await tester.enterText(field, 'やめる');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(calls, isEmpty);
+      expect(shown(), '日本語4');
+      expect(find.byType(VideoSubtitleStudioPage), findsOneWidget);
+    });
+
+    testWidgets('dragging an edge of the line on the timeline retimes it', (
+      WidgetTester tester,
+    ) async {
+      final ValueNotifier<int> pos = ValueNotifier<int>(6500);
+      final List<String> calls = await pump(
+        tester,
+        language: SubtitleContentLanguage.japanese,
+        task: VideoSubtitleStudioTask.text,
+        position: pos,
+        playback: (List<String> calls) => player(calls, pos),
+      );
+      final Rect strip = tester.getRect(byKey('video-subtitle-studio-strip'));
+      // 打开时视图从 0 开始、12 秒宽。
+      double x(int ms) => strip.left + ms / 12000 * strip.width;
+      final TestGesture drag = await tester.startGesture(
+        Offset(x(_primary[3].endMs), strip.center.dy),
+      );
+      await drag.moveTo(
+        Offset(x(_primary[3].endMs - 300), strip.center.dy),
+      );
+      await drag.moveTo(
+        Offset(x(_primary[3].endMs - 500), strip.center.dy),
+      );
+      await drag.moveTo(Offset(x(_primary[3].endMs - 700), strip.center.dy));
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(calls, hasLength(1));
+      final RegExpMatch end = RegExp(
+        r'^edit 日本語3 start=6000 end=(\d+)$',
+      ).firstMatch(calls.single)!;
+      expect(int.parse(end.group(1)!), closeTo(_primary[3].endMs - 700, 20));
     });
 
     for (final Size size in const <Size>[
