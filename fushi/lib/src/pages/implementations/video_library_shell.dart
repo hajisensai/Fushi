@@ -5,6 +5,8 @@ import 'package:fushi/src/models/library_landing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/drag_drop/drop_surface_scope.dart';
+import 'package:fushi_core/fushi_core.dart'
+    show MediaKind, StoredPath, rootRegistry;
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart';
 import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart';
@@ -685,7 +687,7 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
               repository: widget.repository,
               prefs: ref.watch(preferencesRepositoryProvider),
               openChannel: openLocalVideoBook,
-              channelLogo: (String? coverPath) => resolveMediaCoverImage(
+              channelLogo: (StoredPath? coverPath) => resolveMediaCoverImage(
                 kind: MediaKind.video,
                 localPath: rootRegistry.tryResolveNullable(coverPath),
               ),

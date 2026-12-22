@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:drift/drift.dart' show TableUpdate, TableUpdateQuery;
+import 'package:drift/drift.dart' show TableUpdateQuery;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart' show FushiFocusId;
 import 'package:fushi/src/media/privacy/media_visibility.dart';
@@ -65,7 +65,7 @@ class IptvLibraryPage extends StatefulWidget {
 
   /// 台标图（库里存的封面路径 → 图；没有为 null）。由壳传入：封面解析器连着整个
   /// AppModel，本页不直接依赖它。
-  final ImageProvider? Function(String? coverPath) channelLogo;
+  final ImageProvider? Function(StoredPath? coverPath) channelLogo;
 
   /// 导入频道列表（对话框与导入后的整库刷新由壳接线）。
   final Future<void> Function() onImport;
