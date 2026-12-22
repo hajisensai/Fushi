@@ -535,6 +535,7 @@
   "video_mine_queue_committing": "Adicionando $done/$total…",
   "video_mine_queue_empty": "Nenhum cartão aguardando.",
   "video_mine_queue_failed": "Falhou: $reason",
+  "video_mine_queue_nav_badge": "Cartões na fila: $n",
   "video_mine_queue_reason_duplicate": "Já está no Anki. Novas tentativas em lote o ignoram; tente esta linha novamente após excluir o cartão no Anki",
   "video_mine_queue_remove": "Remover",
   "video_mine_queue_retry": "Tentar novamente",

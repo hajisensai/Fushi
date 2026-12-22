@@ -535,6 +535,7 @@
   "video_mine_queue_committing": "Menambahkan $done/$total…",
   "video_mine_queue_empty": "Tidak ada kartu yang menunggu.",
   "video_mine_queue_failed": "Gagal: $reason",
+  "video_mine_queue_nav_badge": "Kartu dalam antrean: $n",
   "video_mine_queue_reason_duplicate": "Sudah ada di Anki. Percobaan ulang massal melewatinya; coba lagi baris ini setelah menghapus kartu di Anki",
   "video_mine_queue_remove": "Hapus",
   "video_mine_queue_retry": "Coba lagi",

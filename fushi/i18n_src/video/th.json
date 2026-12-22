@@ -535,6 +535,7 @@
   "video_mine_queue_committing": "กำลังเพิ่ม $done/$total…",
   "video_mine_queue_empty": "ไม่มีการ์ดที่รออยู่",
   "video_mine_queue_failed": "ล้มเหลว: $reason",
+  "video_mine_queue_nav_badge": "การ์ดในคิว $n ใบ",
   "video_mine_queue_reason_duplicate": "มีอยู่ใน Anki แล้ว การลองใหม่แบบกลุ่มจะข้ามรายการนี้ ให้ลองแถวนี้ใหม่หลังลบการ์ดใน Anki",
   "video_mine_queue_remove": "ลบ",
   "video_mine_queue_retry": "ลองอีกครั้ง",

@@ -535,6 +535,7 @@
   "video_mine_queue_committing": "Đang thêm $done/$total…",
   "video_mine_queue_empty": "Không có thẻ nào đang chờ.",
   "video_mine_queue_failed": "Thất bại: $reason",
+  "video_mine_queue_nav_badge": "Thẻ trong hàng đợi: $n",
   "video_mine_queue_reason_duplicate": "Đã có trong Anki. Thử lại hàng loạt sẽ bỏ qua nó; hãy thử lại dòng này sau khi xóa thẻ trong Anki",
   "video_mine_queue_remove": "Xóa",
   "video_mine_queue_retry": "Thử lại",

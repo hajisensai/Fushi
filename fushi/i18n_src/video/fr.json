@@ -535,6 +535,7 @@
   "video_mine_queue_committing": "Ajout $done/$total…",
   "video_mine_queue_empty": "Aucune carte en attente.",
   "video_mine_queue_failed": "Échec : $reason",
+  "video_mine_queue_nav_badge": "Cartes en file d’attente : $n",
   "video_mine_queue_reason_duplicate": "Déjà dans Anki. Les nouvelles tentatives par lots l'ignorent ; réessayez cette ligne après avoir supprimé la carte dans Anki",
   "video_mine_queue_remove": "Retirer",
   "video_mine_queue_retry": "Réessayer",

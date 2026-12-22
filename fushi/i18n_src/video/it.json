@@ -535,6 +535,7 @@
   "video_mine_queue_committing": "Aggiunta $done/$total…",
   "video_mine_queue_empty": "Nessuna carta in attesa.",
   "video_mine_queue_failed": "Non riuscito: $reason",
+  "video_mine_queue_nav_badge": "Carte in coda: $n",
   "video_mine_queue_reason_duplicate": "Già in Anki. I tentativi in blocco la saltano; riprova questa riga dopo aver eliminato la carta in Anki",
   "video_mine_queue_remove": "Rimuovi",
   "video_mine_queue_retry": "Riprova",

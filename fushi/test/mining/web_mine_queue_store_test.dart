@@ -351,4 +351,63 @@ void main() {
     expect(await store.pendingCount('book-a'), 3);
     expect(await store.openCount('book-a'), 3);
   });
+
+  // 拍板台 xkMf63Vd5C 选 b：首页「视频」入口的角标数字。
+  group('全库排队张数', () {
+    Future<void> addBook(String uid) => db
+        .into(db.videoBooks)
+        .insert(
+          VideoBooksCompanion.insert(
+            bookUid: uid,
+            title: uid,
+            videoPath: rootRegistry.toStored('https://example.com/$uid'),
+          ),
+        );
+
+    test('跨视频合计；口径与播放器角标一致；视频不在库的不算', () async {
+      await addBook('book-a');
+      await addBook('book-b');
+      expect(await store.queuedCount(), 0);
+      await enqueue('book-a', 1000);
+      final int webFailed = await enqueue('book-a', 2000);
+      await enqueue('book-b', 1000, href: '');
+      final int localFailed = await enqueue('book-b', 2000, href: '');
+      await enqueue('gone', 1000);
+      await store.markFailed(webFailed, 'navigate_timeout');
+      await store.markFailed(localFailed, 'anki');
+      // book-a 的待办 1 + book-b 本地暂存的待办 1、失败 1。
+      expect(await store.queuedCount(), 3);
+    });
+
+    test('入队 / 出队 / 删视频都发变更，改视频行（进度之类）不发', () async {
+      await addBook('book-a');
+      int changes = 0;
+      final sub = store.queuedCountChanges().listen((_) => changes++);
+      addTearDown(sub.cancel);
+      Future<int> delta(Future<void> Function() act) async {
+        final int before = changes;
+        await act();
+        await pumpEventQueue();
+        return changes - before;
+      }
+
+      late int id;
+      expect(await delta(() async => id = await enqueue('book-a', 1)), 1);
+      expect(await delta(() => store.remove(id)), 1);
+      expect(
+        await delta(
+          () => db
+              .update(db.videoBooks)
+              .write(const VideoBooksCompanion(title: Value<String>('x'))),
+        ),
+        0,
+      );
+      await enqueue('book-a', 2);
+      expect(
+        await delta(() => (db.delete(db.videoBooks)).go()),
+        greaterThan(0),
+      );
+      expect(await store.queuedCount(), 0);
+    });
+  });
 }

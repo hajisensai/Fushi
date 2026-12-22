@@ -535,6 +535,7 @@
   "video_mine_queue_committing": "Hinzufügen $done/$total…",
   "video_mine_queue_empty": "Keine Karten wartend.",
   "video_mine_queue_failed": "Fehlgeschlagen: $reason",
+  "video_mine_queue_nav_badge": "Karten in der Warteschlange: $n",
   "video_mine_queue_reason_duplicate": "Bereits in Anki. Sammelwiederholungen überspringen sie; versuche diese Zeile erneut, nachdem du die Karte in Anki gelöscht hast",
   "video_mine_queue_remove": "Entfernen",
   "video_mine_queue_retry": "Erneut versuchen",

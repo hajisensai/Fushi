@@ -535,6 +535,7 @@
   "video_mine_queue_committing": "Toevoegen $done/$total…",
   "video_mine_queue_empty": "Geen kaarten in de wachtrij.",
   "video_mine_queue_failed": "Mislukt: $reason",
+  "video_mine_queue_nav_badge": "Kaarten in de wachtrij: $n",
   "video_mine_queue_reason_duplicate": "Staat al in Anki. Batchpogingen slaan deze over; probeer deze rij opnieuw nadat je de kaart in Anki hebt verwijderd",
   "video_mine_queue_remove": "Verwijderen",
   "video_mine_queue_retry": "Opnieuw proberen",

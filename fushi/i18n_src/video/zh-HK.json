@@ -535,6 +535,7 @@
   "video_mine_queue_committing": "正在寫入 $done/$total…",
   "video_mine_queue_empty": "沒有待寫入的卡片。",
   "video_mine_queue_failed": "寫入失敗：$reason",
+  "video_mine_queue_nav_badge": "$n 張排隊卡片",
   "video_mine_queue_reason_duplicate": "Anki 裡已有這張卡，批量重試會跳過；在 Anki 刪掉後可單獨重試",
   "video_mine_queue_remove": "移除",
   "video_mine_queue_retry": "重試",

@@ -535,6 +535,7 @@
   "video_mine_queue_committing": "Добавление $done/$total…",
   "video_mine_queue_empty": "Нет ожидающих карточек.",
   "video_mine_queue_failed": "Не удалось: $reason",
+  "video_mine_queue_nav_badge": "Карточек в очереди: $n",
   "video_mine_queue_reason_duplicate": "Уже есть в Anki. Пакетный повтор её пропускает; повторите эту строку после удаления карточки в Anki",
   "video_mine_queue_remove": "Удалить",
   "video_mine_queue_retry": "Повторить",

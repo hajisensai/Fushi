@@ -535,6 +535,7 @@
   "video_mine_queue_committing": "Añadiendo $done/$total…",
   "video_mine_queue_empty": "No hay tarjetas en espera.",
   "video_mine_queue_failed": "Error: $reason",
+  "video_mine_queue_nav_badge": "Tarjetas en cola: $n",
   "video_mine_queue_reason_duplicate": "Ya está en Anki. Los reintentos por lotes la omiten; reintente esta fila tras eliminar la tarjeta en Anki",
   "video_mine_queue_remove": "Quitar",
   "video_mine_queue_retry": "Reintentar",

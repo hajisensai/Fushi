@@ -535,6 +535,7 @@
   "video_mine_queue_committing": "추가 중 $done/$total…",
   "video_mine_queue_empty": "대기 중인 카드가 없습니다.",
   "video_mine_queue_failed": "실패: $reason",
+  "video_mine_queue_nav_badge": "대기 중인 카드 $n장",
   "video_mine_queue_reason_duplicate": "이미 Anki에 있습니다. 일괄 재시도에서는 건너뛰며, Anki에서 카드를 삭제한 후 이 행을 재시도하세요",
   "video_mine_queue_remove": "제거",
   "video_mine_queue_retry": "재시도",

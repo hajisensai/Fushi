@@ -535,6 +535,7 @@
   "video_mine_queue_committing": "Adding $done/$total…",
   "video_mine_queue_empty": "No cards waiting.",
   "video_mine_queue_failed": "Failed: $reason",
+  "video_mine_queue_nav_badge": "Queued cards: $n",
   "video_mine_queue_reason_duplicate": "Already in Anki. Batch retries skip it; retry this row after deleting the card in Anki",
   "video_mine_queue_remove": "Remove",
   "video_mine_queue_retry": "Retry",

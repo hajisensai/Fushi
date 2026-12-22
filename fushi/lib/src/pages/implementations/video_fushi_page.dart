@@ -403,6 +403,7 @@ import 'package:fushi/src/media/video/video_chrome_hit_test.dart';
 import 'package:fushi/src/media/video/video_current_line_copy.dart';
 import 'package:fushi/src/media/video/video_simultaneous_cues.dart';
 import 'package:fushi/src/media/video/video_loop_cue_badge.dart';
+import 'package:fushi/src/media/video/video_mine_queue_badge.dart';
 import 'package:fushi/src/media/video/video_apple_chrome.dart';
 import 'package:fushi/src/media/video/video_apple_chrome_bar.dart';
 import 'package:fushi/src/media/video/video_apple_chrome_plan.dart';
@@ -9788,7 +9789,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
                 final ThemeData theme = Theme.of(context);
                 // 跟着顶栏显隐上下（[_followTopChrome]，与 OSD 同一口径）。
                 return _followTopChrome(
-                  (BuildContext context, double top) => Align(
+                  (BuildContext context, double top, double _) => Align(
                     alignment: Alignment.topLeft,
                     child: Padding(
                       padding: EdgeInsets.only(left: 16, right: 16, top: top),

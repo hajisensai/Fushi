@@ -535,6 +535,7 @@
   "video_mine_queue_committing": "جارٍ الإضافة $done/$total…",
   "video_mine_queue_empty": "لا توجد بطاقات في الانتظار.",
   "video_mine_queue_failed": "فشل: $reason",
+  "video_mine_queue_nav_badge": "بطاقات في قائمة الانتظار: $n",
   "video_mine_queue_reason_duplicate": "موجودة بالفعل في Anki. تتخطاها إعادة المحاولة الدفعية؛ أعد محاولة هذا الصف بعد حذف البطاقة في Anki",
   "video_mine_queue_remove": "إزالة",
   "video_mine_queue_retry": "إعادة المحاولة",

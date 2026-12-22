@@ -535,6 +535,7 @@
   "video_mine_queue_committing": "Ekleniyor $done/$total…",
   "video_mine_queue_empty": "Bekleyen kart yok.",
   "video_mine_queue_failed": "Başarısız: $reason",
+  "video_mine_queue_nav_badge": "Sıradaki kartlar: $n",
   "video_mine_queue_reason_duplicate": "Zaten Anki'de. Toplu yeniden denemeler bunu atlar; kartı Anki'de sildikten sonra bu satırı yeniden deneyin",
   "video_mine_queue_remove": "Kaldır",
   "video_mine_queue_retry": "Tekrar dene",
