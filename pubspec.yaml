@@ -53,6 +53,7 @@ workspace:
   - packages/fushi_srs
   - packages/fushi_subtitle_ref
   - packages/fushi_torrent
+  - packages/fushi_ui
   - packages/gamepads_android_stub
   - packages/gamepads_ios
   - packages/gamepads_windows

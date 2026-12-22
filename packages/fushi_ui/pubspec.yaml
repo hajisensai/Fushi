@@ -1,0 +1,23 @@
+name: fushi_ui
+description: Fushi's own design system - soft-body controls, springs and layout rules.
+publish_to: none
+version: 0.1.0
+
+resolution: workspace
+
+environment:
+  sdk: ">=3.8.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_lints: ^2.0.1
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  shaders:
+    # 放在 lib/ 下按包路径登记：被 app 依赖时与在本包里跑测试时，资源名都是同一个。
+    - packages/fushi_ui/shaders/soft_body.frag
