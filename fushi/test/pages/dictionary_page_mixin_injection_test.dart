@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/dictionary/word_audio_request.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/anki/anki_view_model.dart'
+    show ankiRepositoryProvider;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/implementations/dictionary_page_mixin.dart';
