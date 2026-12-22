@@ -48,56 +48,69 @@ void main() {
   Finder inAlertScope(Finder of) =>
       find.ancestor(of: of, matching: find.byType(FushiAlertActionScope));
 
-  for (final bool destructive in <bool>[false, true]) {
-    testWidgets('Apple：倒计时确认框走 alert 排布（destructive: $destructive）', (
-      WidgetTester tester,
-    ) async {
-      final BuildContext context = await pumpHost(tester);
-      final Future<bool> result = showFushiConfirmDialog(
-        context: context,
-        title: 'Skip?',
-        message: 'Body',
-        confirmLabel: 'OK',
-        cancelLabel: 'NO',
-        destructive: destructive,
-        confirmDelay: const Duration(seconds: 3),
-      );
-      await settle(tester);
+  // 测试字体每个字一个 em 宽：'OK (3)' 一半宽里放不下（竖排），'O (3)' 放得下（并排）。
+  for (final (String confirm, bool stacked) in const <(String, bool)>[
+    ('O', false),
+    ('OK', true),
+  ])
+    for (final bool destructive in <bool>[false, true]) {
+      testWidgets(
+        'Apple：倒计时确认框走 alert 排布，倒数前后不换位（$confirm，destructive: $destructive）',
+        (WidgetTester tester) async {
+          final BuildContext context = await pumpHost(tester);
+          final Future<bool> result = showFushiConfirmDialog(
+            context: context,
+            title: 'Skip?',
+            message: 'Body',
+            confirmLabel: confirm,
+            cancelLabel: 'NO',
+            destructive: destructive,
+            confirmDelay: const Duration(seconds: 3),
+          );
+          await settle(tester);
 
-      final Finder cancel = find.text('NO');
-      final Finder countdown = find.text('OK (3)');
-      expect(cancel, findsOneWidget);
-      expect(countdown, findsOneWidget);
-      // 两个键都在 alert 动作作用域里（按钮据此画成 alert 胶囊）。
-      expect(inAlertScope(cancel), findsOneWidget);
-      expect(inAlertScope(countdown), findsOneWidget);
+          final Finder cancel = find.text('NO');
+          final Finder countdown = find.text('$confirm (3)');
+          expect(cancel, findsOneWidget);
+          expect(countdown, findsOneWidget);
+          // 两个键都在 alert 动作作用域里（按钮据此画成 alert 胶囊）。
+          expect(inAlertScope(cancel), findsOneWidget);
+          expect(inAlertScope(countdown), findsOneWidget);
 
-      // iOS alert 两键：并排、等宽、同高。
-      final Finder cancelButton = find.ancestor(
-        of: cancel,
-        matching: find.byType(FushiDialogAction),
-      );
-      final Finder confirmButton = find.byKey(
-        const ValueKey<String>('fushi-confirm-countdown-action'),
-      );
-      final Rect a = tester.getRect(cancelButton);
-      final Rect b = tester.getRect(confirmButton);
-      expect(a.width, moreOrLessEquals(b.width, epsilon: 0.5));
-      expect(a.height, moreOrLessEquals(b.height, epsilon: 0.5));
-      expect(a.top, moreOrLessEquals(b.top, epsilon: 0.5));
-      expect(a.right, lessThan(b.left));
+          // iOS alert 两键：等宽、同高；都放得下就并排，放不下就竖排。
+          final Finder cancelButton = find.ancestor(
+            of: cancel,
+            matching: find.byType(FushiDialogAction),
+          );
+          final Finder confirmButton = find.byKey(
+            const ValueKey<String>('fushi-confirm-countdown-action'),
+          );
+          final Rect a = tester.getRect(cancelButton);
+          final Rect b = tester.getRect(confirmButton);
+          expect(a.width, moreOrLessEquals(b.width, epsilon: 0.5));
+          expect(a.height, moreOrLessEquals(b.height, epsilon: 0.5));
+          if (stacked) {
+            expect(a.left, moreOrLessEquals(b.left, epsilon: 0.5));
+            expect(a.bottom, lessThan(b.top));
+          } else {
+            expect(a.top, moreOrLessEquals(b.top, epsilon: 0.5));
+            expect(a.right, lessThan(b.left));
+          }
 
-      // 倒计时内点不动；归零后外观仍在 alert 作用域里，点了返回 true。
-      await tester.tap(confirmButton, warnIfMissed: false);
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(countdown, findsOneWidget);
-      await tester.pump(const Duration(seconds: 3));
-      expect(find.text('OK'), findsOneWidget);
-      expect(inAlertScope(find.text('OK')), findsOneWidget);
-      expect(tester.getRect(confirmButton).width, moreOrLessEquals(b.width));
-      await tester.tap(confirmButton);
-      await settle(tester);
-      expect(await result, isTrue);
-    });
-  }
+          // 倒计时内点不动；归零后外观仍在 alert 作用域里，点了返回 true。
+          await tester.tap(confirmButton, warnIfMissed: false);
+          await tester.pump(const Duration(milliseconds: 100));
+          expect(countdown, findsOneWidget);
+          await tester.pump(const Duration(seconds: 3));
+          expect(find.text(confirm), findsOneWidget);
+          expect(inAlertScope(find.text(confirm)), findsOneWidget);
+          // 标签变短后 'OK' 一半宽里放得下了，排布仍不变：键不能在手指底下移位。
+          expect(tester.getRect(confirmButton), b);
+          expect(tester.getRect(cancelButton), a);
+          await tester.tap(confirmButton);
+          await settle(tester);
+          expect(await result, isTrue);
+        },
+      );
+    }
 }
