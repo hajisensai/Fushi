@@ -119,7 +119,7 @@ jobs:
     # Desktop macOS (Apple Silicon): the player's FFmpeg frameworks + the
     # ffmpeg/ffprobe programs linked against them, verified by running them.
     # A pushed commit message containing [skip-apple] rebuilds Android only.
-    if: ${{ (github.event_name != 'workflow_dispatch' || inputs.build_ios) && !contains(github.event.head_commit.message, '[skip-apple]') }}
+    if: ${{ (github.event_name != 'workflow_dispatch' || (inputs.build_ios && !inputs.ios_dvd_only)) && !contains(github.event.head_commit.message, '[skip-apple]') }}
     runs-on: macos-26
     timeout-minutes: 330
     env:
