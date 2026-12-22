@@ -298,13 +298,16 @@ class PendingMiningAnkiRepository extends DelegatingAnkiRepository {
       }
       final MineOutcome outcome = await withMaterializedMiningContext(
         payload,
-        (String raw, AnkiMiningContext context) =>
-            chain.mineEntry(rawPayloadJson: raw, context: context),
+        (String raw, AnkiMiningContext context) async => (await chain.mineEntry(
+          rawPayloadJson: raw,
+          context: context,
+        )).settled(),
       );
       switch (outcome.result) {
         case MineResult.success:
         case MineResult.duplicate:
-        // 链上别的队列（复习的后台写入、本层的批量 / 没送到入队）已经另存了一份。
+        // 链上的持久队列（本层的批量 / 没送到入队）已经另存了一份；复习的后台写入只在内存里，
+        // 上面的 [MineOutcome.settled] 已等到它的结局。
         case MineResult.queued:
           await _store.remove(row.id);
           return true;

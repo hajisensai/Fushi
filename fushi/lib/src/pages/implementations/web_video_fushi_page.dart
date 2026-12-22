@@ -2004,11 +2004,13 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       await _mineQueue.markFailed(row.id, reason);
       return reason;
     }
-    final Object? outcome = res.outcome;
-    if (outcome is! MineOutcome) {
+    final Object? answered = res.outcome;
+    if (answered is! MineOutcome) {
       await _mineQueue.markFailed(row.id, 'no_outcome');
       return 'no_outcome';
     }
+    // 复习的后台制卡只排在内存里：等它写完再决定这一行出不出队（[MineOutcome.settled]）。
+    final MineOutcome outcome = await answered.settled();
     // 重复卡记固定标记：列表据此显示「Anki 里已有」，「全部重试」据此跳过它，
     // 否则批量重试会一遍遍重跑同一张、再撞一次重复。
     if (outcome.result == MineResult.duplicate) {
