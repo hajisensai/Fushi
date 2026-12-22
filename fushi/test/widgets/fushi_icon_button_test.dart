@@ -3,7 +3,11 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
+import 'package:fushi/src/utils/components/glass/fushi_apple_bar_cluster.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 
 import 'widget_test_helpers.dart';
 import '../helpers/glass_unwrap.dart';
@@ -277,6 +281,101 @@ void main() {
           containsSemantics(label: 'Paste', tooltip: 'Paste', isButton: true),
         );
         semantics.dispose();
+      },
+    );
+
+    testWidgets(
+      'badged Apple bar icon button stays centered inside a tight slot',
+      (WidgetTester tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildFushiThemeData(
+              scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+              textTheme: Typography.material2021().black,
+              glassDesign: true,
+            ),
+            home: FushiGlassScope(
+              child: Scaffold(
+                body: Center(
+                  child: FushiAppleBarCluster(
+                    compact: true,
+                    items: <Widget>[
+                      FushiIconButton(
+                        key: const ValueKey<String>('badged-btn'),
+                        icon: Icons.sync_problem,
+                        tooltip: 'Conflicts',
+                        badge: true,
+                        onTap: () {},
+                      ),
+                      FushiIconButton(
+                        key: const ValueKey<String>('plain-btn'),
+                        icon: Icons.add,
+                        tooltip: 'Add',
+                        onTap: () {},
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final Finder badgedBtn = find.byKey(
+          const ValueKey<String>('badged-btn'),
+        );
+        final Finder badgedIcon = find.descendant(
+          of: badgedBtn,
+          matching: find.byType(Icon),
+        );
+        final Offset btnCenter = tester.getCenter(badgedBtn);
+        final Offset iconCenter = tester.getCenter(badgedIcon);
+        expect((iconCenter.dx - btnCenter.dx).abs(), lessThan(0.5));
+        expect((iconCenter.dy - btnCenter.dy).abs(), lessThan(0.5));
+      },
+    );
+
+    testWidgets(
+      'FushiBadgeControl keeps its child centered under tight constraints',
+      (WidgetTester tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildFushiThemeData(
+              scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+              textTheme: Typography.material2021().black,
+              glassDesign: true,
+            ),
+            home: FushiGlassScope(
+              child: Scaffold(
+                body: Center(
+                  child: SizedBox.square(
+                    dimension: 44,
+                    child: FushiBadgeControl(
+                      key: const ValueKey<String>('tight-badge'),
+                      child: FushiIconButton(
+                        icon: Icons.notifications,
+                        tooltip: 'Alerts',
+                        onTap: () {},
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final Finder badge = find.byKey(const ValueKey<String>('tight-badge'));
+        final Finder icon = find.descendant(
+          of: badge,
+          matching: find.byType(Icon),
+        );
+        final Offset boxCenter = tester.getCenter(badge);
+        final Offset iconCenter = tester.getCenter(icon);
+        expect((iconCenter.dx - boxCenter.dx).abs(), lessThan(0.5));
+        expect((iconCenter.dy - boxCenter.dy).abs(), lessThan(0.5));
       },
     );
   });
