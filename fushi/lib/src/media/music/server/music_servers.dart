@@ -33,6 +33,7 @@ import 'package:fushi/src/media/music/server/music_server_shared.dart';
 import 'package:fushi/src/media/music/server/youtube_music_gate.dart';
 import 'package:fushi/src/media/video/media_server/media_server_config.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/store_compliance.dart'
     show interconnectMusicLibraryAvailable;
 import 'package:fushi/src/sync/jellyfin_video_client.dart'
@@ -202,10 +203,12 @@ AppleMusicLinkedSources? appleMusicLinkedSourcesFor(
 
 /// 这台服务器此刻有没有显示在本地曲库里：已配对设备默认显示、可在设置里关掉；其它服务器默认
 /// 不显示、逐台打开。
-bool musicServerShownInLibrary(AppModel app, MusicServerBrowser server) =>
-    server.kind == MusicServerKind.fushiHost
-    ? !app.prefsRepo.musicDeviceLibraryHidden.contains(server.serverId)
-    : app.prefsRepo.musicServerLibraryMix.contains(server.serverId);
+bool musicServerShownInLibrary(
+  PreferencesRepository prefs,
+  MusicServerBrowser server,
+) => server.kind == MusicServerKind.fushiHost
+    ? !prefs.musicDeviceLibraryHidden.contains(server.serverId)
+    : prefs.musicServerLibraryMix.contains(server.serverId);
 
 /// 这类来源能不能混排进本地曲库（Apple Music 只有热门榜、没有「整库」，不混）。
 bool musicServerSupportsLibraryMix(MusicServerKind kind) => switch (kind) {

@@ -68,10 +68,9 @@ SettingsDestination buildMusicDestination() {
             subtitle: t.music_play_opens_player_hint,
             icon: FushiIcons.play,
             defaultValue: false,
-            value: (SettingsContext c) =>
-                c.appModel.prefsRepo.musicPlayOpensPlayer,
+            value: (SettingsContext c) => c.prefs.musicPlayOpensPlayer,
             onChanged: (SettingsContext c, bool value) =>
-                c.appModel.prefsRepo.setMusicPlayOpensPlayer(value),
+                c.prefs.setMusicPlayOpensPlayer(value),
           ),
           // 逐曲断点续播（music_resume.dart）：只影响之后打开的曲目。
           SettingsSegmentedItem<MusicResumeMode>(

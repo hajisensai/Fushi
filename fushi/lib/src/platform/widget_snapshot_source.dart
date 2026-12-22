@@ -50,6 +50,7 @@ import 'package:fushi/src/mining/galgame_library.dart' show GalgameEntry;
 import 'package:fushi/src/mining/galgame_repository.dart'
     show GalgameRepository;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/audiobook_session_host.dart';
 import 'package:fushi/src/prefs/pref_providers.dart'
     show activeStatCalendarProvider;
 import 'package:fushi/src/models/module_id.dart';
@@ -151,7 +152,9 @@ class WidgetSnapshotSource {
   final Duration debounce;
 
   StreamSubscription<void>? _dataSubscription;
-  AppModel? _playbackModel;
+
+  /// [start] 时挂了监听的两个会话域（进程级，不随配置 / 库换代）；没启动为 null。
+  ({MusicSession music, AudiobookSessionHost audiobook})? _playback;
 
   /// 最近一次采集 / 重发的完整快照；播放变化时只替换其中的 `nowPlaying` 立即重发。
   Map<String, Object?>? _lastSnapshot;
@@ -190,15 +193,17 @@ class WidgetSnapshotSource {
       srsRevisionProvider,
       (int? _, int __) => requestRefresh(),
     );
-    appModel.musicHost.musicSession.addListener(_onPlaybackChanged);
-    appModel.audiobookHost.audiobookSession.addListener(_onPlaybackChanged);
+    final MusicSession music = _ref.read(musicHostProvider).musicSession
+      ..addListener(_onPlaybackChanged);
+    final AudiobookSessionHost audiobook = _ref.read(audiobookHostProvider);
+    audiobook.audiobookSession.addListener(_onPlaybackChanged);
     // 上锁 / NSFW 标记、模糊开关、重新上锁：没有活动会话时也要重采（最近播放与「继续」
     // 都按它们过滤，这些变化不在 [watchHomeDataChanges] 的表里）。
-    appModel.audiobookHost.surfacePrivacy
+    audiobook.surfacePrivacy
       ..ensureWatching()
       ..addListener(requestRefresh);
-    _playbackModel = appModel;
-    _playbackKeyLast = playbackKey(appModel);
+    _playback = (music: music, audiobook: audiobook);
+    _playbackKeyLast = playbackKey(music, audiobook.audiobookSession);
     _startProgressFeeds(appModel);
     unawaited(refreshNow());
   }
@@ -227,13 +232,12 @@ class WidgetSnapshotSource {
   }
 
   void dispose() {
-    final AppModel? model = _playbackModel;
-    if (model != null) {
-      model.musicHost.musicSession.removeListener(_onPlaybackChanged);
-      model.audiobookHost.audiobookSession.removeListener(_onPlaybackChanged);
-      model.audiobookHost.surfacePrivacy.removeListener(requestRefresh);
+    if (_playback case (:final music, :final audiobook)) {
+      music.removeListener(_onPlaybackChanged);
+      audiobook.audiobookSession.removeListener(_onPlaybackChanged);
+      audiobook.surfacePrivacy.removeListener(requestRefresh);
     }
-    _playbackModel = null;
+    _playback = null;
     _debounceTimer?.cancel();
     _debounceTimer = null;
     _downloadsTimer?.cancel();
@@ -420,7 +424,7 @@ class WidgetSnapshotSource {
       labels: buildWidgetLabels(),
       categoryLabels: buildWidgetCategoryLabels(),
       modules: _modulesInput(modules),
-      nowPlaying: await collectNowPlaying(appModel),
+      nowPlaying: await _collectCurrentNowPlaying(),
       media: await _withCovers(media, appModel),
       immersion: immersion,
       // 目标：与首页「目标」格同一份装配（study_goals.dart）。
@@ -558,10 +562,12 @@ class WidgetSnapshotSource {
 
   /// 当前「谁在出声」。优先级：正在播的音乐 > 正在播的有声书 > 暂停着的音乐 / 有声书
   /// （音乐在前：它与有声书互斥，同时有会话时音乐是后认领的）> 无（退回最近播放）。
-  _LivePlayback? _livePlayback(AppModel appModel) {
-    final MusicPlayerEngine engine = appModel.musicHost.musicSession.engine;
-    final AudiobookPlayerController? book =
-        appModel.audiobookHost.audiobookSession.controller;
+  static _LivePlayback? _livePlayback(
+    MusicSession music,
+    AudiobookSession audiobook,
+  ) {
+    final MusicPlayerEngine engine = music.engine;
+    final AudiobookPlayerController? book = audiobook.controller;
     final MusicPlayItem? track = engine.current;
     if (track != null && engine.isPlaying) {
       return _LivePlayback.music(track, true);
@@ -570,7 +576,7 @@ class WidgetSnapshotSource {
       return _LivePlayback.audiobook(book, true);
     }
     if (track != null) return _LivePlayback.music(track, false);
-    if (book != null && appModel.audiobookHost.audiobookSession.book != null) {
+    if (book != null && audiobook.book != null) {
       return _LivePlayback.audiobook(book, false);
     }
     return null;
@@ -578,26 +584,28 @@ class WidgetSnapshotSource {
 
   /// 触发立即重发的最小身份：种类 + 曲目 / 书 + 播放态 + 能否跳曲 + 封面与遮挡。进度不在里面。
   @visibleForTesting
-  String playbackKey(AppModel appModel) {
-    final _LivePlayback? live = _livePlayback(appModel);
+  static String playbackKey(MusicSession music, AudiobookSession audiobook) {
+    final _LivePlayback? live = _livePlayback(music, audiobook);
     if (live == null) return 'idle';
     if (live.track != null) {
-      final MusicSession session = appModel.musicHost.musicSession;
       final MusicPlayItem item = live.track!;
       // 封面（内嵌封面是后台提取的，迟到）与遮挡判定变了也要重发。
       return 'music|${item.trackUid}|${live.playing}|'
-          '${session.engine.queue.length > 1}|'
-          '${session.hiddenFromSurfaces(item)}|${session.surfaceCover(item)}';
+          '${music.engine.queue.length > 1}|'
+          '${music.hiddenFromSurfaces(item)}|${music.surfaceCover(item)}';
     }
-    final AudiobookSession session = appModel.audiobookHost.audiobookSession;
-    return 'audiobook|${session.book?.bookKey}|${live.playing}|'
-        '${session.hiddenFromSurfaces}|${session.surfaceCover}';
+    return 'audiobook|${audiobook.book?.bookKey}|${live.playing}|'
+        '${audiobook.hiddenFromSurfaces}|${audiobook.surfaceCover}';
   }
 
   void _onPlaybackChanged() {
-    final AppModel? model = _playbackModel;
-    if (!enabled || !_started || model == null || !_isActive()) return;
-    final String key = playbackKey(model);
+    final ({MusicSession music, AudiobookSessionHost audiobook})? playback =
+        _playback;
+    if (!enabled || !_started || playback == null || !_isActive()) return;
+    final String key = playbackKey(
+      playback.music,
+      playback.audiobook.audiobookSession,
+    );
     if (key == _playbackKeyLast) return;
     _playbackKeyLast = key;
     unawaited(_publishNowPlaying());
@@ -620,7 +628,7 @@ class WidgetSnapshotSource {
         }
         if (!_isActive()) return;
         final AppModel appModel = _ref.read(appProvider);
-        final WidgetNowPlayingInput? input = await collectNowPlaying(appModel);
+        final WidgetNowPlayingInput? input = await _collectCurrentNowPlaying();
         if (!_isActive()) return;
         final Map<String, Object?> next = <String, Object?>{
           ...base,
@@ -658,22 +666,30 @@ class WidgetSnapshotSource {
     };
   }
 
+  Future<WidgetNowPlayingInput?> _collectCurrentNowPlaying() =>
+      collectNowPlaying(
+        _ref.read(musicHostProvider).musicSession,
+        _ref.read(audiobookHostProvider).audiobookSession,
+      );
+
   @visibleForTesting
-  Future<WidgetNowPlayingInput?> collectNowPlaying(AppModel appModel) async {
+  Future<WidgetNowPlayingInput?> collectNowPlaying(
+    MusicSession music,
+    AudiobookSession audiobook,
+  ) async {
     final int now = DateTime.now().millisecondsSinceEpoch;
-    final _LivePlayback? live = _livePlayback(appModel);
+    final _LivePlayback? live = _livePlayback(music, audiobook);
     try {
       if (live != null && live.track != null) {
-        final MusicPlayerEngine engine = appModel.musicHost.musicSession.engine;
+        final MusicPlayerEngine engine = music.engine;
         final MusicPlayItem item = live.track!;
-        final MusicSession session = appModel.musicHost.musicSession;
         // 上锁 / 临时授权的曲目不露在桌面上：当作没有在播，不退回「最近播放」冒充。
-        if (session.hiddenFromSurfaces(item)) return null;
+        if (music.hiddenFromSurfaces(item)) return null;
         return WidgetNowPlayingInput(
           kind: WidgetNowPlayingKind.music,
           title: item.title,
           subtitle: item.artist ?? '',
-          coverPath: await _widgetCoverFile(session.surfaceCover(item)),
+          coverPath: await _widgetCoverFile(music.surfaceCover(item)),
           positionMs: engine.position.inMilliseconds,
           durationMs: engine.duration?.inMilliseconds ?? item.durationMs ?? 0,
           playing: live.playing,
@@ -683,19 +699,16 @@ class WidgetSnapshotSource {
         );
       }
       if (live != null && live.book != null) {
-        final SessionBookInfo? info =
-            appModel.audiobookHost.audiobookSession.book;
+        final SessionBookInfo? info = audiobook.book;
         if (info != null) {
-          final AudiobookSession session =
-              appModel.audiobookHost.audiobookSession;
           // 上锁的有声书同样不露在桌面上。
-          if (session.hiddenFromSurfaces) return null;
+          if (audiobook.hiddenFromSurfaces) return null;
           final AudiobookPlayerController controller = live.book!;
           return WidgetNowPlayingInput(
             kind: WidgetNowPlayingKind.audiobook,
             title: info.title,
             subtitle: info.author ?? '',
-            coverPath: await _widgetCoverFile(session.surfaceCover),
+            coverPath: await _widgetCoverFile(audiobook.surfaceCover),
             // 汇点：桌面小组件的播放快照（显示）。
             positionMs: controller.globalPosition.sinkMs,
             durationMs: controller.totalDuration.inMilliseconds,
@@ -706,14 +719,12 @@ class WidgetSnapshotSource {
               id: info.mediaIdentifier,
             ).toUri(),
             canSkipTrack: true,
-            skipSeconds: appModel.audiobookHost.audiobookSession
-                .skipActionSeconds(),
+            skipSeconds: audiobook.skipActionSeconds(),
           );
         }
       }
       // 没有活动会话：显示最近播放的一首歌（暂停态，按钮点按会拉起 app）。
-      final MusicSurfaceRecent? recent = await appModel.musicHost.musicSession
-          .recentForSurfaces();
+      final MusicSurfaceRecent? recent = await music.recentForSurfaces();
       if (recent == null) return null;
       final MusicPlayItem item = recent.item;
       return WidgetNowPlayingInput(

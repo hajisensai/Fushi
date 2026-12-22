@@ -19,6 +19,7 @@ import 'package:fushi/src/media/music/music_online_sources.dart';
 import 'package:fushi/src/media/music/server/interconnect_music_catalog.dart';
 import 'package:fushi/src/media/music/server/music_servers.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -38,9 +39,16 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 
 /// 服务器曲库设置页的正文。
 class MusicServerSettingsBody extends StatefulWidget {
-  const MusicServerSettingsBody({super.key, required this.appModel});
+  const MusicServerSettingsBody({
+    super.key,
+    required this.appModel,
+    required this.prefs,
+  });
 
   final AppModel appModel;
+
+  /// 本代的偏好仓库：由设置宿主传入。
+  final PreferencesRepository prefs;
 
   @override
   State<MusicServerSettingsBody> createState() =>
@@ -65,29 +73,27 @@ class _MusicServerSettingsBodyState extends State<MusicServerSettingsBody> {
     if (server.kind == MusicServerKind.fushiHost) {
       // 已配对设备默认并进曲库，这里存的是关掉的那些。
       final Set<String> hidden = <String>{
-        ...widget.appModel.prefsRepo.musicDeviceLibraryHidden,
+        ...widget.prefs.musicDeviceLibraryHidden,
       };
       if (on) {
         hidden.remove(server.serverId);
       } else {
         hidden.add(server.serverId);
       }
-      await widget.appModel.prefsRepo.setMusicDeviceLibraryHidden(hidden);
+      await widget.prefs.setMusicDeviceLibraryHidden(hidden);
       final InterconnectMusicCatalog? catalog =
           InterconnectMusicCatalog.instance;
       if (catalog != null) unawaited(catalog.refresh(force: on));
       if (mounted) setState(() {});
       return;
     }
-    final Set<String> mix = <String>{
-      ...widget.appModel.prefsRepo.musicServerLibraryMix,
-    };
+    final Set<String> mix = <String>{...widget.prefs.musicServerLibraryMix};
     if (on) {
       mix.add(server.serverId);
     } else {
       mix.remove(server.serverId);
     }
-    await widget.appModel.prefsRepo.setMusicServerLibraryMix(mix);
+    await widget.prefs.setMusicServerLibraryMix(mix);
     if (mounted) setState(() {});
   }
 
@@ -99,28 +105,23 @@ class _MusicServerSettingsBodyState extends State<MusicServerSettingsBody> {
       destructive: true,
     );
     if (!ok) return;
-    await widget.appModel.prefsRepo
-        .setMusicSubsonicServers(<SubsonicServerConfig>[
-          for (final SubsonicServerConfig c
-              in widget.appModel.prefsRepo.musicSubsonicServers)
-            if (c.serverId != server.serverId) c,
-        ]);
+    await widget.prefs.setMusicSubsonicServers(<SubsonicServerConfig>[
+      for (final SubsonicServerConfig c in widget.prefs.musicSubsonicServers)
+        if (c.serverId != server.serverId) c,
+    ]);
     // 明确删除才清它在「来源」页的顺序与开关（停用不清）。
-    await forgetMusicOnlineSource(
-      widget.appModel.prefsRepo,
-      musicServerSourceKey(server),
-    );
+    await forgetMusicOnlineSource(widget.prefs, musicServerSourceKey(server));
     await _toggleMix(server, false);
     _reload();
   }
 
   Future<void> _setAppleMusicEnabled(bool on) async {
-    await widget.appModel.prefsRepo.setMusicAppleMusicEnabled(on);
+    await widget.prefs.setMusicAppleMusicEnabled(on);
     _reload();
   }
 
   Future<void> _setAppleMusicStorefront(String storefront) async {
-    await widget.appModel.prefsRepo.setMusicAppleMusicStorefront(storefront);
+    await widget.prefs.setMusicAppleMusicStorefront(storefront);
     _reload();
   }
 
@@ -131,12 +132,10 @@ class _MusicServerSettingsBodyState extends State<MusicServerSettingsBody> {
           builder: (_) => const _AddSubsonicDialog(),
         );
     if (added == null) return;
-    await widget.appModel.prefsRepo.setMusicSubsonicServers(
-      <SubsonicServerConfig>[
-        ...widget.appModel.prefsRepo.musicSubsonicServers,
-        added,
-      ],
-    );
+    await widget.prefs.setMusicSubsonicServers(<SubsonicServerConfig>[
+      ...widget.prefs.musicSubsonicServers,
+      added,
+    ]);
     FushiToast.show(
       msg: t.music_server_added(name: added.displayName),
       severity: ToastSeverity.success,
@@ -157,8 +156,7 @@ class _MusicServerSettingsBodyState extends State<MusicServerSettingsBody> {
                   in snap.data ?? const <MusicServerBrowser>[])
                 if (musicServerSupportsLibraryMix(s.kind)) s,
             ];
-            final bool appleMusicOn =
-                widget.appModel.prefsRepo.musicAppleMusicEnabled;
+            final bool appleMusicOn = widget.prefs.musicAppleMusicEnabled;
             return FushiEntranceScope(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -198,7 +196,7 @@ class _MusicServerSettingsBodyState extends State<MusicServerSettingsBody> {
                             t.music_server_fushi_host_library_hint,
                         },
                         value: musicServerShownInLibrary(
-                          widget.appModel,
+                          widget.prefs,
                           servers[i],
                         ),
                         onChanged: (bool v) =>

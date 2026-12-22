@@ -200,7 +200,7 @@ lib/src/pages/implementations/music/music_item_links.dart	2
 lib/src/pages/implementations/music/music_library_page.dart	5
 lib/src/pages/implementations/music/music_listen_from_video.dart	2
 lib/src/pages/implementations/music/music_local_playlist_page.dart	1
-lib/src/pages/implementations/music/music_lyrics_page.dart	45
+lib/src/pages/implementations/music/music_lyrics_page.dart	42
 lib/src/pages/implementations/music/music_lyrics_page_apple.part.dart	9
 lib/src/pages/implementations/music/music_lyrics_providers.dart	3
 lib/src/pages/implementations/music/music_mv_page.dart	10
@@ -212,7 +212,7 @@ lib/src/pages/implementations/music/music_plugin_pages.dart	4
 lib/src/pages/implementations/music/music_plugin_settings.dart	4
 lib/src/pages/implementations/music/music_server_item_actions.dart	2
 lib/src/pages/implementations/music/music_server_pages.dart	1
-lib/src/pages/implementations/music/music_server_settings.dart	15
+lib/src/pages/implementations/music/music_server_settings.dart	4
 lib/src/pages/implementations/music/music_signal_path_panel.dart	8
 lib/src/pages/implementations/music/music_sources_page.dart	14
 lib/src/pages/implementations/music/music_subtitle_actions.dart	3
@@ -282,7 +282,7 @@ lib/src/pages/implementations/video_remote/video_remote_control_editor.dart	1
 lib/src/pages/implementations/video_remote_page.dart	2
 lib/src/pages/implementations/web_video_fushi_page.dart	33
 lib/src/platform/home_widgets/home_widget_live_activities.dart	3
-lib/src/platform/widget_snapshot_source.dart	28
+lib/src/platform/widget_snapshot_source.dart	15
 lib/src/prefs/pref_providers.dart	1
 lib/src/second_screen/companion/companion_library_app_data.dart	5
 lib/src/second_screen/companion/companion_main_services.dart	9
