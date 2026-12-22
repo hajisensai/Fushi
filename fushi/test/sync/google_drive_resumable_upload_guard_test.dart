@@ -41,4 +41,29 @@ void main() {
       reason: 'must set an explicit chunk size for chunked upload',
     );
   });
+
+  test('uploadContentFile fast-paths small files and assumeNew creates', () {
+    final int at = src.indexOf('Future<void> uploadContentFile(');
+    expect(at, greaterThanOrEqualTo(0));
+    final String body = src.substring(at, (at + 2200).clamp(0, src.length));
+    expect(
+      body,
+      contains('UploadOptions.defaultOptions'),
+      reason: 'small files should use single-request multipart upload',
+    );
+    expect(
+      body,
+      contains('assumeNew'),
+      reason: 'immutable create-only callers should skip redundant _findFileId',
+    );
+
+    final String backendSrc = File(
+      'lib/src/sync/google_drive_sync_backend.dart',
+    ).readAsStringSync();
+    expect(backendSrc, contains('SyncAssetCreateStore'));
+    final String obfSrc = File(
+      'lib/src/sync/obfuscating_sync_backend.dart',
+    ).readAsStringSync();
+    expect(obfSrc, contains('SyncAssetCreateStore'));
+  });
 }

@@ -272,6 +272,48 @@ class SrsAssetLocationStore implements SrsLocationStore, SrsLocationFileStore {
   final Map<String, Map<String, String?>> _listed =
       <String, Map<String, String?>>{};
 
+  /// 父文件夹定位符 → 直接子文件夹（按名分组，单飞缓存，不跨轮）。
+  /// 解析多个同级子目录（如 `media/00`..`media/ff`）时，父目录只列一次；失败不缓存。
+  final Map<String, Future<Map<String, List<String>>>> _childFolders =
+      <String, Future<Map<String, List<String>>>>{};
+
+  /// 本轮经 [exists] 确认不存在的规范化路径：紧随其后的 `putNew` / `putNewFile`
+  /// 不再重复按名查一遍（写入成功后移出）。
+  final Set<String> _absent = <String>{};
+
+  static Map<String, List<String>> _indexChildFolders(
+    List<AssetEntry> entries,
+  ) {
+    final Map<String, List<String>> byName = <String, List<String>>{};
+    for (final AssetEntry e in entries) {
+      if (!e.isFolder) continue;
+      final List<String> ids = byName.putIfAbsent(e.name, () => <String>[]);
+      if (!ids.contains(e.id)) ids.add(e.id);
+    }
+    return byName;
+  }
+
+  Future<Map<String, List<String>>> _childFoldersOf(String parentId) {
+    final Future<Map<String, List<String>>>? cached = _childFolders[parentId];
+    if (cached != null) return cached;
+    final Future<Map<String, List<String>>> f = store
+        .listChildren(parentId)
+        .then(_indexChildFolders);
+    _childFolders[parentId] = f;
+    f.ignore();
+    return f.catchError((Object e, StackTrace s) {
+      if (identical(_childFolders[parentId], f)) _childFolders.remove(parentId);
+      Error.throwWithStackTrace(e, s);
+    });
+  }
+
+  Future<void> _storeNewFile(String folderId, String name, File src) {
+    if (store case final SyncAssetCreateStore creator) {
+      return creator.createAsset(folderId, name, src);
+    }
+    return store.putAsset(folderId, name, src);
+  }
+
   /// 同一 [key] 的解析 / 创建只跑一次（并发调用共用同一个 future）；失败不缓存。
   Future<String> _once(String key, Future<String> Function() resolve) {
     final Future<String>? inFlight = _folders[key];
@@ -386,8 +428,11 @@ class SrsAssetLocationStore implements SrsLocationStore, SrsLocationFileStore {
     final (String parentKey, String name) = _split(key);
     final List<String> ids = <String>[];
     for (final String parent in await _dirs(parentKey)) {
-      for (final AssetEntry e in await store.listChildren(parent)) {
-        if (e.isFolder && e.name == name && !ids.contains(e.id)) ids.add(e.id);
+      final List<String>? matching = (await _childFoldersOf(parent))[name];
+      if (matching != null) {
+        for (final String id in matching) {
+          if (!ids.contains(id)) ids.add(id);
+        }
       }
     }
     final String? made = _made[key];
@@ -453,7 +498,11 @@ class SrsAssetLocationStore implements SrsLocationStore, SrsLocationFileStore {
     final Map<(bool, String), AssetEntry> children =
         <(bool, String), AssetEntry>{};
     for (final String id in ids) {
-      for (final AssetEntry e in await store.listChildren(id)) {
+      final List<AssetEntry> entries = await store.listChildren(id);
+      _childFolders[id] = Future<Map<String, List<String>>>.value(
+        _indexChildFolders(entries),
+      );
+      for (final AssetEntry e in entries) {
         children.putIfAbsent((e.isFolder, e.name), () => e);
       }
     }
@@ -528,9 +577,17 @@ class SrsAssetLocationStore implements SrsLocationStore, SrsLocationFileStore {
   @override
   Future<bool> exists(String path) async {
     final (String dir, String name) = _split(path);
-    final Map<String, String?>? listed = _listed[_norm(dir)];
+    final String normDir = _norm(dir);
+    final Map<String, String?>? listed = _listed[normDir];
     if (listed != null && listed.containsKey(name)) return true;
-    return await _findIn(dir, name) != null;
+    final bool found = await _findIn(dir, name) != null;
+    final String normPath = normDir.isEmpty ? name : '$normDir/$name';
+    if (found) {
+      _absent.remove(normPath);
+    } else {
+      _absent.add(normPath);
+    }
+    return found;
   }
 
   @override
@@ -555,15 +612,18 @@ class SrsAssetLocationStore implements SrsLocationStore, SrsLocationFileStore {
   /// 覆盖写：后端本来就是「从文件传」，直接传 [src]，不经内存。
   Future<void> _putFile(String path, File src) async {
     final (String dir, String name) = _split(path);
-    final String id = await _ensureDir(_norm(dir));
+    final String normDir = _norm(dir);
+    final String normPath = normDir.isEmpty ? name : '$normDir/$name';
+    final String id = await _ensureDir(normDir);
     // 允许同名多文件的后端（Google Drive）先删旧的，免得读到旧的那份（只有清除重写的段与说明文件会覆盖）；同名
     // 文件夹里的旧份一样删（读的时候每个都找）。这一轮列过这个目录且其中没有这个名字（新段、新 head 的名字都是新的）
     // 就不必再按名查。
-    final Map<String, String?>? listed = _listed[_norm(dir)];
+    final Map<String, String?>? listed = _listed[normDir];
     if (listed == null || listed.containsKey(name)) {
       await _deleteAll(dir, name, listed?[name]);
     }
-    await store.putAsset(id, name, src);
+    await _storeNewFile(id, name, src);
+    _absent.remove(normPath);
     listed?[name] = null;
   }
 
@@ -589,11 +649,18 @@ class SrsAssetLocationStore implements SrsLocationStore, SrsLocationFileStore {
   /// 后端本来就是「从文件传」：直接传 [src]，不经内存、不再落一份临时文件。
   Future<void> _putNewFile(String path, File src) async {
     final (String dir, String name) = _split(path);
-    final Map<String, String?>? listed = _listed[_norm(dir)];
+    final String normDir = _norm(dir);
+    final String normPath = normDir.isEmpty ? name : '$normDir/$name';
+    final Map<String, String?>? listed = _listed[normDir];
     if (listed != null && listed.containsKey(name)) return;
-    final String id = await _ensureDir(_norm(dir));
-    if (listed == null && await _findIn(dir, name) != null) return;
-    await store.putAsset(id, name, src);
+    final String id = await _ensureDir(normDir);
+    if (listed == null &&
+        !_absent.contains(normPath) &&
+        await _findIn(dir, name) != null) {
+      return;
+    }
+    await _storeNewFile(id, name, src);
+    _absent.remove(normPath);
     listed?[name] = null;
   }
 
