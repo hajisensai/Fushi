@@ -39,10 +39,7 @@ import 'package:fushi_engine/media/video/library/video_download_job_records.dart
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
-    show
-        VideoDownloadJobDeleteIncomplete,
-        VideoDownloadSubtitlePolicy,
-        downloadJobWrites;
+    show downloadJobWrites;
 import 'package:fushi_engine/sync/downloads/download_failures.dart';
 import 'package:fushi_engine/sync/downloads/host_download_host.dart';
 

@@ -3,7 +3,7 @@ import 'package:fushi/src/media/download_tasks/download_start_result.dart';
 import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
 import 'package:fushi/src/media/video/anilist_client.dart';
 import 'package:fushi/src/media/video/discovery/video_work_acquisition_controller.dart';
-import 'package:fushi/src/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/browse_navigation.dart';
 import 'package:fushi/src/pages/implementations/video_discovery_detail_page.dart';

@@ -2,6 +2,9 @@
 /// `packages/fushi_engine/test/support/host_test_assembly.dart`，这里一并带出去）。
 library;
 
+import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
+import 'package:fushi_engine/sync/downloads/host_download_host.dart';
+import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
 import 'package:fushi_engine/sync/interconnect_module.dart';
 import 'package:fushi_engine/sync/optional_host_modules.dart';
 import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine_routes.dart';

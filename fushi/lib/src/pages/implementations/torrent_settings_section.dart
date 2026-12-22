@@ -58,7 +58,7 @@ QbConnectionConfig currentTorrentConfig(AppModel appModel) =>
 Future<void> updateTorrentConfig(
   AppModel appModel,
   QbConnectionConfig Function(QbConnectionConfig c) mutate,
-) => appModel.downloadCenter.setQbConnectionConfig(
+) => appModel.downloadCenter.full.setQbConnectionConfig(
   mutate(currentTorrentConfig(appModel)),
 );
 

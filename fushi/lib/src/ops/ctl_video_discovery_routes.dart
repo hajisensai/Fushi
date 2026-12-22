@@ -209,7 +209,8 @@ class _VideoDiscoveryCtl {
   PreferencesRepository get _prefs =>
       context.ref.read(preferencesRepositoryProvider);
 
-  DownloadCenterHost get _downloads => context.ref.read(downloadCenterProvider);
+  DownloadCenterHost get _downloads =>
+      context.ref.read(downloadCenterProvider).full;
 
   /// 与视频发现页同一装配（[videoDiscoveryScrapeConfig] + 合规门）；每次请求自建、
   /// 用完即关（互联 host 的助手会话同一做法）。

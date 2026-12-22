@@ -128,7 +128,7 @@ void main() {
       app.downloadCenter.full.readyVideoDownloadBackend,
       QbConnectionConfig.backendQbittorrent,
     );
-    final VideoDownloadBackendTarget target = await app.downloadCenter
+    final VideoDownloadBackendTarget target = await app.downloadCenter.full
         .currentVideoDownloadBackendTarget();
     expect(target.identity.kind, QbConnectionConfig.backendQbittorrent);
 
@@ -186,7 +186,7 @@ void main() {
 
     expect(app.downloadCenter.full.readyVideoDownloadBackend, isNull);
     await expectLater(
-      app.downloadCenter.currentVideoDownloadBackendTarget(),
+      app.downloadCenter.full.currentVideoDownloadBackendTarget(),
       throwsA(isA<VideoDownloadBackendUnavailable>()),
     );
     final VideoDownloadBackendCache cache = VideoDownloadBackendCache();

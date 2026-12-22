@@ -1182,7 +1182,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
         : null;
     final VideoDownloadBackendTarget target;
     try {
-      target = await appModel.downloadCenter
+      target = await appModel.downloadCenter.full
           .currentVideoDownloadBackendTarget();
     } on Exception catch (error, stack) {
       ErrorLogService.instance.log('AnimeDownloadDialog.enqueue', error, stack);

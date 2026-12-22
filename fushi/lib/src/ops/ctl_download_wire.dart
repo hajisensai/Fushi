@@ -1,3 +1,4 @@
+import 'package:fushi/src/ops/ctl_data_wire.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart'
     show MediaSourceRow, VideoDownloadJobLifecycle;

@@ -7,6 +7,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/storage/data_root_migrator.dart';
 import 'package:fushi/src/storage/app_paths.dart';

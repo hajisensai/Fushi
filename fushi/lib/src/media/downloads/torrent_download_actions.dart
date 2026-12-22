@@ -9,7 +9,6 @@ import 'package:fushi_engine/media/torrent/magnet_utils.dart';
 import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
-import 'package:fushi/src/media/download_tasks/download_execution_target.dart';
 import 'package:fushi/src/media/discovery/media_discovery_source.dart';
 import 'package:fushi/src/media/download_tasks/download_source_method.dart';
 import 'package:fushi/src/media/download_tasks/download_start_result.dart';
@@ -84,7 +83,7 @@ Future<void> maybeShowTorrentUploadConsent(
     builder: (BuildContext ctx) => TorrentUploadConsentDialog(
       initialConfig: config,
       onApply: (QbConnectionConfig next) async {
-        await appModel.downloadCenter.setQbConnectionConfig(next);
+        await appModel.downloadCenter.full.setQbConnectionConfig(next);
         await appModel.prefsRepo.setTorrentUploadIntroShown();
       },
     ),
@@ -158,7 +157,7 @@ Future<GenericPushOutcome> pushGenericMagnet({
 
   final String displayName = parseMagnetDisplayName(trimmed) ?? trimmed;
   try {
-    final VideoDownloadBackendTarget target = await appModel.downloadCenter
+    final VideoDownloadBackendTarget target = await appModel.downloadCenter.full
         .currentVideoDownloadBackendTarget();
     await pipeline.enqueueManual(
       VideoDownloadManualEnqueueRequest(
@@ -210,7 +209,7 @@ Future<GenericPushOutcome> enqueueSelectedDiscoveryTorrent({
   if (pipeline == null) return GenericPushOutcome.pipelineUnavailable;
   await maybeShowTorrentUploadConsent(context, appModel);
   try {
-    final VideoDownloadBackendTarget target = await appModel.downloadCenter
+    final VideoDownloadBackendTarget target = await appModel.downloadCenter.full
         .currentVideoDownloadBackendTarget();
     await pipeline.enqueueManual(
       VideoDownloadManualEnqueueRequest(

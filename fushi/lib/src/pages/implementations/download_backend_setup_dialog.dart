@@ -182,7 +182,9 @@ class _DownloadBackendSetupDialogState
     setState(() => _saving = true);
     bool done = false;
     try {
-      await widget.appModel.downloadCenter.setQbConnectionConfig(_composed());
+      await widget.appModel.downloadCenter.full.setQbConnectionConfig(
+        _composed(),
+      );
       // 后端刚变，管线 runtime 要跟着重建：上一次启动因为没有可用后端而失败时
       // service 会留 null，不重建的话配完仍然是「后端未配置」。
       await widget.appModel.downloadCenter.reloadVideoDownloadPipelineRuntime();
