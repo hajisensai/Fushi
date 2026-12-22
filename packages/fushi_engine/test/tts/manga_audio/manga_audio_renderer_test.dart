@@ -2077,6 +2077,61 @@ void main() {
       expect(stagedLeft(), isEmpty);
     });
 
+    test('不足熔断线的短卷：新出的句子全失败也不提交，纯标点的停顿不算配上', () async {
+      final CastVoicingLedger ledger = CastVoicingLedger();
+      List<List<MokuroBlock>> shortPages(String last) => <List<MokuroBlock>>[
+        ...pages(3),
+        <MokuroBlock>[_block(last)],
+      ];
+      Future<MangaRenderOutcome> runShort(
+        MangaAudioScript s,
+        String last, {
+        MangaRenderManifest? previous,
+      }) => renderer.render(
+        script: s,
+        pageBlocks: shortPages(last),
+        defaultVoice: 'reading',
+        previous: previous,
+        ledger: ledger,
+        onProgress: (int done, int total) {},
+        cancel: TtsRenderCancelToken(),
+      );
+      final MangaRenderOutcome first = await runShort(
+        script(4, (int i) => 'A', const <String, String>{}),
+        'おわり',
+      );
+      expect(first.placeholders, isEmpty);
+      final String manifestBefore = await renderer.manifestFile.readAsString();
+
+      // A 换成挂掉的声音，末句同时改成「……」：3 句全失败，只有一句停顿是新出的。
+      backend.failVoices.add('dead');
+      await expectLater(
+        runShort(
+          script(4, (int i) => 'A', const <String, String>{'A': 'dead'}),
+          '……',
+          previous: first.manifest,
+        ),
+        throwsA(
+          isA<TtsRenderStopped>()
+              .having((TtsRenderStopped e) => e.code, 'code', 'mostly_unvoiced')
+              .having(
+                (TtsRenderStopped e) => e.causes.single.lines,
+                'lines',
+                3,
+              ),
+        ),
+      );
+      expect(await renderer.manifestFile.readAsString(), manifestBefore);
+      for (final MangaRenderedLine l in first.manifest.lines) {
+        expect(
+          File(p.join(renderer.directory.path, l.file)).existsSync(),
+          isTrue,
+        );
+      }
+      expect(stagedLeft(), isEmpty);
+      expect(ledger.entries, hasLength(3));
+    });
+
     test('失败不到线：照常完成，占位句如实列在结果里', () async {
       backend.failVoices.add('dead');
       final CastVoicingLedger ledger = CastVoicingLedger();

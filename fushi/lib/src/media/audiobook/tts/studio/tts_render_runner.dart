@@ -365,10 +365,7 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     await voicingStore.save(job.bookKey, ledger);
     job
       ..unvoiced = rendered.unvoiced.length
-      ..unvoicedCauses = ttsUnvoicedCauses(<({String? voice, String code})>[
-        for (final TtsUnvoicedLine line in rendered.unvoiced)
-          (voice: line.voice, code: line.code),
-      ]);
+      ..unvoicedCauses = _unvoicedCauses(rendered.unvoiced);
     onProgress(TtsRenderJobPhase.importing, 1, 1);
 
     try {
@@ -380,6 +377,12 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     }
     return check;
   }
+
+  static List<TtsUnvoicedCause> _unvoicedCauses(List<TtsUnvoicedLine> lines) =>
+      ttsUnvoicedCauses(<({String? voice, String code})>[
+        for (final TtsUnvoicedLine line in lines)
+          (voice: line.voice, code: line.code),
+      ]);
 
   /// 「重新生成」：开始前丢掉这些句的缓存音频（按各句自己的声音算键；不在本次渲染
   /// 范围内的句不处理——丢了也不会被重新合成）。被朗读会话 pin 住的删不掉，如实
@@ -433,6 +436,8 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     int done = 0;
     final List<TtsRenderedChapter> rendered = <TtsRenderedChapter>[];
     final List<TtsUnvoicedLine> unvoiced = <TtsUnvoicedLine>[];
+    // 这次重编的章里配上了几句（本任务或缓存里的真音频；整章沿用的不算）。
+    int voicedLines = 0;
     final TtsVoiceBreaker breaker = TtsVoiceBreaker();
     final Set<int> regenerate = job.regenerate.toSet();
     // 已编好的章按 spine 下标认（清单里的 section），与它在哪次任务里排第几无关：
@@ -521,6 +526,7 @@ class AppTtsRenderRunner implements TtsRenderRunner {
           final List<String> texts = <String>[
             for (final int i in chapter.planIndices) textOf(i),
           ];
+          voicedLines += synth.audio.length;
           for (int k = 0; k < keys.length; k++) {
             if (!synth.failures.containsKey(keys[k])) continue;
             final int planIndex = chapter.planIndices[k];
@@ -658,6 +664,14 @@ class AppTtsRenderRunner implements TtsRenderRunner {
           ),
           fileDurationMs: ttsChapterFileDurationMs(durations, gaps),
         ),
+      );
+    }
+    // 要重编的句子一句都没配上：入库只会拿静音换掉旧章，不论几句都停下（与漫画整卷
+    // 同一判据）。
+    if (ttsNothingVoiced(failed: unvoiced.length, voiced: voicedLines)) {
+      throw TtsRenderStopped(
+        kTtsMostlyUnvoicedCode,
+        causes: _unvoicedCauses(unvoiced),
       );
     }
     return (chapters: rendered, unvoiced: unvoiced);

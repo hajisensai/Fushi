@@ -37,15 +37,20 @@ void main() {
     expect(ttsFailureIsPerLine(StateError('bug')), isFalse);
   });
 
-  test('ttsMostlyUnvoiced：至少熔断线句数，且没配上的比新配上的多', () {
+  test('ttsMostlyUnvoiced：一句都没配上，或至少熔断线句数且没配上的更多', () {
     expect(
       ttsMostlyUnvoiced(failed: kTtsUnvoicedAbortStreak, voiced: 0),
       isTrue,
     );
     expect(
-      ttsMostlyUnvoiced(failed: kTtsUnvoicedAbortStreak - 1, voiced: 0),
+      ttsMostlyUnvoiced(failed: kTtsUnvoicedAbortStreak - 1, voiced: 1),
       isFalse,
     );
+    expect(ttsMostlyUnvoiced(failed: 1, voiced: 0), isTrue);
+    expect(ttsMostlyUnvoiced(failed: 0, voiced: 0), isFalse);
+    expect(ttsNothingVoiced(failed: 3, voiced: 0), isTrue);
+    expect(ttsNothingVoiced(failed: 30, voiced: 1), isFalse);
+    expect(ttsNothingVoiced(failed: 0, voiced: 0), isFalse);
     expect(ttsMostlyUnvoiced(failed: 20, voiced: 20), isFalse);
     expect(ttsMostlyUnvoiced(failed: 21, voiced: 20), isTrue);
   });

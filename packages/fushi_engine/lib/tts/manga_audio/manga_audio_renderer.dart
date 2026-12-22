@@ -9,7 +9,8 @@
 /// - **但成品不能大半是静音**（判据只在 `tts_unvoiced.dart`，与小说制作同一份）：任务级
 ///   引擎失败（凭据 / 额度 / 限流 / 参数配置……）、同一个声音连续
 ///   [kTtsUnvoicedAbortStreak] 句失败（按声音分别计，别的声音成功不清零它的连败），或
-///   整卷生成里没配上的比新配上的多，都抛 [TtsRenderStopped] 停下：什么都不提交，旧清单
+///   整卷生成里新出的句子一句都没配上（不论几句）/ 没配上的比新配上的多，都抛
+///   [TtsRenderStopped] 停下：什么都不提交，旧清单
 ///   与它引用的音频原样可播，停下前这次失败的句子照常记账。整卷生成、补回（含按角色换种子
 ///   重出）都走这一条；单句换种子本来就把失败原样抛给调用方；
 /// - 重跑时音频没变的句子（文字 / 声音 / 种子 / 整形版本都相同、文件还在）原样沿用，
@@ -433,8 +434,9 @@ class MangaAudioRenderer {
         Error.throwWithStackTrace(error, fatalStack ?? StackTrace.current);
       }
       cancel.throwIfCancelled();
-      // 没有哪个声音连败到熔断线，但没配上的比新配上的多：成品大半会是静音，不提交。
-      if (ttsMostlyUnvoiced(failed: watch.counted, voiced: produced)) {
+      // 没有哪个声音连败到熔断线，但这次一句都没配上、或没配上的比新配上的多：换上去的
+      // 大半是静音，不提交。
+      if (ttsMostlyUnvoiced(failed: watch.counted, voiced: watch.voicedLines)) {
         throw TtsRenderStopped(kTtsMostlyUnvoicedCode, causes: watch.causes);
       }
 
@@ -485,14 +487,14 @@ class MangaAudioRenderer {
     TtsRenderCancelToken cancel,
   ) async {
     try {
-      final ({String file, int durationMs}) r = await _produce(
+      final _ProducedAudio r = await _produce(
         item,
         mangaLineFileName(item.lineId),
         batch,
         cancel,
       );
       resolved.add(item.lineId);
-      watch.voiced(item);
+      if (!r.pause) watch.voiced(item);
       return item.rendered(
         file: r.file,
         durationMs: r.durationMs,
@@ -544,7 +546,7 @@ class MangaAudioRenderer {
   /// 按字数估长的停顿（与小说整书制作同一口径），算配好了、不进未配音账本；文件是
   /// WAV，扩展名随之换成 `.wav`。只有部分片段纯标点时照常合成，那几段由合成入口
   /// （`ttsSynthesizeSplittingOnReject`）写成静音、在句中留出停顿。
-  Future<({String file, int durationMs})> _produce(
+  Future<_ProducedAudio> _produce(
     MangaRenderItem item,
     String fileName,
     _AudioBatch batch,
@@ -610,7 +612,7 @@ class MangaAudioRenderer {
       await batch.drop(file);
       rethrow;
     }
-    return (file: file, durationMs: ms);
+    return (file: file, durationMs: ms, pause: pause);
   }
 
   /// 把异常归成一句级失败；取消原样抛出。
@@ -811,7 +813,7 @@ class MangaAudioRenderer {
       :int seed,
     ) = plan;
     try {
-      final ({String file, int durationMs}) r = await _produce(
+      final _ProducedAudio r = await _produce(
         item,
         req.seed == null
             ? mangaLineFileName(req.lineId)
@@ -821,7 +823,7 @@ class MangaAudioRenderer {
       );
       final String shape = backend.shapeVersion;
       final String? direction = await _directionKeyOf(item);
-      watch.voiced(item);
+      if (!r.pause) watch.voiced(item);
       commits.add(() {
         script.replaceLine(
           req.lineId,
@@ -916,7 +918,7 @@ class MangaAudioRenderer {
     try {
       // 候选留在暂存文件里等用户定夺（[keepCandidate] 才改名、[discardCandidate] 删掉），
       // 所以不走批次的提交 / 回滚。
-      final ({String file, int durationMs}) r = await _produce(
+      final _ProducedAudio r = await _produce(
         item,
         mangaCandidateFileName(lineId, seed),
         _AudioBatch(directory),
@@ -1009,8 +1011,7 @@ class MangaAudioRenderer {
     required TtsRenderCancelToken cancel,
   }) async {
     final String shape = backend.shapeVersion;
-    final Map<String, ({String file, int durationMs})> produced =
-        <String, ({String file, int durationMs})>{};
+    final Map<String, _ProducedAudio> produced = <String, _ProducedAudio>{};
     final Set<String> unchanged = <String>{};
     final Map<String, MangaLineFailure> failures = <String, MangaLineFailure>{};
     final _AudioBatch batch = _AudioBatch(directory);
@@ -1058,8 +1059,7 @@ class MangaAudioRenderer {
         );
       }
       await batch.publish();
-      for (final MapEntry<String, ({String file, int durationMs})> e
-          in produced.entries) {
+      for (final MapEntry<String, _ProducedAudio> e in produced.entries) {
         final MangaLocalAudio audio = bindings[e.key]!;
         manifest.replaceLine(
           e.key,
@@ -1081,8 +1081,7 @@ class MangaAudioRenderer {
       await sweepUnreferenced(manifest);
       return MangaLocalBindOutcome(
         bound: <String, int>{
-          for (final MapEntry<String, ({String file, int durationMs})> e
-              in produced.entries)
+          for (final MapEntry<String, _ProducedAudio> e in produced.entries)
             e.key: e.value.durationMs,
         },
         unchanged: unchanged,
@@ -1324,6 +1323,9 @@ class _AudioBatch {
   }
 }
 
+/// 出好的一句：`pause` = 整句纯标点出的停顿（没经过引擎，不能证明这个声音能用）。
+typedef _ProducedAudio = ({String file, int durationMs, bool pause});
+
 /// 一次生成 / 补回里没配上的句子：按声音的熔断（[TtsVoiceBreaker]）+ 失败汇总。判据
 /// 全在 `tts_unvoiced.dart`，这里只把一句的结果喂进去，到线了抛 [TtsRenderStopped]。
 class _UnvoicedWatch {
@@ -1336,7 +1338,11 @@ class _UnvoicedWatch {
 
   List<TtsUnvoicedCause> get causes => ttsUnvoicedCauses(_failures);
 
+  /// 这次真出了声音的句数（合成 / 剪辑 / 本地音频；纯标点的停顿不喂进来）。
+  int voicedLines = 0;
+
   void voiced(MangaRenderItem item) {
+    voicedLines++;
     if (item.assignedVoice case final String voice) {
       _breaker.recordSuccess(voice);
     }

@@ -27,14 +27,22 @@ const int kTtsUnvoicedAbortStreak = 12;
 /// 任务的 `errorDetail` 是这个声音的 id。
 const String kTtsVoiceFailingCode = 'voice_failing';
 
-/// 任务失败码：这次要出的句子里没配上的比配上的多（且至少 [kTtsUnvoicedAbortStreak]
-/// 句），任务停下、旧成品照旧——没有哪一个声音连败到熔断线，但成品大半会是静音。
+/// 任务失败码：这次要出的句子一句都没配上（[ttsNothingVoiced]，不论几句），或没配上的
+/// 比配上的多（[ttsMostlyUnvoiced]）；任务停下、旧成品照旧——没有哪一个声音连败到
+/// 熔断线，但换上去的只会是静音。
 const String kTtsMostlyUnvoicedCode = 'mostly_unvoiced';
 
-/// 这次出的句子里没配上的够不够多到「成品大半是静音」：[failed] 句没配上、[voiced]
-/// 句新配上（沿用的不算：它们没经过这次的引擎）。
+/// 这次要出的句子一句都没配上：[failed] 句没配上、[voiced] 句新配上（沿用旧成品的与
+/// 纯标点的停顿都不算配上：前者没经过这次的引擎，后者没有要念的内容）。这时不论几句都
+/// 不提交——提交只会拿静音换掉旧音频，一句新的声音都带不来。漫画整卷与小说制作共用。
+bool ttsNothingVoiced({required int failed, required int voiced}) =>
+    failed > 0 && voiced == 0;
+
+/// 漫画整卷：这次出的句子会不会让「成品大半是静音」（口径同 [ttsNothingVoiced]）——一句
+/// 都没配上，或至少 [kTtsUnvoicedAbortStreak] 句没配上且比新配上的多。
 bool ttsMostlyUnvoiced({required int failed, required int voiced}) =>
-    failed >= kTtsUnvoicedAbortStreak && failed > voiced;
+    ttsNothingVoiced(failed: failed, voiced: voiced) ||
+    (failed >= kTtsUnvoicedAbortStreak && failed > voiced);
 
 /// 一句合成失败能不能占位（而不是让任务失败）：只认引擎报的、影响范围是
 /// [TtsFailureScope.line] 的失败。范围由 [TtsFailureCode.scope] 在每个失败码声明处
