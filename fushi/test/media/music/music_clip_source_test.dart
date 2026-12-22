@@ -3,7 +3,7 @@ import 'package:fushi_music/fushi_music.dart';
 
 import 'package:fushi/src/media/music/music_clip_source.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
-import 'package:fushi/src/media/music/plugin/music_plugins.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugins.dart';
 
 /// 制卡截句子音频的源解析（反馈 jrT0LdK8ax：歌词页制卡把 `fushi-music-plugin://` 逻辑
 /// 路径直接交给 ffmpeg，必然「sentence audio export failed」）。

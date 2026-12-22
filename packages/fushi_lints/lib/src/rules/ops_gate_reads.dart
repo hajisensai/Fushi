@@ -118,7 +118,7 @@ const String _platformServices =
     'package:fushi/src/platform/platform_services.dart';
 const String _flutterPlatform = 'package:flutter/src/foundation/platform.dart';
 const String _musicPluginGate =
-    'package:fushi/src/media/music/plugin/music_plugin_gate.dart';
+    'package:fushi/src/media/music/plugin_client/music_plugin_gate.dart';
 const String _database = 'package:fushi_core/src/database/database.dart';
 const String _gate = 'package:fushi_core/src/database/storage_write_gate.dart';
 

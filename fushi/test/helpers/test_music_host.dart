@@ -2,7 +2,7 @@ import 'package:fushi/src/media/music/lyrics/music_lyrics_live.dart';
 import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
 import 'package:fushi/src/media/music/music_session.dart';
 import 'package:fushi/src/media/music/music_study_tracker.dart';
-import 'package:fushi_music/fushi_music.dart' show MusicPluginManager;
+import 'package:fushi_music/music_plugin_host.dart';
 import 'package:fushi/src/models/music_host.dart';
 
 /// 音乐页测试用的 [MusicHost]：给了哪个工厂就用测试自建的那一份（会话 / 插件管理器 /
@@ -12,7 +12,7 @@ class TestMusicHost extends MusicHost {
   TestMusicHost(
     super.context, {
     MusicSession Function()? session,
-    MusicPluginManager Function()? pluginManager,
+    LocalMusicPluginManager Function()? pluginManager,
     MusicLyricsService Function()? lyrics,
     MusicLyricsLive Function()? lyricsLive,
     MusicStudyTracker Function()? study,
@@ -23,7 +23,7 @@ class TestMusicHost extends MusicHost {
        _study = study;
 
   final MusicSession Function()? _session;
-  final MusicPluginManager Function()? _pluginManager;
+  final LocalMusicPluginManager Function()? _pluginManager;
   final MusicLyricsService Function()? _lyrics;
   final MusicLyricsLive Function()? _lyricsLive;
   final MusicStudyTracker Function()? _study;
@@ -32,7 +32,7 @@ class TestMusicHost extends MusicHost {
   MusicSession get musicSession => _session?.call() ?? super.musicSession;
 
   @override
-  MusicPluginManager get musicPluginManager =>
+  LocalMusicPluginManager get musicPluginManager =>
       _pluginManager?.call() ?? super.musicPluginManager;
 
   @override

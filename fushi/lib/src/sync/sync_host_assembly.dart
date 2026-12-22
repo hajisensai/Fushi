@@ -5,6 +5,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/restricted/music_plugin_feature.dart';
+import 'package:fushi/src/sync/shared_plugin_store.dart';
 import 'package:fushi/src/anki/mined_card_tap_policy.dart';
 import 'package:fushi/src/leaderboard/leaderboard_paired_login.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
@@ -112,8 +114,7 @@ import 'package:fushi/src/sync/sync_state_apply_lock.dart';
 import 'package:fushi/src/sync/video_remote_host.dart';
 import 'package:fushi/src/sync/video_remote_library_port.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
-import 'package:fushi/src/media/music/plugin/music_plugin_gate.dart';
-import 'package:fushi/src/media/music/plugin/music_plugin_relay_host.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugin_gate.dart';
 import 'package:fushi/src/media/music/music_remote_media.dart';
 import 'package:fushi/src/media/music/metadata/music_video_service.dart'
     show AppMusicHostVideoMatcher, MusicVideoService;
@@ -600,7 +601,7 @@ class SyncHostAssembly extends ChangeNotifier
       // （合规门 / 原生库）时不接线；开关与「我的设备」判据同来源共享，按请求现读。
       pluginRelayHost: HostProvided<InterconnectPluginRelayHost? Function()>(
         () => isMusicPluginSourcesAvailable
-            ? AppMusicPluginRelayHost(
+            ? musicPluginFeature.required.createRelayHost(
                 manager: () => _musicHost.musicPluginManager,
                 enabled: () => SyncRepository(
                   _context.database,
@@ -608,7 +609,6 @@ class SyncHostAssembly extends ChangeNotifier
                 isOwnerDevicePeer: (String token) => SyncRepository(
                   _context.database,
                 ).isOwnerDevicePeerToken(token),
-                httpClientFactory: createAppHttpClient,
                 sharedItems: () => SyncRepository(
                   _context.database,
                 ).getInterconnectSourceShareHostItems(),

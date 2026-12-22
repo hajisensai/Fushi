@@ -13,9 +13,10 @@ import 'package:fushi/src/utils/components/settings_shared.dart'
 import 'package:fushi_engine/media/music/lyrics/music_lyrics_sources.dart';
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_list_layout.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_providers.dart';
-import 'package:fushi/src/pages/implementations/music/music_plugin_settings.dart';
+import 'package:fushi/src/media/music/plugin/music_plugin_settings.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_music/fushi_music.dart';
+import 'package:fushi_music/music_plugin_host.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -45,7 +46,7 @@ InstalledMusicPlugin _plugin(
   ),
 );
 
-class _FakeManager extends MusicPluginManager {
+class _FakeManager extends LocalMusicPluginManager {
   _FakeManager(this.plugins)
     : super(
         ensureWritable: (String _) {},

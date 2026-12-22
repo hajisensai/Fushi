@@ -3,6 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
 
+import 'package:fushi/src/sync/shared_plugin_store.dart';
+import 'package:fushi/src/restricted/tracking_plugin_feature.dart';
+import 'package:fushi/src/restricted/music_plugin_feature.dart';
 import 'package:fushi/src/sync/interconnect_network_check.dart'
     show InterconnectNetworkCheckServices;
 import 'package:fushi/src/sync/sync_host_assembly.dart';
@@ -233,11 +236,7 @@ import 'package:fushi/src/models/media_history_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/media/manga/library/manga_tracking_progress.dart';
 import 'package:fushi/src/media/tracking/book_link_hints.dart';
-import 'package:fushi/src/media/tracking/plugin/bangumi_token_migration.dart';
-import 'package:fushi/src/media/tracking/plugin/plugin_tracking_provider.dart';
-import 'package:fushi/src/media/tracking/plugin/tracking_plugin_engine.dart';
-import 'package:fushi/src/media/tracking/plugin/tracking_plugin_gate.dart';
-import 'package:fushi/src/media/tracking/plugin/tracking_plugin_manager.dart';
+import 'package:fushi/src/media/tracking/tracking_plugin_gate.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/library/online_manga_reshelf.dart';
 import 'package:fushi/src/media/manga/download/manga_download_auto_ocr.dart';
@@ -365,7 +364,7 @@ import 'package:fushi/src/media/music/download_release_audio_intake.dart';
 import 'package:fushi/src/media/music/video_audio_to_music_migration.dart';
 import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service.dart'
     show defaultVideoSubtitleJobsRoot;
-import 'package:fushi/src/media/music/plugin/music_plugin_gate.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugin_gate.dart';
 import 'package:fushi/src/media/music/music_remote_tracks.dart'
     show MusicServerBinding;
 import 'package:fushi/src/media/music/server/music_server_download_index.dart';
@@ -1821,76 +1820,52 @@ class AppModel
   /// `<database dir>/tracking_plugins/`, not in Drift. Created by
   /// [_startTrackingPlugins] in the main process; null before that and where
   /// [isTrackingPluginsAvailable] is false.
-  TrackingPluginManager? _trackingPluginManager;
-  TrackingPluginManager? get trackingPluginManager => _trackingPluginManager;
+  TrackingPluginsHost? _trackingPlugins;
+  TrackingPluginsHost? get trackingPlugins => _trackingPlugins;
 
-  /// One provider per enabled plugin package (sign-in goes through these).
-  PluginTrackingProviders? _trackingPluginProviders;
-  PluginTrackingProviders? get trackingPluginProviders =>
-      _trackingPluginProviders;
-
-  /// Creates the plugin manager; the plugin list arriving (from
+  /// Creates the plugin host; the plugin list arriving (from
   /// [_installBundledTrackingPlugins]) and every later change re-apply the
   /// providers.
   void _startTrackingPlugins() {
-    if (_trackingPluginManager != null) return;
-    final TrackingPluginManager? manager = _createTrackingPluginManager();
-    if (manager == null) return;
-    _trackingPluginManager = manager;
-    _trackingPluginProviders = PluginTrackingProviders(
-      manager: manager,
-      onAccountChanged: () => _mediaTrackingService?.notifyStatusChanged(),
-    );
-    manager.changes.addListener(_applyTrackingProviders);
+    if (_trackingPlugins != null) return;
+    final TrackingPluginsHost? host = _createTrackingPlugins();
+    if (host == null) return;
+    _trackingPlugins = host;
+    host.changes.addListener(_applyTrackingProviders);
   }
 
-  /// Pins / installs the bundled plugins (Bangumi built in; AniList and
-  /// MangaBaka included and removable), lists the plugins, then
-  /// moves the built-in Bangumi token into the plugin
-  /// ([startBundledTrackingPlugins]). The service was built without the
-  /// built-in Bangumi on this path, so `bangumi` is served by the plugin as
-  /// soon as it is registered and by nothing before. A moved token syncs at
-  /// once.
+  /// Installs the bundled plugins and moves the built-in Bangumi token into
+  /// the plugin. The service was built without the built-in Bangumi on this
+  /// path, so `bangumi` is served by the plugin as soon as it is registered
+  /// and by nothing before. A moved token syncs at once.
   void _installBundledTrackingPlugins() {
-    final TrackingPluginManager? manager = _trackingPluginManager;
-    final PluginTrackingProviders? providers = _trackingPluginProviders;
-    if (manager == null || providers == null) return;
+    final TrackingPluginsHost? host = _trackingPlugins;
+    if (host == null) return;
     unawaited(
-      startBundledTrackingPlugins(
-        manager: manager,
-        providers: providers,
-        preferences: prefsRepo,
-        removePref: prefsRepo.removePref,
-        onError: (Object error, StackTrace stack) => ErrorLogService.instance
-            .log('AppModel.startBundledTrackingPlugins', error, stack),
-      ).then((BangumiTokenMigration result) {
-        if (result == BangumiTokenMigration.moved) {
-          unawaited(_mediaTrackingService?.syncNow());
-        }
-      }),
+      host
+          .installBundled(
+            preferences: prefsRepo,
+            onError: (Object error, StackTrace stack) => ErrorLogService
+                .instance
+                .log('AppModel.startBundledTrackingPlugins', error, stack),
+          )
+          .then((bool tokenMoved) {
+            if (tokenMoved) unawaited(_mediaTrackingService?.syncNow());
+          }),
     );
   }
 
-  TrackingPluginManager? _createTrackingPluginManager() {
+  TrackingPluginsHost? _createTrackingPlugins() {
     if (!isTrackingPluginsAvailable) return null;
-    final String root = AppStorageArea.trackingPlugins.pathUnder(
-      databaseDirectory.path,
-    );
-    return TrackingPluginManager(
-      rootDir: Directory(root),
-      engine: SharedTrackingPluginEngine.forApp(
-        rootDir: root,
-        httpClientFactory: createAppHttpClient,
-        // Plugin logs are untrusted text: diagnostics only, never UI.
-        log: (String id, String level, String message) =>
-            debugPrint('[tracking-plugin] $id $level: $message'),
-      ),
+    return trackingPluginFeature.required.createHost(
+      rootDir: AppStorageArea.trackingPlugins.pathUnder(databaseDirectory.path),
+      onAccountChanged: () => _mediaTrackingService?.notifyStatusChanged(),
     );
   }
 
   /// The sites besides Bangumi: one per enabled tracking plugin.
   List<TrackingProvider> _trackingExtraProviders() =>
-      _trackingPluginProviders?.current() ?? const <TrackingProvider>[];
+      _trackingPlugins?.providers() ?? const <TrackingProvider>[];
 
   void _applyTrackingProviders() {
     _mediaTrackingService?.setExtraProviders(_trackingExtraProviders());
@@ -2219,9 +2194,9 @@ class AppModel
   @override
   List<SharedPluginStore> sourceSharePluginStoresOf() => <SharedPluginStore>[
     if (isMusicPluginSourcesAvailable)
-      MusicSharedPluginStore(musicHost.musicPluginManager),
-    if (_trackingPluginManager case final TrackingPluginManager tracking)
-      TrackingSharedPluginStore(tracking),
+      musicPluginFeature.required.sharedStore(musicHost.musicPluginManager),
+    if (_trackingPlugins case final TrackingPluginsHost tracking)
+      tracking.sharedStore,
   ];
 
   /// BUG-2097：新手引导推荐包（9.5 GB 整包）下载任务的所有权持有者。同样挂在
@@ -4524,7 +4499,7 @@ class AppModel
     // Media tracking module: decided once from existing sign-ins (before
     // the first sync asks the switch).
     await loadedPrefs.settleTrackingModuleInstallDefault(
-      hasPluginSignIn: await _trackingPluginManager?.hasAnySignIn() ?? false,
+      hasPluginSignIn: await _trackingPlugins?.hasAnySignIn() ?? false,
     );
     // After the module default is settled: the token move below removes
     // the Bangumi token preference that decision reads.
@@ -6647,10 +6622,9 @@ class AppModel
     unawaited(TexthookerWsClientManager.instance.stop());
     unawaited(browserExtensionHost.stopFushiApiServer());
     musicHost.dispose();
-    _trackingPluginManager?.changes.removeListener(_applyTrackingProviders);
-    unawaited(_trackingPluginManager?.dispose());
-    _trackingPluginManager = null;
-    _trackingPluginProviders = null;
+    _trackingPlugins?.changes.removeListener(_applyTrackingProviders);
+    unawaited(_trackingPlugins?.dispose());
+    _trackingPlugins = null;
     onlineSourcesHost.dispose();
     if (_themeListenerAdded) {
       // [_themeListenerAdded] = themeNotifier 已赋值。订阅由 session 撤（removeListener 允许在 dispose 之后调用）；notifier 对象到此为止。

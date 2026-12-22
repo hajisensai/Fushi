@@ -10,7 +10,7 @@ import 'package:flutter/foundation.dart';
 import 'package:fushi_music/fushi_music.dart';
 
 import 'package:fushi/src/media/music/music_output_backend.dart';
-import 'package:fushi/src/media/music/plugin/music_plugins.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugins.dart';
 
 /// 收藏要用到的插件操作（生产实现 [MusicPluginManagerLikeHost]；测试注入替身）。
 abstract interface class MusicPluginLikeHost {

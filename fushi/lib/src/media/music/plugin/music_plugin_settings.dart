@@ -8,6 +8,7 @@ import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:fushi_music/fushi_music.dart';
+import 'package:fushi_music/music_plugin_host.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
@@ -16,16 +17,15 @@ import 'package:fushi/src/media/drag_drop/drop_classification.dart'
     show kPluginPackageExtensions;
 import 'package:fushi/src/media/drag_drop/plugin_package_drop_target.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
-import 'package:fushi_engine/media/music/lyrics/music_lyrics_sources.dart'
-    show MusicLyricsSource;
-import 'package:fushi/src/media/music/music_online_sources.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/privacy/media_lock_dialogs.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/import/apple/apple_import_rows.dart'
     show AppleImportSectionAction;
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_list_layout.dart';
-import 'package:fushi/src/pages/implementations/music/music_plugin_login.dart';
+import 'package:fushi/src/media/music/plugin/music_plugin_uninstall.dart';
+import 'package:fushi/src/pages/implementations/music/music_plugin_labels.dart';
+import 'package:fushi/src/pages/implementations/music/music_plugin_login_entry.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_actions.dart'
     show MusicItemMenu, MusicMenuAction, MusicMenuAnchor, showMusicActionMenu;
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
@@ -46,39 +46,6 @@ import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 
-/// 选来源面板里一份歌词候选的标题：插件来源（标签是插件 id）标出是平台曲目自带歌词
-/// （`lyrics` 能力）还是歌词插件按标题 / 艺人搜到的（`lyricsSearch` 能力）——同一个插件
-/// 两种能力都有时，两份候选靠这个区分。
-String musicLyricsCandidateTitle(String source, String label) {
-  if (source == MusicLyricsSource.asr) return t.music_lyrics_source_asr;
-  if (source == MusicLyricsSource.server) return t.music_lyrics_source_server;
-  if (MusicLyricsSource.isPlugin(source)) {
-    return '$label · ${musicPluginCapabilityLabel('lyrics')}';
-  }
-  if (MusicLyricsSource.isLyricsPlugin(source)) {
-    return '$label · ${musicPluginCapabilityLabel('lyricsSearch')}';
-  }
-  return label;
-}
-
-/// 在线搜索候选（`MusicLyricsService.searchOnline`）出自哪个来源：LRCLIB 或歌词插件 id。
-String musicLyricsOnlineSourceName(String source) {
-  if (source == MusicLyricsSource.lrclib) return 'LRCLIB';
-  return MusicLyricsSource.lyricsPluginIdOf(source) ?? source;
-}
-
-/// 能力 → 用户看得懂的名字。
-String musicPluginCapabilityLabel(String capability) => switch (capability) {
-  'search' => t.music_plugins_cap_search,
-  'album' => t.music_section_albums,
-  'playlist' => t.music_section_playlists,
-  'artist' => t.music_section_artists,
-  'stream' => t.music_plugins_cap_stream,
-  'lyrics' => t.music_plugins_cap_lyrics,
-  'lyricsSearch' || 'lyricsFetch' => t.music_plugins_cap_lyrics_search,
-  _ => capability,
-};
-
 /// 权限 → 用户看得懂的名字。
 String musicPluginPermissionLabel(String permission) => switch (permission) {
   'network' => t.music_plugins_perm_network,
@@ -87,16 +54,11 @@ String musicPluginPermissionLabel(String permission) => switch (permission) {
   _ => permission,
 };
 
-/// 插件错误给用户看的部分（宿主已截成第一行；这里兜住非插件异常的多行文本）。
-String musicPluginErrorText(Object error) => musicPluginErrorSummary(
-  error is MusicPluginException ? error.message : '$error',
-);
-
 /// 选 `.fushiplug` 文件 → [installMusicPluginPackage]。插件音源设置页与歌词来源页
 /// 的安装按钮共用。返回是否真的装上了。
 Future<bool> pickAndInstallMusicPlugin(
   BuildContext context,
-  MusicPluginManager manager,
+  LocalMusicPluginManager manager,
 ) async {
   final FilePickerResult? picked = await pickFilesByExtensions(
     context: context,
@@ -119,10 +81,10 @@ Future<bool> pickAndInstallMusicPlugin(
 /// 一个插件包的字节 → 校验并展示清单 / 权限 / 签名 → 用户确认后按确认时的摘要安装。
 /// 安装按钮（[pickAndInstallMusicPlugin]）与拖放落点（[MusicPluginDropTarget]）共用
 /// 这一条流程（BUG-4712：此前它焊死在文件选择器里，拖放没有入口可接）。返回是否真的
-/// 装上了。装上后由 [MusicPluginManager.changes] 通知各列表刷新。
+/// 装上了。装上后由 [LocalMusicPluginManager.changes] 通知各列表刷新。
 Future<bool> installMusicPluginPackage(
   BuildContext context,
-  MusicPluginManager manager,
+  LocalMusicPluginManager manager,
   Uint8List bytes,
 ) async {
   try {
@@ -167,7 +129,7 @@ class MusicPluginDropTarget extends StatelessWidget {
     required this.child,
   });
 
-  final MusicPluginManager manager;
+  final LocalMusicPluginManager manager;
   final Widget child;
 
   @override
@@ -191,15 +153,15 @@ class MusicPluginSettingsBody extends StatefulWidget {
 
 class _MusicPluginSettingsBodyState extends State<MusicPluginSettingsBody>
     with StateResourceScope<MusicPluginSettingsBody> {
-  MusicPluginManager get _manager =>
-      widget.appModel.musicHost.musicPluginManager;
+  LocalMusicPluginManager get _manager =>
+      localMusicPluginManagerOf(widget.appModel.musicHost.musicPluginManager);
   late Future<List<InstalledMusicPlugin>> _plugins = _manager.listInstalled();
   bool _busy = false;
 
   @override
   void initState() {
     super.initState();
-    // 安装 / 卸载 / 启停一律经 [MusicPluginManager.changes] 刷新：安装可能来自本页的
+    // 安装 / 卸载 / 启停一律经 [LocalMusicPluginManager.changes] 刷新：安装可能来自本页的
     // 按钮，也可能来自页面上的拖放落点（[MusicPluginDropTarget]），列表不该只认其一。
     ownSubscription(_manager.changes.listen((_) => _reload()));
   }
@@ -396,15 +358,17 @@ Future<void> _showPluginDetails(
   );
 }
 
-String _lockAction(MusicPluginManager manager, InstalledMusicPlugin plugin) =>
-    manager.isLocked(plugin.id)
+String _lockAction(
+  LocalMusicPluginManager manager,
+  InstalledMusicPlugin plugin,
+) => manager.isLocked(plugin.id)
     ? t.media_privacy_level_public
     : t.media_privacy_level_locked;
 
 Future<void> _changePluginLock(
   BuildContext context,
   AppModel app,
-  MusicPluginManager manager,
+  LocalMusicPluginManager manager,
   InstalledMusicPlugin plugin,
 ) async {
   final bool lock = !manager.isLocked(plugin.id);
@@ -453,7 +417,7 @@ class _ApplePluginRow extends StatelessWidget {
 
   final InstalledMusicPlugin plugin;
   final AppModel appModel;
-  final MusicPluginManager manager;
+  final LocalMusicPluginManager manager;
   final bool last;
   final ValueChanged<bool> onToggle;
   final VoidCallback onUninstall;
@@ -546,7 +510,7 @@ class _PluginTile extends StatelessWidget {
 
   final InstalledMusicPlugin plugin;
   final AppModel appModel;
-  final MusicPluginManager manager;
+  final LocalMusicPluginManager manager;
   final ValueChanged<bool> onToggle;
   final VoidCallback onUninstall;
 

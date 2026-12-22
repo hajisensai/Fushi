@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
+import 'package:fushi/src/sync/shared_plugin_store.dart';
 import 'package:fushi/src/sync/interconnect_role.dart'
     show kInterconnectClientApplicability, loadSyncApplicabilityInputs;
 import 'package:fushi/src/anki/pending_mining/pending_mine_relay.dart';
@@ -55,7 +56,7 @@ import 'package:fushi/src/sync/progress_only_eligibility.dart';
 import 'package:fushi/src/sync/interconnect_manga_chapter_sync.dart';
 import 'package:fushi/src/sync/interconnect_playback_position_sync.dart';
 import 'package:fushi/src/sync/interconnect_source_share_kinds.dart'
-    show sourceSharePluginStores, sourceSharePrefWriter, SharedPluginStore;
+    show sourceSharePluginStores, sourceSharePrefWriter;
 import 'package:fushi/src/sync/interconnect_source_share_sync.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_audiobook_pull_tasks.dart';

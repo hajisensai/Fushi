@@ -18,7 +18,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
-import 'package:fushi/src/media/music/plugin/music_plugins.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugins.dart';
 import 'package:fushi/src/media/music/music_plugin_quality_host.dart';
 import 'package:fushi/src/pages/implementations/music/music_floating_panel.dart';
 import 'package:fushi/src/pages/implementations/music/music_signal_path_labels.dart'

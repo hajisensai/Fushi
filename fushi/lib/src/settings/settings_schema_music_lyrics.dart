@@ -13,6 +13,7 @@ library;
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/restricted/music_plugin_ui_feature.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart'
     show pickSystemFilePath;
@@ -23,7 +24,7 @@ import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_stage_plan.dart'
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_registry.dart';
 import 'package:fushi/src/media/music/music_lyrics_backdrop_image.dart';
-import 'package:fushi/src/media/music/plugin/music_plugin_gate.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugin_gate.dart';
 import 'package:fushi/src/models/module_id.dart' show ModuleId;
 import 'package:fushi/src/models/app_model.dart'
     show musicHostProvider, preferencesRepositoryProvider;
@@ -34,8 +35,6 @@ import 'package:fushi/src/pages/implementations/music/music_lyrics_backdrop.dart
 import 'package:fushi/src/pages/implementations/music/music_lyrics_extras.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_providers.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_settings_preview.dart';
-import 'package:fushi/src/pages/implementations/music/music_plugin_settings.dart'
-    show MusicPluginDropTarget;
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
@@ -675,7 +674,7 @@ SettingsDestination buildMusicLyricsDestination() => SettingsDestination(
             sections: const <SettingsSection>[],
             // 设置里的歌词来源页同样收 .fushiplug 拖放（BUG-4712）。
             body: (SettingsContext c) => isMusicPluginSourcesAvailable
-                ? MusicPluginDropTarget(
+                ? musicPluginUiFeature.required.dropTarget(
                     manager: _music(c).musicPluginManager,
                     child: MusicLyricsProvidersBody(appModel: c.appModel),
                   )

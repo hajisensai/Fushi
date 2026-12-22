@@ -16,7 +16,7 @@ import 'package:fushi_engine/media/music/apple_music/apple_music_catalog_client.
     show isAppleMusicTrackPath;
 import 'package:fushi_engine/media/music/disc/music_disc_media.dart'
     show isMusicDiscTitlePath;
-import 'package:fushi_engine/media/music/youtube/youtube_music_client.dart'
+import 'package:fushi_engine/media/music/youtube_music_identity.dart'
     show youtubeMusicVideoIdFromPath;
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
     show
@@ -27,7 +27,7 @@ import 'package:fushi_music/fushi_music.dart';
 import 'package:fushi/src/media/music/disc/music_audio_cd.dart'
     show isMusicCddaPath;
 import 'package:fushi/src/media/music/music_output_backend.dart';
-import 'package:fushi/src/media/music/plugin/music_plugins.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugins.dart';
 import 'package:fushi/src/media/music/server/youtube_music_gate.dart';
 import 'package:fushi/src/mining/immersion_mining_engine.dart'
     show RemoteAudioMaterializer;

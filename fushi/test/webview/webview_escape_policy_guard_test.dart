@@ -84,9 +84,7 @@ final Map<String, _Surface> _surfaces = <String, _Surface>{
   'lib/src/pages/implementations/dictionary_popup_webview.dart': _untrusted(
     '导入词典的条目 HTML',
   ),
-  'lib/src/pages/implementations/music/music_plugin_login.dart': _web(
-    '音乐插件登录页',
-  ),
+  'lib/src/media/music/plugin/music_plugin_login.dart': _web('音乐插件登录页'),
   'lib/src/pages/implementations/reader_fushi/lyrics.part.dart': _host(
     '歌词覆盖层（自家 HTML）',
   ),

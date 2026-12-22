@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_music/fushi_music.dart';
+import 'package:fushi_music/music_plugin_host.dart';
 import 'package:test/test.dart';
 
 import 'plugin_host_test.dart'
@@ -86,7 +87,7 @@ void main() {
     if (root.existsSync()) root.deleteSync(recursive: true);
   });
 
-  Future<(MusicPluginManager, MusicPluginSource)> install({
+  Future<(LocalMusicPluginManager, MusicPluginSource)> install({
     List<String> caps = const <String>[
       'search',
       'album',
@@ -98,7 +99,7 @@ void main() {
       'searchBest',
     ],
   }) async {
-    final MusicPluginManager m = MusicPluginManager(
+    final LocalMusicPluginManager m = LocalMusicPluginManager(
       ensureWritable: (String _) {},
       rootDir: root,
       vaultKey: testVaultKey,
@@ -115,7 +116,7 @@ void main() {
   }
 
   test('artist：别名去重截断、简介裁空白、坏介绍段丢弃、坏统计当缺失、热门曲封顶、越权头像清空', () async {
-    final (MusicPluginManager m, MusicPluginSource src) = await install();
+    final (LocalMusicPluginManager m, MusicPluginSource src) = await install();
     final ({
       MusicPluginArtist artist,
       List<MusicPluginAlbum> albums,
@@ -149,7 +150,7 @@ void main() {
   });
 
   test('artistAlbums / artistMvs：分页、坏条目丢弃、越权封面清空、日期与计数校验', () async {
-    final (MusicPluginManager m, MusicPluginSource src) = await install();
+    final (LocalMusicPluginManager m, MusicPluginSource src) = await install();
     final MusicPluginPage<MusicPluginAlbum> albums = await src.artistAlbums(
       '42',
       page: 1,
@@ -185,7 +186,7 @@ void main() {
   });
 
   test('mvStream：授权内放行并保留头，越权 / 缺地址报错', () async {
-    final (MusicPluginManager m, MusicPluginSource src) = await install();
+    final (LocalMusicPluginManager m, MusicPluginSource src) = await install();
     final MusicPluginMvStream s = await src.mvStream(
       'v1',
       quality: MusicPluginQuality.lossless,
@@ -207,7 +208,7 @@ void main() {
   });
 
   test('album / playlist：新字段解析与截断，曲目 mvId 只收字符串', () async {
-    final (MusicPluginManager m, MusicPluginSource src) = await install();
+    final (LocalMusicPluginManager m, MusicPluginSource src) = await install();
     final ({MusicPluginAlbum album, List<MusicPluginTrack> tracks}) a =
         await src.album('7');
     expect(a.album.releaseDate, '2024-03-01');
@@ -231,7 +232,7 @@ void main() {
   });
 
   test('searchBest：解析艺人统计与别名，越权封面清空，坏实体丢弃；null 与未声明都是 none', () async {
-    final (MusicPluginManager m, MusicPluginSource src) = await install();
+    final (LocalMusicPluginManager m, MusicPluginSource src) = await install();
     final MusicPluginSearchBest best = await src.searchBest('zutomayo');
     expect(best.artist!.name, 'ずっと真夜中でいいのに。');
     expect(best.artist!.aliases, <String>['ZUTOMAYO']);
@@ -245,7 +246,7 @@ void main() {
 
     root.deleteSync(recursive: true);
     root.createSync();
-    final (MusicPluginManager m2, MusicPluginSource src2) = await install(
+    final (LocalMusicPluginManager m2, MusicPluginSource src2) = await install(
       caps: const <String>['search', 'album'],
     );
     expect((await src2.searchBest('zutomayo')).isEmpty, isTrue);

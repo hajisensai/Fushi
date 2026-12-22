@@ -47,7 +47,7 @@ import 'package:fushi/src/media/music/music_loudness_scanner.dart'
     show MusicLoudnessOutcome, measureMusicLoudness;
 import 'package:fushi/src/media/music/music_remote_tracks.dart'
     show musicServerKindStorable, musicServerRemoteTrackCompanion;
-import 'package:fushi/src/media/music/plugin/music_plugin_download.dart'
+import 'package:fushi/src/media/music/plugin_client/music_plugin_download.dart'
     show
         MusicPluginDownloadTarget,
         kMusicPluginDownloadAudioExtensions,

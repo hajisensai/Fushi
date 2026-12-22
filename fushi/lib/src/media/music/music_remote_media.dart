@@ -16,12 +16,12 @@ library;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/music/server/music_server.dart'
     show isFushiHostMusicPath;
-import 'package:fushi_engine/media/music/youtube/youtube_music_client.dart'
+import 'package:fushi_engine/media/music/youtube_music_identity.dart'
     show isYoutubeMusicTrackPath;
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 
 import 'package:fushi/src/media/music/music_output_backend.dart';
-import 'package:fushi/src/media/music/plugin/music_plugins.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugins.dart';
 import 'package:fushi/src/media/source_library/source_library_transports.dart';
 import 'package:fushi/src/media/source_library/source_stream_headers.dart';
 import 'package:fushi/src/media/video/stream_url_resolver.dart';

@@ -1,5 +1,5 @@
 import 'package:test/test.dart';
-import 'package:fushi/src/media/music/plugin/music_plugin_intro_text.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugin_intro_text.dart';
 
 /// 网易云外文艺人简介的真实形状（Polyphia，2026-11-06 用户截图）：开头一张百科信息框
 /// 逐行排，正文里夹着 `<h>History </h>` 这种平台标题标记。

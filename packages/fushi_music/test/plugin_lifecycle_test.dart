@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_music/fushi_music.dart';
+import 'package:fushi_music/music_plugin_host.dart';
 import 'package:test/test.dart';
 
 import 'plugin_host_test.dart'
@@ -41,8 +42,8 @@ void main() {
     if (root.existsSync()) root.deleteSync(recursive: true);
   });
 
-  Future<MusicPluginManager> installed() async {
-    final MusicPluginManager m = MusicPluginManager(
+  Future<LocalMusicPluginManager> installed() async {
+    final LocalMusicPluginManager m = LocalMusicPluginManager(
       ensureWritable: (String _) {},
       rootDir: root,
       vaultKey: testVaultKey,
@@ -67,7 +68,7 @@ void main() {
   );
 
   test('停用后不再开实例、不调插件；重新启用恢复', () async {
-    final MusicPluginManager m = await installed();
+    final LocalMusicPluginManager m = await installed();
     final MusicPluginSource src = m.source('moe.test.fake');
     expect((await src.stream('1')).url, 'https://m1.cdn.example.com/1.mp3');
     await m.setEnabled('moe.test.fake', false);
@@ -80,7 +81,7 @@ void main() {
       unavailable(MusicPluginUnavailableReason.disabled),
     );
     // 停用状态落盘：新开的管理器（重启后）同样拒绝。
-    final MusicPluginManager reopened = MusicPluginManager(
+    final LocalMusicPluginManager reopened = LocalMusicPluginManager(
       ensureWritable: (String _) {},
       rootDir: root,
       vaultKey: testVaultKey,
@@ -100,7 +101,7 @@ void main() {
   });
 
   test('停用时正在等实例的调用方也被拒，不会重开一份', () async {
-    final MusicPluginManager m = await installed();
+    final LocalMusicPluginManager m = await installed();
     final Future<MusicPluginInstance> opening = m.instance('moe.test.fake');
     final Future<void> disabling = m.setEnabled('moe.test.fake', false);
     // 打开中的那份照常交回（随后被停用关掉）；之后的调用一律被拒。
@@ -120,7 +121,7 @@ void main() {
   // 这里两个停用在同一同步段里发出（中间没有 await），无论两次读盘谁先完成，修复前
   // 总有一个停用丢失——时序是构造出来的，不靠撞概率。
   test('首次读启停状态时并发停用两个插件：两个都生效（内存与落盘）', () async {
-    final MusicPluginManager m = await installed();
+    final LocalMusicPluginManager m = await installed();
     const String other = 'moe.test.other';
     final Uint8List zip = buildPlugin(
       <String, Object?>{...manifest(), 'id': other},
@@ -138,7 +139,7 @@ void main() {
         unavailable(MusicPluginUnavailableReason.disabled),
       );
     }
-    final MusicPluginManager reopened = MusicPluginManager(
+    final LocalMusicPluginManager reopened = LocalMusicPluginManager(
       ensureWritable: (String _) {},
       rootDir: root,
       vaultKey: testVaultKey,
@@ -158,7 +159,7 @@ void main() {
   });
 
   test('没装 / 卸载后：类型化的「未安装」', () async {
-    final MusicPluginManager m = await installed();
+    final LocalMusicPluginManager m = await installed();
     await expectLater(
       m.source('moe.test.other').stream('1'),
       unavailable(MusicPluginUnavailableReason.notInstalled),
@@ -172,7 +173,7 @@ void main() {
   });
 
   test('能力调用超过墙钟时限：抛超时、该次作废，实例照常可用', () async {
-    final MusicPluginManager m = await installed();
+    final LocalMusicPluginManager m = await installed();
     final MusicPluginInstance inst = await m.instance('moe.test.fake');
     final Stopwatch sw = Stopwatch()..start();
     await expectLater(
@@ -210,7 +211,7 @@ void main() {
   });
 
   test('插件并发写存储：串行落盘，一个键都不丢，不留临时文件', () async {
-    final MusicPluginManager m = await installed();
+    final LocalMusicPluginManager m = await installed();
     final MusicPluginInstance inst = await m.instance('moe.test.fake');
     await inst.invoke('search', <String, Object?>{
       'query': 'store',
@@ -234,7 +235,7 @@ void main() {
   });
 
   test('实例作废后并发取用：只重建一份，没有泄漏的第二份', () async {
-    final MusicPluginManager m = await installed();
+    final LocalMusicPluginManager m = await installed();
     final MusicPluginInstance dead = await m.instance('moe.test.fake');
     await dead.close();
     final List<MusicPluginInstance> got = await Future.wait(
