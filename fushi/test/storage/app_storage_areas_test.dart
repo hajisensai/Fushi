@@ -650,6 +650,10 @@ void main() {
           StorageCategoryId.cache,
           StorageEntryDeletability.cacheBulk,
         ),
+        'music_embedded_cover': (
+          StorageCategoryId.cache,
+          StorageEntryDeletability.cacheBulk,
+        ),
         'widget_now_playing': (
           StorageCategoryId.cache,
           StorageEntryDeletability.cacheBulk,

@@ -154,13 +154,15 @@ Future<String?> musicCoverLocalFile(
     embedded,
   );
   if (bytes == null || bytes.isEmpty) return null;
-  final File file = File(p.join(workDir, 'cover.${_imageExtensionOf(bytes)}'));
+  final File file = File(
+    p.join(workDir, 'cover.${musicCoverImageExtensionOf(bytes)}'),
+  );
   await file.writeAsBytes(bytes, flush: true);
   return file.path;
 }
 
 /// 图片字节的扩展名（内嵌封面只会是 JPEG / PNG / WebP / GIF；认不出按 JPEG）。
-String _imageExtensionOf(Uint8List b) {
+String musicCoverImageExtensionOf(Uint8List b) {
   if (b.length > 12) {
     if (b[0] == 0x89 && b[1] == 0x50) return 'png';
     if (b[0] == 0x47 && b[1] == 0x49 && b[2] == 0x46) return 'gif';

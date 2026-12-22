@@ -635,6 +635,11 @@ struct FushiWidgetSnapshot: Decodable {
     privacy.hideTitles ? kindLabel(media.kind) : media.title
   }
 
+  /// 隐私开关打开时封面也不给（画类型图标）：封面同样认得出是哪部作品。与 Android 同口径。
+  func displayCover(_ cover: String) -> String {
+    privacy.hideTitles ? "" : cover
+  }
+
   /// 「今日一词」：按统计日在最近的词里轮换（同一天固定同一个词）。
   var wordOfTheDay: Vocab? {
     guard !vocab.isEmpty else { return nil }

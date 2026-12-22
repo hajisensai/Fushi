@@ -19,7 +19,7 @@ struct FushiPlaybackLiveActivity: Widget {
         // 展开态总高上限约 160pt：顶部一行（封面 44）+ 底部（原文一行 / 进度 / 紧凑控件）
         // 要压在里面，否则系统直接把控件行截掉。锁屏视图空间充裕，保留两行原文与大按钮。
         DynamicIslandExpandedRegion(.leading) {
-          FushiActivityCover(path: context.attributes.cover, kind: context.attributes.kind, size: 44)
+          FushiActivityCover(path: context.state.cover, kind: context.attributes.kind, size: 44)
             .padding(.leading, 4)
         }
         DynamicIslandExpandedRegion(.trailing) {
@@ -46,7 +46,7 @@ struct FushiPlaybackLiveActivity: Widget {
           .padding(.horizontal, 4)
         }
       } compactLeading: {
-        FushiActivityCover(path: context.attributes.cover, kind: context.attributes.kind, size: 24)
+        FushiActivityCover(path: context.state.cover, kind: context.attributes.kind, size: 24)
       } compactTrailing: {
         if context.attributes.kind == "music" && !context.state.line.isEmpty {
           Text(context.state.line)
@@ -58,7 +58,7 @@ struct FushiPlaybackLiveActivity: Widget {
           FushiEqualizer(playing: context.state.isPlaying, tint: accent).frame(width: 18, height: 14)
         }
       } minimal: {
-        FushiActivityCover(path: context.attributes.cover, kind: context.attributes.kind, size: 24)
+        FushiActivityCover(path: context.state.cover, kind: context.attributes.kind, size: 24)
       }
       .keylineTint(accent)
     }
@@ -80,7 +80,7 @@ struct FushiPlaybackLockView: View {
     let accent = FushiPlaybackStyle.accent(context.attributes.kind)
     VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 12) {
-        FushiActivityCover(path: context.attributes.cover, kind: context.attributes.kind, size: 46)
+        FushiActivityCover(path: context.state.cover, kind: context.attributes.kind, size: 46)
         VStack(alignment: .leading, spacing: 1) {
           Text(context.state.title).font(.subheadline.weight(.bold)).lineLimit(1)
           Text(context.state.subtitle).font(.caption).foregroundStyle(.white.opacity(0.7)).lineLimit(1)

@@ -28,9 +28,12 @@ const int kMusicCompanionLyricLead = 20;
 /// (the panel keeps its last one / shows its empty state).
 ///
 /// [timeline] is the page's live timeline (offset applied), null when there
-/// are no lyrics. [durationMs] null = unknown.
+/// are no lyrics. [durationMs] null = unknown. [cover] is
+/// `MusicSession.surfaceCover` (embedded art already extracted to a file,
+/// NSFW art withheld).
 Map<String, Object?>? buildMusicCompanionSnapshot({
   required MusicPlayItem? item,
+  required String? cover,
   required bool playing,
   required int positionMs,
   required int? durationMs,
@@ -41,7 +44,6 @@ Map<String, Object?>? buildMusicCompanionSnapshot({
   required bool userSource,
 }) {
   if (item == null) return null;
-  final String? cover = item.coverPath;
   final bool localCover =
       cover != null &&
       cover.isNotEmpty &&

@@ -8,11 +8,14 @@ import 'package:fushi/src/media/music/server/interconnect_music_client.dart'
 import 'package:fushi_engine/media/music/server/music_server.dart'
     show fushiHostMusicTrackPath;
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
+import 'package:fushi/src/media/music/music_embedded_cover_files.dart';
+import 'package:fushi/src/media/music/music_history.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/media/music/music_session.dart';
@@ -116,6 +119,8 @@ void main() {
   late StreamController<MediaNsfwSnapshot> nsfw;
   late MusicSession session;
   late StreamController<MediaLockSnapshot> locks;
+  late Directory embeddedDir;
+  late Completer<Uint8List?> embedded;
 
   setUp(() async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -127,7 +132,13 @@ void main() {
     blur = ValueNotifier<bool>(false);
     nsfw = StreamController<MediaNsfwSnapshot>.broadcast();
     locks = StreamController<MediaLockSnapshot>.broadcast();
+    embeddedDir = Directory('${tmp.path}/embedded');
+    embedded = Completer<Uint8List?>();
     session = MusicSession(
+      embeddedCovers: MusicEmbeddedCoverFiles(
+        directory: () async => embeddedDir,
+        readCover: (String _) => embedded.future,
+      ),
       engine: MusicPlayerEngine(backendFactory: _Backend.new),
       audio: audio,
       hasSystemMediaSession: false,
@@ -260,5 +271,100 @@ void main() {
 
     blur.value = false;
     expect(handler.mediaItem.value?.artUri, Uri.file(cover.path));
+  });
+
+  /// 等真实文件 IO 走完（内嵌封面写盘）。
+  Future<void> settleIo(bool Function() done) async {
+    for (int i = 0; i < 200 && !done(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+  }
+
+  test('只有内嵌封面的歌：提取成文件后媒体卡补上图，会话通知其余界面；标 NSFW 即撤掉', () async {
+    final File audioFile = await File(
+      '${tmp.path}/song.flac',
+    ).writeAsBytes(<int>[9]);
+    await db.setMediaNsfw(TagHostKind.musicAlbum, 'r18', true);
+    final MusicPlayItem item = MusicPlayItem(
+      trackUid: 't',
+      path: audioFile.path,
+      title: 't',
+      albumUid: 'r18',
+      embeddedCoverPath: audioFile.path,
+      durationMs: 60000,
+    );
+    await session.engine.playQueue(<MusicPlayItem>[item]);
+    locks.add(MediaLockSnapshot.none);
+    nsfw.add(MediaNsfwSnapshot.none);
+    await pumpEventQueue();
+    expect(audio.handler.mediaItem.value?.title, 't');
+    expect(audio.handler.mediaItem.value?.artUri, isNull);
+    int notified = 0;
+    session.addListener(() => notified++);
+    embedded.complete(Uint8List.fromList(<int>[0xff, 0xd8, 0xff, 0xe0]));
+    await settleIo(() => audio.handler.mediaItem.value?.artUri != null);
+
+    final Uri? art = audio.handler.mediaItem.value?.artUri;
+    expect(art, isNotNull, reason: '锁屏卡也要有内嵌封面');
+    final File file = File.fromUri(art!);
+    expect(file.parent.path, embeddedDir.path);
+    expect(file.readAsBytesSync(), <int>[0xff, 0xd8, 0xff, 0xe0]);
+    expect(session.surfaceCover(item), file.path);
+    expect(notified, greaterThan(0), reason: '小组件 / 实时活动 / 伴屏靠它重取');
+
+    // 清掉缓存（存储页「清理」）：再问一次会重新写出来。
+    embeddedDir.deleteSync(recursive: true);
+    expect(session.surfaceCover(item), isNull);
+    await settleIo(() => session.surfaceCover(item) != null);
+    expect(session.surfaceCover(item), file.path);
+
+    blur.value = true;
+    nsfw.add(await MediaNsfwSnapshot.load(db));
+    await pumpEventQueue();
+    expect(session.surfaceCover(item), isNull);
+    expect(audio.handler.mediaItem.value?.artUri, isNull);
+  });
+
+  test('小组件的「最近播放」跳过上锁曲目，内嵌封面照样给出', () async {
+    final File audioFile = await File(
+      '${tmp.path}/song.flac',
+    ).writeAsBytes(<int>[9]);
+    embedded.complete(Uint8List.fromList(<int>[0xff, 0xd8, 0xff, 0xe0]));
+    Future<void> played(String uid, int at) async {
+      final int id = await db.startMusicPlayEvent(
+        trackUid: uid,
+        startedAt: at,
+        snapshot: musicPlayEventSnapshotOf(
+          MusicPlayItem(
+            trackUid: uid,
+            path: audioFile.path,
+            title: uid,
+            albumUid: 'album-$uid',
+          ),
+        ),
+      );
+      await db.finishMusicPlayEvent(id, listenedMs: 60000, completed: true);
+    }
+
+    await db
+        .into(db.musicTracks)
+        .insert(
+          MusicTracksCompanion.insert(
+            trackUid: 'open',
+            path: rootRegistry.toStored(audioFile.path),
+            title: 'open',
+            hasEmbeddedCover: const Value<bool>(true),
+            fileMtimeAt: 1,
+            fileSize: 1,
+            addedAt: 1,
+          ),
+        );
+    await played('open', 1000);
+    await played('locked', 2000);
+    await db.setMediaLocked(TagHostKind.musicAlbum, 'album-locked', true);
+
+    final MusicSurfaceRecent? recent = await session.recentForSurfaces();
+    expect(recent?.item.trackUid, 'open');
+    expect(recent?.cover, startsWith(embeddedDir.path));
   });
 }

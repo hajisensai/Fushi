@@ -625,6 +625,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   void initState() {
     super.initState();
     listenTo(_engine, _onEngine);
+    listenTo(_musicSession, _onSessionCover);
     // 生成字幕写进当前这首（任务常在页面打开期间或之后才结束）：重新解析显示它。
     ownSubscription(
       _service.generatedUpdates.listen((String uid) {
@@ -738,8 +739,28 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     );
   }
 
+  MusicSession get _musicSession => appModelNoUpdate.musicHost.musicSession;
+
+  /// 伴屏的封面：内嵌封面已落成文件、NSFW 已遮挡（与锁屏卡、小组件同一入口）。
+  String? get _companionCover {
+    final MusicPlayItem? item = _engine.current;
+    return item == null ? null : _musicSession.surfaceCover(item);
+  }
+
+  String? _companionCoverShown;
+
+  /// 封面提取好 / 遮挡判定变了：引擎没有变化，由会话通知。
+  void _onSessionCover() {
+    if (!mounted) return;
+    final String? cover = _companionCover;
+    if (cover == _companionCoverShown) return;
+    _companionCoverShown = cover;
+    _companion.publishNow();
+  }
+
   Map<String, Object?>? _companionSnapshot() => buildMusicCompanionSnapshot(
     item: _engine.current,
+    cover: _companionCover,
     playing: _engine.isPlaying,
     positionMs: _engine.position.inMilliseconds,
     durationMs: _engine.duration?.inMilliseconds ?? _engine.current?.durationMs,

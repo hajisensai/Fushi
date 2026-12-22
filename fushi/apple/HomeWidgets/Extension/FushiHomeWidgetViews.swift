@@ -349,11 +349,11 @@ struct FushiContinueView: View {
     return HStack(spacing: 12) {
       Link(destination: link(main)) {
         if isLandscape(main) {
-          FushiCoverImage(path: main.cover, kind: main.kind, cornerRadius: 10)
+          FushiCoverImage(path: snapshot.displayCover(main.cover), kind: main.kind, cornerRadius: 10)
             .frame(width: 112, height: 63)
             .frame(maxHeight: .infinity)
         } else {
-          FushiCoverImage(path: main.cover, kind: main.kind)
+          FushiCoverImage(path: snapshot.displayCover(main.cover), kind: main.kind)
             .aspectRatio(2 / 3, contentMode: .fit)
         }
       }
@@ -374,7 +374,7 @@ struct FushiContinueView: View {
           ForEach(side, id: \.self) { item in
             Link(destination: link(item)) {
               HStack(spacing: 6) {
-                FushiCoverImage(path: item.cover, kind: item.kind, cornerRadius: 5, maxPoint: 64)
+                FushiCoverImage(path: snapshot.displayCover(item.cover), kind: item.kind, cornerRadius: 5, maxPoint: 64)
                   .frame(width: isLandscape(item) ? 44 : 22, height: isLandscape(item) ? 26 : 32)
                 VStack(alignment: .leading, spacing: 0) {
                   Text(snapshot.displayTitle(item)).font(.system(size: 11, weight: .semibold)).lineLimit(1)
@@ -421,7 +421,7 @@ struct FushiContinueView: View {
     _ snapshot: FushiWidgetSnapshot, _ main: FushiWidgetSnapshot.Media, height: CGFloat
   ) -> some View {
     HStack(alignment: .top, spacing: 14) {
-      FushiCoverImage(path: main.cover, kind: main.kind, cornerRadius: 10, maxPoint: height)
+      FushiCoverImage(path: snapshot.displayCover(main.cover), kind: main.kind, cornerRadius: 10, maxPoint: height)
         .frame(width: height * 2 / 3, height: height)
         .shadow(color: .black.opacity(0.25), radius: 6, y: 3)
       VStack(alignment: .leading, spacing: 4) {
@@ -449,7 +449,7 @@ struct FushiContinueView: View {
     VStack(alignment: .leading, spacing: 8) {
       FushiWidgetTag(text: title)
       ZStack(alignment: .bottomLeading) {
-        FushiCoverImage(path: main.cover, kind: main.kind, cornerRadius: 14, maxPoint: 360)
+        FushiCoverImage(path: snapshot.displayCover(main.cover), kind: main.kind, cornerRadius: 14, maxPoint: 360)
         LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .center, endPoint: .bottom)
           .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         HStack(alignment: .bottom, spacing: 10) {
@@ -502,7 +502,7 @@ struct FushiContinueView: View {
   /// 次要条目：缩略图按种类取比例（视频横、其余竖），统一放在同宽的槽里让标题对齐。
   private func row(_ snapshot: FushiWidgetSnapshot, _ item: FushiWidgetSnapshot.Media) -> some View {
     HStack(spacing: 10) {
-      FushiCoverImage(path: item.cover, kind: item.kind, cornerRadius: 5, maxPoint: 72)
+      FushiCoverImage(path: snapshot.displayCover(item.cover), kind: item.kind, cornerRadius: 5, maxPoint: 72)
         .frame(width: isLandscape(item) ? 52 : 27, height: isLandscape(item) ? 30 : 40)
         .frame(width: 52, height: 40)
       VStack(alignment: .leading, spacing: 3) {
@@ -744,7 +744,7 @@ struct FushiAudiobookView: View {
     if let snapshot = entry.snapshot {
       if let item = snapshot.nowPlaying {
         VStack(alignment: .leading, spacing: 0) {
-          FushiCoverImage(path: item.cover, kind: item.kind, cornerRadius: 12)
+          FushiCoverImage(path: snapshot.displayCover(item.cover), kind: item.kind, cornerRadius: 12)
             .frame(width: 54, height: 54)
           Spacer(minLength: 6)
           Text(snapshot.privacy.hideTitles ? entry.kindLabel(item.kind) : item.title)
@@ -752,7 +752,8 @@ struct FushiAudiobookView: View {
           if item.progress > 0 {
             FushiProgressBar(value: item.progress, tint: FushiPalette.listen, height: 3).padding(.vertical, 3)
           } else {
-            Text(item.subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            Text(snapshot.privacy.hideTitles ? "" : item.subtitle)
+              .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
           }
           Spacer(minLength: 6)
           if item.playing {
