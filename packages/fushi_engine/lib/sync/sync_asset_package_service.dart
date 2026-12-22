@@ -416,6 +416,28 @@ class SyncAssetPackageService {
     return outputFile;
   }
 
+  /// 后台同步用的 [importAudioDatabasePackage]：本机这本书已不是 [expected] 那一版、或正装
+  /// 在播放器里时**返回**拒绝的原因（本机那份没动，下一轮重新判，不是失败）；装好了返回
+  /// null。坏包、断流、磁盘满等真正的失败照旧抛。
+  Future<AudiobookInstallRefused?> installAudioDatabasePackageIfUnchanged({
+    required File packageFile,
+    required Directory audioDatabaseRoot,
+    required String bookKeyOverride,
+    required AudiobookExpectedContent expected,
+  }) async {
+    try {
+      await importAudioDatabasePackage(
+        packageFile: packageFile,
+        audioDatabaseRoot: audioDatabaseRoot,
+        bookKeyOverride: bookKeyOverride,
+        expected: expected,
+      );
+      return null;
+    } on AudiobookInstallRefused catch (refused) {
+      return refused;
+    }
+  }
+
   /// Imports an audiobook package. [bookKeyOverride] re-keys the imported
   /// audiobook + cues AND the SRT book's bookKey to the importing device's own
   /// book. Cross-device sync needs this because bookKey = sanitized title is

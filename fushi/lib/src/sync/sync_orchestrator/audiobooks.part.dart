@@ -371,7 +371,7 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
           srtBookUid: srt.uid,
           outputFile: tmp,
         );
-        final String? hostRevision = await backend.putRemoteAudiobook(
+        final AudiobookPushResult pushed = await backend.putRemoteAudiobook(
           key,
           tmp,
           presentSinceAt: srt.localAddedAt,
@@ -387,19 +387,31 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
             fileBytes: b,
           ),
         );
-        report.audiobooksExported++;
-        await recordRemoteAudiobookPush(
-          db: _db,
-          client: backend,
-          key: remoteAudiobookRevisionKeyForBook(key),
-          hostRevision:
-              hostRevision ??
-              await _hostAudiobookRevisionAfterPush(report, backend, key),
-          localRevision: localRevision,
-        );
-      } on SyncPushDeferredError catch (e) {
-        // host 拒收、它那份没动（正在播 / 刚被改过）：不是失败，下一轮按新的清单重新判。
-        debugPrint('[SyncOrchestrator] push audiobook "$key" deferred: $e');
+        switch (pushed) {
+          case AudiobookPushDeferred(:final String reason):
+            // host 拒收、它那份没动（正在播 / 刚被改过）：下一轮按新的清单重新判。
+            debugPrint(
+              '[SyncOrchestrator] push audiobook "$key" deferred: $reason',
+            );
+          case AudiobookPushed(:final String? hostRevision):
+            report.audiobooksExported++;
+            // 先按应答记账：旧 host 不回版本时这一笔是删掉旧记录，之后读清单失败也只是
+            // 「没有对齐记录」，下一轮重新对齐，不会拿旧记录误判成「host 改过」。
+            await recordRemoteAudiobookPush(
+              db: _db,
+              client: backend,
+              key: remoteAudiobookRevisionKeyForBook(key),
+              hostRevision: hostRevision,
+              localRevision: localRevision,
+            );
+            if (hostRevision == null) {
+              await _recordHostRevisionFromList(
+                backend,
+                bookKey: key,
+                localRevision: localRevision,
+              );
+            }
+        }
       } catch (e) {
         _noteDimensionError(report, 'live push audiobook "$key"', e);
       } finally {
@@ -481,12 +493,15 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
             );
             // 用本地 EPUB 的 bookKey 作 override：远端 key 已等于本地 EPUB 的 bookKey
             // （toPull 已由 localBookKeys 筛过），显式 override 保写入行与 EPUB 可配对。
-            await _packages.importAudioDatabasePackage(
+            // 下载期间用户开始播这本 / 改了这本：本机那份没动，不算失败（任务卡上也不
+            // 写「下载失败」），下一轮重新判。
+            refused = await _packages.installAudioDatabasePackageIfUnchanged(
               packageFile: tmp,
               audioDatabaseRoot: _audioDatabaseRoot,
               bookKeyOverride: key,
               expected: expected,
             );
+            if (refused != null) return;
             // 与书架手动下载同一个记录入口：记下这份包是 host 哪一版，之后 host 换了
             // 音频 / 字幕书架才会提示「对端有更新」。
             await recordRemoteAudiobookPackageDownload(
@@ -495,10 +510,6 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
               key: remoteAudiobookRevisionKeyForBook(key),
               package: tmp,
             );
-          } on AudiobookInstallRefused catch (e) {
-            // 下载期间用户开始播这本 / 改了这本：本机那份没动，不算失败（任务卡上也不
-            // 写「下载失败」），下一轮重新判。
-            refused = e;
           } finally {
             _safeDelete(tmp);
           }
@@ -629,24 +640,25 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
   }
 
   /// 旧 host 的 PUT 应答不带内容版本（[kAssetContentRevisionHeader]）：推完再读一次清单
-  /// 取 [bookKey] 此刻的版本，给 [recordRemoteAudiobookPush] 记对齐点（host 落盘后按它
-  /// 自己的路径 / 修改时刻重算，本机算不出来）。清单读失败 → null（记录删掉，下一轮当成
-  /// 没有记录重新对齐，不会误判成「host 改过」把刚推上去的再拉回来）。
-  Future<String?> _hostAudiobookRevisionAfterPush(
-    SyncRunReport report,
-    InterconnectSyncBackend backend,
-    String bookKey,
-  ) async {
-    try {
-      for (final RemoteAudiobookInfo r
-          in await backend.listRemoteAudiobooks()) {
-        if (r.bookKey == bookKey) return r.contentRevision;
-      }
-      return null;
-    } catch (e) {
-      _rethrowIfAbortsRound(e);
-      _noteDimensionError(report, 'live audiobook revision after push', e);
-      return null;
+  /// 取 [bookKey] 此刻的版本，经 [recordRemoteAudiobookPush] 记对齐点（host 落盘后按它
+  /// 自己的路径 / 修改时刻重算，本机算不出来）。清单里没有这本或没有版本 → 不记。读清单
+  /// 失败原样抛给逐本的边界：这一本记一条错误，其余书照常。
+  Future<void> _recordHostRevisionFromList(
+    InterconnectSyncBackend backend, {
+    required String bookKey,
+    required String? localRevision,
+  }) async {
+    for (final RemoteAudiobookInfo r in await backend.listRemoteAudiobooks()) {
+      if (r.bookKey != bookKey) continue;
+      if (r.contentRevision == null) return;
+      await recordRemoteAudiobookPush(
+        db: _db,
+        client: backend,
+        key: remoteAudiobookRevisionKeyForBook(bookKey),
+        hostRevision: r.contentRevision,
+        localRevision: localRevision,
+      );
+      return;
     }
   }
 }

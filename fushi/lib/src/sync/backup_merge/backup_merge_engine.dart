@@ -1130,7 +1130,10 @@ class BackupMergeEngine extends BackupMergePreviewer {
     final String profileId = await _mappedProfileId('pm');
     // v189：来源（手动补记）随行带过来，否则补记会在这台设备上变成正常游玩。
     final String deviceId =
-        await _srcColumnExists('galgame_sessions', 'device_id')
+        await _srcColumnExists(
+          BackupMergeTable.galgameSessions.sql,
+          'device_id',
+        )
         ? 's.device_id'
         : "''";
     await _target.write(
@@ -1431,7 +1434,8 @@ class BackupMergeEngine extends BackupMergePreviewer {
     };
   }
 
-  /// src(备份)库的 [table] 是否有 [column] 列。
+  /// src(备份)库的 [table] 是否有 [column] 列。合并写入的表用 [BackupMergeTable.sql]
+  /// 点名，不另写一份表名。
   Future<bool> _srcColumnExists(String table, String column) async {
     final List<QueryRow> rows = await _target
         .select("SELECT * FROM pragma_table_info('$table', '$_srcAlias')")
@@ -2033,7 +2037,7 @@ class BackupMergeEngine extends BackupMergePreviewer {
     ];
     // v178 前的备份没有 lookups 列：按 0 并入（那时查词全在按天计数表里）。
     final bool srcHasLookups = await _srcColumnExists(
-      'study_segments',
+      BackupMergeTable.studySegments.sql,
       'lookups',
     );
     String srcCol(String c) => switch (c) {
@@ -2633,7 +2637,7 @@ class BackupMergeEngine extends BackupMergePreviewer {
         'source_cover',
       ];
       final bool srcHasSnapshot = await _srcColumnExists(
-        'music_play_events',
+        BackupMergeTable.musicPlayEvents.sql,
         'source_cover',
       );
       final String extraCols = srcHasSnapshot
