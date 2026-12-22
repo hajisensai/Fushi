@@ -405,7 +405,7 @@ class TextToEpub {
     final label = totalChapters > 1 ? 'Chapter ${chapterIndex + 1}' : title;
     return '<?xml version="1.0" encoding="utf-8"?>\n'
         '<!DOCTYPE html>\n'
-        '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="ja">\n'
+        '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="ja" lang="ja">\n'
         '<head>\n'
         '  <meta charset="utf-8"/>\n'
         '  <title>${_esc(label)}</title>\n'

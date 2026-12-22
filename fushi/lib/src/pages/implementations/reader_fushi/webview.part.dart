@@ -176,7 +176,8 @@ extension _ReaderWebView on _ReaderFushiPageState {
           served = ok;
       }
       // Apple 竖排：错设「x = 0 是竖排基线」的字体整列偏出行盒半个字（见
-      // clearVerticalBaselineFlag），下发前清掉。按字体身份缓存、重活在后台 isolate
+      // clearVerticalBaselineFlag），下发前清掉。只在 CoreText 平台处理、其余原样下发
+      // （fontEngineHonoursVerticalBaselineFlag）；按字体身份缓存、重活在后台 isolate
       // （见 VerticalBaselineFontCache）。
       final VerticalBaselineFontResult fixed =
           await readerVerticalBaselineFontCache.resolve(
@@ -602,6 +603,9 @@ extension _ReaderWebView on _ReaderFushiPageState {
       headEnd:
           '${ReaderPaginationScripts.readerViewportMetaTag}\n'
           '${_chapterContent.styleTag(_computeStyleTag)}',
+      // 书没声明语言（或只写了 HTML 下不生效的 xml:lang）时由本书的内容语言兜底：
+      // 字形回退跟书走、不跟系统区域走。内容语言变了会 invalidateStyle，缓存的章随之重建。
+      contentLanguage: _session.contentLanguage,
     );
   }
 

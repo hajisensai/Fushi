@@ -22,7 +22,8 @@
 //!   `out_generation` 出参，`EVENT_MODELS_FAILED` 的 token 改为失败那一代的代际；v4：`ffc_mana_start` / `ffc_upscale_start` 的事件
 //!   回调改成 Dart 原生端口（`Dart_PostCObject` + 端口号），见 `dart_port.rs`；v5：本库专属返回码从
 //!   与公共段重叠的 `-20..=-30` 搬进 `-400..=-499` 号段（[status]），同步文件读写失败改报公共的 `IO_ERROR`；v6：`ffc_archive_extract` 加 `flags`
-//!   （软件包还原 Unix 权限位 / 符号链接）与 `progress`（进度出口）两个参数）。
+//!   （软件包还原 Unix 权限位 / 符号链接）与 `progress`（进度出口）两个参数；v7：`ffc_parse_sanitize_chapter`
+//!   加 `lang` 参数（[parse::sanitize::STEP_CONTENT_LANGUAGE] 的兜底内容语言））。
 
 // 让 cargo 的新鲜度指纹带上「这是哪个 worktree」：多个 worktree 共用一个 CARGO_TARGET_DIR 时，没有它会把别的
 // worktree 编出的产物当成本 worktree 的直接用（假绿 / 假红）。值来自仓库根 .cargo/config.toml 的 [env]，不进产物。
@@ -62,7 +63,7 @@ mod test_alloc;
 pub extern crate fushi_asr_cue_post;
 
 /// C ABI 版本。Dart 侧加载时比对，不一致抛带原因的加载异常。
-pub const ABI_VERSION: i32 = 6;
+pub const ABI_VERSION: i32 = 7;
 
 /// 各导出函数的返回码：公共段全库同一套（fushi_ffi_core），本库专属码只落在
 /// `fushi_ffi_core::ranges::COMPUTE`（`-400..=-499`）里，按域分小段。Dart 侧对应 `FfiStatus.compute*`。

@@ -346,7 +346,7 @@ class EpubBuilder {
         '<!DOCTYPE html>\n'
         '<html xmlns="http://www.w3.org/1999/xhtml"'
         ' xmlns:epub="http://www.idpf.org/2007/ops"'
-        ' xml:lang="${escXml(languageTag)}">\n'
+        ' xml:lang="${escXml(languageTag)}" lang="${escXml(languageTag)}">\n'
         '<head><meta charset="utf-8"/><title>${escXml(title)}</title></head>\n'
         '<body>\n'
         '  <nav epub:type="toc" id="toc">\n'
