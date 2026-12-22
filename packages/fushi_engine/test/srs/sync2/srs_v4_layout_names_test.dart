@@ -4,7 +4,7 @@
 // 文件名取自 location_tests.rs 的冻结值。
 import 'package:fushi_engine/srs/sync2/srs_host_directory.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart'
-    show kSrsSync2Namespace;
+    show kSrsRebuiltNamespace, kSrsSync2Namespace;
 import 'package:fushi_engine/sync/sync_root_folder.dart';
 import 'package:test/test.dart';
 
@@ -66,4 +66,19 @@ void main() {
     expect(srsHostPathDir('$ns/zz-remote/v4/meta.json'), 'zz-remote');
     expect(srsHostPathDir('$ns/$_dir'), _dir);
   });
+
+  test(
+    'a rebuilt library in its own namespace is a srs path like any other',
+    () {
+      const String dir = 'r1-$_dir';
+      const String root = '$kSyncRootFolderName/$kSrsRebuiltNamespace/$dir';
+      expect(srsIsHostSrsPath('$root/v4/meta.json'), isTrue);
+      expect(srsHostPathDir('$root/v4/meta.json'), dir);
+      expect(
+        srsHostUploadedSegmentDevice('$root/v4/devices/$_uploader/seg-1.bin'),
+        _uploader,
+      );
+      expect(srsIsHostSrsPath('other/$root/v4/meta.json'), isFalse);
+    },
+  );
 }

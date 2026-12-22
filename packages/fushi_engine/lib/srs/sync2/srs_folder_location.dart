@@ -74,16 +74,18 @@ class SrsFolderLocation {
 /// [location] 在磁盘上协议 3 的集合根（`<文件夹>/fushi-srs/<dir>/v3/`；新代只读它的 `meta.json` 并改写成围栏，存量
 /// 集合的媒体仍在这里）。[dir] = 集合的位置目录名（内核 `identity` 的 `dir`，[srsFolderLocationDir]）。
 Directory srsFolderCollectionRoot(SrsFolderLocation location, String dir) =>
-    Directory(p.join(location.path, kSrsSync2Namespace, dir, kSrsSync2Folder));
+    Directory(
+      p.join(location.path, srsNamespaceOfDir(dir), dir, kSrsSync2Folder),
+    );
 
 /// [location] 在磁盘上新代的集合根（`<文件夹>/fushi-srs/<dir>/v4/`）。
 Directory srsFolderNewRoot(SrsFolderLocation location, String dir) =>
-    Directory(p.join(location.path, kSrsSync2Namespace, dir, kSrs4Root));
+    Directory(p.join(location.path, srsNamespaceOfDir(dir), dir, kSrs4Root));
 
 /// [location] 上协议 1 的旧集合根（`<文件夹>/fushi-srs/<dir>/v2/`，迁移之后只剩围栏）。
 Directory srsFolderV1CollectionRoot(SrsFolderLocation location, String dir) =>
     Directory(
-      p.join(location.path, kSrsSync2Namespace, dir, kSrsSync2V1Folder),
+      p.join(location.path, srsNamespaceOfDir(dir), dir, kSrsSync2V1Folder),
     );
 
 /// 这个 profile 的集合在位置上的目录名：内核 `identity` 回包的 `dir`（设计 §5.1），不按 profile uid 拼。

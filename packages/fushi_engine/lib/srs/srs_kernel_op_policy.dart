@@ -165,9 +165,7 @@ extension SrsKernelOpPolicyOf on SrsKernelOp {
     // 复习库安全重建（拍板 pr5320-ask2）：建 / 切换 / 换回本机的集合，只由本机发，不放给远程客户端。
     SrsKernelOp.collectionRebuildBegin => const SrsKernelOpPolicy(),
     SrsKernelOp.collectionRebuildReceive => const SrsKernelOpPolicy(),
-    SrsKernelOp.collectionRebuildState => const SrsKernelOpPolicy(
-      lockFree: true,
-    ),
+    SrsKernelOp.collectionRebuildState => const SrsKernelOpPolicy(),
     SrsKernelOp.collectionContent => const SrsKernelOpPolicy(),
     SrsKernelOp.collectionRebuildSwitch => const SrsKernelOpPolicy(),
     SrsKernelOp.collectionRebuildAbort => const SrsKernelOpPolicy(),

@@ -133,6 +133,19 @@ void main() {
     expect(server.srsChanges.token, t1);
   });
 
+  test('重建库的命名空间里的 head 同样推进令牌', () async {
+    const String dir = '/fushi-data/__fushi_srs_rebuilt__/r1-x';
+    for (final String seg in <String>[
+      '/fushi-data/__fushi_srs_rebuilt__',
+      dir,
+    ]) {
+      await _send(server, 'MKCOL', seg);
+    }
+    final int t0 = server.srsChanges.token;
+    await _send(server, 'PUT', '$dir/head-1-aaaa.bin', body: <int>[1]);
+    expect(server.srsChanges.token, isNot(t0));
+  });
+
   // BUG-4382：写 head 的设备自己的长轮询也被叫醒，空跑一轮（「立即同步」报完「已同步」后同步状态行又走一遍）。
   test('已配对设备自己写的 head：它的长轮询回 own=true，别的设备 / 共享口令回 false', () async {
     await restartWith(

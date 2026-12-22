@@ -32,7 +32,7 @@ import 'package:fushi_engine/srs/text/srs_text_import.dart';
 import 'package:fushi_engine/utils/misc/safe_file_name.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart'
-    show kSrsSync2Folder, kSrsSync2Namespace;
+    show kSrsSync2Folder, srsNamespaceOfDir;
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart'
     show kSrsLocationNewRootMissing, kSrsLocationProtocol1Root;
 import 'package:fushi_srs/fushi_srs.dart';
@@ -673,13 +673,13 @@ String srsNewRootMissingText(String? locationDir, {String? folderPath}) {
   final String dir = locationDir ?? '…';
   if (folderPath == null) {
     return t.srs_sync_location_new_root_missing(
-      path: '$kSrsSync2Namespace/$dir/$kSrsSync2Folder/meta.json',
+      path: '${srsNamespaceOfDir(dir)}/$dir/$kSrsSync2Folder/meta.json',
     );
   }
   return t.srs_sync_folder_new_root_missing(
     path: p.join(
       folderPath,
-      kSrsSync2Namespace,
+      srsNamespaceOfDir(dir),
       dir,
       kSrsSync2Folder,
       'meta.json',

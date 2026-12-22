@@ -1,0 +1,577 @@
+// 复习库安全重建的编排（srs_library_rebuild.dart，拍板 pr5320-ask / pr5320-ask2），真内核、真文件夹：每个启用的位置都按自己的
+// 用途从位置上读回来核对过才切换；断在哪一步原库都还在、再跑一次接着来；旧主机 / 离线位置不切；两台设备同时重建最后落在
+// 同一个库里；旧位置目录一个字节都不动。
+import 'dart:io';
+
+import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:fushi_engine/srs/srs_builtin.dart';
+import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:fushi_engine/srs/srs_library_rebuild.dart';
+import 'package:fushi_engine/srs/srs_media_sync.dart';
+import 'package:fushi_engine/srs/srs_profile_link.dart';
+import 'package:fushi_engine/srs/srs_rebuild_manifest.dart';
+import 'package:fushi_engine/srs/srs_storage.dart';
+import 'package:fushi_engine/srs/sync2/srs_folder_location.dart';
+import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
+import 'package:fushi_engine/srs/sync2/srs_location_runner.dart';
+import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
+import 'package:fushi_engine/sync/local_directory_asset_store.dart';
+import 'package:fushi_engine/sync/sync_asset_store.dart';
+import 'package:fushi_srs/fushi_srs.dart';
+import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
+
+import 'support/srs_fake_engine.dart';
+import 'support/srs_test_storage.dart';
+
+const String kProfile = '01928c3e-0000-7000-8000-0000000000e1';
+
+/// 写满 [budget] 次之后每次写都断网。
+class _FlakyStore extends LocalDirectoryAssetStore {
+  _FlakyStore(super.root, this.budget);
+
+  int budget;
+  int writes = 0;
+
+  @override
+  Future<void> putAsset(
+    String namespaceId,
+    String name,
+    File file, {
+    void Function(double progress)? onProgress,
+  }) async {
+    if (writes >= budget) throw const SocketException('connection lost');
+    writes++;
+    await super.putAsset(namespaceId, name, file, onProgress: onProgress);
+  }
+}
+
+/// 段「传成功」了，存下来的却是坏的。
+class _CorruptingStore extends LocalDirectoryAssetStore {
+  _CorruptingStore(super.root);
+
+  @override
+  Future<void> putAsset(
+    String namespaceId,
+    String name,
+    File file, {
+    void Function(double progress)? onProgress,
+  }) async {
+    await super.putAsset(namespaceId, name, file, onProgress: onProgress);
+    if (name.startsWith('seg-')) {
+      final File f = File(p.join(namespaceId, name));
+      final List<int> bytes = f.readAsBytesSync();
+      bytes[bytes.length ~/ 2] ^= 0xff;
+      f.writeAsBytesSync(bytes);
+    }
+  }
+}
+
+void main() {
+  driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+  late Directory tmp;
+  int t = 0;
+
+  setUp(() {
+    t = DateTime.utc(2026, 12, 22, 9).millisecondsSinceEpoch;
+    tmp = Directory.systemTemp.createTempSync('srs_library_rebuild_');
+  });
+  tearDown(() {
+    try {
+      tmp.deleteSync(recursive: true);
+    } on FileSystemException {
+      // 句柄滞后（Windows）：留给系统清理。
+    }
+  });
+
+  Future<SrsDbStore> device(String id) async {
+    final SrsStorage st = await openTestSrsStorage();
+    st.core.sync2(SrsKernelOp.identity, <String, Object?>{
+      'profile': kProfile,
+      'now': t,
+    });
+    return SrsDbStore.open(
+      core: st.core,
+      profileUid: kProfile,
+      deviceId: id,
+      engine: const SrsFakeEngine(),
+      trustedClock: SrsTrustedClock(wallClockMs: () => t, bootClockMs: () => t),
+    );
+  }
+
+  Future<String> addNote(SrsDbStore s, String text, {String picture = ''}) {
+    t += 1000;
+    return s.createNote(
+      noteTypeId: s.lapisNoteTypeId,
+      fieldsById: <String, String>{
+        srsLapisFieldId(s.profileUid, 'Expression'): text,
+        if (picture.isNotEmpty)
+          srsLapisFieldId(s.profileUid, 'Picture'): '<img src="$picture">',
+      },
+    );
+  }
+
+  Directory dirOf(String name) =>
+      Directory(p.join(tmp.path, name))..createSync(recursive: true);
+
+  SrsFolderLocation folder(
+    String name, {
+    bool sync = true,
+    bool media = true,
+  }) => SrsFolderLocation(
+    id: name,
+    path: dirOf(name).path,
+    sync: sync,
+    media: media,
+  );
+
+  Future<void> syncOnce(
+    SrsDbStore s,
+    SrsFolderLocation loc, {
+    Directory? mediaRoot,
+    SrsLocationKey? key,
+  }) async {
+    t += 1000;
+    final SrsFolderSyncReport r = await srsSyncFolderLocation(
+      location: loc,
+      store: s,
+      mediaRoot: mediaRoot,
+      key: key,
+    );
+    expect(r.crypto?.error, isNull);
+  }
+
+  SrsLibraryRebuild job(
+    SrsDbStore s,
+    List<SrsRebuildLocation> locations, {
+    Directory? mediaRoot,
+  }) {
+    t += 1000;
+    return SrsLibraryRebuild(
+      store: s,
+      locations: locations,
+      mediaRoot: mediaRoot,
+      profileName: 'Default',
+      tempDir: tmp,
+    );
+  }
+
+  SrsRebuildLocation over(SrsFolderLocation loc, SyncAssetStore store) =>
+      SrsRebuildLocation(
+        id: loc.locationId,
+        media: false,
+        open: () async => SrsLocationBackend(store),
+      );
+
+  Map<String, String> filesUnder(Directory d) => <String, String>{
+    if (d.existsSync())
+      for (final FileSystemEntity e in d.listSync(recursive: true))
+        if (e is File)
+          p.relative(e.path, from: d.path): srsMediaSha256(e.readAsBytesSync()),
+  };
+  Directory legacyOf(SrsFolderLocation loc) =>
+      Directory(p.join(loc.path, kSrsSync2Namespace));
+  List<File> manifests(SrsFolderLocation loc) => <File>[
+    for (final String path in filesUnder(
+      Directory(p.join(loc.path, kSrsRebuiltNamespace)),
+    ).keys)
+      if (p.basename(path) == kSrsRebuildManifestName)
+        File(p.join(loc.path, kSrsRebuiltNamespace, path)),
+  ];
+  Future<int> notes(SrsDbStore s) => s.userNoteCount();
+  Future<String> collection(SrsDbStore s) async =>
+      (await srsRebuildState(s)).own.collection;
+
+  /// 位置上找到了就跟过去（用户确认之后的那一步）；返回跟没跟。
+  Future<bool> followIfFound(SrsDbStore s, SrsFolderLocation loc) async {
+    final SrsRebuildManifest? m = await srsFindRebuild(
+      LocalDirectoryAssetStore(Directory(loc.path)),
+      await srsRebuildState(s),
+    );
+    if (m == null) return false;
+    final SrsRebuildOutcome r = await job(s, <SrsRebuildLocation>[
+      SrsRebuildLocation.folder(loc),
+    ]).receive(m);
+    expect(r, isA<SrsRebuildSwitched>());
+    return true;
+  }
+
+  test('同步位置与只做媒体的位置各按用途读回来核对之后切换；旧目录不动，清单在，之后照常同步，能换回', () async {
+    final SrsDbStore a = await device('a');
+    final Directory media = dirOf('media-a');
+    File(p.join(media.path, 'cat.png')).writeAsBytesSync(<int>[1, 2, 3]);
+    await addNote(a, '猫', picture: 'cat.png');
+    await addNote(a, '犬');
+    final SrsFolderLocation both = folder('both');
+    final SrsFolderLocation mirror = folder('mirror', sync: false);
+    await syncOnce(a, both, mediaRoot: media);
+    await syncOnce(a, mirror, mediaRoot: media);
+    final String before = await collection(a);
+    final Map<String, String> oldBoth = filesUnder(legacyOf(both));
+    final Map<String, String> oldMirror = filesUnder(legacyOf(mirror));
+
+    final SrsRebuildOutcome r = await job(a, <SrsRebuildLocation>[
+      SrsRebuildLocation.folder(both),
+      SrsRebuildLocation.folder(mirror),
+    ], mediaRoot: media).rebuild();
+    expect(r, isA<SrsRebuildSwitched>(), reason: '$r');
+    final SrsRebuildSwitched done = r as SrsRebuildSwitched;
+    expect(done.retained, before);
+    expect(await collection(a), done.manifest.collection);
+    expect(await collection(a), isNot(before));
+    expect(await notes(a), 2);
+    expect(filesUnder(legacyOf(both)), oldBoth);
+    expect(filesUnder(legacyOf(mirror)), oldMirror);
+    final String sha = srsMediaSha256(<int>[1, 2, 3]);
+    for (final SrsFolderLocation l in <SrsFolderLocation>[both, mirror]) {
+      expect(manifests(l), hasLength(1), reason: l.id);
+      expect(
+        filesUnder(
+          Directory(p.join(l.path, kSrsRebuiltNamespace)),
+        ).values.where((String v) => v == sha),
+        hasLength(1),
+        reason: '${l.id}: the media is there under the rebuilt library',
+      );
+    }
+
+    // 之后的一轮写进新目录，旧目录仍然不动。
+    await addNote(a, '鳥');
+    await syncOnce(a, both, mediaRoot: media);
+    expect(filesUnder(legacyOf(both)), oldBoth);
+
+    await srsRevertRebuild(a, before);
+    expect(await collection(a), before);
+    expect(await notes(a), 2, reason: '旧库停在切换那一刻');
+  });
+
+  test('互联主机没声明支持：什么都不写、不建暂存、不切换', () async {
+    final SrsDbStore a = await device('a');
+    await addNote(a, '猫');
+    final SrsFolderLocation host = folder('host', media: false);
+    await syncOnce(a, host);
+    final String before = await collection(a);
+    final Map<String, String> files = filesUnder(Directory(host.path));
+    final SrsRebuildLocation old = SrsRebuildLocation(
+      id: host.locationId,
+      open: () async =>
+          SrsLocationBackend(LocalDirectoryAssetStore(Directory(host.path))),
+      hostSupportsRebuild: () async => false,
+    );
+    final SrsRebuildOutcome r = await job(a, <SrsRebuildLocation>[
+      old,
+    ]).rebuild();
+    expect(
+      (r as SrsRebuildWaiting).blocked.single.reason,
+      SrsRebuildBlock.hostTooOld,
+    );
+    expect(await collection(a), before);
+    expect((await srsRebuildState(a)).stagingUid, isNull);
+    expect(filesUnder(Directory(host.path)), files);
+  });
+
+  test('有一个位置离线就不切，原库照常用；它回来之后把期间的改动补上再切', () async {
+    final SrsDbStore a = await device('a');
+    await addNote(a, '猫');
+    final SrsFolderLocation cloud = folder('cloud', media: false);
+    final SrsFolderLocation usb = folder('usb', media: false);
+    await syncOnce(a, cloud);
+    await syncOnce(a, usb);
+    final String before = await collection(a);
+    final Directory gone = Directory(usb.path).renameSync('${usb.path}-out');
+    final List<SrsRebuildLocation> locations = <SrsRebuildLocation>[
+      SrsRebuildLocation.folder(cloud),
+      SrsRebuildLocation.folder(usb),
+    ];
+    final SrsRebuildOutcome r = await job(a, locations).rebuild();
+    final SrsRebuildBlocked b = (r as SrsRebuildWaiting).blocked.single;
+    expect(b.reason, SrsRebuildBlock.offline);
+    expect(b.location.id, usb.locationId);
+    expect(await collection(a), before);
+    await addNote(a, '犬');
+    expect(await notes(a), 2);
+    gone.renameSync(usb.path);
+    expect(await job(a, locations).rebuild(), isA<SrsRebuildSwitched>());
+    expect(await notes(a), 2);
+    expect(manifests(usb), hasLength(1));
+  });
+
+  test('传到任何一步断网都停在原库，再跑一次接着做完；没切换之前没有清单', () async {
+    final SrsDbStore a = await device('a');
+    await addNote(a, '猫');
+    final SrsFolderLocation loc = folder('cloud', media: false);
+    await syncOnce(a, loc);
+    final String before = await collection(a);
+    String? staged;
+    int cut = 0;
+    while (true) {
+      final _FlakyStore flaky = _FlakyStore(Directory(loc.path), 1);
+      final SrsRebuildOutcome r = await job(a, <SrsRebuildLocation>[
+        over(loc, flaky),
+      ]).rebuild();
+      if (r is SrsRebuildSwitched) break;
+      cut++;
+      expect(cut, lessThan(30), reason: 'every run makes progress');
+      expect(
+        (r as SrsRebuildWaiting).blocked.single.reason,
+        SrsRebuildBlock.offline,
+      );
+      expect(await collection(a), before);
+      expect(await notes(a), 1);
+      expect(manifests(loc), isEmpty);
+      final String? now = (await srsRebuildState(a)).stagingUid;
+      expect(now, isNotNull);
+      staged ??= now;
+      expect(now, staged);
+    }
+    expect(cut, greaterThan(2), reason: 'the cut points were really hit');
+    expect(await notes(a), 1);
+    // 切换之后清单没写成也没关系：从持久状态补。
+    await srsPublishOwnRebuild(
+      LocalDirectoryAssetStore(Directory(loc.path)),
+      a,
+    );
+    expect(manifests(loc), hasLength(1));
+  });
+
+  test('位置说传成功了、读回来却是坏的：不切换', () async {
+    final SrsDbStore a = await device('a');
+    await addNote(a, '猫');
+    final SrsFolderLocation loc = folder('cloud', media: false);
+    await syncOnce(a, loc);
+    final String before = await collection(a);
+    final SrsRebuildOutcome r = await job(a, <SrsRebuildLocation>[
+      over(loc, _CorruptingStore(Directory(loc.path))),
+    ]).rebuild();
+    expect(
+      (r as SrsRebuildWaiting).blocked.single.reason,
+      SrsRebuildBlock.notVerified,
+    );
+    expect(await collection(a), before);
+    expect(manifests(loc), isEmpty);
+  });
+
+  test('另一台设备发现之后跟过去：本机独有的先报数，确认才换；不写 Join，两边继续同步', () async {
+    final SrsDbStore a = await device('a');
+    final SrsDbStore b = await device('b');
+    await addNote(a, '猫');
+    final SrsFolderLocation loc = folder('cloud', media: false);
+    for (final SrsDbStore s in <SrsDbStore>[a, b, a, b]) {
+      await syncOnce(s, loc);
+    }
+    expect(await notes(b), 1);
+    await addNote(b, '只在 b');
+    final List<SrsRebuildLocation> locations = <SrsRebuildLocation>[
+      SrsRebuildLocation.folder(loc),
+    ];
+    expect(await job(a, locations).rebuild(), isA<SrsRebuildSwitched>());
+
+    // b 也想重建：改成跟 a 的，不另建一份。
+    final SrsRebuildOutcome f = await job(b, locations).rebuild();
+    final SrsRebuildManifest m = (f as SrsRebuildFollow).manifest;
+    expect(m.notes, 1);
+    final String before = await collection(b);
+    final SrsRebuildOutcome miss = await job(b, locations).receive(m);
+    expect((miss as SrsRebuildMissing).counts['notes'], 1);
+    expect(await collection(b), before);
+    expect(await notes(b), 2);
+    final SrsRebuildOutcome ok = await job(
+      b,
+      locations,
+    ).receive(m, allowMissing: true);
+    expect((ok as SrsRebuildSwitched).retained, before);
+    expect(await collection(b), await collection(a));
+    expect(await notes(b), 1);
+    expect(
+      (await b.sync2Command(SrsKernelOp.collectionInfo)).map['joins'],
+      isEmpty,
+    );
+    await addNote(b, '鳥');
+    for (final SrsDbStore s in <SrsDbStore>[b, a]) {
+      await syncOnce(s, loc);
+    }
+    expect(await notes(a), 2);
+    // 找不到更新的了。
+    expect(await followIfFound(a, loc), isFalse);
+    expect(await followIfFound(b, loc), isFalse);
+  });
+
+  test('两台设备同时重建：最后都在同一个库里', () async {
+    final SrsDbStore a = await device('a');
+    final SrsDbStore b = await device('b');
+    await addNote(a, '猫');
+    final SrsFolderLocation loc = folder('cloud', media: false);
+    for (final SrsDbStore s in <SrsDbStore>[a, b, a, b]) {
+      await syncOnce(s, loc);
+    }
+    final List<SrsRebuildLocation> locations = <SrsRebuildLocation>[
+      SrsRebuildLocation.folder(loc),
+    ];
+    final List<SrsRebuildOutcome> both = await Future.wait(
+      <Future<SrsRebuildOutcome>>[
+        job(a, locations).rebuild(),
+        job(b, locations).rebuild(),
+      ],
+    );
+    expect(both.whereType<SrsRebuildSwitched>(), isNotEmpty, reason: '$both');
+    int follows = 0;
+    for (int i = 0; i < 2; i++) {
+      for (final SrsDbStore s in <SrsDbStore>[a, b]) {
+        if (await followIfFound(s, loc)) follows++;
+      }
+    }
+    expect(follows, 1);
+    expect(await collection(a), await collection(b));
+    expect(await notes(a), 1);
+    expect(await notes(b), 1);
+  });
+
+  test('加密的位置：新目录同样加密，没有密钥不做', () async {
+    final SrsDbStore a = await device('a');
+    await addNote(a, '猫');
+    final Directory media = dirOf('media-a');
+    File(p.join(media.path, 'cat.png')).writeAsBytesSync(<int>[9, 8, 7]);
+    await addNote(a, '犬', picture: 'cat.png');
+    final SrsFolderLocation loc = folder('cloud');
+    final SrsLocationKey enable = await srsDeriveLocationKey(
+      a,
+      'pass',
+      pendingEnable: true,
+    );
+    await syncOnce(a, loc, mediaRoot: media, key: enable);
+    final SrsLocationKey key = SrsLocationKey(
+      keyHex: enable.keyHex,
+      kdf: enable.kdf,
+    );
+    final SrsRebuildOutcome no = await job(a, <SrsRebuildLocation>[
+      SrsRebuildLocation.folder(loc),
+    ], mediaRoot: media).rebuild();
+    expect(
+      (no as SrsRebuildWaiting).blocked.single.reason,
+      SrsRebuildBlock.needsKey,
+    );
+    final SrsRebuildOutcome r = await job(a, <SrsRebuildLocation>[
+      SrsRebuildLocation.folder(loc, key: key),
+    ], mediaRoot: media).rebuild();
+    expect(r, isA<SrsRebuildSwitched>(), reason: '$r');
+    final Map<String, String> files = filesUnder(
+      Directory(p.join(loc.path, kSrsRebuiltNamespace)),
+    );
+    expect(
+      files.keys.where(
+        (String f) => p.split(f).contains(kSrsSealedMediaFolder),
+      ),
+      hasLength(1),
+    );
+    expect(files.values, isNot(contains(srsMediaSha256(<int>[9, 8, 7]))));
+    await syncOnce(a, loc, mediaRoot: media, key: key);
+  });
+
+  group('发现与关联', () {
+    SrsRebuildManifest m(String c, List<String> replaces) => SrsRebuildManifest(
+      collection: c,
+      dir: '$kSrsRebuiltDirPrefix$c',
+      supersedes: <SrsCollectionRef>[
+        for (final String r in replaces) (collection: r, dir: r),
+      ],
+    );
+    String? pick(
+      List<SrsRebuildManifest> found,
+      SrsCollectionRef own, [
+      Map<String, String> replaced = const <String, String>{},
+    ]) => srsPickRebuild(found, own: own, ownReplaced: replaced)?.collection;
+
+    test('只跟取代了本机这份库的，跟最新一代', () {
+      const SrsCollectionRef own = (collection: 'old', dir: 'old');
+      expect(
+        pick(<SrsRebuildManifest>[
+          m('a', <String>['x']),
+        ], own),
+        isNull,
+      );
+      expect(
+        pick(<SrsRebuildManifest>[
+          m('a', <String>['old']),
+          m('b', <String>['old', 'a']),
+        ], own),
+        'b',
+      );
+      expect(
+        pick(<SrsRebuildManifest>[
+          m('b', <String>['old']),
+          m('a', <String>['old']),
+        ], own),
+        'a',
+      );
+    });
+
+    test('同时重建的两份：大的跟小的，小的不动；离开过的不再回去', () {
+      final List<SrsRebuildManifest> found = <SrsRebuildManifest>[
+        m('a', <String>['old']),
+        m('b', <String>['old']),
+      ];
+      const SrsCollectionRef a = (collection: 'a', dir: 'r1-a');
+      const SrsCollectionRef b = (collection: 'b', dir: 'r1-b');
+      expect(pick(found, b, <String, String>{'old': 'b'}), 'a');
+      expect(pick(found, a, <String, String>{'old': 'a'}), isNull);
+      expect(pick(found, a, <String, String>{'old': 'b', 'b': 'a'}), isNull);
+    });
+
+    test('清单对不上目录名 / 自己取代自己都不认', () {
+      final Map<String, Object?> j = m('a', <String>['old']).toJson();
+      expect(SrsRebuildManifest.parse(j, 'r1-a').collection, 'a');
+      expect(() => SrsRebuildManifest.parse(j, 'r1-b'), throwsFormatException);
+      expect(
+        () => SrsRebuildManifest.parse(m('a', <String>['a']).toJson(), 'r1-a'),
+        throwsFormatException,
+      );
+    });
+
+    SrsProfileLinkDecision decide(
+      List<SrsRemoteProfile> remote, {
+      String own = 'mine',
+      bool hasNotes = false,
+    }) => srsDecideProfileLink(
+      localUid: own,
+      localName: 'Default',
+      deviceId: 'me',
+      localHasNotes: hasNotes,
+      localProfileCount: 1,
+      remote: remote,
+      ownCollection: 'c-$own',
+    );
+    SrsRemoteProfile remote(String dir, {SrsRebuildManifest? rebuild}) =>
+        SrsRemoteProfile(
+          uid: dir,
+          writers: <String>['v2:$dir'],
+          names: const <String>{'Default'},
+          hasNotes: true,
+          collection: rebuild?.collection ?? dir,
+          rebuild: rebuild,
+        );
+
+    test('新装的空设备采用重建库，不采用被取代的旧库', () {
+      final SrsProfileLinkDecision d = decide(<SrsRemoteProfile>[
+        remote('old'),
+        remote('r1-a', rebuild: m('a', <String>['old'])),
+      ]);
+      expect((d as SrsProfileLinkAdopt).uid, 'r1-a');
+    });
+
+    test('还没切换的重建库（没有清单）不是候选；两代之间不并入', () {
+      expect(
+        decide(<SrsRemoteProfile>[remote('r1-a')]),
+        isA<SrsProfileLinkKeep>(),
+      );
+      expect(
+        decide(<SrsRemoteProfile>[
+          remote('r1-a', rebuild: m('a', <String>['other'])),
+        ], hasNotes: true),
+        isA<SrsProfileLinkKeep>(),
+      );
+      expect(
+        decide(<SrsRemoteProfile>[remote('old')], own: 'r1-z', hasNotes: true),
+        isA<SrsProfileLinkKeep>(),
+      );
+    });
+  });
+}

@@ -129,7 +129,7 @@ Future<List<AssetEntry>> _srsLegacyWriters(
 ) async {
   final List<AssetEntry> locations;
   try {
-    final String ns = await store.ensureNamespace(kSrsSync2Namespace);
+    final String ns = await store.ensureNamespace(srsNamespaceOfDir(dir));
     locations = <AssetEntry>[
       for (final AssetEntry e in await store.listChildren(ns))
         if (e.isFolder && e.name == dir) e,
