@@ -458,6 +458,39 @@ void main() {
       );
     });
 
+    testWidgets(
+      'drag previews without seeking, tap commits and return cancels',
+      (WidgetTester tester) async {
+        final List<int> seeks = <int>[];
+        await tester.pumpWidget(
+          _host(
+            timeline: _timeline(),
+            clock: _Clock()..ms = 1100,
+            playing: false,
+            onSeek: seeks.add,
+          ),
+        );
+        await tester.pump();
+        final Finder back = find.byKey(
+          const ValueKey<String>('karaoke-follow-current'),
+        );
+        await tester.drag(_row('fghij'), const Offset(0, -35));
+        await tester.pump(const Duration(seconds: 4));
+        expect(seeks, isEmpty);
+        expect(back, findsOneWidget);
+        await tester.tap(back);
+        await tester.pumpAndSettle();
+        expect(back, findsNothing);
+        expect(seeks, isEmpty);
+        await tester.drag(_row('fghij'), const Offset(0, -35));
+        await tester.pump();
+        await tester.tap(_row('fghij'));
+        await tester.pump();
+        expect(seeks, <int>[3000]);
+        expect(back, findsNothing);
+      },
+    );
+
     testWidgets('点行跳到该行起点', (WidgetTester tester) async {
       final _Clock clock = _Clock()..ms = 1100;
       final List<int> seeks = <int>[];

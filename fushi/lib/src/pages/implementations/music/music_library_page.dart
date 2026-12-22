@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/models/library_landing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/media/music/music_folder_playlist.dart';
 import 'package:fushi_engine/media/music/music_cover_source.dart';
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
@@ -845,7 +846,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     ),
   );
 
-  Future<void> _addFolder() async {
+  Future<void> _addFolder({bool playlist = false}) async {
     final String? path = await pickRealDirectoryPath(
       context: context,
       appModel: _app,
@@ -864,7 +865,21 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
         path: path,
         locked: locked,
       );
-      if (locked) {
+      final int? sourceId = result.sourceId;
+      if (playlist && !locked && mounted && sourceId != null) {
+        final MusicPlaylistRow? created = await createMusicFolderPlaylist(
+          _app.database,
+          sourceId: sourceId,
+          root: path,
+        );
+        if (created != null) {
+          FushiToast.show(
+            msg: t.music_action_playlist_created(name: created.name),
+          );
+        } else {
+          FushiToast.show(msg: t.music_library_search_empty);
+        }
+      } else if (locked) {
         FushiToast.show(
           msg: MediaLockSession.instance.isUnlocked
               ? t.media_lock_marked_toast
@@ -1075,6 +1090,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     key: const ValueKey<String>('music-import-view'),
     sourcesKey: _sourcesKey,
     onAddFolder: _addFolder,
+    onFolderPlaylist: () => _addFolder(playlist: true),
     onAddAudioFiles: _addAudioFiles,
     onAddDiscFolder: _addDisc,
     onAddDiscImages: _addDiscImages,
