@@ -43,26 +43,44 @@ class SettingsSearchEntry {
   /// 状态变化；搜索要按用户此刻看到的那句匹配）。
   final String? _resolvedSubtitle;
 
-  /// 选择类行的选项标签（分段 / 下拉）：搜「竖排」能直达排版方向那一行。
+  /// 选择类行的选项标签（分段 / 下拉）：搜「竖排」能直达排版方向那一行。打开子页的导航行还收着
+  /// 折进它的同名行的搜索词（[withFoldedRow]）。
   final List<String> optionLabels;
 
   /// 打分与高亮用的说明文字。
   String? get subtitle => _resolvedSubtitle ?? item.subtitle;
 
-  /// 并进 [extra] 选项标签的副本（子页里与页名同名的行折进打开它的导航行，见
-  /// `_flattenPageInto`）。
-  SettingsSearchEntry withExtraOptionLabels(List<String> extra) {
+  /// 把子页里一条与页名同名的行折进来（见 `_flattenPageInto`）：那一行自己不再出结果，但它的
+  /// 每个搜索词——说明、分区标题、选项标签——都并进来，折叠前搜得到的折叠后照样搜得到。
+  SettingsSearchEntry withFoldedRow({
+    String? subtitle,
+    String? sectionTitle,
+    List<String> optionLabels = const <String>[],
+  }) {
+    final Set<String> known = <String>{
+      title,
+      ?this.subtitle,
+      ...this.optionLabels,
+    };
+    final List<String> extra = <String>[
+      for (final String? term in <String?>[
+        subtitle,
+        sectionTitle,
+        ...optionLabels,
+      ])
+        if (term != null && term.isNotEmpty && known.add(term)) term,
+    ];
     if (extra.isEmpty) return this;
     return SettingsSearchEntry(
       destination: destination,
       item: item,
-      sectionTitle: sectionTitle,
+      sectionTitle: this.sectionTitle,
       isBodyEntry: isBodyEntry,
       hasRevealTarget: hasRevealTarget,
       subPagePath: subPagePath,
       resolvedTitle: _resolvedTitle,
       resolvedSubtitle: _resolvedSubtitle,
-      optionLabels: <String>[...optionLabels, ...extra],
+      optionLabels: <String>[...this.optionLabels, ...extra],
     );
   }
 
@@ -195,8 +213,8 @@ const int _kSubPageMaxDepth = 3;
 /// [pageEntryIndex]：打开本子页的那条导航行在 [entries] 里的下标（顶层分类 / 导航行
 /// 不可搜时为 null）。子页里与导航行同名的行（配置项或正文条目）就是这一页本身（典型：
 /// 子页只有一块自绘列表，`searchTitle` 写的就是页名），导航行已经代表它，不再重复进
-/// 索引——否则搜页名会出两条一模一样的结果（BUG-6280「查词弹窗按钮」）。配置项带的
-/// 选项标签并进导航行，搜标签仍能命中。
+/// 索引——否则搜页名会出两条一模一样的结果（BUG-6280「查词弹窗按钮」）。被折的行
+/// 的说明、分区标题与选项标签并进导航行（[SettingsSearchEntry.withFoldedRow]），搜它们仍能命中。
 void _flattenPageInto(
   List<SettingsSearchEntry> entries, {
   required SettingsDestination root,
@@ -211,6 +229,9 @@ void _flattenPageInto(
     if (!bodyEntry.isVisible(context)) continue;
     if (pageEntryIndex != null &&
         bodyEntry.title == entries[pageEntryIndex].title) {
+      entries[pageEntryIndex] = entries[pageEntryIndex].withFoldedRow(
+        subtitle: bodyEntry.subtitle,
+      );
       continue;
     }
     entries.add(
@@ -235,8 +256,10 @@ void _flattenPageInto(
       final String title = settingsItemSearchTitle(item, context);
       int? itemEntryIndex;
       if (pageEntryIndex != null && title == entries[pageEntryIndex].title) {
-        entries[pageEntryIndex] = entries[pageEntryIndex].withExtraOptionLabels(
-          _optionLabelsOf(item, context),
+        entries[pageEntryIndex] = entries[pageEntryIndex].withFoldedRow(
+          subtitle: item.resolveSubtitle(context),
+          sectionTitle: section.title,
+          optionLabels: _optionLabelsOf(item, context),
         );
         itemEntryIndex = pageEntryIndex;
       } else if (title.isNotEmpty) {

@@ -202,8 +202,8 @@ void main() {
     });
 
     // BUG-6280：子页只有一块自绘列表、searchTitle 写的就是页名时，搜页名曾出两条一模
-    // 一样的结果（导航行一条、列表一条）。同名行折进导航行，选项标签并过去。
-    testWidgets('子页里与导航行同名的行折进导航行，标签仍可搜', (WidgetTester tester) async {
+    // 一样的结果（导航行一条、列表一条）。同名行折进导航行，它的说明 / 分区标题 / 选项标签并过去。
+    testWidgets('子页里与导航行同名的行折进导航行，它的搜索词仍可搜', (WidgetTester tester) async {
       await pumpContext(tester);
       final SettingsNavigationItem nav = SettingsNavigationItem(
         id: 'p.list.open',
@@ -213,14 +213,20 @@ void main() {
           title: '按钮列表',
           icon: Icons.list,
           bodySearchEntries: const <SettingsBodySearchEntry>[
-            SettingsBodySearchEntry(id: 'p.list.body', title: '按钮列表'),
+            SettingsBodySearchEntry(
+              id: 'p.list.body',
+              title: '按钮列表',
+              subtitle: '正文说明',
+            ),
           ],
           sections: <SettingsSection>[
             SettingsSection(
+              title: '列表分区',
               items: <SettingsItem>[
                 SettingsCustomItem(
                   id: 'p.list',
                   searchTitle: '按钮列表',
+                  subtitle: '拖动排序',
                   searchKeywords: (_) => <String>['收藏'],
                   builder: (_) => const SizedBox.shrink(),
                 ),
@@ -249,7 +255,17 @@ void main() {
         (SettingsSearchEntry e) => e.title == '按钮列表',
       );
       expect(page.item.id, 'p.list.open', reason: '留导航行');
-      expect(page.optionLabels, contains('收藏'), reason: '列表的关键词并进导航行');
+      for (final String term in <String>['收藏', '拖动排序', '列表分区', '正文说明']) {
+        expect(
+          filterSettingsEntries(
+            entries,
+            term,
+          ).map((SettingsSearchEntry e) => e.item.id),
+          contains('p.list.open'),
+          reason: '被折的行的「$term」并进导航行',
+        );
+        expect(page.matchedDetail(term), term, reason: '结果行露出命中的那句');
+      }
       expect(
         entries.map((SettingsSearchEntry e) => e.item.id),
         contains('p.list.other'),
