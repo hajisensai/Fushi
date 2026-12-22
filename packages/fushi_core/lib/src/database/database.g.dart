@@ -18440,6 +18440,38 @@ class $BookmarksTable extends Bookmarks
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _customTitleMeta = const VerificationMeta(
+    'customTitle',
+  );
+  @override
+  late final GeneratedColumn<String> customTitle = GeneratedColumn<String>(
+    'custom_title',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _noteMeta = const VerificationMeta('note');
+  @override
+  late final GeneratedColumn<String> note = GeneratedColumn<String>(
+    'note',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _textEditedAtMeta = const VerificationMeta(
+    'textEditedAt',
+  );
+  @override
+  late final GeneratedColumn<int> textEditedAt = GeneratedColumn<int>(
+    'text_edited_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -18453,6 +18485,9 @@ class $BookmarksTable extends Bookmarks
     totalPagesInChapter,
     charOffset,
     chapterKey,
+    customTitle,
+    note,
+    textEditedAt,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -18551,6 +18586,30 @@ class $BookmarksTable extends Bookmarks
         chapterKey.isAcceptableOrUnknown(data['chapter_key']!, _chapterKeyMeta),
       );
     }
+    if (data.containsKey('custom_title')) {
+      context.handle(
+        _customTitleMeta,
+        customTitle.isAcceptableOrUnknown(
+          data['custom_title']!,
+          _customTitleMeta,
+        ),
+      );
+    }
+    if (data.containsKey('note')) {
+      context.handle(
+        _noteMeta,
+        note.isAcceptableOrUnknown(data['note']!, _noteMeta),
+      );
+    }
+    if (data.containsKey('text_edited_at')) {
+      context.handle(
+        _textEditedAtMeta,
+        textEditedAt.isAcceptableOrUnknown(
+          data['text_edited_at']!,
+          _textEditedAtMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -18604,6 +18663,18 @@ class $BookmarksTable extends Bookmarks
         DriftSqlType.string,
         data['${effectivePrefix}chapter_key'],
       ),
+      customTitle: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}custom_title'],
+      ),
+      note: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}note'],
+      ),
+      textEditedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}text_edited_at'],
+      )!,
     );
   }
 
@@ -18636,6 +18707,18 @@ class BookmarkRow extends DataClass implements Insertable<BookmarkRow> {
   /// v127：在线漫画书签所在章的稳定键（`MangaChapterStates.chapterKey`，Mihon 下是
   /// 章 url）。章下标会随源更新漂移，按键找章；本地卷 / EPUB / PDF 为 null。
   final String? chapterKey;
+
+  /// v188：用户给书签起的标题。NULL = 没起过，各处按 [label] / 章名显示自动标题。
+  /// 不覆写 [label]：它是加书签时的自动标题，也是正文批注的载体（`✎ 批注\n「原文」`，
+  /// 见 app 端 `isReaderAnnotation`），用户标题混进去两者就分不清了。
+  final String? customTitle;
+
+  /// v188：用户给书签写的备注（可多行）。NULL = 没有。
+  final String? note;
+
+  /// v188：[customTitle] / [note] 这一组的 LWW 戳（epoch 毫秒）。0 = 从没编辑过；带戳的
+  /// NULL = 编辑过又清空。备份合并按它取较新的一组；书签身份（位置 + [createdAt]）不含它。
+  final int textEditedAt;
   const BookmarkRow({
     required this.id,
     required this.bookUid,
@@ -18648,6 +18731,9 @@ class BookmarkRow extends DataClass implements Insertable<BookmarkRow> {
     this.totalPagesInChapter,
     required this.charOffset,
     this.chapterKey,
+    this.customTitle,
+    this.note,
+    required this.textEditedAt,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -18671,6 +18757,13 @@ class BookmarkRow extends DataClass implements Insertable<BookmarkRow> {
     if (!nullToAbsent || chapterKey != null) {
       map['chapter_key'] = Variable<String>(chapterKey);
     }
+    if (!nullToAbsent || customTitle != null) {
+      map['custom_title'] = Variable<String>(customTitle);
+    }
+    if (!nullToAbsent || note != null) {
+      map['note'] = Variable<String>(note);
+    }
+    map['text_edited_at'] = Variable<int>(textEditedAt);
     return map;
   }
 
@@ -18695,6 +18788,11 @@ class BookmarkRow extends DataClass implements Insertable<BookmarkRow> {
       chapterKey: chapterKey == null && nullToAbsent
           ? const Value.absent()
           : Value(chapterKey),
+      customTitle: customTitle == null && nullToAbsent
+          ? const Value.absent()
+          : Value(customTitle),
+      note: note == null && nullToAbsent ? const Value.absent() : Value(note),
+      textEditedAt: Value(textEditedAt),
     );
   }
 
@@ -18717,6 +18815,9 @@ class BookmarkRow extends DataClass implements Insertable<BookmarkRow> {
       ),
       charOffset: serializer.fromJson<int>(json['charOffset']),
       chapterKey: serializer.fromJson<String?>(json['chapterKey']),
+      customTitle: serializer.fromJson<String?>(json['customTitle']),
+      note: serializer.fromJson<String?>(json['note']),
+      textEditedAt: serializer.fromJson<int>(json['textEditedAt']),
     );
   }
   @override
@@ -18734,6 +18835,9 @@ class BookmarkRow extends DataClass implements Insertable<BookmarkRow> {
       'totalPagesInChapter': serializer.toJson<int?>(totalPagesInChapter),
       'charOffset': serializer.toJson<int>(charOffset),
       'chapterKey': serializer.toJson<String?>(chapterKey),
+      'customTitle': serializer.toJson<String?>(customTitle),
+      'note': serializer.toJson<String?>(note),
+      'textEditedAt': serializer.toJson<int>(textEditedAt),
     };
   }
 
@@ -18749,6 +18853,9 @@ class BookmarkRow extends DataClass implements Insertable<BookmarkRow> {
     Value<int?> totalPagesInChapter = const Value.absent(),
     int? charOffset,
     Value<String?> chapterKey = const Value.absent(),
+    Value<String?> customTitle = const Value.absent(),
+    Value<String?> note = const Value.absent(),
+    int? textEditedAt,
   }) => BookmarkRow(
     id: id ?? this.id,
     bookUid: bookUid ?? this.bookUid,
@@ -18765,6 +18872,9 @@ class BookmarkRow extends DataClass implements Insertable<BookmarkRow> {
         : this.totalPagesInChapter,
     charOffset: charOffset ?? this.charOffset,
     chapterKey: chapterKey.present ? chapterKey.value : this.chapterKey,
+    customTitle: customTitle.present ? customTitle.value : this.customTitle,
+    note: note.present ? note.value : this.note,
+    textEditedAt: textEditedAt ?? this.textEditedAt,
   );
   BookmarkRow copyWithCompanion(BookmarksCompanion data) {
     return BookmarkRow(
@@ -18791,6 +18901,13 @@ class BookmarkRow extends DataClass implements Insertable<BookmarkRow> {
       chapterKey: data.chapterKey.present
           ? data.chapterKey.value
           : this.chapterKey,
+      customTitle: data.customTitle.present
+          ? data.customTitle.value
+          : this.customTitle,
+      note: data.note.present ? data.note.value : this.note,
+      textEditedAt: data.textEditedAt.present
+          ? data.textEditedAt.value
+          : this.textEditedAt,
     );
   }
 
@@ -18807,7 +18924,10 @@ class BookmarkRow extends DataClass implements Insertable<BookmarkRow> {
           ..write('pageInChapter: $pageInChapter, ')
           ..write('totalPagesInChapter: $totalPagesInChapter, ')
           ..write('charOffset: $charOffset, ')
-          ..write('chapterKey: $chapterKey')
+          ..write('chapterKey: $chapterKey, ')
+          ..write('customTitle: $customTitle, ')
+          ..write('note: $note, ')
+          ..write('textEditedAt: $textEditedAt')
           ..write(')'))
         .toString();
   }
@@ -18825,6 +18945,9 @@ class BookmarkRow extends DataClass implements Insertable<BookmarkRow> {
     totalPagesInChapter,
     charOffset,
     chapterKey,
+    customTitle,
+    note,
+    textEditedAt,
   );
   @override
   bool operator ==(Object other) =>
@@ -18840,7 +18963,10 @@ class BookmarkRow extends DataClass implements Insertable<BookmarkRow> {
           other.pageInChapter == this.pageInChapter &&
           other.totalPagesInChapter == this.totalPagesInChapter &&
           other.charOffset == this.charOffset &&
-          other.chapterKey == this.chapterKey);
+          other.chapterKey == this.chapterKey &&
+          other.customTitle == this.customTitle &&
+          other.note == this.note &&
+          other.textEditedAt == this.textEditedAt);
 }
 
 class BookmarksCompanion extends UpdateCompanion<BookmarkRow> {
@@ -18855,6 +18981,9 @@ class BookmarksCompanion extends UpdateCompanion<BookmarkRow> {
   final Value<int?> totalPagesInChapter;
   final Value<int> charOffset;
   final Value<String?> chapterKey;
+  final Value<String?> customTitle;
+  final Value<String?> note;
+  final Value<int> textEditedAt;
   const BookmarksCompanion({
     this.id = const Value.absent(),
     this.bookUid = const Value.absent(),
@@ -18867,6 +18996,9 @@ class BookmarksCompanion extends UpdateCompanion<BookmarkRow> {
     this.totalPagesInChapter = const Value.absent(),
     this.charOffset = const Value.absent(),
     this.chapterKey = const Value.absent(),
+    this.customTitle = const Value.absent(),
+    this.note = const Value.absent(),
+    this.textEditedAt = const Value.absent(),
   });
   BookmarksCompanion.insert({
     this.id = const Value.absent(),
@@ -18880,6 +19012,9 @@ class BookmarksCompanion extends UpdateCompanion<BookmarkRow> {
     this.totalPagesInChapter = const Value.absent(),
     this.charOffset = const Value.absent(),
     this.chapterKey = const Value.absent(),
+    this.customTitle = const Value.absent(),
+    this.note = const Value.absent(),
+    this.textEditedAt = const Value.absent(),
   }) : bookUid = Value(bookUid),
        sectionIndex = Value(sectionIndex),
        normCharOffset = Value(normCharOffset),
@@ -18897,6 +19032,9 @@ class BookmarksCompanion extends UpdateCompanion<BookmarkRow> {
     Expression<int>? totalPagesInChapter,
     Expression<int>? charOffset,
     Expression<String>? chapterKey,
+    Expression<String>? customTitle,
+    Expression<String>? note,
+    Expression<int>? textEditedAt,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -18911,6 +19049,9 @@ class BookmarksCompanion extends UpdateCompanion<BookmarkRow> {
         'total_pages_in_chapter': totalPagesInChapter,
       if (charOffset != null) 'char_offset': charOffset,
       if (chapterKey != null) 'chapter_key': chapterKey,
+      if (customTitle != null) 'custom_title': customTitle,
+      if (note != null) 'note': note,
+      if (textEditedAt != null) 'text_edited_at': textEditedAt,
     });
   }
 
@@ -18926,6 +19067,9 @@ class BookmarksCompanion extends UpdateCompanion<BookmarkRow> {
     Value<int?>? totalPagesInChapter,
     Value<int>? charOffset,
     Value<String?>? chapterKey,
+    Value<String?>? customTitle,
+    Value<String?>? note,
+    Value<int>? textEditedAt,
   }) {
     return BookmarksCompanion(
       id: id ?? this.id,
@@ -18939,6 +19083,9 @@ class BookmarksCompanion extends UpdateCompanion<BookmarkRow> {
       totalPagesInChapter: totalPagesInChapter ?? this.totalPagesInChapter,
       charOffset: charOffset ?? this.charOffset,
       chapterKey: chapterKey ?? this.chapterKey,
+      customTitle: customTitle ?? this.customTitle,
+      note: note ?? this.note,
+      textEditedAt: textEditedAt ?? this.textEditedAt,
     );
   }
 
@@ -18978,6 +19125,15 @@ class BookmarksCompanion extends UpdateCompanion<BookmarkRow> {
     if (chapterKey.present) {
       map['chapter_key'] = Variable<String>(chapterKey.value);
     }
+    if (customTitle.present) {
+      map['custom_title'] = Variable<String>(customTitle.value);
+    }
+    if (note.present) {
+      map['note'] = Variable<String>(note.value);
+    }
+    if (textEditedAt.present) {
+      map['text_edited_at'] = Variable<int>(textEditedAt.value);
+    }
     return map;
   }
 
@@ -18994,7 +19150,10 @@ class BookmarksCompanion extends UpdateCompanion<BookmarkRow> {
           ..write('pageInChapter: $pageInChapter, ')
           ..write('totalPagesInChapter: $totalPagesInChapter, ')
           ..write('charOffset: $charOffset, ')
-          ..write('chapterKey: $chapterKey')
+          ..write('chapterKey: $chapterKey, ')
+          ..write('customTitle: $customTitle, ')
+          ..write('note: $note, ')
+          ..write('textEditedAt: $textEditedAt')
           ..write(')'))
         .toString();
   }
@@ -116401,6 +116560,9 @@ typedef $$BookmarksTableCreateCompanionBuilder =
       Value<int?> totalPagesInChapter,
       Value<int> charOffset,
       Value<String?> chapterKey,
+      Value<String?> customTitle,
+      Value<String?> note,
+      Value<int> textEditedAt,
     });
 typedef $$BookmarksTableUpdateCompanionBuilder =
     BookmarksCompanion Function({
@@ -116415,6 +116577,9 @@ typedef $$BookmarksTableUpdateCompanionBuilder =
       Value<int?> totalPagesInChapter,
       Value<int> charOffset,
       Value<String?> chapterKey,
+      Value<String?> customTitle,
+      Value<String?> note,
+      Value<int> textEditedAt,
     });
 
 class $$BookmarksTableFilterComposer
@@ -116478,6 +116643,21 @@ class $$BookmarksTableFilterComposer
 
   ColumnFilters<String> get chapterKey => $composableBuilder(
     column: $table.chapterKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get customTitle => $composableBuilder(
+    column: $table.customTitle,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get note => $composableBuilder(
+    column: $table.note,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get textEditedAt => $composableBuilder(
+    column: $table.textEditedAt,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -116545,6 +116725,21 @@ class $$BookmarksTableOrderingComposer
     column: $table.chapterKey,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get customTitle => $composableBuilder(
+    column: $table.customTitle,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get note => $composableBuilder(
+    column: $table.note,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get textEditedAt => $composableBuilder(
+    column: $table.textEditedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$BookmarksTableAnnotationComposer
@@ -116600,6 +116795,19 @@ class $$BookmarksTableAnnotationComposer
     column: $table.chapterKey,
     builder: (column) => column,
   );
+
+  GeneratedColumn<String> get customTitle => $composableBuilder(
+    column: $table.customTitle,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get note =>
+      $composableBuilder(column: $table.note, builder: (column) => column);
+
+  GeneratedColumn<int> get textEditedAt => $composableBuilder(
+    column: $table.textEditedAt,
+    builder: (column) => column,
+  );
 }
 
 class $$BookmarksTableTableManager
@@ -116644,6 +116852,9 @@ class $$BookmarksTableTableManager
                 Value<int?> totalPagesInChapter = const Value.absent(),
                 Value<int> charOffset = const Value.absent(),
                 Value<String?> chapterKey = const Value.absent(),
+                Value<String?> customTitle = const Value.absent(),
+                Value<String?> note = const Value.absent(),
+                Value<int> textEditedAt = const Value.absent(),
               }) => BookmarksCompanion(
                 id: id,
                 bookUid: bookUid,
@@ -116656,6 +116867,9 @@ class $$BookmarksTableTableManager
                 totalPagesInChapter: totalPagesInChapter,
                 charOffset: charOffset,
                 chapterKey: chapterKey,
+                customTitle: customTitle,
+                note: note,
+                textEditedAt: textEditedAt,
               ),
           createCompanionCallback:
               ({
@@ -116670,6 +116884,9 @@ class $$BookmarksTableTableManager
                 Value<int?> totalPagesInChapter = const Value.absent(),
                 Value<int> charOffset = const Value.absent(),
                 Value<String?> chapterKey = const Value.absent(),
+                Value<String?> customTitle = const Value.absent(),
+                Value<String?> note = const Value.absent(),
+                Value<int> textEditedAt = const Value.absent(),
               }) => BookmarksCompanion.insert(
                 id: id,
                 bookUid: bookUid,
@@ -116682,6 +116899,9 @@ class $$BookmarksTableTableManager
                 totalPagesInChapter: totalPagesInChapter,
                 charOffset: charOffset,
                 chapterKey: chapterKey,
+                customTitle: customTitle,
+                note: note,
+                textEditedAt: textEditedAt,
               ),
           withReferenceMapper: (p0) => p0
               .map((e) => (e.readTable(table), BaseReferences(db, table, e)))

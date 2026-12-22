@@ -16,6 +16,9 @@ class Bookmark {
     totalPagesInChapter: json['totalPagesInChapter'] as int?,
     charOffset: json['charOffset'] as int? ?? -1,
     chapterKey: json['chapterKey'] as String?,
+    customTitle: json['customTitle'] as String?,
+    note: json['note'] as String?,
+    textEditedAt: json['textEditedAt'] as int? ?? 0,
   );
   Bookmark({
     required this.sectionIndex,
@@ -29,6 +32,9 @@ class Bookmark {
     this.totalPagesInChapter,
     this.charOffset = -1,
     this.chapterKey,
+    this.customTitle,
+    this.note,
+    this.textEditedAt = 0,
     this.charAnchor,
     this.charAnchorLength,
     this.preserveSavedPosition = false,
@@ -46,6 +52,9 @@ class Bookmark {
     totalPagesInChapter: row.totalPagesInChapter,
     charOffset: row.charOffset,
     chapterKey: row.chapterKey,
+    customTitle: row.customTitle,
+    note: row.note,
+    textEditedAt: row.textEditedAt,
   );
 
   final int? id;
@@ -56,6 +65,9 @@ class Bookmark {
   /// 化语义，跳转端按分数 `/10000` 还原。**不要**把绝对字符锚塞进此字段——收藏句 /
   /// 制卡历史的绝对字符锚走 [charAnchor]（BUG-459）。
   final int normCharOffset;
+
+  /// 加书签时的自动标题（章名 / 页码），正文批注也存在这里（`✎ …`）。编辑书签不改它；
+  /// 用户起的标题是 [customTitle]。
   final String label;
   final DateTime createdAt;
 
@@ -71,6 +83,18 @@ class Bookmark {
 
   /// v125：在线漫画书签所在章的稳定键；其余来源为 null。
   final String? chapterKey;
+
+  /// v188：用户起的标题；null = 没起过，显示自动标题。
+  final String? customTitle;
+
+  /// v188：用户写的备注（可多行）；null = 没有。
+  final String? note;
+
+  /// v188：[customTitle] / [note] 最近一次编辑的时刻（epoch 毫秒，LWW 戳）；0 = 没编辑过。
+  final int textEditedAt;
+
+  /// 没有章名上下文的列表（PDF / 第二块屏 / CLI）显示的标题。
+  String get displayTitle => customTitle ?? label;
 
   /// BUG-459：临时跳转用的「章节内绝对可匹配字符索引」（`getNormalizedOffset` 口径，
   /// 0..数千），与阅读器 `_initialCharOffset` / `ReaderPosition.charOffset` 同计量。
@@ -104,6 +128,9 @@ class Bookmark {
     if (totalPagesInChapter != null) 'totalPagesInChapter': totalPagesInChapter,
     if (charOffset >= 0) 'charOffset': charOffset,
     if (chapterKey != null) 'chapterKey': chapterKey,
+    if (customTitle != null) 'customTitle': customTitle,
+    if (note != null) 'note': note,
+    if (textEditedAt > 0) 'textEditedAt': textEditedAt,
   };
 }
 
@@ -138,8 +165,60 @@ class BookmarkRepository {
             totalPagesInChapter: Value(bookmark.totalPagesInChapter),
             charOffset: Value(bookmark.charOffset),
             chapterKey: Value(bookmark.chapterKey),
+            customTitle: Value(bookmark.customTitle),
+            note: Value(bookmark.note),
+            textEditedAt: Value(bookmark.textEditedAt),
           ),
         );
+  }
+
+  /// 改书签 [id] 的用户标题与备注（空白 = 清空，标题回到自动标题），返回改后的书签；
+  /// 书签已不在（别处删了）时返回 null。
+  ///
+  /// 只写这一组列与它的 LWW 戳：位置锚点、`label`、创建时间都不动，书签在备份合并里的
+  /// 身份也就不变。内容没变时不动戳——没改过的书签不该压过别的设备上真正的编辑。
+  Future<Bookmark?> editBookmarkText(
+    int id, {
+    required String? customTitle,
+    required String? note,
+    DateTime? now,
+  }) {
+    String? normalized(String? text) {
+      final String trimmed = text?.trim() ?? '';
+      return trimmed.isEmpty ? null : trimmed;
+    }
+
+    final String? nextTitle = normalized(customTitle);
+    final String? nextNote = normalized(note);
+    return _db.transaction(() async {
+      final BookmarkRow? row = await (_db.select(
+        _db.bookmarks,
+      )..where((tbl) => tbl.id.equals(id))).getSingleOrNull();
+      if (row == null) return null;
+      if (row.customTitle == nextTitle && row.note == nextNote) {
+        return Bookmark.fromRow(row);
+      }
+      final int editedAt = localSyncStampAfter(
+        row.textEditedAt,
+        nowMs: (now ?? DateTime.now()).millisecondsSinceEpoch,
+      );
+      await (_db.update(
+        _db.bookmarks,
+      )..where((tbl) => tbl.id.equals(id))).write(
+        BookmarksCompanion(
+          customTitle: Value<String?>(nextTitle),
+          note: Value<String?>(nextNote),
+          textEditedAt: Value<int>(editedAt),
+        ),
+      );
+      return Bookmark.fromRow(
+        row.copyWith(
+          customTitle: Value<String?>(nextTitle),
+          note: Value<String?>(nextNote),
+          textEditedAt: editedAt,
+        ),
+      );
+    });
   }
 
   Future<void> removeBookmarkById(int id) async {

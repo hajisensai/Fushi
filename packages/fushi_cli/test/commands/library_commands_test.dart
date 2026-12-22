@@ -1022,11 +1022,20 @@ void main() {
               'label': 'Ch.3',
             },
             <String, Object?>{'id': 2, 'page': 9, 'label': 'P.9'},
+            // 阅读器里起过标题、写过备注的书签（v188）。
+            <String, Object?>{
+              'id': 3,
+              'page': 4,
+              'label': 'P.4',
+              'title': '名场面',
+              'note': '一\n二',
+            },
           ],
         },
       );
       expect(text, contains('#1 第 3 章 25%'));
       expect(text, contains('#2 P.9'));
+      expect(text, contains('#3 P.4  名场面\n    一\n    二'));
     });
   });
 

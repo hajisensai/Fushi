@@ -109,7 +109,7 @@ class _ReaderCompanionPageAdapter implements ReaderCompanionPage {
     return <ReaderCompanionBookmark>[
       for (final Bookmark b in rows)
         if (b.id != null)
-          (id: b.id!, label: b.label, chapter: b.sectionIndex + 1),
+          (id: b.id!, label: b.displayTitle, chapter: b.sectionIndex + 1),
     ];
   }
 

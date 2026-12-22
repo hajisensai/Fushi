@@ -16,6 +16,7 @@ import 'package:fushi/src/media/manga/library/online_manga_chapter_updates.dart'
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/reader/manga_chapter_navigation_guard.dart';
 import 'package:fushi/src/media/manga/reader/manga_reader_bookmarks.dart';
+import 'package:fushi/src/reader/bookmark_edit_dialog.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_audio/fushi_audio.dart' show Bookmark, BookmarkRepository;
@@ -151,6 +152,7 @@ class MangaBookmarksController {
   Future<void> toggle(Bookmark? existing) async {
     final String? bookUid = _bookUid;
     if (bookUid == null || !_host.bookmarksHostContentLoaded) return;
+    if (existing != null && !await _confirmRemoval(existing)) return;
     final BookmarkRepository repo = BookmarkRepository(_database);
     try {
       if (existing != null) {
@@ -192,6 +194,29 @@ class MangaBookmarksController {
     await reload();
   }
 
+  Future<bool> _confirmRemoval(Bookmark bookmark) async {
+    if (!_host.bookmarksHostAlive) return false;
+    return confirmBookmarkRemoval(_host.bookmarksHostContext, bookmark);
+  }
+
+  /// 书签的自动标题（用户没起过标题时显示的那个）。
+  String _autoTitle(Bookmark bookmark) => mangaBookmarkTitle(
+    bookmark,
+    chapterName: _chapterName(bookmark.chapterKey),
+  );
+
+  /// 编辑书签的标题 / 备注（不动页码与章键）。
+  Future<void> _edit(Bookmark bookmark) async {
+    if (!_host.bookmarksHostAlive) return;
+    final BookmarkTextEdit? edit = await showBookmarkEditDialog(
+      context: _host.bookmarksHostContext,
+      bookmark: bookmark,
+      autoTitle: _autoTitle(bookmark),
+    );
+    if (edit == null) return;
+    await saveBookmarkTextEdit(_database, bookmark, edit);
+  }
+
   /// 书签面板：只列本书的书签（在线条目其它章的也列出）。
   Future<void> showSheet() async {
     final String? bookUid = _bookUid;
@@ -207,7 +232,7 @@ class MangaBookmarksController {
       toggleCurrent: toggle,
       onDelete: (Bookmark bookmark) async {
         final int? id = bookmark.id;
-        if (id == null) return;
+        if (id == null || !await _confirmRemoval(bookmark)) return;
         try {
           await repo.removeBookmarkById(id);
         } on Object catch (error, stack) {
@@ -218,11 +243,9 @@ class MangaBookmarksController {
           );
         }
       },
+      onEdit: _edit,
       onSelect: (Bookmark bookmark) => unawaited(_jumpTo(bookmark)),
-      titleOf: (Bookmark bookmark) => mangaBookmarkTitle(
-        bookmark,
-        chapterName: _chapterName(bookmark.chapterKey),
-      ),
+      titleOf: _autoTitle,
       // 缩略图只给当前章的书签：其它章的页图不在当前 payload 里。
       thumbnailOf: (Bookmark bookmark) =>
           bookmark.chapterKey == _chapter.shelfChapterKey
