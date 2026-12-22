@@ -59,11 +59,14 @@ final class AbsentInterconnectModule extends InterconnectHostModule {
         handler: _unreachable,
       );
 
+  /// 功能对象恒为 null，由端点表按 [InterconnectFeature] 回 404；走到这里是表坏了。
   static Future<shelf.Response> _unreachable(
     InterconnectRequest request,
     InterconnectCaller caller,
     Object host,
-  ) async => shelf.Response.notFound('not available');
+  ) => throw StateError(
+    'absent interconnect module must be answered by the table',
+  );
 
   @override
   final String name;

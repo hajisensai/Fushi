@@ -1682,13 +1682,27 @@ void main() {
   /// 端点表所在的库（`fushi_sync_server.dart`）经 `import` / `export` / `part` 能到的全部引擎源码：
   /// `lib/` 下的相对路径 → 内容。表上每条路由的 handler、每个注入模块的类，都必须被这个库引用到才进得了
   /// 表，所以这个闭包就是「端点表实际引用的代码」——不是手抄清单，新模块 / 新 handler 文件自动进来。
+  /// 例外是装配方按接口交进来的模块（代下载 / 订阅 / 出借 BT 引擎，见 `optional_host_modules.dart`）：服务器
+  /// 库不 import 它们，所以声明 [InterconnectHostModule] 子类的文件也都当起点。
   Map<String, String> tableClosure() {
     final RegExp directive = RegExp(
       r"""^\s*(?:import|export|part)\s+['"]([^'"]+)['"]""",
       multiLine: true,
     );
     final Map<String, String> seen = <String, String>{};
-    final List<String> queue = <String>['lib/sync/fushi_sync_server.dart'];
+    final RegExp declaresModule = RegExp(
+      r'\bextends\s+InterconnectHostModule\b',
+    );
+    final List<String> queue = <String>[
+      'lib/sync/fushi_sync_server.dart',
+      for (final FileSystemEntity f in Directory(
+        'lib/sync',
+      ).listSync(recursive: true))
+        if (f is File &&
+            f.path.endsWith('.dart') &&
+            declaresModule.hasMatch(f.readAsStringSync()))
+          f.path.replaceAll(r'\', '/'),
+    ];
     while (queue.isNotEmpty) {
       final String path = queue.removeLast();
       if (seen.containsKey(path)) continue;
