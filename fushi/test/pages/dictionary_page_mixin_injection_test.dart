@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/dictionary/word_audio_request.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/anki/anki_view_model.dart'
+    show ankiRepositoryProvider;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/implementations/dictionary_page_mixin.dart';
@@ -11,6 +13,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_resource_source.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show DictionaryPopupWebViewState;
+import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -21,6 +24,7 @@ import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/noop_search_history.dart';
 import '../helpers/fake_dictionary_lookup.dart';
+import '../helpers/recording_anki_repository.dart';
 
 /// [DictionaryPageMixin] 的数据源 / 发音 / 词典资源注入点：手机字幕遥控器靠它们把
 /// 同一个弹框接到电脑的词典上。三条查词路径（首查 / 加载更多 / 原地跳转）都必须只
@@ -126,6 +130,14 @@ class _HostState extends ConsumerState<_Host> with DictionaryPageMixin {
   final List<String> played = <String>[];
   final _StubResources resources = _StubResources();
 
+  /// 制卡出处（texthooker 那类有库内出处的宿主）；null = 没有。
+  CardSourceLink? cardSource;
+  @override
+  CardSourceLink? get miningCardSourceLink => cardSource;
+  @override
+  ({String key, String? title})? get minedSentenceOrigin =>
+      cardSource == null ? null : (key: cardSource!.uid, title: 'Game');
+
   @override
   AppModel get mixinAppModel => ref.read(appProvider);
   @override
@@ -201,14 +213,18 @@ void main() {
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
   Future<(_HostState, _LocalSearchForbiddenAppModel)> pump(
-    WidgetTester tester,
-  ) async {
+    WidgetTester tester, {
+    BaseAnkiRepository? anki,
+  }) async {
     final GlobalKey<_HostState> key = GlobalKey<_HostState>();
     final _LocalSearchForbiddenAppModel app = _LocalSearchForbiddenAppModel();
     await ensureMemoryPrefs(app, tester: tester);
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [appProvider.overrideWith((Ref ref) => app)],
+        overrides: [
+          appProvider.overrideWith((Ref ref) => app),
+          if (anki != null) ankiRepositoryProvider.overrideWithValue(anki),
+        ],
         child: TranslationProvider(
           child: MaterialApp(
             home: Scaffold(body: _Host(key: key)),
@@ -313,6 +329,29 @@ void main() {
     expect(host.played, <String>['猫/ねこ']);
   });
 
+  testWidgets('BUG-6307: a layer without a sentence gets no copy button', (
+    WidgetTester tester,
+  ) async {
+    final (_HostState host, _) = await pump(tester);
+    Future<DictionaryPopupLayer> open(String sentence) async {
+      await host.pushNestedPopup(
+        query: '猫',
+        selectionRect: const Rect.fromLTWH(10, 10, 4, 4),
+        controller: host.controller,
+        replaceStack: true,
+        contextSentence: sentence,
+      );
+      await tester.pump();
+      return tester.widget<DictionaryPopupLayer>(
+        find.byType(DictionaryPopupLayer),
+      );
+    }
+
+    expect((await open('')).onCopySentence, isNull);
+    expect(await (await open(' 猫がいる。 ')).onCopySentence?.call(), '猫がいる。');
+    await tester.pump(const Duration(seconds: 2));
+  });
+
   testWidgets('every popup layer receives the injected resource source', (
     WidgetTester tester,
   ) async {
@@ -329,5 +368,22 @@ void main() {
     );
     expect(identical(layer.resourceSource, host.resources), isTrue);
     await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('BUG-6336: overwriting a card carries the host card origin', (
+    WidgetTester tester,
+  ) async {
+    final RecordingAnkiRepository anki = RecordingAnkiRepository();
+    final (_HostState host, _) = await pump(tester, anki: anki);
+    host.cardSource = CardSourceLink.tryGame(gameId: 'g1');
+    const AnkiNoteHandle note = AnkiNoteHandle(collection: 'c', noteId: 7);
+    await host.onUpdateEntry(note, <String, String>{
+      'expression': '橋',
+      'sentence': '橋を渡る。',
+    });
+    expect(anki.updated, note);
+    expect(anki.last!.sourceLink?.kind, CardSourceKind.game);
+    expect(anki.last!.documentTitle, 'Game');
+    await tester.pump(const Duration(seconds: 10));
   });
 }

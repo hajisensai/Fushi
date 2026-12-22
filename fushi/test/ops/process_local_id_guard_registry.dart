@@ -52,6 +52,22 @@ const Map<String, String> processLocalIdGuardIdSources = <String, String>{
 /// 按字符串 / 整数键的表（键：`<文件>#<类名 / 函数名>.<变量名>`，顶层变量只有变量
 /// 名）：表的键从哪来。
 const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
+  // 漫画识别时的页清单快照：键是页图在书内的相对路径。
+  '../packages/fushi_engine/lib/ocr/manga_ocr_page_snapshot.dart#MangaPageSnapshot._pages':
+      'page image path relative to the book directory',
+  // 制卡裁词典样式：键是 CSS 原文 / 选择器里的词典名，只活在缓存或一张卡里。
+  '../packages/fushi_anki/lib/src/anki_glossary_css.dart#GlossaryRuleCache._entries':
+      'dictionary CSS source text',
+  '../packages/fushi_anki/lib/src/anki_glossary_css.dart#AnkiGlossaryCssSlimmer._parsed':
+      'dictionary CSS source text',
+  '../packages/fushi_anki/lib/src/anki_glossary_css.dart#_SelectorProbe._roots':
+      'dictionary name from the glossary HTML',
+  // 同步远端列过的目录。
+  '../packages/fushi_engine/lib/srs/sync2/srs_location_store.dart#SrsAssetLocationStore._listed':
+      'remote directory path in the sync layout',
+  // 通知的已读 / 清除时刻：键是落库并跨设备同步的通知键。
+  '../packages/fushi_engine/lib/updates/notice_state_ledger.dart#NoticeStateLedger._stamps':
+      'persisted notice key shared across devices',
   '../packages/fushi_layout/lib/flow.dart#FlFlowReader._cache':
       'EPUB spine section index assigned by the source book, never a process-issued handle',
   'lib/src/reader/font_file_health.dart#FontFileHealth._cache':
@@ -114,7 +130,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'model asset id derived from the pack / model catalogs',
   'lib/src/feedback/feedback_service.dart#FeedbackService._transfers':
       'feedback id issued by the feedback server',
-  'lib/src/media/audiobook/audiobook_controller.dart#AudiobookPlayerController._sectionFirstCueCache':
+  'lib/src/media/audiobook/audiobook_section_cue_index.dart#AudiobookSectionCueIndex._bySection':
       'section index of the open audiobook',
   'lib/src/media/audiobook/tts/tts_voice_settings_page.dart#_TtsVoiceEditorPageState._controllers':
       'form field names of the voice editor',
@@ -678,8 +694,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'owner object (in-process identity)',
   'lib/src/profile/work_profile_scope.dart#WorkProfileScope._endWatchers':
       'owner object (in-process identity)',
-  'lib/src/reader/reader_audiobook_panel.dart#_ReaderAudiobookPanelState._entryCueMemo':
-      'row index of the panel',
   'lib/src/settings/settings_kit_core.dart#_SettingsSectionJumpBarState._chipKeys':
       'static settings section id',
   'lib/src/shortcuts/native_global_hotkey_backend.dart#NativeGlobalHotKeyBackend._hotKeys':
@@ -1137,6 +1151,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'peer id + request id chosen by the peer',
   '../packages/fushi_engine/lib/tts/local/irodori_batch_worker.dart#_RunningJob.lines':
       'line id from the batch request',
+  '../packages/fushi_engine/lib/tts/local/irodori_voice_pack_provider.dart#IrodoriRenderWindow._pending':
+      'sentence cache key (sha256 of voice identity, direction and text)',
   '../packages/fushi_engine/lib/tts/tts_synthesis_scheduler.dart#TtsSynthesisScheduler._inFlight':
       'sentence index of the open text',
   '../packages/fushi_engine/lib/tts/tts_synthesis_scheduler.dart#TtsSynthesisScheduler._prefetchFailed':
@@ -1328,8 +1344,6 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'widget rebuild generation used in a ValueKey',
   'lib/src/lookup/global_lookup_controller.dart#GlobalLookupController._nextFrameId:_frameSeq(interpolated)':
       'popup frame id within the lookup stack, in process',
-  'lib/src/media/manga/audio/manga_audio_render_backend.dart#AppMangaRenderBackend.prepare:_batchSeq(interpolated)':
-      'batch work directory name under the render cache',
   'lib/src/media/manga/discovery/manga_discovery_page.dart#_MangaDiscoveryPageState._buildSelectedSource:_generation(interpolated)':
       'widget rebuild generation used in a ValueKey',
   'lib/src/media/manga/mihon/android_mihon_runtime.dart#AndroidMihonRuntime.fetchImage:_imageRequestSequence(interpolated)':

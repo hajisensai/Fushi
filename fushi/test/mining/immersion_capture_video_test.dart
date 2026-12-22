@@ -60,7 +60,9 @@ void main() {
     final String source = File(
       'lib/src/mining/immersion_payload_mining.dart',
     ).readAsStringSync();
-    final int guard = source.indexOf("'同步视频制卡失败：录制片段未能导出为音画同步视频");
+    final int guard = source.indexOf(
+      't.mining_immersion_sync_video_export_failed',
+    );
     expect(guard, greaterThan(0));
     final String condition = source.substring(
       source.lastIndexOf('if (', guard),

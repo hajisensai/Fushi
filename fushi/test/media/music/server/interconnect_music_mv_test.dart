@@ -188,7 +188,7 @@ void main() {
       );
       expect(track.path, fushiHostMusicTrackPath('pc', 'u1'));
       expect(track.cueStartMs, isNull);
-      expect(track.coverPath, fushiHostMusicCoverPath('pc', 'a:x'));
+      expect(track.cover?.coverPath, fushiHostMusicCoverPath('pc', 'a:x'));
       expect(
         await binding.libraryAudio(track),
         'https://h/api/library/media/stream?token=t1',

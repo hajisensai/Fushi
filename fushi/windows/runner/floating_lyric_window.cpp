@@ -1,6 +1,7 @@
 #include "floating_lyric_window.h"
 
 #include "low_level_mouse_hook.h"
+#include "lyric_vertical_text.h"
 #include "window_activation_policy.h"
 
 #include <d2d1helper.h>
@@ -682,6 +683,10 @@ void FloatingLyricWindow::Highlight(int start, int length) {
 void FloatingLyricWindow::UpdateStyle(const Style& style) {
   const bool font_changed = style.font_family != style_.font_family ||
                             style.font_path != style_.font_path;
+  // 滚动偏移在横排是 y、竖排是 x：换方向后旧偏移指的是另一根轴，回到开头。
+  if (style.vertical_text != style_.vertical_text) {
+    scroll_offset_px_ = 0.0f;
+  }
   style_ = style;
   if (font_changed) {
     font_collection_dirty_ = true;
@@ -2128,32 +2133,21 @@ void FloatingLyricWindow::Render() {
     //  * TextAlignment 作用在阅读方向（纵向）：CENTER = 列内纵向居中，LEADING =
     //    顶端——即用户「居中 / 前端」偏好在竖排下的自然含义；
     //  * ParagraphAlignment 作用在行进方向（横向）：每帧在下面的排版分支里按
-    //    「放得下整块水平居中、溢出则 NEAR（第一行贴右）」重设。
+    //    「放得下整块水平居中、溢出或用户选了起边对齐则 NEAR（第一列贴右）」重设。
     //
     // 任一步失败都回退横排（把两个方向恢复成默认值），vertical_active_ 保持
     // false；建 layout 时若因方向冲突失败，下面还有第二道回退。
-    vertical_active_ = false;
-    if (text_format_ != nullptr && hook_text_mode_ && style_.vertical_text) {
-      if (SUCCEEDED(text_format_->SetReadingDirection(
-              DWRITE_READING_DIRECTION_TOP_TO_BOTTOM)) &&
-          SUCCEEDED(text_format_->SetFlowDirection(
-              DWRITE_FLOW_DIRECTION_RIGHT_TO_LEFT))) {
-        vertical_active_ = true;
-      } else {
-        text_format_->SetReadingDirection(DWRITE_READING_DIRECTION_LEFT_TO_RIGHT);
-        text_format_->SetFlowDirection(DWRITE_FLOW_DIRECTION_TOP_TO_BOTTOM);
-      }
-    }
+    vertical_active_ = hook_text_mode_ && style_.vertical_text &&
+                       fushi::lyric_vertical_text::ApplyDirection(
+                           text_format_.Get());
     text_layout_.Reset();
+    // 注音 format 的方向跟着正文走，正文方向重定时一起重建。
+    ruby_format_.Reset();
   }
-  // 竖排下不画注音（有声书路径本来就不传 rubySpans）：注音几何（行盒顶部那条
-  // 加高留白、DrawText 横排小字）全是按横排推导的，竖排要的是「列右侧的竖排
-  // 小字」，硬套只会把读音画到相邻列上。has_ruby 一并为 false，所以下面的行距
-  // 加高也不会为注音多留一条横向空隙，竖排列距只受 line_height 偏好控制。
-  // （非 const：建 layout 时竖排若回退横排，下面会按横排重算一次。）
-  bool has_ruby = !ruby_spans_.empty() && !vertical_active_;
+  const bool has_ruby = !ruby_spans_.empty();
 
-  // 振假名的小号 format：居中 + 不换行。注音比基准字窄时居中压在基准上方；比
+  // 振假名的小号 format：居中 + 不换行；竖排时同样是从上往下的竖排小字，画在列
+  // 右侧那条留白里（见 RubyLane）。注音比基准字窄时居中压在基准上方；比
   // 基准宽时向两侧对称溢出（DrawText 不带 CLIP 选项不会自己裁，外层已经用
   // PushAxisAlignedClip 把一切文字绘制框在 text_rect_ 里，绝不会画到控件带上）。
   auto ensure_ruby_format = [&]() {
@@ -2163,6 +2157,9 @@ void FloatingLyricWindow::Render() {
       ruby_format_->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
       ruby_format_->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
       ruby_format_->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+      if (vertical_active_) {
+        fushi::lyric_vertical_text::ApplyDirection(ruby_format_.Get());
+      }
     }
   };
   ensure_ruby_format();
@@ -2201,10 +2198,9 @@ void FloatingLyricWindow::Render() {
       // 竖排失败绝不让整条字幕消失。横排路径不进这个分支。
       if (FAILED(layout_hr) && vertical_active_) {
         text_layout_.Reset();
-        text_format_->SetReadingDirection(DWRITE_READING_DIRECTION_LEFT_TO_RIGHT);
-        text_format_->SetFlowDirection(DWRITE_FLOW_DIRECTION_TOP_TO_BOTTOM);
+        fushi::lyric_vertical_text::ResetToHorizontal(text_format_.Get());
         vertical_active_ = false;
-        has_ruby = !ruby_spans_.empty();
+        ruby_format_.Reset();
         ensure_ruby_format();
         dwrite_factory_->CreateTextLayout(
             text_.c_str(), static_cast<UINT32>(text_.size()),
@@ -2245,8 +2241,9 @@ void FloatingLyricWindow::Render() {
             letter_spacing_px);
       }
       // 有注音就把每行的行盒整体加高、基线整体下压 ruby_gap_px：多出来的空间
-      // 正好落在每行字的**正上方**，注音画进去既不遮基准字，也不会压到上一行。
-      // 只加高、不改宽，所以自动折行的断点与没有注音时完全一致。
+      // 正好落在每行字的**正上方**（竖排：每列字的**右侧**），注音画进去既不遮
+      // 基准字，也不会压到上一行。只加行进方向、不改阅读方向的长度，所以自动折行
+      // 的断点与没有注音时完全一致。
       if (text_layout_ != nullptr &&
           (has_ruby ||
            (hook_text_mode_ && std::abs(style_.line_height - 1.0) > 0.001))) {
@@ -2286,16 +2283,18 @@ void FloatingLyricWindow::Render() {
         // 竖排：同一套「溢出即贴开头 + 溢出量即行程」模型旋转 90°。
         //  * 行进方向是从右往左，ParagraphAlignment 管的是行块的**横向**位置：
         //    放得下整块水平居中；溢出则 NEAR（RTL flow 下 = 第一行贴右沿），保证
-        //    阅读顺序上的开头可见、被裁的是句尾。vertical_alignment 偏好在竖排下
-        //    不参与——竖排的「顶端 / 居中」由 text_alignment（阅读方向）承担。
+        //    阅读顺序上的开头可见、被裁的是句尾。两个对齐偏好都按**逻辑轴**生效：
+        //    text_alignment 管阅读方向（起边 = 列顶端），vertical_alignment 管行进
+        //    方向（起边 = 右沿）；有声书悬浮字幕不下发后者，恒为居中。
         //  * 行程是横向溢出量；滚动 = 绘制原点右移 scroll_offset_px_（见
         //    TextOriginX），裁剪框不动，左边被裁掉的后文从左侧走进来。
         DWRITE_TEXT_METRICS metrics = {};
         if (SUCCEEDED(text_layout_->GetMetrics(&metrics))) {
           const bool overflow = metrics.width > text_rect_.width;
           text_layout_->SetParagraphAlignment(
-              overflow ? DWRITE_PARAGRAPH_ALIGNMENT_NEAR
-                       : DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+              (style_.vertical_alignment == 1 || overflow)
+                  ? DWRITE_PARAGRAPH_ALIGNMENT_NEAR
+                  : DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
           scroll_max_px_ = std::max(0.0f, metrics.width - text_rect_.width);
           if (scroll_max_px_ > 0.0f) {
             // 对齐改了，metrics.left 随之改变：重新量一次，再把排版块右沿对齐到
@@ -2687,7 +2686,8 @@ void FloatingLyricWindow::Render() {
           D2D1::Point2F(text_origin_x, text_origin_y), text_layout_.Get(),
           brush.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE);
 
-      // 振假名：画在基准字所在行盒的顶部那条留白里（行距已在建 layout 时加高）。
+      // 振假名：画在基准字所在行盒起边（横排上方 / 竖排右侧）那条留白里（行距已在
+      // 建 layout 时加高）。
       //
       // 几何全部问 text_layout_ 要，用的是高亮背景框同一套 HitTestTextRange —— 这
       // 意味着注音不需要任何自己的排版：折行、居中、滚动偏移怎么动，注音就怎么
@@ -2715,10 +2715,11 @@ void FloatingLyricWindow::Render() {
           // 注音落在续行首字上时，居中的基准是字本身，不含缩进那一截。
           fushi::lyric_continuation_indent::TrimLeading(indented_positions_,
                                                         vertical_active_, &box);
+          const D2D1_RECT_F lane = fushi::lyric_vertical_text::RubyLane(
+              box, vertical_active_, ruby_gap_px);
           const D2D1_RECT_F ruby_rect = D2D1::RectF(
-              text_origin_x + box.left, text_origin_y + box.top,
-              text_origin_x + box.left + box.width,
-              text_origin_y + box.top + ruby_gap_px);
+              text_origin_x + lane.left, text_origin_y + lane.top,
+              text_origin_x + lane.right, text_origin_y + lane.bottom);
           // 注音的桌面歌词描边：字小，半径收到 0.75 倍、不画投影。
           if (hook_text_mode_ && lyric_outline != nullptr) {
             // BUG-1889：与主文本同样取整到物理像素、同样在图层内不透明叠印，

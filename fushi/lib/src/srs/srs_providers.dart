@@ -23,6 +23,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart'
     show ResultSetImplementation, TableUpdateQuery;
+import 'package:fushi_engine/media/video/video_series_index.dart';
 import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'package:flutter/foundation.dart'
     show ChangeNotifier, ValueListenable, ValueNotifier, visibleForTesting;
@@ -44,6 +45,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 
 import 'package:fushi/src/srs/srs_mining_choices.dart';
+import 'package:fushi/src/srs/srs_mining_target_blocked.dart'
+    show readSrsMiningTargetOrNotify;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart'
@@ -356,6 +359,15 @@ srsMiningChoicesProvider = FutureProvider<SrsMiningChoices?>((Ref ref) async {
   );
 });
 
+/// 开窗前（制卡按钮编辑器、高级制卡）确认制卡落点读得出来：卡落进 Fushi 复习且库在换代途中时出提示、返回 false，
+/// 调用方就不开窗（BUG-6276，见 [readSrsMiningTargetOrNotify]）。卡落进 Anki 时不读复习库，直接返回 true。
+Future<bool> ensureSrsMiningTargetReadable(WidgetRef ref) async {
+  if (!ref.read(miningDestinationProvider).landsInLocalReview) return true;
+  return readSrsMiningTargetOrNotify(
+    () => ref.read(srsMiningChoicesProvider.future),
+  );
+}
+
 /// FSRS 排程内核。原生库加载不了抛 `NativeLibraryUnavailableError`（带库名与试过的路径）。
 final Provider<FsrsEngine> srsEngineProvider = Provider<FsrsEngine>(
   (Ref ref) => FfiFsrsEngine.create(),
@@ -369,6 +381,17 @@ final FutureProvider<SrsStorage?> srsStorageProvider =
       return ref.read(appProvider).srsStorage.acquire();
     });
 
+/// 复习出处的系列名来源：本机视频库（反馈 MCJLSBR5Wg，BUG-6332）。
+final Provider<VideoSeriesIndexSource> srsVideoSeriesIndexProvider =
+    Provider<VideoSeriesIndexSource>((Ref ref) {
+      final AppModel app = ref.read(appProvider);
+      final VideoSeriesIndexSource source = VideoSeriesIndexSource(
+        () => app.database,
+      );
+      ref.onDispose(source.dispose);
+      return source;
+    });
+
 /// 各配置的复习副本登记处（见 srs_profile_stores.dart）：App 激活配置的副本经它打开，浏览器扩展
 /// 按所选（非激活）配置制卡时经它在同一个 srs.db 句柄上取那个配置的副本。进程级常驻。
 final Provider<SrsProfileStores> srsProfileStoresProvider =
@@ -380,6 +403,7 @@ final Provider<SrsProfileStores> srsProfileStoresProvider =
           deviceId: () => SyncRepository(app.database).getOrCreateDeviceId(),
           supportRoot: () => ref.read(srsSupportRootProvider)(),
           engine: () => ref.read(srsEngineProvider),
+          series: () => ref.read(srsVideoSeriesIndexProvider),
         ),
       );
     });
@@ -521,6 +545,7 @@ srsStoreProvider = FutureProvider<SrsDbStore?>((Ref ref) async {
       fallbackRolloverHour: rolloverHour,
       // 释义样式去重：共享样式文件与卡片媒体同目录（随媒体同步 / 备份走）。
       styles: SrsStyleStore(SrsStyleStore.directoryFor(support, profileUid)),
+      series: ref.read(srsVideoSeriesIndexProvider),
     ),
   );
   // 后台维护在 store 换掉（切 profile / 关模块）或副本开始作废时停下，下次从断点续。（协议 3 的存量样式去重
@@ -576,10 +601,15 @@ final FutureProvider<SrsRwkvModelSize> srsRwkvModelSizeProvider =
     });
 
 /// 换 RWKV 模型档位：写设置文件，再让 [srsRwkvModelSizeProvider] 重读（RWKV 服务随之换成新档位的）。
+/// 在首个 await 前抓住根 [ProviderContainer]，避免页面中途关闭后再调 [WidgetRef.invalidate] 抛 [StateError]（BUG-6315）。
 Future<void> srsSetRwkvModelSize(WidgetRef ref, SrsRwkvModelSize size) async {
-  final Directory support = await ref.read(srsSupportRootProvider)();
+  final ProviderContainer container = ProviderScope.containerOf(
+    ref.context,
+    listen: false,
+  );
+  final Directory support = await container.read(srsSupportRootProvider)();
   await writeSrsRwkvModelSize(support, size);
-  ref.invalidate(srsRwkvModelSizeProvider);
+  container.invalidate(srsRwkvModelSizeProvider);
 }
 
 /// RWKV 权重目录（`<support>/srs_rwkv/models`）：按需下载，走全应用代理；用哪份权重看

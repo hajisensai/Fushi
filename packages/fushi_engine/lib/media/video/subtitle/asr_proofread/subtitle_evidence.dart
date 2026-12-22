@@ -209,32 +209,103 @@ String? detectSubtitleTextLanguage(Iterable<String> lines) {
   return kana >= cjk * 0.08 ? 'ja' : 'zh';
 }
 
-/// 来源标签（文件名后缀 / 内嵌轨 language，已归一化）与文字判定合成最终语言：文字
-/// 判得出就信文字（字幕组常把轨标错），拉丁系只判得出 `en` 时信标签（法 / 德 / 西…）。
+/// 来源标签（文件名后缀 / 内嵌轨 language，BCP 47 或已归一化的主码）与文字判定合成最终
+/// 语言。文字判定数的是字符，[detected] 只代表**书写系统**（西里尔 → `ru`、阿拉伯 → `ar`、
+/// 拉丁 → `en`、只有汉字 → `zh`…），同一书写系统里是哪种语言它分不出：
+/// - 标签的语言就用这种书写系统 → 信标签（乌克兰语、波斯语、法语、`zh-Hant`…）；
+/// - 用的是别的书写系统 → 标签错了（字幕组常把轨标错），信文字；
+/// - 文字判不出 → 信标签。
 String? resolveSubtitleEvidenceLanguage({
   required String? tagged,
   required String? detected,
 }) {
   if (detected == null) return tagged;
-  if (detected == 'en' &&
-      tagged != null &&
-      !_nonLatinLanguages.contains(tagged)) {
+  if (tagged != null && _detectedCodesOf(tagged).contains(detected)) {
     return tagged;
   }
   return detected;
 }
 
-const Set<String> _nonLatinLanguages = <String>{
-  'ja',
-  'zh',
-  'ko',
-  'ru',
-  'th',
-  'ar',
-  'uk',
-  'el',
-  'he',
-  'hi',
+/// [tag] 那种语言写出来的文字，[detectSubtitleTextLanguage] 会判成哪些码。标签带 script
+/// 子标签（`sr-Latn`）就以它为准，否则查语言表；表外的语言按拉丁字母算。空集 = 用的是
+/// 判定器不认的书写系统（希腊 / 希伯来 / 天城…），判出任何结果都说明标签与文字不符。
+Set<String> _detectedCodesOf(String tag) {
+  final List<String> parts = tag.toLowerCase().split(RegExp('[-_]'));
+  for (final String part in parts.skip(1)) {
+    // BCP 47：四个字母的子标签只能是 script。
+    if (RegExp(r'^[a-z]{4}$').hasMatch(part)) {
+      return _detectedCodesOfScript[part] ?? const <String>{};
+    }
+  }
+  return _detectedCodesOfLanguage[parts.first] ?? const <String>{'en'};
+}
+
+const Map<String, Set<String>> _detectedCodesOfScript = <String, Set<String>>{
+  'latn': <String>{'en'},
+  'cyrl': <String>{'ru'},
+  'arab': <String>{'ar'},
+  'thai': <String>{'th'},
+  'hans': <String>{'zh'},
+  'hant': <String>{'zh'},
+  'hani': <String>{'zh'},
+  'jpan': <String>{'ja'},
+  'hira': <String>{'ja'},
+  'kana': <String>{'ja'},
+  'kore': <String>{'ko'},
+  'hang': <String>{'ko'},
+};
+
+/// 不（只）用拉丁字母的语言。两种字母并用的语言两个码都列。
+const Map<String, Set<String>> _detectedCodesOfLanguage = <String, Set<String>>{
+  'ja': <String>{'ja'},
+  'zh': <String>{'zh'},
+  'yue': <String>{'zh'},
+  'ko': <String>{'ko'},
+  'th': <String>{'th'},
+  // 西里尔
+  'ru': <String>{'ru'},
+  'uk': <String>{'ru'},
+  'be': <String>{'ru'},
+  'bg': <String>{'ru'},
+  'mk': <String>{'ru'},
+  'mn': <String>{'ru'},
+  'ky': <String>{'ru'},
+  'tg': <String>{'ru'},
+  'tt': <String>{'ru'},
+  'kk': <String>{'ru', 'en'},
+  'sr': <String>{'ru', 'en'},
+  'uz': <String>{'ru', 'en'},
+  // 阿拉伯
+  'ar': <String>{'ar'},
+  'fa': <String>{'ar'},
+  'ur': <String>{'ar'},
+  'ps': <String>{'ar'},
+  'ug': <String>{'ar'},
+  'sd': <String>{'ar'},
+  'ckb': <String>{'ar'},
+  'ku': <String>{'ar', 'en'},
+  // 判定器不认的书写系统
+  'el': <String>{},
+  'he': <String>{},
+  'yi': <String>{},
+  'hi': <String>{},
+  'mr': <String>{},
+  'ne': <String>{},
+  'bn': <String>{},
+  'pa': <String>{},
+  'gu': <String>{},
+  'ta': <String>{},
+  'te': <String>{},
+  'kn': <String>{},
+  'ml': <String>{},
+  'si': <String>{},
+  'my': <String>{},
+  'km': <String>{},
+  'lo': <String>{},
+  'bo': <String>{},
+  'ka': <String>{},
+  'hy': <String>{},
+  'am': <String>{},
 };
 
 /// 两种语言是否算「同语言」（`zh-Hans` / `zh-Hant` 等按主标签比）。

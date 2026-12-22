@@ -15,7 +15,9 @@ import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/media/image_kernels.dart';
 import 'package:fushi_engine/media/manga/import/image_size_probe.dart';
 import 'package:fushi_engine/media/manga/manga_import_events.dart';
+import 'package:fushi_engine/media/manga/manga_json_lock.dart';
 import 'package:fushi_engine/media/manga/manga_storage.dart';
+import 'package:fushi_engine/media/manga/manga_volume_update.dart';
 import 'package:fushi_engine/media/manga/mokuro_legacy_html.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
@@ -44,13 +46,33 @@ enum MangaPageSource {
 /// 暂存目录原子换到 [extractDir] 上、只回写这一行的页数（封面指针失效时一并回写）。
 /// bookKey / uid / 阅读进度 / 合集 / 标签全挂在原行上，原样保留。
 class MangaRebuildTarget {
-  const MangaRebuildTarget({required this.bookKey, required this.extractDir});
+  const MangaRebuildTarget({
+    required this.bookKey,
+    required this.extractDir,
+    this.kind = MangaRebuildKind.missingContent,
+  });
 
   /// 原行主键。
   final String bookKey;
 
   /// 原行的书目录（`extract_dir` 列，绝对路径），重建后不变。
   final String extractDir;
+
+  final MangaRebuildKind kind;
+}
+
+/// 为什么要就地重建（[MangaRebuildTarget.kind]）。
+enum MangaRebuildKind {
+  /// 书目录丢了，照原件补回来。
+  missingContent,
+
+  /// 内容还在，来源里的卷相对入库时记下的那份变了（反馈 deFNprtjZ6）：换成新版本，旧
+  /// 版本上的 OCR 结果并进新页表，按页号记的位置迁到新页号（`manga_volume_update.dart`）。
+  sourceChanged,
+
+  /// 同 [sourceChanged]，但入库时没记下来源是什么样（升级前入库 / 按书名认领的行），
+  /// 「变了」是与书里现有的页比出来的推断：新旧版本一页都对不上时不动这本书。
+  sourceChangedUnrecorded,
 }
 
 /// 已知漫画页图扩展名（mokuro 惯例）＝漫画页图共享表（基集 + `.avif`）。
@@ -351,11 +373,26 @@ class MangaImporter {
     required Directory srcDir,
     required MokuroPayload payload,
   }) {
+    final List<String> destRels = mangaDestRelsOf(<String>[
+      for (final MokuroImage page in payload.images) page.url,
+    ]);
+    for (final MokuroImage page in payload.images) {
+      final File src = mokuroPageFile(srcDir.path, page.url);
+      if (!src.existsSync()) {
+        throw MangaImportException('Missing manga page image: ${page.url}');
+      }
+    }
+    return destRels;
+  }
+
+  /// 页 [urls]（相对页图根，按页序）落进书目录后的 destRel（`images/...`）：纯路径规划，
+  /// 不碰磁盘。来源扫描也用它判「书里现有的页是不是来源现在的这些」。
+  static List<String> mangaDestRelsOf(List<String> urls) {
     final List<String> destRels = <String>[];
     final Set<String> usedDestRels = <String>{};
-    for (final MokuroImage page in payload.images) {
+    for (final String url in urls) {
       // sanitizeRelSegments 对含 `..` 的 img_path 抛 MangaImportException（防穿越红线）。
-      final List<String> segments = MangaStorage.sanitizeRelSegments(page.url);
+      final List<String> segments = MangaStorage.sanitizeRelSegments(url);
       // TIFF 页落盘成 PNG（[copyMangaArtifacts] 转码），destRel 先换好扩展名：
       // manga.json 的 url 与书目录里的文件名一致，且与同名 `.png` 页一起去重。
       if (segments.isNotEmpty && isMangaTranscodedPage(segments.last)) {
@@ -365,10 +402,6 @@ class MangaImporter {
             mangaStoredPageExtension(p.extension(last));
       }
       destRels.add(MangaStorage.uniqueDestRel(segments, usedDestRels));
-      final File src = mokuroPageFile(srcDir.path, page.url);
-      if (!src.existsSync()) {
-        throw MangaImportException('Missing manga page image: ${page.url}');
-      }
     }
     return destRels;
   }
@@ -829,6 +862,10 @@ class MangaImporter {
   /// 传空 = 允许覆盖它；中途失败 `.bak` 回滚），再回写原行的页数。封面列只在它为空、
   /// 或指着的文件在新目录里已不存在时才换成新的第一页——用户换过的封面不被覆盖。
   /// 不插行、不写「added」活动事件。
+  ///
+  /// [MangaRebuildTarget.kind] 是「来源变了」时，换上去之前先把旧版本的 OCR 结果与附属
+  /// 文件并进新版本（[carryMangaVolumeState]），换完把按页号记的位置迁到新页号
+  /// （[relocateMangaPageAnchors]）。
   static Future<String> _rebuildInPlace({
     required FushiDatabase db,
     required Directory srcDir,
@@ -853,13 +890,47 @@ class MangaImporter {
             onProgress: onProgress,
             pageSource: pageSource,
           );
-      await EpubStorage.withBookPlacementLock(() async {
+      Future<void> place() => EpubStorage.withBookPlacementLock(() async {
         EpubStorage.moveDirIntoPlace(
           srcDir: Directory(staged),
           targetDir: target.extractDir,
           liveExtractDirs: const <String>[],
         );
       });
+      final MangaPageRelocation? relocation;
+      if (target.kind == MangaRebuildKind.missingContent) {
+        relocation = null;
+        await place();
+      } else {
+        // 读旧 manga.json → 并进新版本 → 换目录整段持它的写锁：中间落盘的整卷 OCR
+        // 结果不能被旧的一份盖掉。
+        final String oldDir = target.extractDir;
+        relocation = await runExclusiveOnMangaJson(
+          p.join(oldDir, MangaStorage.kMangaJsonFileName),
+          () async {
+            final MangaPageRelocation pages =
+                await carryMangaVolumeStateInBackground(
+                  oldDir: oldDir,
+                  stagedDir: staged,
+                );
+            if (pages.related ||
+                target.kind != MangaRebuildKind.sourceChangedUnrecorded) {
+              await place();
+              return pages;
+            }
+            return null;
+          },
+        );
+        if (relocation == null) {
+          deleteWriteResidueSync(Directory(staged), WriteResidueKind.staging);
+          engineLog.logDiagnostic(
+            'MangaImporter.rebuildInPlace',
+            'no page of the source volume matches ${target.bookKey}; '
+                'library copy kept',
+          );
+          return target.bookKey;
+        }
+      }
       await writeRestoredBookMetadata(
         db: db,
         existing: row,
@@ -867,6 +938,14 @@ class MangaImporter {
         chaptersJson: row.chaptersJson,
         coverPath: artifacts.coverRel,
       );
+      if (relocation != null) {
+        await relocateMangaPageAnchors(
+          db: db,
+          bookUid: row.uid,
+          bookKey: row.bookKey,
+          pages: relocation,
+        );
+      }
       return target.bookKey;
     } catch (_) {
       try {

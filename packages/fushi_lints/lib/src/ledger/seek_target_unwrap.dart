@@ -236,8 +236,8 @@ abstract final class SeekTargetUnwrap {
       Allowance(
         'packages/fushi_audio/lib/src/audiobook/playback_coordinator.dart',
         bestKnownSink,
-        3,
-        '有声书协调器按位置判句在不在本屏、取整书句、取显示句',
+        1,
+        '有声书协调器把位置换算到句子时间轴的唯一出口（判音频在不在本屏、取整书句、取显示句都经它）',
       ),
       Allowance(
         'packages/fushi_audio/test/audiobook/playback_coordinator_test.dart',

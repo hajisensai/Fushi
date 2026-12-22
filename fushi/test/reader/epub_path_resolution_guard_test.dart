@@ -688,6 +688,7 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
         '_MangaSourceIdentity.relOf': _Use(<String>[
           r'relative(p.url.normalize(path))',
         ], _relativeKey),
+        '_localSignature': _Use(<String>[r'relative(file.path)'], _relativeKey),
         'planScanFromFileList': _Use(<String>[
           r"contains('.$ext')",
           r"contains('.$ext')",

@@ -23,6 +23,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/misc/smooth_wheel_scroll.dart'
     show OverlayChromeWheelForwarder;
+import 'package:fushi/src/utils/components/fushi_soft_keyboard.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 
 import 'package:fushi/src/focus/page_scroll_registry.dart';
@@ -1444,7 +1445,7 @@ class FushiMastheadScaffold extends StatelessWidget {
     backgroundColor: backgroundColor ?? fushiPageBackgroundColor(context),
     floatingActionButton: floatingActionButton,
     floatingActionButtonLocation: floatingActionButtonLocation,
-    bottomNavigationBar: bottomNavigationBar,
+    bottomNavigationBar: FushiKeyboardFollowingBar.wrap(bottomNavigationBar),
     body: SafeArea(
       top: false,
       bottom: false,

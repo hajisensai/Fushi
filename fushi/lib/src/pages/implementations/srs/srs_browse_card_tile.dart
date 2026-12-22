@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/anki/card_source_origin.dart'
     show formatCardSourceClock;
+import 'package:fushi/src/controls/drag_select_region.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_browse_dialogs.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
@@ -184,7 +185,9 @@ class SrsBrowseCardTile extends StatelessWidget {
   final bool current;
   final bool selecting;
   final VoidCallback onTap;
-  final VoidCallback onLongPress;
+
+  /// null = 多选中：长按归 [DragSelectRegion]（长按后滑动连选，不滑就是勾选这一行）。
+  final VoidCallback? onLongPress;
   final VoidCallback onSecondaryTap;
   final VoidCallback onToggle;
 
@@ -205,6 +208,8 @@ class SrsBrowseCardTile extends StatelessWidget {
         srsBrowseDueText(c)
       else
         t.srs_browse_count_cards(n: c.cardCount),
+      if (cardsMode && c.position != null)
+        t.srs_browse_position(n: c.position!),
       if (c.lapses >= 4) t.srs_browse_lapses(n: c.lapses),
       // 笔记类型有多个卡片类型时同一个词有多行：标出这一行是哪个卡片类型。
       if (cardsMode && c.showsTemplateName) c.templateName,
@@ -313,10 +318,13 @@ class SrsBrowseCardTile extends StatelessWidget {
               duration: fushiMotionDuration(context, FushiMotion.short),
               curve: FushiMotion.standard,
               child: selecting
-                  ? FushiCheckbox(
-                      key: ValueKey<String>('srs-browse-check-$id'),
-                      value: selected,
-                      onChanged: (_) => onToggle(),
+                  // 从勾选框按下直接拖就能连选（浏览页的 [DragSelectRegion]）。
+                  ? DragSelectHandle(
+                      child: FushiCheckbox(
+                        key: ValueKey<String>('srs-browse-check-$id'),
+                        value: selected,
+                        onChanged: (_) => onToggle(),
+                      ),
                     )
                   : const SizedBox.shrink(),
             ),

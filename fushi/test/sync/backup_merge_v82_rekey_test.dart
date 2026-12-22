@@ -101,6 +101,108 @@ void main() {
     return row.read<int>('c');
   }
 
+  test('书签标题 / 备注（v188）按编辑戳整组 LWW，位置与自动标题不动', () async {
+    Future<void> edited(
+      FushiDatabase db,
+      String bookUid, {
+      required int section,
+      String? title,
+      String? note,
+      int editedAt = 0,
+    }) => db
+        .into(db.bookmarks)
+        .insert(
+          BookmarksCompanion.insert(
+            bookUid: bookUid,
+            sectionIndex: section,
+            normCharOffset: 100,
+            label: 'auto-$section',
+            createdAt: 900,
+            charOffset: const Value(42),
+            customTitle: Value(title),
+            note: Value(note),
+            textEditedAt: Value(editedAt),
+          ),
+        );
+    final int poison = DateTime.now().millisecondsSinceEpoch + 86400000 * 365;
+    final String srcDbPath = await buildSrcDb((FushiDatabase src) async {
+      await src.insertEpubBook(book('shared', 'src-uid'));
+      // 1：本机没编辑过 → 取备份；2：备份较旧 → 留本机；3：备份是较新的「清空」；
+      // 4：备份没编辑过 → 留本机；5：备份带未来毒戳 → 不压本机；6：本机没有这条书签。
+      await edited(
+        src,
+        'src-uid',
+        section: 1,
+        title: 'S',
+        note: 's',
+        editedAt: 50,
+      );
+      await edited(
+        src,
+        'src-uid',
+        section: 2,
+        title: 'S',
+        note: 's',
+        editedAt: 50,
+      );
+      await edited(src, 'src-uid', section: 3, editedAt: 90);
+      await edited(src, 'src-uid', section: 4);
+      await edited(src, 'src-uid', section: 5, title: 'P', editedAt: poison);
+      await edited(
+        src,
+        'src-uid',
+        section: 6,
+        title: 'N',
+        note: 'n',
+        editedAt: 7,
+      );
+    });
+    final FushiDatabase target = FushiDatabase.forTesting(
+      NativeDatabase.memory(),
+    );
+    addTearDown(target.close);
+    await target.insertEpubBook(book('shared', 'tgt-uid'));
+    await edited(target, 'tgt-uid', section: 1);
+    for (final int section in <int>[2, 3, 4, 5]) {
+      await edited(
+        target,
+        'tgt-uid',
+        section: section,
+        title: 'T',
+        note: 't',
+        editedAt: 60,
+      );
+    }
+
+    Future<List<(int, String, String?, String?, int)>> rows() async =>
+        <(int, String, String?, String?, int)>[
+          for (final BookmarkRow r in await (target.select(
+            target.bookmarks,
+          )..orderBy([(t) => OrderingTerm(expression: t.sectionIndex)])).get())
+            (r.sectionIndex, r.label, r.customTitle, r.note, r.textEditedAt),
+        ];
+    const List<(int, String, String?, String?, int)> expected =
+        <(int, String, String?, String?, int)>[
+          (1, 'auto-1', 'S', 's', 50),
+          (2, 'auto-2', 'T', 't', 60),
+          (3, 'auto-3', null, null, 90),
+          (4, 'auto-4', 'T', 't', 60),
+          (5, 'auto-5', 'T', 't', 60),
+          (6, 'auto-6', 'N', 'n', 7),
+        ];
+    await attachAndMerge(target, srcDbPath);
+    expect(await rows(), expected);
+    // 同一份备份再并一次：不多出行、不改结果。
+    await attachAndMerge(target, srcDbPath);
+    expect(await rows(), expected);
+    expect(
+      (await target.select(target.bookmarks).get()).every(
+        (BookmarkRow r) => r.charOffset == 42 && r.normCharOffset == 100,
+      ),
+      isTrue,
+    );
+  });
+
   test('同 book_key 书 uid 互异：四表换键 JOIN 全部命中 target uid 行', () async {
     final String srcDbPath = await buildSrcDb((FushiDatabase src) async {
       await src.insertEpubBook(book('shared', 'src-uid-shared'));

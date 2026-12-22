@@ -14,6 +14,8 @@
   "lookup_after_mining_manga": "漫畫中製卡後",
   "lookup_after_mining_music": "音樂中製卡後",
   "lookup_after_mining_video": "影片中製卡後",
+  "lookup_audio_duck_others": "播放學習語音時降低其他音訊",
+  "lookup_audio_duck_others_hint": "播放單字發音和複習卡片音訊時降低其他應用程式的音量，播完即恢復。Fushi 正在播放有聲書、影片或音樂時不生效。",
   "lookup_audio_volume": "查詞音量",
   "lookup_block_capture": "防截屏 / 防錄屏",
   "lookup_block_capture_hint": "把查詞懸浮窗從截圖、錄屏、直播串流中排除（Windows / macOS）。關閉後，截圖、錄屏和串流即可拍到查詞懸浮窗。",
@@ -36,6 +38,7 @@
   "lookup_hover_leave_resume_hint": "懸停查詞後，滑鼠離開字幕與查詞窗即自動關閉查詞窗並繼續播放，不必再點一下",
   "lookup_idle_hint": "在上方輸入、貼上剪貼簿，或從最近查過的詞裡挑一個。",
   "lookup_idle_title": "查一個詞",
+  "lookup_overlay_unavailable": "查詞視窗沒有啟動，請重新啟動 Fushi 後再試。",
   "lookup_page_auto_show_keyboard": "進入查詞頁時自動聚焦搜尋框",
   "lookup_page_auto_show_keyboard_hint": "Opening Lookup or clearing a search puts the cursor in the search box (on phones this pops up the keyboard). When off, tap the search box to type",
   "lookup_page_hide_keyboard": "收起鍵盤",
@@ -47,5 +50,9 @@
   "lookup_popup_ui_scale_hint": "在介面大小之上單獨縮放彈出視窗內容與按鈕，彈出視窗尺寸不變",
   "lookup_recent_searches": "最近搜尋",
   "lookup_resume_restart_sentence": "查詞後從句首重播",
-  "lookup_resume_restart_sentence_hint": "When the dictionary closes, replay the looked-up sentence from its start instead of continuing mid-sentence"
+  "lookup_resume_restart_sentence_hint": "When the dictionary closes, replay the looked-up sentence from its start instead of continuing mid-sentence",
+  "lookup_selection_empty_hint": "先在其他應用程式裡選取文字再試。如果已經選取了，表示那個應用程式不讓 Fushi 讀取：複製文字後改用剪貼簿查詞。",
+  "lookup_selection_empty_title": "沒有選取文字",
+  "lookup_selection_failed_clipboard_busy": "剪貼簿正被其他應用程式佔用，請稍後再試。",
+  "lookup_selection_failed_title": "讀取選取的文字失敗"
 }

@@ -7,6 +7,7 @@ import 'package:fushi_engine/ai/agent/agent_session.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_model_pricing.dart';
+import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:test/test.dart';
 
 /// 回放固定回合的 stub 模型；记下每次收到的消息与工具表。
@@ -463,6 +464,86 @@ void main() {
         jsonEncode(json['history']),
       );
     });
+  });
+
+  group('思考块回放跟着 system / 工具表走', () {
+    AiChatTurn thinking(String id, String tool, [Map<String, Object?>? args]) =>
+        AiChatTurn(
+          text: '',
+          toolCalls: <AiChatToolCall>[_c(id, tool, args)],
+          providerContent: AiProviderContent(
+            protocol: AiWireProtocol.anthropicMessages,
+            blocks: <Map<String, Object?>>[
+              <String, Object?>{
+                'type': 'thinking',
+                'thinking': '',
+                'signature': id,
+              },
+            ],
+          ),
+        );
+    List<String> replayed(List<AiChatMessage> request) => <String>[
+      for (final AiChatMessage m in request)
+        if (m.providerContent case final AiProviderContent c)
+          c.blocks.first['signature']! as String,
+    ];
+
+    test('describe 装上工具后旧块不再回放；工具表不变时照常回放；读回存档后不回放', () async {
+      final _Llm llm = _Llm(<AiChatTurn>[
+        thinking('c1', AgentMetaTool.describe, <String, Object?>{
+          'id': 'library.map',
+        }),
+        thinking('c2', 'library.map'),
+        _reply('done'),
+      ]);
+      final _Toolbox toolbox = _Toolbox();
+      final AgentSession session = _session(llm, toolbox);
+      await session.send('look');
+
+      expect(llm.requests, hasLength(3));
+      expect(llm.toolNames[0], isNot(contains('library__map')));
+      expect(llm.toolNames[1], contains('library__map'));
+      expect(replayed(llm.requests[1]), isEmpty);
+      expect(replayed(llm.requests[2]), <String>['c2']);
+
+      final _Llm next = _Llm(<AiChatTurn>[_reply('ok')]);
+      final AgentSession restored = AgentSession.fromJson(
+        jsonDecode(jsonEncode(session.toJson())) as Map<String, Object?>,
+        llm: next,
+        toolbox: toolbox,
+        host: _Host(),
+      );
+      await restored.send('again');
+      expect(replayed(next.requests.single), isEmpty);
+    });
+  });
+
+  test('正文写到输出上限被截断：留下半截回复，后面跟一条「没写完」通知；正常结束没有', () async {
+    for (final String stop in <String>['max_tokens', 'length', 'MAX_TOKENS']) {
+      final AgentSession session = _session(
+        _Llm(<AiChatTurn>[
+          AiChatTurn(
+            text: 'half',
+            toolCalls: const <AiChatToolCall>[],
+            stopReason: stop,
+          ),
+          const AiChatTurn(
+            text: 'rest',
+            toolCalls: <AiChatToolCall>[],
+            stopReason: 'end_turn',
+          ),
+        ]),
+        _Toolbox(),
+      );
+      await session.send('write');
+      expect(session.entries[1].text, 'half');
+      expect(session.entries.last.kind, AgentEntryKind.notice);
+      expect(session.entries.last.errorCode, AgentStopCode.replyTruncated);
+
+      await session.send('continue');
+      expect(session.entries.last.kind, AgentEntryKind.assistant);
+      expect(session.entries.last.text, 'rest');
+    }
   });
 
   group('会话 token 上限 maxSessionTokens（BUG-5365）', () {

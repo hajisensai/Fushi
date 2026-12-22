@@ -18,7 +18,7 @@
   `release.yml` 加「Verify Android Dart symbols match APKs」与「Upload Android Dart symbols」（artifact `android-dart-symbols-<序号>`，
   正式 / 测试版 90 天、debug 通道 14 天，`continue-on-error`，不进 Release 资产）。
   不用 `--split-debug-info`：它连带 `--dwarf-stack-traces`，app 内 Dart 栈变 DWARF，`ui_activity_probe` 的 `who=` / `fcb=` 归因与反馈里的符号化栈全部退化；
-  本修复运行时零改动。还原流程写进 `docs/agent/build.md`「Android 崩溃 / ANR 的 Dart 符号」。
+  本修复运行时零改动。还原流程写进 `docs/agent/release.md`「Android 崩溃 / ANR 的 Dart 符号」。
 - **[x] ② 已加自动化测试** — `fushi/test/build/android_dart_symbols_guard_test.dart`：两条 release 出包后都 stash（split 循环内、按 `$platform`）、
   stash 数 = release 出包命令数、Android 出包不带 `--split-debug-info` / `--obfuscate`、核对 / 上传步骤的条件 / 顺序 / 保留期 / continue-on-error、
   脚本 ABI 映射与路径；外加 Flutter SDK 契约（Android 分支不 `--strip`、中间产物目录 `intermediates/flutter/<variant>/`），升级 Flutter 改了就红。

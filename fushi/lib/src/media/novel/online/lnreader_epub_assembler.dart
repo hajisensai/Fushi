@@ -40,7 +40,7 @@ class LnReaderEpubAssembler {
 
   static Uint8List build({
     required String title,
-    required String languageTag,
+    required String? languageTag,
     required String identifier,
     required List<LnReaderEpubChapter> chapters,
     String? author,
@@ -226,16 +226,15 @@ class LnReaderEpubAssembler {
   static String chapterXhtml({
     required String title,
     required String body,
-    required String languageTag,
+    required String? languageTag,
   }) {
     final String esc = EpubBuilder.escXml(title);
-    final String lang = EpubBuilder.escXml(languageTag);
     final String head = body.length > 400 ? body.substring(0, 400) : body;
     final bool hasHeading = RegExp(r'<h[1-3][\s>]').hasMatch(head);
     return '<?xml version="1.0" encoding="utf-8"?>\n'
         '<!DOCTYPE html>\n'
-        '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="$lang"'
-        ' lang="$lang">\n'
+        '<html xmlns="http://www.w3.org/1999/xhtml"'
+        '${EpubBuilder.languageAttributes(languageTag)}>\n'
         '<head><meta charset="utf-8"/><title>$esc</title></head>\n'
         '<body>\n'
         '<section>\n'

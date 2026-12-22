@@ -421,20 +421,24 @@ Future<SrsMediaSyncReport> srsSyncMedia({
   final List<String> markers = <String>[];
   if (await content.load(store, seed: true)) {
     report.listedRemote = true;
-    for (final SrsLocationEntry d in await location.list(folder)) {
-      if (!d.isFolder || d.name.length != 2) continue;
+    final List<String> prefixDirs = <String>[
+      for (final SrsLocationEntry d in await location.list(folder))
+        if (d.isFolder && d.name.length == 2) d.name,
+    ];
+    bool truncated = false;
+    // 发段前（uploadOnly）按单并发紧守时间预算（HBK-AUDIT-011）；完整对账要把 256 个
+    // 前缀目录列完，走并发池缩短首轮冷启动列目录耗时。
+    final int listConcurrency = uploadOnly ? 1 : kSrsSync2Concurrency;
+    await srsRunPooled(prefixDirs, listConcurrency, (String prefix) async {
       // 发段前那一步：最多 256 个前缀目录、慢云盘上每个一次往返，同样守预算（HBK-AUDIT-011）。列到一半就停：已列到的
       // 「在」照样是确认过的事实（写回日志），其余按「不知道」走逐个查；没列全就不算列举过（[content.listed]
       // 置回 false，不写「已列举」）。完整对账不在这里停：它要把列举做完才能记「已列举」，否则慢位置上每轮都列到
       // 一半、永远列不完。
       if (uploadOnly && stop()) {
-        content.listed = false;
-        report.listedRemote = false;
-        break;
+        truncated = true;
+        return;
       }
-      for (final SrsLocationEntry f in await location.list(
-        '$folder/${d.name}',
-      )) {
+      for (final SrsLocationEntry f in await location.list('$folder/$prefix')) {
         if (!f.isFolder && f.name.length == 64) {
           content.present.add(f.name);
           if (content.key != null) content.confirmedPresent.add(f.name);
@@ -445,6 +449,10 @@ Future<SrsMediaSyncReport> srsSyncMedia({
           markers.add(f.name.substring(0, 64));
         }
       }
+    });
+    if (truncated) {
+      content.listed = false;
+      report.listedRemote = false;
     }
     // 不记日志的位置：可疑标记旁边那份对象若还在，就是「在但可疑」（对象已不在的标记是孤儿，当不在处理）。
     for (final String sha in markers) {

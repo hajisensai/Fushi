@@ -34,6 +34,8 @@ import 'package:fushi/src/second_screen/companion/companion_continue.dart';
 import 'package:fushi/src/second_screen/companion/companion_library_app_data.dart';
 import 'package:fushi/src/second_screen/companion/companion_library_service.dart';
 import 'package:fushi/src/second_screen/second_screen_host.dart';
+import 'package:fushi/src/pages/implementations/srs/srs_ui.dart'
+    show SrsReviewCell;
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -93,10 +95,14 @@ Future<CompanionDailySummary> collectCompanionDailySummary(Ref ref) async {
       srsDeckListProvider.future,
     );
     if (decks != null) {
+      final SrsReviewCell review = SrsReviewCell.ofRoots(decks.decks);
       srsDue = CompanionSrsDue(
         newCount: decks.todayNew,
         learnCount: decks.todayLearn,
         reviewCount: decks.todayReview,
+        // 准备中时估计的卡没算进来，合格数也不全：都不给。
+        reviewEstimated: review.showsEstimate,
+        reviewEligible: review.pending ? null : review.eligible,
       );
     }
   }

@@ -33,8 +33,8 @@
 ///   [remaining] int? (rewinds still to come, absent = forever)}, the loop
 ///   being the player's "loop current line" mode; [abA] / [abB] int (A-B loop
 ///   points, player position ms; absent = not set, both set = looping).
-/// - Seek steps: [seekSeconds] / [longSeekSeconds] int (the page's own short
-///   / long seek step, what [VideoCompanionActions.seekStep] jumps by).
+/// - Seek steps: [seekSeconds] / [longSeekSeconds] number (the page's own
+///   short / long seek step; int when whole, else up to 3 decimals), what [VideoCompanionActions.seekStep] jumps by.
 ///   Absent (an older page): the panel falls back to [VideoCompanionActions.
 ///   seekBy] with [kVideoCompanionLegacySeekSeconds] /
 ///   [kVideoCompanionLegacyLongSeekSeconds].
@@ -183,7 +183,7 @@ class VideoCompanionSeekStepCommand {
   final Map<String, Object?> args;
 
   /// The step length the button shows.
-  final int seconds;
+  final num seconds;
 }
 
 /// The command for a short / long seek-step press: [VideoCompanionActions.
@@ -199,7 +199,7 @@ VideoCompanionSeekStepCommand videoCompanionSeekStepCommand(
       snapshot[long
           ? VideoCompanionKeys.longSeekSeconds
           : VideoCompanionKeys.seekSeconds];
-  if (reported is int && reported > 0) {
+  if (reported is num && reported.isFinite && reported > 0) {
     return VideoCompanionSeekStepCommand(
       action: VideoCompanionActions.seekStep,
       args: <String, Object?>{

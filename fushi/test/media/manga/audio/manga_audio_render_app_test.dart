@@ -330,6 +330,84 @@ void main() {
       expect(cues[1].text, 'またね');
     });
 
+    test(
+      'registerMangaAudio 原子事务：saveCues 失败时对齐与音频路径全部回滚到旧登记（BUG-6319）',
+      () async {
+        const String bookKey = 'vol-atomic';
+        await _insertBook(db, bookKey);
+        final File manifestA = File(p.join(tmp.path, 'a', 'manifest.json'));
+        final File manifestB = File(p.join(tmp.path, 'b', 'manifest.json'));
+        final MangaRenderManifest initial = MangaRenderManifest(
+          pageCount: 2,
+          lines: <MangaRenderedLine>[
+            const MangaRenderedLine(
+              lineId: 'p0b0',
+              page: 0,
+              blocks: <int>[0],
+              speaker: 'A',
+              kind: CastLineKind.spoken,
+              beatMs: 0,
+              file: 'p0b0.m4a',
+              durationMs: 1000,
+              text: '最初',
+            ),
+          ],
+        );
+        await registerMangaAudio(
+          db,
+          bookKey: bookKey,
+          manifestFile: manifestA,
+          manifest: initial,
+        );
+        final AudiobookRepository repo = AudiobookRepository(db);
+        final Audiobook before = (await repo.registrationForBook(bookKey))!;
+
+        // 在 audio_cues 插入时触发 SQLite 中止，模拟 saveCues 失败。
+        await db.customStatement(
+          'CREATE TEMP TRIGGER fail_cue_insert BEFORE INSERT ON audio_cues '
+          "BEGIN SELECT RAISE(ABORT, 'cue_boom'); END;",
+        );
+        try {
+          final MangaRenderManifest replacement = MangaRenderManifest(
+            pageCount: 2,
+            lines: <MangaRenderedLine>[
+              const MangaRenderedLine(
+                lineId: 'drama_0',
+                page: 0,
+                blocks: <int>[0],
+                speaker: '',
+                kind: CastLineKind.spoken,
+                beatMs: 0,
+                file: 'drama_00000.m4a',
+                durationMs: 2500,
+                text: '新版',
+              ),
+            ],
+            continuous: true,
+          );
+          await expectLater(
+            registerMangaAudio(
+              db,
+              bookKey: bookKey,
+              manifestFile: manifestB,
+              manifest: replacement,
+            ),
+            throwsA(anything),
+          );
+        } finally {
+          await db.customStatement('DROP TRIGGER IF EXISTS fail_cue_insert;');
+        }
+
+        final Audiobook after = (await repo.registrationForBook(bookKey))!;
+        expect(after.alignmentPath, before.alignmentPath);
+        expect(after.audioPaths, before.audioPaths);
+        final List<AudioCue> cuesAfter = await repo.cuesForBook(bookKey);
+        expect(cuesAfter, hasLength(1));
+        expect(cuesAfter.single.text, '最初');
+        expect(cuesAfter.single.endMs, 1000);
+      },
+    );
+
     test('系列：显式关联优先；否则取包含这卷的第一个合集（按合集排序；成员键 uid / bookKey 都认）', () async {
       final String uid1 = await _insertBook(db, 'vol-1');
       await _insertBook(db, 'vol-2');
@@ -622,6 +700,8 @@ void main() {
       'clip_source_missing',
       'ffmpeg_missing',
       'line_not_read',
+      'voice_failing',
+      'mostly_unvoiced',
       kMangaAudioDramaFailure,
     ]) {
       expect(

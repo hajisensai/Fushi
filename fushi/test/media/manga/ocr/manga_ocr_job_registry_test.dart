@@ -5,13 +5,17 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/manga/manga_json_writeback.dart';
 import 'package:fushi/src/media/manga/manga_ocr_background_job.dart';
 import 'package:fushi/src/media/manga/mihon/manga_page_provider.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_job_registry.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart'
     show SystemOcrUnavailableException, kSystemOcrModelUnavailableReason;
+import 'package:fushi_engine/media/manga/manga_volume_update.dart'
+    show carryMangaVolumeState;
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi_engine/ocr/manga_ocr_page_snapshot.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart' show MangaOcrPageFocus;
 import 'package:fushi_engine/ocr/manga_ocr_service_impl.dart'
     show ocrIntraOpNumThreads;
@@ -183,6 +187,7 @@ void main() {
         MangaOcrBackgroundEvent.finished(
           pagesTotal: 3,
           resultPath: resultPath,
+          sources: await MangaPageSnapshot.take(tmp.path),
           external: false,
         ),
       );
@@ -234,6 +239,11 @@ void main() {
           ],
         }),
       );
+      for (final String name in <String>['000_cover', 'p001', 'p002']) {
+        File(p.join(tmp.path, 'images', '$name.jpg'))
+          ..createSync(recursive: true)
+          ..writeAsStringSync(name);
+      }
       final MangaOcrJobRegistry registry = MangaOcrJobRegistry();
       final _FakeSource source = _FakeSource();
       final MangaOcrRunningJob running = registry.start(
@@ -245,6 +255,7 @@ void main() {
         MangaOcrBackgroundEvent.finished(
           pagesTotal: 3,
           resultPath: resultPath,
+          sources: await MangaPageSnapshot.take(tmp.path),
           external: false,
         ),
       );
@@ -264,6 +275,110 @@ void main() {
       ], reason: '页表以书的 manga.json 为准，多出的图不进页表');
       expect(texts(written), <String>['一页', '二页']);
       expect(texts(running.result!), <String>['一页', '二页']);
+    });
+
+    test('BUG-6329 识别期间书被就地换成新版本：旧图的字不写到同名新图上，并补排一轮', () async {
+      // 旧版 001=A、002=B；识别期间来源中间插了一页，后面的文件顺次改名：
+      // 001=A、002=新图、003=B。
+      void write(String root, Map<String, String> pages) {
+        for (final MapEntry<String, String> page in pages.entries) {
+          File(p.join(root, 'images', page.key))
+            ..createSync(recursive: true)
+            ..writeAsStringSync(page.value);
+        }
+        File(p.join(root, 'manga.json')).writeAsStringSync(
+          jsonEncode(<String, Object?>{
+            'pages': <Object?>[
+              for (final String name in pages.keys)
+                <String, Object?>{
+                  'url': 'images/$name',
+                  'width': 100,
+                  'height': 150,
+                  'blocks': <Object?>[],
+                },
+            ],
+          }),
+        );
+      }
+
+      final String book = p.join(tmp.path, 'book');
+      final String staged = p.join(tmp.path, 'staged');
+      write(book, <String, String>{'001.jpg': 'A', '002.jpg': 'BB'});
+      write(staged, <String, String>{
+        '001.jpg': 'A',
+        '002.jpg': 'new',
+        '003.jpg': 'BB',
+      });
+      final String bookJson = p.join(book, 'manga.json');
+      final MangaPageSnapshot sources = await MangaPageSnapshot.take(book);
+
+      final MangaOcrJobRegistry registry = MangaOcrJobRegistry();
+      final _FakeSource source = _FakeSource();
+      final _FakeSource again = _FakeSource();
+      final MangaOcrRunningJob running = registry.start(
+        job: source.job('book', book, resume: () => again.job('book', book)),
+        mangaJsonPath: bookJson,
+      );
+      // 就地更新：与 MangaImporter._rebuildInPlace 同一把锁、同一个合并。
+      await runExclusiveOnMangaJson<void>(bookJson, () async {
+        carryMangaVolumeState(oldDir: book, stagedDir: staged);
+        Directory(book).deleteSync(recursive: true);
+        Directory(staged).renameSync(book);
+      });
+      File(resultPath).writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          'pages': <Object?>[
+            for (final (String name, String text) in <(String, String)>[
+              ('001.jpg', '字A'),
+              ('002.jpg', '字B'),
+            ])
+              <String, Object?>{
+                'url': 'images/$name',
+                'width': 100,
+                'height': 150,
+                'blocks': <Object?>[
+                  <String, Object?>{
+                    'box': <int>[10, 20, 60, 120],
+                    'vertical': true,
+                    'font_size': 20,
+                    'z_index': 0,
+                    'lines': <String>[text],
+                  },
+                ],
+              },
+          ],
+        }),
+      );
+      final Future<void> done = running.events.drain<void>();
+      source.controller.add(
+        MangaOcrBackgroundEvent.finished(
+          pagesTotal: 2,
+          resultPath: resultPath,
+          sources: sources,
+          external: false,
+        ),
+      );
+      await source.controller.close();
+      await done;
+
+      final MokuroPayload written = parseMangaJson(
+        File(bookJson).readAsStringSync(),
+      );
+      expect(
+        <String>[
+          for (final MokuroImage page in written.images)
+            page.blocks.map((MokuroBlock b) => b.lines.join()).join(),
+        ],
+        <String>['字A', '', ''],
+        reason: '没换过的页照收；002 现在是另一张图，不能写上 B 的字',
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        again.controller.hasListener,
+        isTrue,
+        reason: '换过 / 新加的页没识别到：接着补一轮，不报完成了事',
+      );
+      await registry.cancelAll();
     });
 
     test('finished 在落盘之后才转发：观察者收到时文件已在盘上', () async {
@@ -286,6 +401,7 @@ void main() {
         MangaOcrBackgroundEvent.finished(
           pagesTotal: 2,
           resultPath: resultPath,
+          sources: await MangaPageSnapshot.take(tmp.path),
           external: false,
         ),
       );

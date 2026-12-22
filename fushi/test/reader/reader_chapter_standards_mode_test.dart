@@ -36,6 +36,7 @@ void main() {
         mergedImagesHtml: '<img src="a.png">',
         headStart: '<style id="fushi-cloak"></style>',
         headEnd: '<style>body{margin:0}</style>',
+        contentLanguage: 'ja',
       );
 
   int doctypeCount(String html) =>

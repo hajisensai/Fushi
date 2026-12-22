@@ -84,7 +84,8 @@ use serde_json::{Value, json};
 /// 符号、绑定在加载时就查不到，所以照规矩升版本。
 /// 10：查词捐赠分支单独增加 ffsrs_age_encrypt，未含卷 API。
 /// 11：合流后同时提供卷 API 和捐赠加密，拒绝两种不完整的旧符号集。
-pub const ABI_VERSION: i32 = 11;
+/// 12：`study` 回包 `counts` 每行加第 10 项「每日上限截断前的合格复习数」，旧库的回包没有它。
+pub const ABI_VERSION: i32 = 12;
 
 /// 钉定的 fsrs-rs 源码版本，写进参数组的 algorithmRev：crates.io `fsrs = "=7.0.0"` 包内 `.cargo_vcs_info.json`
 /// 记的发布提交（与 GitHub tag v7.0.0 的 `47b8a16f…` 是同父的两个 bump 提交，只差 Cargo.toml / Cargo.lock）。

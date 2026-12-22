@@ -108,7 +108,7 @@ sha256 + 可选 Ed25519 签名）、原子安装、每次加载重新哈希、�
 
 App 打包与 CI 备库都从登记表 `native/crates.json` 派生（五端 `required: always`；CI 的测试 job 经
 `.github/actions/host-test-libs`、Android 构建经 `.github/actions/android-native-libs`），见
-[docs/agent/build.md](../../docs/agent/build.md)「原生库登记表」。
+[docs/agent/native-libs.md](../../docs/agent/native-libs.md)「原生库登记表」。
 
 ## 许可
 

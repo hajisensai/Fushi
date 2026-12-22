@@ -96,6 +96,9 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text(path), findsOneWidget);
+      // 同一步还给出 .crx（拷到手机上的 Edge Canary 用）与局域网连接说明。
+      expect(find.text(t.browser_extension_crx_desktop_hint), findsOneWidget);
+      expect(find.text(t.browser_extension_crx_desktop_reveal), findsOneWidget);
     },
   );
 
@@ -152,6 +155,51 @@ void main() {
     await tester.tap(step5);
     await tester.pumpAndSettle();
     expect(find.text(t.browser_extension_android_keep_running), findsOneWidget);
+  });
+
+  testWidgets('Android flow: Edge Canary installs the .crx instead', (
+    WidgetTester tester,
+  ) async {
+    const String path =
+        '/storage/emulated/0/Download/Fushi/fushi-browser-extension';
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: buildBrowserExtensionInstallStepsForTest(
+              path: path,
+              serverEnabled: true,
+              hasToken: true,
+              flow: BrowserExtensionInstallFlow.android,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(AndroidExtensionBrowser.edgeCanary.displayName));
+    await tester.pumpAndSettle();
+    for (final String text in <String>[
+      t.browser_extension_edge_step_browser,
+      t.browser_extension_edge_browser_hint,
+      t.browser_extension_edge_get_browser,
+      t.browser_extension_edge_step_developer,
+      t.browser_extension_edge_step_install,
+      t.browser_extension_edge_step_pick_file,
+    ]) {
+      expect(find.text(text), findsOneWidget, reason: text);
+    }
+    expect(find.text(t.browser_extension_step_load_unpacked), findsNothing);
+    final Finder step4 = find.byKey(
+      const ValueKey<String>('browser-extension-step-3'),
+    );
+    await tester.ensureVisible(step4);
+    await tester.pumpAndSettle();
+    await tester.tap(step4);
+    await tester.pumpAndSettle();
+    expect(find.text('$path.crx'), findsOneWidget);
+    expect(find.text(t.browser_extension_edge_file_hint), findsOneWidget);
+    expect(find.text(path), findsNothing);
   });
 
   testWidgets('desktop flow keeps the browser step', (

@@ -413,8 +413,8 @@ void main() {
 
     test('键盘短 / 长步进、遥控快照与 seekStep 都读 seekSeconds / longSeekSeconds', () {
       expect(hostPage, isNot(contains('_kShortSeekMs')));
-      expect(hostPage, contains('_asbConfig.seekSeconds * 1000'));
-      expect(hostPage, contains('_asbConfig.longSeekSeconds * 1000'));
+      expect(hostPage, contains('_shortSeekMs => _asbConfig.seekMs;'));
+      expect(hostPage, contains('_longSeekMs => _asbConfig.longSeekMs;'));
       for (final String wired in <String>[
         'seekBackward: () => unawaited(_seekRelative(-_shortSeekMs))',
         'seekForward: () => unawaited(_seekRelative(_shortSeekMs))',

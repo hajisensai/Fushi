@@ -9,6 +9,8 @@ import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
+import 'package:fushi_engine/media/import/generated_book_language.dart'
+    show declaredLanguageTag;
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_web_core/fushi_web_core.dart';
 import 'package:path/path.dart' as p;
@@ -483,7 +485,7 @@ Uint8List buildWebNovelEpub(WebNovelEpubRequest request) {
   }
   return LnReaderEpubAssembler.build(
     title: request.title,
-    languageTag: snapshot.lang ?? '',
+    languageTag: declaredLanguageTag(snapshot.lang),
     identifier: webNovelBookIdentifier(snapshot.workKey ?? request.title),
     author: snapshot.author,
     chapters: chapters,
@@ -813,11 +815,13 @@ class WebNovelChapterLoader extends SerialOnlineNovelChapterLoader
               ? '${index + 1}'
               : merged.article.title,
           body: content.xhtml,
-          languageTag: next.lang ?? '',
+          languageTag: declaredLanguageTag(next.lang),
         ),
       ),
     );
-    if (package != null) await _writePackage(package, next.lang ?? '');
+    if (package != null) {
+      await _writePackage(package, declaredLanguageTag(next.lang));
+    }
     // 只重数这一章（和新续挂的占位，旧表里没有它）的字数，其余章沿用书行里的：
     // 整本重解析会逐章重读全部正文，连续追 N 章累计 O(N²)（HBK-AUDIT-040）。
     final RebuiltEpubTree reindexed = await EpubImporter.reindexExtractedBook(
@@ -974,7 +978,7 @@ class WebNovelChapterLoader extends SerialOnlineNovelChapterLoader
   /// 落盘顺序：新占位章文件 → nav → NCX → OPF。spine 以 OPF 为准，它最后写：
   /// 中途被杀只会留下一个没进 spine 的占位文件或多出一项的目录，书照样能开；
   /// 下次取这一章时（快照还没写上，BUG-4970 的那条路）补丁会重放，追加可重放。
-  Future<void> _writePackage(_PackagePatch package, String languageTag) async {
+  Future<void> _writePackage(_PackagePatch package, String? languageTag) async {
     final int? placeholder = package.placeholderNumber;
     if (placeholder != null) {
       final File file = lnReaderOnlineChapterFile(extractDir, placeholder - 1);

@@ -12,8 +12,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_cover.dart'
     show lyricVisualizerCoverProvider;
-import 'package:fushi/src/pages/implementations/music/music_cover.dart'
-    show MusicEmbeddedCoverImage;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
@@ -777,20 +775,15 @@ Rect musicBackdropCoverRect(Size canvas, Size imageSize, {double zoom = 1}) {
   );
 }
 
-/// 封面地址 → ImageProvider（委托歌词动画框架的共享封面工具 [lyricVisualizerCoverProvider]）：
-/// `http(s)://` 走全应用代理，本地文件存在才用 [FileImage]；没有封面文件时用
-/// [embeddedFromPath] 的内嵌封面（[MusicEmbeddedCoverImage]），都没有为 null（背景改用主题色 mesh）。
+/// 歌词页背景的封面图（委托歌词动画框架的共享封面工具 [lyricVisualizerCoverProvider]）；
+/// 没有封面为 null（背景改用主题色 mesh）。
 ImageProvider? musicLyricsBackdropCoverProvider(
   String? coverPath, {
   String? embeddedFromPath,
-}) {
-  final ImageProvider? file = lyricVisualizerCoverProvider(coverPath);
-  if (file != null) return file;
-  final String? embedded = embeddedFromPath;
-  return embedded == null || embedded.isEmpty
-      ? null
-      : MusicEmbeddedCoverImage(embedded);
-}
+}) => lyricVisualizerCoverProvider((
+  coverPath: coverPath,
+  embeddedFromPath: embeddedFromPath,
+));
 
 // ---------------------------------------------------------------------------
 // 组件

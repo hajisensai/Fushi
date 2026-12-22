@@ -49,6 +49,7 @@ List<FushiOp> buildLibraryArchiveOpsFor({
         database: db,
         pipeline: pipeline(),
         bookUids: await _targetUids(db, args),
+        syncMark: args.boolean(LibraryArchiveOps.syncArchive) ?? false,
       );
       return _archiveJson(result);
     },
@@ -62,7 +63,14 @@ List<FushiOp> buildLibraryArchiveOpsFor({
       final Set<String> archived = (await db.videoBooksArchivedAt(
         uids,
       )).keys.toSet();
-      await unarchiveVideoBooks(database: db, bookUids: archived);
+      // 选了同步时把请求里的全部条目交下去：本机没归档、但其他设备上标着「已归档」的
+      // （本机还有原件）也要能一起取消。
+      final bool sync = args.boolean(LibraryArchiveOps.syncUnarchive) ?? false;
+      await unarchiveVideoBooks(
+        database: db,
+        bookUids: sync ? uids : archived,
+        syncMark: sync,
+      );
       return <String, Object?>{
         'unarchived': <String>[
           for (final String uid in uids)
@@ -75,10 +83,17 @@ List<FushiOp> buildLibraryArchiveOpsFor({
     undo: OpUndo(
       capture: (OpArgs args) async {
         final FushiDatabase db = database();
+        final List<String> uids = await _targetUids(db, args);
+        final Map<String, VideoArchiveMark> marks = await db
+            .videoArchiveMarks();
         return <String, Object?>{
-          'archivedAt': await db.videoBooksArchivedAt(
-            await _targetUids(db, args),
-          ),
+          'archivedAt': await db.videoBooksArchivedAt(uids),
+          // 这次连同步标记一起取消的：撤销时把「已归档」重新同步出去。
+          if (args.boolean(LibraryArchiveOps.syncUnarchive) ?? false)
+            'sharedArchivedAt': <String, int>{
+              for (final String uid in uids)
+                if (marks[uid]?.sharedArchivedAt case final int at) uid: at,
+            },
         };
       },
       aroundRun: (Future<Object?> Function() run, Map<String, Object?> _) =>
@@ -89,7 +104,12 @@ List<FushiOp> buildLibraryArchiveOpsFor({
             before: '${(before['archivedAt'] as Map?)?.length ?? 0} 条已归档',
             after: '取消归档',
           ),
-      ownedFields: const <String>{'archivedAt'},
+      ownedFields: const <String>{'archivedAt', 'sharedArchivedAt'},
+      // 只有选了同步的那次才动过同步标记；没选的（和没有这个参数时的旧记录）只还原本机标记。
+      affectedFields: (Map<String, Object?> payload) => <String>{
+        'archivedAt',
+        if (payload.containsKey('sharedArchivedAt')) 'sharedArchivedAt',
+      },
       restore: ConditionalRestore(
         (Map<String, Object?> payload, Set<String> ownedFields) =>
             _revertUnarchive(
@@ -156,6 +176,9 @@ Map<String, Object?> _archiveJson(VideoArchiveResult r) => <String, Object?>{
 
 /// 撤销「取消归档」：按原时刻把标记放回。此刻已经又归档了（手动 / 别的撤销）的不动；
 /// 本机原件回到了盘上的（文件回来、重新导入）不放回——那是之后的事实，不覆盖。
+///
+/// 那次连同步标记一起取消的（`sharedArchivedAt`），把「已归档」按原时刻重新同步出去；同步
+/// 标记此刻已经又是「已归档」的（本机或别的设备后来又归档过）不动。
 Future<OpUndoOutcome> _revertUnarchive(
   FushiDatabase db,
   Map<String, Object?> payload, {
@@ -169,7 +192,11 @@ Future<OpUndoOutcome> _revertUnarchive(
       (payload['archivedAt'] as Map<Object?, Object?>?)
           ?.cast<String, Object?>() ??
       const <String, Object?>{};
-  if (before.isEmpty) return const OpUndoOutcome.done();
+  final Map<String, Object?> shared =
+      (payload['sharedArchivedAt'] as Map<Object?, Object?>?)
+          ?.cast<String, Object?>() ??
+      const <String, Object?>{};
+  if (before.isEmpty && shared.isEmpty) return const OpUndoOutcome.done();
 
   int restored = 0;
   final OpUndoOutcome outcome = await db.writeLockedTransaction(() async {
@@ -204,6 +231,15 @@ Future<OpUndoOutcome> _revertUnarchive(
     }
     for (final MapEntry<int, List<String>> e in byTime.entries) {
       restored += await db.markVideoBooksArchived(e.value, e.key);
+    }
+    if (shared.isNotEmpty) {
+      final Map<String, VideoArchiveMark> marks = await db.videoArchiveMarks();
+      await db.shareVideoArchiveMarks(<String, int?>{
+        for (final MapEntry<String, Object?> e in shared.entries)
+          if (e.value case final num at
+              when !(marks[e.key]?.isSharedArchived ?? false))
+            e.key: at.toInt(),
+      });
     }
     if (skipped.isEmpty) return const OpUndoOutcome.done();
     final String names = skipped.map(_wire).join('、');

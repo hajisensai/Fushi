@@ -45,6 +45,7 @@ const List<String> kWebVideoYoutubeHosts = <String>['youtube.com'];
 const List<String> kWebVideoStreamBridgeHosts = <String>[
   'tver.jp',
   'bilibili.tv',
+  'bilibili.com',
   'www.hulu.jp',
   'primevideo.com',
   'amazon.com',

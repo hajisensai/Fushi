@@ -187,3 +187,27 @@ test('CSS：Expressive 变形指示器 + 静止三点 + 生成物保留 keyframe
   const content = fs.readFileSync(path.join(__dirname, 'vendor', 'content.css'), 'utf8');
   assert.match(content, /@keyframes fushi-popup-loading-morph/);
 });
+
+// BUG-6296：应用外查词没选中文字 / 取词失败时，宿主写 window.__fushiNotice，同一个空态画那句提示。
+test('空结果：有宿主提示就画提示（转义），没有就画「没有结果」', () => {
+  const from = SRC.indexOf('if ((!entries || !entries.length) && !kanjiSection) {');
+  const end = SRC.indexOf('\n    }\n', from);
+  assert.ok(from > 0 && end > from, '切片锚失效：空结果分支');
+  const render = (notice) => {
+    const ctx = {
+      container: { innerHTML: '' }, entries: [], kanjiSection: null, t0: 0,
+      uiTextAttrs: () => '', iconSvg: () => '', _firePopupRendered() {}, _emitPopupRenderPerf() {},
+      _noResultsMessage: 'NO RESULTS', _noResultsHint: 'STALE HINT', __fushiNotice: notice,
+    };
+    ctx.window = ctx;
+    vm.createContext(ctx);
+    vm.runInContext(`${sliceFunction('function escapeHtmlAttribute(')}
+      (function () { ${SRC.slice(from, end)}\n} })();`, ctx);
+    return ctx.container.innerHTML;
+  };
+  assert.match(render(null), /NO RESULTS.*STALE HINT/);
+  const shown = render({ title: 'No text <selected>', hint: null });
+  assert.match(shown, /no-results-title">No text &lt;selected&gt;</);
+  assert.doesNotMatch(shown, /NO RESULTS|STALE HINT/);
+  assert.match(render({ title: 'T', hint: 'why' }), /no-results-hint">why</);
+});

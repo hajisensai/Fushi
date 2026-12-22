@@ -10,12 +10,17 @@
 //   · Hulu JP —— XMLHttpRequest load 旁路读响应（播放元数据带 tracks）；
 //   · Prime Video —— 捕获 GetVodPlaybackResources 请求（URL+body），原样重放一次拿
 //     timedTextUrls（TTML）。
+// 另有一类本仓自加、不来自 asbplayer：
+//   · bilibili.com（大陆站）—— fetch / XHR 旁路读播放器自己发的 `/x/player/(wbi/)v2` 响应，取
+//     data.subtitle.subtitles[]（bbjson）。只读站点已经拿到的东西：带的就是用户自己的会话，
+//     本桥不另发签名请求；未登录时站点回空清单 + need_login_subtitle，如实转成「需要登录」。
 // 红线与 netflix-bridge 相同：所有 hook 纯透传、异常绝不外泄、绝不影响站点自身播放。
 //
 // 时序竞态同 netflix-bridge：本脚本 document_start 抓字幕，content.js document_idle 才注册
 // 接收端 → 抓到的 payload 一律存档，content.js 就绪后发 {__fushiStream:'replayCues'} 整批重放。
 //
-// 验证状态（诚实标注）：Netflix/YouTube 走既有已验证路径；本文件四站点为 implemented_unverified
+// 验证状态（诚实标注）：Netflix/YouTube 走既有已验证路径；本文件各站点为 implemented_unverified
+// （bilibili.com 的响应形状在未登录状态下对真接口核对过，登录后的字幕清单没有账号可验）
 // ——提取逻辑逐行对照 asbplayer 已上线代码移植、纯函数部分有 node 单测，但本仓库开发环境无
 // 各站点账号，未做真站点端到端验证。
 (function (root, factory) {
@@ -65,6 +70,55 @@
     return out;
   }
 
+  // bilibili.com（大陆站）：播放器每次起播都会请求 `/x/player/wbi/v2`（旧版 `/x/player/v2`）。
+  function bilibiliComPlayerRequest(url) {
+    var u;
+    try { u = new URL(String(url || ''), 'https://www.bilibili.com/'); } catch (_) { return null; }
+    if (!/(^|\.)bilibili\.com$/.test(u.hostname)) return null;
+    if (!/^\/x\/player\/(wbi\/)?v2$/.test(u.pathname)) return null;
+    return { epId: u.searchParams.get('ep_id') || '' };
+  }
+  // 播放器响应 → { episode, bvid, status, tracks }；不是可用响应 → null。
+  // status：'ok' 有字幕；'login' 清单为空且站点说登录才给；'none' 这个视频没有 CC 字幕。
+  // 清单里没有地址的轨（AI 字幕还没生成）跳过：取不到的轨不列。
+  function bilibiliComEpisode(json) {
+    var data = json && json.code === 0 ? json.data : null;
+    if (!data || !data.cid) return null;
+    var subs = data.subtitle && Array.isArray(data.subtitle.subtitles) ? data.subtitle.subtitles : [];
+    var tracks = [];
+    for (var i = 0; i < subs.length; i++) {
+      var t = subs[i];
+      if (!t || typeof t.lan !== 'string' || !t.lan) continue;
+      if (typeof t.subtitle_url !== 'string' || !t.subtitle_url) continue;
+      tracks.push({
+        label: String(t.lan_doc || t.lan),
+        languageCode: t.lan.replace(/^ai-/, ''),
+        url: t.subtitle_url.replace(/^(https?:)?\/\//, 'https://'),
+        format: 'bbjson',
+      });
+    }
+    return {
+      episode: String(data.cid),
+      bvid: typeof data.bvid === 'string' ? data.bvid : '',
+      status: subs.length ? 'ok' : (data.need_login_subtitle === true ? 'login' : 'none'),
+      tracks: tracks,
+    };
+  }
+  // 这份响应属于哪个页面路径（字幕轨 key = host + path，与 fushiVideoKey 同构）。站内换视频时
+  // 响应可能先于地址栏更新：地址栏还是上一个视频就按响应自己的身份算路径。
+  // `/bangumi/play/ss<id>` 季页看不出是哪一集，站点随后可能改成 `ep<id>`，两个都登记。
+  function bilibiliComPaths(pathname, id) {
+    var p = String(pathname || '');
+    var bv = p.match(/^\/video\/(BV[0-9A-Za-z]{10})/);
+    if (bv && id.bvid && bv[1] !== id.bvid) return ['/video/' + id.bvid + '/', '/video/' + id.bvid];
+    var pgc = p.match(/^\/bangumi\/play\/(ep|ss)(\d+)/);
+    if (pgc && id.epId) {
+      if (pgc[1] === 'ss') return [p, '/bangumi/play/ep' + id.epId];
+      if (pgc[2] !== id.epId) return ['/bangumi/play/ep' + id.epId];
+    }
+    return [p];
+  }
+
   // Hulu JP（asb hulu-jp-page.ts）：播放元数据 {ref_id, tracks[]}，kind==='subtitles'。
   function huluJpTracks(value) {
     if (!value || typeof value.ref_id !== 'string' || !Array.isArray(value.tracks)) return null;
@@ -106,6 +160,7 @@
     var h = String(host || '');
     if (/(^|\.)tver\.jp$/.test(h)) return 'tver';
     if (/(^|\.)bilibili\.tv$/.test(h)) return 'bilibili';
+    if (/(^|\.)bilibili\.com$/.test(h)) return 'bilibili-com';
     if (/^www\.hulu\.jp$/.test(h)) return 'hulu-jp';
     if (/(^|\.)primevideo\.com$/.test(h)) return 'prime';
     if (/(^|\.)amazon\.(com|co\.jp|co\.uk|de|fr|it|es)$/.test(h)) return 'prime';
@@ -115,6 +170,9 @@
   return {
     tverTracks: tverTracks,
     bilibiliTracks: bilibiliTracks,
+    bilibiliComPlayerRequest: bilibiliComPlayerRequest,
+    bilibiliComEpisode: bilibiliComEpisode,
+    bilibiliComPaths: bilibiliComPaths,
     huluJpTracks: huluJpTracks,
     amazonCapture: amazonCapture,
     amazonTracks: amazonTracks,
@@ -141,21 +199,47 @@
   function post(payload) {
     try { window.postMessage(payload, '/'); } catch (_) {}
   }
-  function postCues(label, format, text) {
-    var payload = {
-      __fushiStream: 'cues',
-      path: location.pathname,
-      lang: label,
-      format: format,
-      text: text,
-    };
+  function archiveAndPost(payload) {
     archive.push(payload);
     if (archive.length > ARCHIVE_MAX) archive.shift();
     post(payload);
   }
+  function postCues(track, text, ctx) {
+    for (var i = 0; i < ctx.paths.length; i++) {
+      var payload = {
+        __fushiStream: 'cues',
+        path: ctx.paths[i],
+        lang: track.label,
+        format: track.format,
+        text: text,
+      };
+      if (track.languageCode) payload.languageCode = track.languageCode;
+      if (ctx.episode) payload.episode = ctx.episode;
+      archiveAndPost(payload);
+    }
+  }
+  // 同一路径下换了一集（bilibili 分 P 只换 `?p=`）或这一集有没有字幕：先于 cue 发出，接收端据此
+  // 清掉上一集的轨，并把「没有字幕 / 需要登录」如实显示出来。
+  function postEpisode(ctx, status) {
+    archive = archive.filter(function (p) {
+      return !(p.episode && p.episode !== ctx.episode && ctx.paths.indexOf(p.path) >= 0);
+    });
+    for (var i = 0; i < ctx.paths.length; i++) {
+      archiveAndPost({
+        __fushiStream: 'episode', path: ctx.paths[i], episode: ctx.episode, status: status,
+      });
+    }
+  }
   // 拿到轨 URL → 页面身份抓字幕原文 → 送隔离世界。best-effort，失败静默（不影响站点播放）。
-  function fetchTrack(track) {
-    if (!track || !track.url || seenUrls[track.url]) return;
+  // ctx：发起时刻的页面路径（请求期间 SPA 可能已换视频）与可选的分集身份。
+  function fetchTrack(track, ctx) {
+    if (!track || !track.url) return;
+    var seen = seenUrls[track.url];
+    if (seen) {
+      // 带分集身份的轨会随换集被接收端清掉：切回来时用留存的原文重发，不重新下载。
+      if (ctx.episode && typeof seen === 'string') postCues(track, seen, ctx);
+      return;
+    }
     // BUG-1728 同款（netflix-bridge.js）：去重标记占坑防并发、失败在 .catch 撤销允许重试；
     // 裸 fetch 不带 credentials——跨源字幕 CDN 回 ACAO:* 时带凭据请求会被 CORS 整个拒掉。
     seenUrls[track.url] = 1;
@@ -164,15 +248,20 @@
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.text();
       })
-      .then(function (text) { if (text) postCues(track.label, track.format, text); })
+      .then(function (text) {
+        if (!text) return;
+        if (ctx.episode) seenUrls[track.url] = text;
+        postCues(track, text, ctx);
+      })
       .catch(function (e) {
         delete seenUrls[track.url];
         try { console.warn('[Fushi] subtitle track fetch failed:', track.url, e); } catch (_) {}
       });
   }
-  function fetchTracks(tracks) {
+  function fetchTracks(tracks, ctx) {
     if (!tracks) return;
-    for (var i = 0; i < tracks.length; i++) fetchTrack(tracks[i]);
+    var context = ctx || { paths: [location.pathname] };
+    for (var i = 0; i < tracks.length; i++) fetchTrack(tracks[i], context);
   }
 
   window.addEventListener('message', function (e) {
@@ -285,8 +374,52 @@
     };
   }
 
+  // bilibili.com：旁路读播放器自己的 v2 响应（fetch / XHR 双通道，播放器两种都用过）。
+  function installBilibiliComHook() {
+    function onPlayerJson(req, json) {
+      var got = A.bilibiliComEpisode(json);
+      if (!got) return;
+      var ctx = {
+        paths: A.bilibiliComPaths(location.pathname, { bvid: got.bvid, epId: req.epId }),
+        episode: got.episode,
+      };
+      postEpisode(ctx, got.status);
+      fetchTracks(got.tracks, ctx);
+    }
+    var origOpen = window.XMLHttpRequest.prototype.open;
+    window.XMLHttpRequest.prototype.open = function () {
+      try {
+        var req = A.bilibiliComPlayerRequest(String(arguments[1]));
+        if (req) {
+          this.addEventListener('load', function () {
+            try {
+              var body = this.response;
+              onPlayerJson(req, typeof body === 'string' ? JSON.parse(body) : body);
+            } catch (_) {}
+          }, { once: true });
+        }
+      } catch (_) {}
+      return origOpen.apply(this, arguments);
+    };
+    var origFetch = window.fetch;
+    window.fetch = function (input) {
+      var result = origFetch.apply(this, arguments);
+      try {
+        var req = A.bilibiliComPlayerRequest(input && input.url ? input.url : String(input));
+        if (req) {
+          // clone 后读，不消耗站点自己的响应体；站点侧的拒绝由站点处理，这里只防未捕获。
+          result.then(function (r) { return r.clone().json(); })
+            .then(function (json) { onPlayerJson(req, json); })
+            .catch(function () {});
+        }
+      } catch (_) {}
+      return result;
+    };
+  }
+
   if (site === 'tver') installJsonHook(A.tverTracks);
   else if (site === 'bilibili') installJsonHook(A.bilibiliTracks);
+  else if (site === 'bilibili-com') installBilibiliComHook();
   else if (site === 'hulu-jp') installHuluJpHook();
   else if (site === 'prime') installAmazonHook();
 })();

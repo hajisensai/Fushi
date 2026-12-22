@@ -85,6 +85,7 @@ MangaPackageBusyCheck mangaAudioPackageBusyCheck(
   )) {
     null => null,
     MangaVolumeBusy.importing => t.manga_audio_package_error_importing,
+    MangaVolumeBusy.exporting => t.manga_audio_package_error_export_running,
     MangaVolumeBusy.annotating ||
     MangaVolumeBusy.rendering => t.manga_audio_package_error_busy,
   };
@@ -352,6 +353,7 @@ class _MangaAudioPackageExportPageState
       task = _tasks.start(
         kind: MangaAudioPackageTaskKind.export,
         path: out,
+        claims: mangaPackageExportClaims(plan),
         run: (MangaAudioPackageTask task) => runMangaAudioPackageExport(
           plan,
           outputPath: out,

@@ -30,6 +30,7 @@ class GalgameMetadataDraft {
     this.coverUrl,
     this.externalId,
     this.backdropUrl,
+    this.pageUrl,
   });
 
   /// 原名（bgm 的 `name` / vndb 的 main title）。
@@ -78,6 +79,9 @@ class GalgameMetadataDraft {
   /// 非暴力的横向截图；bgm / DLsite 不提供，为 null。
   final String? backdropUrl;
 
+  /// 条目页地址，只有从 [externalId] 推不出地址的源（IGDB，按 slug 寻址）才存。
+  final String? pageUrl;
+
   /// 是否一个字段都没有（adapter 拿到空壳响应时用于判定「等于没抓到」）。
   bool get isEmpty =>
       name == null &&
@@ -119,6 +123,7 @@ class GalgameMetadataDraft {
     put('coverUrl', coverUrl);
     put('externalId', externalId);
     put('backdropUrl', backdropUrl);
+    put('pageUrl', pageUrl);
     return json;
   }
 
@@ -140,6 +145,7 @@ class GalgameMetadataDraft {
       coverUrl: draftString(json['coverUrl']),
       externalId: draftString(json['externalId']),
       backdropUrl: draftString(json['backdropUrl']),
+      pageUrl: draftString(json['pageUrl']),
     );
   }
 

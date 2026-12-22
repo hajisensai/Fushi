@@ -79,7 +79,11 @@ final class DeleteEntriesChoice extends DeleteConfirmChoice {
 
 /// 只删本机原件、条目留作纪念（视频「删除文件，保留记录与封面」，用户 2026-12-17）。
 final class ArchiveFilesChoice extends DeleteConfirmChoice {
-  const ArchiveFilesChoice();
+  const ArchiveFilesChoice({this.syncMark = false});
+
+  /// 用户勾了「把归档标记同步到其他设备」（[DeleteArchiveOption.syncLabel]）。只同步标记，
+  /// 不删其他设备上的文件。
+  final bool syncMark;
 }
 
 /// 「只删文件，保留记录」这一档的文案：分段标签、说明、确认按钮。
@@ -89,6 +93,8 @@ class DeleteArchiveOption {
     required this.archiveLabel,
     required this.description,
     required this.confirmLabel,
+    this.syncLabel,
+    this.syncDescription,
   });
 
   /// 分段里「删除条目」那一档。
@@ -102,6 +108,13 @@ class DeleteArchiveOption {
 
   /// 选了「只删文件」时确认按钮的字。
   final String confirmLabel;
+
+  /// 「把归档标记同步到其他设备」勾选的标题；null = 这个入口不提供。每次都从未勾开始（默认
+  /// 只在本机），本机没有同步通道时不摆。
+  final String? syncLabel;
+
+  /// 上面那个勾选的副标题。
+  final String? syncDescription;
 }
 
 /// [showDeleteScopeConfirm] 加一档「只删文件，保留记录」（[archive]，null = 这次没有可归档
@@ -213,6 +226,9 @@ class _DeleteScopeConfirmDialogState extends State<_DeleteScopeConfirmDialog> {
   /// 选的是「只删文件，保留记录」（只在 [_DeleteScopeConfirmDialog.archive] 非 null 时可切）。
   bool _archiveMode = false;
 
+  /// 「只删文件」那一档里勾了「把归档标记同步到其他设备」。不沿用上次、也不写回记忆。
+  bool _syncArchiveMark = false;
+
   @override
   void initState() {
     super.initState();
@@ -223,8 +239,13 @@ class _DeleteScopeConfirmDialogState extends State<_DeleteScopeConfirmDialog> {
   Future<void> _confirm() async {
     if (_saving) return;
     if (_archiveMode && widget.archive != null) {
-      // 只删文件：同步范围 / 统计勾选都不适用，也不写回勾选记忆。
-      Navigator.pop(context, const ArchiveFilesChoice());
+      // 只删文件：删除范围 / 统计勾选都不适用，也不写回勾选记忆。
+      Navigator.pop(
+        context,
+        ArchiveFilesChoice(
+          syncMark: _offersArchiveSync(widget.archive!) && _syncArchiveMark,
+        ),
+      );
       return;
     }
     // 「从所有设备删除」不可撤销 → 二次确认；取消则留在本框、不写回勾选记忆。
@@ -276,6 +297,35 @@ class _DeleteScopeConfirmDialogState extends State<_DeleteScopeConfirmDialog> {
         setState(() => _archiveMode = next.first);
       },
     ),
+  );
+
+  bool _offersArchiveSync(DeleteArchiveOption archive) =>
+      widget.canSyncEverywhere && archive.syncLabel != null;
+
+  /// 「只删文件」这一档：说明 + 「把归档标记同步到其他设备」勾选（提供且有同步通道时）。
+  Widget _archiveOptions(
+    DeleteArchiveOption archive,
+    FushiDesignTokens tokens,
+  ) => Column(
+    key: const ValueKey<String>('delete-confirm-archive'),
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: <Widget>[
+      Text(archive.description, style: tokens.type.listSubtitle),
+      if (_offersArchiveSync(archive)) ...<Widget>[
+        SizedBox(height: tokens.spacing.gap),
+        FushiGroupedList(
+          children: <Widget>[
+            DeleteConfirmCheckboxRow(
+              title: archive.syncLabel!,
+              subtitle: archive.syncDescription,
+              value: _syncArchiveMark,
+              onChanged: (bool v) => setState(() => _syncArchiveMark = v),
+            ),
+          ],
+        ),
+      ],
+    ],
   );
 
   /// 删除条目这一档的勾选项（同步范围 / 本地原件 / 统计）。
@@ -375,11 +425,7 @@ class _DeleteScopeConfirmDialogState extends State<_DeleteScopeConfirmDialog> {
               child: AnimatedSwitcher(
                 duration: fushiMotionDuration(context, FushiMotion.short),
                 child: _archiveMode && widget.archive != null
-                    ? Text(
-                        widget.archive!.description,
-                        key: const ValueKey<String>('delete-confirm-archive'),
-                        style: tokens.type.listSubtitle,
-                      )
+                    ? _archiveOptions(widget.archive!, tokens)
                     : _deleteOptions(tokens),
               ),
             ),

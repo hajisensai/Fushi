@@ -20,6 +20,12 @@ import 'package:fushi_engine/foundation/managed_file_keeper.dart'
     show discardIntoManagedReclaim;
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart';
 import 'package:fushi_engine/media/audiobook/subtitle_body_anchor_remap.dart';
+import 'package:fushi_engine/media/import/generated_book_language.dart';
+import 'package:fushi_engine/models/content_language.dart'
+    show resolveContentLanguage;
+// 调用方都要组语言证据，跟着本库一起出去。
+export 'package:fushi_engine/media/import/generated_book_language.dart'
+    show BookLanguageEvidence;
 import 'package:path/path.dart' as p;
 
 /// 导入进行到哪一步（调用方翻译成文案）。
@@ -80,6 +86,10 @@ class StandaloneSubtitleBookImport {
 /// [subtitlePath] 为 null = 没有字幕（纯听书）：不解析、不落字幕文件，但仍生成一份
 /// 只有标题的正文 EPUB，阅读器才打得开；之后补字幕走 `reimportSrtBook`，它会重建正文。
 ///
+/// [language]：调用方手上的语言证据（用户选的 / 来源元数据）。正文的语言由
+/// [resolveGeneratedBookLanguage] 在它之上再看字幕文件名标记与 cue 文字定，写进正文
+/// EPUB 的 `dc:language`（= 本书的语言列）；判不出就标未知，不默认日语（BUG-6229）。
+///
 /// 字幕解析出 0 条 cue 时与对话框历史行为一致：不生成正文，仍落一条只有字幕
 /// 与音频的书（`bookKey` 为空串）。需要「0 条即失败」语义的调用方（转录产物）
 /// 自己在调用前判。
@@ -88,6 +98,7 @@ Future<StandaloneSubtitleBookImport> importStandaloneSubtitleBook({
   required SrtBookRepository repo,
   required String title,
   String? author,
+  required BookLanguageEvidence language,
   String? subtitlePath,
   bool adoptSubtitleFile = false,
   List<String> audioPaths = const <String>[],
@@ -137,6 +148,12 @@ Future<StandaloneSubtitleBookImport> importStandaloneSubtitleBook({
     }
   }
   fushiDebugPrint('[fushi-import] subtitleBook: parsed ${cues.length} cues');
+  // 正文 EPUB 的 dc:language 与 SrtBooks.language 同一个值：字幕书开着音频读时
+  // 阅读器读后者（`_applySrtBookLanguage`），卡菜单改的也是后者。
+  final String? bodyLanguage = resolveGeneratedBookLanguage(
+    language.withSourceFileName(subtitlePath),
+    sampleText: <String>[for (final AudioCue cue in cues) cue.text],
+  );
 
   String bookKey = '';
   if (cues.isNotEmpty || subtitlePath == null) {
@@ -147,6 +164,7 @@ Future<StandaloneSubtitleBookImport> importStandaloneSubtitleBook({
         uid: uid,
         title: title,
         author: author,
+        language: bodyLanguage,
         cues: cues,
         audioPaths: audioPaths,
         policy: policy,
@@ -215,7 +233,8 @@ Future<StandaloneSubtitleBookImport> importStandaloneSubtitleBook({
       ..title = title
       ..srtPath = persistedSrt
       ..importedAt = DateTime.now().millisecondsSinceEpoch
-      ..bookKey = bookKey;
+      ..bookKey = bookKey
+      ..language = bodyLanguage;
     if (persistedAudioPaths.isNotEmpty) {
       book.audioPaths = persistedAudioPaths;
     }
@@ -319,11 +338,14 @@ bool srtBookHasGeneratedBody({required String uid, required String bookKey}) =>
 /// [audioPaths]：这本书的音频文件（下标 = `AudioCue.audioFileIndex`），章节边界
 /// 由它们的内嵌章节标记 / 文件边界决定（[writeGeneratedSubtitleBodyEpub]）；没有
 /// 音频（流式书）传空。
+///
+/// [language]：正文的内容语言（[resolveGeneratedBookLanguage] 的结果，null = 未知）。
 Future<String> importGeneratedSubtitleBody({
   required FushiDatabase db,
   required String uid,
   required String title,
   String? author,
+  required String? language,
   required List<AudioCue> cues,
   required List<String> audioPaths,
   required DuplicatePolicy policy,
@@ -336,6 +358,7 @@ Future<String> importGeneratedSubtitleBody({
     await writeGeneratedSubtitleBodyEpub(
       title: title,
       author: author,
+      language: language,
       cues: cues,
       audioPaths: audioPaths,
       outputPath: epub.path,
@@ -382,6 +405,10 @@ Future<EpubBookRow?> generatedSubtitleBodyRow(
 /// （[remapSubtitleBodyAnchors]，拍板台 design-srtbook-body-rebuild-anchor-remap）：本机换
 /// 字幕、重新下载、互联收包重建都经本函数，迁移只有这一个入口。迁移失败只记日志，正文
 /// 照常算重建成功（锚点留在旧坐标，与没有迁移时一样）。
+///
+/// 正文语言沿用这本字幕书已定的语言（`SrtBooks.language`：导入时定的或用户在卡菜单里
+/// 改过的；没有时退 [row] 的语言列），新正文的 `dc:language` / `lang` 与它一致；重建不改
+/// 语言列。
 Future<bool> rebuildGeneratedSubtitleBody({
   required FushiDatabase db,
   required EpubBookRow row,
@@ -398,9 +425,14 @@ Future<bool> rebuildGeneratedSubtitleBody({
     final String extractDir = rootRegistry.localPathOrEmpty(row.extractDir);
     // 旧正文要在原子替换之前读：替换之后磁盘上只剩新正文。
     final GeneratedBodyLayout? before = await _readBodyLayout(extractDir);
+    final SrtBookRow? srt = await db.getSrtBookByUid(uid);
     await writeGeneratedSubtitleBodyEpub(
       title: title,
       author: author,
+      language: resolveContentLanguage(
+        explicit: srt?.language,
+        metadata: row.language,
+      ),
       cues: cues,
       audioPaths: audioPaths,
       outputPath: epub.path,
@@ -468,6 +500,7 @@ Future<GeneratedBodyLayout?> _readBodyLayout(String extractDir) async {
 Future<void> writeGeneratedSubtitleBodyEpub({
   required String title,
   String? author,
+  required String? language,
   required List<AudioCue> cues,
   required List<String> audioPaths,
   required String outputPath,
@@ -481,6 +514,7 @@ Future<void> writeGeneratedSubtitleBodyEpub({
     cues: cues,
     audioFiles: audioFiles,
     outputPath: outputPath,
+    language: language,
     author: author,
   );
 }

@@ -230,6 +230,12 @@ void main() {
       expect(entries, <DesktopTrayEntry>[DesktopTrayEntry.manga]);
       expect(hidden, 1);
       expect(activated, 1);
+      expect(tray.takeUserCloseGesture(), isFalse);
+      await tray.handleNativeCallForTest(
+        const MethodCall('onUserCloseGesture'),
+      );
+      expect(tray.takeUserCloseGesture(), isTrue);
+      expect(tray.takeUserCloseGesture(), isFalse, reason: '标记只管一次 close');
       tray.detach();
     });
   });

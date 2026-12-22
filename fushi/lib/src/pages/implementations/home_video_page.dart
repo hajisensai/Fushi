@@ -47,6 +47,8 @@ import 'package:fushi/src/second_screen/companion/companion_protocol.dart'
     show CompanionLibraryKind;
 import 'package:fushi/src/second_screen/companion/modules/library_companion_hook.dart';
 import 'package:fushi/src/second_screen/companion/modules/library_companion_schema.dart';
+import 'package:fushi_engine/media/video/iptv/iptv_channel_lineup.dart'
+    show isLiveIptvBook;
 import 'package:fushi_engine/media/library_enrichment/library_enrichment.dart'
     show EnrichmentJobKind, EnrichmentUnitType, retryFailedLibraryEnrichment;
 import 'package:fushi_engine/media/collections/collection_cover.dart'
@@ -109,7 +111,7 @@ import 'package:fushi/src/media/video/scraper/cover_scraper_service.dart';
 import 'package:fushi/src/media/media_cover_service.dart';
 import 'package:fushi/src/media/async_file_existence_cache.dart';
 import 'package:fushi_engine/media/video/m3u8_playlist.dart';
-import 'package:fushi/src/media/video/video_folder_collection_policy.dart';
+import 'package:fushi_engine/media/video/video_folder_collection_policy.dart';
 import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_library_intake.dart';
@@ -118,6 +120,9 @@ import 'package:fushi_engine/media/video/disc/disc_share_manifest.dart'
 import 'package:fushi/src/media/video/video_library_delete.dart';
 import 'package:fushi_engine/media/video/video_archive.dart'
     show VideoArchiveResult, videoBookArchivable;
+import 'package:fushi_engine/media/video/video_archive_sync.dart'
+    show unarchiveVideoIfOriginalPresent;
+import 'package:fushi/src/media/video/video_archive_prompt.dart';
 import 'package:fushi/src/media/video/media_server/media_server_browser.dart'
     show MediaServerBrowser, MediaServerImageKind;
 import 'package:fushi/src/media/video/media_server/media_server_images.dart'
@@ -293,7 +298,8 @@ part 'home_video/companion.part.dart';
 ///
 /// 已归档的条目（用户删了原件、留下记录与封面，`archivedAt`）没有可播的东西：所有入口
 /// 都改进它的作品详情页（封面 / 资料 / 观看记录，播放按钮写明已归档，可取消归档），不进
-/// 播放页、不弹「资源缺失」。
+/// 播放页、不弹「资源缺失」。标记可能是从别的设备同步来的，而本机原件其实在（落标记时盘没挂、
+/// 文件又放了回来）：原件优先，清掉本机标记照常播放（[unarchiveVideoIfOriginalPresent]）。
 Future<void> openLocalVideoBook({
   required BuildContext context,
   required VideoBookRepository repo,
@@ -301,7 +307,10 @@ Future<void> openLocalVideoBook({
   int? playlistCollectionId,
   bool openBlurayMenu = false,
 }) async {
-  if ((await repo.getByBookUid(bookUid))?.archivedAt != null) {
+  final VideoBookRow? row = await repo.getByBookUid(bookUid);
+  if (row != null &&
+      row.archivedAt != null &&
+      !await unarchiveVideoIfOriginalPresent(repo.database, row)) {
     if (!context.mounted) return;
     await Navigator.push(
       context,
@@ -3177,7 +3186,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
           message: t.video_library_delete_progress_removing(n: mediaCount),
         );
         try {
-          await _archiveVideos(targetUids);
+          await _archiveVideos(targetUids, syncMark: choice.syncMark);
         } finally {
           progress.close();
           _batchDeleteInFlight = false;
@@ -6088,11 +6097,17 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     archiveLabel: t.video_archive_mode_archive,
     description: t.video_archive_mode_desc,
     confirmLabel: t.video_archive_confirm_action,
+    syncLabel: t.video_archive_sync_option,
+    syncDescription: t.video_archive_sync_option_desc,
   );
 
   /// 「删除文件，保留记录与封面」：删 [bookUids] 的本机原件、条目标成已归档
   /// （[archiveVideoBooksKeepingRecord]，与控制通道 `library.video.archive` 同一方法）。
-  Future<void> _archiveVideos(Iterable<String> bookUids) async {
+  /// [syncMark] = 用户勾了把标记同步到其他设备。
+  Future<void> _archiveVideos(
+    Iterable<String> bookUids, {
+    required bool syncMark,
+  }) async {
     final AppModel appModel = ref.read(appProvider);
     final VideoArchiveResult result;
     try {
@@ -6100,6 +6115,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         database: appModel.database,
         pipeline: ref.read(downloadCenterProvider).videoDownloadPipelineService,
         bookUids: bookUids,
+        syncMark: syncMark,
       );
     } on Exception catch (e, stack) {
       ErrorLogService.instance.log('HomeVideoPage.archiveVideos', e, stack);
@@ -6116,11 +6132,20 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     reportVideoArchiveResult(result, source: 'HomeVideoPage.archiveVideos');
   }
 
-  /// 取消归档（只清标记，文件不在的条目回到「文件缺失」）。
+  /// 取消归档（只清标记，文件不在的条目回到「文件缺失」）。标记同步过的先问其他设备要不要
+  /// 一起取消（[resolveVideoUnarchiveSync]）。
   Future<void> _unarchiveVideos(Iterable<String> bookUids) async {
-    final int n = await unarchiveVideoBooks(
-      database: ref.read(appProvider).database,
+    final FushiDatabase database = ref.read(appProvider).database;
+    final bool? syncMark = await resolveVideoUnarchiveSync(
+      context,
+      database: database,
       bookUids: bookUids,
+    );
+    if (syncMark == null) return;
+    final int n = await unarchiveVideoBooks(
+      database: database,
+      bookUids: bookUids,
+      syncMark: syncMark,
     );
     if (!mounted) return;
     _refreshAfterTagChange();
@@ -6137,16 +6162,13 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     MediaCollectionRow collection,
     List<String> memberUids,
   ) async {
-    final bool ok = await showFushiConfirmDialog(
-      context: context,
-      title: t.video_archive_action,
+    final bool? syncMark = await showVideoArchiveConfirm(
+      context,
+      database: ref.read(appProvider).database,
       message: t.video_archive_confirm_message(title: collection.name),
-      confirmLabel: t.video_archive_confirm_action,
-      icon: FushiIcons.bookmarks,
-      destructive: true,
     );
-    if (!ok || !mounted) return;
-    await _archiveVideos(memberUids);
+    if (syncMark == null || !mounted) return;
+    await _archiveVideos(memberUids, syncMark: syncMark);
   }
 
   Future<void> _confirmDelete(VideoBookRow book) async {
@@ -6175,8 +6197,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     switch (choice) {
       case null:
         return;
-      case ArchiveFilesChoice():
-        await _archiveVideos(<String>[book.bookUid]);
+      case ArchiveFilesChoice(:final bool syncMark):
+        await _archiveVideos(<String>[book.bookUid], syncMark: syncMark);
         return;
       case DeleteEntriesChoice(decision: final DeleteDecision d):
         decision = d;
@@ -8015,9 +8037,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 痕迹（有位置 / 已打勾 / 有行级播放时刻）。只是「可能有继续观看」的宽判据——
   /// 合集看完一集落到下一集时，目标集自己没进度，但上一集打了勾，同样命中。
   static bool _mayHaveContinueProgress(VideoBookRow book) =>
-      book.lastPositionMs > 0 ||
-      book.completedAt != null ||
-      book.lastPlayedAt != null;
+      !isLiveIptvBook(book) &&
+      (book.lastPositionMs > 0 ||
+          book.completedAt != null ||
+          book.lastPlayedAt != null);
 
   /// 首屏继续观看卡·远端占位：大图即远端封面；点卡流播。副标题与原远端行卡
   /// 同口径（播放列表「第 N 集 · 共 M 集」，单视频「已看至 时间」）。
@@ -12171,7 +12194,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 删掉一集**从配对设备下载到本机的副本**（反馈 _sZllpFQWm / BUG-3698：iPad 上
   /// 找不到删下载副本的地方）。
   ///
-  /// 落地就是媒体库删除链（放句柄 → 删行 → 删下载下来的文件与字幕），差别只有两点：
+  /// 落地是 [deleteDownloadedPeerVideoCopy]（删前核对这一行确实是下载副本，BUG-6294），
+  /// 与媒体库删除链的差别只有两点：
   /// - 只删本机（[DeleteScope.keepLocalOnly]）：对端的原片一个字节都不碰；
   /// - **合集成员行保留**（`removeFromCollections: false`）：成员行的 entryKey 就是
   ///   对端 id，留着它这一集就退回远端集，可再流播 / 再下载；按默认把它从合集里
@@ -12191,16 +12215,11 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     final AppModel appModel = ref.read(appProvider);
     final VideoLibraryDeleteResult result;
     try {
-      result = await deleteVideoBooksWithDecision(
+      result = await deleteDownloadedPeerVideoCopy(
         repo: widget.repo,
         database: appModel.database,
         pipeline: appModel.downloadCenter.videoDownloadPipelineService,
-        bookUids: <String>[row.bookUid],
-        decision: const DeleteDecision(
-          scope: DeleteScope.keepLocalOnly,
-          deleteLocalFiles: true,
-        ),
-        removeFromCollections: false,
+        bookUid: row.bookUid,
       );
     } catch (e, stack) {
       ErrorLogService.instance.log('HomeVideoPage.deleteLocalCopy', e, stack);

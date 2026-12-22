@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart'
     show MissingPluginException, PlatformException;
 import 'package:fushi/src/media/import/external_storage_access.dart';
+import 'package:fushi/src/platform/file_picker_failure_notice.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
@@ -355,15 +356,20 @@ Future<PickedFilePath?> _detailedFallback({
 
 /// 调原生 SAF 选择器并返回真实绝对路径；null = 用户取消，或云盘/虚拟 provider
 /// 无法映射真实路径。仅用于目录；文件走带出处的 [_pickFileViaSaf]。
+///
+/// 通道出错不是取消：经 [reportFilePickerFailure] 记日志并提示用户后按「没选到」
+/// 返回 null（BUG-6284；与 [FilePickerFailureNotice] 同一个上报口）。
 Future<String?> _pickRealPathViaSaf(
   String method, [
   Map<String, Object?>? arguments,
 ]) async {
   try {
     return await FushiChannels.saf.invokeMethod<String>(method, arguments);
-  } on PlatformException {
+  } on PlatformException catch (error, stack) {
+    reportFilePickerFailure('SAF.$method', error, stack);
     return null;
-  } on MissingPluginException {
+  } on MissingPluginException catch (error, stack) {
+    reportFilePickerFailure('SAF.$method', error, stack);
     return null;
   }
 }
@@ -374,9 +380,12 @@ Future<PickedFilePath?> _pickFileViaSaf() async {
   final Object? result;
   try {
     result = await FushiChannels.saf.invokeMethod<Object?>('pickRealFile');
-  } on PlatformException {
+  } on PlatformException catch (error, stack) {
+    // 通道出错不是取消（BUG-6284），同 [_pickRealPathViaSaf]。
+    reportFilePickerFailure('SAF.pickRealFile', error, stack);
     return null;
-  } on MissingPluginException {
+  } on MissingPluginException catch (error, stack) {
+    reportFilePickerFailure('SAF.pickRealFile', error, stack);
     return null;
   }
   if (result == null) return null;

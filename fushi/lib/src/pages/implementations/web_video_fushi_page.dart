@@ -2004,11 +2004,13 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       await _mineQueue.markFailed(row.id, reason);
       return reason;
     }
-    final Object? outcome = res.outcome;
-    if (outcome is! MineOutcome) {
+    final Object? answered = res.outcome;
+    if (answered is! MineOutcome) {
       await _mineQueue.markFailed(row.id, 'no_outcome');
       return 'no_outcome';
     }
+    // 复习的后台制卡只排在内存里：等它写完再决定这一行出不出队（[MineOutcome.settled]）。
+    final MineOutcome outcome = await answered.settled();
     // 重复卡记固定标记：列表据此显示「Anki 里已有」，「全部重试」据此跳过它，
     // 否则批量重试会一遍遍重跑同一张、再撞一次重复。
     if (outcome.result == MineResult.duplicate) {
@@ -2208,6 +2210,10 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     _appModel.copyToClipboard(text);
     return true;
   }
+
+  @override
+  String? get popupBaseSentence =>
+      (_lastLookupCue ?? _controller.currentCue)?.text;
 
   /// 快捷键「复制当前台词」（_Eb0txdN4H，与视频页同口径）：正在显示的那句，句间
   /// 空隙里回落到最近查词 / 当前句。
@@ -2447,13 +2453,14 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
                             String text,
                             Rect rect,
                             List<FushiRubySpan> rubySpans,
-                            String _,
+                            String contextSentence,
                           ) => pushNestedPopup(
                             query: text,
                             selectionRect: rect,
                             controller: _popup,
                             autoRead: true,
                             rubySpans: rubySpans,
+                            contextSentence: contextSentence,
                           ),
                       onPop: _popNestedPopupAt,
                     ),
@@ -2474,9 +2481,9 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   VideoAsbplayerConfig get _asbConfig =>
       VideoAsbplayerConfig.decode(_appModel.prefsRepo.videoAsbplayerConfig);
 
-  int get _shortSeekMs => _asbConfig.seekSeconds * 1000;
+  int get _shortSeekMs => _asbConfig.seekMs;
 
-  int get _longSeekMs => _asbConfig.longSeekSeconds * 1000;
+  int get _longSeekMs => _asbConfig.longSeekMs;
 
   VideoPlayerShortcutActions _shortcutActions() {
     void noop() {}

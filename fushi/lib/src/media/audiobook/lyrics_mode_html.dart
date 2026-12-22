@@ -446,9 +446,14 @@ body.ly-themed .lyrics-container > .ly-gap {
         ? ''
         : ' font-variation-settings: $fontVariationSettings;';
 
+    // 文档语言跟本书的内容语言走（与正文章节同一判据，见 htmlLanguageTag）：原先写死
+    // `ja`，中文 / 英文书的歌词视图字形回退也按日文挑。未知时不标，不猜。
+    final String? langTag = htmlLanguageTag(contentLanguage);
+    final String htmlLangAttr = langTag == null ? '' : ' lang="$langTag"';
+
     return '''
 <!DOCTYPE html>
-<html lang="ja">
+<html$htmlLangAttr>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">

@@ -16,6 +16,7 @@ void main() {
         rawPayloadJson: '{}',
         sentence: 's',
         synchronizedVideo: true,
+        originalSentenceAudioMissed: true,
         coverBytes: Uint8List.fromList(<int>[1]),
         coverExt: 'mp4',
         sentenceAudioBytes: Uint8List.fromList(<int>[1]),
@@ -27,6 +28,7 @@ void main() {
       expect(json.containsKey('sentenceAudioExt'), isFalse);
       final parsed = ForwardedMinePayload.fromJson(json);
       expect(parsed.synchronizedVideo, isTrue);
+      expect(parsed.originalSentenceAudioMissed, isTrue);
       expect(parsed.coverBytes, <int>[1]);
       expect(parsed.sentenceAudioBytes, isNull);
     });
@@ -62,6 +64,7 @@ void main() {
         );
         final json = payload.toJson();
         expect(json.containsKey('synchronizedVideo'), isFalse);
+        expect(json.containsKey('originalSentenceAudioMissed'), isFalse);
         expect(ForwardedMinePayload.fromJson(json).synchronizedVideo, isFalse);
       },
     );

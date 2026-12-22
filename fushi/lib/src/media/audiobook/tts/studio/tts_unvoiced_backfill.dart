@@ -14,21 +14,27 @@
 /// 任务可能是之后另做别的章、被取消的一次，或者已经不在了。
 library;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:fushi_audio/fushi_audio.dart' show AudiobookStorage;
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/text/setting_map.dart';
+import 'package:fushi_engine/tts/cast/cast_setting_map.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
 import 'package:fushi_engine/tts/tts_silence.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
+import 'package:fushi_engine/tts/render/tts_unvoiced.dart'
+    show ttsFailureIsPerLine;
 import 'package:fushi_engine/tts/tts_audio_cache.dart';
 import 'package:fushi_engine/tts/tts_direction.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_retry.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
-import 'package:fushi_engine/tts/tts_reject_split.dart';
+import 'package:fushi_engine/tts/local/irodori_voice_pack.dart';
+import 'package:fushi_engine/tts/local/irodori_voice_pack_provider.dart';
 
 import 'package:fushi/src/media/audiobook/tts/irodori_voice_packs.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
@@ -260,6 +266,8 @@ Future<TtsBackfillResult> backfillTtsUnvoiced({
   required List<TtsBackfillRequest> requests,
   void Function(int done, int total)? onProgress,
   bool Function()? isCancelled,
+  @visibleForTesting
+  Future<void> Function(TtsBackfillAttempt attempt)? synthesize,
 }) async {
   final TtsServices tts = TtsServices.of(appModel.prefsRepo);
   final ({EpubBookRow row, EpubBook book})? loaded = await loadEpubForStudio(
@@ -275,7 +283,9 @@ Future<TtsBackfillResult> backfillTtsUnvoiced({
   // 与制作流程同一口径：念的文字过系列用词替换表（手动填写的念法不过）。
   final TtsBookPlan plan = ttsPlanWithSubstitutions(
     await buildStudioPlan(loaded.book, tts),
-    bundle.series?.substitutions ?? const <CastTextSubstitution>[],
+    (await SettingMap.load()).renderingTable(
+      bundle.series?.substitutions ?? const <CastTextSubstitution>[],
+    ),
     cast: bundle.cast,
     roster: bundle.series?.roster ?? kTtsNoSeriesRoster,
   );
@@ -311,15 +321,70 @@ Future<TtsBackfillResult> backfillTtsUnvoiced({
 
   final TtsAudioCache cache = await tts.cache();
   final Map<String, TtsProvider> providers = <String, TtsProvider>{};
-  final List<TtsVoicePreset> productionPresets = ttsProductionPresets(
+  late final List<TtsVoicePreset> productionPresets = ttsProductionPresets(
     tts,
     appModel,
   );
   final Map<String, TtsRenderVoice> voices = <String, TtsRenderVoice>{};
   final TtsCancelToken cancel = TtsCancelToken();
+  final IrodoriRenderWindow window = IrodoriRenderWindow(cache);
+  IrodoriRenderLine lineFor(TtsBackfillAttempt attempt) {
+    final TtsRenderVoice voice = voices[attempt.presetId] ??=
+        resolveTtsRenderVoice(
+          tts,
+          attempt.presetId,
+          presets: productionPresets,
+        );
+    final TtsProvider provider = providers[attempt.presetId] ??= voice
+        .descriptor
+        .create(voice.preset, tts.host);
+    // 与制作任务同一口径（演出参数 + 缓存键），随后排的制作任务才能直接命中这次
+    // 补回的音频，而不是按原样再合成一遍。
+    final TtsDirection direction = ttsSentenceDirection(
+      support: ttsDirectionSupportOf(provider),
+      cast: cast,
+      sentence: attempt.sentence,
+    );
+    final String key = ttsSentenceCacheKey(
+      voiceIdentity: voice.identity,
+      direction: direction,
+      text: attempt.text,
+    );
+    return (
+      key: key,
+      provider: provider,
+      text: attempt.text,
+      direction: direction,
+    );
+  }
+
+  Iterable<IrodoriRenderLine> following(int start) sync* {
+    for (final TtsBackfillAttempt attempt
+        in backfill.attempts
+            .skip(start)
+            .take(IrodoriRenderWindow.capacity - 1)) {
+      if (isCancelled?.call() ?? false) return;
+      if (ttsTextIsSilent(attempt.text) ||
+          !IrodoriPackVoiceId.isPackVoice(attempt.presetId)) {
+        continue;
+      }
+      try {
+        yield lineFor(attempt);
+      } on TtsRenderFailure {
+        // 尚未轮到的声音解析失败，留给对应句子的记账路径处理。
+        continue;
+      }
+    }
+  }
+
   int succeeded = 0;
   int failed = 0;
   final List<TtsPlanSentence> filled = <TtsPlanSentence>[];
+  // 合成耗时期间选角表 / 账本可能被渲染入库、AI 标注或制作台并发改写：这里只收
+  // 本次补回的增量，退出时在最新落盘状态上串行应用（BUG-6321）。
+  final List<void Function(TtsCast)> castDeltas = <void Function(TtsCast)>[];
+  final List<void Function(CastVoicingLedger)> ledgerDeltas =
+      <void Function(CastVoicingLedger)>[];
   try {
     for (int i = 0; i < backfill.attempts.length; i++) {
       if (isCancelled?.call() ?? false) break;
@@ -328,70 +393,77 @@ Future<TtsBackfillResult> backfillTtsUnvoiced({
       try {
         // 纯标点句（「！」）没有要念的内容：不送引擎，制作时按停顿处理，直接销账。
         if (!ttsTextIsSilent(attempt.text)) {
-          final TtsRenderVoice voice = voices[attempt.presetId] ??=
-              resolveTtsRenderVoice(
-                tts,
-                attempt.presetId,
-                presets: productionPresets,
-              );
-          final TtsProvider provider = providers[attempt.presetId] ??= voice
-              .descriptor
-              .create(voice.preset, tts.host);
-          // 与制作任务同一口径（演出参数 + 缓存键），随后排的制作任务才能直接命中这次
-          // 补回的音频，而不是按原样再合成一遍。
-          final TtsDirection direction = ttsSentenceDirection(
-            support: ttsDirectionSupportOf(provider),
-            cast: cast,
-            sentence: attempt.sentence,
-          );
-          final String key = ttsSentenceCacheKey(
-            voiceIdentity: voice.identity,
-            direction: direction,
-            text: attempt.text,
-          );
-          await ttsWithRetry(
-            () => cache.obtain(
-              key,
-              (String outputPath) => ttsSynthesizeSplittingOnReject(
-                provider,
-                attempt.text,
-                outputPath: outputPath,
-                cancel: cancel,
-                direction: direction,
+          if (synthesize != null) {
+            await synthesize(attempt);
+          } else {
+            final IrodoriRenderLine line = lineFor(attempt);
+            await ttsWithRetry(
+              () => cache.obtain(
+                line.key,
+                (String outputPath) => window.synthesize(
+                  line,
+                  outputPath: outputPath,
+                  cancel: cancel,
+                  following: () => following(i + 1),
+                ),
               ),
-            ),
-            cancel: cancel,
-          );
+              cancel: cancel,
+            );
+          }
         }
-        cast.setLineOverrides(
-          attempt.sentence.section,
-          attempt.sentence.matchStart,
-          voice: attempt.voiceOverride,
-          say: attempt.sayOverride,
+        castDeltas.add(
+          (TtsCast fresh) => fresh.setLineOverrides(
+            attempt.sentence.section,
+            attempt.sentence.matchStart,
+            voice: attempt.voiceOverride,
+            say: attempt.sayOverride,
+          ),
         );
-        ledger.resolve(attempt.lineId);
+        ledgerDeltas.add(
+          (CastVoicingLedger fresh) => fresh.resolve(attempt.lineId),
+        );
         filled.add(attempt.sentence);
         succeeded++;
       } catch (e) {
         if (e is! TtsRenderFailure && !ttsFailureIsPerLine(e)) rethrow;
-        ledger.recordFailure(
-          lineId: attempt.lineId,
-          text: attempt.text,
-          voice: attempt.presetId,
-          code: ttsUnvoicedCode(e),
-          detail: ttsUnvoicedDetail(e),
+        final DateTime at = DateTime.now();
+        final String code = ttsUnvoicedCode(e);
+        final String? detail = ttsUnvoicedDetail(e);
+        ledgerDeltas.add(
+          (CastVoicingLedger fresh) => fresh.recordFailure(
+            lineId: attempt.lineId,
+            text: attempt.text,
+            voice: attempt.presetId,
+            code: code,
+            detail: detail,
+            now: at,
+          ),
         );
         failed++;
       }
     }
     onProgress?.call(backfill.attempts.length, backfill.attempts.length);
   } finally {
+    await window.close();
     for (final TtsProvider provider in providers.values) {
       await provider.dispose();
     }
-    // 成功写进选角表的覆盖和账本要一起落盘，中途出错也不丢已补回的句子。
-    await ttsCastStoreFor(appModel).save(bookKey, cast);
-    await voicingStore.save(bookKey, ledger);
+    // 成功写进选角表的覆盖和账本按增量合并进最新落盘状态，中途出错也不丢已补回的句子，
+    // 没有增量时不写盘。
+    if (castDeltas.isNotEmpty) {
+      await ttsCastStoreFor(appModel).update(bookKey, (TtsCast fresh) {
+        for (final void Function(TtsCast) delta in castDeltas) {
+          delta(fresh);
+        }
+      });
+    }
+    if (ledgerDeltas.isNotEmpty) {
+      await voicingStore.update(bookKey, (CastVoicingLedger fresh) {
+        for (final void Function(CastVoicingLedger) delta in ledgerDeltas) {
+          delta(fresh);
+        }
+      });
+    }
   }
 
   bool queued = false;

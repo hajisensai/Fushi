@@ -40,7 +40,7 @@ import 'package:fushi_engine/media/video/video_archive.dart'
     show VideoArchiveResult, archiveVideoBooks;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
-    show LocalVideoFileDeleteHooks;
+    show LocalVideoFileDeleteHooks, isDownloadedPeerVideoCopy;
 import 'package:fushi_engine/media/video/video_work_companions.dart'
     show videoWorkCompanionBookUids;
 import 'package:fushi/src/startup/media_handle_registry.dart';
@@ -203,6 +203,38 @@ Future<VideoLibraryDeleteResult> deleteVideoBooksWithDecision({
   return (deleted: deleted, failed: failed, localFiles: report);
 }
 
+/// 「删除本机副本」：删掉 [bookUid] 这一集**从配对设备下载到本机的副本**（行 + 下载下来的
+/// 文件与字幕），对端的原片不碰；合集成员行留着（`removeFromCollections: false`），这一集
+/// 退回远端集。
+///
+/// 删之前按库里当前这一行重新核对它确实是下载副本（[isDownloadedPeerVideoCopy]），不是就
+/// 抛 [StateError]、一个字节都不动：调用方手里的行可能已经过时，而删错的是用户的原片
+/// （BUG-6294）。这一集已不在库里时删 0 行。
+Future<VideoLibraryDeleteResult> deleteDownloadedPeerVideoCopy({
+  required VideoBookRepository repo,
+  required FushiDatabase database,
+  required VideoDownloadPipelineService? pipeline,
+  required String bookUid,
+  bool compactDatabase = true,
+}) async {
+  final VideoBookRow? current = await repo.getByBookUid(bookUid);
+  if (current != null && !isDownloadedPeerVideoCopy(current)) {
+    throw StateError('$bookUid is not a downloaded copy; its file was kept');
+  }
+  return deleteVideoBooksWithDecision(
+    repo: repo,
+    database: database,
+    pipeline: pipeline,
+    bookUids: <String>[bookUid],
+    decision: const DeleteDecision(
+      scope: DeleteScope.keepLocalOnly,
+      deleteLocalFiles: true,
+    ),
+    compactDatabase: compactDatabase,
+    removeFromCollections: false,
+  );
+}
+
 /// 删本机原件的前后挂钩（「删除条目 + 同时删除本地文件」与「删除文件，保留记录」共用
 /// 同一对，顺序见库文档 ①②③④）：删前放句柄、把做种文件在下载后端标 skip，删后按归属
 /// 对账下载任务。[onReport] 收逐条删除结果。
@@ -241,10 +273,14 @@ LocalVideoFileDeleteHooks _localFileDeleteHooks({
 /// 删原件与「删除条目 + 同时删除本地文件」同一套判据、护栏与挂钩（[archiveVideoBooks]、
 /// [_localFileDeleteHooks]）：先放句柄、做种文件先标 skip，删完对账下载任务——做种中的
 /// 任务按同一条归属判据摘掉这些文件或整个作废，`deleteFiles` 的既有语义不变。
+///
+/// [syncMark] = 用户选了把「已归档」标记同步到其他设备（默认只在本机）：只同步标记，其他
+/// 设备上的文件不删，仍有原件的设备照常显示和播放（`video_archive_sync.dart`）。
 Future<VideoArchiveResult> archiveVideoBooksKeepingRecord({
   required FushiDatabase database,
   required VideoDownloadPipelineService? pipeline,
   required Iterable<String> bookUids,
+  bool syncMark = false,
 }) async {
   final List<String> requested = bookUids.toList(growable: false);
   final VideoArchiveResult result = await archiveVideoBooks(
@@ -258,18 +294,24 @@ Future<VideoArchiveResult> archiveVideoBooksKeepingRecord({
       pipeline: pipeline,
       onReport: (_) {},
     ),
+    shareMark: syncMark,
   );
   if (result.archived.isNotEmpty) database.notifyVideoLibraryChanged();
   return result;
 }
 
 /// 取消归档（手动）：只清标记，不碰文件——文件已经不在的条目随之回到「文件缺失」，
-/// 点开照常提示重新导入 / 重选文件。返回清掉标记的条数。
+/// 点开照常提示重新导入 / 重选文件。返回清掉标记的条数。[syncMark] = 其他设备上同步来的
+/// 「已归档」标记也一起取消（默认只清本机）。
 Future<int> unarchiveVideoBooks({
   required FushiDatabase database,
   required Iterable<String> bookUids,
+  bool syncMark = false,
 }) async {
-  final int changed = await database.clearVideoBooksArchived(bookUids);
+  final int changed = await database.clearVideoBooksArchived(
+    bookUids,
+    share: syncMark,
+  );
   if (changed > 0) database.notifyVideoLibraryChanged();
   return changed;
 }

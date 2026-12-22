@@ -16,6 +16,7 @@ import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
+import 'package:fushi/src/media/audiobook/audiobook_section_cue_index.dart';
 import 'package:fushi/src/media/audiobook/audiobook_jump.dart';
 import 'package:fushi/src/media/audiobook/audiobook_play_bar.dart'
     show AudiobookFollowAudioButton, AudiobookPlayFab;
@@ -209,33 +210,34 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
 
   static String _formatDuration(Duration d) => FushiTimeFormat.clockPadded(d);
 
-  /// 目录项 → 音频起点 cue 的记忆（按 cue 列表与目录的身份失效）：带锚点的条目
-  /// 要按锚点逐句换算偏移，面板每秒 tick 重建，不能每次重算。
-  final Map<int, AudioCue?> _entryCueMemo = <int, AudioCue?>{};
-  Object? _entryCueMemoCues;
-  Object? _entryCueMemoToc;
+  /// 目录各项的音频起点 cue（下标 = 目录下标），按 cue 列表与目录的身份失效：带锚点的
+  /// 条目要按锚点逐句换算偏移，面板每秒 tick 重建，不能每次重算。
+  List<AudioCue?> _entryStartCues = const <AudioCue?>[];
+  Object? _entryStartCuesSource;
+  Object? _entryStartCuesToc;
 
   /// 目录第 [i] 项在音频里的起点 cue：无锚点（或锚在章首）= 该 spine 首句；
-  /// 有锚点 = 该 spine 里锚点处及之后的第一句（HBK040）。
+  /// 有锚点 = 该 spine 里锚点处及之后的第一句（HBK040）。整份目录一次算齐。
   AudioCue? _entryStartCue(AudiobookPlayerController ctrl, int i) {
     final List<AudioCue> cues = ctrl.allBookCuesSnapshot;
-    if (!identical(cues, _entryCueMemoCues) ||
-        !identical(widget.toc, _entryCueMemoToc)) {
-      _entryCueMemo.clear();
-      _entryCueMemoCues = cues;
-      _entryCueMemoToc = widget.toc;
-    }
-    return _entryCueMemo.putIfAbsent(i, () {
-      final TtuTocEntry e = widget.toc[i];
+    if (!identical(cues, _entryStartCuesSource) ||
+        !identical(widget.toc, _entryStartCuesToc)) {
       final StudyOffset? Function(SubtitleRematchFragment)? studyOffsetOf =
           widget.cueStudyOffset;
-      if (studyOffsetOf == null) return ctrl.sectionFirstCue(e.index);
-      return ctrl.sectionCueFrom(
-        e.index,
-        StudyOffset(e.charOffsetInChapter),
-        studyOffsetOf: studyOffsetOf,
-      );
-    });
+      _entryStartCues = ctrl.sectionStartCues(<SectionCueAnchor>[
+        for (final TtuTocEntry e in widget.toc)
+          (
+            section: e.index,
+            // 没有坐标换算就分不出锚点，退回该 spine 首句。
+            from: StudyOffset(
+              studyOffsetOf == null ? 0 : e.charOffsetInChapter,
+            ),
+          ),
+      ], studyOffsetOf: studyOffsetOf ?? (_) => null);
+      _entryStartCuesSource = cues;
+      _entryStartCuesToc = widget.toc;
+    }
+    return _entryStartCues[i];
   }
 
   int? _entryStartMs(AudiobookPlayerController ctrl, int i) {

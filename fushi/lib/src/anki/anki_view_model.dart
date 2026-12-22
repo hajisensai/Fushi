@@ -11,6 +11,10 @@ import 'package:fushi/src/anki/anki_deck_reposition_runner.dart';
 import 'package:fushi/src/anki/delegating_anki_repository.dart';
 import 'package:fushi/src/anki/anki_media_dedup_runner.dart';
 import 'package:fushi/src/anki/mining_chain.dart';
+import 'package:fushi/src/anki/mining_sentence_tts_repository.dart';
+import 'package:fushi/src/creator/mining_sentence_tts.dart';
+import 'package:fushi/src/creator/mining_tts_fallback.dart'
+    show WordAudioUnavailable, reportWordAudioUnavailable;
 import 'package:fushi/src/anki/mining_loudness.dart';
 import 'package:fushi/src/anki/mining_destination_choice_anki_repository.dart'
     show MiningDestinationChoiceLayerDeps;
@@ -963,6 +967,18 @@ MiningLayerDeps _miningLayerDeps(
         tier: prefs.miningAudioQuality,
       );
     },
+    sentenceTts: MiningSentenceTtsDeps(
+      synthesizer: () => miningSentenceTtsSynthesizer(
+        prefs: ref.read(preferencesRepositoryProvider),
+        contentLanguage: appModel.effectiveLookupLanguage(),
+        dictionaryLanguages: appModel.installedDictionarySourceLanguages,
+      ),
+      reportFailure:
+          (WordAudioUnavailable e, StackTrace st, {required bool notify}) =>
+              notify
+              ? reportWordAudioUnavailable(e, st, manual: true)
+              : ErrorLogService.instance.log('MiningSentenceTts', e, st),
+    ),
     autoRepositionScheduler: (BaseAnkiRepository inner) =>
         _autoRepositionScheduler(ref, inner),
     pendingQueue: PendingQueueLayerDeps(

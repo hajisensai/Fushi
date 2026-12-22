@@ -742,6 +742,15 @@ enum EngineStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.cache,
   ),
 
+  /// 本地 AI 文本占位表，用户手工维护。
+  settingMap(
+    id: 'setting_map',
+    root: StorageRootId.support,
+    relativePath: 'setting-map.tsv',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
   /// 词典资源根 `<documents>/dictionaryResources`（每部词典一个子目录，有库行）。
   dictionaryResources(
     id: 'dictionary_resources',

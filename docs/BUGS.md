@@ -46,10 +46,18 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5533 条。点号进各自文件。
+> 共 5541 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6341](bugs/BUG-6341-remote-dictionary-empty-unreachable.md) | ✅ | ✅ | 查词服务器全部断连且本机无结果时误报未找到词条 |
+| [BUG-6293](bugs/BUG-6293-remote-manga-index-placeholder-lifecycle.md) | ✅ | ✅ | 网络漫画索引占位行的生命周期没有收口 |
+| [BUG-6292](bugs/BUG-6292-music-folder-playlist-missing-tracks.md) | ✅ | ✅ | 按目录生成歌单漏歌：按来源选曲且已登记目录不重扫 |
+| [BUG-6291](bugs/BUG-6291-karaoke-preview-tap-looks-up.md) | ✅ | ✅ | 歌词页滑动预览后点字不跳行、变成查词 |
+| [BUG-6290](bugs/BUG-6290-android-ffmpeg-session-log-retention.md) | ✅ | ✅ | Android FFmpeg 处理会话逐行保留诊断并在收尾整串复制 |
+| [BUG-6289](bugs/BUG-6289-windows-wgc-capture-init-null.md) | ✅ | ✅ | Windows WebView 捕获帧池创建失败后访问空对象 |
+| [BUG-6288](bugs/BUG-6288-ai-truncated-tool-call-executed.md) | ✅ | ✅ | AI 回复被输出上限截断时，参数残缺的工具调用照样执行 |
+| [BUG-6287](bugs/BUG-6287-audio-snapshot-rebind.md) | ✅ | ✅ | 切换配置或导入设置后仍查询上一份本地音频库 |
 | [BUG-6286](bugs/BUG-6286-feedback-link-stacked-merge.md) | ✅ | ✅ | 集成 PR 间接合入的子 PR 描述独有反馈没有登记 |
 | [BUG-6285](bugs/BUG-6285-font-family-name-as-identity.md) | ✅ | ✅ | 字体显示名被当成身份：同名的另一个文件注册被跳过 / CSS 里两个不相干文件被合成一个家族 |
 | [BUG-6284](bugs/BUG-6284-font-file-health-split-judgement.md) | ✅ | ✅ | 「字体文件能不能用」四处各判各的：字体库说无法加载，阅读器照样给它写 @font-face |

@@ -214,8 +214,8 @@ class MangaAnnotateTasks extends ChangeNotifier {
 
   final MangaAnnotateTaskRunner _runner;
 
-  /// 开始前的「这一卷别处占着」判据（应用里装的是「正在导入导出包」，见
-  /// [mangaVolumeImportBlocker]）；返回非 null 时 [start] 抛 [MangaVolumeBusyException]。
+  /// 开始前的「这一卷别处占着」判据（应用里装的是「正被导出包的导入 / 导出占着」，见
+  /// [mangaVolumePackageBlocker]）；返回非 null 时 [start] 抛 [MangaVolumeBusyException]。
   final MangaVolumeBusy? Function(String bookKey)? _blocker;
 
   /// 任务结束且 [MangaAnnotateTask.announce] 时调用（告诉用户结果）。
@@ -408,5 +408,5 @@ MangaAnnotateTasks mangaAnnotateTasksFor(AudioProductionHost appModel) =>
             Future<void> cancelled,
           ) => runMangaAnnotateRequest(appModel, request, sink, cancelled),
       onSettled: _toastSettled,
-      blocker: (String bookKey) => mangaVolumeImportBlocker(bookKey),
+      blocker: (String bookKey) => mangaVolumePackageBlocker(bookKey),
     );

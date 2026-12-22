@@ -305,7 +305,7 @@ jobs:
       # BUG-4655：--split-debug-info 把 Dart AOT 的 CodeSourceMap 换成 DWARF 栈、调试信息拆到
       # 单独目录（App.framework 约 -15 MB）。不加 --obfuscate：只多省 0.7 MB，而仓里有按
       # runtimeType.toString() 判断的代码，混淆后会坏。Dart 栈还原用 `flutter symbolize`
-      # + 下面按序号上传的 symbols（docs/agent/build.md「iOS 包体积与崩溃符号」）。
+      # + 下面按序号上传的 symbols（docs/agent/release.md「iOS 包体积与崩溃符号」）。
       - name: Build iOS release app (no codesign)
         if: ${{ success() && steps.ios_sdk.outcome == 'success' && github.event.inputs.testflight_only != 'true' && inputs.mode == 'release' }}
         id: ios_build
@@ -453,7 +453,7 @@ jobs:
           #      tool/release_sequence.sh），沿 develop 每次 push 至少涨一格，天然单调不撞号。
           #      **只认 develop**：本 workflow 的 push 也覆盖 main，但 main 的 commit 数远低于
           #      develop（序列落在 develop 早已传过的号段下面），main 快进到 develop 上已传过
-          #      的 sha 时序列完全相同，必撞 ASC 的 409 DUPLICATE（build.md「同一个 commit
+          #      的 sha 时序列完全相同，必撞 ASC 的 409 DUPLICATE（release.md「同一个 commit
           #      不能重复传 TestFlight」）；main 的 pubspec 版本线也落后于 develop。所以 main
           #      的 push 只发 GitHub Release，不传 TestFlight。
           #      （09-14 ~ 09-16 曾用定时通道 testflight-debug.yml 每 8 小时查 App Store

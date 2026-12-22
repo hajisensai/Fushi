@@ -16,6 +16,7 @@ import 'package:fushi/src/srs/donation/srs_donation_banner.dart';
 import 'package:fushi/src/srs/donation/srs_donation_client.dart';
 import 'package:fushi/src/srs/donation/srs_donation_content_recipient.dart';
 import 'package:fushi/src/srs/donation/srs_donation_eligibility.dart';
+import 'package:fushi/src/srs/donation/srs_donation_flow.dart';
 import 'package:fushi/src/srs/donation/srs_donation_page.dart';
 import 'package:fushi/src/srs/donation/srs_donation_providers.dart';
 import 'package:fushi/src/srs/srs_home_stats.dart';
@@ -24,8 +25,12 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_engine/srs/apkg/srs_donation_export.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:fushi_srs/fushi_srs.dart' show SrsDeckTree, SrsDeckView;
 import 'package:material_ui/material_ui.dart';
+import 'package:package_info_plus/package_info_plus.dart' show PackageInfo;
 
 import '../../helpers/pump_real_until.dart';
 import '../../helpers/test_platform_services.dart';
@@ -557,6 +562,449 @@ void main() {
       expect(find.text(t.srs_donation_status_legacy), findsOneWidget);
     });
   }
+
+  group('BUG-6315 / BUG-5599：异步操作中途退出捐赠页仍完成状态与偏好落盘', () {
+    const String donorId = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const String donorKey =
+        'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+
+    /// true = 用户切到了另一个 profile（捐赠身份随之换掉）。
+    final StateProvider<bool> switched = StateProvider<bool>(
+      (Ref ref) => false,
+    );
+
+    Future<
+      ({
+        PreferencesRepository prefs,
+        ProviderContainer container,
+        GlobalKey<NavigatorState> navKey,
+      })
+    >
+    pumpPushedDonationPage(
+      WidgetTester tester, {
+      required SrsDonationStatus initialStatus,
+      required Future<http.Response> Function(http.Request r) respond,
+      required List<http.Request> seen,
+      SrsDonationContentChoice initialChoice = SrsDonationContentChoice.include,
+      DateTime? initialSnoozeNow,
+      Directory? pendingDir,
+      SrsDbStore? store,
+      SrsDonationPreview? cachedPreview,
+      SrsDonationRunner? runner,
+    }) async {
+      tester.view.physicalSize = const Size(1400, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final FushiDatabase db = FushiDatabase.forTesting(
+        NativeDatabase.memory(),
+      );
+      addTearDown(db.close);
+      final PreferencesRepository prefs = PreferencesRepository(db);
+      await tester.runAsync(prefs.loadFromDb);
+      await tester.runAsync(
+        () => SrsDonationPrefs(prefs).setContentChoice(initialChoice),
+      );
+      if (initialSnoozeNow != null) {
+        await tester.runAsync(
+          () => SrsDonationPrefs(prefs).snooze(initialSnoozeNow),
+        );
+      }
+
+      final GlobalKey<NavigatorState> navKey = GlobalKey<NavigatorState>();
+      final Directory effectivePending =
+          pendingDir ??
+          Directory('${Directory.systemTemp.path}/fushi_no_such_pending_dir');
+      final Completer<SrsDbStore?> neverStore = Completer<SrsDbStore?>();
+      final DateTime now = DateTime(2026, 6, 1);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: <Override>[
+            appProvider.overrideWith((Ref ref) => _TestDonationAppModel()),
+            preferencesRepositoryProvider.overrideWithValue(prefs),
+            srsStoreProvider.overrideWith(
+              (Ref ref) => store != null
+                  ? Future<SrsDbStore?>.value(store)
+                  : neverStore.future,
+            ),
+            srsDonationPrefsProvider.overrideWith((Ref ref) {
+              ref.watch(srsDonationPrefsRevisionProvider);
+              return SrsDonationPrefs(prefs).read();
+            }),
+            srsDonationIdentityProvider.overrideWith((Ref ref) async {
+              if (ref.watch(switched)) {
+                return (donorId: 'c' * 32, donorKey: 'd' * 64);
+              }
+              return store != null
+                  ? srsDonationIdentity(store.profileUid)
+                  : (donorId: donorId, donorKey: donorKey);
+            }),
+            srsDonationStatusProvider.overrideWith(
+              () => _FixedStatus(initialStatus),
+            ),
+            srsDonationContentRecipientProvider.overrideWithValue('age1test'),
+            srsDonationClockProvider.overrideWithValue(() => now),
+            srsDonationClientProvider.overrideWithValue(
+              SrsDonationClient(
+                clientFactory: () => MockClient((http.Request r) {
+                  seen.add(r);
+                  return respond(r);
+                }),
+              ),
+            ),
+            srsDonationPendingRootProvider.overrideWithValue(
+              () async => effectivePending,
+            ),
+            if (store != null && cachedPreview != null)
+              srsDonationPreviewCacheProvider.overrideWith(
+                (Ref ref) => (
+                  profileUid: store.profileUid,
+                  fingerprint: store.contentFingerprint,
+                  preview: cachedPreview,
+                ),
+              ),
+            if (runner != null)
+              srsDonationRunnerProvider.overrideWithValue(runner),
+          ],
+          child: TranslationProvider(
+            child: MaterialApp(
+              navigatorKey: navKey,
+              theme: buildFushiThemeData(
+                scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+                textTheme: Typography.material2021().black,
+                glass: FushiGlassMaterial.off,
+                glassDesign: false,
+              ),
+              builder: (BuildContext context, Widget? child) =>
+                  FushiGlassScope(child: child!),
+              home: const Scaffold(body: SizedBox.shrink()),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      unawaited(
+        navKey.currentState!.push<void>(
+          MaterialPageRoute<void>(builder: (_) => const SrsDonationPage()),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      final ProviderContainer container = ProviderScope.containerOf(
+        navKey.currentContext!,
+        listen: false,
+      );
+      return (prefs: prefs, container: container, navKey: navKey);
+    }
+
+    testWidgets('关掉词与查词数据期间退出页面：DELETE 完成后状态与 exclude 偏好照常落盘且零报错', (
+      WidgetTester tester,
+    ) async {
+      final int errorsBefore = ErrorLogService.instance.entries.length;
+      final List<http.Request> seen = <http.Request>[];
+      final Completer<http.Response> deleteCompleter =
+          Completer<http.Response>();
+
+      final (
+        :PreferencesRepository prefs,
+        :ProviderContainer container,
+        :GlobalKey<NavigatorState> navKey,
+      ) = await pumpPushedDonationPage(
+        tester,
+        initialStatus: SrsDonationStatus.donated(
+          (
+            reviews: 1200,
+            cards: 100,
+            updatedAt: DateTime(2026),
+            legacyFormat: false,
+          ),
+          revlogFormat: true,
+          hasContent: true,
+        ),
+        seen: seen,
+        respond: (http.Request r) => deleteCompleter.future,
+      );
+
+      await tester.tap(
+        find.byKey(const ValueKey<String>('srs-donation-content-switch')),
+      );
+      await pumpRealUntil(
+        tester,
+        () => seen.length == 1,
+        what: 'DELETE .../content 已发出',
+      );
+      expect(seen.single.method, 'DELETE');
+      expect(seen.single.url.path, '/v1/srs-donations/$donorId/content');
+
+      // 请求在途时离开捐赠页（dispose ConsumerState）。
+      navKey.currentState!.pop();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(SrsDonationPage), findsNothing);
+
+      // 完成服务端删除：不得因 WidgetRef 已销毁抛 StateError，偏好与状态必须落盘。
+      deleteCompleter.complete(
+        http.Response(
+          '{"donated":true,"reviews":1200,"cards":100,"updatedAt":1000,'
+          '"format":"revlog"}',
+          200,
+        ),
+      );
+      await pumpRealUntil(
+        tester,
+        () =>
+            SrsDonationPrefs(prefs).read().contentChoice ==
+                SrsDonationContentChoice.exclude &&
+            container.read(srsDonationStatusProvider).valueOrNull?.hasContent ==
+                false,
+        what: '离页后状态与 exclude 偏好落盘',
+      );
+      expect(tester.takeException(), isNull);
+      expect(ErrorLogService.instance.entries.length, errorsBefore);
+    });
+
+    testWidgets('离开页面后又切了 profile：上一个 profile 的结果不写进新 profile 的状态与偏好', (
+      WidgetTester tester,
+    ) async {
+      final List<http.Request> seen = <http.Request>[];
+      final Completer<http.Response> deleteCompleter =
+          Completer<http.Response>();
+      final (
+        :PreferencesRepository prefs,
+        :ProviderContainer container,
+        :GlobalKey<NavigatorState> navKey,
+      ) = await pumpPushedDonationPage(
+        tester,
+        initialStatus: SrsDonationStatus.donated(
+          (
+            reviews: 1200,
+            cards: 100,
+            updatedAt: DateTime(2026),
+            legacyFormat: false,
+          ),
+          revlogFormat: true,
+          hasContent: true,
+        ),
+        seen: seen,
+        respond: (http.Request r) => deleteCompleter.future,
+      );
+      // 直接驱动 notifier：要等的是整段写流程返回，不是某个落盘的副作用。
+      bool finished = false;
+      unawaited(
+        container
+            .read(srsDonationStatusProvider.notifier)
+            .turnContentOff()
+            .whenComplete(() => finished = true),
+      );
+      await pumpRealUntil(
+        tester,
+        () => seen.length == 1,
+        what: 'DELETE .../content 已发出',
+      );
+      navKey.currentState!.pop();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      container.read(switched.notifier).state = true;
+      deleteCompleter.complete(
+        http.Response(
+          '{"donated":true,"reviews":1200,"cards":100,"updatedAt":1000,'
+          '"format":"revlog"}',
+          200,
+        ),
+      );
+      // 屏障：写流程结束时偏好与状态都已落定。
+      await pumpRealUntil(tester, () => finished, what: '写流程结束');
+      expect(
+        SrsDonationPrefs(prefs).read().contentChoice,
+        SrsDonationContentChoice.include,
+      );
+      expect(
+        container.read(srsDonationStatusProvider).valueOrNull?.hasContent,
+        isTrue,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('上传捐赠期间退出页面（BUG-5599）：完成后状态更新、snooze 清除且零报错', (
+      WidgetTester tester,
+    ) async {
+      final int errorsBefore = ErrorLogService.instance.entries.length;
+      final List<http.Request> seen = <http.Request>[];
+      final Completer<SrsDonationStatus> uploadCompleter =
+          Completer<SrsDonationStatus>();
+      bool runnerStarted = false;
+      final _FakeDonationStore store = _FakeDonationStore();
+
+      final (
+        :PreferencesRepository prefs,
+        :ProviderContainer container,
+        :GlobalKey<NavigatorState> navKey,
+      ) = await pumpPushedDonationPage(
+        tester,
+        initialStatus: const SrsDonationStatus.none(),
+        initialChoice: SrsDonationContentChoice.exclude,
+        initialSnoozeNow: DateTime(2026, 6, 1),
+        store: store,
+        cachedPreview: SrsDonationPreview(
+          reviewCount: 1500,
+          cardCount: 120,
+          firstReviewAt: DateTime(2026, 1, 1),
+        ),
+        seen: seen,
+        respond: (http.Request r) async => http.Response('{}', 200),
+        runner:
+            ({
+              required SrsDbStore store,
+              required SrsDonationClient client,
+              required String appVersion,
+              required void Function(SrsDonationPhase phase) onPhase,
+              SrsDonationContentPlan? content,
+              SrsDonationProgress? onProgress,
+              Future<Directory> Function()? tempRoot,
+              Future<Directory> Function()? pendingRoot,
+            }) {
+              runnerStarted = true;
+              onPhase(SrsDonationPhase.uploading);
+              return uploadCompleter.future;
+            },
+      );
+
+      expect(SrsDonationPrefs(prefs).read().snoozeUntil, isNotNull);
+      await tester.tap(
+        find.byKey(const ValueKey<String>('srs-donation-submit')),
+      );
+      await pumpRealUntil(tester, () => runnerStarted, what: '捐赠上传已开始');
+
+      // 上传在途时退出捐赠页。
+      navKey.currentState!.pop();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(SrsDonationPage), findsNothing);
+
+      // 完成上传：状态必须更新为 donated，snooze 必须清除，且零异常/错误日志。
+      uploadCompleter.complete(
+        SrsDonationStatus.donated((
+          reviews: 1500,
+          cards: 120,
+          updatedAt: DateTime(2026, 6, 1),
+          legacyFormat: false,
+        ), revlogFormat: true),
+      );
+      await pumpRealUntil(
+        tester,
+        () =>
+            container.read(srsDonationStatusProvider).valueOrNull?.donated ==
+                true &&
+            SrsDonationPrefs(prefs).read().snoozeUntil == null,
+        what: '离页后捐赠状态落盘且 snooze 清空',
+      );
+      expect(tester.takeException(), isNull);
+      expect(ErrorLogService.instance.entries.length, errorsBefore);
+    });
+
+    testWidgets('撤回捐赠期间退出页面：DELETE 完成后状态置 none、待补传清理且零报错', (
+      WidgetTester tester,
+    ) async {
+      final int errorsBefore = ErrorLogService.instance.entries.length;
+      final List<http.Request> seen = <http.Request>[];
+      final Completer<http.Response> withdrawCompleter =
+          Completer<http.Response>();
+      final Directory pendingDir = Directory.systemTemp.createTempSync(
+        'srs_donation_withdraw_pop_',
+      );
+      addTearDown(() {
+        if (pendingDir.existsSync()) pendingDir.deleteSync(recursive: true);
+      });
+      final File pendingFile = File(
+        '${pendingDir.path}/$donorId-1000-0.extras.json.gz',
+      )..writeAsBytesSync(<int>[1, 2, 3]);
+
+      final (
+        :PreferencesRepository prefs,
+        :ProviderContainer container,
+        :GlobalKey<NavigatorState> navKey,
+      ) = await pumpPushedDonationPage(
+        tester,
+        initialStatus: SrsDonationStatus.donated((
+          reviews: 1200,
+          cards: 100,
+          updatedAt: DateTime(2026),
+          legacyFormat: false,
+        ), revlogFormat: true),
+        pendingDir: pendingDir,
+        seen: seen,
+        respond: (http.Request r) => withdrawCompleter.future,
+      );
+      expect(prefs, isNotNull);
+
+      await tester.tap(
+        find.byKey(const ValueKey<String>('srs-donation-withdraw')),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.text(t.srs_donation_withdraw).last);
+      await pumpRealUntil(
+        tester,
+        () => seen.length == 1,
+        what: 'DELETE 撤回请求已发出',
+      );
+      expect(seen.single.method, 'DELETE');
+      expect(seen.single.url.path, '/v1/srs-donations/$donorId');
+
+      // 撤回在途时退出捐赠页。
+      navKey.currentState!.pop();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(SrsDonationPage), findsNothing);
+
+      // 完成撤回：状态置 none，待补传文件被清理，且零异常/错误日志。
+      withdrawCompleter.complete(http.Response('{}', 200));
+      await pumpRealUntil(
+        tester,
+        () =>
+            container.read(srsDonationStatusProvider).valueOrNull?.donated ==
+                false &&
+            !pendingFile.existsSync(),
+        what: '离页后撤回状态与待补传清理完成',
+      );
+      expect(tester.takeException(), isNull);
+      expect(ErrorLogService.instance.entries.length, errorsBefore);
+    });
+  });
+}
+
+class _TestDonationAppModel extends AppModel {
+  _TestDonationAppModel() : super(testPlatformServices());
+
+  @override
+  PackageInfo get packageInfo => PackageInfo(
+    appName: 'Fushi',
+    packageName: 'app.fushi',
+    version: '2.0.0',
+    buildNumber: '1',
+  );
+}
+
+class _FakeDonationStore implements SrsDbStore {
+  @override
+  String get profileUid => 'test-profile-uid';
+
+  @override
+  String get contentFingerprint => 'test-fingerprint';
+
+  @override
+  Stream<SrsStoreChange> get changes => const Stream<SrsStoreChange>.empty();
+
+  @override
+  Future<SrsDeckTree> deckTree() async => SrsDeckTree(const <SrsDeckView>[]);
+
+  @override
+  Future<Map<String, String>> donationExcludedCardNotes() async =>
+      const <String, String>{};
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 /// 横幅放进一个带 Material 祖先的页面里。

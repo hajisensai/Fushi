@@ -29,6 +29,7 @@ import 'package:fushi/src/models/dictionary_repository.dart'
     show DictionaryRepository;
 import 'package:fushi/src/dictionary/recommended_dictionary_installer.dart';
 import 'package:fushi/src/ops/ctl_dictionary_json.dart';
+import 'package:fushi/src/ops/ctl_write_outcome.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -839,7 +840,19 @@ class _CtlDictionaryUpdateJobs {
     );
     if (wait) {
       await run;
-      return record;
+      int done = 0;
+      int failed = 0;
+      for (final Map<String, Object?> item in results) {
+        switch (item['status']) {
+          case 'failed' || 'checkFailed':
+            failed++;
+          case 'cancelled':
+            break;
+          default:
+            done++;
+        }
+      }
+      return ctlBatchOutcome(record, done: done, failed: failed);
     }
     unawaited(
       run.catchError((Object e, StackTrace stack) {

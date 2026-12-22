@@ -103,7 +103,7 @@ void main() {
         showMiningTtsFallbackVoicePicker(
           host,
           services,
-          current: miningTtsFallbackVoiceOf(prefs),
+          current: miningTtsFallbackVoiceOf(prefs, contentLanguage: null),
         );
     await tester.pumpAndSettle();
 
@@ -128,7 +128,7 @@ void main() {
     expect(prefs.values[kMiningTtsFallbackVoicePref], 'preset:edge1');
     expect(
       miningTtsFallbackSummary(
-        choice: miningTtsFallbackVoiceOf(prefs),
+        choice: miningTtsFallbackVoiceOf(prefs, contentLanguage: null),
         presets: services.store.loadPresets(),
         descriptorOf: (String id) => services.registry[id],
         systemEngineName: systemTtsEngineName(),
@@ -163,5 +163,30 @@ void main() {
     expect(summary('ja'), system);
     prefs.values[kMiningTtsFallbackVoicePref] = 'none';
     expect(summary('en'), t.models_tts_fallback_off);
+  });
+
+  test('通用兜底声音一行只显示通用值，不显示当前查词语言的专用声音', () async {
+    final _MemoryPrefs prefs = _MemoryPrefs();
+    String summary() => ttsFallbackVoiceSettingSummary(
+      prefs: prefs,
+      lookupLanguage: 'ja',
+      presets: const <TtsVoicePreset>[],
+      descriptorOf: (_) => null,
+      systemEngineName: 'Engine',
+    );
+    final String system = '${t.audiobook_tts_provider_system} · Engine';
+
+    // 通用没设过、日语有专用声音：查词会出声，不再说「查词默认不兜底」。
+    await setTtsLanguageVoice(prefs, 'ja', const MiningTtsFallbackVoice.none());
+    expect(summary(), system);
+
+    // 改通用值，副标题跟着变。
+    await setMiningTtsFallbackVoice(prefs, const MiningTtsFallbackVoice.none());
+    await setTtsLanguageVoice(
+      prefs,
+      'ja',
+      const MiningTtsFallbackVoice.system(),
+    );
+    expect(summary(), t.models_tts_fallback_off);
   });
 }

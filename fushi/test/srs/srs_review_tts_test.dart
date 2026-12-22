@@ -259,6 +259,7 @@ void main() {
       final List<SrsReviewTts> written = <SrsReviewTts>[];
       int cacheBytes = 3 * 1024 * 1024;
       int clears = 0;
+      String sentenceVoice = 'Not set';
       await tester.pumpWidget(
         TranslationProvider(
           child: MaterialApp(
@@ -277,6 +278,9 @@ void main() {
                   onChanged: written.add,
                   voiceSummary: () => 'System voice',
                   pickVoice: (BuildContext context) async {},
+                  sentenceVoiceSummary: () => sentenceVoice,
+                  pickSentenceVoice: (BuildContext context) async =>
+                      sentenceVoice = 'Kokoro',
                   cacheBytes: () async => cacheBytes,
                   clearCache: () async {
                     clears++;
@@ -310,6 +314,18 @@ void main() {
       await tester.pumpAndSettle();
       expect(written.last.speakSelection, isFalse);
       expect(written.last.templateTags, isFalse, reason: '前一项改动保留');
+
+      final Finder sentence = find.byKey(
+        const ValueKey<String>('srs-review-tts-sentence-voice'),
+      );
+      await tester.ensureVisible(sentence);
+      await tester.tap(sentence);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: sentence, matching: find.text('Kokoro')),
+        findsOneWidget,
+        reason: '例句声音单独选，选完摘要刷新',
+      );
 
       final Finder clear = find.byKey(
         const ValueKey<String>('srs-review-tts-clear-cache'),

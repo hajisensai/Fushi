@@ -43,6 +43,8 @@ const List<String> _uiPathFiles = <String>[
   'fushi/lib/src/media/video/video_resource_check.dart',
   'fushi/lib/src/media/video/video_screenshot_filename.dart',
   'fushi/lib/src/media/video/subtitle_embedded_fonts.dart',
+  // 归档标记落地：同步收尾与打开入口都在 UI / host isolate 上跑，逐条看用户的原件（BUG-3756 同类）。
+  'packages/fushi_engine/lib/media/video/video_archive_sync.dart',
 ];
 
 /// 第 2 层的扫描范围。
@@ -80,6 +82,9 @@ const Map<String, String> _boundedProbeCallers = <String, String>{
   'packages/fushi_engine/lib/media/video/media_path_probe.dart': '探测本身的定义',
   'packages/fushi_engine/lib/media/video/video_member_file.dart':
       'probeVideoMember / probeLocalMediaFile 的定义（转调 probeMediaPath）',
+  'packages/fushi_engine/lib/media/video/video_archive_sync.dart':
+      '归档标记落地：卷没答复就这一轮不判、下一轮同步再看；打开已归档条目前的「原件其实在不在」'
+      '同起播前预检，不让打开干等',
   'fushi/lib/src/media/video/video_thumbnail_preview_controller.dart':
       '进度条悬停缩略图取帧：拿不到就只显时间戳，卷恢复后自动再起',
   'fushi/lib/src/media/video/video_resource_check.dart':
@@ -87,7 +92,7 @@ const Map<String, String> _boundedProbeCallers = <String, String>{
 };
 
 final RegExp _boundedProbeCall = RegExp(
-  r'(?<![\w$])(probeMediaPath|probeVideoMember|probeLocalMediaFile)\s*\(',
+  r'(?<![\w$])(probeMediaPath|probeMediaDirectory|probeVideoMember|probeLocalMediaFile)\s*\(',
 );
 
 /// 第 3 层判据：[source]（注释与字符串已遮罩）里对有界三态探测的调用。

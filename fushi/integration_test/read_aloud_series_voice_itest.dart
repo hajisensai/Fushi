@@ -256,7 +256,7 @@ void main() {
             name: 'TTS TW',
           ),
         ]);
-        await tts.store.setActivePresetId(_jpVoice);
+        await tts.store.setActivePresetId(_jpVoice, selected: true);
         await tts.store.saveMediaVoices(TtsMediaVoices());
 
         // 书：日文 1、中文 1、中文 4 进同一个合集；另一本中文书不进合集。

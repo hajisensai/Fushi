@@ -22,6 +22,7 @@ import 'package:fushi/src/media/source_library/add_local_folder_source.dart';
 import 'package:fushi/src/media/source_library/source_library_removal.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/ops/ctl_write_outcome.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_scrape_sections.dart'
     show MusicStoredRecording, decodeMusicStoredRecordings;
@@ -482,14 +483,19 @@ List<CtlRoute> buildMusicCtlRoutesFor({
         final MusicScrapeMetaRow? meta = await database().getMusicScrapeMeta(
           track.trackUid,
         );
-        return <String, Object?>{
-          'uid': track.trackUid,
-          'status': outcome.status,
-          if (outcome.error != null) 'error': '${outcome.error}',
-          'identification': meta == null
-              ? <String, Object?>{'status': 'none'}
-              : _identificationJson(meta),
-        };
+        return ctlWriteOutcome(
+          <String, Object?>{
+            'uid': track.trackUid,
+            'status': outcome.status,
+            if (outcome.error != null) 'error': '${outcome.error}',
+            'identification': meta == null
+                ? <String, Object?>{'status': 'none'}
+                : _identificationJson(meta),
+          },
+          failed:
+              outcome.status == MusicScrapeStatus.error ||
+              outcome.error != null,
+        );
       },
       availability: music,
       availabilityFor: gates.writes,

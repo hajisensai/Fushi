@@ -6,9 +6,16 @@ import 'package:crypto/crypto.dart' show sha256;
 import 'package:external_path/external_path.dart';
 import 'package:flutter/services.dart' show AssetManifest, ByteData, rootBundle;
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/lookup/browser_extension_copy.dart';
+import 'package:fushi/src/lookup/browser_extension_crx.dart';
 import 'package:fushi/src/startup/test_environment.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
+    show
+        readAtomicallyWrittenTextFile,
+        readAtomicallyWrittenTextFileIfExists,
+        writeTextFileAtomically;
 
 /// TODO-1000：浏览器扩展「安装助手」。自建 MV3 扩展没有真·一键（浏览器封了商店外侧载），
 /// 助手把随 app 打包的扩展解压到磁盘 + 给出「开发者模式 → 加载已解压 → 粘贴路径」引导。
@@ -40,6 +47,25 @@ String browserExtensionsPageUrl(BrowserKind kind) {
     case BrowserKind.opera:
       return 'opera://extensions';
   }
+}
+
+/// 安卓上能装本扩展的浏览器。两家装法不同：Vivaldi 从文件夹加载；Edge 只有 Canary 的
+/// 开发者选项给「从 .crx 安装」（微软文档没写，来自第三方实测；正式版 / 测试版没有）。
+enum AndroidExtensionBrowser {
+  vivaldi('Vivaldi', 'com.vivaldi.browser'),
+  edgeCanary('Edge Canary', 'com.microsoft.emmx.canary');
+
+  const AndroidExtensionBrowser(this.displayName, this.packageName);
+
+  /// 品牌名，不翻译。
+  final String displayName;
+  final String packageName;
+
+  /// 商店地址：先 market://（设备上的应用商店），再 Google Play 网页。
+  List<Uri> get listingUris => <Uri>[
+    Uri.parse('market://details?id=$packageName'),
+    Uri.parse('https://play.google.com/store/apps/details?id=$packageName'),
+  ];
 }
 
 const String _kBundlePrefix = 'assets/browser_extension/';
@@ -126,11 +152,13 @@ String? parseBrowserExtensionBuild(String defaultsJs) {
 // 新安装只写新名，旧目录**存在才维护、绝不新建**，随用户自然淘汰。
 
 /// 把随 app 打包的扩展文件解压到 `<appSupport>/fushi-browser-extension/`，返回该目录
-/// 绝对路径（供用户在浏览器「加载已解压的扩展程序」时粘贴）。每次调用覆盖写入，保证与
+/// 绝对路径（供用户在浏览器「加载已解压的扩展程序」时粘贴）。每次调用都更新到内置版本，保证与
 /// app 内置版本一致（升级即刷新）。父目录见 [browserExtensionSupportRoot]。
 ///
 /// 旧目录（[_legacyExtensionDestDir]）已存在时一并覆盖写入，保证老用户浏览器里那份
 /// 跟着更新，不因改名停更。
+///
+/// 新目录旁边同时打一份 `.crx`（[browserExtensionCrxPath]，给只认 .crx 的手机浏览器）。
 ///
 /// TODO-1087：传入 [serverConfig] 时，用其真值重写解压出的 `fushi-defaults.js`，
 /// 于是扩展默认即连本机 app、无需用户手填 host/port/token。不传则保留打包内的占位默认。
@@ -140,6 +168,7 @@ Future<String> prepareBundledBrowserExtension({
   final Map<String, Uint8List> assets = await _loadBundledExtensionAssets();
   final Directory dest = await _extensionDestDir();
   await _extractExtensionTo(dest, assets, serverConfig);
+  await _writeCrx(dest);
 
   final Directory legacy = await _legacyExtensionDestDir();
   if (legacy.existsSync()) {
@@ -148,36 +177,71 @@ Future<String> prepareBundledBrowserExtension({
   return dest.path;
 }
 
-/// 整目录覆盖解压 [assets] 到 [dest]（先删后建，保证不残留旧版文件）。
+/// 签名钥匙落 app 私有的平台 support 根：安卓的扩展目录在公共 Download，钥匙不能放那里。
+Future<void> _writeCrx(Directory extensionDir) async {
+  final Directory support = await AppPaths.platformSupportRootDirectory();
+  await writeBrowserExtensionCrx(
+    extensionDirectory: extensionDir,
+    keyFile: File(
+      AppStorageArea.browserExtensionCrxKey.pathUnder(support.path),
+    ),
+  );
+}
+
+/// 目录内容刚变过：旁边有 `.crx` 就跟着重打，没有就不新建（用户没准备过新版扩展）。
+Future<void> _refreshCrxIfPresent(Directory extensionDir) async {
+  if (!File(browserExtensionCrxPath(extensionDir.path)).existsSync()) return;
+  await _writeCrx(extensionDir);
+}
+
+/// 把 [dest] 更新成内置扩展 [assets]，要么整份换新、要么保持旧副本不动
+/// （[replaceBrowserExtensionCopy]）。
+///
+/// TODO-1087：给了 [serverConfig] 就用当前 server 真值生成 `fushi-defaults.js`。
+/// BUG-726：其中带内容指纹 build；它最后落盘，磁盘上能读到新指纹 = 整份已就位。
 Future<void> _extractExtensionTo(
   Directory dest,
   Map<String, Uint8List> assets,
   BrowserExtensionServerConfig? serverConfig,
-) async {
-  if (dest.existsSync()) {
-    await dest.delete(recursive: true);
-  }
-  await dest.create(recursive: true);
-
-  for (final MapEntry<String, Uint8List> entry in assets.entries) {
-    final File out = File(
-      p.join(dest.path, p.joinAll(p.posix.split(entry.key))),
-    );
-    await out.parent.create(recursive: true);
-    await out.writeAsBytes(entry.value);
-  }
-
-  // TODO-1087：用当前 server 真值覆盖占位默认，实现自动配置。
-  // BUG-726：同时写入内容指纹 build，供「app 升级 → 磁盘副本刷新 → 扩展自 reload」链路。
-  if (serverConfig != null) {
-    final File defaults = File(p.join(dest.path, _kDefaultsFileName));
-    await defaults.writeAsString(
+) => replaceBrowserExtensionCopy(dest, <String, List<int>>{
+  ...assets,
+  if (serverConfig != null)
+    _kDefaultsFileName: utf8.encode(
       buildBrowserExtensionDefaultsJs(
         serverConfig,
         build: computeBrowserExtensionFingerprint(assets),
       ),
-    );
-  }
+    ),
+}, commitFile: _kDefaultsFileName);
+
+/// [dir] 这份副本**完整就位**的内容指纹。没有指纹（旧版副本）或上次更新没做完时为 null。
+Future<String?> installedBrowserExtensionBuild(Directory dir) async {
+  if (browserExtensionCopyInterrupted(dir)) return null;
+  final String? source = await readAtomicallyWrittenTextFileIfExists(
+    File(p.join(dir.path, _kDefaultsFileName)),
+  );
+  return source == null ? null : parseBrowserExtensionBuild(source);
+}
+
+/// 现在可以告诉扩展「磁盘上有这一版，去重载」的指纹（查词 / status 响应的
+/// `extensionBuild`）。**只反映磁盘现状**：扩展收到不同的指纹就会从磁盘重载，报一个
+/// 磁盘上还没有的版本会让它白白重载到旧文件（BUG-6330）。
+///
+/// - 有一份副本已是内置版本 → 内置指纹；
+/// - 都不是（刷新失败）→ 磁盘上那份的真实指纹，读不出就 null（不下发）；
+/// - 这台机器上没有副本 → 内置指纹：扩展若连得上来，加载的就不是 Fushi 维护的目录，
+///   由扩展自己比对磁盘后提示用户。
+Future<String?> publishableBrowserExtensionBuild() async {
+  final String bundled = await bundledBrowserExtensionFingerprint();
+  final List<String?> installed = <String?>[
+    for (final Directory dir in <Directory>[
+      await _extensionDestDir(),
+      await _legacyExtensionDestDir(),
+    ])
+      if (dir.existsSync()) await installedBrowserExtensionBuild(dir),
+  ];
+  if (installed.isEmpty || installed.contains(bundled)) return bundled;
+  return installed.nonNulls.firstOrNull;
 }
 
 /// 扩展解压的父目录：桌面是平台 app-support 根（**不跟数据根**——浏览器按绝对路径
@@ -248,16 +312,6 @@ Future<String> bundledBrowserExtensionFingerprint() async {
 
 String? _bundledFingerprintCache;
 
-/// BUG-726：app 启动时把 `<appSupport>/fushi-browser-extension/` 的已解压副本刷新到
-/// 当前内置版本。此前该副本只在用户手动跑「安装扩展」助手时写入，app 升级从不刷新——
-/// 用户浏览器里的扩展弹窗永远停在安装当天的旧版（BUG-621/688 修了也到不了浏览器）。
-///
-/// 改名后同时检查旧目录（[_legacyExtensionDestDir]）：老用户浏览器仍按绝对路径指着它，
-/// 不一并刷新就等于对他们复发 BUG-726。两个目录各自独立判断陈旧、各自重解压。
-///
-/// - 两个副本目录都不存在（用户从没装过扩展）→ 不落盘、返回 false；
-/// - 存在的副本 `fushi-defaults.js` 里的 build 指纹都与内置一致 → 已最新、返回 false；
-/// - 否则把陈旧的那些整目录重解压（注入 [serverConfig] 真值 + 新指纹）→ 返回 true。
 /// 改了 Fushi API 的密钥 / 端口后，把新真值写进本机已解压的扩展副本的
 /// `fushi-defaults.js`（保留其 build 指纹，不重解压其它文件）。扩展在连接被拒（401 /
 /// 连不上）时会重读该文件自愈；此前这里只在扩展**内容**变化时才重写，改密钥后
@@ -276,6 +330,7 @@ Future<bool> rewriteBrowserExtensionServerConfig(
     final File defaults = File(p.join(dir.path, _kDefaultsFileName));
     if (!defaults.existsSync()) continue;
     if (await rewriteBrowserExtensionDefaultsFile(defaults, serverConfig)) {
+      await _refreshCrxIfPresent(dir);
       changed = true;
     }
   }
@@ -287,16 +342,29 @@ Future<bool> rewriteBrowserExtensionDefaultsFile(
   File defaults,
   BrowserExtensionServerConfig serverConfig,
 ) async {
-  final String current = await defaults.readAsString();
+  final String current = await readAtomicallyWrittenTextFile(defaults);
   final String next = buildBrowserExtensionDefaultsJs(
     serverConfig,
     build: parseBrowserExtensionBuild(current),
   );
   if (next == current) return false;
-  await defaults.writeAsString(next);
+  // 扩展随时可能在读它，不能让它读到半截。
+  await writeTextFileAtomically(defaults, next);
   return true;
 }
 
+/// BUG-726：app 启动时把 `<appSupport>/fushi-browser-extension/` 的已解压副本刷新到
+/// 当前内置版本。此前该副本只在用户手动跑「安装扩展」助手时写入，app 升级从不刷新——
+/// 用户浏览器里的扩展弹窗永远停在安装当天的旧版（BUG-621/688 修了也到不了浏览器）。
+///
+/// 改名后同时检查旧目录（[_legacyExtensionDestDir]）：老用户浏览器仍按绝对路径指着它，
+/// 不一并刷新就等于对他们复发 BUG-726。两个目录各自独立判断陈旧、各自重解压。
+///
+/// - 两个副本目录都不存在（用户从没装过扩展）→ 不落盘、返回 false；
+/// - 存在的副本 `fushi-defaults.js` 里的 build 指纹都与内置一致 → 已最新、返回 false；
+/// - 否则把陈旧的那些整目录重解压（注入 [serverConfig] 真值 + 新指纹）→ 返回 true。
+///
+/// 一份失败不耽误另一份：都试过之后再抛出第一个错误，失败的那份保持旧内容。
 Future<bool> refreshBundledBrowserExtensionIfStale({
   required BrowserExtensionServerConfig serverConfig,
 }) async {
@@ -306,14 +374,15 @@ Future<bool> refreshBundledBrowserExtensionIfStale({
     await _legacyExtensionDestDir(),
   ]) {
     if (!dir.existsSync()) continue;
-    final File defaults = File(p.join(dir.path, _kDefaultsFileName));
-    final String? installed = defaults.existsSync()
-        ? parseBrowserExtensionBuild(await defaults.readAsString())
-        : null;
-    if (installed != null &&
-        installed == await bundledBrowserExtensionFingerprint()) {
+    if (await installedBrowserExtensionBuild(dir) ==
+        await bundledBrowserExtensionFingerprint()) {
       // 内容已是最新，但 server 真值（改过密钥 / 端口）可能已变：只重写 defaults。
-      await rewriteBrowserExtensionDefaultsFile(defaults, serverConfig);
+      if (await rewriteBrowserExtensionDefaultsFile(
+        File(p.join(dir.path, _kDefaultsFileName)),
+        serverConfig,
+      )) {
+        await _refreshCrxIfPresent(dir);
+      }
       continue;
     }
     stale.add(dir);
@@ -321,8 +390,15 @@ Future<bool> refreshBundledBrowserExtensionIfStale({
   if (stale.isEmpty) return false;
 
   final Map<String, Uint8List> assets = await _loadBundledExtensionAssets();
+  (Object, StackTrace)? failure;
   for (final Directory dir in stale) {
-    await _extractExtensionTo(dir, assets, serverConfig);
+    try {
+      await _extractExtensionTo(dir, assets, serverConfig);
+      await _refreshCrxIfPresent(dir);
+    } on Exception catch (error, stack) {
+      failure ??= (error, stack);
+    }
   }
+  if (failure != null) Error.throwWithStackTrace(failure.$1, failure.$2);
   return true;
 }

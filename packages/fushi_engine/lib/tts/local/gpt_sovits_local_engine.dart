@@ -288,14 +288,22 @@ class GptSovitsLocalEngine extends EngineChangeNotifier {
   /// 等就绪；与本机托管无关的地址什么都不做。自动拉起失败过就不再重试（见
   /// [autoStartBlocked]），照常让请求去连、报「无法连接语音服务」。
   Future<void> ensureRunningFor(String endpoint) async {
-    if (!isSupported || !isInstalled || server.isRunning) return;
-    if (_autoStartBlocked) return;
+    if (!isSupported || settings.dir == null || server.isRunning) return;
     if (!gptSovitsEndpointIsManaged(endpoint, settings.port)) return;
-    final bool ok = await _launch();
-    // 被用户停止（stopped）不算失败；起不来才暂停自动拉起。
-    if (!ok && server.phase == GptSovitsServerPhase.failed) {
-      _autoStartBlocked = true;
-    }
+    await ensureManagedLocalService(
+      server: server,
+      port: settings.port,
+      blockedReason: installer.isBusy
+          ? kLocalServiceBlockedInstalling
+          : !isInstalled
+          ? kLocalServiceBlockedNotInstalled
+          : _autoStartBlocked
+          ? localServiceFailureReason(server)
+          : null,
+      launch: _launch,
+      // 被用户停止（stopped）不算失败；起不来才暂停自动拉起。
+      onFailed: () => _autoStartBlocked = true,
+    );
   }
 
   @override

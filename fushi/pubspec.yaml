@@ -260,6 +260,8 @@ dependencies:
     path: ../packages/fushi_net_trust
 
 dev_dependencies:
+  # 只在测试里直接用：核对命令行删除确认的守卫要构造 ArgParser。
+  args: ^2.4.0
   # 工作流守卫解析触发器、复用 job 和本地 composite。
   yaml: ^3.1.3
   # native_library_spec_registry_guard_test 逐项比对各绑定包的原生库 spec 与登记表；这两个包的 spec

@@ -32,6 +32,7 @@ import 'package:fushi_engine/srs/srs_remote_store.dart';
 import 'package:fushi_engine/srs/srs_rwkv_attach.dart';
 import 'package:fushi_engine/srs/srs_rwkv_models.dart';
 import 'package:fushi_engine/srs/srs_rwkv_service.dart';
+import 'package:fushi_engine/srs/srs_series_index.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/srs_style_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_host_directory.dart';
@@ -770,6 +771,7 @@ class ServerSrs {
     HttpClient Function()? rwkvHttpClient,
     Future<SrsRwkvBackend> Function(File weights)? rwkvBackend,
     SrsGen4MigrationBackend migration = const SrsNativeGen4MigrationBackend(),
+    this.series,
     this.migrationPollInterval = kServerSrsMigrationPollInterval,
     this.migrationRetryDelay = kServerSrsMigrationRetryDelay,
     this.writeDebounce = kServerSrsWriteDebounce,
@@ -797,6 +799,9 @@ class ServerSrs {
   /// 这块目录在复习同步里的身份：与连进来的客户端看到的一样（`interconnect:<hostId>`）。
   final String directoryKey;
   final String deviceId;
+
+  /// 复习出处的系列名来源（服务端的视频库）；null = 只看出处里存的。
+  final SrsSeriesIndexSource? series;
   final ServerSrsConfig Function() _config;
   final FsrsEngine Function() _engineFactory;
   final void Function()? _onPublishedCb;
@@ -1107,6 +1112,7 @@ class ServerSrs {
           engine: engine,
           fallbackRolloverHour: () => _config().rolloverHour,
           styles: SrsStyleStore(SrsStyleStore.directoryFor(support, uid)),
+          series: series,
         );
         prof._media = SrsMediaStore(SrsMediaStore.directoryFor(support, uid));
         prof._watchWrites(prof._store!);

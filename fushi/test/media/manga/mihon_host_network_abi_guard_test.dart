@@ -122,8 +122,9 @@ void main() {
     final String android = read(
       'android/app/src/main/kotlin/app/fushi/reader/mihon/MihonChannelHandler.kt',
     );
+    // overlay 版是 sidecar 实际编译的那份（BUG-6270 起整文件进 overlay）。
     final String sidecar = read(
-      '../third_party/m_extension_server/upstream_src/server/src/main/kotlin/'
+      '../third_party/m_extension_server/overlay/server/src/main/kotlin/'
       'mextensionserver/impl/MihonInvoker.kt',
     );
     for (final String method in <String>['getMangaUrl', 'getAnimeUrl']) {

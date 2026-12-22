@@ -836,9 +836,9 @@ void main() {
         pages: pages,
       );
       for (int i = 0; i < pages.length; i++) {
-        await legacy.write(
+        await legacy.fill(
           i,
-          OcrPageResult(
+          () async => OcrPageResult(
             pageIndex: i,
             imageWidth: i == 0 ? 40 : 50,
             imageHeight: 80,

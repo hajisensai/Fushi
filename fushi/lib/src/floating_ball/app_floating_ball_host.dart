@@ -47,6 +47,7 @@ import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart'
     show CrossAppAudioSnapshot;
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
+import 'package:fushi/src/lookup/global_lookup_render.dart' show OverlayNotice;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ai/agent/ai_agent_ui_context.dart';
 import 'package:fushi/src/pages/implementations/ai_agent_page.dart';
@@ -298,6 +299,11 @@ class DesktopSystemBallActionTarget extends MainWindowExcursionPort {
   /// 查前台程序当前选中的文字（与全局查词热键同一条路径）。
   Future<void> lookupSelection() => GlobalLookupController.instance
       .triggerSelectionLookup(source: 'floatingBall');
+
+  /// 在覆盖窗里给一句提示，不抢前台；接不了时返回 false
+  /// （见 [GlobalLookupController.showNotice]）。
+  Future<bool> showNotice(OverlayNotice notice) =>
+      GlobalLookupController.instance.showNotice(notice);
 
   /// 在覆盖窗里查 [text]；参数与 [GlobalLookupController.lookupText] 同义。
   Future<bool> lookupText(
@@ -971,6 +977,30 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
     unawaited(_runDesktopSystemBallAction(id, anchor));
   }
 
+  /// 桌面应用外球的动作没有结果可给时的提示。用户在别的程序里：优先用覆盖窗原地说，
+  /// 覆盖窗接不了才把主窗叫出来——不许静默返回。
+  Future<void> _notifyFromDesktopBall(OverlayNotice notice) async {
+    final DesktopSystemBallActionTarget target = desktopSystemBallActionTarget;
+    if (target.overlayLookupAvailable && await target.showNotice(notice)) {
+      return;
+    }
+    await target.bringMainWindowToFront();
+    final String? hint = notice.hint;
+    _toast(hint == null ? notice.title : '${notice.title}\n$hint');
+  }
+
+  /// 要用覆盖窗的动作（应用外查词 / 截屏识字）遇到覆盖窗没起来：留痕并告诉用户。
+  Future<void> _reportOverlayUnavailable(String tag) {
+    ErrorLogService.instance.log(
+      tag,
+      StateError('global lookup overlay is not started'),
+      StackTrace.current,
+    );
+    return _notifyFromDesktopBall(
+      OverlayNotice(title: t.lookup_overlay_unavailable),
+    );
+  }
+
   Future<void> _runDesktopSystemBallAction(String id, Rect? anchor) async {
     final DesktopSystemBallActionTarget target = desktopSystemBallActionTarget;
     switch (id) {
@@ -982,22 +1012,32 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
       case 'popup_lookup':
         // 查前台程序当前选中的文字：点球不激活 Fushi，前台还是那个程序。按钮只在
         // 平台支持覆盖窗时下发，而覆盖窗在启动链里按平台能力无条件起（见
-        // `startDesktopLookupSurfaces`）；走到 else 是真异常，记一笔而不是静默。
+        // `startDesktopLookupSurfaces`）；走到 else 是真异常。没选中 / 取词失败的
+        // 提示由查词控制器给（各触发源同一条路径）。
         if (target.overlayLookupAvailable) {
           await target.lookupSelection();
         } else {
-          ErrorLogService.instance.log(
-            'floating_ball.popup_lookup',
-            StateError('global lookup overlay is not started'),
-            StackTrace.current,
-          );
+          await _reportOverlayUnavailable('floating_ball.popup_lookup');
         }
       case 'clipboard':
-        final ClipboardData? data = await Clipboard.getData(
-          Clipboard.kTextPlain,
-        );
-        final String text = data?.text?.trim() ?? '';
-        if (text.isEmpty) return;
+        final String text;
+        try {
+          text =
+              (await Clipboard.getData(Clipboard.kTextPlain))?.text?.trim() ??
+              '';
+        } on PlatformException catch (error, stack) {
+          ErrorLogService.instance.log('floating_ball.clipboard', error, stack);
+          await _notifyFromDesktopBall(
+            OverlayNotice(title: t.lookup_selection_failed_clipboard_busy),
+          );
+          return;
+        }
+        if (text.isEmpty) {
+          await _notifyFromDesktopBall(
+            OverlayNotice(title: t.floating_ball_clipboard_empty),
+          );
+          return;
+        }
         if (target.overlayLookupAvailable) {
           // 原生报来的球矩形是屏幕物理像素：走物理像素通道，不能当逻辑像素再乘
           // 主窗 DPR（spec 2026-09-30「原生 → Dart」）。
@@ -1049,11 +1089,7 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
   Future<void> _desktopScreenOcr(Rect? anchor) async {
     final DesktopSystemBallActionTarget target = desktopSystemBallActionTarget;
     if (!target.overlayLookupAvailable) {
-      ErrorLogService.instance.log(
-        'floating_ball.screen_ocr',
-        StateError('global lookup overlay is not started'),
-        StackTrace.current,
-      );
+      await _reportOverlayUnavailable('floating_ball.screen_ocr');
       return;
     }
     // 上一次的冻结层还开着（原生没关就又点了球）：作废它。

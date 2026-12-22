@@ -443,6 +443,37 @@ void main() {
       expect(state().lastFullAt, isNotNull);
     });
 
+    test('BUG-6320：会话跑着时重新打开开关，会话结束不把清掉的连败写回来', () async {
+      totals = <LibraryMapView, int>{
+        for (final LibraryMapView v in kLibraryAgentReviewFullViews) v: 10,
+      };
+      result = () => const LibraryAgentReviewSessionResult(
+        stopCodes: <String>[AgentStopCode.llmError],
+      );
+      for (int i = 0; i < kLibraryAgentReviewMaxFailures - 1; i++) {
+        await reviewer.review();
+        now += kLibraryAgentReviewMaxBackoff.inMilliseconds;
+      }
+      expect(state().failures, kLibraryAgentReviewMaxFailures - 1);
+      final LibraryAgentReviewer reopened = LibraryAgentReviewer(
+        database: db,
+        prefs: prefs,
+        aiModuleEnabled: () => true,
+        agentAssigned: () => true,
+        providerKey: () => provider,
+        runSession: (String prompt) async {
+          // 设置页重新打开开关时的那次写入。
+          await prefs.setLibraryAgentReviewState(state().resumed().encode());
+          return result();
+        },
+        viewTotal: (LibraryMapView v) async => totals![v]!,
+        clock: () => DateTime.fromMillisecondsSinceEpoch(now),
+      );
+      await reopened.review();
+      expect(state().failures, 1, reason: '只算重新打开之后这一次');
+      expect(state().paused, isFalse);
+    });
+
     test('会话抛异常也按失败记账', () async {
       totals = <LibraryMapView, int>{
         for (final LibraryMapView v in kLibraryAgentReviewFullViews) v: 10,

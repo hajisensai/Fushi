@@ -597,6 +597,13 @@
     align-items: center;
     flex-shrink: 0;
     margin-left: auto;
+    /* BUG-6278：按钮组整组换到词头下一行后仍可能比弹窗宽（窄弹窗、多颗「+名字」方案按钮、
+       「⋯」就地展开），单行不折 = 最右的按钮被弹窗右缘裁掉。组宽封顶为词头行宽，放不下的
+       按钮折到下一行、仍右对齐；三套设计系统都不得再写 nowrap（守卫
+       popup_mine_scheme_button_width_guard_test）。 */
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: 100%;
     /* TODO-846: 顶部按钮间距加大（宽不够时自动缩小）。间距单一来源走 flex gap，
        不再让 .mine-button / .sentence-context-picker 各自 margin-left 叠加导致不均匀。 */
     gap: clamp(6px, 2.2vw, 12px);
@@ -693,6 +700,27 @@
 .mine-scheme-button.no-motion:active {
     transition: none;
     transform: none;
+}
+
+/* BUG-6275：「+名字」是文字按钮，宽度跟着名字走，封顶 10em，再长就省略号收尾（完整名字在
+   提示与 aria-label 里）。三套设计系统的头部规则都把 .inline-action-button 画成定宽图标
+   按钮，所以每一层都要给方案按钮单独放开宽度（M3E 见 `html.fushi-m3e … .mine-scheme-button`，
+   Apple 见 `html.fushi-apple … .mine-scheme-button`）。按钮本身仍是与其余头部按钮同款的
+   inline-flex 居中盒（不靠固定行高居中——墨水屏的 1px 描边会把内容区压矮、裁掉字的上下沿）；
+   省略号在名字自己的块里收（弹性盒的匿名文字项不吃 text-overflow），名字块由
+   __fushiPaintMineGlyph 画成 `.mine-scheme-label`。 */
+.inline-action-button.mine-scheme-button {
+    max-width: 10em;
+}
+
+.mine-scheme-button > .mine-scheme-label {
+    min-width: 0;
+    /* 裁剪盒不能沿用按钮的 line-height:1：1em 行盒装不下 g / p / y 的下伸部，
+       overflow:hidden 会把它们切掉（同 BUG-5611）。 */
+    line-height: normal;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 /* 方案按钮各自的制卡态（与「+」同一套 setMineState）：已制卡 ✓ / 已加入队列褪成无底色的
@@ -1093,6 +1121,12 @@
     outline: none;
 }
 
+/* 本轮为这个词选过的发音（制卡用它）。 */
+.fushi-audio-menu-item[aria-checked="true"] {
+    background: color-mix(in srgb, var(--md-primary, var(--primary-color)) 14%, transparent);
+    color: var(--md-primary, var(--primary-color));
+}
+
 .fushi-audio-menu-item[aria-disabled="true"] {
     cursor: default;
     opacity: 0.6;
@@ -1182,7 +1216,8 @@
 }
 
 .fushi-audio-menu.is-eink .fushi-audio-menu-item:hover,
-.fushi-audio-menu.is-eink .fushi-audio-menu-item:focus-visible {
+.fushi-audio-menu.is-eink .fushi-audio-menu-item:focus-visible,
+.fushi-audio-menu.is-eink .fushi-audio-menu-item[aria-checked="true"] {
     background: var(--text-color);
     color: var(--background-color);
 }
@@ -2731,7 +2766,9 @@
    焦点环 = 强调色半透明 3px 环（macOS 键盘焦点环），落在圆外缘。
    根选择器见下方「Apple 设计系统视觉层」段头。 */
 :where(#entries-container).fushi-apple:not(.eink) .header-buttons {
-    gap: 0;
+    /* 列间 0：44pt 命中区已自带间距。折行（BUG-6278）时行间补回 12px——按钮用
+       margin-block:-6px 把 44pt 命中区压成 32pt 行高，行间不留空两行命中区就会叠在一起。 */
+    gap: 12px 0;
 }
 
 :where(#entries-container).fushi-apple:not(.eink) .ctx-adjust-button,
@@ -3396,6 +3433,20 @@
     outline: none;
 }
 
+/* BUG-6275：方案按钮是「+名字」文字按钮，不吃上面的定宽圆形：定宽 = 名字被两头裁掉
+   （「Audio video」只剩「udio vid」）。改成同高的 M3E 药丸：宽度跟名字走（封顶与省略号在
+   基础层 `.inline-action-button.mine-scheme-button`），静息圆角取高度一半的真实像素——按下
+   收到 corner-medium 的弹簧过冲从真实几何半径起插，不会钳成直角（同 BUG-3308）。本规则
+   必须排在按压规则之前：两者优先级相同，按下时由后面的 :active 接管圆角与缩放。 */
+:where(#entries-container).fushi-m3e .header-buttons > .inline-action-button.mine-scheme-button {
+    width: auto;
+    min-width: var(--fushi-m3e-action-size);
+    padding: 0 12px;
+    border-radius: calc(var(--fushi-m3e-action-size) / 2);
+    font-size: var(--md-sys-typescale-label-large-size);
+    font-weight: 500;
+}
+
 :where(#entries-container).fushi-m3e .header-buttons > .audio-button,
 :where(#entries-container).fushi-m3e .header-buttons > .favorite-button,
 :where(#entries-container).fushi-m3e .header-buttons > .open-anki-button,
@@ -3417,13 +3468,17 @@
     background-color: var(--md-sys-color-primary);
 }
 
-:where(#entries-container).fushi-m3e .header-buttons > .mine-button.duplicate {
+/* 方案按钮的制卡态与「+」同口径（BUG-6275 同类：M3E 层原先没有方案按钮的规则，已制卡 /
+   最新可改都被上面的 secondaryContainer 盖掉，只剩字形区分）。 */
+:where(#entries-container).fushi-m3e .header-buttons > .mine-button.duplicate,
+:where(#entries-container).fushi-m3e .header-buttons > .mine-scheme-button.duplicate {
     color: var(--md-sys-color-on-primary-container);
     background-color: var(--md-sys-color-primary-container);
     transform: none;
 }
 
-:where(#entries-container).fushi-m3e .header-buttons > .mine-button.latest {
+:where(#entries-container).fushi-m3e .header-buttons > .mine-button.latest,
+:where(#entries-container).fushi-m3e .header-buttons > .mine-scheme-button.latest {
     color: var(--md-sys-color-on-tertiary-container);
     background-color: var(--md-sys-color-tertiary-container);
 }
@@ -3706,6 +3761,11 @@
 :where(#entries-container).fushi-m3e .fushi-audio-menu-item:focus-visible {
     color: var(--md-sys-color-on-tertiary-container);
     background: var(--md-sys-color-tertiary-container);
+}
+
+:where(#entries-container).fushi-m3e .fushi-audio-menu-item[aria-checked="true"] {
+    color: var(--md-sys-color-on-secondary-container);
+    background: var(--md-sys-color-secondary-container);
 }
 
 :where(#entries-container).fushi-m3e .fushi-audio-menu-item[aria-disabled="true"] {
@@ -4668,12 +4728,12 @@
  * 不写 @media / @supports：generate-content-css.mjs 不处理嵌套 at-rule。
  * ===================================================================== */
 
-/* ── 标题行粘顶：仅在目录功能启用（html.fushi-toc-enabled）且非多列 masonry 时生效。
-   多列 masonry 的卡片是 position:absolute 的 <details>，Chromium (WebView2) 对其内部
-   <summary style="position:sticky"> 偏移计算错误，会把页面 scrollTop 叠到所有展开卡片的
-   标题栏上导致向下错位并遮挡正文（BUG-6244）。 ── */
-:where(#entries-container).fushi-toc-enabled .glossary-section > .category-body:not([data-masonry-cols]) > .glossary-group > .dict-label,
-:where(#entries-container).fushi-toc-enabled .glossary-section > .category-body[data-masonry-cols="1"] > .glossary-group > .dict-label {
+/* ── 标题行粘顶：多列（masonry 接管后 body 带 data-masonry-cols）恒开，每列当前词典的标题
+   各自粘在本列顶上、停在本卡底边，同列下一本接上（qm9Vw-nIXh）；单列随目录功能启用
+   （html.fushi-toc-enabled）。前提是卡片用 left / top 摆位：sticky 不看 transform，用
+   translate 摆位的卡片标题会被推下整个 scrollTop 盖住正文（BUG-6244）。 ── */
+.glossary-section > .category-body[data-masonry-cols] > .glossary-group > .dict-label,
+:where(#entries-container).fushi-toc-enabled .glossary-section > .category-body > .glossary-group > .dict-label {
     position: sticky;
     top: var(--fushi-sticky-top, 0px);
     z-index: 3;
@@ -4681,6 +4741,7 @@
 
 .glossary-section > .category-body > .glossary-group > .dict-label.fushi-stuck {
     background-color: var(--background-color);
+    opacity: 1;
 }
 
 /* 词条头「目录」按钮只露第一个词条的那颗（总目录本来就覆盖全部词条）。 */

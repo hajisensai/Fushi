@@ -254,3 +254,12 @@ List<String> jsonFlagDrift(ArgParser root, {List<String>? registered}) {
   walk(root, '<root>');
   return drift;
 }
+
+/// 不可恢复的删除没给 `--yes` 时的用法错误（退出码 64）。两个 CLI、在线与离线命令共用
+/// 这一句；哪些命令要，在线命令由操作声明派生（`OpSpec.irreversibleDelete`）。
+String irreversibleDeleteRefusal(
+  String Function(String zh, String en) translate,
+) => translate(
+  '删除后不能恢复，确认请加 --yes',
+  'This cannot be undone; add --yes to confirm the deletion',
+);

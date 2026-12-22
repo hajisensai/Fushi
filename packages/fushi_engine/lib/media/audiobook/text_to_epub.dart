@@ -9,6 +9,10 @@ import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:xml/xml.dart' as xml;
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
+import 'package:fushi_engine/media/import/generated_book_language.dart';
+// 调用方都要组语言证据，跟着本库一起出去。
+export 'package:fushi_engine/media/import/generated_book_language.dart'
+    show BookLanguageEvidence;
 
 /// Converts plain text files (TXT, HTML, MD, etc.) into valid EPUB 3 bytes
 /// suitable for import via [EpubImporter].
@@ -46,9 +50,14 @@ class TextToEpub {
   /// 本地编码解码自己会进后台 isolate），切章 + XHTML 拼装 + ZIP 压缩这段与输入
   /// 大小成正比的同步重活交给 [convertTextInBackground]，几 MB 的 TXT 导入时
   /// UI isolate 不再整段卡住。
+  ///
+  /// [language] 是调用方手上关于本书语言的证据（导入时用户选的 / 来源元数据），
+  /// 必填：文件名上的语言标记在这里自动补进去，正文文字判定在 [convertText] 里做，
+  /// 判不出就标「未知」（见 [resolveGeneratedBookLanguage]），绝不默认日语。
   static Future<Uint8List> convert({
     required File file,
     required String title,
+    required BookLanguageEvidence language,
     String? author,
   }) async {
     final String content = await readTextWithEncoding(file);
@@ -56,6 +65,7 @@ class TextToEpub {
     return convertTextInBackground(
       content: content,
       title: title,
+      language: language.withSourceFileName(file.path),
       author: author,
       extension: ext,
     );
@@ -66,12 +76,14 @@ class TextToEpub {
   static Future<Uint8List> convertTextInBackground({
     required String content,
     required String title,
+    required BookLanguageEvidence language,
     String? author,
     String extension = 'txt',
   }) => runIsolateWithRoots<Uint8List>(
     () => convertText(
       content: content,
       title: title,
+      language: language,
       author: author,
       extension: extension,
     ),
@@ -81,16 +93,28 @@ class TextToEpub {
   /// Converts in-memory [content] (already decoded, e.g. pasted from the
   /// clipboard) to EPUB bytes. [extension] picks the parser exactly like the
   /// file path's extension does in [convert] (`txt` = plain text paragraphs).
+  ///
+  /// The book language comes from [resolveGeneratedBookLanguage] over
+  /// [language] plus the text itself; it lands in the OPF `dc:language` and on
+  /// every document's root element.
   static Uint8List convertText({
     required String content,
     required String title,
+    required BookLanguageEvidence language,
     String? author,
     String extension = 'txt',
   }) {
-    final List<String> chapters = _splitIntoChapters(
+    final List<XhtmlNode> blocks = _parseBlocks(
       content,
       extension.toLowerCase(),
     );
+    // Sample the parsed body, never the source: an HTML head full of CSS /
+    // scripts would drown the text.
+    final String? bookLanguage = resolveGeneratedBookLanguage(
+      language,
+      sampleText: xhtmlReadableText(blocks),
+    );
+    final List<String> chapters = _packChapters(blocks);
 
     final List<String> chapterXhtmls = <String>[
       for (int i = 0; i < chapters.length; i++)
@@ -99,6 +123,7 @@ class TextToEpub {
           chapterIndex: i,
           totalChapters: chapters.length,
           bodyHtml: chapters[i],
+          language: bookLanguage,
         ),
     ];
 
@@ -106,6 +131,7 @@ class TextToEpub {
       title: title,
       author: author,
       uidPrefix: 'fushi-text-',
+      language: bookLanguage,
       chapterXhtmls: chapterXhtmls,
     );
   }
@@ -119,22 +145,14 @@ class TextToEpub {
   // 每章都是良构 XHTML。旧实现只在 `<p` 前切，单换行 / 无换行的 TXT、Markdown
   // 以及只有一个巨大块的 HTML 都会整本落进一章（BUG-5069）。
 
-  static List<String> _splitIntoChapters(String content, String ext) {
-    final List<XhtmlNode> blocks;
-    switch (ext) {
-      case 'html':
-      case 'htm':
-      case 'xhtml':
-        blocks = _htmlBlocks(content);
-        break;
-      case 'md':
-      case 'markdown':
-        blocks = _markdownBlocks(content);
-        break;
-      default:
-        blocks = _plainTextBlocks(content);
-        break;
-    }
+  static List<XhtmlNode> _parseBlocks(String content, String ext) =>
+      switch (ext) {
+        'html' || 'htm' || 'xhtml' => _htmlBlocks(content),
+        'md' || 'markdown' => _markdownBlocks(content),
+        _ => _plainTextBlocks(content),
+      };
+
+  static List<String> _packChapters(List<XhtmlNode> blocks) {
     final List<String> chapters = _packInner(blocks, kMaxCharsPerChapter);
     return chapters.isEmpty ? <String>['<p></p>'] : chapters;
   }
@@ -401,11 +419,13 @@ class TextToEpub {
     required int chapterIndex,
     required int totalChapters,
     required String bodyHtml,
+    required String? language,
   }) {
     final label = totalChapters > 1 ? 'Chapter ${chapterIndex + 1}' : title;
     return '<?xml version="1.0" encoding="utf-8"?>\n'
         '<!DOCTYPE html>\n'
-        '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="ja">\n'
+        '<html xmlns="http://www.w3.org/1999/xhtml"'
+        '${EpubBuilder.languageAttributes(language)}>\n'
         '<head>\n'
         '  <meta charset="utf-8"/>\n'
         '  <title>${_esc(label)}</title>\n'

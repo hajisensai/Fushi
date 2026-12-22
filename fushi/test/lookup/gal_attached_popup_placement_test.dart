@@ -455,4 +455,132 @@ void main() {
       await tester.pump();
     },
   );
+
+  testWidgets(
+    'vertical caption anchor puts the root card beside its column, and the '
+    'next horizontal lookup goes back to above / below',
+    (WidgetTester tester) async {
+      final List<MethodCall> calls = <MethodCall>[];
+      final List<Map<String, Object?>> showAtCalls = <Map<String, Object?>>[];
+      // Main-window DPR and the anchor monitor share one scale, as in the
+      // reported single-monitor game setup.
+      const double dpr = 1.75;
+      const Rect workArea = Rect.fromLTWH(0, 0, 2560, 1400);
+
+      GlobalLookupController.platformOverride = true;
+      addTearDown(() {
+        GlobalLookupController.instance.setPhysicalCap();
+        GlobalLookupController.platformOverride = null;
+        binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+      });
+
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        MethodCall call,
+      ) async {
+        calls.add(call);
+        if (call.method == 'showAt') {
+          final Map<String, Object?> args = _mapArguments(call);
+          showAtCalls.add(args);
+          return <String, Object?>{
+            'ok': true,
+            'workW': workArea.width,
+            'workH': workArea.height,
+            'cursorWorkX': (args['x'] as int) - workArea.left.round(),
+            'cursorWorkY': (args['y'] as int) - workArea.top.round(),
+            'monitorDpr': dpr,
+          };
+        }
+        if (call.method == 'isWebViewReady') return true;
+        if (call.method == 'isShowing') return false;
+        return null;
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: appModel.navigatorKey,
+          builder: (BuildContext context, Widget? child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(devicePixelRatio: dpr),
+            child: child ?? const SizedBox.shrink(),
+          ),
+          home: const SizedBox.shrink(),
+        ),
+      );
+      await tester.pump();
+
+      final GlobalLookupController controller = GlobalLookupController.instance;
+      // prepare 要异步读取弹窗静态资源目录，文件 I/O 只能在真实事件循环里完成。
+      await tester.runAsync<void>(() => controller.start(appModel: appModel));
+      await tester.pump();
+
+      Future<({Rect card, Rect word})> lookupAt(
+        Rect logical, {
+        required bool vertical,
+      }) async {
+        calls.clear();
+        showAtCalls.clear();
+        final bool ok = await controller.lookupText(
+          '何気なく',
+          autoRead: false,
+          anchorScreenRect: logical,
+          verticalAnchor: vertical,
+        );
+        expect(ok, isTrue);
+        final Map<String, Object?> shown = showAtCalls.single;
+        final Map<String, Object?> payload = _decodeRenderStackPayload(
+          _mapArguments(
+                calls.singleWhere((MethodCall call) => call.method == 'render'),
+              )['json']
+              as String,
+        );
+        final Map<String, Object?> frame = Map<String, Object?>.from(
+          ((payload['popups'] as List<Object?>).single as Map)['frame'] as Map,
+        );
+        final Rect card = Rect.fromLTWH(
+          (shown['x'] as int) + _number(frame['left']) * dpr,
+          (shown['y'] as int) + _number(frame['top']) * dpr,
+          _number(frame['width']) * dpr,
+          _number(frame['height']) * dpr,
+        );
+        expect(card.left, greaterThanOrEqualTo(workArea.left - 1e-6));
+        expect(card.right, lessThanOrEqualTo(workArea.right + 1e-6));
+        expect(card.top, greaterThanOrEqualTo(workArea.top - 1e-6));
+        expect(card.bottom, lessThanOrEqualTo(workArea.bottom + 1e-6));
+        return (
+          card: card,
+          word: Rect.fromLTRB(
+            logical.left * dpr,
+            logical.top * dpr,
+            logical.right * dpr,
+            logical.bottom * dpr,
+          ),
+        );
+      }
+
+      // 左半屏的列：卡在右侧（盖住的是已经读过的列）。
+      const Rect leftColumn = Rect.fromLTWH(300.0, 200.0, 40.0, 26.0);
+      ({Rect card, Rect word}) placed = await lookupAt(
+        leftColumn,
+        vertical: true,
+      );
+      expect(placed.card.left, greaterThanOrEqualTo(placed.word.right - 1));
+
+      // 贴屏幕右缘的列：右侧放不下，卡在左侧。
+      placed = await lookupAt(
+        const Rect.fromLTWH(1380.0, 200.0, 40.0, 26.0),
+        vertical: true,
+      );
+      expect(placed.card.right, lessThanOrEqualTo(placed.word.left + 1));
+
+      // 竖排标记不留给下一次横排查词：回到上 / 下。
+      placed = await lookupAt(leftColumn, vertical: false);
+      expect(
+        placed.card.top >= placed.word.bottom - 1 ||
+            placed.card.bottom <= placed.word.top + 1,
+        isTrue,
+      );
+
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+    },
+  );
 }

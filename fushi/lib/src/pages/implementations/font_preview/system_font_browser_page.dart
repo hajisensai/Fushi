@@ -62,6 +62,7 @@ class SystemFontBrowserPage extends StatefulWidget {
 class _SystemFontBrowserPageState extends State<SystemFontBrowserPage> {
   final TextEditingController _searchController = TextEditingController();
   final TextEditingController _sampleController = TextEditingController();
+  final FocusNode _sampleFocus = FocusNode(debugLabel: 'system-font-sample');
 
   SystemFontList _list = SystemFontList.empty;
   bool _loading = true;
@@ -96,6 +97,7 @@ class _SystemFontBrowserPageState extends State<SystemFontBrowserPage> {
   void dispose() {
     _searchController.dispose();
     _sampleController.dispose();
+    _sampleFocus.dispose();
     super.dispose();
   }
 
@@ -147,6 +149,7 @@ class _SystemFontBrowserPageState extends State<SystemFontBrowserPage> {
           FushiTextField(
             key: const ValueKey<String>('system-font-sample'),
             controller: _sampleController,
+            focusNode: _sampleFocus,
             hintText: t.font_preview_sample_text,
             prefixIcon: const FushiIcon(FushiIcons.textFields),
             contentPadding: EdgeInsets.symmetric(
@@ -239,6 +242,7 @@ class _SystemFontBrowserPageState extends State<SystemFontBrowserPage> {
           );
 
     final String? previewFamily = _previewFamily;
+    final bool keyboardUp = MediaQuery.viewInsetsOf(context).bottom > 0;
     // 底部预览面板：MD3 = group 底 + 2 级抬升；Apple = 无投影、顶部一条
     // separator 发丝线（iOS 底部工具区的分隔方式）。只换参数，不增删包装层。
     final _BottomPanelStyle panel = _BottomPanelStyle.of(context);
@@ -280,16 +284,29 @@ class _SystemFontBrowserPageState extends State<SystemFontBrowserPage> {
                   ),
                 ],
               ),
-              SizedBox(height: tokens.spacing.gap),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 220),
-                child: SingleChildScrollView(
-                  child: FontTargetPreview(
-                    target: widget.target,
-                    families: previewFamily == null
-                        ? const <String>[]
-                        : <String>[previewFamily],
-                    sampleText: _sampleOverride,
+              // 键盘弹起时本面板跟到键盘上沿（FushiKeyboardFollowingBar）：打字搜字体
+              // 要看的是列表，样张让位；改样张文字时才留着它看效果。
+              ListenableBuilder(
+                listenable: _sampleFocus,
+                builder: (BuildContext context, Widget? child) =>
+                    keyboardUp && !_sampleFocus.hasFocus
+                    ? const SizedBox.shrink()
+                    : child!,
+                child: Padding(
+                  padding: EdgeInsets.only(top: tokens.spacing.gap),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: keyboardUp ? 120 : 220,
+                    ),
+                    child: SingleChildScrollView(
+                      child: FontTargetPreview(
+                        target: widget.target,
+                        families: previewFamily == null
+                            ? const <String>[]
+                            : <String>[previewFamily],
+                        sampleText: _sampleOverride,
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -310,12 +327,18 @@ class _SystemFontBrowserPageState extends State<SystemFontBrowserPage> {
           ),
       ],
       bottomNavigationBar: bottomPanel,
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          header,
-          Expanded(child: list),
-        ],
+      // 键盘弹起时正文可能比搜索 / 样张两行还矮：头部最多占满正文并自己滚动，不溢出。
+      body: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: constraints.maxHeight),
+              child: SingleChildScrollView(primary: false, child: header),
+            ),
+            Expanded(child: list),
+          ],
+        ),
       ),
     );
   }

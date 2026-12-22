@@ -63,11 +63,15 @@ import 'package:fushi/src/pages/implementations/anki_settings_page.dart';
 import 'package:fushi/src/settings/popup_header_buttons_cli.dart';
 import 'package:fushi/src/settings/popup_header_buttons_list.dart';
 import 'package:fushi/src/settings/settings_schema_models.dart'
-    show buildMiningTtsFallbackSection;
+    show buildMiningTtsFallbackSection, buildSentenceTtsSection;
 import 'package:fushi/src/sync/sync_settings_schema.dart'
     show buildMineToServerItems;
 import 'package:fushi/src/srs/srs_providers.dart'
-    show SrsMiningChoices, miningDestinationProvider, srsMiningChoicesProvider;
+    show
+        SrsMiningChoices,
+        ensureSrsMiningTargetReadable,
+        miningDestinationProvider,
+        srsMiningChoicesProvider;
 import 'package:fushi_engine/mining/mining_destination.dart';
 
 SettingsDestination buildCardCreationDestination() {
@@ -185,6 +189,7 @@ SettingsDestination buildCardCreationDestination() {
       ),
       // 制卡找不到单词音频时的 TTS 兜底：用途只有制卡，所以放在制卡页而不是语音合成页。
       buildMiningTtsFallbackSection(),
+      buildSentenceTtsSection(),
     ],
     bodySearchEntries: <SettingsBodySearchEntry>[
       // 挖词目标（Anki / Fushi 复习，二选一）：只在复习模块开着时存在。目标为
@@ -892,10 +897,12 @@ SettingsSection _ankiDeliverySection() => SettingsSection(
   ],
 );
 
-/// 按当前「卡落进哪」读制卡方案编辑器的落点。
-Future<PopupMiningSchemeTarget> _loadPopupMiningSchemeTarget(
+/// 按当前「卡落进哪」读制卡方案编辑器的落点。卡落进 Fushi 复习而复习库在换代途中时出与制卡失败同一条提示、
+/// 返回 null（不开编辑器，BUG-6276），见 [ensureSrsMiningTargetReadable]。
+Future<PopupMiningSchemeTarget?> _loadPopupMiningSchemeTarget(
   WidgetRef ref,
 ) async {
+  if (!await ensureSrsMiningTargetReadable(ref)) return null;
   if (ref.read(miningDestinationProvider).landsInLocalReview) {
     final SrsMiningChoices? choices = await ref.read(
       srsMiningChoicesProvider.future,

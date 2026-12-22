@@ -102,6 +102,9 @@ class TtsVoicePreset {
   }
 }
 
+/// 当前默认声音的完整状态：选中的预设 id + 是用户手选还是自动回落（BUG-6323）。
+typedef TtsVoiceSelection = ({String? id, bool selected});
+
 /// 预设清单 + 当前预设 + 朗读倍速的读写。偏好键集中在这里。
 class TtsPresetStore {
   TtsPresetStore(this._prefs);
@@ -156,12 +159,23 @@ class TtsPresetStore {
     return chosen && activePreset()?.id == id;
   }
 
+  /// 当前默认声音的完整状态（id + 是否手选）。撤销 / 临时切换恢复用它，避免把
+  /// 自动回落声音误标成用户手选（BUG-6323）。
+  TtsVoiceSelection get activeSelection =>
+      (id: activePresetId, selected: hasSelectedVoice);
+
+  /// 恢复先前抓取的 [TtsVoiceSelection]。
+  Future<void> restoreActiveSelection(TtsVoiceSelection selection) =>
+      setActivePresetId(selection.id, selected: selection.selected);
+
   /// 初始化、删除后递补等自动切换不视为手选，保留仍然有效的手选记录。
   Future<void> setFallbackPresetId(String? id) async {
     if (activePresetId != id) await setActivePresetId(id, selected: false);
   }
 
-  Future<void> setActivePresetId(String? id, {bool selected = true}) async {
+  /// 切换当前默认声音：[selected] 必填，强制调用方明确这是用户手选还是自动回落 / 恢复
+  /// （BUG-6323）。
+  Future<void> setActivePresetId(String? id, {required bool selected}) async {
     await _prefs.setPref(activePresetKey, id ?? '');
     await _prefs.setPref(_selectedKey, selected ? id ?? '' : '');
   }

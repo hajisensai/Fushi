@@ -13,6 +13,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/ai_text_completer.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_draft.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossary.dart';
@@ -247,6 +248,7 @@ class SubtitleConsistencyResult {
 class SubtitleConsistencyPass {
   SubtitleConsistencyPass({
     required this.completer,
+    this.settings = SettingMap.empty,
     this.batchSize = 40,
     this.contextLines = 2,
     this.maxAttempts = 3,
@@ -254,6 +256,7 @@ class SubtitleConsistencyPass {
   });
 
   final AiTextCompleter completer;
+  final SettingMap settings;
   final int batchSize;
   final int contextLines;
   final int maxAttempts;
@@ -262,7 +265,9 @@ class SubtitleConsistencyPass {
   final VideoSubtitleLanguage language;
 
   /// [cacheFile] 存在即复用（`{"fix": {...}, "usage": {...}}`）；否则只问被标出的行，
-  /// 全部批次的回复都写完才写缓存（没有被标出的行也写一份空缓存，标记完成）。
+  /// 每问完一批就写缓存（没有被标出的行也写一份空缓存，标记完成）。没问完的缓存带
+  /// `answeredThrough`（已问完的最后一个 id），续跑只问它之后的行：后面的批失败时，
+  /// 前面已经付过费的结果不丢。
   Future<SubtitleConsistencyResult> run({
     required List<SubtitleDraftCue> cues,
     required String title,
@@ -276,16 +281,21 @@ class SubtitleConsistencyPass {
       language: language,
     );
     final SubtitleAiUsageTally usage = SubtitleAiUsageTally();
-    Map<String, Object?>? fix = _readCache(cacheFile, usage);
-    if (fix == null) {
-      fix = <String, Object?>{};
+    final _CachedConsistency? cached = _readCache(cacheFile, usage);
+    final Map<String, Object?> fix = cached?.fix ?? <String, Object?>{};
+    if (cached == null || cached.answeredThrough != null) {
+      final int from = cached?.answeredThrough ?? -1;
       final String gl = <String>[
         for (final SubtitleGlossaryEntry e in glossary.entries)
           language == VideoSubtitleLanguage.mandarin && e.reading.trim().isEmpty
               ? '${e.ja} ${e.kind}'
               : '${e.ja}(${e.reading}) ${e.kind}',
       ].join('\n');
-      final List<int> ids = flagged.keys.toList()..sort();
+      final List<int> ids = <int>[
+        for (final int id in flagged.keys)
+          if (id > from) id,
+      ]..sort();
+      if (ids.isEmpty) await _writeCache(cacheFile, fix, usage);
       for (int b = 0; b < ids.length; b += batchSize) {
         throwIfSubtitleCancelled(cancel);
         final List<int> chunk = ids.sublist(
@@ -295,13 +305,13 @@ class SubtitleConsistencyPass {
         fix.addAll(
           await _askChunk(cues, chunk, flagged, title, gl, usage, cancel),
         );
+        await _writeCache(
+          cacheFile,
+          fix,
+          usage,
+          answeredThrough: chunk.last == ids.last ? null : chunk.last,
+        );
       }
-      await writeSubtitleJobFileAtomic(
-        cacheFile,
-        const JsonEncoder.withIndent(
-          ' ',
-        ).convert(<String, Object?>{'fix': fix, 'usage': usage.toJson()}),
-      );
     }
     final List<SubtitleDraftCue> out = List<SubtitleDraftCue>.of(cues);
     int changed = 0;
@@ -309,7 +319,11 @@ class SubtitleConsistencyPass {
       final int? i = int.tryParse(e.key);
       final Object? v = e.value;
       if (i == null || i < 0 || i >= out.length) continue;
-      if (v is String && v.trim().isNotEmpty && v != out[i].text) {
+      // 写坏占位标记的改写弃用，这一句保留 S3 的稿。
+      if (v is String &&
+          v.trim().isNotEmpty &&
+          v != out[i].text &&
+          settings.keepsMarkers(cues[i].text, v)) {
         out[i] = out[i].copyWith(text: fullWidthSubtitlePunctuation(v));
         changed++;
       }
@@ -346,10 +360,10 @@ class SubtitleConsistencyPass {
         return 'id=$i ${SubtitleConsistencyLabelsZh.before}: $ctx\n'
             '  ${SubtitleConsistencyLabelsZh.target}: ${cues[i].text}\n'
             '  ${SubtitleConsistencyLabelsZh.after}: $nxt\n'
-            '  ${SubtitleConsistencyLabelsZh.suspect}: ${flagged[i]!.join('、')}';
+            '  ${SubtitleConsistencyLabelsZh.suspect}: ${flagged[i]!.map(settings.mask).join('、')}';
       }
       return 'id=$i 前: $ctx\n  対象: ${cues[i].text}\n  後: $nxt\n'
-          '  疑い: ${flagged[i]!.join('、')}';
+          '  疑い: ${flagged[i]!.map(settings.mask).join('、')}';
     }
 
     // 同 S3：改动跨轮累积；回复按 id 升序只写改动的行，没写完时下一轮只问最后一条
@@ -358,11 +372,13 @@ class SubtitleConsistencyPass {
     int next = chunk.first;
     await runAiLineExchange(
       completer: completer,
-      stablePrefix: buildConsistencyStablePrefix(
-        title: title,
-        glossaryText: glossaryText,
-        language: language,
-      ),
+      stablePrefix:
+          buildConsistencyStablePrefix(
+            title: title,
+            glossaryText: settings.mask(glossaryText),
+            language: language,
+          ) +
+          (settings.isEmpty ? '' : '\n${settings.instruction}'),
       body: () => <String>[
         for (final int i in chunk)
           if (i >= next) lineFor(i),
@@ -392,7 +408,21 @@ class SubtitleConsistencyPass {
     return answered;
   }
 
-  static Map<String, Object?>? _readCache(
+  static Future<void> _writeCache(
+    File cache,
+    Map<String, Object?> fix,
+    SubtitleAiUsageTally usage, {
+    int? answeredThrough,
+  }) => writeSubtitleJobFileAtomic(
+    cache,
+    const JsonEncoder.withIndent(' ').convert(<String, Object?>{
+      'fix': fix,
+      'usage': usage.toJson(),
+      if (answeredThrough != null) 'answeredThrough': answeredThrough,
+    }),
+  );
+
+  static _CachedConsistency? _readCache(
     File cache,
     SubtitleAiUsageTally usage,
   ) {
@@ -406,11 +436,17 @@ class SubtitleConsistencyPass {
           SubtitleAiUsageTally.fromJson(u.cast<String, Object?>()),
         );
       }
-      return (decoded['fix'] as Map).map(
-        (Object? k, Object? v) => MapEntry<String, Object?>('$k', v),
+      return (
+        fix: (decoded['fix'] as Map).map(
+          (Object? k, Object? v) => MapEntry<String, Object?>('$k', v),
+        ),
+        answeredThrough: (decoded['answeredThrough'] as num?)?.toInt(),
       );
     } on FormatException {
       return null;
     }
   }
 }
+
+/// S4 缓存：[answeredThrough] 为 null = 全部问完；否则只问完了到这个 id 为止的批。
+typedef _CachedConsistency = ({Map<String, Object?> fix, int? answeredThrough});

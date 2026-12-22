@@ -455,6 +455,8 @@
       <span class="msr-slot" data-fushi-icon="view_sidebar" data-fushi-icon-size="20" aria-hidden="true"></span>
       <span data-i18n="ap_hp_nf_sublist_button">字幕侧边栏</span>
     </button>
+    <!-- 浏览器没有侧边栏、页内抽屉也拉不开时的说明（平时隐藏）。 -->
+    <div class="hp-gen-hint" id="hp-panel-hint" role="status" data-i18n="panel_unsupported_hint" hidden>这个浏览器没有侧边栏。</div>
     <section class="hp-queue" aria-labelledby="hp-queue-title">
       <div class="hp-queue-head">
         <span class="msr-slot" data-fushi-icon="add_card" data-fushi-icon-size="22" aria-hidden="true"></span>
@@ -486,6 +488,7 @@
   <script src="../profile-selection.js"></script>
   <script src="../glass-select.js"></script>
   <script src="../mine-outcome.js"></script>
+  <script src="../browser-capabilities.js"></script>
   <script src="action-popup.js"></script>
 </body>
 </html>

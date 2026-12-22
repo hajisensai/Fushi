@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/startup/uninterruptible_tasks.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_sheet_header.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/epub/epub_parser.dart';
@@ -77,7 +78,10 @@ mixin ImportFlowMixin<T extends StatefulWidget> on State<T> {
   }) async {
     setState(() => importing = true);
     try {
-      await action();
+      await UninterruptibleTaskRegistry.instance.run(
+        UninterruptibleTaskKind.libraryImport,
+        action,
+      );
     } catch (e, stack) {
       if (isCancelled != null && isCancelled(e)) {
         onCancelled?.call();

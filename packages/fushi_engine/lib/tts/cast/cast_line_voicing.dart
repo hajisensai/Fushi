@@ -13,10 +13,12 @@
 /// 必须不随行序号变化：演出稿增删句子后序号会整体错位。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_core/entity_write_gate.dart';
 import 'package:path/path.dart' as p;
 
 /// 一句占位静音的长度：按可见字符数估（试做里非 LoRA 声音的实测语速
@@ -208,6 +210,12 @@ class CastVoicingStore {
     p.join(root.path, '${sha1.convert(utf8.encode(bookKey))}.voicing.json'),
   );
 
+  /// 每份文件一把写锁，按路径跨实例共用：调用方各自 new 本类，锁不能跟着实例走。
+  static final EntityWriteGate<String> _writes = EntityWriteGate<String>();
+
+  Future<T> _serialized<T>(String bookKey, Future<T> Function() body) =>
+      _writes.run(p.normalize(fileFor(bookKey).absolute.path), body);
+
   Future<CastVoicingLedger> load(String bookKey) async {
     final File f = fileFor(bookKey);
     if (!await f.exists()) return CastVoicingLedger();
@@ -219,7 +227,24 @@ class CastVoicingStore {
     }
   }
 
-  Future<void> save(String bookKey, CastVoicingLedger ledger) async {
+  /// 串行读-改-写：读最新的未配音账本 → [mutate] 原地改 → 原子落盘，返回落盘后的账本。
+  /// 渲染入库对账与未配音补回并发时不会拿旧快照互相覆盖（BUG-6321）。
+  /// [mutate] 抛异常时不存盘、异常原样传给调用方。
+  Future<CastVoicingLedger> update(
+    String bookKey,
+    FutureOr<void> Function(CastVoicingLedger ledger) mutate,
+  ) => _serialized(bookKey, () async {
+    final CastVoicingLedger ledger = await load(bookKey);
+    await mutate(ledger);
+    await _write(bookKey, ledger);
+    return ledger;
+  });
+
+  /// 整份落盘（走同一条每路径串行队列，避免与 [update] 撞 `.tmp` 或交错写盘）。
+  Future<void> save(String bookKey, CastVoicingLedger ledger) =>
+      _serialized(bookKey, () => _write(bookKey, ledger));
+
+  Future<void> _write(String bookKey, CastVoicingLedger ledger) async {
     final File f = fileFor(bookKey);
     if (ledger.isEmpty) {
       if (await f.exists()) await f.delete();

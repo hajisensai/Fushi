@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:test/test.dart';
 
@@ -284,6 +286,70 @@ void main() {
       expect((await store.load('book')).isEmpty, isTrue);
       expect(File('${file.path}.corrupt').existsSync(), isTrue);
       expect(file.existsSync(), isFalse);
+    });
+
+    test('并发 update 串行读-改-写，双方增量都保留（跨实例，BUG-6321）', () async {
+      final TtsCastStore a = TtsCastStore(root);
+      final TtsCastStore b = TtsCastStore(root);
+      final Completer<void> entered = Completer<void>();
+      final Completer<void> release = Completer<void>();
+
+      final Future<TtsCast> first = a.update('book-race', (TtsCast cast) async {
+        entered.complete();
+        await release.future;
+        cast.setLineOverrides(0, 0, voice: 'v-backfill', say: '読み');
+      });
+      await entered.future;
+      final Future<TtsCast> second = b.update('book-race', (TtsCast cast) {
+        cast.setUserSpeaker(0, 10, 'アリス');
+        cast.voices['アリス'] = 'v-alice';
+      });
+      release.complete();
+      await Future.wait(<Future<TtsCast>>[first, second]);
+
+      final TtsCast loaded = await a.load('book-race');
+      expect(loaded.presetFor(0, 0), 'v-backfill');
+      expect(loaded.sayFor(0, 0), '読み');
+      expect(loaded.speakerOf(0, 10), 'アリス');
+      expect(loaded.voices['アリス'], 'v-alice');
+    });
+
+    test('CastVoicingStore 并发 update 串行读-改-写，双方增量都保留（BUG-6321）', () async {
+      final CastVoicingStore a = CastVoicingStore(root);
+      final CastVoicingStore b = CastVoicingStore(root);
+      await a.save(
+        'book-race',
+        CastVoicingLedger()
+          ..recordFailure(lineId: '0:0', text: 'a', voice: 'v1', code: 'net'),
+      );
+      final Completer<void> entered = Completer<void>();
+      final Completer<void> release = Completer<void>();
+
+      final Future<CastVoicingLedger> first = a.update('book-race', (
+        CastVoicingLedger ledger,
+      ) async {
+        entered.complete();
+        await release.future;
+        ledger.resolve('0:0');
+      });
+      await entered.future;
+      final Future<CastVoicingLedger> second = b.update('book-race', (
+        CastVoicingLedger ledger,
+      ) {
+        ledger.recordFailure(
+          lineId: '1:5',
+          text: 'b',
+          voice: 'v2',
+          code: 'rejected',
+        );
+      });
+      release.complete();
+      await Future.wait(<Future<CastVoicingLedger>>[first, second]);
+
+      final CastVoicingLedger loaded = await a.load('book-race');
+      expect(loaded.isPlaceholder('0:0'), isFalse);
+      expect(loaded.isPlaceholder('1:5'), isTrue);
+      expect(loaded.entries['1:5']!.lastAttempt!.code, 'rejected');
     });
   });
 }

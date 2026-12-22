@@ -8,6 +8,7 @@ import 'package:fushi_engine/foundation/engine_paths.dart' show appScratchPath;
 import 'package:just_audio/just_audio.dart';
 
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/misc/learning_audio_ducking.dart';
 
 /// Serializes the asynchronous operations that toggle a shared just_audio
 /// player's platform activation, so two playback cycles can never interleave on
@@ -172,6 +173,71 @@ class DesktopAudioPlayback {
     }
   }
 
+  /// 学习语音播放期间压低别家声音（iOS 可选，[LearningAudioDucking]）。
+  static LearningAudioDucking _ducking = LearningAudioDucking();
+
+  /// 连着播几段的学习语音序列（复习卡自动播放）：段与段之间不松开压低。
+  static final Set<Object> _learningSequenceOwners = <Object>{};
+
+  /// 每个播放周期自增：播完的收尾据此知道播放器是否已换给下一段。
+  static int _cycle = 0;
+
+  /// 有一段压低着别家的学习语音还没到终态。
+  static bool _duckedClipLive = false;
+
+  /// [stop] 被调过的次数代号；调用方据此分辨「没播成」与「被停掉」。
+  static int get stopGeneration => _activation.generation;
+
+  /// 学习语音序列起止（[owner] 重复调用无害）。序列里两段之间有找文件 / 合成的空隙，
+  /// 不按住的话背景音每段之间都会弹回来再压下去。
+  static void holdLearningSequence(Object owner, {required bool active}) {
+    if (active) {
+      _learningSequenceOwners.add(owner);
+      return;
+    }
+    if (!_learningSequenceOwners.remove(owner)) return;
+    if (_learningSequenceOwners.isNotEmpty || !_ducking.held) return;
+    unawaited(
+      _activation.run<void>(() async {
+        if (!_duckedClipLive) await _releaseDucking();
+      }),
+    );
+  }
+
+  /// 恢复别家的声音；只在 [_activation] 队列里调。先停播放器：还在跑的音频 I/O 会让
+  /// 停用会话报「正忙」。
+  static Future<void> _releaseDucking() async {
+    if (!_ducking.held || _learningSequenceOwners.isNotEmpty) return;
+    try {
+      await _player.stop();
+    } on Object catch (e, stack) {
+      ErrorLogService.instance.log('DesktopAudioPlayback.ducking', e, stack);
+    }
+    await _ducking.release();
+  }
+
+  /// 这段播到终态（播完 / 被停 / 来电等打断而暂停）就恢复别家的声音。
+  static Future<void> _releaseWhenClipEnds(int cycle) async {
+    try {
+      // `play()` 刚调完时流里可能还是开播前的状态，先等到「在播」再等终态。
+      await _player.playerStateStream
+          .skipWhile((PlayerState s) => !s.playing)
+          .firstWhere(
+            (PlayerState s) =>
+                s.processingState == ProcessingState.completed ||
+                s.processingState == ProcessingState.idle ||
+                !s.playing,
+          );
+    } on Object catch (e, stack) {
+      ErrorLogService.instance.log('DesktopAudioPlayback.ducking', e, stack);
+    }
+    await _activation.run<void>(() async {
+      if (cycle != _cycle) return;
+      _duckedClipLive = false;
+      await _releaseDucking();
+    });
+  }
+
   /// 测试钩子：换成假播放器（[playFutureSpansPlayback] 模拟后端的 `play()` 语义），
   /// 重置串行队列；[skipWarmUp] 跳过冷启动预热（它要 path_provider 与真实设备）。
   @visibleForTesting
@@ -181,6 +247,7 @@ class DesktopAudioPlayback {
     bool skipWarmUp = true,
     bool? playerHandlesSession,
     Future<bool> Function(bool active)? sessionActivator,
+    LearningAudioDucking? ducking,
   }) {
     _player = player;
     _playFutureSpansPlayback = playFutureSpansPlayback;
@@ -189,6 +256,10 @@ class DesktopAudioPlayback {
         previewPlayerHandlesAudioSession(isAndroid: Platform.isAndroid);
     _sessionActivator = sessionActivator ?? _setAudioSessionActive;
     _longPlaybackOwners.clear();
+    _ducking = ducking ?? LearningAudioDucking();
+    _learningSequenceOwners.clear();
+    _cycle = 0;
+    _duckedClipLive = false;
     _activation = AudioActivationQueue();
     _warmUpQueued = skipWarmUp;
   }
@@ -248,6 +319,10 @@ class DesktopAudioPlayback {
   /// FIFO 顺序被破坏，首个真实播放又撞上冷激活。临时文件的异步创建挪进队列 body 内。
   /// volume 0 + 全零采样双重保证无任何可听声响；任何失败都吞掉并记日志，绝不影响
   /// 触发它的真实播放。Android 不经本类（原生 MediaPlayer 无此冷启动），无需门控。
+  ///
+  /// 压低别家声音的学习语音（[LearningAudioDucking]，只在 iOS）不触发预热：预热治的是
+  /// media_kit 的冷激活，iOS 走 AVPlayer；而预热会按不压低的配置激活会话，正好打断
+  /// 本来要留着的背景音。
   static void _ensureWarmUpQueued() {
     if (_warmUpQueued) return;
     _warmUpQueued = true;
@@ -337,11 +412,14 @@ class DesktopAudioPlayback {
   @visibleForTesting
   static Uint8List debugSilentWavBytes() => _silentWavBytes();
 
+  /// [learning]：短时学习语音（单词发音、复习卡音频），用户开了「压低其他音频」时按
+  /// [LearningAudioDucking] 播。朗读、台词、句子片段等不传，行为不变。
   static Future<bool> playUrl(
     String url, {
     double volume = 1.0,
     double speed = 1.0,
-  }) => _play(() => _player.setUrl(url), 'playUrl', volume, speed);
+    bool learning = false,
+  }) => _play(() => _player.setUrl(url), 'playUrl', volume, speed, learning);
 
   /// [speed] 是倍速（变速不变调）。共用播放器每次开播都重设倍速，默认 1.0，
   /// 上一段 TTS 的倍速不会带到下一段单词音频上。
@@ -349,7 +427,14 @@ class DesktopAudioPlayback {
     String path, {
     double volume = 1.0,
     double speed = 1.0,
-  }) => _play(() => _player.setFilePath(path), 'playFile', volume, speed);
+    bool learning = false,
+  }) => _play(
+    () => _player.setFilePath(path),
+    'playFile',
+    volume,
+    speed,
+    learning,
+  );
 
   /// 播一个本地文件并等它结束（复习卡面按顺序自动播放多段音频用）。
   ///
@@ -360,8 +445,16 @@ class DesktopAudioPlayback {
     String path, {
     double volume = 1.0,
     double speed = 1.0,
+    bool learning = false,
   }) async {
-    if (!await playFile(path, volume: volume, speed: speed)) return false;
+    if (!await playFile(
+      path,
+      volume: volume,
+      speed: speed,
+      learning: learning,
+    )) {
+      return false;
+    }
     final PlayerState end = await _player.playerStateStream.firstWhere(
       (PlayerState s) =>
           s.processingState == ProcessingState.completed ||
@@ -376,19 +469,27 @@ class DesktopAudioPlayback {
     String tag,
     double volume,
     double speed,
+    bool learning,
   ) {
+    // Only players that activate the session on play() (iOS) can duck.
+    final bool duck = learning && _playerHandlesSession && _ducking.wanted;
     // Lazy cold-start warm-up (BUG-1015/BUG-1690): queue the silent warm-up
     // cycle BEFORE this real cycle. Must stay synchronous up to this point so
     // FIFO order on _activation is guaranteed.
-    _ensureWarmUpQueued();
+    if (!duck) _ensureWarmUpQueued();
     // Capture the activation generation at submission time. If a dismiss-stop
     // (which calls _activation.preempt()) supersedes this cycle before its body
     // reaches play(), the body bails out before starting a new activation
     // rather than racing the incoming stop.
     final int submittedGeneration = _activation.generation;
     return _activation.run<bool>(() async {
+      final int cycle = ++_cycle;
+      _duckedClipLive = false;
       try {
         await _player.stop();
+        // The previous clip ducked but this one must not (read-aloud, or in-app
+        // media has started since): give the session back before loading.
+        if (!duck) await _ducking.release();
         if (_activation.generation != submittedGeneration) {
           // A stop superseded this playback while it was queued/loading; do not
           // start a fresh activation only to be torn down immediately.
@@ -404,6 +505,13 @@ class DesktopAudioPlayback {
         await _player.setVolume(volume.clamp(0.0, 1.0));
         await _player.setSpeed(speed.isFinite && speed > 0 ? speed : 1.0);
         await load();
+        // In-app media may have started while the clip was loading.
+        final bool ducked = duck && _ducking.wanted;
+        if (ducked) {
+          await _ducking.acquire();
+        } else {
+          await _ducking.release();
+        }
         if (_activation.generation != submittedGeneration) {
           // BUG-1127 — same as above, after load: observable, never silent.
           ErrorLogService.instance.logDiagnostic(
@@ -430,6 +538,10 @@ class DesktopAudioPlayback {
         // observed by [playFileToEnd] via playerStateStream; failures still
         // reach the error log.
         final Future<void> play = _player.play();
+        if (ducked) {
+          _duckedClipLive = true;
+          unawaited(_releaseWhenClipEnds(cycle));
+        }
         if (_playFutureSpansPlayback) {
           unawaited(
             play.catchError((Object e, StackTrace stack) {
@@ -446,6 +558,8 @@ class DesktopAudioPlayback {
         return true;
       } catch (e, stack) {
         ErrorLogService.instance.log('DesktopAudioPlayback.$tag', e, stack);
+        // Still ducked from the clip this one replaced, or from acquire().
+        await _releaseDucking();
         return false;
       }
     });
@@ -476,6 +590,8 @@ class DesktopAudioPlayback {
       } catch (_) {
         // Stopping an idle player is harmless.
       }
+      _duckedClipLive = false;
+      await _releaseDucking();
     });
   }
 }

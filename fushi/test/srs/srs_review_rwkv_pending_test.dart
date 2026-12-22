@@ -399,8 +399,8 @@ void main() {
     expect(after.reviewCount, 2);
     expect(ready.rwkvPending, isFalse);
 
-    // 就绪后 RWKV 牌组的到期 = 今天结束前回忆率会降到目标线以下的卡，与 FSRS 到期一样照常显示数字（不再显示
-    // 「—」或历史日均）。
+    // 就绪后 RWKV 牌组的到期 = 今天结束前回忆率会降到目标线以下的卡，照常显示数字（不再显示「—」或历史日均），
+    // 前面加「≈」标明是估计（应用内反馈 rfno6mZvve）。
     expect(after.rwkvScheduled, isTrue);
     expect(
       srsNavPeekCountsLabel(
@@ -425,14 +425,14 @@ void main() {
               learnCount: after.learnCount,
               reviewCount: after.reviewCount,
               reviewPending: after.rwkvPending,
+              reviewEstimated: after.rwkvScheduled,
             ),
           ),
         ),
       ),
     );
-    expect(find.text('2'), findsOneWidget);
+    expect(find.text('≈2'), findsOneWidget);
     expect(find.text('—'), findsNothing);
-    expect(find.textContaining('≈'), findsNothing);
   });
 
   testWidgets(

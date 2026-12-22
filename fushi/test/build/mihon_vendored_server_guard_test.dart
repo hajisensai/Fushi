@@ -1,4 +1,4 @@
-// tests-for-changes: third_party/m_extension_server/overlay/server/src/main/kotlin/mextensionserver/controller/**
+// tests-for-changes: third_party/m_extension_server/overlay/server/src/main/kotlin/mextensionserver/**
 // 守卫：Mihon 桌面 runtime 的 M-Extension-Server 源码必须来自仓库内 vendored 树，
 // 且 vendored 树 + 补丁 + 安全 overlay 三者始终自洽（BUG-1415）。
 //
@@ -76,6 +76,12 @@ const List<String> _overlayNewFiles = <String>[
   'server/src/main/kotlin/mextensionserver/controller/BridgeRequests.kt',
   // manga-18b：页图 / 封面的流式转发。
   'server/src/main/kotlin/mextensionserver/controller/StreamingImageResponse.kt',
+  // BUG-6270：tachiyomix 1.7 漫画 ABI 的新接口，以及与 Android 宿主共用的
+  // 详情合并规则 / 阅读器页图格式。
+  'server/src/main/kotlin/eu/kanade/tachiyomi/source/ResolvableSource.kt',
+  'server/src/main/kotlin/mextensionserver/impl/HostDetailsMerge.kt',
+  'server/src/main/kotlin/mextensionserver/impl/WireEntries.kt',
+  'server/src/main/kotlin/mextensionserver/impl/HostReaderImageFormats.kt',
 ];
 
 String _read(String path) => File(path).readAsStringSync();
@@ -794,6 +800,55 @@ void main() {
       contains(
         'server/src/main/kotlin/mextensionserver/controller/DalvikHandler.kt',
       ),
+    );
+  });
+
+  // BUG-6270：wire 只带几个字段，源自己存的 memo 等字段由 MihonMetadataCache 补回。
+  // 视频路径曾经自己另抄一份 EpisodeData → SEpisode，补回那一步就漏了。所以宿主代码
+  // （mextensionserver/**）里造模型对象只许在这几个文件：wire 转换、详情合并、缓存快照。
+  test('sidecar 只在共用文件里把 wire 条目还原成模型（不另抄转换器）', () {
+    const Set<String> allowed = <String>{
+      'WireEntries.kt',
+      'HostDetailsMerge.kt',
+      'MihonMetadataCache.kt',
+    };
+    final Directory host = Directory(
+      '$_vendorRoot/overlay/server/src/main/kotlin/mextensionserver',
+    );
+    final List<File> sources = host
+        .listSync(recursive: true)
+        .whereType<File>()
+        .where((File f) => f.path.endsWith('.kt'))
+        .toList();
+    expect(sources.length, greaterThan(10), reason: '目录枚举失效');
+    final RegExp create = RegExp(
+      r'\bS(Manga|Chapter|Anime|Episode)\.create\(\)',
+    );
+    final List<String> strays = <String>[
+      for (final File file in sources)
+        if (!allowed.contains(file.uri.pathSegments.last) &&
+            create.hasMatch(maskComments(file.readAsStringSync())))
+          file.path,
+    ];
+    expect(strays, isEmpty, reason: '这些文件自己造了模型对象，补不回缓存的非 wire 字段：$strays');
+  });
+
+  // BUG-5713 起 sidecar 的 /source-data/clear 不加载扩展，只按 sourceId 清偏好；缓存里
+  // 源自己的 memo 等快照（BUG-6270）因此靠宿主随后退掉整个进程一起消失。
+  test('桌面清源数据后必须退掉 sidecar 进程（内存里的 memo 快照随之消失）', () {
+    final String clear = methodBody(
+      maskComments(
+        _read('lib/src/media/manga/mihon/desktop_mihon_runtime.dart'),
+      ),
+      'Future<void> clearSourceData(',
+    );
+    final int request = clear.indexOf("'/source-data/clear'");
+    final int retire = clear.indexOf('await _restart();');
+    expect(request, isNonNegative);
+    expect(
+      retire,
+      greaterThan(request),
+      reason: 'sidecar 不清 MihonMetadataCache；不退进程，清完数据源还能拿回旧 memo',
     );
   });
 

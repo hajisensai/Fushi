@@ -7,6 +7,8 @@ import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
+import 'package:fushi_engine/media/video/iptv/iptv_channel_lineup.dart'
+    show isLiveIptvBook;
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart'
     show DiscoveryDownloadQueue, DiscoveryDownloadStatus, DiscoveryDownloadTask;
@@ -1498,7 +1500,8 @@ class WidgetSnapshotSource {
     ).rows();
     final List<VideoBookRow> watching = <VideoBookRow>[
       for (final VideoBookRow v in videos)
-        if (v.lastPositionMs > 0 && v.completedAt == null) v,
+        if (v.lastPositionMs > 0 && v.completedAt == null && !isLiveIptvBook(v))
+          v,
     ];
     if (watching.isEmpty) return const <WidgetMediaInput>[];
     final Map<String, int> watchAt = <String, int>{};

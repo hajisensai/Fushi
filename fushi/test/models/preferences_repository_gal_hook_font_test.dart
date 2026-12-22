@@ -99,6 +99,7 @@ void main() {
     expect(repo.galHookTextLetterSpacing, 0);
     expect(repo.galHookTextLineHeight, 1);
     expect(repo.galHookTextContinuationIndent, 0);
+    expect(repo.galHookTextDirection, 'horizontal');
     expect(repo.galHookTextBold, isTrue);
     expect(repo.galHookTextAlignment, 'center');
     expect(repo.galHookTextColor, 0xFFFFFFFF);
@@ -114,6 +115,7 @@ void main() {
     await repo.setGalHookTextLetterSpacing(2.5);
     await repo.setGalHookTextLineHeight(1.4);
     await repo.setGalHookTextContinuationIndent(-1.5);
+    await repo.setGalHookTextDirection('vertical-rl');
     await repo.setGalHookTextBold(false);
     await repo.setGalHookTextAlignment('left');
     await repo.setGalHookTextColor(0xFF123456);
@@ -127,6 +129,9 @@ void main() {
     expect(repo.galHookTextLetterSpacing, 2.5);
     expect(repo.galHookTextLineHeight, 1.4);
     expect(repo.galHookTextContinuationIndent, -1.5);
+    expect(repo.galHookTextDirection, 'vertical-rl');
+    await repo.setGalHookTextDirection('sideways');
+    expect(repo.galHookTextDirection, 'horizontal', reason: '非法值回落横排');
     expect(repo.galHookTextBold, isFalse);
     expect(repo.galHookTextAlignment, 'left');
     expect(repo.galHookTextColor, 0xFF123456);

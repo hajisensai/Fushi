@@ -1537,6 +1537,7 @@ class GalHookTextOverlayChannel extends FloatingOverlayChannel {
     bool bold = true,
     String textAlignment = 'center',
     String verticalAlignment = 'center',
+    bool verticalText = false,
     int textColor = 0xFFFFFFFF,
     int bgColor = 0xE0000000,
     int outlineColor = 0xE0000000,
@@ -1582,6 +1583,10 @@ class GalHookTextOverlayChannel extends FloatingOverlayChannel {
       // BUG-1890：0 = 垂直居中（老行为），1 = 顶部对齐。与 textAlignment 同样
       // String→int 编码，native 侧 style.vertical_alignment 消费。
       'verticalAlignment': verticalAlignment == 'top' ? 1 : 0,
+      // 竖排（vertical-rl）：native style.vertical_text，与有声书悬浮字幕同一条渲染
+      // 路径。对齐两项按逻辑轴生效：textAlignment 管列内（1 = 顶端），
+      // verticalAlignment 管列的排布（1 = 靠右）。
+      'verticalText': verticalText,
       'textColor': textColor,
       'bgColor': bgColor,
       'outlineColor': outlineColor,
@@ -1653,6 +1658,7 @@ class GalHookTextOverlayChannel extends FloatingOverlayChannel {
     bool bold = true,
     String textAlignment = 'center',
     String verticalAlignment = 'center',
+    bool verticalText = false,
     int outlineColor = 0xE0000000,
     double outlineWidth = 1.6,
     double textPadding = 20,
@@ -1674,6 +1680,7 @@ class GalHookTextOverlayChannel extends FloatingOverlayChannel {
       'bold': bold,
       'textAlignment': textAlignment == 'left' ? 1 : 0,
       'verticalAlignment': verticalAlignment == 'top' ? 1 : 0,
+      'verticalText': verticalText,
       'bgColor': bgColor,
       'textColor': textColor,
       'outlineColor': outlineColor,

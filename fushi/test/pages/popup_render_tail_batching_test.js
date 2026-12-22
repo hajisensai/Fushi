@@ -122,7 +122,7 @@ function drainFrames(sb) {
     assert.strictEqual(body.dataset.masonryCols, '3');
     body.children.forEach(card => {
       assert.ok(/^[0-2]$/.test(card.dataset.masonryCol), 'card has a sticky column');
-      assert.ok(/^translate\(/.test(card.style.transform), 'card is placed via translate');
+      assert.ok(/px$/.test(card.style.left) && /px$/.test(card.style.top), 'card is placed via left / top');
       assert.strictEqual(card.style.position, 'absolute');
       assert.strictEqual(card.style.visibility, '', 'pre-hidden cards are revealed');
     });
@@ -347,13 +347,13 @@ function drainFrames(sb) {
   sb.window.__test.observeMasonryTargets();
   const observer = sb.__ro;
   const columns = () => cards.map(card => Number(card.dataset.masonryCol));
-  const positions = () => cards.map(card => card.style.transform);
+  const positions = () => cards.map(card => `${card.style.left} ${card.style.top}`);
   assert.deepStrictEqual(columns(), [0, 1, 1, 1], 'initial shortest-column packing');
   // 三张收起卡（40px）叠在第二列：40 + 4 + 40 + 4 + 40。
   assert.strictEqual(body.style.height, '128px');
   const initialPositions = positions();
   const initialNodes = [...body.children];
-  const cleanPositions = cleanBody.children.map(card => card.style.transform);
+  const cleanPositions = cleanBody.children.map(card => `${card.style.left} ${card.style.top}`);
 
   cards[1].open = true;
   log.length = 0;
@@ -364,10 +364,10 @@ function drainFrames(sb) {
   assert.deepStrictEqual(columns(), [0, 1, 0, 0],
     'expanded second dictionary moves later cards into the newly shortest column');
   assert.strictEqual(body.style.height, '400px', 'expanded layout avoids the old 492px column');
-  assert.strictEqual(cards[2].style.transform, 'translate(0px, 106px)');
+  assert.strictEqual(`${cards[2].style.left} ${cards[2].style.top}`, '0px 106px');
   assert.ok(!log.some(event => event.op === 'read:height' && event.el.parentElement === cleanBody),
     'another term body is not remeasured for this disclosure');
-  assert.deepStrictEqual(cleanBody.children.map(card => card.style.transform), cleanPositions);
+  assert.deepStrictEqual(cleanBody.children.map(card => `${card.style.left} ${card.style.top}`), cleanPositions);
 
   const expandedPositions = positions();
   for (let iteration = 0; iteration < 5; iteration++) {
@@ -396,7 +396,7 @@ function drainFrames(sb) {
   assert.strictEqual(body.dataset.masonryCols, undefined, 'narrow viewport falls back to CSS single column');
   for (const card of cards) {
     assert.strictEqual(card.style.position, '');
-    assert.strictEqual(card.style.transform, '');
+    assert.strictEqual(card.style.top, '');
     assert.strictEqual(card.dataset.masonryCol, undefined);
   }
   cards[1].open = true;

@@ -266,7 +266,6 @@ CtlRequestSpec _buildSourceRm(CtlCommandContext c) {
   if (!RegExp(r'^[1-9]\d*$').hasMatch(raw)) {
     throw CtlUsageError('扫描根 id 必须是正整数：$raw');
   }
-  if (!c.flag('yes')) throw const CtlUsageError('移除音乐文件夹请加 --yes');
   return CtlRequestSpec(
     'DELETE',
     '$_root/sources/$raw',

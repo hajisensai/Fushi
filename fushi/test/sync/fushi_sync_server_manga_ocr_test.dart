@@ -769,9 +769,9 @@ void main() {
         ).lastModifiedSync().millisecondsSinceEpoch,
         sourceMs,
       );
-      await cacheOf(jobDir).write(
+      await cacheOf(jobDir).fill(
         0,
-        const OcrPageResult(
+        () async => const OcrPageResult(
           pageIndex: 0,
           imageWidth: 100,
           imageHeight: 200,

@@ -119,6 +119,13 @@ class GalHookTextStyle {
       (PreferencesRepository p, Object v) => p.setGalHookTextBold(v as bool),
     ),
     GalHookTextStyleField._(
+      'gal_hook_text_direction',
+      PreferencesRepository.galHookTextDirectionHorizontal,
+      (PreferencesRepository p) => p.galHookTextDirection,
+      (PreferencesRepository p, Object v) =>
+          p.setGalHookTextDirection(v as String),
+    ),
+    GalHookTextStyleField._(
       'gal_hook_text_alignment',
       'center',
       (PreferencesRepository p) => p.galHookTextAlignment,

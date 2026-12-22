@@ -31,6 +31,27 @@ Future<void> _poolOwner((SendPort, int, String?) init) async {
 }
 
 void main() {
+  test('glossary bursts reuse one worker and retire it after idle', () async {
+    final SrsStorage storage = await openTestSrsStorage();
+    final SrsCoreWorkers pool = SrsCoreWorkers.debugFresh(
+      storage.core.libraryPath,
+      glossaryIdleTtl: const Duration(milliseconds: 200),
+    );
+    Future<int> ping() =>
+        pool.run(storage.core.address, _ping, lane: SrsCoreLane.glossary);
+    expect(
+      await Future.wait(List.generate(10, (_) => ping())),
+      everyElement(7),
+    );
+    expect(pool.debugSpawned, 1);
+    await pollUntil(
+      () => pool.debugLive(SrsCoreLane.glossary) == 0,
+      reason: 'idle glossary worker released',
+    );
+    expect(await ping(), 7);
+    expect(pool.debugSpawned, 2);
+  });
+
   test('调用方 zone 不跑微任务：命令照常执行、worker 照常归还', () async {
     final SrsStorage storage = await openTestSrsStorage();
     final int address = storage.core.address;

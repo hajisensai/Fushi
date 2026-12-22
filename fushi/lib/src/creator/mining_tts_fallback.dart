@@ -9,7 +9,8 @@
 ///   取 provider，合成走全应用共用的 [TtsAudioCache]（同词同音色不重复合成）；
 /// - 不使用 TTS 兜底。
 ///
-/// 句子音频**不**做 TTS 兜底（BUG-172 结论），这里只服务单词音频。
+/// 例句的声音另记一份（[TtsVoiceUse.sentence]），与词语共用这里的解析与合成；制卡时怎么用
+/// 见 mining_sentence_tts.dart。来源有原声却没取到的卡不做 TTS 顶替（BUG-172）。
 library;
 
 import 'dart:convert';
@@ -33,14 +34,22 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
 import 'package:fushi/src/models/preference_keys.dart'
-    show kMiningTtsFallbackVoicePref, kTtsLanguageVoicesPref;
+    show
+        kMiningTtsFallbackVoicePref,
+        kSentenceTtsLanguageVoicesPref,
+        kSentenceTtsVoicePref,
+        kTtsLanguageVoicesPref;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/playback_speed.dart';
 import 'package:fushi/src/utils/misc/system_tts.dart';
 
 export 'package:fushi/src/models/preference_keys.dart'
-    show kMiningTtsFallbackVoicePref, kTtsLanguageVoicesPref;
+    show
+        kMiningTtsFallbackVoicePref,
+        kSentenceTtsLanguageVoicesPref,
+        kSentenceTtsVoicePref,
+        kTtsLanguageVoicesPref;
 
 /// double：TTS 兜底发音（查词 ♪ / 自动发音、制卡单词音频）的倍速，默认 1.0。
 /// 倍速是 TTS 声音本身的属性：制卡单词音频一律按它，不受有声书「句子音频跟随
@@ -118,8 +127,38 @@ class MiningTtsFallbackVoice {
   String toString() => 'MiningTtsFallbackVoice($wire)';
 }
 
+/// 一份声音选择管的是词语还是例句：两份分开记，格式与解析相同。
+enum TtsVoiceUse {
+  word,
+  sentence;
+
+  /// 通用声音的存值（空串 = 没设过）。
+  Object? _readVoice(PrefStore prefs) => switch (this) {
+    word => prefs.getPref(kMiningTtsFallbackVoicePref, defaultValue: ''),
+    sentence => prefs.getPref(kSentenceTtsVoicePref, defaultValue: ''),
+  };
+
+  Future<void> _writeVoice(PrefStore prefs, String wire) => switch (this) {
+    word => prefs.setPref(kMiningTtsFallbackVoicePref, wire),
+    sentence => prefs.setPref(kSentenceTtsVoicePref, wire),
+  };
+
+  /// 按内容语言指定的声音映射的存值（JSON；空串 = 没设过）。
+  Object? _readLanguageVoices(PrefStore prefs) => switch (this) {
+    word => prefs.getPref(kTtsLanguageVoicesPref, defaultValue: ''),
+    sentence => prefs.getPref(kSentenceTtsLanguageVoicesPref, defaultValue: ''),
+  };
+
+  Future<void> _writeLanguageVoices(PrefStore prefs, String json) =>
+      switch (this) {
+        word => prefs.setPref(kTtsLanguageVoicesPref, json),
+        sentence => prefs.setPref(kSentenceTtsLanguageVoicesPref, json),
+      };
+}
+
 /// 声音按主语言选择（英语 en-US / en-GB 共用，中文简繁共用）。
-/// 不以界面语言或待合成文本猜测用户授权使用的预设。
+/// [tag] 只取有依据的内容语言（声明的语言、查词语言，或
+/// [resolveSystemTtsLanguageTag] 的判定），不以界面语言顶替；取不到走通用设置。
 String? ttsFallbackLanguageKey(String? tag) {
   final String value = (tag ?? '').trim().toLowerCase();
   if (!RegExp(r'^[a-z]{2,3}([-_][a-z0-9]{2,8})*$').hasMatch(value)) return null;
@@ -129,8 +168,11 @@ String? ttsFallbackLanguageKey(String? tag) {
       : base;
 }
 
-Map<String, MiningTtsFallbackVoice> ttsLanguageVoices(PrefStore prefs) {
-  final Object? raw = prefs.getPref(kTtsLanguageVoicesPref, defaultValue: '');
+Map<String, MiningTtsFallbackVoice> ttsLanguageVoices(
+  PrefStore prefs, {
+  TtsVoiceUse use = TtsVoiceUse.word,
+}) {
+  final Object? raw = use._readLanguageVoices(prefs);
   final Map<String, MiningTtsFallbackVoice> result =
       <String, MiningTtsFallbackVoice>{};
   if (raw is! String || raw.isEmpty) return result;
@@ -156,18 +198,22 @@ Map<String, MiningTtsFallbackVoice> ttsLanguageVoices(PrefStore prefs) {
 Future<void> setTtsLanguageVoice(
   PrefStore prefs,
   String language,
-  MiningTtsFallbackVoice? voice,
-) async {
+  MiningTtsFallbackVoice? voice, {
+  TtsVoiceUse use = TtsVoiceUse.word,
+}) async {
   final String? key = ttsFallbackLanguageKey(language);
   if (key == null) throw ArgumentError.value(language, 'language');
-  final Map<String, MiningTtsFallbackVoice> map = ttsLanguageVoices(prefs);
+  final Map<String, MiningTtsFallbackVoice> map = ttsLanguageVoices(
+    prefs,
+    use: use,
+  );
   if (voice == null) {
     map.remove(key);
   } else {
     map[key] = voice;
   }
-  await prefs.setPref(
-    kTtsLanguageVoicesPref,
+  await use._writeLanguageVoices(
+    prefs,
     jsonEncode(<String, String>{
       for (final MapEntry<String, MiningTtsFallbackVoice> e in map.entries)
         e.key: e.value.wire,
@@ -178,31 +224,69 @@ Future<void> setTtsLanguageVoice(
 /// 用户手动设过的兜底声音（含「不使用」）；从没设过（空串 / 键不在）为 null，此时
 /// 各条链按自己的出厂值走（制卡：[miningTtsFallbackVoiceOf]；查词：
 /// [defaultLookupTtsFallbackVoiceFor]）。手动设过的值一律优先。
+///
+/// [contentLanguage] 必须表态：合成时给要念的内容的语言（按语言指定的声音优先，
+/// 判不出为 null）；读写「通用兜底声音」这一项本身时给 null。
 MiningTtsFallbackVoice? ttsFallbackVoiceOverrideOf(
   PrefStore prefs, {
-  String? contentLanguage,
+  required String? contentLanguage,
+  TtsVoiceUse use = TtsVoiceUse.word,
 }) {
   final String? key = ttsFallbackLanguageKey(contentLanguage);
   if (key != null) {
-    final MiningTtsFallbackVoice? selected = ttsLanguageVoices(prefs)[key];
+    final MiningTtsFallbackVoice? selected = ttsLanguageVoices(
+      prefs,
+      use: use,
+    )[key];
     if (selected != null) return selected;
   }
-  final Object? raw = prefs.getPref(
-    kMiningTtsFallbackVoicePref,
-    defaultValue: '',
-  );
+  final Object? raw = use._readVoice(prefs);
   if (raw is! String || raw.isEmpty) return null;
   return MiningTtsFallbackVoice.parse(raw);
 }
 
 /// 制卡（[LocalAudioEnhancement] 第 3 步）的兜底声音：手动设置值，没设过 = 系统语音
-/// （升级前的行为，与语言无关）。
+/// （升级前的行为，与语言无关）。[contentLanguage] 见 [ttsFallbackVoiceOverrideOf]。
 MiningTtsFallbackVoice miningTtsFallbackVoiceOf(
   PrefStore prefs, {
-  String? contentLanguage,
+  required String? contentLanguage,
 }) =>
     ttsFallbackVoiceOverrideOf(prefs, contentLanguage: contentLanguage) ??
     const MiningTtsFallbackVoice.system();
+
+/// 制卡时给没有原声的例句自动生成音频用的声音：该语言的例句声音 → 例句通用声音 → 不生成。
+/// 没选过不生成，也不退到词语的声音：整句会发给所选服务，要用户明确选过。
+MiningTtsFallbackVoice miningSentenceTtsVoiceOf(
+  PrefStore prefs, {
+  required String? contentLanguage,
+}) =>
+    ttsFallbackVoiceOverrideOf(
+      prefs,
+      contentLanguage: contentLanguage,
+      use: TtsVoiceUse.sentence,
+    ) ??
+    const MiningTtsFallbackVoice.none();
+
+/// 用户点了朗读键 / 「用 TTS 生成」时的声音：例句依次用例句声音、词语声音，词语只用词语声音；
+/// 都没选或选了「不使用」时用系统语音（那两项管的是自动兜底，这里是用户明确要出声）。
+MiningTtsFallbackVoice explicitTtsVoiceOf(
+  PrefStore prefs, {
+  required TtsVoiceUse use,
+  required String? contentLanguage,
+}) {
+  for (final TtsVoiceUse source in <TtsVoiceUse>[
+    if (use == TtsVoiceUse.sentence) TtsVoiceUse.sentence,
+    TtsVoiceUse.word,
+  ]) {
+    final MiningTtsFallbackVoice? voice = ttsFallbackVoiceOverrideOf(
+      prefs,
+      contentLanguage: contentLanguage,
+      use: source,
+    );
+    if (voice != null && voice.kind != MiningTtsFallbackKind.none) return voice;
+  }
+  return const MiningTtsFallbackVoice.system();
+}
 
 /// 查词 TTS 兜底在 [lookupLanguage]（BCP 47，`AppModel.effectiveLookupLanguage`；
 /// null / 空 = 未知）下的**出厂值**（用户 2026-12-15 拍板，照扫描窗口按查词语言分
@@ -245,8 +329,9 @@ MiningTtsFallbackVoice? lookupTtsFallbackVoiceOf(
 
 Future<void> setMiningTtsFallbackVoice(
   PrefStore prefs,
-  MiningTtsFallbackVoice voice,
-) => prefs.setPref(kMiningTtsFallbackVoicePref, voice.wire);
+  MiningTtsFallbackVoice voice, {
+  TtsVoiceUse use = TtsVoiceUse.word,
+}) => use._writeVoice(prefs, voice.wire);
 
 /// 本平台制卡兜底用的系统语音引擎名（专有名词，不翻译）；null = 本平台没有。
 ///

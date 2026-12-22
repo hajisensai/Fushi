@@ -73,6 +73,12 @@ Future<void> writeTextFileAtomically(File target, String content) async {
   }
 }
 
+/// 把已经写好的 [prepared]（与 [target] 同卷）原子换到 [target] 上，不经过「目标不
+/// 存在」的状态。给二进制文件 / 一批文件先整体备好再逐个替换的调用方用；替换语义与
+/// [writeTextFileAtomically] 完全相同。失败时抛出，[prepared] 留在原处由调用方处理。
+Future<void> replaceFileAtomically(File prepared, File target) =>
+    _replaceTarget(prepared, target);
+
 /// 删掉一次失败写入留下的临时文件。
 ///
 /// 删不掉就留着（Windows 上杀软 / 索引器正拿着刚写完的文件时会这样）：调用方要

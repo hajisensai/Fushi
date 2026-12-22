@@ -407,6 +407,8 @@ class _FushiIconButtonState extends State<FushiIconButton>
     // 墨水屏：primary 塌成前景色，圆点照样可见（实心黑点）。
     final Color dot = isEinkTheme(context) ? colors.onSurface : colors.primary;
     return Stack(
+      alignment: Alignment.center,
+      fit: StackFit.passthrough,
       clipBehavior: Clip.none,
       children: <Widget>[
         button,

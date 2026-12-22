@@ -35,6 +35,7 @@ import 'package:fushi/src/presence/presence_activity.dart';
 import 'package:fushi/src/presence/presence_hub.dart';
 import 'package:fushi/src/pages/base_source_page.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
+import 'package:fushi/src/reader/bookmark_edit_dialog.dart';
 import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
 import 'package:fushi/src/reader/reader_session_remote.dart';
 import 'package:fushi/src/models/app_model.dart'
@@ -976,6 +977,8 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
             _pdfController.goToPage(pageNumber: bookmark.sectionIndex + 1),
           );
         },
+        onEdit: (Bookmark bookmark, BookmarkTextEdit edit) =>
+            saveBookmarkTextEdit(appModel.database, bookmark, edit),
         onDelete: (Bookmark bookmark) async {
           final int? id = bookmark.id;
           if (id == null) return;
@@ -1831,16 +1834,22 @@ class _PdfBookLoad {
   final EpubBookRow row;
 }
 
-/// PDF 书签弹层：列出本书书签（按创建时间倒序），点击跳页、删除即时从列表移除。
+/// PDF 书签弹层：列出本书书签（按创建时间倒序），点击跳页、可编辑标题 / 备注，删除即时
+/// 从列表移除。
 class _PdfBookmarkSheet extends StatefulWidget {
   const _PdfBookmarkSheet({
     required this.bookmarks,
     required this.onSelect,
+    required this.onEdit,
     required this.onDelete,
   });
 
   final List<Bookmark> bookmarks;
   final void Function(Bookmark bookmark) onSelect;
+
+  /// 把编辑落库，返回改后的书签（没写成为 null）。
+  final Future<Bookmark?> Function(Bookmark bookmark, BookmarkTextEdit edit)
+  onEdit;
   final Future<void> Function(Bookmark bookmark) onDelete;
 
   @override
@@ -1849,6 +1858,37 @@ class _PdfBookmarkSheet extends StatefulWidget {
 
 class _PdfBookmarkSheetState extends State<_PdfBookmarkSheet> {
   late final List<Bookmark> _items = List<Bookmark>.of(widget.bookmarks);
+
+  Future<void> _edit(Bookmark bookmark) async {
+    final BookmarkTextEdit? edit = await showBookmarkEditDialog(
+      context: context,
+      bookmark: bookmark,
+      autoTitle: bookmark.label,
+    );
+    if (edit == null) return;
+    final Bookmark? saved = await widget.onEdit(bookmark, edit);
+    if (saved == null || !mounted) return;
+    setState(() {
+      final int index = _items.indexOf(bookmark);
+      if (index >= 0) _items[index] = saved;
+    });
+  }
+
+  Future<void> _delete(Bookmark bookmark) async {
+    if (!await confirmBookmarkRemoval(context, bookmark)) return;
+    await widget.onDelete(bookmark);
+    if (!mounted) return;
+    setState(() => _items.remove(bookmark));
+  }
+
+  /// 副标题：改过名的补上页码标签，再接备注；都没有为 null。
+  Widget? _subtitle(Bookmark bookmark) {
+    final String text = <String>[
+      if (bookmark.customTitle != null) bookmark.label,
+      if (bookmark.note != null) bookmark.note!,
+    ].join('\n');
+    return text.isEmpty ? null : Text(text);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1880,15 +1920,23 @@ class _PdfBookmarkSheetState extends State<_PdfBookmarkSheet> {
                         leading: const FushiListLeadingIcon(
                           FushiIcons.bookmark,
                         ),
-                        title: Text(bookmark.label),
-                        trailing: FushiIconButtonControl(
-                          tooltip: t.dialog_delete,
-                          icon: const FushiIcon(FushiIcons.delete),
-                          onPressed: () async {
-                            await widget.onDelete(bookmark);
-                            if (!mounted) return;
-                            setState(() => _items.removeAt(index));
-                          },
+                        title: Text(bookmark.displayTitle),
+                        subtitle: _subtitle(bookmark),
+                        subtitleMaxLines: 12,
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            FushiIconButtonControl(
+                              tooltip: t.reader_bookmark_edit,
+                              icon: const FushiIcon(FushiIcons.edit),
+                              onPressed: () => unawaited(_edit(bookmark)),
+                            ),
+                            FushiIconButtonControl(
+                              tooltip: t.dialog_delete,
+                              icon: const FushiIcon(FushiIcons.delete),
+                              onPressed: () => unawaited(_delete(bookmark)),
+                            ),
+                          ],
                         ),
                         onTap: () => widget.onSelect(bookmark),
                       ),

@@ -1,6 +1,9 @@
 enum VideoLibrarySection {
   home,
   series,
+
+  /// 已导入的 IPTV 直播频道（最近观看 + 按分组选台）。
+  iptv,
   allVideos,
 
   /// 用户自己登录的媒体服务器（Jellyfin / Emby），按服务器自己的树浏览。

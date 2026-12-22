@@ -128,6 +128,12 @@ void main() {
     );
     expect(
       judgeMusicSignalPath(
+        _snap(platform: MusicOutputPlatform.macos, ao: 'avfoundation'),
+      ).isBitPerfect,
+      isFalse,
+    );
+    expect(
+      judgeMusicSignalPath(
         _snap(
           platform: MusicOutputPlatform.linux,
           ao: 'alsa',

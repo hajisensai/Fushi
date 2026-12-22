@@ -650,11 +650,14 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
                   });
                 }
               },
+              // 不接 onVerticalDragCancel：它只表示「这次按下没有成为拖动」（点按、长按都会
+              // 触发，且先于行的 onTapUp），已接受的拖动被系统打断走的是 onEnd。在这里
+              // 收预览会让预览后的点行丢掉预览态。预览只由点行、「回到当前行」和换
+              // 时间轴结束。
               child: GestureDetector(
                 behavior: HitTestBehavior.translucent,
                 onVerticalDragStart: _onDragStart,
                 onVerticalDragUpdate: _onDragUpdate,
-                onVerticalDragCancel: _resumeFollowing,
                 child: ClipRect(
                   child: Flow(
                     delegate: _KaraokeFlowDelegate(

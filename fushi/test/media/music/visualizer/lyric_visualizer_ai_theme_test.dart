@@ -46,9 +46,11 @@ final AiProviderConfig _provider = AiProviderConfig(
 class _Gen {
   int calls = 0;
   final List<String?> titles = <String?>[];
+  final List<String> snippets = <String>[];
   Completer<AiMusicVisualizerTheme?>? gate;
   AiMusicVisualizerTheme? Function() next = () => _theme(0x101010);
   AiChatFailure? error;
+  Error? fatalError;
 
   Future<AiMusicVisualizerTheme?> call({
     required AiProviderConfig provider,
@@ -58,9 +60,32 @@ class _Gen {
   }) async {
     calls++;
     titles.add(title);
+    snippets.add(lyricsSnippet);
     if (gate != null) return gate!.future;
+    if (fatalError != null) throw fatalError!;
     if (error != null) throw error!;
     return next();
+  }
+}
+
+class _FailingStore extends LyricVisualizerAiThemeStore {
+  _FailingStore({this.failLoad = false});
+
+  bool failLoad;
+  bool failSave = false;
+
+  @override
+  Future<LyricVisualizerAiThemeRecord> load(String trackUid) async {
+    if (failLoad) throw const FileSystemException('disk read failed');
+    return LyricVisualizerAiThemeRecord.empty;
+  }
+
+  @override
+  Future<void> save(
+    String trackUid,
+    LyricVisualizerAiThemeRecord record,
+  ) async {
+    if (failSave) throw const FileSystemException('disk full');
   }
 }
 
@@ -279,6 +304,122 @@ void main() {
       expect(c.current, isNull);
       expect((await store.load('a')).current, _theme(7));
     });
+
+    test(
+      'BUG-6312：生成器抛 StateError 或落盘抛 FileSystemException 时不卡在 generating 且可重试',
+      () async {
+        final _Gen gen = _Gen()
+          ..fatalError = StateError('unexpected parser crash');
+        final _FailingStore failingStore = _FailingStore();
+        final LyricVisualizerAiThemeController c =
+            LyricVisualizerAiThemeController(
+              resolveProvider: () => _provider,
+              autoGenerate: () => false,
+              aiEnabled: () => true,
+              store: failingStore,
+              generator: gen.call,
+              nowMs: () => 42,
+            );
+        addTearDown(c.dispose);
+        await c.attach(a);
+
+        expect(await c.generate(), isFalse);
+        expect(c.status, LyricVisualizerAiThemeStatus.failed);
+        expect(c.failure, 'unexpected');
+
+        // 落盘失败同样解锁并进 failed，随后恢复磁盘可立即重试成功。
+        gen.fatalError = null;
+        failingStore.failSave = true;
+        expect(await c.generate(), isFalse);
+        expect(c.status, LyricVisualizerAiThemeStatus.failed);
+        expect(c.failure, 'unexpected');
+
+        failingStore.failSave = false;
+        expect(await c.generate(), isTrue);
+        expect(c.status, LyricVisualizerAiThemeStatus.idle);
+        expect(c.current, _theme(0x101010));
+      },
+    );
+
+    test('BUG-6312：attach 读缓存抛异常时不卡在 loading', () async {
+      final _Gen gen = _Gen();
+      final _FailingStore failingStore = _FailingStore(failLoad: true);
+      final LyricVisualizerAiThemeController c =
+          LyricVisualizerAiThemeController(
+            resolveProvider: () => _provider,
+            autoGenerate: () => true,
+            aiEnabled: () => true,
+            store: failingStore,
+            generator: gen.call,
+          );
+      addTearDown(c.dispose);
+      await c.attach(a);
+      expect(c.status, LyricVisualizerAiThemeStatus.failed);
+      expect(gen.calls, 0);
+    });
+
+    test('BUG-6313：歌词未落定前不触发自动生成；歌词到达后带真实歌词生成一次', () async {
+      final _Gen gen = _Gen();
+      final LyricVisualizerAiThemeController c = make(
+        gen,
+        provider: _provider,
+        auto: true,
+      );
+      addTearDown(c.dispose);
+
+      await c.attach(
+        const LyricVisualizerAiThemeTrack(
+          uid: 'song-with-lyrics',
+          title: 'Star',
+          lyricsResolved: false,
+        ),
+      );
+      expect(gen.calls, 0);
+      expect(c.status, LyricVisualizerAiThemeStatus.idle);
+
+      await c.attach(
+        LyricVisualizerAiThemeTrack(
+          uid: 'song-with-lyrics',
+          title: 'Star',
+          timeline: sampleWordTimeline(),
+          lyricsResolved: true,
+        ),
+      );
+      expect(gen.calls, 1);
+      expect(gen.snippets.single.trim(), isNotEmpty);
+      expect(c.current, _theme(0x101010));
+    });
+
+    test('BUG-6313：纯音乐在歌词落定（timeline 仍为 null）后才触发自动生成', () async {
+      final _Gen gen = _Gen();
+      final LyricVisualizerAiThemeController c = make(
+        gen,
+        provider: _provider,
+        auto: true,
+      );
+      addTearDown(c.dispose);
+
+      await c.attach(
+        const LyricVisualizerAiThemeTrack(
+          uid: 'instrumental-1',
+          title: 'Nocturne',
+          lyricsResolved: false,
+        ),
+      );
+      expect(gen.calls, 0);
+
+      await c.attach(
+        const LyricVisualizerAiThemeTrack(
+          uid: 'instrumental-1',
+          title: 'Nocturne',
+          timeline: null,
+          lyricsResolved: true,
+        ),
+      );
+      expect(gen.calls, 1);
+      expect(gen.snippets.single, isEmpty);
+      expect(c.current, _theme(0x101010));
+    });
   });
 
   group('界面', () {
@@ -351,6 +492,51 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('星'), findsOneWidget);
+    });
+
+    testWidgets('BUG-6313 宿主：换歌时歌词还没定论不生成，定论后带着歌词生成一次', (
+      WidgetTester tester,
+    ) async {
+      final _Gen gen = _Gen();
+      final LyricVisualizerAiThemeController c =
+          LyricVisualizerAiThemeController(
+            resolveProvider: () => _provider,
+            autoGenerate: () => true,
+            aiEnabled: () => true,
+            store: _FailingStore(),
+            generator: gen.call,
+          );
+      addTearDown(c.dispose);
+      Widget host({required bool resolved}) => MaterialApp(
+        home: Scaffold(
+          body: MusicLyricVisualizerView(
+            mode: LyricVisualizerMode.still,
+            timeline: resolved ? sampleWordTimeline() : null,
+            lyricsResolved: resolved,
+            clock: _Clock(),
+            offsetMs: 0,
+            playing: false,
+            trackUid: 't',
+            tunings: const <String, Map<String, Object?>>{},
+            fontScale: 1,
+            onExit: () {},
+            onPickStyle: () {},
+            aiTheme: c,
+          ),
+        ),
+      );
+      await tester.pumpWidget(host(resolved: false));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpWidget(host(resolved: false));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(gen.calls, 0);
+
+      await tester.pumpWidget(host(resolved: true));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(gen.calls, 1);
+      expect(gen.snippets.single.trim(), isNotEmpty);
+      expect(c.current, _theme(0x101010));
+      await tester.pumpWidget(const SizedBox.shrink());
     });
 
     testWidgets('宿主：给了控制器才有 AI 主题按钮；主题配色套进样式', (WidgetTester tester) async {

@@ -1,0 +1,302 @@
+# 发布通道、版本号与默认分支
+
+> [CLAUDE.md](../../CLAUDE.md) 的子文档，从 [build.md](build.md) 拆出。改发布 workflow、版本号、更新清单、签名或反馈回填时读。
+
+## TODO-207 release channel invariants
+
+客户端按 stable / beta / debug 三个通道过滤 GitHub Release。stable 只看正式 Latest；beta/debug 扫描最近 releases，但只接受 tag 形如 `v<version>-beta.<seq>` / `v<version>-debug.<seq>+<short-sha>` 且 `prerelease=true` 的 release。旧的 `debug-<sha>` tag 不可比较，客户端会忽略。
+
+**数据库 schema 闸（2026-11-16）**：更新清单每个 asset 带 `dbSchemaVersion`（`tool/publish_update_manifest.sh` 从 `packages/fushi_core/lib/src/database/db_schema_version.dart` 的 `kFushiDbSchemaVersion` 抠出，`merge_update_manifest.py` 原样保留）。客户端选包时比本机 schema 低的 asset 一律跳过，不管发布序号 / 基版本怎么判——装上就是「库比程序新」、app 拒绝打开。所以调试版用户永远不会被推回 schema 更旧的正式版。schema 版本号只在那个常量里改；改写法要同步脚本里的 sed 正则（守卫 `fushi/test/utils/misc/update_checker_db_schema_guard_test.dart`）。
+
+debug 通道发布的是 release-signed debug-channel APK：文件名保留 `-debug.apk` 供客户端过滤，APK 使用 release keystore、写入 `versionName=<version>-debug.<seq>` 和单调 `versionCode`（公式见下「版本号与 build number」），用于覆盖正式签名包并让同一平台后续 debug/beta/formal release 仍可比较。debug push 仍必须是 prerelease / non-Latest，绝不能创建或更新 formal / Latest。
+
+**滚动 debug release（TODO-1049）**：debug 通道**不再**每次 push 新建一个 `v<version>-debug.<seq>+<short-sha>` GitHub Release——否则 debug 高频构建会在 Releases 列表无限堆积、淹没正式/beta 条目（用户明确诉求：调试版不该占 Release 位）。改为所有 debug 构建复用**同一个固定滚动 tag `debug-rolling`**（`steps.channel.outputs.publish_tag`），列表里 debug 永远只有 1 条。关键不变式：GitHub Release 的 git tag（`publish_tag=debug-rolling`）与「客户端版本比较用的版本化 tag」（`steps.channel.outputs.tag = v<version>-debug.<seq>+<short-sha>`）**解耦**——manifest `latest-debug.json` 的 `tag` 字段仍写版本化 tag（客户端据 `<seq>` 单调判断「有无更新」，逻辑零改动），而资产下载 URL 走 `releases/download/debug-rolling/<name>`（`publish_update_manifest.sh` 的 `DOWNLOAD_TAG`）。softprops 只 upsert 同名 asset、不删旧 commit 的 asset，故发布前有一步按当前 `versionName` token 清理滚动 release 上非本 seq 的陈旧资产（同 commit 的 Android+desktop 共享 seq、互不误删；新 commit 清旧 commit）。`release.yml` 里另有一步 GC 掉历史遗留的版本化 debug prerelease（tag 形如 `v...-debug.<seq>+`，不含滚动 tag），把列表收敛到单条。beta/formal 不受影响：其 release 就是版本化 tag 本身，`publish_tag == tag`。
+
+**滚动 debug release 置顶（拍板台 RRYro9vSEU，2026-11-24）**：GitHub Releases 列表按 release 的 `created_at` 排，而它等于 **tag 所指提交的日期**（现算，不是建 release 的时间）。滚动 tag 原来一直指着 2026-08-10 的提交，调试版沉在第 40 条左右。两条发布 workflow 在 softprops 发布之后都跑 `tool/bump_rolling_release_tag.sh`：新造一个提交（tree 与父 = 默认分支尖端，日期为现在，提交信息带构建 sha），force 更新滚动 tag 指过去。只挪 tag、不删重建 release：release id、资产、`releases/download/<rolling tag>/<name>` 链接、更新清单全不动，没有窗口期，也不会删掉另一条 workflow 并行传的资产。不指向 develop 提交，是为了避开 GITHUB_TOKEN「目标提交相对默认分支改了 workflows」的限制。失败只 `::warning`（资产已发完），下一次发布自愈。守卫：`fushi/test/tools/bump_rolling_release_tag_script_test.dart`。
+
+Android / Windows / macOS / iOS debug/beta workflow 必须使用跨 workflow 统一 release 序列（cross-workflow release sequence）：发布 workflow 都用完整历史 checkout 后的 `git rev-list --count HEAD` 生成 `<seq>`，不得用各自独立的 `github.run_number` / `GITHUB_RUN_NUMBER` 生成 tag、安装包版本或 Android `versionCode` 扩展位。Android `versionCode = versionCodeBase(1_000_000_000) + 100 × <seq> + abiOffset`（公式在 `fushi/android/app/build.gradle`，CI 只把 `<seq>` 当 `--build-number` 传入），不再用旧的 `PUBSPEC_BUILD × 1_000_000 + seq` build number——那个数会把 versionCode 顶到约 66 亿，溢出 int32 且超 Android 21 亿上限，beta/release 的 Android 包根本建不出来（TODO-414）。同一 commit / 同一语义版本的自动 debug 默认 tag 必须相同，合并到同一个 GitHub Release（single GitHub Release）。两条 workflow 的 concurrency 组**各自独立**（组名 = `fushi-release-<workflow 名>-<tag|sha>`；**push 事件按分支**：`fushi-release-<workflow 名>-<refs/heads/…>`，2026-09-30 起——同分支的 push 发布串行、正在跑的那轮跑完、排队中的旧 pending 被后来者顶掉，仍 `cancel-in-progress: false`，跳过的 commit 无害因为 debug 序号 = commit 数）：同一条 workflow 同 tag/sha 串行，两条 workflow 之间并行上传同一个 Release——GitHub 的 concurrency 组是仓库级的，2026-09-08 之前两条同名组，正式版 `release: published` 同时点燃两条时桌面/Apple 必须等 Android 整条跑完，且同组第二个 pending 会把第一个 pending 取消（2026-09-03 实测 cancelled + 0 job）。并行安全性依赖三处既有设计：rolling prune 只删本平台资产（TODO-1131）、softprops 建 release 撞车重取、`publish_update_manifest.sh` 的重取合并循环（TODO-781）；守卫 `fushi/test/build/release_workflow_concurrency_guard_test.dart`。客户端自装平台必须先按本平台 asset 过滤 release：Android 只接受匹配通道的 APK，Windows 只接受匹配通道的 `-windows-setup.exe`，macOS 只接受 `-macos-arm64.zip`（也认改名前的 `-macos.zip`）；如果远端只有错平台新版本，Android/Windows/macOS 返回无更新而不是打开 release 页。iOS 发布 no-codesign `.ipa` 只作为 GitHub 下载产物，不做应用内自动安装。Unsupported 平台仍可在没有本平台自装 asset 时打开 release 页。若手动 Android / desktop/Apple workflow 指定 `tag_name`，也应使用同一个 tag 合并到同一个 Release，由各平台客户端选择自己的 asset。
+
+> Google Drive 同步的 OAuth 凭据已写死进源码默认值（`lib/src/sync/google_drive_auth.dart`），构建无需再传 `--dart-define`。如需换凭据，改该文件的 `defaultValue` 或自行加 `--dart-define` 覆盖。
+
+## 默认分支（2026-11-25 起是 develop）
+
+GitHub 默认分支是 `develop`（用户 2026-11-25 拍板：开发分支才是主分支，`main` 只当正式版快照，正式版发布后由 `release.yml` 自动从 develop 合进去，见下「快速发版」节的 main 同步）。在这之前默认分支是 `main`，它落后 develop 一个发布周期，于是 `schedule` / `workflow_run` / `pull_request_target`（只读默认分支上的 workflow 定义）都读到旧文件，留下过几处绕路，切换时一并收掉或改了注释：
+
+- `build-multiplatform.yml` 的夜间整轮原本靠 `nightly-develop` 派发器转发到 develop，现在 `schedule` 直接在 develop 上整轮跑，派发器与 `nightly` 输入已删。
+- 两条图表 workflow（`dev-activity.yml` / `star-history.yml`）的机器人提交改落 develop（`[skip ci]` + GITHUB_TOKEN，不触发任何构建），推送被拒时 rebase 重试；develop 历史里因此每天最多多两条 `chore(readme)` 提交。
+- 滚动 debug release 的 `target_commitish` 与 `tool/bump_rolling_release_tag.sh` 挪 tag 用的「默认分支尖端」随之变成 develop 尖端，与构建产物同一条线。
+- `native-cache-warm.yml` 的每日 schedule、其余只认默认分支定义的触发器自动改读 develop 上的定义。
+- `cache-cleanup` / `merged-pr-cleanup` / `feedback-link` / 设置目录发布当初为绕开默认分支而选的方案原样保留（各自注释已注明当初的理由已不成立，现方案仍可用）。
+
+外部贡献者开 PR 默认指向 develop，不用再手动改 base。
+
+## 发布通道
+
+默认 push 只发 debug 通道；beta/test 和 formal 都必须手动触发。任何 push 触发的 GitHub Release 都必须是 prerelease 且 `make_latest: false`，不得创建或更新 Latest/正式 release。
+
+- debug（push 自动）：**`main` push** 走 `.github/workflows/release.yml` 发布 Android debug GitHub prerelease，并走 `.github/workflows/release-desktop.yml` 发布 Windows debug installer、macOS app zip、iOS no-codesign IPA。**`develop` push 从 2026-09-03 起只跑 `release.yml`**（它是本仓唯一带 app 全量单测门的 workflow）——此前每次合并同时点燃三条长 workflow，runner 排队到互相 cancel，「Build and Test」实测常年被后续 push 的 concurrency 取消、等于没跑；`release-desktop.yml` 与 `build-multiplatform.yml` 的 push 触发已收到只剩 `main`，两者的 `pull_request` / `workflow_dispatch` / `release` 触发**不受影响**（桌面/Apple 产物随时可手动发；PR 上的平台编译门 2026-09-30 起按路径开，见 [ci.md](ci.md)「PR 平台 job 的路径门」）。**订正（2026-09-05 起）**：`release-desktop.yml` 的 push 已改回 `['main', 'develop']`（摘掉 develop 等于停发桌面/Apple debug 包，理由见该文件 `push:` 上的注释），所以每次 develop push 都有 Windows / macOS / iOS 的 release 构建；只剩 `build-multiplatform.yml` 的 push 是 `main`。（顺带订正一处长期陈旧的描述：`main.yml` **没有 push 触发器**，只有 `pull_request` 与 `workflow_dispatch`——「push 会走 main.yml 上传 Actions artifact」这句在本次改动之前就已不成立。）Artifact 名称为 `fushi-debug-apk-${{ github.sha }}`，Actions artifact APK 文件名为 `fushi-<version>-<short-sha>-debug.apk`，保留 14 天；Android debug GitHub Release 使用 release-signed debug-channel APK，文件名为 `fushi-<version>-debug.<seq>-<short-sha>-debug.apk`；Windows debug GitHub Release 使用 Inno Setup installer，文件名为 `fushi-<version>-debug.<seq>-windows-setup.exe`；macOS 为 `fushi-<version>-debug.<seq>-macos-arm64.zip`（更新器只吃它），另出同名 `.dmg` 供手动下载安装（挂载后拖进 Applications；未签名的 ad-hoc 包在 dmg 里附 Gatekeeper 放行说明 `打开说明 How to open.txt`）；iOS 为 `fushi-<version>-debug.<seq>-ios.ipa`。Windows/macOS/iOS 都用同一个 `0.x.y-debug.<seq>` 作为 Flutter `--build-name`，保证安装后的 `PackageInfo.version` 能停止同一 debug release 的重复提示/自动安装。GitHub Release 的 git tag 固定为滚动的 `debug-rolling`（TODO-1049，见上「滚动 debug release」）；客户端版本比较用的版本化 tag 仍为 `v<version>-debug.<seq>+<short-sha>`（写进 manifest `tag` 字段）。同一 commit 的 Android/Windows/macOS/iOS 自动 debug 必须落到同一个 GitHub Release（即同一个 `debug-rolling` 滚动 release），且必须是 prerelease / non-Latest；各客户端必须按本平台资产后缀过滤，不能互相吃错平台资产，也不能等 beta/test 或 formal installer。
+- beta/test（手动）：通过 `.github/workflows/release.yml` 或 `.github/workflows/release-desktop.yml` 的 `workflow_dispatch` 选择 `beta`，或手动发布一个勾选 prerelease 且非 Latest 的 GitHub Release。Android 默认 tag 为 `v<version>-beta.<seq>`，产物包含 `fushi-<version>-beta.<seq>-<short-sha>-debug.apk` 与 split ABI release APK `fushi-<version>-beta.<seq>-<abi>.apk`；Windows 产物为 `fushi-<version>-beta.<seq>-windows-setup.exe`；macOS 产物为 `fushi-<version>-beta.<seq>-macos-arm64.zip`；iOS 产物为 `fushi-<version>-beta.<seq>-ios.ipa`。**版本名对所有版本 tag 从 tag 派生**（BUG-1836）：beta 包此前用 pubspec 的裸 `<version>`，导致「运行中代码版本」这条更新落地判据在 beta 通道退化成常量。唯一例外是 iOS 的 `--build-name`——Apple 只接受至多三段非负整数的 `CFBundleShortVersionString`，故传剥掉预发布段的 `apple_build_version_name`；`--dart-define=FUSHI_BUILD_VERSION` 仍注入完整版本名。如需 Android、Windows、macOS、iOS 合并到同一 beta/test Release，两个手动 workflow 使用同一个 `tag_name`；未指定时，同一 commit 上两条 workflow 的默认 `<seq>` 相同，也会合并到同一 Release。
+- formal（手动）：通过手动 GitHub Release 或 `workflow_dispatch` 选择 `formal`。默认 tag 为 `v<version>`；Android 产物包含 debug APK 与 split ABI release APK，Windows 产物为 installer，macOS 为 app zip，iOS 为 no-codesign IPA。formal 是唯一允许成为 Latest 的通道。**`workflow_dispatch` 的 formal / beta 构建完不直接发布**，停在审批门等「发版」批准，见下「正式版预构建与审批发布」。
+- 禁止事项：不要把 push、debug tag、debug APK 或 beta/test workflow 接到 formal/Latest；不要让 push 上传正式 release APK 或发布 formal/Latest；不要把 beta/test 发布成 non-prerelease 或 Latest。
+
+### 暂停调试版自动发布（2026-11-27）
+
+用途：测试版放出去试用期间（例如「测试版测 1 天再发正式版」），让 debug 通道不再出包，免得 debug 通道的用户被新提交打断、runner 也让给 beta / formal。开关是**仓库变量** `FUSHI_PAUSE_DEBUG_RELEASE`，值为 `true`（GitHub 表达式比较不分大小写）时暂停，删掉或改成别的值即恢复，不用改代码、不用提交。
+
+- **暂停**：`gh variable set FUSHI_PAUSE_DEBUG_RELEASE --body true --repo hajisensai/Fushi`
+- **恢复**：`gh variable delete FUSHI_PAUSE_DEBUG_RELEASE --repo hajisensai/Fushi`（或 `--body false`）。恢复后不自动补发暂停期间的提交：下一次进 push 路径的提交照常出包（序号 = commit 数，跳号无害）；想立刻出一版就手动 dispatch `channel=debug`（变量删掉之后）。
+- 只作用于 **debug 通道的两个入口**：push 事件（在两条 workflow 里只会解析成 debug）与 `workflow_dispatch channel=debug`（2026-11-28 补上：此前只挡 push，有人手动 dispatch debug 就把 debug.33039 推给了 debug 通道用户）。`workflow_dispatch` 的 beta / formal、`release: published` 事件一律不看这个变量，暂停期间照常发，包括它们的 TestFlight。暂停期间确实要出一版 debug，先删变量再 dispatch。
+- `release.yml`：`build` 与 `publish-android` 两个 job 在 job 级 `if` 上跳过（Android 构建、debug pulse、滚动 debug 资产上传、更新清单全不跑，连 runner 都不占）。`host-test-libs` / `tests` 不受影响——它们是 develop 上唯一的 app 全量单测门；`publish-settings-catalog`（官网设置目录）跟着 `tests` 照跑，它不是调试版发布。
+- `release-desktop.yml`：windows / macos / flatpak-baseapp / linux / ios / testflight / publish 每个 job 都在 job 级 `if` 上跳过（含 develop push 每次的 debug TestFlight 上传）；`publish` 带 `always()`，不会随 needs 跳过，所以它自己也判。
+- 服务端 `hajisensai/fushi-server`：`release-server.yml` 的 plan step 把同名变量交给 `tool/server_release_plan.py`，暂停时 auto 不再挑「develop 新提交 → debug」，app 正式版 / beta 的服务端候选照常。注意可复用 workflow 的 `vars` 取的是**调用方**仓的变量，所以要连服务端 debug 一起停，得在 fushi-server 上另设同名变量（`--repo hajisensai/fushi-server`）；只在本仓设时服务端 debug 照发（它不进五端 app 的更新通道，不影响测试版试用）。
+- 守卫：`fushi/test/build/release_debug_pause_guard_test.dart`（每处引用必须是 `!(vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true' && (github.event_name == 'push' || github.event.inputs.channel == 'debug'))` 整体表达式、哪些 job 挡哪些不挡、服务端暂停判断排在 formal / beta 之后）、`tool/check_release_policy.ps1`（同一表达式与出现次数）、`tool/server_release_plan_test.py`。
+
+### 反馈修复的发布回填（2026-10-13）
+
+应用内反馈的状态挂在**修复 commit** 上：`.github/workflows/feedback-link.yml` 只挂 push develop/main，由 `tool/feedback_link.mjs` 逐个 commit 解析 message，并用 `GITHUB_TOKEN` 查 `GET /repos/{repo}/commits/{sha}/pulls` 取关联 PR（只认已合并、base 是本分支的）解析其描述，把 `Feedback: <id>[, <id>…]` / `Feedback-NoApp: <id>…` 行（行首、不区分大小写）登记到反馈服务 `POST /v1/ci/feedback/fixed`（幂等：sha 与 scope 不变的重登记不重置发布记录）。commit message 里的 id 归该 commit，PR 描述里的 id 归该 PR 在这次 push 里最后一个 commit，同一 id 多次出现取 push 顺序最后的那个；main 上只处理 distinct 的 commit（正式版后 develop 同步进 main 不重登记）。不用 `pull_request_target`：它要在有 secret 的上下文里处理外部 PR，而合并本身就是 push。两条发布 workflow 在「Publish mirror update manifest」之后各有回填步骤（`release.yml` = android；`release-desktop.yml` 的 publish job 按本次真实存在的产物分别回填 windows / macos / ios），跑 `tool/feedback_mark_released.sh`：GET `pending?channel&platform` → 本地 `git cat-file -e` + `git merge-base --is-ancestor <fix> <github.sha>` → POST `released`，把「这个通道 / 平台的这个版本已包含修复」记下（`manifest_channel` 的 `formal` 映射成 `stable`）。发布回填仍是 `continue-on-error: true`，不影响发版。独立登记工作流遇到 GitHub 查询失败、提交列表不完整时在写入前失败；反馈服务请求失败、缺号或回包未逐项确认时标红并列出待核对的批次。排除故障并确认没有更新的修复覆盖同一反馈后，重跑原 push 的失败任务，同提交同范围的重试不会清空发布进度。若已有后续修复，只按实际合入证据单独补漏，不重放旧批次。需要仓库 **secret `FEEDBACK_CI_TOKEN`**（与反馈 Worker 的同名 secret 一致；未配置时两个脚本 `::notice` 后直接跳过）与可选的仓库 **variable `FEEDBACK_API_BASE`**（接口根，缺省 `https://rank.fushi.moe`）。守卫 `fushi/test/build/feedback_workflow_guard_test.dart`，脚本离线测试 `fushi/test/tools/feedback_{mark_released,link}_script_test.dart`。
+
+合流时 GitHub 对提交可能只返回外层 PR。脚本另外从已关闭的 PR 核对同一合并提交、同一目标分支且头提交在本次推送里的已合并 PR，补读它们的描述（BUG-6286）。补查使用 GitHub API，不扫描反馈库。重跑旧版 workflow 仍使用旧脚本，历史合并需要按当时 PR 描述逐项核对。
+
+### 仓库 BUG 同步进反馈（2026-11-27）
+
+`docs/bugs/BUG-*.md` 里「① 未修复」的条目自动出现在应用内反馈（开发者处理台 `/dev` 与 App 开发者视图，列表项带 `repoBug`），不再靠 agent 手动 `fushi_cli feedback submit`。`.github/workflows/bug-feedback-sync.yml` 在 push develop（`docs/bugs/**` 变化）时跑 `tool/bug_feedback_sync.mjs`，做的是**对账**而不是追加，跑多少次结果都一样：
+
+- 文件状态与 `tool/bug.dart statusIcons` 同一口径：有 ① 没勾 = open；勾了 `[x] ①` = fixed；没勾但「真实性」行有 ❌ = dropped；既无 ① 也无 ② = record。同号多个文件（develop 上还没 settle）的号整轮跳过。
+- `GET /v1/ci/feedback/bugs` 拿服务端已同步的 `{bug, id, hash, status}`，本地算差异后 `POST /v1/ci/feedback/bugs`（每批 ≤ 25）：open 且服务端没有 → 新建（category bug、无反馈人、`origin {"source":"repo_bug"}`，标题 `BUG-NNNN · 标题`，正文是 BUG 文件全文 + 仓库链接，截到 8000 字）；open 且 `SHA-256(标题\n正文)` 变了 → 改文字（服务端那条是「已解决」的 = 回归，拉回 open、清修复记录、时间线记一笔；开发者手动 wont_fix / duplicate / closed 的只改文字不动状态）；服务端 open / in_progress 而文件 fixed → 走与 `/v1/ci/feedback/fixed` 同一份 `MARK_FIXED_SQL`，修复 commit 记本次 push 的 `github.sha`（scope app，发布回填照常跟进）；文件 dropped / record / 已删除或改号 → `closed`。
+- 服务端：`services/leaderboard/src/feedback_repo_bugs.js` + 迁移 `0028_feedback_repo_bug.sql`（`repo_bug` 部分唯一索引保证一个号只有一条，INSERT … ON CONFLICT 原子 upsert）。不扣用户提交的 `feedback` 日预算，只扣 `write_rows`。
+- 凭据沿用 secret `FEEDBACK_CI_TOKEN` 与 variable `FEEDBACK_API_BASE`；没配 token、或 Worker 还没部署带迁移 0028 的版本（接口 404）→ `::notice` 跳过；其他接口错误让这条 workflow 变红（不重试，下一次 push 重新对账）。
+- 回填范围：仓库 variable `BUG_FEEDBACK_MIN_NUMBER`，只为号 ≥ 它的 BUG **新建**反馈（不设 = 全部未修复的都建），已建的照常更新 / 结案。首次上线：先手动部署 Worker（`leaderboard-worker-deploy.yml`，会先跑迁移 0028），再 `gh workflow run bug-feedback-sync.yml -f dry_run=true` 看 `PLAN` 行，确认后 `-f dry_run=false` 跑一次正式对账（之后每次 develop push 自动跑）。
+- 归属（所有者 2026-11-27 拍板挂上）：仓库 variable `BUG_FEEDBACK_AS` = 开发者账户 id 或昵称，服务端按 `scripts/feedback.mjs --as` 同一口径解析（只认 `role='dev'`，查不到 / 昵称重名整批 400 `bad_account`），新建 / 改写的行 `account_id` 挂到该账户，App「我的反馈」里也看得到、能追加说明 / 结案；不设 = 不挂账户、只在开发者视图出现。不带 `as` 的改写不清已有归属。
+- `bug-number-settle.yml` 推回的改号 / 重建索引提交带 `[skip ci]`，不触发本 workflow，改号由下一次 develop push 一并对账。
+- 测试：`services/leaderboard/test/feedback_repo_bugs.test.js`（真迁移 + 真 Worker 路由端到端跑脚本：两次同步只一条、勾 ① 结案、改回重开、删除结案、撞号跳过、回填下限、分批）；守卫 `fushi/test/build/feedback_workflow_guard_test.dart`。
+
+### 设置项目录自动同步到官网（2026-11-16）
+
+官网 `fushi.moe/settings.md`、`/settings.json` 是给 AI 读的全量设置项目录（键、中英标题、位置、类型、可选值、范围、默认值），**不手工维护**：
+
+- 导出器 `fushi/test/settings/settings_catalog_export_test.dart` 遍历 `fushi_cli config ls` 用的同一份设置索引（`buildSettingsIndex`，整棵 schema + 逃生口页面）。平时是普通单测（守「能走完整棵 schema、机密项不出值」）；设了 `FUSHI_SETTINGS_CATALOG_DIR` 才把 `settings-catalog.{json,md}` 写进那个目录。内容必须确定（不带时间戳 / commit）。
+- **按出包平台各算一遍**（拍板台 pr3506，2026-11-21）：CI 在 Linux 上跑，而 Linux 不出包，所以导出器用 `debugHostPlatformOverride`（`fushi/lib/src/platform/host_platform.dart`）+ `debugDefaultTargetPlatformOverride` 按 Android / iOS / Windows / macOS 各建一个全新安装的 app 走一遍索引（文案取 Android 的中英两遍）。四个平台默认值一致的给 `default`，不一致的改给 `defaultByPlatform`（如 iOS 的挖矿片段格式 `mp4H264`、下载后端 `qbittorrent`）；只在部分平台显示的行给 `platforms`；顶层 `platforms` 列出算过的平台。字段是加法，`kSettingsCatalogSchema` 不变。前提是设置层读平台只经 `hostPlatform`：`lib/src/settings/`、`settings_index.dart`、`ctl_settings_body_*.dart` 与它们依赖的 `store_compliance.dart` / `DesktopLookupService.isDesktop` / `isDesktopSystemBallPlatform` 禁止直读 `Platform.isXxx`（`fushi/test/settings/settings_host_platform_guard_test.dart` 守），`PlatformServices` 的平台字段默认值与 `platform_utils.dart` 的平台判据也读它。读 `Platform.isXxx` 的其余代码（运行期能力判断）不受覆盖影响，若某个设置的默认值经它们间接算出，会在四个平台上都显示 CI 宿主的值——改成读 `hostPlatform` 即可。
+- `release.yml` 的 `tests (checks)` 在每次 push 上跑它并传 artifact `settings-catalog`；同一 workflow 的 `publish-settings-catalog` job（`needs: tests` + `always()`，单测分片红不挡它，只有 run 被取消才不跑；job 级 `contents: write`，tests 仍只读）取本 run 的 artifact，由 `tool/publish_settings_catalog.sh` 推到 `update-manifest` 分支：develop → `settings-catalog-debug.*`，main → `settings-catalog-stable.*`。设置没变就不产生提交；与 `publish-android` 并发推同一分支时，脚本被拒后重取远端 tip、只在最新提交上重放这两个文件。没有 artifact 记 notice 后正常结束。
+- **不用 `workflow_run`**：放在 `release.yml` 里同 run 发布链路最短。（当初还因为它只认默认分支上的定义，而默认分支曾是落后一个发布周期的 main；2026-11-25 起默认分支是 develop，见下文「默认分支」。）
+- 官网仓（`hajisensai/fushi.moe`）的边缘 Worker `edge/src/settings-catalog.ts` 同域代理这两个文件（不带参数给 stable，没有就退回 debug；`?channel=debug` 指定），llms.txt 的「App reference」指向它。
+- 加减设置项不需要做任何事；改了目录 JSON 的字段含义才要把导出器的 `kSettingsCatalogSchema` 与 Worker 的 `CATALOG_SCHEMA` 一起加一。接线（环境变量名 / artifact 名 / 发布 job 的触发条件与权限）由 `fushi/test/tools/settings_catalog_publish_script_test.dart` 守。
+
+### Windows 安装器：原地升级与「数据存储位置」页
+
+（历史备注：2.0 改名那一轮，formal 通道曾有「先发 Android 迁移桥包 `bridge-<version>-<abi>.apk`
+再发本体」的 CI 硬门，让已出货的 Hibiki v1.2.0 先命中桥包。该硬门与 `bridge/*` 分支已随
+2.7.0 正式版（资产表只有 `fushi-*`）一起退役；只剩
+`fushi/test/utils/misc/formal_asset_naming_legacy_contract_test.dart` 继续钉住本体资产名
+「产品族前缀 + ABI 全名」的命名契约，别再按桥包顺序发版。）
+
+- 改名前的 Windows 老用户按 `-windows-setup.exe` 后缀直接拿
+  `fushi-<version>-windows-setup.exe`，Inno `AppId` 未变 → 原地升级，数据由
+  `legacy_support_dir_migration.dart` 自动搬迁。
+- Windows 安装器的「数据存储位置」页（`fushi/windows/installer/fushi.iss`）**只在全新
+  安装出现**。`IsFreshInstall` 是**三个**条件的 and：无卸载键、`%APPDATA%\Fushi\Fushi`
+  不存在、`%APPDATA%\Hibiki\Hibiki` 也不存在（第三条兜改名前的老用户「卸载留数据后
+  重装」——首启 `migrateLegacySupportDir` 会把旧名搬成新名并认出旧库，那台机器不该被
+  再问一次）。用户的选择写进 `{app}\data_root.bootstrap`，app 首启在 `AppPaths.resolve()`
+  之前由 `lib/src/storage/installer_data_root_bootstrap.dart` 一次性消费**后删除**。
+  「消费」不等于「采纳」：app 侧还会独立否决安装器的选择——已有 `data_root` 偏好、平台
+  support 根下已有主库、路径不是绝对路径、与安装目录相同或互相包含、目标下已有非空
+  `documents`/`support` 子树，任何一条命中都只删文件不写偏好；**选中默认位置**
+  （`<Documents>\Fushi`）同样**不写** pref，按全新安装的固定落点走。升级 / 保留数据重装 /
+  静默自更新都不弹这页、不写这个文件；安装器是一次性写者，数据根的唯一真相源仍是 app 的
+  `data_root` 偏好（要搬走走设置里的迁移）。
+  改 iss 后本机可用 `ISCC.exe /DAppVersion=0.0.0 /DSourceDir=<任意含一个文件的目录>
+  /DOutputDir=<临时目录> fushi.iss` 验编译，但**别运行**产物——同 AppId 会覆盖本机真实
+  安装的卸载键。**CI 不编译这个 iss**：`build-multiplatform.yml` 的 `windows` 检查根本
+  不碰它，真正跑 ISCC 的 `release-desktop.yml` 没有 `pull_request` 触发。所以 Pascal 侧
+  的唯一门是源码守卫 `test/build/windows_installer_data_root_page_guard_test.dart`——
+  它钉的是**效果**（整式比对、每条校验后必须 `Result := False;`、`if ... then Exit;`
+  成对、跨语句顺序），改动 iss 后新增断言必须做变异实测再提交。
+
+### 快速发版（跳测试）
+
+手动发版嫌慢时用「快速编译」路径：`release.yml`（Android）的 `workflow_dispatch` 带 `skip_tests` 输入，**默认 `true`**——手动 dispatch（debug/beta/formal 任意通道）默认跳过 `flutter analyze` + 主 app 单元测试 + 5 个 package 测试，直接进编译+发布。`release build` 步骤本身仍会挡住硬编译失败，发版前的真机验证仍按 [CLAUDE.md](../../CLAUDE.md) 走。约束：
+- `skip_tests` **只在 `workflow_dispatch` 生效**；`push`（自动 debug）与 `release`（手动 GitHub Release）事件的 `github.event.inputs.skip_tests` 为空，恒跑完整测试门——`main`/`develop` 的持续测试信号不被削弱，慢的只让手动、你在等的那次发版跳过。
+- 想手动发版也跑测试：dispatch 时把 `skip_tests` 取消勾选（设为 `false`）。
+- `release-desktop.yml`（Win/mac/iOS）本就无测试步骤，天生快，无需该开关。
+- **正式版发布后 main 自动同步成 develop**（2026-09-08 起）：`release.yml` 的 `publish-android` job（2026-10-17 前在 build job 里）在正式通道（`workflow_dispatch channel=formal` 或手动发非 prerelease 的 GitHub Release）写完更新清单后，在临时克隆里 `git merge --no-ff -X theirs origin/develop` 进 main 再推（提交信息沿用人工时代的 `Merge develop into main for <tag>`）。main 上只有两种提交——从 develop 合来的合并提交，和 2026-11-25 之前两条图表 workflow 的机器人提交（当时默认分支是 main，scheduled 只在默认分支跑，SVG 落 main；之后改落 develop），所以 main 永远不是 develop 的祖先、纯快进不可行；`-X theirs` 让图表 SVG 冲突取 develop 的，其它冲突（modify/delete）直接红、绝不 force-push。只在 `release.yml` 做一次（桌面 workflow 不做，两条并行时不会推两条合并提交）；GITHUB_TOKEN 的 push 不级联触发 main 的 push 构建。守卫 `fushi/test/build/release_workflow_main_sync_guard_test.dart`。
+- 平台并行：Android（`release.yml`）与桌面（`release-desktop.yml`）是两条独立 workflow，concurrency 组名含各自 workflow 名，同一 tag 同时 dispatch / 同一 `release: published` 事件点燃即真并行（2026-09-08 起；此前两条同名组会串行、后到的 pending 还会取消先到的 pending）。Windows、macOS、iOS 并行构建，Linux 等待 `flatpak-baseapp`。`publish` 汇总各平台成功的构建结果。
+
+### 正式版预构建与审批发布（2026-10-17）
+
+用户要求：正式版必须**提前在云端构建好**，说「发版」时秒发，不再现场重新构建（原来一次 30~50 分钟）。
+
+**结构**：两条发布 workflow 都拆成「构建 job」与「发布 job」，所有对外动作只在发布 job 里：
+
+| workflow | 构建 job（只构建 / 签名 / 上传 run artifact） | 发布 job（挂审批门） |
+|---|---|---|
+| `release.yml` | `build` | `publish-android`：GitHub Release 上传 / 创建、滚动 debug 清理、更新清单、反馈回填、正式版 main 同步。通道解析结果经 build 的 job outputs 传过来，APK 取自 run artifact `fushi-<channel>-apk-<sha>` |
+| `release-desktop.yml` | `windows` / `macos` / `ios` | `publish`（三平台 Release 资产 + 清单 + 回填）、`testflight`（取 `ios` 签好的 `ios-testflight-signed-ipa` artifact 后 `altool` 上传；该 artifact 刻意不叫 `desktop-artifacts-*`，App Store 签名包绝不进 Release） |
+
+**审批门 = GitHub 环境**。发布 job 的 `environment` 是
+`${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.channel == 'formal' || github.event.inputs.channel == 'beta')) && 'release-publish' || 'release-auto' }}`：
+
+- `release-publish`（id `24572755799`）：必需审批人 hajisensai，`prevent_self_review=false`（自己 dispatch 的自己能批），不限分支。formal / beta 的 dispatch 跑完构建后发布 job 显示 **Waiting**。
+- `release-auto`（id `24572756532`）：无任何保护规则。push 滚动 debug、手动发 GitHub Release（`release` 事件，本身就是发布动作）、`testflight_only` 补传、develop push 每次的 debug TestFlight 都走它，**不等人**，行为与改动前一致。
+- 没用「表达式算出空串 = 不挂环境」：官方文档没有写这条语义，而 push 发布每天跑十几次，赌错就是全停；两个具名环境的行为都有文档保证。代价是 push 发布会在 `release-auto` 下留部署记录（纯展示）。
+- `build_only=true`：两条 workflow 的发布 job 都整个跳过，不弹审批（`testflight` job 也因签名门关闭而跳过）。
+- 期限：待审批 job 最长挂 **30 天**后自动失败（GitHub 上限；整条 run 上限 35 天）。审批 run 的 run artifact 保留期因此从 14 天提到 30 天（非审批 run 不变；签名 IPA artifact 非审批 run 只留 1 天）。超过 30 天没批，就重新 dispatch 构建。
+- 守卫：`fushi/test/build/release_publish_gate_guard_test.dart`（对外动作只出现在挂门的 job、环境表达式逐字一致、构建 job 不挂环境、保留期 ≥ 30 天、publish-android 读的每个通道字段都经 job outputs 导出）。
+
+**流程**：
+
+1. 准备好 `docs/release-notes/<版本>.md` 与 `fushi/pubspec.yaml` 版本号（公告在构建时就读进 job outputs，批准时不再重读——构建后改公告要重新 dispatch）。
+2. 预构建（同一 ref 上两条一起 dispatch；不给 `tag_name` 时两条按同一 commit 算出同一个 `v<version>` / `v<version>-beta.<seq>`，落到同一个 Release）：
+
+   ```bash
+   gh workflow run release.yml         --repo hajisensai/fushi --ref develop -f channel=formal
+   gh workflow run release-desktop.yml --repo hajisensai/fushi --ref develop -f channel=formal
+   ```
+
+3. 等两条 run 都停在门口：Android 是 `publish-android` 在等；桌面是 `testflight`（`ios` 一完就到）与 `publish`（三平台都完才到）两个 job 在等。**批之前确认构建全绿**：桌面 `publish` 是 `always()`，某个平台构建失败时它照样会进门，批了就只发出其余平台。
+
+   ```bash
+   gh run list --repo hajisensai/fushi --workflow release.yml         --event workflow_dispatch --status waiting --json databaseId,headSha,displayTitle,createdAt
+   gh run list --repo hajisensai/fushi --workflow release-desktop.yml --event workflow_dispatch --status waiting --json databaseId,headSha,displayTitle,createdAt
+   gh run view <run> --repo hajisensai/fushi --json jobs --jq '.jobs[]|{name,status,conclusion}'
+   gh api repos/hajisensai/fushi/actions/runs/<run>/pending_deployments \
+     --jq '.[]|{env:.environment.name,id:.environment.id,can:.current_user_can_approve}'
+   ```
+
+4. 用户说「发版」→ 两条 run 各批一次（一次批准放行该 run 里当时所有在等 `release-publish` 的 job；桌面若只等到了 `testflight`，`publish` 稍后进门还要再批一次）：
+
+   ```bash
+   gh api -X POST repos/hajisensai/fushi/actions/runs/<run>/pending_deployments \
+     -F 'environment_ids[]=24572755799' -f state=approved -f comment='发版'
+   ```
+
+   网页上同样可以在 run 页面点 **Review deployments**。不发了就 `-f state=rejected`（发布 job 失败、什么都不外发）。环境 id 变了用 `gh api repos/hajisensai/fushi/environments --jq '.environments[]|{name,id}'` 查。
+5. 批准后发布 job 只做下载 artifact + 上传 + 写清单，Android 约 1~2 分钟、桌面约 2~3 分钟、TestFlight 上传约 5 分钟。
+
+**注意**：待审批的 run 一直占着它的 concurrency 组（`fushi-release-<workflow>-<tag|sha>`）——同 tag/sha 再 dispatch 一次会排在后面，第三次会把排队的那条顶掉；已在门口等的那条不受影响。
+
+### Apple 签名与 TestFlight
+
+`release-desktop.yml` 的 `ios` / `macos` job 在仓库 secrets 齐全时额外做 Apple 签名，
+完整清单、首次配置、证书轮换与排障见 [apple-signing.md](apple-signing.md)。这里只记
+影响发布判断的三条：
+
+- **Apple 凭据全部可选**。缺任何一项，对应链路整段跳过，未签名 IPA / ad-hoc macOS zip
+  照常发布 —— fork 和无开发者账号的状态下发布链路完全不受影响。
+- **TestFlight 上传两条路**：手动 `workflow_dispatch` 的 beta / formal 放行（输入
+  `upload_testflight`，默认开；签名 IPA 在 `ios` job 里构建好，上传在独立的 `testflight` job，
+  要等审批门批准，见下「正式版预构建与审批发布」），debug 只在 `testflight_only=true` 时放行；**push 的 debug 通道
+  每次都传**（2026-11-02 用户拍板「改成每次 ci 自动推 tf，不用每次看」，取代 09-16 的「发布
+  序列 % 3 == 0 才传」与 10-14 的「大合并后核序列、不整除手动补发」）。构建号 = 共享发布序列
+  （commit 计数），沿 develop 每次 push 单调递增。只认 develop：`main` 的 push 不传（main 的 commit 数远低于 develop，序列落在已传号段下面，快进到已传过的 sha 时必撞号，见下条）。代价：每条 push 多一趟约 15 分钟签名构建，TestFlight 列表
+  debug 构建变多（每个挂 90 天）。缺任一 Apple 密钥 push 门直接关（fork 照常绿）。被后续 push
+  顶掉的 pending run 不传，由更新的那轮传。09-14 ~ 09-16 的定时通道 `testflight-debug.yml`
+  已撤（两条节律并存会重复上传），守卫钉着不得回潮。
+- **`testflight_only` 手动补传**仍保留（`gh workflow run release-desktop.yml --repo
+  hajisensai/fushi --ref develop -f channel=debug -f testflight_only=true`）：只签 iOS、不发
+  Release、走独立 concurrency 组。日常不需要；同一 sha 上 push 已传过时它必撞号（见下条）。
+- **同一个 commit 不能重复传 TestFlight**（2026-10-22 实测）：build number 由
+  `tool/release_sequence.sh`（commit 数 + 地板）算出、经 `--build-number` 直接喂给 iOS 构建，
+  `pubspec.yaml` 的 `+build` 与 `workflow_dispatch` 输入都改不了它。所以在同一个 sha 上重跑
+  `testflight_only` 必然算出同一个号，ASC 直接 409 `ENTITY_ERROR.ATTRIBUTE.INVALID.DUPLICATE`
+  （`The bundle version must be higher than the previously uploaded version: '<seq>'`）：`ios`
+  job 全绿、只有 `testflight` job 红，容易误判成签名或凭据问题。要真正再出一份新包，唯一前提是
+  让序列涨一格（develop 多一个 commit），触发方式本身解决不了。纯为出包抬序列时优先落 docs 类
+  改动——`docs/**` 不在本 workflow 的 push `paths` 里，不会顺带触发一轮全量构建，随后单独 dispatch
+  `testflight_only` 只跑一轮 iOS。
+
+- **GitHub Release 里的 `fushi-<版本>-ios.ipa` 仍是未签名包**，走的还是
+  `flutter build ios --release --no-codesign`。老用户自签侧载的就是它，不能换成
+  App Store 签名包。TestFlight 用的是另一次签名构建（手动 beta/formal，或每次 develop
+  debug push），产物不进 Release 资产 —— 代价是这种 run 下 iOS 构建两次。
+- macOS 走 **Developer ID + 公证**，不进 Mac App Store：`Release.entitlements` 已刻意
+  去沙盒以支持应用内自动更新替换 `/Applications/fushi.app`，商店强制沙盒，两者不可兼得。
+
+### Android 崩溃 / ANR 的 Dart 符号（2026-11-21，BUG-4955）
+
+- Android 上 gen_snapshot 不 strip，`fushi/build/app/intermediates/flutter/release/<abi>/app.so` 是带
+  `.symtab` + `.debug_info` + `.debug_line` 的完整 ELF，AGP 打包时才 strip 成 APK 里的 `lib/<abi>/libapp.so`（build-id 不变）。
+  `release.yml` 每次 `flutter build apk --release` 之后用 `fushi/tool/android_dart_symbols.sh stash <target-platform>`
+  收这份 ELF（逐 ABI 出包要逐次收：换 target-platform 重编会清掉上一份），出包后 `verify` 核对每个 release APK
+  的 libapp.so build-id 与收到的一致，按发布序号上传 artifact `android-dart-symbols-<序号>`（正式 / 测试版 90 天、
+  debug 通道 14 天，`continue-on-error`、不进 Release 资产）。守卫 `fushi/test/build/android_dart_symbols_guard_test.dart`。
+- **不用 `--split-debug-info`**：它连带 `--dwarf-stack-traces`，会把 app 内的 Dart 栈改成 DWARF 形式，诊断日志的
+  `ui_activity_probe` 调用点归因（`who=` / `fcb=`）与反馈里的符号化栈全部退化。这里运行时零改动。
+- **还原**：ANR / tombstone 栈里 `base.apk (offset …) (???) (BuildId: <id>)` 的帧就是 libapp.so，`pc` 是相对 libapp.so
+  装载基址的偏移（Dart ELF 的 vaddr 从 0 起）。按报告的版本 / 构建号下载 artifact
+  （`gh run download <run-id> -n android-dart-symbols-<序号>`），先 `readelf -n <abi>/app.so` 核对 Build ID 与报告一致，再
+  `llvm-symbolizer --obj=arm64-v8a/app.so 0x05cbbc30 0x0249c48c …`（NDK 的 `toolchains/llvm/prebuilt/*/bin/` 里有）
+  得到 Dart 函数名与 `文件:行`。
+
+### Windows 卡死 / 崩溃 dump 的符号（2026-11-27，BUG-5568）
+
+- Windows 上 gen_snapshot 默认 `--strip`，包里 `data/app.so` 只剩节头；app.so 由 Dart 自己的 ELF loader
+  装进私有内存（不是 LoadLibrary），dump 的模块表里没有它，cdb 里 Dart 帧全是 ``0x0000021e`f3f2966f`` 裸地址。
+- **出包另存调试信息**：`_build-windows.yml` 的 `flutter build windows --release` 带
+  `--extra-gen-snapshot-options=--save-debugging-info=…/fushi/build/windows-dart-symbols/app.windows-x64.symbols`，
+  出包后 `dart tool/windows_dump_symbolize.dart verify <app.so> <symbols>` 核对 build-id，按发布序号上传 artifact
+  `windows-dart-symbols-<序号>`（debug 通道 14 天、其余 90 天，`continue-on-error`、不进 Release 资产）。
+  包里的 app.so 与 app 内 Dart 栈格式都不变；**不用 `--split-debug-info`**（理由同 Android）。守卫
+  `fushi/test/build/windows_dart_symbols_guard_test.dart`。
+- **dump 自带基址**：runner（`fushi/windows/runner/dart_aot_image.h`）找到装载中的 app.so，把
+  `dart_aot base=0x… span=0x… build_id=…` 写进每份 minidump（user stream `0x46555348`），hang dump 时
+  `hang_watchdog.log` 也记一行。BUG-5568 之前的 dump 没有这条，基址要从活进程扫（见 BUG 文件）。
+- **引擎符号**：`flutter_windows.dll`（含 Dart VM 与 GC）的 pdb 在补丁引擎 zip 里——
+  `ci/patches/flutter-engine/<Flutter 版本>/artifacts.json` 的 `url`，解压取 `windows-x64-release/`。
+  装了补丁引擎的包签过名，md5 与 zip 里的 dll 不同，但 pdb GUID 一致，cdb 能直接匹配。
+- **还原**：装的版本号 `3.4.0-debug.<序号>`（`fushi.exe` 文件版本）→ `gh run download <run-id> -n windows-dart-symbols-<序号>`，然后
+  `dart tool/windows_dump_symbolize.dart stack --dump hang-….dmp --dart-symbols app.windows-x64.symbols --engine-symbols <引擎 pdb 目录>`
+  （`--threads main` 只看主线程；旧 dump 加 `--base 0x…`）。输出是 cdb 的栈，Dart 帧后面接
+  `[dart] 函数 (文件:行)`（经 `flutter symbolize`）。
+- **看门狗自己没跑也会记**：看门狗线程两圈之间隔了 ≥2 s（不含系统睡眠）就往 `hang_watchdog.log` 写
+  `watchdog thread did not run for … ms (wall clock … ms)`——整个进程没被调度时其它判据全都量不到。
+
+### iOS 包体积与崩溃符号（2026-11-15）
+
+- **slang 不生成 flat map**（`fushi/slang.yaml` 的 `flat_map: false`，BUG-4640）：17 个
+  `_flatMapFunction` 在 iOS 快照里占 15 MB，还会让 Windows gen_snapshot 爆栈（BUG-1589）。
+  文案只走生成的 getter，`t['key']` 编译不过；守卫 `test/build/slang_flat_map_disabled_guard_test.dart`。
+- **两条 iOS 出包命令都 `--split-debug-info`、不 `--obfuscate`**（BUG-4655）：未签名包拆到
+  `build/ios/dart-symbols-unsigned`，TestFlight 包拆到 `build/ios/dart-symbols-testflight`，各按
+  发布序号上传 artifact `ios-dart-symbols-{unsigned,testflight}-<序号>`（与 `ios-dsyms-*` 同为 90 天）。
+  不混淆是因为仓里有 `runtimeType.toString()` 判断，混淆只多省 0.7 MB。
+  代价：release 包里的 Dart 栈是 DWARF 形式（`*** *** ***` 头 + `#00 abs 0x… virt 0x… _kDartIsolateSnapshotInstructions+0x…`），
+  诊断日志 / 反馈里看不到文件名行号；`ui_activity_probe` 的调用点归因在 iOS release 包上会退化成原始帧。
+  **还原**：按报告里的构建号下载对应 artifact（`gh run download <run-id> -n ios-dart-symbols-unsigned-<序号>`，
+  TestFlight 包换 `testflight`），把栈原文存成文件后
+  `flutter symbolize -i stack.txt -d app.ios-arm64.symbols`。原生帧（`Runner+偏移`）照旧用 `ios-dsyms-*` 的 dSYM。
+- **iOS 包里每个 Mach-O 都 `strip -x`**（`tool/ios_strip_local_symbols.sh`，BUG-4656）：只去本地符号，
+  逐个比对 strip 前后的导出集合与 Runner 的 FFI 前缀计数，变了就让出包失败，之后再跑一遍 7 个
+  `verify_abi.sh`。崩溃符号化靠 dSYM，不受影响。
+  - 未签名 IPA：`flutter build ios` 是 Xcode build 动作（`DEPLOYMENT_POSTPROCESSING=NO`），Runner 的
+    `STRIP_STYLE=non-global` 不执行，嵌入的预编译 framework 也不 strip——在「Prepare unsigned iOS IPA
+    release asset」里 ditto 之后、zip 之前 strip（Mac 实测 −27.4 MB 原始、IPA zip −4.1 MB）。
+  - TestFlight：archive 动作下 Runner 已按 `STRIP_STYLE` 处理（实测再 strip 是空操作），但 CocoaPods
+    嵌的预编译 framework 原样进包（Harfbuzz、PDFium 等，再 strip 还能省 9.8 MB）。`flutter build ipa`
+    之后对归档里的 .app strip，再 `xcodebuild -exportArchive` 用同一份 ExportOptions 重签导出。
+- **已知未修：dev_dependencies 插件的 framework 仍进 Release IPA**（integration_test 82 KB、
+  flutter_native_splash 72 KB）。根因在 Flutter 3.47.6：release 构建只把它们从
+  `GeneratedPluginRegistrant` 里滤掉（`flutter_tools/lib/src/flutter_plugins.dart:1410` 的 `releaseMode`
+  过滤），而 `bin/podhelper.rb` 的 `flutter_install_plugin_pods`（:292）不看
+  `.flutter-plugins-dependencies` 的 `dev_dependency` 标记，照样 `pod` 进所有配置。在 Podfile 里把它们
+  限到 Debug / Profile 试过（Mac 实测 Pods-Runner-frameworks.sh 的 Release 段确实不再嵌入），但注册表只在
+  跑 pub 的 `flutter build` 里按 release 重生成（`runner/flutter_command.dart:1982` 的
+  `regeneratePlatformSpecificToolingIfApplicable`，`--no-pub` 时跳过）：`--no-pub` 的 release 构建或
+  pub get 后直接用 Xcode archive，注册表仍 `@import flutter_native_splash`，编译直接
+  `Module 'flutter_native_splash' not found`。为 150 KB 引入这个坑不划算，等 Flutter 的 podhelper
+  自己按 `dev_dependency` 过滤。
+
+## 版本号与 build number
+
+Flutter 版本号以 `fushi/pubspec.yaml` 的 `version: X.Y.Z+build` 为准。准备 push 前先判断本轮改动是否影响用户可安装/可分发产物：
+
+- **`+build`（build number）= 发布序号**：每次出包 / 发布单调 +1，**与语义版本是否变无关**——同一个 `X.Y.Z` 可连续 `+150`、`+151`…（实践即如此：多数发布只 +build、不动 `X.Y.Z`）。它仅做日志 / 可读版本标识，不进 Android `versionCode`。
+- **语义版本 `X.Y.Z` 按里程碑升，不是每次发布都升**：
+  - 一批功能完成 / 大模块 / 用户可见大改：升 minor 并重置 patch（如 `0.9.29` -> `0.10.0`）。
+  - 一批修复 / 小功能阶段性收口：升 patch（如 `0.10.0` -> `0.10.1`）。
+  - 单个零散 commit 通常**只 +build**；攒到一批 / 里程碑再升 `X.Y.Z`（届时 `+build` 也照常 +1）。
+- Android `versionCode` 的单调递增由 CI 的 `git rev-list --count HEAD`（每个 commit +1）**加一次性地板**经 `--build-number` 喂给 `build.gradle` 的 `versionCodeBase + 100 × <seq> + abiOffset` 保证；`build.gradle` 还带 2.1e9 上限断言，越界即 fail-fast（TODO-414）。**不依赖 pubspec `+build`**。
+- 纯文档、PM 元数据、不影响分发行为的 CI 维护不强制 bump；发布、安装包或运行行为变化应 bump。
+- **序号算式收在 `tool/release_sequence.sh` 一个文件里**，六处 workflow 一律 `RELEASE_SEQUENCE=$(bash tool/release_sequence.sh)`，不得在 workflow 里写裸 `git rev-list --count HEAD` 赋值（守卫会红）。算式 = 提交计数 + `RELEASE_SEQUENCE_FLOOR`。
+- **为什么有地板**：提交计数只在「历史只增不减」时单调，**重写历史会让它倒退**。2026-08-12 develop 被强推成重写后的历史，计数从 10546 掉到 9466，而已发布并装到用户机器上的最大序号是 10405。序号倒退会同时锁死三处单调比较——Android `versionCode`（系统安装器拒装）、app 内更新器的 `releaseSequence` 全序比较（永远提示已是最新）、`tool/merge_update_manifest.py` 的「Never downgrades the advertised top-level release」（新包写不进清单）。这三处都没错，错的是序号倒退，所以修在源头加地板，而不是去放宽任何一处守卫。2026-11-01 第二次重写（filter-repo 剪掉 54 个空提交）计数 20671 → 20619，已发布最大 22671，地板抬到 2200（20619 + 2200 = 22819）。
+- **什么时候要再抬地板**：只有再次重写历史、且新的 `计数 + FLOOR` 不再高于「已发布过的最大序号」时。抬之前先去 GitHub Release 资产名里查真实的 `-debug.<seq>` / `-beta.<seq>` 最大值，别凭感觉加。守卫：`fushi/test/build/release_sequence_floor_guard_test.dart`。
+- 发布 workflow 修改后必须运行 `tool/check_release_policy.ps1`（Windows：`powershell -NoProfile -ExecutionPolicy Bypass -File tool/check_release_policy.ps1`；GitHub Actions 用 `pwsh`）。该守卫会拒绝重新引入 workflow-local run number、缺失完整历史 checkout、缺失同 tag/commit 发布并发锁，或文档缺少 cross-workflow release sequence / single GitHub Release 规则。

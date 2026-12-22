@@ -61,6 +61,7 @@ class VideoSubtitleGlossaryPage extends StatefulWidget {
     required this.target,
     required this.openAiSettings,
     this.candidate,
+    this.glossaryKey,
     this.language = VideoSubtitleLanguage.japanese,
   });
 
@@ -72,6 +73,10 @@ class VideoSubtitleGlossaryPage extends StatefulWidget {
   /// 这张表属于哪部作品（[AppVideoSubtitleTarget.work]），「只重跑写法统一」跑哪些集。
   final AppVideoSubtitleTarget target;
   final Future<void> Function(BuildContext context) openAiSettings;
+
+  /// 编辑哪张表；null = [target] 当前用的那张。整季里校验没通过的可能是某一集单独
+  /// 选的表，候选要存回它自己那张。
+  final String? glossaryKey;
 
   /// 校验没通过的候选表（未保存）；非 null 时页面先显示它。
   final List<SubtitleGlossaryEntry>? candidate;
@@ -85,6 +90,12 @@ enum _EntryAction { edit, delete }
 
 class _VideoSubtitleGlossaryPageState extends State<VideoSubtitleGlossaryPage> {
   AppVideoSubtitleService get _service => widget.service;
+
+  /// 正在编辑的这张表对应的上下文（读 / 写 / 重新生成用它；「只重跑写法统一」照
+  /// [VideoSubtitleGlossaryPage.target] 原样跑，各集用各自的表）。
+  late final SubtitleWorkContext _work = widget.glossaryKey == null
+      ? widget.target.work
+      : widget.target.work.withGlossary(glossaryKey: widget.glossaryKey);
 
   bool _loading = true;
   SubtitleGlossary? _saved;
@@ -110,7 +121,7 @@ class _VideoSubtitleGlossaryPageState extends State<VideoSubtitleGlossaryPage> {
 
   Future<void> _load() async {
     final SubtitleGlossary? saved = await _service.loadGlossary(
-      widget.target.work,
+      _work,
       language: widget.language,
     );
     if (!mounted) return;
@@ -129,7 +140,7 @@ class _VideoSubtitleGlossaryPageState extends State<VideoSubtitleGlossaryPage> {
     final SubtitleGlossary saved;
     try {
       saved = await _service.saveGlossary(
-        widget.target.work,
+        _work,
         next,
         previous: _candidateMode ? null : _saved,
         language: widget.language,
@@ -223,7 +234,7 @@ class _VideoSubtitleGlossaryPageState extends State<VideoSubtitleGlossaryPage> {
     });
     try {
       final SubtitleGlossary glossary = await _service.regenerateGlossary(
-        widget.target,
+        widget.target.withWork(_work),
         language: widget.language,
       );
       if (!mounted) return;

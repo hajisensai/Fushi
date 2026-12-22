@@ -256,6 +256,7 @@ async function loadOptionsRuntime(initialSettings = {}) {
       },
     },
     FUSHI_SELF_UPDATE: {
+      async detectPacked() { return null; },
       describeUpdateState() {
         return { title: '已是最新', detail: '测试 build', build: 'test' };
       },

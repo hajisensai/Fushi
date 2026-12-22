@@ -22,6 +22,8 @@ import 'package:flutter/gestures.dart'
         PointerSignalEvent;
 import 'package:flutter/rendering.dart'
     show BoxHitTestResult, RenderObject, RenderProxyBox, RendererBinding;
+import 'package:fushi_engine/media/music/music_cover_source.dart'
+    show MusicCoverSource;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -172,10 +174,9 @@ class _MonetStageState extends State<_MonetStage>
   }
 
   /// 需要自定义肖像时（选了自定义，或封面缺失时的回落）读一次素材包。
-  void _ensureCustomPortrait(MonetConfig cfg, String? cover) {
+  void _ensureCustomPortrait(MonetConfig cfg, MusicCoverSource? cover) {
     final bool needed =
-        cfg.showPortrait &&
-        (cfg.portraitSource == 'custom' || (cover?.isEmpty ?? true));
+        cfg.showPortrait && (cfg.portraitSource == 'custom' || cover == null);
     if (!needed || _portraitPackKey == cfg.portraitPack) return;
     final String pack = cfg.portraitPack;
     _portraitPackKey = pack;
@@ -207,7 +208,7 @@ class _MonetStageState extends State<_MonetStage>
     final LyricVisualizerContext v = widget.visualizer;
     final LyricVisualizerPalette pal = v.palette;
     final MonetConfig cfg = MonetConfig.from(v.tuning);
-    _ensureCustomPortrait(cfg, v.coverPath);
+    _ensureCustomPortrait(cfg, v.cover);
     final bool motion = v.motion;
     final double w = size.width;
     final double h = size.height;
@@ -720,9 +721,9 @@ class _MonetStageState extends State<_MonetStage>
     final double avail = math.max(0, colW - 12 - edge);
     final double inner = math.min(innerW, avail);
     final Widget image = _MonetPortraitImage(
-      path: monetPortraitPath(
+      source: monetPortraitSource(
         source: cfg.portraitSource,
-        cover: v.coverPath,
+        cover: v.cover,
         custom: _customPortrait,
       ),
       motion: v.motion,
@@ -902,10 +903,18 @@ class _RenderMonetLineHit extends RenderProxyBox {
 
 /// 肖像叠层里的一张图（folia `MonetPortraitLayer`）。
 class _PortraitLayer {
-  _PortraitLayer(this.key, this.path, this.from, this.to, this.since);
+  _PortraitLayer(
+    this.key,
+    this.source,
+    this.image,
+    this.from,
+    this.to,
+    this.since,
+  );
 
   final int key;
-  final String path;
+  final MusicCoverSource source;
+  final ImageProvider image;
   double from;
   double to;
   double since;
@@ -930,12 +939,12 @@ class _PortraitLayer {
 /// 淡到 0 但留着，下一张从它上面淡入。解码失败的图不入叠，保留正在显示的那张。
 class _MonetPortraitImage extends StatefulWidget {
   const _MonetPortraitImage({
-    required this.path,
+    required this.source,
     required this.motion,
     required this.now,
   });
 
-  final String? path;
+  final MusicCoverSource? source;
   final bool motion;
 
   /// 墙钟秒数（宿主每帧重建时带进来，淡入按它推进）。
@@ -947,7 +956,7 @@ class _MonetPortraitImage extends StatefulWidget {
 
 class _MonetPortraitImageState extends State<_MonetPortraitImage> {
   final List<_PortraitLayer> _layers = <_PortraitLayer>[];
-  String? _wanted;
+  MusicCoverSource? _wanted;
   int _nextKey = 0;
 
   double get _fade => widget.motion ? kMonetPortraitFadeSeconds : 0;
@@ -955,35 +964,37 @@ class _MonetPortraitImageState extends State<_MonetPortraitImage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _want(widget.path);
+    _want(widget.source);
   }
 
   @override
   void didUpdateWidget(covariant _MonetPortraitImage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _want(widget.path);
+    _want(widget.source);
   }
 
-  void _want(String? path) {
-    if (path == _wanted) return;
-    _wanted = path;
-    final double target = path == null ? 0 : 1;
+  void _want(MusicCoverSource? source) {
+    if (source == _wanted) return;
+    _wanted = source;
+    final double target = source == null ? 0 : 1;
     for (final _PortraitLayer l in _layers) {
       l.retarget(target, widget.now, _fade);
     }
-    final ImageProvider? provider = lyricVisualizerCoverProvider(path);
-    if (path == null || provider == null) return;
+    final ImageProvider? provider = lyricVisualizerCoverProvider(source);
+    if (source == null || provider == null) return;
     unawaited(
       precacheImage(
         provider,
         context,
         onError: (Object _, StackTrace? _) {},
       ).then((_) {
-        if (!mounted || _wanted != path) return;
+        if (!mounted || _wanted != source) return;
         // folia `pushMonetPortraitLayer`：要的就是最上面那张时不重叠。
-        if (_layers.isNotEmpty && _layers.last.path == path) return;
+        if (_layers.isNotEmpty && _layers.last.source == source) return;
         setState(() {
-          _layers.add(_PortraitLayer(_nextKey++, path, 0, 1, widget.now));
+          _layers.add(
+            _PortraitLayer(_nextKey++, source, provider, 0, 1, widget.now),
+          );
           while (_layers.length > kMonetPortraitMaxLayers) {
             _layers.removeAt(0);
           }
@@ -1011,9 +1022,7 @@ class _MonetPortraitImageState extends State<_MonetPortraitImage> {
             key: ValueKey<int>(l.key),
             opacity: l.opacityAt(now, fade).clamp(0.0, 1.0),
             child: Image(
-              image:
-                  lyricVisualizerCoverProvider(l.path) ??
-                  FileImage(File(l.path)),
+              image: l.image,
               fit: BoxFit.cover,
               width: double.infinity,
               height: double.infinity,

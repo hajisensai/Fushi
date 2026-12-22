@@ -133,6 +133,21 @@ test('侧边字幕面板：没有字幕时的空列表提示也跟着换语言',
   assert.equal(h.el('list').textContent, 'zh:sp_empty_no_subtitles');
 });
 
+test('侧边字幕面板：站点说没有字幕 / 要登录时，空列表照实说', async () => {
+  const locale = makeLocaleStub();
+  const panelState = {
+    ok: true, hasVideo: true, videoKey: 'v', activeLang: '', currentTimeMs: 0, tracks: [], cues: [],
+    availability: 'none',
+  };
+  const h = loadSidePanel(panelState, locale);
+  await flush();
+  assert.equal(h.el('list').textContent, 'en:sp_empty_site_has_none');
+  panelState.availability = 'login';
+  h.poll();
+  await flush();
+  assert.equal(h.el('list').textContent, 'en:sp_empty_login_required');
+});
+
 // ── 设置页：连接状态卡 ──────────────────────────────────────────────────────────
 function loadOptions(locale, connection) {
   const els = new Map();

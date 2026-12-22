@@ -70,7 +70,7 @@ void main() {
     final ProcessResult out = await dict(h, exe, <String>['ls', '--json']);
     expect(out.exitCode, 0, reason: '${out.stderr}');
     expect(jsonDecode(out.stdout as String), <Object>[]);
-    expect((await dict(h, exe, <String>['rm', 'Nope'])).exitCode, 1);
+    expect((await dict(h, exe, <String>['rm', 'Nope', '--yes'])).exitCode, 1);
   }, timeout: const Timeout(Duration(minutes: 10)));
 
   // libfushidicts_ffi 是硬依赖（登记表 host_test_lib）：缺库这条直接失败，不 skip。
@@ -125,7 +125,10 @@ void main() {
     expect(rows.single, containsPair('name', 'CliDict'));
     expect(rows.single, containsPair('present', true));
     expect(rows.single, containsPair('language', 'ja'));
-    expect((await dict(h, exe, <String>['rm', 'CliDict'])).exitCode, 0);
+    expect(
+      (await dict(h, exe, <String>['rm', 'CliDict', '--yes'])).exitCode,
+      0,
+    );
     final ProcessResult after = await dict(h, exe, <String>['ls', '--json']);
     expect(after.exitCode, 0, reason: '${after.stderr}');
     expect(jsonDecode(after.stdout as String), <Object>[]);

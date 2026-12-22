@@ -175,7 +175,7 @@ sealed class _VideoChromeSkin implements FushiSkinStyle {
     required String label,
     required String tooltip,
     required bool forward,
-    required int seconds,
+    required num seconds,
     required Color color,
     required VoidCallback onTap,
   });
@@ -485,7 +485,7 @@ final class _VideoM3eChromeSkin extends _VideoChromeSkin {
     required String label,
     required String tooltip,
     required bool forward,
-    required int seconds,
+    required num seconds,
     required Color color,
     required VoidCallback onTap,
   }) => s._m3eSeekStepLabel(
@@ -886,7 +886,7 @@ final class _VideoAppleChromeSkin extends _VideoChromeSkin {
     required String label,
     required String tooltip,
     required bool forward,
-    required int seconds,
+    required num seconds,
     required Color color,
     required VoidCallback onTap,
   }) => s._appleSeekStepGlyph(

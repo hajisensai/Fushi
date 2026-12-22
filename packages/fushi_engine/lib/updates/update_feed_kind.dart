@@ -4,34 +4,71 @@
 /// 事件的身份怎么拼」。四个投递方各自 import 它，身份格式因此只有一份定义。
 library;
 
+/// 一类通知的已读 / 清除状态在配对设备之间同不同步（反馈 Zb7o3jYFLb）。
+///
+/// 判据只有一条：这条通知说的事实是不是**与设备无关**。
+enum NoticeSyncScope {
+  /// 外部世界发生的事（出了新集 / 新章 / 新版本）：每台设备说的是同一件事，在一台上看过
+  /// 或清掉就不用再看第二遍。
+  shared,
+
+  /// 这台设备自己做的一次操作的结果（装上了某个扩展、某次下载失败了）：别的设备上没有
+  /// 发生这件事，也不能由别的设备替它「看过」。不同步。
+  deviceLocal,
+}
+
 /// 更新提醒的域。值域**独立于**其它媒体枚举（`MediaKind` 等）：这里分的是
 /// 「提醒的来源」而不是「媒体种类」——扩展更新和 app 更新根本不是媒体，硬塞
 /// 进 `MediaKind` 只会让那个枚举多两个没人用的成员。跨域换算不存在，也不需要。
 enum UpdateFeedKind {
   /// 订阅的番剧下载到新集。
-  videoEpisode('videoEpisode', 'updates_notify_video_episode'),
+  videoEpisode(
+    'videoEpisode',
+    'updates_notify_video_episode',
+    NoticeSyncScope.shared,
+  ),
 
   /// 在线漫画（Mihon / Aidoku 源）出新章。
-  mangaChapter('mangaChapter', 'updates_notify_manga_chapter'),
+  mangaChapter(
+    'mangaChapter',
+    'updates_notify_manga_chapter',
+    NoticeSyncScope.shared,
+  ),
 
   /// 已装漫画扩展有新版本。
-  mangaExtension('mangaExtension', 'updates_notify_manga_extension'),
+  mangaExtension(
+    'mangaExtension',
+    'updates_notify_manga_extension',
+    NoticeSyncScope.shared,
+  ),
 
   /// Fushi 自身有新发布版本。
-  appRelease('appRelease', 'updates_notify_app_release'),
+  appRelease(
+    'appRelease',
+    'updates_notify_app_release',
+    NoticeSyncScope.shared,
+  ),
 
   /// 已装视频（Aniyomi）扩展有新版本。与 [mangaExtension] 分开成域：两个生态的
   /// 扩展页、开关与「要不要提醒」各自独立，混成一个域就没法只关其中一边。
   ///
   /// **追加在末尾**：`updateNotificationId` 的分组 id 用 `index` 占高位，插在
   /// 中间会让既有域的分组通知 id 跨版本漂移，撤不掉上个进程发的那条。
-  animeExtension('animeExtension', 'updates_notify_anime_extension'),
+  animeExtension(
+    'animeExtension',
+    'updates_notify_anime_extension',
+    NoticeSyncScope.shared,
+  ),
 
   /// 已装小说（LNReader）插件有新版本。同样**追加在末尾**（理由见
   /// [animeExtension]）；与漫画 / 视频扩展各自成域，开关独立。
-  novelExtension('novelExtension', 'updates_notify_novel_extension');
+  novelExtension(
+    'novelExtension',
+    'updates_notify_novel_extension',
+    NoticeSyncScope.shared,
+  );
 
-  const UpdateFeedKind(this.dbValue, this.enabledPrefKey);
+  const UpdateFeedKind(this.dbValue, this.enabledPrefKey, this.syncScope);
 
   /// 落 `update_feed_entries.kind` 的字面量。与枚举名同形，但**显式写死**：
   /// 枚举名是可重构的代码符号，列值是已落地的数据，两者不该被同一次改名连坐。
@@ -40,6 +77,11 @@ enum UpdateFeedKind {
   /// 每个域一个「要不要提醒」的开关，落 `preferences`（键名冻结）。写成构造参数而不是
   /// 计算型 getter：键的值域由枚举常量闭合，`fushi_raw_pref_access` 按常量值判它受限。
   final String enabledPrefKey;
+
+  /// 本域通知的已读 / 清除状态跨不跨设备（判据见 [NoticeSyncScope]）。必填：新增一个域
+  /// 不表态就编不过。域内个别条目是本机操作结果的，由那类条目自己的枚举再声明
+  /// （[ExtensionAutoUpdateOutcome.syncScope]）。
+  final NoticeSyncScope syncScope;
 
   /// 未登记的 [dbValue] 返回 null（旧版本写下的、本版本已删的域，读回来不该崩）。
   static UpdateFeedKind? fromDbValue(String value) {
@@ -67,6 +109,11 @@ String videoEpisodeTargetKey({
   required int collectionId,
   required String episodeKey,
 }) => '$collectionId|$episodeKey';
+
+/// [videoEpisodeTargetKey] 里的 `episodeKey`（视频 uid）。合集 id 是本机自增 id，跨设备
+/// 只能认 uid。
+String videoEpisodeUidOf(String targetKey) =>
+    targetKey.substring(targetKey.indexOf('|') + 1);
 
 /// 漫画新章的域内身份。
 ///
@@ -103,10 +150,28 @@ String extensionAutoUpdateTargetKey({
 /// 后台自动更新一个扩展的结局。
 enum ExtensionAutoUpdateOutcome {
   /// 已装上新版。
-  installed,
+  installed(NoticeSyncScope.deviceLocal),
 
   /// 没装上，需要用户回扩展页手动处理（签名变了、下载失败……原因进 detailJson）。
-  failed,
+  failed(NoticeSyncScope.deviceLocal);
+
+  const ExtensionAutoUpdateOutcome(this.syncScope);
+
+  /// 这种结局的通知跨不跨设备（判据见 [NoticeSyncScope]）。
+  final NoticeSyncScope syncScope;
+}
+
+/// [extensionAutoUpdateTargetKey] 的逆：扩展域的一条 [targetKey] 是哪种自动更新结局；
+/// 「有新版」那种条目返回 null。
+ExtensionAutoUpdateOutcome? extensionAutoUpdateOutcomeOf(String targetKey) {
+  final List<String> parts = targetKey.split('|');
+  // 至少是 `<扩展>|<版本>|<结局>`：扩展 id 恰好叫 `installed` 的不会误认。
+  if (parts.length < 3) return null;
+  for (final ExtensionAutoUpdateOutcome outcome
+      in ExtensionAutoUpdateOutcome.values) {
+    if (outcome.name == parts.last) return outcome;
+  }
+  return null;
 }
 
 /// app 新版的域内身份 = 版本串本身。

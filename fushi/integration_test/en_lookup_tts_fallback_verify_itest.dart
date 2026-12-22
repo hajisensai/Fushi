@@ -105,29 +105,6 @@ Future<void> _importDictionary(AppModel appModel, Directory dir) async {
   expect(ok, isTrue, reason: '测试词典必须导入成功');
 }
 
-/// EpubBuilder 的 OPF 写死 `dc:language ja`；查词语言跟书走，英语书必须声明 en。
-Uint8List _withOpfLanguage(Uint8List epub, String lang) {
-  final Archive src = ZipDecoder().decodeBytes(epub);
-  final Archive out = Archive();
-  for (final ArchiveFile f in src.files) {
-    List<int> bytes = f.content as List<int>;
-    if (f.name.endsWith('.opf')) {
-      bytes = utf8.encode(
-        utf8
-            .decode(bytes)
-            .replaceAll(
-              '<dc:language>ja</dc:language>',
-              '<dc:language>$lang</dc:language>',
-            ),
-      );
-    }
-    final ArchiveFile copy = ArchiveFile(f.name, bytes.length, bytes);
-    if (f.name == 'mimetype') copy.compress = false;
-    out.addFile(copy);
-  }
-  return Uint8List.fromList(ZipEncoder().encode(out)!);
-}
-
 Future<void> _waitFor(
   WidgetTester tester,
   bool Function() ready,
@@ -250,18 +227,16 @@ Future<Map<String, Object?>> _lookupRound(
   required String word,
 }) async {
   await showBooksTab(tester);
-  final Uint8List epub = _withOpfLanguage(
-    EpubBuilder.assemble(
-      title: 'TTS fallback $label',
-      uidPrefix: 'tts-fallback-$label-',
-      chapterXhtmls: <String>[
-        '<?xml version="1.0" encoding="utf-8"?>'
-            '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="$lang" lang="$lang">'
-            '<head><title>TTS fallback</title></head>'
-            '<body><p>$sentence</p></body></html>',
-      ],
-    ),
-    lang,
+  final Uint8List epub = EpubBuilder.assemble(
+    title: 'TTS fallback $label',
+    uidPrefix: 'tts-fallback-$label-',
+    language: lang,
+    chapterXhtmls: <String>[
+      '<?xml version="1.0" encoding="utf-8"?>'
+          '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="$lang" lang="$lang">'
+          '<head><title>TTS fallback</title></head>'
+          '<body><p>$sentence</p></body></html>',
+    ],
   );
   final String bookKey = await EpubImporter.import(
     db: appModel.database,
@@ -571,7 +546,10 @@ void main() {
             await driver.activate();
             await tester.pump(const Duration(seconds: 1));
             expect(
-              miningTtsFallbackVoiceOf(appModel.prefsRepo).kind,
+              miningTtsFallbackVoiceOf(
+                appModel.prefsRepo,
+                contentLanguage: null,
+              ).kind,
               MiningTtsFallbackKind.none,
               reason: '选择器必须把偏好写成「不使用」',
             );

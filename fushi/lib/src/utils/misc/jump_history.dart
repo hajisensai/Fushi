@@ -251,6 +251,14 @@ String formatJumpHistoryTime(int ms) {
   return h > 0 ? '$h:$m:$s' : '$m:$s';
 }
 
+/// 同 [formatJumpHistoryTime]，再带三位毫秒（`m:ss.mmm`）：步进可以小到 0.125 秒，
+/// 只写到整秒就看不出跳没跳。
+String formatJumpHistoryTimeMs(int ms) {
+  final int clamped = ms < 0 ? 0 : ms;
+  final String fraction = (clamped % 1000).toString().padLeft(3, '0');
+  return '${formatJumpHistoryTime(clamped)}.$fraction';
+}
+
 /// 时间轴落点在进度条上的比例（视频播放位置、有声书全书时间共用）：时长未知
 /// （未 load / 直播流）时不画（null）。
 double? timelineJumpMarkFraction(int pointMs, int? durationMs) {

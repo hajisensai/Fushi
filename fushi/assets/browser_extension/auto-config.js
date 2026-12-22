@@ -67,6 +67,18 @@
   }
 
   /**
+   * 磁盘上那份副本的内容指纹（自更新用：确认新版已就位再重载）。
+   * @param {string} source fushi-defaults.js 的源码文本
+   * @returns {string | null}
+   */
+  function parseBuild(source) {
+    if (typeof source !== 'string') return null;
+    var src = stripLineComments(source);
+    var at = src.indexOf('FUSHI_DEFAULTS');
+    return at < 0 ? null : readString(src.slice(at), 'build') || null;
+  }
+
+  /**
    * 两份连接三元组是否相同（build 不参与：它标识「当前加载的代码」，不是连接参数）。
    * @returns {boolean}
    */
@@ -75,5 +87,9 @@
         a.token === b.token;
   }
 
-  return { parseDefaultsSource: parseDefaultsSource, sameConnection: sameConnection };
+  return {
+    parseDefaultsSource: parseDefaultsSource,
+    parseBuild: parseBuild,
+    sameConnection: sameConnection,
+  };
 });

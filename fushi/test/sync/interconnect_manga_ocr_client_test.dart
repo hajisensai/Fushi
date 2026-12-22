@@ -217,9 +217,9 @@ class _PageCacheOcrService implements MangaOcrService {
         cacheHits += 1;
       } else {
         recognized += 1;
-        await cache.write(
+        await cache.fill(
           i,
-          OcrPageResult(
+          () async => OcrPageResult(
             pageIndex: i,
             imageWidth: 10,
             imageHeight: 20,

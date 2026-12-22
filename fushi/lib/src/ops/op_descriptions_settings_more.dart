@@ -18,7 +18,7 @@ import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/models/module_id.dart' show ModuleId, orderModules;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart'
-    show AiWireProtocol, AiProviderConfig;
+    show AiWireProtocol, AiProviderConfig, AiReasoningEffort;
 
 import 'package:fushi/src/ops/ctl_settings_routes.dart'
     show profileWriteUndo, settingItemCreationUndo;
@@ -883,10 +883,14 @@ final List<OpParam> _providerEditable = <OpParam>[
       for (final AiWireProtocol p in AiWireProtocol.values) p.cliName,
     ],
   ),
-  const OpParam.string(
+  OpParam.string(
     'reasoning',
-    description: 'Reasoning effort.',
-    enumValues: <String>['none', 'low', 'medium', 'high'],
+    description:
+        'Reasoning effort (none = provider default, off = turn thinking off '
+        'where the endpoint supports it).',
+    enumValues: <String>[
+      for (final AiReasoningEffort e in AiReasoningEffort.values) e.storageKey,
+    ],
   ),
   const OpParam.boolean('enabled', description: 'Provider enabled.'),
   const OpParam.integer(
@@ -1427,20 +1431,31 @@ List<OpDescription> _voiceOps(OpDescribeKit kit) => <OpDescription>[
       ownedFields: const <String>{'activePresetId'},
       aroundRun: capturePreferenceWrites(kit),
       read: (Map<String, String> params) async => _voices(kit).activePresetId,
+      captureExtra: (CtlCall call) async => <String, Object?>{
+        'oldSelected': _voices(kit).hasSelectedVoice,
+      },
       newValue: (CtlCall call, Object? result) => _voices(kit).activePresetId,
+      recordExtra:
+          (CtlCall call, Map<String, Object?> before, Object? result) =>
+              <String, Object?>{'newSelected': _voices(kit).hasSelectedVoice},
       restore: preferenceRestore(kit, (
         Map<String, Object?> payload,
         Set<String> fields,
       ) async {
         final TtsPresetStore store = _voices(kit);
         final String? old = payload['old'] as String?;
+        final Object? oldSelected = payload['oldSelected'];
+        final Object? newSelected = payload['newSelected'];
         if (!fields.contains('activePresetId') ||
+            oldSelected is! bool ||
+            newSelected is! bool ||
             store.activePresetId != payload['new'] ||
+            store.hasSelectedVoice != newSelected ||
             (old != null &&
                 !store.loadPresets().any((TtsVoicePreset p) => p.id == old))) {
           return const OpUndoOutcome.superseded();
         }
-        await store.setActivePresetId(old);
+        await store.restoreActiveSelection((id: old, selected: oldSelected));
         return const OpUndoOutcome.done();
       }),
     ),
@@ -1558,6 +1573,7 @@ OpUndo _voiceAddUndo(OpDescribeKit kit) => opCustomUndo(
       final TtsPresetStore store = _voices(kit);
       before['id'] = id;
       before['selected'] = store.activePresetId == id;
+      before['newSelected'] = store.hasSelectedVoice;
       before['digest'] = _digest(
         resolveCtlTtsPreset(store.loadPresets(), id).toJson(),
       );
@@ -1565,6 +1581,7 @@ OpUndo _voiceAddUndo(OpDescribeKit kit) => opCustomUndo(
   ),
   capture: (CtlCall call) async => <String, Object?>{
     'oldActive': _voices(kit).activePresetId,
+    'oldSelected': _voices(kit).hasSelectedVoice,
   },
   payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
       before,
@@ -1577,8 +1594,14 @@ OpUndo _voiceAddUndo(OpDescribeKit kit) => opCustomUndo(
     final List<TtsVoicePreset> presets = store.loadPresets();
     final String? previous = payload['oldActive'] as String?;
     final bool selected = payload['selected'] == true;
+    final Object? oldSelected = payload['oldSelected'];
+    final Object? newSelected = payload['newSelected'];
     if (!fields.contains('preset') ||
-        (selected && !fields.contains('activePresetId')) ||
+        (selected &&
+            (!fields.contains('activePresetId') ||
+                oldSelected is! bool ||
+                newSelected is! bool ||
+                store.hasSelectedVoice != newSelected)) ||
         _digest(resolveCtlTtsPreset(presets, id).toJson()) !=
             payload['digest'] ||
         (store.activePresetId == id) != selected ||
@@ -1588,7 +1611,12 @@ OpUndo _voiceAddUndo(OpDescribeKit kit) => opCustomUndo(
             !presets.any((TtsVoicePreset p) => p.id == previous))) {
       return const OpUndoOutcome.superseded();
     }
-    if (selected) await store.setActivePresetId(previous);
+    if (selected) {
+      await store.restoreActiveSelection((
+        id: previous,
+        selected: oldSelected! as bool,
+      ));
+    }
     await store.savePresets(<TtsVoicePreset>[
       for (final TtsVoicePreset p in presets)
         if (p.id != id) p,

@@ -41,6 +41,8 @@ import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/media/video/video_archive_prompt.dart'
+    show resolveVideoUnarchiveSync;
 import 'package:fushi/src/media/video/video_library_delete.dart'
     show unarchiveVideoBooks;
 import 'package:fushi/src/sync/remote_video_client.dart'
@@ -811,11 +813,19 @@ class _StandaloneVideoWorkDetailState
     unavailable: _discUnavailable,
   );
 
-  /// 取消归档（只清标记、不碰文件，与控制通道 `library.video.unarchive` 同一方法）。
+  /// 取消归档（只清标记、不碰文件，与控制通道 `library.video.unarchive` 同一方法）。标记同步过
+  /// 的先问其他设备要不要一起取消（[resolveVideoUnarchiveSync]）。
   Future<void> _unarchive(VideoBookRow book) async {
+    final bool? syncMark = await resolveVideoUnarchiveSync(
+      context,
+      database: widget.database,
+      bookUids: <String>[book.bookUid],
+    );
+    if (syncMark == null) return;
     final int n = await unarchiveVideoBooks(
       database: widget.database,
       bookUids: <String>[book.bookUid],
+      syncMark: syncMark,
     );
     if (!mounted) return;
     if (n > 0) {

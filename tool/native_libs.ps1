@@ -323,7 +323,7 @@ function Invoke-NativeCrateBuild {
     # sccache 按内容哈希缓存 rustc 输出，crates.io 依赖在所有 worktree 里路径相同（~/.cargo/registry），
     # 能跨 worktree、跨 crate 命中；cdylib 的最终链接不缓存，正好每次用本 worktree 的源码。
     # 命中率有限（2026-11-11 实测 fushi_fsrs 换 target 目录后约两成：带 build script 的依赖把 target 下的
-    # OUT_DIR 编进产物，下游跟着失配），冷编约省四成；见 docs/agent/build.md「Rust 本地开发循环」。
+    # OUT_DIR 编进产物，下游跟着失配），冷编约省四成；见 docs/agent/native-libs.md「Rust 本地开发循环」。
     # 装了就用（调用方已设 RUSTC_WRAPPER 时尊重调用方），没装照常编。
     $previousWrapper = $env:RUSTC_WRAPPER
     if ($isRust -and -not $previousWrapper) {
@@ -459,8 +459,9 @@ function Install-NativeTestCrate {
 
 # --- Android 出包硬依赖的 .so（-Android） ------------------------------------------------------
 
-# 本机缓存里每个产物保留最近用过的几棵源码树。
-$NativeCacheKeepTrees = 4
+# 本机缓存里每个产物保留最近用过的几棵源码树（4 棵时整个缓存约 450 MB，16 棵约 1.8 GB；
+# 少一次命中要重编几分钟）。
+$NativeCacheKeepTrees = 16
 
 function Get-NativeCacheRoot {
     [OutputType([string])]

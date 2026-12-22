@@ -35,6 +35,10 @@ import 'package:fushi/src/models/preference_keys.dart'
         kLibraryManualOrderPrefKeyPrefix,
         kMihonExtensionAutoUpdatePref,
         kMiningTtsFallbackVoiceProfilePrefKeyPrefix,
+        kSentenceTtsLanguageVoicesParkedPrefix,
+        kSentenceTtsLanguageVoicesPref,
+        kSentenceTtsVoiceParkedPrefix,
+        kSentenceTtsVoicePref,
         kTtsLanguageVoicesPref,
         kTtsLanguageVoicesParkedPrefix,
         kMusicScanParserRevisionPrefKeyPrefix,
@@ -59,6 +63,15 @@ const PrefKey<bool> kReviewAppBadgePref = PrefKey<bool>(
   'srs_review_app_badge',
   defaultValue: false,
   policy: PrefPolicy.local,
+  kind: PrefKind.setting,
+);
+
+/// iOS：播放单词发音 / 复习卡音频时压低其他 app 的声音（`learning_audio_ducking.dart`）。
+/// 只有 iOS 起作用，是这台设备与别的 app 怎么共用声音的事，不同步、不随 Profile。
+const PrefKey<bool> kLearningAudioDuckOthersPref = PrefKey<bool>(
+  'learning_audio_duck_others',
+  defaultValue: false,
+  policy: PrefPolicy.unscoped,
   kind: PrefKind.setting,
 );
 
@@ -238,6 +251,15 @@ const PrefKey<String> kYoutubeSubscriptionsPref = PrefKey<String>(
   kind: PrefKind.state,
 );
 
+/// 上次打不开的 IPTV 频道（JSON：bookUid → 毫秒时刻）。这台设备 / 这条网络上的观察
+/// 结果，不进入备份、同步或 Profile；读写只经 `IptvUnavailableChannels`。
+const PrefKey<String> kIptvUnavailableChannelsPref = PrefKey<String>(
+  'iptv_unavailable_channels_json',
+  defaultValue: '',
+  policy: PrefPolicy.local,
+  kind: PrefKind.state,
+);
+
 /// 只记录用户手动选择的库页签，设备本地状态，不随配置同步。
 enum LibraryLanding {
   music(
@@ -273,7 +295,9 @@ enum LibraryLanding {
 final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   for (final LibraryLanding landing in LibraryLanding.values) landing.key,
   kDesktopCloseToTrayPref,
+  kLearningAudioDuckOthersPref,
   kYoutubeSubscriptionsPref,
+  kIptvUnavailableChannelsPref,
   kFloatingBallSizePref,
   kFloatingBallIdleOpacityPref,
   kPdfLockHorizontalScrollPref,
@@ -298,6 +322,18 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kSrsReviewTtsPref,
   PrefKey<String>(
     kTtsLanguageVoicesPref,
+    defaultValue: '',
+    policy: PrefPolicy.local,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    kSentenceTtsVoicePref,
+    defaultValue: '',
+    policy: PrefPolicy.local,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    kSentenceTtsLanguageVoicesPref,
     defaultValue: '',
     policy: PrefPolicy.local,
     kind: PrefKind.setting,
@@ -365,6 +401,44 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     'gal_hook_text_continuation_indent',
     defaultValue: 0.0,
     policy: PrefPolicy.profileUnsynced,
+    kind: PrefKind.setting,
+  ),
+  // Galgame 文本窗的文字方向（'horizontal' / 'vertical-rl'），同族同策略。
+  PrefKey<String>(
+    'gal_hook_text_direction',
+    defaultValue: 'horizontal',
+    policy: PrefPolicy.profileUnsynced,
+    kind: PrefKind.setting,
+  ),
+  // 游戏资料源 IGDB / SteamGridDB：默认关；开关与凭据都只对这台设备成立，不同步、不进备份。
+  PrefKey<bool>(
+    'galgame_igdb_enabled',
+    defaultValue: false,
+    policy: PrefPolicy.deviceVisible,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    'galgame_igdb_client_id',
+    defaultValue: '',
+    policy: PrefPolicy.localCredential,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    'galgame_igdb_client_secret',
+    defaultValue: '',
+    policy: PrefPolicy.localCredential,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<bool>(
+    'galgame_steamgriddb_enabled',
+    defaultValue: false,
+    policy: PrefPolicy.deviceVisible,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    'galgame_steamgriddb_api_key',
+    defaultValue: '',
+    policy: PrefPolicy.localCredential,
     kind: PrefKind.setting,
   ),
   // 制卡：游戏动图保留原画分辨率 / 视频卡静态封面合成选中的主副字幕，随 Profile。
@@ -789,6 +863,9 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     policy: PrefPolicy.credentialOnly,
     kind: PrefKind.setting,
   ),
+  // 视频归档标记的同步账本（fushi_core `video_archive_marks.dart`，拍板台
+  // design-video-archive-sync-ask1）：设备本地，跨设备只走归档标记清单。
+  kVideoArchiveMarksPrefKey,
   // ── 动态键族 ───────────────────────────────────────────────────────────
   // BUG-1018 (A4) / BUG-1317 / BUG-1488：按条目的书名改名是**内容**不是阅读偏好，持久形态
   // `src:<sourceId>:override_title://<mediaIdentifier>`（旧形态
@@ -840,6 +917,18 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   ),
   PrefKeyFamily<String>(
     prefix: kTtsLanguageVoicesParkedPrefix,
+    defaultValue: '',
+    policy: PrefPolicy.local,
+    kind: PrefKind.state,
+  ),
+  PrefKeyFamily<String>(
+    prefix: kSentenceTtsVoiceParkedPrefix,
+    defaultValue: '',
+    policy: PrefPolicy.local,
+    kind: PrefKind.state,
+  ),
+  PrefKeyFamily<String>(
+    prefix: kSentenceTtsLanguageVoicesParkedPrefix,
     defaultValue: '',
     policy: PrefPolicy.local,
     kind: PrefKind.state,

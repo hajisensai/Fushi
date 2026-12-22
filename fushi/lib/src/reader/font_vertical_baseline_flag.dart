@@ -3,13 +3,28 @@ import 'dart:collection';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:fushi_compute/fushi_compute.dart' show FushiFont;
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// [clearVerticalBaselineFlag] 的结果：下发的字节与（WOFF2 解码成 sfnt 时的）新 MIME。
 typedef VerticalBaselineFontResult = ({Uint8List data, String? mime});
 
+/// 字体引擎是否照 `head.flags` 第 5 位（「x = 0 是竖排基线」）画竖排字形：只有 Apple 的
+/// CoreText（iOS / macOS 的 WKWebView）。DirectWrite（Windows WebView2）、FreeType（Android
+/// WebView、Linux WPE WebKit）都不看这一位，那里清它是白做——WOFF2 还会被整包解码、改成
+/// sfnt 再下发。
+///
+/// 判据不是 `webViewUsesCustomSchemeTransport`：Linux 也走自定义 scheme，但字形栅格化是
+/// FreeType。[VerticalBaselineFontCache.resolve] 是唯一的决策点。
+bool fontEngineHonoursVerticalBaselineFlag(TargetPlatform platform) =>
+    platform == TargetPlatform.iOS || platform == TargetPlatform.macOS;
+
 /// 阅读器字体请求用的 [clearVerticalBaselineFlag] 缓存（BUG-3420）。
+///
+/// 只在 [fontEngineHonoursVerticalBaselineFlag] 的平台上处理（按 [defaultTargetPlatform]
+/// 判，测试可覆写）；其余平台 [resolve] 直接原样返回调用方的字节，不解析、不缓存。
 ///
 /// WebView 每次请求字体（每章、每个 `@font-face`、每次重排）都会走到这里。改正前每次
 /// 都在 UI isolate 上同步跑：WOFF2 每次整包 Brotli 解码 + glyf 重建；带这一位的 sfnt
@@ -46,11 +61,15 @@ class VerticalBaselineFontCache {
   /// 当前缓存的条数（测试用）。
   int get length => _entries.length;
 
-  /// [data] 是 [key] 对应文件的当前字节。命中时不再解析；不需要改的字体原样返回 [data]。
+  /// [data] 是 [key] 对应文件的当前字节。命中时不再解析；不需要改的字体、以及字体引擎
+  /// 不看这一位的平台（[fontEngineHonoursVerticalBaselineFlag]）原样返回 [data]。
   Future<VerticalBaselineFontResult> resolve({
     required String key,
     required Uint8List data,
   }) async {
+    if (!fontEngineHonoursVerticalBaselineFlag(defaultTargetPlatform)) {
+      return (data: data, mime: null);
+    }
     Future<_CachedFont>? entry = _entries.remove(key);
     if (entry != null) {
       _entries[key] = entry; // 续期

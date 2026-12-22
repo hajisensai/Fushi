@@ -7,9 +7,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:fushi/src/lookup/browser_default_detector.dart';
+import 'package:fushi/src/lookup/browser_extension_crx.dart';
 import 'package:fushi/src/lookup/browser_extension_installer.dart';
 import 'package:fushi/src/lookup/browser_extension_setup.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/browser_extension_host.dart';
 import 'package:fushi/src/models/module_id.dart'
     show BrowserExtensionInstallFlow, browserExtensionInstallFlowOn;
 import 'package:fushi/src/settings/settings_kit_core.dart';
@@ -495,16 +497,21 @@ class _BrowserExtensionPageState extends ConsumerState<BrowserExtensionPage>
   /// 重新加载）。浏览器侧指纹经 [BrowserExtensionHost.browserExtensionReportedBuild]
   /// （ValueNotifier）实时驱动。
   Widget _versionCard(AppModel appModel, String? build) {
-    return ValueListenableBuilder<String?>(
-      valueListenable:
-          appModel.browserExtensionHost.browserExtensionReportedBuild,
-      builder: (BuildContext context, String? reported, Widget? _) {
+    final BrowserExtensionHost host = appModel.browserExtensionHost;
+    return ListenableBuilder(
+      listenable: Listenable.merge(<Listenable>[
+        host.browserExtensionReportedBuild,
+        host.browserExtensionReportedPacked,
+      ]),
+      builder: (BuildContext context, Widget? _) {
+        final String? reported = host.browserExtensionReportedBuild.value;
         final bool mismatch =
             build != null && reported != null && build != reported;
         return _VersionBlock(
           bundled: build,
           loaded: reported,
           mismatch: mismatch,
+          packed: host.browserExtensionReportedPacked.value ?? false,
           onOpenExtensionsPage: _openExtensionsPage,
         );
       },
@@ -704,7 +711,7 @@ class _StatusBlock extends StatelessWidget {
               ),
       ),
       // 「默认浏览器」只在桌面有意义（探测只认桌面系统的默认浏览器；安卓的安装引导
-      // 固定推荐 Vivaldi，见 [BrowserExtensionInstallFlow.android]）。
+      // 自己选浏览器，见 [BrowserExtensionInstallFlow.android]）。
       if (_currentInstallFlow() == BrowserExtensionInstallFlow.desktop)
         _CheckTile(
           colors: colors,
@@ -1154,12 +1161,16 @@ class _VersionBlock extends StatelessWidget {
     required this.bundled,
     required this.loaded,
     required this.mismatch,
+    required this.packed,
     required this.onOpenExtensionsPage,
   });
 
   final String? bundled;
   final String? loaded;
   final bool mismatch;
+
+  /// 从 .crx 安装的：重新加载没用，指引改成重新安装。
+  final bool packed;
   final VoidCallback onOpenExtensionsPage;
 
   @override
@@ -1178,7 +1189,9 @@ class _VersionBlock extends StatelessWidget {
     final Widget? status = mismatch
         ? _StatusPill(
             icon: FushiIcons.refresh,
-            label: t.browser_extension_version_reload_title,
+            label: packed
+                ? t.browser_extension_version_reinstall_title
+                : t.browser_extension_version_reload_title,
             color: fg,
           )
         : matched
@@ -1291,23 +1304,27 @@ class _VersionBlock extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       Text(
-                        t.browser_extension_version_mismatch,
+                        packed
+                            ? t.browser_extension_version_reinstall
+                            : t.browser_extension_version_mismatch,
                         style: theme.textTheme.bodyMedium?.copyWith(
                           color: fg,
                           height: 1.45,
                         ),
                       ),
-                      const SizedBox(height: 12),
-                      FushiFilledButton.icon(
-                        style: _inverseButtonStyle(warn!),
-                        onPressed: onOpenExtensionsPage,
-                        icon: const FushiIcon(FushiIcons.openInNew, size: 18),
-                        label: Text(
-                          _stripTrailingColon(
-                            t.browser_extension_step_open_page,
+                      if (!packed) ...<Widget>[
+                        const SizedBox(height: 12),
+                        FushiFilledButton.icon(
+                          style: _inverseButtonStyle(warn!),
+                          onPressed: onOpenExtensionsPage,
+                          icon: const FushiIcon(FushiIcons.openInNew, size: 18),
+                          label: Text(
+                            _stripTrailingColon(
+                              t.browser_extension_step_open_page,
+                            ),
                           ),
                         ),
-                      ),
+                      ],
                     ],
                   ),
                 )
@@ -1441,6 +1458,10 @@ class _BrowserExtensionInstallStepsState
   late BrowserKind _browser =
       widget.detectedBrowser ?? BrowserKind.values.first;
 
+  /// 安卓流程选的浏览器（决定第 1～4 步的做法）。
+  AndroidExtensionBrowser _androidBrowser =
+      AndroidExtensionBrowser.values.first;
+
   /// 用户是否手动选过浏览器（选过之后不再被迟到的探测结果覆盖）。
   bool _browserPicked = false;
 
@@ -1503,7 +1524,8 @@ class _BrowserExtensionInstallStepsState
     final ColorScheme scheme = theme.colorScheme;
     final bool autoReady = widget.serverEnabled && widget.hasToken;
     // 两套步骤数相同（[_stepCount]），只换前两步：桌面是「选浏览器、开扩展管理页」
-    // 与「开发者模式」；安卓是「装 Vivaldi」与「扩展按钮 › 管理扩展 › 开发者模式」。
+    // 与「开发者模式」；安卓按所选浏览器：Vivaldi 是「扩展按钮 › 管理扩展 › 开发者模式」
+    // 后选文件夹，Edge Canary 是「打开开发者选项」后选 .crx。
     final List<(String, Widget Function(BuildContext))> steps =
         <(String, Widget Function(BuildContext))>[
           ...switch (_flow) {
@@ -1520,18 +1542,32 @@ class _BrowserExtensionInstallStepsState
               ],
             BrowserExtensionInstallFlow.android =>
               <(String, Widget Function(BuildContext))>[
-                (t.browser_extension_android_step_browser, _androidBrowserStep),
                 (
-                  t.browser_extension_android_step_manager,
+                  _installsCrx
+                      ? t.browser_extension_edge_step_browser
+                      : t.browser_extension_android_step_browser,
+                  _androidBrowserStep,
+                ),
+                (
+                  _installsCrx
+                      ? t.browser_extension_edge_step_developer
+                      : t.browser_extension_android_step_manager,
                   (BuildContext _) => _nextOnly(1),
                 ),
               ],
           },
           (
-            t.browser_extension_step_load_unpacked,
+            _installsCrx
+                ? t.browser_extension_edge_step_install
+                : t.browser_extension_step_load_unpacked,
             (BuildContext _) => _nextOnly(2),
           ),
-          (t.browser_extension_step_pick_folder, _folderStep),
+          (
+            _installsCrx
+                ? t.browser_extension_edge_step_pick_file
+                : t.browser_extension_step_pick_folder,
+            _folderStep,
+          ),
           (t.browser_extension_step_verify, _verifyStep),
         ];
 
@@ -1736,16 +1772,51 @@ class _BrowserExtensionInstallStepsState
 
   BrowserExtensionInstallFlow get _flow => widget.flow ?? _currentInstallFlow();
 
-  /// 安卓第 1 步：为什么是 Vivaldi，以及去应用商店装它。
+  /// 所选浏览器是从 `.crx` 装（安卓版 Edge Canary），不是从文件夹加载。
+  bool get _installsCrx =>
+      _flow == BrowserExtensionInstallFlow.android &&
+      _androidBrowser == AndroidExtensionBrowser.edgeCanary;
+
+  /// 安卓第 1 步：选浏览器、它的装法，以及去应用商店装它。
   Widget _androidBrowserStep(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Text(
-          t.browser_extension_android_browser_hint,
-          style: theme.textTheme.bodyMedium?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
+        adaptiveSegmentedButton<AndroidExtensionBrowser>(
+          context: context,
+          segments: <ButtonSegment<AndroidExtensionBrowser>>[
+            for (final AndroidExtensionBrowser browser
+                in AndroidExtensionBrowser.values)
+              ButtonSegment<AndroidExtensionBrowser>(
+                value: browser,
+                label: Text(browser.displayName),
+              ),
+          ],
+          selected: <AndroidExtensionBrowser>{_androidBrowser},
+          onSelectionChanged: (Set<AndroidExtensionBrowser> picked) =>
+              setState(() {
+                _androidBrowser = picked.first;
+                // 后面几步换了一套做法，已完成的进度不再作数。
+                _current = 0;
+              }),
+        ),
+        const SizedBox(height: 12),
+        AnimatedSwitcher(
+          duration: fushiMotionDuration(context, FushiMotion.short),
+          switchInCurve: FushiMotion.enter,
+          switchOutCurve: FushiMotion.exit,
+          child: Align(
+            key: ValueKey<AndroidExtensionBrowser>(_androidBrowser),
+            alignment: AlignmentDirectional.centerStart,
+            child: Text(
+              _installsCrx
+                  ? t.browser_extension_edge_browser_hint
+                  : t.browser_extension_android_browser_hint,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
           ),
         ),
         const SizedBox(height: 14),
@@ -1755,9 +1826,13 @@ class _BrowserExtensionInstallStepsState
           children: <Widget>[
             _nextButton(0),
             FushiFilledButton.tonalIcon(
-              onPressed: _openVivaldiListing,
+              onPressed: _openAndroidBrowserListing,
               icon: const FushiIcon(FushiIcons.openInNew, size: 18),
-              label: Text(t.browser_extension_android_get_browser),
+              label: Text(
+                _installsCrx
+                    ? t.browser_extension_edge_get_browser
+                    : t.browser_extension_android_get_browser,
+              ),
             ),
           ],
         ),
@@ -1765,9 +1840,9 @@ class _BrowserExtensionInstallStepsState
     );
   }
 
-  /// 应用商店里的 Vivaldi：先试 market://（交给设备上的商店），没有商店再开网页版。
-  Future<void> _openVivaldiListing() async {
-    for (final Uri uri in kVivaldiAndroidListingUris) {
+  /// 应用商店里的所选浏览器：先试 market://（交给设备上的商店），没有商店再开网页版。
+  Future<void> _openAndroidBrowserListing() async {
+    for (final Uri uri in _androidBrowser.listingUris) {
       try {
         if (await launchUrl(uri, mode: LaunchMode.externalApplication)) {
           return;
@@ -1871,7 +1946,10 @@ class _BrowserExtensionInstallStepsState
   /// tonal 按钮；还没准备时给「准备扩展文件」主按钮。
   Widget _folderStep(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final String? path = widget.path;
+    final String? directory = widget.path;
+    final String? path = directory == null || !_installsCrx
+        ? directory
+        : browserExtensionCrxPath(directory);
     final Widget prepareIcon = widget.preparing
         ? _busyIcon()
         : const FushiIcon(FushiIcons.browserExtension, size: 18);
@@ -1905,7 +1983,7 @@ class _BrowserExtensionInstallStepsState
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         _CodeBlock(
-          icon: FushiIcons.folder,
+          icon: _installsCrx ? FushiIcons.browserExtension : FushiIcons.folder,
           text: path,
           actions: <Widget>[
             FushiIconButton(
@@ -1926,9 +2004,29 @@ class _BrowserExtensionInstallStepsState
         if (_flow == BrowserExtensionInstallFlow.android) ...<Widget>[
           const SizedBox(height: 8),
           Text(
-            t.browser_extension_android_folder_hint,
+            _installsCrx
+                ? t.browser_extension_edge_file_hint
+                : t.browser_extension_android_folder_hint,
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+        // 桌面也能把 .crx 拷给手机上的 Edge Canary：那时要连的是这台电脑，不是手机自己。
+        if (_flow == BrowserExtensionInstallFlow.desktop) ...<Widget>[
+          const SizedBox(height: 12),
+          Text(
+            t.browser_extension_crx_desktop_hint,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: FushiTextButton.icon(
+              onPressed: () => _reveal(browserExtensionCrxPath(path)),
+              icon: const FushiIcon(FushiIcons.folderOpen, size: 18),
+              label: Text(t.browser_extension_crx_desktop_reveal),
             ),
           ),
         ],
@@ -2198,11 +2296,3 @@ FushiCardColors _cardToneColors(BuildContext context, FushiCardTone tone) {
 BrowserExtensionInstallFlow _currentInstallFlow() =>
     browserExtensionInstallFlowOn(defaultTargetPlatform) ??
     BrowserExtensionInstallFlow.desktop;
-
-/// Vivaldi 安卓版的商店地址：先 market://（设备上的应用商店），再 Google Play 网页。
-final List<Uri> kVivaldiAndroidListingUris = <Uri>[
-  Uri.parse('market://details?id=com.vivaldi.browser'),
-  Uri.parse(
-    'https://play.google.com/store/apps/details?id=com.vivaldi.browser',
-  ),
-];

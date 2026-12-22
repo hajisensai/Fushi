@@ -35,7 +35,8 @@ class FushiApiServerManager {
     BrowserVideoStudyActivitySink? onExtensionStudyActivity,
     ExtensionFavoriteHandler? onExtensionFavorite,
     void Function()? onExtensionSeen,
-    void Function(String build, String? version)? onExtensionReport,
+    void Function(String build, String? version, bool? packed)?
+    onExtensionReport,
     Future<VideoSubtitleRegistry?> Function()? subtitleRegistryProvider,
     String Function()? extensionTestPageProvider,
     ExtensionFontApi? fontApi,
@@ -95,7 +96,8 @@ class FushiApiServerManager {
   final void Function()? _onExtensionSeen;
   // BUG-1079：扩展自报版本回调，透传给 [FushiApiServer]（app 侧记录浏览器中实际
   // 加载的 build，与内置指纹比对给出更新提示）。
-  final void Function(String build, String? version)? _onExtensionReport;
+  final void Function(String build, String? version, bool? packed)?
+  _onExtensionReport;
   // 「Jimaku 查字幕」扩展桥：Jimaku API key 供给器，透传给 [FushiApiServer]。
   final Future<VideoSubtitleRegistry?> Function()? _subtitleRegistryProvider;
   // 新手引导「试一试」页的 HTML 供给器，透传给 [FushiApiServer]（GET 路由）。

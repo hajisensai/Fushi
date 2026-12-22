@@ -18,6 +18,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show FushiFieldRole;
 import 'package:fushi_engine/foundation/engine_paths.dart' show appScratchPath;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -90,8 +91,10 @@ class SrsFieldMediaSource {
   /// 录一段音；null = 不提供录音。
   final Future<SrsPickedMedia?> Function(BuildContext context)? recordAudio;
 
-  /// 用 TTS 把 [text] 合成一段音频；null = 不提供。合成失败时自己提示原因并返回 null。
-  final Future<SrsPickedMedia?> Function(String text)? synthesizeSpeech;
+  /// 用 TTS 把 [text] 合成一段音频（[use]：念词语还是例句，声音分开选）；null = 不提供。
+  /// 合成失败时自己提示原因并返回 null。
+  final Future<SrsPickedMedia?> Function(String text, TtsVoiceUse use)?
+  synthesizeSpeech;
 }
 
 /// 选一个文件当场读进内存（随即存进媒体库，原路径不长期引用）：走统一入口的
@@ -167,31 +170,31 @@ Future<SrsPickedMedia?> _recordAudio(BuildContext context) async {
   return (name: 'recording.m4a', bytes: await file.readAsBytes());
 }
 
-/// 用户主动点「用 TTS 生成」：声音沿用「制卡发音兜底」的设置（系统语音 / 朗读声音预设）
-/// 与兜底倍速。那项设成「不使用」时按系统语音念——那个开关管的是**自动**兜底，这里是
-/// 用户明确要一段音频。制卡流程里句子音频仍不做 TTS 兜底（BUG-172）。
+/// 用户主动点「用 TTS 生成」：声音按 [explicitTtsVoiceOf]（例句用例句声音，词语用「制卡
+/// 发音兜底」声音，按语言指定的优先），倍速用兜底倍速。
 Future<SrsPickedMedia?> _synthesizeSpeech(
   AppModel appModel,
   String text,
+  TtsVoiceUse use,
 ) async {
   final PreferencesRepository prefs = appModel.prefsRepo;
-  final MiningTtsFallbackVoice configured = miningTtsFallbackVoiceOf(prefs);
-  final MiningTtsFallbackVoice choice =
-      configured.kind == MiningTtsFallbackKind.none
-      ? const MiningTtsFallbackVoice.system()
-      : configured;
+  // 念哪种语言：编辑器不知道词条出自哪本词典，只看文字本身与已装词典声明的词头语言
+  // （判据见 [resolveSystemTtsLanguageTag]）。选声音与系统语音合成用同一个结论。
+  final String? languageTag = resolveSystemTtsLanguageTag(
+    text: text,
+    installedDictionaryLanguages: appModel.installedDictionarySourceLanguages,
+  );
+  final MiningTtsFallbackVoice choice = explicitTtsVoiceOf(
+    prefs,
+    use: use,
+    contentLanguage: languageTag,
+  );
   try {
     final File? file = await synthesizeMiningTtsFallback(
       text: text,
       choice: choice,
       audioFormat: prefs.miningAudioFormat,
-      // 系统语音念哪种语言：编辑器不知道词条出自哪本词典，只看文字本身与已装词典
-      // 声明的词头语言（判据见 [resolveSystemTtsLanguageTag]）。
-      languageTag: resolveSystemTtsLanguageTag(
-        text: text,
-        installedDictionaryLanguages:
-            appModel.installedDictionarySourceLanguages,
-      ),
+      languageTag: languageTag,
       outputDir: await AppPaths.areaDirectory(AppStorageArea.srsTtsTemp),
       systemTts: (String text, String outputPath, String? languageTag) =>
           TtsChannel.instance.ttsToFile(
@@ -221,8 +224,8 @@ final Provider<SrsFieldMediaSource> srsFieldMediaSourceProvider =
             _pickFile(context, _kAudioExtensions),
         pasteImage: _pasteClipboardImage,
         recordAudio: _recordAudio,
-        synthesizeSpeech: (String text) =>
-            _synthesizeSpeech(ref.read(appProvider), text),
+        synthesizeSpeech: (String text, TtsVoiceUse use) =>
+            _synthesizeSpeech(ref.read(appProvider), text, use),
       ),
     );
 
@@ -1363,7 +1366,7 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
     final List<String> sounds = srsSoundNames(_model.value);
     final Future<SrsPickedMedia?> Function(BuildContext)? record =
         source.recordAudio;
-    final Future<SrsPickedMedia?> Function(String)? synthesize =
+    final Future<SrsPickedMedia?> Function(String, TtsVoiceUse)? synthesize =
         source.synthesizeSpeech;
     final String? speechText = synthesize == null ? null : _speechText();
     return Column(
@@ -1445,7 +1448,13 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
                     : () => unawaited(
                         _addMedia(
                           'synthesizeSpeech',
-                          () => synthesize(speechText),
+                          () => synthesize(
+                            speechText,
+                            FushiFieldRole.ofFieldName(widget.name) ==
+                                    FushiFieldRole.sentenceAudio
+                                ? TtsVoiceUse.sentence
+                                : TtsVoiceUse.word,
+                          ),
                           srsAppendSound,
                         ),
                       ),

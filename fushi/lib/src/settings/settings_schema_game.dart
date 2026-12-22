@@ -108,6 +108,69 @@ SettingsDestination buildGameDestination() {
           ),
         ],
       ),
+      // 要用户自备凭据的资料源：默认关；开关开着且凭据填全才参与「刮削资料」，否则游戏名
+      // 不会发出去。凭据只存本机（偏好登记成凭据）。其余资料源不需要凭据，没有设置项。
+      SettingsSection(
+        id: 'game.section.metadata_sources',
+        title: t.settings_game_metadata_sources_section_title,
+        footer: t.settings_game_metadata_sources_footer,
+        items: <SettingsItem>[
+          SettingsSwitchItem(
+            id: 'game.galgame_igdb_enabled',
+            title: t.game_metadata_igdb_enabled,
+            subtitle: t.game_metadata_igdb_enabled_hint,
+            icon: FushiIcons.cloud,
+            defaultValue: false,
+            value: (SettingsContext c) => c.prefs.galgameIgdbEnabled,
+            onChanged: (SettingsContext c, bool v) async {
+              await c.prefs.setGalgameIgdbEnabled(v);
+              c.refresh();
+            },
+          ),
+          SettingsTextItem(
+            id: 'game.galgame_igdb_client_id',
+            title: t.game_metadata_igdb_client_id,
+            subtitle: t.game_metadata_igdb_client_id_hint,
+            icon: FushiIcons.key,
+            secret: true,
+            value: (SettingsContext c) => c.prefs.galgameIgdbClientId,
+            onChanged: (SettingsContext c, String v) =>
+                c.prefs.setGalgameIgdbClientId(v),
+          ),
+          SettingsTextItem(
+            id: 'game.galgame_igdb_client_secret',
+            title: t.game_metadata_igdb_client_secret,
+            subtitle: t.game_metadata_igdb_client_secret_hint,
+            icon: FushiIcons.key,
+            secret: true,
+            value: (SettingsContext c) => c.prefs.galgameIgdbClientSecret,
+            onChanged: (SettingsContext c, String v) =>
+                c.prefs.setGalgameIgdbClientSecret(v),
+          ),
+          SettingsSwitchItem(
+            id: 'game.galgame_steamgriddb_enabled',
+            title: t.game_metadata_steamgriddb_enabled,
+            subtitle: t.game_metadata_steamgriddb_enabled_hint,
+            icon: FushiIcons.cloud,
+            defaultValue: false,
+            value: (SettingsContext c) => c.prefs.galgameSteamGridDbEnabled,
+            onChanged: (SettingsContext c, bool v) async {
+              await c.prefs.setGalgameSteamGridDbEnabled(v);
+              c.refresh();
+            },
+          ),
+          SettingsTextItem(
+            id: 'game.galgame_steamgriddb_api_key',
+            title: t.game_metadata_steamgriddb_api_key,
+            subtitle: t.game_metadata_steamgriddb_api_key_hint,
+            icon: FushiIcons.key,
+            secret: true,
+            value: (SettingsContext c) => c.prefs.galgameSteamGridDbApiKey,
+            onChanged: (SettingsContext c, String v) =>
+                c.prefs.setGalgameSteamGridDbApiKey(v),
+          ),
+        ],
+      ),
       // 游戏内查词属于**游戏**域，不是查词域：它改变的是「这一局游戏里点字会发生
       // 什么」，与阅读器/视频/剪贴板那几路查词共用引擎但不共用触发面。放在查词分类
       // 里，用户要在游戏跑着的时候去另一个分类翻开关，找不到是必然的。
@@ -511,6 +574,10 @@ SettingsDestination buildGameDestination() {
             id: 'game.gal_hook_text_continuation_indent',
             title: t.gal_hook_text_continuation_indent,
             subtitle: t.gal_hook_text_continuation_indent_hint,
+            subtitleBuilder: (SettingsContext settingsContext) =>
+                _galHookTextVertical(settingsContext)
+                ? t.gal_hook_text_continuation_indent_vertical_hint
+                : null,
             icon: FushiIcons.indent,
             defaultValue:
                 PreferencesRepository.galHookTextContinuationIndentDefault,
@@ -549,6 +616,32 @@ SettingsDestination buildGameDestination() {
                   ),
                 ),
           ),
+          // 文字方向（反馈 HnEEvaQ-VJ）：只改浮窗怎么画。竖排时下面两项对齐按逻辑轴
+          // 生效（列内顶端 / 列靠右），标签跟着换。
+          SettingsSegmentedItem<String>(
+            id: 'game.gal_hook_text_direction',
+            title: t.gal_hook_text_direction,
+            subtitle: t.gal_hook_text_direction_hint,
+            icon: FushiIcons.textVertical,
+            defaultValue: PreferencesRepository.galHookTextDirectionHorizontal,
+            options: <SettingsSegmentOption<String>>[
+              SettingsSegmentOption<String>(
+                value: PreferencesRepository.galHookTextDirectionHorizontal,
+                label: t.gal_hook_text_direction_horizontal,
+              ),
+              SettingsSegmentOption<String>(
+                value: PreferencesRepository.galHookTextDirectionVerticalRl,
+                label: t.gal_hook_text_direction_vertical,
+              ),
+            ],
+            selected: (SettingsContext settingsContext) =>
+                settingsContext.prefs.galHookTextDirection,
+            onChanged: (SettingsContext settingsContext, String value) =>
+                _commitGalHookAppearance(
+                  settingsContext,
+                  () => settingsContext.prefs.setGalHookTextDirection(value),
+                ),
+          ),
           SettingsSegmentedItem<String>(
             id: 'game.gal_hook_text_alignment',
             title: t.gal_hook_text_alignment,
@@ -564,6 +657,19 @@ SettingsDestination buildGameDestination() {
                 label: t.gal_hook_text_alignment_left,
               ),
             ],
+            optionsBuilder: (SettingsContext settingsContext) =>
+                <SettingsSegmentOption<String>>[
+                  SettingsSegmentOption<String>(
+                    value: 'center',
+                    label: t.gal_hook_text_alignment_center,
+                  ),
+                  SettingsSegmentOption<String>(
+                    value: 'left',
+                    label: _galHookTextVertical(settingsContext)
+                        ? t.gal_hook_text_vertical_alignment_top
+                        : t.gal_hook_text_alignment_left,
+                  ),
+                ],
             selected: (SettingsContext settingsContext) =>
                 settingsContext.appModel.prefsRepo.galHookTextAlignment,
             onChanged: (SettingsContext settingsContext, String value) =>
@@ -578,6 +684,10 @@ SettingsDestination buildGameDestination() {
           SettingsSegmentedItem<String>(
             id: 'game.gal_hook_text_vertical_alignment',
             title: t.gal_hook_text_vertical_alignment,
+            titleBuilder: (SettingsContext settingsContext) =>
+                _galHookTextVertical(settingsContext)
+                ? t.gal_hook_text_column_alignment
+                : t.gal_hook_text_vertical_alignment,
             icon: Icons.vertical_align_center,
             defaultValue: 'center',
             options: <SettingsSegmentOption<String>>[
@@ -590,6 +700,19 @@ SettingsDestination buildGameDestination() {
                 label: t.gal_hook_text_vertical_alignment_top,
               ),
             ],
+            optionsBuilder: (SettingsContext settingsContext) =>
+                <SettingsSegmentOption<String>>[
+                  SettingsSegmentOption<String>(
+                    value: 'center',
+                    label: t.gal_hook_text_vertical_alignment_center,
+                  ),
+                  SettingsSegmentOption<String>(
+                    value: 'top',
+                    label: _galHookTextVertical(settingsContext)
+                        ? t.gal_hook_text_column_alignment_right
+                        : t.gal_hook_text_vertical_alignment_top,
+                  ),
+                ],
             selected: (SettingsContext settingsContext) =>
                 settingsContext.appModel.prefsRepo.galHookTextVerticalAlignment,
             onChanged: (SettingsContext settingsContext, String value) =>
@@ -910,6 +1033,11 @@ SettingsDestination buildGameDestination() {
     ],
   );
 }
+
+/// 台词浮窗此刻是不是竖排：对齐 / 续行缩进几行的说法按它换。
+bool _galHookTextVertical(SettingsContext context) =>
+    context.prefs.galHookTextDirection ==
+    PreferencesRepository.galHookTextDirectionVerticalRl;
 
 Future<void> _commitGalHookAppearance(
   SettingsContext context,

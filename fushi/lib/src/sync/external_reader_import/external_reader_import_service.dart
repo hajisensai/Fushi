@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
+import 'package:fushi/src/startup/uninterruptible_tasks.dart';
 import 'package:fushi/src/stats/study_diag_log.dart';
 import 'package:fushi/src/sync/external_reader_import/external_reader_backup.dart';
 import 'package:fushi/src/sync/external_reader_import/external_reader_backup_scan.dart';
@@ -19,6 +20,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/epub/ttu_book_rebuild.dart';
+import 'package:fushi_engine/media/import/generated_book_language.dart'
+    show BookLanguageEvidence;
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:path/path.dart' as p;
@@ -153,6 +156,15 @@ class ExternalReaderImportService {
   /// 逐本顺序导入（EPUB 解析会把整本读进内存，并发只会叠加峰值）。
   /// [isCancelled] 在书与书之间检查；已导入的不回滚。
   Future<ExternalReaderImportReport> run(
+    ExternalReaderBackup backup, {
+    ExternalReaderImportProgress? onProgress,
+    bool Function()? isCancelled,
+  }) => UninterruptibleTaskRegistry.instance.run(
+    UninterruptibleTaskKind.libraryImport,
+    () => _run(backup, onProgress: onProgress, isCancelled: isCancelled),
+  );
+
+  Future<ExternalReaderImportReport> _run(
     ExternalReaderBackup backup, {
     ExternalReaderImportProgress? onProgress,
     bool Function()? isCancelled,
@@ -455,6 +467,7 @@ class ExternalReaderImportService {
       final TtuRebuiltBook rebuilt = rebuildTtuBookAsEpub(
         data,
         identifier: identifier,
+        language: BookLanguageEvidence.none,
       );
       File(outPath).writeAsBytesSync(rebuilt.epub, flush: true);
       return ExternalReaderBookInfo(

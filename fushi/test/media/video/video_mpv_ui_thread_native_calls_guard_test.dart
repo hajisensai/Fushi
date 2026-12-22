@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_corpus.dart';
 import '../../helpers/source_guard.dart';
 
@@ -240,7 +241,7 @@ void main() {
       at,
       controller.indexOf('\n  }\n', at),
     );
-    expect(capture, contains('.screenshot('));
+    expect(capture, contains('_captureNativeFrame('));
     expect(
       capture,
       contains('synchronized: false'),
@@ -248,7 +249,7 @@ void main() {
     );
     expect(
       capture,
-      contains('fushiRawTransform: rawVideoFrameRgbaTransform'),
+      contains('rawTransform: rawVideoFrameRgbaTransform'),
       reason: 'libmpv 截帧要走原始 BGRA → RGBA 变换，不经 PNG 编码 / 解码',
     );
 
@@ -257,8 +258,10 @@ void main() {
         '../ci/patches/hosted/media_kit-1.2.6/lib/src/player/native/player/real.dart',
       ).readAsStringSync(),
     );
-    final int s = patch.indexOf('Future<Uint8List?> screenshot(');
-    expect(s, isNonNegative, reason: '补丁里找不到 screenshot(');
+    final int s = patch.indexOf(
+      'Future<NativeScreenshotResult> screenshotWithResult(',
+    );
+    expect(s, isNonNegative, reason: '补丁里找不到 screenshotWithResult(');
     final String screenshot = patch.substring(s, patch.indexOf('\n  }\n', s));
     expect(screenshot, contains('compute('));
     expect(
@@ -286,7 +289,7 @@ void main() {
     }
 
     final String screenshot = slice(
-      'Future<Uint8List?> screenshot(',
+      'Future<NativeScreenshotResult> screenshotWithResult(',
       '\n  }\n',
     );
     expect(screenshot, contains('lock.synchronized(capture)'));
@@ -326,5 +329,42 @@ void main() {
       lessThan(encode),
       reason: '变换产出在编码前返回，不进 _encodeScreenshot',
     );
+  });
+
+  // BUG-6269：截帧失败的原因不许丢。补丁的 `_screenshotRaw` 要留住
+  // `mpv_command_ret` 的结果码（上游丢掉了，失败与「还没有帧」同是 null），参数表
+  // 要按指针个数 + 1 分配并以 nullptr 收尾（上游按参数文本长度分配字节，结尾的
+  // NULL 有一部分落在分配区外）。app 里 libmpv 截帧只许经
+  // `native_frame_capture.dart` 的 `captureNativeVideoFrame`，别处直接调
+  // `NativePlayer.screenshot` 会把原因再丢一次。
+  test('native frame captures keep libmpv\'s result code', () {
+    final DartSource patch = DartSource.file(
+      '../ci/patches/hosted/media_kit-1.2.6/lib/src/player/native/player/real.dart',
+    );
+    final String raw = patch.bodyCode('_screenshotRaw');
+    expect(raw, contains('calloc<Pointer<Utf8>>(args.length + 1)'));
+    expect(raw, contains('arr[args.length] = nullptr'));
+    expect(raw, isNot(contains('args.join().length')));
+    expect(raw, contains('final error = mpv.mpv_command_ret('));
+    expect(raw, contains('_FailedScreenshot(error)'));
+
+    // 收口本体；网页播放后端走 HTML video 截图，不经 libmpv。
+    const Set<String> exempt = <String>{
+      'lib/src/media/video/native_frame_capture.dart',
+      'lib/src/media/video/web_video_platform_player.dart',
+    };
+    final RegExp direct = RegExp(
+      r'(?:native|platform|_player|player)\??\s*\.screenshot(?:WithResult)?\(',
+    );
+    final Map<String, int> calls = <String, int>{
+      for (final SourceFile f in dartSourcesUnder('lib'))
+        if (!exempt.contains(f.path) && direct.hasMatch(f.masked))
+          f.path: direct.allMatches(f.masked).length,
+    };
+    expect(calls, <String, int>{
+      // 非 libmpv 后端（网页播放）的回退分支：Player.screenshot 转给网页后端。
+      'lib/src/media/video/video_player_controller.dart': 2,
+      'lib/src/pages/implementations/srs/srs_card_video_clip.dart': 1,
+    }, reason: 'libmpv 截帧经 captureNativeVideoFrame，结果码不丢');
   });
 }
