@@ -529,8 +529,14 @@ Future<ExitCode> _upload(
       }
     } on AdminApiException catch (ex) {
       return io.fail(
-        CliOutcome.exitCodeFor(ex),
+        results.isEmpty
+            ? CliOutcome.exitCodeFor(ex)
+            : batchExitCode(
+                done: results.length,
+                failed: files.length - results.length,
+              ),
         tr('\n$rel 上传失败: $ex', '\n$rel upload failed: $ex'),
+        extra: <String, Object?>{if (results.isNotEmpty) 'uploaded': results},
       );
     }
   }

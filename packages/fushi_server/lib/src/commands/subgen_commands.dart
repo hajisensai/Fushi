@@ -562,6 +562,7 @@ Future<ExitCode> runSubgen(
   final WebSearchConfig? searchConfig = aiSettings.aiWebSearch;
 
   final List<Map<String, Object?>> report = <Map<String, Object?>>[];
+  int groupsDone = 0;
   final SubtitleAiUsageTally total = SubtitleAiUsageTally();
   int failures = 0;
   for (final SubgenGroup group in groups) {
@@ -643,6 +644,7 @@ Future<ExitCode> runSubgen(
             choice,
             frames: options.frames && (provider?.acceptsImages ?? false),
           ),
+        groupsDone++;
         );
         continue;
       }
@@ -696,6 +698,7 @@ Future<ExitCode> runSubgen(
               'cues': e.cueCount,
             },
         ],
+      groupsDone++;
       });
     } on SubtitlePipelineCancelled {
       return io.fail(
@@ -800,7 +803,7 @@ Future<ExitCode> runSubgen(
   } else {
     _printReport(io.out, report, total, dryRun: options.dryRun);
   }
-  return failures == 0 ? kExitOk : kExitFailure;
+  return batchExitCode(done: groupsDone, failed: failures);
 }
 
 /// 失败的一组照样进结果与总账：已经花掉的 AI 用量不能因为失败就显示成 0 次调用。

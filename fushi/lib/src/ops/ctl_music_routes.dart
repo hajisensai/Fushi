@@ -654,12 +654,17 @@ List<CtlRoute> buildMusicCtlRoutesFor({
             if (summary.error != null) 'error': summary.error,
           });
         }
-        return <String, Object?>{
-          if (results.any((Map<String, Object?> r) => r['ok'] == false))
-            'ok': false,
-          'results': results,
-          'tracks': (await snapshot()).tracks.length,
-        };
+        final int failed = results
+            .where((Map<String, Object?> r) => r['ok'] == false)
+            .length;
+        return ctlBatchOutcome(
+          <String, Object?>{
+            'results': results,
+            'tracks': (await snapshot()).tracks.length,
+          },
+          done: results.length - failed,
+          failed: failed,
+        );
       },
       availability: music,
       availabilityFor: gates.writes,

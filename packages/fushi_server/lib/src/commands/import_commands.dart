@@ -726,7 +726,7 @@ class ImportCommands extends CliModule {
         ),
       );
     }
-    return failed == 0 ? kExitOk : kExitFailure;
+    return batchExitCode(done: imported + skipped, failed: failed);
   }
 
   Future<ExitCode> _backfillIsbn(ServerRuntime rt, CommandIo io) async {

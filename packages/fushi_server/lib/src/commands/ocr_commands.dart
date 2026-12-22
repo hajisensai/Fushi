@@ -1102,11 +1102,13 @@ class OcrCommands extends CliModule {
       } finally {
         await detector.close();
       }
-      final bool anyFailed = rows.any(
-        (Map<String, Object?> r) =>
-            r['status'] == PanelDetectionStatus.failed.name ||
-            r['status'] == PanelDetectionStatus.unavailable.name,
-      );
+      final int failed = rows
+          .where(
+            (Map<String, Object?> r) =>
+                r['status'] == PanelDetectionStatus.failed.name ||
+                r['status'] == PanelDetectionStatus.unavailable.name,
+          )
+          .length;
       if (io.json) {
         io.writeJson(<String, Object?>{
           'direction': direction.name,
@@ -1133,7 +1135,7 @@ class OcrCommands extends CliModule {
           }
         }
       }
-      return anyFailed ? kExitFailure : kExitOk;
+      return batchExitCode(done: rows.length - failed, failed: failed);
     });
   }
 

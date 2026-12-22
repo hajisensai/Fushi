@@ -1,7 +1,9 @@
 // tests-for-changes: fushi/lib/src/ops/**
+// tests-for-changes: packages/fushi_cli/lib/** packages/fushi_server/lib/**
 
 import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/token.dart' show TokenType;
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mining_anki_repository.dart'
     show PendingFlushReport;
@@ -151,6 +153,52 @@ void main() {
     });
   });
 
+  group('批量结论只由 ctl_write_outcome.dart 定（部分成功的退出码是 11）', () {
+    List<String> hitsIn(String source) {
+      final _AdHocBatchVerdict v = _AdHocBatchVerdict();
+      parseString(content: source).unit.accept(v);
+      return v.hits;
+    }
+
+    test('探测器认得出旧写法，放过别的判定', () {
+      for (final String bad in <String>[
+        "f(r) => {if (r.any((e) => e['ok'] == false)) 'ok': false};",
+        "f(r) => {'ok': r.every((e) => e['ok'] == true)};",
+        'f(n) => failures == 0 ? kExitOk : kExitFailure;',
+        'f(r) => r.failed > 0 ? kExitFailure : kExitOk;',
+        'f(s) => s.errors.isEmpty ? kExitOk : kExitFailure;',
+        'f(anyFailed) => anyFailed ? kExitFailure : kExitOk;',
+      ]) {
+        expect(hitsIn(bad), hasLength(1), reason: bad);
+      }
+      expect(
+        hitsIn('f(titles) => titles.isEmpty ? kExitFailure : kExitOk;'),
+        isEmpty,
+      );
+    });
+
+    test('在线路由与离线命令都没有自己算的', () {
+      final Map<String, List<String>> hits = <String, List<String>>{};
+      for (final String root in <String>[
+        'lib/src/ops',
+        '../packages/fushi_cli/lib',
+        '../packages/fushi_server/lib',
+      ]) {
+        final List<SourceFile> files = dartSourcesUnder(root).toList();
+        expect(files, isNotEmpty, reason: root);
+        for (final SourceFile f in files) {
+          final List<String> found = hitsIn(f.text);
+          if (found.isNotEmpty) hits[f.path] = found;
+        }
+      }
+      expect(
+        hits,
+        isEmpty,
+        reason: '响应体用 ctlBatchOutcome / ctlWriteOutcome，离线命令用 batchExitCode',
+      );
+    });
+  });
+
   test('静态守卫：ctl_*.dart 写路由产出 failed/undelivered/errors 时必须标出结论', () {
     final List<SourceFile> files = <SourceFile>[
       for (final SourceFile f in dartSourcesUnder('lib/src/ops'))
@@ -196,6 +244,81 @@ void main() {
       reason: '_readOnlyOrNestedAllowlist 中存在已不再命中的过时条目，请清理。',
     );
   });
+}
+
+/// 自己从一批结果里算结论的写法：
+/// - 响应体：`if (results.any(…)) 'ok': false`、`'ok': results.every(…)`；
+/// - 退出码：`失败数 == 0 ? kExitOk : kExitFailure`（以及 `errors.isEmpty`、`anyFailed`）。
+class _AdHocBatchVerdict extends RecursiveAstVisitor<void> {
+  final List<String> hits = <String>[];
+
+  static bool _aggregates(Expression e) {
+    final _AggregateFinder finder = _AggregateFinder();
+    e.accept(finder);
+    return finder.found;
+  }
+
+  static bool _isOkKey(CollectionElement e) =>
+      e is MapLiteralEntry &&
+      e.key is SimpleStringLiteral &&
+      (e.key as SimpleStringLiteral).value == 'ok';
+
+  @override
+  void visitIfElement(IfElement node) {
+    if (_isOkKey(node.thenElement) && _aggregates(node.expression)) {
+      hits.add('$node');
+    }
+    super.visitIfElement(node);
+  }
+
+  @override
+  void visitMapLiteralEntry(MapLiteralEntry node) {
+    if (_isOkKey(node) && _aggregates(node.value)) hits.add('$node');
+    super.visitMapLiteralEntry(node);
+  }
+
+  @override
+  void visitConditionalExpression(ConditionalExpression node) {
+    final Set<String> branches = <String>{
+      '${node.thenExpression}',
+      '${node.elseExpression}',
+    };
+    if (branches.containsAll(<String>{'kExitOk', 'kExitFailure'}) &&
+        _countsFailures(node.condition)) {
+      hits.add('$node');
+    }
+    super.visitConditionalExpression(node);
+  }
+
+  static final RegExp _failureName = RegExp('fail|error', caseSensitive: false);
+
+  static bool _countsFailures(Expression condition) => switch (condition) {
+    BinaryExpression(:final Token operator, :final Expression leftOperand) =>
+      <TokenType>{
+            TokenType.EQ_EQ,
+            TokenType.BANG_EQ,
+            TokenType.GT,
+          }.contains(operator.type) &&
+          _failureName.hasMatch('$leftOperand'),
+    PrefixedIdentifier(:final SimpleIdentifier identifier) ||
+    PropertyAccess(propertyName: final SimpleIdentifier identifier) =>
+      const <String>{'isEmpty', 'isNotEmpty'}.contains(identifier.name) &&
+          _failureName.hasMatch('$condition'),
+    SimpleIdentifier(:final String name) => name.startsWith('anyFail'),
+    _ => _aggregates(condition),
+  };
+}
+
+class _AggregateFinder extends RecursiveAstVisitor<void> {
+  bool found = false;
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    if (const <String>{'any', 'every'}.contains(node.methodName.name)) {
+      found = true;
+    }
+    super.visitMethodInvocation(node);
+  }
 }
 
 class _FailureKeyScanner extends RecursiveAstVisitor<void> {

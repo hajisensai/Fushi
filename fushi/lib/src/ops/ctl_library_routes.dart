@@ -36,6 +36,7 @@ import 'package:fushi/src/ops/ctl_library_manage_routes.dart';
 import 'package:fushi/src/ops/ctl_library_scrape_routes.dart';
 import 'package:fushi/src/ops/ctl_manga_ocr_routes.dart';
 import 'package:fushi/src/ops/ctl_reader_routes.dart';
+import 'package:fushi/src/ops/ctl_write_outcome.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
@@ -986,16 +987,19 @@ class _LibraryCtlHandlers {
       kind: kind,
     );
     _refreshShelf();
-    final bool anyFailure = results.any(
-      (LibraryCtlImportResult r) => r.status.isFailure,
+    final int failed = results
+        .where((LibraryCtlImportResult r) => r.status.isFailure)
+        .length;
+    return ctlBatchOutcome(
+      <String, Object?>{
+        if (createdJobs.isNotEmpty) 'createdJobs': createdJobs,
+        'results': <Object?>[
+          for (final LibraryCtlImportResult result in results) result.toJson(),
+        ],
+      },
+      done: results.length - failed,
+      failed: failed,
     );
-    return <String, Object?>{
-      if (anyFailure) 'ok': false,
-      if (createdJobs.isNotEmpty) 'createdJobs': createdJobs,
-      'results': <Object?>[
-        for (final LibraryCtlImportResult result in results) result.toJson(),
-      ],
-    };
   }
 
   // ── history ──────────────────────────────────────────────────────────
@@ -1140,10 +1144,13 @@ class _LibraryCtlHandlers {
       });
     }
     _refreshShelf();
-    return <String, Object?>{
-      if (results.any((Map<String, Object?> r) => r['ok'] == false))
-        'ok': false,
-      'results': results,
-    };
+    final int failed = results
+        .where((Map<String, Object?> r) => r['ok'] == false)
+        .length;
+    return ctlBatchOutcome(
+      <String, Object?>{'results': results},
+      done: results.length - failed,
+      failed: failed,
+    );
   }
 }

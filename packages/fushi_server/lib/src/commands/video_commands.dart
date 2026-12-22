@@ -617,7 +617,10 @@ Future<ExitCode> videoSidecarWrite(
       });
     }
   }
-  final ExitCode code = failures == 0 ? kExitOk : kExitFailure;
+  final ExitCode code = batchExitCode(
+    done: rows.length - failures,
+    failed: failures,
+  );
   if (io.json) {
     io.writeJson(<String, Object?>{
       'ok': code == kExitOk,

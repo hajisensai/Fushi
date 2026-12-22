@@ -380,11 +380,11 @@ class _VideoCtl {
     } on StateError catch (e) {
       throw CtlFailure.conflict(e.message);
     }
-    final bool ok =
-        report.failedWorks == 0 &&
-        report.errors.isEmpty &&
-        report.succeededWorks > 0;
-    return <String, Object?>{'ok': ok, 'report': ctlVideoReportJson(report)};
+    return ctlWriteOutcome(
+      <String, Object?>{'ok': true, 'report': ctlVideoReportJson(report)},
+      failed: report.succeededWorks == 0,
+      partial: report.failedWorks > 0 || report.errors.isNotEmpty,
+    );
   }
 
   // ── 重刮 ────────────────────────────────────────────────────────────────

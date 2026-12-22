@@ -27,6 +27,7 @@ export 'src/commands/srs_commands.dart';
 export 'src/commands/tts_commands.dart' show kTtsMangaLineEmotions;
 export 'src/ctl_commands.dart';
 export 'src/ctl_server.dart';
+export 'src/ctl_write_outcome.dart' show ctlBatchOutcome, ctlWriteOutcome;
 export 'src/ctl_shelf.dart';
 export 'src/mcp/mcp_http.dart';
 export 'src/mcp/mcp_server.dart';

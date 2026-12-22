@@ -433,7 +433,8 @@ fushi_server ctl host <METHOD> <互联路径> ['<json>']       直调任意互�
 
 地址按配置的 `admin_bind` / `admin_port` / `tls` 推本机地址（通配 bind 换回环），token 读
 `admin_token`；TLS 下按数据目录里服务端证书的指纹钉扎。远程用 `--url` / `--token` /
-`--fingerprint` 覆盖。`--json` 原样输出。退出码：0 成功、1 服务端拒绝、64 用法错误、
+`--fingerprint` 覆盖。`--json` 原样输出。退出码：0 成功、1 服务端拒绝、
+11 批量写操作只做成了一部分（离线的 `import` / `scan` 等同）、64 用法错误、
 69 连不上、75 冲突（409）、77 鉴权失败。完整动作表见 `fushi_server --help`。
 
 **`downloads add` 的 .torrent 与文件选择**：`--torrent` 是 http(s) 地址时 CLI 自己下载（走
