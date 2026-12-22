@@ -495,6 +495,7 @@ abstract final class SrsRemoteWire {
     'rp': s.rwkvPending,
     'rs': s.rwkvScheduled,
     'rm': ?s.reviewMinutesLeft,
+    're': ?s.reviewEligible,
   };
 
   /// 牌组行；null = 没有这个牌组，或它不在 [tree] 里（树与摘要之间主机删了它）。
@@ -526,6 +527,7 @@ abstract final class SrsRemoteWire {
       rwkvPending: m['rp'] == true,
       rwkvScheduled: m['rs'] == true,
       reviewMinutesLeft: _J.optInt(m['rm'], '$at.rm'),
+      reviewEligible: _J.optInt(m['re'], '$at.re'),
     );
   }
 

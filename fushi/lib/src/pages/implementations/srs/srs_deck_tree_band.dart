@@ -298,6 +298,8 @@ class SrsDeckCountChips extends StatelessWidget {
     required this.reviewCount,
     required this.colors,
     this.reviewPending = false,
+    this.reviewEstimated = false,
+    this.reviewEligible,
     this.compact = false,
   });
 
@@ -310,6 +312,10 @@ class SrsDeckCountChips extends StatelessWidget {
 
   /// 见 [SrsCountTriple.reviewPending]。
   final bool reviewPending;
+
+  /// 见 [SrsReviewCell.estimated] / [SrsReviewCell.eligible]。
+  final bool reviewEstimated;
+  final int? reviewEligible;
   final bool compact;
 
   @override
@@ -320,11 +326,13 @@ class SrsDeckCountChips extends StatelessWidget {
     final SrsReviewCell review = SrsReviewCell(
       due: reviewCount,
       pending: reviewPending,
+      estimated: reviewEstimated,
+      eligible: reviewEligible,
     );
     return Semantics(
       label:
           '${t.srs_count_new} $newCount, ${t.srs_count_learn} $learnCount, '
-          '${review.label()}',
+          '${review.semanticsLabel}',
       child: ExcludeSemantics(
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -346,9 +354,8 @@ class SrsDeckCountChips extends StatelessWidget {
               context,
               value: reviewCount,
               hue: hues.review,
-              tip: reviewPending
-                  ? t.srs_review_rwkv_pending
-                  : t.srs_count_review,
+              tip: review.tooltip,
+              text: review.numbers,
               pending: reviewPending,
             ),
           ],
@@ -362,6 +369,7 @@ class SrsDeckCountChips extends StatelessWidget {
     required int value,
     required Color hue,
     required String tip,
+    String? text,
     bool pending = false,
   }) {
     final bool zero = value == 0 && !pending;
@@ -410,7 +418,7 @@ class SrsDeckCountChips extends StatelessWidget {
                       ),
                     ),
                   ),
-                if (!pending || value > 0) Text('$value', style: style),
+                if (!pending || value > 0) Text(text ?? '$value', style: style),
                 if (pending)
                   FushiIcon(
                     FushiIcons.pending,

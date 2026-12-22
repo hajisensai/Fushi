@@ -914,18 +914,21 @@ NavPeekFeed navPeekGamesFeed(
 
 /// 复习速览的副行：「新卡 3 · 学习中 1 · 到期 20」，只列非零的计数；三个都为
 /// 零（今天已复习完）时为 null。口径与牌组列表 / 首页复习条同一份计数。
-/// 到期那一项与牌组行同一份格式（[SrsReviewCell]），准备中再跟「(准备中)」。
+/// 到期那一项与牌组行同一份格式（[SrsReviewCell]），准备中再跟「(准备中)」，
+/// RWKV 牌组的跟「（估计）」。
 String? srsNavPeekCountsLabel({
   required int newCount,
   required int learnCount,
   required int reviewCount,
   bool reviewPending = false,
   int? reviewMinutesLeft,
+  bool reviewEstimated = false,
 }) {
   final String? review = SrsReviewCell(
     due: reviewCount,
     pending: reviewPending,
     minutesLeft: reviewMinutesLeft,
+    estimated: reviewEstimated,
   ).label(omitZero: true);
   final List<String> parts = <String>[
     if (newCount > 0) '${t.srs_count_new} $newCount',
@@ -959,8 +962,9 @@ Future<AdaptiveNavPeekData> _loadSrsDecks({
             reviewCount: deck.reviewCount,
             reviewPending: deck.rwkvPending,
             reviewMinutesLeft: deck.reviewMinutesLeft,
+            reviewEstimated: SrsReviewCell.ofDeck(deck).estimated,
           ) ??
-          t.home_srs_panel_done,
+          SrsReviewCell.ofDeck(deck).emptyTitle(t.home_srs_panel_done),
       // 有待复习的卡就直接进这个牌组的复习页（同首页复习条）；今天已复习完
       // 的牌组进复习里没卡可看，改为打开牌组列表。
       onOpen: hasWork

@@ -782,8 +782,30 @@ CtlRequestSpec _buildFindReplace(CtlCommandContext c) {
 
 String _pct(Object? v) => v is num ? '${(v * 100).toStringAsFixed(1)}%' : '—';
 
+/// 到期一格：RWKV 牌组的数是估计（「≈」），被每日上限截断时附上截断前的合格数，与 app 牌组列表同一口径。
+Object? _reviewCell(Map<Object?, Object?> deck, CtlTranslate tr) {
+  final Object? review = deck['review'];
+  final String shown = deck['reviewByRwkv'] == true
+      ? '≈$review ${tr('（估计）', '(estimate)')}'
+      : '$review';
+  final Object? eligible = deck['reviewEligible'];
+  return review is int && eligible is int && eligible > review
+      ? '$shown ${tr('（符合 $eligible，受每日上限限制）', '($eligible qualify, daily limit)')}'
+      : shown;
+}
+
 String _renderDecks(Object? response, CtlTranslate tr) => renderCtlTable(
-  response,
+  response is Map && response['decks'] is List
+      ? <String, Object?>{
+          'decks': <Object?>[
+            for (final Object? d in response['decks']! as List<Object?>)
+              if (d is Map)
+                <Object?, Object?>{...d, 'review': _reviewCell(d, tr)}
+              else
+                d,
+          ],
+        }
+      : response,
   <(String, String)>[
     (tr('牌组', 'Deck'), 'name'),
     (tr('新', 'New'), 'new'),

@@ -280,6 +280,8 @@ class CompanionSrsDue {
     required this.newCount,
     required this.learnCount,
     required this.reviewCount,
+    this.reviewEstimated = false,
+    this.reviewEligible,
   });
 
   factory CompanionSrsDue.fromJson(Map<String, Object?> json) =>
@@ -287,11 +289,21 @@ class CompanionSrsDue {
         newCount: _int(json, 'new'),
         learnCount: _int(json, 'learn'),
         reviewCount: _int(json, 'review'),
+        reviewEstimated: json['estimated'] == true,
+        reviewEligible: json['eligible'] is int
+            ? json['eligible']! as int
+            : null,
       );
 
   final int newCount;
   final int learnCount;
   final int reviewCount;
+
+  /// [reviewCount] includes estimated (RWKV) cards.
+  final bool reviewEstimated;
+
+  /// Review cards that qualify before the daily limit; null = unknown.
+  final int? reviewEligible;
 
   int get total => newCount + learnCount + reviewCount;
 
@@ -299,6 +311,8 @@ class CompanionSrsDue {
     'new': newCount,
     'learn': learnCount,
     'review': reviewCount,
+    if (reviewEstimated) 'estimated': true,
+    'eligible': ?reviewEligible,
   };
 
   @override
@@ -306,10 +320,18 @@ class CompanionSrsDue {
       other is CompanionSrsDue &&
       other.newCount == newCount &&
       other.learnCount == learnCount &&
-      other.reviewCount == reviewCount;
+      other.reviewCount == reviewCount &&
+      other.reviewEstimated == reviewEstimated &&
+      other.reviewEligible == reviewEligible;
 
   @override
-  int get hashCode => Object.hash(newCount, learnCount, reviewCount);
+  int get hashCode => Object.hash(
+    newCount,
+    learnCount,
+    reviewCount,
+    reviewEstimated,
+    reviewEligible,
+  );
 }
 
 /// What a [CompanionContinueItem] is.

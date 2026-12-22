@@ -104,13 +104,19 @@ class SrsMetaLine extends StatelessWidget {
 /// - [pending]：RWKV 准备中（RWKV 牌组的卡这时本就没算进计数），文字后面跟「准备中」；
 /// - [minutesLeft]：这一层的到期数由分钟上限决定（[SrsDeckSummary.reviewMinutesLeft]，内核判定；另有更紧的次数 /
 ///   卡片数上限时为 null）。这时 [due] 是没用满就不截的全部到期 / 合格卡（可能成千），格子改显示今天还剩的复习
-///   分钟；[due] 为 0（没有可复习的卡或已用满）照旧显示 0。
+///   分钟；[due] 为 0（没有可复习的卡或已用满）照旧显示 0；
+/// - [estimated]：数字里有 RWKV 牌组的卡（[SrsDeckSummary.rwkvScheduled]），是按估计回忆率数出来的：数字前加「≈」，
+///   提示与读屏写明是估计（应用内反馈 rfno6mZvve：在别的牌组里答题，这里的数会大幅升降）；
+/// - [eligible]：每日上限截断之前的合格数（[SrsDeckSummary.reviewEligible]，内核同一次命令给出）。大于 [due] 时
+///   [note] 写明符合多少张、今天最多再出多少张。
 @immutable
 class SrsReviewCell {
   const SrsReviewCell({
     required this.due,
     this.pending = false,
     this.minutesLeft,
+    this.estimated = false,
+    this.eligible,
   });
 
   /// 牌组行的那一格。
@@ -118,18 +124,94 @@ class SrsReviewCell {
     due: d.reviewCount,
     pending: d.rwkvPending,
     minutesLeft: d.reviewMinutesLeft,
+    // 没有卡的牌组：0 就是 0，不谈估计。
+    estimated: d.rwkvScheduled && d.totalCards > 0,
+    eligible: d.reviewEligible,
   );
+
+  /// 一份牌组列表的合计：顶层行之和（顶层行已含整棵子树）。合计不写剩余分钟——各牌组的分钟加不成一个数。
+  factory SrsReviewCell.ofRoots(Iterable<SrsDeckSummary> decks) {
+    int due = 0, eligible = 0;
+    bool pending = false, estimated = false;
+    for (final SrsDeckSummary d in decks) {
+      if (d.depth != 0) continue;
+      due += d.reviewCount;
+      eligible += d.reviewEligible ?? d.reviewCount;
+      pending = pending || d.rwkvPending;
+      estimated = estimated || (d.rwkvScheduled && d.totalCards > 0);
+    }
+    return SrsReviewCell(
+      due: due,
+      pending: pending,
+      estimated: estimated,
+      eligible: eligible,
+    );
+  }
 
   final int due;
   final bool pending;
   final int? minutesLeft;
+  final bool estimated;
+  final int? eligible;
 
   /// 按剩余分钟显示（分钟单位且还有可复习的卡）。
   bool get byMinutes => minutesLeft != null && due > 0;
 
+  /// 显示的张数是估计。准备中时 RWKV 的卡一张没算进来、按分钟显示时写的是剩余时长，都不是估计。
+  bool get showsEstimate => estimated && !pending && !byMinutes;
+
+  /// 每日上限截掉了一部分。准备中时合格数不全、按分钟显示时没截，都不报。
+  bool get _capped => !pending && !byMinutes && (eligible ?? due) > due;
+
+  /// 到期为 0 的原因；null = 还有到期、在等 RWKV，或 FSRS 牌组照常做完了。
+  SrsReviewEmptyReason? get emptyReason {
+    if (due > 0 || pending) return null;
+    if (_capped) return SrsReviewEmptyReason.limitReached;
+    return estimated ? SrsReviewEmptyReason.aboveTarget : null;
+  }
+
   /// 格子里的字。
   String get numbers =>
-      byMinutes ? t.srs_count_review_minutes_short(n: minutesLeft!) : '$due';
+      byMinutes ? t.srs_count_review_minutes_short(n: minutesLeft!) : mark(due);
+
+  /// 含到期数的合计（大数字）也用同一个记号。
+  String mark(int n) => showsEstimate ? '$kSrsEstimateMark$n' : '$n';
+
+  /// 已写成句的张数（「12 待复习」「12 张」）：是估计时后面写明「（估计）」。
+  String describe(String counted) =>
+      showsEstimate ? t.srs_count_review_estimated_value(n: counted) : counted;
+
+  /// 一张都没有时的大字 / 副标题：说明是上限用完还是都高于目标，两者都不是就用 [done]（「今天已完成」）。
+  String emptyTitle(String done) => switch (emptyReason) {
+    SrsReviewEmptyReason.limitReached => t.srs_review_limit_reached_title,
+    SrsReviewEmptyReason.aboveTarget => t.srs_review_above_target_title,
+    null => done,
+  };
+
+  /// 一行说明：被上限截断时符合多少张，归零时为什么；没什么要说的为 null。
+  String? get note => switch (emptyReason) {
+    SrsReviewEmptyReason.limitReached => t.srs_review_limit_reached_note(
+      n: eligible!,
+    ),
+    SrsReviewEmptyReason.aboveTarget => t.srs_review_above_target_note,
+    null when _capped => t.srs_review_capped_note(total: eligible!, n: due),
+    null => null,
+  };
+
+  /// 格子的提示气泡。
+  String get tooltip => pending
+      ? t.srs_review_rwkv_pending
+      : <String>[
+          if (byMinutes)
+            t.srs_count_review_minutes_left(n: minutesLeft!)
+          else
+            describe(t.srs_count_review),
+          if (showsEstimate) t.srs_count_review_estimated_tip,
+          ?note,
+        ].join('\n');
+
+  /// 格子的读屏文字：[label] 加上 [note]。
+  String get semanticsLabel => <String>[?label(), ?note].join(', ');
 
   /// 带名字的文字（速览副行 / 复习页顶栏 / 读屏）：「到期 12」，准备中再跟「(准备中)」
   /// （准备中时到期 0 不写成「到期 0」——那不代表今天没有到期）。
@@ -139,7 +221,7 @@ class SrsReviewCell {
       if (byMinutes)
         '${t.srs_count_review} ${t.srs_count_review_minutes_left(n: minutesLeft!)}'
       else if (!((omitZero || pending) && due == 0))
-        '${t.srs_count_review} $due',
+        describe('${t.srs_count_review} $due'),
     ];
     if (pending) {
       if (parts.isEmpty) parts.add(t.srs_count_review);
@@ -147,6 +229,18 @@ class SrsReviewCell {
     }
     return parts.isEmpty ? null : parts.join(' · ');
   }
+}
+
+/// 估计的张数前面的记号（不靠颜色区分）。
+const String kSrsEstimateMark = '≈';
+
+/// 到期为 0 的两种要分开说的原因（[SrsReviewCell.emptyReason]）。
+enum SrsReviewEmptyReason {
+  /// 还有合格的卡，但每日复习上限用完了。
+  limitReached,
+
+  /// RWKV 牌组：学过的卡里，今天还没复习的估计回忆率都高于目标（今天答过的那些可能在等同日间隔，不算在这句里）。
+  aboveTarget,
 }
 
 /// 三个计数并排（等宽数字，0 显示成弱化色）。
@@ -158,6 +252,8 @@ class SrsCountTriple extends StatelessWidget {
     required this.reviewCount,
     this.reviewPending = false,
     this.reviewMinutesLeft,
+    this.reviewEstimated = false,
+    this.reviewEligible,
     this.dense = false,
     this.tight = false,
   });
@@ -169,6 +265,10 @@ class SrsCountTriple extends StatelessWidget {
   /// 牌组按分钟计复习上限时今天还剩的复习分钟（[SrsDeckSummary.reviewMinutesLeft]）：到期一格显示它而不是张数
   /// （[SrsReviewCell]）。
   final int? reviewMinutesLeft;
+
+  /// 见 [SrsReviewCell.estimated] / [SrsReviewCell.eligible]。
+  final bool reviewEstimated;
+  final int? reviewEligible;
 
   /// RWKV 还没准备好，RWKV 牌组的复习卡没算进 [reviewCount]（[SrsDeckSummary.rwkvPending]）：到期一格显示
   /// 「准备中」（沙漏），不把 0 显示成「今天没有到期」；有别的（FSRS）牌组的到期时数字照旧、后面跟沙漏。
@@ -195,6 +295,8 @@ class SrsCountTriple extends StatelessWidget {
       due: reviewCount,
       pending: reviewPending,
       minutesLeft: reviewMinutesLeft,
+      estimated: reviewEstimated,
+      eligible: reviewEligible,
     );
     Widget cell(int value, Color color, String label, {String? text}) =>
         FushiTooltip(
@@ -252,7 +354,7 @@ class SrsCountTriple extends StatelessWidget {
     return Semantics(
       label:
           '${t.srs_count_new} $newCount, ${t.srs_count_learn} $learnCount, '
-          '${review.label()}',
+          '${review.semanticsLabel}',
       child: ExcludeSemantics(
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -266,9 +368,7 @@ class SrsCountTriple extends StatelessWidget {
               cell(
                 reviewCount,
                 colors.review,
-                review.byMinutes
-                    ? t.srs_count_review_minutes_left(n: reviewMinutesLeft!)
-                    : t.srs_count_review,
+                review.tooltip,
                 text: review.numbers,
               ),
           ],

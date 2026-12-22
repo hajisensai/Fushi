@@ -1668,7 +1668,7 @@ class _DeckRow extends StatelessWidget {
     );
   }
 
-  /// 副标题：新卡缩减提示 / 「今天已完成」；删除中换成「正在删除…」+ 进度条（总数未知时不定进度）。
+  /// 副标题：新卡缩减提示 / 「今天已完成」（归零是因为上限用完 / 都高于目标时照实写，[SrsReviewCell.emptyTitle]）；删除中换成「正在删除…」+ 进度条（总数未知时不定进度）。
   /// 展开 / 收起带尺寸与淡入淡出。
   Widget? _subtitle(BuildContext context, String? note) {
     final ValueListenable<double?>? progress = deleting;
@@ -1783,6 +1783,8 @@ class _DeckRow extends StatelessWidget {
                     learnCount: deck.learnCount,
                     reviewCount: deck.reviewCount,
                     reviewPending: deck.rwkvPending,
+                    reviewEstimated: SrsReviewCell.ofDeck(deck).estimated,
+                    reviewEligible: deck.reviewEligible,
                   ),
                 ),
                 // 没活时留位不画：各行的计数列照样对齐。
@@ -1861,7 +1863,9 @@ class _DeckRow extends StatelessWidget {
         !_srsDeckHasWork(deck) && doneToday != null && doneToday! > 0;
     final String? note =
         srsNewBudgetNote(deck.newBudget) ??
-        (done ? t.srs_home_deck_done : null);
+        (done
+            ? SrsReviewCell.ofDeck(deck).emptyTitle(t.srs_home_deck_done)
+            : null);
     final _LeadingProbe probe = _LeadingProbe();
     // 有子牌组时，从行的最左缘到行首块（缩进 + 箭头 + 徽章）的右缘、整行高度都是
     // 展开 / 收起（用户 2026-10-17：箭头左边的行内留白一点就开始复习，仍太容易误触）。
@@ -1982,6 +1986,10 @@ class _DeckRow extends StatelessWidget {
                                   reviewCount: deck.reviewCount,
                                   reviewPending: deck.rwkvPending,
                                   reviewMinutesLeft: deck.reviewMinutesLeft,
+                                  reviewEstimated: SrsReviewCell.ofDeck(
+                                    deck,
+                                  ).estimated,
+                                  reviewEligible: deck.reviewEligible,
                                 ),
                               ),
                               // 没活时留位不画：各行的三色计数列照样对齐。
