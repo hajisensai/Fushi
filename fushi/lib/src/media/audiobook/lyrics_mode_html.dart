@@ -1231,9 +1231,10 @@ function __lyricsFitCues() {
   // 全程阻塞：就绪握手、resize、后续 loadData 全部排队）。
   var n = _cues.length, measured = new Array(n), i, el;
   for (i = 0; i < n; i++) { el = _cues[i]; el.style.fontSize = ''; }
-  // B8: measure Math.max(offset*, scroll*) so content clamped by max-width /
-  // max-inline-size (unbreakable runs or tall glyphs overflowing scroll box) is
-  // still detected and shrunk instead of silently clipped.
+  // offset* / scroll* are layout-box extents and (unlike getBoundingClientRect)
+  // exclude the .current scale transform, so the shared avail (already discounted
+  // by --cue-scale) applies uniformly. scroll* is taken too because the cue box is
+  // capped at the screen: an unbreakable run only shows up as overflow.
   for (i = 0; i < n; i++) {
     el = _cues[i];
     measured[i] = __lyricsVertical

@@ -492,8 +492,9 @@ void main() {
           // getBoundingClientRect which would fold in the .current scale.
           expect(
             html,
-            contains('__lyricsVertical ? el.offsetHeight : el.offsetWidth'),
+            contains('? Math.max(el.offsetHeight, el.scrollHeight)'),
           );
+          expect(html, contains(': Math.max(el.offsetWidth, el.scrollWidth);'));
           // Available extent is discounted by --cue-scale so a cue that fits
           // un-scaled but overflows once enlarged still fits.
           expect(html, contains('/ scale'));
@@ -820,7 +821,7 @@ console.log('CENTER_OK ' + ok);
 const String _fitHarnessPrelude = r"""
 var window = { innerWidth: 0, innerHeight: 0 };
 var layouts = 0, dirty = true, writes = 0, scrolls = 0;
-function makeCue(extent) {
+function makeCue(extent, overflow) {
   var style = {}, fs = '';
   Object.defineProperty(style, 'fontSize', {
     get: function() { return fs; },
@@ -831,10 +832,12 @@ function makeCue(extent) {
     style: style,
     get offsetHeight() { return read(); },
     get offsetWidth() { return read(); },
+    get scrollHeight() { read(); return Math.max(extent, overflow || 0); },
+    get scrollWidth() { read(); return Math.max(extent, overflow || 0); },
   };
 }
 var _cues = [];
-for (var k = 0; k < 600; k++) _cues.push(makeCue(k % 3 === 0 ? 900 : 300));
+for (var k = 0; k < 600; k++) _cues.push(makeCue(k % 3 === 0 ? 900 : 300, k === 2 ? 900 : 0));
 var __lyricsVertical = true;
 var __LYRICS_MIN_FONT_PX = 12;
 var _currentIdx = 5;
@@ -862,6 +865,8 @@ _lyInitialPosition();
 if (layouts > 2) throw new Error('per-cue forced layouts: ' + layouts);
 // 900 > avail(431) 的句子被缩小，300 的保持基准。
 if (_cues[0].style.fontSize === '' || _cues[1].style.fontSize !== '') throw new Error('fit result wrong');
+// 盒子被钳在 300、内容溢出到 900 的句子同样要缩小，否则尾巴被裁掉。
+if (_cues[2].style.fontSize === '') throw new Error('clamped overflow not shrunk');
 if (scrolls !== 1) throw new Error('initial position count ' + scrolls);
 // 之后的 resize 不再重复初始定位。
 _lyInitialPosition();
