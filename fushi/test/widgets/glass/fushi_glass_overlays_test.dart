@@ -739,10 +739,7 @@ void main() {
                               anchor.findRenderObject()! as RenderBox;
                           showFushiMenu<int>(
                             context: anchor,
-                            position: RelativeRect.fromRect(
-                              box.localToGlobal(Offset.zero) & box.size,
-                              Offset.zero & tester.view.physicalSize,
-                            ),
+                            positionBuilder: fushiMenuBoxPosition(box),
                             items: const <PopupMenuEntry<int>>[
                               PopupMenuItem<int>(
                                 value: 1,

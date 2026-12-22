@@ -543,18 +543,18 @@ void main() {
       expect(find.byType(FushiPlainButton), findsOneWidget);
       // 点按钮开菜单（不直接触发主操作）；首项是主操作。
       await tester.tap(find.text('Export'));
-      await advance(tester, 400);
+      await tester.pumpAndSettle();
       expect(primary, 0);
       expect(find.text('CSV'), findsOneWidget);
       expect(find.text('Export'), findsNWidgets(2));
       await tester.tap(find.text('Export').last);
-      await advance(tester, 400);
+      await tester.pumpAndSettle();
       expect(primary, 1);
       expect(find.text('CSV'), findsNothing);
       await tester.tap(find.text('Export'));
-      await advance(tester, 400);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('CSV'));
-      await advance(tester, 400);
+      await tester.pumpAndSettle();
       expect(picked, 'csv');
     });
 
@@ -811,20 +811,20 @@ void main() {
       expect(find.byType(FloatingActionButton), findsNothing);
       expect(find.text('Import'), findsNothing);
       await tester.tap(find.byType(GlassButton));
-      await advance(tester, 400);
+      await tester.pumpAndSettle();
       expect(key.currentState!.isOpen, isTrue);
       expect(find.text('Import'), findsOneWidget);
       await tester.tap(find.text('Import'));
-      await advance(tester, 400);
+      await tester.pumpAndSettle();
       expect(imported, 1);
       expect(key.currentState!.isOpen, isFalse);
       expect(changes, <bool>[true, false]);
       // 外部 GlobalKey 开合照旧。
       key.currentState!.open();
-      await advance(tester, 400);
+      await tester.pumpAndSettle();
       expect(find.text('Import'), findsOneWidget);
       key.currentState!.close();
-      await advance(tester, 400);
+      await tester.pumpAndSettle();
       expect(find.text('Import'), findsNothing);
     });
 

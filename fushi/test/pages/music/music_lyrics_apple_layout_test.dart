@@ -278,8 +278,9 @@ void main() {
       find.byKey(const ValueKey<String>('earlier')),
     );
     final Rect last = tester.getRect(find.text('Row 5'));
-    expect(first.top, lessThan(button.top), reason: '翻到按钮上方');
-    expect(last.bottom, lessThanOrEqualTo(button.top));
+    // 菜单从按钮位置长出、盖住按钮（iOS 27 pull-down），向上展开，不越过按钮底边。
+    expect(first.top, lessThan(button.top), reason: '向上展开');
+    expect(last.bottom, lessThanOrEqualTo(button.bottom));
   });
 
   test(
