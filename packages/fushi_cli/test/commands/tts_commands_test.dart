@@ -452,4 +452,66 @@ void main() {
     expect(exported, contains('/out.fushi-manga-audio（3.0 MB）'));
     expect(exported, contains('v1 第1巻：仅演出稿'));
   });
+
+  test('script / page / status 的人类可读输出报静音占位、没进稿的文字块与停下的原因', () {
+    final String script = _group().find('script')!.render!(<String, Object?>{
+      'title': '第1巻',
+      'key': 'book:vol-1',
+      'pages': 3,
+      'annotatedPages': 2,
+      'lines': 2,
+      'audibleLines': 2,
+      'unknownSpeakerLines': 0,
+      'needsReviewLines': 0,
+      'rendered': true,
+      'silentLines': 3,
+      'silentBy': <Object?>[
+        <String, Object?>{
+          'voice': 'irodori',
+          'code': 'tts_serverError',
+          'lines': 3,
+        },
+      ],
+      'uncovered': <String, Object?>{
+        'blocks': 5,
+        'speechBlocks': 2,
+        'speechPages': <int>[3, 7],
+      },
+      'roster': <Object?>[],
+    });
+    expect(script, contains('其中 3 句是静音占位（没配上音）：irodori 3 句（tts_serverError）'));
+    expect(script, contains('有 5 个文字块没归进任何一句'));
+    expect(script, contains('像台词的 2 个，在第 3、7 页'));
+
+    final String page = _group().find('page')!.render!(<String, Object?>{
+      'page': 3,
+      'annotated': true,
+      'lines': <Object?>[],
+      'uncovered': <Object?>[
+        <String, Object?>{'block': 1, 'text': '待って！', 'kind': 'speech'},
+      ],
+    });
+    expect(page, contains('没归进任何一句的文字块'));
+    expect(page, contains('待って！'));
+
+    final String status = _group().find('status')!.render!(<String, Object?>{
+      'annotate': null,
+      'render': <String, Object?>{
+        'status': 'failed',
+        'done': 30,
+        'total': 1300,
+        'error': 'voice_failing',
+        'errorDetail': 'irodori',
+        'unvoicedBy': <Object?>[
+          <String, Object?>{
+            'voice': 'irodori',
+            'code': 'tts_serverError',
+            'lines': 12,
+          },
+        ],
+      },
+    });
+    expect(status, contains('failed 30/1300：voice_failing（irodori）'));
+    expect(status, contains('没配上：irodori 12 句（tts_serverError）'));
+  });
 }

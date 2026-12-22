@@ -17,8 +17,8 @@
 /// - 入库是合并（`tts_chapter_set.dart`）：本次做的章换掉同一章的旧成品，这本书已有的
 ///   其它制作出来的章原样保留，整组按 spine 顺序排；现有有声书是导入的时整组替换。
 /// - 某句合成失败（重试用尽）不让整章失败：成品里放占位静音、记进这本书的未配音
-///   账本（`tts_render_unvoiced.dart`），任务结果带上句数，之后在制作台补回。整个
-///   引擎不可用（连续失败熔断）才让任务失败。
+///   账本（`tts_render_unvoiced.dart`），任务结果带上句数与来由，之后在制作台补回。
+///   某个声音的引擎不可用（这个声音连续失败熔断，按声音分别计数）才让任务失败。
 /// - 系列：选角表叠在系列声音指派上解析（`tts_series_cast.dart`）。
 /// - 演出稿（设计 §8）：每句按选角表的种子合成（单句写下的 → 作品默认；只对声明支持
 ///   种子的引擎生效，缓存键只含生效的字段）；跑过选角标注的章按「转场基础值 + 一拍」
@@ -60,6 +60,7 @@ import 'package:fushi_engine/tts/tts_silence.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/render/tts_pause.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
+import 'package:fushi_engine/tts/render/tts_unvoiced.dart';
 import 'package:fushi_engine/tts/tts_audio_cache.dart';
 import 'package:fushi_engine/tts/tts_direction.dart';
 import 'package:fushi_engine/tts/tts_pronunciation.dart';
@@ -362,7 +363,9 @@ class AppTtsRenderRunner implements TtsRenderRunner {
       failures: rendered.unvoiced,
     );
     await voicingStore.save(job.bookKey, ledger);
-    job.unvoiced = rendered.unvoiced.length;
+    job
+      ..unvoiced = rendered.unvoiced.length
+      ..unvoicedCauses = _unvoicedCauses(rendered.unvoiced);
     onProgress(TtsRenderJobPhase.importing, 1, 1);
 
     try {
@@ -374,6 +377,12 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     }
     return check;
   }
+
+  static List<TtsUnvoicedCause> _unvoicedCauses(List<TtsUnvoicedLine> lines) =>
+      ttsUnvoicedCauses(<({String? voice, String code})>[
+        for (final TtsUnvoicedLine line in lines)
+          (voice: line.voice, code: line.code),
+      ]);
 
   /// 「重新生成」：开始前丢掉这些句的缓存音频（按各句自己的声音算键；不在本次渲染
   /// 范围内的句不处理——丢了也不会被重新合成）。被朗读会话 pin 住的删不掉，如实
@@ -427,7 +436,9 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     int done = 0;
     final List<TtsRenderedChapter> rendered = <TtsRenderedChapter>[];
     final List<TtsUnvoicedLine> unvoiced = <TtsUnvoicedLine>[];
-    final TtsUnvoicedBreaker breaker = TtsUnvoicedBreaker();
+    // 这次重编的章里配上了几句（本任务或缓存里的真音频；整章沿用的不算）。
+    int voicedLines = 0;
+    final TtsVoiceBreaker breaker = TtsVoiceBreaker();
     final Set<int> regenerate = job.regenerate.toSet();
     // 已编好的章按 spine 下标认（清单里的 section），与它在哪次任务里排第几无关：
     // 先只做第 2、3 章、再做全书时，2、3 两章直接沿用。
@@ -515,6 +526,7 @@ class AppTtsRenderRunner implements TtsRenderRunner {
           final List<String> texts = <String>[
             for (final int i in chapter.planIndices) textOf(i),
           ];
+          voicedLines += synth.audio.length;
           for (int k = 0; k < keys.length; k++) {
             if (!synth.failures.containsKey(keys[k])) continue;
             final int planIndex = chapter.planIndices[k];
@@ -654,6 +666,14 @@ class AppTtsRenderRunner implements TtsRenderRunner {
         ),
       );
     }
+    // 要重编的句子一句都没配上：入库只会拿静音换掉旧章，不论几句都停下（与漫画整卷
+    // 同一判据）。
+    if (ttsNothingVoiced(failed: unvoiced.length, voiced: voicedLines)) {
+      throw TtsRenderStopped(
+        kTtsMostlyUnvoicedCode,
+        causes: _unvoicedCauses(unvoiced),
+      );
+    }
     return (chapters: rendered, unvoiced: unvoiced);
   }
 
@@ -682,7 +702,7 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     required TtsAudioCache cache,
     required _SentenceVoice? Function(int planIndex) voiceOf,
     required TtsRenderFailure? Function(int planIndex) unavailableOf,
-    required TtsUnvoicedBreaker breaker,
+    required TtsVoiceBreaker breaker,
     required TtsRenderGate gate,
     required TtsRenderCancelToken cancel,
     required TtsCancelToken ttsCancel,
@@ -790,14 +810,14 @@ class AppTtsRenderRunner implements TtsRenderRunner {
                   }
                 },
               );
-              breaker.recordSuccess();
+              breaker.recordSuccess(voice.group);
               onSentencesDone(occurrences[key]!);
             } catch (e, stack) {
               // 这一句没配上：占位记账，接着做别的句子；连续失败到熔断线才判
               // 引擎不可用、整章失败。
               if (!chapterCancel.isCancelled &&
                   ttsFailureIsPerLine(e) &&
-                  !breaker.recordFailure()) {
+                  !breaker.recordFailure(voice.group)) {
                 failures[key] = e;
                 onSentencesDone(occurrences[key]!);
                 continue;

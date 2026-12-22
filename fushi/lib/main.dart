@@ -43,6 +43,8 @@ import 'package:fushi/src/prefs/pref_providers.dart';
 import 'package:fushi/src/startup/root_app_view.dart';
 import 'package:fushi/src/prefs/app_pref_keys.dart'
     show kDesktopCloseToTrayPref;
+import 'package:fushi/src/media/audiobook/tts/studio/tts_render_job_notices.dart'
+    show registerTtsRenderJobNotices;
 import 'package:fushi/src/media/manga/audio/manga_audio_workbench_page.dart'
     show registerMangaAudioWorkbenchEntry;
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
@@ -1583,6 +1585,10 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     );
     installAnkiVideoTemplateFallbackNotice(
       navigatorKey: ref.read(appProvider).navigatorKey,
+      prefs: () => ref.read(preferencesRepositoryProvider),
+    );
+    // 制作任务失败 / 完成但有静音占位时的全局提示（挂到唯一的制作队列上）。
+    registerTtsRenderJobNotices(
       prefs: () => ref.read(preferencesRepositoryProvider),
     );
     installFushiApiPortConflictNotice(

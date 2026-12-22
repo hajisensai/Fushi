@@ -7,6 +7,7 @@ import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
+import 'package:fushi_engine/tts/render/tts_unvoiced.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -108,16 +109,29 @@ void main() {
     });
   });
 
-  group('TtsUnvoicedBreaker', () {
-    test('trips only after a streak with no success in between', () {
-      final TtsUnvoicedBreaker breaker = TtsUnvoicedBreaker(threshold: 3);
-      expect(breaker.recordFailure(), isFalse);
-      expect(breaker.recordFailure(), isFalse);
-      breaker.recordSuccess();
-      expect(breaker.streak, 0);
-      expect(breaker.recordFailure(), isFalse);
-      expect(breaker.recordFailure(), isFalse);
-      expect(breaker.recordFailure(), isTrue);
+  group('TtsVoiceBreaker', () {
+    test(
+      'trips only after a streak with no success of that voice in between',
+      () {
+        final TtsVoiceBreaker breaker = TtsVoiceBreaker(threshold: 3);
+        expect(breaker.recordFailure('a'), isFalse);
+        expect(breaker.recordFailure('a'), isFalse);
+        breaker.recordSuccess('a');
+        expect(breaker.streakOf('a'), 0);
+        expect(breaker.recordFailure('a'), isFalse);
+        expect(breaker.recordFailure('a'), isFalse);
+        expect(breaker.recordFailure('a'), isTrue);
+      },
+    );
+
+    test('another voice succeeding does not reset a dead voice', () {
+      final TtsVoiceBreaker breaker = TtsVoiceBreaker(threshold: 3);
+      for (int i = 0; i < 2; i++) {
+        expect(breaker.recordFailure('dead'), isFalse);
+        breaker.recordSuccess('alive');
+      }
+      expect(breaker.recordFailure('dead'), isTrue);
+      expect(breaker.streakOf('alive'), 0);
     });
   });
 

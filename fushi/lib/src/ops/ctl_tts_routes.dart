@@ -26,6 +26,8 @@ import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart'
+    show ttsVoicingStoreFor;
 import 'package:fushi/src/media/manga/audio/manga_audio_write_gate.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_annotate_tasks.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_library.dart';
@@ -173,7 +175,11 @@ class _TtsHandlers {
     final MangaRenderManifest? manifest = await MangaRenderManifest.load(
       (await mangaAudioEditTarget(_deps.appModel, bookKey)).manifestFile,
     );
-    return ttsMangaScriptSummary(volume, rendered: manifest != null);
+    return ttsMangaScriptSummary(
+      volume,
+      manifest: manifest,
+      ledger: await ttsVoicingStoreFor(_deps.appModel).load(bookKey),
+    );
   }
 
   Future<Object?> page(CtlCall call) async {
@@ -195,6 +201,7 @@ class _TtsHandlers {
         for (final MangaScriptLine l in volume.script.linesOnPage(page))
           ttsMangaLineJson(volume, l),
       ],
+      'uncovered': ttsMangaUncoveredBlocksJson(volume, page),
     };
   }
 

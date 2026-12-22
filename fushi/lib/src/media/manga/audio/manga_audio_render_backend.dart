@@ -563,23 +563,23 @@ class AppMangaRenderBackend implements MangaRenderBackend {
             return const TtsResult(format: TtsAudioFormat.wav);
           });
         } on TtsFailure catch (e) {
-          _batchFailures[key] = MangaLineFailure('tts_${e.code.name}');
+          _batchFailures[key] = MangaLineFailure.tts(e.code);
         }
         continue;
       }
       // worker 起不来 / 中途退出：整批没出的片段都是这一句的失败（不悄悄漏掉）。
       _batchFailures[key] = switch (failure) {
-        IrodoriBatchFailure.notInstalled => const MangaLineFailure(
-          'tts_notConfigured',
+        IrodoriBatchFailure.notInstalled => MangaLineFailure.tts(
+          TtsFailureCode.notConfigured,
           'notInstalled',
         ),
-        final IrodoriBatchFailure f => MangaLineFailure(
-          'tts_serverError',
+        final IrodoriBatchFailure f => MangaLineFailure.tts(
+          TtsFailureCode.serverError,
           f.name,
         ),
         // 异常原文只进 worker 日志尾（可能带文本片段），账本只记错误码。
-        null => MangaLineFailure(
-          'tts_rejected',
+        null => MangaLineFailure.tts(
+          TtsFailureCode.rejected,
           line?.error == 'worker_exited' ? 'worker_exited' : null,
         ),
       };

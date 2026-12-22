@@ -29,6 +29,7 @@ import 'package:fushi_engine/tts/cast/series_cast.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate.dart'
     show mergedMangaRoster;
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_ledger.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_coverage.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_narrator.dart'
     show MangaNarratorVoice;
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
@@ -40,6 +41,8 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart'
     show resolveMangaLineText;
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
+import 'package:fushi_engine/tts/render/tts_unvoiced.dart'
+    show ttsLedgerUnvoicedCauses;
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -446,17 +449,26 @@ Map<String, Object?> ttsMangaLineJson(
   'needsReview': mangaLineNeedsReview(line),
 };
 
-/// 某卷演出稿摘要：角色表、行数、未定说话人数、需不需要重新标注。
 /// 有字却没进演出稿的页（1 起，与 `pages` 参数同一坐标；生成时这些页静音）。
 List<int> ttsMangaUnscriptedPagesJson(MangaAudioVolume volume) => <int>[
   for (final int p in volume.unscriptedPages) p + 1,
 ];
 
+/// 某卷演出稿摘要：角色表、行数、未定说话人数、需不需要重新标注；成品里静音占位的句数
+/// 与来由（[manifest] 是这卷登记的成品清单，没生成过为 null；来由取 [ledger]）；已标注
+/// 的页上没归进任何一句的 OCR 块（[mangaScriptCoverage]，演出稿过期时不算）。
 Map<String, Object?> ttsMangaScriptSummary(
   MangaAudioVolume volume, {
-  required bool rendered,
+  required MangaRenderManifest? manifest,
+  required CastVoicingLedger ledger,
 }) {
   final MangaAudioScript script = volume.script;
+  final bool stale = volume.freshness == MangaScriptFreshness.needsReannotation;
+  final List<String> silent = <String>[
+    for (final MangaRenderedLine l
+        in manifest?.lines ?? const <MangaRenderedLine>[])
+      if (l.placeholder) l.lineId,
+  ];
   final Map<String, TtsCastCharacter> roster = mergedMangaRoster(
     series: volume.series?.roster ?? const <String, TtsCastCharacter>{},
     volume: script.roster,
@@ -477,13 +489,22 @@ Map<String, Object?> ttsMangaScriptSummary(
         if (l.kind.isAudible && l.speaker == kTtsUnknown) l,
     ].length,
     'needsReviewLines': script.lines.where(mangaLineNeedsReview).length,
-    'needsReannotation':
-        volume.freshness == MangaScriptFreshness.needsReannotation,
+    'needsReannotation': stale,
     'unscriptedPages': ttsMangaUnscriptedPagesJson(volume),
     'defaultSeed': script.defaultSeed,
     'sourcePolicy': script.sourcePolicy.wire,
     if (volume.seriesKey != null) 'series': volume.seriesKey,
-    'rendered': rendered,
+    'rendered': manifest != null,
+    if (manifest != null) 'silentLines': silent.length,
+    if (silent.isNotEmpty)
+      'silentBy': <Object?>[
+        for (final TtsUnvoicedCause c in ttsLedgerUnvoicedCauses(
+          ledger,
+          silent,
+        ))
+          c.toJson(),
+      ],
+    if (!stale) 'uncovered': ttsMangaCoverageJson(volume),
     'narrationVoice': script.voiceFor(
       MangaScriptLine(
         page: 0,
@@ -513,6 +534,26 @@ Map<String, Object?> ttsMangaScriptSummary(
     ],
   };
 }
+
+/// 已标注的页上没归进任何一句的 OCR 块的摘要：总块数、像台词的块数、有像台词的块的
+/// 页（1 起）。
+Map<String, Object?> ttsMangaCoverageJson(MangaAudioVolume volume) {
+  final MangaScriptCoverage coverage = volume.coverage;
+  return <String, Object?>{
+    'blocks': coverage.blocks,
+    'speechBlocks': coverage.speechBlocks,
+    'speechPages': <int>[for (final int p in coverage.speechPages) p + 1],
+  };
+}
+
+/// 某页没归进任何一句的 OCR 块（`tts page` 用；演出稿过期时为空）。
+List<Map<String, Object?>> ttsMangaUncoveredBlocksJson(
+  MangaAudioVolume volume,
+  int page,
+) => <Map<String, Object?>>[
+  for (final MangaUncoveredBlock b in volume.coverage.blocksOn(page))
+    <String, Object?>{'block': b.block, 'text': b.text, 'kind': b.kind.wire},
+];
 
 Map<String, String> _kindVoices(MangaAudioScript script, String name) =>
     <String, String>{
@@ -556,7 +597,12 @@ Map<String, Object?> ttsRenderJobJson(TtsRenderJob job) => <String, Object?>{
   'voice': job.presetId,
   if (job.lineRequests.isNotEmpty) 'backfillLines': job.lineRequests.length,
   if (job.unvoiced > 0) 'unvoiced': job.unvoiced,
+  if (job.unvoicedCauses.isNotEmpty)
+    'unvoicedBy': <Object?>[
+      for (final TtsUnvoicedCause c in job.unvoicedCauses) c.toJson(),
+    ],
   if (job.error != null) 'error': job.error,
+  if (job.errorDetail != null) 'errorDetail': job.errorDetail,
   'createdAt': job.createdAt,
   'updatedAt': job.updatedAt,
 };
