@@ -20,6 +20,7 @@ class _MemoryJar extends MangaCookieJar {
   String? clearanceUserAgent;
   bool failPersist = false;
   int replaceCalls = 0;
+  List<MangaCookie>? merged;
 
   @override
   Future<void> ensureLoaded() async {}
@@ -34,6 +35,12 @@ class _MemoryJar extends MangaCookieJar {
       domain: url.host,
       userAgent: clearanceUserAgent,
     );
+  }
+
+  @override
+  Future<bool> mergeResponseCookies(List<MangaCookie> incoming) async {
+    merged = incoming;
+    return true;
   }
 
   @override
@@ -70,6 +77,7 @@ void main() {
     required Future<List<Cookie>> Function(WebUri url) cookieReader,
     Future<void> Function(WebUri url, MangaCookie stale)? cookieRemover,
     Future<String?> Function()? userAgentReader,
+    Future<bool> Function()? passedReader,
     Widget Function(BuildContext context)? webViewBuilder,
   }) async {
     bool? popped;
@@ -89,6 +97,7 @@ void main() {
                       cookieRemover: cookieRemover ?? (_, __) async {},
                       userAgentReader: userAgentReader ?? () async => 'WebKit',
                       environmentFactory: () async => null,
+                      passedReader: passedReader,
                       webViewBuilder:
                           webViewBuilder ?? (_) => const SizedBox.expand(),
                     ),
@@ -163,6 +172,60 @@ void main() {
     await tester.pumpAndSettle();
     expect(popped(), isTrue);
     expect(jar.clearanceUserAgent, 'WebKit/1');
+  });
+
+  // 用户看到的就是这个：浏览器里那条放行仍有效，站点直接出 JSON、不发新 cookie。
+  testWidgets('浏览器已被放行但 cookie 没换：照样收尾，并给它补上 UA', (WidgetTester tester) async {
+    final _MemoryJar jar = _MemoryJar()..clearanceValue = 'same';
+    bool passed = false;
+    final bool? Function() popped = await openPage(
+      tester,
+      jar: jar,
+      cookieReader: (_) async => <Cookie>[clearance('same')],
+      userAgentReader: () async => 'WebKit/1',
+      passedReader: () async => passed,
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(popped(), isNull, reason: '挑战还没过');
+
+    passed = true;
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(popped(), isNull, reason: '只看到一轮不算，可能是跳转途中');
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pumpAndSettle();
+    expect(popped(), isTrue);
+    expect(jar.clearanceUserAgent, 'WebKit/1');
+  });
+
+  testWidgets('站点不给浏览器出挑战：收尾，只并 cookie 并删掉被拒的旧放行', (WidgetTester tester) async {
+    final _MemoryJar jar = _MemoryJar()..clearanceValue = 'refused';
+    final bool? Function() popped = await openPage(
+      tester,
+      jar: jar,
+      cookieReader: (_) async => <Cookie>[Cookie(name: 'pref', value: '1')],
+      passedReader: () async => true,
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    expect(popped(), isTrue);
+    expect(jar.replaceCalls, 0, reason: '整站替换会抹掉 jar 里的登录会话');
+    expect(
+      jar.merged!.map((MangaCookie c) => '${c.name}:${c.isExpiredAt(1)}'),
+      <String>['pref:false', '$kCloudflareClearanceCookie:true'],
+    );
+  });
+
+  testWidgets('跳转途中闪过一次放行不收尾', (WidgetTester tester) async {
+    int polls = 0;
+    final bool? Function() popped = await openPage(
+      tester,
+      jar: _MemoryJar(),
+      cookieReader: (_) async => const <Cookie>[],
+      passedReader: () async => polls++ % 2 == 0,
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(polls, greaterThan(3));
+    expect(popped(), isNull);
   });
 
   // 旧放行对浏览器仍有效时站点直接出正文、不再发新 cookie，页面永远等不到完成

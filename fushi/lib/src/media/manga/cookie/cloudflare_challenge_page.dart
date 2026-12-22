@@ -12,6 +12,14 @@ import 'package:fushi/src/webview/webview_death_guard.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 
+/// 当前主文档已加载完、且不是 Cloudflare 的挑战页时得 `'passed'`。挑战页由内联脚本定义
+/// `_cf_chl_opt`，正文没有（真站实测）；加载失败由 [CloudflareChallengePage] 另行排除。
+/// 回字符串不回布尔：各平台 WebView 对布尔返回值的编码不一致。
+const String kCloudflarePassedScript =
+    "(location.protocol.indexOf('http')===0&&"
+    "document.readyState==='complete'&&"
+    "typeof window._cf_chl_opt==='undefined')?'passed':''";
+
 /// 用浏览器**自己的 User-Agent** 加载被拦的页面，让用户/浏览器完成 Cloudflare
 /// 验证；`cf_clearance` 一落到 WebView 的 cookie 存储就连同该 UA 整站导出到 [jar]
 /// 并返回 true，之后带这条 cookie 的请求由各运行时改用这个 UA
@@ -21,12 +29,12 @@ import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 /// WKWebView 不是 Chromium，冒充 Chrome 时 Cloudflare 每轮都发一条新
 /// `cf_clearance` 却一直不放行，拿到第一条就关页只会带回一条废 cookie。
 ///
-/// 只轮询 cookie、不解析页面：Cloudflare 的挑战页形态（managed / turnstile /
-/// interactive）会变，cookie 是唯一稳定的完成信号。「解完」的判据是出现一个
-/// **值不同于 jar 里现存条目**的 `cf_clearance`——WebView 的共享 cookie 存储里
-/// 可能还留着上一轮的陈旧 cookie（正是它失效才走到这一页），只查存在会秒判
-/// 成功、带着旧 cookie 重试然后再次被拦。开页前先把那条旧 cookie 从 WebView 里删掉：
-/// 它若对浏览器仍然有效，站点直接出正文、不会再发新的，页面就永远等不到完成信号。
+/// 完成信号有两个，先到先算：
+/// 1. 出现一个**值不同于 jar 里现存条目**的 `cf_clearance`。只查存在不行：WebView 的
+///    共享 cookie 存储里可能还留着上一轮的陈旧 cookie（正是它失效才走到这一页），会
+///    秒判成功、带着旧 cookie 重试然后再次被拦。开页前也先把那条旧的删掉。
+/// 2. 站点对浏览器直接放行（[kCloudflarePassedScript]）：它不给浏览器出挑战，或浏览器
+///    里那条放行仍有效，都不会再发新 cookie，只等 1 的话用户对着正文永远等不到关页。
 class CloudflareChallengePage extends StatefulWidget {
   const CloudflareChallengePage({
     super.key,
@@ -36,6 +44,7 @@ class CloudflareChallengePage extends StatefulWidget {
     this.cookieReader,
     this.cookieRemover,
     this.userAgentReader,
+    this.passedReader,
     this.webViewBuilder,
     this.environmentFactory,
   });
@@ -56,6 +65,9 @@ class CloudflareChallengePage extends StatefulWidget {
 
   /// 测试注入：默认读这张 WebView 的 `navigator.userAgent`。
   final Future<String?> Function()? userAgentReader;
+
+  /// 测试注入：默认在这张 WebView 里跑 [kCloudflarePassedScript]。
+  final Future<bool> Function()? passedReader;
 
   /// 测试注入：替掉真 [InAppWebView]（widget 测试环境没有平台视图）。
   final Widget Function(BuildContext context)? webViewBuilder;
@@ -92,6 +104,14 @@ class _CloudflareChallengePageState extends State<CloudflareChallengePage>
   /// jar 里现存（= 已被判失效）的 `cf_clearance` 值；WebView 里出现同值只说明
   /// 共享 cookie 存储还留着旧账，不算解完。null = 基线未就绪，先不判。
   Set<String>? _staleClearance;
+  MangaCookie? _stale;
+
+  /// 主文档这次加载失败（断网、站点自己的 4xx / 5xx）：错误页里也没有挑战标记，不能
+  /// 当成放行。
+  bool _loadFailed = false;
+
+  /// 连续几轮看到放行：要两轮，跳转途中的瞬时页面不算，也让同时下发的新 cookie 先落定。
+  int _passedPolls = 0;
 
   /// 环境就绪前不建 WebView、也不轮询（cookie 查询要绑它）。
   bool _environmentReady = false;
@@ -155,6 +175,7 @@ class _CloudflareChallengePageState extends State<CloudflareChallengePage>
       // jar 读不动就当没有旧值：最坏情况是把陈旧 cookie 误判为解完，
       // 重试失败后调用方按原错误上报，不会卡死。
     }
+    _stale = current;
     _staleClearance = <String>{?current?.value};
     return current;
   }
@@ -199,13 +220,16 @@ class _CloudflareChallengePageState extends State<CloudflareChallengePage>
             (cookie.value?.toString().isNotEmpty ?? false) &&
             !staleClearance.contains(cookie.value?.toString()),
       );
-      if (!solved || !mounted) return;
+      if (!mounted) return;
+      if (!solved) {
+        _passedPolls = await _browserPassed() ? _passedPolls + 1 : 0;
+        if (_passedPolls < 2 || !mounted) return;
+      }
       // 没有 UA 的放行 cookie 用不了（见 [MangaCookie.userAgent]）：读不到就等下一轮。
       final String? userAgent = await _readUserAgent();
       if (userAgent == null || !mounted) return;
       try {
-        await widget.jar.replaceForHost(
-          widget.challengeUrl.host,
+        await _export(
           cookies
               .map((Cookie cookie) => _toJarCookie(cookie, userAgent))
               .toList(growable: false),
@@ -226,6 +250,42 @@ class _CloudflareChallengePageState extends State<CloudflareChallengePage>
     } finally {
       _checking = false;
     }
+  }
+
+  Future<bool> _browserPassed() async {
+    if (_loadFailed) return false;
+    final Future<bool> Function()? reader = widget.passedReader;
+    if (reader != null) return reader();
+    try {
+      return await _controller?.evaluateJavascript(
+            source: kCloudflarePassedScript,
+          ) ==
+          'passed';
+    } on Object {
+      return false; // 页面正在换。
+    }
+  }
+
+  Future<void> _export(List<MangaCookie> cookies) async {
+    final String host = widget.challengeUrl.host;
+    final bool hasClearance = cookies.any(
+      (MangaCookie cookie) => cookie.name == kCloudflareClearanceCookie,
+    );
+    if (hasClearance) return widget.jar.replaceForHost(host, cookies);
+    // 没出挑战就放行：浏览器这份不是登录快照，别拿它整站替换掉 jar 里的会话；只并进去，
+    // 并删掉已被拒的旧放行。
+    final MangaCookie? stale = _stale;
+    await widget.jar.mergeResponseCookies(<MangaCookie>[
+      ...cookies,
+      if (stale != null)
+        MangaCookie(
+          name: stale.name,
+          value: stale.value,
+          domain: stale.domain,
+          path: stale.path,
+          expiresAt: 0,
+        ),
+    ]);
   }
 
   MangaCookie _toJarCookie(Cookie cookie, String userAgent) => MangaCookie(
@@ -281,6 +341,18 @@ class _CloudflareChallengePageState extends State<CloudflareChallengePage>
                           onWebViewCreated:
                               (InAppWebViewController controller) =>
                                   _controller = controller,
+                          onLoadStart: (_, __) => _loadFailed = false,
+                          onReceivedError: (_, WebResourceRequest request, __) {
+                            if (request.isForMainFrame ?? true) {
+                              _loadFailed = true;
+                            }
+                          },
+                          onReceivedHttpError:
+                              (_, WebResourceRequest request, __) {
+                                if (request.isForMainFrame ?? true) {
+                                  _loadFailed = true;
+                                }
+                              },
                           onLoadStop: (_, __) => unawaited(_check()),
                           // 非 null 本身就是救命动作：Java 侧据此 `return true`，不再连坐杀 app。
                           onWebContentProcessDidTerminate:

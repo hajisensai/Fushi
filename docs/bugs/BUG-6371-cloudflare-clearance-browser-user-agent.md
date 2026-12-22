@@ -2,12 +2,15 @@
 - **报告**：2026-12-22（社区用户转述，Linux：漫画源 `soraraw.com` 的「站点验证」页直接显示一页 JSON、不自动关，关掉后仍报 `Source requires browser verification`）
 - **真实性**：✅ 真 bug。解题页把 WebView 的 UA 改成被拦请求的 UA（桌面 sidecar 默认 Chrome 91）：`fushi/lib/src/media/manga/cookie/cloudflare_challenge_page.dart:234`（修复前）。Linux 的 WPE WebKit 冒充 Chrome 时，Cloudflare 每轮照发一条新 `cf_clearance`，但那条是废的、下一个请求立刻再被拦；页面拿到第一条就当解完，源于是永远过不去。
   - 实测（WebKitGTK 2.54 + curl，同一站同一地址）：WebKit 自己的 UA → 约 12 秒拿到放行，cookie + 同 UA 重放 200、不带 cookie 403；Chrome 91 UA → 4 轮都拿到 cookie 但一直被重新挑战，重放 403。
-  - 报告里「页面显示 JSON 却不关」没有原样复现；代码上能走到它的路径是：WebView 里那条放行的值与 jar 里现存的相同，站点直接出正文、不再发新 cookie，而「解完」只认新值。
+  - 「页面显示 JSON 却不关」：浏览器里那条放行仍有效时再开这个地址，站点直接出 JSON、cookie 不变（WebKitGTK 实测），而「解完」只认**新值**，于是永远等不到。
+  - 经 sidecar 自己的网络层（构建出的 jar，okhttp / HTTP2）对真站重放：不带 cookie 403；cookie + Chrome 91 UA（修复前）403；cookie + 浏览器 UA（修复后）200 出正文。
   - 同类：小说源解题 / 登录页（UA 钉成 Chrome 130，`lnreader_web_login.dart:61`、`mihon_web_login_page.dart:640`）、从系统浏览器导入的 cookie（不知道那个浏览器的 UA）、网页小说取正文图（带浏览器 cookie 却发 Chrome 130，`web_novel_library.dart:559`）。
 - **[x] ① 已修复** — cookie 与拿到它的浏览器的 UA 是同一份身份，UA 由浏览器定、跟着 cookie 存（`MangaCookie.userAgent`），发请求的一方照它发：
-  - 解题页 / 登录页不再覆盖 WebView 的 UA，导出时连同 `navigator.userAgent` 一起存；解题页开页前先删掉浏览器里已被拒的旧放行。扩展回传的 cookie 取回传请求自己的 UA。
+  - 解题页 / 登录页不再覆盖 WebView 的 UA，导出时连同 `navigator.userAgent` 一起存；解题页开页前先删掉浏览器里已被拒的旧放行。
+  - 解题页多一个完成信号：主文档加载完、没有加载错误、也没有 Cloudflare 的 `_cf_chl_opt` 标记，连续两轮成立就收尾（站点不给浏览器出挑战、或放行没换值时都不会有新 cookie）。没拿到放行时只并 cookie，不整站替换 jar 里的会话。
+  - 扩展回传的 cookie 取回传请求自己的 UA。
   - 规则只写一次：`MangaCookieJar.userAgentFor`（放行 cookie 的 UA 必须用；普通会话 cookie 只补缺省）。小说桥逐跳重算，图片头同规则。
   - sidecar：`ClearanceUserAgentInterceptor` 是共享 client 上的应用层拦截器，排在扩展自己的拦截器之前，扩展按 UA 推出的其它头随之一致。
   - 网页小说取图带显示那一页的浏览器的 UA；补取缺图时向浏览器要。
 - **[x] ② 已加自动化测试** — `cloudflare_challenge_page_test.dart`、`mihon_cookie_jar_test.dart`、`mihon_web_login_page_test.dart`、`lnreader_fetch_bridge_test.dart`、`lnreader_cover_image_test.dart`、`web_novel_library_test.dart`、`fushi_api_server_site_cookies_test.dart`；Kotlin：`ClearanceUserAgentInterceptorTest.kt`、`SourceCookieInjectionTest.kt`（同一份线格式载荷钉在两侧）。
-- **备注**：站点对浏览器根本不出挑战（不发 `cf_clearance`）、只拦 sidecar 时，解题页仍等不到完成信号。Linux 真机未复测；放行 cookie + WebKit UA 的重放只用 curl 验过，没有经 sidecar 的 okhttp 对真站验过。
+- **备注**：Linux 真机未复测。站点放行浏览器、却按别的特征（如 TLS 指纹）拦 sidecar 时，页面会正常关闭，但重试仍报原错误。Linux 的 WebView 插件不上报主文档 HTTP 错误（`webview_channel_delegate.cc` 有 `onReceivedHttpError`，没有调用点），该平台只靠标记与加载错误判断。
