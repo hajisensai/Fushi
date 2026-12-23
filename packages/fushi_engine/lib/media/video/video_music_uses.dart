@@ -44,15 +44,12 @@ class MusicLibraryVideoUses {
               ..addColumns(<Expression<Object>>[tracks.trackUid, tracks.path])
               ..where(tracks.hiddenAt.isNull()))
             .get()) {
-      // 先看扩展名再换算路径：曲库绝大多数行是纯音频，与视频无关。
-      if (!_videoLike(row.read(tracks.path)!)) continue;
       final StoredPath? stored = row.readWithConverter<StoredPath?, String>(
         tracks.path,
       );
-      out._addPath(
-        rootRegistry.tryResolveNullable(stored),
-        row.read(tracks.trackUid)!,
-      );
+      // 先看扩展名再换算成本机路径：曲库绝大多数行是纯音频，与视频无关。
+      if (stored == null || !_videoLike(storedPathNamingText(stored))) continue;
+      out._addPath(rootRegistry.tryResolve(stored), row.read(tracks.trackUid)!);
     }
     final $MusicVideosTable videos = db.musicVideos;
     for (final TypedResult row
@@ -94,7 +91,7 @@ class MusicLibraryVideoUses {
   }
 
   static bool _videoLike(String path) {
-    final String ext = p.posix.extension(path).toLowerCase();
+    final String ext = p.extension(path).toLowerCase();
     return kVideoExtensions.contains(ext) ||
         const <String>{'.mpls', '.dvdtitle', '.iso'}.contains(ext);
   }
