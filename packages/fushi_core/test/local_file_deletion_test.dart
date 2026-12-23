@@ -131,4 +131,58 @@ void main() {
       }
     });
   });
+
+  group('resolveRealPathIdentity', () {
+    test('符号链接指向同一文件或目录时解析到相同的真实物理键', () async {
+      final File target = File(p.join(tmp.path, 'real.mkv'))
+        ..writeAsStringSync('x');
+      final Directory realDir = Directory(p.join(tmp.path, 'real_disc'))
+        ..createSync();
+      final Link fileLink = Link(p.join(tmp.path, 'link.mkv'))
+        ..createSync(target.path);
+      final Link dirLink = Link(p.join(tmp.path, 'link_disc'))
+        ..createSync(realDir.path);
+
+      final ResolvedPathIdentity realFileId = await resolveRealPathIdentity(
+        target.path,
+      );
+      final ResolvedPathIdentity linkFileId = await resolveRealPathIdentity(
+        fileLink.path,
+      );
+      expect(realFileId.kind, PathIdentityKind.resolved);
+      expect(linkFileId, realFileId);
+
+      final ResolvedPathIdentity realDirId = await resolveRealPathIdentity(
+        realDir.path,
+      );
+      final ResolvedPathIdentity linkDirId = await resolveRealPathIdentity(
+        dirLink.path,
+      );
+      expect(realDirId.kind, PathIdentityKind.resolved);
+      expect(linkDirId, realDirId);
+    });
+
+    test('父目录存在但目标本身不存在时返回 missing', () async {
+      final ResolvedPathIdentity id = await resolveRealPathIdentity(
+        p.join(tmp.path, 'already-deleted.mkv'),
+      );
+      expect(id.kind, PathIdentityKind.missing);
+      expect(id.key, isNull);
+    });
+
+    test('断链、父目录缺失、空串与相对路径返回 unresolvable', () async {
+      final Link broken = Link(p.join(tmp.path, 'broken.mkv'))
+        ..createSync(p.join(tmp.path, 'gone.mkv'));
+      for (final String bad in <String>[
+        broken.path,
+        p.join(tmp.path, 'no_such_dir', 'file.mkv'),
+        '',
+        'relative/path.mkv',
+      ]) {
+        final ResolvedPathIdentity id = await resolveRealPathIdentity(bad);
+        expect(id.kind, PathIdentityKind.unresolvable, reason: bad);
+        expect(id.key, isNull);
+      }
+    });
+  });
 }

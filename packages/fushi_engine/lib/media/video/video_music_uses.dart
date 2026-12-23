@@ -49,7 +49,10 @@ class MusicLibraryVideoUses {
       );
       // 先看扩展名再换算成本机路径：曲库绝大多数行是纯音频，与视频无关。
       if (stored == null || !_videoLike(storedPathNamingText(stored))) continue;
-      out._addPath(rootRegistry.tryResolve(stored), row.read(tracks.trackUid)!);
+      await out._addPath(
+        rootRegistry.tryResolve(stored),
+        row.read(tracks.trackUid)!,
+      );
     }
     final $MusicVideosTable videos = db.musicVideos;
     for (final TypedResult row
@@ -82,7 +85,7 @@ class MusicLibraryVideoUses {
         continue;
       }
       // 绑定时写的是本机路径，v183 迁移过的是逻辑路径文本：两种都先认成 StoredPath。
-      out._addPath(
+      await out._addPath(
         rootRegistry.tryResolve(rootRegistry.toStored(ref)),
         trackUid,
       );
@@ -99,24 +102,46 @@ class MusicLibraryVideoUses {
   static void _add(Map<String, Set<String>> to, String key, String trackUid) =>
       (to[key] ??= <String>{}).add(trackUid);
 
-  void _addPath(String? path, String trackUid) {
+  Future<void> _addPath(String? path, String trackUid) async {
     if (path == null || path.isEmpty) return;
     if (discUnitForMemberPath(path) case final DiscUnit disc) {
       _add(_discTitles, discUnitKey(disc), trackUid);
+      final ResolvedPathIdentity realDisc = await resolveDiscUnitRealKey(disc);
+      if (realDisc.key case final String realKey) {
+        _add(_discTitles, realKey, trackUid);
+      }
       return;
     }
     _add(_files, platformPathKey(path), trackUid);
+    final ResolvedPathIdentity realFile = await resolveRealPathIdentity(path);
+    if (realFile.key case final String realKey) {
+      _add(_files, realKey, trackUid);
+    }
     if (discUnitForStreamFilePath(path) case final DiscUnit disc) {
       _add(_discStreams, discUnitKey(disc), trackUid);
+      final ResolvedPathIdentity realDisc = await resolveDiscUnitRealKey(disc);
+      if (realDisc.key case final String realKey) {
+        _add(_discStreams, realKey, trackUid);
+      }
     }
   }
 
   /// 删掉 [bookUid] 这一行的原件（[originals]）会让哪些曲目失去文件或 MV。
-  Set<String> tracksUsing(String bookUid, VideoOriginals originals) => <String>{
+  /// 可选传入已解析的真实物理路径键，避免同一文件/原盘经别名路径入库时漏判（BUG-6384）。
+  Set<String> tracksUsing(
+    String bookUid,
+    VideoOriginals originals, {
+    Iterable<String> titleDiscKeys = const <String>[],
+    Iterable<String> discKeys = const <String>[],
+    Iterable<String> fileKeys = const <String>[],
+  }) => <String>{
     ...?_entries[bookUid],
     for (final String path in originals.files)
       ...?_files[platformPathKey(path)],
+    for (final String key in fileKeys) ...?_files[key],
     for (final String disc in originals.titleDiscs.keys) ...?_discStreams[disc],
+    for (final String disc in titleDiscKeys) ...?_discStreams[disc],
     for (final String disc in originals.discKeys) ...?_discTitles[disc],
+    for (final String disc in discKeys) ...?_discTitles[disc],
   };
 }

@@ -357,4 +357,45 @@ void main() {
     expect(await db.clearVideoBooksArchived(<String>[a]), 0);
     expect(await db.videoBooksArchivedAt(<String>[a, b]), <String, int>{b: 20});
   });
+
+  test('BUG-6384：同一普通视频经真实路径与符号链接入库，归档一条不删另一条还在用的文件', () async {
+    final String realPath = _touch(p.join(temp.path, 'lib', 'Movie.mkv')).path;
+    final String aliasDir = p.join(temp.path, 'alias');
+    Directory(aliasDir).createSync(recursive: true);
+    final String linkPath = p.join(aliasDir, 'Movie.mkv');
+    Link(linkPath).createSync(realPath);
+
+    final String realUid = await admit(realPath);
+    final String aliasUid = await admit(linkPath);
+    expect(aliasUid, isNot(realUid));
+
+    final VideoArchiveResult result = await archiveVideoBooks(
+      database: db,
+      bookUids: <String>[realUid],
+    );
+    expect(result.archived, isEmpty);
+    expect(result.filesRemain, <String>[realUid]);
+    expect(File(realPath).existsSync(), isTrue);
+    expect((await row(realUid)).archivedAt, isNull);
+  });
+
+  test('BUG-6384：普通视频断链无法解析真实路径时不删也不标已归档', () async {
+    final String brokenPath = p.join(temp.path, 'lib', 'Broken.mkv');
+    Directory(p.dirname(brokenPath)).createSync(recursive: true);
+    Link(brokenPath).createSync(p.join(temp.path, 'lib', 'NonExistent.mkv'));
+    await db.upsertVideoBook(
+      VideoBooksCompanion.insert(
+        bookUid: 'video/broken-file',
+        title: 'Broken',
+        videoPath: rootRegistry.toStored(brokenPath),
+      ),
+    );
+    final VideoArchiveResult result = await archiveVideoBooks(
+      database: db,
+      bookUids: <String>['video/broken-file'],
+    );
+    expect(result.archived, isEmpty);
+    expect(result.filesRemain, <String>['video/broken-file']);
+    expect((await row('video/broken-file')).archivedAt, isNull);
+  });
 }
