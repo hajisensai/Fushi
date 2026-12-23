@@ -1,0 +1,6 @@
+## BUG-6377 · yt-visitor-identity-window-limited
+- **报告**：2026-12-23（用户：浏览器扩展制卡失败）
+- **真实性**：✅ 真 bug，间歇。安装版 3.4.2-debug.38619（已含 BUG-6231 的修复）错误日志 14:41:28 `Anki.mineImmersion.youtube`：`maDmHC_NIKY` 五个 client 全挂，VISIONOS / ANDROID / IOS `returned 403 (stream: 313)`，ANDROID_VR / TV unplayable；几分钟后同一视频又能解析。根因在 `packages/fushi_engine/lib/media/video/youtube_source_resolver.dart` `_getManifestWithClientFallback`：每次解析新取一个 visitor 身份、只取一次。同出口实测该视频 ANDROID / IOS 12/12 只放开头约 60 秒、ANDROID_VR 恒判 bot，能出完整流的只剩 VISIONOS，而它放不放开整条流**由 visitor 身份决定**：24 个新身份 × 2 个视频 × 3 次共 144 次取流，同一身份结果全部一致，6 个身份一律受限（尾字节 403）。抽中受限身份整条链就失败。另外 youtube_explode `retry.dart` 对这种 403 用同一身份重试 5 次、每次隔 500 ms，白耗单 client 的 13 秒预算。
+- **[x] ① 已修复** — 同文件：尾字节 403 抛 `YoutubeStreamRangeRefusedException`（继承 `VideoUnplayableException`，上游重试循环一次即止）；兜底链遇到它就换新身份，至多 `kYoutubeMaxVisitorIdentities`（4）个，都在单 client 时限内；取到完整流的身份由 `YoutubeVisitorIdentities` 在进程内复用，失败 / 被判 bot / 拖到超时就丢掉。视频播放、画质菜单、音乐音源、制卡共用这条链，一并受益。
+- **[x] ② 已加自动化测试** — `packages/fushi_engine/test/media/video/youtube_visitor_identity_test.dart`（受限即换且同一身份只问一次、复用、封顶、旧身份被判 bot / 挂住后更换）；`youtube_bounded_range_probe_test.dart` 同步新的拒绝契约。
+- **备注**：ANDROID / IOS 没有 PO token 时只放开头约 60 秒是 YouTube 侧限制，不在本修复范围；连抽 4 个身份都受限（按实测比例约 0.4%）仍会如实报失败。

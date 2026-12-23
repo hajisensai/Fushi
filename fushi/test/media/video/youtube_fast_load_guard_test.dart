@@ -136,10 +136,10 @@ void main() {
       reason: 'A1：resolveYoutubeSource 必须经逐个兜底 helper 取 manifest',
     );
     expect(
-      // BUG-2946：单个 client 先经 withIdentity 派生（visionOS 带 visitor 身份）再取。
-      resolverSrc.contains(
-        'ytClients: <yt.YoutubeApiClient>[await withIdentity(api)]',
-      ),
+      // visionOS 的 visitor 身份由 fetchWithIdentity 派生好 client 再交进来（BUG-6377），
+      // 真正取流只有 fetchAs 这一处，每次只给单一 client。
+      resolverSrc.contains('ytClients: <yt.YoutubeApiClient>[api]') &&
+          'streamsClient.getManifest('.allMatches(resolverSrc).length == 1,
       isTrue,
       reason: 'A1：必须对单一 client 逐个取，避免多 client 流合并致选中 403 直链',
     );
