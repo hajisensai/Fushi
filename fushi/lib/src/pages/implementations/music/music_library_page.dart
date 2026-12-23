@@ -601,6 +601,8 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     _publishSearchInputs();
     // 插件可能刚在设置里装上 / 启用：搜索页打开时顺手重读，读完经 notifier 推过去。
     unawaited(_reloadOnlineSources());
+    _openSearchPages++;
+    _syncLibraryRowsPaused();
     await Navigator.of(context).push<void>(
       adaptivePageRoute<void>(
         context: context,
@@ -610,7 +612,14 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
         ),
       ),
     );
+    if (!mounted) return;
+    _openSearchPages--;
+    _syncLibraryRowsPaused();
   }
+
+  /// 还开着的二级搜索页：它盖住本页，画的却是本页的曲库（[_searchInputs]），开着时本页
+  /// 照样要跟着库走。
+  int _openSearchPages = 0;
 
   /// 最近播放的那首（播放事件流最新一条）；null = 没听过 / 测试注入快照。
   /// 最近播放过的曲目，每张专辑（散曲按曲目）只留最近那首、按最近播放排；
@@ -722,11 +731,16 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
 
   @override
   void onScreenVisibilityChanged({required bool visible}) {
-    if (visible) {
-      _libraryRows?.resume();
-    } else {
-      _libraryRows?.pause();
-    }
+    _syncLibraryRowsPaused();
+  }
+
+  /// 没有人在看本页的曲库（本页看不见，也没有搜索页在用它）时暂停订阅，有人看时补齐。
+  void _syncLibraryRowsPaused() {
+    final StreamSubscription<MusicLibraryRows>? rows = _libraryRows;
+    if (rows == null) return;
+    final bool wanted = isOnScreen || _openSearchPages > 0;
+    if (wanted == !rows.isPaused) return;
+    wanted ? rows.resume() : rows.pause();
   }
 
   @override
@@ -753,7 +767,9 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
   );
 
   void _onLibraryRows(MusicLibraryRows rows) {
-    if (rows.libraryRevision != _shownLibraryRevision) {
+    if (rows.libraryRevision != _shownLibraryRevision ||
+        _libraryReload.isRunning) {
+      // 在途那轮（上锁变化触发的）手上可能是更旧的行，跑完会盖掉这里换上的：补一轮。
       unawaited(_reload());
     } else if (rows.recentRevision != _shownRecentRevision) {
       // 只是又放了一首：曲库本身没变，只换「继续收听」那一排。

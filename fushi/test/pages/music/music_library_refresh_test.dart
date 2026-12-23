@@ -12,6 +12,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/music/music_album_page.dart';
 import 'package:fushi/src/pages/implementations/music/music_library_page.dart';
 import 'package:fushi/src/pages/implementations/music/music_local_playlist_page.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_music/fushi_music.dart' show MusicPluginManager;
 import 'package:material_ui/material_ui.dart';
@@ -231,6 +232,21 @@ void main() {
     shown.value = true;
     await tester.pumpAndSettle();
     expect(findCoverBlockTitle('Hidden Album'), findsOneWidget);
+    expect(findCoverBlockTitle('Night Album'), findsNothing);
+  });
+
+  testWidgets('二级搜索页盖着曲库页时，结果照样跟着库走', (WidgetTester tester) async {
+    await pump(tester, const MusicLibraryPage());
+    await tester.tap(find.byIcon(FushiIcons.search).first);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(EditableText).last, 'Album');
+    await tester.pumpAndSettle();
+    expect(findCoverBlockTitle('Night Album'), findsWidgets);
+
+    await db.writeMusicScanBatch(_scan('b', 'Scanned Album'));
+    await db.hideMusicTracks(<String>['al-1', 'al-2'], at: 9);
+    await tester.pumpAndSettle();
+    expect(findCoverBlockTitle('Scanned Album'), findsWidgets);
     expect(findCoverBlockTitle('Night Album'), findsNothing);
   });
 
