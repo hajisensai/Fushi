@@ -33,7 +33,7 @@ import 'dart:io';
 import 'dart:math' show min;
 
 import 'package:drift/drift.dart'
-    show ResultSetImplementation, TableUpdate, TableUpdateQuery, Value;
+    show ResultSetImplementation, TableUpdate, Value;
 import 'package:fushi_audio/fushi_audio_core.dart' show AudioCue;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_log.dart' show engineLog;
@@ -45,6 +45,8 @@ import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
 import 'package:fushi_engine/media/video/intake/video_move_identity.dart';
 import 'package:fushi_engine/media/video/intake/video_storage_presence.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart'
+    show VideoLibraryProjection;
 import 'package:fushi_engine/media/video/m3u8_playlist.dart' show PlaylistEntry;
 import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/media/video/strm_file.dart'
@@ -1385,17 +1387,15 @@ final class _AdmissionBatch {
   _PrefetchedLookups? _prefetched;
   int _writes = 0;
 
-  /// 订阅会改变判定的两张表；写入一到就丢掉预取的快照。调用方负责取消。
-  StreamSubscription<Set<TableUpdate>> watchWrites() => _db
-      .tableUpdates(
-        TableUpdateQuery.onAllTables(
-          <ResultSetImplementation<dynamic, dynamic>>[
-            _db.videoBooks,
-            _db.sourceEntries,
-          ],
-        ),
-      )
-      .listen((Set<TableUpdate> _) => dropPrefetched());
+  /// 订阅会改变判定的两张表；写入一到就丢掉预取的快照（原始表级信号，不等书库读缓存重读，
+  /// 见 [VideoLibraryProjection.rowsTouched]）。调用方负责取消。
+  StreamSubscription<Set<TableUpdate>> watchWrites() =>
+      VideoLibraryProjection.rowsTouched(
+        _db,
+        alsoTables: <ResultSetImplementation<dynamic, dynamic>>[
+          _db.sourceEntries,
+        ],
+      ).listen((Set<TableUpdate> _) => dropPrefetched());
 
   void dropPrefetched() {
     _writes++;

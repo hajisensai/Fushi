@@ -574,9 +574,7 @@ class BookSeriesGrouping {
           ),
         )
         .listen((Set<TableUpdate> _) => _libraryGeneration++);
-    _database
-        .tableUpdates(TableUpdateQuery.onTable(_database.preferences))
-        .listen((Set<TableUpdate> _) => _preferenceGeneration++);
+    _database.watchPrefRowsChanged().listen((_) => _preferenceGeneration++);
   }
 
   static final Expando<BookSeriesGrouping> _byDatabase =
