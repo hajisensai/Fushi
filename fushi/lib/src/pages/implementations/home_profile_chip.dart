@@ -20,6 +20,7 @@ library;
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:drift/drift.dart' show TableUpdateQuery;
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -130,6 +131,8 @@ class _HomeProfileChipState extends State<HomeProfileChip>
       final List<ProfileRow> profiles = await listedComboProfiles(db);
       final int activeId = await db.resolveActiveProfileId();
       if (!mounted || generation != _generation) return;
+      // 通知是「有偏好写入」，多半不是切配置：读回来没变就不重建。
+      if (activeId == _activeId && listEquals(profiles, _profiles)) return;
       setState(() {
         _profiles = profiles;
         _activeId = activeId;

@@ -41,6 +41,9 @@ class AudioRecorderDialogPage extends BasePage {
 
 class _AudioRecorderDialogPageState
     extends BasePageState<AudioRecorderDialogPage> {
+  @override
+  AppModelScope get appModelScope => AppModelScope.handleOnly;
+
   static const double _playerTimeWidthThreshold = 280;
 
   final AudioRecorder _recorder = AudioRecorder();

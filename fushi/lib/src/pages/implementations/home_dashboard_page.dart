@@ -2,6 +2,8 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:async';
 
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:fushi/src/sync/interconnect_role.dart'
     show authenticatedInterconnectClient;
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -755,8 +757,40 @@ class _HomeDashboardSnapshot {
   final Map<String, int> minedByDay;
 }
 
+/// 首页各格读到的 AppModel 状态。小组件库里自带订阅的那些（复习、AI、排行榜、统计……）
+/// 不在此列；远端「继续」的重取由 `_onPrefsChangedForRemoteGate` 直接听偏好。
+final AppModelScope _homeDashboardScope = AppModelScope.select((
+  AppModel model,
+  PreferencesRepository prefs,
+) {
+  final ModuleVisibility visibility = model.moduleVisibility;
+  return (
+    visibility: visibility,
+    layout: encodeHomeWidgetLayout(prefs.homeWidgetLayout),
+    panels: '${prefs.homeDashboardPanelModes}',
+    onboardingDismissed: prefs.onboardingHomeCardDismissed,
+    onboardingFinished: prefs.onboardingFinished,
+    migrationImported: prefs.getPref(kMigrationImportDonePrefKey) == true,
+    goals: encodeStudyGoals(prefs.studyGoals),
+    mainGoal: prefs.homeTodayMainGoal,
+    pageGoal: prefs.homeTodayPageGoal,
+    swipeGoals: prefs.homeTodaySwipeGoals,
+    todayLayout: prefs.homeTodayLayout,
+    textUnit: prefs.readingGoalTextUnit,
+    serverContinue: serverContinueGates(
+      prefs: prefs,
+      visibility: visibility,
+    ).signature,
+    storageReadonly: model.storageReadonly.isReadonly,
+    whatsNew: model.whatsNew,
+  );
+});
+
 class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     with MediaVisibilityDependent<HomeDashboardPage> {
+  @override
+  AppModelScope get appModelScope => _homeDashboardScope;
+
   /// 上锁口径变了：远端「继续」按新口径重算（本地卡片在 build 里现算）。
   @override
   void onMediaVisibilityChanged() {
@@ -1857,7 +1891,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final AppModel appModel = ref.watch(appProvider);
+    final AppModel appModel = this.appModel;
     // 上锁（未解锁）的书 / 视频 / 游戏不进首页任何卡片（[MediaVisibility]，唯一的
     // 上锁过滤入口）；「继续」的 FAB 续读也只从可见条目里挑。
     final MediaVisibility lockVisibility = MediaVisibility.of(context);

@@ -3,6 +3,8 @@ import 'package:flutter/widgets.dart';
 import 'package:fushi/src/pages/base_page.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart';
 
+export 'package:fushi/src/pages/base_page.dart' show AppModelScope;
+
 /// 首页模块 tab 的共通基类：**不要求 MediaType / MediaSource**
 /// （审计 Phase 3.6「页面骨架两套」）。
 ///

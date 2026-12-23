@@ -88,6 +88,9 @@ class ReadingStatisticsPage extends BasePage {
 
 class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
     with MediaVisibilityDependent<ReadingStatisticsPage> {
+  @override
+  AppModelScope get appModelScope => AppModelScope.handleOnly;
+
   /// 解锁 / 重新上锁 / 上锁标记变了：重读（上锁作品不进统计，[MediaVisibility]）。
   @override
   void onMediaVisibilityChanged() => unawaited(_loadFromDatabase());

@@ -17,6 +17,6 @@ import 'package:fushi/src/models/app_model.dart';
 Override completedEpubBookKeysOneShotOverride() =>
     completedEpubBookKeysProvider.overrideWith(
       (Ref ref) => Stream<Set<String>>.fromFuture(
-        ref.watch(appProvider).database.getCompletedEpubBookKeys(),
+        ref.watch(fushiDatabaseProvider).getCompletedEpubBookKeys(),
       ),
     );

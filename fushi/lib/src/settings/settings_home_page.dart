@@ -57,6 +57,9 @@ class SettingsHomePage extends BasePage {
 
 class _SettingsHomePageState extends BasePageState<SettingsHomePage>
     with SettingsContextHost<SettingsHomePage> {
+  @override
+  AppModelScope get appModelScope => AppModelScope.handleOnly;
+
   // 默认选中 schema 首个可见分类（当前为「外观与交互」），与宽屏导航列表的
   // 视觉首项一致：不再硬编码某个 id——分类顺序的唯一真相源是 buildSettingsSchema
   // （有顺序守卫），这里在 build 里首次解析时取 destinations.first.id，顺序调整

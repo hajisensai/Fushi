@@ -55,6 +55,9 @@ class ProfileManagementPage extends BasePage {
 
 class _ProfileManagementPageState extends BasePageState<ProfileManagementPage> {
   @override
+  AppModelScope get appModelScope => AppModelScope.handleOnly;
+
+  @override
   Widget build(BuildContext context) {
     return SettingsKitScaffold.list(
       title: t.profile_management,

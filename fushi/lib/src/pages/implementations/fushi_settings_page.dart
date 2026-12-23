@@ -23,6 +23,9 @@ class FushiSettingsDialogPage extends BasePage {
 
 class _FushiSettingsDialogPageState extends BasePageState
     with SettingsContextHost {
+  @override
+  AppModelScope get appModelScope => AppModelScope.handleOnly;
+
   final ScrollController _contentScrollController = ScrollController();
 
   @override

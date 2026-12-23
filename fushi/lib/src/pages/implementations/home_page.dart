@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -11,6 +13,7 @@ import 'package:fushi/src/utils/components/glass/fushi_apple_scroll_chrome.dart'
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/models/app_model.dart'
     show
+        AppModel,
         appProvider,
         appUpdatesProvider,
         dictionaryLookupProvider,
@@ -478,8 +481,32 @@ class HomePage extends BasePage {
   BasePageState<HomePage> createState() => _HomePageState();
 }
 
+/// 外壳画的只有导航（模块开关与顺序、方向、文字、形态）；各 tab 的内容自己订阅。
+///
+/// 刮削配置指纹：视频库 / 浏览拿到的刮削控制器与发现控制器按它换代
+/// （`_videoSourceScrapeController`、`_productionVideoDiscoveryController`），由这里重建时下发。
+final AppModelScope _homeShellScope = AppModelScope.select((
+  AppModel model,
+  PreferencesRepository prefs,
+) {
+  if (!model.isDatabaseOpen) return null;
+  return (
+    model.moduleVisibility,
+    prefs.reverseNavigationBar,
+    prefs.navBarLabelsVisible,
+    prefs.navBarStyle,
+    videoDiscoveryScrapeConfig(
+      prefs,
+      uiLocaleTag: model.appLocale.toLanguageTag(),
+    ).runtimeFingerprint,
+  );
+});
+
 class _HomePageState extends BasePageState<HomePage>
     with WidgetsBindingObserver {
+  @override
+  AppModelScope get appModelScope => _homeShellScope;
+
   /// BUG-1836：更新检查的「本机当前版本」走 [resolveCurrentAppVersion]，
   /// 半更新态下 exe 版本资源会谎报新版本，客户端据它永判「已是最新」。
   String get appVersion =>

@@ -1,3 +1,6 @@
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
+import 'package:fushi/src/models/app_model.dart' show AppModel;
 import 'package:flutter/widgets.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/media_type.dart';
@@ -36,7 +39,24 @@ class HomeReaderPage extends BaseTabPage {
   BaseTabPageState<HomeReaderPage> createState() => _HomeReaderPageState();
 }
 
+bool _serverDiscoverAvailable(AppModel model) =>
+    userServerDiscoverViewAvailable(
+      model.discoveryHost.mediaDiscoveryService,
+      _bookDiscoveryKinds,
+    );
+
+/// 书架页由当前来源决定；「发现」页签看有没有用户自配的服务器。其余页签各自订阅。
+final AppModelScope _homeReaderScope = AppModelScope.select(
+  (AppModel model, PreferencesRepository prefs) => (
+    model.getCurrentSourceForMediaType(mediaType: ReaderMediaType.instance),
+    _serverDiscoverAvailable(model),
+  ),
+);
+
 class _HomeReaderPageState extends BaseTabPageState<HomeReaderPage> {
+  @override
+  AppModelScope get appModelScope => _homeReaderScope;
+
   @override
   MediaType get mediaType => ReaderMediaType.instance;
 
@@ -75,10 +95,7 @@ class _HomeReaderPageState extends BaseTabPageState<HomeReaderPage> {
           },
         ),
         if (StoreRestrictedCapability.externalDiscovery.isAvailable ||
-            userServerDiscoverViewAvailable(
-              appModel.discoveryHost.mediaDiscoveryService,
-              _bookDiscoveryKinds,
-            ))
+            _serverDiscoverAvailable(appModel))
           MediaLibraryViewSpec(
             kind: MediaLibraryViewKind.discover,
             // 发现页把自己的搜索 / 筛选行叠进浮动工具区，主滚动视图自己让位。

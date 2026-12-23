@@ -8,8 +8,9 @@
 /// 1. **provider 一律为零**：只要数据库的订 `fushiDatabaseProvider`（数据怎么刷新见
 ///    `lib/src/media/db_backed_provider.dart`），只要某个值的 `select`，只要模型本身调方法的
 ///    `ref.watch(appProvider.notifier)`。
-/// 2. **页面 / 组件只减不增**：存量按文件记在 `provider_app_model_scope_baseline.tsv`，多了
-///    红、少了也红（提示把基线同步调低）。
+/// 2. **页面 / 组件只减不增**：存量按文件记在 `provider_app_model_scope_baseline.tsv`（每行写明
+///    为什么还整体订），多了红、少了也红（提示把基线同步调低）。`BasePageState` 的子类声明
+///    `AppModelScope.everything` 与直接 `ref.watch(appProvider)` 同等计数。
 @TestOn('vm')
 library;
 
@@ -38,6 +39,12 @@ class _Visitor extends RecursiveAstVisitor<void> {
   _Visitor(this.usage);
 
   final _Usage usage;
+
+  @override
+  void visitPrefixedIdentifier(PrefixedIdentifier node) {
+    super.visitPrefixedIdentifier(node);
+    if (node.toSource() == 'AppModelScope.everything') usage.inWidgets++;
+  }
 
   @override
   void visitMethodInvocation(MethodInvocation node) {
@@ -104,7 +111,9 @@ Map<String, int> _baseline() {
 void main() {
   final Map<String, _Usage> actual = <String, _Usage>{
     for (final SourceFile f in dartSourcesUnder('lib'))
-      if (f.text.contains('appProvider')) f.path: _scan(f.text),
+      if (f.text.contains('appProvider') ||
+          f.text.contains('AppModelScope.everything'))
+        f.path: _scan(f.text),
   };
 
   test('provider 不整体订阅 AppModel', () {
@@ -144,7 +153,8 @@ void main() {
       isEmpty,
       reason:
           '新写了 ref.watch(appProvider)：整页会跟着每一次 AppModel 通知重建。'
-          '用 appProvider.select 或对应的域 Provider（见 app_model.dart 顶部）。',
+          '用 appProvider.select 或对应的域 Provider（见 app_model.dart 顶部）；'
+          'BasePage 的子类用 AppModelScope.select 写明画了什么。',
     );
     expect(
       <String>[
@@ -192,6 +202,18 @@ void main() {
         'appProvider.select((AppModel m) => m.database)));',
       ).databaseSelects,
       1,
+    );
+    expect(
+      _scan(
+        'class S { AppModelScope get appModelScope => AppModelScope.everything; }',
+      ).inWidgets,
+      1,
+    );
+    expect(
+      _scan(
+        'class S { AppModelScope get appModelScope => AppModelScope.handleOnly; }',
+      ).inWidgets,
+      0,
     );
   });
 }

@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -607,7 +609,14 @@ Directory customFontsDirectory(Directory appDirectory) {
   return dir;
 }
 
+final AppModelScope _customFontsScope = AppModelScope.select(
+  (AppModel model, PreferencesRepository prefs) => prefs.videoSubtitleStyle,
+);
+
 class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
+  @override
+  AppModelScope get appModelScope => _customFontsScope;
+
   ReaderSettings? _settings;
 
   List<CustomFontCatalogRow> _fonts = [];

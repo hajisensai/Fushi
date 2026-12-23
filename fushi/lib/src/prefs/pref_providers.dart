@@ -1,7 +1,7 @@
 /// 偏好的 Riverpod 入口（架构重构 F3 的地基）。
 ///
 /// 以前偏好只有一个粒度：整个 `PreferencesRepository` 一个 Listenable，再被 `AppModel` 转成
-/// 全局通知——任何一次写入都让每个 `ref.watch(appProvider)` 的页面跟着重建，于是高频设置
+/// 全局通知——任何一次写入都让整体订阅 AppModel 的页面跟着重建，于是高频设置
 /// 只能在 setter 里「刻意不通知」、读取方自带刷新。[prefProvider] 给出按键的粒度：
 ///
 /// ```dart
@@ -9,8 +9,8 @@
 /// ref.listen(prefProvider(kSomePref), (prev, next) => …);   // 副作用
 /// ```
 ///
-/// 只在这个键的**生效值**变了时通知（单键写入、整表重载、作品叠加层进出都算）。页面逐页从
-/// `ref.watch(appProvider)` 迁过来；迁完之前全局广播仍在，两者并存不冲突。
+/// 只在这个键的**生效值**变了时通知（单键写入、整表重载、作品叠加层进出都算）。页面订
+/// 多项状态时用 `AppModelScope.select`（`pages/base_page.dart`），全局广播是它的触发源。
 library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';

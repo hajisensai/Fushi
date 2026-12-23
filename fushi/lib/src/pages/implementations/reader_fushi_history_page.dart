@@ -104,7 +104,10 @@ import 'package:fushi/src/pages/implementations/tag_filter_bar.dart';
 import 'package:fushi/src/pages/implementations/library_view_options.dart';
 import 'package:fushi/src/pages/implementations/library_layout/library_grid_zoom.dart';
 import 'package:fushi/src/models/library_grid_columns.dart'
-    show LibraryGridDomain, libraryGridColumnChoices;
+    show
+        LibraryGridDomain,
+        kLibraryGridColumnsPrefKey,
+        libraryGridColumnChoices;
 import 'package:fushi/src/utils/components/fushi_header_search.dart';
 import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
     show
@@ -380,9 +383,21 @@ class ReaderFushiHistoryPage extends HistoryReaderPage
       _ReaderFushiHistoryPageState();
 }
 
+/// 书架画的 AppModel 状态。书单、封面、合集、阅读状态各走自己的 provider / 表变更流。
+final AppModelScope _shelfScope = AppModelScope.select(
+  (AppModel model, PreferencesRepository prefs) => (
+    model.moduleVisibility,
+    prefs.showRemoteEntries,
+    prefs.getPref(kLibraryGridColumnsPrefKey),
+  ),
+);
+
 class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     extends HistoryReaderPageState
     with LibraryReorderHost<BaseHistoryPage> {
+  @override
+  AppModelScope get appModelScope => _shelfScope;
+
   ReaderFushiHistoryPage get _pageWidget => widget as ReaderFushiHistoryPage;
   bool get _mangaOnly => _pageWidget.mangaOnly;
 

@@ -2,6 +2,8 @@ import 'dart:async' show Timer, unawaited;
 import 'dart:convert' show utf8;
 import 'dart:io';
 
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/media/nsfw/media_nsfw_cover.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
@@ -194,7 +196,10 @@ import 'package:fushi/src/pages/implementations/video_library_drop_port.dart';
 import 'package:fushi/src/utils/components/fushi_header_more_button.dart';
 import 'package:fushi/src/pages/implementations/library_view_options.dart';
 import 'package:fushi/src/models/library_grid_columns.dart'
-    show LibraryGridDomain, libraryGridColumnChoices;
+    show
+        LibraryGridDomain,
+        kLibraryGridColumnsPrefKey,
+        libraryGridColumnChoices;
 import 'package:fushi/src/pages/implementations/library_layout/library_grid_zoom.dart';
 import 'package:fushi/src/utils/components/fushi_header_search.dart';
 import 'package:fushi/src/pages/implementations/tag_filter_sheet.dart';
@@ -532,8 +537,20 @@ class HomeVideoPage extends BaseModuleTabPage {
   BaseModuleTabPageState<HomeVideoPage> createState() => _HomeVideoPageState();
 }
 
+/// 排序 / 筛选 / 手动序是页面自己的状态；远端条目的重取由偏好监听触发。
+final AppModelScope _homeVideoScope = AppModelScope.select(
+  (AppModel model, PreferencesRepository prefs) => (
+    model.moduleVisibility,
+    prefs.showRemoteEntries,
+    prefs.getPref(kLibraryGridColumnsPrefKey),
+  ),
+);
+
 class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     with LibraryReorderHost<HomeVideoPage> {
+  @override
+  AppModelScope get appModelScope => _homeVideoScope;
+
   /// 已渲染的快照；null = 首份还没到（首屏画骨架）。
   VideoLibrarySnapshot? _library;
 
@@ -6241,13 +6258,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   @override
   Widget build(BuildContext context) {
-    // 「视频」tab 已毕业为常驻：导入入口恒放出（原 `kVideoImportEnabled ||
-    // experimentalVideoEnabled`，后者已删且恒 true，故门控恒真）。这个 watch
-    // **不是**毕业开关残留、不可删：build 路径内 [_visibleRemoteVideos] 用
-    // ref.read 读 prefsRepo.showRemoteEntries（另一处 appProvider watch 藏在
-    // 合集行嵌套 builder 里，无合集时不执行），AppModel 转发 prefsRepo 的
-    // notifyListeners，靠这里的订阅让「显示远端条目」开关切换时占位卡即时增删。
-    ref.watch(appProvider);
+    // 「视频」tab 已毕业为常驻：导入入口恒放出。build 路径里多处经 ref.read 读模块开关 /
+    // 「显示远端条目」/ 每行数量，订阅统一在这里（[_homeVideoScope]）。
+    watchAppModelScope();
     final List<BookTagRow> allTags =
         ref.watch(allTagsProvider).valueOrNull ?? const <BookTagRow>[];
     // 页头/布局与书架 [reader_fushi_history_page]、词典 [home_dictionary_page]

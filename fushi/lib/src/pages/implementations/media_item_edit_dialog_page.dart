@@ -44,6 +44,10 @@ class MediaItemEditDialogPage extends BasePage {
 
 class _MediaItemEditDialogPageState
     extends BasePageState<MediaItemEditDialogPage> {
+  /// 同作品弹窗：封面 / 标题按来源现取，只在打开期间存在。
+  @override
+  AppModelScope get appModelScope => AppModelScope.everything;
+
   MediaSource get mediaSource => widget.item.getMediaSource(appModel: appModel);
   ImageProvider? _defaultImageProvider;
   ImageProvider? _coverImageProvider;

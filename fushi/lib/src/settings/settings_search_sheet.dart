@@ -118,6 +118,9 @@ class SettingsSearchPage extends BasePage {
 
 class _SettingsSearchPageState extends BasePageState<SettingsSearchPage>
     with SettingsContextHost<SettingsSearchPage> {
+  @override
+  AppModelScope get appModelScope => AppModelScope.handleOnly;
+
   final TextEditingController _controller = TextEditingController();
   String _query = '';
   List<SettingsSearchEntry> _results = const <SettingsSearchEntry>[];

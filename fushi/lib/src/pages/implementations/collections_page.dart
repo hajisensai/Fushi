@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
 import 'package:fushi_engine/foundation/engine_paths.dart' show appScratchPath;
@@ -424,8 +426,15 @@ class CollectionsPage extends BasePage {
   BasePageState<CollectionsPage> createState() => _CollectionsPageState();
 }
 
+final AppModelScope _collectionsScope = AppModelScope.select(
+  (AppModel model, PreferencesRepository prefs) => model.moduleVisibility,
+);
+
 class _CollectionsPageState extends BasePageState<CollectionsPage>
     with MediaVisibilityDependent<CollectionsPage> {
+  @override
+  AppModelScope get appModelScope => _collectionsScope;
+
   bool _loading = true;
   List<_CollectionItem> _items = [];
 

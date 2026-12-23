@@ -629,7 +629,8 @@ void main() {
       );
     });
 
-    test('根组件不订阅整个 AppModel；ref.watch(appProvider) 只减不增', () {
+    // 各页面的整体订阅由 test/startup/provider_app_model_scope_guard_test 按文件冻结。
+    test('根组件不订阅整个 AppModel', () {
       final String main = _code(File('lib/main.dart'));
       expect(
         main.contains('ref.watch(appProvider)'),
@@ -649,31 +650,6 @@ void main() {
         2,
         reason: '只有定义与订阅回调两处；不要从 build 里直接调',
       );
-
-      // 逐文件核对：这张表就是 F3 逐页迁移的待迁清单。
-      final Map<String, int> actual = <String, int>{};
-      for (final SourceFile f in dartSourcesUnder('lib')) {
-        final int n = 'ref.watch(appProvider)'.allMatches(f.masked).length;
-        if (n > 0) actual[f.path] = n;
-      }
-      final List<String> grown = <String>[
-        for (final MapEntry<String, int> e in actual.entries)
-          if (e.value > (_kWholeAppModelWatches[e.key] ?? 0))
-            '${e.key}: ${e.value} > ${_kWholeAppModelWatches[e.key] ?? 0}',
-      ];
-      expect(
-        grown,
-        isEmpty,
-        reason:
-            '新代码不要 ref.watch(appProvider)：读偏好用 prefProvider(key)，'
-            '读别的状态用 appProvider.select(...)。',
-      );
-      final List<String> stale = <String>[
-        for (final MapEntry<String, int> e in _kWholeAppModelWatches.entries)
-          if ((actual[e.key] ?? 0) < e.value)
-            '${e.key}: ${actual[e.key] ?? 0} < ${e.value}',
-      ];
-      expect(stale, isEmpty, reason: '迁走了几处就把清单里的数字同步调低 / 删行（只减不增）');
     });
   });
 }
@@ -688,54 +664,3 @@ Map<String, int> _scan(RegExp pattern) {
   }
   return hits;
 }
-
-/// `lib/` 里不带 select 的 `ref.watch(appProvider)`：F3 逐页迁移的**待迁清单**（文件 → 处数，
-/// 只减不增）。迁一处：读偏好改 `ref.watch(prefProvider(<PrefKey>))`，读别的状态改
-/// `appProvider.select(...)`，只要句柄改 `ref.read(appProvider)`；然后把这里的数字调低 / 删行。
-/// `base_page.dart` 那一处是 `BasePageState.appModel`——继承它的页面全部迁完才能改成 read，
-/// 放在最后。清空后本表删除，换成「禁止不带 select 的 watch」的 lint。
-const Map<String, int> _kWholeAppModelWatches = <String, int>{
-  'lib/popup_main.dart': 1,
-  'lib/src/anki/anki_view_model.dart': 1,
-  'lib/src/floating_ball/app_floating_ball_host.dart': 1,
-  'lib/src/media/audiobook/now_listening_mini_bar.dart': 1,
-  'lib/src/media/manga/discovery/manga_discovery_page.dart': 1,
-  'lib/src/media/manga/online/mokuro_moe_catalog_page.dart': 1,
-  'lib/src/media/manga/online/mokuro_moe_source_row.dart': 1,
-  'lib/src/media/sources/reader_fushi_source.dart': 5,
-  'lib/src/media/video/video_specs_providers.dart': 1,
-  'lib/src/models/app_model.dart': 1,
-  'lib/src/onboarding/recommended_pack_download_mini_bar.dart': 1,
-  'lib/src/pages/base_page.dart': 1,
-  'lib/src/pages/implementations/ai_provider_settings_section.dart': 1,
-  'lib/src/pages/implementations/ai_web_knowledge_sites_section.dart': 1,
-  'lib/src/pages/implementations/alist_site_settings_section.dart': 1,
-  'lib/src/pages/implementations/anki_settings_page.dart': 1,
-  'lib/src/pages/implementations/audiobookshelf_server_settings_section.dart':
-      1,
-  'lib/src/pages/implementations/browse/apple/apple_browse_layout.part.dart': 1,
-  'lib/src/pages/implementations/browse_page.dart': 3,
-  'lib/src/pages/implementations/browser_extension_page.dart': 1,
-  'lib/src/pages/implementations/discovery_source_settings_section.dart': 1,
-  'lib/src/pages/implementations/download_location_section.dart': 1,
-  'lib/src/pages/implementations/galgame_detail_page.dart': 1,
-  'lib/src/pages/implementations/home_ai_agent_panel.dart': 3,
-  'lib/src/pages/implementations/home_dashboard_page.dart': 1,
-  'lib/src/pages/implementations/home_video_page.dart': 1,
-  'lib/src/pages/implementations/kavita/kavita_server_settings_section.dart': 1,
-  'lib/src/pages/implementations/music/apple/apple_music_recommend_layout.part.dart':
-      1,
-  'lib/src/pages/implementations/music/music_now_playing_bar.dart': 1,
-  'lib/src/pages/implementations/music/music_plugin_pages.dart': 1,
-  'lib/src/pages/implementations/opds_server_settings_section.dart': 1,
-  'lib/src/pages/implementations/srs/srs_field_info_page.dart': 1,
-  'lib/src/pages/implementations/srs/srs_history_page.dart': 1,
-  'lib/src/pages/implementations/srs/srs_remote_review_page.dart': 1,
-  'lib/src/pages/implementations/srs/srs_template_editor_page.dart': 2,
-  'lib/src/pages/implementations/tag_filter_sheet.dart': 11,
-  'lib/src/pages/implementations/torrent_settings_section.dart': 1,
-  'lib/src/profile/profile_view_model.dart': 1,
-  'lib/src/second_screen/panel/companion/companion_lookup_tab.dart': 1,
-  'lib/src/second_screen/panel/companion_panel_app.dart': 1,
-  'lib/src/second_screen/panel/game_stream_panel_app.dart': 1,
-};

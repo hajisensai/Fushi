@@ -42,8 +42,14 @@ class _VideoOnlineServicesBannerState extends State<VideoOnlineServicesBanner>
     }
   }
 
+  /// 上次 build 时提醒是否显示：横幅只画这一件事，别的偏好变化不重建。
+  bool _shown = false;
+
   void _preferencesChanged() {
-    if (mounted) setState(() {});
+    if (mounted &&
+        shouldShowVideoOnlineServicesReminder(widget.preferences) != _shown) {
+      setState(() {});
+    }
   }
 
   Future<void> _dismiss() async {
@@ -63,7 +69,8 @@ class _VideoOnlineServicesBannerState extends State<VideoOnlineServicesBanner>
 
   @override
   Widget build(BuildContext context) {
-    if (!shouldShowVideoOnlineServicesReminder(widget.preferences)) {
+    _shown = shouldShowVideoOnlineServicesReminder(widget.preferences);
+    if (!_shown) {
       return const SizedBox.shrink();
     }
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);

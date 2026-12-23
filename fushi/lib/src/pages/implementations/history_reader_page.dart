@@ -29,6 +29,10 @@ class HistoryReaderPage extends BaseHistoryPage {
 /// code.
 class HistoryReaderPageState<T extends BaseHistoryPage>
     extends BaseHistoryPageState {
+  /// 通用回退页：画的是媒体历史与当前来源，都经 AppModel 广播；书架覆盖了这一条。
+  @override
+  AppModelScope get appModelScope => AppModelScope.everything;
+
   /// This variable is true when the [buildPlaceholder] should be shown.
   /// For example, if a certain media type does not have any media items to
   /// show in its history.

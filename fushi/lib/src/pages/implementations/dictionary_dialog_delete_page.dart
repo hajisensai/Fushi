@@ -22,6 +22,9 @@ class DictionaryDialogDeletePage extends BasePage {
 class _DictionaryDialogDeletePageState
     extends BasePageState<DictionaryDialogDeletePage> {
   @override
+  AppModelScope get appModelScope => AppModelScope.handleOnly;
+
+  @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
 

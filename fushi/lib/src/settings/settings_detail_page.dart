@@ -53,6 +53,9 @@ class SettingsDetailPage extends BasePage {
 
 class _SettingsDetailPageState extends BasePageState<SettingsDetailPage>
     with SettingsContextHost<SettingsDetailPage> {
+  @override
+  AppModelScope get appModelScope => AppModelScope.handleOnly;
+
   // 错误 / 调试日志、游戏内查词准入（hook 异步上报）、推荐包下载阶段（BUG-2097）
   // 这些不经 settingsContext.refresh 的外部事件源，由读它们的分组自己订阅
   // （SettingsSection.liveListenable），宿主页不再整页 setState——此前调试日志
