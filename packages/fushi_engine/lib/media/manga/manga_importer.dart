@@ -915,6 +915,8 @@ class MangaImporter {
           target.bookKey,
           () async {
             final MangaPageRelocation? pages;
+            final Map<String, MangaArchivedPage> returnable =
+                await MangaAudioPageUpdates.returnablePages(target.bookKey);
             try {
               pages = await runExclusiveOnMangaJson(
                 p.join(oldDir, MangaStorage.kMangaJsonFileName),
@@ -923,6 +925,7 @@ class MangaImporter {
                       await carryMangaVolumeStateInBackground(
                         oldDir: oldDir,
                         stagedDir: staged,
+                        archived: returnable,
                       );
                   if (!carry.pages.related &&
                       target.kind == MangaRebuildKind.sourceChangedUnrecorded) {

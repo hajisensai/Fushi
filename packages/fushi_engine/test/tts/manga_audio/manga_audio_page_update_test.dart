@@ -25,6 +25,8 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_page_relocation.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_page_update.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_registration.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_renderer.dart'
+    show isMangaRendererFileName;
 import 'package:fushi_engine/tts/manga_audio/manga_audio_retired.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart';
@@ -174,6 +176,23 @@ void main() {
       MangaAnnotationLedgerStore(area(EngineStorageArea.ttsCast));
   CastVoicingStore voicing() =>
       CastVoicingStore(area(EngineStorageArea.ttsCast));
+  MangaRetiredStore retiredStore() => MangaRetiredStore(
+    root: area(EngineStorageArea.ttsCast),
+    audioRoot: area(EngineStorageArea.mangaAudio),
+  );
+  Future<MangaRetiredContent> retiredOf(String key) => retiredStore().load(key);
+
+  /// 退下来的声音：「原来第几页 文件里的声音」。
+  Future<List<String>> retiredSounds(String key) async => <String>[
+    for (final MangaRetiredAudio a in (await retiredOf(key)).audio)
+      '${a.fromPage} ${File(p.join(retiredStore().audioDirectoryFor(key).path, a.file)).readAsStringSync()}',
+  ];
+
+  Future<bool> owesExternal(String key) async =>
+      MangaAudioPageUpdates.owesExternal(
+        key,
+        (await db.getAudiobookByBookKey(key))?.alignmentPath,
+      );
   File ownManifest(String key) =>
       MangaRenderManifest.fileFor(area(EngineStorageArea.mangaAudio), key);
 
@@ -372,7 +391,7 @@ void main() {
       script.pages.map((int k, MangaPageDirective d) => MapEntry(k, d.holdMs)),
       <int, int>{0: 1001, 2: 1002, 3: 1003},
     );
-    expect(script.retired, isEmpty);
+    expect((await retiredOf(key)).pages, isEmpty);
     // mokuro 式的签名按全卷内容算，一定变；留下来的行没有因此整卷过期。
     expect(
       script.freshness(mangaPayloadOcrSignature(payloadOf(await book()))),
@@ -449,9 +468,12 @@ void main() {
       'p0b0',
       'p1b0',
     ]);
-    final MangaRetiredPage retired = script.retired.single;
+    final MangaRetiredPage retired = (await retiredOf(key)).pages.single;
     expect((retired.fromPage, retired.toPage), (1, null));
-    expect(script.retiredStateOf(retired), MangaRetiredState.pageDeleted);
+    expect(
+      MangaRetiredContent.stateOf(retired, script.annotatedPages),
+      MangaRetiredState.pageDeleted,
+    );
     expect(retired.userEditedLines, 1);
     expect(retired.lines.single.line.say, '手改2');
     expect(retired.lines.single.text, '手改2');
@@ -462,10 +484,16 @@ void main() {
       file,
     ))!;
     expect(soundsOf(file, manifest), <String>['0 p0b0 声1', '1 p1b0 声3']);
-    final MangaRetiredAudio audio = manifest.retired.single;
-    expect(audio.key, retired.key);
-    expect(audio.file, startsWith('$kMangaRetiredAudioDirName/'));
-    expect(File(p.join(file.parent.path, audio.file)).readAsStringSync(), '声2');
+    expect((await retiredOf(key)).audio.single.key, retired.key);
+    expect(await retiredSounds(key), <String>['1 声2']);
+    expect(
+      <String>[
+        for (final FileSystemEntity e in file.parent.listSync())
+          p.basename(e.path),
+      ],
+      unorderedEquals(<String>['manifest.json', 'p0b0.m4a', 'p1b0.m4a']),
+      reason: '成品目录里不留退下来的声音',
+    );
     expect(await cuesOf(key), <String>[
       'manga-page-0 字1 声1',
       'manga-page-1 字3 声3',
@@ -490,8 +518,10 @@ void main() {
       'p2b0',
     ]);
     expect(script.annotatedPages, <int>{0, 2});
-    expect(script.pagesAwaitingReannotation, <int>[1]);
-    final MangaRetiredPage retired = script.retired.single;
+    expect((await retiredOf(key)).pagesAwaiting(script.annotatedPages), <int>[
+      1,
+    ]);
+    final MangaRetiredPage retired = (await retiredOf(key)).pages.single;
     expect((retired.fromPage, retired.toPage), (1, 1));
     expect(retired.lines.single.line.say, '手改2');
     expect(script.pages[1]!.holdMs, 1002, reason: '用户给这个位置定的停留留在原位');
@@ -513,9 +543,10 @@ void main() {
     ]);
     await scripts().save(key, script);
     script = await scripts().load(key);
-    expect(script.pagesAwaitingReannotation, isEmpty);
+    final MangaRetiredContent left = await retiredOf(key);
+    expect(left.pagesAwaiting(script.annotatedPages), isEmpty);
     expect(
-      script.retiredStateOf(script.retired.single),
+      MangaRetiredContent.stateOf(left.pages.single, script.annotatedPages),
       MangaRetiredState.reannotated,
     );
 
@@ -523,33 +554,12 @@ void main() {
     page('000.png', 8);
     await scan();
     script = await scripts().load(key);
-    expect(script.retired.single.toPage, 2);
+    expect((await retiredOf(key)).pages.single.toPage, 2);
     expect(script.lines.map((MangaScriptLine l) => l.lineId), <String>[
       'p1b0',
       'p2b0',
       'p3b0',
     ]);
-  });
-
-  test('没有退下来的内容的旧文件照常读，读写一遍不多出键', () {
-    final Map<String, Object?> json = MangaAudioScript(
-      lines: <MangaScriptLine>[
-        MangaScriptLine(
-          page: 0,
-          blocks: const <int>[0],
-          speaker: 'A',
-          kind: CastLineKind.spoken,
-        ),
-      ],
-    ).toJson();
-    expect(json.containsKey('retired'), isFalse);
-    expect(MangaAudioScript.fromJson(json).retired, isEmpty);
-    final Map<String, Object?> manifest = MangaRenderManifest(
-      pageCount: 1,
-      lines: <MangaRenderedLine>[],
-    ).toJson();
-    expect(manifest.containsKey('retired'), isFalse);
-    expect(MangaRenderManifest.fromJson(manifest)!.retired, isEmpty);
   });
 
   test('在任何一步断电，重启后都接着做完，结果与一次做完相同', () async {
@@ -593,11 +603,10 @@ void main() {
       ))!;
       final List<String> state = <String>[
         for (final MangaScriptLine l in script.lines) '${l.lineId} ${l.say}',
-        for (final MangaRetiredPage r in script.retired)
+        for (final MangaRetiredPage r in (await retiredOf(key)).pages)
           'retired ${r.fromPage}->${r.toPage} ${r.lines.single.text}',
         ...soundsOf(file, manifest),
-        for (final MangaRetiredAudio r in manifest.retired)
-          'retired ${r.fromPage} ${File(p.join(file.parent.path, r.file)).readAsStringSync()}',
+        for (final String sound in await retiredSounds(key)) 'retired $sound',
         ...await cuesOf(key),
         '${await AudiobookRepository(db).readPositionMs(key)}',
         ...(await voicing().load(key)).entries.keys,
@@ -649,6 +658,28 @@ void main() {
       );
     }
   }, timeout: const Timeout(Duration(minutes: 5)));
+
+  test('几张一模一样的隔页：前面删一页、后面全部改名，仍按顺序对应，不互相顶替', () async {
+    final EpubBookRow row = await produce(seeds: <int>[1, 9, 9, 2, 9]);
+    final String key = row.bookKey;
+    final MangaAudioScript script = await scripts().load(key);
+    for (int i = 0; i < script.lines.length; i++) {
+      script.lines[i] = script.lines[i].copyWith(say: 'L$i');
+    }
+    await scripts().save(key, script);
+    // 第 1 页删掉，后面的文件顺次改名：002.png 前后都是隔页，同名同内容却不是同一页。
+    page('001.png', 9);
+    page('002.png', 9);
+    page('003.png', 2);
+    page('004.png', 9);
+    imageFile('005.png').deleteSync();
+    await scan();
+    expect(
+      (await scripts().load(key)).lines.map((MangaScriptLine l) => l.say),
+      <String>['L1', 'L2', 'L3', 'L4'],
+    );
+    expect((await retiredOf(key)).pages.single.fromPage, 0);
+  });
 
   test('正在标注 / 生成的卷这一轮不更新、不报失败，忙完下一轮照常更新', () async {
     final EpubBookRow row = await produce(seeds: <int>[1, 2]);
@@ -716,9 +747,18 @@ void main() {
     MangaAudioPageUpdates.debugForgetPending();
     await MangaAudioPageUpdates.settleAll(db);
 
+    expect(await owesExternal(key), isTrue);
+    // 欠着的只是那份清单：台词照样能改，补做时也不能拿旧快照盖回去。
+    final MangaAudioScript edited = await scripts().load(key);
+    edited.lines[0] = edited.lines[0].copyWith(
+      say: 'USER-EDIT',
+      source: TtsCastSource.user,
+    );
+    expect(await scripts().saveIfCurrent(key, edited), isTrue);
     away.renameSync(drive.path);
-    expect(MangaAudioPageUpdates.isBlocked(key), isTrue);
     expect(await MangaAudioPageUpdates.settle(db, key), isTrue);
+    expect(await owesExternal(key), isFalse);
+    expect((await scripts().load(key)).lines.first.say, 'USER-EDIT');
     final MangaRenderManifest manifest = (await MangaRenderManifest.load(
       external,
     ))!;
@@ -728,7 +768,367 @@ void main() {
       'manga-page-1 字1 声1',
       'manga-page-2 字3 声3',
     ]);
+    expect(await retiredSounds(key), <String>['2 声2']);
+  });
+
+  /// 登记着外部清单、已经欠着一次换页（盘接回来了）的一卷。
+  Future<(String, File)> owing() async {
+    final Directory drive = Directory(p.join(tmp.path, 'drive'))..createSync();
+    final File external = File(p.join(drive.path, 'manifest.json'));
+    final EpubBookRow row = await produce(
+      seeds: <int>[1, 2, 3],
+      manifestFile: external,
+    );
+    final Directory away = Directory('${drive.path}-away');
+    drive.renameSync(away.path);
+    page('000.png', 5);
+    imageFile('002.png').deleteSync();
+    await scan();
+    away.renameSync(drive.path);
+    return (row.bookKey, external);
+  }
+
+  test('外部目录写不进去：只有那份清单欠着，演出稿照用；能写了再补上', () async {
+    final (String key, File external) = await owing();
+    // 占着清单的临时文件名，换清单那一步就写不进去（只读目录、断在中途是同一条路）。
+    final Directory wall = Directory('${external.path}.tmp')..createSync();
+    final String before = external.readAsStringSync();
+    expect(await MangaAudioPageUpdates.settle(db, key), isTrue);
+    expect(await MangaAudioPageUpdates.settle(db, key), isTrue);
     expect(MangaAudioPageUpdates.isBlocked(key), isFalse);
+    expect(await owesExternal(key), isTrue);
+    expect(external.readAsStringSync(), before, reason: '清单还是完整的旧版');
+    final MangaAudioScript script = await scripts().load(key);
+    expect(await scripts().saveIfCurrent(key, script), isTrue);
+
+    wall.deleteSync();
+    expect(await MangaAudioPageUpdates.settle(db, key), isTrue);
+    expect(await owesExternal(key), isFalse);
+    final MangaRenderManifest manifest = (await MangaRenderManifest.load(
+      external,
+    ))!;
+    expect(soundsOf(external, manifest), <String>['1 p1b0 声1', '2 p2b0 声3']);
+    expect(await retiredSounds(key), <String>['1 声2']);
+  });
+
+  test('外部清单补到任何一步断电，重启后结果都一样', () async {
+    Future<(List<String>, List<String>)> run(int? cutAt) async {
+      final (String key, File external) = await owing();
+      await AudiobookRepository(
+        db,
+      ).updatePositionMs(bookKey: key, positionMs: 2400);
+      final List<String> steps = <String>[];
+      MangaAudioPageUpdates.debugOnStep = (String step) async {
+        steps.add(step);
+        if (cutAt != null && steps.length > cutAt) throw const _PowerCut();
+      };
+      await MangaAudioPageUpdates.settle(db, key);
+      MangaAudioPageUpdates.debugOnStep = null;
+      MangaAudioPageUpdates.debugForgetPending();
+      await MangaAudioPageUpdates.settleAll(db);
+      expect(await owesExternal(key), isFalse);
+      final MangaRenderManifest manifest = (await MangaRenderManifest.load(
+        external,
+      ))!;
+      final List<String> state = <String>[
+        ...soundsOf(external, manifest),
+        ...await retiredSounds(key),
+        ...await cuesOf(key),
+        '${await AudiobookRepository(db).readPositionMs(key)}',
+        for (final FileSystemEntity e in external.parent.listSync())
+          p.basename(e.path),
+      ];
+      for (final EpubBookRow row in await db.getAllEpubBooks()) {
+        await db.deleteEpubBook(row.bookKey);
+      }
+      await db.customStatement('DELETE FROM source_entries');
+      await db.customStatement('DELETE FROM audio_cues');
+      await db.customStatement('DELETE FROM audiobooks');
+      MangaAudioPageUpdates.debugForgetPending();
+      for (final String dir in <String>[
+        'lib/Vol 1',
+        'books',
+        'tts_cast',
+        'manga_audio',
+        'drive',
+      ]) {
+        final Directory d = Directory(p.join(tmp.path, dir));
+        if (d.existsSync()) d.deleteSync(recursive: true);
+      }
+      return (state, steps);
+    }
+
+    final (List<String> whole, List<String> steps) = await run(null);
+    expect(whole, contains('1400'));
+    expect(steps, contains('external-replaced'));
+    for (int cut = 0; cut < steps.length; cut++) {
+      expect((await run(cut)).$1, whole, reason: '断在 $cut（${steps[cut]}）');
+    }
+  }, timeout: const Timeout(Duration(minutes: 5)));
+
+  test('欠着的那份外部清单已经不是登记的了：不再补，也不再动它', () async {
+    final (String key, File external) = await owing();
+    final String before = external.readAsStringSync();
+    await AudiobookRepository(db).replaceAlignment(
+      bookKey: key,
+      format: kMangaAlignmentFormat,
+      path: rootRegistry.toStored(ownManifest(key).absolute.path),
+    );
+    expect(await MangaAudioPageUpdates.settle(db, key), isTrue);
+    expect(external.readAsStringSync(), before);
+    expect(
+      area(EngineStorageArea.ttsCast).listSync().whereType<Directory>(),
+      isEmpty,
+    );
+  });
+
+  test('外部目录里碰巧同名的无关音频不覆盖、不删', () async {
+    final Directory drive = Directory(p.join(tmp.path, 'drive'))..createSync();
+    final File external = File(p.join(drive.path, 'manifest.json'));
+    await produce(seeds: <int>[1, 2], manifestFile: external);
+    final File mine = File(p.join(drive.path, 'p2b0.m4a'))
+      ..writeAsStringSync('用户自己的');
+    page('000.png', 5);
+    await scan();
+    expect(mine.readAsStringSync(), '用户自己的');
+    final MangaRenderManifest manifest = (await MangaRenderManifest.load(
+      external,
+    ))!;
+    expect(soundsOf(external, manifest), <String>['1 p1b0 声1', '2 p2b0 声2']);
+    for (final MangaRenderedLine l in manifest.lines) {
+      expect(
+        isMangaRendererFileName(l.file, <String>{l.lineId}),
+        isTrue,
+        reason: '${l.file} 之后还得认得出是 app 写的',
+      );
+    }
+  });
+
+  test('拷贝落位拷到一半被杀：还原回旧目录后产物不动，下一轮扫描再更新', () async {
+    final EpubBookRow row = await produce(seeds: <int>[1, 2, 3]);
+    final String key = row.bookKey;
+    final Directory live = Directory(
+      rootRegistry.localPathOrEmpty(row.extractDir),
+    );
+    final String oldJson = jsonOf(row).readAsStringSync();
+    // 新版本备好、日志写下，落位走「拷贝 + 删源」，在拷完之前进程没了。
+    final Directory staged = Directory(p.join(live.parent.path, '.tmp-1-0'))
+      ..createSync();
+    final String pages = p.posix.dirname(payloadOf(row).images.first.url);
+    page('004.png', 3);
+    page('003.png', 2);
+    page('002.png', 9);
+    for (final String name in <String>[
+      '001.png',
+      '002.png',
+      '003.png',
+      '004.png',
+    ]) {
+      final File to = File(p.join(staged.path, pages, name))
+        ..parent.createSync(recursive: true);
+      imageFile(name).copySync(to.path);
+    }
+    File(p.join(staged.path, 'manga.json')).writeAsStringSync(
+      jsonEncode(
+        mangaPayloadToJson(
+          MokuroPayload(
+            images: <MokuroImage>[
+              for (int i = 1; i <= 4; i++)
+                MokuroImage(
+                  url: p.posix.join(pages, '00$i.png'),
+                  size: const MokuroSize(9, 12),
+                  blocks: const <MokuroBlock>[],
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final MangaVolumeCarry carry = carryMangaVolumeState(
+      oldDir: live.path,
+      stagedDir: staged.path,
+    );
+    expect(carry.pages.newIndexOfOld, <int>[0, 2, 3]);
+    await MangaAudioPageUpdates.guarded<void>(
+      db,
+      key,
+      () => MangaAudioPageUpdates.begin(
+        db,
+        bookKey: key,
+        stagedDir: staged.path,
+        carry: carry,
+      ),
+    );
+    live.renameSync('${live.path}.bak-1700000000000');
+    live.createSync();
+    File(
+      p.join(live.path, EpubStorage.kIncompleteMarkerFileName),
+    ).writeAsStringSync('');
+    // 标记先拷过来了，manga.json 还没有。
+    File(
+      p.join(staged.path, '.manga-audio-pages'),
+    ).copySync(p.join(live.path, '.manga-audio-pages'));
+
+    // 重启：清扫还没跑过。
+    MangaAudioPageUpdates.debugForgetPending();
+    EpubStorage.debugForgetSwept();
+    await MangaAudioPageUpdates.adoptAll();
+    expect(MangaAudioPageUpdates.isBlocked(key), isTrue);
+    await MangaAudioPageUpdates.settleAll(db);
+    expect(jsonOf(row).readAsStringSync(), oldJson, reason: '旧目录还原回来了');
+    expect(MangaAudioPageUpdates.isBlocked(key), isFalse);
+    expect(
+      (await scripts().load(key)).lines.map((MangaScriptLine l) => l.lineId),
+      <String>['p0b0', 'p1b0', 'p2b0'],
+    );
+    expect((await MangaRenderManifest.load(ownManifest(key)))!.pageCount, 3);
+
+    await scan();
+    expect(
+      (await scripts().load(key)).lines.map((MangaScriptLine l) => l.lineId),
+      <String>['p0b0', 'p2b0', 'p3b0'],
+    );
+  });
+
+  test('半份目录收拾不掉：不下结论，日志留着、这一卷算忙', () async {
+    final EpubBookRow row = await produce(seeds: <int>[1, 2]);
+    final String key = row.bookKey;
+    MangaAudioPageUpdates.debugOnStep = (String step) async {
+      if (step == 'settling') throw const _PowerCut();
+    };
+    page('000.png', 5);
+    await scan();
+    MangaAudioPageUpdates.debugOnStep = null;
+    // 清扫已经跑过了，半份目录还在。
+    final File incomplete = File(
+      p.join(
+        rootRegistry.localPathOrEmpty(row.extractDir),
+        EpubStorage.kIncompleteMarkerFileName,
+      ),
+    )..writeAsStringSync('');
+    await MangaAudioPageUpdates.settleAll(db);
+    expect(MangaAudioPageUpdates.isBlocked(key), isTrue);
+    expect((await scripts().load(key)).lines.first.lineId, 'p0b0');
+    incomplete.deleteSync();
+    await MangaAudioPageUpdates.settleAll(db);
+    expect(MangaAudioPageUpdates.isBlocked(key), isFalse);
+    expect((await scripts().load(key)).lines.first.lineId, 'p1b0');
+  });
+
+  test('图换过又换回原样：旧台词（含手改）与声音自动放回去', () async {
+    final EpubBookRow row = await produce(seeds: <int>[1, 2, 3], engine: 'e1');
+    final String key = row.bookKey;
+    final List<String> cues = await cuesOf(key);
+    page('002.png', 7);
+    await scan();
+    expect((await scripts().load(key)).lines, hasLength(2));
+
+    // 换回来，前面又插了一页。
+    page('002.png', 2);
+    page('000.png', 8);
+    await scan();
+    final MangaAudioScript script = await scripts().load(key);
+    expect(
+      script.lines.map((MangaScriptLine l) => (l.lineId, l.say)),
+      <(String, String?)>[('p1b0', null), ('p2b0', '手改2'), ('p3b0', null)],
+    );
+    expect(script.annotatedPages, <int>{1, 2, 3});
+    expect(payloadOf(await book()).images[2].blocks.single.lines, <String>[
+      '字2',
+    ], reason: '台词锚在当时那一套文字框上');
+    final File file = ownManifest(key);
+    expect(soundsOf(file, (await MangaRenderManifest.load(file))!), <String>[
+      '1 p1b0 声1',
+      '2 p2b0 声2',
+      '3 p3b0 声3',
+    ]);
+    expect(await cuesOf(key), hasLength(cues.length));
+    final MangaRetiredContent left = await retiredOf(key);
+    expect(left.pages, isEmpty);
+    expect(left.audio, isEmpty);
+    expect(retiredStore().audioDirectoryFor(key).existsSync(), isFalse);
+  });
+
+  test('删掉的页又加回来：放回去；那一页的停留也回来', () async {
+    final EpubBookRow row = await produce(seeds: <int>[1, 2, 3]);
+    final String key = row.bookKey;
+    imageFile('002.png').deleteSync();
+    await scan();
+    page('002.png', 2);
+    await scan();
+    final MangaAudioScript script = await scripts().load(key);
+    expect(script.lines.map((MangaScriptLine l) => l.say), <String?>[
+      null,
+      '手改2',
+      null,
+    ]);
+    expect(script.pages[1]!.holdMs, 1002);
+    expect(await cuesOf(key), <String>[
+      'manga-page-0 字1 声1',
+      'manga-page-1 字2 声2',
+      'manga-page-2 字3 声3',
+    ]);
+    expect((await retiredOf(key)).pages, isEmpty);
+  });
+
+  test('那个位置已经有新台词：图换回来也不自动放回旧的', () async {
+    final EpubBookRow row = await produce(seeds: <int>[1, 2, 3], engine: 'e1');
+    final String key = row.bookKey;
+    page('002.png', 7);
+    await scan();
+    final MangaAudioScript script = await scripts().load(key);
+    script.mergeAiPage(1, <MangaScriptLine>[
+      MangaScriptLine(
+        page: 1,
+        blocks: const <int>[0],
+        speaker: 'B',
+        kind: CastLineKind.spoken,
+      ),
+    ]);
+    await scripts().save(key, script);
+    page('002.png', 2);
+    await scan();
+    expect(
+      (await scripts().load(key)).lines.map((MangaScriptLine l) => l.lineId),
+      <String>['p0b0', 'p2b0'],
+    );
+    final MangaRetiredContent kept = await retiredOf(key);
+    expect(kept.pages, hasLength(2));
+    expect(kept.pages.first.lines.single.line.say, '手改2');
+  });
+
+  test('外部清单：页回来时声音放回用户的清单里', () async {
+    final Directory drive = Directory(p.join(tmp.path, 'drive'))..createSync();
+    final File external = File(p.join(drive.path, 'manifest.json'));
+    final EpubBookRow row = await produce(
+      seeds: <int>[1, 2, 3],
+      manifestFile: external,
+    );
+    final String key = row.bookKey;
+    imageFile('002.png').deleteSync();
+    await scan();
+    expect(await retiredSounds(key), <String>['1 声2']);
+    page('002.png', 2);
+    await scan();
+    expect(
+      soundsOf(external, (await MangaRenderManifest.load(external))!),
+      <String>['0 p0b0 声1', '1 p1b0 声2', '2 p2b0 声3'],
+    );
+    expect((await retiredOf(key)).pages, isEmpty);
+  });
+
+  test('退下来的内容与演出稿、成品目录无关：那两份整份换掉也还在', () async {
+    final EpubBookRow row = await produce(seeds: <int>[1, 2, 3]);
+    final String key = row.bookKey;
+    page('002.png', 7);
+    await scan();
+    await scripts().save(key, MangaAudioScript());
+    ownManifest(key).parent.deleteSync(recursive: true);
+    expect((await retiredOf(key)).pages.single.lines.single.line.say, '手改2');
+    expect(await retiredSounds(key), <String>['1 声2']);
+    await retiredStore().discard(key, (await retiredOf(key)).pages.single.key);
+    expect((await retiredOf(key)).pages, isEmpty);
+    expect(retiredStore().audioDirectoryFor(key).existsSync(), isFalse);
   });
 
   test('外部清单里用户自己起的文件名不改，编号也不改，只换页号', () {
@@ -759,15 +1159,16 @@ void main() {
         ),
         oldOcrSignature: 'a',
         newOcrSignature: 'b',
-        retiredPageBlocks: const <int, List<String>>{},
       ),
-      ownsDirectory: false,
+      product: MangaAudioProduct.external,
+      external: 'x',
     );
-    expect(r.moves, isEmpty);
+    expect(r.renames, isEmpty);
     expect(
       (r.manifest.lines.single.lineId, r.manifest.lines.single.page),
       ('cut-0', 1),
     );
-    expect(r.manifest.retired.single.file, 'voices/1.wav');
+    expect(r.retired.single.file, 'u/external/1.wav');
+    expect(r.retiring.single, (from: 'voices/1.wav', to: 'u/external/1.wav'));
   });
 }

@@ -19,7 +19,6 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:fushi_engine/tts/manga_audio/manga_audio_retired.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_timeline.dart';
 
@@ -77,7 +76,6 @@ const Set<String> kMangaRenderManifestKeys = <String>{
   'cont',
   'lines',
   'pages',
-  'retired',
 };
 
 /// 清单 `pages` 里每页指令 app 自己读写的键（`MangaPageDirective.toJson`）；别的键见
@@ -298,9 +296,7 @@ class MangaRenderManifest {
     Map<String, Object?>? extras,
     Map<String, Map<String, Object?>>? lineExtras,
     Map<int, Map<String, Object?>>? pageExtras,
-    List<MangaRetiredAudio>? retired,
   }) : pages = pages ?? <int, MangaPageDirective>{},
-       retired = retired ?? <MangaRetiredAudio>[],
        pageExtras = pageExtras == null
            ? const <int, Map<String, Object?>>{}
            : Map<int, Map<String, Object?>>.unmodifiable(
@@ -345,10 +341,6 @@ class MangaRenderManifest {
 
   /// 生成时的逐页指令快照。
   final Map<int, MangaPageDirective> pages;
-
-  /// 卷就地更新时退下来的声音（图换过 / 被删掉的页）：不进 [lines]，所以不播、不登记、
-  /// 不算时长；整卷重跑也原样带到新清单（见 `manga_audio_retired.dart`）。
-  final List<MangaRetiredAudio> retired;
 
   /// 生成时演出稿的 OCR 签名。
   final String? engineSignature;
@@ -430,11 +422,20 @@ class MangaRenderManifest {
       for (final MapEntry<int, MangaPageDirective> e in pages.entries)
         '${e.key}': _withExtras(e.value.toJson(), pageExtras[e.key]),
     },
-    if (retired.isNotEmpty)
-      'retired': <Object?>[
-        for (final MangaRetiredAudio r in retired) r.toJson(),
-      ],
   }, extras);
+
+  /// 同一份清单，顶层多一个 app 不认识的键 [key]（随 [extras] 原样写回）。
+  MangaRenderManifest withExtra(String key, Object value) =>
+      MangaRenderManifest(
+        pageCount: pageCount,
+        lines: lines,
+        pages: pages,
+        engineSignature: engineSignature,
+        continuous: continuous,
+        extras: <String, Object?>{...extras, key: value},
+        lineExtras: lineExtras,
+        pageExtras: pageExtras,
+      );
 
   /// 第 [index] 句在清单文件里的完整一行（含 app 不认识的字段）。
   Map<String, Object?> rowJson(int index) =>
@@ -493,7 +494,6 @@ class MangaRenderManifest {
         }
       }
     }
-    final Object? retired = raw['retired'];
     int prev = 0;
     for (final MangaRenderedLine l in parsed) {
       if (l.page < prev || l.page >= count) return null;
@@ -508,11 +508,6 @@ class MangaRenderManifest {
       lineExtras: lineExtras,
       pageExtras: pageExtras,
       pages: directives,
-      retired: <MangaRetiredAudio>[
-        if (retired is List)
-          for (final Object? r in retired)
-            if (MangaRetiredAudio.fromJson(r) case final MangaRetiredAudio a) a,
-      ],
     );
   }
 

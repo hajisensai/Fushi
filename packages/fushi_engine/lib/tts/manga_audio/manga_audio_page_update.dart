@@ -4,18 +4,22 @@
 /// 页表（书目录里的 `manga.json`）与有声产物（演出稿、两份账本、成品清单、几百个音频文件
 /// 名、库里的 cue）不在一处，换不出一个原子操作来。所以先写一份日志，再照着它做：
 ///
-/// 1. **换目录之前**写下日志（[_State.planned]：旧页 → 新页、两版 OCR 签名、退下来的页的
-///    原文），并在备好的新目录里放一个带更新 id 的标记文件。之后进程死在哪里都分得清：
-///    现在的书目录带着这个标记 = 目录换成了，接着做；不带 = 没换成，日志作废，产物没动过。
-/// 2. **换目录之后**按旧产物算出新产物，全部先写进日志目录（[_State.prepared]）；再挪音频
-///    （先全部挪到一边 [_State.parked]，再落到新名——插一页会让后面整串互相占着对方的旧
-///    名）；最后换清单、演出稿、账本与库里的登记。每一步重放一遍结果都一样。
+/// 1. **换目录之前**写下日志（[_State.planned]：旧页 → 新页、两版 OCR 签名、内容变了的页的
+///    原样），并在备好的新目录里放一个带更新 id 的标记文件。之后进程死在哪里都分得清：现在
+///    的书目录带着这个标记 = 目录换成了，接着做；不带 = 没换成，日志作废，产物没动过。目录
+///    落位可能退回逐文件拷贝，拷到一半的目录、等着还原的旧目录都不算数——先等导入残留的
+///    清扫把它收拾好（[EpubImporter.ensureImportResidueSwept]），还没好就留着日志不下结论。
+/// 2. **换目录之后**按旧产物算出新产物，全部先写进日志目录，日志记明这一轮做出了哪几份
+///    （[_State.prepared]，[_Journal.outputs] / [_Journal.files]）；再拷走要留住的声音，挪
+///    音频（先全部挪到一边 [_State.parked]，再落到新名——插一页会让后面整串互相占着对方的
+///    旧名）；最后换清单、演出稿、账本与库里的登记。每一步重放一遍结果都一样。
 /// 3. 做完删日志。日志还在的卷一律当成忙着（[isBlocked]），标注、生成、播放都不碰它；
 ///    启动时 [settleAll]、播放前 [settle]、下一次更新前都会接着做完。
 ///
-/// 外部导入的清单在用户自己的目录里，可能在一块没接上的盘上：别的产物照常做完，只把这一份
-/// 记成欠着（[_State.external]），不挡这一卷的标注与生成，盘接回来后播放前补上；期间又更新
-/// 过就把几次换页合成一次补。
+/// 外部导入的清单不在这份日志里：它在用户自己的目录里，可能在一块没接上、或者只读的盘上，
+/// 不能让它拖住演出稿与 app 自己的成品。它单独记一份「欠着哪几次换页」（[_ExternalDebt]），
+/// 补得上就补，补不上（读不到、写不进、断在中途）就继续欠着，只有播放这份清单要等它
+/// （[owesExternal]）。用户目录里的文件只新增、不改名也不删：清单原子换掉的那一刻才生效。
 library;
 
 import 'dart:convert';
@@ -27,6 +31,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/epub/epub_importer.dart';
+import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/media/manga/manga_volume_update.dart';
@@ -35,6 +41,9 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_ledger.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_page_relocation.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_registration.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_render_plan.dart'
+    show kMangaLocalAudioDirName;
+import 'package:fushi_engine/tts/manga_audio/manga_audio_retired.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_volume_gate.dart';
 
@@ -64,91 +73,108 @@ enum _State {
 
   /// 音频全挪到一边了，还没（全部）落到新名。
   parked,
-
-  /// 别的都做完了，只欠一份现在读不到的外部清单。
-  external,
 }
 
-/// 一份成品清单是哪一种（日志里的键，也是日志目录里新清单的文件名）。
-enum _Product { audio, drama, external }
+/// 按页号记的一份文件（清单以外的）；枚举名就是日志目录里新内容的文件名。
+enum _Output { script, annotate, voicing }
+
+/// 一份成品里要动的音频（见 [MangaManifestRelocation]）。
+class _Files {
+  const _Files({
+    required this.renames,
+    required this.retiring,
+    required this.restoring,
+  });
+
+  final List<MangaAudioFileMove> renames;
+  final List<MangaAudioFileMove> retiring;
+  final List<MangaAudioFileMove> restoring;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'rename': _encode(renames),
+    'retire': _encode(retiring),
+    'restore': _encode(restoring),
+  };
+
+  static List<Object?> _encode(List<MangaAudioFileMove> moves) => <Object?>[
+    for (final MangaAudioFileMove m in moves) <String>[m.from, m.to],
+  ];
+
+  static _Files fromJson(Object? raw) {
+    List<MangaAudioFileMove> moves(Object? list) => <MangaAudioFileMove>[
+      for (final Object? m in list! as List<Object?>)
+        if (m case [final String from, final String to]) (from: from, to: to),
+    ];
+    if (raw case {
+      'rename': final Object rename,
+      'retire': final Object retire,
+      'restore': final Object restore,
+    }) {
+      return _Files(
+        renames: moves(rename),
+        retiring: moves(retire),
+        restoring: moves(restore),
+      );
+    }
+    throw const FormatException('not a manga audio file plan');
+  }
+}
 
 class _Journal {
   const _Journal({
     required this.bookKey,
     required this.state,
     required this.change,
-    this.externalChange,
-    this.externalManifest,
-    this.externalOwed = false,
-    this.moves = const <_Product, List<MangaAudioFileMove>>{},
+    this.outputs = const <_Output>{},
+    this.files = const <MangaAudioProduct, _Files>{},
     this.registered,
     this.positionMs = 0,
-    this.prior,
+    this.restored = const <String, int>{},
   });
 
   final String bookKey;
   final _State state;
   final MangaAudioPageChange change;
 
-  /// 外部清单要按哪次换页改（之前欠着的与这次合成的）；null = 就是 [change]。
-  final MangaAudioPageChange? externalChange;
+  /// 这一轮算出了哪几份新内容：换上去的只有它们（和 [files] 里的清单、退下来的那一份）。
+  final Set<_Output> outputs;
 
-  /// 外部清单的路径（库里的逻辑路径文本）。
-  final String? externalManifest;
+  /// app 自己的成品里要动的音频；有条目 = 这一轮算出了那份成品的新清单。
+  final Map<MangaAudioProduct, _Files> files;
 
-  /// 这一轮外部清单读不到，做完别的转成 [_State.external]。
-  final bool externalOwed;
-
-  final Map<_Product, List<MangaAudioFileMove>> moves;
-
-  /// 库里登记着的是哪一份；null = 没登记（或登记的那份这次没换）。
-  final _Product? registered;
+  /// 库里登记着的是哪一份；null = 没登记、登记的是外部清单、或登记的那份这次没换。
+  final MangaAudioProduct? registered;
 
   /// 换完以后的续听位置（算好存下：重放时旧 cue 已经不在了，不能再算）。
   final int positionMs;
 
-  /// 换目录没成时要放回去的上一份日志（欠着外部清单的那份）。
-  final Map<String, Object?>? prior;
+  /// 这一轮放回去的页（[MangaScriptRelocation.restored]）。
+  final Map<String, int> restored;
 
-  _Journal copyWith({
-    _State? state,
-    MangaAudioPageChange? externalChange,
-    String? externalManifest,
-    bool? externalOwed,
-    Map<_Product, List<MangaAudioFileMove>>? moves,
-    _Product? registered,
-    int? positionMs,
-  }) => _Journal(
+  _Journal parked() => _Journal(
     bookKey: bookKey,
-    state: state ?? this.state,
+    state: _State.parked,
     change: change,
-    externalChange: externalChange ?? this.externalChange,
-    externalManifest: externalManifest ?? this.externalManifest,
-    externalOwed: externalOwed ?? this.externalOwed,
-    moves: moves ?? this.moves,
-    registered: registered ?? this.registered,
-    positionMs: positionMs ?? this.positionMs,
-    prior: prior,
+    outputs: outputs,
+    files: files,
+    registered: registered,
+    positionMs: positionMs,
+    restored: restored,
   );
 
   Map<String, Object?> toJson() => <String, Object?>{
-    'v': 1,
+    'v': 2,
     'book': bookKey,
     'state': state.name,
     'change': change.toJson(),
-    if (externalChange != null) 'externalChange': externalChange!.toJson(),
-    if (externalManifest != null) 'externalManifest': externalManifest,
-    if (externalOwed) 'externalOwed': true,
-    'moves': <String, Object?>{
-      for (final MapEntry<_Product, List<MangaAudioFileMove>> e
-          in moves.entries)
-        e.key.name: <Object?>[
-          for (final MangaAudioFileMove m in e.value) <String>[m.from, m.to],
-        ],
+    'outputs': <String>[for (final _Output o in outputs) o.name],
+    'files': <String, Object?>{
+      for (final MapEntry<MangaAudioProduct, _Files> e in files.entries)
+        e.key.name: e.value.toJson(),
     },
     if (registered != null) 'registered': registered!.name,
     'position': positionMs,
-    if (prior != null) 'prior': prior,
+    'restored': restored,
   };
 
   static _Journal fromJson(Object? raw) {
@@ -156,51 +182,139 @@ class _Journal {
       'book': final String book,
       'state': final String state,
       'change': final Object change,
-      'moves': final Map<Object?, Object?> moves,
+      'outputs': final List<Object?> outputs,
+      'files': final Map<Object?, Object?> files,
       'position': final int position,
+      'restored': final Map<Object?, Object?> restored,
     }) {
       final Object? registered = raw['registered'];
-      final Object? prior = raw['prior'];
       return _Journal(
         bookKey: book,
         state: _State.values.byName(state),
         change: MangaAudioPageChange.fromJson(change),
-        externalChange: raw['externalChange'] == null
-            ? null
-            : MangaAudioPageChange.fromJson(raw['externalChange']),
-        externalManifest: raw['externalManifest'] as String?,
-        externalOwed: raw['externalOwed'] == true,
-        moves: <_Product, List<MangaAudioFileMove>>{
-          for (final MapEntry<Object?, Object?> e in moves.entries)
-            _Product.values.byName('${e.key}'): <MangaAudioFileMove>[
-              for (final Object? m in e.value! as List<Object?>)
-                if (m case [final String from, final String to])
-                  (from: from, to: to),
-            ],
+        outputs: <_Output>{
+          for (final Object? o in outputs) _Output.values.byName('$o'),
+        },
+        files: <MangaAudioProduct, _Files>{
+          for (final MapEntry<Object?, Object?> e in files.entries)
+            MangaAudioProduct.values.byName('${e.key}'): _Files.fromJson(
+              e.value,
+            ),
         },
         registered: registered is String
-            ? _Product.values.byName(registered)
+            ? MangaAudioProduct.values.byName(registered)
             : null,
         positionMs: position,
-        prior: prior is Map
-            ? <String, Object?>{
-                for (final MapEntry<Object?, Object?> e in prior.entries)
-                  '${e.key}': e.value,
-              }
-            : null,
+        restored: _pageMap(restored),
       );
     }
     throw const FormatException('not a manga audio page journal');
   }
 }
 
+Map<String, int> _pageMap(Map<Object?, Object?> raw) => <String, int>{
+  for (final MapEntry<Object?, Object?> e in raw.entries)
+    '${e.key}': e.value! as int,
+};
+
+/// 外部清单欠着的一次换页，连同那次放回去的页（[MangaScriptRelocation.restored]）。
+typedef _OwedChange = ({
+  MangaAudioPageChange change,
+  Map<String, int> restored,
+});
+
+/// 外部清单正在补的一次换页。[id] 是哪一次；[positionMs] 是补完的续听位置——清单已经换了
+/// （它自己带着那次换页的 id）、库里还没跟上时断电，重放时旧 cue 已经对不上清单，只能从这里
+/// 取；[created] 是这一次往用户目录里新增的文件名：清单没换成就全是没人用的，重来之前先删掉。
+typedef _ExternalStep = ({String id, int positionMs, List<String> created});
+
+/// 一份外部清单还没跟上的几次换页，按先后。
+class _ExternalDebt {
+  const _ExternalDebt({
+    required this.bookKey,
+    required this.manifest,
+    required this.owed,
+    this.done,
+  });
+
+  final String bookKey;
+
+  /// 外部清单的路径（库里的逻辑路径文本）。
+  final String manifest;
+
+  final List<_OwedChange> owed;
+
+  /// 正在补的那一次，动用户目录之前记下；见 [_ExternalStep]。
+  final _ExternalStep? done;
+
+  /// 外部清单顶层记着它已经换到哪一次换页的键。
+  static const String _epochKey = 'pageEpoch';
+
+  _ExternalDebt copyWith({List<_OwedChange>? owed, _ExternalStep? done}) =>
+      _ExternalDebt(
+        bookKey: bookKey,
+        manifest: manifest,
+        owed: owed ?? this.owed,
+        done: done ?? this.done,
+      );
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'v': 1,
+    'book': bookKey,
+    'manifest': manifest,
+    'owed': <Object?>[
+      for (final _OwedChange e in owed)
+        <String, Object?>{'change': e.change.toJson(), 'restored': e.restored},
+    ],
+    if (done case final _ExternalStep d)
+      'step': <String, Object?>{
+        'id': d.id,
+        'position': d.positionMs,
+        'created': d.created,
+      },
+  };
+
+  static _ExternalDebt fromJson(Object? raw) {
+    if (raw case {
+      'book': final String book,
+      'manifest': final String manifest,
+      'owed': final List<Object?> owed,
+    }) {
+      return _ExternalDebt(
+        bookKey: book,
+        manifest: manifest,
+        done: switch (raw['step']) {
+          {
+            'id': final String id,
+            'position': final int position,
+            'created': final List<Object?> created,
+          } =>
+            (id: id, positionMs: position, created: created.cast<String>()),
+          _ => null,
+        },
+        owed: <_OwedChange>[
+          for (final Object? e in owed)
+            if (e case {
+              'change': final Object change,
+              'restored': final Map<Object?, Object?> restored,
+            })
+              (
+                change: MangaAudioPageChange.fromJson(change),
+                restored: _pageMap(restored),
+              ),
+        ],
+      );
+    }
+    throw const FormatException('not a manga audio external debt');
+  }
+}
+
 abstract final class MangaAudioPageUpdates {
-  /// 日志目录：`<tts_cast>/<sha1(书键)>.manga-pages/`（日志 + 算好的新产物）。
+  /// 日志目录：`<tts_cast>/<sha1(书键)>.manga-pages/`（日志 + 算好的新产物 + 欠着的外部清单）。
   static const String _workSuffix = '.manga-pages';
   static const String _journalName = 'journal.json';
-  static const String _scriptName = 'script.json';
-  static const String _annotateName = 'annotate.json';
-  static const String _voicingName = 'voicing.json';
+  static const String _debtName = 'external.json';
+  static const String _retiredName = 'retired.json';
 
   /// 新书目录里的标记文件：内容是更新 id。
   static const String _markerName = '.manga-audio-pages';
@@ -208,8 +322,15 @@ abstract final class MangaAudioPageUpdates {
   /// 成品目录里音频改名途中暂放的子目录。
   static const String _parkingName = '_moving';
 
+  /// app 自己的成品。
+  static const List<MangaAudioProduct> _own = <MangaAudioProduct>[
+    MangaAudioProduct.audio,
+    MangaAudioProduct.drama,
+  ];
+
   static final Set<String> _claimed = <String>{};
   static final Map<String, _Journal> _pending = <String, _Journal>{};
+  static final Map<String, _ExternalDebt> _debts = <String, _ExternalDebt>{};
 
   /// 每走完一步叫一次（测试据此在任意一步「断电」）。
   @visibleForTesting
@@ -220,25 +341,31 @@ abstract final class MangaAudioPageUpdates {
   static void debugForgetPending() {
     _claimed.clear();
     _pending.clear();
+    _debts.clear();
   }
 
   /// 这一卷的有声产物现在碰不得：正在换页号，或上一次没换完。
-  static bool isBlocked(String bookKey) {
-    if (_claimed.contains(bookKey)) return true;
-    final _Journal? journal = _pending[bookKey];
-    return journal != null &&
-        (journal.state != _State.external || _externalIsBack(journal));
+  static bool isBlocked(String bookKey) =>
+      _claimed.contains(bookKey) || _pending.containsKey(bookKey);
+
+  /// 演出稿正等着被换好页号的那一份替掉：这时写进去的改动会被盖掉，存盘一律拒绝。
+  static bool holdsScript(String bookKey) => _pending.containsKey(bookKey);
+
+  /// 库里登记的 [manifest]（`Audiobooks.alignmentPath`）是一份还没跟上换页的外部清单：它的
+  /// 页号、cue 都是旧版本的，不能播也不能改。
+  static bool owesExternal(String bookKey, StoredPath? manifest) {
+    final _ExternalDebt? debt = _debts[bookKey];
+    return debt != null && debt.manifest == manifest?.encode();
   }
 
-  /// 演出稿正等着被换好页号的那一份替掉：这时写进去的改动会被盖掉，存盘一律拒绝。只欠外部
-  /// 清单时演出稿早就换完了，不算。
-  static bool holdsScript(String bookKey) {
-    final _Journal? journal = _pending[bookKey];
-    return journal != null && journal.state != _State.external;
-  }
+  /// 以前退下来、可能随新版本原样回来的页（给 `carryMangaVolumeState`）。
+  static Future<Map<String, MangaArchivedPage>> returnablePages(
+    String bookKey,
+  ) async => (await (await _retiredStore()).load(bookKey)).returnable;
 
-  static bool _externalIsBack(_Journal journal) =>
-      _externalFile(journal)?.existsSync() ?? false;
+  /// 这一卷最近一次换页号的身份（[MangaRetiredContent.epoch]）。
+  static Future<String?> epochOf(String bookKey) async =>
+      (await (await _retiredStore()).load(bookKey)).epoch;
 
   /// 占住 [bookKey] 这一卷跑 [body]（换页表的整段）：宿主说它在标注 / 生成 / 导入导出，或
   /// 别处正在换它，就抛 [MangaAudioVolumeBusyException]，什么都不做。上一次没换完的先补完，
@@ -281,18 +408,11 @@ abstract final class MangaAudioPageUpdates {
     }
     if (!await _hasProducts(db, bookKey)) return;
     final String id = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
-    final _Journal? owed = _pending[bookKey];
-    final MangaAudioPageChange change = MangaAudioPageChange.of(id, carry);
     await _write(
       _Journal(
         bookKey: bookKey,
         state: _State.planned,
-        change: change,
-        externalChange: (owed?.externalChange ?? owed?.change)?.followedBy(
-          change,
-        ),
-        externalManifest: owed?.externalManifest,
-        prior: owed?.toJson(),
+        change: MangaAudioPageChange.of(id, carry),
       ),
     );
     await _step('planned');
@@ -309,13 +429,14 @@ abstract final class MangaAudioPageUpdates {
     }
   }
 
-  /// 播放 / 读成品之前：这一卷没有没换完的页号，或当场补完了，返回 true。
+  /// 播放 / 读成品之前：这一卷没有没换完的页号，或当场补完了，返回 true。欠着的外部清单
+  /// 顺便补一次，补不上不影响返回值（见 [owesExternal]）。
   static Future<bool> settle(FushiDatabase db, String bookKey) async {
-    if (!isBlocked(bookKey)) return true;
+    if (!isBlocked(bookKey) && !_debts.containsKey(bookKey)) return true;
     try {
       await guarded<void>(db, bookKey, () async {});
     } on MangaAudioVolumeBusyException {
-      return false;
+      return !isBlocked(bookKey);
     } on Object catch (e, stack) {
       engineLog.log('MangaAudioPageUpdates.settle', e, stack);
       return false;
@@ -323,32 +444,27 @@ abstract final class MangaAudioPageUpdates {
     return !isBlocked(bookKey);
   }
 
-  /// 进程启动时：接着做完上次中断的。先把盘上的日志全部认下（从这一刻起这些卷就当忙着），
-  /// 再逐卷补。补不完的留到播放前 / 下一次更新 / 下次启动。
-  static Future<void> settleAll(FushiDatabase db) async {
-    final Directory root = await enginePaths.areaDirectory(
-      EngineStorageArea.ttsCast,
-    );
+  /// 进程启动时、任何标注 / 生成 / 播放 / 扫描之前：把盘上没做完的日志全部认下，从这一刻起
+  /// 这些卷就当忙着。只列一次目录，不做换页。
+  static Future<void> adoptAll() async {
+    final Directory root = (await _workDir('')).parent;
     if (!await root.exists()) return;
-    final List<String> found = <String>[];
     for (final FileSystemEntity e in await root.list().toList()) {
       if (e is! Directory || !e.path.endsWith(_workSuffix)) continue;
-      final File file = File(p.join(e.path, _journalName));
       try {
-        if (!await file.exists()) {
-          await _deleteWorkDir(e);
-          continue;
-        }
-        final _Journal journal = _Journal.fromJson(
-          jsonDecode(await file.readAsString()),
-        );
-        _pending[journal.bookKey] = journal;
-        found.add(journal.bookKey);
+        await _adoptFrom(e);
+        await _tidy(e);
       } on Object catch (err, stack) {
-        engineLog.log('MangaAudioPageUpdates.settleAll', err, stack);
+        engineLog.log('MangaAudioPageUpdates.adoptAll', err, stack);
       }
     }
-    for (final String bookKey in found) {
+  }
+
+  /// 接着做完上次中断的（先 [adoptAll]）。要等导入残留清扫完，可能慢，界面启动不等它。
+  /// 补不完的留到播放前 / 下一次更新 / 下次启动。
+  static Future<void> settleAll(FushiDatabase db) async {
+    await adoptAll();
+    for (final String bookKey in <String>{..._pending.keys, ..._debts.keys}) {
       await settle(db, bookKey);
     }
   }
@@ -356,51 +472,48 @@ abstract final class MangaAudioPageUpdates {
   // ── 照日志做 ──
 
   static Future<void> _settle(FushiDatabase db, String bookKey) async {
-    _Journal? journal = _pending[bookKey] ?? await _adopt(bookKey);
-    if (journal == null) return;
+    if (!_pending.containsKey(bookKey) && !_debts.containsKey(bookKey)) {
+      // 盘上有、本进程还不知道（[adoptAll] 还没扫到）：认下来，免得新的一次换页把它盖掉。
+      await _adoptFrom(await _workDir(bookKey));
+    }
+    if (_pending[bookKey] case final _Journal journal) {
+      await _settleJournal(db, journal);
+    }
+    if (_debts[bookKey] case final _ExternalDebt debt) {
+      try {
+        await _settleExternal(db, debt);
+      } on Object catch (e, stack) {
+        // 盘不在、只读、断在中途：继续欠着。用户目录里的清单还是换之前那一份，完整可用。
+        engineLog.log('MangaAudioPageUpdates.external', e, stack);
+      }
+    }
+  }
+
+  static Future<void> _settleJournal(FushiDatabase db, _Journal journal) async {
+    final String bookKey = journal.bookKey;
     await _step('settling');
     final EpubBookRow? row = await db.getEpubBook(bookKey);
     if (row == null) {
       // 书删了：产物跟着书走，日志没有意义了。
-      await _drop(journal);
+      await _drop(bookKey);
       return;
     }
+    final File marker = File(
+      p.join(rootRegistry.localPathOrEmpty(row.extractDir), _markerName),
+    );
     if (journal.state == _State.planned) {
-      final Directory bookDir = Directory(
-        rootRegistry.localPathOrEmpty(row.extractDir),
-      );
-      if (!await bookDir.exists()) {
-        throw FileSystemException('manga volume is missing', bookDir.path);
-      }
-      final File marker = File(p.join(bookDir.path, _markerName));
-      if (!await marker.exists() ||
-          await marker.readAsString() != journal.change.id) {
+      if (!await _swapped(db, marker, journal.change.id)) {
         // 目录没换成：产物一个都没动过。
-        final Map<String, Object?>? prior = journal.prior;
-        if (prior == null) {
-          await _drop(journal);
-          return;
-        }
-        journal = _Journal.fromJson(prior);
-        await _write(journal);
-      } else {
-        journal = await _prepare(db, journal, _Product.values);
-      }
-    }
-    if (journal.state == _State.external) {
-      final File? file = await _owedExternal(db, journal);
-      if (file == null) {
-        await _drop(journal);
+        await _drop(bookKey);
         return;
       }
-      if (!await file.exists()) return;
-      journal = await _prepare(db, journal, const <_Product>[
-        _Product.external,
-      ]);
+      journal = await _prepare(db, journal);
     }
     if (journal.state == _State.prepared) {
+      await _retire(journal);
+      await _step('retired');
       await _park(journal);
-      journal = journal.copyWith(state: _State.parked);
+      journal = journal.parked();
       await _write(journal);
       await _step('parked');
     }
@@ -410,187 +523,309 @@ abstract final class MangaAudioPageUpdates {
     await _step('replaced');
     await _register(db, journal);
     await _step('registered');
-    if (journal.externalOwed) {
-      await _write(
-        _Journal(
-          bookKey: bookKey,
-          state: _State.external,
-          change: journal.externalChange ?? journal.change,
-          externalManifest: journal.externalManifest,
-        ),
-      );
-    } else {
-      await _drop(journal);
-    }
-    final File marker = File(
-      p.join(rootRegistry.localPathOrEmpty(row.extractDir), _markerName),
-    );
+    await _owe(db, journal);
+    await _step('owed');
+    await _drop(bookKey);
     if (await marker.exists()) await marker.delete();
   }
 
-  /// 盘上有日志、本进程还不知道（[settleAll] 还没扫到）：认下来，免得新的一次换页把它盖掉。
-  static Future<_Journal?> _adopt(String bookKey) async {
-    final Object? raw = await _readJson(await _workDir(bookKey), _journalName);
-    return raw == null ? null : _pending[bookKey] = _Journal.fromJson(raw);
+  /// 书目录换成新版本了没有。目录拷到一半、或旧目录还等着还原（上次在落位途中被杀）时先等
+  /// 清扫收拾好；收拾不了就抛，日志留着——这时下结论，等旧目录还原回来就是「旧页表配新
+  /// 页号」。
+  static Future<bool> _swapped(FushiDatabase db, File marker, String id) async {
+    await EpubImporter.ensureImportResidueSwept(db);
+    final Directory bookDir = marker.parent;
+    if (!await bookDir.exists() ||
+        await File(
+          p.join(bookDir.path, EpubStorage.kIncompleteMarkerFileName),
+        ).exists()) {
+      throw FileSystemException('manga volume is incomplete', bookDir.path);
+    }
+    return await marker.exists() && await marker.readAsString() == id;
   }
 
   /// 按旧产物算出新产物，全部写进日志目录；只读旧产物，中途死了重算一遍即可。
-  static Future<_Journal> _prepare(
-    FushiDatabase db,
-    _Journal journal,
-    List<_Product> products,
-  ) async {
+  static Future<_Journal> _prepare(FushiDatabase db, _Journal journal) async {
     final String bookKey = journal.bookKey;
+    final MangaAudioPageChange change = journal.change;
     final Directory work = await _workDir(bookKey);
     final Directory cast = work.parent;
-    if (journal.state == _State.planned) {
-      final MangaAudioScriptStore scripts = MangaAudioScriptStore(cast);
-      if (await scripts.fileFor(bookKey).exists()) {
-        final MangaAudioScript script = await scripts.load(bookKey);
-        relocateMangaScript(script, journal.change);
-        await _writeJson(work, _scriptName, script.toJson());
-      }
-      final MangaAnnotationLedgerStore annotate = MangaAnnotationLedgerStore(
-        cast,
-      );
-      if (await annotate.fileFor(bookKey).exists()) {
-        await _writeJson(
-          work,
-          _annotateName,
-          relocateMangaAnnotationLedger(
-            await annotate.load(bookKey),
-            journal.change,
-          ).toJson(),
-        );
-      }
-      final CastVoicingStore voicing = CastVoicingStore(cast);
-      if (await voicing.fileFor(bookKey).exists()) {
-        await _writeJson(
-          work,
-          _voicingName,
-          relocateMangaVoicingLedger(
-            await voicing.load(bookKey),
-            journal.change,
-          ).toJson(),
-        );
-      }
+    final Set<_Output> outputs = <_Output>{};
+    Future<void> output(_Output what, Map<String, Object?> json) async {
+      await _writeJson(work, '${what.name}.json', json);
+      outputs.add(what);
     }
 
-    final AudiobookRow? row = await db.getAudiobookByBookKey(bookKey);
-    final StoredPath? alignment = row?.alignmentFormat == kMangaAlignmentFormat
-        ? row?.alignmentPath
-        : null;
-    final String active = rootRegistry.localPathOrEmpty(alignment);
-    _Product? registered;
-    String? externalManifest = journal.externalManifest;
-    bool owed = false;
-    int position = 0;
-    final Map<_Product, List<MangaAudioFileMove>> moves =
-        <_Product, List<MangaAudioFileMove>>{};
-    if (active.isNotEmpty) {
-      registered = _Product.external;
-      for (final _Product own in const <_Product>[
-        _Product.audio,
-        _Product.drama,
-      ]) {
-        if (p.equals((await _ownManifest(bookKey, own)).path, active)) {
-          registered = own;
-        }
-      }
+    final MangaRetiredStore retiredStore = await _retiredStore();
+    final MangaRetiredContent before = await retiredStore.load(bookKey);
+    final MangaAudioScriptStore scripts = MangaAudioScriptStore(cast);
+    final bool hasScript = await scripts.fileFor(bookKey).exists();
+    final MangaAudioScript script = hasScript
+        ? await scripts.load(bookKey)
+        : MangaAudioScript();
+    final MangaScriptRelocation relocated = relocateMangaScript(
+      script,
+      change,
+      retired: before,
+    );
+    if (hasScript || relocated.restored.isNotEmpty) {
+      await output(_Output.script, script.toJson());
     }
-    for (final _Product product in products) {
-      final File file;
-      MangaAudioPageChange change = journal.change;
-      if (product == _Product.external) {
-        if (registered != _Product.external) continue;
-        file = File(active);
-        final String stored = alignment!.encode();
-        // 之前欠着的是另一份清单（登记换过了）：那几次换页与现在这份无关。
-        if (journal.externalManifest == stored) {
-          change = journal.externalChange ?? journal.change;
-        }
-        externalManifest = stored;
-        if (!await file.exists()) {
-          owed = true;
-          registered = null;
-          continue;
-        }
-      } else {
-        file = await _ownManifest(bookKey, product);
-      }
-      final MangaRenderManifest? before = await MangaRenderManifest.load(file);
-      if (before == null) {
-        if (registered == product) registered = null;
-        continue;
-      }
-      final MangaManifestRelocation relocated = relocateMangaManifest(
-        before,
+    final MangaAnnotationLedgerStore annotate = MangaAnnotationLedgerStore(
+      cast,
+    );
+    if (await annotate.fileFor(bookKey).exists()) {
+      await output(
+        _Output.annotate,
+        relocateMangaAnnotationLedger(
+          await annotate.load(bookKey),
+          change,
+        ).toJson(),
+      );
+    }
+    final CastVoicingStore voicing = CastVoicingStore(cast);
+    if (await voicing.fileFor(bookKey).exists()) {
+      await output(
+        _Output.voicing,
+        relocateMangaVoicingLedger(
+          await voicing.load(bookKey),
+          change,
+        ).toJson(),
+      );
+    }
+
+    final String active = rootRegistry.localPathOrEmpty(
+      await _registeredManifest(db, bookKey),
+    );
+    MangaAudioProduct? registered;
+    int position = 0;
+    List<MangaRetiredAudio> audio = before.audio;
+    final Map<MangaAudioProduct, _Files> files = <MangaAudioProduct, _Files>{};
+    for (final MangaAudioProduct product in _own) {
+      final File file = await _ownManifest(bookKey, product);
+      final MangaRenderManifest? old = await MangaRenderManifest.load(file);
+      if (old == null) continue;
+      final MangaManifestRelocation r = relocateMangaManifest(
+        old,
         change,
-        ownsDirectory: product != _Product.external,
+        product: product,
+        returning: await _returning(
+          bookKey,
+          audio,
+          relocated.restored,
+          product,
+        ),
       );
-      await _writeJson(
-        work,
-        '${product.name}.json',
-        relocated.manifest.toJson(),
+      final _Retiring leaving = await _existing(file.parent, r);
+      await _writeJson(work, '${product.name}.json', r.manifest.toJson());
+      files[product] = _Files(
+        renames: r.renames,
+        retiring: leaving.files,
+        restoring: r.restoring,
       );
-      moves[product] = relocated.moves;
-      if (registered == product) {
-        position = relocated.positionOf(
+      audio = <MangaRetiredAudio>[
+        for (final MangaRetiredAudio a in audio)
+          if (!r.restoredFiles.contains(a.file)) a,
+        ...leaving.audio,
+      ];
+      if (active.isNotEmpty && p.equals(file.path, active)) {
+        registered = product;
+        position = r.positionOf(
           await AudiobookRepository(db).readPositionMs(bookKey),
-          before,
+          old,
         );
       }
     }
-    // 只补外部清单的那一轮，别的登记早就换过了。
-    if (registered != null && !moves.containsKey(registered)) registered = null;
+    await _writeJson(
+      work,
+      _retiredName,
+      relocated.retired.withAudio(audio, slotOf: change.pages.slotOf).toJson(),
+    );
     final _Journal next = _Journal(
       bookKey: bookKey,
       state: _State.prepared,
-      change: journal.change,
-      externalChange: journal.externalChange,
-      externalManifest: externalManifest,
-      externalOwed: owed,
-      moves: moves,
+      change: change,
+      outputs: outputs,
+      files: files,
       registered: registered,
       positionMs: position,
+      restored: relocated.restored,
     );
     await _write(next);
     await _step('prepared');
     return next;
   }
 
+  /// [audio] 里要跟着放回去的页（[restored]）回到 [product] 这一份的声音；文件没了的不算。
+  static Future<List<(int, MangaRetiredAudio)>> _returning(
+    String bookKey,
+    List<MangaRetiredAudio> audio,
+    Map<String, int> restored,
+    MangaAudioProduct product, {
+    String? manifest,
+  }) async {
+    final Directory kept = (await _retiredStore()).audioDirectoryFor(bookKey);
+    return <(int, MangaRetiredAudio)>[
+      for (final MangaRetiredAudio a in audio)
+        if (a.belongsTo(product, manifest))
+          if (restored[a.key] case final int page)
+            if (await File(p.join(kept.path, a.file)).exists()) (page, a),
+    ];
+  }
+
+  /// [r] 要留住的声音里，文件真的在 [from] 的那些。
+  static Future<_Retiring> _existing(
+    Directory from,
+    MangaManifestRelocation r,
+  ) async {
+    final List<MangaAudioFileMove> files = <MangaAudioFileMove>[];
+    final List<MangaRetiredAudio> audio = <MangaRetiredAudio>[];
+    for (int i = 0; i < r.retiring.length; i++) {
+      if (!await File(p.join(from.path, r.retiring[i].from)).exists()) continue;
+      files.add(r.retiring[i]);
+      audio.add(r.retired[i]);
+    }
+    return (files: files, audio: audio);
+  }
+
+  /// 要留住的声音拷进退下来的目录。
+  static Future<void> _retire(_Journal journal) async {
+    final Directory kept = (await _retiredStore()).audioDirectoryFor(
+      journal.bookKey,
+    );
+    final MangaRetiredContent content = await _retiredOutput(journal);
+    for (final MapEntry<MangaAudioProduct, _Files> e in journal.files.entries) {
+      final Directory dir = (await _ownManifest(journal.bookKey, e.key)).parent;
+      await _keep(dir, kept, e.value.retiring, content);
+    }
+  }
+
+  /// [files] 从 [dir] 拷进退下来的目录 [kept]；用的是用户自己音频的句子，连原文件的副本一起。
+  static Future<void> _keep(
+    Directory dir,
+    Directory kept,
+    List<MangaAudioFileMove> files,
+    MangaRetiredContent content,
+  ) async {
+    for (final MangaAudioFileMove m in files) {
+      await _copy(
+        File(p.join(dir.path, m.from)),
+        File(p.join(kept.path, m.to)),
+      );
+      await _step('retire');
+    }
+    final Set<String> sources = <String>{
+      for (final MangaRetiredAudio a in content.audio) ?a.localSig,
+    };
+    final Directory local = Directory(
+      p.join(dir.path, kMangaLocalAudioDirName),
+    );
+    if (sources.isEmpty || !await local.exists()) return;
+    for (final FileSystemEntity f in await local.list().toList()) {
+      if (f is! File || !sources.contains(p.basenameWithoutExtension(f.path))) {
+        continue;
+      }
+      await _copy(
+        f,
+        File(p.join(kept.path, mangaKeptLocalAudio(p.basename(f.path)))),
+      );
+    }
+  }
+
+  /// 要放回去的声音从退下来的目录 [kept] 拷回 [dir]，用户自己音频的副本也一起。
+  static Future<void> _bringBack(
+    Directory kept,
+    Directory dir,
+    List<MangaAudioFileMove> files,
+    MangaRenderManifest manifest,
+  ) async {
+    if (files.isEmpty) return;
+    for (final MangaAudioFileMove m in files) {
+      await _copy(
+        File(p.join(kept.path, m.from)),
+        File(p.join(dir.path, m.to)),
+        overwrite: true,
+      );
+      await _step('restore');
+    }
+    final Directory local = Directory(
+      p.join(kept.path, mangaKeptLocalAudio('')),
+    );
+    if (!await local.exists()) return;
+    final Set<String> sources = <String>{
+      for (final MangaRenderedLine l in manifest.lines)
+        ?mangaLocalSigOf(l.voice),
+    };
+    for (final FileSystemEntity f in await local.list().toList()) {
+      if (f is! File || !sources.contains(p.basenameWithoutExtension(f.path))) {
+        continue;
+      }
+      await _copy(
+        f,
+        File(p.join(dir.path, kMangaLocalAudioDirName, p.basename(f.path))),
+      );
+    }
+  }
+
+  /// 拷一份（先拷到旁边再改名，断在半路不留半个文件）。源没了、或目标已经在了就不动。
+  static Future<void> _copy(
+    File from,
+    File to, {
+    bool overwrite = false,
+  }) async {
+    if (!await from.exists() || (!overwrite && await to.exists())) return;
+    await to.parent.create(recursive: true);
+    final File tmp = File('${to.path}.tmp');
+    await from.copy(tmp.path);
+    await tmp.rename(to.path);
+  }
+
   /// 要改名的音频全部挪到一边。
   static Future<void> _park(_Journal journal) =>
-      _eachMove(journal, (File from, File parked, File to) async {
+      _eachRename(journal, (File from, File parked, File to) async {
         if (await parked.exists() || !await from.exists()) return;
         await parked.parent.create(recursive: true);
         await from.rename(parked.path);
       });
 
-  /// 挪开的全部落到新名。新名上还有文件时它已经不被任何清单引用（引用着的不是没动过、就是
-  /// 也挪开了），是生成端留下的残留。
-  static Future<void> _land(_Journal journal) =>
-      _eachMove(journal, (File from, File parked, File to) async {
-        if (!await parked.exists()) return;
-        await to.parent.create(recursive: true);
-        if (await to.exists()) await to.delete();
-        await parked.rename(to.path);
-      });
+  /// 挪开的全部落到新名，再放回要放回去的。这里都是 app 自己的成品目录：新名上还有文件时
+  /// 它已经不被清单引用（引用着的不是没动过、就是也挪开了、或已经拷进退下来的目录）。
+  static Future<void> _land(_Journal journal) async {
+    await _eachRename(journal, (File from, File parked, File to) async {
+      if (!await parked.exists()) return;
+      await to.parent.create(recursive: true);
+      if (await to.exists()) await to.delete();
+      await parked.rename(to.path);
+    });
+    final Directory kept = (await _retiredStore()).audioDirectoryFor(
+      journal.bookKey,
+    );
+    for (final MapEntry<MangaAudioProduct, _Files> e in journal.files.entries) {
+      await _bringBack(
+        kept,
+        (await _ownManifest(journal.bookKey, e.key)).parent,
+        e.value.restoring,
+        await _manifestOutput(journal, e.key),
+      );
+    }
+  }
 
-  static Future<void> _eachMove(
+  static Future<void> _eachRename(
     _Journal journal,
     Future<void> Function(File from, File parked, File to) act,
   ) async {
-    for (final MapEntry<_Product, List<MangaAudioFileMove>> e
-        in journal.moves.entries) {
-      final String dir = (await _manifestFile(journal, e.key)).parent.path;
+    for (final MapEntry<MangaAudioProduct, _Files> e in journal.files.entries) {
+      final String dir = (await _ownManifest(
+        journal.bookKey,
+        e.key,
+      )).parent.path;
       final Directory parking = Directory(p.join(dir, _parkingName));
-      for (int i = 0; i < e.value.length; i++) {
-        final MangaAudioFileMove move = e.value[i];
+      final List<MangaAudioFileMove> renames = e.value.renames;
+      for (int i = 0; i < renames.length; i++) {
         await act(
-          File(p.join(dir, move.from)),
+          File(p.join(dir, renames[i].from)),
           File(p.join(parking.path, '${journal.change.id}-$i')),
-          File(p.join(dir, move.to)),
+          File(p.join(dir, renames[i].to)),
         );
         await _step('move');
       }
@@ -601,50 +836,243 @@ abstract final class MangaAudioPageUpdates {
   }
 
   static Future<void> _replaceProducts(_Journal journal) async {
-    final Directory work = await _workDir(journal.bookKey);
-    for (final _Product product in journal.moves.keys) {
-      final MangaRenderManifest? manifest = await _relocatedManifest(
-        work,
-        product,
+    final String bookKey = journal.bookKey;
+    final Directory work = await _workDir(bookKey);
+    final Directory cast = work.parent;
+    // 先认下退下来的内容：它们从别处消失之前，这里已经有了。
+    final MangaRetiredStore retired = await _retiredStore();
+    final MangaRetiredContent content = await _retiredOutput(journal);
+    await retired.save(bookKey, content);
+    for (final MapEntry<MangaAudioProduct, _Files> e in journal.files.entries) {
+      final MangaRenderManifest manifest = await _manifestOutput(
+        journal,
+        e.key,
       );
-      if (manifest == null) continue;
-      await manifest.save(await _manifestFile(journal, product));
+      final File file = await _ownManifest(bookKey, e.key);
+      await manifest.save(file);
+      // 退下来的声音已经拷走了，成品目录里的那份不留。
+      final Set<String> used = <String>{
+        for (final MangaRenderedLine l in manifest.lines) l.file.toLowerCase(),
+      };
+      for (final MangaAudioFileMove m in e.value.retiring) {
+        if (used.contains(m.from.toLowerCase())) continue;
+        final File left = File(p.join(file.parent.path, m.from));
+        if (await left.exists()) await left.delete();
+      }
     }
-    if (await _readJson(work, _scriptName) case final Object script) {
-      await MangaAudioScriptStore(
-        work.parent,
-      ).replaceRelocated(journal.bookKey, MangaAudioScript.fromJson(script));
+    for (final _Output what in journal.outputs) {
+      final Object json = await _requireJson(work, '${what.name}.json');
+      switch (what) {
+        case _Output.script:
+          await MangaAudioScriptStore(
+            cast,
+          ).replaceRelocated(bookKey, MangaAudioScript.fromJson(json));
+        case _Output.annotate:
+          await MangaAnnotationLedgerStore(
+            cast,
+          ).save(bookKey, MangaAnnotationLedger.fromJson(json));
+        case _Output.voicing:
+          await CastVoicingStore(
+            cast,
+          ).save(bookKey, CastVoicingLedger.fromJson(json));
+      }
     }
-    if (await _readJson(work, _annotateName) case final Object ledger) {
-      await MangaAnnotationLedgerStore(
-        work.parent,
-      ).save(journal.bookKey, MangaAnnotationLedger.fromJson(ledger));
-    }
-    if (await _readJson(work, _voicingName) case final Object ledger) {
-      await CastVoicingStore(
-        work.parent,
-      ).save(journal.bookKey, CastVoicingLedger.fromJson(ledger));
-    }
+    await retired.prune(bookKey, content);
   }
 
   static Future<void> _register(FushiDatabase db, _Journal journal) async {
-    final _Product? product = journal.registered;
+    final MangaAudioProduct? product = journal.registered;
     if (product == null) return;
-    final MangaRenderManifest? manifest = await _relocatedManifest(
-      await _workDir(journal.bookKey),
-      product,
+    await _registerCues(
+      db,
+      journal.bookKey,
+      await _ownManifest(journal.bookKey, product),
+      await _manifestOutput(journal, product),
+      journal.positionMs,
     );
+  }
+
+  static Future<void> _registerCues(
+    FushiDatabase db,
+    String bookKey,
+    File file,
+    MangaRenderManifest manifest,
+    int positionMs,
+  ) => AudiobookRepository(db).relocateCues(
+    bookKey: bookKey,
+    cues: mangaAudioCues(bookKey, manifest),
+    audioPaths: <String>[
+      for (final MangaRenderedLine line in manifest.lines)
+        mangaAudioLinePath(file.absolute, line),
+    ],
+    positionMs: positionMs,
+  );
+
+  // ── 外部清单 ──
+
+  /// 登记着外部清单的卷换完了自己的产物：把这次换页记到那份清单的账上。
+  static Future<void> _owe(FushiDatabase db, _Journal journal) async {
+    final String bookKey = journal.bookKey;
+    final StoredPath? stored = await _registeredManifest(db, bookKey);
+    final String active = rootRegistry.localPathOrEmpty(stored);
+    for (final MangaAudioProduct own in _own) {
+      if (p.equals((await _ownManifest(bookKey, own)).path, active)) return;
+    }
+    if (stored == null) return;
+    final String manifest = stored.encode();
+    final _ExternalDebt? debt = _debts[bookKey];
+    final _ExternalDebt same = debt != null && debt.manifest == manifest
+        ? debt
+        : _ExternalDebt(
+            bookKey: bookKey,
+            manifest: manifest,
+            owed: const <_OwedChange>[],
+          );
+    if (same.owed.any((_OwedChange e) => e.change.id == journal.change.id)) {
+      return;
+    }
+    await _writeDebt(
+      same.copyWith(
+        owed: <_OwedChange>[
+          ...same.owed,
+          (change: journal.change, restored: journal.restored),
+        ],
+      ),
+    );
+  }
+
+  /// 补欠着的外部清单：一次换页一次换页地补，每一次以清单原子换掉为界。登记已经换成别的
+  /// （重新导入、重新生成、取消关联）就不用补了。
+  static Future<void> _settleExternal(
+    FushiDatabase db,
+    _ExternalDebt debt,
+  ) async {
+    final String bookKey = debt.bookKey;
+    if (await db.getEpubBook(bookKey) == null ||
+        (await _registeredManifest(db, bookKey))?.encode() != debt.manifest) {
+      await _dropDebt(bookKey);
+      return;
+    }
+    final String path = rootRegistry.localPathOrEmpty(
+      StoredPath.parse(debt.manifest),
+    );
+    if (path.isEmpty) return;
+    final File file = File(path);
+    if (!await file.exists()) return;
+    MangaRenderManifest? manifest = await MangaRenderManifest.load(file);
     if (manifest == null) return;
-    final File file = await _manifestFile(journal, product);
-    await AudiobookRepository(db).relocateCues(
-      bookKey: journal.bookKey,
-      cues: mangaAudioCues(journal.bookKey, manifest),
-      audioPaths: <String>[
-        for (final MangaRenderedLine line in manifest.lines)
-          mangaAudioLinePath(file.absolute, line),
-      ],
-      positionMs: journal.positionMs,
+    await _step('external');
+
+    final MangaRetiredStore store = await _retiredStore();
+    final Directory kept = store.audioDirectoryFor(bookKey);
+    MangaRetiredContent retired = await store.load(bookKey);
+    // 清单已经换到的那一次（上次断在它之后）。
+    final Object? epoch = manifest.extras[_ExternalDebt._epochKey];
+    final int at = debt.owed.indexWhere(
+      (_OwedChange e) => e.change.id == epoch,
     );
+    int position;
+    if (at >= 0 && debt.done?.id == epoch) {
+      position = debt.done!.positionMs;
+      retired = await _forgetRestored(store, debt, at, retired, manifest);
+    } else {
+      for (final String name in debt.done?.created ?? const <String>[]) {
+        for (final String left in <String>[name, '$name.tmp']) {
+          final File f = File(p.join(file.parent.path, left));
+          if (await f.exists()) await f.delete();
+        }
+      }
+      position = await AudiobookRepository(db).readPositionMs(bookKey);
+    }
+    for (int i = at + 1; i < debt.owed.length; i++) {
+      final MangaAudioPageChange change = debt.owed[i].change;
+      final MangaRenderManifest old = manifest!;
+      final MangaManifestRelocation r = relocateMangaManifest(
+        old,
+        change,
+        product: MangaAudioProduct.external,
+        external: debt.manifest,
+        occupied: <String>{
+          for (final FileSystemEntity e in await file.parent.list().toList())
+            p.basename(e.path),
+        },
+        returning: await _returning(
+          bookKey,
+          retired.audio,
+          debt.owed[i].restored,
+          MangaAudioProduct.external,
+          manifest: debt.manifest,
+        ),
+      );
+      final _Retiring leaving = await _existing(file.parent, r);
+      // 上次断在换清单之前的，这一次重新算出同样的几条：按身份换掉，不加第二遍。
+      retired = retired.withAudio(<MangaRetiredAudio>[
+        for (final MangaRetiredAudio a in retired.audio)
+          if (a.updateId != change.id ||
+              !a.belongsTo(MangaAudioProduct.external, debt.manifest))
+            a,
+        ...leaving.audio,
+      ], slotOf: change.pages.slotOf);
+      await _keep(file.parent, kept, leaving.files, retired);
+      await store.save(bookKey, retired);
+      position = r.positionOf(position, old);
+      debt = debt.copyWith(
+        done: (
+          id: change.id,
+          positionMs: position,
+          created: <String>[
+            for (final MangaAudioFileMove m in <MangaAudioFileMove>[
+              ...r.renames,
+              ...r.restoring,
+            ])
+              m.to,
+          ],
+        ),
+      );
+      await _writeDebt(debt);
+      for (final MangaAudioFileMove m in r.renames) {
+        await _copy(
+          File(p.join(file.parent.path, m.from)),
+          File(p.join(file.parent.path, m.to)),
+        );
+        await _step('external-copy');
+      }
+      await _bringBack(kept, file.parent, r.restoring, r.manifest);
+      await _step('external-ready');
+      manifest = r.manifest.withExtra(_ExternalDebt._epochKey, change.id);
+      await manifest.save(file);
+      await _step('external-replaced');
+      retired = await _forgetRestored(store, debt, i, retired, manifest);
+    }
+    await _registerCues(db, bookKey, file, manifest!, position);
+    await _step('external-registered');
+    await _dropDebt(bookKey);
+    await store.prune(bookKey, retired);
+  }
+
+  /// 第 [index] 次换页放回清单里的声音，从退下来的那一份里拿掉。
+  static Future<MangaRetiredContent> _forgetRestored(
+    MangaRetiredStore store,
+    _ExternalDebt debt,
+    int index,
+    MangaRetiredContent retired,
+    MangaRenderManifest manifest,
+  ) async {
+    final Map<String, int> restored = debt.owed[index].restored;
+    if (restored.isEmpty) return retired;
+    final Set<String> ids = <String>{
+      for (final MangaRenderedLine l in manifest.lines) l.lineId,
+    };
+    bool isBack(MangaRetiredAudio a) =>
+        a.belongsTo(MangaAudioProduct.external, debt.manifest) &&
+        restored.containsKey(a.key) &&
+        ids.contains(mangaLineIdOnPage('${a.row['id']}', restored[a.key]!));
+    final MangaRetiredContent left = retired.withAudio(<MangaRetiredAudio>[
+      for (final MangaRetiredAudio a in retired.audio)
+        if (!isBack(a)) a,
+    ], slotOf: debt.owed[index].change.pages.slotOf);
+    await store.save(debt.bookKey, left);
+    return left;
   }
 
   // ── 位置 ──
@@ -656,85 +1084,100 @@ abstract final class MangaAudioPageUpdates {
     ),
   );
 
-  static Future<File> _ownManifest(String bookKey, _Product product) async =>
-      MangaRenderManifest.fileFor(
-        await enginePaths.areaDirectory(
-          product == _Product.drama
-              ? EngineStorageArea.mangaDrama
-              : EngineStorageArea.mangaAudio,
-        ),
-        bookKey,
-      );
+  static Future<MangaRetiredStore> _retiredStore() async => MangaRetiredStore(
+    root: await enginePaths.areaDirectory(EngineStorageArea.ttsCast),
+    audioRoot: await enginePaths.areaDirectory(EngineStorageArea.mangaAudio),
+  );
 
-  static File? _externalFile(_Journal journal) {
-    final String? stored = journal.externalManifest;
-    if (stored == null) return null;
-    final String path = rootRegistry.localPathOrEmpty(StoredPath.parse(stored));
-    return path.isEmpty ? null : File(path);
-  }
+  static Future<File> _ownManifest(
+    String bookKey,
+    MangaAudioProduct product,
+  ) async => MangaRenderManifest.fileFor(
+    await enginePaths.areaDirectory(
+      product == MangaAudioProduct.drama
+          ? EngineStorageArea.mangaDrama
+          : EngineStorageArea.mangaAudio,
+    ),
+    bookKey,
+  );
 
-  static Future<File> _manifestFile(_Journal journal, _Product product) async {
-    if (product != _Product.external) {
-      return _ownManifest(journal.bookKey, product);
-    }
-    final File? file = _externalFile(journal);
-    if (file == null) {
-      throw FileSystemException(
-        'external manga audio manifest cannot be located on this device',
-        journal.externalManifest,
-      );
-    }
-    return file;
-  }
-
-  /// 欠着的那份外部清单；登记已经换成别的（或删了）就不用再补，返回 null。
-  static Future<File?> _owedExternal(FushiDatabase db, _Journal journal) async {
-    final AudiobookRow? row = await db.getAudiobookByBookKey(journal.bookKey);
-    if (row?.alignmentFormat != kMangaAlignmentFormat ||
-        row?.alignmentPath?.encode() != journal.externalManifest) {
-      return null;
-    }
-    return _externalFile(journal);
+  /// 库里登记的成品清单；没登记（或登记的不是漫画有声）为 null。
+  static Future<StoredPath?> _registeredManifest(
+    FushiDatabase db,
+    String bookKey,
+  ) async {
+    final AudiobookRow? row = await db.getAudiobookByBookKey(bookKey);
+    return row?.alignmentFormat == kMangaAlignmentFormat
+        ? row?.alignmentPath
+        : null;
   }
 
   static Future<bool> _hasProducts(FushiDatabase db, String bookKey) async {
-    final Directory cast = (await _workDir(bookKey)).parent;
+    final MangaRetiredStore retired = await _retiredStore();
     for (final File file in <File>[
-      MangaAudioScriptStore(cast).fileFor(bookKey),
-      MangaAnnotationLedgerStore(cast).fileFor(bookKey),
-      CastVoicingStore(cast).fileFor(bookKey),
-      await _ownManifest(bookKey, _Product.audio),
-      await _ownManifest(bookKey, _Product.drama),
+      MangaAudioScriptStore(retired.root).fileFor(bookKey),
+      MangaAnnotationLedgerStore(retired.root).fileFor(bookKey),
+      CastVoicingStore(retired.root).fileFor(bookKey),
+      retired.fileFor(bookKey),
+      for (final MangaAudioProduct own in _own)
+        await _ownManifest(bookKey, own),
     ]) {
       if (await file.exists()) return true;
     }
-    final AudiobookRow? row = await db.getAudiobookByBookKey(bookKey);
-    return row?.alignmentFormat == kMangaAlignmentFormat;
+    return await _registeredManifest(db, bookKey) != null;
   }
 
   // ── 日志目录 ──
 
+  static Future<void> _adoptFrom(Directory work) async {
+    if (await _readJson(work, _journalName) case final Object raw) {
+      final _Journal journal = _Journal.fromJson(raw);
+      _pending[journal.bookKey] = journal;
+    }
+    if (await _readJson(work, _debtName) case final Object raw) {
+      final _ExternalDebt debt = _ExternalDebt.fromJson(raw);
+      _debts[debt.bookKey] = debt;
+    }
+  }
+
+  /// 写日志。开始新的一轮（[_State.planned]）时先清掉目录里以前的产出。
   static Future<void> _write(_Journal journal) async {
     final Directory work = await _workDir(journal.bookKey);
+    if (journal.state == _State.planned) await _tidy(work);
     await _writeJson(work, _journalName, journal.toJson());
     _pending[journal.bookKey] = journal;
   }
 
-  /// 先删日志再删别的：日志没了，剩下的半个目录就只是垃圾，下次启动清掉。
-  static Future<void> _drop(_Journal journal) async {
-    final Directory work = await _workDir(journal.bookKey);
-    final File file = File(p.join(work.path, _journalName));
-    if (await file.exists()) await file.delete();
-    _pending.remove(journal.bookKey);
-    await _deleteWorkDir(work);
+  static Future<void> _writeDebt(_ExternalDebt debt) async {
+    await _writeJson(await _workDir(debt.bookKey), _debtName, debt.toJson());
+    _debts[debt.bookKey] = debt;
   }
 
-  static Future<void> _deleteWorkDir(Directory work) async {
+  /// 先删日志再删别的：日志没了，剩下的产出就只是垃圾，下次启动也会清掉。
+  static Future<void> _drop(String bookKey) async {
+    final Directory work = await _workDir(bookKey);
+    final File file = File(p.join(work.path, _journalName));
+    if (await file.exists()) await file.delete();
+    _pending.remove(bookKey);
+    await _tidy(work);
+  }
+
+  static Future<void> _dropDebt(String bookKey) async {
+    final Directory work = await _workDir(bookKey);
+    final File file = File(p.join(work.path, _debtName));
+    if (await file.exists()) await file.delete();
+    _debts.remove(bookKey);
+    await _tidy(work);
+  }
+
+  /// 没有日志管着的产出全部删掉；只剩空目录就连目录删。
+  static Future<void> _tidy(Directory work) async {
     if (!await work.exists()) return;
+    if (await File(p.join(work.path, _journalName)).exists()) return;
     for (final FileSystemEntity e in await work.list().toList()) {
-      if (e is File) await e.delete();
+      if (e is File && p.basename(e.path) != _debtName) await e.delete();
     }
-    await work.delete();
+    if (await work.list().isEmpty) await work.delete();
   }
 
   static Future<void> _writeJson(
@@ -753,12 +1196,34 @@ abstract final class MangaAudioPageUpdates {
     return await file.exists() ? jsonDecode(await file.readAsString()) : null;
   }
 
-  static Future<MangaRenderManifest?> _relocatedManifest(
-    Directory work,
-    _Product product,
-  ) async => MangaRenderManifest.fromJson(
-    await _readJson(work, '${product.name}.json'),
-  );
+  static Future<Object> _requireJson(Directory work, String name) async =>
+      await _readJson(work, name) ??
+      (throw FileSystemException(
+        'manga audio page output is missing',
+        p.join(work.path, name),
+      ));
+
+  static Future<MangaRetiredContent> _retiredOutput(_Journal journal) async =>
+      MangaRetiredContent.fromJson(
+        await _requireJson(await _workDir(journal.bookKey), _retiredName),
+      );
+
+  static Future<MangaRenderManifest> _manifestOutput(
+    _Journal journal,
+    MangaAudioProduct product,
+  ) async =>
+      MangaRenderManifest.fromJson(
+        await _requireJson(
+          await _workDir(journal.bookKey),
+          '${product.name}.json',
+        ),
+      ) ??
+      (throw FormatException('not a manga audio manifest: ${product.name}'));
 
   static Future<void> _step(String step) async => debugOnStep?.call(step);
 }
+
+typedef _Retiring = ({
+  List<MangaAudioFileMove> files,
+  List<MangaRetiredAudio> audio,
+});

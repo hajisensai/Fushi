@@ -34,7 +34,6 @@ import 'package:path/path.dart' as p;
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_batch.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
-import 'package:fushi_engine/tts/manga_audio/manga_audio_retired.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart'
     show resolveMangaLineText;
@@ -727,8 +726,6 @@ Future<MangaDramaOutcome> runMangaDramaTrack({
       lines: lines,
       engineSignature: ocrSignature,
       continuous: true,
-      // 重做整条音轨不等于用户不要退下来的旧段落（见 `manga_audio_retired.dart`）。
-      retired: (await MangaRenderManifest.load(manifestFile))?.retired,
     );
     final File stagedManifest = batch.stage(p.basename(manifestFile.path));
     try {
@@ -747,7 +744,6 @@ Future<MangaDramaOutcome> runMangaDramaTrack({
   final Set<String> keep = <String>{
     p.basename(manifestFile.path),
     for (final MangaRenderedLine l in lines) l.file,
-    for (final MangaRetiredAudio r in manifest.retired) r.file,
   };
   for (final FileSystemEntity e in dir.listSync()) {
     if (e is File && !keep.contains(p.basename(e.path))) {

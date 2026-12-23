@@ -26,7 +26,6 @@ import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/cast/cast_voice_assignment.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_page_update.dart';
-import 'package:fushi_engine/tts/manga_audio/manga_audio_retired.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 
 export 'package:fushi_engine/tts/cast/cast_line_direction.dart'
@@ -638,14 +637,12 @@ class MangaAudioScript {
     Map<int, MangaPageDirective>? pages,
     Set<int>? annotatedPages,
     List<String>? audiobookSources,
-    List<MangaRetiredPage>? retired,
   }) : voices = voices ?? CastVoiceAssignment(),
        roster = roster ?? <String, TtsCastCharacter>{},
        lines = lines ?? <MangaScriptLine>[],
        pages = pages ?? <int, MangaPageDirective>{},
        annotatedPages = annotatedPages ?? <int>{},
-       audiobookSources = audiobookSources ?? <String>[],
-       retired = retired ?? <MangaRetiredPage>[];
+       audiobookSources = audiobookSources ?? <String>[];
 
   static const int schemaVersion = 1;
 
@@ -677,24 +674,6 @@ class MangaAudioScript {
   /// 键 = 没关联）；「整个系列一起关联」由应用层把同一份列表写进系列里每一卷的演出稿，
   /// 不另立 sidecar。
   final List<String> audiobookSources;
-
-  /// 卷就地更新时退下来的页（图换过 / 被删掉）：旧台词原样留着待重标，不参与播放与生成
-  /// （见 `manga_audio_retired.dart`）。整卷重新标注、重置都不动它，只有用户明确丢弃才删。
-  final List<MangaRetiredPage> retired;
-
-  MangaRetiredState retiredStateOf(MangaRetiredPage page) =>
-      switch (page.toPage) {
-        null => MangaRetiredState.pageDeleted,
-        final int now when annotatedPages.contains(now) =>
-          MangaRetiredState.reannotated,
-        _ => MangaRetiredState.awaitingAnnotation,
-      };
-
-  /// 图换过、还没重新标注的页（现在的页号，升序）。
-  List<int> get pagesAwaitingReannotation => <int>{
-    for (final MangaRetiredPage r in retired)
-      if (retiredStateOf(r) == MangaRetiredState.awaitingAnnotation) r.toPage!,
-  }.toList()..sort();
 
   /// 一句最终怎么出声：用户亲手定的音源（[MangaLineAudioSource.byUser]）优先，不受
   /// 策略约束；否则按 [sourcePolicy]——只合成时忽略匹配写下的片段，「只用有声书」时
@@ -941,10 +920,6 @@ class MangaAudioScript {
     },
     'annotated': annotatedPages.toList()..sort(),
     if (audiobookSources.isNotEmpty) 'books': audiobookSources,
-    if (retired.isNotEmpty)
-      'retired': <Object?>[
-        for (final MangaRetiredPage r in retired) r.toJson(),
-      ],
   };
 
   static MangaAudioScript fromJson(Object? raw) {
@@ -956,7 +931,6 @@ class MangaAudioScript {
     final Object? seed = raw['seed'];
     final Object? signature = raw['ocr'];
     final Object? books = raw['books'];
-    final Object? retired = raw['retired'];
     final List<MangaScriptLine> parsed = <MangaScriptLine>[
       if (lines is List)
         for (final Object? l in lines)
@@ -996,12 +970,6 @@ class MangaAudioScript {
           for (final Object? b in books)
             if (b is String && b.isNotEmpty) b,
       }.toList(),
-      retired: <MangaRetiredPage>[
-        if (retired is List)
-          for (final Object? r in retired)
-            if (MangaRetiredPage.fromJson(r) case final MangaRetiredPage page)
-              page,
-      ],
     );
   }
 }
