@@ -89,6 +89,14 @@ void main() {
     );
   });
 
+  test('换字数表整页重建：跳转记录的全书百分比也按这张表折算', () {
+    final String body = methodBody(
+      src,
+      'void _applyCharCounts(List<int> counts)',
+    );
+    expect(containsCodeLine(body, '_rebuild('), isTrue);
+  });
+
   test('落定每章字数：重建累计前缀、刷新总字数、通知监听者一次', () {
     final ReaderProgressState progress = ReaderProgressState();
     int notified = 0;

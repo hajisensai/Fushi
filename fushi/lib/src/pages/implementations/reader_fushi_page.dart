@@ -3205,8 +3205,13 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
 
   /// TODO-131: 落定每章字符数并重建累计前缀 + 刷新进度条总字数。开书时与延后重算
   /// 完成时共用。空/零计数也安全（消费点 >0 守卫），延后重算落定后再调一次补齐。
-  void _applyCharCounts(List<int> counts) =>
-      _progress.applyChapterCharCounts(counts);
+  ///
+  /// 与滚动采样不同，换表很少发生，且不只影响进度读数（顶栏跳转记录 ↶ / ↷ 的全书
+  /// 百分比也按这张表折算），所以整页重建一次。
+  void _applyCharCounts(List<int> counts) {
+    _progress.applyChapterCharCounts(counts);
+    _rebuild(() {});
+  }
 
   /// 在线小说书 / 网页小说书：拦截层确认一章刚换成正文（[_ensureOnlineChapter]）
   /// 之后，把这一章的字数从占位页的换成正文的（BUG-4807）。

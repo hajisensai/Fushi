@@ -602,9 +602,11 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   /// 上现扫整章（正文不跟随 / 歌词模式下这两章都没有下发过）。
   void _warmTextMapsAhead(AudioCue? cue) {
     if (cue == null) return;
-    final int? section = SubtitleRematchCodec.tryDecode(
-      cue.textFragmentId,
-    )?.sectionIndex;
+    final int? section =
+        SubtitleRematchCodec.tryDecode(cue.textFragmentId)?.sectionIndex ??
+        // 没有正文坐标的 cue（SRT 书）只有歌词模式按句文本查映射表
+        // （[_studyUnitForLyricsCue]）。
+        (_lyrics.mode ? _audioCues.srtChapterOf(cue.sentenceIndex) : null);
     if (section == null) return;
     unawaited(_warmChapterTextMap(section));
     unawaited(_warmChapterTextMap(section + 1));

@@ -327,7 +327,9 @@ class EpubBook {
       if (chapter.isRasterImage || _proseByCount(counts, i)) continue;
       try {
         chapter.scanImageFacts();
-      } on FormatException {
+      } on Exception {
+        // 解析不了（FormatException）或读不出（FileSystemException）的一章不能让整本
+        // 书打不开。
         continue;
       }
     }

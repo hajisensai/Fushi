@@ -150,6 +150,23 @@ void main() {
       expect(await opened.chapterImageSrcs(0), isEmpty);
     });
 
+    test('一章读不出来：备结论时跳过它，其余章照常', () {
+      final EpubBook book = EpubBook(
+        title: 't',
+        chapters: <EpubChapter>[
+          _UnreadableChapter(),
+          EpubChapter(
+            id: 'c1',
+            href: 'c1.xhtml',
+            mediaType: 'application/xhtml+xml',
+            html: plate,
+          ),
+        ],
+      )..primeChapterImageFacts();
+      expect(book.chapters[0].imageFacts, isNull);
+      expect(book.chapters[1].imageFacts!.imageOnly, isTrue);
+    });
+
     test('没扫过的章经后台取图片引用，记回章节', () async {
       final OpenedEpubBook opened = openPlates(currentCounts: true);
       write('c1.xhtml', '<html><body><p>字</p><img src="q.png"/></body></html>');
@@ -278,4 +295,18 @@ void main() {
     );
     expect(await OpenedEpubBook.tocAnchorCharOffsets(book), isEmpty);
   });
+}
+
+/// 盘上文件在、但读不出来（权限 / 坏块）的章。
+class _UnreadableChapter extends EpubChapter {
+  _UnreadableChapter()
+    : super(
+        id: 'c0',
+        href: 'c0.xhtml',
+        mediaType: 'application/xhtml+xml',
+        html: '',
+      );
+
+  @override
+  String get transientHtml => throw const FileSystemException('denied');
 }
