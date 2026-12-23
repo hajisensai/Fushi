@@ -21,6 +21,7 @@ import 'package:fushi/src/pages/implementations/stat_shared.dart'
     show formatStatTime;
 import 'package:fushi/src/pages/implementations/srs/srs_ui.dart';
 import 'package:fushi/src/srs/srs_due_eta.dart';
+import 'package:fushi/src/srs/srs_home_stats.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart'
     show FushiSkeleton, FushiSkeletonShimmer;
@@ -42,12 +43,15 @@ final StateProvider<bool> homeSrsLiveProvider = StateProvider<bool>(
 /// 首页用的牌组列表：首页看得见时订阅 [srsDeckListProvider]（写操作 / 制卡 / 同步后重读）；看不见时只取当前
 /// 已有的值、不订阅——没人订阅时 [srsDeckListProvider] 不重算，用户在阅读器里制卡、后台同步收数据都不会让
 /// 看不见的首页在 UI isolate 上重扫一遍全部卡片。回到首页重新订阅，脏了就重算一次。
-final Provider<AsyncValue<SrsDeckListData?>> homeSrsDeckListProvider =
-    Provider<AsyncValue<SrsDeckListData?>>(
-      (Ref ref) => ref.watch(homeSrsLiveProvider)
-          ? ref.watch(srsDeckListProvider)
-          : ref.read(srsDeckListProvider),
-    );
+///
+/// autoDispose：首页卸载后必须整个撤掉——留着的派生 provider 在 Riverpod 里仍算上游的听众，每次写库都会让
+/// 上游继续重算。本文件的派生 provider 同此。
+final AutoDisposeProvider<AsyncValue<SrsDeckListData?>>
+homeSrsDeckListProvider = Provider.autoDispose<AsyncValue<SrsDeckListData?>>(
+  (Ref ref) => ref.watch(homeSrsLiveProvider)
+      ? ref.watch(srsDeckListProvider)
+      : ref.read(srsDeckListProvider),
+);
 
 /// 今天已做的复习（[SrsDbStore.todayReviewSummary]，与复习统计页「今天」同口径）；写操作 / 作答 / 同步
 /// 都经 [srsRevisionProvider] 让它重读。没有复习库时为 null。
@@ -59,19 +63,28 @@ final FutureProvider<SrsTodayReviewSummary?> srsTodayReviewSummaryProvider =
     });
 
 /// 首页用的每卡期望用时（[srsDueCostProvider]，「做完还要多久」）：与 [homeSrsDeckListProvider] 同一条订阅规则。
-final Provider<AsyncValue<SrsDueCosts?>> homeSrsDueCostProvider =
-    Provider<AsyncValue<SrsDueCosts?>>(
+final AutoDisposeProvider<AsyncValue<SrsDueCosts?>> homeSrsDueCostProvider =
+    Provider.autoDispose<AsyncValue<SrsDueCosts?>>(
       (Ref ref) => ref.watch(homeSrsLiveProvider)
           ? ref.watch(srsDueCostProvider)
           : ref.read(srsDueCostProvider),
     );
 
 /// 首页用的「今日」复习汇总：与 [homeSrsDeckListProvider] 同一条订阅规则（首页看不见时不订阅、不重算）。
-final Provider<AsyncValue<SrsTodayReviewSummary?>> homeSrsTodayReviewsProvider =
-    Provider<AsyncValue<SrsTodayReviewSummary?>>(
+final AutoDisposeProvider<AsyncValue<SrsTodayReviewSummary?>>
+homeSrsTodayReviewsProvider =
+    Provider.autoDispose<AsyncValue<SrsTodayReviewSummary?>>(
       (Ref ref) => ref.watch(homeSrsLiveProvider)
           ? ref.watch(srsTodayReviewSummaryProvider)
           : ref.read(srsTodayReviewSummaryProvider),
+    );
+
+/// 首页目标用的复习统计（[srsHomeStatsProvider]）：与 [homeSrsDeckListProvider] 同一条订阅规则。
+final AutoDisposeProvider<AsyncValue<SrsHomeStats?>> homeSrsStatsProvider =
+    Provider.autoDispose<AsyncValue<SrsHomeStats?>>(
+      (Ref ref) => ref.watch(homeSrsLiveProvider)
+          ? ref.watch(srsHomeStatsProvider)
+          : ref.read(srsHomeStatsProvider),
     );
 
 /// 首页复习条「今日」一行的文字：已复习张数 · 用时，有复习时再加正确率（与统计页今天一节同口径）。
@@ -111,21 +124,22 @@ bool homeSrsAutoDefault({
 
 /// [homeSrsAutoDefault] 的 Riverpod 装配。复习模块关着时为 false（不建任何 SRS 状态）；
 /// 挖词目标是复习时不读卡数。只在首页布局要现算迁移时订阅。
-final Provider<bool> homeSrsAutoDefaultProvider = Provider<bool>((Ref ref) {
-  if (!ref.watch(srsModuleEnabledProvider)) return false;
-  final bool miningToReview = ref
-      .watch(miningDestinationProvider)
-      .reviewsInFushi;
-  if (miningToReview) return true;
-  return homeSrsAutoDefault(
-    miningToReview: false,
-    totalCards: ref.watch(
-      homeSrsDeckListProvider.select(
-        (AsyncValue<SrsDeckListData?> d) => d.valueOrNull?.totalCards,
-      ),
-    ),
-  );
-});
+final AutoDisposeProvider<bool> homeSrsAutoDefaultProvider =
+    Provider.autoDispose<bool>((AutoDisposeRef<bool> ref) {
+      if (!ref.watch(srsModuleEnabledProvider)) return false;
+      final bool miningToReview = ref
+          .watch(miningDestinationProvider)
+          .reviewsInFushi;
+      if (miningToReview) return true;
+      return homeSrsAutoDefault(
+        miningToReview: false,
+        totalCards: ref.watch(
+          homeSrsDeckListProvider.select(
+            (AsyncValue<SrsDeckListData?> d) => d.valueOrNull?.totalCards,
+          ),
+        ),
+      );
+    });
 
 /// 首页「复习」小组件（[HomeWidgetKind.srsReview]，1×1 · 2×1）。可不可用由首页按
 /// 复习模块开关决定；本 widget 只管画。

@@ -4,12 +4,13 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart'
-    show Override, ProviderScope;
+    show Override, ProviderContainer, ProviderScope, UncontrolledProviderScope;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/settings/settings_schema_study_goals.dart';
+import 'package:fushi/src/srs/srs_home_stats.dart';
 import 'package:fushi/src/srs/srs_providers.dart'
     show miningDestinationProvider;
 import 'package:fushi/src/stats/study_goal_record.dart';
@@ -128,6 +129,60 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('review goal waits for stats that went stale while unwatched', (
+    WidgetTester tester,
+  ) async {
+    // 复习首页 / 首页看不见时不订阅统计：打开本页读到的是上一份，重算完必须换成新的。
+    await tester.runAsync(
+      () => appModel.prefsRepo.setStudyGoals(<StudyGoal>[
+        StudyGoal(
+          id: 'reviews',
+          metric: StudyGoalId.reviews,
+          period: StudyGoalPeriod.daily,
+          target: 50,
+        ),
+      ]),
+    );
+    int done = 3;
+    final ProviderContainer container = ProviderContainer(
+      overrides: <Override>[
+        miningDestinationProvider.overrideWithValue(const ReviewDestination()),
+        srsHomeStatsProvider.overrideWith((ref) async {
+          final int now = done;
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+          return SrsHomeStats(doneToday: now, averageMsPerCard: 0, streak: 0);
+        }),
+      ],
+    );
+    addTearDown(container.dispose);
+    container.read(srsHomeStatsProvider);
+    await tester.pump(const Duration(milliseconds: 60));
+    done = 7;
+    container.invalidate(srsHomeStatsProvider);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: TranslationProvider(
+          child: MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (BuildContext context) => SingleChildScrollView(
+                  child: Column(
+                    children: buildStudyGoalRows(context, appModel, () {}),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle(const Duration(milliseconds: 60));
+    expect(find.textContaining('7 / 50'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   double topOf(WidgetTester tester, String key) =>
       tester.getTopLeft(byKey(key)).dy;

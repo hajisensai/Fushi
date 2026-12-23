@@ -39,6 +39,8 @@ import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi/src/srs/srs_due_eta.dart';
+import 'package:fushi/src/srs/srs_home_stats.dart';
+import 'package:fushi/src/stats/study_goal_record.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
@@ -48,6 +50,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:fushi_engine/srs/srs_op_ledger.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -84,6 +87,60 @@ void main() {
       );
       expect(homeSrsAutoDefault(miningToReview: false, totalCards: 3), isTrue);
     });
+  });
+
+  test('首页卸载后，首页用的复习数据不再随写库重算', () async {
+    final Map<String, int> reads = <String, int>{};
+    void count(String name) => reads[name] = (reads[name] ?? 0) + 1;
+    final StateProvider<int> writes = StateProvider<int>((Ref ref) => 0);
+    final ProviderContainer c = ProviderContainer(
+      overrides: <Override>[
+        srsDeckListProvider.overrideWith((Ref ref) async {
+          ref.watch(writes);
+          count('decks');
+          return null;
+        }),
+        srsDueCostProvider.overrideWith((Ref ref) async {
+          ref.watch(writes);
+          count('cost');
+          return null;
+        }),
+        srsTodayReviewSummaryProvider.overrideWith((Ref ref) async {
+          ref.watch(writes);
+          count('today');
+          return null;
+        }),
+        srsHomeStatsProvider.overrideWith((Ref ref) async {
+          ref.watch(writes);
+          count('stats');
+          return null;
+        }),
+      ],
+    );
+    addTearDown(c.dispose);
+    final List<ProviderSubscription<Object?>> home =
+        <ProviderSubscription<Object?>>[
+          c.listen<Object?>(homeSrsDeckListProvider, (_, _) {}),
+          c.listen<Object?>(homeSrsDueCostProvider, (_, _) {}),
+          c.listen<Object?>(homeSrsTodayReviewsProvider, (_, _) {}),
+          c.listen<Object?>(homeSrsStatsProvider, (_, _) {}),
+        ];
+    c.read(writes.notifier).state++;
+    await c.pump();
+    const Map<String, int> mounted = <String, int>{
+      'decks': 2,
+      'cost': 2,
+      'today': 2,
+      'stats': 2,
+    };
+    expect(reads, mounted, reason: '对照：首页在时每次写库都重算');
+    for (final ProviderSubscription<Object?> s in home) {
+      s.close();
+    }
+    await c.pump();
+    c.read(writes.notifier).state++;
+    await c.pump();
+    expect(reads, mounted);
   });
 
   group('migrateHomeWidgetLayout · 复习组件', () {
@@ -649,6 +706,46 @@ void main() {
         contains(expected),
       );
       expect(tester.takeException(), isNull);
+      await unmount(tester);
+    });
+
+    testWidgets('$ds · 有复习目标的首页被整页盖住时，写库不重算复习统计；露出后补上', (
+      WidgetTester tester,
+    ) async {
+      useSize(tester, const Size(1280, 900));
+      await tester.runAsync(() async {
+        await useSrs(target: SrsMiningTarget.srs);
+        await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
+          StudyGoal(
+            id: 'reviews',
+            metric: StudyGoalId.reviews,
+            period: StudyGoalPeriod.daily,
+            target: 50,
+          ),
+        ]);
+      });
+      int statsReads() =>
+          SrsOpLedger.debugWindow()['dart:load_stats']?.count ?? 0;
+      SrsOpLedger.reset();
+      await tester.pumpWidget(app(dashboard(), apple: apple));
+      await settle(tester);
+      expect(statsReads(), greaterThan(0), reason: '对照：首页在屏上确实读这份统计');
+
+      final BuildContext home = tester.element(find.byType(HomeDashboardPage));
+      final ProviderContainer container = ProviderScope.containerOf(home);
+      final NavigatorState navigator = Navigator.of(home);
+      navigator
+          .push<void>(MaterialPageRoute<void>(builder: (_) => const Scaffold()))
+          .ignore();
+      await settle(tester);
+      SrsOpLedger.reset();
+      container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
+      await settle(tester);
+      expect(statsReads(), 0);
+
+      navigator.pop();
+      await settle(tester);
+      expect(statsReads(), 1);
       await unmount(tester);
     });
 
