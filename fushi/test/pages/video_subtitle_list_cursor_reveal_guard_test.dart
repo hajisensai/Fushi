@@ -33,17 +33,17 @@ import 'video_fushi_page_source_corpus.dart';
 void main() {
   group('源码守卫：字幕列表侧栏光标唤回（BUG-391）', () {
     late String src;
+    late DartSource dart;
     setUpAll(() {
       src = readVideoFushiSource();
+      dart = DartSource.files(videoFushiPageFiles());
     });
 
     test('存在 _withSubtitleListCursorReveal 且复用 _handleSubtitleHover 救场', () {
-      final int start = src.indexOf('Widget _withSubtitleListCursorReveal(');
-      expect(start, greaterThanOrEqualTo(0), reason: '应有字幕列表侧栏光标唤回包裹器');
-      final int next = src.indexOf('\n  Widget ', start + 1);
-      final int end = next > start ? next : src.indexOf('\n  void ', start + 1);
-      expect(end, greaterThan(start));
-      final String body = src.substring(start, end);
+      final String body = dart.bodyCode(
+        '_withSubtitleListCursorReveal',
+        owner: '_VideoControlsVisibility',
+      );
 
       expect(
         body.contains('if (!_isDesktopVideoControls) return child;'),
@@ -75,17 +75,10 @@ void main() {
     test(
       '管 2 改法 B：_forceRevealOsCursorForPanel 直发 activateSystemCursor 且只剩桌面门控（去掉 _cursorHidden）',
       () {
-        final int start = src.indexOf(
-          'void _forceRevealOsCursorForPanel(int device) {',
+        final String body = dart.bodyCode(
+          '_forceRevealOsCursorForPanel',
+          owner: '_VideoControlsVisibility',
         );
-        expect(
-          start,
-          greaterThanOrEqualTo(0),
-          reason: '应有直发 OS 光标通道的 helper（绕开框架 lastSession 去重）',
-        );
-        final int end = src.indexOf('\n  }', start) + 4;
-        expect(end, greaterThan(start));
-        final String body = src.substring(start, end);
 
         expect(
           body.contains('SystemChannels.mouseCursor.invokeMethod'),
@@ -125,10 +118,10 @@ void main() {
     );
 
     test('字幕列表侧栏面板用 _withSubtitleListCursorReveal 包裹', () {
-      final int start = src.indexOf('Widget _subtitleJumpSidePanel(');
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = src.indexOf('\n  Widget ', start + 1);
-      final String body = src.substring(start, end > start ? end : src.length);
+      final String body = dart.bodyCode(
+        '_subtitleJumpSidePanel',
+        owner: '_VideoSubtitle',
+      );
       expect(
         body.contains('_withSubtitleListCursorReveal('),
         isTrue,
@@ -137,15 +130,9 @@ void main() {
       final int wrapIdx = body.indexOf('_withSubtitleListCursorReveal(');
       // 拍板台 P9AS-fvjJh：面板构造抽成 _buildSubtitleJumpPanel（竖屏页签复用），
       // 侧栏这里包的是这个 builder 的调用；builder 本身必须直接构造面板。
-      final int builderStart = src.indexOf('Widget _buildSubtitleJumpPanel(');
-      expect(builderStart, greaterThanOrEqualTo(0));
-      final int builderEnd = src.indexOf('\n  Widget ', builderStart + 1);
       expect(
-        src
-            .substring(
-              builderStart,
-              builderEnd > builderStart ? builderEnd : src.length,
-            )
+        dart
+            .bodyCode('_buildSubtitleJumpPanel', owner: '_VideoSubtitle')
             .contains('VideoSubtitleJumpPanel('),
         isTrue,
       );
@@ -163,19 +150,10 @@ void main() {
     test(
       'r5 根因修：_withSidePanelOpaqueCursor 是声明式 opaque MouseRegion(cursor basic)',
       () {
-        final int start = src.indexOf('Widget _withSidePanelOpaqueCursor(');
-        expect(
-          start,
-          greaterThanOrEqualTo(0),
-          reason:
-              'r5 应有 push-aside 侧栏声明式 opaque cursor 外层包裹器（根因修，不是救场 onEnter）',
+        final String body = dart.bodyCode(
+          '_withSidePanelOpaqueCursor',
+          owner: '_VideoControlsVisibility',
         );
-        final int next = src.indexOf('\n  Widget ', start + 1);
-        final int voidNext = src.indexOf('\n  void ', start + 1);
-        final int end = (next > start)
-            ? next
-            : (voidNext > start ? voidNext : src.length);
-        final String body = src.substring(start, end);
 
         expect(
           body.contains('if (!_isDesktopVideoControls) return child;'),
@@ -207,12 +185,9 @@ void main() {
 
     test('r5：字幕侧栏 + 选集侧栏外层都用 _withSidePanelOpaqueCursor 包裹', () {
       // 字幕侧栏：opaque 外层须在 _withSubtitleListCursorReveal（救场层）之外。
-      final int subStart = src.indexOf('Widget _subtitleJumpSidePanel(');
-      expect(subStart, greaterThanOrEqualTo(0));
-      final int subEnd = src.indexOf('\n  Widget ', subStart + 1);
-      final String subBody = src.substring(
-        subStart,
-        subEnd > subStart ? subEnd : src.length,
+      final String subBody = dart.bodyCode(
+        '_subtitleJumpSidePanel',
+        owner: '_VideoSubtitle',
       );
       expect(
         subBody.contains('_withSidePanelOpaqueCursor('),
@@ -231,12 +206,9 @@ void main() {
       );
 
       // 选集横向轨道：仍需 opaque cursor 外层，鼠标移入卡片后必须恢复 basic。
-      final int epStart = src.indexOf('Widget _episodeOverlayPanel(');
-      expect(epStart, greaterThanOrEqualTo(0));
-      final int epEnd = src.indexOf('\n  Widget ', epStart + 1);
-      final String epBody = src.substring(
-        epStart,
-        epEnd > epStart ? epEnd : src.length,
+      final String epBody = dart.bodyCode(
+        '_episodeOverlayPanel',
+        owner: '_VideoEpisode',
       );
       expect(
         epBody.contains('_withSidePanelOpaqueCursor('),
@@ -253,12 +225,10 @@ void main() {
     });
 
     test('_handleSubtitleHover 仍是唯一救场（唤回光标 + 续命控制条）', () {
-      final int start = src.indexOf(
-        'void _handleSubtitleHover(bool hovering) {',
+      final String body = dart.bodyCode(
+        '_handleSubtitleHover',
+        owner: '_VideoControlsVisibility',
       );
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = src.indexOf('\n  }', start) + 4;
-      final String body = src.substring(start, end);
       expect(
         body.contains('_setCursorHidden(false)'),
         isTrue,
@@ -287,7 +257,6 @@ void main() {
         // 只要求取值是 `!( 豁免条件 )` 且两个列表 notifier 都在豁免条件里，不再把豁免项的
         // 个数与顺序写死（本条守卫要守的是「列表开时必须豁免」，不是「有且只有两项」）。
         // 按语法树取命名实参的值：注释掉的 `// hideMouseOnControlsRemoval: …` 不是 AST 节点。
-        final DartSource dart = DartSource.files(videoFushiPageFiles());
         final List<ast.Expression> values = <ast.Expression>[
           for (final ast.CompilationUnit u in dart.units)
             ...namedArgumentNodes(u, 'hideMouseOnControlsRemoval'),
@@ -330,17 +299,9 @@ void main() {
         // 硬前置：2a 让 hideMouseOnControlsRemoval 依赖 _subtitleListVisible，但若构造 theme 的
         // builder 不监听它，翻转时 theme 不重建 = 改了值也白改（哑火）。守卫 _buildVideoControlsInner
         // 内 ListenableBuilder.merge 同时含 _controlLayoutNotifier + _subtitleListVisible。
-        final int start = src.indexOf('Widget _buildVideoControlsInner(');
-        expect(
-          start,
-          greaterThanOrEqualTo(0),
-          reason:
-              '应有 _buildVideoControlsInner（构造 VideoControlsThemePair 的 builder）',
-        );
-        final int end = src.indexOf('\n  Widget ', start + 1);
-        final String body = src.substring(
-          start,
-          end > start ? end : src.length,
+        final String body = dart.bodyCode(
+          '_buildVideoControlsInner',
+          owner: '_VideoLayout',
         );
         // 监听器须同时含布局 + 字幕列表两个 notifier（顺序不强求，但两者都得在）。
         expect(
