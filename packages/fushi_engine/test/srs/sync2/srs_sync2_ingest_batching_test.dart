@@ -10,6 +10,7 @@ import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
+import 'package:fushi_engine/srs/sync2/srs_ingest_pace.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:test/test.dart';
@@ -535,45 +536,42 @@ void main() {
       expect(host.steps, <String>['begin', 'batch', 'end']);
     });
 
-    test(
-      '收段让路：一批在内核里按 kSrsSync2IngestSliceItems 切成多个事务，每片各进一次写锁；结果与对端一致',
-      () async {
-        final SrsDbStore a = await device('A');
-        final SrsDbStore b = await device('B');
-        // 远超一片的操作数（每条笔记有笔记、卡片等多条操作）。
-        for (int i = 0; i < SrsDbStore.kSrsSync2IngestSliceItems; i++) {
-          await addNote(a, '語$i');
-        }
-        final SrsMemoryLocationStore loc = SrsMemoryLocationStore();
-        Future<SrsSync2Report> round(SrsDbStore s) => srsSync2Round(
-          host: s,
-          location: loc,
-          locationId: 'loc',
-          nowMs: () => DateTime.now().millisecondsSinceEpoch,
-        );
-        expect((await round(a)).error, isNull);
-        int slices = 0;
-        b.debugOnIngestSlice = () => slices++;
-        final SrsSync2Report rb = await round(b);
-        b.debugOnIngestSlice = null;
-        expect(rb.error, isNull);
-        // 收段的事务数 = 切片数 + 收尾一次；一批段（只有一个段）至少切成两片。
-        expect(slices, greaterThanOrEqualTo(3), reason: 'ingest sliced');
-        expect(rb.applied, greaterThan(SrsDbStore.kSrsSync2IngestSliceItems));
-        expect((await b.sync2Status())['pending'], 0);
-        expect((await round(a)).error, isNull);
-        expect(
-          (await a.sync2Digest())['digest'],
-          (await b.sync2Digest())['digest'],
-        );
-      },
-    );
+    test('收段让路：一批在内核里按 SrsIngestPace 切成多个事务，每片各进一次写锁；结果与对端一致', () async {
+      final SrsDbStore a = await device('A');
+      final SrsDbStore b = await device('B');
+      // 远超一片的操作数（每条笔记有笔记、卡片等多条操作）。
+      for (int i = 0; i < kSrsIngestSliceMin; i++) {
+        await addNote(a, '語$i');
+      }
+      final SrsMemoryLocationStore loc = SrsMemoryLocationStore();
+      Future<SrsSync2Report> round(SrsDbStore s) => srsSync2Round(
+        host: s,
+        location: loc,
+        locationId: 'loc',
+        nowMs: () => DateTime.now().millisecondsSinceEpoch,
+      );
+      expect((await round(a)).error, isNull);
+      int slices = 0;
+      b.debugOnIngestSlice = () => slices++;
+      final SrsSync2Report rb = await round(b);
+      b.debugOnIngestSlice = null;
+      expect(rb.error, isNull);
+      // 收段的事务数 = 切片数 + 收尾一次；一批段（只有一个段）至少切成两片。
+      expect(slices, greaterThanOrEqualTo(3), reason: 'ingest sliced');
+      expect(rb.applied, greaterThan(kSrsIngestSliceMin));
+      expect((await b.sync2Status())['pending'], 0);
+      expect((await round(a)).error, isNull);
+      expect(
+        (await a.sync2Digest())['digest'],
+        (await b.sync2Digest())['digest'],
+      );
+    });
 
     test('收段让路：依赖另一台设备的段排在前面时，只停进等待缓冲的一片也算进展，一轮收完不报错', () async {
       // 操作的依赖 = 写它时本机已应用的版本向量：a 先写一批，b 收下后写一批（依赖 a），a 再收下写一批（依赖 b）。
       // 新设备 c 收段时无论 a、b 谁的段排在前面，前面那台都有一长串依赖后面那台的项，整片只停进等待缓冲
       // （`landed` 为 0）。以前 Dart 拿 `landed` 判进展，这里抛 StateError、一轮失败。
-      const int n = SrsDbStore.kSrsSync2IngestSliceItems;
+      const int n = kSrsIngestSliceMin;
       final SrsDbStore a = await device('A');
       final SrsDbStore b = await device('B');
       final SrsDbStore c = await device('C');

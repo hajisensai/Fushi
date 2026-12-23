@@ -287,6 +287,8 @@ pub struct G4Core {
     bulk_holds_cache: AtomicBool,
     /// 各集合解析好的缓存配置（`cache.rs` [super::cache::CfgMemo]），经 [G4Core::truth] 交给每条命令的 [Truth]。
     cfg_memo: Arc<super::cache::CfgMemo>,
+    /// 收段在两个事务之间留着的那一段（`receive.rs` [super::receive::SegmentMemo]）。
+    pub(super) segments: Arc<super::receive::SegmentMemo>,
     /// 在途命令的取消令牌（`cancel.rs`）：关库时置位（[G4Core::cancel]），与读连接池共用同一个开关。
     cancel: Cancel,
     _live: Live,
@@ -422,6 +424,7 @@ impl G4Core {
             writer_cache: Mutex::new(crate::store::mem_budget::WriterCache::new()),
             bulk_holds_cache: AtomicBool::new(false),
             cfg_memo,
+            segments: Arc::default(),
             cancel,
             _live: Live::new(),
         })
@@ -470,7 +473,8 @@ impl G4Core {
         match self.mode {
             OpenMode::Primary => t
                 .with_decks(self.study.decks.clone())
-                .with_study(self.study.clone()),
+                .with_study(self.study.clone())
+                .with_segments(self.segments.clone()),
             OpenMode::Secondary => t,
         }
     }

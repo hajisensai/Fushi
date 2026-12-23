@@ -160,7 +160,7 @@ const RUN_MAX: usize = 16384;
 #[cfg(test)]
 thread_local! {
     /// 测试：[Session::batch] 不攒，每条操作当场落、由触发器标脏（`import_run_tests.rs` 拿它当对照）。
-    pub(super) static ONE_BY_ONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(in crate::store::gen4) static ONE_BY_ONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// [Session::batch] 攒着的一串操作。
@@ -197,7 +197,7 @@ pub fn write<'c>(
 }
 
 impl<'t, 'c> Session<'t, 'c> {
-    fn open(t: &'t Truth<'c>, col: i64) -> Result<Session<'t, 'c>, String> {
+    pub(super) fn open(t: &'t Truth<'c>, col: i64) -> Result<Session<'t, 'c>, String> {
         let profile = profile_of(t, col)?;
         let native = Native::open(t, col)?;
         Ok(Session {
@@ -230,7 +230,7 @@ impl<'t, 'c> Session<'t, 'c> {
     /// 之后落下的操作攒着、成串写（[Native::write_run]），直到要读派生层（[Session::settled_derived] / [Session::settled]
     /// / [Session::finish]）才一次落下：结果与逐条落相同，只省掉每条操作各自的固定读写。给一次命令写几千条、其间基本不
     /// 读现值的导入用。
-    fn batch(&mut self) -> Result<(), String> {
+    pub(super) fn batch(&mut self) -> Result<(), String> {
         #[cfg(test)]
         if ONE_BY_ONE.get() {
             return Ok(());
@@ -248,20 +248,20 @@ impl<'t, 'c> Session<'t, 'c> {
     }
 
     /// 把攒着的操作落下（[Session::batch]）。读索引之前都要走这里。
-    fn flush(&mut self) -> Result<(), String> {
+    pub(super) fn flush(&mut self) -> Result<(), String> {
         let Some(run) = &mut self.run else {
             return Ok(());
         };
-        if run.bodies.is_empty() {
-            return Ok(());
-        }
         let bodies = std::mem::take(&mut run.bodies);
         let n = bodies.len() as u64;
-        let first = self.native.write_run(&mut self.ix, bodies, run.now)?;
-        if first.map(|f| f.seq + n) != Some(run.next.seq) {
-            return Err("gen4 write: a batched run landed at unexpected op numbers".to_owned());
+        if n > 0 {
+            let first = self.native.write_run(&mut self.ix, bodies, run.now)?;
+            if first.map(|f| f.seq + n) != Some(run.next.seq) {
+                return Err("gen4 write: a batched run landed at unexpected op numbers".to_owned());
+            }
+            run.notes.clear();
         }
-        run.notes.clear();
+        // 归属提示总要交出去：[Session::put] 攒满 [RUN_MAX] 会自己先落一次，接着登记的提示点名的就是刚落下的卡。
         for (card, note) in std::mem::take(&mut run.hints) {
             self.ix.alias_card_hint(&card, &note);
         }
@@ -269,7 +269,7 @@ impl<'t, 'c> Session<'t, 'c> {
     }
 
     /// 写一条已转成协议 4 的操作体：攒着（[Session::batch]）或当场落。
-    fn put(&mut self, body: Body4, now: i64) -> Result<OpId, String> {
+    pub(super) fn put(&mut self, body: Body4, now: i64) -> Result<OpId, String> {
         self.dirty = true;
         self.written += 1;
         let Some(run) = &mut self.run else {
@@ -310,7 +310,7 @@ impl<'t, 'c> Session<'t, 'c> {
     }
 
     /// [Index::alias_card_hint]：卡的操作还攒着时等它落了再记。
-    fn card_hint(&mut self, card: Key, note: Key) {
+    pub(super) fn card_hint(&mut self, card: Key, note: Key) {
         match &mut self.run {
             Some(run) => run.hints.push((card, note)),
             None => self.ix.alias_card_hint(&card, &note),
@@ -513,7 +513,7 @@ impl<'t, 'c> Session<'t, 'c> {
     }
 
     /// 收尾，补上统一的回包项（文件头「回包」）。
-    fn finish(&mut self, v: &mut Value) -> Result<(), String> {
+    pub(super) fn finish(&mut self, v: &mut Value) -> Result<(), String> {
         self.flush()?;
         // 全量收尾：派生索引 + 缓存层（含 [Session::settled_derived] 攒下没重算的）。
         let st = self.native.finish(&mut self.ix)?;

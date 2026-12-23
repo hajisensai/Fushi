@@ -639,6 +639,7 @@ fn run(
         }
         "ingest_end" => {
             c.refresh_release(profile);
+            c.segments.clear();
             json!({})
         }
         "ingest_finish" => {

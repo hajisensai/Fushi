@@ -15,7 +15,7 @@
 //!   `the_clock_tops_every_dependency_but_not_a_runaway_one`）。**判定不依赖这一条**：设计稿以因果优先、HLC 只比并发
 //!   的写入，收段一侧（G8-4）要不要吸收远端时钟按它自己的需要定，不能拿这里当前提。写完把新 HLC 记回
 //!   `self_`（[Truth::set_self_hlc]，只升不降）。
-//! - **索引**：落库后立刻 [Index::add_run]，派生层的收尾由 [Native::finish]（= [Index::settle]）或 `ingest.rs` 的
+//! - **索引**：落库后立刻 [Index::queue_run]，派生层的收尾由 [Native::finish]（= [Index::settle]）或 `ingest.rs` 的
 //!   [super::ingest::ingest_settle] 做。
 //!
 //! # 事务、崩溃与并发
@@ -110,8 +110,8 @@ impl<'t, 'c> Native<'t, 'c> {
     }
 
     /// [Native::write] 的整批版：[bodies] 按序各写一条，结果（操作、链、时钟、索引行）与逐条 [Native::write] 相同。每批
-    /// 只读一次身份、依赖向量、各日志末尾，只写一次链尾与 `self_.hlc`；索引行攒齐了按主键序写（[Index::add_run]）。
-    /// 写入期间索引里看不见这一批自己：[Index::add_run] 自己处理批内先后。返回第一条的操作号。
+    /// 只读一次身份、依赖向量、各日志末尾，只写一次链尾与 `self_.hlc`；索引行攒齐了按主键序写（[Index::queue_run]）。
+    /// 写入期间索引里看不见这一批自己：[Index::queue_run] 自己处理批内先后。返回第一条的操作号。
     pub fn write_run(
         &mut self,
         idx: &mut Index<'_, '_>,
@@ -261,7 +261,9 @@ impl<'t, 'c> Native<'t, 'c> {
         self.written += ops.len() as u64;
         // 索引直接吃内存里的操作体，不把刚写的读回来再解一遍：落库形态写的时候已经核对过解得回原字节（`pack.rs`
         // `pack_payload`），操作体编码再解码是恒等。
-        idx.add_run(&ops, bodies)?;
+        idx.queue_run(&ops, bodies.into_iter().map(Some).collect())?;
+        // 写命令接着就读索引（归一、别名、标签），不留着。
+        idx.flush_rows()?;
         Ok(chains.last().map(|c| (first, *c)))
     }
 

@@ -108,6 +108,9 @@ pub(crate) const SEQ_INSERT_SQL: &str =
 /// 一次写下的索引行不少于这么多才整批写（[Index::put_rows]）：停触发器、重建临时触发器有固定开销，几条操作不值得。
 const QUIET_ROWS: usize = 256;
 
+/// 最多攒多少行（[Index::queue_body]）：再多就先写下去，内存有界。
+const QUEUE_MAX: usize = 64 * 1024;
+
 /// 攒着还没写的新索引行。
 #[derive(Default)]
 pub(super) struct Rows {
@@ -136,7 +139,7 @@ impl Rows {
     }
 }
 
-/// [Index::add_run] 里索引行还攒着的日志：落过日志的卡、日志 ID（与 `alias.rs` `card_observed` / `log_observed` 的
+/// 索引行还攒着（[Index::queue]）的日志：落过日志的卡、日志 ID（与 `alias.rs` `card_observed` / `log_observed` 的
 /// 条件相同：另一端是 UUID 的才算）。
 #[derive(Default)]
 pub(super) struct RunSeen {
@@ -223,11 +226,13 @@ impl Reg {
 pub(super) fn body_of(e: &Entry) -> Option<Body4> {
     match e.slot() {
         Some(slot) => applied_body(&slot),
-        None => e
-            .op()
-            .and_then(|op| op.body().ok())
-            .filter(|b| !matches!(b, Body4::Unknown)),
+        None => e.op().and_then(applied_op),
     }
+}
+
+/// 原生操作应用的操作体（解不出 / 不认识的 = None，不应用）。
+pub(super) fn applied_op(op: &Op4) -> Option<Body4> {
+    op.body().ok().filter(|b| !matches!(b, Body4::Unknown))
 }
 
 /// 盐的读入点：带盐的种类只有两个——Salts（种类 15，集合自己的初始盐）与 Join（被并入集合带来的盐表）。别处不读盐。
@@ -477,9 +482,10 @@ pub struct Index<'t, 'c> {
     /// 下一条修改不再查索引。只记「是」：索引只往里添行时它一直成立；让它变回「否」的只有拿走行（[Index::remove]）与
     /// 把行判成已清除（`weigh.rs` `mark_purged` → [Index::alias_purge_flipped]），两处都清空它。
     pub(super) observed: BTreeSet<(i64, Ref)>,
-    /// 正在进索引的这一串里、行还攒着没写的日志（[Index::add_run]）。
+    /// 攒着还没写的新索引行（[Index::queue]），与它们里的日志。
+    queued: Rows,
     pub(super) run_seen: RunSeen,
-    /// 这一趟里解过的日志操作（操作主键 → 内容）：本机刚写下的（[Index::add_run]）与缓存层找同刻复习时读过的。缓存层
+    /// 这一趟里解过的日志操作（操作主键 → 内容）：刚落库的（[Index::queue_run]）与缓存层找同刻复习时读过的。缓存层
     /// 物化完清掉（`cache.rs` [Index::cache_pass]）；有行被拿走也清掉。
     pub(super) log_memo: RefCell<HashMap<i64, Arc<LogSrc>>>,
     /// 带盐的操作进出过，或信任状态变了：盐集合要重算。
@@ -537,6 +543,7 @@ impl<'t, 'c> Index<'t, 'c> {
             alias_held: false,
             alias_delta: Default::default(),
             observed: BTreeSet::new(),
+            queued: Rows::default(),
             run_seen: RunSeen::default(),
             log_memo: RefCell::default(),
             salts_dirty: false,
@@ -591,28 +598,33 @@ impl<'t, 'c> Index<'t, 'c> {
 
     fn touch(&mut self, e: &Entry, add: bool) -> Result<(), String> {
         self.writing()?;
+        self.flush_rows()?;
         if !add {
             // 拿走行：「已出现过」可能不再成立（[Index::observed]）。
             self.observed.clear();
             self.log_memo.borrow_mut().clear();
         }
-        if let SlotBody::Alias(a) = &e.body {
-            // 副本记录不应用，但它的旧戳算进闭包（协议 3 的副本骨架同理）。
-            if let Some(s) = &a.stamp {
-                if self.bulk.is_none() {
-                    self.alias_stamp(s)?;
-                }
-                self.stamp_changed(&e.id, s, add);
-            }
-            return Ok(());
-        }
-        let Some(body) = body_of(e) else {
+        let Some(body) = self.applied_of(e, add)? else {
             return Ok(());
         };
         let k = self.key_of_op(&e.id)?;
         let mut rows = Rows::default();
         self.touch_body(k, &e.id, e.op(), &body, add, &mut rows)?;
         self.put_rows(rows)
+    }
+
+    /// [e] 应用的操作体。副本记录不应用，但它的旧戳算进闭包（协议 3 的副本骨架同理）。
+    fn applied_of(&mut self, e: &Entry, add: bool) -> Result<Option<Body4>, String> {
+        let SlotBody::Alias(a) = &e.body else {
+            return Ok(body_of(e));
+        };
+        if let Some(s) = &a.stamp {
+            if self.bulk.is_none() {
+                self.alias_stamp(s)?;
+            }
+            self.stamp_changed(&e.id, s, add);
+        }
+        Ok(None)
     }
 
     fn key_of_op(&self, id: &OpId) -> Result<i64, String> {
@@ -624,10 +636,18 @@ impl<'t, 'c> Index<'t, 'c> {
         })
     }
 
-    /// 本机刚写下的一串操作（[ops] 与 [bodies] 逐条对应，同一台设备 seq 连着），进索引的结果与按序逐条 [Index::add]
-    /// 相同。索引行先在内存里攒齐、按主键序一次写（[Index::put_rows]）；逐条维护的别名闸要问「前面出现过没有」，批内
-    /// 前面的由 [Index::run_seen] 答。会读索引行的种类（笔记类型的定义、清除……）先把攒着的写下去再处理。
-    pub(super) fn add_run(&mut self, ops: &[Op4], bodies: Vec<Body4>) -> Result<(), String> {
+    /// 刚落库的一串操作（同一台设备 seq 连着；[bodies] 逐条对应，None = 不应用的）进索引，结果与按序逐条 [Index::add]
+    /// 相同，只是行可能还攒着：[Index::flush_rows] 之后才看得见。本机写入（`native.rs` `write_run`）与收段
+    /// （`receive.rs`）共用。
+    ///
+    /// 行先在内存里攒齐、按主键序一次写（[Index::put_rows]），一条操作的标脏 / 触发器 / 索引页改写不再各付一遍。逐条维护
+    /// 的别名闸要问「前面出现过没有」，攒着的由 [Index::observed] / [Index::run_seen] 答；会读索引行的操作
+    /// （[Index::reads_rows]）先把攒着的写下去再处理。收尾、拿走行、逐条 [Index::add] 都先写下攒着的。
+    pub(super) fn queue_run(
+        &mut self,
+        ops: &[Op4],
+        bodies: Vec<Option<Body4>>,
+    ) -> Result<(), String> {
         self.writing()?;
         let Some(first) = ops.first() else {
             return Ok(());
@@ -636,42 +656,72 @@ impl<'t, 'c> Index<'t, 'c> {
             return Err("gen4 index: a run needs one body per op".to_owned());
         }
         let k0 = self.key_of_op(&first.id)?;
-        let mut rows = Rows::default();
         for ((op, body), k) in ops.iter().zip(bodies).zip(k0..) {
-            debug_assert_eq!(op.body().as_ref(), Ok(&body));
-            let plain = match &body {
-                Body4::Edit(e) => e.kind != EntKind::NoteType && e.stamp.is_none(),
-                Body4::Entity { .. }
-                | Body4::Log(_)
-                | Body4::TagAdd { .. }
-                | Body4::TagRemove { .. }
-                | Body4::TagOrder { .. } => true,
-                _ => false,
-            };
-            if !plain {
-                self.put_rows(std::mem::take(&mut rows))?;
-                self.run_seen = RunSeen::default();
-            }
-            self.touch_body(k, &op.id, Some(op), &body, true, &mut rows)?;
-            if plain {
-                self.note_seen(&body);
-            }
-            if let Body4::Log(log) = body {
-                let src = LogSrc {
-                    log,
-                    wall: op.hlc.wall,
-                    logical: op.hlc.logical,
-                    device: op.id.device,
-                };
-                self.log_memo.borrow_mut().insert(k, Arc::new(src));
+            debug_assert!(
+                op.id.device == first.id.device && op.id.seq - first.id.seq == (k - k0) as u64
+            );
+            if let Some(body) = body {
+                self.queue_body(k, &op.id, Some(op), body)?;
             }
         }
-        self.put_rows(rows)?;
-        self.run_seen = RunSeen::default();
         Ok(())
     }
 
-    /// 这条操作的索引行还攒着没写：把它算作「已经出现过」（[Index::add_run]）。
+    /// [Index::add] 的攒批版：行攒着，[Index::flush_rows] 之后才看得见（见 [Index::queue_run]）。
+    pub(super) fn queue(&mut self, e: &Entry) -> Result<(), String> {
+        self.writing()?;
+        let Some(body) = self.applied_of(e, true)? else {
+            return Ok(());
+        };
+        let k = self.key_of_op(&e.id)?;
+        self.queue_body(k, &e.id, e.op(), body)
+    }
+
+    fn queue_body(
+        &mut self,
+        k: i64,
+        id: &OpId,
+        op: Option<&Op4>,
+        body: Body4,
+    ) -> Result<(), String> {
+        if self.reads_rows(&body) || self.queued.len() >= QUEUE_MAX {
+            self.flush_rows()?;
+        }
+        let mut rows = std::mem::take(&mut self.queued);
+        let done = self.touch_body(k, id, op, &body, true, &mut rows);
+        self.queued = rows;
+        done?;
+        self.note_seen(&body);
+        if let (Body4::Log(log), Some(op)) = (body, op) {
+            let src = LogSrc {
+                log,
+                wall: op.hlc.wall,
+                logical: op.hlc.logical,
+                device: op.id.device,
+            };
+            self.log_memo.borrow_mut().insert(k, Arc::new(src));
+        }
+        Ok(())
+    }
+
+    /// 处理这条操作要不要读可能还攒着的索引行：只有笔记类型的修改要（`alias.rs` `def_evidence_known` 看同一个寄存器此前
+    /// 的写入；别名表已经要整表重算时不看）。别的种类只问「出现过没有」（[Index::observed] / [Index::run_seen]）与
+    /// 别的表（闭包、盐、清除、媒体、查词，不攒）。
+    fn reads_rows(&self, body: &Body4) -> bool {
+        !self.alias_dirty && matches!(body, Body4::Edit(e) if e.kind == EntKind::NoteType)
+    }
+
+    /// 写下攒着的索引行（[Index::queue]）。
+    pub(super) fn flush_rows(&mut self) -> Result<(), String> {
+        self.run_seen = RunSeen::default();
+        let rows = std::mem::take(&mut self.queued);
+        if rows.len() == 0 {
+            return Ok(());
+        }
+        self.put_rows(rows)
+    }
+
+    /// 这条操作的索引行还攒着没写：把它算作「已经出现过」（[Index::queue]）。
     fn note_seen(&mut self, body: &Body4) {
         match body {
             Body4::Entity { kind, id, .. } => {
@@ -1872,6 +1922,7 @@ impl<'t, 'c> Index<'t, 'c> {
         self.writing()?;
         #[cfg(test)]
         cost::bump(&cost::DERIVED_SETTLES);
+        self.flush_rows()?;
         let mut out = Settled::default();
         out.closures = self.settle_closures()?.1;
         let trust = self.weigh_purged(false, &mut out)?;

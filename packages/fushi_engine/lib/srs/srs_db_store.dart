@@ -41,6 +41,7 @@ import 'package:fushi_engine/srs/srs_reads.dart';
 import 'package:fushi_engine/srs/srs_rwkv_scheduling.dart';
 import 'package:fushi_engine/srs/srs_store_change.dart';
 import 'package:fushi_engine/srs/srs_style_store.dart';
+import 'package:fushi_engine/srs/sync2/srs_ingest_pace.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 
 export 'package:fushi_engine/srs/srs_card_tts.dart' show SrsCardTtsOptions;
@@ -2534,7 +2535,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   /// （`ingest_prepare` / `ingest_commit` / `ingest_yield`）在新代没有对应物：一批的事务只做这一批，字节预算由
   /// [srsSync2Round] 的切批（[kSrsSync2IngestBudgetBytes]）限住。
   ///
-  /// 收段让路（G8-7b）：一批在内核里按 [kSrsSync2IngestSliceItems] 项新工作切成多个事务（`ingest` 的 `maxItems`，
+  /// 收段让路（G8-7b）：一批在内核里按 [SrsIngestPace] 给的项数切成多个事务（`ingest` 的 `maxItems`，
   /// 回包 `rest` = 交完了的段数），每个事务各进一次写锁——两个事务之间排着的作答先写，复习不被一大批收段卡住。中途
   /// 停下的那一段下一个事务原样再交，已落的部分内核按本机已有跳过；收尾从等待缓冲投递同样按片（回包 `drainMore` 时
   /// 不带段再收）。各片的计数合成一份回包。
@@ -2552,12 +2553,15 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     await bulkWrites(() async {
       List<Uint8List> rest = segments;
       while (true) {
-        final Map<String, Object?> r =
-            await _sync2IngestStep(SrsKernelOp.ingest, <String, Object?>{
-              'key': keyHex,
-              'maxItems': kSrsSync2IngestSliceItems,
-              'location': ?location,
-            }, rest);
+        final Map<String, Object?> r = await _sync2IngestStep(
+          SrsKernelOp.ingest,
+          <String, Object?>{
+            'key': keyHex,
+            'maxItems': _ingestPace.items,
+            'location': ?location,
+          },
+          rest,
+        );
         _mergeIngestSlice(merged, r);
         final int done = (r['rest'] as int?) ?? rest.length;
         final int spent = (r['spent'] as int?) ?? 0;
@@ -2603,10 +2607,8 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     ];
   }
 
-  /// 收段每个事务最多做的新工作（落进日志 / 新进等待缓冲的项）。取值：内核测试
-  /// `ingest_slices_a_large_batch_into_budgeted_transactions` 在桌面机上量过（quick profile，200 项一片最慢约 0.5 s，
-  /// 其中大半是每片重新解开同一个段的开销），手机按慢 3～5 倍估，256 项让一次作答最多等 1～2 s。
-  static const int kSrsSync2IngestSliceItems = 256;
+  /// 收段每个事务最多做的新工作：按本机实测的速度走（跨批、跨轮留着）。
+  final SrsIngestPace _ingestPace = SrsIngestPace();
 
   /// 把一片收段的回包并进 [merged]：计数相加、错误与分叉设备拼接、`fork` 取或、末态（`pending` / `waiting` 与本机
   /// 修订号）取最后一片的。
@@ -2667,11 +2669,16 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     List<Uint8List> segments = const <Uint8List>[],
   ]) => runExclusive(() async {
     debugOnIngestSlice?.call();
+    // 只量拿到写锁之后的：排队等别的写入的时间不算这一片的。
+    final Stopwatch held = Stopwatch()..start();
     final Map<String, Object?> r = await _sync2(op, <String, Object?>{
       ...args,
       'now': now().$1,
       'anchor': ?_anchorArg(),
     }, segments);
+    if (op == SrsKernelOp.ingest) {
+      _ingestPace.record(spent: (r['spent'] as int?) ?? 0, took: held.elapsed);
+    }
     _absorbLocalWrite(r);
     await _notifyPurged();
     return r;

@@ -11,6 +11,7 @@ import 'dart:typed_data';
 
 import 'package:fushi_core/fushi_core.dart' show InvariantError;
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
+import 'package:fushi_engine/srs/sync2/srs_ingest_pace.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp, SrsSync2Result;
 
@@ -47,13 +48,9 @@ List<List<String>> srsChunkBySize(
   return out;
 }
 
-/// 捡旧根每个写事务最多做的新工作（内核 `oldroot_ingest` 的 `maxItems`）：与收新根的段同一个取值
-/// （`SrsDbStore.kSrsSync2IngestSliceItems`，作答最多等 1～2 s）。旧根段不在中途切，一个事务最多超出一段。
-const int kSrsSync4OldRootSliceItems = 256;
-
 /// 捡旧根（设计 §6.2 第 1–4 步；内核 `oldroot_scan` / `oldroot_ingest`）：列 [oldRoot] 的 `devices/` 交内核；清单指纹
 /// 没变就什么都不读。变了：先读要学公钥的协议 3 head，再按 [budgetBytes] 分批读段；每批再按
-/// [kSrsSync4OldRootSliceItems] 切成几个写事务交内核（回包 `rest` = 交完的段数，剩下的下一个事务再交；`drainMore` =
+/// [SrsIngestPace] 切成几个写事务交内核（旧根段不在中途切，一个事务最多超出一段；回包 `rest` = 交完的段数，剩下的下一个事务再交；`drainMore` =
 /// 收尾投递没投完，不带段再交），复习写入在事务之间进得来。每个事务都带这一轮的指纹 `fp`，内核把交完的段的结论记到
 /// 它名下（跨事务累计）；段都交完后不带段、带 `settle` 与清单再交一次，内核核对「待读的每段都在这一轮名下有了结论」后
 /// 记下指纹（还收不了的段没有结论，下一轮清单不变也照样重读）。围栏由这一轮开头的 `location_root` 写好。落了东西
@@ -66,10 +63,11 @@ Future<void> srsSync4TakeOldRoot({
   required SrsSync2Report report,
   required int Function() nowMs,
   int budgetBytes = kSrsSync2IngestBudgetBytes,
-  int sliceItems = kSrsSync4OldRootSliceItems,
+  SrsIngestPace? pace,
   bool Function()? shouldStop,
   SrsSyncStepCallback? onStep,
 }) async {
+  final SrsIngestPace slices = pace ?? SrsIngestPace();
   onStep?.call('oldRoot list');
   final List<String> dirs = <String>[
     for (final SrsLocationEntry d in await oldRoot.list('devices'))
@@ -115,6 +113,7 @@ Future<void> srsSync4TakeOldRoot({
     List<Uint8List> heads = const <Uint8List>[],
     bool settle = false,
   }) async {
+    final Stopwatch took = Stopwatch()..start();
     final Map<String, Object?> r = (await host.sync2Command(
       SrsKernelOp.oldrootIngest,
       <String, Object?>{
@@ -124,12 +123,14 @@ Future<void> srsSync4TakeOldRoot({
         'heads': heads.length,
         'key': keyHex,
         'now': nowMs(),
-        'maxItems': sliceItems,
+        'maxItems': slices.items,
         if (settle) 'settle': true,
         if (settle) 'listing': listing,
       },
       <Uint8List>[...heads, ...blobs],
     )).map;
+    // 连排队的时间一起量：有作答插队时下一片只会更小，之后再涨回来。
+    slices.record(spent: (r['spent'] as int?) ?? 0, took: took.elapsed);
     final int applied = (r['applied'] as int?) ?? 0;
     report.applied += applied;
     report.changed = report.changed || applied > 0;

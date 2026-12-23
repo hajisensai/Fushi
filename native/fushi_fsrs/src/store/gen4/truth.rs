@@ -71,6 +71,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::derive::Ref;
 use super::pack::{self, F_RAW3, F_SNAP, F_STAMP, Names, tv_bits, tv_of};
+use super::receive::SegmentMemo;
 use super::schema::{in_tx, in_write_tx, k_dev, k_range, k_seq, opk, sql};
 use crate::gen4::head::PrevIdentity;
 use crate::gen4::heritage::{Alias, Fp, HeritageSlot, Raw3, SlotBody, fingerprint};
@@ -501,6 +502,9 @@ pub struct Truth<'c> {
     /// 库句柄的常驻读侧状态（`cmd/study.rs` 的临时触发器记给它，`kernel.rs` `G4Core::truth` 给 Primary 的命令）：整批写
     /// 索引 / 缓存行时摘掉触发器、直接按去重后的行记给它（[Truth::quiet]）。没有 = 这条连接上没装那些触发器。
     study: Option<Arc<StudyHub>>,
+    /// 库句柄留着的、切成几个事务落的那一段（`receive.rs` [SegmentMemo]，`kernel.rs` `G4Core::truth` 给 Primary 的
+    /// 命令）。没有 = 每次从头验。
+    segments: Option<Arc<SegmentMemo>>,
 }
 
 struct N<'a, 'c>(&'a Truth<'c>);
@@ -677,7 +681,20 @@ impl<'c> Truth<'c> {
             decks: None,
             decks_mark: Cell::new(None),
             study: None,
+            segments: None,
         }
+    }
+
+    /// 带上库句柄留着的那一段（[SegmentMemo]）。
+    pub(super) fn with_segments(self, segments: Arc<SegmentMemo>) -> Truth<'c> {
+        Truth {
+            segments: Some(segments),
+            ..self
+        }
+    }
+
+    pub(super) fn segments(&self) -> Option<&'_ SegmentMemo> {
+        self.segments.as_deref()
     }
 
     /// 带上库句柄的常驻读侧状态（[Truth::quiet]）。

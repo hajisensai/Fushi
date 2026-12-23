@@ -13,18 +13,20 @@ use serde_json::{Value, json};
 use super::dispatch_tests::{T1, call, g4req, migrated};
 use super::study;
 use super::tests::{Pair, T0, library};
-use super::writes::{self, ImportDraft, ONE_BY_ONE};
+use super::writes::{self, ImportDraft, ONE_BY_ONE, Session};
+use crate::gen4::op::{Body4, Edit4};
 use crate::gen4_ids::rules::{self, CANONICAL};
-use crate::store::gen4::derive::Index;
 use crate::store::gen4::derive::tests::{assert_rebuild_is_identity, dump};
+use crate::store::gen4::derive::{Index, Ref};
 use crate::store::gen4::export::export_ops;
 use crate::store::gen4::truth::Truth;
 use crate::store::queue::StudyHub;
 use crate::store::sync2::tests::{DAY, Device, P};
-use crate::sync2::id::Id;
+use crate::sync2::id::{Id, Key};
+use crate::sync2::op::EntKind;
 
 const ME: [u8; 16] = [0xe4; 16];
-const NOTE_TYPE: i64 = 1_700_000_000_779;
+pub(super) const NOTE_TYPE: i64 = 1_700_000_000_779;
 
 /// 一个建好本机身份的新代库。
 fn opened(d: &Device) -> Pair<'_> {
@@ -35,7 +37,7 @@ fn opened(d: &Device) -> Pair<'_> {
 }
 
 /// 全部表的全部行（每张表内排好序）。
-fn everything(c: &Connection) -> BTreeMap<String, Vec<String>> {
+pub(super) fn everything(c: &Connection) -> BTreeMap<String, Vec<String>> {
     let mut names = c
         .prepare("SELECT name FROM main.sqlite_schema WHERE type = 'table'")
         .unwrap();
@@ -63,7 +65,11 @@ fn everything(c: &Connection) -> BTreeMap<String, Vec<String>> {
         .collect()
 }
 
-fn assert_same(a: &BTreeMap<String, Vec<String>>, b: &BTreeMap<String, Vec<String>>, at: &str) {
+pub(super) fn assert_same(
+    a: &BTreeMap<String, Vec<String>>,
+    b: &BTreeMap<String, Vec<String>>,
+    at: &str,
+) {
     assert_eq!(
         a.keys().collect::<Vec<_>>(),
         b.keys().collect::<Vec<_>>(),
@@ -87,7 +93,7 @@ fn digest(p: &Pair<'_>) -> String {
     p.ix(|ix| ix.digest()).unwrap()
 }
 
-fn draft(kind: &str, entity: &str, key: &str, v: Value, init: bool) -> Value {
+pub(super) fn draft(kind: &str, entity: &str, key: &str, v: Value, init: bool) -> Value {
     json!({
         "e": {"t": "edit", "x": {"p": P, "k": kind, "e": entity, "f": key, "v": v, "ts": "anchored"}},
         "note": if kind == "note" { json!(entity) } else { Value::Null },
@@ -96,7 +102,7 @@ fn draft(kind: &str, entity: &str, key: &str, v: Value, init: bool) -> Value {
 }
 
 /// 笔记类型：两个字段、两个模板。
-fn note_type() -> Vec<Value> {
+pub(super) fn note_type() -> Vec<Value> {
     let nt = rules::note_type(CANONICAL, NOTE_TYPE);
     let mut out = vec![
         json!({"e": {"t": "entity", "x": {"id": nt.text(), "p": P, "k": "notetype",
@@ -122,7 +128,7 @@ fn note_type() -> Vec<Value> {
     out
 }
 
-fn note_id(n: i64) -> String {
+pub(super) fn note_id(n: i64) -> String {
     rules::note(CANONICAL, &format!("run-{n}")).text()
 }
 
@@ -192,7 +198,7 @@ fn note_items(n: i64, logs: i64, again: bool) -> Vec<Value> {
     out
 }
 
-fn notes_items(notes: std::ops::Range<i64>, logs: i64, old: i64) -> Vec<Value> {
+pub(super) fn notes_items(notes: std::ops::Range<i64>, logs: i64, old: i64) -> Vec<Value> {
     notes.flat_map(|n| note_items(n, logs, n < old)).collect()
 }
 
@@ -205,7 +211,7 @@ fn parsed(items: &[Value], blocks: usize) -> Vec<ImportDraft> {
     writes::import_items(&blobs).unwrap()
 }
 
-fn one_by_one<T>(f: impl FnOnce() -> T) -> T {
+pub(super) fn one_by_one<T>(f: impl FnOnce() -> T) -> T {
     ONE_BY_ONE.set(true);
     let v = f();
     ONE_BY_ONE.set(false);
@@ -480,4 +486,53 @@ fn resident_readers_see_a_batched_import() {
         })
         .unwrap();
     assert!(n > 0);
+}
+
+/// 攒着的操作刚好落完（攒满自己先落一次，或读派生层之前落的）之后才登记的归属提示照样交给别名表：缓存层还没有
+/// 这张卡、它的笔记这一批没动过时，丢了提示就证不出它、整张别名表重算。
+#[test]
+fn a_card_hint_given_right_after_a_flush_is_kept() {
+    let lib = library();
+    let p = opened(&lib);
+    before_the_package(&p);
+    let nt = rules::note_type(CANONICAL, NOTE_TYPE);
+    let rebuilt = |guid: &str, hinted: bool| -> Value {
+        let note = rules::note(CANONICAL, guid);
+        let mut bare = note_items(500, 0, false);
+        bare.truncate(2);
+        bare[0]["e"]["x"]["id"] = json!(note.text());
+        bare[0]["e"]["x"]["d"]["guid"] = json!(guid);
+        bare[1]["e"]["x"]["e"] = json!(note.text());
+        apply(&p, T1 + 9, &bare);
+        let card = Key::Uuid(rules::card(&note, &rules::template(&nt, 0), 0));
+        let gone =
+            p.g4.execute("DELETE FROM cards WHERE id = ?1", [Ref::of(&card)]);
+        assert_eq!(gone, Ok(1));
+        let body = Body4::Edit(Edit4 {
+            kind: EntKind::Card,
+            entity: card.clone(),
+            key: "suspended".to_owned(),
+            value: "true".to_owned(),
+            machine: false,
+            anchored: false,
+            stamp: None,
+        });
+        let t = Truth::new(&p.g4);
+        t.tx(|t| {
+            let mut s = Session::open(t, p.col)?;
+            s.batch()?;
+            s.put(body, T1 + 10)?;
+            s.flush()?;
+            if hinted {
+                s.card_hint(card, Key::Uuid(note));
+            }
+            let mut v = json!({});
+            s.finish(&mut v)?;
+            Ok(v["settled"]["aliasRebuilds"].clone())
+        })
+        .unwrap()
+    };
+    assert_eq!(rebuilt("hinted", true), json!(0));
+    // 对照：没有提示确实要整表重算（这条测试测得出提示丢没丢）。
+    assert_eq!(rebuilt("plain", false), json!(1));
 }
