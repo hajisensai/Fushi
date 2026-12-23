@@ -177,7 +177,7 @@ enum TtsFailureCode {
 
   /// app 托管的本机语音服务（GPT-SoVITS / VOICEVOX 系 / Irodori 服务端或批处理 worker）
   /// 起不来、正在安装或环境要修。每一句都会同样失败，任务停下，提示去它的设置页看日志 /
-  /// 修复（BUG-6286）。detail 是原因（`LocalServiceFailure` / 环境问题的名字）。
+  /// 修复（BUG-6366）。detail 是原因（`LocalServiceFailure` / 环境问题的名字）。
   localServiceUnavailable(TtsFailureScope.task),
 
   /// 额度 / 余额用完（HTTP 402，或服务端在正文里标明额度耗尽）：免费额度当月用完、

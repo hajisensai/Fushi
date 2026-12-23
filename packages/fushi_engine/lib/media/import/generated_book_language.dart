@@ -6,7 +6,7 @@
 /// `rebuildTtuBookAsEpub`）把它写进
 /// OPF `dc:language` 与各文档根元素的 `lang`；导入时 `dc:language` 落成本书的语言列，阅读器的
 /// 字体链、查词语言、WebView `lang` 都跟它走。以前生成器一律硬写 `ja`，中文 / 英文字幕书、
-/// 中文 TXT 全被标成日文（BUG-6229）。
+/// 中文 TXT 全被标成日文（BUG-6354）。
 ///
 /// 优先级（[resolveGeneratedBookLanguage]）：
 /// 1. 导入时用户明确选的语言（[BookLanguageEvidence.picked]）；

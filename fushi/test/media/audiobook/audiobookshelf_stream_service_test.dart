@@ -197,7 +197,7 @@ void main() {
     return path;
   }
 
-  /// 落库的正文行的语言列与解包后第一章根元素上的 `lang`（BUG-6229）。
+  /// 落库的正文行的语言列与解包后第一章根元素上的 `lang`（BUG-6354）。
   Future<(String?, String)> bodyLanguage(
     WidgetTester tester,
     SrtBook book,
@@ -263,7 +263,7 @@ void main() {
     expect(chapter, contains('xml:lang="ja" lang="ja"'));
   });
 
-  // BUG-6229：生成的正文以前一律标 ja，中文 / 英文的流式字幕书按日文渲染、查日文词典。
+  // BUG-6354：生成的正文以前一律标 ja，中文 / 英文的流式字幕书按日文渲染、查日文词典。
   testWidgets('中文字幕、条目没填语言：正文按字幕文字标 zh', (WidgetTester tester) async {
     final SrtBook book = await createBook(
       tester,

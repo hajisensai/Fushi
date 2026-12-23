@@ -376,7 +376,7 @@ class _AnthropicStreamAccumulator implements AiWireStreamAccumulator {
   /// 也没有结束标记时才说明断了。
   ///
   /// 写到输出上限也会把参数停在半截，但那是服务端说清楚的收尾，不是断流：重发只会
-  /// 再撞一次上限，交给调用层报 `output_limit`（BUG-6288）。
+  /// 再撞一次上限，交给调用层报 `output_limit`（BUG-6368）。
   @override
   AiWireStreamEnd get end {
     if (_hitOutputLimit) return AiWireStreamEnd.marked;
@@ -514,7 +514,7 @@ class _AnthropicStreamAccumulator implements AiWireStreamAccumulator {
     final Map<Object?, Object?>? message = _message;
     if (message == null) return <Object?, Object?>{};
     // 输出到上限时参数会断在半截：这里不解，调用层按停止原因报 `output_limit`、
-    // 不把调用交出去（BUG-6288）。没截断却解不开才是坏应答（抛 FormatException）。
+    // 不把调用交出去（BUG-6368）。没截断却解不开才是坏应答（抛 FormatException）。
     for (final MapEntry<int, StringBuffer> e in _partialJson.entries) {
       final String raw = e.value.toString();
       _blocks[e.key]?['input'] = _hitOutputLimit || raw.trim().isEmpty

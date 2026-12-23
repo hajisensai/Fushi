@@ -180,7 +180,7 @@ void main() {
     },
   );
 
-  // BUG-6229: the book language is resolved from the evidence + the text,
+  // BUG-6354: the book language is resolved from the evidence + the text,
   // never hard-coded Japanese. It lands in the OPF dc:language and, as both
   // xml:lang and lang (chapters are served as text/html, where xml:lang has no
   // effect), on every document root.

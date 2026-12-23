@@ -909,7 +909,7 @@ class _CtlModelState {
   }
 
   /// 本机托管服务的状态（GPT-SoVITS / Irodori 同一形状）：起不来时带失败原因与日志尾
-  /// 最后几行，CLI 不用另开设置页就能看到为什么（BUG-6286）。
+  /// 最后几行，CLI 不用另开设置页就能看到为什么（BUG-6366）。
   static Map<String, Object?> _localServerJson(
     LocalServiceProcess server,
   ) => <String, Object?>{
@@ -962,7 +962,7 @@ class _CtlModelState {
       'ready': engine.isInstalled,
       'environmentReady': engine.environmentReady,
       // 有安装记录但环境不能用的原因（missing / outdated / linkedInterpreter）：
-      // `models install irodori` 就是修复（BUG-6286）。
+      // `models install irodori` 就是修复（BUG-6366）。
       if (engine.environmentIssue != null)
         'environmentIssue': engine.environmentIssue!.name,
       'dir': settings.dir,

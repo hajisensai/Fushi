@@ -119,7 +119,7 @@ void main() {
     });
   });
 
-  group('aiReasoningChoices / effectiveAiReasoningEffort（BUG-6285）', () {
+  group('aiReasoningChoices / effectiveAiReasoningEffort（BUG-6365）', () {
     List<AiReasoningEffort> choices(
       String baseUrl,
       String model, {
@@ -277,7 +277,7 @@ void main() {
       expect(sent.single['reasoning_effort'], 'low');
     });
 
-    // BUG-6285：DeepSeek 思考默认开、默认 high；界面「关闭」曾只是「不发字段」，
+    // BUG-6365：DeepSeek 思考默认开、默认 high；界面「关闭」曾只是「不发字段」，
     // 漫画演出标注每页把 8192 输出额度想光。
     test('DeepSeek +「关闭」→ 发 thinking: disabled，不发 reasoning_effort', () async {
       final AiChatClient client = clientReplying(ok);
@@ -362,7 +362,7 @@ void main() {
   });
 
   group('补刮账本的 AI 能力键（升级不作废已付费的结论）', () {
-    // BUG-6285 之前的版本对同一份配置算出的键：`none` 那一档不写字段。
+    // BUG-6365 之前的版本对同一份配置算出的键：`none` 那一档不写字段。
     AiProviderConfig legacy(String baseUrl) {
       final Map<String, Object?> json = _provider(
         model: 'm',

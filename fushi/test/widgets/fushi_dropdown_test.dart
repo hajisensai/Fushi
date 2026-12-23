@@ -259,7 +259,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(MenuItemButton), findsNWidgets(2));
     });
-    // BUG-6274：MenuAnchor 路径以前用 LayoutBuilder 量父级宽；LayoutBuilder 不支持固有尺寸，
+    // BUG-6355：MenuAnchor 路径以前用 LayoutBuilder 量父级宽；LayoutBuilder 不支持固有尺寸，
     // 放进 AlertDialog（内容套 IntrinsicWidth）在桌面端 debug 下断言、对话框整块布局失败。
     testWidgets('MenuAnchor dropdown lays out inside an AlertDialog on desktop '
         'and opens a menu as wide as its trigger', (tester) async {

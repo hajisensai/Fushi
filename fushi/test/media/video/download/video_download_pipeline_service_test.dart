@@ -4213,7 +4213,7 @@ void main() {
       );
     }
 
-    // BUG-6278：服务端重启 / 断连期间看不到种子时，任务曾按通用重试 6 次（约 5 分钟）
+    // BUG-6359：服务端重启 / 断连期间看不到种子时，任务曾按通用重试 6 次（约 5 分钟）
     // 就进终态 failed，后端回来、种子下完也不再整理入库。
     test(
       'a host that cannot answer keeps the job waiting without spending its '
@@ -4769,7 +4769,7 @@ void main() {
     },
   );
 
-  // BUG-6279：fushi_host 旧 host 的租约按配对凭据指纹认主，重新配对后旧任务的种子
+  // BUG-6360：fushi_host 旧 host 的租约按配对凭据指纹认主，重新配对后旧任务的种子
   // 「不归本机」，DELETE 回 404，RemoteFushiTorrentBackend.removeTorrent 折成 false、
   // torrentPresence 只能答 unconfirmed / heldElsewhere。以前 deleteJob 不看返回值、
   // 整段吞异常：任务行删了、种子留在 host 引擎里永远做种，调用方拿到成功。
@@ -8695,7 +8695,7 @@ class _UndeclaredRemovalBackend extends _FakeTorrentBackend {
   }
 }
 
-/// 可变的假后端（BUG-6278）：[unreachable] 时两个「列」按契约抛
+/// 可变的假后端（BUG-6359）：[unreachable] 时两个「列」按契约抛
 /// [TorrentBackendUnreachable]；[presence] 非 null 时点名查询照答它，否则按 [live] 推断。
 class _FlakyTorrentBackend extends _FakeTorrentBackend {
   _FlakyTorrentBackend({super.files}) : super(snapshots: <TorrentSnapshot>[]);

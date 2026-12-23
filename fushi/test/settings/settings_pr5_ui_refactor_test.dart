@@ -116,7 +116,7 @@ void main() {
           .toList();
       expect(ids, contains('card_creation.anki.deck'));
       expect(ids, contains('card_creation.anki.note_type'));
-      // 「字段映射」子页的正文条目与打开它的导航行同名，折进导航行、不另出一条（BUG-6280）。
+      // 「字段映射」子页的正文条目与打开它的导航行同名，折进导航行、不另出一条（BUG-6361）。
       expect(ids, contains('card_creation.fields.open'));
       expect(ids, isNot(contains('card_creation.anki.field_mappings')));
       expect(ids, contains('card_creation.anki.mining_audio_quality'));

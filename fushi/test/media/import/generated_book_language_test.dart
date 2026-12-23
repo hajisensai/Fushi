@@ -2,7 +2,7 @@
 // tests-for-changes: packages/*/*
 // tests-for-changes: packages/*/lib/**
 //
-// BUG-6229：Fushi 自己生成的书（字幕书 / 有声书正文、TXT / 粘贴文本、在线小说、网页小说、
+// BUG-6354：Fushi 自己生成的书（字幕书 / 有声书正文、TXT / 粘贴文本、在线小说、网页小说、
 // ッツ 导出重建的书）标什么语言只有 [resolveGeneratedBookLanguage] 一个判据；生成器不许再写死语言。
 import 'dart:io';
 

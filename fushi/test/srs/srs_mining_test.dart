@@ -1527,7 +1527,7 @@ void main() {
         // 首次重排（手动）：从没排过的卡全部要落位（一次性）。
         expect((await reposition()).written, n);
 
-        // 再挖一张，词频落在正中间；自动重排只给这张新卡写位置（BUG-6275）。
+        // 再挖一张，词频落在正中间；自动重排只给这张新卡写位置（BUG-6356）。
         final String midNoteId = await store.createNote(
           noteTypeId: store.fushiCardNoteTypeId,
           fieldsById: <String, String>{

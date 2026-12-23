@@ -448,7 +448,7 @@ TtsFailure irodoriBatchFailureAsTts(IrodoriBatchFailure failure) =>
         'exited',
       ),
       // 一直没就绪（起不来 / 加载失败 / 协议不对 / 等不到）：每一句都一样，任务停下
-      // （不让重试循环反复拉起 13 GB 模型，也不把每一句写成静音占位，BUG-6286）。
+      // （不让重试循环反复拉起 13 GB 模型，也不把每一句写成静音占位，BUG-6366）。
       IrodoriBatchFailure.spawnFailed ||
       IrodoriBatchFailure.loadFailed ||
       IrodoriBatchFailure.protocolMismatch ||

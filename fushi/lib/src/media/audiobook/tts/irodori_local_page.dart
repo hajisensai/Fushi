@@ -444,7 +444,7 @@ class _IrodoriLocalPageState extends State<IrodoriLocalPage>
         ? _installFailureText(installer.failure)
         : null;
     final bool modelMissing = !busy && _engine.environmentReady;
-    // 装过、但环境要重建（app 升级换了清单 / 环境经目录链接找解释器，BUG-6286）：
+    // 装过、但环境要重建（app 升级换了清单 / 环境经目录链接找解释器，BUG-6366）：
     // 「下载并安装」就是修复，模型不重下。
     final bool needsRepair =
         !busy &&

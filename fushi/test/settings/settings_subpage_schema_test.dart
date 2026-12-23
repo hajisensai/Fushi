@@ -201,7 +201,7 @@ void main() {
       expect(cx.sectionTitle, '中间 › 子页 › 分区');
     });
 
-    // BUG-6280：子页只有一块自绘列表、searchTitle 写的就是页名时，搜页名曾出两条一模
+    // BUG-6361：子页只有一块自绘列表、searchTitle 写的就是页名时，搜页名曾出两条一模
     // 一样的结果（导航行一条、列表一条）。同名行折进导航行，它的说明 / 分区标题 / 选项标签并过去。
     testWidgets('子页里与导航行同名的行折进导航行，它的搜索词仍可搜', (WidgetTester tester) async {
       await pumpContext(tester);

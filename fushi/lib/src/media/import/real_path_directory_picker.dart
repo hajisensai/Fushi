@@ -358,7 +358,7 @@ Future<PickedFilePath?> _detailedFallback({
 /// 无法映射真实路径。仅用于目录；文件走带出处的 [_pickFileViaSaf]。
 ///
 /// 通道出错不是取消：经 [reportFilePickerFailure] 记日志并提示用户后按「没选到」
-/// 返回 null（BUG-6284；与 [FilePickerFailureNotice] 同一个上报口）。
+/// 返回 null（BUG-6364；与 [FilePickerFailureNotice] 同一个上报口）。
 Future<String?> _pickRealPathViaSaf(
   String method, [
   Map<String, Object?>? arguments,
@@ -381,7 +381,7 @@ Future<PickedFilePath?> _pickFileViaSaf() async {
   try {
     result = await FushiChannels.saf.invokeMethod<Object?>('pickRealFile');
   } on PlatformException catch (error, stack) {
-    // 通道出错不是取消（BUG-6284），同 [_pickRealPathViaSaf]。
+    // 通道出错不是取消（BUG-6364），同 [_pickRealPathViaSaf]。
     reportFilePickerFailure('SAF.pickRealFile', error, stack);
     return null;
   } on MissingPluginException catch (error, stack) {

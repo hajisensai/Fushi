@@ -512,7 +512,7 @@ void main() {
     },
   );
 
-  // BUG-6285：DeepSeek 默认 high 思考，一卷 120 页每页都把 8192 输出额度想光、
+  // BUG-6365：DeepSeek 默认 high 思考，一卷 120 页每页都把 8192 输出额度想光、
   // 每页都计费，界面却一页页接着发。
   test('连续两页思考把输出额度用光 → 整卷中止，后面的页不再发', () async {
     final _FakeAi ai = _FakeAi(

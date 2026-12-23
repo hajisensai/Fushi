@@ -1,4 +1,4 @@
-## BUG-6287 · manga-audio-silent-render-passes-done
+## BUG-6367 · manga-audio-silent-render-passes-done
 - **报告**：2026-12-20（用户：本机 Irodori 起不来时整卷生成一卷漫画，两次整卷生成约 1300 句里约 730 句成了静音占位，任务却显示「完成」并换掉了这卷原有的音频；听到没声音才发现）
 - **真实性**：✅ 真 bug。根因有三处，同一类（「没配上的句子」没有统一判据）：
   1. `packages/fushi_engine/lib/tts/manga_audio/manga_audio_renderer.dart:478`（`_renderOne` 的 catch）把**任何**一句级失败都写成占位静音、接着做，没有熔断，也不分失败范围；`:601` 把 `TtsFailure` 转成 `MangaLineFailure('tts_<码>')` 时丢了 `TtsFailureCode.scope`，凭据 / 额度 / 限流这类任务级失败也一句句占位下去；补回（`:825`，含按角色换种子重出）同样没有。

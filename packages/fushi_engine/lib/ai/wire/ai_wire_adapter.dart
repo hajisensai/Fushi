@@ -82,7 +82,7 @@ abstract interface class AiWireAdapter {
 
   /// 所配端点能不能**显式关掉**思考：推理档位「关闭」（[AiReasoningEffort.off]）
   /// 提不提供、发不发的唯一判据。只有认得这家关闭开关的才是 true；「不发推理字段」
-  /// 只是厂商默认，不算关闭（BUG-6285）。
+  /// 只是厂商默认，不算关闭（BUG-6365）。
   bool canDisableReasoning({required Uri baseUrl, required String model});
 
   /// 语音转录端点；这家协议没有转录端点为 null。
