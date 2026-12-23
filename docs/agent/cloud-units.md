@@ -53,6 +53,7 @@ curl -fsSL https://raw.githubusercontent.com/hajisensai/Fushi/develop/tool/cloud
 跑出完整结果的 6 片共 43743 条，红 19 条。查到的都是环境不同，不是代码的问题：
 
 - 驱动真实 Chrome 的测试（没有 Chrome）；
+- 要 IPv6 回环的测试（`webdav_source_file_system_test.dart` 绑 `::1`，云端机器没有 IPv6）；
 - `picked_video_copy_adoption_test.dart`「rename 与删源都失败」与 `dist_shim_test.dart` 两条（会话以 root 在容器里运行，权限与进程回收和 runner 不同）；
 - `baked_secret_files_untracked_guard_test.dart` 的 promisor 克隆一条（镜像里 git 2.43 不许从 `file://` 补取对象）；
 - `video_cover_extractor_test.dart` 取 mkv 附件封面一条（镜像自带的 ffmpeg 6.1 取不出）；

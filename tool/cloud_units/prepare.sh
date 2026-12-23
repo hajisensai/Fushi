@@ -46,7 +46,7 @@ case "$mode" in
     # Same settings as host-test-libs: disposable test libraries, no
     # whole-program LTO, one shared build directory.
     export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
-    first=$(python3 tool/native_crates.py list --host-test --language rust | head -n 1)
+    first=$(python3 tool/native_crates.py list --host-test --language rust | sed -n 1p)
     export CARGO_BUILD_BUILD_DIR="$root/native/$first/target"
     while IFS=$'\t' read -r crate script _ _ <&3; do
       build_env=$(python3 tool/native_crates.py build-env "$crate" --with-id-audit-variant)
