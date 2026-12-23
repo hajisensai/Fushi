@@ -453,7 +453,7 @@ void main() {
     });
 
     expect(appModel.prefsRepo.mangaDownloadAutoOcr, isTrue);
-    final String? raw = await tester.runAsync(
+    final String? raw = await tester.runAsync<String?>(
       () => db.getPref('manga_download_auto_ocr'),
     );
     expect(raw, isNotNull, reason: '偏好必须写穿到 preferences 表，不是只改内存');
@@ -467,13 +467,14 @@ void main() {
       await tester.tap(find.text(t.manga_chapter_download_action));
       await _settle(tester);
     });
-    final MangaDownloadJobRow? job = await tester.runAsync(
-      () => db.findMangaDownloadJob(
-        kind: MangaDownloadJobKind.chapter,
-        bookKey: bookKey,
-        chapterKey: '/chapter/1',
-      ),
-    );
+    final MangaDownloadJobRow? job = await tester
+        .runAsync<MangaDownloadJobRow?>(
+          () => db.findMangaDownloadJob(
+            kind: MangaDownloadJobKind.chapter,
+            bookKey: bookKey,
+            chapterKey: '/chapter/1',
+          ),
+        );
     expect(job, isNotNull);
     expect(job!.autoOcr, isTrue, reason: '单章入队读 chip 的持久值');
   });
@@ -648,7 +649,7 @@ void main() {
     late String bookKey;
     Future<OnlineMangaLibraryEntry> persisted() async {
       // 真实数据库读必须在 runAsync 里等：假时钟下没人推进还没落地的写，会一直等到超时。
-      final EpubBookRow row = (await tester.runAsync(
+      final EpubBookRow row = (await tester.runAsync<EpubBookRow?>(
         () => db.getEpubBook(bookKey),
       ))!;
       return OnlineMangaLibraryEntry.tryParse(row.sourceMetadata)!;
