@@ -219,10 +219,10 @@ class _LibraryView {
   _LibraryView(this.rows);
 
   final List<VideoBookRow> rows;
-  final Map<String, VideoOriginals> _originals = <String, VideoOriginals>{};
+  final Expando<VideoOriginals> _originals = Expando<VideoOriginals>();
 
   VideoOriginals originalsOf(VideoBookRow row) =>
-      _originals[row.bookUid] ??= VideoOriginals.of(row);
+      _originals[row] ??= VideoOriginals.of(row);
 }
 
 /// 从 [targets] 里拿掉原件还被别人用着的行，返回它们各自被谁用着。拿掉的行自己又成了
