@@ -7,9 +7,16 @@
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_core/fushi_core.dart' show MediaKind;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/media/video/cover_ui/portrait_cover_image.dart';
+import 'package:fushi/src/media/media_cover_source.dart';
+import 'package:fushi/src/utils/components/fushi_design_tokens.dart'
+    show FushiBorderRadius;
+import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 
 import 'package:fushi/src/media/panorama/panorama_library.dart';
@@ -87,6 +94,16 @@ class HomePanoramaPanel extends ConsumerWidget {
             final double buttonPad = ((box.maxHeight - 20) / 2).clamp(2, 8);
             final double buttonRow = 20 + buttonPad * 2;
             final bool showStatus = box.maxHeight >= buttonRow + statusLine;
+            // 够高时说明收成一行，中间铺作品封面。
+            final double shelf =
+                box.maxHeight - buttonRow - statusLine - _kShelfGap * 2;
+            final List<PanoramaWork> covers = shelf < _kShelfMinHeight
+                ? const <PanoramaWork>[]
+                : <PanoramaWork>[
+                    for (final PanoramaWork w
+                        in ready?.works ?? const <PanoramaWork>[])
+                      if (w.coverPath?.isNotEmpty ?? false) w,
+                  ];
             // 半栏（1 列宽）只放两枚按钮，摘要那一行留给更宽的格子。
             final bool showSummary = homeWidgetIsWide(box.maxWidth);
             Widget action({
@@ -108,7 +125,17 @@ class HomePanoramaPanel extends ConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.end,
               children: <Widget>[
-                if (showStatus)
+                if (covers.isNotEmpty) ...<Widget>[
+                  Text(
+                    status,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: statusStyle,
+                  ),
+                  const SizedBox(height: _kShelfGap),
+                  Expanded(child: _CoverShelf(works: covers)),
+                  const SizedBox(height: _kShelfGap),
+                ] else if (showStatus)
                   Expanded(
                     child: Text(
                       status,
@@ -166,4 +193,84 @@ class HomePanoramaPanel extends ConsumerWidget {
       ),
     );
   }
+}
+
+const double _kShelfGap = 8;
+const double _kShelfMinHeight = 60;
+
+/// 一行封面超过这么高就再分一行。
+const double _kShelfRowMax = 150;
+
+/// 作品封面铺满整块：2:3 竖封面，行数按高度、每行张数按宽度算（纯内容层，与设计系统
+/// 无关）。
+class _CoverShelf extends StatelessWidget {
+  const _CoverShelf({required this.works});
+
+  final List<PanoramaWork> works;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    key: const ValueKey<String>('home-panorama-covers'),
+    builder: (BuildContext context, BoxConstraints box) {
+      const double gap = 8;
+      final int rows = (box.maxHeight / _kShelfRowMax).ceil().clamp(1, 4);
+      final double height = (box.maxHeight - gap * (rows - 1)) / rows;
+      final int columns = math.max(
+        1,
+        ((box.maxWidth + gap) / (height * 2 / 3 + gap)).floor(),
+      );
+      // 每行张数取整后把剩下的宽摊给各张，左右都顶到边。
+      final double width = (box.maxWidth - gap * (columns - 1)) / columns;
+      final int decode = (width * MediaQuery.devicePixelRatioOf(context))
+          .ceil();
+      Widget cover(PanoramaWork w) {
+        final ImageProvider? image = resolveMediaCoverImage(
+          kind: MediaKind.video,
+          localPath: w.coverPath,
+          decodeWidth: math.max(decode, 64),
+        );
+        return ClipRRect(
+          borderRadius: FushiBorderRadius.chip,
+          child: image == null
+              ? const SizedBox.expand()
+              : PortraitCoverImage(
+                  image: image,
+                  landscapeSlot: false,
+                  cropMismatch: true,
+                  errorBuilder: (_) => const SizedBox.expand(),
+                ),
+        );
+      }
+
+      return ExcludeSemantics(
+        child: Column(
+          spacing: gap,
+          children: <Widget>[
+            for (int row = 0; row < rows && row * columns < works.length; row++)
+              SizedBox(
+                height: height,
+                child: Row(
+                  spacing: gap,
+                  children: <Widget>[
+                    for (
+                      int i = row * columns;
+                      i < math.min((row + 1) * columns, works.length);
+                      i++
+                    )
+                      SizedBox(
+                        width: math.min(width, height),
+                        height: height,
+                        child: FushiStaggeredEntrance(
+                          index: i,
+                          child: cover(works[i]),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      );
+    },
+  );
 }

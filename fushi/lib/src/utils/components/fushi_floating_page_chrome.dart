@@ -21,6 +21,7 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_elastic_press.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
@@ -96,16 +97,19 @@ class FushiPageChromeCircle extends StatelessWidget {
   Widget _buildChrome(BuildContext context) {
     return SizedBox.square(
       dimension: kFushiPageChromeExtent,
-      child: FushiFloatingPill(
-        color: fushiPageChromeColor(context),
-        shape: const CircleBorder(),
-        padding: EdgeInsets.zero,
-        child: IconTheme.merge(
-          data: IconThemeData(color: fushiPageChromeForeground(context)),
-          child: FushiFillSlot.wrap(
-            extent: const Size.square(kFushiPageChromeExtent),
-            shape: const CircleBorder(),
-            child: child,
+      child: FushiElasticPress(
+        group: true,
+        child: FushiFloatingPill(
+          color: fushiPageChromeColor(context),
+          shape: const CircleBorder(),
+          padding: EdgeInsets.zero,
+          child: IconTheme.merge(
+            data: IconThemeData(color: fushiPageChromeForeground(context)),
+            child: FushiFillSlot.wrap(
+              extent: const Size.square(kFushiPageChromeExtent),
+              shape: const CircleBorder(),
+              child: child,
+            ),
           ),
         ),
       ),

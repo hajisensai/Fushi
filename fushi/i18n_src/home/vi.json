@@ -1,6 +1,9 @@
 {
   "home_activity": "Hoạt động",
   "home_activity_empty": "Chưa có hoạt động",
+  "home_ai_agent_example_cards": "Tạo thẻ từ các câu tôi lưu hôm nay",
+  "home_ai_agent_example_next": "Chọn từ thư viện thứ để đọc tiếp",
+  "home_ai_agent_example_week": "Tuần này tôi đã học gì?",
   "home_continue": "Tiếp tục",
   "home_continue_empty": "Chưa có gì để tiếp tục",
   "home_continue_episode": "Tập $n",
@@ -118,6 +121,8 @@
   "home_widget_resize": "Đổi kích thước",
   "home_widget_restore_default": "Khôi phục mặc định",
   "home_widget_search_hint": "Tìm tiện ích",
+  "home_widget_size_auto": "Vừa với không gian",
+  "home_widget_size_auto_active": "Đang tự điều chỉnh",
   "home_widget_size_range": "Có thể chỉnh $min – $max",
   "home_yesterday": "Hôm qua"
 }

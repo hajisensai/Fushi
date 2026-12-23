@@ -1,3 +1,4 @@
+import 'package:fushi/src/utils/components/fushi_elastic_press.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/rendering.dart';
@@ -1040,9 +1041,8 @@ Widget fushiAppleSolidButton(
 /// - 带尺寸档时在组件层叠回该档几何（[fushiButtonSizeStyle]）：主题里用户拍板
 ///   的默认档几何按解析顺序会盖掉官方的分档默认值。默认档（size == null）
 ///   用主题几何。
-/// - 官方 M3E 的按压收角是 200 ms 定时补间、没有 M3E 弹簧：[FushiPressMorph]
-///   按官方同一组目标圆角（按下收到 8 / 12 / 16，方形常驻 12 / 16 / 28）用
-///   fast spatial 弹簧逐帧给出 shape。官方带弹簧后删掉这层。
+/// - 按压不走官方 M3E 的收圆角：[FushiButtonMorph] 固定住 shape（圆形全胶囊，
+///   方形常驻 12 / 16 / 28），按下整枚鼓起再弹回。
 Widget _md3MorphButton(
   BuildContext context, {
   required FushiButtonSize? size,
@@ -1050,8 +1050,7 @@ Widget _md3MorphButton(
   required bool outlined,
   required bool enabled,
   required ButtonStyle? style,
-  required WidgetStatesController? statesController,
-  required FushiPressMorphBuilder builder,
+  required FushiButtonMorphBuilder builder,
 }) {
   final FushiButtonSize effective = size ?? FushiButtonSize.s;
   final ButtonStyle official = size != null
@@ -1061,31 +1060,25 @@ Widget _md3MorphButton(
           shapeVariant: fushiButtonShapeVariant(shape),
         );
   final ButtonStyle merged = style?.merge(official) ?? official;
-  final ({double pressedRadius, bool squared, double squareRadius}) spec =
-      fushiButtonMorphSpec(effective, shape);
+  final ({bool squared, double squareRadius}) spec = fushiButtonMorphSpec(
+    effective,
+    shape,
+  );
   // 外壳让菜单能从这枚按钮里长出、收回时并回来（流体形变）；不开菜单时原样画。
   return FushiMenuTriggerHost(
-    child: FushiPressMorph(
+    child: FushiButtonMorph(
       enabled: enabled,
       style: merged,
-      statesController: statesController,
-      pressedRadius: spec.pressedRadius,
       selected: spec.squared,
       selectedRadius: spec.squareRadius,
-      builder:
-          (
-            BuildContext context,
-            ButtonStyle? morphStyle,
-            WidgetStatesController? controller,
-          ) => builder(
-            context,
-            fushiStaticSquareShape(
-              morphStyle,
-              squared: spec.squared && !fushiMotionEnabled(context),
-              radius: spec.squareRadius,
-            ),
-            controller,
-          ),
+      builder: (BuildContext context, ButtonStyle? morphStyle) => builder(
+        context,
+        fushiStaticSquareShape(
+          morphStyle,
+          squared: spec.squared && !fushiMotionEnabled(context),
+          radius: spec.squareRadius,
+        ),
+      ),
     ),
   );
 }
@@ -1180,7 +1173,7 @@ class FushiTextButton extends StatelessWidget {
         destructive: destructive,
       );
     }
-    // MD3：官方 M3E 按钮 + 弹簧按压变形（胶囊 → 圆角 8，见 [_md3MorphButton]）。
+    // MD3：官方 M3E 按钮 + 按压鼓起回弹（见 [_md3MorphButton]）。
     return _md3MorphButton(
       context,
       size: size,
@@ -1190,43 +1183,37 @@ class FushiTextButton extends StatelessWidget {
       style: destructive
           ? _md3DestructiveStyle(context, style, outlined: false)
           : style,
-      statesController: statesController,
-      builder:
-          (
-            BuildContext context,
-            ButtonStyle? morphStyle,
-            WidgetStatesController? morphController,
-          ) {
-            if (_withIcon) {
-              return TextButton.icon(
-                onPressed: onPressed,
-                onLongPress: onLongPress,
-                onHover: onHover,
-                onFocusChange: onFocusChange,
-                style: morphStyle,
-                focusNode: focusNode,
-                autofocus: autofocus,
-                clipBehavior: clipBehavior,
-                statesController: morphController,
-                icon: icon,
-                label: label!,
-                iconAlignment: iconAlignment,
-              );
-            }
-            return TextButton(
-              onPressed: onPressed,
-              onLongPress: onLongPress,
-              onHover: onHover,
-              onFocusChange: onFocusChange,
-              style: morphStyle,
-              focusNode: focusNode,
-              autofocus: autofocus,
-              clipBehavior: clipBehavior ?? Clip.none,
-              statesController: morphController,
-              isSemanticButton: isSemanticButton,
-              child: child!,
-            );
-          },
+      builder: (BuildContext context, ButtonStyle? morphStyle) {
+        if (_withIcon) {
+          return TextButton.icon(
+            onPressed: onPressed,
+            onLongPress: onLongPress,
+            onHover: onHover,
+            onFocusChange: onFocusChange,
+            style: morphStyle,
+            focusNode: focusNode,
+            autofocus: autofocus,
+            clipBehavior: clipBehavior,
+            statesController: statesController,
+            icon: icon,
+            label: label!,
+            iconAlignment: iconAlignment,
+          );
+        }
+        return TextButton(
+          onPressed: onPressed,
+          onLongPress: onLongPress,
+          onHover: onHover,
+          onFocusChange: onFocusChange,
+          style: morphStyle,
+          focusNode: focusNode,
+          autofocus: autofocus,
+          clipBehavior: clipBehavior ?? Clip.none,
+          statesController: statesController,
+          isSemanticButton: isSemanticButton,
+          child: child!,
+        );
+      },
     );
   }
 }
@@ -1367,7 +1354,7 @@ class FushiFilledButton extends StatelessWidget {
         overImage: overImage,
       );
     }
-    // MD3：官方 M3E 按钮 + 弹簧按压变形（胶囊 → 圆角 8，见 [_md3MorphButton]）。
+    // MD3：官方 M3E 按钮 + 按压鼓起回弹（见 [_md3MorphButton]）。
     return _md3MorphButton(
       context,
       size: size,
@@ -1375,13 +1362,8 @@ class FushiFilledButton extends StatelessWidget {
       outlined: false,
       enabled: onPressed != null || onLongPress != null,
       style: style,
-      statesController: statesController,
-      builder:
-          (
-            BuildContext context,
-            ButtonStyle? morphStyle,
-            WidgetStatesController? morphController,
-          ) => _buildMaterial(tonal, morphStyle, morphController),
+      builder: (BuildContext context, ButtonStyle? morphStyle) =>
+          _buildMaterial(tonal, morphStyle, statesController),
     );
   }
 
@@ -1562,7 +1544,7 @@ class FushiOutlinedButton extends StatelessWidget
         destructive: destructive,
       );
     }
-    // MD3：官方 M3E 按钮 + 弹簧按压变形（胶囊 → 圆角 8，见 [_md3MorphButton]）。
+    // MD3：官方 M3E 按钮 + 按压鼓起回弹（见 [_md3MorphButton]）。
     return _md3MorphButton(
       context,
       size: size,
@@ -1572,42 +1554,36 @@ class FushiOutlinedButton extends StatelessWidget
       style: destructive
           ? _md3DestructiveStyle(context, style, outlined: true)
           : style,
-      statesController: statesController,
-      builder:
-          (
-            BuildContext context,
-            ButtonStyle? morphStyle,
-            WidgetStatesController? morphController,
-          ) {
-            if (_withIcon) {
-              return OutlinedButton.icon(
-                onPressed: onPressed,
-                onLongPress: onLongPress,
-                onHover: onHover,
-                onFocusChange: onFocusChange,
-                style: morphStyle,
-                focusNode: focusNode,
-                autofocus: autofocus,
-                clipBehavior: clipBehavior,
-                statesController: morphController,
-                icon: icon,
-                label: label!,
-                iconAlignment: iconAlignment,
-              );
-            }
-            return OutlinedButton(
-              onPressed: onPressed,
-              onLongPress: onLongPress,
-              onHover: onHover,
-              onFocusChange: onFocusChange,
-              style: morphStyle,
-              focusNode: focusNode,
-              autofocus: autofocus,
-              clipBehavior: clipBehavior ?? Clip.none,
-              statesController: morphController,
-              child: child,
-            );
-          },
+      builder: (BuildContext context, ButtonStyle? morphStyle) {
+        if (_withIcon) {
+          return OutlinedButton.icon(
+            onPressed: onPressed,
+            onLongPress: onLongPress,
+            onHover: onHover,
+            onFocusChange: onFocusChange,
+            style: morphStyle,
+            focusNode: focusNode,
+            autofocus: autofocus,
+            clipBehavior: clipBehavior,
+            statesController: statesController,
+            icon: icon,
+            label: label!,
+            iconAlignment: iconAlignment,
+          );
+        }
+        return OutlinedButton(
+          onPressed: onPressed,
+          onLongPress: onLongPress,
+          onHover: onHover,
+          onFocusChange: onFocusChange,
+          style: morphStyle,
+          focusNode: focusNode,
+          autofocus: autofocus,
+          clipBehavior: clipBehavior ?? Clip.none,
+          statesController: statesController,
+          child: child,
+        );
+      },
     );
   }
 }
@@ -1868,19 +1844,17 @@ class FushiIconButtonControl extends StatelessWidget {
       size: _effectiveSize,
       shapeVariant: shape,
       selected: isSelected ?? false,
-      builder:
-          (
-            BuildContext context,
-            WidgetStatesController states,
-            ButtonStyle? springStyle,
-          ) => _buildMaterial(
-            springStyle == null ? base : springStyle.merge(base),
-            states: states,
-          ),
+      builder: (BuildContext context, ButtonStyle? springStyle) =>
+          _buildMaterial(springStyle == null ? base : springStyle.merge(base)),
     );
   }
 
-  Widget _buildMaterial(ButtonStyle? style, {WidgetStatesController? states}) {
+  Widget _buildMaterial(ButtonStyle? style) => FushiElasticPress(
+    enabled: onPressed != null || onLongPress != null,
+    child: _buildOfficial(style),
+  );
+
+  Widget _buildOfficial(ButtonStyle? style) {
     switch (_variant) {
       case _IconButtonVariant.standard:
         return IconButton(
@@ -1905,7 +1879,6 @@ class FushiIconButtonControl extends StatelessWidget {
           enableFeedback: enableFeedback,
           constraints: constraints,
           style: style,
-          statesController: states,
           isSelected: isSelected,
           selectedIcon: selectedIcon,
           icon: icon,
@@ -1933,7 +1906,6 @@ class FushiIconButtonControl extends StatelessWidget {
           enableFeedback: enableFeedback,
           constraints: constraints,
           style: style,
-          statesController: states,
           isSelected: isSelected,
           selectedIcon: selectedIcon,
           icon: icon,
@@ -1961,7 +1933,6 @@ class FushiIconButtonControl extends StatelessWidget {
           enableFeedback: enableFeedback,
           constraints: constraints,
           style: style,
-          statesController: states,
           isSelected: isSelected,
           selectedIcon: selectedIcon,
           icon: icon,
@@ -1989,7 +1960,6 @@ class FushiIconButtonControl extends StatelessWidget {
           enableFeedback: enableFeedback,
           constraints: constraints,
           style: style,
-          statesController: states,
           isSelected: isSelected,
           selectedIcon: selectedIcon,
           icon: icon,

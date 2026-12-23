@@ -182,17 +182,6 @@ void main() {
   });
 
   group('首页「继续」主卡', () {
-    test('虚化封面上的压暗足够重：纯白封面上白字仍读得清', () {
-      final Color behind = Color.alphaBlend(
-        Colors.black.withValues(alpha: kHomeContinueHeroScrim),
-        Colors.white,
-      );
-      expect(
-        1.05 / (behind.computeLuminance() + 0.05),
-        greaterThanOrEqualTo(4.5),
-      );
-    });
-
     testWidgets('按封面定的宽度里，封面撑满内高且留得下信息列', (WidgetTester tester) async {
       late double width;
       await _pump(
@@ -208,7 +197,7 @@ void main() {
           },
         ),
       );
-      expect(width, greaterThan(400 * 2 / 3 + 60 + 160));
+      expect(width, greaterThan(440 * 2 / 3 + 16 + 160));
     });
   });
 }

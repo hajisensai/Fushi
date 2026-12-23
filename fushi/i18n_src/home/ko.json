@@ -1,6 +1,9 @@
 {
   "home_activity": "활동",
   "home_activity_empty": "아직 활동이 없습니다",
+  "home_ai_agent_example_cards": "오늘 저장한 문장으로 카드를 만들어줘",
+  "home_ai_agent_example_next": "라이브러리에서 다음에 읽을 것을 골라줘",
+  "home_ai_agent_example_week": "이번 주에 무엇을 공부했어?",
   "home_continue": "계속하기",
   "home_continue_empty": "아직 이어서 볼 항목이 없습니다",
   "home_continue_episode": "$n화",
@@ -118,6 +121,8 @@
   "home_widget_resize": "크기 변경",
   "home_widget_restore_default": "기본값으로 복원",
   "home_widget_search_hint": "위젯 검색",
+  "home_widget_size_auto": "공간에 맞추기",
+  "home_widget_size_auto_active": "공간에 맞추는 중",
   "home_widget_size_range": "조절 범위 $min – $max",
   "home_yesterday": "어제"
 }

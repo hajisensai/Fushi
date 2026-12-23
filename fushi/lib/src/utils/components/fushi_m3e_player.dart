@@ -1530,9 +1530,8 @@ double fushiPlayButtonRotation(double t) =>
     t * kFushiPlayButtonPlayingTurns * 2 * math.pi;
 
 /// 大号 Expressive 播放键。MD3：[fushiPlayButtonPolygon] 12 瓣饼干实色主色填充，
-/// 播放态按 default spatial 弹簧转半瓣（[fushiPlayButtonRotation]）。按下整体缩 6%
-/// （fast spatial）。图标交叉缩放 + 轻旋转切换。外形是显式 shape，所以
-/// FushiFilledButton 自己的按压变形让位。
+/// 播放态按 default spatial 弹簧转半瓣（[fushiPlayButtonRotation]）。按下整体
+/// 鼓起再弹回（[FushiFilledButton] 自带）。图标交叉缩放 + 轻旋转切换。外形是显式 shape。
 ///
 /// Apple（用户 2026-11-24 拍板）：与 Apple Music 一致的裸字形——无底、无着色，
 /// label 色实心 play / pause 字形，按下缩小 + 身后半透明圆高亮
@@ -1562,7 +1561,6 @@ class _FushiExpressivePlayButtonState extends State<FushiExpressivePlayButton>
     initial: widget.isPlaying ? 1 : 0,
     spring: fushiExpressiveDefaultSpatial,
   );
-  late final FushiSpring _press = FushiSpring(vsync: this);
 
   @override
   void didUpdateWidget(covariant FushiExpressivePlayButton oldWidget) {
@@ -1578,13 +1576,7 @@ class _FushiExpressivePlayButtonState extends State<FushiExpressivePlayButton>
   @override
   void dispose() {
     _shape.dispose();
-    _press.dispose();
     super.dispose();
-  }
-
-  void _setPressed(bool pressed) {
-    if (!fushiMotionEnabled(context)) return;
-    _press.animateTo(pressed ? 1 : 0, animate: true);
   }
 
   @override
@@ -1619,45 +1611,34 @@ class _FushiExpressivePlayButtonState extends State<FushiExpressivePlayButton>
     );
     return FushiTooltip(
       message: widget.isPlaying ? t.pause : t.play,
-      child: Listener(
-        onPointerDown: (_) => _setPressed(true),
-        onPointerUp: (_) => _setPressed(false),
-        onPointerCancel: (_) => _setPressed(false),
-        child: AnimatedBuilder(
-          animation: Listenable.merge(<Listenable>[
-            _shape.animation,
-            _press.animation,
-          ]),
-          builder: (BuildContext context, Widget? child) {
-            final double pill = _shape.value;
-            final double angle = fushiPlayButtonRotation(pill);
-            final Widget button = FushiFilledButton(
-              onPressed: widget.onPressed,
-              style: ButtonStyle(
-                fixedSize: WidgetStatePropertyAll<Size>(Size.square(size)),
-                minimumSize: WidgetStatePropertyAll<Size>(Size.square(size)),
-                padding: const WidgetStatePropertyAll<EdgeInsetsGeometry>(
-                  EdgeInsets.zero,
-                ),
-                backgroundColor: WidgetStatePropertyAll<Color>(cs.primary),
-                foregroundColor: WidgetStatePropertyAll<Color>(cs.onPrimary),
-                elevation: const WidgetStatePropertyAll<double>(0),
-                animationDuration: Duration.zero,
-                shape: WidgetStatePropertyAll<OutlinedBorder>(
-                  fushiPlayButtonBorder(),
-                ),
+      child: AnimatedBuilder(
+        animation: _shape.animation,
+        builder: (BuildContext context, Widget? child) {
+          final double pill = _shape.value;
+          final double angle = fushiPlayButtonRotation(pill);
+          final Widget button = FushiFilledButton(
+            onPressed: widget.onPressed,
+            style: ButtonStyle(
+              fixedSize: WidgetStatePropertyAll<Size>(Size.square(size)),
+              minimumSize: WidgetStatePropertyAll<Size>(Size.square(size)),
+              padding: const WidgetStatePropertyAll<EdgeInsetsGeometry>(
+                EdgeInsets.zero,
               ),
-              // 外形随播放态转半瓣，字形反向转回保持正立。旋转层恒在树里
-              // （角度 0 也包），播放态切换不重挂按钮、不丢焦点 / 水波纹。
-              child: Transform.rotate(angle: -angle, child: child),
-            );
-            return Transform.scale(
-              scale: 1 - 0.06 * _press.value,
-              child: Transform.rotate(angle: angle, child: button),
-            );
-          },
-          child: icon,
-        ),
+              backgroundColor: WidgetStatePropertyAll<Color>(cs.primary),
+              foregroundColor: WidgetStatePropertyAll<Color>(cs.onPrimary),
+              elevation: const WidgetStatePropertyAll<double>(0),
+              animationDuration: Duration.zero,
+              shape: WidgetStatePropertyAll<OutlinedBorder>(
+                fushiPlayButtonBorder(),
+              ),
+            ),
+            // 外形随播放态转半瓣，字形反向转回保持正立。旋转层恒在树里
+            // （角度 0 也包），播放态切换不重挂按钮、不丢焦点 / 水波纹。
+            child: Transform.rotate(angle: -angle, child: child),
+          );
+          return Transform.rotate(angle: angle, child: button);
+        },
+        child: icon,
       ),
     );
   }

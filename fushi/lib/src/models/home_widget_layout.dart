@@ -256,6 +256,13 @@ enum HomeWidgetKind {
   /// 能放多块（每块配置不同）：身份是 kind + 配置（[HomeWidgetItem.slot]）。
   bool get repeatable => this == languageGoals;
 
+  /// 默认跟着空间走的组件：页面还有空就长高、没空就缩回去（用户 2026-12-23）；用户
+  /// 手动调过尺寸后固定（[HomeWidgetItem.fixed]）。
+  bool get adaptive => switch (this) {
+    today || week || srsReview || tracking => true,
+    _ => false,
+  };
+
   static HomeWidgetKind? fromId(Object? id) {
     for (final HomeWidgetKind k in HomeWidgetKind.values) {
       if (k.id == id) return k;
@@ -277,6 +284,7 @@ class HomeWidgetItem {
     this.size, {
     String? language,
     this.goals = const <String>[],
+    this.fixed = false,
   }) : language = language == '' ? null : language;
 
   final HomeWidgetKind kind;
@@ -289,17 +297,26 @@ class HomeWidgetItem {
   /// 语言的目标，按周期挑）。删掉的记录渲染时静默跳过，一条都不剩就回到自动。
   final List<String> goals;
 
+  /// 用户手动定过尺寸：渲染时不再按空间伸缩（见 [resolveHomeWidgetSizes]）。
+  final bool fixed;
+
   /// 布局里的身份：同一份布局里每个 slot 至多一块（见 [homeWidgetSlot]）。
   String get slot => homeWidgetSlot(kind, language: language);
 
-  HomeWidgetItem withSize(HomeWidgetSize size) =>
-      HomeWidgetItem(kind, size, language: language, goals: goals);
+  HomeWidgetItem withSize(HomeWidgetSize size, {bool? fixed}) => HomeWidgetItem(
+    kind,
+    size,
+    language: language,
+    goals: goals,
+    fixed: fixed ?? this.fixed,
+  );
 
   HomeWidgetItem withLanguage(String? language) => HomeWidgetItem(
     kind,
     size,
     language: kind.repeatable ? language : null,
     goals: goals,
+    fixed: fixed,
   );
 
   HomeWidgetItem withGoals(List<String> goals) => HomeWidgetItem(
@@ -309,6 +326,7 @@ class HomeWidgetItem {
     goals: kind.repeatable
         ? List<String>.unmodifiable(goals)
         : const <String>[],
+    fixed: fixed,
   );
 
   @override
@@ -317,10 +335,12 @@ class HomeWidgetItem {
       other.kind == kind &&
       other.size == size &&
       other.language == language &&
+      other.fixed == fixed &&
       listEquals(other.goals, goals);
 
   @override
-  int get hashCode => Object.hash(kind, size, language, Object.hashAll(goals));
+  int get hashCode =>
+      Object.hash(kind, size, language, fixed, Object.hashAll(goals));
 
   @override
   String toString() =>
@@ -549,11 +569,13 @@ HomeWidgetPacking packHomeWidgets(List<HomeWidgetItem> items, int columns) {
 ///
 /// 每次扩展都受 [HomeWidgetKind.maxFor] 约束，并且要求按新尺寸重新装箱后**所有
 /// 组件的位置不变、总行数不增**（装箱按顺序找空位，长高 / 拉宽可能把后面的组件
-/// 挤走——那种扩展不做）。补不上的空格留空。
+/// 挤走——那种扩展不做）。补不上的空格留空。[HomeWidgetItem.fixed] 的组件不扩展；
+/// [canGrow] 再收窄能扩展的组件（默认都能）。
 List<HomeWidgetItem> fillHomeWidgetGaps(
   List<HomeWidgetItem> items,
-  HomeGridKind grid,
-) {
+  HomeGridKind grid, {
+  bool Function(HomeWidgetItem item)? canGrow,
+}) {
   final int columns = grid.columns;
   List<HomeWidgetItem> current = <HomeWidgetItem>[
     for (final HomeWidgetItem item in items)
@@ -591,6 +613,7 @@ List<HomeWidgetItem> fillHomeWidgetGaps(
 
     bool accept(int index, HomeWidgetSize size) {
       final HomeWidgetItem item = current[index];
+      if (item.fixed || !(canGrow?.call(item) ?? true)) return false;
       final HomeWidgetSize max = item.kind.maxFor(grid);
       if (size.cols > max.cols || size.rows > max.rows) return false;
       final List<HomeWidgetItem> next = <HomeWidgetItem>[...current]
@@ -636,6 +659,79 @@ List<HomeWidgetItem> fillHomeWidgetGaps(
       }
     }
     if (!grown) unfillable.add(r * columns + c);
+  }
+}
+
+/// 布局的「渲染尺寸」：自适应组件（[HomeWidgetKind.adaptive] 且没有
+/// [HomeWidgetItem.fixed]）按空间伸缩，其余组件跟着对齐。结果不落盘。
+///
+/// 1. 补洞：[fillAll]（没编辑过的默认布局）时谁都能补，存过的布局只由自适应组件补
+///    ——用户自己留的空位不动别的组件去填。
+/// 2. 长高：页面放得下（总行数 ≤ [fitRows]）时，把同一行开始的自适应组件一起长高
+///    一行，旁边因此露出的空位由相邻组件补齐；补不齐（会多出空洞）就不长。从最矮的
+///    一排开始，直到再也放不下。
+///
+/// 存的尺寸是下限：窗口变矮时回到存的尺寸，不会比它更小。
+List<HomeWidgetItem> resolveHomeWidgetSizes(
+  List<HomeWidgetItem> items,
+  HomeGridKind grid, {
+  required int fitRows,
+  required bool fillAll,
+}) {
+  bool adapts(HomeWidgetItem e) => e.kind.adaptive && !e.fixed;
+  int holesOf(List<HomeWidgetItem> list, HomeWidgetPacking packing) {
+    int used = 0;
+    for (final HomeWidgetPlacement p in packing.placements) {
+      used += p.cols * p.rows;
+    }
+    return packing.rowCount * grid.columns - used;
+  }
+
+  List<HomeWidgetItem> current = fillHomeWidgetGaps(
+    items,
+    grid,
+    canGrow: fillAll ? null : adapts,
+  );
+  while (true) {
+    final HomeWidgetPacking packing = packHomeWidgets(current, grid.columns);
+    if (packing.rowCount >= fitRows) return current;
+    final int holes = holesOf(current, packing);
+    // 同一行开始的自适应组件算一排，矮的先长。
+    final Map<int, List<int>> bands = <int, List<int>>{};
+    for (final HomeWidgetPlacement p in packing.placements) {
+      if (adapts(p.item) && p.rows < p.item.kind.maxFor(grid).rows) {
+        (bands[p.row] ??= <int>[]).add(p.index);
+      }
+    }
+    int heightOf(List<int> band) => band.fold<int>(
+      1 << 20,
+      (int least, int i) => math.min(least, current[i].size.rows),
+    );
+    final List<int> order = bands.keys.toList()
+      ..sort((int a, int b) {
+        final int byHeight = heightOf(bands[a]!).compareTo(heightOf(bands[b]!));
+        return byHeight != 0 ? byHeight : a.compareTo(b);
+      });
+    List<HomeWidgetItem>? grown;
+    for (final int row in order) {
+      final int height = heightOf(bands[row]!);
+      final List<HomeWidgetItem> taller = <HomeWidgetItem>[...current];
+      for (final int i in bands[row]!) {
+        final HomeWidgetSize size = current[i].size;
+        if (size.rows > height) continue;
+        taller[i] = current[i].withSize(
+          HomeWidgetSize(size.cols, size.rows + 1),
+        );
+      }
+      final List<HomeWidgetItem> next = fillHomeWidgetGaps(taller, grid);
+      final HomeWidgetPacking repacked = packHomeWidgets(next, grid.columns);
+      if (repacked.rowCount <= fitRows && holesOf(next, repacked) <= holes) {
+        grown = next;
+        break;
+      }
+    }
+    if (grown == null) return current;
+    current = grown;
   }
 }
 
@@ -705,7 +801,8 @@ List<HomeWidgetItem> moveHomeWidget(
   return out;
 }
 
-/// 把第 [index] 项设成 [size]（钳进 [grid] 的可调范围）；尺寸没变时原样返回。
+/// 把第 [index] 项设成 [size]（钳进 [grid] 的可调范围）并固定下来（不再按空间伸缩）；
+/// 已经固定在这个尺寸时原样返回。
 List<HomeWidgetItem> setHomeWidgetSize(
   List<HomeWidgetItem> items,
   int index,
@@ -715,8 +812,25 @@ List<HomeWidgetItem> setHomeWidgetSize(
   if (index < 0 || index >= items.length) return items;
   final HomeWidgetItem item = items[index];
   final HomeWidgetSize next = clampHomeWidgetSize(item.kind, grid, size);
-  if (next == item.size) return items;
-  return <HomeWidgetItem>[...items]..[index] = item.withSize(next);
+  if (next == item.size && (item.fixed || !item.kind.adaptive)) return items;
+  return <HomeWidgetItem>[...items]..[index] = item.withSize(next, fixed: true);
+}
+
+/// 第 [index] 项改回「自动」：从最矮起按空间伸缩（宽度不动）。
+List<HomeWidgetItem> setHomeWidgetAutoSize(
+  List<HomeWidgetItem> items,
+  int index,
+  HomeGridKind grid,
+) {
+  if (index < 0 || index >= items.length) return items;
+  final HomeWidgetItem item = items[index];
+  if (!item.kind.adaptive) return items;
+  final HomeWidgetItem next = item.withSize(
+    HomeWidgetSize(item.size.cols, item.kind.minFor(grid).rows),
+    fixed: false,
+  );
+  if (next == item) return items;
+  return <HomeWidgetItem>[...items]..[index] = next;
 }
 
 /// 键盘 / 手柄逐格改尺寸：第 [index] 项宽加 [dCols]、高加 [dRows]（钳进范围；
@@ -838,7 +952,15 @@ List<HomeWidgetItem> _decodeItems(Object? raw, HomeGridKind grid) {
       grid,
       HomeWidgetSize(c is int ? c : 0, r is int ? r : 0),
     );
-    out.add(HomeWidgetItem(kind, size, language: language, goals: goals));
+    out.add(
+      HomeWidgetItem(
+        kind,
+        size,
+        language: language,
+        goals: goals,
+        fixed: entry['fixed'] == true,
+      ),
+    );
   }
   return out;
 }
@@ -891,6 +1013,7 @@ String encodeHomeWidgetLayout(HomeWidgetLayout layout) {
         'l': ?e.language,
         if (resolveStudyGoalLanguage(e.language)?.script != null) 'lx': true,
         if (e.goals.isNotEmpty) 'goals': e.goals,
+        if (e.fixed) 'fixed': true,
       },
   ];
   final List<HomeWidgetItem>? compact = layout.compact;

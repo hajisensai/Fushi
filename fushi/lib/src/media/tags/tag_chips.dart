@@ -115,7 +115,7 @@ class _FushiTagToggleChipState extends State<FushiTagToggleChip>
   @override
   void initState() {
     super.initState();
-    // initState 里建好弹簧（见 FushiPressMorph 的同款说明：懒建会在 dispose 时
+    // initState 里建好弹簧（见 FushiButtonMorph 的同款说明：懒建会在 dispose 时
     // 于已停用元素上 createTicker）。
     _select;
   }

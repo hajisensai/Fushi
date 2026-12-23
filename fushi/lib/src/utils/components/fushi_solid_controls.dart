@@ -12,6 +12,7 @@ library;
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/physics.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -68,8 +69,8 @@ class _FushiSolidSwitchState extends State<FushiSolidSwitch>
     with TickerProviderStateMixin {
   static const double _thumb = 24;
   static const Size _midThumb = Size(34, 22);
-  static const double _heldThumb = 36;
-  static const Offset _heldStretch = Offset(8, -2);
+  static const double _heldThumb = 40;
+  static const Offset _heldStretch = Offset(10, -2);
 
   late final AnimationController _toggle = AnimationController(
     vsync: this,
@@ -99,6 +100,8 @@ class _FushiSolidSwitchState extends State<FushiSolidSwitch>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.value == widget.value || _dragging) return;
     if (_toggle.isDismissed || _toggle.isCompleted) _follow = false;
+    // 键盘、读屏或外部改值也浮起滑过去；拖动松手时已过半程，不再浮一次。
+    if ((_toggle.value - (widget.value ? 1 : 0)).abs() > 0.5) _liftAcross();
     _settle();
   }
 
@@ -120,12 +123,16 @@ class _FushiSolidSwitchState extends State<FushiSolidSwitch>
     _press.forward();
   }
 
-  void _handleTap() {
+  void _liftAcross() {
     _lift();
     _tapLift = Timer(
       fushiMotionDuration(context, FushiMotion.short),
       _press.reverse,
     );
+  }
+
+  void _handleTap() {
+    _liftAcross();
     _flip();
   }
 
@@ -262,7 +269,8 @@ class _FushiSolidSwitchState extends State<FushiSolidSwitch>
 // 滑条
 // ---------------------------------------------------------------------------
 
-/// 实色滑条本体：细轨 + 白色胶囊滑块，按住时滑块略微放大。点轨道跳值、次级进度、
+/// 实色滑条本体：细轨 + 白色胶囊滑块。按住时滑块弹簧放大，拖动时按速度拉长、停下
+/// 时压扁回弹，松手弹回原大小（与分段滑块同一套手感）。点轨道跳值、次级进度、
 /// 刻度由外层 `FushiAppleSlider` 补，两套设计系统同一份。
 class FushiSolidSlider extends StatefulWidget {
   const FushiSolidSlider({
@@ -306,28 +314,102 @@ class FushiSolidSlider extends StatefulWidget {
   final bool autofocus;
 
   @override
-  State<FushiSolidSlider> createState() => _FushiSolidSliderState();
+  State<FushiSolidSlider> createState() => FushiSolidSliderState();
 }
 
-class _FushiSolidSliderState extends State<FushiSolidSlider>
+class FushiSolidSliderState extends State<FushiSolidSlider>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _press = AnimationController(vsync: this);
+  static const double _liftK = 311;
+  static const double _liftC = 20.9;
+  static const double _stretchK = 162;
+  static const double _stretchC = 7.6;
+  static const double _stretchGain = 2.4e-4;
+
+  final _SegmentsFrame _frame = _SegmentsFrame();
+  late final Ticker _ticker;
+  Duration _elapsed = Duration.zero;
+  bool _pressed = false;
+  double _lift = 0;
+  double _vlift = 0;
+  double _stretch = 1;
+  double _vstretch = 0;
+
+  /// 滑块中心上一帧的位置与低通后的速度（像素 / 秒）。
+  double? _lastX;
+  double _speed = 0;
+  double _travel = 0;
   double? _dragValue;
 
+  /// 滑块此刻的放大与拉伸，供测试量动效。
+  @visibleForTesting
+  ({double lift, double stretch}) get debugThumb =>
+      (lift: _lift, stretch: _stretch);
+
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _press.duration = fushiMotionDuration(context, FushiMotion.short);
+  void initState() {
+    super.initState();
+    _ticker = createTicker(_tick);
   }
 
   @override
   void dispose() {
-    _press.dispose();
+    _ticker.dispose();
+    _frame.dispose();
     super.dispose();
+  }
+
+  void _setPressed(bool value) {
+    _pressed = value;
+    if (!fushiMotionEnabled(context)) {
+      _lift = value ? 1 : 0;
+      _frame.bump();
+    } else if (!_ticker.isActive) {
+      _elapsed = Duration.zero;
+      _lastX = null;
+      _speed = 0;
+      _ticker.start();
+    }
+  }
+
+  void _tick(Duration elapsed) {
+    final double dt = ((elapsed - _elapsed).inMicroseconds / 1e6).clamp(
+      0.0,
+      0.05,
+    );
+    _elapsed = elapsed;
+    if (dt <= 0) return;
+    final double x = _fraction * _travel;
+    // 指针事件不一定每帧都到：低通一下，不让速度在 0 与峰值之间跳。
+    final double raw = _pressed ? (x - (_lastX ?? x)).abs() / dt : 0;
+    _lastX = x;
+    _speed += (raw - _speed) * (1 - math.exp(-dt / 0.05));
+    final double goal = _pressed ? 1 : 0;
+    final int steps = (dt / 0.004).ceil();
+    final double h = dt / steps;
+    for (int i = 0; i < steps; i++) {
+      _vlift += (_liftK * (goal - _lift) - _liftC * _vlift) * h;
+      _lift += _vlift * h;
+      final double pulled = 1 + _stretchGain * _speed;
+      _vstretch +=
+          (_stretchK * (pulled - _stretch) - _stretchC * _vstretch) * h;
+      _stretch += _vstretch * h;
+    }
+    if (!_pressed &&
+        _lift.abs() < 0.002 &&
+        _vlift.abs() < 0.01 &&
+        (_stretch - 1).abs() < 0.003 &&
+        _vstretch.abs() < 0.03) {
+      _lift = _vlift = _vstretch = 0;
+      _stretch = 1;
+      _ticker.stop();
+    }
+    _frame.bump();
   }
 
   bool get _enabled => widget.onChanged != null;
   double get _range => widget.max - widget.min;
+  double get _fraction =>
+      _range <= 0 ? 0 : ((widget.value - widget.min) / _range).clamp(0.0, 1.0);
 
   double _snap(double v) {
     final double clamped = v.clamp(widget.min, widget.max);
@@ -351,7 +433,7 @@ class _FushiSolidSliderState extends State<FushiSolidSlider>
   }
 
   void _start(DragStartDetails _) {
-    _press.forward();
+    _setPressed(true);
     // 外层在这个回调里把值跳到指针下。
     widget.onChangeStart(widget.value);
   }
@@ -371,10 +453,14 @@ class _FushiSolidSliderState extends State<FushiSolidSlider>
   }
 
   void _end() {
-    _press.reverse();
+    _setPressed(false);
     final double value = _dragValue ?? widget.value;
     _dragValue = null;
     widget.onChangeEnd(value);
+  }
+
+  void _cancel() {
+    if (_pressed) _end();
   }
 
   String _semantic(double v) =>
@@ -404,6 +490,7 @@ class _FushiSolidSliderState extends State<FushiSolidSlider>
         child: LayoutBuilder(
           builder: (BuildContext context, BoxConstraints constraints) {
             final double width = constraints.maxWidth;
+            _travel = math.max(0, width - widget.thumbRadius * 2);
             return GestureDetector(
               behavior: HitTestBehavior.opaque,
               excludeFromSemantics: true,
@@ -412,18 +499,15 @@ class _FushiSolidSliderState extends State<FushiSolidSlider>
                   ? (DragUpdateDetails d) => _update(d, width)
                   : null,
               onHorizontalDragEnd: _enabled ? (_) => _end() : null,
+              // 系统打断拖动（来电、手势被收走）也要收尾，否则滑块停在放大态。
+              onHorizontalDragCancel: _enabled ? _cancel : null,
               child: SizedBox(
                 width: width,
                 height: height,
                 child: RepaintBoundary(
                   child: CustomPaint(
                     painter: _SolidSliderPainter(
-                      fraction: _range <= 0
-                          ? 0
-                          : ((widget.value - widget.min) / _range).clamp(
-                              0.0,
-                              1.0,
-                            ),
+                      fraction: _fraction,
                       rtl: Directionality.of(context) == TextDirection.rtl,
                       active: widget.activeColor,
                       inactive: widget.inactiveColor,
@@ -431,7 +515,8 @@ class _FushiSolidSliderState extends State<FushiSolidSlider>
                       shadow: cs.shadow,
                       thumbRadius: widget.thumbRadius,
                       trackHeight: widget.trackHeight,
-                      press: _press,
+                      motion: () => (lift: _lift, stretch: _stretch),
+                      frame: _frame,
                     ),
                   ),
                 ),
@@ -454,8 +539,9 @@ class _SolidSliderPainter extends CustomPainter {
     required this.shadow,
     required this.thumbRadius,
     required this.trackHeight,
-    required this.press,
-  }) : super(repaint: press);
+    required this.motion,
+    required Listenable frame,
+  }) : super(repaint: frame);
 
   final double fraction;
   final bool rtl;
@@ -465,7 +551,7 @@ class _SolidSliderPainter extends CustomPainter {
   final Color shadow;
   final double thumbRadius;
   final double trackHeight;
-  final Animation<double> press;
+  final ValueGetter<({double lift, double stretch})> motion;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -489,12 +575,14 @@ class _SolidSliderPainter extends CustomPainter {
     bar(0, size.width, inactive);
     rtl ? bar(x, size.width, active) : bar(0, x, active);
 
-    final double lift = FushiMotion.standard.transform(press.value);
-    final double height = thumbRadius * 1.6 * (1 + 0.14 * lift);
+    final (:double lift, :double stretch) = motion();
+    final double pull = stretch.clamp(0.8, 1.35);
+    final double size0 = thumbRadius * 1.6 * (1 + 0.3 * lift);
+    final double height = size0 / pull;
     final RRect body = RRect.fromRectAndRadius(
       Rect.fromCenter(
         center: Offset(x, cy),
-        width: height * 37 / 24,
+        width: size0 * 37 / 24 * pull,
         height: height,
       ),
       Radius.circular(height / 2),
@@ -503,7 +591,7 @@ class _SolidSliderPainter extends CustomPainter {
       ..drawRRect(
         body.shift(const Offset(0, 2)),
         Paint()
-          ..color = shadow.withValues(alpha: 0.16 + 0.08 * lift)
+          ..color = shadow.withValues(alpha: 0.16 + 0.08 * lift.clamp(0.0, 1.0))
           ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
       )
       ..drawRRect(body, Paint()..color = thumb);
@@ -549,8 +637,9 @@ class FushiSolidSegment {
   final bool enabled;
 }
 
-/// 实色分段条本体：灰胶囊轨 + 主题色滑块，滑块上的字反白。换项时滑块弹簧滑过去、
-/// 途中按速度拉长；按住滑块可拖着换项。段宽、滚动、悬停提示由外层
+/// 实色分段条本体：灰胶囊轨 + 主题色滑块，滑块上的字反白。手感照 prism_ui 的分段
+/// 控件：换项时滑块先浮起变大、冒出轨道滑过去，途中拉长、停下时压扁回弹再落回；
+/// 按住滑块可拖着换项，拖过两端还能拽出去一点。段宽、滚动、悬停提示由外层
 /// `FushiAppleSegmentedControl` 定，两套设计系统同一份。
 class FushiSolidSegments extends StatefulWidget {
   const FushiSolidSegments({
@@ -564,6 +653,7 @@ class FushiSolidSegments extends StatefulWidget {
     required this.enabled,
     this.direction = Axis.horizontal,
     this.draggable = true,
+    this.overhang = true,
   });
 
   final List<FushiSolidSegment> segments;
@@ -578,18 +668,22 @@ class FushiSolidSegments extends StatefulWidget {
   /// 横向能滚动时关掉：横拖归滚动。
   final bool draggable;
 
+  /// 浮起的滑块能不能高出轨道。外层会裁切（横向滚动的视口）时关掉：滑块只长到轨道
+  /// 那么高，不露出被切平的边。
+  final bool overhang;
+
   /// 轨道内边距。
   static const double inset = 3;
 
   @override
-  State<FushiSolidSegments> createState() => _FushiSolidSegmentsState();
+  State<FushiSolidSegments> createState() => FushiSolidSegmentsState();
 }
 
 class _SegmentsFrame extends ChangeNotifier {
   void bump() => notifyListeners();
 }
 
-class _FushiSolidSegmentsState extends State<FushiSolidSegments>
+class FushiSolidSegmentsState extends State<FushiSolidSegments>
     with SingleTickerProviderStateMixin {
   // 弹簧参数（质量 1）取自 prism_ui 的分段控件。
   static const double _slideK = 240.25;
@@ -598,7 +692,22 @@ class _FushiSolidSegmentsState extends State<FushiSolidSegments>
   static const double _followC = 39;
   static const double _liftK = 600;
   static const double _liftC = 48;
+  // 拉伸是一根欠阻尼的软弹簧，追着速度跑：起步慢慢拉长，停下时冲过头压扁再弹回。
+  static const double _stretchK = 162;
+  static const double _stretchC = 7.6;
   static const double _stretchGain = 1.2e-4;
+  static const double _stretchArea = 1.07;
+
+  /// 拖过两端时滑块中心还能再走多远。
+  static const double _reach = 12;
+
+  /// 以下长度都是 iOS 28 高滑块上的实测值，按本控件滑块高度等比放大。
+  double get _ratio => (widget.crossExtent - 2 * FushiSolidSegments.inset) / 28;
+  double get _liftMain => 12 * _ratio;
+  double get _liftCross => 8 * _ratio;
+
+  /// 离目标比这远（点按换项）时滑块也浮起来，不只在拖动时。
+  double get _liftDistance => 25 * _ratio;
 
   final _SegmentsFrame _frame = _SegmentsFrame();
   late final Ticker _ticker = createTicker(_tick);
@@ -611,6 +720,8 @@ class _FushiSolidSegmentsState extends State<FushiSolidSegments>
   double _vw = 0;
   double _lift = 0;
   double _vlift = 0;
+  double _stretch = 1;
+  double _vstretch = 0;
 
   bool _dragging = false;
   double _grab = 0;
@@ -646,7 +757,8 @@ class _FushiSolidSegmentsState extends State<FushiSolidSegments>
   int get _target => _dragging ? _indexAt(_finger) : widget.selectedIndex;
   double get _goalX => _dragging ? _finger : _centerOf(widget.selectedIndex);
   double get _goalW => widget.segments[_target].extent;
-  double get _goalLift => _dragging ? 1 : 0;
+  double get _goalLift =>
+      _dragging || (_goalX - _x).abs() > _liftDistance ? 1 : 0;
 
   @override
   void didUpdateWidget(FushiSolidSegments oldWidget) {
@@ -670,7 +782,8 @@ class _FushiSolidSegmentsState extends State<FushiSolidSegments>
     _x = _goalX;
     _w = _goalW;
     _lift = _goalLift;
-    _vx = _vw = _vlift = 0;
+    _stretch = 1;
+    _vx = _vw = _vlift = _vstretch = 0;
   }
 
   void _wake() {
@@ -701,6 +814,10 @@ class _FushiSolidSegmentsState extends State<FushiSolidSegments>
         _w += _vw * h;
         _vlift += (_liftK * (_goalLift - _lift) - _liftC * _vlift) * h;
         _lift += _vlift * h;
+        final double pulled = 1 + _stretchGain * _vx.abs() / _ratio;
+        _vstretch +=
+            (_stretchK * (pulled - _stretch) - _stretchC * _vstretch) * h;
+        _stretch += _vstretch * h;
       }
     }
     final bool settled =
@@ -709,7 +826,9 @@ class _FushiSolidSegmentsState extends State<FushiSolidSegments>
         (_goalW - _w).abs() < 0.01 &&
         _vw.abs() < 0.05 &&
         (_goalLift - _lift).abs() < 0.002 &&
-        _vlift.abs() < 0.01;
+        _vlift.abs() < 0.01 &&
+        (_stretch - 1).abs() < 0.003 &&
+        _vstretch.abs() < 0.03;
     if (settled) {
       _rest();
       _ticker.stop();
@@ -720,11 +839,16 @@ class _FushiSolidSegmentsState extends State<FushiSolidSegments>
   /// 滑块矩形（控件坐标，已按 RTL 镜像）。
   Rect get _thumb {
     final double lift = _lift.clamp(0.0, 1.0);
-    final double stretch = (1 + _stretchGain * _vx.abs()).clamp(1.0, 1.3);
-    final double main = (_w + 6 * lift) * stretch;
-    final double cross =
-        (widget.crossExtent - 2 * FushiSolidSegments.inset + 6 * lift) /
-        stretch;
+    final double stretch = _stretch.clamp(0.7, 1.6);
+    final double main = (_w + 2 * _liftMain * lift) * stretch;
+    final double raised =
+        (widget.crossExtent -
+            2 * FushiSolidSegments.inset +
+            2 * _liftCross * lift) /
+        math.pow(stretch, _stretchArea);
+    final double cross = widget.overhang
+        ? raised
+        : math.min(raised, widget.crossExtent);
     final double x = _mirrored ? _total - _x : _x;
     final Offset center = _horizontal
         ? Offset(x, widget.crossExtent / 2)
@@ -735,6 +859,10 @@ class _FushiSolidSegmentsState extends State<FushiSolidSegments>
       height: _horizontal ? cross : main,
     );
   }
+
+  /// 滑块此刻的矩形，供测试量动效。
+  @visibleForTesting
+  Rect get debugThumb => _thumb;
 
   double _along(Offset local) => !_horizontal
       ? local.dy
@@ -753,8 +881,8 @@ class _FushiSolidSegmentsState extends State<FushiSolidSegments>
 
   void _dragUpdate(DragUpdateDetails details) {
     _finger = (_along(details.localPosition) - _grab).clamp(
-      _centerOf(0),
-      _centerOf(widget.segments.length - 1),
+      _centerOf(0) - _reach,
+      _centerOf(widget.segments.length - 1) + _reach,
     );
     _wake();
   }
@@ -845,7 +973,7 @@ class _FushiSolidSegmentsState extends State<FushiSolidSegments>
               behavior: HitTestBehavior.opaque,
               excludeFromSemantics: true,
               onTap: enabled ? activate : null,
-              child: content,
+              child: _PressDim(enabled: enabled && !selected, child: content),
             ),
           ),
         ),
@@ -988,6 +1116,72 @@ class _FushiSolidSegmentsState extends State<FushiSolidSegments>
       ),
     );
   }
+}
+
+/// 按住未选中的段时文字先淡下去，松手弹回（iOS 分段控件的按下反馈）。
+class _PressDim extends StatefulWidget {
+  const _PressDim({required this.enabled, required this.child});
+
+  final bool enabled;
+  final Widget child;
+
+  @override
+  State<_PressDim> createState() => _PressDimState();
+}
+
+class _PressDimState extends State<_PressDim>
+    with SingleTickerProviderStateMixin {
+  static const double _pressed = 0.2;
+  static const SpringDescription _spring = SpringDescription(
+    mass: 1,
+    stiffness: 169,
+    damping: 26,
+  );
+
+  late final AnimationController _opacity = AnimationController.unbounded(
+    vsync: this,
+    value: 1,
+  );
+
+  @override
+  void dispose() {
+    _opacity.dispose();
+    super.dispose();
+  }
+
+  void _fadeTo(double target) {
+    if (_opacity.value == target && !_opacity.isAnimating) return;
+    if (!fushiMotionEnabled(context)) {
+      _opacity.value = target;
+      return;
+    }
+    _opacity.animateWith(
+      SpringSimulation(
+        _spring,
+        _opacity.value,
+        target,
+        _opacity.velocity,
+        tolerance: const Tolerance(distance: 1e-3, velocity: 1e-2),
+        snapToEnd: true,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    behavior: HitTestBehavior.translucent,
+    onPointerDown: (_) {
+      if (widget.enabled) _fadeTo(_pressed);
+    },
+    onPointerUp: (_) => _fadeTo(1),
+    onPointerCancel: (_) => _fadeTo(1),
+    child: AnimatedBuilder(
+      animation: _opacity,
+      builder: (BuildContext _, Widget? child) =>
+          Opacity(opacity: _opacity.value.clamp(0.0, 1.0), child: child),
+      child: widget.child,
+    ),
+  );
 }
 
 /// 滑块与压在它上面的反白文字：文字裁在滑块形状里，滑过时逐像素换色。

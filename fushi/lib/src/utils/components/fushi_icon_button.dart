@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_elastic_press.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
@@ -267,14 +268,8 @@ class FushiIconButton extends StatefulWidget {
   State<StatefulWidget> createState() => _FushiIconButtonState();
 }
 
-class _FushiIconButtonState extends State<FushiIconButton>
-    with TickerProviderStateMixin {
+class _FushiIconButtonState extends State<FushiIconButton> {
   late bool enabled;
-
-  /// 带文字药丸的 M3 Expressive 按压形变：0 = 静止（胶囊），1 = 按下（圆角
-  /// 12）。fast spatial 弹簧（刚度 1400、阻尼比 0.9），快速连点带速度续上。
-  /// 纯图标按钮的形变交给官方 M3E [IconButton]，不走这里。
-  late final FushiSpring _press = FushiSpring(vsync: this);
 
   /// Stable fallback id so an icon button is a gamepad/keyboard focus target by
   /// default (no explicit [focusId] needed). Derived from this State's identity
@@ -301,39 +296,9 @@ class _FushiIconButtonState extends State<FushiIconButton>
   }
 
   @override
-  void dispose() {
-    _press.dispose();
-    super.dispose();
-  }
-
-  /// 指针按下 / 抬起驱动按压形变。只认可点的按钮（装饰图标、禁用、busy 中
-  /// 不变形）；墨水屏 / 减少动画下直接跳值（形变本身也不渲染）。
-  void _setPressed(bool value) {
-    if (!mounted) return;
-    if (value && _tapHandler == null) return;
-    // Apple 路径不挂 [_trackPress]；防御性地不让弹簧在 Apple 下跑。
-    if (isGlassDesign(context)) return;
-    _press.animateTo(value ? 1 : 0, animate: fushiMotionEnabled(context));
-  }
-
-  /// 包一层指针监听，把按下 / 抬起喂给 [_press]。用 [Listener] 而不是手势
-  /// 识别器：不参与手势竞技场，不影响 InkWell / 父级滚动的判定。
-  Widget _trackPress(Widget child) {
-    return Listener(
-      onPointerDown: (_) => _setPressed(true),
-      onPointerUp: (_) => _setPressed(false),
-      onPointerCancel: (_) => _setPressed(false),
-      child: child,
-    );
-  }
-
-  @override
   void initState() {
     super.initState();
     enabled = widget.enabled;
-    // 弹簧即刻建好：懒初始化首访若落在 dispose，会在已停用元素上 createTicker
-    // 而断言（见 FushiPressMorph 同款修复）。
-    _press;
   }
 
   /// 交给底层 [InkWell] / [IconButton] 的点击回调。装饰性图标（[FushiIconButton.onTap]
@@ -572,38 +537,35 @@ class _FushiIconButtonState extends State<FushiIconButton>
     // 钮），框架给官方容器算出的矩形是空的，报「Invisible SemanticsNodes
     // should not be added to the tree」。
     final String? tooltip = widget.tooltip.isEmpty ? null : widget.tooltip;
-    Widget official(WidgetStatesController? states, ButtonStyle? spring) =>
-        IconButton(
-          style: spring == null ? style : spring.merge(style),
-          statesController: states,
-          isSelected: widget.selected,
-          iconSize: widget.size,
-          // 墨水屏沿用主题 iconTheme（纯黑）；其余交给官方配色，调用方显式色优先。
-          color: widget.enabledColor ?? (eink ? enabledColor : null),
-          disabledColor: widget.disabledColor ?? (eink ? disabledColor : null),
-          onPressed: _tapHandler,
-          tooltip: tooltip,
-          icon: Semantics(
-            label: tooltip,
-            child: FushiIcon(widget.icon, size: widget.size),
-          ),
-        );
+    Widget official(ButtonStyle? spring) => IconButton(
+      style: spring == null ? style : spring.merge(style),
+      isSelected: widget.selected,
+      iconSize: widget.size,
+      // 墨水屏沿用主题 iconTheme（纯黑）；其余交给官方配色，调用方显式色优先。
+      color: widget.enabledColor ?? (eink ? enabledColor : null),
+      disabledColor: widget.disabledColor ?? (eink ? disabledColor : null),
+      onPressed: _tapHandler,
+      tooltip: tooltip,
+      icon: Semantics(
+        label: tooltip,
+        child: FushiIcon(widget.icon, size: widget.size),
+      ),
+    );
     // 官方 M3E 形变是定时补间、没有 M3E 弹簧：在官方按钮上补齐（见
     // [FushiIconButtonSpring]）。填充槽 / 固定形状 / 墨水屏不形变。
     Widget button = slot != null || fixedShape != null || eink
-        ? official(null, null)
+        ? official(null)
         : FushiIconButtonSpring(
             size: ButtonSizeVariant.small,
             shapeVariant: ButtonShapeVariant.round,
             selected: widget.selected ?? false,
-            builder:
-                (
-                  BuildContext context,
-                  WidgetStatesController states,
-                  ButtonStyle? spring,
-                ) => official(states, spring),
+            builder: (BuildContext context, ButtonStyle? spring) =>
+                official(spring),
           );
-    button = _withTapDown(button);
+    button = FushiElasticPress(
+      enabled: _tapHandler != null,
+      child: _withTapDown(button),
+    );
     if (slot == null && widget.constraints != null) {
       button = ConstrainedBox(
         constraints: widget.constraints!,
@@ -653,7 +615,7 @@ class _FushiIconButtonState extends State<FushiIconButton>
 
   /// MD3 带文字的页头动作（M3 Expressive）：无描边的 tonal 胶囊（高 40，
   /// secondaryContainer 填充 + onSecondaryContainer 内容），悬停 / 按下 / 焦点
-  /// 叠 8% / 10% / 10% state layer，按下由胶囊弹到圆角 12。墨水屏保留描边、
+  /// 叠 8% / 10% / 10% state layer，按下整体鼓起再弹回。墨水屏保留描边、
   /// 不填色——填充色在灰阶下塌掉，描边才是可读的按钮边界。
   Widget _buildLabelPill(
     BuildContext context,
@@ -662,7 +624,6 @@ class _FushiIconButtonState extends State<FushiIconButton>
   ) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final bool eink = isEinkTheme(context);
-    final bool morph = fushiMotionEnabled(context);
     final Color contentColor = enabled
         ? (widget.enabledColor ??
               (eink ? enabledColor : cs.onSecondaryContainer))
@@ -675,16 +636,10 @@ class _FushiIconButtonState extends State<FushiIconButton>
         : BorderSide.none;
     final Color stateLayer = eink ? cs.onSurface : cs.onSecondaryContainer;
 
-    Widget buildAt(double press) {
-      final OutlinedBorder shape = morph
-          ? FushiMorphBorder(
-              side: side,
-              radius: 12,
-              startPill: 1 - press,
-              endPill: 1 - press,
-            )
-          : StadiumBorder(side: side);
-      return Semantics(
+    final OutlinedBorder shape = StadiumBorder(side: side);
+    return FushiElasticPress(
+      enabled: _tapHandler != null,
+      child: Semantics(
         label: widget.tooltip,
         button: true,
         child: Material(
@@ -729,15 +684,6 @@ class _FushiIconButtonState extends State<FushiIconButton>
             ),
           ),
         ),
-      );
-    }
-
-    if (!morph) return buildAt(0);
-    return _trackPress(
-      AnimatedBuilder(
-        animation: _press.animation,
-        builder: (BuildContext context, Widget? _) =>
-            buildAt(_press.value.clamp(0.0, 1.0)),
       ),
     );
   }

@@ -3216,8 +3216,9 @@ class _FushiAppleSegmentedControlState
     selectedStyle: widget.selectedStyle,
     unselectedStyle: widget.unselectedStyle,
     enabled: _enabled,
-    // 滚动形态横拖归滚动。
+    // 滚动形态横拖归滚动，视口又会裁掉高出轨道的部分。
     draggable: !scrolling,
+    overhang: !scrolling,
   );
 
   FushiSolidSegment _solidSegment(FushiAppleSegmentData data, double extent) {

@@ -992,4 +992,95 @@ void main() {
       expect(fillHomeWidgetGaps(items, HomeGridKind.wide), items);
     });
   });
+
+  group('自适应尺寸', () {
+    const HomeWidgetItem hero = HomeWidgetItem(
+      HomeWidgetKind.continueHero,
+      HomeWidgetSize(2, 3),
+    );
+    const List<HomeWidgetItem> stored = <HomeWidgetItem>[
+      hero,
+      HomeWidgetItem(HomeWidgetKind.week, HomeWidgetSize(2, 1)),
+      HomeWidgetItem(HomeWidgetKind.today, HomeWidgetSize(2, 1)),
+      HomeWidgetItem(HomeWidgetKind.tracking, HomeWidgetSize(2, 2)),
+      HomeWidgetItem(HomeWidgetKind.recentlyAdded, HomeWidgetSize(6, 2)),
+      HomeWidgetItem(HomeWidgetKind.srsReview, HomeWidgetSize(2, 2)),
+    ];
+    Map<HomeWidgetKind, String> sizes(
+      List<HomeWidgetItem> items,
+      int fitRows, {
+      bool fillAll = false,
+    }) => <HomeWidgetKind, String>{
+      for (final HomeWidgetItem e in resolveHomeWidgetSizes(
+        items,
+        HomeGridKind.wide,
+        fitRows: fitRows,
+        fillAll: fillAll,
+      ))
+        e.kind: e.size.toString(),
+    };
+
+    test('放得下就把矮的那排长高，旁边的「继续」跟着对齐；放不下保持原样', () {
+      expect(sizes(stored, 5), <HomeWidgetKind, String>{
+        for (final HomeWidgetItem e in stored) e.kind: e.size.toString(),
+      });
+      final Map<HomeWidgetKind, String> tall = sizes(stored, 6);
+      expect(tall[HomeWidgetKind.week], '2×2');
+      expect(tall[HomeWidgetKind.today], '2×2');
+      expect(tall[HomeWidgetKind.tracking], '2×2');
+      expect(tall[HomeWidgetKind.srsReview], '2×2');
+      expect(tall[HomeWidgetKind.continueHero], '2×4');
+      expect(tall[HomeWidgetKind.recentlyAdded], '6×2');
+    });
+
+    test('手动定过尺寸的不动；改回自动后重新伸缩', () {
+      final List<HomeWidgetItem> pinned = setHomeWidgetSize(
+        stored,
+        1,
+        HomeGridKind.wide,
+        const HomeWidgetSize(2, 1),
+      );
+      expect(pinned[1].fixed, isTrue);
+      expect(sizes(pinned, 6)[HomeWidgetKind.week], '2×1');
+      final List<HomeWidgetItem> auto = setHomeWidgetAutoSize(
+        pinned,
+        1,
+        HomeGridKind.wide,
+      );
+      expect(auto[1].fixed, isFalse);
+      expect(sizes(auto, 6)[HomeWidgetKind.week], '2×2');
+    });
+
+    test('固定与否能存下来；旧数据没有标记，按自动', () {
+      final List<HomeWidgetItem> pinned = setHomeWidgetSize(
+        stored,
+        2,
+        HomeGridKind.wide,
+        const HomeWidgetSize(3, 1),
+      );
+      final HomeWidgetLayout back = decodeHomeWidgetLayout(
+        encodeHomeWidgetLayout(HomeWidgetLayout(wide: pinned)),
+      );
+      expect(back.wide, pinned);
+      expect(back.wide!.where((HomeWidgetItem e) => e.fixed).length, 1);
+    });
+
+    test('任何行数下都不超过能放的行数、不多出空洞', () {
+      for (int fit = 1; fit <= 14; fit++) {
+        final List<HomeWidgetItem> out = resolveHomeWidgetSizes(
+          stored,
+          HomeGridKind.wide,
+          fitRows: fit,
+          fillAll: false,
+        );
+        final HomeWidgetPacking packing = packHomeWidgets(out, 6);
+        expect(packing.rowCount, lessThanOrEqualTo(fit < 5 ? 5 : fit));
+        final int used = packing.placements.fold<int>(
+          0,
+          (int n, HomeWidgetPlacement p) => n + p.cols * p.rows,
+        );
+        expect(used, packing.rowCount * 6, reason: 'fit $fit');
+      }
+    });
+  });
 }

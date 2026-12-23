@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart'
     show RenderParagraph, SemanticsHandle, SemanticsNode;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/utils/components/fushi_elastic_press.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
@@ -133,20 +134,14 @@ void main() {
       expect(
         FushiButtonSize.values.map((FushiButtonSize s) {
           final FushiButtonMetrics m = FushiButtonMetrics.of(s);
-          return <double>[
-            m.height,
-            m.squareRadius,
-            m.pressedRadius,
-            m.iconSize,
-            m.outlineWidth,
-          ];
+          return <double>[m.height, m.squareRadius, m.iconSize, m.outlineWidth];
         }).toList(),
         <List<double>>[
-          <double>[32, 12, 8, 20, 1],
-          <double>[40, 12, 8, 20, 1],
-          <double>[56, 16, 12, 24, 1],
-          <double>[96, 28, 16, 32, 2],
-          <double>[136, 28, 16, 40, 3],
+          <double>[32, 12, 20, 1],
+          <double>[40, 12, 20, 1],
+          <double>[56, 16, 24, 1],
+          <double>[96, 28, 32, 2],
+          <double>[136, 28, 40, 3],
         ],
       );
     });
@@ -251,7 +246,7 @@ void main() {
       }
     });
 
-    testWidgets('按下圆角收缩（弹簧），松手复原', (WidgetTester tester) async {
+    testWidgets('按下整体鼓起、圆角不变，松手弹回', (WidgetTester tester) async {
       await pumpHost(
         tester,
         (_) => FushiFilledButton(
@@ -271,9 +266,14 @@ void main() {
         tester.getCenter(find.byType(FilledButton)),
       );
       await settleSpring(tester);
-      expect(resolvedRadius(tester, material), BorderRadius.circular(16));
+      double lift() => tester
+          .state<FushiElasticPressState>(find.byType(FushiElasticPress))
+          .debugLift;
+      expect(lift(), closeTo(1, 0.01));
+      expect(resolvedRadius(tester, material), BorderRadius.circular(48));
       await g.up();
       await settleSpring(tester);
+      expect(lift(), 0);
       expect(resolvedRadius(tester, material), BorderRadius.circular(48));
     });
   });
@@ -284,7 +284,7 @@ void main() {
     for (final (String name, Widget Function() build)
         in <(String, Widget Function())>[
           (
-            'FushiFilledButton（FushiPressMorph）',
+            'FushiFilledButton（FushiButtonMorph）',
             () => FushiFilledButton(
               size: FushiButtonSize.l,
               onPressed: () {},
@@ -389,7 +389,7 @@ void main() {
           ),
           glass: true,
         );
-        expect(find.byType(FushiPressMorph), findsNothing);
+        expect(find.byType(FushiButtonMorph), findsNothing);
         expect(find.byType(FilledButton), findsNothing);
         GlassToggle toggle() =>
             tester.widget<GlassToggle>(find.byType(GlassToggle));
@@ -543,7 +543,7 @@ void main() {
         glass: true,
       );
       expect(find.byType(FilledButton), findsNothing);
-      expect(find.byType(FushiPressMorph), findsNothing);
+      expect(find.byType(FushiButtonMorph), findsNothing);
       expect(find.byType(FushiPlainButton), findsOneWidget);
       // 点按钮开菜单（不直接触发主操作）；首项是主操作。
       await tester.tap(find.text('Export'));

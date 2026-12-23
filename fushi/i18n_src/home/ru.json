@@ -1,6 +1,9 @@
 {
   "home_activity": "Активность",
   "home_activity_empty": "Активности пока нет",
+  "home_ai_agent_example_cards": "Сделай карточки из предложений, сохранённых сегодня",
+  "home_ai_agent_example_next": "Выбери из библиотеки, что читать дальше",
+  "home_ai_agent_example_week": "Что я изучал на этой неделе?",
   "home_continue": "Продолжить",
   "home_continue_empty": "Пока нечего продолжить",
   "home_continue_episode": "Эп. $n",
@@ -118,6 +121,8 @@
   "home_widget_resize": "Изменить размер",
   "home_widget_restore_default": "Восстановить по умолчанию",
   "home_widget_search_hint": "Поиск виджетов",
+  "home_widget_size_auto": "Подстроить под место",
+  "home_widget_size_auto_active": "Подстраивается под место",
   "home_widget_size_range": "Можно менять: $min – $max",
   "home_yesterday": "Вчера"
 }

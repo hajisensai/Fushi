@@ -218,15 +218,18 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
     );
   }
 
-  /// 「继续」主角（设计稿 2026-12-22，Cupertino 内容层，两套设计系统同一份）：主卡
-  /// 是封面取色的大卡（[HomeContinueHeroCard]）；其余条目不带底色，直接列在旁边
-  /// （宽格）或下面（窄格，一行横滑）。
+  /// 「继续」主角（设计稿 2026-12-22，Cupertino 内容层，两套设计系统同一份）：外面
+  /// 是和其他小组件同一张中性卡，里面主条目（[HomeContinueHeroCard]）带大封面，其余
+  /// 条目列在旁边（宽格）或下面（窄格，一行横滑）。
   Widget _continueHeroApple(
     FushiDesignTokens tokens,
     AppModel appModel,
     List<_ContinueEntry> entries,
-  ) => KeyedSubtree(
+  ) => HomeWidgetFrame(
     key: const ValueKey<String>('home-continue-card'),
+    title: t.home_continue,
+    icon: FushiIcons.playCircle,
+    dense: false,
     child: LayoutBuilder(
       builder: (BuildContext context, BoxConstraints c) {
         final _ContinueEntry first = entries.first;
@@ -239,7 +242,6 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
           entry: main,
           actionLabel: _resumeActionLabel(first),
           actionIcon: FushiIcons.play,
-          backdropImage: _continueTintImage(appModel, first),
         );
         final _ContinueSplit split = _continueSplitFor(
           c.biggest,
@@ -577,10 +579,16 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
     bool showProgress = false,
     Key? key,
   }) {
-    final int rows = _miniListRows(area.height, min: rowMin);
-    final int columns = _miniListColumns(area.width);
+    // 条目比格子少时不留空列空行：列数不超过条数，行数只算用得上的，行跟着变高。
+    final int columns = math.min(
+      _miniListColumns(area.width),
+      math.max(1, entries.length),
+    );
+    final int fits = _miniListRows(area.height, min: rowMin);
+    final int needed = math.max(1, (entries.length / columns).ceil());
+    final int rows = math.min(fits, needed);
     final double rowHeight = math.min(
-      _kMiniRowMax,
+      needed < fits ? _kMiniRowSparseMax : _kMiniRowMax,
       (area.height - _kMiniGap * (rows - 1)) / rows,
     );
     final List<_ContinueEntry> shown = entries.take(rows * columns).toList();
@@ -679,7 +687,6 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
   }) {
     final ShelfCoverMaterial material = _continueMaterial(entry);
     final String title = _continueDisplayTitle(entry);
-    final Widget cover = _continueCover(tokens, appModel, entry);
     void open() => unawaited(_openContinueEntry(appModel, entry));
     return Builder(
       builder: (BuildContext context) {
@@ -705,16 +712,33 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
                 height: height,
                 child: Row(
                   children: <Widget>[
-                    SizedBox(
-                      width: height * homeContinuePortraitAspect(material),
-                      height: height,
-                      child: ShelfCoverMaterialScope(
-                        material: material,
-                        child: ShelfCoverFrame(
-                          density: ShelfCoverDensity.compact,
-                          child: cover,
-                        ),
-                      ),
+                    // 剧照画成 16:9（与竖封面同高会挤掉标题，宽度封顶、上下居中）。
+                    HomeCoverOrientation(
+                      image: _videoCoverImage(entry),
+                      builder: (BuildContext context, bool landscape) {
+                        final double width = landscape
+                            ? math.min(
+                                height * kHomeStillAspect,
+                                _kMiniStillMaxWidth,
+                              )
+                            : height * homeContinuePortraitAspect(material);
+                        return SizedBox(
+                          width: width,
+                          height: landscape ? width / kHomeStillAspect : height,
+                          child: ShelfCoverMaterialScope(
+                            material: material,
+                            child: ShelfCoverFrame(
+                              density: ShelfCoverDensity.compact,
+                              child: _continueCover(
+                                tokens,
+                                appModel,
+                                entry,
+                                landscape: landscape,
+                              ),
+                            ),
+                          ),
+                        );
+                      },
                     ),
                     const SizedBox(width: 10),
                     Expanded(
@@ -945,7 +969,9 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
                         );
                       },
                     );
-                    if (box.maxWidth >= _kTodayBarsSideWidth) {
+                    // 够高时一律上下排：柱条占满整宽，不缩在角上留一片空。
+                    if (box.maxWidth >= _kTodayBarsSideWidth &&
+                        box.maxHeight < _kTodayStackMinHeight) {
                       // 细柱（设计稿 11-20 #12「宁可把柱状图变小」）：柱状图只占卡宽
                       // 约 20%、最多 7 根 12px 细柱的宽，省出的宽度给左边的大字与
                       // 副行，卡片尺寸不变。
@@ -1548,6 +1574,16 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
     );
   }
 
+  /// 近 7 天的学习时长（毫秒），与「今日」时长同一份日面行。
+  int _weekStudyMs() {
+    final Set<String> days = _statWindow.lastDayKeys(7).toSet();
+    int ms = 0;
+    for (final StatFact f in _dailyRows) {
+      if (days.contains(f.dateKey)) ms += f.ms;
+    }
+    return ms;
+  }
+
   /// 「近 7 天」学习字数柱条（今天在最后），柱高 = 格子内容区的实际高度（格子越高
   /// 柱越高），点块进统计中心。
   Widget _weekCell() => LayoutBuilder(
@@ -1604,7 +1640,24 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                figure,
+                Row(
+                  children: <Widget>[
+                    Expanded(child: figure),
+                    if (box.maxWidth >= kHomeWidgetWideWidth) ...<Widget>[
+                      HomeWidgetStat(
+                        key: const ValueKey<String>('home-week-average'),
+                        value: formatStatCharsAxis((total / 7).round()),
+                        label: t.stat_daily_average,
+                      ),
+                      const SizedBox(width: 20),
+                      HomeWidgetStat(
+                        key: const ValueKey<String>('home-week-time'),
+                        value: formatStatTime(_weekStudyMs()),
+                        label: t.stat_metric_time,
+                      ),
+                    ],
+                  ],
+                ),
                 const SizedBox(height: 8),
                 SizedBox(
                   width: double.infinity,
@@ -2135,38 +2188,45 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
         textGap +
         homeWidgetLineExtent(context, title) +
         homeWidgetLineExtent(context, meta);
-    Widget tile(int i, double coverWidth) => SizedBox(
-      width: coverWidth,
-      child: FushiStaggeredEntrance(
-        index: i,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            SizedBox(
-              width: coverWidth,
-              height: coverWidth * 1.5,
-              child: _recentCover(tokens, appModel, list[i], i),
+    Widget tile(int i, double coverWidth, double coverHeight, bool landscape) =>
+        SizedBox(
+          width: coverWidth,
+          child: FushiStaggeredEntrance(
+            index: i,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                SizedBox(
+                  width: coverWidth,
+                  height: coverHeight,
+                  child: _recentCover(
+                    tokens,
+                    appModel,
+                    list[i],
+                    i,
+                    landscape: landscape,
+                  ),
+                ),
+                const SizedBox(height: textGap),
+                Text(
+                  list[i].collectionName ?? list[i].title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: title,
+                ),
+                Text(
+                  _recentSubtitle(list[i], now),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: meta,
+                ),
+              ],
             ),
-            const SizedBox(height: textGap),
-            Text(
-              list[i].collectionName ?? list[i].title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: title,
-            ),
-            Text(
-              _recentSubtitle(list[i], now),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: meta,
-            ),
-          ],
-        ),
-      ),
-    );
+          ),
+        );
     if (area.width < _kRecentGridMinWidth) {
-      final double width = math.max(40, (area.height - textExtent) / 1.5);
+      final double cover = math.max(60, area.height - textExtent);
       return FushiShadowBleedViewport(
         bleed: _homeRowBleed(context, tokens, area.width, vertical: 12),
         builder: (BuildContext _, EdgeInsets padding) => SectionSwipeCascade(
@@ -2179,7 +2239,15 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
               itemCount: list.length,
               separatorBuilder: (BuildContext _, int _) =>
                   const SizedBox(width: 12),
-              itemBuilder: (BuildContext _, int i) => tile(i, width),
+              itemBuilder: (BuildContext _, int i) => HomeCoverOrientation(
+                image: _videoCoverImage(list[i]),
+                builder: (BuildContext _, bool landscape) => tile(
+                  i,
+                  cover * (landscape ? kHomeStillAspect : _kRecentPosterAspect),
+                  cover,
+                  landscape,
+                ),
+              ),
             ),
           ),
         ),
@@ -2190,21 +2258,50 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
       ((area.height + gap) / (_kRecentRowMin + gap)).floor(),
     );
     final double rowHeight = (area.height - gap * (rows - 1)) / rows;
-    final double byHeight = math.max(40, (rowHeight - textExtent) / 1.5);
-    final int columns = math.max(
-      1,
-      ((area.width + gap) / (byHeight + gap)).ceil(),
+    final double coverHeight = math.max(60, rowHeight - textExtent);
+    // 再多也放不下的不探测：按最窄的竖封面估上限。
+    final int most = math.min(
+      list.length,
+      rows * (area.width / (coverHeight * _kRecentPosterAspect * 0.7)).ceil(),
     );
-    final double width = math.min(
-      byHeight,
-      (area.width - gap * (columns - 1)) / columns,
-    );
-    final int count = math.min(list.length, rows * columns);
-    return Wrap(
-      key: const ValueKey<String>('home-recent-shelf'),
-      spacing: gap,
-      runSpacing: gap,
-      children: <Widget>[for (int i = 0; i < count; i++) tile(i, width)],
+    return HomeCoverOrientations(
+      images: <ImageProvider?>[
+        for (int i = 0; i < most; i++) _videoCoverImage(list[i]),
+      ],
+      builder: (BuildContext context, List<bool> landscape) {
+        final List<double> aspects = <double>[
+          for (final bool still in landscape)
+            still ? kHomeStillAspect : _kRecentPosterAspect,
+        ];
+        return Column(
+          key: const ValueKey<String>('home-recent-shelf'),
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: gap,
+          children: <Widget>[
+            for (final HomeShelfRow row in packHomeShelf(
+              aspects,
+              width: area.width,
+              maxCoverHeight: coverHeight,
+              maxRows: rows,
+              gap: gap,
+            ))
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: gap,
+                children: <Widget>[
+                  for (int i = row.start; i < row.start + row.count; i++)
+                    tile(
+                      i,
+                      // 浮点余量：整行加起来不能比格子宽。
+                      (row.coverHeight * aspects[i] * 100).floor() / 100,
+                      row.coverHeight,
+                      landscape[i],
+                    ),
+                ],
+              ),
+          ],
+        );
+      },
     );
   }
 
@@ -2213,8 +2310,9 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
     FushiDesignTokens tokens,
     AppModel appModel,
     _ContinueEntry entry,
-    int index,
-  ) {
+    int index, {
+    required bool landscape,
+  }) {
     final ShelfCoverMaterial material = _continueMaterial(entry);
     final List<Widget> behind = <Widget>[
       for (final MediaItem book in entry.seriesBooks)
@@ -2240,7 +2338,12 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
           material: material,
           child: ShelfCoverFrame(
             stackedCovers: behind.isEmpty ? null : behind,
-            child: _continueCover(tokens, appModel, entry),
+            child: _continueCover(
+              tokens,
+              appModel,
+              entry,
+              landscape: landscape,
+            ),
           ),
         ),
       ),
@@ -2282,12 +2385,26 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
     return HomeTrackingPanel(
       key: const ValueKey<String>('home-tracking-card'),
       summary: summary,
+      todos: homeTrackingTodos(_tracking),
+      coverOf: (HomeTrackingTodo todo) => _trackingCoverOf(
+        appModel,
+        books,
+        mediaType: todo.mediaType,
+        mediaKey: todo.mediaKey,
+        title: todo.title,
+      ),
       onOpen: () => _openTrackingPage(summary),
     );
   }
 }
 
 // ── 按实际尺寸排版的阈值（逻辑像素） ──────────────────────────────────────
+
+/// 「最近添加」竖封面的宽高比。
+const double _kRecentPosterAspect = 1 / 1.5;
+
+/// 条目小行里剧照的最大宽度。
+const double _kMiniStillMaxWidth = 84;
 
 /// 「继续」主卡在左右分割里占的宽度比例 / 上下分割里占的高度比例。
 const double _kContinueHeroShare = 0.55;
@@ -2324,6 +2441,9 @@ const double _kWeekFigureExtent = 44;
 /// 条目小行：行高范围、每列最小宽、间距。
 const double _kMiniRowMin = 52;
 const double _kMiniRowMax = 72;
+
+/// 条目少于格子放得下的行数时，一行最多撑到多高。
+const double _kMiniRowSparseMax = 120;
 const double _kMiniTileMinWidth = 220;
 const double _kMiniGap = 8;
 
@@ -2336,6 +2456,9 @@ const double _kMiniProgressExtent = 9;
 /// 「今日」内容区够宽时柱条挂在结束侧、够高时挂在下面；挂在下面时主体最多占多高。
 const double _kTodayBarsSideWidth = 380;
 const double _kTodayBarsBelowHeight = 130;
+
+/// 「今日」宽格从这么高起也改成上下排（两行高的格子）。
+const double _kTodayStackMinHeight = 160;
 const double _kTodayMainMaxHeight = 72;
 
 /// 「今日」目标翻页：主体要多高（柱条挂下面时）、主目标头部约占多高、其余目标每行多高。
@@ -2457,6 +2580,9 @@ class HomePendingCardsCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return HomePendingCardsPanel(
       count: ref.watch(pendingMineCountProvider).valueOrNull,
+      recent:
+          ref.watch(pendingMineRecentProvider).valueOrNull ??
+          const <PendingMineRow>[],
       onOpen: onOpen,
     );
   }

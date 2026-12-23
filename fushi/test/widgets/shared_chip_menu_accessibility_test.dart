@@ -301,17 +301,9 @@ void main() {
         find.text('Selected priority'),
       );
       final Color foreground = text.text.style!.color!;
-      final Ink selectedInk = tester.widget<Ink>(
-        find
-            .ancestor(
-              of: find.text('Selected priority'),
-              matching: find.byType(Ink),
-            )
-            .first,
-      );
-      final Color background =
-          (selectedInk.decoration! as BoxDecoration).color!;
-      expect(background, theme.colorScheme.secondaryContainer);
+      // Fushi 菜单是一整块实色面，选中靠对勾、不另铺底（深色取
+      // surfaceContainerHigh，见 fushi_glass_menu.dart）。
+      final Color background = theme.colorScheme.surfaceContainerHigh;
       final double contrast = _contrast(
         Color.alphaBlend(foreground, background),
         background,

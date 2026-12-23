@@ -1,27 +1,29 @@
-/// 首页「继续」主卡：自己的封面虚化压暗作底、立正的封面、眉标 / 标题 / 元信息、
-/// 进度条与「继续阅读」胶囊。
+/// 首页「继续」卡里的主条目：立正的封面、眉标 / 标题 / 元信息、进度条与「继续阅读」
+/// 胶囊。外面是和其他小组件同一张中性卡（`HomeWidgetFrame`），这里不画任何底色
+/// （用户 2026-12-23：「那个色块直接砍掉」）。
 ///
 /// 只属于首页，不走库页共用的 `FushiContinueSpotlight`：那个组件按库页布局（拼贴 /
 /// 封面网格）换版式，拼贴下会把整张大卡换成一行半高色块，塞进首页的高格子就错位、
 /// 留白。首页不读库页布局，两种布局下长得一样。
 ///
-/// 内容层组件，Fushi 与 Apple 两套设计系统同一份（Cupertino 内容层：连续曲率卡面、
-/// 按下高亮、系统字阶）；墨水屏不走这里（页面用 M3E 分区卡）。
+/// 内容层组件，Fushi 与 Apple 两套设计系统同一份（Cupertino 内容层：按下高亮、系统
+/// 字阶）；墨水屏不走这里（页面用 M3E 分区卡）。
 library;
 
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fushi/src/utils/cover_image.dart';
 import 'package:fushi/src/pages/implementations/home_widget_frame.dart';
 import 'package:fushi/src/utils/components/apple/apple_text_style.dart';
 import 'package:fushi/src/utils/components/fushi_continue_hero.dart'
     show FushiContinueEntry;
+import 'package:fushi/src/utils/components/fushi_design_tokens.dart'
+    show FushiBorderRadius;
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
+import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show FushiAppleMetrics;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -75,53 +77,11 @@ class HomeProgressBar extends StatelessWidget {
   }
 }
 
-/// 主卡的底：没有封面可用时的中性深灰，也是横图剧照上文字渐变的底色。
-const Color kHomeContinueHeroBase = Color(0xFF1C1C1E);
+/// 封面与信息列之间的间距。
+const double _kHeroGap = 16;
 
-/// 虚化封面上的压暗：最亮的封面（纯白）上白色正文仍有 4.5:1 以上对比度。
-const double kHomeContinueHeroScrim = 0.58;
-
-/// 主卡背景：这本书自己的封面，虚化后压暗（iOS「正在播放」/ Apple Books 继续阅读的
-/// 做法）。**不从封面取一个颜色铺满**：一整块纯色不管调到多低的饱和度都和封面对
-/// 不上，深色封面上几像素的粉色标题就能把整张卡染成玫红（反馈 2026-12-23）。
-class _HeroBackdrop extends StatelessWidget {
-  const _HeroBackdrop({required this.image});
-
-  final ImageProvider? image;
-
-  @override
-  Widget build(BuildContext context) {
-    final ImageProvider? cover = image;
-    if (cover == null) return const ColoredBox(color: kHomeContinueHeroBase);
-    // 反正要虚化：按几十像素宽解码，放大本身就糊，滤镜只抹掉残余的块状。
-    return RepaintBoundary(
-      child: Stack(
-        fit: StackFit.expand,
-        children: <Widget>[
-          const ColoredBox(color: kHomeContinueHeroBase),
-          ImageFiltered(
-            imageFilter: ui.ImageFilter.blur(
-              sigmaX: 28,
-              sigmaY: 28,
-              tileMode: TileMode.clamp,
-            ),
-            child: Image(
-              image: redecodedImage(cover, width: 48),
-              fit: BoxFit.cover,
-              gaplessPlayback: true,
-              excludeFromSemantics: true,
-              errorBuilder: (BuildContext _, Object _, StackTrace? _) =>
-                  const SizedBox.shrink(),
-            ),
-          ),
-          ColoredBox(
-            color: Colors.black.withValues(alpha: kHomeContinueHeroScrim),
-          ),
-        ],
-      ),
-    );
-  }
-}
+/// 横图剧照的宽高比。
+const double _kHeroStillAspect = 16 / 9;
 
 /// 竖封面主卡的信息列最窄宽度（乘 Apple 桌面放大系数之前）。
 const double _kHeroInfoMinWidth = 168;
@@ -132,12 +92,10 @@ double homeContinueHeroPortraitWidth(
   BuildContext context, {
   required double height,
   required double coverAspectRatio,
-}) {
-  final double pad = HomeContinueHeroCard._padding(height);
-  return (height - pad * 2) * coverAspectRatio +
-      pad * 3 +
-      _kHeroInfoMinWidth * FushiAppleMetrics.of(context).scale;
-}
+}) =>
+    height * coverAspectRatio +
+    _kHeroGap +
+    _kHeroInfoMinWidth * FushiAppleMetrics.of(context).scale;
 
 class HomeContinueHeroCard extends StatelessWidget {
   const HomeContinueHeroCard({
@@ -145,7 +103,6 @@ class HomeContinueHeroCard extends StatelessWidget {
     required this.entry,
     required this.actionLabel,
     required this.actionIcon,
-    this.backdropImage,
   });
 
   final FushiContinueEntry entry;
@@ -154,16 +111,13 @@ class HomeContinueHeroCard extends StatelessWidget {
   final String actionLabel;
   final IconData actionIcon;
 
-  /// 虚化作底的封面；null（没有封面 / NSFW 模糊中）= 中性深灰底。
-  final ImageProvider? backdropImage;
-
   @override
   Widget build(BuildContext context) => FushiHoverLift(
     scale: 1.01,
     builder: (BuildContext context, bool _) => FushiPressScale(
       child: HomeAppleWidgetCard(
         tapKey: entry.key,
-        fill: kHomeContinueHeroBase,
+        inset: true,
         padding: EdgeInsets.zero,
         semanticLabel: <String>[
           actionLabel,
@@ -174,96 +128,90 @@ class HomeContinueHeroCard extends StatelessWidget {
         onTap: entry.onOpen,
         child: ExcludeSemantics(
           child: LayoutBuilder(
-            builder: (BuildContext context, BoxConstraints c) => entry.still
-                ? _still(context, c.biggest)
-                : Stack(
-                    fit: StackFit.expand,
-                    children: <Widget>[
-                      _HeroBackdrop(image: backdropImage),
-                      _portrait(context, c.biggest),
-                    ],
-                  ),
+            builder: (BuildContext context, BoxConstraints c) =>
+                _stacked(c.biggest)
+                ? _imageAbove(context, c.biggest)
+                : _imageBeside(context, c.biggest),
           ),
         ),
       ),
     ),
   );
 
-  static double _padding(double height) => height >= 220
-      ? 20
-      : height >= 140
-      ? 16
-      : 12;
+  /// 横图剧照在够高、不太扁的格子里图在上、字在下；其余图在起始侧、字在旁边。
+  bool _stacked(Size box) =>
+      entry.still && box.height >= 170 && box.width < box.height * 2;
 
-  /// 竖封面：封面立正在起始侧、撑满内高，信息列在旁边。
-  Widget _portrait(BuildContext context, Size box) {
-    final double pad = _padding(box.height);
+  Widget _cover() {
+    if (entry.still) {
+      return ClipRRect(
+        borderRadius: FushiBorderRadius.card,
+        child: entry.cover,
+      );
+    }
+    final Widget cover = entry.frameCover
+        ? ShelfCoverFrame(flat: true, child: entry.cover)
+        : entry.cover;
+    return switch (entry.material) {
+      final material? => ShelfCoverMaterialScope(
+        material: material,
+        child: cover,
+      ),
+      null => cover,
+    };
+  }
+
+  Widget _imageBeside(BuildContext context, Size box) {
+    final double aspect = entry.still
+        ? _kHeroStillAspect
+        : entry.coverAspectRatio;
     final double coverWidth = math.min(
-      (box.height - pad * 2) * entry.coverAspectRatio,
+      box.height * aspect,
       // 信息列放得下就让封面撑满内高；很窄的卡至少给封面 42%。
       math.max(
         box.width -
-            pad * 3 -
+            _kHeroGap -
             _kHeroInfoMinWidth * FushiAppleMetrics.of(context).scale,
         box.width * 0.42,
       ),
     );
-    Widget cover = entry.frameCover
-        ? ShelfCoverFrame(flat: true, child: entry.cover)
-        : entry.cover;
-    if (entry.material case final material?) {
-      cover = ShelfCoverMaterialScope(material: material, child: cover);
-    }
-    return Padding(
-      padding: EdgeInsets.all(pad),
-      child: Row(
-        children: <Widget>[
-          SizedBox(
-            width: coverWidth,
-            height: coverWidth / entry.coverAspectRatio,
-            child: cover,
-          ),
-          SizedBox(width: pad),
-          Expanded(
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        SizedBox(
+          width: coverWidth,
+          height: coverWidth / aspect,
+          child: _cover(),
+        ),
+        const SizedBox(width: _kHeroGap),
+        Expanded(
+          child: SizedBox(
+            height: box.height,
             child: _info(
               context,
-              Size(box.width - coverWidth - pad * 3, box.height - pad * 2),
-              bottom: false,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// 横图剧照：整张铺满卡面，信息压在深色渐变上。
-  Widget _still(BuildContext context, Size box) {
-    final double pad = _padding(box.height);
-    const Color base = kHomeContinueHeroBase;
-    return Stack(
-      fit: StackFit.expand,
-      children: <Widget>[
-        entry.cover,
-        DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.bottomCenter,
-              end: Alignment.topCenter,
-              colors: <Color>[
-                base,
-                base.withValues(alpha: 0.82),
-                base.withValues(alpha: 0),
-              ],
-              stops: const <double>[0, 0.4, 0.9],
+              Size(box.width - coverWidth - _kHeroGap, box.height),
             ),
           ),
         ),
-        Padding(
-          padding: EdgeInsets.all(pad),
+      ],
+    );
+  }
+
+  Widget _imageAbove(BuildContext context, Size box) {
+    const double gap = 12;
+    final double imageHeight = math.min(
+      box.width / _kHeroStillAspect,
+      box.height * 0.58,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        SizedBox(height: imageHeight, child: _cover()),
+        const SizedBox(height: gap),
+        Expanded(
           child: _info(
             context,
-            Size(box.width - pad * 2, box.height - pad * 2),
-            bottom: true,
+            Size(box.width, box.height - imageHeight - gap),
           ),
         ),
       ],
@@ -272,11 +220,13 @@ class HomeContinueHeroCard extends StatelessWidget {
 
   /// 眉标 → 标题 → 元信息，下面是进度行与胶囊。按给定高度挑放哪几行，整行放得下
   /// 才放，不出半行字。
-  Widget _info(BuildContext context, Size area, {required bool bottom}) {
+  Widget _info(BuildContext context, Size area) {
     final double k = FushiAppleMetrics.of(context).scale;
     final TextScaler scaler = MediaQuery.textScalerOf(context);
-    const Color on = Colors.white;
-    final Color soft = on.withValues(alpha: 0.76);
+    final HomeWidgetStyle style = HomeWidgetStyle.of(context);
+    final Color on = style.foreground;
+    final Color soft = style.muted;
+    final Color onAccent = Theme.of(context).colorScheme.onPrimary;
     final double titleSize =
         (area.height >= 200 && area.width >= 220
             ? 24
@@ -289,7 +239,7 @@ class HomeContinueHeroCard extends StatelessWidget {
       size: titleSize,
       weight: FontWeight.w700,
       height: 1.22,
-      color: Colors.white,
+      color: on,
     );
     final TextStyle small = appleTextStyle(
       context,
@@ -361,9 +311,7 @@ class HomeContinueHeroCard extends StatelessWidget {
         Expanded(
           child: ClipRect(
             child: OverflowBox(
-              alignment: bottom
-                  ? AlignmentDirectional.bottomStart
-                  : AlignmentDirectional.topStart,
+              alignment: AlignmentDirectional.topStart,
               minHeight: 0,
               maxHeight: double.infinity,
               child: texts,
@@ -379,8 +327,8 @@ class HomeContinueHeroCard extends StatelessWidget {
                   child: HomeProgressBar(
                     key: entry.progressKey,
                     value: progress,
-                    color: Colors.white,
-                    track: Colors.white.withValues(alpha: 0.24),
+                    color: style.accent,
+                    track: appleColorsOf(context).tertiaryFill,
                   ),
                 ),
                 if (entry.progressLabel case final String label) ...<Widget>[
@@ -406,18 +354,14 @@ class HomeContinueHeroCard extends StatelessWidget {
                 key: const ValueKey<String>('home-continue-hero-action'),
                 height: buttonHeight,
                 padding: const EdgeInsets.symmetric(horizontal: 16),
-                decoration: const ShapeDecoration(
-                  color: Colors.white,
-                  shape: StadiumBorder(),
+                decoration: ShapeDecoration(
+                  color: style.accent,
+                  shape: const StadiumBorder(),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
-                    FushiIcon(
-                      actionIcon,
-                      size: 16 * k,
-                      color: kHomeContinueHeroBase,
-                    ),
+                    FushiIcon(actionIcon, size: 16 * k, color: onAccent),
                     const SizedBox(width: 6),
                     Flexible(
                       child: Text(
@@ -429,7 +373,7 @@ class HomeContinueHeroCard extends StatelessWidget {
                           size: 14 * k,
                           weight: FontWeight.w600,
                           height: 1.2,
-                          color: kHomeContinueHeroBase,
+                          color: onAccent,
                         ),
                       ),
                     ),

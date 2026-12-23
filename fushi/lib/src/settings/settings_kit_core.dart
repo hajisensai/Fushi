@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
+import 'package:fushi/src/utils/components/fushi_elastic_press.dart';
 import 'package:fushi/src/utils/components/fushi_compact_landscape.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
@@ -1304,18 +1305,21 @@ class _SettingsFloatingHeaderState extends State<SettingsFloatingHeader>
               // FushiFloatingTopBar 同一档），块间留 gap；单颗图标的胶囊塌成
               // 圆，按钮经 [FushiFillSlot] 撑满（ink / 命中区 = 可见圆）。
               if (widget.onBack != null) ...<Widget>[
-                capsule(
-                  t: 1,
-                  shape: const CircleBorder(),
-                  child: FushiFillSlot.wrap(
-                    extent: Size.square(extent),
+                FushiElasticPress(
+                  group: true,
+                  child: capsule(
+                    t: 1,
                     shape: const CircleBorder(),
-                    child: FushiIconButtonControl(
-                      icon: const FushiIcon(FushiIcons.back),
-                      tooltip: MaterialLocalizations.of(
-                        context,
-                      ).backButtonTooltip,
-                      onPressed: widget.onBack,
+                    child: FushiFillSlot.wrap(
+                      extent: Size.square(extent),
+                      shape: const CircleBorder(),
+                      child: FushiIconButtonControl(
+                        icon: const FushiIcon(FushiIcons.back),
+                        tooltip: MaterialLocalizations.of(
+                          context,
+                        ).backButtonTooltip,
+                        onPressed: widget.onBack,
+                      ),
                     ),
                   ),
                 ),
@@ -1345,34 +1349,39 @@ class _SettingsFloatingHeaderState extends State<SettingsFloatingHeader>
               ),
               if (widget.actions.isNotEmpty) ...<Widget>[
                 SizedBox(width: tokens.spacing.gap),
-                capsule(
-                  t: math.max(t, 0.6),
-                  shape:
-                      widget.actions.length == 1 &&
-                          fushiIsChromeIconButton(widget.actions.single)
-                      ? const CircleBorder()
-                      : const StadiumBorder(),
-                  child:
-                      widget.actions.length == 1 &&
-                          fushiIsChromeIconButton(widget.actions.single)
-                      ? FushiFillSlot.wrap(
-                          extent: Size.square(extent),
-                          shape: const CircleBorder(),
-                          child: widget.actions.single,
-                        )
-                      : ConstrainedBox(
-                          constraints: BoxConstraints(minHeight: extent),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 4),
-                            child: Center(
-                              widthFactor: 1,
-                              child: FushiButtonGroup(
-                                spacing: 2,
-                                children: widget.actions,
+                FushiElasticPress(
+                  group: true,
+                  child: capsule(
+                    t: math.max(t, 0.6),
+                    shape:
+                        widget.actions.length == 1 &&
+                            fushiIsChromeIconButton(widget.actions.single)
+                        ? const CircleBorder()
+                        : const StadiumBorder(),
+                    child:
+                        widget.actions.length == 1 &&
+                            fushiIsChromeIconButton(widget.actions.single)
+                        ? FushiFillSlot.wrap(
+                            extent: Size.square(extent),
+                            shape: const CircleBorder(),
+                            child: widget.actions.single,
+                          )
+                        : ConstrainedBox(
+                            constraints: BoxConstraints(minHeight: extent),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                              ),
+                              child: Center(
+                                widthFactor: 1,
+                                child: FushiButtonGroup(
+                                  spacing: 2,
+                                  children: widget.actions,
+                                ),
                               ),
                             ),
                           ),
-                        ),
+                  ),
                 ),
               ],
             ],

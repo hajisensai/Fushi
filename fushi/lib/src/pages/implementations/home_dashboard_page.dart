@@ -2,6 +2,8 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:async';
 
+import 'package:fushi/src/pages/implementations/home_cover_shelf.dart';
+import 'package:fushi/src/pages/implementations/home_widget_rows.dart';
 import 'package:fushi/src/sync/interconnect_role.dart'
     show authenticatedInterconnectClient;
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -81,7 +83,7 @@ import 'package:fushi/src/media/panorama/panorama_library.dart'
 import 'package:fushi/src/pages/implementations/home_srs_panel.dart';
 import 'package:fushi/src/pages/implementations/home_favorites_panel.dart';
 import 'package:fushi/src/anki/anki_view_model.dart'
-    show pendingMineCountProvider;
+    show pendingMineCountProvider, pendingMineRecentProvider;
 import 'package:fushi/src/pages/implementations/home_pending_cards_panel.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mines_page.dart'
     show openPendingMinesPage;
@@ -1929,18 +1931,21 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
           completedBookKeys,
         );
         List<HomeWidgetItem> items = _widgetItemsFor(appModel, grid);
-        List<HomeWidgetItem> visible = <HomeWidgetItem>[
+        final List<HomeWidgetItem> visible = <HomeWidgetItem>[
           for (final HomeWidgetItem item in items)
             if (availableKinds.contains(item.kind)) item,
         ];
         // 默认布局（这份网格没编辑过、也没在编辑）按此刻可见的组件补洞填满；
-        // 自定义过的完全按存档尺寸（用户 2026-11-17）。补出来的尺寸回写进完整列表，
-        // 首次编辑以填满后的样子为起点，进编辑态不会缩回去露出空洞。
-        if (_widgetSessions[grid] == null &&
-            appModel.prefsRepo.homeWidgetLayout.itemsFor(grid) == null) {
-          visible = fillHomeWidgetGaps(visible, grid);
+        // 自定义过的按存档尺寸（用户 2026-11-17），只有自适应组件按空间伸缩（用户
+        // 2026-12-23）。补洞的尺寸回写进完整列表，首次编辑以填满后的样子为起点，进
+        // 编辑态不会缩回去露出空洞；自适应组件只存下限，伸缩结果不落盘。
+        final bool untouched =
+            _widgetSessions[grid] == null &&
+            appModel.prefsRepo.homeWidgetLayout.itemsFor(grid) == null;
+        if (untouched) {
           final Map<String, HomeWidgetSize> filled = <String, HomeWidgetSize>{
-            for (final HomeWidgetItem e in visible) e.slot: e.size,
+            for (final HomeWidgetItem e in fillHomeWidgetGaps(visible, grid))
+              if (!e.kind.adaptive) e.slot: e.size,
           };
           items = <HomeWidgetItem>[
             for (final HomeWidgetItem e in items)
@@ -1973,45 +1978,65 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
             );
         final Widget body = visible.isEmpty
             ? _buildWidgetEmptyState()
-            : HomeWidgetGrid(
-                key: const ValueKey<String>('home-widget-grid'),
-                items: visible,
-                grid: grid,
-                editing: _editingWidgets,
-                cellBuilder: (BuildContext context, HomeWidgetItem item) =>
-                    _buildWidgetCell(
-                      tokens: tokens,
-                      appModel: appModel,
-                      entries: continueEntries,
-                      books: books,
-                      item: item,
-                    ),
-                labelOf: homeWidgetItemLabel,
-                onEnterEdit: _enterWidgetEdit,
-                onExitEdit: () => unawaited(_finishWidgetEdit()),
-                onMove: (int from, int to) => _editWidgets(
-                  (List<HomeWidgetItem> full) => moveHomeWidget(
-                    full,
-                    fullIndexOf(full, from),
-                    fullIndexOf(full, to),
-                  ),
-                ),
-                onRemove: (int index) => _editWidgets(
-                  (List<HomeWidgetItem> full) =>
-                      removeHomeWidgetAt(full, fullIndexOf(full, index)),
-                ),
-                onResize: (int index, HomeWidgetSize size) => _editWidgets(
-                  (List<HomeWidgetItem> full) => setHomeWidgetSize(
-                    full,
-                    fullIndexOf(full, index),
+            : Builder(
+                // 页头让位只有滚动区里面才读得到，放得下几行在这里算。
+                builder: (BuildContext context) => HomeWidgetGrid(
+                  key: const ValueKey<String>('home-widget-grid'),
+                  items: resolveHomeWidgetSizes(
+                    visible,
                     grid,
-                    size,
+                    fitRows: _widgetRowsThatFit(
+                      context,
+                      tokens,
+                      grid,
+                      constraints,
+                    ),
+                    fillAll: untouched,
                   ),
+                  grid: grid,
+                  editing: _editingWidgets,
+                  cellBuilder: (BuildContext context, HomeWidgetItem item) =>
+                      _buildWidgetCell(
+                        tokens: tokens,
+                        appModel: appModel,
+                        entries: continueEntries,
+                        books: books,
+                        item: item,
+                      ),
+                  labelOf: homeWidgetItemLabel,
+                  onEnterEdit: _enterWidgetEdit,
+                  onExitEdit: () => unawaited(_finishWidgetEdit()),
+                  onMove: (int from, int to) => _editWidgets(
+                    (List<HomeWidgetItem> full) => moveHomeWidget(
+                      full,
+                      fullIndexOf(full, from),
+                      fullIndexOf(full, to),
+                    ),
+                  ),
+                  onRemove: (int index) => _editWidgets(
+                    (List<HomeWidgetItem> full) =>
+                        removeHomeWidgetAt(full, fullIndexOf(full, index)),
+                  ),
+                  onResize: (int index, HomeWidgetSize size) => _editWidgets(
+                    (List<HomeWidgetItem> full) => setHomeWidgetSize(
+                      full,
+                      fullIndexOf(full, index),
+                      grid,
+                      size,
+                    ),
+                  ),
+                  onAutoSize: (int index) => _editWidgets(
+                    (List<HomeWidgetItem> full) => setHomeWidgetAutoSize(
+                      full,
+                      fullIndexOf(full, index),
+                      grid,
+                    ),
+                  ),
+                  onConfigure: (int index) =>
+                      unawaited(_configureWidgetLanguage(visible[index])),
+                  revealSlot: _revealWidget,
+                  onRevealed: () => _revealWidget = null,
                 ),
-                onConfigure: (int index) =>
-                    unawaited(_configureWidgetLanguage(visible[index])),
-                revealSlot: _revealWidget,
-                onRevealed: () => _revealWidget = null,
               );
         // 2026-10 首页统一浮动工具栏：顶部不再是贴边实体条，栏与「继续」FAB
         // 悬浮在列表之上（Stack），列表顶部让出栏高、底部让出 FAB 与外壳
@@ -2141,6 +2166,29 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       modes: appModel.prefsRepo.homeDashboardPanelModes,
       auto: _widgetAutoFacts(watch: true),
     );
+  }
+
+  /// 不滚动时页面里放得下几行小组件（自适应组件长到这个行数为止）。
+  int _widgetRowsThatFit(
+    BuildContext context,
+    FushiDesignTokens tokens,
+    HomeGridKind grid,
+    BoxConstraints page,
+  ) {
+    final bool redesigned = shellRedesignActive(context);
+    final double side = redesigned ? tokens.spacing.page : tokens.spacing.card;
+    final double top = redesigned
+        ? FushiFloatingChromeInset.of(context)
+        : homeToolbarExtent(context) + tokens.spacing.card;
+    final double free =
+        page.maxHeight -
+        top -
+        tokens.spacing.card -
+        MediaQuery.paddingOf(context).bottom -
+        homeFabClearance(context);
+    const double gap = kFushiCoverBlockSpacing;
+    final double row = homeWidgetRowExtent(grid, page.maxWidth - side * 2, gap);
+    return ((free + gap) / (row + gap)).floor();
   }
 
   /// 迁移 / 「恢复默认」用的旧自动档判据。[watch] = 在 build 里订阅。
@@ -2539,31 +2587,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
         },
       ),
     );
-  }
-
-  /// 封面色块取色的图源：直接按条目取封面图（书 = 书架缩略图、视频 = 海报、
-  /// 游戏 = 本地封面）。不能靠 [fushiCoverImageOf] 从封面 widget 里扒——
-  /// [_continueCover] 外面包了 [MediaNsfwCover]，扒不到图就只剩中性灰。NSFW
-  /// 模糊中的条目不取色（色块颜色也会透出封面内容），回落中性色。
-  ImageProvider? _continueTintImage(AppModel appModel, _ContinueEntry entry) {
-    if (mediaNsfwBlurOf(context, _continueNsfwTarget(entry))) return null;
-    if (entry.isVideo) return _videoCoverImage(entry);
-    if (entry.game case final GalgameEntry game) {
-      return resolveMediaCoverImage(
-        kind: MediaKind.game,
-        localPath: game.coverPath,
-        decodeWidth: kLocalCoverDecodePixelWidth,
-      );
-    }
-    if (entry.remote != null || entry.server != null) return null;
-    final MediaItem? book = entry.book;
-    if (book == null) return null;
-    final ImageProvider image = ReaderFushiSource.instance
-        .getDisplayThumbnailFromMediaItem(appModel: appModel, item: book);
-    if (image is MemoryImage && identical(image.bytes, kTransparentImage)) {
-      return null;
-    }
-    return image;
   }
 
   /// 「类型 ·（合集里的这一集）·（远端设备 / 服务器）」：主角卡副标题与色块署名
@@ -3814,7 +3837,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     if (coverUrl == null || coverUrl.isEmpty || fetcher == null) {
       return _coverPlaceholder(tokens, icon, title: title);
     }
-    // 远端封面横竖不可知（host 侧可能是截帧也可能是海报）：竖卡，横图裁进去。
     return PortraitCoverImage(
       image: RemoteCoverImage(coverUrl, fetcher, cacheKey: remote.id),
       cropMismatch: true,

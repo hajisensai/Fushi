@@ -1,6 +1,9 @@
 {
   "home_activity": "Aktivität",
   "home_activity_empty": "Noch keine Aktivität",
+  "home_ai_agent_example_cards": "Erstelle Karten aus den heute gespeicherten Sätzen",
+  "home_ai_agent_example_next": "Such mir etwas aus meiner Bibliothek zum Weiterlesen aus",
+  "home_ai_agent_example_week": "Was habe ich diese Woche gelernt?",
   "home_continue": "Fortsetzen",
   "home_continue_empty": "Noch nichts zum Fortsetzen",
   "home_continue_episode": "Folge $n",
@@ -118,6 +121,8 @@
   "home_widget_resize": "Größe ändern",
   "home_widget_restore_default": "Standard wiederherstellen",
   "home_widget_search_hint": "Widgets suchen",
+  "home_widget_size_auto": "An den Platz anpassen",
+  "home_widget_size_auto_active": "Passt sich dem Platz an",
   "home_widget_size_range": "Anpassbar $min – $max",
   "home_yesterday": "Gestern"
 }

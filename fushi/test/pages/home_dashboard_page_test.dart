@@ -87,6 +87,8 @@ import 'package:fushi/src/sync/sync_task_board.dart'
 import '../helpers/pump_real_until.dart';
 
 import '../helpers/fake_anki_repository.dart';
+import '../helpers/fushi_icon_fonts.dart';
+import '../helpers/home_widget_gallery.dart';
 import '../helpers/test_platform_services.dart';
 
 import '../helpers/video_progress_seed.dart';
@@ -169,7 +171,7 @@ void main() {
     }
     return buildFushiThemeData(
       scheme: ColorScheme.fromSeed(seedColor: Colors.indigo),
-      textTheme: Typography.material2021().black,
+      textTheme: Typography.material2021().black.apply(fontFamily: textFamily),
       shell: shell,
     );
   }
@@ -1230,6 +1232,47 @@ void main() {
     await tester.pump();
     expect(find.bySemanticsLabel('${t.stat_today} · $time'), findsOneWidget);
     semantics.dispose();
+  });
+
+  testWidgets('宽网格 · 两行高的「过去一周」写日均与时长，「今日」柱条占满整宽', (WidgetTester tester) async {
+    useSize(tester, const Size(1400, 1000));
+    await storeHomeLayout(
+      wide: const <HomeWidgetItem>[
+        HomeWidgetItem(HomeWidgetKind.week, HomeWidgetSize(3, 2)),
+        HomeWidgetItem(HomeWidgetKind.today, HomeWidgetSize(3, 2)),
+      ],
+    );
+    await seedLegacyReading(
+      title: '书',
+      dateKey: FushiTimeFormat.dayKey(DateTime.now()),
+      charsRead: 7000,
+      timeMs: 50 * 60000,
+    );
+    await tester.pumpWidget(buildApp());
+    await pumpDashboard(tester);
+    expect(tester.takeException(), isNull);
+    final Finder average = find.byKey(
+      const ValueKey<String>('home-week-average'),
+    );
+    expect(
+      find.descendant(
+        of: average,
+        matching: find.text(formatStatCharsAxis(1000)),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('home-week-time')),
+        matching: find.text(formatStatTime(50 * 60000)),
+      ),
+      findsOneWidget,
+    );
+    final Rect card = tester.getRect(find.byKey(studyCardKey));
+    final Rect bars = tester.getRect(
+      find.byKey(const ValueKey<String>('home-today-week')),
+    );
+    expect(bars.width, greaterThan(card.width * 0.8));
   });
 
   for (final double width in <double>[320, 360, 420]) {
@@ -5606,14 +5649,24 @@ void main() {
           ShellContentLayout.collage,
         );
         expect(collage, grid);
-        // 宽屏主卡与格子等高：下面不留半截空白。
+        // 宽屏主条目撑满卡里标题行以下的高度：下面不留半截空白。
         if (size.width > 840) {
           final Rect cell = tester.getRect(find.byKey(continueCardKey));
           final Rect heroRect = tester.getRect(
             find.byType(HomeContinueHeroCard),
           );
-          expect(heroRect.top, closeTo(cell.top, 0.5));
-          expect(heroRect.bottom, closeTo(cell.bottom, 0.5));
+          final double pad = homeWidgetFramePadding(dense: false);
+          expect(
+            heroRect.top,
+            closeTo(
+              cell.top +
+                  pad +
+                  kHomeWidgetHeaderHeight +
+                  kHomeWidgetAppleHeaderGap,
+              0.5,
+            ),
+          );
+          expect(heroRect.bottom, closeTo(cell.bottom - pad, 0.5));
         }
       },
     );
@@ -5770,6 +5823,126 @@ void main() {
     expect(big.$1, greaterThan(small.$1));
     expect(big.$2, greaterThan(small.$2));
   });
+
+  // 每种组件在每个允许的尺寸下都要放得下、也填得满（填得满靠对照图人工看：设
+  // `FUSHI_PREVIEW_DIR=<目录>` 跑这组用例会写出每种组件一张 PNG）。复习 / 追踪 / AI /
+  // 待制卡 / 全景 / 收藏的同一检查在 home_widgets_fill_test.dart。
+  for (final HomeGridKind grid in HomeGridKind.values) {
+    for (final HomeWidgetKind kind in const <HomeWidgetKind>[
+      HomeWidgetKind.continueHero,
+      HomeWidgetKind.continueReading,
+      HomeWidgetKind.continueWatching,
+      HomeWidgetKind.continuePlaying,
+      HomeWidgetKind.today,
+      HomeWidgetKind.week,
+      HomeWidgetKind.recentlyAdded,
+      HomeWidgetKind.languageGoals,
+    ]) {
+      testWidgets('${grid.name} · ${kind.id}：每个允许的尺寸都不溢出', (
+        WidgetTester tester,
+      ) async {
+        fushiTheme = true;
+        await tester.runAsync(() async {
+          await loadFushiIconFonts();
+          textFamily = await HomeWidgetGallery.loadFont();
+        });
+        if (textFamily == null) await useRealLatinFont(tester);
+        useSize(
+          tester,
+          grid == HomeGridKind.wide
+              ? const Size(1500, 1000)
+              : const Size(390, 1000),
+        );
+        useWindowsPlatform();
+        final DateTime now = DateTime.now();
+        final List<MediaItem> books = <MediaItem>[
+          for (int i = 0; i < 9; i++)
+            readingBook('b$i', '無職転生 第${i + 1}巻', position: 12 + i * 9),
+        ];
+        final Map<String, int> lastRead = <String, int>{
+          for (int i = 0; i < 9; i++)
+            'b$i': now
+                .subtract(Duration(hours: 3 * i + 1))
+                .millisecondsSinceEpoch,
+        };
+        for (int i = 0; i < 6; i++) {
+          await db.upsertVideoBook(
+            VideoBooksCompanion(
+              bookUid: Value('v$i'),
+              title: Value('進撃の巨人 $i'),
+              videoPath: Value(rootRegistry.toStored('/abs/v$i.mp4')),
+            ),
+          );
+          await seedVideoProgress(db, 'v$i', positionMs: 754000);
+          await seedGame(
+            id: 'g$i',
+            name: 'ゲーム $i',
+            addedAt: now.subtract(Duration(days: i)),
+            playedAt: now.subtract(Duration(hours: i + 2)),
+          );
+        }
+        for (int i = 0; i < 7; i++) {
+          await seedLegacyReading(
+            title: '無職転生',
+            dateKey: FushiTimeFormat.dayKey(now.subtract(Duration(days: i))),
+            charsRead: 2400 + i * 1700 % 5000,
+            timeMs: (20 + i * 7) * 60000,
+          );
+        }
+        await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
+          goalRecord('c', StudyGoalId.chars, 5000),
+          goalRecord(
+            'w',
+            StudyGoalId.watching,
+            300,
+            period: StudyGoalPeriod.weekly,
+          ),
+          goalRecord(
+            'm',
+            StudyGoalId.mined,
+            100,
+            period: StudyGoalPeriod.monthly,
+          ),
+        ]);
+        final GlobalKey boundary = GlobalKey();
+        final HomeWidgetGallery gallery = HomeWidgetGallery();
+        for (final HomeWidgetSize size in HomeWidgetGallery.sizesOf(
+          kind,
+          grid,
+        )) {
+          final List<HomeWidgetItem> layout = <HomeWidgetItem>[
+            HomeWidgetItem(kind, size),
+          ];
+          await storeHomeLayout(compact: layout, wide: layout);
+          // 每个尺寸重挂一次：先卸掉上一份，免得沿用它的滚动 / 分页状态。
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pumpWidget(
+            RepaintBoundary(
+              key: boundary,
+              child: buildAppWithBooks(books, lastRead),
+            ),
+          );
+          await pumpDashboard(tester);
+          await settleCoverProbes(tester);
+          await tester.pump(const Duration(seconds: 1));
+          expect(tester.takeException(), isNull, reason: '$kind $size');
+          final Finder cell = find.byKey(
+            ValueKey<String>('home-widget/${kind.id}'),
+          );
+          expect(cell, findsOneWidget, reason: '$kind $size');
+          await gallery.shot(
+            tester,
+            boundary,
+            cell,
+            '${size.cols}×${size.rows}',
+          );
+        }
+        await gallery.write(tester, '${grid.name}_${kind.id}');
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(seconds: 1));
+      });
+    }
+  }
 }
 
 /// 16x9 横版 PNG：朝向探测（`CoverOrientationBuilder`）读的是**解码出来的固有
@@ -5840,8 +6013,3 @@ class _NetMountFile implements File {
     throw StateError('unexpected File.${invocation.memberName} on $path');
   }
 }
-
-/// 测试书名的后缀 A、B、C…：「最近添加」把同一系列新加的几卷合成一张卡（拼贴设计稿
-/// H8，按 `parseBookSeriesKey` 认卷号），书名尾巴是数字（「新书1」「新书2」）会被认成
-/// 同一系列的不同卷而合并；只测排序 / 条数的用例用字母后缀，每本各成一张。
-String _seriesFreeSuffix(int i) => String.fromCharCode(0x40 + i);

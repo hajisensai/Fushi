@@ -39,6 +39,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_elastic_press.dart';
 import 'package:fushi/src/utils/misc/notice_placement.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -50,7 +51,6 @@ import 'package:fushi/src/utils/components/fushi_fill_slot.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_player.dart'
     show fushiPlayButtonBorder, fushiPlayButtonRotation;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -422,7 +422,7 @@ Color fushiToolbarItemForeground(
 
 /// 工具栏里的一颗按钮：无标签 = M3E 图标按钮（按压变形由
 /// [FushiIconButtonControl] 自带）；有标签 = 等宽格（图标 + labelSmall），按压
-/// 走 [FushiPressScale] 同款缩放。选中态画 secondaryContainer 胶囊底。
+/// 反馈由整条胶囊鼓起给（[FushiElasticPress]）。选中态画 secondaryContainer 胶囊底。
 /// 纯图标按钮外观的自定义构造（[FushiToolbarButton.iconBuilder]）：返回一颗**不带**
 /// tooltip / 长按的裸按钮（点按接 `item.onPressed`），提示、长按 / 右键与语义由
 /// [FushiToolbarLongPressTarget] 统一包。[foreground] 是本栏按钮的前景色，外观自带
@@ -509,7 +509,7 @@ class FushiToolbarButton extends StatelessWidget {
   final bool showLabel;
 
   /// 横排「图标 + 文字」胶囊（[FushiFloatingTopBar.inlineLabels]）：选中 = 选中
-  /// 胶囊底（颜色过渡走 [fushiMotionDuration]），按压走 [FushiPressScale]。
+  /// 胶囊底（颜色过渡走 [fushiMotionDuration]），按压走 [FushiElasticPress]。
   final bool inlineLabel;
   final double iconSize;
 
@@ -667,8 +667,12 @@ class FushiToolbarButton extends StatelessWidget {
             onInvoke: contextMenuInvoker(longPress),
             child: GestureDetector(onLongPress: longPress, child: shown),
           );
-    if (item.semanticsId == null) return withLongPress;
-    return Semantics(identifier: item.semanticsId, child: withLongPress);
+    final Widget slotted = FushiHoverMarkSlot(
+      enabled: item.onPressed != null,
+      child: withLongPress,
+    );
+    if (item.semanticsId == null) return slotted;
+    return Semantics(identifier: item.semanticsId, child: slotted);
   }
 }
 
@@ -712,7 +716,7 @@ extension on FushiToolbarButton {
         enabled: item.onPressed != null,
         label: item.label,
         excludeSemantics: true,
-        child: FushiPressScale(
+        child: FushiElasticPress(
           enabled: item.onPressed != null,
           child: AnimatedContainer(
             duration: fushiMotionDuration(context, FushiMotion.short),
@@ -731,6 +735,9 @@ extension on FushiToolbarButton {
               child: InkWell(
                 key: item.key,
                 onTap: item.onPressed,
+                hoverColor: FushiHoverMarkGroup.activeOf(context)
+                    ? Colors.transparent
+                    : null,
                 customBorder: shape,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
@@ -795,39 +802,45 @@ class FushiToolbarOverflowButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (items.isEmpty) return const SizedBox.shrink();
-    return FushiPopupMenuButton<FushiToolbarItem>(
-      key: buttonKey,
-      tooltip: MaterialLocalizations.of(context).moreButtonTooltip,
-      icon: FushiIcon(
-        axis == Axis.horizontal ? FushiIcons.moreHoriz : FushiIcons.more,
-        color: foreground,
+    return FushiHoverMarkSlot(
+      enabled: true,
+      child: FushiPopupMenuButton<FushiToolbarItem>(
+        key: buttonKey,
+        tooltip: MaterialLocalizations.of(context).moreButtonTooltip,
+        icon: FushiIcon(
+          axis == Axis.horizontal ? FushiIcons.moreHoriz : FushiIcons.more,
+          color: foreground,
+        ),
+        iconSize: isGlassDesign(context)
+            ? (fushiAppleCompact(context)
+                  ? 18 * fushiAppleMacScale(context)
+                  : 20)
+            : 24,
+        onSelected: (FushiToolbarItem item) => item.onPressed?.call(),
+        itemBuilder: (BuildContext context) =>
+            <PopupMenuEntry<FushiToolbarItem>>[
+              for (final FushiToolbarItem item in items)
+                PopupMenuItem<FushiToolbarItem>(
+                  key: fushiToolbarMenuItemKey(item.key),
+                  value: item,
+                  enabled: item.onPressed != null,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      FushiIcon(item.icon, size: 20),
+                      const SizedBox(width: 12),
+                      Flexible(child: Text(item.label)),
+                      // 被收进「⋯」的选中项（筛选类页头窄屏时）：菜单里也要看得出
+                      // 当前选的是它。
+                      if (item.selected) ...<Widget>[
+                        const SizedBox(width: 12),
+                        FushiIcon(FushiIcons.check, size: 18),
+                      ],
+                    ],
+                  ),
+                ),
+            ],
       ),
-      iconSize: isGlassDesign(context)
-          ? (fushiAppleCompact(context) ? 18 * fushiAppleMacScale(context) : 20)
-          : 24,
-      onSelected: (FushiToolbarItem item) => item.onPressed?.call(),
-      itemBuilder: (BuildContext context) => <PopupMenuEntry<FushiToolbarItem>>[
-        for (final FushiToolbarItem item in items)
-          PopupMenuItem<FushiToolbarItem>(
-            key: fushiToolbarMenuItemKey(item.key),
-            value: item,
-            enabled: item.onPressed != null,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                FushiIcon(item.icon, size: 20),
-                const SizedBox(width: 12),
-                Flexible(child: Text(item.label)),
-                // 被收进「⋯」的选中项（筛选类页头窄屏时）：菜单里也要看得出
-                // 当前选的是它。
-                if (item.selected) ...<Widget>[
-                  const SizedBox(width: 12),
-                  FushiIcon(FushiIcons.check, size: 18),
-                ],
-              ],
-            ),
-          ),
-      ],
     );
   }
 }
@@ -959,19 +972,30 @@ class FushiFloatingToolbar extends StatelessWidget {
       );
     }
     final double pad = compact ? 4 : kFushiFloatingToolbarPadding;
+    // 按哪颗按钮都是整条胶囊鼓起；全禁用时不动。
+    final bool pressable =
+        overflow.isNotEmpty ||
+        nonEmpty.any(
+          (List<FushiToolbarItem> g) =>
+              g.any((FushiToolbarItem item) => item.onPressed != null),
+        );
     // 整条只有一颗图标按钮：胶囊塌成一枚圆，按钮经 [FushiFillSlot] 撑满它——
     // state layer 与命中区 = 可见形状（2026-10-09 用户截图：单按钮胶囊里悬停
     // 只亮中间一枚更小的方块）。
     if (children.length == 1 && !labels && axis == Axis.horizontal) {
-      final Widget single = FushiFloatingPill(
-        key: const ValueKey<String>('fushi_floating_toolbar'),
-        color: palette.container,
-        shape: const CircleBorder(),
-        padding: EdgeInsets.zero,
-        child: FushiFillSlot.wrap(
-          extent: Size.square(extent),
+      final Widget single = FushiElasticPress(
+        group: true,
+        enabled: pressable,
+        child: FushiFloatingPill(
+          key: const ValueKey<String>('fushi_floating_toolbar'),
+          color: palette.container,
           shape: const CircleBorder(),
-          child: children.single,
+          padding: EdgeInsets.zero,
+          child: FushiFillSlot.wrap(
+            extent: Size.square(extent),
+            shape: const CircleBorder(),
+            child: children.single,
+          ),
         ),
       );
       final Widget singleBody = fab == null
@@ -986,20 +1010,25 @@ class FushiFloatingToolbar extends StatelessWidget {
             );
       return excludeFocus ? ExcludeFocus(child: singleBody) : singleBody;
     }
+    final Widget buttons = Flex(
+      direction: axis,
+      mainAxisSize: MainAxisSize.min,
+      children: children,
+    );
     final Widget bar = ConstrainedBox(
       constraints: axis == Axis.horizontal
           ? BoxConstraints(minHeight: extent)
           : BoxConstraints(minWidth: extent),
-      child: FushiFloatingPill(
-        key: const ValueKey<String>('fushi_floating_toolbar'),
-        color: palette.container,
-        padding: axis == Axis.horizontal
-            ? EdgeInsets.symmetric(horizontal: pad, vertical: labels ? 2 : 4)
-            : EdgeInsets.symmetric(vertical: pad, horizontal: 4),
-        child: Flex(
-          direction: axis,
-          mainAxisSize: MainAxisSize.min,
-          children: children,
+      child: FushiElasticPress(
+        group: true,
+        enabled: pressable,
+        child: FushiFloatingPill(
+          key: const ValueKey<String>('fushi_floating_toolbar'),
+          color: palette.container,
+          padding: axis == Axis.horizontal
+              ? EdgeInsets.symmetric(horizontal: pad, vertical: labels ? 2 : 4)
+              : EdgeInsets.symmetric(vertical: pad, horizontal: 4),
+          child: labels ? buttons : FushiHoverMarkGroup(child: buttons),
         ),
       ),
     );
@@ -2224,18 +2253,22 @@ class _FushiFloatingTopBarState extends State<FushiFloatingTopBar> {
                   ),
                 )
               else
-                FushiFloatingPill(
-                  color: palette.container,
-                  shape: const CircleBorder(),
-                  padding: EdgeInsets.zero,
-                  child: FushiFillSlot.wrap(
-                    extent: Size.square(leadingExtent),
+                FushiElasticPress(
+                  group: true,
+                  enabled: item.onPressed != null,
+                  child: FushiFloatingPill(
+                    color: palette.container,
                     shape: const CircleBorder(),
-                    child: FushiToolbarButton(
-                      item: item,
-                      foreground: palette.foreground,
-                      selectedContainer: palette.selectedContainer,
-                      selectedForeground: palette.selectedForeground,
+                    padding: EdgeInsets.zero,
+                    child: FushiFillSlot.wrap(
+                      extent: Size.square(leadingExtent),
+                      shape: const CircleBorder(),
+                      child: FushiToolbarButton(
+                        item: item,
+                        foreground: palette.foreground,
+                        selectedContainer: palette.selectedContainer,
+                        selectedForeground: palette.selectedForeground,
+                      ),
                     ),
                   ),
                 ),
@@ -2441,11 +2474,14 @@ class _FushiToolbarFabState extends State<FushiToolbarFab>
     );
     button = FushiTooltip(
       message: widget.tooltip,
-      child: Semantics(
-        button: true,
-        label: widget.tooltip,
-        identifier: widget.semanticsId,
-        child: button,
+      child: FushiElasticPress(
+        enabled: widget.onPressed != null,
+        child: Semantics(
+          button: true,
+          label: widget.tooltip,
+          identifier: widget.semanticsId,
+          child: button,
+        ),
       ),
     );
     return button;

@@ -239,7 +239,7 @@ void main() {
 
         if (c.query) {
           final dynamic page = tester.state(find.byType(HomeDictionaryPage));
-          await tester.enterText(find.byType(TextField).first, 'foo');
+          await tester.enterText(find.byType(EditableText).first, 'foo');
           await tester.runAsync(
             () => (page as HomeDictionarySearchDebug).debugSearch('foo'),
           );

@@ -1,6 +1,9 @@
 {
   "home_activity": "Activiteit",
   "home_activity_empty": "Nog geen activiteit",
+  "home_ai_agent_example_cards": "Maak kaarten van de zinnen die ik vandaag heb bewaard",
+  "home_ai_agent_example_next": "Kies iets uit mijn bibliotheek om hierna te lezen",
+  "home_ai_agent_example_week": "Wat heb ik deze week geleerd?",
   "home_continue": "Doorgaan",
   "home_continue_empty": "Nog niets om verder te gaan",
   "home_continue_episode": "Afl. $n",
@@ -118,6 +121,8 @@
   "home_widget_resize": "Grootte wijzigen",
   "home_widget_restore_default": "Standaard herstellen",
   "home_widget_search_hint": "Widgets zoeken",
+  "home_widget_size_auto": "Aan ruimte aanpassen",
+  "home_widget_size_auto_active": "Past zich aan de ruimte aan",
   "home_widget_size_range": "Aanpasbaar $min – $max",
   "home_yesterday": "Gisteren"
 }

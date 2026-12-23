@@ -326,7 +326,7 @@ class HomeWidgetFigure extends StatelessWidget {
   }
 }
 
-/// Apple 分区卡的外壳：secondarySystemGroupedBackground 实色（或 [fill]）、连续曲率
+/// Apple 分区卡的外壳：secondarySystemGroupedBackground 实色、连续曲率
 /// 圆角（[kHomeWidgetCardRadius]），无描边无投影。[onTap] 非空时整块
 /// 是一个焦点停靠点：按下叠一层 tertiaryFill 高亮（UIKit 单元格按下的灰），键盘
 /// 焦点是 2pt 强调色描边——不画 Material 墨水 / 悬停状态层。[tapKey] 落在点按
@@ -339,11 +339,12 @@ class HomeAppleWidgetCard extends StatefulWidget {
     this.onTap,
     this.tapKey,
     this.semanticLabel,
-    this.fill,
+    this.inset = false,
   });
 
-  /// 卡面底色；null = secondarySystemGroupedBackground。
-  final Color? fill;
+  /// true = 卡里的一块点按区（「继续」卡里的主条目）：静止时没有自己的底、不裁内容，
+  /// 只在按下 / 键盘聚焦时画高亮与描边。
+  final bool inset;
   final EdgeInsetsGeometry padding;
   final Widget child;
   final VoidCallback? onTap;
@@ -366,10 +367,19 @@ class _HomeAppleWidgetCardState extends State<HomeAppleWidgetCard> {
   @override
   Widget build(BuildContext context) {
     final FushiAppleColors a = appleColorsOf(context);
-    const BorderRadius radius = kHomeWidgetCardRadius;
+    final BorderRadius radius = widget.inset
+        ? FushiBorderRadius.card
+        : kHomeWidgetCardRadius;
     final VoidCallback? tap = widget.onTap;
-    final Color base = widget.fill ?? a.secondaryGroupedBackground;
+    final Color base = widget.inset
+        ? a.tertiaryFill.withValues(alpha: 0)
+        : a.secondaryGroupedBackground;
     final Color fill = _pressed ? Color.alphaBlend(a.tertiaryFill, base) : base;
+    // 透明 Material：内容里的 Material 系控件（按钮等）有墨水宿主，不画到页面底上。
+    final Widget content = Material(
+      type: MaterialType.transparency,
+      child: Padding(padding: widget.padding, child: widget.child),
+    );
     final Widget surface = AnimatedContainer(
       duration: _pressed
           ? Duration.zero
@@ -383,15 +393,9 @@ class _HomeAppleWidgetCardState extends State<HomeAppleWidgetCard> {
               : BorderSide.none,
         ),
       ),
-      child: ClipRSuperellipse(
-        borderRadius: radius,
-        // 透明 Material：内容里的 Material 系控件（按钮等）有墨水宿主，不画到
-        // 页面底上。
-        child: Material(
-          type: MaterialType.transparency,
-          child: Padding(padding: widget.padding, child: widget.child),
-        ),
-      ),
+      child: widget.inset
+          ? content
+          : ClipRSuperellipse(borderRadius: radius, child: content),
     );
     if (tap == null) return surface;
     return FocusableActionDetector(

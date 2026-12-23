@@ -13,6 +13,7 @@ library;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/pages/implementations/home_widget_rows.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 
 import 'package:fushi/src/models/home_widget_layout.dart';
@@ -130,6 +131,8 @@ final Provider<bool> homeSrsAutoDefaultProvider = Provider<bool>((Ref ref) {
 ///
 /// 按格子的实际宽高排版（[homeWidgetIsWide] / [homeWidgetIsDense]）：
 /// - 窄格：今天还剩的张数大字；高度够时再挂「开始复习」。
+/// - 宽而高的格子（两行以上）：头部大字 + 「开始复习」，下面三格计数、各牌组一行
+///   （点了直接复习那个牌组），底下今日已复习。
 /// - 宽格：大字 + 新卡 / 学习中 / 到期三色计数 + 「开始复习」，不矮时再挂今日
 ///   已复习一行（张数 · 用时 · 正确率）。
 ///
@@ -183,6 +186,36 @@ class HomeSrsPanel extends ConsumerWidget {
   }
 }
 
+/// 高格里列哪些牌组：顶层牌组（只有一个顶层时连它的下一层子牌组），今天有卡要做的
+/// 排前面，其余保持牌组列表的顺序；空的默认牌组照牌组列表不显示。
+List<SrsDeckSummary> homeSrsDeckRows(
+  List<SrsDeckSummary> decks, {
+  required String defaultDeckId,
+}) {
+  final List<SrsDeckSummary> visible = srsVisibleDecks(
+    decks,
+    defaultDeckId: defaultDeckId,
+  );
+  final int depth = visible.where((SrsDeckSummary d) => d.depth == 0).length > 1
+      ? 0
+      : 1;
+  bool work(SrsDeckSummary d) =>
+      d.newCount + d.learnCount + d.reviewCount > 0 || d.rwkvPending;
+  final List<SrsDeckSummary> rows = <SrsDeckSummary>[
+    for (final SrsDeckSummary d in visible)
+      if (d.depth <= depth) d,
+  ];
+  return <SrsDeckSummary>[
+    ...rows.where(work),
+    ...rows.where((SrsDeckSummary d) => !work(d)),
+  ];
+}
+
+/// 高格（两行以上的宽格）各段的高度（默认字号）。
+const double _kSrsHeadHeight = 52;
+const double _kSrsFootHeight = 18;
+const double _kSrsGap = 10;
+
 class _HomeSrsBody extends StatelessWidget {
   const _HomeSrsBody({
     required this.data,
@@ -207,7 +240,113 @@ class _HomeSrsBody extends StatelessWidget {
   final void Function(SrsDeckSummary deck) onStartReview;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (BuildContext context, BoxConstraints box) {
+      final SrsDeckListData? d = data;
+      final double scale = MediaQuery.textScalerOf(context).scale(1);
+      final double fixed = (_kSrsHeadHeight + _kSrsFootHeight) * scale;
+      final double row = kHomeWidgetRowMin * scale;
+      if (!wide || d == null || box.maxHeight < fixed + _kSrsGap * 2 + row) {
+        return _compact(context, tall: false);
+      }
+      final double stats = HomeWidgetStat.extent * scale;
+      final bool showStats =
+          box.maxHeight >= fixed + _kSrsGap * 3 + row + stats;
+      final List<SrsDeckSummary> decks = homeSrsDeckRows(
+        d.decks,
+        defaultDeckId: d.store.defaultDeckId,
+      );
+      final ({Color fresh, Color learn, Color review}) colors = srsCountColors(
+        context,
+      );
+      final HomeWidgetStyle style = HomeWidgetStyle.of(context);
+      final SrsTodayReviewSummary? s = today;
+      Widget stat(int n, String label, Color color) => Expanded(
+        child: HomeWidgetStat(
+          value: '$n',
+          label: label,
+          color: n == 0 ? style.muted : color,
+        ),
+      );
+      return Column(
+        key: const ValueKey<String>('home-srs-panel-tall'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          SizedBox(
+            height: _kSrsHeadHeight * scale,
+            child: _compact(context, tall: true),
+          ),
+          const SizedBox(height: _kSrsGap),
+          if (showStats) ...<Widget>[
+            SizedBox(
+              height: stats,
+              child: Row(
+                key: const ValueKey<String>('home-srs-panel-stats'),
+                children: <Widget>[
+                  stat(d.todayNew, t.srs_count_new, colors.fresh),
+                  stat(d.todayLearn, t.srs_count_learn, colors.learn),
+                  if (d.rwkvPending)
+                    Expanded(
+                      child: HomeWidgetStat(
+                        value: '…',
+                        label: t.srs_count_review,
+                      ),
+                    )
+                  else
+                    stat(d.todayReview, t.srs_count_review, colors.review),
+                ],
+              ),
+            ),
+            const SizedBox(height: _kSrsGap),
+          ],
+          Expanded(
+            child: HomeWidgetRowList(
+              key: const ValueKey<String>('home-srs-panel-decks'),
+              count: decks.length,
+              rowBuilder: (BuildContext context, int i, double height) {
+                final SrsDeckSummary deck = decks[i];
+                final bool work =
+                    deck.newCount + deck.learnCount + deck.reviewCount > 0 ||
+                    deck.rwkvPending;
+                return HomeWidgetRow(
+                  key: ValueKey<String>('home-srs-panel-deck/${deck.deck.id}'),
+                  title: deck.fullName.split('::').last,
+                  onTap: work ? () => onStartReview(deck) : null,
+                  trailing: SrsCountTriple(
+                    newCount: deck.newCount,
+                    learnCount: deck.learnCount,
+                    reviewCount: deck.reviewCount,
+                    reviewPending: deck.rwkvPending,
+                    reviewMinutesLeft: deck.reviewMinutesLeft,
+                    dense: true,
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: _kSrsGap),
+          SizedBox(
+            height: _kSrsFootHeight * scale,
+            child: s == null
+                ? null
+                : Text(
+                    homeSrsTodayLine(s).replaceAll('\n', ' · '),
+                    key: const ValueKey<String>('home-srs-panel-today'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.fushiType.bodySmall.copyWith(
+                      color: style.muted,
+                    ),
+                  ),
+          ),
+        ],
+      );
+    },
+  );
+
+  /// 大字 + 按钮（矮格 / 窄格的全部内容）；[tall] = 只当高格的头部，计数与「今日」
+  /// 一行由高格自己画。
+  Widget _compact(BuildContext context, {required bool tall}) {
     final HomeWidgetStyle style = HomeWidgetStyle.of(context);
     final TextStyle base =
         Theme.of(context).textTheme.bodyMedium ?? const TextStyle();
@@ -347,14 +486,15 @@ class _HomeSrsBody extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[figure, eta],
                       ),
-                    SrsCountTriple(
-                      key: const ValueKey<String>('home-srs-panel-counts'),
-                      newCount: d.todayNew,
-                      learnCount: d.todayLearn,
-                      reviewCount: d.todayReview,
-                      reviewPending: d.rwkvPending,
-                      dense: true,
-                    ),
+                    if (!tall)
+                      SrsCountTriple(
+                        key: const ValueKey<String>('home-srs-panel-counts'),
+                        newCount: d.todayNew,
+                        learnCount: d.todayLearn,
+                        reviewCount: d.todayReview,
+                        reviewPending: d.rwkvPending,
+                        dense: true,
+                      ),
                   ],
                 ),
               ),
@@ -380,7 +520,7 @@ class _HomeSrsBody extends StatelessWidget {
             child: content,
           ),
         ),
-        if (wide && !dense)
+        if (wide && !dense && !tall)
           SizedBox(
             // 固定两行高：骨架与加载完、有没有正确率都同一高度，不跳布局。
             height: MediaQuery.textScalerOf(
