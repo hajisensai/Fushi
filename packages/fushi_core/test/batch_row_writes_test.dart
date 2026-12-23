@@ -211,6 +211,51 @@ void main() {
       expect(costs[150]!.map(((int, int) c) => c.$2), everyElement(1));
     });
 
+    test('一个标签打给 / 摘自一批视频：往返次数与条数无关，结果与逐条相同', () async {
+      final FushiDatabase other = _open();
+      addTearDown(other.close);
+      final List<String> few = <String>[for (int i = 0; i < 2; i++) 'a$i'];
+      final List<String> many = <String>[for (int i = 0; i < 150; i++) 'b$i'];
+      late int tag;
+      for (final FushiDatabase d in <FushiDatabase>[db, other]) {
+        tag = await d.createTag('t', 1);
+        await d.removeTagFromVideoBook('b0', tag);
+        await d.addTagToBook('b1', tag);
+      }
+      Future<Set<String>> state(FushiDatabase d) async => <String>{
+        for (final TagAssignmentRow r in await d.getAllTagAssignments())
+          '${r.mediaKind} ${r.entryKey} ${r.addedAt > 0}',
+        for (final BookTagMembershipTombstoneRow r
+            in await d.select(d.bookTagMembershipTombstones).get())
+          '-${r.mediaType} ${r.itemKey} ${r.tagName}',
+      };
+      expect(
+        await cost(() => db.addTagToVideoBooks(many, tag)),
+        await cost(() => db.addTagToVideoBooks(few, tag)),
+      );
+      for (final String uid in <String>[...few, ...many]) {
+        await other.addTagToVideoBook(uid, tag);
+      }
+      expect(await state(db), await state(other));
+      final (int, int) small = await cost(
+        () => db.removeTagFromVideoBooks(few, tag),
+      );
+      final (int, int) large = await cost(
+        () => db.removeTagFromVideoBooks(many, tag),
+      );
+      expect(large, small);
+      expect(large.$2, 1);
+      for (final String uid in <String>[...few, ...many]) {
+        await other.removeTagFromVideoBook(uid, tag);
+      }
+      expect(await state(db), await state(other));
+      expect(await db.countBooksPerTag(), <int, int>{tag: 1});
+      expect(await cost(() => db.addTagToVideoBooks(const <String>[], tag)), (
+        0,
+        0,
+      ));
+    });
+
     test('countBooksPerTag：标签再多也只一条查询', () async {
       for (int i = 0; i < 20; i++) {
         await db.addTagToVideoBook('v', await db.createTag('t$i', i));

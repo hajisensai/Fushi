@@ -29,6 +29,8 @@ abstract final class BatchDbWrites {
     'removeMediaLink': 'removeMediaLinks',
     'updateVideoDownloadSubscription': 'updateVideoDownloadSubscriptions',
     'deleteSyncBaseline': 'deleteSyncBaselines',
+    'addTagToVideoBook': 'addTagToVideoBooks',
+    'removeTagFromVideoBook': 'removeTagFromVideoBooks',
   };
 
   static final RuleLedger ledger = RuleLedger(
@@ -74,6 +76,24 @@ abstract final class BatchDbWrites {
         'deleteSyncBaseline',
         1,
         '同一个 key 在固定三个维度各删一行，批量写口是「一个维度删一批 key」，用不上',
+      ),
+      Allowance(
+        'packages/fushi_core/lib/src/database/database_video_domain.part.dart',
+        'addTagToVideoBook',
+        1,
+        '给同一条视频打几个不同的标签（循环的是标签），批量写口是「一个标签打给一批视频」，用不上',
+      ),
+      Allowance(
+        'packages/fushi_engine/lib/media/video/video_book_repository.dart',
+        'addTagToVideoBook',
+        1,
+        '给同一条视频打几个不同的标签（循环的是标签），批量写口是「一个标签打给一批视频」，用不上',
+      ),
+      Allowance(
+        'packages/fushi_engine/lib/media/video/video_library_intake.dart',
+        'addTagToVideoBook',
+        1,
+        '给同一条视频打几个不同的标签（循环的是标签），批量写口是「一个标签打给一批视频」，用不上',
       ),
     ],
   );

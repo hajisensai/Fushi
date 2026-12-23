@@ -250,13 +250,12 @@ Future<Set<int>> applyOrganizeActions(
         );
       case OrganizeActionKind.tag:
         final int tagId = await db.getOrCreateTagByName(a.name!);
-        final List<String> hosts = <String>[];
-        for (final OrganizeEntry e in a.entries) {
-          if (e.mediaType != MediaKind.video.dbValue) continue;
-          await db.addTagToVideoBook(e.entryKey, tagId);
-          hosts.add(e.entryKey);
-        }
+        final List<String> hosts = <String>[
+          for (final OrganizeEntry e in a.entries)
+            if (e.mediaType == MediaKind.video.dbValue) e.entryKey,
+        ];
         if (hosts.isEmpty) continue;
+        await db.addTagToVideoBooks(hosts, tagId);
         await _record(
           db,
           runId,
@@ -643,10 +642,11 @@ Future<int> undoLibraryOrganizeChanges(
         final String? tagName = payload['tagName'] as String?;
         if (tagName == null) break;
         final int tagId = await db.getOrCreateTagByName(tagName);
-        for (final Object? v
-            in (payload['videos'] as List<Object?>? ?? const <Object?>[])) {
-          if (v is String) await db.removeTagFromVideoBook(v, tagId);
-        }
+        await db.removeTagFromVideoBooks(
+          (payload['videos'] as List<Object?>? ?? const <Object?>[])
+              .whereType<String>(),
+          tagId,
+        );
         did = true;
       case 'rename':
         final Object? oldName = payload['from'];

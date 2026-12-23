@@ -492,6 +492,46 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   Future<void> removeTagFromVideoBook(String videoBookUid, int tagId) =>
       _removeTagClocked(TagHostKind.video, videoBookUid, tagId);
 
+  /// [addTagToVideoBook] 的整批版（一个标签、一批视频）：一次批写、一次提交。
+  Future<void> addTagToVideoBooks(Iterable<String> videoBookUids, int tagId) =>
+      transaction(() async {
+        final List<_TagHost> hosts = _videoTagHosts(videoBookUids);
+        if (hosts.isEmpty) return;
+        final int now = DateTime.now().millisecondsSinceEpoch;
+        final String? name = await _tagNameById(tagId);
+        await batch(
+          (Batch b) => _batchTagAdded(b, hosts, (id: tagId, name: name), now),
+        );
+      });
+
+  /// [removeTagFromVideoBook] 的整批版（一个标签、一批视频）：一次批写、一次提交。
+  Future<void> removeTagFromVideoBooks(
+    Iterable<String> videoBookUids,
+    int tagId,
+  ) => transaction(() async {
+    final List<_TagHost> hosts = _videoTagHosts(videoBookUids);
+    if (hosts.isEmpty) return;
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    final String? name = await _tagNameById(tagId);
+    await batch((Batch b) {
+      b.deleteWhere(
+        tagAssignments,
+        ($TagAssignmentsTable t) =>
+            t.mediaKind.equals(TagHostKind.video.dbValue) &
+            t.tagId.equals(tagId) &
+            t.entryKey.isInKeys(<String>[
+              for (final _TagHost h in hosts) h.entryKey,
+            ]),
+      );
+      if (name != null) _batchTagRemoved(b, hosts, name, now);
+    });
+  });
+
+  static List<_TagHost> _videoTagHosts(Iterable<String> uids) => <_TagHost>[
+    for (final String uid in uids.toSet())
+      (kind: TagHostKind.video, entryKey: uid),
+  ];
+
   // ── 合集标签（复用 BookTags 池）──────────────────────────────────────
   // 互联标签同步（tag_sync_engine）起合集标签与书/视频同一套 LWW 时钟 + 移除墓碑；
   // 合集清单里无时钟的 tagNames 只经 [mergeRemoteCollectionTagNames] 弱并入。
