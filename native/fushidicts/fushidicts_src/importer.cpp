@@ -2397,6 +2397,11 @@ ImportResult import_yomitan(Zip& zip, const std::string& output_dir, bool low_ra
     // 不可见，不毁数据、重导可救）；v1 存量照读不变。
     write_import_marker(path, key_index, 2);
     result.success = true;
+    // headwords.index（翻阅）：认跳转条目要按记录版本挂 dict.zstd，所以放在 marker 之后。可选
+    // sidecar：写不成不让导入失败，缺文件由补建（ensure_headword_index）兜底。先关掉写句柄：
+    // Windows 上还开着写的文件不能映射。
+    blobs.close();
+    write_headword_index(path);
   } catch (const std::exception& e) {
     result.success = false;
     result.errors.emplace_back(e.what());

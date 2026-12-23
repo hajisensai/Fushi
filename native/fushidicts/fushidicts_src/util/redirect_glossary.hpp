@@ -1,10 +1,13 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "../memory/memory.hpp"
 
 // 纯重定向 glossary：整条 glossary 没有任何可显示的释义，只是「去查另一个词头」。
 // Lookup::lookup 把它摘掉并改查目标（BUG-2853，语义见 lookup.cpp）。两种形态：
@@ -71,5 +74,20 @@ bool write_flag(const std::string& dict_dir, bool present, uint64_t blobs_size);
 // nullopt。整本扫描会读遍 blobs.bin（大词典百毫秒到秒级），只该在后台线程 / isolate
 // 上跑，不要放进 add_*_dict。
 std::optional<bool> scan_dict_dir(const std::string& dict_dir);
+
+// 按偏移读一条已落盘的 glossary 是不是纯重定向（与 scan_dict_dir 同一条解压路径，它也用
+// 本类）。非线程安全：解压上下文与缓冲是成员。
+class blob_reader {
+ public:
+  explicit blob_reader(const std::string& dict_dir);
+  ~blob_reader();
+  blob_reader(const blob_reader&) = delete;
+  blob_reader& operator=(const blob_reader&) = delete;
+  std::optional<std::vector<Redirect>> read(const memory::blob_file& blobs, uint64_t offset, uint32_t size);
+
+ private:
+  struct impl;
+  std::unique_ptr<impl> impl_;
+};
 
 }  // namespace fushi::redirect_glossary

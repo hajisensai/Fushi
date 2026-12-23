@@ -7,7 +7,9 @@
 //   ③ 别名合并：别名标志与 canonical_rank 指向的规范行、检索结果换成规范行并带来源键；
 //   ④ 补建（ensure_headword_index）产物与导入产物逐字节相同；同一份 MDX 导入两次逐字节相同；
 //   ⑤ header 失效（format / fold 版本、blobs.bin 大小）后 ensure 重建，之后再调是 0；
-//      不是简单词典（Yomitan，带读音）的 ensure 返回 2、不写文件。
+//      没有 term 记录的（频率词典）ensure 返回 2、不写文件。
+// 附录按通用写法识别并合并别名键；后方 / 部分一致与通配；带读音的词典（Yomitan）按读音成行、
+// 用表记也检索得到、纯跳转条目并到目标。
 // 第 2 批：付録（特殊键分组）、隐藏前缀（检索 / 窗口 / 分段 / 付録排除，精确查找不受影响，
 // 规范行被隐藏时由代表别名顶替）、取消票据、MDX Description → description.html。
 // BUG-6053（fold v2）：StripKey MDX 里 C / C++ / C# 经 query_stripped 互查、翻阅完全一致同组，
@@ -40,6 +42,7 @@
 extern "C" {
 struct FfiHeadwordRow {
   char* key;
+  char* reading;
   char* via_alias;
   uint32_t rank;
   uint32_t canonical_rank;
@@ -85,6 +88,7 @@ struct FfiSpecialKeyGroup {
   char* name;
   FfiSpecialKeyPage* pages;
   int32_t count;
+  int32_t contents;
 };
 struct FfiSpecialKeyGroups {
   FfiSpecialKeyGroup* groups;
@@ -103,8 +107,8 @@ void fushidicts_free_headword_groups(FfiHeadwordGroups* r);
 FfiHeadwordRows fushidicts_headword_window(void* handle, const char* dict, uint32_t rank, uint32_t before,
                                            uint32_t after, const char** hidden_prefixes, int32_t hidden_count);
 void fushidicts_free_headword_rows(FfiHeadwordRows* r);
-int64_t fushidicts_headword_locate(void* handle, const char* dict, const char* key, const char** hidden_prefixes,
-                                   int32_t hidden_count);
+int64_t fushidicts_headword_locate(void* handle, const char* dict, const char* key, const char* reading,
+                                   const char** hidden_prefixes, int32_t hidden_count);
 FfiHeadwordSections fushidicts_headword_sections(void* handle, const char* dict, const char** hidden_prefixes,
                                                  int32_t hidden_count);
 FfiSpecialKeyGroups fushidicts_headword_special_keys(void* handle, const char* dict, const char** hidden_prefixes,
@@ -113,7 +117,8 @@ void fushidicts_free_special_key_groups(FfiSpecialKeyGroups* r);
 char* fushidicts_headword_description(void* handle, const char* dict);
 void fushidicts_free_string(char* s);
 void fushidicts_free_headword_sections(FfiHeadwordSections* r);
-FfiHeadwordRecords fushidicts_headword_records(void* handle, const char* dict, const char* key);
+FfiHeadwordRecords fushidicts_headword_records(void* handle, const char* dict, const char* key,
+                                               const char* reading);
 void fushidicts_free_headword_records(FfiHeadwordRecords* r);
 int32_t fushidicts_headword_state(void* handle, const char* dict);
 }
@@ -317,8 +322,6 @@ void test_browser(const std::string& dir) {
   g = search("dup", HeadwordMatch::Exact);
   expect(g.rows.size() == 1 && g.rows[0].record_count == 2, "exact dup: one row with two records");
   expect(b.search("nothing-here", HeadwordMatch::Prefix, one, 10).empty(), "no hit -> no group");
-  expect(b.search("きく", HeadwordMatch::Suffix, one, 10).empty(), "suffix is not implemented yet (batch 3)");
-  expect(b.search("きく", HeadwordMatch::Contains, one, 10).empty(), "contains is not implemented yet (batch 3)");
 
   // 定位：别名给规范行；特殊键不在主表。
   const dumped d = dump(dir);
@@ -455,25 +458,178 @@ void test_missing_then_ensure(const std::string& dir) {
   expect(b.state("Browse") == HeadwordIndexState::Ready, "same browser sees the index after ensure");
 }
 
-void test_yomitan_unsupported(const std::string& out_dir) {
-  const std::vector<fushi_test::ZipFile> files = {
-      {"index.json", R"({"title":"Yomi","format":3,"revision":"1"})"},
-      {"term_bank_1.json", R"([["食べる","たべる","","v1",0,["to eat"],1,""]])"},
-  };
-  const std::string zip = fushi_test::write_zip("headword_yomi", files);
-  const ImportResult r = dictionary_importer::import(zip, out_dir);
-  if (!r.success) return fail("yomitan import");
-  const std::string dir = out_dir + "/" + r.title;
-  expect(!fs::exists(fs::u8path(index_path(dir))), "yomitan import writes no headwords.index");
-  expect(ensure_headword_index(dir) == 2, "ensure on a yomitan dict: not applicable");
-  expect(!fs::exists(fs::u8path(index_path(dir))), "ensure wrote nothing for yomitan");
+std::string import_yomitan(const std::string& name, const std::vector<fushi_test::ZipFile>& files,
+                           const std::string& out_dir) {
+  const ImportResult r = dictionary_importer::import(fushi_test::write_zip(name.c_str(), files), out_dir);
+  if (!r.success) {
+    fail("import " + name);
+    return {};
+  }
+  return out_dir + "/" + r.title;
+}
+
+void test_unsupported(const std::string& out_dir) {
+  const std::string dir = import_yomitan(
+      "headword_freq",
+      {{"index.json", R"({"title":"Freq","format":3,"revision":"1"})"},
+       {"term_meta_bank_1.json", R"([["猫","freq",12],["犬","freq",15]])"}},
+      out_dir);
+  if (dir.empty()) return;
+  expect(!fs::exists(fs::u8path(index_path(dir))), "a frequency dict gets no headwords.index");
+  expect(ensure_headword_index(dir) == 2, "ensure on a frequency dict: not applicable");
+  expect(!fs::exists(fs::u8path(index_path(dir))), "ensure wrote nothing for it");
+  expect(ensure_headword_index(out_dir + "/does-not-exist") == -1, "ensure on a missing dir: -1");
+}
+
+void test_yomitan(const std::string& out_dir) {
+  const std::string dir = import_yomitan(
+      "headword_yomi",
+      {{"index.json", R"({"title":"Yomi","format":3,"revision":"1"})"},
+       {"term_bank_1.json", R"J([
+         ["生","なま","","",0,["raw"],1,""],
+         ["生","き","","",0,["pure"],2,""],
+         ["食べる","たべる","","v1",0,["to eat"],3,""],
+         ["食べる","たべる","","v1",0,["to live on"],4,""],
+         ["食べた","たべた","","",0,[["食べる",["past"]]],5,""],
+         ["迷子","まいご","","",0,[["無い語",["gone"]]],6,""],
+         ["ねこ","","","",0,["cat"],7,""],
+         [":3","","","",0,["a cat face"],7,""],
+         ["付録（目次）","","","",-100,["list"],8,""],
+         ["凡例（付録）","","","",-100,["how to read"],9,""],
+         ["活用表（付録） (2/2)","","","",-100,["verbs two"],10,""],
+         ["活用表（付録） (1/2)","","","",-100,["verbs one"],11,""],
+         ["凡例","はんれい","","",0,["explanatory notes, a word"],12,""]
+       ])J"}},
+      out_dir);
+  if (dir.empty()) return;
+  const std::string imported = read_all(index_path(dir));
+  expect(imported.size() > 64, "yomitan import writes headwords.index");
+  fs::remove(fs::u8path(index_path(dir)));
   {
     DictionaryQuery q;
     q.add_term_dict(dir);
-    expect(HeadwordBrowser(q).state(r.title) == HeadwordIndexState::Unsupported,
-           "loaded yomitan dict without index -> Unsupported, not Missing");
+    expect(HeadwordBrowser(q).state("Yomi") == HeadwordIndexState::Missing, "yomitan without index -> Missing");
   }
-  expect(ensure_headword_index(out_dir + "/does-not-exist") == -1, "ensure on a missing dir: -1");
+  expect(ensure_headword_index(dir) == 1 && read_all(index_path(dir)) == imported,
+         "yomitan: ensure rebuilds the byte-identical index");
+
+  DictionaryQuery q;
+  q.add_term_dict(dir);
+  HeadwordBrowser b(q);
+  const std::vector<std::string> one = {"Yomi"};
+  auto find = [&](const std::string& query, HeadwordMatch match) {
+    const auto groups = b.search(query, match, one, 50);
+    std::string out;
+    if (groups.empty()) return out;
+    for (const HeadwordRow& row : groups.front().rows) {
+      out += (out.empty() ? "" : " | ") + row.key + (row.reading.empty() ? "" : "/" + row.reading) +
+             (row.via_alias.empty() ? "" : " <- " + row.via_alias);
+    }
+    return out;
+  };
+  std::string all;
+  for (const HeadwordRow& row : b.window("Yomi", 0, 0, 100)) {
+    all += row.key + (row.reading.empty() ? "" : "/" + row.reading) + " ";
+  }
+  // 按读音排；跳转条目（食べた）不单独成行，目标不在本书里的（迷子）照列；附录不在词条列表里。
+  expect(all == ":3 生/き 食べる/たべる 生/なま ねこ 凡例/はんれい 迷子/まいご ", "yomitan rows by reading: got " + all);
+  expect(find("たべ", HeadwordMatch::Prefix) == "食べる/たべる", "by reading: " + find("たべ", HeadwordMatch::Prefix));
+  expect(find("食べる", HeadwordMatch::Exact) == "食べる/たべる", "by spelling: " + find("食べる", HeadwordMatch::Exact));
+  expect(find("食べた", HeadwordMatch::Exact) == "食べる/たべる <- 食べた",
+         "a redirect lands on its target: " + find("食べた", HeadwordMatch::Exact));
+  expect(find("生", HeadwordMatch::Prefix) == "生/なま | 生/き", "two readings, two rows: " + find("生", HeadwordMatch::Prefix));
+
+  const auto nama = b.locate("Yomi", "生", {}, "なま");
+  const auto ki = b.locate("Yomi", "生", {}, "き");
+  expect(nama && ki && *nama > *ki, "locate tells the readings apart");
+  expect(b.locate("Yomi", "生").has_value(), "locate without a reading takes one of them");
+  expect(!b.locate("Yomi", "凡例（付録）").has_value(), "an appendix page has no rank");
+  expect(b.records("Yomi", "生", "き") == std::vector<std::string>{R"(["pure"])"}, "records of one reading");
+  expect(b.records("Yomi", "生").size() == 2, "records of every reading");
+  expect(b.records("Yomi", "食べる").size() == 2, "same headword and reading: both records");
+  expect(b.records("Yomi", "たべる").empty(), "a reading alone is not a key");
+  expect(b.records("Yomi", "食べた") == b.records("Yomi", "食べる"), "a redirect reads as its target");
+  expect(b.records("Yomi", "迷子").size() == 1, "a dangling redirect keeps its own record");
+
+  std::string groups;
+  for (const SpecialKeyGroup& g : b.special_keys("Yomi")) {
+    groups += g.name + (g.contents ? "*" : "") + "x" + std::to_string(g.pages.size()) + " ";
+  }
+  expect(groups == "付録（目次）*x1 凡例（付録）x1 活用表（付録）x2 ", "yomitan appendix, contents first: got " + groups);
+}
+
+// 附录的识别（hash/appendix_keys.hpp）与检索方式：MDX。
+void test_appendix_and_match_modes(const std::string& out_dir) {
+  std::string page;  // 一整页文字（不可压缩，压缩后也比词条长得多）
+  uint32_t x = 12345;
+  for (int i = 0; i < 3000; i++) {
+    x = x * 1103515245u + 12345u;
+    page += static_cast<char>('a' + (x >> 16) % 26);
+  }
+  const std::string dir = import_mdx("Apx",
+                                     {
+                                         {"ねこ【猫】", "cat"},
+                                         {"猫", "@@@LINK=ねこ【猫】"},
+                                         {"やまねこ【山猫】", "wildcat"},
+                                         {"ねこじた【猫舌】", "cat tongue"},
+                                         {"こねこ", "kitten"},
+                                         {"color", "US"},
+                                         {"colour", "GB"},
+                                         {"cooler", "device"},
+                                         {"索引", "a short word entry"},
+                                         {"はんれい【凡例】", "the word"},
+                                         {"目次", "@@@LINK=はんれい【凡例】"},
+                                         {"凡例", "front matter " + page},
+                                         {"付録（目次）", "list of pages"},
+                                         {"常用漢字表（付録）", "table"},
+                                         {"PAGE/あとがき.html", "afterword"},
+                                         {":appendix-あとがき", "@@@LINK=PAGE/あとがき.html"},
+                                         {":appendix-アトガキ", "@@@LINK=PAGE/あとがき.html"},
+                                         {"PAGE/9.html", "how conjugation works"},
+                                         {":appendix-活用ノ見方ト表", "@@@LINK=PAGE/9.html"},
+                                         {":appendix-活用の見方と表", "@@@LINK=PAGE/9.html"},
+                                         {":appendix-活用の見方とテーブル", "@@@LINK=PAGE/9.html"},
+                                     },
+                                     out_dir);
+  if (dir.empty()) return;
+  DictionaryQuery q;
+  q.add_term_dict(dir);
+  HeadwordBrowser b(q);
+  std::string groups;
+  for (const SpecialKeyGroup& g : b.special_keys("Apx")) groups += g.name + (g.contents ? "*" : "") + " ";
+  expect(groups == "付録（目次）* 凡例 常用漢字表（付録） appendix-あとがき appendix-活用の見方とテーブル ",
+         "appendix pages: got " + groups);
+  expect(!b.locate("Apx", "常用漢字表（付録）").has_value(), "a marked page is not a headword");
+  expect(b.locate("Apx", "凡例").has_value(), "a page with a bare name stays in the headword list");
+
+  const std::vector<std::string> one = {"Apx"};
+  auto find = [&](const std::string& query, HeadwordMatch match) {
+    const auto g = b.search(query, match, one, 50);
+    return g.empty() ? std::string() : keys_of(g.front().rows);
+  };
+  auto want = [&](const std::string& query, HeadwordMatch match, const std::string& rows) {
+    const std::string got = find(query, match);
+    expect(got == rows, "search '" + query + "': got [" + got + "], want [" + rows + "]");
+  };
+  want("ねこ", HeadwordMatch::Suffix, "こねこ | ねこ【猫】 | やまねこ【山猫】");
+  want("猫", HeadwordMatch::Suffix, "ねこ【猫】 | やまねこ【山猫】");
+  want("ねこ", HeadwordMatch::Contains, "こねこ | ねこじた【猫舌】 | ねこ【猫】 | やまねこ【山猫】");
+  want("ネコ", HeadwordMatch::Contains, "こねこ | ねこじた【猫舌】 | ねこ【猫】 | やまねこ【山猫】");
+  want("col*r", HeadwordMatch::Pattern, "color | colour");
+  want("co??er", HeadwordMatch::Pattern, "cooler");
+  want("c*r", HeadwordMatch::Prefix, "color | colour | cooler");  // 带通配符时任何方式都按通配走
+  want("？？ねこ", HeadwordMatch::Pattern, "やまねこ【山猫】");
+  want("ねこ＊", HeadwordMatch::Pattern, "ねこじた【猫舌】 | ねこ【猫】");
+  want("color", HeadwordMatch::Pattern, "color");
+  want("color?", HeadwordMatch::Prefix, "color");  // `?` 只在通配方式里算
+  want("*", HeadwordMatch::Pattern, "");
+  want("*zz*", HeadwordMatch::Pattern, "");
+  const uint64_t ticket = headword_cancel(77);
+  headword_cancel(77);
+  const HeadwordCancelToken stale{77, ticket};
+  bool cancelled = false;
+  expect(b.search("ねこ", HeadwordMatch::Contains, one, 50, {}, &stale, &cancelled).empty() && cancelled,
+         "a table scan stops when its ticket is cancelled");
 }
 
 // ── C ABI ─────────────────────────────────────────────────────────────
@@ -496,9 +652,9 @@ void test_ffi(const std::string& dir) {
   expect(none.count == 0, "ffi search with a bad match mode");
   fushidicts_free_headword_groups(&none);
 
-  const int64_t rank = fushidicts_headword_locate(h, "Browse", "がか【画家】", nullptr, 0);
+  const int64_t rank = fushidicts_headword_locate(h, "Browse", "がか【画家】", nullptr, nullptr, 0);
   expect(rank >= 0, "ffi locate");
-  expect(fushidicts_headword_locate(h, "Browse", "nope", nullptr, 0) == -1, "ffi locate miss");
+  expect(fushidicts_headword_locate(h, "Browse", "nope", nullptr, nullptr, 0) == -1, "ffi locate miss");
   FfiHeadwordRows w = fushidicts_headword_window(h, "Browse", static_cast<uint32_t>(rank), 1, 1, nullptr, 0);
   expect(w.count == 3 && std::string(w.rows[1].key) == "がか【画家】", "ffi window");
   fushidicts_free_headword_rows(&w);
@@ -507,7 +663,7 @@ void test_ffi(const std::string& dir) {
   expect(s.count == 6, "ffi sections");
   fushidicts_free_headword_sections(&s);
 
-  FfiHeadwordRecords rec = fushidicts_headword_records(h, "Browse", "dup");
+  FfiHeadwordRecords rec = fushidicts_headword_records(h, "Browse", "dup", nullptr);
   expect(rec.count == 2 && std::string(rec.glossaries[1]) == "second record of dup", "ffi records");
   fushidicts_free_headword_records(&rec);
   fushidicts_destroy(h);
@@ -567,8 +723,8 @@ void test_special_keys(const std::string& browse_dir, const std::string& hide_di
          "special keys of Browse: " + render(b.special_keys("Browse")));
   const std::string all = render(b.special_keys("Hide"));
   const std::string want_all =
-      "[MONO:x: :MONO:x#0/0][about: :about#0/0][app-a: :app-a (1/2)#1/2 :app-a (2/2)#2/2][app-a-b: :app-a-b#0/0]";
-  expect(all == want_all, "special keys grouped by name, pages by n: got " + all);
+      "[about: :about#0/0][app-a: :app-a (1/2)#1/2 :app-a (2/2)#2/2][app-a-b: :app-a-b#0/0][MONO:x: :MONO:x#0/0]";
+  expect(all == want_all, "special keys grouped by name, in file order, pages by n: got " + all);
   const std::vector<std::string> hide_special = {":MONO"};
   const std::string hidden = render(b.special_keys("Hide", hide_special));
   expect(hidden == "[about: :about#0/0][app-a: :app-a (1/2)#1/2 :app-a (2/2)#2/2][app-a-b: :app-a-b#0/0]",
@@ -726,7 +882,7 @@ void test_ffi_batch2(const std::string& hide_dir) {
   FfiHeadwordSections s = fushidicts_headword_sections(h, "Hide", hide, 2);
   expect(s.count == 3 && s.items[0].count == 3, "ffi hidden sections");
   fushidicts_free_headword_sections(&s);
-  expect(fushidicts_headword_locate(h, "Hide", "MONO:2", hide, 2) >= 0, "ffi locate a hidden key");
+  expect(fushidicts_headword_locate(h, "Hide", "MONO:2", nullptr, hide, 2) >= 0, "ffi locate a hidden key");
 
   FfiSpecialKeyGroups sk = fushidicts_headword_special_keys(h, "Hide", hide, 2);
   expect(sk.count == 3 && std::string(sk.groups[1].name) == "app-a" && sk.groups[1].count == 2 &&
@@ -853,7 +1009,9 @@ int main() {
   test_rebuild_identical(dir_a);
   test_missing_then_ensure(dir_a);
   test_header_invalidation(dir_b);
-  test_yomitan_unsupported(fresh_dir("out_yomi"));
+  test_unsupported(fresh_dir("out_freq"));
+  test_yomitan(fresh_dir("out_yomi"));
+  test_appendix_and_match_modes(fresh_dir("out_apx"));
 
   const std::string out_h = fresh_dir("out_hide");
   const std::string dir_h = import_mdx("Hide", hide_entries(), out_h, kDescriptionAttr);

@@ -245,30 +245,49 @@ bool read_at(const memory::blob_file& f, uint64_t pos, T& out) {
 
 }  // namespace
 
+struct blob_reader::impl {
+  std::unique_ptr<ZSTD_DDict, decltype(&ZSTD_freeDDict)> ddict{nullptr, ZSTD_freeDDict};
+  std::unique_ptr<ZSTD_DCtx, decltype(&ZSTD_freeDCtx)> dctx{ZSTD_createDCtx(), ZSTD_freeDCtx};
+  std::string buf;
+};
+
+blob_reader::blob_reader(const std::string& dict_dir) : impl_(std::make_unique<impl>()) {
+  // v2 记录（.fushidicts_2 / 文件体 "2" 的 .fushidicts_3）词典的 term glossary 可能用
+  // dict.zstd 训练字典压缩；与 DictionaryQuery::add_dict 同样的挂载条件。
+  if (fushidicts::dict_marker::record_version(dict_dir) < 2) return;
+  std::ifstream f(fushi::fs_path(dict_dir + "/dict.zstd"), std::ios::binary);
+  if (!f) return;
+  const std::string blob((std::istreambuf_iterator<char>(f)), {});
+  if (!blob.empty()) impl_->ddict.reset(ZSTD_createDDict(blob.data(), blob.size()));
+}
+
+blob_reader::~blob_reader() = default;
+
+std::optional<std::vector<Redirect>> blob_reader::read(const memory::blob_file& blobs, uint64_t offset,
+                                                       uint32_t size) {
+  // query_raw 不校验 glossary 区间；越界的记录在查询期解压同样失败（判否）。
+  if (!impl_->dctx || offset > blobs.size() || blobs.size() - offset < size) return std::nullopt;
+  const memory::blob_span glossary = blobs.view(offset, size);
+  if (glossary.size < size || !may_be_redirect(glossary.data, size)) return std::nullopt;
+  std::string& buf = impl_->buf;
+  buf.resize(static_cast<size_t>(ZSTD_getFrameContentSize(glossary.data, size)));
+  const size_t n = ZSTD_decompress_usingDDict(impl_->dctx.get(), buf.data(), buf.size(), glossary.data, size,
+                                              impl_->ddict.get());
+  if (ZSTD_isError(n)) return std::nullopt;
+  buf.resize(n);
+  return parse(buf);
+}
+
 std::optional<bool> scan_dict_dir(const std::string& dict_dir) {
   // 索引 + 记录文件经 hash::dict_index（key.index 或旧式 hash.table，进程内按文件身份
   // 共享映射，BUG-4013）；记录文件经 blob_file：32 位进程按窗口映射，64 位整份映射。
   hash::dict_index index;
   if (!index.open(dict_dir)) return std::nullopt;
-
-  // v2 记录（.fushidicts_2 / 文件体 "2" 的 .fushidicts_3）词典的 term glossary 可能用
-  // dict.zstd 训练字典压缩；与 DictionaryQuery::add_dict 同样的挂载条件。
-  std::unique_ptr<ZSTD_DDict, decltype(&ZSTD_freeDDict)> ddict(nullptr, ZSTD_freeDDict);
-  if (fushidicts::dict_marker::record_version(dict_dir) >= 2) {
-    std::ifstream f(fushi::fs_path(dict_dir + "/dict.zstd"), std::ios::binary);
-    if (f) {
-      const std::string blob((std::istreambuf_iterator<char>(f)), {});
-      if (!blob.empty()) ddict.reset(ZSTD_createDDict(blob.data(), blob.size()));
-    }
-  }
-  std::unique_ptr<ZSTD_DCtx, decltype(&ZSTD_freeDCtx)> dctx(ZSTD_createDCtx(), ZSTD_freeDCtx);
-  if (!dctx) return std::nullopt;
-
+  blob_reader reader(dict_dir);
   const memory::blob_file& bl = index.blobs();
 
   // 同一 glossary blob 被多条记录（表记 / 读音两个键、去重后的同释义）共享，只判一次。
   std::unordered_set<uint64_t> seen;
-  std::string buf;
   bool found = false;
   index.for_each_location([&](hash::location loc) -> bool {
     hash::for_each_record_offset(bl, loc, [&](uint64_t rec) -> bool {
@@ -285,21 +304,8 @@ std::optional<bool> scan_dict_dir(const std::string& dict_dir) {
       uint64_t glossary_offset = 0;
       uint32_t glossary_size = 0;
       if (!read_at(bl, pos, glossary_offset) || !read_at(bl, pos + sizeof(uint64_t), glossary_size)) return true;
-      // query_raw 不校验 glossary 区间；这里越界的记录在查询期解压同样失败（判否），
-      // 跳过即同口径。
-      if (glossary_offset > bl.size() || bl.size() - glossary_offset < glossary_size) return true;
       if (!seen.insert(glossary_offset).second) return true;
-      const memory::blob_span glossary = bl.view(glossary_offset, glossary_size);
-      if (glossary.size < glossary_size) return true;
-      const uint8_t* data = glossary.data;
-      if (!may_be_redirect(data, glossary_size)) return true;
-      const unsigned long long raw_size = ZSTD_getFrameContentSize(data, glossary_size);
-      buf.resize(static_cast<size_t>(raw_size));
-      const size_t n =
-          ZSTD_decompress_usingDDict(dctx.get(), buf.data(), buf.size(), data, glossary_size, ddict.get());
-      if (ZSTD_isError(n)) return true;
-      buf.resize(n);
-      if (parse(buf).has_value()) found = true;
+      if (reader.read(bl, glossary_offset, glossary_size).has_value()) found = true;
       return !found;
     });
     return !found;
