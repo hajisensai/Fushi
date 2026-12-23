@@ -318,7 +318,9 @@ mixin _FushiDbPrefsMedia
         }
         rethrow;
       }
-      await _dispatchFrameTableUpdates(frame, parent);
+      // 先广播、最后才等送达：偏好缓存要在监听者醒来之前就换成提交后的值，否则听到「偏好
+      // 变了」的一方读缓存拿到的是旧值，而那之后不再有第二次表更新。
+      final Future<void> delivered = _dispatchFrameTableUpdates(frame, parent);
       if (frame.definedRootsChanged) {
         if (parent != null && !parent.closed) {
           parent.definedRootsChanged = true;
@@ -327,14 +329,16 @@ mixin _FushiDbPrefsMedia
           await rootRegistry.refreshDatabaseRootsOf(this as FushiDatabase);
         }
       }
-      if (frame.writes.isEmpty) return result;
-      if (parent != null && !parent.closed) {
-        parent.writes.addAll(frame.writes);
-      } else {
-        // 外层帧已经结束还在跑的内层（没被 await 的写）：按此刻的顺序自己报告。
-        if (frame.order == 0) frame.order = ++_prefCommitOrder;
-        _prefsCore?.commitBaseWrites(frame.order, frame.writes);
+      if (frame.writes.isNotEmpty) {
+        if (parent != null && !parent.closed) {
+          parent.writes.addAll(frame.writes);
+        } else {
+          // 外层帧已经结束还在跑的内层（没被 await 的写）：按此刻的顺序自己报告。
+          if (frame.order == 0) frame.order = ++_prefCommitOrder;
+          _prefsCore?.commitBaseWrites(frame.order, frame.writes);
+        }
       }
+      await delivered;
       return result;
     }, zoneValues: <Object?, Object?>{_prefTxZoneKey: frame});
   }

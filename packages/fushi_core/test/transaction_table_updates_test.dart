@@ -64,6 +64,18 @@ void main() {
         }
       });
 
+      test('听到偏好表变化的那一刻，偏好缓存已经是提交后的值', () async {
+        await db.prefsCore.load();
+        final List<Object?> seen = <Object?>[];
+        final StreamSubscription<void> prefs = db.watchPrefRowsChanged().listen(
+          (_) => seen.add(db.prefsCore.getUntyped('theme')),
+        );
+        await db.setPref('theme', 's:blue');
+        await db.transaction(() => db.setPref('theme', 's:red'));
+        expect(seen, <Object?>['blue', 'red']);
+        await prefs.cancel();
+      });
+
       test('外面的 watch 只重查一次，拿到的是提交后的值', () async {
         final List<int> counts = <int>[];
         final StreamSubscription<int> watch = db
