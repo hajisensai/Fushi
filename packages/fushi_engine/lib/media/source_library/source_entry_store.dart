@@ -115,6 +115,19 @@ final class SourceEntryStore {
           ))
           .getSingleOrNull();
 
+  /// 来源 [sourceId] 里 rel 在 [relPaths] 中的成员行（同 [entryAt]，一批一次查）。
+  Future<List<SourceEntryRow>> entriesAt(
+    int sourceId,
+    Iterable<String> relPaths,
+  ) async => <SourceEntryRow>[
+    for (final List<String> part in _chunks(relPaths.toList()))
+      ...await (_db.select(_db.sourceEntries)..where(
+            ($SourceEntriesTable t) =>
+                t.sourceId.equals(sourceId) & t.relPath.isIn(part),
+          ))
+          .get(),
+  ];
+
   /// 在一个事务里写入 [upserts]（按主键覆盖）并删掉 [deletes] 里的 rel。
   Future<void> write(
     int sourceId, {
@@ -275,7 +288,11 @@ final class SourceEntryStore {
 /// （见 `isDuplicateSourceBook`）；多个 rel 指向同一条目只发生在源文件挪了位置、旧 rel
 /// 还没被对账清掉时：只要还有一个 rel 在场，条目就不算失效。
 final class SourceEntryIndex {
-  SourceEntryIndex._(this.sourceId, this.mediaType, this._entries);
+  SourceEntryIndex._(this.sourceId, this.mediaType, this._entries) {
+    _entries.forEach((String rel, _Entry e) {
+      if (e.uid case final String uid) _indexRel(uid, rel);
+    });
+  }
 
   /// 空工作集（来源还没扫过 / 测试）。
   factory SourceEntryIndex.empty(int sourceId, SourceLibraryKind kind) =>
@@ -303,6 +320,24 @@ final class SourceEntryIndex {
 
   final Map<String, _Entry> _entries;
   final Set<String> _dirty = <String>{};
+
+  /// 库身份 → 认领它的 rel（[relsOf]）：对账逐本书问一次，每次扫全部条目就是
+  /// 「书数 × 条目数」。认领只经 [_claim] 改，与 [_entries] 同步。
+  final Map<String, Set<String>> _relsByUid = <String, Set<String>>{};
+
+  void _indexRel(String uid, String rel) =>
+      (_relsByUid[uid] ??= <String>{}).add(rel);
+
+  void _claim(String rel, _Entry e, String? uid) {
+    final String? old = e.uid;
+    if (old == uid) return;
+    if (old != null) {
+      final Set<String>? rels = _relsByUid[old]?..remove(rel);
+      if (rels != null && rels.isEmpty) _relsByUid.remove(old);
+    }
+    if (uid != null) _indexRel(uid, rel);
+    e.uid = uid;
+  }
 
   /// 最近一次 [save] 收尾的那一轮里，扫描计划是否见到了任何源（空挂载点护栏用）。
   bool? _roundFoundAny;
@@ -346,16 +381,16 @@ final class SourceEntryIndex {
         ..signature = null
         ..changed = false;
     }
-    e
-      ..uid = uid
-      ..rejectedFp = null;
+    _claim(rel, e, uid);
+    e.rejectedFp = null;
   }
 
   /// 撤掉 [rel] 的认领（连同签名）。
   void remove(String rel) {
     if (!_entries.containsKey(rel)) return;
-    _touch(rel)
-      ..uid = null
+    final _Entry e = _touch(rel);
+    _claim(rel, e, null);
+    e
       ..signature = null
       ..changed = false;
     _dropIfEmpty(rel);
@@ -371,10 +406,8 @@ final class SourceEntryIndex {
   }
 
   /// 认领 [uid] 的 rel。
-  List<String> relsOf(String uid) => <String>[
-    for (final MapEntry<String, _Entry> e in _entries.entries)
-      if (e.value.uid == uid) e.key,
-  ];
+  List<String> relsOf(String uid) =>
+      _relsByUid[uid]?.toList(growable: false) ?? const <String>[];
 
   /// 丢掉指向已不在库的条目的认领（用户删了书 / 游戏等），返回丢掉的条数。
   int retainUids(Set<String> liveUids) {
@@ -395,8 +428,9 @@ final class SourceEntryIndex {
   /// 记下 [rel] 在内容指纹 [fingerprint] 下不是本类媒体；指纹为 null 不记。
   void reject(String rel, String? fingerprint) {
     if (fingerprint == null) return;
-    _touch(rel)
-      ..uid = null
+    final _Entry e = _touch(rel);
+    _claim(rel, e, null);
+    e
       ..signature = null
       ..changed = false
       ..rejectedFp = fingerprint;

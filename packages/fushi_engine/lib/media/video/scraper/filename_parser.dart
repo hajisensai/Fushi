@@ -19,6 +19,7 @@ library;
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/media/media_extensions.dart';
 import 'package:fushi_engine/media/video/scraper/scraper_types.dart';
+import 'package:meta/meta.dart';
 
 /// [FilenameParser.takeTrailingNumericSeason] 的结果：剥出的季号 + 去掉季号后的标题。
 class TrailingSeason {
@@ -37,15 +38,25 @@ class FilenameParser {
       parseAll(<String>[rawName]).single;
 
   /// 批量 [parse]：一次 FFI 调用，结果与 [rawNames] 一一对应。
-  static List<ParsedMediaName> parseAll(List<String> rawNames) =>
-      MediaNameNative.instance
-          .parseNames(
-            rawNames,
-            extensions: kVideoExtensions,
-            currentYear: DateTime.now().year,
-          )
-          .map(_toParsed)
-          .toList(growable: false);
+  static List<ParsedMediaName> parseAll(List<String> rawNames) {
+    debugParseBatches++;
+    debugParsedNames += rawNames.length;
+    return MediaNameNative.instance
+        .parseNames(
+          rawNames,
+          extensions: kVideoExtensions,
+          currentYear: DateTime.now().year,
+        )
+        .map(_toParsed)
+        .toList(growable: false);
+  }
+
+  /// [parseAll] 累计的跨边界次数 / 解析的名字数：测试用它钉住「成员只解析一次」，
+  /// 不靠耗时判断。
+  @visibleForTesting
+  static int debugParseBatches = 0;
+  @visibleForTesting
+  static int debugParsedNames = 0;
 
   /// 给一个视频文件完整路径，返回有序解析候选：
   /// 父目录名解析结果优先（目录名通常更干净、一季只需匹配一次），文件名其次。

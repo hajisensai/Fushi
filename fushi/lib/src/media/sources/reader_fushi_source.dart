@@ -147,25 +147,14 @@ final srtBookMissingAudioUidsProvider = FutureProvider<Set<String>>((
 });
 
 /// 书架书卡的「不可用 / 原件已变更」状况表（`book_key` → 状况，拍板台 1DaVBFXQEIb /
-/// 1DaVBFXQEIc）：由引擎 [loadBookSourceConditions] 整表算一次（每本书两三次 stat），卡片
-/// build 只查表，不逐卡探盘。没有状况的书不在表里。
-///
-/// 所依据的事实是书行（`extractDir` / `epubPath` / `sourceId`，不只是书键集合——同键就地
-/// 恢复正文后书键不变，BUG-5569）与来源成员表（扫描收尾的「原件已变更 / 缺失」标记、
-/// 「从原件刷新」），两张表任何写入都重算；用户刷新书架另走显式失效。
+/// 1DaVBFXQEIc）：引擎 [watchBookSourceConditions] 的活表——书行（`extractDir` /
+/// `epubPath` / `sourceId`，不只是书键集合：同键就地恢复正文后书键不变，BUG-5569）或来源
+/// 成员表变了由它合并触发、只重探变了的书；用户刷新书架时失效本 provider = 重新全量探
+/// 一次。卡片 build 只查表，不逐卡探盘。没有状况的书不在表里。
 final bookSourceConditionsProvider =
-    FutureProvider<Map<String, BookSourceCondition>>((ref) {
-      final FushiDatabase db = ref.watch(fushiDatabaseProvider);
-      return loadFromDatabase<Map<String, BookSourceCondition>>(
-        ref,
-        db: db,
-        tables: <ResultSetImplementation<dynamic, dynamic>, DbStamp?>{
-          db.epubBooks: null,
-          db.sourceEntries: null,
-        },
-        load: () => loadBookSourceConditions(db),
-      );
-    });
+    StreamProvider<Map<String, BookSourceCondition>>(
+      (ref) => watchBookSourceConditions(ref.watch(fushiDatabaseProvider)),
+    );
 
 /// 每本书的「最后阅读时间」（毫秒，key=书稳定身份：
 /// v82 起 epub 行 = `EpubBooks.uid`，非 epub 遗留行沿用其原键。EPUB/SRT 同源——

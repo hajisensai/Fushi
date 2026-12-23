@@ -9,17 +9,21 @@ final class QueryCounter extends QueryInterceptor {
   int rows = 0;
   int transactions = 0;
 
-  /// 成批写的次数：一批无论多少行都是一次往返。
+  /// 其中不套在别的事务里的（真正提交到库的次数）。
+  int commits = 0;
+
+  /// 批量执行（`db.batch`）的次数；里面的语句不进 [writes]。
   int batches = 0;
 
-  /// 语句往返总数。
-  int get trips => selects.length + writes.length + batches;
+  /// 往返数据库的总次数。
+  int get roundTrips => selects.length + writes.length + batches + transactions;
 
   void reset() {
     selects.clear();
     writes.clear();
     rows = 0;
     transactions = 0;
+    commits = 0;
     batches = 0;
   }
 
@@ -30,7 +34,17 @@ final class QueryCounter extends QueryInterceptor {
   @override
   TransactionExecutor beginTransaction(QueryExecutor parent) {
     transactions++;
+    if (parent is! TransactionExecutor) commits++;
     return super.beginTransaction(parent);
+  }
+
+  @override
+  Future<void> runBatched(
+    QueryExecutor executor,
+    BatchedStatements statements,
+  ) {
+    batches++;
+    return super.runBatched(executor, statements);
   }
 
   @override
@@ -77,14 +91,5 @@ final class QueryCounter extends QueryInterceptor {
   ) {
     writes.add(statement);
     return super.runDelete(executor, statement, args);
-  }
-
-  @override
-  Future<void> runBatched(
-    QueryExecutor executor,
-    BatchedStatements statements,
-  ) {
-    batches++;
-    return super.runBatched(executor, statements);
   }
 }

@@ -102,6 +102,33 @@ void main() {
     );
   });
 
+  test('合集里自成一部作品的成员：它的资料不被合集条目顶掉，也不升格成合集的', () async {
+    await db.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: Value<String>('Show The Movie'),
+        title: Value<String>('Show The Movie'),
+        videoPath: Value<StoredPath?>(
+          rootRegistry.toStored('D:/dl/Show The Movie.mkv'),
+        ),
+      ),
+    );
+    await db.addToCollection(collectionId, MediaKind.video, 'Show The Movie');
+    final int movie = await db.upsertVideoMetadataWork(
+      VideoMetadataWorksCompanion.insert(
+        bookUid: const Value<String?>('Show The Movie'),
+        mediaType: 'movie',
+        title: 'Movie',
+        updatedAt: 1,
+      ),
+    );
+    await applyRemoteVideoMetadata(db, <VideoMetadataWorkEntry>[entry()]);
+    expect((await db.getVideoMetadataWorkByBook('Show The Movie'))?.id, movie);
+    expect(
+      (await db.getVideoMetadataWorkByCollection(collectionId))?.title,
+      'Show',
+    );
+  });
+
   test('本机没有的合集 / 单条目跳过，不抛', () async {
     final RemoteVideoMetadataApplyResult applied =
         await applyRemoteVideoMetadata(db, <VideoMetadataWorkEntry>[

@@ -315,12 +315,10 @@ class GalgameRepository extends ChangeNotifier {
         );
       }
     });
-    // 同 [remove]：合集引用是逻辑外键无 cascade，批量删除后逐条清理
+    // 同 [remove]：合集引用是逻辑外键无 cascade，批量删除后一次清理
     // （#346 删除传播）。在主事务外做：清理自身已是事务，且本体
     // 删除成功后引用清理失败可由读取期过滤兜底，不应回滚本体。
-    for (final String id in removed) {
-      await _db.removeEntryFromAllCollections(MediaKind.game, id);
-    }
+    await _db.removeEntriesFromAllCollections(MediaKind.game, removed);
     await load();
   }
 

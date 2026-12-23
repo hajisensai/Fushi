@@ -125,14 +125,14 @@ class VideoBookRepository {
       VideoContentFullHashUpgrader.of(_db).request();
 
   /// 复用同路径视频时只回填空的来源归属，不覆盖任何媒体或用户字段。
-  Future<bool> assignSourceIfNull(String bookUid, int sourceId) async =>
-      await _db.assignVideoBookSourceIfNull(bookUid, sourceId) > 0;
+  Future<void> assignSourcesIfNull(Iterable<String> bookUids, int sourceId) =>
+      _db.assignVideoBooksSourceIfNull(bookUids, sourceId);
 
   /// 无条件把视频改归属到 [sourceId]（只写 `source_id`）：文件物理上已经在这个
   /// 来源的根下（扫描认出的搬家改指，BUG-5530），归属必须跟着文件走，否则移除旧源
   /// 会按 `source_id` 连带删掉新源下的集。
-  Future<void> assignSource(String bookUid, int sourceId) =>
-      _db.assignVideoBookSource(bookUid, sourceId);
+  Future<void> assignSources(Iterable<String> bookUids, int sourceId) =>
+      _db.assignVideoBooksSource(bookUids, sourceId);
 
   /// 一本视频的历史刮削资料原始行（播放器剧集面板判「真·集级集名」要
   /// `episodeNumber` 列，与合集详情页 `_episodeMetaByUid` 同一判据同一取数口）。
@@ -1535,7 +1535,14 @@ class VideoBookRepository {
   Future<void> saveCues({
     required String bookUid,
     required List<AudioCue> cues,
-  }) => _db.replaceCuesForBook(bookUid, _persistableCues(cues));
+  }) => saveCuesOf(<String, List<AudioCue>>{bookUid: cues});
+
+  /// [saveCues] 的批量版（bookUid → 新的全部 cue），一个事务。
+  Future<void> saveCuesOf(Map<String, List<AudioCue>> cuesByBook) =>
+      _db.replaceCuesForBooks(<String, List<AudioCuesCompanion>>{
+        for (final MapEntry<String, List<AudioCue>> e in cuesByBook.entries)
+          e.key: _persistableCues(e.value),
+      });
 
   Future<List<AudioCue>> loadCues(String bookUid) async {
     final List<AudioCueRow> rows = await _db.getCuesForBook(bookUid);

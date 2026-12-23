@@ -236,12 +236,14 @@ Future<MangaBatchImportReport> importMangaBatchPaths({
 /// 逐卷导入完把分卷按系列归进合集（iycDWb7ys6：拖入 / 导入框批量导进来的卷是散的）。
 ///
 /// 与来源库扫描漫画分支同一个归组器（`SourceLibraryScanner` 扫完调
-/// [BookSeriesGrouper.groupAll]），不再指望书架页刚好挂着、重载时顺手归：从「导入」
+/// [BookSeriesGrouping.settle]），不再指望书架页刚好挂着、重载时顺手归：从「导入」
 /// 视图、操作目录（`ctl_library_import`）进来的批量，书架页不一定在，本机作为互联
 /// host / 合集云同步源时对端拿到的归属也来自这里。归组幂等，已在合集里的卷、用户
 /// 删过 / 移出过的不动；规则判不出卷号的再交自动 AI 排序（与书架页同一个门）。
 Future<void> _groupImportedSeries(FushiDatabase db) async {
-  final BookSeriesGroupSummary grouped = await BookSeriesGrouper(db).groupAll();
+  final BookSeriesGroupSummary grouped = await BookSeriesGrouping.of(
+    db,
+  ).settle();
   scheduleAutomaticCollectionAiOrder(
     db: db,
     collectionIds: <int>[

@@ -38,7 +38,7 @@ void main() {
     await seed?.call(db, n);
     counter.reset();
     await land(db, n);
-    return counter.trips;
+    return counter.roundTrips;
   }
 
   CollectionLocalChanges collections(int n) =>

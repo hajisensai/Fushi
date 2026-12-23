@@ -7,6 +7,7 @@ import 'package:fushi_engine/media/video/bluray/bluray_disc_extras.dart'
 import 'package:fushi_engine/media/video/bluray/bluray_episode.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_playlist.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_source.dart';
+import 'package:fushi_engine/media/video/disc/disc_library_rows.dart';
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show discRootForMemberPath, isDiscMemberPath;
 import 'package:fushi_engine/media/video/disc/disc_release_set.dart'
@@ -212,7 +213,7 @@ Future<BlurayMenuTitleBinding?> ensureBlurayMenuTitleInLibrary(
 /// 是菜单首版手写建行时「明明是蓝光却刮不出来」的根因。已有的行只补缺（来源为空才
 /// 补、标题不在合集才加、首版自动名才改名），幂等，不动用户改过的标题与进度。
 ///
-/// 一张盘只读一次、一个事务、全库只列一次（PR #2058 审查：旧实现按特典逐条调用，
+/// 一张盘只读一次、一个事务、只取这张盘的行（PR #2058 审查：旧实现按特典逐条调用，
 /// 每条都重读整盘 MPLS、在事务里全表 `listAll`、再逐成员查库判合集归属）。调用方
 /// 手里已有读好的 [disc]（扫描器）就传进来，省掉这次读盘。
 Future<List<VideoBookRow>> ensureBlurayDiscTitlesInLibrary(
@@ -235,18 +236,11 @@ Future<List<VideoBookRow>> ensureBlurayDiscTitlesInLibrary(
   };
   final String discName = read?.name ?? await readBlurayDiscName(discRoot);
   final VideoBookRepository repo = VideoBookRepository(db);
-  final String root = normalizeVideoPath(discRoot);
   return db.transaction(() async {
-    final List<VideoBookRow> books = await repo.listAll();
-    final Map<String, VideoBookRow> byUid = <String, VideoBookRow>{};
-    final List<VideoBookRow> onDisc = <VideoBookRow>[];
-    for (final VideoBookRow book in books) {
-      byUid[book.bookUid] = book;
-      if (!_onDisc(rootRegistry.localPathOrEmpty(book.videoPath), root)) {
-        continue;
-      }
-      onDisc.add(book);
-    }
+    final List<VideoBookRow> onDisc = await videoRowsOnDisc(db, discRoot);
+    final Map<String, VideoBookRow> byUid = <String, VideoBookRow>{
+      for (final VideoBookRow row in onDisc) row.bookUid: row,
+    };
     final Set<String> targets = <String>{
       for (final String path in paths) normalizeVideoPath(path),
     };
@@ -279,6 +273,7 @@ Future<List<VideoBookRow>> ensureBlurayDiscTitlesInLibrary(
             ),
         ], sourceId: owner);
     final List<String> uids = <String>[];
+    final List<CollectionMemberAddition> joining = <CollectionMemberAddition>[];
     for (int i = 0; i < paths.length; i++) {
       final String path = paths[i];
       final String playlistId = p.basenameWithoutExtension(path);
@@ -295,21 +290,16 @@ Future<List<VideoBookRow>> ensureBlurayDiscTitlesInLibrary(
       if (title == null) continue;
       if (!collectionResolved) {
         collectionResolved = true;
-        collectionId = await _discCollectionId(
-          db,
-          <String>{for (final VideoBookRow b in onDisc) b.bookUid},
-          byUid,
-          root,
-        );
+        collectionId = await _discCollectionId(db, <String>{
+          for (final VideoBookRow b in onDisc) b.bookUid,
+        });
       }
       if (collectionId != null) {
-        await db.addToCollection(
-          collectionId,
-          MediaKind.video,
-          uid,
-          userIntent: false,
-        );
+        joining.add(CollectionMemberAddition.of(MediaKind.video, uid));
       }
+    }
+    if (collectionId != null) {
+      await db.addAllToCollection(collectionId, joining, userIntent: false);
     }
     final Map<String, VideoBookRow> rows = await db.videoBooksByUids(uids);
     return <VideoBookRow>[for (final String uid in uids) rows[uid]!];
@@ -320,16 +310,14 @@ Future<List<VideoBookRow>> ensureBlurayDiscTitlesInLibrary(
 /// 且成员全是原盘标题（收了本盘 mpls 与普通视频文件的 m3u8 清单合集不算）。同一
 /// 发布的几张剧集盘并在一个合集里（`disc_release_set.dart`），所以成员可以来自别的
 /// 盘。盘还没被扫描导入过时没有合集，返回 null。
-///
-/// [booksByUid] 是调用方已列好的全库行，判成员归属不再逐条查库。
-Future<int?> _discCollectionId(
-  FushiDatabase db,
-  Set<String> discUids,
-  Map<String, VideoBookRow> booksByUid,
-  String normalizedRoot,
-) async {
+Future<int?> _discCollectionId(FushiDatabase db, Set<String> discUids) async {
   if (discUids.isEmpty) return null;
-  final List<MediaCollectionItemRow> all = await db.getAllCollectionItems();
+  final List<MediaCollectionItemRow> all = await db.getCollectionItemsOfVideos(
+    discUids,
+  );
+  final Map<String, VideoBookRow> booksByUid = await db.videoBooksByUids(
+    <String>{for (final MediaCollectionItemRow item in all) item.entryKey},
+  );
   final Map<int, List<MediaCollectionItemRow>> byCollection =
       <int, List<MediaCollectionItemRow>>{};
   for (final MediaCollectionItemRow item in all) {
@@ -440,16 +428,11 @@ Future<List<BlurayExtraDeletionTombstone>> planBlurayExtraDeletionTombstones(
     if (discRoot == null) continue;
     final String root = normalizeVideoPath(discRoot);
     if (!collectionNameByRoot.containsKey(root)) {
-      final int? id = await _discCollectionId(
-        db,
-        <String>{
-          for (final VideoBookRow b in byUid.values)
-            if (_onDisc(rootRegistry.localPathOrEmpty(b.videoPath), root))
-              b.bookUid,
-        },
-        byUid,
-        root,
-      );
+      final int? id = await _discCollectionId(db, <String>{
+        for (final VideoBookRow b in byUid.values)
+          if (_onDisc(rootRegistry.localPathOrEmpty(b.videoPath), root))
+            b.bookUid,
+      });
       collectionNameByRoot[root] = id == null
           ? null
           : (await db.getMediaCollectionById(id))?.name;

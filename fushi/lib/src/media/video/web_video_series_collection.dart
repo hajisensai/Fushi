@@ -8,7 +8,7 @@
 // 网页档照同一范式：拿到站点给的整部剧 metadata（Netflix [NetflixTitleMetadata]）时，
 // 把库里已有的这部剧各集收进以剧名为自然键的 playlist 合集，不另立一套「剧身份」。
 //
-// 走 [FushiDatabase.adoptRemoteCollectionMember]（自动路径）：用户删过这个合集 / 把某集
+// 走 [FushiDatabase.adoptRemoteCollectionMembers]（自动路径）：用户删过这个合集 / 把某集
 // 移出过都有墓碑，自动收编一律让路，不复活、不接手用户合集；用户没手排过时成员按
 // 季 / 集序落槽位。
 import 'package:fushi_core/fushi_core.dart';
@@ -76,21 +76,22 @@ Future<int?> linkWebVideoSeriesEpisodes(
   final Set<String> already = existing == null
       ? <String>{}
       : await _videoMembersOf(db, existing.id);
-  int? collectionId;
-  for (final WebVideoSeriesMember m in members) {
-    if (!inLibrary.contains(m.bookUid) || already.contains(m.bookUid)) {
-      continue;
-    }
-    final int? id = await db.adoptRemoteCollectionMember(
-      name: name,
-      collectionType: kWebVideoSeriesCollectionType,
-      mediaType: MediaKind.video,
-      remoteEntryKey: m.bookUid,
-      sortIndex: m.sortIndex,
-    );
-    collectionId ??= id;
-  }
-  collectionId ??= existing?.id;
+  await db.adoptRemoteCollectionMembers(<RemoteCollectionMemberAdoption>[
+    for (final WebVideoSeriesMember m in members)
+      if (inLibrary.contains(m.bookUid) && !already.contains(m.bookUid))
+        RemoteCollectionMemberAdoption(
+          name: name,
+          collectionType: kWebVideoSeriesCollectionType,
+          mediaType: MediaKind.video,
+          remoteEntryKey: m.bookUid,
+          sortIndex: m.sortIndex,
+        ),
+  ]);
+  // 收养落进的合集：先认接手了这部剧的真合集，再认同名合集——与收养规则同一口径。
+  final int? collectionId = (await db.findDerivedSeriesCollection(
+    name,
+    kWebVideoSeriesCollectionType,
+  ))?.id;
   if (collectionId == null) return null;
   // 只认确实收着本剧集的合集：全被墓碑挡下时，同名的 existing 里可能一集本剧都没有。
   final Set<String> now = await _videoMembersOf(db, collectionId);

@@ -1373,18 +1373,20 @@ Future<int> applyCollectionLocalChanges(
         live.add(e);
       }
     }
+    await db.createMediaCollections(<MediaCollectionDraft>[
+      for (final CollectionManifestEntry e in live)
+        MediaCollectionDraft(
+          e.name,
+          collectionType: e.collectionType,
+          // v124：新建行按清单来源落库（默认 user 再按秩合并会把 ai 吞掉）。
+          origin: CollectionOrigin.parse(e.origin),
+          organizeKey: e.organizeKey,
+          // BUG-5715：空合集按清单里的建行时刻落库，各端同一个值。
+          createdAt: e.createdEmptyAt,
+        ),
+    ]);
     final Map<MediaCollectionNaturalKey, MediaCollectionRow> targets = await db
-        .createMediaCollections(<NewMediaCollection>[
-          for (final CollectionManifestEntry e in live)
-            (
-              key: keyOf(e),
-              // v124：新建行按清单来源落库（默认 user 再按秩合并会把 ai 吞掉）。
-              origin: CollectionOrigin.parse(e.origin),
-              organizeKey: e.organizeKey,
-              // BUG-5715：空合集按清单里的建行时刻落库，各端同一个值。
-              createdAt: e.createdEmptyAt,
-            ),
-        ]);
+        .getMediaCollectionsByNaturalKeys(live.map(keyOf));
     final Map<int, Map<_MemberKey, MediaCollectionItemRow>> members =
         <int, Map<_MemberKey, MediaCollectionItemRow>>{};
     for (final MediaCollectionItemRow it in (await db.getItemsOfCollections(

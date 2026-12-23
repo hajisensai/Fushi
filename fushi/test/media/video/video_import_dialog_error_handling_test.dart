@@ -230,4 +230,10 @@ final class _ThrowingSnapshotDb extends FushiDatabase {
   @override
   Future<VideoBookRow?> getVideoBookByBookUid(String bookUid) async =>
       throw StateError('boom');
+
+  /// 入库按批先预取已有行，单条导入也走这个读口。
+  @override
+  Future<List<VideoBookRow>> getVideoBooksByBookUids(
+    Iterable<String> bookUids,
+  ) async => throw StateError('boom');
 }

@@ -25,12 +25,6 @@ Future<int> mergeMediaCollectionsInto(
 }) async {
   final MediaCollectionRow? target = await db.getMediaCollectionById(targetId);
   if (target == null) return 0;
-  final Set<String> targetTombstones = skipTombstonedInTarget
-      ? await db.collectionMemberTombstoneKeysFor(
-          target.name,
-          target.collectionType,
-        )
-      : const <String>{};
   int merged = 0;
   for (final int sourceId in sourceIds.toSet()) {
     if (sourceId == targetId) continue;
@@ -38,24 +32,22 @@ Future<int> mergeMediaCollectionsInto(
       sourceId,
     );
     if (source == null) continue;
-    for (final MediaCollectionItemRow m in await db.getCollectionItems(
-      sourceId,
-    )) {
-      if (targetTombstones.isNotEmpty &&
-          targetTombstones.contains(
-            await db.collectionMemberTombstoneKeyOf(m.mediaType, m.entryKey),
-          )) {
-        continue;
-      }
-      await db.addToCollectionRaw(
-        targetId,
-        m.mediaType,
-        m.entryKey,
-        userIntent: userIntent,
-        // 成员搬家：「用户亲手放进来」跟着走（v159）。
-        pinnedByUser: userIntent || m.pinnedByUser,
-      );
-    }
+    await db.addAllToCollection(
+      targetId,
+      <CollectionMemberAddition>[
+        for (final MediaCollectionItemRow m in await db.getCollectionItems(
+          sourceId,
+        ))
+          CollectionMemberAddition(
+            m.mediaType,
+            m.entryKey,
+            // 成员搬家：「用户亲手放进来」跟着走（v159）。
+            pinnedByUser: userIntent || m.pinnedByUser,
+          ),
+      ],
+      userIntent: userIntent,
+      skipTombstoned: skipTombstonedInTarget,
+    );
     await db.absorbOrganizeIdentity(targetId: targetId, source: source);
     await db.carryCollectionContentLanguage(targetId: targetId, source: source);
     await db.deleteMediaCollection(

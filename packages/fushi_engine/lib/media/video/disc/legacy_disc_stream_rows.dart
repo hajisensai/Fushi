@@ -140,8 +140,9 @@ Future<LegacyDiscStreamMigrationReport> migrateLegacyDiscStreamRows(
         .add(item.collectionId);
   }
 
-  int carried = 0;
   final List<String> stale = <String>[];
+  // 合集 → 要换进去的盘标题行。
+  final Map<int, Set<String>> joining = <int, Set<String>>{};
   for (final DiscLibraryImportedDisc disc in imported) {
     final List<VideoBookRow> rows =
         rowsByRoot[normalizeVideoPath(disc.rootPath)] ?? const <VideoBookRow>[];
@@ -152,31 +153,31 @@ Future<LegacyDiscStreamMigrationReport> migrateLegacyDiscStreamRows(
     ];
     // 盘没切出任何标题行（合集被挡下等）：流文件行是这张盘唯一的入口，不回收。
     if (titleUids.isEmpty) continue;
-    final Set<int> targets = <int>{
-      for (final VideoBookRow row in rows) ...?collectionsByEntry[row.bookUid],
-    }..remove(disc.collectionId);
-    for (final int collectionId in targets) {
-      final Set<String> existing = <String>{
-        for (final MediaCollectionItemRow item in await db.getCollectionItems(
-          collectionId,
-        ))
-          if (item.mediaType == MediaKind.video.dbValue) item.entryKey,
-      };
-      for (final String uid in titleUids) {
-        if (existing.contains(uid)) continue;
-        await db.addToCollectionRaw(
-          collectionId,
-          MediaKind.video.dbValue,
-          uid,
-          // 迁移是自动路径，不接手合集所有权；但成员是用户当初放进来的，钉住。
-          userIntent: false,
-          pinnedByUser: true,
-        );
-        carried++;
+    for (final VideoBookRow row in rows) {
+      for (final int id in collectionsByEntry[row.bookUid] ?? const <int>{}) {
+        if (id == disc.collectionId) continue;
+        (joining[id] ??= <String>{}).addAll(titleUids);
       }
+      stale.add(row.bookUid);
     }
-    stale.addAll(rows.map((VideoBookRow row) => row.bookUid));
   }
+  joining.forEach(
+    (int id, Set<String> uids) => uids.removeWhere(
+      (String uid) => collectionsByEntry[uid]?.contains(id) ?? false,
+    ),
+  );
+  // 迁移是自动路径，不接手合集所有权；但成员是用户当初放进来的，钉住。
+  await db.addAllToCollections(<int, List<CollectionMemberAddition>>{
+    for (final MapEntry<int, Set<String>> e in joining.entries)
+      e.key: <CollectionMemberAddition>[
+        for (final String uid in e.value)
+          CollectionMemberAddition.of(MediaKind.video, uid, pinnedByUser: true),
+      ],
+  }, userIntent: false);
+  final int carried = joining.values.fold(
+    0,
+    (int n, Set<String> uids) => n + uids.length,
+  );
 
   int reclaimed = 0;
   if (stale.isNotEmpty) {

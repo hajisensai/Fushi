@@ -28,7 +28,9 @@ import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 /// 自然键 → 本地作品单元；合集不存在 / 单条目不在库 → null。
 ///
 /// 合集单元的成员只含**本机有行**的成员（客户端上「只在 host」的成员没有
-/// `VideoBooks` 行，`apply` 对它们只写作品级与分季/分集行，不绑 bookUid）。
+/// `VideoBooks` 行，`apply` 对它们只写作品级与分季/分集行，不绑 bookUid），且只含属于
+/// 合集那部作品的（[videoBookBelongsToCollectionWork]）：别的成员自己就是一部作品，
+/// host 另有它的条目。
 Future<VideoSourceScrapeWork?> resolveMetadataWorkTarget(
   FushiDatabase db,
   VideoMetadataWorkKey key,
@@ -44,7 +46,12 @@ Future<VideoSourceScrapeWork?> resolveMetadataWorkTarget(
       source: null,
       collection: collection,
       title: collection.name,
-      members: await db.getCollectionVideoBooks(collection.id),
+      members: <VideoBookRow>[
+        for (final VideoBookRow row in await db.getCollectionVideoBooks(
+          collection.id,
+        ))
+          if (videoBookBelongsToCollectionWork(row)) row,
+      ],
     );
   }
   final VideoBookRow? row = await db.getVideoBookByBookUid(key.bookUid!);

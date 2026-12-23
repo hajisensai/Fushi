@@ -28,7 +28,7 @@ class RemoteCollectionAdoptionService {
   /// 没有变化（调用方不必重载合集映射）。
   ///
   /// 用户亲手加入（`userIntent: true`）：要撤销合集删除与本机 AI 整理的移出，按集
-  /// 走 [adoptMembership]，整理记录只读一次（[OrganizerRemovals.load]，BUG-5518）；
+  /// 走 [adoptMembership]，整理记录只读一次（[OrganizerRemovals.load]，BUG-5518），整批一次提交；
   /// 返回参与收养的集数（调用方都会重载，不据此判断有没有变化）。
   Future<int> adoptVideos(
     Iterable<RemoteVideoInfo> videos, {
@@ -61,16 +61,18 @@ class RemoteCollectionAdoptionService {
         for (final RemoteVideoInfo v in members) v.collection!.collectionName,
       },
     );
-    for (final RemoteVideoInfo video in members) {
-      await adoptMembership(
-        membership: video.collection,
-        mediaType: MediaKind.video,
-        remoteEntryKey: video.id,
-        localEntryKey: video.id,
-        userIntent: true,
-        organizerRemovals: removals,
-      );
-    }
+    await database.transaction(() async {
+      for (final RemoteVideoInfo video in members) {
+        await adoptMembership(
+          membership: video.collection,
+          mediaType: MediaKind.video,
+          remoteEntryKey: video.id,
+          localEntryKey: video.id,
+          userIntent: true,
+          organizerRemovals: removals,
+        );
+      }
+    });
     return members.length;
   }
 

@@ -1869,10 +1869,10 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   Future<void> _loadShelfMaps() async {
     // 书架 / 漫画库：本地分卷按系列自动收进合集（「志乃と恋」1–4 卷叠成一张卡）。
     // 每次导入 / 合集变化都会重载到这里，所以这一处覆盖全部导入入口；归组幂等，
-    // 已在合集里的卷与用户删过 / 移出过的不动。
-    final BookSeriesGroupSummary grouped = await BookSeriesGrouper(
+    // 已在合集里的卷与用户删过 / 移出过的不动，书架没变过就不重跑。
+    final BookSeriesGroupSummary grouped = await BookSeriesGrouping.of(
       appModel.database,
-    ).groupAll();
+    ).settle();
     // 归组器按卷号排完后，卷号判不出的卷（汉字卷号 / 上下卷 / 外传）交 AI 定位：
     // 只在指派了提供商、用户没手动排过时才发请求，后台跑、不阻塞书架加载。
     scheduleAutomaticCollectionAiOrder(

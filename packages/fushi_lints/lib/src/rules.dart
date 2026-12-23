@@ -1,5 +1,6 @@
 import 'ratchet.dart';
 import 'rules/backup_merge_database_handle.dart';
+import 'rules/batch_db_writes.dart';
 import 'rules/boundary_failures_are_exceptions.dart';
 import 'rules/episode_session_threading.dart';
 import 'rules/exit_code_from_table.dart';
@@ -67,6 +68,7 @@ List<RatchetedRule> fushiRules() => <RatchetedRule>[
   ReaderPositionSingleWriter(),
   TreeBytesViaStorageWalk(),
   VideoRowsViaIntakeRule(),
+  BatchDbWritesRule(),
   SourceRootViaRegistryRule(),
   ImportSectionOrderRule(),
   NoDynamicCallsRule(),

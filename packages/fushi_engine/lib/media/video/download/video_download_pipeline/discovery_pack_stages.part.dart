@@ -55,48 +55,49 @@ abstract final class _DiscoveryPackStages extends _VideoDownloadFormStages {
       );
     }
     final int now = _pipeline._now().millisecondsSinceEpoch;
-    for (final VideoDownloadJobFileRow row in selectedRows) {
-      _pipeline._ensureLeaseHeld();
-      final TorrentFileEntry? backendFile = row.backendFileIndex == null
-          ? null
-          : byIndex[row.backendFileIndex!];
-      if (backendFile == null) {
-        throw VideoDownloadPipelineActionRequired(
-          'A selected torrent file is missing from the backend: '
-          '${row.currentRelativePath}',
-        );
-      }
-      final String? absolutePath =
-          VideoDownloadPipelineService._resolveBackendFileLocalPath(
-            remoteSavePath: rootRegistry.localPathOrEmpty(
-              job.observedSavePath!,
-            ),
-            relativePath: backendFile.name,
-            mapping: saveRoot.mapping,
-            localSaveRoot: saveRoot.localPath,
+    await _pipeline._writeVerifiedFileRows((
+      Map<int, VideoDownloadJobFilesCompanion> verified,
+    ) async {
+      for (final VideoDownloadJobFileRow row in selectedRows) {
+        _pipeline._ensureLeaseHeld();
+        final TorrentFileEntry? backendFile = row.backendFileIndex == null
+            ? null
+            : byIndex[row.backendFileIndex!];
+        if (backendFile == null) {
+          throw VideoDownloadPipelineActionRequired(
+            'A selected torrent file is missing from the backend: '
+            '${row.currentRelativePath}',
           );
-      if (absolutePath == null) {
-        throw VideoDownloadPipelineActionRequired(
-          'A downloaded file is outside the observed save path: '
-          '${backendFile.name}',
-        );
-      }
-      final File localFile = File(absolutePath);
-      if (!await localFile.exists()) {
-        throw VideoDownloadPipelineActionRequired(
-          'A downloaded file is not accessible on this device: '
-          '${backendFile.name}',
-        );
-      }
-      if (backendFile.size > 0 &&
-          await localFile.length() != backendFile.size) {
-        throw VideoDownloadPipelineActionRequired(
-          'A downloaded file size does not match: ${backendFile.name}',
-        );
-      }
-      await _pipeline.database.updateVideoDownloadJobFile(
-        row.id,
-        VideoDownloadJobFilesCompanion(
+        }
+        final String? absolutePath =
+            VideoDownloadPipelineService._resolveBackendFileLocalPath(
+              remoteSavePath: rootRegistry.localPathOrEmpty(
+                job.observedSavePath!,
+              ),
+              relativePath: backendFile.name,
+              mapping: saveRoot.mapping,
+              localSaveRoot: saveRoot.localPath,
+            );
+        if (absolutePath == null) {
+          throw VideoDownloadPipelineActionRequired(
+            'A downloaded file is outside the observed save path: '
+            '${backendFile.name}',
+          );
+        }
+        final File localFile = File(absolutePath);
+        if (!await localFile.exists()) {
+          throw VideoDownloadPipelineActionRequired(
+            'A downloaded file is not accessible on this device: '
+            '${backendFile.name}',
+          );
+        }
+        if (backendFile.size > 0 &&
+            await localFile.length() != backendFile.size) {
+          throw VideoDownloadPipelineActionRequired(
+            'A downloaded file size does not match: ${backendFile.name}',
+          );
+        }
+        verified[row.id] = VideoDownloadJobFilesCompanion(
           currentRelativePath: Value<String>(backendFile.name),
           finalAbsolutePath: Value<StoredPath?>(
             rootRegistry.toStoredNullable(absolutePath),
@@ -105,9 +106,9 @@ abstract final class _DiscoveryPackStages extends _VideoDownloadFormStages {
           status: const Value<String>(VideoDownloadJobFileStatus.organized),
           error: const Value<String?>(null),
           updatedAt: Value<int>(now),
-        ),
-      );
-    }
+        );
+      }
+    });
     await _afterPackResolved(job, binding, hash);
   }
 
@@ -246,16 +247,16 @@ final class _DiscoveryImportStages extends _DiscoveryPackStages {
     final int now = _pipeline._now().millisecondsSinceEpoch;
     // importedCount == 0（库里已有同一本）也算完成：文件就位、库里可见，用户
     // 无事可做。真正的失败在上面以异常表达。
-    for (final VideoDownloadJobFileRow row in rows) {
-      if (!row.selected || row.finalAbsolutePath == null) continue;
-      await _pipeline.database.updateVideoDownloadJobFile(
-        row.id,
-        VideoDownloadJobFilesCompanion(
-          status: const Value<String>(VideoDownloadJobFileStatus.imported),
-          updatedAt: Value<int>(now),
-        ),
-      );
-    }
+    await _pipeline.database.writeVideoDownloadJobFiles(
+      updates: <int, VideoDownloadJobFilesCompanion>{
+        for (final VideoDownloadJobFileRow row in rows)
+          if (row.selected && row.finalAbsolutePath != null)
+            row.id: VideoDownloadJobFilesCompanion(
+              status: const Value<String>(VideoDownloadJobFileStatus.imported),
+              updatedAt: Value<int>(now),
+            ),
+      },
+    );
     await _pipeline._cleanup.complete(job, completedAt: now);
   }
 }

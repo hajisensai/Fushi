@@ -285,10 +285,16 @@ mixin _FushiDbContentMisc
   /// 「标题在库里是否唯一」（legacy 无身份行按标题反查身份），结果与整库判定一致。
   ///
   /// [uids]：只取这些 uid 的书（合集成员按 uid 整批取卡片信息用）。
+  /// [sharingTitle]：只取入库判重要看的行——与标题 [sharingTitle] 同身份
+  /// （[sanitizeTtuFilename] 相同）的书，以及占着它的后缀名 `[sharingTitle] (n)` 的书。
+  /// 书行的 `book_key` 就是净化后的标题（在线漫画行例外，按 `title` 认），所以这是
+  /// 主键 / 标题索引上的几次定位，与书库大小无关；每导入一本书都要判几次重，整表读
+  /// 会让一轮扫描是「新书数 × 书库」。返回的是候选行，是否同名仍由调用方按净化键定。
   Future<List<EpubBookMeta>> getEpubBookMetas({
     Iterable<String>? uids,
     String? matchingBookKey,
     String? orTitle,
+    String? sharingTitle,
   }) async {
     final JoinedSelectStatement<HasResultSet, dynamic> query =
         selectOnly(epubBooks)
@@ -316,6 +322,23 @@ mixin _FushiDbContentMisc
             : epubBooks.bookKey.equals(matchingBookKey) |
                   sameTitleAsBook |
                   epubBooks.title.equals(orTitle),
+      );
+    }
+    if (sharingTitle != null) {
+      // `X (` 开头的串 = `>= 'X ('` 且 `< 'X )'`（`)` 是 `(` 的后一个码位）。
+      Expression<bool> suffixed(GeneratedColumn<String> column, String stem) =>
+          column.isBiggerOrEqualValue('$stem(') &
+          column.isSmallerThanValue('$stem)');
+      final String suffixStem = '$sharingTitle ';
+      final String suffixKeyStem = sanitizeTtuFilename('$suffixStem(');
+      query.where(
+        epubBooks.bookKey.equals(sanitizeTtuFilename(sharingTitle)) |
+            epubBooks.title.equals(sharingTitle) |
+            suffixed(
+              epubBooks.bookKey,
+              suffixKeyStem.substring(0, suffixKeyStem.length - 1),
+            ) |
+            suffixed(epubBooks.title, suffixStem),
       );
     }
     final List<TypedResult> rows = await query.get();
@@ -491,17 +514,51 @@ mixin _FushiDbContentMisc
   ///
   /// 值没变（取消一本本来就没读完的书）也盖戳：这是用户此刻的意图，同步时它要压过别的
   /// 设备更早写下的标记（与视频「标记未看」同一语义）。
-  Future<int> setEpubBookCompleted(String bookKey, DateTime? at, {int? nowMs}) {
+  Future<int> setEpubBookCompleted(
+    String bookKey,
+    DateTime? at, {
+    int? nowMs,
+  }) => setEpubBooksCompleted(<String>[bookKey], at, nowMs: nowMs);
+
+  /// [setEpubBookCompleted] 的批量版（单本就是一个元素的批量）：一个事务，戳一次读齐，
+  /// 盖同一个新戳的书一条语句写。多本不在循环里逐本调（lint `fushi_batch_db_writes`）。
+  Future<int> setEpubBooksCompleted(
+    Iterable<String> bookKeys,
+    DateTime? at, {
+    int? nowMs,
+  }) async {
+    final Set<String> keys = bookKeys.toSet();
+    if (keys.isEmpty) return 0;
     final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     return transaction(() async {
-      final int? stored = await _epubBookCompletedStamp(bookKey);
-      if (stored == null) return 0;
-      return (update(epubBooks)..where((t) => t.bookKey.equals(bookKey))).write(
-        EpubBooksCompanion(
-          completedAt: Value<DateTime?>(at),
-          completedStampAt: Value<int>(localSyncStampAfter(stored, nowMs: now)),
-        ),
-      );
+      final Map<int, List<String>> byStamp = <int, List<String>>{};
+      for (final TypedResult row
+          in await (selectOnly(epubBooks)
+                ..addColumns(<Expression<Object>>[
+                  epubBooks.bookKey,
+                  epubBooks.completedStampAt,
+                ])
+                ..where(epubBooks.bookKey.isInKeys(keys)))
+              .get()) {
+        final int stamp = localSyncStampAfter(
+          row.read(epubBooks.completedStampAt)!,
+          nowMs: now,
+        );
+        (byStamp[stamp] ??= <String>[]).add(row.read(epubBooks.bookKey)!);
+      }
+      int written = 0;
+      for (final MapEntry<int, List<String>> e in byStamp.entries) {
+        written +=
+            await (update(
+              epubBooks,
+            )..where((t) => t.bookKey.isInKeys(e.value))).write(
+              EpubBooksCompanion(
+                completedAt: Value<DateTime?>(at),
+                completedStampAt: Value<int>(e.key),
+              ),
+            );
+      }
+      return written;
     });
   }
 

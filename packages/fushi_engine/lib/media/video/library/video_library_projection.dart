@@ -131,6 +131,23 @@ final class VideoLibraryProjection {
     projection._dispose();
   }
 
+  /// [db] 的 `video_books`（及 [alsoTables] 这几张表）刚被写过的**原始**信号：给「拿着自己
+  /// 查出来的行，写入一到就得作废」的一方用（入库批的预取快照）。
+  ///
+  /// 与 [changes] 不同：这里就是表级通知本身，不等读缓存把变了的行重读回来，空写也发。
+  /// [changes] 在重读落地后才发，拿它作废快照会有一段时间照旧用着过期的行。要新行的消费方
+  /// 用 [watch] / [changes]。
+  static Stream<Set<TableUpdate>> rowsTouched(
+    FushiDatabase db, {
+    List<ResultSetImplementation<dynamic, dynamic>> alsoTables =
+        const <ResultSetImplementation<dynamic, dynamic>>[],
+  }) => db.tableUpdates(
+    TableUpdateQuery.onAllTables(<ResultSetImplementation<dynamic, dynamic>>[
+      db.videoBooks,
+      ...alsoTables,
+    ]),
+  );
+
   static final Expando<VideoLibraryProjection> _byDatabase =
       Expando<VideoLibraryProjection>('VideoLibraryProjection');
 

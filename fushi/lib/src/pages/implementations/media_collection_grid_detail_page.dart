@@ -750,13 +750,11 @@ class _MediaCollectionGridDetailPageState
   Future<void> _batchRemove() async {
     final List<MediaCollectionItemRow> rows = _selectedRows;
     if (rows.isEmpty || !await confirmDetailRemoveMember() || !mounted) return;
-    for (final MediaCollectionItemRow row in rows) {
-      await widget.database.removeFromCollectionRaw(
-        widget.collection.id,
-        row.mediaType,
-        row.entryKey,
-      );
-    }
+    await widget.database
+        .removeAllFromCollection(widget.collection.id, <CollectionMemberKey>[
+          for (final MediaCollectionItemRow row in rows)
+            (mediaType: row.mediaType, entryKey: row.entryKey),
+        ]);
     if (!mounted) return;
     widget.onChanged();
     _endSelection();
@@ -812,20 +810,15 @@ class _MediaCollectionGridDetailPageState
     );
     if (target == null || target == widget.collection.id || !mounted) return;
     // 先加进目标再移出本合集：移空自删发生在最后一步，目标里成员已就位。
-    for (final MediaCollectionItemRow row in rows) {
-      await widget.database.addToCollectionRaw(
-        target,
-        row.mediaType,
-        row.entryKey,
-      );
-    }
-    for (final MediaCollectionItemRow row in rows) {
-      await widget.database.removeFromCollectionRaw(
-        widget.collection.id,
-        row.mediaType,
-        row.entryKey,
-      );
-    }
+    await widget.database.addAllToCollection(target, <CollectionMemberAddition>[
+      for (final MediaCollectionItemRow row in rows)
+        CollectionMemberAddition(row.mediaType, row.entryKey),
+    ]);
+    await widget.database
+        .removeAllFromCollection(widget.collection.id, <CollectionMemberKey>[
+          for (final MediaCollectionItemRow row in rows)
+            (mediaType: row.mediaType, entryKey: row.entryKey),
+        ]);
     if (!mounted) return;
     widget.onChanged();
     _endSelection();

@@ -2562,14 +2562,11 @@ class VideoSourceScrapeCoordinator
       // 刮削按 AniDB 作品拆分是自动整理，不是用户拒绝这个分组（不记整理分组键）。
       await database.deleteMediaCollection(collection.id, userIntent: false);
     } else {
-      for (final String uid in splitUids) {
-        await database.removeFromCollection(
-          collection.id,
-          MediaKind.video,
-          uid,
-          userIntent: false,
-        );
-      }
+      await database
+          .removeAllFromCollection(collection.id, <CollectionMemberKey>[
+            for (final String uid in splitUids)
+              (mediaType: MediaKind.video.dbValue, entryKey: uid),
+          ], userIntent: false);
       await _store.removeCollectionOwnedWork(collection.id);
       await database.deleteCollectionScrapeMeta(collection.id);
     }
@@ -2745,7 +2742,7 @@ class VideoSourceScrapeCoordinator
   /// 主循环让哈希决定作品身份的前提是「已确认 / 已落库 / NFO / 路径显式 id 都
   /// 没有」（[_resolveWork] 的 `hashDecidesIdentity`）。合并预处理跑在主循环之前，
   /// 必须按同一优先级放行：用户手动确认过的散文件（身份持久在 book 级作品行）若被
-  /// 按哈希合进新合集，落库时 `_removeBookOwnedWorksForCollection` 会把那一行连同
+  /// 按哈希合进新合集，落库时 `VideoMetadataDatabaseStore.apply` 会把那一行连同
   /// 用户的确认一起删掉——哈希静默换掉了手动指定的身份，正是拆分路径明文禁止的
   /// 事，合并路径没有理由例外。
   Future<bool> _hasAuthoritativeIdentity(
@@ -2861,14 +2858,10 @@ class VideoSourceScrapeCoordinator
       name,
       collectionType: 'playlist',
     );
-    for (final VideoBookRow member in group.members) {
-      await database.addToCollection(
-        newId,
-        MediaKind.video,
-        member.bookUid,
-        userIntent: false,
-      );
-    }
+    await database.addAllToCollection(newId, <CollectionMemberAddition>[
+      for (final VideoBookRow member in group.members)
+        CollectionMemberAddition.of(MediaKind.video, member.bookUid),
+    ], userIntent: false);
     if (replacing != null) {
       await database.carryCollectionContentLanguage(
         targetId: newId,

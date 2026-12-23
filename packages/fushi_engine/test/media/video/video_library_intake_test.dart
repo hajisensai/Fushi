@@ -5,7 +5,7 @@
 //   `X (2)`），新行按文件名派生 uid、撞了加后缀；
 // - 外部 uid 身份：远端引用已在库原样复用，本地落点覆盖内容；
 // - 明示导入（Fresh）每次都是新行；
-// - 逐条事务下一条失败只作废这一条、解析与落库逐条交替，整批事务下整批回滚；
+// - 逐条作废：一条失败只作废这一条，好的边解析边按块落库；整批事务下整批回滚；
 // - 复用行的来源归属按 [VideoSourceClaim]；
 // - 拆集清单与重扫对账经同一入口。
 import 'dart:async';
@@ -44,7 +44,8 @@ final class _PathLookupRecorder extends QueryInterceptor {
     caseSensitive: false,
   );
 
-  int pathLookups = 0;
+  /// 按路径查过的库内路径。
+  final Set<Object?> lookedUp = <Object?>{};
 
   @override
   Future<List<Map<String, Object?>>> runSelect(
@@ -52,7 +53,7 @@ final class _PathLookupRecorder extends QueryInterceptor {
     String statement,
     List<Object?> args,
   ) {
-    if (_pathLookup.hasMatch(statement)) pathLookups++;
+    if (_pathLookup.hasMatch(statement)) lookedUp.addAll(args);
     return super.runSelect(executor, statement, args);
   }
 }
@@ -283,13 +284,16 @@ void main() {
     );
   });
 
-  test('逐条交替：第 2 条 prepare 卡住 / 抛错时第 1 条已经在库里', () async {
+  test('第 2 条 prepare 卡住 / 抛错时第 1 条不陪着等，已经在库里', () async {
     final String a = _touch(p.join(temp.path, 'a.mkv')).path;
     final String b = _touch(p.join(temp.path, 'b.mkv')).path;
     final Completer<void> reached = Completer<void>();
     final Completer<void> release = Completer<void>();
-    final Future<List<VideoAdmissionOutcome>> running = intake
-        .admitLocalFiles(<LocalVideoFileAdmission>[
+    final Future<List<VideoAdmissionOutcome>> running =
+        VideoLibraryIntake(
+          db,
+          commitInterval: const Duration(milliseconds: 20),
+        ).admitLocalFiles(<LocalVideoFileAdmission>[
           _local(a),
           LocalVideoFileAdmission(
             path: b,
@@ -301,7 +305,11 @@ void main() {
           ),
         ]);
     await reached.future;
-    // 第 2 条还在解析，第 1 条已经落成（书架逐条出现，中途崩溃时它也留着）。
+    await db
+        .select(db.videoContentFingerprints)
+        .watch()
+        .firstWhere((List<VideoContentFingerprintRow> rows) => rows.isNotEmpty);
+    // 第 2 条还在解析，第 1 条已经落成（书架持续长出来，中途崩溃时它也留着）。
     expect(
       (await db.allVideoBooks()).map((VideoBookRow r) => r.bookUid),
       <String>['video/a'],
@@ -573,7 +581,7 @@ void main() {
       );
 
       final String fresh = _touch(p.join(root, 'Show', 'ep9.mkv')).path;
-      recorder.pathLookups = 0;
+      recorder.lookedUp.clear();
       final List<VideoAdmitted> again = await scan(<String>[...files, fresh]);
       expect(
         again.take(files.length).map((VideoAdmitted o) => o.kind).toSet(),
@@ -584,8 +592,10 @@ void main() {
         first.map((VideoAdmitted o) => o.bookUid),
       );
       expect(again.last.kind, VideoAdmissionKind.created);
-      // 只有成员表里没有的新文件走一次路径等值查。
-      expect(recorder.pathLookups, 1);
+      // 只有成员表里没有的新文件按路径等值查（解析时与落库复核时）。
+      expect(recorder.lookedUp, <Object?>{
+        rootRegistry.toStored(fresh).encode(),
+      });
     } finally {
       await sdb.close();
     }
