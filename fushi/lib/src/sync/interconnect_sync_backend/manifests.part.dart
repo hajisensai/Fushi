@@ -24,7 +24,8 @@ mixin _ManifestEndpoints on _InterconnectSession {
   /// [AggregateSyncService.readingStatCountsByTitle]），不落在调用方（UI）isolate。
   ///
   /// [ifNoneMatch] 是调用方手上那份副本的 ETag：host 内容没变回 304 =
-  /// [AggregateRemoteNotModified]，正文没有下载。老 host 忽略这个头，照回 200 全文。
+  /// [AggregateRemoteNotModified]，正文没有下载；变了但 host 还记得那份副本 =
+  /// [AggregateRemoteDelta]，只有变了的行。老 host 忽略这两个头，照回 200 全文。
   Future<AggregateRemoteRead> getRemoteAggregateBody({
     String? ifNoneMatch,
   }) async {
@@ -32,6 +33,7 @@ mixin _ManifestEndpoints on _InterconnectSession {
     final _HostRequest req = _request('GET', '$_apiBase$_aggregatePath');
     if (ifNoneMatch != null) {
       req.setHeader(HttpHeaders.ifNoneMatchHeader, ifNoneMatch);
+      req.setHeader(kBodyDeltaHeader, ifNoneMatch);
     }
     final _HostReply res = await _send(req);
     if (res.statusCode == 404) return const AggregateRemoteEndpointMissing();
@@ -40,9 +42,17 @@ mixin _ManifestEndpoints on _InterconnectSession {
       return AggregateRemoteNotModified(acceptance: acceptance);
     }
     _checkStatus(res.statusCode, 'GET $_aggregatePath');
+    final String? etag = res.header(HttpHeaders.etagHeader);
+    if (res.header(kBodyDeltaHeader) != null) {
+      return AggregateRemoteDelta(
+        res.bodyBytes,
+        etag: etag ?? '',
+        acceptance: acceptance,
+      );
+    }
     return AggregateRemoteSnapshot(
       res.bodyBytes,
-      etag: res.header(HttpHeaders.etagHeader),
+      etag: etag,
       acceptance: acceptance,
     );
   }
@@ -50,12 +60,17 @@ mixin _ManifestEndpoints on _InterconnectSession {
   /// 向 host 上报（已在 client 端与 host 并集合并的）聚合快照（TODO-1056 phase C）。
   /// host 端用 MAX / 并集 upsert 折叠进自己 DB（幂等）。[body] 是在后台 isolate
   /// 编码好的 UTF-8 JSON 报文体（HBK-AUDIT-028），本 backend 只负责 PUT 搬运。
-  /// 返回 host 的回执（哪些行它不收）；老 host 回空体 = null。
-  Future<AggregatePushReceipt?> putRemoteAggregateBody(Uint8List body) async {
+  /// 返回 host 的回执（哪些行它不收）；老 host 回空体 = null。[heldEtag] 是手上那份 host
+  /// 正文的 ETag，给了回执会附上推完之后的正文增量（[AggregatePushReceipt.copy]）。
+  Future<AggregatePushReceipt?> putRemoteAggregateBody(
+    Uint8List body, {
+    String? heldEtag,
+  }) async {
     await _ensureResolved();
     final _HostRequest req = _request('PUT', '$_apiBase$_aggregatePath');
     req.setHeader('Content-Type', 'application/json; charset=utf-8');
     req.setHeader(kAggregateReceiptRequestHeader, '1');
+    if (heldEtag != null) req.setHeader(kBodyDeltaHeader, heldEtag);
     req.add(body);
     final _HostReply res = await _send(req);
     _checkStatus(res.statusCode, 'PUT $_aggregatePath');
@@ -110,7 +125,8 @@ mixin _ManifestEndpoints on _InterconnectSession {
   ) => manifests == null ? null : List<M>.unmodifiable(manifests);
 
   /// 把本机清单推给 host：并集种类 POST（host 并入自己 DB），按设备分份的种类 PUT（覆盖
-  /// host 存着的本机那份）。host 的应答体不读：收敛已在 client 的 GET + 并入阶段完成。
+  /// host 存着的本机那份）。host 的应答体不读（[kPreferMinimal] 告诉它不用发）：收敛已在 client
+  /// 的 GET + 并入阶段完成。
   Future<void> pushLiveManifest<M extends CanonicalJsonManifest>(
     ManifestKind<M> kind,
     M manifest,
@@ -120,6 +136,7 @@ mixin _ManifestEndpoints on _InterconnectSession {
     final String method = kind.livePushMethod;
     final _HostRequest req = _request(method, '$_apiBase$route');
     req.setHeader('Content-Type', 'application/json; charset=utf-8');
+    req.setHeader(kPreferHeader, kPreferMinimal);
     req.add(utf8.encode(manifest.canonicalJson()));
     final _HostReply res = await _send(req);
     _checkStatus(res.statusCode, '$method $route');

@@ -28,6 +28,7 @@ import 'package:fushi_engine/media/collections/library_organize/organize_converg
 import 'package:fushi_engine/stats/stat_facts.dart' show StatFactsChangeStamp;
 import 'package:fushi_engine/sync/aggregate_push_receipt.dart';
 import 'package:fushi_engine/sync/aggregate_sync_owner.dart';
+import 'package:fushi_engine/sync/body_delta.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/collection_sync_engine.dart';
 import 'package:fushi_engine/sync/http_etag.dart' show weakContentEtag;
@@ -41,10 +42,14 @@ final class HostManifestBody {
     required this.bytes,
     required this.etag,
     this.acceptance,
+    this.history,
   });
 
   final Uint8List bytes;
   final String etag;
+
+  /// 到 [bytes] 为止的变更记录（`body_delta.dart`）；null = 只能整份下发。
+  final BodyHistory? history;
 
   /// 只有聚合快照有：host 此刻的收取条件标记（[kAggregateAcceptanceHeader]）。
   final String? acceptance;
@@ -91,8 +96,12 @@ abstract interface class HostManifestBodyHost {
   Future<HostManifestBody> getAggregateManifestBody();
 
   /// 把 client 推来的聚合报文体 [body] 折进 host 并回执哪些行不收；报文体不合法
-  /// （端点回 400，什么都没写）返回 null。
-  Future<AggregatePushReceipt?> applyAggregateBodyWithReceipt(Uint8List body);
+  /// （端点回 400，什么都没写）返回 null。[heldEtag] 是 client 手上那份聚合正文的 ETag，
+  /// 给了就尽量附上 [AggregatePushReceipt.copy]。
+  Future<AggregatePushReceipt?> applyAggregateBodyWithReceipt(
+    Uint8List body, {
+    String? heldEtag,
+  });
 }
 
 /// 后台所有者里的一份已解码清单（POST 的第一步解码在锁外做，结果暂存在所有者的
@@ -103,18 +112,27 @@ final class _DecodedIncoming {
   final CanonicalJsonManifest manifest;
 }
 
-/// 在后台所有者里读 [kind] 清单并编码，交回报文体与 ETag。
-AggregateOwnerCommand<(TransferableTypedData, String)>
-encodeLocalManifestCommand(HostedManifestKind<CanonicalJsonManifest> kind) =>
-    (AggregateOwnerContext context) async {
-      final Uint8List bytes = utf8.encode(
-        (await kind.loadHostView(context.db)).canonicalJson(),
-      );
-      return (
-        TransferableTypedData.fromList(<TypedData>[bytes]),
-        weakContentEtag(bytes),
-      );
-    };
+/// 在后台所有者里读 [kind] 清单并编码，交回报文体、ETag 与接在 [previous] 之后的变更记录。
+AggregateOwnerCommand<(TransferableTypedData, String, BodyHistory)>
+encodeLocalManifestCommand(
+  HostedManifestKind<CanonicalJsonManifest> kind,
+  BodyHistory? previous,
+) => (AggregateOwnerContext context) async {
+  final Uint8List bytes = utf8.encode(
+    (await kind.loadHostView(context.db)).canonicalJson(),
+  );
+  final String etag = weakContentEtag(bytes);
+  return (
+    TransferableTypedData.fromList(<TypedData>[bytes]),
+    etag,
+    BodyHistory.record(previous, bytes, etag),
+  );
+};
+
+/// 算一份报文体；[previous] 是上一份的变更记录，结果的 [HostManifestBody.history] 接在它
+/// 后面。
+typedef HostManifestCompute =
+    Future<HostManifestBody> Function(BodyHistory? previous);
 
 /// 在后台所有者里解码 client 上报的 [kind] 清单，暂存进 session；不合法返回 400
 /// 响应体，合法返回 null。
@@ -220,10 +238,15 @@ AggregateOwnerCommand<TransferableTypedData> applyIncomingLwwManifestCommand(
 /// **按戳核对**（[HostManifestBodyCache.stamped]）：不订阅任何表，每次读都先取一次
 /// 廉价的戳，与缓存报文体开算前的戳相等才复用。给读很多张表、但一次重算只要几十
 /// 毫秒的清单用（见 [hostManifestStamp]）。
+///
+/// **变更记录**（[HostManifestBody.history]）跟着这份缓存走，但不随报文体作废：它只说
+/// 「哪一版正文里有哪些块」，正文过没过期与它无关。每次重算都把上一份的记录交给
+/// [HostManifestCompute] 接着记，丢了（host 重启、库换代重建缓存）就从头记、旧基底一律
+/// 不认识。
 final class HostManifestBodyCache {
   HostManifestBodyCache({
     required Stream<Object?> Function() invalidations,
-    required Future<HostManifestBody> Function() compute,
+    required HostManifestCompute compute,
     Stream<Object?> Function()? projectedUpdates,
     Future<String> Function()? projection,
   }) : assert(
@@ -239,7 +262,7 @@ final class HostManifestBodyCache {
   /// 按戳核对的缓存（见类注释）：[stamp] 不变 = 清单不变。
   HostManifestBodyCache.stamped({
     required Future<String> Function() stamp,
-    required Future<HostManifestBody> Function() compute,
+    required HostManifestCompute compute,
   }) : _invalidations = Stream<Object?>.empty,
        _compute = compute,
        _projectedUpdates = null,
@@ -247,7 +270,7 @@ final class HostManifestBodyCache {
        _stamp = stamp;
 
   final Stream<Object?> Function() _invalidations;
-  final Future<HostManifestBody> Function() _compute;
+  final HostManifestCompute _compute;
   final Stream<Object?> Function()? _projectedUpdates;
   final Future<String> Function()? _projection;
   final Future<String> Function()? _stamp;
@@ -257,6 +280,15 @@ final class HostManifestBodyCache {
   int _generation = 0;
   int _projectedGeneration = 0;
   HostManifestBody? _body;
+
+  /// 最近一次算出的正文的变更记录（见类注释）。
+  BodyHistory? _history;
+
+  Future<HostManifestBody> _computeWith(HostManifestCompute compute) async {
+    final HostManifestBody body = await compute(_history);
+    _history = body.history;
+    return body;
+  }
 
   /// [_body] 开算前取的戳（只有按戳核对的缓存用）。
   String? _bodyStamp;
@@ -272,9 +304,13 @@ final class HostManifestBodyCache {
   int _inFlightProjectedGeneration = -1;
 
   /// 当前报文体（命中缓存直接给，待核对先核对投影，否则后台重算）。
-  Future<HostManifestBody> get() {
+  ///
+  /// [via]（只给按戳核对的缓存）：真要重算时改用它。调用方手上已经有后台所有者在跑
+  /// （聚合 PUT 刚落完库）时，让它顺手把正文算出来，不必另起一个再读一遍库。
+  Future<HostManifestBody> get({HostManifestCompute? via}) {
     final Future<String> Function()? stamp = _stamp;
-    if (stamp != null) return _getStamped(stamp);
+    assert(via == null || stamp != null, 'via 只给按戳核对的缓存');
+    if (stamp != null) return _getStamped(stamp, via ?? _compute);
     // 退订在 [_invalidate] 里（作废即退订，见类注释）。
     _subscription ??= _invalidations().listen((Object? _) => _invalidate());
     final Stream<Object?> Function()? projectedUpdates = _projectedUpdates;
@@ -309,14 +345,17 @@ final class HostManifestBodyCache {
 
   /// 戳在开算**之前**取：算的途中有写入时，结果挂在旧戳上，下一次读因戳不同而重算。
   /// 在途的重算只有戳相同才共用——读者要读到自己来之前的写入。
-  Future<HostManifestBody> _getStamped(Future<String> Function() read) async {
+  Future<HostManifestBody> _getStamped(
+    Future<String> Function() read,
+    HostManifestCompute compute,
+  ) async {
     final int generation = _generation;
     final String stamp = await read();
     final HostManifestBody? cached = _body;
     if (cached != null && _bodyStamp == stamp) return cached;
     final Future<HostManifestBody>? running = _inFlight;
     if (running != null && _inFlightStamp == stamp) return running;
-    final Future<HostManifestBody> refreshing = _compute();
+    final Future<HostManifestBody> refreshing = _computeWith(compute);
     _inFlight = refreshing;
     _inFlightStamp = stamp;
     try {
@@ -352,7 +391,7 @@ final class HostManifestBodyCache {
       _body = null;
       _bodyProjection = null;
     }
-    final HostManifestBody body = await _compute();
+    final HostManifestBody body = await _computeWith(_compute);
     if (generation == _generation && projected == _projectedGeneration) {
       _body = body;
       _bodyProjection = key;
@@ -390,9 +429,10 @@ final class HostManifestBodyCaches {
     required HostManifestBodyCache collections,
     required Future<HostManifestBody> Function(
       HostedManifestKind<CanonicalJsonManifest> kind,
+      BodyHistory? previous,
     )
     compute,
-    required Future<HostManifestBody> Function() computeAggregate,
+    required HostManifestCompute computeAggregate,
   }) : _db = db,
        aggregate = HostManifestBodyCache.stamped(
          stamp: () => aggregateBodyStamp(db),
@@ -411,6 +451,7 @@ final class HostManifestBodyCaches {
 
   final Future<HostManifestBody> Function(
     HostedManifestKind<CanonicalJsonManifest> kind,
+    BodyHistory? previous,
   )
   _compute;
   final Map<HostedManifestKind<CanonicalJsonManifest>, HostManifestBodyCache>
@@ -422,7 +463,7 @@ final class HostManifestBodyCaches {
         kind,
         () => HostManifestBodyCache.stamped(
           stamp: () => hostManifestStamp(_db, kind),
-          compute: () => _compute(kind),
+          compute: (BodyHistory? previous) => _compute(kind, previous),
         ),
       );
 

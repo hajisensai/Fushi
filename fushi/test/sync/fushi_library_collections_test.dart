@@ -1171,6 +1171,8 @@ class _CountingManifestBodies implements HostManifestBodyHost {
       _inner.getAggregateManifestBody();
 
   @override
-  Future<AggregatePushReceipt?> applyAggregateBodyWithReceipt(Uint8List body) =>
-      _inner.applyAggregateBodyWithReceipt(body);
+  Future<AggregatePushReceipt?> applyAggregateBodyWithReceipt(
+    Uint8List body, {
+    String? heldEtag,
+  }) => _inner.applyAggregateBodyWithReceipt(body, heldEtag: heldEtag);
 }

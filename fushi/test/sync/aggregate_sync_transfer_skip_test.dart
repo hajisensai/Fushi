@@ -208,7 +208,7 @@ void main() {
       await AggregateSyncService(db).syncOverClient(
         fetchRemote: ({String? ifNoneMatch}) async =>
             AggregateRemoteSnapshot(encodeAggregateWireJson(hostJson)),
-        pushMerged: (Uint8List _) async {
+        pushMerged: (Uint8List _, {String? heldEtag}) async {
           pushes++;
           return null;
         },

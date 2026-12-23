@@ -142,7 +142,10 @@ class _FakeInterconnectBackend extends InterconnectSyncBackend
   }
 
   @override
-  Future<AggregatePushReceipt?> putRemoteAggregateBody(Uint8List body) async {
+  Future<AggregatePushReceipt?> putRemoteAggregateBody(
+    Uint8List body, {
+    String? heldEtag,
+  }) async {
     aggregatePuts++;
     return null;
   }

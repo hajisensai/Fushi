@@ -21,8 +21,10 @@ import 'package:fushi_engine/sync/sync_manifest_codec.dart'
 import 'package:fushi_engine/sync/kinds/sync_kind.dart'
     show SyncKindId, syncLiveEndpointPath;
 import 'package:fushi_engine/sync/aggregate_push_receipt.dart';
+import 'package:fushi_engine/sync/body_delta.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart'
     show
+        AggregateRemoteDelta,
         AggregateRemoteEndpointMissing,
         AggregateRemoteNotModified,
         AggregateRemoteRead,
@@ -1713,6 +1715,8 @@ abstract class _InterconnectSession extends SyncRemote
   ///
   /// - 手上有同一配对身份下带 ETag 的结果：带 `If-None-Match` 去问，304 就原样交回那个
   ///   对象，所以 [T] 必须是不可变的，或由调用方拷一份再交出去。
+  /// - 内容变了但 host 还记得手上那份：只回变了的部分（`body_delta.dart`），在留着的正文上
+  ///   改出整份再 [parse]；改出来的对不上 ETag 就不带条件重来一次。只有大正文留原文。
   /// - 老 host（200 不带 ETag）：不缓存，每次整份下载解析。
   /// - [absentOn] 里的状态码（老 host 无端点）→ null；连不上 / 超时 / 其它非 2xx / 解析
   ///   失败：清掉这一格再抛，下一次整份重来。
@@ -1737,7 +1741,12 @@ abstract class _InterconnectSession extends SyncRemote
     if (cached != null) {
       req.setHeader(HttpHeaders.ifNoneMatchHeader, cached.etag);
     }
-    final _HostReply res = await _send(req);
+    final Uint8List? base = cached?.body;
+    req.setHeader(
+      kBodyDeltaHeader,
+      base == null ? kBodyDeltaNoBase : cached!.etag,
+    );
+    _HostReply res = await _send(req);
     if (res.statusCode == HttpStatus.notModified && cached != null) {
       onReply?.call(res);
       _conditionalSlots[route] = cached;
@@ -1750,18 +1759,50 @@ abstract class _InterconnectSession extends SyncRemote
       _checkStatus(res.statusCode, 'GET $route', serverReason: res.errorBody);
       throw SyncBackendError('GET $route: unexpected HTTP ${res.statusCode}');
     }
+    final String? etag = res.header(HttpHeaders.etagHeader);
+    if (res.header(kBodyDeltaHeader) != null) {
+      final Uint8List? whole = base == null || etag == null
+          ? null
+          : await _applyBodyDelta(base, res.bodyBytes, etag);
+      if (whole == null) {
+        // 这一格已经摘掉，重来就是不带条件的整份。
+        return _getConditional<T>(
+          route,
+          parse,
+          absentOn: absentOn,
+          onReply: onReply,
+          keep: keep,
+          url: url,
+        );
+      }
+      res = res.withBody(whole);
+    }
     onReply?.call(res);
     final T value = parse(res);
-    final String? etag = res.header(HttpHeaders.etagHeader);
     if (etag != null && etag.isNotEmpty && (keep?.call(value) ?? true)) {
       // 每次用过都重新放到最后，满了丢最久没用的（设备多时的设置快照）。
       if (_conditionalSlots.length >= _conditionalSlotsMax) {
         _conditionalSlots.remove(_conditionalSlots.keys.first);
       }
-      _conditionalSlots[route] = _ConditionalSlot(scope, etag, value);
+      _conditionalSlots[route] = _ConditionalSlot(
+        scope,
+        etag,
+        value,
+        res.bodyBytes.length >= kBodyDeltaMinBytes ? res.bodyBytes : null,
+      );
     }
     return value;
   }
+
+  /// 核对要对整份正文算 SHA-256，放到一次性 isolate 里（正文至少 [kBodyDeltaMinBytes]）。
+  static Future<Uint8List?> _applyBodyDelta(
+    Uint8List base,
+    Uint8List delta,
+    String etag,
+  ) => runIsolateWithRoots(
+    () => BodyDelta.decode(delta)?.apply(base, etag: etag),
+    debugName: 'body-delta',
+  );
 
   /// host 是否在 live 位置端点上宣告了带回执的写入契约（[kLiveWriteHeader]），按
   /// [_activeHostIdentity] 缓存：带头的成功响应记 true，不带头的成功响应记 false。
@@ -2149,11 +2190,14 @@ T? _tryReadRemoteJson<T>(String text, T? Function(Object? json) parse) {
 
 /// 条件 GET 的一格缓存：配对身份、host 给的 ETag、同一次应答解析出的结果。
 final class _ConditionalSlot {
-  const _ConditionalSlot(this.scope, this.etag, this.value);
+  const _ConditionalSlot(this.scope, this.etag, this.value, this.body);
 
   final String scope;
   final String etag;
   final Object value;
+
+  /// 大正文的原文，下次内容变了时当增量的基底；小正文不留（null），变了就整份再下。
+  final Uint8List? body;
 }
 
 /// host 的一份完整应答（任何状态码）。
@@ -2192,6 +2236,17 @@ final class _HostReply {
   /// 「不是 JSON / 形状不符就当没有」版（回执、可选的拒绝原因）：两种情况都回 null。
   T? tryDecode<T>(T? Function(Object? json) parse) =>
       _tryReadRemoteJson(text, parse);
+
+  /// 同一个应答，正文换成 [body]（由增量还原出来的整份）。
+  _HostReply withBody(Uint8List body) => _HostReply(
+    InterconnectChannelResponse(
+      statusCode: _response.statusCode,
+      bodyBytes: body,
+      headers: _response.headers,
+      via: _response.via,
+    ),
+    context: context,
+  );
 
   int get statusCode => _response.statusCode;
   String get text => _response.text;

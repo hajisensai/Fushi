@@ -208,7 +208,7 @@ void main() {
             fetchStarted.complete();
             return network.future;
           },
-          pushMerged: (Uint8List body) async => null,
+          pushMerged: (Uint8List body, {String? heldEtag}) async => null,
         );
       });
       await fetchStarted.future;
@@ -317,7 +317,7 @@ void main() {
               fetchStarted.complete();
               return network.future;
             },
-            pushMerged: (Uint8List body) async {
+            pushMerged: (Uint8List body, {String? heldEtag}) async {
               pushed = decodeAggregateWireJson(body);
               return null;
             },

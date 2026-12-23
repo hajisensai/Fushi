@@ -144,7 +144,7 @@ void main() {
     await svc.syncOverClient(
       fetchRemote: ({String? ifNoneMatch}) async =>
           AggregateRemoteSnapshot(encodeAggregateWireJson(remote)),
-      pushMerged: (Uint8List _) async {
+      pushMerged: (Uint8List _, {String? heldEtag}) async {
         pushes++;
         return null;
       },
@@ -152,7 +152,7 @@ void main() {
     await svc.syncOverClient(
       fetchRemote: ({String? ifNoneMatch}) async =>
           AggregateRemoteSnapshot(encodeAggregateWireJson(remote)),
-      pushMerged: (Uint8List _) async {
+      pushMerged: (Uint8List _, {String? heldEtag}) async {
         pushes++;
         return null;
       },
@@ -205,7 +205,7 @@ void main() {
     await svc.syncOverClient(
       fetchRemote: ({String? ifNoneMatch}) async =>
           AggregateRemoteSnapshot(encodeAggregateWireJson(remote)),
-      pushMerged: (Uint8List b) async {
+      pushMerged: (Uint8List b, {String? heldEtag}) async {
         pushed.add(decodeAggregateWireJson(b)!);
         return null;
       },
@@ -255,7 +255,7 @@ void main() {
     await svc.syncOverClient(
       fetchRemote: ({String? ifNoneMatch}) async =>
           AggregateRemoteSnapshot(encodeAggregateWireJson(remote)),
-      pushMerged: (Uint8List b) async {
+      pushMerged: (Uint8List b, {String? heldEtag}) async {
         pushed.add(decodeAggregateWireJson(b)!);
         return null;
       },

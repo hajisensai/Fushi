@@ -43,6 +43,9 @@ _inventory = <String, Map<String, String>>{
     '_transcodePrefetches': '与库无关：按流票分组，票被摘掉即取消',
     '_transcodePrefetchRuns': '与库无关：在途预取的完成信号',
     '_sourceBitrateCache': '与库无关：键是文件路径 + 大小 + 修改时间',
+    '_jsonHistories':
+        '与库无关：只有正文分块的哈希，每次都与当场算出的正文比对着接着记；换了库只是变得多，'
+        '结果由 client 拿整份正文的 ETag 核对',
     '_discShares': _bound,
     '_davWriteChain': '与库无关：WebDAV 按路径串行闸门',
     '_pairSessions': '与库无关：进行中的配对会话（内存态）',

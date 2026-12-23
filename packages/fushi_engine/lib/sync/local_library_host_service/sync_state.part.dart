@@ -105,14 +105,20 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
       );
 
   /// [applyAggregateBody]，并回执哪些行没收（client 带了要回执的头才走这里）。
+  /// [heldEtag] 给了就把落库之后的正文也算出来（顺手进 [HostManifestBodyCaches.aggregate]，
+  /// 下一次 GET 不必再算），回执附上相对它的增量。
   @override
   Future<AggregatePushReceipt?> applyAggregateBodyWithReceipt(
-    Uint8List body,
-  ) async => _aggregateInbound().applyWireBodyWithReceipt(
+    Uint8List body, {
+    String? heldEtag,
+  }) async => _aggregateInbound().applyWireBodyWithReceipt(
     body,
     stats: true,
     favorites: true,
     webHistory: await readWebHistorySyncEnabled(_db),
+    copyFor: heldEtag == null
+        ? null
+        : (etag: heldEtag, bodies: _manifestBodyCaches.value.aggregate),
   );
 
   AggregateSyncService _aggregateInbound() =>
@@ -226,16 +232,20 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
         invalidations: () => collectionManifestInvalidations(db),
         projectedUpdates: () => collectionManifestProjectedUpdates(db),
         projection: () => collectionManifestProjection(db),
-        compute: () =>
-            _encodeManifestInBackground(db, kCollectionsManifestKind),
+        compute: (BodyHistory? previous) =>
+            _encodeManifestInBackground(db, kCollectionsManifestKind, previous),
       ),
-      compute: (HostedManifestKind<CanonicalJsonManifest> kind) =>
-          _encodeManifestInBackground(db, kind),
-      computeAggregate: () async =>
+      compute:
+          (
+            HostedManifestKind<CanonicalJsonManifest> kind,
+            BodyHistory? previous,
+          ) => _encodeManifestInBackground(db, kind, previous),
+      computeAggregate: (BodyHistory? previous) async =>
           AggregateSyncService(db).encodeLocalWireBody(
             stats: true,
             favorites: true,
             webHistory: await readWebHistorySyncEnabled(db),
+            previous: previous,
           ),
     ),
     retire: (HostManifestBodyCaches stale) => stale.close(),
@@ -249,15 +259,16 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
   Future<HostManifestBody> _encodeManifestInBackground(
     FushiDatabase db,
     HostedManifestKind<CanonicalJsonManifest> kind,
+    BodyHistory? previous,
   ) async {
     final AggregateSyncOwner owner = await AggregateSyncOwner.spawn(db);
     try {
-      final (TransferableTypedData bytes, String etag) = await owner.run(
-        encodeLocalManifestCommand(kind),
-      );
+      final (TransferableTypedData bytes, String etag, BodyHistory history) =
+          await owner.run(encodeLocalManifestCommand(kind, previous));
       return HostManifestBody(
         bytes: bytes.materialize().asUint8List(),
         etag: etag,
+        history: history,
       );
     } finally {
       await owner.close();

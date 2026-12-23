@@ -369,7 +369,7 @@ Future<Map<String, Object?>> runAggregatePull(
         if (read is AggregateRemoteSnapshot) fetched = read.body;
         return read;
       },
-      pushMerged: (Uint8List body) async {
+      pushMerged: (Uint8List body, {String? heldEtag}) async {
         final AggregatePushReceipt? receipt = await remote.push(body);
         pushed = true;
         return receipt;
@@ -401,8 +401,9 @@ Future<Map<String, Object?>> runAggregatePull(
   final Uint8List body = switch (await remote.fetch()) {
     AggregateRemoteSnapshot(:final Uint8List body) => body,
     AggregateRemoteEndpointMissing() => throw _aggregateEndpointMissing(),
-    AggregateRemoteNotModified() => throw const FormatException(
-      'aggregate: 304 to an unconditional request',
+    AggregateRemoteNotModified() ||
+    AggregateRemoteDelta() => throw const FormatException(
+      'aggregate: no snapshot for an unconditional request',
     ),
   };
   // 顶层非 object 的报文体按 fromJson 同律当空快照；非法 JSON 抛 FormatException。

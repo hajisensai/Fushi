@@ -146,7 +146,7 @@ Future<void> main(List<String> args) async {
             ).syncOverClient(
               fetchRemote: ({String? ifNoneMatch}) async =>
                   AggregateRemoteSnapshot(hostBody),
-              pushMerged: (Uint8List b) async {
+              pushMerged: (Uint8List b, {String? heldEtag}) async {
                 pushedBytes = b.length;
                 return null;
               },

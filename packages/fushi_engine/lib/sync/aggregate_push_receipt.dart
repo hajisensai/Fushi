@@ -9,11 +9,16 @@
 ///   `AggregateSyncService.acceptanceToken`）。client 记住的「不收」只在标记没变时有效：
 ///   host 打开了浏览历史同步、清掉了统计墓碑、建了同名 Profile，标记就变，这些行重新推。
 ///
-/// 两样都是可选新增：缺了就回到「没有这回事」的旧行为。
+/// - **推完之后的正文**：PUT 再带上手上那份 host 正文的 ETag（`body_delta.dart` 的
+///   [kBodyDeltaHeader]），回执就附上 [AggregatePushReceipt.copy]，client 当场把副本改到
+///   推完之后的样子，下一轮直接 304——自己刚推的行不再下载一遍。
+///
+/// 全是可选新增：缺了就回到「没有这回事」的旧行为。
 library;
 
 import 'dart:convert';
 
+import 'package:fushi_engine/sync/body_delta.dart';
 import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:fushi_engine/sync/sync_channel_scope.dart';
 
@@ -29,6 +34,7 @@ final class AggregatePushReceipt {
     required this.acceptance,
     this.refusedFamilies = const <String>{},
     this.refusedRows = const <String, List<int>>{},
+    this.copy,
   });
 
   /// host 落库**之后**的收取条件标记。
@@ -41,10 +47,24 @@ final class AggregatePushReceipt {
   /// 不同（行里多了对方不认识的字段）时也指得准。
   final Map<String, List<int>> refusedRows;
 
+  /// 从 client 手上那份 host 正文改到落库之后的正文，与后者的 ETag。client 没报手上有
+  /// 哪一份、host 不认得那一份、或别处同时改了很多（见 [kReceiptCopyMaxInsert]）时没有。
+  final AggregateCopyUpdate? copy;
+
+  AggregatePushReceipt withCopy(AggregateCopyUpdate? copy) =>
+      AggregatePushReceipt(
+        acceptance: acceptance,
+        refusedFamilies: refusedFamilies,
+        refusedRows: refusedRows,
+        copy: copy,
+      );
+
   Map<String, Object?> toJson() => <String, Object?>{
     'acceptance': acceptance,
     'refusedFamilies': refusedFamilies.toList(),
     'refusedRows': refusedRows,
+    if (copy case final AggregateCopyUpdate c)
+      'copy': <String, Object?>{'etag': c.etag, 'delta': c.delta.toJson()},
   };
 
   /// 形状不对返回 null（按「host 没给回执」处理，只是下一轮多推一次）。
@@ -72,9 +92,24 @@ final class AggregatePushReceipt {
                   if (i is int) i,
               ],
       },
+      copy: switch (json['copy']) {
+        {'etag': final String etag, 'delta': final Object delta} =>
+          switch (BodyDelta.fromJson(delta)) {
+            final BodyDelta parsed => (etag: etag, delta: parsed),
+            null => null,
+          },
+        _ => null,
+      },
     );
   }
 }
+
+/// [AggregatePushReceipt.copy]。
+typedef AggregateCopyUpdate = ({String etag, BodyDelta delta});
+
+/// 回执附带的正文增量最多插入这么多字节（不算指代请求体的部分）：回执在 client 的主
+/// isolate 上解析，再多就留给下一轮 GET 的增量去带，那条路在后台解析。
+const int kReceiptCopyMaxInsert = 64 * 1024;
 
 /// [AggregateHostLedger] 的偏好键族前缀：设备本地、纯缓存、不抬 `prefs_version`。
 const String kAggregateHostLedgerPrefPrefix = 'sync_aggregate_host_ledger__';

@@ -208,7 +208,7 @@ void main() {
       fetchRemote: ({String? ifNoneMatch}) async => AggregateRemoteSnapshot(
         encodeAggregateWireJson(_peerSnapshot(sentence).toJson()),
       ),
-      pushMerged: (Uint8List body) async {
+      pushMerged: (Uint8List body, {String? heldEtag}) async {
         pushedJson = decodeAggregateWireJson(body);
         return null;
       },
@@ -252,7 +252,7 @@ void main() {
           ).toJson(),
         ),
       ),
-      pushMerged: (Uint8List body) async {
+      pushMerged: (Uint8List body, {String? heldEtag}) async {
         pushedJson = decodeAggregateWireJson(body);
         return null;
       },

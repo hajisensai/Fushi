@@ -12,8 +12,9 @@ import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/aggregate_sync_owner.dart';
 import 'package:fushi_engine/sync/aggregate_web_browser.dart';
 import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
+import 'package:fushi_engine/sync/body_delta.dart';
 import 'package:fushi_engine/sync/host_manifest_bodies.dart'
-    show HostManifestBody;
+    show HostManifestBody, HostManifestBodyCache;
 import 'package:fushi_engine/sync/http_etag.dart' show weakContentEtag;
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi_engine/sync/sync_channel_scope.dart';
@@ -132,6 +133,20 @@ final class AggregateRemoteNotModified extends AggregateRemoteRead {
 
   /// 同 [AggregateRemoteSnapshot.acceptance]。正文没变、收取条件也可能变（host 刚清掉
   /// 一块统计墓碑），所以 304 也带。
+  final String? acceptance;
+}
+
+/// host 只回了相对条件请求带去的那份副本的增量（`body_delta.dart`）。
+final class AggregateRemoteDelta extends AggregateRemoteRead {
+  const AggregateRemoteDelta(this.delta, {required this.etag, this.acceptance});
+
+  /// [BodyDelta] 的 JSON 报文体。
+  final Uint8List delta;
+
+  /// 应用增量之后那份整份正文的 ETag（应用的结果拿它核对）。
+  final String etag;
+
+  /// 同 [AggregateRemoteSnapshot.acceptance]。
   final String? acceptance;
 }
 
@@ -410,11 +425,16 @@ class AggregateSyncService {
   /// the caller to surface as "peer too old" (never a PUT into a 404).
   /// With a held copy of the host's last body ([peerSnapshotCache]) the GET is
   /// conditional: `ifNoneMatch` carries its ETag and an unchanged host answers
-  /// [AggregateRemoteNotModified] instead of the body.
+  /// [AggregateRemoteNotModified] instead of the body, or — when it still remembers
+  /// that copy — [AggregateRemoteDelta], just the rows that changed since. The delta is
+  /// applied to the held copy and checked against the whole body's ETag; anything off
+  /// falls back to an unconditional GET. Either way the fold below always sees the
+  /// host's **whole** snapshot, so a partial download never changes what is merged.
   /// [pushMerged] PUTs the rows the host is missing as a ready-encoded UTF-8 JSON
   /// body (an ordinary, just smaller, snapshot), which the host folds into its own
   /// DB (MAX / union, idempotent). It returns the host's receipt, or null when the
-  /// host gives none (old host).
+  /// host gives none (old host). `heldEtag` names the held copy so the receipt can
+  /// carry it forward over the push ([AggregatePushReceipt.copy]).
   ///
   /// HBK-AUDIT-028：传输层只搬字节；一轮里的 DB 读取、快照组装、报文体解码、折叠、
   /// 锁内重读写回、墓碑裁剪、上行判定与编码全部在同一个后台所有者
@@ -450,7 +470,11 @@ class AggregateSyncService {
   Future<AggregateLiveSyncOutcome> syncOverClient({
     required Future<AggregateRemoteRead> Function({String? ifNoneMatch})
     fetchRemote,
-    required Future<AggregatePushReceipt?> Function(Uint8List body) pushMerged,
+    required Future<AggregatePushReceipt?> Function(
+      Uint8List body, {
+      String? heldEtag,
+    })
+    pushMerged,
     bool shareStats = true,
     bool shareFavorites = true,
     bool shareWebHistory = false,
@@ -461,37 +485,16 @@ class AggregateSyncService {
 
     // 1) Fetch the host's snapshot first: a host without the endpoint answers the
     //    PUT with the same 404, so there is nothing to materialise or push.
-    final AggregateHostLedger ledger = AggregateHostLedger.decode(
+    AggregateHostLedger ledger = AggregateHostLedger.decode(
       await _db.getPrefTyped<String>(aggregateHostLedgerPrefKey(scope), ''),
     );
     final Uint8List? held = await _readHostCopy(ledger.etag);
-    final Uint8List remoteBody;
-    final String? etag;
-    final String? acceptance;
-    final bool unchanged;
-    switch (await fetchRemote(ifNoneMatch: held == null ? null : ledger.etag)) {
-      case AggregateRemoteEndpointMissing():
-        return AggregateLiveSyncOutcome.endpointMissing;
-      case final AggregateRemoteNotModified answer:
-        if (held == null) {
-          throw const FormatException(
-            'aggregate: 304 to an unconditional request',
-          );
-        }
-        remoteBody = held;
-        etag = ledger.etag;
-        acceptance = answer.acceptance;
-        unchanged = true;
-      case final AggregateRemoteSnapshot answer:
-        remoteBody = answer.body;
-        etag = answer.etag;
-        acceptance = answer.acceptance;
-        unchanged = false;
-        await _writeHostCopy(etag, remoteBody);
-    }
-    ({Set<String> families, Set<String> rows}) refusals = ledger.refusalsUnder(
-      acceptance,
+    final AggregateRemoteRead answer = await fetchRemote(
+      ifNoneMatch: held == null ? null : ledger.etag,
     );
+    if (answer is AggregateRemoteEndpointMissing) {
+      return AggregateLiveSyncOutcome.endpointMissing;
+    }
     String? settled;
     final ({bool stats, bool favorites, bool webHistory}) shares = (
       stats: shareStats,
@@ -501,6 +504,36 @@ class AggregateSyncService {
 
     final AggregateSyncOwner owner = await AggregateSyncOwner.spawn(_db);
     try {
+      final AggregateRemoteRead whole = answer is AggregateRemoteDelta
+          ? await _applyHostDelta(owner, held, answer, fetchRemote)
+          : answer;
+      final String? etag;
+      final String? acceptance;
+      final bool unchanged;
+      switch (whole) {
+        case final AggregateRemoteNotModified same:
+          if (held == null) {
+            throw const FormatException(
+              'aggregate: 304 to an unconditional request',
+            );
+          }
+          etag = ledger.etag;
+          acceptance = same.acceptance;
+          unchanged = true;
+        case final AggregateRemoteSnapshot snapshot:
+          etag = snapshot.etag;
+          acceptance = snapshot.acceptance;
+          unchanged = false;
+          ledger = await _adoptHostCopy(ledger, etag, snapshot.body);
+        case AggregateRemoteDelta():
+        case AggregateRemoteEndpointMissing():
+          throw const FormatException(
+            'aggregate: no snapshot for an unconditional request',
+          );
+      }
+      ({Set<String> families, Set<String> rows}) refusals = ledger
+          .refusalsUnder(acceptance);
+
       // 2) Materialise local state（在所有者里，结果留在那边）。
       await owner.run(
         _materializeCommand(
@@ -522,7 +555,7 @@ class AggregateSyncService {
       //    这几步在慢设备上同步跑满 5 秒 = ANR），合并结果留在那边。
       final bool applyNeeded = await owner.run(
         _planLiveCommand(
-          remoteBody,
+          whole is AggregateRemoteSnapshot ? whole.body : held!,
           stats: shareStats,
           favorites: shareFavorites,
           webHistory: shareWebHistory,
@@ -541,11 +574,22 @@ class AggregateSyncService {
       final TransferableTypedData? outgoing = await owner.run(
         _liveOutgoingBodyCommand(refusals),
       );
+      String? heldEtag = etag;
       String? acceptedUnder = acceptance;
       if (outgoing != null) {
         final AggregatePushReceipt? receipt = await pushMerged(
           outgoing.materialize().asUint8List(),
+          heldEtag: peerSnapshotCache == null ? null : etag,
         );
+        if (receipt?.copy case final AggregateCopyUpdate copy) {
+          final TransferableTypedData? after = await owner.run(
+            _advanceHostBodyCommand(copy),
+          );
+          if (after != null) {
+            await _writeHostCopy(copy.etag, after.materialize().asUint8List());
+            heldEtag = copy.etag;
+          }
+        }
         if (receipt != null) {
           acceptedUnder = receipt.acceptance;
           refusals = await owner.run(
@@ -564,7 +608,7 @@ class AggregateSyncService {
         ledger,
         AggregateHostLedger(
           // 没有副本的调用方（对比弹窗）不动副本的账。
-          etag: peerSnapshotCache == null ? ledger.etag : etag,
+          etag: peerSnapshotCache == null ? ledger.etag : heldEtag,
           acceptance: acceptedUnder,
           refusedFamilies: refusals.families,
           refusedRows: refusals.rows,
@@ -591,6 +635,47 @@ class AggregateSyncService {
   Future<void> _writeHostCopy(String? etag, Uint8List body) async =>
       peerSnapshotCache?.write(_hostCopyChannel, _hostCopyEntry(etag), body);
 
+  /// 把 host 的整份新正文 [body] 收作副本，账上**立刻**记下它的 ETag，返回新账。
+  ///
+  /// 不等这一轮走完：副本只说「host 那边是什么」，折没折进本机由每轮拿整份副本去折来保证，
+  /// 与它无关。等到最后才记的话，落库 / 推送半途失败会留下「副本是新的、账是旧的」，下一轮
+  /// 只好从头整份下载。「上次收敛」一并清掉。
+  Future<AggregateHostLedger> _adoptHostCopy(
+    AggregateHostLedger ledger,
+    String? etag,
+    Uint8List body,
+  ) async {
+    if (peerSnapshotCache == null) return ledger;
+    await _writeHostCopy(etag, body);
+    final AggregateHostLedger adopted = AggregateHostLedger(
+      etag: etag,
+      acceptance: ledger.acceptance,
+      refusedFamilies: ledger.refusedFamilies,
+      refusedRows: ledger.refusedRows,
+    );
+    await _writeHostLedger(ledger, adopted);
+    return adopted;
+  }
+
+  /// 把增量应答还原成整份快照；还原不出来（与 ETag 对不上）就不带条件再要一次整份。
+  static Future<AggregateRemoteRead> _applyHostDelta(
+    AggregateSyncOwner owner,
+    Uint8List? held,
+    AggregateRemoteDelta answer,
+    Future<AggregateRemoteRead> Function({String? ifNoneMatch}) fetchRemote,
+  ) async {
+    final TransferableTypedData? body = held == null
+        ? null
+        : await owner.run(_applyDeltaCommand(held, answer.delta, answer.etag));
+    return body == null
+        ? await fetchRemote()
+        : AggregateRemoteSnapshot(
+            body.materialize().asUint8List(),
+            etag: answer.etag,
+            acceptance: answer.acceptance,
+          );
+  }
+
   /// 只在变了时写：稳态一轮不写库。
   Future<void> _writeHostLedger(
     AggregateHostLedger before,
@@ -602,32 +687,55 @@ class AggregateSyncService {
   }
 
   /// host 侧 GET `/api/library/aggregate` 的报文体、ETag 与收取条件标记：在后台所有者里
-  /// materialize 本机快照、按许可裁剪、编码成 UTF-8 JSON（HBK-AUDIT-028：app 里 host
+  /// materialize 本机快照、按许可裁剪、编码成 UTF-8 JSON，并接着 [previous] 记变更（HBK-AUDIT-028：app 里 host
   /// 与 UI 同一个 isolate，以前组装与拷贝都在这边）。
   Future<HostManifestBody> encodeLocalWireBody({
     required bool stats,
     required bool favorites,
     required bool webHistory,
+    BodyHistory? previous,
   }) async {
     final AggregateSyncOwner owner = await AggregateSyncOwner.spawn(_db);
     try {
-      await owner.run(
-        _materializeCommand(
-          stats: stats,
-          favorites: favorites,
-          webHistory: webHistory,
-        ),
-      );
-      final (TransferableTypedData body, String etag, String acceptance) =
-          await owner.run(_encodeLocalBodyCommand(webHistory: webHistory));
-      return HostManifestBody(
-        bytes: body.materialize().asUint8List(),
-        etag: etag,
-        acceptance: acceptance,
+      return await _encodeLocalWith(
+        owner,
+        stats: stats,
+        favorites: favorites,
+        webHistory: webHistory,
+        previous: previous,
       );
     } finally {
       await owner.close();
     }
+  }
+
+  static Future<HostManifestBody> _encodeLocalWith(
+    AggregateSyncOwner owner, {
+    required bool stats,
+    required bool favorites,
+    required bool webHistory,
+    required BodyHistory? previous,
+  }) async {
+    await owner.run(
+      _materializeCommand(
+        stats: stats,
+        favorites: favorites,
+        webHistory: webHistory,
+      ),
+    );
+    final (
+      TransferableTypedData body,
+      String acceptance,
+      BodyHistory history,
+    ) = await owner.run(
+      _encodeLocalBodyCommand(webHistory: webHistory, previous: previous),
+    );
+    return HostManifestBody(
+      bytes: body.materialize().asUint8List(),
+      etag: history.etag,
+      acceptance: acceptance,
+      history: history,
+    );
   }
 
   /// host 侧 PUT `/api/library/aggregate`：把 client 上报的报文体折进本机 DB
@@ -653,24 +761,49 @@ class AggregateSyncService {
 
   /// [applyWireBody]，并回执这次推来的哪些行没收（[receiptFor]）；报文体不合法返回
   /// null。回执在写锁外、落库之后现算，只多读一次本机快照。
+  ///
+  /// [copyFor]：client 手上那份正文的 ETag 与本机聚合正文的缓存。给了就把落库之后的正文
+  /// 经那份缓存算出来（用同一个所有者、同一份快照），回执附上两者之间的增量；client 刚推
+  /// 的行指代请求体，不再发回。缓存已经是新的（别的请求先算了）就不附，client 下一轮自己拿。
   Future<AggregatePushReceipt?> applyWireBodyWithReceipt(
     Uint8List body, {
     required bool stats,
     required bool favorites,
     required bool webHistory,
+    ({String etag, HostManifestBodyCache bodies})? copyFor,
   }) => _applyWireBody<AggregatePushReceipt?>(
     body,
     stats: stats,
     favorites: favorites,
     webHistory: webHistory,
     rejected: null,
-    accepted: (AggregateSyncOwner owner) => owner.run(
-      _receiptCommand(
-        stats: stats,
-        favorites: favorites,
-        webHistory: webHistory,
-      ),
-    ),
+    accepted: (AggregateSyncOwner owner) async {
+      bool encodedHere = false;
+      if (copyFor != null) {
+        await copyFor.bodies.get(
+          via: (BodyHistory? previous) async {
+            final HostManifestBody made = await _encodeLocalWith(
+              owner,
+              stats: stats,
+              favorites: favorites,
+              // 缓存给所有人用：按此刻的设置裁，不用这次请求开头读的那个值。
+              webHistory: await readWebHistorySyncEnabled(_db),
+              previous: previous,
+            );
+            encodedHere = true;
+            return made;
+          },
+        );
+      }
+      return owner.run(
+        _receiptCommand(
+          stats: stats,
+          favorites: favorites,
+          webHistory: webHistory,
+          heldEtag: encodedHere ? copyFor!.etag : null,
+        ),
+      );
+    },
   );
 
   Future<R> _applyWireBody<R>(
@@ -738,17 +871,49 @@ class AggregateSyncService {
     );
   };
 
-  static AggregateOwnerCommand<(TransferableTypedData, String, String)>
-  _encodeLocalBodyCommand({required bool webHistory}) =>
-      (AggregateOwnerContext context) async {
-        final _OwnerRound round = _round(context);
-        final Uint8List body = encodeAggregateWireJson(round.local.toJson());
-        return (
-          _transferable(body),
-          weakContentEtag(body),
-          await round.service.acceptanceToken(webHistory: webHistory),
-        );
-      };
+  static AggregateOwnerCommand<(TransferableTypedData, String, BodyHistory)>
+  _encodeLocalBodyCommand({
+    required bool webHistory,
+    required BodyHistory? previous,
+  }) => (AggregateOwnerContext context) async {
+    final _OwnerRound round = _round(context);
+    final Uint8List body = round.hostBody = encodeAggregateWireJson(
+      round.local.toJson(),
+    );
+    final BodyHistory history = round.hostHistory = BodyHistory.record(
+      previous,
+      body,
+      weakContentEtag(body),
+    );
+    return (
+      _transferable(body),
+      await round.service.acceptanceToken(webHistory: webHistory),
+      history,
+    );
+  };
+
+  /// client：把增量用到副本 [held] 上，交回整份正文；步骤或结果的 ETag 对不上返回 null。
+  static AggregateOwnerCommand<TransferableTypedData?> _applyDeltaCommand(
+    Uint8List held,
+    Uint8List delta,
+    String etag,
+  ) => (AggregateOwnerContext context) {
+    final Uint8List? body = BodyDelta.decode(delta)?.apply(held, etag: etag);
+    return body == null ? null : _transferable(body);
+  };
+
+  /// client：按回执把这一轮的 host 正文推进到落库之后；对不上返回 null（副本留着旧的）。
+  static AggregateOwnerCommand<TransferableTypedData?> _advanceHostBodyCommand(
+    AggregateCopyUpdate copy,
+  ) => (AggregateOwnerContext context) {
+    final _OwnerRound round = _round(context);
+    final Uint8List? body = copy.delta.apply(
+      round.hostBody!,
+      etag: copy.etag,
+      pushed: round.outgoingBody,
+    );
+    return body == null ? null : _transferable(body);
+  };
 
   /// 走完一轮后要记下的 [AggregateHostLedger.settled]。
   ///
@@ -787,18 +952,32 @@ class AggregateSyncService {
     required bool stats,
     required bool favorites,
     required bool webHistory,
+    required String? heldEtag,
   }) => (AggregateOwnerContext context) async {
     final _OwnerRound round = _round(context);
-    return receiptFor(
+    final AggregatePushReceipt receipt = receiptFor(
       wire: round.incomingWire!,
       taken: round.incoming!,
-      host: (await round.service.materializeLocalSnapshot()).select(
-        stats: stats,
-        favorites: favorites,
-        webHistory: webHistory,
-      ),
+      host: heldEtag != null
+          // 正文刚由这个所有者从落库之后的库组装出来，用同一份。
+          ? round.local
+          : (await round.service.materializeLocalSnapshot()).select(
+              stats: stats,
+              favorites: favorites,
+              webHistory: webHistory,
+            ),
       acceptance: await round.service.acceptanceToken(webHistory: webHistory),
     );
+    if (heldEtag == null) return receipt;
+    final BodyDelta? delta = round.hostHistory!.deltaFrom(
+      heldEtag,
+      round.hostBody!,
+      pushed: round.incomingBody,
+      maxInsert: kReceiptCopyMaxInsert,
+    );
+    return delta == null
+        ? receipt
+        : receipt.withCopy((etag: round.hostHistory!.etag, delta: delta));
   };
 
   /// 把回执里的下标换成刚推的那些行的摘要；[keepKnown]（host 的收取条件没变）时连同这
@@ -832,6 +1011,7 @@ class AggregateSyncService {
     required bool webHistory,
   }) => (AggregateOwnerContext context) {
     final _OwnerRound round = _round(context);
+    round.hostBody = remoteBody;
     final AggregateFoldPlan plan = planLiveFold(
       local: round.local,
       remoteBody: remoteBody,
@@ -908,9 +1088,10 @@ class AggregateSyncService {
         return true;
       },
     );
-    return delta == null
-        ? null
-        : _transferable(encodeAggregateWireJson(delta.toJson()));
+    if (delta == null) return null;
+    return _transferable(
+      round.outgoingBody = encodeAggregateWireJson(delta.toJson()),
+    );
   };
 
   static AggregateOwnerCommand<String?> _cloudOutgoingHashCommand() =>
@@ -947,6 +1128,7 @@ class AggregateSyncService {
     if (json is! Map<String, Object?>) return false;
     // fromJson 容错：未知高版本 / 缺字段 / 坏行降级为空或跳过，绝不抛。
     _round(context)
+      ..incomingBody = body
       ..incomingWire = json
       ..incoming = _peerSnapshot(
         json,
@@ -2589,8 +2771,14 @@ final class _OwnerRound {
   /// 互联通道：host 快照（裁剪后），上行只推它缺的差集。
   AggregateSnapshot? peer;
 
-  /// 云通道：待上传的快照报文体（哈希判定要上传时才取回调用方）。
+  /// 待上行的报文体。云通道：哈希判定要上传时才取回调用方；互联通道：host 的回执按它的
+  /// 区间指代行（[AggregatePushReceipt.copy]）。
   Uint8List? outgoingBody;
+
+  /// host 的聚合正文。client 一侧是这一轮折叠用的那份；host 一侧是刚组装出来的，连同它的
+  /// 变更记录 [hostHistory]。
+  Uint8List? hostBody;
+  BodyHistory? hostHistory;
 
   /// 互联通道：这一轮实际要推的行，与因 host 说过不收而留下没推的（家族 / 行摘要）。
   AggregateSnapshot? pushed;
@@ -2599,5 +2787,6 @@ final class _OwnerRound {
 
   /// host PUT：解码并裁剪好的对端快照，与它的原始 JSON（回执按请求体里的下标指行）。
   AggregateSnapshot? incoming;
+  Uint8List? incomingBody;
   Map<String, Object?>? incomingWire;
 }

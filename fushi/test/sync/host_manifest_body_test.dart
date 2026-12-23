@@ -7,6 +7,7 @@ import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/body_delta.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/collection_sync_engine.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
@@ -364,7 +365,7 @@ void main() {
       int computes = 0;
       final HostManifestBodyCache cache = HostManifestBodyCache(
         invalidations: () => updates.stream,
-        compute: () async {
+        compute: (BodyHistory? _) async {
           computes++;
           await Future<void>.delayed(Duration.zero);
           return body('v$computes');
@@ -394,7 +395,7 @@ void main() {
       int computes = 0;
       final HostManifestBodyCache cache = HostManifestBodyCache(
         invalidations: () => updates.stream,
-        compute: () async {
+        compute: (BodyHistory? _) async {
           computes++;
           if (computes == 1) await gate.future;
           return body('v$computes');
@@ -421,7 +422,7 @@ void main() {
       int projections = 0;
       final HostManifestBodyCache cache = HostManifestBodyCache(
         invalidations: () => updates.stream,
-        compute: () async {
+        compute: (BodyHistory? _) async {
           computes++;
           return body('v$computes:$state');
         },
@@ -468,7 +469,7 @@ void main() {
       int computes = 0;
       final HostManifestBodyCache cache = HostManifestBodyCache(
         invalidations: () => updates.stream,
-        compute: () async {
+        compute: (BodyHistory? _) async {
           computes++;
           if (computes == 1) await gate.future;
           return body('v$computes');
@@ -495,7 +496,7 @@ void main() {
       Completer<void>? gate;
       final HostManifestBodyCache cache = HostManifestBodyCache.stamped(
         stamp: () async => '$stamp',
-        compute: () async {
+        compute: (BodyHistory? _) async {
           computes++;
           final String text = 'v$computes';
           await gate?.future;

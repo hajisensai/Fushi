@@ -81,7 +81,7 @@ void main() {
       () => AggregateSyncService(db).syncOverClient(
         fetchRemote: ({String? ifNoneMatch}) async =>
             AggregateRemoteSnapshot(hostBody),
-        pushMerged: (Uint8List body) async {
+        pushMerged: (Uint8List body, {String? heldEtag}) async {
           pushed.add(body);
           return null;
         },
@@ -126,7 +126,7 @@ void main() {
           ).syncOverClient(
             fetchRemote: ({String? ifNoneMatch}) async =>
                 AggregateRemoteSnapshot(same),
-            pushMerged: (Uint8List _) async {
+            pushMerged: (Uint8List _, {String? heldEtag}) async {
               pushes++;
               return null;
             },
@@ -151,7 +151,7 @@ void main() {
       outcome = await AggregateSyncService(db).syncOverClient(
         fetchRemote: ({String? ifNoneMatch}) async =>
             const AggregateRemoteEndpointMissing(),
-        pushMerged: (Uint8List body) async {
+        pushMerged: (Uint8List body, {String? heldEtag}) async {
           pushed.add(body);
           return null;
         },
@@ -192,7 +192,7 @@ void main() {
           ).syncOverClient(
             fetchRemote: ({String? ifNoneMatch}) async =>
                 AggregateRemoteSnapshot(hostBody),
-            pushMerged: (Uint8List _) async => null,
+            pushMerged: (Uint8List _, {String? heldEtag}) async => null,
           ),
     );
     expect(callerWork, isEmpty);
@@ -379,7 +379,7 @@ void main() {
     await AggregateSyncService(db).syncOverClient(
       fetchRemote: ({String? ifNoneMatch}) async =>
           AggregateRemoteSnapshot(hostBody),
-      pushMerged: (Uint8List body) async => null,
+      pushMerged: (Uint8List body, {String? heldEtag}) async => null,
     );
     expect(await _miningCount(db, '2026-10-21'), 2, reason: '确实在后台写了库');
     await notified;

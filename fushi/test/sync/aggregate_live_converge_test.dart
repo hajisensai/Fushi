@@ -163,7 +163,7 @@ Future<AggregateSnapshot?> _round(
         encodeAggregateWireJson(hostWire?.call(json) ?? json),
       );
     },
-    pushMerged: (Uint8List body) async {
+    pushMerged: (Uint8List body, {String? heldEtag}) async {
       if (failPut) throw StateError('PUT failed');
       pushed = decodeAggregateWireSnapshot(body);
       await beforeHostFold?.call();

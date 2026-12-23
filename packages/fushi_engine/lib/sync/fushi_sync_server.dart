@@ -66,6 +66,7 @@ import 'package:fushi_engine/sync/host_manifest_bodies.dart';
 import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
 import 'package:fushi_engine/sync/sync_manifest_codec.dart'
     show CanonicalJsonManifest;
+import 'package:fushi_engine/sync/body_delta.dart';
 import 'package:fushi_engine/sync/http_etag.dart';
 import 'package:fushi_engine/sync/host_request_observer.dart';
 import 'package:fushi_engine/sync/pdf_sync_package.dart'
@@ -185,6 +186,57 @@ Future<List<int>> _gzipInIsolate(Uint8List plain) =>
 /// 在一次性 isolate 里算 [plain] 的内容 ETag；顶层函数的理由同 [_gzipInIsolate]。
 Future<String> _etagInIsolate(Uint8List plain) =>
     runIsolateWithRoots(() => weakContentEtag(plain), debugName: 'json-etag');
+
+/// [plain] 的内容 ETag 与接在 [previous] 之后的变更记录，在一次性 isolate 里算。
+Future<(String, BodyHistory)> _recordInIsolate(
+  Uint8List plain,
+  BodyHistory? previous,
+) => runIsolateWithRoots(() {
+  final String etag = weakContentEtag(plain);
+  return (etag, BodyHistory.record(previous, plain, etag));
+}, debugName: 'json-history');
+
+/// 增量要插入的字节超过这个数就放到一次性 isolate 里拼（同 [_kGzipOffloadMinBytes]）。
+const int _kDeltaInlineMaxInsert = 64 * 1024;
+
+Future<Uint8List?> _deltaInIsolate(
+  BodyHistory history,
+  String base,
+  Uint8List body,
+) => runIsolateWithRoots(
+  () => _encodeDelta(history.deltaFrom(base, body)),
+  debugName: 'json-delta',
+);
+
+Uint8List? _encodeDelta(BodyDelta? delta) =>
+    delta == null ? null : utf8.encode(jsonEncode(delta.toJson()));
+
+/// 正文 [body] 该怎么发给 [request]：它报了一份 [history] 认得的旧正文、增量又更小，就发
+/// 增量（附应答头 [kBodyDeltaHeader]），否则发整份。
+Future<(Uint8List, Map<String, String>)> _deltaOrWhole(
+  shelf.Request request,
+  Uint8List body,
+  BodyHistory? history,
+) async {
+  final String? base = request.headers[kBodyDeltaHeader];
+  if (base == null || history == null || !history.knows(base)) {
+    return (body, const <String, String>{});
+  }
+  final Uint8List? delta =
+      _encodeDelta(
+        history.deltaFrom(
+          base,
+          body,
+          maxInsert: min(_kDeltaInlineMaxInsert, body.length ~/ 2),
+        ),
+      ) ??
+      (body.length ~/ 2 > _kDeltaInlineMaxInsert
+          ? await _deltaInIsolate(history, base, body)
+          : null);
+  return delta == null || delta.length >= body.length
+      ? (body, const <String, String>{})
+      : (delta, <String, String>{kBodyDeltaHeader: base});
+}
 
 /// 请求上下文里标记信任区的键：P2P 隧道监听口进来的请求为 `'p2p'`。
 const String kFushiRequestZone = 'fushi.zone';
@@ -1528,9 +1580,17 @@ class FushiSyncServer {
         final BytesBuilder read = BytesBuilder(copy: false);
         await response.read().forEach(read.add);
         final Uint8List body = read.takeBytes();
-        final String etag = body.length >= _kGzipOffloadMinBytes
-            ? await _etagInIsolate(body)
-            : weakContentEtag(body);
+        final BodyHistory? history;
+        final String etag;
+        if (body.length >= kBodyDeltaMinBytes &&
+            request.headers.containsKey(kBodyDeltaHeader)) {
+          (etag, history) = await _recordJsonBody('${request.url}', body);
+        } else {
+          history = null;
+          etag = body.length >= _kGzipOffloadMinBytes
+              ? await _etagInIsolate(body)
+              : weakContentEtag(body);
+        }
         final Map<String, String> conditional = <String, String>{
           'ETag': etag,
           // 允许对端缓存，但每次都要带 ETag 回来问（内容随时会变）。
@@ -1545,8 +1605,41 @@ class FushiSyncServer {
             },
           );
         }
-        return response.change(headers: conditional, body: body);
+        final (Uint8List bytes, Map<String, String> delta) =
+            await _deltaOrWhole(request, body, history);
+        return response.change(
+          headers: <String, String>{
+            ...conditional,
+            ...delta,
+            if (headers.containsKey('content-length'))
+              'Content-Length': '${bytes.length}',
+          },
+          body: bytes,
+        );
       };
+
+  /// [_conditionalJsonMiddleware] 管的大正文的变更记录，键是路径 + 查询串，最近用过的在后。
+  /// 没有清单缓存可以挂，单独留着；只有哈希，不留正文。
+  final Map<String, BodyHistory> _jsonHistories = <String, BodyHistory>{};
+
+  static const int _jsonHistoriesMax = 32;
+
+  Future<(String, BodyHistory)> _recordJsonBody(
+    String route,
+    Uint8List body,
+  ) async {
+    final (String, BodyHistory) made = await _recordInIsolate(
+      body,
+      _jsonHistories[route],
+    );
+    _jsonHistories
+      ..remove(route)
+      ..[route] = made.$2;
+    if (_jsonHistories.length > _jsonHistoriesMax) {
+      _jsonHistories.remove(_jsonHistories.keys.first);
+    }
+    return made;
+  }
 
   /// gzip 压缩 JSON/XML 文本响应（`Accept-Encoding: gzip` 内容协商）。
   ///

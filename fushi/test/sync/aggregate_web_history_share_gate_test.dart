@@ -88,7 +88,7 @@ void main() {
             ).toJson(),
           ),
         ),
-        pushMerged: (Uint8List body) async {
+        pushMerged: (Uint8List body, {String? heldEtag}) async {
           pushed = (decodeAggregateWireJson(body)! as Map<Object?, Object?>)
               .cast<String, Object?>();
           return null;
@@ -130,7 +130,7 @@ void main() {
         fetchRemote: ({String? ifNoneMatch}) async => AggregateRemoteSnapshot(
           encodeAggregateWireJson(const AggregateSnapshot().toJson()),
         ),
-        pushMerged: (Uint8List body) async {
+        pushMerged: (Uint8List body, {String? heldEtag}) async {
           pushed = (decodeAggregateWireJson(body)! as Map<Object?, Object?>)
               .cast<String, Object?>();
           return null;
