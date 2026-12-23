@@ -287,6 +287,24 @@ abstract final class MangaWebViewEnvironment {
   }
 }
 
+/// [controller] 那张 WebView 实际发出的 UA（`navigator.userAgent`）；读不到为 null。
+///
+/// 从 WebView 导出 cookie、或带着它的 cookie 发请求时必须一起取（见
+/// `MangaCookie.userAgent`）。
+Future<String?> readWebViewUserAgent(InAppWebViewController? controller) async {
+  if (controller == null) return null;
+  try {
+    final Object? value = await controller.evaluateJavascript(
+      source: 'navigator.userAgent',
+    );
+    final String userAgent = value is String ? value.trim() : '';
+    return userAgent.isEmpty ? null : userAgent;
+  } on Object {
+    // 页面正在换 / WebView 已销毁。
+    return null;
+  }
+}
+
 /// 一份建好的共享环境与它的目录 / 参数（窗口宿主档照抄这两样建自己的环境对象）。
 class _SharedEnvironment {
   const _SharedEnvironment({

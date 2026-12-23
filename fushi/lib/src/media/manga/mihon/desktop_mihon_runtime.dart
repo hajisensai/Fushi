@@ -155,12 +155,9 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
   /// 各不相同），按 baseUrl 筛会把只作用在登录子域上的会话 cookie 整个丢掉。域
   /// 匹配由 sidecar 那边的 okhttp jar 按每个实际请求 URL 去做。
   ///
-  /// 刻意**不设源的 UA**：本轮桌面端不做 Cloudflare 解题（sidecar 的
-  /// `CloudflareInterceptor` 是空壳），没有「clearance 绑定 UA」的约束，改写只会
-  /// 平白破坏自设 UA 的源。注意这条**只有在 sidecar 改成读专用头之后才成立**——
-  /// 在那之前，`dart:io` 无条件带上的 `User-Agent: Dart/x.y (dart:io)` 会被当成
-  /// 源的 UA 全局写下去。将来补解题时，UA 必须与 cookie 一起作为「登录身份」整体
-  /// 存取，而不是在这里单独塞一个默认值。
+  /// UA 不在这里单独设：它是 cookie 的一部分（[MangaCookie.userAgent]），随载荷一起
+  /// 过去。sidecar 只在请求带着 `cf_clearance` 时换成解题浏览器的 UA
+  /// （`ClearanceUserAgentInterceptor`），其余请求保持源自己选的 UA。
   Future<Map<String, String>> _headersFor(
     Map<String, String> headers,
     MihonSource? source,
@@ -237,10 +234,10 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
 
   /// 在宿主的浏览器里解 Cloudflare 挑战，把拿到的整站 cookie 写进 [_cookies]。
   ///
-  /// 解题页要用 sidecar **实际发出**的 UA 打开被拦的地址（都由 sidecar 随错误报
-  /// 回来）：`cf_clearance` 绑定 UA，浏览器换个 UA 拿到的 cookie 交给 sidecar 会
-  /// 被 Cloudflare 原地拒掉，表现为「验证完了还是 403」。写进的是同一个 jar 实例，
-  /// 下一次调用 [_headersFor] 就会把新 cookie 注入 sidecar，不需要重启子进程。
+  /// [userAgent]（sidecar 发出的 UA）在桌面用不上：`cf_clearance` 只认解题浏览器
+  /// 自己的 UA，浏览器冒充不了别的引擎（BUG-6371），所以是 sidecar 改用浏览器的。
+  /// 写进的是同一个 jar 实例，下一次调用 [_headersFor] 就会把新 cookie 与 UA 注入
+  /// sidecar，不需要重启子进程。
   @override
   Future<void> solveCloudflare(Uri uri, {String? userAgent}) async {
     final MihonCloudflareResolver? resolver = MihonCloudflareGate.resolver;
@@ -250,7 +247,7 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
         'No browser is available to solve the verification',
       );
     }
-    final bool solved = await resolver(uri, userAgent ?? '', _cookies);
+    final bool solved = await resolver(uri, _cookies);
     if (!solved) {
       throw const MihonRuntimeException(
         'CHALLENGE_CANCELLED',
@@ -804,8 +801,7 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
             'M-Extension-Server has not received this extension APK yet',
       );
     }
-    // sidecar 的 CloudflareInterceptor 认出了拦截页：把被拦 URL 与实际发出的 UA
-    // 原样带上，解题页要用同一个 UA 打开同一个地址，cf_clearance 才对得上。
+    // sidecar 的 CloudflareInterceptor 认出了拦截页：带上被拦 URL 给解题页打开。
     if (kind == 'cloudflare') {
       final Uri? challengeUrl = Uri.tryParse(
         error['challengeUrl']?.toString() ?? '',

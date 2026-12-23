@@ -136,7 +136,7 @@ class MihonWebLoginPage extends StatefulWidget {
     this.environmentFactory,
     this.openExternal,
     this.cookieWriter,
-    this.userAgent,
+    this.userAgentReader,
     this.browserImportAvailable = true,
     super.key,
   });
@@ -152,11 +152,11 @@ class MihonWebLoginPage extends StatefulWidget {
   /// jar（出站桥直接读，见 `lnreader_web_login.dart`）。
   final MangaCookieJar? jar;
 
-  /// 登录页 WebView 的 UA；null = 平台默认。
+  /// 测试注入：默认读这张 WebView 的 `navigator.userAgent`。
   ///
-  /// 小说源的请求由宿主桥按固定 UA 发出，站点把会话（以及顺手解掉的
-  /// `cf_clearance`）绑在 UA 上时，登录页必须用同一个 UA，导出的会话桥才用得上。
-  final String? userAgent;
+  /// 登录页一律用浏览器自己的 UA，导出时随 cookie 存下（[MangaCookie.userAgent]）：
+  /// 站点把会话（以及顺手解掉的 `cf_clearance`）绑在 UA 上时，之后的请求照它发。
+  final Future<String?> Function()? userAgentReader;
 
   /// 是否给「从浏览器导入」（仅在 [jar] 非空时有意义）。Fushi 浏览器扩展只在桌面，
   /// 移动端持有 jar 的调用方（小说源）按 `browserExtensionSupportedOn` 传 false。
@@ -353,11 +353,18 @@ class _MihonWebLoginPageState extends State<MihonWebLoginPage> {
   /// 把浏览器里的整站 cookie 导出到 jar；返回导出条数。
   Future<int> _export(MangaCookieJar jar) async {
     final String host = widget.baseUrl.host;
+    final String? userAgent =
+        await (widget.userAgentReader?.call() ??
+            readWebViewUserAgent(_controller));
     final Map<String, MangaCookie> deduped = <String, MangaCookie>{};
     for (final Uri origin in _visited) {
       final List<Cookie> cookies = await _readCookies(WebUri.uri(origin));
       for (final Cookie cookie in cookies) {
-        final MangaCookie? mapped = _toJarCookie(cookie, origin.host, host);
+        final MangaCookie? mapped = _toJarCookie(
+          cookie,
+          origin.host,
+          host,
+        )?.withUserAgent(userAgent);
         if (mapped == null) continue;
         // 按 (name, domain) 去重，**不是**只按 name：同名 cookie 在登录子域与
         // 内容域上取值不同是常态，只按 name 去重会让其中一份把另一份挤掉，而
@@ -637,7 +644,6 @@ class _MihonWebLoginPageState extends State<MihonWebLoginPage> {
         initialSettings: InAppWebViewSettings(
           javaScriptEnabled: true,
           sharedCookiesEnabled: true,
-          userAgent: widget.userAgent ?? '',
         ),
         onWebViewCreated: (InAppWebViewController controller) {
           if (mounted) setState(() => _controller = controller);

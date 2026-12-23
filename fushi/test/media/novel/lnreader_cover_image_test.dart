@@ -100,6 +100,7 @@ void main() {
           value: 'token',
           domain: 'img.example',
           path: '/',
+          userAgent: 'WebKit/1',
         ),
       ]);
       final LnReaderCloudflare cloudflare = LnReaderCloudflare(jar);
@@ -121,6 +122,22 @@ void main() {
         cloudflare: cloudflare,
       );
       expect(own['cookie'], 'a=b');
+      expect(own['User-Agent'], LnReaderFetchBridge.defaultUserAgent);
+      // BUG-6371：放行 cookie 与解题浏览器的 UA 成对发，插件自选的 UA 让位。
+      final Map<String, String> chosen = lnReaderImageHeaders(
+        uri: uri,
+        pluginHeaders: const <String, String>{'user-agent': 'PluginUA/1'},
+        cloudflare: cloudflare,
+      );
+      expect(
+        chosen.entries
+            .where(
+              (MapEntry<String, String> e) =>
+                  e.key.toLowerCase() == 'user-agent',
+            )
+            .map((MapEntry<String, String> e) => e.value),
+        <String>['WebKit/1'],
+      );
       expect(own.containsKey('Cookie'), isFalse);
     });
   });

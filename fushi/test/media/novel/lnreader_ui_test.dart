@@ -643,7 +643,6 @@ void main() {
 
   LnReaderCloudflareChallenge challenge() => LnReaderCloudflareChallenge(
     url: Uri.parse('https://syosetu.example/rank'),
-    userAgent: 'PluginUA/1',
   );
 
   const ValueKey<String> verifyKey = ValueKey<String>(
@@ -711,7 +710,6 @@ void main() {
     await tester.tap(find.byKey(verifyKey));
     await tester.pumpAndSettle();
     expect(opened?.url.toString(), 'https://syosetu.example/rank');
-    expect(opened?.userAgent, 'PluginUA/1');
     await tester.tap(find.text('solved'));
     await tester.pumpAndSettle();
     expect(reloads, 1);

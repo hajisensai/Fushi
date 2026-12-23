@@ -1,13 +1,9 @@
 import 'package:fushi/src/media/manga/cookie/manga_cookie_jar.dart';
 
-/// 在浏览器里解 Cloudflare 挑战并把整站 cookie 写进 [jar]；返回 true 表示拿到了
+/// 在浏览器里解 Cloudflare 挑战并把整站 cookie 连同浏览器 UA 写进 [jar]；返回 true 表示拿到了
 /// 新的 `cf_clearance`，false 表示用户关掉了页面或 navigator 还没就绪。
 typedef MihonCloudflareResolver =
-    Future<bool> Function(
-      Uri challengeUrl,
-      String userAgent,
-      MangaCookieJar jar,
-    );
+    Future<bool> Function(Uri challengeUrl, MangaCookieJar jar);
 
 /// 桌面 Mihon 运行时与 UI 层的接线点。
 ///

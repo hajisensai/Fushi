@@ -44,9 +44,14 @@ typedef WebNovelChapterContent = ({
 });
 
 /// 取一张正文图（测试缝；生产 = [fetchWebNovelImage]）。取不到返回 null（正文里
-/// 留缺图占位，书照样生成，阅读器打开时提示并补取）。
+/// 留缺图占位，书照样生成，阅读器打开时提示并补取）。`userAgent` 是给出 cookie 的那个
+/// 浏览器的 UA（null = 不知道）。
 typedef WebNovelImageFetch =
-    Future<Uint8List?> Function(Uri url, {required Uri referer});
+    Future<Uint8List?> Function(
+      Uri url, {
+      required Uri referer,
+      required String? userAgent,
+    });
 
 /// 网页小说书的 EPUB 标识（`dc:identifier`）。
 String webNovelBookIdentifier(String workKey) => 'web-novel:$workKey';
@@ -151,7 +156,11 @@ class WebNovelLibrary {
   /// 把一页的提取结果落成可写进书的内容：按序号取正文图（带 Referer / 站点 cookie，
   /// 走全局代理），占位 src 换成书内文件名；取不到的图换成缺图占位（记下原图地址
   /// 与引用页，阅读器打开时提示并补取，见 [WebNovelChapterLoader.retryMissingImages]）。
-  Future<WebNovelChapterContent> materialize(WebArticle article) async {
+  /// [userAgent] 是显示这一页的浏览器的 UA。
+  Future<WebNovelChapterContent> materialize(
+    WebArticle article, {
+    required String? userAgent,
+  }) async {
     String xhtml = article.xhtml;
     final List<LnReaderEpubImage> images = <LnReaderEpubImage>[];
     final Uri referer = Uri.parse(article.url);
@@ -161,6 +170,7 @@ class WebNovelLibrary {
       final LnReaderEpubImage? image = await _fetchInto(
         source,
         referer: referer,
+        userAgent: userAgent,
       );
       if (image == null) {
         xhtml = replaceLnReaderImageWithMissingMarker(
@@ -183,20 +193,26 @@ class WebNovelLibrary {
   Future<LnReaderEpubImage?> fetchMissingImage(
     LnReaderMissingImage image, {
     required String fallbackReferer,
+    required String? userAgent,
   }) {
     final Uri? referer = Uri.tryParse(image.referer ?? fallbackReferer);
     if (referer == null) return Future<LnReaderEpubImage?>.value();
-    return _fetchInto(image.url, referer: referer);
+    return _fetchInto(image.url, referer: referer, userAgent: userAgent);
   }
 
   /// 取 [source] 这张图、嗅探格式、定书内文件名；取不到 / 不是图片返回 null。
   Future<LnReaderEpubImage?> _fetchInto(
     String source, {
     required Uri referer,
+    required String? userAgent,
   }) async {
     final Uri? url = Uri.tryParse(source);
     if (url == null) return null;
-    final Uint8List? bytes = await _fetchImage(url, referer: referer);
+    final Uint8List? bytes = await _fetchImage(
+      url,
+      referer: referer,
+      userAgent: userAgent,
+    );
     if (bytes == null) return null;
     final String? mediaType = sniffLnReaderImageMediaType(bytes);
     if (mediaType == null) return null;
@@ -524,9 +540,14 @@ _LoadedChapterLookup _loadedChapterLookup(
   };
 }
 
-/// 生产取图：带页面 Referer 与该站 cookie（与浏览器同一份），走全局代理；重定向
+/// 生产取图：带页面 Referer、该站 cookie 与 [userAgent]（与浏览器同一份：cookie 和 UA
+/// 要成对发，见 `MangaCookie.userAgent`），走全局代理；重定向
 /// 手动跟、每一跳过本机判据（正文图 URL 是页面给的不可信数据）。
-Future<Uint8List?> fetchWebNovelImage(Uri url, {required Uri referer}) async {
+Future<Uint8List?> fetchWebNovelImage(
+  Uri url, {
+  required Uri referer,
+  required String? userAgent,
+}) async {
   final HttpClient client = createAppHttpClient();
   // 名字层判据挡不住解析到本机的外部域名：建连接时按解析后的地址再判一次。
   guardLnReaderConnections(client);
@@ -556,7 +577,10 @@ Future<Uint8List?> fetchWebNovelImage(Uri url, {required Uri referer}) async {
           .timeout(const Duration(seconds: 30));
       request.followRedirects = false;
       request.headers
-        ..set(HttpHeaders.userAgentHeader, LnReaderFetchBridge.defaultUserAgent)
+        ..set(
+          HttpHeaders.userAgentHeader,
+          userAgent ?? LnReaderFetchBridge.defaultUserAgent,
+        )
         ..set(HttpHeaders.acceptHeader, 'image/*,*/*;q=0.8')
         ..set(HttpHeaders.refererHeader, referer.toString());
       if (cookieHeader != null && hop == 0) {
@@ -727,6 +751,7 @@ class WebNovelChapterLoader extends SerialOnlineNovelChapterLoader
     }
     final WebNovelChapterContent content = await library.materialize(
       ingest.article,
+      userAgent: page.userAgent,
     );
     // 取页 / 取图要等网络，这期间书行可能被别处改过（浏览器里又并进了一章、开书
     // 补了占位）：提交进按书的提交锁，锁内以当前书行为准（HBK-AUDIT-034）。
@@ -884,6 +909,8 @@ class WebNovelChapterLoader extends SerialOnlineNovelChapterLoader
         remaining: (await missingImages(index)).count,
       );
     }
+    // 惰性：真有图要补才去问浏览器，一轮只问一次。
+    late final Future<String?> userAgent = fetcher.userAgent();
     return retryChapterMissingImages(
       index: index,
       extractDir: extractDir,
@@ -899,6 +926,7 @@ class WebNovelChapterLoader extends SerialOnlineNovelChapterLoader
             final LnReaderEpubImage? fetched = await library.fetchMissingImage(
               image,
               fallbackReferer: chapterUrl,
+              userAgent: await userAgent,
             );
             if (fetched == null) {
               onFailure(Uri.tryParse(image.url)?.host ?? 'invalid url');

@@ -141,6 +141,14 @@ WPE 的按键经 Flutter 转发：只有 `CustomPlatformView` 的 `_focusNode` �
   （无视图返回 false）。Windows / Android / macOS 在 method channel 上答同名方法；app 只经
   `fushi/lib/src/webview/webview_keyboard_focus.dart` 调用。
 
+### HTTP 错误上报（BUG-6372，2026-12-22）
+
+- `in_app_webview.cc` `OnDecidePolicy`：响应状态码 ≥ 400 时发 `onReceivedHttpError`（主框架与 iframe，
+  带 `isForMainFrame`、响应头），在 `onNavigationResponse` 之前，与 Apple 实现同一时机。上游只声明了
+  这个事件，没有调用点。
+- 仍没有调用点的事件列在守卫 `fushi/test/build/linux_webview_unsent_events_guard_test.dart`，只减不增。
+- 实机测试：`fushi/integration_test/linux_webview_http_error_itest.dart`。
+
 ## 升级
 
 上游发正式版且本仓整体升到 `flutter_inappwebview` 6.2+ / 接口 1.4 时，删掉本目录，改回
