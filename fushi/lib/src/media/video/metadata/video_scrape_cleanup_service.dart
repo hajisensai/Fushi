@@ -4,7 +4,7 @@ library;
 import 'dart:ffi';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
+import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:ffi/ffi.dart';
 import 'package:fushi/src/media/media_cover_service.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
@@ -501,8 +501,7 @@ class VideoScrapeCleanupService {
         // 先在原路径做一次廉价 fail-closed 校验。用户已经改写的 NFO/图片不应
         // 为了证明“不匹配”而先被藏进 quarantine；这也让不支持 no-replace
         // move/hard-link 的 NAS/可移动介质无需进入恢复路径。
-        final String preMoveHash =
-            (await sha256.bind(File(target).openRead()).first).toString();
+        final String preMoveHash = await ffcSha256File(target);
         if (preMoveHash.toLowerCase() != artifact.sha256.toLowerCase()) {
           return _FileDisposition.protected;
         }
@@ -516,8 +515,7 @@ class VideoScrapeCleanupService {
           await _restoreQuarantine(quarantine, target);
           return _FileDisposition.protected;
         }
-        final String currentHash =
-            (await sha256.bind(quarantine.openRead()).first).toString();
+        final String currentHash = await ffcSha256File(quarantine.path);
         if (currentHash.toLowerCase() != artifact.sha256.toLowerCase()) {
           final _QuarantineRestoreResult restore = await _restoreQuarantine(
             quarantine,
@@ -599,8 +597,7 @@ class VideoScrapeCleanupService {
             ? null
             : _FileDisposition.protected;
       }
-      final String quarantineHash =
-          (await sha256.bind(quarantine.openRead()).first).toString();
+      final String quarantineHash = await ffcSha256File(quarantine.path);
       if (quarantineHash.toLowerCase() == artifact.sha256.toLowerCase()) {
         await quarantine.delete();
       } else {
@@ -808,8 +805,7 @@ class VideoScrapeCleanupService {
       if (expectedHash == null) {
         return _LegacyQuarantineRecovery.blocked;
       }
-      final String quarantineHash =
-          (await sha256.bind(quarantine.openRead()).first).toString();
+      final String quarantineHash = await ffcSha256File(quarantine.path);
       if (quarantineHash.toLowerCase() != expectedHash.toLowerCase()) {
         throw VideoScrapeCleanupRecoveryException(
           originalPath: target,
@@ -857,8 +853,7 @@ class VideoScrapeCleanupService {
             !await _hasResolvedParent(target, root)) {
           return _FileDisposition.protected;
         }
-        final String currentHash =
-            (await sha256.bind(File(target).openRead()).first).toString();
+        final String currentHash = await ffcSha256File(target);
         String? expectedHash = meta.contentSha256;
         if (meta.origin == CoverOrigin.autoScraped) {
           // 旧版本只记 autoScraped 来源、没有内容摘要。不能在清理当下对“当前文件”
@@ -888,8 +883,7 @@ class VideoScrapeCleanupService {
           await _restoreQuarantine(quarantine, target);
           return _FileDisposition.protected;
         }
-        final String movedHash =
-            (await sha256.bind(quarantine.openRead()).first).toString();
+        final String movedHash = await ffcSha256File(quarantine.path);
         if (movedHash.toLowerCase() != expectedHash.toLowerCase()) {
           final _QuarantineRestoreResult restore = await _restoreQuarantine(
             quarantine,

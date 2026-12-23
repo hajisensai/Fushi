@@ -6,6 +6,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:fushi_engine/foundation/engine_platform_hooks.dart';
 import 'package:path/path.dart' as p;
 
@@ -335,8 +336,7 @@ class VideoSidecarWriter {
     );
   }
 
-  static Future<String> _sha256File(File file) async =>
-      (await sha256.bind(file.openRead()).first).toString();
+  static Future<String> _sha256File(File file) => ffcSha256File(file.path);
 
   static Future<void> _atomicWrite(File target, Uint8List bytes) async {
     final Directory parent = target.parent;

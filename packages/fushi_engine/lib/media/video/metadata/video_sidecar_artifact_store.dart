@@ -3,7 +3,7 @@ library;
 
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
+import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_engine/media/video/metadata/video_sidecar_writer.dart';
 import 'package:fushi_engine/media/video/scraper/sidecar_scanner.dart';
@@ -33,8 +33,7 @@ class DatabaseSidecarGeneratedArtifactChecker
       if (!await file.exists()) {
         return false;
       }
-      final String currentHash = (await sha256.bind(file.openRead()).first)
-          .toString();
+      final String currentHash = await ffcSha256File(file.path);
       return artifact.sha256.toLowerCase() == currentHash.toLowerCase();
     } on Object {
       return false;
