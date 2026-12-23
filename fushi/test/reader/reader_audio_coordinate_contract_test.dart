@@ -73,7 +73,9 @@ void main() {
       // adoptSelectionData）与歌词点词（lookup.part 经 adoptLyricsTap）都从 payload 的
       // matchable 坐标取，不拿学习单位坐标冒充。
       expect(
-        File('${directory}chrome.part.dart').readAsStringSync(),
+        File(
+          '${directory}chrome.part.dart',
+        ).readAsStringSync().replaceAll(RegExp(r'\s+'), ''),
         contains('_selection.adoptSelectionData(data,'),
       );
       expect(

@@ -133,14 +133,16 @@ void main() {
         contains('_audiobook.lookupCue = _cueForSelectionData(data);'),
       );
       // 章号快照取自 cue 定下之后的 _lookupSectionIndex。
-      final int adopt = code.indexOf(
-        '_selection.adoptSelectionData(data, sectionIndex: _lookupSectionIndex);',
+      final String compact = code.replaceAll(RegExp(r'\s+'), '');
+      final int adopt = compact.indexOf(
+        '_selection.adoptSelectionData(data,sectionIndex:_lookupSectionIndex,'
+        'lyricsSelection:_lyricsSelectionFor(data),);',
       );
       expect(adopt, isNonNegative);
       expect(
         adopt,
         greaterThan(
-          code.indexOf('_audiobook.lookupCue = _cueForSelectionData(data);'),
+          compact.indexOf('_audiobook.lookupCue=_cueForSelectionData(data);'),
         ),
       );
     });

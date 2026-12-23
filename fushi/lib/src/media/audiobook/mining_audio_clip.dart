@@ -627,6 +627,12 @@ List<AudioCue> miningSentenceCueSpan({
     sentenceNormCharOffset: sentenceNormCharOffset,
     sentenceNormCharLength: sentenceNormCharLength,
   );
+  return singleFileCueSpan(hits);
+}
+
+/// 把已认定的 cue（选区命中的，或歌词页直接选中的行）整理成导出用的有序列表：按
+/// [AudioCue.startMs] 升序；为空或跨了音频文件时返回空列表。
+List<AudioCue> singleFileCueSpan(List<AudioCue> hits) {
   if (hits.isEmpty) {
     return const <AudioCue>[];
   }
