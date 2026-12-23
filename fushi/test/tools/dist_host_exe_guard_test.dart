@@ -157,9 +157,15 @@ void main() {
   // self-mac 上攒了 1654 份。
   test('直接启动无头 Chrome 的地方都关掉自身副本', () {
     const String off = '--disable-features=MacAppCodeSignClone';
-    final RegExp start = RegExp(
-      r'''['"]--headless(=new)?['"]|"\$c" --headless=new''',
-    );
+    // Dart / JS 里是一个完整的参数字面量，worker_slot.sh 里直接跟在程序后面。
+    const List<String> startForms = <String>[
+      "'--headless'",
+      "'--headless=new'",
+      '"--headless"',
+      '"--headless=new"',
+      r'"$c" --headless=new',
+    ];
+    int count(String code, String what) => what.allMatches(code).length;
     final List<String> starts = <String>[];
     for (final String path in <String>[
       ..._dartFiles(),
@@ -171,13 +177,13 @@ void main() {
       // 本文件只写了判据；conhost 的 --headless 不是浏览器。
       if (path.endsWith('dist_host_exe_guard_test.dart')) continue;
       if (code.contains('conhost.exe')) continue;
-      if (!start.hasMatch(code)) continue;
-      starts.add(path);
-      expect(
-        off.allMatches(code).length,
-        start.allMatches(code).length,
-        reason: '$path：每处启动都要带 $off',
+      final int started = startForms.fold(
+        0,
+        (int n, String form) => n + count(code, form),
       );
+      if (started == 0) continue;
+      starts.add(path);
+      expect(count(code, off), started, reason: '$path：每处启动都要带 $off');
     }
     expect(starts.length, greaterThanOrEqualTo(13), reason: '$starts');
   });

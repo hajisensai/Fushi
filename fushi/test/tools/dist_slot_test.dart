@@ -9,6 +9,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/real_until.dart';
+
 const String _slot = 'tool/dist_test/worker_slot.sh';
 final String _absSlot = File(_slot).absolute.path.replaceAll(r'\', '/');
 const String _shim = 'tool/dist_test/worker_shim.sh';
@@ -145,10 +147,10 @@ void main() {
     );
     expect('${exes(<String>['tool=git']).stdout}'.trim(), 'exes=tool');
     expect(ran.existsSync(), isFalse, reason: '探测不等清理');
-    for (int i = 0; i < 200 && !ran.existsSync(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 200));
+    await untilReal(
+      () => ran.existsSync() && ran.readAsStringSync().endsWith('\n'),
+      what: '后台清理写完它的参数',
+    );
     expect(ran.readAsStringSync().trim(), 'sweep');
   });
 
