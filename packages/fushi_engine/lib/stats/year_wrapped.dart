@@ -10,8 +10,7 @@
 /// 隐私：私密 / 上锁作品（[MediaPrivacySnapshot] 口径）的时长与字数照常计入总量
 /// （与排行榜每日总字数同一口径：不带作品身份），但**标题不出现在载荷里**——年度作品、
 /// 最长一次、第一张卡的出处、制卡最多的作品都跳过它们，收藏句来自私密作品的整句不选。
-/// 上锁作品在调用方先经 `visibleStatFacts` 整行去掉（会话流 [sessions] 由调用方同口径另滤，
-/// `visibleStatFacts` 不带会话流）。
+/// 上锁作品在调用方先经 `visibleStatFacts` 整行去掉。
 ///
 /// 载荷字段（`v` = [kYearWrappedVersion]；改形状就升版本，官网按版本解）：
 /// - `y` 年份；`years` 有学习数据的年份（新 → 旧）；`name` Profile 名（默认 Profile 为空串）
@@ -130,10 +129,9 @@ int _quoteScore(String text) {
 }
 
 /// 汇总 [year] 的载荷。[facts] 是统计中心同口径的全量事实面（已去掉上锁作品）；
-/// [sessions] 是同口径的会话流；[resetHour] 是统计日的重置整点（会话按它落到统计日）。
+/// [resetHour] 是统计日的重置整点（会话按它落到统计日）。
 Map<String, Object?> buildYearWrapped({
   required StatFacts facts,
-  required List<StudySession> sessions,
   required int year,
   required int resetHour,
   required YearWrappedIsPrivate isPrivate,
@@ -201,7 +199,7 @@ Map<String, Object?> buildYearWrapped({
   // 最长的一次（会话流按统计日落年；游戏会话以游玩会话为骨架，已在流里）。
   StudySession? longest;
   String longestDate = '';
-  for (final StudySession s in sessions) {
+  for (final StudySession s in facts.sessions) {
     final String date = _dateKeyOf(
       DateTime.fromMillisecondsSinceEpoch(
         s.startAt,

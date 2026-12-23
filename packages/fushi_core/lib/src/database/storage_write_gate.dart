@@ -21,6 +21,7 @@
 ///
 /// 例外只有一类：**本机偏好**（`preferences` 表）。只读状态本身、设置页、「重新导出」
 /// 通道的进度都记在偏好里，只读时照常可写。判据按语句的目标表认，不靠调用方声明。
+/// 只碰本连接 TEMP 对象的语句不算写库（它们不进数据目录）。
 library;
 
 import 'dart:async';
@@ -295,12 +296,13 @@ final class StorageWriteGateInterceptor extends QueryInterceptor {
     caseSensitive: false,
   );
 
-  /// 只动本连接 TEMP 对象的语句（逐行变更日志 `database_row_journal.part.dart` 的建表 /
-  /// 建触发器 / 裁剪）：不落库文件，只读时照常放行——否则只读时连读缓存都装不上日志、
-  /// 库页一行都读不出来。
+  /// 只碰本连接 TEMP 对象的语句：建 TEMP 表 / 触发器，或写 `temp.` 限定的表。它们只活在
+  /// 连接里，不是数据目录里的数据，不归只读门——读缓存的变更日志 / 修订号
+  /// （`videoScrapePresentationJournalCursor`、`readTableRevisions`）是读路径的一部分，
+  /// 只读时第一次读就要装。
   static final RegExp _tempOnly = RegExp(
     r'^\s*(?:CREATE\s+TEMP(?:ORARY)?\s|'
-    r'(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+temp\.)',
+    r'(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|UPDATE|DELETE\s+FROM)\s+temp\.)',
     caseSensitive: false,
   );
 

@@ -4,6 +4,7 @@ import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter_riverpod/flutter_riverpod.dart'
     show ProviderContainer, ProviderScope;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart'
@@ -655,7 +656,10 @@ class StudyGoalSettingsProgress extends ChangeNotifier {
   Future<void> _load() async {
     final FushiDatabase db = _appModel.database;
     final StatWindow window = StatWindow(DateTime.now(), _prefs.statCalendar);
-    final StatFacts facts = await loadStatFacts(db, activityLimit: 0);
+    final StatFacts facts = await loadRawStatFacts(
+      db,
+      use: StatRawUse.studyGoals,
+    );
     final Map<String, String> media = await loadStudyGoalMediaLanguages(db);
     final Map<String, int> mined = await loadStudyMinedByDay(db, window);
     _daily = facts.daily;

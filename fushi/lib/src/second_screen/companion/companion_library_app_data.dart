@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show OrderingTerm;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/anki/source_review_navigation.dart'
     show ExternalMediaNavigation;
@@ -80,8 +81,6 @@ import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_model
 import 'package:fushi_engine/media/video/m3u8_playlist.dart'
     show playlistEpisodeCount;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
-import 'package:fushi_engine/stats/stat_facts.dart'
-    show loadStatFacts, loadStatRecency;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/media/video/organize/video_library_listing.dart'
@@ -346,7 +345,7 @@ class AppCompanionLibraryData implements CompanionLibraryData {
       books: books,
     );
     // 最近观看：共享事实面上的唯一投影（与视频页 / 首页同一份口径）。
-    final Map<String, int> watchedAt = (await loadStatRecency(
+    final Map<String, int> watchedAt = (await loadVisibleStatRecency(
       _db,
       kActivityMediaVideo,
     )).byKey;
@@ -574,7 +573,7 @@ class AppCompanionLibraryData implements CompanionLibraryData {
     final List<CompanionContinueCandidate> candidates =
         await collectCompanionContinueCandidates(
           _ref,
-          facts: await loadStatFacts(_db, activityLimit: 0),
+          facts: await loadVisibleStatFacts(_db),
         );
     final List<SrtBook> srtBooks = await readCompanionProviderFuture(
       _ref,

@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_client.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_models.dart';
@@ -9,7 +10,6 @@ import 'package:fushi_engine/srs/srs_stats.dart';
 import 'package:fushi_engine/srs/srs_stats_loader.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
-import 'package:fushi_engine/stats/study_sessions.dart';
 import 'package:fushi_engine/stats/year_wrapped.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsStoreOpenBlocked;
 import 'package:url_launcher/url_launcher.dart' show LaunchMode, launchUrl;
@@ -34,7 +34,7 @@ typedef YearWrappedLinkQueue = DeferredLinkQueue<YearWrappedLink>;
 
 /// 汇总 [link] 那一年并用浏览器打开回跳页（载荷在 `#d=` 片段里）。
 ///
-/// 口径与统计中心总览相同（同一份 [loadStatFacts]、复习时长并入），另外：
+/// 口径与统计中心总览相同（同一份 [loadVisibleStatFacts]、复习时长并入），另外：
 /// - 上锁作品**不论本次会话是否已解锁**都整行去掉：载荷要离开 app，解锁只对本机界面有效；
 /// - 私密作品（含上锁、私密媒体源里的）计入总量但不带标题（[buildYearWrapped] 的隐私说明）。
 ///
@@ -64,8 +64,9 @@ Future<String> _buildFragment(int year, WidgetRef ref) async {
   final MediaVisibility visibility = MediaVisibility.fromSnapshot(
     await MediaLockSnapshot.load(db),
   );
-  final StatFacts raw = await loadStatFacts(
+  final StatFacts facts = await loadVisibleStatFacts(
     db,
+    visibility: () => visibility,
     activityLimit: 0,
     includeCounters: true,
     reviewsFrom: srs == null
@@ -74,16 +75,28 @@ Future<String> _buildFragment(int year, WidgetRef ref) async {
   );
   final MediaPrivacySnapshot privacy = await MediaPrivacySnapshot.load(db);
   final Map<String, Object?> payload = buildYearWrapped(
-    facts: visibility.visibleStatFacts(raw),
-    sessions: <StudySession>[
-      for (final StudySession s in raw.sessions)
-        if (!visibility.hidesWork(key: s.mediaKey, title: s.title)) s,
-    ],
+    facts: facts,
     year: year,
     resetHour: calendar.dayResetHour,
     isPrivate: privacy.isActivityMediaPrivate,
-    mined: await db.getAllMinedSentences(),
-    favoriteSentences: await db.getAllFavoriteSentenceRows(),
+    mined: <MinedSentenceRow>[
+      for (final MinedSentenceRow m in await db.getAllMinedSentences())
+        if (!visibility.hidesFavorite(
+          source: m.source,
+          bookKey: m.bookKey,
+          title: m.documentTitle ?? '',
+        ))
+          m,
+    ],
+    favoriteSentences: <FavoriteSentenceRow>[
+      for (final FavoriteSentenceRow s in await db.getAllFavoriteSentenceRows())
+        if (!visibility.hidesFavorite(
+          source: s.source,
+          bookKey: s.bookKey,
+          title: s.bookTitle,
+        ))
+          s,
+    ],
     profileName: await appModel.activeProfileName() ?? '',
     reviews: srsOn ? await _yearReviews(year, ref) : null,
     leaderboard: await _leaderboardIdentity(ref),

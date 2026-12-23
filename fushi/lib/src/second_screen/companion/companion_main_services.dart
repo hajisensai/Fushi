@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:drift/drift.dart' show ResultSetImplementation;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/media/privacy/media_visibility.dart';
+import 'package:fushi/src/media/privacy/media_visibility_providers.dart';
+import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
 import 'package:fushi_cli/fushi_cli.dart' show CtlFailure;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
@@ -75,7 +78,7 @@ CompanionDailySummary buildCompanionDailySummary({
   );
 }
 
-/// Collects the daily summary in the main engine: [loadStatFacts] for today's
+/// Collects the daily summary in the main engine: [loadVisibleStatFacts] for today's
 /// time, the review deck list for due counts (only when cards go to the
 /// built-in review), and the home dashboard's "continue" rules for the books /
 /// manga / videos in progress.
@@ -86,7 +89,7 @@ Future<CompanionDailySummary> collectCompanionDailySummary(Ref ref) async {
     DateTime.now(),
     ref.read(activeStatCalendarProvider),
   );
-  final StatFacts facts = await loadStatFacts(db, activityLimit: 0);
+  final StatFacts facts = await loadVisibleStatFacts(db);
 
   CompanionSrsDue? srsDue;
   if (ref.read(miningDestinationProvider).reviewsInFushi) {
@@ -321,6 +324,11 @@ companionBridgeProvider = Provider<CompanionBridge>((Ref ref) {
       ..add(
         watchHomeDataChanges(db).listen((_) => bridge.notifyLibraryChanged()),
       );
+    // Locking / unlocking works changes what the panel may show.
+    ref.listen<MediaVisibility>(
+      mediaVisibilityProvider,
+      (MediaVisibility? _, MediaVisibility _) => bridge.notifyLibraryChanged(),
+    );
     bridge.start();
   }
 

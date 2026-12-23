@@ -24,6 +24,7 @@
 /// 收藏、制卡历史、书签、高亮一律不动。
 library;
 
+import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
@@ -67,7 +68,7 @@ const Duration kUndoLatestStudySessionWindow = Duration(hours: 24);
 
 /// 撤销 ([mediaKind], [mediaKeys]) 最近一次会话；返回是否真的撤了一次。
 ///
-/// 会话只从统一事实面 [loadStatFacts] 派生（当前 Profile），删除走引擎唯一入口
+/// 会话只从统一事实面 [loadRawStatFacts] 派生（当前 Profile），删除走引擎唯一入口
 /// [deleteStudySession]（退役在跑时钟的 uid → 按 uid 写零，同步安全、不立碑）。
 /// 只撤结束于 [kUndoLatestStudySessionWindow] 之内的会话；[nowMs] 仅供测试注入。
 Future<bool> undoLatestStudySession(
@@ -81,7 +82,10 @@ Future<bool> undoLatestStudySession(
       if (k.isNotEmpty) k,
   };
   if (keys.isEmpty) return false;
-  final StatFacts facts = await loadStatFacts(db, activityLimit: 0);
+  final StatFacts facts = await loadRawStatFacts(
+    db,
+    use: StatRawUse.sessionWrite,
+  );
   final StudySession? latest = latestStudySessionFor(
     facts.sessions,
     mediaKind: mediaKind,

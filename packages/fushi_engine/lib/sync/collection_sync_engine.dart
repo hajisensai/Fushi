@@ -1387,9 +1387,9 @@ Future<int> applyCollectionLocalChanges(
         ]);
     final Map<int, Map<_MemberKey, MediaCollectionItemRow>> members =
         <int, Map<_MemberKey, MediaCollectionItemRow>>{};
-    for (final MediaCollectionItemRow it in await db.getItemsOfCollections(
+    for (final MediaCollectionItemRow it in (await db.getItemsOfCollections(
       <int>[for (final MediaCollectionRow row in targets.values) row.id],
-    )) {
+    )).values.expand((List<MediaCollectionItemRow> rows) => rows)) {
       (members[it.collectionId] ??= <_MemberKey, MediaCollectionItemRow>{})[(
             mediaType: it.mediaType,
             entryKey: it.entryKey,

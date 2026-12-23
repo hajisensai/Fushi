@@ -56,6 +56,7 @@ import 'package:fushi/src/pages/implementations/stat_shared.dart'
 import 'package:fushi/src/pages/implementations/stat_charts.dart'
     show formatStatCharsAxis;
 import 'package:fushi/src/stats/study_goal_record.dart';
+import 'package:fushi/src/stats/study_goals.dart' show debugStudyImmersionScans;
 import 'package:fushi/src/pages/implementations/study_goal_visuals.dart'
     show StudyGoalDayStrip, StudyGoalProgressBar, StudyGoalRing;
 import 'package:fushi/src/platform/widget_snapshot.dart'
@@ -84,6 +85,8 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/sync/sync_activity.dart' show SyncActivityKind;
 import 'package:fushi/src/sync/sync_task_board.dart'
     show SyncTaskHandle, beginSyncTask, resetSyncTasksForTest;
+import 'package:fushi/src/media/privacy/media_visibility.dart';
+import 'package:fushi_engine/privacy/media_lock.dart';
 import '../helpers/pump_real_until.dart';
 
 import '../helpers/fake_anki_repository.dart';
@@ -3242,6 +3245,73 @@ void main() {
     expect(find.text(t.stat_goal_set), findsOneWidget);
   });
 
+  testWidgets('BUG-6381 · 「今日」不含上锁作品、目标环按全量；解锁当场恢复', (
+    WidgetTester tester,
+  ) async {
+    useSize(tester, const Size(1280, 900));
+    final DateTime now = DateTime.now();
+    for (final (String key, int chars, int ms) in <(String, int, int)>[
+      ('bk-open', 200, 120000),
+      ('bk-locked', 600, 360000),
+    ]) {
+      await db.upsertStudySegment(
+        StudySegmentsCompanion.insert(
+          uid: 'seg-$key',
+          deviceId: 'd',
+          mediaKind: kActivityMediaBook,
+          mediaKey: key,
+          title: key,
+          startAt: now.millisecondsSinceEpoch - ms,
+          endAt: now.millisecondsSinceEpoch,
+          dateKey: await db.resolveActiveStatDateKey(now),
+          hour: now.hour,
+          durationMs: Value<int>(ms),
+          chars: Value<int>(chars),
+          updatedAt: 1,
+          profileId: Value<int>(await db.resolveActiveProfileId()),
+        ),
+      );
+    }
+    await db.setMediaLocked(TagHostKind.epub, 'bk-locked', true);
+    final MediaVisibility locked = MediaVisibility.fromSnapshot(
+      await MediaLockSnapshot.load(db),
+    );
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
+      StudyGoal(
+        id: 'c',
+        metric: StudyGoalId.chars,
+        period: StudyGoalPeriod.daily,
+        target: 1000,
+      ),
+    ]);
+    double? ring() =>
+        tester.widget<HomeGoalRing>(find.byType(HomeGoalRing)).fraction;
+
+    final Widget app = buildApp();
+    await tester.pumpWidget(
+      mediaVisibilityScopeForTest(visibility: locked, child: app),
+    );
+    await pumpDashboard(tester);
+    expect(semanticsLabeled(formatStatChars(200)), findsOneWidget);
+    expect(find.text(formatStatTime(120000)), findsOneWidget);
+    expect(semanticsLabeled(formatStatChars(800)), findsNothing);
+    expect(ring(), closeTo(0.8, 1e-9));
+
+    // 只换口径、只走一帧：不等重新读库。
+    await tester.pumpWidget(
+      mediaVisibilityScopeForTest(visibility: MediaVisibility.all, child: app),
+    );
+    expect(semanticsLabeled(formatStatChars(800)), findsOneWidget);
+    expect(find.text(formatStatTime(480000)), findsOneWidget);
+
+    await tester.pumpWidget(
+      mediaVisibilityScopeForTest(visibility: locked, child: app),
+    );
+    expect(semanticsLabeled(formatStatChars(200)), findsOneWidget);
+    expect(ring(), closeTo(0.8, 1e-9));
+    await pumpDashboard(tester);
+  });
+
   testWidgets('今日目标：删光目标只显示设定入口；目标面板设 1000 后副行写目标、环 = 800/1000', (
     WidgetTester tester,
   ) async {
@@ -3778,6 +3848,46 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(page('c'), findsOneWidget);
     expect(appModel.prefsRepo.homeTodayMainGoal, 'c');
+  });
+
+  testWidgets('重建不重扫日面：目标 / 柱条只在日面换新时重算，写入后数字跟上', (WidgetTester tester) async {
+    useSize(tester, const Size(1280, 900));
+    appModel.forwardPreferenceChangesForTesting();
+    await seedSampleData();
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
+      goalRecord('t', StudyGoalId.total, 20),
+      goalRecord('ja', StudyGoalId.chars, 1000, language: 'ja'),
+    ]);
+    await tester.pumpWidget(buildApp());
+    await pumpDashboard(tester);
+    expect(debugStudyImmersionScans, greaterThan(0));
+
+    debugStudyImmersionScans = 0;
+    for (int i = 0; i < 5; i++) {
+      // 任一偏好变更都会让首页整页重建。
+      await appModel.prefsRepo.setPref('home_rebuild_probe', '$i');
+      tester.element(find.byType(HomeDashboardPage)).markNeedsBuild();
+      await tester.pump();
+    }
+    expect(debugStudyImmersionScans, 0);
+
+    // 又学了 30 分钟：日面换新，按新的重算一次（全部语言 + 日语各一遍）。
+    await seedLegacyReading(
+      title: '別の本',
+      dateKey: FushiTimeFormat.dayKey(DateTime.now()),
+      charsRead: 100,
+      timeMs: 1800000,
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    await pumpDashboard(tester);
+    expect(tester.takeException(), isNull);
+    expect(debugStudyImmersionScans, 2);
+    final Finder page = find.byKey(const ValueKey<String>('home-today-goal-t'));
+    expect(
+      find.descendant(of: page, matching: find.textContaining('40')),
+      findsWidgets,
+      reason: '10 + 30 分钟',
+    );
   });
 
   testWidgets('设置「你的目标」：删除立即生效，提示条「撤销」把目标放回原位', (WidgetTester tester) async {

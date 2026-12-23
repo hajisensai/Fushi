@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
     show fushiAppleBarButtonExtent;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -297,10 +298,17 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage>
         if (_shows(g, hideNsfw: hideNsfw)) g,
     ];
     // 指标卡与时间线共用同一次事实面加载（共享缓存条目）。
-    final StatFacts facts = await loadStatFacts(_db);
+    // 上锁的游戏不进时间线，也不进今日 / 近 7 天。
+    final MediaVisibility visibility = _visibility;
+    final StatFacts facts = await loadVisibleStatFacts(
+      _db,
+      visibility: () => visibility,
+      activityLimit: _kTimelineActivityLimit,
+    );
     final _GameKpis kpis = _computeKpis(visible, facts);
     final List<ActivityEventRow> rows = _gameTimelineRows(games, facts);
-    if (!mounted) return;
+    // 读取期间口径变了：[didChangeDependencies] 已按新口径另起一轮，这轮作废。
+    if (!mounted || !identical(visibility, _visibility)) return;
     setState(() {
       _games = games;
       _hideNsfw = hideNsfw;
@@ -1946,6 +1954,9 @@ typedef _CollageTimeline = ({
 
 /// 时间线块里最多放几行（设计稿块内只露最近两天，其余接在块下）。
 const int _kTimelineHeadRows = 4;
+
+/// 时间线取最近多少条活动流行。
+const int _kTimelineActivityLimit = 200;
 
 /// 「最近玩过」封面行：单张宽度、封面高（卡盒 1:1.6，与游戏库同形）与整行高
 /// （封面 + 两行标题 + 上下留给悬停抬升 / 焦点环 / 接触阴影的余量）。

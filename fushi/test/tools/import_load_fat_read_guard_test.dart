@@ -26,7 +26,7 @@ void main() {
       '../packages/fushi_engine/lib/media/manga/manga_importer.dart',
       '../packages/fushi_engine/lib/epub/book_content_restore.dart',
       '../packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart',
-      '../packages/fushi_engine/lib/stats/stat_facts.dart',
+      '../packages/fushi_engine/lib/stats/stat_resident.part.dart',
       'lib/src/pages/implementations/reader_fushi_history_page.dart',
       'lib/src/pages/implementations/reader_history/books.part.dart',
       'lib/src/pages/implementations/reader_history/remote.part.dart',

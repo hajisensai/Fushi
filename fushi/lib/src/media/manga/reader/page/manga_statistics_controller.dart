@@ -1,3 +1,4 @@
+import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/reader/manga_reader_study_stats.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_chapter_loader.dart';
@@ -84,8 +85,9 @@ class MangaStatisticsController {
   /// 与时钟的 `mediaKey` 同为 bookKey。
   Future<ReaderBookStatTotals> loadBookTotals() async {
     final String? title = _host.statsHostBookTitle;
-    final StatFacts facts = await loadStatFacts(
+    final StatFacts facts = await loadRawStatFacts(
       _database,
+      use: StatRawUse.openedWork,
       activityLimit: 0,
       includeCounters: true,
       scope: StatFactsScope.media(

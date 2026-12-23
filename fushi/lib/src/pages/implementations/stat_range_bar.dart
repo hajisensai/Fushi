@@ -16,7 +16,8 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
-import 'package:fushi_engine/stats/stat_derive.dart' show StatDayTotal;
+import 'package:fushi_engine/stats/stat_derive.dart'
+    show StatDayTotal, statDayTotalsOf;
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/stats/stat_window.dart';
@@ -398,18 +399,8 @@ Map<String, StatDayData> statDaysByKeyOf(Iterable<StatDayTotal> totals) =>
     };
 
 /// 纯函数：把日面行按 dateKey 汇总（范围图表 / 日历热力图共用的输入形状）。
-Map<String, StatDayData> sumStatDaysByKey(Iterable<StatFact> rows) {
-  final Map<String, StatDayData> byDay = <String, StatDayData>{};
-  for (final StatFact r in rows) {
-    final StatDayData day = byDay.putIfAbsent(
-      r.dateKey,
-      () => StatDayData(dateKey: r.dateKey),
-    );
-    day.chars += r.chars;
-    day.ms += r.ms;
-  }
-  return byDay;
-}
+Map<String, StatDayData> sumStatDaysByKey(Iterable<StatFact> rows) =>
+    statDaysByKeyOf(statDayTotalsOf(rows));
 
 /// 纯函数：计数面事件（dateKey, 次数）落在 [range] 内的合计（查词 / 制卡 /
 /// 收藏按范围求和，与 [bucketActivityByDateKey] 同一批事件）。

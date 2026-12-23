@@ -17,6 +17,7 @@ import 'package:intl/date_symbol_data_local.dart' show dateTimeSymbolMap;
 import 'package:intl/date_symbols.dart' show DateSymbols;
 import 'package:intl/intl.dart' show Intl;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
@@ -117,8 +118,9 @@ Future<StudyGoalSheetData> loadStudyGoalSheetData(
     appModel.database,
     prefs,
   );
-  final StatFacts facts = await loadStatFacts(
+  final StatFacts facts = await loadRawStatFacts(
     appModel.database,
+    use: StatRawUse.studyGoals,
     activityLimit: 0,
   );
   final Map<String, String> media = await loadStudyGoalMediaLanguages(

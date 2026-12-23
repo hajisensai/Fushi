@@ -412,42 +412,56 @@ void main() {
       expect(v.hidesTrackedMedia(TrackingMediaType.video.value, 'x'), isFalse);
     });
 
-    test('统计事实面去掉上锁作品的行，复习事实保留', () async {
+    test('段按格归并 + 共享缓存之后，上锁过滤与逐段算的结果一致；上锁状态变了当场生效', () async {
+      final int profile = await db.resolveActiveProfileId();
+      Future<void> seg(
+        String uid,
+        String kind,
+        String key,
+        String title,
+        int ms,
+      ) => db.upsertStudySegment(
+        StudySegmentsCompanion.insert(
+          uid: uid,
+          deviceId: 'd',
+          mediaKind: kind,
+          mediaKey: key,
+          title: title,
+          startAt: 1000,
+          endAt: 1000 + ms,
+          dateKey: '2026-01-01',
+          hour: 9,
+          durationMs: Value<int>(ms),
+          chars: const Value<int>(10),
+          updatedAt: 1,
+          profileId: Value<int>(profile),
+        ),
+      );
+      await seg('a1', 'video', 'v1', 'V1', 1000);
+      await seg('a2', 'video', 'v1', 'V1', 2000);
+      await seg('b1', 'video', 'v2', 'V2', 3000);
+      await seg('b2', 'video', 'v2', 'V2', 4000);
+      final StatFacts all = await loadStatFacts(db);
+      int ms(Iterable<StatFact> f) =>
+          f.fold<int>(0, (int a, StatFact x) => a + x.ms);
+      expect(ms(all.daily), 10000);
+      expect(all.daily, hasLength(2), reason: '同格的段合成一条');
+
       await db.setMediaLocked(TagHostKind.video, 'v1', true);
-      final MediaVisibility v = await MediaVisibility.load(db);
-      StatFact fact(String kind, String key) => StatFact(
-        mediaKind: kind,
-        mediaKey: key,
-        title: key,
-        format: '',
-        dateKey: '2026-01-01',
-        hour: 1,
-        ms: 1000,
-        chars: 0,
-        pages: 0,
-        lastActiveMs: 1,
-      );
-      final StatFacts facts = StatFacts(
-        daily: <StatFact>[
-          fact('video', 'v1'),
-          fact('video', 'v2'),
-          fact(kStatMediaReview, 'v1'),
-        ],
-        hourly: <StatFact>[fact('video', 'v1')],
-        segments: StatFacts.empty.segments,
-        legacyActivity: StatFacts.empty.legacyActivity,
-        epubRows: StatFacts.empty.epubRows,
-      );
-      final StatFacts visible = v.visibleStatFacts(facts);
+      final StatFacts locked = (await MediaVisibility.load(
+        db,
+      )).visibleStatFacts(await loadStatFacts(db));
       expect(
-        visible.daily.map((StatFact f) => (f.mediaKind, f.mediaKey)),
-        <(String, String)>[('video', 'v2'), (kStatMediaReview, 'v1')],
+        locked.daily.map((StatFact f) => (f.mediaKey, f.ms, f.chars)),
+        <(String, int, int)>[('v2', 7000, 20)],
       );
-      expect(visible.hourly, isEmpty);
-      expect(
-        identical(MediaVisibility.nothingLocked.visibleStatFacts(facts), facts),
-        isTrue,
-      );
+      expect(ms(locked.hourly), 7000);
+
+      await db.setMediaLocked(TagHostKind.video, 'v1', false);
+      final StatFacts unlocked = (await MediaVisibility.load(
+        db,
+      )).visibleStatFacts(await loadStatFacts(db));
+      expect(ms(unlocked.daily), 10000);
     });
 
     test('互联远端条目：对端标了上锁就藏（本机没上锁作品也藏），解锁后显示', () {

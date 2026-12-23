@@ -197,8 +197,9 @@ Future<TrackingRowFacts> loadTrackingRowFacts(FushiDatabase database) async {
   };
   final Map<String, List<int>> collectionsOfVideo = <String, List<int>>{};
   for (final MediaCollectionItemRow member
-      in await database.getAllCollectionItems()) {
-    if (member.mediaType != MediaKind.video.dbValue) continue;
+      in await database.getCollectionItemsOfKinds(const <MediaKind>{
+        MediaKind.video,
+      })) {
     collectionsOfVideo
         .putIfAbsent(member.entryKey, () => <int>[])
         .add(member.collectionId);

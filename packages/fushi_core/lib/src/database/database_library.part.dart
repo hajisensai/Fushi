@@ -1757,6 +1757,38 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
         .get();
   }
 
+  /// [collectionIds] 各自的成员行（一条查询），组内排序同 [getCollectionItems]；没有成员
+  /// 的合集不出现。负 id（虚拟合集）仍逐个走 [getCollectionItems] 的叠加。
+  Future<Map<int, List<MediaCollectionItemRow>>> getItemsOfCollections(
+    Iterable<int> collectionIds,
+  ) async {
+    final Set<int> ids = collectionIds.toSet();
+    final Map<int, List<MediaCollectionItemRow>> out =
+        <int, List<MediaCollectionItemRow>>{};
+    final List<int> stored = ids.where((int id) => id >= 0).toList();
+    if (stored.isNotEmpty) {
+      for (final MediaCollectionItemRow row
+          in await (select(mediaCollectionItems)
+                ..where((t) => t.collectionId.isInKeys(stored))
+                ..orderBy([
+                  (t) => OrderingTerm(expression: t.collectionId),
+                  (t) => OrderingTerm(expression: t.sortIndex),
+                  (t) => OrderingTerm(expression: t.entryKey),
+                  (t) => OrderingTerm(expression: t.mediaType),
+                ]))
+              .get()) {
+        out
+            .putIfAbsent(row.collectionId, () => <MediaCollectionItemRow>[])
+            .add(row);
+      }
+    }
+    for (final int id in ids.where((int id) => id < 0)) {
+      final List<MediaCollectionItemRow> rows = await getCollectionItems(id);
+      if (rows.isNotEmpty) out[id] = rows;
+    }
+    return out;
+  }
+
   /// 视频库（`video_books`）里每条视频的**主合集名**：bookUid → 它所在的 id 最小的
   /// 现存合集的名字（最早建立的那个，一般就是下载 / 导入时自动建的作品合集）。
   /// 不在任何合集里的视频不出现。
@@ -1801,20 +1833,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
             (t) => OrderingTerm(expression: t.entryKey),
             (t) => OrderingTerm(expression: t.mediaType),
           ]))
-          .get();
-
-  /// 只取 [collectionIds] 这些合集的成员行，排序同 [getAllCollectionItems]。
-  Future<List<MediaCollectionItemRow>> getItemsOfCollections(
-    Iterable<int> collectionIds,
-  ) =>
-      (select(mediaCollectionItems)
-            ..where((t) => t.collectionId.isInKeys(collectionIds))
-            ..orderBy([
-              (t) => OrderingTerm(expression: t.collectionId),
-              (t) => OrderingTerm(expression: t.sortIndex),
-              (t) => OrderingTerm(expression: t.entryKey),
-              (t) => OrderingTerm(expression: t.mediaType),
-            ]))
           .get();
 
   /// 只取 [kinds] 这几种条目的合集成员行，排序同 [getAllCollectionItems]。书架 /
@@ -1868,6 +1886,25 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
               (t) => OrderingTerm(expression: t.mediaType),
             ]))
           .get();
+
+  /// [videoUids] 这些视频自己的成员行（不含同合集里的别的条目），排序同
+  /// [getAllCollectionItems]。
+  Future<List<MediaCollectionItemRow>> getMembershipsOfVideos(
+    Set<String> videoUids,
+  ) async => videoUids.isEmpty
+      ? const <MediaCollectionItemRow>[]
+      : await (select(mediaCollectionItems)
+              ..where(
+                (t) =>
+                    t.mediaType.equals(MediaKind.video.dbValue) &
+                    t.entryKey.isInKeys(videoUids.toList(growable: false)),
+              )
+              ..orderBy([
+                (t) => OrderingTerm(expression: t.collectionId),
+                (t) => OrderingTerm(expression: t.sortIndex),
+                (t) => OrderingTerm(expression: t.entryKey),
+              ]))
+            .get();
 
   /// 含 [videoUids] 中任一视频的合集的**全部**成员行（无序）。逐本处理的调用方
   /// （自动封面刮削一次一本）只为手上这几部问「是不是多成员合集的子篇」，不必

@@ -797,6 +797,9 @@ String widgetPlainText(String raw, {int maxChars = kWidgetDefinitionMaxChars}) {
 /// - 数据缺失（空输入）= 全 0 / 空数组 / `deltaPct: null`，不抛。
 /// - [formatTime] / [formatChars] / [formatCount] / [formatAge] / [weekdayLabel]
 ///   由调用方注入（走 i18n），这里不依赖 slang。
+///
+/// [immersion] 是上屏的今日 / 周 / 月 / 连续 / 热力图（不含上锁作品）；[goalImmersion] 只给
+/// 目标分子（目标不列作品，按全量算，`StatRawUse.studyGoals`）。没有上锁作品时两份相同。
 Map<String, Object?> buildWidgetSnapshot({
   required String day,
   required int generatedAt,
@@ -804,6 +807,7 @@ Map<String, Object?> buildWidgetSnapshot({
   required WidgetModulesInput modules,
   required List<WidgetMediaInput> media,
   required WidgetImmersionInput immersion,
+  required WidgetImmersionInput goalImmersion,
   required WidgetGoalsInput goals,
   required WidgetSrsInput srs,
   required List<WidgetVocabInput> vocab,
@@ -878,6 +882,7 @@ Map<String, Object?> buildWidgetSnapshot({
     }) => _dayBlocks(
       day: key,
       immersion: immersion,
+      goalImmersion: goalImmersion,
       goals: dayGoals,
       fushi: fushi,
       reviewsMonth: dayReviews,
@@ -1033,6 +1038,7 @@ List<Map<String, Object?>> _srsTimelineJson(
 Map<String, Object?> _dayBlocks({
   required String day,
   required WidgetImmersionInput immersion,
+  required WidgetImmersionInput goalImmersion,
   required WidgetGoalsInput goals,
   required bool fushi,
   required List<int> reviewsMonth,
@@ -1078,7 +1084,7 @@ Map<String, Object?> _dayBlocks({
   };
   final List<StudyGoalProgress> goalProgress = computeStudyGoals(
     goals: goals,
-    immersion: immersion,
+    immersion: goalImmersion,
     day: day,
     reviewsByDay: fushi ? reviewsByDay : null,
   );
@@ -1127,7 +1133,9 @@ Map<String, Object?> _dayBlocks({
       ],
       'goalMs': goalMs,
       'goalTime': goalMs > 0 ? formatTime(goalMs) : '',
-      'goalFrac': goalMs > 0 ? clampWidgetFraction(todayMs / goalMs) : 0,
+      'goalFrac': goalMs > 0
+          ? clampWidgetFraction(goalImmersion.msOf(day) / goalMs)
+          : 0,
     },
     'goals': _goalsJson(
       progress: goalProgress,
@@ -1151,7 +1159,7 @@ Map<String, Object?> _dayBlocks({
                 .fold<int>(0, (int a, int b) => a + b)
           : null,
       'goalDays': goalMs > 0
-          ? weekKeys.where((String k) => immersion.msOf(k) >= goalMs).length
+          ? weekKeys.where((String k) => goalImmersion.msOf(k) >= goalMs).length
           : null,
     },
     'month': <String, Object?>{

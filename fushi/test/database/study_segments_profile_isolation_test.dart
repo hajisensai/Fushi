@@ -3,6 +3,7 @@ import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
+import 'package:fushi_engine/stats/study_sessions.dart';
 
 // v105 统计按 Profile 隔离：`study_segments` / `study_segment_tombstones` /
 // `galgame_sessions` 都带 `profile_id`，DAO 写入时按 `active_profile_id` 偏好盖戳、
@@ -290,6 +291,12 @@ void main() {
     });
 
     test('loadStatFacts：段与游玩会话只取当前 Profile', () async {
+      List<String> uidsOf(StatFacts f) => <String>[
+        for (final StudySession s in f.sessions) ...s.segmentUids,
+      ];
+      List<int> gameSessionsOf(StatFacts f) => <int>[
+        for (final StudySession s in f.sessions) ?s.gameSessionId,
+      ];
       final FushiDatabase db = await _openDb();
       final (int a, int b) = await _twoProfiles(db);
       await db.upsertGalgame(
@@ -312,9 +319,9 @@ void main() {
       await db.upsertStudySegment(_seg('b1', ms: 7000, chars: 200));
 
       final StatFacts forB = await loadStatFacts(db, activityLimit: 0);
-      expect(forB.segments.map((StudySegmentRow r) => r.uid), <String>['b1']);
+      expect(uidsOf(forB), <String>['b1']);
       expect(forB.dailyGames, isEmpty, reason: 'A 的游玩会话不进 B 的日面');
-      expect(forB.recentGameSessions, isEmpty);
+      expect(gameSessionsOf(forB), isEmpty);
       expect(forB.sessions.map((s) => s.title), <String>['T']);
 
       final StatFacts forA = await loadStatFacts(db, activityLimit: 0);
@@ -324,12 +331,10 @@ void main() {
         activityLimit: 0,
         profileId: a,
       );
-      expect(forA.segments.map((StudySegmentRow r) => r.uid), <String>['b1']);
-      expect(explicitA.segments.map((StudySegmentRow r) => r.uid), <String>[
-        'a1',
-      ]);
+      expect(uidsOf(forA), <String>['b1']);
+      expect(uidsOf(explicitA), <String>['a1']);
       expect(explicitA.dailyGames.single.ms, 90 * 1000);
-      expect(explicitA.recentGameSessions.single.profileId, a);
+      expect(gameSessionsOf(explicitA), hasLength(1));
       expect(
         await db.getGalgamePlayTotals(),
         isEmpty,
@@ -368,16 +373,24 @@ void main() {
       expect((await loadStatFacts(db, profileId: b)).daily, hasLength(1));
 
       await db.setPref(kStatLegacyProfileIdPrefKey, a.toString());
-      final StatFacts forA = await loadStatFacts(db, profileId: a);
+      final StatFacts forA = await loadStatFacts(
+        db,
+        profileId: a,
+        activityLimit: 200,
+      );
       expect(forA.daily.single.title, 'Old');
-      expect(forA.legacyActivity.map((e) => e.eventType).toSet(), <String>{
+      expect(forA.activityRows.map((e) => e.eventType).toSet(), <String>{
         kActivityRead,
         kActivityAdded,
       });
 
-      final StatFacts forB = await loadStatFacts(db, profileId: b);
+      final StatFacts forB = await loadStatFacts(
+        db,
+        profileId: b,
+        activityLimit: 200,
+      );
       expect(forB.daily, isEmpty, reason: 'legacy 日行不归 B');
-      expect(forB.legacyActivity.map((e) => e.eventType).toList(), <String>[
+      expect(forB.activityRows.map((e) => e.eventType).toList(), <String>[
         kActivityAdded,
       ], reason: '库事件（导入）不分 Profile，学习行（read）只给归属 Profile');
     });

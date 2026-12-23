@@ -16,12 +16,25 @@ const StatCalendar _kCal = StatCalendar(
 // 读取端又用 `dateKey != null` 过滤，把所有书内收藏滤光。修复：写入补 dateKey +
 // 读取端回退 `dateKey ?? statDateKey(createdAt)`（createdAt 恒非空，已存无 dateKey 收藏也计入）。
 
-/// 收藏句 → 计数面的三列行（生产读口 `getFavoriteSentenceStatRows` 的形状）。
+/// 收藏句 → 计数面的行（生产读口 `getFavoriteSentenceStatRows` 的形状）。
 List<FavoriteSentenceStatRow> _statRows(List<FavoriteSentence> favs) =>
     <FavoriteSentenceStatRow>[
       for (final FavoriteSentence s in favs)
-        (source: s.source, dateKey: s.dateKey, createdAt: s.createdAt),
+        (
+          source: s.source,
+          dateKey: s.dateKey,
+          createdAt: s.createdAt,
+          bookKey: s.bookKey,
+          bookTitle: s.bookTitle,
+        ),
     ];
+
+StatCounterFacts _facts(List<FavoriteSentenceStatRow> rows) => StatCounterFacts(
+  mining: const <MiningStatisticRow>[],
+  lookupCounters: const <LookupMiningCounterRow>[],
+  favoriteWords: const <FavoriteWordRow>[],
+  favoriteSentences: rows,
+);
 
 /// 阅读侧收藏语句的分桶：直接走生产判据（[StatCounterFacts.favoriteSentenceEvents]，
 /// 三个统计 tab 共用的那一个），不再在测试里复刻一份——复刻件与实现漂移时，测试会
@@ -31,8 +44,8 @@ StatActivityBuckets bucketFavoritedSentences(
   DateTime now,
 ) {
   return bucketActivityByDateKey(
-    StatCounterFacts(
-      favoriteSentences: _statRows(favSentences),
+    _facts(
+      _statRows(favSentences),
     ).favoriteSentenceEvents(_kCal, source: StatSourceKind.book),
     StatWindow(now, _kCal),
   );
@@ -44,8 +57,8 @@ StatActivityBuckets bucketVideoFavoritedSentences(
   DateTime now,
 ) {
   return bucketActivityByDateKey(
-    StatCounterFacts(
-      favoriteSentences: _statRows(favSentences),
+    _facts(
+      _statRows(favSentences),
     ).favoriteSentenceEvents(_kCal, source: StatSourceKind.video),
     StatWindow(now, _kCal),
   );
@@ -175,9 +188,7 @@ void main() {
         ),
       ];
       final StatActivityBuckets all = bucketActivityByDateKey(
-        StatCounterFacts(
-          favoriteSentences: _statRows(favs),
-        ).favoriteSentenceEvents(_kCal),
+        _facts(_statRows(favs)).favoriteSentenceEvents(_kCal),
         StatWindow(now, _kCal),
       );
       expect(

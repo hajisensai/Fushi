@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io' show ZLibDecoder;
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/stats/stat_derive.dart' show statDayTotalsOf;
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_engine/stats/study_sessions.dart';
 import 'package:fushi_engine/stats/year_wrapped.dart';
@@ -86,6 +87,23 @@ FavoriteSentenceRow _favorite(
   dateKey: date,
 );
 
+StatFacts _facts({
+  required List<StatFact> daily,
+  required List<StatFact> hourly,
+  List<StudySession> sessions = const <StudySession>[],
+  StatCounterFacts counters = StatCounterFacts.empty,
+}) => StatFacts(
+  daily: daily,
+  hourly: hourly,
+  epubRows: const <EpubBookMeta>[],
+  sessions: sessions,
+  activityRows: const <ActivityEventRow>[],
+  dayTotals: statDayTotalsOf(daily),
+  bookDayTotals: statDayTotalsOf(daily.where((StatFact f) => f.isBook)),
+  counters: counters,
+  derivedOnIsolate: null,
+);
+
 const int _min = 60000;
 
 Map<String, Object?> _build(
@@ -97,7 +115,6 @@ Map<String, Object?> _build(
   YearWrappedLeaderboard? leaderboard,
 }) => buildYearWrapped(
   facts: facts,
-  sessions: facts.sessions,
   year: 2026,
   resetHour: 4,
   isPrivate: (ActivityMediaKind kind, String key) => privateKeys.contains(key),
@@ -110,7 +127,7 @@ Map<String, Object?> _build(
 
 void main() {
   test('按年汇总时长 / 字数 / 每日分钟 / 小时 / 分类，隔年的只进 prev', () {
-    final StatFacts facts = StatFacts(
+    final StatFacts facts = _facts(
       daily: <StatFact>[
         _fact('2025-12-31', ms: 90 * _min, chars: 9000),
         _fact('2026-01-01', ms: 61 * _min, chars: 6000),
@@ -146,9 +163,6 @@ void main() {
         _fact('2026-01-01', hour: 7, ms: 30 * _min),
         _fact('2025-12-31', hour: 7, ms: 90 * _min),
       ],
-      segments: const <StudySegmentRow>[],
-      legacyActivity: const <ActivityEventRow>[],
-      epubRows: const <EpubBookMeta>[],
     );
     final Map<String, Object?> p = _build(facts);
 
@@ -185,7 +199,7 @@ void main() {
   });
 
   test('私密作品计入总量但标题不出现在载荷里', () {
-    final StatFacts facts = StatFacts(
+    final StatFacts facts = _facts(
       daily: <StatFact>[
         _fact(
           '2026-02-01',
@@ -197,9 +211,6 @@ void main() {
         _fact('2026-02-01', ms: 10 * _min, chars: 1),
       ],
       hourly: const <StatFact>[],
-      segments: const <StudySegmentRow>[],
-      legacyActivity: const <ActivityEventRow>[],
-      epubRows: const <EpubBookMeta>[],
       sessions: <StudySession>[
         _session(
           DateTime(2026, 2, 1, 21),
@@ -241,12 +252,9 @@ void main() {
   });
 
   test('书域的每种出处来源（有声书 / 歌词模式 / 漫画）都按 bookKey 判私密', () {
-    final StatFacts facts = StatFacts(
+    final StatFacts facts = _facts(
       daily: <StatFact>[_fact('2026-03-01', ms: _min)],
       hourly: const <StatFact>[],
-      segments: const <StudySegmentRow>[],
-      legacyActivity: const <ActivityEventRow>[],
-      epubRows: const <EpubBookMeta>[],
     );
     for (final String source in <String>['audiobook', 'lyrics', 'manga']) {
       final Map<String, Object?> p = _build(
@@ -280,24 +288,18 @@ void main() {
   });
 
   test('凌晨的会话按统计日重置整点落到前一天', () {
-    final StatFacts facts = StatFacts(
+    final StatFacts facts = _facts(
       daily: <StatFact>[_fact('2025-12-31', ms: _min)],
       hourly: const <StatFact>[],
-      segments: const <StudySegmentRow>[],
-      legacyActivity: const <ActivityEventRow>[],
-      epubRows: const <EpubBookMeta>[],
       sessions: <StudySession>[_session(DateTime(2026, 1, 1, 2), 50 * _min)],
     );
     expect(_build(facts).containsKey('ls'), isFalse);
   });
 
   test('计数面、收藏句挑选、复习合计与编码往返', () {
-    final StatFacts facts = StatFacts(
+    final StatFacts facts = _facts(
       daily: <StatFact>[_fact('2026-05-05', ms: _min)],
       hourly: const <StatFact>[],
-      segments: const <StudySegmentRow>[],
-      legacyActivity: const <ActivityEventRow>[],
-      epubRows: const <EpubBookMeta>[],
       counters: StatCounterFacts(
         lookupCounters: const <LookupMiningCounterRow>[
           LookupMiningCounterRow(
@@ -327,6 +329,8 @@ void main() {
             count: 7,
           ),
         ],
+        favoriteWords: const <FavoriteWordRow>[],
+        favoriteSentences: const <FavoriteSentenceStatRow>[],
       ),
     );
     final Map<String, Object?> p = _build(
@@ -361,12 +365,9 @@ void main() {
   });
 
   test('登录了排行榜才带 lb：[id, 昵称, 编号, 头像地址, 主页地址]', () {
-    final StatFacts facts = StatFacts(
+    final StatFacts facts = _facts(
       daily: <StatFact>[_fact('2026-05-05', ms: _min)],
       hourly: const <StatFact>[],
-      segments: const <StudySegmentRow>[],
-      legacyActivity: const <ActivityEventRow>[],
-      epubRows: const <EpubBookMeta>[],
     );
     expect(_build(facts).containsKey('lb'), isFalse);
     final Map<String, Object?> p = _build(
