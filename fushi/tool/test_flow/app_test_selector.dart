@@ -17,7 +17,6 @@
 ///   ([indexedImpactTests]).
 library;
 
-import 'dart:convert';
 import 'dart:io';
 
 import '../tests_for_changes.dart';
@@ -56,23 +55,6 @@ class AppTestSelection {
     ...byName.keys,
     ...byImport,
   };
-}
-
-/// The files git tracks under [root], repository-relative.
-List<RepoPath> gitTrackedFiles(String root) {
-  final ProcessResult listed = Process.runSync(
-    'git',
-    <String>['ls-files', '-z'],
-    workingDirectory: root,
-    stdoutEncoding: utf8,
-  );
-  if (listed.exitCode != 0) {
-    throw StateError('git ls-files in $root: ${listed.stderr}');
-  }
-  return <RepoPath>[
-    for (final String f in (listed.stdout as String).split('\x00'))
-      if (f.isNotEmpty) f,
-  ];
 }
 
 /// Selects tests against one snapshot of the working tree. Reading and

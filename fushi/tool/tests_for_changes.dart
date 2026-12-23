@@ -64,6 +64,7 @@
 //
 // ignore_for_file: avoid_print
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'test_flow/git_changed_paths.dart';
@@ -164,12 +165,27 @@ class RepoFs {
   );
 
   /// 仓库根下的一级目录名（含 `.github`）。**运行时枚举，不硬编码。**
-  Set<RepoPath> topLevelDirs() => _topLevelCache ??= root
-      .listSync(followLinks: false)
-      .whereType<Directory>()
-      .map((Directory d) => d.path.replaceAll('\\', '/').split('/').last)
-      .where((String name) => name != '.git')
-      .toSet();
+  Set<RepoPath> topLevelDirs() => _topLevelCache ??= <RepoPath>{
+    for (final String name in _entriesOf(''))
+      if (name != '.git' && Directory(_abs(name)).existsSync()) name,
+  };
+}
+
+/// git 跟踪的全部文件，仓库根相对。
+List<RepoPath> gitTrackedFiles(String root) {
+  final ProcessResult listed = Process.runSync(
+    'git',
+    <String>['ls-files', '-z'],
+    workingDirectory: root,
+    stdoutEncoding: utf8,
+  );
+  if (listed.exitCode != 0) {
+    throw StateError('$root 里 git ls-files 失败：${listed.stderr}');
+  }
+  return <RepoPath>[
+    for (final String f in (listed.stdout as String).split('\x00'))
+      if (f.isNotEmpty) f,
+  ];
 }
 
 /// 从 [start] 起向上找仓库根：以 `fushi/pubspec.yaml` + `native/` 同时存在为准。

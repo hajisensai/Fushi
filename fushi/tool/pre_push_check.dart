@@ -121,8 +121,7 @@ import 'tests_for_changes.dart'
     show
         RepoFs,
         TestTriggerFace,
-        buildReferenceIndex,
-        globToRegExp,
+        gitTrackedFiles,
         locateRepoRoot,
         normalizeChangedPath;
 
