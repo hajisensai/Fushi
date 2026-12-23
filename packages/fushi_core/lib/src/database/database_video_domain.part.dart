@@ -1821,6 +1821,49 @@ mixin _FushiDbVideoDomain
             ..where(($VideoSourceScrapeRunsTable t) => t.id.equals(runId)))
           .write(patch.copyWith(id: const Value<int>.absent()));
 
+  /// 每个来源保留的「全部成功的自动巡检」运行记录条数。
+  static const int kVideoScrapeSweepRunsKeptPerSource = 50;
+
+  /// 收尾一次运行：写终态 [patch]，并在同一事务里把运行记录裁到保留上限。终态只经这里
+  /// 写，记录就不会只增不删。
+  ///
+  /// 只裁一类：自动巡检（scope = `sweep`）里完整跑完、既无失败也无待确认的运行，每个来源
+  /// （含 `source_id IS NULL` 那一组）留最近 [kVideoScrapeSweepRunsKeptPerSource] 条。
+  /// 失败 / 中断 / 取消的、带待确认项的、用户手动发起的都不删——待确认入口与失败回看
+  /// （[getUnresolvedVideoSourceScrapeRuns]）读的正是这些。
+  ///
+  /// 一次裁全部来源，所以旧库积压的记录在升级后第一次运行结束时就裁到位。被裁运行名下的
+  /// sidecar 所有权记录只断开 `run_id`（外键 SET NULL），记录本身保留。
+  Future<void> finishVideoSourceScrapeRun(
+    int runId,
+    VideoSourceScrapeRunsCompanion patch,
+  ) => transaction(() async {
+    await updateVideoSourceScrapeRun(runId, patch);
+    await (delete(videoSourceScrapeRuns)..where(
+          (_) => const CustomExpression<bool>(
+            'id IN (SELECT id FROM (SELECT id, ROW_NUMBER() OVER ('
+            'PARTITION BY source_id ORDER BY started_at DESC, id DESC) AS age '
+            'FROM video_source_scrape_runs '
+            "WHERE scope = 'sweep' AND status = 'completed' "
+            'AND failed_works = 0 AND pending_confirmations = 0) '
+            'WHERE age > $kVideoScrapeSweepRunsKeptPerSource)',
+          ),
+        ))
+        .go();
+  });
+
+  /// 运行记录条数；[excludingId] 那条不算。
+  Future<int> countVideoSourceScrapeRuns({int? excludingId}) async {
+    final Expression<int> count = videoSourceScrapeRuns.id.count();
+    final JoinedSelectStatement<HasResultSet, dynamic> query = selectOnly(
+      videoSourceScrapeRuns,
+    )..addColumns(<Expression<Object>>[count]);
+    if (excludingId != null) {
+      query.where(videoSourceScrapeRuns.id.equals(excludingId).not());
+    }
+    return (await query.getSingle()).read(count) ?? 0;
+  }
+
   Future<VideoSourceScrapeRunRow?> getVideoSourceScrapeRun(int runId) =>
       (select(videoSourceScrapeRuns)
             ..where(($VideoSourceScrapeRunsTable t) => t.id.equals(runId)))
