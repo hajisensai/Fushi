@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/reader/reader_caret_scripts.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_engine_config.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
@@ -106,7 +105,7 @@ void main() {
         // 不带信封的事件发送口，阅读器的发送口由装章注入批的第一段装。
         'selection': readerEngineFile('selection'),
         'longPressDrag': readerEngineFile('long_press_drag'),
-        'caret': ReaderCaretScripts.source(),
+        'caret': readerEngineFile('caret'),
       };
       final Map<String, String> engines = <String, String>{
         'paged': ReaderEngineBundle.assemble(ReaderViewMode.paginated),

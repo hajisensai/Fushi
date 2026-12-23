@@ -36,7 +36,7 @@ void main() {
         reason: '常量本体就是那份 JS，空壳常量骗不过后两条断言但先在这里挡一道',
       );
 
-      // 正文引擎：取压缩**之前**那份（压缩器会删整行注释，逐字比对必须在压缩前做）。
+      // 正文引擎：取压缩**之前**那份（下发形态去掉整行注释，见 ReaderEngineAssets.script）。
       final String engine = ReaderEngineBundle.assemble(
         ReaderViewMode.paginated,
       );
@@ -57,7 +57,7 @@ void main() {
       );
       expect(
         spread,
-        contains(readerEngineFile('wheel_paged')),
+        contains(ReaderEngineAssets.script('wheel_paged')),
         reason: 'spread 文档必须拼同一份常量；手抄第二遍正是 BUG-1745 漏改的根因',
       );
     });

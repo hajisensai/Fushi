@@ -231,5 +231,5 @@ class ReaderSelectionScripts {
   /// 见到已装的就不动），漫画 / 复习卡面 / 浏览器这些没有 router 的宿主用这里装的不带
   /// 信封版，wire 与改动前相同。
   static String source() =>
-      '${webViewEventBridgeScript()}\n${ReaderEngineAssets.file('selection')}';
+      '${webViewEventBridgeScript()}\n${ReaderEngineAssets.script('selection')}';
 }

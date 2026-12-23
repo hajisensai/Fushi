@@ -27,6 +27,7 @@ abstract final class ReaderEngineAssets {
 
   static ReaderEngineManifest? _manifest;
   static Map<String, String>? _files;
+  static final Map<String, String> _scripts = <String, String>{};
   static final StartupTask<void> _loading = StartupTask<void>(_loadFromBundle);
 
   /// 从 asset bundle 读清单与全部文件（幂等，并发调用共用同一次读取）。
@@ -59,6 +60,7 @@ abstract final class ReaderEngineAssets {
     }
     _manifest = manifest;
     _files = Map<String, String>.unmodifiable(files);
+    _scripts.clear();
     ReaderEngineBundle._cache.clear();
   }
 
@@ -92,6 +94,25 @@ abstract final class ReaderEngineAssets {
     }
     return body;
   }
+
+  /// 下发给 WebView 的 `<name>.js`：[file] 去掉整行 `//` 注释、空行与行首缩进（每个文件
+  /// 只算一次）。源码近四成是中文注释，每换一章都要整份跨通道送进新文档再求值；注释与
+  /// 缩进只给读源码的人看，不必跟着走。发进页面的脚本一律取这里，测试 / 守卫读源码用 [file]。
+  static String script(String name) =>
+      _scripts.putIfAbsent(name, () => _withoutCommentLines(file(name)));
+
+  static final RegExp _commentOrBlankLine = RegExp(
+    r'^[ \t]*(?://[^\n]*|\r?)\n',
+    multiLine: true,
+  );
+  static final RegExp _indent = RegExp(r'^[ \t]+', multiLine: true);
+
+  /// 按行处理、不做词法分析。成立的前提是引擎文件里没有跨行的字面量（模板字面量、
+  /// 反斜杠续行）、整行 `//` 注释里没有 `*/`：这时每个行首要么在代码里、要么在块注释里，
+  /// 删掉的只会是注释与空白，其余换行原样保留（自动分号插入不受影响）。前提与
+  /// 「去掉注释后逐行相同」由 `test/reader/reader_engine_bundle_test.dart` 对每个文件核对。
+  static String _withoutCommentLines(String source) =>
+      source.replaceAll(_commentOrBlankLine, '').replaceAll(_indent, '');
 }
 
 /// `assets/reader_engine/manifest.json` 的解析结果。
@@ -225,15 +246,15 @@ abstract final class ReaderEngineBundle {
 
   /// 注入用的引擎源码（按 mode memoized）。
   ///
-  /// 不再剥注释：以前的 ReaderScriptCompactor 是在「每次跨章现拼一遍数百 KB 脚本」的年代
-  /// 为省传输加的。现在产物按 mode 只装配一次，而实测（node / V8，三种 mode 各 15 次取
-  /// 中位数）剥注释前后的编译耗时差在噪声内（5.17→4.80 / 5.23→5.45 / 6.24→5.82 ms），
-  /// 同一条 evaluate 通道的固定往返又与载荷大小几乎无关（见 `_onChapterLoadComplete`），
-  /// 留一个自写的 JS 词法扫描器没有实测收益，删了。
-  static String source(ReaderViewMode mode) =>
-      _cache.putIfAbsent(mode, () => assemble(mode));
+  /// 引擎文件取 [ReaderEngineAssets.script]（不带整行注释与缩进）。省的是每章的传输：
+  /// V8 编译耗时在去注释前后没有可测的差别，所以只按行去掉、不为更小的产物引入 JS 词法
+  /// 扫描器或压缩器。
+  static String source(ReaderViewMode mode) => _cache.putIfAbsent(
+    mode,
+    () => assemble(mode, file: ReaderEngineAssets.script),
+  );
 
-  /// 装配产物。[file] 给出 `<name>.js` 的内容（默认读已装好的 [ReaderEngineAssets]；
+  /// 装配产物。[file] 给出 `<name>.js` 的内容（默认取源码原文 [ReaderEngineAssets.file]，
   /// test/js 的对拍夹具传占位符，见 `test/reader/reader_engine_js_fixture_test.dart`）。
   static String assemble(
     ReaderViewMode mode, {

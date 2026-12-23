@@ -960,7 +960,7 @@ ${readerBodyEventBridgeScript(doc: documentId, gen: navigationGeneration)}
   // BUG-1745：改动前这里是手抄的第二份实现（旧的「轴」判据、只传 2 个参数），
   // 于是触摸板聚合闸门只修好了正文侧，双页模式上下滑一次照样翻 3 页。
 $kFushiTouchTrackerJs
-${ReaderEngineAssets.file('wheel_paged')}
+${ReaderEngineAssets.script('wheel_paged')}
   document.addEventListener('wheel', function(e){
     window.__fushiPagedWheel.handleTick(e);
   }, {passive: false});
