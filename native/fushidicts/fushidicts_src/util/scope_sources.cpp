@@ -11,8 +11,12 @@
 #include <utility>
 #include <vector>
 
+#include <ankerl/unordered_dense.h>
+#include <xxh3.h>
+
 #include "../hash/search_scopes.hpp"
 #include "../memory/memory.hpp"
+#include "../text_processor/text_processor.hpp"
 
 namespace fushi::scope_sources {
 namespace {
@@ -302,7 +306,106 @@ struct tab_info {
   std::vector<std::string> shards;
 };
 
-bool read_monokakido(const media_store& media, std::string_view manifest, std::vector<scope_source>& out) {
+// 占位要找的词：折叠键的哈希 → 同一折叠的几个下标（next 串起来）；命中平铺成一条条记录。
+struct stub_lookup {
+  static constexpr uint32_t kNone = 0xFFFFFFFF;
+  struct hit {
+    uint32_t key;
+    uint32_t row;
+    uint64_t sort;
+    uint64_t term;  // 要求整条词头与它相同（折叠后的哈希）；0 = 不要求
+  };
+  stub_request& request;
+  ankerl::unordered_dense::map<uint64_t, uint32_t> want;
+  std::vector<uint32_t> next;
+  std::vector<hit> hits;
+
+  static uint64_t hash_of(std::string_view text) {
+    const std::string fold = text_processor::headword_fold(text);
+    if (fold.empty()) return 0;
+    const uint64_t h = XXH3_64bits(fold.data(), fold.size());
+    return h ? h : 1;
+  }
+  explicit stub_lookup(stub_request& r) : request(r), next(r.keys.size(), kNone) {
+    want.reserve(r.keys.size());
+    for (uint32_t i = 0; i < r.keys.size(); i++) {
+      const uint64_t h = hash_of(r.keys[i]);
+      if (h == 0) continue;
+      const auto [it, fresh] = want.try_emplace(h, i);
+      if (!fresh) next[i] = std::exchange(it->second, i);
+    }
+  }
+  uint32_t find(uint64_t h) const {
+    const auto it = h ? want.find(h) : want.end();
+    return it == want.end() ? kNone : it->second;
+  }
+};
+
+// 见出し行的显示文字去掉末尾的词类标注（`go <i …>verb</i>`）。
+std::string headword_text(const std::string& html) {
+  const size_t at = html.rfind("<i ");
+  return plain_text(at == std::string::npos || at == 0 ? html : html.substr(0, at));
+}
+
+bool is_headword_tab(std::string_view tab) {
+  return tab == "Word" || tab == "CJ" || tab == "JC" || tab == "English";
+}
+
+// 见出し栏里完全一致的行。变化形（went）按原形找。逐词切开的栏里「完全」只说明有这么一个词
+// （the 对得上两千多条），那种要整条词头相同，等读到行时再核对。
+bool collect_stub_rows(const media_store& media, const tab_info& tab, stub_lookup& stubs) {
+  std::unordered_multimap<uint64_t, uint32_t> by_lemma;
+  if (!tab.lemmas.empty()) {
+    const std::string js = media.read(std::string(kMonokakido) + tab.lemmas + ".js");
+    json_reader r(js_payload(js));
+    r.object([&](const std::string& form) {
+      const std::string lemma = r.string();
+      if (form == lemma) return;
+      for (uint32_t i = stubs.find(stub_lookup::hash_of(form)); i != stub_lookup::kNone; i = stubs.next[i]) {
+        by_lemma.emplace(stub_lookup::hash_of(lemma), i);
+      }
+    });
+  }
+  for (const std::string& shard : tab.shards) {
+    const std::string js = media.read(std::string(kMonokakido) + shard + ".js");
+    json_reader r(js_payload(js));
+    r.array([&] {
+      size_t field = 0;
+      std::string term;
+      uint64_t term_hash = 0;
+      std::vector<uint32_t> ids;
+      r.array([&] {
+        if (field++ == 0) {
+          term = r.string();
+          term_hash = stub_lookup::hash_of(term);
+          for (uint32_t i = stubs.find(term_hash); i != stub_lookup::kNone; i = stubs.next[i]) ids.push_back(i);
+          const auto [from, to] = by_lemma.equal_range(term_hash);
+          for (auto it = from; it != to; ++it) ids.push_back(it->second);
+        } else if (field == 2 && !ids.empty()) {
+          uint64_t triple[3];
+          size_t n = 0;
+          r.array([&] {
+            triple[n++] = r.number();
+            if (n < 3) return;
+            n = 0;
+            if (!(triple[2] & 4)) return;
+            for (const uint32_t i : ids) {
+              if ((triple[2] & 64) && stubs.request.keys[i] != term) continue;
+              stubs.hits.push_back({i, static_cast<uint32_t>(triple[1]), triple[0], tab.split ? term_hash : 0});
+            }
+          });
+        } else {
+          r.skip();
+        }
+      });
+    });
+    if (!r.ok()) return false;
+  }
+  return true;
+}
+
+bool read_monokakido(const media_store& media, std::string_view manifest, std::vector<scope_source>& out,
+                     stub_lookup* stubs) {
   std::vector<tab_info> tabs;
   uint64_t row_size = 0;
   json_reader m(js_payload(manifest));
@@ -356,6 +459,23 @@ bool read_monokakido(const media_store& media, std::string_view manifest, std::v
     uint32_t row;
   };
   std::unordered_multimap<uint32_t, target> wanted;  // 词典的行号 → 要填的行
+  struct stub_row {
+    uint32_t target = stub_lookup::kNone;  // stub_request::targets 的下标
+    uint64_t text = 0;                     // 整条词头（折叠后的哈希）
+  };
+  ankerl::unordered_dense::map<uint32_t, stub_row> stub_rows;  // 占位命中的行号
+  ankerl::unordered_dense::map<std::string, uint32_t> target_of;
+  const auto target_id = [&](const std::string& key) {
+    const auto [it, fresh] = target_of.try_emplace(key, static_cast<uint32_t>(target_of.size()));
+    if (fresh) stubs->request.targets.push_back(key);
+    return it->second;
+  };
+  if (stubs) {
+    for (const tab_info& tab : tabs) {
+      if (is_headword_tab(tab.name) && !collect_stub_rows(media, tab, *stubs)) return false;
+    }
+    for (const stub_lookup::hit& h : stubs->hits) stub_rows.try_emplace(h.row);
+  }
   for (const tab_info& tab : tabs) {
     const std::optional<scope_kind> kind = kind_of_tab(tab.name);
     if (!kind || tab.shards.empty()) continue;
@@ -439,7 +559,17 @@ bool read_monokakido(const media_store& media, std::string_view manifest, std::v
       source.postings.push_back({std::move(p.term), row, p.exact_only});
     }
   }
-  if (out.empty()) return true;
+  if (out.empty() && stub_rows.empty()) return true;
+
+  // 占位也可能是一条惯用句 / 复合词：整条文字相同，就算它所在的词条，排在词头命中之后。
+  constexpr uint64_t kPhraseSort = uint64_t{1} << 63;
+  std::vector<std::pair<uint32_t, stub_request::link>> phrases;  // 行号, 对应
+  const auto take_phrase = [&](const scope_source& source, uint32_t number, const scope_source::row& row) {
+    if (!stubs || (source.kind != scope_kind::idiom && source.kind != scope_kind::compound)) return;
+    for (uint32_t i = stubs->find(stub_lookup::hash_of(row.text)); i != stub_lookup::kNone; i = stubs->next[i]) {
+      phrases.push_back({number, {i, target_id(row.key)}});
+    }
+  };
 
   // rows-<n>.js：[词条键, 锚点, 显示用 HTML, 附注, 词条锚点]
   std::string shard_js;
@@ -451,8 +581,10 @@ bool read_monokakido(const media_store& media, std::string_view manifest, std::v
     json_reader r(js_payload(shard_js));
     uint64_t row = shard * row_size;
     r.array([&] {
-      const auto [from, to] = wanted.equal_range(static_cast<uint32_t>(row++));
-      if (from == to) {
+      const auto number = static_cast<uint32_t>(row++);
+      const auto stub_row = stub_rows.find(number);
+      const auto [from, to] = wanted.equal_range(number);
+      if (from == to && stub_row == stub_rows.end()) {
         r.skip();
         return;
       }
@@ -467,12 +599,45 @@ bool read_monokakido(const media_store& media, std::string_view manifest, std::v
         } else if (field == 2) {
           value.anchor = r.string();
         } else {
-          value.text = plain_text(r.string());
+          const std::string html = r.string();
+          value.text = plain_text(html);
+          if (stub_row != stub_rows.end()) stub_row->second.text = stub_lookup::hash_of(headword_text(html));
         }
       });
-      for (auto it = from; it != to; ++it) out[it->second.source].rows[it->second.row] = value;
+      if (stub_row != stub_rows.end() && !value.key.empty()) stub_row->second.target = target_id(value.key);
+      for (auto it = from; it != to; ++it) {
+        take_phrase(out[it->second.source], number, value);
+        out[it->second.source].rows[it->second.row] = value;
+      }
     });
     if (!r.ok()) return false;
+  }
+  if (stubs) {
+    struct found {
+      stub_request::link link;
+      uint64_t sort;
+    };
+    std::vector<found> all;
+    all.reserve(stubs->hits.size() + phrases.size());
+    for (const stub_lookup::hit& h : stubs->hits) {
+      const stub_row& at = stub_rows.at(h.row);
+      if (at.target == stub_lookup::kNone || (h.term != 0 && h.term != at.text)) continue;
+      all.push_back({{h.key, at.target}, h.sort});
+    }
+    std::vector<stub_lookup::hit>().swap(stubs->hits);
+    for (const auto& [number, link] : phrases) all.push_back({link, kPhraseSort | number});
+    std::sort(all.begin(), all.end(), [](const found& a, const found& b) {
+      return a.link.key != b.link.key ? a.link.key < b.link.key : a.sort < b.sort;
+    });
+    std::vector<stub_request::link>& links = stubs->request.links;
+    size_t first = 0;  // 当前词在 links 里的开头
+    for (const found& f : all) {
+      if (!links.empty() && links.back().key != f.link.key) first = links.size();
+      if (std::none_of(links.begin() + static_cast<ptrdiff_t>(first), links.end(),
+                       [&](const stub_request::link& l) { return l.target == f.link.target; })) {
+        links.push_back(f.link);
+      }
+    }
   }
   return true;
 }
@@ -543,10 +708,33 @@ bool parse_neutral(std::string_view json, std::vector<scope_source>& out) {
 
 }  // namespace
 
-int ensure(const std::string& dir, std::string_view neutral_json) {
+bool is_search_query_stub(std::string_view definition) {
+  return is_search_stub(definition) && definition.find("data-mk-search-query=") != std::string_view::npos;
+}
+
+bool is_search_stub(std::string_view definition) {
+  // 占位只有一个空 <div> 和那段脚本；正文远比它长。
+  constexpr size_t kMaxStubBytes = 4096;
+  if (definition.size() > kMaxStubBytes) return false;
+  if (definition.find("<script src=\"monokakido-search.js\"></script></div>") == std::string_view::npos) return false;
+  return definition.find("<div data-mk-search-") != std::string_view::npos ||
+         definition.find("<div data-mk-dynamic-command=") != std::string_view::npos;
+}
+
+void strip_search_button(std::string& definition) {
+  constexpr std::string_view kHead =
+      "<link rel=\"stylesheet\" href=\"monokakido-search/shortcut.css\"><div class=\"mk-article-search\">";
+  constexpr std::string_view kTail = "</a></div>";
+  const size_t at = definition.find_first_not_of(" \t\r\n");
+  if (at == std::string::npos || !std::string_view(definition).substr(at).starts_with(kHead)) return;
+  const size_t end = definition.find(kTail, at);
+  if (end != std::string::npos) definition.erase(at, end + kTail.size() - at);
+}
+
+namespace {
+
+int build_from(const std::string& dir, std::string_view neutral_json, stub_lookup* stubs) {
   try {
-    hash::search_scopes existing;
-    if (hash::search_scopes::open(dir, existing)) return 0;
     std::vector<scope_source> sources;
     if (!neutral_json.empty()) {
       if (!parse_neutral(neutral_json, sources)) return -1;
@@ -554,7 +742,7 @@ int ensure(const std::string& dir, std::string_view neutral_json) {
       const media_store media(dir);
       const std::string manifest = media.read(std::string(kMonokakido) + "manifest.js");
       if (manifest.empty()) return 0;
-      if (!read_monokakido(media, manifest, sources)) {
+      if (!read_monokakido(media, manifest, sources, stubs)) {
         FUSHI_LOGW("search scopes: unreadable index in %s", dir.c_str());
         return -1;
       }
@@ -565,6 +753,21 @@ int ensure(const std::string& dir, std::string_view neutral_json) {
     FUSHI_LOGW("search scopes: %s", e.what());
     return -1;
   }
+}
+
+}  // namespace
+
+int ensure(const std::string& dir, std::string_view neutral_json) {
+  hash::search_scopes existing;
+  if (hash::search_scopes::open(dir, existing)) return 0;
+  return build_from(dir, neutral_json, nullptr);
+}
+
+int build(const std::string& dir, stub_request& stubs) {
+  stub_lookup lookup(stubs);
+  const int built = build_from(dir, {}, &lookup);
+  if (built < 0) stubs.links.clear();
+  return built;
 }
 
 }  // namespace fushi::scope_sources

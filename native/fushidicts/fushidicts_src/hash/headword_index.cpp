@@ -348,6 +348,23 @@ headword_index::build_result headword_index::build_keys(const dict_index& index,
       if (refs[i].record() == first[k]) origin[k] = owner;
     }
   }
+  // 附录页的正文可能挂在一个内部编号下（`XYZ:99:File:appendix/a1`），`:appendix-A1` 只是指过去的
+  // 链接。编号不是词头，也不进词条列表。
+  std::vector<uint8_t> internal(keys, 0);
+  for (uint32_t k = 0; k < keys; k++) {
+    const uint32_t o = origin[k];
+    if (o == kNoRank || o == k || internal[o]) continue;
+    term_head head;
+    term_head owner;
+    if (!read_term_head(blobs, first[k], head) || !read_term_head(blobs, first[o], owner)) return build_result::failed;
+    if (appendix::classify(head.key, true) == appendix::kind::marked && appendix::is_internal_id(owner.key)) {
+      internal[o] = 1;
+    }
+  }
+  // 只指向这种页的其余键（页的别的编号、别的写法）同样不是词条。
+  for (uint32_t k = 0; k < keys; k++) {
+    if (!(flags[k] & kOwns) && origin[k] != kNoRank && internal[origin[k]]) internal[k] = 1;
+  }
   // 名字像附录的普通键（「凡例」）要另看内容：附录页是整页文字，比一般词条长得多。
   constexpr uint64_t kBarePageFactor = 4;
   const uint64_t bare_min = refs.empty() ? 0 : glossary_bytes / refs.size() * kBarePageFactor;
@@ -382,7 +399,7 @@ headword_index::build_result headword_index::build_keys(const dict_index& index,
       term_head head;
       if (!read_term_head(blobs, first[k], head)) return build_result::failed;
       const appendix::kind kind = appendix::classify(head.key, true);
-      if (kind == appendix::kind::marked) flags[k] |= kSpecial;
+      if (kind == appendix::kind::marked || internal[k]) flags[k] |= kSpecial;
       // 光秃秃的附录名：自己有内容（不是指向词条的别名）、且够一页长才算。
       if (kind == appendix::kind::marked ||
           (kind == appendix::kind::bare && (flags[k] & kOwns) && head.glossary_size >= bare_min)) {
@@ -464,7 +481,7 @@ headword_index::build_result headword_index::build_keys(const dict_index& index,
   for (uint32_t k = 0; k < keys; k++) {
     if (flags[k] & (kSpecial | kOwns)) continue;
     const uint32_t o = origin[k];
-    if (o == kNoRank || o == k || (flags[o] & kSpecial)) continue;
+    if (o == kNoRank || o == k || rank_of[o] == kNoRank) continue;
     flags[k] |= kFlagAlias;
   }
 

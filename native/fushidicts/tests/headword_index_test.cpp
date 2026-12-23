@@ -1012,20 +1012,51 @@ std::string scope_rows(const std::vector<HeadwordGroup>& groups) {
 
 // 见出し以外的检索范围：MDX 媒体库里的 monokakido-search/ 与 Yomitan zip 里的 search_scopes.json
 // 归成同一份 search_scopes.index；竖排声明。
+std::string stub(const std::string& what) {
+  return "<div data-mk-search-" + what + "><script src=\"monokakido-search.js\"></script></div>";
+}
+
 void test_search_scopes(const std::string& out_dir) {
   const std::string src = fresh_dir("Scoped_src");
   const std::vector<uint8_t> mdx = mdx_fixture::build_mdx_with_header(
-      "Scoped", {{"ぬすびと【盗人】", "<b>thief</b>"}, {"go[verb]", "<b>go</b>"}}, "");
+      "Scoped",
+      {{"MONOKAKIDO:1:ArticleList:1", stub("route=\"a-0\"")},
+       {":monokakido-search",
+        "<link rel=\"stylesheet\" href=\"style.css\"/><div data-mk-dynamic-command=\"X\"><script "
+        "src=\"monokakido-search.js\"></script></div>\r\n<script src=\"monokakido-settings.js\"></script>"},
+       {"ぬすびと", stub("query=\"ぬすびと\"")},
+       {"ぬすびと【盗人】", "<b>thief</b>"},
+       {"ぬすびと【偸人】", "<b>other</b>"},
+       {"盗人", stub("query=\"盗人\"")},
+       {"盗人", "@@@LINK=ぬすびと【盗人】"},
+       {"盗人にも三分の理", stub("query=\"盗人にも三分の理\" data-mk-search-route=\"t-4\"")},
+       {"盗", stub("query=\"盗\"")},
+       {"偸人", stub("query=\"偸人\"")},
+       {"偸人", "@@@LINK=ぬすびと【盗人】"},
+       {"go", stub("query=\"go\"")},
+       {"go well[exclamation]", "<b>go well</b>"},
+       {"X:1:File:a", "<b>page</b>"},
+       {":appendix-A", "@@@LINK=X:1:File:a"},
+       {"X:1:File:a.html", "@@@LINK=X:1:File:a"},
+       {"go[verb]",
+        "<link rel=\"stylesheet\" href=\"monokakido-search/shortcut.css\"><div class=\"mk-article-search\"><a "
+        "href=\"entry://:monokakido-search\"><span>x</span></a></div><b>go</b>"}},
+      "");
   write_all(src + "/Scoped.mdx", std::string(mdx.begin(), mdx.end()));
   write_all(src + "/settings.ini", "[Writing]\r\ndirection = vertical\r\n");
   const std::vector<std::pair<std::string, std::string>> media = {
       {"\\monokakido-search\\manifest.js",
        R"J(monokakidoSearch.put({"version":1,"tabs":[
          ["Word",["starts"],[],true,null,{"split":false,"ranges":[["a","z","native-0-0"]]}],
+         ["English",["starts"],[],true,null,{"split":true,"ranges":[["a","z","native-0-1"]]}],
          ["Idiom",["starts"],[],false,null,{"split":true,"lemmaShard":"native-1-lemmas","ranges":[["a","z","native-1-0"],["あ","ん","native-1-1"]]}],
          ["Unknown",["starts"],[],false,null,{"ranges":[["a","z","native-9-0"]]}]
        ],"rowSize":2});)J"},
       // 排在前面的行给了更大的先后号；48 = 只供通配，不收；64 = 只在完全一致时算。
+      {"\\monokakido-search\\native-0-0.js",
+       R"J(monokakidoSearch.put([["ぬすびと",[3,5,63,2,4,63,9,3,1]],["盗",[2,4,59]],["偸人",[3,5,63,4,4,63]]]);)J"},
+      {"\\monokakido-search\\native-0-1.js",
+       R"J(monokakidoSearch.put([["go",[1,6,63,2,7,63]]]);)J"},
       {"\\monokakido-search\\native-1-0.js",
        R"J(monokakidoSearch.put([["go",[900,1,7,100,2,7]],["go away",[100,2,7]],["goal",[950,3,7]],["gone",[960,0,48]],["away",[100,2,71]]]);)J"},
       {"\\monokakido-search\\native-1-1.js",
@@ -1036,7 +1067,9 @@ void test_search_scopes(const std::string& out_dir) {
       {"\\monokakido-search\\rows-1.js",
        R"J(monokakidoSearch.put([["go[verb]","a2","go\u200b away","","a"],["go[verb]","a3","a goal","","a"]]);)J"},
       {"\\monokakido-search\\rows-2.js",
-       R"J(monokakidoSearch.put([["ぬすびと【盗人】","b1","盗人にも三分の理","","b"]]);)J"},
+       R"J(monokakidoSearch.put([["ぬすびと【盗人】","b1","盗人にも三分の理","","b"],["ぬすびと【偸人】","","","",""]]);)J"},
+      {"\\monokakido-search\\rows-3.js",
+       R"J(monokakidoSearch.put([["go[verb]","","go <i class='p'>verb</i>","",""],["go well[exclamation]","","go well <i>exclamation</i>","",""]]);)J"},
   };
   const std::vector<uint8_t> mdd = mdx_fixture::build_mdd_plain("Scoped", media);
   write_all(src + "/Scoped.mdd", std::string(mdd.begin(), mdd.end()));
@@ -1046,6 +1079,29 @@ void test_search_scopes(const std::string& out_dir) {
   const std::string scopes_file = dir + "/search_scopes.index";
   const std::string built = read_all(scopes_file);
   expect(!built.empty(), "importing writes search_scopes.index");
+  {
+    DictionaryQuery query;
+    query.add_term_dict(dir);
+    HeadwordBrowser browser(query);
+    const auto records = [&](const char* key) { return browser.records(r.title, key, {}); };
+    expect(records("ぬすびと") == std::vector<std::string>({"<b>thief</b>", "<b>other</b>"}),
+           "a search stub becomes every entry it exactly names, in dictionary order");
+    expect(records("盗人") == std::vector<std::string>({"<b>thief</b>"}), "a stub next to a link adds nothing");
+    expect(records("盗人にも三分の理") == std::vector<std::string>({"<b>thief</b>"}),
+           "a stub for a phrase becomes the entry the phrase is in");
+    expect(records("盗").empty(), "a stub that names no entry is not a headword");
+    expect(records(":monokakido-search").empty() && records("MONOKAKIDO:1:ArticleList:1").empty(),
+           "the search page itself is not imported");
+    expect(records("go[verb]") == std::vector<std::string>({"<b>go</b>"}), "the search button is stripped");
+    expect(records("偸人") == std::vector<std::string>({"<b>other</b>", "<b>thief</b>"}),
+           "a stub adds what the link left out, in the dictionary's order");
+    expect(records("go") == std::vector<std::string>({"<b>go</b>"}), "word-split tabs only count whole headwords");
+    const auto special = browser.special_keys(r.title);
+    expect(special.size() == 1 && special[0].name == "appendix-A", "the search page is not an appendix");
+    size_t rows = 0;
+    for (const auto& section : browser.sections(r.title)) rows += section.count;
+    expect(rows == 4, "only the entries are listed: not aliases, not an appendix page's internal id");
+  }
 
   const std::string yomi = import_yomitan(
       "headword_scoped_yomi",

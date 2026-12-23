@@ -36,6 +36,12 @@ inline parts split(std::string_view key) {
   return out;
 }
 
+// `名字:编号:…` 这类内部编号（至少两个 `:`，没有空白），不是给人看的词头。
+inline bool is_internal_id(std::string_view key) {
+  return !key.starts_with(':') && std::count(key.begin(), key.end(), ':') >= 2 &&
+         key.find_first_of(" \t") == std::string_view::npos;
+}
+
 enum class kind : uint8_t {
   none,
   // 只可能是附录：`:` 开头（仅 MDX 等简单词典），或名字带「（付録）」「（目次）」标记。不进词条列表。
