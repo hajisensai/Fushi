@@ -26,7 +26,7 @@ Future<int> backfillEpubSeries(FushiDatabase db) async {
               case final String dir)
             (bookKey: b.bookKey, extractDir: dir),
       ];
-  int written = 0;
+  final Map<String, String> found = <String, String>{};
   for (final ({String bookKey, String extractDir}) book in pending) {
     // 解压目录不在（外置数据根没挂上）不能记成「读过、没有声明」。
     if (!Directory(book.extractDir).existsSync()) continue;
@@ -37,10 +37,14 @@ Future<int> backfillEpubSeries(FushiDatabase db) async {
       engineLog.log('backfillEpubSeries(${book.bookKey})', e, stack);
       continue;
     }
-    written += await db.setEpubBookSourceMetadataIfMissing(
-      book.bookKey,
-      encodeEpubSeriesMetadata(series),
-    );
+    found[book.bookKey] = encodeEpubSeriesMetadata(series);
   }
-  return written;
+  if (found.isEmpty) return 0;
+  return db.transaction(() async {
+    int written = 0;
+    for (final MapEntry<String, String> e in found.entries) {
+      written += await db.setEpubBookSourceMetadataIfMissing(e.key, e.value);
+    }
+    return written;
+  });
 }

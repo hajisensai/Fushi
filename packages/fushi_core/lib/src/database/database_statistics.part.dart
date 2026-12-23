@@ -876,29 +876,59 @@ mixin _FushiDbStatistics
   /// v115：`completedAt` 不由调用方给——[entry] 带了 `playStatus` 时经
   /// [resolveGalgameCompletedAt] 按库内旧行重算（调用方携带的 `completedAt` 一律被
   /// 覆盖）；没带 `playStatus` 时整列不动。
-  Future<void> upsertGalgame(GalgamesCompanion entry) => transaction(() async {
-    GalgamesCompanion row = entry;
-    if (entry.playStatus.present) {
-      final GalgameRow? previous = await getGalgame(entry.id.value);
-      row = entry.copyWith(
-        completedAt: Value<int?>(
-          resolveGalgameCompletedAt(
-            previousStatus: previous?.playStatus ?? 0,
-            previousCompletedAt: previous?.completedAt,
-            nextStatus: entry.playStatus.value,
-            now: DateTime.now().millisecondsSinceEpoch,
-          ),
-        ),
+  Future<void> upsertGalgame(GalgamesCompanion entry) =>
+      upsertGalgames(<GalgamesCompanion>[entry]);
+
+  /// [upsertGalgame] 的整批版（整表覆写、追加、来源扫描）：旧行一次读完，写入一次批写、
+  /// 一次提交。[entries] 的 id 不得重复。
+  Future<void> upsertGalgames(List<GalgamesCompanion> entries) async {
+    if (entries.isEmpty) return;
+    await transaction(() async {
+      final LibraryInsertCapture? capture = LibraryInsertCapture._of(this);
+      final List<String> ids = <String>[
+        for (final GalgamesCompanion e in entries) e.id.value,
+      ];
+      Future<Map<String, GalgameRow>> stored(List<String> wanted) async =>
+          <String, GalgameRow>{
+            for (final GalgameRow row in await (select(
+              galgames,
+            )..where((t) => t.id.isInKeys(wanted))).get())
+              row.id: row,
+          };
+      final Map<String, GalgameRow> previous =
+          capture != null ||
+              entries.any((GalgamesCompanion e) => e.playStatus.present)
+          ? await stored(ids)
+          : const <String, GalgameRow>{};
+      final int now = DateTime.now().millisecondsSinceEpoch;
+      await batch(
+        (Batch b) => b.insertAllOnConflictUpdate(galgames, <GalgamesCompanion>[
+          for (final GalgamesCompanion e in entries)
+            e.copyWith(
+              completedAt: e.playStatus.present
+                  ? Value<int?>(
+                      resolveGalgameCompletedAt(
+                        previousStatus: previous[e.id.value]?.playStatus ?? 0,
+                        previousCompletedAt: previous[e.id.value]?.completedAt,
+                        nextStatus: e.playStatus.value,
+                        now: now,
+                      ),
+                    )
+                  : const Value<int?>.absent(),
+            ),
+        ]),
       );
-    } else if (entry.completedAt.present) {
-      row = entry.copyWith(completedAt: const Value<int?>.absent());
-    }
-    final LibraryInsertCapture? capture = LibraryInsertCapture._of(this);
-    final bool created =
-        capture != null && await getGalgame(entry.id.value) == null;
-    await into(galgames).insertOnConflictUpdate(row);
-    if (created) await capture._record(await getGalgame(entry.id.value));
-  });
+      if (capture == null) return;
+      final List<String> created = <String>[
+        for (final String id in ids)
+          if (!previous.containsKey(id)) id,
+      ];
+      final Map<String, GalgameRow> rows = await stored(created);
+      for (final String id in created) {
+        await capture._record(rows[id]);
+      }
+    });
+  }
 
   /// 撤销登记时任意 Profile 的游玩都会阻止删除，不能只看活跃配置。
   Future<bool> hasGalgameSessionsForUndo(String id) async =>

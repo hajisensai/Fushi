@@ -15,6 +15,7 @@
 import 'package:collection/collection.dart';
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/privacy/media_collection_membership.dart';
 
 /// 一次性读出的 NSFW 标记快照（几次批查）。只读，读完不随库变化——app 端按表变更
 /// 重新加载。
@@ -245,41 +246,12 @@ Future<List<MediaCollectionRow>> nsfwCollectionsContaining(
   FushiDatabase db,
   TagHostKind kind,
   String entryKey,
-) async {
-  final String? mediaType = switch (kind) {
-    TagHostKind.epub => MediaKind.epub.dbValue,
-    TagHostKind.srt => MediaKind.srt.dbValue,
-    TagHostKind.video => MediaKind.video.dbValue,
-    TagHostKind.game => MediaKind.game.dbValue,
-    TagHostKind.collection || TagHostKind.musicAlbum => null,
-  };
-  if (mediaType == null) return const <MediaCollectionRow>[];
-  final Set<String> nsfwIds = await db.nsfwEntryKeys(TagHostKind.collection);
-  if (nsfwIds.isEmpty) return const <MediaCollectionRow>[];
-  final String? uid = kind == TagHostKind.epub
-      ? await db.resolveEpubBookUid(entryKey)
-      : null;
-  final Set<String> memberKeys = <String>{entryKey, ?uid};
-  final List<MediaCollectionItemRow> items =
-      await (db.select(db.mediaCollectionItems)..where(
-            (t) => t.mediaType.equals(mediaType) & t.entryKey.isIn(memberKeys),
-          ))
-          .get();
-  final List<MediaCollectionRow> result = <MediaCollectionRow>[];
-  final Set<int> seen = <int>{};
-  for (final MediaCollectionItemRow item in items) {
-    if (!seen.add(item.collectionId)) continue;
-    if (!nsfwIds.contains(collectionTagEntryKey(item.collectionId))) continue;
-    final MediaCollectionRow? row = await db.getMediaCollectionById(
-      item.collectionId,
-    );
-    if (row != null) result.add(row);
-  }
-  result.sort(
-    (MediaCollectionRow a, MediaCollectionRow b) => a.name.compareTo(b.name),
-  );
-  return result;
-}
+) async => collectionsContaining(
+  db,
+  kind,
+  entryKey,
+  among: await db.nsfwEntryKeys(TagHostKind.collection),
+);
 
 /// 单个宿主的**有效** NSFW（自己被标，或所在任一 NSFW 合集），与
 /// [MediaNsfwSnapshot.isNsfw] 同一口径、只查这一个宿主（制卡这类一次性判定用，

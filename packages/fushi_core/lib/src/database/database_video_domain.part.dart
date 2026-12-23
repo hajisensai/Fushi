@@ -3279,10 +3279,16 @@ mixin _FushiDbVideoDomain
   Future<int> updateVideoDownloadSubscription(
     String subscriptionId,
     VideoDownloadSubscriptionsCompanion patch,
+  ) => updateVideoDownloadSubscriptions(<String>[subscriptionId], patch);
+
+  /// 给 [subscriptionIds] 写同一份 [patch]（全部检查 / 唤醒）：一条 UPDATE。
+  Future<int> updateVideoDownloadSubscriptions(
+    Iterable<String> subscriptionIds,
+    VideoDownloadSubscriptionsCompanion patch,
   ) =>
       (update(videoDownloadSubscriptions)..where(
             ($VideoDownloadSubscriptionsTable t) =>
-                t.subscriptionId.equals(subscriptionId),
+                t.subscriptionId.isInKeys(subscriptionIds),
           ))
           .write(patch);
 
@@ -4190,6 +4196,14 @@ mixin _FushiDbVideoDomain
   /// 决定是否清，保持本方法一贯语义）。
   Future<void> deleteVideoBook(String bookUid) =>
       deleteVideoBooks(<String>[bookUid], removeFromCollections: false);
+
+  /// 清掉 [bookUids] 的 `video_progress` 行。删视频行刻意不带走断点（同 uid 重新导入要
+  /// 接上），只有「这些视频根本不该出现在这份库里」（剪导出副本）时才一起清。
+  Future<void> deleteVideoProgressOf(Iterable<String> bookUids) =>
+      (delete(videoProgressRecords)..where(
+            ($VideoProgressRecordsTable t) => t.videoUid.isInKeys(bookUids),
+          ))
+          .go();
 
   /// 在**一个事务**里批量删视频书（BUG-2754），返回删前快照的行（不存在的 uid
   /// 不在返回值里）。

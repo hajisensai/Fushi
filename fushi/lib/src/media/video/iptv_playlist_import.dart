@@ -420,34 +420,46 @@ Future<IptvPlaylistImportResult> importIptvChannels({
     final Set<String> desiredAll = <String>{};
     final int nowMs = DateTime.now().millisecondsSinceEpoch;
 
+    // 缺的频道行一批建好（同一地址跨分组只建一次），再逐个分组对齐合集。
+    final List<RemoteVideoReferenceAdmission> missing =
+        <RemoteVideoReferenceAdmission>[];
+    for (final IptvChannelGroup group in groups) {
+      for (final M3uChannel c in group.channels) {
+        final String uid = iptvChannelBookUid(sourceKey, c.url);
+        if (!existingOwnUids.add(uid)) continue;
+        missing.add(
+          RemoteVideoReferenceAdmission(
+            path: c.url,
+            identity: VideoUidIdentity(uid),
+            prepare: videoRowDraft(
+              VideoRowDraft(
+                title: c.title,
+                fields: VideoBooksCompanion(
+                  embeddedSubtitleTrack: const Value<int?>(0),
+                  importedAt: Value(nowMs),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+    }
+    if (missing.isNotEmpty) {
+      await VideoLibraryIntake(db).admitRemoteReferences(
+        missing,
+        atomicity: VideoAdmissionAtomicity.allOrNothing,
+      );
+    }
+
     for (int i = 0; i < groups.length; i++) {
       final IptvChannelGroup group = groups[i];
-      // 本分组的频道行（同一地址在组内重复只算一次），缺的行现建。
+      // 本分组的频道（同一地址在组内重复只算一次）。
       final List<String> desired = <String>[];
       final Set<String> desiredSet = <String>{};
       for (final M3uChannel c in group.channels) {
         final String uid = iptvChannelBookUid(sourceKey, c.url);
         if (!desiredSet.add(uid)) continue;
         desired.add(uid);
-        if (existingOwnUids.add(uid)) {
-          (await VideoLibraryIntake(db).admitRemoteReferences(
-            <RemoteVideoReferenceAdmission>[
-              RemoteVideoReferenceAdmission(
-                path: c.url,
-                identity: VideoUidIdentity(uid),
-                prepare: videoRowDraft(
-                  VideoRowDraft(
-                    title: c.title,
-                    fields: VideoBooksCompanion(
-                      embeddedSubtitleTrack: const Value<int?>(0),
-                      importedAt: Value(nowMs),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          )).single.admittedOrThrow;
-        }
       }
       desiredAll.addAll(desired);
 
@@ -541,9 +553,7 @@ Future<IptvPlaylistImportResult> importIptvChannels({
       } on StateError {
         // 刮削资料维护正占着操作门：资产回收要等门，行本身不能等——先只删行，
         // 封面文件留给下次维护的孤儿清理。
-        for (final String uid in orphans) {
-          await repo.deleteVideoBook(uid);
-        }
+        await repo.deleteVideoBooks(orphans);
       }
     }
   }

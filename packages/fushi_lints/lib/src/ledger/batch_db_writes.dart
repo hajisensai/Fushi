@@ -19,6 +19,16 @@ abstract final class BatchDbWrites {
     'setEpubBookCompleted': 'setEpubBooksCompleted',
     'updateVideoDownloadJobFile': 'writeVideoDownloadJobFiles',
     'upsertVideoDownloadJobFile': 'writeVideoDownloadJobFiles',
+    'setPref': 'setPrefs',
+    'deletePref': 'deletePrefs',
+    'setPrefIfNewer': 'setPrefsIfNewer',
+    'deleteEpubBook': 'deleteEpubBooks',
+    'deleteVideoBook': 'deleteVideoBooks',
+    'upsertGalgame': 'upsertGalgames',
+    'confirmMediaLink': 'confirmMediaLinks',
+    'removeMediaLink': 'removeMediaLinks',
+    'updateVideoDownloadSubscription': 'updateVideoDownloadSubscriptions',
+    'deleteSyncBaseline': 'deleteSyncBaselines',
   };
 
   static final RuleLedger ledger = RuleLedger(
@@ -45,6 +55,18 @@ abstract final class BatchDbWrites {
         1,
         '同一个条目加进若干个不同的合集（循环的是合集，每个合集只加一条），'
             '批量写口是「一个合集加一批成员」，用不上',
+      ),
+      Allowance(
+        'fushi/lib/src/media/media_source.dart',
+        'setPrefIfNewer',
+        1,
+        '按顺序找第一个还留着旧键的来源，搬完一条就返回，循环里最多写一次',
+      ),
+      Allowance(
+        'fushi/lib/src/sync/deletion_push_ledger.dart',
+        'deleteSyncBaseline',
+        1,
+        '同一个 key 在固定三个维度各删一行，批量写口是「一个维度删一批 key」，用不上',
       ),
     ],
   );

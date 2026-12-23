@@ -164,7 +164,7 @@ Future<GameSourceScanResult> scanGameSource({
   // 用户从库里删掉的游戏：认领作废（下次重扫再登记，见库注释）。
   index.retainUids(liveIds);
 
-  final List<String> created = <String>[];
+  final List<GalgameEntry> created = <GalgameEntry>[];
   final List<String> adopted = <String>[];
   final DateTime base = now ?? DateTime.now();
   int seq = 0;
@@ -200,11 +200,14 @@ Future<GameSourceScanResult> scanGameSource({
         name: isRoot ? null : dirName,
       );
     } while (liveIds.contains(entry.id));
-    await db.upsertGalgame(galgamesCompanionFromEntry(entry));
     liveIds.add(entry.id);
     index.put(rel, entry.id);
-    created.add(entry.id);
+    created.add(entry);
   }
+  // 整批一次落库（在认领之前）：几百个目录的首扫只提交一次、库页只刷一次。
+  await db.upsertGalgames(<GalgamesCompanion>[
+    for (final GalgameEntry entry in created) galgamesCompanionFromEntry(entry),
+  ]);
   await index.save(
     db,
     seen: <String>{
@@ -216,7 +219,9 @@ Future<GameSourceScanResult> scanGameSource({
     discoveredDirectories: <String>[
       for (final GameDirectoryCandidate d in dirs) d.directoryPath,
     ],
-    createdGameIds: created,
+    createdGameIds: <String>[
+      for (final GalgameEntry entry in created) entry.id,
+    ],
     adoptedGameIds: adopted,
   );
 }

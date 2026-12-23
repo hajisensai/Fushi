@@ -309,11 +309,10 @@ class GalgameRepository extends ChangeNotifier {
           removed.add(row.id);
         }
       }
-      for (final GalgameEntry game in next) {
-        await _db.upsertGalgame(
+      await _db.upsertGalgames(<GalgamesCompanion>[
+        for (final GalgameEntry game in next)
           galgamesCompanionFromEntry(game, current: current[game.id]),
-        );
-      }
+      ]);
     });
     // 同 [remove]：合集引用是逻辑外键无 cascade，批量删除后一次清理
     // （#346 删除传播）。在主事务外做：清理自身已是事务，且本体
@@ -326,14 +325,13 @@ class GalgameRepository extends ChangeNotifier {
   Future<void> addAll(List<GalgameEntry> added) async {
     if (added.isEmpty) return;
     await _db.transaction(() async {
-      for (final GalgameEntry game in added) {
-        await _db.upsertGalgame(
-          galgamesCompanionFromEntry(
-            game,
-            current: await _db.getGalgame(game.id),
-          ),
-        );
-      }
+      final Map<String, GalgameRow> current = <String, GalgameRow>{
+        for (final GalgameRow row in await _db.getAllGalgames()) row.id: row,
+      };
+      await _db.upsertGalgames(<GalgamesCompanion>[
+        for (final GalgameEntry game in added)
+          galgamesCompanionFromEntry(game, current: current[game.id]),
+      ]);
     });
     await load();
   }

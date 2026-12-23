@@ -234,6 +234,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
                   t.sourceMetadata.equals(kRemoteMangaIndexMetadata),
             ))
             .get();
+    final List<String> untouchedKeys = <String>[];
     for (final EpubBookRow row in rows) {
       final bool untouched =
           row.chapterCount == 0 &&
@@ -244,11 +245,12 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
             importedAt: row.importedAt,
           );
       if (untouched) {
-        await db.deleteEpubBook(row.bookKey);
+        untouchedKeys.add(row.bookKey);
       } else {
         await clearMangaIndexPlaceholder(row.bookKey);
       }
     }
+    await db.deleteEpubBooks(untouchedKeys);
   }
 
   /// 书 [bookUid] 是否在用户的合集里：成员是用户亲手放的，或合集不是规则归组器自动建的
@@ -533,13 +535,18 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
       r.read(mediaSources.id)!,
   };
 
-  /// 更新来源排序权重（来源库 UI 拖拽重排后逐行回写，与 [getAllMediaSources] /
-  /// [getMediaSourcesByKind] 的 orderBy(sortOrder, id) 对齐）。只写 sortOrder 列，
-  /// 不动其它字段。
-  Future<void> updateMediaSourceSortOrder(int id, int sortOrder) =>
-      (update(mediaSources)..where((t) => t.id.equals(id))).write(
-        MediaSourcesCompanion(sortOrder: Value(sortOrder)),
+  /// 把来源的排序权重改成 [orderedIds] 里的次序（来源库 UI 拖拽重排后回写，与
+  /// [getAllMediaSources] / [getMediaSourcesByKind] 的 orderBy(sortOrder, id) 对齐）。
+  /// 只写 sortOrder 列；一次批写、一次提交，读者看不到只排了一半的顺序。
+  Future<void> reorderMediaSources(List<int> orderedIds) => batch((Batch b) {
+    for (int i = 0; i < orderedIds.length; i++) {
+      b.update(
+        mediaSources,
+        MediaSourcesCompanion(sortOrder: Value<int>(i)),
+        where: ($MediaSourcesTable t) => t.id.equals(orderedIds[i]),
       );
+    }
+  });
 
   // ── Mihon manga extensions (v63) ───────────────────────────────
 

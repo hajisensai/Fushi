@@ -1462,9 +1462,9 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   /// 拖拽重排后逐行回写 sortOrder（与 DAO orderBy(sortOrder, id) 对齐）。
   Future<void> _persistOrder() async {
     final List<SourceLibraryRow> rows = _rows ?? const <SourceLibraryRow>[];
-    for (int i = 0; i < rows.length; i++) {
-      await _db.updateMediaSourceSortOrder(rows[i].id, i);
-    }
+    await _db.reorderMediaSources(<int>[
+      for (final SourceLibraryRow row in rows) row.id,
+    ]);
   }
 
   /// 计算新来源的 sortOrder（现有最大值 +1，空则 0）。

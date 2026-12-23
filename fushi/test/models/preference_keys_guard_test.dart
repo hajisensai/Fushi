@@ -1060,6 +1060,8 @@ const Map<String, int> _kUnresolvedKeySites = <String, int>{
       1,
   '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart|_FushiDbPrefsMedia.setPrefTyped|key':
       1,
+  '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart|_FushiDbPrefsMedia.setPrefIfNewer|<String, ({String value, int updatedAt})>{key : (value: rawValue, updatedAt: updatedAt)}':
+      1,
   '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart|_FushiDbPrefsMedia.setPrefs|entries':
       1,
   '../packages/fushi_core/lib/src/database/database_prefs_media.part.dart|_FushiDbPrefsMedia.setPref|<String, String>{key : value}':
@@ -1216,7 +1218,7 @@ const Map<String, int> _kUnresolvedKeySites = <String, int>{
   'lib/src/models/preferences_repository.dart|PreferencesRepository.settleTrackingModuleInstallDefault|_moduleEntry(ModuleId.tracking, signedIn)':
       1,
   'lib/src/models/theme_notifier.dart|ThemeNotifier._colorPref|key': 1,
-  'lib/src/models/theme_notifier.dart|ThemeNotifier._healStoredPageBackdropImagePaths|pref.key':
+  'lib/src/models/theme_notifier.dart|ThemeNotifier._healStoredPageBackdropImagePaths|<String, String>{for (final MapEntry<String, String> pref in all.entries) if (_healParkedPageBackdropImagePref(pref.key, pref.value, names) case final String healed) pref.key : PrefCodec.encode(healed)}':
       1,
   'lib/src/models/theme_notifier.dart|ThemeNotifier._setAppThemeKeyKeepingEffective|writes':
       1,
@@ -1240,15 +1242,17 @@ const Map<String, int> _kUnresolvedKeySites = <String, int>{
       1,
   'lib/src/profile/profile_repository.dart|ProfileRepository._parkPerProfileDeviceLocalPrefs|e.key':
       1,
+  'lib/src/profile/profile_repository.dart|ProfileRepository._parkPerProfileDeviceLocalPrefs|changed':
+      1,
   'lib/src/profile/profile_repository.dart|ProfileRepository._parkPerProfileDeviceLocalPrefs|parkedKey':
-      2,
+      1,
   r"lib/src/profile/profile_repository.dart|ProfileRepository._restorePerProfileDeviceLocalPrefs|'${e.value}$uid'":
       1,
-  'lib/src/profile/profile_repository.dart|ProfileRepository._restorePerProfileDeviceLocalPrefs|e.key':
+  'lib/src/profile/profile_repository.dart|ProfileRepository._restorePerProfileDeviceLocalPrefs|restored':
       1,
-  'lib/src/profile/profile_repository.dart|ProfileRepository.applyProfile|entry.key':
+  'lib/src/profile/profile_repository.dart|ProfileRepository.applyProfile|prefMap':
       1,
-  r"lib/src/profile/profile_repository.dart|ProfileRepository.copyProfile|'$prefix$newUid'":
+  r"lib/src/profile/profile_repository.dart|ProfileRepository.copyProfile|<String, String>{for (final String prefix in perProfileDeviceLocalPrefs.values) '$prefix$newUid' : await _db.getPref('$prefix$sourceUid')}":
       1,
   r"lib/src/profile/profile_repository.dart|ProfileRepository.copyProfile|'$prefix$sourceUid'":
       1,
@@ -1257,13 +1261,14 @@ const Map<String, int> _kUnresolvedKeySites = <String, int>{
   r'lib/src/settings/settings_schema_video.dart|buildVideoDestination|limit.$1':
       2,
   'lib/src/sync/backup_service.dart|BackupService._referencedFontFiles|key': 1,
-  'lib/src/sync/backup_service/restore.part.dart|BackupRestoreService._applyPreservedConfig|entry.key':
+  'lib/src/sync/backup_service/restore.part.dart|BackupRestoreService._applyPreservedConfig|prefs':
       1,
   'lib/src/sync/interconnect_source_share_kinds.dart|SharedServerListKind.read|prefKey':
       1,
   'lib/src/sync/interconnect_source_share_kinds.dart|SharedServerListKind.write|prefKey':
       2,
-  'lib/src/sync/settings_sync.dart|applyAdoptedSettings|e.key': 1,
+  'lib/src/sync/settings_sync.dart|applyAdoptedSettings|<String, ({String value, int updatedAt})>{for (final MapEntry<String, PortableSettingValue> e in adopt.entries) e.key : (value: e.value.value, updatedAt: e.value.updatedAt)}':
+      1,
   'lib/src/sync/sync_baseline_scope.dart|cloudRemoteScopeOf|key': 1,
   'lib/src/sync/sync_baseline_scope.dart|cloudRemoteScopeOf|prefKey': 3,
   'lib/src/sync/sync_repository.dart|SyncRepository._interconnectAggregateFlag|key':

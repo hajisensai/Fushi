@@ -33,6 +33,7 @@ import 'dart:math' as math;
 
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/privacy/media_collection_membership.dart';
 import 'package:fushi_engine/privacy/music_plugin_privacy.dart';
 
 /// 一次性读出的私密标记快照（几次批查，库规模几千行量级）。只读，读完不随库变化。
@@ -366,47 +367,16 @@ Future<List<MediaCollectionRow>> privateCollectionsContaining(
   FushiDatabase db,
   TagHostKind kind,
   String entryKey,
-) async {
-  final String? mediaType = switch (kind) {
-    TagHostKind.epub => MediaKind.epub.dbValue,
-    TagHostKind.srt => MediaKind.srt.dbValue,
-    TagHostKind.video => MediaKind.video.dbValue,
-    TagHostKind.game => MediaKind.game.dbValue,
-    TagHostKind.collection || TagHostKind.musicAlbum => null,
-  };
-  if (mediaType == null) return const <MediaCollectionRow>[];
-  // 上锁蕴含私密：上锁合集的成员同样「因合集而私密」。
-  final Set<String> privateIds = <String>{
+) async => collectionsContaining(
+  db,
+  kind,
+  entryKey,
+  among: <String>{
+    // 上锁蕴含私密：上锁合集的成员同样「因合集而私密」。
     ...await db.privateEntryKeys(TagHostKind.collection),
     ...await db.lockedEntryKeys(TagHostKind.collection),
-  };
-  if (privateIds.isEmpty) return const <MediaCollectionRow>[];
-  final String? uid = kind == TagHostKind.epub
-      ? await db.resolveEpubBookUid(entryKey)
-      : null;
-  final Set<String> memberKeys = <String>{entryKey, ?uid};
-  final List<MediaCollectionItemRow> items =
-      await (db.select(db.mediaCollectionItems)..where(
-            (t) => t.mediaType.equals(mediaType) & t.entryKey.isIn(memberKeys),
-          ))
-          .get();
-  final List<MediaCollectionRow> result = <MediaCollectionRow>[];
-  final Set<int> seen = <int>{};
-  for (final MediaCollectionItemRow item in items) {
-    if (!seen.add(item.collectionId)) continue;
-    if (!privateIds.contains(collectionTagEntryKey(item.collectionId))) {
-      continue;
-    }
-    final MediaCollectionRow? row = await db.getMediaCollectionById(
-      item.collectionId,
-    );
-    if (row != null) result.add(row);
-  }
-  result.sort(
-    (MediaCollectionRow a, MediaCollectionRow b) => a.name.compareTo(b.name),
-  );
-  return result;
-}
+  },
+);
 
 /// [kind] / [entryKey] 宿主所属的、开着隐私开关的来源库（v140 `media_sources.is_private`；
 /// 没有 = null）。作品级私密开关用它说明「这部作品因所在来源库私密而私密」——那份私密

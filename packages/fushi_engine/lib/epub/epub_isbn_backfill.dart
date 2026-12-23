@@ -32,7 +32,7 @@ Future<int> backfillEpubIsbns(FushiDatabase db) async {
         _readIsbn(book.bookKey, book.extractDir),
     ],
   );
-  int written = 0;
+  final Map<String, String> found = <String, String>{};
   for (final _IsbnReadResult result in results) {
     final String? error = result.error;
     if (error != null) {
@@ -44,10 +44,16 @@ Future<int> backfillEpubIsbns(FushiDatabase db) async {
       continue;
     }
     final String? isbn = result.isbn;
-    if (isbn == null) continue;
-    written += await db.setEpubBookIsbnIfMissing(result.bookKey, isbn);
+    if (isbn != null) found[result.bookKey] = isbn;
   }
-  return written;
+  if (found.isEmpty) return 0;
+  return db.transaction(() async {
+    int written = 0;
+    for (final MapEntry<String, String> e in found.entries) {
+      written += await db.setEpubBookIsbnIfMissing(e.key, e.value);
+    }
+    return written;
+  });
 }
 
 /// 一本书的读取结果。跨 isolate 边界只传字符串（异常对象未必可发送）。

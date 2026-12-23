@@ -596,13 +596,17 @@ Future<void> moveSyncBaselineRows(
   String target,
 ) async {
   final Map<String, int> legacy = await db.getSyncBaselinesForDimension(source);
-  for (final MapEntry<String, int> row in legacy.entries) {
-    final int? existing = await db.getSyncBaseline(row.key, target);
-    if (existing == null) {
-      await db.setSyncBaseline(row.key, target, row.value);
-    } else if (existing != row.value) {
-      await db.deleteSyncBaseline(row.key, target);
-    }
-    await db.deleteSyncBaseline(row.key, source);
-  }
+  if (legacy.isEmpty) return;
+  final Map<String, int> existing = await db.getSyncBaselinesForDimension(
+    target,
+  );
+  await db.setSyncBaselines(target, <String, int>{
+    for (final MapEntry<String, int> row in legacy.entries)
+      if (!existing.containsKey(row.key)) row.key: row.value,
+  });
+  await db.deleteSyncBaselines(target, <String>[
+    for (final MapEntry<String, int> row in legacy.entries)
+      if (existing[row.key] case final int kept when kept != row.value) row.key,
+  ]);
+  await db.deleteSyncBaselines(source, legacy.keys);
 }

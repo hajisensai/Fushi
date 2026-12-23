@@ -4,9 +4,10 @@
 // 时整根一条、「含子文件夹」关闭只看两层）、主 exe 选择、增量（重扫不重复添加、
 // 不改回用户改过的 exe、认领手动添加过的游戏、被删的游戏重扫再登记）、来源计数、
 // SourceLibraryScanner 的 game 分派与装配钩子、网络来源拒收、移除来源保留游戏只清索引。
+import 'dart:async';
 import 'dart:io';
 
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart' show TableUpdateQuery, Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/source_library/game_source_scanner.dart';
@@ -196,6 +197,30 @@ void main() {
         await db.countMediaBySourceId(sourceId, SourceLibraryKind.game),
         2,
       );
+    });
+
+    test('首扫一次落库：游戏再多库页也只收到一次变更', () async {
+      for (int i = 0; i < 25; i++) {
+        touch('Game $i/game.exe');
+      }
+      final int sourceId = await insertGameSource();
+      await pumpEventQueue();
+      int broadcasts = 0;
+      final StreamSubscription<void> sub = db
+          .tableUpdates(TableUpdateQuery.onTable(db.galgames))
+          .listen((_) => broadcasts++);
+      addTearDown(sub.cancel);
+
+      final GameSourceScanResult result = await scanGameSource(
+        db: db,
+        sourceId: sourceId,
+        rootPath: tmp.path,
+      );
+      await pumpEventQueue();
+
+      expect(result.createdGameIds.toSet(), hasLength(25));
+      expect(await db.getAllGalgames(), hasLength(25));
+      expect(broadcasts, 1);
     });
 
     test('重扫增量：不重复添加，也不改回用户改过的 exe / 名称', () async {

@@ -1757,17 +1757,20 @@ class SyncManager {
   }
 
   Future<void> _writeStatisticsToDb(List<TtuStatistics> stats) async {
-    for (final stat in stats) {
-      await _db.setReadingStatistic(
-        ReadingStatisticsCompanion(
-          title: Value(stat.title),
-          dateKey: Value(stat.dateKey),
-          charactersRead: Value(stat.charactersRead),
-          readingTimeMs: Value((stat.readingTimeSec * 1000).round()),
-          lastStatisticModified: Value(stat.lastStatisticModified),
-        ),
-      );
-    }
+    if (stats.isEmpty) return;
+    await _db.transaction(() async {
+      for (final stat in stats) {
+        await _db.setReadingStatistic(
+          ReadingStatisticsCompanion(
+            title: Value(stat.title),
+            dateKey: Value(stat.dateKey),
+            charactersRead: Value(stat.charactersRead),
+            readingTimeMs: Value((stat.readingTimeSec * 1000).round()),
+            lastStatisticModified: Value(stat.lastStatisticModified),
+          ),
+        );
+      }
+    });
   }
 
   /// 读一本书的封面字节；路径不存在或读失败一律返回 `null`（与旧的

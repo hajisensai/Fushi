@@ -203,9 +203,10 @@ class ProfileRepository {
     }
     await _db.deleteProfile(id);
     if (deletedUid != null) {
-      for (final String prefix in perProfileDeviceLocalPrefs.values) {
-        await _db.deletePref('$prefix$deletedUid');
-      }
+      await _db.deletePrefs(<String>[
+        for (final String prefix in perProfileDeviceLocalPrefs.values)
+          '$prefix$deletedUid',
+      ]);
     }
 
     if (activeId == id) {
@@ -370,13 +371,12 @@ class ProfileRepository {
 
     // Wrap DB writes in transaction for consistency
     await _db.transaction(() async {
-      final currentPrefs = await _db.getAllPrefs();
-      for (final key in currentPrefs.keys) {
-        if (ProfileKeys.isExcludedPref(key)) continue;
-        if (!prefMap.containsKey(key)) {
-          await _db.deletePref(key);
-        }
-      }
+      final Map<String, String> currentPrefs = await _db.getAllPrefs();
+      await _db.deletePrefs(<String>[
+        for (final String key in currentPrefs.keys)
+          if (!ProfileKeys.isExcludedPref(key) && !prefMap.containsKey(key))
+            key,
+      ]);
       // BUG-1994: profile 只拥有「怎么排、开不开」，**不拥有「装了哪些」**。
       //
       // TODO-1077 原来的做法是「快照即真相」：upsert 快照里的每一行，再删掉快照
@@ -446,9 +446,7 @@ class ProfileRepository {
         );
       }
       await _restorePerProfileDeviceLocalPrefs(profileId);
-      for (final entry in prefMap.entries) {
-        await _db.setPref(entry.key, entry.value);
-      }
+      await _db.setPrefs(prefMap);
       // TODO-855：换快照本身就要让 :popup 等别的进程整表重新对账。逐键写入口只按键类别
       // 抬 prefs_version（F5 第一步），换进来的快照可能一个设置键都没写（空快照、只删不写、
       // 与当前值全同），所以这里显式发一次「快照已替换」，与逐键的抬法无关。
@@ -504,10 +502,10 @@ class ProfileRepository {
     final String? sourceUid = await _profileUidOrNull(sourceId);
     if (sourceUid != null) {
       final String newUid = await _db.profileUidOf(newId);
-      for (final String prefix in perProfileDeviceLocalPrefs.values) {
-        final String? parked = await _db.getPref('$prefix$sourceUid');
-        if (parked != null) await _db.setPref('$prefix$newUid', parked);
-      }
+      await _db.setPrefs(<String, String>{
+        for (final String prefix in perProfileDeviceLocalPrefs.values)
+          '$prefix$newUid': ?await _db.getPref('$prefix$sourceUid'),
+      });
     }
     return newId;
   }
@@ -552,6 +550,7 @@ class ProfileRepository {
   }) async {
     final String? uid = await _profileUidOrNull(profileId);
     if (uid == null) return;
+    final Map<String, String> changed = <String, String>{};
     for (final MapEntry<String, String> e
         in perProfileDeviceLocalPrefs.entries) {
       if (values != null && !values.containsKey(e.key)) continue;
@@ -560,24 +559,29 @@ class ProfileRepository {
           : await _db.getPref(e.key) ?? '';
       final String parkedKey = '${e.value}$uid';
       if (await _db.getPref(parkedKey) == value) continue;
-      await _db.setPref(parkedKey, value);
+      changed[parkedKey] = value;
     }
+    await _db.setPrefs(changed);
   }
 
   /// 把 [profileId] 名下停放的值换回 live 键：空串 = 那份配置没选过，删掉 live 键；没停放过 = 不动。
   Future<void> _restorePerProfileDeviceLocalPrefs(int profileId) async {
     final String? uid = await _profileUidOrNull(profileId);
     if (uid == null) return;
+    final List<String> cleared = <String>[];
+    final Map<String, String> restored = <String, String>{};
     for (final MapEntry<String, String> e
         in perProfileDeviceLocalPrefs.entries) {
       final String? parked = await _db.getPref('${e.value}$uid');
       if (parked == null) continue;
       if (parked.isEmpty) {
-        await _db.deletePref(e.key);
+        cleared.add(e.key);
       } else {
-        await _db.setPref(e.key, parked);
+        restored[e.key] = parked;
       }
     }
+    await _db.deletePrefs(cleared);
+    await _db.setPrefs(restored);
   }
 
   /// 全部媒体类型绑定的**裸串视图**（key = [ProfileMediaKind.dbValue]；DB 列

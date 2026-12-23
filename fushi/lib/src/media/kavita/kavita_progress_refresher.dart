@@ -101,8 +101,8 @@ class KavitaProgressRefresher {
     final Set<String> ids = <String>{
       for (final KavitaServerConfig s in usable) s.id,
     };
-    final List<({EpubBookRow row, KavitaBookBinding binding, int recency})>
-    out = <({EpubBookRow row, KavitaBookBinding binding, int recency})>[];
+    final List<({EpubBookRow row, KavitaBookBinding binding})> bound =
+        <({EpubBookRow row, KavitaBookBinding binding})>[];
     for (final EpubBookRow row in await db.getAllEpubBooks()) {
       final KavitaBookBinding? binding = KavitaBookBinding.tryParse(
         row.sourceMetadata,
@@ -111,10 +111,19 @@ class KavitaProgressRefresher {
       if (!ids.contains(binding.serverConfigId)) continue;
       // 阅读器开着的书归阅读器的同步会话管（写入前在锁内还会再查一次）。
       if (KavitaOpenBooks.isOpen(row.bookKey)) continue;
-      final ReaderPositionRow? pos = await db.getReaderPosition(row.uid);
+      bound.add((row: row, binding: binding));
+    }
+    final Map<String, ReaderPositionRow> positions = await db
+        .getReaderPositionsFor(<String>[
+          for (final ({EpubBookRow row, KavitaBookBinding binding}) b in bound)
+            b.row.uid,
+        ]);
+    final List<({EpubBookRow row, KavitaBookBinding binding, int recency})>
+    out = <({EpubBookRow row, KavitaBookBinding binding, int recency})>[];
+    for (final (:EpubBookRow row, :KavitaBookBinding binding) in bound) {
       int recency = row.importedAt;
       for (final int? v in <int?>[
-        pos?.updatedAt,
+        positions[row.uid]?.updatedAt,
         binding.lastPushedAt,
         binding.lastPulledAt,
       ]) {
