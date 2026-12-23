@@ -222,9 +222,9 @@ void main() {
       target: again,
       oldDocumentsRoot: defaultDocs.path,
       oldSupportRoot: platform.path,
-      existsAndHasFiles: (String path) =>
-          Directory(path).existsSync() &&
-          Directory(path).listSync(recursive: true).any((e) => e is File),
+      existsAndHasFiles: (String path) => tmp
+          .listSync(recursive: true)
+          .any((e) => e is File && p.isWithin(path, e.path)),
     );
     expect(precheck(), isNull);
     expect(await migrate((defaultDocs, platform), again), leftovers);
@@ -236,20 +236,48 @@ void main() {
     expect(precheck(), DataRootTargetRejection.targetNotEmpty);
   });
 
-  test('链接搬回来后仍指得到原来那样东西，被指的内容不动', () async {
+  test('链接绝不新建：能改名的搬走，相对的、跨盘的连同整项原样留下并报告', () async {
     write(support, 'shared/real.txt', 'real');
-    Link(p.join(support.path, 'window_icons')).createSync('shared');
+    final String shared = p.join(support.path, 'shared');
+    Link(p.join(support.path, 'window_icons')).createSync(shared);
+    Link(p.join(support.path, 'logs')).createSync('shared');
+    write(support, 'music_lyrics_backdrop/a.txt', 'a');
+    Link(
+      p.join(support.path, 'music_lyrics_backdrop', 'link'),
+    ).createSync(shared);
+    Link(p.join(support.path, _key)).createSync('shared/key');
+    write(support, 'shared/key', _oldKey);
     platform.createSync();
-    await restorePlatformFixedEntries(
-      ConfirmedDataRoot.forTesting(support: support, platform: platform),
+    final ConfirmedDataRoot root = ConfirmedDataRoot.forTesting(
+      support: support,
+      platform: platform,
     );
-    expect(at(platform, 'window_icons/real.txt').readAsStringSync(), 'real');
-    expect(at(support, 'shared/real.txt').readAsStringSync(), 'real');
-    // 两条链接指着同一样东西：按「同一份」保守处理，旧的那条留着，不影响使用。
+
+    PlatformFixedRestoreReport report = await restorePlatformFixedEntries(
+      root,
+      hooks: const PlatformFixedRestoreHooks(forceCopy: true),
+    );
+    List<String> under(List<String> names) => <String>[
+      for (final String name in names) p.join(support.path, name),
+    ];
     expect(
-      (await Link(p.join(support.path, 'window_icons')).target()),
-      'shared',
+      report.conflicts,
+      unorderedEquals(
+        under(<String>['window_icons', 'logs', 'music_lyrics_backdrop', _key]),
+      ),
     );
+    expect(report.signingKeyPending, isTrue);
+    expect(platform.listSync(), isEmpty);
+
+    report = await restorePlatformFixedEntries(root);
+    expect(report.conflicts, unorderedEquals(under(<String>['logs', _key])));
+    expect(report.signingKeyPending, isTrue);
+    expect(at(platform, 'window_icons/real.txt').readAsStringSync(), 'real');
+    expect(
+      at(platform, 'music_lyrics_backdrop/link/real.txt').readAsStringSync(),
+      'real',
+    );
+    expect(at(support, 'logs/real.txt').readAsStringSync(), 'real');
   });
 
   test('删掉的每一份误搬副本都写进报告', () async {

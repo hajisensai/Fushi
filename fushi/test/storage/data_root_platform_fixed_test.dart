@@ -133,7 +133,9 @@ void main() {
         expect(kept, isEmpty);
         expect(
           <String>{
-            for (final FileSystemEntity e in custom.supportRoot.listSync())
+            for (final FileSystemEntity e in Directory(
+              p.join(tmp.path, 'picked', 'support'),
+            ).listSync())
               p.basename(e.path),
           },
           <String>{'fushi.db', 'gpt_sovits'},
@@ -314,11 +316,10 @@ void main() {
       expect(through(<String>[support.path, 'top_link', 'a.html']), 'book');
     }
 
-    Map<String, String> linksUnder(Directory root) => <String, String>{
-      for (final FileSystemEntity e in root.listSync(
-        recursive: true,
-        followLinks: false,
-      ))
+    Map<String, String> linksUnder(String root) => <String, String>{
+      for (final FileSystemEntity e in Directory(
+        root,
+      ).listSync(recursive: true, followLinks: false))
         if (e is Link) p.relative(e.path, from: tmp.path): e.targetSync(),
     };
 
@@ -326,12 +327,12 @@ void main() {
       await migrate((defaultDocs, platform), custom, copy: false);
       expectReadable(newBooks, custom.supportRoot);
       expect(Link(p.join(newBooks, 'rel_inside')).targetSync(), 'B');
-      expect(linksUnder(custom.documentsRoot), hasLength(8));
-      expect(linksUnder(custom.supportRoot), hasLength(2));
+      expect(linksUnder(p.join(tmp.path, 'picked', 'documents')), hasLength(8));
+      expect(linksUnder(p.join(tmp.path, 'picked', 'support')), hasLength(2));
     });
 
     test('提交失败：链接照原样搬回，目标逐字不变', () async {
-      final Map<String, String> before = linksUnder(tmp);
+      final Map<String, String> before = linksUnder(tmp.path);
       await expectLater(
         migrate((defaultDocs, platform), custom, copy: false, failCommit: true),
         throwsA(
@@ -342,7 +343,7 @@ void main() {
           ),
         ),
       );
-      expect(linksUnder(tmp), before);
+      expect(linksUnder(tmp.path), before);
       expectReadable(oldBooks, platform);
     });
 
@@ -374,11 +375,11 @@ void main() {
       expect(broken, <String>['$bad → ${p.join(oldBooks, 'B')}']);
       expect(Link(bad).targetSync(), p.join(oldBooks, 'B'));
       expect(through(<String>[newBooks, 'aa_chain', 'a.html']), 'book');
-      expect(linksUnder(custom.documentsRoot), hasLength(8));
+      expect(linksUnder(p.join(tmp.path, 'picked', 'documents')), hasLength(8));
     });
 
     test('回滚时链接一次换不回会再试；始终换不回就报出原来那条在哪', () async {
-      final Map<String, String> before = linksUnder(tmp);
+      final Map<String, String> before = linksUnder(tmp.path);
       Future<DataRootMigrationException> run(
         bool Function(DataRootMigrationStep step, int n, String path) fails, {
         required int passes,
@@ -423,7 +424,7 @@ void main() {
         passes: 1,
       );
       expect(error.retained, isEmpty);
-      expect(linksUnder(tmp), before);
+      expect(linksUnder(tmp.path), before);
 
       for (int k = 1; k <= 7; k++) {
         error = await run(
@@ -432,7 +433,7 @@ void main() {
           passes: 1,
         );
         expect(error.retained, isEmpty, reason: '第 $k 条');
-        expect(linksUnder(tmp), before, reason: '第 $k 条');
+        expect(linksUnder(tmp.path), before, reason: '第 $k 条');
       }
 
       // 一直换不回：目录里的、和搬移单位本身就是链接的，都报出原来那条在哪。
@@ -456,7 +457,7 @@ void main() {
         Link(kept.from).renameSync(stuck);
         final Directory picked = Directory(p.join(tmp.path, 'picked'));
         if (picked.existsSync()) picked.deleteSync(recursive: true);
-        expect(linksUnder(tmp), before);
+        expect(linksUnder(tmp.path), before);
       }
     });
   });

@@ -170,6 +170,8 @@ void main() {
 /// 加载器以外可以按字面量直接开的操作系统库。只减不增；新增先过拍板台。
 const Set<String> _systemLibraries = <String>{
   'advapi32.dll',
+  // DPAPI：读写 flutter_secure_storage 的落盘文件（BUG-6372）。
+  'crypt32.dll',
   'dxgi.dll',
   'iphlpapi.dll',
   'kernel32.dll',

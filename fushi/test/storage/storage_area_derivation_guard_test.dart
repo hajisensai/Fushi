@@ -9,6 +9,7 @@ import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/product_source_roots.dart';
 import '../helpers/scan_scale.dart';
 import '../helpers/source_corpus.dart';
 import '../helpers/storage_derivation_scan.dart';
@@ -39,16 +40,9 @@ import '../helpers/storage_derivation_scan.dart';
 void main() {
   // app 加仓内全部包（新包自动纳入）；服务端有自己的一份（`packages/fushi_server/test`
   // 同名守卫，判据相同、登记表不同）。
-  final List<String> scanRoots = <String>[
-    'lib',
-    for (final FileSystemEntity package in Directory(
-      '../packages',
-    ).listSync()..sort((a, b) => a.path.compareTo(b.path)))
-      if (package is Directory &&
-          p.basename(package.path) != 'fushi_server' &&
-          Directory(p.join(package.path, 'lib')).existsSync())
-        '../packages/${p.basename(package.path)}/lib',
-  ];
+  final List<String> scanRoots = productSourceRoots()
+      .where((String root) => root != '../packages/fushi_server/lib')
+      .toList();
 
   late final List<SourceFile> sources = <SourceFile>[
     for (final String corpusRoot in scanRoots) ...dartSourcesUnder(corpusRoot),

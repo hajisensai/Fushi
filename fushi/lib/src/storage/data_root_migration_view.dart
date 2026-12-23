@@ -8,6 +8,7 @@ import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -216,7 +217,7 @@ class DataRootMigrationView extends StatelessWidget {
                     index: 2,
                     child: FushiCard(
                       tone: cardTone,
-                      child: SelectableText(
+                      child: FushiSelectableText(
                         message,
                         // 跟卡片实际配对前景（Apple 淡染底时是系统红，
                         // 不是 onErrorContainer）；墨水屏无配对色回落原值。
@@ -237,7 +238,7 @@ class DataRootMigrationView extends StatelessWidget {
                     const SizedBox(height: 16),
                     FushiStaggeredEntrance(
                       index: 3,
-                      child: SelectableText(
+                      child: FushiSelectableText(
                         hint,
                         style: type.bodyMedium.copyWith(
                           color: cs.onSurfaceVariant,

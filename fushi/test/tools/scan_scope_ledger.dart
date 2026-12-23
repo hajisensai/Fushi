@@ -231,6 +231,12 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: _fixture,
   ),
+  'fushi/test/storage/platform_fixed_area_guard_test.dart': (
+    sites: 1,
+    reason:
+        '第三方依赖包的 lib/（位置从 .dart_tool/package_config.json 读出，在 pub 缓存里），不是'
+        '仓库树；依赖变动由本文件声明的 pubspec.yaml、pubspec.lock 触发',
+  ),
   'fushi/test/sync/backup_folder_mirror_test.dart': (
     sites: 1,
     reason: '通过模拟的 Android SAF 通道列出用户备份文件夹，验证授权失效时的异常',

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 /// 记住的压缩包密码在加密存储里的键前缀。
 const String archivePasswordKeyPrefix = 'archive_password_v1_';
@@ -29,6 +30,9 @@ abstract interface class SecureStorageFileCodec {
 /// `DpapiJsonFileMapStorage`）：整个文件是一段 DPAPI 密文，明文是一个
 /// `{键: 值}` 的 JSON 对象。加密时没有附加熵、没有机器级标志，所以绑定的是**当前 Windows
 /// 用户**：同一用户在本机总能解开，换了用户或重装了系统就解不开。
+///
+/// 仓内另一处 DPAPI（`native/fushi_music` 的 vault.rs）加了自己的附加熵，解不开也写不出这种
+/// 文件，所以直接调系统的 crypt32。
 ///
 /// 自己解而不经插件，是因为插件读到解不开的文件会**当场把它删掉**，而且只认平台目录里那
 /// 一份。
@@ -105,7 +109,7 @@ final class WindowsSecureStorageFile implements SecureStorageFileCodec {
               Pointer<Void> Function(Pointer<Void>)
             >('LocalFree');
         final Pointer<Uint8> data = arena<Uint8>(input.length + 1);
-        data.asTypedList(input.length).setAll(0, input);
+        data.asTypedListOutOfLine(input.length).setAll(0, input);
         final Pointer<_DataBlob> source = arena<_DataBlob>();
         source.ref
           ..size = input.length
@@ -122,9 +126,11 @@ final class WindowsSecureStorageFile implements SecureStorageFileCodec {
           uiForbidden,
           result,
         );
-        data.asTypedList(input.length).fillRange(0, input.length, 0);
+        data.asTypedListOutOfLine(input.length).fillRange(0, input.length, 0);
         if (ok == 0 || result.ref.data == nullptr) return null;
-        final Uint8List view = result.ref.data.asTypedList(result.ref.size);
+        final Uint8List view = result.ref.data.asTypedListOutOfLine(
+          result.ref.size,
+        );
         final Uint8List output = Uint8List.fromList(view);
         view.fillRange(0, view.length, 0);
         localFree(result.ref.data.cast());

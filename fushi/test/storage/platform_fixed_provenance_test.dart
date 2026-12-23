@@ -65,7 +65,9 @@ void main() {
     defaultDocs = Directory(p.join(tmp.path, 'Docs', 'data'))
       ..createSync(recursive: true);
     picked = DataRootMigrationTarget.customRoot(p.join(tmp.path, 'picked'));
-    pickedSupport = picked.supportRoot..createSync(recursive: true);
+    pickedSupport = Directory(p.join(tmp.path, 'picked', 'support'))
+      ..createSync(recursive: true);
+    expect(pickedSupport.path, picked.supportRoot.path);
     SharedPreferences.setMockInitialValues(<String, Object>{});
     prefs = await SharedPreferences.getInstance();
     messenger.setMockMethodCallHandler(

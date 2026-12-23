@@ -175,7 +175,7 @@ class PlatformFixedRestoreReport {
   /// 移回平台目录的（数据根里的旧路径）。
   final List<String> restored = <String>[];
 
-  /// 平台目录已有另一份、所以留在数据根里的。
+  /// 平台目录已有另一份、或是搬不了的链接，所以留在数据根里的。
   final List<String> conflicts = <String>[];
 
   /// 能重新生成 / 重新下载、所以没有导入的，留在数据根里。只有它们时 [isEmpty] 仍为 true，
@@ -212,7 +212,7 @@ class PlatformFixedRestoreReport {
     for (final String path in removed) 'removed duplicate: $path',
     for (final String path in unmergedSecrets)
       'secure storage file cannot be merged, left: $path',
-    for (final String path in conflicts) 'kept both, left in place: $path',
+    for (final String path in conflicts) 'left in the data root: $path',
     for (final String path in skipped) 'regenerable, not imported: $path',
     for (final String failure in failures) 'failed: $failure',
   ].join('\n');
@@ -335,6 +335,13 @@ class _PlatformFixedRestore {
           }
         } else {
           await _restore(entity, target);
+        }
+        // 没报错也可能没移成（用户把它做成了链接）：现用位置还空着就不许新生成。
+        if (area == AppStorageArea.browserExtensionCrxKey &&
+            await _typeOf(area.pathUnder(to.path)) ==
+                FileSystemEntityType.notFound &&
+            await _typeOf(entity.path) != FileSystemEntityType.notFound) {
+          report.signingKeyPending = true;
         }
       } on FileSystemException catch (e) {
         report.failures.add('${entity.path}: $e');
@@ -608,10 +615,17 @@ class _PlatformFixedRestore {
   }
 
   /// 把 [source] 放到还空着的 [target]。
+  ///
+  /// app 自己从不在平台目录里建链接，有就是用户放的，这里也不新建：Windows 上建符号链接要
+  /// 特权，开了 RedirectionGuard 的进程还会拒走链接（BUG-5805）。所以只改名；改名搬不了的
+  /// （相对目标换了目录就指不到、跨盘只能重建）连同所在的整项原样留在数据根并记进报告。
   Future<void> _place(FileSystemEntity source, String target) async {
+    if (source is Link && !p.isAbsolute(await source.target())) {
+      report.conflicts.add(source.path);
+      return;
+    }
     await Directory(p.dirname(target)).create(recursive: true);
-    // 链接不改名：相对目标换了目录就指不到了，照下面重建成绝对的。
-    if (!hooks.forceCopy && source is! Link) {
+    if (!hooks.forceCopy) {
       try {
         hooks.onStep?.call(PlatformFixedRestoreStep.rename, source.path);
         await source.rename(target);
@@ -625,6 +639,10 @@ class _PlatformFixedRestore {
         }
       }
     }
+    if (await _containsLink(source)) {
+      report.conflicts.add(source.path);
+      return;
+    }
     final String staged = p.join(_staging.path, p.basename(target));
     await _clearStaging();
     await _staging.create(recursive: true);
@@ -636,11 +654,9 @@ class _PlatformFixedRestore {
     if (await _typeOf(target) != FileSystemEntityType.notFound) {
       throw FileSystemException('target appeared meanwhile', target);
     }
-    await (switch (source) {
-      Directory() => Directory(staged),
-      Link() => Link(staged),
-      _ => File(staged),
-    }).rename(target);
+    await (source is Directory ? Directory(staged) : File(staged)).rename(
+      target,
+    );
     report.restored.add(source.path);
     await _deleteSource(source, keeper: target);
   }
@@ -657,7 +673,7 @@ class _PlatformFixedRestore {
           await _copy(child, p.join(target, p.basename(child.path)));
         }
       case Link():
-        await Link(target).create(await _absoluteTarget(source));
+        throw FileSystemException('a link appeared while copying', source.path);
       case File():
         hooks.onStep?.call(PlatformFixedRestoreStep.copy, source.path);
         final RandomAccessFile out = await File(
@@ -674,11 +690,12 @@ class _PlatformFixedRestore {
     }
   }
 
-  static Future<String> _absoluteTarget(Link link) async {
-    final String target = await link.target();
-    return p.isAbsolute(target)
-        ? target
-        : p.normalize(p.join(p.dirname(link.path), target));
+  static Future<bool> _containsLink(FileSystemEntity source) async {
+    if (source is! Directory) return source is Link;
+    await for (final FileSystemEntity e in listTree(source.path)) {
+      if (e is Link) return true;
+    }
+    return false;
   }
 
   /// [copy] 与 [source] 是不是逐项、逐字节一致。
@@ -701,8 +718,7 @@ class _PlatformFixedRestore {
         }
         return true;
       case Link():
-        return type == FileSystemEntityType.link &&
-            p.equals(await Link(copy).target(), await _absoluteTarget(source));
+        return false;
       default:
         return type == FileSystemEntityType.file &&
             await filesHaveSameContent(source as File, File(copy));
