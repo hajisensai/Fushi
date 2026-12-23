@@ -381,6 +381,7 @@ final class ReaderLyricsController {
   AudiobookSpeakerIndex? _speakers;
   AudiobookLyricTimeline? _visualizerTimeline;
   List<AudioCue>? _visualizerCues;
+  List<LyricsIllustration>? _visualizerIllustrations;
 
   /// 全屏歌词动画在场（歌词 WebView 停在屏外）。不落库：每次进歌词模式从歌词页开始。
   bool get visualizerShown => _mode && _visualizerOn;
@@ -399,20 +400,25 @@ final class ReaderLyricsController {
     _speakers = null;
     _visualizerTimeline = null;
     _visualizerCues = null;
+    _visualizerIllustrations = null;
   }
 
-  /// 当前句（[cues] 下标 [current]）所在窗口的动画时间轴：只在换了 cue 列表或当前句走出窗口
-  /// 时重建，其余返回同一个对象（样式按对象同一性决定要不要重排）。
+  /// 当前句（[cues] 下标 [current]）所在窗口的动画时间轴：只在换了 cue 列表、插图表装好或
+  /// 当前句走出窗口时重建，其余返回同一个对象（样式按对象同一性决定要不要重排）。
   AudiobookLyricTimeline visualizerTimelineFor({
     required List<AudioCue> cues,
     required int current,
     required int? Function(AudioCue cue) chapterOf,
     required String Function(AudioCue cue) textOf,
     required int Function(AudioCue cue) globalMsOf,
+    LyricsBookPosition? Function(AudioCue cue)? positionOf,
   }) {
+    final List<LyricsIllustration> items =
+        _illustrations?.items ?? const <LyricsIllustration>[];
     final AudiobookLyricTimeline? cached = _visualizerTimeline;
     if (cached != null &&
         identical(cues, _visualizerCues) &&
+        identical(items, _visualizerIllustrations) &&
         cached.covers(current)) {
       return cached;
     }
@@ -422,6 +428,7 @@ final class ReaderLyricsController {
       chapterOf: (int i) => chapterOf(cues[i]),
     );
     _visualizerCues = cues;
+    _visualizerIllustrations = items;
     return _visualizerTimeline = buildAudiobookLyricTimeline(
       cues: cues,
       start: window.start,
@@ -429,6 +436,8 @@ final class ReaderLyricsController {
       textOf: textOf,
       globalMsOf: globalMsOf,
       speakers: _speakers,
+      illustrations: items,
+      positionOf: positionOf,
     );
   }
 

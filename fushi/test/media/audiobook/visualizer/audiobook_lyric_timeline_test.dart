@@ -1,7 +1,13 @@
 // tests-for-changes: fushi/lib/src/media/audiobook/visualizer/**
 
+import 'dart:typed_data';
+
+import 'package:flutter/widgets.dart' show MemoryImage;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustrations.dart';
 import 'package:fushi/src/media/audiobook/visualizer/audiobook_lyric_timeline.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart'
+    show LyricVisualizerIllustration;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_music/fushi_music.dart';
@@ -202,6 +208,72 @@ void main() {
     ]);
     expect(t.leadAgents, <int>{kAudiobookDialogueAgent});
     expect(t.timeline.agents.every((LyricAgent a) => a.name.isEmpty), isTrue);
+  });
+
+  group('书中插画', () {
+    LyricsIllustration pic(int chapter, int offset) => LyricsIllustration(
+      key: 'p$chapter-$offset',
+      position: LyricsBookPosition(chapter, offset),
+      image: MemoryImage(Uint8List(0)),
+      aspect: 0.7,
+    );
+    final List<LyricsIllustration> items = <LyricsIllustration>[
+      pic(0, 0), // 彩页：第一句之前
+      pic(1, 15), // 第 1 章中间
+      pic(1, 90), // 第 1 章最后一句之后
+      pic(2, 0), // 第 2 章章首
+      pic(3, 0), // 全书最后一句之后
+    ];
+    final List<AudioCue> cues = <AudioCue>[
+      _cue(0, 'a', section: 1, start: 5, end: 10),
+      _cue(1, '？'),
+      _cue(2, 'b', section: 1, start: 20, end: 30),
+      _cue(3, 'c', section: 2, start: 5, end: 10),
+    ];
+    LyricsBookPosition? positionOf(AudioCue c) {
+      final SubtitleRematchFragment? f = SubtitleRematchCodec.tryDecode(
+        c.textFragmentId,
+      );
+      return f == null
+          ? null
+          : LyricsBookPosition(f.sectionIndex, f.normCharStart);
+    }
+
+    List<({int cue, int item})> marks(int start, int end) =>
+        audiobookIllustrationMarks(
+          start: start,
+          end: end,
+          positionOf: (int i) => positionOf(cues[i]),
+          items: items,
+        );
+
+    test('挂在第一句位置不早于它的 cue 上；章末的图归下一章开头；每张只出现一次', () {
+      expect(marks(0, 3), <({int cue, int item})>[
+        (cue: 0, item: 0),
+        (cue: 2, item: 1),
+      ]);
+      expect(marks(3, 4), <({int cue, int item})>[
+        (cue: 3, item: 2),
+        (cue: 3, item: 3),
+      ]);
+    });
+
+    test('时间与那句一致，id 是插图表下标', () {
+      final AudiobookLyricTimeline t = buildAudiobookLyricTimeline(
+        cues: cues,
+        start: 0,
+        end: 3,
+        textOf: (AudioCue c) => c.text,
+        globalMsOf: (AudioCue c) => c.startMs,
+        illustrations: items,
+        positionOf: positionOf,
+      );
+      expect(
+        t.illustrations.map((LyricVisualizerIllustration i) => (i.id, i.atMs)),
+        <(int, int)>[(0, 0), (1, 2000)],
+      );
+      expect(t.illustrations.first.aspect, 0.7);
+    });
   });
 
   test('行时间从窗口首句起算，跨音频文件连续；偏移把全书位置换回来', () {

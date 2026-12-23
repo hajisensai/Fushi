@@ -685,11 +685,12 @@ extension _ReaderLyrics on _ReaderFushiPageState {
                 callbacks: _lyricsPlayerCallbacks(ctrl),
                 onHtmlThemeChanged: _applyLyricsHtmlTheme,
                 visualizer: _lyrics.visualizerShown
-                    // 动画设置（面板里改）与音画同步偏移当场生效。
+                    // 动画设置（面板里改）、音画同步偏移、插画揭开当场生效。
                     ? ListenableBuilder(
-                        listenable: Listenable.merge(<Listenable>[
+                        listenable: Listenable.merge(<Listenable?>[
                           ref.read(preferencesRepositoryProvider),
                           ctrl.delayMs,
+                          _lyrics.illustrations,
                         ]),
                         builder: (BuildContext context, Widget? _) =>
                             _buildLyricsVisualizer(ctrl),
@@ -720,16 +721,23 @@ extension _ReaderLyrics on _ReaderFushiPageState {
           ? (AudioCue cue) => cue.text
           : _lyrics.cueTextResolverFor(book).textForCue,
       globalMsOf: ctrl.globalMsOfCue,
+      positionOf: _lyricsBookPositionOfCue,
     );
-    return MusicLyricVisualizerView(
+    final LyricsIllustrationController? illustrations = _lyrics.illustrations;
+    final LyricVisualizerMode mode = prefs.get(kAudiobookVisualizerRandomPref)
+        ? lyricVisualizerRandomModeFor(widget.bookKey)
+        : LyricVisualizerMode.fromPref(prefs.get(kAudiobookVisualizerModePref));
+    final Widget view = MusicLyricVisualizerView(
       key: const ValueKey<String>('audiobook_visualizer'),
-      mode: prefs.get(kAudiobookVisualizerRandomPref)
-          ? lyricVisualizerRandomModeFor(widget.bookKey)
-          : LyricVisualizerMode.fromPref(
-              prefs.get(kAudiobookVisualizerModePref),
-            ),
+      mode: mode,
       timeline: built.timeline,
       leadAgents: built.leadAgents,
+      illustrations: built.illustrations,
+      lockedIllustrations: <int>{
+        for (final LyricVisualizerIllustration item in built.illustrations)
+          if (illustrations?.isLocked(item.id) ?? true) item.id,
+      },
+      onOpenIllustration: _openVisualizerIllustration,
       clock: _ReaderLyricsClock(this),
       offsetMs: built.offsetMs(ctrl.delayMs.value),
       playing: ctrl.isPlaying,
@@ -757,7 +765,33 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       onOpenSettings: () => unawaited(_openLyricsVisualizerSettings()),
       onSeek: (int ms) => unawaited(ctrl.seekGlobalMs(ms)),
     );
+    // 群唱把插画发进聊天流；其余样式画面里没有放图的地方，走过插画时照歌词页弹插图卡。
+    if (mode == LyricVisualizerMode.cappella) return view;
+    final EdgeInsets safe = MediaQuery.paddingOf(context);
+    final Size screen = MediaQuery.sizeOf(context);
+    final double cardHeight = math.min(420, screen.height * 0.5);
+    return Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        view,
+        Positioned(
+          left: 24 + safe.left,
+          bottom: 24 + safe.bottom,
+          child: LyricsIllustrationPopupCard(
+            controller: illustrations,
+            width: math.min(420, screen.width - 48),
+            height: cardHeight,
+            borderRadius: FushiM3eShape.cardRadius,
+            onOpen: _openVisualizerIllustration,
+          ),
+        ),
+      ],
+    );
   }
+
+  /// 动画里点插画看大图（未揭开的在大图页里点开遮罩）。
+  void _openVisualizerIllustration(int index) =>
+      unawaited(_openLyricsIllustrationViewer(index, returnToCover: false));
 
   /// 这句 cue 属于哪一章（动画按章开新的一段）；认不出为 null。
   int? _lyricsVisualizerChapterOf(AudioCue cue) {

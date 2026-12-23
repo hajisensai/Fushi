@@ -16,6 +16,7 @@ import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_frame.d
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_assets.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_avatar.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_config.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_illustrations.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_layout.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_messages.dart';
 
@@ -144,6 +145,8 @@ class CappellaSceneConfig {
     this.fontFamily,
     this.avatarPool,
     this.emojiPool,
+    this.illustrationPool,
+    this.lockedIllustrations = const <int>{},
   });
 
   final List<CappellaLine> lines;
@@ -167,6 +170,10 @@ class CappellaSceneConfig {
 
   /// 用户表情包；null = 内置（程序贴纸）。消息的 stickerIndex 是在这个池里的下标。
   final CappellaImagePool? emojiPool;
+
+  /// 书中插画的图片池与还在打码的插画 id（有声书）。
+  final CappellaIllustrationPool? illustrationPool;
+  final Set<int> lockedIllustrations;
 }
 
 /// 整个聊天流的状态机 + 绘制。
@@ -304,6 +311,14 @@ class CappellaScene {
       }
     }
 
+    // 快到的插画提前解码，出现那一刻就有图。
+    for (final CappellaMessage m in c.messages) {
+      final LyricVisualizerIllustration? item = m.illustration;
+      if (item == null || item.atMs <= t) continue;
+      if (item.atMs - t > kCappellaIllustrationPreloadMs) break;
+      c.illustrationPool?.imageOf(item.id);
+    }
+
     final Set<String> ids = <String>{
       for (final CappellaMessage m in visible) m.id,
     };
@@ -375,6 +390,13 @@ class CappellaScene {
       tweenDuration = motion.emoSizeTransitionDuration;
       row.style = null;
       row.metrics = null;
+    } else if (m.illustration case final LyricVisualizerIllustration item) {
+      final Size s = cappellaIllustrationSize(item.aspect, vp);
+      targetW = s.width;
+      targetH = s.height;
+      overflowBase = s.height;
+      row.style = null;
+      row.metrics = null;
     } else {
       final CappellaBubbleStyle style = CappellaBubbleStyle.of(
         message: m,
@@ -439,7 +461,7 @@ class CappellaScene {
 
     // 时间戳：表情在激活结束后、歌词在最后一个字淡入完（或已唱过）后出现。
     final bool tsVisible = switch (m.kind) {
-      CappellaMessageKind.title => false,
+      CappellaMessageKind.title || CappellaMessageKind.illustration => false,
       CappellaMessageKind.emo => t >= m.activationEndMs,
       CappellaMessageKind.lyric =>
         passed || t >= (row.metrics?.plan.timestampReadyMs ?? m.line!.endMs),
@@ -562,13 +584,12 @@ class CappellaScene {
       customPool: c.avatarPool,
     );
 
-    final double bubbleLeft = right
-        ? avatar.left - kCappellaGap - r.w
-        : avatar.right + kCappellaGap;
-    final Rect box = Rect.fromLTWH(bubbleLeft, bottom - r.h, r.w, r.h);
+    final Rect box = _boxOf(r, vp);
 
     if (m.kind == CappellaMessageKind.emo) {
       _paintEmo(canvas, r, box, now, emoEnter, animate);
+    } else if (m.illustration case final LyricVisualizerIllustration item) {
+      _paintIllustration(canvas, m, item, box);
     } else {
       _paintBubble(canvas, r, box, tick, vp);
       _paintSpeaker(canvas, m, box, vp);
@@ -577,6 +598,61 @@ class CappellaScene {
 
     if (layered) canvas.restore();
     canvas.restore();
+  }
+
+  /// 气泡在画布上的位置（静止时；进出场位移不算）。
+  Rect _boxOf(_Row r, CappellaViewport vp) {
+    const double side = kCappellaAvatarSize + kCappellaGap;
+    return Rect.fromLTWH(
+      r.message.right ? vp.panelRight - side - r.w : vp.panelLeft + side,
+      r.y + r.height - r.h,
+      r.w,
+      r.h,
+    );
+  }
+
+  /// [position] 处的插画 id（点开大图用）；不在插画上为 null。
+  int? illustrationAt(Offset position) {
+    final Size? size = _lastSize;
+    if (size == null) return null;
+    final CappellaViewport vp = _viewport(size);
+    for (final _Row r in _visibleRows.reversed) {
+      final LyricVisualizerIllustration? item = r.message.illustration;
+      if (item != null && _boxOf(r, vp).contains(position)) return item.id;
+    }
+    return null;
+  }
+
+  RRect _bubbleShape(Rect box, bool right) {
+    const Radius big = Radius.circular(kCappellaBubbleRadius);
+    const Radius tail = Radius.circular(kCappellaBubbleTailRadius);
+    return RRect.fromRectAndCorners(
+      box,
+      topLeft: big,
+      topRight: big,
+      bottomLeft: right ? big : tail,
+      bottomRight: right ? tail : big,
+    );
+  }
+
+  void _paintIllustration(
+    Canvas canvas,
+    CappellaMessage m,
+    LyricVisualizerIllustration item,
+    Rect box,
+  ) {
+    final CappellaBubbleColors colors = cappellaBubbleColors(
+      m.sender,
+      _config.palette,
+    );
+    paintCappellaIllustration(
+      canvas,
+      _bubbleShape(box, m.right),
+      image: _config.illustrationPool?.imageOf(item.id),
+      locked: _config.lockedIllustrations.contains(item.id),
+      placeholder: colors.background,
+      border: colors.border,
+    );
   }
 
   void _paintEmo(
@@ -642,15 +718,7 @@ class CappellaScene {
       m.sender,
       c.palette,
     );
-    const Radius big = Radius.circular(kCappellaBubbleRadius);
-    const Radius tail = Radius.circular(kCappellaBubbleTailRadius);
-    final RRect rr = RRect.fromRectAndCorners(
-      box,
-      topLeft: big,
-      topRight: big,
-      bottomLeft: right ? big : tail,
-      bottomRight: right ? tail : big,
-    );
+    final RRect rr = _bubbleShape(box, right);
 
     // shadow-lg + 当前行的大投影（跟着弹簧缩放程度淡入淡出）。
     canvas.drawRRect(
@@ -951,6 +1019,10 @@ class CappellaPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) =>
       scene.paint(canvas, size, ticks.value);
+
+  /// 只有插画接点按（看大图），其余位置放给宿主。
+  @override
+  bool hitTest(Offset position) => scene.illustrationAt(position) != null;
 
   @override
   bool shouldRepaint(CappellaPainter oldDelegate) =>

@@ -561,6 +561,27 @@ class LyricVisualizerTuning {
 // 每帧输入
 // ---------------------------------------------------------------------------
 
+/// 有声书里一张书中插画在时间轴上的位置。
+@immutable
+class LyricVisualizerIllustration {
+  const LyricVisualizerIllustration({
+    required this.id,
+    required this.atMs,
+    required this.image,
+    required this.aspect,
+  });
+
+  /// 宿主的稳定编号（点开大图、查打码状态用）。
+  final int id;
+
+  /// 出现的时刻（歌词显示时间，毫秒）。
+  final int atMs;
+  final ImageProvider image;
+
+  /// 宽 / 高。
+  final double aspect;
+}
+
 /// 宿主交给样式的全部输入（folia 的 `VisualizerSharedProps`）。时间不在这里：样式用
 /// [LyricVisualizerFrame]（`lyric_visualizer_frame.dart`）逐帧读 [clock]。
 @immutable
@@ -586,6 +607,9 @@ class LyricVisualizerContext {
     this.audio,
     this.subtitle = LyricVisualizerSubtitleSettings.defaults,
     this.leadAgents,
+    this.illustrations = const <LyricVisualizerIllustration>[],
+    this.lockedIllustrations = const <int>{},
+    this.onOpenIllustration,
   });
 
   final LyricTimeline timeline;
@@ -639,6 +663,15 @@ class LyricVisualizerContext {
   /// 念台词的有声书：这一章谁是「我」（[LyricTimeline.agents] 下标，可以不止一位），按说话人
   /// 分角色的样式把他们放在右侧，并给有名字的说话人标名字。null = 歌曲，照演唱者出场顺序分、不标名字。
   final Set<int>? leadAgents;
+
+  /// 念台词的有声书：这一段里的书中插画，按时间排。同一段始终是同一个列表对象。
+  final List<LyricVisualizerIllustration> illustrations;
+
+  /// 还在打码（防剧透）的插画 id：样式只能画模糊后的样子。
+  final Set<int> lockedIllustrations;
+
+  /// 点插画看大图（参数是插画 id）；null = 不可点。
+  final ValueChanged<int>? onOpenIllustration;
 
   /// 当前帧的歌词显示时间（毫秒）。
   int displayTimeMs() => clock.position.inMilliseconds + offsetMs;
@@ -711,6 +744,9 @@ class LyricVisualizerContext {
     LyricVisualizerAudio? audio,
     LyricVisualizerSubtitleSettings? subtitle,
     Set<int>? leadAgents,
+    List<LyricVisualizerIllustration>? illustrations,
+    Set<int>? lockedIllustrations,
+    ValueChanged<int>? onOpenIllustration,
     bool clearTheme = false,
     bool clearAudio = false,
   }) => LyricVisualizerContext(
@@ -734,6 +770,9 @@ class LyricVisualizerContext {
     audio: clearAudio ? null : (audio ?? this.audio),
     subtitle: subtitle ?? this.subtitle,
     leadAgents: leadAgents ?? this.leadAgents,
+    illustrations: illustrations ?? this.illustrations,
+    lockedIllustrations: lockedIllustrations ?? this.lockedIllustrations,
+    onOpenIllustration: onOpenIllustration ?? this.onOpenIllustration,
   );
 
   /// 值相等：时间线 / 运行时 / 时钟 / 音频按同一对象比（它们本身就是按首缓存的），其余按值。
@@ -760,7 +799,10 @@ class LyricVisualizerContext {
       other.intensity == intensity &&
       other.theme == theme &&
       other.subtitle == subtitle &&
-      setEquals(other.leadAgents, leadAgents);
+      setEquals(other.leadAgents, leadAgents) &&
+      identical(other.illustrations, illustrations) &&
+      setEquals(other.lockedIllustrations, lockedIllustrations) &&
+      other.onOpenIllustration == onOpenIllustration;
 
   @override
   int get hashCode => Object.hash(
@@ -783,6 +825,7 @@ class LyricVisualizerContext {
     theme,
     subtitle,
     leadAgents == null ? null : Object.hashAllUnordered(leadAgents!),
+    identityHashCode(illustrations),
   );
 }
 

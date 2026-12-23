@@ -18,6 +18,7 @@ import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_runtime
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_assets.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_avatar.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_config.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_illustrations.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_layout.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_messages.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_scene.dart';
@@ -137,7 +138,7 @@ bool cappellaUsesCustomEmoji(LyricVisualizerTuning tuning, int customCount) =>
         kCappellaEmojiCustom &&
     customCount > 0;
 
-/// 群唱样式本体：纯展示，不接手势（点按退出由宿主处理）。
+/// 群唱样式本体：只有书中插画接点按（看大图），其余手势由宿主处理。
 class CappellaVisualizer extends StatefulWidget {
   const CappellaVisualizer({
     super.key,
@@ -167,6 +168,7 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
   final LyricVisualizerImageLoader _cover = LyricVisualizerImageLoader();
   late final CappellaAssetPack _avatarPack;
   late final CappellaAssetPack _emojiPack;
+  final CappellaIllustrationPool _illustrations = CappellaIllustrationPool();
 
   /// initState 跑完前（缓存命中时图会同步回调）只记下、不 setState。
   bool _ready = false;
@@ -179,6 +181,7 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
     _emojiPack = CappellaAssetPack(openStore: widget.openAssetStore)
       ..addListener(_assetsChanged);
     _cover.addListener(_coverChanged);
+    _illustrations.addListener(_illustrationsChanged);
     _loadPacks();
     _scene = CappellaScene(_buildConfig());
     _cover.load(widget.context.cover);
@@ -204,6 +207,9 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
       ..dispose();
     _emojiPack
       ..removeListener(_assetsChanged)
+      ..dispose();
+    _illustrations
+      ..removeListener(_illustrationsChanged)
       ..dispose();
     _scene.dispose();
     super.dispose();
@@ -235,6 +241,16 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
     if (_ready) setState(() => _revision++);
   }
 
+  /// 一张插画解码好了：只重画。
+  void _illustrationsChanged() {
+    if (mounted) setState(() => _revision++);
+  }
+
+  void _openIllustration(TapUpDetails details) {
+    final int? id = _scene.illustrationAt(details.localPosition);
+    if (id != null) widget.context.onOpenIllustration?.call(id);
+  }
+
   /// 素材包的图数变了（列完目录）要重排消息（表情池大小变了）；单张解完只需重画。
   void _assetsChanged() {
     if (!mounted || !_ready) return;
@@ -256,7 +272,16 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
     );
     final int pool = customEmoji ? _emojiPack.length : kCappellaStickerCount;
     final String title = cappellaTitleText(c);
-    final Object key = (_lines, intensity, showEmo, title, pool, c.leadAgents);
+    _illustrations.update(c.illustrations);
+    final Object key = (
+      _lines,
+      intensity,
+      showEmo,
+      title,
+      pool,
+      c.leadAgents,
+      c.illustrations,
+    );
     if (key != _messagesKey) {
       _messagesKey = key;
       _messages = buildCappellaMessages(
@@ -269,6 +294,7 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
         speakerNames: c.leadAgents == null
             ? const <String>[]
             : <String>[for (final LyricAgent a in c.timeline.agents) a.name],
+        illustrations: c.illustrations,
       );
     }
     return CappellaSceneConfig(
@@ -285,6 +311,8 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
       fontFamily: c.theme?.fontFamily,
       avatarPool: _avatarPack,
       emojiPool: customEmoji ? _emojiPack : null,
+      illustrationPool: _illustrations,
+      lockedIllustrations: c.lockedIllustrations,
     );
   }
 
@@ -292,12 +320,17 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
   Widget build(BuildContext context) => LyricVisualizerFrame(
     context: widget.context,
     builder: (BuildContext bc, LyricVisualizerTicks ticks) => RepaintBoundary(
-      child: CustomPaint(
-        size: Size.infinite,
-        painter: CappellaPainter(
-          scene: _scene,
-          ticks: ticks,
-          revision: _revision,
+      child: GestureDetector(
+        onTapUp: widget.context.onOpenIllustration == null
+            ? null
+            : _openIllustration,
+        child: CustomPaint(
+          size: Size.infinite,
+          painter: CappellaPainter(
+            scene: _scene,
+            ticks: ticks,
+            revision: _revision,
+          ),
         ),
       ),
     ),

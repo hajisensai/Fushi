@@ -7,12 +7,17 @@
 ///   章内时间，不会显示成「732:05」。
 /// - **说话人**：只用现成的选角表（多角色配音时标好的 [TtsCast]），按正文区间认；没有选角的
 ///   句子只按引号分「台词 / 旁白」两类，不猜是谁说的。
+/// - **插画**：书中插画在播放走到它的位置时出现，与歌词页的插图卡同一把尺（[LyricsBookPosition]）。
 library;
 
 import 'package:flutter/foundation.dart' show immutable;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_music/fushi_music.dart';
+
+import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustrations.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart'
+    show LyricVisualizerIllustration;
 
 /// 一个窗口最多装几句。
 const int kAudiobookVisualizerMaxLines = 1000;
@@ -207,6 +212,7 @@ class AudiobookLyricTimeline {
     required this.end,
     required this.baseMs,
     required this.leadAgents,
+    this.illustrations = const <LyricVisualizerIllustration>[],
   });
 
   final LyricTimeline timeline;
@@ -221,6 +227,9 @@ class AudiobookLyricTimeline {
   /// 这一段右侧的「我」（[LyricTimeline.agents] 下标），可以不止一位。
   final Set<int> leadAgents;
 
+  /// 这一段里的书中插画，按时间排；id 是插图表下标。
+  final List<LyricVisualizerIllustration> illustrations;
+
   bool covers(int index) => index >= start && index < end;
 
   /// 宿主的整首偏移：显示时间 = 全书位置 + 本值。[delayMs] 是有声书音画同步偏移
@@ -234,7 +243,8 @@ const int kAudiobookNarratorAgent = 0;
 const int kAudiobookDialogueAgent = 1;
 
 /// 把 [cues] 的 `[start, end)` 换成时间轴。[textOf] 取这句的正文原文（带标点），[globalMsOf]
-/// 取它在全书时间轴上的起点，[speakers] 是选角表索引（没有选角为 null）。
+/// 取它在全书时间轴上的起点，[speakers] 是选角表索引（没有选角为 null）。[illustrations] 是
+/// 全书插图表，[positionOf] 取这句的书中位置（认不出为 null）。
 AudiobookLyricTimeline buildAudiobookLyricTimeline({
   required List<AudioCue> cues,
   required int start,
@@ -242,6 +252,8 @@ AudiobookLyricTimeline buildAudiobookLyricTimeline({
   required String Function(AudioCue cue) textOf,
   required int Function(AudioCue cue) globalMsOf,
   AudiobookSpeakerIndex? speakers,
+  List<LyricsIllustration> illustrations = const <LyricsIllustration>[],
+  LyricsBookPosition? Function(AudioCue cue)? positionOf,
 }) {
   final RegExp blank = RegExp(r'\s+');
   final List<String> texts = <String>[
@@ -301,6 +313,22 @@ AudiobookLyricTimeline buildAudiobookLyricTimeline({
     end: end,
     baseMs: baseMs,
     leadAgents: _leadAgents(counts, chapterLeads),
+    illustrations: positionOf == null || illustrations.isEmpty
+        ? const <LyricVisualizerIllustration>[]
+        : <LyricVisualizerIllustration>[
+            for (final ({int cue, int item}) m in audiobookIllustrationMarks(
+              start: start,
+              end: end,
+              positionOf: (int i) => positionOf(cues[i]),
+              items: illustrations,
+            ))
+              LyricVisualizerIllustration(
+                id: m.item,
+                atMs: globalMsOf(cues[m.cue]) - baseMs,
+                image: illustrations[m.item].image,
+                aspect: illustrations[m.item].aspect ?? 1,
+              ),
+          ],
     timeline: LyricTimeline(
       format: 'audiobook',
       source: 'audiobook',
@@ -312,6 +340,33 @@ AudiobookLyricTimeline buildAudiobookLyricTimeline({
       lines: lines,
     ),
   );
+}
+
+/// 窗口 `[start, end)` 里要出现的插画：每张挂在第一句书中位置不早于它的 cue 上（与歌词页
+/// 「听到了这张图」同一判据）。夹在两章之间的图归后一章开头。[items] 按书中顺序。
+List<({int cue, int item})> audiobookIllustrationMarks({
+  required int start,
+  required int end,
+  required LyricsBookPosition? Function(int index) positionOf,
+  required List<LyricsIllustration> items,
+}) {
+  LyricsBookPosition? before;
+  for (int i = start - 1; i >= 0 && before == null; i--) {
+    before = positionOf(i);
+  }
+  int reached = before == null
+      ? -1
+      : lastReachedLyricsIllustration(items, before);
+  final List<({int cue, int item})> out = <({int cue, int item})>[];
+  for (int i = start; i < end && reached < items.length - 1; i++) {
+    final LyricsBookPosition? at = positionOf(i);
+    if (at == null) continue;
+    final int next = lastReachedLyricsIllustration(items, at);
+    while (reached < next) {
+      out.add((cue: i, item: ++reached));
+    }
+  }
+  return out;
 }
 
 /// 这一段右侧的「我」：制作页里定的本章主角（要在这一段开过口，可以多位）。都没开口时取这一段

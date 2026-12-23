@@ -8,6 +8,8 @@ library;
 
 import 'dart:math' as math;
 
+import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart'
+    show LyricVisualizerIllustration;
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_runtime.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_config.dart';
 
@@ -175,7 +177,7 @@ int cappellaActiveLineIndexAt(List<CappellaLine> lines, int timeMs) {
 // 消息
 // ---------------------------------------------------------------------------
 
-enum CappellaMessageKind { title, lyric, emo }
+enum CappellaMessageKind { title, lyric, emo, illustration }
 
 /// 一位发送者：左右侧 + 头像下标。
 class CappellaSender {
@@ -203,6 +205,7 @@ class CappellaMessage {
     this.text = '',
     this.speaker,
     this.line,
+    this.illustration,
     this.stickerIndex = 0,
     this.activationStartMs = 0,
     this.activationEndMs = 0,
@@ -221,6 +224,9 @@ class CappellaMessage {
   /// 歌词 / 表情消息挂的行。
   final CappellaLine? line;
 
+  /// 图片消息的书中插画。
+  final LyricVisualizerIllustration? illustration;
+
   /// 表情图案下标（程序绘制的贴纸，见 `cappella_avatar.dart`）。
   final int stickerIndex;
   final int activationStartMs;
@@ -229,13 +235,19 @@ class CappellaMessage {
   bool get right => sender.right;
   bool get isTimed => kind != CappellaMessageKind.title;
 
-  /// 气泡里显示的文字（表情为空）。
+  /// 气泡里显示的文字（表情、插画为空）。
   String get displayText => switch (kind) {
     CappellaMessageKind.title => text,
     CappellaMessageKind.lyric => line!.text,
-    CappellaMessageKind.emo => '',
+    CappellaMessageKind.emo || CappellaMessageKind.illustration => '',
   };
 }
+
+/// 这一段没有旁白时发插画的人：旁白那个头像（agent 0），在左侧。
+const CappellaSender kCappellaIllustrationSender = CappellaSender(
+  right: false,
+  avatarIndex: kCappellaRightAvatarIndex + 1,
+);
 
 /// 字符串 → [0, 1]（folia `seededUnit`：FNV-1a / 0xffffffff）。
 double cappellaSeededUnit(List<Object> parts) =>
@@ -286,7 +298,8 @@ int _compactChars(String text) =>
 /// 编排消息流（folia `buildCappellaMessages`）：同一首歌每次结果一样。
 ///
 /// [leadAgents] 见 [cappellaAgentSenders]；[speakerNames] 是按 agent 下标排的名字（空串 = 没有
-/// 名字），非空时换人说话的第一条带上名字。
+/// 名字），非空时换人说话的第一条带上名字。[illustrations]（按时间排）由旁白发出来，插在同一
+/// 时刻的那句前面。
 List<CappellaMessage> buildCappellaMessages({
   required List<CappellaLine> lines,
   required String titleText,
@@ -295,6 +308,8 @@ List<CappellaMessage> buildCappellaMessages({
   required int stickerPoolSize,
   Set<int>? leadAgents,
   List<String> speakerNames = const <String>[],
+  List<LyricVisualizerIllustration> illustrations =
+      const <LyricVisualizerIllustration>[],
 }) {
   const CappellaSender rightSender = CappellaSender(
     right: true,
@@ -351,9 +366,29 @@ List<CappellaMessage> buildCappellaMessages({
     leadAgents: leadAgents,
   );
   int? lastAgent;
+  int nextIllustration = 0;
+  void sendIllustrationsUntil(int timeMs) {
+    while (nextIllustration < illustrations.length &&
+        illustrations[nextIllustration].atMs <= timeMs) {
+      final LyricVisualizerIllustration item =
+          illustrations[nextIllustration++];
+      messages.add(
+        CappellaMessage(
+          id: 'illustration-${item.id}',
+          kind: CappellaMessageKind.illustration,
+          sender: agents?[0] ?? kCappellaIllustrationSender,
+          illustration: item,
+          activationStartMs: item.atMs,
+        ),
+      );
+      // 图把对话隔开了：后面接着说的人重新标一次名字。
+      lastAgent = null;
+    }
+  }
 
   for (int i = 0; i < lines.length; i++) {
     final CappellaLine line = lines[i];
+    sendIllustrationsUntil(line.startMs);
     final CappellaLine? next = i + 1 < lines.length ? lines[i + 1] : null;
     final bool isShort =
         _compactChars(line.text) <= kCappellaShortLineCharLimit;
@@ -479,6 +514,7 @@ List<CappellaMessage> buildCappellaMessages({
       lastSender = sender;
     }
   }
+  sendIllustrationsUntil(1 << 52);
   return messages;
 }
 
@@ -491,7 +527,9 @@ CappellaMessageState cappellaMessageState(
   int activeLineIndex,
 ) {
   switch (m.kind) {
+    // 插画不随后面的句子变暗缩小。
     case CappellaMessageKind.title:
+    case CappellaMessageKind.illustration:
       return CappellaMessageState.idle;
     case CappellaMessageKind.emo:
       if (timeMs >= m.activationEndMs) return CappellaMessageState.passed;
@@ -514,7 +552,8 @@ List<CappellaMessage> cappellaSentMessages(
   for (final CappellaMessage m in messages)
     if (switch (m.kind) {
       CappellaMessageKind.title => true,
-      CappellaMessageKind.emo => timeMs >= m.activationStartMs,
+      CappellaMessageKind.emo ||
+      CappellaMessageKind.illustration => timeMs >= m.activationStartMs,
       CappellaMessageKind.lyric => m.line!.index <= visibleLineIndex,
     })
       m,

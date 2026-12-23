@@ -1,3 +1,4 @@
+import 'dart:convert' show base64Decode;
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -13,6 +14,7 @@ import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_runtime
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_assets.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_avatar.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_config.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_illustrations.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_layout.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_messages.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_scene.dart';
@@ -89,6 +91,11 @@ CappellaSceneConfig _sceneConfig(
     fontWeight: fontWeight,
   );
 }
+
+/// 1×1 PNG。
+final Uint8List kTransparentPng = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+);
 
 void main() {
   group('有声书说话人', () {
@@ -189,6 +196,109 @@ void main() {
         cache: CappellaMeasureCache(),
       );
       expect(heightOf(named) - heightOf(plain), kCappellaSpeakerHeight);
+    });
+
+    final List<LyricVisualizerIllustration> pics =
+        <LyricVisualizerIllustration>[
+          for (final int at in <int>[0, 4000, 99999])
+            LyricVisualizerIllustration(
+              id: at,
+              atMs: at,
+              image: MemoryImage(kTransparentPng),
+              aspect: 0.7,
+            ),
+        ];
+
+    test('插画由旁白发出、排在同一时刻那句前面；之后接着说的人重新标名字', () {
+      final List<CappellaMessage> m = buildCappellaMessages(
+        lines: buildCappellaLines(LyricVisualizerRuntime(book()).lines),
+        titleText: 't',
+        sequencing: cappellaIntensityConfig(
+          LyricVisualizerIntensity.normal,
+        ).sequencing,
+        showEmo: false,
+        stickerPoolSize: 0,
+        leadAgents: const <int>{2},
+        speakerNames: const <String>['', '', '太郎', '花子'],
+        illustrations: pics,
+      ).skip(1).toList();
+      expect(
+        m.map((CappellaMessage x) => x.illustration?.id ?? x.line!.text),
+        <Object>[
+          0,
+          'せりふ0',
+          'せりふ1',
+          4000,
+          'せりふ2',
+          'せりふ3',
+          'せりふ4',
+          'せりふ5',
+          99999,
+        ],
+      );
+      expect(m.first.sender, m[1].sender, reason: '与旁白同一个头像');
+      expect(m[4].speaker, '花子', reason: '同一人被图隔开后重新标名字');
+      expect(cappellaSentMessages(m, 3999, 1).length, 3);
+      expect(cappellaSentMessages(m, 4000, 2).length, 5);
+    });
+
+    test('插画保持比例、不超过气泡宽与视口高的一部分', () {
+      final CappellaViewport vp = CappellaViewport.of(const Size(800, 600), 1);
+      for (final double aspect in <double>[0.3, 0.7, 1.4, 3]) {
+        final Size s = cappellaIllustrationSize(aspect, vp);
+        expect(s.width / s.height, closeTo(aspect, 0.03));
+        expect(s.height, lessThanOrEqualTo(271));
+        expect(s.width, lessThanOrEqualTo(vp.maxTextWidth));
+      }
+    });
+
+    testWidgets('点插画看大图；点别处留给宿主；打码中的也画得出来', (WidgetTester tester) async {
+      final FakeVisualizerClock clock = FakeVisualizerClock()..positionMs = 100;
+      final List<int> opened = <int>[];
+      int host = 0;
+      Widget app(Set<int> locked) => MaterialApp(
+        home: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => host++,
+          child: CappellaVisualizer(
+            context:
+                visualizerContextFor(
+                  cappellaVisualizerEntry,
+                  clock: clock,
+                  timeline: book(),
+                ).copyWith(
+                  leadAgents: const <int>{2},
+                  illustrations: pics,
+                  lockedIllustrations: locked,
+                  onOpenIllustration: opened.add,
+                ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(app(const <int>{0}));
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pumpWidget(app(const <int>{}));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(tester.takeException(), isNull);
+      final CappellaPainter painter = tester
+          .widgetList<CustomPaint>(find.byType(CustomPaint))
+          .map((CustomPaint p) => p.painter)
+          .whereType<CappellaPainter>()
+          .single;
+      Offset? hit;
+      for (double y = 0; y < 600 && hit == null; y += 10) {
+        if (painter.scene.illustrationAt(Offset(200, y)) == 0) {
+          hit = Offset(200, y + 5);
+        }
+      }
+      expect(hit, isNotNull);
+      await tester.tapAt(hit!);
+      expect(opened, <int>[0]);
+      expect(host, 0);
+      await tester.tapAt(const Offset(795, 595));
+      expect(opened, <int>[0]);
+      expect(host, 1);
+      await tester.pumpWidget(const SizedBox());
     });
 
     testWidgets('逐帧画出来不抛异常', (WidgetTester tester) async {

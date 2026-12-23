@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustrations.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_lyrics_controller.dart';
 import 'package:fushi/src/reader/reader_js_event.dart';
 import 'package:fushi_audio/fushi_audio.dart';
@@ -77,6 +78,14 @@ void main() {
         isNot(same(second)),
         reason: '换了 cue 列表',
       );
+      // 插图表是进歌词模式后才探测完的：装好后要重排出来。
+      final Object before = timelineAt(3);
+      lyrics.adoptIllustrations(
+        LyricsIllustrationController()..load(const <LyricsIllustration>[]),
+      );
+      final Object after = timelineAt(3);
+      expect(after, isNot(same(before)));
+      expect(timelineAt(3), same(after));
       lyrics.leave();
       expect(lyrics.visualizerShown, isFalse);
       lyrics.enter();
