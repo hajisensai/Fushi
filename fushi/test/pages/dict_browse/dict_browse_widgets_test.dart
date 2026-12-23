@@ -5,6 +5,8 @@ import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_controll
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_dictionary_settings.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_reader.dart';
 import 'package:fushi/src/models/dictionary_page_mode.dart';
+import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_group.dart';
+import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_results.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_view.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_widgets.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_presentation.dart';
@@ -23,6 +25,7 @@ class _FakeReaderHost implements DictBrowseReaderHost {
   void Function(String href, String text, Rect rect)? lastOnEntryLink;
   DictionaryArticlePresentation? lastArticle;
   ValueChanged<int>? lastOnSwipe;
+  VoidCallback? lastOnRendered;
 
   @override
   DictBrowseArticleSurface createArticleSurface() => _FakeArticleSurface(this);
@@ -44,6 +47,7 @@ class _FakeArticleSurface implements DictBrowseArticleSurface {
   }) {
     host.lastOnEntryLink = onEntryLink;
     host.lastOnSwipe = onSwipe;
+    host.lastOnRendered = onRendered;
     host.lastArticle = article;
     return Text(
       'article:${article.dictionary}:${article.vertical}:'
@@ -151,9 +155,12 @@ void main() {
     );
     expect(opened, 'DAIJIRIN/きく【菊】');
 
-    // 匹配方式只有前方 / 完全一致两档。
+    // 底部条：匹配方式收在一颗按钮里，点开选。
     expect(find.text(t.dict_browse_match_prefix), findsOneWidget);
-    expect(find.text(t.dict_browse_match_exact), findsOneWidget);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('dict_browse_match_button')),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.text(t.dict_browse_match_exact));
     await tester.pumpAndSettle();
     expect(c.match, HeadwordMatch.exact);
@@ -999,7 +1006,7 @@ void main() {
     expect(c.article!.location.key, 'きく【菊】');
   });
 
-  testWidgets('检索栏：五种匹配方式都在，窄栏放得下（横向滚动）；通配时输入框提示换成用法', (
+  testWidgets('检索栏：五种匹配方式都在底部条的菜单里，窄栏放得下；通配时输入框提示换成用法', (
     WidgetTester tester,
   ) async {
     final DictBrowseController c = DictBrowseController(
@@ -1025,6 +1032,15 @@ void main() {
       ),
     );
     expect(tester.takeException(), isNull);
+    expect(
+      find.byKey(const ValueKey<String>('dict_browse_scopes')),
+      findsNothing,
+      reason: '这组词典只能检索词头',
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('dict_browse_match_button')),
+    );
+    await tester.pumpAndSettle();
     for (final HeadwordMatch m in HeadwordMatch.values) {
       expect(
         find.byKey(ValueKey<String>('dict_browse_match_${m.name}')),
@@ -1033,6 +1049,11 @@ void main() {
       );
     }
     expect(find.text(t.dict_browse_match_pattern_hint), findsNothing);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('dict_browse_match_exact')),
+    );
+    await tester.pumpAndSettle();
+    expect(c.match, HeadwordMatch.exact);
     c.setQuery('く');
     c.setMatch(HeadwordMatch.suffix);
     await tester.pumpAndSettle();
@@ -1145,5 +1166,215 @@ void main() {
       await tester.runAsync(() => prefs.setDictBrowseMatchMode(m));
       expect(prefs.dictBrowseMatchMode, m);
     }
+  });
+
+  // ── 分类、检索范围、竖排（物書堂式）──────────────────────────────────
+
+  Dictionary dict(String name, {String? source, String? target}) => Dictionary(
+    name: name,
+    formatKey: 'yomichan',
+    order: 0,
+    metadata: <String, String>{
+      'sourceLanguage': ?source,
+      'targetLanguage': ?target,
+    },
+  );
+
+  test('词典分类：专门辞书按书名，其余按语言；合订本不进专门类', () {
+    for (final (Dictionary d, String want) in <(Dictionary, String)>[
+      (dict('明鏡国語辞典'), 'lang:ja'),
+      (dict('大辞林'), 'lang:ja'),
+      (dict('ウィズダム英和・和英辞典'), 'lang:en-ja'),
+      (dict('OALD 10', source: 'en', target: 'zh'), 'lang:en-zh'),
+      (dict('小学館3日中', source: 'ja', target: 'zh'), 'lang:ja-zh'),
+      (dict('新世纪日汉双解大辞典'), 'lang:ja-zh'),
+      (dict('Oxford Advanced Learner’s Dictionary'), 'lang:en'),
+      (dict('全訳漢辞海'), 'kanji'),
+      (dict('漢字源'), 'kanji'),
+      (dict('旺文社古語辞典'), 'classical'),
+      (dict('NHK日本語発音アクセント新辞典'), 'pronunciation'),
+      (dict('日本語文型辞典'), 'grammar'),
+      (dict('Practical English Usage (4th ed.)'), 'grammar'),
+      (dict('Oxford Collocations Dictionary'), 'thesaurus'),
+      (dict('故事・ことわざ・慣用句オンライン'), 'idioms'),
+      (dict('学研国語大辞典, 古語辞典, 故事ことわざ辞典, 学研漢和大字典'), 'lang:ja'),
+      (dict('Namegen'), 'other'),
+    ]) {
+      expect(DictBrowseGroups.categoryOf(d), want, reason: d.name);
+    }
+    expect(DictBrowseGroups.labelOf('lang:en-ja'), contains('・'));
+    expect(DictBrowseGroups.labelOf('kanji'), t.dict_browse_category_kanji);
+  });
+
+  testWidgets('分类条：默认停在第一本词典的分类，切换后只检索那一类；词头桥换到词典所在的分类', (
+    WidgetTester tester,
+  ) async {
+    final PreferencesRepository prefs = await openMemoryPrefs(tester: tester);
+    final FakeDictBrowseEngine engine = FakeDictBrowseEngine(
+      <String, List<String>>{
+        '大辞林': <String>['きく'],
+        '漢字源': <String>['菊'],
+        'YOMI辞典': <String>['きく'],
+      },
+      states: <String, HeadwordIndexState>{
+        'YOMI辞典': HeadwordIndexState.unsupported,
+      },
+    );
+    final DictBrowseSession s = DictBrowseSession(
+      prefs: prefs,
+      dictionaries: () => <Dictionary>[
+        dict('大辞林'),
+        dict('漢字源'),
+        dict('YOMI辞典'),
+      ],
+      selection: () => DictionarySelection.nothingHidden,
+      engine: engine,
+    );
+    addTearDown(s.dispose);
+    await tester.pumpWidget(
+      _app(
+        DictBrowseCompactFlow(
+          session: s,
+          host: _FakeReaderHost(),
+          browseRoot: true,
+          root: const SizedBox(),
+        ),
+        size: const Size(400, 800),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(s.groups.category, 'lang:ja');
+    expect(s.controller.readyDictionaries.map((d) => d.name), <String>['大辞林']);
+    expect(s.controller.indexDictionary, '大辞林');
+    await tester.tap(find.text(t.dict_browse_category_kanji));
+    await tester.pumpAndSettle();
+    expect(s.controller.readyDictionaries.map((d) => d.name), <String>['漢字源']);
+    expect(s.controller.indexDictionary, '漢字源', reason: '索引栏跟着换到这一类');
+
+    await tester.runAsync(() => s.openFromLookup('大辞林', 'きく', compact: true));
+    await tester.pumpAndSettle();
+    expect(s.groups.category, 'lang:ja');
+    expect(s.controller.article?.dictionary, '大辞林');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('检索范围：只查有那一栏的词典，行里是命中的句子 + 词头；同一词条的下一句只滚动', (
+    WidgetTester tester,
+  ) async {
+    final PreferencesRepository prefs = await openMemoryPrefs(tester: tester);
+    final FakeDictBrowseEngine engine = _engine()
+      ..traitsBy['DAIJIRIN'] = const HeadwordTraits(
+        scopes: <HeadwordScope>{HeadwordScope.headword, HeadwordScope.example},
+      )
+      ..scopeRows['DAIJIRIN'] =
+          <HeadwordScope, List<(String, String, String?)>>{
+            HeadwordScope.example: <(String, String, String?)>[
+              ('話を聞く', 'きく', 'e1'),
+              ('薬が効く・聞く', 'きく', 'e2'),
+            ],
+          };
+    final DictBrowseSession s = _mdxSession(prefs, engine);
+    addTearDown(s.dispose);
+    final _FakeReaderHost host = _FakeReaderHost();
+    await tester.pumpWidget(_app(DictBrowseWideView(session: s, host: host)));
+    await tester.pumpAndSettle();
+    s.controller.setQuery('聞く');
+    await tester.tap(find.text(t.dict_browse_scope_example));
+    await tester.pumpAndSettle();
+    expect(engine.log.last, 'search:聞く:prefix:DAIJIRIN:example');
+    expect(find.text('話を聞く'), findsOneWidget);
+    expect(find.text('きく'), findsNWidgets(2), reason: '副标题是所属词头');
+
+    await tester.tap(find.text('話を聞く'));
+    await tester.pumpAndSettle();
+    host.lastOnRendered!();
+    expect(host.scrolledTo, <String>['e1']);
+    final int serial = s.controller.article!.serial;
+    await tester.tap(find.text('薬が効く・聞く'));
+    await tester.pumpAndSettle();
+    expect(s.controller.article!.serial, serial, reason: '没有重新加载');
+    expect(host.scrolledTo, <String>['e1', 'e2']);
+
+    // 物書堂 MDX 正文里的 ⌕ 链接：回到检索栏。
+    s.controller.setPanel(DictBrowsePanel.catalog);
+    final DictBrowseLinkOutcome outcome = await s.controller.followLink(
+      'entry://:monokakido-search',
+    );
+    expect(outcome, isA<DictBrowseLinkCandidates>());
+    expect(s.controller.panel, DictBrowsePanel.search);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('结果里词典多时右侧有跳转列，点了那本的组头到顶', (WidgetTester tester) async {
+    final List<DictBrowseDictionary> group = <DictBrowseDictionary>[
+      for (int i = 0; i < 6; i++)
+        DictBrowseDictionary(name: 'D$i', displayName: '$i 辞典'),
+    ];
+    final DictBrowseController c = DictBrowseController(
+      engine: FakeDictBrowseEngine(<String, List<String>>{
+        for (final DictBrowseDictionary d in group)
+          d.name: <String>[for (int k = 0; k < 40; k++) 'きく$k'],
+      }),
+      groupOf: (_) => group,
+      hiddenPrefixesOf: (_) => const <String>[],
+    );
+    addTearDown(c.dispose);
+    await c.refreshGroup();
+    c.setQuery('きく');
+    await tester.pumpWidget(
+      _app(
+        DictBrowseSearchPane(
+          controller: c,
+          onOpen: (String d, HeadwordRow r) {},
+        ),
+        size: const Size(400, 800),
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (final String target in <String>['D4', 'D1']) {
+      await tester.tap(
+        find.byKey(ValueKey<String>('dict_browse_jump:$target')),
+      );
+      await tester.pumpAndSettle();
+      final double head = tester
+          .getTopLeft(find.byKey(ValueKey<String>('dict_browse_group:$target')))
+          .dy;
+      final double list = tester
+          .getTopLeft(find.byKey(const ValueKey<String>('dict_browse_results')))
+          .dy;
+      expect(head, moreOrLessEquals(list, epsilon: 1), reason: target);
+    }
+  });
+
+  testWidgets('声明竖排的词典自动竖排，用户可以关掉，也能再打开', (WidgetTester tester) async {
+    final PreferencesRepository prefs = await openMemoryPrefs(tester: tester);
+    final FakeDictBrowseEngine engine = _engine()
+      ..traitsBy['DAIJIRIN'] = const HeadwordTraits(vertical: true);
+    final DictBrowseSession s = _mdxSession(prefs, engine);
+    addTearDown(s.dispose);
+    final _FakeReaderHost host = _FakeReaderHost();
+    await tester.pumpWidget(_app(DictBrowseWideView(session: s, host: host)));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => s.controller.openHeadword('DAIJIRIN', 'きく'));
+    await tester.pumpAndSettle();
+    expect(host.lastArticle!.vertical, isTrue);
+    for (final bool want in <bool>[false, true]) {
+      await tester.tap(
+        find.byKey(const ValueKey<String>('dict_browse_reader_vertical')),
+      );
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pumpAndSettle();
+      expect(host.lastArticle!.vertical, want);
+      expect(
+        prefs.dictBrowseHorizontalDictionaries,
+        want ? isEmpty : <String>{'DAIJIRIN'},
+      );
+    }
+    expect(prefs.dictBrowseVerticalDictionaries, isEmpty);
+    await tester.runAsync(() async {
+      await prefs.setDictBrowseVertical('DAIJIRIN', false, declared: true);
+      await prefs.forgetDictBrowseDictionaries(<String>['DAIJIRIN']);
+    });
+    expect(prefs.dictBrowseHorizontalDictionaries, isEmpty);
   });
 }

@@ -123,6 +123,9 @@ Future<Object?> _headwordsSearch(
   final HeadwordMatch match = HeadwordMatch.values.byName(
     args.text(DictionaryOps.searchMatch) ?? HeadwordMatch.prefix.name,
   );
+  final HeadwordScope scope = HeadwordScope.values.byName(
+    args.text(DictionaryOps.searchScope) ?? HeadwordScope.headword.name,
+  );
   final int limit = math.min(
     args.integer(DictionaryOps.searchLimit) ?? DictionaryOps.defaultLimit,
     DictionaryOps.maxLimit,
@@ -157,6 +160,7 @@ Future<Object?> _headwordsSearch(
           dictionaries: <String>[
             for (final DictionaryBrowseTarget d in ready) d.name,
           ],
+          scope: scope,
           match: match,
           rowsPerDictionary: limit,
           hiddenKeyPrefixes: host.hiddenKeyPrefixes(),
@@ -167,6 +171,7 @@ Future<Object?> _headwordsSearch(
       };
   return <String, Object?>{
     'query': query,
+    'scope': scope.name,
     'match': match.name,
     'dictionaries': <Map<String, Object?>>[
       for (final HeadwordGroup g in result.groups)
@@ -184,6 +189,7 @@ Future<Object?> _headwordsSearch(
                 'records': r.recordCount,
                 if (r.isAlias) 'alias': true,
                 if (r.viaAlias case final String via) 'via': via,
+                if (r.text case final String text) 'text': text,
               },
           ],
         },

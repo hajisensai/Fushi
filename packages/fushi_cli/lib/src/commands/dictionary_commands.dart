@@ -273,6 +273,11 @@ void _configureDictHeadwords(ArgParser parser) {
       allowed: <String>['prefix', 'exact', 'suffix', 'contains', 'pattern'],
       help: '匹配方式（缺省 prefix；pattern 认 * 任意多个字、? 一个字）',
     )
+    ..addOption(
+      'scope',
+      allowed: DictionaryOps.searchScope.enumValues,
+      help: '在哪里找（缺省 headword 词头；idiom 惯用语、example 例句等要词典自带这一栏）',
+    )
     ..addMultiOption(
       'dict',
       abbr: 'd',
@@ -296,6 +301,7 @@ CtlOpCall _callDictHeadwords(CtlCommandContext c) {
   return CtlOpCall(
     args: <String, Object?>{
       DictionaryOps.searchQuery.name: query,
+      DictionaryOps.searchScope.name: c.option('scope'),
       DictionaryOps.searchMatch.name: c.option('match'),
       // GET 只能带一个字符串：多个名字用换行连起来（见 dictionariesSeparator）。
       if (dicts.isNotEmpty)

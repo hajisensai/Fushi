@@ -537,21 +537,70 @@ function __dictCssRefUrl(ref, basePath, dictName) {
         : `image://?dictionary=${encodeURIComponent(dictName)}&path=${encodeURIComponent(path)}`;
 }
 
+const __dictFontFaceRe = /@font-face\s*\{[^}]*\}/gi;
+
+// 一份正文连同它的样式表用到了哪些字、提到了哪些字体名。[cssTexts] 里的 @font-face 是声明，
+// 不算提到；content 里的转义（\25b6）与正文实体都按解码后的字算。
+function __dictFontUsage(root, html, cssTexts) {
+    const css = cssTexts.join('\n').replace(__dictFontFaceRe, '');
+    const chars = new Set();
+    for (const text of [root.textContent, html, css]) {
+        for (const ch of text) chars.add(ch.codePointAt(0));
+    }
+    for (const match of css.matchAll(/\\([0-9a-f]{1,6})/gi)) chars.add(parseInt(match[1], 16));
+    return { chars: [...chars], names: `${css}\n${html}`.toLowerCase() };
+}
+
+// 这条 @font-face 会不会被用到：字体名有人提到，且 unicode-range（没写 = 全部）里有用到的字。
+// 物書堂的 MDX 把字体按字切成几百个文件，一条词条只用得上其中几个；全内联进去，每个词条框
+// 要多背几 MB，还会把预算吃光，轮不到真正要用的那几个。
+function __dictFontFaceUsed(face, usage) {
+    const family = /font-family\s*:\s*(?:"([^"]*)"|'([^']*)'|([^;}]*))/i.exec(face);
+    const name = family ? (family[1] ?? family[2] ?? family[3]).trim().toLowerCase() : '';
+    if (name && !usage.names.includes(name)) return false;
+    const range = /unicode-range\s*:\s*([^;}]*)/i.exec(face);
+    if (!range) return true;
+    const spans = [];
+    for (const part of range[1].split(',')) {
+        const span = /^\s*u\+([0-9a-f?]+)(?:-([0-9a-f]+))?\s*$/i.exec(part);
+        if (!span) return true;
+        spans.push([parseInt(span[1].replace(/\?/g, '0'), 16),
+            parseInt(span[2] ?? span[1].replace(/\?/g, 'f'), 16)]);
+    }
+    return usage.chars.some((ch) => spans.some(([from, to]) => ch >= from && ch <= to));
+}
+
 // 把一段 CSS 文本里的词典内 url()（字体、背景图）取回、内联成 data:。超预算 / 取不到的换成
 // 能解析的 image:// 绝对 URL（相对路径在 srcdoc 里无处可解）。
-async function __dictInlineCssText(css, basePath, dictName, budget) {
+// [usage]（__dictFontUsage）给了的话，用不到的 @font-face 也只换成绝对 URL、不取回。
+async function __dictInlineCssText(css, basePath, dictName, budget, usage = null) {
     const refs = new Map();
+    const unused = [];
+    if (usage) {
+        for (const match of `${css}`.matchAll(__dictFontFaceRe)) {
+            if (!__dictFontFaceUsed(match[0], usage)) unused.push([match.index, match.index + match[0].length]);
+        }
+    }
+    // 两份区间都按出现顺序，一起往前走。
+    let at = 0;
+    const isUnused = (index) => {
+        while (at < unused.length && unused[at][1] <= index) at += 1;
+        return at < unused.length && unused[at][0] <= index;
+    };
+    const wanted = new Set();
     for (const match of `${css}`.matchAll(__dictCssUrlRe)) {
-        if (refs.has(match[2])) continue;
-        const url = __dictCssRefUrl(match[2], basePath, dictName);
-        if (url !== null) refs.set(match[2], url);
+        if (!refs.has(match[2])) refs.set(match[2], __dictCssRefUrl(match[2], basePath, dictName));
+        const url = refs.get(match[2]);
+        if (url !== null && !isUnused(match.index)) wanted.add(url);
     }
     if (!refs.size) return `${css}`;
-    const urls = [...new Set(refs.values())];
+    const urls = [...wanted];
     const fetched = new Map(await Promise.all(urls.map(async (url) => [url, await fetchDictMediaInline(url)])));
-    return `${css}`.replace(__dictCssUrlRe, (match, quote, ref) => {
+    at = 0;
+    return `${css}`.replace(__dictCssUrlRe, (match, quote, ref, index) => {
         const url = refs.get(ref);
         if (!url) return match;
+        if (isUnused(index)) return `url("${url}")`;
         const result = fetched.get(url);
         return `url("${__dictInlineTake(budget, result) ? __dictInlineDataUrl(result) : url}")`;
     });
@@ -604,15 +653,17 @@ async function fushiDictSandboxInlineMedia(html, dictName, budget = fushiDictInl
         const result = imageFetched[index];
         if (take(result)) img.setAttribute('src', __dictInlineDataUrl(result));
     });
+    const usage = __dictFontUsage(root, source,
+        [...sheets.map((sheet) => sheet.css), ...styles.map((style) => style.textContent)]);
     for (const sheet of sheets) {
-        const css = await __dictInlineCssText(sheet.css, sheet.stylesheetPath, dictName, budget);
+        const css = await __dictInlineCssText(sheet.css, sheet.stylesheetPath, dictName, budget, usage);
         const style = template.ownerDocument.createElement('style');
         style.textContent = __dictInlineStyleText(css);
         sheet.link.replaceWith(style);
     }
     for (const style of styles) {
         style.textContent = __dictInlineStyleText(
-            await __dictInlineCssText(style.textContent, '', dictName, budget));
+            await __dictInlineCssText(style.textContent, '', dictName, budget, usage));
     }
     for (const element of styled) {
         element.setAttribute('style',

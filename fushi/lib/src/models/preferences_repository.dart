@@ -6147,15 +6147,15 @@ class PreferencesRepository extends ChangeNotifier
       );
       changed = true;
     }
-    final Set<String> vertical = dictBrowseVerticalDictionaries;
-    final int verticalBefore = vertical.length;
-    vertical.removeAll(gone);
-    if (vertical.length != verticalBefore) {
-      final List<String> sorted = vertical.toList()..sort();
-      await setPref(
-        'dict_browse_vertical_dictionaries',
-        sorted.isEmpty ? '' : jsonEncode(sorted),
-      );
+    for (final String key in <String>[
+      _dictBrowseVerticalKey,
+      _dictBrowseHorizontalKey,
+    ]) {
+      final Set<String> names = _dictionaryNameSet(key);
+      final int before = names.length;
+      names.removeAll(gone);
+      if (names.length == before) continue;
+      await _setDictionaryNameSet(key, names);
       changed = true;
     }
     if (gone.contains(dictBrowseDefaultDictionary)) {
@@ -6253,11 +6253,21 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 按竖排显示的词典（真名）。每本词典的「竖排」是用户设置（spec §6.3 不做自动探测）；
-  /// spec 待决 D12 建议的 `DictionaryMetadata` 新列要改数据库，随书签 / 历史那次 schema
-  /// 升级再搬，搬时从这里迁过去。
-  Set<String> get dictBrowseVerticalDictionaries {
-    final String raw = prefOf<String>('dict_browse_vertical_dictionaries', '');
+  /// 词典自己声明了是不是竖排（[HeadwordTraits.vertical]），用户在阅读区或词典设置里可以改；
+  /// 这里只记与声明不同的：横排词典要竖排看的、竖排词典要横排看的。真名集合。
+  static const String _dictBrowseVerticalKey =
+      'dict_browse_vertical_dictionaries';
+  static const String _dictBrowseHorizontalKey =
+      'dict_browse_horizontal_dictionaries';
+
+  Set<String> get dictBrowseVerticalDictionaries =>
+      _dictionaryNameSet(_dictBrowseVerticalKey);
+
+  Set<String> get dictBrowseHorizontalDictionaries =>
+      _dictionaryNameSet(_dictBrowseHorizontalKey);
+
+  Set<String> _dictionaryNameSet(String key) {
+    final String raw = prefOf<String>(key, '');
     if (raw.isEmpty) return <String>{};
     try {
       final Object? decoded = jsonDecode(raw);
@@ -6269,7 +6279,7 @@ class PreferencesRepository extends ChangeNotifier
       }
     } catch (e, stack) {
       ErrorLogService.instance.log(
-        'PreferencesRepository.dictBrowseVerticalDictionaries.decode',
+        'PreferencesRepository.$key.decode',
         e,
         stack,
       );
@@ -6277,21 +6287,35 @@ class PreferencesRepository extends ChangeNotifier
     return <String>{};
   }
 
-  bool dictBrowseVerticalOf(String dictionaryName) =>
-      dictBrowseVerticalDictionaries.contains(dictionaryName);
+  Future<void> _setDictionaryNameSet(String key, Set<String> names) =>
+      setPref(key, names.isEmpty ? '' : jsonEncode(names.toList()..sort()));
 
-  Future<void> setDictBrowseVertical(String dictionaryName, bool value) async {
-    final Set<String> names = dictBrowseVerticalDictionaries;
-    final bool changed = value
-        ? names.add(dictionaryName)
-        : names.remove(dictionaryName);
-    if (!changed) return;
-    final List<String> sorted = names.toList()..sort();
-    await setPref(
-      'dict_browse_vertical_dictionaries',
-      sorted.isEmpty ? '' : jsonEncode(sorted),
-    );
-    notifyListeners();
+  /// 这本词典按不按竖排显示。[declared]：词典自己声明的方向。
+  bool dictBrowseVerticalOf(String dictionaryName, {bool declared = false}) =>
+      declared
+      ? !dictBrowseHorizontalDictionaries.contains(dictionaryName)
+      : dictBrowseVerticalDictionaries.contains(dictionaryName);
+
+  Future<void> setDictBrowseVertical(
+    String dictionaryName,
+    bool value, {
+    bool declared = false,
+  }) async {
+    bool changed = false;
+    // 与声明相同就两边都不记，只有不同的那一边留名字。
+    for (final (String key, bool wanted) in <(String, bool)>[
+      (_dictBrowseVerticalKey, value && !declared),
+      (_dictBrowseHorizontalKey, !value && declared),
+    ]) {
+      final Set<String> names = _dictionaryNameSet(key);
+      final bool moved = wanted
+          ? names.add(dictionaryName)
+          : names.remove(dictionaryName);
+      if (!moved) continue;
+      await _setDictionaryNameSet(key, names);
+      changed = true;
+    }
+    if (changed) notifyListeners();
   }
 
   // ── audio sources ────────────────────────────────────────────────────

@@ -129,8 +129,20 @@ class DictBrowseReaderState extends State<DictBrowseReader>
     }
   }
 
+  /// 正文已经画出来的那一份（[DictBrowseArticle.serial]）。
+  int? _renderedSerial;
+
   void _onController() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {});
+    // 同一词条里换了位置：正文就在画面上，直接滚；还没画完的等 [_onRendered]。
+    final int? serial = widget.controller.article?.serial;
+    if (serial != null && serial == _renderedSerial) _scrollToPendingAnchor();
+  }
+
+  void _scrollToPendingAnchor() {
+    final String? anchor = widget.controller.takePendingAnchor();
+    if (anchor != null) _surface.scrollToAnchor(anchor);
   }
 
   DictionarySearchResult _resultFor(DictBrowseArticle article) {
@@ -154,8 +166,13 @@ class DictBrowseReaderState extends State<DictBrowseReader>
   }
 
   bool _verticalFor(String dictionary) =>
-      widget.prefs.dictBrowseVerticalEnabled &&
-      widget.prefs.dictBrowseVerticalOf(dictionary);
+      widget.prefs.dictBrowseVerticalEnabled && _verticalOf(dictionary);
+
+  /// 词典自己声明的方向，用户改过就按用户的。
+  bool _verticalOf(String dictionary) => widget.prefs.dictBrowseVerticalOf(
+    dictionary,
+    declared: widget.controller.traitsOf(dictionary).vertical,
+  );
 
   Future<void> _onEntryLink(String href, String text, Rect localRect) async {
     final DictBrowseLinkOutcome outcome = await widget.controller.followLink(
@@ -177,8 +194,8 @@ class DictBrowseReaderState extends State<DictBrowseReader>
   }
 
   void _onRendered() {
-    final String? anchor = widget.controller.takePendingAnchor();
-    if (anchor != null) _surface.scrollToAnchor(anchor);
+    _renderedSerial = widget.controller.article?.serial;
+    _scrollToPendingAnchor();
   }
 
   /// 左右滑翻条（窄屏词条页）。手势由页面里认（WebView 在 Flutter 手势竞技场里吃掉了
@@ -287,11 +304,12 @@ class DictBrowseReaderState extends State<DictBrowseReader>
               key: const ValueKey<String>('dict_browse_reader_vertical'),
               icon: FushiIcons.textVertical,
               tooltip: t.dict_browse_vertical_toggle,
-              selected: widget.prefs.dictBrowseVerticalOf(dictionary),
+              selected: _verticalOf(dictionary),
               onTap: () => unawaited(
                 widget.prefs.setDictBrowseVertical(
                   dictionary,
-                  !widget.prefs.dictBrowseVerticalOf(dictionary),
+                  !_verticalOf(dictionary),
+                  declared: controller.traitsOf(dictionary).vertical,
                 ),
               ),
             ),

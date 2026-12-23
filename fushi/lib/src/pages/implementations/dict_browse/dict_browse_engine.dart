@@ -8,10 +8,14 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 abstract interface class DictBrowseEngine {
   Future<Map<String, HeadwordIndexState>> states(List<String> dictionaries);
 
+  /// 每本词典能检索哪几栏、是不是声明竖排。
+  Future<Map<String, HeadwordTraits>> traits(List<String> dictionaries);
+
   /// [channel]：同通道新请求取代旧请求（[HeadwordSearchChannel]）。
   Future<HeadwordSearchResult> search(
     String query, {
     required List<String> dictionaries,
+    HeadwordScope scope = HeadwordScope.headword,
     required HeadwordMatch match,
     required int rowsPerDictionary,
     required Map<String, List<String>> hiddenKeyPrefixes,
@@ -71,9 +75,14 @@ class FushiDictsBrowseEngine implements DictBrowseEngine {
       FushiDicts.headwordStates(dictionaries);
 
   @override
+  Future<Map<String, HeadwordTraits>> traits(List<String> dictionaries) =>
+      FushiDicts.headwordTraits(dictionaries);
+
+  @override
   Future<HeadwordSearchResult> search(
     String query, {
     required List<String> dictionaries,
+    HeadwordScope scope = HeadwordScope.headword,
     required HeadwordMatch match,
     required int rowsPerDictionary,
     required Map<String, List<String>> hiddenKeyPrefixes,
@@ -81,6 +90,7 @@ class FushiDictsBrowseEngine implements DictBrowseEngine {
   }) => FushiDicts.headwordSearch(
     query,
     dictionaries: dictionaries,
+    scope: scope,
     match: match,
     rowsPerDictionary: rowsPerDictionary,
     hiddenKeyPrefixes: hiddenKeyPrefixes,

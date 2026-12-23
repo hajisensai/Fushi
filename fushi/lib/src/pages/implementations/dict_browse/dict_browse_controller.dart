@@ -137,6 +137,18 @@ class DictBrowseArticle {
     serial: serial,
   );
 
+  /// 同一份内容换个锚点（不重新加载）。
+  DictBrowseArticle withLocation(DictBrowseLocation location) =>
+      DictBrowseArticle(
+        location: location,
+        title: title,
+        records: records,
+        rank: rank,
+        previous: previous,
+        next: next,
+        serial: serial,
+      );
+
   /// [title]：别名键（`聞く`）打开时换成它落到的规范行的键（`きく【聞く・聴く】`）。
   DictBrowseArticle withNeighbors(
     DictBrowseNeighbor? previous,
@@ -334,6 +346,10 @@ class DictBrowseController extends ChangeNotifier {
   List<DictBrowseDictionary> _group = const <DictBrowseDictionary>[];
   Map<String, HeadwordIndexState> _states =
       const <String, HeadwordIndexState>{};
+  Map<String, HeadwordTraits> _traits = const <String, HeadwordTraits>{};
+
+  /// 见过的显示名：换了分类以后，阅读区里还开着的那本可能已不在当前组里。
+  final Map<String, String> _displayNames = <String, String>{};
   bool _groupLoaded = false;
   bool _groupFailed = false;
   int _groupSerial = 0;
@@ -367,6 +383,10 @@ class DictBrowseController extends ChangeNotifier {
   HeadwordIndexState stateOf(String dictionary) =>
       _states[dictionary] ?? HeadwordIndexState.unsupported;
 
+  /// 词典随包声明的特征（能检索哪几栏、是不是竖排）。
+  HeadwordTraits traitsOf(String dictionary) =>
+      _traits[dictionary] ?? HeadwordTraits.none;
+
   DictBrowseDictionary? dictionaryNamed(String name) {
     for (final DictBrowseDictionary d in _group) {
       if (d.name == name) return d;
@@ -375,7 +395,7 @@ class DictBrowseController extends ChangeNotifier {
   }
 
   String displayNameOf(String dictionary) =>
-      dictionaryNamed(dictionary)?.displayName ?? dictionary;
+      _displayNames[dictionary] ?? dictionary;
 
   /// 重读词典组与各本状态（进入翻阅、词典增删 / 开关、索引补建完成后调）。返回 true =
   /// 这一次的结果已应用；false = 读取失败（保留上一次，见 [groupFailed]）或被更新的一次
@@ -391,10 +411,18 @@ class DictBrowseController extends ChangeNotifier {
             d.name,
         ];
     final Map<String, HeadwordIndexState> states;
+    final Map<String, HeadwordTraits> traits;
     try {
       states = names.isEmpty
           ? const <String, HeadwordIndexState>{}
           : await engine.states(names);
+      final List<String> ready = <String>[
+        for (final String n in names)
+          if (states[n] == HeadwordIndexState.ready) n,
+      ];
+      traits = ready.isEmpty
+          ? const <String, HeadwordTraits>{}
+          : await engine.traits(ready);
     } on Object catch (e, stack) {
       if (_disposed || serial != _groupSerial) return false;
       _report('states', e, stack);
@@ -405,13 +433,20 @@ class DictBrowseController extends ChangeNotifier {
     if (_disposed || serial != _groupSerial) return false;
     final List<DictBrowseDictionary> group = groupOf(states);
     final bool changed =
-        !listEquals(group, _group) || !mapEquals(states, _states);
+        !listEquals(group, _group) ||
+        !mapEquals(states, _states) ||
+        !mapEquals(traits, _traits);
     _group = group;
     _states = states;
+    _traits = traits;
+    for (final DictBrowseDictionary d in group) {
+      _displayNames[d.name] = d.displayName;
+    }
     _groupLoaded = true;
     _groupFailed = false;
     _dropUnavailable();
     if (_indexDictionary == null ||
+        dictionaryNamed(_indexDictionary!) == null ||
         stateOf(_indexDictionary!) != HeadwordIndexState.ready) {
       final String? fallback = _preferredDictionary();
       if (fallback != _indexDictionary) {
@@ -492,8 +527,40 @@ class DictBrowseController extends ChangeNotifier {
   /// 用户展开过的组（取了更多行）：词典名 → 这次要取的行数。
   final Map<String, int> _expandedRows = <String, int>{};
 
+  /// 用户选的检索范围（本次运行内记住）。
+  HeadwordScope _scope = HeadwordScope.headword;
+
   String get query => _query;
   HeadwordMatch get match => _match;
+
+  /// 当前词典组能检索的范围：组里至少一本有的栏，按 [HeadwordScope] 的顺序。
+  List<HeadwordScope> get availableScopes {
+    final List<DictBrowseDictionary> ready = readyDictionaries;
+    return <HeadwordScope>[
+      for (final HeadwordScope s in HeadwordScope.values)
+        if (s == HeadwordScope.headword ||
+            ready.any(
+              (DictBrowseDictionary d) => traitsOf(d.name).scopes.contains(s),
+            ))
+          s,
+    ];
+  }
+
+  /// 生效的检索范围：选的那一栏在当前组里没有时退回词头，换回有它的组又恢复。
+  HeadwordScope get scope =>
+      availableScopes.contains(_scope) ? _scope : HeadwordScope.headword;
+
+  void setScope(HeadwordScope scope) {
+    if (scope == this.scope) return;
+    _scope = scope;
+    _expandedRows.clear();
+    _expandFailed.clear();
+    // 换了范围，旧结果是另一种内容，不留在画面上等。
+    _groups = const <HeadwordGroup>[];
+    _startSearch();
+    _notify();
+  }
+
   List<HeadwordGroup> get groups => _groups;
   bool get searching => _searching;
 
@@ -571,6 +638,7 @@ class DictBrowseController extends ChangeNotifier {
       result = await engine.search(
         _query,
         dictionaries: <String>[dictionary],
+        scope: scope,
         match: _match,
         rowsPerDictionary: rows,
         hiddenKeyPrefixes: <String, List<String>>{
@@ -596,8 +664,14 @@ class DictBrowseController extends ChangeNotifier {
   Future<void> _runSearch() async {
     final int serial = ++_searchSerial;
     final String query = _query;
-    final List<DictBrowseDictionary> ready = readyDictionaries;
-    if (query.trim().isEmpty || ready.isEmpty) {
+    final HeadwordScope scope = this.scope;
+    final List<String> names = <String>[
+      for (final DictBrowseDictionary d in readyDictionaries)
+        if (scope == HeadwordScope.headword ||
+            traitsOf(d.name).scopes.contains(scope))
+          d.name,
+    ];
+    if (query.trim().isEmpty || names.isEmpty) {
       engine.cancel(HeadwordSearchChannel.browse);
       _groups = const <HeadwordGroup>[];
       _searching = false;
@@ -608,14 +682,12 @@ class DictBrowseController extends ChangeNotifier {
     _searching = true;
     _searchFailed = false;
     _notify();
-    final List<String> names = <String>[
-      for (final DictBrowseDictionary d in ready) d.name,
-    ];
     final HeadwordSearchResult result;
     try {
       result = await engine.search(
         query,
         dictionaries: names,
+        scope: scope,
         match: _match,
         rowsPerDictionary: rowsPerDictionary,
         hiddenKeyPrefixes: <String, List<String>>{
@@ -930,8 +1002,12 @@ class DictBrowseController extends ChangeNotifier {
   );
 
   /// 打开列表 / 检索结果里的一行。
-  Future<void> openRow(String dictionary, HeadwordRow row) =>
-      openHeadword(dictionary, row.key, reading: row.reading);
+  Future<void> openRow(String dictionary, HeadwordRow row) => openHeadword(
+    dictionary,
+    row.key,
+    reading: row.reading,
+    anchor: row.anchor,
+  );
 
   /// 打开付録的一页。
   Future<void> openSpecial(String dictionary, SpecialKeyPage page) => _open(
@@ -973,8 +1049,11 @@ class DictBrowseController extends ChangeNotifier {
   /// 打开它（spec §7.2）。
   Future<void> openFromLookup(String dictionary, String key) async {
     _panel = DictBrowsePanel.search;
-    if (_query != key || _match != HeadwordMatch.prefix) {
+    if (_query != key ||
+        _match != HeadwordMatch.prefix ||
+        scope != HeadwordScope.headword) {
       _query = key;
+      _scope = HeadwordScope.headword;
       _setMatchInternal(HeadwordMatch.prefix);
       _expandedRows.clear();
       _expandFailed.clear();
@@ -987,6 +1066,18 @@ class DictBrowseController extends ChangeNotifier {
     DictBrowseLocation requested, {
     required _History history,
   }) async {
+    // 正开着的词条里换个位置（同一词条的下一条例句）：只滚过去，不重新加载。
+    final DictBrowseArticle? open = _article;
+    if (open != null &&
+        !_articleLoading &&
+        !_articleFailed &&
+        requested.anchor != null &&
+        open.location.copyWithoutAnchor == requested.copyWithoutAnchor) {
+      _pendingAnchor = requested.anchor;
+      _article = open.withLocation(requested);
+      _notify();
+      return;
+    }
     final int serial = ++_articleSerial;
     _articleLoading = true;
     _articleFailed = false;
@@ -1088,7 +1179,8 @@ class DictBrowseController extends ChangeNotifier {
       return;
     }
     if (_disposed || serial != _articleSerial) return;
-    _article = article.withNeighbors(
+    // 取邻条期间可能换过锚点（见开头），位置以现在的为准。
+    _article = (_article ?? article).withNeighbors(
       neighbors.$1,
       neighbors.$2,
       title: neighbors.$3,
@@ -1213,6 +1305,13 @@ class DictBrowseController extends ChangeNotifier {
         return const DictBrowseLinkUnresolved();
       case DictBrowseAnchorLink(:final String anchor):
         return DictBrowseLinkScroll(anchor);
+      // 物書堂 MDX 每页开头的 ⌕：原本打开词典自带的检索网页，这里就是检索栏。（新导入的
+      // 已经去掉这个按钮，存量词典还有。）
+      case DictBrowseEntryLink(:final String key)
+          when key == ':monokakido-search':
+        _panel = DictBrowsePanel.search;
+        _notify();
+        return const DictBrowseLinkCandidates();
       case DictBrowseEntryLink(:final String key, :final String? anchor):
         if (current != null &&
             current.location.kind != DictBrowseArticleKind.about &&
@@ -1280,6 +1379,7 @@ class DictBrowseController extends ChangeNotifier {
         }
         _panel = DictBrowsePanel.search;
         _query = key;
+        _scope = HeadwordScope.headword;
         _setMatchInternal(HeadwordMatch.exact);
         _expandedRows.clear();
         _expandFailed.clear();

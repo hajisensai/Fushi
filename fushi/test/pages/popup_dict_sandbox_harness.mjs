@@ -79,11 +79,16 @@ const FONT_STUB = 'd09GRgABAAA=';
 const SHEET = '.btn{display:inline-block;width:20px;height:20px;border-radius:50%;' +
   'background:url("../img/bg.png")}\n' +
   '@font-face{font-family:DictF;src:url(fonts/f.woff?#iefix) format("woff")}\n' +
-  ".big{background-image:url('big.png')}\n";
+  // 用不到的字体不取回：字不在这一条里的 unicode-range 分片、没人提到的字体名。
+  '@font-face{font-family:DictF;src:url(fonts/kanji.woff);unicode-range:U+4E00-4E0F, U+3???}\n' +
+  '@font-face{font-family:DictF;src:url(fonts/x.woff);unicode-range:U+0070-007A}\n' +
+  '@font-face{font-family:Nobody;src:url(fonts/nobody.woff)}\n' +
+  ".big{font-family:DictF;background-image:url('big.png')}\n";
 const MEDIA_FIXTURE = {
   'image://?dictionary=D&path=img%2Fa.png': { mime: 'image/png', data: PNG_RED },
   'image://?dictionary=D&path=img%2Fbg.png': { mime: 'image/png', data: PNG_BLUE },
   'image://?dictionary=D&path=css%2Ffonts%2Ff.woff': { mime: 'font/woff', data: FONT_STUB },
+  'image://?dictionary=D&path=css%2Ffonts%2Fx.woff': { mime: 'font/woff', data: `${FONT_STUB}AAAA` },
   'image://?dictionary=D&path=css%2Fbig.png': { tooLarge: true, size: 9 * 1024 * 1024 },
   'dictmedia://css%2Fs.css?dictionary=D': { mime: 'text/css', data: Buffer.from(SHEET).toString('base64') },
 };
@@ -925,8 +930,13 @@ try {
     // 资源根前缀常量 image://dict/ 不算，其余自定义 scheme 引用一个都不能剩。
     const custom = [...srcdoc.matchAll(/image:\/\/[^"')\s]*/gi)].map((m) => m[0])
       .filter((u) => u !== 'image://dict/' && u !== `image://dict/${encodeURIComponent('D')}/`);
-    assert.deepEqual(custom, ['image://?dictionary=D&path=css%2Fbig.png'],
-      `only the over-limit file keeps a (resolved) image:// URL (${custom})`);
+    assert.deepEqual(custom, [
+      'image://?dictionary=D&path=css%2Ffonts%2Fkanji.woff',
+      'image://?dictionary=D&path=css%2Ffonts%2Fnobody.woff',
+      'image://?dictionary=D&path=css%2Fbig.png',
+    ], `only unused fonts and the over-limit file keep a (resolved) image:// URL (${custom})`);
+    assert.ok(srcdoc.includes(`data:font/woff;base64,${FONT_STUB}AAAA`),
+      'a unicode-range slice covering a character of the entry is inlined');
     assert.ok(!/<link\b/i.test(srcdoc), 'stylesheet <link> replaced by an inline <style>');
     assert.ok(srcdoc.includes(`src="data:image/png;base64,${PNG_RED}"`), 'img inlined as a data: URL');
     assert.ok(srcdoc.includes(`url(&quot;data:image/png;base64,${PNG_BLUE}&quot;)`) ||

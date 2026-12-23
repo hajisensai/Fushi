@@ -5,7 +5,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_controller.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
+import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_group.dart';
 import 'package:fushi/src/utils/components/fushi_action_menu.dart';
 import 'package:fushi/src/utils/components/fushi_deferred_loading.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -192,271 +192,6 @@ class DictBrowseNeighborBar extends StatelessWidget {
           side(next, forward: true),
         ],
       ),
-    );
-  }
-}
-
-// ── 检索栏（中栏 / 窄屏候选页） ─────────────────────────────────────────
-
-/// 检索：搜索框 + 匹配方式（前方 / 后方 / 部分 / 完全一致、通配）+ 按词典分组的候选（设计稿 ②）。
-class DictBrowseSearchPane extends StatefulWidget {
-  const DictBrowseSearchPane({
-    required this.controller,
-    required this.onOpen,
-    super.key,
-    this.autofocus = false,
-  });
-
-  final DictBrowseController controller;
-
-  /// 点了候选：（词典真名, 行）。
-  final void Function(String dictionary, HeadwordRow row) onOpen;
-  final bool autofocus;
-
-  @override
-  State<DictBrowseSearchPane> createState() => _DictBrowseSearchPaneState();
-}
-
-class _DictBrowseSearchPaneState extends State<DictBrowseSearchPane>
-    with StateResourceScope<DictBrowseSearchPane> {
-  static const Object _controllerSlot = #dictBrowseSearchPaneController;
-
-  late final TextEditingController _text = TextEditingController(
-    text: widget.controller.query,
-  );
-  final FocusNode _focus = FocusNode(debugLabel: 'dict-browse-search');
-
-  @override
-  void initState() {
-    super.initState();
-    listenTo(widget.controller, _onController, slot: _controllerSlot);
-  }
-
-  @override
-  void didUpdateWidget(DictBrowseSearchPane oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.controller, widget.controller)) {
-      listenTo(widget.controller, _onController, slot: _controllerSlot);
-    }
-  }
-
-  @override
-  void dispose() {
-    _text.dispose();
-    _focus.dispose();
-    super.dispose();
-  }
-
-  void _onController() {
-    if (!mounted) return;
-    // 控制器的检索词被外部改了（查词页带词进来、桥定位）：同步进输入框。
-    if (_text.text != widget.controller.query) {
-      _text.value = TextEditingValue(
-        text: widget.controller.query,
-        selection: TextSelection.collapsed(
-          offset: widget.controller.query.length,
-        ),
-      );
-    }
-    setState(() {});
-  }
-
-  /// 回车：等这个词的检索落定再开第一条（不拿上一次检索的结果，L1）；期间又输了别的
-  /// 就作罢。
-  Future<void> _submit(String value) async {
-    final (String, HeadwordRow)? first = await widget.controller.submitQuery(
-      value,
-    );
-    if (!mounted || first == null || _text.text != value) return;
-    widget.onOpen(first.$1, first.$2);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final DictBrowseController c = widget.controller;
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final double pad = tokens.spacing.gap;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Padding(
-          padding: EdgeInsets.fromLTRB(pad, pad, pad, pad / 2),
-          child: FushiSearchField(
-            fieldKey: const ValueKey<String>('dict_browse_search_field'),
-            controller: _text,
-            focusNode: _focus,
-            hintText: c.match == HeadwordMatch.pattern
-                ? t.dict_browse_match_pattern_hint
-                : t.dict_browse_search_hint,
-            autofocus: widget.autofocus,
-            onChanged: c.setQuery,
-            onSubmitted: (String value) => unawaited(_submit(value)),
-            onClear: () => c.setQuery(''),
-          ),
-        ),
-        Padding(
-          padding: EdgeInsets.fromLTRB(pad, 0, pad, pad / 2),
-          // 五档在窄栏 / 小屏放不下时横向滚动，不换行占高度。
-          child: HorizontalDragScrollable(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: adaptiveSegmentedButton<HeadwordMatch>(
-                context: context,
-                segments: <ButtonSegment<HeadwordMatch>>[
-                  for (final (HeadwordMatch match, String label)
-                      in <(HeadwordMatch, String)>[
-                        (HeadwordMatch.prefix, t.dict_browse_match_prefix),
-                        (HeadwordMatch.exact, t.dict_browse_match_exact),
-                        (HeadwordMatch.suffix, t.dict_browse_match_suffix),
-                        (HeadwordMatch.contains, t.dict_browse_match_contains),
-                        (HeadwordMatch.pattern, t.dict_browse_match_pattern),
-                      ])
-                    ButtonSegment<HeadwordMatch>(
-                      value: match,
-                      label: Text(
-                        label,
-                        key: ValueKey<String>(
-                          'dict_browse_match_${match.name}',
-                        ),
-                      ),
-                    ),
-                ],
-                selected: <HeadwordMatch>{c.match},
-                onSelectionChanged: (Set<HeadwordMatch> v) {
-                  if (v.isNotEmpty) c.setMatch(v.first);
-                },
-              ),
-            ),
-          ),
-        ),
-        if (c.buildingDictionaries.isNotEmpty) const DictBrowseBuildingNotice(),
-        Expanded(child: _buildResults(context)),
-      ],
-    );
-  }
-
-  Widget _buildResults(BuildContext context) {
-    final DictBrowseController c = widget.controller;
-    // 词典组读失败且手上没有可用的词典（首次就失败）：给错误与重试，不当作「没有词典」。
-    // 之前读到过的话保留那一份接着用（读失败不清阅读位置，见 groupFailed）。
-    if (c.groupFailed && c.readyDictionaries.isEmpty) {
-      return DictBrowseErrorState(
-        key: const ValueKey<String>('dict_browse_group_error'),
-        onRetry: () => unawaited(c.retryGroup()),
-      );
-    }
-    if (c.groupLoaded && c.readyDictionaries.isEmpty) {
-      return Center(
-        child: FushiPlaceholderMessage(
-          icon: FushiIcons.books,
-          message: c.buildingDictionaries.isEmpty
-              ? t.dict_browse_no_dictionaries
-              : t.dict_browse_index_building,
-        ),
-      );
-    }
-    if (c.query.trim().isEmpty) {
-      return Center(
-        child: FushiPlaceholderMessage(
-          icon: FushiIcons.search,
-          message: t.dict_browse_search_prompt,
-        ),
-      );
-    }
-    if (c.searchFailed) {
-      return DictBrowseErrorState(
-        key: const ValueKey<String>('dict_browse_search_error'),
-        onRetry: c.retrySearch,
-      );
-    }
-    final List<HeadwordGroup> groups = <HeadwordGroup>[
-      for (final HeadwordGroup g in c.groups)
-        if (g.rows.isNotEmpty) g,
-    ];
-    if (groups.isEmpty) {
-      return Stack(
-        children: <Widget>[
-          if (!c.searching)
-            Center(
-              child: FushiPlaceholderMessage(
-                icon: FushiIcons.searchOff,
-                message: t.dict_browse_no_results,
-              ),
-            ),
-          Positioned.fill(child: FushiDeferredLoading(active: c.searching)),
-        ],
-      );
-    }
-    // 拍平成「组头 + 行 + 更多」的序列，交给懒加载列表与错峰进场。
-    final List<Widget Function(BuildContext)> items =
-        <Widget Function(BuildContext)>[];
-    final DictBrowseLocation? current = c.article?.location;
-    for (final HeadwordGroup g in groups) {
-      final String display = c.displayNameOf(g.dictionaryName);
-      items.add(
-        (BuildContext context) => DictBrowseGroupHeader(
-          dictionaryName: g.dictionaryName,
-          displayName: display,
-          count: g.total,
-          capped: g.totalCapped,
-        ),
-      );
-      for (final HeadwordRow row in g.rows) {
-        final bool selected =
-            current != null &&
-            current.dictionary == g.dictionaryName &&
-            current.key == row.key &&
-            (current.reading == null || current.reading == row.reading);
-        items.add(
-          (BuildContext context) => DictBrowseRowTile(
-            key: ValueKey<String>(
-              'dict_browse_row:${g.dictionaryName}:${row.label}',
-            ),
-            label: row.label,
-            selected: selected,
-            onTap: () => widget.onOpen(g.dictionaryName, row),
-          ),
-        );
-      }
-      final int more = g.total - g.rows.length;
-      if (more > 0) {
-        items.add(
-          (BuildContext context) => Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: Padding(
-              padding: const EdgeInsetsDirectional.only(start: 8, bottom: 4),
-              child: FushiTextButton(
-                key: ValueKey<String>('dict_browse_more:${g.dictionaryName}'),
-                onPressed: () => unawaited(c.expandGroup(g.dictionaryName)),
-                // 再取失败：同一颗按钮显示「加载失败，请重试」，点它重取。
-                child: Text(
-                  c.expandFailed(g.dictionaryName)
-                      ? t.dict_browse_load_failed
-                      : t.dict_browse_more_rows(
-                          count: g.totalCapped ? '$more+' : '$more',
-                        ),
-                ),
-              ),
-            ),
-          ),
-        );
-      }
-    }
-    return Stack(
-      children: <Widget>[
-        FushiEntranceScope(
-          replayKey: c.query,
-          child: ListView.builder(
-            key: const ValueKey<String>('dict_browse_results'),
-            padding: const EdgeInsets.only(bottom: 16),
-            itemCount: items.length,
-            itemBuilder: fushiStaggeredItemBuilder(
-              (BuildContext context, int i) => items[i](context),
-            ),
-          ),
-        ),
-        Positioned.fill(child: FushiDeferredLoading(active: c.searching)),
-      ],
     );
   }
 }
@@ -1046,15 +781,16 @@ class _SectionCell extends StatelessWidget {
 
 // ── 左栏 ────────────────────────────────────────────────────────────────
 
-/// 宽屏左栏：顶部模式开关（宿主给）、功能入口（索引 / 检索）、底部词典组（设计稿 ②）。
+/// 宽屏左栏：顶部模式开关（宿主给）、功能入口（索引 / 检索）、词典分类。
 ///
 /// 书签 / 历史属第 5 批：入口不画（不放假的「即将推出」），留 [extraEntries] 位。
 class DictBrowseSidebar extends StatelessWidget {
   const DictBrowseSidebar({
     required this.panel,
     required this.onPanel,
-    required this.groupLabel,
-    required this.onPickGroup,
+    required this.categories,
+    required this.category,
+    required this.onCategory,
     super.key,
     this.header,
     this.extraEntries = const <Widget>[],
@@ -1062,8 +798,9 @@ class DictBrowseSidebar extends StatelessWidget {
 
   final DictBrowsePanel panel;
   final ValueChanged<DictBrowsePanel> onPanel;
-  final String groupLabel;
-  final VoidCallback? onPickGroup;
+  final List<String> categories;
+  final String category;
+  final ValueChanged<String> onCategory;
   final Widget? header;
   final List<Widget> extraEntries;
 
@@ -1093,44 +830,33 @@ class DictBrowseSidebar extends StatelessWidget {
           t.dict_browse_nav_search,
         ),
         ...extraEntries,
-        const Spacer(),
-        Padding(
-          padding: const EdgeInsets.all(8),
-          child: DictBrowseGroupButton(label: groupLabel, onPick: onPickGroup),
+        const SizedBox(height: 12),
+        Expanded(
+          child: categories.length < 2
+              ? const SizedBox.shrink()
+              : FushiEntranceScope(
+                  replayKey: 'dict_browse_categories',
+                  child: ListView.builder(
+                    key: const ValueKey<String>('dict_browse_categories'),
+                    primary: false,
+                    padding: const EdgeInsets.only(bottom: 8),
+                    itemCount: categories.length,
+                    itemBuilder: fushiStaggeredItemBuilder((
+                      BuildContext context,
+                      int i,
+                    ) {
+                      final String id = categories[i];
+                      return DictBrowseRowTile(
+                        key: ValueKey<String>('dict_browse_category:$id'),
+                        label: DictBrowseGroups.labelOf(id),
+                        selected: id == category,
+                        onTap: () => onCategory(id),
+                      );
+                    }),
+                  ),
+                ),
         ),
       ],
-    );
-  }
-}
-
-/// 词典组按钮「日语 · 9 本 ▾」（宽屏左栏底部 / 窄屏候选页页脚）。
-class DictBrowseGroupButton extends StatelessWidget {
-  const DictBrowseGroupButton({
-    required this.label,
-    required this.onPick,
-    super.key,
-  });
-
-  final String label;
-  final VoidCallback? onPick;
-
-  @override
-  Widget build(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
-    return FushiTextButton(
-      key: const ValueKey<String>('dict_browse_group_button'),
-      onPressed: onPick,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Icon(FushiIcons.language, size: 18, color: scheme.primary),
-          const SizedBox(width: 6),
-          Flexible(
-            child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-          ),
-          if (onPick != null) const Icon(FushiIcons.expandMore, size: 18),
-        ],
-      ),
     );
   }
 }

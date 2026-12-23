@@ -74,6 +74,22 @@ class FakeDictBrowseEngine implements DictBrowseEngine {
     };
   }
 
+  /// 词典 → 声明的特征（没写的 = 只有词头、横排）。
+  final Map<String, HeadwordTraits> traitsBy = <String, HeadwordTraits>{};
+
+  /// 词典 → 某一栏的行：（短语 / 例句, 所属词头, 锚点）。
+  final Map<String, Map<HeadwordScope, List<(String, String, String?)>>>
+  scopeRows = <String, Map<HeadwordScope, List<(String, String, String?)>>>{};
+
+  @override
+  Future<Map<String, HeadwordTraits>> traits(List<String> dictionaries) async {
+    await _enter('traits', record: false);
+    return <String, HeadwordTraits>{
+      for (final String d in dictionaries)
+        d: traitsBy[d] ?? HeadwordTraits.none,
+    };
+  }
+
   HeadwordRow _row(int rank, String key) => HeadwordRow(
     key: key,
     rank: rank,
@@ -88,6 +104,7 @@ class FakeDictBrowseEngine implements DictBrowseEngine {
   Future<HeadwordSearchResult> search(
     String query, {
     required List<String> dictionaries,
+    HeadwordScope scope = HeadwordScope.headword,
     required HeadwordMatch match,
     required int rowsPerDictionary,
     required Map<String, List<String>> hiddenKeyPrefixes,
@@ -97,7 +114,10 @@ class FakeDictBrowseEngine implements DictBrowseEngine {
         ? null
         : (_channelTickets[channel] = (_channelTickets[channel] ?? 0) + 1);
     searchHidden.add(hiddenKeyPrefixes);
-    log.add('search:$query:${match.name}:${dictionaries.join(",")}');
+    log.add(
+      'search:$query:${match.name}:${dictionaries.join(",")}'
+      '${scope == HeadwordScope.headword ? '' : ':${scope.name}'}',
+    );
     await _enter('search:$query', record: false);
     if (channel != null && _channelTickets[channel] != ticket) {
       return const HeadwordSearchResult(
@@ -109,18 +129,36 @@ class FakeDictBrowseEngine implements DictBrowseEngine {
     for (final String d in dictionaries) {
       final List<String> table = keys[d] ?? const <String>[];
       final List<String> hidden = hiddenKeyPrefixes[d] ?? const <String>[];
-      final List<HeadwordRow> hits = <HeadwordRow>[
-        for (int i = 0; i < table.length; i++)
-          if (!_hidden(table[i], hidden) &&
-              switch (match) {
-                HeadwordMatch.exact => table[i] == query,
-                HeadwordMatch.suffix => table[i].endsWith(query),
-                HeadwordMatch.contains => table[i].contains(query),
-                HeadwordMatch.prefix ||
-                HeadwordMatch.pattern => table[i].startsWith(query),
-              })
-            _row(i, table[i]),
-      ];
+      final List<HeadwordRow> hits = scope != HeadwordScope.headword
+          ? <HeadwordRow>[
+              for (final (String text, String key, String? anchor)
+                  in scopeRows[d]?[scope] ??
+                      const <(String, String, String?)>[])
+                if (text.contains(query))
+                  HeadwordRow(
+                    key: key,
+                    rank: table.indexOf(key),
+                    canonicalRank: table.indexOf(key),
+                    recordCount: 1,
+                    isAlias: false,
+                    foldFallback: false,
+                    viaAlias: null,
+                    text: text,
+                    anchor: anchor,
+                  ),
+            ]
+          : <HeadwordRow>[
+              for (int i = 0; i < table.length; i++)
+                if (!_hidden(table[i], hidden) &&
+                    switch (match) {
+                      HeadwordMatch.exact => table[i] == query,
+                      HeadwordMatch.suffix => table[i].endsWith(query),
+                      HeadwordMatch.contains => table[i].contains(query),
+                      HeadwordMatch.prefix ||
+                      HeadwordMatch.pattern => table[i].startsWith(query),
+                    })
+                  _row(i, table[i]),
+            ];
       if (hits.isEmpty) continue;
       groups.add(
         HeadwordGroup(

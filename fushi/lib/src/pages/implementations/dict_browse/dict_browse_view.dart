@@ -11,9 +11,9 @@ import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_engine.d
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_group.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_presentation.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_reader.dart';
+import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_results.dart';
+import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_search_bar.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_widgets.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
-import 'package:fushi/src/utils/components/fushi_action_menu.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -190,6 +190,12 @@ class DictBrowseSession extends ChangeNotifier {
     String key, {
     required bool compact,
   }) async {
+    // 那本词典不在正看着的分类里：换到它的分类，候选才列得出它。
+    final String current = groups.category;
+    final String? wanted = groups.categoryOfName(dictionary);
+    if (current != DictBrowseGroups.all && wanted != null) {
+      groups.chosenCategory = wanted;
+    }
     ensureStarted();
     if (compact) {
       _setDepth(DictBrowseCompactDepth.article);
@@ -218,35 +224,13 @@ class DictBrowseSession extends ChangeNotifier {
     }
   }
 
-  /// 页脚「日语 · 9 本 ▾」：在已装可见词典的语言之间换组。
-  Future<void> pickGroup(BuildContext context) async {
-    final List<String> langs = <String>[
-      ...groups.languages(),
-      DictBrowseGroups.allLanguages,
-    ];
-    final String current = groups.language;
-    final String? picked = await showFushiActionMenu<String>(
-      context: context,
-      title: t.dict_browse_group_title,
-      actions: <FushiMenuAction<String>>[
-        for (final String lang in langs)
-          FushiMenuAction<String>(
-            key: ValueKey<String>('dict_browse_group:$lang'),
-            value: lang,
-            icon: lang == current ? FushiIcons.check : FushiIcons.language,
-            label: DictBrowseGroups.languageLabel(lang),
-          ),
-      ],
-    );
-    if (picked == null || picked == current) return;
-    groups.chosenLanguage = picked;
-    await refresh();
+  /// 换词典分类（窄屏顶部的分类条 / 宽屏左栏）。
+  void setCategory(String category) {
+    if (category == groups.category) return;
+    groups.chosenCategory = category;
+    notifyListeners();
+    unawaited(refresh());
   }
-
-  String get groupLabel => groups.label(
-    controller.readyDictionaries.length +
-        controller.buildingDictionaries.length,
-  );
 
   @override
   void dispose() {
@@ -343,8 +327,9 @@ class _DictBrowseWideViewState extends State<DictBrowseWideView>
                   child: DictBrowseSidebar(
                     panel: c.panel,
                     onPanel: c.setPanel,
-                    groupLabel: s.groupLabel,
-                    onPickGroup: () => unawaited(s.pickGroup(context)),
+                    categories: s.groups.categories(),
+                    category: s.groups.category,
+                    onCategory: s.setCategory,
                   ),
                 ),
               ),
@@ -506,7 +491,7 @@ class _DictBrowseCompactFlowState extends State<DictBrowseCompactFlow>
   }
 }
 
-/// 窄屏候选页：顶部「索引 / 检索」分段 + 对应内容 + 底部词典组（设计稿 ④-①）。
+/// 窄屏候选页：顶部词典分类条 + 索引 / 检索切换，下面是对应内容（检索栏自带底部条）。
 class DictBrowseCompactListPage extends StatefulWidget {
   const DictBrowseCompactListPage({
     required this.session,
@@ -525,10 +510,12 @@ class DictBrowseCompactListPage extends StatefulWidget {
 class _DictBrowseCompactListPageState extends State<DictBrowseCompactListPage>
     with StateResourceScope<DictBrowseCompactListPage> {
   static const Object _controllerSlot = #dictBrowseCompactListController;
+  static const Object _sessionSlot = #dictBrowseCompactListSession;
 
   @override
   void initState() {
     super.initState();
+    listenTo(widget.session, _changed, slot: _sessionSlot);
     listenTo(widget.session.controller, _changed, slot: _controllerSlot);
     widget.session.ensureStarted();
   }
@@ -537,6 +524,7 @@ class _DictBrowseCompactListPageState extends State<DictBrowseCompactListPage>
   void didUpdateWidget(DictBrowseCompactListPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.session, widget.session)) {
+      listenTo(widget.session, _changed, slot: _sessionSlot);
       listenTo(widget.session.controller, _changed, slot: _controllerSlot);
       widget.session.ensureStarted();
     }
@@ -564,7 +552,7 @@ class _DictBrowseCompactListPageState extends State<DictBrowseCompactListPage>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             Padding(
-              padding: const EdgeInsets.fromLTRB(4, 4, 12, 0),
+              padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
               child: Row(
                 children: <Widget>[
                   if (!widget.isRoot)
@@ -577,25 +565,21 @@ class _DictBrowseCompactListPageState extends State<DictBrowseCompactListPage>
                   else
                     const SizedBox(width: 8),
                   Expanded(
-                    child: Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: adaptiveSegmentedButton<DictBrowsePanel>(
-                        context: context,
-                        segments: <ButtonSegment<DictBrowsePanel>>[
-                          ButtonSegment<DictBrowsePanel>(
-                            value: DictBrowsePanel.search,
-                            label: Text(t.dict_browse_nav_search),
-                          ),
-                          ButtonSegment<DictBrowsePanel>(
-                            value: DictBrowsePanel.catalog,
-                            label: Text(t.dict_browse_nav_index),
-                          ),
-                        ],
-                        selected: <DictBrowsePanel>{c.panel},
-                        onSelectionChanged: (Set<DictBrowsePanel> v) {
-                          if (v.isNotEmpty) c.setPanel(v.first);
-                        },
-                      ),
+                    child: DictBrowseCategoryBar(
+                      categories: s.groups.categories(),
+                      selected: s.groups.category,
+                      onSelected: s.setCategory,
+                    ),
+                  ),
+                  FushiIconButton(
+                    key: const ValueKey<String>('dict_browse_compact_index'),
+                    icon: FushiIcons.toc,
+                    tooltip: t.dict_browse_nav_index,
+                    selected: c.panel == DictBrowsePanel.catalog,
+                    onTap: () => c.setPanel(
+                      c.panel == DictBrowsePanel.catalog
+                          ? DictBrowsePanel.search
+                          : DictBrowsePanel.catalog,
                     ),
                   ),
                 ],
@@ -622,33 +606,8 @@ class _DictBrowseCompactListPageState extends State<DictBrowseCompactListPage>
                       ),
               ),
             ),
-            SafeArea(
-              top: false,
-              child: Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: DictBrowseGroupFooter(session: s),
-              ),
-            ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-/// 窄屏页脚的词典组按钮（与宽屏左栏底部同一个）。
-class DictBrowseGroupFooter extends StatelessWidget {
-  const DictBrowseGroupFooter({required this.session, super.key});
-
-  final DictBrowseSession session;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
-      child: DictBrowseGroupButton(
-        label: session.groupLabel,
-        onPick: () => unawaited(session.pickGroup(context)),
       ),
     );
   }

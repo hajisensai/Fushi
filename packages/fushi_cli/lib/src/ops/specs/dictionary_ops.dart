@@ -46,6 +46,27 @@ abstract final class DictionaryOps {
     enumValues: <String>['prefix', 'exact', 'suffix', 'contains', 'pattern'],
   );
 
+  static const OpParam searchScope = OpParam.string(
+    'scope',
+    description:
+        'What to search: headword (default), or one of the indexes a '
+        'dictionary ships: idiom, example (sentences), kanji, collocation, '
+        'meaning, category, fulltext, compound. Dictionaries without that '
+        'index return nothing. Rows then carry the matched "text" and the '
+        'headword it belongs to; words separated by spaces must all match.',
+    enumValues: <String>[
+      'headword',
+      'idiom',
+      'example',
+      'kanji',
+      'collocation',
+      'meaning',
+      'category',
+      'fulltext',
+      'compound',
+    ],
+  );
+
   static const OpParam searchDictionaries = OpParam.stringList(
     'dictionaries',
     description:
@@ -131,6 +152,7 @@ abstract final class DictionaryOps {
 
   static const List<OpParam> searchParams = <OpParam>[
     searchQuery,
+    searchScope,
     searchMatch,
     searchDictionaries,
     searchLimit,

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart';
 
@@ -404,6 +405,87 @@ void main() {
       );
       expect(other.superseded, isFalse);
       expect(_keys(other.groups.single.rows), <String>['banana']);
+    });
+
+    test('词典自带的检索分栏与竖排声明：行带命中文字、所属词头与锚点', () async {
+      final Archive zip = Archive();
+      for (final MapEntry<String, Object?> f in <String, Object?>{
+        'index.json': <String, Object?>{
+          'title': 'Scoped',
+          'format': 3,
+          'revision': '1',
+          'writingMode': 'vertical-rl',
+        },
+        'search_scopes.json': <String, Object?>{
+          'scopes': <Object?>[
+            <String, Object?>{
+              'kind': 'example',
+              'split': true,
+              'rows': <Object?>[
+                <Object?>['食べる', 'たべる', 'ex1', 'ご飯を食べる'],
+              ],
+              'terms': <Object?>[
+                <Object?>['ご飯を食べる', 0],
+                <Object?>['食べる', 0],
+              ],
+            },
+          ],
+        },
+        'term_bank_1.json': <Object?>[
+          <Object?>[
+            '食べる',
+            'たべる',
+            '',
+            'v1',
+            0,
+            <String>['to eat'],
+            3,
+            '',
+          ],
+        ],
+      }.entries) {
+        final List<int> bytes = utf8.encode(jsonEncode(f.value));
+        zip.addFile(ArchiveFile(f.key, bytes.length, bytes));
+      }
+      final File file = File('${root.path}/scoped.zip')
+        ..writeAsBytesSync(ZipEncoder().encode(zip)!);
+      final FushiImportResult imported = await FushiDicts.importDictionary(
+        file.path,
+        '${root.path}/out',
+      );
+      expect(imported.success, isTrue, reason: imported.error);
+      unawaited(
+        FushiDicts.schedule(
+          EngineLoadSpec(
+            termPaths: <String>[dictDir, '${root.path}/out/Scoped'],
+          ),
+        ),
+      );
+      final List<String> both = <String>[_title, 'Scoped'];
+      expect(await FushiDicts.headwordTraits(both), <String, HeadwordTraits>{
+        _title: HeadwordTraits.none,
+        'Scoped': const HeadwordTraits(
+          scopes: <HeadwordScope>{
+            HeadwordScope.headword,
+            HeadwordScope.example,
+          },
+          vertical: true,
+        ),
+      });
+      final HeadwordSearchResult hits = await FushiDicts.headwordSearch(
+        '食べ',
+        dictionaries: both,
+        scope: HeadwordScope.example,
+      );
+      final HeadwordRow row = hits.groups.single.rows.single;
+      expect(hits.groups.single.dictionaryName, 'Scoped');
+      expect((row.key, row.reading), ('食べる', 'たべる'));
+      expect((row.text, row.anchor), ('ご飯を食べる', 'ex1'));
+      final HeadwordSearchResult words = await FushiDicts.headwordSearch(
+        '食べ',
+        dictionaries: both,
+      );
+      expect(words.groups.single.rows.single.text, isNull);
     });
   });
 }

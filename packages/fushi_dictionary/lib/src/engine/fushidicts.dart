@@ -733,6 +733,10 @@ abstract final class FushiDicts {
   // 配置；spec 待决 D17）——检索 / 窗口 / 分段 / 付録都排除，[headwordRecords] 与查词不
   // 受影响。只是查询参数，不改索引、不触发重建；同一份配置在原生侧按（词典, 前缀表）缓存。
 
+  /// [scope]：在词头里找（默认），或在词典自带的某一栏里找（慣用句 / 用例 / ……，哪本有
+  /// 哪几栏见 [headwordTraits]；没有这一栏的词典不出组）。那些栏的行带 [HeadwordRow.text]
+  /// 与 [HeadwordRow.anchor]，查询词用空格分开时取都命中的。
+  ///
   /// 按 [dictionaries] 的顺序逐本检索键表（前方 / 完全 / 后方 / 部分一致、通配），
   /// 每本一组，每组最多 [rowsPerDictionary] 行。只含索引就绪且有命中的
   /// 词典——要提示「正在建立索引」另调 [headwordStates]。
@@ -743,6 +747,7 @@ abstract final class FushiDicts {
   static Future<HeadwordSearchResult> headwordSearch(
     String query, {
     required List<String> dictionaries,
+    HeadwordScope scope = HeadwordScope.headword,
     HeadwordMatch match = HeadwordMatch.prefix,
     int rowsPerDictionary = 50,
     Map<String, List<String>> hiddenKeyPrefixes =
@@ -756,6 +761,7 @@ abstract final class FushiDicts {
     return _content<HeadwordSearchResult>(
       _CmdHeadwordSearch(
         query: query,
+        scope: scope.code,
         match: match.code,
         dictionaries: List<String>.of(dictionaries),
         hidden: anyHidden
@@ -852,6 +858,13 @@ abstract final class FushiDicts {
   /// 开始保留简介之前导入的（spec §3.8：重新导入才有）。
   static Future<String?> headwordDescription(String dictionary) =>
       _content<String?>(_CmdHeadwordDescription(dictionary));
+
+  /// 每本词典随包声明的翻阅特征（能检索哪几栏、是不是竖排），键与 [dictionaries] 相同。
+  static Future<Map<String, HeadwordTraits>> headwordTraits(
+    List<String> dictionaries,
+  ) => _content<Map<String, HeadwordTraits>>(
+    _CmdHeadwordTraits(List<String>.of(dictionaries)),
+  );
 
   /// 每本词典能不能翻阅（[HeadwordIndexState]），键与 [dictionaries] 相同。
   static Future<Map<String, HeadwordIndexState>> headwordStates(

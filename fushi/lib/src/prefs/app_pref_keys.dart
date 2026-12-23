@@ -423,6 +423,12 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     policy: PrefPolicy.profile,
     kind: PrefKind.setting,
   ),
+  PrefKey<String>(
+    'dict_browse_horizontal_dictionaries',
+    defaultValue: '',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
   // Galgame 文本窗的续行缩进（字宽倍数，-4..4），与同族 gal_hook_text_* 一起进样式预设；
   // gal_hook 前缀是不可移植设置（non_portable_setting_shape.dart），随 Profile、不跨设备同步。
   PrefKey<double>(

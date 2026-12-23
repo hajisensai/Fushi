@@ -20,6 +20,60 @@ enum HeadwordMatch {
   final int code;
 }
 
+/// 检索的范围（原生 `scope_kind`）：词头，或词典自带检索索引里的一栏。一本词典有哪几栏
+/// 见 [HeadwordTraits.scopes]。
+enum HeadwordScope {
+  headword(0),
+  idiom(1),
+  example(2),
+  kanji(3),
+  collocation(4),
+  meaning(5),
+  category(6),
+  fulltext(7),
+  compound(8);
+
+  const HeadwordScope(this.code);
+
+  /// 原生枚举值，也是 traits 位掩码里的位号。
+  final int code;
+}
+
+/// 一本词典随包声明的翻阅特征（原生 `fushidicts_headword_traits`）。
+class HeadwordTraits {
+  const HeadwordTraits({
+    this.scopes = const <HeadwordScope>{HeadwordScope.headword},
+    this.vertical = false,
+  });
+
+  /// [mask]：第 n 位 = 有编号 n 的分栏，最高位 = 声明竖排。
+  factory HeadwordTraits.fromMask(int mask) => HeadwordTraits(
+    scopes: <HeadwordScope>{
+      for (final HeadwordScope s in HeadwordScope.values)
+        if (s == HeadwordScope.headword || (mask & (1 << s.code)) != 0) s,
+    },
+    vertical: (mask & 0x80000000) != 0,
+  );
+
+  static const HeadwordTraits none = HeadwordTraits();
+
+  /// 能检索的范围，总含 [HeadwordScope.headword]。
+  final Set<HeadwordScope> scopes;
+
+  /// 词典声明正文是竖排的。
+  final bool vertical;
+
+  @override
+  bool operator ==(Object other) =>
+      other is HeadwordTraits &&
+      other.vertical == vertical &&
+      other.scopes.length == scopes.length &&
+      other.scopes.containsAll(scopes);
+
+  @override
+  int get hashCode => Object.hash(vertical, Object.hashAllUnordered(scopes));
+}
+
 /// 一本词典能不能翻阅（原生 `HeadwordIndexState`）。
 enum HeadwordIndexState {
   /// 有合法的 `headwords.index`。
@@ -55,6 +109,8 @@ class HeadwordRow {
     required this.isAlias,
     required this.foldFallback,
     required this.viaAlias,
+    this.text,
+    this.anchor,
   });
 
   /// 原始键（带读音的词典 = 表记）。取内容用 `headwordRecords(词典, key, reading: reading)`。
@@ -76,6 +132,12 @@ class HeadwordRow {
 
   /// 检索结果经别名命中时，命中的那个别名键（「← 聞く」）；否则 null。
   final String? viaAlias;
+
+  /// 词头以外的分栏里，命中的那条短语 / 例句 / 分类名；词头检索为 null。
+  final String? text;
+
+  /// [text] 在词条正文里的锚点 id；null = 从词条开头看。
+  final String? anchor;
 
   /// 列表里显示的字。键表按读音排，所以读音在前：`なま【生】`，与 MDX 辞书的键同形。
   String get label => headwordLabel(key, reading);

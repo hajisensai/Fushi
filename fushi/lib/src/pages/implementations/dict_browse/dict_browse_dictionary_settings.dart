@@ -41,16 +41,22 @@ class DictBrowseDictionarySettingsSection extends StatefulWidget {
 
 class _DictBrowseDictionarySettingsSectionState
     extends State<DictBrowseDictionarySettingsSection> {
-  late Future<HeadwordIndexState> _state = _load();
+  late Future<(HeadwordIndexState, HeadwordTraits)> _state = _load();
 
   /// 读不到状态（引擎出错）：记进错误日志，这一节不画（FutureBuilder 持有错误）——
   /// 不折成「不可翻阅」，错误日志里看得到原因。
-  Future<HeadwordIndexState> _load() async {
+  Future<(HeadwordIndexState, HeadwordTraits)> _load() async {
     try {
       final Map<String, HeadwordIndexState> states = await widget.engine.states(
         <String>[widget.dictionaryName],
       );
-      return states[widget.dictionaryName] ?? HeadwordIndexState.unsupported;
+      final Map<String, HeadwordTraits> traits = await widget.engine.traits(
+        <String>[widget.dictionaryName],
+      );
+      return (
+        states[widget.dictionaryName] ?? HeadwordIndexState.unsupported,
+        traits[widget.dictionaryName] ?? HeadwordTraits.none,
+      );
     } on Object catch (e, stack) {
       ErrorLogService.instance.log(
         'DictBrowseDictionarySettingsSection.load',
@@ -91,60 +97,70 @@ class _DictBrowseDictionarySettingsSectionState
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<HeadwordIndexState>(
+    return FutureBuilder<(HeadwordIndexState, HeadwordTraits)>(
       future: _state,
-      builder: (BuildContext context, AsyncSnapshot<HeadwordIndexState> snap) {
-        final HeadwordIndexState? state = snap.data;
-        if (state == null || state == HeadwordIndexState.unsupported) {
-          return const SizedBox.shrink();
-        }
-        final List<String> prefixes = widget.prefs
-            .dictBrowseHiddenKeyPrefixesOf(widget.dictionaryName);
-        final bool vertical = widget.prefs.dictBrowseVerticalOf(
-          widget.dictionaryName,
-        );
-        return SettingsSectionContainer(
-          id: 'dict.detail.browse.${widget.dictionaryName}',
-          key: ValueKey<String>('dict-detail-browse-${widget.dictionaryName}'),
-          title: t.dict_browse_dict_section,
-          children: <Widget>[
-            AdaptiveSettingsRow(
+      builder:
+          (
+            BuildContext context,
+            AsyncSnapshot<(HeadwordIndexState, HeadwordTraits)> snap,
+          ) {
+            final (HeadwordIndexState, HeadwordTraits)? data = snap.data;
+            if (data == null || data.$1 == HeadwordIndexState.unsupported) {
+              return const SizedBox.shrink();
+            }
+            final bool declared = data.$2.vertical;
+            final List<String> prefixes = widget.prefs
+                .dictBrowseHiddenKeyPrefixesOf(widget.dictionaryName);
+            final bool vertical = widget.prefs.dictBrowseVerticalOf(
+              widget.dictionaryName,
+              declared: declared,
+            );
+            return SettingsSectionContainer(
+              id: 'dict.detail.browse.${widget.dictionaryName}',
               key: ValueKey<String>(
-                'dict-detail-browse-hidden-${widget.dictionaryName}',
+                'dict-detail-browse-${widget.dictionaryName}',
               ),
-              title: t.dict_browse_hidden_prefixes_title,
-              subtitle: prefixes.isEmpty
-                  ? t.dict_browse_hidden_prefixes_none
-                  : prefixes
-                        .map(
-                          (String p) => t.dict_browse_prefix_quoted(prefix: p),
-                        )
-                        .join(' '),
-              icon: FushiIcons.visibilityOff,
-              showIcon: true,
-              trailing: const Icon(FushiIcons.chevronRight, size: 20),
-              onTap: () => unawaited(_editPrefixes()),
-            ),
-            AdaptiveSettingsSwitchRow(
-              key: ValueKey<String>(
-                'dict-detail-browse-vertical-${widget.dictionaryName}',
-              ),
-              title: t.dict_browse_vertical_dict,
-              subtitle: t.dict_browse_vertical_dict_hint,
-              icon: FushiIcons.textVertical,
-              showIcon: true,
-              value: vertical,
-              onChanged: (bool v) async {
-                await widget.prefs.setDictBrowseVertical(
-                  widget.dictionaryName,
-                  v,
-                );
-                if (mounted) setState(() {});
-              },
-            ),
-          ],
-        );
-      },
+              title: t.dict_browse_dict_section,
+              children: <Widget>[
+                AdaptiveSettingsRow(
+                  key: ValueKey<String>(
+                    'dict-detail-browse-hidden-${widget.dictionaryName}',
+                  ),
+                  title: t.dict_browse_hidden_prefixes_title,
+                  subtitle: prefixes.isEmpty
+                      ? t.dict_browse_hidden_prefixes_none
+                      : prefixes
+                            .map(
+                              (String p) =>
+                                  t.dict_browse_prefix_quoted(prefix: p),
+                            )
+                            .join(' '),
+                  icon: FushiIcons.visibilityOff,
+                  showIcon: true,
+                  trailing: const Icon(FushiIcons.chevronRight, size: 20),
+                  onTap: () => unawaited(_editPrefixes()),
+                ),
+                AdaptiveSettingsSwitchRow(
+                  key: ValueKey<String>(
+                    'dict-detail-browse-vertical-${widget.dictionaryName}',
+                  ),
+                  title: t.dict_browse_vertical_dict,
+                  subtitle: t.dict_browse_vertical_dict_hint,
+                  icon: FushiIcons.textVertical,
+                  showIcon: true,
+                  value: vertical,
+                  onChanged: (bool v) async {
+                    await widget.prefs.setDictBrowseVertical(
+                      widget.dictionaryName,
+                      v,
+                      declared: declared,
+                    );
+                    if (mounted) setState(() {});
+                  },
+                ),
+              ],
+            );
+          },
     );
   }
 }
