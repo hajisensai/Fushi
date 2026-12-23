@@ -212,7 +212,7 @@ class MusicLibrarySnapshot {
   }) {
     if (devices.isEmpty) return this;
     final Map<String, MusicDeviceSource> byHost = <String, MusicDeviceSource>{
-      for (final MusicDeviceLibrary d in devices) d.device.hostId: d.device,
+      for (final MusicDeviceLibrary d in devices) d.device.hostKey: d.device,
     };
     // 在线的设备优先认领同一首；列出的顺序仍按设备顺序。
     final Map<String, String> owner = <String, String>{};
@@ -220,7 +220,7 @@ class MusicLibrarySnapshot {
       for (final MusicDeviceLibrary d in devices) {
         if (d.device.online != online) continue;
         for (final MusicDeviceTrack t in d.tracks) {
-          owner.putIfAbsent(t.row.trackUid, () => d.device.hostId);
+          owner.putIfAbsent(t.row.trackUid, () => d.device.hostKey);
         }
       }
     }
@@ -240,15 +240,15 @@ class MusicLibrarySnapshot {
         <(String, String), String>{};
     final Map<String, Set<String>> artistAlbums = <String, Set<String>>{};
     for (final MusicDeviceLibrary d in devices) {
-      final Set<String> claimed = claimedAlbums[d.device.hostId] = <String>{};
-      final Set<String> known = knownAlbums[d.device.hostId] = <String>{};
+      final Set<String> claimed = claimedAlbums[d.device.hostKey] = <String>{};
+      final Set<String> known = knownAlbums[d.device.hostKey] = <String>{};
       for (final MusicDeviceTrack t in d.tracks) {
         final String uid = t.row.trackUid;
         final String? album = t.row.albumId;
         final bool local = _trackByUid.containsKey(uid);
         if (album != null) {
           known.add(album);
-          if (!local && owner[uid] == d.device.hostId) claimed.add(album);
+          if (!local && owner[uid] == d.device.hostKey) claimed.add(album);
           if (!albumByUid.containsKey(album) &&
               !visibility.hidesMusicAlbum(album)) {
             for (final String artist in t.artistIds) {
@@ -257,10 +257,10 @@ class MusicLibrarySnapshot {
           }
         }
         if (t.row.coverRef case final String cover) {
-          freshCovers[(d.device.hostId, uid)] = cover;
+          freshCovers[(d.device.hostKey, uid)] = cover;
         }
         if (local ||
-            owner[uid] != d.device.hostId ||
+            owner[uid] != d.device.hostKey ||
             visibility.hidesMusicTrack(uid) ||
             (album != null && visibility.hidesMusicAlbum(album))) {
           continue;
@@ -283,21 +283,21 @@ class MusicLibrarySnapshot {
     }
     bool lists(MusicDeviceLibrary d, MusicServerAlbum a) =>
         !visibility.hidesMusicAlbum(a.id) &&
-        (claimedAlbums[d.device.hostId]!.contains(a.id) ||
-            !knownAlbums[d.device.hostId]!.contains(a.id));
+        (claimedAlbums[d.device.hostKey]!.contains(a.id) ||
+            !knownAlbums[d.device.hostKey]!.contains(a.id));
     final Map<String, String> albumOwner = <String, String>{};
     for (final bool online in const <bool>[true, false]) {
       for (final MusicDeviceLibrary d in devices) {
         if (d.device.online != online) continue;
         for (final MusicServerAlbum a in d.albums) {
-          if (lists(d, a)) albumOwner.putIfAbsent(a.id, () => d.device.hostId);
+          if (lists(d, a)) albumOwner.putIfAbsent(a.id, () => d.device.hostKey);
         }
       }
     }
     final List<MusicServerAlbumRef> albumRefs = <MusicServerAlbumRef>[
       for (final MusicDeviceLibrary d in devices)
         for (final MusicServerAlbum a in d.albums)
-          if (albumOwner[a.id] == d.device.hostId)
+          if (albumOwner[a.id] == d.device.hostKey)
             MusicServerAlbumRef(browser: d.browser, album: a, device: d.device),
     ];
 

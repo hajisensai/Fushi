@@ -64,7 +64,7 @@ void main() {
   );
 
   MusicDeviceLibrary library({required bool online}) => MusicDeviceLibrary(
-    device: MusicDeviceSource(hostId: 'h1', name: 'Living PC', online: online),
+    device: MusicDeviceSource(hostKey: 'h1', name: 'Living PC', online: online),
     browser: hosts.browserHandle('h1', 'Living PC'),
     albums: const <MusicServerAlbum>[
       MusicServerAlbum(id: 'al1', title: 'Device Album', artist: 'Aimer'),

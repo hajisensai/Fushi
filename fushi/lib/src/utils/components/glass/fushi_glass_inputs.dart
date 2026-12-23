@@ -251,7 +251,7 @@ class FushiOutlinedFieldBorder extends OutlineInputBorder {
 
 /// 「外面的容器画底框」的输入框标记（`FushiTextFieldVariant.embedded`）：字段自己
 /// 不画底色、描边、指示线与聚焦环，只留内边距和尾部辅助钮——底框、聚焦态由外层容器
-/// 统一给（笔记编辑页的 `SrsFieldWell`）。两套设计系统与墨水屏同一含义。
+/// 统一给（笔记编辑页的 `FushiFieldWell`）。两套设计系统与墨水屏同一含义。
 class FushiEmbeddedFieldBorder extends InputBorder {
   const FushiEmbeddedFieldBorder() : super(borderSide: BorderSide.none);
 

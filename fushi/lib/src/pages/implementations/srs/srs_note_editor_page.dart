@@ -9,7 +9,7 @@
 /// - Lapis 字段多：常用的 Expression / ExpressionReading / MainDefinition / Sentence
 ///   放前面，其余折进「更多字段」。Fushi 卡片按卡面区块（[FushiCardBlock]）分组，
 ///   常用字段在前，其余进「更多字段」（同样按区块分组）。
-/// - 每组字段各成一张卡，组名在卡外；字段内容共用 [SrsFieldWell] 底框（拍板 Z58zEM6kX_）。
+/// - 每组字段各成一张卡，组名在卡外；字段内容共用 [FushiFieldWell] 底框（拍板 Z58zEM6kX_）。
 library;
 
 import 'dart:async';
@@ -36,7 +36,7 @@ import 'package:fushi/src/pages/implementations/srs/srs_edit_history_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_field_ai_action.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_field_editors.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_field_label.dart';
-import 'package:fushi/src/pages/implementations/srs/srs_field_well.dart';
+import 'package:fushi/src/utils/components/fushi_field_well.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_fushi_block_layout_panel.dart'
     show srsFushiBlockLabel;
 import 'package:fushi/src/pages/implementations/srs/srs_note_preview.dart';
@@ -327,7 +327,7 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
                   key: ValueKey<String>(
                     'srs-note-group-card-${group.$1 ?? ''}',
                   ),
-                  color: srsFieldGroupCardColor(context),
+                  color: fushiFieldGroupCardColor(context),
                   padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -411,14 +411,14 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
               child: AnimatedDefaultTextStyle(
                 duration: fushiMotionDuration(context, FushiMotion.short),
                 curve: FushiMotion.standard,
-                style: srsFieldTitleStyle(
+                style: fushiFieldTitleStyle(
                   context,
                   editing: _tagsFocus.hasFocus,
                 ),
                 child: Text(t.srs_note_tags),
               ),
             ),
-            SrsFieldWell(
+            FushiFieldWell(
               editing: _tagsFocus.hasFocus,
               padding: EdgeInsets.zero,
               child: Semantics(
@@ -428,8 +428,8 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
                   controller: _tags,
                   focusNode: _tagsFocus,
                   variant: FushiTextFieldVariant.embedded,
-                  contentPadding: srsFieldContentPadding(context),
-                  style: srsFieldInputStyle(context),
+                  contentPadding: fushiFieldContentPadding(context),
+                  style: fushiFieldInputStyle(context),
                 ),
               ),
             ),

@@ -5,6 +5,7 @@ import 'dart:ui' show SemanticsRole;
 
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/focus/fushi_focus_scroll.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -787,6 +788,9 @@ enum FushiDialogActionKind { primary, secondary, destructive }
 /// 归零后才可点。倒计时是本组件自身的能力而不是另一种按钮类型——Apple 设计系统的
 /// [FushiAlertDialog] 只按「是不是标准动作键」决定 alert 胶囊排布，倒计时键必须
 /// 与其它动作键同型，才不会被当成自定义控件退回横排。
+///
+/// 倒计时期间按钮的固有宽恒为整段倒计时里最宽的那份标签：两键并排还是竖排按固有宽判断，
+/// 跟着秒数变宽窄的话，归零那一刻会从竖排跳成并排，确认键就在手指底下换了位置。
 class FushiDialogAction extends StatelessWidget {
   const FushiDialogAction({
     super.key,
@@ -809,24 +813,30 @@ class FushiDialogAction extends StatelessWidget {
   Widget build(BuildContext context) {
     final Duration? delay = countdown;
     if (delay != null && delay > Duration.zero) {
+      String labelAt(int remaining) =>
+          remaining > 0 ? '$label ($remaining)' : label;
       return _FushiDialogActionCountdown(
         delay: delay,
         builder: (BuildContext context, int remaining) => _buildButton(
           context,
-          label: remaining > 0 ? '$label ($remaining)' : label,
+          text: _SteadyWidthLabel(
+            label: labelAt(remaining),
+            among: <String>[
+              for (int s = _countdownSeconds(delay); s >= 0; s--) labelAt(s),
+            ],
+          ),
           onPressed: remaining > 0 ? null : onPressed,
         ),
       );
     }
-    return _buildButton(context, label: label, onPressed: onPressed);
+    return _buildButton(context, text: Text(label), onPressed: onPressed);
   }
 
   Widget _buildButton(
     BuildContext context, {
-    required String label,
+    required Widget text,
     required VoidCallback? onPressed,
   }) {
-    final Widget text = Text(label);
     switch (kind) {
       case FushiDialogActionKind.primary:
         return FushiFilledButton(
@@ -929,6 +939,38 @@ Future<bool> showFushiConfirmDialog({
   return result ?? false;
 }
 
+int _countdownSeconds(Duration delay) => (delay.inMilliseconds / 1000).ceil();
+
+/// 至少与 [among] 里最宽的一份同宽的单行标签。
+class _SteadyWidthLabel extends StatelessWidget {
+  const _SteadyWidthLabel({required this.label, required this.among});
+
+  final String label;
+  final List<String> among;
+
+  @override
+  Widget build(BuildContext context) {
+    final TextPainter painter = TextPainter(
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    );
+    final TextStyle style = DefaultTextStyle.of(context).style;
+    double widest = 0;
+    for (final String text in among) {
+      painter
+        ..text = TextSpan(text: text, style: style)
+        ..layout();
+      widest = math.max(widest, painter.width);
+    }
+    painter.dispose();
+    return ConstrainedBox(
+      constraints: BoxConstraints(minWidth: widest.ceilToDouble()),
+      child: Text(label, textAlign: TextAlign.center),
+    );
+  }
+}
+
 /// [FushiDialogAction.countdown] 的倒计时状态：按整秒走 [Timer.periodic]，每秒
 /// 用剩余秒数重建按钮。不随系统「减弱动态效果」归零——这是交互闸门，不是动效。
 class _FushiDialogActionCountdown extends StatefulWidget {
@@ -948,7 +990,7 @@ class _FushiDialogActionCountdown extends StatefulWidget {
 class _FushiDialogActionCountdownState
     extends State<_FushiDialogActionCountdown>
     with StateResourceScope<_FushiDialogActionCountdown> {
-  late int _remaining = (widget.delay.inMilliseconds / 1000).ceil();
+  late int _remaining = _countdownSeconds(widget.delay);
   @override
   void initState() {
     super.initState();
@@ -1258,7 +1300,9 @@ mixin _ChoiceSearchState<T, W extends StatefulWidget> on State<W> {
           offset <= viewport.getOffsetToReveal(row, 0).offset &&
           offset >= viewport.getOffsetToReveal(row, 1).offset;
       if (!visible) {
-        unawaited(Scrollable.ensureVisible(current, alignment: 0.5));
+        unawaited(
+          FushiFocusScroll.ensureVisible(current, duration: Duration.zero),
+        );
       }
     });
   }

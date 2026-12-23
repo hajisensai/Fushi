@@ -142,6 +142,9 @@ const Set<String> kGalgameHelperInstallerImports = <String>{
   // SHA-256 摘要串的全仓单一判据（PR #4723 收口，零 import 的纯字符串 / 正则文件，
   // 没有网络通道）；同样是单文件，不是 fushi_core 的总入口。
   'package:fushi_core/sha256_digest.dart',
+  // 递归列本地目录的唯一入口（BUG-6340），只 import dart:io 与 path，用到的只有
+  // Directory / File / Link；同样是单文件，不经引擎包的转出口。
+  'package:fushi_core/storage/long_path_tree.dart',
   'package:material_ui/material_ui.dart',
   'package:path/path.dart',
   'package:fushi/i18n/strings.g.dart',

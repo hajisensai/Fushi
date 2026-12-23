@@ -1820,11 +1820,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     );
     double extent = kReaderFloatingBarMargin;
     if (audio) {
-      extent += audiobookMiniPlayerScaledExtent(
-        baseExtent: style.miniPlayerExtent,
-        textScaler: _chromeTextScaler,
-        expressive: style.miniPlayerExpressive,
-      );
+      extent += style.miniPlayerExtent(_chromeTextScaler);
     }
     if (dock) extent += kFushiFloatingToolbarExtent;
     if (audio && dock) extent += kFushiFloatingToolbarFabGap;
@@ -5315,7 +5311,6 @@ enum _ReaderNavLanding {
 class _ReaderFloatingChromeStyle implements FushiSkinStyle {
   const _ReaderFloatingChromeStyle({
     required this.miniPlayerExtent,
-    required this.miniPlayerExpressive,
     required this.paperTintAlpha,
     required this.paletteContainer,
   });
@@ -5324,25 +5319,30 @@ class _ReaderFloatingChromeStyle implements FushiSkinStyle {
       fushiStyleBySkin<_ReaderFloatingChromeStyle>(
         context,
         material: () => _ReaderFloatingChromeStyle(
-          miniPlayerExtent: kAudiobookMiniPlayerExpressiveMinHeight,
-          miniPlayerExpressive: true,
+          miniPlayerExtent: (TextScaler scaler) =>
+              audiobookMiniPlayerScaledExtent(
+                baseExtent: kAudiobookMiniPlayerExpressiveMinHeight,
+                textScaler: scaler,
+              ),
           paperTintAlpha: 0.08,
           paletteContainer: (FushiReaderPalette palette) =>
               palette.chromeContainer,
         ),
         apple: () => _ReaderFloatingChromeStyle(
-          miniPlayerExtent: kFushiFloatingToolbarExtent,
-          miniPlayerExpressive: false,
+          miniPlayerExtent: (TextScaler scaler) =>
+              audiobookMiniPlayerScaledExtent(
+                baseExtent: kFushiFloatingToolbarExtent,
+                textScaler: scaler,
+                expressive: false,
+              ),
           paperTintAlpha: 0.05,
           paletteContainer: (FushiReaderPalette _) => null,
         ),
       );
 
-  /// 迷你播放条基础高度：M3E 74（8 + 52px FAB + 14px 波浪进度带），Apple 64。
-  final double miniPlayerExtent;
-
-  /// M3E 迷你播放条为双行信息 + 底部波浪带，Apple / 紧凑版为单行信息。
-  final bool miniPlayerExpressive;
+  /// 迷你播放条在给定字号缩放下的实渲高：M3E 双行信息 + 波浪进度带，至少 74（8 + 52px FAB +
+  /// 14px 带）；Apple 单行信息，至少 64。
+  final double Function(TextScaler scaler) miniPlayerExtent;
 
   /// 胶囊底色 = 纸色上叠这一层正文色（M3E 8% / Apple 5%）。
   final double paperTintAlpha;

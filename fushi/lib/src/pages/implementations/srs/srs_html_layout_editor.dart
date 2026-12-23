@@ -9,7 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show FushiDividerControl;
 
-import 'package:fushi/src/pages/implementations/srs/srs_field_well.dart';
+import 'package:fushi/src/utils/components/fushi_field_well.dart';
 import 'package:fushi/src/srs/srs_html_layout.dart';
 import 'package:fushi/src/srs/srs_html_text_parts.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -208,7 +208,7 @@ class _SrsHtmlLayoutEditorState extends State<SrsHtmlLayoutEditor> {
   @override
   Widget build(BuildContext context) {
     if (_controllers.isEmpty) {
-      return SrsFieldWell(
+      return FushiFieldWell(
         child: Text(
           t.srs_note_field_edit_text_empty,
           style: context.fushiType.bodySmall,
@@ -219,7 +219,7 @@ class _SrsHtmlLayoutEditorState extends State<SrsHtmlLayoutEditor> {
       canRequestFocus: false,
       skipTraversal: true,
       onFocusChange: _onFocusChange,
-      child: SrsFieldWell(
+      child: FushiFieldWell(
         key: ValueKey<String>('srs-field-layout-${widget.fieldName}'),
         editing: _focused,
         child: _box(context, _root),

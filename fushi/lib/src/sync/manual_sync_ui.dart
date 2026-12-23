@@ -343,6 +343,19 @@ Future<ManualSyncOutcome> runPullToRefreshSync({
   announceBusy: false,
 );
 
+/// 用户点了一个只关已配对设备的动作（书架「保留本机这份」）后，当场跑一轮互联同步：
+/// 只走互联通道，三种结果都给提示。
+Future<ManualSyncOutcome> runInterconnectSyncWithFeedback({
+  required BuildContext context,
+  required AppModel appModel,
+}) => runManualSyncWithFeedback(
+  context: context,
+  appModel: appModel,
+  onlyChannels: const <SyncAssetChannelScope>{
+    SyncAssetChannelScope.interconnect,
+  },
+);
+
 /// 设置页「词典 / 本地音频数据库」两行的显式上传 / 下载动作在 UI 层的入口。
 ///
 /// 与 [runManualSyncWithFeedback] 共用同一个反馈外壳 —— 它跑的是

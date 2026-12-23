@@ -212,7 +212,7 @@ class InterconnectMusicCatalog extends ChangeNotifier {
     }
     final Map<String, bool> known = <String, bool>{
       for (final MusicDeviceLibrary d in _devices)
-        d.device.hostId: d.device.online,
+        d.device.hostKey: d.device.online,
     };
     _publish(<MusicDeviceLibrary>[
       for (final MapEntry<String, String> e in wanted.entries)
@@ -360,7 +360,7 @@ class InterconnectMusicCatalog extends ChangeNotifier {
     final _Catalog? c = _catalogs[hostId];
     if (c == null) return null;
     final MusicDeviceSource device = MusicDeviceSource(
-      hostId: hostId,
+      hostKey: hostId,
       name: name,
       online: online,
     );
@@ -473,7 +473,7 @@ MusicDeviceLibrary musicDeviceLibraryOf({
           row: MusicRemoteTrackRow(
             trackUid: t.id,
             kind: MusicRemoteTrackKind.fushiHost.wire,
-            sourceKey: device.hostId,
+            sourceKey: device.hostKey,
             itemId: t.id,
             title: t.title,
             artist: t.artist,

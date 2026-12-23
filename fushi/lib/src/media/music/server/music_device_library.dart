@@ -11,13 +11,14 @@ import 'package:fushi_engine/media/music/server/music_server.dart';
 @immutable
 class MusicDeviceSource {
   const MusicDeviceSource({
-    required this.hostId,
+    required this.hostKey,
     required this.name,
     required this.online,
   });
 
-  /// 配对身份（[MusicServerBrowser.serverId]）。
-  final String hostId;
+  /// 判定好的配对身份键（`HostIdentity.key`，与 [MusicServerBrowser.serverId] 同值）；没有
+  /// hostId 的老配对是地址伪 id，不是配对地址行上记的 hostId。
+  final String hostKey;
   final String name;
 
   /// 最近一次探测连得上；离线的条目照常列出（减淡、换成断开图标），点了提示并重新探测。
@@ -26,12 +27,12 @@ class MusicDeviceSource {
   @override
   bool operator ==(Object other) =>
       other is MusicDeviceSource &&
-      other.hostId == hostId &&
+      other.hostKey == hostKey &&
       other.name == name &&
       other.online == online;
 
   @override
-  int get hashCode => Object.hash(hostId, name, online);
+  int get hashCode => Object.hash(hostKey, name, online);
 }
 
 /// 一首设备曲目：现造的远程曲目行（不落库，`libraryAddedAt` 恒为 null）+ 署名艺人 uid。

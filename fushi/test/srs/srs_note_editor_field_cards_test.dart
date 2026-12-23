@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
-import 'package:fushi/src/pages/implementations/srs/srs_field_well.dart';
+import 'package:fushi/src/utils/components/fushi_field_well.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_note_editor_page.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -211,7 +211,7 @@ void main() {
         expect(look.radius, BorderRadius.circular(12));
         expect(look.side, BorderSide(color: scheme.outlineVariant));
       }
-      expect(srsFieldGroupCardColor(context), isNot(look.fill));
+      expect(fushiFieldGroupCardColor(context), isNot(look.fill));
 
       final TextStyle label = _labelStyle(tester, 'Term');
       expect(label.color, scheme.onSurface);
@@ -225,7 +225,7 @@ void main() {
       await _pump(tester, apple: apple, dark: dark);
       final Finder well = _key('srs-field-well-Term');
       final Size before = tester.getSize(well);
-      final Color accent = srsFieldAccentOf(tester.element(well));
+      final Color accent = fushiFieldAccentOf(tester.element(well));
 
       final EditableText input = tester.widget<EditableText>(
         find.descendant(of: well, matching: find.byType(EditableText)),
@@ -301,7 +301,7 @@ void main() {
   testWidgets('在排版里改字：带着焦点直接收起，再打开时字段名不是编辑态', (WidgetTester tester) async {
     await _pump(tester);
     final Finder toggle = _key('srs-field-parts-MainDefinition');
-    final Color accent = srsFieldAccentOf(tester.element(toggle));
+    final Color accent = fushiFieldAccentOf(tester.element(toggle));
     Color? label() => _labelStyle(tester, 'MainDefinition').color;
 
     await tester.tap(toggle);
