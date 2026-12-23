@@ -586,6 +586,31 @@ void main() {
       expect(rerun.prompts.where(isS3), isEmpty);
       expect(result.episodes.single.exported, isTrue);
     });
+
+    test('只重跑写法统一：发起方给不出播放器里对照着的字幕，也不当成证据变了', () async {
+      await pipeline(
+        FakeAiCompleter(_pipelineAnswer),
+        evidence: SubtitleEvidenceWithPinnedTracks(
+          inner: _FixedEvidence(const <SubtitleEvidenceTrack>[]),
+          pinned: <String, List<SubtitleEvidenceTrack>>{
+            video: <SubtitleEvidenceTrack>[zhTrack],
+          },
+        ),
+      ).run(videoPaths: <String>[video], work: work);
+      await resetVideoSubtitleJobFrom(
+        pipeline(ExplodingAiCompleter()).jobDirFor(video),
+        VideoSubtitleStage.consistency,
+      );
+      final FakeAiCompleter rerun = FakeAiCompleter(_pipelineAnswer);
+      final VideoSubtitlePipelineResult result = await pipeline(
+        rerun,
+        evidence: _FixedEvidence(const <SubtitleEvidenceTrack>[]),
+      ).run(videoPaths: <String>[video], work: work, consistencyOnly: true);
+      expect(rerun.prompts.where(isS3), isEmpty);
+      expect(result.episodes.single.evidenceLabels, <String>[
+        'player-secondary',
+      ]);
+    });
   });
 
   group('SubtitleEvidenceWithPinnedTracks', () {

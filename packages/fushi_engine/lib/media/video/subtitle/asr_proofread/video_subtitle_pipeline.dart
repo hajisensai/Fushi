@@ -546,7 +546,8 @@ class VideoSubtitlePipeline {
   /// [audioTracks]：从播放页发起时各集的「播放器当前音轨」（视频路径 → 0 起的音轨
   /// 序号，ffmpeg `0:a:N`），管线识别那条轨（[resolveVideoSubtitleAudioStream]）；没给的
   /// 集按识别语言挑。[consistencyOnly]：只重跑写法统一——逐集沿用任务目录上次识别用的
-  /// 音轨、上次校对用没用其它语言字幕 / 专名表（换了哪一样都会把识别或校对作废重来）。
+  /// 音轨、上次校对的证据与用没用其它语言字幕 / 专名表（换了哪一样都会把识别或校对作废
+  /// 重来）。
   Future<VideoSubtitlePipelineResult> run({
     required List<String> videoPaths,
     required SubtitleWorkContext work,
@@ -703,6 +704,7 @@ class VideoSubtitlePipeline {
         dir: dir,
         drafts: drafts,
         state: state,
+        reuseCollected: consistencyOnly,
         cancel: cancel,
         onBurnedInProgress: (int done, int total) => report(
           VideoSubtitleStage.recognize,
@@ -1216,11 +1218,15 @@ class VideoSubtitlePipeline {
   /// 本集证据：`evidence.json` 里来源身份与识别器都没变就复用，否则重收并落盘。
   /// 收集失败（含宿主 OCR 抛错）只记日志、当没有证据——证据只能让字幕更好；不完整
   /// （[SubtitleEvidenceIncomplete]）时用收到的部分、不落盘。
+  ///
+  /// [reuseCollected]：只重跑写法统一——有上次收好的那份就用它，不看来源变没变。发起方是
+  /// 专名表页，给不出播放器里对照着的字幕，按来源判会当成证据变了、把付过费的校对作废。
   Future<List<SubtitleEvidenceTrack>> _loadEvidence({
     required String video,
     required Directory dir,
     required List<SubtitleDraftCue> drafts,
     required _JobState state,
+    required bool reuseCollected,
     required SubtitleCancelToken cancel,
     void Function(int done, int total)? onBurnedInProgress,
   }) async {
@@ -1241,7 +1247,7 @@ class VideoSubtitlePipeline {
       if (cache.existsSync()) {
         try {
           final Object? decoded = jsonDecode(cache.readAsStringSync());
-          if (decoded is Map && decoded['key'] == key) {
+          if (decoded is Map && (reuseCollected || decoded['key'] == key)) {
             return decodeSubtitleEvidenceTracks(decoded['tracks']);
           }
         } on FormatException {
