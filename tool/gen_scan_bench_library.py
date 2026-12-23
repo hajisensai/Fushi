@@ -60,8 +60,10 @@ SERIES_ADJS = (
 def _series_name(rng: random.Random, index: int) -> str:
     adj = SERIES_ADJS[index % len(SERIES_ADJS)]
     noun = SERIES_NOUNS[(index // len(SERIES_ADJS)) % len(SERIES_NOUNS)]
-    salt = rng.randint(100, 999)
-    return f"{adj} {noun} {index:03d} ({salt})"
+    # Use a realistic 4-digit year rather than a random 3-digit tag so the Rust
+    # filename parser doesn't mistake the salt for an episode number.
+    year = 2005 + rng.randint(0, 20)
+    return f"{adj} {noun} {index:03d} ({year})"
 
 
 def _write_stub(path: Path, payload: bytes) -> None:
@@ -137,7 +139,7 @@ def generate_library(
             season_label = f"S{season:02d}"
             for ep in range(1, episodes_per_series + 1):
                 ext = ".mkv" if (ep + s_idx) % 5 != 0 else ".mp4"
-                stem = f"[{subgroup}] {title} {season_label} - {ep:02d} [{tag}][{_crc_tag(rng)}]"
+                stem = f"[{subgroup}] {title} {season_label}E{ep:02d} [{tag}][{_crc_tag(rng)}]"
                 _write_stub(season_dir / f"{stem}{ext}", _stub_bytes(f"VIDEO {s_idx}/{season}/{ep}", video_bytes))
                 counts["video_episodes"] += 1
                 if ep % 2 == 1:
@@ -298,7 +300,7 @@ def mutate_library(
     added: list[str] = []
     inc_dir = root / "videos" / "Incremental_New_Series" / "Season 01"
     for i in range(1, add_episodes + 1):
-        stem = f"[FushiRaw] Incremental_New_Series S01 - {i:02d} [1080p][{_crc_tag(rng)}]"
+        stem = f"[FushiRaw] Incremental_New_Series S01E{i:02d} [1080p][{_crc_tag(rng)}]"
         vid_rel = f"videos/Incremental_New_Series/Season 01/{stem}.mkv"
         sub_rel = f"videos/Incremental_New_Series/Season 01/{stem}.ja.ass"
         _write_stub(inc_dir / f"{stem}.mkv", _stub_bytes(f"INC VIDEO {i}", 64))
