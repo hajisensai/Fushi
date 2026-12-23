@@ -115,8 +115,9 @@
 //! 的卡，扩成它们的连通分量，再按「有同一 Anki 复习时刻日志」扩到不动点（统计去重要看全，与协议 3 同）。
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
+use std::thread::ScopedJoinHandle;
 
 use rusqlite::types::ValueRef;
 use rusqlite::{OptionalExtension, params};
@@ -853,7 +854,7 @@ struct CacheOut {
     stats: Vec<(String, Vec<history::StatRow>)>,
 }
 
-/// 交给一个线程算的一份至少这么多张卡（[Index::cache_batch]）：再小，起线程的开销就不划算了。
+/// 交给一个线程算的一份至少这么多张卡（[Index::cache_comps]）：再小，起线程的开销就不划算了。
 const CARDS_PER_JOB: usize = 64;
 
 /// 统计去重要跨批看的东西（全量重建时一批一个或几个连通分量）。
@@ -866,8 +867,8 @@ struct StatAcc {
     at_of: HashMap<String, i64>,
 }
 
-/// 一批卡（若干个完整的连通分量）。
-const BATCH: usize = 512;
+/// 算着、等着写的至多这么多份（[Index::cache_comps]）。
+const JOBS: usize = 8;
 
 /// 一趟要写的卡不少于这么多才停触发器（[Index::cache_pass_with]）：停、装回临时触发器有固定开销，作答一张卡不值得。
 const QUIET_CARDS: usize = 256;
@@ -2469,7 +2470,7 @@ impl<'t, 'c> Index<'t, 'c> {
             .link_closure(&mut links, seeds, Way::Succ)?
             .into_iter()
             .collect();
-        for batch in targets.chunks(BATCH) {
+        for batch in targets.chunks(CARDS_PER_JOB * JOBS) {
             let own: BTreeSet<Ref> = batch.iter().cloned().collect();
             let mut lines: Vec<(String, Vec<(String, Option<i64>)>)> = Vec::new();
             for c in self.link_closure(&mut links, &own, Way::Pred)? {
@@ -2710,29 +2711,14 @@ impl<'t, 'c> Index<'t, 'c> {
         let many = comps.iter().map(Vec::len).sum::<usize>() >= QUIET_CARDS;
         #[cfg(test)]
         let many = many && !super::cmd::writes::ONE_BY_ONE.get();
-        let batches = |ix: &mut Self, acc: &mut StatAcc, mut log: Option<&mut Wrote>| {
-            let mut batch: Vec<Vec<Ref>> = Vec::new();
-            let mut cards = 0;
-            let mut comps = comps.into_iter().peekable();
-            while let Some(comp) = comps.next() {
-                cards += comp.len();
-                batch.push(comp);
-                if cards >= BATCH || comps.peek().is_none() {
-                    cards = 0;
-                    let batch = std::mem::take(&mut batch);
-                    ix.cache_batch(cfg, batch, &plans, all, acc, out, log.as_deref_mut())?;
-                }
-            }
-            Ok(())
-        };
         if !many {
-            batches(self, &mut acc, None)?;
+            self.cache_comps(cfg, comps, &plans, all, &mut acc, out, None)?;
         } else {
             // 卡行多时不逐行触发（[Truth::quiet]；这里只插入 / 就地改，删统计行的临时触发器没停）：该记给常驻读侧状态的
             // 按写下的行记，与触发器记下的是同一批（测试 `a_run_marks_what_the_triggers_would`）。
             let mut wrote = Wrote::default();
             let t = self.t;
-            t.quiet(|| batches(self, &mut acc, Some(&mut wrote)))?;
+            t.quiet(|| self.cache_comps(cfg, comps, &plans, all, &mut acc, out, Some(&mut wrote)))?;
             if let Some(hub) = t.study() {
                 super::cmd::study::touch_cache_rows(hub, self.col, &wrote.cards, &wrote.at);
             }
@@ -2751,9 +2737,10 @@ impl<'t, 'c> Index<'t, 'c> {
         Ok(done)
     }
 
-    /// 一批卡（若干个完整的连通分量）：重放、卡行、统计行。库只在本线程上读写；中间的纯计算（拼日志行、重放、状态、统计
-    /// 投影）按连通分量分给几个线程——各分量互不相干，怎么分结果都一样。
-    fn cache_batch(
+    /// 这些卡（若干个完整的连通分量）的重放、卡行、统计行。库只在本线程上读写；中间的纯计算（拼日志行、重放、状态、统计
+    /// 投影）按连通分量分给几个线程——各分量互不相干，怎么分结果都一样，写的顺序就是 [comps] 的顺序。
+    #[allow(clippy::too_many_arguments)]
+    fn cache_comps(
         &mut self,
         cfg: &CacheConfig,
         comps: Vec<Vec<Ref>>,
@@ -2766,31 +2753,41 @@ impl<'t, 'c> Index<'t, 'c> {
         let deck = cfg.default_deck();
         let total: usize = comps.iter().map(Vec::len).sum();
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let mut job = CacheJob::default();
         if threads < 2 || total < 2 * CARDS_PER_JOB {
-            let mut job = CacheJob::default();
-            for comp in comps {
-                job.add(self.cache_job(comp, plans, all)?);
-            }
-            return self.cache_write(job.compute(deck)?, all, acc, out, wrote);
-        }
-        // 读好一份就交出去算，本线程接着读下一份；读完按交出的顺序边等边写——写前一份时后面的还在算。一批至多 [BATCH]
-        // 张卡（加一个分量），线程数随之有界。
-        std::thread::scope(|scope| {
-            let mut running = Vec::new();
-            let mut job = CacheJob::default();
             for comp in comps {
                 job.add(self.cache_job(comp, plans, all)?);
                 if job.batch.len() >= CARDS_PER_JOB {
-                    let full = std::mem::take(&mut job);
-                    running.push(scope.spawn(move || full.compute(deck)));
+                    let o = std::mem::take(&mut job).compute(deck)?;
+                    self.cache_write(o, all, acc, out, wrote.as_deref_mut())?;
                 }
             }
-            let last = job.compute(deck);
-            for h in running {
-                let o = h.join().unwrap_or_else(|p| std::panic::resume_unwind(p))?;
-                self.cache_write(o, all, acc, out, wrote.as_deref_mut())?;
+            return self.cache_write(job.compute(deck)?, all, acc, out, wrote);
+        }
+        // 流水线：读好一份就交出去算，本线程接着读下一份；最早的一份算完了就写，不等一整批读完。在途的至多 [JOBS] 份，
+        // 线程数与攒在内存里的日志随之有界。
+        std::thread::scope(|scope| {
+            let mut running: VecDeque<ScopedJoinHandle<'_, Result<CacheOut, String>>> =
+                VecDeque::new();
+            let mut comps = comps.into_iter().peekable();
+            while let Some(comp) = comps.next() {
+                job.add(self.cache_job(comp, plans, all)?);
+                let last = comps.peek().is_none();
+                if job.batch.len() < CARDS_PER_JOB && !last {
+                    continue;
+                }
+                let full = std::mem::take(&mut job);
+                running.push_back(scope.spawn(move || full.compute(deck)));
+                while running
+                    .front()
+                    .is_some_and(|h| last || h.is_finished() || running.len() > JOBS)
+                {
+                    let Some(h) = running.pop_front() else { break };
+                    let o = h.join().unwrap_or_else(|p| std::panic::resume_unwind(p))?;
+                    self.cache_write(o, all, acc, out, wrote.as_deref_mut())?;
+                }
             }
-            self.cache_write(last?, all, acc, out, wrote)
+            Ok(())
         })
     }
 
