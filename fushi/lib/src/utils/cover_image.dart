@@ -183,6 +183,6 @@ Future<void> evictLocalCoverCache(String path) async {
     // 取色种子、背景图主体位置等按图缓存的分析结果（代际号已由上面推进）。
     ImageAnalysisCache.evictEverywhere(provider);
   }
-  // 原先缺失的路径上现在可能有文件了。
-  LocalCoverPresence.instance.recheckMissing();
+  // 这条路径上的文件刚写好或刚删掉。只探它自己：批量刮削逐张走到这里。
+  LocalCoverPresence.instance.recheck(path);
 }

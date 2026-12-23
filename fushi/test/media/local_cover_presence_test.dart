@@ -52,4 +52,43 @@ void main() {
     expect(notifications, 2);
     expect(presentCoverImage(file.path), isNotNull);
   });
+
+  test('文件被删后 evict：已记为存在的也重探，变成无封面', () async {
+    final File file = File(p.join(dir.path, 'c.png'))..writeAsBytesSync([1]);
+    expect(presentCoverImage(file.path), isNotNull);
+    await settle();
+
+    file.deleteSync();
+    TestWidgetsFlutterBinding.ensureInitialized();
+    evictLocalCoverCache(file.path);
+    await settle();
+    expect(notifications, 1);
+    expect(presentCoverImage(file.path), isNull);
+  });
+
+  test('「不在」过期后再问会重探：没有任何信号补上的文件也认得回来', () async {
+    DateTime now = DateTime(2026);
+    int changed = 0;
+    final AsyncFileExistenceCache cache = AsyncFileExistenceCache(
+      onChanged: () => changed++,
+      unknownDrawnAs: true,
+      missingValidFor: const Duration(seconds: 5),
+      now: () => now,
+    );
+    final File file = File(p.join(dir.path, 'd.png'));
+    cache.lookup(file.path);
+    await settle();
+    expect(changed, 1);
+
+    file.writeAsBytesSync([1]);
+    expect(cache.lookup(file.path), isFalse);
+    await settle();
+    expect(cache.lookup(file.path), isFalse, reason: '有效期内不重探');
+
+    now = now.add(const Duration(seconds: 5));
+    expect(cache.lookup(file.path), isFalse, reason: '旧答案用到新答案回来');
+    await settle();
+    expect(changed, 2);
+    expect(cache.lookup(file.path), isTrue);
+  });
 }

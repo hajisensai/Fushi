@@ -169,6 +169,17 @@ void main() {
       await until(() => value(books).isEmpty, '删书后书单刷新');
     });
 
+    test('每章字数重算后位数不变（JSON 总长相同）也刷新书架进度', () async {
+      await db.insertEpubBook(_book('a'));
+      final String uid = (await db.getEpubBook('a'))!.uid;
+      await db.upsertReaderPosition(_position(uid, 10, 1));
+      await listenAndLoad(<ProviderListenable<Object?>>[books]);
+      expect(value(books).single.duration, 100);
+
+      await db.updateEpubBookChaptersJson('a', '[{"characters":200}]');
+      await until(() => value(books).single.duration == 200, '字数重算后书单刷新');
+    });
+
     test('改自定义显示名后换一份新书单（首页按书单身份记忆化的派生才会重算）', () async {
       await db.insertEpubBook(_book('a'));
       await listenAndLoad(<ProviderListenable<Object?>>[books]);

@@ -333,6 +333,21 @@ mixin _FushiDbContentMisc
         .toList(growable: false);
   }
 
+  /// 一本书每章字数的逗号串（`epub_books` 行上的标量表达式），口径见
+  /// [getEpubBookShelfRows]；书单与它的内容戳共用同一份，不会各算各的。
+  static const String _sectionCharsSql =
+      // 嵌套 CASE 而不是 AND：SQLite 只保证 CASE 分支惰性求值，AND 两侧
+      // 都可能被求值，而 json_type 碰到非法 JSON 会直接抛错。
+      'CASE WHEN json_valid(chapters_json) THEN '
+      "CASE WHEN json_type(chapters_json) = 'array' THEN ("
+      'SELECT group_concat('
+      "CASE WHEN c.type = 'object' THEN "
+      "CASE WHEN json_type(c.value, '\$.characters') IN ('integer', 'real') "
+      "THEN CAST(json_extract(c.value, '\$.characters') AS INTEGER) "
+      "ELSE 0 END ELSE 0 END, ',' ORDER BY c.key) "
+      'FROM json_each(epub_books.chapters_json) AS c'
+      ') END END';
+
   /// 书架投影（[EpubBookShelfRow]，与 [getAllEpubBooks] 同序：importedAt 降序）。
   /// [bookKey] 非空时只取那一本（单本重建 MediaItem 与整架同一条派生，不分叉）。
   ///
@@ -345,17 +360,7 @@ mixin _FushiDbContentMisc
     final List<QueryRow> rows = await customSelect(
       'SELECT book_key, uid, title, author, cover_path, extract_dir, '
       'chapter_count, format, source_metadata, '
-      // 嵌套 CASE 而不是 AND：SQLite 只保证 CASE 分支惰性求值，AND 两侧
-      // 都可能被求值，而 json_type 碰到非法 JSON 会直接抛错。
-      'CASE WHEN json_valid(chapters_json) THEN '
-      "CASE WHEN json_type(chapters_json) = 'array' THEN ("
-      'SELECT group_concat('
-      "CASE WHEN c.type = 'object' THEN "
-      "CASE WHEN json_type(c.value, '\$.characters') IN ('integer', 'real') "
-      "THEN CAST(json_extract(c.value, '\$.characters') AS INTEGER) "
-      "ELSE 0 END ELSE 0 END, ',' ORDER BY c.key) "
-      'FROM json_each(epub_books.chapters_json) AS c'
-      ') END END AS section_chars '
+      '$_sectionCharsSql AS section_chars '
       'FROM epub_books '
       '${bookKey == null ? '' : 'WHERE book_key = ? '}'
       'ORDER BY imported_at DESC',
@@ -420,15 +425,17 @@ mixin _FushiDbContentMisc
   /// 之后与装载时那份相等 = 书单不用重载（BUG-793：任意导入 / 删除 / 改列路径都覆盖，
   /// 读完标记这类与书单无关的列不算变化）。
   ///
-  /// 大列只取长度，不出库、不跑 `json_each`：`chapters_json` 只随正文整份重写，配上
-  /// 章数、解包目录与导入时刻足以认出换了内容。
+  /// 章节那一段用书单同一份每章字数（[_sectionCharsSql]），不拿 `chapters_json` 的长度
+  /// 代替：字数按新口径重算、字幕书换字幕都只改数字，位数不变时整份 JSON 长度也不变，
+  /// 书架进度就会停在旧总字数上。
   Future<List<String>> getEpubBookShelfStamp() async {
     final List<QueryRow> rows = await customSelect(
       'SELECT book_key || char(31) || uid || char(31) || title || char(31) || '
       "IFNULL(author, char(30)) || char(31) || IFNULL(cover_path, char(30)) || "
       'char(31) || extract_dir || char(31) || chapter_count || char(31) || '
-      'format || char(31) || imported_at || char(31) || length(chapters_json) '
-      "|| char(31) || IFNULL(source_metadata, char(30)) AS stamp "
+      'format || char(31) || imported_at || char(31) || '
+      "IFNULL($_sectionCharsSql, char(30)) || char(31) || "
+      'IFNULL(source_metadata, char(30)) AS stamp '
       'FROM epub_books ORDER BY imported_at DESC',
       readsFrom: <ResultSetImplementation<dynamic, dynamic>>{epubBooks},
     ).get();
