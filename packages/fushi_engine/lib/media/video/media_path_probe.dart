@@ -37,8 +37,8 @@
 //     永远给出真实的「在 / 不在」。同样异步、不占 UI，并共用同路径合并、同卷并发上限与
 //     卡住标记，不往卡住的挂载上叠 stat。
 //
-// 目录的问法 [probeMediaDirectory] 是 [probeMediaPath] 的同类（有界、推测性路径专用），
-// 与文件探测共用同一套并发上限与卡住标记。
+// 目录的问法 [probeMediaDirectory] 与列举的问法 [probeMediaListing] 是 [probeMediaPath]
+// 的同类（有界、推测性路径专用），与文件探测共用同一套并发上限与卡住标记。
 
 import 'dart:async';
 import 'dart:io';
@@ -109,6 +109,10 @@ final Map<String, Future<bool>> _inFlight = <String, Future<bool>>{};
 final Map<String, Future<MediaDirectoryState>> _directoriesInFlight =
     <String, Future<MediaDirectoryState>>{};
 
+/// 清单键 → 正在飞的底层列举（[probeMediaListing]）。完成即移除。
+final Map<String, Future<List<String>>> _listingsInFlight =
+    <String, Future<List<String>>>{};
+
 /// 卷键 → 该卷上已超时、尚未返回的 stat 个数。
 final Map<String, int> _stalledVolumes = <String, int>{};
 
@@ -126,6 +130,7 @@ void debugOverrideMediaPathExists(MediaPathExistsQuery? query) {
   _existsQuery = query ?? _defaultExists;
   _inFlight.clear();
   _directoriesInFlight.clear();
+  _listingsInFlight.clear();
   _volumeActive.clear();
   for (final List<Completer<void>> queued in _volumeQueue.values) {
     for (final Completer<void> slot in queued) {
@@ -227,6 +232,22 @@ Future<MediaDirectoryState> probeMediaDirectory(
       ) ??
       MediaDirectoryState.unavailable;
 }
+
+/// 有界异步列举 [volumePath] 所在卷上的一批文件（见文件头）：[list] 是真正去列的那一步，
+/// [key] 认同一份清单（在飞的直接复用）。卷没在时限内答复、或列不出来答 null。用途同
+/// [probeMediaPath]：只给推测性路径。
+Future<List<String>?> probeMediaListing(
+  String key,
+  String volumePath,
+  Future<List<String>> Function() list, {
+  Duration timeout = kMediaPathProbeTimeout,
+}) => _askBounded<List<String>>(
+  _listingsInFlight,
+  key,
+  mediaVolumeKeyOf(volumePath),
+  (_) => list(),
+  timeout,
+);
 
 Future<MediaDirectoryState> _directoryState(String path) async {
   final Directory dir = Directory(path);

@@ -42,31 +42,36 @@ DiscUnit? discUnitForStreamFilePath(String path) {
 /// [unit] 此刻在盘上的媒体文件。目录不存在算没有；目录在却列不出（权限、网络盘抖动）
 /// 返回 null——说不清还有没有，调用方不能当成「都没了」。
 Future<List<String>?> listDiscStreamFiles(DiscUnit unit) async {
-  final String root = unit.rootPath;
   try {
-    if (isDiscImagePath(root) && !await Directory(root).exists()) {
-      return <String>[if (await File(root).exists()) root];
-    }
-    final List<String> directories = unit.isDvd
-        ? <String>[p.join(root, kDvdVideoDirectory)]
-        : <String>[
-            p.join(root, 'BDMV', 'STREAM'),
-            p.join(root, 'BDMV', 'STREAM', 'SSIF'),
-          ];
-    final List<String> out = <String>[];
-    for (final String path in directories) {
-      final Directory directory = Directory(path);
-      if (!await directory.exists()) continue;
-      await for (final FileSystemEntity entity in directory.list(
-        followLinks: false,
-      )) {
-        if (entity is! Directory && isDiscStreamFilePath(entity.path)) {
-          out.add(entity.path);
-        }
-      }
-    }
-    return out..sort();
+    return await readDiscStreamFiles(unit);
   } on FileSystemException {
     return null;
   }
+}
+
+/// 同 [listDiscStreamFiles]，列不出时抛 [FileSystemException]。
+Future<List<String>> readDiscStreamFiles(DiscUnit unit) async {
+  final String root = unit.rootPath;
+  if (isDiscImagePath(root) && !await Directory(root).exists()) {
+    return <String>[if (await File(root).exists()) root];
+  }
+  final List<String> directories = unit.isDvd
+      ? <String>[p.join(root, kDvdVideoDirectory)]
+      : <String>[
+          p.join(root, 'BDMV', 'STREAM'),
+          p.join(root, 'BDMV', 'STREAM', 'SSIF'),
+        ];
+  final List<String> out = <String>[];
+  for (final String path in directories) {
+    final Directory directory = Directory(path);
+    if (!await directory.exists()) continue;
+    await for (final FileSystemEntity entity in directory.list(
+      followLinks: false,
+    )) {
+      if (entity is! Directory && isDiscStreamFilePath(entity.path)) {
+        out.add(entity.path);
+      }
+    }
+  }
+  return out..sort();
 }
