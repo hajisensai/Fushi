@@ -2118,6 +2118,17 @@ mixin _FushiDbStatistics
     minedSentences,
   )..orderBy([(t) => OrderingTerm.desc(t.createdAt)])).get();
 
+  /// 制卡历史 [ids] 里还在的那些。
+  Future<Set<int>> existingMinedSentenceIds(Iterable<int> ids) async {
+    final $MinedSentencesTable t = minedSentences;
+    return (await (selectOnly(t)
+              ..addColumns(<Expression<Object>>[t.id])
+              ..where(t.id.isInKeys(ids)))
+            .map((TypedResult r) => r.read(t.id)!)
+            .get())
+        .toSet();
+  }
+
   /// 制卡历史 [ids] 的释义原文，按 id；没有释义的不在里面。一条约 86 KB：只给导出、导入
   /// Fushi 复习这类真要释义的地方用，几百条以上分批取。
   Future<Map<int, String>> minedGlossariesOf(Iterable<int> ids) =>

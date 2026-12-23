@@ -1259,19 +1259,25 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
   }) async {
     // BUG-1906：制卡句段此前**恒是 DB 全量**，来源选择只作用于收藏句——用户选了
     // 一部作品却导出了全库制卡句，这个不对称没有任何理由。现在两段同一范围。
-    final List<MinedSentenceRow> rows = <MinedSentenceRow>[
-      for (final MinedSentenceRow r
-          in await appModel.database.getAllMinedSentences())
-        if ((bookKeys.isEmpty || bookKeys.contains(r.bookKey)) &&
-            !_hiddenByLock(
-              bookKey: r.bookKey,
-              title: r.documentTitle,
-              source: r.source,
-            ))
-          r,
-    ];
-    final Map<int, String> glossaries = await appModel.database
-        .minedGlossariesOf(rows.map((MinedSentenceRow r) => r.id));
+    final FushiDatabase db = appModel.database;
+    // 历史行与释义要是同一时刻的：中间删掉一条会把它导成空释义。
+    final (List<MinedSentenceRow> rows, Map<int, String> glossaries) = await db
+        .transaction(() async {
+          final List<MinedSentenceRow> rows = <MinedSentenceRow>[
+            for (final MinedSentenceRow r in await db.getAllMinedSentences())
+              if ((bookKeys.isEmpty || bookKeys.contains(r.bookKey)) &&
+                  !_hiddenByLock(
+                    bookKey: r.bookKey,
+                    title: r.documentTitle,
+                    source: r.source,
+                  ))
+                r,
+          ];
+          return (
+            rows,
+            await db.minedGlossariesOf(rows.map((MinedSentenceRow r) => r.id)),
+          );
+        });
     return rows
         .map(
           (r) => ExportMinedSentence(

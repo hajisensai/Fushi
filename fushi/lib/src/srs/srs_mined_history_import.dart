@@ -19,8 +19,8 @@ import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 
-/// 一批读多少条释义。
-const int _kGlossaryBatchRows = 64;
+/// 一批导入多少条历史。
+const int _kImportBatchRows = 64;
 
 /// 导入结果。
 class SrsMinedHistoryImportResult {
@@ -128,31 +128,44 @@ Future<SrsMinedHistoryImportResult> _importMinedSentencesIntoSrs({
   int imported = 0;
   int skipped = 0;
   final Set<String> seen = <String>{};
-  final List<(MinedSentenceRow, String)> pending =
-      <(MinedSentenceRow, String)>[];
-  for (final MinedSentenceRow row in all) {
-    if (row.expression.trim().isEmpty) {
-      skipped++;
-      continue;
-    }
-    final String guid = srsMinedSentenceGuid(row);
-    // 同时刻、同词形的重复历史派生出同一个 guid，只建一条。
-    if (!seen.add(guid) || await store.noteIdByGuid(guid) != null) {
-      skipped++;
-      continue;
-    }
-    pending.add((row, guid));
-  }
-  // 释义只取真要建卡的，分批（一条约 86 KB）。
-  for (int i = 0; i < pending.length; i += _kGlossaryBatchRows) {
-    final List<(MinedSentenceRow, String)> batch = pending.sublist(
+  // 查重、取释义、建卡逐批做（释义一条约 86 KB，只取真要建卡的）：查重不能整段先做完，
+  // 导入期间同步进来的笔记会被当成没有。
+  for (int i = 0; i < all.length; i += _kImportBatchRows) {
+    final List<(MinedSentenceRow, String)> wanted =
+        <(MinedSentenceRow, String)>[];
+    for (final MinedSentenceRow row in all.sublist(
       i,
-      min(i + _kGlossaryBatchRows, pending.length),
-    );
-    final Map<int, String> glossaries = await db.minedGlossariesOf(<int>[
-      for (final (MinedSentenceRow row, _) in batch) row.id,
-    ]);
-    for (final (MinedSentenceRow row, String guid) in batch) {
+      min(i + _kImportBatchRows, all.length),
+    )) {
+      if (row.expression.trim().isEmpty) {
+        skipped++;
+        continue;
+      }
+      final String guid = srsMinedSentenceGuid(row);
+      // 同时刻、同词形的重复历史派生出同一个 guid，只建一条。
+      if (!seen.add(guid) || await store.noteIdByGuid(guid) != null) {
+        skipped++;
+        continue;
+      }
+      wanted.add((row, guid));
+    }
+    if (wanted.isEmpty) continue;
+    final Set<int> ids = <int>{
+      for (final (MinedSentenceRow row, _) in wanted) row.id,
+    };
+    final (Set<int> present, Map<int, String> glossaries) = await db
+        .transaction(
+          () async => (
+            await db.existingMinedSentenceIds(ids),
+            await db.minedGlossariesOf(ids),
+          ),
+        );
+    for (final (MinedSentenceRow row, String guid) in wanted) {
+      // 导入期间被删掉（或超额修剪掉）的历史：释义已经没了，不建一张空释义的卡。
+      if (!present.contains(row.id)) {
+        skipped++;
+        continue;
+      }
       await store.createNote(
         noteTypeId: store.lapisNoteTypeId,
         guid: guid,

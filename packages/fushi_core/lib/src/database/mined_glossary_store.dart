@@ -19,6 +19,17 @@ const int kMinedGlossaryStyleMinChars = 256;
 const String _styleOpen = '<style';
 const String _styleClose = '</style>';
 
+/// 文本列读回时开头的 U+FEFF 会被 UTF-8 解码丢掉，所以抽出的正文与标记都不能以它开头。
+const int _bom = 0xFEFF;
+
+int _skipBom(String text, int from) {
+  int i = from;
+  while (i < text.length && text.codeUnitAt(i) == _bom) {
+    i++;
+  }
+  return i;
+}
+
 /// 抽走样式后的释义。
 typedef SplitMinedGlossary = ({
   String markup,
@@ -39,12 +50,10 @@ SplitMinedGlossary splitMinedGlossary(String html) {
     if (tagEnd < 0) break;
     final int close = html.indexOf(_styleClose, tagEnd + 1);
     if (close < 0) break;
-    if (close - tagEnd - 1 >= kMinedGlossaryStyleMinChars) {
-      markup.write(html.substring(copied, tagEnd + 1));
-      styles.add((
-        position: markup.length,
-        css: html.substring(tagEnd + 1, close),
-      ));
+    final int body = _skipBom(html, tagEnd + 1);
+    if (close - body >= kMinedGlossaryStyleMinChars) {
+      markup.write(html.substring(copied, body));
+      styles.add((position: markup.length, css: html.substring(body, close)));
       copied = close;
     }
     from = close + _styleClose.length;
@@ -84,8 +93,10 @@ Future<void> insertMinedGlossaries(
   final List<MinedGlossaryStyleRefsCompanion> refs =
       <MinedGlossaryStyleRefsCompanion>[];
   for (final MapEntry<int, String> e in glossaries.entries) {
-    if (e.value.isEmpty) continue;
-    final SplitMinedGlossary split = splitMinedGlossary(e.value);
+    // 整条开头的 U+FEFF 本来就读不回来；先去掉，样式位置才按读回的标记算。
+    final String html = e.value.substring(_skipBom(e.value, 0));
+    if (html.isEmpty) continue;
+    final SplitMinedGlossary split = splitMinedGlossary(html);
     bodies.add(
       MinedGlossariesCompanion.insert(
         minedSentenceId: Value<int>(e.key),

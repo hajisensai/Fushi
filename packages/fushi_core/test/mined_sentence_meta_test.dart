@@ -81,6 +81,7 @@ void main() {
     '样式里写着开标签': '<style><style>$css</style></style>',
     '形似标签': '<styles>$css</style>z',
     '只有样式': '<style>$css</style>',
+    '样式以 BOM 开头': '<style>\uFEFF$css</style>z',
   };
 
   test('释义拆开再拼回逐字节相同', () async {
@@ -92,6 +93,14 @@ void main() {
     }
     expect(await db.minedGlossariesOf(written.keys), written);
     expect((await counts()).last, lessThanOrEqualTo(4), reason: '同一份样式只存一份');
+  });
+
+  test('整条以 BOM 开头：BOM 照旧读不回来，样式仍插回原位', () async {
+    final int id = await add('\uFEFF<style>$css</style>cat');
+    expect(
+      (await db.minedGlossariesOf(<int>[id]))[id],
+      '<style>$css</style>cat',
+    );
   });
 
   test('列表、最近、出处判定不碰释义表；取释义的语句数与条数无关', () async {
