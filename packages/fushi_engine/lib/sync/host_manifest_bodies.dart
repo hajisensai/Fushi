@@ -25,6 +25,7 @@ import 'package:fushi_engine/media/collections/library_organize/organize_converg
         ConvergencePlan,
         loadConvergenceCollections,
         planOrganizeConvergenceWithProposals;
+import 'package:fushi_engine/stats/stat_facts.dart' show StatFactsChangeStamp;
 import 'package:fushi_engine/sync/aggregate_sync_owner.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/collection_sync_engine.dart';
@@ -200,6 +201,10 @@ AggregateOwnerCommand<TransferableTypedData> applyIncomingLwwManifestCommand(
 /// [projection]（廉价），与缓存报文体当初的投影相等就继续用，不等才重算。保证
 /// 「缓存报文体的投影 = 记下的投影」：重算前先读投影，读投影到重算结束之间来过
 /// 投影表写入就不进缓存（那段时间里投影可能先变后变回，记下的值不再可信）。
+///
+/// **按戳核对**（[HostManifestBodyCache.stamped]）：不订阅任何表，每次读都先取一次
+/// 廉价的戳，与缓存报文体开算前的戳相等才复用。给读很多张表、但一次重算只要几十
+/// 毫秒的清单用（见 [hostManifestStamp]）。
 final class HostManifestBodyCache {
   HostManifestBodyCache({
     required Stream<Object?> Function() invalidations,
@@ -213,18 +218,34 @@ final class HostManifestBodyCache {
        _invalidations = invalidations,
        _compute = compute,
        _projectedUpdates = projectedUpdates,
-       _projection = projection;
+       _projection = projection,
+       _stamp = null;
+
+  /// 按戳核对的缓存（见类注释）：[stamp] 不变 = 清单不变。
+  HostManifestBodyCache.stamped({
+    required Future<String> Function() stamp,
+    required Future<HostManifestBody> Function() compute,
+  }) : _invalidations = Stream<Object?>.empty,
+       _compute = compute,
+       _projectedUpdates = null,
+       _projection = null,
+       _stamp = stamp;
 
   final Stream<Object?> Function() _invalidations;
   final Future<HostManifestBody> Function() _compute;
   final Stream<Object?> Function()? _projectedUpdates;
   final Future<String> Function()? _projection;
+  final Future<String> Function()? _stamp;
 
   StreamSubscription<Object?>? _subscription;
   StreamSubscription<Object?>? _projectedSubscription;
   int _generation = 0;
   int _projectedGeneration = 0;
   HostManifestBody? _body;
+
+  /// [_body] 开算前取的戳（只有按戳核对的缓存用）。
+  String? _bodyStamp;
+  String? _inFlightStamp;
 
   /// [_body] 读自的投影（无投影依赖时恒 null）。
   String? _bodyProjection;
@@ -237,6 +258,8 @@ final class HostManifestBodyCache {
 
   /// 当前报文体（命中缓存直接给，待核对先核对投影，否则后台重算）。
   Future<HostManifestBody> get() {
+    final Future<String> Function()? stamp = _stamp;
+    if (stamp != null) return _getStamped(stamp);
     // 退订在 [_invalidate] 里（作废即退订，见类注释）。
     _subscription ??= _invalidations().listen((Object? _) => _invalidate());
     final Stream<Object?> Function()? projectedUpdates = _projectedUpdates;
@@ -267,6 +290,33 @@ final class HostManifestBodyCache {
           if (identical(_inFlight, refreshing)) _inFlight = null;
         });
     return refreshing;
+  }
+
+  /// 戳在开算**之前**取：算的途中有写入时，结果挂在旧戳上，下一次读因戳不同而重算。
+  /// 在途的重算只有戳相同才共用——读者要读到自己来之前的写入。
+  Future<HostManifestBody> _getStamped(Future<String> Function() read) async {
+    final int generation = _generation;
+    final String stamp = await read();
+    final HostManifestBody? cached = _body;
+    if (cached != null && _bodyStamp == stamp) return cached;
+    final Future<HostManifestBody>? running = _inFlight;
+    if (running != null && _inFlightStamp == stamp) return running;
+    final Future<HostManifestBody> refreshing = _compute();
+    _inFlight = refreshing;
+    _inFlightStamp = stamp;
+    try {
+      final HostManifestBody body = await refreshing;
+      if (generation == _generation && identical(_inFlight, refreshing)) {
+        _body = body;
+        _bodyStamp = stamp;
+      }
+      return body;
+    } finally {
+      if (identical(_inFlight, refreshing)) {
+        _inFlight = null;
+        _inFlightStamp = null;
+      }
+    }
   }
 
   /// [generation] / [projected] = 本次读开始时的两种代数（[projected] 在读投影之前
@@ -306,6 +356,7 @@ final class HostManifestBodyCache {
   void _invalidate() {
     _generation++;
     _body = null;
+    _bodyStamp = null;
     _bodyProjection = null;
     unawaited(_subscription?.cancel());
     _subscription = null;
@@ -313,6 +364,64 @@ final class HostManifestBodyCache {
     _projectedSubscription = null;
   }
 }
+
+/// 一条库连接上全部清单类种类的报文体缓存，按 [HostedManifestKind] 一份，用到才建。
+///
+/// 合集清单大（可达 7 MB）且会被播放 / 下载等无关写入频繁打断，按依赖表失效；其余
+/// 清单按 [hostManifestStamp] 核对。
+final class HostManifestBodyCaches {
+  HostManifestBodyCaches({
+    required FushiDatabase db,
+    required HostManifestBodyCache collections,
+    required Future<HostManifestBody> Function(
+      HostedManifestKind<CanonicalJsonManifest> kind,
+    )
+    compute,
+  }) : _db = db,
+       _compute = compute,
+       _caches =
+           <HostedManifestKind<CanonicalJsonManifest>, HostManifestBodyCache>{
+             kCollectionsManifestKind: collections,
+           };
+
+  final FushiDatabase _db;
+  final Future<HostManifestBody> Function(
+    HostedManifestKind<CanonicalJsonManifest> kind,
+  )
+  _compute;
+  final Map<HostedManifestKind<CanonicalJsonManifest>, HostManifestBodyCache>
+  _caches;
+
+  /// [kind] 的缓存。
+  HostManifestBodyCache of(HostedManifestKind<CanonicalJsonManifest> kind) =>
+      _caches.putIfAbsent(
+        kind,
+        () => HostManifestBodyCache.stamped(
+          stamp: () => hostManifestStamp(_db, kind),
+          compute: () => _compute(kind),
+        ),
+      );
+
+  /// 全部收掉（库换代）。
+  void close() {
+    for (final HostManifestBodyCache cache in _caches.values) {
+      cache.close();
+    }
+  }
+}
+
+/// [kind] 清单此刻的戳：库的变更戳（[StatFactsChangeStamp]，任何连接 / 进程的任何写法
+/// 都会让它变）+ 清单读到的库外输入（[HostedManifestKind.ambientStamp]）。
+///
+/// 不用表级通知：标签与作品图谱的 loader 各读十几张表，其中不少有不声明 `updates:` 的
+/// `customStatement` 写入，也有别的进程在写，漏一处 host 就会一直回 304、对端永远收不
+/// 到那次改动。代价是不相干的写入也触发一次重算（几十毫秒，与没有缓存时相同）。
+Future<String> hostManifestStamp(
+  FushiDatabase db,
+  HostedManifestKind<CanonicalJsonManifest> kind,
+) async =>
+    '${await StatFactsChangeStamp.read(db)}|'
+    '${kind.ambientStamp(db, nowMs: DateTime.now().millisecondsSinceEpoch)}';
 
 /// [db] 里合集清单数据源表（[collectionManifestSourceTables]）的写入流。
 Stream<Object?> collectionManifestInvalidations(FushiDatabase db) =>

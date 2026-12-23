@@ -604,6 +604,7 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
     videoDeletion: HostProvided<VideoDeletionHost>(videos),
     videoPlaybackSync: HostProvided<VideoPlaybackSyncHost>(videos),
     videoDanmakuKey: HostProvided<VideoDanmakuKeyHost>(videos),
+    videoLocalFiles: HostProvided<VideoLocalFilesHost>(videos),
     discShare: HostProvided<VideoDiscShareHost>(videos),
     videoClipExport: HostProvided<VideoClipExportHost>(videos),
     videoDiscTitleAudio: HostProvided<VideoDiscTitleAudioHost>(videos),

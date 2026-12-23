@@ -112,6 +112,11 @@ sealed class HostedManifestKind<M extends CanonicalJsonManifest>
   /// [BookFinishMarksManifestKind]）。host 的对象接口与后台报文体两条路径都只从这里取。
   Future<M> loadHostView(FushiDatabase db) => loadLocal(db);
 
+  /// [loadHostView] 除了库内容之外还读了什么，编成可比较的字符串：host 的报文体缓存
+  /// 据此发现「库没变、清单却变了」（`hostManifestStamp`）。loader 开始读文件或时钟
+  /// 就要在这里报出来。默认只读库。
+  String ambientStamp(FushiDatabase db, {required int nowMs}) => '';
+
   /// 本种类的落地函数写的表（SQL 名）——同步内核的表。全仓只在这里写一次：备份合并的
   /// 门面（app 的 `BackupMergeTarget`）可直写的表与它们不相交（测试守），这些表只经落地
   /// 函数写。
@@ -165,6 +170,10 @@ sealed class LwwManifestKind<M extends CanonicalJsonManifest>
   bool hostNeedsPush(M host, M local) => !covers(host, local);
 }
 
+/// 本机上锁的音乐插件（`MusicSyncScope` 读的锁文件目录，不在库里）。
+String _musicPluginLockStamp(FushiDatabase db) =>
+    (db.lockedMusicPluginIds().toList()..sort()).join('\n');
+
 /// 标签（`tag_sync.dart`）：书 / 漫画 / 字幕书 / 视频 / 合集 / 游戏六类宿主的标签时钟，
 /// 外加作品级私密 / NSFW / 上锁标记与解锁口令摘要。
 final class TagsManifestKind extends LwwManifestKind<TagManifest> {
@@ -190,6 +199,10 @@ final class TagsManifestKind extends LwwManifestKind<TagManifest> {
 
   @override
   Future<TagManifest> loadLocal(FushiDatabase db) => loadLocalTagManifest(db);
+
+  @override
+  String ambientStamp(FushiDatabase db, {required int nowMs}) =>
+      _musicPluginLockStamp(db);
 
   @override
   Set<String> get landingTables => const <String>{
@@ -233,6 +246,10 @@ final class MediaLinksManifestKind extends LwwManifestKind<MediaLinkManifest> {
   @override
   Future<MediaLinkManifest> loadLocal(FushiDatabase db) =>
       loadLocalMediaLinkManifest(db);
+
+  @override
+  String ambientStamp(FushiDatabase db, {required int nowMs}) =>
+      _musicPluginLockStamp(db);
 
   @override
   Set<String> get landingTables => const <String>{'media_links'};
@@ -314,6 +331,11 @@ final class NoticeStatesManifestKind
   @override
   Future<NoticeStateManifest> loadLocal(FushiDatabase db) =>
       loadLocalNoticeStateManifest(db);
+
+  /// 过期（`kNoticeStateRetention`）与未来戳的剔除都随时钟变：最多一分钟重算一次。
+  @override
+  String ambientStamp(FushiDatabase db, {required int nowMs}) =>
+      '${nowMs ~/ Duration.millisecondsPerMinute}';
 
   /// 账本（`notice.*` 维度）与它投影到的更新中心条目。
   @override

@@ -37,6 +37,7 @@ final class LibraryHostModules {
     required this.videoDeletion,
     required this.videoPlaybackSync,
     required this.videoDanmakuKey,
+    required this.videoLocalFiles,
     required this.discShare,
     required this.videoClipExport,
     required this.videoDiscTitleAudio,
@@ -107,6 +108,9 @@ final class LibraryHostModules {
 
   /// 弹幕匹配键。
   final HostSlot<VideoDanmakuKeyHost> videoDanmakuKey;
+
+  /// 全部视频的本地文件（指纹预热）。
+  final HostSlot<VideoLocalFilesHost> videoLocalFiles;
 
   /// 光盘共享。
   final HostSlot<VideoDiscShareHost> discShare;
@@ -192,6 +196,7 @@ final class LibraryHostModules {
     HostSlotEntry('library.videoDeletion', videoDeletion),
     HostSlotEntry('library.videoPlaybackSync', videoPlaybackSync),
     HostSlotEntry('library.videoDanmakuKey', videoDanmakuKey),
+    HostSlotEntry('library.videoLocalFiles', videoLocalFiles),
     HostSlotEntry('library.discShare', discShare),
     HostSlotEntry('library.videoClipExport', videoClipExport),
     HostSlotEntry('library.videoDiscTitleAudio', videoDiscTitleAudio),

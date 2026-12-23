@@ -1,7 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart'
+    show
+        ApplyInterceptor,
+        DatabaseConnection,
+        QueryExecutor,
+        QueryInterceptor,
+        Value;
 import 'package:drift/native.dart';
 import 'package:fushi_engine/media/video/host_episode_index.dart';
 import 'package:test/test.dart';
@@ -777,6 +783,65 @@ void main() {
       },
     );
 
+    test(
+      'localVideoFilePaths：与逐集 resolveVideoFile 同一结果，SQL 条数与 N 无关',
+      () async {
+        final _SelectCounter counter = _SelectCounter();
+        final FushiDatabase counted = FushiDatabase.forTesting(
+          DatabaseConnection(NativeDatabase.memory().interceptWith(counter)),
+        );
+        addTearDown(counted.close);
+        Future<void> seed(String uid, List<String> files) async {
+          final List<String> paths = <String>[
+            for (final String f in files) p.join(tmp.path, f),
+          ];
+          await counted.upsertVideoBook(
+            VideoBooksCompanion.insert(
+              bookUid: uid,
+              title: uid,
+              videoPath: rootRegistry.toStored(paths.first),
+              playlistJson: Value<List<StoredPlaylistEntry>?>(
+                paths.length < 2
+                    ? null
+                    : <StoredPlaylistEntry>[
+                        for (final String path in paths)
+                          StoredPlaylistEntry(
+                            title: p.basename(path),
+                            path: rootRegistry.toStored(path),
+                          ),
+                      ],
+              ),
+            ),
+          );
+        }
+
+        for (final String f in <String>['a.mkv', 'b.mkv', 'c.mkv']) {
+          File(p.join(tmp.path, f)).writeAsStringSync(f);
+        }
+        await seed('video/series', <String>['a.mkv', 'missing.mkv', 'b.mkv']);
+        await seed('video/one', <String>['c.mkv']);
+        await seed('video/gone', <String>['gone.mkv']);
+        final LocalLibraryHostService svc = _makeService(db: counted, tmp: tmp);
+        Future<List<String>> names() async => <String>[
+          for (final String path
+              in await svc.modules.videoLocalFiles.valueOrNull!
+                  .localVideoFilePaths())
+            p.basename(path),
+        ]..sort();
+        expect(await names(), <String>['a.mkv', 'b.mkv', 'c.mkv']);
+        counter.selects = 0;
+        await names();
+        final int few = counter.selects;
+        for (int i = 0; i < 20; i++) {
+          await seed('video/n$i', <String>['c.mkv']);
+        }
+        await names(); // 投影把新增的行补进来。
+        counter.selects = 0;
+        expect(await names(), hasLength(23));
+        expect(counter.selects, few);
+      },
+    );
+
     test('out-of-range episodeIndex returns null (safe reject)', () async {
       await seedSeries();
       final LocalLibraryHostService svc = _makeService(db: db, tmp: tmp);
@@ -1508,5 +1573,19 @@ class _EmbeddedSubtitleProbeBackend implements FfmpegBackend {
       );
     }
     return const FfmpegRunResult(returnCode: 0, output: '');
+  }
+}
+
+class _SelectCounter extends QueryInterceptor {
+  int selects = 0;
+
+  @override
+  Future<List<Map<String, Object?>>> runSelect(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    selects++;
+    return super.runSelect(executor, statement, args);
   }
 }

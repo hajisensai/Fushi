@@ -198,34 +198,34 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
 
   // ── 清单报文体（后台现算，host_manifest_bodies.dart）─────────────────────
 
-  /// 合集清单报文体缓存：数据源表有写入即作废（[collectionManifestSourceTables]）；
+  /// 各清单报文体缓存（[HostManifestBodyCaches]）。合集：数据源表有写入即作废（[collectionManifestSourceTables]）；
   /// 下载任务 / 订阅表的写入只在「由下载管理的合集」变了时作废
   /// （[collectionManifestProjectedTables]，下载进行中它们写得勤）。
-  /// 标签 / 作品图谱清单只有几 KB，现算代价远小于维护一份表清单的风险，不缓存。
+  /// 其余清单按库变更戳核对（[hostManifestStamp]）。
   ///
   /// 缓存与它的两条表写入订阅都**属于建它时的那条连接**（[LibraryHostContext.bind]）：库换代后第一次
   /// 读就把旧的连同订阅一起收掉、对着新连接重建，不会回旧库的清单与 ETag，也不会挂在已关的旧连接上。
-  late final LibraryBound<FushiDatabase, HostManifestBodyCache>
-  _collectionsBodyCache = _context.bind(
-    build: (FushiDatabase db) => HostManifestBodyCache(
-      invalidations: () => collectionManifestInvalidations(db),
-      projectedUpdates: () => collectionManifestProjectedUpdates(db),
-      projection: () => collectionManifestProjection(db),
-      compute: () => _encodeManifestInBackground(db, kCollectionsManifestKind),
+  late final LibraryBound<FushiDatabase, HostManifestBodyCaches>
+  _manifestBodyCaches = _context.bind(
+    build: (FushiDatabase db) => HostManifestBodyCaches(
+      db: db,
+      collections: HostManifestBodyCache(
+        invalidations: () => collectionManifestInvalidations(db),
+        projectedUpdates: () => collectionManifestProjectedUpdates(db),
+        projection: () => collectionManifestProjection(db),
+        compute: () =>
+            _encodeManifestInBackground(db, kCollectionsManifestKind),
+      ),
+      compute: (HostedManifestKind<CanonicalJsonManifest> kind) =>
+          _encodeManifestInBackground(db, kind),
     ),
-    retire: (HostManifestBodyCache stale) => stale.close(),
+    retire: (HostManifestBodyCaches stale) => stale.close(),
   );
 
   @override
   Future<HostManifestBody> getManifestBody(
     HostedManifestKind<CanonicalJsonManifest> kind,
-  ) => switch (kind) {
-    CollectionsManifestKind() => _collectionsBodyCache.value.get(),
-    LwwManifestKind<CanonicalJsonManifest>() => _encodeManifestInBackground(
-      _db,
-      kind,
-    ),
-  };
+  ) => _manifestBodyCaches.value.of(kind).get();
 
   Future<HostManifestBody> _encodeManifestInBackground(
     FushiDatabase db,
