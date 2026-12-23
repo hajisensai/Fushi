@@ -192,36 +192,114 @@ Uint8List? encodeImageAsJpeg(Uint8List bytes, {required int quality}) =>
 Uint8List? encodeImageAsPng(Uint8List bytes) =>
     FushiComputeImage.instance.toPng(bytes);
 
-/// 图片字节 → 按 EXIF 转正、长边不超过 [maxLongEdge]（只缩不放，等比）的 JPEG
-/// （[quality] 1..100，保留 ICC 配置，忽略 alpha）。解码 / 缩放 / 编码全在原生内核。
-/// 认不出或解不开返回 null。
-Uint8List? fitImageLongEdgeAsJpeg(
+/// [fitImageLongEdgeAsJpeg] 的结果：JPEG 字节、它的尺寸，与源图转正后的尺寸。
+typedef FittedJpeg = ({
+  Uint8List bytes,
+  int width,
+  int height,
+  int sourceWidth,
+  int sourceHeight,
+});
+
+/// 图片字节 → 按 EXIF 转正、长边不超过 [maxLongEdge]（只缩不放，等比，面积平均）的 JPEG。
+/// 「任意图片缩成 JPEG」只有这一份实现；认不出或解不开返回 null。
+///
+/// 认得的格式都收，**带 alpha 的源忽略 alpha**（PNG / WebP 截图、GIF 常见）。
+/// [FushiComputeImage.fitJpeg] 拒收这类源（返回 null），是给「缩不了就用原图」的漫画页用的，
+/// 要 JPEG 的调用方不要直接用它。
+///
+/// [qualities] 从高到低（1..100）：给了 [maxBytes] 就取第一个不超过它的，都超过取最后一个；
+/// 不给只用第一个。解码与缩放只做一次。只编一档的 JPEG 源走内核的一步式缩放，保留 ICC
+/// 配置；其余情况的输出不带 ICC。
+FittedJpeg? fitImageLongEdgeAsJpeg(
   Uint8List bytes, {
   required int maxLongEdge,
-  required int quality,
+  required List<int> qualities,
+  int? maxBytes,
 }) {
+  if (qualities.isEmpty) throw ContractError('qualities must not be empty');
   if (bytes.isEmpty || maxLongEdge <= 0) return null;
-  final ({int width, int height, FfcImageFormat format})? info =
-      FushiComputeImage.instance.probe(bytes, orient: true);
-  if (info == null || info.width <= 0 || info.height <= 0) return null;
-  final int w = info.width;
-  final int h = info.height;
-  final int longest = w >= h ? w : h;
-  final int dstW;
-  final int dstH;
-  if (longest <= maxLongEdge) {
-    dstW = w;
-    dstH = h;
-  } else {
-    final double scale = maxLongEdge / longest;
-    dstW = (w * scale).round().clamp(1, w);
-    dstH = (h * scale).round().clamp(1, h);
-  }
-  return FushiComputeImage.instance.fitJpeg(
+  final FushiComputeImage kernel = FushiComputeImage.instance;
+  final ({int width, int height, FfcImageFormat format})? info = kernel.probe(
     bytes,
-    width: dstW,
-    height: dstH,
-    quality: quality.clamp(1, 100),
+    orient: true,
+  );
+  if (info == null || info.width <= 0 || info.height <= 0) return null;
+  final bool singlePass = maxBytes == null || qualities.length == 1;
+  if (singlePass && info.format == FfcImageFormat.jpeg) {
+    final ({int width, int height}) size = _fitLongEdge(
+      info.width,
+      info.height,
+      maxLongEdge,
+    );
+    final Uint8List? jpeg = kernel.fitJpeg(
+      bytes,
+      width: size.width,
+      height: size.height,
+      quality: qualities.first,
+    );
+    if (jpeg == null) return null;
+    return (
+      bytes: jpeg,
+      width: size.width,
+      height: size.height,
+      sourceWidth: info.width,
+      sourceHeight: info.height,
+    );
+  }
+
+  final FfcDecodedImage? source = kernel.decode(bytes);
+  if (source == null) return null;
+  final ({int width, int height}) size = _fitLongEdge(
+    source.width,
+    source.height,
+    maxLongEdge,
+  );
+  final Uint8List fitted =
+      size.width == source.width && size.height == source.height
+      ? source.pixels
+      : kernel.resize(
+          source.pixels,
+          stride: source.width * source.channels,
+          channels: source.channels,
+          cropWidth: source.width,
+          cropHeight: source.height,
+          dstWidth: size.width,
+          dstHeight: size.height,
+          interpolation: FfcInterpolation.average,
+        );
+  final Uint8List rgba = source.channels == 4
+      ? fitted
+      : kernel.toRgba8(fitted, source.channels, size.width, size.height);
+  late Uint8List jpeg;
+  for (final int quality in qualities) {
+    jpeg = kernel.rgbaFitJpeg(
+      rgba,
+      width: size.width,
+      height: size.height,
+      dstWidth: size.width,
+      dstHeight: size.height,
+      quality: quality,
+    );
+    if (maxBytes == null || jpeg.length <= maxBytes) break;
+  }
+  return (
+    bytes: jpeg,
+    width: size.width,
+    height: size.height,
+    sourceWidth: source.width,
+    sourceHeight: source.height,
+  );
+}
+
+/// 长边不超过 [maxLongEdge] 的等比尺寸（只缩不放，每边至少 1）。
+({int width, int height}) _fitLongEdge(int width, int height, int maxLongEdge) {
+  final int longest = width >= height ? width : height;
+  if (longest <= maxLongEdge) return (width: width, height: height);
+  final double scale = maxLongEdge / longest;
+  return (
+    width: (width * scale).round().clamp(1, width),
+    height: (height * scale).round().clamp(1, height),
   );
 }
 

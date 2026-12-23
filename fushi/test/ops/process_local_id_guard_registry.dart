@@ -341,6 +341,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'track path',
   'lib/src/media/music/lyrics/visualizer/lyric_visualizer_theme_icons.dart#LyricVisualizerThemeIcon._byName':
       'static icon names',
+  // 群唱图片池：键是插画表下标 / 时间轴 agents 下标，由打开的那本书的数据定。
+  'lib/src/media/music/lyrics/visualizer/modes/cappella/cappella_illustrations.dart#CappellaLazyImagePool._loaders':
+      'illustration table index / timeline agent index of the open book',
   'lib/src/media/music/lyrics/visualizer/modes/cappella/cappella_layout.dart#CappellaMeasureCache._metrics':
       'text layout cache key',
   'lib/src/media/music/lyrics/visualizer/modes/cappella/cappella_layout.dart#CappellaMeasureCache._sizes':
