@@ -298,7 +298,7 @@ class SrtBookRepository {
     if (!_isBookBound(row)) return;
     await (_db.update(
       _db.audiobooks,
-    )..where((t) => t.audiobookId.equals(row.audiobookId))).write(
+    )..where((t) => t.audiobookId.equalsIndexedKey(row.audiobookId))).write(
       AudiobooksCompanion(audioPathsJson: audioPathsJson, audioRoot: audioRoot),
     );
   }
@@ -598,9 +598,10 @@ class SrtBookRepository {
 
   /// 同一身份的 `audiobooks` 行登记的音频（没有该行 / 没登记时空表）。
   Future<List<StoredPathElement>> _pairedAudiobookPaths(SrtBookRow row) async {
-    final AudiobookRow? abRow = await (_db.select(
-      _db.audiobooks,
-    )..where((t) => t.audiobookId.equals(row.audiobookId))).getSingleOrNull();
+    final AudiobookRow? abRow =
+        await (_db.select(_db.audiobooks)
+              ..where((t) => t.audiobookId.equalsIndexedKey(row.audiobookId)))
+            .getSingleOrNull();
     return abRow?.audioPathsJson ?? const <StoredPathElement>[];
   }
 

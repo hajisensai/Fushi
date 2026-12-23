@@ -146,9 +146,7 @@ void main() {
     // `playbackAudiobook` / `registrationForBook`，要判「这本在不在」用 `exists`。
     const Map<String, String> rowLevel = <String, String>{
       'packages/fushi_audio/lib/src/audiobook/audiobook_identity.dart':
-          '定义处：按身份装行（resolveAudiobookSession）、playbackAudiobook、exists',
-      'packages/fushi_audio/lib/src/audiobook/audiobook_repository.dart':
-          'recordsForBody 把行级结果装成模型版',
+          '定义处：按身份装行并映射成模型版（audiobookSessionRecordOf）、playbackAudiobook、exists',
       'packages/fushi_engine/lib/sync/local_library_host_service/audiobooks.part.dart':
           '互联 host 的内容版本按两表的行原样算（audiobookContentState）',
       'fushi/lib/src/sync/remote_audiobook_revision_store.dart':
