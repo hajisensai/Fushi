@@ -62,6 +62,7 @@
   "manga_audio_estimate_nothing": "Her sayfa zaten açıklamalı",
   "manga_audio_estimate_title": "Açıklamaya başlansın mı?",
   "manga_audio_export_clip_no_line": "Bu sayfada dışa aktarılacak seslendirilmiş replik yok",
+  "manga_audio_external_owed": "Pages in this volume changed, but the imported manifest could not be updated (its folder is offline or read-only). Reconnect it, import it again, or generate the audio here",
   "manga_audio_failure_bad_output": "Yanıt beklenen biçimde değildi",
   "manga_audio_failure_clip_missing": "Bağlı sesli kitap klibi kullanılamıyor",
   "manga_audio_failure_drama_registered": "Bu cildin kayıtlı sesi bir drama CD / anime parçası ve satır satır düzenlenemez. Sentezlenmiş sese geçmek için önce tüm cildi oluşturun.",

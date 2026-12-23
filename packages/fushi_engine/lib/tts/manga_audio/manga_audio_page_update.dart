@@ -258,6 +258,15 @@ class _ExternalDebt {
         done: done ?? this.done,
       );
 
+  /// 第 [index] 次换页之前的第 [page] 页，到欠着的最后一次之后在第几页（没了为 null）。
+  int? slotSince(int index, int page) {
+    int? now = page;
+    for (int i = index; i < owed.length && now != null; i++) {
+      now = owed[i].change.pages.slotOf(now);
+    }
+    return now;
+  }
+
   Map<String, Object?> toJson() => <String, Object?>{
     'v': 1,
     'book': bookKey,
@@ -363,10 +372,6 @@ abstract final class MangaAudioPageUpdates {
     String bookKey,
   ) async => (await (await _retiredStore()).load(bookKey)).returnable;
 
-  /// 这一卷最近一次换页号的身份（[MangaRetiredContent.epoch]）。
-  static Future<String?> epochOf(String bookKey) async =>
-      (await (await _retiredStore()).load(bookKey)).epoch;
-
   /// 占住 [bookKey] 这一卷跑 [body]（换页表的整段）：宿主说它在标注 / 生成 / 导入导出，或
   /// 别处正在换它，就抛 [MangaAudioVolumeBusyException]，什么都不做。上一次没换完的先补完，
   /// 补不完就抛——在没对齐的产物上再换一次，页号就彻底对不回来了。
@@ -432,7 +437,11 @@ abstract final class MangaAudioPageUpdates {
   /// 播放 / 读成品之前：这一卷没有没换完的页号，或当场补完了，返回 true。欠着的外部清单
   /// 顺便补一次，补不上不影响返回值（见 [owesExternal]）。
   static Future<bool> settle(FushiDatabase db, String bookKey) async {
-    if (!isBlocked(bookKey) && !_debts.containsKey(bookKey)) return true;
+    if (!isBlocked(bookKey)) {
+      // 占住一卷会停掉正在播的它：没有真能补的就别占。
+      final _ExternalDebt? debt = _debts[bookKey];
+      if (debt == null || await _payableExternal(db, debt) == null) return true;
+    }
     try {
       await guarded<void>(db, bookKey, () async {});
     } on MangaAudioVolumeBusyException {
@@ -915,10 +924,17 @@ abstract final class MangaAudioPageUpdates {
     final String bookKey = journal.bookKey;
     final StoredPath? stored = await _registeredManifest(db, bookKey);
     final String active = rootRegistry.localPathOrEmpty(stored);
+    bool external = stored != null;
     for (final MangaAudioProduct own in _own) {
-      if (p.equals((await _ownManifest(bookKey, own)).path, active)) return;
+      if (p.equals((await _ownManifest(bookKey, own)).path, active)) {
+        external = false;
+      }
     }
-    if (stored == null) return;
+    if (stored == null || !external) {
+      // 换过页之后，换页前的登记撤销不回来了：别的外部清单欠着的账没有用了。
+      if (_debts.containsKey(bookKey)) await _dropDebt(bookKey);
+      return;
+    }
     final String manifest = stored.encode();
     final _ExternalDebt? debt = _debts[bookKey];
     final _ExternalDebt same = debt != null && debt.manifest == manifest
@@ -941,24 +957,43 @@ abstract final class MangaAudioPageUpdates {
     );
   }
 
-  /// 补欠着的外部清单：一次换页一次换页地补，每一次以清单原子换掉为界。登记已经换成别的
-  /// （重新导入、重新生成、取消关联）就不用补了。
+  /// 外部清单 [manifest] 刚按现在的页表核对过、重新登记了：以前欠着它的换页一笔勾销。
+  static Future<void> externalRegistered(
+    String bookKey,
+    StoredPath manifest,
+  ) async {
+    if (!_debts.containsKey(bookKey)) return;
+    if (owesExternal(bookKey, manifest)) await _dropDebt(bookKey);
+  }
+
+  /// 欠着的那份正登记着、而且读得到。登记换成别的时账留着：撤销导入、重新关联都可能把它
+  /// 换回来，那时它的页号还是旧的。
+  static Future<File?> _payableExternal(
+    FushiDatabase db,
+    _ExternalDebt debt,
+  ) async {
+    if ((await _registeredManifest(db, debt.bookKey))?.encode() !=
+        debt.manifest) {
+      return null;
+    }
+    final String path = rootRegistry.localPathOrEmpty(
+      StoredPath.parse(debt.manifest),
+    );
+    return path.isNotEmpty && await File(path).exists() ? File(path) : null;
+  }
+
+  /// 补欠着的外部清单：一次换页一次换页地补，每一次以清单原子换掉为界。
   static Future<void> _settleExternal(
     FushiDatabase db,
     _ExternalDebt debt,
   ) async {
     final String bookKey = debt.bookKey;
-    if (await db.getEpubBook(bookKey) == null ||
-        (await _registeredManifest(db, bookKey))?.encode() != debt.manifest) {
+    if (await db.getEpubBook(bookKey) == null) {
       await _dropDebt(bookKey);
       return;
     }
-    final String path = rootRegistry.localPathOrEmpty(
-      StoredPath.parse(debt.manifest),
-    );
-    if (path.isEmpty) return;
-    final File file = File(path);
-    if (!await file.exists()) return;
+    final File? file = await _payableExternal(db, debt);
+    if (file == null) return;
     MangaRenderManifest? manifest = await MangaRenderManifest.load(file);
     if (manifest == null) return;
     await _step('external');
@@ -976,7 +1011,11 @@ abstract final class MangaAudioPageUpdates {
       position = debt.done!.positionMs;
       retired = await _forgetRestored(store, debt, at, retired, manifest);
     } else {
+      final Set<String> used = <String>{
+        for (final MangaRenderedLine l in manifest.lines) l.file.toLowerCase(),
+      };
       for (final String name in debt.done?.created ?? const <String>[]) {
+        if (used.contains(name.toLowerCase())) continue;
         for (final String left in <String>[name, '$name.tmp']) {
           final File f = File(p.join(file.parent.path, left));
           if (await f.exists()) await f.delete();
@@ -1012,7 +1051,7 @@ abstract final class MangaAudioPageUpdates {
               !a.belongsTo(MangaAudioProduct.external, debt.manifest))
             a,
         ...leaving.audio,
-      ], slotOf: change.pages.slotOf);
+      ], slotOf: (int page) => debt.slotSince(i, page));
       await _keep(file.parent, kept, leaving.files, retired);
       await store.save(bookKey, retired);
       position = r.positionOf(position, old);
@@ -1070,7 +1109,7 @@ abstract final class MangaAudioPageUpdates {
     final MangaRetiredContent left = retired.withAudio(<MangaRetiredAudio>[
       for (final MangaRetiredAudio a in retired.audio)
         if (!isBack(a)) a,
-    ], slotOf: debt.owed[index].change.pages.slotOf);
+    ], slotOf: (int page) => debt.slotSince(index, page));
     await store.save(debt.bookKey, left);
     return left;
   }

@@ -36,7 +36,6 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:fushi/src/media/manga/audio/manga_audio_write_gate.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart'
     show ttsVoicingStoreFor;
 import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
@@ -698,7 +697,7 @@ Future<OpUndoOutcome> revertMangaLineBatch(
   }
 
   // 不能持锁等任务停下。取得锁后重验凭据，第二次并发撤销不得再用同一份备份。
-  return mangaAudioWriteGate.run(bookKey, () async {
+  return runMangaUndo(deps, payload, () async {
     if (!await snapshotFile.exists() ||
         await snapshotFile.readAsString() != rawSnapshot) {
       return const OpUndoOutcome.superseded('撤销记录已经变化');

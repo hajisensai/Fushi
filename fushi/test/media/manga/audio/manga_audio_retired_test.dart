@@ -2,6 +2,7 @@
 // 工作台都看得到，待重标的能直接重标，只有明确点了删除才连声音一起删。
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -27,13 +28,20 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi_asr_core/asr_core.dart' show AsrLanguage;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/engine_host_bindings.dart';
+import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/media/manga/manga_volume_update.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/tts/cast/cast_line_kind.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_page_relocation.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_page_update.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_retired.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_drama_track.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
+import 'package:fushi_engine/tts/render/tts_render_queue.dart'
+    show TtsRenderFailure;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -121,7 +129,11 @@ final MangaRetiredPage _deleted = MangaRetiredPage(
 MangaAudioScript _script() => MangaAudioScript(
   lines: <MangaScriptLine>[_line(0)],
   annotatedPages: <int>{0},
-  retired: <MangaRetiredPage>[_changed, _deleted],
+);
+
+final MangaRetiredContent _retired = MangaRetiredContent(
+  epoch: 'u1',
+  pages: <MangaRetiredPage>[_changed, _deleted],
 );
 
 void main() {
@@ -201,60 +213,136 @@ void main() {
       expect(order, <String>['edit', 'update']);
     });
 
-    test('删除一页旧台词：连同它的声音一起删，别的页与外部音频不动', () async {
-      await mangaAudioScriptStoreFor(host).save(_key, _script());
-      final File file = mangaRenderManifestFile(host, _key);
-      final MangaRenderManifest manifest = MangaRenderManifest(
-        pageCount: 3,
-        lines: <MangaRenderedLine>[_rendered(0, 'p0b0.m4a')],
-        retired: <MangaRetiredAudio>[
-          for (final (int from, String name) in <(int, String)>[
-            (1, '$kMangaRetiredAudioDirName/u1/p1b0.m4a'),
-            (1, '用户自己的.m4a'),
-            (3, '$kMangaRetiredAudioDirName/u1/p3b0.m4a'),
-          ])
-            MangaRetiredAudio(
-              updateId: 'u1',
-              fromPage: from,
-              row: _rendered(from, name).toJson(),
-            ),
-        ],
+    test('删除一页旧台词：连同它的声音一起删，演出稿、成品与别的页不动', () async {
+      final MangaRetiredStore store = mangaRetiredStoreFor(host);
+      await store.save(
+        _key,
+        MangaRetiredContent(
+          epoch: 'u1',
+          pages: _retired.pages,
+          audio: <MangaRetiredAudio>[
+            for (final int from in <int>[1, 3])
+              MangaRetiredAudio(
+                updateId: 'u1',
+                fromPage: from,
+                product: MangaAudioProduct.audio,
+                row: _rendered(from, 'u1/audio/p${from}b0.m4a').toJson(),
+              ),
+          ],
+        ),
       );
-      await manifest.save(file);
-      File audio(String name) => File(p.join(file.parent.path, name));
-      for (final String name in <String>[
-        'p0b0.m4a',
-        '用户自己的.m4a',
-        '$kMangaRetiredAudioDirName/u1/p1b0.m4a',
-        '$kMangaRetiredAudioDirName/u1/p3b0.m4a',
-      ]) {
-        await audio(name).create(recursive: true);
+      File audio(int page) => File(
+        p.join(store.audioDirectoryFor(_key).path, 'u1/audio/p${page}b0.m4a'),
+      );
+      for (final int page in <int>[1, 3]) {
+        await audio(page).create(recursive: true);
       }
+      final File product = File(
+        p.join(mangaRenderManifestFile(host, _key).parent.path, 'p0b0.m4a'),
+      );
+      await product.create(recursive: true);
 
       await discardMangaRetiredPage(host, _key, _changed);
 
-      final MangaAudioScript script = await mangaAudioScriptStoreFor(
-        host,
-      ).load(_key);
-      expect(script.retired.map((MangaRetiredPage r) => r.key), <String>[
+      final MangaRetiredContent left = await store.load(_key);
+      expect(left.pages.map((MangaRetiredPage r) => r.key), <String>[
         _deleted.key,
       ]);
-      expect(script.lines, hasLength(1));
-      final MangaRenderManifest after = (await MangaRenderManifest.load(file))!;
-      expect(after.lines, hasLength(1));
-      expect(after.retired.map((MangaRetiredAudio a) => a.key), <String>[
-        _deleted.key,
-      ]);
-      expect(
-        audio('$kMangaRetiredAudioDirName/u1/p1b0.m4a').existsSync(),
-        isFalse,
+      expect(left.audio.single.key, _deleted.key);
+      expect(left.epoch, 'u1');
+      expect(audio(1).existsSync(), isFalse);
+      expect(audio(3).existsSync(), isTrue);
+      expect(product.existsSync(), isTrue);
+    });
+
+    test('外部清单还欠着换页：不播、不能按句改，工作台给出路；重新登记它就恢复', () async {
+      final EnginePaths installed = enginePaths;
+      enginePaths = FixedEnginePaths(
+        documents: host.databaseDirectory,
+        support: host.databaseDirectory,
+        temp: tmp,
       );
-      expect(
-        audio('$kMangaRetiredAudioDirName/u1/p3b0.m4a').existsSync(),
-        isTrue,
+      addTearDown(() {
+        enginePaths = installed;
+        MangaAudioPageUpdates.debugForgetPending();
+      });
+      final File external = File(p.join(tmp.path, 'mine', 'manifest.json'));
+      final StoredPath stored = rootRegistry.toStored(external.absolute.path);
+      final AudiobookRepository repo = AudiobookRepository(db);
+      await repo.ensureAudiobook(_key);
+      await repo.replaceAlignment(
+        bookKey: _key,
+        format: kMangaAlignmentFormat,
+        path: stored,
       );
-      expect(audio('用户自己的.m4a').existsSync(), isTrue);
-      expect(audio('p0b0.m4a').existsSync(), isTrue);
+      final MangaRenderManifest manifest = MangaRenderManifest(
+        pageCount: 1,
+        lines: <MangaRenderedLine>[_rendered(0, 'p0b0.m4a')],
+      );
+      await manifest.save(external);
+      expect(await loadMangaAudio(db, _key), isNotNull);
+      expect(await mangaLineEditTarget(host, _key), isNotNull);
+
+      final File debt = File(
+        p.join(
+          mangaAudioScriptStoreFor(host).root.path,
+          '${p.basename(mangaRenderManifestFile(host, _key).parent.path)}'
+              '.manga-pages',
+          'external.json',
+        ),
+      );
+      await debt.create(recursive: true);
+      await debt.writeAsString(
+        jsonEncode(<String, Object?>{
+          'v': 1,
+          'book': _key,
+          'manifest': stored.encode(),
+          'owed': <Object?>[
+            <String, Object?>{
+              'change': MangaAudioPageChange(
+                id: 'u1',
+                pages: MangaPageRelocation(
+                  newIndexOfOld: <int?>[1],
+                  matches: <MangaPageMatch>[MangaPageMatch.same],
+                  newPageCount: 2,
+                ),
+                oldOcrSignature: 'a',
+                newOcrSignature: 'b',
+              ).toJson(),
+              'restored': <String, int>{},
+            },
+          ],
+        }),
+      );
+      // 盘没接上。
+      final Directory away = await external.parent.rename(
+        p.join(tmp.path, 'away'),
+      );
+      await MangaAudioPageUpdates.adoptAll();
+      expect(await mangaExternalAudioOwed(db, _key), isTrue);
+      expect(await loadMangaAudio(db, _key), isNull);
+      expect(mangaVolumeBusyFor(host, _key), isNull, reason: '不挡标注与生成');
+      await expectLater(
+        mangaLineEditTarget(host, _key),
+        throwsA(
+          isA<TtsRenderFailure>().having(
+            (TtsRenderFailure e) => e.code,
+            'code',
+            kMangaAudioExternalOwed,
+          ),
+        ),
+      );
+
+      await away.rename(external.parent.path);
+      await registerMangaAudio(
+        db,
+        bookKey: _key,
+        manifestFile: external,
+        manifest: manifest,
+      );
+      expect(await mangaExternalAudioOwed(db, _key), isFalse);
+      expect(await loadMangaAudio(db, _key), isNotNull);
+      expect(debt.existsSync(), isFalse);
     });
 
     test('全卷都待重标、一句能播的都没有：当成没有可播的成品，不起空会话', () async {
@@ -274,16 +362,6 @@ void main() {
       await MangaRenderManifest(
         pageCount: 1,
         lines: <MangaRenderedLine>[],
-        retired: <MangaRetiredAudio>[
-          MangaRetiredAudio(
-            updateId: 'u1',
-            fromPage: 0,
-            row: _rendered(
-              0,
-              '$kMangaRetiredAudioDirName/u1/p0b0.m4a',
-            ).toJson(),
-          ),
-        ],
       ).save(file);
       expect(await loadMangaAudio(db, _key), isNull);
     });
@@ -295,7 +373,6 @@ void main() {
     ) async {
       int reannotated = 0;
       final List<bool> discarded = <bool>[];
-      final MangaAudioScript script = _script();
       await tester.pumpWidget(
         MaterialApp(
           theme: buildFushiThemeData(
@@ -310,12 +387,12 @@ void main() {
                 builder: (BuildContext context) => ListView(
                   children: <Widget>[
                     ...mangaRetiredRows(
-                      script,
+                      _retired,
+                      annotatedPages: const <int>{0},
                       onReannotate: () => reannotated++,
                       onOpen: (MangaRetiredPage page) async => discarded.add(
                         await showMangaRetiredPageDialog(
                           context,
-                          script: script,
                           page: page,
                           speakerLabel: (String s) => s,
                         ),
@@ -359,6 +436,7 @@ void main() {
       speakers: const <String>['A'],
       stale: false,
       hasAudio: true,
+      retired: _retired,
     );
     expect(s.pagesAwaitingReannotation, 1);
     expect(mangaAudioWorkbenchStatusText(s), contains('1 页待重标'));

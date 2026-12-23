@@ -205,7 +205,7 @@ class _MangaAudioScriptPageState extends State<MangaAudioScriptPage>
   List<int> _orderedPages(MangaAudioAnnotateSession s) {
     final Set<int> failed = <int>{
       ...s.ledger.failedPages,
-      ...s.script.pagesAwaitingReannotation,
+      ...s.pagesAwaitingReannotation,
     };
     final List<int> first = <int>[];
     final List<int> rest = <int>[];
@@ -366,7 +366,6 @@ class _MangaAudioScriptPageState extends State<MangaAudioScriptPage>
     if (s == null) return;
     final bool discard = await showMangaRetiredPageDialog(
       context,
-      script: s.script,
       page: page,
       speakerLabel: _speakerLabel,
     );
@@ -590,7 +589,7 @@ class _MangaAudioScriptPageState extends State<MangaAudioScriptPage>
       final MangaAnnotateAttempt? last = f.last;
       return last == null ? '' : mangaAnnotateFailureText(last);
     }
-    if (s.script.pagesAwaitingReannotation.contains(page)) {
+    if (s.pagesAwaitingReannotation.contains(page)) {
       return t.manga_audio_retired_awaiting;
     }
     if (!s.script.annotatedPages.contains(page)) {
@@ -758,18 +757,19 @@ class _MangaAudioScriptPageState extends State<MangaAudioScriptPage>
               ),
           ],
         ),
-      if (s.script.retired.isNotEmpty)
+      if (s.retired.pages.isNotEmpty)
         AdaptiveSettingsSection(
           key: const ValueKey<String>('manga-audio-retired'),
           title: t.manga_audio_retired_section,
           children: mangaRetiredRows(
-            s.script,
+            s.retired,
+            annotatedPages: s.script.annotatedPages,
             onReannotate: _locked
                 ? null
                 : () => unawaited(
                     _annotate(
                       wholeVolume: false,
-                      only: s.script.pagesAwaitingReannotation.toSet(),
+                      only: s.pagesAwaitingReannotation.toSet(),
                     ),
                   ),
             onOpen: (MangaRetiredPage page) => unawaited(_openRetired(page)),

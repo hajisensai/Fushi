@@ -62,6 +62,7 @@
   "manga_audio_estimate_nothing": "Alle Seiten sind bereits annotiert",
   "manga_audio_estimate_title": "Annotation starten?",
   "manga_audio_export_clip_no_line": "Keine vertonte Zeile auf dieser Seite zum Exportieren",
+  "manga_audio_external_owed": "Pages in this volume changed, but the imported manifest could not be updated (its folder is offline or read-only). Reconnect it, import it again, or generate the audio here",
   "manga_audio_failure_bad_output": "Die Antwort hatte nicht das erwartete Format",
   "manga_audio_failure_clip_missing": "Der verknüpfte Hörbuch-Clip ist nicht verfügbar",
   "manga_audio_failure_drama_registered": "Das registrierte Audio dieses Bands ist eine Drama-CD / Anime-Tonspur und kann nicht zeilenweise bearbeitet werden. Erzeuge zuerst den ganzen Band, um zu synthetisiertem Audio zu wechseln.",

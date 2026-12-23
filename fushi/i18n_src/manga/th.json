@@ -62,6 +62,7 @@
   "manga_audio_estimate_nothing": "ทุกหน้ากำกับแล้ว",
   "manga_audio_estimate_title": "เริ่มกำกับไหม?",
   "manga_audio_export_clip_no_line": "หน้านี้ไม่มีบทพากย์ให้ส่งออก",
+  "manga_audio_external_owed": "Pages in this volume changed, but the imported manifest could not be updated (its folder is offline or read-only). Reconnect it, import it again, or generate the audio here",
   "manga_audio_failure_bad_output": "คำตอบไม่อยู่ในรูปแบบที่คาดไว้",
   "manga_audio_failure_clip_missing": "คลิปหนังสือเสียงที่เชื่อมโยงไว้ใช้ไม่ได้",
   "manga_audio_failure_drama_registered": "เสียงที่ลงทะเบียนของเล่มนี้เป็นแทร็กดราม่าซีดี / อนิเมะ ซึ่งแก้ทีละบรรทัดไม่ได้ สร้างทั้งเล่มก่อนเพื่อเปลี่ยนเป็นเสียงสังเคราะห์",

@@ -4216,12 +4216,16 @@ class AppModel
     // 上一个进程硬退出留下的 `running` 刮削 run 收成中断：本进程的刮削批次都在
     // initialise 之后才起，这里先于它们（F8：不再挂在开库的 beforeOpen 里）。
     await session.database.interruptStaleVideoSourceScrapeRuns();
-    // 上次就地更新漫画卷时断在半路的有声内容接着换到新页号：在任何标注 / 生成 / 播放 /
-    // 来源扫描之前认下（BUG-6339；没有没做完的时只列一次目录）。
+    // 上次就地更新漫画卷时断在半路的有声内容：在任何标注 / 生成 / 播放 / 来源扫描之前认下，
+    // 这些卷从此算忙着（BUG-6339；只列一次目录）。真去换页号放到后台：它要先等书库根的导入
+    // 残留清扫完，断在拷贝半路的书目录那时才还原好。
     if (!isAuxiliaryProcess) {
-      await session.whileOpen(
-        MangaAudioPageUpdates.settleAll(session.database),
-      );
+      await session.whileOpen(MangaAudioPageUpdates.adoptAll());
+      session.postResourceCallback('settleMangaAudioPages', (
+        SessionCallback callback,
+      ) async {
+        await MangaAudioPageUpdates.settleAll(callback.database);
+      });
     }
     // 只有 audioRoot 的旧目录模式有声书行：把目录里的音频清单落进文件列表，之后播放 /
     // 同步 / 批量制卡只认存下来的顺序（幂等；要探目录，外接盘 / 网络盘可能慢，所以

@@ -6,7 +6,6 @@
 library;
 
 import 'package:fushi_engine/tts/manga_audio/manga_audio_retired.dart';
-import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -32,16 +31,19 @@ const Key kMangaRetiredReannotateKey = ValueKey<String>(
 Key mangaRetiredPageKey(MangaRetiredPage page) =>
     ValueKey<String>('manga-audio-retired-${page.key}');
 
-/// 这一节的行（节本身由演出稿页拼）。[onReannotate]：重新标注待重标的页，null = 现在不能
+/// 这一节的行（节本身由演出稿页拼）。[annotatedPages] = 演出稿里标注过的页。[onReannotate]：重新标注待重标的页，null = 现在不能
 /// （有任务在跑）；[onOpen]：点开一页旧台词。
 List<Widget> mangaRetiredRows(
-  MangaAudioScript script, {
+  MangaRetiredContent retired, {
+  required Set<int> annotatedPages,
   required VoidCallback? onReannotate,
   required ValueChanged<MangaRetiredPage> onOpen,
 }) {
-  final int awaiting = script.pagesAwaitingReannotation.length;
+  final int awaiting = retired.pagesAwaiting(annotatedPages).length;
+  MangaRetiredState stateOf(MangaRetiredPage page) =>
+      MangaRetiredContent.stateOf(page, annotatedPages);
   bool waits(MangaRetiredPage page) =>
-      script.retiredStateOf(page) == MangaRetiredState.awaitingAnnotation;
+      stateOf(page) == MangaRetiredState.awaitingAnnotation;
   return <Widget>[
     if (awaiting > 0)
       AdaptiveSettingsRow(
@@ -53,14 +55,14 @@ List<Widget> mangaRetiredRows(
         subtitleMaxLines: 3,
         onTap: onReannotate,
       ),
-    for (final MangaRetiredPage page in script.retired)
+    for (final MangaRetiredPage page in retired.pages)
       AdaptiveSettingsRow(
         key: mangaRetiredPageKey(page),
         icon: waits(page) ? FushiIcons.warning : null,
         showIcon: waits(page),
         title: mangaRetiredPageTitle(page),
         subtitle: <String>[
-          mangaRetiredStateLabel(script.retiredStateOf(page)),
+          mangaRetiredStateLabel(stateOf(page)),
           t.manga_audio_retired_lines(n: page.lines.length),
           if (page.userEditedLines > 0)
             t.manga_audio_retired_edited(n: page.userEditedLines),
@@ -74,7 +76,6 @@ List<Widget> mangaRetiredRows(
 /// 看一页旧台词；用户点了删除返回 true。
 Future<bool> showMangaRetiredPageDialog(
   BuildContext context, {
-  required MangaAudioScript script,
   required MangaRetiredPage page,
   required String Function(String speaker) speakerLabel,
 }) => showFushiConfirmDialog(

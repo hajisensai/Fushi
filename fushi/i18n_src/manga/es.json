@@ -62,6 +62,7 @@
   "manga_audio_estimate_nothing": "Todas las páginas ya están anotadas",
   "manga_audio_estimate_title": "¿Empezar a anotar?",
   "manga_audio_export_clip_no_line": "No hay ninguna línea con voz en esta página para exportar",
+  "manga_audio_external_owed": "Pages in this volume changed, but the imported manifest could not be updated (its folder is offline or read-only). Reconnect it, import it again, or generate the audio here",
   "manga_audio_failure_bad_output": "La respuesta no tenía el formato esperado",
   "manga_audio_failure_clip_missing": "El fragmento del audiolibro vinculado no está disponible",
   "manga_audio_failure_drama_registered": "El audio registrado de este volumen es una pista de drama CD / anime, que no se puede editar línea por línea. Genere primero todo el volumen para cambiar a audio sintetizado.",

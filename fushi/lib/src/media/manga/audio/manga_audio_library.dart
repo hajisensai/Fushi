@@ -81,7 +81,23 @@ Future<void> registerMangaAudio(
     bookKey: bookKey,
     cues: mangaAudioCues(bookKey, manifest),
   );
+  // 登记的都是对着现在的页表核对过的。
+  await MangaAudioPageUpdates.externalRegistered(
+    bookKey,
+    rootRegistry.toStored(manifestFile.absolute.path),
+  );
 });
+
+/// 登记着的外部清单还没跟上卷的页号（它所在的盘没接上、或目录写不进去，BUG-6339）：里面的
+/// 页号都是旧版本的，不能播、不能按句改、不能导出。接回来补上、重新导入或重新生成之后恢复。
+Future<bool> mangaExternalAudioOwed(FushiDatabase db, String bookKey) async =>
+    MangaAudioPageUpdates.owesExternal(
+      bookKey,
+      (await db.getAudiobookByBookKey(bookKey))?.alignmentPath,
+    );
+
+/// [mangaExternalAudioOwed] 时的失败码。
+const String kMangaAudioExternalOwed = 'manga_external_pages';
 
 /// 单句补回之后更新库：生成端已用 [MangaRenderManifest.replaceLine] 换好这一句并
 /// 存回清单，这里只把这一句的音频路径、时长与文本写进库，其余句子原样不动。
@@ -167,7 +183,7 @@ Future<bool> updateMangaAudioLines(
 }
 
 /// [bookKey] 登记过的漫画有声成品；没有、不是漫画格式、清单读不出来都返回 null。卷就地
-/// 更新后清单还没换到新页号（上次中断、外部清单所在的盘刚接回来）时先补做完；补不完也是
+/// 更新后清单还没换到新页号（上次中断、外部清单所在的盘刚接回来）时先补做完；补不上也是
 /// null——旧页号的清单不能拿来播（BUG-6339）。
 Future<MangaAudioRegistration?> loadMangaAudio(
   FushiDatabase db,
@@ -175,7 +191,10 @@ Future<MangaAudioRegistration?> loadMangaAudio(
 ) async {
   final AudiobookRow? row = await db.getAudiobookByBookKey(bookKey);
   if (row == null || row.alignmentFormat != kMangaAlignmentFormat) return null;
-  if (!await MangaAudioPageUpdates.settle(db, bookKey)) return null;
+  if (!await MangaAudioPageUpdates.settle(db, bookKey) ||
+      MangaAudioPageUpdates.owesExternal(bookKey, row.alignmentPath)) {
+    return null;
+  }
   final File manifestFile = File(
     rootRegistry.localPathOrEmpty(row.alignmentPath),
   );

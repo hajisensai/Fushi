@@ -62,6 +62,7 @@
   "manga_audio_estimate_nothing": "Mọi trang đều đã được chú thích",
   "manga_audio_estimate_title": "Bắt đầu chú thích?",
   "manga_audio_export_clip_no_line": "Trang này không có câu lồng tiếng nào để xuất",
+  "manga_audio_external_owed": "Pages in this volume changed, but the imported manifest could not be updated (its folder is offline or read-only). Reconnect it, import it again, or generate the audio here",
   "manga_audio_failure_bad_output": "Phản hồi không đúng định dạng mong đợi",
   "manga_audio_failure_clip_missing": "Đoạn sách nói được liên kết không khả dụng",
   "manga_audio_failure_drama_registered": "Âm thanh đã đăng ký của tập này là drama CD / track anime, không thể chỉnh từng câu. Hãy tạo toàn bộ tập trước để chuyển sang âm thanh tổng hợp.",

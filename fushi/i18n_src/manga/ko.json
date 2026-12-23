@@ -62,6 +62,7 @@
   "manga_audio_estimate_nothing": "모든 페이지에 이미 주석이 달려 있습니다",
   "manga_audio_estimate_title": "주석 작업을 시작할까요?",
   "manga_audio_export_clip_no_line": "이 페이지에는 내보낼 음성 대사가 없습니다",
+  "manga_audio_external_owed": "Pages in this volume changed, but the imported manifest could not be updated (its folder is offline or read-only). Reconnect it, import it again, or generate the audio here",
   "manga_audio_failure_bad_output": "응답이 예상한 형식이 아닙니다",
   "manga_audio_failure_clip_missing": "연결된 오디오북 클립을 사용할 수 없습니다",
   "manga_audio_failure_drama_registered": "이 권에 등록된 오디오는 드라마 CD / 애니메이션 트랙이라 줄 단위로 편집할 수 없습니다. 합성 오디오로 바꾸려면 먼저 권 전체를 생성하세요.",

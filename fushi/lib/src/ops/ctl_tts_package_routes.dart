@@ -18,6 +18,8 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart'
     show kSeriesKeyCollectionPrefix, resolveSeriesKey, seriesMemberBooks;
+import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
+    show kMangaAudioExternalOwed;
 import 'package:fushi/src/media/manga/audio/manga_audio_package_export.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_package_import.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_package_io.dart';
@@ -58,7 +60,11 @@ String? ttsMangaBusyReason(
 CtlFailure ttsMangaPackageFailure(MangaAudioPackageException e) {
   final int status = switch (e.code) {
     'not_found' => 404,
-    'busy' || 'export_running' || 'import_running' || 'plan_stale' => 409,
+    'busy' ||
+    'export_running' ||
+    'import_running' ||
+    'plan_stale' ||
+    kMangaAudioExternalOwed => 409,
     _ => 422,
   };
   final String details = e.details.isEmpty

@@ -62,6 +62,7 @@
   "manga_audio_estimate_nothing": "Semua halaman sudah dianotasi",
   "manga_audio_estimate_title": "Mulai menganotasi?",
   "manga_audio_export_clip_no_line": "Tidak ada baris bersuara di halaman ini untuk diekspor",
+  "manga_audio_external_owed": "Pages in this volume changed, but the imported manifest could not be updated (its folder is offline or read-only). Reconnect it, import it again, or generate the audio here",
   "manga_audio_failure_bad_output": "Balasan tidak dalam format yang diharapkan",
   "manga_audio_failure_clip_missing": "Klip audiobook yang ditautkan tidak tersedia",
   "manga_audio_failure_drama_registered": "Audio terdaftar volume ini adalah drama CD / trek anime, yang tidak dapat diedit per baris. Buat seluruh volume terlebih dahulu untuk beralih ke audio sintesis.",

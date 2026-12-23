@@ -62,6 +62,7 @@
   "manga_audio_estimate_nothing": "所有頁面都已標註",
   "manga_audio_estimate_title": "開始標註？",
   "manga_audio_export_clip_no_line": "這一頁沒有可匯出的配音句子",
+  "manga_audio_external_owed": "Pages in this volume changed, but the imported manifest could not be updated (its folder is offline or read-only). Reconnect it, import it again, or generate the audio here",
   "manga_audio_failure_bad_output": "回覆格式不對",
   "manga_audio_failure_clip_missing": "關聯有聲書裡的這一段取不到",
   "manga_audio_failure_drama_registered": "這一卷登記的有聲成品是廣播劇 / 動畫音軌，不能按句改。先整卷生成，換成合成成品。",

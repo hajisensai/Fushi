@@ -62,6 +62,7 @@
   "manga_audio_estimate_nothing": "Toutes les pages sont déjà annotées",
   "manga_audio_estimate_title": "Commencer l'annotation ?",
   "manga_audio_export_clip_no_line": "Aucune réplique doublée à exporter sur cette page",
+  "manga_audio_external_owed": "Pages in this volume changed, but the imported manifest could not be updated (its folder is offline or read-only). Reconnect it, import it again, or generate the audio here",
   "manga_audio_failure_bad_output": "La réponse n'était pas au format attendu",
   "manga_audio_failure_clip_missing": "L'extrait du livre audio lié n'est pas disponible",
   "manga_audio_failure_drama_registered": "L'audio enregistré pour ce volume est une piste de drama CD / anime, qui ne peut pas être modifiée réplique par réplique. Générez d'abord tout le volume pour passer à un audio synthétisé.",

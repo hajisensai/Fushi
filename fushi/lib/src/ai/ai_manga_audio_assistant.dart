@@ -33,6 +33,7 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_ledger.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_runner.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_page_update.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_retired.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_unscripted.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart';
@@ -235,6 +236,7 @@ class MangaAudioAnnotateSession {
     required this.volume,
     required this.script,
     required this.ledger,
+    required this.retired,
     required this.seriesKey,
     required this.series,
   });
@@ -243,6 +245,13 @@ class MangaAudioAnnotateSession {
   final MangaAnnotateVolume volume;
   final MangaAudioScript script;
   final MangaAnnotationLedger ledger;
+
+  /// 卷就地更新时退下来的旧台词与声音（只读；丢弃走 `discardMangaRetiredPage`）。
+  final MangaRetiredContent retired;
+
+  /// 图换过、还没重新标注的页。
+  List<int> get pagesAwaitingReannotation =>
+      retired.pagesAwaiting(script.annotatedPages);
 
   /// 所属系列；null = 不属于任何系列（角色表只存在本卷）。
   final String? seriesKey;
@@ -289,6 +298,7 @@ class MangaAudioAnnotateSession {
       volume: volume,
       script: script,
       ledger: await mangaAnnotationLedgerStoreFor(appModel).load(bookKey),
+      retired: await mangaRetiredStoreFor(appModel).load(bookKey),
       seriesKey: seriesKey,
       series: series,
     );

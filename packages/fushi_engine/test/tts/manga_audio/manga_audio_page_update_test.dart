@@ -866,7 +866,7 @@ void main() {
     }
   }, timeout: const Timeout(Duration(minutes: 5)));
 
-  test('欠着的那份外部清单已经不是登记的了：不再补，也不再动它', () async {
+  test('欠着的那份外部清单不是现在登记的：不动它；换回来再补', () async {
     final (String key, File external) = await owing();
     final String before = external.readAsStringSync();
     await AudiobookRepository(db).replaceAlignment(
@@ -876,10 +876,16 @@ void main() {
     );
     expect(await MangaAudioPageUpdates.settle(db, key), isTrue);
     expect(external.readAsStringSync(), before);
-    expect(
-      area(EngineStorageArea.ttsCast).listSync().whereType<Directory>(),
-      isEmpty,
+    // 又登记回来（撤销）：账还在，照样补。
+    await AudiobookRepository(db).replaceAlignment(
+      bookKey: key,
+      format: kMangaAlignmentFormat,
+      path: rootRegistry.toStored(external.absolute.path),
     );
+    expect(await owesExternal(key), isTrue);
+    expect(await MangaAudioPageUpdates.settle(db, key), isTrue);
+    expect(await owesExternal(key), isFalse);
+    expect((await MangaRenderManifest.load(external))!.pageCount, 3);
   });
 
   test('外部目录里碰巧同名的无关音频不覆盖、不删', () async {
@@ -1115,6 +1121,31 @@ void main() {
       <String>['0 p0b0 声1', '1 p1b0 声2', '2 p2b0 声3'],
     );
     expect((await retiredOf(key)).pages, isEmpty);
+  });
+
+  test('外部清单离线期间那一页删了又加回来：接回来后声音还在原位，不留空条目', () async {
+    final Directory drive = Directory(p.join(tmp.path, 'drive'))..createSync();
+    final File external = File(p.join(drive.path, 'manifest.json'));
+    final EpubBookRow row = await produce(
+      seeds: <int>[1, 2, 3],
+      manifestFile: external,
+    );
+    final String key = row.bookKey;
+    final Directory away = Directory('${drive.path}-away');
+    drive.renameSync(away.path);
+    imageFile('002.png').deleteSync();
+    await scan();
+    page('002.png', 2);
+    await scan();
+    away.renameSync(drive.path);
+    expect(await MangaAudioPageUpdates.settle(db, key), isTrue);
+    expect(
+      soundsOf(external, (await MangaRenderManifest.load(external))!),
+      <String>['0 p0b0 声1', '1 p1b0 声2', '2 p2b0 声3'],
+    );
+    final MangaRetiredContent left = await retiredOf(key);
+    expect(left.pages, isEmpty);
+    expect(left.audio, isEmpty);
   });
 
   test('退下来的内容与演出稿、成品目录无关：那两份整份换掉也还在', () async {

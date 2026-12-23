@@ -22,6 +22,7 @@ import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_coverage.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_retired.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_unscripted.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
@@ -47,6 +48,8 @@ import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_package_page.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_review_page.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_workbench_entry.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
+    show mangaExternalAudioOwed;
 import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_script_page.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_stores.dart';
@@ -143,6 +146,7 @@ class MangaAudioWorkbenchSnapshot {
     this.annotatedPages = 0,
     this.unscriptedPages = 0,
     this.pagesAwaitingReannotation = 0,
+    this.externalOwed = false,
     this.lineCount = 0,
     this.scriptStale = false,
     this.speakerCount = 0,
@@ -174,6 +178,9 @@ class MangaAudioWorkbenchSnapshot {
 
   /// 卷更新后图换过、还没重新标注的页数：旧台词留着，这些页暂不出声（BUG-6339）。
   final int pagesAwaitingReannotation;
+
+  /// 登记的外部清单还没跟上卷的页号（见 [mangaExternalAudioOwed]）：现在播不了。
+  final bool externalOwed;
 
   /// 要念的台词句数（[MangaAudioScript.audibleLines]）。
   final int lineCount;
@@ -256,6 +263,8 @@ Future<MangaAudioWorkbenchSnapshot> loadMangaAudioWorkbenchSnapshot(
         ? null
         : await ttsVoicingStoreFor(appModel).load(bookKey),
     hasAudio: hasAudio,
+    retired: volume.retired,
+    externalOwed: await mangaExternalAudioOwed(appModel.database, bookKey),
   );
 }
 
@@ -267,6 +276,8 @@ MangaAudioWorkbenchSnapshot mangaAudioWorkbenchSnapshotOf(
   required List<String> speakers,
   required bool stale,
   required bool hasAudio,
+  bool externalOwed = false,
+  MangaRetiredContent retired = MangaRetiredContent.none,
   CastVoiceAssignment? seriesVoices,
   MangaRenderManifest? manifest,
   CastVoicingLedger? ledger,
@@ -313,7 +324,10 @@ MangaAudioWorkbenchSnapshot mangaAudioWorkbenchSnapshotOf(
     blockCount: blocks,
     annotatedPages: script.annotatedPages.length,
     unscriptedPages: unscripted,
-    pagesAwaitingReannotation: script.pagesAwaitingReannotation.length,
+    pagesAwaitingReannotation: retired
+        .pagesAwaiting(script.annotatedPages)
+        .length,
+    externalOwed: externalOwed,
     lineCount: audible.length,
     scriptStale: stale,
     speakerCount: speakers.length,
@@ -1136,6 +1150,12 @@ class MangaAudioWorkbenchView extends StatelessWidget {
     final MangaAudioWorkbenchSnapshot s = snapshot;
     final TtsRenderJob? last = job;
     return <Widget>[
+      if (s.externalOwed)
+        FushiInlineNotice(
+          key: const ValueKey<String>('$keyPrefix-notice-external'),
+          severity: FushiNoticeSeverity.warning,
+          message: t.manga_audio_external_owed,
+        ),
       if (s.pagesAwaitingReannotation > 0)
         FushiInlineNotice(
           key: const ValueKey<String>('$keyPrefix-notice-retired'),

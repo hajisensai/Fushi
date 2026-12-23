@@ -58,6 +58,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // 有声漫画换页号没做完的卷：键是 bookKey，内容是盘上那份日志。
   '../packages/fushi_engine/lib/tts/manga_audio/manga_audio_page_update.dart#MangaAudioPageUpdates._pending':
       'bookKey of the volume',
+  // 同上，欠着换页的外部清单。
+  '../packages/fushi_engine/lib/tts/manga_audio/manga_audio_page_update.dart#MangaAudioPageUpdates._debts':
+      'bookKey of the volume',
   // 制卡裁词典样式：键是 CSS 原文 / 选择器里的词典名，只活在缓存或一张卡里。
   '../packages/fushi_anki/lib/src/anki_glossary_css.dart#GlossaryRuleCache._entries':
       'dictionary CSS source text',

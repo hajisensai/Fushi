@@ -62,6 +62,7 @@
   "manga_audio_estimate_nothing": "Elke pagina is al geannoteerd",
   "manga_audio_estimate_title": "Beginnen met annoteren?",
   "manga_audio_export_clip_no_line": "Geen ingesproken regel op deze pagina om te exporteren",
+  "manga_audio_external_owed": "Pages in this volume changed, but the imported manifest could not be updated (its folder is offline or read-only). Reconnect it, import it again, or generate the audio here",
   "manga_audio_failure_bad_output": "Het antwoord had niet het verwachte formaat",
   "manga_audio_failure_clip_missing": "De gekoppelde luisterboekclip is niet beschikbaar",
   "manga_audio_failure_drama_registered": "De geregistreerde audio van dit volume is een drama-cd / anime-track, die niet regel voor regel kan worden bewerkt. Genereer eerst het hele volume om over te schakelen op gesynthetiseerde audio.",

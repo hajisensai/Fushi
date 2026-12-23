@@ -62,6 +62,7 @@
   "manga_audio_estimate_nothing": "すべてのページに注釈が付いています",
   "manga_audio_estimate_title": "注釈付けを開始しますか？",
   "manga_audio_export_clip_no_line": "このページには書き出せるボイス付きの台詞がありません",
+  "manga_audio_external_owed": "Pages in this volume changed, but the imported manifest could not be updated (its folder is offline or read-only). Reconnect it, import it again, or generate the audio here",
   "manga_audio_failure_bad_output": "応答が想定した形式ではありませんでした",
   "manga_audio_failure_clip_missing": "リンクされたオーディオブックのクリップが利用できません",
   "manga_audio_failure_drama_registered": "この巻に登録された音声はドラマCD / アニメのトラックのため、台詞ごとに編集できません。合成音声に切り替えるには、先に巻全体を生成してください。",

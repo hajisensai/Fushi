@@ -316,7 +316,7 @@ final class MangaRetiredContent {
   );
 
   /// 换掉声音那一份：放回去的拿掉、新退下来的加上。每段声音都要有一页可归（界面按页列、按页
-  /// 丢弃），没有台词的页补一条空的；台词与声音都放回去了的页不再留。
+  /// 丢弃），没有台词的页补一条空的；台词与声音都没有了的页不再留。
   MangaRetiredContent withAudio(
     List<MangaRetiredAudio> audio, {
     required int? Function(int oldPage) slotOf,
@@ -332,7 +332,9 @@ final class MangaRetiredContent {
       audio: audio,
       pages: <MangaRetiredPage>[
         for (final MangaRetiredPage r in pages)
-          if (!r.restored || sounding.contains(r.key)) r,
+          if (sounding.contains(r.key) ||
+              (!r.restored && (r.lines.isNotEmpty || r.directive != null)))
+            r,
         for (final MangaRetiredAudio a in audio)
           if (listed.add(a.key))
             MangaRetiredPage(

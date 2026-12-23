@@ -62,6 +62,7 @@
   "manga_audio_estimate_nothing": "Все страницы уже размечены",
   "manga_audio_estimate_title": "Начать разметку?",
   "manga_audio_export_clip_no_line": "На этой странице нет озвученной реплики для экспорта",
+  "manga_audio_external_owed": "Pages in this volume changed, but the imported manifest could not be updated (its folder is offline or read-only). Reconnect it, import it again, or generate the audio here",
   "manga_audio_failure_bad_output": "Ответ не в ожидаемом формате",
   "manga_audio_failure_clip_missing": "Связанный фрагмент аудиокниги недоступен",
   "manga_audio_failure_drama_registered": "Зарегистрированное аудио этого тома — драма-CD / дорожка аниме, его нельзя редактировать по репликам. Сначала сгенерируйте весь том, чтобы перейти на синтезированное аудио.",

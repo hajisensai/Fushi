@@ -62,6 +62,7 @@
   "manga_audio_estimate_nothing": "所有页面都已标注",
   "manga_audio_estimate_title": "开始标注？",
   "manga_audio_export_clip_no_line": "这一页没有可导出的配音句子",
+  "manga_audio_external_owed": "这一卷的页变了，导入的外部清单还没跟上（它所在的文件夹读不到或不能写）。接回磁盘、重新导入，或在这里重新生成",
   "manga_audio_failure_bad_output": "回复格式不对",
   "manga_audio_failure_clip_missing": "关联有声书里的这一段取不到",
   "manga_audio_failure_drama_registered": "这一卷登记的有声成品是广播剧 / 动画音轨，不能按句改。先整卷生成，换成合成成品。",
