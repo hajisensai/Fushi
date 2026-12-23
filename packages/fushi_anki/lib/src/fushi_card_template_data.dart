@@ -1049,7 +1049,8 @@ const String kFushiCardStylingCss = r'''/*
 }
 
 .fc-hint {
-  max-width: 34em;
+  /* 34 个字宽（15px）。不写 em：折叠时本元素字号为 0，em 会把宽度算成 0、标签竖排 */
+  max-width: 510px;
   padding: 8px 16px;
   border-radius: var(--fc-radius-small);
   background: var(--fc-accent-container);

@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/video_archive.dart'
+    show VideoArchivePlan;
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
@@ -23,6 +25,60 @@ import 'package:fushi/src/utils/state_resource_scope.dart';
 ///
 /// 结构与设计系统无关：框体与勾选行都是公共组件（[showFushiConfirmDialog] /
 /// [DeleteConfirmCheckboxRow] / [FushiGroupedList]），M3E 与 Cupertino 的外观由它们各自分支。
+
+/// 归档 [plan] 到底会删什么、留什么，单条 / 批量 / 合集三个入口的确认框共用。删了就恢复不了，
+/// 所以逐项照实写：有普通视频文件、有原盘各写一段；因为同一张盘被带进来的条目全部列名，不截断
+/// （框体可滚动）；音乐库还在用、不会删的也列名。
+/// [visibility] 是页面此刻的显示口径。
+String videoArchivePlanDescription(
+  VideoArchivePlan plan, {
+  required MediaVisibility visibility,
+}) => <String>[
+  if (plan.hasFiles) t.video_archive_mode_desc,
+  if (plan.hasDiscs) t.video_archive_disc_desc,
+  if (plan.sameDisc.isNotEmpty)
+    _entryList(
+      t.video_archive_disc_companions(n: plan.sameDisc.length),
+      plan.sameDisc,
+      visibility,
+    ),
+  if (plan.musicInUse.isNotEmpty)
+    _entryList(
+      t.video_archive_music_in_use(n: plan.musicInUse.length),
+      plan.musicInUse,
+      visibility,
+    ),
+].join('\n\n');
+
+/// 合集菜单「删除文件，保留记录」的确认正文。只有普通视频时一句话就说全了；带着原盘、或有
+/// 音乐库在用的条目时接上 [videoArchivePlanDescription] 的完整说明。
+String videoArchiveCollectionMessage(
+  VideoArchivePlan plan, {
+  required String collectionName,
+  required MediaVisibility visibility,
+}) => <String>[
+  t.video_archive_confirm_message(title: collectionName),
+  if (plan.hasDiscs || plan.musicInUse.isNotEmpty)
+    videoArchivePlanDescription(plan, visibility: visibility),
+].join('\n\n');
+
+/// [heading] 下逐条列 [rows] 的片名；此刻被藏起来的作品（上锁未解锁）只报条数、不写片名。
+String _entryList(
+  String heading,
+  List<VideoBookRow> rows,
+  MediaVisibility visibility,
+) {
+  final List<VideoBookRow> shown = <VideoBookRow>[
+    for (final VideoBookRow row in rows)
+      if (!visibility.hidesVideo(row.bookUid)) row,
+  ];
+  final int locked = rows.length - shown.length;
+  return <String>[
+    heading,
+    for (final VideoBookRow row in shown) '· ${row.title}',
+    if (locked > 0) '· ${t.video_archive_locked_entries(n: locked)}',
+  ].join('\n');
+}
 
 /// 归档确认（合集菜单「删除文件，保留记录」）。返回是否把标记同步到其他设备；取消返回 null。
 /// 本机没有任何同步通道时不摆勾选（兑现不了就不摆），确认即返回 false。

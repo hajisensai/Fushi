@@ -147,8 +147,7 @@ class DalvikHandler {
                             else -> "bridge"
                         },
                     "sourceStatusCode" to sourceStatusCode,
-                    // The host opens a browser at exactly this URL with exactly this
-                    // User-Agent; cf_clearance is issued against both.
+                    // The host opens a browser at exactly this URL.
                     "challengeUrl" to challenge?.url?.toString(),
                     "userAgent" to challenge?.userAgent,
                     "code" to

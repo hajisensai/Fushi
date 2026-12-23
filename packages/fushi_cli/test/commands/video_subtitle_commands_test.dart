@@ -48,6 +48,22 @@ void main() {
       );
     });
 
+    test('--no-other-subtitles / --no-glossary：明说才进 body', () {
+      expect(
+        _build('subtitle-gen', <String>[
+          'book-1',
+          '--no-other-subtitles',
+          '--no-glossary',
+        ]).body,
+        <String, Object?>{
+          'bookUid': 'book-1',
+          'proofread': true,
+          'otherSubtitles': false,
+          'glossary': false,
+        },
+      );
+    });
+
     test('整季 + 全部选项', () {
       final CtlRequestSpec r = _build('subtitle-gen', <String>[
         '--collection',

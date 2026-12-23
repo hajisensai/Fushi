@@ -1,8 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show TargetPlatform;
+import 'package:flutter_inappwebview/flutter_inappwebview.dart'
+    show InAppWebViewSettings;
 import 'package:test/test.dart';
 import 'package:fushi/src/media/manga/cookie/manga_cookie_jar.dart';
+import 'package:fushi/src/media/manga/cookie/manga_web_view_environment.dart'
+    show browserSessionWebViewSettings;
 import 'package:fushi/src/media/novel/online/lnreader_cloudflare.dart';
 import 'package:fushi/src/media/novel/online/lnreader_fetch_bridge.dart';
 
@@ -164,7 +169,6 @@ void main() {
       'novel.site',
     );
     expect(challenge?.url.toString(), '$base/cf');
-    expect(challenge?.userAgent, 'PluginUA/1');
     expect(cloudflare.challengeFor('other.plugin'), isNull);
 
     await fetch.perform(<String, Object?>{
@@ -194,7 +198,7 @@ void main() {
 
   test('验证拿到的放行 cookie 随请求发出，会话 cookie 同名覆盖', () async {
     final LnReaderCloudflare cloudflare = await newCloudflare();
-    await cloudflare.jar.replaceForHost('127.0.0.1', const <MangaCookie>[
+    await cloudflare.jar.replaceForSite('127.0.0.1', const <MangaCookie>[
       MangaCookie(name: 'cf_clearance', value: 'solved', domain: '127.0.0.1'),
       MangaCookie(name: 'session', value: 'stale', domain: '127.0.0.1'),
     ]);
@@ -216,6 +220,53 @@ void main() {
     expect(cookie, contains('cf_clearance=solved'));
     expect(cookie, contains('session=abc'));
     expect(cookie, isNot(contains('stale')));
+  });
+
+  // BUG-6371：放行只认解题浏览器的 UA；每一跳按目标站重算，不带到别的站去。
+  test('带放行 cookie 的请求用解题浏览器的 UA，跳到别的站就换回来', () async {
+    final LnReaderCloudflare cloudflare = await newCloudflare();
+    await cloudflare.jar.replaceForSite('127.0.0.1', const <MangaCookie>[
+      MangaCookie(
+        name: 'cf_clearance',
+        value: 'solved',
+        domain: '127.0.0.1',
+        userAgent: 'WebKit/1',
+      ),
+    ]);
+    final LnReaderFetchBridge fetch = LnReaderFetchBridge(
+      clientFactory: HttpClient.new,
+      isBlockedHost: (String _) => false,
+      isBlockedAddress: (InternetAddress _) => false,
+      cloudflare: cloudflare,
+    );
+    addTearDown(fetch.close);
+    await fetch.perform(<String, Object?>{
+      'url': '$base/redirect-local',
+      'headers': <String, Object?>{'User-Agent': 'PluginUA/1'},
+    });
+    expect(seenHeaders.map((HttpHeaders h) => h.value('user-agent')), <String>[
+      'WebKit/1',
+      'PluginUA/1',
+    ]);
+    expect(seenHeaders.last.value('cookie'), isNull);
+  });
+
+  test('插件自带 Cookie 时 UA 也照插件的，不掺浏览器的', () async {
+    final LnReaderCloudflare cloudflare = await newCloudflare();
+    await cloudflare.jar.replaceForSite('127.0.0.1', const <MangaCookie>[
+      MangaCookie(
+        name: 'cf_clearance',
+        value: 'solved',
+        domain: '127.0.0.1',
+        userAgent: 'WebKit/1',
+      ),
+    ]);
+    await cloudflareBridge(cloudflare).perform(<String, Object?>{
+      'url': '$base/echo',
+      'headers': <String, Object?>{'Cookie': 'a=b', 'User-Agent': 'PluginUA/1'},
+    });
+    expect(seenHeaders.last.value('cookie'), 'a=b');
+    expect(seenHeaders.last.value('user-agent'), 'PluginUA/1');
   });
 
   // 审查（PR #2986）：桥曾把 Set-Cookie 另存进程内、且同名优先于 jar。「从浏览器
@@ -240,18 +291,76 @@ void main() {
     expect(seenHeaders.last.value('cookie'), 'session=signed-in');
   });
 
-  test('解题页 replaceForHost 换掉的放行 cookie 同样立刻生效', () async {
+  test('验证页换掉的放行 cookie 立刻生效，桥里已有的会话照旧', () async {
     final LnReaderCloudflare cloudflare = await newCloudflare();
     final LnReaderFetchBridge fetch = cloudflareBridge(cloudflare);
-    await cloudflare.jar.replaceForHost('127.0.0.1', const <MangaCookie>[
+    await cloudflare.jar.replaceForSite('127.0.0.1', const <MangaCookie>[
       MangaCookie(name: 'cf_clearance', value: 'old', domain: '127.0.0.1'),
     ]);
     await fetch.perform(<String, Object?>{'url': '$base/login'});
-    await cloudflare.jar.replaceForHost('127.0.0.1', const <MangaCookie>[
-      MangaCookie(name: 'cf_clearance', value: 'new', domain: '127.0.0.1'),
-    ]);
+    await cloudflare.jar.recordBrowserVerification(
+      Uri.parse(base),
+      userAgent: 'WebKit/1',
+      cookies: const <MangaCookie>[
+        MangaCookie(name: 'cf_clearance', value: 'new', domain: '127.0.0.1'),
+      ],
+    );
     await fetch.perform(<String, Object?>{'url': '$base/echo'});
-    expect(seenHeaders.last.value('cookie'), 'cf_clearance=new');
+    expect(
+      seenHeaders.last.value('cookie')!.split('; '),
+      unorderedEquals(<String>['session=abc', 'cf_clearance=new']),
+    );
+  });
+
+  // BUG-6371：站点只嫌请求方的 UA、对浏览器不出挑战，没有放行 cookie 可带。
+  test('浏览器被直接放行：重试改用它的 UA，插件自选 UA / 自带 Cookie 也一样', () async {
+    final LnReaderCloudflare cloudflare = await newCloudflare();
+    await cloudflare.jar.recordBrowserVerification(
+      Uri.parse(base),
+      userAgent: 'WebKit/1',
+      cookies: const <MangaCookie>[],
+    );
+    await cloudflareBridge(cloudflare).perform(<String, Object?>{
+      'url': '$base/echo',
+      'headers': <String, Object?>{'Cookie': 'a=b', 'User-Agent': 'PluginUA/1'},
+    });
+    expect(seenHeaders.last.value('user-agent'), 'WebKit/1');
+    expect(
+      lnReaderImageHeaders(
+        uri: Uri.parse('$base/cover.jpg'),
+        cloudflare: cloudflare,
+      )['User-Agent'],
+      'WebKit/1',
+    );
+  });
+
+  // 小说源登录页在手机上用同引擎的桌面版 UA：导出的 cookie 带着它走，没指定 UA 的
+  // 插件仍拿到桌面版页面。
+  test('Android 登录后，未指定 UA 的插件请求仍是桌面版 UA', () async {
+    final InAppWebViewSettings settings = await browserSessionWebViewSettings(
+      platform: TargetPlatform.android,
+      defaultUserAgentReader: () async =>
+          'Mozilla/5.0 (Linux; Android 15; Pixel 9 Build/X; wv) '
+          'AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 '
+          'Chrome/140.0.7339.51 Mobile Safari/537.36',
+    );
+    final LnReaderCloudflare cloudflare = await newCloudflare();
+    await cloudflare.jar.replaceForSite('127.0.0.1', <MangaCookie>[
+      MangaCookie(
+        name: 'session',
+        value: 'signed-in',
+        domain: '127.0.0.1',
+        userAgent: settings.userAgent,
+      ),
+    ]);
+    await cloudflareBridge(
+      cloudflare,
+    ).perform(<String, Object?>{'url': '$base/echo'});
+    final String sent = seenHeaders.last.value('user-agent')!;
+    expect(sent, contains('Chrome/140.0.7339.51'), reason: '不冒充别的引擎版本');
+    expect(sent, isNot(contains('Mobile')));
+    expect(sent, isNot(contains('wv')));
+    expect(sent, isNot(contains('Android')));
   });
 
   test('站点下发 / 轮转的会话 cookie 落进持久 jar，重启（新桥 + 新 jar 实例）后仍带', () async {

@@ -208,13 +208,17 @@ import 'package:fushi/src/media/video/subtitle/subtitle_generate_link.dart'
     show VideoSubtitleGenerateLaunch;
 import 'package:fushi/src/media/video/subtitle/video_stream_subtitle_audio_panel.dart'
     show VideoStreamSubtitleAudioPanel;
+import 'package:fushi/src/media/video/subtitle/subtitle_edit_export.dart'
+    show saveSubtitleSrt, subtitleTimelineToSrt;
 import 'package:fushi/src/media/video/subtitle/video_subtitle_studio_page.dart'
     show
         VideoSubtitleStudioActions,
         VideoSubtitleStudioAiReference,
         VideoSubtitleStudioFramesProblem,
         VideoSubtitleStudioNotice,
+        VideoSubtitleStudioPlayback,
         VideoSubtitleStudioReference,
+        VideoSubtitleStudioTask,
         openVideoSubtitleStudioPage,
         videoSubtitleStudioEvidenceTrack;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_evidence.dart'
@@ -257,6 +261,7 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_p
     show VideoSubtitleEpisodeResult;
 import 'package:fushi/src/media/audiobook/audiobook_auto_transcribe.dart'
     show AppAudiobookTranscriber;
+import 'package:fushi/src/media/video/subtitle_cue_editor.dart';
 import 'package:fushi/src/media/video/subtitle_embedded_fonts.dart';
 import 'package:fushi/src/media/video/subtitle_retiming_service.dart';
 import 'package:fushi/src/media/video/video_display_claim.dart';
@@ -2852,6 +2857,15 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 页面不再各记一个「是不是我停的」布尔量。
   late final _VideoPlaybackHoldTarget _playbackHoldTarget =
       _VideoPlaybackHoldTarget(this);
+
+  /// 手改单条字幕的唯一写入口（字幕列表行菜单与字幕工作台共用一条队列）。
+  late final SubtitleCueEditor _cueEditor = SubtitleCueEditor(
+    database: _appModel.database,
+    currentKeys: () => _subtitleTextOverrideKeys,
+    onWritten: _onSubtitleCueWritten,
+    onFailed: _onSubtitleCueWriteFailed,
+  );
+
   late final PlaybackHoldSet _playbackHolds = PlaybackHoldSet(
     _playbackHoldTarget,
     stopBorrowed: _playbackHoldTarget.stopPreview,
@@ -4136,6 +4150,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _currentSubtitleSourceValue = value;
     unawaited(_refreshPrimarySubtitleAlignment(value));
     // 手改字幕的覆盖层按「视频 + 字幕源」存：源一变就换成那一份（同上，挂在写入点）。
+    _bindSubtitleCueLayer();
     unawaited(_reloadSubtitleCueOverrides());
   }
 
@@ -7763,6 +7778,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     controller.onCuesReplaced = (List<AudioCue> cues) {
       // 换上了一份新字幕（换集 / 重载 / 换源）：按此刻的「视频 + 字幕源」重读手改
       // 覆盖。字幕源指针常在 setCues 之后才写，那次写入会再触发一次，序号只认最后一次。
+      _bindSubtitleCueLayer(controller);
       unawaited(_reloadSubtitleCueOverrides());
     };
     controller.onEmbeddedSubtitleAutoLoadPending =

@@ -787,7 +787,7 @@ class MangaReadAloudSupport implements MangaReadAloudHost {
       }
       // 查词按住的标记作废：用户已经明确要从这句播。
       _lookupPause.drop();
-      unawaited(driver.playFromLine(line));
+      unawaited(driver.playFromLine(line, automatic: false));
       return true;
     }
     final MangaReadAloudController? c = controller;
@@ -1009,7 +1009,7 @@ class _DriverLookupPausable implements MangaLookupPausable {
             pageIndex: sentence.pageIndex,
             blocks: sentence.blocks,
           );
-    unawaited(_d.playFromLine(line));
+    unawaited(_d.playFromLine(line, automatic: true));
   }
 }
 

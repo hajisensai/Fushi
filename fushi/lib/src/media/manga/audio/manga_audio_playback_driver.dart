@@ -39,6 +39,8 @@ abstract interface class MangaAudioPlayerPort implements Listenable {
   /// 有显式跳转在途（已发出、播放器还没回报落地或失败）。
   bool get seekInFlight;
   bool get isPlaying;
+
+  /// 用户选定的倍速（不是重听期间临时的 1×）。
   double get speed;
 
   /// 音量（0.0–2.0，1.0 = 100%）。
@@ -46,7 +48,10 @@ abstract interface class MangaAudioPlayerPort implements Listenable {
   @startsPlayback
   Future<void> play();
   Future<void> pause();
-  Future<void> seekMs(int ms);
+
+  /// [automatic]：不是读者自己挪的（查词后从句首重播、纯听跳过空白），只有读者主动
+  /// 往回跳才按原速重听（见 `AudiobookPlayerController.skipToCue`）。
+  Future<void> seekMs(int ms, {required bool automatic});
   Future<void> setSpeed(double speed);
 
   /// 改音量（生产端按书持久化，与有声书同一个按书音量）。
@@ -205,12 +210,13 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
 
   /// 从第 [lineIndex] 句句首接着播（查词后从句首重播，BUG-4909）；为 null 时从当前句
   /// 句首——停在句间停顿 / 页停留里就是本页刚读过的那句，本页还没读到句子则原地播，
-  /// 不为「重播」把读者拉回上一页。
+  /// 不为「重播」把读者拉回上一页。[automatic]：查词关掉后替读者重播的（见
+  /// [MangaAudioPlayerPort.seekMs]）；读者自己点「从本句播放」为 false。
   @startsPlayback
-  Future<void> playFromLine(int? lineIndex) async {
+  Future<void> playFromLine(int? lineIndex, {required bool automatic}) async {
     final int? target = lineIndex ?? _currentLineOnPage();
     if (target != null && target >= 0 && target < manifest.lines.length) {
-      await _seek(plan.lineStartMs(target));
+      await _seek(plan.lineStartMs(target), automatic: automatic);
     }
     if (_disposed) return;
     await _player.play();
@@ -247,9 +253,9 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
 
   /// 显式跳转（翻页重定位 / 上下句 / 拖进度）。在途记账归播放器（端口的
   /// [MangaAudioPlayerPort.seekInFlight]），落地后按新位置重新同步。
-  Future<void> _seek(int ms) async {
+  Future<void> _seek(int ms, {bool automatic = false}) async {
     _skippedFrom = -1;
-    await _player.seekMs(ms);
+    await _player.seekMs(ms, automatic: automatic);
     _sync();
   }
 
@@ -274,7 +280,7 @@ class MangaAudioPlaybackDriver extends ChangeNotifier
       if (target != null) {
         if (_skippedFrom != index) {
           _skippedFrom = index;
-          unawaited(_player.seekMs(target));
+          unawaited(_player.seekMs(target, automatic: true));
         }
         return;
       }

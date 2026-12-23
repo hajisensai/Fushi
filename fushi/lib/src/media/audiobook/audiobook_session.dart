@@ -58,6 +58,7 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
     required Duration Function() studyIdleTimeout,
     int Function() audioJumpThresholdSec = _defaultAudioJumpThresholdSec,
     int Function() imagePauseSec = _defaultImagePauseSec,
+    bool Function() relistenAtNormalSpeed = _defaultRelistenAtNormalSpeed,
     bool Function() pauseOnLookup = _defaultLookupSwitchOff,
     bool Function() restartSentenceAfterLookup = _defaultLookupSwitchOff,
     MediaSessionSeat? mediaSeat,
@@ -67,6 +68,7 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
        _presence = PresencePlaybackReporter(hub: presenceHub),
        _audioJumpThresholdSec = audioJumpThresholdSec,
        _imagePauseSec = imagePauseSec,
+       _relistenAtNormalSpeed = relistenAtNormalSpeed,
        _pauseOnLookup = pauseOnLookup,
        _restartSentenceAfterLookup = restartSentenceAfterLookup,
        _audioHandlerGetter = audioHandler,
@@ -161,6 +163,11 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
 
   static int _defaultAudioJumpThresholdSec() =>
       kAudiobookJumpThresholdSecDefault;
+
+  /// 「往回跳时用原速重听」（设置项 `listening.relisten_normal_speed`），同样现读。
+  final bool Function() _relistenAtNormalSpeed;
+
+  static bool _defaultRelistenAtNormalSpeed() => false;
 
   /// 「图片暂停」秒数（全局设置 `listening.image_pause`，拍板台 SKqOPc00k6：所有书
   /// 共用）。闭包注入、每次停留现读：改设置对正在播的会话立即生效，不用重开书。
@@ -480,7 +487,8 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
 
     final AudiobookPlayerController controller = AudiobookPlayerController()
       ..audioJumpThresholdSec = _audioJumpThresholdSec
-      ..imagePauseSecReader = _imagePauseSec;
+      ..imagePauseSecReader = _imagePauseSec
+      ..relistenAtNormalSpeed = _relistenAtNormalSpeed;
     // BUG-2330：全书 cue 必须在 load **之前**灌进去——load 恢复保存位置时要靠
     // cue 推出的各文件时长把全书毫秒拆成（文件下标, 文件内偏移），否则多文件书
     // 只能裸 seek 进文件 0。setAllBookCues 不碰播放器，提前调无副作用；按位置解析
@@ -933,7 +941,8 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
       // 全书轴，与 totalDuration 同一时基。
       position: () => _displayPosition(controller.globalPosition),
       duration: () => controller.totalDuration,
-      speed: () => controller.speed,
+      // 对方按墙钟外推进度：要声音实际走的速度。
+      speed: () => controller.actualSpeed,
     );
   }
 
@@ -1046,7 +1055,8 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
       playing: controller.isPlaying,
       // 文件内位置，与 duration 同一时基。
       position: _displayPosition(controller.currentFilePosition),
-      speed: controller.speed,
+      // 系统按它外推进度条：要声音实际走的速度。
+      speed: controller.actualSpeed,
       duration: controller.duration,
       minimal: !full,
     );

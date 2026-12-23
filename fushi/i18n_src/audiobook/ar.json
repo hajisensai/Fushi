@@ -91,6 +91,8 @@
   "audiobook_play_from_selection_no_cue": "لا يوجد صوت لهذه الجملة",
   "audiobook_reference_original": "الإشارة إلى الملفات الأصلية",
   "audiobook_reference_original_desc": "أبقِ الصوت في مكانه وشغّله من مساره الأصلي؛ سيتعطل الكتاب إذا تم نقل الملف أو حذفه.",
+  "audiobook_relisten_normal_speed": "Normal speed when jumping back",
+  "audiobook_relisten_normal_speed_hint": "When playing faster than 1×, jumping back a short way plays at 1× until you reach where you were, then your speed returns",
   "audiobook_relocate": "نقل الملف",
   "audiobook_relocate_count_changed_message": "كان لهذا الكتاب ${expected} ملفات صوتية واخترت ${picked}. تمتد الترجمة عبر الملفات بالتتابع، لذا تبقى متزامنة فقط إذا كان مجموع مدة الملفات المدمجة أو المقسّمة هو نفسه",
   "audiobook_relocate_count_changed_title": "هل تستخدم عددًا مختلفًا من الملفات؟",

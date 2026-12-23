@@ -878,8 +878,9 @@ gboolean InAppBrowser::OnDrawingAreaButtonPress(GtkWidget* widget, GdkEventButto
       button = static_cast<int>(event->button);
   }
 
-  browser->webView_->SetCursorPos(event->x, event->y);
-  browser->webView_->SetPointerButton(1, button, 1);  // Down
+  const uint32_t modifiers = static_cast<uint32_t>(ConvertGdkModifiersToWpe(event->state));
+  browser->webView_->SetCursorPos(event->x, event->y, modifiers);
+  browser->webView_->SetPointerButton(1, button, 1, modifiers);  // Down
   return TRUE;
 }
 
@@ -905,8 +906,9 @@ gboolean InAppBrowser::OnDrawingAreaButtonRelease(GtkWidget* widget, GdkEventBut
       button = static_cast<int>(event->button);
   }
 
-  browser->webView_->SetCursorPos(event->x, event->y);
-  browser->webView_->SetPointerButton(4, button, 1);  // Up
+  const uint32_t modifiers = static_cast<uint32_t>(ConvertGdkModifiersToWpe(event->state));
+  browser->webView_->SetCursorPos(event->x, event->y, modifiers);
+  browser->webView_->SetPointerButton(4, button, 1, modifiers);  // Up
   return TRUE;
 }
 
@@ -917,8 +919,9 @@ gboolean InAppBrowser::OnDrawingAreaMotionNotify(GtkWidget* widget, GdkEventMoti
     return FALSE;
   }
 
-  browser->webView_->SetCursorPos(event->x, event->y);
-  browser->webView_->SetPointerButton(5, 0, 0);  // Update (motion)
+  const uint32_t modifiers = static_cast<uint32_t>(ConvertGdkModifiersToWpe(event->state));
+  browser->webView_->SetCursorPos(event->x, event->y, modifiers);
+  browser->webView_->SetPointerButton(5, 0, 0, modifiers);  // Update (motion)
   return TRUE;
 }
 
@@ -953,7 +956,8 @@ gboolean InAppBrowser::OnDrawingAreaScroll(GtkWidget* widget, GdkEventScroll* ev
     }
   }
 
-  browser->webView_->SetScrollDelta(dx, dy);
+  browser->webView_->SetScrollDelta(
+      dx, dy, static_cast<uint32_t>(ConvertGdkModifiersToWpe(event->state)));
   return TRUE;
 }
 

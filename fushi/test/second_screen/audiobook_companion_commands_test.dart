@@ -83,7 +83,7 @@ void main() {
     });
 
     expect(skips, <int>[-1, 1]);
-    expect(c.speed, closeTo(1.25, 0.001));
+    expect(c.selectedSpeed, closeTo(1.25, 0.001));
   });
 }
 

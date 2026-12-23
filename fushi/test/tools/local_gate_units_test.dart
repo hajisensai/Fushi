@@ -286,6 +286,36 @@ void main() {
       expect(parseFullSuitePattern('pattern=\'^(x)\''), isNull);
     });
 
+    test('tests every package exactly when the hosted plan does', () {
+      final RegExp? all = parseAllPackagesPattern(mainYml);
+      expect(all, isNotNull, reason: 'main.yml 的 all_packages 行解析不到');
+      bool every(String path, {bool full = false}) => hostedTestsEveryPackage(
+        full: full,
+        changed: <String>['fushi/lib/a.dart', path],
+        allPackages: all,
+      );
+      for (final String path in <String>[
+        'fushi/android/app/src/main/java/app/fushi/reader/AnkiUris.java',
+        'tool/native_libs.sh',
+        'ci/ios_sdk.py',
+      ]) {
+        expect(every(path), isTrue, reason: path);
+      }
+      expect(every('packages/fushi_core/lib/a.dart'), isFalse);
+      expect(every('fushi/tool/dist_test/worker_run.sh'), isFalse);
+      expect(every('fushi/lib/b.dart', full: true), isTrue);
+      // A commit whose main.yml has no such rule: only a full run has them all.
+      expect(parseAllPackagesPattern('jobs: {}'), isNull);
+      expect(
+        hostedTestsEveryPackage(
+          full: false,
+          changed: <String>['tool/bug.dart'],
+          allPackages: null,
+        ),
+        isFalse,
+      );
+    });
+
     test('hostedFullReason follows the plan step rule by rule', () {
       final RegExp pattern = RegExp(r'^(fushi/tool/|native/)');
       String? reason({

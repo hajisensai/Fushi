@@ -875,6 +875,20 @@ void main() {
     expect(await recordedFrames('f3', images: true, frames: false), isFalse);
   });
 
+  test('otherSubtitles / glossary：默认都用，明说 false 才关；能力位告诉提交方认这两个参数', () async {
+    final VideoSubtitleJobParams plain = VideoSubtitleJobParams.parse(
+      const <String, Object?>{},
+    );
+    expect(plain.otherSubtitles, isTrue);
+    expect(plain.useGlossary, isTrue);
+    final VideoSubtitleJobParams off = VideoSubtitleJobParams.parse(
+      const <String, Object?>{'otherSubtitles': false, 'glossary': false},
+    );
+    expect(off.otherSubtitles, isFalse);
+    expect(off.useGlossary, isFalse);
+    expect((await runner().capability())['acceptsReferenceToggles'], isTrue);
+  });
+
   test('audioTrack：交给管线按播放器当前音轨识别；不给按语言挑', () async {
     final Directory lib = Directory(p.join(tmp.path, 'lib', 'Show'))
       ..createSync(recursive: true);

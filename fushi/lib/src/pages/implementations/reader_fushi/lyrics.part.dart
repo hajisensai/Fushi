@@ -704,7 +704,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       // 查词临时暂停 + 关弹窗后恢复在途（播放器异步起播）都算「按住」：这期间覆盖层
       // 布局冻结（awLXfD49Ep / M8YDOqJ5Bm）。
       playbackHeldForLookup: _audiobook.playbackHeldForLookup,
-      speed: ctrl.speed,
+      speed: ctrl.selectedSpeed,
       lyricsMasked: ReaderFushiSource.instance.lyricsBlur,
       clock: _ReaderLyricsClock(this),
       // 跳转记录的 ↶ / ↷：覆盖层顶栏右侧最前（覆盖层本身就是常驻 chrome）。
@@ -833,7 +833,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     await _studyClock.whilePaused(
       () => showLyricsSpeedPanel(
         anchorContext: anchor.context,
-        speed: ctrl.speed,
+        speed: ctrl.selectedSpeed,
         onChanged: (double speed) => unawaited(ctrl.setSpeed(speed)),
       ),
     );
@@ -1017,9 +1017,13 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       case ShortcutAction.audiobookSeekForward:
         unawaited(ctrl.seekRelative(10));
       case ShortcutAction.audiobookSpeedUp:
-        unawaited(ctrl.setSpeed(AudiobookSpeedSlider.snap(ctrl.speed + 0.1)));
+        unawaited(
+          ctrl.setSpeed(AudiobookSpeedSlider.snap(ctrl.selectedSpeed + 0.1)),
+        );
       case ShortcutAction.audiobookSpeedDown:
-        unawaited(ctrl.setSpeed(AudiobookSpeedSlider.snap(ctrl.speed - 0.1)));
+        unawaited(
+          ctrl.setSpeed(AudiobookSpeedSlider.snap(ctrl.selectedSpeed - 0.1)),
+        );
       case ShortcutAction.audiobookToggleLyricsMode:
         unawaited(_toggleLyricsMode());
       case ShortcutAction.audiobookToggleLyricsMask:
@@ -1329,7 +1333,9 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     final int posMs =
         globalMs - controller.delayMs.value - controller.globalMsOfCue(cue);
     final double fraction = (posMs / durMs).clamp(0.0, 1.0);
-    final double ratePerSec = playing ? controller.speed * 1000 / durMs : 0;
+    final double ratePerSec = playing
+        ? controller.actualSpeed * 1000 / durMs
+        : 0;
     _evalLyrics(
       lyrics,
       LyricsModeHtml.overlaySyncScript(

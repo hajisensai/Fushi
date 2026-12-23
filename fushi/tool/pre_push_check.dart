@@ -98,6 +98,7 @@ import 'dart:io';
 import 'ci_config_candidates.dart' show selectCiConfigGuards;
 import 'sched/sched_client.dart';
 import 'sched/sched_entry.dart';
+import 'test_flow/app_test_selector.dart';
 import 'test_flow/ci_workflows.dart';
 import 'test_flow/flutter_sdk_executables.dart';
 import 'test_flow/git_changed_paths.dart';
@@ -120,10 +121,7 @@ import 'tests_for_changes.dart'
     show
         RepoFs,
         TestTriggerFace,
-        buildReferenceIndex,
-        changeTriggersReference,
-        extractRepoPathReferences,
-        globToRegExp,
+        gitTrackedFiles,
         locateRepoRoot,
         normalizeChangedPath;
 
@@ -426,65 +424,25 @@ Future<void> main(List<String> args) async {
       : localGatesDue(changed, workflows);
 
   // ---- selection ----------------------------------------------------------
-  final Map<String, String> testSources = <String, String>{};
-  final Map<String, TestTriggerFace> index = buildReferenceIndex(
-    fs,
-    onTest: (String path, String source) => testSources[path] = source,
-  );
   // Budget mode (default) keeps the local run to a few minutes; --wide uses
   // tests_for_changes' full rule (siblings + any-size directories, all import
   // hubs), which on real PRs selected 600-1500 test files.
   final bool wide = args.contains('--wide');
-  // --quick: guards only (scan scope + exact path + via-helper + changed tests), no
+  // --quick: guards only (scan scope + exact path + via-helper + by name + changed tests), no
   // import expansion -- for iterating; run the default mode before pushing.
   final bool quick = args.contains('--quick');
   final int maxDirFiles = _intArg(args, '--max-dir-files=', 60);
   final int hubLimit = _intArg(args, '--hub-limit=', 40);
-  final Map<String, int> dirFiles = <String, int>{};
-  int dirFileCount(String rel) => dirFiles.putIfAbsent(
-    rel,
-    () => Directory(
-      '$root/$rel',
-    ).listSync(recursive: true, followLinks: false).whereType<File>().length,
+  // The rules live in test_flow/app_test_selector.dart, shared with the guard
+  // that decides what may leave the full suite.
+  final AppTestSelector selector = AppTestSelector(
+    fs,
+    candidates: changed,
+    tracked: gitTrackedFiles(root),
+    maxDirFiles: maxDirFiles,
   );
-  bool triggers(String c, String ref) => wide
-      ? changeTriggersReference(c, ref, fs)
-      : budgetTrigger(
-          c,
-          ref,
-          isDirectory: fs.isDirectory,
-          dirFileCount: dirFileCount,
-          maxDirFiles: maxDirFiles,
-        );
-  // Path literals go through the budget rule; a declared scan scope
-  // (`// tests-for-changes: <glob>` in the test or a helper it imports
-  // relatively) always triggers: that is how a directory-enumerating guard is
-  // selected whatever tree it scans. Which guards must declare is enforced by
-  // test/tools/scan_scope_declaration_guard_test.dart (2026-12-02: the
-  // hand-kept batch table in docs/agent/fast-workflow.md missed
-  // regex_declaration_body_guard_test, which scans test/, so a PR that only
-  // added a test file did not select it).
-  final Map<String, Set<String>> byPath = <String, Set<String>>{};
-  final Map<String, Set<String>> byScope = <String, Set<String>>{};
-  final Map<String, bool> triggeredScopes = <String, bool>{};
-  for (final MapEntry<String, TestTriggerFace> e in index.entries) {
-    final Set<String> refs = e.value.triggeringPaths;
-    for (final String c in changed) {
-      for (final String ref in refs) {
-        if (triggers(c, ref)) {
-          byPath.putIfAbsent(e.key, () => <String>{}).add(ref);
-        }
-      }
-    }
-    for (final String g in e.value.declaredGlobs) {
-      if (triggeredScopes.putIfAbsent(
-        g,
-        () => changed.any(globToRegExp(g).hasMatch),
-      )) {
-        byScope.putIfAbsent(e.key, () => <String>{}).add(g);
-      }
-    }
-  }
+  final Map<String, String> testSources = selector.testSources;
+  final Map<String, TestTriggerFace> index = selector.index;
   final int scopeDeclared = index.values
       .where((TestTriggerFace f) => f.declaredGlobs.isNotEmpty)
       .length;
@@ -506,42 +464,12 @@ Future<void> main(List<String> args) async {
             : null,
       ),
   };
-  final ({Set<String> tests, Set<String> hubs}) impact = indexedImpactTests(
-    changed: changed,
-    testSources: testSources,
+  final AppTestSelection selected = selector.select(
+    changed,
     importKeys: quick ? <String>{} : importKeys,
     hubLimit: wide ? testSources.length : hubLimit,
+    wide: wide,
   );
-  final Set<String> byImport = impact.tests;
-  // One hop through shared test helpers: many guards read their target via a
-  // corpus helper (e.g. test/pages/video_fushi_page_source_corpus.dart), so the
-  // path literal lives in the helper, not the test, and tests_for_changes'
-  // per-test index cannot see it (replay of 36 regression PRs missed
-  // video_orientation_fullscreen_guard_test this way).
-  final Set<String> triggeredHelpers = <String>{};
-  for (final FileSystemEntity e in Directory(
-    '$root/fushi/test',
-  ).listSync(recursive: true, followLinks: false)) {
-    final String path = e.path.replaceAll('\\', '/');
-    if (e is! File || !path.endsWith('.dart') || path.endsWith('_test.dart')) {
-      continue;
-    }
-    final Set<String> refs = extractRepoPathReferences(
-      e.readAsStringSync(),
-      fs,
-    );
-    if (changed.any((String c) => refs.any((String r) => triggers(c, r)))) {
-      triggeredHelpers.add(path.split('/').last);
-    }
-  }
-  final Set<String> byHelper = <String>{
-    for (final MapEntry<String, String> t in testSources.entries)
-      if (triggeredHelpers.any(
-        (String h) => t.value.contains("/$h'") || t.value.contains("'$h'"),
-      ))
-        t.key,
-  };
-
   // ci-config-gate's guard tests: the app tests its step greps for (the
   // pattern is read from the step, so there is one copy of it).
   final Set<String> byCiConfig = <String>{};
@@ -567,10 +495,7 @@ Future<void> main(List<String> args) async {
     }
   }
   final List<String> allAppTests = <String>{
-    ...byScope.keys.where(testSources.containsKey),
-    ...byPath.keys.where(testSources.containsKey),
-    ...byHelper,
-    ...byImport,
+    ...selected.all,
     ...byCiConfig,
   }.toList()..sort();
   final List<String> appTests = fileShard == null
@@ -618,9 +543,11 @@ Future<void> main(List<String> args) async {
     )
     ..writeln(
       '  app tests: ${appTests.length} = '
-      '${byScope.length} scan-scope + ${byPath.length} path-literal'
-      ' + ${byHelper.length} via-helper'
-      ' + ${byImport.length} import-impact'
+      '${selected.byScope.length} scan-scope'
+      ' + ${selected.byPath.length} path-literal'
+      ' + ${selected.byHelper.length} via-helper'
+      ' + ${selected.byName.length} by-name'
+      ' + ${selected.byImport.length} import-impact'
       ' + ${byCiConfig.length} ci-config guards '
       '(deduplicated)'
       '${fileShard == null ? '' : ' [shard ${fileShard.index}/${fileShard.total} of ${allAppTests.length}]'}',
@@ -630,10 +557,10 @@ Future<void> main(List<String> args) async {
       '${scheduled.isEmpty ? '-' : scheduled.map((LocalGate g) => g.name).join(', ')}',
     )
     ..writeln(
-      impact.hubs.isEmpty
+      selected.hubs.isEmpty
           ? '  import hubs skipped: -'
           : '  import hubs skipped (imported by >$hubLimit tests; the sharded CI '
-                'suite covers their importers): ${impact.hubs.join(', ')}',
+                'suite covers their importers): ${selected.hubs.join(', ')}',
     )
     ..writeln(
       '  package tests: ${packages.isEmpty ? '-' : packages.join(', ')}',
@@ -658,10 +585,11 @@ Future<void> main(List<String> args) async {
   if (listOnly) {
     for (final String t in appTests) {
       final List<String> why = <String>[
-        if (byScope.containsKey(t)) 'scope',
-        if (byPath.containsKey(t)) 'path',
-        if (byHelper.contains(t)) 'helper',
-        if (byImport.contains(t)) 'import',
+        if (selected.byScope.containsKey(t)) 'scope',
+        if (selected.byPath.containsKey(t)) 'path',
+        if (selected.byHelper.contains(t)) 'helper',
+        if (selected.byName.containsKey(t)) 'name',
+        if (selected.byImport.contains(t)) 'import',
         if (byCiConfig.contains(t)) 'ci-config',
       ];
       stdout.writeln('  $t  [${why.join(',')}]');

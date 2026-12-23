@@ -2538,7 +2538,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
       listenable: ctrl,
       builder: (context, _) {
         final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-        final double current = ctrl.speed;
+        final double current = ctrl.selectedSpeed;
         final String readout = AudiobookSpeedSlider.format(current);
         return AdaptiveSettingsRow(
           title: '${t.playback_speed} ($readout)',

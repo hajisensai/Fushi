@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart' show platformPathKey;
+import 'package:fushi_engine/media/video/disc/disc_format.dart'
+    show discRootForStreamFilePath;
 
 /// 释放原生媒体文件句柄的回调（TODO-1212）。返回的 Future 完成即视为该来源的底层
 /// 播放器（media_kit / libmpv 等）已放掉它持有的媒体文件句柄。
@@ -86,7 +88,13 @@ class MediaHandleRegistry {
   Future<void> releaseHolding(Iterable<String> paths) async {
     final Set<String> keys = <String>{
       for (final String path in paths)
-        if (path.trim().isNotEmpty) platformPathKey(path),
+        if (path.trim().isNotEmpty) ...<String>[
+          platformPathKey(path),
+          // 播原盘的 owner 登记的是盘根（它同时握着好几个码流文件）：删盘里的一个码流
+          // 也要先让它放手。
+          if (discRootForStreamFilePath(path) case final String root)
+            platformPathKey(root),
+        ],
     };
     if (keys.isEmpty) return;
     final List<MediaHandleReleaseCallback> matched =

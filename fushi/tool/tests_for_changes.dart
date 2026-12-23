@@ -64,6 +64,7 @@
 //
 // ignore_for_file: avoid_print
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'test_flow/git_changed_paths.dart';
@@ -164,12 +165,27 @@ class RepoFs {
   );
 
   /// 仓库根下的一级目录名（含 `.github`）。**运行时枚举，不硬编码。**
-  Set<RepoPath> topLevelDirs() => _topLevelCache ??= root
-      .listSync(followLinks: false)
-      .whereType<Directory>()
-      .map((Directory d) => d.path.replaceAll('\\', '/').split('/').last)
-      .where((String name) => name != '.git')
-      .toSet();
+  Set<RepoPath> topLevelDirs() => _topLevelCache ??= <RepoPath>{
+    for (final String name in _entriesOf(''))
+      if (name != '.git' && Directory(_abs(name)).existsSync()) name,
+  };
+}
+
+/// git 跟踪的全部文件，仓库根相对。
+List<RepoPath> gitTrackedFiles(String root) {
+  final ProcessResult listed = Process.runSync(
+    'git',
+    <String>['ls-files', '-z'],
+    workingDirectory: root,
+    stdoutEncoding: utf8,
+  );
+  if (listed.exitCode != 0) {
+    throw StateError('$root 里 git ls-files 失败：${listed.stderr}');
+  }
+  return <RepoPath>[
+    for (final String f in (listed.stdout as String).split('\x00'))
+      if (f.isNotEmpty) f,
+  ];
 }
 
 /// 从 [start] 起向上找仓库根：以 `fushi/pubspec.yaml` + `native/` 同时存在为准。
@@ -481,10 +497,14 @@ Iterable<String> inheritedTriggerGlobs({
 Map<RepoPath, TestTriggerFace> buildReferenceIndex(
   RepoFs fs, {
   void Function(RepoPath path, String source)? onTest,
+  void Function(RepoPath test, List<RepoPath> closure)? onClosure,
+  Map<RepoPath, String?>? sources,
 }) {
   final Map<RepoPath, TestTriggerFace> index = <RepoPath, TestTriggerFace>{};
-  final Map<RepoPath, String?> sources = <RepoPath, String?>{};
-  String? read(RepoPath path) => sources.putIfAbsent(path, () {
+  // 调用方要正文（选测器按文件名找引用）就传入自己的表，读过的文件只读一次。
+  sources ??= <RepoPath, String?>{};
+  final Map<RepoPath, String?> texts = sources;
+  String? read(RepoPath path) => texts.putIfAbsent(path, () {
     final File f = File('${fs.root.path}/$path');
     return f.existsSync() ? f.readAsStringSync() : null;
   });
@@ -496,14 +516,16 @@ Map<RepoPath, TestTriggerFace> buildReferenceIndex(
     final String source = read(test)!;
     onTest?.call(test, source);
     final Set<RepoPath> fixtures = extractDeclaredIgnoredPaths(source);
+    final List<RepoPath> closure = relativeImportClosure(
+      test,
+      read,
+      imports: imports,
+    );
+    onClosure?.call(test, closure);
     index[test] = TestTriggerFace(
       referencedPaths: extractRepoPathReferences(source, fs),
       declaredGlobs: <String>{
-        for (final RepoPath f in relativeImportClosure(
-          test,
-          read,
-          imports: imports,
-        ))
+        for (final RepoPath f in closure)
           ...inheritedTriggerGlobs(
             dependency: f,
             declarations: globs.putIfAbsent(

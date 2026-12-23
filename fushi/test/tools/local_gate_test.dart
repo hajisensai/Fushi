@@ -653,6 +653,26 @@ void main() {
         <String>['packages/fushi_engine'],
       );
     });
+
+    test(
+      'every package: the checkout\'s own, minus what CI never loops over',
+      () {
+        expect(
+          changedPackages(
+            const <String>['fushi/android/app/build.gradle'],
+            (String p) => p != 'packages/no_tests',
+            every: const <String>[
+              'packages/fushi_anki',
+              'packages/fushi_server',
+              'packages/fushi_torrent',
+              'packages/no_tests',
+              'packages/fushi_core',
+            ],
+          ),
+          <String>['packages/fushi_anki', 'packages/fushi_core'],
+        );
+      },
+    );
   });
 
   group('baseline verdict', () {

@@ -671,7 +671,7 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
                 child: FushiChoiceChip(
                   key: ValueKey<String>('fushi_audiobook_speed_$v'),
                   label: Text(AudiobookSpeedSlider.format(v)),
-                  selected: (ctrl.speed - v).abs() < 0.01,
+                  selected: (ctrl.selectedSpeed - v).abs() < 0.01,
                   // 选中态铺主色（MD3 默认的 secondaryContainer 淡粉在
                   // primaryContainer 卡上几乎看不出选中；Apple 胶囊用同色实底）。
                   accentColor: theme.colorScheme.primary,
@@ -715,7 +715,7 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
             SizedBox(
               width: 52,
               child: Text(
-                AudiobookSpeedSlider.format(ctrl.speed),
+                AudiobookSpeedSlider.format(ctrl.selectedSpeed),
                 style: theme.textTheme.labelLarge?.copyWith(
                   color: fg,
                   fontWeight: FontWeight.w700,
@@ -728,7 +728,7 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
             Expanded(
               child: AudiobookSpeedSlider(
                 key: const ValueKey<String>('fushi_audiobook_panel_speed'),
-                speed: ctrl.speed,
+                speed: ctrl.selectedSpeed,
                 onChanged: (double v) {
                   unawaited(ctrl.setSpeed(v));
                   setState(() {});
@@ -978,7 +978,7 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
     // 汇点：概览卡的剩余时长（显示）。
     final int posMs = ctrl.globalPosition.sinkMs;
     final int durMs = ctrl.totalDuration.inMilliseconds;
-    final double speed = ctrl.speed > 0 ? ctrl.speed : 1.0;
+    final double speed = ctrl.selectedSpeed > 0 ? ctrl.selectedSpeed : 1.0;
     final int leftMs = durMs > posMs ? ((durMs - posMs) / speed).round() : 0;
     final int? chapterLeftMs = chapterEndMs != null && chapterEndMs > posMs
         ? ((chapterEndMs - posMs) / speed).round()

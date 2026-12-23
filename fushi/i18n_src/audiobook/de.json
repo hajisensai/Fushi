@@ -91,6 +91,8 @@
   "audiobook_play_from_selection_no_cue": "Kein Audio für diesen Satz",
   "audiobook_reference_original": "Originaldateien referenzieren",
   "audiobook_reference_original_desc": "Audio am Originalort belassen und von dort abspielen; das Buch funktioniert nicht mehr, wenn die Datei verschoben oder gelöscht wird.",
+  "audiobook_relisten_normal_speed": "Normal speed when jumping back",
+  "audiobook_relisten_normal_speed_hint": "When playing faster than 1×, jumping back a short way plays at 1× until you reach where you were, then your speed returns",
   "audiobook_relocate": "Datei verschieben",
   "audiobook_relocate_count_changed_message": "Dieses Buch hatte ${expected} Audiodateien, ausgewählt wurden ${picked}. Untertitel laufen über die Dateien hintereinander und bleiben nur synchron, wenn die zusammengeführten oder geteilten Dateien gleich lang sind",
   "audiobook_relocate_count_changed_title": "Andere Anzahl an Dateien verwenden?",

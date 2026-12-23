@@ -42,6 +42,8 @@
 ///   时刻的画面（spec `2026-11-11-video-subtitle-ai-reference`）。只在 host 的校对
 ///   提供商开了图片输入时生效（capabilities 的 `framesAvailable`），否则照常纯文字
 ///   校对；发不发由提交方决定（它那边的用户知情）。
+/// - `otherSubtitles` / `glossary`（bool，默认 true）：AI 校对对不对照视频已有的其它语言
+///   字幕、用不用本作专名表（capabilities 的 `acceptsReferenceToggles`；老 host 恒用）。
 ///
 /// 进度：`ctx.onProgress(总进度, '<阶段>: <消息>')`，阶段名即 [VideoSubtitleStage]。
 /// 取消：[HostJobSubtitleCancelToken]。AI 请求失败（额度 / 网络 / 回复反复不合格）
@@ -139,6 +141,8 @@ class VideoSubtitleJobParams {
     this.regenerateGlossary = false,
     this.language = VideoSubtitleLanguage.japanese,
     this.frames = false,
+    this.otherSubtitles = true,
+    this.useGlossary = true,
     this.skipExisting = false,
     String? suffix,
   }) : _suffix = suffix;
@@ -269,6 +273,8 @@ class VideoSubtitleJobParams {
       regenerateGlossary: flag('regenerateGlossary', false),
       language: language,
       frames: flag('frames', false),
+      otherSubtitles: flag('otherSubtitles', true),
+      useGlossary: flag('glossary', true),
       skipExisting: flag('skipExisting', false),
       suffix: suffix,
     );
@@ -297,6 +303,10 @@ class VideoSubtitleJobParams {
 
   /// 画面参考（见文件头的 `frames`）。
   final bool frames;
+
+  /// 对照其它语言字幕 / 用专名表（见文件头）。
+  final bool otherSubtitles;
+  final bool useGlossary;
 
   /// `videoId` 那一集已有目标字幕时跳过（见文件头的 `skipExisting`）。
   final bool skipExisting;
@@ -471,6 +481,8 @@ class VideoSubtitleHostJobRunner implements HostJobRunner {
       'proofreadAvailable': proofreadProvider() != null,
       // 校对提供商开了图片输入：`frames=true` 才真的会带画面。
       'framesAvailable': proofreadProvider()?.acceptsImages ?? false,
+      // 认 `otherSubtitles` / `glossary`。没有这个位的 host 两样恒用，提交方不显示开关。
+      'acceptsReferenceToggles': true,
       'segmenters': <String>[
         for (final VideoSubtitleSegmenterMode m
             in VideoSubtitleSegmenterMode.values)
@@ -571,6 +583,8 @@ class VideoSubtitleHostJobRunner implements HostJobRunner {
         regenerateGlossary: params.regenerateGlossary,
         // 收不了图的端点会整批报错：只在提供商开了图片输入时带画面。
         frames: params.frames && provider.acceptsImages ? _frameSource : null,
+        otherSubtitles: params.otherSubtitles,
+        useGlossary: params.useGlossary,
       );
     }
 

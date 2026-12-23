@@ -610,6 +610,20 @@ String _renderArchived(Object? data) {
   if (remain is List && remain.isNotEmpty) {
     out.write('\n文件没删干净（或还被别的条目使用）、没有归档：\n  ${remain.join('\n  ')}');
   }
+  final Object? inUse = data['inUse'];
+  if (inUse is List && inUse.isNotEmpty) {
+    out.write('\n还在用、没有动（要归档一张原盘，把盘上的条目一起给出来）：');
+    for (final Map<Object?, Object?> disc
+        in inUse.whereType<Map<Object?, Object?>>()) {
+      final Object? others = disc['otherEntries'];
+      final Object? tracks = disc['musicTracks'];
+      final List<String> reasons = <String>[
+        if (others is List && others.isNotEmpty) '同盘还有 ${others.join('、')}',
+        if (tracks is int) '音乐库有 $tracks 首曲目在用（曲目或 MV）',
+      ];
+      out.write('\n  ${disc['entry']}：${reasons.join('；')}');
+    }
+  }
   final Object? skipped = data['notArchivable'];
   if (skipped is List && skipped.isNotEmpty) {
     out.write('\n不在库里或没有本机文件可删：\n  ${skipped.join('\n  ')}');

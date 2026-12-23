@@ -2,18 +2,11 @@ import 'dart:io';
 
 import 'package:fushi/src/media/manga/cookie/manga_cookie_jar.dart';
 
-/// 某个插件最近一次撞上的 Cloudflare 挑战：被拦的地址 + 当时发出的 UA。
-///
-/// `cf_clearance` 绑定解题时的 UA，解题页必须用 [userAgent] 逐字节相同地打开
-/// [url]，拿回来的 cookie 桥才用得上。
+/// 某个插件最近一次撞上的 Cloudflare 挑战：被拦的地址。
 class LnReaderCloudflareChallenge {
-  const LnReaderCloudflareChallenge({
-    required this.url,
-    required this.userAgent,
-  });
+  const LnReaderCloudflareChallenge({required this.url});
 
   final Uri url;
-  final String userAgent;
 }
 
 /// 小说在线源的站点会话状态：持久 cookie + 每插件待解的挑战。

@@ -45,7 +45,7 @@ class _ControllerPort implements MangaAudioPlayerPort {
   bool get isPlaying => _c.isPlaying;
 
   @override
-  double get speed => _c.speed;
+  double get speed => _c.selectedSpeed;
 
   @override
   double get volume => _c.volume;
@@ -57,7 +57,8 @@ class _ControllerPort implements MangaAudioPlayerPort {
   Future<void> pause() => _c.pause();
 
   @override
-  Future<void> seekMs(int ms) => _c.seekGlobalMs(ms);
+  Future<void> seekMs(int ms, {required bool automatic}) =>
+      _c.seekGlobalMs(ms, automatic: automatic);
 
   @override
   Future<void> setSpeed(double speed) => _c.setSpeed(speed);

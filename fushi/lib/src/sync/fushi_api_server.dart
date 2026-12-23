@@ -929,8 +929,13 @@ class FushiApiServer {
     if (nonce is! String || host is! String || raw is! List) {
       return shelf.Response(400, body: 'Missing nonce/host/cookies');
     }
+    // 扩展在那个浏览器里 fetch 过来，请求头里的 UA 就是会话所属浏览器的 UA。
+    final String? userAgent = request.headers['user-agent'];
     final List<BrowserSiteCookie> cookies = raw
-        .map(BrowserSiteCookie.fromJson)
+        .map(
+          (Object? json) =>
+              BrowserSiteCookie.fromJson(json, userAgent: userAgent),
+        )
         .whereType<BrowserSiteCookie>()
         .toList(growable: false);
     final bool accepted = BrowserCookieImportGate.deliver(

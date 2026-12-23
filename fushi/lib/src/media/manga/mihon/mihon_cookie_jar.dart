@@ -25,6 +25,23 @@ import 'package:fushi/src/storage/app_storage_areas.dart';
 /// 成源的身份。
 const String kMihonCookieHeader = 'X-Fushi-Cookies';
 
+/// 宿主 → sidecar：该源站里「没有 `cf_clearance`、只凭浏览器 UA 放行」的 host
+/// （[MangaBrowserPass]）。
+///
+/// 有放行 cookie 时 UA 随那条 cookie 走 [kMihonCookieHeader]；没有 cookie 的放行无处可挂，
+/// 所以单独一个头。载荷同样是 base64(UTF-8 JSON 数组)，元素 `{host, userAgent}`。
+const String kMihonBrowserPassHeader = 'X-Fushi-Browser-Passes';
+
+String encodeMihonBrowserPassWire(List<MangaBrowserPass> passes) =>
+    base64Encode(
+      utf8.encode(
+        jsonEncode(<Map<String, Object?>>[
+          for (final MangaBrowserPass pass in passes)
+            <String, Object?>{'host': pass.host, 'userAgent': pass.userAgent},
+        ]),
+      ),
+    );
+
 /// sidecar → 宿主：本次调用后该源 jar 里的 cookie（会话续期 / 轮转 token）。
 ///
 /// 头名小写：`package:http` 的 `Response.headers` 键一律小写化，直接用小写常量

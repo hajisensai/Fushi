@@ -21,6 +21,7 @@ class _RecordingSeekController extends AudiobookPlayerController {
     bool callerPositionsReader = false,
     bool revealReader = false,
     JumpSource jumpSource = JumpSource.cue,
+    bool automatic = false,
   }) async {
     requestedCue = cue;
   }

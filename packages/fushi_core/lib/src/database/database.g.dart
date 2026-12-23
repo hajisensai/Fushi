@@ -76409,9 +76409,20 @@ class $VideoSubtitleTextOverridesTable extends VideoSubtitleTextOverrides
   static const VerificationMeta _editedEndMsMeta = const VerificationMeta(
     'editedEndMs',
   );
+  static const VerificationMeta _editedStartMsMeta = const VerificationMeta(
+    'editedStartMs',
+  );
   @override
   late final GeneratedColumn<int> editedEndMs = GeneratedColumn<int>(
     'edited_end_ms',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  @override
+  late final GeneratedColumn<int> editedStartMs = GeneratedColumn<int>(
+    'edited_start_ms',
     aliasedName,
     true,
     type: DriftSqlType.int,
@@ -76436,6 +76447,7 @@ class $VideoSubtitleTextOverridesTable extends VideoSubtitleTextOverrides
     originalText,
     editedText,
     editedEndMs,
+    editedStartMs,
     updatedAt,
   ];
   @override
@@ -76502,6 +76514,15 @@ class $VideoSubtitleTextOverridesTable extends VideoSubtitleTextOverrides
         ),
       );
     }
+    if (data.containsKey('edited_start_ms')) {
+      context.handle(
+        _editedStartMsMeta,
+        editedStartMs.isAcceptableOrUnknown(
+          data['edited_start_ms']!,
+          _editedStartMsMeta,
+        ),
+      );
+    }
     if (data.containsKey('updated_at')) {
       context.handle(
         _updatedAtMeta,
@@ -76551,6 +76572,10 @@ class $VideoSubtitleTextOverridesTable extends VideoSubtitleTextOverrides
         DriftSqlType.int,
         data['${effectivePrefix}edited_end_ms'],
       ),
+      editedStartMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}edited_start_ms'],
+      ),
       updatedAt: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}updated_at'],
@@ -76572,6 +76597,7 @@ class VideoSubtitleTextOverrideRow extends DataClass
   final String originalText;
   final String editedText;
   final int? editedEndMs;
+  final int? editedStartMs;
   final int updatedAt;
   const VideoSubtitleTextOverrideRow({
     required this.videoKey,
@@ -76580,6 +76606,7 @@ class VideoSubtitleTextOverrideRow extends DataClass
     required this.originalText,
     required this.editedText,
     this.editedEndMs,
+    this.editedStartMs,
     required this.updatedAt,
   });
   @override
@@ -76592,6 +76619,9 @@ class VideoSubtitleTextOverrideRow extends DataClass
     map['edited_text'] = Variable<String>(editedText);
     if (!nullToAbsent || editedEndMs != null) {
       map['edited_end_ms'] = Variable<int>(editedEndMs);
+    }
+    if (!nullToAbsent || editedStartMs != null) {
+      map['edited_start_ms'] = Variable<int>(editedStartMs);
     }
     map['updated_at'] = Variable<int>(updatedAt);
     return map;
@@ -76607,6 +76637,9 @@ class VideoSubtitleTextOverrideRow extends DataClass
       editedEndMs: editedEndMs == null && nullToAbsent
           ? const Value.absent()
           : Value(editedEndMs),
+      editedStartMs: editedStartMs == null && nullToAbsent
+          ? const Value.absent()
+          : Value(editedStartMs),
       updatedAt: Value(updatedAt),
     );
   }
@@ -76623,6 +76656,7 @@ class VideoSubtitleTextOverrideRow extends DataClass
       originalText: serializer.fromJson<String>(json['originalText']),
       editedText: serializer.fromJson<String>(json['editedText']),
       editedEndMs: serializer.fromJson<int?>(json['editedEndMs']),
+      editedStartMs: serializer.fromJson<int?>(json['editedStartMs']),
       updatedAt: serializer.fromJson<int>(json['updatedAt']),
     );
   }
@@ -76636,6 +76670,7 @@ class VideoSubtitleTextOverrideRow extends DataClass
       'originalText': serializer.toJson<String>(originalText),
       'editedText': serializer.toJson<String>(editedText),
       'editedEndMs': serializer.toJson<int?>(editedEndMs),
+      'editedStartMs': serializer.toJson<int?>(editedStartMs),
       'updatedAt': serializer.toJson<int>(updatedAt),
     };
   }
@@ -76647,6 +76682,7 @@ class VideoSubtitleTextOverrideRow extends DataClass
     String? originalText,
     String? editedText,
     Value<int?> editedEndMs = const Value.absent(),
+    Value<int?> editedStartMs = const Value.absent(),
     int? updatedAt,
   }) => VideoSubtitleTextOverrideRow(
     videoKey: videoKey ?? this.videoKey,
@@ -76655,6 +76691,7 @@ class VideoSubtitleTextOverrideRow extends DataClass
     originalText: originalText ?? this.originalText,
     editedText: editedText ?? this.editedText,
     editedEndMs: editedEndMs.present ? editedEndMs.value : this.editedEndMs,
+    editedStartMs: editedStartMs.present ? editedStartMs.value : this.editedStartMs,
     updatedAt: updatedAt ?? this.updatedAt,
   );
   VideoSubtitleTextOverrideRow copyWithCompanion(
@@ -76673,6 +76710,9 @@ class VideoSubtitleTextOverrideRow extends DataClass
       editedEndMs: data.editedEndMs.present
           ? data.editedEndMs.value
           : this.editedEndMs,
+      editedStartMs: data.editedStartMs.present
+          ? data.editedStartMs.value
+          : this.editedStartMs,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
     );
   }
@@ -76686,6 +76726,7 @@ class VideoSubtitleTextOverrideRow extends DataClass
           ..write('originalText: $originalText, ')
           ..write('editedText: $editedText, ')
           ..write('editedEndMs: $editedEndMs, ')
+          ..write('editedStartMs: $editedStartMs, ')
           ..write('updatedAt: $updatedAt')
           ..write(')'))
         .toString();
@@ -76699,6 +76740,7 @@ class VideoSubtitleTextOverrideRow extends DataClass
     originalText,
     editedText,
     editedEndMs,
+    editedStartMs,
     updatedAt,
   );
   @override
@@ -76711,6 +76753,7 @@ class VideoSubtitleTextOverrideRow extends DataClass
           other.originalText == this.originalText &&
           other.editedText == this.editedText &&
           other.editedEndMs == this.editedEndMs &&
+          other.editedStartMs == this.editedStartMs &&
           other.updatedAt == this.updatedAt);
 }
 
@@ -76722,6 +76765,7 @@ class VideoSubtitleTextOverridesCompanion
   final Value<String> originalText;
   final Value<String> editedText;
   final Value<int?> editedEndMs;
+  final Value<int?> editedStartMs;
   final Value<int> updatedAt;
   final Value<int> rowid;
   const VideoSubtitleTextOverridesCompanion({
@@ -76731,6 +76775,7 @@ class VideoSubtitleTextOverridesCompanion
     this.originalText = const Value.absent(),
     this.editedText = const Value.absent(),
     this.editedEndMs = const Value.absent(),
+    this.editedStartMs = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.rowid = const Value.absent(),
   });
@@ -76741,6 +76786,7 @@ class VideoSubtitleTextOverridesCompanion
     required String originalText,
     required String editedText,
     this.editedEndMs = const Value.absent(),
+    this.editedStartMs = const Value.absent(),
     required int updatedAt,
     this.rowid = const Value.absent(),
   }) : videoKey = Value(videoKey),
@@ -76756,6 +76802,7 @@ class VideoSubtitleTextOverridesCompanion
     Expression<String>? originalText,
     Expression<String>? editedText,
     Expression<int>? editedEndMs,
+    Expression<int>? editedStartMs,
     Expression<int>? updatedAt,
     Expression<int>? rowid,
   }) {
@@ -76766,6 +76813,7 @@ class VideoSubtitleTextOverridesCompanion
       if (originalText != null) 'original_text': originalText,
       if (editedText != null) 'edited_text': editedText,
       if (editedEndMs != null) 'edited_end_ms': editedEndMs,
+      if (editedStartMs != null) 'edited_start_ms': editedStartMs,
       if (updatedAt != null) 'updated_at': updatedAt,
       if (rowid != null) 'rowid': rowid,
     });
@@ -76778,6 +76826,7 @@ class VideoSubtitleTextOverridesCompanion
     Value<String>? originalText,
     Value<String>? editedText,
     Value<int?>? editedEndMs,
+    Value<int?>? editedStartMs,
     Value<int>? updatedAt,
     Value<int>? rowid,
   }) {
@@ -76788,6 +76837,7 @@ class VideoSubtitleTextOverridesCompanion
       originalText: originalText ?? this.originalText,
       editedText: editedText ?? this.editedText,
       editedEndMs: editedEndMs ?? this.editedEndMs,
+      editedStartMs: editedStartMs ?? this.editedStartMs,
       updatedAt: updatedAt ?? this.updatedAt,
       rowid: rowid ?? this.rowid,
     );
@@ -76814,6 +76864,9 @@ class VideoSubtitleTextOverridesCompanion
     if (editedEndMs.present) {
       map['edited_end_ms'] = Variable<int>(editedEndMs.value);
     }
+    if (editedStartMs.present) {
+      map['edited_start_ms'] = Variable<int>(editedStartMs.value);
+    }
     if (updatedAt.present) {
       map['updated_at'] = Variable<int>(updatedAt.value);
     }
@@ -76832,6 +76885,7 @@ class VideoSubtitleTextOverridesCompanion
           ..write('originalText: $originalText, ')
           ..write('editedText: $editedText, ')
           ..write('editedEndMs: $editedEndMs, ')
+          ..write('editedStartMs: $editedStartMs, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -156054,6 +156108,7 @@ typedef $$VideoSubtitleTextOverridesTableCreateCompanionBuilder =
       required String originalText,
       required String editedText,
       Value<int?> editedEndMs,
+      Value<int?> editedStartMs,
       required int updatedAt,
       Value<int> rowid,
     });
@@ -156065,6 +156120,7 @@ typedef $$VideoSubtitleTextOverridesTableUpdateCompanionBuilder =
       Value<String> originalText,
       Value<String> editedText,
       Value<int?> editedEndMs,
+      Value<int?> editedStartMs,
       Value<int> updatedAt,
       Value<int> rowid,
     });
@@ -156105,6 +156161,11 @@ class $$VideoSubtitleTextOverridesTableFilterComposer
 
   ColumnFilters<int> get editedEndMs => $composableBuilder(
     column: $table.editedEndMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get editedStartMs => $composableBuilder(
+    column: $table.editedStartMs,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -156153,6 +156214,11 @@ class $$VideoSubtitleTextOverridesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get editedStartMs => $composableBuilder(
+    column: $table.editedStartMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get updatedAt => $composableBuilder(
     column: $table.updatedAt,
     builder: (column) => ColumnOrderings(column),
@@ -156189,6 +156255,11 @@ class $$VideoSubtitleTextOverridesTableAnnotationComposer
 
   GeneratedColumn<int> get editedEndMs => $composableBuilder(
     column: $table.editedEndMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get editedStartMs => $composableBuilder(
+    column: $table.editedStartMs,
     builder: (column) => column,
   );
 
@@ -156248,6 +156319,7 @@ class $$VideoSubtitleTextOverridesTableTableManager
                 Value<String> originalText = const Value.absent(),
                 Value<String> editedText = const Value.absent(),
                 Value<int?> editedEndMs = const Value.absent(),
+                Value<int?> editedStartMs = const Value.absent(),
                 Value<int> updatedAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => VideoSubtitleTextOverridesCompanion(
@@ -156257,6 +156329,7 @@ class $$VideoSubtitleTextOverridesTableTableManager
                 originalText: originalText,
                 editedText: editedText,
                 editedEndMs: editedEndMs,
+                editedStartMs: editedStartMs,
                 updatedAt: updatedAt,
                 rowid: rowid,
               ),
@@ -156268,6 +156341,7 @@ class $$VideoSubtitleTextOverridesTableTableManager
                 required String originalText,
                 required String editedText,
                 Value<int?> editedEndMs = const Value.absent(),
+                Value<int?> editedStartMs = const Value.absent(),
                 required int updatedAt,
                 Value<int> rowid = const Value.absent(),
               }) => VideoSubtitleTextOverridesCompanion.insert(
@@ -156277,6 +156351,7 @@ class $$VideoSubtitleTextOverridesTableTableManager
                 originalText: originalText,
                 editedText: editedText,
                 editedEndMs: editedEndMs,
+                editedStartMs: editedStartMs,
                 updatedAt: updatedAt,
                 rowid: rowid,
               ),

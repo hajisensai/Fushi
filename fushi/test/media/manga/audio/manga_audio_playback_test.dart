@@ -89,6 +89,9 @@ class _Player extends ChangeNotifier implements MangaAudioPlayerPort {
   double vol = 1.0;
   final List<int> seeks = <int>[];
 
+  /// 最近一次跳转是不是应用替读者跳的。
+  bool? lastSeekAutomatic;
+
   void at(int ms) {
     pos = ms;
     notifyListeners();
@@ -125,7 +128,8 @@ class _Player extends ChangeNotifier implements MangaAudioPlayerPort {
   Completer<void>? seekGate;
 
   @override
-  Future<void> seekMs(int ms) async {
+  Future<void> seekMs(int ms, {required bool automatic}) async {
+    lastSeekAutomatic = automatic;
     final SeekRequest request = _seekTracker.begin(
       kind: SeekKind.plain,
       targetMs: ms,
@@ -624,22 +628,36 @@ void main() {
       // 边看边听（挂着可见的阅读器）：纯听形态起播会照设计跳过页停留，混进 seeks。
       driver.attachHost(_Host(pairs: true), visible: true);
       player.at(plan.lineStartMs(1) + 300);
-      await driver.playFromLine(0);
+      await driver.playFromLine(0, automatic: true);
       expect(player.pos, plan.lineStartMs(0));
       expect(player.playing, isTrue);
 
       player.playing = false;
       player.at(plan.lineStartMs(1) + 300);
-      await driver.playFromLine(null);
+      await driver.playFromLine(null, automatic: true);
       expect(player.pos, plan.lineStartMs(1), reason: '当前句句首');
 
       // 第 1 页无台词（页停留里）：往回找会跨到第 0 页，不为重播把读者拉回上一页。
       player.playing = false;
       player.seeks.clear();
       player.at(plan.pageStartMs(1) + 10);
-      await driver.playFromLine(null);
+      await driver.playFromLine(null, automatic: true);
       expect(player.seeks, isEmpty);
       expect(player.playing, isTrue);
+    });
+
+    test('查后重播是自动回跳，读者点「从本句播放」/ 上一句是主动回跳', () async {
+      driver.attachHost(_Host(pairs: true), visible: true);
+      player.at(plan.lineStartMs(1) + 300);
+      await driver.playFromLine(0, automatic: true);
+      expect(player.lastSeekAutomatic, isTrue);
+      player.at(plan.lineStartMs(1) + 300);
+      await driver.playFromLine(0, automatic: false);
+      expect(player.lastSeekAutomatic, isFalse);
+      player.lastSeekAutomatic = null;
+      player.at(plan.lineStartMs(1) + 300);
+      await driver.previous();
+      expect(player.lastSeekAutomatic, isFalse);
     });
   });
 

@@ -673,7 +673,7 @@ class TtsReadAlong extends ChangeNotifier {
     _scheduler.setLookahead(
       lookaheadFor(
         current: c.currentCue?.audioFileIndex ?? _scheduler.cursor,
-        speed: c.speed,
+        speed: c.selectedSpeed,
       ),
     );
   }

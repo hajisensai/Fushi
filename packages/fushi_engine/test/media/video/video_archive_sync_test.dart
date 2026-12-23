@@ -5,6 +5,7 @@
 /// - 归档默认只在本机，选了同步才进清单；本机账（localAt）绝不出境；
 /// - 逐条按戳取新，取消归档同样收敛；不认识的字段忽略；
 /// - 对端还有原件 → 照常显示、文件一个不少；没有原件 → 采用标记；原件够不着 → 不判；
+/// - 原盘标题同样：看码流在不在，不看 `.mpls` / IFO；
 /// - 本机后来的决定不被更早的标记盖掉；
 /// - host 端点 `/api/library/video-archive-marks` 经真实 server 往返。
 library;
@@ -18,6 +19,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/media/video/video_archive.dart';
 import 'package:fushi_engine/media/video/video_archive_sync.dart';
+import 'package:fushi_engine/media/video/video_originals.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:path/path.dart' as p;
@@ -233,16 +235,104 @@ void main() {
     await archive(a.db, share: true);
     await send(a.db, b.db);
     expect(await archivedAt(b.db), isNull);
+    final VideoBookRow row = (await b.db.getVideoBookByBookUid(_uid))!;
+    VideoOriginals at(String path) => VideoOriginals.of(
+      row.copyWith(videoPath: Value<StoredPath?>(rootRegistry.toStored(path))),
+    );
     expect(
-      await probeVideoOriginals(<String>[
-        p.join(temp.path, 'nowhere', 'x.mkv'),
-      ], sourceRoot: p.join(temp.path, 'nowhere')),
+      await probeVideoOriginals(
+        at(p.join(temp.path, 'nowhere', 'x.mkv')),
+        sourceRoot: p.join(temp.path, 'nowhere'),
+      ),
       VideoOriginalPresence.unknown,
     );
     expect(
-      await probeVideoOriginals(const <String>[]),
+      await probeVideoOriginals(at('https://x/a.mkv')),
       VideoOriginalPresence.unknown,
     );
+  });
+
+  group('原盘标题', () {
+    /// 一台设备上的一张盘：[streams] = 码流在盘上；结构文件总在。
+    Future<({FushiDatabase db, File stream, String root})> discDevice(
+      String device, {
+      required bool dvd,
+      bool streams = true,
+    }) async {
+      final FushiDatabase db = FushiDatabase.forTesting(
+        NativeDatabase.memory(),
+      );
+      dbs.add(db);
+      final String root = p.join(temp.path, device, 'Movie');
+      File(p.join(temp.path, device, 'other.mkv'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('o');
+      File(
+          dvd
+              ? p.join(root, 'VIDEO_TS', 'VIDEO_TS.IFO')
+              : p.join(root, 'BDMV', 'PLAYLIST', '00001.mpls'),
+        )
+        ..createSync(recursive: true)
+        ..writeAsStringSync('s');
+      final File stream = File(
+        dvd
+            ? p.join(root, 'VIDEO_TS', 'VTS_01_1.VOB')
+            : p.join(root, 'BDMV', 'STREAM', '00001.m2ts'),
+      )..parent.createSync(recursive: true);
+      if (streams) stream.writeAsStringSync('m');
+      await db.upsertVideoBook(
+        VideoBooksCompanion.insert(
+          bookUid: _uid,
+          title: 'movie',
+          videoPath: rootRegistry.toStored(
+            dvd
+                ? p.join(root, 'VIDEO_TS', 'TITLE_01.dvdtitle')
+                : p.join(root, 'BDMV', 'PLAYLIST', '00001.mpls'),
+          ),
+          importedAt: const Value<int?>(1),
+        ),
+      );
+      return (db: db, stream: stream, root: root);
+    }
+
+    for (final bool dvd in <bool>[false, true]) {
+      test('${dvd ? 'DVD' : '蓝光'}：码流不在的设备采用标记，还在的照常显示；码流回来点开即可播', () async {
+        final a = await discDevice('a', dvd: dvd);
+        final b = await discDevice('b', dvd: dvd, streams: false);
+        final c = await discDevice('c', dvd: dvd);
+        await archive(a.db, share: true);
+        expect(await archivedAt(a.db), isNotNull);
+        expect(a.stream.existsSync(), isFalse);
+
+        await send(a.db, b.db);
+        expect(await archivedAt(b.db), await archivedAt(a.db));
+        await send(a.db, c.db);
+        expect(await archivedAt(c.db), isNull);
+        expect(c.stream.existsSync(), isTrue);
+
+        VideoBookRow row = (await b.db.getVideoBookByBookUid(_uid))!;
+        expect(await unarchiveVideoIfOriginalPresent(b.db, row), isFalse);
+        b.stream.writeAsStringSync('back');
+        row = (await b.db.getVideoBookByBookUid(_uid))!;
+        expect(await unarchiveVideoIfOriginalPresent(b.db, row), isTrue);
+        expect(await archivedAt(b.db), isNull);
+      });
+    }
+
+    test('整张盘连目录都没了 → 采用；盘结构目录空着（像掉了挂载）→ 不判', () async {
+      final a = await discDevice('a', dvd: false);
+      await archive(a.db, share: true);
+      final gone = await discDevice('b', dvd: false, streams: false);
+      Directory(gone.root).deleteSync(recursive: true);
+      await send(a.db, gone.db);
+      expect(await archivedAt(gone.db), isNotNull);
+
+      final empty = await discDevice('c', dvd: false, streams: false);
+      Directory(empty.root).deleteSync(recursive: true);
+      Directory(empty.root).createSync();
+      await send(a.db, empty.db);
+      expect(await archivedAt(empty.db), isNull);
+    });
   });
 
   test('库里没有的视频：标记照存、照样转给下一台', () async {

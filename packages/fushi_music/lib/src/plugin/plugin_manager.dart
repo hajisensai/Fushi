@@ -129,10 +129,17 @@ class MusicPluginManager {
   bool isLocked(String id) =>
       _idPattern.hasMatch(id) && _marker(id).existsSync();
 
-  bool _hidden(String id) => isLocked(id) && sessionUnlocked?.call() != true;
+  /// 此刻藏着（上了锁、本次会话没解锁）：不列出、不开实例。界面上已经画着的来源也
+  /// 按它撤下，不另拼一份判据。
+  bool isHidden(String id) => isLocked(id) && sessionUnlocked?.call() != true;
+
+  /// 此刻藏着的全部插件 id（含没装 / 停用的），口径同 [isHidden]。
+  Set<String> get hiddenIds => sessionUnlocked?.call() == true
+      ? const <String>{}
+      : MusicPluginLock.lockedIdsIn(rootDir);
 
   void _requireVisible(String id) {
-    if (_hidden(id)) {
+    if (isHidden(id)) {
       throw MusicPluginUnavailableException(
         '插件未安装',
         pluginId: id,
@@ -162,7 +169,7 @@ class MusicPluginManager {
   void sessionChanged() {
     if (_changes.isClosed) return;
     for (final String id in _instances.keys.toList()) {
-      if (_hidden(id)) unawaited(_dropInstance(id));
+      if (isHidden(id)) unawaited(_dropInstance(id));
     }
     _changes.add(null);
   }
@@ -238,7 +245,7 @@ class MusicPluginManager {
     final List<InstalledMusicPlugin> local = await listInstalled();
     final MusicPluginRelay? r = relay;
     if (r == null) {
-      return local.where((InstalledMusicPlugin p) => !_hidden(p.id)).toList();
+      return local.where((InstalledMusicPlugin p) => !isHidden(p.id)).toList();
     }
     final Set<String> mine = <String>{
       for (final InstalledMusicPlugin p in local) p.id,
@@ -256,7 +263,7 @@ class MusicPluginManager {
             relayedVia: p.via,
           ),
     ];
-    out.removeWhere((InstalledMusicPlugin p) => _hidden(p.id));
+    out.removeWhere((InstalledMusicPlugin p) => isHidden(p.id));
     out.sort(_byName);
     return out;
   }
@@ -275,7 +282,7 @@ class MusicPluginManager {
       final String id = e.uri.pathSegments
           .where((String s) => s.isNotEmpty)
           .last;
-      if (!_idPattern.hasMatch(id) || _hidden(id)) continue;
+      if (!_idPattern.hasMatch(id) || isHidden(id)) continue;
       final Map<String, Object?> r = await MusicPluginNativeAsync.verify(
         e.path,
       );
@@ -294,7 +301,7 @@ class MusicPluginManager {
         ),
       );
     }
-    out.removeWhere((InstalledMusicPlugin p) => _hidden(p.id));
+    out.removeWhere((InstalledMusicPlugin p) => isHidden(p.id));
     out.sort(_byName);
     return out;
   }

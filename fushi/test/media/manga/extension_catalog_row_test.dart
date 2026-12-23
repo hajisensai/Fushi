@@ -99,6 +99,76 @@ void main() {
     expect(first.left, greaterThan(second.right));
   });
 
+  // BUG-6374：第二遍布局曾把卡片钉成紧约束，卡片成了布局边界——装扩展时进度条
+  // 展开，新高度传不到行，行高停在旧值，卡片内容溢出。逐帧看：弹簧展开的每一帧
+  // 都不许溢出，收起后行高要回到原样。
+  for (final TargetPlatform platform in <TargetPlatform>[
+    TargetPlatform.windows,
+    TargetPlatform.iOS,
+  ]) {
+    testWidgets('多列时一张卡开始安装，整行跟着长高、不溢出（${platform.name}）', (
+      WidgetTester tester,
+    ) async {
+      LocaleSettings.setLocale(AppLocale.en);
+      await tester.binding.setSurfaceSize(const Size(1100, 700));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final ValueNotifier<bool> busy = ValueNotifier<bool>(false);
+      addTearDown(busy.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(platform: platform),
+          home: Scaffold(
+            body: CustomScrollView(
+              slivers: <Widget>[
+                ExtensionCatalogSliver(
+                  isHeader: const <bool>[false, false, false],
+                  itemBuilder: (BuildContext context, int index) =>
+                      ValueListenableBuilder<bool>(
+                        key: ValueKey<int>(index),
+                        valueListenable: busy,
+                        builder: (BuildContext context, bool value, _) =>
+                            MangaExtensionManagementTile(
+                              title: 'Extension $index',
+                              busy: value && index == 0,
+                              primaryLabel: t.mihon_extension_install,
+                              onPrimary: () {},
+                              metaChips: const <String>['JA', 'v1.6.3'],
+                            ),
+                      ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      Rect rectOf(int i) => tester.getRect(find.byKey(ValueKey<int>(i)));
+      final double idle = rectOf(0).height;
+      expect(rectOf(1).top, rectOf(0).top, reason: '两张卡要在同一行才测得到');
+
+      Future<void> settle() async {
+        for (int frame = 0; frame < 60; frame++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(tester.takeException(), isNull, reason: '第 $frame 帧');
+          expect(rectOf(1).height, rectOf(0).height, reason: '第 $frame 帧等高');
+          expect(
+            rectOf(2).top,
+            greaterThanOrEqualTo(rectOf(0).bottom),
+            reason: '第 $frame 帧下一行不被压住',
+          );
+        }
+      }
+
+      busy.value = true;
+      await settle();
+      expect(rectOf(0).height, greaterThan(idle));
+
+      busy.value = false;
+      await settle();
+      expect(rectOf(0).height, moreOrLessEquals(idle, epsilon: 0.5));
+    });
+  }
+
   // 回归：标题行曾是 `Row(Flexible(标题), NSFW 徽标, 有更新徽标)`。多列目录里卡片
   // 窄、尾部开关 + 两颗按钮占去一大截，标题区只剩 ~150px，两枚定宽徽标塞不下就
   // 「RenderFlex overflowed」。从手机宽到桌面三列宽逐档扫，任何宽度都不许溢出。

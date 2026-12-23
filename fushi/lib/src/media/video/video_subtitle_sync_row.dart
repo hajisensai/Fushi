@@ -41,6 +41,7 @@ class VideoSubtitleSyncRow extends StatefulWidget {
   const VideoSubtitleSyncRow({
     required this.host,
     this.floatBar = false,
+    this.offerFloatBar = true,
     this.onDone,
     super.key,
   });
@@ -49,6 +50,10 @@ class VideoSubtitleSyncRow extends StatefulWidget {
 
   /// 浮条形态（见类注释）。
   final bool floatBar;
+
+  /// 是否给「浮条调轴」入口。盖住播放页的宿主（字幕工作台）给 false：浮条在播放页上，
+  /// 点了什么也看不到。
+  final bool offerFloatBar;
 
   /// 浮条形态的「完成」：退出浮条模式。
   final VoidCallback? onDone;
@@ -263,7 +268,12 @@ class _VideoSubtitleSyncRowState extends State<VideoSubtitleSyncRow>
       runSpacing: tokens.spacing.gap / 2,
       children: <Widget>[
         _stepperRow(context, label: label, shownMs: shownMs),
-        _actionRow(context, host, shownMs: shownMs, includeFloatBar: true),
+        _actionRow(
+          context,
+          host,
+          shownMs: shownMs,
+          includeFloatBar: widget.offerFloatBar,
+        ),
       ],
     );
 

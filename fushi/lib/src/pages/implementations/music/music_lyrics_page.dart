@@ -777,7 +777,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         action,
         args,
         MusicCompanionTarget(
-          togglePlayPause: _engine.togglePlayPause,
+          togglePlayPause: _togglePlayPause,
           skipPrevious: _engine.skipPrevious,
           skipNext: _engine.skipNext,
           seek: _engine.seek,
@@ -1986,13 +1986,30 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     );
   }
 
+  /// 用户按的播放 / 暂停（页面按钮、伴屏、字幕工作台）。
+  Future<void> _togglePlayPause() => _engine.togglePlayPause();
+
   /// 打开通用字幕工作台（音乐工具集）：参考区是歌词逐行表格（跟随播放、点句跳转），工具是
   /// 生成字幕与纯文本歌词自动对时；自动对时的结果可逐行把起点设成播放头。
   Future<void> _openSubtitleStudio() async {
     final MusicPlayItem? item = _engine.current;
     if (item == null) return;
+    Future<void> seekLine(AudioCue cue) => _engine.seek(
+      Duration(milliseconds: math.max(0, cue.startMs - _offsetMs)),
+    );
     await openVideoSubtitleStudioPage(
       context: _themedContext,
+      playback: VideoSubtitleStudioPlayback(
+        isPlaying: () => _engine.isPlaying,
+        togglePlay: _togglePlayPause,
+        positionMs: () => _engine.position.inMilliseconds,
+        durationMs: () => _engine.duration?.inMilliseconds ?? 0,
+        seek: (int ms) => _engine.seek(Duration(milliseconds: ms)),
+        replayCue: (AudioCue cue) async {
+          await seekLine(cue);
+          if (!_engine.playIntent) await _togglePlayPause();
+        },
+      ),
       reference: VideoSubtitleStudioReference(
         listenable: _engine,
         exportSourcePath: () {
@@ -2018,11 +2035,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
           _refreshStudioCues();
           return _studioLanguage;
         },
-        jumpToCue: (AudioCue cue) => unawaited(
-          _engine.seek(
-            Duration(milliseconds: math.max(0, cue.startMs - _offsetMs)),
-          ),
-        ),
+        jumpToCue: (AudioCue cue) => unawaited(seekLine(cue)),
       ),
       actions: VideoSubtitleStudioActions(
         toolset: VideoSubtitleStudioToolset.music,
@@ -3177,7 +3190,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
             key: const ValueKey<String>('music_lyrics_play_pause'),
             isPlaying: engine.isPlaying,
             size: slot,
-            onPressed: () => unawaited(engine.togglePlayPause()),
+            onPressed: () => unawaited(_togglePlayPause()),
           ),
         ),
         SizedBox(width: gap),
@@ -3250,7 +3263,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
           tooltip: engine.isPlaying ? t.pause : t.play,
           glyphSize: 60 * k,
           extent: play,
-          onPressed: () => unawaited(engine.togglePlayPause()),
+          onPressed: () => unawaited(_togglePlayPause()),
         ),
         FushiAppleGlyphButton(
           key: const ValueKey<String>('music_lyrics_next'),
