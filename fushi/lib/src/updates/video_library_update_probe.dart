@@ -22,6 +22,7 @@ import 'dart:convert' show jsonEncode;
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo;
 import 'package:fushi_engine/updates/update_feed_kind.dart';
@@ -60,7 +61,9 @@ Future<int> _refreshAnimeSourceWorks(
 ) async {
   // 一部作品取一份规格（同扩展、同源、同作品 URL 即同一部）。
   final List<AnimeSourceBookSpec> works = <AnimeSourceBookSpec>[];
-  for (final VideoBookRow row in await database.allVideoBooks()) {
+  for (final VideoBookRow row in await VideoLibraryProjection.of(
+    database,
+  ).rows()) {
     if (!isAnimeSourceVideoPath(
       rootRegistry.tryResolveNullable(row.videoPath),
     )) {
