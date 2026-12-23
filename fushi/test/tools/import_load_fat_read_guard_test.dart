@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// 导入 / 书架加载路径的「全列全表读」与 N+1 守卫（性能三轮优化第一轮）。
 ///
@@ -98,14 +98,9 @@ void main() {
 
   group('getEpubBookShelfStamp keeps the big columns inside SQLite', () {
     test('chapters_json only contributes its length', () {
-      final String src = read(
-        '../packages/fushi_core/lib/src/database/database_content_misc.part.dart',
-      );
-      final int start = src.indexOf(
-        'Future<List<String>> getEpubBookShelfStamp()',
-      );
-      expect(start, greaterThan(0));
-      final String body = src.substring(start, src.indexOf('.get()', start));
+      final String body = DartSource.library(
+        '../packages/fushi_core/lib/src/database/database.dart',
+      ).bodyCode('getEpubBookShelfStamp');
       expect(
         body.replaceAll('length(chapters_json)', '').contains('chapters_json'),
         isFalse,
@@ -120,23 +115,19 @@ void main() {
     test('reader positions are read once for the whole shelf', () {
       final String src = read('lib/src/media/sources/reader_fushi_source.dart');
       expect(src.contains('findAllByBookUid()'), isTrue);
-      final int start = src.indexOf('Future<MediaItem> _bookToMediaItem(');
-      expect(start, greaterThan(0));
-      final String body = src.substring(start, src.indexOf('\n  }\n', start));
       expect(
-        body.contains('findByBookUid('),
+        DartSource.library(
+          'lib/src/media/sources/reader_fushi_source.dart',
+        ).bodyCode('_bookToMediaItem').contains('findByBookUid('),
         isFalse,
         reason: '_bookToMediaItem 不得再按本查位置（N+1）',
       );
     });
 
     test('audiobook health comes from the already-loaded rows', () {
-      final String src = read(
+      final String body = DartSource.library(
         'lib/src/pages/implementations/reader_fushi_history_page.dart',
-      );
-      final int start = src.indexOf('_loadAllAudiobookInfo()');
-      expect(start, greaterThan(0));
-      final String body = src.substring(start, src.indexOf('\n  }\n', start));
+      ).bodyCode('_loadAllAudiobookInfo');
       expect(
         body.contains('AudiobookHealth.fromAudiobook(entry.value)'),
         isTrue,
@@ -149,12 +140,9 @@ void main() {
     });
 
     test('local source listing does not stat every file', () {
-      final String src = read(
+      final String body = DartSource.library(
         '../packages/fushi_engine/lib/media/library_scan/source_file_system.dart',
-      );
-      final int start = src.indexOf('class LocalSourceFileSystem');
-      final int end = src.indexOf('listSiblingNames', start);
-      final String body = src.substring(start, end);
+      ).bodyCode('listFiles', owner: 'LocalSourceFileSystem');
       expect(
         body.contains('.length()'),
         isFalse,
