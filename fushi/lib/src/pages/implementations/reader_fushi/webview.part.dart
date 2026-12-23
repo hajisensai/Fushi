@@ -357,44 +357,6 @@ extension _ReaderWebView on _ReaderFushiPageState {
       mime = fixed.mime ?? mime;
     }
 
-<<<<<<< HEAD
-||||||| 47adb9deba2
-    if (mime == 'text/css') {
-      // HBK-AUDIT-118: tolerate non-UTF-8 CSS bytes instead of throwing
-      // (decode + rewrite + encode run natively in one FFI call).
-      data = ReaderResourceSanitizer.sanitizeCssBytes(data);
-      // 按插入序逐出最老条目（[ReaderChapterContentCache.cssLimit] 封顶）。
-      _chapterContent.putCss(resolved, data);
-    }
-
-    if (servesStyledHtml) {
-      // BUG-270 (TODO-296 B): repeat chapter visits (forward/back paging,
-      // prefetched chapters) are served from the LRU cache above, before the
-      // disk read. Here is the cold miss: sanitize + inject once and cache. The
-      // cache is dropped on every style change (invalidateStyle), so a
-      // cached entry always carries the current styleTag.
-      data = _buildAndCacheChapterHtml(resolved, data).bytes;
-    }
-
-=======
-    if (mime == 'text/css') {
-      // HBK-AUDIT-118: tolerate non-UTF-8 CSS bytes instead of throwing
-      // (decode + rewrite + encode run natively in one FFI call).
-      data = ReaderResourceSanitizer.sanitizeCssBytes(data);
-      // 按插入序逐出最老条目（[ReaderChapterContentCache.cssLimit] 封顶）。
-      _chapterContent.putCss(resolved, data);
-    }
-
-    if (servesStyledHtml) {
-      // BUG-270 (TODO-296 B): repeat chapter visits (forward/back paging,
-      // prefetched chapters) are served from the LRU cache above, before the
-      // disk read. Here is the cold miss: sanitize + inject once and cache. The
-      // cache is dropped on every style change (invalidateStyle), so a
-      // cached entry always carries the current styleTag.
-      data = _withLiveHead(_buildAndCacheChapterHtml(resolved, data).bytes);
-    }
-
->>>>>>> refs/rv/5541
     // TODO-1074 (root cause B): images are immutable on disk and carry no live
     // style injection (unlike HTML/CSS which are re-sanitized per style change),
     // so let the WebView cache the decoded bitmap. Without this, every "text ->
