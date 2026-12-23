@@ -46,7 +46,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
+import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
@@ -1211,7 +1211,7 @@ List<String> _lockNames(List<VideoClaimSqlRow> works) => <String>{
 }.toList()..sort();
 
 Future<String> _sha256(File file) async =>
-    (await sha256.bind(file.openRead()).first).toString().toLowerCase();
+    (await ffcSha256File(file.path)).toLowerCase();
 
 // ─────────────────────────────────────────────────────────────────────────
 // SQL 小工具（按列名原样搬行：表加列后旧载荷照样能插回，新列取默认值）

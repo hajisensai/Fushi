@@ -34,8 +34,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_compute/fushi_compute.dart' show FfcSha256Hasher;
 import 'package:fushi_core/sha256_digest.dart';
-import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/ocr/manga_ocr_engine_id.dart'
@@ -702,36 +702,41 @@ class MangaOcrCustomModelStore implements MangaOcrCustomModelSlot {
     required int maxBytes,
     required MangaOcrCustomModelImportError tooLarge,
   }) async {
-    final _DigestSink digest = _DigestSink();
-    final ByteConversionSink hasher = sha256.startChunkedConversion(digest);
+    final FfcSha256Hasher hasher = FfcSha256Hasher.create();
     final IOSink sink = target.openWrite();
     int bytes = 0;
     try {
-      await for (final List<int> chunk in source.openRead()) {
-        bytes += chunk.length;
-        if (bytes > maxBytes) {
-          throw MangaOcrCustomModelImportException(tooLarge, detail: '$bytes');
+      try {
+        await for (final List<int> chunk in source.openRead()) {
+          bytes += chunk.length;
+          if (bytes > maxBytes) {
+            throw MangaOcrCustomModelImportException(
+              tooLarge,
+              detail: '$bytes',
+            );
+          }
+          hasher.add(chunk);
+          sink.add(chunk);
         }
-        hasher.add(chunk);
-        sink.add(chunk);
+      } on FileSystemException catch (error) {
+        throw MangaOcrCustomModelImportException(
+          MangaOcrCustomModelImportError.fileUnreadable,
+          detail: '$error',
+        );
+      } finally {
+        await sink.flush();
+        await sink.close();
       }
-    } on FileSystemException catch (error) {
-      throw MangaOcrCustomModelImportException(
-        MangaOcrCustomModelImportError.fileUnreadable,
-        detail: '$error',
-      );
+      if (bytes <= 0) {
+        throw MangaOcrCustomModelImportException(
+          MangaOcrCustomModelImportError.fileUnreadable,
+          detail: p.basename(source.path),
+        );
+      }
+      return _Copied(bytes: bytes, sha256: hasher.finishHex());
     } finally {
-      await sink.flush();
-      await sink.close();
+      hasher.close();
     }
-    hasher.close();
-    if (bytes <= 0) {
-      throw MangaOcrCustomModelImportException(
-        MangaOcrCustomModelImportError.fileUnreadable,
-        detail: p.basename(source.path),
-      );
-    }
-    return _Copied(bytes: bytes, sha256: digest.value.toString());
   }
 
   /// Parses the stored dictionary exactly as the pipeline will at run time
@@ -897,15 +902,4 @@ class _Copied {
   const _Copied({required this.bytes, required this.sha256});
   final int bytes;
   final String sha256;
-}
-
-class _DigestSink implements Sink<Digest> {
-  Digest? _value;
-  Digest get value => _value!;
-
-  @override
-  void add(Digest data) => _value = data;
-
-  @override
-  void close() {}
 }

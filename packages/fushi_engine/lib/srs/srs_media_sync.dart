@@ -13,12 +13,13 @@
 /// 都不再读（协议 1 位置的一次性迁移已删，只有协议 1 旧根的位置一律拒绝，D21）。
 library;
 
-import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart' show Digest, sha256;
+import 'package:crypto/crypto.dart' show sha256;
+import 'package:fushi_compute/fushi_compute.dart'
+    show FfcSha256Hasher, ffcSha256File;
 import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
 import 'package:fushi_engine/srs/apkg/srs_apkg_common.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -173,36 +174,27 @@ String srsMediaContentPresenceKey(String locationId, String folder) =>
 /// 一段字节的 sha256（小写十六进制）。
 String srsMediaSha256(List<int> bytes) => sha256.convert(bytes).toString();
 
-/// 文件内容的 sha256（流式读，不整份进内存）。
-Future<String> srsMediaSha256File(File f) async =>
-    (await sha256.bind(f.openRead()).first).toString();
+/// 文件内容的 sha256（流式读，走原生计算内核，不整份进内存）。
+Future<String> srsMediaSha256File(File f) => ffcSha256File(f.path);
 
 /// 把 [src] 流式拷到 [dst]，同一遍读顺带算 sha256（[dst] 就是被核对的那份快照）。
 Future<String> _copyHashing(File src, File dst) async {
-  final _DigestCapture captured = _DigestCapture();
-  final ByteConversionSink hash = sha256.startChunkedConversion(captured);
+  final FfcSha256Hasher hash = FfcSha256Hasher.create();
   final IOSink out = dst.openWrite();
   try {
-    await for (final List<int> chunk in src.openRead()) {
-      hash.add(chunk);
-      out.add(chunk);
+    try {
+      await for (final List<int> chunk in src.openRead()) {
+        hash.add(chunk);
+        out.add(chunk);
+      }
+      await out.flush();
+    } finally {
+      await out.close();
     }
-    await out.flush();
+    return hash.finishHex();
   } finally {
-    await out.close();
+    hash.close();
   }
-  hash.close();
-  return captured.value!.toString();
-}
-
-class _DigestCapture implements Sink<Digest> {
-  Digest? value;
-
-  @override
-  void add(Digest data) => value = data;
-
-  @override
-  void close() {}
 }
 
 /// 远端某个名字的已知状态。[suspect] = 在，但有设备下载到的内容与名字（内容哈希）对不上（内核

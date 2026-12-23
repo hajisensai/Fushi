@@ -245,10 +245,14 @@ sealed class FfcStreamingHash implements Finalizable {
   }
 
   /// 追加任意 Dart 字节（经 [buffer] 分段拷贝）；读文件时优先直接 readInto [buffer]。
-  void add(List<int> bytes) {
-    int offset = 0;
-    while (offset < bytes.length) {
-      final int n = (bytes.length - offset).clamp(0, bufferSize);
+  void add(List<int> bytes) => addSlice(bytes, 0, bytes.length);
+
+  /// 追加 [bytes] 的 `[start, end)` 区间（经 [buffer] 分段拷贝，不分配中间子列表）。
+  void addSlice(List<int> bytes, int start, int end) {
+    RangeError.checkValidRange(start, end, bytes.length);
+    int offset = start;
+    while (offset < end) {
+      final int n = (end - offset).clamp(0, bufferSize);
       buffer.setRange(0, n, bytes, offset);
       update(n);
       offset += n;
@@ -345,18 +349,21 @@ final class FfcSha256Hasher extends FfcStreamingHash {
   @override
   void _free(Pointer<Void> ctx) => _b.sha256Free.fn(ctx);
 
-  /// 结束：返回 64 位十六进制小写摘要（与 `crypto` 的 `Digest.toString()` 同形）。
-  String finishHex() {
+  /// 结束：返回 32 字节原始摘要。
+  Uint8List finishBytes() {
     _checkUsable();
     final Pointer<Uint8> out = malloc<Uint8>(32);
     try {
       _b.calls.check(_b.sha256Finish, (f) => f(_ctx, out));
       _finished = true;
-      return _hex(out.asTypedListOutOfLine(32), 0, 32);
+      return Uint8List.fromList(out.asTypedListOutOfLine(32));
     } finally {
       malloc.free(out);
     }
   }
+
+  /// 结束：返回 64 位十六进制小写摘要（与 `crypto` 的 `Digest.toString()` 同形）。
+  String finishHex() => _hex(finishBytes(), 0, 32);
 }
 
 /// CRC-32 的分段大小 = 拷贝用暂存区大小（每个 isolate 一块，首次使用时分配，isolate

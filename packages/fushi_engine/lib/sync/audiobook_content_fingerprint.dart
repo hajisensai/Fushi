@@ -24,6 +24,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show sha256;
+import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:fushi_audio/fushi_audio_core.dart' show CueTokenTiming;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
@@ -134,7 +135,7 @@ const int _sampleBytes = 16 * 1024;
 Future<String> _fileHash(String path) async {
   if (path.isEmpty) return _missing;
   try {
-    return '${await sha256.bind(File(path).openRead()).first}';
+    return await ffcSha256File(path);
   } on FileSystemException {
     return _missing;
   }
