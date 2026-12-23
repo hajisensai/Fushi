@@ -99,11 +99,7 @@ class HomePanoramaPanel extends ConsumerWidget {
                 box.maxHeight - buttonRow - statusLine - _kShelfGap * 2;
             final List<PanoramaWork> covers = shelf < _kShelfMinHeight
                 ? const <PanoramaWork>[]
-                : <PanoramaWork>[
-                    for (final PanoramaWork w
-                        in ready?.works ?? const <PanoramaWork>[])
-                      if (w.coverPath?.isNotEmpty ?? false) w,
-                  ];
+                : _shelfWorks(ready?.works ?? const <PanoramaWork>[]);
             // 半栏（1 列宽）只放两枚按钮，摘要那一行留给更宽的格子。
             final bool showSummary = homeWidgetIsWide(box.maxWidth);
             Widget action({
@@ -126,13 +122,16 @@ class HomePanoramaPanel extends ConsumerWidget {
               mainAxisAlignment: MainAxisAlignment.end,
               children: <Widget>[
                 if (covers.isNotEmpty) ...<Widget>[
-                  Text(
-                    status,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: statusStyle,
-                  ),
-                  const SizedBox(height: _kShelfGap),
+                  // 半栏里这句放不全，让给封面。
+                  if (showSummary) ...<Widget>[
+                    Text(
+                      status,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: statusStyle,
+                    ),
+                    const SizedBox(height: _kShelfGap),
+                  ],
                   Expanded(child: _CoverShelf(works: covers)),
                   const SizedBox(height: _kShelfGap),
                 ] else if (showStatus)
@@ -196,6 +195,43 @@ class HomePanoramaPanel extends ConsumerWidget {
 }
 
 const double _kShelfGap = 8;
+
+/// 封面墙上放哪些作品：有封面的优先；一张封面都没有时全放，画书名占位。
+List<PanoramaWork> _shelfWorks(List<PanoramaWork> works) {
+  final List<PanoramaWork> covered = <PanoramaWork>[
+    for (final PanoramaWork w in works)
+      if (w.coverPath?.isNotEmpty ?? false) w,
+  ];
+  return covered.isEmpty ? works : covered;
+}
+
+/// 没有封面（或图片打不开）的作品：淡底 + 书名。
+class _CoverPlaceholder extends StatelessWidget {
+  const _CoverPlaceholder(this.title);
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final HomeWidgetStyle style = HomeWidgetStyle.of(context);
+    return ColoredBox(
+      color: style.foreground.withValues(alpha: 0.07),
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(6),
+          child: Text(
+            title,
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: context.fushiType.labelSmall.copyWith(color: style.muted),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 const double _kShelfMinHeight = 60;
 
 /// 一行封面超过这么高就再分一行。
@@ -217,7 +253,7 @@ class _CoverShelf extends StatelessWidget {
       final double height = (box.maxHeight - gap * (rows - 1)) / rows;
       final int columns = math.max(
         1,
-        ((box.maxWidth + gap) / (height * 2 / 3 + gap)).floor(),
+        ((box.maxWidth + gap) / (height * 2 / 3 + gap)).round(),
       );
       // 每行张数取整后把剩下的宽摊给各张，左右都顶到边。
       final double width = (box.maxWidth - gap * (columns - 1)) / columns;
@@ -232,12 +268,12 @@ class _CoverShelf extends StatelessWidget {
         return ClipRRect(
           borderRadius: FushiBorderRadius.chip,
           child: image == null
-              ? const SizedBox.expand()
+              ? _CoverPlaceholder(w.title)
               : PortraitCoverImage(
                   image: image,
                   landscapeSlot: false,
                   cropMismatch: true,
-                  errorBuilder: (_) => const SizedBox.expand(),
+                  errorBuilder: (_) => _CoverPlaceholder(w.title),
                 ),
         );
       }

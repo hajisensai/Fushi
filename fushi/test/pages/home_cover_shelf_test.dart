@@ -56,4 +56,17 @@ void main() {
       150,
     );
   });
+
+  test('条目少：先全列出来，再把封面放到最大撑满宽度，不缩在角上', () {
+    final List<double> aspects = List<double>.filled(6, poster);
+    // 6×3 那么大的格子：两行小封面会空出右半边和下半边。
+    final List<HomeShelfRow> rows = packHomeShelfToFill(
+      aspects,
+      width: 1180,
+      coverHeightFor: (int rows) => (380 - 16 * (rows - 1)) / rows - 47,
+      maxRows: 2,
+    );
+    expect(rows.fold<int>(0, (int n, HomeShelfRow r) => n + r.count), 6);
+    expect(rows.single.coverHeight, greaterThan(220));
+  });
 }

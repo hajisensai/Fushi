@@ -687,7 +687,6 @@ class _ContinueEntry {
 /// 重跑整批聚合——几百毫秒里各区只能挂骨架。快照让重建的首帧直接用上一轮的结果
 /// 渲染（旧数据先上屏），后台照常重拉一轮再替换，体感从「每次都等」变成「瞬开」。
 /// 只存本地聚合，远端补位（互联）仍由 [_loadRemoteDashboardData] 增量到达。
-/// 近 7 天柱条的一份数据（[_HomeDashboardPageState._weekBarsData]）。
 /// 「继续」视频卡的封面候选与签名（[_HomeDashboardPageState._videoCoverCandidates]）。
 typedef _VideoCoverCandidates = ({
   List<String> collection,
@@ -696,11 +695,18 @@ typedef _VideoCoverCandidates = ({
   String key,
 });
 
+/// 「继续」大卡的外框身份：总的「继续」，或某一类（阅读 / 观看 / 游玩）。
+typedef _ContinueHost = ({String id, String title, IconData icon});
+
+/// 近 7 天柱条的一份数据（[_HomeDashboardPageState._weekBarsData]）。
 typedef _WeekBarsData = ({
   List<int> values,
   List<String> labels,
   double? reference,
   String semantic,
+
+  /// 数值是毫秒（时长），否则是字数 / 目标自己的单位。
+  bool time,
 });
 
 class _HomeDashboardSnapshot {
@@ -1980,63 +1986,78 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
             ? _buildWidgetEmptyState()
             : Builder(
                 // 页头让位只有滚动区里面才读得到，放得下几行在这里算。
-                builder: (BuildContext context) => HomeWidgetGrid(
-                  key: const ValueKey<String>('home-widget-grid'),
-                  items: resolveHomeWidgetSizes(
-                    visible,
-                    grid,
-                    fitRows: _widgetRowsThatFit(
-                      context,
-                      tokens,
+                builder: (BuildContext context) {
+                  final double viewport = _widgetViewportHeight(
+                    context,
+                    tokens,
+                    constraints,
+                  );
+                  final double side = shellRedesignActive(context)
+                      ? tokens.spacing.page
+                      : tokens.spacing.card;
+                  const double gap = kFushiCoverBlockSpacing;
+                  return HomeWidgetGrid(
+                    key: const ValueKey<String>('home-widget-grid'),
+                    viewportHeight: viewport,
+                    items: resolveHomeWidgetSizes(
+                      visible,
                       grid,
-                      constraints,
-                    ),
-                    fillAll: untouched,
-                  ),
-                  grid: grid,
-                  editing: _editingWidgets,
-                  cellBuilder: (BuildContext context, HomeWidgetItem item) =>
-                      _buildWidgetCell(
-                        tokens: tokens,
-                        appModel: appModel,
-                        entries: continueEntries,
-                        books: books,
-                        item: item,
+                      fitRows: homeWidgetRowsThatFit(
+                        viewport,
+                        homeWidgetRowExtent(
+                          grid,
+                          constraints.maxWidth - side * 2,
+                          gap,
+                        ),
+                        gap,
                       ),
-                  labelOf: homeWidgetItemLabel,
-                  onEnterEdit: _enterWidgetEdit,
-                  onExitEdit: () => unawaited(_finishWidgetEdit()),
-                  onMove: (int from, int to) => _editWidgets(
-                    (List<HomeWidgetItem> full) => moveHomeWidget(
-                      full,
-                      fullIndexOf(full, from),
-                      fullIndexOf(full, to),
+                      fillAll: untouched,
                     ),
-                  ),
-                  onRemove: (int index) => _editWidgets(
-                    (List<HomeWidgetItem> full) =>
-                        removeHomeWidgetAt(full, fullIndexOf(full, index)),
-                  ),
-                  onResize: (int index, HomeWidgetSize size) => _editWidgets(
-                    (List<HomeWidgetItem> full) => setHomeWidgetSize(
-                      full,
-                      fullIndexOf(full, index),
-                      grid,
-                      size,
+                    grid: grid,
+                    editing: _editingWidgets,
+                    cellBuilder: (BuildContext context, HomeWidgetItem item) =>
+                        _buildWidgetCell(
+                          tokens: tokens,
+                          appModel: appModel,
+                          entries: continueEntries,
+                          books: books,
+                          item: item,
+                        ),
+                    labelOf: homeWidgetItemLabel,
+                    onEnterEdit: _enterWidgetEdit,
+                    onExitEdit: () => unawaited(_finishWidgetEdit()),
+                    onMove: (int from, int to) => _editWidgets(
+                      (List<HomeWidgetItem> full) => moveHomeWidget(
+                        full,
+                        fullIndexOf(full, from),
+                        fullIndexOf(full, to),
+                      ),
                     ),
-                  ),
-                  onAutoSize: (int index) => _editWidgets(
-                    (List<HomeWidgetItem> full) => setHomeWidgetAutoSize(
-                      full,
-                      fullIndexOf(full, index),
-                      grid,
+                    onRemove: (int index) => _editWidgets(
+                      (List<HomeWidgetItem> full) =>
+                          removeHomeWidgetAt(full, fullIndexOf(full, index)),
                     ),
-                  ),
-                  onConfigure: (int index) =>
-                      unawaited(_configureWidgetLanguage(visible[index])),
-                  revealSlot: _revealWidget,
-                  onRevealed: () => _revealWidget = null,
-                ),
+                    onResize: (int index, HomeWidgetSize size) => _editWidgets(
+                      (List<HomeWidgetItem> full) => setHomeWidgetSize(
+                        full,
+                        fullIndexOf(full, index),
+                        grid,
+                        size,
+                      ),
+                    ),
+                    onAutoSize: (int index) => _editWidgets(
+                      (List<HomeWidgetItem> full) => setHomeWidgetAutoSize(
+                        full,
+                        fullIndexOf(full, index),
+                        grid,
+                      ),
+                    ),
+                    onConfigure: (int index) =>
+                        unawaited(_configureWidgetLanguage(visible[index])),
+                    revealSlot: _revealWidget,
+                    onRevealed: () => _revealWidget = null,
+                  );
+                },
               );
         // 2026-10 首页统一浮动工具栏：顶部不再是贴边实体条，栏与「继续」FAB
         // 悬浮在列表之上（Stack），列表顶部让出栏高、底部让出 FAB 与外壳
@@ -2168,27 +2189,22 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     );
   }
 
-  /// 不滚动时页面里放得下几行小组件（自适应组件长到这个行数为止）。
-  int _widgetRowsThatFit(
+  /// 不滚动时页面里能给小组件网格的高度。列表末尾给悬浮按钮留的空白不算占用。
+  double _widgetViewportHeight(
     BuildContext context,
     FushiDesignTokens tokens,
-    HomeGridKind grid,
     BoxConstraints page,
   ) {
-    final bool redesigned = shellRedesignActive(context);
-    final double side = redesigned ? tokens.spacing.page : tokens.spacing.card;
-    final double top = redesigned
+    final double top = shellRedesignActive(context)
         ? FushiFloatingChromeInset.of(context)
         : homeToolbarExtent(context) + tokens.spacing.card;
-    final double free =
-        page.maxHeight -
-        top -
-        tokens.spacing.card -
-        MediaQuery.paddingOf(context).bottom -
-        homeFabClearance(context);
-    const double gap = kFushiCoverBlockSpacing;
-    final double row = homeWidgetRowExtent(grid, page.maxWidth - side * 2, gap);
-    return ((free + gap) / (row + gap)).floor();
+    return math.max(
+      0,
+      page.maxHeight -
+          top -
+          tokens.spacing.card -
+          MediaQuery.paddingOf(context).bottom,
+    );
   }
 
   /// 迁移 / 「恢复默认」用的旧自动档判据。[watch] = 在 build 里订阅。
@@ -3114,24 +3130,36 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       semantic:
           '${t.stat_week_past} · ${studyGoalProgressLabel(goal, input)} · '
           '${labels.join(', ')}',
+      time: goal.id.isTime,
     );
   }
 
-  /// [_weekBarsData] 的学习字数版（全部语言），由 [_weekBarsMemo] 记忆。
+  /// [_weekBarsData] 的学习字数版（全部语言），由 [_weekBarsMemo] 记忆。整周
+  /// 一个字没有、却有学习时长（看视频 / 听书）时换成每天的时长，不画一排 0。
   _WeekBarsData _computeStudyCharsWeekBars() {
     final List<String> keys = _statWindow.lastDayKeys(7);
-    final List<int> values = <int>[
+    final List<int> chars = <int>[
       for (final String k in keys) studyGoalCharsForDay(_dailyRows, k),
     ];
+    final Map<String, int> ms = <String, int>{};
+    for (final StatFact f in _dailyRows) {
+      ms[f.dateKey] = (ms[f.dateKey] ?? 0) + f.ms;
+    }
+    final List<int> times = <int>[for (final String k in keys) ms[k] ?? 0];
+    final bool time =
+        chars.every((int v) => v == 0) && times.any((int v) => v > 0);
+    final List<int> values = time ? times : chars;
     final List<String> labels = <String>[
       for (int i = 0; i < keys.length; i++)
-        '${keys[i]} · ${formatStatChars(values[i])}',
+        '${keys[i]} · '
+            '${time ? formatStatTime(values[i]) : formatStatChars(values[i])}',
     ];
     return (
       values: values,
       labels: labels,
       reference: null,
       semantic: '${t.stat_week_past} · ${labels.join(', ')}',
+      time: time,
     );
   }
 

@@ -78,20 +78,29 @@ class HomeCoverOrientations extends StatelessWidget {
   }
 }
 
-/// 一行封面：从第 [start] 张起共 [count] 张，封面高 [coverHeight]。
+/// 一行封面：从第 [start] 张起共 [count] 张，封面高 [coverHeight]，每张宽 =
+/// 高 × 宽高比 × [stretch]。
 @immutable
 class HomeShelfRow {
-  const HomeShelfRow(this.start, this.count, this.coverHeight);
+  const HomeShelfRow(
+    this.start,
+    this.count,
+    this.coverHeight, {
+    this.stretch = 1,
+  });
 
   final int start;
   final int count;
   final double coverHeight;
+
+  /// 差一点点就撑满整行时每张略微加宽（图片按 cover 裁），不为此多塞一张压矮整行。
+  final double stretch;
 }
 
 /// 把 [aspects]（宽 / 高）按顺序排成最多 [maxRows] 行：每行封面高不超过
 /// [maxCoverHeight]，整行等高、恰好撑满 [width]。多收一张要缩到
 /// [minScale] 以下时不收它（行尾留白，不把封面压得太小）；最后一行不足一行时按
-/// 原高靠起始侧。
+/// 原高靠起始侧。只差 [maxStretch] 以内就撑满时保持原高、每张加宽一点。
 List<HomeShelfRow> packHomeShelf(
   List<double> aspects, {
   required double width,
@@ -99,12 +108,14 @@ List<HomeShelfRow> packHomeShelf(
   required int maxRows,
   double gap = 16,
   double minScale = 0.72,
+  double maxStretch = 1.18,
 }) {
   final List<HomeShelfRow> rows = <HomeShelfRow>[];
   int start = 0;
   while (start < aspects.length && rows.length < maxRows) {
     double sum = 0;
     double height = maxCoverHeight;
+    double stretch = 1;
     int count = 0;
     for (int i = start; i < aspects.length; i++) {
       final double nextSum = sum + aspects[i];
@@ -114,9 +125,59 @@ List<HomeShelfRow> packHomeShelf(
       count++;
       height = math.min(maxCoverHeight, fitted);
       if (fitted <= maxCoverHeight) break;
+      if (fitted <= maxCoverHeight * maxStretch) {
+        stretch = fitted / maxCoverHeight;
+        break;
+      }
     }
-    rows.add(HomeShelfRow(start, count, height));
+    rows.add(HomeShelfRow(start, count, height, stretch: stretch));
     start += count;
   }
   return rows;
+}
+
+/// 行数从 [maxRows] 往下试：先保列出的条目最多，条数一样时取封面总面积最大的——条目
+/// 少时用大封面排一两行，不在下面留一大片空，也不为了放大而少列。
+List<HomeShelfRow> packHomeShelfToFill(
+  List<double> aspects, {
+  required double width,
+  required double Function(int rows) coverHeightFor,
+  required int maxRows,
+  double gap = 16,
+}) {
+  List<HomeShelfRow> best = const <HomeShelfRow>[];
+  int bestCount = 0;
+  double bestArea = 0;
+  void tryPack(int rows, double coverHeight) {
+    final List<HomeShelfRow> packed = packHomeShelf(
+      aspects,
+      width: width,
+      maxCoverHeight: coverHeight,
+      maxRows: rows,
+      gap: gap,
+    );
+    int count = 0;
+    double area = 0;
+    for (final HomeShelfRow row in packed) {
+      count += row.count;
+      for (int i = row.start; i < row.start + row.count; i++) {
+        area += row.coverHeight * row.coverHeight * aspects[i] * row.stretch;
+      }
+    }
+    if (count > bestCount || (count == bestCount && area > bestArea)) {
+      best = packed;
+      bestCount = count;
+      bestArea = area;
+    }
+  }
+
+  tryPack(maxRows, coverHeightFor(maxRows));
+  for (int rows = maxRows - 1; rows >= 1; rows--) {
+    // 行数少一行时封面可以在两档之间取值：正好让全部条目撑满宽度的那个高度最大。
+    final double floor = coverHeightFor(rows + 1);
+    for (double h = coverHeightFor(rows); h > floor; h *= 0.95) {
+      tryPack(rows, h);
+    }
+  }
+  return best;
 }

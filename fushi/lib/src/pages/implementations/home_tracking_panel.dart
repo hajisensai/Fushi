@@ -317,8 +317,8 @@ class HomeTrackingPanel extends StatelessWidget {
 
   final HomeTrackingSummary summary;
 
-  /// Listed under the status line when the cell is tall enough for at least
-  /// two of them ([homeTrackingTodos]).
+  /// Listed under the status line when the cell is tall enough
+  /// ([homeTrackingTodos]).
   final List<HomeTrackingTodo> todos;
   final HomeTrackingTodoCover? coverOf;
 
@@ -364,19 +364,27 @@ class HomeTrackingPanel extends StatelessWidget {
               );
               // A tall cell keeps the status as a head line and lists what is
               // behind it, instead of one sentence in the middle of nothing.
-              final double headHeight = math.max(
-                36,
-                homeWidgetLineHeight(context, textStyle) * 2,
-              );
+              // Wide enough for the whole sentence: one line is all it needs.
+              final double rowMin = MediaQuery.textScalerOf(
+                context,
+              ).scale(kHomeWidgetRowMin);
+              // One line as well when two would push the second title out.
+              final bool roomy =
+                  narrow ||
+                  box.maxWidth >= _kOneLineHeadWidth ||
+                  box.maxHeight <
+                      math.max(
+                            36,
+                            homeWidgetLineHeight(context, textStyle) * 2,
+                          ) +
+                          _kHeadGap +
+                          rowMin * 2;
+              final double headHeight = roomy
+                  ? math.max(28, homeWidgetLineHeight(context, textStyle))
+                  : math.max(36, homeWidgetLineHeight(context, textStyle) * 2);
               final bool list =
                   todos.isNotEmpty &&
-                  box.maxHeight >=
-                      headHeight +
-                          _kHeadGap +
-                          MediaQuery.textScalerOf(
-                                context,
-                              ).scale(kHomeWidgetRowMin) *
-                              math.min(2, todos.length);
+                  box.maxHeight >= headHeight + _kHeadGap + rowMin;
               final int lines = dense
                   ? 1
                   : homeWidgetLinesFor(
@@ -439,21 +447,77 @@ class HomeTrackingPanel extends StatelessWidget {
                   ],
                 ),
               );
-              if (!list) return head;
+              final Widget rows = HomeWidgetRowList(
+                key: const ValueKey<String>('home-tracking-panel-list'),
+                count: todos.length,
+                rowBuilder: (BuildContext context, int i, double height) =>
+                    _todoRow(context, todos[i], height),
+              );
+              if (!list &&
+                  todos.isNotEmpty &&
+                  box.maxWidth >= _kSideListMinWidth &&
+                  box.maxHeight >= rowMin) {
+                return Row(
+                  spacing: 28,
+                  children: <Widget>[
+                    SizedBox(width: _kSideHeadWidth, child: head),
+                    Expanded(child: Align(child: rows)),
+                  ],
+                );
+              }
+              if (!list) {
+                // A tall cell with nothing to list: icon, status and button
+                // stacked in the middle, not one line lost in an empty card.
+                final bool stacked =
+                    box.maxHeight >=
+                    MediaQuery.textScalerOf(context).scale(_kStackedMinHeight);
+                if (!stacked) return head;
+                return Center(
+                  key: const ValueKey<String>('home-tracking-panel-stacked'),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 10,
+                    children: <Widget>[
+                      FushiIcon(
+                        attention
+                            ? FushiIcons.syncProblem
+                            : action
+                            ? FushiIcons.sync
+                            : FushiIcons.check,
+                        size: 32,
+                        color: action ? style.muted : style.accent,
+                      ),
+                      Flexible(
+                        child: Text(
+                          text,
+                          key: const ValueKey<String>(
+                            'home-tracking-panel-text',
+                          ),
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: textStyle,
+                        ),
+                      ),
+                      if (action)
+                        HomeCapsuleButton(
+                          key: const ValueKey<String>(
+                            'home-tracking-panel-action',
+                          ),
+                          prominent: false,
+                          onPressed: onOpen,
+                          label: actionLabel,
+                        ),
+                    ],
+                  ),
+                );
+              }
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   SizedBox(height: headHeight, child: head),
                   const SizedBox(height: _kHeadGap),
-                  Expanded(
-                    child: HomeWidgetRowList(
-                      key: const ValueKey<String>('home-tracking-panel-list'),
-                      count: todos.length,
-                      rowBuilder:
-                          (BuildContext context, int i, double height) =>
-                              _todoRow(context, todos[i], height),
-                    ),
-                  ),
+                  Expanded(child: rows),
                 ],
               );
             },
@@ -492,6 +556,17 @@ class HomeTrackingPanel extends StatelessWidget {
 
 /// Between the status line and the list.
 const double _kHeadGap = 6;
+
+/// From this height on a cell without a list stacks its content in the middle.
+const double _kStackedMinHeight = 110;
+
+/// A one-row cell this wide lists the first titles beside the status, which
+/// then keeps [_kSideHeadWidth].
+const double _kSideListMinWidth = 520;
+const double _kSideHeadWidth = 320;
+
+/// From this width on the status sentence fits on one line.
+const double _kOneLineHeadWidth = 480;
 
 /// The big figure of the collage block: the titles waiting to be linked while
 /// there are any, otherwise the linked titles.

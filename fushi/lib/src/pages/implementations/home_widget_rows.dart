@@ -20,11 +20,11 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 
 /// 一行至少 / 至多多高（默认字号；随文字缩放），列与列之间的间距。
 const double kHomeWidgetRowMin = 40;
-const double kHomeWidgetRowMax = 56;
-const double _kColumnGap = 20;
+const double kHomeWidgetRowMax = 72;
+const double _kColumnGap = 32;
 
-/// 把 [count] 行铺进给定的区域：放得下几行放几行（不画半行），够宽时分成几列，行高在
-/// [kHomeWidgetRowMin]…[kHomeWidgetRowMax] 之间撑开。一行都放不下时不画。
+/// 把 [count] 行铺进给定的区域：放得下几行放几行（不画半行），一列放不下全部、
+/// 又够宽时才分成几列，行高在 [kHomeWidgetRowMin]…[kHomeWidgetRowMax] 之间撑开。一行都放不下时不画。
 class HomeWidgetRowList extends StatelessWidget {
   const HomeWidgetRowList({
     super.key,
@@ -46,10 +46,12 @@ class HomeWidgetRowList extends StatelessWidget {
       ).scale(kHomeWidgetRowMin);
       final int fits = (box.maxHeight / min).floor();
       if (count == 0 || fits < 1) return const SizedBox.shrink();
-      final int columns =
-          ((box.maxWidth + _kColumnGap) / (columnMinWidth + _kColumnGap))
-              .floor()
-              .clamp(1, count);
+      final int columns = math.min(
+        ((box.maxWidth + _kColumnGap) / (columnMinWidth + _kColumnGap))
+            .floor()
+            .clamp(1, count),
+        (count / fits).ceil(),
+      );
       final int rows = math.min(fits, (count / columns).ceil());
       final double height = math.min(
         math.max(min, kHomeWidgetRowMax),
@@ -198,6 +200,69 @@ class HomeWidgetRowIcon extends StatelessWidget {
         color: color ?? HomeWidgetStyle.of(context).accent,
       ),
     ),
+  );
+}
+
+/// 空态：矮格一行（图标 + 文字），高格图标在上、文字在下，整组居中。
+class HomeWidgetEmpty extends StatelessWidget {
+  const HomeWidgetEmpty({
+    super.key,
+    required this.icon,
+    required this.text,
+    this.textKey,
+    this.color,
+  });
+
+  final IconData icon;
+  final String text;
+  final Key? textKey;
+
+  /// 图标色；null = 次要文字色。
+  final Color? color;
+
+  static const double _tallMinHeight = 96;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (BuildContext context, BoxConstraints box) {
+      final HomeWidgetStyle style = HomeWidgetStyle.of(context);
+      final bool tall =
+          box.maxHeight >=
+          MediaQuery.textScalerOf(context).scale(_tallMinHeight);
+      final Widget glyph = FushiIcon(
+        icon,
+        size: tall ? 28 : 18,
+        color: color ?? style.muted,
+      );
+      final Widget label = Text(
+        text,
+        key: textKey,
+        maxLines: tall ? 3 : 2,
+        overflow: TextOverflow.ellipsis,
+        textAlign: tall ? TextAlign.center : TextAlign.start,
+        style: context.fushiType.bodyMedium.copyWith(
+          fontWeight: FontWeight.w600,
+          height: 1.3,
+          color: style.foreground,
+        ),
+      );
+      if (tall) {
+        return Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 8,
+            children: <Widget>[glyph, label],
+          ),
+        );
+      }
+      return Row(
+        spacing: 8,
+        children: <Widget>[
+          glyph,
+          Expanded(child: label),
+        ],
+      );
+    },
   );
 }
 

@@ -92,7 +92,7 @@ class HomeAiAgentPanel extends StatelessWidget {
   final HomeAiAgentOpener opener;
 
   /// 输入框最少要这么宽才放（再窄退回提示行）。
-  static const double _kInputMinWidth = 160;
+  static const double _kInputMinWidth = 130;
 
   /// 块内的真输入框：一条浅底胶囊，桌面上空着时尾部挂「呼出 AI 助手」的快捷键。
   Widget _buildInput(
@@ -161,10 +161,10 @@ class HomeAiAgentPanel extends StatelessWidget {
               if (!dense &&
                   box.maxWidth >= _kInputMinWidth &&
                   box.maxHeight >= inputHeight) {
-                final double rows =
-                    MediaQuery.textScalerOf(context).scale(kHomeWidgetRowMin) *
-                    2;
-                if (box.maxHeight >= inputHeight + 8 + rows) {
+                final double row = MediaQuery.textScalerOf(
+                  context,
+                ).scale(kHomeWidgetRowMin);
+                if (box.maxHeight >= inputHeight + 8 + row) {
                   return _AgentExamples(
                     builder:
                         (

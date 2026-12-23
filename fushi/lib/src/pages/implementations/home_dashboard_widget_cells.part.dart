@@ -133,13 +133,20 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
   Widget _continueHeroFull(
     FushiDesignTokens tokens,
     AppModel appModel,
-    List<_ContinueEntry> entries,
-  ) {
+    List<_ContinueEntry> entries, {
+    _ContinueHost? host,
+  }) {
+    host ??= (
+      id: 'continue',
+      title: t.home_continue,
+      icon: FushiIcons.playCircle,
+    );
+    final _ContinueHost frame = host;
     if (entries.isEmpty) {
       return HomeWidgetFrame(
-        key: const ValueKey<String>('home-continue-card'),
-        title: t.home_continue,
-        icon: FushiIcons.playCircle,
+        key: ValueKey<String>('home-${frame.id}-card'),
+        title: frame.title,
+        icon: frame.icon,
         dense: false,
         child: HomeWidgetOverflowClip(
           child: _initialLoadDone
@@ -155,12 +162,12 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
     // 墨水屏走下面的 M3E 分区卡（2026-12-15 用户）。
     return FushiContentSkinSwitch(
       apple: (BuildContext context) =>
-          _continueHeroApple(tokens, appModel, entries),
+          _continueHeroApple(tokens, appModel, entries, frame),
       material: (BuildContext context) {
         return HomeWidgetFrame(
-          key: const ValueKey<String>('home-continue-card'),
-          title: t.home_continue,
-          icon: FushiIcons.playCircle,
+          key: ValueKey<String>('home-${frame.id}-card'),
+          title: frame.title,
+          icon: frame.icon,
           dense: false,
           child: LayoutBuilder(
             builder: (BuildContext context, BoxConstraints c) {
@@ -225,10 +232,11 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
     FushiDesignTokens tokens,
     AppModel appModel,
     List<_ContinueEntry> entries,
+    _ContinueHost frame,
   ) => HomeWidgetFrame(
-    key: const ValueKey<String>('home-continue-card'),
-    title: t.home_continue,
-    icon: FushiIcons.playCircle,
+    key: ValueKey<String>('home-${frame.id}-card'),
+    title: frame.title,
+    icon: frame.icon,
     dense: false,
     child: LayoutBuilder(
       builder: (BuildContext context, BoxConstraints c) {
@@ -270,8 +278,8 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
                   : _widgetMiniList(
                       tokens: tokens,
                       appModel: appModel,
-                      key: const ValueKey<String>('home-continue-list'),
-                      keyPrefix: 'home-continue-item',
+                      key: ValueKey<String>('home-${frame.id}-list'),
+                      keyPrefix: 'home-${frame.id}-item',
                       indexOffset: 1,
                       entries: entries.sublist(1),
                       area: area,
@@ -494,7 +502,8 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
 
   /// 「继续阅读 / 观看 / 游玩」：同一份继续条目按类型筛出来，按格子实际大小放
   /// 条目小行——放得下几行几列放几行几列（[_widgetMiniList]）。矮格（窄网格一行
-  /// 高）只放最近一条，不画小标题行，组件名改作条目的眉标。
+  /// 高）只放最近一条，不画小标题行，组件名改作条目的眉标；够大时是「继续」同一张
+  /// 大卡（[_continueHeroFull]）。
   Widget _continueKindCell(
     FushiDesignTokens tokens,
     AppModel appModel,
@@ -502,24 +511,37 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
     List<_ContinueEntry> list,
   ) {
     final String title = homeWidgetLabel(kind);
+    final IconData icon = switch (kind) {
+      HomeWidgetKind.continueWatching => FushiIcons.play,
+      HomeWidgetKind.continuePlaying => FushiIcons.games,
+      _ => FushiIcons.books,
+    };
     String subtitleOf(_ContinueEntry e) => e.badgeLabel ?? _continueMetaLine(e);
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints c) {
         final bool dense = homeWidgetIsDense(c.maxHeight);
         final bool headerless = dense && list.isNotEmpty;
+        // 够大的格子（或只有一条）：与「继续」同一张大卡，不拿几条小行撑一大块。
+        if (list.isNotEmpty &&
+            c.maxHeight >= _kContinueKindHeroMinHeight &&
+            (c.maxWidth >= _kContinueKindHeroMinWidth ||
+                (list.length == 1 && homeWidgetIsWide(c.maxWidth)))) {
+          return _continueHeroFull(
+            tokens,
+            appModel,
+            list,
+            host: (id: kind.id, title: title, icon: icon),
+          );
+        }
         return HomeWidgetFrame(
           key: ValueKey<String>('home-${kind.id}-card'),
           title: title,
-          icon: switch (kind) {
-            HomeWidgetKind.continueWatching => FushiIcons.play,
-            HomeWidgetKind.continuePlaying => FushiIcons.games,
-            _ => FushiIcons.books,
-          },
+          icon: icon,
           dense: dense,
           showHeader: !headerless,
           child: list.isEmpty
               ? _widgetEmptyLine(
-                  tokens,
+                  icon,
                   _initialLoadDone ? t.home_continue_empty : '',
                 )
               : LayoutBuilder(
@@ -579,16 +601,19 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
     bool showProgress = false,
     Key? key,
   }) {
-    // 条目比格子少时不留空列空行：列数不超过条数，行数只算用得上的，行跟着变高。
+    // 先往下排满再加列：列数取放得下全部条目的最少列（放不下时用满列数），行高
+    // 平分高度，条目少时也不在下面留空。
+    final int fits = _miniListRows(area.height, min: rowMin);
     final int columns = math.min(
       _miniListColumns(area.width),
-      math.max(1, entries.length),
+      math.max(1, (entries.length / fits).ceil()),
     );
-    final int fits = _miniListRows(area.height, min: rowMin);
-    final int needed = math.max(1, (entries.length / columns).ceil());
-    final int rows = math.min(fits, needed);
+    final int rows = math.min(
+      fits,
+      math.max(1, (entries.length / columns).ceil()),
+    );
     final double rowHeight = math.min(
-      needed < fits ? _kMiniRowSparseMax : _kMiniRowMax,
+      _kMiniRowMax,
       (area.height - _kMiniGap * (rows - 1)) / rows,
     );
     final List<_ContinueEntry> shown = entries.take(rows * columns).toList();
@@ -855,22 +880,9 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
   }
 
   /// 组件里没东西时的一行说明（格子保留，只收内容）。
-  Widget _widgetEmptyLine(FushiDesignTokens tokens, String text) => Builder(
-    builder: (BuildContext context) {
-      final HomeWidgetStyle? style = HomeWidgetStyle.maybeOf(context);
-      return Align(
-        alignment: AlignmentDirectional.centerStart,
-        child: Text(
-          text,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: tokens.type.metadata.copyWith(
-            color: style?.muted ?? tokens.surfaces.onVariant,
-          ),
-        ),
-      );
-    },
-  );
+  Widget _widgetEmptyLine(IconData icon, String text) => text.isEmpty
+      ? const SizedBox.shrink()
+      : HomeWidgetEmpty(icon: icon, text: text);
 
   /// 自然高度的内容在格子里竖向居中，放不下的部分裁掉（不抛溢出）。
   Widget _fitCenter(Widget child) => ClipRect(
@@ -976,7 +988,10 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
                       // 约 20%、最多 7 根 12px 细柱的宽，省出的宽度给左边的大字与
                       // 副行，卡片尺寸不变。
                       final double barsWidth = math.min(
-                        box.maxWidth * _kTodayBarsWidthShare,
+                        math.max(
+                          _kTodayBarsMinWidth,
+                          box.maxWidth * _kTodayBarsWidthShare,
+                        ),
                         _kTodayBarsMaxWidth,
                       );
                       return Row(
@@ -1612,7 +1627,8 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
               child: _buildWeekBars(height: height),
             );
           }
-          final int total = _weekBarsData().values.fold<int>(
+          final _WeekBarsData week = _weekBarsData();
+          final int total = week.values.fold<int>(
             0,
             (int sum, int v) => sum + v,
           );
@@ -1620,8 +1636,10 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
             height: figureHeight,
             child: HomeWidgetFigure(
               key: const ValueKey<String>('home-week-total'),
-              value: formatStatCharsAxis(total),
-              unit: statGoalUnitLabel(StudyGoalUnit.chars),
+              value: week.time
+                  ? formatStatTime(total)
+                  : formatStatCharsAxis(total),
+              unit: week.time ? null : statGoalUnitLabel(StudyGoalUnit.chars),
             ),
           );
           if (beside) {
@@ -1644,17 +1662,23 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
                   children: <Widget>[
                     Expanded(child: figure),
                     if (box.maxWidth >= kHomeWidgetWideWidth) ...<Widget>[
-                      HomeWidgetStat(
-                        key: const ValueKey<String>('home-week-average'),
-                        value: formatStatCharsAxis((total / 7).round()),
-                        label: t.stat_daily_average,
-                      ),
-                      const SizedBox(width: 20),
-                      HomeWidgetStat(
-                        key: const ValueKey<String>('home-week-time'),
-                        value: formatStatTime(_weekStudyMs()),
-                        label: t.stat_metric_time,
-                      ),
+                      // 一周只有几分钟时日均取整是 0，不写。
+                      if (!week.time || total >= 7 * 60000)
+                        HomeWidgetStat(
+                          key: const ValueKey<String>('home-week-average'),
+                          value: week.time
+                              ? formatStatTime((total / 7).round())
+                              : formatStatCharsAxis((total / 7).round()),
+                          label: t.stat_daily_average,
+                        ),
+                      if (!week.time) ...<Widget>[
+                        const SizedBox(width: 20),
+                        HomeWidgetStat(
+                          key: const ValueKey<String>('home-week-time'),
+                          value: formatStatTime(_weekStudyMs()),
+                          label: t.stat_metric_time,
+                        ),
+                      ],
                     ],
                   ],
                 ),
@@ -1817,6 +1841,40 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
         final double byHeight =
             box.maxHeight - labelExtent - (dense ? 0 : lineExtent);
         final double fitted = math.min(byWidth, byHeight);
+        // 窄而高（1 列 × 2 行）：三个环并排时标签全成省略号，改成一行一条目标。
+        if (!oneRow &&
+            slots.length > 1 &&
+            box.maxWidth / slots.length < _kLanguageGoalsRingColumn) {
+          final List<StudyGoalProgress> shown = <StudyGoalProgress>[
+            for (final StudyGoalRingSlot slot in slots) ?slot.progress,
+          ];
+          if (box.maxHeight >= shown.length * _kLanguageGoalsRowMin) {
+            final double rowHeight = math.min(
+              box.maxHeight / shown.length,
+              _kLanguageGoalsRowMax,
+            );
+            return Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                for (final StudyGoalProgress g in shown)
+                  SizedBox(
+                    height: rowHeight,
+                    child: _languageGoalsCompact(
+                      context,
+                      <StudyGoalProgress>[g],
+                      input,
+                      ring: ring,
+                      box: BoxConstraints(
+                        maxWidth: box.maxWidth,
+                        maxHeight: rowHeight - 14,
+                      ),
+                      showLanguage: studyGoalsSharedLanguage(shown) == null,
+                    ),
+                  ),
+              ],
+            );
+          }
+        }
         // 一行高的格子（用户 2026-11 拍板）或环放不下 → 紧凑样子；两行起照旧三环。
         if (oneRow || fitted < _kLanguageGoalsMinRing) {
           // 一行高：挑了几条就并排几条（环 + 已完成 / 目标 + 度量），放不下时分页
@@ -1867,7 +1925,15 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
             ),
           );
         }
-        final double ringSize = math.min(fitted, 64);
+        // 大格里环跟着放大（环下最多三行字），不缩在一大块中间。
+        final double ringSize = math.max(
+          math.min(fitted, 64),
+          math.min(
+            math.min(byWidth, _kLanguageGoalsMaxRing),
+            box.maxHeight -
+                MediaQuery.textScalerOf(context).scale(_kLanguageGoalsCaption),
+          ),
+        );
 
         Widget slotView(StudyGoalRingSlot slot) {
           final StudyGoalProgress? g = slot.progress;
@@ -1937,6 +2003,8 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
               children: <Widget>[
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  // 环顶对齐：有的环下多一行「今天」。
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
                     for (final StudyGoalRingSlot slot in slots)
                       Flexible(child: slotView(slot)),
@@ -2137,7 +2205,7 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
           bare: shelf,
           child: list.isEmpty
               ? _widgetEmptyLine(
-                  tokens,
+                  FushiIcons.schedule,
                   _initialLoadDone ? t.home_widget_recent_empty : '',
                 )
               : LayoutBuilder(
@@ -2225,7 +2293,15 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
             ),
           ),
         );
-    if (area.width < _kRecentGridMinWidth) {
+    // 窄而高：横滑一行会让一张封面占满整格，改成多行封面墙。
+    final double rowMin = area.width < _kRecentGridMinWidth
+        ? _kRecentNarrowRowMin
+        : _kRecentRowMin;
+    final int fits = math.max(
+      1,
+      ((area.height + gap) / (rowMin + gap)).floor(),
+    );
+    if (area.width < _kRecentGridMinWidth && fits == 1) {
       final double cover = math.max(60, area.height - textExtent);
       return FushiShadowBleedViewport(
         bleed: _homeRowBleed(context, tokens, area.width, vertical: 12),
@@ -2253,16 +2329,14 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
         ),
       );
     }
-    final int rows = math.max(
-      1,
-      ((area.height + gap) / (_kRecentRowMin + gap)).floor(),
-    );
-    final double rowHeight = (area.height - gap * (rows - 1)) / rows;
-    final double coverHeight = math.max(60, rowHeight - textExtent);
+    double coverHeightFor(int rows) =>
+        math.max(60, (area.height - gap * (rows - 1)) / rows - textExtent);
     // 再多也放不下的不探测：按最窄的竖封面估上限。
     final int most = math.min(
       list.length,
-      rows * (area.width / (coverHeight * _kRecentPosterAspect * 0.7)).ceil(),
+      fits *
+          (area.width / (coverHeightFor(fits) * _kRecentPosterAspect * 0.7))
+              .ceil(),
     );
     return HomeCoverOrientations(
       images: <ImageProvider?>[
@@ -2278,11 +2352,11 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
           crossAxisAlignment: CrossAxisAlignment.start,
           spacing: gap,
           children: <Widget>[
-            for (final HomeShelfRow row in packHomeShelf(
+            for (final HomeShelfRow row in packHomeShelfToFill(
               aspects,
               width: area.width,
-              maxCoverHeight: coverHeight,
-              maxRows: rows,
+              coverHeightFor: coverHeightFor,
+              maxRows: fits,
               gap: gap,
             ))
               Row(
@@ -2293,7 +2367,9 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
                     tile(
                       i,
                       // 浮点余量：整行加起来不能比格子宽。
-                      (row.coverHeight * aspects[i] * 100).floor() / 100,
+                      (row.coverHeight * aspects[i] * row.stretch * 100)
+                              .floor() /
+                          100,
                       row.coverHeight,
                       landscape[i],
                     ),
@@ -2417,6 +2493,10 @@ const double _kContinueHeroMinHeight = 100;
 
 /// 「继续」左右分割的最小格宽与最小宽高比（其余条目那段至少约 200 宽）。
 const double _kContinueSideMinWidth = 460;
+
+/// 「继续阅读 / 观看 / 游玩」改用大卡的下限（整格尺寸）。
+const double _kContinueKindHeroMinWidth = 560;
+const double _kContinueKindHeroMinHeight = 200;
 const double _kContinueSideMinAspect = 1.5;
 
 /// 「继续」上下分割时其余条目那段的最小高度。
@@ -2429,6 +2509,7 @@ const double _kContinueSideRowMin = 60;
 /// 几行几列（更窄是一行横滑）。
 const double _kRecentShelfMinHeight = 170;
 const double _kRecentRowMin = 200;
+const double _kRecentNarrowRowMin = 170;
 const double _kRecentGridMinWidth = 560;
 
 /// 墨水屏主卡旁的封面卡横滑行最高多高；更高就改铺条目小行（封面放大没有意义，
@@ -2440,10 +2521,7 @@ const double _kWeekFigureExtent = 44;
 
 /// 条目小行：行高范围、每列最小宽、间距。
 const double _kMiniRowMin = 52;
-const double _kMiniRowMax = 72;
-
-/// 条目少于格子放得下的行数时，一行最多撑到多高。
-const double _kMiniRowSparseMax = 120;
+const double _kMiniRowMax = 120;
 const double _kMiniTileMinWidth = 220;
 const double _kMiniGap = 8;
 
@@ -2454,7 +2532,7 @@ const double _kMiniColumnGap = 20;
 const double _kMiniProgressExtent = 9;
 
 /// 「今日」内容区够宽时柱条挂在结束侧、够高时挂在下面；挂在下面时主体最多占多高。
-const double _kTodayBarsSideWidth = 380;
+const double _kTodayBarsSideWidth = 300;
 const double _kTodayBarsBelowHeight = 130;
 
 /// 「今日」宽格从这么高起也改成上下排（两行高的格子）。
@@ -2476,6 +2554,15 @@ const double _kTodayOverviewMoreHeight = 18;
 /// 「语言目标」格的环小于它（一行高的格子）就换紧凑样子：一个环 + 数值。
 const double _kLanguageGoalsMinRing = 32;
 
+/// 三环并排时每环至少这么宽才写得下标签；更窄时一行一条目标，行高在下面两档之间。
+const double _kLanguageGoalsRingColumn = 84;
+const double _kLanguageGoalsRowMin = 38;
+const double _kLanguageGoalsRowMax = 72;
+
+/// 大格三环的环径上限，与环下三行字占的高（默认字号）。
+const double _kLanguageGoalsMaxRing = 128;
+const double _kLanguageGoalsCaption = 72;
+
 /// 周 / 月目标的双环（里圈今天、外圈周期）至少这么大才画两圈；更小只画今天一圈。
 const double _kDualRingMinSize = 48;
 
@@ -2484,6 +2571,7 @@ const double _kLanguageGoalsCompactMinWidth = 170;
 
 /// 「今日」结束侧近 7 天柱条占内容宽的比例，与上限（7 根 12px 细柱 + 6 道 5px 间隔）。
 const double _kTodayBarsWidthShare = 0.2;
+const double _kTodayBarsMinWidth = 88;
 const double _kTodayBarsMaxWidth = 7 * 12 + 6 * 5;
 
 /// 「继续」主角怎么分：只放主卡 / 其余条目挂在主卡旁 / 挂在主卡下。

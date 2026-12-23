@@ -1068,10 +1068,13 @@ class HomeWeekBars extends StatelessWidget {
                       LayoutBuilder(
                         builder: (BuildContext _, BoxConstraints c) {
                           // 柱宽按 Swift Charts 类目轴比例：约半格宽、封顶、居中，
-                          // 宽格里也不成大方块。
+                          // 宽格里也不成大方块；柱区越高封顶越宽，高格里不成细线。
                           final double w = math.min(
                             c.maxWidth * _kAppleWeekBarBandShare,
-                            _kAppleWeekBarMaxWidth * m.scale,
+                            math.max(
+                              _kAppleWeekBarMaxWidth * m.scale,
+                              barArea * _kAppleWeekBarHeightShare,
+                            ),
                           );
                           final double r = w / 2;
                           // 没学习的那天留一个圆点，看得出是哪一天空着。
@@ -1137,13 +1140,16 @@ class HomeWeekBars extends StatelessWidget {
                       for (int i = 0; i < axis.length; i++) ...<Widget>[
                         if (i > 0) SizedBox(width: gap),
                         Expanded(
-                          child: Text(
-                            axis[i],
-                            maxLines: 1,
-                            softWrap: false,
-                            overflow: TextOverflow.clip,
-                            textAlign: TextAlign.center,
-                            style: axisStyle,
+                          // 细柱旁一格只有十来像素宽，「W」比它宽：缩着放，不裁。
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              axis[i],
+                              maxLines: 1,
+                              softWrap: false,
+                              textAlign: TextAlign.center,
+                              style: axisStyle,
+                            ),
                           ),
                         ),
                       ],
@@ -1164,6 +1170,9 @@ const double _kAppleWeekBarBandShare = 0.5;
 
 /// Apple 周柱最宽多少（逻辑像素，macOS 档再乘 [FushiAppleMetrics.scale]）。
 const double _kAppleWeekBarMaxWidth = 16;
+
+/// 高柱区的封顶柱宽 = 柱区高的这个比例。
+const double _kAppleWeekBarHeightShare = 0.16;
 
 /// 「最近添加」紧凑行（2026-10-10，横屏 / 宽屏侧栏）：小竖封面 + 标题 + 「类型 ·
 /// 相对时间」一行。侧栏宽度有限，列表比横滑封面行省地方，标题也能完整露出。

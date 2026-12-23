@@ -83,6 +83,7 @@ class HomeWidgetGrid extends StatefulWidget {
     required this.onMove,
     required this.onRemove,
     required this.onResize,
+    this.viewportHeight,
     this.onAutoSize,
     this.onConfigure,
     this.revealSlot,
@@ -92,6 +93,10 @@ class HomeWidgetGrid extends StatefulWidget {
   /// 可见组件，按布局顺序。
   final List<HomeWidgetItem> items;
   final HomeGridKind grid;
+
+  /// 页面里能给网格的高度：整份布局差一点点就放得下时，行高收一点凑整
+  /// （[homeWidgetFittedRowExtent]）。null = 行高只看宽度。
+  final double? viewportHeight;
   final bool editing;
   final HomeWidgetCellBuilder cellBuilder;
 
@@ -548,10 +553,8 @@ class _HomeWidgetGridState extends State<HomeWidgetGrid>
         final double width = constraints.maxWidth;
         const double gap = kFushiCoverBlockSpacing;
         final int columns = widget.grid.columns;
-        final double rowExtent = homeWidgetRowExtent(widget.grid, width, gap);
         final double colWidth = (width - gap * (columns - 1)) / columns;
         _colWidth = colWidth;
-        _rowExtent = rowExtent;
         final bool rtl = Directionality.of(context) == TextDirection.rtl;
 
         final String? dragKind = _dragKind;
@@ -572,6 +575,17 @@ class _HomeWidgetGridState extends State<HomeWidgetGrid>
           }
         }
         final HomeWidgetPacking packing = packHomeWidgets(shown, columns);
+        final double baseRow = homeWidgetRowExtent(widget.grid, width, gap);
+        final double? viewport = widget.viewportHeight;
+        final double rowExtent = viewport == null
+            ? baseRow
+            : homeWidgetFittedRowExtent(
+                packing.rowCount,
+                viewport,
+                baseRow,
+                gap,
+              );
+        _rowExtent = rowExtent;
         Rect rectOf(HomeWidgetPlacement p) {
           final double w = p.cols * colWidth + (p.cols - 1) * gap;
           final double h = p.rows * rowExtent + (p.rows - 1) * gap;

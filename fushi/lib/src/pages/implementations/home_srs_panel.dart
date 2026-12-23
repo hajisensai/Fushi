@@ -10,6 +10,8 @@
 /// 计数异步加载：数据回来前挂骨架；格子尺寸由网格决定，首页首帧不等数据库、也不跳布局。
 library;
 
+import 'dart:math' as math;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:material_ui/material_ui.dart';
@@ -216,6 +218,9 @@ const double _kSrsHeadHeight = 52;
 const double _kSrsFootHeight = 18;
 const double _kSrsGap = 10;
 
+/// 窄高格里「新卡 12」一行的高度（默认字号）。
+const double _kSrsNarrowRow = 26;
+
 class _HomeSrsBody extends StatelessWidget {
   const _HomeSrsBody({
     required this.data,
@@ -250,12 +255,14 @@ class _HomeSrsBody extends StatelessWidget {
         return _compact(context, tall: false);
       }
       final double stats = HomeWidgetStat.extent * scale;
-      final bool showStats =
-          box.maxHeight >= fixed + _kSrsGap * 3 + row + stats;
       final List<SrsDeckSummary> decks = homeSrsDeckRows(
         d.decks,
         defaultDeckId: d.store.defaultDeckId,
       );
+      // 三格大计数不挤掉牌组：至少还放得下两行才画，否则计数并进头部那一行。
+      final bool showStats =
+          box.maxHeight >=
+          fixed + _kSrsGap * 3 + row * math.min(2, decks.length) + stats;
       final ({Color fresh, Color learn, Color review}) colors = srsCountColors(
         context,
       );
@@ -274,7 +281,7 @@ class _HomeSrsBody extends StatelessWidget {
         children: <Widget>[
           SizedBox(
             height: _kSrsHeadHeight * scale,
-            child: _compact(context, tall: true),
+            child: _compact(context, tall: true, counts: !showStats),
           ),
           const SizedBox(height: _kSrsGap),
           if (showStats) ...<Widget>[
@@ -344,9 +351,13 @@ class _HomeSrsBody extends StatelessWidget {
     },
   );
 
-  /// 大字 + 按钮（矮格 / 窄格的全部内容）；[tall] = 只当高格的头部，计数与「今日」
-  /// 一行由高格自己画。
-  Widget _compact(BuildContext context, {required bool tall}) {
+  /// 大字 + 按钮（矮格 / 窄格的全部内容）；[tall] = 只当高格的头部，「今日」
+  /// 一行由高格自己画；[counts] = 大字旁带新卡 / 学习中 / 到期。
+  Widget _compact(
+    BuildContext context, {
+    required bool tall,
+    bool counts = true,
+  }) {
     final HomeWidgetStyle style = HomeWidgetStyle.of(context);
     final TextStyle base =
         Theme.of(context).textTheme.bodyMedium ?? const TextStyle();
@@ -448,6 +459,27 @@ class _HomeSrsBody extends StatelessWidget {
             final bool etaFits =
                 c.maxHeight >=
                 buttonHeight * (start == null ? 1 : 2) + etaHeight;
+            // 再高就把新卡 / 学习中 / 到期摆在大字与按钮之间：够三行时一行一个，
+            // 否则三个数排成一行。
+            final double scale = MediaQuery.textScalerOf(context).scale(1);
+            final double left =
+                c.maxHeight -
+                44 * scale -
+                (eta == null ? 0 : etaHeight) -
+                (start == null ? 0 : buttonHeight);
+            final Widget? counts = left >= 3 * _kSrsNarrowRow * scale + 12
+                ? _HomeSrsNarrowCounts(data: d)
+                : left >= 24 * scale
+                ? SrsCountTriple(
+                    key: const ValueKey<String>('home-srs-panel-counts'),
+                    newCount: d.todayNew,
+                    learnCount: d.todayLearn,
+                    reviewCount: d.todayReview,
+                    reviewPending: d.rwkvPending,
+                    dense: true,
+                    tight: true,
+                  )
+                : null;
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -458,6 +490,7 @@ class _HomeSrsBody extends StatelessWidget {
                       : figureWithEta,
                 ),
                 if (etaFits) ?eta,
+                ?counts,
                 if (fits) ?start,
               ],
             );
@@ -486,7 +519,7 @@ class _HomeSrsBody extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[figure, eta],
                       ),
-                    if (!tall)
+                    if (counts)
                       SrsCountTriple(
                         key: const ValueKey<String>('home-srs-panel-counts'),
                         newCount: d.todayNew,
@@ -546,6 +579,60 @@ class _HomeSrsBody extends StatelessWidget {
                   ),
           ),
       ],
+    );
+  }
+}
+
+/// 窄高格（1 列 × 2 行）的三行计数：说明在起始侧、数字在结束侧。
+class _HomeSrsNarrowCounts extends StatelessWidget {
+  const _HomeSrsNarrowCounts({required this.data});
+
+  final SrsDeckListData data;
+
+  @override
+  Widget build(BuildContext context) {
+    final HomeWidgetStyle style = HomeWidgetStyle.of(context);
+    final FushiTypography type = context.fushiType;
+    final ({Color fresh, Color learn, Color review}) colors = srsCountColors(
+      context,
+    );
+    Widget row(String label, String value, Color color) => SizedBox(
+      height: MediaQuery.textScalerOf(context).scale(_kSrsNarrowRow),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: type.bodySmall.copyWith(color: style.muted),
+            ),
+          ),
+          Text(
+            value,
+            style: type.bodyMedium.copyWith(
+              fontWeight: FontWeight.w700,
+              color: value == '0' ? style.muted : color,
+              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+    return MergeSemantics(
+      child: Column(
+        key: const ValueKey<String>('home-srs-panel-stats'),
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          row(t.srs_count_new, '${data.todayNew}', colors.fresh),
+          row(t.srs_count_learn, '${data.todayLearn}', colors.learn),
+          row(
+            t.srs_count_review,
+            data.rwkvPending ? '…' : '${data.todayReview}',
+            colors.review,
+          ),
+        ],
+      ),
     );
   }
 }

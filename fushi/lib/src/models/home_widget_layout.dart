@@ -473,6 +473,29 @@ double homeWidgetRowExtent(HomeGridKind grid, double width, double gap) {
   };
 }
 
+/// 行高为了凑整行最多收到原来的几成。
+const double kHomeWidgetRowSquash = 0.92;
+
+/// 整份布局矮于页面时，行高最多放到原来的几倍去填满页面。
+const double kHomeWidgetRowStretch = 1.2;
+
+/// 页面 [height] 高里放得下几行：行高 [row]（[homeWidgetRowExtent]），差一点点就能
+/// 多放一行时允许行高收到 [kHomeWidgetRowSquash]，免得页底留一大片空白。
+int homeWidgetRowsThatFit(double height, double row, double gap) =>
+    math.max(0, ((height + gap) / (row * kHomeWidgetRowSquash + gap)).floor());
+
+/// [rows] 行在页面 [height] 高里的实际行高：收到底还放不下（页面本来就要滚动）时是
+/// [row]；否则撑满页面，最多放到 [kHomeWidgetRowStretch] 倍。
+double homeWidgetFittedRowExtent(
+  int rows,
+  double height,
+  double row,
+  double gap,
+) {
+  if (rows < 1 || rows > homeWidgetRowsThatFit(height, row, gap)) return row;
+  return math.min(row * kHomeWidgetRowStretch, (height + gap) / rows - gap);
+}
+
 // ── 装箱 ────────────────────────────────────────────────────────────────
 
 /// 装箱后一项的位置（列 / 行都从 0 起；列是逻辑起始侧起算，RTL 由渲染镜像）。

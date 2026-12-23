@@ -396,7 +396,7 @@ void main() {
     List<HomeWidgetItem>? compact,
     List<HomeWidgetItem>? wide,
   }) => appModel.prefsRepo.setHomeWidgetLayout(
-    HomeWidgetLayout(compact: compact, wide: wide),
+    HomeWidgetLayout(compact: _pinned(compact), wide: _pinned(wide)),
   );
 
   /// 窄网格里「继续」放 2×3（主卡在上、其余条目横滑在下）的布局。
@@ -656,11 +656,8 @@ void main() {
         ),
         findsOneWidget,
       );
-      // 窄网格那一行又矮又宽，不占小标题，由今日时长那一行说明。
-      expect(
-        sectionTitle(studyCardKey, t.stat_today),
-        twoColumn ? findsOneWidget : findsNothing,
-      );
+      // 自适应把「今日」放高后两种网格都有小标题。
+      expect(sectionTitle(studyCardKey, t.stat_today), findsOneWidget);
       expect(
         find.byKey(const ValueKey<String>('home-today-time')),
         findsOneWidget,
@@ -686,8 +683,8 @@ void main() {
       final Rect study = tester.getRect(find.byKey(studyCardKey));
       final Rect continueCard = tester.getRect(find.byKey(continueCardKey));
       if (twoColumn) {
-        // 宽网格默认模板（6 列）：「继续」4×2 在起始侧，「今日」2×1 在它旁边同一行
-        // 顶齐；「最近添加」4×2 排在「继续」下面、与它同宽。
+        // 宽网格默认模板（6 列）：「继续」在起始侧，「今日」在它旁边同一行顶齐；
+        // 「最近添加」排在「继续」下面，自适应后至少与它同宽。
         expect(
           sectionTitle(recentCardKey, t.home_recently_added),
           findsOneWidget,
@@ -696,8 +693,7 @@ void main() {
         expect(study.top, closeTo(continueCard.top, 0.5));
         final Rect recent = tester.getRect(find.byKey(recentCardKey));
         expect(recent.top, greaterThan(continueCard.bottom));
-        expect(recent.left, closeTo(continueCard.left, 0.5));
-        expect(recent.width, closeTo(continueCard.width, 0.5));
+        expect(recent.width, greaterThanOrEqualTo(continueCard.width - 0.5));
       } else {
         // 窄网格默认模板（2 列）：「继续」2×3 → 「今日」→「最近添加」2×3，各占满宽。
         final Rect recent = tester.getRect(find.byKey(recentCardKey));
@@ -1217,11 +1213,16 @@ void main() {
     await pumpDashboard(tester);
 
     final String time = formatStatTime(600000);
-    expect(find.text(time), findsOneWidget);
+    // 「过去一周」大格里也写时长，只看「今日」格。
+    final Finder todayTime = find.descendant(
+      of: find.byKey(studyCardKey),
+      matching: find.text(time),
+    );
+    expect(todayTime, findsOneWidget);
     final Finder value = semanticsLabeled(formatStatChars(800));
     expect(value, findsOneWidget);
     // 时长在大字下面那一行，整行在格子里。
-    final Rect timeRect = tester.getRect(find.text(time));
+    final Rect timeRect = tester.getRect(todayTime);
     expect(timeRect.top, greaterThanOrEqualTo(tester.getRect(value).bottom));
     expect(
       timeRect.bottom,
@@ -3696,6 +3697,8 @@ void main() {
           HomeWidgetSize(2, 1),
           language: 'ja',
         ),
+        // 把页面填满，行高不被放大，「今日」保持最矮的一行。
+        HomeWidgetItem(HomeWidgetKind.recentlyAdded, HomeWidgetSize(4, 4)),
       ],
     );
     await tester.pumpWidget(buildApp());
@@ -4900,7 +4903,7 @@ void main() {
       findsNothing,
     );
     expect(enter, findsOneWidget);
-    expect(appModel.prefsRepo.homeWidgetLayout.wide, custom);
+    expect(appModel.prefsRepo.homeWidgetLayout.wide, _pinned(custom));
   });
 
   testWidgets('焦点可遍历：Tab 能落到主角卡（整卡是唯一停靠点）与横滑行封面卡', (WidgetTester tester) async {
@@ -5814,7 +5817,24 @@ void main() {
       await tester.pumpWidget(buildAppWithBooks(books, lastRead));
       await pumpDashboard(tester);
       expect(tester.takeException(), isNull);
-      return (recentRows(tester).length, count('home-continue_reading-item'));
+      // 够大的格子换成「继续」那种大卡：主角 + 旁边的条目。
+      final int hero = find.byType(FushiContinueSpotlight).evaluate().length;
+      return (
+        recentRows(tester).length,
+        hero > 0
+            ? hero +
+                  find
+                      .byWidgetPredicate(
+                        (Widget w) => switch (w.key) {
+                          ValueKey<String>(:final String value) =>
+                            value.startsWith('home-continue-item/'),
+                          _ => false,
+                        },
+                      )
+                      .evaluate()
+                      .length
+            : count('home-continue_reading-item'),
+      );
     }
 
     final (int, int) small = await countsAt(const HomeWidgetSize(2, 2));
@@ -5914,8 +5934,6 @@ void main() {
             HomeWidgetItem(kind, size),
           ];
           await storeHomeLayout(compact: layout, wide: layout);
-          // 每个尺寸重挂一次：先卸掉上一份，免得沿用它的滚动 / 分页状态。
-          await tester.pumpWidget(const SizedBox.shrink());
           await tester.pumpWidget(
             RepaintBoundary(
               key: boundary,
@@ -5938,8 +5956,6 @@ void main() {
           );
         }
         await gallery.write(tester, '${grid.name}_${kind.id}');
-        await tester.pumpWidget(const SizedBox.shrink());
-        await tester.pump(const Duration(seconds: 1));
       });
     }
   }
@@ -5976,6 +5992,11 @@ const List<int> _kOnePixelPng = <int>[
 
 /// 「继续」条目的统一视图：主角卡（角标文案取 progressLabel，无角标图标）与横滑
 /// 行封面卡归一，便于按屏上顺序断言排序 / 去重 / 进度。
+/// 按给定尺寸钉住（不随空间伸缩）：这些用例查的是某个尺寸下的样子，伸缩本身在
+/// home_widget_layout_test 里测。
+List<HomeWidgetItem>? _pinned(List<HomeWidgetItem>? items) =>
+    items?.map((HomeWidgetItem e) => e.withSize(e.size, fixed: true)).toList();
+
 typedef _HeroView = ({
   String title,
   String? progressLabel,
@@ -6013,3 +6034,8 @@ class _NetMountFile implements File {
     throw StateError('unexpected File.${invocation.memberName} on $path');
   }
 }
+
+/// 测试书名的后缀 A、B、C…：「最近添加」把同一系列新加的几卷合成一张卡（拼贴设计稿
+/// H8，按 `parseBookSeriesKey` 认卷号），书名尾巴是数字（「新书1」「新书2」）会被认成
+/// 同一系列的不同卷而合并；只测排序 / 条数的用例用字母后缀，每本各成一张。
+String _seriesFreeSuffix(int i) => String.fromCharCode(0x40 + i);

@@ -1083,4 +1083,20 @@ void main() {
       }
     });
   });
+
+  group('行高凑整行', () {
+    test('差一点放得下就多放一行，行高收进页面里', () {
+      // 6 行原高 6*140+5*14=910，页面 880：收到 135 正好撑满。
+      expect(homeWidgetRowsThatFit(880, 140, 14), 6);
+      expect(homeWidgetFittedRowExtent(6, 880, 140, 14), 135);
+    });
+    test('矮于页面时放高填满，最多 1.2 倍', () {
+      expect(homeWidgetFittedRowExtent(5, 806, 140, 14), 150);
+      expect(homeWidgetFittedRowExtent(2, 880, 140, 14), closeTo(168, 1e-6));
+    });
+    test('放不下（页面要滚动）时用原行高', () {
+      expect(homeWidgetFittedRowExtent(9, 880, 140, 14), 140);
+      expect(homeWidgetFittedRowExtent(1, 0, 140, 14), 140);
+    });
+  });
 }

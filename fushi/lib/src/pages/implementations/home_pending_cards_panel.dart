@@ -86,25 +86,11 @@ class HomePendingCardsPanel extends StatelessWidget {
     }
     final HomeWidgetStyle style = HomeWidgetStyle.of(context);
     if (n == 0) {
-      final TextStyle base =
-          Theme.of(context).textTheme.bodyMedium ?? const TextStyle();
-      return Row(
-        spacing: 6,
-        children: <Widget>[
-          FushiIcon(FushiIcons.check, size: 18, color: style.accent),
-          Expanded(
-            child: Text(
-              t.anki_pending_mines_empty,
-              key: const ValueKey<String>('home-pending-cards-panel-empty'),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: base.copyWith(
-                fontWeight: FontWeight.w600,
-                color: style.foreground,
-              ),
-            ),
-          ),
-        ],
+      return HomeWidgetEmpty(
+        icon: FushiIcons.check,
+        color: style.accent,
+        text: t.anki_pending_mines_empty,
+        textKey: const ValueKey<String>('home-pending-cards-panel-empty'),
       );
     }
     final TextStyle caption = context.fushiType.bodySmall.copyWith(
@@ -125,36 +111,61 @@ class HomePendingCardsPanel extends StatelessWidget {
             ),
       lineStyle: caption,
     );
-    if (dense || recent.isEmpty) return figure;
+    if (recent.isEmpty) return figure;
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints box) {
         final double scale = MediaQuery.textScalerOf(context).scale(1);
         final double head = 58 * scale;
-        if (box.maxHeight < head + 8 + kHomeWidgetRowMin * scale) return figure;
+        final Widget list = HomeWidgetRowList(
+          key: const ValueKey<String>('home-pending-cards-panel-list'),
+          count: recent.length,
+          columnMinWidth: 160,
+          rowBuilder: (BuildContext context, int i, double height) {
+            final PendingMineRow row = recent[i];
+            final bool failed = row.status == PendingMineStatus.failed;
+            final Color error = Theme.of(context).colorScheme.error;
+            return HomeWidgetRow(
+              title: row.expression,
+              subtitle: row.reading.isEmpty ? null : row.reading,
+              trailing: failed
+                  ? FushiIcon(FushiIcons.error, size: 18, color: error)
+                  : null,
+            );
+          },
+        );
+        final double row = kHomeWidgetRowMin * scale;
+        final bool wide = homeWidgetIsWide(box.maxWidth);
+        if (box.maxHeight < head + 8 + row * (wide ? 2 : 1)) {
+          // 矮而宽：张数在起始侧，单词排在它旁边；一行都放不下时接成一句。
+          if (!wide) return figure;
+          return Row(
+            children: <Widget>[
+              SizedBox(width: 88 * scale, child: figure),
+              const SizedBox(width: 12),
+              Expanded(
+                child: box.maxHeight >= row
+                    ? Align(child: list)
+                    : Text(
+                        <String>[
+                          for (final PendingMineRow r in recent) r.expression,
+                        ].join(' · '),
+                        key: const ValueKey<String>(
+                          'home-pending-cards-panel-line',
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: caption,
+                      ),
+              ),
+            ],
+          );
+        }
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             SizedBox(height: head, child: figure),
             const SizedBox(height: 8),
-            Expanded(
-              child: HomeWidgetRowList(
-                key: const ValueKey<String>('home-pending-cards-panel-list'),
-                count: recent.length,
-                columnMinWidth: 200,
-                rowBuilder: (BuildContext context, int i, double height) {
-                  final PendingMineRow row = recent[i];
-                  final bool failed = row.status == PendingMineStatus.failed;
-                  final Color error = Theme.of(context).colorScheme.error;
-                  return HomeWidgetRow(
-                    title: row.expression,
-                    subtitle: row.reading.isEmpty ? null : row.reading,
-                    trailing: failed
-                        ? FushiIcon(FushiIcons.error, size: 18, color: error)
-                        : null,
-                  );
-                },
-              ),
-            ),
+            Expanded(child: list),
           ],
         );
       },

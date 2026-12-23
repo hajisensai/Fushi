@@ -15,6 +15,7 @@ import 'package:fushi/src/pages/implementations/home_favorites_panel.dart';
 import 'package:fushi/src/pages/implementations/home_panorama_panel.dart';
 import 'package:fushi/src/pages/implementations/home_pending_cards_panel.dart';
 import 'package:fushi/src/pages/implementations/home_srs_panel.dart';
+import 'package:fushi/src/pages/implementations/home_tracking_feed.dart';
 import 'package:fushi/src/pages/implementations/home_tracking_panel.dart';
 import 'package:fushi/src/srs/srs_due_eta.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
@@ -24,8 +25,11 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_core/fushi_core.dart'
     show PendingMineRow, PendingMineStatus;
+import 'package:fushi_engine/media/tracking/media_tracking_recent_sends.dart';
+import 'package:fushi_engine/media/tracking/media_tracking_repository.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_srs/fushi_srs.dart' show SrsDeckView, SrsNewCardBudget;
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/fushi_icon_fonts.dart';
@@ -97,6 +101,19 @@ HomeFavoritesSnapshot _favorites(int n) {
     unmined: all,
   );
 }
+
+MediaTrackingRecentSend _send(int i) => MediaTrackingRecentSend(
+  mediaType: TrackingMediaType.videoCollection.value,
+  mediaKey: '$i',
+  mediaTitle: '葬送のフリーレン 第$i期',
+  kind: TrackingKind.anime.value,
+  progressMode: TrackingProgressMode.episode.value,
+  progress: i + 3,
+  completed: false,
+  state: MediaTrackingSendState.sent,
+  at: DateTime.now().subtract(Duration(hours: i + 1)).millisecondsSinceEpoch,
+  siteIds: const <String>['anilist'],
+);
 
 enum _Skin { fushi, apple, eink }
 
@@ -183,20 +200,40 @@ void main() {
               pending: 0,
               lastSyncAt: 0,
             ),
-            todos: <HomeTrackingTodo>[
-              for (final String name in <String>['AniList', 'MAL', 'Bangumi'])
-                (
-                  title: name,
-                  detail: '',
-                  icon: FushiIcons.sync,
-                  problem: false,
-                  mediaType: '',
-                  mediaKey: '',
-                ),
-            ],
             onOpen: () {},
           ),
         ),
+        for (final int n in <int>[1, 8])
+          'tracking_feed_$n': (
+            HomeWidgetKind.tracking,
+            () => HomeTrackingFeedCard(
+              feed: HomeTrackingFeed(
+                state: HomeTrackingFeedState.synced,
+                hero: _send(0),
+                earlier: <MediaTrackingRecentSend>[
+                  for (int i = 1; i < n; i++) _send(i),
+                ],
+                sentToday: n,
+                waiting: 0,
+                week: MediaTrackingSendTotals(
+                  updates: n * 2,
+                  titles: n,
+                  finished: 1,
+                ),
+                sites: <HomeTrackingSiteLine>[
+                  (
+                    id: 'anilist',
+                    name: 'AniList',
+                    lastSyncAt: DateTime.now().millisecondsSinceEpoch,
+                    linked: 12,
+                  ),
+                ],
+                siteNames: const <String, String>{'anilist': 'AniList'},
+              ),
+              coverOf: (_) => null,
+              onOpen: () {},
+            ),
+          ),
         'pending': (HomeWidgetKind.pendingCards, panels['pending']!.$1),
         'pending_none': (
           HomeWidgetKind.pendingCards,
@@ -253,7 +290,8 @@ void main() {
                     kind: PanoramaWorkKind.book,
                     key: '$i',
                     title: '$i',
-                    coverPath: 'assets/meta/icon.png',
+                    // 没有封面的作品画书名占位，不是一大块空。
+                    coverPath: null,
                   ),
               ],
               words: const <PanoramaWord>[],
@@ -334,7 +372,9 @@ void main() {
                 reason: '${p.key} $size 大格没有填内容',
               );
             }
-            if (size.height <= 120) {
+            // 待发卡片在矮而宽的格子里把单词排在张数旁边。
+            if (size.height <= 120 &&
+                !(p.key == 'pending' && size.width >= 420)) {
               expect(find.byKey(p.value.$2), findsNothing, reason: p.key);
             }
           }
