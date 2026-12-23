@@ -19,6 +19,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/manga/manga_volume_update.dart'
     show MangaArchivedPage;
+import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render_plan.dart'
     show kMangaLocalVoicePrefix;
@@ -432,9 +433,7 @@ class MangaRetiredStore {
     final Set<String> sigs = <String>{
       for (final MangaRetiredAudio a in content.audio) ?a.localSig,
     };
-    final List<FileSystemEntity> found = await dir
-        .list(recursive: true, followLinks: false)
-        .toList();
+    final List<FileSystemEntity> found = await listTree(dir.path).toList();
     for (final FileSystemEntity e in found) {
       if (e is! File) continue;
       final List<String> parts = p.split(p.relative(e.path, from: dir.path));
