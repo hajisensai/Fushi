@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-22T20:03:46Z",
+ "generatedAt": "2026-12-23T02:39:33Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "47adb9deba26e288ad3d0a231cdd824b1550b0a7",
-  "seq": 38854
+  "sha": "4f58131cd7f2eea29300eddc8b32fe9ebf917761",
+  "seq": 38977
  },
  "builds": [
   {
@@ -140,9 +140,11 @@
   }
  ],
  "pending": {
-  "headSha": "47adb9deba26e288ad3d0a231cdd824b1550b0a7",
-  "headSeq": 38854,
-  "prs": [],
+  "headSha": "4f58131cd7f2eea29300eddc8b32fe9ebf917761",
+  "headSeq": 38977,
+  "prs": [
+   5495
+  ],
   "direct": [
    {
     "sha": "47adb9deba26e288ad3d0a231cdd824b1550b0a7",
@@ -152,16 +154,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51229644119"
    },
    "windows": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51229644070"
    },
    "macos": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51229644070"
    },
    "ios": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51229644070"
    }
   }
  },
@@ -200,6 +206,15 @@
    "mergedAt": "2026-12-22T16:40:05Z",
    "additions": 92842,
    "deletions": 12178,
+   "labels": []
+  },
+  "5495": {
+   "number": 5495,
+   "title": "12-22 拍板项第二批：11 个功能分支集成",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-23T02:36:05Z",
+   "additions": 66204,
+   "deletions": 4778,
    "labels": []
   }
  }
