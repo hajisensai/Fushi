@@ -38,6 +38,7 @@ void main() {
           LyricsControlItem.replayCue,
           LyricsControlItem.mask,
           LyricsControlItem.typography,
+          LyricsControlItem.visualizer,
           LyricsControlItem.statistics,
         ],
       );
@@ -173,6 +174,7 @@ void main() {
       expect(
         LyricsControlLayout.compactDefaults.itemsIn(LyricsControlSlot.overflow),
         <LyricsControlItem>[
+          LyricsControlItem.visualizer,
           LyricsControlItem.positionJump,
           LyricsControlItem.jumpHistory,
           LyricsControlItem.avSync,
@@ -587,6 +589,7 @@ void main() {
     required LyricsControlLayout wide,
     required LyricsControlLayout compact,
     required VoidCallback? onExportSubtitle,
+    VoidCallback? onOpenVisualizer,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
@@ -619,6 +622,7 @@ void main() {
                 onMore: (_) {},
                 onTapBackground: () {},
                 onExportSubtitle: onExportSubtitle,
+                onOpenVisualizer: onOpenVisualizer,
               ),
               size: size,
               padding: EdgeInsets.zero,
@@ -659,6 +663,45 @@ void main() {
           onExportSubtitle: null,
         );
         expect(find.byKey(exportKey), findsNothing);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      });
+    }
+  }
+
+  // 全屏歌词动画（与音乐同一套样式）：四种外观都能摆出、点得动；宿主没接回调时不画。
+  for (final MapEntry<String, LyricsPlayerDesign> d in allDesigns.entries) {
+    for (final MapEntry<String, Size> s in sizes.entries) {
+      testWidgets('${d.key} ${s.key}：歌词动画键可摆出、可点；无回调不画', (
+        WidgetTester tester,
+      ) async {
+        const ValueKey<String> key = ValueKey<String>(
+          'lyrics_visualizer_button',
+        );
+        LyricsControlLayout onTop(LyricsControlLayout base) => _moved(
+          exportOnTop(base),
+          LyricsControlItem.visualizer,
+          LyricsControlSlot.top,
+        );
+        int opened = 0;
+        for (final VoidCallback? open in <VoidCallback?>[
+          () => opened++,
+          null,
+        ]) {
+          await pumpExport(
+            tester,
+            design: d.value,
+            size: s.value,
+            wide: onTop(LyricsControlLayout.defaults),
+            compact: onTop(LyricsControlLayout.compactDefaults),
+            onExportSubtitle: null,
+            onOpenVisualizer: open,
+          );
+          expect(find.byKey(key), open == null ? findsNothing : findsOneWidget);
+          if (open != null) await tester.tap(find.byKey(key));
+          await tester.pump();
+        }
+        expect(opened, 1);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());
       });

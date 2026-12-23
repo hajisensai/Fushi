@@ -1,12 +1,13 @@
 /// 全屏歌词动画样式「群唱」（移植自 folia-major `src/components/visualizer/cappella/`）。
 ///
 /// 歌词化成聊天气泡左右往返：TTML 有多位演唱者时按演唱者分配发送者（第一位在右侧当
-/// 「我」），否则按强度参数的左右序列 / 翻转 / 短句沿用规则确定性地编排；当前句气泡放大、
+/// 「我」；有声书由宿主指定谁是「我」，换人说话时气泡上标名字），否则按强度参数的左右序列 / 翻转 / 短句沿用规则确定性地编排；当前句气泡放大、
 /// 逐字淡入、气泡宽度提前补间、斜向高光扫过，唱完后在气泡外侧露出结束时间戳；长间奏
 /// 换成表情贴纸，偶尔在句后插一个表情回复。头像 / 表情可换成用户自己的素材包。译文 / 下一句
 /// 交给宿主的共享字幕。
 library;
 
+import 'package:fushi_music/fushi_music.dart' show LyricAgent;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -255,7 +256,7 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
     );
     final int pool = customEmoji ? _emojiPack.length : kCappellaStickerCount;
     final String title = cappellaTitleText(c);
-    final Object key = (_lines, intensity, showEmo, title, pool);
+    final Object key = (_lines, intensity, showEmo, title, pool, c.leadAgents);
     if (key != _messagesKey) {
       _messagesKey = key;
       _messages = buildCappellaMessages(
@@ -264,6 +265,10 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
         sequencing: cappellaIntensityConfig(intensity).sequencing,
         showEmo: showEmo,
         stickerPoolSize: pool,
+        leadAgents: c.leadAgents,
+        speakerNames: c.leadAgents == null
+            ? const <String>[]
+            : <String>[for (final LyricAgent a in c.timeline.agents) a.name],
       );
     }
     return CappellaSceneConfig(
@@ -313,7 +318,10 @@ Map<CappellaSender, String> cappellaAgentInitials(
   List<CappellaLine> lines,
   LyricVisualizerContext c,
 ) {
-  final Map<int, CappellaSender>? senders = cappellaAgentSenders(lines);
+  final Map<int, CappellaSender>? senders = cappellaAgentSenders(
+    lines,
+    leadAgents: c.leadAgents,
+  );
   if (senders == null) return const <CappellaSender, String>{};
   final Map<CappellaSender, String> out = <CappellaSender, String>{};
   senders.forEach((int agent, CappellaSender sender) {

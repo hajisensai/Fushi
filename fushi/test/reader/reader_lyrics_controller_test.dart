@@ -52,6 +52,37 @@ void main() {
       expect(lyrics.hasWebView, isFalse);
     });
 
+    test('全屏歌词动画只在歌词模式里在场；时间轴按窗口缓存，离开模式即关', () {
+      final ReaderLyricsController lyrics = _controller()..enter();
+      final List<AudioCue> cues = <AudioCue>[
+        for (int i = 0; i < 6; i++) _cue(i),
+      ];
+      Object timelineAt(int current, [List<AudioCue>? list]) =>
+          lyrics.visualizerTimelineFor(
+            cues: list ?? cues,
+            current: current,
+            chapterOf: (AudioCue c) => c.sentenceIndex ~/ 3,
+            textOf: (AudioCue c) => c.text,
+            globalMsOf: (AudioCue c) => c.startMs,
+          );
+      expect(lyrics.visualizerShown, isFalse);
+      lyrics.showVisualizer(null);
+      expect(lyrics.visualizerShown, isTrue);
+      final Object first = timelineAt(0);
+      expect(timelineAt(2), same(first), reason: '同一章不重建');
+      final Object second = timelineAt(3);
+      expect(second, isNot(same(first)), reason: '换章');
+      expect(
+        timelineAt(3, List<AudioCue>.of(cues)),
+        isNot(same(second)),
+        reason: '换了 cue 列表',
+      );
+      lyrics.leave();
+      expect(lyrics.visualizerShown, isFalse);
+      lyrics.enter();
+      expect(lyrics.visualizerShown, isFalse, reason: '再进歌词模式从歌词页开始');
+    });
+
     test('待恢复意图与首次提示旗都是一次性的', () {
       final ReaderLyricsController lyrics = _controller();
       expect(lyrics.takePendingRestore(), isFalse);

@@ -10,7 +10,7 @@ library;
 
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show mapEquals;
+import 'package:flutter/foundation.dart' show mapEquals, setEquals;
 import 'package:fushi_engine/media/music/music_cover_source.dart'
     show MusicCoverSource;
 import 'package:fushi_music/fushi_music.dart';
@@ -585,6 +585,7 @@ class LyricVisualizerContext {
     this.theme,
     this.audio,
     this.subtitle = LyricVisualizerSubtitleSettings.defaults,
+    this.leadAgents,
   });
 
   final LyricTimeline timeline;
@@ -634,6 +635,10 @@ class LyricVisualizerContext {
 
   /// 全局字幕偏好（副字幕内容 / 隐藏译文 / 字号 / 字体）。共享字幕与自己排译文的样式都读它。
   final LyricVisualizerSubtitleSettings subtitle;
+
+  /// 念台词的有声书：这一章谁是「我」（[LyricTimeline.agents] 下标，可以不止一位），按说话人
+  /// 分角色的样式把他们放在右侧，并给有名字的说话人标名字。null = 歌曲，照演唱者出场顺序分、不标名字。
+  final Set<int>? leadAgents;
 
   /// 当前帧的歌词显示时间（毫秒）。
   int displayTimeMs() => clock.position.inMilliseconds + offsetMs;
@@ -705,6 +710,7 @@ class LyricVisualizerContext {
     LyricVisualizerTheme? theme,
     LyricVisualizerAudio? audio,
     LyricVisualizerSubtitleSettings? subtitle,
+    Set<int>? leadAgents,
     bool clearTheme = false,
     bool clearAudio = false,
   }) => LyricVisualizerContext(
@@ -727,6 +733,7 @@ class LyricVisualizerContext {
     theme: clearTheme ? null : (theme ?? this.theme),
     audio: clearAudio ? null : (audio ?? this.audio),
     subtitle: subtitle ?? this.subtitle,
+    leadAgents: leadAgents ?? this.leadAgents,
   );
 
   /// 值相等：时间线 / 运行时 / 时钟 / 音频按同一对象比（它们本身就是按首缓存的），其余按值。
@@ -752,7 +759,8 @@ class LyricVisualizerContext {
       other.onSeek == onSeek &&
       other.intensity == intensity &&
       other.theme == theme &&
-      other.subtitle == subtitle;
+      other.subtitle == subtitle &&
+      setEquals(other.leadAgents, leadAgents);
 
   @override
   int get hashCode => Object.hash(
@@ -774,6 +782,7 @@ class LyricVisualizerContext {
     intensity,
     theme,
     subtitle,
+    leadAgents == null ? null : Object.hashAllUnordered(leadAgents!),
   );
 }
 

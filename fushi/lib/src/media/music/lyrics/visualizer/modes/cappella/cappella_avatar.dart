@@ -40,9 +40,13 @@ const int kCappellaGeneratedAvatarCount = 9;
 /// 表情贴纸款式数。
 const int kCappellaStickerCount = 8;
 
+/// 歌曲里右侧那位的固定头像；有声书按说话人发头像（下标更大），右侧也各用各的。
+bool _fixedRight(CappellaSender sender) =>
+    sender.right && sender.avatarIndex <= kCappellaRightAvatarIndex;
+
 /// 封面切格：右侧固定右下格，左侧按 [kCappellaLeftAvatarIndices] 轮流（folia
 /// `CappellaAvatar` 的 grid crop）。返回 0–8。
-int cappellaCoverCell(CappellaSender sender) => sender.right
+int cappellaCoverCell(CappellaSender sender) => _fixedRight(sender)
     ? kCappellaRightAvatarIndex
     : kCappellaLeftAvatarIndices[sender.avatarIndex %
           kCappellaLeftAvatarIndices.length];
@@ -52,7 +56,7 @@ int cappellaCoverCell(CappellaSender sender) => sender.right
 int cappellaStablePoolIndex(int n, CappellaSender sender, int seed) {
   if (n <= 1) return 0;
   final int rightIndex = lyricVisualizerSeedOf('$seed|right|$n') % n;
-  if (sender.right) return rightIndex;
+  if (_fixedRight(sender)) return rightIndex;
   final int leftOffset = lyricVisualizerSeedOf('$seed|left|${n - 1}') % (n - 1);
   final int k = (sender.avatarIndex + leftOffset).abs() % (n - 1);
   return k >= rightIndex ? k + 1 : k;

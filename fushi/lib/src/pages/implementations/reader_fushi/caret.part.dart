@@ -681,9 +681,14 @@ extension _ReaderCaret on _ReaderFushiPageState {
         //   歌词模式下也一样直接退书回书架（BUG-4026：原先 Esc 先掀开歌词层回正文、
         //   再按一次才退，与系统返回 / 歌词层 × 不一致）；退书不关歌词层，这本书仍
         //   记着歌词模式。阶梯单点在 [resolveReaderBackStep]。
-        switch (resolveReaderBackStep(dictionaryShown: isDictionaryShown)) {
+        switch (resolveReaderBackStep(
+          dictionaryShown: isDictionaryShown,
+          visualizerShown: _lyrics.visualizerShown,
+        )) {
           case ReaderBackStep.closeDictionary:
             clearDictionaryResult();
+          case ReaderBackStep.closeVisualizer:
+            _closeLyricsVisualizer();
           case ReaderBackStep.exitBook:
             // ③ 窗口全屏中 → 先退全屏、留在书里；不在全屏才真的退书。用户裁定「Esc
             //    也可以退出全屏」，次序见 [_exitWindowFullscreenOrPopReader]。非全屏时
@@ -858,6 +863,8 @@ extension _ReaderCaret on _ReaderFushiPageState {
     final InAppWebViewController? surface = _surfaceController;
     if (surface == null || !_readerContentReady || _caretBusy) return;
     if (_lyrics.mode && !_lyrics.pageReady) return;
+    // 全屏歌词动画盖着时歌词 WebView 停在屏外：焦点环进去就是在看不见的页面上走。
+    if (_lyrics.visualizerShown) return;
     _caretBusy = true;
     try {
       final Object? raw = await surface.evaluateJavascript(

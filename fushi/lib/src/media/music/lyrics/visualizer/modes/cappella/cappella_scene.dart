@@ -121,7 +121,10 @@ class _Row {
   double get height =>
       (message.kind == CappellaMessageKind.emo ? kCappellaEmoTopPadding : 0) +
       margin.x +
-      math.max(kCappellaAvatarSize, h);
+      math.max(
+        kCappellaAvatarSize,
+        h + (message.speaker == null ? 0 : kCappellaSpeakerHeight),
+      );
 }
 
 /// 场景输入（随 [LyricVisualizerContext] 与参数变）。
@@ -568,6 +571,7 @@ class CappellaScene {
       _paintEmo(canvas, r, box, now, emoEnter, animate);
     } else {
       _paintBubble(canvas, r, box, tick, vp);
+      _paintSpeaker(canvas, m, box, vp);
     }
     _paintTimestamp(canvas, r, box, now);
 
@@ -824,6 +828,53 @@ class CappellaScene {
     );
     tp.paint(canvas, at);
     canvas.restore();
+  }
+
+  /// 说话人名字：贴在气泡上方，靠头像那一侧对齐（进出场 / 缩放跟着整行走）。
+  void _paintSpeaker(
+    Canvas canvas,
+    CappellaMessage m,
+    Rect box,
+    CappellaViewport vp,
+  ) {
+    final String? name = m.speaker;
+    if (name == null) return;
+    final TextPainter tp = _speakerPainter(
+      name,
+      _config.palette.text.withValues(alpha: kCappellaSpeakerOpacity),
+      vp.maxTextWidth,
+    );
+    const double inset = 10;
+    tp.paint(
+      canvas,
+      Offset(
+        m.right ? box.right - inset - tp.width : box.left + inset,
+        box.top -
+            kCappellaSpeakerHeight +
+            (kCappellaSpeakerHeight - tp.height) / 2,
+      ),
+    );
+  }
+
+  TextPainter _speakerPainter(String name, Color color, double maxWidth) {
+    final Object key = ('speaker', name, color, maxWidth, _config.fontFamily);
+    final TextPainter? hit = _painters[key];
+    if (hit != null) return hit;
+    _evictPainters();
+    return _painters[key] = TextPainter(
+      text: TextSpan(
+        text: name,
+        style: TextStyle(
+          fontSize: kCappellaSpeakerFontSize,
+          fontWeight: FontWeight.w600,
+          fontFamily: _config.fontFamily,
+          color: color,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: math.max(1, maxWidth));
   }
 
   TextPainter _staticPainter(

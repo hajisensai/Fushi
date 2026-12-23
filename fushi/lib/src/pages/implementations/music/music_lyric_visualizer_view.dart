@@ -78,6 +78,7 @@ class MusicLyricVisualizerView extends StatefulWidget {
     this.lyricsResolved = true,
     this.onOpenSettings,
     this.interactive = true,
+    this.leadAgents,
   });
 
   final LyricVisualizerMode mode;
@@ -133,6 +134,9 @@ class MusicLyricVisualizerView extends StatefulWidget {
 
   /// false = 只画画面（设置页实时预览的动画小窗）：不抢焦点、不接键盘 / 指针、没有悬停条。
   final bool interactive;
+
+  /// 有声书：谁是「我」（见 [LyricVisualizerContext.leadAgents]）；歌曲为 null。
+  final Set<int>? leadAgents;
 
   @override
   State<MusicLyricVisualizerView> createState() =>
@@ -353,6 +357,7 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
         theme: visualTheme,
         audio: widget.audio,
         subtitle: widget.subtitle,
+        leadAgents: widget.leadAgents,
       );
       final LyricVisualizerContext c = fresh == _lastContext
           ? _lastContext!

@@ -201,6 +201,7 @@ class CappellaMessage {
     required this.kind,
     required this.sender,
     this.text = '',
+    this.speaker,
     this.line,
     this.stickerIndex = 0,
     this.activationStartMs = 0,
@@ -213,6 +214,9 @@ class CappellaMessage {
 
   /// 标题消息的文字。
   final String text;
+
+  /// 画在气泡上方的说话人名字；同一人连着说只标第一条，null = 不标。
+  final String? speaker;
 
   /// 歌词 / 表情消息挂的行。
   final CappellaLine? line;
@@ -242,13 +246,28 @@ int _pickSticker(int poolSize, List<Object> parts) =>
 
 /// TTML 演唱者 → 发送者（folia `createCappellaAgentSenderResolver`）：少于两位演唱者返回
 /// null；第一位出现的演唱者在右侧，其余在左侧轮流取头像。
-Map<int, CappellaSender>? cappellaAgentSenders(List<CappellaLine> lines) {
+///
+/// [leadAgents] 非空（有声书）时右侧是他们，其余在左；头像一律按 agent 下标取——下标全书
+/// 稳定，同一个人换章、换边都不换头像，右侧几位也分得开。
+Map<int, CappellaSender>? cappellaAgentSenders(
+  List<CappellaLine> lines, {
+  Set<int>? leadAgents,
+}) {
   final List<int> ids = <int>[];
   for (final CappellaLine l in lines) {
     final int? a = l.agent;
     if (a != null && !ids.contains(a)) ids.add(a);
   }
   if (ids.length < 2) return null;
+  if (leadAgents != null) {
+    return <int, CappellaSender>{
+      for (final int id in ids)
+        id: CappellaSender(
+          right: leadAgents.contains(id),
+          avatarIndex: kCappellaRightAvatarIndex + 1 + id,
+        ),
+    };
+  }
   final int leftCount = kCappellaLeftAvatarIndices.length;
   return <int, CappellaSender>{
     for (int i = 0; i < ids.length; i++)
@@ -265,12 +284,17 @@ int _compactChars(String text) =>
     text.replaceAll(RegExp(r'\s'), '').runes.length;
 
 /// 编排消息流（folia `buildCappellaMessages`）：同一首歌每次结果一样。
+///
+/// [leadAgents] 见 [cappellaAgentSenders]；[speakerNames] 是按 agent 下标排的名字（空串 = 没有
+/// 名字），非空时换人说话的第一条带上名字。
 List<CappellaMessage> buildCappellaMessages({
   required List<CappellaLine> lines,
   required String titleText,
   required CappellaSequencing sequencing,
   required bool showEmo,
   required int stickerPoolSize,
+  Set<int>? leadAgents,
+  List<String> speakerNames = const <String>[],
 }) {
   const CappellaSender rightSender = CappellaSender(
     right: true,
@@ -322,7 +346,11 @@ List<CappellaMessage> buildCappellaMessages({
   int randomEmoCount = 0;
   final int randomEmoCap = (lines.length * sequencing.maxRandomEmoRatio)
       .floor();
-  final Map<int, CappellaSender>? agents = cappellaAgentSenders(lines);
+  final Map<int, CappellaSender>? agents = cappellaAgentSenders(
+    lines,
+    leadAgents: leadAgents,
+  );
+  int? lastAgent;
 
   for (int i = 0; i < lines.length; i++) {
     final CappellaLine line = lines[i];
@@ -382,11 +410,18 @@ List<CappellaMessage> buildCappellaMessages({
         ),
       );
     } else {
+      final int? agent = line.agent;
+      final String name =
+          agent == null || agent == lastAgent || agent >= speakerNames.length
+          ? ''
+          : speakerNames[agent].trim();
+      if (!line.isInterlude) lastAgent = agent;
       messages.add(
         CappellaMessage(
           id: 'line-${line.startMs}-$i',
           kind: CappellaMessageKind.lyric,
           sender: sender,
+          speaker: name.isEmpty ? null : name,
           line: line,
         ),
       );

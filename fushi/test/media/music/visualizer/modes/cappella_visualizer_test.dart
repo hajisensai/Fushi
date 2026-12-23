@@ -91,6 +91,125 @@ CappellaSceneConfig _sceneConfig(
 }
 
 void main() {
+  group('有声书说话人', () {
+    // 0 旁白、1 认不出的台词、2 太郎、3 花子。
+    const List<int> agents = <int>[0, 3, 3, 2, 0, 3];
+    LyricTimeline book() => LyricTimeline(
+      format: 'audiobook',
+      agents: const <LyricAgent>[
+        LyricAgent(id: 'n'),
+        LyricAgent(id: 'u'),
+        LyricAgent(id: '太郎', name: '太郎'),
+        LyricAgent(id: '花子', name: '花子'),
+      ],
+      lines: <LyricLine>[
+        for (int i = 0; i < agents.length; i++)
+          LyricLine(
+            startMs: i * 2000,
+            endMs: i * 2000 + 2000,
+            agent: agents[i],
+            syllables: <LyricSyllable>[
+              LyricSyllable(
+                text: 'せりふ$i',
+                startMs: i * 2000,
+                endMs: i * 2000 + 2000,
+              ),
+            ],
+          ),
+      ],
+    );
+    List<CappellaMessage> messagesOf(Set<int>? lead) => buildCappellaMessages(
+      lines: buildCappellaLines(LyricVisualizerRuntime(book()).lines),
+      titleText: 't',
+      sequencing: cappellaIntensityConfig(
+        LyricVisualizerIntensity.normal,
+      ).sequencing,
+      showEmo: false,
+      stickerPoolSize: 0,
+      leadAgents: lead,
+      speakerNames: lead == null
+          ? const <String>[]
+          : const <String>['', '', '太郎', '花子'],
+    ).skip(1).toList();
+
+    test('指定的「我」在右、其余在左且头像按人固定；换人才标名字，旁白不标', () {
+      final List<CappellaMessage> m = messagesOf(const <int>{2});
+      expect(m.map((CappellaMessage x) => x.right), <bool>[
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+      ]);
+      expect(m.map((CappellaMessage x) => x.speaker), <String?>[
+        null,
+        '花子',
+        null,
+        '太郎',
+        null,
+        '花子',
+      ]);
+      expect(m[1].sender, m[5].sender);
+      expect(m[0].sender, isNot(m[1].sender));
+    });
+
+    test('一章多位主角都在右侧，各用各的头像；同一个人换边不换头像', () {
+      final List<CappellaMessage> both = messagesOf(const <int>{2, 3});
+      expect(both[1].right && both[3].right, isTrue);
+      expect(both[0].right, isFalse);
+      expect(both[1].sender, isNot(both[3].sender));
+      expect(
+        cappellaCoverCell(both[1].sender),
+        isNot(cappellaCoverCell(both[3].sender)),
+      );
+      final CappellaSender left = messagesOf(const <int>{2})[1].sender;
+      expect(cappellaCoverCell(left), cappellaCoverCell(both[1].sender));
+    });
+
+    test('歌曲（没有指定）照旧：先出场的在右，不标名字', () {
+      final List<CappellaMessage> m = messagesOf(null);
+      expect(m.first.right, isTrue);
+      expect(m.every((CappellaMessage x) => x.speaker == null), isTrue);
+    });
+
+    test('标名字的一条在排版上多占一行名字的高度', () {
+      final CappellaMessage named = messagesOf(const <int>{2})[1];
+      final CappellaMessage plain = CappellaMessage(
+        id: named.id,
+        kind: named.kind,
+        sender: named.sender,
+        line: named.line,
+      );
+      double heightOf(CappellaMessage m) => cappellaEstimatedHeight(
+        message: m,
+        active: false,
+        motion: cappellaIntensityConfig(LyricVisualizerIntensity.normal).motion,
+        viewport: CappellaViewport.of(const Size(800, 600), 1),
+        cache: CappellaMeasureCache(),
+      );
+      expect(heightOf(named) - heightOf(plain), kCappellaSpeakerHeight);
+    });
+
+    testWidgets('逐帧画出来不抛异常', (WidgetTester tester) async {
+      final FakeVisualizerClock clock = FakeVisualizerClock();
+      final LyricVisualizerContext c = visualizerContextFor(
+        cappellaVisualizerEntry,
+        clock: clock,
+        timeline: book(),
+      ).copyWith(leadAgents: const <int>{2, 3});
+      await tester.pumpWidget(
+        MaterialApp(home: CappellaVisualizer(context: c)),
+      );
+      for (final int ms in <int>[100, 2500, 6500, 11000]) {
+        clock.positionMs = ms;
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(tester.takeException(), isNull);
+      }
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
   group('lines', () {
     test('render end reads the shared render hints', () {
       final LyricVisualizerRuntime rt = LyricVisualizerRuntime(

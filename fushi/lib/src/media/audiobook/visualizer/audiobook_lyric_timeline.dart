@@ -1,0 +1,334 @@
+/// 有声书全屏歌词动画的数据侧（纯逻辑，可单测）：把一段有声书 cue 换成全屏歌词动画宿主吃的
+/// [LyricTimeline]，并给每句认说话人（群唱样式按说话人分左右气泡、标名字）。
+///
+/// - **窗口**：一次只取当前句所在章的连续一段（整本几千句全量排版没有意义，聊天流也是按章
+///   重新开始才自然）；超长的章按 [kAudiobookVisualizerMaxLines] 切块。
+/// - **时间**：行时间以窗口首句为 0（宿主的 `offsetMs` 补回全书位置），气泡上的时间戳就是
+///   章内时间，不会显示成「732:05」。
+/// - **说话人**：只用现成的选角表（多角色配音时标好的 [TtsCast]），按正文区间认；没有选角的
+///   句子只按引号分「台词 / 旁白」两类，不猜是谁说的。
+library;
+
+import 'package:flutter/foundation.dart' show immutable;
+import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_engine/tts/cast/cast_first_person.dart' show TtsCastPov;
+import 'package:fushi_engine/tts/render/tts_cast.dart';
+import 'package:fushi_music/fushi_music.dart';
+
+/// 一个窗口最多装几句。
+const int kAudiobookVisualizerMaxLines = 1000;
+
+/// 一段没闭合的引号最多延续几句：正文漏了闭引号时，别让后面整章都算成台词。
+const int kAudiobookQuoteMaxCues = 12;
+
+/// 当前句所在的窗口：整书 cue 下标 `[start, end)`。
+///
+/// [chapterOf] 给出某句的章（认不出为 null）。认不出章的句子跟着相邻的句子走，不单独成段。
+({int start, int end}) audiobookVisualizerWindow({
+  required int count,
+  required int current,
+  required int? Function(int index) chapterOf,
+  int maxLines = kAudiobookVisualizerMaxLines,
+}) {
+  if (count <= 0) return (start: 0, end: 0);
+  final int at = current.clamp(0, count - 1);
+  int? chapter;
+  for (int i = at; i >= 0 && chapter == null; i--) {
+    chapter = chapterOf(i);
+  }
+  for (int i = at + 1; i < count && chapter == null; i++) {
+    chapter = chapterOf(i);
+  }
+  bool same(int i) {
+    final int? c = chapterOf(i);
+    return c == null || c == chapter;
+  }
+
+  int start = at;
+  while (start > 0 && same(start - 1)) {
+    start--;
+  }
+  // 段首认不出章的句子归上一章（全书开头除外），否则同一句会同时属于两个窗口。
+  while (start > 0 && start < at && chapterOf(start) == null) {
+    start++;
+  }
+  int end = at + 1;
+  while (end < count && same(end)) {
+    end++;
+  }
+  if (end - start > maxLines) {
+    final int block = (at - start) ~/ maxLines;
+    start += block * maxLines;
+    if (start + maxLines < end) end = start + maxLines;
+  }
+  return (start: start, end: end);
+}
+
+/// 逐句判断「台词 / 旁白」：[texts] 是带标点的正文原文，按播放顺序。引号可以跨句
+/// （「……。……」被切成两句），引号里的字过半算台词。
+List<bool> audiobookDialogueFlags(List<String> texts) {
+  const Map<String, String> pairs = <String, String>{
+    '「': '」',
+    '『': '』',
+    '“': '”',
+    '«': '»',
+  };
+  final List<bool> out = <bool>[];
+  final List<String> open = <String>[];
+  int carried = 0;
+  for (final String text in texts) {
+    if (open.isNotEmpty && carried >= kAudiobookQuoteMaxCues) open.clear();
+    if (open.isEmpty) carried = 0;
+    int inside = 0;
+    int total = 0;
+    for (final int rune in text.runes) {
+      final String c = String.fromCharCode(rune);
+      final String? close = pairs[c];
+      if (close != null) {
+        open.add(close);
+        continue;
+      }
+      if (open.isNotEmpty && c == open.last) {
+        open.removeLast();
+        continue;
+      }
+      if (c.trim().isEmpty) continue;
+      total++;
+      if (open.isNotEmpty) inside++;
+    }
+    carried = open.isEmpty ? 0 : carried + 1;
+    out.add(inside * 2 > total);
+  }
+  return out;
+}
+
+/// 选角表按章排好序的索引：由一句 cue 的正文区间反查是谁说的。
+class AudiobookSpeakerIndex {
+  AudiobookSpeakerIndex._(
+    this._sections,
+    this._annotated,
+    this._narrators,
+    this.speakers,
+  );
+
+  factory AudiobookSpeakerIndex.of(TtsCast cast) {
+    final Map<int, List<({int start, String speaker})>> sections =
+        <int, List<({int start, String speaker})>>{};
+    final Map<String, int> counts = <String, int>{};
+    cast.lines.forEach((String key, TtsCastLine line) {
+      final int colon = key.indexOf(':');
+      final int? section = colon <= 0
+          ? null
+          : int.tryParse(key.substring(0, colon));
+      final int? start = int.tryParse(key.substring(colon + 1));
+      if (section == null || start == null) return;
+      (sections[section] ??= <({int start, String speaker})>[]).add((
+        start: start,
+        speaker: line.speaker,
+      ));
+      if (line.speaker != kTtsNarrator && line.speaker != kTtsUnknown) {
+        counts[line.speaker] = (counts[line.speaker] ?? 0) + 1;
+      }
+    });
+    for (final List<({int start, String speaker})> rows in sections.values) {
+      rows.sort((a, b) => a.start.compareTo(b.start));
+    }
+    final List<String> ranked = counts.keys.toList()
+      ..sort((String a, String b) {
+        final int byCount = counts[b]!.compareTo(counts[a]!);
+        return byCount != 0 ? byCount : a.compareTo(b);
+      });
+    return AudiobookSpeakerIndex._(
+      sections,
+      Set<int>.of(cast.annotatedSections),
+      <int, List<String>>{
+        for (final MapEntry<int, List<TtsCastPov>> e in cast.pov.entries)
+          e.key: <String>[for (final TtsCastPov p in e.value) p.name],
+      },
+      ranked,
+    );
+  }
+
+  final Map<int, List<({int start, String speaker})>> _sections;
+  final Set<int> _annotated;
+  final Map<int, List<String>> _narrators;
+
+  /// [section] 这一章的第一人称叙述者（没有记录为空）。
+  List<String> narratorsOf(int section) =>
+      _narrators[section] ?? const <String>[];
+
+  /// 全书有名字的角色，按台词数从多到少（同数按名字，顺序稳定）。
+  final List<String> speakers;
+
+  /// 正文 `[start, end)`（归一化坐标）这句是谁说的；选角表说不上来为 null。
+  ///
+  /// 标注过的章每句都有行，一行管到下一行开头：取重叠最多的那行（有声书按音频切的句子
+  /// 和选角按标点切的句子对不齐）。没标注过的章只有用户零星手改的行，行尾在哪不知道，只认
+  /// 起点正好相同的。
+  String? speakerFor(int section, int start, int end) {
+    final List<({int start, String speaker})>? rows = _sections[section];
+    if (rows == null || rows.isEmpty) return null;
+    int lo = 0;
+    int hi = rows.length;
+    while (lo < hi) {
+      final int mid = (lo + hi) >> 1;
+      if (rows[mid].start <= start) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    final int first = lo - 1;
+    if (!_annotated.contains(section)) {
+      return first >= 0 && rows[first].start == start
+          ? rows[first].speaker
+          : null;
+    }
+    final Map<String, int> overlap = <String, int>{};
+    String? best;
+    for (int i = first < 0 ? 0 : first; i < rows.length; i++) {
+      if (rows[i].start >= end) break;
+      final int from = rows[i].start > start ? rows[i].start : start;
+      final int rowEnd = i + 1 < rows.length ? rows[i + 1].start : end;
+      final int to = rowEnd < end ? rowEnd : end;
+      if (to <= from) continue;
+      final String who = rows[i].speaker;
+      final int sum = overlap[who] = (overlap[who] ?? 0) + to - from;
+      if (best == null || sum > overlap[best]!) best = who;
+    }
+    return best;
+  }
+}
+
+/// 一个窗口的动画输入。
+@immutable
+class AudiobookLyricTimeline {
+  const AudiobookLyricTimeline({
+    required this.timeline,
+    required this.start,
+    required this.end,
+    required this.baseMs,
+    required this.leadAgents,
+  });
+
+  final LyricTimeline timeline;
+
+  /// 整书 cue 下标窗口 `[start, end)`。
+  final int start;
+  final int end;
+
+  /// 行时间 0 对应的全书位置（毫秒）。
+  final int baseMs;
+
+  /// 这一段右侧的「我」（[LyricTimeline.agents] 下标），可以不止一位。
+  final Set<int> leadAgents;
+
+  bool covers(int index) => index >= start && index < end;
+
+  /// 宿主的整首偏移：显示时间 = 全书位置 + 本值。[delayMs] 是有声书音画同步偏移
+  /// （cue 时间 = 播放位置 − 偏移）。
+  int offsetMs(int delayMs) => -delayMs - baseMs;
+}
+
+/// 固定的两位：旁白、认不出是谁的台词。其后是有名字的角色（全书台词数排序，下标全书稳定，
+/// 同一个人换章不换头像）。
+const int kAudiobookNarratorAgent = 0;
+const int kAudiobookDialogueAgent = 1;
+
+/// 把 [cues] 的 `[start, end)` 换成时间轴。[textOf] 取这句的正文原文（带标点），[globalMsOf]
+/// 取它在全书时间轴上的起点，[speakers] 是选角表索引（没有选角为 null）。
+AudiobookLyricTimeline buildAudiobookLyricTimeline({
+  required List<AudioCue> cues,
+  required int start,
+  required int end,
+  required String Function(AudioCue cue) textOf,
+  required int Function(AudioCue cue) globalMsOf,
+  AudiobookSpeakerIndex? speakers,
+}) {
+  final RegExp blank = RegExp(r'\s+');
+  final List<String> texts = <String>[
+    for (int i = start; i < end; i++)
+      textOf(cues[i]).replaceAll(blank, ' ').trim(),
+  ];
+  final List<bool> dialogue = audiobookDialogueFlags(texts);
+  final List<String> named = speakers?.speakers ?? const <String>[];
+  final Map<String, int> agentOf = <String, int>{
+    kTtsNarrator: kAudiobookNarratorAgent,
+    kTtsUnknown: kAudiobookDialogueAgent,
+    for (int i = 0; i < named.length; i++) named[i]: i + 2,
+  };
+  final int baseMs = start < end ? globalMsOf(cues[start]) : 0;
+  final Map<int, int> counts = <int, int>{};
+  final Set<int> narrators = <int>{};
+  final List<LyricLine> lines = <LyricLine>[];
+  for (int i = start; i < end; i++) {
+    final String text = texts[i - start];
+    if (text.isEmpty) continue;
+    final AudioCue cue = cues[i];
+    final SubtitleRematchFragment? at = speakers == null
+        ? null
+        : SubtitleRematchCodec.tryDecode(cue.textFragmentId);
+    if (at != null) {
+      for (final String name in speakers!.narratorsOf(at.sectionIndex)) {
+        if (agentOf[name] case final int agent) narrators.add(agent);
+      }
+    }
+    final String who =
+        (at == null
+            ? null
+            : speakers!.speakerFor(
+                at.sectionIndex,
+                at.normCharStart,
+                at.normCharEnd,
+              )) ??
+        (dialogue[i - start] ? kTtsUnknown : kTtsNarrator);
+    final int agent = agentOf[who]!;
+    counts[agent] = (counts[agent] ?? 0) + 1;
+    final int from = globalMsOf(cue) - baseMs;
+    final int length = cue.endMs - cue.startMs;
+    final int to = from + (length > 0 ? length : 1);
+    lines.add(
+      LyricLine(
+        startMs: from,
+        endMs: to,
+        agent: agent,
+        syllables: <LyricSyllable>[
+          LyricSyllable(text: text, startMs: from, endMs: to),
+        ],
+      ),
+    );
+  }
+  return AudiobookLyricTimeline(
+    start: start,
+    end: end,
+    baseMs: baseMs,
+    leadAgents: _leadAgents(counts, narrators),
+    timeline: LyricTimeline(
+      format: 'audiobook',
+      source: 'audiobook',
+      agents: <LyricAgent>[
+        const LyricAgent(id: kTtsNarrator, kind: LyricAgentKind.other),
+        const LyricAgent(id: kTtsUnknown, kind: LyricAgentKind.other),
+        for (final String name in named) LyricAgent(id: name, name: name),
+      ],
+      lines: lines,
+    ),
+  );
+}
+
+/// 这一段右侧的「我」：主角按章不同，也可以不止一位。选角表记了这几章的第一人称叙述者就是
+/// 他们（要在这一段开过口）；没有记录取这一段台词最多的角色；一个有名字的都没有时是台词那一侧。
+Set<int> _leadAgents(Map<int, int> counts, Set<int> narrators) {
+  final Set<int> speaking = narrators.where(counts.containsKey).toSet();
+  if (speaking.isNotEmpty) return speaking;
+  int lead = kAudiobookDialogueAgent;
+  counts.forEach((int agent, int n) {
+    if (agent <= kAudiobookDialogueAgent) return;
+    if (lead == kAudiobookDialogueAgent ||
+        n > counts[lead]! ||
+        (n == counts[lead]! && agent < lead)) {
+      lead = agent;
+    }
+  });
+  return <int>{lead};
+}
