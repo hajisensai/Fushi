@@ -96,7 +96,7 @@ void main() {
       reason: '文件换了（大小变）声纹失效',
     );
     expect(
-      (await reopened.allMusicVideoMatchChecks()).keys,
+      (await reopened.musicVideoMatchChecksOf(<String>['t'])).keys,
       <(String, StoredPath)>[('t', rootRegistry.toStored('/bd/00001.m2ts'))],
     );
   });

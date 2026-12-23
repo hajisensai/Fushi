@@ -1742,6 +1742,9 @@ base class FushiDatabase extends _$FushiDatabase
   ///
   /// 不要在 drift 事务里调用（转发服务端会排在事务后面等）。
   ///
+  /// 一份只接一次：转发服务端随它的那一个客户端关闭而退出，关掉之后再 `open()` 永远等
+  /// 不到应答。先后要两次就取两份。
+  ///
   /// 本 isolate 登记过根注册表时，受管根表也随连接交过去：对端
   /// [FushiSharedConnection.open] 时登记进它自己的 `rootRegistry` 并绑定库里定义的根（每个
   /// isolate 一份注册表，后台 isolate 读写路径列同样要换算）。

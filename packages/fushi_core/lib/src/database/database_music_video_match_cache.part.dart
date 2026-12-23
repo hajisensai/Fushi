@@ -37,13 +37,17 @@ mixin _FushiDbMusicVideoMatchCache on _$FushiDatabase {
     ),
   );
 
-  /// 全部「已对齐过」记录，按 `(track_uid, video_path)` 索引（后台匹配一次取齐）。
+  /// [trackUids] 这些曲目的「已对齐过」记录，按 `(track_uid, video_path)` 索引（后台匹配
+  /// 只取本轮要看的曲目：这张表是「曲目 × 视频」，整表读会随下载量一起涨）。
   Future<Map<(String, StoredPath), MusicVideoMatchCheckRow>>
-  allMusicVideoMatchChecks() async =>
+  musicVideoMatchChecksOf(Iterable<String> trackUids) async =>
       <(String, StoredPath), MusicVideoMatchCheckRow>{
-        for (final MusicVideoMatchCheckRow row in await select(
-          musicVideoMatchChecks,
-        ).get())
+        for (final MusicVideoMatchCheckRow row
+            in await (select(musicVideoMatchChecks)..where(
+                  ($MusicVideoMatchChecksTable t) =>
+                      t.trackUid.isInKeys(trackUids),
+                ))
+                .get())
           (row.trackUid, row.videoPath): row,
       };
 
@@ -64,12 +68,13 @@ mixin _FushiDbMusicVideoMatchCache on _$FushiDatabase {
     ),
   );
 
-  /// 已有任一 MV 绑定的曲目（后台匹配跳过它们：已绑定的不再自动找）。
-  Future<Set<String>> musicTrackUidsWithVideos() async => <String>{
-    for (final TypedResult r in await (selectOnly(
-      musicVideos,
-      distinct: true,
-    )..addColumns(<Expression<Object>>[musicVideos.trackUid])).get())
-      r.read(musicVideos.trackUid)!,
-  };
+  /// 全部 MV 绑定，按曲目分组（后台匹配一次取齐，不逐首查）。
+  Future<Map<String, List<MusicVideoRow>>> musicVideosByTrack() async {
+    final Map<String, List<MusicVideoRow>> out =
+        <String, List<MusicVideoRow>>{};
+    for (final MusicVideoRow row in await select(musicVideos).get()) {
+      (out[row.trackUid] ??= <MusicVideoRow>[]).add(row);
+    }
+    return out;
+  }
 }
