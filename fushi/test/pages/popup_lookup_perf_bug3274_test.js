@@ -85,7 +85,12 @@ function makeMasonryBody(sandbox, skipped) {
   assert.strictEqual(skipped.body.style.position, '', '被跳过渲染的词条不应被 masonry 改写');
 
   sandbox.__entry = skipped.entry;
-  sandbox.__fushiOnLazyEntryVisibility({ currentTarget: skipped.entry, skipped: false });
+  // 词条里的切段变可见，事件会冒泡到词条：不能当成整个词条变可见。
+  sandbox.__fushiOnLazyEntryVisibility({ currentTarget: skipped.entry, target: skipped.body, skipped: false });
+  assert.strictEqual(skipped.entry.__fushiRenderSkipped, true, '冒泡上来的切段事件改了词条自己的状态');
+  assert.strictEqual(skipped.reads(), 0, '冒泡上来的切段事件触发了整条重排');
+
+  sandbox.__fushiOnLazyEntryVisibility({ currentTarget: skipped.entry, target: skipped.entry, skipped: false });
   assert.strictEqual(skipped.entry.__fushiRenderSkipped, false);
   assert.ok(skipped.reads() > 0, '滚进视口后应当就地铺 masonry');
   assert.strictEqual(skipped.body.style.position, 'relative');

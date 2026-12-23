@@ -5,8 +5,9 @@
   2. `layoutMasonry` 先读容器宽再写布局：新内容先按 CSS grid 完整算一遍，切成绝对定位后全部重来；尾批卡片也没有列宽，先按内容自适应量一遍。
   3. 词典样式作用域只有 `[data-dictionary="名"]`。浏览器的祖先快速排除只看类名 / id / 属性名、不看属性值，每本词典的规则都要在其他词典的全部节点上试配（take 约 1800 万次）。
   4. 长释义切块（BUG-3274）漏掉整类词典：只认 `div/p/ul…`，全用 `<span>` 搭结构的 MDX 词典（柯林斯、Collins）整本不切；样式里出现 `list-item`（多半只是折叠箭头 `summary`）就整本禁切。
-- **[x] ① 已修复** — 预藏改 `clip-path`（不继承）；先写最终布局与列宽再读，首词条首帧就进 masonry，列数按词条最终词典本数算；每本词典的容器与样式前缀带专属类名（`:where()`，特异度不变）。切块认 `<span>`；`list-item` 只在 `<ol>` 内、不自成列表的段禁切（Chrome 实测只有这种会改变编号）；空闲预热把嵌套段一次放开。制卡导出走 `constructDictCss` 自带前缀，不受影响。
-- **[x] ② 已加自动化测试** — `fushi/test/pages/popup_render_tail_batching_test.js` ⑨⑩，`popup_lookup_perf_bug3274_test.js` 4b' / 4b''，`popup_custom_css_diff_test.js`、`popup_dict_masonry_guard_test.dart`。
+  5. `contentvisibilityautostatechange` 会冒泡：词条里每个切段变可见，`__fushiOnLazyEntryVisibility` 都当成整个词条变可见，把整条重新摆位一遍。
+- **[x] ① 已修复** — 预藏改 `clip-path`（不继承）；先写最终布局与列宽再读，首词条首帧就进 masonry，列数按词条最终词典本数算；每本词典的容器与样式前缀带专属类名（`:where()`，特异度不变）。切块认 `<span>`；`list-item` 只在 `<ol>` 内、不自成列表的段禁切（Chrome 实测只有这种会改变编号）；空闲预热把嵌套段一次放开。可见性事件只认发给自己的（`ev.target`）。制卡导出走 `constructDictCss` 自带前缀，不受影响。
+- **[x] ② 已加自动化测试** — `fushi/test/pages/popup_render_tail_batching_test.js` ⑨⑩，`popup_lookup_perf_bug3274_test.js` 4b' / 4b'' 与第 2 节冒泡用例，`popup_custom_css_diff_test.js`、`popup_dict_masonry_guard_test.dart`。
 - **实测**（Chrome，2 列、全部展开，旧 → 新，全部补完 / 单次最长卡住）：
   - 字体首次加载：take（38 块）2252 → 366 ms / 631 → 53 ms；取る（105 块）1562 → 1025 / 297 → 185；neko 644 → 529 / 208 → 159。
   - 同页再查：take 1656 → 646 / 491 → 67；取る 854 → 655 / 139 → 58；neko 226 → 139 / 无长任务。
