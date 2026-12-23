@@ -1061,10 +1061,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'store file path',
   '../packages/fushi_engine/lib/media/video/video_fingerprint_store.dart#VideoFingerprintStore._entries':
       'video file path (persisted fingerprint store)',
-  '../packages/fushi_engine/lib/media/video/video_folder_group_coordinator.dart#_PlaylistSeriesIndex._booksByUid':
-      'persisted video book uid (video_books primary key)',
-  '../packages/fushi_engine/lib/media/video/video_folder_group_coordinator.dart#_PlaylistSeriesIndex._collections':
-      'media_collections database id',
+  '../packages/fushi_engine/lib/media/video/video_folder_group_coordinator.dart#_PlaylistSeriesIndex._byName':
+      'video file name (basename)',
   '../packages/fushi_engine/lib/media/video/video_folder_group_coordinator.dart#_PlaylistSeriesIndex._infoByName':
       'video file name (basename)',
   '../packages/fushi_engine/lib/media/video/video_folder_group_coordinator.dart#_PlaylistSeriesIndex._sourcesBySeries':
