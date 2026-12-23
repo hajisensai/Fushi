@@ -4,7 +4,8 @@
 ///
 /// 1. 封面走 `resizedFileImage` / `presentCoverImage`（限尺寸解码、换图能驱逐）。裸
 ///    `FileImage(` 与不带 `cacheWidth` / `cacheHeight` 的 `Image.file(` 是整幅解码，只有
-///    真要看原图的地方才留，逐个登记理由。
+///    真要看原图的地方才留，逐个登记理由。BUG-959：原生分辨率的封面整帧进缓存，十几张
+///    就撑爆 ImageCache，滚动时反复淘汰重解。
 /// 2. 返回组件 / 图源的同步函数（build 路径）里不做 `existsSync()`：读
 ///    `LocalCoverPresence`（或页面自己的 `AsyncFileExistenceCache`）。
 @TestOn('vm')
