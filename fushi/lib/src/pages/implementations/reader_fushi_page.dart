@@ -17,6 +17,8 @@ import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/media/audiobook/audiobook_jump.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
+    show FushiM3eShape;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/anki/mining_sentence_field_notice.dart';
@@ -102,6 +104,7 @@ import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart'
 import 'package:fushi/src/media/audiobook/tts/studio/audiobook_studio_availability.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_page.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_avatars.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_media_voice_scope.dart';
@@ -131,6 +134,15 @@ import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustrations.dar
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_contract.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_overlay.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_theme_host.dart';
+import 'package:fushi/src/media/audiobook/visualizer/audiobook_lyric_timeline.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
+import 'package:fushi/src/pages/implementations/music/music_lyric_visualizer_view.dart';
+import 'package:fushi/src/pages/implementations/music/music_lyrics_display_sheet.dart'
+    show kMusicOnlyVisualizerItemIds, showMusicVisualizerQuickPanel;
+import 'package:fushi/src/pages/implementations/music/music_lyrics_settings_preview.dart'
+    show MusicVisualizerTuningPreview;
+import 'package:fushi/src/prefs/app_pref_keys.dart'
+    show kAudiobookVisualizerModePref, kAudiobookVisualizerRandomPref;
 import 'package:fushi/src/media/audiobook/floating_lyric_lookup_routing.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi/src/media/audiobook/highlight_bridge.dart';
@@ -147,6 +159,8 @@ import 'package:fushi/src/media/audiobook/audiobook_subtitle_export_flow.dart';
 import 'package:fushi/src/media/audiobook/audiobook_import_dialog.dart';
 import 'package:fushi/src/media/audiobook/srt_book_reimport_dialog.dart';
 import 'package:fushi_engine/media/audiobook/srt_book_reimport.dart';
+import 'package:fushi_engine/media/music/music_cover_source.dart'
+    show musicCoverSourceOrNull;
 import 'package:fushi/src/media/video/video_exit_flush.dart';
 import 'package:fushi/src/media/audiobook/mining_audio_clip.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
@@ -3954,10 +3968,14 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
                   // [_exitBookRequested] 进来，整条阶梯跳过。
                   switch (resolveReaderBackStep(
                     dictionaryShown: isDictionaryShown,
+                    visualizerShown: _lyrics.visualizerShown,
                     explicitExit: _exitBookRequested,
                   )) {
                     case ReaderBackStep.closeDictionary:
                       clearDictionaryResult();
+                      return;
+                    case ReaderBackStep.closeVisualizer:
+                      _closeLyricsVisualizer();
                       return;
                     case ReaderBackStep.exitBook:
                       break;

@@ -153,7 +153,13 @@ void main() {
           data: jsonDecode(raw) as Map<String, dynamic>,
         ));
         if (failures.isEmpty) {
-          request.response.add(mp3);
+          request.response.write(
+            request.uri.path.startsWith('/v1/tts')
+                ? fishSse(mp3, const <(String, double, double)>[])
+                : jsonEncode(<String, Object?>{
+                    'audio_base64': base64Encode(mp3),
+                  }),
+          );
         } else {
           final (int status, String body) = failures.removeAt(0);
           request.response.statusCode = status;
@@ -186,7 +192,7 @@ void main() {
       ]);
       expect(
         client.urls.first.toString(),
-        'https://api.elevenlabs.io/v1/text-to-speech/voice123?output_format=mp3_44100_128',
+        'https://api.elevenlabs.io/v1/text-to-speech/voice123/with-timestamps?output_format=mp3_44100_128',
       );
       expect(requests.first.auth, isNull);
       expect(requests.first.data, <String, String>{
@@ -198,7 +204,10 @@ void main() {
     test('Fish 按句随机取一个声音，切换凭据不改变请求体', () async {
       failures.add((401, '{"status":401,"reason":"Invalid API key"}'));
       await speak(voice(fish, fp));
-      expect(client.urls.first.toString(), 'https://api.fish.audio/v1/tts');
+      expect(
+        client.urls.first.toString(),
+        'https://api.fish.audio/v1/tts/stream/with-timestamp',
+      );
       expect(requests.map((_Request r) => r.auth), <String>[
         'Bearer primary',
         'Bearer standby',

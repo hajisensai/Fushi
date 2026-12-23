@@ -63,6 +63,8 @@ void main() {
   final List<_Recorded> requests = <_Recorded>[];
   int synthesisStatus = 200;
   int queryStatus = 200;
+  Map<String, Object?> audioQuery = _audioQuery;
+  int wavMs = 100;
   Completer<void>? hold;
   final TtsHost host = TtsHost(httpClientFactory: () => HttpClient());
 
@@ -70,6 +72,8 @@ void main() {
     requests.clear();
     synthesisStatus = 200;
     queryStatus = 200;
+    audioQuery = _audioQuery;
+    wavMs = 100;
     hold = null;
     tmp = await Directory.systemTemp.createTemp('tts_voicevox_test_');
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -84,13 +88,14 @@ void main() {
         case '/audio_query':
           res.statusCode = queryStatus;
           res.headers.contentType = ContentType.json;
-          res.write(jsonEncode(_audioQuery));
+          res.write(jsonEncode(audioQuery));
         case '/synthesis':
           if (hold != null) await hold!.future;
           res.statusCode = synthesisStatus;
           if (synthesisStatus == 200) {
             res.headers.contentType = ContentType('audio', 'wav');
-            res.add(buildWav());
+            // 8 kHz 16-bit 单声道：每毫秒 16 字节。
+            res.add(buildWav(dataBytes: wavMs * 16));
           }
         default:
           res.statusCode = 404;
@@ -147,6 +152,51 @@ void main() {
 
   Matcher failsWith(TtsFailureCode code) =>
       throwsA(isA<TtsFailure>().having((TtsFailure f) => f.code, 'code', code));
+
+  test('mora lengths become character boundaries; '
+      'AivisSpeech placeholders give none', () async {
+    Map<String, Object?> mora(String text) => <String, Object?>{
+      'text': text,
+      'consonant': null,
+      'consonant_length': null,
+      'vowel': 'a',
+      'vowel_length': 0.16,
+      'pitch': 5.5,
+    };
+    audioQuery = <String, Object?>{
+      ..._audioQuery,
+      'prePhonemeLength': 0.16,
+      'postPhonemeLength': 0.16,
+      'accent_phrases': <Object?>[
+        <String, Object?>{
+          'moras': <Object?>[mora('ネ'), mora('コ'), mora('ワ')],
+          'accent': 1,
+          'pause_mora': null,
+          'is_interrogative': false,
+        },
+      ],
+    };
+    wavMs = 800;
+    final TtsResult result = await synth(preset(), text: '猫は');
+    expect(
+      result.boundaries.map(
+        (TtsBoundary b) => (b.textOffset, b.offsetMs, b.durationMs),
+      ),
+      <(int, int, int)>[(0, 160, 320), (1, 480, 160)],
+    );
+
+    final TtsProvider aivis = const AivisSpeechTtsDescriptor().create(
+      preset(providerId: AivisSpeechTtsDescriptor.providerId),
+      host,
+    );
+    addTearDown(aivis.dispose);
+    final TtsResult none = await aivis.synthesize(
+      '猫は',
+      outputPath: p.join(tmp.path, 'aivis.wav'),
+      cancel: TtsCancelToken(),
+    );
+    expect(none.boundaries, isEmpty);
+  });
 
   group('descriptors', () {
     test('three engines: own ids and default ports, same param table', () {

@@ -110,6 +110,52 @@ void main() {
       expect(lenient.pov.keys, <int>[5]);
     });
 
+    test('每章主角：用户指定 > 开过口的叙述者 > 台词最多；落盘往返、改名跟着走', () {
+      TtsCastLine by(String speaker) =>
+          TtsCastLine(speaker: speaker, source: TtsCastSource.llm);
+      final TtsCast cast = _cast()
+        ..lines.addAll(<String, TtsCastLine>{
+          ttsLineKey(1, 0): by('戰場原'),
+          ttsLineKey(1, 1): by('戰場原'),
+          ttsLineKey(1, 2): by('阿良良木'),
+          ttsLineKey(1, 3): by(kTtsNarrator),
+          ttsLineKey(11, 0): by('羽川'),
+          ttsLineKey(12, 0): by(kTtsUnknown),
+        });
+      expect(cast.leadsOf(1), <String>['戰場原']);
+      expect(cast.leadsOf(11), <String>['羽川'], reason: '第 1 章与第 11 章不串');
+      expect(cast.leadsOf(12), isEmpty);
+
+      cast.addNarrator(1, '羽川');
+      expect(cast.leadsOf(1), <String>['戰場原'], reason: '本章没开口的叙述者不算');
+      cast.addNarrator(1, '阿良良木');
+      expect(cast.leadsOf(1), <String>['阿良良木']);
+
+      cast.setLeads(1, <String>['羽川', '戰場原']);
+      cast.mergeLlm(1, <String, TtsCastLine>{ttsLineKey(1, 0): by('阿良良木')});
+      cast.clearNarrators(1);
+      expect(cast.leadsOf(1), <String>['羽川', '戰場原'], reason: '重新标注不动它');
+
+      final TtsCast back = TtsCast.fromJson(jsonDecode(jsonEncode(cast)));
+      expect(back.leadsOf(1), <String>['羽川', '戰場原']);
+      expect(
+        TtsCast.fromJson(<String, Object?>{
+          'leads': <String, Object?>{
+            'x': <String>['a'],
+            '2': 3,
+            '3': <int>[1],
+          },
+        }).leads,
+        isEmpty,
+      );
+
+      back.renameSpeaker('羽川', '戰場原');
+      expect(back.leads[1], <String>['戰場原']);
+      back.renameSpeaker('戰場原', kTtsUnknown);
+      expect(back.leads, isEmpty);
+      expect(back.leadsOf(1), <String>['阿良良木'], reason: '没有指定就回到自动');
+    });
+
     test('改名 / 合并角色：叙述者指针跟着走；并进不明就去掉', () {
       final TtsCast cast = _cast()
         ..addNarrator(1, '阿良良木', words: <String>['我'])

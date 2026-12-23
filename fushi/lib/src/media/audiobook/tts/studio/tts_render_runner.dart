@@ -25,7 +25,9 @@
 ///   插句间停顿（`tts_cast_timing.dart`，与漫画共用转场判定）。
 /// - 入库时每章的清单也存进持久目录（`<stem>.tts-chapter.json`）：之后的新任务里键序
 ///   没变的章直接沿用已入库的成品（按章认，与这次选了哪几章无关），只重编受影响的章
-///   （补回、换某个角色的声音时）。清单是「这本有声书有哪几章」的唯一记录。
+///   （补回、换某个角色的声音时）。各句的逐字时间也在清单里：引擎给了词 / 字边界的在合成时
+///   存下，没给的在语音识别校对时顺便补（全屏歌词动画、跨页翻页按它走）。清单是「这本
+///   有声书有哪几章」的唯一记录。
 /// - 工作目录保留到入库成功，成功后删除；失败 / 取消的任务目录归队列管（被同一本书
 ///   的新任务取代或被移除时删，启动时清孤儿，见 [TtsRenderQueue]）。
 library;
@@ -66,6 +68,7 @@ import 'package:fushi_engine/tts/tts_direction.dart';
 import 'package:fushi_engine/tts/tts_pronunciation.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_retry.dart';
+import 'package:fushi_engine/tts/tts_token_timing.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:fushi_engine/tts/local/irodori_voice_pack_provider.dart';
@@ -483,8 +486,36 @@ class AppTtsRenderRunner implements TtsRenderRunner {
       if (reuse != null) await adoptTtsStoredChapter(reuse, workDir);
       final List<int> durations;
       final TtsChapterManifest manifest;
+      // 这章各句的逐字时间，取自合成缓存里引擎给的边界。
+      List<CueTokenTiming?> timingsOf(
+        TtsCachedAudio? Function(String key) audioOf,
+        List<int> durations,
+      ) => <CueTokenTiming?>[
+        for (int k = 0; k < keys.length; k++)
+          if (audioOf(keys[k]) case final TtsCachedAudio audio)
+            ttsCueTokenTiming(
+              text: plan.sentences[chapter.planIndices[k]].text,
+              spokenText: textOf(chapter.planIndices[k]),
+              boundaries: audio.boundaries,
+              durationMs: durations[k],
+            )
+          else
+            null,
+      ];
       if (reuse != null) {
-        manifest = reuse.manifest;
+        if (reuse.manifest.timings != null) {
+          manifest = reuse.manifest;
+        } else {
+          // 以前做的章没存逐字时间：逐句音频还在缓存里就补上，不用重新合成。
+          final Map<String, TtsCachedAudio> cached = <String, TtsCachedAudio>{
+            for (final String key in keys.toSet())
+              if (await cache.lookup(key) case final TtsCachedAudio audio)
+                key: audio,
+          };
+          manifest = reuse.manifest.withTimings(
+            timingsOf((String key) => cached[key], reuse.manifest.durationsMs),
+          );
+        }
         durations = manifest.durationsMs;
         done += keys.length;
         onProgress(TtsRenderJobPhase.synthesizing, done, totalSentences);
@@ -637,7 +668,7 @@ class AppTtsRenderRunner implements TtsRenderRunner {
             loudnorm: loudnorm,
             gapsMs: gaps,
             presetId: job.presetId,
-          );
+          ).withTimings(timingsOf((String key) => synth.audio[key], durations));
           await File(
             p.join(workDir.path, '${chapter.stem}$kTtsWorkManifestSuffix'),
           ).writeAsString(manifest.encode(), flush: true);
@@ -663,6 +694,7 @@ class AppTtsRenderRunner implements TtsRenderRunner {
             chapter: chapter,
             durationsMs: durations,
             gapsMs: gaps,
+            timings: manifest.timings,
           ),
           fileDurationMs: ttsChapterFileDurationMs(durations, gaps),
         ),
@@ -931,6 +963,13 @@ class AppTtsRenderRunner implements TtsRenderRunner {
               srtPath,
               expectedCount: asrCues.length,
             );
+        final List<TtsHeardToken> heard = ttsHeardTokensFromAsr(
+          asrCues,
+          timings,
+        );
+        if (timings != null && timings.length == asrCues.length) {
+          attachTtsHeardTimings(chapterCues[c], heard, skip: placeholders);
+        }
         flags.addAll(
           flagTtsChapterSentences(
             sentences: <TtsVerifySentence>[
@@ -945,7 +984,7 @@ class AppTtsRenderRunner implements TtsRenderRunner {
                     endMs: cue.endMs,
                   ),
             ],
-            heard: ttsHeardTokensFromAsr(asrCues, timings),
+            heard: heard,
             heardRewrites: heardRewrites,
           ),
         );

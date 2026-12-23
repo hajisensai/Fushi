@@ -483,6 +483,23 @@ Future<Object?> ttsSendForJson({
   }
 }
 
+/// 把 JSON 里的 base64 音频写进 [outputPath]。没有音频按临时失败交给重试层（与
+/// [ttsSendToFile] 的空响应同一口径），编码坏了是 badResponse。
+Future<void> ttsWriteBase64Audio(Object? content, String outputPath) async {
+  if (content is! String || content.isEmpty) {
+    throw const TtsFailure.withRetry(
+      TtsFailureCode.badResponse,
+      detail: 'empty',
+      transient: true,
+    );
+  }
+  try {
+    await File(outputPath).writeAsBytes(base64Decode(content), flush: true);
+  } on FormatException {
+    throw const TtsFailure(TtsFailureCode.badResponse, 'base64');
+  }
+}
+
 /// SSML 文本转义。
 String ttsEscapeXml(String text) => text
     .replaceAll('&', '&amp;')

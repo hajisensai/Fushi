@@ -46,6 +46,7 @@ IconData lyricsControlItemIcon(LyricsControlItem item) => switch (item) {
   LyricsControlItem.jumpHistory => FushiIcons.history,
   LyricsControlItem.avSync => FushiIcons.sync,
   LyricsControlItem.exportSubtitle => FushiIcons.subtitles,
+  LyricsControlItem.visualizer => FushiIcons.animation,
 };
 
 /// 歌词按钮的名称（编辑器 chip / 菜单 / 无障碍语义）。
@@ -62,6 +63,7 @@ String lyricsControlItemLabel(LyricsControlItem item) => switch (item) {
   LyricsControlItem.jumpHistory => t.media_jump_history_title,
   LyricsControlItem.avSync => t.av_sync,
   LyricsControlItem.exportSubtitle => t.lyrics_control_item_export_subtitle,
+  LyricsControlItem.visualizer => t.music_visualizer_open,
 };
 
 String _zoneLabel(LyricsControlSlot slot) => switch (slot) {

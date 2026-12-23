@@ -75,6 +75,11 @@ const double kCappellaReservedHeight = 240;
 
 /// 时间戳字号与不透明度。
 const double kCappellaTimestampFontSize = 11;
+
+/// 气泡上方的说话人名字（有声书）：字号、不透明度，以及名字那一行占的高度（含与气泡的间距）。
+const double kCappellaSpeakerFontSize = 12;
+const double kCappellaSpeakerOpacity = 0.78;
+const double kCappellaSpeakerHeight = 20;
 const double kCappellaTimestampOpacity = 0.62;
 const double kCappellaTimestampFadeSeconds = 0.18;
 

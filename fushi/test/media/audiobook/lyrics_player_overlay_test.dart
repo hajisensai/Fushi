@@ -174,6 +174,70 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('全屏歌词动画：盖满整页、不画播放控件，歌词 WebView 停到屏外不重建', (
+    WidgetTester tester,
+  ) async {
+    int created = 0;
+    final GlobalKey lyricsKey = GlobalKey();
+    final Widget probe = KeyedSubtree(
+      key: lyricsKey,
+      child: _LyricsProbe(onCreate: () => created++),
+    );
+    Widget app({required bool on}) => MaterialApp(
+      home: Scaffold(
+        body: ReaderLyricsPlayerOverlay(
+          lyricsView: probe,
+          visualizer: on
+              ? const SizedBox.expand(key: ValueKey<String>('visualizer'))
+              : null,
+          data: LyricsPlayerData(
+            title: '無職転生',
+            cover: null,
+            isPlaying: false,
+            speed: 1,
+            lyricsMasked: false,
+            clock: _FakeClock(),
+            controlsStyle: LyricsControlsStyle.classic,
+          ),
+          callbacks: callbacks(),
+          onHtmlThemeChanged: (_) {},
+        ),
+      ),
+    );
+    final Finder lyrics = find.byKey(const ValueKey<String>('lyrics_probe'));
+    final Finder more = find.byKey(
+      const ValueKey<String>('lyrics_more_button'),
+    );
+    await tester.pumpWidget(app(on: false));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(lyrics, findsOneWidget);
+    final Size inPlace = tester.getSize(lyrics);
+    final int controls = find.byType(IconButton).evaluate().length;
+    expect(controls + more.evaluate().length, greaterThan(0));
+
+    await tester.pumpWidget(app(on: true));
+    await tester.pump(const Duration(seconds: 1));
+    expect(lyrics, findsNothing, reason: '停在屏外，不绘制');
+    expect(find.byType(IconButton), findsNothing);
+    expect(
+      tester.getSize(find.byKey(const ValueKey<String>('visualizer'))),
+      tester.getSize(find.byType(ReaderLyricsPlayerOverlay)),
+    );
+    expect(
+      tester.getSize(
+        find.byKey(const ValueKey<String>('lyrics_probe'), skipOffstage: false),
+      ),
+      inPlace,
+      reason: '停放时保持在场尺寸',
+    );
+
+    await tester.pumpWidget(app(on: false));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(lyrics, findsOneWidget);
+    expect(created, 1, reason: '进出动画都复用同一个歌词 WebView（BUG-3913）');
+    await tester.pumpWidget(const SizedBox());
+  });
+
   for (final String design in <String>['md3']) {
     testWidgets('$design：宽窄切换不重建歌词 WebView，矩形随布局变化', (
       WidgetTester tester,

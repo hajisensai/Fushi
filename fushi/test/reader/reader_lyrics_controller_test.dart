@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustrations.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_lyrics_controller.dart';
 import 'package:fushi/src/reader/reader_js_event.dart';
 import 'package:fushi_audio/fushi_audio.dart';
@@ -50,6 +51,75 @@ void main() {
       expect(lyrics.webViewRetained, isTrue, reason: '停放不卸载（BUG-3913）');
       expect(lyrics.controller, isNull);
       expect(lyrics.hasWebView, isFalse);
+    });
+
+    test('全屏歌词动画只在歌词模式里在场；时间轴按窗口缓存，离开模式即关', () {
+      final ReaderLyricsController lyrics = _controller()..enter();
+      final List<AudioCue> cues = <AudioCue>[
+        for (int i = 0; i < 6; i++) _cue(i),
+      ];
+      Object timelineAt(int current, [List<AudioCue>? list]) =>
+          lyrics.visualizerTimelineFor(
+            cues: list ?? cues,
+            current: current,
+            chapterOf: (AudioCue c) => c.sentenceIndex ~/ 3,
+            textOf: (AudioCue c) => c.text,
+            globalMsOf: (AudioCue c) => c.startMs,
+          );
+      expect(lyrics.visualizerShown, isFalse);
+      lyrics.showVisualizer(null);
+      expect(lyrics.visualizerShown, isTrue);
+      final Object first = timelineAt(0);
+      expect(timelineAt(2), same(first), reason: '同一章不重建');
+      final Object second = timelineAt(3);
+      expect(second, isNot(same(first)), reason: '换章');
+      expect(
+        timelineAt(3, List<AudioCue>.of(cues)),
+        isNot(same(second)),
+        reason: '换了 cue 列表',
+      );
+      // 插图表是进歌词模式后才探测完的：装好后要重排出来。
+      final Object before = timelineAt(3);
+      lyrics.adoptIllustrations(
+        LyricsIllustrationController()..load(const <LyricsIllustration>[]),
+      );
+      final Object after = timelineAt(3);
+      expect(after, isNot(same(before)));
+      expect(timelineAt(3), same(after));
+      lyrics.leave();
+      expect(lyrics.visualizerShown, isFalse);
+      lyrics.enter();
+      expect(lyrics.visualizerShown, isFalse, reason: '再进歌词模式从歌词页开始');
+    });
+
+    test('头像随时间轴换章更新，同一章同一个对象，关掉动画清空', () {
+      final ReaderLyricsController lyrics = _controller()..enter();
+      final List<AudioCue> cues = <AudioCue>[
+        for (int i = 0; i < 6; i++) _cue(i),
+      ];
+      final List<int> asked = <int>[];
+      lyrics.showVisualizer(null, (int section) {
+        asked.add(section);
+        return <int, ImageProvider>{section: const AssetImage('a')};
+      });
+      Map<int, ImageProvider> avatarsAt(int current) {
+        lyrics.visualizerTimelineFor(
+          cues: cues,
+          current: current,
+          chapterOf: (AudioCue c) => c.sentenceIndex ~/ 3,
+          textOf: (AudioCue c) => c.text,
+          globalMsOf: (AudioCue c) => c.startMs,
+        );
+        return lyrics.visualizerAvatars;
+      }
+
+      final Map<int, ImageProvider> first = avatarsAt(0);
+      expect(first.keys, <int>[0]);
+      expect(avatarsAt(2), same(first));
+      expect(avatarsAt(4).keys, <int>[1]);
+      expect(asked, <int>[0, 1]);
+      lyrics.hideVisualizer();
+      expect(lyrics.visualizerAvatars, isEmpty);
     });
 
     test('待恢复意图与首次提示旗都是一次性的', () {
