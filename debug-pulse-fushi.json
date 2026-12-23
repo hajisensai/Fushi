@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-23T05:57:01Z",
+ "generatedAt": "2026-12-23T06:19:01Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "6d3ec2e0761334843034aeac9db2f22973d2458c",
@@ -12,7 +12,7 @@
    "version": "3.4.2",
    "sha": "5cdd868ddd409f4e7fe5397a3b59bd5c400f7aa1",
    "unknown": false,
-   "publishedAt": "2026-12-23T05:56:46Z",
+   "publishedAt": "2026-12-23T06:18:42Z",
    "testflight": false,
    "baseSeq": 38977,
    "prs": [
@@ -38,16 +38,13 @@
      "state": "ok"
     },
     "windows": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51255157637"
+     "state": "ok"
     },
     "macos": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51255157637"
+     "state": "ok"
     },
     "ios": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51255157637"
+     "state": "ok"
     }
    }
   },
@@ -116,72 +113,6 @@
      "state": "ok"
     }
    }
-  },
-  {
-   "seq": 38624,
-   "version": "3.4.2",
-   "sha": "792a0d69530f3d65312414cabf15e5c93a7d9c45",
-   "unknown": false,
-   "publishedAt": "2026-12-22T14:01:40Z",
-   "testflight": true,
-   "baseSeq": 38619,
-   "prs": [
-    5483
-   ],
-   "direct": [
-    {
-     "sha": "1fb37095b4df45b4ddeaafe57ed070db2d5a6ecf",
-     "subject": "chore(bugs): settle BUG numbers and rebuild index on 8122105a8 [skip ci]"
-    }
-   ],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51065719811"
-    },
-    "windows": {
-     "state": "failed",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51065719398"
-    },
-    "macos": {
-     "state": "ok"
-    },
-    "ios": {
-     "state": "ok"
-    }
-   }
-  },
-  {
-   "seq": 38619,
-   "version": "3.4.2",
-   "sha": "8122105a8d91cd69ce514320862d9af441142808",
-   "unknown": false,
-   "publishedAt": "2026-12-22T11:42:56Z",
-   "testflight": false,
-   "baseSeq": 38544,
-   "prs": [
-    5478
-   ],
-   "direct": [],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51033744055"
-    },
-    "windows": {
-     "state": "ok"
-    },
-    "macos": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51033744066"
-    },
-    "ios": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51033744066"
-    }
-   }
   }
  ],
  "pending": {
@@ -211,24 +142,6 @@
   }
  },
  "prs": {
-  "5478": {
-   "number": 5478,
-   "title": "集成反馈与拍板：可选 Bangumi、按需阅读、媒体与复习、查词和稳定性修复",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-22T10:26:02Z",
-   "additions": 8228,
-   "deletions": 784,
-   "labels": []
-  },
-  "5483": {
-   "number": 5483,
-   "title": "首页与主屏小组件重做：拼贴与封面网格统一外观（BUG-6287）",
-   "author": "W1ght",
-   "mergedAt": "2026-12-22T13:09:51Z",
-   "additions": 4295,
-   "deletions": 4471,
-   "labels": []
-  },
   "5487": {
    "number": 5487,
    "title": "批量集成 12-22：外部修复 PR、反馈 bug 与已拍板事项",
