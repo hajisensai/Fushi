@@ -1,7 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
@@ -282,10 +284,24 @@ void main() {
     });
 
     test('② 视频来源句也能解析音频片段并显示播放按钮', () {
-      // _load 增查 VideoBookRepository 填 _videoRowMap。
-      expect(src, contains('VideoBookRepository(db)'));
-      expect(src, contains('_videoRowMap'));
-      expect(src, contains('getByBookUid'));
+      // _videoRowMap 由 VideoBookRepository 的批量读口填。
+      final AstNode load = DartSource(
+        src,
+      ).declaration('_loadOnce', owner: '_CollectionsPageState');
+      final Expression rows = callsNamed(
+        variableInitializerIn(load, 'videoRowMap'),
+        'getByBookUids',
+      ).single;
+      expect(
+        rows.toSource(),
+        startsWith('VideoBookRepository(db)'),
+        reason: '视频行必须从 VideoBookRepository 一次批量取齐',
+      );
+      expect(
+        hasAssignment(load, '_videoRowMap', 'videoRowMap'),
+        isTrue,
+        reason: '读到的视频行必须交给页面状态',
+      );
       // _hasAudio / _playItemAudio 对视频来源走 resolveVideoFavoriteAudioClip。
       expect(src, contains('resolveVideoFavoriteAudioClip'));
       expect(

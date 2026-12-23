@@ -428,6 +428,9 @@ class CollectionsPage extends BasePage {
 class _CollectionsPageState extends BasePageState<CollectionsPage>
     with MediaVisibilityDependent<CollectionsPage> {
   bool _loading = true;
+
+  /// 最近一次带进度的重读失败了、页面没有列表可显示：错误占位的内容。
+  Object? _loadError;
   List<_CollectionItem> _items = [];
 
   /// 分类筛选（null = 全部）。收藏夹同时装着收藏词 / 收藏句 / 制卡句三类、书 / 视频 /
@@ -555,15 +558,42 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
   Future<void> _load({bool showProgress = true}) {
     if (showProgress) setState(() => _loading = true);
     _loadRequested = true;
-    return _loadRun ??= _runLoads().whenComplete(() => _loadRun = null);
+    return _loadRun ??= _runLoads();
   }
 
+  /// 读到没有新请求为止。某次失败时已有更新的请求，那次的错误只记日志、接着读（请求方等的
+  /// 是后面这份）；没有才抛给调用方。退出循环与清掉 [_loadRun] 在同一拍，中间来的请求不会
+  /// 挂到已经结束的这份上。
   Future<void> _runLoads() async {
-    while (_loadRequested && mounted) {
-      _loadRequested = false;
-      _stale = false;
-      await _loadOnce();
+    try {
+      while (_loadRequested && mounted) {
+        _loadRequested = false;
+        _stale = false;
+        try {
+          await _loadOnce();
+        } on Object catch (error, stack) {
+          if (!mounted || !_loadRequested) {
+            _onLoadFailed(error);
+            rethrow;
+          }
+          ErrorLogService.instance.log('Collections.load', error, stack);
+        }
+      }
+    } finally {
+      _loadRun = null;
     }
+  }
+
+  /// 就地刷新失败留着现有列表，下次回到本页再读；带进度的失败换成错误占位，旧列表不再
+  /// 亮出来——它可能是按改变之前的上锁口径筛的。
+  void _onLoadFailed(Object error) {
+    _stale = true;
+    if (!mounted || !_loading) return;
+    setState(() {
+      _items = <_CollectionItem>[];
+      _loadError = error;
+      _loading = false;
+    });
   }
 
   Future<void> _loadOnce() async {
@@ -762,6 +792,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
         _collectionNamesById = collectionNamesById;
         _epubUidByBookKey = epubUidByBookKey;
         _srtUidByBookKey = srtUidByBookKey;
+        _loadError = null;
         _loading = false;
       });
     }
@@ -1810,6 +1841,14 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
                       ),
                     ],
                   ),
+                ),
+              )
+            : _loadError != null
+            ? SafeArea(
+                bottom: false,
+                child: buildError(
+                  error: _loadError,
+                  refresh: () => unawaited(_load()),
                 ),
               )
             : _items.isEmpty || _visibleItems.isEmpty

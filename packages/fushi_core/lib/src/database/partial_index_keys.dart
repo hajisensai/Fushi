@@ -12,7 +12,7 @@ import 'database_sql_keys.dart';
 /// 空串是「没有身份」的占位值，不是键：拿空串来查恒为没有。
 ///
 /// 这些列不直接写 `equals` / `isInKeys`；手写 SQL 的 `=` / `JOIN` 也要带
-/// `<列> != ''`。守卫 `fushi/test/database/partial_index_predicate_guard_test.dart`。
+/// `<列> != ''`。由 analyzer 规则 `fushi_partial_index_lookup`（packages/fushi_lints）报。
 extension PartialIndexKey on Expression<String> {
   /// `<列> != ''`：部分索引的条件本身。
   Expression<bool> get isNonEmptyKey => _NonEmptyKey(this);

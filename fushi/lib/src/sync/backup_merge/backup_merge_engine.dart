@@ -300,13 +300,13 @@ class BackupMergePreviewer {
   String get _srcBookUidRekey =>
       "COALESCE((SELECT tb.uid FROM epub_books AS tb WHERE tb.uid != '' "
       'AND tb.book_key = (SELECT sb.book_key FROM $_srcAlias.epub_books AS sb '
-      'WHERE sb.uid = s.book_uid)), s.book_uid)';
+      "WHERE sb.uid = s.book_uid AND sb.uid != '')), s.book_uid)";
 
   /// 墓碑 guard 键仍冻结在 book_key：src 行的 uid 反查 src 库 book_key，
   /// 非 epub 域回落键值本身。
   String get _srcBookKeyForTombstone =>
       'COALESCE((SELECT sb.book_key FROM $_srcAlias.epub_books AS sb '
-      'WHERE sb.uid = s.book_uid), s.book_uid)';
+      "WHERE sb.uid = s.book_uid AND sb.uid != ''), s.book_uid)";
 
   /// Counts reader positions the merge would touch: the progress store's own
   /// verdict on [_srcReaderPositionWrites] against the live rows (dry run, no

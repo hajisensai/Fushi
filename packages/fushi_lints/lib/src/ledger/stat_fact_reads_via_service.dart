@@ -154,6 +154,7 @@ abstract final class StatFactReads {
     // 变更信号 / 迁移。
     'watchDashboardDataChanges': _changeSignal,
     'watchFavoriteSentencesChanged': _changeSignal,
+    'watchSavedEntriesChanged': _changeSignal,
     'migration': 'schema 迁移（建表 / 改列 / 回填）',
     // v187 台阶（段 7–9 加列 / 建表，#5049 / #5062 / #5063）：按名字的传递闭包经建表 / 表存在性探测
     // 连到统计表，本身不读统计行。

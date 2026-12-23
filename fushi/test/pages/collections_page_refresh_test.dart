@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart'
@@ -12,6 +13,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/collections_page.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -25,6 +27,9 @@ import '../helpers/test_platform_services.dart';
 class _SelectRecorder extends QueryInterceptor {
   final List<String> selects = <String>[];
 
+  /// 非空时，下一条读制卡历史的语句等它完成后抛错（只一条）。
+  Completer<void>? failNextMinedRead;
+
   int countOf(String table) =>
       selects.where((String s) => s.contains(table)).length;
 
@@ -33,8 +38,14 @@ class _SelectRecorder extends QueryInterceptor {
     QueryExecutor executor,
     String statement,
     List<Object?> args,
-  ) {
+  ) async {
     selects.add(statement);
+    final Completer<void>? fail = failNextMinedRead;
+    if (fail != null && statement.contains('"mined_sentences"')) {
+      failNextMinedRead = null;
+      await fail.future;
+      throw StateError('injected read failure');
+    }
     return super.runSelect(executor, statement, args);
   }
 }
@@ -256,6 +267,88 @@ void main() {
     visibility.value = MediaVisibility.all;
     await tester.pumpAndSettle();
     expect(find.text('秘密の文。'), findsOneWidget);
+  });
+
+  /// 转圈时 pumpAndSettle 永远等不到头，按次数推帧。
+  Future<void> pumpFrames(WidgetTester tester) async {
+    for (int i = 0; i < 30; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+  }
+
+  int loggedFailures() => ErrorLogService.instance.entries
+      .where((ErrorLogEntry e) => e.error.contains('injected read failure'))
+      .length;
+
+  testWidgets('第一次读取失败、期间又有写入：接着重读，列表是新值，不停在转圈', (WidgetTester tester) async {
+    await mine('最初の文。');
+    final Completer<void> fail = recorder.failNextMinedRead = Completer<void>();
+    final int logged = loggedFailures();
+    await pumpPage(tester);
+    await pumpFrames(tester);
+    expect(recorder.failNextMinedRead, isNull, reason: '首读应已停在那条语句上');
+    expect(find.text(t.collection_loading_hint), findsOneWidget);
+
+    await mine('読み込み中に来た文。');
+    await pumpFrames(tester);
+    fail.complete();
+    await pumpFrames(tester);
+    expect(find.text(t.collection_loading_hint), findsNothing);
+    expect(find.text('最初の文。'), findsOneWidget);
+    expect(find.text('読み込み中に来た文。'), findsOneWidget);
+    expect(loggedFailures(), logged + 1, reason: '失败的那次要留下记录');
+  });
+
+  testWidgets('第一次读取失败、期间上锁口径变了：按新口径重读，不停在转圈', (WidgetTester tester) async {
+    await mine('秘密の文。', bookKey: 'secret');
+    await mine('普通の文。');
+    await db.setMediaLocked(TagHostKind.epub, 'secret', true);
+    final MediaVisibility locked = MediaVisibility.fromSnapshot(
+      await MediaLockSnapshot.load(db),
+    );
+    final Completer<void> fail = recorder.failNextMinedRead = Completer<void>();
+    await pumpPage(tester);
+    await pumpFrames(tester);
+    expect(recorder.failNextMinedRead, isNull);
+
+    visibility.value = locked;
+    await pumpFrames(tester);
+    fail.complete();
+    await pumpFrames(tester);
+    expect(find.text(t.collection_loading_hint), findsNothing);
+    expect(find.text('普通の文。'), findsOneWidget);
+    expect(find.text('秘密の文。'), findsNothing);
+  });
+
+  testWidgets('读取失败又没有新请求：抛出错误、显示可重试的错误占位，旧口径的行不亮出来', (
+    WidgetTester tester,
+  ) async {
+    await mine('秘密の文。', bookKey: 'secret');
+    await mine('普通の文。');
+    await db.setMediaLocked(TagHostKind.epub, 'secret', true);
+    final MediaVisibility locked = MediaVisibility.fromSnapshot(
+      await MediaLockSnapshot.load(db),
+    );
+    await open(tester);
+    expect(find.text('秘密の文。'), findsOneWidget);
+
+    final List<Object> thrown = <Object>[];
+    recorder.failNextMinedRead = Completer<void>()..complete();
+    // 页面不等 _load 的结果，抛出的错误落在触发它的那一帧所在的 zone。
+    await runZonedGuarded(() async {
+      visibility.value = locked;
+      await pumpFrames(tester);
+    }, (Object error, StackTrace _) => thrown.add(error));
+    expect(thrown.single, isStateError);
+    expect(find.text(t.collection_loading_hint), findsNothing);
+    expect(find.text(t.error_load_failed), findsOneWidget);
+    expect(find.text('秘密の文。'), findsNothing);
+
+    await tester.tap(find.text(t.retry));
+    await pumpFrames(tester);
+    expect(find.text(t.error_load_failed), findsNothing);
+    expect(find.text('普通の文。'), findsOneWidget);
+    expect(find.text('秘密の文。'), findsNothing);
   });
 
   testWidgets('有声书的 cue 点播放那一刻才读，每次现取（开着页时换过字幕也不会拿旧的）', (
