@@ -1,9 +1,10 @@
-// 重扫的入库查询按块预取：查询条数与文件数无关、没有要写的就不开事务；预取只是快照，
-// 途中任何写入都要当场看得见。
+// 入库按块读写：首扫 / 重扫的查询与事务数按块计、与文件数无关，没有要写的就不开事务；
+// 预取只是快照，途中任何写入都要当场看得见；坏的那条不拖垮同块其余。
 import 'dart:io';
 
 import 'package:drift/drift.dart' show ApplyInterceptor, Value;
 import 'package:drift/native.dart';
+import 'package:fushi_audio/fushi_audio_core.dart' show AudioCue;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_content_fingerprint.dart';
 import 'package:fushi_engine/media/video/video_library_intake.dart';
@@ -213,6 +214,206 @@ void main() {
       outcomes[2].admittedOrThrow.bookUid,
       outcomes[1].admittedOrThrow.bookUid,
     );
+  });
+
+  /// 首扫 [paths]，返回语句与事务条数。
+  Future<({int selects, int writes, int transactions})> firstScan(
+    List<String> paths,
+  ) async {
+    counter.reset();
+    final List<VideoAdmissionOutcome> outcomes = await admit(paths);
+    expect(
+      outcomes.map((VideoAdmissionOutcome o) => o.admittedOrThrow.kind).toSet(),
+      <VideoAdmissionKind>{VideoAdmissionKind.created},
+    );
+    return (
+      selects: counter.selects.length,
+      writes: counter.writes.length,
+      transactions: counter.transactions,
+    );
+  }
+
+  test('首扫一块：查询、写入、事务数与文件数无关', () async {
+    // 预取指纹表、来源表这类一次性的读先发生过，两轮可比。
+    final small = await firstScan(files(20, dir: 'small'));
+    final large = await firstScan(files(190, dir: 'large'));
+    expect(large, small);
+    expect(large.selects, lessThanOrEqualTo(10));
+    expect(large.transactions, lessThanOrEqualTo(4));
+    expect((await db.allVideoContentFingerprints()).length, 210);
+  });
+
+  test('跨块：落库后下一块重新预取，不退回逐条查', () async {
+    final one = await firstScan(files(200, dir: 'one'));
+    final three = await firstScan(files(600, dir: 'three'));
+    expect(three.selects, lessThanOrEqualTo(3 * one.selects));
+    expect(three.transactions, lessThanOrEqualTo(3 * one.transactions));
+  });
+
+  test('带字幕的新行：cue 整块一次写', () async {
+    Future<int> writesFor(int n, String dir) async {
+      final List<String> paths = files(n, dir: dir);
+      counter.reset();
+      final List<VideoAdmissionOutcome> outcomes = await intake.admitLocalFiles(
+        <LocalVideoFileAdmission>[
+          for (final String path in paths)
+            LocalVideoFileAdmission(
+              path: path,
+              prepare: (String uid, VideoBookRow? _) async => VideoRowDraft(
+                title: p.basename(path),
+                cues: <AudioCue>[
+                  AudioCue()
+                    ..bookKey = uid
+                    ..chapterHref = ''
+                    ..sentenceIndex = 0
+                    ..textFragmentId = 'f'
+                    ..text = path
+                    ..startMs = 0
+                    ..endMs = 1
+                    ..audioFileIndex = 0,
+                ],
+              ),
+            ),
+        ],
+        sourceId: source,
+      );
+      final int statements = counter.selects.length + counter.writes.length;
+      for (int i = 0; i < n; i++) {
+        final List<AudioCueRow> cues = await db.getCuesForBook(
+          outcomes[i].admittedOrThrow.bookUid,
+        );
+        expect(cues.single.cueText, paths[i]);
+      }
+      return statements;
+    }
+
+    final int small = await writesFor(5, 'cs');
+    expect(await writesFor(60, 'cl'), small);
+  });
+
+  test('落库失败的那条单独作废，同块其余照常入库', () async {
+    final List<String> paths = files(100);
+    await db.customStatement(
+      'CREATE TEMP TRIGGER bad_row BEFORE INSERT ON video_books '
+      "WHEN NEW.title = 'a film 37' BEGIN SELECT RAISE(ABORT, 'bad row'); END",
+    );
+    counter.reset();
+    final List<VideoAdmissionOutcome> outcomes = await admit(paths);
+    expect(
+      <int>[
+        for (int i = 0; i < outcomes.length; i++)
+          if (outcomes[i] is VideoAdmissionFailed) i,
+      ],
+      <int>[37],
+    );
+    expect((await db.allVideoBooks()).length, 99);
+    // 对半拆：每层两次，不退回一条一个事务。
+    expect(counter.transactions, lessThan(60));
+  });
+
+  test('解析之后、落库之前别的写手登记了同一个文件：认回它，不建第二行', () async {
+    final List<String> paths = files(5);
+    final List<VideoAdmissionOutcome> outcomes = await intake.admitLocalFiles(
+      <LocalVideoFileAdmission>[
+        ...paths.map(_local),
+        // 同一路径又出现一次：跟着认到真正的那一行。
+        _local(paths[1]),
+        LocalVideoFileAdmission(
+          path: files(1, dir: 'last').single,
+          prepare: (String uid, VideoBookRow? _) async {
+            // 前面几条都解析完了、还没落库。
+            await db.upsertVideoBook(
+              VideoBooksCompanion(
+                bookUid: const Value<String>('video/manual'),
+                title: const Value<String>('手动导入'),
+                videoPath: Value<StoredPath?>(rootRegistry.toStored(paths[1])),
+              ),
+            );
+            // 另一条的派生 uid 被别的文件占了。
+            await db.upsertVideoBook(
+              VideoBooksCompanion(
+                bookUid: const Value<String>('video/a film 3'),
+                title: const Value<String>('别的文件'),
+                videoPath: Value<StoredPath?>(
+                  rootRegistry.toStored(p.join(temp.path, 'other.mkv')),
+                ),
+              ),
+            );
+            return const VideoRowDraft(title: 'last');
+          },
+        ),
+      ],
+      sourceId: source,
+      claim: VideoSourceClaim.newRowsOnly,
+    );
+    expect(outcomes[1].admittedOrThrow.kind, VideoAdmissionKind.reused);
+    expect(outcomes[1].admittedOrThrow.bookUid, 'video/manual');
+    expect(outcomes[5].admittedOrThrow.bookUid, 'video/manual');
+    expect(outcomes[3].admittedOrThrow.kind, VideoAdmissionKind.created);
+    expect(outcomes[3].admittedOrThrow.bookUid, 'video/a film 3 (2)');
+    final Map<String, VideoBookRow> rows = <String, VideoBookRow>{
+      for (final VideoBookRow r in await db.allVideoBooks()) r.bookUid: r,
+    };
+    expect(rows, hasLength(7));
+    expect(rows['video/manual']!.title, '手动导入');
+    expect(rows['video/manual']!.sourceId, isNull);
+    expect(rows['video/a film 3']!.title, '别的文件');
+  });
+
+  test('中途停下：已提交的块留着，重扫补齐', () async {
+    final List<String> paths = files(450);
+    await expectLater(
+      intake.admitLocalFiles(<LocalVideoFileAdmission>[
+        ...paths.sublist(0, 420).map(_local),
+        LocalVideoFileAdmission(
+          path: paths[420],
+          prepare: (_, _) => throw const DatabaseWorkCancelledException('test'),
+        ),
+        ...paths.sublist(421).map(_local),
+      ], sourceId: source),
+      throwsA(isA<DatabaseWorkCancelledException>()),
+    );
+    expect((await db.allVideoBooks()).length, greaterThanOrEqualTo(400));
+    await admit(paths);
+    expect((await db.allVideoBooks()).length, 450);
+  });
+
+  test('同一批里同一个外部身份出现两次：第二条认回 / 覆盖第一条', () async {
+    Future<List<VideoAdmissionKind>> run(bool remote) async {
+      final List<VideoAdmissionOutcome> outcomes = remote
+          ? await intake.admitRemoteReferences(<RemoteVideoReferenceAdmission>[
+              for (int i = 0; i < 2; i++)
+                RemoteVideoReferenceAdmission(
+                  path: 'https://h/$i.mkv',
+                  identity: const VideoUidIdentity('remote'),
+                  prepare: videoRowDraft(VideoRowDraft(title: 't$i')),
+                ),
+            ])
+          : await intake.admitLocalFiles(<LocalVideoFileAdmission>[
+              for (final String path in files(2, dir: 'dup'))
+                LocalVideoFileAdmission(
+                  path: path,
+                  identity: const VideoUidIdentity('local'),
+                  prepare: videoRowDraft(
+                    VideoRowDraft(title: p.basename(path)),
+                  ),
+                ),
+            ]);
+      return <VideoAdmissionKind>[
+        for (final VideoAdmissionOutcome o in outcomes) o.admittedOrThrow.kind,
+      ];
+    }
+
+    expect(await run(true), <VideoAdmissionKind>[
+      VideoAdmissionKind.created,
+      VideoAdmissionKind.reused,
+    ]);
+    expect(await run(false), <VideoAdmissionKind>[
+      VideoAdmissionKind.created,
+      VideoAdmissionKind.replaced,
+    ]);
+    expect((await db.getVideoBookByBookUid('remote'))!.title, 't0');
+    expect((await db.getVideoBookByBookUid('local'))!.title, 'dup film 1');
   });
 
   test('指纹复查：按批取行与指纹，换过的文件照样重算', () async {

@@ -1245,38 +1245,53 @@ mixin _FushiDbPrefsMedia
   /// `bookUid`、标题只是显示名（用户改名直写本列），所以在写入单点清洗，导入 / 来源
   /// 扫描 / 下载管线 / 互联登记的每条路径都一样；存量行由 v172 迁移清过一次。用户
   /// 改名走 [updateVideoBookTitle]，原样写、不清洗。
-  Future<void> upsertVideoBook(VideoBooksCompanion input) {
-    final LibraryInsertCapture? capture = LibraryInsertCapture._of(this);
-    if (capture == null || !input.bookUid.present) return _saveVideoBook(input);
-    return transaction(() async {
-      final String uid = input.bookUid.value;
-      final bool created = await getVideoBookByBookUid(uid) == null;
-      await _saveVideoBook(input);
-      if (created) await capture._record(await getVideoBookByBookUid(uid));
-    });
-  }
+  Future<void> upsertVideoBook(VideoBooksCompanion input) =>
+      upsertVideoBooks(<VideoBooksCompanion>[input]);
 
-  Future<void> _saveVideoBook(VideoBooksCompanion input) async {
-    final VideoBooksCompanion vb = input.title.present
-        ? input.copyWith(
-            title: Value<String>(cleanImportedTitle(input.title.value)),
-          )
-        : input;
-    await into(videoBooks).insert(
-      vb.localAddedAt.present
-          ? vb
-          : vb.copyWith(
-              localAddedAt: Value<int?>(DateTime.now().millisecondsSinceEpoch),
+  /// [upsertVideoBook] 的批量版，规则只有这一份（单条就是一个元素的批量）：按给定顺序
+  /// 写进同一个事务，删除墓碑一句清完；同一 `bookUid` 出现多次时后一条盖前一条。来源
+  /// 首扫按块落库用它，不在循环里逐条调单条版。
+  Future<void> upsertVideoBooks(List<VideoBooksCompanion> inputs) {
+    if (inputs.isEmpty) return Future<void>.value();
+    final Set<String> uids = <String>{
+      for (final VideoBooksCompanion input in inputs)
+        if (input.bookUid.present) input.bookUid.value,
+    };
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    final LibraryInsertCapture? capture = LibraryInsertCapture._of(this);
+    return transaction(() async {
+      final Set<String> existing = capture == null
+          ? const <String>{}
+          : (await videoBooksByUids(uids)).keys.toSet();
+      await batch((Batch b) {
+        for (final VideoBooksCompanion input in inputs) {
+          final VideoBooksCompanion vb = input.title.present
+              ? input.copyWith(
+                  title: Value<String>(cleanImportedTitle(input.title.value)),
+                )
+              : input;
+          b.insert(
+            videoBooks,
+            vb.localAddedAt.present
+                ? vb
+                : vb.copyWith(localAddedAt: Value<int?>(now)),
+            onConflict: DoUpdate(
+              (_) => vb.copyWith(localAddedAt: const Value<int?>.absent()),
+              target: [videoBooks.bookUid],
             ),
-      onConflict: DoUpdate(
-        (_) => vb.copyWith(localAddedAt: const Value<int?>.absent()),
-        target: [videoBooks.bookUid],
-      ),
-    );
-    // 删除传播：重新加入同 bookUid 的视频清除其 sync 删除墓碑（防误判待删）。
-    if (vb.bookUid.present) {
-      await clearSyncDeletionTombstone('video', vb.bookUid.value);
-    }
+          );
+        }
+      });
+      // 删除传播：重新加入同 bookUid 的视频清除其 sync 删除墓碑（防误判待删）。
+      await clearSyncDeletionTombstones('video', uids);
+      if (capture == null) return;
+      final Map<String, VideoBookRow> created = await videoBooksByUids(
+        uids.difference(existing),
+      );
+      for (final String uid in uids) {
+        await capture._record(created[uid]);
+      }
+    });
   }
 
   /// 把存量 `video_books.title` 过一遍 [cleanImportedTitle]（v172 迁移步）：只写
@@ -1336,18 +1351,65 @@ mixin _FushiDbPrefsMedia
   /// `book_uid` 落在 [base] 这一「同名族」里的全部 uid：[base] 本身与 `<base> (<n>)`
   /// （`coreUniqueVideoBookUid` 防撞名派生的那一族）。走 `video_books` 主键的范围查：
   /// 以 `<base> (` 开头的串恰在 `[<base> (, <base> ))` 区间里（`)` 紧跟 `(`），不整表读。
-  Future<Set<String>> videoBookUidsInFamily(String base) async {
+  Future<Set<String>> videoBookUidsInFamily(String base) async =>
+      (await videoBookUidsInFamilies(<String>{base}))[base]!;
+
+  /// [bases] 每一族的 uid（同 [videoBookUidsInFamily]），一条查询取齐；[bases] 里的每个键
+  /// 都在结果里（族里没有行时值为空集）。
+  Future<Map<String, Set<String>>> videoBookUidsInFamilies(
+    Iterable<String> bases,
+  ) async {
+    final Map<String, Set<String>> out = <String, Set<String>>{
+      for (final String base in bases) base: <String>{},
+    };
+    if (out.isEmpty) return out;
+    // CROSS JOIN 钉死「逐族查主键」的次序；两段各走一次主键（等值 / 范围）。
     final List<QueryRow> rows = await customSelect(
-      'SELECT book_uid FROM video_books '
-      'WHERE book_uid = ?1 OR (book_uid >= ?2 AND book_uid < ?3)',
+      'SELECT f.value AS base, v.book_uid AS book_uid '
+      'FROM json_each(?1) f CROSS JOIN video_books v '
+      'ON v.book_uid = f.value '
+      'UNION ALL '
+      'SELECT f.value AS base, v.book_uid AS book_uid '
+      'FROM json_each(?1) f CROSS JOIN video_books v '
+      "ON v.book_uid >= f.value || ' (' AND v.book_uid < f.value || ' )'",
       variables: <Variable<Object>>[
-        Variable<String>(base),
-        Variable<String>('$base ('),
-        Variable<String>('$base )'),
+        Variable<String>(jsonEncode(out.keys.toList(growable: false))),
       ],
       readsFrom: <ResultSetImplementation<HasResultSet, Object?>>{videoBooks},
     ).get();
-    return <String>{for (final QueryRow r in rows) r.read<String>('book_uid')};
+    for (final QueryRow r in rows) {
+      out[r.read<String>('base')]!.add(r.read<String>('book_uid'));
+    }
+    return out;
+  }
+
+  /// `video_path` 在目录 [directory] 底下（不含它自己）的视频行，按入库先后排。走
+  /// `video_path` 索引的前缀范围（库内形态规范，见 [videoBooksAtStoredPaths]），不整表读：
+  /// 原盘导入逐张盘问「这张盘上有哪些行」用它。
+  Future<List<VideoBookRow>> videoBooksUnderStoredPath(StoredPath directory) {
+    final String stored = directory.encode();
+    // 根外的 Windows 路径存反斜杠，其余形态一律 `/`。
+    final String separator = switch (directory) {
+      ExternalPath(:final String absolute) when absolute.contains(r'\') => r'\',
+      _ => '/',
+    };
+    final String prefix = stored.endsWith(separator)
+        ? stored
+        : '$stored$separator';
+    final String end =
+        prefix.substring(0, prefix.length - 1) +
+        String.fromCharCode(separator.codeUnitAt(0) + 1);
+    return (select(videoBookEntries)
+          ..where(
+            (t) =>
+                t.videoPath.isBiggerOrEqualValue(prefix) &
+                t.videoPath.isSmallerThanValue(end),
+          )
+          ..orderBy([
+            (t) => OrderingTerm(expression: t.importedAt),
+            (t) => OrderingTerm(expression: t.bookUid),
+          ]))
+        .get();
   }
 
   /// 还没有内容指纹（`video_content_fingerprints` 无行）的视频行，按 rowid 序。指纹补算

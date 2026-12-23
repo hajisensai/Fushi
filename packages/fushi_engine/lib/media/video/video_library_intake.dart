@@ -37,6 +37,7 @@ import 'package:drift/drift.dart'
 import 'package:fushi_audio/fushi_audio_core.dart' show AudioCue;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_log.dart' show engineLog;
+import 'package:fushi_engine/foundation/isolating_commit.dart';
 import 'package:fushi_engine/media/source_library/source_entry_store.dart'
     show SourceEntryStore;
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
@@ -310,7 +311,8 @@ final class VideoAdmissionFailed extends VideoAdmissionOutcome {
 
 /// 一批请求怎么落库。
 enum VideoAdmissionAtomicity {
-  /// 每条一个事务，一条失败只作废这一条（BUG-2570：扫描里一个坏字幕不掀掉整批）。
+  /// 一条失败只作废这一条（BUG-2570：扫描里一个坏字幕不掀掉整批）。好的按块合成一个
+  /// 事务落库（见 [VideoLibraryIntake.commitInterval]），已提交的块不受后面的影响。
   perItem,
 
   /// 整批（连同调用方的成员表写入）一个事务，任何一条失败整批回滚并抛出。
@@ -329,15 +331,26 @@ enum VideoSourceClaim {
 
 /// 视频入库单一入口，见库注释。
 class VideoLibraryIntake {
-  VideoLibraryIntake(this._db, {VideoContentProbe? contentProbe})
-    : _repo = VideoBookRepository(_db),
-      contentProbe = contentProbe ?? VideoContentProbe();
+  VideoLibraryIntake(
+    this._db, {
+    VideoContentProbe? contentProbe,
+    this.commitInterval = const Duration(seconds: 1),
+  }) : _repo = VideoBookRepository(_db),
+       contentProbe = contentProbe ?? VideoContentProbe();
 
   final FushiDatabase _db;
   final VideoBookRepository _repo;
 
   /// 本机文件内容指纹（搬家判据与入库记账共用一次计算；扫描结束后的补算复用它）。
   final VideoContentProbe contentProbe;
+
+  /// [VideoAdmissionAtomicity.perItem] 下，解析好的行最多等这么久就落库，不等凑满一块：
+  /// 库根在网络盘上、逐个读文件很慢时，书架照样持续长出来，中途关掉也只丢最后这一小段
+  /// （重扫会补上）。
+  final Duration commitInterval;
+
+  /// 一块还没落库的字幕 cue 最多攒这么多条，块的内存占用与事务时长有上限。
+  static const int _maxPendingCues = 20000;
 
   /// 本机文件入库。
   Future<List<VideoAdmissionOutcome>> admitLocalFiles(
@@ -640,15 +653,19 @@ class VideoLibraryIntake {
   }) async {
     final List<_Plan> plans = <_Plan>[];
     for (int i = 0; i < items.length; i++) {
-      await batch.prefetchBlockAt(items, i);
+      if (i % _AdmissionBatch.blockSize == 0) {
+        await batch.prefetchBlock(items, i);
+      }
       onItem?.call(items[i].path);
       plans.add(await _resolve(items[i], batch, sourceId, claim));
     }
     final List<VideoAdmissionOutcome> outcomes = await _db.transaction(
       () async {
-        final List<VideoAdmissionOutcome> outcomes = <VideoAdmissionOutcome>[
-          for (final _Plan plan in plans) await _commit(plan, sourceId, batch),
-        ];
+        final List<VideoAdmissionOutcome> outcomes = (await _commit(
+          plans,
+          sourceId,
+          reportRaces: false,
+        )).nonNulls.toList();
         await _applyMovesAndOwnership(batch, sourceId);
         if (alongside != null) await alongside(outcomes);
         return outcomes;
@@ -660,10 +677,14 @@ class VideoLibraryIntake {
     return outcomes;
   }
 
-  /// 逐条交替：一条解析完立刻在它自己的事务里落库（与旧扫描器「解析一条落一行」同），
-  /// 书架逐条出现，峰值内存不随批大小涨，中途崩溃 / 取消时已落成的行留着；失败只作废
-  /// 那一条。跨条的决定（占用的 uid / 认领的路径 / moves / merges）记在共用的
-  /// [_AdmissionBatch] 里，搬家与归属在循环后一次结算。
+  /// 边解析边按块落库：解析（读文件、抽字幕）逐条在事务外做，攒够一块
+  /// （[_AdmissionBatch.blockSize]）、攒够 [commitInterval] 或攒了太多 cue 就合成一个事务
+  /// 提交。查询与事务数按块计，不随文件数涨；中途崩溃 / 取消时已提交的块留着，峰值内存以
+  /// 一块为限。坏的那条单独作废，同块其余照常落库（[commitIsolatingFailures]）。
+  ///
+  /// 解析到提交之间别的写手可能动过库：提交时在事务里复核（[_commit]），撞上的那几条按
+  /// 此刻的库重新解析一遍（[_admitRaced]）。跨条的决定（占用的 uid / 认领的路径 / moves /
+  /// merges）记在共用的 [_AdmissionBatch] 里，搬家与归属在循环后一次结算。
   Future<List<VideoAdmissionOutcome>> _admitEach(
     List<VideoAdmission> items,
     _AdmissionBatch batch,
@@ -671,37 +692,172 @@ class VideoLibraryIntake {
     VideoSourceClaim claim, {
     void Function(String path)? onItem,
   }) async {
-    final List<VideoAdmissionOutcome> outcomes = <VideoAdmissionOutcome>[];
+    final List<VideoAdmissionOutcome?> outcomes =
+        List<VideoAdmissionOutcome?>.filled(items.length, null);
+    final List<({int index, _Plan plan})> pending =
+        <({int index, _Plan plan})>[];
+    final Stopwatch waiting = Stopwatch();
+    int pendingCues = 0;
+    // 撞上别的写手、被放掉的 uid：边解析边落库时，正在解析的那条可能刚认到它头上。
+    final Set<String> releasedUids = <String>{};
+
+    Future<void> commitBlock() async {
+      if (pending.isEmpty) return;
+      final List<({int index, _Plan plan})> block =
+          List<({int index, _Plan plan})>.of(pending);
+      pending.clear();
+      pendingCues = 0;
+      waiting
+        ..stop()
+        ..reset();
+      final List<VideoAdmissionOutcome?> committed =
+          await commitIsolatingFailures<
+            ({int index, _Plan plan}),
+            VideoAdmissionOutcome?
+          >(
+            block,
+            commit: (List<({int index, _Plan plan})> part) =>
+                _commitPart(<_Plan>[for (final e in part) e.plan], sourceId),
+            onFailed:
+                (({int index, _Plan plan}) e, Object error, StackTrace s) =>
+                    VideoAdmissionFailed(
+                      requestedPath: e.plan.item.path,
+                      error: error,
+                      stackTrace: s,
+                    ),
+          );
+      // 在外层事务里跑时，表更新通知要等外层提交才发：自己写过的不靠通知认。
+      if (block.any((e) => e.plan.writes)) batch.dropPrefetched();
+      batch.pendingUids.removeAll(<String>[
+        for (final e in block) e.plan.bookUid,
+      ]);
+      final Set<String> released = <String>{};
+      for (int i = 0; i < block.length; i++) {
+        if (committed[i] == null) {
+          released.add(block[i].plan.bookUid);
+          releasedUids.add(block[i].plan.bookUid);
+          batch.release(block[i].plan.bookUid);
+        }
+      }
+      // 这一块已经写完：重新解析的条目直接看库，不回头等本次落库。
+      final Future<void> Function()? settle = batch.settlePending;
+      batch.settlePending = null;
+      for (int i = 0; i < block.length; i++) {
+        final (:int index, :_Plan plan) = block[i];
+        // 撞上的那条作废后，同块里认到它头上的（同一路径又出现一次）也跟着重新解析。
+        if (released.contains(plan.bookUid)) {
+          outcomes[index] = await _admitRaced(
+            items[index],
+            batch,
+            sourceId,
+            claim,
+          );
+          continue;
+        }
+        outcomes[index] = committed[i];
+        if (committed[i] is VideoAdmitted) await _discardRedundantCopy(plan);
+      }
+      batch.settlePending = settle;
+    }
+
+    // 落库一次一块：解析途中也会要求落库（[_AdmissionBatch.settlePending]、下面的慢条目），
+    // 后来的等前一块写完。
+    Future<void> committing = Future<void>.value();
+    Future<void> commitPending() =>
+        committing = committing.then((_) => commitBlock());
+
+    batch.settlePending = commitPending;
+    int blockStart = 0;
     for (int i = 0; i < items.length; i++) {
       final VideoAdmission item = items[i];
-      await batch.prefetchBlockAt(items, i);
+      if (i == blockStart) await batch.prefetchBlock(items, i);
       onItem?.call(item.path);
       try {
-        final _Plan plan = await _resolve(item, batch, sourceId, claim);
-        if (plan.kind == VideoAdmissionKind.reused) {
-          // 认回的行只可能要撤「已归档」，那一步自己开事务；没归档就零写入、不开事务。
-          outcomes.add(await _commit(plan, sourceId, batch));
-        } else {
-          outcomes.add(
-            await _db.transaction(() => _commit(plan, sourceId, batch)),
+        final Future<_Plan> resolving = _resolve(item, batch, sourceId, claim);
+        if (pending.isNotEmpty) {
+          // 这一条读文件 / 下字幕卡住时，前面解析好的不陪着等：到点先落库。
+          final Future<void> settled = resolving.then<void>(
+            (_) {},
+            onError: (Object _) {},
           );
-          // 在外层事务里跑时，表更新通知要等外层提交才发：自己写过的不靠通知认。
-          batch.dropPrefetched();
+          bool slow = false;
+          await settled.timeout(
+            commitInterval - waiting.elapsed,
+            onTimeout: () => slow = true,
+          );
+          if (slow) {
+            try {
+              await commitPending();
+            } finally {
+              await settled;
+            }
+          }
         }
-        await _discardRedundantCopy(plan);
+        _Plan plan = await resolving;
+        if (plan.kind == VideoAdmissionKind.reused &&
+            releasedUids.contains(plan.bookUid)) {
+          plan = await _resolve(item, batch, sourceId, claim);
+        }
+        if (pending.isEmpty) waiting.start();
+        pending.add((index: i, plan: plan));
+        pendingCues += plan.draft?.cues.length ?? 0;
       } on DatabaseWorkCancelledException {
         rethrow;
       } catch (error, stack) {
-        outcomes.add(
-          VideoAdmissionFailed(
-            requestedPath: item.path,
-            error: error,
-            stackTrace: stack,
-          ),
+        outcomes[i] = VideoAdmissionFailed(
+          requestedPath: item.path,
+          error: error,
+          stackTrace: stack,
         );
       }
+      if (i + 1 - blockStart >= _AdmissionBatch.blockSize ||
+          pendingCues >= _maxPendingCues ||
+          waiting.elapsed >= commitInterval ||
+          // 临时副本已经挪进持久目录：行不等别的条目，免得中途退出留下没人认的文件。
+          (item is LocalVideoFileAdmission && item.transientCopy != null)) {
+        await commitPending();
+        blockStart = i + 1;
+      }
     }
-    return outcomes;
+    await commitPending();
+    return outcomes.cast<VideoAdmissionOutcome>();
+  }
+
+  /// 一块里能一起落库的 [plans]：有行要写才开事务（认回的行只可能要撤「已归档」，那一步
+  /// 自己开事务；没归档就零写入）。
+  Future<List<VideoAdmissionOutcome?>> _commitPart(
+    List<_Plan> plans,
+    int? sourceId,
+  ) => plans.any((_Plan plan) => plan.writes)
+      ? _db.transaction(() => _commit(plans, sourceId, reportRaces: true))
+      : _commit(plans, sourceId, reportRaces: true);
+
+  /// 解析之后别的写手先登记了同一个文件 / 占了同一个 uid：按此刻的库重新解析一遍并单独
+  /// 落库——多半就是认回对方刚建的那一行。
+  Future<VideoAdmissionOutcome> _admitRaced(
+    VideoAdmission item,
+    _AdmissionBatch batch,
+    int? sourceId,
+    VideoSourceClaim claim,
+  ) async {
+    try {
+      final _Plan plan = await _resolve(item, batch, sourceId, claim);
+      final List<VideoAdmissionOutcome?> outcome = await _db.transaction(
+        () => _commit(<_Plan>[plan], sourceId, reportRaces: false),
+      );
+      batch
+        ..dropPrefetched()
+        ..pendingUids.remove(plan.bookUid);
+      return outcome.single!;
+    } on DatabaseWorkCancelledException {
+      rethrow;
+    } catch (error, stack) {
+      return VideoAdmissionFailed(
+        requestedPath: item.path,
+        error: error,
+        stackTrace: stack,
+      );
+    }
   }
 
   /// 一条请求的解析（不写库）：身份 + 本机文件要记的内容指纹。指纹在这里（事务外）算好，
@@ -750,6 +906,7 @@ class VideoLibraryIntake {
         final String stored = await _settledPath(item, uid);
         final VideoRowDraft draft = await item.prepare(uid, existing);
         s.claimPath(normalizeVideoPath(stored), uid);
+        s.pendingUids.add(uid);
         return _Plan.write(
           item,
           uid,
@@ -1042,95 +1199,122 @@ class VideoLibraryIntake {
     return _Plan.moved(item, candidate.bookUid, stored);
   }
 
-  /// 一条请求落库（调用方已开好事务；[VideoAdmissionKind.reused] 不写行，可以不开）。
-  Future<VideoAdmissionOutcome> _commit(
-    _Plan plan,
-    int? sourceId,
-    _AdmissionBatch batch,
-  ) async {
-    final VideoAdmission item = plan.item;
-    final String uid = plan.bookUid;
+  /// [plans] 一次落库（有行要写时调用方已开好事务），返回同序的结果：查询与写入都是整批
+  /// 一条，不随条数涨。
+  ///
+  /// 解析之后别的写手占了派生的 uid、或先把同一个文件登记进了库：[reportRaces] 为 true 时
+  /// 那一条的结果是 null（没落库，调用方重新解析）；为 false 时 uid 被占抛 [StateError]。
+  Future<List<VideoAdmissionOutcome?>> _commit(
+    List<_Plan> plans,
+    int? sourceId, {
+    required bool reportRaces,
+  }) async {
     // 本机原件 / 原盘标题此刻就在盘上（入库只收找得到的文件）：认到的行若是「已归档」
     // （用户删了原件、留了记录），文件回来了就取消归档——重扫认回、重新导入、下载重登记
-    // 都走这里，不各写一份（用户 2026-12-17）。预取时就知道没归档的行不必再问。
-    if ((item is LocalVideoFileAdmission || item is DiscTitleAdmission) &&
-        !batch.knownUnarchived(uid)) {
-      await _db.clearVideoBooksArchived(<String>[uid]);
-    }
-    switch (plan.kind) {
-      case VideoAdmissionKind.reused:
-        return VideoAdmitted(
-          requestedPath: item.path,
-          bookUid: uid,
-          kind: VideoAdmissionKind.reused,
-          videoPath: plan.storedPath,
-        );
-      case VideoAdmissionKind.moved:
-        await _recordFingerprint(uid, plan.fingerprint);
-        return VideoAdmitted(
-          requestedPath: item.path,
-          bookUid: uid,
-          kind: VideoAdmissionKind.moved,
-          videoPath: plan.storedPath,
-        );
-      case VideoAdmissionKind.created:
-        final VideoBookRow? raced = await _db.getVideoBookByBookUid(uid);
-        if (raced != null) {
-          switch (item) {
-            // 外部身份的引用：解析之后别的写手先建了同一个身份，就是它。
-            case RemoteVideoReferenceAdmission()
-                when item.identity is VideoUidIdentity:
-              return VideoAdmitted(
-                requestedPath: item.path,
-                bookUid: uid,
-                kind: VideoAdmissionKind.reused,
-                videoPath: rootRegistry.localPathOrEmpty(raced.videoPath),
-              );
-            // 本机落点：外部身份的内容以本次为准（与 [VideoAdmissionKind.replaced] 同）。
-            case LocalVideoFileAdmission() || DiscTitleAdmission()
-                when item.identity is VideoUidIdentity:
-              break;
+    // 都走这里，不各写一份（用户 2026-12-17）。
+    await _db.clearVideoBooksArchived(<String>[
+      for (final _Plan plan in plans)
+        if (plan.item is LocalVideoFileAdmission ||
+            plan.item is DiscTitleAdmission)
+          plan.bookUid,
+    ]);
+    final List<_Plan> creating = <_Plan>[
+      for (final _Plan plan in plans)
+        if (plan.kind == VideoAdmissionKind.created) plan,
+    ];
+    // uid → 那一行的路径：此刻库里的，加上本次前面几条要写的（同一外部身份出现两次）。
+    final Map<String, String> taken = <String, String>{
+      if (creating.isNotEmpty)
+        for (final VideoBookRow row in (await _db.videoBooksByUids(<String>[
+          for (final _Plan plan in creating) plan.bookUid,
+        ])).values)
+          row.bookUid: rootRegistry.localPathOrEmpty(row.videoPath),
+    };
+    final Map<_Plan, StoredPath> identityPaths = <_Plan, StoredPath>{
+      if (reportRaces)
+        for (final _Plan plan in creating)
+          if (plan.identifiedByPath)
+            plan: rootRegistry.toStored(plan.storedPath),
+    };
+    final Set<StoredPath> registered = <StoredPath>{
+      for (final VideoBookRow row in await _db.videoBooksAtStoredPaths(
+        identityPaths.values.toSet(),
+      ))
+        ?row.videoPath,
+    };
+
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    final List<VideoBooksCompanion> rows = <VideoBooksCompanion>[];
+    final Map<String, List<AudioCue>> cues = <String, List<AudioCue>>{};
+    final List<VideoContentFingerprintsCompanion> fingerprints =
+        <VideoContentFingerprintsCompanion>[];
+    final List<VideoAdmissionOutcome?> outcomes = <VideoAdmissionOutcome?>[];
+    for (final _Plan plan in plans) {
+      final VideoAdmission item = plan.item;
+      final String uid = plan.bookUid;
+      VideoAdmitted admitted(VideoAdmissionKind kind, String videoPath) =>
+          VideoAdmitted(
+            requestedPath: item.path,
+            bookUid: uid,
+            kind: kind,
+            videoPath: videoPath,
+          );
+      final bool created = plan.kind == VideoAdmissionKind.created;
+      if (created) {
+        if (taken[uid] case final String path) {
+          if (item.identity is! VideoUidIdentity) {
             // 解析之后别的写手占了这个派生 uid：不覆盖别人的行。
-            default:
+            if (!reportRaces || !plan.identifiedByPath) {
               throw StateError('video book_uid taken concurrently: $uid');
+            }
+            outcomes.add(null);
+            continue;
+          }
+          // 外部身份的引用：解析之后别的写手先建了同一个身份，就是它。本机落点的内容以
+          // 本次为准（与 [VideoAdmissionKind.replaced] 同），接着写。
+          if (item is RemoteVideoReferenceAdmission) {
+            outcomes.add(admitted(VideoAdmissionKind.reused, path));
+            continue;
           }
         }
-      case VideoAdmissionKind.replaced:
-        break;
+        if (registered.contains(identityPaths[plan])) {
+          outcomes.add(null);
+          continue;
+        }
+      }
+      if (plan.fingerprint case final VideoContentFingerprint fingerprint) {
+        fingerprints.add(fingerprint.toCompanion(uid, now));
+      }
+      outcomes.add(admitted(plan.kind, plan.storedPath));
+      final VideoRowDraft? draft = plan.draft;
+      if (draft == null) continue;
+      assert(
+        !draft.fields.bookUid.present &&
+            !draft.fields.videoPath.present &&
+            !draft.fields.sourceId.present &&
+            !draft.fields.title.present,
+        'identity columns belong to VideoLibraryIntake',
+      );
+      taken[uid] = plan.storedPath;
+      rows.add(
+        draft.fields.copyWith(
+          bookUid: Value<String>(uid),
+          title: Value<String>(draft.title),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored(plan.storedPath)),
+          sourceId: created && sourceId != null
+              ? Value<int?>(sourceId)
+              : const Value<int?>.absent(),
+          importedAt: draft.fields.importedAt.present || !created
+              ? draft.fields.importedAt
+              : Value<int?>(now),
+        ),
+      );
+      if (draft.cues.isNotEmpty) cues[uid] = draft.cues;
     }
-    final VideoRowDraft draft = plan.draft!;
-    assert(
-      !draft.fields.bookUid.present &&
-          !draft.fields.videoPath.present &&
-          !draft.fields.sourceId.present &&
-          !draft.fields.title.present,
-      'identity columns belong to VideoLibraryIntake',
-    );
-    final String storedPath = plan.storedPath;
-    final bool created = plan.kind == VideoAdmissionKind.created;
-    await _db.upsertVideoBook(
-      draft.fields.copyWith(
-        bookUid: Value<String>(uid),
-        title: Value<String>(draft.title),
-        videoPath: Value<StoredPath?>(rootRegistry.toStored(storedPath)),
-        sourceId: created && sourceId != null
-            ? Value<int?>(sourceId)
-            : const Value<int?>.absent(),
-        importedAt: draft.fields.importedAt.present || !created
-            ? draft.fields.importedAt
-            : Value<int?>(DateTime.now().millisecondsSinceEpoch),
-      ),
-    );
-    if (draft.cues.isNotEmpty) {
-      await _repo.saveCues(bookUid: uid, cues: draft.cues);
-    }
-    await _recordFingerprint(uid, plan.fingerprint);
-    return VideoAdmitted(
-      requestedPath: item.path,
-      bookUid: uid,
-      kind: plan.kind,
-      videoPath: storedPath,
-    );
+    await _db.upsertVideoBooks(rows);
+    if (cues.isNotEmpty) await _repo.saveCuesOf(cues);
+    await _db.upsertVideoContentFingerprints(fingerprints);
+    return outcomes;
   }
 
   /// 一批里认出的搬家一次迁全部按路径关联的列，再把改指 / 归属错位的行归到本源；
@@ -1199,14 +1383,6 @@ class VideoLibraryIntake {
       }
     }
     await _repo.deleteVideoBooks(<String>[stale.bookUid]);
-  }
-
-  Future<void> _recordFingerprint(
-    String bookUid,
-    VideoContentFingerprint? fingerprint,
-  ) async {
-    if (fingerprint == null) return;
-    await recordVideoContentFingerprint(_db, bookUid, fingerprint);
   }
 }
 
@@ -1325,16 +1501,29 @@ final class _Plan {
   /// 本机文件落库时要记的内容指纹（事务外算好，见 [VideoLibraryIntake._resolve]）。
   final VideoContentFingerprint? fingerprint;
 
+  /// 落库时要写行 / 指纹（复用不写）。
+  bool get writes => kind != VideoAdmissionKind.reused;
+
+  /// 身份是请求路径本身：同一路径此刻已有行就该认回它，不该再建一行。外部 uid、每次都新
+  /// 的身份不看路径；临时副本已经挪进按 uid 分的持久目录，不会有别人登记同一路径。
+  bool get identifiedByPath => switch (item) {
+    LocalVideoFileAdmission(transientCopy: TransientVideoCopy()) => false,
+    _ => switch (item.identity) {
+      VideoPathIdentity() || VideoContentIdentity() => true,
+      VideoUidIdentity() || FreshVideoIdentity() => false,
+    },
+  };
+
   _Plan withFingerprint(VideoContentFingerprint? fingerprint) =>
       _Plan._withFingerprint(this, fingerprint);
 }
 
-/// [_AdmissionBatch.prefetchBlockAt] 取齐的库事实；键在表里 = 查过（值空 = 库里没有）。
+/// [_AdmissionBatch.prefetchBlock] 取齐的库事实；键在表里 = 查过（值空 = 库里没有）。
 typedef _PrefetchedLookups = ({
   Map<String, VideoBookRow?> rows,
   Map<String, String?> memberUidByRel,
   Map<String, List<VideoBookRow>> rowsAtStored,
-  Set<String> archived,
+  Map<String, Set<String>> uidFamilies,
 });
 
 /// 一批请求共用的判定状态：库里已有的行**按需查**（BUG-5785，拍板台
@@ -1350,10 +1539,9 @@ typedef _PrefetchedLookups = ({
 /// `fushi-src://` / `fushi-root://`，根外路径是规范形的 `fushi-ext:`（v187，BUG-5878），所以
 /// 请求路径经 `rootRegistry.toStored` 换算一次就是要查的那个值，首次扫描大来源也不扫表。
 ///
-/// 按 [prefetchSize] 一块先把这些查询合成几条 `IN`（[prefetchBlockAt]），重扫一个没变
-/// 过的来源不再逐文件往返。预取的是同一份库事实的快照，不改判定：`video_books` /
-/// `source_entries` 一有写入（[watchWrites]，含别的写手）就整份作废，本批剩下的回到逐条
-/// 现查。
+/// 按 [blockSize] 一块先把这些查询合成几条 `IN`（[prefetchBlock]），首扫与重扫都不逐文件
+/// 往返。预取的是同一份库事实的快照，不改判定：`video_books` / `source_entries` 一有写入
+/// （[watchWrites]，含别的写手）就整份作废，这一块剩下的回到逐条现查。
 final class _AdmissionBatch {
   _AdmissionBatch(
     this._db, {
@@ -1379,8 +1567,15 @@ final class _AdmissionBatch {
   /// 本批已认领过的搬家候选（一行只搬一次）。
   final Set<String> _spentMoveCandidates = <String>{};
 
-  /// 一次预取的请求数。
-  static const int prefetchSize = 200;
+  /// 解析了、还没落库的外部身份行（[VideoUidIdentity]）：后面的条目问到它时要先落库
+  /// （[settlePending]），看到的才是写好的那一行。
+  final Set<String> pendingUids = <String>{};
+
+  /// 把攒着的条目落库；整批一个事务时为 null（批内条目不看彼此写好的行）。
+  Future<void> Function()? settlePending;
+
+  /// 一块的请求数：预取与落库同一个块。
+  static const int blockSize = 200;
 
   _PrefetchedLookups? _prefetched;
   int _writes = 0;
@@ -1402,12 +1597,14 @@ final class _AdmissionBatch {
     _prefetched = null;
   }
 
-  /// 解析 [items] 的第 [index] 条之前调用：到了一块的开头就预取这一块。
-  Future<void> prefetchBlockAt(List<VideoAdmission> items, int index) async {
-    if (index % prefetchSize != 0) return;
-    await _prefetch(
-      items.sublist(index, min(index + prefetchSize, items.length)),
-    );
+  /// 预取 [items] 从第 [start] 条起的一块。
+  Future<void> prefetchBlock(List<VideoAdmission> items, int start) =>
+      _prefetch(items.sublist(start, min(start + blockSize, items.length)));
+
+  /// 本批占用的 uid [uid] 没能落库、要重新解析：放掉它和它认领的路径。
+  void release(String uid) {
+    _createdUids.remove(uid);
+    _claimedPaths.removeWhere((String _, String owner) => owner == uid);
   }
 
   /// 把 [items] 逐条解析要问库的几件事一次取齐。
@@ -1415,16 +1612,21 @@ final class _AdmissionBatch {
     _prefetched = null;
     final int writes = _writes;
     final Map<String, StoredPath> storedByPath = <String, StoredPath>{};
+    final Map<String, String> uidBaseByPath = <String, String>{};
+    final Set<String> uidBases = <String>{};
     final Set<String> uids = <String>{};
     for (final VideoAdmission item in items) {
+      final String? uidBase;
       switch (item.identity) {
         case VideoUidIdentity(:final String uid):
           uids.add(uid);
           continue;
-        case FreshVideoIdentity():
+        case FreshVideoIdentity(uidBase: final String? base):
+          uidBases.add(base ?? singleVideoBookUid(item.path));
           continue;
-        case VideoPathIdentity() || VideoContentIdentity():
-          break;
+        case VideoPathIdentity(uidBase: final String? base):
+        case VideoContentIdentity(uidBase: final String? base):
+          uidBase = base;
       }
       final StoredPath stored;
       try {
@@ -1434,6 +1636,7 @@ final class _AdmissionBatch {
         continue;
       }
       storedByPath[item.path] = stored;
+      uidBaseByPath[item.path] = uidBase ?? singleVideoBookUid(item.path);
       if (item is LocalVideoFileAdmission) {
         final String family = singleVideoBookUid(item.path);
         final String? candidate = playlistMoveCandidates == null
@@ -1481,11 +1684,14 @@ final class _AdmissionBatch {
         rowsAtStored[stored.encode()]?.add(row);
       }
     }
-    final Set<String> archived = (await _db.videoBooksArchivedAt(<String>{
-      ...rows.keys,
-      for (final List<VideoBookRow> at in rowsAtStored.values)
-        for (final VideoBookRow row in at) row.bookUid,
-    })).keys.toSet();
+    // 库里没有的文件多半要新建：防撞名要看的同名族也一次取齐。
+    for (final MapEntry<String, StoredPath> e in storedByPath.entries) {
+      if (rowsAtStored[e.value.encode()]?.isEmpty ?? false) {
+        uidBases.add(uidBaseByPath[e.key]!);
+      }
+    }
+    final Map<String, Set<String>> uidFamilies = await _db
+        .videoBookUidsInFamilies(uidBases);
     // 取的途中有写入：各条查询可能看的不是同一刻，不用。
     if (writes != _writes) return;
     _prefetched = (
@@ -1497,19 +1703,14 @@ final class _AdmissionBatch {
       },
       memberUidByRel: memberUidByRel,
       rowsAtStored: rowsAtStored,
-      archived: archived,
+      uidFamilies: uidFamilies,
     );
-  }
-
-  /// 库里的行 [uid] 确知没归档（预取过、且之后没有写入）；不知道时 false。
-  bool knownUnarchived(String uid) {
-    final _PrefetchedLookups? p = _prefetched;
-    return p != null && p.rows[uid] != null && !p.archived.contains(uid);
   }
 
   /// 库里已有的行 [uid]（本批新建的不算）；没有时 null。
   Future<VideoBookRow?> existingRow(String uid) async {
     if (_createdUids.contains(uid)) return null;
+    if (pendingUids.contains(uid)) await settlePending?.call();
     final _PrefetchedLookups? p = _prefetched;
     if (p != null && p.rows.containsKey(uid)) return p.rows[uid];
     return _db.getVideoBookByBookUid(uid);
@@ -1569,8 +1770,10 @@ final class _AdmissionBatch {
   /// [base] 族里本批与库里都没占用的 uid，并记为本批占用。
   Future<String> takeUid(String base) async {
     final String uid = coreUniqueVideoBookUid(base, <String>{
-      ...await _db.videoBookUidsInFamily(base),
+      ...(_prefetched?.uidFamilies[base] ??
+          await _db.videoBookUidsInFamily(base)),
       ..._createdUids,
+      ...pendingUids,
     });
     _createdUids.add(uid);
     return uid;

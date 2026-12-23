@@ -1538,7 +1538,14 @@ class VideoBookRepository {
   Future<void> saveCues({
     required String bookUid,
     required List<AudioCue> cues,
-  }) => _db.replaceCuesForBook(bookUid, _persistableCues(cues));
+  }) => saveCuesOf(<String, List<AudioCue>>{bookUid: cues});
+
+  /// [saveCues] 的批量版（bookUid → 新的全部 cue），一个事务。
+  Future<void> saveCuesOf(Map<String, List<AudioCue>> cuesByBook) =>
+      _db.replaceCuesForBooks(<String, List<AudioCuesCompanion>>{
+        for (final MapEntry<String, List<AudioCue>> e in cuesByBook.entries)
+          e.key: _persistableCues(e.value),
+      });
 
   Future<List<AudioCue>> loadCues(String bookUid) async {
     final List<AudioCueRow> rows = await _db.getCuesForBook(bookUid);

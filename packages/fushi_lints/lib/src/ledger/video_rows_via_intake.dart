@@ -6,8 +6,8 @@ import 'ledger.dart';
 /// 视频条目表（`video_books`）的新建 / 覆盖只经入库单一入口 `VideoLibraryIntake`
 /// （架构重构 E4）。三种写法各一个 kind：
 ///
-/// - [upsertKind]：调用 / tear-off fushi_core `FushiDatabase.upsertVideoBook`——只许
-///   入口本身（[intakeFile]）；
+/// - [upsertKind]：调用 / tear-off fushi_core `FushiDatabase.upsertVideoBook` 与它的批量版
+///   `upsertVideoBooks`（[upsertMethods]）——只许入口本身（[intakeFile]）；
 /// - [tableInsertKind]：对视频条目表的 drift 新建 / 整行覆盖（`into(videoBooks)`、Batch
 ///   与 `TableStatements` 的 `insert*` / `replace*`、`update(videoBooks).replace`）——只许那一个
 ///   写入原语的定义处（[primitiveFile]）；
@@ -16,6 +16,12 @@ abstract final class VideoRowsViaIntake {
   static const String ruleName = 'fushi_video_rows_via_intake';
 
   static const String upsertKind = 'upsertVideoBook';
+
+  /// 算作 [upsertKind] 的写入原语：单条与批量。
+  static const Set<String> upsertMethods = <String>{
+    'upsertVideoBook',
+    'upsertVideoBooks',
+  };
   static const String tableInsertKind = 'drift insert/replace on videoBooks';
   static const String sqlInsertKind = 'INSERT INTO video_books';
 

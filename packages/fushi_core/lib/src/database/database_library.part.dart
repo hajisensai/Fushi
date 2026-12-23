@@ -3739,12 +3739,22 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   Future<void> replaceCuesForBook(
     String bookKey,
     List<AudioCuesCompanion> cues,
+  ) => replaceCuesForBooks(<String, List<AudioCuesCompanion>>{bookKey: cues});
+
+  /// [replaceCuesForBook] 的批量版（bookKey → 新的全部 cue）：一个事务、一句删、一批插。
+  Future<void> replaceCuesForBooks(
+    Map<String, List<AudioCuesCompanion>> cuesByBook,
   ) => transaction(() async {
-    await (delete(audioCues)..where((t) => t.bookKey.equals(bookKey))).go();
+    if (cuesByBook.isEmpty) return;
+    await (delete(
+      audioCues,
+    )..where((t) => t.bookKey.isInKeys(cuesByBook.keys))).go();
     await batch((b) {
-      for (final AudioCuesCompanion c in cues) {
-        b.insert(audioCues, c.copyWith(bookKey: Value<String>(bookKey)));
-      }
+      cuesByBook.forEach((String bookKey, List<AudioCuesCompanion> cues) {
+        for (final AudioCuesCompanion c in cues) {
+          b.insert(audioCues, c.copyWith(bookKey: Value<String>(bookKey)));
+        }
+      });
     });
   });
 

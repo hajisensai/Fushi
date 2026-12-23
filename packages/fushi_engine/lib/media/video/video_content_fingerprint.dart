@@ -311,6 +311,17 @@ Future<int> _refreshVideoContentFingerprints(
 }) async {
   final Map<String, bool> volumeOnline = <String, bool>{};
   int written = 0;
+  // 攒一批再写，不逐个文件开事务；读文件慢（网络盘）时最多攒一秒，中途停下不白算。
+  final List<VideoContentFingerprintsCompanion> pending =
+      <VideoContentFingerprintsCompanion>[];
+  final Stopwatch waiting = Stopwatch()..start();
+  Future<void> flush() async {
+    await db.upsertVideoContentFingerprints(pending);
+    written += pending.length;
+    pending.clear();
+    waiting.reset();
+  }
+
   for (final (:VideoBookRow row, :VideoContentFingerprintRow? have) in todo) {
     if (isCancelled?.call() ?? false) break;
     if (!isVideoContentFingerprintCandidate(row)) continue;
@@ -335,9 +346,15 @@ Future<int> _refreshVideoContentFingerprints(
     }
     final VideoContentFingerprint? now = await fingerprintOf(path);
     if (now == null) continue;
-    await recordVideoContentFingerprint(db, row.bookUid, now);
-    written++;
+    pending.add(
+      now.toCompanion(row.bookUid, DateTime.now().millisecondsSinceEpoch),
+    );
+    if (pending.length >= 200 ||
+        waiting.elapsed >= const Duration(seconds: 1)) {
+      await flush();
+    }
   }
+  await flush();
   return written;
 }
 

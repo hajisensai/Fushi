@@ -1530,8 +1530,15 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
 
   /// 清除某资产的删除墓碑（重新导入 / 新增同 (mediaType, itemKey) 时调，防误删复活）。
   Future<void> clearSyncDeletionTombstone(String mediaType, String itemKey) =>
+      clearSyncDeletionTombstones(mediaType, <String>[itemKey]);
+
+  /// [clearSyncDeletionTombstone] 的批量版：一条语句。
+  Future<void> clearSyncDeletionTombstones(
+    String mediaType,
+    Iterable<String> itemKeys,
+  ) =>
       (delete(syncDeletionTombstones)..where(
-            (t) => t.mediaType.equals(mediaType) & t.itemKey.equals(itemKey),
+            (t) => t.mediaType.equals(mediaType) & t.itemKey.isInKeys(itemKeys),
           ))
           .go();
 
