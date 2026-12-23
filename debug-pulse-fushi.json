@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-23T10:10:12Z",
+ "generatedAt": "2026-12-23T17:38:38Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "cdde696a517cb88933ac9ab876da95ddab850d6d",
-  "seq": 39132
+  "sha": "d0668e7b6dc4d94420ee575162da1a793717e110",
+  "seq": 39135
  },
  "builds": [
   {
@@ -13,7 +13,7 @@
    "sha": "436e17eb1eb139bc9d7b11f015a0f8bc3623b5a2",
    "unknown": false,
    "publishedAt": "2026-12-23T10:09:57Z",
-   "testflight": false,
+   "testflight": true,
    "baseSeq": 39070,
    "prs": [
     5514
@@ -116,9 +116,11 @@
   }
  ],
  "pending": {
-  "headSha": "cdde696a517cb88933ac9ab876da95ddab850d6d",
-  "headSeq": 39132,
-  "prs": [],
+  "headSha": "d0668e7b6dc4d94420ee575162da1a793717e110",
+  "headSeq": 39135,
+  "prs": [
+   5581
+  ],
   "direct": [
    {
     "sha": "cdde696a517cb88933ac9ab876da95ddab850d6d",
@@ -128,7 +130,8 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51389357354"
    },
    "windows": {
     "state": "none"
@@ -167,6 +170,15 @@
    "mergedAt": "2026-12-23T09:12:35Z",
    "additions": 40509,
    "deletions": 2615,
+   "labels": []
+  },
+  "5581": {
+   "number": 5581,
+   "title": "ci: 手动触发平台编译时可以只编一个平台",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-23T17:03:35Z",
+   "additions": 39,
+   "deletions": 2,
    "labels": []
   }
  }
