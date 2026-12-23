@@ -10,6 +10,7 @@ import 'package:fushi/src/utils/components/fushi_m3e_player.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
 // 主播放 / 暂停键的外形契约：MD3 下视频、有声书、音乐的主播放键一律是同一个
@@ -113,7 +114,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      // 没有 M3E 多边形，也没有任何可见底色（按下高亮静止时 opacity 为 0）。
+      // 没有 M3E 多边形，也没有任何可见底色（库的透明实色按钮，不着色）。
       expect(
         shapesUnder(tester, root),
         isNot(contains(predicate<ShapeBorder?>(isPlayPolygon))),
@@ -126,14 +127,13 @@ void main() {
           isTrue,
         );
       }
-      final Iterable<AnimatedOpacity> highlights = tester
-          .widgetList<AnimatedOpacity>(
-            find.descendant(of: root, matching: find.byType(AnimatedOpacity)),
-          );
-      expect(highlights, isNotEmpty);
-      for (final AnimatedOpacity o in highlights) {
-        expect(o.opacity, 0);
-      }
+      final GlassButton button = tester.widget<GlassButton>(
+        find.descendant(of: root, matching: find.byType(GlassButton)),
+      );
+      expect(button.style, GlassButtonStyle.transparent);
+      expect(button.surfaceStyle, GlassSurfaceStyle.solid);
+      expect(button.color, isNull);
+      expect(button.tintColor, isNull);
       // 字形：label 色实心 play / pause，按尺寸比例推导，命中区沿用 size。
       final Icon icon = tester.widget<Icon>(
         find.descendant(of: root, matching: find.byType(Icon)),

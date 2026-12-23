@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart'
     show RenderParagraph, SemanticsHandle, SemanticsNode;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/utils/components/fushi_elastic_press.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
@@ -48,16 +49,20 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: theme(glass: glass, eink: eink),
-        home: MediaQuery(
-          data: MediaQueryData(disableAnimations: reduceMotion),
-          child: FushiGlassScope(
-            child: Scaffold(
-              floatingActionButton: fab,
-              body: Center(
-                child: StatefulBuilder(
-                  builder: (BuildContext context, StateSetter setState) =>
-                      builder(setState),
-                ),
+        // 只改减少动画，保留真实屏幕尺寸：菜单按它算可用高度。
+        builder: (BuildContext context, Widget? child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(disableAnimations: reduceMotion),
+          child: child!,
+        ),
+        home: FushiGlassScope(
+          child: Scaffold(
+            floatingActionButton: fab,
+            body: Center(
+              child: StatefulBuilder(
+                builder: (BuildContext context, StateSetter setState) =>
+                    builder(setState),
               ),
             ),
           ),
@@ -129,20 +134,14 @@ void main() {
       expect(
         FushiButtonSize.values.map((FushiButtonSize s) {
           final FushiButtonMetrics m = FushiButtonMetrics.of(s);
-          return <double>[
-            m.height,
-            m.squareRadius,
-            m.pressedRadius,
-            m.iconSize,
-            m.outlineWidth,
-          ];
+          return <double>[m.height, m.squareRadius, m.iconSize, m.outlineWidth];
         }).toList(),
         <List<double>>[
-          <double>[32, 12, 8, 20, 1],
-          <double>[40, 12, 8, 20, 1],
-          <double>[56, 16, 12, 24, 1],
-          <double>[96, 28, 16, 32, 2],
-          <double>[136, 28, 16, 40, 3],
+          <double>[32, 12, 20, 1],
+          <double>[40, 12, 20, 1],
+          <double>[56, 16, 24, 1],
+          <double>[96, 28, 32, 2],
+          <double>[136, 28, 40, 3],
         ],
       );
     });
@@ -247,7 +246,7 @@ void main() {
       }
     });
 
-    testWidgets('按下圆角收缩（弹簧），松手复原', (WidgetTester tester) async {
+    testWidgets('按下整体鼓起、圆角不变，松手弹回', (WidgetTester tester) async {
       await pumpHost(
         tester,
         (_) => FushiFilledButton(
@@ -267,9 +266,14 @@ void main() {
         tester.getCenter(find.byType(FilledButton)),
       );
       await settleSpring(tester);
-      expect(resolvedRadius(tester, material), BorderRadius.circular(16));
+      double lift() => tester
+          .state<FushiElasticPressState>(find.byType(FushiElasticPress))
+          .debugLift;
+      expect(lift(), closeTo(1, 0.01));
+      expect(resolvedRadius(tester, material), BorderRadius.circular(48));
       await g.up();
       await settleSpring(tester);
+      expect(lift(), 0);
       expect(resolvedRadius(tester, material), BorderRadius.circular(48));
     });
   });
@@ -280,7 +284,7 @@ void main() {
     for (final (String name, Widget Function() build)
         in <(String, Widget Function())>[
           (
-            'FushiFilledButton（FushiPressMorph）',
+            'FushiFilledButton（FushiButtonMorph）',
             () => FushiFilledButton(
               size: FushiButtonSize.l,
               onPressed: () {},
@@ -385,7 +389,7 @@ void main() {
           ),
           glass: true,
         );
-        expect(find.byType(FushiPressMorph), findsNothing);
+        expect(find.byType(FushiButtonMorph), findsNothing);
         expect(find.byType(FilledButton), findsNothing);
         GlassToggle toggle() =>
             tester.widget<GlassToggle>(find.byType(GlassToggle));
@@ -539,22 +543,22 @@ void main() {
         glass: true,
       );
       expect(find.byType(FilledButton), findsNothing);
-      expect(find.byType(FushiPressMorph), findsNothing);
+      expect(find.byType(FushiButtonMorph), findsNothing);
       expect(find.byType(FushiPlainButton), findsOneWidget);
       // 点按钮开菜单（不直接触发主操作）；首项是主操作。
       await tester.tap(find.text('Export'));
-      await advance(tester, 400);
+      await tester.pumpAndSettle();
       expect(primary, 0);
       expect(find.text('CSV'), findsOneWidget);
       expect(find.text('Export'), findsNWidgets(2));
       await tester.tap(find.text('Export').last);
-      await advance(tester, 400);
+      await tester.pumpAndSettle();
       expect(primary, 1);
       expect(find.text('CSV'), findsNothing);
       await tester.tap(find.text('Export'));
-      await advance(tester, 400);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('CSV'));
-      await advance(tester, 400);
+      await tester.pumpAndSettle();
       expect(picked, 'csv');
     });
 
@@ -811,20 +815,20 @@ void main() {
       expect(find.byType(FloatingActionButton), findsNothing);
       expect(find.text('Import'), findsNothing);
       await tester.tap(find.byType(GlassButton));
-      await advance(tester, 400);
+      await tester.pumpAndSettle();
       expect(key.currentState!.isOpen, isTrue);
       expect(find.text('Import'), findsOneWidget);
       await tester.tap(find.text('Import'));
-      await advance(tester, 400);
+      await tester.pumpAndSettle();
       expect(imported, 1);
       expect(key.currentState!.isOpen, isFalse);
       expect(changes, <bool>[true, false]);
       // 外部 GlobalKey 开合照旧。
       key.currentState!.open();
-      await advance(tester, 400);
+      await tester.pumpAndSettle();
       expect(find.text('Import'), findsOneWidget);
       key.currentState!.close();
-      await advance(tester, 400);
+      await tester.pumpAndSettle();
       expect(find.text('Import'), findsNothing);
     });
 
@@ -856,30 +860,20 @@ void main() {
   });
 
   group('FushiSwitch M3E', () {
-    testWidgets('MD3 默认带开 / 关 thumb 图标；墨水屏交回主题', (WidgetTester tester) async {
-      await pumpHost(
-        tester,
-        (_) => FushiSwitch(value: false, onChanged: (_) {}),
-      );
-      final Switch sw = tester.widget<Switch>(find.byType(Switch));
-      expect(sw.thumbIcon!.resolve(<WidgetState>{})!.icon, FushiIcons.close);
-      expect(
-        sw.thumbIcon!.resolve(<WidgetState>{WidgetState.selected})!.icon,
-        FushiIcons.check,
-      );
+    testWidgets('墨水屏的 Switch 不带 thumb 图标（交回主题）', (WidgetTester tester) async {
       await pumpHost(
         tester,
         (_) => FushiSwitch(value: false, onChanged: (_) {}),
         eink: true,
       );
-      // 换主题走 MaterialApp 的 AnimatedTheme 过渡，首帧仍是旧主题。
-      await tester.pumpAndSettle();
       expect(tester.widget<Switch>(find.byType(Switch)).thumbIcon, isNull);
     });
   });
 
   group('FushiSlider M3E', () {
-    testWidgets('尺寸档改轨道粗细与把手高度；树里仍是 Slider', (WidgetTester tester) async {
+    testWidgets('Fushi 的滑条是 iOS 细轨 + 白色圆钮，不是 Material Slider', (
+      WidgetTester tester,
+    ) async {
       await pumpHost(
         tester,
         (_) => SizedBox(
@@ -891,12 +885,8 @@ void main() {
           ),
         ),
       );
-      expect(find.byType(Slider), findsOneWidget);
-      final SliderThemeData data = SliderTheme.of(
-        tester.element(find.byType(Slider)),
-      );
-      expect(data.trackHeight, 56);
-      expect(data.thumbSize!.resolve(<WidgetState>{}), const Size(4, 68));
+      expect(find.byType(Slider), findsNothing);
+      expect(find.byType(FushiSlider), findsOneWidget);
     });
 
     testWidgets('竖直滑块：旋转 90°，方向键上增大', (WidgetTester tester) async {

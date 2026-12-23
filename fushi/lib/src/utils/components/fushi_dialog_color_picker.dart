@@ -1,9 +1,159 @@
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:flutter_colorpicker/flutter_colorpicker.dart';
+import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/utils/components/fushi_intrinsic_size.dart';
+
+/// 取色器的 Hex 输入框：`#RRGGBB`，[enableAlpha] 时 `#RRGGBBAA`。外面改了颜色就
+/// 跟着更新；正在输入、还没输完时不动用户的字。
+class FushiHexColorField extends StatefulWidget {
+  const FushiHexColorField({
+    super.key,
+    required this.color,
+    required this.onColorChanged,
+    this.enableAlpha = false,
+  });
+
+  final Color color;
+  final ValueChanged<Color> onColorChanged;
+  final bool enableAlpha;
+
+  /// 行高估算（取色器按它给色板留高）：输入框聚焦时辅助钮比最小高多出一点。
+  static double height(BuildContext context) =>
+      fushiInputSizeHeight(context, FushiInputSize.small) + 2;
+
+  @override
+  State<FushiHexColorField> createState() => _FushiHexColorFieldState();
+}
+
+class _FushiHexColorFieldState extends State<FushiHexColorField> {
+  late final TextEditingController _controller = TextEditingController(
+    text: _format(widget.color),
+  );
+
+  String _format(Color color) {
+    final String argb = color
+        .toARGB32()
+        .toRadixString(16)
+        .padLeft(8, '0')
+        .toUpperCase();
+    final String rgb = '#${argb.substring(2)}';
+    return widget.enableAlpha ? '$rgb${argb.substring(0, 2)}' : rgb;
+  }
+
+  Color? _parse(String text) {
+    final String hex = text.replaceFirst('#', '');
+    final int? value = int.tryParse(hex, radix: 16);
+    if (value == null) return null;
+    return switch (hex.length) {
+      6 => Color(0xFF000000 | value),
+      8 when widget.enableAlpha => Color((value & 0xFF) << 24 | value >> 8),
+      _ => null,
+    };
+  }
+
+  @override
+  void didUpdateWidget(FushiHexColorField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.color == widget.color) return;
+    if (_parse(_controller.text)?.toARGB32() == widget.color.toARGB32()) return;
+    _controller.text = _format(widget.color);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: 150,
+    child: FushiTextField(
+      controller: _controller,
+      hintText: widget.enableAlpha ? '#RRGGBBAA' : '#RRGGBB',
+      size: FushiInputSize.small,
+      inputFormatters: <TextInputFormatter>[
+        UpperCaseTextFormatter(),
+        FilteringTextInputFormatter.allow(RegExp('[#0-9A-F]')),
+        LengthLimitingTextInputFormatter(widget.enableAlpha ? 9 : 7),
+      ],
+      onChanged: (String text) {
+        final Color? color = _parse(text);
+        if (color != null) widget.onColorChanged(color);
+      },
+    ),
+  );
+}
+
+/// 包内取色器（色板 + 滑条）配上自己的 [FushiHexColorField]（包内那个是旧
+/// Material 的下划线输入框）。
+class FushiColorPicker extends StatefulWidget {
+  const FushiColorPicker({
+    super.key,
+    required this.pickerColor,
+    required this.onColorChanged,
+    required this.paletteWidth,
+    required this.paletteHeight,
+    this.enableAlpha = false,
+    this.portraitOnly = true,
+  });
+
+  final Color pickerColor;
+  final ValueChanged<Color> onColorChanged;
+  final double paletteWidth;
+  final double paletteHeight;
+  final bool enableAlpha;
+  final bool portraitOnly;
+
+  static const double hexGap = 8;
+
+  @override
+  State<FushiColorPicker> createState() => _FushiColorPickerState();
+}
+
+class _FushiColorPickerState extends State<FushiColorPicker> {
+  late Color _color = widget.pickerColor;
+
+  @override
+  void didUpdateWidget(FushiColorPicker oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.pickerColor != widget.pickerColor) {
+      _color = widget.pickerColor;
+    }
+  }
+
+  void _set(Color color) {
+    setState(() => _color = color);
+    widget.onColorChanged(color);
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    children: <Widget>[
+      ColorPicker(
+        pickerColor: _color,
+        onColorChanged: _set,
+        portraitOnly: widget.portraitOnly,
+        colorPickerWidth: widget.paletteWidth,
+        pickerAreaHeightPercent: widget.paletteHeight / widget.paletteWidth,
+        enableAlpha: widget.enableAlpha,
+        displayThumbColor: true,
+        labelTypes: const <ColorLabelType>[],
+      ),
+      FushiHexColorField(
+        color: _color,
+        onColorChanged: _set,
+        enableAlpha: widget.enableAlpha,
+      ),
+      const SizedBox(height: FushiColorPicker.hexGap),
+    ],
+  );
+}
 
 /// 对话框里内嵌的整块取色器（色板 + 色相条 + Hex 输入），按对话框**实际给到的**
 /// 内容区尺寸自适应排版（反馈 PM-iIH9G0b）。
@@ -58,21 +208,14 @@ class FushiDialogColorPicker extends StatelessWidget {
       MediaQuery.sizeOf(context).height < compactHeightBreakpoint;
 
   /// 竖排时色板以外的固定高度：色相条行（上下各 5 padding + max(指示圆 50,
-  /// 滑条 40 × 条数)）+ Hex 输入行（顶 5 + 稠密输入框）+ 包内底部 20 留白。
+  /// 滑条 40 × 条数)）+ 包内底部 20 留白 + Hex 输入行。
   static double portraitChromeHeight(BuildContext context, bool enableAlpha) {
     final double sliders = enableAlpha ? 80 : 40;
-    final double sliderRow = 10 + math.max(50, sliders);
-    return sliderRow + _hexInputHeight(context) + 20;
+    return 10 + math.max(50, sliders) + 20 + _hexRowHeight(context);
   }
 
-  /// Hex 输入行高度估算：顶部 5 padding + 稠密 TextField（字高 + 上下 5 内边距 +
-  /// 下划线）。随系统字号缩放。
-  static double _hexInputHeight(BuildContext context) {
-    final double fontSize =
-        Theme.of(context).textTheme.bodyLarge?.fontSize ?? 16;
-    final double scaled = MediaQuery.textScalerOf(context).scale(fontSize);
-    return 5 + scaled * 1.5 + 10 + 2;
-  }
+  static double _hexRowHeight(BuildContext context) =>
+      FushiHexColorField.height(context) + FushiColorPicker.hexGap;
 
   @override
   Widget build(BuildContext context) {
@@ -124,7 +267,10 @@ class FushiDialogColorPicker extends StatelessWidget {
       width - sideControlsWidth,
       preferredPaletteExtent,
     );
-    final double sidePaletteHeight = math.min(height, sidePaletteWidth);
+    final double sidePaletteHeight = math.min(
+      height - _hexRowHeight(context),
+      sidePaletteWidth,
+    );
     // 横屏且竖排放不下全尺寸时，在「竖排压缩」与「横排」里挑**一屏放得下且色板
     // 面积更大**的那种：只按固定最小宽度判横排，会在对话框内容区偏窄时（Apple
     // sheet 最宽 520 − 两侧 24 内边距 = 472）退回一屏放不下的竖排，色板又吃掉
@@ -161,16 +307,13 @@ class FushiDialogColorPicker extends StatelessWidget {
     required double paletteWidth,
     required double paletteHeight,
   }) {
-    return ColorPicker(
+    return FushiColorPicker(
       pickerColor: pickerColor,
       onColorChanged: onColorChanged,
       portraitOnly: portraitOnly,
-      colorPickerWidth: paletteWidth,
-      pickerAreaHeightPercent: paletteHeight / paletteWidth,
+      paletteWidth: paletteWidth,
+      paletteHeight: paletteHeight,
       enableAlpha: enableAlpha,
-      displayThumbColor: true,
-      hexInputBar: true,
-      labelTypes: const <ColorLabelType>[],
     );
   }
 }

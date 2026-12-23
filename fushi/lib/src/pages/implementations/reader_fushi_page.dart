@@ -3881,6 +3881,24 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
 
   // ── UI Build ──────────────────────────────────────────────────────
 
+  /// 内容未就绪时左上角的返回键：M3E 是半透明 surface 圆底，Apple 是独立玻璃圆钮。
+  Widget _buildUnloadedBackButton(BuildContext context) {
+    final Widget button = FushiIconButtonControl(
+      key: const ValueKey<String>('reader_unloaded_back'),
+      tooltip: t.back,
+      icon: const FushiIcon(FushiIcons.back),
+      onPressed: () => Navigator.of(context).maybePop(),
+    );
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => FushiAppleBarCircle(child: button),
+      material: (BuildContext context) => Material(
+        type: MaterialType.circle,
+        color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.7),
+        child: button,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final Color bgColor = _themeBackgroundColor();
@@ -4234,20 +4252,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
                               child: SafeArea(
                                 child: Padding(
                                   padding: const EdgeInsets.all(8),
-                                  child: Material(
-                                    type: MaterialType.circle,
-                                    color: Theme.of(context).colorScheme.surface
-                                        .withValues(alpha: 0.7),
-                                    child: FushiIconButtonControl(
-                                      key: const ValueKey<String>(
-                                        'reader_unloaded_back',
-                                      ),
-                                      tooltip: t.back,
-                                      icon: const FushiIcon(FushiIcons.back),
-                                      onPressed: () =>
-                                          Navigator.of(context).maybePop(),
-                                    ),
-                                  ),
+                                  child: _buildUnloadedBackButton(context),
                                 ),
                               ),
                             ),

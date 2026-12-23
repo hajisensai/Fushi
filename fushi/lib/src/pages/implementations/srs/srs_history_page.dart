@@ -1592,24 +1592,29 @@ class _SrsPassphraseDialogState extends State<SrsPassphraseDialog> {
                 ? t.srs_timeline_location_encrypt_body
                 : t.srs_timeline_location_unlock_body,
           ),
-          FushiTextField(
-            key: const ValueKey<String>('srs_timeline_passphrase'),
-            controller: _a,
-            obscureText: true,
-            autofocus: true,
-            labelText: t.srs_timeline_passphrase,
-            errorText: widget.confirm ? null : _error,
-            onSubmitted: widget.confirm ? null : (_) => _submit(),
+          SettingsFieldGroup(
+            bottomSpacing: 0,
+            fields: <Widget>[
+              FushiTextField(
+                key: const ValueKey<String>('srs_timeline_passphrase'),
+                controller: _a,
+                obscureText: true,
+                autofocus: true,
+                labelText: t.srs_timeline_passphrase,
+                errorText: widget.confirm ? null : _error,
+                onSubmitted: widget.confirm ? null : (_) => _submit(),
+              ),
+              if (widget.confirm)
+                FushiTextField(
+                  key: const ValueKey<String>('srs_timeline_passphrase_again'),
+                  controller: _b,
+                  obscureText: true,
+                  labelText: t.srs_timeline_passphrase_again,
+                  errorText: _error,
+                  onSubmitted: (_) => _submit(),
+                ),
+            ],
           ),
-          if (widget.confirm)
-            FushiTextField(
-              key: const ValueKey<String>('srs_timeline_passphrase_again'),
-              controller: _b,
-              obscureText: true,
-              labelText: t.srs_timeline_passphrase_again,
-              errorText: _error,
-              onSubmitted: (_) => _submit(),
-            ),
         ],
       ),
       actions: <Widget>[

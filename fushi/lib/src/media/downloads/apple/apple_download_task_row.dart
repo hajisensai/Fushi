@@ -20,6 +20,7 @@ library;
 import 'dart:async' show unawaited;
 
 import 'package:flutter/services.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' show LiquidOval;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -29,8 +30,10 @@ import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
+    show fushiAppleSolidButton;
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
-    show FushiTooltip;
+    show FushiAppleLinearProgress, FushiTooltip;
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
     show fushiMenuAnchorPosition, fushiMenuPointerPosition, showFushiMenu;
@@ -109,47 +112,8 @@ class AppleDownloadGlyph extends StatelessWidget {
   }
 }
 
-/// 4pt 圆头进度条（Apple 线性进度：fill 轨 + 状态色进度）。
-class AppleDownloadProgressBar extends StatelessWidget {
-  const AppleDownloadProgressBar({
-    required this.value,
-    required this.color,
-    super.key,
-  });
-
-  final double value;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    const double height = 4;
-    return Semantics(
-      value: '${(value * 100).round()}%',
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(height / 2),
-        child: SizedBox(
-          height: height,
-          child: ColoredBox(
-            color: appleColorsOf(context).fill,
-            child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: AnimatedFractionallySizedBox(
-                duration: fushiMotionDuration(context, FushiMotion.medium),
-                curve: FushiMotion.standard,
-                widthFactor: value.clamp(0, 1).toDouble(),
-                heightFactor: 1,
-                child: ColoredBox(color: color),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 行尾圆钮（主操作）：fill 底圆 + 强调色字形；不单独占焦点停靠点（行的 Enter
-/// 就是它），指针照常可点。
+/// 行尾圆钮（主操作）：公共实色圆钮 [fushiAppleSolidButton]，fill 底 + 强调色
+/// 字形；不单独占焦点停靠点（行的 Enter 就是它），指针照常可点。
 class AppleDownloadRoundButton extends StatelessWidget {
   const AppleDownloadRoundButton({
     required this.icon,
@@ -167,37 +131,27 @@ class AppleDownloadRoundButton extends StatelessWidget {
     final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
     final FushiAppleColors colors = appleColorsOf(context);
     final double size = (metrics.desktop ? 24 : 30) * metrics.scale;
-    final bool enabled = onPressed != null;
-    return FushiTooltip(
-      message: tooltip,
-      child: Semantics(
-        button: true,
-        enabled: enabled,
-        label: tooltip,
-        child: FushiPressScale(
-          enabled: enabled,
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: onPressed,
-            child: Padding(
-              // 命中区 ≥ 44（iOS）：圆钮本身小，四周补透明命中边。
-              padding: EdgeInsets.all(metrics.desktop ? 4 : 7),
-              child: SizedBox.square(
-                dimension: size,
-                child: DecoratedBox(
-                  decoration: ShapeDecoration(
-                    color: colors.fill,
-                    shape: const CircleBorder(),
-                  ),
-                  child: Center(
-                    child: FushiIcon(
-                      icon,
-                      size: size * 0.5,
-                      color: enabled ? colors.accent : colors.tertiaryLabel,
-                    ),
-                  ),
-                ),
-              ),
+    // 圆钮本身小：外圈补透明命中边（iOS 凑到 ≥ 44），点在圆上由圆钮自己接。
+    return MergeSemantics(
+      child: FushiTooltip(
+        message: tooltip,
+        excludeFromSemantics: true,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          excludeFromSemantics: true,
+          onTap: onPressed,
+          child: Padding(
+            padding: EdgeInsets.all(metrics.desktop ? 4 : 7),
+            child: fushiAppleSolidButton(
+              context,
+              onPressed: onPressed,
+              shape: const LiquidOval(),
+              fill: colors.fill,
+              extent: size,
+              semanticLabel: tooltip,
+              focusable: false,
+              // 禁用态由库整体压暗，字形不再另外褪色。
+              child: FushiIcon(icon, size: size * 0.5, color: colors.accent),
             ),
           ),
         ),
@@ -453,11 +407,12 @@ class _AppleDownloadTaskRowState extends State<AppleDownloadTaskRow> {
                 ),
                 if (showBar) ...<Widget>[
                   SizedBox(height: 5 * k),
-                  AppleDownloadProgressBar(
+                  FushiAppleLinearProgress(
                     key: ValueKey<String>(
                       'apple-download-task-progress-${widget.taskId}',
                     ),
                     value: progress,
+                    height: 4,
                     color: appleDownloadToneColor(context, widget.tone),
                   ),
                   SizedBox(height: 4 * k),

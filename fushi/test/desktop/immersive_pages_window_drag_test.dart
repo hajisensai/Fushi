@@ -410,6 +410,9 @@ void main() {
         for (final SourceFile file in dartSourcesUnder('lib')) {
           final String path = file.path;
           if (path.endsWith('fushi_desktop_title_bar.dart')) continue;
+          // 阅读器侧板是压在沉浸页上的弹层，不是整页：标题行怎么出现由底下那页
+          // 表态，侧板只上报自己盖住窗口按钮的那块底色（BUG-6346）。
+          if (path == 'lib/src/reader/reader_desktop_chrome.dart') continue;
           final String src = file.masked;
           if (!src.contains('FushiTitleBarColorScope(')) continue;
           immersive.add(path);

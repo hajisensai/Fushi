@@ -115,6 +115,52 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  // detach 停掉动画控制器；重新挂上时若不重排，尺寸就永远停在中间
+  // （标签页藏起再显示、GlobalKey 换父级）。
+  testWidgets('moving to another parent mid-animation still reaches the size', (
+    WidgetTester tester,
+  ) async {
+    const Duration duration = Duration(milliseconds: 200);
+    final GlobalKey moved = GlobalKey();
+    Widget host({required bool second, required double height}) {
+      final Widget box = FushiAnimatedSize(
+        key: moved,
+        duration: duration,
+        curve: Curves.linear,
+        child: SizedBox(width: 200, height: height),
+      );
+      return Directionality(
+        textDirection: TextDirection.ltr,
+        child: Stack(
+          children: <Widget>[
+            Positioned(left: 0, top: 0, child: second ? const Row() : box),
+            Positioned(
+              left: 300,
+              top: 0,
+              child: second ? box : const SizedBox.shrink(),
+            ),
+          ],
+        ),
+      );
+    }
+
+    await tester.pumpWidget(host(second: false, height: 80));
+    await tester.pumpWidget(host(second: false, height: 180));
+    await tester.pump(const Duration(milliseconds: 50));
+    final Element element = moved.currentContext! as Element;
+    final double midway = tester.getSize(find.byKey(moved)).height;
+    expect(midway, greaterThan(80));
+    expect(midway, lessThan(180));
+
+    await tester.pumpWidget(host(second: true, height: 180));
+    expect(moved.currentContext, same(element), reason: '确实是搬家，不是重建');
+    expect(tester.getTopLeft(find.byKey(moved)).dx, 300);
+    expect(tester.getSize(find.byKey(moved)).height, lessThan(180));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byKey(moved)).height, 180);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'changing motion mid-animation preserves child Element and State',
     (WidgetTester tester) async {

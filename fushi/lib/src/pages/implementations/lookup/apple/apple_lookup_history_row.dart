@@ -120,7 +120,8 @@ class _AppleLookupHistoryRowState extends State<AppleLookupHistoryRow> {
       ),
     );
 
-    // 「⋯」始终挂在树里、可 Tab 到（焦点进来即显形），只按悬停 / 焦点换透明度。
+    // 「⋯」始终挂在树里、可 Tab 到（焦点进来即显形），只按悬停 / 焦点换透明度；
+    // 与本数共用行尾那一格，隐藏时不在本数右边留空。
     final Widget more = Builder(
       builder: (BuildContext anchorContext) => AnimatedOpacity(
         duration: duration,
@@ -173,8 +174,24 @@ class _AppleLookupHistoryRowState extends State<AppleLookupHistoryRow> {
               ),
             ),
             const SizedBox(width: 8),
-            count,
-            more,
+            Stack(
+              alignment: AlignmentDirectional.centerEnd,
+              children: <Widget>[
+                Padding(
+                  padding: EdgeInsetsDirectional.only(
+                    end: metrics.rowHorizontal / 2,
+                  ),
+                  child: AnimatedOpacity(
+                    duration: duration,
+                    curve: FushiMotion.standard,
+                    opacity: reveal ? 0 : 1,
+                    alwaysIncludeSemantics: true,
+                    child: count,
+                  ),
+                ),
+                more,
+              ],
+            ),
           ],
         ),
       ),

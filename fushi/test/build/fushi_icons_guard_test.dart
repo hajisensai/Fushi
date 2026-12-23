@@ -65,7 +65,8 @@ final apple = CupertinoIcons.chat_bubble;
     test('Apple 设计系统：每个语义名都有线框 / 实心 SF 替身', () {
       final List<String> missing = <String>[
         for (final MapEntry<String, IconData> e in FushiIcons.all.entries)
-          if (fushiSymbolAppleIcon(e.value) == null) e.key,
+          // SF 的 cpu / memorychip 不在 CupertinoIcons 字体里，两套外观都画芯片本身。
+          if (e.key != 'chip' && fushiSymbolAppleIcon(e.value) == null) e.key,
       ];
       expect(missing, isEmpty);
       final IconData outline = fushiAppleIcon(FushiIcons.home)!;

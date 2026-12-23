@@ -139,12 +139,13 @@ class LyricsShellAppleWideLayout {
   final double controlSpacing;
 }
 
-/// Niratan `ReaderLyricsVisualSpec.scrubberHeight`：进度条 + 时间两行的总高。
-const double kLyricsShellAppleScrubberHeight = 34;
+/// 进度条 + 时间两行的总高：触屏圆钮 24 + 间距 1 + 时间一行 15。
+const double kLyricsShellAppleScrubberHeight = 40;
 
-/// 窄屏（手机竖屏 / 窄窗）底部玻璃控制条高度：进度条 34 + 间距 4 + 按钮行 52
+/// 窄屏（手机竖屏 / 窄窗）底部玻璃控制条高度：进度条 40 + 间距 4 + 按钮行 52
 /// + 上下内边距 10×2。
-const double kLyricsShellAppleNarrowBarHeight = 110;
+const double kLyricsShellAppleNarrowBarHeight =
+    kLyricsShellAppleScrubberHeight + 4 + 52 + 10 * 2;
 
 /// 窄屏顶栏（书名 + 读数 + ✕）高度。
 const double kLyricsShellAppleNarrowHeaderHeight = 44;

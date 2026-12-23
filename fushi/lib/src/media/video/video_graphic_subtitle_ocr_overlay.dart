@@ -13,6 +13,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/components/glass/fushi_glass_presence.dart';
 import 'package:fushi/src/media/video/graphic_subtitle_ocr.dart';
 import 'package:fushi/src/media/video/subtitle_touch_lookup.dart';
 import 'package:fushi/src/media/video/video_pause_ocr_scope.dart';
@@ -575,7 +576,7 @@ class _VideoGraphicSubtitleOcrOverlayState
           switchInCurve: FushiMotion.enter,
           switchOutCurve: FushiMotion.exit,
           transitionBuilder: (Widget child, Animation<double> animation) =>
-              FadeTransition(opacity: animation, child: child),
+              FushiChromeFadeTransition(opacity: animation, child: child),
           child: _offerEnable
               ? VideoPauseOcrEnableHint(
                   onEnable: () => widget.onEnableRequested?.call(),

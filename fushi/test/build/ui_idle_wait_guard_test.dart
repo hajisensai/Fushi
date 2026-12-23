@@ -44,7 +44,6 @@ const Map<String, String> _stateBoundRepeatFiles = <String, String>{
       '录制脉冲：正在录快捷键',
   'lib/src/utils/components/fushi_expressive_progress.dart': '进度指示器：不定态或进度在变',
   'lib/src/utils/components/fushi_m3e_feedback.dart': '骨架屏扫光：有限圈数',
-  'lib/src/utils/components/glass/fushi_glass_feedback.dart': '玻璃进度条：不定态',
 };
 
 final RegExp _bareBindingInit = RegExp(

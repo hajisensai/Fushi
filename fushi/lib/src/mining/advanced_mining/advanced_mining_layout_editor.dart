@@ -9,6 +9,7 @@ import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart'
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_column.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -304,9 +305,8 @@ class _ColumnPicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) => IgnorePointer(
     ignoring: !enabled,
-    child: SizedBox(
-      width: 132,
-      child: adaptiveSegmentedButton<AdvancedMiningColumn>(
+    child: _sized(
+      adaptiveSegmentedButton<AdvancedMiningColumn>(
         context: context,
         segments: <ButtonSegment<AdvancedMiningColumn>>[
           ButtonSegment<AdvancedMiningColumn>(
@@ -323,6 +323,14 @@ class _ColumnPicker extends StatelessWidget {
           if (next.isNotEmpty) onChanged(next.first);
         },
       ),
+    ),
+  );
+
+  /// iOS 分段放不下时会横向滚动，两段里就有一段看不全、点不到：按内容撑开。
+  static Widget _sized(Widget child) => IntrinsicWidth(
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(minWidth: 132),
+      child: child,
     ),
   );
 }

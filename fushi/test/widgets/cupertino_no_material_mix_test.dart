@@ -13,6 +13,7 @@ import 'package:fushi/src/utils/components/fushi_thumbnail_play_badge.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive.dart'
     show FushiButtonGroup;
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
 final ColorScheme _scheme = ColorScheme.fromSeed(seedColor: Colors.teal);
@@ -189,12 +190,12 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
     if (glass) {
-      expect(find.byType(CupertinoDatePicker), findsOneWidget);
+      expect(find.byType(GlassDatePicker), findsOneWidget);
       expect(find.byType(DatePickerDialog), findsNothing);
       await tester.tap(find.text('Done'));
     } else {
       expect(find.byType(DatePickerDialog), findsOneWidget);
-      expect(find.byType(CupertinoDatePicker), findsNothing);
+      expect(find.byType(GlassDatePicker), findsNothing);
       await tester.tap(find.text('OK'));
     }
     await tester.pumpAndSettle();
@@ -202,7 +203,7 @@ void main() {
     return result;
   }
 
-  testWidgets('日期选择：Apple 是 CupertinoDatePicker sheet，M3E 是 SDK 对话框', (
+  testWidgets('日期选择：Apple 是 GlassDatePicker sheet，M3E 是 SDK 对话框', (
     WidgetTester tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(400, 800));

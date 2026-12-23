@@ -28,6 +28,8 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show SettingsFieldGroup;
 
 /// 验证机主后解锁本次会话。已解锁时直接返回 true。
 Future<bool> unlockMediaLockSession(
@@ -594,24 +596,28 @@ class _MediaLockPasscodeSetupDialogState
               style: text.bodyMedium,
             ),
             const SizedBox(height: 12),
-            FushiTextField(
-              key: const ValueKey<String>('media-lock-passcode-new'),
-              controller: _first,
-              autofocus: true,
-              obscureText: true,
-              enabled: !_busy,
-              labelText: t.media_lock_passcode_new_label,
-              textInputAction: TextInputAction.next,
-            ),
-            const SizedBox(height: 8),
-            FushiTextField(
-              key: const ValueKey<String>('media-lock-passcode-confirm'),
-              controller: _second,
-              obscureText: true,
-              enabled: !_busy,
-              labelText: t.media_lock_passcode_confirm_label,
-              textInputAction: TextInputAction.done,
-              onSubmitted: (_) => unawaited(_save()),
+            SettingsFieldGroup(
+              bottomSpacing: 0,
+              fields: <Widget>[
+                FushiTextField(
+                  key: const ValueKey<String>('media-lock-passcode-new'),
+                  controller: _first,
+                  autofocus: true,
+                  obscureText: true,
+                  enabled: !_busy,
+                  labelText: t.media_lock_passcode_new_label,
+                  textInputAction: TextInputAction.next,
+                ),
+                FushiTextField(
+                  key: const ValueKey<String>('media-lock-passcode-confirm'),
+                  controller: _second,
+                  obscureText: true,
+                  enabled: !_busy,
+                  labelText: t.media_lock_passcode_confirm_label,
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: (_) => unawaited(_save()),
+                ),
+              ],
             ),
             FushiAnimatedSize(
               duration: fushiMotionDuration(context, FushiMotion.short),

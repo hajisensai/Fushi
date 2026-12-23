@@ -8,6 +8,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 // 标签族（Chip / ChoiceChip / FilterChip / ActionChip / InputChip）的「设计系统
 // 分派」包装：构造参数与 Material 原控件逐个同名同型（含 `.elevated`），调用点
@@ -17,9 +18,11 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 //
 // 标签是内容层控件，不是玻璃（用户 2026-10-12：「所有组件都要遵循原有的
 // Cupertino」）：可交互标签未选中 = tertiaryFill 实色胶囊 + label 色文字，选中
-// = 强调色实底 + onAccent 字，不画 M3 的前导对勾；高 32（桌面 28），全胶囊，
-// 按下变淡。纯展示标签恒为 systemFill 灰胶囊。可交互的标签自带焦点节点
-// （Tab 可达、Enter / 手柄 A → ActivateIntent），与全局焦点导航同一条激活链路。
+// = 强调色实底 + onAccent 字，不画 M3 的前导对勾；高 32（桌面 28），全胶囊。
+// 本体是库 GlassButton 的实色面（[fushiAppleSolidButton]；库的 GlassChip 已
+// 标记弃用并指向 GlassButton）：按压、焦点环（Tab 可达、Enter / 手柄 A →
+// ActivateIntent）、选中语义都由库做。纯展示标签恒为 systemFill 灰胶囊
+// （GlassContainer 实色面）。
 //
 // 命名：仓库已有共享组件 `FushiActionChip`（fushi_material_components.dart），
 // 所以 ActionChip 的包装叫 [FushiActionChipControl]。
@@ -131,8 +134,11 @@ Widget _glassChip(
         ),
         if (onDeleted != null) ...<Widget>[
           const SizedBox(width: 4),
+          // 自成一个语义节点，不并进 chip 本体。
           Semantics(
+            container: true,
             button: true,
+            enabled: enabled,
             label: deleteButtonTooltipMessage,
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
@@ -152,137 +158,35 @@ Widget _glassChip(
     ),
   );
 
-  Widget chip = _AppleChip(
-    interactive: interactive,
-    enabled: enabled,
-    selected: selected,
-    onTap: onTap,
-    focusNode: focusNode,
-    autofocus: autofocus,
-    focusable: focusable,
-    fill: fill,
-    height: height,
-    child: content,
+  final Widget body = ConstrainedBox(
+    constraints: BoxConstraints(minHeight: height),
+    child: Center(widthFactor: 1, heightFactor: 1, child: content),
   );
+  const LiquidShape shape = LiquidRoundedRectangle(borderRadius: 999);
+  Widget chip = interactive
+      ? fushiAppleSolidButton(
+          context,
+          // 只能删除、本体不可点的标签仍是启用态。
+          onPressed: enabled ? (onTap ?? () {}) : null,
+          shape: shape,
+          fill: fill,
+          selected: selected,
+          focusNode: focusNode,
+          autofocus: autofocus,
+          focusable: focusable,
+          child: body,
+        )
+      : GlassContainer.card(
+          surfaceStyle: GlassSurfaceStyle.solid,
+          padding: EdgeInsets.zero,
+          shape: shape,
+          color: fill,
+          child: body,
+        );
   if (tooltip != null && tooltip.isNotEmpty) {
     chip = FushiTooltip(message: tooltip, child: chip);
   }
   return chip;
-}
-
-/// iOS 26 胶囊标签本体：实色填充、全圆角、按下变淡；可交互时带焦点节点
-/// （键盘焦点画一圈强调色焦点环）并把 [ActivateIntent] 接到 [onTap]。
-class _AppleChip extends StatefulWidget {
-  const _AppleChip({
-    required this.interactive,
-    required this.enabled,
-    required this.onTap,
-    required this.focusNode,
-    required this.autofocus,
-    required this.fill,
-    required this.height,
-    required this.child,
-    this.focusable = true,
-    this.selected = false,
-  });
-
-  final bool interactive;
-
-  /// 选中态（ChoiceChip / FilterChip）：只进语义（读屏「已选中」），外观由
-  /// [fill] 表达。
-  final bool selected;
-
-  /// false：可点但不自带焦点节点——外层已经有焦点目标（共享 chip 在
-  /// FushiFocusRoot 里由 FushiFocusTarget 接管焦点与 ActivateIntent），再带一个
-  /// 会让 Tab 在同一枚 chip 上停两次。
-  final bool focusable;
-  final bool enabled;
-  final VoidCallback? onTap;
-  final FocusNode? focusNode;
-  final bool autofocus;
-  final Color fill;
-  final double height;
-  final Widget child;
-
-  @override
-  State<_AppleChip> createState() => _AppleChipState();
-}
-
-class _AppleChipState extends State<_AppleChip> {
-  bool _pressed = false;
-  bool _focusHighlight = false;
-
-  void _setPressed(bool value) {
-    if (_pressed == value || !mounted) return;
-    setState(() => _pressed = value);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final FushiAppleColors apple = appleColorsOf(context);
-    final BorderRadius radius = BorderRadius.circular(widget.height / 2);
-    Widget pill = ConstrainedBox(
-      constraints: BoxConstraints(minHeight: widget.height),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: widget.fill,
-          borderRadius: radius,
-          border: _focusHighlight
-              ? Border.all(color: apple.accent, width: 2)
-              : null,
-        ),
-        child: Center(widthFactor: 1, heightFactor: 1, child: widget.child),
-      ),
-    );
-    pill = AnimatedOpacity(
-      duration: _pressed
-          ? Duration.zero
-          : fushiMotionDuration(context, _kChipPressRelease),
-      opacity: !widget.enabled && widget.interactive
-          ? 0.4
-          : (_pressed ? 0.6 : 1),
-      child: pill,
-    );
-    if (!widget.interactive) return pill;
-    final bool tappable = widget.enabled && widget.onTap != null;
-    final Widget gesture = Semantics(
-      button: true,
-      selected: widget.selected,
-      enabled: widget.enabled,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTapDown: tappable ? (_) => _setPressed(true) : null,
-        onTapUp: tappable ? (_) => _setPressed(false) : null,
-        onTapCancel: tappable ? () => _setPressed(false) : null,
-        onTap: tappable ? widget.onTap : null,
-        child: pill,
-      ),
-    );
-    if (!widget.focusable) {
-      return MouseRegion(
-        cursor: tappable ? SystemMouseCursors.click : MouseCursor.defer,
-        child: gesture,
-      );
-    }
-    return FocusableActionDetector(
-      enabled: widget.enabled,
-      focusNode: widget.focusNode,
-      autofocus: widget.autofocus,
-      mouseCursor: tappable ? SystemMouseCursors.click : MouseCursor.defer,
-      actions: <Type, Action<Intent>>{
-        ActivateIntent: CallbackAction<ActivateIntent>(
-          onInvoke: (ActivateIntent intent) {
-            if (tappable) widget.onTap!();
-            return null;
-          },
-        ),
-      },
-      onShowFocusHighlight: (bool value) {
-        setState(() => _focusHighlight = value);
-      },
-      child: gesture,
-    );
-  }
 }
 
 /// 共享 chip（`fushi_material_components.dart` 的 FushiSelectableChip /
@@ -463,7 +367,7 @@ Widget fushiChipLeadingCheckSwap(
 }) {
   final Widget current = selected
       ? FushiIcon(
-          Icons.check,
+          FushiIcons.check,
           key: const ValueKey<String>('fushi-chip-leading-check'),
           size: checkSize,
           color: checkColor,
@@ -1409,6 +1313,3 @@ class FushiInputChip extends StatelessWidget {
     );
   }
 }
-
-/// 玻璃 chip 松手后的淡回时长（按下即时变暗；经 [fushiMotionDuration] 门控）。
-const Duration _kChipPressRelease = Duration(milliseconds: 160);

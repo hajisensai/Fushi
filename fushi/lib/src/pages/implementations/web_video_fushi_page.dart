@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/utils/adaptive/fushi_drag_back_gesture.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -148,7 +149,8 @@ import 'package:fushi_engine/srs/srs_lookup_events.dart';
 ///
 /// 画面帧归站点（PlayReady 硬件档受保护输出），本页不碰像素；超分 / 截图 / 录制走独立的
 /// 制卡环境（计划 P2/P3），观看体验不受影响。
-class WebVideoFushiPage extends ConsumerStatefulWidget {
+class WebVideoFushiPage extends ConsumerStatefulWidget
+    implements FushiOwnsHorizontalDrag {
   const WebVideoFushiPage({
     required this.bookUid,
     required this.repo,

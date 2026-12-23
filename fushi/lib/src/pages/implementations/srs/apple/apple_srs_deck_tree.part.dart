@@ -252,7 +252,6 @@ class _AppleSrsPlayButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final FushiAppleColors apple = appleColorsOf(context);
     final FushiAppleMetrics m = FushiAppleMetrics.of(context);
     final double s = m.scale;
     final double dot = (m.desktop ? 22 : 28) * s;
@@ -269,21 +268,11 @@ class _AppleSrsPlayButton extends StatelessWidget {
             width: m.desktop ? 28 * s : 44,
             height: m.rowMinHeight - 2 * m.rowVertical,
             child: Center(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: apple.accent,
-                  shape: BoxShape.circle,
-                ),
-                child: SizedBox.square(
-                  dimension: dot,
-                  child: Center(
-                    child: FushiIcon(
-                      FushiIcons.play,
-                      size: dot * 0.5,
-                      color: apple.onAccent,
-                    ),
-                  ),
-                ),
+              child: FushiIcon(
+                FushiIcons.playCircle,
+                fill: 1,
+                size: dot,
+                color: appleColorsOf(context).accent,
               ),
             ),
           ),
@@ -292,6 +281,20 @@ class _AppleSrsPlayButton extends StatelessWidget {
     );
   }
 }
+
+/// 树的展开箭头：[FushiAppleChevron] 收起时指向行尾，展开时朝下。它在 RTL 下自动
+/// 镜像，而 [FushiTreeChevron] 恒为顺时针转——所以按 LTR 画完再整体镜像。
+Widget _appleTreeChevron(BuildContext context, {required bool expanded}) =>
+    Transform.flip(
+      flipX: Directionality.of(context) == TextDirection.rtl,
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: FushiTreeChevron(
+          expanded: expanded,
+          child: const FushiAppleChevron(),
+        ),
+      ),
+    );
 
 /// 行首 disclosure 三角（展开时转 90°）。命中区与行同高；没有子牌组的行只占位。
 class _AppleDisclosure extends StatelessWidget {
@@ -318,21 +321,18 @@ class _AppleDisclosure extends StatelessWidget {
       button: true,
       label: collapsed ? t.srs_deck_expand : t.srs_deck_collapse,
       excludeSemantics: true,
-      child: GestureDetector(
-        key: ValueKey<String>('srs-deck-toggle-$deckId'),
-        behavior: HitTestBehavior.opaque,
-        onTap: onPressed,
-        child: SizedBox(
-          width: width,
-          height: m.rowMinHeight - 2 * m.rowVertical,
-          child: Center(
-            child: FushiTreeChevron(
-              expanded: !collapsed,
-              child: FushiIcon(
-                FushiIcons.chevronRight,
-                size: (m.desktop ? 11 : 14) * m.scale,
-                color: appleColorsOf(context).tertiaryLabel,
-              ),
+      onTap: onPressed,
+      // 折叠的键盘路径是整行的 ← / →，三角不另占一个焦点停靠点。
+      child: ExcludeFocus(
+        child: FushiPlainButton(
+          key: ValueKey<String>('srs-deck-toggle-$deckId'),
+          onPressed: onPressed,
+          borderRadius: BorderRadius.circular(width / 2),
+          child: SizedBox(
+            width: width,
+            height: m.rowMinHeight - 2 * m.rowVertical,
+            child: Center(
+              child: _appleTreeChevron(context, expanded: !collapsed),
             ),
           ),
         ),
@@ -491,11 +491,8 @@ extension _AppleDeckRowTile on _DeckRow {
     );
     final double separatorStart =
         lead + depth * indent + (hasTree ? disclosure : 0) + iconSize + gap;
-    Widget row = DecoratedBox(
-      decoration: BoxDecoration(
-        color: apple.secondaryGroupedBackground,
-        borderRadius: radius,
-      ),
+    Widget row = FushiAppleGroupSurface(
+      borderRadius: radius,
       child: FushiAppleRow(
         borderRadius: radius,
         selected: selected,
@@ -509,10 +506,7 @@ extension _AppleDeckRowTile on _DeckRow {
                 start: separatorStart,
                 end: 0,
                 bottom: 0,
-                child: SizedBox(
-                  height: fushiHairline(context),
-                  child: ColoredBox(color: apple.separator),
-                ),
+                child: FushiDividerControl(height: fushiHairline(context)),
               ),
           ],
         ),
@@ -524,36 +518,15 @@ extension _AppleDeckRowTile on _DeckRow {
     );
     // iOS 档左滑「复习」（Mail 式整行滑到底触发，松手回弹，不删行）。
     if (!m.desktop && work && !remote) {
-      row = Dismissible(
-        key: ValueKey<String>('srs-swipe-${deck.deck.id}'),
-        direction: DismissDirection.endToStart,
-        confirmDismiss: (DismissDirection _) async {
-          onReview(deck);
-          return false;
-        },
-        background: DecoratedBox(
-          decoration: BoxDecoration(color: apple.accent, borderRadius: radius),
-          child: Align(
-            alignment: AlignmentDirectional.centerEnd,
-            child: Padding(
-              padding: EdgeInsetsDirectional.only(end: 20 * s),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                spacing: 6,
-                children: <Widget>[
-                  FushiIcon(FushiIcons.play, size: 18, color: apple.onAccent),
-                  Text(
-                    t.srs_home_review_deck,
-                    style: TextStyle(
-                      color: apple.onAccent,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
+      row = FushiSwipeActionRow(
+        rowKey: ValueKey<String>('srs-swipe-${deck.deck.id}'),
+        icon: FushiIcons.play,
+        label: t.srs_home_review_deck,
+        destructive: false,
+        removesRow: false,
+        onAction: () => onReview(deck),
+        // 这一档只有 Apple，露出的底由 GlassSwipeActions 画。
+        background: const SizedBox.shrink(),
         child: row,
       );
     }
@@ -561,7 +534,7 @@ extension _AppleDeckRowTile on _DeckRow {
   }
 }
 
-/// 拖着子牌组时列表顶上的「移到顶层」落点（Apple：虚线描边的分组面）。
+/// 拖着子牌组时列表顶上的「移到顶层」落点（Apple：描边的分组面）。
 class _AppleTopLevelDropZone extends StatelessWidget {
   const _AppleTopLevelDropZone({super.key, required this.onPlace});
 
@@ -583,37 +556,44 @@ class _AppleTopLevelDropZone extends StatelessWidget {
             List<dynamic> _,
           ) {
             final bool hovering = candidates.isNotEmpty;
-            return AnimatedContainer(
+            return TweenAnimationBuilder<double>(
+              tween: Tween<double>(end: hovering ? 1 : 0),
               duration: fushiMotionDuration(context, FushiMotion.short),
               curve: FushiMotion.standard,
-              constraints: BoxConstraints(minHeight: m.rowMinHeight),
-              padding: EdgeInsets.symmetric(horizontal: m.rowHorizontal),
-              decoration: BoxDecoration(
-                color: hovering
-                    ? apple.accent.withValues(alpha: 0.14)
-                    : apple.secondaryGroupedBackground,
-                border: Border.all(
-                  color: hovering ? apple.accent : apple.separator,
-                  width: hovering ? 2 : 1,
-                ),
-                borderRadius: m.groupBorderRadius,
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                spacing: 8,
-                children: <Widget>[
-                  FushiIcon(
-                    FushiIcons.moveFile,
-                    size: m.leadingIconSize,
-                    color: apple.accent,
-                  ),
-                  Flexible(
-                    child: Text(
-                      t.srs_deck_move_drop_top_level,
-                      style: m.titleStyle(context),
+              builder: (BuildContext context, double v, Widget? content) =>
+                  FushiAppleGroupSurface(
+                    color: Color.alphaBlend(
+                      apple.accent.withValues(alpha: 0.14 * v),
+                      apple.secondaryGroupedBackground,
                     ),
+                    side: BorderSide(
+                      color: Color.lerp(apple.separator, apple.accent, v)!,
+                      width: 1 + v,
+                    ),
+                    child: content,
                   ),
-                ],
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: m.rowMinHeight),
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: m.rowHorizontal),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    spacing: 8,
+                    children: <Widget>[
+                      FushiIcon(
+                        FushiIcons.moveFile,
+                        size: m.leadingIconSize,
+                        color: apple.accent,
+                      ),
+                      Flexible(
+                        child: Text(
+                          t.srs_deck_move_drop_top_level,
+                          style: m.titleStyle(context),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             );
           },
@@ -689,16 +669,15 @@ class _AppleSrsPairedDeviceGroup extends StatelessWidget {
     };
     final List<bool> visible = <bool>[
       for (final SrsDeckSummary d in decks)
-        open &&
-            !_srsDeckHiddenByCollapse(
-              d,
-              byId,
-              rootId: null,
-              collapsed: host.isCollapsed,
-            ),
+        !_srsDeckHiddenByCollapse(
+          d,
+          byId,
+          rootId: null,
+          collapsed: host.isCollapsed,
+        ),
     ];
     final int visibleRows = visible.where((bool v) => v).length;
-    final bool empty = open && decks.isEmpty;
+    final bool empty = decks.isEmpty;
     // 组头是分组的第 0 行，可见的牌组行（或「没有牌组」）接在后面。
     final int count = 1 + visibleRows + (empty ? 1 : 0);
     final Set<String> parents = <String>{
@@ -747,7 +726,6 @@ class _AppleSrsPairedDeviceGroup extends StatelessWidget {
         );
       }
     }
-    final FushiAppleColors apple = appleColorsOf(context);
     final Radius r = Radius.circular(m.groupRadius);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -756,43 +734,45 @@ class _AppleSrsPairedDeviceGroup extends StatelessWidget {
           host: host,
           paired: paired,
           ref: ref,
-          last: count == 1,
+          last: !open,
         ),
-        ...rows,
-        FushiTreeReveal(
-          key: ValueKey<String>('srs-paired-empty-$hostId'),
-          visible: empty,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: apple.secondaryGroupedBackground,
-              borderRadius: BorderRadius.vertical(bottom: r),
-            ),
-            child: Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: m.rowHorizontal,
-                vertical: m.rowVertical * 1.5,
-              ),
-              child: Text(
-                t.srs_remote_review_decks_empty,
-                style: m.subtitleStyle(context),
-              ),
-            ),
-          ),
-        ),
-        FushiTreeReveal(
-          key: ValueKey<String>('srs-paired-hint-$hostId'),
-          visible: open && decks.isNotEmpty,
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              m.rowHorizontal,
-              6 * m.scale,
-              m.rowHorizontal,
-              0,
-            ),
-            child: Text(
-              t.srs_remote_review_hint,
-              style: m.footnoteStyle(context),
-            ),
+        FushiTreeReveal.section(
+          key: ValueKey<String>('srs-paired-section-$hostId'),
+          visible: open,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              ...rows,
+              if (empty)
+                FushiAppleGroupSurface(
+                  key: ValueKey<String>('srs-paired-empty-$hostId'),
+                  borderRadius: BorderRadius.vertical(bottom: r),
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: m.rowHorizontal,
+                      vertical: m.rowVertical * 1.5,
+                    ),
+                    child: Text(
+                      t.srs_remote_review_decks_empty,
+                      style: m.subtitleStyle(context),
+                    ),
+                  ),
+                )
+              else
+                Padding(
+                  key: ValueKey<String>('srs-paired-hint-$hostId'),
+                  padding: EdgeInsets.fromLTRB(
+                    m.rowHorizontal,
+                    6 * m.scale,
+                    m.rowHorizontal,
+                    0,
+                  ),
+                  child: Text(
+                    t.srs_remote_review_hint,
+                    style: m.footnoteStyle(context),
+                  ),
+                ),
+            ],
           ),
         ),
       ],
@@ -821,7 +801,6 @@ class _AppleSrsPairedHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final FushiAppleColors apple = appleColorsOf(context);
     final FushiAppleMetrics m = FushiAppleMetrics.of(context);
     final double s = m.scale;
     final List<SrsDeckSummary>? decks = host.decks;
@@ -846,11 +825,8 @@ class _AppleSrsPairedHeader extends StatelessWidget {
     );
     final double tile = m.iconTileSize + 4 * s;
     return FushiPressScale(
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: apple.secondaryGroupedBackground,
-          borderRadius: radius,
-        ),
+      child: FushiAppleGroupSurface(
+        borderRadius: radius,
         child: FushiAppleRow(
           key: ValueKey<String>('srs-paired-header-$hostId'),
           borderRadius: radius,
@@ -952,14 +928,7 @@ class _AppleSrsPairedHeader extends StatelessWidget {
                             ],
                       ),
                     if (canExpand)
-                      FushiTreeChevron(
-                        expanded: host.expanded,
-                        child: FushiIcon(
-                          FushiIcons.chevronRight,
-                          size: m.chevronSize,
-                          color: apple.tertiaryLabel,
-                        ),
-                      ),
+                      _appleTreeChevron(context, expanded: host.expanded),
                   ],
                 ),
               ),

@@ -446,9 +446,9 @@ void main() {
         reason: '可配置 settings 按钮激活时仍打开 _showPlayerSettings',
       );
       expect(
-        src.contains('MaterialCustomButton('),
+        src.contains('VideoAppleBarButton('),
         isTrue,
-        reason: '移动端 slot 自定义按钮应用 MaterialCustomButton',
+        reason: 'Apple 播放器按钮走 CupertinoButton，不再用 media_kit 的 Material 按钮壳',
       );
       expect(
         body,

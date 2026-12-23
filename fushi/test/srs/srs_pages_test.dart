@@ -14,7 +14,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' show GlassTip;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassContainer, GlassMenuLabel, GlassTip;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -81,6 +82,7 @@ import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/srs_rwkv_scheduling.dart';
 import 'package:fushi_engine/srs/srs_stats.dart' show SrsRwkvNow;
 import 'package:fushi_srs/fushi_srs.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'srs_test_support.dart'
@@ -489,8 +491,21 @@ void main() {
           await tester.pump();
         }
 
+        // Apple 的 alert 是库的 GlassDialog，动作只收文字、挂不了 key：按标签找。
+        Finder action(String key) => apple
+            ? find.descendant(
+                of: dialog,
+                matching: find.text(switch (key) {
+                  'srs-settings-unsaved-cancel' => t.cancel,
+                  'srs-settings-unsaved-discard' =>
+                    t.srs_deck_settings_unsaved_discard,
+                  'srs-settings-unsaved-save' => t.srs_settings_save,
+                  _ => throw ArgumentError.value(key),
+                }),
+              )
+            : find.byKey(ValueKey<String>(key));
         Future<void> choose(String key) async {
-          await tester.tap(find.byKey(ValueKey<String>(key)));
+          await tester.tap(action(key));
           await _settle(tester);
         }
 
@@ -532,9 +547,7 @@ void main() {
         expect(dialog, findsOneWidget);
         await srsUntilWritten(
           tester,
-          () => tester.tap(
-            find.byKey(const ValueKey<String>('srs-settings-unsaved-save')),
-          ),
+          () => tester.tap(action('srs-settings-unsaved-save')),
         );
         expect(dialog, findsNothing);
         expect(page, findsNothing);
@@ -2821,10 +2834,17 @@ void main() {
       expect(countsText(), findsWidgets, reason: '默认显示剩余卡数');
 
       await openLayout();
+      // 弹层从屏幕下方滑上来，停稳了再点。
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.ensureVisible(
+        find.byKey(const ValueKey<String>('srs-review-layout-intervals')),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
       await tester.tap(
         find.descendant(
           of: find.byKey(const ValueKey<String>('srs-review-layout-intervals')),
-          matching: find.byType(Switch),
+          matching: find.byType(FushiSwitch),
         ),
       );
       await _settle(tester);
@@ -2832,7 +2852,7 @@ void main() {
       await tester.tap(
         find.descendant(
           of: find.byKey(const ValueKey<String>('srs-review-layout-counts')),
-          matching: find.byType(Switch),
+          matching: find.byType(FushiSwitch),
         ),
       );
       await _settle(tester);
@@ -2840,9 +2860,11 @@ void main() {
       // 音量滑杆：往左拖到底 = 静音，写穿偏好。
       final Finder volume = find.descendant(
         of: find.byKey(const ValueKey<String>('srs-review-layout-volume')),
-        matching: find.byType(Slider),
+        matching: find.byType(FushiSlider),
       );
       expect(volume, findsOneWidget);
+      await tester.ensureVisible(volume);
+      await tester.pump(const Duration(milliseconds: 100));
       await tester.drag(volume, const Offset(-2000, 0));
       await _settle(tester);
       expect(app.volume, 0.0);
@@ -2854,6 +2876,8 @@ void main() {
         );
         await _settle(tester);
       }
+      await tester.ensureVisible(left.last);
+      await tester.pump(const Duration(milliseconds: 100));
       await tester.tap(left.last);
       await _settle(tester);
       expect(app.replay, SrsReviewReplayButton.start);
@@ -3441,14 +3465,7 @@ void main() {
       await tester.tap(button);
       await _settle(tester);
       final String label = t.srs_settings_children_inherit(n: 2);
-      await srsUntilWritten(
-        tester,
-        () => tester.tap(
-          find.byWidgetPredicate(
-            (Widget w) => w is FushiDialogAction && w.label == label,
-          ),
-        ),
-      );
+      await srsUntilWritten(tester, () => tester.tap(find.text(label).last));
       final SrsDeckTree tree = (await tester.runAsync(store.deckTree))!;
       for (final String id in <String>[kid, grandKid, plain]) {
         expect(tree[id]!.ownParams, isFalse);
@@ -3600,14 +3617,7 @@ void main() {
       await tester.tap(button);
       await _settle(tester);
       final String label = t.srs_settings_children_inherit(n: 1);
-      await srsUntilWritten(
-        tester,
-        () => tester.tap(
-          find.byWidgetPredicate(
-            (Widget w) => w is FushiDialogAction && w.label == label,
-          ),
-        ),
-      );
+      await srsUntilWritten(tester, () => tester.tap(find.text(label).last));
       final SrsDeckTree tree = (await tester.runAsync(store.deckTree))!;
       expect(tree[kid]!.ownParams, isFalse);
       expect(button, findsNothing, reason: '重读了：没有单独设置的后代，按钮收起');
@@ -3768,7 +3778,7 @@ void main() {
             of: find.byKey(
               const ValueKey<String>('srs-settings-rwkv-ignore-limit'),
             ),
-            matching: find.byType(Switch),
+            matching: find.byType(FushiSwitch),
           ),
         );
         await _settle(tester);
@@ -4781,8 +4791,20 @@ void _appleHomeTests() {
       ]) {
         expect(find.byKey(ValueKey<String>(key)), findsOneWidget, reason: key);
       }
-      expect(find.text(t.srs_home_menu_sync), findsOneWidget);
-      expect(find.text(t.srs_home_menu_data), findsOneWidget);
+      // 节标题是库的 GlassMenuLabel，西文一律大写。
+      for (final String section in <String>[
+        t.srs_home_menu_sync,
+        t.srs_home_menu_data,
+      ]) {
+        expect(
+          find.descendant(
+            of: find.byType(GlassMenuLabel),
+            matching: find.text(section.toUpperCase()),
+          ),
+          findsOneWidget,
+          reason: section,
+        );
+      }
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await _settle(tester);
       await _unmount(tester);
@@ -4868,10 +4890,7 @@ void _appleHomeTests() {
         find.descendant(
           of: row(b),
           matching: find.byWidgetPredicate(
-            (Widget w) =>
-                w is DecoratedBox &&
-                w.decoration is BoxDecoration &&
-                (w.decoration as BoxDecoration).color == neutral,
+            (Widget w) => w is GlassContainer && w.color == neutral,
           ),
         ),
         findsOneWidget,

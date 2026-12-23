@@ -3,10 +3,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/stats/study_cover_tracker.dart'
     show studyClockRouteSettings;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/adaptive/fushi_zoom_route.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_popup_origin.dart';
 import 'package:fushi/src/utils/components/fushi_glass_surface.dart';
+import 'package:fushi/src/utils/components/fushi_compact_landscape.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart'
@@ -20,15 +22,19 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
         FushiAppleProgressRing,
         FushiCircularProgressIndicator,
         fushiAppleActivityIndicator;
-import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
-    show fushiAppleOverlayShadows;
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show fushiAppleMacScale, fushiAppleUsesMacMetrics;
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart'
     show FushiSegmentedButton, FushiSlider, FushiSwitch;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
-    show GlassContainer, LiquidRoundedSuperellipse;
+    show
+        GlassContainer,
+        GlassModalSheet,
+        GlassModalSheetController,
+        GlassSheetDetent,
+        GlassSheetState,
+        LiquidRoundedSuperellipse;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 
 Widget adaptiveDialogAction({
@@ -38,24 +44,17 @@ Widget adaptiveDialogAction({
   bool isDestructiveAction = false,
   bool isDefaultAction = false,
 }) {
-  // Apple 设计系统（偏好值 glass）：对话框动作是实色胶囊（自带焦点环 +
-  // Enter → ActivateIntent）。默认动作 = 强调色实底；破坏性 = 系统灰胶囊 +
-  // destructive 红字（iOS / macOS 的破坏性按钮从不铺粉色 / 红色底）；其余 =
-  // 系统灰胶囊（取消类）。
-  if (isGlassDesign(context)) {
-    if (isDestructiveAction) {
-      return FushiFilledButton.tonal(
-        onPressed: onPressed,
-        style: FilledButton.styleFrom(
-          foregroundColor: appleColorsOf(context).destructive,
-        ),
-        child: child,
-      );
-    }
-    if (isDefaultAction) {
-      return FushiFilledButton(onPressed: onPressed, child: child);
-    }
-    return FushiFilledButton.tonal(onPressed: onPressed, child: child);
+  // Apple 设计系统：文字按钮在对话框动作区里画成系统灰胶囊（破坏性红字），默认
+  // 动作是 filled。纯文字 alert 由 FushiAlertDialog 读出文字与角色交给库的
+  // GlassDialog。
+  if (usesAppleControls(context)) {
+    return isDefaultAction && !isDestructiveAction
+        ? FushiFilledButton(onPressed: onPressed, child: child)
+        : FushiTextButton(
+            onPressed: onPressed,
+            destructive: isDestructiveAction,
+            child: child,
+          );
   }
   // M3 Expressive（2026-10-05 浮层统一）：主操作 filled、破坏性 error 实底
   // filled、其余 text；全部走 Fushi* 按钮，按下有 M3E 形状变形回弹。
@@ -82,7 +81,7 @@ Widget adaptiveSwitch({
   required ValueChanged<bool>? onChanged,
   Color? activeColor,
 }) {
-  if (isGlassDesign(context)) {
+  if (usesAppleControls(context)) {
     // Apple 设计系统：委托给 FushiSwitch 的 Apple 开关（与 FushiSwitch 调用点
     // 同一个观感：强调色轨 + onAccent 圆钮、关态 systemFill 灰轨）。禁用态由它
     // 自己表达（不可点、不可聚焦、半透明），与 MD3 Switch(onChanged: null) 同语义。
@@ -113,7 +112,7 @@ Widget adaptiveSlider({
   ValueChanged<double>? onChangeStart,
   ValueChanged<double>? onChangeEnd,
 }) {
-  if (isGlassDesign(context)) {
+  if (usesAppleControls(context)) {
     // Apple 设计系统：委托给 FushiSlider 的 Apple 滑块（细轨 + 白色圆钮，方向键
     // 与语义增减齐全），与 FushiSlider 调用点同一个观感。
     return FushiSlider(
@@ -185,8 +184,7 @@ Widget adaptiveIndicator({
   }
   if (isGlassDesign(context)) {
     // Apple 设计系统：不确定态是 iOS / macOS 的菊花（系统灰，常规半径 10）；
-    // 确定进度是细圆环（强调色进度 + systemFill 底环、圆头）。都不是玻璃——
-    // 进度指示是内容，不是浮层控件。36 的默认外框：调用点常把它塞进 14~20 的
+    // 确定进度是库的 GlassProgressIndicator 圆环。36 的默认外框：调用点常把它塞进 14~20 的
     // tight SizedBox，紧约束下跟着缩、无约束时不放大。
     if (value == null) {
       return fushiAppleActivityIndicator(
@@ -233,7 +231,10 @@ Widget adaptiveIndicator({
 }
 
 /// 全应用唯一的底部弹层入口（同一 API 按设计系统 / 宽度自适应）：
-/// - Apple：iOS 26 悬浮玻璃 sheet（移动）/ macOS 26 顶部垂下的 sheet（桌面）；
+/// - Apple 窄屏：库的 [GlassModalSheet]，高度跟随内容、封顶 92% 屏高
+///   （[isScrollControlled] 为 false 时 9/16）、随软键盘抬升；[expandable] 时停在
+///   半屏（55%）与 92% 两档：上拉展开、下拉收回再下拉关闭，软键盘弹出
+///   时自动展开；宽屏：居中的玻璃面板（[_AppleDesktopSheet]）；
 /// - Material（M3 Expressive）窄屏（< 600）：上两角 28 的底部弹层，自绘拖动条
 ///   （48 交互区 + 32×4 横条）、弹簧进出、软键盘弹出时整体抬升、高度封顶 92%
 ///   屏高（不压进状态栏）；[expandable] 时两档高度——先停在半屏（55%），拖动条
@@ -264,8 +265,8 @@ Future<T?> adaptiveModalSheet<T>({
   bool? useRootNavigator,
 }) {
   // [md3Theme]：MD3 弹层整体（面板底色 + 内容）换一套主题——导入流程里的弹层
-  // 跟随模块色系（见 importToneThemeOrNull）。只作用于下面的 Material 分支；
-  // Apple / 液态玻璃分支不受影响。
+  // 跟随模块色系（见 importToneThemeOrNull）。只作用于 Fushi 设计与
+  // 墨水屏；Apple 设计系统不受影响。
   //
   // [useRootNavigator]：null = 各形态原有的默认（Cupertino 弹层 / 桌面玻璃 sheet 在
   // root navigator 上，Material 底部 sheet 与宽屏浮动 sheet 在最近的 navigator 上）。
@@ -283,6 +284,8 @@ Future<T?> adaptiveModalSheet<T>({
   };
   Widget themed(Widget child) =>
       sheetTheme == null ? child : Theme(data: sheetTheme, child: child);
+  // Cupertino 形态的弹层只在 Fushi 设计下跟 [md3Theme]；Apple 设计系统不跟。
+  Widget toned(Widget child) => isGlassDesign(context) ? child : themed(child);
   // showCupertinoModalPopup / showGeneralDialog 不捕获 InheritedTheme（Material
   // 路由会）：这两条路径补上，色块里弹出的弹层才拿得到色块的局部主题。
   CapturedThemes captureFor(bool rootNavigator) => InheritedTheme.capture(
@@ -297,13 +300,16 @@ Future<T?> adaptiveModalSheet<T>({
   final AnimationStyle sheetMotion = noMotion
       ? AnimationStyle.noAnimation
       : fushiM3eSheetAnimationStyle;
-  if (isGlassDesign(context)) {
-    // 宽屏 = macOS 浮动 sheet；窄屏（含桌面窄窗）= iOS 底部 sheet。判据唯一
-    // 一处（[fushiAppleUsesMacMetrics]）。
-    if (fushiAppleUsesMacMetrics(context)) {
-      // macOS 27 sheet：窗口正中的浮动实色面板（宽 480–640、圆角 20、大半径
-      // 很淡的投影），淡入 + 轻微放大，不是底部抽屉也不再从顶部垂下。走 RawDialogRoute：Esc（DismissIntent）
-      // 关闭、点遮罩关闭、独立焦点作用域、pop 返回值与底部弹层一致。
+  if (usesAppleControls(context)) {
+    // 宽屏 = 居中的浮动 sheet；窄屏（含桌面窄窗）= iOS 底部 sheet。Apple 设计按
+    // macOS 档判（[fushiAppleUsesMacMetrics]）；Fushi 设计与平台无关，宽到
+    // [kFushiSheetWideBreakpoint] 就居中（平板 / 横屏手机不铺满整宽）。
+    if (isGlassDesign(context)
+        ? fushiAppleUsesMacMetrics(context)
+        : MediaQuery.sizeOf(context).width >= kFushiSheetWideBreakpoint) {
+      // macOS 27 sheet：窗口正中的浮动玻璃面板，淡入 + 轻微放大，不是底部抽屉
+      // （库的 sheet 只有底部形态）。走 RawDialogRoute：Esc（DismissIntent）关闭、
+      // 点遮罩关闭、独立焦点作用域、pop 返回值与底部弹层一致。
       final CapturedThemes themes = captureFor(useRootNavigator ?? true);
       return showGeneralDialog<T>(
         context: context,
@@ -320,7 +326,9 @@ Future<T?> adaptiveModalSheet<T>({
               BuildContext sheetContext,
               Animation<double> animation,
               Animation<double> secondaryAnimation,
-            ) => themes.wrap(_AppleDesktopSheet(child: builder(sheetContext))),
+            ) => themes.wrap(
+              toned(_AppleDesktopSheet(child: Builder(builder: builder))),
+            ),
         transitionBuilder:
             (
               BuildContext context,
@@ -343,29 +351,57 @@ Future<T?> adaptiveModalSheet<T>({
             },
       );
     }
-    // iOS 26 sheet：四周内缩的悬浮液态玻璃面板（左右下留 8、圆角 34），拖动条
-    // 上拉到 large（≈92% 屏高）时贴边、玻璃转为实色 secondaryGroupedBackground，
-    // 下拉回到 medium / 关闭。BottomSheet 只剩路由 / 拖拽关闭职责，自身透明。
-    // 不用库的 GlassModalSheet：它按固定 detent 高度排版（短确认框也会被撑到
-    // 45%），且自带路由，Esc / 焦点作用域 / isScrollControlled 语义都要重接。
-    return showModalBottomSheet<T>(
+    final CapturedThemes themes = captureFor(useRootNavigator ?? false);
+    final MaterialLocalizations l10n = MaterialLocalizations.of(context);
+    // Fushi 的弹层与对话框、宽屏 sheet 同一种中性底（[fushiDialogGlassSettings]
+    // 的实色档），模块色只落在里面的控件上。
+    final Color expanded = isGlassDesign(context)
+        ? appleColorsOf(context).secondaryGroupedBackground
+        : fushiGlassPlatformViewFallback(context);
+    // 两档停靠才有要切换的档位；随内容的单档不需要。
+    final GlassModalSheetController? detents = expandable
+        ? GlassModalSheetController()
+        : null;
+    return GlassModalSheet.show<T>(
       context: context,
       useRootNavigator: useRootNavigator ?? false,
       routeSettings: routeSettings,
-      isScrollControlled: isScrollControlled,
-      useSafeArea: useSafeArea,
-      showDragHandle: false,
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      constraints: const BoxConstraints(),
-      barrierColor: Colors.black.withValues(alpha: 0.2),
-      sheetAnimationStyle: sheetMotion,
+      controller: detents,
+      // 库的 fitted 只能单独用：能上拉的弹层停在半屏 / 全高两档，内容撑满当前档。
+      detents: expandable
+          ? const <GlassSheetDetent>{
+              GlassSheetDetent.medium,
+              GlassSheetDetent.large,
+            }
+          : const <GlassSheetDetent>{GlassSheetDetent.fitted},
+      halfSize: kFushiSheetHalfFraction,
+      fullSize: expandable || isScrollControlled
+          ? kFushiSheetFullFraction
+          : 9 / 16,
       isDismissible: isDismissible,
-      enableDrag: isDismissible,
-      builder: (BuildContext sheetContext) => _LiquidSheetBody(
-        showDragHandle: showDragHandle,
-        dragToDismiss: isDismissible,
-        child: builder(sheetContext),
+      dismissible: isDismissible,
+      showDragIndicator: showDragHandle,
+      dragIndicatorSemanticLabel: l10n.bottomSheetLabel,
+      dragIndicatorSemanticHint: l10n.modalBarrierDismissLabel,
+      barrierLabel: l10n.modalBarrierDismissLabel,
+      settings: fushiDialogGlassSettings(context),
+      quality: fushiGlassQuality(context, prominent: true),
+      surfaceStyle: fushiGlassSurfaceStyle(context),
+      expandedColor: expanded,
+      expandedDarkColor: expanded,
+      // 弹层里是列表与表单：按行内控件时整块面板不跟着缩放、发光、震动。
+      interactionScale: 1,
+      stretch: 0,
+      enableInteractionGlow: false,
+      enableSaturationGlow: false,
+      sheetAnimationStyle: noMotion ? AnimationStyle.noAnimation : null,
+      builder: (BuildContext _) => themes.wrap(
+        _AppleSheetContent(
+          dragHandle: showDragHandle,
+          safeArea: useSafeArea,
+          detents: detents,
+          child: toned(Builder(builder: builder)),
+        ),
       ),
     );
   }
@@ -442,137 +478,77 @@ Future<T?> adaptiveModalSheet<T>({
   );
 }
 
-/// Apple 设计系统的移动端底部弹层（iOS 26 sheet）。
-///
-/// - medium（默认）：四周内缩的悬浮液态玻璃面板——左右与底部留 8、圆角 34
-///   （贴着屏幕圆角的观感），高度随内容（受路由的 isScrollControlled 约束）；
-/// - large：拖动条上拉切过去，面板贴边（左右下 0、上两角保留 34），高 ≈92%
-///   屏高，玻璃转为实色 secondaryGroupedBackground（iOS 全高 sheet 不透底）；
-/// - 拖动条 36×5 tertiaryLabel；在拖动条上下拉：large → medium，medium →
-///   关闭（与 BottomSheet 自身的整块下拉关闭并存）。
-/// 系统降低透明度（材质 off）时 medium 也是实色；系统关闭动画时切换无过渡。
-/// 内容外包一层透明 Material，弹层里依赖 Material 祖先的子组件照常工作。
-class _LiquidSheetBody extends StatefulWidget {
-  const _LiquidSheetBody({
-    required this.showDragHandle,
+/// [GlassModalSheet] 的内容外壳，补库不管的几件事：给叠在内容上方的拖动条让位、
+/// 随软键盘抬升、[safeArea] 时避开左右安全区，以及透明 Material（弹层里依赖
+/// Material 祖先的子组件照常工作）。只管布局，不画东西。
+class _AppleSheetContent extends StatefulWidget {
+  const _AppleSheetContent({
+    required this.dragHandle,
+    required this.safeArea,
+    required this.detents,
     required this.child,
-    this.dragToDismiss = true,
   });
 
-  final bool showDragHandle;
+  final bool dragHandle;
+  final bool safeArea;
+
+  /// 半屏 / 全高两档弹层的控制器；null = 高度随内容的单档弹层。
+  final GlassModalSheetController? detents;
   final Widget child;
 
-  /// 拖动条在 medium 档下拉是否关闭弹层（[adaptiveModalSheet] 的 isDismissible）。
-  final bool dragToDismiss;
-
   @override
-  State<_LiquidSheetBody> createState() => _LiquidSheetBodyState();
+  State<_AppleSheetContent> createState() => _AppleSheetContentState();
 }
 
-class _LiquidSheetBodyState extends State<_LiquidSheetBody> {
-  static const double _margin = 8;
-  static const double _radius = 34;
-  static const double _largeFraction = 0.92;
+class _AppleSheetContentState extends State<_AppleSheetContent> {
+  /// 库拖动条占的高度：上边距 5 + 条 5，下面再留出与内容的间隔。
+  static const double _dragHandleExtent = 22;
 
-  bool _large = false;
-  double _dragDy = 0;
+  bool _keyboardShown = false;
 
-  void _onDragEnd(DragEndDetails details) {
-    final double velocity = details.primaryVelocity ?? 0;
-    final double dy = _dragDy;
-    _dragDy = 0;
-    if (dy < -40 || velocity < -600) {
-      if (!_large) setState(() => _large = true);
-    } else if (dy > 40 || velocity > 600) {
-      if (_large) {
-        setState(() => _large = false);
-      } else if (widget.dragToDismiss) {
-        Navigator.of(context).maybePop();
-      }
-    }
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final bool shown = MediaQuery.viewInsetsOf(context).bottom > 0;
+    if (shown == _keyboardShown) return;
+    _keyboardShown = shown;
+    final GlassModalSheetController? detents = widget.detents;
+    if (!shown || detents == null) return;
+    // 半屏档减去软键盘就没多少地方了：与 UIKit 一样升到全高档。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || detents.currentState != GlassSheetState.half) return;
+      detents.snapToState(
+        GlassSheetState.full,
+        animate: fushiMotionEnabled(context),
+      );
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    final FushiAppleColors apple = appleColorsOf(context);
-    final MediaQueryData media = MediaQuery.of(context);
-    final bool solid =
-        _large || glassMaterialOf(context) == FushiGlassMaterial.off;
-    final double margin = _large ? 0 : _margin;
-    final BorderRadius radius = _large
-        ? const BorderRadius.vertical(top: Radius.circular(_radius))
-        : const BorderRadius.all(Radius.circular(_radius));
-
-    Widget content = Material(
-      type: MaterialType.transparency,
-      child: widget.child,
-    );
-    if (widget.showDragHandle) {
-      content = Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onVerticalDragUpdate: (DragUpdateDetails d) =>
-                _dragDy += d.primaryDelta ?? 0,
-            onVerticalDragEnd: _onDragEnd,
-            onTap: () => setState(() => _large = !_large),
-            child: SizedBox(
-              height: 22,
-              child: Center(
-                child: Container(
-                  width: 36,
-                  height: 5,
-                  decoration: BoxDecoration(
-                    color: apple.tertiaryLabel,
-                    borderRadius: const BorderRadius.all(Radius.circular(2.5)),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          Flexible(child: content),
-        ],
-      );
-    }
-    if (_large) {
-      content = SizedBox(
-        height: media.size.height * _largeFraction,
-        child: content,
-      );
-    }
-
-    final Widget panel = solid
-        ? DecoratedBox(
-            decoration: BoxDecoration(
-              color: apple.secondaryGroupedBackground,
-              borderRadius: radius,
-            ),
-            child: ClipRRect(borderRadius: radius, child: content),
-          )
-        : GlassContainer(
-            // premium 档必须自带 LiquidGlassLayer（BUG-2957）。
-            useOwnLayer: true,
-            shape: LiquidRoundedSuperellipse(borderRadius: _radius),
-            quality: fushiGlassQuality(context, prominent: true),
-            settings: fushiGlassSettings(context),
-            clipBehavior: Clip.antiAlias,
-            child: content,
-          );
-
-    return AnimatedPadding(
-      duration: fushiMotionDuration(context, _kPanelMarginEase),
-      curve: Curves.easeOutCubic,
-      padding: EdgeInsets.fromLTRB(margin, 0, margin, margin),
-      child: panel,
+    return Padding(
+      padding: EdgeInsets.only(
+        top: widget.dragHandle ? _dragHandleExtent : 0,
+        bottom: MediaQuery.viewInsetsOf(context).bottom,
+      ),
+      child: MediaQuery.removeViewInsets(
+        context: context,
+        removeBottom: true,
+        child: SafeArea(
+          top: false,
+          bottom: false,
+          left: widget.safeArea,
+          right: widget.safeArea,
+          child: Material(type: MaterialType.transparency, child: widget.child),
+        ),
+      ),
     );
   }
 }
 
-/// Apple 设计系统的宽屏弹层（macOS 27 sheet）：窗口正中浮动、宽 480–640、
-/// 圆角 20、实色面板（深 #2C2C2E / 浅白）+ 大半径很淡的投影，最高 85% 窗口高。
-/// 内容外包透明 Material（依赖 Material 祖先的子组件照常工作）。
+/// Apple 设计系统的宽屏弹层（macOS 27 sheet）：窗口正中的库 [GlassContainer]，宽
+/// 480–640、圆角 20，最高 85% 窗口高，随软键盘让位。内容外包透明 Material（依赖
+/// Material 祖先的子组件照常工作）。
 class _AppleDesktopSheet extends StatelessWidget {
   const _AppleDesktopSheet({required this.child});
 
@@ -580,38 +556,52 @@ class _AppleDesktopSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool dark = Theme.of(context).brightness == Brightness.dark;
     final Size size = MediaQuery.sizeOf(context);
     // macOS 档放大系数（Windows / Linux 宽窗放大，Mac 1.0）：面板宽与圆角
     // 随控件一起放大，内容不被挤窄。
     final double k = fushiAppleMacScale(context);
-    final BorderRadius radius = BorderRadius.all(Radius.circular(20 * k));
-    final double width = (size.width - 48).clamp(0, 640 * k).toDouble();
-    return SafeArea(
-      child: Align(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              minWidth: width < 480 * k ? width : 480 * k,
-              maxWidth: width,
-              maxHeight: size.height * 0.85,
-            ),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: dark ? const Color(0xFF2C2C2E) : Colors.white,
-                borderRadius: radius,
-                border: Border.all(
-                  color: dark
-                      ? Colors.white.withValues(alpha: 0.12)
-                      : Colors.black.withValues(alpha: 0.08),
-                  width: 0.5,
-                ),
-                boxShadow: fushiAppleOverlayShadows(dark: dark),
+    final double width = (size.width - 48)
+        .clamp(0, fushiCompactLandscapeMaxWidth(size, 640 * k))
+        .toDouble();
+    // 横屏手机弹出软键盘后整窗只剩 ~180dp：矮窗口把竖向留白收到 8。
+    final double verticalMargin = size.height < kFushiSheetShortWindowHeight
+        ? 8
+        : 24;
+    return Padding(
+      padding: MediaQuery.viewInsetsOf(context),
+      child: MediaQuery.removeViewInsets(
+        context: context,
+        removeLeft: true,
+        removeTop: true,
+        removeRight: true,
+        removeBottom: true,
+        child: SafeArea(
+          child: Align(
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: 24,
+                vertical: verticalMargin,
               ),
-              child: ClipRRect(
-                borderRadius: radius,
-                child: Material(type: MaterialType.transparency, child: child),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  minWidth: width < 480 * k ? width : 480 * k,
+                  maxWidth: width,
+                  maxHeight:
+                      size.height *
+                      fushiCompactLandscapeHeightFraction(size, 0.85),
+                ),
+                child: GlassContainer(
+                  // premium 档必须自带 LiquidGlassLayer（BUG-2957）。
+                  useOwnLayer: true,
+                  quality: fushiGlassQuality(context, prominent: true),
+                  settings: fushiDialogGlassSettings(context),
+                  shape: LiquidRoundedSuperellipse(borderRadius: 20 * k),
+                  clipBehavior: Clip.antiAlias,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: child,
+                  ),
+                ),
               ),
             ),
           ),
@@ -671,7 +661,8 @@ class _GlassSheetBody extends StatelessWidget {
 /// 非 Apple（玻璃）设计一律胶囊分段——包括偏好选了玻璃但玻璃设计不生效
 /// （墨水屏，`isGlassDesign` 为 false）的情况：各段按 `fushiSegmentWidths`
 /// 分宽，不做等宽截断（BUG-4205）。
-bool adaptiveSegmentedUsesPill(BuildContext context) => !isGlassDesign(context);
+bool adaptiveSegmentedUsesPill(BuildContext context) =>
+    !usesAppleControls(context);
 
 Widget adaptiveSegmentedButton<T extends Object>({
   required BuildContext context,
@@ -680,7 +671,7 @@ Widget adaptiveSegmentedButton<T extends Object>({
   required ValueChanged<Set<T>> onSelectionChanged,
   ButtonStyle? style,
 }) {
-  if (isGlassDesign(context)) {
+  if (usesAppleControls(context)) {
     // Apple 设计系统：委托给 FushiSegmentedButton 的 iOS 分段（systemFill 灰轨 +
     // 白色滑块），与 FushiSegmentedButton 调用点同一个观感。有界宽下撑满（沿用
     // 以前玻璃分段的布局），无界宽（横向滚动的分段条宿主）按内容取宽。
@@ -717,7 +708,20 @@ Route<T> adaptivePageRoute<T>({
   required WidgetBuilder builder,
   RouteSettings? settings,
   bool fullscreenDialog = false,
+  bool zoomFromCard = false,
 }) {
+  // 不放大的页也要取走：见 [FushiZoomHandle.take]。
+  final FushiZoomHandle? card = FushiZoomHandle.take();
+  if (zoomFromCard &&
+      card != null &&
+      !fullscreenDialog &&
+      fushiMotionEnabled(context)) {
+    return FushiZoomPageRoute<T>(
+      builder: builder,
+      source: card,
+      settings: settings,
+    );
+  }
   // Apple（玻璃）设计系统的 Cupertino 推入转场由主题层 pageTransitionsTheme 给
   // （[FushiCupertinoPageTransitionsBuilder] 外套页面背景层），这里必须走
   // MaterialPageRoute 查主题：CupertinoPageRoute 自己画转场、不读主题，推进来的
@@ -731,6 +735,3 @@ Route<T> adaptivePageRoute<T>({
 
 /// macOS 浮动 sheet 的淡入时长（经 [fushiMotionDuration] 门控）。
 const Duration _kAppleDialogFade = Duration(milliseconds: 260);
-
-/// 浮动面板外边距随宽度变化的补间时长（经 [fushiMotionDuration] 门控）。
-const Duration _kPanelMarginEase = Duration(milliseconds: 220);

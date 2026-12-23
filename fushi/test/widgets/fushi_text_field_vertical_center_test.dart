@@ -1,3 +1,4 @@
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoTextField;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -54,7 +55,7 @@ Future<void> _pump(
 Rect _globalRect(RenderBox box) =>
     MatrixUtils.transformRect(box.getTransformTo(null), Offset.zero & box.size);
 
-/// 输入框的可见外壳：MD3 是 [InputDecorator]（填充块），Apple 是壳里带
+/// 输入框的可见外壳：Fushi 是 [CupertinoTextField]，Apple 是壳里带
 /// 填充色的 [AnimatedContainer]。
 Rect _shellRect(WidgetTester tester, {required bool apple}) {
   final Finder shell = apple
@@ -64,7 +65,7 @@ Rect _shellRect(WidgetTester tester, {required bool apple}) {
               matching: find.byType(AnimatedContainer),
             )
             .first
-      : find.byType(InputDecorator);
+      : find.byType(CupertinoTextField);
   return _globalRect(tester.renderObject<RenderBox>(shell));
 }
 

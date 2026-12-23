@@ -1,10 +1,10 @@
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
-    show fushiAppleCompact;
+    show fushiAppleCompact, fushiAppleSolidButton;
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiTooltip;
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
@@ -13,8 +13,9 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
 /// Apple 设计系统下的 Apple Music（iOS 27 / macOS 27）式裸字形按钮：静止时无底、
-/// 无着色、无玻璃圆钮，只有一枚 label / secondaryLabel 色的 SF 字形；按下时字形
-/// 缩小（[FushiPressScale]）、身后浮出一枚半透明圆形高亮，松手即淡出。
+/// 无着色、无玻璃圆钮，只有一枚 label / secondaryLabel 色的 SF 字形。本体是库
+/// GlassButton 的无底实色面（[fushiAppleSolidButton]）：按下时字形缩小、身后浮出
+/// 一枚半透明圆形高亮，松手即淡出。
 ///
 /// 只在 `isGlassDesign(context)` 为真的分支里用（M3E 分支走
 /// `FushiIconButtonControl` / `FushiExpressivePlayButton` 的 M3E 外形）。使用方：
@@ -27,10 +28,9 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 /// 按钮静止时按 [secondary] 取 secondaryLabel（Apple Music 底部那排工具图标）或
 /// label。
 ///
-/// 键盘 / 手柄可达：自带 [FocusableActionDetector]，Enter / 手柄 A
-/// （[ActivateIntent]）触发 [onPressed]，键盘焦点时画一圈强调色焦点环；
-/// [tooltip] 同时作悬停提示与无障碍名称。
-class FushiAppleGlyphButton extends StatefulWidget {
+/// 键盘 / 手柄可达：Enter / 手柄 A（[ActivateIntent]）触发 [onPressed]，焦点环由库
+/// 画；[tooltip] 同时作悬停提示与无障碍名称。
+class FushiAppleGlyphButton extends StatelessWidget {
   const FushiAppleGlyphButton({
     super.key,
     required this.icon,
@@ -69,40 +69,19 @@ class FushiAppleGlyphButton extends StatefulWidget {
   final bool autofocus;
 
   @override
-  State<FushiAppleGlyphButton> createState() => _FushiAppleGlyphButtonState();
-}
-
-class _FushiAppleGlyphButtonState extends State<FushiAppleGlyphButton> {
-  bool _pressed = false;
-  bool _focusHighlight = false;
-
-  bool get _enabled => widget.onPressed != null;
-
-  void _setPressed(bool value) {
-    if (_pressed == value || !mounted) return;
-    setState(() => _pressed = value);
-  }
-
-  @override
   Widget build(BuildContext context) {
     final FushiAppleColors apple = appleColorsOf(context);
     final bool compact = fushiAppleCompact(context);
     final double macScale = fushiAppleMacScale(context);
-    final double glyphSize = widget.glyphSize ?? (compact ? 18 * macScale : 20);
-    final double extent = widget.extent ?? (compact ? 36 * macScale : 44);
-    final bool on = widget.selected ?? false;
-    final bool filled = widget.prominent || on;
-    final Color color = !_enabled
-        ? apple.tertiaryLabel
-        : (widget.prominent ||
-                  on ||
-                  (widget.selected == null && !widget.secondary)
-              ? apple.label
-              : apple.secondaryLabel);
-    final IconData glyph = filled
-        ? FushiIcons.filled(widget.icon)
-        : widget.icon;
-    final Widget icon = AnimatedSwitcher(
+    final double glyph = glyphSize ?? (compact ? 18 * macScale : 20);
+    final double side = extent ?? (compact ? 36 * macScale : 44);
+    final bool on = selected ?? false;
+    // 禁用态由库整体降到 50%，这里不再换 tertiaryLabel。
+    final Color color = prominent || on || (selected == null && !secondary)
+        ? apple.label
+        : apple.secondaryLabel;
+    final IconData shown = prominent || on ? FushiIcons.filled(icon) : icon;
+    final Widget face = AnimatedSwitcher(
       duration: fushiMotionDuration(context, FushiMotion.short),
       switchInCurve: FushiMotion.standard,
       switchOutCurve: FushiMotion.exit,
@@ -112,80 +91,28 @@ class _FushiAppleGlyphButtonState extends State<FushiAppleGlyphButton> {
             child: ScaleTransition(scale: animation, child: child),
           ),
       child: FushiIcon(
-        glyph,
-        key: ValueKey<IconData>(glyph),
-        size: glyphSize,
+        shown,
+        key: ValueKey<IconData>(shown),
+        size: glyph,
         color: color,
       ),
     );
-    final Widget body = SizedBox.square(
-      dimension: extent,
-      child: Stack(
-        alignment: Alignment.center,
-        children: <Widget>[
-          // 按下高亮：只在按住时出现（按下立即出、松手按 short 淡出）。
-          Positioned.fill(
-            child: AnimatedOpacity(
-              duration: _pressed
-                  ? Duration.zero
-                  : fushiMotionDuration(context, FushiMotion.short),
-              opacity: _pressed ? 1 : 0,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: apple.label.withValues(alpha: 0.14),
-                ),
-              ),
-            ),
-          ),
-          if (_focusHighlight)
-            Positioned.fill(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(color: apple.accent, width: 2),
-                ),
-              ),
-            ),
-          icon,
-        ],
-      ),
-    );
-    // 语义边界放在最外层：按钮自成一个节点（与 Material 按钮同形），内层
-    // Focus 的可聚焦 / 聚焦动作与手势的点按动作都并进这个节点；不设 container
-    // 时这些配置会沿父链漂到相邻控件或路由节点上。
-    return Semantics(
-      container: true,
-      button: true,
-      enabled: _enabled,
-      selected: widget.selected,
-      label: widget.tooltip,
+    // 提示气泡在按钮外面；合并成一个语义节点，名称 / 选中 / 点按不漂到相邻控件。
+    return MergeSemantics(
       child: FushiTooltip(
-        message: widget.tooltip,
+        message: tooltip,
         excludeFromSemantics: true,
-        child: FocusableActionDetector(
-          enabled: _enabled,
-          focusNode: widget.focusNode,
-          autofocus: widget.autofocus,
-          mouseCursor: _enabled ? SystemMouseCursors.click : MouseCursor.defer,
-          actions: <Type, Action<Intent>>{
-            ActivateIntent: CallbackAction<ActivateIntent>(
-              onInvoke: (ActivateIntent intent) {
-                widget.onPressed?.call();
-                return null;
-              },
-            ),
-          },
-          onShowFocusHighlight: (bool value) =>
-              setState(() => _focusHighlight = value),
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTapDown: _enabled ? (_) => _setPressed(true) : null,
-            onTapUp: _enabled ? (_) => _setPressed(false) : null,
-            onTapCancel: _enabled ? () => _setPressed(false) : null,
-            onTap: widget.onPressed,
-            child: FushiPressScale(enabled: _enabled, scale: 0.86, child: body),
-          ),
+        child: fushiAppleSolidButton(
+          context,
+          onPressed: onPressed,
+          shape: const LiquidOval(),
+          extent: side,
+          pressScale: 0.86,
+          semanticLabel: tooltip,
+          selected: selected,
+          focusNode: focusNode,
+          autofocus: autofocus,
+          child: face,
         ),
       ),
     );

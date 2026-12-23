@@ -2,6 +2,8 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:fushi/src/utils/adaptive/fushi_zoom_route.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -148,7 +150,7 @@ class ShelfSelectionCheck extends StatelessWidget {
         ),
         padding: EdgeInsets.all(tokens.spacing.gap / 4),
         child: FushiIcon(
-          Icons.check,
+          FushiIcons.check,
           size: tokens.spacing.gap * 1.75,
           color: selected ? checkColor : Colors.transparent,
         ),
@@ -270,6 +272,9 @@ TextStyle shelfCardTitleStyle(BuildContext context) {
 ///
 /// 选中态不再上整卡色块 / 描边——选中信号统一画在封面上
 /// （[ShelfSelectedOverlay] + [ShelfSelectionCheck]），所以这里恒不选中。
+///
+/// 从它打开的详情页可以从卡片原位放大：推页时用
+/// `adaptivePageRoute(zoomFromCard: true)`，卡这边不用再做什么。
 FushiCard shelfCoverCard({
   required Widget child,
   Key? key,
@@ -293,6 +298,7 @@ FushiCard shelfCoverCard({
     // 封面卡不画状态层：卡面透明，悬停 / 按下的灰底会在封面后面露出一块
     // 底板（2026-10-25 用户截图指出）；反馈由 FushiHoverLift 与材质扫光负责。
     stateLayer: false,
+    zoomSource: true,
     onTap: onTap,
     onLongPress: onLongPress,
     onSecondaryTap: onSecondaryTap,
@@ -385,6 +391,17 @@ class ShelfCoverFrame extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 平贴在色块里 / 缩略图：放大的起点是整块，不是里面这张小封面。
+    if (flat || density == ShelfCoverDensity.compact) {
+      return _buildFrame(context);
+    }
+    return FushiZoomArea(
+      borderRadius: shelfCoverRadius(context),
+      child: _buildFrame(context),
+    );
+  }
+
+  Widget _buildFrame(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final bool compact = density == ShelfCoverDensity.compact;
     final ColorScheme cs = Theme.of(context).colorScheme;

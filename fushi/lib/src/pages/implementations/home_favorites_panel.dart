@@ -19,6 +19,7 @@
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:drift/drift.dart'
     show ResultSetImplementation, TableUpdateQuery;
@@ -36,6 +37,8 @@ import 'package:fushi/src/media/favorites/favorite_visibility.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/models/home_widget_layout.dart';
 import 'package:fushi/src/pages/implementations/home_widget_frame.dart';
+import 'package:fushi/src/pages/implementations/home_widget_rows.dart'
+    show HomeWidgetEmpty;
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart'
     show FushiSkeleton, FushiSkeletonShimmer;
@@ -53,7 +56,7 @@ const int kHomeFavoritesRecentLimit = 12;
 
 /// 低于这个高度按「一行高」的格子排（窄网格一行 76–96、宽网格一行 104–140；两行
 /// 起码 164），只放数字 / 最新一句，不排列表。
-const double kHomeFavoritesListMinHeight = 160;
+const double kHomeFavoritesListMinHeight = 150;
 
 /// 够宽挂「制卡（N）」：约 4 列宽（宽网格列宽 117–173 + 间距）。
 const double kHomeFavoritesCreateCardsMinWidth = 480;
@@ -483,17 +486,11 @@ class _HomeFavoritesEmpty extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final HomeWidgetStyle style = HomeWidgetStyle.of(context);
     if (compact) return const _HomeFavoritesCount(total: 0, today: 0);
-    return Align(
-      alignment: AlignmentDirectional.centerStart,
-      child: Text(
-        t.home_favorites_empty,
-        key: const ValueKey<String>('home-favorites-empty-hint'),
-        maxLines: 3,
-        overflow: TextOverflow.ellipsis,
-        style: context.fushiType.bodySmall.copyWith(color: style.muted),
-      ),
+    return HomeWidgetEmpty(
+      icon: FushiIcons.favorite,
+      text: t.home_favorites_empty,
+      textKey: const ValueKey<String>('home-favorites-empty-hint'),
     );
   }
 }
@@ -709,7 +706,13 @@ class _HomeFavoritesNewest extends StatelessWidget {
               box.maxHeight >=
               homeWidgetLineHeight(context, sentenceStyle) +
                   homeWidgetLineHeight(context, metaStyle) +
-                  6;
+                  8;
+          final int lines = homeWidgetLinesFor(
+            box.maxHeight -
+                (showMeta ? homeWidgetLineHeight(context, metaStyle) + 8 : 0),
+            homeWidgetLineHeight(context, sentenceStyle),
+            max: 2,
+          );
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisAlignment: MainAxisAlignment.center,
@@ -717,7 +720,7 @@ class _HomeFavoritesNewest extends StatelessWidget {
               Text(
                 _sentenceText(entry),
                 key: const ValueKey<String>('home-favorites-newest'),
-                maxLines: 1,
+                maxLines: lines,
                 overflow: TextOverflow.ellipsis,
                 style: sentenceStyle,
               ),
@@ -785,6 +788,7 @@ class _HomeFavoritesList extends StatelessWidget {
 
   static const double _rowGap = 4;
   static const double _rowPad = 4;
+  static const double _columnMinWidth = 400;
 
   @override
   Widget build(BuildContext context) {
@@ -815,10 +819,66 @@ class _HomeFavoritesList extends StatelessWidget {
           context,
           footerStyle,
         ).clamp(28, 40).toDouble();
+        // 换到一行高时淡出中的旧列表连底行都放不下：不画。
+        if (box.maxHeight < footerHeight + _rowGap) {
+          return const SizedBox.shrink();
+        }
         final double listHeight = box.maxHeight - footerHeight - _rowGap;
         final int rows = ((listHeight + _rowGap) / (rowHeight + _rowGap))
             .floor()
-            .clamp(1, entries.length);
+            // 换尺寸时淡出中的旧列表会被压进矮格：一句都放不下就不画，不溢出。
+            .clamp(0, entries.length);
+        // 一列放不下全部又够宽时分列，不在右边留一大块空。
+        final int columns = rows == 0
+            ? 1
+            : math.min(
+                (box.maxWidth / _columnMinWidth).floor().clamp(1, 3),
+                (entries.length / rows).ceil(),
+              );
+        Widget line(int i) => FushiStaggeredEntrance(
+          index: i,
+          child: SizedBox(
+            height: rowHeight,
+            child: _FavoriteTapTarget(
+              entry: entries[i],
+              onOpen: onOpen,
+              index: i,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 4,
+                  vertical: _rowPad,
+                ),
+                // 字号放大 / 字体回退让一行比算的高时裁掉，不抛溢出。
+                child: HomeWidgetOverflowClip(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        _sentenceText(entries[i]),
+                        maxLines: sentenceLines,
+                        overflow: TextOverflow.ellipsis,
+                        style: sentenceStyle,
+                      ),
+                      Text(
+                        <String>[
+                          if (entries[i].favorite.expression?.isNotEmpty ??
+                              false)
+                            entries[i].favorite.expression!,
+                          if (_sourceLine(entries[i]).isNotEmpty)
+                            _sourceLine(entries[i]),
+                        ].join(' · '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: metaStyle,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
@@ -828,53 +888,17 @@ class _HomeFavoritesList extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   spacing: _rowGap,
                   children: <Widget>[
-                    for (int i = 0; i < rows; i++)
-                      FushiStaggeredEntrance(
-                        index: i,
-                        child: SizedBox(
-                          height: rowHeight,
-                          child: _FavoriteTapTarget(
-                            entry: entries[i],
-                            onOpen: onOpen,
-                            index: i,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 4,
-                                vertical: _rowPad,
-                              ),
-                              // 字号放大 / 字体回退让一行比算的高时裁掉，不抛溢出。
-                              child: HomeWidgetOverflowClip(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: <Widget>[
-                                    Text(
-                                      _sentenceText(entries[i]),
-                                      maxLines: sentenceLines,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: sentenceStyle,
-                                    ),
-                                    Text(
-                                      <String>[
-                                        if (entries[i]
-                                                .favorite
-                                                .expression
-                                                ?.isNotEmpty ??
-                                            false)
-                                          entries[i].favorite.expression!,
-                                        if (_sourceLine(entries[i]).isNotEmpty)
-                                          _sourceLine(entries[i]),
-                                      ].join(' · '),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: metaStyle,
-                                    ),
-                                  ],
-                                ),
-                              ),
+                    for (int row = 0; row < rows; row++)
+                      Row(
+                        spacing: 24,
+                        children: <Widget>[
+                          for (int column = 0; column < columns; column++)
+                            Expanded(
+                              child: row * columns + column >= entries.length
+                                  ? const SizedBox.shrink()
+                                  : line(row * columns + column),
                             ),
-                          ),
-                        ),
+                        ],
                       ),
                   ],
                 ),

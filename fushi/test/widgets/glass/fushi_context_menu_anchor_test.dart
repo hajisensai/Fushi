@@ -101,17 +101,16 @@ void main() {
       expect(item.left - pointer.dx, inInclusiveRange(-1, 32 * root));
       expect(item.top - pointer.dy, inInclusiveRange(-1, 32 * root));
 
-      // 首末行的悬停墨迹画在菜单自己的 Material 上，必须按圆角裁切。
-      final Finder panel = find.ancestor(
-        of: find.byKey(const ValueKey<String>('first')),
-        matching: find.byWidgetPredicate(
-          (Widget widget) =>
-              widget is Material && widget.type == MaterialType.card,
+      // 首末行的悬停高亮必须被菜单面板的圆角裁住。
+      expect(
+        find.ancestor(
+          of: find.byKey(const ValueKey<String>('first')),
+          matching: find.byWidgetPredicate(
+            (Widget w) => w is ClipPath || w is ClipRRect,
+          ),
         ),
+        findsWidgets,
       );
-      final Material surface = tester.widget<Material>(panel.first);
-      expect(surface.shape, isNotNull);
-      expect(surface.clipBehavior, isNot(Clip.none));
       await tester.tap(find.byKey(const ValueKey<String>('first')));
       await settle(tester);
       expect(await picked, 1);

@@ -8,8 +8,11 @@
 /// 本文件只排内容层，与设计系统无关。
 library;
 
+import 'package:fushi_core/fushi_core.dart'
+    show PendingMineRow, PendingMineStatus;
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/pages/implementations/home_widget_rows.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/home_widget_layout.dart';
 import 'package:fushi/src/pages/implementations/home_widget_frame.dart';
@@ -28,11 +31,15 @@ class HomePendingCardsPanel extends StatelessWidget {
     super.key,
     required this.count,
     required this.onOpen,
+    this.recent = const <PendingMineRow>[],
   });
 
   /// 待发张数；null = 还没读到。
   final int? count;
   final VoidCallback onOpen;
+
+  /// 最近的待发卡（新的在前）：格子够高时列在张数下面。
+  final List<PendingMineRow> recent;
 
   @override
   Widget build(BuildContext context) {
@@ -79,31 +86,17 @@ class HomePendingCardsPanel extends StatelessWidget {
     }
     final HomeWidgetStyle style = HomeWidgetStyle.of(context);
     if (n == 0) {
-      final TextStyle base =
-          Theme.of(context).textTheme.bodyMedium ?? const TextStyle();
-      return Row(
-        spacing: 6,
-        children: <Widget>[
-          FushiIcon(FushiIcons.check, size: 18, color: style.accent),
-          Expanded(
-            child: Text(
-              t.anki_pending_mines_empty,
-              key: const ValueKey<String>('home-pending-cards-panel-empty'),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: base.copyWith(
-                fontWeight: FontWeight.w600,
-                color: style.foreground,
-              ),
-            ),
-          ),
-        ],
+      return HomeWidgetEmpty(
+        icon: FushiIcons.check,
+        color: style.accent,
+        text: t.anki_pending_mines_empty,
+        textKey: const ValueKey<String>('home-pending-cards-panel-empty'),
       );
     }
     final TextStyle caption = context.fushiType.bodySmall.copyWith(
       color: style.muted,
     );
-    return HomeWidgetFigureWithLine(
+    final Widget figure = HomeWidgetFigureWithLine(
       figure: HomeWidgetFigure(
         key: const ValueKey<String>('home-pending-cards-panel-count'),
         value: '$n',
@@ -117,6 +110,65 @@ class HomePendingCardsPanel extends StatelessWidget {
               style: caption,
             ),
       lineStyle: caption,
+    );
+    if (recent.isEmpty) return figure;
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints box) {
+        final double scale = MediaQuery.textScalerOf(context).scale(1);
+        final double head = 58 * scale;
+        final Widget list = HomeWidgetRowList(
+          key: const ValueKey<String>('home-pending-cards-panel-list'),
+          count: recent.length,
+          columnMinWidth: 160,
+          rowBuilder: (BuildContext context, int i, double height) {
+            final PendingMineRow row = recent[i];
+            final bool failed = row.status == PendingMineStatus.failed;
+            final Color error = Theme.of(context).colorScheme.error;
+            return HomeWidgetRow(
+              title: row.expression,
+              subtitle: row.reading.isEmpty ? null : row.reading,
+              trailing: failed
+                  ? FushiIcon(FushiIcons.error, size: 18, color: error)
+                  : null,
+            );
+          },
+        );
+        final double row = kHomeWidgetRowMin * scale;
+        final bool wide = homeWidgetIsWide(box.maxWidth);
+        if (box.maxHeight < head + 8 + row * (wide ? 2 : 1)) {
+          // 矮而宽：张数在起始侧，单词排在它旁边；一行都放不下时接成一句。
+          if (!wide) return figure;
+          return Row(
+            children: <Widget>[
+              SizedBox(width: 88 * scale, child: figure),
+              const SizedBox(width: 12),
+              Expanded(
+                child: box.maxHeight >= row
+                    ? Align(child: list)
+                    : Text(
+                        <String>[
+                          for (final PendingMineRow r in recent) r.expression,
+                        ].join(' · '),
+                        key: const ValueKey<String>(
+                          'home-pending-cards-panel-line',
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: caption,
+                      ),
+              ),
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            SizedBox(height: head, child: figure),
+            const SizedBox(height: 8),
+            Expanded(child: list),
+          ],
+        );
+      },
     );
   }
 }

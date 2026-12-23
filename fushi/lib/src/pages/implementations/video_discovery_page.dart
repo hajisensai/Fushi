@@ -1299,6 +1299,7 @@ class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
       context,
       adaptivePageRoute<void>(
         context: context,
+        zoomFromCard: true,
         builder: (_) =>
             VideoDiscoveryDetailPage(item: item, actions: widget.actions),
       ),

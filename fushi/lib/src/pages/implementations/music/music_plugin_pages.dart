@@ -88,6 +88,7 @@ import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
+import 'package:fushi/src/utils/components/apple/apple_radii.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -178,9 +179,14 @@ class _MusicPluginManagementPage extends StatelessWidget {
   );
 }
 
-Future<void> _push(BuildContext context, Widget page) => Navigator.of(
-  context,
-).push<void>(adaptivePageRoute<void>(context: context, builder: (_) => page));
+Future<void> _push(BuildContext context, Widget page) =>
+    Navigator.of(context).push<void>(
+      adaptivePageRoute<void>(
+        context: context,
+        zoomFromCard: true,
+        builder: (_) => page,
+      ),
+    );
 
 /// 一组插件曲目交给音乐引擎（不可播放的跳过；起点按跳过后的位置换算）。
 void _playTracks(

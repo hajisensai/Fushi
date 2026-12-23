@@ -783,11 +783,6 @@ class AnotherPopupPart {
           'with the tonal role directly on the plot canvas; the dots are chart '
           'content (same class as the allowlisted reading/video statistics '
           'pages), not page chrome.',
-      'lib/src/pages/implementations/srs/srs_card_appearance_page.dart':
-          'Card appearance live preview: the tonal backdrop is the canvas the '
-          'sample card face is drawn on (content preview, both design systems '
-          'read the theme ColorScheme, which the Apple theme already maps to '
-          'system grays via appleColorScheme), not page chrome.',
       'lib/src/pages/implementations/srs/srs_field_ai_formatted_text.dart':
           'Field AI suggestion preview renders the field HTML from the AI reply: <rt> readings at 0.55x and <sub>/<sup> at 0.75x of the passed body style (fontSizeFactor on context.fushiType), the same relative sizes a card face gives them; field content typography, not page chrome.',
       'lib/src/pages/implementations/srs/srs_field_editors.dart':
@@ -819,9 +814,7 @@ class AnotherPopupPart {
       'lib/src/utils/components/fushi_material_components.dart':
           'Shared MD3 component implementation may map tokens to framework widgets.',
       'lib/src/utils/components/settings_shared.dart':
-          'Shared adaptive settings primitives own compact settings controls '
-          '(including the Apple pop-up button and macOS 27 stepper capsule '
-          'radii).',
+          'Shared adaptive settings primitives own compact settings controls.',
       'lib/src/media/music/lyrics/karaoke/karaoke_appearance.dart':
           'Karaoke lyrics are content, not chrome: the main-line size is the '
           'user-adjustable lyric font size (KaraokeLyricsAppearance.fontSize, '
@@ -1514,10 +1507,6 @@ class AnotherPopupPart {
           'Video player floating-panel contract (VideoPanelSkin, moved out of '
           'video_side_panel): the Apple sheet title (17 / 15 semibold) is the '
           'player overlay chrome drawn over video, not ordinary page chrome.',
-      'lib/src/media/audiobook/lyrics_player/lyrics_illustration_view.dart':
-          'Lyrics illustration image decode-failure placeholder '
-          '(surfaceContainerHigh behind the broken-image glyph) is cover art — '
-          'same reviewed exception class as manga_cover_failure.',
       'lib/src/onboarding/recommended_pack_download_mini_bar.dart':
           'Recommended-pack download mini-bar mirrors the now-listening mini-bar '
           'tone-for-tone (MD3 floating surfaceContainerHigh card, Apple 28 clear '
@@ -1718,7 +1707,6 @@ class AnotherPopupPart {
       // 按设计系统给出），属上面理由里的图表内容。
       'lib/src/media/video/subtitle_waveform_align_panel.dart': <String>{
         'BorderRadius.circular(',
-        'surfaceContainerHighest',
       },
       'lib/src/media/video/video_chapter_panel.dart': <String>{'fontSize:'},
       'lib/src/media/video/video_danmaku_text_metrics.dart': <String>{
@@ -1882,7 +1870,6 @@ class AnotherPopupPart {
         'fontSize:',
       },
       'lib/src/utils/components/settings_shared.dart': <String>{
-        'BorderRadius.circular(',
         'VisualDensity.compact',
         'fontSize:',
       },
@@ -1904,8 +1891,6 @@ class AnotherPopupPart {
         'surfaceContainerHighest',
       },
       'lib/src/media/video/video_m3e_panel_theme.dart': <String>{'fontSize:'},
-      'lib/src/media/audiobook/lyrics_player/lyrics_illustration_view.dart':
-          <String>{'surfaceContainerHigh'},
       'lib/src/onboarding/recommended_pack_download_mini_bar.dart': <String>{
         'BorderRadius.circular(',
       },
@@ -1962,10 +1947,6 @@ class AnotherPopupPart {
       },
       'lib/src/settings/shell_style_preview.dart': <String>{
         'BorderRadius.circular(',
-        'surfaceContainerLow',
-        'surfaceContainerLowest',
-        'surfaceContainerHigh',
-        'surfaceContainerHighest',
       },
       'lib/src/pages/implementations/music/music_cd_detail.dart': <String>{
         'fontSize:',
@@ -2031,8 +2012,6 @@ class AnotherPopupPart {
       'lib/src/pages/implementations/lookup_history_row.dart': <String>{
         'surfaceContainerHigh',
       },
-      'lib/src/pages/implementations/srs/srs_card_appearance_page.dart':
-          <String>{'surfaceContainerHighest'},
       'lib/src/pages/implementations/srs/srs_review_gesture_diagram.dart':
           <String>{'surfaceContainerLow', 'surfaceContainerHighest'},
       'lib/src/media/video/video_portrait_layout.dart': <String>{'fontSize:'},
@@ -2571,12 +2550,12 @@ class AnotherPopupPart {
     ).readAsStringSync();
     // 文件末尾新增了 Apple 按压态私有类 _AppleIconPressable（自己的 build），
     // 「最后一个 build」不再是 FushiIconButton 的 build。先切出
-    // _FushiIconButtonState 整个类（到下一个顶层 class 为止），再取其中的 build
-    // 及其后的 _buildMaterialIcon / _buildAppleIcon 分支。
-    final String stateSource = _functionSource(
+    // _FushiIconButtonState 整个类（文件里最后一个类，到文件尾为止），再取其中的
+    // build 及其后的 _buildMaterialIcon / _buildAppleIcon 分支。
+    final String stateSource = _sectionSource(
       source,
       'class _FushiIconButtonState extends State<FushiIconButton>',
-      '\nclass ',
+      source.length,
     );
     final String buildSource = _sectionSource(
       stateSource,

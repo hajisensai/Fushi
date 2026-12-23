@@ -115,6 +115,55 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
   }
 
+  testWidgets('手机宽：封面排三列，搜索与动作同一行，切换键换视图', (WidgetTester tester) async {
+    // 360～430 的常见机宽都要是三列（列宽由三等分反推，曾被浮点误差少算一列）。
+    for (final double width in <double>[360, 375, 390, 393, 412, 430]) {
+      tester.view.physicalSize = Size(width, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final ({FushiDatabase db, MediaCollectionRow col}) s = await seed();
+      await tester.pumpWidget(
+        KeyedSubtree(
+          key: ValueKey<double>(width),
+          child: wrapPage(s.col, s.db),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final Set<double> tops = <double>{
+        for (final String k in <String>['k1', 'k2', 'k3'])
+          tester
+              .getTopLeft(
+                find.byKey(ValueKey<String>('member-$k'), skipOffstage: false),
+              )
+              .dy,
+      };
+      expect(tops, hasLength(1), reason: '$width 宽没排成三列');
+      final Finder toggle = find.byKey(
+        const ValueKey<String>('collection_detail_view_list'),
+      );
+      expect(
+        tester.getCenter(toggle).dy,
+        closeTo(
+          tester
+              .getCenter(
+                find.byKey(const ValueKey<String>('collection_detail_search')),
+              )
+              .dy,
+          2,
+        ),
+      );
+      expect(tester.takeException(), isNull);
+    }
+    await tester.tap(
+      find.byKey(const ValueKey<String>('collection_detail_view_list')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('collection_detail_view_grid')),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('长按整卡拖到新坑位 → sortIndex 真写穿 getCollectionItems', (
     WidgetTester tester,
   ) async {
@@ -915,8 +964,9 @@ void main() {
       await tester.pumpWidget(seriesPage(await seedSeries()));
       await tester.pumpAndSettle();
 
-      // 「编辑标签」只有一个：hero 动作行里的图标钮（tooltip 即它），顶栏没有。
-      expect(find.byTooltip(t.collection_detail_edit_tags), findsOneWidget);
+      // 「编辑标签」只有一个：头部带文字的按钮，顶栏没有。
+      expect(find.text(t.collection_detail_edit_tags), findsOneWidget);
+      expect(find.byTooltip(t.collection_detail_edit_tags), findsNothing);
       expect(
         find.descendant(
           of: find.byKey(

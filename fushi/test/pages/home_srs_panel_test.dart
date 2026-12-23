@@ -756,7 +756,7 @@ void main() {
       'desktop-wide': Size(1920, 1080),
       'phone': Size(392, 820),
     };
-    // 改前量得的卡片尺寸（[_kCardSizes]）：本组断言改后完全一致。
+    // 卡片尺寸钉在 [_kCardSizes]：不靠把卡变大来放下文字。
     for (final bool apple in <bool>[false, true]) {
       for (final ShellContentLayout? layout in <ShellContentLayout?>[
         null,
@@ -811,19 +811,30 @@ void main() {
               }
               await store.answer(cards[0], 3, durationMs: 46 * 60000);
               await store.answer(cards[1], 1, durationMs: 5000);
+              // 钉住尺寸：自适应组件有空位会自己长大，那就查不到小卡了。
               await storeLayout(
                 compact: const <HomeWidgetItem>[
-                  HomeWidgetItem(HomeWidgetKind.today, HomeWidgetSize(2, 1)),
+                  HomeWidgetItem(
+                    HomeWidgetKind.today,
+                    HomeWidgetSize(2, 1),
+                    fixed: true,
+                  ),
                   HomeWidgetItem(
                     HomeWidgetKind.srsReview,
                     HomeWidgetSize(2, 1),
+                    fixed: true,
                   ),
                 ],
                 wide: const <HomeWidgetItem>[
-                  HomeWidgetItem(HomeWidgetKind.today, HomeWidgetSize(2, 1)),
+                  HomeWidgetItem(
+                    HomeWidgetKind.today,
+                    HomeWidgetSize(2, 1),
+                    fixed: true,
+                  ),
                   HomeWidgetItem(
                     HomeWidgetKind.srsReview,
                     HomeWidgetSize(1, 1),
+                    fixed: true,
                   ),
                 ],
               );
@@ -979,38 +990,18 @@ void main() {
   }
 }
 
-/// 「今日 / 复习卡文字完整」组：改前量得的卡片尺寸（键 = 用例标签 + 卡名）。
-const Map<String, Size> _kCardSizes = <String, Size>{
-  'MD3 · collage · desktop review': Size(195.0, 131.6),
-  'MD3 · collage · desktop-wide today': Size(617.3, 140.0),
-  'MD3 · collage · desktop-wide review': Size(301.7, 140.0),
-  'MD3 · grid · desktop-wide today': Size(617.3, 140.0),
-  'MD3 · grid · desktop-wide review': Size(301.7, 140.0),
-  'Apple · collage · desktop review': Size(195.0, 131.6),
-  'Apple · collage · desktop-wide today': Size(617.3, 140.0),
-  'Apple · collage · desktop-wide review': Size(301.7, 140.0),
-  'Apple · grid · desktop-wide today': Size(617.3, 140.0),
-  'Apple · grid · desktop-wide review': Size(301.7, 140.0),
-  'MD3 · collage · desktop today': Size(404.0, 131.6),
-  'MD3 · collage · phone review': Size(352.0, 81.1),
-  'MD3 · collage · phone today': Size(352.0, 81.1),
-  'MD3 · collage · wide-min review': Size(85.0, 104.0),
-  'MD3 · collage · wide-min today': Size(184.0, 104.0),
-  'MD3 · grid · desktop review': Size(195.0, 131.6),
-  'MD3 · grid · desktop today': Size(404.0, 131.6),
-  'MD3 · grid · phone review': Size(352.0, 81.1),
-  'MD3 · grid · phone today': Size(352.0, 81.1),
-  'MD3 · grid · wide-min review': Size(85.0, 104.0),
-  'MD3 · grid · wide-min today': Size(184.0, 104.0),
-  'Apple · collage · desktop today': Size(404.0, 131.6),
-  'Apple · collage · phone review': Size(352.0, 81.1),
-  'Apple · collage · phone today': Size(352.0, 81.1),
-  'Apple · collage · wide-min review': Size(85.0, 104.0),
-  'Apple · collage · wide-min today': Size(184.0, 104.0),
-  'Apple · grid · desktop review': Size(195.0, 131.6),
-  'Apple · grid · desktop today': Size(404.0, 131.6),
-  'Apple · grid · phone review': Size(352.0, 81.1),
-  'Apple · grid · phone today': Size(352.0, 81.1),
-  'Apple · grid · wide-min review': Size(85.0, 104.0),
-  'Apple · grid · wide-min today': Size(184.0, 104.0),
+/// 「今日 / 复习卡文字完整」组：卡片尺寸（键 = 用例标签 + 卡名）。两张卡都钉住格数，
+/// 页面有空位时行高最多放大到 1.2 倍（[kHomeWidgetRowStretch]）。
+final Map<String, Size> _kCardSizes = <String, Size>{
+  for (final String design in <String>['MD3', 'Apple'])
+    for (final String layout in <String>['collage', 'grid']) ...<String, Size>{
+      '$design · $layout · wide-min today': const Size(184.0, 124.8),
+      '$design · $layout · wide-min review': const Size(85.0, 124.8),
+      '$design · $layout · desktop today': const Size(404.0, 157.9),
+      '$design · $layout · desktop review': const Size(195.0, 157.9),
+      '$design · $layout · desktop-wide today': const Size(617.3, 168.0),
+      '$design · $layout · desktop-wide review': const Size(301.7, 168.0),
+      '$design · $layout · phone today': const Size(352.0, 97.3),
+      '$design · $layout · phone review': const Size(352.0, 97.3),
+    },
 };

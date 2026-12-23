@@ -79,6 +79,7 @@ void openMusicTrackDetail(BuildContext context, String trackUid) {
     Navigator.of(context).push<void>(
       adaptivePageRoute<void>(
         context: context,
+        zoomFromCard: true,
         builder: (_) => MusicTrackDetailPage(trackUid: trackUid),
       ),
     ),

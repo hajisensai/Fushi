@@ -31,7 +31,7 @@ bool _reachable(
 
 void main() {
   group('planVideoAppleChrome 出厂布局（方案 C）', () {
-    test('macOS：右上 字幕 / 截图，底部条 播放 −10 +10 起首、设置在全屏前', () {
+    test('macOS：右上 字幕 / 截图，底部条 −10 播放 +10 起首、设置在全屏前', () {
       final VideoAppleChromePlan plan = planVideoAppleChrome(
         layout: VideoControlLayout.currentChrome,
         form: VideoAppleChromeForm.desktop,
@@ -40,8 +40,8 @@ void main() {
       expect(plan.showBack, isTrue);
       expect(plan.showTitle, isTrue);
       expect(_items(plan.transport), <VideoControlItem>[
-        VideoControlItem.playPause,
         VideoControlItem.seekBackward,
+        VideoControlItem.playPause,
         VideoControlItem.seekForward,
       ]);
       expect(_items(plan.topTrailing), <VideoControlItem>[

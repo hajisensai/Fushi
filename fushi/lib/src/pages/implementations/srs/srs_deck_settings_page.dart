@@ -1016,36 +1016,45 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
   /// 最少复习数」和每日上限放在一起（[_limitsGroup]）。
   Widget _rwkvQueueSection(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    return Column(
+    final Widget gap = SizedBox(height: tokens.spacing.gap * 1.5);
+    return SettingsCardBody(
       key: const ValueKey<String>('srs-settings-rwkv-queue'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: tokens.spacing.gap * 1.5,
       children: <Widget>[
         Text(t.srs_settings_rwkv_queue, style: tokens.type.sectionLabel),
+        gap,
         Text(
           t.srs_settings_rwkv_queue_defaults_hint,
           style: context.fushiType.bodySmall,
         ),
-        _numberField(
-          _rwkvRefreshEvery,
-          t.srs_settings_rwkv_refresh_every,
-          helper: t.srs_settings_rwkv_refresh_every_hint,
-          key: const ValueKey<String>('srs-settings-rwkv-refresh-every'),
+        SettingsGroupRows.fields(
+          fields: <Widget>[
+            _numberField(
+              _rwkvRefreshEvery,
+              t.srs_settings_rwkv_refresh_every,
+              helper: t.srs_settings_rwkv_refresh_every_hint,
+              key: const ValueKey<String>('srs-settings-rwkv-refresh-every'),
+            ),
+          ],
         ),
+        gap,
         Text(
           t.srs_settings_rwkv_repeat,
           style: context.fushiType.titleSmallEmphasized,
         ),
-        _numberField(
-          _rwkvRepeatReviews,
-          t.srs_settings_rwkv_repeat_reviews,
-          key: const ValueKey<String>('srs-settings-rwkv-repeat-reviews'),
-        ),
-        _numberField(
-          _rwkvRepeatSeconds,
-          t.srs_settings_rwkv_repeat_seconds,
-          helper: t.srs_settings_rwkv_repeat_hint,
-          key: const ValueKey<String>('srs-settings-rwkv-repeat-seconds'),
+        SettingsGroupRows.fields(
+          fields: <Widget>[
+            _numberField(
+              _rwkvRepeatReviews,
+              t.srs_settings_rwkv_repeat_reviews,
+              key: const ValueKey<String>('srs-settings-rwkv-repeat-reviews'),
+            ),
+            _numberField(
+              _rwkvRepeatSeconds,
+              t.srs_settings_rwkv_repeat_seconds,
+              helper: t.srs_settings_rwkv_repeat_hint,
+              key: const ValueKey<String>('srs-settings-rwkv-repeat-seconds'),
+            ),
+          ],
         ),
         ?_conflictNote(context, SrsFieldKeys.deckRwkvQueue),
       ],
@@ -1128,33 +1137,33 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
   /// RWKV 牌组的步长（高级区）：说明 + 两个输入框。
   Widget _rwkvStepsSection(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    return Column(
+    return SettingsCardBody(
       key: const ValueKey<String>('srs-settings-rwkv-steps'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: tokens.spacing.gap * 1.5,
       children: <Widget>[
         Text(t.srs_settings_steps_section, style: tokens.type.sectionLabel),
+        SizedBox(height: tokens.spacing.gap * 1.5),
         // 「留空」的建议只对能改步长的（自己管参数 / 顶层）牌组有意义。
         if (_ownParams || !_hasParent)
           Text(
             t.srs_settings_rwkv_steps_note,
             style: context.fushiType.bodySmall,
           ),
-        ..._stepsFields(context).whereType<Widget>(),
+        SettingsGroupRows.fields(
+          fields: _stepsFields(context).whereType<Widget>().toList(),
+        ),
       ],
     );
   }
 
-  Widget _group(BuildContext context, List<Widget?> children) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    return FushiCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: tokens.spacing.gap * 1.5,
-        children: children.whereType<Widget>().toList(),
-      ),
-    );
-  }
+  /// 基础区的一组：一张分组卡，每项一行（输入框 / 开关 / 提示）；[title] 是组外标题，
+  /// [footnote] 是组下说明。
+  Widget _group(List<Widget?> children, {String? title, String? footnote}) =>
+      SettingsFieldGroup(
+        title: title,
+        footnote: footnote,
+        bottomSpacing: 0,
+        fields: children.whereType<Widget>().toList(),
+      );
 
   Widget _buildBody(BuildContext context) {
     if (_loading) {
@@ -1189,14 +1198,14 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
                   title: Text(t.srs_settings_advanced),
                   initiallyExpanded: wide,
                   maintainState: true,
-                  childrenPadding: EdgeInsets.fromLTRB(
-                    tokens.spacing.card,
-                    0,
-                    tokens.spacing.card,
-                    tokens.spacing.card,
-                  ),
+                  childrenPadding: EdgeInsets.only(bottom: tokens.spacing.card),
                   expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: _buildAdvanced(context, deck, ownsParams),
+                  children: <Widget>[
+                    SettingsCardBody(
+                      inset: tokens.spacing.card,
+                      children: _buildAdvanced(context, deck, ownsParams),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -1323,90 +1332,96 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
         ),
     ];
     final double gap = FushiDesignTokens.of(context).spacing.gap;
-    final Widget fields = _group(context, <Widget?>[
-      _numberField(
-        _newPerDay,
-        t.srs_settings_new_per_day,
-        helper: t.srs_settings_new_per_day_hint,
-        key: const ValueKey<String>('srs-settings-new'),
-      ),
-      _unitSelector(
-        'srs-settings-limit-unit',
-        t.srs_settings_primary_limit_unit,
-        unit,
-        _selectPrimary,
-      ),
-      _conflictNote(context, SrsFieldKeys.deckLimitUnit),
-      _numberField(
-        _reviewsPerDay,
-        t.srs_settings_reviews_per_day,
-        helper: ignored
-            ? t.srs_settings_reviews_per_day_ignored
-            : rwkv
-            ? (minutes
-                  ? t.srs_settings_reviews_per_day_rwkv_minutes_hint
-                  : t.srs_settings_reviews_per_day_rwkv_hint)
-            : null,
-        suffix: _suffix(unit),
-        enabled: !ignored,
-        key: const ValueKey<String>('srs-settings-review'),
-      ),
-      _conflictNote(context, SrsFieldKeys.deckLimits),
-      Text(
-        t.srs_settings_extra_limits_hint,
-        style: context.fushiType.bodySmall,
-      ),
-      for (final SrsLimitUnit u in SrsLimitUnit.values)
-        if (u != unit)
+    // 主上限（新卡 / 单位 / 复习）、额外上限、RWKV 每天最少复习数各是一组。
+    final List<Widget> groups = <Widget>[
+      _group(
+        <Widget?>[
           _numberField(
-            _reviewInputs[u]!,
-            t.srs_settings_reviews_per_day,
-            suffix: _suffix(u),
-            enabled: !ignored,
-            key: ValueKey<String>('srs-settings-extra-${u.wire}'),
+            _newPerDay,
+            t.srs_settings_new_per_day,
+            helper: t.srs_settings_new_per_day_hint,
+            key: const ValueKey<String>('srs-settings-new'),
           ),
-      _conflictNote(context, SrsFieldKeys.deckAdditionalReviewLimits),
-      if (rwkv && ownsParams) ...<Widget?>[
-        _unitSelector(
-          'srs-settings-minimum-unit',
-          t.srs_settings_minimum_unit,
-          _minimumReviewUnit,
-          (SrsLimitUnit v) => setState(() => _minimumReviewUnit = v),
-          minimum: true,
-        ),
-        _conflictNote(context, SrsFieldKeys.deckMinimumReviewUnit),
-        _numberField(
-          _rwkvMinReviews,
-          _minimumReviewUnit == SrsLimitUnit.minutes
-              ? t.srs_settings_rwkv_min_minutes
-              : t.srs_settings_rwkv_min_reviews,
-          helper: switch (_minimumReviewUnit) {
-            SrsLimitUnit.reviews => t.srs_settings_rwkv_min_reviews_hint,
-            SrsLimitUnit.cards => t.srs_settings_rwkv_min_cards_hint,
-            SrsLimitUnit.minutes => t.srs_settings_rwkv_min_minutes_hint,
-          },
-          suffix: _suffix(_minimumReviewUnit),
-          key: const ValueKey<String>('srs-settings-rwkv-min-reviews'),
-        ),
-        AdaptiveSettingsSwitchRow(
-          key: const ValueKey<String>('srs-settings-rwkv-ignore-limit'),
-          title: t.srs_settings_rwkv_ignore_limit,
-          subtitle: t.srs_settings_rwkv_ignore_limit_hint,
-          value: _rwkvIgnoreLimit,
-          onChanged: (bool v) => setState(() => _rwkvIgnoreLimit = v),
-        ),
-      ] else if (rwkv)
-        Text(
-          t.srs_settings_rwkv_limits_inherited(name: _owner?.name ?? ''),
-          style: context.fushiType.bodySmall,
-        ),
-    ]);
+          _unitSelector(
+            'srs-settings-limit-unit',
+            t.srs_settings_primary_limit_unit,
+            unit,
+            _selectPrimary,
+          ),
+          _conflictNote(context, SrsFieldKeys.deckLimitUnit),
+          _numberField(
+            _reviewsPerDay,
+            t.srs_settings_reviews_per_day,
+            helper: ignored
+                ? t.srs_settings_reviews_per_day_ignored
+                : rwkv
+                ? (minutes
+                      ? t.srs_settings_reviews_per_day_rwkv_minutes_hint
+                      : t.srs_settings_reviews_per_day_rwkv_hint)
+                : null,
+            suffix: _suffix(unit),
+            enabled: !ignored,
+            key: const ValueKey<String>('srs-settings-review'),
+          ),
+          _conflictNote(context, SrsFieldKeys.deckLimits),
+        ],
+        footnote: rwkv && !ownsParams
+            ? t.srs_settings_rwkv_limits_inherited(name: _owner?.name ?? '')
+            : null,
+      ),
+      _group(<Widget?>[
+        for (final SrsLimitUnit u in SrsLimitUnit.values)
+          if (u != unit)
+            _numberField(
+              _reviewInputs[u]!,
+              t.srs_settings_reviews_per_day,
+              suffix: _suffix(u),
+              enabled: !ignored,
+              key: ValueKey<String>('srs-settings-extra-${u.wire}'),
+            ),
+        _conflictNote(context, SrsFieldKeys.deckAdditionalReviewLimits),
+      ], footnote: t.srs_settings_extra_limits_hint),
+      if (rwkv && ownsParams)
+        _group(<Widget?>[
+          _unitSelector(
+            'srs-settings-minimum-unit',
+            t.srs_settings_minimum_unit,
+            _minimumReviewUnit,
+            (SrsLimitUnit v) => setState(() => _minimumReviewUnit = v),
+            minimum: true,
+          ),
+          _conflictNote(context, SrsFieldKeys.deckMinimumReviewUnit),
+          _numberField(
+            _rwkvMinReviews,
+            _minimumReviewUnit == SrsLimitUnit.minutes
+                ? t.srs_settings_rwkv_min_minutes
+                : t.srs_settings_rwkv_min_reviews,
+            helper: switch (_minimumReviewUnit) {
+              SrsLimitUnit.reviews => t.srs_settings_rwkv_min_reviews_hint,
+              SrsLimitUnit.cards => t.srs_settings_rwkv_min_cards_hint,
+              SrsLimitUnit.minutes => t.srs_settings_rwkv_min_minutes_hint,
+            },
+            suffix: _suffix(_minimumReviewUnit),
+            key: const ValueKey<String>('srs-settings-rwkv-min-reviews'),
+          ),
+          AdaptiveSettingsSwitchRow(
+            key: const ValueKey<String>('srs-settings-rwkv-ignore-limit'),
+            title: t.srs_settings_rwkv_ignore_limit,
+            subtitle: t.srs_settings_rwkv_ignore_limit_hint,
+            value: _rwkvIgnoreLimit,
+            onChanged: (bool v) => setState(() => _rwkvIgnoreLimit = v),
+          ),
+        ]),
+    ];
     // 提示条在卡片外、紧跟其下：出现 / 消失时按 FushiMotion 展开收起，没有提示时不占高度。
     return Column(
       key: const ValueKey<String>('srs-settings-limits'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        fields,
+        for (final (int i, Widget group) in groups.indexed) ...<Widget>[
+          if (i > 0) SizedBox(height: gap * 1.5),
+          group,
+        ],
         FushiAnimatedSize(
           duration: fushiMotionDuration(context, FushiMotion.short),
           curve: FushiMotion.standard,
@@ -1427,7 +1442,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
 
   List<Widget> _basicGroups(BuildContext context, bool ownsParams) {
     return <Widget>[
-      _group(context, <Widget?>[
+      _group(<Widget?>[
         FushiTextField(
           key: const ValueKey<String>('srs-settings-name'),
           controller: _name,
@@ -1453,24 +1468,29 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
             ),
           ],
         ),
-      _group(context, <Widget?>[
+      _group(<Widget?>[
         if (ownsParams) ...<Widget?>[
-          Text(
-            t.srs_settings_retention_value(p: (_retention * 100).round()),
-            style: context.fushiType.titleSmallEmphasized,
-          ),
-          FushiSlider(
-            key: const ValueKey<String>('srs-settings-retention'),
-            value: _retention,
-            min: 0.7,
-            max: 0.97,
-            divisions: 27,
-            label: '${(_retention * 100).round()}%',
-            onChanged: (double v) => setState(() => _retention = v),
-          ),
-          Text(
-            t.srs_settings_retention_hint,
-            style: context.fushiType.bodySmall,
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Text(
+                t.srs_settings_retention_value(p: (_retention * 100).round()),
+                style: context.fushiType.titleSmallEmphasized,
+              ),
+              FushiSlider(
+                key: const ValueKey<String>('srs-settings-retention'),
+                value: _retention,
+                min: 0.7,
+                max: 0.97,
+                divisions: 27,
+                label: '${(_retention * 100).round()}%',
+                onChanged: (double v) => setState(() => _retention = v),
+              ),
+              Text(
+                t.srs_settings_retention_hint,
+                style: context.fushiType.bodySmall,
+              ),
+            ],
           ),
           _conflictNote(context, SrsFieldKeys.deckRetention),
         ] else
@@ -1479,11 +1499,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
             style: context.fushiType.bodyMedium,
           ),
       ]),
-      _group(context, <Widget?>[
-        Text(
-          t.srs_settings_audio,
-          style: context.fushiType.titleSmallEmphasized,
-        ),
+      _group(title: t.srs_settings_audio, <Widget?>[
         if (ownsParams) ...<Widget?>[
           AdaptiveSettingsSwitchRow(
             key: const ValueKey<String>('srs-settings-autoplay-audio'),
@@ -1509,14 +1525,10 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
             style: context.fushiType.bodyMedium,
           ),
       ]),
-      if (!_stepsUnderRwkv) _group(context, _stepsFields(context)),
+      if (!_stepsUnderRwkv) _group(_stepsFields(context)),
       // 出卡顺序（新卡顺序 / 新卡与复习 / 复习顺序）与记忆率同一条继承（只看 own 祖先，见
       // [SrsDeckView.newCardOrder]）。规则全在 Rust 排队（store/study.rs），这里只读写寄存器。
-      _group(context, <Widget?>[
-        Text(
-          t.srs_settings_display_order,
-          style: context.fushiType.titleSmallEmphasized,
-        ),
+      _group(title: t.srs_settings_display_order, <Widget?>[
         if (ownsParams) ...<Widget?>[
           AdaptiveSettingsSegmentedRow<SrsNewCardOrder>(
             key: const ValueKey<String>('srs-settings-new-order'),
@@ -1620,11 +1632,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
           ),
       ]),
       // 新卡计划与每日上限一样是牌组自己的值（不随继承），放在新卡顺序之后。
-      _group(context, <Widget?>[
-        Text(
-          t.srs_settings_new_plan,
-          style: context.fushiType.titleSmallEmphasized,
-        ),
+      _group(title: t.srs_settings_new_plan, <Widget?>[
         AdaptiveSettingsSwitchRow(
           key: const ValueKey<String>('srs-settings-new-load-auto'),
           title: t.srs_settings_new_load_auto,
@@ -1796,11 +1804,15 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
     // RWKV 牌组（自己选的或随上级）的步长收在这里；FSRS 牌组的在基础区。
     if (_stepsUnderRwkv) add(_rwkvStepsSection(context));
     add(
-      _numberField(
-        _maxInterval,
-        t.srs_settings_max_interval,
-        helper: t.srs_settings_max_interval_hint,
-        key: const ValueKey<String>('srs-settings-max-interval'),
+      SettingsGroupRows.fields(
+        fields: <Widget>[
+          _numberField(
+            _maxInterval,
+            t.srs_settings_max_interval,
+            helper: t.srs_settings_max_interval_hint,
+            key: const ValueKey<String>('srs-settings-max-interval'),
+          ),
+        ],
       ),
     );
     add(_conflictNote(context, SrsFieldKeys.deckMaxInterval));

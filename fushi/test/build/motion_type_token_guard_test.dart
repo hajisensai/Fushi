@@ -1085,10 +1085,6 @@ _registeredUngatedMotion = <String, ({int count, String why})>{
     count: 1,
     why: '_PopupEntranceFade：!fushiMotionEnabled 时 build 直接满不透明',
   ),
-  'lib/src/pages/implementations/games/apple/apple_workbench_lines.part.dart': (
-    count: 1,
-    why: '左滑跟手；松手落位的 animateTo 时长经 fushiMotionDuration',
-  ),
   'lib/src/pages/implementations/games/galgame_home_blocks.dart': (
     count: 1,
     why: '呼吸点只在 fushiMotionEnabled 时 repeat',
@@ -1130,13 +1126,6 @@ _registeredUngatedMotion = <String, ({int count, String why})>{
         'Android 预测性返回转场委托 Flutter FadeForwardsPageTransitionsBuilder 的'
         '时长（上游兼容层，清理条件见文件头）；手势期间进度跟手，不是定时补间',
   ),
-  'lib/src/utils/adaptive/adaptive_navigation.dart': (
-    count: 3,
-    why:
-        'Apple 玻璃导航栏的三个 GlassSpring：SpringDescription 时长不能为零；'
-        '时长经 fushiMotionDuration 归零时 morph = false，弹簧目标值恒定不起振，'
-        '拖动态直接取 align（reduceMotion）',
-  ),
   'lib/src/utils/components/fushi_expressive_progress.dart': (
     count: 1,
     why: '波浪相位 ticker 只在 wantsAnimation（含 fushiMotionEnabled）时 repeat',
@@ -1159,10 +1148,6 @@ _registeredUngatedMotion = <String, ({int count, String why})>{
   'lib/src/utils/components/glass/fushi_expressive.dart': (
     count: 1,
     why: '段级 ButtonStyle 透传（样式对象，不是消费处），BUG-5709',
-  ),
-  'lib/src/utils/components/glass/fushi_glass_feedback.dart': (
-    count: 1,
-    why: '不定态扫光 controller 只在 fushiMotionEnabled 时创建并 repeat',
   ),
   'lib/src/utils/components/glass/fushi_glass_toggles.dart': (
     count: 1,
@@ -1267,7 +1252,7 @@ const Map<String, int> _lyricsContentFontBudget = <String, int>{
 /// 2026-10-05 存量：`Curves.` 每文件出现次数（只许减少）。
 const Map<String, int> _curveBudget = <String, int>{
   'lib/src/focus/fushi_focus_scroll.dart': 3,
-  'lib/src/media/audiobook/lyrics_player/lyrics_player_apple.dart': 2,
+  'lib/src/media/audiobook/lyrics_player/lyrics_player_apple.dart': 1,
   'lib/src/media/video/video_apple_chrome.dart': 1,
   'lib/src/media/video/video_subtitle_overlay.dart': 1,
   'lib/src/pages/implementations/reader_fushi_page.dart': 1,
@@ -1275,16 +1260,14 @@ const Map<String, int> _curveBudget = <String, int>{
   'lib/src/reader/reader_desktop_chrome.dart': 1,
   'lib/src/settings/settings_search.dart': 1,
   'lib/src/startup/startup_splash_mark.dart': 1,
-  'lib/src/utils/adaptive/adaptive_widgets.dart': 3,
+  'lib/src/utils/adaptive/adaptive_widgets.dart': 2,
   'lib/src/utils/components/fading_chrome_gate.dart': 1,
   'lib/src/utils/components/fushi_expressive_progress.dart': 2,
   'lib/src/utils/components/fushi_marquee.dart': 4,
-  'lib/src/utils/components/fushi_material_components.dart': 1,
-  'lib/src/utils/components/glass/fushi_glass_feedback.dart': 3,
-  'lib/src/utils/components/glass/fushi_glass_inputs.dart': 1,
+  'lib/src/utils/components/glass/fushi_glass_feedback.dart': 1,
   'lib/src/utils/components/glass/fushi_glass_lists.dart': 2,
-  'lib/src/utils/components/glass/fushi_glass_overlays.dart': 8,
-  'lib/src/utils/components/glass/fushi_glass_toggles.dart': 4,
+  'lib/src/utils/components/glass/fushi_glass_overlays.dart': 3,
+  'lib/src/utils/components/glass/fushi_glass_toggles.dart': 1,
   'lib/src/utils/components/settings_shared.dart': 3,
   'lib/src/utils/misc/smooth_wheel_scroll.dart': 1,
 };
@@ -1310,7 +1293,7 @@ const Map<String, int> _fontSizeBudget = <String, int>{
   'lib/src/reader/illustration_zoom_viewer.dart': 2,
   'lib/src/settings/glass_settings_renderer.dart': 3,
   'lib/src/settings/settings_home_page.dart': 1,
-  'lib/src/utils/adaptive/adaptive_navigation.dart': 2,
+  'lib/src/utils/adaptive/adaptive_navigation.dart': 1,
   'lib/src/utils/adaptive/fushi_theme_factory.dart': 12,
   // 自 fushi_toast.dart 搬来（Apple 吐司 HUD 的 15pt 字），两文件合计不变。
   'lib/src/utils/components/fushi_apple_toast_hud.dart': 1,
@@ -1320,7 +1303,5 @@ const Map<String, int> _fontSizeBudget = <String, int>{
   'lib/src/utils/components/fushi_placeholder_message.dart': 1,
   'lib/src/utils/components/fushi_tag.dart': 1,
   'lib/src/utils/components/glass/fushi_glass_bars.dart': 1,
-  'lib/src/utils/components/glass/fushi_glass_feedback.dart': 1,
-  'lib/src/utils/components/glass/fushi_glass_overlays.dart': 1,
   'lib/src/utils/components/glass/fushi_glass_toggles.dart': 1,
 };

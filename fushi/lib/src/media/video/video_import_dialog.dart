@@ -44,7 +44,6 @@ import 'package:fushi/src/media/media_cover_service.dart';
 import 'package:fushi_engine/media/video/video_cover_extractor.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
-import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -1184,32 +1183,21 @@ class _VideoImportDialogState extends State<VideoImportDialog>
               tone: ImportTone.cyan,
               icon: FushiIcons.link,
               title: t.video_import_section_stream,
-              trailing: FushiAnimatedSize(
-                duration: motion.spatialDefault.duration,
-                curve: motion.spatialDefault.curve,
-                alignment: AlignmentDirectional.topStart,
-                child: !_streamAdvancedExpanded
-                    ? const SizedBox(width: double.infinity)
-                    : Padding(
-                        padding: EdgeInsets.only(top: tokens.spacing.gap * 1.5),
-                        child: FushiFormSection(
-                          children: <Widget>[
-                            FushiTextField(
-                              controller: _streamRefererController,
-                              enabled: !importing,
-                              autocorrect: false,
-                              labelText: t.video_import_stream_referer,
-                            ),
-                            FushiTextField(
-                              controller: _streamUserAgentController,
-                              enabled: !importing,
-                              autocorrect: false,
-                              labelText: t.video_import_stream_user_agent,
-                            ),
-                          ],
-                        ),
-                      ),
-              ),
+              moreExpanded: _streamAdvancedExpanded,
+              moreFields: <Widget>[
+                FushiTextField(
+                  controller: _streamRefererController,
+                  enabled: !importing,
+                  autocorrect: false,
+                  labelText: t.video_import_stream_referer,
+                ),
+                FushiTextField(
+                  controller: _streamUserAgentController,
+                  enabled: !importing,
+                  autocorrect: false,
+                  labelText: t.video_import_stream_user_agent,
+                ),
+              ],
               children: <Widget>[
                 FushiTextField(
                   controller: _streamUrlController,

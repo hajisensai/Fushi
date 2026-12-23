@@ -7,9 +7,10 @@ import 'package:flutter/widgets.dart';
 /// 分段选择器的段宽分配，全仓所有横排分段共用这一份（BUG-4205：只接了两条
 /// 路径，其余路径仍各写一份「等宽后整体等比缩窄」）：
 /// - MD3 胶囊分段 `FushiPillSegmentedButton`、MD3 / 墨水屏连接式按钮组
-///   `FushiConnectedButtonGroup`、Apple 退回形态（多选 / 允许空选 / 富文本段）
-///   都经 [FushiSegmentRow] 排布；
-/// - Apple 分段 `FushiAppleSegmentedControl` 自绘滑块，直接调本函数。
+///   `FushiConnectedButtonGroup`、Apple 退回形态（多选 / 允许空选 / 富文本段，
+///   一排库的 `GlassToggle.button`）都经 [FushiSegmentRow] 排布；
+/// - Apple 分段 `FushiAppleSegmentedControl` 与 Apple 页签 `FushiTabBar` 的控件
+///   本体是库的 `GlassSegmentedControl`，直接调本函数定等宽 / 按内容分宽。
 ///
 /// 反馈 GaI5uPQEbF（睡眠定时「播完本曲」被截成「播完…」）：旧实现两套都是
 /// 「各段等宽、取最宽段」，总宽放不下时**所有段等比缩窄**，于是最长的那段先被

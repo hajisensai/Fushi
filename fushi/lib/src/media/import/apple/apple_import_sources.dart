@@ -20,7 +20,11 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_column.dart';
-import 'package:fushi/src/utils/components/fushi_typography.dart';
+import 'package:fushi/src/utils/components/fushi_tag.dart';
+import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart'
+    show FushiButtonSize;
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
+    show FushiPlainButton, FushiTextButton;
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiLinearProgressIndicator, FushiTooltip;
@@ -306,34 +310,7 @@ class AppleImportSourceRow extends StatelessWidget {
             key: ValueKey<String>('media_source_auto_owner_${data.id}'),
             style: sub,
           ),
-        if (scrape != null)
-          GestureDetector(
-            key: ValueKey<String>('media-source-scrape-summary-${data.id}'),
-            behavior: HitTestBehavior.opaque,
-            onTap: data.onScrapeSummary,
-            child: Text.rich(
-              TextSpan(
-                children: <InlineSpan>[
-                  TextSpan(text: scrape),
-                  if (data.onScrapeSummary != null)
-                    WidgetSpan(
-                      alignment: PlaceholderAlignment.middle,
-                      child: Padding(
-                        padding: const EdgeInsetsDirectional.only(start: 2),
-                        child: FushiIcon(
-                          FushiIcons.chevronRight,
-                          size: sub.fontSize,
-                          color: colors.tertiaryLabel,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              style: sub.copyWith(
-                color: data.scrapeSummaryFailed ? colors.destructive : null,
-              ),
-            ),
-          ),
+        if (scrape != null) _scrapeSummary(context, scrape, sub),
       ],
     );
 
@@ -412,9 +389,14 @@ class AppleImportSourceRow extends StatelessWidget {
                       const SizedBox(width: 6),
                       // 窄行里标题与徽标同为 Flexible 分宽，徽标文字截断、全文进 tooltip。
                       Flexible(
-                        child: _AppleSourceBadge(
-                          icon: FushiIcons.lock,
-                          label: t.media_source_privacy_badge,
+                        child: FushiTooltip(
+                          message: t.media_source_privacy_badge,
+                          child: FushiTag(
+                            text: t.media_source_privacy_badge,
+                            icon: FushiIcons.lock,
+                            tone: FushiTagTone.neutral,
+                            dense: true,
+                          ),
                         ),
                       ),
                     ],
@@ -443,13 +425,48 @@ class AppleImportSourceRow extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Container(
+        FushiDividerControl(
           height: fushiHairline(context),
-          margin: EdgeInsetsDirectional.only(start: inset),
-          color: colors.separator,
+          thickness: fushiHairline(context),
+          indent: inset,
         ),
         row,
       ],
+    );
+  }
+
+  /// 视频上次刮削摘要；给了 [ImportSourceBlockData.onScrapeSummary] 时可点。
+  Widget _scrapeSummary(BuildContext context, String text, TextStyle sub) {
+    final FushiAppleColors colors = appleColorsOf(context);
+    final Key key = ValueKey<String>('media-source-scrape-summary-${data.id}');
+    final VoidCallback? open = data.onScrapeSummary;
+    final TextStyle style = sub.copyWith(
+      color: data.scrapeSummaryFailed ? colors.destructive : null,
+    );
+    if (open == null) return Text(text, key: key, style: style);
+    return FushiPlainButton(
+      key: key,
+      onPressed: open,
+      borderRadius: FushiAppleRadii.of(context).selectionRadius,
+      child: Text.rich(
+        TextSpan(
+          children: <InlineSpan>[
+            TextSpan(text: text),
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: Padding(
+                padding: const EdgeInsetsDirectional.only(start: 2),
+                child: FushiIcon(
+                  FushiIcons.chevronRight,
+                  size: sub.fontSize,
+                  color: colors.tertiaryLabel,
+                ),
+              ),
+            ),
+          ],
+        ),
+        style: style,
+      ),
     );
   }
 
@@ -460,10 +477,11 @@ class AppleImportSourceRow extends StatelessWidget {
     final List<Widget> buttons = <Widget>[];
     if (data.scanError && !data.working) {
       buttons.add(
-        _AppleSourceTextAction(
+        FushiTextButton(
           key: ValueKey<String>('media_source_rescan_${data.id}'),
-          label: t.retry,
-          onTap: rescan,
+          size: FushiButtonSize.s,
+          onPressed: rescan,
+          child: Text(t.retry),
         ),
       );
     } else if (desktop) {
@@ -557,87 +575,6 @@ class _AppleSourceIconButton extends StatelessWidget {
       padding: const EdgeInsets.all(6),
       padTouchTarget: true,
     );
-  }
-}
-
-/// 行尾强调色文字动作（「重试」）。
-class _AppleSourceTextAction extends StatelessWidget {
-  const _AppleSourceTextAction({
-    required this.label,
-    required this.onTap,
-    super.key,
-  });
-
-  final String label;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
-    final FushiAppleColors colors = appleColorsOf(context);
-    return Semantics(
-      button: true,
-      enabled: onTap != null,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 44, minHeight: 32),
-          child: Center(
-            widthFactor: 1,
-            child: Text(
-              label,
-              style: metrics
-                  .subtitleStyle(context)
-                  .copyWith(
-                    color: onTap == null ? colors.tertiaryLabel : colors.accent,
-                  ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// 名称后的小徽标（私密）。
-class _AppleSourceBadge extends StatelessWidget {
-  const _AppleSourceBadge({required this.icon, required this.label});
-
-  final IconData icon;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final FushiAppleColors colors = appleColorsOf(context);
-    final TextStyle style = context.fushiType.labelSmall.copyWith(
-      color: colors.secondaryLabel,
-    );
-    final Widget badge = DecoratedBox(
-      decoration: BoxDecoration(
-        color: colors.fill,
-        borderRadius: FushiAppleRadii.of(context).badgeRadius,
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          spacing: 3,
-          children: <Widget>[
-            FushiIcon(icon, size: 10, color: colors.secondaryLabel),
-            Flexible(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: style,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-    return FushiTooltip(message: label, child: badge);
   }
 }
 

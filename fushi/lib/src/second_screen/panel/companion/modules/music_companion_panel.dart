@@ -14,6 +14,7 @@ import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart'
@@ -389,57 +390,66 @@ class _LyricLineRowState extends ConsumerState<_LyricLineRow> {
     final FushiSurfaceColors surfaces = FushiDesignTokens.of(context).surfaces;
     final String? translation = widget.translation;
     final VoidCallback? onSeek = widget.onSeek;
-    final Widget line = Semantics(
-      button: true,
-      selected: widget.selected,
-      hint: t.second_screen_music_lyrics_label,
-      child: FushiPressScale(
-        child: Material(
-          color: widget.selected ? surfaces.selected : surfaces.group,
-          shape: const RoundedRectangleBorder(
-            borderRadius: FushiM3eShape.smallRadius,
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTapDown: (TapDownDetails d) =>
-                _tappedIndex = _indexAt(d.globalPosition),
-            onTapCancel: () => _tappedIndex = null,
-            onTap: _lookUp,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 48),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text(
-                      widget.text,
-                      key: _textKey,
-                      style: theme.textTheme.bodyLarge?.copyWith(
-                        color: widget.selected
-                            ? colors.onSecondaryContainer
-                            : colors.onSurface,
-                      ),
-                    ),
-                    if (translation != null)
-                      Text(
-                        translation,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: colors.onSurfaceVariant,
-                        ),
-                      ),
-                  ],
+    final Widget content = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 48),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text(
+              widget.text,
+              key: _textKey,
+              style: theme.textTheme.bodyLarge?.copyWith(
+                color: widget.selected
+                    ? colors.onSecondaryContainer
+                    : colors.onSurface,
+              ),
+            ),
+            if (translation != null)
+              Text(
+                translation,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
                 ),
               ),
+          ],
+        ),
+      ),
+    );
+    final Widget line = FushiSkinSwitch(
+      material: (BuildContext context) => Semantics(
+        button: true,
+        selected: widget.selected,
+        hint: t.second_screen_music_lyrics_label,
+        child: FushiPressScale(
+          child: Material(
+            color: widget.selected ? surfaces.selected : surfaces.group,
+            shape: const RoundedRectangleBorder(
+              borderRadius: FushiM3eShape.smallRadius,
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTapDown: (TapDownDetails d) =>
+                  _tappedIndex = _indexAt(d.globalPosition),
+              onTapCancel: () => _tappedIndex = null,
+              onTap: _lookUp,
+              child: content,
             ),
           ),
         ),
+      ),
+      apple: (BuildContext context) => CompanionAppleLineSurface(
+        selected: widget.selected,
+        semanticsHint: t.second_screen_music_lyrics_label,
+        onTap: (Offset? p) {
+          _tappedIndex = p == null ? null : _indexAt(p);
+          _lookUp();
+        },
+        child: content,
       ),
     );
     if (onSeek == null) return line;

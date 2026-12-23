@@ -17,6 +17,10 @@ import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/utils/adaptive/page_backdrop_style.dart';
+import 'package:fushi/src/utils/components/fushi_material_components.dart'
+    show FushiColorSwatch, FushiColorSwatchShape;
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
+    show FushiPlainButton;
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
     show FushiM3eShape;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
@@ -947,75 +951,79 @@ class _PresetTile extends StatelessWidget {
     final BorderRadius radius = selected
         ? FushiM3eShape.cardRadius
         : FushiM3eShape.smallRadius;
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: label,
-      child: FushiPressScale(
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: radius,
-          child: SizedBox(
+    final Widget tile = SizedBox(
+      width: 112,
+      child: Column(
+        children: <Widget>[
+          AnimatedContainer(
+            duration: duration,
+            curve: FushiMotion.standard,
             width: 112,
-            child: Column(
+            height: 70,
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              color: cs.surface,
+              borderRadius: radius,
+              border: Border.all(
+                color: selected ? cs.primary : cs.outlineVariant,
+                width: selected ? 3 : 1,
+              ),
+            ),
+            child: Stack(
+              fit: StackFit.expand,
               children: <Widget>[
-                AnimatedContainer(
-                  duration: duration,
-                  curve: FushiMotion.standard,
-                  width: 112,
-                  height: 70,
-                  clipBehavior: Clip.antiAlias,
-                  decoration: BoxDecoration(
-                    color: cs.surface,
-                    borderRadius: radius,
-                    border: Border.all(
-                      color: selected ? cs.primary : cs.outlineVariant,
-                      width: selected ? 3 : 1,
+                if (needsImage)
+                  Icon(FushiIcons.addImage, color: cs.onSurfaceVariant)
+                else
+                  PageBackdropLayer(settings: preview, animate: false),
+                Positioned(
+                  right: 6,
+                  top: 6,
+                  child: AnimatedScale(
+                    duration: duration,
+                    curve: FushiMotion.standard,
+                    scale: selected ? 1 : 0,
+                    child: Container(
+                      width: 20,
+                      height: 20,
+                      decoration: BoxDecoration(
+                        color: cs.primary,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        FushiIcons.check,
+                        size: 14,
+                        color: cs.onPrimary,
+                      ),
                     ),
                   ),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: <Widget>[
-                      if (needsImage)
-                        Icon(FushiIcons.addImage, color: cs.onSurfaceVariant)
-                      else
-                        PageBackdropLayer(settings: preview, animate: false),
-                      Positioned(
-                        right: 6,
-                        top: 6,
-                        child: AnimatedScale(
-                          duration: duration,
-                          curve: FushiMotion.standard,
-                          scale: selected ? 1 : 0,
-                          child: Container(
-                            width: 20,
-                            height: 20,
-                            decoration: BoxDecoration(
-                              color: cs.primary,
-                              shape: BoxShape.circle,
-                            ),
-                            child: Icon(
-                              FushiIcons.check,
-                              size: 14,
-                              color: cs.onPrimary,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  label,
-                  maxLines: 2,
-                  textAlign: TextAlign.center,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelMedium,
                 ),
               ],
             ),
           ),
+          const SizedBox(height: 6),
+          Text(
+            label,
+            maxLines: 2,
+            textAlign: TextAlign.center,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.labelMedium,
+          ),
+        ],
+      ),
+    );
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: FushiSkinSwitch(
+        material: (BuildContext context) => FushiPressScale(
+          child: InkWell(onTap: onTap, borderRadius: radius, child: tile),
+        ),
+        apple: (BuildContext context) => FushiPlainButton(
+          onPressed: onTap,
+          borderRadius: radius,
+          child: tile,
         ),
       ),
     );
@@ -1066,35 +1074,47 @@ class _PageBackdropAccentCandidates extends StatelessWidget {
                 button: true,
                 selected: i == selected,
                 label: '${t.page_backdrop_accent_candidates} ${i + 1}',
-                child: FushiPressScale(
-                  child: InkResponse(
-                    radius: 24,
-                    onTap: () async {
-                      await theme.setPageBackdropAccentIndex(i);
-                      settingsContext.refresh();
-                    },
-                    child: SizedBox(
-                      width: 48,
-                      height: 48,
-                      child: Center(
-                        child: AnimatedContainer(
-                          duration: duration,
-                          curve: FushiMotion.standard,
-                          width: i == selected ? 34 : 28,
-                          height: i == selected ? 34 : 28,
-                          decoration: BoxDecoration(
-                            color: candidates[i],
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: i == selected
-                                  ? cs.onSurface
-                                  : cs.outlineVariant,
-                              width: i == selected ? 3 : 1,
+                child: FushiSkinSwitch(
+                  material: (BuildContext context) => FushiPressScale(
+                    child: InkResponse(
+                      radius: 24,
+                      onTap: () async {
+                        await theme.setPageBackdropAccentIndex(i);
+                        settingsContext.refresh();
+                      },
+                      child: SizedBox(
+                        width: 48,
+                        height: 48,
+                        child: Center(
+                          child: AnimatedContainer(
+                            duration: duration,
+                            curve: FushiMotion.standard,
+                            width: i == selected ? 34 : 28,
+                            height: i == selected ? 34 : 28,
+                            decoration: BoxDecoration(
+                              color: candidates[i],
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: i == selected
+                                    ? cs.onSurface
+                                    : cs.outlineVariant,
+                                width: i == selected ? 3 : 1,
+                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
+                  ),
+                  apple: (BuildContext context) => FushiColorSwatch(
+                    color: candidates[i],
+                    size: 28,
+                    shape: FushiColorSwatchShape.dot,
+                    selected: i == selected,
+                    onTap: () async {
+                      await theme.setPageBackdropAccentIndex(i);
+                      settingsContext.refresh();
+                    },
                   ),
                 ),
               ),

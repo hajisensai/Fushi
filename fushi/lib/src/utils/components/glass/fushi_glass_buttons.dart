@@ -1,9 +1,12 @@
+import 'package:fushi/src/utils/components/fushi_elastic_press.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_fill_slot.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart'
-    show FushiMotion, fushiMotionDuration, fushiMotionEnabled;
+    show FushiMotion, fushiMotionEnabled;
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
@@ -13,6 +16,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
 export 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show fushiAppleMacScale;
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_trigger_host.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 // 按钮族的「设计系统分派」包装：构造参数与 Material 原控件逐个同名同型，
@@ -21,25 +25,11 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 // [GlassButton] 强调色玻璃胶囊（自带 GlassFocusRegion：焦点环 + Enter →
 // ActivateIntent，与全局焦点导航和手柄 A 键同一条激活链路）；tonal / outlined
 // 是 `.bordered` 灰底胶囊，文字按钮与默认图标按钮是 `.plain` 无底按钮（都经
-// [FushiPlainButton]，同样走 ActivateIntent）。
+// [FushiPlainButton] = cupertino_ui 的 [CupertinoButton]，同样走
+// ActivateIntent）。裸字形钮与 chip 是库 [GlassButton] 的实色面
+// （[fushiAppleSolidButton]）。
 
 enum _FushiButtonKind { text, filled, tonal, outlined }
-
-/// 标记「iOS 26 alert 的动作区」：其中的按钮一律画成撑满宽度的平填充胶囊
-/// （iOS 48 / macOS 36，不是玻璃、静止无高光边）——主操作（FilledButton）
-/// 强调色实底，其余（TextButton / Outlined / Tonal）中性洗色底
-/// （[fushiAppleActionWash]）；前景色给成 error / destructive 的就是红字破坏性
-/// 操作。由 [FushiAlertDialog] 的玻璃形态在动作区外包一层。
-class FushiAlertActionScope extends InheritedWidget {
-  const FushiAlertActionScope({super.key, required super.child});
-
-  static bool of(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<FushiAlertActionScope>() !=
-      null;
-
-  @override
-  bool updateShouldNotify(FushiAlertActionScope oldWidget) => false;
-}
 
 /// 标记「对话框面板内部」：由对话框外壳（`FushiDialogFrame` / 玻璃对话框
 /// 外壳）在面板里包一层。面板内的列表行据此改用菜单式选中（Apple：无底 +
@@ -59,7 +49,7 @@ class FushiDialogScope extends InheritedWidget {
 /// 中性洗色底的平填充胶囊 + label 色字，而不是无底的强调色文字——
 /// sheet 底部右对齐的一排按钮要有同一个高度、同一种胶囊形，主操作才是
 /// 唯一的强调色块。只在 Apple 设计系统下生效；尺寸与内容区按钮相同
-/// （桌面 34 / 移动 44），不像 [FushiAlertActionScope] 那样撑满宽度。
+/// （桌面 34 / 移动 44）。
 class FushiDialogActionScope extends InheritedWidget {
   const FushiDialogActionScope({super.key, required super.child});
 
@@ -214,6 +204,20 @@ LiquidGlassSettings fushiGlassButtonRestSettings(
     rimLight: settings.rimLight * rim,
     rimShade: settings.rimShade * rim,
   );
+}
+
+/// 玻璃按钮静止态的 settings；有 [tint] 时填充按原色铺满（与库给着色按钮的
+/// `GlassBodyMode.clear` 相同），不被折射层改色。
+LiquidGlassSettings fushiButtonGlassSettings(
+  BuildContext context, {
+  Color? tint,
+}) {
+  final LiquidGlassSettings settings = fushiGlassButtonRestSettings(
+    fushiGlassSettings(context, tint: tint),
+  );
+  return tint == null
+      ? settings
+      : settings.copyWith(bodyMode: GlassBodyMode.clear);
 }
 
 /// alert / sheet 动作区非主按钮的中性洗色底（UIAlertController 实测：深色
@@ -384,14 +388,14 @@ class FushiAppleButtonMetrics {
 /// - tonal / outlined = `.bordered`：tertiaryFill 灰底胶囊 + 强调色字（内容
 ///   层控件，不是玻璃）；
 /// - text = `.plain`：无底强调色文字，按下变淡（见 [FushiPlainButton]）；
-/// - alert / sheet 动作区（[FushiAlertActionScope] / [FushiDialogActionScope]）
+/// - sheet 动作区（[FushiDialogActionScope]）
 ///   = UIAlertController 的平填充胶囊：主操作强调色实底，其余中性洗色底 +
 ///   label 色字（破坏性 systemRed 字），调用方给了实底背景色时按该色填；
 /// - 其余玻璃胶囊（内容区主按钮、调用方着色按钮）静止态经
 ///   [fushiGlassButtonRestSettings] 去掉高光边，高光只在按压时出现。
 ///
-/// 高度与字号见 [FushiAppleButtonMetrics]（iOS 44 / 34、macOS 28 / 24 / 22）；
-/// alert 动作区仍按平台 36 / 48。圆角恒为全胶囊。
+/// 高度与字号见 [FushiAppleButtonMetrics]（iOS 44 / 34、macOS 28 / 24 / 22）。
+/// 圆角恒为全胶囊。
 /// [style] 里能映射的字段（前景 / 背景色、内边距、最小 / 固定尺寸、字体）照用，
 /// 其余忽略。
 Widget _glassButton(
@@ -413,8 +417,6 @@ Widget _glassButton(
 }) {
   final ThemeData theme = Theme.of(context);
   final FushiAppleColors apple = appleColorsOf(context);
-  final bool compact = fushiAppleCompact(context);
-  final double macScale = fushiAppleMacScale(context);
   final FushiAppleButtonMetrics metrics = FushiAppleButtonMetrics.of(
     context,
     size,
@@ -427,26 +429,22 @@ Widget _glassButton(
   final Color? styleBg = style?.backgroundColor?.resolve(resolveStates);
   final Color? styleFg = style?.foregroundColor?.resolve(resolveStates);
   final bool customBg = styleBg != null && styleBg.a > 0;
-  final bool alertAction = FushiAlertActionScope.of(context);
   final bool sheetAction = FushiDialogActionScope.of(context);
   final bool headerAction = FushiSheetHeaderActionScope.of(context);
   // 用户 2026-10-12：「所有组件都要遵循原有的 Cupertino」——内容区文字按钮
   // = `.plain`（无底强调色字），tonal / outlined = `.bordered`（灰底强调色
   // 字）。alert / sheet 动作区与调用方着色的按钮仍走玻璃胶囊。
-  final bool contentArea =
-      !customBg && !alertAction && !sheetAction && !headerAction;
+  final bool contentArea = !customBg && !sheetAction && !headerAction;
   final bool plain = kind == _FushiButtonKind.text && contentArea;
   final bool bordered =
       (kind == _FushiButtonKind.tonal || kind == _FushiButtonKind.outlined) &&
       contentArea;
 
-  GlassButtonStyle glassStyle = GlassButtonStyle.filled;
   Color? tint;
   Color fg;
   FontWeight weight = FontWeight.w500;
   switch (kind) {
     case _FushiButtonKind.filled:
-      glassStyle = GlassButtonStyle.prominent;
       tint = apple.accent;
       fg = apple.onAccent;
       weight = FontWeight.w600;
@@ -472,7 +470,7 @@ Widget _glassButton(
   // alert / sheet 动作区的主操作 = UIAlertController 的 preferredAction：
   // 与其余按钮同一枚中性洗色底，只把字加粗（label 色），不着强调色
   // （库 GlassAlertPlatter 在 iOS 27 模拟器上实测；用户 2026-11-24 选定）。
-  if ((alertAction || sheetAction) &&
+  if (sheetAction &&
       kind == _FushiButtonKind.filled &&
       !customBg &&
       !overImage) {
@@ -483,15 +481,10 @@ Widget _glassButton(
   if (!enabled) {
     // iOS 禁用态：主按钮褪成中性灰玻璃，文字一律 tertiaryLabel。
     fg = apple.tertiaryLabel;
-    if (glassStyle == GlassButtonStyle.prominent) {
-      glassStyle = GlassButtonStyle.filled;
-      tint = null;
-    }
+    if (kind == _FushiButtonKind.filled) tint = null;
   }
 
-  final double height = alertAction
-      ? (compact ? 36 * macScale : 48)
-      : metrics.height;
+  final double height = metrics.height;
   final EdgeInsetsGeometry padding =
       style?.padding?.resolve(resolveStates) ??
       EdgeInsets.symmetric(
@@ -541,7 +534,7 @@ Widget _glassButton(
   content = ConstrainedBox(
     constraints: BoxConstraints(
       minWidth: fixedSize?.width ?? minimumSize?.width ?? (plain ? 0 : height),
-      minHeight: alertAction ? height : minHeight,
+      minHeight: minHeight,
     ),
     child: Center(widthFactor: 1, heightFactor: 1, child: content),
   );
@@ -558,7 +551,7 @@ Widget _glassButton(
       child: content,
     );
   }
-  if (alertAction || sheetAction || headerAction) {
+  if (sheetAction || headerAction) {
     // sheet 导航栏两端（取消 / 主操作）同样是平填充胶囊：压在 sheet 面板上
     // 的玻璃胶囊会画出一圈折射 / 吸收描边，看着像包了一道边（用户
     // 2026-11-24「这包边有点怪」）。主操作强调色实底，取消中性洗色底。
@@ -586,7 +579,7 @@ Widget _glassButton(
     // 只剩禁用的主按钮会走到这里（tint 在禁用时被清空）：iOS
     // `.borderedProminent` 禁用态是灰底 + tertiaryLabel 字，不是一枚透明玻璃。
     // `.bordered`：灰底实色胶囊（禁用态底保留、字褪成 tertiaryLabel）；
-    // 悬停 / 按下由 [FushiPlainButton] 在底色上叠一层前景色。
+    // 悬停底色与按下变淡见 [FushiPlainButton]。
     return FushiPlainButton(
       onPressed: onPressed,
       onLongPress: onLongPress,
@@ -617,11 +610,10 @@ Widget _glassButton(
   Widget button = GlassButton.custom(
     onTap: onPressed ?? () {},
     enabled: enabled,
-    style: glassStyle,
-    // 只有主按钮（及调用方着色）是有色玻璃；其余一律无色透明玻璃。
-    settings: fushiGlassButtonRestSettings(
-      fushiGlassSettings(context, tint: tint),
-    ),
+    // 只有主按钮（及调用方着色）是有色玻璃；其余一律无色透明玻璃。着色走
+    // [fushiButtonGlassSettings]，不用库的 `prominent`：它把 lightIntensity 抬到至少 0.3，
+    // 静止态会画出一圈白边。
+    settings: fushiButtonGlassSettings(context, tint: tint),
     quality: fushiGlassQuality(context),
     useOwnLayer: !nested,
     // Messages「Edit」胶囊同参：按下拖出按钮外仍保持按压态，浅色按压有
@@ -653,7 +645,7 @@ Widget _glassButton(
       child: button,
     );
   }
-  return button;
+  return FushiMenuTriggerHost(child: button);
 }
 
 /// Apple 按钮文字：移动 17 / 桌面 15（iOS body / macOS 控件字号），
@@ -674,7 +666,7 @@ TextStyle fushiAppleButtonTextStyle(
 /// [prominent] = 强调色底 + onAccent 字 semibold，否则 tertiaryFill 灰底 +
 /// 强调色字；禁用态底保留、字褪成 tertiaryLabel。高度见
 /// [FushiAppleButtonMetrics]（[size] 档；iOS 44 / 34、macOS 28 / 24），
-/// 按下变淡、悬停叠前景色（[FushiPlainButton]），焦点环 + Enter →
+/// 本体是 [CupertinoButton]（经 [FushiPlainButton]），焦点环 + Enter →
 /// ActivateIntent 同 plain 按钮。[trailing] 画在标签之后（如 pull-down 的
 /// chevron）。
 Widget fushiAppleBorderedButton(
@@ -771,11 +763,35 @@ ButtonStyle _md3DestructiveStyle(
   );
 }
 
-/// iOS 的 `.plain` / `.borderless` 按钮：无底、无玻璃，按下整体变淡
-/// （UIButton highlighted 的 alpha），桌面悬停给一层 tertiaryFill 底
-/// （macOS 无边框工具栏按钮的 hover）。键盘 / 手柄可达：自带焦点节点，
-/// [ActivateIntent]（Enter / 手柄 A）触发 [onPressed]，键盘焦点时画一圈强调色
-/// 焦点环。
+/// 直接用 [CupertinoButton] 的地方必须包的一层：禁用时它仍注册点按识别器，读屏
+/// 树上留着一个点了没反应的 tap 动作，也不报 disabled。[AbsorbPointer] 连同动作
+/// 一起去掉（层恒在，启停切换不重挂按钮、不丢焦点），[Semantics] 报启用状态。
+class FushiCupertinoButtonGate extends StatelessWidget {
+  const FushiCupertinoButtonGate({
+    super.key,
+    required this.enabled,
+    this.label,
+    required this.child,
+  });
+
+  final bool enabled;
+
+  /// 按钮的读屏名称；null = 由内容自己给。
+  final String? label;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    enabled: enabled,
+    label: label,
+    child: AbsorbPointer(absorbing: !enabled, child: child),
+  );
+}
+
+/// iOS 的 `.plain` / `.bordered` / `.borderedProminent` 按钮：cupertino_ui 的
+/// [CupertinoButton]（按下整体变淡、键盘焦点描边、[ActivateIntent] 都由它做）。
+/// [fill] = 实色底，null = 无底。这里只补它没有的几项：桌面悬停底色、enabled /
+/// 名称语义、把父级的最小约束传给 [child]，以及菜单形变宿主。
 class FushiPlainButton extends StatefulWidget {
   const FushiPlainButton({
     super.key,
@@ -802,7 +818,6 @@ class FushiPlainButton extends StatefulWidget {
   final Widget child;
 
   /// 实色按钮底（iOS `.bordered` / `.borderedProminent`）；null = plain 无底。
-  /// 有底时悬停 / 按下在底色上叠一层前景色，不再整体变淡。
   final Color? fill;
 
   @override
@@ -810,90 +825,221 @@ class FushiPlainButton extends StatefulWidget {
 }
 
 class _FushiPlainButtonState extends State<FushiPlainButton> {
-  bool _pressed = false;
+  final _MinConstraintsLink _link = _MinConstraintsLink();
   bool _hovered = false;
-  bool _focusHighlight = false;
 
-  bool get _enabled => widget.onPressed != null || widget.onLongPress != null;
-
-  void _setPressed(bool value) {
-    if (_pressed == value || !mounted) return;
-    setState(() => _pressed = value);
+  void _setHovered(bool value) {
+    if (_hovered == value) return;
+    setState(() => _hovered = value);
+    widget.onHover?.call(value);
   }
 
   @override
   Widget build(BuildContext context) {
     final FushiAppleColors apple = appleColorsOf(context);
-    final bool enabled = _enabled;
+    final bool enabled = widget.onPressed != null || widget.onLongPress != null;
     final Color? fill = widget.fill;
-    Widget body = AnimatedOpacity(
-      // 按下立即变淡、松手缓回，与 UIKit 高亮的节奏一致。
-      duration: _pressed
-          ? Duration.zero
-          : fushiMotionDuration(context, FushiMotion.short),
-      opacity: _pressed ? (fill == null ? 0.3 : 0.85) : 1,
-      child: widget.child,
-    );
-    final Color overlay = appleOnAccent(fill ?? apple.groupedBackground);
-    body = AnimatedContainer(
-      duration: fushiMotionDuration(context, FushiMotion.micro),
-      decoration: BoxDecoration(
-        color: fill != null
-            ? Color.alphaBlend(
-                overlay.withValues(
-                  alpha: !enabled
-                      ? 0
-                      : (_pressed ? 0.16 : (_hovered ? 0.08 : 0)),
-                ),
-                fill,
-              )
-            : (enabled && _hovered && !_pressed
-                  ? apple.tertiaryFill
-                  : Colors.transparent),
-        borderRadius: widget.borderRadius,
-        border: _focusHighlight
-            ? Border.all(color: apple.accent, width: 2)
-            : null,
-      ),
-      child: body,
-    );
-    return FocusableActionDetector(
-      enabled: enabled,
-      focusNode: widget.focusNode,
-      autofocus: widget.autofocus,
-      mouseCursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
-      actions: <Type, Action<Intent>>{
-        ActivateIntent: CallbackAction<ActivateIntent>(
-          onInvoke: (ActivateIntent intent) {
-            widget.onPressed?.call();
-            return null;
-          },
-        ),
-      },
-      onShowHoverHighlight: (bool value) {
-        setState(() => _hovered = value);
-        widget.onHover?.call(value);
-      },
-      onShowFocusHighlight: (bool value) {
-        setState(() => _focusHighlight = value);
-      },
-      onFocusChange: widget.onFocusChange,
-      child: Semantics(
-        button: true,
+    final Color? background = !enabled || !_hovered
+        ? fill
+        : (fill == null
+              ? apple.tertiaryFill
+              : Color.alphaBlend(
+                  _appleStateOverlay(context, fill).withValues(alpha: 0.08),
+                  fill,
+                ));
+    return FushiMenuTriggerHost(
+      child: FushiCupertinoButtonGate(
         enabled: enabled,
         label: widget.semanticLabel,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapDown: enabled ? (_) => _setPressed(true) : null,
-          onTapUp: enabled ? (_) => _setPressed(false) : null,
-          onTapCancel: enabled ? () => _setPressed(false) : null,
-          onTap: widget.onPressed,
-          onLongPress: widget.onLongPress,
-          child: body,
+        child: MouseRegion(
+          onEnter: enabled ? (_) => _setHovered(true) : null,
+          onExit: (_) => _setHovered(false),
+          child: _MinConstraintsSource(
+            link: _link,
+            child: CupertinoButton(
+              onPressed: widget.onPressed,
+              onLongPress: widget.onLongPress,
+              onFocusChange: widget.onFocusChange,
+              focusNode: widget.focusNode,
+              autofocus: widget.autofocus,
+              mouseCursor: enabled ? SystemMouseCursors.click : null,
+              padding: EdgeInsets.zero,
+              minimumSize: Size.zero,
+              borderRadius: widget.borderRadius,
+              color: background,
+              // 禁用态底保留，字色由内容自己褪成 tertiaryLabel。
+              disabledColor: fill ?? Colors.transparent,
+              focusColor: apple.accent,
+              // CupertinoButton 会把内容的默认字色 / 字号换成强调色 17pt；这里的
+              // 内容自带排版，继承按钮外面的默认样式。
+              child: DefaultTextStyle.of(context).wrap(
+                context,
+                IconTheme(
+                  data: IconTheme.of(context),
+                  child: _MinConstraintsChild(link: _link, child: widget.child),
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );
   }
+}
+
+/// 悬停 / 按下叠在 [fill] 上的颜色：实底取反差色，半透明灰底（`.bordered`）取
+/// label 色（浅色压暗、深色提亮）。
+Color _appleStateOverlay(BuildContext context, Color fill) =>
+    fill.a > 0.5 ? appleOnAccent(fill) : appleColorsOf(context).label;
+
+/// [CupertinoButton] 用 Align 放内容，父级的最小约束（拉伸列里的整行、网格格子）
+/// 到内容处就丢了，整行按钮会缩成内容宽再居中。[_MinConstraintsSource] 在按钮外
+/// 记下最小约束，[_MinConstraintsChild] 在按钮里还给内容。只管布局，不画东西。
+class _MinConstraintsLink {
+  _RenderMinConstraintsChild? child;
+}
+
+class _MinConstraintsSource extends SingleChildRenderObjectWidget {
+  const _MinConstraintsSource({
+    required this.link,
+    required Widget super.child,
+  });
+
+  final _MinConstraintsLink link;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderMinConstraintsSource(link);
+}
+
+class _RenderMinConstraintsSource extends RenderProxyBox {
+  _RenderMinConstraintsSource(this._link);
+
+  final _MinConstraintsLink _link;
+
+  @override
+  void performLayout() {
+    // 最小约束变了而最大约束没变时，中间的 Align 不会重排内容，所以要在布局
+    // 回调里显式标脏。
+    invokeLayoutCallback<BoxConstraints>((BoxConstraints constraints) {
+      _link.child?.minimum = constraints.smallest;
+    });
+    super.performLayout();
+  }
+}
+
+class _MinConstraintsChild extends SingleChildRenderObjectWidget {
+  const _MinConstraintsChild({required this.link, required Widget super.child});
+
+  final _MinConstraintsLink link;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderMinConstraintsChild(link);
+}
+
+class _RenderMinConstraintsChild extends RenderProxyBox {
+  _RenderMinConstraintsChild(this._link);
+
+  final _MinConstraintsLink _link;
+  Size _minimum = Size.zero;
+
+  set minimum(Size value) {
+    if (_minimum == value) return;
+    _minimum = value;
+    markNeedsLayout();
+  }
+
+  BoxConstraints _inner(BoxConstraints constraints) => constraints.copyWith(
+    minWidth: constraints.constrainWidth(_minimum.width),
+    minHeight: constraints.constrainHeight(_minimum.height),
+  );
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _link.child = this;
+  }
+
+  @override
+  void detach() {
+    if (identical(_link.child, this)) _link.child = null;
+    super.detach();
+  }
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) =>
+      super.computeDryLayout(_inner(constraints));
+
+  @override
+  double? computeDryBaseline(
+    BoxConstraints constraints,
+    TextBaseline baseline,
+  ) => super.computeDryBaseline(_inner(constraints), baseline);
+
+  @override
+  void performLayout() {
+    final RenderBox? content = child;
+    if (content == null) {
+      size = constraints.smallest;
+      return;
+    }
+    content.layout(_inner(constraints), parentUsesSize: true);
+    size = content.size;
+  }
+}
+
+/// 库 [GlassButton] 的实色面（`GlassSurfaceStyle.solid`，零着色器）：内容层的
+/// 裸字形钮（[fill] 为 null，按下 / 悬停浮出 label 色半透明高亮）与 chip
+/// （[fill] = 实色胶囊）共用。按压缩放、焦点环、Enter → ActivateIntent、语义节点
+/// 都由库做；禁用态由库整体降到 50%，所以内容**不要**再自己褪色。减弱动态效果下
+/// 不缩放。
+///
+/// [extent] = 正方形边长（null = 随内容）；[selected] 为 null 时不报选中语义；
+/// [focusable] 为 false 时不自带焦点节点（外层已有焦点目标）。
+Widget fushiAppleSolidButton(
+  BuildContext context, {
+  required VoidCallback? onPressed,
+  required LiquidShape shape,
+  required Widget child,
+  Color? fill,
+  double? extent,
+  double pressScale = FushiMotion.pressScale,
+  String? semanticLabel,
+  bool? selected,
+  FocusNode? focusNode,
+  bool autofocus = false,
+  bool focusable = true,
+}) {
+  return FushiMenuTriggerHost(
+    child: GlassButton.custom(
+      // 库的 GlassFocusRegion 只在 initState 取一次 focusNode；换节点时重建。
+      key: ValueKey<FocusNode?>(focusNode),
+      onTap: onPressed ?? () {},
+      enabled: onPressed != null,
+      surfaceStyle: GlassSurfaceStyle.solid,
+      style: fill == null
+          ? GlassButtonStyle.transparent
+          : GlassButtonStyle.prominent,
+      color: fill,
+      pressLightColor: fill == null
+          ? appleColorsOf(context).label
+          : _appleStateOverlay(context, fill),
+      ambientBaseLight: 0.14,
+      interactionScale: fushiMotionEnabled(context) ? pressScale : 1,
+      // 这些钮常在滚动列表 / 横滑条里，拖动时不跟手拉伸。
+      stretch: 0,
+      shape: shape,
+      width: extent,
+      height: extent,
+      focusNode: focusNode,
+      autofocus: autofocus,
+      canRequestFocus: focusable,
+      isSelected: selected,
+      label: semanticLabel ?? '',
+      child: child,
+    ),
+  );
 }
 
 /// MD3 按钮族的 M3 Expressive 包装：本体是官方 M3E 按钮（主题工厂给 Filled /
@@ -903,9 +1049,8 @@ class _FushiPlainButtonState extends State<FushiPlainButton> {
 /// - 带尺寸档时在组件层叠回该档几何（[fushiButtonSizeStyle]）：主题里用户拍板
 ///   的默认档几何按解析顺序会盖掉官方的分档默认值。默认档（size == null）
 ///   用主题几何。
-/// - 官方 M3E 的按压收角是 200 ms 定时补间、没有 M3E 弹簧：[FushiPressMorph]
-///   按官方同一组目标圆角（按下收到 8 / 12 / 16，方形常驻 12 / 16 / 28）用
-///   fast spatial 弹簧逐帧给出 shape。官方带弹簧后删掉这层。
+/// - 按压不走官方 M3E 的收圆角：[FushiButtonMorph] 固定住 shape（圆形全胶囊，
+///   方形常驻 12 / 16 / 28），按下整枚鼓起再弹回。
 Widget _md3MorphButton(
   BuildContext context, {
   required FushiButtonSize? size,
@@ -913,8 +1058,7 @@ Widget _md3MorphButton(
   required bool outlined,
   required bool enabled,
   required ButtonStyle? style,
-  required WidgetStatesController? statesController,
-  required FushiPressMorphBuilder builder,
+  required FushiButtonMorphBuilder builder,
 }) {
   final FushiButtonSize effective = size ?? FushiButtonSize.s;
   final ButtonStyle official = size != null
@@ -924,29 +1068,26 @@ Widget _md3MorphButton(
           shapeVariant: fushiButtonShapeVariant(shape),
         );
   final ButtonStyle merged = style?.merge(official) ?? official;
-  final ({double pressedRadius, bool squared, double squareRadius}) spec =
-      fushiButtonMorphSpec(effective, shape);
-  return FushiPressMorph(
-    enabled: enabled,
-    style: merged,
-    statesController: statesController,
-    pressedRadius: spec.pressedRadius,
-    selected: spec.squared,
-    selectedRadius: spec.squareRadius,
-    builder:
-        (
-          BuildContext context,
-          ButtonStyle? morphStyle,
-          WidgetStatesController? controller,
-        ) => builder(
-          context,
-          fushiStaticSquareShape(
-            morphStyle,
-            squared: spec.squared && !fushiMotionEnabled(context),
-            radius: spec.squareRadius,
-          ),
-          controller,
+  final ({bool squared, double squareRadius}) spec = fushiButtonMorphSpec(
+    effective,
+    shape,
+  );
+  // 外壳让菜单能从这枚按钮里长出、收回时并回来（流体形变）；不开菜单时原样画。
+  return FushiMenuTriggerHost(
+    child: FushiButtonMorph(
+      enabled: enabled,
+      style: merged,
+      selected: spec.squared,
+      selectedRadius: spec.squareRadius,
+      builder: (BuildContext context, ButtonStyle? morphStyle) => builder(
+        context,
+        fushiStaticSquareShape(
+          morphStyle,
+          squared: spec.squared && !fushiMotionEnabled(context),
+          radius: spec.squareRadius,
         ),
+      ),
+    ),
   );
 }
 
@@ -1040,7 +1181,7 @@ class FushiTextButton extends StatelessWidget {
         destructive: destructive,
       );
     }
-    // MD3：官方 M3E 按钮 + 弹簧按压变形（胶囊 → 圆角 8，见 [_md3MorphButton]）。
+    // MD3：官方 M3E 按钮 + 按压鼓起回弹（见 [_md3MorphButton]）。
     return _md3MorphButton(
       context,
       size: size,
@@ -1050,43 +1191,37 @@ class FushiTextButton extends StatelessWidget {
       style: destructive
           ? _md3DestructiveStyle(context, style, outlined: false)
           : style,
-      statesController: statesController,
-      builder:
-          (
-            BuildContext context,
-            ButtonStyle? morphStyle,
-            WidgetStatesController? morphController,
-          ) {
-            if (_withIcon) {
-              return TextButton.icon(
-                onPressed: onPressed,
-                onLongPress: onLongPress,
-                onHover: onHover,
-                onFocusChange: onFocusChange,
-                style: morphStyle,
-                focusNode: focusNode,
-                autofocus: autofocus,
-                clipBehavior: clipBehavior,
-                statesController: morphController,
-                icon: icon,
-                label: label!,
-                iconAlignment: iconAlignment,
-              );
-            }
-            return TextButton(
-              onPressed: onPressed,
-              onLongPress: onLongPress,
-              onHover: onHover,
-              onFocusChange: onFocusChange,
-              style: morphStyle,
-              focusNode: focusNode,
-              autofocus: autofocus,
-              clipBehavior: clipBehavior ?? Clip.none,
-              statesController: morphController,
-              isSemanticButton: isSemanticButton,
-              child: child!,
-            );
-          },
+      builder: (BuildContext context, ButtonStyle? morphStyle) {
+        if (_withIcon) {
+          return TextButton.icon(
+            onPressed: onPressed,
+            onLongPress: onLongPress,
+            onHover: onHover,
+            onFocusChange: onFocusChange,
+            style: morphStyle,
+            focusNode: focusNode,
+            autofocus: autofocus,
+            clipBehavior: clipBehavior,
+            statesController: statesController,
+            icon: icon,
+            label: label!,
+            iconAlignment: iconAlignment,
+          );
+        }
+        return TextButton(
+          onPressed: onPressed,
+          onLongPress: onLongPress,
+          onHover: onHover,
+          onFocusChange: onFocusChange,
+          style: morphStyle,
+          focusNode: focusNode,
+          autofocus: autofocus,
+          clipBehavior: clipBehavior ?? Clip.none,
+          statesController: statesController,
+          isSemanticButton: isSemanticButton,
+          child: child!,
+        );
+      },
     );
   }
 }
@@ -1227,7 +1362,7 @@ class FushiFilledButton extends StatelessWidget {
         overImage: overImage,
       );
     }
-    // MD3：官方 M3E 按钮 + 弹簧按压变形（胶囊 → 圆角 8，见 [_md3MorphButton]）。
+    // MD3：官方 M3E 按钮 + 按压鼓起回弹（见 [_md3MorphButton]）。
     return _md3MorphButton(
       context,
       size: size,
@@ -1235,13 +1370,8 @@ class FushiFilledButton extends StatelessWidget {
       outlined: false,
       enabled: onPressed != null || onLongPress != null,
       style: style,
-      statesController: statesController,
-      builder:
-          (
-            BuildContext context,
-            ButtonStyle? morphStyle,
-            WidgetStatesController? morphController,
-          ) => _buildMaterial(tonal, morphStyle, morphController),
+      builder: (BuildContext context, ButtonStyle? morphStyle) =>
+          _buildMaterial(tonal, morphStyle, statesController),
     );
   }
 
@@ -1422,7 +1552,7 @@ class FushiOutlinedButton extends StatelessWidget
         destructive: destructive,
       );
     }
-    // MD3：官方 M3E 按钮 + 弹簧按压变形（胶囊 → 圆角 8，见 [_md3MorphButton]）。
+    // MD3：官方 M3E 按钮 + 按压鼓起回弹（见 [_md3MorphButton]）。
     return _md3MorphButton(
       context,
       size: size,
@@ -1432,42 +1562,36 @@ class FushiOutlinedButton extends StatelessWidget
       style: destructive
           ? _md3DestructiveStyle(context, style, outlined: true)
           : style,
-      statesController: statesController,
-      builder:
-          (
-            BuildContext context,
-            ButtonStyle? morphStyle,
-            WidgetStatesController? morphController,
-          ) {
-            if (_withIcon) {
-              return OutlinedButton.icon(
-                onPressed: onPressed,
-                onLongPress: onLongPress,
-                onHover: onHover,
-                onFocusChange: onFocusChange,
-                style: morphStyle,
-                focusNode: focusNode,
-                autofocus: autofocus,
-                clipBehavior: clipBehavior,
-                statesController: morphController,
-                icon: icon,
-                label: label!,
-                iconAlignment: iconAlignment,
-              );
-            }
-            return OutlinedButton(
-              onPressed: onPressed,
-              onLongPress: onLongPress,
-              onHover: onHover,
-              onFocusChange: onFocusChange,
-              style: morphStyle,
-              focusNode: focusNode,
-              autofocus: autofocus,
-              clipBehavior: clipBehavior ?? Clip.none,
-              statesController: morphController,
-              child: child,
-            );
-          },
+      builder: (BuildContext context, ButtonStyle? morphStyle) {
+        if (_withIcon) {
+          return OutlinedButton.icon(
+            onPressed: onPressed,
+            onLongPress: onLongPress,
+            onHover: onHover,
+            onFocusChange: onFocusChange,
+            style: morphStyle,
+            focusNode: focusNode,
+            autofocus: autofocus,
+            clipBehavior: clipBehavior,
+            statesController: statesController,
+            icon: icon,
+            label: label!,
+            iconAlignment: iconAlignment,
+          );
+        }
+        return OutlinedButton(
+          onPressed: onPressed,
+          onLongPress: onLongPress,
+          onHover: onHover,
+          onFocusChange: onFocusChange,
+          style: morphStyle,
+          focusNode: focusNode,
+          autofocus: autofocus,
+          clipBehavior: clipBehavior ?? Clip.none,
+          statesController: statesController,
+          child: child,
+        );
+      },
     );
   }
 }
@@ -1728,19 +1852,17 @@ class FushiIconButtonControl extends StatelessWidget {
       size: _effectiveSize,
       shapeVariant: shape,
       selected: isSelected ?? false,
-      builder:
-          (
-            BuildContext context,
-            WidgetStatesController states,
-            ButtonStyle? springStyle,
-          ) => _buildMaterial(
-            springStyle == null ? base : springStyle.merge(base),
-            states: states,
-          ),
+      builder: (BuildContext context, ButtonStyle? springStyle) =>
+          _buildMaterial(springStyle == null ? base : springStyle.merge(base)),
     );
   }
 
-  Widget _buildMaterial(ButtonStyle? style, {WidgetStatesController? states}) {
+  Widget _buildMaterial(ButtonStyle? style) => FushiElasticPress(
+    enabled: onPressed != null || onLongPress != null,
+    child: _buildOfficial(style),
+  );
+
+  Widget _buildOfficial(ButtonStyle? style) {
     switch (_variant) {
       case _IconButtonVariant.standard:
         return IconButton(
@@ -1765,7 +1887,6 @@ class FushiIconButtonControl extends StatelessWidget {
           enableFeedback: enableFeedback,
           constraints: constraints,
           style: style,
-          statesController: states,
           isSelected: isSelected,
           selectedIcon: selectedIcon,
           icon: icon,
@@ -1793,7 +1914,6 @@ class FushiIconButtonControl extends StatelessWidget {
           enableFeedback: enableFeedback,
           constraints: constraints,
           style: style,
-          statesController: states,
           isSelected: isSelected,
           selectedIcon: selectedIcon,
           icon: icon,
@@ -1821,7 +1941,6 @@ class FushiIconButtonControl extends StatelessWidget {
           enableFeedback: enableFeedback,
           constraints: constraints,
           style: style,
-          statesController: states,
           isSelected: isSelected,
           selectedIcon: selectedIcon,
           icon: icon,
@@ -1849,7 +1968,6 @@ class FushiIconButtonControl extends StatelessWidget {
           enableFeedback: enableFeedback,
           constraints: constraints,
           style: style,
-          statesController: states,
           isSelected: isSelected,
           selectedIcon: selectedIcon,
           icon: icon,
@@ -1949,41 +2067,40 @@ class FushiIconButtonControl extends StatelessWidget {
         ),
       );
     } else {
-      button = GlassButton.custom(
-        onTap: onPressed ?? () {},
-        enabled: enabled,
-        style: tint != null
-            ? GlassButtonStyle.prominent
-            : GlassButtonStyle.filled,
-        // 静止态去掉 / 压低高光边：强调色圆钮全去，透明圆钮留一半作轮廓
-        // （深色下它的填充几乎是透明的，全去就看不出是一枚按钮）。
-        settings: tint != null
-            ? fushiGlassButtonRestSettings(
-                fushiGlassSettings(context, tint: tint),
-              )
-            : fushiGlassButtonRestSettings(
-                fushiClearGlassSettings(context, lighter: selected),
-                rim: 0.5,
-              ),
-        quality: fushiGlassQuality(context),
-        // 浮在别的玻璃面里时走库的嵌套 vibrancy（见 [_glassButton]）。
-        useOwnLayer:
-            !(context
-                    .dependOnInheritedWidgetOfExactType<InheritedLiquidGlass>()
-                    ?.avoidsRefraction ??
-                false),
-        persistPressOnDrag: true,
-        ambientBaseLight:
-            Theme.of(context).colorScheme.brightness == Brightness.dark
-            ? 0.0
-            : 0.25,
-        shape: const LiquidOval(),
-        width: extent,
-        height: extent,
-        focusNode: focusNode,
-        autofocus: autofocus,
-        label: tooltip ?? '',
-        child: glyph,
+      button = FushiMenuTriggerHost(
+        child: GlassButton.custom(
+          onTap: onPressed ?? () {},
+          enabled: enabled,
+          // 静止态去掉 / 压低高光边：强调色圆钮全去，透明圆钮留一半作轮廓
+          // （深色下它的填充几乎是透明的，全去就看不出是一枚按钮）。
+          settings: tint != null
+              ? fushiButtonGlassSettings(context, tint: tint)
+              : fushiGlassButtonRestSettings(
+                  fushiClearGlassSettings(context, lighter: selected),
+                  rim: 0.5,
+                ),
+          quality: fushiGlassQuality(context),
+          // 浮在别的玻璃面里时走库的嵌套 vibrancy（见 [_glassButton]）。
+          useOwnLayer:
+              !(context
+                      .dependOnInheritedWidgetOfExactType<
+                        InheritedLiquidGlass
+                      >()
+                      ?.avoidsRefraction ??
+                  false),
+          persistPressOnDrag: true,
+          ambientBaseLight:
+              Theme.of(context).colorScheme.brightness == Brightness.dark
+              ? 0.0
+              : 0.25,
+          shape: const LiquidOval(),
+          width: extent,
+          height: extent,
+          focusNode: focusNode,
+          autofocus: autofocus,
+          label: tooltip ?? '',
+          child: glyph,
+        ),
       );
       if (onLongPress != null) {
         button = GestureDetector(onLongPress: onLongPress, child: button);

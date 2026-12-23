@@ -61,6 +61,7 @@ void openMusicLocalPlaylist(BuildContext context, MusicPlaylistRow playlist) =>
       Navigator.of(context).push<void>(
         adaptivePageRoute<void>(
           context: context,
+          zoomFromCard: true,
           builder: (_) => MusicLocalPlaylistPage(playlist: playlist),
         ),
       ),

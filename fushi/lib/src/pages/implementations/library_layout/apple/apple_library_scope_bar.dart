@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/focus/fushi_focus_controller.dart' show FushiFocusId;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart'
     show fushiAppleChip;
@@ -61,21 +60,19 @@ class AppleLibraryScopeBar<T extends Object> extends StatelessWidget {
           children: <Widget>[
             for (int i = 0; i < sections.length; i++) ...<Widget>[
               if (i > 0) SizedBox(width: gap),
-              FushiPressScale(
-                child: KeyedSubtree(
-                  key: sections[i].labelKey,
-                  child: _ScopeCapsule(
-                    label: sections[i].label,
-                    selected: onRow && sections[i].value == current,
-                    selectedFill: apple.label,
-                    onTap: () {
-                      final T value = sections[i].value;
-                      if (value == current && selectedIsCurrent && onRow) {
-                        return;
-                      }
-                      onSelect(value);
-                    },
-                  ),
+              KeyedSubtree(
+                key: sections[i].labelKey,
+                child: _ScopeCapsule(
+                  label: sections[i].label,
+                  selected: onRow && sections[i].value == current,
+                  selectedFill: apple.label,
+                  onTap: () {
+                    final T value = sections[i].value;
+                    if (value == current && selectedIsCurrent && onRow) {
+                      return;
+                    }
+                    onSelect(value);
+                  },
                 ),
               ),
             ],

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/scheduler.dart';
+import 'package:fushi/src/utils/adaptive/fushi_drag_back_gesture.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/video/video_remote_touchpad_gestures.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -84,7 +85,8 @@ bool _isCaretStep(VideoRemotePadAction action) => switch (action) {
 ///
 /// 只负责识别与反馈；[onAction] 返回 false 表示这一下当前做不了（例如电脑不支持
 /// 音量），不震、不闪图标。
-class VideoRemoteTouchpad extends StatefulWidget {
+class VideoRemoteTouchpad extends StatefulWidget
+    implements FushiOwnsHorizontalDrag {
   const VideoRemoteTouchpad({
     super.key,
     required this.line,

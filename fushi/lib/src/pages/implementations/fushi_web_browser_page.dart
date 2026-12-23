@@ -8,6 +8,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/adaptive/fushi_drag_back_gesture.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -958,7 +959,8 @@ class _ShortcutKeyBridge extends WebBrowserFeature {
 const double kWebBrowserSidePanelDefaultWidth = 360;
 const double kWebBrowserSidePanelMinWidth = 280;
 
-class FushiWebBrowserPage extends ConsumerStatefulWidget {
+class FushiWebBrowserPage extends ConsumerStatefulWidget
+    implements FushiOwnsHorizontalDrag {
   const FushiWebBrowserPage({required this.initialUrl, super.key});
 
   /// 打开即加载的地址（地址栏的输入规则，见 [parseWebBrowserAddress]）；空串 =
@@ -2305,38 +2307,50 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
     final int count = _tabs.length;
     final ThemeData theme = Theme.of(context);
     final Color fg = FushiRoleColors.of(context).label;
+    final Widget content = SizedBox.square(
+      dimension: 48,
+      child: Center(
+        child: Container(
+          width: 22,
+          height: 22,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            border: Border.all(color: fg, width: 1.8),
+            borderRadius: FushiBorderRadius.chip,
+          ),
+          child: Text(
+            count > 99 ? '99+' : '$count',
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: fg,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ),
+    );
     return FushiTooltip(
       message: t.web_browser_tab_count(count: count),
-      child: Semantics(
-        button: true,
-        label: t.web_browser_tab_count(count: count),
-        excludeSemantics: true,
-        child: FushiPressScale(
-          child: InkResponse(
-            key: const ValueKey<String>('web-browser-tab-count'),
-            radius: 24,
-            onTap: () => unawaited(_openGrid()),
-            child: SizedBox.square(
-              dimension: 48,
-              child: Center(
-                child: Container(
-                  width: 22,
-                  height: 22,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    border: Border.all(color: fg, width: 1.8),
-                    borderRadius: FushiBorderRadius.chip,
-                  ),
-                  child: Text(
-                    count > 99 ? '99+' : '$count',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: fg,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ),
+      child: FushiSkinSwitch(
+        material: (BuildContext context) => Semantics(
+          button: true,
+          label: t.web_browser_tab_count(count: count),
+          excludeSemantics: true,
+          child: FushiPressScale(
+            child: InkResponse(
+              key: const ValueKey<String>('web-browser-tab-count'),
+              radius: 24,
+              onTap: () => unawaited(_openGrid()),
+              child: content,
             ),
+          ),
+        ),
+        apple: (BuildContext context) => FushiPressScale(
+          child: FushiPlainButton(
+            key: const ValueKey<String>('web-browser-tab-count'),
+            semanticLabel: t.web_browser_tab_count(count: count),
+            borderRadius: const BorderRadius.all(Radius.circular(48 / 2)),
+            onPressed: () => unawaited(_openGrid()),
+            child: ExcludeSemantics(child: content),
           ),
         ),
       ),
@@ -2848,9 +2862,12 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
                   top: 0,
                   bottom: 0,
                   width: kWebBrowserSidebarWidth,
-                  child: Material(
-                    elevation: drawerOpen ? 4 : 0,
-                    child: _buildSidebar(context),
+                  child: FushiSkinSwitch(
+                    material: (BuildContext context) => Material(
+                      elevation: drawerOpen ? 4 : 0,
+                      child: _buildSidebar(context),
+                    ),
+                    apple: (BuildContext context) => _buildSidebar(context),
                   ),
                 ),
               ],

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:fushi/src/utils/adaptive/fushi_drag_back_gesture.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
 import 'package:fushi/src/anki/source_review_navigation.dart';
 import 'package:fushi/src/anki/source_review_session.dart';
@@ -78,7 +79,10 @@ enum LookupOrigin {
 /// A page template which assumes use of [BaseSourcePageState] by which all
 /// pages in the app that are used for when using a certain source will
 /// conveniently share base functionality.f
-abstract class BaseSourcePage extends BasePage {
+/// 整页自己处理横滑（翻页 / 选字 / 滑关弹窗），所以在基类就声明
+/// [FushiOwnsHorizontalDrag]：新阅读器继承即得，不用各自记着关拖动返回。
+abstract class BaseSourcePage extends BasePage
+    implements FushiOwnsHorizontalDrag {
   /// Create an instance of this tab page.
   const BaseSourcePage({required this.item, super.key});
 

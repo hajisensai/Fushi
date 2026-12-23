@@ -21,6 +21,8 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
+    show FushiLinearProgressIndicator;
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_expressive_progress.dart';
@@ -400,12 +402,20 @@ class ReaderPanelProgress extends StatelessWidget {
       },
       apple: (BuildContext context) {
         final FushiAppleColors apple = appleColorsOf(context);
-        return _thinLine(fill: apple.accent, track: apple.tertiaryFill);
+        final double? v = value?.clamp(0.0, 1.0);
+        return FushiLinearProgressIndicator(
+          value: v,
+          minHeight: 4,
+          color: color ?? apple.accent,
+          backgroundColor: apple.tertiaryFill,
+          semanticsLabel: semanticsLabel,
+          semanticsValue: v == null ? null : '${(v * 100).round()}%',
+        );
       },
     );
   }
 
-  /// Apple / 墨水屏：4px 细线（Apple 取系统色，墨水屏取主题色；[color] 覆盖填色）。
+  /// 墨水屏：4px 细线（取主题色，[color] 覆盖填色）。
   Widget _thinLine({required Color fill, required Color track}) {
     final double? v = value?.clamp(0.0, 1.0);
     return Semantics(

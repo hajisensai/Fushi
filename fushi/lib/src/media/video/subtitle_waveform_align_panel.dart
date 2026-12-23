@@ -234,72 +234,83 @@ class _SubtitleWaveformAlignPanelState
     // M3E：入口是一块 tonal 分区卡（Apple 下这些容器角色已由
     // [_alignPanelScheme] 换成 Apple 填充 / 强调色淡底）（面板中性主题下的 surfaceContainer），前置
     // 波形图标放进 secondaryContainer 圆形色块，与设置侧板里的分组卡同一层级。
-    return Material(
-      key: const ValueKey<String>('subtitle-waveform-open-button'),
-      color: cs.surfaceContainer,
-      borderRadius: fushiCardBorderRadius(context),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: _probing ? null : _openZoomView,
-        child: Padding(
-          padding: EdgeInsets.all(gap),
-          child: Row(
-            children: <Widget>[
-              Container(
-                width: 40,
-                height: 40,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: cs.secondaryContainer,
-                  shape: BoxShape.circle,
+    final Widget content = Padding(
+      padding: EdgeInsets.all(gap),
+      child: Row(
+        children: <Widget>[
+          Container(
+            width: 40,
+            height: 40,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: cs.secondaryContainer,
+              shape: BoxShape.circle,
+            ),
+            child: FushiIcon(
+              FushiIcons.audio,
+              color: cs.onSecondaryContainer,
+              size: 22,
+            ),
+          ),
+          SizedBox(width: gap),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  t.video_subtitle_waveform_open,
+                  style: context.fushiType.titleSmallEmphasized,
                 ),
-                child: FushiIcon(
-                  FushiIcons.audio,
-                  color: cs.onSecondaryContainer,
+                Text(
+                  hint,
+                  style: context.fushiType.bodySmall.copyWith(
+                    color: _probeUnavailable ? cs.error : cs.onSurfaceVariant,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+          SizedBox(width: gap),
+          _probing
+              ? SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: FushiCircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: cs.primary,
+                  ),
+                )
+              : FushiIcon(
+                  FushiIcons.zoomIn,
+                  color: cs.onSurfaceVariant,
                   size: 22,
                 ),
-              ),
-              SizedBox(width: gap),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text(
-                      t.video_subtitle_waveform_open,
-                      style: context.fushiType.titleSmallEmphasized,
-                    ),
-                    Text(
-                      hint,
-                      style: context.fushiType.bodySmall.copyWith(
-                        color: _probeUnavailable
-                            ? cs.error
-                            : cs.onSurfaceVariant,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
-              ),
-              SizedBox(width: gap),
-              _probing
-                  ? SizedBox(
-                      width: 22,
-                      height: 22,
-                      child: FushiCircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: cs.primary,
-                      ),
-                    )
-                  : FushiIcon(
-                      FushiIcons.zoomIn,
-                      color: cs.onSurfaceVariant,
-                      size: 22,
-                    ),
-            ],
-          ),
-        ),
+        ],
+      ),
+    );
+    const ValueKey<String> buttonKey = ValueKey<String>(
+      'subtitle-waveform-open-button',
+    );
+    final BorderRadius radius = fushiCardBorderRadius(context);
+    final VoidCallback? onOpen = _probing ? null : _openZoomView;
+    return FushiSkinSwitch(
+      material: (_) => Material(
+        key: buttonKey,
+        color: cs.surfaceContainer,
+        borderRadius: radius,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(onTap: onOpen, child: content),
+      ),
+      // Apple：卡片式按钮，系统填充底，按下变淡。
+      apple: (_) => FushiPlainButton(
+        key: buttonKey,
+        onPressed: onOpen,
+        fill: cs.surfaceContainer,
+        borderRadius: radius,
+        child: content,
       ),
     );
   }

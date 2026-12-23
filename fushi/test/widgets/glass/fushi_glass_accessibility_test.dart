@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
@@ -14,7 +15,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
-    show GlassButton;
+    show GlassButton, GlassSurfaceStyle;
 
 // 「玻璃」设计系统的可达性契约：
 // ① 焦点导航实验开关关闭（树里没有 FushiFocusRoot）时，可点卡片、纯导航设置
@@ -242,8 +243,14 @@ void main() {
           ],
         ),
       );
-      // Apple 标签是内容层实色胶囊，不是玻璃。
-      expect(find.byType(GlassButton), findsNothing);
+      // Apple 标签是内容层实色胶囊（库按钮的实色面），不是玻璃。
+      expect(
+        tester
+            .widgetList<GlassButton>(find.byType(GlassButton))
+            .map((GlassButton b) => b.surfaceStyle),
+        everyElement(GlassSurfaceStyle.solid),
+      );
+      expect(find.byType(GlassButton), findsNWidgets(2));
       final SemanticsData on = semanticsOf(tester, find.text('on'));
       final SemanticsData off = semanticsOf(tester, find.text('off'));
       expect(on.hasAction(SemanticsAction.tap), isTrue);
@@ -268,6 +275,29 @@ void main() {
     );
     final SemanticsData data = semanticsOf(tester, find.byType(FushiCheckbox));
     expect(data.flagsCollection.isEnabled, Tristate.isFalse);
+    handle.dispose();
+  });
+
+  testWidgets('disabled plain button reports disabled and offers no tap', (
+    WidgetTester tester,
+  ) async {
+    final SemanticsHandle handle = tester.ensureSemantics();
+    for (final bool enabled in <bool>[true, false]) {
+      await pump(
+        tester,
+        FushiPlainButton(
+          onPressed: enabled ? () {} : null,
+          borderRadius: BorderRadius.zero,
+          child: const Text('More'),
+        ),
+      );
+      final SemanticsData data = semanticsOf(tester, find.text('More'));
+      expect(data.hasAction(SemanticsAction.tap), enabled);
+      expect(
+        data.flagsCollection.isEnabled,
+        enabled ? Tristate.isTrue : Tristate.isFalse,
+      );
+    }
     handle.dispose();
   });
 }

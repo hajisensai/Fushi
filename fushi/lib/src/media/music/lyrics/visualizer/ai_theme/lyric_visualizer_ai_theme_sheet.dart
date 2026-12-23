@@ -10,6 +10,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/ai/ai_failure_text.dart';
 import 'package:fushi/src/ai/ai_music_visualizer_theme_assistant.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_controller.dart';
+import 'package:fushi/src/utils/components/fushi_skin_glyph.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
     show FushiM3eShape;
@@ -78,7 +79,7 @@ class LyricVisualizerAiThemePanel extends StatelessWidget {
                   'music_visualizer_ai_theme_open_settings',
                 ),
                 onPressed: () => unawaited(openSettings(context)),
-                icon: const Icon(FushiIcons.settings),
+                icon: const FushiSkinGlyph(FushiIcons.settings),
                 label: Text(t.music_visualizer_ai_theme_open_settings),
               ),
             ),
@@ -133,7 +134,7 @@ class LyricVisualizerAiThemePanel extends StatelessWidget {
                       onPressed: busy
                           ? null
                           : () => unawaited(controller.generate()),
-                      icon: const Icon(FushiIcons.aiAssistant),
+                      icon: const FushiSkinGlyph(FushiIcons.aiAssistant),
                       label: Text(
                         current == null
                             ? t.ai_assist_generate
@@ -149,7 +150,7 @@ class LyricVisualizerAiThemePanel extends StatelessWidget {
                       onPressed: busy || !controller.record.hasPrevious
                           ? null
                           : () => unawaited(controller.revert()),
-                      icon: const Icon(FushiIcons.undo),
+                      icon: const FushiSkinGlyph(FushiIcons.undo),
                       label: Text(t.music_visualizer_ai_theme_revert),
                     ),
                   ),
@@ -161,7 +162,7 @@ class LyricVisualizerAiThemePanel extends StatelessWidget {
                       onPressed: busy || current == null
                           ? null
                           : () => unawaited(controller.clear()),
-                      icon: const Icon(FushiIcons.close),
+                      icon: const FushiSkinGlyph(FushiIcons.close),
                       label: Text(t.music_visualizer_ai_theme_clear),
                     ),
                   ),

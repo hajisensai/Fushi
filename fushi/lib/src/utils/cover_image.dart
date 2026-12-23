@@ -49,6 +49,19 @@ ImageProvider resizedFileImage(
       : ResizeImage(FileImage(file), width: width, allowUpscaling: false);
 }
 
+/// 把一张来路不明的封面换成按 [width] 解码：封面多半已包过一层 [ResizeImage]，而它
+/// 不能嵌套（内层断言 `getTargetSize == null`，图直接加载失败），所以先剥掉再包；
+/// [AvifFileImage] 自带宽度上限，换掉上限即可。
+ImageProvider redecodedImage(ImageProvider source, {required int width}) {
+  ImageProvider base = source;
+  while (base is ResizeImage) {
+    base = base.imageProvider;
+  }
+  return base is AvifFileImage
+      ? AvifFileImage(base.file, maxWidth: width)
+      : ResizeImage(base, width: width, allowUpscaling: false);
+}
+
 /// 本进程里 [resizedFileImage] 出现过的全部解码宽度（含默认 720）。
 ///
 /// 同一路径按不同宽度取图（作品详情页背景 1280 / logo 640、库页 720、迷你条 144……）

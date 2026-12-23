@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/utils/components/fushi_swipe_action_row.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
 import 'package:fushi_engine/foundation/engine_paths.dart' show appScratchPath;
@@ -2158,16 +2159,17 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
     final String key = _itemKey(item);
     final bool playingThis = _playingItemKey == key;
 
-    return Dismissible(
-      key: Key(key),
-      direction: DismissDirection.endToStart,
+    return FushiSwipeActionRow(
+      rowKey: Key(key),
+      icon: FushiIcons.delete,
+      label: t.dialog_delete,
       // M3E 滑动删除底：errorContainer 圆角块（与行高亮同形），Apple 系统红。
       background: const FushiSwipeActionBackground(
         icon: FushiIcons.delete,
         destructive: true,
         borderRadius: FushiM3eShape.smallRadius,
       ),
-      confirmDismiss: (_) async {
+      confirm: () async {
         final String message = item.text ?? '';
         return await showAppDialog<bool>(
               context: context,
@@ -2178,7 +2180,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
             ) ??
             false;
       },
-      onDismissed: (_) => _deleteItem(item),
+      onAction: () => _deleteItem(item),
       child: GamepadLongPressActions(
         // Gamepad: hold-A opens the same item menu a mouse long-press does.
         onLongPress: () => _showItemDialog(item),

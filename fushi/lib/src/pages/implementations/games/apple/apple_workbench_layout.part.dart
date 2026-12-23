@@ -305,40 +305,6 @@ class _AppleStatusDot extends StatelessWidget {
   }
 }
 
-/// 系统色胶囊（会话阶段签）：淡底 + 同色字，不整块着色。
-class _AppleStatusCapsule extends StatelessWidget {
-  const _AppleStatusCapsule({
-    required this.label,
-    required this.color,
-    super.key,
-  });
-
-  final String label;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
-    return DecoratedBox(
-      decoration: ShapeDecoration(
-        color: color.withValues(alpha: 0.16),
-        shape: const StadiumBorder(),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-        child: Text(
-          label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: metrics
-              .footnoteStyle(context)
-              .copyWith(color: color, fontWeight: FontWeight.w600),
-        ),
-      ),
-    );
-  }
-}
-
 /// 会话阶段对应的系统色（错误 / 降级·等线程 / 监听中 / 空闲）。
 Color _appleSessionToneColor(BuildContext context, FushiTagTone tone) {
   final FushiAppleColors apple = appleColorsOf(context);

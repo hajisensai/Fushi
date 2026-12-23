@@ -61,7 +61,7 @@ void main() {
       compact,
       contains(
         'doubleget_videoButtonBarHeight=>'
-        '_chromeSkin.buttonBarHeightBase*_videoUiScale;',
+        '_chromeSkin.buttonBarHeightBase(this)*_videoUiScale;',
       ),
       reason: 'button bar height must follow appUiScale (TODO-067)',
     );
@@ -142,7 +142,7 @@ void main() {
       greaterThanOrEqualTo(10),
       reason: 'all top/bottom control buttons should share one icon size',
     );
-    // media_kit 按钮壳里的播放键（Apple，桌面 / 移动两种壳）同取一个尺寸源。
+    // Apple 播放键（桌面 / 移动）同取一个尺寸源。
     final int playStart = source.indexOf('Widget _applePlayPauseButton(');
     expect(playStart, isNonNegative);
     final String play = source.substring(
@@ -150,11 +150,9 @@ void main() {
       source.indexOf('\n  }\n', playStart),
     );
     expect(play, contains('final double size = _videoPlayPauseIconSize;'));
-    expect(
-      'iconSize: size'.allMatches(play).length,
-      2,
-      reason: 'desktop and mobile play buttons should use the same size',
-    );
+    // 桌面 / 移动共用一颗玻璃按钮，字形与点按区都从这一个尺寸推出。
+    expect('size: size'.allMatches(play).length, 1);
+    expect(play, contains('_appleButtonExtent(size, desktop: desktop)'));
     expect(source, isNot(contains('iconSize: 32')));
     expect(source, isNot(contains('iconSize: 36')));
     expect(

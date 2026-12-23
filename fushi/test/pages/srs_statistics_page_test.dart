@@ -6,6 +6,7 @@
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/utils/components/fushi_dropdown.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
@@ -377,7 +378,8 @@ void main() {
               'srs-stats-deck-',
             ),
       ),
-      matching: find.byType(DropdownMenu<String>),
+      matching: find.byType(FushiDropdown<String>),
+      matchRoot: true,
     );
     expect(deck, findsOneWidget);
     await tester.ensureVisible(deck);

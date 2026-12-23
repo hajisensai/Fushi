@@ -1927,6 +1927,8 @@ class _FushiFloatingChromeBarState extends State<FushiFloatingChromeBar> {
     final double page = FushiDesignTokens.of(context).spacing.page;
     final TextStyle titleStyle = apple
         ? fushiAppleNavTitleStyle(context, compact: compact)
+        : switchHeadline
+        ? fushiMastheadHeadlineStyle(context)
         : fushiMastheadTitleStyle(context, compact: compact);
     // 标题形态的一级切换：盒高与基线由选中项（最大的那一项）决定。
     final TextStyle switchStyle = switchHeadline

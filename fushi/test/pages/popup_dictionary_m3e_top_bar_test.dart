@@ -276,7 +276,10 @@ void main() {
       ),
     );
     final DecoratedBox box = tester.widget<DecoratedBox>(
-      find.ancestor(of: find.text('こ'), matching: find.byType(DecoratedBox)),
+      // 最近的一层；再往外是页面转场层自己的。
+      find
+          .ancestor(of: find.text('こ'), matching: find.byType(DecoratedBox))
+          .first,
     );
     expect(
       (box.decoration as BoxDecoration).color,

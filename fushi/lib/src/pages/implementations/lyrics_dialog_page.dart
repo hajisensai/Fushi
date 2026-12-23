@@ -8,6 +8,8 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_scrollbar.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show SettingsFieldGroup;
 
 /// Used by the Reader Lyrics Source.
 class LyricsDialogPage extends BasePage {
@@ -90,17 +92,15 @@ class _LyricsDialogPageState extends BasePageState<LyricsDialogPage> {
   List<Widget> get actions => [buildSearchButton()];
 
   Widget buildContent() {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-
     return FushiScrollbar(
       controller: _contentScrollController,
       child: SingleChildScrollView(
         controller: _contentScrollController,
         child: SizedBox(
           width: desktopDialogContentWidth(MediaQuery.sizeOf(context).width),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
+          child: SettingsFieldGroup(
+            bottomSpacing: 0,
+            fields: <Widget>[
               FushiTextField(
                 autofocus: true,
                 controller: _titleController,
@@ -112,7 +112,6 @@ class _LyricsDialogPageState extends BasePageState<LyricsDialogPage> {
                   icon: FushiIcons.close,
                 ),
               ),
-              SizedBox(height: tokens.spacing.gap),
               FushiTextField(
                 controller: _artistController,
                 labelText: t.lyrics_artist,

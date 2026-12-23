@@ -1,10 +1,10 @@
 import 'dart:async';
 
+import 'package:fushi/src/utils/components/fushi_dialog_color_picker.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_colorpicker/flutter_colorpicker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/media/nsfw/media_nsfw_cover.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
@@ -2908,7 +2908,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                       0.0,
                       MediaQuery.of(layoutContext).size.width - 64,
                     );
-                    return ColorPicker(
+                    return FushiColorPicker(
                       pickerColor: current,
                       onColorChanged: (Color c) {
                         // 强制不透明（也保证非哨兵 0）。
@@ -2918,13 +2918,8 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                         setState(() {});
                         widget.onStyleChanged?.call();
                       },
-                      portraitOnly: true,
-                      colorPickerWidth: pickerWidth,
-                      pickerAreaHeightPercent: 0.5,
-                      enableAlpha: false,
-                      displayThumbColor: true,
-                      hexInputBar: true,
-                      labelTypes: const <ColorLabelType>[],
+                      paletteWidth: pickerWidth,
+                      paletteHeight: pickerWidth * 0.5,
                     );
                   },
             )
@@ -2974,7 +2969,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                       0.0,
                       MediaQuery.of(layoutContext).size.width - 64,
                     );
-                    return ColorPicker(
+                    return FushiColorPicker(
                       pickerColor: current,
                       onColorChanged: (Color c) {
                         // 强制不透明（文字色透明无意义；也保证非哨兵 0）。
@@ -2985,13 +2980,8 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                         setState(() {});
                         widget.onStyleChanged?.call();
                       },
-                      portraitOnly: true,
-                      colorPickerWidth: pickerWidth,
-                      pickerAreaHeightPercent: 0.5,
-                      enableAlpha: false,
-                      displayThumbColor: true,
-                      hexInputBar: true,
-                      labelTypes: const <ColorLabelType>[],
+                      paletteWidth: pickerWidth,
+                      paletteHeight: pickerWidth * 0.5,
                     );
                   },
             )
@@ -3153,7 +3143,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                       0.0,
                       MediaQuery.of(layoutContext).size.width - 64,
                     );
-                    return ColorPicker(
+                    return FushiColorPicker(
                       pickerColor: current,
                       onColorChanged: (Color c) {
                         _src.setAudioHighlightTextColor(
@@ -3162,13 +3152,8 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                         setState(() {});
                         widget.onStyleChanged?.call();
                       },
-                      portraitOnly: true,
-                      colorPickerWidth: pickerWidth,
-                      pickerAreaHeightPercent: 0.5,
-                      enableAlpha: false,
-                      displayThumbColor: true,
-                      hexInputBar: true,
-                      labelTypes: const <ColorLabelType>[],
+                      paletteWidth: pickerWidth,
+                      paletteHeight: pickerWidth * 0.5,
                     );
                   },
             )
@@ -3347,39 +3332,52 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
   }) {
     final ThemeData theme = Theme.of(context);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final Widget button = InkWell(
-      key: key,
-      onTap: onTap,
-      // Under FushiFocusRoot the registered FushiActivatableFocusTarget below
-      // is the single focus stop; keep the InkWell ripple for mouse/touch but
-      // stop it grabbing a competing, unregistered focus node.
-      canRequestFocus: FushiFocusRoot.maybeControllerOf(context) == null,
-      borderRadius: tokens.radii.controlRadius,
-      child: Padding(
-        padding: EdgeInsets.symmetric(
-          horizontal: tokens.spacing.gap + tokens.spacing.gap / 2,
-          vertical: tokens.spacing.gap * 0.75,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            FushiIcon(icon, size: 20, color: theme.colorScheme.onSurface),
-            SizedBox(height: tokens.spacing.gap / 2),
-            Text(
-              label,
-              style: theme.textTheme.labelSmall,
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
+    final Widget content = Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: tokens.spacing.gap + tokens.spacing.gap / 2,
+        vertical: tokens.spacing.gap * 0.75,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          FushiIcon(icon, size: 20, color: theme.colorScheme.onSurface),
+          SizedBox(height: tokens.spacing.gap / 2),
+          Text(
+            label,
+            style: theme.textTheme.labelSmall,
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      ),
+    );
+    // Under FushiFocusRoot the registered FushiActivatableFocusTarget below
+    // is the single focus stop; keep the press feedback for mouse/touch but
+    // stop it grabbing a competing, unregistered focus node.
+    final bool focusRoot = FushiFocusRoot.maybeControllerOf(context) != null;
+    final Widget button = FushiSkinSwitch(
+      material: (_) => InkWell(
+        key: key,
+        onTap: onTap,
+        canRequestFocus: !focusRoot,
+        borderRadius: tokens.radii.controlRadius,
+        child: content,
+      ),
+      apple: (_) => ExcludeFocus(
+        excluding: focusRoot,
+        child: FushiPlainButton(
+          key: key,
+          onPressed: onTap,
+          borderRadius: tokens.radii.controlRadius,
+          child: content,
         ),
       ),
     );
     // A bare InkWell is invisible to the directional focus controller (it walks
     // only registered targets), so the whole action strip was skipped. Register
     // each button as a single focus stop that A/Enter activates.
-    if (FushiFocusRoot.maybeControllerOf(context) == null) return button;
+    if (!focusRoot) return button;
     return FushiActivatableFocusTarget(
       focusIdPrefix: 'reader-action',
       onTap: onTap,

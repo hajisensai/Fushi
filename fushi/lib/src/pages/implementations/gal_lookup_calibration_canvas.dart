@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/adaptive/fushi_drag_back_gesture.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/lookup/gal_lookup_calibration_preview.dart';
 import 'package:fushi/src/lookup/gal_lookup_surface_profile.dart';
@@ -15,7 +16,8 @@ enum GalCalibrationEditMode { region, points, pan }
 enum _GridDragKind { cellAdvance, specialCharacterAdvance }
 
 /// Edits screenshot coordinates only. Zoom never changes stored coordinates.
-class GalLookupCalibrationCanvas extends StatefulWidget {
+class GalLookupCalibrationCanvas extends StatefulWidget
+    implements FushiOwnsHorizontalDrag {
   const GalLookupCalibrationCanvas({
     required this.pngBytes,
     required this.client,

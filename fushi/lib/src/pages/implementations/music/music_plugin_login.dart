@@ -37,6 +37,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show SettingsFieldGroup;
 
 /// 交给插件的平台名（契约 `login({op:'methods', platform})`）。
 String musicPluginHostPlatform() {
@@ -465,16 +467,22 @@ class _MusicPluginLoginPageState extends State<_MusicPluginLoginPageBody> {
     return <Widget>[
       if (c.message != null)
         Text(c.message!, style: context.fushiType.bodyMedium),
-      for (final MusicPluginLoginField f in c.fields)
-        FushiTextField(
-          key: ValueKey<String>('music_plugin_login_field_${f.id}'),
-          controller: _fields[f.id],
-          labelText: f.label,
-          hintText: f.placeholder,
-          obscureText: f.secret && !f.multiline,
-          minLines: f.multiline ? 3 : 1,
-          maxLines: f.multiline ? 6 : 1,
-          enabled: !_busy,
+      if (c.fields.isNotEmpty)
+        SettingsFieldGroup(
+          bottomSpacing: 0,
+          fields: <Widget>[
+            for (final MusicPluginLoginField f in c.fields)
+              FushiTextField(
+                key: ValueKey<String>('music_plugin_login_field_${f.id}'),
+                controller: _fields[f.id],
+                labelText: f.label,
+                hintText: f.placeholder,
+                obscureText: f.secret && !f.multiline,
+                minLines: f.multiline ? 3 : 1,
+                maxLines: f.multiline ? 6 : 1,
+                enabled: !_busy,
+              ),
+          ],
         ),
       Wrap(
         spacing: tokens.spacing.gap,

@@ -50,6 +50,7 @@ import 'package:fushi_engine/srs/srs_fushi_card_native_media.dart'
 import 'package:fushi_engine/srs/srs_rwkv_service.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 
+import 'package:fushi/src/utils/adaptive/fushi_drag_back_gesture.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/anki/card_source_origin.dart'
     show cardSourceKindIcon, cardSourceLinkOfFields;
@@ -197,7 +198,8 @@ enum _CardAction {
   final ShortcutAction shortcut;
 }
 
-class SrsReviewPage extends ConsumerStatefulWidget {
+class SrsReviewPage extends ConsumerStatefulWidget
+    implements FushiOwnsHorizontalDrag {
   const SrsReviewPage({
     super.key,
     required this.deckId,

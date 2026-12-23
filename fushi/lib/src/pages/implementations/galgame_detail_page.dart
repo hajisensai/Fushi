@@ -48,8 +48,6 @@ import 'package:fushi/src/pages/implementations/games_library_page.dart'
 import 'package:fushi/src/pages/implementations/tag_filter_sheet.dart'
     show allTagsProvider, filteredGameIdsProvider, gameTagMapProvider;
 import 'package:fushi/src/mining/gal_mining_settings.dart';
-import 'package:fushi/src/pages/implementations/games/galgame_detail_route.dart'
-    show galgameCoverFlightShuttle, galgameCoverHeroTag;
 import 'package:fushi/src/pages/implementations/galgame_mining_overrides_section.dart';
 import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/pages/implementations/stat_charts.dart';
@@ -109,7 +107,6 @@ class GalgameDetailPage extends ConsumerStatefulWidget {
     super.key,
     this.initialTab = 0,
     this.onLaunch,
-    this.coverHeroTag,
   });
 
   /// `galgames.id`。
@@ -120,11 +117,6 @@ class GalgameDetailPage extends ConsumerStatefulWidget {
 
   /// 启动游戏（null = 不显示启动按钮，如非 Windows 或独立打开）。
   final VoidCallback? onLaunch;
-
-  /// 非 null = 封面挂同 tag 的 [Hero]，与发起放大的游戏首页首块封面配对飞行
-  /// （[galgameCoverHeroTag]，GA24）。别处打开详情不传：首页常驻在 IndexedStack
-  /// 里，藏着的首块封面也会被 HeroController 收集，不传才不会凭空飞一段。
-  final String? coverHeroTag;
 
   @override
   ConsumerState<GalgameDetailPage> createState() => _GalgameDetailPageState();
@@ -1116,17 +1108,9 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
       backgroundColor: FushiDesignTokens.of(context).surfaces.overlay,
     );
     final String? cover = game.coverPath;
-    final Widget art =
-        cover != null && cover.isNotEmpty && File(cover).existsSync()
+    return cover != null && cover.isNotEmpty && File(cover).existsSync()
         ? ShelfFileCover(path: cover, placeholder: placeholder)
         : placeholder;
-    final String? heroTag = widget.coverHeroTag;
-    if (heroTag == null) return art;
-    return Hero(
-      tag: heroTag,
-      flightShuttleBuilder: galgameCoverFlightShuttle,
-      child: art,
-    );
   }
 
   // ── 统计 tab ───────────────────────────────────────────────────────────

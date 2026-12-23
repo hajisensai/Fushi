@@ -1,3 +1,4 @@
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
@@ -63,8 +64,8 @@ class FushiOptionSelectionPage<T> extends StatelessWidget {
     // other entry is a plain tappable row. No navigation chevron — tapping an
     // option pops this page with its value, it does not drill into a subpage,
     // so a `chevron_right` would falsely imply a deeper level.
-    // Apple 选择列表：行尾是强调色细对勾（iOS 设置的单选口径）。
-    final bool apple = isGlassDesign(context);
+    // Apple / Fushi 选择列表：行尾是强调色细对勾（iOS 设置的单选口径）。
+    final bool apple = usesAppleContentLayer(context);
     final List<Widget> rows = options.map((FushiOptionSelectionOption<T> o) {
       final bool isSelected = o.value == selected;
       return AdaptiveSettingsRow(
@@ -73,7 +74,7 @@ class FushiOptionSelectionPage<T> extends StatelessWidget {
             ? null
             : apple
             ? const FushiAppleCheckmark()
-            : FushiIcon(Icons.check, color: scheme.primary),
+            : FushiIcon(FushiIcons.check, color: scheme.primary),
         onTap: isSelected ? null : () => Navigator.pop(context, o.value),
       );
     }).toList();

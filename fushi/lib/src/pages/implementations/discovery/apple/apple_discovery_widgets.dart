@@ -24,6 +24,10 @@ import 'package:fushi/src/utils/components/fushi_generated_cover.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
+import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart'
+    show FushiButtonSize;
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
+    show FushiTextButton;
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
@@ -154,7 +158,11 @@ class AppleDiscoverySourceRow extends StatelessWidget {
     final Widget tail =
         trailing ??
         (failed && retry != null
-            ? _AppleTextAction(label: t.retry, onTap: retry)
+            ? FushiTextButton(
+                size: FushiButtonSize.s,
+                onPressed: retry,
+                child: Text(t.retry),
+              )
             : const FushiAppleChevron());
     return FushiPressScale(
       child: AdaptiveSettingsRow(
@@ -213,38 +221,6 @@ class AppleDiscoveryAddSourceRow extends StatelessWidget {
           ),
         ),
         onTap: onTap,
-      ),
-    );
-  }
-}
-
-/// 行尾的强调色文字动作（「重试」）：命中区撑满行高、不自成焦点停靠点（行本身
-/// 可聚焦，Enter 走行的 onTap）。
-class _AppleTextAction extends StatelessWidget {
-  const _AppleTextAction({required this.label, required this.onTap});
-
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
-    return Semantics(
-      button: true,
-      child: FushiPressScale(
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-            child: Text(
-              label,
-              style: metrics
-                  .titleStyle(context)
-                  .copyWith(color: appleColorsOf(context).accent),
-            ),
-          ),
-        ),
       ),
     );
   }

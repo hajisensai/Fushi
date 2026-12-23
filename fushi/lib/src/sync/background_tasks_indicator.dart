@@ -14,11 +14,15 @@ import 'package:fushi/src/sync/sync_failure_ui.dart';
 import 'package:fushi/src/sync/sync_progress.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_expressive_progress.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
+    show FushiAppleRow;
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
+import 'package:fushi/src/utils/components/apple/apple_radii.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
@@ -467,6 +471,35 @@ class _BackgroundTaskRowState extends State<_BackgroundTaskRow>
     final ThemeData theme = Theme.of(context);
     final FushiMotionScheme motion = context.fushiMotion;
     final String label = t.sync_task_errors_count(count: task.failureCount);
+    final Widget content = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 48),
+      child: Padding(
+        padding: const EdgeInsetsDirectional.only(start: 32, end: 8),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            FushiIcon(
+              FushiIcons.warning,
+              size: 16,
+              color: theme.colorScheme.error,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: context.fushiType.labelLarge.copyWith(
+                color: theme.colorScheme.error,
+              ),
+            ),
+            const SizedBox(width: 4),
+            FushiIcon(
+              _errorsExpanded ? FushiIcons.expandLess : FushiIcons.expandMore,
+              size: 18,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ],
+        ),
+      ),
+    );
     return FushiAnimatedSize(
       duration: fushiMotionDuration(context, FushiMotion.medium),
       curve: motion.spatialDefault.curve,
@@ -477,47 +510,26 @@ class _BackgroundTaskRowState extends State<_BackgroundTaskRow>
           Align(
             alignment: AlignmentDirectional.centerStart,
             child: FushiPressScale(
-              child: Semantics(
-                button: true,
-                expanded: _errorsExpanded,
-                child: InkWell(
-                  key: ValueKey<String>('background-task-errors-${task.id}'),
-                  borderRadius: FushiM3eShape.smallRadius,
-                  onTap: () =>
-                      setState(() => _errorsExpanded = !_errorsExpanded),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 48),
-                    child: Padding(
-                      padding: const EdgeInsetsDirectional.only(
-                        start: 32,
-                        end: 8,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          FushiIcon(
-                            FushiIcons.warning,
-                            size: 16,
-                            color: theme.colorScheme.error,
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            label,
-                            style: context.fushiType.labelLarge.copyWith(
-                              color: theme.colorScheme.error,
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          FushiIcon(
-                            _errorsExpanded
-                                ? FushiIcons.expandLess
-                                : FushiIcons.expandMore,
-                            size: 18,
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ],
-                      ),
-                    ),
+              child: FushiSkinSwitch(
+                material: (BuildContext context) => Semantics(
+                  button: true,
+                  expanded: _errorsExpanded,
+                  child: InkWell(
+                    key: ValueKey<String>('background-task-errors-${task.id}'),
+                    borderRadius: FushiM3eShape.smallRadius,
+                    onTap: () =>
+                        setState(() => _errorsExpanded = !_errorsExpanded),
+                    child: content,
+                  ),
+                ),
+                apple: (BuildContext context) => Semantics(
+                  expanded: _errorsExpanded,
+                  child: FushiAppleRow(
+                    key: ValueKey<String>('background-task-errors-${task.id}'),
+                    borderRadius: FushiAppleRadii.of(context).highlightRadius,
+                    onTap: () =>
+                        setState(() => _errorsExpanded = !_errorsExpanded),
+                    child: content,
                   ),
                 ),
               ),

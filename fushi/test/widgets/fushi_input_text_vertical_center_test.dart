@@ -9,6 +9,7 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoTextField;
 import 'package:material_ui/material_ui.dart';
 
 // 公共输入框 / 搜索框的文字竖直居中（用户 2026-11-24：「无论 Material 还是
@@ -165,7 +166,8 @@ Future<void> _pump(
               // tertiaryFill）才按真机那样合成在页面上，而不是合成在透明上。
               child: Builder(
                 builder: (BuildContext context) => ColoredBox(
-                  color: Theme.of(context).scaffoldBackgroundColor,
+                  // 不用 scaffoldBackgroundColor：Fushi 的是透明的（底下垫着氛围光）。
+                  color: Theme.of(context).colorScheme.surface,
                   child: Padding(
                     padding: const EdgeInsets.all(8),
                     child: SizedBox(width: 420, child: c.build(controller)),
@@ -181,7 +183,7 @@ Future<void> _pump(
   await tester.pumpAndSettle();
 }
 
-/// 可见框：M3E 是 InputDecorator（填充 / 边框画在它的容器上），紧凑搜索行
+/// 可见框：Fushi 是 CupertinoTextField（填充 / 边框画在它身上），紧凑搜索行
 /// 是外面那张 44 高的卡；Apple 是实色壳（第一个 AnimatedContainer）。
 Rect _shell(WidgetTester tester, _Mode mode, _Case c) {
   if (_apple(mode)) {
@@ -191,7 +193,7 @@ Rect _shell(WidgetTester tester, _Mode mode, _Case c) {
     return tester.getRect(
       find
           .ancestor(
-            of: find.byType(TextField),
+            of: find.byType(CupertinoTextField),
             matching: find.byWidgetPredicate(
               (Widget w) => w is SizedBox && w.height == 44,
             ),
@@ -199,7 +201,7 @@ Rect _shell(WidgetTester tester, _Mode mode, _Case c) {
           .first,
     );
   }
-  return tester.getRect(find.byType(InputDecorator).first);
+  return tester.getRect(find.byType(CupertinoTextField).first);
 }
 
 /// 文字所在的行盒（占位符的 RenderParagraph / 正文的 RenderEditable）。

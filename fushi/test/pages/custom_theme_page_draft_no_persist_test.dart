@@ -94,6 +94,9 @@ class _RecordingAppModelTheme extends Fake implements ThemeNotifier {
   }
 
   @override
+  Color get systemThemeSwatchColor => const Color(0xFF3366CC);
+
+  @override
   String get appThemeKey => _app._themeKey;
 
   @override

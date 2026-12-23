@@ -1,6 +1,9 @@
 {
   "home_activity": "活动",
   "home_activity_empty": "暂无活动记录",
+  "home_ai_agent_example_cards": "把今天收藏的句子做成卡片",
+  "home_ai_agent_example_next": "从书架里挑一本接着读的",
+  "home_ai_agent_example_week": "我这周学了什么？",
   "home_continue": "继续",
   "home_continue_empty": "还没有可以继续的内容",
   "home_continue_episode": "第 $n 集",
@@ -118,6 +121,8 @@
   "home_widget_resize": "调整尺寸",
   "home_widget_restore_default": "恢复默认",
   "home_widget_search_hint": "搜索小组件",
+  "home_widget_size_auto": "自动（按空间变大变小）",
+  "home_widget_size_auto_active": "正在自动调整大小",
   "home_widget_size_range": "可调范围 $min – $max",
   "home_yesterday": "昨天"
 }

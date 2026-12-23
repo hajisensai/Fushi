@@ -14,7 +14,7 @@ import 'package:fushi/src/utils/adaptive/nav_overflow/nav_mode_strip_bar.dart';
 /// 2026-10-30 起 MD3 与 Apple 两套胶囊都接，见 [NavOverflowPalette]）。
 ///
 /// 胶囊底色、圆角、投影、随滚动收起、右侧 FAB / 查词圆钮都仍由宿主
-/// （MD3 `_MaterialFloatingBar` / Apple `_GlassTabCapsule`）画；原型只负责
+/// （MD3 `_MaterialFloatingBar` / Apple `_AppleNavOverflowCapsule`）画；原型只负责
 /// 胶囊里的这一排（[width] × [height]），需要冒出胶囊的部分（转盘）用
 /// [OverlayPortal] 画到上层。
 class NavOverflowSpec {

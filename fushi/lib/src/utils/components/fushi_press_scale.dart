@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart'
     show kPressTimeout, kPrimaryButton, kTouchSlop;
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/components/fushi_elastic_press.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 
 /// 按压反馈：手指 / 鼠标按下时内容轻微缩小，松手以 M3E spatial fast 弹簧
@@ -132,6 +133,9 @@ class _FushiPressScaleState extends State<FushiPressScale>
   void _onDown(PointerDownEvent event) {
     // 只认主键：右键 / 中键是菜单与平移，不是「按下这张卡」。
     if (event.buttons != kPrimaryButton) return;
+    // 里面的按钮自己会鼓起（Fushi 设计）：再缩一层就互相抵消了。命中由深到浅派发，
+    // 到这里时内层已经登记。
+    if (FushiElasticPress.claims(event.pointer)) return;
     final FushiSpringSpec spring = context.fushiMotion.spatialFast;
     _downPosition = event.position;
     _releaseSpring = spring;

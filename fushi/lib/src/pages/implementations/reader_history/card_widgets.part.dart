@@ -1,30 +1,21 @@
 // GENERATED-NOTE: extracted from reader_fushi_history_page.dart (TODO-587).
 part of '../reader_fushi_history_page.dart';
 
-/// 书架封面图按高度等比缩放、保持封面原始比例（永不变形）。
+/// 书架封面图铺满书皮：等比缩放（永不变形）、居中，比书形更窄的封面上下各裁一点。
 ///
-/// TODO-480 曾把这里从 [BoxFit.fitHeight] 改成 [BoxFit.cover] 以「占满卡片、消除
-/// 留白」，但封面区域宽高比在 TODO-455 把书名移到下方 40px footer 后已经不再等于
-/// 封面图比例（封面区被压扁成更宽矮的形状），`cover` 会放大裁切，封面构图被截掉
-/// 上/下，肉眼读作「封面被压缩变形」。书架封面诉求是按比例正常显示（TODO-552），
-/// 故改回 `fitHeight`：按封面区高度等比缩放、保持比例，两侧溢出由外层 `ClipRect`
-/// 裁掉，封面竖向全貌完整不变形。
-BoxFit get _bookCardCoverFit => BoxFit.fitHeight;
+/// 封面区恒为书封比例（[shelfBookCellAspectRatio]，1:1.42），常见的 2:3 封面上下合计
+/// 只裁约 5%。此前是 [BoxFit.fitHeight]：那时封面区比书封扁（TODO-552），铺满会裁掉
+/// 一大截；现在它只会让窄封面两侧露出书皮衬底（用户 2026-12-23「不要裸露」）。
+BoxFit get _bookCardCoverFit => BoxFit.cover;
 
 /// Book / audiobook / SRT / remote shelf card slot aspect ratio (width / height).
 ///
-/// TODO-786 是 TODO-552 「封面不裁切」决策的延续，同向而非回退：TODO-552 改回
-/// [BoxFit.fitHeight] 解决「封面被压缩变形」（不变形），但旧卡槽比例 [16/9-ish] 的
-/// 176/250≈0.704 比真实书封（≈2:3）宽，`fitHeight` 等比铺满高度后两侧露出明显白带
-/// （TODO-786 用户报「封面两侧露白」）。这里把书类卡槽收窄到接近书封比例的
-/// 160/260≈0.6154，使 `fitHeight` 自然铺满卡槽、两侧残白收敛到几像素（不改 cover，
-/// 绝不触碰 TODO-552 的不裁切决策与其守卫的 cover 禁令）。
+/// 书类卡槽取接近书封的竖长比例，封面铺满时几乎不裁（TODO-786）。
 ///
 /// 2026-10-25 库页定版：封面下的文字块换成 [ShelfCardMeta]（标题两行 + 副行一行
 /// + 进度条，约 74px，随文字缩放），封面区要保持约 1:1.42 的竖长书封比例。按
 /// 三档网格宽度（150 / 180 / 210，卡内四边各让 12px）推算：封面高 = 1.42 × 内宽，
 /// 卡槽高 = 封面高 + 文字块 + 24，卡槽比例落在 0.55–0.58，取中间档 180 / 320。
-/// 文字块是固定像素，跨档仍有一两像素残差，由 fitHeight 两侧的衬底吸收。
 const double kShelfBookCardAspectRatio = 180 / 320;
 
 /// card domain methods extracted via part-of (TODO-587); shared private scope.
@@ -62,7 +53,6 @@ extension _ReaderHistoryCardWidgets on _ReaderFushiHistoryPageState {
       placeholder: MemoryImage(kTransparentImage),
       // BUG-959: 降采样解码，避免 EPUB 原始封面(常 1600×2400)整帧撑爆 ImageCache。
       image: resizedFileImage(File(coverPath)),
-      alignment: Alignment.topCenter,
       fit: _bookCardCoverFit,
     );
   }
@@ -99,9 +89,12 @@ extension _ReaderHistoryCardWidgets on _ReaderFushiHistoryPageState {
     final SelectionSlot? slot = selectionKey == null
         ? null
         : SelectionSlot.loose(selectionKey);
-    void handleTap() {
+    // 从封面放大打开、返回时缩回封面：[card] 是 [FushiZoomSource] 之下的
+    // context，打开前从它激活起点。
+    void handleTap(BuildContext card) {
+      void open() => FushiZoomSource.opener(card, onTap)();
       if (slot == null) {
-        onTap();
+        open();
         return;
       }
       if (_selectionMode) {
@@ -113,71 +106,81 @@ extension _ReaderHistoryCardWidgets on _ReaderFushiHistoryPageState {
         _enterSelectionWith(slot);
         return;
       }
-      onTap();
+      open();
     }
 
-    Widget interactiveCard = ContextMenuTrigger(
-      // 桌面端鼠标右键打开与长按相同的书籍上下文菜单（PC 用户惯例），多选态压制不变。
-      // 哪个鼠标键唤出由绑定表决定（默认右键），不再硬绑次按钮。多选态下参与勾选
-      // 的卡右键弹针对选中集的批量菜单（#3803）；不参与勾选的卡（slot == null）
-      // 右键让位，不弹与它无关的批量菜单。
-      onInvoke: contextMenuInvoker(
-        _selectionMode ? (slot == null ? null : _showBatchMenu) : onLongPress,
-      ),
-      child: Padding(
-        key: cardKey,
-        padding: EdgeInsets.all(
-          ShelfGridCellInset.of(context, tokens.spacing.rowVertical),
+    Widget buildInteractive(BuildContext card) {
+      final VoidCallback longPress = FushiZoomSource.opener(card, onLongPress);
+      Widget interactiveCard = ContextMenuTrigger(
+        // 桌面端鼠标右键打开与长按相同的书籍上下文菜单（PC 用户惯例），多选态压制不变。
+        // 哪个鼠标键唤出由绑定表决定（默认右键），不再硬绑次按钮。多选态下参与勾选
+        // 的卡右键弹针对选中集的批量菜单（#3803）；不参与勾选的卡（slot == null）
+        // 右键让位，不弹与它无关的批量菜单。
+        onInvoke: contextMenuInvoker(
+          _selectionMode ? (slot == null ? null : _showBatchMenu) : longPress,
         ),
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            canRequestFocus: false,
-            // 封面即卡片：状态层 / 水波与封面同圆角（[shelfCoverRadius]）。
-            borderRadius: shelfCoverRadius(context),
-            // 封面卡不画状态层 / 水波（2026-10-25）：悬停 / 按下的灰底会在
-            // 封面后面露出一块底板，反馈由 FushiHoverLift 与材质扫光负责。
-            overlayColor: const WidgetStatePropertyAll<Color>(
-              Colors.transparent,
-            ),
-            splashFactory: NoSplash.splashFactory,
-            onTap: handleTap,
-            // 未进入选择态时，触屏与桌面长按都保留上下文菜单；只有显式进入选择态后
-            // 才摘掉卡片识别器，让祖先 SelectionDragArea 接管长按扫选。
-            onLongPress: _selectionMode ? null : onLongPress,
-            child: AspectRatio(
-              aspectRatio: slotAspectRatio,
-              // 勾选圈与选中罩画在**封面上**（卡内 [ShelfCoverFrame] 读这一层），
-              // 不再连标题 footer 一起罩住整个卡槽。
-              child: ShelfCoverSelection(
-                selectionMode: _selectionMode && selectionKey != null,
-                selected: selected,
-                child: MediaNsfwCoverScope(target: nsfw, child: child),
+        child: Padding(
+          key: cardKey,
+          padding: EdgeInsets.all(
+            ShelfGridCellInset.of(context, tokens.spacing.rowVertical),
+          ),
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              canRequestFocus: false,
+              // 封面即卡片：状态层 / 水波与封面同圆角（[shelfCoverRadius]）。
+              borderRadius: shelfCoverRadius(context),
+              // 封面卡不画状态层 / 水波（2026-10-25）：悬停 / 按下的灰底会在
+              // 封面后面露出一块底板，反馈由 FushiHoverLift 与材质扫光负责。
+              overlayColor: const WidgetStatePropertyAll<Color>(
+                Colors.transparent,
+              ),
+              splashFactory: NoSplash.splashFactory,
+              onTap: () => handleTap(card),
+              // 未进入选择态时，触屏与桌面长按都保留上下文菜单；只有显式进入选择态后
+              // 才摘掉卡片识别器，让祖先 SelectionDragArea 接管长按扫选。
+              onLongPress: _selectionMode ? null : longPress,
+              child: AspectRatio(
+                aspectRatio: slotAspectRatio,
+                // 勾选圈与选中罩画在**封面上**（卡内 [ShelfCoverFrame] 读这一层），
+                // 不再连标题 footer 一起罩住整个卡槽。
+                child: ShelfCoverSelection(
+                  selectionMode: _selectionMode && selectionKey != null,
+                  selected: selected,
+                  child: MediaNsfwCoverScope(target: nsfw, child: child),
+                ),
               ),
             ),
           ),
         ),
-      ),
-    );
-    if (focusId != null && FushiFocusRoot.maybeControllerOf(context) != null) {
-      interactiveCard = Actions(
-        actions: <Type, Action<Intent>>{
-          ActivateIntent: CallbackAction<ActivateIntent>(
-            onInvoke: (_) {
-              handleTap();
-              return null;
-            },
-          ),
-        },
-        child: FushiFocusTarget(id: focusId, child: interactiveCard),
+      );
+      if (focusId != null &&
+          FushiFocusRoot.maybeControllerOf(context) != null) {
+        interactiveCard = Actions(
+          actions: <Type, Action<Intent>>{
+            ActivateIntent: CallbackAction<ActivateIntent>(
+              onInvoke: (_) {
+                handleTap(card);
+                return null;
+              },
+            ),
+          },
+          child: FushiFocusTarget(id: focusId, child: interactiveCard),
+        );
+      }
+      // Gamepad long-press (hold A) on the focused card invokes the same
+      // onLongPress as the mouse (book details / actions). In selection mode the
+      // long-press is disabled (tap toggles selection), so it's a pass-through.
+      return GamepadLongPressActions(
+        onLongPress: _selectionMode ? null : longPress,
+        child: interactiveCard,
       );
     }
-    // Gamepad long-press (hold A) on the focused card invokes the same
-    // onLongPress as the mouse (book details / actions). In selection mode the
-    // long-press is disabled (tap toggles selection), so it's a pass-through.
-    final Widget card = GamepadLongPressActions(
-      onLongPress: _selectionMode ? null : onLongPress,
-      child: interactiveCard,
+
+    final Widget card = FushiZoomSource(
+      id: focusId ?? selectionKey ?? cardKey,
+      borderRadius: shelfCoverRadius(context),
+      child: Builder(builder: buildInteractive),
     );
     // 悬停抬升：与游戏库 / 视频库同一个壳（内含墨水屏与「减弱动态效果」两处
     // 降级）。多选态关掉——那时卡片是勾选目标，跟指针放大只会干扰框选。

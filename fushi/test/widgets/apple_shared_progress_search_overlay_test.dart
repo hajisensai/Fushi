@@ -219,19 +219,19 @@ void main() {
       expect(find.text('Cancel'), findsOneWidget);
     });
 
-    testWidgets('MD3：仍是胶囊 + InkWell + 按压缩放', (WidgetTester tester) async {
+    testWidgets('Fushi：与 Apple 同一枚 iOS 搜索框，没有水波', (WidgetTester tester) async {
       await pumpAnchor(tester, glass: false);
       expect(
         find.descendant(
           of: find.byType(FushiSearchAnchor),
-          matching: find.byType(FushiPressScale),
+          matching: find.byType(FushiPlainButton),
         ),
         findsOneWidget,
       );
       expect(
         find.descendant(
           of: find.byType(FushiSearchAnchor),
-          matching: find.byType(FushiPlainButton),
+          matching: find.byType(InkWell),
         ),
         findsNothing,
       );

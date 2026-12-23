@@ -1,5 +1,8 @@
+import 'dart:math' as math;
+
 import 'package:fushi/src/utils/state_resource_scope.dart';
-import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoIcons, CupertinoListTileChevron;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart' show FushiFocusId;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -15,18 +18,28 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show
+        BadgePosition,
+        GlassBadge,
+        GlassContainer,
+        GlassDisclosureGroup,
+        GlassDivider,
+        GlassGroupedSection,
+        GlassListTile,
         GlassSurfaceStyle,
+        InheritedGlassSurfaceStyle,
         LiquidRoundedSuperellipse,
+        LiquidVerticalRoundedSuperellipse,
         SliverGlassGroupedSection;
 
 export 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 
 // 列表与容器族（ListTile / ExpansionTile / Divider / VerticalDivider / Card /
 // Badge）的「设计系统分派」包装：构造参数与 Material 原控件逐个同名同型（含
-// 命名构造器），调用点只改类名。MD3 下原样构造原控件；「玻璃」设计系统下按
-// Apple 26 的内容层规则渲染：列表行、卡片、分隔线都是**实色**（inset grouped
-// 的二级分组底 + 0.5px separator），不是玻璃——玻璃只给浮在内容上的导航与控件
-// 层。Badge 也是实色 systemRed 徽标。
+// 命名构造器），调用点只改类名。MD3 下原样构造原控件；Apple 下由
+// `liquid_glass_widgets` 的内容层组件渲染，一律取它们的 **solid** 表面——列表行
+// [GlassListTile]、折叠组 [GlassDisclosureGroup]、分隔线 [GlassDivider]、卡片
+// `GlassContainer.card`（库里 GlassCard 已弃用、转发到它）、分组
+// [GlassGroupedSection]、角标 [GlassBadge]。玻璃只给浮在内容上的导航与控件层。
 //
 // 命名：仓库已有共享组件 `FushiListTile`（fushi_list_tile.dart）、
 // `FushiDivider`（fushi_divider.dart）、`FushiCard` / `FushiBadge`
@@ -35,6 +48,14 @@ export 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 // [FushiBadgeControl]。
 
 // ─────────────────────── Apple 26 内容层原语 ───────────────────────
+
+/// Apple 分组里设置行的水平内边距 = [FushiAppleMetrics.rowHorizontal]，与分隔线、
+/// 分组标题、输入行同一个值（各取各的会让同组几行文字左右错开）。Fushi
+/// 设计的分组也用；墨水屏时 null（调用方用各自的默认）。
+double? settingsAppleRowInset(BuildContext context) =>
+    usesAppleContentLayer(context)
+    ? FushiAppleMetrics.of(context).rowHorizontal
+    : null;
 
 /// Apple 26 内容层（inset grouped 列表 / 卡片）的度量，按平台分两档：
 /// 触屏（iOS / Android）取 iOS 26 的 inset grouped 尺寸，桌面取 macOS 26 的
@@ -121,11 +142,16 @@ class FushiAppleMetrics {
   /// 行首图标尺寸。
   double get leadingIconSize => (desktop ? 18 : 22) * scale;
 
-  /// 行首图标与文字的间距。
-  double get leadingGap => (desktop ? 10 : 14) * scale;
-
-  /// 行尾 chevron 尺寸。
+  /// 行尾 chevron 尺寸（列表行以外、自己排版的地方用）。
   double get chevronSize => (desktop ? 13 : 15) * scale;
+
+  /// 行首件与文字的间距（[GlassListTile] 的定值）。
+  double get leadingGap => 12;
+
+  /// 行首件宽 [leadingWidth] 的列表行，文字起点距行左缘多远（分隔线缩进用）：
+  /// [GlassListTile] 的行首槽至少 28 宽，后接 [leadingGap]。
+  double textInset(double leadingWidth) =>
+      rowHorizontal + (leadingWidth < 28 ? 28 : leadingWidth) + leadingGap;
 
   /// 卡片 / 分组圆角：恒取 iOS 27 inset grouped 的 26（与屏幕圆角同心的胶囊感），
   /// 桌面档也不换成 macOS 的 10、不乘 [scale]——两套设计系统的分组卡 / 首页卡
@@ -189,6 +215,12 @@ bool fushiAppleUsesMacMetrics(BuildContext context) {
   return width == null || width >= kFushiAppleCompactMetricsWidth;
 }
 
+/// 选择类控件（开关 / 滑条 / 勾选 / 单选 / 分段）是否取 macOS 紧凑尺寸：只有 Apple
+/// 设计系统的桌面宽窗。Fushi 设计不分平台一律 iPhone 尺寸（用户「以 iPhone 为准」），
+/// 与它 36–40 高的按钮、胶囊放在一起才协调。
+bool fushiControlsUseMacMetrics(BuildContext context) =>
+    isGlassDesign(context) && fushiAppleUsesMacMetrics(context);
+
 /// macOS 档在非 Mac 桌面（Windows / Linux）上的统一放大系数。macOS 原生数值
 /// （正文 13、控件高 22–28、菜单行 24、列表行 40）是给 Mac Retina + SF 定的，
 /// Windows 上配 Segoe UI / 微软雅黑显得又小又挤（用户 2026-11-24 拍板：
@@ -226,19 +258,13 @@ class FushiAppleFormScope extends InheritedWidget {
 double fushiHairline(BuildContext context) =>
     1 / MediaQuery.devicePixelRatioOf(context);
 
-/// 可导航行的行尾 chevron（`CupertinoIcons.chevron_forward`，tertiaryLabel）。
+/// 可导航行的行尾 chevron：cupertino_ui 的 [CupertinoListTileChevron]（RTL 下
+/// 自动镜像）。
 class FushiAppleChevron extends StatelessWidget {
   const FushiAppleChevron({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
-    return FushiIcon(
-      CupertinoIcons.chevron_forward,
-      size: metrics.chevronSize,
-      color: appleColorsOf(context).tertiaryLabel,
-    );
-  }
+  Widget build(BuildContext context) => const CupertinoListTileChevron();
 }
 
 /// 选择型列表（单选 / 多选）选中项的行尾强调色对勾（iOS / macOS 菜单与设置
@@ -291,7 +317,8 @@ WidgetStateProperty<Color?> fushiMd3ContentStateLayer(ColorScheme cs) {
   });
 }
 
-/// Apple 26 的实色可点行：按下 = systemFill 高亮、桌面悬停 = tertiaryFill、
+/// 任意内容的 Apple 实色可点面（只管交互状态，不排版；列表行的排版由
+/// [GlassListTile] 做）：按下 = systemFill 高亮、桌面悬停 = tertiaryFill、
 /// 键盘 / 手柄焦点 = 强调色 2px 描边，选中 = [selectedBackground]（默认
 /// secondaryFill；导航列表传强调色实底，选择列表传透明、改用行尾对勾）。
 ///
@@ -299,6 +326,11 @@ WidgetStateProperty<Color?> fushiMd3ContentStateLayer(ColorScheme cs) {
 /// 手柄 A 经 [ActivateIntent] 触发 [onTap]；外层已有焦点目标（FushiFocusTarget）
 /// 的调用点传 `focusable: false`，避免一行两个停靠点。树结构恒定：focusable /
 /// enabled / selected 只改参数、不增删层，切换时行内子树（Switch 等）不重挂。
+///
+/// 不直接用库行的 onTap：[GlassListTile] 给了 onTap 就在内部自建一个关不掉、也
+/// 换不掉的焦点节点（没有 focusNode / autofocus / focusable / 禁用态 / 悬停 /
+/// 选中底），套在 FushiFocusTarget 里会变成一行两个停靠点；cupertino_ui 的
+/// CupertinoListTile 没有键盘焦点与长按，且最小高写死 44。
 class FushiAppleRow extends StatefulWidget {
   const FushiAppleRow({
     required this.child,
@@ -353,6 +385,11 @@ class _FushiAppleRowState extends State<FushiAppleRow> {
 
   bool get _interactive =>
       widget.enabled && (widget.onTap != null || widget.onLongPress != null);
+
+  void _setHovered(bool value) {
+    if (_hovered == value || !mounted) return;
+    setState(() => _hovered = value);
+  }
 
   void _setPressed(bool value) {
     if (_pressed == value || !mounted) return;
@@ -414,8 +451,19 @@ class _FushiAppleRowState extends State<FushiAppleRow> {
     // （onTap == null 时不挂 InkWell）同一口径。只看回调有无、不看 [enabled]：
     // 启用态切换不重挂行内容。
     if (widget.onTap == null && widget.onLongPress == null) return row;
+    // 焦点归外层管的行（[focusable] = false）同理不留焦点节点，只跟踪悬停。
+    if (!widget.focusable) {
+      return MouseRegion(
+        cursor: interactive
+            ? (widget.mouseCursor ?? SystemMouseCursors.click)
+            : MouseCursor.defer,
+        onEnter: (_) => _setHovered(true),
+        onExit: (_) => _setHovered(false),
+        child: row,
+      );
+    }
     return FocusableActionDetector(
-      enabled: widget.focusable && interactive && widget.onTap != null,
+      enabled: interactive && widget.onTap != null,
       focusNode: widget.focusNode,
       autofocus: widget.autofocus,
       onFocusChange: widget.onFocusChange,
@@ -424,9 +472,7 @@ class _FushiAppleRowState extends State<FushiAppleRow> {
           setState(() => _focusHighlight = value);
         }
       },
-      onShowHoverHighlight: (bool value) {
-        if (mounted && value != _hovered) setState(() => _hovered = value);
-      },
+      onShowHoverHighlight: _setHovered,
       mouseCursor: interactive
           ? (widget.mouseCursor ?? SystemMouseCursors.click)
           : MouseCursor.defer,
@@ -443,8 +489,12 @@ class _FushiAppleRowState extends State<FushiAppleRow> {
   }
 }
 
-/// Apple 的实色卡片 / 分组面：secondarySystemGroupedBackground、连续曲率圆角、
-/// 无描边无阴影。内部挂一个透明 [Material]，行内 InkWell 的墨水画在卡片上。
+/// Apple 的实色卡片 / 分组面：库的 `GlassContainer.card` solid 表面（连续曲率
+/// 圆角、无阴影、不走着色器），底色默认 secondarySystemGroupedBackground。
+///
+/// 卡内挂一个透明 [Material]，行内 InkWell 的墨水画在卡片上；并把
+/// [InheritedGlassSurfaceStyle] 还原成 glass——solid 卡会让里面没写明表面的库
+/// 按钮 / chip 全变实色，而本应用的控件表面由「玻璃画质」档位决定。
 class FushiAppleGroupSurface extends StatelessWidget {
   const FushiAppleGroupSurface({
     required this.child,
@@ -460,7 +510,8 @@ class FushiAppleGroupSurface extends StatelessWidget {
   /// null = secondaryGroupedBackground。
   final Color? color;
 
-  /// null = [FushiAppleMetrics.groupBorderRadius]。
+  /// null = [FushiAppleMetrics.groupBorderRadius]。库的形状只分上 / 下两档
+  /// 圆角，左右不同的取较大者。
   final BorderRadius? borderRadius;
   final BorderSide? side;
   final Clip clipBehavior;
@@ -469,60 +520,42 @@ class FushiAppleGroupSurface extends StatelessWidget {
   Widget build(BuildContext context) {
     final BorderRadius radius =
         borderRadius ?? FushiAppleMetrics.of(context).groupBorderRadius;
-    return Material(
+    return GlassContainer.card(
+      surfaceStyle: GlassSurfaceStyle.solid,
+      padding: EdgeInsets.zero,
       color: color ?? appleColorsOf(context).secondaryGroupedBackground,
-      shape: RoundedSuperellipseBorder(
-        borderRadius: radius,
+      shape: LiquidVerticalRoundedSuperellipse(
+        topRadius: math.max(radius.topLeft.x, radius.topRight.x),
+        bottomRadius: math.max(radius.bottomLeft.x, radius.bottomRight.x),
         side: side ?? BorderSide.none,
       ),
       clipBehavior: clipBehavior,
-      child: child,
+      child: InheritedGlassSurfaceStyle(
+        surfaceStyle: GlassSurfaceStyle.glass,
+        child: Material(type: MaterialType.transparency, child: child),
+      ),
     );
   }
 }
 
-/// 实色细分隔线（Apple separator，物理 1px）。
-class _AppleHairline extends StatelessWidget {
-  const _AppleHairline({
-    required this.extent,
-    required this.thickness,
-    required this.indent,
-    required this.endIndent,
-    required this.color,
-    this.vertical = false,
-  });
-
-  final double extent;
-  final double thickness;
-  final double indent;
-  final double endIndent;
-  final Color color;
-  final bool vertical;
-
-  @override
-  Widget build(BuildContext context) {
-    final Widget line = vertical
-        ? Container(
-            width: thickness,
-            margin: EdgeInsetsDirectional.only(top: indent, bottom: endIndent),
-            color: color,
-          )
-        : Container(
-            height: thickness,
-            margin: EdgeInsetsDirectional.only(start: indent, end: endIndent),
-            color: color,
-          );
-    return vertical
-        ? SizedBox(
-            width: extent,
-            child: Center(child: line),
-          )
-        : SizedBox(
-            height: extent,
-            child: Center(child: line),
-          );
-  }
-}
+/// [GlassListTile] 的行首件：保持自身尺寸居中（库的行首槽强制最小宽 28，直接放
+/// 会把色点 / 小徽章横向拉扁），图标尺寸与颜色取 app 的。
+Widget fushiGlassTileLeading({
+  required Widget child,
+  required Color color,
+  required double iconSize,
+  TextStyle? textStyle,
+}) => Center(
+  widthFactor: 1,
+  heightFactor: 1,
+  child: IconTheme.merge(
+    data: IconThemeData(color: color, size: iconSize),
+    child: DefaultTextStyle.merge(
+      style: (textStyle ?? const TextStyle()).copyWith(color: color),
+      child: child,
+    ),
+  ),
+);
 
 /// 分隔线粗细：调用点给的 ≤ 1 的值（MD3 的 0.5 / 1 细线）一律收成物理 1px，
 /// 只有显式更粗的（强调用）照给。
@@ -536,12 +569,12 @@ double _hairlineThickness(BuildContext context, double? requested) {
 
 /// [ListTile] 的设计系统分派版。
 ///
-/// 玻璃设计系统下是 iOS inset grouped 的**实色行**（[FushiAppleRow]，不是
-/// 玻璃）：最小高 44（桌面 38）、左右 16、标题 17 / 副标题 15（桌面 15 / 13）、
-/// 行首图标强调色、行尾附件 secondaryLabel；悬停 = tertiaryFill、按下 =
-/// systemFill；选中 = 行尾强调色对勾（选择型，默认），调用点给了
-/// selectedTileColor 时 = 整行铺该底色（导航型）；键盘 / 手柄焦点画强调色
-/// 描边。行自身是 Tab 停靠点，Enter / 手柄 A → ActivateIntent 触发 onTap。
+/// Apple 下是库的 [GlassListTile] 排版（行首件 / 标题 / 副标题 / 行尾件），外面
+/// 是 [FushiAppleRow] 的交互面：悬停 = tertiaryFill、按下 = systemFill；选中 =
+/// 行尾强调色对勾（选择型，默认），调用点给了 selectedTileColor 时 = 整行铺该
+/// 底色（导航型）；键盘 / 手柄焦点画强调色描边。行自身是 Tab 停靠点，Enter /
+/// 手柄 A → ActivateIntent 触发 onTap。行首 / 行尾件恒竖直居中，
+/// [titleAlignment] / [horizontalTitleGap] 只对 MD3 生效。
 ///
 /// MD3 下是原生 [ListTile]（形状 / 选中色由 listTileTheme 给：内缩 12 圆角
 /// 状态层、secondaryContainer 选中底 + onSecondaryContainer 前景），左右各
@@ -707,11 +740,9 @@ class _GlassListTileHost extends StatelessWidget {
     final FushiListTileControl c = config;
     final FushiAppleColors apple = appleColorsOf(context);
     final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
-    final ListTileThemeData tileTheme = ListTileTheme.of(context);
 
     final bool enabled = c.enabled;
     final bool selected = c.selected;
-    final bool threeLine = c.isThreeLine ?? tileTheme.isThreeLine ?? false;
     final Color disabled = apple.tertiaryLabel;
     // 选中态两种口径（与设置侧栏 / 菜单一致）：
     // - 调用点给了 selectedTileColor = 导航型（「当前位置」）：整行铺那个底色；
@@ -738,6 +769,7 @@ class _GlassListTileHost extends StatelessWidget {
     final Color trailingColor = !enabled
         ? disabled
         : (c.iconColor ?? apple.secondaryLabel);
+    final Widget? leading = c.leading;
     final Widget? trailingWidget = autoCheck
         ? const FushiAppleCheckmark()
         : c.trailing;
@@ -754,65 +786,6 @@ class _GlassListTileHost extends StatelessWidget {
         .titleStyle(context)
         .merge(c.leadingAndTrailingTextStyle)
         .copyWith(color: trailingColor);
-
-    final CrossAxisAlignment rowAlignment = switch (c.titleAlignment ??
-        tileTheme.titleAlignment) {
-      ListTileTitleAlignment.top => CrossAxisAlignment.start,
-      ListTileTitleAlignment.bottom => CrossAxisAlignment.end,
-      ListTileTitleAlignment.center => CrossAxisAlignment.center,
-      _ => threeLine ? CrossAxisAlignment.start : CrossAxisAlignment.center,
-    };
-
-    final Widget titleBlock = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisAlignment: MainAxisAlignment.center,
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        DefaultTextStyle(
-          style: titleStyle,
-          child: c.title ?? const SizedBox.shrink(),
-        ),
-        if (c.subtitle != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: DefaultTextStyle(style: subtitleStyle, child: c.subtitle!),
-          ),
-      ],
-    );
-    final Widget row = Row(
-      crossAxisAlignment: rowAlignment,
-      children: <Widget>[
-        if (c.leading != null) ...<Widget>[
-          ConstrainedBox(
-            constraints: BoxConstraints(
-              minWidth: c.minLeadingWidth ?? metrics.leadingIconSize + 2,
-            ),
-            child: IconTheme.merge(
-              data: IconThemeData(
-                color: leadingColor,
-                size: metrics.leadingIconSize,
-              ),
-              child: DefaultTextStyle.merge(
-                style: trailingStyle.copyWith(color: leadingColor),
-                child: c.leading!,
-              ),
-            ),
-          ),
-          SizedBox(width: c.horizontalTitleGap ?? metrics.leadingGap),
-        ],
-        Expanded(child: titleBlock),
-        if (trailingWidget != null) ...<Widget>[
-          const SizedBox(width: 8),
-          IconTheme.merge(
-            data: IconThemeData(color: trailingColor, size: 20),
-            child: DefaultTextStyle.merge(
-              style: trailingStyle,
-              child: trailingWidget,
-            ),
-          ),
-        ],
-      ],
-    );
 
     final EdgeInsetsGeometry padding =
         (c.contentPadding ??
@@ -845,7 +818,33 @@ class _GlassListTileHost extends StatelessWidget {
           : Colors.transparent,
       child: ConstrainedBox(
         constraints: BoxConstraints(minHeight: minHeight),
-        child: Padding(padding: padding, child: row),
+        child: GlassListTile(
+          contentPadding: padding,
+          titleStyle: titleStyle,
+          subtitleStyle: subtitleStyle,
+          leading: leading == null
+              ? null
+              : ConstrainedBox(
+                  constraints: BoxConstraints(minWidth: c.minLeadingWidth ?? 0),
+                  child: fushiGlassTileLeading(
+                    color: leadingColor,
+                    iconSize: metrics.leadingIconSize,
+                    textStyle: trailingStyle,
+                    child: leading,
+                  ),
+                ),
+          title: c.title ?? const SizedBox.shrink(),
+          subtitle: c.subtitle,
+          trailing: trailingWidget == null
+              ? null
+              : IconTheme.merge(
+                  data: IconThemeData(color: trailingColor),
+                  child: DefaultTextStyle.merge(
+                    style: trailingStyle,
+                    child: trailingWidget,
+                  ),
+                ),
+        ),
       ),
     );
   }
@@ -855,13 +854,12 @@ class _GlassListTileHost extends StatelessWidget {
 
 /// [ExpansionTile] 的设计系统分派版。
 ///
-/// 玻璃设计系统：表头是实色列表行（与 [FushiListTileControl] 同一套
-/// [FushiAppleRow] 渲染，Tab 可达、Enter / 手柄 A 展开收起），行尾是 iOS
-/// 披露箭头（chevron_forward 展开时转到朝下），子项用
-/// SizeTransition 式的展开动画（ClipRect + Align.heightFactor，时长与曲线取
-/// expansionAnimationStyle，默认与 Material 一致的 200ms easeIn）。
-/// [ExpansibleController]、initiallyExpanded、maintainState、onExpansionChanged
-/// 语义与原控件一致。
+/// Apple：库的 [GlassDisclosureGroup]（展开动画、展开态语义、收起后子项退出键盘
+/// 焦点），表头经它的 headerBuilder 换成 [FushiListTileControl]（Tab 可达、Enter /
+/// 手柄 A 展开收起），行尾是披露箭头。时长与曲线取 expansionAnimationStyle，默认
+/// 用库的 250ms easeInOutCubic（反向曲线由库取镜像，不单独配）。
+/// [ExpansibleController]、initiallyExpanded、maintainState（默认收起即卸载子项，
+/// 不建不可见的内容）、onExpansionChanged 语义与原控件一致。
 class FushiExpansionTile extends StatelessWidget {
   const FushiExpansionTile({
     super.key,
@@ -1038,14 +1036,17 @@ class _GlassExpansionTile extends StatefulWidget {
 }
 
 class _GlassExpansionTileState extends State<_GlassExpansionTile>
-    with
-        SingleTickerProviderStateMixin,
-        StateResourceScope<_GlassExpansionTile> {
-  static const Duration _kExpand = Duration(milliseconds: 200);
+    with StateResourceScope<_GlassExpansionTile> {
+  static const Duration _kExpand = Duration(milliseconds: 250);
 
   late ExpansibleController _controller;
-  late final AnimationController _animation;
-  late CurvedAnimation _curved;
+
+  /// 完全收起（收起动画也走完了）：子项卸载或移出舞台。
+  late bool _closed;
+
+  /// 展开 / 收起时长，经 [fushiMotionDuration]：墨水屏与系统「减弱动态效果」下
+  /// 瞬时到位。首次 build 前由 [didChangeDependencies] 定下。
+  Duration _duration = Duration.zero;
 
   FushiExpansionTile get _c => widget.config;
 
@@ -1054,20 +1055,9 @@ class _GlassExpansionTileState extends State<_GlassExpansionTile>
     super.initState();
     _controller = _c.controller ?? ExpansibleController();
     if (_c.initiallyExpanded) _controller.expand();
-    // 时长由 _gateDurations 写入（didChangeDependencies 起，首帧之前）。
-    _animation = AnimationController(
-      vsync: this,
-      value: _controller.isExpanded ? 1 : 0,
-    );
-    _curved = _makeCurve();
+    _closed = !_controller.isExpanded;
     listenTo(_controller, _onExpansionChanged, slot: #controller);
   }
-
-  CurvedAnimation _makeCurve() => CurvedAnimation(
-    parent: _animation,
-    curve: _c.expansionAnimationStyle?.curve ?? Curves.easeIn,
-    reverseCurve: _c.expansionAnimationStyle?.reverseCurve,
-  );
 
   @override
   void didUpdateWidget(covariant _GlassExpansionTile oldWidget) {
@@ -1078,33 +1068,23 @@ class _GlassExpansionTileState extends State<_GlassExpansionTile>
       onTeardown(() {}, slot: #controller);
       if (old.controller == null) _controller.dispose();
       _controller = _c.controller ?? ExpansibleController();
+      _closed = !_controller.isExpanded;
       listenTo(_controller, _onExpansionChanged, slot: #controller);
     }
-    if (old.expansionAnimationStyle != _c.expansionAnimationStyle) {
-      _gateDurations();
-      _curved.dispose();
-      _curved = _makeCurve();
-    }
+    _resolveDuration();
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _gateDurations();
+    _resolveDuration();
   }
 
-  /// 展开 / 收起时长经 [fushiMotionDuration]：墨水屏与系统「减弱动态效果」下
-  /// 瞬时到位。initState 里拿不到依赖，controller 不带时长建，这里每次依赖变化
-  /// （含首帧）写入。
-  void _gateDurations() {
-    _animation.duration = fushiMotionDuration(
+  void _resolveDuration() {
+    _duration = fushiMotionDuration(
       context,
       _c.expansionAnimationStyle?.duration ?? _kExpand,
     );
-    final Duration? reverse = _c.expansionAnimationStyle?.reverseDuration;
-    _animation.reverseDuration = reverse == null
-        ? null
-        : fushiMotionDuration(context, reverse);
   }
 
   @override
@@ -1112,21 +1092,24 @@ class _GlassExpansionTileState extends State<_GlassExpansionTile>
     // 先摘监听（listenTo 登记），再释放自建 controller。
     releaseResources();
     if (_c.controller == null) _controller.dispose();
-    _curved.dispose();
-    _animation.dispose();
     super.dispose();
   }
 
   void _onExpansionChanged() {
-    if (_controller.isExpanded) {
-      _animation.forward();
-    } else {
-      _animation.reverse().then<void>((_) {
-        if (mounted) setState(() {});
-      });
-    }
-    setState(() {});
+    setState(() {
+      if (_controller.isExpanded) {
+        _closed = false;
+      } else if (_duration == Duration.zero) {
+        // 零时长没有收起动画可等（[_onFadeEnd] 会在本次重建途中同步触发）。
+        _closed = true;
+      }
+    });
     _c.onExpansionChanged?.call(_controller.isExpanded);
+  }
+
+  void _onFadeEnd() {
+    if (_closed || _controller.isExpanded) return;
+    setState(() => _closed = true);
   }
 
   void _toggle() {
@@ -1139,28 +1122,27 @@ class _GlassExpansionTileState extends State<_GlassExpansionTile>
 
   @override
   Widget build(BuildContext context) {
-    final FushiAppleColors apple = appleColorsOf(context);
-    final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
     final ExpansionTileThemeData tileTheme = ExpansionTileTheme.of(context);
     final bool expanded = _controller.isExpanded;
-    final bool closed = !expanded && _animation.isDismissed;
+    final Curve curve =
+        _c.expansionAnimationStyle?.curve ?? Curves.easeInOutCubic;
 
     final Color? textColor = expanded
         ? (_c.textColor ?? tileTheme.textColor)
         : (_c.collapsedTextColor ?? tileTheme.collapsedTextColor);
     // 行首图标与披露箭头分开配色：调用点的 iconColor 只作用于 leading，
-    // 披露箭头恒为 tertiaryLabel（iOS 披露指示器口径，展开不变色）。
+    // 披露箭头恒为系统灰（iOS 披露指示器口径，展开不变色）。
     final Color? iconColor = expanded
         ? (_c.iconColor ?? tileTheme.iconColor)
         : (_c.collapsedIconColor ?? tileTheme.collapsedIconColor);
 
-    final Widget expandIcon = RotationTransition(
-      turns: Tween<double>(begin: 0, end: 0.25).animate(_curved),
-      child: FushiIcon(
-        CupertinoIcons.chevron_forward,
-        size: metrics.chevronSize,
-        color: apple.tertiaryLabel,
-      ),
+    // chevron 在 RTL 下镜像成朝左，展开要反向转才朝下。
+    final bool rtl = Directionality.of(context) == TextDirection.rtl;
+    final Widget expandIcon = AnimatedRotation(
+      turns: expanded ? (rtl ? -0.25 : 0.25) : 0,
+      duration: _duration,
+      curve: curve,
+      child: const FushiAppleChevron(),
     );
     final bool leadingAffinity =
         (_c.controlAffinity ?? ListTileControlAffinity.trailing) ==
@@ -1202,27 +1184,31 @@ class _GlassExpansionTileState extends State<_GlassExpansionTile>
         ),
       ),
     );
-    final bool removeChildren = closed && !_c.maintainState;
+    final bool removeChildren = _closed && !_c.maintainState;
 
-    Widget result = Column(
-      mainAxisSize: MainAxisSize.min,
+    Widget result = GlassDisclosureGroup(
+      title: _c.title,
+      isExpanded: expanded,
+      enableHaptics: false,
+      showDividers: false,
+      childrenPadding: EdgeInsets.zero,
+      animationDuration: _duration,
+      animationCurve: curve,
+      headerBuilder: (BuildContext context, bool _, VoidCallback _) => header,
       children: <Widget>[
-        header,
-        ClipRect(
-          child: AnimatedBuilder(
-            animation: _curved,
-            builder: (BuildContext context, Widget? child) => Align(
-              alignment: Alignment.topCenter,
-              heightFactor: _curved.value,
-              child: child,
-            ),
-            child: removeChildren
-                ? null
-                : TickerMode(
-                    enabled: !closed,
-                    child: Offstage(offstage: closed, child: body),
-                  ),
-          ),
+        // 库不报告收起动画何时走完；同时长、同曲线的淡入淡出既是展开动效的一部分，
+        // 也给出「可以卸载子项」的时刻。
+        AnimatedOpacity(
+          opacity: expanded ? 1 : 0,
+          duration: _duration,
+          curve: curve,
+          onEnd: _onFadeEnd,
+          child: removeChildren
+              ? const SizedBox.shrink()
+              : TickerMode(
+                  enabled: !_closed,
+                  child: Offstage(offstage: _closed, child: body),
+                ),
         ),
       ],
     );
@@ -1283,10 +1269,10 @@ class FushiDividerControl extends StatelessWidget {
         radius: radius,
       );
     }
-    // 玻璃设计系统：Apple 实色细分隔线（separator 色、物理 1px），不是玻璃。
+    // Apple：库的 [GlassDivider]，separator 色、物理 1px。
     final DividerThemeData dividerTheme = DividerTheme.of(context);
-    return _AppleHairline(
-      extent: height ?? dividerTheme.space ?? 16,
+    return GlassDivider(
+      height: height ?? dividerTheme.space ?? 16,
       thickness: _hairlineThickness(
         context,
         thickness ?? dividerTheme.thickness,
@@ -1330,9 +1316,8 @@ class FushiVerticalDivider extends StatelessWidget {
       );
     }
     final DividerThemeData dividerTheme = DividerTheme.of(context);
-    return _AppleHairline(
-      vertical: true,
-      extent: width ?? dividerTheme.space ?? 16,
+    return GlassDivider.vertical(
+      height: width ?? dividerTheme.space ?? 16,
       thickness: _hairlineThickness(
         context,
         thickness ?? dividerTheme.thickness,
@@ -1351,9 +1336,9 @@ enum _CardVariant { elevated, filled, outlined }
 /// [Card] 的设计系统分派版（含 `.filled` / `.outlined`）。仓库已有共享组件
 /// `FushiCard`，故名 `FushiCardControl`。
 ///
-/// 玻璃设计系统下是 Apple 的**实色**卡片（[FushiAppleGroupSurface]，不是玻璃）：
+/// Apple 下是库的 solid 卡片（[FushiAppleGroupSurface]）：
 /// 底色 secondarySystemGroupedBackground（调用点显式 color 优先）、连续曲率
-/// 圆角（调用点显式 shape 的圆角优先，否则 iOS 24 / 桌面 12）、无描边无阴影；
+/// 圆角（调用点显式 shape 的圆角优先）、无描边无阴影；
 /// outlined 是调用点显式要的边界，叠一圈 separator 物理细线。零内边距，与
 /// Material Card 一致由 child 留白。
 ///
@@ -1540,9 +1525,11 @@ double? _cornerRadius(ShapeBorder? shape) {
 /// [Badge] 的设计系统分派版（含 `.count`）。仓库已有共享组件 `FushiBadge`，
 /// 故名 `FushiBadgeControl`。
 ///
-/// Apple 形态是 iOS 的实色徽标（不是玻璃）：无 label → 10 的 systemRed 圆点；
-/// `.count` / 任意 label → 18 高的 systemRed 胶囊 + 白字（超过 maxCount 显示
-/// `max+`）。调用方给的 backgroundColor / textColor 照用。
+/// Apple 是库的 [GlassBadge]（solid 表面）：无 label → 圆点；`.count` / 数字文字
+/// label → 计数胶囊（超过 maxCount 显示 `max+`）。库的角标只有「圆点」和「数字」
+/// 两种内容、尺寸与位置是定值：非数字的 label 退成圆点（文字进读屏），
+/// smallSize / largeSize / textStyle / padding / alignment / offset 只对 MD3 生效。
+/// RTL 下角标在左上角。
 class FushiBadgeControl extends StatelessWidget {
   const FushiBadgeControl({
     super.key,
@@ -1626,74 +1613,42 @@ class FushiBadgeControl extends StatelessWidget {
       );
     }
 
-    // 结构恒定：child 永远是同一个 Stack 的第 0 个孩子，徽标显隐只增删第 1 个
-    // 孩子——isLabelVisible 一切换就整棵重挂会让 child 里的按钮当场丢焦点。
     final Widget base = child ?? const SizedBox.shrink();
-    final ThemeData theme = Theme.of(context);
-    final FushiAppleColors apple = appleColorsOf(context);
-    // iOS 徽标是实色 systemRed + 白字（内容层，不是玻璃）。
-    final Color bg = backgroundColor ?? apple.destructive;
-    final Color fg = textColor ?? Colors.white;
-
-    Widget? badge;
-    if (isLabelVisible) {
-      Widget? labelWidget = label;
-      final int? count = _count;
-      if (count != null) {
-        labelWidget = Text(count > _maxCount ? '$_maxCount+' : '$count');
-      }
-      if (labelWidget == null) {
-        badge = PositionedDirectional(
-          top: -2,
-          end: -2,
-          child: SizedBox.square(
-            dimension: smallSize ?? 10,
-            child: DecoratedBox(
-              decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
-            ),
-          ),
-        );
-      } else {
-        final double height = largeSize ?? 18;
-        badge = PositionedDirectional(
-          top: -6,
-          end: -6,
-          child: Container(
-            constraints: BoxConstraints(minWidth: height, minHeight: height),
-            padding:
-                padding ??
-                const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: BorderRadius.circular(height / 2),
-            ),
-            alignment: Alignment.center,
-            child: DefaultTextStyle.merge(
-              style: (theme.textTheme.labelSmall ?? const TextStyle())
-                  .copyWith(
-                    color: fg,
-                    fontWeight: FontWeight.w600,
-                    height: 1.2,
-                    fontFeatures: const <FontFeature>[
-                      FontFeature.tabularFigures(),
-                    ],
-                  )
-                  .merge(textStyle),
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              child: labelWidget,
-            ),
-          ),
-        );
-      }
-    }
-    return Stack(
-      alignment: Alignment.center,
-      fit: StackFit.passthrough,
-      clipBehavior: Clip.none,
-      children: <Widget>[base, if (badge != null) badge],
-    );
+    final Color bg = backgroundColor ?? appleColorsOf(context).destructive;
+    final BadgePosition position =
+        Directionality.of(context) == TextDirection.rtl
+        ? BadgePosition.topLeft
+        : BadgePosition.topRight;
+    final Widget? labelWidget = label;
+    final String? labelText = labelWidget is Text
+        ? labelWidget.data ?? labelWidget.textSpan?.toPlainText()
+        : null;
+    final int? count = _count ?? int.tryParse(labelText ?? '');
+    // 结构恒定：隐藏时仍是同一个 [GlassBadge]（透明圆点），不能拆掉它——
+    // isLabelVisible 一切换就整棵重挂会让 child 里的按钮当场丢焦点。
+    final Widget badge = isLabelVisible && count != null
+        ? GlassBadge(
+            count: count,
+            maxCount: _maxCount,
+            showZero: true,
+            position: position,
+            backgroundColor: bg,
+            textColor: textColor ?? Colors.white,
+            surfaceStyle: GlassSurfaceStyle.solid,
+            // 库的默认读屏文案是写死的英文「n notifications」。
+            semanticLabel: count > _maxCount ? '$_maxCount+' : '$count',
+            child: base,
+          )
+        : GlassBadge.dot(
+            dotColor: isLabelVisible ? bg : Colors.transparent,
+            position: position,
+            surfaceStyle: GlassSurfaceStyle.solid,
+            semanticLabel: isLabelVisible ? (labelText ?? '') : '',
+            child: base,
+          );
+    // 库的 Stack 把 child 摆在左上角：父级给的盒子比 child 大时整体居中，角标跟着
+    // child 走。
+    return Align(widthFactor: 1, heightFactor: 1, child: badge);
   }
 }
 
@@ -1796,7 +1751,7 @@ class FushiGroupedListItem extends StatelessWidget {
   final bool includeGap;
 
   /// 分隔线的起点（距行左缘）。null = 行内边距；带行首图标的行传
-  /// 「行内边距 + 图标宽 + 图标与文字间距」，让线从文字起点开始。
+  /// [FushiAppleMetrics.textInset]，让线从文字起点开始。
   final double? separatorIndent;
   final Color? color;
   final bool selected;
@@ -1835,13 +1790,10 @@ class FushiGroupedListItem extends StatelessWidget {
                     : FushiDesignTokens.of(context).spacing.rowHorizontal),
             end: 0,
             child: IgnorePointer(
-              child: SizedBox(
+              child: GlassDivider(
                 height: separator ? fushiHairline(context) : 0,
-                child: ColoredBox(
-                  color: separator
-                      ? fushiGroupedSeparatorColor(context)
-                      : Colors.transparent,
-                ),
+                thickness: separator ? fushiHairline(context) : 0,
+                color: fushiGroupedSeparatorColor(context),
               ),
             ),
           ),
@@ -1851,9 +1803,13 @@ class FushiGroupedListItem extends StatelessWidget {
   }
 }
 
-/// 一组行读作一个分组（MD3 分段 / Apple inset grouped，见
-/// [FushiGroupedListItem]）。[children] 是各行内容，本组件按位置给每行套外壳；
-/// 行要整行可点、带焦点目标时直接用 [FushiGroupedListItem] 自己拼。
+/// 一组行读作一个分组。[children] 是各行内容；行要整行可点、带焦点目标时直接用
+/// [FushiGroupedListItem] 自己拼。
+///
+/// - Apple 和 Fushi 内容层：库的 [GlassGroupedSection]（整组一张 solid 卡），行间
+///   [GlassDivider] 从 [separatorIndent] 起（库自动插的那条只认 GlassListTile 的
+///   行首件，缩进给不进去，所以显式排）。
+/// - 墨水屏：每行一张分段卡（[FushiGroupedListItem]）。
 class FushiGroupedList extends StatelessWidget {
   const FushiGroupedList({
     required this.children,
@@ -1873,6 +1829,40 @@ class FushiGroupedList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final int count = children.length;
+    if (usesAppleContentLayer(context)) {
+      final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
+      final double hairline = fushiHairline(context);
+      return GlassGroupedSection(
+        margin: padding,
+        surfaceStyle: GlassSurfaceStyle.solid,
+        color: appleColorsOf(context).secondaryGroupedBackground,
+        shape: LiquidRoundedSuperellipse(borderRadius: metrics.groupRadius),
+        children: <Widget>[
+          for (int i = 0; i < count; i++) ...<Widget>[
+            if (i > 0)
+              GlassDivider(
+                height: hairline,
+                thickness: hairline,
+                indent: separatorIndent ?? metrics.rowHorizontal,
+                color: fushiGroupedSeparatorColor(context),
+              ),
+            // 行内 InkWell 的墨水要有 Material 祖先。键同墨水屏分支：行带
+            // LocalKey 时外壳跟着它走，GlobalKey 不能复用在两层上。
+            Material(
+              key: children[i].key is LocalKey
+                  ? ValueKey<Key?>(children[i].key)
+                  : null,
+              type: MaterialType.transparency,
+              child: InheritedGlassSurfaceStyle(
+                surfaceStyle: GlassSurfaceStyle.glass,
+                // 库的列不撑满子行，窄内容会居中。
+                child: SizedBox(width: double.infinity, child: children[i]),
+              ),
+            ),
+          ],
+        ],
+      );
+    }
     return Padding(
       padding: padding,
       child: Column(

@@ -172,7 +172,7 @@ class _SectionLabel extends PopupMenuEntry<FushiHeaderMoreEntry> {
   final String text;
 
   @override
-  double get height => 28;
+  double get height => 30;
 
   @override
   bool represents(FushiHeaderMoreEntry? value) => false;
@@ -185,7 +185,7 @@ class _SectionLabelState extends State<_SectionLabel> {
   @override
   Widget build(BuildContext context) {
     if (isGlassDesign(context)) {
-      return FushiAppleMenuSectionHeader(widget.text, alignWithCheck: false);
+      return FushiAppleMenuSectionHeader(widget.text);
     }
     return ExcludeFocus(
       child: Padding(
