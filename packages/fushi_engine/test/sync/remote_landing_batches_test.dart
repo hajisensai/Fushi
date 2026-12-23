@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/collection_sync_engine.dart';
@@ -303,6 +304,49 @@ void main() {
       hasLength(4),
     );
     expect(await db.getVideoMetadataCredits(workId: row.id), hasLength(4));
+  });
+
+  test('刮削资料：同一季号来两条，只补不删时两条的集都落，整季替换时后一条说了算', () async {
+    Future<List<int>> land({required bool authoritative}) async {
+      final (FushiDatabase db, QueryCounter _) = openCounted();
+      await book(db, 'v');
+      VideoMetadataSeason season(List<int> numbers) => VideoMetadataSeason(
+        seasonNumber: 1,
+        title: 's1',
+        episodes: <VideoMetadataEpisode>[
+          for (final int n in numbers)
+            VideoMetadataEpisode(
+              seasonNumber: 1,
+              episodeNumber: n,
+              title: '$n',
+            ),
+        ],
+      );
+      await VideoMetadataDatabaseStore(db).apply(
+        (await resolveMetadataWorkTarget(
+          db,
+          const VideoMetadataWorkKey.book('v'),
+        ))!,
+        VideoMetadataWork(
+          provider: VideoMetadataProviderKind.anidb,
+          kind: VideoMetadataMediaKind.tv,
+          title: 'v',
+          seasons: <VideoMetadataSeason>[
+            season(<int>[1, 2]),
+            season(<int>[2, 3]),
+          ],
+        ),
+        seasonEpisodesAuthoritative: authoritative,
+      );
+      return <int>[
+        for (final VideoMetadataEpisodeRow e
+            in await db.select(db.videoMetadataEpisodes).get())
+          e.episodeNumber,
+      ]..sort();
+    }
+
+    expect(await land(authoritative: false), <int>[1, 2, 3]);
+    expect(await land(authoritative: true), <int>[2, 3]);
   });
 
   test('刮削资料：中途失败的那部不留半截，其余照落；重放从没落的续上', () async {

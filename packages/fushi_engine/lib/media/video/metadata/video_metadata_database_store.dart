@@ -593,7 +593,14 @@ class VideoMetadataDatabaseStore {
               );
             }(),
         ];
-        episodeWrites[seasonId] = episodeRows;
+        // 同一季号可能来两条（AniDB 续季带特典时不重映射季号，与多季扩展补进来的那一季
+        // 撞号）：整季替换时后一条说了算，只补不删时两条的集都要落。
+        if (seasonEpisodesAuthoritative) {
+          episodeWrites[seasonId] = episodeRows;
+        } else {
+          (episodeWrites[seasonId] ??= <VideoMetadataEpisodesCompanion>[])
+              .addAll(episodeRows);
+        }
       }
       await database.replaceVideoMetadataEpisodesOfSeasons(
         episodeWrites,
