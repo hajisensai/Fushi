@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/asr_host/gpu_acceleration.dart'
+    show GpuFallbackReason;
 import 'package:fushi/src/media/music/analysis/music_audio_analysis.dart';
 import 'package:fushi/src/media/music/analysis/music_audio_analysis_models.dart';
 import 'package:fushi/src/media/music/analysis/music_audio_analysis_service.dart';
@@ -11,6 +13,7 @@ import 'package:fushi_compute/fushi_compute.dart'
         FfcManaEvent,
         FfcManaEventKind,
         FfcManaSubmitFlags,
+        FfcUpscaleBackend,
         FfiStatus,
         NativeCallException;
 import 'package:path/path.dart' as p;
@@ -575,6 +578,37 @@ void main() {
       await s.deleteModels();
       expect(s.models.value.installed, isFalse);
       expect(engine.configs.last, (null, null, null));
+      await s.dispose();
+    },
+  );
+
+  test(
+    'backendFallback and modelFailed events record fallback reason and modelWarning on models state',
+    () async {
+      final MusicAudioAnalysisService s = service();
+      final ValueListenable<MusicAudioAnalysisSnapshot> l = s.analyze(
+        track('fallback'),
+      );
+      await _until(l, (_) => engine.submits.isNotEmpty);
+      final _Submit sub = engine.submits.single;
+
+      engine.emit(
+        FfcManaEventKind.backendFallback,
+        sub.token,
+        FfcUpscaleBackend.cuda.code,
+      );
+      expect(s.models.value.backend, FfcUpscaleBackend.cpu);
+      expect(
+        s.models.value.backendFallbackReason,
+        GpuFallbackReason.runtimeError,
+      );
+      expect(s.models.value.backendDetail, 'boom');
+
+      engine.emit(FfcManaEventKind.modelFailed, sub.token);
+      expect(s.models.value.modelWarning, 'boom');
+
+      await engine.finish(sub, _withFlags(0));
+      await _until(l, (v) => v.phase == MusicAudioAnalysisPhase.ready);
       await s.dispose();
     },
   );

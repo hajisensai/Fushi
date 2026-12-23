@@ -29,11 +29,14 @@ import 'package:fushi_asr_onnx_ffi/asr_onnx_ffi.dart'
         CudaPluginEp,
         CudaProbe,
         CudaRegistration,
+        GpuAdapterInfo,
         GpuDeviceMemory,
         OrtCoreSelection,
         OrtRuntime,
         OrtRuntimeInfo,
+        enumerateGpuAdapters,
         queryGpuDeviceMemory;
+import 'package:fushi_compute/fushi_compute.dart' show FfcUpscaleBackend;
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:fushi_engine/model_assets/model_asset_manager.dart';
 import 'package:path/path.dart' as p;
@@ -55,11 +58,217 @@ const int kCudaMinDriverVersion = 13000;
 /// CUDA 13 支持的最低计算能力（Turing，sm_75）。
 const int kCudaMinSmVersion = 75;
 
+/// 判别独立显卡与低显存核显（例如 Intel UHD 128 MiB）的专用显存阈值。
+///
+/// 真机实测（Intel UHD Graphics 128 MiB）：DirectML 加载 YOLO26n 耗时 33 s、推理 36 ms
+/// （CPU 仅 105 ms / 22 ms）；ArtCNN / Beat This! / Swin 均慢于 CPU。
+const int kDiscreteGpuMinDedicatedBytes = 512 * 1024 * 1024;
+
+/// 为什么本机某项 GPU 加速不可用（供设置页与各功能 UI 精确说明原因与修法）。
+enum GpuIneligibleReason {
+  /// 满足条件（或用户主动关闭）。
+  none,
+
+  /// 检测到 NVIDIA 显卡，但驱动支持的 CUDA 版本低于 13.0（需 R580+ 驱动）。
+  nvidiaDriverTooOld,
+
+  /// 检测到 NVIDIA 显卡且驱动够新，但显卡架构低于 Turing（sm_75 / RTX 20 系）。
+  nvidiaGpuTooOld,
+
+  /// 用户显式选择 CUDA，但未检测到 NVIDIA 显卡。
+  noNvidiaGpu,
+
+  /// 驱动探测本身出错（例如 nvcuda.dll 加载或 cuInit 异常）。
+  cudaProbeFailed,
+
+  /// 没有可用的硬件 D3D12 显卡（仅有软件渲染器 WARP）。
+  noHardwareAdapter,
+}
+
+/// GPU 不可用的结构化诊断（纯值类型）。
+@immutable
+class GpuIneligibilityDiagnosis {
+  const GpuIneligibilityDiagnosis({
+    required this.reason,
+    this.deviceName,
+    this.driverCudaVersion,
+    this.maxSmVersion,
+    this.probeError,
+  });
+
+  static const GpuIneligibilityDiagnosis eligible = GpuIneligibilityDiagnosis(
+    reason: GpuIneligibleReason.none,
+  );
+
+  final GpuIneligibleReason reason;
+  final String? deviceName;
+
+  /// `cuDriverGetVersion` 原始值（例如 12080 表示 CUDA 12.8）。
+  final int? driverCudaVersion;
+
+  /// 检测到的最高计算能力 ×10（例如 61 表示 6.1）。
+  final int? maxSmVersion;
+  final String? probeError;
+
+  /// 将 [driverCudaVersion] 格式化为 `12.8`；未知为 null。
+  String? get driverCudaVersionLabel {
+    final int? v = driverCudaVersion;
+    if (v == null || v <= 0) return null;
+    return '${v ~/ 1000}.${(v % 1000) ~/ 10}';
+  }
+
+  /// 将 [maxSmVersion] 格式化为 `6.1`；未知为 null。
+  String? get maxSmLabel {
+    final int? sm = maxSmVersion;
+    if (sm == null || sm <= 0) return null;
+    return '${sm ~/ 10}.${sm % 10}';
+  }
+}
+
 /// 这台机器的显卡 / 驱动能不能跑 CUDA 13。
 bool isCudaEligible(CudaProbe probe) {
   final int? driver = probe.driverVersion;
   if (driver == null || driver < kCudaMinDriverVersion) return false;
   return probe.devices.any((CudaDevice d) => d.smVersion >= kCudaMinSmVersion);
+}
+
+/// 诊断这台机器为什么跑不了 CUDA 13（即使自动档退回了 DirectML 也能给用户指明升级驱动可提速）。
+GpuIneligibilityDiagnosis diagnoseCudaIneligibility(GpuDetection detection) {
+  if (detection.cudaEligible) return GpuIneligibilityDiagnosis.eligible;
+  final CudaProbe probe = detection.cuda;
+  if (probe.devices.isNotEmpty) {
+    final CudaDevice best = probe.devices.reduce(
+      (CudaDevice a, CudaDevice b) => a.smVersion >= b.smVersion ? a : b,
+    );
+    final int? driver = probe.driverVersion;
+    if (driver == null || driver < kCudaMinDriverVersion) {
+      return GpuIneligibilityDiagnosis(
+        reason: GpuIneligibleReason.nvidiaDriverTooOld,
+        deviceName: best.name,
+        driverCudaVersion: driver,
+        maxSmVersion: best.smVersion,
+      );
+    }
+    return GpuIneligibilityDiagnosis(
+      reason: GpuIneligibleReason.nvidiaGpuTooOld,
+      deviceName: best.name,
+      driverCudaVersion: driver,
+      maxSmVersion: best.smVersion,
+    );
+  }
+  final int? driver = probe.driverVersion;
+  if (driver != null && driver < kCudaMinDriverVersion) {
+    return GpuIneligibilityDiagnosis(
+      reason: GpuIneligibleReason.nvidiaDriverTooOld,
+      driverCudaVersion: driver,
+    );
+  }
+  if (probe.error != null && probe.error!.isNotEmpty) {
+    // 没装 NVIDIA 驱动时 nvcuda.dll 打不开是正常现象（A 卡 / 核显机），不算驱动报错。
+    final String lower = probe.error!.toLowerCase();
+    final bool missingDll =
+        lower.contains('nvcuda') &&
+        (lower.contains('not found') ||
+            lower.contains('cannot open') ||
+            lower.contains('找不到') ||
+            lower.contains('126'));
+    if (!missingDll) {
+      return GpuIneligibilityDiagnosis(
+        reason: GpuIneligibleReason.cudaProbeFailed,
+        probeError: probe.error,
+      );
+    }
+  }
+  return const GpuIneligibilityDiagnosis(
+    reason: GpuIneligibleReason.noNvidiaGpu,
+  );
+}
+
+/// 诊断「为什么在当前 [preference] 下没有可用 GPU 环境」。
+GpuIneligibilityDiagnosis diagnoseGpuIneligibility(
+  GpuRuntimePreference preference,
+  GpuDetection detection,
+) {
+  if (preference == GpuRuntimePreference.off) {
+    return GpuIneligibilityDiagnosis.eligible;
+  }
+  if (resolveGpuRuntime(preference, detection) != null) {
+    return GpuIneligibilityDiagnosis.eligible;
+  }
+  return switch (preference) {
+    GpuRuntimePreference.cuda => diagnoseCudaIneligibility(detection),
+    GpuRuntimePreference.directml => const GpuIneligibilityDiagnosis(
+      reason: GpuIneligibleReason.noHardwareAdapter,
+    ),
+    GpuRuntimePreference.auto =>
+      detection.cuda.devices.isNotEmpty
+          ? diagnoseCudaIneligibility(detection)
+          : const GpuIneligibilityDiagnosis(
+              reason: GpuIneligibleReason.noHardwareAdapter,
+            ),
+    GpuRuntimePreference.off => GpuIneligibilityDiagnosis.eligible,
+  };
+}
+
+/// 跨功能统一的「为什么退回 CPU（未用上 GPU）」原因分类。
+enum GpuFallbackReason {
+  /// 用户在设置里把 GPU 加速关了。
+  preferenceOff,
+
+  /// 对应的 GPU 加速运行时（CUDA / DirectML）还没下载。
+  runtimeNotInstalled,
+
+  /// GPU 运行时已装好或切换了偏好，但本进程已绑定旧 ORT core，重启 app 后生效。
+  restartRequired,
+
+  /// NVIDIA 驱动太旧（需 580+ / CUDA 13.0+）。
+  nvidiaDriverTooOld,
+
+  /// NVIDIA 显卡架构太旧（需 Turing / RTX 20 系及以上）。
+  nvidiaGpuTooOld,
+
+  /// 显式选了 CUDA 但没有 NVIDIA 显卡。
+  noNvidiaGpu,
+
+  /// 系统没有可用的硬件显卡（仅有软件渲染器 WARP）。
+  noHardwareAdapter,
+
+  /// 低显存核显（例如 Intel UHD 128 MiB）：实测 DirectML 比 CPU 更慢，有意改用 CPU。
+  lowVramIntegratedGpu,
+
+  /// GPU 运行时注册 / 选 core / 建会话失败，自动退回 CPU（详情见 detail）。
+  runtimeError,
+
+  /// 当前平台随包只有 CPU ORT，或该平台 GPU EP 尚未通过真机验证。
+  platformCpuOnly,
+}
+
+/// 本进程给原生计算库（`fushi_compute`：漫画超分、音乐分析）解析出的 ORT 与后端。
+@immutable
+class ComputeOnnxRuntime {
+  const ComputeOnnxRuntime({
+    required this.ortPath,
+    required this.gpuBackend,
+    this.cpuReason,
+    this.detail,
+    this.missingRuntime,
+  });
+
+  /// onnxruntime 动态库路径；null = 从本进程符号找（Apple 静态链接）。
+  final String? ortPath;
+
+  /// 首选加速后端（引擎启动后再核它是否可用）；null = 走 CPU。
+  final FfcUpscaleBackend? gpuBackend;
+
+  /// [gpuBackend] 为 null 时为什么走 CPU（供 UI 直接提示，不静默）。
+  final GpuFallbackReason? cpuReason;
+
+  /// 补充诊断（驱动版本、显卡名、注册错误等）。
+  final String? detail;
+
+  /// [cpuReason] 为 [GpuFallbackReason.runtimeNotInstalled] 或
+  /// [GpuFallbackReason.restartRequired] 时对应的环境种类。
+  final GpuRuntimeKind? missingRuntime;
 }
 
 /// 用户对 GPU 环境的选择。
@@ -75,14 +284,30 @@ enum GpuRuntimePreference {
 
 /// 显卡检测结果（只问驱动 / DXGI，不绑定 ORT）。
 class GpuDetection {
-  const GpuDetection({required this.cuda, required this.hasHardwareAdapter});
+  const GpuDetection({
+    required this.cuda,
+    required this.hasHardwareAdapter,
+    this.adapterName,
+    this.adapterDedicatedBytes,
+  });
 
   final CudaProbe cuda;
 
-  /// DXGI 默认适配器是硬件（不是 WARP / Basic Render）。
+  /// DXGI 存在硬件适配器（不是 WARP / Basic Render）。
   final bool hasHardwareAdapter;
 
+  /// 首选硬件 DXGI 适配器名（用于诊断展示；未知为 null）。
+  final String? adapterName;
+
+  /// 首选硬件 DXGI 适配器的专用显存字节数（核显通常 ≤ 128 MiB，独显 ≥ 2 GiB）。
+  final int? adapterDedicatedBytes;
+
   bool get cudaEligible => isCudaEligible(cuda);
+
+  /// 首选 DirectML 适配器是不是低显存核显（< 512 MiB 专用显存）。
+  bool get isLowVramIntegratedDirectMlAdapter =>
+      adapterDedicatedBytes != null &&
+      adapterDedicatedBytes! < kDiscreteGpuMinDedicatedBytes;
 }
 
 /// 自动档挑哪种环境；null = 留 CPU。
@@ -202,20 +427,48 @@ Future<GpuDetection> detectGpu() async {
     );
   }
   bool hardware = false;
+  String? adapterName;
+  int? adapterDedicatedBytes;
   try {
-    hardware = await runIsolateWithRoots<bool>(() {
-      final GpuDeviceMemory? info = queryGpuDeviceMemory();
-      return info != null && !info.isSoftware;
-    });
+    final ({bool hardware, String? name, int? dedicatedBytes}) dxgi =
+        await runIsolateWithRoots<
+          ({bool hardware, String? name, int? dedicatedBytes})
+        >(() {
+          final List<GpuAdapterInfo> adapters = enumerateGpuAdapters();
+          for (final GpuAdapterInfo a in adapters) {
+            if (!a.isSoftware) {
+              return (
+                hardware: true,
+                name: a.description,
+                dedicatedBytes: a.dedicatedVideoMemory,
+              );
+            }
+          }
+          final GpuDeviceMemory? info = queryGpuDeviceMemory();
+          if (info != null && !info.isSoftware) {
+            return (
+              hardware: true,
+              name: info.adapter.description,
+              dedicatedBytes: info.adapter.dedicatedVideoMemory,
+            );
+          }
+          return (hardware: false, name: null, dedicatedBytes: null);
+        });
+    hardware = dxgi.hardware;
+    adapterName = dxgi.name;
+    adapterDedicatedBytes = dxgi.dedicatedBytes;
   } on Object catch (error) {
     debugPrint('[Fushi] DXGI adapter query failed: $error');
   }
   final GpuDetection detection = GpuDetection(
     cuda: cuda,
     hasHardwareAdapter: hardware,
+    adapterName: adapterName,
+    adapterDedicatedBytes: adapterDedicatedBytes,
   );
   debugPrint(
     '[Fushi] GPU detection: cuda=$cuda hardwareAdapter=$hardware '
+    'adapter=$adapterName dedicated=${adapterDedicatedBytes == null ? null : '${adapterDedicatedBytes ~/ (1024 * 1024)}MiB'} '
     '-> ${detectGpuRuntime(detection)?.name ?? 'cpu'}',
   );
   return _detection = detection;
@@ -401,6 +654,194 @@ Future<CudaRegistration?>? _activation;
 /// 才失败，那道兜底在引擎装载的健康检查里（`AsrEngineLoader.load`）。
 Future<CudaRegistration?> activateGpuRuntime() => _activation ??= _activate();
 
+/// 确保 CUDA 插件 EP 此刻已装载进进程共享的 `OrtEnv`（供原生 `fushi_compute` 等不经
+/// `CudaPluginEp.appendToSessionOptions` 的消费方使用）。
+///
+/// `CudaPluginEp` 空闲 60 秒后会卸载插件库（`cudaLoaded = false`）以归还显存，但
+/// [_activation] 仍缓存着第一次的 `ok=true`；这里若发现已卸载就重新 `register` 把插件
+/// 装回 `OrtEnv`，否则 Rust 的 `env.devices()` 看不到 `CUDAExecutionProvider` 而静默退回 CPU。
+Future<CudaRegistration?> ensureCudaRuntimeLoaded() async {
+  if (!isGpuRuntimeSupported) return null;
+  if (CudaPluginEp.isRegistered && !CudaPluginEp.debugState().cudaLoaded) {
+    _activation = null;
+  }
+  return activateGpuRuntime();
+}
+
+/// 纯函数：根据 Windows GPU 状态算出退回 CPU 的精确原因（供超分 / 音频分析 / 分镜 / 设置页共用）。
+({GpuFallbackReason reason, String? detail, GpuRuntimeKind? missingRuntime})
+classifyWindowsCpuFallback(GpuAccelerationStatus status) {
+  if (status.preference == GpuRuntimePreference.off) {
+    return (
+      reason: GpuFallbackReason.preferenceOff,
+      detail: null,
+      missingRuntime: null,
+    );
+  }
+  if (status.error != null) {
+    return (
+      reason: GpuFallbackReason.runtimeError,
+      detail: status.error,
+      missingRuntime: status.effective ?? status.target,
+    );
+  }
+  if (status.restartRequired) {
+    return (
+      reason: GpuFallbackReason.restartRequired,
+      detail: null,
+      missingRuntime: status.effective,
+    );
+  }
+  if (status.target != null && !status.targetInstalled) {
+    return (
+      reason: GpuFallbackReason.runtimeNotInstalled,
+      detail: null,
+      missingRuntime: status.target,
+    );
+  }
+  final GpuDetection? detection = status.detection;
+  if (detection != null) {
+    final GpuIneligibilityDiagnosis diag = diagnoseGpuIneligibility(
+      status.preference,
+      detection,
+    );
+    return switch (diag.reason) {
+      GpuIneligibleReason.nvidiaDriverTooOld => (
+        reason: GpuFallbackReason.nvidiaDriverTooOld,
+        detail: diag.driverCudaVersionLabel,
+        missingRuntime: null,
+      ),
+      GpuIneligibleReason.nvidiaGpuTooOld => (
+        reason: GpuFallbackReason.nvidiaGpuTooOld,
+        detail: diag.maxSmLabel,
+        missingRuntime: null,
+      ),
+      GpuIneligibleReason.noNvidiaGpu => (
+        reason: GpuFallbackReason.noNvidiaGpu,
+        detail: null,
+        missingRuntime: null,
+      ),
+      GpuIneligibleReason.cudaProbeFailed => (
+        reason: GpuFallbackReason.runtimeError,
+        detail: diag.probeError,
+        missingRuntime: null,
+      ),
+      GpuIneligibleReason.noHardwareAdapter || GpuIneligibleReason.none => (
+        reason: GpuFallbackReason.noHardwareAdapter,
+        detail: null,
+        missingRuntime: null,
+      ),
+    };
+  }
+  return (
+    reason: GpuFallbackReason.noHardwareAdapter,
+    detail: null,
+    missingRuntime: null,
+  );
+}
+
+/// 纯函数：解析 Linux 上本进程应该交给 `fushi_compute` dlopen 的 ORT 路径。
+///
+/// `fushi/linux/onnxruntime.cmake` 把随包库装在 `<exe>/lib/libonnxruntime.so.1`
+/// （不是裸名 `libonnxruntime.so`）。复用与 `OrtRuntime.resolveLibraryCandidates`
+/// 相同的候选顺序：已绑定 > `ASR_ONNXRUNTIME_LIB` > `<exe>/libonnxruntime.so` >
+/// `<exe>/lib/libonnxruntime.so.1` > 裸名 `libonnxruntime.so.1`。
+String resolveLinuxOrtLibraryPath({
+  String? boundPath,
+  Map<String, String>? environment,
+  String? executablePath,
+  bool Function(String path)? fileExists,
+}) {
+  if (boundPath != null && boundPath.isNotEmpty) return boundPath;
+  final bool Function(String) exists =
+      fileExists ?? (String path) => File(path).existsSync();
+  final List<String> candidates = OrtRuntime.resolveLibraryCandidates(
+    environment: environment,
+    executablePath: executablePath,
+    hostOs: 'linux',
+  );
+  for (final String candidate in candidates) {
+    if (candidate.contains('/') && exists(candidate)) return candidate;
+  }
+  return 'libonnxruntime.so.1';
+}
+
+/// 统一解析本平台的 ORT 动态库与原生计算库（漫画超分、音乐分析）的首选加速后端。
+///
+/// - **Windows**：先按需注册/重载 CUDA 插件 EP；若启动时选中了 DirectML core 走 DirectML，
+///   若 CUDA 插件已生效走 CUDA，否则走 CPU 并附精确原因（未下载 / 需重启 / 驱动太旧 / 无独显等）。
+/// - **Linux**：按 `resolveLinuxOrtLibraryPath` 找 `<exe>/lib/libonnxruntime.so.1`（或
+///   `ASR_ONNXRUNTIME_LIB`）；若该 ORT 内建了 CUDA EP 则用 CUDA，否则标注随包仅 CPU。
+/// - **macOS / iOS**：`ortPath = null`（本进程静态链接符号）+ CoreML。
+/// - **Android**：`libonnxruntime.so` + CPU（XNNPACK/NNAPI 未真机验证，标注 platformCpuOnly）。
+Future<ComputeOnnxRuntime?> resolveComputeOnnxRuntime() async {
+  if (Platform.isWindows) {
+    await ensureCudaRuntimeLoaded();
+    final GpuAccelerationStatus status = await gpuAccelerationStatus();
+    final OrtRuntimeInfo info = OrtRuntime.runtimeInfo();
+    final String bundledPath = p.join(
+      File(Platform.resolvedExecutable).parent.path,
+      'onnxruntime.dll',
+    );
+    if (info.selectedPath.isNotEmpty) {
+      return ComputeOnnxRuntime(
+        ortPath: info.selectedPath,
+        gpuBackend: FfcUpscaleBackend.directMl,
+      );
+    }
+    final String ortPath = info.boundPath.isNotEmpty
+        ? info.boundPath
+        : bundledPath;
+    if (status.active == GpuRuntimeKind.cuda) {
+      return ComputeOnnxRuntime(
+        ortPath: ortPath,
+        gpuBackend: FfcUpscaleBackend.cuda,
+      );
+    }
+    final (
+      :GpuFallbackReason reason,
+      :String? detail,
+      :GpuRuntimeKind? missingRuntime,
+    ) = classifyWindowsCpuFallback(
+      status,
+    );
+    return ComputeOnnxRuntime(
+      ortPath: ortPath,
+      gpuBackend: null,
+      cpuReason: reason,
+      detail: detail,
+      missingRuntime: missingRuntime,
+    );
+  }
+  if (Platform.isMacOS || Platform.isIOS) {
+    return const ComputeOnnxRuntime(
+      ortPath: null,
+      gpuBackend: FfcUpscaleBackend.coreMl,
+    );
+  }
+  if (Platform.isAndroid) {
+    return const ComputeOnnxRuntime(
+      ortPath: 'libonnxruntime.so',
+      gpuBackend: null,
+      cpuReason: GpuFallbackReason.platformCpuOnly,
+    );
+  }
+  if (Platform.isLinux) {
+    final String ortPath = resolveLinuxOrtLibraryPath(
+      boundPath: OrtRuntime.runtimeInfo().boundPath,
+    );
+    final bool hasCustomOrt =
+        (Platform.environment['ASR_ONNXRUNTIME_LIB'] ?? '').trim().isNotEmpty;
+    return ComputeOnnxRuntime(
+      ortPath: ortPath,
+      // 随包 Linux ORT 只有 CPU；用户经 ASR_ONNXRUNTIME_LIB 注入了 GPU 版 ORT 时尝试 CUDA。
+      gpuBackend: hasCustomOrt ? FfcUpscaleBackend.cuda : null,
+      cpuReason: hasCustomOrt ? null : GpuFallbackReason.platformCpuOnly,
+    );
+  }
+  return null;
+}
+
 Future<CudaRegistration?> _activate() async {
   if (!isGpuRuntimeSupported) return null;
   try {
@@ -479,7 +920,7 @@ Future<GpuAccelerationStatus> gpuAccelerationStatus() async {
   final GpuDetection detection = await detectGpu();
   final GpuRuntimeKind? target = resolveGpuRuntime(preference, detection);
   final Set<GpuRuntimeKind> installed = await installedGpuRuntimes();
-  final CudaRegistration? registration = await activateGpuRuntime();
+  final CudaRegistration? registration = await ensureCudaRuntimeLoaded();
   final OrtRuntimeInfo info = OrtRuntime.runtimeInfo();
   final GpuRuntimeKind? active = info.selectedPath.isNotEmpty
       ? GpuRuntimeKind.directml
@@ -498,6 +939,18 @@ Future<GpuAccelerationStatus> gpuAccelerationStatus() async {
   );
 }
 
+/// Windows 上查当前 GPU 的本进程显存预算（字节）；非 Windows 或查不到为 null。
+Future<int?> queryWindowsGpuMemoryBudgetBytes() async {
+  if (!isGpuRuntimeSupported) return null;
+  try {
+    return await runIsolateWithRoots<int?>(
+      () => queryGpuDeviceMemory()?.budget,
+    );
+  } on Object {
+    return null;
+  }
+}
+
 /// 在探测 EP / 建会话之前确保 GPU 环境已激活的工厂装饰。只给根 isolate 用：
 /// 注册是进程级的（ORT 的 OrtEnv 是进程单例，插件 EP 注册对所有 isolate 可见，
 /// 注册状态记在 `fushi_asr_onnx_ffi` 的进程级共享块里），后台 isolate 建会话时
@@ -509,7 +962,7 @@ class GpuAwareOnnxSessionFactory implements asr.OnnxSessionFactory {
 
   @override
   Future<Set<asr.OnnxExecutionProvider>> availableAcceleratedProviders() async {
-    await activateGpuRuntime();
+    await ensureCudaRuntimeLoaded();
     return _inner.availableAcceleratedProviders();
   }
 
@@ -522,7 +975,7 @@ class GpuAwareOnnxSessionFactory implements asr.OnnxSessionFactory {
     Map<String, int>? freeDimensionOverrides,
   }) async {
     if (providers.contains(asr.OnnxExecutionProvider.cuda)) {
-      await activateGpuRuntime();
+      await ensureCudaRuntimeLoaded();
     }
     return _inner.createSession(
       modelPath,

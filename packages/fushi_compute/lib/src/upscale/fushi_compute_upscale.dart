@@ -29,11 +29,19 @@ enum FfcUpscaleBackend {
   cpu(0),
   directMl(1),
   coreMl(2),
-  xnnpack(3);
+  xnnpack(3),
+  cuda(4);
 
   const FfcUpscaleBackend(this.code);
 
   final int code;
+
+  static FfcUpscaleBackend? fromCode(int code) {
+    for (final FfcUpscaleBackend b in values) {
+      if (b.code == code) return b;
+    }
+    return null;
+  }
 }
 
 /// 引擎事件种类（与 native `EVENT_*` 一致）。
@@ -52,7 +60,10 @@ enum FfcUpscaleEventKind {
 
   /// 某一代配置的模型加载失败（token = 那一代的代际，见 [FushiComputeUpscale.configure]）。只在它等于
   /// 自己启用时拿到的代际才按「不可用」处理：换档后旧代迟到的失败不属于新档。
-  modelsFailed(5);
+  modelsFailed(5),
+
+  /// 轻量档在 GPU 上加载失败，引擎已自动退回 CPU（token = 当前代际，原因见 [FushiComputeUpscale.takeLastError]）。
+  backendFallback(6);
 
   const FfcUpscaleEventKind(this.code);
 

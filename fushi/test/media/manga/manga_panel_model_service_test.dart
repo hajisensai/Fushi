@@ -2,8 +2,11 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/asr_host/gpu_acceleration.dart'
+    show GpuFallbackReason;
 import 'package:fushi/src/media/manga/manga_panel_model_service.dart';
 import 'package:fushi_engine/model_assets/model_asset_manager.dart';
+import 'package:fushi_engine/ocr/ocr_inference.dart' show OcrExecutionProvider;
 
 import '../../helpers/engine_storage_sandbox.dart';
 import '../../helpers/real_until.dart';
@@ -273,6 +276,83 @@ void main() {
       );
       expect((await partFile()).existsSync(), isFalse);
       expect((await mangaPanelModelFile()).existsSync(), isFalse);
+    });
+  });
+
+  group('selectMangaPanelProviders', () {
+    test('Windows CUDA 可用时优先 CUDA + CPU 兜底', () {
+      final picked = selectMangaPanelProviders(
+        isWindows: true,
+        isLinux: false,
+        available: const <OcrExecutionProvider>{
+          OcrExecutionProvider.cuda,
+          OcrExecutionProvider.directml,
+        },
+        directMlIsLowVramIgpu: true,
+      );
+      expect(picked.providers, const <OcrExecutionProvider>[
+        OcrExecutionProvider.cuda,
+        OcrExecutionProvider.cpu,
+      ]);
+      expect(picked.cpuReason, isNull);
+    });
+
+    test('Windows 独显 DirectML 走 DirectML；低显存核显有意留 CPU 并标明原因', () {
+      final discrete = selectMangaPanelProviders(
+        isWindows: true,
+        isLinux: false,
+        available: const <OcrExecutionProvider>{OcrExecutionProvider.directml},
+        directMlIsLowVramIgpu: false,
+      );
+      expect(discrete.providers, const <OcrExecutionProvider>[
+        OcrExecutionProvider.directml,
+        OcrExecutionProvider.cpu,
+      ]);
+      expect(discrete.cpuReason, isNull);
+
+      final igpu = selectMangaPanelProviders(
+        isWindows: true,
+        isLinux: false,
+        available: const <OcrExecutionProvider>{OcrExecutionProvider.directml},
+        directMlIsLowVramIgpu: true,
+      );
+      expect(igpu.providers, const <OcrExecutionProvider>[
+        OcrExecutionProvider.cpu,
+      ]);
+      expect(igpu.cpuReason, GpuFallbackReason.lowVramIntegratedGpu);
+    });
+
+    test('Linux 有 CUDA 走 CUDA；无 CUDA 与其他平台走 CPU 并标注 platformCpuOnly', () {
+      final linuxCuda = selectMangaPanelProviders(
+        isWindows: false,
+        isLinux: true,
+        available: const <OcrExecutionProvider>{OcrExecutionProvider.cuda},
+      );
+      expect(linuxCuda.providers, const <OcrExecutionProvider>[
+        OcrExecutionProvider.cuda,
+        OcrExecutionProvider.cpu,
+      ]);
+      expect(linuxCuda.cpuReason, isNull);
+
+      final linuxCpu = selectMangaPanelProviders(
+        isWindows: false,
+        isLinux: true,
+        available: const <OcrExecutionProvider>{},
+      );
+      expect(linuxCpu.providers, const <OcrExecutionProvider>[
+        OcrExecutionProvider.cpu,
+      ]);
+      expect(linuxCpu.cpuReason, GpuFallbackReason.platformCpuOnly);
+
+      final macos = selectMangaPanelProviders(
+        isWindows: false,
+        isLinux: false,
+        available: const <OcrExecutionProvider>{OcrExecutionProvider.coreml},
+      );
+      expect(macos.providers, const <OcrExecutionProvider>[
+        OcrExecutionProvider.cpu,
+      ]);
+      expect(macos.cpuReason, GpuFallbackReason.platformCpuOnly);
     });
   });
 }

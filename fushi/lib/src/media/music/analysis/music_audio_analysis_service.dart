@@ -23,8 +23,9 @@ import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter/foundation.dart';
-import 'package:fushi/src/media/manga/reader/manga_upscale_controller.dart'
-    show resolveMangaUpscaleRuntime;
+import 'package:fushi/src/asr_host/gpu_acceleration.dart'
+    show ComputeOnnxRuntime, GpuFallbackReason, resolveComputeOnnxRuntime;
+import 'package:fushi/src/asr_host/gpu_runtime_pack.dart' show GpuRuntimeKind;
 import 'package:fushi/src/media/music/analysis/music_audio_analysis.dart';
 import 'package:fushi/src/media/music/analysis/music_audio_analysis_models.dart';
 import 'package:fushi/src/storage/app_paths.dart';
@@ -143,7 +144,7 @@ class MusicAudioAnalysisSnapshot {
       'progress: ${progress.toStringAsFixed(2)}, audio: $audio, error: $error)';
 }
 
-/// 模型下载状态。
+/// 模型下载与推理后端状态。
 @immutable
 class MusicAnalysisModelState {
   const MusicAnalysisModelState({
@@ -152,6 +153,11 @@ class MusicAnalysisModelState {
     this.receivedBytes = 0,
     this.totalBytes = 0,
     this.error,
+    this.backend,
+    this.backendFallbackReason,
+    this.backendDetail,
+    this.missingRuntime,
+    this.modelWarning,
   });
 
   /// 本平台要的模型都在。
@@ -160,6 +166,72 @@ class MusicAnalysisModelState {
   final int receivedBytes;
   final int totalBytes;
   final String? error;
+
+  /// 模型推理当前使用的后端（CUDA / DirectML / CoreML / CPU）；未探测为 null。
+  final FfcUpscaleBackend? backend;
+
+  /// 退回 CPU 时的原因；实际运行在 GPU 上时为 null。
+  final GpuFallbackReason? backendFallbackReason;
+
+  /// 补充诊断（驱动版本、GPU 回退异常等）。
+  final String? backendDetail;
+
+  /// 缺失或待重启生效的 GPU 运行时种类。
+  final GpuRuntimeKind? missingRuntime;
+
+  /// 运行期某个模型步骤失败（如 DirectML ORT 1.24.4 加载 htdemucs 失败）的提示。
+  final String? modelWarning;
+
+  MusicAnalysisModelState copyWith({
+    bool? installed,
+    bool? downloading,
+    int? receivedBytes,
+    int? totalBytes,
+    String? error,
+    bool clearError = false,
+    FfcUpscaleBackend? backend,
+    GpuFallbackReason? backendFallbackReason,
+    bool clearBackendFallback = false,
+    String? backendDetail,
+    GpuRuntimeKind? missingRuntime,
+    String? modelWarning,
+    bool clearModelWarning = false,
+  }) => MusicAnalysisModelState(
+    installed: installed ?? this.installed,
+    downloading: downloading ?? this.downloading,
+    receivedBytes: receivedBytes ?? this.receivedBytes,
+    totalBytes: totalBytes ?? this.totalBytes,
+    error: clearError ? null : (error ?? this.error),
+    backend: backend ?? this.backend,
+    backendFallbackReason: clearBackendFallback
+        ? null
+        : (backendFallbackReason ?? this.backendFallbackReason),
+    backendDetail: clearBackendFallback
+        ? null
+        : (backendDetail ?? this.backendDetail),
+    missingRuntime: clearBackendFallback
+        ? null
+        : (missingRuntime ?? this.missingRuntime),
+    modelWarning: clearModelWarning
+        ? null
+        : (modelWarning ?? this.modelWarning),
+  );
+}
+
+/// 本机是否已下好任一音乐分析模型（老用户后台补 GPU 运行时的判据之一）。
+Future<bool> hasDownloadedMusicAnalysisModel() async {
+  final Directory dir = Directory(
+    p.join(
+      AppStorageArea.musicAnalysisModels.pathUnder(
+        (await AppPaths.supportRootDirectory()).path,
+      ),
+      kMusicAnalysisModelsVersion,
+    ),
+  );
+  if (!dir.existsSync()) return false;
+  return musicAnalysisModelsFor(
+    desktop: musicAnalysisIsDesktop,
+  ).any((MusicAnalysisModelFile f) => musicAnalysisModelReady(dir, f));
 }
 
 /// 引擎接口（native 绑定 [FushiComputeMusicAnalysis] 的那几个调用；测试注入假引擎）。返回
@@ -386,6 +458,7 @@ class MusicAudioAnalysisService {
        _ortPath = ortPath ?? _defaultOrtPath,
        // 注入了 ORT 路径（测试 / 无头）而没给后端：不猜 GPU，用 CPU。
        _backend = backend ?? (ortPath == null ? _defaultBackend : _cpuBackend),
+       _usesDefaultRuntime = ortPath == null && backend == null,
        _desktop = desktop ?? musicAnalysisIsDesktop,
        _threads = threads ?? math.max(1, Platform.numberOfProcessors ~/ 2),
        _download = download ?? downloadMusicAnalysisModels;
@@ -414,13 +487,13 @@ class MusicAudioAnalysisService {
       );
 
   static Future<String?> _defaultOrtPath() async =>
-      (await resolveMangaUpscaleRuntime())?.ortPath;
+      (await resolveComputeOnnxRuntime())?.ortPath;
 
   static Future<int> _cpuBackend() async => 0;
 
-  /// 与漫画超分同一套后端选择（Windows 选了 DirectML core 时 DirectML、Apple CoreML，其余 CPU）。
+  /// 与漫画超分同一套后端选择（Windows CUDA 插件 / DirectML core、Apple CoreML，其余 CPU）。
   static Future<int> _defaultBackend() async =>
-      (await resolveMangaUpscaleRuntime())?.gpuBackend?.code ?? 0;
+      (await resolveComputeOnnxRuntime())?.gpuBackend?.code ?? 0;
 
   final Future<Directory> Function() _cacheDir;
   final Future<Directory> Function() _modelsDir;
@@ -429,6 +502,7 @@ class MusicAudioAnalysisService {
   final MusicAnalysisPcmDecoder _decoder;
   final Future<String?> Function() _ortPath;
   final Future<int> Function() _backend;
+  final bool _usesDefaultRuntime;
   final bool _desktop;
   final int _threads;
   final Stream<ModelDownloadEvent> Function(
@@ -695,14 +769,8 @@ class MusicAudioAnalysisService {
     final bool beat = musicAnalysisModelReady(dir, kMusicBeatThisModel);
     final bool stems =
         _desktop && musicAnalysisModelReady(dir, kMusicHtdemucsModel);
-    _models.value = MusicAnalysisModelState(
-      installed: requiredModels.every(
-        (MusicAnalysisModelFile f) => musicAnalysisModelReady(dir, f),
-      ),
-      downloading: _models.value.downloading,
-      receivedBytes: _models.value.receivedBytes,
-      totalBytes: _models.value.totalBytes,
-      error: _models.value.error,
+    final bool allInstalled = requiredModels.every(
+      (MusicAnalysisModelFile f) => musicAnalysisModelReady(dir, f),
     );
     if (!beat && !stems) {
       engine.configure(
@@ -712,10 +780,20 @@ class MusicAudioAnalysisService {
         threads: _threads,
       );
       _wantedFlags = 0;
+      _models.value = _models.value.copyWith(installed: allInstalled);
       return;
     }
-    final String? ort = await _ortPath();
-    final int backend = await _backend();
+    ComputeOnnxRuntime? resolved;
+    final String? ort;
+    final int backend;
+    if (_usesDefaultRuntime) {
+      resolved = await resolveComputeOnnxRuntime();
+      ort = resolved?.ortPath;
+      backend = resolved?.gpuBackend?.code ?? FfcUpscaleBackend.cpu.code;
+    } else {
+      ort = await _ortPath();
+      backend = await _backend();
+    }
     final NativeCallException? failed = engine.configure(
       ortPath: ort,
       beatThisModel: beat
@@ -728,10 +806,33 @@ class MusicAudioAnalysisService {
       backend: backend,
     );
     if (failed != null) {
-      _log('configure', '$failed (ort $ort): ${engine.takeLastError()}');
+      final String detail = '$failed (ort $ort): ${engine.takeLastError()}';
+      _log('configure', detail);
       _wantedFlags = 0;
+      _models.value = _models.value.copyWith(
+        installed: allInstalled,
+        backend: FfcUpscaleBackend.cpu,
+        backendFallbackReason: GpuFallbackReason.runtimeError,
+        backendDetail: detail,
+      );
       return;
     }
+    final FfcUpscaleBackend activeBackend =
+        FfcUpscaleBackend.fromCode(backend) ?? FfcUpscaleBackend.cpu;
+    _models.value = _models.value.copyWith(
+      installed: allInstalled,
+      backend: activeBackend,
+      clearBackendFallback: activeBackend != FfcUpscaleBackend.cpu,
+      backendFallbackReason: activeBackend == FfcUpscaleBackend.cpu
+          ? resolved?.cpuReason
+          : null,
+      backendDetail: activeBackend == FfcUpscaleBackend.cpu
+          ? resolved?.detail
+          : null,
+      missingRuntime: activeBackend == FfcUpscaleBackend.cpu
+          ? resolved?.missingRuntime
+          : null,
+    );
     _wantedFlags =
         (beat ? MusicAudioAnalysisFlags.beatsModel : 0) |
         (stems
@@ -838,10 +939,18 @@ class MusicAudioAnalysisService {
       case FfcManaEventKind.modelFailed:
         final String? err = _engine?.takeLastError();
         _log('model', 'ffc_mana model step failed: $err');
+        if (err != null && err.isNotEmpty) {
+          _models.value = _models.value.copyWith(modelWarning: err);
+        }
       case FfcManaEventKind.backendFallback:
-        // 引擎每进程每模型每执行器只发一次，这里照记不去重。
+        // 引擎每进程每模型每执行器只发一次，这里照记不去重，并同步到模型状态供 UI 展示。
         final String? err = _engine?.takeLastError();
         _log('backend', 'ffc_mana backend ${e.value} -> CPU: $err');
+        _models.value = _models.value.copyWith(
+          backend: FfcUpscaleBackend.cpu,
+          backendFallbackReason: GpuFallbackReason.runtimeError,
+          backendDetail: err ?? 'backend ${e.value} failed',
+        );
       case FfcManaEventKind.done:
         unawaited(() async {
           await _reload(req);
@@ -897,20 +1006,37 @@ class MusicAudioAnalysisService {
   // 模型
   // ---------------------------------------------------------------------------
 
-  /// 重新看一遍模型目录（设置页打开时调）。
+  /// 重新看一遍模型目录与可用后端（设置页打开时调）。
   Future<void> refreshModels() async {
     if (_engine != null) {
       await _configureModels();
       return;
     }
     final Directory dir = await _modelsDir();
-    _models.value = MusicAnalysisModelState(
-      installed: requiredModels.every(
-        (MusicAnalysisModelFile f) => musicAnalysisModelReady(dir, f),
-      ),
-      downloading: _models.value.downloading,
-      error: _models.value.error,
+    final bool installed = requiredModels.every(
+      (MusicAnalysisModelFile f) => musicAnalysisModelReady(dir, f),
     );
+    if (_usesDefaultRuntime) {
+      final ComputeOnnxRuntime? resolved = await resolveComputeOnnxRuntime();
+      final FfcUpscaleBackend backend =
+          resolved?.gpuBackend ?? FfcUpscaleBackend.cpu;
+      _models.value = _models.value.copyWith(
+        installed: installed,
+        backend: backend,
+        clearBackendFallback: backend != FfcUpscaleBackend.cpu,
+        backendFallbackReason: backend == FfcUpscaleBackend.cpu
+            ? resolved?.cpuReason
+            : null,
+        backendDetail: backend == FfcUpscaleBackend.cpu
+            ? resolved?.detail
+            : null,
+        missingRuntime: backend == FfcUpscaleBackend.cpu
+            ? resolved?.missingRuntime
+            : null,
+      );
+      return;
+    }
+    _models.value = _models.value.copyWith(installed: installed);
   }
 
   /// 下载本平台要的模型（opt-in：只在用户点了才调）。完成后交给引擎；之后再请求的歌会补模型那几步。

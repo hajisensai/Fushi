@@ -43,10 +43,39 @@ void main() {
     );
   });
 
-  test('event kinds map from native codes', () {
+  test('event kinds and backends map from native codes', () {
     expect(FfcUpscaleEventKind.fromCode(1), FfcUpscaleEventKind.done);
     expect(FfcUpscaleEventKind.fromCode(5), FfcUpscaleEventKind.modelsFailed);
+    expect(
+      FfcUpscaleEventKind.fromCode(6),
+      FfcUpscaleEventKind.backendFallback,
+    );
     expect(FfcUpscaleEventKind.fromCode(99), isNull);
+
+    expect(FfcUpscaleBackend.cuda.code, 4);
+    expect(FfcUpscaleBackend.fromCode(4), FfcUpscaleBackend.cuda);
+    expect(FfcUpscaleBackend.fromCode(0), FfcUpscaleBackend.cpu);
+    expect(FfcUpscaleBackend.fromCode(99), isNull);
+  });
+
+  test('tierSupported allows high tier on DirectML and CUDA only', () {
+    expect(
+      engine.tierSupported(FfcUpscaleTier.high, FfcUpscaleBackend.cuda),
+      isTrue,
+    );
+    expect(
+      engine.tierSupported(FfcUpscaleTier.high, FfcUpscaleBackend.directMl),
+      isTrue,
+    );
+    expect(
+      engine.tierSupported(FfcUpscaleTier.high, FfcUpscaleBackend.cpu),
+      isFalse,
+    );
+    expect(
+      engine.tierSupported(FfcUpscaleTier.light, FfcUpscaleBackend.cpu),
+      isTrue,
+    );
+    expect(engine.backendAvailable(FfcUpscaleBackend.cuda), isFalse);
   });
 
   // configure 交出配置代际（HBK-AUDIT-006：modelsFailed 的 token 就是失败那一代）：同配置不换代，
@@ -72,6 +101,15 @@ void main() {
         );
     expect(other.failure, isNull);
     expect(other.generation, first.generation + 1);
+    final ({NativeCallException? failure, int generation}) highCuda = engine
+        .configure(
+          tier: FfcUpscaleTier.high,
+          backend: FfcUpscaleBackend.cuda,
+          insideModel: 'a.onnx',
+          outsideModel: 'b.onnx',
+        );
+    expect(highCuda.failure, isNull);
+    expect(highCuda.generation, other.generation + 1);
     expect(
       engine
           .configure(
