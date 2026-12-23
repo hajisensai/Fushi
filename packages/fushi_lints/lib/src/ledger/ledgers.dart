@@ -1,4 +1,5 @@
 import 'backup_merge_database_handle.dart';
+import 'batch_db_writes.dart';
 import 'boundary_failures_are_exceptions.dart';
 import 'episode_session_threading.dart';
 import 'exit_code_from_table.dart';
@@ -64,6 +65,7 @@ List<RuleLedger> fushiLedgers() => <RuleLedger>[
   ReaderPositionWriters.ledger,
   TreeBytesWalks.ledger,
   VideoRowsViaIntake.ledger,
+  BatchDbWrites.ledger,
   SourceRootViaRegistry.ledger,
   ImportSectionOrder.ledger,
   DynamicCalls.ledger,
