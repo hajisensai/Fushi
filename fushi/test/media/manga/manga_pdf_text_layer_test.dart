@@ -12,6 +12,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/manga_json_writeback.dart';
 import 'package:fushi/src/media/manga/manga_overlay_html.dart';
+import 'package:fushi_engine/media/manga/manga_json_document.dart';
 import 'package:fushi_engine/media/manga/manga_pdf_text_layer.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:path/path.dart' as p;
@@ -46,6 +47,22 @@ MokuroBlock _ocrBlock(MokuroRect rect, String text) => MokuroBlock(
   zIndex: 0,
   lines: <String>[text],
 );
+
+MangaJsonDocument _document(MokuroPayload payload) => MangaJsonDocument.build(
+  ocr: payload.ocr,
+  pdfTextLayerVersion: payload.pdfTextLayerVersion,
+  pages: <MangaJsonPage>[
+    for (final MokuroImage page in payload.images) MangaJsonPage.encode(page),
+  ],
+);
+
+MokuroPayload _preserve({
+  required MokuroPayload incoming,
+  required MokuroPayload existing,
+}) => preservePdfTextLayer(
+  incoming: _document(incoming),
+  existing: _document(existing),
+).toPayload();
 
 void main() {
   group('buildPdfTextLayerBlocks', () {
@@ -268,14 +285,15 @@ void main() {
         ),
       );
 
-      final MokuroPayload merged = preservePdfTextLayer(
-        incoming: ocr,
-        existing: existing,
-      );
+      final MokuroPayload merged = _preserve(incoming: ocr, existing: existing);
 
       expect(merged.pdfTextLayerVersion, kPdfTextLayerVersion);
       expect(merged.ocr?.engine, 'google_lens');
-      expect(merged.images.single.blocks, fullLayer);
+      expect(
+        mangaPageSignature(merged.images.single),
+        mangaPageSignature(existing.images.single),
+        reason: '整层沿用磁盘上的那份',
+      );
     });
 
     test('preservePdfTextLayer：页图尺寸变了就不套旧文字层', () {
@@ -293,7 +311,7 @@ void main() {
         size: const MokuroSize(800, 1200),
         blocks: const <MokuroBlock>[],
       );
-      final MokuroPayload merged = preservePdfTextLayer(
+      final MokuroPayload merged = _preserve(
         incoming: MokuroPayload(images: <MokuroImage>[incomingPage]),
         existing: existing,
       );
@@ -312,10 +330,11 @@ void main() {
           ),
         ],
       );
+      final MangaJsonDocument document = _document(incoming);
       expect(
         identical(
-          preservePdfTextLayer(incoming: incoming, existing: incoming),
-          incoming,
+          preservePdfTextLayer(incoming: document, existing: document),
+          document,
         ),
         isTrue,
       );
@@ -420,7 +439,7 @@ void main() {
       ),
     );
 
-    final MokuroPayload written = await writeMangaJsonAtomically(
+    final MangaJsonDocument written = await writeMangaJsonAtomically(
       path,
       MokuroPayload(
         images: <MokuroImage>[
@@ -441,6 +460,6 @@ void main() {
       onDisk.images.single.blocks.every((MokuroBlock b) => b.pdfTextLayer),
       isTrue,
     );
-    expect(written.images.single.blocks, hasLength(layer.length));
+    expect(written.page(0).blocks, hasLength(layer.length));
   });
 }

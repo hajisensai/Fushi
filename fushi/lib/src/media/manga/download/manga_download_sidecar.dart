@@ -57,7 +57,8 @@ Future<String?> fetchMokuroSidecar(
       bytes.add(chunk);
     }
     final String body = utf8.decode(bytes.takeBytes(), allowMalformed: false);
-    return looksLikeMokuroSidecarResponse(body) ? body : null;
+    // 是不是一份能用的 .mokuro 由合并那边（后台解析）判，这里不先解析一遍。
+    return body;
   } on Object {
     return null;
   } finally {
@@ -198,15 +199,4 @@ String? _pathFromMokuroReaderUrl(String? value) {
   final int end = segments.length - 1;
   if (end <= marker + 1) return null;
   return segments.sublist(marker + 1, end).join('/');
-}
-
-bool looksLikeMokuroSidecarResponse(String body) {
-  try {
-    final Object? value = jsonDecode(body);
-    return value is Map &&
-        value['pages'] is List &&
-        (value['pages'] as List).isNotEmpty;
-  } on Object {
-    return false;
-  }
 }

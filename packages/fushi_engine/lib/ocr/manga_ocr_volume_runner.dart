@@ -170,9 +170,9 @@ class MangaOcrVolume {
         completedAt: DateTime.now().toUtc(),
       ),
     );
-    await writeTextFileAtomically(
+    await writeBytesAtomically(
       output,
-      await encodeMangaJsonInBackground(payload),
+      (await encodeMangaJsonInSlices(payload)).bytes,
     );
     return output.path;
   }

@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/diagnostics/manga_ocr_diag.dart';
+import 'package:fushi/src/media/manga/manga_json_writeback.dart'
+    show MangaJsonDocument, decodeMangaJsonInSlices;
 import 'package:fushi/src/media/manga/manga_ocr_background_job.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
 import 'package:fushi/src/media/manga/mihon/manga_page_provider.dart';
@@ -890,8 +892,12 @@ final class MangaReaderOcrController {
 
   Future<void> _finishVolume(MangaOcrBackgroundEvent event) async {
     // 落盘已由注册表在转发 finished 之前完成（BUG-2449）；这里只刷新本页显示。
-    final MokuroPayload? payload = _observedJob?.result;
-    if (payload == null || !_host.ocrHostAlive) return;
+    final MangaOcrRunningJob? job = _observedJob;
+    final MangaJsonDocument? written = job?.result;
+    if (written == null || !_host.ocrHostAlive) return;
+    final MokuroPayload payload = await decodeMangaJsonInSlices(written);
+    // 解码期间换了章 / 用户取消了：这份结果不是现在这一卷的。
+    if (!_host.ocrHostAlive || !identical(_observedJob, job)) return;
     _volumeSettled = true;
     _relayoutCandidate = isMangaOcrRelayoutCandidate(payload.ocr);
     _volumeDone = event.pagesTotal;

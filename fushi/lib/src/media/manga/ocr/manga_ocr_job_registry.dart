@@ -32,8 +32,6 @@ import 'package:fushi/src/media/manga/ocr/system_ocr_manga_service.dart'
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/media/manga/manga_page_identity.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
-import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
-    show readAtomicallyWrittenTextFile;
 import 'package:fushi_engine/ocr/manga_ocr_page_snapshot.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service_impl.dart'
     show ocrIntraOpNumThreads, resolveOcrPlatform;
@@ -66,7 +64,7 @@ class MangaOcrRunningJob {
 
   /// 漫画 OCR 计时流水（CL9cgrzfJ1）；诊断关着时为 null，各节点 `?.` 零开销。
   MangaOcrJobDiagTrace? _diag;
-  MokuroPayload? _result;
+  MangaJsonDocument? _result;
   Object? _error;
   bool _cancelled = false;
   bool _ended = false;
@@ -79,7 +77,7 @@ class MangaOcrRunningJob {
   MangaOcrBackgroundEvent? get lastEvent => _lastEvent;
 
   /// 完成且已落盘的整卷结果；未完成 / 失败 / 取消时为 null。
-  MokuroPayload? get result => _result;
+  MangaJsonDocument? get result => _result;
 
   Object? get error => _error;
 
@@ -878,29 +876,25 @@ class MangaOcrJobRegistry {
     final Stopwatch? ingestWatch = running._diag == null
         ? null
         : (Stopwatch()..start());
-    // 整卷产物几 MB：读进来以后的解析放后台 isolate，不占 UI isolate。产物由
-    // writeTextFileAtomically 写，读也走配套的读法：Windows 上开着读会让同一刻
-    // 往这个文件上的替换以「拒绝访问」失败（BUG-4801）。
-    final String source = await readAtomicallyWrittenTextFile(File(resultPath));
-    final MokuroPayload local = event.external
-        ? await parseMokuroOffUi(source)
-        : await parseMangaJsonOffUi(source);
-    if (local.images.isEmpty) {
-      throw StateError('OCR result has no pages');
-    }
-    final MokuroPayload payload = follower?.mergeInto(local) ?? local;
     // 整卷落盘与在线几何回填共用同一把 per-path 写锁：两者都是整份读-改-写，
-    // 交叠会互相覆盖。
+    // 交叠会互相覆盖。产物由后台自己读，整卷页表不过 UI isolate。
     final String target = running.mangaJsonPath;
+    final MangaOcrDocumentMerge? merge = await persistMangaOcrResult(
+      target,
+      resultPath,
+      external: event.external,
+      sources: sources,
+      rewrites: follower?.takeRewrites() ?? const <MangaJsonPagePatch>[],
+    );
+    if (merge == null) throw StateError('OCR result has no pages');
     // 落盘的是并进 PDF 文字层之后的那份：阅读页拿 result 刷新显示，必须和磁盘一致。
-    final (:MokuroPayload written, :MangaOcrVolumeMerge merge) =
-        await persistMangaOcrResult(target, payload, sources: sources);
+    final MangaJsonDocument written = merge.document;
     running._result = written;
-    if (merge.dropped > 0 || merge.matched < written.images.length) {
+    if (merge.dropped > 0 || merge.matched < written.pageCount) {
       ErrorLogService.instance.log(
         'MangaOcrJobRegistry.persistResult',
         'OCR page table differs from the volume: '
-            'volume=${written.images.length} result=${payload.images.length} '
+            'volume=${written.pageCount} result=${merge.resultPages} '
             'matched=${merge.matched} stale=${merge.stale} '
             'dropped=${merge.dropped} path=$target',
         StackTrace.current,
@@ -911,7 +905,7 @@ class MangaOcrJobRegistry {
     if (ingestWatch != null) {
       running._diag?.persisted(
         ingestMs: ingestWatch.elapsedMilliseconds,
-        pagesTotal: written.images.length,
+        pagesTotal: written.pageCount,
       );
     }
     return event;

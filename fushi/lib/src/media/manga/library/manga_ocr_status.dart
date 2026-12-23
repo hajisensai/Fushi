@@ -16,7 +16,7 @@ import 'package:fushi/src/media/manga/library/online_manga_chapter_updates.dart'
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/ocr/manga_auto_ocr.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi_engine/media/manga/manga_json_document.dart';
 import 'package:path/path.dart' as p;
 
 export 'package:fushi/src/media/manga/ocr/manga_auto_ocr.dart'
@@ -36,18 +36,20 @@ Future<MangaOcrResultState> readMangaOcrResultState(File mangaJson) =>
 Future<MangaOcrResultState> _readOcrResultState(File mangaJson) async {
   try {
     return mangaOcrResultStateOf(
-      parseMangaJson(await mangaJson.readAsString()),
+      MangaJsonDocument.scan(await mangaJson.readAsBytes()),
     );
   } on Object {
     return MangaOcrResultState.unreadable;
   }
 }
 
-/// 已解析的 [payload] 的识别状态（[MangaOcrResultState.empty] / `hasResult`）。
-MangaOcrResultState mangaOcrResultStateOf(MokuroPayload payload) {
-  final bool empty =
-      payload.images.isNotEmpty &&
-      payload.images.every((MokuroImage image) => image.blocks.isEmpty);
+/// [document] 的识别状态（[MangaOcrResultState.empty] / `hasResult`）：只看每页有没有
+/// 块，不解码页内容。
+MangaOcrResultState mangaOcrResultStateOf(MangaJsonDocument document) {
+  bool empty = document.pageCount > 0;
+  for (int i = 0; i < document.pageCount; i++) {
+    empty &= !document.hasBlocks(i);
+  }
   return empty ? MangaOcrResultState.empty : MangaOcrResultState.hasResult;
 }
 
@@ -232,11 +234,11 @@ Future<MangaOcrResultState?> _probeOcrUnit(_OcrUnitProbe probe) async {
     return _readOcrResultState(File(probe.mangaJsonPath));
   }
   // 「已下载」的判据本身就要解析这一章的 `manga.json`（见
-  // [readDownloadedChapterPayload]）：判过关的 payload 直接拿来定识别状态。
-  final MokuroPayload? payload = await readDownloadedChapterPayload(
+  // [readDownloadedChapterPayload]）：判过关的那份直接拿来定识别状态。
+  final MangaJsonDocument? document = readDownloadedChapterDocumentSync(
     mangaChapterDirectory(bookDir, chapterKey),
   );
-  return payload == null ? null : mangaOcrResultStateOf(payload);
+  return document == null ? null : mangaOcrResultStateOf(document);
 }
 
 /// [rows]（每行都是漫画）各自的识别状态，顺序与 [rows] 一致。

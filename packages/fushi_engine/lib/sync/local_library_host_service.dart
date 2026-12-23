@@ -155,9 +155,12 @@ import 'package:fushi_engine/media/manga/manga_chapter_storage.dart'
         mangaChapterJsonFile,
         mangaChapterSourcePageKey,
         mangaChapterSourcePagesFile,
+        readDownloadedChapterDocument,
         readDownloadedChapterPayload,
         readMangaChapterSourcePages,
         MangaChapterSourcePage;
+import 'package:fushi_engine/media/manga/manga_json_document.dart'
+    show MangaJsonDocument;
 import 'package:fushi_engine/media/manga/manga_storage.dart' show MangaStorage;
 import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart'

@@ -223,17 +223,14 @@ void main() {
 
     // 漫画 OCR 落盘的文本（逐页缓存、整卷中间产物、大模型裁图缓存、模型指纹记忆化）都经
     // helper 写：这几个写者点名必须调用它。
-    for (final String writer in <String>[
-      'lib/ocr/manga_ocr_page_cache_store.dart',
-      'lib/ocr/manga_ocr_volume_runner.dart',
-      'lib/ocr/manga_ai_ocr_refiner.dart',
-      'lib/ocr/manga_ocr_model_fingerprint.dart',
+    // 整卷产物先编成字节，走字节版。
+    for (final (String writer, String call) in <(String, String)>[
+      ('lib/ocr/manga_ocr_page_cache_store.dart', 'writeTextFileAtomically('),
+      ('lib/ocr/manga_ocr_volume_runner.dart', 'writeBytesAtomically('),
+      ('lib/ocr/manga_ai_ocr_refiner.dart', 'writeTextFileAtomically('),
+      ('lib/ocr/manga_ocr_model_fingerprint.dart', 'writeTextFileAtomically('),
     ]) {
-      expect(
-        File(writer).readAsStringSync(),
-        contains('writeTextFileAtomically('),
-        reason: writer,
-      );
+      expect(File(writer).readAsStringSync(), contains(call), reason: writer);
     }
     // 整个 OCR 目录里不许再手写临时文件名（`<目标>.tmp` 之类）：固定名会让并发写者互相
     // 截断（BUG-4801），手写的 rename 也绕过 Windows 上的替换互斥与 POSIX 语义（BUG-5651）。

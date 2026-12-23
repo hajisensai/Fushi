@@ -14,9 +14,10 @@
 ///   结果），落盘后按盘上序号补发这些页。
 ///
 /// 攒批（[kMangaAiOcrFlushPageCount] 页或 [kMangaAiOcrFlushInterval]，先到先写，
-/// 收尾冲刷）：每次回写都是「整份读 + 解析 + 整份编码 + 原子写」，逐页写的总量随
+/// 收尾冲刷）：每次回写都是「整份读 + 换页 + 整份原子写」，逐页写的总量随
 /// 页数平方增长（实测 200 页 × 15 块的卷：书根 manga.json 约 0.64 MB，逐页写 200
-/// 次累计 129 MB；16 页一批是 13 次、约 8 MB）；整份编解码在后台 isolate 里。
+/// 次累计 129 MB；16 页一批是 13 次、约 8 MB）；整段在后台 isolate，
+/// 只解码要核对的页。
 /// 冲刷前进程被杀不丢钱：大模型结果有自己的逐页缓存，重跑同卷从缓存回放。
 ///
 /// 任何失败（网络、鉴权、回复不合格、读图失败）都保留本地结果，只记一条日志。
@@ -29,14 +30,18 @@ import 'dart:typed_data';
 import 'package:fushi/src/media/manga/manga_json_writeback.dart';
 import 'package:fushi/src/media/manga/manga_ocr_background_job.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
 
 /// 一页的处理记录：[base] 是送去重读的那份本地页的签名，[result] 是重读后的
-/// 签名（没换成任何块时为 null）。
-typedef _PageRecord = ({String base, String? result, MokuroImage? better});
+/// 签名（没换成任何块时为 null）。签名就是那一页的文件文本，落盘直接用它。
+typedef _PageRecord = ({String base, String? result});
+
+/// 待写批里的一页：落盘用的补丁，与落盘后补发的那一页。
+typedef _PendingPage = ({MangaJsonPagePatch patch, MokuroImage page});
 
 /// 落盘后的回写攒到这么多页就冲刷一次。
 const int kMangaAiOcrFlushPageCount = 16;
@@ -84,11 +89,11 @@ class MangaAiOcrJobFollower implements MangaOcrJobFollower {
   Future<void> _queue = Future<void>.value();
   Map<String, File>? _pageFiles;
 
-  /// [mergeInto] 已被调用：此后改好的页不会再随 finished 落盘，得自己读改写。
+  /// [takeRewrites] 已被调用：此后改好的页不会再随 finished 落盘，得自己读改写。
   bool _mergeTaken = false;
 
   /// 落盘后改好、还没并进书根 manga.json 的页（按改好的先后）。
-  List<MangaJsonPagePatch> _pending = <MangaJsonPagePatch>[];
+  List<_PendingPage> _pending = <_PendingPage>[];
 
   /// 最早一页待写满 [flushInterval] 时冲刷；[_pending] 为空时没有计时器。
   Timer? _flushTimer;
@@ -118,25 +123,42 @@ class MangaAiOcrJobFollower implements MangaOcrJobFollower {
   }
 
   @override
-  MokuroPayload mergeInto(MokuroPayload payload) {
+  List<MangaJsonPagePatch> takeRewrites() {
     _mergeTaken = true;
-    bool changed = false;
-    final List<MokuroImage> images = <MokuroImage>[];
-    for (final MokuroImage page in payload.images) {
-      final MokuroImage? better = _betterFor(page);
-      changed |= better != null;
-      images.add(better ?? page);
-    }
-    return changed ? MokuroPayload(images: images, ocr: payload.ocr) : payload;
+    return <MangaJsonPagePatch>[
+      for (final MapEntry<String, _PageRecord> e in _records.entries)
+        if (e.value.result case final String result)
+          (url: e.key, base: e.value.base, page: result),
+    ];
   }
 
   @override
-  void onPersisted(String mangaJsonPath, MokuroPayload payload) {
+  void onPersisted(String mangaJsonPath, MangaJsonDocument written) {
     if (_cancelled) return;
     _mergeTaken = true;
     if (!_persistedPath.isCompleted) _persistedPath.complete(mangaJsonPath);
-    for (final MokuroImage page in payload.images) {
-      _enqueue(() => _refineAndPublish(page));
+    unawaited(_refineRemaining(mangaJsonPath, written));
+  }
+
+  /// 任务期间排下的页都有结果之后，把 [written] 里还没处理过的页接着送，全部送完冲刷
+  /// 收尾。先一次筛掉处理过的（整卷逐页比签名是几十毫秒的活，在后台做），不让几百个
+  /// 立即返回的步骤在一次事件里排着跑完。筛不成就全部排上，每步自己还会再判一次。
+  Future<void> _refineRemaining(
+    String mangaJsonPath,
+    MangaJsonDocument written,
+  ) async {
+    await _queue;
+    if (_cancelled) return;
+    List<int> remaining;
+    try {
+      remaining = await _unhandledPages(written, _records);
+    } on Object catch (error, stack) {
+      _logOnce(error, stack);
+      remaining = List<int>.generate(written.pageCount, (int i) => i);
+    }
+    if (_cancelled) return;
+    for (final int index in remaining) {
+      _enqueue(() => _refineAndPublish(written.page(index)));
     }
     _enqueue(() async {
       await _flushPending(mangaJsonPath);
@@ -149,7 +171,7 @@ class MangaAiOcrJobFollower implements MangaOcrJobFollower {
     if (_cancelled) return;
     _cancelled = true;
     // 待写批直接丢（重跑从大模型逐页缓存回放）；定时冲刷由 [_finish] 停掉。
-    _pending = <MangaJsonPagePatch>[];
+    _pending = <_PendingPage>[];
     _refiner.cancel();
     _finish();
   }
@@ -186,24 +208,9 @@ class MangaAiOcrJobFollower implements MangaOcrJobFollower {
     if (discardCache) await _cache.clear();
   }
 
-  /// 已重读过、且仍对应 [page] 这份本地结果的改写页；没有则 null。
-  MokuroImage? _betterFor(MokuroImage page) {
-    final _PageRecord? record = _records[page.url];
-    if (record == null || record.better == null) return null;
-    return record.base == mangaPageSignature(page) ? record.better : null;
-  }
-
-  /// [page] 已处理过：它就是送去重读的那份本地页，或就是重读后的结果。
-  bool _handled(MokuroImage page) {
-    final _PageRecord? record = _records[page.url];
-    if (record == null) return false;
-    final String signature = mangaPageSignature(page);
-    return record.base == signature || record.result == signature;
-  }
-
   /// 送一页去重读；没换成任何块返回 null。
   Future<MokuroImage?> _refine(MokuroImage page) async {
-    if (_handled(page)) return null;
+    if (_isHandled(page, _records[page.url])) return null;
     final File? file = (_pageFiles ??= <String, File>{
       for (final MangaOcrPageFile entry in enumerateMangaPages(
         Directory(imageDirPath),
@@ -223,12 +230,11 @@ class MangaAiOcrJobFollower implements MangaOcrJobFollower {
     _records[page.url] = (
       base: mangaPageSignature(page),
       result: better == null ? null : mangaPageSignature(better),
-      better: better,
     );
     return better;
   }
 
-  /// 重读一页并交出去：finished 落盘前改好的直接补发（[mergeInto] 会把它并进
+  /// 重读一页并交出去：finished 落盘前改好的直接补发（[takeRewrites] 会把它并进
   /// 整卷结果）；落盘之后改好的进待写批，攒够了（或等久了、或全部送完）在写锁里
   /// 核对盘上仍是这份本地页、替换落盘，再按它在盘上的序号补发。[pageIndex] 是
   /// 任务进度给的页号（落盘后的页为 null）。
@@ -241,7 +247,11 @@ class MangaAiOcrJobFollower implements MangaOcrJobFollower {
     }
     final String? mangaJsonPath = await _persistedPath.future;
     if (mangaJsonPath == null || _cancelled) return;
-    _pending.add((base: mangaPageSignature(page), page: better));
+    final _PageRecord record = _records[page.url]!;
+    _pending.add((
+      patch: (url: page.url, base: record.base, page: record.result!),
+      page: better,
+    ));
     if (_pending.length >= flushPageCount) {
       await _flushPending(mangaJsonPath);
       return;
@@ -258,9 +268,9 @@ class MangaAiOcrJobFollower implements MangaOcrJobFollower {
   Future<void> _flushPending(String mangaJsonPath) {
     _flushTimer?.cancel();
     _flushTimer = null;
-    final List<MangaJsonPagePatch> batch = _pending;
+    final List<_PendingPage> batch = _pending;
     if (batch.isEmpty) return _flushTail;
-    _pending = <MangaJsonPagePatch>[];
+    _pending = <_PendingPage>[];
     return _flushTail = _flushTail.then((_) async {
       try {
         final List<MangaOcrPageUpdate> written = await _writeUnchanged(
@@ -280,12 +290,20 @@ class MangaAiOcrJobFollower implements MangaOcrJobFollower {
   /// （见 [patchMangaJsonPages]，整段持写锁）。
   Future<List<MangaOcrPageUpdate>> _writeUnchanged(
     String mangaJsonPath,
-    List<MangaJsonPagePatch> batch,
+    List<_PendingPage> batch,
   ) => runExclusiveOnMangaJson<List<MangaOcrPageUpdate>>(
     mangaJsonPath,
-    () async => _cancelled
-        ? const <MangaOcrPageUpdate>[]
-        : await patchMangaJsonPages(mangaJsonPath, batch),
+    () async {
+      if (_cancelled) return const <MangaOcrPageUpdate>[];
+      final Map<int, int> written = await patchMangaJsonPages(
+        mangaJsonPath,
+        <MangaJsonPagePatch>[for (final _PendingPage page in batch) page.patch],
+      );
+      return <MangaOcrPageUpdate>[
+        for (final MapEntry<int, int> e in written.entries)
+          (pageIndex: e.key, page: batch[e.value].page),
+      ];
+    },
   );
 
   /// 重读没成：限流 / 网络 / 5xx 是预期降级（保留本地文字，客户端已按提供商退避），
@@ -307,3 +325,24 @@ class MangaAiOcrJobFollower implements MangaOcrJobFollower {
     ErrorLogService.instance.log('MangaAiOcr.refinePage', error, stack);
   }
 }
+
+/// [page] 已处理过：它就是送去重读的那份本地页，或就是重读后的结果。
+bool _isHandled(MokuroImage page, _PageRecord? record) {
+  if (record == null) return false;
+  final String signature = mangaPageSignature(page);
+  return record.base == signature || record.result == signature;
+}
+
+/// [written] 里还没处理过的页的下标，在后台 isolate 里比。
+Future<List<int>> _unhandledPages(
+  MangaJsonDocument written,
+  Map<String, _PageRecord> records,
+) => runIsolateWithRoots<List<int>>(
+  () => <int>[
+    for (int i = 0; i < written.pageCount; i++)
+      if (!records.containsKey(written.urls[i]) ||
+          !_isHandled(written.page(i), records[written.urls[i]]))
+        i,
+  ],
+  debugName: 'manga-ai-remaining',
+);

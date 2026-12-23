@@ -46,20 +46,17 @@ Directory mangaOcrPageCacheDirectory(String imageDirPath, String signature) =>
 /// 修改时间是有意的廉价指纹：互联主机端按源文件时间落盘（BUG-4817），解压 / 复制
 /// 会改时间的路径重新识别即可，不为每页每次探测都整页算哈希。
 class MangaOcrPageKey {
-  const MangaOcrPageKey({
-    required this.relativeUrl,
-    required this.size,
-    required this.modifiedMs,
-  });
+  MangaOcrPageKey._(MangaOcrPageFile page, FileStat stat)
+    : relativeUrl = page.relativeUrl,
+      size = stat.size,
+      modifiedMs = stat.modified.millisecondsSinceEpoch;
 
-  static Future<MangaOcrPageKey> of(MangaOcrPageFile page) async {
-    final FileStat stat = await page.file.stat();
-    return MangaOcrPageKey(
-      relativeUrl: page.relativeUrl,
-      size: stat.size,
-      modifiedMs: stat.modified.millisecondsSinceEpoch,
-    );
-  }
+  static Future<MangaOcrPageKey> of(MangaOcrPageFile page) async =>
+      MangaOcrPageKey._(page, await page.file.stat());
+
+  /// [of] 的同步版，给后台 isolate 里一次认整卷的调用方。
+  static MangaOcrPageKey ofSync(MangaOcrPageFile page) =>
+      MangaOcrPageKey._(page, page.file.statSync());
 
   final String relativeUrl;
   final int size;

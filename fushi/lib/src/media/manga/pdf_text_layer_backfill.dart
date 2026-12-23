@@ -6,6 +6,8 @@ import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/manga/manga_json_writeback.dart';
 import 'package:fushi_engine/pdf/pdf_importer.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_engine/media/manga/manga_json_background.dart'
+    show runMangaPagesInSlices;
 import 'package:fushi_engine/media/manga/manga_pdf_text_layer.dart';
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
@@ -54,7 +56,17 @@ abstract final class MangaPdfTextLayer {
             for (final MokuroImage page in payload.images) page.size,
           ],
         );
-        return applyPdfTextLayerToMangaJson(jsonPath, pages);
+        // 字表是几万个小对象，逐页就地套完再写，不整份拷给后台。
+        final MokuroPayload applied = MokuroPayload(
+          images: await runMangaPagesInSlices<MokuroImage>(
+            payload.images.length,
+            (int index) => applyPdfTextLayerPage(payload, pages, index),
+          ),
+          ocr: payload.ocr,
+          pdfTextLayerVersion: kPdfTextLayerVersion,
+        );
+        await writeMangaJsonAtomically(jsonPath, applied);
+        return applied;
       });
     } catch (error, stack) {
       ErrorLogService.instance.log('MangaPdfTextLayer.ensure', error, stack);

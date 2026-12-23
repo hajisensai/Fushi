@@ -100,6 +100,7 @@ void main() {
                 ),
                 db: db,
                 initialImageDir: imageDir.path,
+                initialFolderStatus: checkOcrFolder(imageDir.path),
               ),
             ),
           ),

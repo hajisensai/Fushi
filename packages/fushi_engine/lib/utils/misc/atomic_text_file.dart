@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:fushi_core/fushi_core.dart'
     show systemTempRootDirectory, runIsolateWithRoots;
@@ -61,11 +62,27 @@ File temporaryFileForAtomicWrite(File target) =>
 ///
 /// 这是最底层的一层，只管「文本怎么落盘」；带业务合并语义的写入（例如书根
 /// `manga.json` 的 PDF 文字层合并）在各自的上层做，不要塞进这里。
-Future<void> writeTextFileAtomically(File target, String content) async {
+Future<void> writeTextFileAtomically(File target, String content) =>
+    _writeAtomically(
+      target,
+      (File temporary) => temporary.writeAsString(content, flush: true),
+    );
+
+/// [writeTextFileAtomically] 的字节版：内容已经编好时用，省一次编码。
+Future<void> writeBytesAtomically(File target, Uint8List content) =>
+    _writeAtomically(
+      target,
+      (File temporary) => temporary.writeAsBytes(content, flush: true),
+    );
+
+Future<void> _writeAtomically(
+  File target,
+  Future<void> Function(File temporary) write,
+) async {
   await target.parent.create(recursive: true);
   final File temporary = temporaryFileForAtomicWrite(target);
   try {
-    await temporary.writeAsString(content, flush: true);
+    await write(temporary);
     await _replaceTarget(temporary, target);
   } on Object {
     _discardTemporary(temporary);
@@ -105,16 +122,26 @@ void _discardTemporary(File temporary) {
 ///
 /// [target] 不存在等读取错误原样抛出，调用方自己决定怎么处理；「不存在就当没有」
 /// 用 [readAtomicallyWrittenTextFileIfExists]，别在锁外先 `exists`。
-Future<String> readAtomicallyWrittenTextFile(File target) {
-  if (!Platform.isWindows) {
-    return target.readAsString();
+Future<String> readAtomicallyWrittenTextFile(File target) =>
+    _readLocked<String>(target, target.readAsString);
+
+/// [readAtomicallyWrittenTextFile] 的字节版。
+Future<Uint8List> readAtomicallyWrittenBytes(File target) =>
+    _readLocked<Uint8List>(target, target.readAsBytes);
+
+/// [readAtomicallyWrittenBytes]，[target] 不存在时返回 null。
+Future<Uint8List?> readAtomicallyWrittenBytesIfExists(File target) async {
+  try {
+    return await readAtomicallyWrittenBytes(target);
+  } on PathNotFoundException {
+    return null;
   }
-  return _withWindowsTargetLock<String>(
-    target,
-    FileLock.blockingShared,
-    target.readAsString,
-  );
 }
+
+Future<T> _readLocked<T>(File target, Future<T> Function() read) =>
+    Platform.isWindows
+    ? _withWindowsTargetLock<T>(target, FileLock.blockingShared, read)
+    : read();
 
 /// 与 [readAtomicallyWrittenTextFile] 相同，[target] 不存在时返回 null；给了
 /// [maxBytes] 时文件比它大也返回 null（不读内容）。
@@ -126,13 +153,10 @@ Future<String?> readAtomicallyWrittenTextFileIfExists(
   File target, {
   int? maxBytes,
 }) async {
-  Future<String?> read() => _readTextAtMost(target, maxBytes);
   try {
-    if (!Platform.isWindows) return await read();
-    return await _withWindowsTargetLock<String?>(
+    return await _readLocked<String?>(
       target,
-      FileLock.blockingShared,
-      read,
+      () => _readTextAtMost(target, maxBytes),
     );
   } on PathNotFoundException {
     return null;

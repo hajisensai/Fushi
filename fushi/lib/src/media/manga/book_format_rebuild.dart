@@ -44,6 +44,7 @@ import 'package:fushi/src/media/manga/book_format_convert.dart';
 import 'package:fushi/src/media/manga/pdf_text_layer_backfill.dart';
 import 'package:fushi_engine/media/manga/manga_archive_importer.dart';
 import 'package:fushi_engine/media/manga/manga_importer.dart';
+import 'package:fushi_engine/media/manga/manga_json_document.dart';
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/pdf/pdf_raster.dart';
@@ -239,20 +240,17 @@ abstract final class BookFormatRebuild {
   ) {
     final File json = File(p.join(bookDir, MangaStorage.kMangaJsonFileName));
     if (!json.existsSync()) return null;
-    final MokuroPayload payload;
+    final MangaJsonDocument document;
     try {
-      payload = parseMangaJson(json.readAsStringSync());
+      document = MangaJsonDocument.scan(json.readAsBytesSync());
     } catch (_) {
       return null;
     }
-    if (payload.images.isEmpty) return null;
-    for (final MokuroImage image in payload.images) {
-      if (!MangaStorage.destFile(bookDir, image.url).existsSync()) return null;
+    if (document.pageCount == 0) return null;
+    for (final String url in document.urls) {
+      if (!MangaStorage.destFile(bookDir, url).existsSync()) return null;
     }
-    return (
-      pageCount: payload.images.length,
-      coverRel: payload.images.first.url,
-    );
+    return (pageCount: document.pageCount, coverRel: document.urls.first);
   }
 
   static Future<({int pageCount, String coverRel})> _buildMangaArtifacts({

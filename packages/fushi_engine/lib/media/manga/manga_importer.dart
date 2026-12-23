@@ -20,6 +20,7 @@ import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/manga/manga_volume_update.dart';
 import 'package:fushi_engine/media/manga/mokuro_legacy_html.dart';
 import 'package:fushi_engine/media/manga/manga_json_background.dart';
+import 'package:fushi_engine/media/manga/manga_json_document.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
 import 'package:fushi_engine/media/media_extensions.dart';
@@ -471,12 +472,12 @@ class MangaImporter {
     }
 
     // 写序列化页/框结构（url 已改写为 destRel；mangaPayloadToJson 保留 lines_coords）。
-    await File(p.join(bookDir, MangaStorage.kMangaJsonFileName)).writeAsString(
-      await encodeMangaJsonInBackground(
-        MokuroPayload(images: rewritten, ocr: payload.ocr),
-      ),
-      flush: true,
+    final MangaJsonDocument document = await encodeMangaJsonInSlices(
+      MokuroPayload(images: rewritten, ocr: payload.ocr),
     );
+    await File(
+      p.join(bookDir, MangaStorage.kMangaJsonFileName),
+    ).writeAsBytes(document.bytes, flush: true);
 
     return (pageCount: total, coverRel: destRels.first);
   }

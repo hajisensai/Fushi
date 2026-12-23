@@ -17,6 +17,7 @@ import 'dart:math' as math;
 
 import 'package:characters/characters.dart';
 
+import 'package:fushi_engine/media/manga/manga_json_document.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
 /// 文字层提取规则的版本，写进 `manga.json` 的 `pdf_text_layer_version`。改了
@@ -404,37 +405,45 @@ MokuroImage preservePdfTextLayerPage(
 
 /// 覆写 `manga.json` 前把磁盘上 [existing] 的文字层并进 [incoming]（按页 url 对应）。
 ///
-/// 所有写书根 `manga.json` 的路径（整卷 OCR、向导、大模型识别）都经
-/// `writeMangaJsonAtomically` 调这里，所以哪个引擎重跑都冲不掉文字层。[existing]
-/// 没有文字层时原样返回 [incoming]。
-MokuroPayload preservePdfTextLayer({
-  required MokuroPayload incoming,
-  required MokuroPayload? existing,
+/// 所有写书根 `manga.json` 的路径（整卷 OCR、向导、大模型识别、服务端）都经
+/// `replaceMangaJson` 调这里，所以哪个引擎重跑都冲不掉文字层。两边都没有文字层时
+/// 原样返回 [incoming]；只解码带文字层的页。
+MangaJsonDocument preservePdfTextLayer({
+  required MangaJsonDocument incoming,
+  required MangaJsonDocument? existing,
 }) {
   final int? version =
       incoming.pdfTextLayerVersion ?? existing?.pdfTextLayerVersion;
-  final Map<String, MokuroImage> previous = <String, MokuroImage>{
+  final Map<String, int> previous = <String, int>{
     if (existing != null)
-      for (final MokuroImage page in existing.images)
-        if (page.blocks.any((MokuroBlock b) => b.pdfTextLayer)) page.url: page,
+      for (int i = 0; i < existing.pageCount; i++)
+        if (existing.hasPdfTextLayer(i)) existing.urls[i]: i,
   };
-  if (version == incoming.pdfTextLayerVersion &&
-      previous.isEmpty &&
-      !incoming.images.any(
-        (MokuroImage page) =>
-            page.blocks.any((MokuroBlock b) => b.pdfTextLayer),
-      )) {
+  final List<int> affected = <int>[
+    for (int i = 0; i < incoming.pageCount; i++)
+      if (incoming.hasPdfTextLayer(i) || previous.containsKey(incoming.urls[i]))
+        i,
+  ];
+  if (version == incoming.pdfTextLayerVersion && affected.isEmpty) {
     return incoming;
   }
-  return MokuroPayload(
-    images: <MokuroImage>[
-      for (final MokuroImage page in incoming.images)
-        previous[page.url] == null
-            ? composePdfTextLayerPage(page, pdfTextLayerBlocksOf(page))
-            : preservePdfTextLayerPage(previous[page.url]!, page),
-    ],
+  final Map<int, MangaJsonPage> composed = <int, MangaJsonPage>{};
+  for (final int i in affected) {
+    final MokuroImage page = incoming.page(i);
+    final int? old = previous[page.url];
+    composed[i] = MangaJsonPage.encode(
+      old == null
+          ? composePdfTextLayerPage(page, pdfTextLayerBlocksOf(page))
+          : preservePdfTextLayerPage(existing!.page(old), page),
+    );
+  }
+  return MangaJsonDocument.build(
     ocr: incoming.ocr,
     pdfTextLayerVersion: version,
+    pages: <MangaJsonPage>[
+      for (int i = 0; i < incoming.pageCount; i++)
+        composed[i] ?? incoming.rawPage(i),
+    ],
   );
 }
 
@@ -445,22 +454,26 @@ MokuroPayload preservePdfTextLayer({
 MokuroPayload applyPdfTextLayer(
   MokuroPayload payload,
   List<List<PdfTextLayerGlyph>> pages,
-) {
-  final bool aligned = pages.length == payload.images.length;
-  return MokuroPayload(
-    images: <MokuroImage>[
-      for (int i = 0; i < payload.images.length; i++)
-        aligned
-            ? composePdfTextLayerPage(
-                payload.images[i],
-                buildPdfTextLayerBlocks(pages[i]),
-              )
-            : payload.images[i],
-    ],
-    ocr: payload.ocr,
-    pdfTextLayerVersion: kPdfTextLayerVersion,
-  );
-}
+) => MokuroPayload(
+  images: <MokuroImage>[
+    for (int i = 0; i < payload.images.length; i++)
+      applyPdfTextLayerPage(payload, pages, i),
+  ],
+  ocr: payload.ocr,
+  pdfTextLayerVersion: kPdfTextLayerVersion,
+);
+
+/// [applyPdfTextLayer] 的第 [index] 页（整卷要分片做时逐页调）。
+MokuroImage applyPdfTextLayerPage(
+  MokuroPayload payload,
+  List<List<PdfTextLayerGlyph>> pages,
+  int index,
+) => pages.length == payload.images.length
+    ? composePdfTextLayerPage(
+        payload.images[index],
+        buildPdfTextLayerBlocks(pages[index]),
+      )
+    : payload.images[index];
 
 /// 这卷是否已识别过、不必再自动排整卷 OCR。
 ///

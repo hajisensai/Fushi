@@ -67,12 +67,17 @@ class MangaOcrWizardDialog extends ConsumerStatefulWidget {
     this.importOverride,
     this.initialImageDir,
     this.existingBook,
+    this.initialFolderStatus,
     this.startPage = 0,
     this.onlyMissing = true,
     this.launchInBackground = false,
     this.resolveEngines,
     super.key,
-  });
+  }) : assert(
+         initialFolderStatus != null ||
+             (existingBook == null && initialImageDir == null),
+         'check the folder before opening the wizard on it',
+       );
 
   /// 四个引擎的 runner + 默认引擎偏好，**整套必填**。
   ///
@@ -94,6 +99,11 @@ class MangaOcrWizardDialog extends ConsumerStatefulWidget {
 
   /// 已导入的漫画。非 null 时直接对这本书做整卷 OCR，不创建重复书籍。
   final EpubBookRow? existingBook;
+
+  /// [existingBook] / [initialImageDir] 的校验结果（[checkOcrFolderOffUi]），给了其中
+  /// 一个就必填：首帧就按它定阶段，而校验要读盘 + 扫整份 `manga.json`，由打开方在开
+  /// 对话框之前在后台做完。
+  final MangaOcrFolderStatus? initialFolderStatus;
 
   /// 阅读器触发时优先从当前 0-based 页开始，扫到末页后再补首页。
   final int startPage;
@@ -195,9 +205,7 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog>
       );
       _createdBookKey = existingBook.bookKey;
       _titleCtrl.text = existingBook.title;
-      _folderStatus = checkOcrFolder(
-        rootRegistry.localPathOrEmpty(existingBook.extractDir),
-      );
+      _folderStatus = widget.initialFolderStatus;
       _stage = _folderStatus == MangaOcrFolderStatus.valid
           ? _WizardStage.configure
           : _WizardStage.pick;
@@ -211,7 +219,7 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog>
     final String? initial = widget.initialImageDir;
     if (initial != null) {
       _imageDir = initial;
-      _folderStatus = checkOcrFolder(initial);
+      _folderStatus = widget.initialFolderStatus;
       _stage = _folderStatus == MangaOcrFolderStatus.valid
           ? _WizardStage.configure
           : _WizardStage.pick;
@@ -270,7 +278,7 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog>
       appModel: appModel,
     );
     if (dir == null || !mounted) return;
-    final MangaOcrFolderStatus status = await _checkOcrFolderOffUi(dir);
+    final MangaOcrFolderStatus status = await checkOcrFolderOffUi(dir);
     if (!mounted) return;
     setState(() {
       _imageDir = dir;
@@ -537,16 +545,16 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog>
     if (managedDir == null) {
       throw StateError('Managed manga directory is missing');
     }
-    final String source = await File(resultPath).readAsString();
-    final MokuroPayload payload = external
-        ? await parseMokuroOffUi(source)
-        : await parseMangaJsonOffUi(source);
-    if (payload.images.isEmpty) {
+    final String target = p.join(managedDir, MangaStorage.kMangaJsonFileName);
+    final MangaOcrDocumentMerge? merge = await persistMangaOcrResult(
+      target,
+      resultPath,
+      external: external,
+      sources: sources,
+    );
+    if (merge == null) {
       throw const MangaImportException('OCR result has no pages');
     }
-    final String target = p.join(managedDir, MangaStorage.kMangaJsonFileName);
-    final (written: _, :MangaOcrVolumeMerge merge) =
-        await persistMangaOcrResult(target, payload, sources: sources);
     if (merge.matched == 0) {
       throw const MangaImportException(
         'The page images changed while OCR was running',
@@ -1051,7 +1059,7 @@ MangaOcrFolderStatus checkOcrFolder(String dirPath) {
 }
 
 /// [checkOcrFolder] 放进后台 isolate（目录枚举 + 整份 `manga.json` 解析）。
-Future<MangaOcrFolderStatus> _checkOcrFolderOffUi(String dirPath) =>
+Future<MangaOcrFolderStatus> checkOcrFolderOffUi(String dirPath) =>
     runIsolateWithRoots(() => checkOcrFolder(dirPath));
 
 /// 已入库书目录的判定：页数与 OCR 完成度都以 `manga.json` 为准。
@@ -1060,19 +1068,16 @@ Future<MangaOcrFolderStatus> _checkOcrFolderOffUi(String dirPath) =>
 /// → [MangaOcrFolderStatus.valid]（可补齐）。manga.json 读不动时退回文件扫描——
 /// 「元数据坏了」不等于「没有图片」。
 MangaOcrFolderStatus _checkImportedBookDir(File mangaJson) {
-  final MokuroPayload payload;
+  final MangaJsonDocument document;
   try {
-    payload = parseMangaJson(mangaJson.readAsStringSync());
+    document = MangaJsonDocument.scan(mangaJson.readAsBytesSync());
   } catch (_) {
     return enumerateMangaPages(mangaJson.parent).isEmpty
         ? MangaOcrFolderStatus.noImages
         : MangaOcrFolderStatus.valid;
   }
-  if (payload.images.isEmpty) return MangaOcrFolderStatus.noImages;
-  final bool everyPageOcred = payload.images.every(
-    (MokuroImage page) => page.blocks.isNotEmpty,
-  );
-  return everyPageOcred
+  if (document.pageCount == 0) return MangaOcrFolderStatus.noImages;
+  return document.everyPageHasBlocks
       ? MangaOcrFolderStatus.alreadyOcred
       : MangaOcrFolderStatus.valid;
 }
