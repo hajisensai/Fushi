@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_platform/fushi_channels.dart';
 
+import 'support/per_item_multi.dart';
+
 /// 拍板 b3m0LAqu-p：已经做好的卡片，事后把主释义换成另一本词典的释义。只写主释义
 /// 字段，其余字段（用户手改过的）与标签不提交；可撤销；换过之后又被改过就不撤。
 void main() {
@@ -317,7 +319,7 @@ Matcher _failure(MainDefinitionSwapFailure failure) =>
 /// 写请求报错时 Anki 端到底写没写。
 enum _FailWrite { applied, lost }
 
-class _Service extends AnkiConnectService {
+class _Service extends AnkiConnectService with PerItemMulti {
   _Service(this.fields);
 
   Map<String, String>? fields;

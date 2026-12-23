@@ -30,15 +30,9 @@ class _CommitUnknownService extends AnkiConnectService {
   }
 
   @override
-  Future<bool> isDuplicateForAdd({
-    required String deckName,
-    required String modelName,
-    required String firstFieldName,
-    required String firstFieldValue,
-    AnkiDuplicateScope scope = AnkiDuplicateScope.deck,
-  }) async {
+  Future<List<bool?>> duplicatesForAdd(List<AnkiDuplicateProbe> probes) async {
     duplicateChecks += 1;
-    return false;
+    return <bool?>[for (final AnkiDuplicateProbe _ in probes) false];
   }
 
   @override
@@ -75,15 +69,9 @@ class _DuplicateService extends AnkiConnectService {
   }
 
   @override
-  Future<bool> isDuplicateForAdd({
-    required String deckName,
-    required String modelName,
-    required String firstFieldName,
-    required String firstFieldValue,
-    AnkiDuplicateScope scope = AnkiDuplicateScope.deck,
-  }) async {
+  Future<List<bool?>> duplicatesForAdd(List<AnkiDuplicateProbe> probes) async {
     duplicateChecks += 1;
-    return true;
+    return <bool?>[for (final AnkiDuplicateProbe _ in probes) true];
   }
 }
 

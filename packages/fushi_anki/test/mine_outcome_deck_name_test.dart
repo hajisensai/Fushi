@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_platform/fushi_channels.dart';
 import 'support/ankidroid_channel_fakes.dart';
+import 'support/per_item_multi.dart';
 
 // BUG-1549：成功 toast「已添加到『…』」的牌组名必须由后端随 MineOutcome 带回
 // **实际落卡**的 deck 名，而不是调用方事后读 settings.selectedDeckName 猜。
@@ -10,7 +11,8 @@ import 'support/ankidroid_channel_fakes.dart';
 // 后端按 id 照样解析出 deck 并成功落卡，但 selectedDeckName 是 null → toast 空引号。
 // 本测试用「只有 id、name 为 null」的 legacy 设置钉死三条路径都带回真实牌组名。
 
-class _RecordingAnkiConnectService extends AnkiConnectService {
+class _RecordingAnkiConnectService extends AnkiConnectService
+    with PerItemMulti {
   /// 拍板台 pr5240a：句柄核对问当前 profile；不覆写就打真 localhost:8765。
   @override
   Future<String> activeProfile() async => 'User 1';

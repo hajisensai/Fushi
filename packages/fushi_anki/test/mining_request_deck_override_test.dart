@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_platform/fushi_channels.dart';
 import 'support/ankidroid_channel_fakes.dart';
+import 'support/per_item_multi.dart';
 
 // 「高级制卡」卡组覆盖：用户在对话框里为**这一张卡**挑的卡组随 fields map 的
 // `miningOverrides` 键走到后端（与 BUG-2605 allowDuplicate 同一先例）。这里钉死：
@@ -15,7 +16,8 @@ import 'support/ankidroid_channel_fakes.dart';
 //     找不到 → 退回设置卡组、不新建；设置没选卡组但覆盖命中 → 照样落卡；
 //   * `miningOverrides` 这串 JSON 不会被写进任何 Anki 字段。
 
-class _RecordingAnkiConnectService extends AnkiConnectService {
+class _RecordingAnkiConnectService extends AnkiConnectService
+    with PerItemMulti {
   /// 拍板台 pr5240a：制卡 / 按句柄操作前问当前 profile；不覆写就打真 localhost:8765。
   @override
   Future<String> activeProfile() async => 'User 1';

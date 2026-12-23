@@ -5,6 +5,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 
+import 'support/per_item_multi.dart';
+
 // TODO-270 A/C1:
 //  (A) AnkiConnect addNote already returns the new note id; the repository must
 //      thread it into MineOutcome.noteId so callers can later *update* the same
@@ -17,7 +19,7 @@ import 'package:fushi_anki/fushi_anki.dart';
 /// Service double that records update/addNote calls and serves canned ids,
 /// without opening a socket (extends the real service but overrides the IPC
 /// surface used by these tests).
-class _RecordingService extends AnkiConnectService {
+class _RecordingService extends AnkiConnectService with PerItemMulti {
   _RecordingService({this.addNoteId = 42});
 
   final int? addNoteId;
@@ -82,13 +84,8 @@ class _RecordingService extends AnkiConnectService {
   }
 
   @override
-  Future<bool> isDuplicateForAdd({
-    required String deckName,
-    required String modelName,
-    required String firstFieldName,
-    required String firstFieldValue,
-    AnkiDuplicateScope scope = AnkiDuplicateScope.deck,
-  }) async => false;
+  Future<List<bool?>> duplicatesForAdd(List<AnkiDuplicateProbe> probes) async =>
+      <bool?>[for (final AnkiDuplicateProbe _ in probes) false];
 
   @override
   Future<void> updateNoteFields(int noteId, Map<String, String> fields) async {

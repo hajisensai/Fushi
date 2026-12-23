@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_platform/fushi_channels.dart';
 
+import 'support/per_item_multi.dart';
+
 /// BUG-2606：覆盖已有卡 = 让它变成「此刻新制会得到的那张」——字段与标签都是。
 ///
 /// 用户实测（Lapis）：`SentenceFurigana` 由别的工具填过，Fushi 不映射它；点覆盖后
@@ -245,7 +247,7 @@ void main() {
   });
 }
 
-class _RecordingService extends AnkiConnectService {
+class _RecordingService extends AnkiConnectService with PerItemMulti {
   /// 拍板台 pr5240a：句柄核对问当前 profile；不覆写就打真 localhost:8765。
   @override
   Future<String> activeProfile() async => 'User 1';

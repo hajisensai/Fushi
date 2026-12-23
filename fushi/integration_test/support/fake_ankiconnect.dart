@@ -13,7 +13,7 @@
 //   * `addNote {note:{deckName, modelName, fields, options, tags}}` → 自增 noteId；
 //     重复时 error 文案与真 AnkiConnect 一字不差（`kAnkiConnectDuplicateError`）
 //   * `canAddNotes` → `[bool]`；`canAddNotesWithErrorDetail` → `[{canAdd, error?}]`
-//     （查重 `isDuplicateForAdd` 走的是后者）
+//     （查重 `duplicatesForAdd` 走的是后者）
 //   * `findNotes {query}` / `findCards {query}` / `guiBrowse {query}`：
 //     支持本仓实际发出的几种搜索式——`deck:"X" "Field:value"`（findNotesByField）、
 //     `(did:a OR did:b) ("dupe:mid,text" OR …)`（ankiDuplicateSearchQuery）、

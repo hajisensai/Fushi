@@ -97,58 +97,107 @@ class _MediaUploadCoordinator {
     state.notifyChanged();
   }
 
-  Future<bool> rollback(
+  /// Releases [transaction]'s leases on [filenames] and deletes the files no
+  /// peer note needs. Returns the names that are settled (deleted, or protected
+  /// by a committed peer); a name missing from the result is still in Anki
+  /// uncleaned and may be retried.
+  ///
+  /// Every lease is released before waiting on any peer, so two failing notes
+  /// holding the same files in different order cannot wait on each other.
+  Future<Set<String>> rollback(
     _MediaUploadTransaction transaction,
-    String filename,
+    Iterable<String> filenames,
   ) async {
-    final _MediaUploadLeaseState? state = _states[filename];
-    if (state == null) return true;
-    if (state.participants.remove(transaction)) {
-      state.notifyChanged();
-    }
-
-    while (!state.committed && state.participants.isNotEmpty) {
-      final Future<void> changed = state.changed.future;
-      if (!state.committed && state.participants.isNotEmpty) {
-        await changed;
+    final Set<String> names = filenames.toSet();
+    for (final String filename in names) {
+      final _MediaUploadLeaseState? state = _states[filename];
+      if (state != null && state.participants.remove(transaction)) {
+        state.notifyChanged();
       }
     }
-    if (state.committed) return true;
 
-    final Future<bool>? pendingCleanup = state.cleanupAttempt;
-    if (pendingCleanup != null) return pendingCleanup;
+    // States are re-read after every wait: while one file waits for its peers,
+    // another may be claimed again or cleaned up by someone else.
+    bool isHeld(String filename) {
+      final _MediaUploadLeaseState? state = _states[filename];
+      return state != null && !state.committed && state.participants.isNotEmpty;
+    }
 
-    final Completer<bool> cleanup = Completer<bool>();
-    state.cleanupAttempt = cleanup.future;
+    while (true) {
+      final String? held = names.firstWhereOrNull(isHeld);
+      if (held == null) break;
+      await _states[held]!.changed.future;
+    }
+
+    final Map<String, Completer<bool>> own = <String, Completer<bool>>{};
+    final Map<String, Future<bool>> pending = <String, Future<bool>>{};
+    for (final String filename in names) {
+      final _MediaUploadLeaseState? state = _states[filename];
+      if (state == null || state.committed) continue;
+      final Future<bool>? attempt = state.cleanupAttempt;
+      if (attempt != null) {
+        pending[filename] = attempt;
+        continue;
+      }
+      final Completer<bool> cleanup = Completer<bool>();
+      own[filename] = cleanup;
+      state.cleanupAttempt = pending[filename] = cleanup.future;
+    }
+    if (own.isNotEmpty) await _delete(own);
+    return <String>{
+      for (final String filename in names)
+        if (await (pending[filename] ?? Future<bool>.value(true))) filename,
+    };
+  }
+
+  /// One round trip for all of [cleanups]; settles every completer.
+  Future<void> _delete(Map<String, Completer<bool>> cleanups) async {
+    final List<String> filenames = cleanups.keys.toList(growable: false);
+    Map<String, String> errors;
     try {
-      await service.deleteMediaFile(filename);
-      _states.remove(filename);
-      cleanup.complete(true);
+      final List<AnkiConnectBatchResult> results = await service
+          .deleteMediaFiles(filenames);
+      errors = <String, String>{
+        for (int i = 0; i < filenames.length; i++)
+          if (results[i].isError) filenames[i]: results[i].error!,
+      };
     } catch (error, stack) {
-      // Keep the uncommitted state in the coordinator. The owning transaction
-      // retains the filename and retries after every parallel media route has
-      // settled instead of losing the candidate to a non-fatal audio warning.
-      debugPrint(
-        'AnkiConnect media rollback failed for $filename: $error\n$stack',
-      );
-      cleanup.complete(false);
-    } finally {
-      if (identical(state.cleanupAttempt, cleanup.future)) {
-        state.cleanupAttempt = null;
-      }
+      debugPrint('AnkiConnect media rollback failed: $error\n$stack');
+      errors = <String, String>{
+        for (final String filename in filenames) filename: '$error',
+      };
     }
-    return cleanup.future;
+    cleanups.forEach((String filename, Completer<bool> cleanup) {
+      final String? error = errors[filename];
+      if (error == null) {
+        _states.remove(filename);
+      } else {
+        // Keep the uncommitted state in the coordinator. The owning transaction
+        // retains the filename and retries after every parallel media route has
+        // settled instead of losing the candidate to a non-fatal audio warning.
+        debugPrint('AnkiConnect media rollback failed for $filename: $error');
+        _states[filename]?.cleanupAttempt = null;
+      }
+      cleanup.complete(error == null);
+    });
   }
 }
 
+/// A file one note wants in Anki's media folder. [bytes] is its content when the
+/// caller already read it (saves a second read for a remote AnkiConnect).
+typedef _MediaFile = ({File file, String filename, List<int>? bytes});
+
 /// Tracks content-addressed media created while rendering one note.
 ///
-/// Uploads stay parallel, but every filename is checked once before its first
-/// write. Same-filename routes inside the transaction share one upload Future.
-/// A failed upload attempts compensation immediately, while a retained
-/// candidate is retried by [commit] after all routes settle. Cross-transaction
-/// leases prevent a failed note from deleting media committed by a concurrent
-/// peer. Files that existed before this attempt are never deletion candidates.
+/// A batch of files costs one existence query and one store request however many
+/// files it holds (AnkiConnect answers one connection per 25 ms poll, see
+/// [AnkiConnectService.kMultiBatchSize]). Every filename is checked once before
+/// its first write, and same-filename routes inside the transaction share one
+/// upload. Failures are reported per file. A failed upload attempts compensation
+/// immediately, while a retained candidate is retried by [prepareForNoteWrite]
+/// after all routes settle. Cross-transaction leases prevent a failed note from
+/// deleting media committed by a concurrent peer. Files that existed before this
+/// attempt are never deletion candidates.
 class _MediaUploadTransaction {
   _MediaUploadTransaction(this.service)
     : coordinator = _mediaUploadCoordinators[service] ??=
@@ -156,62 +205,186 @@ class _MediaUploadTransaction {
 
   final AnkiConnectService service;
   final _MediaUploadCoordinator coordinator;
-  final Map<String, Future<bool>> _existenceChecks = <String, Future<bool>>{};
-  final Map<String, Future<void>> _uploads = <String, Future<void>>{};
+  final Map<String, Future<AsyncError?>> _uploads =
+      <String, Future<AsyncError?>>{};
   final Set<String> _newFiles = <String>{};
   final Set<String> _failedFiles = <String>{};
 
-  Future<void> upload({
-    required String filename,
-    required Future<void> Function() write,
-  }) => _uploads[filename] ??= _upload(filename: filename, write: write);
+  /// How many raw bytes of base64 payload one request carries. A bigger file
+  /// travels alone, as it always did.
+  static const int _kUploadChunkBytes = 4 * 1024 * 1024;
 
-  Future<void> _upload({
-    required String filename,
-    required Future<void> Function() write,
-  }) async {
-    final bool existedBefore = await (_existenceChecks[filename] ??= service
-        .mediaFileExists(filename));
-    if (!existedBefore) {
+  /// Stores [files]; returns the error of every file that did not make it (empty
+  /// = all stored). Never throws: one file's failure is the caller's decision.
+  Future<Map<String, AsyncError>> uploadAll(Iterable<_MediaFile> files) async {
+    final Map<String, _MediaFile> fresh = <String, _MediaFile>{};
+    final Set<String> names = <String>{};
+    for (final _MediaFile media in files) {
+      if (names.add(media.filename) && !_uploads.containsKey(media.filename)) {
+        fresh[media.filename] = media;
+      }
+    }
+    if (fresh.isNotEmpty) {
+      final Future<Map<String, AsyncError>> batch = _uploadFresh(fresh);
+      for (final String filename in fresh.keys) {
+        _uploads[filename] = batch.then(
+          (Map<String, AsyncError> failures) => failures[filename],
+        );
+      }
+    }
+    final Map<String, AsyncError> failures = <String, AsyncError>{};
+    for (final String filename in names) {
+      final AsyncError? failure = await _uploads[filename]!;
+      if (failure != null) failures[filename] = failure;
+    }
+    return failures;
+  }
+
+  Future<Map<String, AsyncError>> _uploadFresh(
+    Map<String, _MediaFile> files,
+  ) async {
+    final Map<String, AsyncError> failures = <String, AsyncError>{};
+    final Set<String> existing = <String>{};
+    await _runBatch(
+      files.keys.toList(growable: false),
+      service.mediaFilesExist,
+      failures,
+      onDone: (String filename, Object? exists) {
+        if (exists == true) existing.add(filename);
+      },
+    );
+    final List<_MediaFile> writable = <_MediaFile>[
+      for (final _MediaFile media in files.values)
+        if (!failures.containsKey(media.filename)) media,
+    ];
+    for (final _MediaFile media in writable) {
+      if (existing.contains(media.filename)) continue;
       // Register before the write: a lost storeMediaFile response may still
       // mean Anki committed the file, so the failure path must try to remove it.
-      _newFiles.add(filename);
-      await coordinator.claim(this, filename);
+      _newFiles.add(media.filename);
+      await coordinator.claim(this, media.filename);
     }
+    final Map<String, AsyncError> storeFailures = <String, AsyncError>{};
+    await Future.wait(<Future<void>>[
+      for (final List<_MediaFile> chunk in await _chunks(writable))
+        _storeChunk(chunk, storeFailures),
+    ]);
+    final List<String> undo = <String>[
+      for (final String filename in storeFailures.keys)
+        if (_newFiles.contains(filename)) filename,
+    ];
+    _failedFiles.addAll(undo);
+    await _release(undo);
+    return failures..addAll(storeFailures);
+  }
+
+  Future<void> _storeChunk(
+    List<_MediaFile> chunk,
+    Map<String, AsyncError> failures,
+  ) async {
+    final List<AnkiMediaUpload> payloads = <AnkiMediaUpload>[];
+    for (final _MediaFile media in chunk) {
+      try {
+        payloads.add(await _payload(media));
+      } catch (error, stack) {
+        failures[media.filename] = AsyncError(error, stack);
+      }
+    }
+    await _runBatch(
+      <String>[for (final AnkiMediaUpload upload in payloads) upload.filename],
+      (_) => service.storeMediaFiles(payloads),
+      failures,
+    );
+  }
+
+  /// Runs one batch request for [filenames] and files each outcome under its own
+  /// name. A transport failure means none of them is known to have worked.
+  static Future<void> _runBatch(
+    List<String> filenames,
+    Future<List<AnkiConnectBatchResult>> Function(List<String> filenames) send,
+    Map<String, AsyncError> failures, {
+    void Function(String filename, Object? result)? onDone,
+  }) async {
+    if (filenames.isEmpty) return;
     try {
-      await write();
-    } catch (_) {
-      if (!existedBefore) {
-        _failedFiles.add(filename);
-        if (await coordinator.rollback(this, filename)) {
-          _newFiles.remove(filename);
-          _failedFiles.remove(filename);
+      final List<AnkiConnectBatchResult> results = await send(filenames);
+      for (int i = 0; i < filenames.length; i++) {
+        final AnkiConnectBatchResult result = results[i];
+        if (result.isError) {
+          failures[filenames[i]] = AsyncError(
+            AnkiConnectException(result.error!),
+            StackTrace.current,
+          );
+        } else {
+          onDone?.call(filenames[i], result.result);
         }
       }
-      rethrow;
+    } catch (error, stack) {
+      for (final String filename in filenames) {
+        failures[filename] = AsyncError(error, stack);
+      }
     }
   }
 
-  Future<void> rollback() async {
-    for (final String filename in _newFiles.toList(growable: false)) {
-      if (await coordinator.rollback(this, filename)) {
-        _newFiles.remove(filename);
-        _failedFiles.remove(filename);
+  /// A local Anki reads the files itself, so everything fits one request. For a
+  /// remote one the content travels inline and is split by size.
+  Future<List<List<_MediaFile>>> _chunks(List<_MediaFile> files) async {
+    if (files.isEmpty) return const <List<_MediaFile>>[];
+    if (service.canReadLocalMediaPaths) return <List<_MediaFile>>[files];
+    final List<List<_MediaFile>> chunks = <List<_MediaFile>>[];
+    int room = 0;
+    for (final _MediaFile media in files) {
+      final int size =
+          media.bytes?.length ??
+          await media.file.length().catchError((Object _) => 0);
+      if (chunks.isEmpty || size > room) {
+        chunks.add(<_MediaFile>[]);
+        room = _kUploadChunkBytes;
       }
+      chunks.last.add(media);
+      room -= size;
     }
+    return chunks;
   }
+
+  Future<AnkiMediaUpload> _payload(_MediaFile media) async {
+    if (service.canReadLocalMediaPaths) {
+      // Anki is on this machine: send a tiny JSON path instead of inflating
+      // a multi-megabyte GIF by ~33% into base64 and making Anki parse it on
+      // its GUI thread.
+      return (
+        filename: media.filename,
+        data: null,
+        path: media.file.absolute.path,
+      );
+    }
+    return (
+      filename: media.filename,
+      data: await fushiAnkiBase64EncodeAsync(
+        media.bytes ?? await media.file.readAsBytes(),
+      ),
+      path: null,
+    );
+  }
+
+  /// Rolls [filenames] back; names that could not be cleaned stay registered.
+  Future<void> _release(Iterable<String> filenames) async {
+    final Set<String> settled = await coordinator.rollback(this, filenames);
+    _newFiles.removeAll(settled);
+    _failedFiles.removeAll(settled);
+  }
+
+  Future<void> rollback() => _release(_newFiles.toList(growable: false));
 
   Future<void> prepareForNoteWrite() async {
     // A non-fatal remote-audio route catches its upload error and becomes an
-    // audioWarning. Retry its retained cleanup candidate only after Future.wait
-    // has settled all routes. Keep successful media leased until addNote has a
-    // definite outcome.
-    for (final String filename in _failedFiles.toList(growable: false)) {
-      if (!await coordinator.rollback(this, filename)) {
-        throw AnkiMediaCleanupException(filename);
-      }
-      _newFiles.remove(filename);
-      _failedFiles.remove(filename);
+    // audioWarning. Retry its retained cleanup candidate only after every route
+    // has settled. Keep successful media leased until addNote has a definite
+    // outcome.
+    if (_failedFiles.isEmpty) return;
+    await _release(_failedFiles.toList(growable: false));
+    if (_failedFiles.isNotEmpty) {
+      throw AnkiMediaCleanupException(_failedFiles.first);
     }
   }
 
@@ -232,6 +405,9 @@ class _PreparedMinedFields {
   final RenderedMinedFields rendered;
   final _MediaUploadTransaction mediaTransaction;
 }
+
+/// 备好的单词音频：有 [file] 就去上传，没有就直接是 [outcome]（没有音频 / 取不到）。
+typedef _WordAudio = ({_MediaFile? file, AudioFetchOutcome outcome});
 
 /// 一条笔记的字段改写计划：[before] 是改写前的原值（journal 用来回溯），
 /// [after] 是要写进 Anki 的新值。两者键集相同，只含真正会变的字段。
@@ -258,6 +434,94 @@ class _DedupPlan {
   final Map<int, Map<String, String>> notePlan;
 
   final MediaDedupDeletion deletion;
+}
+
+/// 把同一个 AnkiConnect 端点上**同时在等**的查重合成一次往返。
+///
+/// 查重由弹窗逐词条发起（一屏词条各发一次桥调用），而 AnkiConnect 逐个处理请求、
+/// 每个至少占它一个 25 ms 轮询周期，N 条就是 N 个周期。这里第一条立刻发出，不为凑批
+/// 而等；它在途期间到的都排着，回来后一起发——一屏 N 条变成 2 次往返。
+///
+/// 后到的绝不并进已经发出的那一批：制卡成功后的回问必须问到制卡之后的 Anki。
+class _DuplicateProbeQueue {
+  _DuplicateProbeQueue._(this._service);
+
+  /// 只留有活在干的队列，排空即移除。
+  static final Map<Object, _DuplicateProbeQueue> _active =
+      <Object, _DuplicateProbeQueue>{};
+
+  final AnkiConnectService _service;
+  final List<({AnkiDuplicateProbe probe, Completer<bool?> answer})> _waiting =
+      <({AnkiDuplicateProbe probe, Completer<bool?> answer})>[];
+
+  /// `null` = 没问到（不可达冷却中 / 传输失败 / 业务错误），绝不抛：调用方是查词渲染路径。
+  static Future<bool?> ask(
+    AnkiConnectService service, {
+    required Object endpoint,
+    required AnkiDuplicateProbe probe,
+  }) {
+    final Completer<bool?> answer = Completer<bool?>();
+    final _DuplicateProbeQueue? active = _active[endpoint];
+    final _DuplicateProbeQueue queue =
+        active ?? (_active[endpoint] = _DuplicateProbeQueue._(service));
+    queue._waiting.add((probe: probe, answer: answer));
+    if (active == null) unawaited(queue._drain(endpoint));
+    return answer.future;
+  }
+
+  Future<void> _drain(Object endpoint) async {
+    while (_waiting.isNotEmpty) {
+      final int count = min(
+        _waiting.length,
+        AnkiConnectService.kMultiBatchSize,
+      );
+      final List<({AnkiDuplicateProbe probe, Completer<bool?> answer})> batch =
+          _waiting.sublist(0, count);
+      _waiting.removeRange(0, count);
+      final List<bool?> answers = await _askAnki(<AnkiDuplicateProbe>[
+        for (final item in batch) item.probe,
+      ]);
+      for (int i = 0; i < count; i++) {
+        batch[i].answer.complete(answers[i]);
+      }
+    }
+    _active.remove(endpoint);
+  }
+
+  Future<List<bool?>> _askAnki(List<AnkiDuplicateProbe> probes) async {
+    final List<bool?> unanswered = List<bool?>.filled(probes.length, null);
+    // 排队期间前一批证实了主机不可达：不再为这一批付一次超时。
+    if (AnkiConnectRepository._duplicateCheckCoolingDown()) return unanswered;
+    try {
+      List<bool?> answers;
+      try {
+        // BUG-1915：与 addNote 物理同源的判据
+        // （见 [AnkiConnectService.duplicatesForAdd]）。
+        answers = await _service.duplicatesForAdd(probes);
+      } on AnkiConnectException catch (e) {
+        // 老版 AnkiConnect 没有 `canAddNotesWithErrorDetail`。只有这一种错误才退回
+        // 按字段名查的旧判据——它在「卡组里只有一种笔记类型」时给的是对的答案，正是
+        // 这些用户今天已有的行为。宁可保住旧行为，也不要让他们的 ✓ 集体消失
+        // （Never break userspace）。这**不是**把两条判据并存回来：新版走的永远只有
+        // 上面那一条。
+        if (!isAnkiConnectUnsupportedAction(e.message)) rethrow;
+        answers = await _service.duplicatesByFieldSearch(probes);
+      }
+      // 拿到应答即证明主机活着，立刻解除冷却（不必等窗口自然到期）。
+      AnkiConnectRepository._noteAnkiConnectReachable();
+      return answers;
+    } catch (e, stack) {
+      // 只有**传输层**失败才进冷却，与 _mineFailureFor 用同一套分类：AnkiConnect
+      // 应答了业务错误（牌照不存在、字段不匹配等）说明主机可达，短路它只会让
+      // 查重永久失灵。
+      if (isAnkiConnectTransportError(e)) {
+        AnkiConnectRepository._duplicateCheckUnreachableUntil = DateTime.now()
+            .add(AnkiConnectRepository.kDuplicateCheckUnreachableCooldown);
+      }
+      debugPrint('AnkiConnectRepository.probeDuplicate: $e\n$stack');
+      return unanswered;
+    }
+  }
 }
 
 class AnkiConnectRepository extends BaseAnkiRepository {
@@ -364,11 +628,11 @@ class AnkiConnectRepository extends BaseAnkiRepository {
         decks.add(AnkiDeck(id: i, name: deckNames[i]));
       }
 
-      final noteTypes = <AnkiNoteType>[];
-      for (var i = 0; i < modelNames.length; i++) {
-        final fields = await service.getModelFields(modelNames[i]);
-        noteTypes.add(AnkiNoteType(id: i, name: modelNames[i], fields: fields));
-      }
+      final fieldLists = await service.getModelFieldsMany(modelNames);
+      final noteTypes = <AnkiNoteType>[
+        for (var i = 0; i < modelNames.length; i++)
+          AnkiNoteType(id: i, name: modelNames[i], fields: fieldLists[i]),
+      ];
 
       final updated = await updateSettings((current) {
         final selectedDeck = selectDeckAfterFetch(decks, current);
@@ -626,12 +890,10 @@ class AnkiConnectRepository extends BaseAnkiRepository {
 
   /// 把 [payload] + [context] 按 [settings] 的字段映射渲染成 Anki note 字段。
   ///
-  /// BUG-166: 制卡慢的根因——封面、句子(sasayaki)音频、单词远程音频、N 条
-  /// 词典外字这几路媒体上传彼此独立，过去被串成一条 `await` 链（每路一次
-  /// AnkiConnect `storeMediaFile` 往返），一张带封面+音频+外字的卡会累加
-  /// 5~8 次串行往返。`storeMediaFile` 是幂等纯写入（文件名由内容 SHA256 决定，
-  /// 不同文件互不冲突），并发安全。把互相独立的几路一次性 `Future.wait` 并发，
-  /// 总耗时从「各路之和」降到「最慢一路」。
+  /// BUG-166: 制卡慢的根因是媒体上传逐个往返。封面、句子音频、单词音频、N 个词典
+  /// 外字彼此独立，而每次 AnkiConnect 往返至少占它一个 25 ms 轮询周期，且对端逐个
+  /// 处理，并发发也省不下来。所以先在本机把整张卡要存的文件备齐，再一次查存在、
+  /// 一次存进去；只有要从网上下载的单词音频单独走一路，不让其余媒体等下载。
   ///
   /// TODO-270 C1：制卡（[_mineEntryInner]）与更新已制卡片（[updateMinedNote]）
   /// 共用这一段渲染，避免两份漂移。
@@ -649,44 +911,97 @@ class AnkiConnectRepository extends BaseAnkiRepository {
     final _MediaUploadTransaction mediaTransaction = _MediaUploadTransaction(
       service,
     );
-    final Future<String?> coverFuture = context.coverPath != null
-        ? _storeLocalMedia(
-            service,
-            mediaTransaction,
-            context.coverPath!,
-            'fushi_cover_',
-          )
-        : Future<String?>.value(null);
-    final Future<String?> sentenceAudioFuture =
-        context.sentenceAudioPath != null && !context.synchronizedVideo
-        ? _storeLocalMedia(
-            service,
-            mediaTransaction,
-            context.sentenceAudioPath!,
-            'fushi_audio_',
-          )
-        : Future<String?>.value(null);
-    final Future<AudioFetchOutcome> remoteAudioFuture = payload.audio.isNotEmpty
-        ? _storeRemoteAudio(service, mediaTransaction, payload.audio)
-        : Future<AudioFetchOutcome>.value(const AudioFetchOutcome.none());
-    final Future<Map<String, String>> dictionaryMediaFuture =
-        buildDictionaryMediaTags(
+    // 占位符 → 裸引用；文件只登记进 [dictionaryFiles]，跟其余本机媒体一起上传。
+    final List<_MediaFile> dictionaryFiles = <_MediaFile>[];
+    final Map<String, String> dictionaryMediaTags =
+        await buildDictionaryMediaTags(
           payload.dictionaryMedia,
-          (media) => _storeDictionaryMedia(service, mediaTransaction, media),
+          (media) => _collectDictionaryMedia(media, dictionaryFiles),
         );
-    try {
-      // 四路并发：Future.wait 接住每一路（不留没人接的失败），有失败就抛第一路的；都成了再逐路取值。
+    final String? coverPath = context.coverPath;
+    final String? sentenceAudioPath = context.synchronizedVideo
+        ? null
+        : context.sentenceAudioPath;
+    final bool downloadsWordAudio =
+        AnkiAudioRef.classify(payload.audio) == AnkiAudioRefKind.remoteUrl;
+
+    Future<AudioFetchOutcome> storeDownloadedWordAudio() async {
+      final _WordAudio word = await _prepareWordAudio(payload.audio);
+      return _wordAudioOutcome(
+        word,
+        await mediaTransaction.uploadAll(<_MediaFile>[?word.file]),
+        payload.audio,
+      );
+    }
+
+    // 封面 / 句子音频 / 词典媒体存不进去就中止制卡（按这个次序报第一个失败）；
+    // 单词音频存不进去只降级成 audioWarning。
+    Future<({String? cover, String? sentenceAudio, AudioFetchOutcome? word})>
+    storeLocalMedia() async {
+      final Future<_MediaFile?> coverFuture = _prepareLocalMedia(
+        coverPath,
+        'fushi_cover_',
+      );
+      final Future<_MediaFile?> sentenceAudioFuture = _prepareLocalMedia(
+        sentenceAudioPath,
+        'fushi_audio_',
+      );
+      final Future<_WordAudio?> wordFuture = downloadsWordAudio
+          ? Future<_WordAudio?>.value()
+          : _prepareWordAudio(payload.audio);
       await Future.wait<Object?>(<Future<Object?>>[
         coverFuture,
         sentenceAudioFuture,
-        remoteAudioFuture,
-        dictionaryMediaFuture,
+        wordFuture,
       ]);
-      final String? coverMediaName = await coverFuture;
-      final String? sentenceAudioMediaRef = await sentenceAudioFuture;
-      final AudioFetchOutcome remoteAudio = await remoteAudioFuture;
-      final Map<String, String> dictionaryMediaTags =
-          await dictionaryMediaFuture;
+      final _MediaFile? cover = await coverFuture;
+      final _MediaFile? sentenceAudio = await sentenceAudioFuture;
+      final _WordAudio? word = await wordFuture;
+      final List<_MediaFile> required = <_MediaFile>[
+        ?cover,
+        ?sentenceAudio,
+        ...dictionaryFiles,
+      ];
+      final Map<String, AsyncError> failures = await mediaTransaction.uploadAll(
+        <_MediaFile>[...required, ?word?.file],
+      );
+      for (final _MediaFile media in required) {
+        final AsyncError? failure = failures[media.filename];
+        if (failure != null) {
+          Error.throwWithStackTrace(failure.error, failure.stackTrace);
+        }
+      }
+      return (
+        cover: cover?.filename,
+        sentenceAudio: sentenceAudio?.filename,
+        word: word == null
+            ? null
+            : _wordAudioOutcome(word, failures, payload.audio),
+      );
+    }
+
+    try {
+      final Future<
+        ({String? cover, String? sentenceAudio, AudioFetchOutcome? word})
+      >
+      localFuture = storeLocalMedia();
+      final Future<AudioFetchOutcome?> downloadedFuture = downloadsWordAudio
+          ? storeDownloadedWordAudio()
+          : Future<AudioFetchOutcome?>.value();
+      // Future.wait 接住每一路（不留没人接的失败），有失败就抛第一路的；都成了再逐路取值。
+      await Future.wait<Object?>(<Future<Object?>>[
+        localFuture,
+        downloadedFuture,
+      ]);
+      final (
+        cover: String? coverMediaName,
+        sentenceAudio: String? sentenceAudioMediaRef,
+        word: AudioFetchOutcome? localWordAudio,
+      ) = await localFuture;
+      final AudioFetchOutcome remoteAudio =
+          localWordAudio ??
+          await downloadedFuture ??
+          const AudioFetchOutcome.none();
 
       final String? remoteAudioRef = remoteAudio.ref;
       final RenderedMinedFields rendered = renderMediaPayload(
@@ -989,12 +1304,16 @@ class AnkiConnectRepository extends BaseAnkiRepository {
     seconds: 30,
   );
 
-  /// AnkiConnect 对不认识的 action 固定回 `unsupported action`。用它把「这台
-  /// AnkiConnect 太老」与真正的业务/传输错误区分开——只有前者才该退回旧判据。
-  static bool _isUnsupportedActionError(AnkiConnectException e) =>
-      e.message.toLowerCase().contains('unsupported action');
-
   static DateTime? _duplicateCheckUnreachableUntil;
+
+  /// 还在不可达冷却窗内；窗口到期就顺手清掉。
+  static bool _duplicateCheckCoolingDown() {
+    final DateTime? until = _duplicateCheckUnreachableUntil;
+    if (until == null) return false;
+    if (DateTime.now().isBefore(until)) return true;
+    _duplicateCheckUnreachableUntil = null;
+    return false;
+  }
 
   /// AnkiConnect 刚刚给过应答 —— 这台主机此刻**可达**，撤掉查重的不可达冷却。
   ///
@@ -1063,11 +1382,7 @@ class AnkiConnectRepository extends BaseAnkiRepository {
     // 返回值语义与下面 catch 完全一致（null = 没问到，[isDuplicate] 折成「不标
     // 已制卡」），只是不再为已证实不可达的主机把超时重复付 N 遍。Anki 一旦重新可达，
     // 冷却窗到期后的第一次探测就会成功并立刻清零（见下方成功分支）。
-    final DateTime? until = _duplicateCheckUnreachableUntil;
-    if (until != null) {
-      if (DateTime.now().isBefore(until)) return null;
-      _duplicateCheckUnreachableUntil = null;
-    }
+    if (_duplicateCheckCoolingDown()) return null;
     final AnkiSettings loaded = await loadSettings();
     final AnkiSettings settings = loaded.forRequest(overrides);
     final deck = _duplicateCheckDeck(settings, overrides);
@@ -1082,55 +1397,26 @@ class AnkiConnectRepository extends BaseAnkiRepository {
       reading,
       overrides,
     );
-    try {
-      final service = _serviceForSettings(settings);
-      bool duplicate;
-      try {
-        // BUG-1915：与 addNote 物理同源的判据
-        // （见 [AnkiConnectService.isDuplicateForAdd]）。
-        duplicate = await service.isDuplicateForAdd(
-          deckName: deck.name,
-          modelName: noteType.name,
-          firstFieldName: noteType.fields.first,
-          firstFieldValue: firstFieldValue,
-          scope: settings.duplicateScope,
-        );
-      } on AnkiConnectException catch (e) {
-        // 老版 AnkiConnect 没有 `canAddNotesWithErrorDetail`。只有这一种错误才退回
-        // 按字段名查的旧判据——它在「卡组里只有一种笔记类型」时给的是对的答案，正是
-        // 这些用户今天已有的行为。宁可保住旧行为，也不要让他们的 ✓ 集体消失
-        // （Never break userspace）。这**不是**把两条判据并存回来：新版走的永远只有
-        // 上面那一条。
-        //
-        // 其余异常一律 rethrow 到下面那个 catch：本方法对调用方的契约是 fail-soft
-        // （查不到就当不重复，绝不抛给查词渲染路径），冷却是否武装也只在那里判。
-        if (!_isUnsupportedActionError(e)) rethrow;
-        duplicate = (await service.findNotesByField(
-          deckName: deck.name,
-          fieldName: noteType.fields.first,
-          fieldValue: firstFieldValue,
-          scope: settings.duplicateScope,
-        )).isNotEmpty;
-      }
-      // 拿到应答即证明主机活着，立刻解除冷却（不必等窗口自然到期）。
-      _duplicateCheckUnreachableUntil = null;
-      return duplicate;
-    } catch (e, stack) {
-      // 只有**传输层**失败才进冷却，与 _mineFailureFor 用同一套分类：AnkiConnect
-      // 应答了业务错误（牌照不存在、字段不匹配等）说明主机可达，短路它只会让
-      // 查重永久失灵。
-      if (isAnkiConnectTransportError(e)) {
-        _duplicateCheckUnreachableUntil = DateTime.now().add(
-          kDuplicateCheckUnreachableCooldown,
-        );
-      }
-      debugPrint('AnkiConnectRepository.probeDuplicate: $e\n$stack');
-      return null;
-    }
+    final AnkiConnectService service = _serviceForSettings(settings);
+    return _DuplicateProbeQueue.ask(
+      service,
+      // 每次桥调用都新建一个仓库实例（各有各的连接对象），同一个端点才是同一批；
+      // 注入的固定实例按实例自己分。
+      endpoint: identical(service, _fixedService)
+          ? service
+          : (service.host, service.port, service.useHttps, service.apiKey),
+      probe: (
+        deckName: deck.name,
+        modelName: noteType.name,
+        firstFieldName: noteType.fields.first,
+        firstFieldValue: firstFieldValue,
+        scope: settings.duplicateScope,
+      ),
+    );
   }
 
   /// 查重口径的全部输入：连接目标（不同主机 / 端口是不同的 collection）、笔记类型、
-  /// 查重范围与它用到的卡组（与 [probeDuplicate] 的 `isDuplicateForAdd` 同一组参数）。
+  /// 查重范围与它用到的卡组（与 [probeDuplicate] 的 `duplicatesForAdd` 同一组参数）。
   @override
   Future<String?> minedCacheScope() async {
     final AnkiSettings settings = await loadSettings();
@@ -2525,42 +2811,12 @@ class AnkiConnectRepository extends BaseAnkiRepository {
     );
   }
 
-  Future<void> _uploadLocalFile(
-    AnkiConnectService service, {
-    required _MediaUploadTransaction mediaTransaction,
-    required File file,
-    required String filename,
-    List<int>? bytes,
-  }) async {
-    await mediaTransaction.upload(
-      filename: filename,
-      write: () async {
-        if (service.canReadLocalMediaPaths) {
-          // Anki is on this machine: send a tiny JSON path instead of inflating
-          // a multi-megabyte GIF by ~33% into base64 and making Anki parse it on
-          // its GUI thread.
-          await service.storeMediaFile(
-            filename: filename,
-            path: file.absolute.path,
-          );
-          return;
-        }
-        await service.storeMediaFile(
-          filename: filename,
-          data: await fushiAnkiBase64EncodeAsync(
-            bytes ?? await file.readAsBytes(),
-          ),
-        );
-      },
-    );
-  }
-
-  Future<String> _storeLocalMedia(
-    AnkiConnectService service,
-    _MediaUploadTransaction mediaTransaction,
-    String filePath,
+  /// 读出 [filePath] 并按内容定名；[filePath] 为 null = 这张卡没有这一项。
+  Future<_MediaFile?> _prepareLocalMedia(
+    String? filePath,
     String prefix,
   ) async {
+    if (filePath == null) return null;
     final file = File(filePath);
     if (!file.existsSync()) {
       throw FileSystemException('Mining media file is missing', filePath);
@@ -2572,37 +2828,53 @@ class AnkiConnectRepository extends BaseAnkiRepository {
       bytes: bytes,
       sourceName: filePath,
     );
-    // 上传失败必须向上抛，让 mineEntry 在 addNote 之前失败。绝不能返回 null 后继续
-    // 创建一张无图/无句子音频卡，并把稍后落盘的媒体留成孤儿文件。
-    await _uploadLocalFile(
-      service,
-      mediaTransaction: mediaTransaction,
-      file: file,
-      filename: filename,
-      bytes: bytes,
-    );
-    return filename;
+    return (file: file, filename: filename, bytes: bytes);
   }
 
-  /// TODO-779：返回 [AudioFetchOutcome]（ref 成功 / failureReason 可见失败 / none
-  /// 无音频）而非裸 `String?`，让非 200 与异常不再静默落空，而是把原因冒泡到
-  /// [MineOutcome.audioWarning] 给用户看。`return null` 的拒绝坏字节语义不变。
-  Future<AudioFetchOutcome> _storeRemoteAudio(
-    AnkiConnectService service,
-    _MediaUploadTransaction mediaTransaction,
+  /// 单词音频上传后的结论。上传失败与取不到同一口径：卡照建，原因给用户看。
+  AudioFetchOutcome _wordAudioOutcome(
+    _WordAudio word,
+    Map<String, AsyncError> failures,
     String url,
-  ) async {
+  ) {
+    final _MediaFile? media = word.file;
+    if (media == null) return word.outcome;
+    final AsyncError? failure = failures[media.filename];
+    if (failure == null) return AudioFetchOutcome.stored(media.filename);
+    if (failure.error is NativeLibraryUnavailableError) {
+      Error.throwWithStackTrace(failure.error, failure.stackTrace);
+    }
+    return _failedWordAudio(failure.error, failure.stackTrace, url);
+  }
+
+  AudioFetchOutcome _failedWordAudio(
+    Object error,
+    StackTrace stack,
+    String url,
+  ) {
+    final reason = audioFetchErrorReason(error, url);
+    debugPrint('AnkiConnectRepository: word audio: $reason\n$stack');
+    return AudioFetchOutcome.failed(reason);
+  }
+
+  /// 把单词音频备成本机文件（解码 / 读取 / 下载），不上传。
+  ///
+  /// TODO-779：没有文件时带回 [AudioFetchOutcome]（failureReason 可见失败 / none
+  /// 无音频），让非 200 与异常不再静默落空，而是把原因冒泡到
+  /// [MineOutcome.audioWarning] 给用户看。
+  Future<_WordAudio> _prepareWordAudio(String url) async {
+    const _WordAudio none = (file: null, outcome: AudioFetchOutcome.none());
     try {
       File? audioFile;
       switch (AnkiAudioRef.classify(url)) {
         case AnkiAudioRefKind.empty:
-          return const AudioFetchOutcome.none();
+          return none;
         case AnkiAudioRefKind.dataUri:
           // BUG-1050：查词弹窗把本地音频库命中的单词发音编码成 `data:` URI 塞进
           // fields['audio']。解码内联字节写入缓存文件，走与远端下载相同的入库尾部
-          // （下方 storeMediaFile），不再当成不存在的本地文件丢弃。
+          // （同一批上传），不再当成不存在的本地文件丢弃。
           final data = AnkiAudioRef.decodeDataUri(url);
-          if (data == null) return const AudioFetchOutcome.none();
+          if (data == null) return none;
           final filename = await fushiAnkiMediaFilenameForBytesAsync(
             prefix: 'fushi_audio_',
             bytes: data.bytes,
@@ -2616,7 +2888,7 @@ class AnkiConnectRepository extends BaseAnkiRepository {
         case AnkiAudioRefKind.localFile:
           // file:// URI or a bare absolute path (Unix `/…` or Windows `C:\…`).
           final file = File(AnkiAudioRef.localPath(url));
-          if (!file.existsSync()) return const AudioFetchOutcome.none();
+          if (!file.existsSync()) return none;
           final bytes = await file.readAsBytes();
           final filename = await fushiAnkiMediaFilenameForBytesAsync(
             prefix: 'fushi_audio_',
@@ -2624,14 +2896,10 @@ class AnkiConnectRepository extends BaseAnkiRepository {
             sourceName: file.path,
             fallbackExtension: 'mp3',
           );
-          await _uploadLocalFile(
-            service,
-            mediaTransaction: mediaTransaction,
-            file: file,
-            filename: filename,
-            bytes: bytes,
+          return (
+            file: (file: file, filename: filename, bytes: bytes),
+            outcome: const AudioFetchOutcome.none(),
           );
-          return AudioFetchOutcome.stored(filename);
         case AnkiAudioRefKind.remoteUrl:
           // BUG-1498：任意公网 URL（Forvo / 词典音频源），必须经应用代理出口，
           // 否则挂着代理的机器上音频静默抓不到、卡片少一半。
@@ -2648,8 +2916,8 @@ class AnkiConnectRepository extends BaseAnkiRepository {
                 response.statusCode,
                 url,
               );
-              debugPrint('AnkiConnectRepository._storeRemoteAudio: $reason');
-              return AudioFetchOutcome.failed(reason);
+              debugPrint('AnkiConnectRepository._prepareWordAudio: $reason');
+              return (file: null, outcome: AudioFetchOutcome.failed(reason));
             }
             final bytes = await response.fold<List<int>>(
               [],
@@ -2674,23 +2942,21 @@ class AnkiConnectRepository extends BaseAnkiRepository {
       // Every switch branch above either returns or assigns audioFile, so it is
       // non-null here; only existence can still fail (missing local file or a
       // download that produced no file).
-      if (!audioFile.existsSync()) return const AudioFetchOutcome.none();
-      final filename = audioFile.uri.pathSegments.last;
-      await _uploadLocalFile(
-        service,
-        mediaTransaction: mediaTransaction,
-        file: audioFile,
-        filename: filename,
+      if (!audioFile.existsSync()) return none;
+      return (
+        file: (
+          file: audioFile,
+          filename: audioFile.uri.pathSegments.last,
+          bytes: null,
+        ),
+        outcome: const AudioFetchOutcome.none(),
       );
-      return AudioFetchOutcome.stored(filename);
     } on NativeLibraryUnavailableError {
       rethrow;
     } catch (e, stack) {
       // TODO-779: a thrown exception (DNS/connection/timeout) is also a visible
       // audio failure — the card is still created, surface the reason.
-      final reason = audioFetchErrorReason(e, url);
-      debugPrint('AnkiConnectRepository._storeRemoteAudio: $reason\n$stack');
-      return AudioFetchOutcome.failed(reason);
+      return (file: null, outcome: _failedWordAudio(e, stack, url));
     }
   }
 
@@ -2740,12 +3006,13 @@ class AnkiConnectRepository extends BaseAnkiRepository {
   /// 此处曾 `throw FileSystemException`（commit 35e8c96b5「require media before
   /// adding cards」把封面/句子音频的「缺媒体就别建卡」策略**误扫**到装饰性外字上）：
   /// 一个取不到字节的外字就让 `mineEntry` 整个抛穿，用户一张卡都建不出来，而同一
-  /// 词条在 AnkiDroid/AnkiMobile 上照常建卡。封面与句子音频仍由 [_storeLocalMedia]
+  /// 词条在 AnkiDroid/AnkiMobile 上照常建卡。封面与句子音频仍由 [_prepareLocalMedia]
   /// 抛异常拦住（那两个缺了卡片就没价值），二者是**不同**策略，不要再合并。
-  Future<String?> _storeDictionaryMedia(
-    AnkiConnectService service,
-    _MediaUploadTransaction mediaTransaction,
+  ///
+  /// 这里只把文件登记进 [files]，上传由 [_renderMinedFields] 跟其余本机媒体一批发。
+  Future<String?> _collectDictionaryMedia(
     DictionaryMedia media,
+    List<_MediaFile> files,
   ) async {
     // 命名/目录与主 app 的 writeDictionaryMediaCache 共用同一 helper（防漂移，
     // 否则文件名对不上→读不到→卡片留坏图）。HBK-AUDIT-062 无扩展名兜底已并入。
@@ -2756,18 +3023,13 @@ class AnkiConnectRepository extends BaseAnkiRepository {
     final file = File('${ankiDictionaryMediaCacheDirPath()}/$filename');
     if (!file.existsSync()) {
       debugPrint(
-        'AnkiConnectRepository._storeDictionaryMedia: cache miss for '
+        'AnkiConnectRepository._collectDictionaryMedia: cache miss for '
         '${media.dictionary}/${media.path} (${file.path}); '
         'embedding skipped, card still created',
       );
       return null;
     }
-    await _uploadLocalFile(
-      service,
-      mediaTransaction: mediaTransaction,
-      file: file,
-      filename: filename,
-    );
+    files.add((file: file, filename: filename, bytes: null));
     // 返回**裸文件名**（与 AnkiDroid 经 ankiInlineMediaReference 对称）。义项 HTML
     // 已是 <img src="fushi_dict_N.ext">，buildMinedFields 用 replaceAll 把 src 里的占位符
     // 替换成真实文件名；这里若返回完整 <img>/[sound:] 标签会嵌进 src 成
