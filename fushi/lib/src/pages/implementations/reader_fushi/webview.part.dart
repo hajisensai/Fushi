@@ -75,7 +75,6 @@ extension _ReaderWebView on _ReaderFushiPageState {
       });
     }
     _dispatchPosition(const DocumentRequested());
-    _documentEngineMode = null;
     // 新文档从这一刻起才是事件的合法来源：被它替换的文档晚到的事件由 router 丢弃。
     _bodyJsRouter.beginDocument();
     try {
@@ -296,7 +295,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
           'Access-Control-Allow-Origin': '*',
           'Cache-Control': 'no-cache',
         },
-        data: servesStyledHtml ? _withLiveHead(url, cachedBytes) : cachedBytes,
+        data: servesStyledHtml ? _withLiveHead(cachedBytes) : cachedBytes,
       );
     }
 
@@ -347,10 +346,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // disk read. Here is the cold miss: sanitize + inject once and cache. The
       // cache is dropped on every style change (invalidateStyle), so a
       // cached entry always carries the current styleTag.
-      data = _withLiveHead(
-        url,
-        _buildAndCacheChapterHtml(resolved, data).bytes,
-      );
+      data = _withLiveHead(_buildAndCacheChapterHtml(resolved, data).bytes);
     }
 
     // TODO-1074 (root cause B): images are immutable on disk and carry no live
@@ -376,15 +372,12 @@ extension _ReaderWebView on _ReaderFushiPageState {
   }
 
   /// 下发前把章节 `<head>` 里随窗口变的那一半填上（[ReaderChapterHead]）：此刻的几何与
-  /// 引擎脚本的引用。下发的是当前章时记下它引用了哪种 mode 的引擎。
-  Uint8List _withLiveHead(WebUri url, Uint8List html) {
+  /// 引擎脚本的引用。
+  Uint8List _withLiveHead(Uint8List html) {
     final ReaderSettings? s = _settings;
     // 页面已经关掉：这份响应没有人看，也不再有窗口尺寸可问。
     if (!mounted || s == null) return html;
     final ReaderViewMode mode = s.viewMode;
-    if (_isCurrentChapterDocumentUrl(url.toString())) {
-      _documentEngineMode = mode;
-    }
     return ReaderChapterHead.splice(
       html,
       ReaderChapterHead.liveScripts(
@@ -1626,16 +1619,6 @@ extension _ReaderWebView on _ReaderFushiPageState {
         }
         final Map<ReaderInjectionSegment, String>
         segments = <ReaderInjectionSegment, String>{
-          ReaderInjectionSegment.bridge: _bodyJsRouter.bridgeScript(
-            doc: documentId,
-            gen: gen,
-          ),
-          // 章节文档的 <head> 已经引用了这种 mode 的引擎脚本（load 之前执行完）；只有
-          // 没引用的文档才随这一批补发源码。
-          if (_documentEngineMode != engineConfig.viewMode)
-            ReaderInjectionSegment.engine: ReaderEngineBundle.source(
-              engineConfig.viewMode,
-            ),
           ReaderInjectionSegment.boot: ReaderEngineBundle.boot(engineConfig),
           // 引擎每次 install 都重建 window.fushiCaret（未激活）。光标原本在正文上就在
           // 新章重新落位——排到初次恢复落定之后，读的是恢复后的版面；晚到的异常经
@@ -1653,20 +1636,45 @@ extension _ReaderWebView on _ReaderFushiPageState {
               chapterFavs,
             ),
         };
-        final String setupScript = ReaderInjectionBatch(segments).script;
-        ReaderChapterPerfTrace.mark('buildSetupScript');
-        ReaderChapterPerfTrace.noteSize('setupChars', setupScript.length);
-        final ReaderInjectionResult injected = ReaderInjectionResult.parse(
-          await controller.evaluateJavascript(source: setupScript),
+        // 章节 <head> 引用的引擎脚本是否真的就位由文档自己回报；没就位才补发源码。
+        final (
+          :ReaderEngineInstallOutcome outcome,
+          :ReaderInjectionResult injected,
+        ) = await injectReaderChapterEngine(
+          bridge: _bodyJsRouter.bridgeScript(doc: documentId, gen: gen),
+          engine: ReaderEngineBundle.script(engineConfig.viewMode),
+          segments: segments,
+          isCurrent: () =>
+              mounted &&
+              _currentChapter == chapterSnapshot &&
+              _navigateGeneration == gen,
+          evaluate: (String setupScript) async {
+            ReaderChapterPerfTrace.mark('buildSetupScript');
+            ReaderChapterPerfTrace.noteSize('setupChars', setupScript.length);
+            final Object? result = await controller.evaluateJavascript(
+              source: setupScript,
+            );
+            ReaderChapterPerfTrace.mark('evalSetupScript');
+            return result;
+          },
+          onEngineMissing: ({required bool referenced}) {
+            // 没引用的（SVG 页等不经样式化管线的文档）本来就靠补发，不是故障。
+            if (!referenced) return;
+            _logChapterInstallFailure(
+              'engineScriptMissing',
+              StateError('the engine script referenced by <head> did not run'),
+              StackTrace.current,
+            );
+          },
         );
-        ReaderChapterPerfTrace.mark('evalSetupScript');
         // Dart 侧的 cue 装载只在桥那段真的执行成功后才做：桥没装上时认定「桥已就位」
         // 会让跟读对着不存在的 JS 函数发高亮（失败本身已经 onInjectionSegmentFailed 记过）。
         if (injected.succeeded(ReaderInjectionSegment.audiobookBridge)) {
           audiobookBridge?.commit();
         }
-        return readerEngineInstallOutcomeOf(injected, submitted: segments.keys);
+        return outcome;
       },
+      revealDocument: () => _revealBodyDocument(controller),
       sideSteps: <ReaderChapterSideStep>[
         ReaderChapterSideStep(
           'restoreFragmentConsumed',
@@ -1698,6 +1706,10 @@ extension _ReaderWebView on _ReaderFushiPageState {
       logFailure: _logChapterInstallFailure,
     );
   }
+
+  /// 摘掉章节文档自带的遮罩（[ReaderChapterHead.revealScript]）：引擎没装上时没有别人会摘。
+  Future<void> _revealBodyDocument(InAppWebViewController controller) =>
+      controller.evaluateJavascript(source: ReaderChapterHead.revealScript);
 
   /// 装章流水线里某一步失败的日志口（[runReaderChapterInstall] 的 `logFailure`）。
   void _logChapterInstallFailure(String step, Object e, StackTrace stack) {

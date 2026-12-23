@@ -24,6 +24,12 @@ abstract final class ReaderChapterHead {
       "html::after{content:'';position:fixed;inset:0;z-index:2147483647}"
       '</style>';
 
+  /// 揭开正文。遮罩平时由引擎装好后自己摘；引擎没装上的每条失败路径都由宿主发这一句，
+  /// 用户至少看得到没分页的正文。
+  static const String revealScript =
+      "(function(){var c=document.getElementById('fushi-cloak');"
+      'if(c)c.remove();})();';
+
   static const String _marker = '<!--fushi-reader-live-head-->';
 
   static String get cachedStart =>
@@ -49,7 +55,8 @@ abstract final class ReaderChapterHead {
       ])
         name: ReaderEngineConstants.values[name],
     });
-    return '<script defer src="${htmlEscape.convert(engineUrl)}"></script>'
+    return '<script defer src="${htmlEscape.convert(engineUrl)}" '
+        '${ReaderEngineScript.tagAttribute}></script>'
         '<script>window.__fushiReaderGeometry.applyHint($hint);</script>';
   }
 

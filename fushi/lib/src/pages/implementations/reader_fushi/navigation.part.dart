@@ -34,6 +34,16 @@ extension _ReaderNavigation on _ReaderFushiPageState {
   void _onRestoreFailed(RestoreFailed failure) {
     debugPrint('[ReaderFushi] restore failed: ${failure.cause}');
     _unwindNavigation();
+    // Flutter 侧的遮罩撤了，章节文档自带的那层也得一起撤：它平时由引擎摘，而失败的来由
+    // 正可能是引擎没装上（含看门狗到点时文档还没装完的情况）。
+    final InAppWebViewController? controller = _controller;
+    if (mounted && controller != null) {
+      unawaited(
+        _revealBodyDocument(controller).onError((Object e, StackTrace stack) {
+          _logChapterInstallFailure('revealDocument', e, stack);
+        }),
+      );
+    }
     if (!failure.revealed || !mounted) return;
     // BUG-2424：失败也算内容就绪——积压的翻页意图必须在这里也放行，否则一次 JS
     // 卡死会把用户此后拨的所有滚轮永久压在队列里。

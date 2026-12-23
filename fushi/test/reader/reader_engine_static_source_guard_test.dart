@@ -105,7 +105,16 @@ void main() {
       final String entry = readerEngineFile('install').trim();
       expect(entry.startsWith('window.__fushiEngine = {'), isTrue);
       expect(entry.endsWith('};'), isTrue);
-      expect(src.endsWith('};'), isTrue);
+      // 下发的脚本最后一句是就位标记：前面任何一处没执行到，文档里都不会有它。
+      final String stamp =
+          'window.__fushiEngineId = '
+          '"${ReaderEngineBundle.script(ReaderViewMode.paginated).id}";';
+      expect(stamp.allMatches(src).length, 1);
+      expect(src.endsWith(stamp), isTrue);
+      expect(
+        src.substring(0, src.length - stamp.length).trimRight().endsWith('};'),
+        isTrue,
+      );
       expect('install: function(C) {'.allMatches(src).length, 1);
     });
   });
@@ -334,11 +343,11 @@ void main() {
       // 引擎源码 + boot 拼成同一份字符串、同一次注入，位置就是改动前
       // evaluateJavascript(整份 setup 脚本) 的那一处：docLoad 打点之后、
       // evalSetupScript 打点之前、同一个 _navigateGeneration 守卫下。
-      final int buildIdx = webview.indexOf(
-        RegExp(r'final String\s+setupScript ='),
-      );
+      final int buildIdx = webview.indexOf('await injectReaderChapterEngine(');
       final int evalIdx = webview.indexOf(
-        'await controller.evaluateJavascript(source: setupScript),',
+        RegExp(
+          r'await controller\.evaluateJavascript\(\s*source: setupScript,',
+        ),
       );
       final int markIdx = webview.indexOf(
         "ReaderChapterPerfTrace.mark('evalSetupScript')",
@@ -371,12 +380,16 @@ void main() {
         final String region = compactCode(webview.substring(start, end));
         expect('evaluateJavascript('.allMatches(region).length, 1);
         // 每段是 ReaderInjectionBatch 里的一个独立执行单元（自己的 try/catch，失败经
-        // onInjectionSegmentFailed 报回 Dart）。
-        expect(region, contains('ReaderInjectionBatch('));
+        // onInjectionSegmentFailed 报回 Dart）。引擎由章节 <head> 引用的静态脚本带来，
+        // 文档回报它没就位时才补发源码（injectReaderChapterEngine）。
+        expect(region, contains('injectReaderChapterEngine('));
+        expect(region, contains('ReaderEngineBundle.script('));
+        expect(
+          region,
+          isNot(contains('ReaderEngineBundle.source(')),
+          reason: '平时那一批不带引擎源码',
+        );
         for (final String part in <String>[
-          // 引擎由章节 <head> 引用的静态脚本带来，只有没引用它的文档才补发源码。
-          'if (_documentEngineMode != engineConfig.viewMode) '
-              'ReaderInjectionSegment.engine: ReaderEngineBundle.source(',
           'ReaderInjectionSegment.boot: ReaderEngineBundle.boot(engineConfig)',
           // 晚到的光标重锚经 deferred 记在本段名下回报（ReaderInjectionBatch）。
           'whenInitialRestoreSettled(',

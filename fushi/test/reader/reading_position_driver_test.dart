@@ -256,14 +256,60 @@ void main() {
       List<ReaderChapterSideStep> steps = const <ReaderChapterSideStep>[],
       bool Function()? isCurrent,
       List<String>? logged,
+      Future<void> Function()? reveal,
     }) => runReaderChapterInstall(
       position: driver,
       generation: generation,
       isCurrent: isCurrent ?? () => driver.state.generation == generation,
       installEngine: engine ?? () async => ReaderEngineInstallOutcome.installed,
+      revealDocument: reveal ?? () async {},
       sideSteps: steps,
       logFailure: (String step, Object e, StackTrace s) => logged?.add(step),
     );
+
+    test('引擎没装上就揭开文档遮罩：抛错、失败都揭，看门狗已先收尾也揭；顶掉的旧代不揭', () {
+      fakeAsync((FakeAsync async) {
+        final (:driver, :host) = build(async);
+        openBook(driver, async);
+        final int generation = driver.state.generation;
+        int revealed = 0;
+        final List<String> logged = <String>[];
+        void run(
+          Future<ReaderEngineInstallOutcome> Function() engine, {
+          bool current = true,
+          Future<void> Function()? reveal,
+        }) {
+          install(
+            driver,
+            generation: generation,
+            engine: engine,
+            isCurrent: () => current,
+            logged: logged,
+            reveal: reveal ?? () async => revealed++,
+          );
+          async.flushMicrotasks();
+        }
+
+        run(() async => ReaderEngineInstallOutcome.installed);
+        run(() async => ReaderEngineInstallOutcome.superseded);
+        run(() async => ReaderEngineInstallOutcome.failed, current: false);
+        expect(revealed, 0);
+        // 上一步已按失败收尾，位置机不在恢复态了：之后的失败不再有 RestoreFailed，遮罩照揭。
+        expect(driver.state.restoreInFlight, isFalse);
+        final int failures = host.failed.length;
+        run(() async => ReaderEngineInstallOutcome.failed);
+        expect(revealed, 1);
+        run(() async => throw Exception('evaluateJavascript failed'));
+        expect(revealed, 2);
+        expect(host.failed, hasLength(failures));
+        expect(logged, <String>['installEngine']);
+        run(
+          () async => ReaderEngineInstallOutcome.failed,
+          reveal: () async => throw Exception('channel gone'),
+        );
+        expect(logged, <String>['installEngine', 'revealDocument']);
+      });
+    });
 
     test('引擎装好后旁路注入抛错：只记日志，恢复仍在飞，随后的回执照常落定', () {
       fakeAsync((FakeAsync async) {

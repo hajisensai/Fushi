@@ -1677,9 +1677,6 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// spread 文档。详见 `_onChapterLoadComplete` 的守卫注释。
   bool _spreadDocumentLoaded = false;
 
-  /// 当前这份章节文档的 `<head>` 引用的是哪种 view mode 的引擎脚本；null = 没引用（不是
-  /// 我们净化下发的文件）。资源拦截下发当前章时写，装章时据此决定要不要随注入批补发引擎。
-  ReaderViewMode? _documentEngineMode;
   ReaderSettings? _settings;
 
   /// 读配对 SrtBook 的封面列（BUG-5045：字幕 + 音频导入的书的唯一封面来源）；书没配

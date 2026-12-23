@@ -231,16 +231,37 @@ abstract final class ReaderEngineConstants {
 /// 引擎脚本作为拦截域下的静态资源：URL 路径带内容哈希，内容变了路径就变，所以可以无限期
 /// 缓存；同一份内容在一个 WebView 里只取一次，之后每章由它的内存缓存直接给。
 class ReaderEngineScript {
-  ReaderEngineScript._(this.mode, this.source);
+  /// [assembled] 是 [ReaderEngineBundle.assemble] 的产物。末尾补一句 `window.[idGlobal] = …`：
+  /// 脚本被截断、有语法错误、或根本没执行，文档里都不会有它。
+  factory ReaderEngineScript._(ReaderViewMode mode, String assembled) {
+    final String id = '${mode.storedName}.${_hash(utf8.encode(assembled))}';
+    return ReaderEngineScript._stamped(
+      mode,
+      id,
+      '$assembled\nwindow.$idGlobal = ${jsonEncode(id)};\n',
+    );
+  }
+
+  ReaderEngineScript._stamped(this.mode, this.id, this.source);
+
+  static String _hash(List<int> bytes) =>
+      sha256.convert(bytes).toString().substring(0, 16);
+
+  /// 文档里已就位的是哪份引擎：全文执行完才写，值是 [id]。
+  static const String idGlobal = '__fushiEngineId';
 
   static const String urlPrefix = '/reader-engine/';
 
+  /// `<head>` 里引用引擎的那个 `<script>` 带的标记属性。
+  static const String tagAttribute = 'data-fushi-engine';
+
   final ReaderViewMode mode;
+
+  /// view mode + 内容哈希，写进 `window.[idGlobal]`。
+  final String id;
   final String source;
   late final Uint8List bytes = utf8.encode(source);
-  late final String urlPath =
-      '$urlPrefix${mode.storedName}.'
-      '${sha256.convert(bytes).toString().substring(0, 16)}.js';
+  late final String urlPath = '$urlPrefix${mode.storedName}.${_hash(bytes)}.js';
 }
 
 /// 把 [ReaderEngineAssets] 装配成引擎源码。
@@ -253,6 +274,7 @@ class ReaderEngineScript {
 /// window.__fushiEngineModules = {name: function(C, K){<name>.js}, …};
 /// window.__fushiEngineModeModules = [function(C, K){<mode 文件>}, …];
 /// <install.js>                                 // window.__fushiEngine.install(C)
+/// window.__fushiEngineId = "…";                // 只在下发的脚本里（ReaderEngineScript）
 /// ```
 /// 模块函数体与改动前「内联在 install 函数体里」的执行时刻、执行序一致：install.js
 /// 在原位置按名调用它们，`C` / `K` 是参数。
@@ -282,7 +304,8 @@ abstract final class ReaderEngineBundle {
     ),
   );
 
-  /// [script] 的源码文本：给没有经 `<script src>` 装上引擎的文档随注入批补发。
+  /// [script] 的源码文本：给没有经 `<script src>` 装上引擎的文档随注入批补发
+  /// （`injectReaderChapterEngine`）。
   static String source(ReaderViewMode mode) => script(mode).source;
 
   /// 拦截域名下的路径 → 引擎脚本。哈希对不上（不是当前这份内容）返回 null：那个 URL 会被

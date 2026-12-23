@@ -12,7 +12,8 @@
 
 ## 开章：引擎脚本下发与只排一次版
 
-- 引擎（`fushi/assets/reader_engine/`，由 `ReaderEngineBundle` 按 view mode 装配）是拦截域下的静态脚本 `/reader-engine/<mode>.<内容哈希>.js`，章节 HTML 的 `<head>` 用 `defer` 引用；装章注入批只带配置和 `install`。不经样式化管线下发的文档（SVG spine、错误页、下发后换了 mode）才在批里带引擎段，判据是 `_documentEngineMode`。
+- 引擎（`fushi/assets/reader_engine/`，由 `ReaderEngineBundle` 按 view mode 装配）是拦截域下的静态脚本 `/reader-engine/<mode>.<内容哈希>.js`，章节 HTML 的 `<head>` 用 `defer` 引用；装章注入批只带配置和 `install`。不经样式化管线下发的文档（SVG spine、错误页、下发后换了 mode）以及脚本 404 / 空响应 / 语法错的文档，在批里带引擎段补发。判据是文档自己的 `window.__fushiEngineId`（引擎全文执行完才写，值含内容哈希）：注入批先核对它，不符就一段都不执行并回 `engineMissing`，Dart 再发一次带源码的（`injectReaderChapterEngine`）。
+- `#fushi-cloak` 平时由引擎摘；引擎没装上或恢复失败时由宿主发 `ReaderChapterHead.revealScript` 摘，不留空白页。
 - 章节 HTML 的缓存里只有占位（`ReaderChapterHead.cachedStart`），窗口几何与引擎 URL 在**下发时**才填（`ReaderChapterHead.splice`）；别把几何写进缓存那一半。
 - 根元素上的几何变量只由 `geometry.js` 写，`<head>` 里正文解析之前先写一次，引擎再写同样的值时跳过。改根上任何一个可继承变量都会让整章重算样式，新增变量先想清楚谁读它；图片上限走 `R.imageBox` 的规则，不写根元素。
 - 开章路径上不要写完样式再读几何。守卫：`chapter_open_layout_test.dart`（真 Chrome 数 LayoutCount）。
