@@ -1550,8 +1550,9 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     final _LookupPageSkin skin = _LookupPageSkin.of(context);
     final double horizontalPadding = tokens.spacing.page;
     final bool searching = _searchRegionFocused || _hasActiveQuery;
-    // 窄屏有查询时这一行要让给输入框：词典管理与清空历史先收起（清空输入即回来），
-    // 否则输入框只剩三四个字宽，看不到自己输入了什么。
+    // 窄屏有查询时这一行要让给输入框：词典管理、清空历史与输入辅助钮先收起（清空
+    // 输入即回来），「翻阅」与「收起键盘」共用一个位置（打字时只有后者有用）。否则
+    // 输入框只剩三四个字宽，看不到自己输入了什么。
     final bool compactSearching = !wide && _hasActiveQuery;
     return Padding(
       padding: EdgeInsets.fromLTRB(
@@ -1584,6 +1585,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                 // 页面顶部的独立搜索栏：MD3 是 56 高的 M3 SearchBar；Apple iOS
                 // 档是 44 高的大标题下搜索栏（kFushiAppleSearchBarHeight）。
                 size: FushiSearchFieldSize.large,
+                hideAssistWhenFilled: !wide,
                 // MD3：SearchBar 尾部一枚 tonal 圆钮直达词典管理（导入 / 排序 /
                 // 启用），收进搜索栏的 trailing 槽（48 触控区，按钮本体 40）。
                 // 墨水屏不铺 tonal 底。Apple 下没有这枚钮（与原来一致）。
@@ -1634,7 +1636,9 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
             ),
           ),
           // 窄屏：查词页的「翻阅」带当前词推入翻阅候选页（spec §7.1）。
-          if (kDictBrowseFeatureEnabled && !wide)
+          if (kDictBrowseFeatureEnabled &&
+              !wide &&
+              !(compactSearching && _showsHideKeyboardButton))
             Padding(
               padding: EdgeInsetsDirectional.only(
                 start: tokens.spacing.gap / 2,

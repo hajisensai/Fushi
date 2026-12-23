@@ -410,7 +410,7 @@ void main() {
       expect(browse, findsOneWidget);
     });
 
-    testWidgets('窄屏：输入了内容后输入框至少占半行，清空后收起的按钮回来', (WidgetTester tester) async {
+    testWidgets('窄屏：输入了内容后输入框占这一行一半以上，清空后收起的按钮回来', (WidgetTester tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(390, 860);
       addTearDown(tester.view.reset);
@@ -431,11 +431,30 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
       expect(manage, findsNothing);
-      expect(tester.getSize(input).width, greaterThan(195));
+      // 一行可用宽度 = 390 减两侧页边距。
+      const double half = (390 - 2 * 16) / 2;
+      expect(tester.getSize(input).width, greaterThan(half));
       expect(
         find.byKey(const ValueKey<String>('home_dictionary_browse_button')),
         findsOneWidget,
       );
+
+      // 软键盘弹出：「收起键盘」顶替「翻阅」，输入框不变窄。
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(
+        find.byKey(
+          const ValueKey<String>('home_dictionary_hide_keyboard_button'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('home_dictionary_browse_button')),
+        findsNothing,
+      );
+      expect(tester.getSize(input).width, greaterThan(half));
+      tester.view.viewInsets = FakeViewPadding.zero;
 
       await tester.enterText(input, '');
       await tester.pump();
