@@ -22,58 +22,29 @@ final class LocalVideoMetadataHost extends _LibraryHostModule
   // ── 7c：列出 ──────────────────────────────────────────────────────────────
 
   @override
-  Future<List<VideoMetadataWorkEntry>> listVideoMetadata({
+  Future<Uint8List> encodeVideoMetadataListing({
     int? since,
     String? bookUid,
   }) async {
-    if (bookUid != null) {
-      final VideoMetadataWorkRow? row = await _db.getVideoMetadataWorkByBook(
-        bookUid,
+    final AggregateSyncOwner owner = await AggregateSyncOwner.spawn(_db);
+    try {
+      final (
+        TransferableTypedData bytes,
+        List<StateError> damaged,
+      ) = await owner.run(
+        encodeVideoMetadataListingCommand(since: since, bookUid: bookUid),
       );
-      if (row == null || (since != null && row.updatedAt <= since)) {
-        return const <VideoMetadataWorkEntry>[];
-      }
-      final VideoMetadataWorkEntry? entry = await _entryForWorkRow(row);
-      return <VideoMetadataWorkEntry>[if (entry != null) entry];
+      _logDamaged(damaged);
+      return bytes.materialize().asUint8List();
+    } finally {
+      await owner.close();
     }
-    final List<VideoMetadataWorkEntry> entries = <VideoMetadataWorkEntry>[];
-    for (final VideoMetadataWorkRow row
-        in await _db.getAllVideoMetadataWorks()) {
-      if (since != null && row.updatedAt <= since) continue;
-      final VideoMetadataWorkEntry? entry = await _entryForWorkRow(row);
-      if (entry != null) entries.add(entry);
-    }
-    return entries;
   }
 
-  /// 作品行 → wire 条目；键解析不到（悬空合集 / 无 bookUid）、还没刮削（无可用
-  /// 身份的骨架，静默跳过）或装载失败（mediaType 损坏，记日志）→ null，跳过而不是
-  /// 让整份清单 500。
-  Future<VideoMetadataWorkEntry?> _entryForWorkRow(
-    VideoMetadataWorkRow row,
-  ) async {
-    final VideoMetadataWorkKey? key = await metadataWorkKeyOf(_db, row);
-    if (key == null) return null;
-    final VideoMetadataWork? work;
-    try {
-      work = await loadVideoMetadataWork(_db, row);
-    } on StateError catch (e, stack) {
-      engineLog.log('sync.videoMetadata.load', e, stack);
-      return null;
+  void _logDamaged(List<StateError> damaged) {
+    for (final StateError error in damaged) {
+      engineLog.log('sync.videoMetadata.load', error, StackTrace.current);
     }
-    if (work == null) return null;
-    return VideoMetadataWorkEntry(
-      key: key,
-      updatedAt: row.updatedAt,
-      lockedFields: <String>[
-        for (final VideoMetadataLockableField f in parseLockedFields(
-          row.lockedFields,
-        ))
-          f.name,
-      ],
-      lookup: await lookupOfWork(_db, row.id),
-      work: work,
-    );
   }
 
   Future<VideoMetadataWorkEntry?> _entryForTarget(
@@ -82,7 +53,13 @@ final class LocalVideoMetadataHost extends _LibraryHostModule
     final VideoMetadataWorkRow? row = target.collection == null
         ? await _db.getVideoMetadataWorkByBook(target.members.single.bookUid)
         : await _db.getVideoMetadataWorkByCollection(target.collection!.id);
-    return row == null ? null : _entryForWorkRow(row);
+    if (row == null) return null;
+    final VideoMetadataEntries loaded = await videoMetadataEntriesOf(
+      _db,
+      <VideoMetadataWorkRow>[row],
+    );
+    _logDamaged(loaded.damaged);
+    return loaded.entries.firstOrNull;
   }
 
   // ── 7a：在 host 上搜候选 / 重刮 ───────────────────────────────────────────

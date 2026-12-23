@@ -643,6 +643,18 @@ mixin _FushiDbVideoDomain
     };
   }
 
+  /// 归属在 [collectionIds] 任一合集或 [bookUids] 任一视频上的作品行，一次取齐。
+  Future<List<VideoMetadataWorkRow>> getVideoMetadataWorksFor({
+    required Iterable<int> collectionIds,
+    required Iterable<String> bookUids,
+  }) =>
+      (select(videoMetadataWorks)..where(
+            ($VideoMetadataWorksTable t) =>
+                t.collectionId.isInKeys(collectionIds) |
+                t.bookUid.isInKeys(bookUids),
+          ))
+          .get();
+
   Future<VideoMetadataWorkRow?> getVideoMetadataWorkByCollection(
     int collectionId,
   ) =>
@@ -934,17 +946,48 @@ mixin _FushiDbVideoDomain
             ]))
           .get();
 
-  /// 排序与 [compareVideoMetadataEpisodesForDisplay] 同一口径（id 兜底）。
-  Future<List<VideoMetadataEpisodeRow>> getAllVideoMetadataEpisodes() =>
-      (select(videoMetadataEpisodes)
-            ..orderBy(<OrderingTerm Function($VideoMetadataEpisodesTable)>[
-              ($VideoMetadataEpisodesTable t) =>
-                  OrderingTerm(expression: t.seasonId),
-              ($VideoMetadataEpisodesTable t) =>
-                  OrderingTerm(expression: t.episodeNumber),
-              ($VideoMetadataEpisodesTable t) => OrderingTerm(expression: t.id),
-            ]))
-          .get();
+  /// 全库分集的窄投影（见 [VideoEpisodeSlotRow]），按 season_id → 集号 → id。
+  ///
+  /// [boundOnly]：只要绑着本机文件的分集。库里绝大多数分集行没有本机文件，按文件
+  /// 聚合的读取方不该把它们连同简介一起搬过来。
+  Future<List<VideoEpisodeSlotRow>> getVideoEpisodeSlots({
+    required bool boundOnly,
+  }) => _videoEpisodeSlots(
+    boundOnly ? videoMetadataEpisodes.bookUid.isNotNull() : null,
+  );
+
+  Future<List<VideoEpisodeSlotRow>> _videoEpisodeSlots(
+    Expression<bool>? where,
+  ) {
+    final JoinedSelectStatement<HasResultSet, dynamic> query =
+        selectOnly(videoMetadataEpisodes)
+          ..addColumns(<Expression<Object>>[
+            videoMetadataEpisodes.id,
+            videoMetadataEpisodes.seasonId,
+            videoMetadataEpisodes.bookUid,
+            videoMetadataEpisodes.episodeNumber,
+            videoMetadataEpisodes.title,
+            videoMetadataEpisodes.runtimeMinutes,
+          ])
+          ..orderBy(<OrderingTerm>[
+            OrderingTerm(expression: videoMetadataEpisodes.seasonId),
+            OrderingTerm(expression: videoMetadataEpisodes.episodeNumber),
+            OrderingTerm(expression: videoMetadataEpisodes.id),
+          ]);
+    if (where != null) query.where(where);
+    return query
+        .map(
+          (TypedResult row) => VideoEpisodeSlotRow(
+            id: row.read(videoMetadataEpisodes.id)!,
+            seasonId: row.read(videoMetadataEpisodes.seasonId)!,
+            bookUid: row.read(videoMetadataEpisodes.bookUid),
+            episodeNumber: row.read(videoMetadataEpisodes.episodeNumber)!,
+            title: row.read(videoMetadataEpisodes.title),
+            runtimeMinutes: row.read(videoMetadataEpisodes.runtimeMinutes),
+          ),
+        )
+        .get();
+  }
 
   // ── video_episode_binding_overrides（v111，Shoko UserVerified）──
 

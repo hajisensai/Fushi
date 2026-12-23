@@ -1,0 +1,498 @@
+part of 'database.dart';
+
+/// 一批作品的全部从属行（[FushiDatabase.getVideoMetadataWorkGraphRows]）。
+///
+/// 每张从属表只读一次，按归属分好组；人物、角色和它们的身份不属于某部作品，整批
+/// 共用一份。没有行的归属不出现在表里，取的时候用 `?? const []`。
+class VideoMetadataWorkGraphRows {
+  const VideoMetadataWorkGraphRows({
+    required this.seasonsByWork,
+    required this.episodesBySeason,
+    required this.identitiesByWork,
+    required this.identitiesBySeason,
+    required this.identitiesByEpisode,
+    required this.creditsByWork,
+    required this.creditsByEpisode,
+    required this.imagesByWork,
+    required this.imagesBySeason,
+    required this.imagesByEpisode,
+    required this.termsByWork,
+    required this.extrasByWork,
+    required this.cast,
+  });
+
+  final Map<int, List<VideoMetadataSeasonRow>> seasonsByWork;
+  final Map<int, List<VideoMetadataEpisodeRow>> episodesBySeason;
+  final Map<int, List<VideoMetadataProviderIdentityRow>> identitiesByWork;
+  final Map<int, List<VideoMetadataProviderIdentityRow>> identitiesBySeason;
+  final Map<int, List<VideoMetadataProviderIdentityRow>> identitiesByEpisode;
+  final Map<int, List<VideoMetadataCreditRow>> creditsByWork;
+  final Map<int, List<VideoMetadataCreditRow>> creditsByEpisode;
+  final Map<int, List<VideoMetadataImageRow>> imagesByWork;
+  final Map<int, List<VideoMetadataImageRow>> imagesBySeason;
+  final Map<int, List<VideoMetadataImageRow>> imagesByEpisode;
+  final Map<int, List<VideoMetadataTermRow>> termsByWork;
+  final Map<int, List<VideoMetadataExtraRow>> extrasByWork;
+
+  /// 上面全部 credits 引用到的人物与角色。
+  final VideoMetadataCastRows cast;
+}
+
+/// 一批人物 / 角色和各自的 provider 身份（[FushiDatabase.getVideoMetadataCastRows]）。
+/// 行已不在的键不出现。
+class VideoMetadataCastRows {
+  const VideoMetadataCastRows({
+    required this.people,
+    required this.characters,
+    required this.personIdentities,
+    required this.characterIdentities,
+  });
+
+  final Map<String, VideoMetadataPersonRow> people;
+  final Map<String, VideoMetadataCharacterRow> characters;
+  final Map<String, List<VideoMetadataProviderIdentityRow>> personIdentities;
+  final Map<String, List<VideoMetadataProviderIdentityRow>> characterIdentities;
+}
+
+/// 一季和它的分集（[FushiDatabase.getVideoMetadataSeasonsWithEpisodes]）。
+typedef VideoMetadataSeasonEpisodes = ({
+  VideoMetadataSeasonRow season,
+  List<VideoMetadataEpisodeRow> episodes,
+});
+
+/// 视频资料表的**批量读口**：按一个键集合一条语句取齐，结果按键分组，组内排序与
+/// 对应的单条读口（`getVideoMetadata*` / `getMediaImagesForBook` / …）相同。
+///
+/// 手里有一串键（合集成员、全部作品、一部作品的各季……）时用这里的，不要在循环里
+/// `await` 单条读口：条数会随库增长，每条都要跨 isolate 往返一次。
+/// `fushi_loop_db_reads` 规则（`packages/fushi_lints`）挡这种写法。
+mixin _FushiDbVideoMetadataBatch
+    on _$FushiDatabase, _FushiDbLibrary, _FushiDbPrefsMedia {
+  /// 合集 [collectionId] 的视频成员行，按合集内顺序；非视频成员、本机没有行的成员
+  /// 不在里面。
+  Future<List<VideoBookRow>> getCollectionVideoBooks(int collectionId) async {
+    final List<String> uids = <String>[
+      for (final MediaCollectionItemRow item in await getCollectionItems(
+        collectionId,
+      ))
+        if (item.mediaType == MediaKind.video.dbValue) item.entryKey,
+    ];
+    final Map<String, VideoBookRow> rows = await videoBooksByUids(uids);
+    return <VideoBookRow>[for (final String uid in uids) ?rows[uid]];
+  }
+
+  /// [ids] 这些合集行（同 [getMediaCollectionById]，不含虚拟合集），按 id 索引；没有的
+  /// 不在表里。
+  Future<Map<int, MediaCollectionRow>> getMediaCollectionsByIds(
+    Iterable<int> ids,
+  ) async => <int, MediaCollectionRow>{
+    if (ids.isNotEmpty)
+      for (final MediaCollectionRow row in await (select(
+        mediaCollections,
+      )..where(($MediaCollectionsTable t) => t.id.isInKeys(ids))).get())
+        row.id: row,
+  };
+
+  /// [uids] 这些书行，按 `uid` 索引；没有的不在表里。
+  Future<Map<String, EpubBookRow>> getEpubBooksByUids(
+    Iterable<String> uids,
+  ) async => <String, EpubBookRow>{
+    if (uids.isNotEmpty)
+      for (final EpubBookRow row in await (select(
+        epubBooks,
+      )..where(($EpubBooksTable t) => t.uid.isInKeys(uids))).get())
+        row.uid: row,
+  };
+
+  /// [uids] 这些字幕书行，按 `uid` 索引；没有的不在表里。
+  Future<Map<String, SrtBookRow>> getSrtBooksByUids(
+    Iterable<String> uids,
+  ) async => <String, SrtBookRow>{
+    if (uids.isNotEmpty)
+      for (final SrtBookRow row in await (select(
+        srtBooks,
+      )..where(($SrtBooksTable t) => t.uid.isInKeys(uids))).get())
+        row.uid: row,
+  };
+
+  /// [bookUids] 各自的附加图，组内按 kind → position（同 [getMediaImagesForBook]）。
+  Future<Map<String, List<MediaImageRow>>> getMediaImagesForBooks(
+    Iterable<String> bookUids,
+  ) => _rowsByOwner<MediaImages, MediaImageRow, String>(
+    mediaImages,
+    bookUids,
+    mediaImages.bookUid.isInKeys,
+    <Expression<Object>>[mediaImages.kind, mediaImages.position],
+    (MediaImageRow row) => row.bookUid,
+  );
+
+  /// [entryKeys] 这些 [mediaType] 条目各自的附加图，组内按 kind → position
+  /// （同 `getItemImages`）。
+  Future<Map<String, List<ItemImageRow>>> getItemImagesForEntries(
+    MediaKind mediaType,
+    Iterable<String> entryKeys,
+  ) => _rowsByOwner<ItemImages, ItemImageRow, String>(
+    itemImages,
+    entryKeys,
+    (Iterable<String> keys) =>
+        itemImages.mediaType.equals(mediaType.dbValue) &
+        itemImages.entryKey.isInKeys(keys),
+    <Expression<Object>>[itemImages.kind, itemImages.position],
+    (ItemImageRow row) => row.entryKey,
+  );
+
+  /// [bookUids] 各自绑定的分集，组内按 season_id → 集号
+  /// （同 `getVideoMetadataEpisodesByBook`）。
+  Future<Map<String, List<VideoMetadataEpisodeRow>>>
+  getVideoMetadataEpisodesOfBooks(Iterable<String> bookUids) =>
+      _rowsByOwner<VideoMetadataEpisodes, VideoMetadataEpisodeRow, String>(
+        videoMetadataEpisodes,
+        bookUids,
+        videoMetadataEpisodes.bookUid.isInKeys,
+        <Expression<Object>>[
+          videoMetadataEpisodes.seasonId,
+          videoMetadataEpisodes.episodeNumber,
+        ],
+        (VideoMetadataEpisodeRow row) => row.bookUid,
+      );
+
+  /// 作品 [workId] 的各季与每季的分集，季按季号、集按集号。
+  Future<List<VideoMetadataSeasonEpisodes>> getVideoMetadataSeasonsWithEpisodes(
+    int workId,
+  ) async {
+    final List<VideoMetadataSeasonRow> seasons =
+        (await _seasonsOfWorks(<int>[workId]))[workId] ??
+        const <VideoMetadataSeasonRow>[];
+    final Map<int, List<VideoMetadataEpisodeRow>> episodes =
+        await _episodesOfSeasons(<int>[
+          for (final VideoMetadataSeasonRow season in seasons) season.id,
+        ]);
+    return <VideoMetadataSeasonEpisodes>[
+      for (final VideoMetadataSeasonRow season in seasons)
+        (
+          season: season,
+          episodes: episodes[season.id] ?? const <VideoMetadataEpisodeRow>[],
+        ),
+    ];
+  }
+
+  /// [workIds] 各自的 provider 身份，组内主身份在前、其余按 provider
+  /// （同 `getVideoMetadataProviderIdentities`）。
+  Future<Map<int, List<VideoMetadataProviderIdentityRow>>>
+  getVideoMetadataIdentitiesOfWorks(Iterable<int> workIds) =>
+      _identitiesByOwner<int>(
+        workIds,
+        videoMetadataProviderIdentities.workId.isInKeys,
+        (VideoMetadataProviderIdentityRow row) => row.workId,
+      );
+
+  /// [workIds] 各自的作品图，组内按 kind → position → id
+  /// （同 `getVideoMetadataImages`）。
+  Future<Map<int, List<VideoMetadataImageRow>>> getVideoMetadataImagesOfWorks(
+    Iterable<int> workIds,
+  ) => _metadataImagesByOwner(
+    workIds,
+    videoMetadataImages.workId,
+    (VideoMetadataImageRow row) => row.workId,
+  );
+
+  /// [episodeIds] 各自的分集图，组内排序同 [getVideoMetadataImagesOfWorks]。
+  Future<Map<int, List<VideoMetadataImageRow>>>
+  getVideoMetadataImagesOfEpisodes(Iterable<int> episodeIds) =>
+      _metadataImagesByOwner(
+        episodeIds,
+        videoMetadataImages.episodeId,
+        (VideoMetadataImageRow row) => row.episodeId,
+      );
+
+  /// [personKeys] 这些人物行，按键索引；没有的不在表里。
+  Future<Map<String, VideoMetadataPersonRow>> getVideoMetadataPeopleByKeys(
+    Iterable<String> personKeys,
+  ) async => <String, VideoMetadataPersonRow>{
+    if (personKeys.isNotEmpty)
+      for (final VideoMetadataPersonRow row
+          in await (select(videoMetadataPeople)..where(
+                ($VideoMetadataPeopleTable t) =>
+                    t.personKey.isInKeys(personKeys),
+              ))
+              .get())
+        row.personKey: row,
+  };
+
+  /// [characterKeys] 这些角色行，按键索引；没有的不在表里。
+  Future<Map<String, VideoMetadataCharacterRow>>
+  getVideoMetadataCharactersByKeys(Iterable<String> characterKeys) async =>
+      <String, VideoMetadataCharacterRow>{
+        if (characterKeys.isNotEmpty)
+          for (final VideoMetadataCharacterRow row
+              in await (select(videoMetadataCharacters)..where(
+                    ($VideoMetadataCharactersTable t) =>
+                        t.characterKey.isInKeys(characterKeys),
+                  ))
+                  .get())
+            row.characterKey: row,
+      };
+
+  /// [credits] 引用到的全部人物与角色，连同各自的 provider 身份。
+  Future<VideoMetadataCastRows> getVideoMetadataCastRows(
+    Iterable<VideoMetadataCreditRow> credits,
+  ) async {
+    final Set<String> personKeys = <String>{};
+    final Set<String> characterKeys = <String>{};
+    for (final VideoMetadataCreditRow credit in credits) {
+      personKeys.add(credit.personKey);
+      if (credit.characterKey case final String key) characterKeys.add(key);
+    }
+    final (
+      Map<String, VideoMetadataPersonRow> people,
+      Map<String, VideoMetadataCharacterRow> characters,
+      Map<String, List<VideoMetadataProviderIdentityRow>> personIdentities,
+      Map<String, List<VideoMetadataProviderIdentityRow>> characterIdentities,
+    ) = await (
+      getVideoMetadataPeopleByKeys(personKeys),
+      getVideoMetadataCharactersByKeys(characterKeys),
+      _identitiesByOwner<String>(
+        personKeys,
+        videoMetadataProviderIdentities.personKey.isInKeys,
+        (VideoMetadataProviderIdentityRow row) => row.personKey,
+      ),
+      _identitiesByOwner<String>(
+        characterKeys,
+        videoMetadataProviderIdentities.characterKey.isInKeys,
+        (VideoMetadataProviderIdentityRow row) => row.characterKey,
+      ),
+    ).wait;
+    return VideoMetadataCastRows(
+      people: people,
+      characters: characters,
+      personIdentities: personIdentities,
+      characterIdentities: characterIdentities,
+    );
+  }
+
+  /// [workIds] 这些作品的全部从属行。语句数固定（每张从属表按归属各一条），与作品
+  /// 数、集数、演职员数无关。
+  Future<VideoMetadataWorkGraphRows> getVideoMetadataWorkGraphRows(
+    Iterable<int> workIds,
+  ) async {
+    final Set<int> works = workIds.toSet();
+    final Map<int, List<VideoMetadataSeasonRow>> seasons =
+        await _seasonsOfWorks(works);
+    final List<int> seasonIds = <int>[
+      for (final List<VideoMetadataSeasonRow> group in seasons.values)
+        for (final VideoMetadataSeasonRow row in group) row.id,
+    ];
+    final Map<int, List<VideoMetadataEpisodeRow>> episodes =
+        await _episodesOfSeasons(seasonIds);
+    final List<int> episodeIds = <int>[
+      for (final List<VideoMetadataEpisodeRow> group in episodes.values)
+        for (final VideoMetadataEpisodeRow row in group) row.id,
+    ];
+    final (
+      Map<int, List<VideoMetadataProviderIdentityRow>> workIdentities,
+      Map<int, List<VideoMetadataProviderIdentityRow>> seasonIdentities,
+      Map<int, List<VideoMetadataProviderIdentityRow>> episodeIdentities,
+      Map<int, List<VideoMetadataImageRow>> workImages,
+      Map<int, List<VideoMetadataImageRow>> seasonImages,
+      Map<int, List<VideoMetadataImageRow>> episodeImages,
+    ) = await (
+      getVideoMetadataIdentitiesOfWorks(works),
+      _identitiesByOwner<int>(
+        seasonIds,
+        videoMetadataProviderIdentities.seasonId.isInKeys,
+        (VideoMetadataProviderIdentityRow row) => row.seasonId,
+      ),
+      _identitiesByOwner<int>(
+        episodeIds,
+        videoMetadataProviderIdentities.episodeId.isInKeys,
+        (VideoMetadataProviderIdentityRow row) => row.episodeId,
+      ),
+      getVideoMetadataImagesOfWorks(works),
+      _metadataImagesByOwner(
+        seasonIds,
+        videoMetadataImages.seasonId,
+        (VideoMetadataImageRow row) => row.seasonId,
+      ),
+      getVideoMetadataImagesOfEpisodes(episodeIds),
+    ).wait;
+    final (
+      Map<int, List<VideoMetadataCreditRow>> workCredits,
+      Map<int, List<VideoMetadataCreditRow>> episodeCredits,
+      Map<int, List<VideoMetadataTermRow>> terms,
+      Map<int, List<VideoMetadataExtraRow>> extras,
+    ) = await (
+      _creditsByOwner(
+        works,
+        videoMetadataCredits.workId,
+        (VideoMetadataCreditRow row) => row.workId,
+      ),
+      _creditsByOwner(
+        episodeIds,
+        videoMetadataCredits.episodeId,
+        (VideoMetadataCreditRow row) => row.episodeId,
+      ),
+      _termsOfWorks(works),
+      _rowsByOwner<VideoMetadataExtras, VideoMetadataExtraRow, int>(
+        videoMetadataExtras,
+        works,
+        videoMetadataExtras.workId.isInKeys,
+        <Expression<Object>>[
+          videoMetadataExtras.sortOrder,
+          videoMetadataExtras.title,
+        ],
+        (VideoMetadataExtraRow row) => row.workId,
+      ),
+    ).wait;
+    return VideoMetadataWorkGraphRows(
+      seasonsByWork: seasons,
+      episodesBySeason: episodes,
+      identitiesByWork: workIdentities,
+      identitiesBySeason: seasonIdentities,
+      identitiesByEpisode: episodeIdentities,
+      creditsByWork: workCredits,
+      creditsByEpisode: episodeCredits,
+      imagesByWork: workImages,
+      imagesBySeason: seasonImages,
+      imagesByEpisode: episodeImages,
+      termsByWork: terms,
+      extrasByWork: extras,
+      cast: await getVideoMetadataCastRows(
+        workCredits.values
+            .followedBy(episodeCredits.values)
+            .expand((List<VideoMetadataCreditRow> group) => group),
+      ),
+    );
+  }
+
+  Future<Map<int, List<VideoMetadataSeasonRow>>> _seasonsOfWorks(
+    Iterable<int> workIds,
+  ) => _rowsByOwner<VideoMetadataSeasons, VideoMetadataSeasonRow, int>(
+    videoMetadataSeasons,
+    workIds,
+    videoMetadataSeasons.workId.isInKeys,
+    <Expression<Object>>[videoMetadataSeasons.seasonNumber],
+    (VideoMetadataSeasonRow row) => row.workId,
+  );
+
+  Future<Map<int, List<VideoMetadataEpisodeRow>>> _episodesOfSeasons(
+    Iterable<int> seasonIds,
+  ) => _rowsByOwner<VideoMetadataEpisodes, VideoMetadataEpisodeRow, int>(
+    videoMetadataEpisodes,
+    seasonIds,
+    videoMetadataEpisodes.seasonId.isInKeys,
+    <Expression<Object>>[videoMetadataEpisodes.episodeNumber],
+    (VideoMetadataEpisodeRow row) => row.seasonId,
+  );
+
+  Future<Map<K, List<VideoMetadataProviderIdentityRow>>>
+  _identitiesByOwner<K extends Object>(
+    Iterable<K> keys,
+    Expression<bool> Function(Iterable<K> keys) where,
+    K? Function(VideoMetadataProviderIdentityRow row) ownerOf,
+  ) =>
+      _rowsByOwner<
+        VideoMetadataProviderIdentities,
+        VideoMetadataProviderIdentityRow,
+        K
+      >(
+        videoMetadataProviderIdentities,
+        keys,
+        where,
+        <Expression<Object>>[videoMetadataProviderIdentities.provider],
+        ownerOf,
+        descendingFirst: videoMetadataProviderIdentities.isPrimary,
+      );
+
+  Future<Map<int, List<VideoMetadataImageRow>>> _metadataImagesByOwner(
+    Iterable<int> keys,
+    Expression<int> owner,
+    int? Function(VideoMetadataImageRow row) ownerOf,
+  ) => _rowsByOwner<VideoMetadataImages, VideoMetadataImageRow, int>(
+    videoMetadataImages,
+    keys,
+    owner.isInKeys,
+    <Expression<Object>>[
+      videoMetadataImages.kind,
+      videoMetadataImages.position,
+      videoMetadataImages.id,
+    ],
+    ownerOf,
+  );
+
+  Future<Map<int, List<VideoMetadataCreditRow>>> _creditsByOwner(
+    Iterable<int> keys,
+    Expression<int> owner,
+    int? Function(VideoMetadataCreditRow row) ownerOf,
+  ) => _rowsByOwner<VideoMetadataCredits, VideoMetadataCreditRow, int>(
+    videoMetadataCredits,
+    keys,
+    owner.isInKeys,
+    <Expression<Object>>[
+      videoMetadataCredits.sortOrder,
+      videoMetadataCredits.id,
+    ],
+    ownerOf,
+  );
+
+  Future<Map<int, List<VideoMetadataTermRow>>> _termsOfWorks(
+    Iterable<int> workIds,
+  ) async {
+    final Map<int, List<VideoMetadataTermRow>> out =
+        <int, List<VideoMetadataTermRow>>{};
+    if (workIds.isEmpty) return out;
+    final JoinedSelectStatement<HasResultSet, dynamic> query =
+        select(videoMetadataTerms).join(<Join<HasResultSet, dynamic>>[
+            innerJoin(
+              videoMetadataWorkTerms,
+              videoMetadataWorkTerms.termKey.equalsExp(
+                videoMetadataTerms.termKey,
+              ),
+            ),
+          ])
+          ..where(videoMetadataWorkTerms.workId.isInKeys(workIds))
+          ..orderBy(<OrderingTerm>[
+            OrderingTerm(expression: videoMetadataWorkTerms.sortOrder),
+            OrderingTerm(expression: videoMetadataTerms.name),
+          ]);
+    for (final TypedResult row in await query.get()) {
+      out
+          .putIfAbsent(
+            row.readTable(videoMetadataWorkTerms).workId,
+            () => <VideoMetadataTermRow>[],
+          )
+          .add(row.readTable(videoMetadataTerms));
+    }
+    return out;
+  }
+
+  /// 一条语句取齐 [keys] 名下的行，按 [ownerOf] 分组。[keys] 空时不查库。
+  /// 组内顺序：[descendingFirst]（降序，可选）→ [orderBy]（升序）。
+  Future<Map<K, List<D>>> _rowsByOwner<T extends Table, D, K extends Object>(
+    TableInfo<T, D> table,
+    Iterable<K> keys,
+    Expression<bool> Function(Iterable<K> keys) where,
+    List<Expression<Object>> orderBy,
+    K? Function(D row) ownerOf, {
+    Expression<Object>? descendingFirst,
+  }) async {
+    final Map<K, List<D>> out = <K, List<D>>{};
+    final Set<K> wanted = keys.toSet();
+    if (wanted.isEmpty) return out;
+    final List<D> rows =
+        await (select(table)
+              ..where((T _) => where(wanted))
+              ..orderBy(<OrderingTerm Function(T)>[
+                if (descendingFirst != null)
+                  (T _) => OrderingTerm.desc(descendingFirst),
+                for (final Expression<Object> term in orderBy)
+                  (T _) => OrderingTerm(expression: term),
+              ]))
+            .get();
+    for (final D row in rows) {
+      if (ownerOf(row) case final K owner) {
+        out.putIfAbsent(owner, () => <D>[]).add(row);
+      }
+    }
+    return out;
+  }
+}

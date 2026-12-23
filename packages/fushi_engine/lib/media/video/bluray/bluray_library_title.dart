@@ -311,9 +311,8 @@ Future<List<VideoBookRow>> ensureBlurayDiscTitlesInLibrary(
         );
       }
     }
-    return <VideoBookRow>[
-      for (final String uid in uids) (await repo.getByBookUid(uid))!,
-    ];
+    final Map<String, VideoBookRow> rows = await db.videoBooksByUids(uids);
+    return <VideoBookRow>[for (final String uid in uids) rows[uid]!];
   });
 }
 

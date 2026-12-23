@@ -2,7 +2,7 @@
 ///
 /// 这是 `VideoMetadataDatabaseStore.apply` 的逆操作：apply 把领域模型拆进
 /// works / seasons / episodes / provider_identities / terms / credits+people+
-/// characters / images / extras 九张表，这里逐表读回拼成一个作品。互联 host 用它
+/// characters / images / extras 九张表，这里整批读回（每张表一条语句）拼成作品。互联 host 用它
 /// 把已刮好的资料整块搬上 wire（spec `2026-09-12-interconnect-scrape-metadata.md`
 /// §1.2）。
 ///
@@ -52,59 +52,74 @@ Future<VideoMetadataWork?> loadVideoMetadataWork(
   FushiDatabase db,
   VideoMetadataWorkRow row,
 ) async {
-  final VideoMetadataMediaKind? kind = VideoMetadataMediaKind.values
-      .asNameMap()[row.mediaType];
-  if (kind == null) {
-    throw StateError('work ${row.id} 的 mediaType 非法: ${row.mediaType}');
-  }
-  final List<VideoMetadataProviderIdentityRow> identities = await db
-      .getVideoMetadataProviderIdentities(workId: row.id);
-  // getVideoMetadataProviderIdentities 已按 isPrimary DESC 排：主身份在最前。
-  final VideoMetadataProviderIdentityRow? primary = identities.firstOrNull;
-  final VideoMetadataProviderKind? provider = primary == null
-      ? null
-      : VideoMetadataProviderKind.values.asNameMap()[primary.provider];
-  if (provider == null) return null;
-  final Map<String, List<String>> terms = await _termsByKind(db, row.id);
-  return VideoMetadataWork(
-    provider: provider,
-    kind: kind,
-    title: row.title,
-    originalTitle: row.originalTitle,
-    tagline: row.tagline,
-    year: row.year,
-    premiered: row.premiereDate,
-    endDate: row.endDate,
-    plot: row.overview,
-    rating: row.rating,
-    ratingVotes: row.ratingCount,
-    runtimeMinutes: row.runtimeMinutes,
-    contentRating: row.contentRating,
-    status: row.status,
-    originalLanguage: row.originalLanguage,
-    homepage: row.homepage,
-    episodeGroupId: row.episodeGroupId,
-    genres: terms['genre'] ?? const <String>[],
-    studios: terms['studio'] ?? const <String>[],
-    countries: terms['country'] ?? const <String>[],
-    keywords: terms['keyword'] ?? const <String>[],
-    ids: identities.map(_idOf).toList(),
-    credits: await _loadCredits(db, workId: row.id),
-    images: _imagesOf(await db.getVideoMetadataImages(workId: row.id)),
-    seasons: await _loadSeasons(db, row.id),
-    extras: _extrasOf(await db.getVideoMetadataExtras(row.id)),
-  );
+  final VideoMetadataWorkLoad load = (await loadVideoMetadataWorks(
+    db,
+    <VideoMetadataWorkRow>[row],
+  )).single;
+  if (load.damaged case final StateError error) throw error;
+  return load.work;
 }
 
-/// 按 workId 取主身份对应的 lookup。语义与
-/// `VideoMetadataDatabaseStore.confirmedLookup` 一致：没有主身份、provider 非法
-/// 或为 `fanart` / `mediaserver`（服务器自带资料，不是可续刮的身份）、mediaType
-/// 非法都返回 null。
+/// 一部作品的装载结果（[loadVideoMetadataWorks]）。
+final class VideoMetadataWorkLoad {
+  const VideoMetadataWorkLoad._(
+    this.row, {
+    this.work,
+    this.lookup,
+    this.damaged,
+  });
+
+  final VideoMetadataWorkRow row;
+
+  /// null = 没有可用身份（还没刮削），或 [damaged]。
+  final VideoMetadataWork? work;
+
+  /// 主身份对应的 lookup，见 [videoMetadataLookupOf]。
+  final VideoMetadataLookup? lookup;
+
+  /// 行本身是坏的（mediaType 不在枚举里）。只影响这一部，不拖累整批。
+  final StateError? damaged;
+}
+
+/// 整批装载 [rows] 及其全部子表，结果与 [rows] 一一对应、同序；每部的语义见
+/// [loadVideoMetadataWork]。
+///
+/// 从属表由 [FushiDatabase.getVideoMetadataWorkGraphRows] 各读一次，人物 / 角色在整批
+/// 里共用一份模型：语句数与作品数、集数、演职员数无关。
+Future<List<VideoMetadataWorkLoad>> loadVideoMetadataWorks(
+  FushiDatabase db,
+  List<VideoMetadataWorkRow> rows,
+) async {
+  if (rows.isEmpty) return const <VideoMetadataWorkLoad>[];
+  final _WorkAssembler assembler = _WorkAssembler(
+    await db.getVideoMetadataWorkGraphRows(<int>[
+      for (final VideoMetadataWorkRow row in rows) row.id,
+    ]),
+  );
+  return <VideoMetadataWorkLoad>[
+    for (final VideoMetadataWorkRow row in rows) assembler.load(row),
+  ];
+}
+
+/// 按 workId 取主身份对应的 lookup（判据见 [videoMetadataLookupOf]）；作品不存在返回
+/// null。
 Future<VideoMetadataLookup?> lookupOfWork(FushiDatabase db, int workId) async {
   final VideoMetadataWorkRow? row = await db.getVideoMetadataWorkById(workId);
-  if (row == null) return null;
-  final List<VideoMetadataProviderIdentityRow> identities = await db
-      .getVideoMetadataProviderIdentities(workId: workId);
+  return row == null
+      ? null
+      : videoMetadataLookupOf(
+          row,
+          await db.getVideoMetadataProviderIdentities(workId: workId),
+        );
+}
+
+/// 作品 [row] 的主身份对应的 lookup：没有主身份、provider 非法或为 `fanart` /
+/// `mediaserver`（服务器自带资料，没有能「按已确认身份续刮」的 provider）、mediaType
+/// 非法都返回 null。
+VideoMetadataLookup? videoMetadataLookupOf(
+  VideoMetadataWorkRow row,
+  List<VideoMetadataProviderIdentityRow> identities,
+) {
   final VideoMetadataProviderIdentityRow? identity = identities
       .where((VideoMetadataProviderIdentityRow value) => value.isPrimary)
       .firstOrNull;
@@ -127,30 +142,81 @@ Future<VideoMetadataLookup?> lookupOfWork(FushiDatabase db, int workId) async {
   );
 }
 
-// ─── 子表 ────────────────────────────────────────────────────────────
+// ─── 组装 ────────────────────────────────────────────────────────────
 
-Future<Map<String, List<String>>> _termsByKind(
-  FushiDatabase db,
-  int workId,
-) async {
-  final Map<String, List<String>> out = <String, List<String>>{};
-  for (final VideoMetadataTermRow term in await db.getVideoMetadataTermsForWork(
-    workId,
-  )) {
-    out.putIfAbsent(term.kind, () => <String>[]).add(term.name);
+/// 把一批作品的从属行（[VideoMetadataWorkGraphRows]）拼成领域模型。只算不查库。
+final class _WorkAssembler {
+  _WorkAssembler(this._graph);
+
+  final VideoMetadataWorkGraphRows _graph;
+  final Map<String, VideoMetadataPerson?> _people =
+      <String, VideoMetadataPerson?>{};
+  final Map<String, VideoMetadataCharacter?> _characters =
+      <String, VideoMetadataCharacter?>{};
+
+  VideoMetadataWorkLoad load(VideoMetadataWorkRow row) {
+    final VideoMetadataMediaKind? kind = VideoMetadataMediaKind.values
+        .asNameMap()[row.mediaType];
+    if (kind == null) {
+      return VideoMetadataWorkLoad._(
+        row,
+        damaged: StateError('work ${row.id} 的 mediaType 非法: ${row.mediaType}'),
+      );
+    }
+    final List<VideoMetadataProviderIdentityRow> identities =
+        _graph.identitiesByWork[row.id] ??
+        const <VideoMetadataProviderIdentityRow>[];
+    // 身份组内按 isPrimary DESC 排：主身份在最前。
+    final VideoMetadataProviderIdentityRow? primary = identities.firstOrNull;
+    final VideoMetadataProviderKind? provider = primary == null
+        ? null
+        : VideoMetadataProviderKind.values.asNameMap()[primary.provider];
+    if (provider == null) return VideoMetadataWorkLoad._(row);
+    final Map<String, List<String>> terms = <String, List<String>>{};
+    for (final VideoMetadataTermRow term
+        in _graph.termsByWork[row.id] ?? const <VideoMetadataTermRow>[]) {
+      terms.putIfAbsent(term.kind, () => <String>[]).add(term.name);
+    }
+    return VideoMetadataWorkLoad._(
+      row,
+      lookup: videoMetadataLookupOf(row, identities),
+      work: VideoMetadataWork(
+        provider: provider,
+        kind: kind,
+        title: row.title,
+        originalTitle: row.originalTitle,
+        tagline: row.tagline,
+        year: row.year,
+        premiered: row.premiereDate,
+        endDate: row.endDate,
+        plot: row.overview,
+        rating: row.rating,
+        ratingVotes: row.ratingCount,
+        runtimeMinutes: row.runtimeMinutes,
+        contentRating: row.contentRating,
+        status: row.status,
+        originalLanguage: row.originalLanguage,
+        homepage: row.homepage,
+        episodeGroupId: row.episodeGroupId,
+        genres: terms['genre'] ?? const <String>[],
+        studios: terms['studio'] ?? const <String>[],
+        countries: terms['country'] ?? const <String>[],
+        keywords: terms['keyword'] ?? const <String>[],
+        ids: _idsOf(identities),
+        credits: _creditsOf(_graph.creditsByWork[row.id]),
+        images: _imagesOf(_graph.imagesByWork[row.id]),
+        seasons: <VideoMetadataSeason>[
+          for (final VideoMetadataSeasonRow season
+              in _graph.seasonsByWork[row.id] ??
+                  const <VideoMetadataSeasonRow>[])
+            _season(season),
+        ],
+        extras: _extrasOf(_graph.extrasByWork[row.id]),
+      ),
+    );
   }
-  return out;
-}
 
-Future<List<VideoMetadataSeason>> _loadSeasons(
-  FushiDatabase db,
-  int workId,
-) async {
-  final List<VideoMetadataSeason> seasons = <VideoMetadataSeason>[];
-  for (final VideoMetadataSeasonRow season in await db.getVideoMetadataSeasons(
-    workId,
-  )) {
-    seasons.add(
+  VideoMetadataSeason _season(VideoMetadataSeasonRow season) =>
       VideoMetadataSeason(
         seasonNumber: season.seasonNumber,
         title: season.title ?? '',
@@ -159,150 +225,110 @@ Future<List<VideoMetadataSeason>> _loadSeasons(
         year: season.year,
         episodeCount: season.episodeCount,
         rating: season.rating,
-        ids: (await db.getVideoMetadataProviderIdentities(
-          seasonId: season.id,
-        )).map(_idOf).toList(),
-        images: _imagesOf(await db.getVideoMetadataImages(seasonId: season.id)),
-        episodes: await _loadEpisodes(db, season),
-      ),
-    );
-  }
-  return seasons;
-}
+        ids: _idsOf(_graph.identitiesBySeason[season.id]),
+        images: _imagesOf(_graph.imagesBySeason[season.id]),
+        episodes: <VideoMetadataEpisode>[
+          for (final VideoMetadataEpisodeRow episode
+              in _graph.episodesBySeason[season.id] ??
+                  const <VideoMetadataEpisodeRow>[])
+            _episode(season.seasonNumber, episode),
+        ],
+      );
 
-Future<List<VideoMetadataEpisode>> _loadEpisodes(
-  FushiDatabase db,
-  VideoMetadataSeasonRow season,
-) async {
-  final List<VideoMetadataEpisode> episodes = <VideoMetadataEpisode>[];
-  for (final VideoMetadataEpisodeRow episode
-      in await db.getVideoMetadataEpisodes(season.id)) {
-    episodes.add(
-      VideoMetadataEpisode(
-        seasonNumber: season.seasonNumber,
-        episodeNumber: episode.episodeNumber,
-        title: episode.title ?? '',
-        plot: episode.overview,
-        airDate: episode.airDate,
-        year: episode.year,
-        absoluteNumber: episode.absoluteNumber,
-        rating: episode.rating,
-        ratingVotes: episode.ratingCount,
-        runtimeMinutes: episode.runtimeMinutes,
-        ids: (await db.getVideoMetadataProviderIdentities(
-          episodeId: episode.id,
-        )).map(_idOf).toList(),
-        credits: await _loadCredits(db, episodeId: episode.id),
-        images: _imagesOf(
-          await db.getVideoMetadataImages(episodeId: episode.id),
+  VideoMetadataEpisode _episode(
+    int seasonNumber,
+    VideoMetadataEpisodeRow episode,
+  ) => VideoMetadataEpisode(
+    seasonNumber: seasonNumber,
+    episodeNumber: episode.episodeNumber,
+    title: episode.title ?? '',
+    plot: episode.overview,
+    airDate: episode.airDate,
+    year: episode.year,
+    absoluteNumber: episode.absoluteNumber,
+    rating: episode.rating,
+    ratingVotes: episode.ratingCount,
+    runtimeMinutes: episode.runtimeMinutes,
+    ids: _idsOf(_graph.identitiesByEpisode[episode.id]),
+    credits: _creditsOf(_graph.creditsByEpisode[episode.id]),
+    images: _imagesOf(_graph.imagesByEpisode[episode.id]),
+  );
+
+  /// 一个 owner（work 或 episode）的职员表。kind 不认识、或人物行被级联删掉（理论上
+  /// 不会——credits 引用它们）的条目跳过；角色行没了只丢角色。
+  List<VideoMetadataCredit> _creditsOf(
+    List<VideoMetadataCreditRow>? rows,
+  ) => <VideoMetadataCredit>[
+    for (final VideoMetadataCreditRow credit
+        in rows ?? const <VideoMetadataCreditRow>[])
+      if ((_creditKindOf(credit.creditKind), _person(credit.personKey)) case (
+        final VideoMetadataCreditKind kind,
+        final VideoMetadataPerson person,
+      ))
+        VideoMetadataCredit(
+          kind: kind,
+          person: person,
+          character: switch (credit.characterKey) {
+            null => null,
+            final String key => _character(key),
+          },
+          language: credit.language,
+          roleName: credit.roleName.isEmpty ? null : credit.roleName,
+          department: credit.department,
+          job: credit.job,
+          providerCreditId: credit.providerCreditId,
+          order: credit.sortOrder,
         ),
-      ),
+  ];
+
+  VideoMetadataPerson? _person(String key) => _people.putIfAbsent(key, () {
+    final VideoMetadataPersonRow? row = _graph.cast.people[key];
+    if (row == null) return null;
+    return VideoMetadataPerson(
+      name: row.name,
+      originalName: row.originalName,
+      biography: row.biography,
+      birthday: row.birthday,
+      deathday: row.deathday,
+      gender: row.gender,
+      placeOfBirth: row.placeOfBirth,
+      profileUrl: row.profileUrl,
+      ids: _idsOf(_graph.cast.personIdentities[key]),
     );
-  }
-  return episodes;
-}
+  });
 
-/// 读一个 owner（work 或 episode）的职员表，顺带把人物 / 角色及其身份读齐。
-/// 人物 / 角色行被级联删掉（理论上不会——credits 引用它们）的条目跳过。
-Future<List<VideoMetadataCredit>> _loadCredits(
-  FushiDatabase db, {
-  int? workId,
-  int? episodeId,
-}) async {
-  final List<VideoMetadataCredit> credits = <VideoMetadataCredit>[];
-  final Map<String, VideoMetadataPerson> people =
-      <String, VideoMetadataPerson>{};
-  final Map<String, VideoMetadataCharacter> characters =
-      <String, VideoMetadataCharacter>{};
-  for (final VideoMetadataCreditRow credit in await db.getVideoMetadataCredits(
-    workId: workId,
-    episodeId: episodeId,
-  )) {
-    final VideoMetadataCreditKind? kind = _creditKindOf(credit.creditKind);
-    if (kind == null) continue;
-    VideoMetadataPerson? person = people[credit.personKey];
-    if (person == null) {
-      person = await _loadPerson(db, credit.personKey);
-      if (person == null) continue;
-      people[credit.personKey] = person;
-    }
-    VideoMetadataCharacter? character;
-    if (credit.characterKey case final String characterKey) {
-      character =
-          characters[characterKey] ?? await _loadCharacter(db, characterKey);
-      if (character != null) characters[characterKey] = character;
-    }
-    credits.add(
-      VideoMetadataCredit(
-        kind: kind,
-        person: person,
-        character: character,
-        language: credit.language,
-        roleName: credit.roleName.isEmpty ? null : credit.roleName,
-        department: credit.department,
-        job: credit.job,
-        providerCreditId: credit.providerCreditId,
-        order: credit.sortOrder,
-      ),
-    );
-  }
-  return credits;
-}
-
-Future<VideoMetadataPerson?> _loadPerson(
-  FushiDatabase db,
-  String personKey,
-) async {
-  final VideoMetadataPersonRow? row = await db.getVideoMetadataPerson(
-    personKey,
-  );
-  if (row == null) return null;
-  return VideoMetadataPerson(
-    name: row.name,
-    originalName: row.originalName,
-    biography: row.biography,
-    birthday: row.birthday,
-    deathday: row.deathday,
-    gender: row.gender,
-    placeOfBirth: row.placeOfBirth,
-    profileUrl: row.profileUrl,
-    ids: (await db.getVideoMetadataProviderIdentities(
-      personKey: personKey,
-    )).map(_idOf).toList(),
-  );
-}
-
-Future<VideoMetadataCharacter?> _loadCharacter(
-  FushiDatabase db,
-  String characterKey,
-) async {
-  final VideoMetadataCharacterRow? row = await db.getVideoMetadataCharacter(
-    characterKey,
-  );
-  if (row == null) return null;
-  return VideoMetadataCharacter(
-    name: row.name,
-    originalName: row.originalName,
-    description: row.description,
-    imageUrl: row.imageUrl,
-    ids: (await db.getVideoMetadataProviderIdentities(
-      characterKey: characterKey,
-    )).map(_idOf).toList(),
-  );
+  VideoMetadataCharacter? _character(String key) =>
+      _characters.putIfAbsent(key, () {
+        final VideoMetadataCharacterRow? row = _graph.cast.characters[key];
+        if (row == null) return null;
+        return VideoMetadataCharacter(
+          name: row.name,
+          originalName: row.originalName,
+          description: row.description,
+          imageUrl: row.imageUrl,
+          ids: _idsOf(_graph.cast.characterIdentities[key]),
+        );
+      });
 }
 
 // ─── 行 → 模型 ───────────────────────────────────────────────────────
 
-VideoMetadataId _idOf(VideoMetadataProviderIdentityRow row) => VideoMetadataId(
-  type: row.provider,
-  value: row.externalId,
-  isDefault: row.isPrimary,
-);
+List<VideoMetadataId> _idsOf(List<VideoMetadataProviderIdentityRow>? rows) =>
+    <VideoMetadataId>[
+      for (final VideoMetadataProviderIdentityRow row
+          in rows ?? const <VideoMetadataProviderIdentityRow>[])
+        VideoMetadataId(
+          type: row.provider,
+          value: row.externalId,
+          isDefault: row.isPrimary,
+        ),
+    ];
 
 /// provider / kind 列值不在枚举内的图行跳过（历史 provider 只读兼容）。
-List<VideoMetadataImage> _imagesOf(List<VideoMetadataImageRow> rows) =>
+List<VideoMetadataImage> _imagesOf(List<VideoMetadataImageRow>? rows) =>
     <VideoMetadataImage>[
-      for (final VideoMetadataImageRow row in rows)
+      for (final VideoMetadataImageRow row
+          in rows ?? const <VideoMetadataImageRow>[])
         if ((
               VideoMetadataImageKind.values.asNameMap()[row.kind],
               VideoMetadataProviderKind.values.asNameMap()[row.provider],
@@ -322,9 +348,10 @@ List<VideoMetadataImage> _imagesOf(List<VideoMetadataImageRow> rows) =>
     ];
 
 /// 只读在线附件；kind 列值不在枚举内的行跳过。
-List<VideoMetadataExtra> _extrasOf(List<VideoMetadataExtraRow> rows) =>
+List<VideoMetadataExtra> _extrasOf(List<VideoMetadataExtraRow>? rows) =>
     <VideoMetadataExtra>[
-      for (final VideoMetadataExtraRow row in rows)
+      for (final VideoMetadataExtraRow row
+          in rows ?? const <VideoMetadataExtraRow>[])
         if (row.sourceKind == 'online')
           if (_extraKindOf(row.kind) case final VideoMetadataExtraKind kind)
             VideoMetadataExtra(

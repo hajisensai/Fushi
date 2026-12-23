@@ -597,11 +597,13 @@ class VideoSourceScrapeCoordinator
     final Map<int, int> seasonIds = <int, int>{};
     final Map<(int, int), int> episodeIds = <(int, int), int>{};
     final Map<String, (int, int)> episodeOverrides = <String, (int, int)>{};
-    for (final VideoMetadataSeasonRow season
-        in await database.getVideoMetadataSeasons(workId)) {
+    for (final (
+          :VideoMetadataSeasonRow season,
+          :List<VideoMetadataEpisodeRow> episodes,
+        )
+        in await database.getVideoMetadataSeasonsWithEpisodes(workId)) {
       seasonIds[season.seasonNumber] = season.id;
-      for (final VideoMetadataEpisodeRow episode
-          in await database.getVideoMetadataEpisodes(season.id)) {
+      for (final VideoMetadataEpisodeRow episode in episodes) {
         episodeIds[(season.seasonNumber, episode.episodeNumber)] = episode.id;
         if (episode.bookUid case final String bookUid) {
           episodeOverrides[bookUid] = (
@@ -4868,6 +4870,11 @@ class VideoSourceScrapeCoordinator
     Directory? directory;
     int downloaded = 0;
     final Set<String> seen = <String>{};
+    final Map<String, VideoMetadataPersonRow> people = await database
+        .getVideoMetadataPeopleByKeys(<String>{
+          for (final VideoMetadataCredit credit in metadata.credits)
+            VideoMetadataDatabaseStore.personKeyFor(credit.person),
+        });
     for (final VideoMetadataCredit credit in metadata.credits) {
       if (downloaded >= kVideoMetadataMaxStaffImages) break;
       final String? url = credit.person.profileUrl?.trim();
@@ -4876,9 +4883,7 @@ class VideoSourceScrapeCoordinator
         credit.person,
       );
       if (!seen.add(personKey)) continue;
-      final VideoMetadataPersonRow? row = await database.getVideoMetadataPerson(
-        personKey,
-      );
+      final VideoMetadataPersonRow? row = people[personKey];
       if (row == null) continue;
       if (row.profilePath case final StoredPath existing
           when File(rootRegistry.localPathOrEmpty(existing)).existsSync()) {

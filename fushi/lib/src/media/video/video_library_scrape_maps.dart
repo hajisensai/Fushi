@@ -74,8 +74,9 @@ class VideoLibraryScrapeMaps {
         .getAllVideoMetadataWorks();
     final Future<List<VideoMetadataImageRow>> imagesF = db
         .getAllVideoMetadataImages();
-    final Future<List<VideoMetadataEpisodeRow>> episodesF = db
-        .getAllVideoMetadataEpisodes();
+    final Future<List<VideoEpisodeSlotRow>> episodesF = db.getVideoEpisodeSlots(
+      boundOnly: true,
+    );
     final Future<List<VideoMetadataSeasonRow>> seasonsF = db
         .getAllVideoMetadataSeasons();
     final Future<List<VideoMetadataExtraRow>> extrasF = db
@@ -113,7 +114,7 @@ class VideoLibraryScrapeMaps {
     required List<CollectionScrapeMetaRow> collectionScrapeMeta,
     required List<VideoMetadataWorkRow> works,
     required List<VideoMetadataImageRow> workImages,
-    required List<VideoMetadataEpisodeRow> episodes,
+    required List<VideoEpisodeSlotRow> episodes,
     required List<VideoMetadataSeasonRow> seasons,
     required List<VideoMetadataImageRow> episodeImages,
     required List<VideoMetadataExtraRow> extras,
@@ -285,7 +286,7 @@ Map<String, List<VideoFileEpisodeStills>> videoFileEpisodeStillsByBook(
 /// 每个文件绑定的全部分集（含没有剧照的——一文件多集时按片长定位续播点要完整
 /// 的集序），主卡渲染时按续播点挑那一集的剧照；没有任何一集带图的文件不进表。
 _FileEpisodes _buildFileEpisodes(
-  List<VideoMetadataEpisodeRow> episodes,
+  List<VideoEpisodeSlotRow> episodes,
   List<VideoMetadataSeasonRow> seasons,
   List<VideoMetadataImageRow> images,
 ) {
@@ -303,7 +304,7 @@ _FileEpisodes _buildFileEpisodes(
   final Map<String, List<VideoFileEpisodeStills>> byBook =
       <String, List<VideoFileEpisodeStills>>{};
   final Map<String, int> runtimeMinutes = <String, int>{};
-  for (final VideoMetadataEpisodeRow episode in episodes) {
+  for (final VideoEpisodeSlotRow episode in episodes) {
     final String? uid = episode.bookUid;
     if (uid == null) continue;
     (byBook[uid] ??= <VideoFileEpisodeStills>[]).add(

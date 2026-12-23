@@ -1558,6 +1558,11 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
     );
     if (!private && !locked) return;
     final int now = DateTime.now().millisecondsSinceEpoch;
+    final Map<String, String> bookKeys =
+        await resolveEpubBookKeysForMembers(<String>[
+          for (final (:String mediaType, :String entryKey) in leaving)
+            if (MediaKind.tryParse(mediaType) == MediaKind.epub) entryKey,
+        ]);
     for (final (:String mediaType, :String entryKey) in leaving) {
       final MediaKind? kind = MediaKind.tryParse(mediaType);
       // 对端未知种类：本机没有对应宿主、也没有出站路径，无从落标记。
@@ -1565,7 +1570,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
       // EPUB 成员键 v83 起是 uid，私密 / 上锁标记键是 bookKey；反查不上 = 透传行
       // （原值本就是 bookKey），照抄。
       final String hostKey = kind == MediaKind.epub
-          ? (await resolveEpubBookKeyByUid(entryKey) ?? entryKey)
+          ? (bookKeys[entryKey] ?? entryKey)
           : entryKey;
       final TagHostKind host = tagHostKindOfMediaKind(kind);
       if (private && !await isMediaPrivate(host, hostKey)) {

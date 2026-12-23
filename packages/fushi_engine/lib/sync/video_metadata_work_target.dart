@@ -34,19 +34,11 @@ Future<VideoSourceScrapeWork?> resolveMetadataWorkTarget(
           key.collectionType!,
         );
     if (collection == null) return null;
-    final List<VideoBookRow> members = <VideoBookRow>[];
-    for (final MediaCollectionItemRow item in await db.getCollectionItems(
-      collection.id,
-    )) {
-      if (item.mediaType != MediaKind.video.dbValue) continue;
-      final VideoBookRow? row = await db.getVideoBookByBookUid(item.entryKey);
-      if (row != null) members.add(row);
-    }
     return VideoSourceScrapeWork(
       source: null,
       collection: collection,
       title: collection.name,
-      members: members,
+      members: await db.getCollectionVideoBooks(collection.id),
     );
   }
   final VideoBookRow? row = await db.getVideoBookByBookUid(key.bookUid!);
@@ -58,26 +50,35 @@ Future<VideoSourceScrapeWork?> resolveMetadataWorkTarget(
   );
 }
 
-/// DB 作品行 → 自然键；合集行已不存在（悬空 collectionId）或作品既无合集也无
-/// bookUid → null（这种行不上 wire）。
-Future<VideoMetadataWorkKey?> metadataWorkKeyOf(
+/// 一批 DB 作品行 → 自然键，按作品 id 索引；合集行已不存在（悬空 collectionId）或作品
+/// 既无合集也无 bookUid 的不在表里（这种行不上 wire）。
+Future<Map<int, VideoMetadataWorkKey>> metadataWorkKeysOf(
   FushiDatabase db,
-  VideoMetadataWorkRow row,
+  Iterable<VideoMetadataWorkRow> rows,
 ) async {
-  final int? collectionId = row.collectionId;
-  if (collectionId != null) {
-    final MediaCollectionRow? collection = await db.getMediaCollectionById(
-      collectionId,
-    );
-    if (collection == null) return null;
-    return VideoMetadataWorkKey.collection(
-      name: collection.name,
-      collectionType: collection.collectionType,
-    );
+  final Map<int, MediaCollectionRow> collections = await db
+      .getMediaCollectionsByIds(<int>{
+        for (final VideoMetadataWorkRow row in rows) ?row.collectionId,
+      });
+  VideoMetadataWorkKey? keyOf(VideoMetadataWorkRow row) {
+    if (row.collectionId case final int collectionId) {
+      final MediaCollectionRow? collection = collections[collectionId];
+      return collection == null
+          ? null
+          : VideoMetadataWorkKey.collection(
+              name: collection.name,
+              collectionType: collection.collectionType,
+            );
+    }
+    final String? bookUid = row.bookUid;
+    return bookUid == null || bookUid.isEmpty
+        ? null
+        : VideoMetadataWorkKey.book(bookUid);
   }
-  final String? bookUid = row.bookUid;
-  if (bookUid == null || bookUid.isEmpty) return null;
-  return VideoMetadataWorkKey.book(bookUid);
+
+  return <int, VideoMetadataWorkKey>{
+    for (final VideoMetadataWorkRow row in rows) row.id: ?keyOf(row),
+  };
 }
 
 /// 让 [work] 的主身份与 [lookup] 一致：`apply` 按 `work.provider` 选主身份行、按

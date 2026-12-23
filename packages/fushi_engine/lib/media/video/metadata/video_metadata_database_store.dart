@@ -15,6 +15,8 @@ import 'package:fushi_engine/media/video/metadata/mal_video_metadata_provider.da
     show hasIncompleteMalCredits;
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart';
+import 'package:fushi_engine/media/video/metadata/video_metadata_work_loader.dart'
+    show videoMetadataLookupOf;
 import 'package:fushi_engine/media/video/metadata/video_collection_relation_sync.dart';
 import 'package:fushi_engine/media/video/metadata/video_related_works.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
@@ -177,31 +179,12 @@ class VideoMetadataDatabaseStore {
         : await database.getVideoMetadataWorkByCollection(
             localWork.collection!.id,
           );
-    if (row == null) return null;
-    final List<VideoMetadataProviderIdentityRow> identities = await database
-        .getVideoMetadataProviderIdentities(workId: row.id);
-    if (identities.isEmpty) return null;
-    final VideoMetadataProviderIdentityRow? identity = identities
-        .where((VideoMetadataProviderIdentityRow value) => value.isPrimary)
-        .firstOrNull;
-    if (identity == null) return null;
-    final VideoMetadataProviderKind? provider = VideoMetadataProviderKind.values
-        .asNameMap()[identity.provider];
-    final VideoMetadataMediaKind? kind = VideoMetadataMediaKind.values
-        .asNameMap()[row.mediaType];
-    // 媒体服务器资料不是刮削身份：没有能「按已确认身份续刮」的 provider。
-    if (provider == null ||
-        provider == VideoMetadataProviderKind.fanart ||
-        provider == VideoMetadataProviderKind.mediaserver ||
-        kind == null) {
-      return null;
-    }
-    return VideoMetadataLookup(
-      provider: provider,
-      externalId: identity.externalId,
-      mediaKind: kind,
-      episodeGroupId: row.episodeGroupId,
-    );
+    return row == null
+        ? null
+        : videoMetadataLookupOf(
+            row,
+            await database.getVideoMetadataProviderIdentities(workId: row.id),
+          );
   }
 
   /// [episodeOverrides]：成员 `bookUid` → 本地 (季, 集)。多季合集 / 绝对集号
@@ -1457,12 +1440,12 @@ class VideoMetadataDatabaseStore {
           ),
         );
       }
+      final Map<String, VideoScrapeMetaRow> previousByBook = await database
+          .getVideoScrapeMetaForBooks(episodeByBook.keys);
       for (final VideoBookRow book in localWork.members) {
         final VideoMetadataEpisode? episode = episodeByBook[book.bookUid];
         if (episode == null) continue;
-        final VideoScrapeMetaRow? previous = await database.getVideoScrapeMeta(
-          book.bookUid,
-        );
+        final VideoScrapeMetaRow? previous = previousByBook[book.bookUid];
         if (preserveExisting && previous != null) continue;
         await database.upsertVideoScrapeMeta(
           VideoScrapeMetaCompanion.insert(

@@ -27,7 +27,6 @@ Future<List<VideoBookRow>> ensureDvdDiscExtrasInLibrary(
       if (extraByPath.containsKey(normalizeVideoPath(path))) path,
   ];
   if (paths.isEmpty) return const <VideoBookRow>[];
-  final VideoBookRepository repo = VideoBookRepository(db);
   // 身份（同路径复用 / 新建 + 无归属认领）由入库单一入口定，整批一个事务。
   final List<VideoAdmissionOutcome> outcomes = await VideoLibraryIntake(db)
       .admitDiscTitles(<DiscTitleAdmission>[
@@ -39,10 +38,12 @@ Future<List<VideoBookRow>> ensureDvdDiscExtrasInLibrary(
             ),
           ),
       ], sourceId: sourceId);
-  return <VideoBookRow>[
+  final List<String> uids = <String>[
     for (final VideoAdmissionOutcome outcome in outcomes)
-      (await repo.getByBookUid(outcome.admittedOrThrow.bookUid))!,
+      outcome.admittedOrThrow.bookUid,
   ];
+  final Map<String, VideoBookRow> rows = await db.videoBooksByUids(uids);
+  return <VideoBookRow>[for (final String uid in uids) rows[uid]!];
 }
 
 /// The library row of DVD title [titlePath] (`<disc>/VIDEO_TS/TITLE_nn.dvdtitle`)

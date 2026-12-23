@@ -28,16 +28,15 @@ extension _FushiSyncServerVideoMetadata on FushiSyncServer {
             request.url.queryParameters['since'] ?? '',
           );
           final String? bookUid = request.url.queryParameters['bookUid'];
-          final List<VideoMetadataWorkEntry> entries = await host
-              .listVideoMetadata(
-                since: since,
-                bookUid: bookUid == null || bookUid.isEmpty ? null : bookUid,
-              );
-          return jsonResponse(<String, Object?>{
-            'works': <Object?>[
-              for (final VideoMetadataWorkEntry e in entries) e.toJson(),
-            ],
-          });
+          return shelf.Response.ok(
+            await host.encodeVideoMetadataListing(
+              since: since,
+              bookUid: bookUid == null || bookUid.isEmpty ? null : bookUid,
+            ),
+            headers: const <String, String>{
+              'Content-Type': 'application/json; charset=utf-8',
+            },
+          );
         case 'PUT':
           final Map<String, dynamic>? json = await readJsonObjectBody(request);
           if (json == null) return shelf.Response(400, body: 'Invalid JSON');

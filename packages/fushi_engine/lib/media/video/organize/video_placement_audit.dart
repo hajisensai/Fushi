@@ -193,8 +193,8 @@ class _WorkSpecials {
   final VideoMetadataWorkRow work;
 
   /// uid → 它绑到的第 0 季分集行。
-  final Map<String, VideoMetadataEpisodeRow> specials =
-      <String, VideoMetadataEpisodeRow>{};
+  final Map<String, VideoEpisodeSlotRow> specials =
+      <String, VideoEpisodeSlotRow>{};
   final Set<String> regularUids = <String>{};
   final List<int> scrapedRuntimes = <int>[];
   final Map<int, int> regularSeasons = <int, int>{};
@@ -223,12 +223,13 @@ Future<VideoPlacementAudit> auditVideoPlacement(
         .putIfAbsent(s.workId, () => <VideoMetadataSeasonRow>[])
         .add(s);
   }
-  final Map<int, List<VideoMetadataEpisodeRow>> episodesBySeason =
-      <int, List<VideoMetadataEpisodeRow>>{};
-  for (final VideoMetadataEpisodeRow e
-      in await db.getAllVideoMetadataEpisodes()) {
+  final Map<int, List<VideoEpisodeSlotRow>> episodesBySeason =
+      <int, List<VideoEpisodeSlotRow>>{};
+  for (final VideoEpisodeSlotRow e in await db.getVideoEpisodeSlots(
+    boundOnly: false,
+  )) {
     episodesBySeason
-        .putIfAbsent(e.seasonId, () => <VideoMetadataEpisodeRow>[])
+        .putIfAbsent(e.seasonId, () => <VideoEpisodeSlotRow>[])
         .add(e);
   }
   final Map<int, List<String>> videoMembers = <int, List<String>>{};
@@ -249,12 +250,12 @@ Future<VideoPlacementAudit> auditVideoPlacement(
     final Set<String> bound = <String>{};
     for (final VideoMetadataSeasonRow season
         in seasonsByWork[work.id] ?? const <VideoMetadataSeasonRow>[]) {
-      final List<VideoMetadataEpisodeRow> episodes =
-          episodesBySeason[season.id] ?? const <VideoMetadataEpisodeRow>[];
+      final List<VideoEpisodeSlotRow> episodes =
+          episodesBySeason[season.id] ?? const <VideoEpisodeSlotRow>[];
       if (season.seasonNumber != 0) {
         w.regularSeasons[season.seasonNumber] = episodes.length;
       }
-      for (final VideoMetadataEpisodeRow e in episodes) {
+      for (final VideoEpisodeSlotRow e in episodes) {
         if (season.seasonNumber != 0 && e.runtimeMinutes != null) {
           w.scrapedRuntimes.add(e.runtimeMinutes!);
         }
@@ -273,7 +274,7 @@ Future<VideoPlacementAudit> auditVideoPlacement(
     }
     // 绑到过正片季的 uid 不算（多集文件）。
     w.specials.removeWhere(
-      (String uid, VideoMetadataEpisodeRow _) => w.regularUids.contains(uid),
+      (String uid, VideoEpisodeSlotRow _) => w.regularUids.contains(uid),
     );
     final int? collectionId = work.collectionId;
     if (collectionId != null) {

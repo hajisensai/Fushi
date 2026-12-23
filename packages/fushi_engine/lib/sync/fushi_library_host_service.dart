@@ -4038,14 +4038,13 @@ abstract interface class StreamVideoSyncHost {
 /// 新能力不扩大那个面。装没装看 [LibraryHostModules] 的槽位，没装 → `/api/library/metadata*` 404，
 /// 能力位 `liveLibrary.videoMetadata=false`，client 静默跳过。
 abstract interface class VideoMetadataHost {
-  /// 7c：host 全部作品的刮削元数据（`VideoMetadataWorks` + 从属表反向装载）。
+  /// 7c：host 全部作品的刮削元数据（`VideoMetadataWorks` + 从属表反向装载），编码好的
+  /// 响应体 `{"works": [VideoMetadataWorkEntry…]}`（UTF-8 JSON）。
   /// [since] 非 null 时只回 `updatedAt > since` 的作品。[bookUid] 非 null 时只回
   /// 该视频自己拥有的作品（独立电影 / 单集；client 远端资料页按需取，BUG-3613）。
-  /// 纯读。
-  Future<List<VideoMetadataWorkEntry>> listVideoMetadata({
-    int? since,
-    String? bookUid,
-  });
+  /// 纯读。交字节而不交条目：全库一份十几 MB，组装与编码不许落在 host 所在（UI）
+  /// isolate 上。
+  Future<Uint8List> encodeVideoMetadataListing({int? since, String? bookUid});
 
   /// 7a：在 host 上按 [query] 搜候选（host 自己的 provider 配置 / 主源选择 / 资料
   /// 语言）。[key] 用来定作品形态（电影 / 剧集）与来源设置；host 无刮削链或作品

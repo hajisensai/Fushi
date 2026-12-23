@@ -105,6 +105,7 @@ part 'database.g.dart';
 part 'database_infra.part.dart';
 part 'database_prefs_media.part.dart';
 part 'database_video_domain.part.dart';
+part 'database_video_metadata_batch.part.dart';
 part 'database_video_scrape_journal.part.dart';
 part 'database_library.part.dart';
 part 'database_library_insert_capture.part.dart';
@@ -1438,6 +1439,7 @@ base class FushiDatabase extends _$FushiDatabase
         _FushiDbContentMisc,
         _FushiDbStatistics,
         _FushiDbVideoDomain,
+        _FushiDbVideoMetadataBatch,
         _FushiDbVideoScrapeJournal,
         _FushiDbUpdateFeed,
         _FushiDbMangaDownload,
