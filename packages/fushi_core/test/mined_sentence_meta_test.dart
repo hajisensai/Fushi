@@ -1,7 +1,6 @@
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_core/src/database/mined_glossary_store.dart';
 import 'package:sqlite3/common.dart' show CommonDatabase;
 import 'package:test/test.dart';
 
