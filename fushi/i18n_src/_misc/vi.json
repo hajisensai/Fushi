@@ -232,7 +232,6 @@
   "browse_moved_notice_title": "Khám phá và nguồn trực tuyến đã chuyển sang ${browse}",
   "cancel": "Hủy",
   "change_source": "Đổi nguồn",
-  "changelog_empty": "Không tìm thấy nhật ký thay đổi. Kiểm tra mạng hoặc cài đặt proxy.",
   "changelog_open_releases": "Mở trang phát hành",
   "changelog_prerelease": "Phiên bản thử nghiệm",
   "chapter_progress": "Chương $idx / $total$suffix · $pct%",

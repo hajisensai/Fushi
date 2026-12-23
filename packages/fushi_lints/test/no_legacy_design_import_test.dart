@@ -42,7 +42,7 @@ Widget? w;
     },
     'allowedFile_legacyPrefix_clean': (NoLegacyDesignImportTest t) async {
       final String path = t.writePackageFile(
-        'lib/src/pages/implementations/changelog_page.dart',
+        'lib/src/pages/implementations/whats_new_page.dart',
         '''
 import 'package:flutter/material.dart' as legacy;
 
@@ -58,7 +58,7 @@ import 'package:flutter/material.dart';
 Widget? w;
 ''';
       final String path = t.writePackageFile(
-        'lib/src/pages/implementations/changelog_page.dart',
+        'lib/src/pages/implementations/whats_new_page.dart',
         src,
       );
       // 不带 `as legacy` 的旧 import 不吃豁免；豁免额度也就没人用，同时报过期。
@@ -76,7 +76,7 @@ legacy.Widget? w;
 legacy.CupertinoApp? a;
 ''';
       final String path = t.writePackageFile(
-        'lib/src/pages/implementations/changelog_page.dart',
+        'lib/src/pages/implementations/whats_new_page.dart',
         src,
       );
       // 豁免是按 kind（具体哪个旧库）计的：cupertino 没有额度。
@@ -86,7 +86,7 @@ legacy.CupertinoApp? a;
     },
     'allowedFile_migrated_staleAllowance': (NoLegacyDesignImportTest t) async {
       final String path = t.writePackageFile(
-        'lib/src/pages/implementations/changelog_page.dart',
+        'lib/src/pages/implementations/whats_new_page.dart',
         '''
 import 'package:material_ui/material_ui.dart';
 

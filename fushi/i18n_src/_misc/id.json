@@ -232,7 +232,6 @@
   "browse_moved_notice_title": "Penemuan dan sumber online dipindahkan ke ${browse}",
   "cancel": "Batal",
   "change_source": "Ubah Sumber",
-  "changelog_empty": "Tidak ada catatan perubahan. Periksa jaringan atau pengaturan proksi Anda.",
   "changelog_open_releases": "Buka halaman rilis",
   "changelog_prerelease": "Prarilis",
   "chapter_progress": "Bab $idx / $total$suffix · $pct%",

@@ -232,7 +232,6 @@
   "browse_moved_notice_title": "การค้นพบและแหล่งออนไลน์ย้ายไปที่ ${browse} แล้ว",
   "cancel": "ยกเลิก",
   "change_source": "เปลี่ยนแหล่งข้อมูล",
-  "changelog_empty": "ไม่พบบันทึกการเปลี่ยนแปลง ตรวจสอบเครือข่ายหรือการตั้งค่าพร็อกซี",
   "changelog_open_releases": "เปิดหน้ารีลีส",
   "changelog_prerelease": "เวอร์ชันก่อนเผยแพร่",
   "chapter_progress": "บทที่ $idx / $total$suffix · $pct%",

@@ -232,7 +232,6 @@
   "browse_moved_notice_title": "Découvrir et les sources en ligne sont déplacés dans ${browse}",
   "cancel": "Annuler",
   "change_source": "Changer de source",
-  "changelog_empty": "Aucun journal des modifications trouvé. Vérifiez votre réseau ou les paramètres de proxy.",
   "changelog_open_releases": "Ouvrir la page des versions",
   "changelog_prerelease": "Préversion",
   "chapter_progress": "Chapitre $idx / $total$suffix · $pct%",

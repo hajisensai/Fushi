@@ -232,7 +232,6 @@
   "browse_moved_notice_title": "Ontdekken en online bronnen zijn verplaatst naar ${browse}",
   "cancel": "Annuleren",
   "change_source": "Bron wijzigen",
-  "changelog_empty": "Geen changelog gevonden. Controleer je netwerk- of proxyinstellingen.",
   "changelog_open_releases": "Releasepagina openen",
   "changelog_prerelease": "Voorlopige versie",
   "chapter_progress": "Hoofdstuk $idx / $total$suffix · $pct%",

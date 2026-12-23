@@ -232,7 +232,6 @@
   "browse_moved_notice_title": "Discovery and online sources moved to ${browse}",
   "cancel": "Cancel",
   "change_source": "Change source",
-  "changelog_empty": "No changelog found. Check your network or proxy settings.",
   "changelog_open_releases": "Open releases page",
   "changelog_prerelease": "Prerelease",
   "chapter_progress": "Chapter $idx / $total$suffix · $pct%",

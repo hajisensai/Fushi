@@ -232,7 +232,6 @@
   "browse_moved_notice_title": "نُقل الاكتشاف والمصادر عبر الإنترنت إلى ${browse}",
   "cancel": "إلغاء",
   "change_source": "تغيير المصدر",
-  "changelog_empty": "لم يتم العثور على سجل التغييرات. تحقق من إعدادات الشبكة أو الوكيل.",
   "changelog_open_releases": "فتح صفحة الإصدارات",
   "changelog_prerelease": "إصدار تجريبي",
   "chapter_progress": "الفصل $idx / $total$suffix · $pct%",

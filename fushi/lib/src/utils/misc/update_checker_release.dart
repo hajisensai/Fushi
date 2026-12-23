@@ -1851,7 +1851,7 @@ Future<UpdateReleaseSelection?> selectUpdateReleaseForCurrentPlatform(
   return fallback;
 }
 
-/// 「更新日志」页数据源（TODO-1310，应用内查看历史发布说明）：拉取本仓库全部
+/// 「本版新内容」页数据源（拉取本仓库历史发布说明）：拉取本仓库全部
 /// GitHub releases（含各版本 `tag_name` / `published_at` / Markdown `body` /
 /// `prerelease` 标记 / `html_url`），复用与「检查更新」完全相同的私有 HTTP 管线
 /// （[UpdateChecker._httpGetStringFromGitHubRepos]）——自动继承多镜像回退、系统/自定义
@@ -1906,7 +1906,7 @@ Future<String?> fetchDebugPulseBody({String customProxy = ''}) async {
 /// 解析 GitHub `releases` 列表 API 响应体（[fetchAllGitHubReleases] 的纯解析核心，
 /// 抽出便于单测）：期望顶层是 release 对象数组，逐元素保留 `Map`，只留
 /// [isAppVersionRelease]（与检查更新同一判据：tag 是版本号、非草稿）——同仓库里只挂资产的
-/// `vendored-binaries` / `flutter-engine-*` / 模型等 release 不是 app 版本，不进更新日志；
+/// `vendored-binaries` / `flutter-engine-*` / 模型等 release 不是 app 版本，不进发布说明；
 /// 顶层非数组（如错误对象 `{"message":...}`）返回空列表。**不吞 JSON 语法
 /// 错误**——`jsonDecode` 抛出交由调用方的 try 收敛为空列表并记日志。
 @visibleForTesting

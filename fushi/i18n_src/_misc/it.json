@@ -232,7 +232,6 @@
   "browse_moved_notice_title": "Scopri e le fonti online sono stati spostati in ${browse}",
   "cancel": "Annulla",
   "change_source": "Cambia sorgente",
-  "changelog_empty": "Nessun registro modifiche trovato. Controlla le impostazioni di rete o proxy.",
   "changelog_open_releases": "Apri pagina release",
   "changelog_prerelease": "Pre-release",
   "chapter_progress": "Capitolo $idx / $total$suffix · $pct%",
