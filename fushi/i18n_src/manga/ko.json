@@ -96,6 +96,7 @@
   "manga_audio_import_invalid": "유효한 만화 오디오 매니페스트가 아닙니다",
   "manga_audio_import_ocr_mismatch": "이 매니페스트는 이 권의 다른 OCR 결과용입니다. 다시 생성하세요",
   "manga_audio_import_page_mismatch": "매니페스트의 페이지 수가 이 권과 일치하지 않습니다",
+  "manga_audio_import_pages_outdated": "This manifest was made before the volume's pages changed, and its folder can't be written to update it. Make the folder writable and import again, or generate the audio here",
   "manga_audio_job_busy": "이 권은 이미 생성 중입니다",
   "manga_audio_kind_monologue": "독백",
   "manga_audio_kind_mutter": "중얼거림",

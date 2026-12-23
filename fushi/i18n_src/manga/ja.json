@@ -96,6 +96,7 @@
   "manga_audio_import_invalid": "有効なマンガ音声マニフェストではありません",
   "manga_audio_import_ocr_mismatch": "このマニフェストはこの巻の別の OCR 用に作成されています。再生成してください",
   "manga_audio_import_page_mismatch": "マニフェストのページ数がこの巻と一致しません",
+  "manga_audio_import_pages_outdated": "This manifest was made before the volume's pages changed, and its folder can't be written to update it. Make the folder writable and import again, or generate the audio here",
   "manga_audio_job_busy": "この巻はすでに生成中です",
   "manga_audio_kind_monologue": "独白",
   "manga_audio_kind_mutter": "つぶやき",

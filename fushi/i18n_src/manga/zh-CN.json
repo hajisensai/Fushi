@@ -96,6 +96,7 @@
   "manga_audio_import_invalid": "不是有效的漫画有声清单",
   "manga_audio_import_ocr_mismatch": "这份清单对应的是本卷另一次 OCR 结果，请重新生成",
   "manga_audio_import_page_mismatch": "清单的页数与本卷不符",
+  "manga_audio_import_pages_outdated": "这份清单还是换页之前的旧内容，对不上现在的页，它所在的文件夹又不能写，没法就地改。让文件夹可写后再导入，或在这里重新生成",
   "manga_audio_job_busy": "这一卷正在生成",
   "manga_audio_kind_monologue": "独白",
   "manga_audio_kind_mutter": "嘟囔",

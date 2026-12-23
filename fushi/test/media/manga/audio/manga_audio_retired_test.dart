@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -255,7 +256,7 @@ void main() {
       expect(product.existsSync(), isTrue);
     });
 
-    test('外部清单还欠着换页：不播、不能按句改，工作台给出路；重新登记它就恢复', () async {
+    test('外部清单还欠着换页：不播、不能按句改；重新导入旧的那份先补账，补不上就拒绝', () async {
       final EnginePaths installed = enginePaths;
       enginePaths = FixedEnginePaths(
         documents: host.databaseDirectory,
@@ -268,18 +269,30 @@ void main() {
       });
       final File external = File(p.join(tmp.path, 'mine', 'manifest.json'));
       final StoredPath stored = rootRegistry.toStored(external.absolute.path);
-      final AudiobookRepository repo = AudiobookRepository(db);
-      await repo.ensureAudiobook(_key);
-      await repo.replaceAlignment(
-        bookKey: _key,
-        format: kMangaAlignmentFormat,
-        path: stored,
+      await db.insertEpubBook(
+        EpubBooksCompanion.insert(
+          bookKey: _key,
+          title: 'Vol 1',
+          epubPath: 'manga.json',
+          extractDir: rootRegistry.toStored(p.join(tmp.path, 'vol')),
+          chapterCount: 1,
+          chaptersJson: '[]',
+          importedAt: 1,
+          format: const Value<String>('manga'),
+        ),
       );
       final MangaRenderManifest manifest = MangaRenderManifest(
         pageCount: 1,
         lines: <MangaRenderedLine>[_rendered(0, 'p0b0.m4a')],
       );
       await manifest.save(external);
+      await File(p.join(external.parent.path, 'p0b0.m4a')).create();
+      await registerMangaAudio(
+        db,
+        bookKey: _key,
+        manifestFile: external,
+        manifest: manifest,
+      );
       expect(await loadMangaAudio(db, _key), isNotNull);
       expect(await mangaLineEditTarget(host, _key), isNotNull);
 
@@ -297,6 +310,10 @@ void main() {
           'v': 1,
           'book': _key,
           'manifest': stored.encode(),
+          'content': mangaExternalContentOf(
+            mangaAudioCues(_key, manifest),
+            <String>['p0b0.m4a'],
+          ),
           'owed': <Object?>[
             <String, Object?>{
               'change': MangaAudioPageChange(
@@ -333,13 +350,28 @@ void main() {
         ),
       );
 
+      // 盘接回来了却写不进去：同一份旧清单再导一次也不算数，欠账还在。
       await away.rename(external.parent.path);
-      await registerMangaAudio(
-        db,
-        bookKey: _key,
-        manifestFile: external,
-        manifest: manifest,
+      final Directory wall = await Directory('${external.path}.tmp').create();
+      Future<MangaAudioImportResult> import() =>
+          importMangaAudioManifest(db, bookKey: _key, manifestFile: external);
+      expect(await import(), MangaAudioImportResult.pagesOutdated);
+      await expectLater(
+        registerMangaAudio(
+          db,
+          bookKey: _key,
+          manifestFile: external,
+          manifest: manifest,
+        ),
+        throwsStateError,
       );
+      expect(await mangaExternalAudioOwed(db, _key), isTrue);
+      expect(debt.existsSync(), isTrue);
+
+      // 能写了：导入时先把它换到新页号，再登记。
+      await wall.delete();
+      expect(await import(), MangaAudioImportResult.imported);
+      expect((await loadMangaAudio(db, _key))!.manifest.lines.single.page, 1);
       expect(await mangaExternalAudioOwed(db, _key), isFalse);
       expect(await loadMangaAudio(db, _key), isNotNull);
       expect(debt.existsSync(), isFalse);

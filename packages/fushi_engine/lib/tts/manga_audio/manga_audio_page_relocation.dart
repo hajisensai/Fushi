@@ -166,10 +166,14 @@ MangaScriptRelocation relocateMangaScript(
       if (pages.sameContentPageOf(page) case final int now) now,
   };
 
+  // 演出稿有内容、但对的是另一次 OCR：它整份等着重标，重标时所有行都会清掉（
+  // `resetStaleMangaScript`），放进去的旧台词会跟着没。留在待重标那一份里。
+  final bool canRestore =
+      upToDate || (script.lines.isEmpty && annotatedBefore.isEmpty);
   // 同一页退下来过几次时放最近的那一次。
   final Map<String, int> restored = <String, int>{};
   for (final MangaRetiredPage r in retired.pages.reversed) {
-    if (!r.intact || r.restored) continue;
+    if (!canRestore || !r.intact || r.restored) continue;
     for (final int page in change.returned[r.key] ?? const <int>[]) {
       if (!occupied.add(page)) continue;
       restored[r.key] = page;

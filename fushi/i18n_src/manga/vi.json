@@ -96,6 +96,7 @@
   "manga_audio_import_invalid": "Không phải tệp kê khai âm thanh manga hợp lệ",
   "manga_audio_import_ocr_mismatch": "Tệp kê khai được tạo cho một lần OCR khác của tập này; hãy tạo lại",
   "manga_audio_import_page_mismatch": "Số trang trong tệp kê khai không khớp với tập này",
+  "manga_audio_import_pages_outdated": "This manifest was made before the volume's pages changed, and its folder can't be written to update it. Make the folder writable and import again, or generate the audio here",
   "manga_audio_job_busy": "Tập này đang được tạo",
   "manga_audio_kind_monologue": "Độc thoại",
   "manga_audio_kind_mutter": "Lẩm bẩm",

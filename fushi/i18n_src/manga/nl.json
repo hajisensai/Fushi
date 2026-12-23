@@ -96,6 +96,7 @@
   "manga_audio_import_invalid": "Geen geldig manifest voor manga-audio",
   "manga_audio_import_ocr_mismatch": "Het manifest is gemaakt voor een andere OCR van dit volume; genereer het opnieuw",
   "manga_audio_import_page_mismatch": "Het aantal pagina's in het manifest komt niet overeen met dit volume",
+  "manga_audio_import_pages_outdated": "This manifest was made before the volume's pages changed, and its folder can't be written to update it. Make the folder writable and import again, or generate the audio here",
   "manga_audio_job_busy": "Dit volume wordt al gegenereerd",
   "manga_audio_kind_monologue": "Monoloog",
   "manga_audio_kind_mutter": "Gemompel",

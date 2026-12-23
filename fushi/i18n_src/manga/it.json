@@ -96,6 +96,7 @@
   "manga_audio_import_invalid": "Non è un manifest di audio manga valido",
   "manga_audio_import_ocr_mismatch": "Il manifest è stato creato per un OCR diverso di questo volume; rigeneralo",
   "manga_audio_import_page_mismatch": "Il numero di pagine del manifest non corrisponde a questo volume",
+  "manga_audio_import_pages_outdated": "This manifest was made before the volume's pages changed, and its folder can't be written to update it. Make the folder writable and import again, or generate the audio here",
   "manga_audio_job_busy": "Questo volume è già in fase di generazione",
   "manga_audio_kind_monologue": "Monologo",
   "manga_audio_kind_mutter": "Borbottio",

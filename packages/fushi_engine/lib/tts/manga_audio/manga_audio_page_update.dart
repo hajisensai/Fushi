@@ -26,7 +26,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart' show sha1;
-import 'package:fushi_audio/fushi_audio_core.dart' show AudiobookRepository;
+import 'package:fushi_audio/fushi_audio_core.dart'
+    show AudioCue, AudiobookRepository;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
@@ -225,14 +226,41 @@ typedef _OwedChange = ({
 
 /// 外部清单正在补的一次换页。[id] 是哪一次；[positionMs] 是补完的续听位置——清单已经换了
 /// （它自己带着那次换页的 id）、库里还没跟上时断电，重放时旧 cue 已经对不上清单，只能从这里
-/// 取；[created] 是这一次往用户目录里新增的文件名：清单没换成就全是没人用的，重来之前先删掉。
-typedef _ExternalStep = ({String id, int positionMs, List<String> created});
+/// 取（那时登记的不是它就为 null，见 [MangaAudioPageUpdates.settleForImport]）；[created] 是这一次往用户目录里新增的文件名：清单没换成就全是没人用的，重来之前先删掉。
+typedef _ExternalStep = ({String id, int? positionMs, List<String> created});
+
+/// 一组句子的指纹：在哪一页哪几块、说什么、多长、用哪个文件。
+@visibleForTesting
+String mangaExternalContentOf(List<AudioCue> cues, List<String> files) => sha1
+    .convert(
+      utf8.encode(
+        jsonEncode(<Object?>[
+          for (final AudioCue c
+              in <AudioCue>[...cues]..sort(
+                (AudioCue a, AudioCue b) => a.sentenceIndex - b.sentenceIndex,
+              ))
+            <Object?>[
+              c.chapterHref,
+              c.textFragmentId,
+              c.text,
+              c.endMs - c.startMs,
+              if (c.audioFileIndex case final int i
+                  when i >= 0 && i < files.length)
+                p.basename(files[i])
+              else
+                null,
+            ],
+        ]),
+      ),
+    )
+    .toString();
 
 /// 一份外部清单还没跟上的几次换页，按先后。
 class _ExternalDebt {
   const _ExternalDebt({
     required this.bookKey,
     required this.manifest,
+    required this.content,
     required this.owed,
     this.done,
   });
@@ -241,6 +269,10 @@ class _ExternalDebt {
 
   /// 外部清单的路径（库里的逻辑路径文本）。
   final String manifest;
+
+  /// 开始欠的那一刻库里登记的整组句子（[mangaExternalContentOf]）。清单还是这些句子，才是「没跟上换页的
+  /// 旧内容」；用户重做过一份放在同一个路径上，就不能再照旧账挪它的页号。
+  final String content;
 
   final List<_OwedChange> owed;
 
@@ -254,9 +286,26 @@ class _ExternalDebt {
       _ExternalDebt(
         bookKey: bookKey,
         manifest: manifest,
+        content: content,
         owed: owed ?? this.owed,
         done: done ?? this.done,
       );
+
+  /// [current]（现在这个路径上的清单）已经换到欠着的第几次换页；一次都没换为 -1。
+  int stepOf(MangaRenderManifest current) {
+    final Object? epoch = current.extras[_epochKey];
+    return done?.id == epoch
+        ? owed.indexWhere((_OwedChange e) => e.change.id == epoch)
+        : -1;
+  }
+
+  /// [current] 是不是账上记的那份内容（一次没换，或换到一半）。
+  bool holds(MangaRenderManifest current) =>
+      stepOf(current) >= 0 ||
+      mangaExternalContentOf(mangaAudioCues(bookKey, current), <String>[
+            for (final MangaRenderedLine l in current.lines) l.file,
+          ]) ==
+          content;
 
   /// 第 [index] 次换页之前的第 [page] 页，到欠着的最后一次之后在第几页（没了为 null）。
   int? slotSince(int index, int page) {
@@ -271,6 +320,7 @@ class _ExternalDebt {
     'v': 1,
     'book': bookKey,
     'manifest': manifest,
+    'content': content,
     'owed': <Object?>[
       for (final _OwedChange e in owed)
         <String, Object?>{'change': e.change.toJson(), 'restored': e.restored},
@@ -287,15 +337,17 @@ class _ExternalDebt {
     if (raw case {
       'book': final String book,
       'manifest': final String manifest,
+      'content': final String content,
       'owed': final List<Object?> owed,
     }) {
       return _ExternalDebt(
         bookKey: book,
         manifest: manifest,
+        content: content,
         done: switch (raw['step']) {
           {
             'id': final String id,
-            'position': final int position,
+            'position': final int? position,
             'created': final List<Object?> created,
           } =>
             (id: id, positionMs: position, created: created.cast<String>()),
@@ -451,6 +503,40 @@ abstract final class MangaAudioPageUpdates {
       return false;
     }
     return !isBlocked(bookKey);
+  }
+
+  /// 用户正要（重新）导入 [manifest] 这份外部清单：欠着它的换页先补上，哪怕现在登记的是别的
+  /// 成品。补不上不抛，之后 [isOutdatedExternal] 说得出它还是旧的。别在这一卷的读写闸里调。
+  static Future<void> settleForImport(
+    FushiDatabase db,
+    String bookKey,
+    StoredPath manifest,
+  ) async {
+    await settle(db, bookKey);
+    final _ExternalDebt? debt = _debts[bookKey];
+    if (debt == null || isBlocked(bookKey)) return;
+    if (await _payableExternal(db, debt, importing: manifest) == null) return;
+    try {
+      await guarded<void>(db, bookKey, () async {
+        if (_debts[bookKey] case final _ExternalDebt left) {
+          await _settleExternal(db, left, importing: manifest);
+        }
+      });
+    } on Object catch (e, stack) {
+      engineLog.log('MangaAudioPageUpdates.settleForImport', e, stack);
+    }
+  }
+
+  /// [manifest] 路径上读出来的 [content] 是不是还没跟上换页的旧内容：页数、OCR 签名都可能碰巧
+  /// 对得上（两页对调、同名换图），但页号是旧的，不能登记。
+  static bool isOutdatedExternal(
+    String bookKey,
+    StoredPath manifest,
+    MangaRenderManifest content,
+  ) {
+    if (!owesExternal(bookKey, manifest)) return false;
+    final _ExternalDebt debt = _debts[bookKey]!;
+    return debt.holds(content) && debt.stepOf(content) != debt.owed.length - 1;
   }
 
   /// 进程启动时、任何标注 / 生成 / 播放 / 扫描之前：把盘上没做完的日志全部认下，从这一刻起
@@ -942,6 +1028,7 @@ abstract final class MangaAudioPageUpdates {
         : _ExternalDebt(
             bookKey: bookKey,
             manifest: manifest,
+            content: await _registeredContent(db, bookKey),
             owed: const <_OwedChange>[],
           );
     if (same.owed.any((_OwedChange e) => e.change.id == journal.change.id)) {
@@ -957,7 +1044,20 @@ abstract final class MangaAudioPageUpdates {
     );
   }
 
-  /// 外部清单 [manifest] 刚按现在的页表核对过、重新登记了：以前欠着它的换页一笔勾销。
+  /// 库里现在登记的整组句子（[_ExternalDebt.content]）。
+  static Future<String> _registeredContent(
+    FushiDatabase db,
+    String bookKey,
+  ) async {
+    final AudiobookRepository repo = AudiobookRepository(db);
+    return mangaExternalContentOf(
+      await repo.cuesForBook(bookKey),
+      (await repo.registrationForBook(bookKey))?.audioPaths ?? const <String>[],
+    );
+  }
+
+  /// 外部清单 [manifest] 刚重新登记了、内容不是旧的（[isOutdatedExternal]）：以前欠着它的
+  /// 换页一笔勾销。
   static Future<void> externalRegistered(
     String bookKey,
     StoredPath manifest,
@@ -966,34 +1066,47 @@ abstract final class MangaAudioPageUpdates {
     if (owesExternal(bookKey, manifest)) await _dropDebt(bookKey);
   }
 
-  /// 欠着的那份正登记着、而且读得到。登记换成别的时账留着：撤销导入、重新关联都可能把它
-  /// 换回来，那时它的页号还是旧的。
+  /// 欠着的那份正登记着（或用户正要导入它：[importing]）、读得到、而且还是账上那份内容。
+  /// 登记换成别的时账留着：撤销导入、重新关联都可能把它换回来，那时它的页号还是旧的。
   static Future<File?> _payableExternal(
     FushiDatabase db,
-    _ExternalDebt debt,
-  ) async {
-    if ((await _registeredManifest(db, debt.bookKey))?.encode() !=
-        debt.manifest) {
+    _ExternalDebt debt, {
+    StoredPath? importing,
+  }) async {
+    if (importing?.encode() != debt.manifest &&
+        !await _isRegistered(db, debt)) {
       return null;
     }
     final String path = rootRegistry.localPathOrEmpty(
       StoredPath.parse(debt.manifest),
     );
-    return path.isNotEmpty && await File(path).exists() ? File(path) : null;
+    if (path.isEmpty) return null;
+    final MangaRenderManifest? current = await MangaRenderManifest.load(
+      File(path),
+    );
+    return current != null && debt.holds(current) ? File(path) : null;
   }
+
+  static Future<bool> _isRegistered(
+    FushiDatabase db,
+    _ExternalDebt debt,
+  ) async =>
+      (await _registeredManifest(db, debt.bookKey))?.encode() == debt.manifest;
 
   /// 补欠着的外部清单：一次换页一次换页地补，每一次以清单原子换掉为界。
   static Future<void> _settleExternal(
     FushiDatabase db,
-    _ExternalDebt debt,
-  ) async {
+    _ExternalDebt debt, {
+    StoredPath? importing,
+  }) async {
     final String bookKey = debt.bookKey;
     if (await db.getEpubBook(bookKey) == null) {
       await _dropDebt(bookKey);
       return;
     }
-    final File? file = await _payableExternal(db, debt);
+    final File? file = await _payableExternal(db, debt, importing: importing);
     if (file == null) return;
+    final bool registered = await _isRegistered(db, debt);
     MangaRenderManifest? manifest = await MangaRenderManifest.load(file);
     if (manifest == null) return;
     await _step('external');
@@ -1002,12 +1115,10 @@ abstract final class MangaAudioPageUpdates {
     final Directory kept = store.audioDirectoryFor(bookKey);
     MangaRetiredContent retired = await store.load(bookKey);
     // 清单已经换到的那一次（上次断在它之后）。
-    final Object? epoch = manifest.extras[_ExternalDebt._epochKey];
-    final int at = debt.owed.indexWhere(
-      (_OwedChange e) => e.change.id == epoch,
-    );
-    int position;
-    if (at >= 0 && debt.done?.id == epoch) {
+    final int at = debt.stepOf(manifest);
+    // 登记的是别的成品时，库里的续听位置与这份清单无关。
+    int? position;
+    if (at >= 0) {
       position = debt.done!.positionMs;
       retired = await _forgetRestored(store, debt, at, retired, manifest);
     } else {
@@ -1021,7 +1132,9 @@ abstract final class MangaAudioPageUpdates {
           if (await f.exists()) await f.delete();
         }
       }
-      position = await AudiobookRepository(db).readPositionMs(bookKey);
+      if (registered) {
+        position = await AudiobookRepository(db).readPositionMs(bookKey);
+      }
     }
     for (int i = at + 1; i < debt.owed.length; i++) {
       final MangaAudioPageChange change = debt.owed[i].change;
@@ -1054,7 +1167,7 @@ abstract final class MangaAudioPageUpdates {
       ], slotOf: (int page) => debt.slotSince(i, page));
       await _keep(file.parent, kept, leaving.files, retired);
       await store.save(bookKey, retired);
-      position = r.positionOf(position, old);
+      if (position != null) position = r.positionOf(position, old);
       debt = debt.copyWith(
         done: (
           id: change.id,
@@ -1083,7 +1196,16 @@ abstract final class MangaAudioPageUpdates {
       await _step('external-replaced');
       retired = await _forgetRestored(store, debt, i, retired, manifest);
     }
-    await _registerCues(db, bookKey, file, manifest!, position);
+    // 清单换完了，登记的却是别的：账留着，等它登记上（导入接着就登记；撤销把它换回来时库里
+    // 是旧的一组句子，要由下一次补账换掉）。
+    if (!registered) return;
+    await _registerCues(
+      db,
+      bookKey,
+      file,
+      manifest!,
+      position ?? await AudiobookRepository(db).readPositionMs(bookKey),
+    );
     await _step('external-registered');
     await _dropDebt(bookKey);
     await store.prune(bookKey, retired);

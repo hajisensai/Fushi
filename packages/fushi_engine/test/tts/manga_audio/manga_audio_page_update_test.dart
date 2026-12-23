@@ -21,6 +21,8 @@ import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_ledger.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_runner.dart'
+    show resetStaleMangaScript;
 import 'package:fushi_engine/tts/manga_audio/manga_audio_page_relocation.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_page_update.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_registration.dart';
@@ -1101,6 +1103,118 @@ void main() {
     final MangaRetiredContent kept = await retiredOf(key);
     expect(kept.pages, hasLength(2));
     expect(kept.pages.first.lines.single.line.say, '手改2');
+  });
+
+  test('演出稿已经过期（给新图识别过文字）时图换回来：不放回去，重标也清不掉手改', () async {
+    final EpubBookRow row = await produce(seeds: <int>[1, 2, 3]);
+    final String key = row.bookKey;
+    page('002.png', 7);
+    await scan();
+    recognize(await book());
+    page('002.png', 2);
+    await scan();
+    final MangaAudioScript script = await scripts().load(key);
+    expect(script.linesOnPage(1), isEmpty);
+    resetStaleMangaScript(
+      script,
+      await ledgers().load(key),
+      mangaPayloadOcrSignature(payloadOf(await book())),
+    );
+    final MangaRetiredPage kept = (await retiredOf(key)).pages.single;
+    expect(kept.lines.single.line.say, '手改2');
+    expect(kept.toPage, 1);
+    expect(await retiredSounds(key), <String>['1 声2']);
+  });
+
+  /// 两页对调（页数、引擎签名都不变），登记着的外部清单没跟上。
+  Future<(String, File, StoredPath)> swapped() async {
+    final Directory drive = Directory(p.join(tmp.path, 'drive'))..createSync();
+    final File external = File(p.join(drive.path, 'manifest.json'));
+    final EpubBookRow row = await produce(
+      seeds: <int>[1, 2, 3],
+      manifestFile: external,
+      engine: 'e1',
+    );
+    final Directory away = Directory('${drive.path}-away');
+    drive.renameSync(away.path);
+    page('001.png', 2);
+    page('002.png', 1);
+    await scan();
+    away.renameSync(drive.path);
+    return (
+      row.bookKey,
+      external,
+      rootRegistry.toStored(external.absolute.path),
+    );
+  }
+
+  test('重新导入欠着换页的外部清单：先补账；补不上时旧内容认得出来，欠账不勾销', () async {
+    final (String key, File external, StoredPath stored) = await swapped();
+    final Directory wall = Directory('${external.path}.tmp')..createSync();
+    await MangaAudioPageUpdates.settleForImport(db, key, stored);
+    final MangaRenderManifest old = (await MangaRenderManifest.load(external))!;
+    expect(MangaAudioPageUpdates.isOutdatedExternal(key, stored, old), isTrue);
+    // 用户在同一个路径上放了一份重做的：不是旧内容，也不再照旧账去挪它。
+    final MangaRenderManifest redone = MangaRenderManifest.fromJson(
+      <String, Object?>{
+        ...old.toJson(),
+        'lines': <Object?>[
+          for (final MangaRenderedLine l in old.lines)
+            <String, Object?>{
+              ...l.toJson(),
+              't': <String>['字2', '字1', '字3'][l.page],
+            },
+        ],
+      },
+    )!;
+    expect(
+      MangaAudioPageUpdates.isOutdatedExternal(key, stored, redone),
+      isFalse,
+    );
+    wall.deleteSync();
+    final String original = external.readAsStringSync();
+    await redone.save(external);
+    final String saved = external.readAsStringSync();
+    await MangaAudioPageUpdates.settleForImport(db, key, stored);
+    expect(external.readAsStringSync(), saved);
+    expect(await owesExternal(key), isTrue);
+
+    external.writeAsStringSync(original);
+    await MangaAudioPageUpdates.settleForImport(db, key, stored);
+    expect(
+      soundsOf(external, (await MangaRenderManifest.load(external))!),
+      <String>['0 p0b0 声2', '1 p1b0 声1', '2 p2b0 声3'],
+    );
+    expect(await owesExternal(key), isFalse);
+  });
+
+  test('欠着的外部清单现在没登记，用户重新导入它：清单先换好，登记换回来时 cue 也跟上', () async {
+    final (String key, File external, StoredPath stored) = await swapped();
+    final AudiobookRepository repo = AudiobookRepository(db);
+    Future<void> point(File file) => repo.replaceAlignment(
+      bookKey: key,
+      format: kMangaAlignmentFormat,
+      path: rootRegistry.toStored(file.absolute.path),
+    );
+    await point(ownManifest(key));
+    await MangaAudioPageUpdates.settleForImport(db, key, stored);
+    final MangaRenderManifest now = (await MangaRenderManifest.load(external))!;
+    expect(soundsOf(external, now), <String>[
+      '0 p0b0 声2',
+      '1 p1b0 声1',
+      '2 p2b0 声3',
+    ]);
+    expect(MangaAudioPageUpdates.isOutdatedExternal(key, stored, now), isFalse);
+    // 没导入成、登记被撤销换了回来：库里还是旧的一组句子。
+    await point(external);
+    MangaAudioPageUpdates.debugForgetPending();
+    await MangaAudioPageUpdates.settleAll(db);
+    expect(await owesExternal(key), isFalse);
+    expect(await cuesOf(key), <String>[
+      '${mangaPageHref(0)} 字2 声2',
+      '${mangaPageHref(1)} 字1 声1',
+      '${mangaPageHref(2)} 字3 声3',
+    ]);
   });
 
   test('外部清单：页回来时声音放回用户的清单里', () async {

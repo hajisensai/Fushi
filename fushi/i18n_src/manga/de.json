@@ -96,6 +96,7 @@
   "manga_audio_import_invalid": "Kein gültiges Manga-Audio-Manifest",
   "manga_audio_import_ocr_mismatch": "Das Manifest wurde für eine andere OCR dieses Bands erstellt; bitte neu erzeugen",
   "manga_audio_import_page_mismatch": "Die Seitenzahl des Manifests passt nicht zu diesem Band",
+  "manga_audio_import_pages_outdated": "This manifest was made before the volume's pages changed, and its folder can't be written to update it. Make the folder writable and import again, or generate the audio here",
   "manga_audio_job_busy": "Dieser Band wird bereits erzeugt",
   "manga_audio_kind_monologue": "Monolog",
   "manga_audio_kind_mutter": "Murmeln",

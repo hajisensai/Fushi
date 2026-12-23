@@ -96,6 +96,7 @@
   "manga_audio_import_invalid": "Not a valid manga audio manifest",
   "manga_audio_import_ocr_mismatch": "The manifest was made for a different OCR of this volume; regenerate it",
   "manga_audio_import_page_mismatch": "The manifest page count does not match this volume",
+  "manga_audio_import_pages_outdated": "This manifest was made before the volume's pages changed, and its folder can't be written to update it. Make the folder writable and import again, or generate the audio here",
   "manga_audio_job_busy": "This volume is already being generated",
   "manga_audio_kind_monologue": "Monologue",
   "manga_audio_kind_mutter": "Mutter",

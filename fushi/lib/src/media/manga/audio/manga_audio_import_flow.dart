@@ -34,6 +34,10 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
     msg: t.manga_audio_import_ocr_mismatch,
     severity: ToastSeverity.warning,
   ),
+  MangaAudioImportResult.pagesOutdated => (
+    msg: t.manga_audio_import_pages_outdated,
+    severity: ToastSeverity.warning,
+  ),
 };
 
 Future<void> pickAndImportMangaAudio(FushiDatabase db, String bookKey) async {

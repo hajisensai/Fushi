@@ -96,6 +96,7 @@
   "manga_audio_import_invalid": "ไม่ใช่ไฟล์รายการเสียงมังงะที่ถูกต้อง",
   "manga_audio_import_ocr_mismatch": "ไฟล์รายการนี้สร้างจาก OCR อีกครั้งของเล่มนี้ โปรดสร้างใหม่",
   "manga_audio_import_page_mismatch": "จำนวนหน้าในไฟล์รายการไม่ตรงกับเล่มนี้",
+  "manga_audio_import_pages_outdated": "This manifest was made before the volume's pages changed, and its folder can't be written to update it. Make the folder writable and import again, or generate the audio here",
   "manga_audio_job_busy": "กำลังสร้างเล่มนี้อยู่แล้ว",
   "manga_audio_kind_monologue": "พูดคนเดียว",
   "manga_audio_kind_mutter": "พึมพำ",

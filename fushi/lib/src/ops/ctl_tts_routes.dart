@@ -528,9 +528,7 @@ class _TtsHandlers {
   /// 422（`code` 说明原因，消息带页数 / 缺失文件）；这一卷已有登记的有声成品时要
   /// `confirm=true` 才替换（否则 409 `manga_audio_exists`）。之后的单句重生成 / 换本地
   /// 音频 / 按角色重生成原地改写这份清单与它旁边的音频（拍板 isATnQZ_eN-external）。
-  Future<Object?> importManifest(CtlCall call) => _write(call, (
-    String bookKey,
-  ) async {
+  Future<Object?> importManifest(CtlCall call) async {
     final String raw = (call.optString('manifest') ?? '').trim();
     if (raw.isEmpty || !p.isAbsolute(raw)) {
       throw CtlFailure.badRequest(
@@ -538,6 +536,23 @@ class _TtsHandlers {
       );
     }
     final File file = File(p.normalize(raw));
+    await settleMangaAudioImport(
+      _deps.appModel.database,
+      bookKey: await _bookKey(call),
+      manifestFile: file,
+    );
+    return _write(
+      call,
+      (String bookKey) => _importManifest(call, bookKey, file),
+      audio: true,
+    );
+  }
+
+  Future<Object?> _importManifest(
+    CtlCall call,
+    String bookKey,
+    File file,
+  ) async {
     final FushiDatabase db = _deps.appModel.database;
     final MangaAudioManifestCheck check = await checkMangaAudioManifest(
       db,
@@ -598,7 +613,7 @@ class _TtsHandlers {
         },
       );
     });
-  }, audio: true);
+  }
 
   CtlFailure _importFailure(
     MangaAudioImportResult failure,
@@ -626,6 +641,12 @@ class _TtsHandlers {
       '清单引用的 ${check.missingFiles.length} 个音频文件不存在：'
           '${check.missingFiles.take(5).join('、')}'
           '${check.missingFiles.length > 5 ? ' …' : ''}',
+    ),
+    MangaAudioImportResult.pagesOutdated => CtlFailure(
+      422,
+      'manga_audio_pages_outdated',
+      '这一卷的页变过，这份清单还是换页之前的旧内容，又没法就地改（所在目录不能写）：'
+          '${file.path}。让目录可写后再导入，或整卷重新生成（tts render）',
     ),
     MangaAudioImportResult.imported => throw StateError('imported 不是失败'),
   };
