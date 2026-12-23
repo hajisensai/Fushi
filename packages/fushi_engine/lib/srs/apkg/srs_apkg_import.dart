@@ -497,6 +497,19 @@ class _Importer {
   static const Set<String> _schedulingTags = <String>{'marked', 'leech'};
 
   Future<SrsImportReport> run() async {
+    try {
+      return await _run();
+    } finally {
+      // 半路出错时可能还有批在落：等它们落完再收尾（调用方接着关来源库、结束整批写入），出的错让位给原来那个。
+      for (final Future<void> f in _landing) {
+        try {
+          await f;
+        } catch (_) {}
+      }
+    }
+  }
+
+  Future<SrsImportReport> _run() async {
     report.latestFormat = pkg.latestFormat;
     report.options = options;
     // Anki review 卡的 due 是「相对 crt 的天数」：crt（秒）在来源时区 / 翻日下的日历日。
@@ -1638,6 +1651,8 @@ class _Importer {
           ? null
           : _Peek(revlogs.selectCursor());
       int done = 0;
+      // 导入可能跑在 UI isolate：连续算满 [_scanSliceMs] 就让出一次事件循环（同 [_prefetchMedia]）。
+      final Stopwatch slice = Stopwatch()..start();
       final List<(Row, List<_SrcCard>)> chunk = <(Row, List<_SrcCard>)>[];
       Future<void> drain() async {
         final _ExistingPrefetch pre = await _prefetchExisting(chunk);
@@ -1651,6 +1666,10 @@ class _Importer {
                   (1 - _mediaShare) *
                       min(1.0, _noteUnitsDone / max(1, _noteUnits)),
             );
+          }
+          if (slice.elapsedMilliseconds >= _scanSliceMs) {
+            await Future<void>.delayed(Duration.zero);
+            slice.reset();
           }
           await _flush();
           await _stopIfAsked();
@@ -1857,9 +1876,10 @@ class _Importer {
     return (r['cid'] as int) < cid;
   }
 
-  /// 一批攒多少条事件再落库（一个事务 + 一次缓存刷新）。太小则事务与刷新次数多；太大则单个
-  /// 事务占住连接太久（后台导入时用户仍在用复习页，别的写入要排在事务后面）。
-  static const int _batchEvents = 1000;
+  /// 一批攒多少条事件再落库（一个事务 + 一次收尾与缓存刷新）。每批有固定开销（提交、收尾、WAL），太小就全花在这上面；
+  /// 太大则单个事务占住连接太久（后台导入时用户仍在用复习页，别的写入要排在事务后面，至多等一批：[_land]）。带学习进度的
+  /// 包约 400 条笔记一批，桌面上落一批 0.4 秒左右。
+  static const int _batchEvents = 8000;
 
   /// 来源笔记按块处理：一块里本机已有的笔记，其笔记 / 卡片 / 修改记录 / 历史一次预读
   /// （[_prefetchExisting]）。不超过 [kSrsNoteViewsMax]：一块里本机已有笔记的视图一次读完。
@@ -1944,8 +1964,29 @@ class _Importer {
   /// 本批里当作新笔记攒下的：落库后按实际是否新建计入报告（BUG-3553），被实体归属闸拒掉的记冲突（BUG-5005）。
   final List<_PendingNewNote> _pendingNewNotes = <_PendingNewNote>[];
 
+  /// 交去落库、还没落完的批（[_land]），按交出的顺序，至多 [_maxLanding] 批：读包、解析、拼草稿、编码在本 isolate，
+  /// 落库在内核的后台 isolate，两边重叠着走（以前落库期间这边干等）。
+  final List<Future<void>> _landing = <Future<void>>[];
+
+  /// 一批在落、一批编好了等着。
+  static const int _maxLanding = 2;
+
+  /// 攒够一批就交去落库；[force]：有多少交多少，并等到全部落完。前面的批失败在这里抛出。
   Future<void> _flush({bool force = false}) async {
-    if (_pending.isEmpty || (!force && _pending.length < _batchEvents)) return;
+    if (_pending.length >= _batchEvents || (force && _pending.isNotEmpty)) {
+      while (_landing.length >= _maxLanding) {
+        await _landing.removeAt(0);
+      }
+      // 失败由 `await` 它的地方抛：在途时本 isolate 可能正在别处 await，不标的话会被当成没人接的异步错误。
+      _landing.add(_land(after: _landing.lastOrNull)..ignore());
+    }
+    while (force && _landing.isNotEmpty) {
+      await _landing.removeAt(0);
+    }
+  }
+
+  /// 把攒下的草稿整批落库（[after] 那一批落完之后），按回包计入报告。
+  Future<void> _land({Future<void>? after}) async {
     final List<SrsEventDraft> batch = List<SrsEventDraft>.of(_pending);
     final List<_PendingNewNote> newNotes = List<_PendingNewNote>.of(
       _pendingNewNotes,
@@ -1958,6 +1999,7 @@ class _Importer {
         for (final _PendingNewNote p in newNotes)
           for (final String card in p.cardIds) card: p.noteId,
       },
+      after: after,
     );
     for (final _PendingNewNote p in newNotes) {
       if (landed.foreignNotes.contains(p.noteId)) {

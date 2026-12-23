@@ -1944,6 +1944,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     Set<String>? existed,
     Set<String>? foreignNotes,
     Map<String, String> cardNotes = const <String, String>{},
+    Future<List<Uint8List>>? encoded,
     Map<String, Object?>? study,
     void Function(Map<String, Object?> study)? onStudy,
     void Function(List<String?> entities)? onEntities,
@@ -1980,13 +1981,15 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     // 收（来源 HLC 的钳位）与走一步各自的「此刻」，以及修改记录草稿的时间来源：都在落库前这一刻取。
     final int recvNow = now().$1;
     final (int tickNow, SrsTimeSource source) = now();
-    final List<Map<String, Object?>> input = await _applyInput(
-      drafts,
-      receive: receive,
-      initials: existed != null,
-      source: source,
-      cardNotes: cardNotes,
-    );
+    final List<Uint8List> input =
+        await (encoded ??
+            _encodeInput(
+              drafts,
+              receive: receive,
+              initials: existed != null,
+              source: source,
+              cardNotes: cardNotes,
+            ));
     late _Applied applied;
     await _commandOrReload(() async {
       // 同步 v2：操作落进 ops 就是「已备份、待发布」，没有单独的发件箱（发件按段，见 store/sync2/transport.rs）。
@@ -1999,6 +2002,8 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         study: study,
         onStudy: onStudy,
         onEdits: (List<Object?> w) => written = w,
+        // 导入的一批几千条，回包里的修改记录只有撤销记录器与 [stamps] 用得上：都没有就不让内核带回来。
+        echoEdits: existed == null || stamps || recorded.isNotEmpty,
         editRows: stamps,
       );
     });
@@ -2118,7 +2123,10 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     for (final SrsEventDraft d in drafts) {
       switch (d) {
         case SrsReadyDraft(:final SrsEvent event):
-          final SrsEvent stored = await _compactEvent(event);
+          final SrsEvent stored = switch (_compactEvent(event)) {
+            final Future<SrsEvent> f => await f,
+            final SrsEvent e => e,
+          };
           input.add(<String, Object?>{
             'e': stored.toJson(),
             'note': switch (stored) {
@@ -2156,6 +2164,39 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     }
     return input;
   }
+
+  /// [drafts] 的内核输入（[_applyInput]）编成字节：一块一段 JSON 数组，按序接起来是整份。`import_drafts` 的一大批切成
+  /// 多块（内核各在一个线程上解），块与块之间让出一次事件循环——导入可能跑在 UI isolate。
+  Future<List<Uint8List>> _encodeInput(
+    List<SrsEventDraft> drafts, {
+    required bool receive,
+    bool initials = false,
+    required SrsTimeSource source,
+    Map<String, String> cardNotes = const <String, String>{},
+    int? blockSize,
+  }) async {
+    final int size = blockSize ?? max(1, drafts.length);
+    final List<Uint8List> out = <Uint8List>[];
+    for (int at = 0; at == 0 || at < drafts.length; at += size) {
+      if (at > 0) await Future<void>.delayed(Duration.zero);
+      final List<Map<String, Object?>> block = await _applyInput(
+        drafts.sublist(at, min(at + size, drafts.length)),
+        receive: receive,
+        initials: initials,
+        source: source,
+        cardNotes: cardNotes,
+      );
+      out.addAll(_inputBlock(block));
+    }
+    return out;
+  }
+
+  /// 一段内核输入项编成的一块（[_applyLocal] 的 `input`）。
+  static List<Uint8List> _inputBlock(List<Map<String, Object?>> items) =>
+      <Uint8List>[utf8.encode(jsonEncode(items))];
+
+  /// `import_drafts` 的输入一块多少条（[_encodeInput]）。
+  static const int _importBlock = 1000;
 
   /// [events] 里日志的卡片 → 笔记：[known] 里没有的按卡片缓存行补。
   Future<Map<String, String>> _logNotesOf(
@@ -2209,9 +2250,10 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   /// dot / ID 由 Rust 按本机设备身份分配，这里只交内容；日志的结果由重放算，作者给的只是提示。旧版 HLC 时钟按各项的
   /// `clk` 在同一条命令里推进并写下（[recvNow] / [tickNow] 是收 / 走一步用的「此刻」）；本机状态行由内核在
   /// 同一笔事务里写下（[_absorbLocalWrite]）。[logHlcs]：回包按输入下标带写下的日志的 HLC（`logHlcs`，作答取它）。
+  /// [echoEdits]：false = 回包不带落库的修改记录（只有 `import_drafts` 认）。
   /// [editRows]：回包的 `edits` / `tagWrites` 每项带上落库修改行（[srsWrittenByInput]，[_writtenEdits] 用）。
   Future<_Applied> _applyLocal(
-    List<Map<String, Object?>> input, {
+    List<Uint8List> input, {
     int? recvNow,
     int? tickNow,
     Set<String>? existed,
@@ -2221,6 +2263,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     Map<String, Object?>? expectLast,
     bool remote = false,
     bool logHlcs = false,
+    bool echoEdits = true,
     bool editRows = false,
   }) async {
     final Map<String, Object?> r = await _sync2(
@@ -2234,10 +2277,11 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         'study': ?study,
         'expectLast': ?expectLast,
         if (logHlcs) 'logHlcs': true,
+        if (!echoEdits) 'echoEdits': false,
         if (editRows) 'editRows': true,
         'anchor': ?_anchorArg(),
       },
-      <Uint8List>[utf8.encode(jsonEncode(input))],
+      input,
     );
     // 前置条件不成立（[expectLast]，内核 `apply`）：什么都没落、本机状态行没动，回包里没有别的东西可接。
     if (expectLast != null && r['stale'] == true) return _Applied.stale;
@@ -3201,13 +3245,26 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   /// [cardNotes]：卡 → 笔记（这批里新建的笔记的卡还没有卡片缓存行，查不到笔记）。带上笔记的日志与卡片修改跟着笔记过
   /// 实体归属闸：笔记被拒时它的日志、它的卡片修改（新卡位置、牌组、暂停）一并不落，不留下指向不存在的卡、却照样进统计
   /// 的悬空复习，也不留下没有缓存行的悬空卡片修改（BUG-5005 复核；内核 `writes_owner.rs` 文件头「卡片修改带笔记」）。
+  ///
+  /// [after]：前一批。编码马上开始，等它落完才去排写队列——别处这期间排上的写入插在两批之间，不用连等两批；它失败这一批
+  /// 就不落（同一个错误抛出）。
   Future<SrsImportDraftsResult> importDrafts(
     List<SrsEventDraft> drafts, {
     Map<String, String> cardNotes = const <String, String>{},
+    Future<void>? after,
   }) async {
     if (drafts.isEmpty) {
       return const SrsImportDraftsResult(<String>{}, <String>{});
     }
+    final Future<List<Uint8List>> encoded = _encodeInput(
+      drafts,
+      receive: true,
+      initials: true,
+      source: now().$2,
+      cardNotes: cardNotes,
+      blockSize: _importBlock,
+    )..ignore();
+    if (after != null) await after;
     return runExclusive(() async {
       final Set<String> existed = <String>{};
       final Set<String> foreign = <String>{};
@@ -3217,6 +3274,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         existed: existed,
         foreignNotes: foreign,
         cardNotes: cardNotes,
+        encoded: encoded,
       );
       return SrsImportDraftsResult(existed, foreign);
     });
@@ -5632,14 +5690,14 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       late _Applied applied;
       await _commandOrReload(() async {
         applied = await _applyLocal(
-          <Map<String, Object?>>[
+          _inputBlock(<Map<String, Object?>>[
             <String, Object?>{
               'e': event,
               'note': raw.note,
               'intent': 'answer',
               'clk': 't',
             },
-          ],
+          ]),
           tickNow: p.nowMs,
           logHlcs: true,
           study: request,
@@ -7271,7 +7329,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     await _commandOrReload(() async {
       // `remote`：这批是别的设备的事件（同步合并），落了就带动牌组 / 全局状态，RWKV 分数表要整表重查一次
       // （[rwkvScoresKey]）。
-      await _applyLocal(input, recvNow: nowMs, remote: true);
+      await _applyLocal(_inputBlock(input), recvNow: nowMs, remote: true);
     });
   });
 
