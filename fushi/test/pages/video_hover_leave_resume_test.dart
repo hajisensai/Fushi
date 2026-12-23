@@ -1,7 +1,12 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show Expression, FunctionBody;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
+
+import '../helpers/dart_decl_ast.dart'
+    show DartSource, callsNamed, namedArgumentOf;
+import 'video_fushi_page_source_corpus.dart';
 
 /// 悬停查词的收尾：鼠标离开字幕与查词浮层 ⇒ 自动关浮层 + 恢复播放（用户诉求：悬停查完
 /// 词把鼠标移开就该继续播，不用再点一下空白）。
@@ -99,6 +104,7 @@ void main() {
     late final String pageSource = File(
       'lib/src/pages/implementations/video_fushi_page.dart',
     ).readAsStringSync().replaceAll('\r\n', '\n');
+    late final DartSource ast = DartSource.files(videoFushiPageFiles());
 
     test('barrier hover 在 Shift 门控**之前**先做离开判定', () {
       // 顺序是本功能的正确性前提：Shift-悬停开的会话，用户松开 Shift 再移开鼠标是最
@@ -133,9 +139,10 @@ void main() {
     test('自动关走既有关栈汇聚点，不另起一套恢复逻辑', () {
       // _popNestedPopupAt(0) 里已经含恢复播放 / 清制卡草稿 / 收回焦点全套；另写一份
       // play() 会立刻和 BUG-072 的单一恢复真相源打架。
-      final int fireAt = pageSource.indexOf('void _fireHoverLeaveResume()');
-      expect(fireAt, greaterThan(0));
-      final String fireBody = pageSource.substring(fireAt, fireAt + 1400);
+      final String fireBody = ast.bodyCode(
+        '_fireHoverLeaveResume',
+        owner: '_VideoFushiPageState',
+      );
       expect(fireBody, contains('_popNestedPopupAt(0)'));
       expect(
         fireBody.contains('_controller?.play()') ||
@@ -154,45 +161,35 @@ void main() {
 
     test('字幕列表侧栏的 hover 换词同样算悬停会话', () {
       // barrier 的列表 hover 分支若不标来源，「侧栏悬停查词 → 移开鼠标」永远不会续播。
-      final int hoverAt = pageSource.indexOf(
-        'void _onDismissBarrierHover(PointerHoverEvent event)',
+      final String hoverBody = ast.bodyCode(
+        '_onDismissBarrierHover',
+        owner: '_VideoFushiPageState',
       );
-      expect(hoverAt, greaterThan(0));
-      final int hoverEnd = pageSource.indexOf(
-        'void _handleSubtitleHoverLookup(',
-        hoverAt,
-      );
-      expect(hoverEnd, greaterThan(hoverAt));
-      final String hoverBody = pageSource.substring(hoverAt, hoverEnd);
       // 聊天回放栏（拍板台 zTedU_pOQF）落地后，字幕列表与聊天栏两种推挤式侧栏共用一条
       // 反查 [_sideListHitAt]，barrier 拿到的是带 `lookup` 闭包的命中：hover 分支标来源，
       // 闭包再把来源原样转给 _handleSubtitleListLookup。两跳都要钉住。
       expect(hoverBody, contains('_sideListHitAt(event.position)'));
       expect(hoverBody, contains('listHit.lookup(fromHover: true)'));
-      final String liveChatSource = File(
-        'lib/src/pages/implementations/video_fushi/live_chat.part.dart',
-      ).readAsStringSync().replaceAll('\r\n', '\n');
-      final int sideAt = liveChatSource.indexOf(
-        '_SideListHit? _sideListHitAt(',
+      final FunctionBody sideBody = ast.body(
+        '_sideListHitAt',
+        owner: '_VideoLiveChat',
       );
-      expect(sideAt, greaterThan(0));
-      final int sideEnd = liveChatSource.indexOf('\n  }\n', sideAt);
-      expect(sideEnd, greaterThan(sideAt));
-      final String sideBody = liveChatSource.substring(sideAt, sideEnd);
-      final int listAt = sideBody.indexOf('_handleSubtitleListLookup(');
-      expect(listAt, greaterThan(0));
+      final List<Expression> listCalls = callsNamed(
+        sideBody,
+        '_handleSubtitleListLookup',
+      );
+      expect(listCalls, isNotEmpty);
       expect(
-        sideBody.substring(listAt, sideBody.indexOf(')', listAt)),
-        contains('fromHover: fromHover'),
+        namedArgumentOf(listCalls.first, 'fromHover')?.toSource(),
+        'fromHover',
       );
     });
 
     test('Shift 在静止指针处查词（BUG-880）两条分支都算悬停会话', () {
-      final int shiftAt = pageSource.indexOf(
-        'void _triggerShiftLookupAtLastPointer()',
+      final String shiftBody = ast.bodyCode(
+        '_triggerShiftLookupAtLastPointer',
+        owner: '_VideoFushiPageState',
       );
-      expect(shiftAt, greaterThan(0));
-      final String shiftBody = pageSource.substring(shiftAt, shiftAt + 1400);
       // 画面字幕那条走悬停去重入口（入口内部已标 fromHover: true），列表那条显式标。
       expect(shiftBody, contains('_handleSubtitleHoverLookup('));
       expect(shiftBody, contains('fromHover: true'));
@@ -204,13 +201,10 @@ void main() {
     });
 
     test('dispose 收掉意图确认表', () {
-      final int disposeAt = pageSource.indexOf('  void dispose() {');
-      expect(disposeAt, greaterThan(0));
-      // 切到 dispose 方法体结尾（两格缩进的闭括号），不按固定字数截：dispose 随功能增长，
-      // 固定窗口会把仍在方法体里的调用切出去。
-      final int disposeEnd = pageSource.indexOf('\n  }\n', disposeAt);
-      expect(disposeEnd, greaterThan(disposeAt));
-      final String disposeBody = pageSource.substring(disposeAt, disposeEnd);
+      final String disposeBody = ast.bodyCode(
+        'dispose',
+        owner: '_VideoFushiPageState',
+      );
       expect(
         disposeBody,
         contains('_cancelHoverLeaveResume()'),
@@ -223,9 +217,10 @@ void main() {
     final String pageSource = File(
       'lib/src/pages/implementations/video_fushi_page.dart',
     ).readAsStringSync();
-    final String mixinSource = File(
+    final DartSource ast = DartSource.files(videoFushiPageFiles());
+    final DartSource mixinAst = DartSource.file(
       'lib/src/pages/implementations/dictionary_page_mixin.dart',
-    ).readAsStringSync();
+    );
 
     test('hover 探针经 wrapContent 挂在 Positioned 内部，不套在层外', () {
       // buildNestedPopupLayer 返回的是 parkedPopupLayer 的 Positioned（BUG-135 屏外
@@ -239,54 +234,51 @@ void main() {
         contains('wrapContent: _wrapPopupHoverProbe'),
         reason: 'hover 探针必须经 mixin 的 wrapContent 注入到 Positioned 内部',
       );
-      final int probeAt = pageSource.indexOf('Widget _wrapPopupHoverProbe(');
-      expect(probeAt, greaterThanOrEqualTo(0));
       expect(
-        pageSource.substring(probeAt, probeAt + 400),
+        ast.bodyCode('_wrapPopupHoverProbe', owner: '_VideoFushiPageState'),
         contains('MouseRegion('),
       );
       // 反向：层构造函数自己的函数体里不得再套 MouseRegion（那就又回到层外了）。
-      final int buildAt = pageSource.indexOf(
-        'Widget _buildNestedPopupLayer(int',
-      );
-      expect(buildAt, greaterThanOrEqualTo(0));
       expect(
-        pageSource.substring(buildAt, pageSource.indexOf(';', buildAt)),
+        ast.bodyCode('_buildNestedPopupLayer', owner: '_VideoFushiPageState'),
         isNot(contains('MouseRegion(')),
       );
     });
 
     test('mixin 的 wrapContent 只作用在 parkedPopupLayer 的 child 上', () {
+      final FunctionBody buildBody = mixinAst.body(
+        '_buildNestedPopupLayerFor',
+        owner: 'DictionaryPageMixin',
+      );
       expect(
-        mixinSource,
+        mixinAst.declarationCode(
+          'buildNestedPopupLayer',
+          owner: 'DictionaryPageMixin',
+        ),
         contains('Widget Function(Widget child)? wrapContent'),
       );
-      final int parkedAt = mixinSource.indexOf('return parkedPopupLayer(');
-      expect(parkedAt, greaterThanOrEqualTo(0));
-      // 截到这个层构造函数结束为止（不按固定字数截：parkedPopupLayer 的实参会随修复
-      // 增长，BUG-3699 加了 occluders 筛选与 onEntranceSettled 后 1200 字已截不到 child）。
-      final String layer = mixinSource.substring(
-        parkedAt,
-        mixinSource.indexOf('\n  }', parkedAt),
+      final List<Expression> parkedCalls = callsNamed(
+        buildBody,
+        'parkedPopupLayer',
       );
+      expect(parkedCalls, hasLength(1));
+      final Expression? childArg = namedArgumentOf(parkedCalls.single, 'child');
+      expect(childArg, isNotNull, reason: '包装落在 child: 上，顶层仍是 Positioned');
       expect(
-        layer.replaceAll(RegExp(r'\s+'), ''),
-        contains('child:_wrapPopupContent(wrapContent'),
+        childArg!.toSource().replaceAll(RegExp(r'\s+'), ''),
+        startsWith('_wrapPopupContent(wrapContent'),
         reason: '包装落在 child: 上，顶层仍是 Positioned',
       );
       expect(
-        mixinSource.substring(0, parkedAt),
+        mixinAst.code(buildBody),
         isNot(contains('wrapContent(parkedPopupLayer')),
         reason: '绝不能反过来把 Positioned 包进去',
       );
     });
 
     test('到期复核把对话框期一并传进判据', () {
-      final int fireAt = pageSource.indexOf('void _fireHoverLeaveResume()');
-      expect(fireAt, greaterThanOrEqualTo(0));
-      final int end = pageSource.indexOf('\n  }', fireAt);
       expect(
-        pageSource.substring(fireAt, end),
+        ast.bodyCode('_fireHoverLeaveResume', owner: '_VideoFushiPageState'),
         contains('hiddenByDialog: lookupPopupHiddenByDialog'),
       );
     });
@@ -294,10 +286,8 @@ void main() {
     // 反馈 5yWS2o6U6q：移到悬浮球（点反馈 / 截图）不算离开。到期复核读悬浮球指针态，
     // 进球撤表、出球重新起表（出了窗口之后不会再有 hover 事件）。
     test('到期复核读悬浮球指针态，进出球撤表 / 起表', () {
-      final int fireAt = pageSource.indexOf('void _fireHoverLeaveResume()');
-      final int end = pageSource.indexOf('\n  }', fireAt);
       expect(
-        pageSource.substring(fireAt, end),
+        ast.bodyCode('_fireHoverLeaveResume', owner: '_VideoFushiPageState'),
         contains('pointerOverFloatingBall: appFloatingBallPointerInside.value'),
       );
       // 经 StateResourceScope 登记：dispose 与 initState 半途失败共用撤销（BUG-5604）。
@@ -307,13 +297,9 @@ void main() {
           'listenTo(appFloatingBallPointerInside, _onFloatingBallPointerChanged)',
         ),
       );
-      final int onBall = pageSource.indexOf(
-        'void _onFloatingBallPointerChanged()',
-      );
-      expect(onBall, greaterThanOrEqualTo(0));
-      final String body = pageSource.substring(
-        onBall,
-        pageSource.indexOf('\n  }', onBall),
+      final String body = ast.bodyCode(
+        '_onFloatingBallPointerChanged',
+        owner: '_VideoFushiPageState',
       );
       expect(body, contains('_cancelHoverLeaveResume()'));
       expect(body, contains('_armHoverLeaveResume()'));

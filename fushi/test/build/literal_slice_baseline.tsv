@@ -511,7 +511,6 @@ test/pages/texthooker_lookup_popup_overlay_test.dart	1
 test/pages/torrent_settings_lan_limit_test.dart	1
 test/pages/unified_collections_architecture_guard_test.dart	3
 test/pages/video_background_mine_refreshes_popup_guard_test.dart	3
-test/pages/video_background_play_guard_test.dart	8
 test/pages/video_background_resume_guard_test.dart	1
 test/pages/video_bottom_bar_tooltips_guard_test.dart	2
 test/pages/video_center_controls_guard_test.dart	2
@@ -540,7 +539,6 @@ test/pages/video_fullscreen_switch_flatten_guard_test.dart	3
 test/pages/video_graphic_subtitle_guard_test.dart	5
 test/pages/video_graphic_subtitle_ocr_cancel_on_switch_guard_test.dart	1
 test/pages/video_horizontal_seek_test.dart	1
-test/pages/video_hover_leave_resume_test.dart	9
 test/pages/video_immersion_button_hover_guard_test.dart	2
 test/pages/video_immersive_cursor_hide_guard_test.dart	5
 test/pages/video_immersive_idle_rehide_guard_test.dart	1
@@ -561,7 +559,6 @@ test/pages/video_mining_context_guard_test.dart	1
 test/pages/video_mobile_controls_guard_test.dart	3
 test/pages/video_osd_card_created_alignment_guard_test.dart	1
 test/pages/video_overlay_teardown_guard_static_test.dart	1
-test/pages/video_page_keyboard_focus_static_test.dart	8
 test/pages/video_play_center_seek_labels_guard_test.dart	4
 test/pages/video_play_pause_tap_arena_guard_test.dart	4
 test/pages/video_player_remote_uri_test.dart	3

@@ -1,11 +1,14 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart'
+    show DartSource, callsNamed, namedArgumentOf, stringValue;
 import '../helpers/pref_defaults.dart';
+import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// vendored media_kit_video 的三份 `VideoOutput.swift`（iOS 实际编译的是
@@ -116,19 +119,16 @@ void main() {
   group('页面接线', () {
     final String src = readVideoFushiSource();
     final String code = maskCommentsAndScriptLines(src);
-
-    String region(String startSig, String endSig) {
-      final int start = src.indexOf(startSig);
-      expect(start, greaterThanOrEqualTo(0), reason: 'missing $startSig');
-      final int end = src.indexOf(endSig, start + startSig.length);
-      expect(end, greaterThan(start), reason: 'missing $endSig');
-      return code.substring(start, end);
-    }
+    final DartSource ast = DartSource.files(videoFushiPageFiles());
+    final String lifecycleCode = ast.bodyCode(
+      'didChangeAppLifecycleState',
+      owner: '_VideoFushiPageState',
+    );
 
     test('开着开关时挂起视频轨而不是暂停，且不置续播标记', () {
-      final String body = region(
-        'void _pauseForBackground() {',
-        'void _resumeAfterBackgroundIfNeeded() {',
+      final String body = ast.bodyCode(
+        '_pauseForBackground',
+        owner: '_VideoFushiPageState',
       );
       final int takeover = body.indexOf(
         'VideoFushiPage.shouldPauseForBackground(',
@@ -147,14 +147,14 @@ void main() {
       expect(body.contains('appModel.prefsRepo.videoBackgroundPlay'), isTrue);
       // 挂起分支必须在按住播放之前 return，否则回前台会被当成「我们停的」再 play。
       expect(mark, greaterThan(suspend));
-      final String keepBranch = body.substring(suspend, mark);
-      expect(keepBranch.contains('return;'), isTrue);
+      final int returnAfterSuspend = body.indexOf('return;', suspend);
+      expect(returnAfterSuspend > suspend && returnAfterSuspend < mark, isTrue);
     });
 
     test('制卡试听借着播放头时切后台：不带进后台，停下试听且不欠续播', () {
-      final String body = region(
-        'void _pauseForBackground() {',
-        'void _resumeAfterBackgroundIfNeeded() {',
+      final String body = ast.bodyCode(
+        '_pauseForBackground',
+        owner: '_VideoFushiPageState',
       );
       expect(body.contains('!controller.isRangePreviewing &&'), isTrue);
       expect(
@@ -164,9 +164,10 @@ void main() {
     });
 
     test('回前台先还原视频轨，再刷解码链', () {
-      final String body = region(
+      final String body = switchCaseBody(
+        lifecycleCode,
         'case AppLifecycleState.resumed:',
-        'case AppLifecycleState.detached:',
+        nextLabels: const <String>['case AppLifecycleState.detached:'],
       );
       final int restore = body.indexOf('resumeVideoAfterBackground()');
       final int refresh = body.indexOf('_refreshDecodeAfterResumeIfNeeded()');
@@ -175,9 +176,10 @@ void main() {
     });
 
     test('挂起只在 paused 触发（hidden 不碰）', () {
-      final String body = region(
-        'void didChangeAppLifecycleState(AppLifecycleState state) {',
-        'case AppLifecycleState.resumed:',
+      final String body = switchCaseBody(
+        lifecycleCode,
+        'case AppLifecycleState.paused:',
+        nextLabels: const <String>['case AppLifecycleState.resumed:'],
       );
       expect(body.contains('suspendVideoForBackground'), isFalse);
       expect(
@@ -189,9 +191,9 @@ void main() {
     });
 
     test('后台放声音时挂进系统媒体会话，回前台让出（拍板台 42UUu_kcwD-media）', () {
-      final String pauseBody = region(
-        'void _pauseForBackground() {',
-        'void _resumeAfterBackgroundIfNeeded() {',
+      final String pauseBody = ast.bodyCode(
+        '_pauseForBackground',
+        owner: '_VideoFushiPageState',
       );
       final int suspend = pauseBody.indexOf('suspendVideoForBackground()');
       final int enter = pauseBody.indexOf('_enterBackgroundAudio(controller)');
@@ -200,17 +202,18 @@ void main() {
       );
       expect(enter, greaterThan(suspend));
       expect(mark, greaterThan(enter), reason: '只在后台放声音分支里认领会话');
-      final String resumed = region(
+      final String resumed = switchCaseBody(
+        lifecycleCode,
         'case AppLifecycleState.resumed:',
-        'case AppLifecycleState.detached:',
+        nextLabels: const <String>['case AppLifecycleState.detached:'],
       );
       final int leave = resumed.indexOf('_leaveBackgroundAudio()');
       final int restart = resumed.indexOf('_watchTracker?.start()');
       expect(leave, greaterThanOrEqualTo(0));
       expect(restart, greaterThan(leave), reason: '先恢复前台口径再续表');
-      final String enterBody = region(
-        'void _enterBackgroundAudio(VideoPlayerController controller) {',
-        'void _leaveBackgroundAudio() {',
+      final String enterBody = ast.bodyCode(
+        '_enterBackgroundAudio',
+        owner: '_VideoFushiPageState',
       );
       expect(enterBody.contains('MediaSessionOwner.video'), isTrue);
       expect(enterBody.contains('countSubtitleChars = false'), isTrue);
@@ -227,22 +230,13 @@ void main() {
   });
 
   group('控制器', () {
-    final String src = File(kControllerPath).readAsStringSync();
-    final String code = maskCommentsAndScriptLines(
-      src.replaceAll('\r\n', '\n'),
-    );
+    final DartSource controllerAst = DartSource.file(kControllerPath);
 
     test('还原时挂起标记在第一个 return 之前无条件清掉', () {
-      final int start = code.indexOf(
-        'Future<void> resumeVideoAfterBackground() async {',
+      final String body = controllerAst.bodyCode(
+        'resumeVideoAfterBackground',
+        owner: 'VideoPlayerController',
       );
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = code.indexOf(
-        'static String? backgroundVideoRestoreTarget(',
-        start,
-      );
-      expect(end, greaterThan(start));
-      final String body = code.substring(start, end);
       final int clear = body.indexOf('_backgroundVideoSuspend = null');
       expect(clear, greaterThanOrEqualTo(0));
       expect(body.indexOf('return'), greaterThan(clear));
@@ -250,30 +244,29 @@ void main() {
     });
 
     test('挂起把 vid 设成 no', () {
-      final int start = code.indexOf(
-        'Future<void> suspendVideoForBackground() async {',
+      final String body = controllerAst.bodyCode(
+        'suspendVideoForBackground',
+        owner: 'VideoPlayerController',
       );
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = code.indexOf(
-        'Future<void> resumeVideoAfterBackground() async {',
-        start,
-      );
-      final String body = code.substring(start, end);
       expect(body.contains("setProperty('vid', 'no')"), isTrue);
     });
   });
 
   group('设置项', () {
     test('视频设置里有开关，默认关、只在移动端显示', () {
-      final String schema = maskCommentsAndScriptLines(
-        File(
-          'lib/src/settings/settings_schema_video.dart',
-        ).readAsStringSync().replaceAll('\r\n', '\n'),
+      final DartSource schemaAst = DartSource.file(
+        'lib/src/settings/settings_schema_video.dart',
       );
-      final int start = schema.indexOf("id: 'video.playback.background_play'");
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = schema.indexOf('SettingsSwitchItem(', start);
-      final String item = schema.substring(start, end);
+      final List<Expression> matches =
+          callsNamed(schemaAst.unit, 'SettingsSwitchItem').where((
+            Expression call,
+          ) {
+            final Expression? id = namedArgumentOf(call, 'id');
+            return id != null &&
+                stringValue(id) == 'video.playback.background_play';
+          }).toList();
+      expect(matches, hasLength(1));
+      final String item = schemaAst.code(matches.single);
       expect(item.contains('visible: (_) => isMobilePlatform'), isTrue);
       expect(item.contains('defaultValue: false'), isTrue);
       expect(item.contains('setVideoBackgroundPlay('), isTrue);
@@ -296,28 +289,24 @@ void main() {
     ).readAsStringSync().replaceAll('\r\n', '\n');
 
     test('进后台的通知把 GL 工作挂起，回前台恢复并补画', () {
-      final int enter = swift.indexOf(
+      final int enter = anchorIndex(
+        swift,
         'UIApplication.didEnterBackgroundNotification',
       );
-      final int fore = swift.indexOf(
+      final int fore = anchorIndex(
+        swift,
         'UIApplication.willEnterForegroundNotification',
       );
-      expect(enter, greaterThanOrEqualTo(0));
       expect(fore, greaterThan(enter));
-      expect(
-        swift.substring(enter, fore).contains('that.gpuSuspended = true'),
-        isTrue,
-      );
-      final String foreBody = swift.substring(fore, fore + 600);
+      final String enterBody = balancedBlockFrom(swift, enter, what: 'enter');
+      final String foreBody = balancedBlockFrom(swift, fore, what: 'fore');
+      expect(enterBody.contains('that.gpuSuspended = true'), isTrue);
       expect(foreBody.contains('that.gpuSuspended = false'), isTrue);
       expect(foreBody.contains('that.updateCallback()'), isTrue);
     });
 
     test('resize / render 都包在 beginGpuWork…endGpuWork 里，且锁内不跳主线程', () {
-      final int start = swift.indexOf('private func _updateCallback() {');
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = swift.indexOf('private var videoSize: CGSize', start);
-      final String body = swift.substring(start, end);
+      final String body = methodBody(swift, 'private func _updateCallback() {');
       for (final String call in <String>[
         'texture.resize(size)',
         'texture.render(size)',
@@ -329,9 +318,10 @@ void main() {
         expect(begin, greaterThanOrEqualTo(0), reason: '$call 前要 beginGpuWork');
         expect(finish, greaterThan(at), reason: '$call 后要 endGpuWork');
         // 锁跨过 DispatchQueue.main.sync 会与主线程通知里的拿锁互等。
+        final int mainSync = body.indexOf('DispatchQueue.main.sync', begin);
         expect(
-          body.substring(begin, finish).contains('DispatchQueue.main.sync'),
-          isFalse,
+          mainSync < 0 || mainSync > finish,
+          isTrue,
           reason: '$call 的 GPU 锁区间内不能跳主线程',
         );
       }
