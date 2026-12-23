@@ -303,6 +303,119 @@ typedef MusicDiscRegistrar =
 typedef MusicPlaylistParser =
     MusicPlaylistFile Function(Uint8List bytes, {String? baseDir});
 
+/// 来源 [sourceId] 已知文件的两份索引：路径 → 指纹（交给 Rust 判「没变」，[reparseAll] 时
+/// 为空）与路径键 → 曲目 uid（收尾判「消失」）。整个来源的行在后台 isolate 里读、解路径、
+/// 建表，不占调用方 isolate：两万首时在主 isolate 上做要卡两三百毫秒。
+///
+/// 顶层函数：交给 isolate 的闭包只捕获这几个可发送的参数。
+Future<
+  ({
+    Map<String, ({int mtimeMs, int size})> knownFiles,
+    Map<String, List<String>> pendingByPath,
+  })
+>
+_loadKnownMusicFiles(
+  FushiSharedConnection connection, {
+  required int sourceId,
+  required bool reparseAll,
+}) => runIsolateWithRoots(() async {
+  final FushiDatabase db = await connection.open();
+  try {
+    final Map<String, ({int mtimeMs, int size})> knownFiles =
+        <String, ({int mtimeMs, int size})>{};
+    final Map<String, List<String>> pendingByPath = <String, List<String>>{};
+    for (final ({String path, int mtimeAt, int size, String trackUid}) k
+        in await db.musicTrackFilesOfSource(sourceId)) {
+      if (!reparseAll) {
+        knownFiles[k.path] = (mtimeMs: k.mtimeAt, size: k.size);
+      }
+      pendingByPath
+          .putIfAbsent(musicTrackPathKey(k.path), () => <String>[])
+          .add(k.trackUid);
+    }
+    return (knownFiles: knownFiles, pendingByPath: pendingByPath);
+  } finally {
+    await db.close();
+  }
+}, debugName: 'fushi-music-known-files');
+
+/// 扫描收尾：没再见到的曲目软删，来源成员表对齐。两步都要过一遍整个来源的行，在后台
+/// isolate 里经共用连接做；写入的表变更照样通知回调用方的库。返回新软删的曲目数。
+Future<int> _settleMusicSource(
+  FushiSharedConnection connection, {
+  required int sourceId,
+  required String rootPath,
+  required bool isLocal,
+  required Set<String> seenTrackUids,
+}) => runIsolateWithRoots(() async {
+  final FushiDatabase db = await connection.open();
+  try {
+    final int removed = await db.softDeleteMissingMusicTracks(
+      sourceId: sourceId,
+      seenTrackUids: seenTrackUids,
+      deletedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    await _syncMusicSourceEntries(
+      db,
+      sourceId: sourceId,
+      rootPath: rootPath,
+      isLocal: isLocal,
+      seenTrackUids: seenTrackUids,
+    );
+    return removed;
+  } finally {
+    await db.close();
+  }
+}, debugName: 'fushi-music-settle-source');
+
+/// 来源成员表（`source_entries`，引擎 [SourceEntryStore]）对齐成本来源的曲目：每个文件
+/// 一行（CUE 整轨的多首共用一个文件，代表曲目按 [musicSourceMemberPrefers] 挑，与 v183
+/// 回填同一个选法），本轮见到的在场、其余（含软删的）标缺失。曲目的软删 / 隐藏仍由
+/// `music_tracks` 自己记（缺失策略 softDelete）。
+Future<void> _syncMusicSourceEntries(
+  FushiDatabase db, {
+  required int sourceId,
+  required String rootPath,
+  required bool isLocal,
+  required Set<String> seenTrackUids,
+}) async {
+  final Map<String, MusicSourceFileRow> byRel = <String, MusicSourceFileRow>{};
+  final Set<String> seenRels = <String>{};
+  MusicSourceMemberCandidate candidateOf(MusicSourceFileRow t) =>
+      (trackUid: t.trackUid, softDeleted: t.softDeleted);
+  for (final MusicSourceFileRow track in await db.musicSourceFileRows(
+    sourceId,
+  )) {
+    final String? rel = sourceEntryRelPath(
+      sourceId: sourceId,
+      rootPath: rootPath,
+      path: rootRegistry.localPathOrEmpty(track.path),
+      isLocal: isLocal,
+    );
+    if (rel == null) continue;
+    final MusicSourceFileRow? have = byRel[rel];
+    if (have == null ||
+        musicSourceMemberPrefers(candidateOf(track), candidateOf(have))) {
+      byRel[rel] = track;
+    }
+    if (seenTrackUids.contains(track.trackUid)) seenRels.add(rel);
+  }
+  await SourceEntryStore(db).syncMembers(
+    sourceId,
+    mediaType: SourceLibraryKind.music.dbValue,
+    members: <String, SourceMember>{
+      for (final MapEntry<String, MusicSourceFileRow> e in byRel.entries)
+        e.key: (
+          uid: e.value.trackUid,
+          sizeBytes: e.value.fileSize,
+          mtimeMs: e.value.fileMtimeAt,
+        ),
+    },
+    seenRels: seenRels,
+    nowMs: DateTime.now().millisecondsSinceEpoch,
+  );
+}
+
 class MusicLibraryScanner {
   MusicLibraryScanner(
     this._db, {
@@ -452,8 +565,6 @@ class MusicLibraryScanner {
     // 调用方已按 [musicPlaylistFileAutoImportAction] 筛过的列表（远程扫描）。
     List<MusicScanPlaylist> extraPlaylists = const <MusicScanPlaylist>[],
   }) async {
-    final List<({String path, int mtimeAt, int size, String trackUid})> known =
-        await _db.musicTrackFilesOfSource(sourceId);
     // 解析修订号变了（或这个来源从没按当前修订号全量解析过）就不传已知文件：mtime / size
     // 没变的文件也整源重新解析，解析改动（BUG-4493 合写署名拆分等）才落得到存量曲目上——
     // writeMusicScanBatch 按曲目重写 music_track_credits。扫完才记新值，中途失败下次照样全量。
@@ -461,24 +572,18 @@ class MusicLibraryScanner {
     final String revisionKey =
         '$kMusicScanParserRevisionPrefKeyPrefix$sourceId';
     final bool reparseAll = await _db.getPref(revisionKey) != revision;
-    final Map<String, ({int mtimeMs, int size})> knownFiles = reparseAll
-        ? <String, ({int mtimeMs, int size})>{}
-        : <String, ({int mtimeMs, int size})>{
-            for (final ({String path, int mtimeAt, int size, String trackUid}) k
-                in known)
-              k.path: (mtimeMs: k.mtimeAt, size: k.size),
-          };
     // Rust 把「没变」的文件按它的统一拼法报回来，库里存的可能是旧版本的混合分隔符
     // 写法：按路径键（[musicTrackPathKey]）对，不按原文对，否则没变的曲目全被当成消失。
     // 只保留尚未确认过的旧文件。一次目录枚举可能同时产出成功文件和错误，
     // 已经重解析的文件须以新分轨结果为准，不能再靠父目录的错误留住旧分轨。
-    final Map<String, List<String>> pendingByPath = <String, List<String>>{};
-    for (final ({String path, int mtimeAt, int size, String trackUid}) k
-        in known) {
-      pendingByPath
-          .putIfAbsent(musicTrackPathKey(k.path), () => <String>[])
-          .add(k.trackUid);
-    }
+    final (
+      :Map<String, ({int mtimeMs, int size})> knownFiles,
+      :Map<String, List<String>> pendingByPath,
+    ) = await _loadKnownMusicFiles(
+      await _db.backgroundConnection(),
+      sourceId: sourceId,
+      reparseAll: reparseAll,
+    );
 
     final Set<String> seen = <String>{};
     final List<MusicScanError> errors = <MusicScanError>[];
@@ -557,12 +662,8 @@ class MusicLibraryScanner {
         }
       }
     }
-    final int removed = await _db.softDeleteMissingMusicTracks(
-      sourceId: sourceId,
-      seenTrackUids: seen,
-      deletedAt: DateTime.now().millisecondsSinceEpoch,
-    );
-    await _syncSourceEntries(
+    final int removed = await _settleMusicSource(
+      await _db.backgroundConnection(),
       sourceId: sourceId,
       rootPath: rootPath,
       isLocal: isLocal,
@@ -588,54 +689,6 @@ class MusicLibraryScanner {
       errors: errors,
       importedPlaylistCount: imported.created,
       updatedPlaylistCount: imported.updated,
-    );
-  }
-
-  /// 来源成员表（`source_entries`，引擎 [SourceEntryStore]）对齐成本来源的曲目：每个文件
-  /// 一行（CUE 整轨的多首共用一个文件，代表曲目按 [musicSourceMemberPrefers] 挑，与 v183
-  /// 回填同一个选法），本轮见到的在场、其余（含软删的）标缺失。曲目的软删 / 隐藏仍由 `music_tracks` 自己记（缺失策略 softDelete）。
-  Future<void> _syncSourceEntries({
-    required int sourceId,
-    required String rootPath,
-    required bool isLocal,
-    required Set<String> seenTrackUids,
-  }) async {
-    final List<MusicTrackRow> tracks = await (_db.select(
-      _db.musicTracks,
-    )..where(($MusicTracksTable t) => t.sourceId.equals(sourceId))).get();
-    final Map<String, MusicTrackRow> byRel = <String, MusicTrackRow>{};
-    final Set<String> seenRels = <String>{};
-    MusicSourceMemberCandidate candidateOf(MusicTrackRow t) =>
-        (trackUid: t.trackUid, softDeleted: t.deletedAt != null);
-    for (final MusicTrackRow track in tracks) {
-      final String? rel = sourceEntryRelPath(
-        sourceId: sourceId,
-        rootPath: rootPath,
-        path: rootRegistry.localPathOrEmpty(track.path),
-        isLocal: isLocal,
-      );
-      if (rel == null) continue;
-      final MusicTrackRow? have = byRel[rel];
-      if (have == null ||
-          musicSourceMemberPrefers(candidateOf(track), candidateOf(have))) {
-        byRel[rel] = track;
-      }
-      if (seenTrackUids.contains(track.trackUid)) seenRels.add(rel);
-    }
-    final Map<String, SourceMember> members = <String, SourceMember>{
-      for (final MapEntry<String, MusicTrackRow> e in byRel.entries)
-        e.key: (
-          uid: e.value.trackUid,
-          sizeBytes: e.value.fileSize,
-          mtimeMs: e.value.fileMtimeAt,
-        ),
-    };
-    await SourceEntryStore(_db).syncMembers(
-      sourceId,
-      mediaType: SourceLibraryKind.music.dbValue,
-      members: members,
-      seenRels: seenRels,
-      nowMs: DateTime.now().millisecondsSinceEpoch,
     );
   }
 
