@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
@@ -14,7 +13,7 @@ Future<int> _synchronousOf(FushiDatabase db) async =>
 
 /// 顶层函数：闭包不捕获测试里的库对象，才能发给后台 isolate。
 Future<int> _synchronousInIsolate(FushiSharedConnection connection) =>
-    Isolate.run(() async {
+    runIsolateWithRoots(() async {
       final FushiDatabase db = await connection.open();
       try {
         // 后台连接也能落盘（路径由 sqlite 给，不依赖哪个 isolate 开的库）。
