@@ -245,10 +245,14 @@ class TtsVoiceRemoval {
 
 /// 删掉 [ids] 这些声音，连同只有它们在用的参考音频副本（「选择文件」复制进
 /// [referenceDir] 的那份）。返回撤销数据。
+///
+/// 删音频之前先经 [flushCommitsToDisk] 把「声音已删」落盘：断电后预设若退回来，它引用的
+/// 音频必须还在。
 Future<TtsVoiceRemoval> removeTtsVoices(
   TtsPresetStore store,
   Set<String> ids, {
   required Directory referenceDir,
+  required Future<void> Function() flushCommitsToDisk,
 }) async {
   final List<TtsVoicePreset> presets = store.loadPresets();
   final List<({int index, TtsVoicePreset preset})> removed =
@@ -263,15 +267,20 @@ Future<TtsVoiceRemoval> removeTtsVoices(
 
   await store.savePresets(next.presets);
   await store.setFallbackPresetId(next.activeId);
-  final Map<String, Uint8List> audio = <String, Uint8List>{};
   for (final ({int index, TtsVoicePreset preset}) r in removed) {
     await store.forgetMediaVoicePreset(r.preset.id);
-    final String? orphan = ttsOrphanedReferenceAudio(
-      removed: r.preset,
-      remaining: next.presets,
-      referenceDir: referenceDir.path,
-    );
-    if (orphan == null || audio.containsKey(orphan)) continue;
+  }
+  final Set<String> orphans = <String>{
+    for (final ({int index, TtsVoicePreset preset}) r in removed)
+      ?ttsOrphanedReferenceAudio(
+        removed: r.preset,
+        remaining: next.presets,
+        referenceDir: referenceDir.path,
+      ),
+  };
+  if (orphans.isNotEmpty) await flushCommitsToDisk();
+  final Map<String, Uint8List> audio = <String, Uint8List>{};
+  for (final String orphan in orphans) {
     try {
       final File file = File(orphan);
       if (!await file.exists()) continue;
@@ -322,5 +331,10 @@ extension TtsVoiceRemovalServices on TtsServices {
         referenceDir: await enginePaths.areaDirectory(
           AppStorageArea.ttsReferenceAudio,
         ),
+        flushCommitsToDisk: () async {
+          if (prefs case final DurablePrefStore durable) {
+            await durable.flushCommitsToDisk();
+          }
+        },
       );
 }

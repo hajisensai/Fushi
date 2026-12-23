@@ -104,6 +104,11 @@ const List<({String file, String function, String step})> _sites =
         step: 'legacy.delete(',
       ),
       (
+        file: 'lib/src/media/audiobook/tts/tts_voice_removal.dart',
+        function: 'removeTtsVoices',
+        step: 'file.delete()',
+      ),
+      (
         file: 'lib/src/media/manga/audio/manga_audio_package_import.dart',
         function: 'revertMangaAudioPackageImport',
         step: 'dir.delete(',

@@ -2074,8 +2074,9 @@ mixin _FushiDbVideoDomain
   /// 每个来源保留的自动巡检运行记录条数：全部成功的与失败的各留这么多。
   static const int kVideoScrapeSweepRunsKeptPerSource = 50;
 
-  /// 收尾一次运行：写终态 [patch]，并在同一事务里把运行记录裁到保留上限。终态只经这里
-  /// 写，记录就不会只增不删。
+  /// 收尾一次运行：写终态 [patch]，并在同一事务里把运行记录裁到保留上限。正常收尾的
+  /// 终态只经这里写，记录就不会只增不删；启动时补记的「中断」终态直接写（不在这里裁），下一次
+  /// 收尾一并裁掉。
   ///
   /// 只裁自动巡检（scope = `sweep`）里已经结束、没有待确认项的运行，分两类各自计数，每个
   /// 来源（含 `source_id IS NULL` 那一组）每类留最近 [kVideoScrapeSweepRunsKeptPerSource] 条：

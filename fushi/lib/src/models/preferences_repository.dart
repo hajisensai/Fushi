@@ -358,7 +358,7 @@ enum FloatingLyricColorRole {
 
 class PreferencesRepository extends ChangeNotifier
     implements
-        PrefStore,
+        DurablePrefStore,
         AiSettingsSource,
         GalgameSourceCredentials,
         AiSavedPromptStore,
@@ -369,6 +369,9 @@ class PreferencesRepository extends ChangeNotifier
       _core = appPrefsCore(_db) {
     _core.addSnapshotListener(_onSnapshotReplaced);
   }
+
+  @override
+  Future<void> flushCommitsToDisk() => _db.flushCommitsToDisk();
 
   /// 反馈 biLEesNqWb：某个配置（Profile）的**只读**偏好视图——浏览器扩展选了一个不是
   /// App 当前激活的配置时，按它处理请求用。[prefs] 是「切到这个配置后会生效」的整份
