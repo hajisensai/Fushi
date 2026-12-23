@@ -105,6 +105,7 @@ part 'database.g.dart';
 part 'database_infra.part.dart';
 part 'database_prefs_media.part.dart';
 part 'database_video_domain.part.dart';
+part 'database_row_journal.part.dart';
 part 'database_video_scrape_journal.part.dart';
 part 'database_library.part.dart';
 part 'database_library_insert_capture.part.dart';
@@ -120,6 +121,7 @@ part 'database_srs.part.dart';
 part 'database_web_browser.part.dart';
 part 'database_media_links.part.dart';
 part 'database_music.part.dart';
+part 'database_music_library_journal.part.dart';
 part 'database_music_identity.part.dart';
 part 'database_music_scrape.part.dart';
 part 'database_theme_song_spans.part.dart';
@@ -1443,6 +1445,7 @@ base class FushiDatabase extends _$FushiDatabase
         _FushiDbMangaDownload,
         _FushiDbWebBrowser,
         _FushiDbMusic,
+        _FushiDbMusicLibraryJournal,
         _FushiDbMusicIdentity,
         _FushiDbMusicScrape,
         _FushiDbThemeSongSpans,

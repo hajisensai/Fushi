@@ -112,6 +112,20 @@ void main() {
     expect(await db.getPref('b'), '2');
   });
 
+  test('只读时读缓存照样装得上逐行变更日志（只动 TEMP 对象），库表仍不可写', () async {
+    readonly = true;
+    final RowJournalCursor music = await db.musicLibraryJournalCursor();
+    final VideoScrapeJournalCursor video = await db
+        .videoScrapePresentationJournalCursor();
+    expect((await db.readMusicLibraryDelta(music))?.isEmpty, isTrue);
+    expect((await db.readVideoBookRowChanges(video))?.bookUids, isEmpty);
+    await expectLater(db.delete(db.musicTracks).go(), refused);
+    await expectLater(
+      db.customStatement('CREATE TABLE temporary_copy (id INTEGER)'),
+      refused,
+    );
+  });
+
   test('解除只读后恢复可写；豁免的库恒可写', () async {
     readonly = true;
     await expectLater(db.delete(db.aiAgentActions).go(), refused);
