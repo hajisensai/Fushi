@@ -12,6 +12,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart' show AiChatFailure;
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/text/setting_map.dart';
+import 'package:fushi_engine/tts/cast/cast_avatar.dart';
 import 'package:fushi_engine/tts/cast/cast_line_direction.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
 import 'package:fushi_engine/tts/cast/cast_name_referent_pass.dart';
