@@ -45,8 +45,8 @@
 //!
 //! # C 直出入口（S1b）
 //!
-//! 逐卡重放与训练集的 C 入口（`ffsrs_store_history_states` / `_stat_projection` / `_optimizer_items` /
-//! `_calibration_items` / `_rwkv_rows` / `_rwkv_log_tail`，`store/ffi.rs`）照旧解码输入页，经本文件末尾那一节换出集合号
+//! 逐卡重放与训练集的 C 入口（`ffsrs_store_history_states` / `_stat_projection` / `_rwkv_rows` / `_rwkv_log_tail`，
+//! `store/ffi.rs`；训练集 `_training_set` 收请求 JSON、按 profile 读）照旧解码输入页，经本文件末尾那一节换出集合号
 //! （[direct_col]：页里带 profile 行就按它，否则按卡认集合）后调 `cmd/training.rs`，集合号与命令本体同一个读快照；
 //! 输出布局与协议 3 逐字节相同（`cmd/dispatch_tests.rs` 经 C ABI 对拍）。
 
@@ -64,9 +64,10 @@ use super::refresh::Tally;
 use super::schema::sql;
 use super::truth::Truth;
 use crate::projection::{Alg, Day};
-use crate::store::projections::RwkvRange;
+use crate::store::projections::{Check, RwkvRange};
 use crate::store::series::{SeriesFor, need_series, series_for};
 use crate::sync2::op::EntKind;
+use crate::training_set::TrainingSet;
 
 pub use super::op_catalog::{OpSession, Wiring, wiring};
 
@@ -1056,7 +1057,7 @@ fn card_list(groups: &[Vec<String>]) -> String {
 }
 
 /// C 直出入口按哪个集合读（在调用方的读快照里）。协议 3 的这些入口按全局唯一的卡 ID 读、不分 profile，输入页里
-/// `history_states` / `stat_projection` / `optimizer_items` / `calibration_items` / `rwkv_rows` 模式 0 没有 profile 行
+/// `history_states` / `stat_projection` / `rwkv_rows` 模式 0 没有 profile 行
 /// （Dart 这一段不改；G7-5 可以补上 `[-1, profile]` 行）。规则：
 ///
 /// - 页里有 profile 行：按它的绑定（没绑定 = 明确报错，同 `ffsrs_store_sync2` 的命令）。
@@ -1140,31 +1141,20 @@ pub fn stat_projection(
     })
 }
 
-/// `ffsrs_store_optimizer_items`。
-pub fn optimizer_items(
+/// `ffsrs_store_training_set`：[profile] 里一批卡的 FSRS 训练集（`cmd/training.rs`）。[check] 是调用方自己的取消检查。
+pub fn training_set(
     c: &G4Core,
-    profile: Option<&str>,
-    groups: &[Vec<String>],
-    ids: &[i64],
+    profile: &str,
+    scope: &cmd::training::TrainingScope,
     alg: Alg,
     day: &Day,
-) -> Result<Vec<u8>, String> {
-    direct(c, profile, groups, |t, col| {
-        cmd::training::optimizer_items(t, col, groups, ids, alg, day)
-    })
-}
-
-/// `ffsrs_store_calibration_items`。
-pub fn calibration_items(
-    c: &G4Core,
-    profile: Option<&str>,
-    groups: &[Vec<String>],
-    ids: &[i64],
-    alg: Alg,
-    day: &Day,
-) -> Result<Vec<u8>, String> {
-    direct(c, profile, groups, |t, col| {
-        cmd::training::calibration_items(t, col, groups, ids, alg, day)
+    samples: bool,
+    check: Check<'_>,
+) -> Result<TrainingSet, String> {
+    c.read(|t| {
+        snapshot(t, |t| {
+            cmd::training::training_set(t, col_of(t, profile)?, scope, alg, day, samples, check)
+        })
     })
 }
 

@@ -127,6 +127,7 @@ use super::alias::key_ids_by;
 use super::class::{IdText, builtin_template_members, json_ids_by};
 use super::derive::{Index, R_LIVE, Ref, Reg, Settled, body_of};
 use super::schema::sql;
+use super::truth::LogRead;
 use crate::anki_import_rules::derived_log_hlc;
 use crate::gen4::heritage::SlotBody;
 use crate::gen4::name::{read_edit_key, write_edit_key};
@@ -784,6 +785,8 @@ fn may_embed_id(json: &str) -> bool {
 
 /// 一条日志的投影行（协议 3 `log_row` 同一份拼法）；[text] / [key] 归一嵌着的 ID 与修改键。
 fn log_in(k: i64, src: &LogSrc, text: IdText<'_>, key: IdText<'_>) -> Result<LogIn, String> {
+    #[cfg(test)]
+    super::derive::cost::bump(&super::derive::cost::LOG_ROWS);
     let row = log_wire(src);
     // 日志 ID、卡、笔记、`revokes` 归一（文件头「别名」第 3 条）：重放与统计读的是规范 ID。
     let canonical_row = json_ids_by(&row, text, key)?;
@@ -930,7 +933,7 @@ fn key_bytes(key: &str) -> Vec<u8> {
 }
 
 /// 修改键里 `historyFrom/` 后面的卡 ID。
-fn history_from(key: &[u8]) -> Result<Option<String>, String> {
+pub(super) fn history_from(key: &[u8]) -> Result<Option<String>, String> {
     let k = read_edit_key(&mut Reader::new(key)).map_err(|e| format!("gen4 cache: {e}"))?;
     Ok(k.strip_prefix("historyFrom/").map(str::to_owned))
 }
@@ -939,16 +942,22 @@ fn ref_of(text: &str) -> Ref {
     Ref::of(&Key::of(text))
 }
 
-/// [op_wall]：载着这条日志的操作 HLC 的物理时刻（外来日志派生排序键的上界，[derived_log_hlc]）。
-fn log_body(l: Log4, op_wall: i64) -> LogBody {
+/// 一条日志的排序 HLC（文本）；None = 用载着它的那条操作自己的 HLC（[op_wall] 是它的物理时刻，外来日志派生排序键的
+/// 上界，[derived_log_hlc]）。拼投影行（[log_body]）与训练集直读（`training_logs.rs`）共用这一份。
+pub(super) fn log_order_hlc(l: &Log4, op_wall: i64) -> Option<String> {
     // 承袭的日志带作者给的旧 HLC；原生日志没有，排序键回落到操作自己的 HLC（[Index::log_at]）——Anki 来源与回导的外来
     // 原生日志除外：它们的 HLC 由来源数据派生（铁律 C，`crate::anki_import_rules` [derived_log_hlc]）。协议 3 的卡片历史
     // 规则（`crate::history`）靠它把同一条 revlog 落在血统里几张卡上的副本归成一个事件、把更早的 Anki / 外来复习排在
     // 更晚的原生复习之前。
-    let legacy_hlc = match l.hlc {
+    match &l.hlc {
         Some(h) => Some(h.text()),
         None => derived_log_hlc(&l.origin, &l.kind, l.anki_id, l.at, &l.extra, op_wall),
-    };
+    }
+}
+
+/// [op_wall] 见 [log_order_hlc]。
+fn log_body(l: Log4, op_wall: i64) -> LogBody {
+    let legacy_hlc = log_order_hlc(&l, op_wall);
     LogBody {
         id: l.id,
         card: l.card,
@@ -1521,7 +1530,7 @@ impl<'t, 'c> Index<'t, 'c> {
     }
 
     /// [Index::card_logs] 那些日志的操作主键，同一个顺序。
-    fn card_log_keys(&self, card: &Ref) -> Result<Vec<i64>, String> {
+    pub(super) fn card_log_keys(&self, card: &Ref) -> Result<Vec<i64>, String> {
         let mut reps: BTreeMap<Ref, (i64, i64)> = BTreeMap::new();
         let class = self.class_of(card)?;
         for m in &class {
@@ -1597,9 +1606,23 @@ impl<'t, 'c> Index<'t, 'c> {
     }
 
     /// 日志操作 [k] 解出来的内容。这一趟里解过的（[Index::log_memo]）不再读回来解一遍。
-    fn log_src(&self, k: i64) -> Result<Arc<LogSrc>, String> {
+    pub(super) fn log_src(&self, k: i64) -> Result<Arc<LogSrc>, String> {
         if let Some(s) = self.log_memo.borrow().get(&k) {
             return Ok(Arc::clone(s));
+        }
+        if let Some(LogRead {
+            log,
+            wall,
+            logical,
+            device,
+        }) = self.t.log_read(k)?
+        {
+            return Ok(Arc::new(LogSrc {
+                log,
+                wall,
+                logical,
+                device,
+            }));
         }
         let e = self
             .t

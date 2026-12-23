@@ -1656,7 +1656,7 @@ fn hist_abi(
     })
 }
 
-/// 一个 `(page, args)` 形的直出入口：0 = optimizer_items，1 = calibration_items，2 = rwkv_rows，3 = rwkv_log_tail。
+/// 一个 `(page, args)` 形的直出入口：2 = rwkv_rows，3 = rwkv_log_tail。
 fn cmd_abi(
     h: *mut SrsCoreHandle,
     which: u8,
@@ -1677,8 +1677,6 @@ fn cmd_abi(
             *mut *mut std::ffi::c_char,
         ) -> i32;
         let f: Entry = match which {
-            0 => crate::store::ffi::ffsrs_store_optimizer_items,
-            1 => crate::store::ffi::ffsrs_store_calibration_items,
             2 => crate::store::ffi::ffsrs_store_rwkv_rows,
             _ => crate::store::ffi::ffsrs_store_rwkv_log_tail,
         };
@@ -1693,6 +1691,36 @@ fn cmd_abi(
             e,
         )
     })
+}
+
+/// 经 C 入口选一份训练集；[cancel] = 取消标志的值。
+fn training_abi(
+    h: *mut SrsCoreHandle,
+    request: &Value,
+    cancel: i32,
+) -> Result<crate::training_set::TrainingSet, String> {
+    let text = request.to_string();
+    let flag = std::sync::atomic::AtomicI32::new(cancel);
+    let mut set: *mut crate::training_set::TrainingSet = std::ptr::null_mut();
+    let mut err: *mut std::ffi::c_char = std::ptr::null_mut();
+    let rc = crate::store::ffi::ffsrs_store_training_set(
+        h,
+        text.as_ptr(),
+        text.len(),
+        &flag,
+        &mut set,
+        &mut err,
+    );
+    if rc == 0 {
+        return Ok(*unsafe { Box::from_raw(set) });
+    }
+    assert!(set.is_null());
+    let text = unsafe { std::ffi::CStr::from_ptr(err) }
+        .to_str()
+        .unwrap()
+        .to_owned();
+    crate::ffsrs_free_string(err);
+    Err(text)
 }
 
 /// 第 [k] 个 8 字节字置零（指纹里的「最大序号」：两代各是各的游标，`cmd/training.rs` 文件头）。
@@ -1766,28 +1794,39 @@ fn preview_and_training_entries_through_the_c_abi_match_protocol_3() {
         .map(|g| vec![g[0].clone()])
         .collect();
     let n = seeds.len() as i64;
-    let card_ids: Vec<i64> = (1..=n).collect();
+    let card_ids: Vec<i64> = seeds
+        .iter()
+        .map(|g| crate::store::schema::anki_numeric_id(&g[0]))
+        .collect();
     let rwkv_ids: Vec<i64> = (1..=4 * n).collect();
-    for (alg, code) in [(Alg::Fsrs6, 0), (Alg::Fsrs7, 1)] {
-        let mut args = vec![n, code, 0, 4];
-        args.extend(&card_ids);
+    let ids: Vec<&str> = seeds.iter().map(|g| g[0].as_str()).collect();
+    for (alg, name) in [(Alg::Fsrs6, "fsrs6"), (Alg::Fsrs7, "fsrs7")] {
         let old =
             m.d.core
-                .optimizer_items(&seeds, &card_ids, alg, &day)
+                .training_set(&seeds, &card_ids, alg, &day, true)
                 .unwrap();
-        let new = cmd_abi(m.h, 0, &seeds, None, &args).unwrap();
-        assert_eq!(new, old, "optimizer {alg:?}");
-        assert!(word(&new, 2) > 0, "has items");
-        let old =
-            m.d.core
-                .calibration_items(&seeds, &card_ids, alg, &day)
-                .unwrap();
-        assert_eq!(
-            cmd_abi(m.h, 1, &seeds, Some(P), &args).unwrap(),
-            old,
-            "calibration {alg:?}"
-        );
+        let request = |extra: Value| {
+            let mut r = json!({"profile": P, "algorithm": name, "utcOffsetMin": 0, "rolloverHour": 4, "samples": true});
+            r.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            training_abi(m.h, &r, 0)
+        };
+        let new = request(json!({"cards": ids})).unwrap();
+        assert!(!new.item_cards.is_empty(), "has items");
+        assert_eq!(new, old, "{name}");
+        // 范围两个都给 / 都不给、没绑定的 profile：报错，不给句柄。
+        for bad in [
+            json!({}),
+            json!({"cards": ids, "decks": ids}),
+            json!({"cards": ids, "profile": "nobody"}),
+        ] {
+            assert!(request(bad.clone()).is_err(), "{bad}");
+        }
     }
+    // 调用方的取消标志已经置位：停在第一个批次边界。
+    let r = json!({"profile": P, "cards": ids, "algorithm": "fsrs7", "utcOffsetMin": 0, "rolloverHour": 4});
+    assert_eq!(training_abi(m.h, &r, 1).unwrap_err(), "cancelled");
     let mut args = vec![n, 0, 0, 4, 0];
     args.extend(&rwkv_ids);
     let old = m.d.core.rwkv_cards(&seeds, &rwkv_ids, &day).unwrap();

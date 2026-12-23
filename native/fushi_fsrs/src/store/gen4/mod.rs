@@ -90,5 +90,6 @@ pub(crate) mod scrub;
 pub(crate) mod stale;
 pub mod sync_state;
 pub(crate) mod trace;
+mod training_logs;
 pub mod truth;
 pub mod weigh;

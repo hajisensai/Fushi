@@ -4232,49 +4232,27 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     for (final String id in cardIds) <String>[id],
   ];
 
-  /// 优化器训练集：[cardIds] 这些卡（按给定顺序）的有效评分（[srsPrepareOptimization] 的规则在 Rust）。
-  Future<SrsTrainingSet> optimizerTrainingSet(
-    List<String> cardIds, {
+  /// [deckIds] 这些牌组（子牌组由调用方展开）里全部可见卡的 FSRS 训练集：选取规则在内核（[srsPrepareOptimization]），数据
+  /// 留在原生侧，这里只拿句柄与条数。[samples] = 连校准图的条目列一起选（[NativeSrsTrainingSet.samples]）。句柄归调用方释放。
+  ///
+  /// [control] 的取消对选取也生效（抛 [SrsFsrsException]，isCancelled）；它要活到这次调用返回。
+  Future<NativeSrsTrainingSet> trainingSet(
+    Set<String> deckIds, {
     required SrsAlgorithm algorithm,
     required SrsDayContext day,
-  }) async {
-    if (cardIds.isEmpty) return SrsTrainingSet.empty();
-    final List<int> numeric = SrsIds.ankiNumericIds(cardIds);
-    return SrsTrainingSet(
-      await _coreOptimizerItems(
-        core.address,
-        core.libraryPath,
-        profileUid,
-        _seedGroups(cardIds),
-        numeric,
-        srsProjectionAlgorithmCode(algorithm),
-        day.utcOffsetMin,
-        day.rolloverHour,
-      ),
-    );
-  }
-
-  /// 复习统计页校准图的训练集（[optimizerTrainingSet] 同一份，外加每个条目的时刻 / 日志数字 ID / 间隔天数 /
-  /// 卡数字 id / 记住）。
-  Future<SrsCalibrationItems> calibrationItems(
-    List<String> cardIds, {
-    required SrsAlgorithm algorithm,
-    required SrsDayContext day,
-  }) async {
-    if (cardIds.isEmpty) return SrsCalibrationItems(Uint8List(32));
-    return SrsCalibrationItems(
-      await _coreCalibrationItems(
-        core.address,
-        core.libraryPath,
-        profileUid,
-        _seedGroups(cardIds),
-        SrsIds.ankiNumericIds(cardIds),
-        srsProjectionAlgorithmCode(algorithm),
-        day.utcOffsetMin,
-        day.rolloverHour,
-      ),
-    );
-  }
+    bool samples = false,
+    NativeSrsOptimizerControl? control,
+  }) => _coreTrainingSet(
+    core.address,
+    core.libraryPath,
+    profileUid,
+    deckIds.toList(growable: false),
+    algorithm,
+    day.utcOffsetMin,
+    day.rolloverHour,
+    samples,
+    control?.cancelAddress ?? 0,
+  );
 
   /// RWKV 逐卡：每张卡（[ids] 每卡 4 个数字 id：卡 / 笔记 / 牌组 / 预设）的保留评分行与摘要。
   Future<List<SrsRwkvCardRows>> rwkvCardRows(
@@ -7777,54 +7755,32 @@ class _RefreshPrefetch {
 // 函数：闭包只捕获句柄地址与入参（都可发送）——闭包写在实例方法里会连带捕获 `this`（SrsDbStore 里有
 // Future 等不可发送的对象），发送当场抛「object is unsendable」。
 
-Future<Uint8List> _coreOptimizerItems(
+Future<NativeSrsTrainingSet> _coreTrainingSet(
   int address,
   String? libraryPath,
   String profile,
-  List<List<String>> groups,
-  List<int> cardIds,
-  int algorithm,
+  List<String> deckIds,
+  SrsAlgorithm algorithm,
   int utcOffsetMin,
   int rolloverHour,
+  bool samples,
+  int cancelAddress,
 ) => SrsOpLedger.track(
-  'core:optimizer_items',
-  () => SrsCoreWorkers.of(libraryPath).run<Uint8List>(
+  'core:training_set',
+  () => SrsCoreWorkers.of(libraryPath).run<NativeSrsTrainingSet>(
     address,
-    (SrsCore c) => c.optimizerItems(
-      groups,
-      cardIds,
+    (SrsCore c) => c.trainingSet(
+      profile: profile,
+      deckIds: deckIds,
       algorithm: algorithm,
       utcOffsetMin: utcOffsetMin,
       rolloverHour: rolloverHour,
-      profile: profile,
+      samples: samples,
+      cancelAddress: cancelAddress,
     ),
   ),
-  measure: (Uint8List b) => (b.length, 0),
-);
-
-Future<Uint8List> _coreCalibrationItems(
-  int address,
-  String? libraryPath,
-  String profile,
-  List<List<String>> groups,
-  List<int> cardIds,
-  int algorithm,
-  int utcOffsetMin,
-  int rolloverHour,
-) => SrsOpLedger.track(
-  'core:calibration_items',
-  () => SrsCoreWorkers.of(libraryPath).run<Uint8List>(
-    address,
-    (SrsCore c) => c.calibrationItems(
-      groups,
-      cardIds,
-      algorithm: algorithm,
-      utcOffsetMin: utcOffsetMin,
-      rolloverHour: rolloverHour,
-      profile: profile,
-    ),
-  ),
-  measure: (Uint8List b) => (b.length, 0),
+  // 过界的只有句柄。
+  measure: (NativeSrsTrainingSet s) => (0, s.length),
 );
 
 Future<Uint8List> _coreRwkvLast(

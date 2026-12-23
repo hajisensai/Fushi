@@ -77,8 +77,9 @@ use crate::gen4::head::PrevIdentity;
 use crate::gen4::heritage::{Alias, Fp, HeritageSlot, Raw3, SlotBody, fingerprint};
 use crate::gen4::name::{read_name, write_name};
 use crate::gen4::op::{
-    BODY_FMT, Body4, Edit4, EditHead4, KIND_EDIT, KIND_JOIN, KIND_SALTS, Op4, chain_next4,
-    decode_edit_parts, native_allowed, payload_within_cap, purge_targets_v1, purge_unseen_by,
+    BODY_FMT, Body4, Edit4, EditHead4, KIND_EDIT, KIND_JOIN, KIND_LOG, KIND_SALTS, Log4, Op4,
+    chain_next4, decode_edit_parts, native_allowed, payload_within_cap, purge_targets_v1,
+    purge_unseen_by,
 };
 use crate::gen4::recut::Stub;
 use crate::gen4::stamp::HeritageStamp;
@@ -578,6 +579,14 @@ fn op_row(r: &Row<'_>) -> rusqlite::Result<OpRow> {
         aux: r.get(8)?,
         fp: r.get(9)?,
     })
+}
+
+/// [Truth::log_read] 的结果。
+pub(crate) struct LogRead {
+    pub(crate) log: Log4,
+    pub(crate) wall: i64,
+    pub(crate) logical: u32,
+    pub(crate) device: Id,
 }
 
 struct AliasRow {
@@ -1823,6 +1832,48 @@ impl<'c> Truth<'c> {
     /// 主键 → 日志里的那一条。
     pub(crate) fn entry_by_key(&self, k: i64) -> Result<Option<Entry>, String> {
         self.entry_at(k_dev(k), k_seq(k))
+    }
+
+    /// 日志操作 [k] 的内容与它的信封里投影要的几项，只读 `ops` 一行：不查依赖向量、不拷指纹、不先拼成 [Entry] 再把载荷
+    /// 克隆一次去解（整集合取训练集时几十万条）。解出来的与 `entry_by_key` + `derive::body_of` 相同；不是一条完整的原生
+    /// 形态日志（原样件要经转译、副本记录、空洞、别的种类、解不开）= None，由调用方走整条读法。
+    pub(crate) fn log_read(&self, k: i64) -> Result<Option<LogRead>, String> {
+        type LogRow = (i64, i64, i64, i64, i64, Vec<u8>, Option<Vec<u8>>);
+        let row: Option<LogRow> = self
+            .conn
+            .prepare_cached(
+                "SELECT wall, logical, kind, fmt, flags, body, aux FROM ops WHERE k = ?1",
+            )
+            .map_err(sql)?
+            .query_row([k], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            })
+            .optional()
+            .map_err(sql)?;
+        let Some((wall, logical, kind, fmt, flags, body, aux)) = row else {
+            return Ok(None);
+        };
+        if kind != i64::from(KIND_LOG) || flags & F_RAW3 != 0 {
+            return Ok(None);
+        }
+        let payload = pack::unpack_payload(flags, &body, aux.as_deref(), &mut N(self))?;
+        let Ok(Body4::Log(log)) = Body4::decode(KIND_LOG, fmt as u16, &payload) else {
+            return Ok(None);
+        };
+        Ok(Some(LogRead {
+            log,
+            wall,
+            logical: logical as u32,
+            device: self.dev_row(k_dev(k))?.id,
+        }))
     }
 
     /// 修改操作的字段值（规范 JSON 文本）。只读 `ops` 一行的主体、不还原旧戳（整列读正文的路径，设计 §2.3）；

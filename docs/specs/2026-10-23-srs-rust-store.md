@@ -124,7 +124,7 @@
 
 | 路径 | 命令 | 交回 Dart 的东西 | 删掉的 Dart |
 |---|---|---|---|
-| 优化器训练集（`srsPrepareOptimization`） | `ffsrs_store_optimizer_items` | 列式训练集（每张进训练集的卡一条评审序列 + 按时刻排好的前缀条目），`SrsTrainingSet` 一块字节跨 isolate，拟合用的后台 isolate 里才展开 | `store.histories` 循环、`_timeUncertain`、逐卡 `srsCollectMemoryInput` |
+| 优化器训练集（`srsPrepareOptimization`） | ~~`ffsrs_store_optimizer_items`~~ → `ffsrs_store_training_set`（ABI 16：训练集留在内核，Dart 只拿句柄与条数） | 原先：列式训练集（每张进训练集的卡一条评审序列 + 按时刻排好的前缀条目），`SrsTrainingSet` 一块字节跨 isolate，拟合用的后台 isolate 里才展开 | `store.histories` 循环、`_timeUncertain`、逐卡 `srsCollectMemoryInput` |
 | RWKV 全量回放 / 增量追加 / 排队此刻行（`SrsRwkvService`） | `ffsrs_store_rwkv_rows`（逐卡 / 全量）、`ffsrs_store_rwkv_log_tail`、`ffsrs_rwkv_now_rows` | `RwkvRows` 同布局的字节（全量已按时刻排好）、指纹与日志尾巴 | 整个 `srs_rwkv_history.dart`（保留评分 / card_type / 间隔 / 行构建 / 排序）、服务里 4 条 SQL 与「读完再核对、丢卡重读」循环 |
 | 统计页（`loadSrsStats`） | ~~`ffsrs_store_stats_reviews`~~ → 见 §7.2，改为读投影表 | — | 全表 `db.select` + 逐卡 `SrsCardHistory` |
 | 记忆状态输入（排程 `SrsCardOps` 也用） | `ffsrs_memory_input`（列模式） | 评审序列与起点 | `srsElapsedDays`、`srsIsReset`、`srsIsRestoreState`、`_fromAnchor` / `_lastAnchor` |

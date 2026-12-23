@@ -17,7 +17,10 @@ import 'package:fushi_ffi_view/native_call.dart' show NativeFn;
 import 'package:fushi_ffi_view/native_library.dart';
 import 'package:meta/meta.dart' show visibleForTesting;
 
+import '../algorithm.dart';
 import '../ffi/fushi_fsrs_library.dart';
+import '../ffi/native_training_set.dart';
+import '../fsrs_engine.dart';
 import 'srs_kernel_ops.g.dart';
 import 'srs_rows.dart';
 
@@ -526,6 +529,26 @@ typedef _HistDart =
       ffi.Pointer<ffi.Pointer<ffi.Char>>,
     );
 
+/// 选训练集：请求 JSON + 取消标志 → 训练集句柄（native/fushi_fsrs/src/training_set.rs）。
+typedef _TrainingSetC =
+    ffi.Int32 Function(
+      ffi.Pointer<ffi.Void>,
+      ffi.Pointer<ffi.Uint8>,
+      ffi.Size,
+      ffi.Pointer<ffi.Int32>,
+      ffi.Pointer<ffi.Pointer<ffi.Void>>,
+      ffi.Pointer<ffi.Pointer<ffi.Char>>,
+    );
+typedef _TrainingSetDart =
+    int Function(
+      ffi.Pointer<ffi.Void>,
+      ffi.Pointer<ffi.Uint8>,
+      int,
+      ffi.Pointer<ffi.Int32>,
+      ffi.Pointer<ffi.Pointer<ffi.Void>>,
+      ffi.Pointer<ffi.Pointer<ffi.Char>>,
+    );
+
 /// P6 直读命令的统一签名：输入页（`[下标, 文本]` 两列）+ i64 参数 → Rust 分配的字节。
 typedef _CmdC =
     ffi.Int32 Function(
@@ -603,13 +626,9 @@ final class SrsCoreBindings {
         'ffsrs_store_history_states',
         (String s) => lib.lookupFunction<_HistC, _HistDart>(s),
       ),
-      optimizerItems = NativeFn(
-        'ffsrs_store_optimizer_items',
-        (String s) => lib.lookupFunction<_CmdC, _CmdDart>(s),
-      ),
-      calibrationItems = NativeFn(
-        'ffsrs_store_calibration_items',
-        (String s) => lib.lookupFunction<_CmdC, _CmdDart>(s),
+      trainingSet = NativeFn(
+        'ffsrs_store_training_set',
+        (String s) => lib.lookupFunction<_TrainingSetC, _TrainingSetDart>(s),
       ),
       rwkvRows = NativeFn(
         'ffsrs_store_rwkv_rows',
@@ -645,8 +664,7 @@ final class SrsCoreBindings {
   final NativeFn<_StateDart> readConcurrency;
   final NativeFn<_DiagCountsDart> diagCounts;
   final NativeFn<_HistDart> historyStates;
-  final NativeFn<_CmdDart> optimizerItems;
-  final NativeFn<_CmdDart> calibrationItems;
+  final NativeFn<_TrainingSetDart> trainingSet;
   final NativeFn<_CmdDart> rwkvRows;
   final NativeFn<_CmdDart> rwkvLogTail;
   final NativeFn<_HistDart> statProjection;
@@ -1213,39 +1231,52 @@ final class SrsCore {
   // 都在读连接上一个读事务里执行（只看已提交的行，不挡写连接），布局见 native/fushi_fsrs/src/store/
   // projections.rs；解包在 fushi_engine `srs_projections.dart`。调用方放后台 isolate。
 
-  /// 优化器训练集：[lineages] 每项是一张卡的血统，[cardIds] 是它们的 53 位数字 id；[algorithm] 0 fsrs6 /
-  /// 1 fsrs7 / 2 rwkv。[profile] 同 [historyStates]。
-  Uint8List optimizerItems(
-    List<List<String>> lineages,
-    List<int> cardIds, {
-    required int algorithm,
+  /// 选出一份 FSRS 训练集，留在原生侧、只交回句柄（`ffsrs_store_training_set`）：[deckIds] 这些牌组里的可见卡（子牌组由
+  /// 调用方展开），或者指定的 [cardIds]，两者给一个。[samples] = 连校准图的条目列一起给。取到的句柄归调用方释放。
+  ///
+  /// [cancelAddress] 是取消标志（int32）的地址，0 = 不能取消；取消了抛 [SrsFsrsException]（isCancelled）。
+  NativeSrsTrainingSet trainingSet({
+    required String profile,
+    List<String>? deckIds,
+    List<String>? cardIds,
+    required SrsAlgorithm algorithm,
     required int utcOffsetMin,
     required int rolloverHour,
-    String? profile,
-  }) => _command(_b.optimizerItems.fn, _lineagePage(lineages, profile), <int>[
-    lineages.length,
-    algorithm,
-    utcOffsetMin,
-    rolloverHour,
-    ...cardIds,
-  ]);
-
-  /// 复习统计页校准图的训练集：与 [optimizerItems] 同一布局，末尾按列接每个条目的时刻 / 日志数字 ID / 间隔天数 /
-  /// 卡数字 id / 记住（`ffsrs_store_calibration_items`）。参数同 [optimizerItems]。
-  Uint8List calibrationItems(
-    List<List<String>> lineages,
-    List<int> cardIds, {
-    required int algorithm,
-    required int utcOffsetMin,
-    required int rolloverHour,
-    String? profile,
-  }) => _command(_b.calibrationItems.fn, _lineagePage(lineages, profile), <int>[
-    lineages.length,
-    algorithm,
-    utcOffsetMin,
-    rolloverHour,
-    ...cardIds,
-  ]);
+    bool samples = false,
+    int cancelAddress = 0,
+  }) => using((Arena arena) {
+    final Uint8List request = utf8.encode(
+      jsonEncode(<String, Object?>{
+        'profile': profile,
+        'decks': ?deckIds,
+        'cards': ?cardIds,
+        'algorithm': algorithm.memoryAlgorithm.wire,
+        'utcOffsetMin': utcOffsetMin,
+        'rolloverHour': rolloverHour,
+        'samples': samples,
+      }),
+    );
+    final ffi.Pointer<ffi.Pointer<ffi.Void>> out = arena()..value = ffi.nullptr;
+    final ffi.Pointer<ffi.Pointer<ffi.Char>> err = arena()..value = ffi.nullptr;
+    try {
+      _check(
+        _b,
+        _b.trainingSet.fn(
+          _h,
+          _copy(arena, request),
+          request.length,
+          ffi.Pointer<ffi.Int32>.fromAddress(cancelAddress),
+          out,
+          err,
+        ),
+        err,
+      );
+    } on SrsCoreException catch (e) {
+      if (e.message == 'cancelled') throw const SrsFsrsException('cancelled');
+      rethrow;
+    }
+    return NativeSrsTrainingSet.adopt(_b._fsrs, out.value.address);
+  });
 
   /// RWKV 逐卡的保留评分行与摘要（[ids] 每卡 4 个：卡 / 笔记 / 牌组 / 预设）。[profile] 同 [historyStates]。
   Uint8List rwkvCards(

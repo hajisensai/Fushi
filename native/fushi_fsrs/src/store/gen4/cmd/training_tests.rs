@@ -12,14 +12,15 @@ use serde_json::{Value, json};
 use super::preview::{NOTE_SQL, preview};
 use super::tests::{N1, N2, N3, N4, Pair, T0, card, library, on_p3};
 use super::training::{
-    COUNT_SINCE_SQL, COUNT_SQL, SCAN_SQL, TAIL_SQL, calibration_items, history_states,
-    optimizer_items, rwkv_cards, rwkv_log_tail, rwkv_replay, stat_projection,
+    COUNT_SINCE_SQL, COUNT_SQL, DECK_CARDS_SQL, SCAN_SQL, TAIL_SQL, TrainingScope, history_states,
+    rwkv_cards, rwkv_log_tail, rwkv_replay, stat_projection, training_set,
 };
 use crate::gen4::op::tests::id;
 use crate::gen4::op::{Body4, Log4};
 use crate::projection::{Alg, Day};
 use crate::store::gen4::cache::{CARD_LOGS_SQL, LOG_REP_SQL};
 use crate::store::gen4::derive::{Ref, SEQ_BASE, SEQ_LAST_SQL};
+use crate::store::gen4::training_logs::WIN_LOGS_SQL;
 use crate::store::gen4::truth::Truth;
 use crate::store::projections::{self, RwkvRange};
 use crate::store::sync2::config::default_deck_id;
@@ -228,22 +229,20 @@ fn training_sets_and_rwkv_cards_match_protocol_3() {
     let t = Truth::new(&p.g4);
     let w = d.core.writer().unwrap();
     let groups = seeds();
-    let card_ids: Vec<i64> = (1..=groups.len() as i64).collect();
+    let card_ids: Vec<i64> = groups
+        .iter()
+        .map(|g| crate::store::schema::anki_numeric_id(&g[0]))
+        .collect();
     let rwkv_ids: Vec<i64> = (1..=4 * groups.len() as i64).collect();
+    let scope = TrainingScope::Cards(groups.iter().map(|g| g[0].clone()).collect());
     for alg in [Alg::Fsrs6, Alg::Fsrs7] {
-        let (old_opt, old_cal) = on_p3(&w, &p.cfg, |c| {
+        let old = on_p3(&w, &p.cfg, |c| {
             let (g, logs) = projections::training_groups_on(c, &groups).unwrap();
-            (
-                projections::optimizer_items_of(&g, &logs, &card_ids, alg, &D).unwrap(),
-                projections::calibration_items_of(&g, &logs, &card_ids, alg, &D).unwrap(),
-            )
+            projections::training_set_of(&g, &logs, &card_ids, alg, &D, true, &|| Ok(())).unwrap()
         });
-        let opt = optimizer_items(&t, p.col, &groups, &card_ids, alg, &D).unwrap();
-        assert_eq!(old_opt, opt, "optimizer {alg:?}");
-        // 有条目可比（头段第三个字 = n_items）。
-        assert!(i64::from_le_bytes(opt[16..24].try_into().unwrap()) > 0);
-        let cal = calibration_items(&t, p.col, &groups, &card_ids, alg, &D).unwrap();
-        assert_eq!(old_cal, cal, "calibration {alg:?}");
+        let new = training_set(&t, p.col, &scope, alg, &D, true, &|| Ok(())).unwrap();
+        assert!(!new.item_cards.is_empty());
+        assert_eq!(old, new, "{alg:?}");
     }
     let old = on_p3(&w, &p.cfg, |c| {
         let (g, logs) = projections::training_groups_on(c, &groups).unwrap();
@@ -252,7 +251,6 @@ fn training_sets_and_rwkv_cards_match_protocol_3() {
     assert_eq!(old, rwkv_cards(&t, p.col, &groups, &rwkv_ids, &D).unwrap());
     assert!(p.g4.is_autocommit());
     // 参数个数不对：报错，不留事务。
-    assert!(optimizer_items(&t, p.col, &groups, &card_ids[1..], Alg::Fsrs6, &D).is_err());
     assert!(rwkv_cards(&t, p.col, &groups, &card_ids, &D).is_err());
     assert!(p.g4.is_autocommit());
 }
@@ -426,6 +424,18 @@ fn fingerprint_tail_and_scan_statements_use_the_arrival_order() {
             "{q}: {steps:?}"
         );
     }
+    // 训练集：一个牌组的卡按 (col, deck_id) 走索引；整集合的有效日志沿 `log_ix` 主键顺序扫一遍，都不建临时表。
+    let steps = plan(DECK_CARDS_SQL);
+    assert!(
+        steps.iter().any(|s| s.starts_with("SEARCH cards USING")
+            && s.contains("INDEX")
+            && s.contains("(col=? AND deck_id=?")),
+        "{DECK_CARDS_SQL}: {steps:?}"
+    );
+    assert_eq!(
+        plan(WIN_LOGS_SQL),
+        ["SEARCH log_ix USING PRIMARY KEY (col=?)"]
+    );
     let steps = plan(NOTE_SQL);
     assert!(
         steps

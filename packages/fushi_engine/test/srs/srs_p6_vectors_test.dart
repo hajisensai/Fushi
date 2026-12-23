@@ -123,7 +123,7 @@ void main() {
     expect(items, greaterThan(200));
   });
 
-  test('优化器训练集（ffsrs_store_optimizer_items）与旧 Dart 实现逐条一致', () {
+  test('优化器训练集（ffsrs_store_training_set）与旧 Dart 实现逐条一致', () {
     int checked = 0;
     for (int i = 0; i < vectors.length; i++) {
       final SrsDayContext day = _day(vectors[i]);
@@ -133,18 +133,15 @@ void main() {
         SrsAlgorithm.fsrs6,
         SrsAlgorithm.fsrs7,
       ]) {
-        final SrsTrainingSet set = SrsTrainingSet(
-          core.optimizerItems(
-            <List<String>>[
-              for (final int i in group) <String>['v$i'],
-            ],
-            group,
-            algorithm: srsProjectionAlgorithmCode(alg),
-            utcOffsetMin: day.utcOffsetMin,
-            rolloverHour: day.rolloverHour,
-            profile: 'p$i',
-          ),
+        final NativeSrsTrainingSet native = core.trainingSet(
+          profile: 'p$i',
+          cardIds: <String>[for (final int i in group) 'v$i'],
+          algorithm: alg,
+          utcOffsetMin: day.utcOffsetMin,
+          rolloverHour: day.rolloverHour,
         );
+        final SrsPackedTrainingSet fsrs = native.packed();
+        native.dispose();
         // 旧实现：逐卡 (时刻, 前缀长度)，全部按时刻稳定排序。
         final List<(int, int, int)> expected = <(int, int, int)>[];
         for (final int i in group) {
@@ -162,14 +159,12 @@ void main() {
                 final int c = expected[a].$1.compareTo(expected[b].$1);
                 return c != 0 ? c : a.compareTo(b);
               });
-        expect(set.itemCount, expected.length);
-        final SrsFsrsTrainingSet fsrs = set.fsrs;
         expect(fsrs.length, expected.length);
         for (int k = 0; k < order.length; k++) {
           final (int _, int card, int len) = expected[order[k]];
           expect(
             fsrs.cardIds![fsrs.itemCards[k]],
-            card,
+            SrsIds.ankiNumericIds(<String>['v$card']).single,
             reason: '${alg.wire} item $k',
           );
           final List<SrsFsrsReview> item = fsrs.item(k);

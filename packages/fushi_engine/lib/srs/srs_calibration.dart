@@ -3,7 +3,7 @@
 /// 移植自 JSchoreels/Anki-Search-Stats-Extended @ 526a4f9（kuma3-anki-app 把同一份页面搬上 AnkiDroid）。分箱、
 /// 自助法区间、UM+ 的数学在 Rust（native/fushi_fsrs/src/calibration.rs），这里只编排：
 ///
-/// 1. 每个参数组一份训练集（[SrsDbStore.calibrationItems]），后台 isolate 里做**时间序列切分的留出预测**
+/// 1. 每个参数组一份训练集（[SrsDbStore.trainingSet]，留在原生侧），后台 isolate 里做**时间序列切分的留出预测**
 ///    （[FfiFsrsEngine.predictTimeSeries]）：第 k 段只用之前的复习训练参数，预测的那些复习 FSRS 没见过——
 ///    这才是诚实的校准（拿全量训练出的参数去「预测」训练集本身，曲线会好看得失真）；
 /// 2. RWKV：临时 runtime 把全部保留评分从头回放一遍，记下每条作答前的 R（[srsRwkvReplayPredictions]）。RWKV 是
@@ -104,38 +104,39 @@ Future<SrsCalibrationData> srsCalibrationData(
     for (final SrsDeckView d in tree.decks)
       tree.paramsOwner(d.id).id: tree.paramsOwner(d.id),
   };
-  final List<(SrsCalibrationItems, Float32List)> parts =
-      <(SrsCalibrationItems, Float32List)>[];
+  final List<(SrsTrainingSamples, Float32List)> parts =
+      <(SrsTrainingSamples, Float32List)>[];
   final List<String> ownerIds = owners.keys.toList()..sort();
   for (int o = 0; o < ownerIds.length; o++) {
     final SrsDeckView owner = owners[ownerIds[o]]!;
-    final List<String> cards = await store.cardIdsInDecks(
+    final SrsAlgorithm algorithm = owner.localAlgorithm.memoryAlgorithm;
+    final NativeSrsTrainingSet items = await store.trainingSet(
       tree.paramsScope(owner.id).toSet(),
-    );
-    if (cards.isEmpty) continue;
-    final SrsCalibrationItems items = await store.calibrationItems(
-      cards,
-      algorithm: owner.localAlgorithm.memoryAlgorithm,
+      algorithm: algorithm,
       day: day,
+      samples: true,
+      control: control,
     );
-    if (items.length == 0) continue;
-    if (control?.cancelled ?? false) {
-      throw const SrsFsrsException('cancelled');
+    try {
+      if (items.length == 0) continue;
+      parts.add(
+        await _predictInIsolate(
+          items,
+          algorithm,
+          fsrsLibraryPath,
+          control,
+          onProgress == null
+              ? null
+              : (int done, int total) => onProgress(
+                  SrsCalibrationPhase.fsrs,
+                  o * 1000 + (total == 0 ? 0 : done * 1000 ~/ total),
+                  ownerIds.length * 1000,
+                ),
+        ),
+      );
+    } finally {
+      items.dispose();
     }
-    final Float32List fsrs = await _predictInIsolate(
-      items.training,
-      owner.localAlgorithm.memoryAlgorithm,
-      fsrsLibraryPath,
-      control,
-      onProgress == null
-          ? null
-          : (int done, int total) => onProgress(
-              SrsCalibrationPhase.fsrs,
-              o * 1000 + (total == 0 ? 0 : done * 1000 ~/ total),
-              ownerIds.length * 1000,
-            ),
-    );
-    parts.add((items, fsrs));
   }
   final SrsRwkvPredictions? rw = rwkv == null || !rwkv.models.isReady
       ? null
@@ -151,12 +152,12 @@ Future<SrsCalibrationData> srsCalibrationData(
 }
 
 SrsCalibrationData _concat(
-  List<(SrsCalibrationItems, Float32List)> parts,
+  List<(SrsTrainingSamples, Float32List)> parts,
   SrsRwkvPredictions? rwkv,
 ) {
   final int n = parts.fold<int>(
     0,
-    (int s, (SrsCalibrationItems, Float32List) p) => s + p.$1.length,
+    (int s, (SrsTrainingSamples, Float32List) p) => s + p.$2.length,
   );
   final Int64List cards = Int64List(n);
   final Int64List tags = Int64List(n);
@@ -165,8 +166,8 @@ SrsCalibrationData _concat(
   final Int64List actual = Int64List(n);
   final Float32List fsrs = Float32List(n);
   int at = 0;
-  for (final (SrsCalibrationItems items, Float32List pred) in parts) {
-    final int end = at + items.length;
+  for (final (SrsTrainingSamples items, Float32List pred) in parts) {
+    final int end = at + pred.length;
     cards.setRange(at, end, items.cards);
     tags.setRange(at, end, items.tags);
     ats.setRange(at, end, items.ats);
@@ -187,9 +188,9 @@ SrsCalibrationData _concat(
   );
 }
 
-/// 留出预测在后台 isolate 里跑（参数训练要几秒到几分钟），取消 / 进度经原生内存共享。
-Future<Float32List> _predictInIsolate(
-  SrsTrainingSet items,
+/// 留出预测在后台 isolate 里跑（参数训练要几秒到几分钟），取消 / 进度经原生内存共享。交回条目列与预测（各列等长）。
+Future<(SrsTrainingSamples, Float32List)> _predictInIsolate(
+  NativeSrsTrainingSet items,
   SrsAlgorithm algorithm,
   String? libraryPath,
   NativeSrsOptimizerControl? outer,
@@ -204,7 +205,7 @@ Future<Float32List> _predictInIsolate(
     onProgress?.call(done, total);
   });
   try {
-    return await runIsolateWithRoots<Float32List>(
+    return await runIsolateWithRoots<(SrsTrainingSamples, Float32List)>(
       _predictBody(
         items,
         algorithm,
@@ -221,8 +222,8 @@ Future<Float32List> _predictInIsolate(
 }
 
 /// 后台 isolate 的入口（顶层函数：只捕获可跨 isolate 发送的值）。
-Float32List Function() _predictBody(
-  SrsTrainingSet items,
+(SrsTrainingSamples, Float32List) Function() _predictBody(
+  NativeSrsTrainingSet items,
   SrsAlgorithm algorithm,
   String? libraryPath,
   int cancelAddress,
@@ -230,18 +231,17 @@ Float32List Function() _predictBody(
 ) => () {
   final FfiFsrsEngine engine = FfiFsrsEngine.create(libraryPath: libraryPath);
   // 条目太少切不出一段（每段至少一条）：没有留出预测。
-  if (items.itemCount < 6) {
-    return Float32List(items.itemCount)
-      ..fillRange(0, items.itemCount, double.nan);
-  }
-  return engine.predictTimeSeries(
-    algorithm: algorithm,
-    items: items.fsrs,
-    control: NativeSrsOptimizerControl.fromAddress(
-      cancelAddress: cancelAddress,
-      progressAddress: progressAddress,
-    ),
-  );
+  final Float32List predictions = items.length < 6
+      ? (Float32List(items.length)..fillRange(0, items.length, double.nan))
+      : engine.predictTimeSeries(
+          algorithm: algorithm,
+          items: items,
+          control: NativeSrsOptimizerControl.fromAddress(
+            cancelAddress: cancelAddress,
+            progressAddress: progressAddress,
+          ),
+        );
+  return (items.samples(), predictions);
 };
 
 /// RWKV 回放预测：每条保留评分作答前的 R 与它的日志数字 id。

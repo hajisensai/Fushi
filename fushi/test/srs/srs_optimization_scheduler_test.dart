@@ -7,6 +7,7 @@ import 'package:fushi_engine/srs/srs_optimization_scheduler.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:fushi_engine/srs/srs_op_ledger.dart';
 import 'package:fushi_engine/srs/srs_optimizer.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 
@@ -116,6 +117,7 @@ void main() {
     );
     expect(input, isNotNull);
     expect(input!.reviewCount, greaterThan(0));
+    input.dispose();
   });
 
   test('不空闲（在复习页 / 后台）：不跑、不建任务', () async {
@@ -188,6 +190,60 @@ void main() {
     expect(r.applied, isEmpty);
     expect(await paramSet(), isNull);
     expect(s.isRunning, isFalse);
+  });
+
+  int trainingSets() =>
+      SrsOpLedger.debugWindow()['core:training_set']?.count ?? 0;
+
+  test('自动优化关着：检查了牌组，但不去选训练集；「立即优化」照常', () async {
+    await store.editFields(
+      SrsEntityKind.deck,
+      store.defaultDeckId,
+      <String, Object?>{SrsFieldKeys.deckAutoOptimize: false},
+    );
+    final _InlineJob job = _InlineJob();
+    final SrsOptimizationScheduler s = make(job: () => job);
+    addTearDown(s.dispose);
+    SrsOpLedger.reset();
+    final SrsOptimizationRound? r = await s.maybeRun();
+    expect(r!.checkedDecks, contains(store.defaultDeckId));
+    expect(trainingSets(), 0);
+    await s.runNow(onlyDeckId: store.defaultDeckId, force: true);
+    expect(job.runs, 1);
+    // 一轮一个牌组只选一次；交回主 isolate 的只有句柄。
+    expect(trainingSets(), 1);
+    expect(SrsOpLedger.debugWindow()['core:training_set']!.bytes, 0);
+  });
+
+  test('选训练集期间取消：停在内核里，不建任务、不写参数，下一轮照常', () async {
+    int jobs = 0;
+    late final SrsOptimizationScheduler s;
+    bool cancelNow = true;
+    s = make(
+      job: () {
+        jobs++;
+        return _InlineJob();
+      },
+      // 这里返回之后紧接着就是选训练集。
+      canRun: () {
+        if (s.isRunning && cancelNow) s.cancel();
+        return true;
+      },
+    );
+    addTearDown(s.dispose);
+    final SrsOptimizationRound? r = await s.runNow(
+      onlyDeckId: store.defaultDeckId,
+    );
+    expect(r!.cancelled, isTrue);
+    expect(r.checkedDecks, isEmpty);
+    expect(jobs, 0);
+    expect(await paramSet(), isNull);
+    cancelNow = false;
+    final SrsOptimizationRound? next = await s.runNow(
+      onlyDeckId: store.defaultDeckId,
+      force: true,
+    );
+    expect(next!.applied, hasLength(1));
   });
 
   test('升级 fsrs-rs 后：旧 rev 的参数组照常优化，写回新 rev', () async {

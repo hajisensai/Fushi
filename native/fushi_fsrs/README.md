@@ -10,12 +10,14 @@ Fushi SRS（间隔重复）的排程内核：[fsrs-rs](https://github.com/open-s
 | 符号 | 作用 |
 |---|---|
 | `ffsrs_call(const char*) -> char*` | 请求 JSON → 响应 JSON，按 `op` 分派（见下） |
-| `ffsrs_fit(const char* req, const u8* ratings, const float* delta_days, usize n_reviews, const u32* card_offsets, const i64* card_ids, usize n_cards, const u32* item_cards, const u32* item_lengths, usize n_items, AtomicI32* cancel, AtomicI64* progress[2]) -> char*` | 参数优化 / 评估，阻塞；`req` 是 `{"op","algorithm","params"?}`（op：`compute_parameters` / `evaluate` / `evaluate_tss`）；训练集打包传（见下）；`card_ids` 可空，只给参数优化用；`cancel` 写非 0 即取消，`progress` 持续写 `[已处理, 总数]`，两者可空 |
+| `ffsrs_fit(const char* req, const TrainingSet* set, AtomicI32* cancel, AtomicI64* progress[2]) -> char*` | 参数优化 / 评估，阻塞；`req` 是 `{"op","algorithm","params"?}`（op：`compute_parameters` / `evaluate` / `evaluate_tss`）；`set` 是训练集句柄（见下）；`cancel` 写非 0 即取消，`progress` 持续写 `[已处理, 总数]`，两者可空 |
+| `ffsrs_training_set_new(const u8* ratings, const float* delta_days, usize n_reviews, const u32* card_offsets, const i64* card_ids, usize n_cards, const u32* item_cards, const u32* item_lengths, usize n_items, char** err) -> TrainingSet*` / `ffsrs_training_set_free(TrainingSet*)` | 用现成的列建训练集句柄（拷贝并校验，`card_ids` 可空，不合法返回 NULL 并写 `err`）/ 释放（`src/training_set.rs`）。生产路径的训练集由 `ffsrs_store_training_set` 选出 |
+| `ffsrs_training_set_view(const TrainingSet*, usize counts[4], usize columns[11])` | 借出条数与各列指针（校准条目列、测试与诊断用） |
 | `ffsrs_retrievability_batch(const char* model, const float* s, const float* d, const float* sf, const float* elapsed, usize n, float* out) -> char*` | 同一组参数下批量算可提取度（统计页）：`model` 是 `{"algorithm","params"}`，四个输入数组与 `out` 长度均为 `n`，`sf` 可空（取 `s`）；返回 `{"ok":n}` / `{"error"}`，结果与逐张调 `retrievability` op 逐位一致 |
 | `ffsrs_free_string(char*)` | 释放上面三个返回的串 |
 | `ffsrs_zstd_decompress(const u8*, usize, usize* out_len) -> u8*` | zstd 解码（.apkg 新格式），失败返回 NULL |
 | `ffsrs_free_bytes(u8*, usize)` | 释放解码缓冲区 |
-| `ffsrs_abi_version() -> i32` | ABI 版本（当前 15，见 `src/lib.rs` `ABI_VERSION`）；Dart 侧不一致即加载失败（抛 `NativeLibraryUnavailableError`） |
+| `ffsrs_abi_version() -> i32` | ABI 版本（当前 16，见 `src/lib.rs` `ABI_VERSION`）；Dart 侧不一致即加载失败（抛 `NativeLibraryUnavailableError`） |
 | `ffsrs_boot_time_ms() -> i64` | 自本次开机以来的毫秒，含睡眠、不受改系统时间影响（Linux / Android `CLOCK_BOOTTIME`、Apple `CLOCK_MONOTONIC`、Windows `GetTickCount64`；见 `src/boot_clock.rs`）；取不到返回 -1。SRS 可信时间按它推算 |
 | `ffsrs_search_corpus_new(const u8* text, usize, const u32* layout, usize, char** err) -> Corpus*` | Anki 搜索语料的结构：笔记类型 / 字段名 / 标签 / 牌组 / 模板名（UTF-8 拼接）与字段排布（u32 布局，见 `src/search.rs` `Corpus::new`），**不含字段值**；失败返回 NULL 并在 `err`（可空）写错误串。句柄内部带锁，可跨线程调用 |
 | `ffsrs_search_corpus_free(Corpus*)` | 释放语料（Dart 侧挂在 `NativeFinalizer` 上） |
@@ -35,8 +37,8 @@ Fushi SRS（间隔重复）的排程内核：[fsrs-rs](https://github.com/open-s
 | `ffsrs_store_exec` / `ffsrs_store_exec_batch` / `ffsrs_store_in_transaction` | Drift 执行器后端：写连接上执行语句（行页编码见 `src/store/rows.rs`）|
 | `ffsrs_store_read_concurrency` | Drift 事务外查询的并发上限（只读连接池上限，按核数算，`src/store/read_pool.rs`）|
 | `ffsrs_store_history_states(SrsCore*, const u8* groups, usize, usize n_groups, u8** out, usize*, char**) -> i32` | 缓存刷新：Rust 在写连接上直读日志 + 服务器时刻并选取（含事务里未提交的行），输出布局同 `ffsrs_history_states` |
-| `ffsrs_store_optimizer_items(SrsCore*, const u8* page, usize, const i64* args, usize, u8** out, usize*, char**) -> i32` | 优化器训练集（P6，`src/store/projections.rs`）：读连接上一个读事务里直读血统的日志 + 服务器时刻，选取、记忆状态输入、「时间不确定」过滤，输出列式训练集（序列 + 前缀条目，按评分时刻排序）。`page` 两列 `[下标, 文本]`（g ≥ 0 血统里的卡，-1 profile），`args = [n, alg, utcOffsetMin, rolloverHour, 卡数字 id × n]` |
-| `ffsrs_store_rwkv_rows` | RWKV 回放行（P6）：mode 0 逐卡（保留评分行、日志 ID、有效评分数、最后保留评分），mode 1 全量回放（本 profile 日志一条语句扫出，指纹与行同一快照，按评分时刻稳定排序，另报列卡之后才出现的「漏卡」）；签名同上，`args = [n, mode, utcOffsetMin, rolloverHour, since, 数字 id × 4n]` |
+| `ffsrs_store_training_set(SrsCore*, const u8* request, usize, const AtomicI32* cancel, TrainingSet** out, char** err) -> i32` | 从库里选出 FSRS 训练集，留在内核、交出句柄（`src/store/gen4/cmd/training.rs`、`training_logs.rs`）：请求 JSON `{"profile","decks"\|"cards","algorithm","utcOffsetMin","rolloverHour","samples"?}`；一个读快照里取卡、前身、日志，选取与过滤规则在 `src/projection.rs`；`samples` 连校准图的条目列一起给；`cancel` 写非 0 即在下一个批次边界停下报 `cancelled` |
+| `ffsrs_store_rwkv_rows` | RWKV 回放行（P6）：mode 0 逐卡（保留评分行、日志 ID、有效评分数、最后保留评分），mode 1 全量回放（本 profile 日志一条语句扫出，指纹与行同一快照，按评分时刻稳定排序，另报列卡之后才出现的「漏卡」）；`(SrsCore*, const u8* page, usize, const i64* args, usize, u8** out, usize*, char**) -> i32`，`page` 两列 `[下标, 文本]`（g ≥ 0 血统里的卡，-1 profile），`args = [n, mode, utcOffsetMin, rolloverHour, since, 数字 id × 4n]` |
 | `ffsrs_store_rwkv_log_tail` | RWKV 对齐：本 profile 日志的 (行数, 最大 rowid, since 之后的行数)，可选连同这些新行（id / 卡 / kind（review / undo / 其它）/ 撤销目标 / 时刻）；签名同上，`args = [since, with_rows, incremental?]`，incremental 时只数 since 之后的行（O(新增)） |
 | `ffsrs_store_stat_projection` | 有效复习投影（`srs_stat_reviews` 的行）：写连接直读日志，一批归属组（归属卡 + 归它的前身卡）一次调用，按合并历史投影，回 9 列行页 |
 | `ffsrs_store_snapshot(SrsCore*, const u8* path, usize, i32 strip_device_local, char**) -> i32` | 备份快照（`VACUUM INTO`，可清空设备本地表）|
@@ -48,10 +50,10 @@ Fushi SRS（间隔重复）的排程内核：[fsrs-rs](https://github.com/open-s
 排程（四个评分的下一状态与间隔）、由历史重建记忆状态、SM-2 起点换算不在这里：由内核的确定性 FSRS
 （`src/sync2/fsrs_det.rs`）在作答 / 回放里算，与 fsrs-rs 的对拍也在那个文件的单元测试里。
 
-`ffsrs_fit` 的训练集（BUG-3745）：每张卡只传一份完整历史（`ratings` / `delta_days` 按 `card_offsets`
-切段，长 `n_cards + 1`），外加按评分时刻排好序的条目 `(item_cards[i], item_lengths[i])` = 卡
-`item_cards[i]` 的前 `item_lengths[i]` 次评分。fsrs-rs 的 API 收每条自带前缀的 `Vec<FSRSItem>`，前缀在
-Rust 里展开：过边界与 Dart 侧都是 O(总评分数)，展开后的 O(Σ 前缀长度)（每条评分 8 字节）只在本次调用
+`ffsrs_fit` 的训练集（BUG-3745、`src/training_set.rs`）：每张卡只有一份完整历史（`ratings` / `delta_days` 按
+`card_offsets` 切段，长 `n_cards + 1`），外加按评分时刻排好序的条目 `(item_cards[i], item_lengths[i])` = 卡
+`item_cards[i]` 的前 `item_lengths[i]` 次评分。它留在内核里，Dart 只拿句柄与条数，不过边界。fsrs-rs 的 API 收每条自带
+前缀的 `Vec<FSRSItem>`，前缀在拟合时展开：展开后的 O(Σ 前缀长度)（每条评分 8 字节）只在本次调用
 期间存在；fsrs-rs 内部 FSRS-6 训练 / 两种评估仍逐条前缀计算，这部分计算量仍是 O(Σ 前缀长度)。
 取消后返回 `{"error":"cancelled"}`。
 

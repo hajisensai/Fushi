@@ -2215,6 +2215,8 @@ pub(crate) mod cost {
         pub(crate) static VALUE_READS: Cell<u64> = const { Cell::new(0) };
         /// 别名闸查索引问「实体出现过没有」的次数（`alias.rs` `entity_observed`）。
         pub(crate) static OBSERVED_QUERIES: Cell<u64> = const { Cell::new(0) };
+        /// 把一条日志操作拼成投影行 JSON（`cache.rs` `log_in`）的次数。
+        pub(crate) static LOG_ROWS: Cell<u64> = const { Cell::new(0) };
     }
 
     pub(crate) fn bump(c: &'static LocalKey<Cell<u64>>) {

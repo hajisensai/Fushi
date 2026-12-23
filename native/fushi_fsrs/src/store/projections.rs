@@ -16,6 +16,7 @@ use super::SrsCore;
 use super::slim;
 use crate::history::{Kind, Log, NONE_I64, Origin, Outcome, RType, StoredLog, parse_stored};
 use crate::projection::{self, Alg, Day, EffLog, MemAlg, RWKV_ROW, RwkvIds};
+use crate::training_set::TrainingSet;
 
 /// [SrsCore::rwkv_replay] 取哪些行（见那里）。
 #[derive(Clone, Copy, Debug, Default)]
@@ -98,14 +99,39 @@ struct ScanLog {
     alg_rwkv: bool,
 }
 
+/// 收进 [LogsByCard] 的一条日志：选取规则与投影要的全部字段（可空的整数照原样给）。
+pub(crate) struct LogFacts<'a> {
+    pub(crate) id: ScanId,
+    pub(crate) order_id: Option<ScanId>,
+    pub(crate) revokes: Option<ScanId>,
+    pub(crate) writer: &'a str,
+    pub(crate) physical: i64,
+    pub(crate) counter: i64,
+    pub(crate) server_time: Option<i64>,
+    pub(crate) anki_id: Option<i64>,
+    pub(crate) at: i64,
+    pub(crate) rating: Option<i64>,
+    pub(crate) dur: i64,
+    pub(crate) utc_off: i64,
+    pub(crate) has_result: bool,
+    pub(crate) res: Option<Outcome>,
+    pub(crate) kind: Kind,
+    pub(crate) origin: Origin,
+    pub(crate) rtype: RType,
+    pub(crate) mem_alg: MemAlg,
+    pub(crate) ts_wall: bool,
+    pub(crate) restore: bool,
+    pub(crate) alg_rwkv: bool,
+}
+
 /// 日志 ID：规范小写带连字符的 UUID 存成 16 字节（还原成文本逐字节相同，`ids::pack` / `ids::unpack`），别的原样。
-enum ScanId {
+pub(crate) enum ScanId {
     Uuid([u8; 16]),
     Text(Box<str>),
 }
 
 impl ScanId {
-    fn of(s: &str) -> Self {
+    pub(crate) fn of(s: &str) -> Self {
         match super::ids::pack(s) {
             Some(b) => ScanId::Uuid(b),
             None => ScanId::Text(s.into()),
@@ -225,11 +251,43 @@ impl LogsByCard {
         stored: StoredLog<'_>,
     ) -> Result<(), String> {
         let (log, res, extra) = parse_stored(stored)?;
-        let writer = match self.writer_ix.get(&*log.writer) {
+        self.insert(
+            card,
+            rowid,
+            LogFacts {
+                id: ScanId::of(&log.id),
+                order_id: log.order_id.as_deref().map(ScanId::of),
+                revokes: log.revokes.as_deref().map(ScanId::of),
+                writer: &log.writer,
+                physical: log.physical,
+                counter: log.counter,
+                server_time: log.server_time,
+                anki_id: log.anki_id,
+                at: log.occurred_at,
+                rating: log.rating,
+                dur: extra.dur,
+                utc_off: extra.utc_off,
+                has_result: log.has_result,
+                res,
+                kind: log.kind,
+                origin: log.origin,
+                rtype: extra.rtype,
+                mem_alg: MemAlg::of(extra.mem_alg),
+                ts_wall: extra.ts_wall,
+                restore: extra.restore,
+                alg_rwkv: extra.alg_rwkv,
+            },
+        );
+        Ok(())
+    }
+
+    /// 收下一条已经解好的日志（[LogsByCard::push] 解落库 JSON；新代的训练集直读从操作体直接给，`gen4/training_logs.rs`）。
+    pub(crate) fn insert(&mut self, card: String, rowid: i64, f: LogFacts<'_>) {
+        let writer = match self.writer_ix.get(f.writer) {
             Some(&w) => w,
             None => {
                 let w = self.writers.len() as u32;
-                let name: Box<str> = log.writer.as_ref().into();
+                let name: Box<str> = f.writer.into();
                 self.writers.push(name.clone());
                 self.writer_ix.insert(name, w);
                 w
@@ -237,31 +295,42 @@ impl LogsByCard {
         };
         let scan = ScanLog {
             rowid,
-            id: ScanId::of(&log.id),
-            order_id: log.order_id.as_deref().map(ScanId::of),
-            revokes: log.revokes.as_deref().map(ScanId::of),
+            id: f.id,
+            order_id: f.order_id,
+            revokes: f.revokes,
             writer,
-            physical: log.physical,
-            counter: log.counter,
-            server_time: none_of(log.server_time),
-            anki_id: none_of(log.anki_id),
-            at: log.occurred_at,
-            rating: none_of(log.rating),
-            dur: extra.dur,
-            utc_off: extra.utc_off,
-            res: res.map(ScanOutcome::of),
-            kind: log.kind,
-            origin: log.origin,
-            rtype: extra.rtype,
-            mem_alg: MemAlg::of(extra.mem_alg),
-            rating_type: log.rating_type,
-            has_result: log.has_result,
-            ts_wall: extra.ts_wall,
-            restore: extra.restore,
-            alg_rwkv: extra.alg_rwkv,
+            physical: f.physical,
+            counter: f.counter,
+            server_time: none_of(f.server_time),
+            anki_id: none_of(f.anki_id),
+            at: f.at,
+            rating: none_of(f.rating),
+            dur: f.dur,
+            utc_off: f.utc_off,
+            res: f.res.map(ScanOutcome::of),
+            kind: f.kind,
+            origin: f.origin,
+            rtype: f.rtype,
+            mem_alg: f.mem_alg,
+            rating_type: f.rtype.is_rating(),
+            has_result: f.has_result,
+            ts_wall: f.ts_wall,
+            restore: f.restore,
+            alg_rwkv: f.alg_rwkv,
         };
         self.by_card.entry(card).or_default().push(scan);
-        Ok(())
+    }
+
+    /// 丢掉一张卡已经收下的日志（改用重放写回的那一份之前）。
+    pub(crate) fn forget(&mut self, card: &str) {
+        self.by_card.remove(card);
+    }
+
+    /// 各卡的日志排成 (发生时刻, rowid)：不按这个次序收进来的调用方收完调一次。
+    pub(crate) fn sort(&mut self) {
+        for v in self.by_card.values_mut() {
+            v.sort_by_key(|l| (l.at, l.rowid));
+        }
     }
 
     /// 血统 [lineage] 的最后一条 RWKV 保留评分（[projection::rwkv_kept] 的最后一条，与 [rwkv_cards_of] 摘要里的同一条）：
@@ -367,10 +436,6 @@ fn push_i64(out: &mut Vec<u8>, v: i64) {
     out.extend_from_slice(&v.to_le_bytes());
 }
 
-fn push_f64(out: &mut Vec<u8>, v: f64) {
-    out.extend_from_slice(&v.to_le_bytes());
-}
-
 /// 串表：`[u32 偏移 × (n + 1)][UTF-8]`。
 fn push_strings<'s>(out: &mut Vec<u8>, strings: impl Iterator<Item = &'s str>) {
     let mut body = String::new();
@@ -383,55 +448,6 @@ fn push_strings<'s>(out: &mut Vec<u8>, strings: impl Iterator<Item = &'s str>) {
         out.extend_from_slice(&o.to_le_bytes());
     }
     out.extend_from_slice(body.as_bytes());
-}
-
-/// 优化器 / 校准共用的训练集输出列（小端，全 8 字节字）。序列 = 一张进训练集的卡的完整评审，
-/// `seq_start` 是 CSR 式偏移（首位 0），`ratings` / `deltas` 按序列拼接。
-struct TrainingColumns {
-    seq_start: Vec<i64>,
-    seq_card: Vec<i64>,
-    ratings: Vec<i64>,
-    deltas: Vec<f64>,
-}
-
-impl TrainingColumns {
-    fn new() -> Self {
-        Self {
-            seq_start: vec![0],
-            seq_card: Vec::new(),
-            ratings: Vec::new(),
-            deltas: Vec::new(),
-        }
-    }
-
-    /// 收一张卡的完整评审，返回分配给它的序列号。
-    fn push_card(&mut self, card_id: i64, reviews: &[(i64, f64)]) -> i64 {
-        let seq = self.seq_card.len() as i64;
-        self.seq_card.push(card_id);
-        for (r, d) in reviews {
-            self.ratings.push(*r);
-            self.deltas.push(*d);
-        }
-        self.seq_start.push(self.ratings.len() as i64);
-        seq
-    }
-
-    /// 头段之后的字节容量估算：3 个计数 + `extra_words` 个条目列，全按 8 字节字。
-    fn capacity(&self, extra_words: usize) -> usize {
-        24 + (self.seq_start.len() + self.seq_card.len() + 2 * self.ratings.len() + extra_words) * 8
-    }
-
-    /// 头段打包：`[n_seq, n_reviews, n_items]`、`seq_start × (n_seq + 1)`、`seq_card × n_seq`、
-    /// `rating × n_reviews`、`delta(f64) × n_reviews`；条目列由调用方按自己的布局接在后面。
-    fn pack_prefix(&self, out: &mut Vec<u8>, n_items: usize) {
-        push_i64(out, self.seq_card.len() as i64);
-        push_i64(out, self.ratings.len() as i64);
-        push_i64(out, n_items as i64);
-        self.seq_start.iter().for_each(|&v| push_i64(out, v));
-        self.seq_card.iter().for_each(|&v| push_i64(out, v));
-        self.ratings.iter().for_each(|&v| push_i64(out, v));
-        self.deltas.iter().for_each(|&v| push_f64(out, v));
-    }
 }
 
 impl SrsCore {
@@ -460,42 +476,19 @@ impl SrsCore {
         self.read_snapshot(|r| training_groups_on(r, groups))
     }
 
-    /// 优化器训练集（`srsPrepareOptimization`）：`groups[g]` 是一张卡（调用方只给卡自己即可，全部前身由
-    /// [expand_lineages] 在同一个快照里补齐），`card_ids[g]` 是它的 53 位数字 id。
-    ///
-    /// 输出（小端，全部 8 字节字）：`[n_seq, n_reviews, n_items]`、`seq_start × (n_seq + 1)`、`seq_card × n_seq`、
-    /// `rating × n_reviews`、`delta(f64) × n_reviews`、`(seq, len) × n_items`。序列 = 一张进训练集的卡的完整评审，
-    /// 条目 = 它到第 len 次评分为止的前缀；条目按最后一次评分时刻升序（同一时刻按卡的输入顺序、再按评分先后）。
+    /// FSRS 训练集（参数优化、校准图）：`groups[g]` 是一张卡（调用方只给卡自己即可，全部前身由 [expand_lineages] 在同一个
+    /// 快照里补齐），`card_ids[g]` 是它的 53 位数字 id。
     #[cfg(test)]
-    pub fn optimizer_items(
+    pub fn training_set(
         &self,
         groups: &[Vec<String>],
         card_ids: &[i64],
         alg: Alg,
         day: &Day,
-    ) -> Result<Vec<u8>, String> {
-        if card_ids.len() != groups.len() {
-            return Err("optimizer: card id count differs from group count".into());
-        }
+        samples: bool,
+    ) -> Result<TrainingSet, String> {
         let (groups, logs) = self.fetch_training_groups(groups)?;
-        optimizer_items_of(&groups, &logs, card_ids, alg, day)
-    }
-
-    /// 复习统计页的校准图（`srsCalibration`）：与 [SrsCore::optimizer_items] 同一份训练集（同一布局、同一顺序），
-    /// 末尾再按列接五段 `i64 × n_items`（见 [calibration_items_of]）。
-    #[cfg(test)]
-    pub fn calibration_items(
-        &self,
-        groups: &[Vec<String>],
-        card_ids: &[i64],
-        alg: Alg,
-        day: &Day,
-    ) -> Result<Vec<u8>, String> {
-        if card_ids.len() != groups.len() {
-            return Err("calibration: card id count differs from group count".into());
-        }
-        let (groups, logs) = self.fetch_training_groups(groups)?;
-        calibration_items_of(&groups, &logs, card_ids, alg, day)
+        training_set_of(&groups, &logs, card_ids, alg, day, samples, &|| Ok(()))
     }
 
     /// RWKV 逐卡（增量追加、排队的此刻行用）：每份历史的保留评分行与摘要（输出见 [rwkv_cards_of]）。`ids[4g..4g+4]` 是
@@ -546,7 +539,7 @@ impl SrsCore {
     }
 }
 
-/// [SrsCore::optimizer_items] / `calibration_items` / `rwkv_cards` 在连接 [r] 上的取数：展开各组的全部前身，再取这些卡的
+/// [SrsCore::training_set] / `rwkv_cards` 在连接 [r] 上的取数：展开各组的全部前身，再取这些卡的
 /// 复习日志。调用方负责快照（对拍测试在写连接的 SAVEPOINT 里调）。
 #[cfg(test)]
 pub(crate) fn training_groups_on(
@@ -853,87 +846,73 @@ impl ReplayScan {
     }
 }
 
-/// 优化器训练集的计算（[SrsCore::optimizer_items] 的输出布局）：[groups] 是展开后的血统，[logs] 是这些卡的日志。协议 3 与
-/// 新代（`store/gen4/cmd/training.rs`）共用。
-pub(crate) fn optimizer_items_of(
-    groups: &[Vec<String>],
-    logs: &LogsByCard,
-    card_ids: &[i64],
-    alg: Alg,
-    day: &Day,
-) -> Result<Vec<u8>, String> {
-    if card_ids.len() != groups.len() {
-        return Err("optimizer: card id count differs from group count".into());
-    }
-    let mut cols = TrainingColumns::new();
-    // (时刻, 序列, 前缀长度)；稳定排序保住输入顺序。
-    let mut items: Vec<(i64, i64, i64)> = Vec::new();
-    for (g, lineage) in groups.iter().enumerate() {
-        let eff = logs.effective(lineage, None);
-        let Some((reviews, card_items)) = projection::optimizer_card(&eff, alg, day)? else {
-            continue;
-        };
-        let seq = cols.push_card(card_ids[g], &reviews);
-        for (at, len) in card_items {
-            items.push((at, seq, len as i64));
-        }
-    }
-    items.sort_by_key(|i| i.0);
-    let mut out = Vec::with_capacity(cols.capacity(2 * items.len()));
-    cols.pack_prefix(&mut out, items.len());
-    for (_, seq, len) in items {
-        push_i64(&mut out, seq);
-        push_i64(&mut out, len);
-    }
-    Ok(out)
-}
+/// 取消 / 关库检查：该停了就报错。取数与选取的批次边界上调。
+pub(crate) type Check<'a> = &'a dyn Fn() -> Result<(), String>;
 
-/// 复习统计页的校准图（`srsCalibration`）：与 [optimizer_items_of] 同一份训练集（同一布局、同一顺序），
-/// 末尾再按列接五段 `i64 × n_items`：目标评分的时刻、它的复习日志数字 ID（与 RWKV 回放行的标签同一个：
-/// `schema::anki_numeric_id`）、距上一次评分的复习日天数、卡的数字 id、记住（评分 > 1 为 1）。按列存，
-/// Dart 侧直接取视图交给 `ffsrs_calibration_report`，不逐条解码。协议 3 与新代共用。
-pub(crate) fn calibration_items_of(
+/// 隔多少条（张）检查一次 [Check]。
+pub(crate) const CHECK_EVERY: usize = 1024;
+
+/// 训练集的计算：[groups] 是展开后的血统，[logs] 是这些卡的日志，[card_ids] 与 [groups] 对齐。参数优化与校准图共用
+/// （[samples] = 连校准图的条目列一起给），协议 3 与新代（`store/gen4/cmd/training.rs`）共用。
+pub(crate) fn training_set_of(
     groups: &[Vec<String>],
     logs: &LogsByCard,
     card_ids: &[i64],
     alg: Alg,
     day: &Day,
-) -> Result<Vec<u8>, String> {
+    samples: bool,
+    check: Check<'_>,
+) -> Result<TrainingSet, String> {
     if card_ids.len() != groups.len() {
-        return Err("calibration: card id count differs from group count".into());
+        return Err("training set: card id count differs from group count".into());
     }
-    let mut cols = TrainingColumns::new();
-    // (时刻, 序列, 前缀长度, 标签, 间隔天数)；稳定排序保住输入顺序（与 optimizer_items 相同）。
-    let mut items: Vec<(i64, i64, i64, i64, i64)> = Vec::new();
+    let mut set = TrainingSet {
+        card_offsets: vec![0],
+        ..TrainingSet::default()
+    };
+    // (时刻, 序列, 前缀长度, 标签, 间隔天数)；稳定排序保住输入顺序。
+    let mut items: Vec<(i64, u32, u32, i64, i64)> = Vec::new();
     for (g, lineage) in groups.iter().enumerate() {
+        if g % CHECK_EVERY == 0 {
+            check()?;
+        }
         let eff = logs.effective(lineage, None);
         let Some((reviews, card_items)) = projection::calibration_card(&eff, alg, day)? else {
             continue;
         };
-        let seq = cols.push_card(card_ids[g], &reviews);
+        let seq = set.card_ids.len() as u32;
+        set.card_ids.push(card_ids[g]);
+        for (rating, delta) in &reviews {
+            set.ratings.push(*rating as u8);
+            set.delta_days.push(*delta as f32);
+        }
+        set.card_offsets.push(set.ratings.len() as u32);
         for (at, len, log, elapsed) in card_items {
-            let tag = crate::store::schema::anki_numeric_id(&eff[log].id);
-            items.push((at, seq, len as i64, tag, elapsed));
+            let tag = if samples {
+                crate::store::schema::anki_numeric_id(&eff[log].id)
+            } else {
+                0
+            };
+            items.push((at, seq, len as u32, tag, elapsed));
         }
     }
     items.sort_by_key(|i| i.0);
-    let mut out = Vec::with_capacity(cols.capacity(5 * items.len()));
-    cols.pack_prefix(&mut out, items.len());
-    for &(_, seq, len, _, _) in &items {
-        push_i64(&mut out, seq);
-        push_i64(&mut out, len);
+    set.item_cards = items.iter().map(|i| i.1).collect();
+    set.item_lengths = items.iter().map(|i| i.2).collect();
+    if samples {
+        set.ats = items.iter().map(|i| i.0).collect();
+        set.tags = items.iter().map(|i| i.3).collect();
+        set.elapsed = items.iter().map(|i| i.4).collect();
+        set.sample_cards = items.iter().map(|i| set.card_ids[i.1 as usize]).collect();
+        set.actual = items
+            .iter()
+            .map(|i| {
+                let target = set.card_offsets[i.1 as usize] + i.2 - 1;
+                i64::from(set.ratings[target as usize] > 1)
+            })
+            .collect();
     }
-    items.iter().for_each(|i| push_i64(&mut out, i.0));
-    items.iter().for_each(|i| push_i64(&mut out, i.3));
-    items.iter().for_each(|i| push_i64(&mut out, i.4));
-    items
-        .iter()
-        .for_each(|i| push_i64(&mut out, cols.seq_card[i.1 as usize]));
-    items.iter().for_each(|i| {
-        let target = cols.seq_start[i.1 as usize] + i.2 - 1;
-        push_i64(&mut out, i64::from(cols.ratings[target as usize] > 1));
-    });
-    Ok(out)
+    Ok(set)
 }
 
 /// RWKV 逐卡：每份历史的保留评分行与摘要。协议 3 与新代共用。
@@ -1030,7 +1009,7 @@ mod tests {
     };
 
     #[test]
-    fn optimizer_items_read_the_lineage_and_sort_by_time() {
+    fn training_sets_read_the_lineage_and_sort_by_time() {
         let c = core("opt");
         insert(
             &c,
@@ -1065,27 +1044,24 @@ mod tests {
             &log("b2", "c2", 2, 2000, r#","rtype":"learn","rating":3"#),
         );
         let out = c
-            .optimizer_items(
+            .training_set(
                 &[vec!["c1".into(), "pred".into()], vec!["c2".into()]],
                 &[11, 22],
                 Alg::Fsrs7,
                 &D,
+                true,
             )
             .unwrap();
-        assert_eq!(
-            (i64_at(&out, 0), i64_at(&out, 1), i64_at(&out, 2)),
-            (2, 4, 2)
-        );
-        // seq_start [0, 2, 4], seq_card [11, 22]
-        assert_eq!(
-            (i64_at(&out, 3), i64_at(&out, 4), i64_at(&out, 5)),
-            (0, 2, 4)
-        );
-        assert_eq!((i64_at(&out, 6), i64_at(&out, 7)), (11, 22));
-        // items: c2 第二次评分（2000）在 c1 第二次评分（1 天）之前。
-        let items = 8 + 4 + 4;
-        assert_eq!((i64_at(&out, items), i64_at(&out, items + 1)), (1, 2));
-        assert_eq!((i64_at(&out, items + 2), i64_at(&out, items + 3)), (0, 2));
+        assert_eq!(out.card_offsets, [0, 2, 4]);
+        assert_eq!(out.card_ids, [11, 22]);
+        assert_eq!(out.ratings, [3, 3, 1, 3]);
+        // c2 第二次评分（2000）在 c1 第二次评分（1 天）之前。
+        assert_eq!(out.item_cards, [1, 0]);
+        assert_eq!(out.item_lengths, [2, 2]);
+        assert_eq!(out.ats, [2000, 86_400_000]);
+        assert_eq!(out.elapsed, [0, 1]);
+        assert_eq!(out.sample_cards, [22, 11]);
+        assert_eq!(out.actual, [1, 1]);
     }
 
     #[test]

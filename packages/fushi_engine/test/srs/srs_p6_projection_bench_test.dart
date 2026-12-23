@@ -5,7 +5,7 @@
 //
 // 库开在临时文件上、Drift 走后台 isolate（与 app 同一种连接）。计的是调用方看到的整段耗时：
 // - 优化器：每个参数归属牌组一次 `srsPrepareOptimization`，再把训练集送进后台 isolate 数一遍条目
-//   （生产里 `SrsIsolateOptimizationJob` 就是这样把输入交给拟合的，跨 isolate 的拷贝算在内）；
+//   （生产里 `SrsIsolateOptimizationJob` 就是这样把输入交给拟合的，过界的只有句柄）；
 // - RWKV：`SrsRwkvService.rebuild()` 一次全量回放（后端是只收行的替身，不跑模型）；
 // - 统计页：`loadSrsStats` 一次。
 // 设计与口径见 docs/specs/2026-10-23-srs-rust-store.md §7。
@@ -233,6 +233,7 @@ void main() {
             );
             if (input == null) continue;
             items += await _itemsInIsolate(input);
+            input.dispose();
           }
         });
         final int replay = await timed(rwkv.rebuild);

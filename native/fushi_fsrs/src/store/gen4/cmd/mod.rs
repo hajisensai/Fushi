@@ -17,7 +17,7 @@
 //! - [study]：出卡与牌组计数 `study`（协议 3 `store/study.rs`，同一份排队规则；常驻会话与索引的取舍见那里的文件头）。
 //! - [preview]：评分预览 `preview`（协议 3 `sync2_preview`，同一份重放与回包；G7-4f）。
 //! - [training]：逐卡重放与训练集的直读命令——C 直出入口 `ffsrs_store_history_states` / `_stat_projection` /
-//!   `_optimizer_items` / `_calibration_items` / `_rwkv_rows` / `_rwkv_log_tail` 的新代版（同一份投影与输出布局；G7-4f）。
+//!   `_training_set` / `_rwkv_rows` / `_rwkv_log_tail` 的新代版（同一份投影与输出布局；G7-4f）。
 //! - [lookups]：查词事件 `lookup_record` / `lookup_read`（种类 16 `Lookup` 与它的投影 `lookup_ix`）。
 //! - [media_gc]：媒体回收 `media_gc_queue` / `media_gc_collect` / `media_live_refs`（协议 3 `store/media_gc.rs`，同一份
 //!   逐名规则；待回收集合在本机状态行里，存活引用读缓存层；S1b）。
@@ -146,6 +146,8 @@ mod sync_trust_tests;
 mod tests;
 #[cfg(test)]
 pub(in crate::store::gen4) mod tests_class;
+#[cfg(test)]
+mod training_set_tests;
 #[cfg(test)]
 mod training_tests;
 #[cfg(test)]

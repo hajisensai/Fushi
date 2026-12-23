@@ -1,9 +1,9 @@
 /// 复习（SRS）自动优化的调度（计划 PR6）。
 ///
 /// app 空闲时（前台、不在复习页；最多每 [kSrsOptimizeCheckInterval] 检查一次）对每个
-/// 自己管参数的牌组：`srsPrepareOptimization`（主 isolate 读库）→ `srsShouldOptimize`
+/// 自己管参数的牌组：`srsPrepareOptimization`（内核选训练集，数据留在原生侧）→ `srsShouldOptimize`
 /// 判门槛 → 后台 isolate 里 `srsRunOptimization`（排程内核的参数拟合，可取消）→
-/// `srsApplyOptimization` 写回。进入复习页或 app 进后台时立即取消在跑的那一轮。
+/// `srsApplyOptimization` 写回。进入复习页或 app 进后台时立即取消在跑的那一轮（选取与拟合都能中途停）。
 ///
 /// 只有复习模块开着时才会构造本类（`srs_app_runtime.dart`）；模块关着时没有任何定时器。
 library;
@@ -118,6 +118,9 @@ class SrsOptimizationScheduler {
 
   DateTime? _lastCheckAt;
   SrsOptimizationJob? _job;
+
+  /// 正在选训练集时的取消通道。
+  NativeSrsOptimizerControl? _preparing;
   Future<SrsOptimizationRound?>? _running;
   Timer? _timer;
   bool _disposed = false;
@@ -142,6 +145,7 @@ class SrsOptimizationScheduler {
   void cancel() {
     if (_running == null) return;
     _cancelRequested = true;
+    _preparing?.cancel();
     _job?.cancel();
   }
 
@@ -195,48 +199,89 @@ class SrsOptimizationScheduler {
         round.cancelled = true;
         break;
       }
-      final SrsOptimizationInput? input = await srsPrepareOptimization(
-        store,
-        deckId,
-      );
-      if (input == null) continue;
-      round.checkedDecks.add(deckId);
-      final SrsDeckView owner = (await store.deckTree()).paramsOwner(deckId);
-      final String? setRev = owner
-          .paramSetFor(owner.localAlgorithm)
-          ?.algorithmRev;
-      final bool knownRev = setRev == null || engine.isKnownFsrsRev(setRev);
-      final (int nowMs, _) = store.now();
-      final bool due = force
-          ? input.reviewCount > 0 && knownRev
-          : srsShouldOptimize(
-              owner: owner,
-              reviewCount: input.reviewCount,
-              nowMs: nowMs,
-              knownAlgorithmRev: knownRev,
-            );
-      if (!due) continue;
-      final SrsOptimizationJob job = _jobFactory();
-      _job = job;
-      if (_cancelRequested) job.cancel();
-      final SrsOptimizationResult result;
-      try {
-        result = await job.run(input);
-      } on SrsFsrsException catch (e) {
-        if (_cancelRequested || e.isCancelled) {
-          round.cancelled = true;
-          break;
-        }
-        rethrow;
+      // 与条数无关的条件先看：自动优化关着、参数组本机不认识的，不必选训练集。
+      final SrsDeckView? before = (await store.deckTree())[deckId];
+      if (before == null) continue;
+      if (!_known(before, engine) || (!force && !before.autoOptimize)) {
+        round.checkedDecks.add(deckId);
+        continue;
       }
-      if (_disposed || _cancelRequested) {
+      try {
+        final SrsOptimizationInput? input = await _prepare(store, deckId);
+        if (input == null) continue;
+        try {
+          round.checkedDecks.add(deckId);
+          final SrsOptimizationResult? result = await _optimize(
+            store,
+            engine,
+            input,
+            force,
+          );
+          if (result == null) continue;
+          if (_disposed || _cancelRequested) {
+            round.cancelled = true;
+            break;
+          }
+          await srsApplyOptimization(store, result, fsrsRev: rev);
+          round.applied.add(result);
+          _onApplied?.call();
+        } finally {
+          input.dispose();
+        }
+      } on SrsFsrsException catch (e) {
+        if (!_cancelRequested && !e.isCancelled) rethrow;
         round.cancelled = true;
         break;
       }
-      await srsApplyOptimization(store, result, fsrsRev: rev);
-      round.applied.add(result);
-      _onApplied?.call();
     }
     return round;
+  }
+
+  static bool _known(SrsDeckView owner, FsrsEngine engine) {
+    final String? rev = owner.paramSetFor(owner.localAlgorithm)?.algorithmRev;
+    return rev == null || engine.isKnownFsrsRev(rev);
+  }
+
+  /// 选训练集；期间 [cancel] 让内核在下一个批次边界停下。
+  Future<SrsOptimizationInput?> _prepare(
+    SrsDbStore store,
+    String deckId,
+  ) async {
+    final NativeSrsOptimizerControl control = NativeSrsOptimizerControl();
+    _preparing = control;
+    if (_cancelRequested) control.cancel();
+    try {
+      return await srsPrepareOptimization(store, deckId, control: control);
+    } finally {
+      _preparing = null;
+      control.dispose();
+    }
+  }
+
+  /// 到门槛就拟合，没到返回 null。牌组设置在选训练集期间可能改过，按此刻的判。
+  Future<SrsOptimizationResult?> _optimize(
+    SrsDbStore store,
+    FsrsEngine engine,
+    SrsOptimizationInput input,
+    bool force,
+  ) async {
+    final SrsDeckView owner = (await store.deckTree()).paramsOwner(
+      input.deckId,
+    );
+    final bool knownRev = _known(owner, engine);
+    final (int nowMs, _) = store.now();
+    final bool due = force
+        ? input.reviewCount > 0 && knownRev
+        : srsShouldOptimize(
+            owner: owner,
+            reviewCount: input.reviewCount,
+            nowMs: nowMs,
+            knownAlgorithmRev: knownRev,
+          );
+    if (!due) return null;
+    final SrsOptimizationJob job = _jobFactory();
+    _job = job;
+    if (_cancelRequested) job.cancel();
+    return job.run(input);
   }
 }
