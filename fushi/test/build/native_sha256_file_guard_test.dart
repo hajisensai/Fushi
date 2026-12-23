@@ -1,5 +1,5 @@
 // tests-for-changes: fushi/lib/**
-// tests-for-changes: packages/*/lib/**
+// tests-for-changes: packages/**
 
 // 守卫：大文件 SHA-256 统一走 `fushi_compute` 的原生实现
 // （`ffcSha256File` / `ffcSha256FileSync` / `FfcSha256Hasher`），禁止新增
