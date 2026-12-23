@@ -325,6 +325,8 @@ function chunkSandbox(dictStyles, userAgent) {
   sandbox.document.getElementById = (id) => (id === 'entries-container' ? container : null);
   const timers = [];
   sandbox.setTimeout = (fn) => { timers.push(fn); return timers.length; };
+  sandbox.requestAnimationFrame = () => 1;
+  sandbox.cancelAnimationFrame = () => {};
   const resize = (width) => { sandbox.window.innerWidth = width; (listeners.resize || []).forEach((fn) => fn({})); };
   const lazy = () => blocks.filter((b) => b.classList.contains('fushi-lazy-chunk')).length;
 
