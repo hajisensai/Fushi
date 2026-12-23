@@ -11,6 +11,7 @@ import 'package:fushi/src/media/audiobook/lyrics_cue_window_slide.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustrations.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_contract.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_theme_host.dart';
+import 'package:fushi/src/media/audiobook/visualizer/audiobook_lyric_timeline.dart';
 import 'package:fushi/src/reader/reader_js_event.dart';
 import 'package:fushi/src/reader/reader_js_router.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
@@ -87,6 +88,9 @@ class LyricsCueWindow {
   }
 }
 
+/// 播到某一章（spine 下标）时说话人的头像：时间轴 agents 下标 → 图。
+typedef AudiobookAvatarsOf = Map<int, ImageProvider> Function(int section);
+
 /// 小说阅读器「歌词模式」子域（G6 从阅读器 State 拆出）。
 ///
 /// 歌词模式是独立模式（2026-11-10）：有自己的 WebView、自己的阅读位置与统计（单元 =
@@ -149,7 +153,10 @@ final class ReaderLyricsController {
   }
 
   /// 离开歌词模式（歌词 WebView 停到屏外，[controller] 随之为 null）。
-  void leave() => _mode = false;
+  void leave() {
+    _mode = false;
+    hideVisualizer();
+  }
 
   /// 切换在途（偏好落库 / 配置切换的 await 期间），重入的切换直接丢弃。
   bool get transitioning => _transitioning;
@@ -370,6 +377,88 @@ final class ReaderLyricsController {
   /// 当前句的阅读位置（章 + 章内偏移，只知道章时 [offset] 传 -1）。
   void setReadingPoint(int chapter, int offset) =>
       _readingPoint = (chapter: chapter, offset: offset);
+
+  // ── 全屏歌词动画 ─────────────────────────────────────────────────
+
+  bool _visualizerOn = false;
+  AudiobookSpeakerIndex? _speakers;
+  AudiobookAvatarsOf? _avatarsOf;
+  Map<int, ImageProvider> _avatars = const <int, ImageProvider>{};
+  AudiobookLyricTimeline? _visualizerTimeline;
+  List<AudioCue>? _visualizerCues;
+  List<LyricsIllustration>? _visualizerIllustrations;
+
+  /// 全屏歌词动画在场（歌词 WebView 停在屏外）。不落库：每次进歌词模式从歌词页开始。
+  bool get visualizerShown => _mode && _visualizerOn;
+
+  /// 当前时间轴这一章里说话人的头像（agents 下标 → 图），随 [visualizerTimelineFor] 换章更新。
+  Map<int, ImageProvider> get visualizerAvatars => _avatars;
+
+  /// 打开全屏歌词动画。[speakers] 是这本书选角表的索引（没做过选角为 null），每次打开重读，
+  /// 刚标完的选角当场生效。
+  void showVisualizer(
+    AudiobookSpeakerIndex? speakers, [
+    AudiobookAvatarsOf? avatarsOf,
+  ]) {
+    _speakers = speakers;
+    _avatarsOf = avatarsOf;
+    _visualizerTimeline = null;
+    _visualizerOn = true;
+  }
+
+  /// 关掉动画并丢掉时间轴。
+  void hideVisualizer() {
+    _visualizerOn = false;
+    _speakers = null;
+    _avatarsOf = null;
+    _avatars = const <int, ImageProvider>{};
+    _visualizerTimeline = null;
+    _visualizerCues = null;
+    _visualizerIllustrations = null;
+  }
+
+  /// 当前句（[cues] 下标 [current]）所在窗口的动画时间轴：只在换了 cue 列表、插图表装好或
+  /// 当前句走出窗口时重建，其余返回同一个对象（样式按对象同一性决定要不要重排）。
+  AudiobookLyricTimeline visualizerTimelineFor({
+    required List<AudioCue> cues,
+    required int current,
+    required int? Function(AudioCue cue) chapterOf,
+    required String Function(AudioCue cue) textOf,
+    required int Function(AudioCue cue) globalMsOf,
+    LyricsBookPosition? Function(AudioCue cue)? positionOf,
+  }) {
+    final List<LyricsIllustration> items =
+        _illustrations?.items ?? const <LyricsIllustration>[];
+    final AudiobookLyricTimeline? cached = _visualizerTimeline;
+    if (cached != null &&
+        identical(cues, _visualizerCues) &&
+        identical(items, _visualizerIllustrations) &&
+        cached.covers(current)) {
+      return cached;
+    }
+    final ({int start, int end}) window = audiobookVisualizerWindow(
+      count: cues.length,
+      current: current,
+      chapterOf: (int i) => chapterOf(cues[i]),
+    );
+    _visualizerCues = cues;
+    _visualizerIllustrations = items;
+    int? chapter;
+    for (int i = window.start; i < window.end && chapter == null; i++) {
+      chapter = chapterOf(cues[i]);
+    }
+    _avatars = _avatarsOf?.call(chapter ?? 0) ?? const <int, ImageProvider>{};
+    return _visualizerTimeline = buildAudiobookLyricTimeline(
+      cues: cues,
+      start: window.start,
+      end: window.end,
+      textOf: textOf,
+      globalMsOf: globalMsOf,
+      speakers: _speakers,
+      illustrations: items,
+      positionOf: positionOf,
+    );
+  }
 
   // ── 退出 ─────────────────────────────────────────────────────────
 

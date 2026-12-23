@@ -253,7 +253,7 @@ Future<void> recordRemoteAudiobookPackageDownload({
       hostRevision: revision,
       localRevision: await localAudiobookContentRevision(db, key),
     );
-  } catch (e, stack) {
+  } on Exception catch (e, stack) {
     ErrorLogService.instance.log(
       'recordRemoteAudiobookPackageDownload',
       e,

@@ -18,6 +18,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart'
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_page_skin.dart';
 import 'package:fushi/src/utils/components/fushi_continue_card_row.dart'
     show coverColorSchemeCache;
+import 'package:fushi/src/webview/parked_webview_slot.dart';
 
 /// 新版宽屏播放中：鼠标指针静止多久后隐藏。
 const Duration kLyricsCursorIdleHideDelay = Duration(seconds: 3);
@@ -40,10 +41,16 @@ class ReaderLyricsPlayerOverlay extends StatefulWidget {
     required this.data,
     required this.callbacks,
     required this.onHtmlThemeChanged,
+    this.visualizer,
   });
 
-  /// 歌词 WebView（透明底）。
+  /// 歌词 WebView（透明底）。全屏动画在场时要能停到屏外，必须带 [GlobalKey]
+  /// （见 [ParkedWebViewSlot]）。
   final Widget lyricsView;
+
+  /// 全屏歌词动画；非空时它铺满整页、盖在封面背景上，播放页控件不画，歌词 WebView 停到屏外
+  /// （留在原位会让 Android 的混合合成逐帧重合成整屏，BUG-4126）。
+  final Widget? visualizer;
 
   final LyricsPlayerData data;
   final LyricsPlayerCallbacks callbacks;
@@ -336,16 +343,27 @@ class _ReaderLyricsPlayerOverlayState extends State<ReaderLyricsPlayerOverlay>
                       ),
                       // 跳转记录的返回 / 前进图标在各外观的顶栏右侧（
                       // [LyricsPlayerData.jumpActions]），不占歌词矩形。
-                      Positioned.fromRect(rect: rect, child: widget.lyricsView),
-                      Positioned.fill(
-                        child: design.buildChrome(
-                          context,
-                          widget.data,
-                          widget.callbacks,
-                          size: size,
-                          padding: padding,
-                          lyricsRect: rect,
+                      if (widget.visualizer == null)
+                        Positioned.fromRect(
+                          rect: rect,
+                          child: widget.lyricsView,
+                        )
+                      else
+                        ParkedWebViewSlot(
+                          size: rect.size,
+                          child: widget.lyricsView,
                         ),
+                      Positioned.fill(
+                        child: widget.visualizer == null
+                            ? design.buildChrome(
+                                context,
+                                widget.data,
+                                widget.callbacks,
+                                size: size,
+                                padding: padding,
+                                lyricsRect: rect,
+                              )
+                            : _VisualizerEntrance(child: widget.visualizer!),
                       ),
                       // 空闲隐藏光标：必须盖在最上层——WebView 插件自己的
                       // MouseRegion 会覆盖外层设的光标。半透明命中（不拦事件），
@@ -370,4 +388,21 @@ class _ReaderLyricsPlayerOverlayState extends State<ReaderLyricsPlayerOverlay>
       ),
     );
   }
+}
+
+/// 全屏动画进场：淡入（减弱动态效果时直接到位）。到位后不留透明度图层。
+class _VisualizerEntrance extends StatelessWidget {
+  const _VisualizerEntrance({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+    tween: Tween<double>(begin: 0, end: 1),
+    duration: fushiMotionDuration(context, FushiMotion.medium),
+    curve: FushiMotion.standard,
+    builder: (BuildContext context, double t, Widget? child) =>
+        Opacity(opacity: t.clamp(0.0, 1.0), child: child),
+    child: child,
+  );
 }

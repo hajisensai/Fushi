@@ -73,7 +73,7 @@
   "import_method_paste_text_desc": "Saved as a book, then opened to read",
   "import_method_video_cd_note": "Audio CDs are ripped into the music library",
   "import_method_video_desc": "Local files or a stream URL (Referer / UA / subtitle URL)",
-  "import_method_video_network_desc": "${transports}, streams in place",
+  "import_method_video_network_desc": "${transports}; plays straight from the share without copying",
   "import_name": "Importing 『$name』...",
   "import_section_add_to": "Add to $library",
   "import_section_network": "Network & servers",

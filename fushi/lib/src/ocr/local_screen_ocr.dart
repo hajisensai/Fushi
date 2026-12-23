@@ -20,14 +20,16 @@ import 'dart:io';
 import 'dart:ui' show Rect;
 
 import 'package:flutter/foundation.dart';
-import 'package:fushi/src/ocr/system_ocr_channel.dart';
-import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
+import 'package:fushi_compute/fushi_compute.dart'
+    show FfcDecodedImage, FfcImageFormat, FushiComputeImage;
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:fushi_engine/foundation/engine_paths.dart'
     show appScratchDirectory;
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart';
-import 'package:image/image.dart' as img;
-import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
+
+import 'package:fushi/src/ocr/system_ocr_channel.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 
 /// 一帧截图的像素上限（宽 × 高）：8K 以内。
 const int kLocalScreenOcrMaxPixels = 7680 * 4320;
@@ -256,26 +258,27 @@ class _Rgba {
   final int height;
 }
 
-/// null = not an image, truncated, or too large. The image package throws
-/// (RangeError etc.) on malformed data instead of returning null.
+/// null = not an image, truncated, or too large.
 _Rgba? _decodeRgba(Uint8List bytes) {
-  final img.Image? image;
+  final FfcDecodedImage? decoded;
   try {
-    final img.Decoder? decoder = img.findDecoderForData(bytes);
-    if (decoder == null) return null;
-    final img.DecodeInfo? info = decoder.startDecode(bytes);
+    final ({int width, int height, FfcImageFormat format})? info =
+        FushiComputeImage.instance.probe(bytes, orient: false);
     if (info == null || info.width * info.height > kLocalScreenOcrMaxPixels) {
       return null;
     }
-    image = decoder.decode(bytes);
-  } on Object {
+    decoded = FushiComputeImage.instance.decode(bytes, orient: false);
+  } on Exception {
     return null;
   }
-  if (image == null) return null;
-  final img.Image rgba = image.convert(numChannels: 4);
-  return _Rgba(
-    rgba.getBytes(order: img.ChannelOrder.rgba),
-    rgba.width,
-    rgba.height,
-  );
+  if (decoded == null) return null;
+  final Uint8List rgba = decoded.channels == 4
+      ? decoded.pixels
+      : FushiComputeImage.instance.toRgba8(
+          decoded.pixels,
+          decoded.channels,
+          decoded.width,
+          decoded.height,
+        );
+  return _Rgba(rgba, decoded.width, decoded.height);
 }

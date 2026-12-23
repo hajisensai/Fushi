@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import 'video_fushi_page_source_corpus.dart';
 
 /// 源码守卫：剧集列表走视频底部的非模态横向轨道，而非
@@ -11,15 +13,17 @@ import 'video_fushi_page_source_corpus.dart';
 /// （与 video_subtitle_list_push_aside_guard_test 同范式）。
 void main() {
   late String src;
+  late DartSource ast;
   setUpAll(() {
     src = readVideoFushiSource();
+    ast = DartSource.files(videoFushiPageFiles());
   });
 
   test('剧集列表不再用 showModalBottomSheet（已改底部横向轨道）', () {
-    final int start = src.indexOf('void _showEpisodeList() {');
-    expect(start, greaterThan(-1), reason: '应保留 _showEpisodeList 作为控制条入口');
-    final int end = src.indexOf('\n  }', start);
-    final String body = src.substring(start, end);
+    final String body = ast.bodyCode(
+      '_showEpisodeList',
+      owner: '_VideoEpisode',
+    );
     expect(
       body.contains('showModalBottomSheet'),
       isFalse,
@@ -44,10 +48,10 @@ void main() {
   });
 
   test('_toggleEpisodeList 驱动 _episodeListVisible，不走 modal route', () {
-    final int start = src.indexOf('void _toggleEpisodeList() {');
-    expect(start, greaterThan(-1), reason: '应有 _toggleEpisodeList 方法');
-    final int end = src.indexOf('\n  }', start);
-    final String body = src.substring(start, end);
+    final String body = ast.bodyCode(
+      '_toggleEpisodeList',
+      owner: '_VideoEpisode',
+    );
     expect(
       body.contains('_episodeListVisible.value'),
       isTrue,
@@ -57,9 +61,10 @@ void main() {
 
   test('剧集列表与字幕列表互斥：开剧集列表先关字幕列表，开字幕列表先关剧集列表', () {
     // _toggleEpisodeList 开列表前关字幕列表。
-    final int epStart = src.indexOf('void _toggleEpisodeList() {');
-    final int epEnd = src.indexOf('\n  }', epStart);
-    final String epBody = src.substring(epStart, epEnd);
+    final String epBody = ast.bodyCode(
+      '_toggleEpisodeList',
+      owner: '_VideoEpisode',
+    );
     expect(
       epBody.contains('_closeSubtitleJumpList()'),
       isTrue,
@@ -71,9 +76,10 @@ void main() {
       reason: '开 push-aside 剧集列表前应关掉任何打开的浮层',
     );
     // _toggleSubtitleJumpList 开列表前关剧集列表。
-    final int subStart = src.indexOf('void _toggleSubtitleJumpList() {');
-    final int subEnd = src.indexOf('\n  }', subStart);
-    final String subBody = src.substring(subStart, subEnd);
+    final String subBody = ast.bodyCode(
+      '_toggleSubtitleJumpList',
+      owner: '_VideoSubtitle',
+    );
     expect(
       subBody.contains('_closeEpisodeList()'),
       isTrue,
@@ -83,14 +89,10 @@ void main() {
 
   test('开任何浮层都关掉剧集轨道', () {
     // _showVideoSidePanel 开浮层时关剧集列表。
-    final int showStart = src.indexOf('void _showVideoSidePanel(');
-    expect(showStart, greaterThan(-1));
-    final int showEnd = src.indexOf(
-      '\n  void _hideVideoSidePanel()',
-      showStart,
+    final String showBody = ast.bodyCode(
+      '_showVideoSidePanel',
+      owner: '_VideoSidePanel',
     );
-    expect(showEnd, greaterThan(showStart));
-    final String showBody = src.substring(showStart, showEnd);
     expect(
       showBody.contains('_episodeListVisible.value = false'),
       isTrue,
@@ -104,10 +106,10 @@ void main() {
       '_closeEpisodeList', () {
     test('_closeEpisodeList 含全部三项关闭副作用'
         '（隐藏列表 + 唤回控制条 + 归还焦点）', () {
-      final int start = src.indexOf('void _closeEpisodeList() {');
-      expect(start, greaterThan(-1), reason: '应有单一真相源 _closeEpisodeList');
-      final int end = src.indexOf('\n  }', start);
-      final String body = src.substring(start, end);
+      final String body = ast.bodyCode(
+        '_closeEpisodeList',
+        owner: '_VideoEpisode',
+      );
       expect(
         body.contains('_episodeListVisible.value = false'),
         isTrue,
@@ -151,9 +153,10 @@ void main() {
     });
 
     test('_toggleEpisodeList 的关闭分支经 _closeEpisodeList', () {
-      final int start = src.indexOf('void _toggleEpisodeList() {');
-      final int end = src.indexOf('\n  }', start);
-      final String body = src.substring(start, end);
+      final String body = ast.bodyCode(
+        '_toggleEpisodeList',
+        owner: '_VideoEpisode',
+      );
       final int elseIdx = body.indexOf('} else {');
       expect(elseIdx, greaterThan(-1), reason: '应有关闭分支 else');
       final String elseBody = body.substring(elseIdx);
@@ -166,14 +169,10 @@ void main() {
   });
 
   test('视频布局用 Stack 渲染底部剧集轨道，不把它放进 push-aside Row', () {
-    final int start = src.indexOf('Widget _videoWithSubtitlePanel(');
-    expect(
-      start,
-      greaterThan(-1),
-      reason: 'should have push-aside layout _videoWithSubtitlePanel',
+    final String body = ast.bodyCode(
+      '_videoWithSubtitlePanel',
+      owner: '_VideoLayout',
     );
-    final int end = src.indexOf('\n  Widget ', start + 1);
-    final String body = src.substring(start, end);
     expect(
       body.contains('return Stack('),
       isTrue,
@@ -215,11 +214,10 @@ void main() {
   });
 
   test('BUG-1501：选集可见时页面 pointer-up 早返回，不触发播放器双击手势', () {
-    final int start = src.indexOf('void _handleVideoPointerUp(');
-    expect(start, greaterThan(-1));
-    final int end = src.indexOf('\n  /// TODO-1058', start);
-    expect(end, greaterThan(start));
-    final String body = src.substring(start, end);
+    final String body = ast.bodyCode(
+      '_handleVideoPointerUp',
+      owner: '_VideoFushiPageState',
+    );
     final int episodeGuard = body.indexOf('if (_episodeListVisible.value)');
     final int doubleClick = body.indexOf('final DateTime now = DateTime.now()');
     expect(episodeGuard, greaterThan(-1));
@@ -228,9 +226,10 @@ void main() {
       greaterThan(episodeGuard),
       reason: '选集可见门控必须先于双击 / 暂停 / 全屏判定',
     );
+    final int earlyReturn = body.indexOf('return;', episodeGuard);
     expect(
-      body.substring(episodeGuard, doubleClick),
-      contains('return;'),
+      earlyReturn > episodeGuard && earlyReturn < doubleClick,
+      isTrue,
       reason: 'barrier 点击的 pointer-up 必须被消费，只留下 onTap 关闭选集',
     );
   });
@@ -282,12 +281,10 @@ void main() {
 
   test('剧集轨道也门控控制条 / rail 可见性（与字幕列表一致）', () {
     // _applyControlsVisibilityFromMediaKit 的 gated 应含 _episodeListVisible。
-    final int start = src.indexOf(
-      'void _applyControlsVisibilityFromMediaKit() {',
+    final String body = ast.bodyCode(
+      '_applyControlsVisibilityFromMediaKit',
+      owner: '_VideoControlsVisibility',
     );
-    expect(start, greaterThan(-1));
-    final int end = src.indexOf('\n  }', start);
-    final String body = src.substring(start, end);
     expect(
       body.contains('_episodeListVisible.value'),
       isTrue,

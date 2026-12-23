@@ -1,7 +1,8 @@
 /// Fish Audio 官方 REST TTS（用户自填 API key）：
-/// - `POST https://api.fish.audio/v1/tts`，`Authorization: Bearer <key>`，请求头
-///   `model` 选模型，JSON 体 `{text, reference_id, format, mp3_bitrate, latency,
-///   prosody: {speed, volume}}` → 音频字节；
+/// - `POST https://api.fish.audio/v1/tts/stream/with-timestamp`，`Authorization: Bearer
+///   <key>`，请求头 `model` 选模型，JSON 体 `{text, reference_id, format, mp3_bitrate,
+///   latency, prosody: {speed, volume}}`（与 `/v1/tts` 同一套字段）→ SSE，每个事件带一段
+///   base64 音频和到此为止的逐词时间（[parseFishAudioStream]）；
 /// - `GET https://api.fish.audio/model?self=true` → 自己工作区的声音；不带 `self` 是
 ///   公共声音库（按热度取前一页，其余靠手填 id，见 [TtsParamSpec.allowsCustomValue]）。
 ///
@@ -17,7 +18,9 @@ library;
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
+import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_engine/tts/providers/cloud_voice_providers.dart'
     show
         CloudVoiceDescriptor,
@@ -65,7 +68,7 @@ class FishAudioTtsDescriptor extends CloudVoiceDescriptor {
 
   @override
   TtsCapabilities get capabilities => const TtsCapabilities(
-    timing: TtsTimingGranularity.sentence,
+    timing: TtsTimingGranularity.word,
     online: true,
     needsCredential: true,
     // 最低一档（Starter）并发 5；免费模型的合理使用额度没公开，默认保守 2 路。
@@ -258,7 +261,7 @@ class FishAudioTtsProvider extends TtsProvider implements TtsDirectedSynthesis {
       () => ttsSendToFile(
         client: _client,
         method: 'POST',
-        uri: _base.replace(path: '/v1/tts'),
+        uri: _base.replace(path: '/v1/tts/stream/with-timestamp'),
         outputPath: outputPath,
         cancel: cancel,
         body: body,
@@ -271,7 +274,16 @@ class FishAudioTtsProvider extends TtsProvider implements TtsDirectedSynthesis {
         },
       ),
     );
-    return const TtsResult(format: TtsAudioFormat.mp3);
+    // 响应体是 SSE 文本，先落在输出路径上，拆出音频后原地换成 MP3。
+    final File output = File(outputPath);
+    final FishAudioStream stream = parseFishAudioStream(
+      await output.readAsString(),
+    );
+    await output.writeAsBytes(stream.audio, flush: true);
+    return TtsResult(
+      format: TtsAudioFormat.mp3,
+      boundaries: fishAudioBoundaries(text, stream.words),
+    );
   }
 
   /// 自己工作区的声音在前，再接公共库按热度排的一页（同一个 id 只留一份）。
@@ -353,6 +365,117 @@ Map<String, Object?> fishAudioSpeechRequest({
           ),
       },
   };
+}
+
+/// 一次带时间合成的结果：整段音频 + 逐词时间（整段音频时间轴，毫秒）。
+typedef FishAudioStream = ({
+  Uint8List audio,
+  List<({String text, int startMs, int endMs})> words,
+});
+
+/// 拆 `/v1/tts/stream/with-timestamp` 的 SSE 正文（纯函数，测试直接调）：音频块按到达顺序
+/// 首尾相接；`alignment` 是同一 `chunk_seq` 到此为止的累计快照，后到的整份替换先到的，时间
+/// 要加上那一块的 `chunk_audio_offset_sec`。一点音频都没有按临时失败处理。
+FishAudioStream parseFishAudioStream(String body) {
+  final BytesBuilder audio = BytesBuilder(copy: false);
+  final Map<int, List<({String text, int startMs, int endMs})>> chunks =
+      <int, List<({String text, int startMs, int endMs})>>{};
+  try {
+    for (final String event in body.split(RegExp(r'\r?\n\r?\n'))) {
+      final String data = <String>[
+        for (final String line in const LineSplitter().convert(event))
+          if (line.startsWith('data:')) line.substring(5).trimLeft(),
+      ].join('\n');
+      if (data.isEmpty) continue;
+      final Object? json = jsonDecode(data);
+      if (json is! Map) continue;
+      final Object? content = json['audio_base64'];
+      if (content is String && content.isNotEmpty) {
+        audio.add(base64Decode(content));
+      }
+      final Object? alignment = json['alignment'];
+      final Object? segments = alignment is Map ? alignment['segments'] : null;
+      if (segments is! List) continue;
+      final Object? seq = json['chunk_seq'];
+      final Object? base = json['chunk_audio_offset_sec'];
+      final double offset = base is num ? base.toDouble() : 0;
+      int ms(num seconds) => ((offset + seconds) * 1000).round();
+      chunks[seq is int ? seq : 0] = <({String text, int startMs, int endMs})>[
+        for (final Object? s in segments)
+          if (s is Map &&
+              s['text'] is String &&
+              s['start'] is num &&
+              s['end'] is num)
+            (
+              text: s['text'] as String,
+              startMs: ms(s['start'] as num),
+              endMs: ms(s['end'] as num),
+            ),
+      ];
+    }
+  } on FormatException {
+    throw const TtsFailure(TtsFailureCode.badResponse, 'sse');
+  }
+  if (audio.isEmpty) {
+    throw const TtsFailure.withRetry(
+      TtsFailureCode.badResponse,
+      detail: 'empty',
+      transient: true,
+    );
+  }
+  return (
+    audio: audio.takeBytes(),
+    words: <({String text, int startMs, int endMs})>[
+      for (final int seq in chunks.keys.toList()..sort()) ...chunks[seq]!,
+    ],
+  );
+}
+
+/// 逐词时间 → 请求文本的字边界。服务端给的词去掉了标点和撇号（`can't` 可能是 `cant`），不能
+/// 按子串找回去，走与识别结果同一套对齐；对不上原文时为空。
+List<TtsBoundary> fishAudioBoundaries(
+  String text,
+  List<({String text, int startMs, int endMs})> words,
+) {
+  if (words.isEmpty) return const <TtsBoundary>[];
+  final List<String> tokens = <String>[];
+  final List<int> offsets = <int>[];
+  for (int i = 0; i < words.length; i++) {
+    tokens.add(words[i].text);
+    offsets.add(words[i].startMs);
+    // 词间停顿单独占一个空 token，不算进前一个词。
+    if (i + 1 < words.length && words[i + 1].startMs > words[i].endMs) {
+      tokens.add('');
+      offsets.add(words[i].endMs);
+    }
+  }
+  final int endMs = words.last.endMs;
+  final List<CueCharTime>? times = cueCharTimesBatch(<CueCharTimingRequest>[
+    (
+      text: text,
+      timing: CueTokenTiming(tokens: tokens, offsetsMs: offsets),
+      durationMs: endMs,
+    ),
+  ]).single;
+  if (times == null) return const <TtsBoundary>[];
+  final RegExp voiced = RegExp(r'[\p{L}\p{N}\p{M}ー々]', unicode: true);
+  final List<TtsBoundary> out = <TtsBoundary>[];
+  int at = 0;
+  for (final int rune in text.runes) {
+    final String ch = String.fromCharCode(rune);
+    if (voiced.hasMatch(ch)) {
+      out.add(
+        TtsBoundary(
+          textOffset: at,
+          textLength: ch.length,
+          offsetMs: times[at].startMs,
+          durationMs: times[at].endMs - times[at].startMs,
+        ),
+      );
+    }
+    at += ch.length;
+  }
+  return out;
 }
 
 /// `GET /model` → 声音（只收能合成的 `tts` 型、已训练好的条目；缺 id 跳过）。

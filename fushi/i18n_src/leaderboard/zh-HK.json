@@ -194,7 +194,7 @@
   "leaderboard_user_stat_ranked": "${value}（第 ${rank} 名）",
   "leaderboard_user_title": "使用者",
   "leaderboard_value_chars": "${n} 字",
-  "leaderboard_value_works": "${n}",
+  "leaderboard_value_works": "${n} 部",
   "leaderboard_view_users": "使用者榜",
   "leaderboard_view_works": "作品人氣",
   "leaderboard_watermelon_fit": "適應螢幕",

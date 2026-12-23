@@ -7,7 +7,8 @@
 /// - 落到本页 `PopScope.onPopInvokedWithResult` 的路由返回——Android 返回键 /
 ///   侧滑返回手势、iOS 侧滑、根 `maybePop()` 兜底。
 ///
-/// 阶梯只有一级临时浮层：**词典弹窗先关**（平台惯例），其余一律退书。歌词覆盖层
+/// 阶梯有两级临时浮层：**词典弹窗先关**（平台惯例），再关有声书的全屏歌词动画（盖在歌词页
+/// 上的观赏画面，返回回到歌词页，与音乐歌词页同律），其余一律退书。歌词覆盖层
 /// **不是**一级：歌词模式是这本书的阅读形态（每本书各记各的），返回就是「离开这本书
 /// 回书架」，不是先掀开歌词层露出正文再退一次（系统返回见反馈 NJIIDAhIZL，Esc 见
 /// 反馈 NaFaJbaAdc / BUG-4026；歌词层右上角 × 也是直接退书，见 QvYpZODImz）。
@@ -25,6 +26,9 @@ enum ReaderBackStep {
   /// 只关词典弹窗，留在书里。
   closeDictionary,
 
+  /// 只关有声书的全屏歌词动画，回到歌词页（与音乐歌词页的返回键同律）。
+  closeVisualizer,
+
   /// 退出书籍（走 `PopScope` → `onWillPop` 的落库 / closeMedia / 关书同步链）。
   exitBook,
 }
@@ -34,9 +38,11 @@ enum ReaderBackStep {
 /// [explicitExit] 为真（程序化退书在途）时无条件 [ReaderBackStep.exitBook]。
 ReaderBackStep resolveReaderBackStep({
   required bool dictionaryShown,
+  bool visualizerShown = false,
   bool explicitExit = false,
 }) {
   if (explicitExit) return ReaderBackStep.exitBook;
   if (dictionaryShown) return ReaderBackStep.closeDictionary;
+  if (visualizerShown) return ReaderBackStep.closeVisualizer;
   return ReaderBackStep.exitBook;
 }

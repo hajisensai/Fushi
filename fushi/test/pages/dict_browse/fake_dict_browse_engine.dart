@@ -170,6 +170,10 @@ class FakeDictBrowseEngine implements DictBrowseEngine {
     return i < 0 ? null : i;
   }
 
+  /// 指定某本词典的首字分段；没指定就整本一桶。
+  final Map<String, List<HeadwordSection>> sectionsOf =
+      <String, List<HeadwordSection>>{};
+
   @override
   Future<List<HeadwordSection>> sections(
     String dictionary, {
@@ -177,6 +181,8 @@ class FakeDictBrowseEngine implements DictBrowseEngine {
   }) async {
     await _enter('sections:$dictionary');
     final List<String> table = keys[dictionary] ?? const <String>[];
+    final List<HeadwordSection>? fixed = sectionsOf[dictionary];
+    if (fixed != null) return fixed;
     return <HeadwordSection>[
       if (table.isNotEmpty)
         HeadwordSection(bucket: 'あ', startRank: 0, count: table.length),

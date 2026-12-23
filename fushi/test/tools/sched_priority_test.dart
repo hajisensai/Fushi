@@ -84,6 +84,9 @@ void main() {
         '      kAssistOutputEnv: args\n'
         "          .singleWhere((a) => a.startsWith('--output-dir='))\n"
         "          .substring('--output-dir='.length),\n"
+        '    if (options.assistHosted &&\n'
+        '        schedCloudCounts(heavyOffloadConfig(Platform.environment, _toolApp)))\n'
+        "      kSchedAssistCloudEnv: '1',\n"
         '    if (greenOutput != null) kGreenUnitOutputEnv: greenOutput,\n'
         '  },',
       ),

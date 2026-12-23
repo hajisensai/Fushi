@@ -59,7 +59,8 @@ const sandbox = loadPopup({ beforeRun: (sb) => {
 } });
 sandbox.window.__fushiRoot = root;
 // 宿主照 popup.html 先装了真 dict-media.js：期望文本按真作用域化算，不另打桩。
-const scoped = (css, dictName) => sandbox.constructDictCss(css, dictName);
+const scoped = (css, dictName) => sandbox.constructDictCss(css, dictName,
+  `[data-dictionary="${dictName}"]:where(.${sandbox.__fushiDictScopeClass(dictName)})`);
 
 // ① 首次落地：全局在前，词典按键序。
 sandbox.window.globalDictCSS = 'g{}';

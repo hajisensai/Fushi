@@ -15,6 +15,14 @@ name: Build and Test Android / macOS / Linux / Windows
 # develop) run everything. See the comments on the `changes` job.
 on:
   workflow_dispatch:
+    inputs:
+      # 开发会话要确认某个平台编得过时，用它代替在自己电脑上编（docs/agent/heavy-lease.md）。
+      platform:
+        description: 'Which platform to build: one of them, or all'
+        required: false
+        default: all
+        type: choice
+        options: [all, windows, macos, ios, server, android]
   schedule:
     # 每天 UTC 18:41（北京时间 02:41）在默认分支 develop 上整轮跑一次（路径门的兜底）。
     - cron: '41 18 * * *'
@@ -181,6 +189,8 @@ jobs:
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
+          # 只有手动触发时有值；空或 all = 整轮。
+          ONLY: ${{ github.event.inputs.platform }}
         run: |
           set -euo pipefail
           files="$RUNNER_TEMP/changed.txt"
@@ -252,6 +262,7 @@ jobs:
             for v in "$@"; do re="${re:+$re|}${!v}"; done
             local on=false
             if [ "$all" = true ] || grep -Eq "$re" "$files"; then on=true; fi
+            case "$ONLY" in ''|all|"$key") ;; *) on=false ;; esac
             echo "$key=$on"
             echo "$key=$on" >> "$GITHUB_OUTPUT"
           }
@@ -299,7 +310,7 @@ jobs:
     #      renderer crash 这类红；
     #   2. 决定让它成为硬门（去掉 continue-on-error）——软门放回 PR 上仍是纯开销。
     # 夜间 schedule 整轮与 PR 都不跑它：仍然只在人手动 dispatch 时跑。
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && (github.event.inputs.platform == 'all' || github.event.inputs.platform == 'android')
     continue-on-error: true
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0

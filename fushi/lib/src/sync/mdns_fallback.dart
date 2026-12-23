@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:collection/collection.dart' show ListEquality;
 import 'package:meta/meta.dart';
 
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -640,7 +641,7 @@ final class MdnsServiceResolved extends MdnsBrowseEvent {
   bool sameAs(MdnsServiceResolved o) =>
       o.hostname == hostname &&
       o.port == port &&
-      _listEquals(o.hostAddresses, hostAddresses) &&
+      const ListEquality<String>().equals(o.hostAddresses, hostAddresses) &&
       o.attributes.length == attributes.length &&
       attributes.entries.every(
         (MapEntry<String, String> e) => o.attributes[e.key] == e.value,
@@ -649,14 +650,6 @@ final class MdnsServiceResolved extends MdnsBrowseEvent {
 
 final class MdnsServiceLost extends MdnsBrowseEvent {
   const MdnsServiceLost(super.name);
-}
-
-bool _listEquals(List<String> a, List<String> b) {
-  if (a.length != b.length) return false;
-  for (int i = 0; i < a.length; i++) {
-    if (a[i] != b[i]) return false;
-  }
-  return true;
 }
 
 class _Cached<T> {

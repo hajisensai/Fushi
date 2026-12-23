@@ -24,7 +24,6 @@ import 'dart:typed_data';
 
 import 'package:collection/collection.dart';
 import 'package:fushi_compute/fushi_compute.dart';
-import 'package:image/image.dart' as img;
 
 import 'package:fushi_engine/media/video/bitmap_subtitle/bitmap_subtitle_cue.dart';
 import 'package:fushi_engine/media/video/bitmap_subtitle/dvd_subtitle_decoder.dart'
@@ -65,8 +64,6 @@ class DvbSubtitleCue implements BitmapSubtitleCue {
         for (final DvbRegionPlacement r in _regions) ...r.objectBoxes(),
       ]);
 
-  img.Image _renderCanvas(int padding) => _render(padding).toImage();
-
   BitmapSubtitleImage _render(int padding) => composeBitmapSubtitleRgba(
     bounds: bounds,
     padding: padding,
@@ -88,8 +85,15 @@ class DvbSubtitleCue implements BitmapSubtitleCue {
   BitmapSubtitleImage renderRgba({int padding = 16}) => _render(padding);
 
   @override
-  Uint8List renderPng({int padding = 16}) =>
-      img.encodePng(_renderCanvas(padding));
+  Uint8List renderPng({int padding = 16}) {
+    final BitmapSubtitleImage image = _render(padding);
+    return FushiComputeImage.instance.rawToPng(
+      image.rgba,
+      width: image.width,
+      height: image.height,
+      channels: 4,
+    )!;
+  }
 }
 
 /// 一个区域在页面上的一次摆放（内容快照 + 当时的 CLUT）。

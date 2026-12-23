@@ -748,7 +748,11 @@ class _DictBrowseIndexPaneState extends State<DictBrowseIndexPane>
             children: <Widget>[
               for (final HeadwordSection s in sections)
                 _SectionCell(
-                  key: ValueKey<String>('dict_browse_section:${s.bucket}'),
+                  // 桶名不唯一：同一种文字（记号、汉字……）在码点上分几段，引擎按连续的
+                  // rank 区间各给一桶。
+                  key: ValueKey<String>(
+                    'dict_browse_section:${s.bucket}:${s.startRank}',
+                  ),
                   label: dictBrowseBucketLabel(s.bucket),
                   width: cell,
                   onTap: () => unawaited(c.openIndexSection(s)),
@@ -853,7 +857,7 @@ class _DictBrowseIndexPaneState extends State<DictBrowseIndexPane>
         ),
         Expanded(
           child: FushiEntranceScope(
-            replayKey: '$dict:${section.bucket}',
+            replayKey: '$dict:${section.bucket}:${section.startRank}',
             child: NotificationListener<ScrollNotification>(
               onNotification: _onRowsScroll,
               child: ListView.builder(

@@ -87,6 +87,10 @@
 // This mode launches --assist-hosted at normal priority, one at a time,
 // only while idle and only after two observations of the same queued
 // shard or queued host library dependency. Its claim records cannot settle a whole gate.
+// With cloud machines (sched_remote_cloud.dart) it is on without being asked
+// for, unless the config has either key or the cloud config says
+// "countForCi": false: their time is what it uses, so it also need not wait
+// for this machine to be idle, only for them to have nothing else to do.
 //
 // Known gap: a head that moves between the poll and local_gate.dart's own
 // `gh pr view` is gated at its newer commit under the older commit's claim;
@@ -184,7 +188,23 @@ class AutoGateConfig {
   ///
   /// Never throws: anything it cannot use turns the feature off and
   /// [why] says what.
-  static AutoGateConfig read(Object? decoded, {required String configPath}) {
+  ///
+  /// [cloudCounts]: cloud machines stand in for hosted shards
+  /// (sched_remote_cloud.dart schedCloudCounts), which with neither key is
+  /// `"autoAssist": {"enabled": true}`.
+  static AutoGateConfig read(
+    Object? decoded, {
+    required String configPath,
+    bool cloudCounts = false,
+  }) {
+    if (cloudCounts &&
+        decoded is Map &&
+        !decoded.containsKey(kAutoAssistConfigKey) &&
+        !decoded.containsKey(kAutoGateConfigKey)) {
+      return read(<String, Object?>{
+        kAutoAssistConfigKey: <String, Object?>{'enabled': true},
+      }, configPath: configPath);
+    }
     final bool assist =
         decoded is Map && decoded.containsKey(kAutoAssistConfigKey);
     if (assist && decoded[kAutoGateConfigKey] != null) {

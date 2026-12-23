@@ -48,11 +48,20 @@ void main() {
         return;
       }
       switch ((req.method, req.uri.path)) {
-        case ('POST', '/v1/tts'):
+        case ('POST', '/v1/tts/stream/with-timestamp'):
           res.statusCode = ttsStatus;
           if (ttsStatus == 200) {
-            res.headers.contentType = ContentType('audio', 'mpeg');
-            res.add(buildMp3(frames: 4));
+            res.headers.contentType = ContentType(
+              'text',
+              'event-stream',
+              charset: 'utf-8',
+            );
+            res.write(
+              fishSse(buildMp3(frames: 4), <(String, double, double)>[
+                ('こんにち', 0, 0.4),
+                ('は', 0.4, 0.5),
+              ]),
+            );
           } else {
             res.headers.contentType = ContentType.json;
             res.write(
@@ -196,9 +205,13 @@ void main() {
         cancel: TtsCancelToken(),
       );
       expect(result.format, TtsAudioFormat.mp3);
-      expect(File(out.path).lengthSync(), greaterThan(0));
+      expect(File(out.path).readAsBytesSync(), buildMp3(frames: 4));
+      expect(
+        result.boundaries.map((TtsBoundary b) => (b.textOffset, b.offsetMs)),
+        <(int, int)>[(0, 0), (1, 100), (2, 200), (3, 300), (4, 400)],
+      );
       final _Call call = log.single;
-      expect(call.path, '/v1/tts');
+      expect(call.path, '/v1/tts/stream/with-timestamp');
       expect(call.model, FishAudioTtsDescriptor.freeModel);
       expect(call.json, <String, Object?>{
         'text': 'こんにちは。',
@@ -209,6 +222,66 @@ void main() {
       });
     },
   );
+
+  test('later snapshots replace earlier ones; chunk offsets are added', () {
+    String event(String audio, int seq, double offset, Object? alignment) =>
+        'event: message\r\ndata: ${jsonEncode(<String, Object?>{'audio_base64': audio, 'chunk_seq': seq, 'chunk_audio_offset_sec': offset, 'alignment': alignment})}\r\n\r\n';
+    Object? words(List<(String, double, double)> w) => <String, Object?>{
+      'audio_duration': 1.0,
+      'segments': <Object?>[
+        for (final (String t, double a, double b) in w)
+          <String, Object?>{'text': t, 'start': a, 'end': b},
+      ],
+    };
+    final FishAudioStream s = parseFishAudioStream(
+      event(base64Encode(<int>[1, 2]), 0, 0, null) +
+          event(
+            base64Encode(<int>[3]),
+            0,
+            0,
+            words(<(String, double, double)>[('I', 0, 0.2)]),
+          ) +
+          event(
+            '',
+            0,
+            0,
+            words(<(String, double, double)>[
+              ('I', 0, 0.1),
+              ('cant', 0.3, 0.5),
+            ]),
+          ) +
+          event(
+            base64Encode(<int>[4]),
+            1,
+            1.0,
+            words(<(String, double, double)>[('go', 0, 0.4)]),
+          ),
+    );
+    expect(s.audio, <int>[1, 2, 3, 4]);
+    expect(s.words, <({String text, int startMs, int endMs})>[
+      (text: 'I', startMs: 0, endMs: 100),
+      (text: 'cant', startMs: 300, endMs: 500),
+      (text: 'go', startMs: 1000, endMs: 1400),
+    ]);
+    // 服务端的词没有撇号，照样对得回原文。
+    final List<TtsBoundary> b = fishAudioBoundaries("I can't go.", s.words);
+    expect(b.first.durationMs, 100);
+    expect(b.firstWhere((TtsBoundary x) => x.textOffset == 2).offsetMs, 300);
+    expect(b.firstWhere((TtsBoundary x) => x.textOffset == 8).offsetMs, 1000);
+  });
+
+  test('a stream without audio is a transient failure', () {
+    expect(
+      () => parseFishAudioStream(''),
+      throwsA(
+        isA<TtsFailure>().having(
+          (TtsFailure f) => f.isTransient,
+          'transient',
+          isTrue,
+        ),
+      ),
+    );
+  });
 
   test('rate and volume offsets become prosody, clamped to the API range', () {
     expect(

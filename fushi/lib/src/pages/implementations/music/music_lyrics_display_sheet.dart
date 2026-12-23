@@ -79,16 +79,34 @@ Future<void> showMusicLyricsDisplaySheet(
   ),
 );
 
-/// 打开全屏歌词动画的快捷面板（「全屏动画」页签的投影）。
-Future<void> showMusicVisualizerQuickPanel(BuildContext context) =>
-    _showQuickPanel(
-      context,
-      child: MusicLyricsQuickPanel(
-        key: const ValueKey<String>('music_visualizer_quick_panel'),
-        title: t.music_visualizer_settings,
-        sections: () => musicLyricsTabSections(kMusicLyricsVisualizerTab),
-      ),
-    );
+/// 只对音乐起作用的动画设置行：有声书自己记样式与随机，也没有 AI 主题和整首音频分析。
+const Set<String> kMusicOnlyVisualizerItemIds = <String>{
+  'music.visualizer_mode',
+  'music.visualizer_random',
+  'music.visualizer_ai_theme_auto',
+  'music.visualizer_models',
+};
+
+/// 打开全屏歌词动画的快捷面板（「全屏动画」页签的投影）。[omit] 是不列出的行 id。
+Future<void> showMusicVisualizerQuickPanel(
+  BuildContext context, {
+  Set<String> omit = const <String>{},
+}) => _showQuickPanel(
+  context,
+  child: MusicLyricsQuickPanel(
+    key: const ValueKey<String>('music_visualizer_quick_panel'),
+    title: t.music_visualizer_settings,
+    sections: () => <SettingsSection>[
+      for (final SettingsSection s in musicLyricsTabSections(
+        kMusicLyricsVisualizerTab,
+      ))
+        s.withItems(<SettingsItem>[
+          for (final SettingsItem item in s.items)
+            if (!omit.contains(item.id)) item,
+        ]),
+    ],
+  ),
+);
 
 Future<void> _showQuickPanel(BuildContext context, {required Widget child}) {
   final double height = MediaQuery.sizeOf(context).height;

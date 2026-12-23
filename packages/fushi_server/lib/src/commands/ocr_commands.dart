@@ -41,6 +41,7 @@ import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart';
 import 'package:fushi_engine/ocr/manga_ocr_engine_id.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
+import 'package:fushi_engine/media/image_kernels.dart' show decodeImageToRgba8;
 import 'package:fushi_engine/ocr/manga_ocr_page_snapshot.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service_impl.dart';
@@ -56,7 +57,6 @@ import 'package:fushi_server/src/host_bindings.dart'
 import 'package:fushi_server/src/ocr_session_factory.dart'
     show serverOrtLibraryPath;
 import 'package:fushi_server/src/server_runtime.dart';
-import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/foundation/storage_area.dart';
 
@@ -512,8 +512,12 @@ class OcrCommands extends CliModule {
         if (mode != 'text') {
           reports.addAll(await _screenPageMode(service, images, repeat));
         }
+      } on NativeLibraryUnavailableError {
+        // 原生库加载失败（硬依赖）归 CLI 总出口报（退出码 69），不说成「OCR 失败」。
+        rethrow;
       } on Object catch (e, stack) {
-        // 任务边界：OCR 管线 / ORT 的任何失败都如实报出并记日志，退出码 1。
+        // 任务边界：OCR 管线 / ORT 的任何失败都如实报出并记日志，退出码 1。识别管线的运行期
+        // 失败（模型没下、解不开页图、模型输出不对）还以 StateError 回到这里，先不收窄（BUG-5816）。
         rt.log.log('cli.ocr.screen', e, stack);
         return io.fail(kExitFailure, tr('OCR 失败: $e', 'OCR failed: $e'));
       }
@@ -552,7 +556,8 @@ class OcrCommands extends CliModule {
       final MangaOcrTextImageSession textSession =
           session as MangaOcrTextImageSession;
       for (final File image in images) {
-        final img.Image? decoded = img.decodeImage(await image.readAsBytes());
+        final ({Uint8List pixels, int width, int height})? decoded =
+            decodeImageToRgba8(await image.readAsBytes(), orient: false);
         if (decoded == null) {
           throw FormatException(
             tr(
@@ -561,16 +566,14 @@ class OcrCommands extends CliModule {
             ),
           );
         }
-        final img.Image rgbaImage = decoded.convert(numChannels: 4);
-        final Uint8List rgba = rgbaImage.getBytes(order: img.ChannelOrder.rgba);
         final List<int> runsMs = <int>[];
         OcrRecognition? last;
         for (int i = 0; i < repeat; i++) {
           final Stopwatch run = Stopwatch()..start();
           last = await textSession.recognizeTextImage(
-            rgba,
-            width: rgbaImage.width,
-            height: rgbaImage.height,
+            decoded.pixels,
+            width: decoded.width,
+            height: decoded.height,
           );
           runsMs.add(run.elapsedMilliseconds);
         }
@@ -580,8 +583,8 @@ class OcrCommands extends CliModule {
         reports.add(<String, Object?>{
           'mode': 'text',
           'image': image.path,
-          'width': rgbaImage.width,
-          'height': rgbaImage.height,
+          'width': decoded.width,
+          'height': decoded.height,
           'sessionMs': sessionMs,
           'runsMs': runsMs,
           'vertical': result.vertical,

@@ -17,12 +17,13 @@ library;
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/web_search.dart';
+import 'package:fushi_engine/media/image_kernels.dart'
+    show FittedJpeg, fitImageLongEdgeAsJpeg;
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
@@ -190,7 +191,7 @@ Future<AiChatImage?> loadMangaAnnotatePageImage(
           : AiChatImage(bytes: replaced, mimeType: 'image/jpeg');
     }
     final ({Uint8List bytes, String mime})? out = await runIsolateWithRoots(
-      () => _preparePageImage(path, target),
+      () => _preparePageImage(path, shrink: target != null),
     );
     return out == null
         ? null
@@ -201,30 +202,24 @@ Future<AiChatImage?> loadMangaAnnotatePageImage(
 }
 
 ({Uint8List bytes, String mime})? _preparePageImage(
-  String path,
-  ({int width, int height})? target,
-) {
+  String path, {
+  required bool shrink,
+}) {
   final Uint8List bytes = File(path).readAsBytesSync();
-  final FushiComputeImage kernel = FushiComputeImage.instance;
-  if (target != null) {
-    final Uint8List? fitted = kernel.fitJpeg(
-      bytes,
-      width: target.width,
-      height: target.height,
-      quality: _kAnnotateJpegQuality,
-    );
-    if (fitted != null) return (bytes: fitted, mime: 'image/jpeg');
-  }
   final String? mime = switch (p.extension(path).toLowerCase()) {
     '.jpg' || '.jpeg' => 'image/jpeg',
     '.png' => 'image/png',
     '.webp' => 'image/webp',
     _ => null,
   };
-  if (target == null && mime != null) return (bytes: bytes, mime: mime);
-  // 需要缩却缩不了（带 alpha 等）或格式不在三家共同支持的集合里：转 JPEG。
-  final Uint8List? jpeg = kernel.toJpeg(bytes, quality: _kAnnotateJpegQuality);
-  return jpeg == null ? null : (bytes: jpeg, mime: 'image/jpeg');
+  if (!shrink && mime != null) return (bytes: bytes, mime: mime);
+  // 太大，或格式不在三家共同支持的集合里：缩到长边上限的 JPEG。
+  final FittedJpeg? fitted = fitImageLongEdgeAsJpeg(
+    bytes,
+    maxLongEdge: kMangaAnnotateImageMaxSide,
+    qualities: const <int>[_kAnnotateJpegQuality],
+  );
+  return fitted == null ? null : (bytes: fitted.bytes, mime: 'image/jpeg');
 }
 
 /// 一卷的标注会话：演出稿、失败账本与系列档案一起读、一起存。

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
@@ -17,8 +18,10 @@ import 'video_fushi_page_source_corpus.dart';
 /// 平台文件选择器）。
 void main() {
   late String src;
+  late DartSource ast;
   setUpAll(() {
     src = readVideoFushiSource();
+    ast = DartSource.files(videoFushiPageFiles());
   });
 
   test('State 持有专用 FocusNode 并在 dispose 释放', () {
@@ -43,9 +46,10 @@ void main() {
   });
 
   test('视频首次 load 完成后主动把焦点交给 Video', () {
-    // 按方法体切（括号配对），不靠「下一个方法叫什么」当尾界：第 3 批把
-    // _persistPosition 换成进度表写入口后，旧尾界一消失切片就失效。
-    final String body = methodBody(src, '  Future<void> _applyLoad({');
+    final String body = ast.bodyCode(
+      '_applyLoad',
+      owner: '_VideoFushiPageState',
+    );
 
     expect(
       body,
@@ -63,15 +67,10 @@ void main() {
     // [_promoteVideoReady] 把 Video 挂上后不补一次回收，焦点会整段滞留在页面之外：
     // 手柄按键不冒泡经过本页，所有手柄绑定失灵，且没人消费的 B 会被 Android 合成成
     // BACK 直接退页（用户报「必须先按一下暂停才能正常上下句」「进视频想回退两句却退回桌面」）。
-    final int start = src.indexOf('void _promoteVideoReady() {');
-    expect(
-      start,
-      greaterThanOrEqualTo(0),
-      reason: '慢路径提升汇聚点 _promoteVideoReady 应存在',
+    final String body = ast.bodyCode(
+      '_promoteVideoReady',
+      owner: '_VideoFushiPageState',
     );
-    final int end = src.indexOf('Future<void> _init() async {', start);
-    expect(end, greaterThan(start));
-    final String body = src.substring(start, end);
 
     expect(
       body,
@@ -108,14 +107,9 @@ void main() {
     // dpad/A 继续让位给焦点兜底，结果 dpad 既进不了面板也不调音量/seek。
     // 必须先屏蔽注释：本条断言的 token 也出现在上面那段说明里，直接扫原文的话，
     // 代码被删而注释留着仍然绿——「断言塞注释」的假绿。
-    final String masked = maskComments(src);
-    final int start = masked.indexOf(
-      'bool _canOwnVideoFocus(FocusReclaimCause cause)',
-    );
-    expect(start, greaterThan(0));
-    final String body = masked.substring(
-      start,
-      masked.indexOf('${String.fromCharCode(10)}  }', start),
+    final String body = ast.bodyCode(
+      '_canOwnVideoFocus',
+      owner: '_VideoFushiPageState',
     );
     expect(
       body.contains('_videoNavigablePanelOpen'),
@@ -164,32 +158,18 @@ void main() {
           '所有夺焦覆盖层（side panel + push-aside 列表 + 着色器/Jimaku/picker）关闭后都应归还焦点',
     );
     // side panel 关闭汇聚点 [_hideVideoSidePanel] 必须归还键盘焦点。
-    final int hideIdx = src.indexOf('void _hideVideoSidePanel() {');
     expect(
-      hideIdx,
-      greaterThanOrEqualTo(0),
-      reason: 'side panel 菜单需有统一关闭汇聚点 _hideVideoSidePanel',
-    );
-    final int hideEnd = src.indexOf('\n  }', hideIdx);
-    expect(
-      src
-          .substring(hideIdx, hideEnd)
+      ast
+          .bodyCode('_hideVideoSidePanel', owner: '_VideoSidePanel')
           .contains('_focusOwnership.reclaim(FocusReclaimCause.overlayClosed)'),
       isTrue,
       reason: 'side panel 关闭后必须归还键盘焦点',
     );
     // TODO-638：剧集列表 push-aside 关闭汇聚点 [_closeEpisodeList] 也必须归还键盘焦点
     // （取代旧 modal sheet whenComplete 的 _videoSheetOpen 复位 + refocus 闭包）。
-    final int epIdx = src.indexOf('void _closeEpisodeList() {');
     expect(
-      epIdx,
-      greaterThanOrEqualTo(0),
-      reason: '剧集列表 push-aside 需有统一关闭汇聚点 _closeEpisodeList',
-    );
-    final int epEnd = src.indexOf('\n  }', epIdx);
-    expect(
-      src
-          .substring(epIdx, epEnd)
+      ast
+          .bodyCode('_closeEpisodeList', owner: '_VideoEpisode')
           .contains('_focusOwnership.reclaim(FocusReclaimCause.overlayClosed)'),
       isTrue,
       reason: '剧集列表 push-aside 关闭后必须归还键盘焦点',
@@ -225,11 +205,9 @@ void main() {
       contains('.whenComplete(_onVideoFullscreenRouteClosed)'),
       reason: 'Esc/F/按钮/双击/系统返回全部经路由 future 完成，必须单点收口',
     );
-    final int handler = src.indexOf('void _onVideoFullscreenRouteClosed()');
-    expect(handler, greaterThanOrEqualTo(0));
-    final String body = src.substring(
-      handler,
-      src.indexOf('Future<void> _exitVideoFullscreen', handler),
+    final String body = ast.bodyCode(
+      '_onVideoFullscreenRouteClosed',
+      owner: '_VideoFullscreen',
     );
     expect(
       body,
@@ -247,11 +225,9 @@ void main() {
   });
 
   test('查词浮层栈全空时在关栈汇聚点归还焦点（点遮罩/返回/Esc 全路径）', () {
-    final int pop = src.indexOf('void _popNestedPopupAt(int index)');
-    expect(pop, greaterThanOrEqualTo(0));
-    final String body = src.substring(
-      pop,
-      src.indexOf('Widget _buildNestedPopupLayer', pop),
+    final String body = ast.bodyCode(
+      '_popNestedPopupAt',
+      owner: '_VideoFushiPageState',
     );
     // TODO-270 E：关栈汇聚点的 stackEmpty 分支扩成块体（清未制卡草稿 + 归还焦点）；
     // 焦点归还仍在同一汇聚点，覆盖点遮罩/返回/Esc/滑动全部关闭路径。
@@ -268,11 +244,9 @@ void main() {
   });
 
   test('点视频区收回键盘焦点（焦点意外丢失后的恢复路径）', () {
-    final int handler = src.indexOf('void _handleVideoPointerUp(');
-    expect(handler, greaterThanOrEqualTo(0));
-    final String body = src.substring(
-      handler,
-      src.indexOf('void _handleVideoWheelSignal(', handler),
+    final String body = ast.bodyCode(
+      '_handleVideoPointerUp',
+      owner: '_VideoFushiPageState',
     );
     expect(
       body,
@@ -284,11 +258,9 @@ void main() {
   });
 
   test('窗口重新激活（切窗返回）时按统一判据收回焦点', () {
-    final int lifecycle = src.indexOf('void didChangeAppLifecycleState(');
-    expect(lifecycle, greaterThanOrEqualTo(0));
-    final String body = src.substring(
-      lifecycle,
-      src.indexOf('Future<void> _init()', lifecycle),
+    final String body = ast.bodyCode(
+      'didChangeAppLifecycleState',
+      owner: '_VideoFushiPageState',
     );
     expect(
       body,

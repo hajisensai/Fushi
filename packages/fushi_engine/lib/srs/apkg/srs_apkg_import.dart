@@ -14,6 +14,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:collection/collection.dart' show ListEquality;
 import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_srs/fushi_srs.dart';
@@ -775,14 +776,6 @@ class _Importer {
       key == SrsFieldKeys.css ||
       key.startsWith('fieldDef/') ||
       key.startsWith('tmplDef/');
-
-  static bool _sameList(List<String> a, List<String> b) {
-    if (a.length != b.length) return false;
-    for (int i = 0; i < a.length; i++) {
-      if (a[i] != b[i]) return false;
-    }
-    return true;
-  }
 
   static bool _isNoteContentKey(String key) =>
       key.startsWith('f/') || key == SrsFieldKeys.noteTags;
@@ -2152,7 +2145,8 @@ class _Importer {
         for (final MapEntry<String, String> f in fields.entries)
           if (existing.field(f.key) != f.value)
             SrsFieldKeys.noteField(f.key): f.value,
-        if (!_sameList(existing.tags, tags)) SrsFieldKeys.noteTags: tags,
+        if (!const ListEquality<String>().equals(existing.tags, tags))
+          SrsFieldKeys.noteTags: tags,
         if (existing.deckId != firstDeck) SrsFieldKeys.noteDeck: firstDeck,
       });
       for (final SrsCardCacheRow r in await store.cardRows(<String>[
@@ -2180,7 +2174,8 @@ class _Importer {
           for (final MapEntry<String, String> f in fields.entries)
             if (existing.field(f.key) != f.value)
               SrsFieldKeys.noteField(f.key): f.value,
-          if (!_sameList(existing.tags, tags)) SrsFieldKeys.noteTags: tags,
+          if (!const ListEquality<String>().equals(existing.tags, tags))
+            SrsFieldKeys.noteTags: tags,
         },
         current: existing.edits,
       );

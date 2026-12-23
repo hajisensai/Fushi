@@ -705,15 +705,21 @@ class SrsAnkiLogAt {
 }
 
 /// 副本已作废（[SrsDbStore.isUsable] 为 false）之后，排着的与以后再来的写入抛它：写失败后重读本机状态也失败时是它
-/// 本身，被 [SrsDbStore.retire] 作废时是子类 [SrsStoreRetiredError]。控制通道按类型把它映射成 409（稍后重试），不靠文案。
-class SrsStoreUnusableError extends StateError {
-  SrsStoreUnusableError(super.message);
+/// 本身，被 [SrsDbStore.retire] 作废时是子类 [SrsStoreRetiredException]。控制通道按类型把它映射成 409（稍后重试），不靠文案。
+/// 是运行期状态（换 profile / 退出时在跑的同步撞上），不是编程错误：`on Exception` 边界接得住。
+class SrsStoreUnusableException implements Exception {
+  SrsStoreUnusableException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => 'SrsStoreUnusableException: $message';
 }
 
 /// 副本被 [SrsDbStore.retire] 作废之后，排着的与以后再来的写入抛它。[store] 是被作废的那份副本：在跑的同步 / 维护
-/// 据此认出「我用的副本被换掉了」（与写失败重读也失败的作废区分开，那种是 [SrsStoreUnusableError] 本身）。
-class SrsStoreRetiredError extends SrsStoreUnusableError {
-  SrsStoreRetiredError(this.store, String message) : super(message);
+/// 据此认出「我用的副本被换掉了」（与写失败重读也失败的作废区分开，那种是 [SrsStoreUnusableException] 本身）。
+class SrsStoreRetiredException extends SrsStoreUnusableException {
+  SrsStoreRetiredException(this.store, super.message);
 
   final SrsDbStore store;
 }
@@ -1465,7 +1471,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   /// 共用的写连接，别的副本的语句会落进那笔事务；Drift 只读、没有跨调用的事务之后那把锁没有要保护的东西，删了。
   @override
   Future<T> runExclusive<T>(Future<T> Function() body) async {
-    final SrsStoreUnusableError? unusable = _unusable;
+    final SrsStoreUnusableException? unusable = _unusable;
     if (unusable != null) throw unusable;
     if (identical(Zone.current[_writeZoneKey], this)) return body();
     return _runExclusiveOwn(body);
@@ -1478,7 +1484,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     try {
       if (prev != null) await prev;
       // 排队期间前面那位把副本作废了（写失败重读也失败 / [retire]）：排着的也不再写。
-      final SrsStoreUnusableError? retired = _unusable;
+      final SrsStoreUnusableException? retired = _unusable;
       if (retired != null) throw retired;
       return await runZoned(
         body,
@@ -1515,7 +1521,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         }
         return await body();
       } finally {
-        _unusable ??= SrsStoreRetiredError(
+        _unusable ??= SrsStoreRetiredException(
           this,
           'SRS store is unusable: '
           '${reason ?? 'profile $profileUid was deleted'}',
@@ -7506,7 +7512,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       try {
         await _loadLocal();
       } on Object catch (reloadError) {
-        _unusable = SrsStoreUnusableError(
+        _unusable = SrsStoreUnusableException(
           'SRS store is unusable: reloading local state after a failed '
           'write failed ($reloadError); original error: $error',
         );
@@ -7516,7 +7522,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   }
 
   /// 写失败后重读本机状态也失败时置上（见 [_commandOrReload]）；之后进独占区的写入都抛它。
-  SrsStoreUnusableError? _unusable;
+  SrsStoreUnusableException? _unusable;
 
   /// 改投影的命令的回包：先核对内核写下的修订号与纪元（`localRevision` / `localEpoch`）在，再把投影变化接进内存
   /// （[_absorbProjection]）。修订号与纪元以内核写下的为准——内核在命令的同一笔事务里从**库里的值**推进

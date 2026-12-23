@@ -66,7 +66,7 @@ mod test_alloc;
 pub extern crate fushi_asr_cue_post;
 
 /// C ABI 版本。Dart 侧加载时比对，不一致抛带原因的加载异常。
-pub const ABI_VERSION: i32 = 10;
+pub const ABI_VERSION: i32 = 11;
 
 /// 各导出函数的返回码：公共段全库同一套（fushi_ffi_core），本库专属码只落在
 /// `fushi_ffi_core::ranges::COMPUTE`（`-400..=-499`）里，按域分小段。Dart 侧对应 `FfiStatus.compute*`。

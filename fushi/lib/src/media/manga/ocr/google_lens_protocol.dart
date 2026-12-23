@@ -11,9 +11,9 @@ import 'dart:ui';
 import 'package:characters/characters.dart';
 import 'package:fushi_engine/ocr/manga_ocr_text_join.dart';
 import 'package:fushi_compute/fushi_compute.dart' show FushiComputeImage;
-import 'package:fushi_engine/media/image_kernels.dart';
+import 'package:fushi_engine/media/image_kernels.dart'
+    show FittedJpeg, fitImageLongEdgeAsJpeg;
 import 'package:fushi_engine/ocr/ocr_types.dart' show OcrRgbaImage;
-import 'package:image/image.dart' as img;
 
 const int kGoogleLensMaximumImageDimension = 1500;
 const int kGoogleLensMaximumResponseBytes = 12 * 1024 * 1024;
@@ -231,30 +231,20 @@ class GoogleLensProtocol {
     Uint8List source, {
     int maximumDimension = kGoogleLensMaximumImageDimension,
   }) {
-    // 原生解码（已转正）。
-    final img.Image? oriented = decodeImageNative(source);
-    if (oriented == null) {
+    final FittedJpeg? fitted = fitImageLongEdgeAsJpeg(
+      source,
+      maxLongEdge: maximumDimension,
+      qualities: const <int>[92],
+    );
+    if (fitted == null) {
       throw const GoogleLensProtocolException('image could not be decoded');
     }
-    final int longest = math.max(oriented.width, oriented.height);
-    final img.Image resized;
-    if (longest > maximumDimension) {
-      final double scale = maximumDimension / longest;
-      resized = img.copyResize(
-        oriented,
-        width: math.max(1, (oriented.width * scale).round()),
-        height: math.max(1, (oriented.height * scale).round()),
-        interpolation: img.Interpolation.average,
-      );
-    } else {
-      resized = oriented;
-    }
     return GoogleLensPreparedImage(
-      data: Uint8List.fromList(img.encodeJpg(resized, quality: 92)),
-      width: resized.width,
-      height: resized.height,
-      originalWidth: oriented.width,
-      originalHeight: oriented.height,
+      data: fitted.bytes,
+      width: fitted.width,
+      height: fitted.height,
+      originalWidth: fitted.sourceWidth,
+      originalHeight: fitted.sourceHeight,
     );
   }
 

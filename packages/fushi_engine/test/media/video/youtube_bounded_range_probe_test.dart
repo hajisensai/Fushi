@@ -54,9 +54,11 @@ void main() {
     'a stream that only serves its opening window still fails the probe',
     () async {
       final f = _fake(status: 403);
-      final http.Response r = await f.client.head(Uri.parse(_rqhUrl));
+      await expectLater(
+        f.client.head(Uri.parse(_rqhUrl)),
+        throwsA(isA<YoutubeStreamRangeRefusedException>()),
+      );
       expect(f.seen.single.method, 'GET');
-      expect(r.statusCode, 403);
     },
   );
 

@@ -17,9 +17,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:fushi_core/sha256_digest.dart';
-import 'package:crypto/crypto.dart' as crypto show sha256;
-import 'package:crypto/crypto.dart' show Digest;
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:meta/meta.dart';
@@ -299,8 +298,8 @@ Future<File> downloadSrsStarterPack({
   final File target = srsStarterPackFile(dir, pack);
   if (await target.exists() && await target.length() == pack.sizeBytes) {
     // 上次下完、导入前被打断：同样要过哈希，坏文件删掉重下。
-    final Digest digest = await crypto.sha256.bind(target.openRead()).first;
-    if (digest.toString() == pack.sha256) {
+    final String digest = await ffcSha256File(target.path);
+    if (digest == pack.sha256) {
       onProgress?.call(pack.sizeBytes, pack.sizeBytes);
       return target;
     }

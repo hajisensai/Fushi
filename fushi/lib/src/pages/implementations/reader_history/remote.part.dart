@@ -1619,7 +1619,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
           package: audioTmp,
         );
       }
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log(
         'ReaderFushiHistoryPage.downloadRemoteAudiobook',
         e,
@@ -1713,7 +1713,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
                   manager.reportBytes(taskId, received, total),
             ),
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       final Object cause = e is _RemoteAudiobookException ? e.cause : e;
       ErrorLogService.instance.log(
         'ReaderFushiHistoryPage.downloadRemoteAudiobookOnly',
@@ -1886,7 +1886,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
                 fresh: true,
               ),
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       final Object cause = e is _RemoteAudiobookException ? e.cause : e;
       ErrorLogService.instance.log(
         'ReaderFushiHistoryPage.refetchRemoteAudiobook',
@@ -2276,7 +2276,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
               onProgress: onProgress,
             ),
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log(
         'ReaderFushiHistoryPage.downloadRemoteSrtAudiobook',
         e,
@@ -2404,7 +2404,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
                 fresh: true,
               ),
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log(
         'ReaderFushiHistoryPage.refetchRemoteSrtAudiobook',
         e,

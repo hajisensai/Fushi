@@ -85,7 +85,12 @@ function makeMasonryBody(sandbox, skipped) {
   assert.strictEqual(skipped.body.style.position, '', '被跳过渲染的词条不应被 masonry 改写');
 
   sandbox.__entry = skipped.entry;
-  sandbox.__fushiOnLazyEntryVisibility({ currentTarget: skipped.entry, skipped: false });
+  // 词条里的切段变可见，事件会冒泡到词条：不能当成整个词条变可见。
+  sandbox.__fushiOnLazyEntryVisibility({ currentTarget: skipped.entry, target: skipped.body, skipped: false });
+  assert.strictEqual(skipped.entry.__fushiRenderSkipped, true, '冒泡上来的切段事件改了词条自己的状态');
+  assert.strictEqual(skipped.reads(), 0, '冒泡上来的切段事件触发了整条重排');
+
+  sandbox.__fushiOnLazyEntryVisibility({ currentTarget: skipped.entry, target: skipped.entry, skipped: false });
   assert.strictEqual(skipped.entry.__fushiRenderSkipped, false);
   assert.ok(skipped.reads() > 0, '滚进视口后应当就地铺 masonry');
   assert.strictEqual(skipped.body.style.position, 'relative');
@@ -170,6 +175,44 @@ function chunkSandbox(dictStyles, userAgent) {
   sandbox.__root = root;
   sandbox.__fushiChunkLongGlossary(sandbox.__root, 'wty-ja-zh');
   assert.strictEqual(root.querySelectorAll('.fushi-lazy-chunk').length, 0, '计数器可能跨段累加，含 counter 的词典不切');
+}
+
+// 4b'. 样式里只有 list-item：折叠箭头不该让整本词典失去按需渲染；真正会打乱编号的只有
+//      <ol> 里面、不自成列表的段（Chrome 实测 ol 内的 div{display:list-item} 占一个编号）。
+{
+  const sandbox = chunkSandbox({ '大辞泉': 'details > summary { display: list-item; }' });
+  const outside = E('DIV', T(txt(800)));
+  const insideOl = E('DIV', T(txt(800)));
+  const nestedList = E('UL', E('LI', T(txt(800))));
+  const root = E('DIV', E('DIV', outside, E('OL', E('LI', insideOl, nestedList, E('DIV', T(txt(900)))))));
+  sandbox.__root = root;
+  sandbox.__fushiChunkLongGlossary(sandbox.__root, '大辞泉');
+  assert.ok(outside.classList.contains('fushi-lazy-chunk'), '<ol> 之外照切');
+  assert.ok(!insideOl.classList.contains('fushi-lazy-chunk'), '<ol> 里的普通段不切，否则后面的编号少算');
+  assert.ok(nestedList.classList.contains('fushi-lazy-chunk'), '嵌套列表自成一体，照切');
+}
+
+// 4b''. 全用 <span> 搭结构的 MDX 词典也要切：标上后继续往里找真正的块。
+{
+  const sandbox = chunkSandbox();
+  const inner = [0, 1].map(() => E('SPAN', T(txt(700))));
+  const outer = E('SPAN', ...inner);
+  const root = E('DIV', E('DIV', outer, E('SPAN', T(txt(1300)))));
+  sandbox.__root = root;
+  sandbox.__fushiChunkLongGlossary(sandbox.__root, '柯林斯');
+  assert.ok(outer.classList.contains('fushi-lazy-chunk'), 'span 段也标');
+  assert.ok(inner.every((n) => n.classList.contains('fushi-lazy-chunk')), '外层可能是行内，里面的 span 也要标');
+
+  // 预热一步只取一段，里面嵌着的段要跟着一起放开，不逐层重排。
+  const container = E('DIV', root);
+  container.id = 'entries-container';
+  sandbox.document._byId['entries-container'] = container;
+  const steps = [];
+  sandbox.requestIdleCallback = (fn) => steps.push(fn);
+  sandbox.window._renderGeneration = 5;
+  sandbox.__fushiWarmLazyContent(5);
+  steps.shift()();
+  assert.ok(![outer, ...inner].some((n) => n.classList.contains('fushi-lazy-chunk')), '外层与内层同一步放开');
 }
 
 // 4c. 平铺「文字 + <br>」正文不插包装（会让词典 CSS 的 > / + / :first-child 失配）；

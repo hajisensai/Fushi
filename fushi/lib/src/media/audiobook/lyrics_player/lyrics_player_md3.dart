@@ -1179,6 +1179,15 @@ Widget? _md3ControlButton(
         onPressed: onExport,
         icon: FushiIcons.subtitles,
       );
+    case LyricsControlItem.visualizer:
+      final VoidCallback? onVisualizer = callbacks.onOpenVisualizer;
+      if (onVisualizer == null) return null;
+      return iconButton(
+        key: const ValueKey<String>('lyrics_visualizer_button'),
+        tooltip: t.music_visualizer_open,
+        onPressed: onVisualizer,
+        icon: FushiIcons.animation,
+      );
   }
 }
 

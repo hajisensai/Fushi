@@ -1,7 +1,5 @@
-import 'dart:convert';
 import 'dart:io';
 
-import 'package:archive/archive.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -27,6 +25,8 @@ import 'package:fushi_audio/fushi_audio.dart'
         AudiobookRepository,
         SubtitleRematchCodec,
         TextLeadsPageBounds;
+import 'package:fushi_audio/fushi_audio_core.dart'
+    show EpubBuilder, EpubManifestItem, EpubPackage, EpubTocEntry;
 import 'package:fushi_core/fushi_core.dart' show rootRegistry;
 import 'package:fushi_engine/epub/epub_importer.dart';
 
@@ -138,58 +138,31 @@ Uint8List _buildEpub(String uid) {
     return b.toString();
   }
 
-  final String opf =
-      '''<?xml version="1.0" encoding="UTF-8"?>
-<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
-  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-    <dc:identifier id="uid">urn:uuid:$uid</dc:identifier>
-    <dc:title>Text Leads</dc:title>
-    <dc:language>ja</dc:language>
-    <meta property="dcterms:modified">2026-01-01T00:00:00Z</meta>
-  </metadata>
-  <manifest>
-    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
-    <item id="c0" href="c0.xhtml" media-type="application/xhtml+xml"/>
-    <item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>
-  </manifest>
-  <spine toc="ncx">
-    <itemref idref="c0"/>
-    <itemref idref="c1"/>
-  </spine>
-</package>''';
-  final String ncx =
-      '''<?xml version="1.0" encoding="UTF-8"?>
-<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
-  <head><meta name="dtb:uid" content="urn:uuid:$uid"/></head>
-  <docTitle><text>Text Leads</text></docTitle>
-  <navMap>
-    <navPoint id="n0" playOrder="1"><navLabel><text>一</text></navLabel><content src="c0.xhtml"/></navPoint>
-    <navPoint id="n1" playOrder="2"><navLabel><text>二</text></navLabel><content src="c1.xhtml"/></navPoint>
-  </navMap>
-</ncx>''';
-  const String container = '''<?xml version="1.0" encoding="UTF-8"?>
-<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-  <rootfiles>
-    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
-  </rootfiles>
-</container>''';
-
-  final Archive archive = Archive();
-  final List<int> mimetype = utf8.encode('application/epub+zip');
-  archive.addFile(
-    ArchiveFile.noCompress('mimetype', mimetype.length, mimetype),
+  return EpubBuilder.assemblePackage(
+    EpubPackage(
+      identifier: 'urn:uuid:$uid',
+      title: 'Text Leads',
+      languageTag: 'ja',
+      modified: DateTime.utc(2026),
+      manifest: <EpubManifestItem>[
+        EpubManifestItem.xhtml(
+          id: 'c0',
+          href: 'c0.xhtml',
+          xhtml: _xhtml('一', textChapter(0)),
+        ),
+        EpubManifestItem.xhtml(
+          id: 'c1',
+          href: 'c1.xhtml',
+          xhtml: _xhtml('二', textChapter(1)),
+        ),
+      ],
+      spine: const <String>['c0', 'c1'],
+      toc: const <EpubTocEntry>[
+        EpubTocEntry(title: '一', href: 'c0.xhtml'),
+        EpubTocEntry(title: '二', href: 'c1.xhtml'),
+      ],
+    ),
   );
-  void addText(String name, String text) {
-    final List<int> bytes = utf8.encode(text);
-    archive.addFile(ArchiveFile(name, bytes.length, bytes));
-  }
-
-  addText('META-INF/container.xml', container);
-  addText('OEBPS/content.opf', opf);
-  addText('OEBPS/toc.ncx', ncx);
-  addText('OEBPS/c0.xhtml', _xhtml('一', textChapter(0)));
-  addText('OEBPS/c1.xhtml', _xhtml('二', textChapter(1)));
-  return Uint8List.fromList(ZipEncoder().encode(archive)!);
 }
 
 Future<Directory> _fixturesDir() async {

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../helpers/source_guard.dart' show compactCode;
 
 void main() {
@@ -35,6 +36,9 @@ void main() {
     final String page = File(
       'lib/src/pages/implementations/home_video_page.dart',
     ).readAsStringSync();
+    final DartSource pageAst = DartSource.library(
+      'lib/src/pages/implementations/home_video_page.dart',
+    );
 
     // 2026-10-28 方案 F：首屏 [FushiContinueSpotlight] 就是全部的继续观看，下面
     // 不再另起一行（用户「最上面不就是继续观看，这不就重复了吗」）。
@@ -73,9 +77,9 @@ void main() {
     // 系列墙自 series-first 拆分后全员竖卡：墙 sliver 直接以 portrait 建格，
     // `_VideoWallEntry` 不再持有封面 provider 做朝向探测（几千条目的库首帧
     // 会先付几千次磁盘 stat）。锁墙 sliver 的建格朝向，而不是某个字段名。
-    final String wallSliver = page.substring(
-      page.indexOf('Widget _buildVideoWallSliver('),
-      page.indexOf('Widget _buildAllVideoGridSliver('),
+    final String wallSliver = pageAst.bodyCode(
+      '_buildVideoWallSliver',
+      owner: '_HomeVideoPageState',
     );
     // PR #3397 起格子按色块尺寸档构造（`build(orientation, block)`）：封面网格
     // 布局传 null，色块布局（拼贴 / 规整）经 [_buildVideoBlockSliver] 传入朝向。
@@ -121,6 +125,9 @@ void main() {
     final String page = File(
       'lib/src/pages/implementations/home_video_page.dart',
     ).readAsStringSync();
+    final DartSource pageAst = DartSource.library(
+      'lib/src/pages/implementations/home_video_page.dart',
+    );
 
     // BUG-1839：曾经的判据是「必须有 AniDB primary identity」。用户真实库里 anidb
     // 身份 0 条（AniDB HTTP 身份要求注册 client，没配就写不出来），primary 全是
@@ -142,28 +149,18 @@ void main() {
     }
 
     // BUG-5197 起 ordered 按输入记忆（[_orderedMemo]），派生体在 deriveOrdered 里：
-    // 从派生体开头到 `_visibleVideos = ordered;` 这一段必须仍经 _passesLocalFilters。
-    final int orderedStart = page.indexOf(
-      'List<VideoBookRow> deriveOrdered() {',
+    // 派生体必须仍经 _passesLocalFilters（在赋值 _visibleVideos = ordered 之前）。
+    final String orderedBlock = pageAst.bodyCode(
+      'deriveOrdered',
+      owner: '_HomeVideoPageState',
     );
-    final int orderedEnd = page.indexOf(
-      '_visibleVideos = ordered;',
-      orderedStart,
-    );
-    expect(orderedStart, greaterThanOrEqualTo(0));
-    expect(orderedEnd, greaterThan(orderedStart));
-    final String orderedBlock = page.substring(orderedStart, orderedEnd);
     // BUG-2835 起条目级筛选收进 `_passesLocalFilters`：ordered 必须经它过，
     // 它的方法体里必须仍有系列页的花絮排除。
     expect(orderedBlock, contains('_passesLocalFilters(b)'));
-    final int passesStart = page.indexOf('bool _passesLocalFilters(');
-    final int passesEnd = page.indexOf(
-      'bool _isCollectionMember(',
-      passesStart,
+    final String passesBlock = pageAst.bodyCode(
+      '_passesLocalFilters',
+      owner: '_HomeVideoPageState',
     );
-    expect(passesStart, greaterThanOrEqualTo(0));
-    expect(passesEnd, greaterThan(passesStart));
-    final String passesBlock = page.substring(passesStart, passesEnd);
     expect(
       compactCode(passesBlock),
       contains(
@@ -175,18 +172,9 @@ void main() {
 
     // 归属单一口径：标签过滤 / 标题搜索 / 最终分组共用 _effectiveCollectionIdForBook，
     // 且它自身不得再按分区分叉（分叉正是合集在系列页折不出来的根因）。
-    final int effectiveCollectionStart = page.indexOf(
-      'int? _effectiveCollectionIdForBook(',
-    );
-    final int effectiveCollectionEnd = page.indexOf(
-      '\n  ///',
-      effectiveCollectionStart,
-    );
-    expect(effectiveCollectionStart, greaterThanOrEqualTo(0));
-    expect(effectiveCollectionEnd, greaterThan(effectiveCollectionStart));
-    final String effectiveCollection = page.substring(
-      effectiveCollectionStart,
-      effectiveCollectionEnd,
+    final String effectiveCollection = pageAst.bodyCode(
+      '_effectiveCollectionIdForBook',
+      owner: '_HomeVideoPageState',
     );
     // BUG-5197 起按 bookUid 建的索引（[_collectionIdByUid]）替掉逐条拼复合键；
     // 索引只由 _primaryCollectionByEntry 派生，单一口径不变。
@@ -206,13 +194,9 @@ void main() {
       reason: '归属解析不得按分区分叉，否则三处口径又会各走各的',
     );
 
-    final int libraryBodyStart = page.indexOf(
-      'Widget _buildVideoLibraryBody()',
-    );
-    expect(libraryBodyStart, greaterThanOrEqualTo(0));
-    final String libraryBody = page.substring(
-      libraryBodyStart,
-      effectiveCollectionStart,
+    final String libraryBody = pageAst.bodyCode(
+      '_buildVideoLibraryBody',
+      owner: '_HomeVideoPageState',
     );
     expect(
       RegExp(
@@ -222,17 +206,9 @@ void main() {
       reason: '合集标签过滤和作品标题搜索必须与 Series 最终分组使用同一归属',
     );
 
-    final int seriesBuilderStart = page.indexOf(
-      'List<Widget> _buildLocalVideoSlivers(',
-    );
-    final int allVideosBuilderStart = page.indexOf(
-      'List<Widget> _buildAllVideoSlivers(',
-    );
-    expect(seriesBuilderStart, greaterThanOrEqualTo(0));
-    expect(allVideosBuilderStart, greaterThan(seriesBuilderStart));
-    final String seriesBuilder = page.substring(
-      seriesBuilderStart,
-      allVideosBuilderStart,
+    final String seriesBuilder = pageAst.bodyCode(
+      '_buildLocalVideoSlivers',
+      owner: '_HomeVideoPageState',
     );
     expect(
       seriesBuilder,
@@ -254,14 +230,9 @@ void main() {
       reason: '筛选后无结果不能误报整个媒体库为空并引导重新导入',
     );
 
-    final int allVideosBuilderEnd = page.indexOf(
-      'Widget _buildAllVideoListRow(',
-      allVideosBuilderStart,
-    );
-    expect(allVideosBuilderEnd, greaterThan(allVideosBuilderStart));
-    final String allVideosBuilder = page.substring(
-      allVideosBuilderStart,
-      allVideosBuilderEnd,
+    final String allVideosBuilder = pageAst.bodyCode(
+      '_buildAllVideoSlivers',
+      owner: '_HomeVideoPageState',
     );
     // 列表档本地行与远端行合成一个索引空间、在 itemBuilder 里按 index 现建
     //（真懒构建），锚的是两条路径都还在，不是某个变量名。

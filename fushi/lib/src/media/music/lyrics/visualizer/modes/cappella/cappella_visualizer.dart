@@ -1,12 +1,13 @@
 /// 全屏歌词动画样式「群唱」（移植自 folia-major `src/components/visualizer/cappella/`）。
 ///
 /// 歌词化成聊天气泡左右往返：TTML 有多位演唱者时按演唱者分配发送者（第一位在右侧当
-/// 「我」），否则按强度参数的左右序列 / 翻转 / 短句沿用规则确定性地编排；当前句气泡放大、
+/// 「我」；有声书由宿主指定谁是「我」，换人说话时气泡上标名字），否则按强度参数的左右序列 / 翻转 / 短句沿用规则确定性地编排；当前句气泡放大、
 /// 逐字淡入、气泡宽度提前补间、斜向高光扫过，唱完后在气泡外侧露出结束时间戳；长间奏
 /// 换成表情贴纸，偶尔在句后插一个表情回复。头像 / 表情可换成用户自己的素材包。译文 / 下一句
 /// 交给宿主的共享字幕。
 library;
 
+import 'package:fushi_music/fushi_music.dart' show LyricAgent;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -17,6 +18,7 @@ import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_runtime
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_assets.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_avatar.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_config.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_illustrations.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_layout.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_messages.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_scene.dart';
@@ -136,7 +138,7 @@ bool cappellaUsesCustomEmoji(LyricVisualizerTuning tuning, int customCount) =>
         kCappellaEmojiCustom &&
     customCount > 0;
 
-/// 群唱样式本体：纯展示，不接手势（点按退出由宿主处理）。
+/// 群唱样式本体：只有书中插画接点按（看大图），其余手势由宿主处理。
 class CappellaVisualizer extends StatefulWidget {
   const CappellaVisualizer({
     super.key,
@@ -166,6 +168,9 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
   final LyricVisualizerImageLoader _cover = LyricVisualizerImageLoader();
   late final CappellaAssetPack _avatarPack;
   late final CappellaAssetPack _emojiPack;
+  final CappellaLazyImagePool _illustrations = CappellaLazyImagePool();
+  List<LyricVisualizerIllustration>? _illustrationsFor;
+  final CappellaLazyImagePool _agentImages = CappellaLazyImagePool();
 
   /// initState 跑完前（缓存命中时图会同步回调）只记下、不 setState。
   bool _ready = false;
@@ -178,6 +183,8 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
     _emojiPack = CappellaAssetPack(openStore: widget.openAssetStore)
       ..addListener(_assetsChanged);
     _cover.addListener(_coverChanged);
+    _illustrations.addListener(_poolChanged);
+    _agentImages.addListener(_poolChanged);
     _loadPacks();
     _scene = CappellaScene(_buildConfig());
     _cover.load(widget.context.cover);
@@ -203,6 +210,12 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
       ..dispose();
     _emojiPack
       ..removeListener(_assetsChanged)
+      ..dispose();
+    _illustrations
+      ..removeListener(_poolChanged)
+      ..dispose();
+    _agentImages
+      ..removeListener(_poolChanged)
       ..dispose();
     _scene.dispose();
     super.dispose();
@@ -234,6 +247,16 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
     if (_ready) setState(() => _revision++);
   }
 
+  /// 一张插画 / 头像解码好了：只重画。
+  void _poolChanged() {
+    if (mounted) setState(() => _revision++);
+  }
+
+  void _openIllustration(TapUpDetails details) {
+    final int? id = _scene.illustrationAt(details.localPosition);
+    if (id != null) widget.context.onOpenIllustration?.call(id);
+  }
+
   /// 素材包的图数变了（列完目录）要重排消息（表情池大小变了）；单张解完只需重画。
   void _assetsChanged() {
     if (!mounted || !_ready) return;
@@ -255,7 +278,23 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
     );
     final int pool = customEmoji ? _emojiPack.length : kCappellaStickerCount;
     final String title = cappellaTitleText(c);
-    final Object key = (_lines, intensity, showEmo, title, pool);
+    if (!identical(_illustrationsFor, c.illustrations)) {
+      _illustrationsFor = c.illustrations;
+      _illustrations.update(<int, ImageProvider>{
+        for (final LyricVisualizerIllustration item in c.illustrations)
+          item.id: item.image,
+      });
+    }
+    _agentImages.update(c.agentImages);
+    final Object key = (
+      _lines,
+      intensity,
+      showEmo,
+      title,
+      pool,
+      c.leadAgents,
+      c.illustrations,
+    );
     if (key != _messagesKey) {
       _messagesKey = key;
       _messages = buildCappellaMessages(
@@ -264,6 +303,11 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
         sequencing: cappellaIntensityConfig(intensity).sequencing,
         showEmo: showEmo,
         stickerPoolSize: pool,
+        leadAgents: c.leadAgents,
+        speakerNames: c.leadAgents == null
+            ? const <String>[]
+            : <String>[for (final LyricAgent a in c.timeline.agents) a.name],
+        illustrations: c.illustrations,
       );
     }
     return CappellaSceneConfig(
@@ -280,6 +324,9 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
       fontFamily: c.theme?.fontFamily,
       avatarPool: _avatarPack,
       emojiPool: customEmoji ? _emojiPack : null,
+      illustrationPool: _illustrations,
+      lockedIllustrations: c.lockedIllustrations,
+      agentImagePool: c.agentImages.isEmpty ? null : _agentImages,
     );
   }
 
@@ -287,12 +334,17 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
   Widget build(BuildContext context) => LyricVisualizerFrame(
     context: widget.context,
     builder: (BuildContext bc, LyricVisualizerTicks ticks) => RepaintBoundary(
-      child: CustomPaint(
-        size: Size.infinite,
-        painter: CappellaPainter(
-          scene: _scene,
-          ticks: ticks,
-          revision: _revision,
+      child: GestureDetector(
+        onTapUp: widget.context.onOpenIllustration == null
+            ? null
+            : _openIllustration,
+        child: CustomPaint(
+          size: Size.infinite,
+          painter: CappellaPainter(
+            scene: _scene,
+            ticks: ticks,
+            revision: _revision,
+          ),
         ),
       ),
     ),
@@ -313,7 +365,10 @@ Map<CappellaSender, String> cappellaAgentInitials(
   List<CappellaLine> lines,
   LyricVisualizerContext c,
 ) {
-  final Map<int, CappellaSender>? senders = cappellaAgentSenders(lines);
+  final Map<int, CappellaSender>? senders = cappellaAgentSenders(
+    lines,
+    leadAgents: c.leadAgents,
+  );
   if (senders == null) return const <CappellaSender, String>{};
   final Map<CappellaSender, String> out = <CappellaSender, String>{};
   senders.forEach((int agent, CappellaSender sender) {

@@ -55,6 +55,7 @@ const List<LyricsControlItem> kLyricsModernWidePriority = <LyricsControlItem>[
   LyricsControlItem.replayCue,
   LyricsControlItem.mask,
   LyricsControlItem.typography,
+  LyricsControlItem.visualizer,
   LyricsControlItem.avSync,
   LyricsControlItem.bookMode,
   LyricsControlItem.studyTimer,

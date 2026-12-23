@@ -73,7 +73,7 @@
   "import_method_paste_text_desc": "存成一本書，然後直接開啟閱讀",
   "import_method_video_cd_note": "音樂 CD 會擷取到音樂庫",
   "import_method_video_desc": "本機檔案或串流 URL（Referer / UA / 字幕 URL）",
-  "import_method_video_network_desc": "${transports}，原地串流",
+  "import_method_video_network_desc": "${transports}，直接從共享串流播放，不複製到本機",
   "import_name": "正在匯入『$name』…",
   "import_section_add_to": "加入到$library",
   "import_section_network": "網絡與伺服器",

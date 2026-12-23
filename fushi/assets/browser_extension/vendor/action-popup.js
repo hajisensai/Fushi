@@ -669,12 +669,21 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.s
   if (nfToggle) {
     nfToggle.addEventListener('click', () => {
       const tabId = genTab && Number.isInteger(genTab.id) ? genTab.id : null;
+      const sidebar = fushiApCaps && typeof fushiApCaps.sidebarAction === 'function'
+        ? fushiApCaps.sidebarAction(chrome)
+        : null;
       let opening = null;
       if (tabId != null && chrome.sidePanel && typeof chrome.sidePanel.open === 'function') {
         try { opening = chrome.sidePanel.open({ tabId }); } catch (_) { opening = null; }
+      } else if (sidebar) {
+        // Firefox sidebarAction.open() 同样要求用户手势：在 click 同步栈第一句调用。
+        try { opening = sidebar.open(); } catch (_) { opening = null; }
       }
       try { chrome.storage.local.set({ netflixSubtitlePanel: true }); } catch (_) {}
-      if (fushiApCaps && !fushiApCaps.detect(chrome).sidePanel) { openSubtitleDrawer(tabId); return; }
+      if (!opening && fushiApCaps && !fushiApCaps.detect(chrome).sidePanel) {
+        openSubtitleDrawer(tabId);
+        return;
+      }
       if (!opening) {
         try {
           const fallback = { type: 'openSubtitleSidePanel' };
@@ -686,7 +695,11 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.s
       }
       // 等 open() 落地再关 popup：popup 关闭会销毁本上下文，过早 close 有可能把请求一起带走。
       Promise.resolve(opening).then(
-        () => { try { chrome.sidePanel.setOptions({ tabId, path: 'side-panel.html', enabled: true }); } catch (_) {} },
+        () => {
+          if (tabId != null && chrome.sidePanel && typeof chrome.sidePanel.setOptions === 'function') {
+            try { chrome.sidePanel.setOptions({ tabId, path: 'side-panel.html', enabled: true }); } catch (_) {}
+          }
+        },
         () => {}).then(() => window.close(), () => window.close());
     });
   }

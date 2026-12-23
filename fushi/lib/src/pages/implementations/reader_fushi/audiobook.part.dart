@@ -1407,6 +1407,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
 
   void _exportAudiobookClip() {
     final String selectedText =
+        _selection.lyricsSelection?.text ??
         _selection.selectionRange?.text ??
         appModel.currentMediaSource?.currentSentence.text ??
         '';
@@ -1431,7 +1432,8 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     final ({int offset, int length, String text})? nativeSelection =
         _selection.matchableSelectionRange;
     final bool hasNativeSelection =
-        nativeSelection != null && nativeSelection.length > 0;
+        _selection.lyricsSelection != null ||
+        (nativeSelection != null && nativeSelection.length > 0);
     final AudioPlaybackRange? sentenceRange =
         clipPlan.range ??
         (hasNativeSelection ? null : _currentSentenceAudioRange());
@@ -1624,18 +1626,33 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   _buildAudiobookClipPlan({required int audioFileCount}) {
     final AudiobookPlayerController? ctrl = _audiobook.controller;
     if (ctrl == null) return (plan: null, range: null);
+    // 歌词页拖选：盖住哪几行就是哪几条 cue，不经坐标 / 文本反查（歌词文档没有章内坐标，
+    // 反查会退回选区第一句，重复台词还会认到别处）。
+    final LyricsCueSelection? lyricsSelection = _selection.lyricsSelection;
+    final int? lyricsStart = lyricsSelection?.normStart;
+    final int? lyricsEnd = lyricsSelection?.normEnd;
     final ({int offset, int length, String text})? selection =
-        _selection.matchableSelectionRange;
+        lyricsSelection != null && lyricsStart != null && lyricsEnd != null
+        ? (
+            offset: lyricsStart,
+            length: lyricsEnd - lyricsStart,
+            text: lyricsSelection.text,
+          )
+        : _selection.matchableSelectionRange;
     // BUG-1243：导出入口的主锚是用户真实选区；只有没有原生选区（普通点词导出）时
     // 才回退 currentSentence。不能复用 matchableSpan 的「句级优先」规则——那是
     // 单句制卡语义，会把跨多句 selection 收窄回当前句。
     final ({int offset, int length})? fallbackRange = _selection.matchableSpan;
     final AudiobookClipSelectionSpan resolvedSelection =
         resolveAudiobookClipSelectionSpan(
-          selectedText: _selection.selectionRange?.text,
+          selectedText:
+              lyricsSelection?.text ?? _selection.selectionRange?.text,
           selectedOffset: selection?.offset,
           selectedLength: selection?.length,
-          fallbackText: appModel.currentMediaSource?.currentSentence.text ?? '',
+          fallbackText:
+              lyricsSelection?.text ??
+              appModel.currentMediaSource?.currentSentence.text ??
+              '',
           fallbackOffset: fallbackRange?.offset,
           fallbackLength: fallbackRange?.length,
         );
@@ -1648,14 +1665,16 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     final List<AudioCue> allCues = _sentenceAudioMiningCues(
       _audiobook.lookupCue,
     );
-    final List<AudioCue> span = miningSentenceCueSpan(
-      cues: allCues,
-      cue: _audiobook.lookupCue,
-      sentence: sentence,
-      sectionIndex: _lookupSectionIndex,
-      sentenceNormCharOffset: resolvedSelection.offset,
-      sentenceNormCharLength: resolvedSelection.length,
-    );
+    final List<AudioCue> span = lyricsSelection != null
+        ? singleFileCueSpan(lyricsSelection.cues)
+        : miningSentenceCueSpan(
+            cues: allCues,
+            cue: _audiobook.lookupCue,
+            sentence: sentence,
+            sectionIndex: _lookupSectionIndex,
+            sentenceNormCharOffset: resolvedSelection.offset,
+            sentenceNormCharLength: resolvedSelection.length,
+          );
     if (span.isEmpty) return (plan: null, range: null);
 
     final AudioPlaybackRange? globalRange = clipExportGlobalRange(

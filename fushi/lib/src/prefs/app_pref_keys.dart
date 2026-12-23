@@ -325,6 +325,23 @@ enum LibraryLanding {
   final PrefKey<String> key;
 }
 
+/// 有声书歌词模式的全屏歌词动画用哪个样式（[LyricVisualizerMode.prefValue]），与音乐分开记：
+/// 念台词默认用群唱（聊天气泡）。字号 / 强度 / 背景 / 各样式参数与音乐共用一份。
+const PrefKey<String> kAudiobookVisualizerModePref = PrefKey<String>(
+  'audiobook_visualizer_mode',
+  defaultValue: 'cappella',
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
+/// 有声书全屏歌词动画：每本书随机换一个样式。
+const PrefKey<bool> kAudiobookVisualizerRandomPref = PrefKey<bool>(
+  'audiobook_visualizer_random',
+  defaultValue: false,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
 /// app 侧固定键与键族的登记（见文件头）。
 final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   for (final LibraryLanding landing in LibraryLanding.values) landing.key,
@@ -336,6 +353,8 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kFloatingBallSizePref,
   kFloatingBallIdleOpacityPref,
   kPdfLockHorizontalScrollPref,
+  kAudiobookVisualizerModePref,
+  kAudiobookVisualizerRandomPref,
   kMiningUntimedAudioModePref,
   kMiningUntimedAudioWindowMsPref,
   kMusicLyricsFontScalePref,

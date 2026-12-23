@@ -260,6 +260,31 @@ void main() {
       expect(c.why, 'no "autoGate" in /etc/workers.json');
     });
 
+    test('cloud machines turn assistance on, unless the config says '
+        'something itself', () {
+      final Directory repo = checkout();
+      AutoGateConfig read(Map<String, Object?> json, {bool cloud = true}) =>
+          AutoGateConfig.read(
+            json,
+            configPath: '${repo.path}/fushi/tool/dist_test/workers.local.json',
+            cloudCounts: cloud,
+          );
+      final AutoGateConfig on = read(<String, Object?>{});
+      expect(on.enabled, isTrue, reason: on.why);
+      expect(on.assistOnly, isTrue);
+      expect(read(<String, Object?>{}, cloud: false).enabled, isFalse);
+      expect(
+        read(<String, Object?>{
+          'autoAssist': <String, Object?>{'enabled': false},
+        }).enabled,
+        isFalse,
+      );
+      expect(
+        read(<String, Object?>{'autoGate': <String, Object?>{}}).assistOnly,
+        isFalse,
+      );
+    });
+
     test('"enabled": false switches the whole thing off', () {
       final AutoGateConfig c = AutoGateConfig.read(<String, Object?>{
         'autoGate': <String, Object?>{

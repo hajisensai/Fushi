@@ -1,3 +1,4 @@
+import 'dart:convert' show base64Decode;
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -13,6 +14,7 @@ import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_runtime
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_assets.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_avatar.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_config.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_illustrations.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_layout.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_messages.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_scene.dart';
@@ -90,7 +92,274 @@ CappellaSceneConfig _sceneConfig(
   );
 }
 
+/// 1×1 PNG。
+final Uint8List kTransparentPng = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+);
+
 void main() {
+  group('有声书说话人', () {
+    // 0 旁白、1 认不出的台词、2 太郎、3 花子。
+    const List<int> agents = <int>[0, 3, 3, 2, 0, 3];
+    LyricTimeline book() => LyricTimeline(
+      format: 'audiobook',
+      agents: const <LyricAgent>[
+        LyricAgent(id: 'n'),
+        LyricAgent(id: 'u'),
+        LyricAgent(id: '太郎', name: '太郎'),
+        LyricAgent(id: '花子', name: '花子'),
+      ],
+      lines: <LyricLine>[
+        for (int i = 0; i < agents.length; i++)
+          LyricLine(
+            startMs: i * 2000,
+            endMs: i * 2000 + 2000,
+            agent: agents[i],
+            syllables: <LyricSyllable>[
+              LyricSyllable(
+                text: 'せりふ$i',
+                startMs: i * 2000,
+                endMs: i * 2000 + 2000,
+              ),
+            ],
+          ),
+      ],
+    );
+    List<CappellaMessage> messagesOf(Set<int>? lead) => buildCappellaMessages(
+      lines: buildCappellaLines(LyricVisualizerRuntime(book()).lines),
+      titleText: 't',
+      sequencing: cappellaIntensityConfig(
+        LyricVisualizerIntensity.normal,
+      ).sequencing,
+      showEmo: false,
+      stickerPoolSize: 0,
+      leadAgents: lead,
+      speakerNames: lead == null
+          ? const <String>[]
+          : const <String>['', '', '太郎', '花子'],
+    ).skip(1).toList();
+
+    test('指定的「我」在右、其余在左且头像按人固定；换人才标名字，旁白不标', () {
+      final List<CappellaMessage> m = messagesOf(const <int>{2});
+      expect(m.map((CappellaMessage x) => x.right), <bool>[
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+      ]);
+      expect(m.map((CappellaMessage x) => x.speaker), <String?>[
+        null,
+        '花子',
+        null,
+        '太郎',
+        null,
+        '花子',
+      ]);
+      expect(m[1].sender, m[5].sender);
+      expect(m[0].sender, isNot(m[1].sender));
+    });
+
+    test('一章多位主角都在右侧，各用各的头像；同一个人换边不换头像', () {
+      final List<CappellaMessage> both = messagesOf(const <int>{2, 3});
+      expect(both[1].right && both[3].right, isTrue);
+      expect(both[0].right, isFalse);
+      expect(both[1].sender, isNot(both[3].sender));
+      expect(
+        cappellaCoverCell(both[1].sender),
+        isNot(cappellaCoverCell(both[3].sender)),
+      );
+      final CappellaSender left = messagesOf(const <int>{2})[1].sender;
+      expect(cappellaCoverCell(left), cappellaCoverCell(both[1].sender));
+    });
+
+    test('歌曲（没有指定）照旧：先出场的在右，不标名字', () {
+      final List<CappellaMessage> m = messagesOf(null);
+      expect(m.first.right, isTrue);
+      expect(m.every((CappellaMessage x) => x.speaker == null), isTrue);
+    });
+
+    test('标名字的一条在排版上多占一行名字的高度', () {
+      final CappellaMessage named = messagesOf(const <int>{2})[1];
+      final CappellaMessage plain = CappellaMessage(
+        id: named.id,
+        kind: named.kind,
+        sender: named.sender,
+        line: named.line,
+      );
+      double heightOf(CappellaMessage m) => cappellaEstimatedHeight(
+        message: m,
+        active: false,
+        motion: cappellaIntensityConfig(LyricVisualizerIntensity.normal).motion,
+        viewport: CappellaViewport.of(const Size(800, 600), 1),
+        cache: CappellaMeasureCache(),
+      );
+      expect(heightOf(named) - heightOf(plain), kCappellaSpeakerHeight);
+    });
+
+    final List<LyricVisualizerIllustration> pics =
+        <LyricVisualizerIllustration>[
+          for (final int at in <int>[0, 4000, 99999])
+            LyricVisualizerIllustration(
+              id: at,
+              atMs: at,
+              image: MemoryImage(kTransparentPng),
+              aspect: 0.7,
+            ),
+        ];
+
+    test('插画由旁白发出、排在同一时刻那句前面；之后接着说的人重新标名字', () {
+      final List<CappellaMessage> m = buildCappellaMessages(
+        lines: buildCappellaLines(LyricVisualizerRuntime(book()).lines),
+        titleText: 't',
+        sequencing: cappellaIntensityConfig(
+          LyricVisualizerIntensity.normal,
+        ).sequencing,
+        showEmo: false,
+        stickerPoolSize: 0,
+        leadAgents: const <int>{2},
+        speakerNames: const <String>['', '', '太郎', '花子'],
+        illustrations: pics,
+      ).skip(1).toList();
+      expect(
+        m.map((CappellaMessage x) => x.illustration?.id ?? x.line!.text),
+        <Object>[
+          0,
+          'せりふ0',
+          'せりふ1',
+          4000,
+          'せりふ2',
+          'せりふ3',
+          'せりふ4',
+          'せりふ5',
+          99999,
+        ],
+      );
+      expect(m.first.sender, m[1].sender, reason: '与旁白同一个头像');
+      expect(m[4].speaker, '花子', reason: '同一人被图隔开后重新标名字');
+      expect(cappellaSentMessages(m, 3999, 1).length, 3);
+      expect(cappellaSentMessages(m, 4000, 2).length, 5);
+    });
+
+    test('插画保持比例、不超过气泡宽与视口高的一部分', () {
+      final CappellaViewport vp = CappellaViewport.of(const Size(800, 600), 1);
+      for (final double aspect in <double>[0.3, 0.7, 1.4, 3]) {
+        final Size s = cappellaIllustrationSize(aspect, vp);
+        expect(s.width / s.height, closeTo(aspect, 0.03));
+        expect(s.height, lessThanOrEqualTo(271));
+        expect(s.width, lessThanOrEqualTo(vp.maxTextWidth));
+      }
+    });
+
+    testWidgets('点插画看大图；点别处留给宿主；打码中的也画得出来', (WidgetTester tester) async {
+      final FakeVisualizerClock clock = FakeVisualizerClock()..positionMs = 100;
+      final List<int> opened = <int>[];
+      int host = 0;
+      Widget app(Set<int> locked) => MaterialApp(
+        home: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => host++,
+          child: CappellaVisualizer(
+            context:
+                visualizerContextFor(
+                  cappellaVisualizerEntry,
+                  clock: clock,
+                  timeline: book(),
+                ).copyWith(
+                  leadAgents: const <int>{2},
+                  illustrations: pics,
+                  lockedIllustrations: locked,
+                  onOpenIllustration: opened.add,
+                ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(app(const <int>{0}));
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pumpWidget(app(const <int>{}));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(tester.takeException(), isNull);
+      final CappellaPainter painter = tester
+          .widgetList<CustomPaint>(find.byType(CustomPaint))
+          .map((CustomPaint p) => p.painter)
+          .whereType<CappellaPainter>()
+          .single;
+      Offset? hit;
+      for (double y = 0; y < 600 && hit == null; y += 10) {
+        if (painter.scene.illustrationAt(Offset(200, y)) == 0) {
+          hit = Offset(200, y + 5);
+        }
+      }
+      expect(hit, isNotNull);
+      await tester.tapAt(hit!);
+      expect(opened, <int>[0]);
+      expect(host, 0);
+      await tester.tapAt(const Offset(795, 595));
+      expect(opened, <int>[0]);
+      expect(host, 1);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    test('发送者认得出是哪位说话人；歌曲的发送者不是', () {
+      final List<CappellaMessage> m = messagesOf(const <int>{2});
+      expect(m.map((CappellaMessage x) => cappellaAgentOf(x.sender)), agents);
+      for (final CappellaMessage x in messagesOf(null)) {
+        expect(cappellaAgentOf(x.sender), isNull);
+      }
+    });
+
+    testWidgets('设了头像的说话人画自己的图，没设的画自动头像', (WidgetTester tester) async {
+      await tester.runAsync(() async {
+        const Rect rect = Rect.fromLTWH(0, 0, 40, 40);
+        final ui.PictureRecorder red = ui.PictureRecorder();
+        Canvas(red).drawColor(const Color(0xFFFF0000), BlendMode.src);
+        final ui.Image own = await red.endRecording().toImage(8, 8);
+        Future<List<int>> centerOf(ui.Image? image) async {
+          final ui.PictureRecorder r = ui.PictureRecorder();
+          paintCappellaAvatar(
+            Canvas(r),
+            rect,
+            source: CappellaAvatarSource.generated,
+            sender: messagesOf(const <int>{2})[1].sender,
+            seed: 1,
+            palette: LyricVisualizerPalette.fromScheme(
+              const ColorScheme.dark(),
+            ),
+            opacity: 1,
+            own: image,
+          );
+          final ui.Image out = await r.endRecording().toImage(40, 40);
+          final ByteData px = (await out.toByteData())!;
+          out.dispose();
+          return px.buffer.asUint8List((20 * 40 + 20) * 4, 4).toList();
+        }
+
+        expect(await centerOf(own), <int>[255, 0, 0, 255]);
+        expect(await centerOf(null), isNot(<int>[255, 0, 0, 255]));
+        own.dispose();
+      });
+    });
+
+    testWidgets('逐帧画出来不抛异常', (WidgetTester tester) async {
+      final FakeVisualizerClock clock = FakeVisualizerClock();
+      final LyricVisualizerContext c = visualizerContextFor(
+        cappellaVisualizerEntry,
+        clock: clock,
+        timeline: book(),
+      ).copyWith(leadAgents: const <int>{2, 3});
+      await tester.pumpWidget(
+        MaterialApp(home: CappellaVisualizer(context: c)),
+      );
+      for (final int ms in <int>[100, 2500, 6500, 11000]) {
+        clock.positionMs = ms;
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(tester.takeException(), isNull);
+      }
+      await tester.pumpWidget(const SizedBox());
+    });
+  });
+
   group('lines', () {
     test('render end reads the shared render hints', () {
       final LyricVisualizerRuntime rt = LyricVisualizerRuntime(

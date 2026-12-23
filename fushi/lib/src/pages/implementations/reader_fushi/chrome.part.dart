@@ -704,6 +704,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 的注释；查词状态填充与选区操作条「从此句播放」共用这一份解析，两条路径对同一处
   /// 选区永远认同一句。纯查询，不改任何查词状态。
   AudioCue? _cueForSelectionData(ReaderSelectionData data) {
+    // 歌词选区自带 cue 身份；只选中跳读灰显行时没有对应的句子，不拿文本去猜。
+    final LyricsCueSelection? lyrics = _lyricsSelectionFor(data);
+    if (lyrics != null) return lyrics.cues.firstOrNull;
     final List<AudioCue>? allCues = _audioCues.allCues;
     AudioCue? cue = data.audioCuePayload != null && allCues != null
         ? cueForPointerPayload(data.audioCuePayload!, allCues)
@@ -720,6 +723,17 @@ extension _ReaderChrome on _ReaderFushiPageState {
         : null;
     cue ??= _audioCues.srtCueForSentence(data.sentence, _currentChapter);
     return cue;
+  }
+
+  /// 歌词页选区盖住的 cue；不在歌词模式 / payload 不带行信息时为 null。
+  LyricsCueSelection? _lyricsSelectionFor(ReaderSelectionData data) {
+    final LyricsSelectionRows? rows = data.lyricsRows;
+    if (!_lyrics.mode || rows == null) return null;
+    return resolveLyricsCueSelection(
+      rows: rows,
+      window: _lyrics.cueList,
+      text: data.text,
+    );
   }
 
   /// 反馈 C9wcnKaPq_：选区操作条「从此句播放」——触屏上「跳到这句播放」的入口。
@@ -794,7 +808,11 @@ extension _ReaderChrome on _ReaderFushiPageState {
     // 上一次选区抽出的插图——插图只属于抽出它的那次原生选区，原生选区路径随后由
     // [_fillLookupStateFromSelectionData] 重新抽取。BUG-492：章号快照在 lookupCue 写入
     // 之后取（歌词模式下 [_lookupSectionIndex] 读 lookupCue 的 fragment）。
-    _selection.adoptSelectionData(data, sectionIndex: _lookupSectionIndex);
+    _selection.adoptSelectionData(
+      data,
+      sectionIndex: _lookupSectionIndex,
+      lyricsSelection: _lyricsSelectionFor(data),
+    );
   }
 
   /// TODO-1366：移动端拖选菜单「导出片段」。拖选是 app 自绘选区（无原生选区），故从菜单

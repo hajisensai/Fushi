@@ -1,0 +1,645 @@
+// Contract of the cloud nodes (tool/sched/sched_remote_cloud.dart,
+// sched_cloud_box.dart, tool/cloud_worker.dart): a step of the scheduler's
+// goes through a git mailbox to a machine that serves one after another and
+// comes back like an ssh session's; a machine is asked for no more often
+// than it is worth; and nothing a commit status may come of goes there.
+//
+// The mailbox is a real bare repository, the machine a real CloudWorker in
+// this process with a home of its own.
+@TestOn('vm')
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:test/test.dart';
+
+import '../../tool/cloud_worker.dart';
+import '../../tool/local_gate.dart' show gateChildEnvironment;
+import '../../tool/sched/sched_cloud_box.dart';
+import '../../tool/sched/sched_daemon.dart';
+import '../../tool/sched/sched_launch.dart' show SchedResources;
+import '../../tool/sched/sched_model.dart';
+import '../../tool/sched/sched_policy.dart';
+import '../../tool/sched/sched_remote.dart' show SchedRemote;
+import '../../tool/sched/sched_remote_cloud.dart';
+import '../../tool/sched/sched_worker_config.dart' show DistWorkerConfig;
+import '../../tool/test_flow/dist_plan.dart' show DistPlatform;
+
+void main() {
+  late Directory tmp;
+  setUp(() => tmp = Directory.systemTemp.createTempSync('sched_cloud_test'));
+  tearDown(() {
+    try {
+      tmp.deleteSync(recursive: true);
+    } on FileSystemException {
+      // A git just ended still holds a file (Windows).
+    }
+  });
+
+  String git(List<String> args, {String? at}) {
+    final ProcessResult r = Process.runSync(
+      'git',
+      args,
+      workingDirectory: at ?? tmp.path,
+    );
+    expect(r.exitCode, 0, reason: 'git ${args.join(' ')}: ${r.stderr}');
+    return '${r.stdout}'.trim();
+  }
+
+  String mailbox() {
+    final String path = '${tmp.path}/mailbox.git';
+    if (!Directory(path).existsSync()) {
+      git(<String>['init', '--quiet', '--bare', path]);
+    }
+    return path;
+  }
+
+  CloudBox end(String name) =>
+      CloudBox(repo: '${tmp.path}/$name.git', remote: mailbox(), scratch: tmp);
+
+  CloudLink link({Duration gone = kCloudGone, String name = 'pc'}) {
+    final CloudLink l = CloudLink(
+      machine: 1,
+      box: end(name),
+      poll: const Duration(milliseconds: 100),
+      gone: gone,
+    );
+    addTearDown(l.close);
+    return l;
+  }
+
+  final List<String> said = <String>[];
+  CloudWorker worker(
+    String name, {
+    Duration idle = const Duration(seconds: 5),
+  }) {
+    final String home = '${tmp.path}/home-$name';
+    Directory(home).createSync();
+    final String checkout = '${tmp.path}/box-$name';
+    git(<String>['clone', '--quiet', mailbox(), checkout]);
+    return CloudWorker(
+      box: CloudBox(repo: checkout, remote: 'origin', scratch: tmp),
+      home: home,
+      scripts: '${Directory.current.path}/tool/dist_test',
+      idleFor: idle,
+      tick: const Duration(milliseconds: 100),
+      beat: const Duration(milliseconds: 300),
+      log: said.add,
+    );
+  }
+
+  Future<void> up(CloudLink l) async {
+    for (int i = 0; i < 300; i++) {
+      await l.look();
+      if (l.up?.hello.isNotEmpty ?? false) return;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    fail('the machine never said it was ready:\n${said.join('\n')}');
+  }
+
+  Future<({int code, String out, String err})> call(
+    CloudLink l,
+    String command, {
+    String input = '',
+  }) async {
+    final Process p = await l.start('ssh', <String>['cloud@cloud-1', command]);
+    p.stdin.write(input);
+    await p.stdin.close();
+    final Future<String> out = p.stdout.transform(utf8.decoder).join();
+    final Future<String> err = p.stderr.transform(utf8.decoder).join();
+    return (code: await p.exitCode, out: await out, err: await err);
+  }
+
+  group('机器与信箱（Linux，机器端用 bash 与 /proc）', () {
+    test('一台机器接连做几件活：输出、错误输出、退出码、标准输入都原样回来', () async {
+      final CloudLink l = link();
+      await l.offer();
+      final CloudWorker w = worker('a', idle: const Duration(minutes: 1));
+      final Future<bool> served = w.serve();
+      await up(l);
+      final String disk = l.up!.boot;
+
+      final a = await call(l, r'cat; echo 错 >&2; exit 7', input: '一\n二\n');
+      expect((a.code, a.out, a.err), (7, '一\n二\n', '错\n'));
+      final b = await call(l, r'printf half; echo "$HOME"');
+      expect((b.code, b.out), (0, 'half${w.home}\n'));
+      expect(l.up!.boot, disk, reason: '第二件活应在同一台机器上');
+
+      // Given up here: what runs there ends.
+      final String mark = '${tmp.path}/alive';
+      final Process p = await l.start('ssh', <String>[
+        'x',
+        'while true; do date +%N > $mark; sleep 0.1; done',
+      ]);
+      await p.stdin.close();
+      while (!File(mark).existsSync()) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      await l.end(p);
+      expect(await p.exitCode, lessThan(0));
+      await call(l, 'true');
+      final String then = File(mark).readAsStringSync();
+      await Future<void>.delayed(const Duration(seconds: 1));
+      expect(File(mark).readAsStringSync(), then);
+      unawaited(served);
+      await call(l, 'true');
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('快照按原提交号到达，父提交留在本机', () async {
+      final String repo = '${tmp.path}/repo';
+      git(<String>['init', '--quiet', repo]);
+      git(<String>['config', 'user.name', 't'], at: repo);
+      git(<String>['config', 'user.email', 't@localhost'], at: repo);
+      File('$repo/a.txt').writeAsStringSync('一');
+      git(<String>['add', '.'], at: repo);
+      git(<String>['commit', '--quiet', '-m', '甲'], at: repo);
+      File('$repo/a.txt').writeAsStringSync('二');
+      git(<String>['commit', '--quiet', '-am', '乙'], at: repo);
+      final String head = git(<String>['rev-parse', 'HEAD'], at: repo);
+
+      final CloudLink l = link();
+      await l.offer();
+      final CloudWorker w = worker('a', idle: const Duration(minutes: 1));
+      unawaited(w.serve());
+      await up(l);
+      final made = await call(l, r'git init -q "$HOME/co/1"');
+      expect(made.code, 0, reason: made.err);
+      final Process p = await l.start('git', <String>[
+        'push',
+        '--progress',
+        'cloud@cloud-1:co/1',
+        '+$head:refs/dist/run',
+        '+$head:refs/dist/base',
+      ], workingDirectory: repo);
+      await p.stdin.close();
+      final Future<String> err = p.stderr.transform(utf8.decoder).join();
+      expect(await p.exitCode, 0, reason: await err);
+      final got = await call(
+        l,
+        r'cd "$HOME/co/1" && git checkout -q refs/dist/run && '
+        'git rev-parse HEAD && cat a.txt && git status --short && '
+        'git gc --quiet && git log --oneline | wc -l',
+      );
+      expect(got.code, 0, reason: got.err);
+      expect(got.out.split('\n').take(3), <String>[head, '二1', '']);
+    }, timeout: const Timeout(Duration(minutes: 2)));
+
+    test('叫了一台、来了两台：只有一台占到位置，另一台直接结束', () async {
+      final CloudLink l = link();
+      await l.offer();
+      final List<bool> got = await Future.wait(<Future<bool>>[
+        worker('a').serve(),
+        worker('b').serve(),
+      ]);
+      expect(got..sort((bool a, bool b) => a ? -1 : 1), <bool>[true, false]);
+      // Idle, it ended by itself and said so: a call now fails at once.
+      await l.look();
+      expect(l.up, isNull);
+      final late = await call(l, 'true');
+      expect(late.code, 255);
+      expect(late.err, contains('ended'));
+      expect(await worker('c').serve(), isFalse, reason: '没有新的召唤');
+    }, timeout: const Timeout(Duration(minutes: 2)));
+  }, testOn: 'linux');
+
+  group('本机这一端', () {
+    Future<void> say(CloudBox box, CloudOut out) async => box.publish(
+      cloudBranch(1, CloudLeg.outbox),
+      <String, String>{kCloudStateFile: await box.store(out.encode())},
+    );
+    CloudOut machine({
+      int beat = 1,
+      DateTime? at,
+      String boot = '0123456789abcdef',
+      Map<String, String> hello = const <String, String>{},
+    }) => CloudOut(
+      hello: hello,
+      boot: boot,
+      beat: beat,
+      atMs: (at ?? DateTime.now()).millisecondsSinceEpoch,
+    );
+
+    test('机器没了音讯，进行中的步骤按断线（255）结束', () async {
+      final CloudLink l = link(gone: const Duration(seconds: 10));
+      await say(end('cloud'), machine());
+      await l.look();
+      expect(l.up, isNotNull);
+      final r = await call(l, 'true');
+      expect(r.code, 255);
+      expect(r.err, contains('not been heard of'));
+    });
+
+    test('机器没来先按装好的样子排，来了以它自己报的为准', () async {
+      final CloudLink l = link();
+      final CloudSchedRemote node = CloudSchedRemote(
+        link: l,
+        make: (DistWorkerConfig _) => throw StateError('no machine'),
+        forget: (DistWorkerConfig _) {},
+        wake: () async => null,
+        record: File('${tmp.path}/asked.json'),
+        changed: () => DateTime(2026),
+      );
+      expect(node.capabilities, containsAll(<String>['node', 'chrome']));
+      await say(
+        end('cloud'),
+        machine(hello: <String, String>{'exes': 'node,python'}),
+      );
+      await l.look();
+      expect(node.capabilities, <String>{'node', 'python'});
+    });
+
+    test('换了一台机器，上一台的步骤按断线结束', () async {
+      final CloudLink l = link();
+      final CloudBox cloud = end('cloud');
+      await say(cloud, machine());
+      await l.look();
+      final Future<({int code, String out, String err})> r = call(l, 'true');
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      await say(cloud, machine(beat: 2, boot: 'f' * 16));
+      expect((await r).code, 255);
+    });
+
+    test('刚启动时看到的旧状态不算机器在', () async {
+      final CloudLink l = link();
+      await say(
+        end('cloud'),
+        machine(at: DateTime.now().subtract(const Duration(hours: 1))),
+      );
+      await l.look();
+      expect(l.up, isNull);
+    });
+  });
+
+  group('叫机器', () {
+    late DateTime now;
+    late DateTime changed;
+    late int fired;
+    ({String why, bool again})? answer;
+    setUp(() {
+      now = DateTime(2026, 12, 23, 12);
+      changed = DateTime(2026);
+      fired = 0;
+      answer = null;
+    });
+
+    CloudSchedRemote node(int k) => CloudSchedRemote(
+      link: CloudLink(machine: k, box: end('pc-$k'), clock: () => now),
+      make: (DistWorkerConfig _) => throw StateError('no machine'),
+      forget: (DistWorkerConfig _) {},
+      wake: () async {
+        fired++;
+        return answer;
+      },
+      record: File('${tmp.path}/asked-$k.json'),
+      changed: () => changed,
+      clock: () => now,
+    );
+
+    Future<void> want(CloudSchedRemote n, Duration waiting) async {
+      final Completer<void> logged = Completer<void>();
+      n.wanted(waiting, log: (String _) => logged.complete());
+      await logged.future.timeout(const Duration(seconds: 5), onTimeout: () {});
+    }
+
+    test('叫过就等它，三次没人来就歇着；等的记录换个调度器也认', () async {
+      const Duration work = Duration(minutes: 1);
+      await want(node(1), work);
+      expect(fired, 1);
+      now = now.add(kSchedCloudWakePatience ~/ 2);
+      node(1).wanted(work, log: (String l) => fail(l));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(fired, 1);
+      for (int i = 2; i <= kSchedCloudWakeTries; i++) {
+        now = now.add(kSchedCloudWakePatience);
+        await want(node(1), work);
+        expect(fired, i);
+      }
+      now = now.add(kSchedCloudWakePatience);
+      node(1).wanted(work, log: (String l) => fail(l));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(fired, kSchedCloudWakeTries);
+      now = now.add(kSchedCloudWakeRest);
+      await want(node(1), work);
+      expect(fired, kSchedCloudWakeTries + 1);
+    });
+
+    test('令牌不对就歇着，主人改过配置立刻再试', () async {
+      answer = (why: 'the trigger answered 401', again: false);
+      await want(node(1), const Duration(minutes: 1));
+      now = now.add(kSchedCloudWakePatience * 2);
+      node(1).wanted(const Duration(minutes: 1), log: (String l) => fail(l));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(fired, 1);
+      expect((await node(1).probe()).unhealthyWhy, contains('401'));
+      changed = now;
+      await want(node(1), const Duration(minutes: 1));
+      expect(fired, 2);
+    });
+
+    test('等着的活够多才叫第二台', () async {
+      node(2).wanted(kSchedCloudWorkPerMachine, log: (String l) => fail(l));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(fired, 0);
+      await want(
+        node(2),
+        kSchedCloudWorkPerMachine + const Duration(minutes: 1),
+      );
+      expect(fired, 1);
+    });
+  });
+
+  test('配置：令牌只发给 Anthropic，不合规的一律拒绝', () {
+    final Map<String, Object?> good = <String, Object?>{
+      'machines': 2,
+      'box': 'https://example.invalid/box.git',
+      'fireUrl':
+          'https://api.anthropic.com/v1/claude_code/routines/trig_1/fire',
+      'tokenFile': File('${tmp.path}/token').absolute.path,
+    };
+    expect(SchedCloudConfig.fromJson(good).machines, 2);
+    expect(SchedCloudConfig.fromJson(good).countForCi, isTrue, reason: '默认打开');
+    for (final (String key, Object? bad) in <(String, Object?)>[
+      ('machines', 0),
+      ('machines', kCloudMachinesMost + 1),
+      ('box', '--upload-pack=x'),
+      ('fireUrl', 'http://api.anthropic.com/v1/x/fire'),
+      ('fireUrl', 'https://api.anthropic.com.example.invalid/v1/x/fire'),
+      ('tokenFile', 'token'),
+      ('tokenFile', null),
+      ('countForCi', 'no'),
+    ]) {
+      expect(
+        () => SchedCloudConfig.fromJson(<String, Object?>{...good, key: bad}),
+        throwsA(anything),
+        reason: '$key = $bad',
+      );
+    }
+    final String workers = '${tmp.path}/workers.json';
+    expect(SchedCloudConfig.beside(workers), isNull);
+    expect(schedCloudCounts(null), isFalse);
+    expect(schedCloudCounts(workers), isFalse, reason: '没配云端');
+    final File beside = File(schedCloudConfigPath(workers));
+    beside.writeAsStringSync(jsonEncode(good));
+    expect(schedCloudCounts(workers), isTrue);
+    beside.writeAsStringSync(
+      jsonEncode(<String, Object?>{...good, 'countForCi': false}),
+    );
+    expect(schedCloudCounts(workers), isFalse);
+    beside.writeAsStringSync('{');
+    expect(schedCloudCounts(workers), isFalse, reason: '读不懂就当没有');
+  });
+
+  test('坏的云端配置只丢云端节点，ssh 节点照常', () {
+    final File workers = File('${tmp.path}/workers.json')
+      ..writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          'workers': <Object?>[
+            <String, Object?>{
+              'name': 'mac',
+              'kind': 'ssh-trusted',
+              'os': 'macos',
+              'host': 'me@mac',
+            },
+          ],
+        }),
+      );
+    final File cloud = File(schedCloudConfigPath(workers.path));
+    final Map<String, Object?> good = <String, Object?>{
+      'machines': 1,
+      'box': 'https://example.invalid/box.git',
+      'fireUrl':
+          'https://api.anthropic.com/v1/claude_code/routines/trig_1/fire',
+      'tokenFile': File('${tmp.path}/token').absolute.path,
+    };
+    final Directory state = Directory('${tmp.path}/sched')..createSync();
+    final SchedDaemon daemon = SchedDaemon(
+      stateDir: state.absolute,
+      heavyDir: tmp.absolute,
+      resources: const SchedResources(slotScript: ''),
+      localSlots: 1,
+    );
+    List<String> names() => <String>[
+      for (final SchedRemote r in daemon.remotes(workers.absolute.path)) r.name,
+    ];
+
+    cloud.writeAsStringSync(jsonEncode(good));
+    expect(names(), <String>['mac', CloudSchedRemote.nodeName(1)]);
+    for (final List<int> bad in <List<int>>[
+      utf8.encode('{"machines": 1,'),
+      utf8.encode('[]'),
+      utf8.encode(
+        jsonEncode(<String, Object?>{
+          ...good,
+          'machines': kCloudMachinesMost + 1,
+        }),
+      ),
+      utf8.encode(
+        jsonEncode(<String, Object?>{...good, 'fireUrl': 'http://x/fire'}),
+      ),
+      utf8.encode(jsonEncode(<String, Object?>{...good, 'tokenFile': 'token'})),
+      <int>[0xff, 0xfe, 0x00],
+    ]) {
+      cloud.writeAsBytesSync(bad);
+      expect(names(), <String>['mac'], reason: '$bad');
+      String? why;
+      expect(
+        SchedCloudConfig.usableBeside(workers.path, bad: (String w) => why = w),
+        isNull,
+      );
+      expect(why, contains(kSchedCloudConfigName));
+    }
+  });
+
+  group('可能写成提交状态的活不上云', () {
+    const SchedNode cloud = SchedNode(
+      name: 'cloud-1',
+      platform: DistPlatform.linux,
+      capabilities: <String>{},
+      slots: 1,
+      flutterVersion: '1.0.0',
+      cloud: true,
+    );
+    SchedJob job({
+      required bool cloudOk,
+      bool assistHosted = false,
+      int weightMs = 60000,
+      Set<DistPlatform>? platforms,
+    }) => SchedJob(
+      id: 's/j',
+      session: 's',
+      kind: SchedJobKind.test,
+      submittedUs: 0,
+      pending: <SchedUnit>[
+        for (int i = 0; i < 2; i++)
+          SchedUnit(
+            id: i,
+            path: 'test/a${i}_test.dart',
+            weightMs: weightMs,
+            platforms: platforms,
+          ),
+      ],
+      remoteAllowed: true,
+      assistHosted: assistHosted,
+      cloudOk: cloudOk,
+      memMb: 1000,
+      capMb: 1000,
+      flutterVersion: '1.0.0',
+    );
+
+    test('没说可以的活不去，也不为它叫机器', () {
+      const List<SchedNode> nodes = <SchedNode>[cloud];
+      expect(schedFeasibleNodes(job(cloudOk: true), nodes), <String>{
+        'cloud-1',
+      });
+      expect(schedFeasibleNodes(job(cloudOk: false), nodes), isEmpty);
+      expect(
+        schedWaitingFor(cloud, <SchedJob>[
+          job(cloudOk: true),
+          job(cloudOk: false),
+        ]),
+        const Duration(minutes: 2),
+      );
+    });
+
+    group('云端能跑的不占本机', () {
+      SchedNode cloudNode({bool healthy = true}) => SchedNode(
+        name: 'cloud-1',
+        platform: DistPlatform.linux,
+        capabilities: const <String>{},
+        slots: 1,
+        flutterVersion: '1.0.0',
+        cloud: true,
+        healthy: healthy,
+      );
+      const SchedNode here = SchedNode(
+        name: kSchedLocalNode,
+        platform: DistPlatform.windows,
+        capabilities: <String>{},
+        slots: 3,
+        flutterVersion: '1.0.0',
+        speed: 0.01,
+      );
+      Set<String> at(SchedJob j, {bool up = true}) => <String>{
+        for (final SchedPlacement p in schedPlace(
+          SchedWorld(
+            nowUs: 0,
+            nodes: <SchedNode>[
+              here,
+              cloudNode(healthy: up),
+            ],
+            jobs: <SchedJob>[j],
+            running: const <SchedRunning>[],
+          ),
+        ))
+          p.node,
+      };
+
+      test('机器在：再快的本机空槽也不拿；没来：照旧在本机', () {
+        expect(at(job(cloudOk: true)), <String>{'cloud-1'});
+        expect(at(job(cloudOk: true), up: false), <String>{kSchedLocalNode});
+      });
+
+      test('很短的活、云端跑不了的活、没说可以上云的活仍在本机', () {
+        expect(
+          at(job(cloudOk: true, weightMs: kSchedCloudSpareMs ~/ 2)),
+          contains(kSchedLocalNode),
+        );
+        expect(
+          at(
+            job(cloudOk: true, platforms: <DistPlatform>{DistPlatform.windows}),
+          ),
+          <String>{kSchedLocalNode},
+        );
+        expect(at(job(cloudOk: false)), <String>{kSchedLocalNode});
+      });
+
+      test('云端环境会跑错的文件不派给云端，也不拖累整片', () {
+        for (final String path in kSchedCloudUnfit.keys) {
+          expect(File(path).existsSync(), isTrue, reason: '$path 已不在');
+        }
+        final SchedJob unfit = SchedJob(
+          id: 's/u',
+          session: 's',
+          kind: SchedJobKind.test,
+          submittedUs: 0,
+          pending: <SchedUnit>[
+            SchedUnit(
+              id: 0,
+              path: kSchedCloudUnfit.keys.first,
+              weightMs: 60000,
+            ),
+          ],
+          remoteAllowed: true,
+          assistHosted: true,
+          cloudOk: true,
+          memMb: 1000,
+          capMb: 1000,
+          flutterVersion: '1.0.0',
+        );
+        expect(at(unfit), <String>{kSchedLocalNode});
+      });
+
+      test('替 GitHub 跑的分片：机器没来就等，不拿本机顶', () {
+        final SchedJob unit = job(
+          cloudOk: true,
+          assistHosted: true,
+          weightMs: 1000,
+        );
+        expect(at(unit), <String>{'cloud-1'});
+        expect(at(unit, up: false), isEmpty);
+        expect(
+          at(
+            job(
+              cloudOk: true,
+              assistHosted: true,
+              platforms: <DistPlatform>{DistPlatform.windows},
+            ),
+            up: false,
+          ),
+          <String>{kSchedLocalNode},
+          reason: '只有本机能跑的几个仍在本机',
+        );
+      });
+    });
+
+    test('替 GitHub 跑的分片说可以，本地门跑的其余一切都不说', () {
+      expect(
+        schedPurpose('dist_test', const <String, String>{}),
+        endsWith(kSchedCloudPurposeSuffix),
+      );
+      expect(
+        schedPurpose('dist_test', gateChildEnvironment(null)),
+        'dist_test',
+      );
+      expect(
+        schedPurpose(
+          'dist_test',
+          gateChildEnvironment(<String, String>{'A': 'b'}),
+        ),
+        'dist_test',
+      );
+      expect(
+        schedPurpose(kSchedAssistPurpose, const <String, String>{}),
+        kSchedAssistPurpose,
+        reason: '主人没开，或旧检出',
+      );
+      final String unit = schedPurpose(
+        kSchedAssistPurpose,
+        gateChildEnvironment(<String, String>{kSchedAssistCloudEnv: '1'}),
+      );
+      expect(unit, '$kSchedAssistPurpose$kSchedCloudPurposeSuffix');
+      expect(schedAssists(unit), isTrue);
+      expect(schedAssists(kSchedAssistPurpose), isTrue);
+      expect(schedAssists('dist_test$kSchedCloudPurposeSuffix'), isFalse);
+      expect(
+        schedPurpose(
+          'dist_test',
+          gateChildEnvironment(<String, String>{kSchedAssistCloudEnv: '1'}),
+        ),
+        'dist_test',
+      );
+    });
+  });
+}

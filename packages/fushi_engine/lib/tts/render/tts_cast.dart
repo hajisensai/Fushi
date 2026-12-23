@@ -292,12 +292,16 @@ class TtsCast {
     Map<String, TtsCastCharacter>? roster,
     List<String>? retryVoices,
     Map<int, List<TtsCastPov>>? pov,
+    Map<int, List<String>>? leads,
+    CastAvatars? avatars,
     this.annotatedSections = const <int>{},
     this.defaultSeed = 0,
   }) : lines = lines ?? <String, TtsCastLine>{},
        voices = voices ?? <String, String>{},
        roster = roster ?? <String, TtsCastCharacter>{},
        pov = pov ?? <int, List<TtsCastPov>>{},
+       leads = leads ?? <int, List<String>>{},
+       avatars = avatars ?? <String, List<CastAvatar>>{},
        retryVoices = retryVoices ?? <String>[];
 
   /// 行键（[ttsLineKey]）→ 角色。
@@ -315,6 +319,13 @@ class TtsCast {
   /// 第一人称叙述，或叙述者还没认出来。只经 [addNarrator] / [clearNarrators] /
   /// [renameSpeaker] 改。
   final Map<int, List<TtsCastPov>> pov;
+
+  /// 章 → 用户在制作页指定的主角（播放页聊天气泡里在右侧的人，可多位）。没有条目 = 自动，
+  /// 见 [leadsOf]。重新标注不动它；改名 / 合并时跟着改。
+  final Map<int, List<String>> leads;
+
+  /// 角色（含旁白 / 不明说话人）→ 只在本书用的头像；读一律走 [avatarsOf] / [avatarAt]。
+  final CastAvatars avatars;
 
   /// 本书自己的「切配置重试」候选声音（按顺序试，排在系列的候选前面）。书不属于
   /// 任何系列时只有这一份。
@@ -351,7 +362,27 @@ class TtsCast {
   bool voiceInherited(String speaker) =>
       !voices.containsKey(speaker) && voiceOf(speaker) != null;
 
-  bool get isEmpty => lines.isEmpty && voices.isEmpty;
+  /// 某个角色的全部头像：系列的在前、只用于本书的在后。
+  List<CastAvatar> avatarsOf(String speaker) => <CastAvatar>[
+    ...?series?.avatars[speaker],
+    ...?avatars[speaker],
+  ];
+
+  /// 播到 [book] 的 [section] 时这个角色用哪张头像（[castAvatarAt]；同一起点本书的优先）；
+  /// null = 没设。
+  CastAvatar? avatarAt(
+    String speaker, {
+    required String book,
+    required int section,
+    required List<String> volumes,
+  }) => castAvatarAt(
+    avatarsOf(speaker),
+    book: book,
+    section: section,
+    volumes: volumes,
+  );
+
+  bool get isEmpty => lines.isEmpty && voices.isEmpty && avatars.isEmpty;
 
   String speakerOf(int section, int matchStart) =>
       lines[ttsLineKey(section, matchStart)]?.speaker ?? kTtsNarrator;
@@ -494,6 +525,55 @@ class TtsCast {
   /// 清掉 [section] 的叙述者（这一章要重新跑第一遍时）。
   void clearNarrators(int section) => pov.remove(section);
 
+  /// [section] 这一章的主角：用户指定的 → 本章开过口的第一人称叙述者 → 本章台词最多的
+  /// 角色（同数按名字）。一个有名字的角色都没有时为空。
+  List<String> leadsOf(int section) {
+    final List<String>? picked = leads[section];
+    if (picked != null) return picked;
+    final Map<String, int> counts = <String, int>{};
+    lines.forEach((String key, TtsCastLine line) {
+      if (!key.startsWith('$section:') ||
+          line.speaker == kTtsNarrator ||
+          line.speaker == kTtsUnknown) {
+        return;
+      }
+      counts[line.speaker] = (counts[line.speaker] ?? 0) + 1;
+    });
+    final List<String> narrators = <String>[
+      for (final TtsCastPov p in narratorsOf(section))
+        if (counts.containsKey(p.name)) p.name,
+    ];
+    if (narrators.isNotEmpty || counts.isEmpty) return narrators;
+    return <String>[
+      counts.keys.reduce((String a, String b) {
+        final int byCount = counts[a]!.compareTo(counts[b]!);
+        return byCount > 0 || (byCount == 0 && a.compareTo(b) < 0) ? a : b;
+      }),
+    ];
+  }
+
+  /// 指定 [section] 的主角；空 = 恢复自动。
+  void setLeads(int section, Iterable<String> names) {
+    final List<String> next = names.toSet().toList();
+    if (next.isEmpty) {
+      leads.remove(section);
+    } else {
+      leads[section] = next;
+    }
+  }
+
+  /// 指定的主角跟着角色改名 / 合并；并进旁白 / 不明的去掉。
+  void _renameLead(String from, String to) {
+    final bool gone = to == kTtsUnknown || to == kTtsNarrator;
+    for (final int section in leads.keys.toList()) {
+      if (!leads[section]!.contains(from)) continue;
+      setLeads(section, <String>[
+        for (final String name in leads[section]!)
+          if (name != from) name else if (!gone) to,
+      ]);
+    }
+  }
+
   static List<String> _distinctWords(Iterable<String> words) {
     final Set<String> seen = <String>{};
     return <String>[
@@ -564,7 +644,9 @@ class TtsCast {
     );
     final String? voice = voices.remove(from);
     if (voice != null) voices.putIfAbsent(to, () => voice);
+    renameCastAvatars(avatars, from, to);
     _renameNarrator(from, to);
+    _renameLead(from, to);
     // 角色表：旧名成为新名的别名（下次标注时 LLM 会把它认作同一人）。
     final TtsCastCharacter? gone = roster.remove(from);
     if (gone != null && to != kTtsUnknown && to != kTtsNarrator) {
@@ -596,6 +678,12 @@ class TtsCast {
         for (final MapEntry<int, List<TtsCastPov>> e in pov.entries)
           '${e.key}': <Object?>[for (final TtsCastPov p in e.value) p.toJson()],
       },
+    if (leads.isNotEmpty)
+      'leads': <String, Object?>{
+        for (final MapEntry<int, List<String>> e in leads.entries)
+          '${e.key}': e.value,
+      },
+    if (avatars.isNotEmpty) 'avatars': castAvatarsToJson(avatars),
     if (retryVoices.isNotEmpty) 'retry': retryVoices,
     if (defaultSeed != 0) 'seed': defaultSeed,
   };
@@ -609,7 +697,21 @@ class TtsCast {
     final Object? retry = raw['retry'];
     final Object? seed = raw['seed'];
     final Object? pov = raw['pov'];
+    final Object? leads = raw['leads'];
     return TtsCast(
+      avatars: castAvatarsFromJson(raw['avatars']),
+      leads: <int, List<String>>{
+        if (leads is Map)
+          for (final MapEntry<Object?, Object?> e in leads.entries)
+            if (e.key is String && e.value is List)
+              if (int.tryParse(e.key! as String) case final int section)
+                if (<String>[
+                      for (final Object? v in e.value! as List<Object?>)
+                        if (v is String && v.isNotEmpty) v,
+                    ]
+                    case final List<String> list when list.isNotEmpty)
+                  section: list,
+      },
       pov: <int, List<TtsCastPov>>{
         if (pov is Map)
           for (final MapEntry<Object?, Object?> e in pov.entries)

@@ -55,6 +55,111 @@ void main() {
     });
   });
 
+  group('头像', () {
+    CastAvatar at(String file, String book, int section) =>
+        CastAvatar(file: file, book: book, section: section);
+
+    test('落盘往返；本书与系列合起来看；改名合并两边都留', () {
+      final CastVoiceAssignment series = CastVoiceAssignment.fromJson(
+        CastVoiceAssignment(
+          avatars: <String, List<CastAvatar>>{
+            'A': <CastAvatar>[at('a1', 'v1', 0), at('a2', 'v2', 3)],
+            'B': <CastAvatar>[at('b1', 'v1', 0)],
+          },
+        ).toJson(),
+      );
+      expect(series.isEmpty, isFalse);
+      final TtsCast cast = TtsCast.fromJson(
+        TtsCast(
+          avatars: <String, List<CastAvatar>>{
+            'A': <CastAvatar>[at('own', 'v2', 3)],
+          },
+        ).toJson(),
+      )..series = series;
+      expect(cast.isEmpty, isFalse);
+      expect(cast.avatarsOf('A').map((CastAvatar a) => a.file), <String>[
+        'a1',
+        'a2',
+        'own',
+      ]);
+      expect(cast.avatarsOf('C'), isEmpty);
+      expect(
+        cast
+            .avatarAt(
+              'A',
+              book: 'v2',
+              section: 5,
+              volumes: <String>['v1', 'v2'],
+            )
+            ?.file,
+        'own',
+        reason: '同一起点本书的优先',
+      );
+
+      series.renameCharacter('B', 'A');
+      expect(series.avatars.keys, <String>['A']);
+      expect(series.avatars['A'], hasLength(3));
+      expect(
+        castAvatarAt(
+          series.avatars['A']!,
+          book: 'v1',
+          section: 0,
+          volumes: <String>['v1', 'v2'],
+        )?.file,
+        'a1',
+        reason: '同一起点目标自己的优先',
+      );
+      cast.renameSpeaker('A', 'Z');
+      expect(cast.avatars.keys, <String>['Z']);
+    });
+
+    test('按卷和章换；没到起点的不用；只有一张时全系列都用', () {
+      final List<CastAvatar> many = <CastAvatar>[
+        at('v2c3', 'v2', 3),
+        at('v1', 'v1', 1),
+        at('v2', 'v2', 0),
+      ];
+      String? file(List<CastAvatar> list, String book, int section) =>
+          castAvatarAt(
+            list,
+            book: book,
+            section: section,
+            volumes: <String>['v1', 'v2', 'v3'],
+          )?.file;
+      expect(file(many, 'v1', 0), 'v1', reason: '都没到，用最早的');
+      expect(file(many, 'v1', 9), 'v1');
+      expect(file(many, 'v2', 2), 'v2');
+      expect(file(many, 'v2', 3), 'v2c3');
+      expect(file(many, 'v3', 0), 'v2c3');
+      final List<CastAvatar> one = <CastAvatar>[at('x', 'v3', 7)];
+      for (final String v in <String>['v1', 'v2', 'v3']) {
+        expect(file(one, v, 0), 'x');
+      }
+      expect(file(<CastAvatar>[], 'v1', 0), isNull);
+    });
+
+    test('同一起点只留新的；删光后不留空条目；坏记录跳过', () {
+      final CastAvatars all = <String, List<CastAvatar>>{};
+      addCastAvatar(all, 'A', at('old', 'v1', 0));
+      addCastAvatar(all, 'A', at('new', 'v1', 0));
+      addCastAvatar(all, 'A', at('late', 'v1', 4));
+      expect(all['A']!.map((CastAvatar a) => a.file), <String>['new', 'late']);
+      removeCastAvatar(all, 'A', at('new', 'v1', 0));
+      removeCastAvatar(all, 'A', at('late', 'v1', 4));
+      expect(all, isEmpty);
+      expect(
+        castAvatarsFromJson(<String, Object?>{
+          'A': 'x',
+          'B': <Object?>[
+            1,
+            <String, Object?>{'file': 'f'},
+          ],
+        }),
+        isEmpty,
+      );
+    });
+  });
+
   group('SeriesCastProfile / store', () {
     late Directory dir;
     setUp(() => dir = Directory.systemTemp.createTempSync('series_cast'));
