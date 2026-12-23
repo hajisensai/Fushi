@@ -27,6 +27,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
 import '../storage/root_registry.dart' show computeWithRoots;
+import '../utils/flush_file.dart';
 import '../utils/backup_retention.dart';
 import '../utils/fushi_debug_print.dart';
 import 'database.dart'
@@ -1699,7 +1700,8 @@ Future<void> _stageRollbackSnapshot(({String source, String dest}) job) async {
   } finally {
     source.close();
   }
-  _flushToDiskSync(job.dest);
+  // 回滚副本改名成活库之前必须落盘，否则断电后活库可能是半截。
+  flushFileToDiskSync(job.dest);
   _quickCheckSync(job.dest);
 }
 
@@ -1709,17 +1711,6 @@ void _discardStagedDatabase(String path) {
     _deleteIfExists('$path$suffix');
   }
   _deleteIfExists(path);
-}
-
-/// 把 [path] 的内容刷到盘上（`fsync` / `FlushFileBuffers`）：回滚副本改名成活库之前必须落盘，
-/// 否则断电后活库可能是半截。
-void _flushToDiskSync(String path) {
-  final RandomAccessFile file = File(path).openSync(mode: FileMode.append);
-  try {
-    file.flushSync();
-  } finally {
-    file.closeSync();
-  }
 }
 
 void _deleteIfExists(String path) {

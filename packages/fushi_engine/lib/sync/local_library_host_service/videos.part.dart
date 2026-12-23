@@ -1060,6 +1060,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
       return;
     }
     try {
+      await _db.flushCommitsToDisk();
       await owned.delete(recursive: true);
     } catch (_) {
       // best-effort：目录被占用等失败不影响 DB 已删。

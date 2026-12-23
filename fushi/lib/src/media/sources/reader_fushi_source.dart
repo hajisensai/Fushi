@@ -1316,6 +1316,7 @@ class ReaderFushiSource extends ReaderMediaSource {
         // 唯一回收器 `ManagedFileKeeper` 删（目录被占用时记失败、下轮再试，不翻转删除
         // 结果）。这里只删按解压路径命名、落在 support 根的派生插图表缓存，以及在线漫画
         // 落在下载根（不是受管根，账本不回收）里的书目录。
+        await db.flushCommitsToDisk();
         if (bookRow != null && !keepFiles) {
           await deleteEpubImageIndexCache(
             rootRegistry.localPathOrEmpty(bookRow.extractDir),

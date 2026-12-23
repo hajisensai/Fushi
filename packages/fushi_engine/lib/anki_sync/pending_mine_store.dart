@@ -261,6 +261,7 @@ class PendingMineStore {
       }
       return n;
     });
+    if (dequeued.isNotEmpty) await _db.flushCommitsToDisk();
     for (final String id in dequeued) {
       await _deletePayloadFile(id);
     }
@@ -453,6 +454,7 @@ class PendingMineStore {
   /// 送达（或确认重复）/ 用户删除：先删行，再删载荷。
   Future<void> remove(String id) async {
     await _deleteRow(id);
+    await _db.flushCommitsToDisk();
     await _deletePayloadFile(id);
   }
 

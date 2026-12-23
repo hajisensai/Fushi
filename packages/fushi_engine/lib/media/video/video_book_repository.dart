@@ -889,6 +889,8 @@ class VideoBookRepository {
         }
       }
     });
+    // 文件已经改名 / 搬走，库里的新路径丢了就对不上号。
+    await _db.flushCommitsToDisk();
     return touchedBooks.length;
   }
 
@@ -1269,6 +1271,7 @@ class VideoBookRepository {
         ];
         report(reclaimSteps + n);
         if (candidates.isNotEmpty) {
+          await _db.flushCommitsToDisk();
           // 先让引用方放手，再销毁实体：还在做种的文件必须先在下载后端标 skip，
           // 否则文件一消失，libtorrent / qB 下一次校验就把整个种子停掉。
           await _runLocalFileHook(

@@ -537,6 +537,7 @@ class AudiobookRepository {
     // 目录不在任何受管区之内，账本从不登记，绝不会被递归删（TODO-935 ①A）。
 
     if (!deleteLocalFiles) return const LocalFileDeleteReport();
+    await _db.flushCommitsToDisk();
     LocalFileDeleteReport report = const LocalFileDeleteReport();
     for (final _RegisteredAudio row in rows.registeredAudioPaths) {
       report = report.merge(

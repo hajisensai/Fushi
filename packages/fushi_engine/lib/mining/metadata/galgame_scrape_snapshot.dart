@@ -703,6 +703,7 @@ Future<GalgameScrapeRevertResult> revertGalgameScrape(
     }
   }
 
+  await db.flushCommitsToDisk();
   // 新图与原路径不同，或执行前根本没有封面文件（同路径时那张就是新下载的）。
   if (coverChanged &&
       afterPath != null &&

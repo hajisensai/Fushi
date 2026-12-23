@@ -1771,6 +1771,7 @@ class ThemeNotifier extends ChangeNotifier {
       // 目录还没建过：没有可收的文件。
       return;
     }
+    if (orphans.isNotEmpty) await _db.flushCommitsToDisk();
     for (final File file in orphans) {
       _pageBackdropImagePresence.remove(file.path);
       try {

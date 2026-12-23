@@ -297,6 +297,7 @@ class MusicServerDownloadIndex extends ChangeNotifier {
     if (db == null) return 0;
     final List<MusicServerDownloadRow> rows = await db
         .deleteMusicServerDownloads(trackUids);
+    await db.flushCommitsToDisk();
     await deleteMusicServerDownloadFiles(rows);
     forgetPaths(<String>[
       for (final MusicServerDownloadRow r in rows)

@@ -212,9 +212,10 @@ class VideoScrapeCleanupService {
     try {
       final _VideoScrapeCleanupTransactionResult committed = await database
           .transaction(() => _clearAllExclusive(mode));
-      // provenance 只能在 SQLite 成功提交之后清。若 commit 失败，旧标记仍会让
+      // provenance 只能在 SQLite 成功提交并落盘之后清。若 commit 失败，旧标记仍会让
       // 下一次清理识别已删/缺失的 legacy 文件并收敛 coverPath；不会永久失去证据。
       try {
+        await database.flushCommitsToDisk();
         await committed.coverMetaStore.removeAllWhereOrigin(
           committed.clearAutoScrapedMetaUids,
           CoverOrigin.autoScraped,
