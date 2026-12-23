@@ -328,14 +328,10 @@ companionBridgeProvider = Provider<CompanionBridge>((Ref ref) {
         watchHomeDataChanges(db).listen((_) => bridge.notifyLibraryChanged()),
       );
     // Locking / unlocking works changes what the panel may show.
-    ref.listen<MediaVisibility>(mediaVisibilityProvider, (
-      MediaVisibility? previous,
-      MediaVisibility _,
-    ) {
-      // The first snapshot arriving is not a change: every read loads its own.
-      if (identical(previous, MediaVisibility.pending)) return;
-      bridge.notifyLibraryChanged();
-    });
+    ref.listen<MediaVisibility>(
+      mediaVisibilityProvider,
+      (MediaVisibility? _, MediaVisibility _) => bridge.notifyLibraryChanged(),
+    );
     bridge.start();
   }
 
