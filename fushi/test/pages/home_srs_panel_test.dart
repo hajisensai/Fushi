@@ -825,7 +825,7 @@ void main() {
       SrsOpLedger.reset();
       container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
       await settle(tester);
-      expect(statsReads(), 0);
+      expect(SrsOpLedger.debugWindow()['dart:load_stats'], isNull);
 
       navigator.pop();
       await settleUntil(tester, () => statsReads() > 0, what: '回到首页后补读复习统计');

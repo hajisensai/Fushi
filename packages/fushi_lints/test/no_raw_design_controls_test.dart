@@ -232,6 +232,7 @@ Future<void> open() => showDatePicker();
 import 'package:material_ui/material_ui.dart';
 
 Future<void> date() => showDatePicker();
+Future<void> range() => showDateRangePicker();
 Future<void> time() => showTimePicker();
 Future<void> again() => showTimePicker();
 ''';
