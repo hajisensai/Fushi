@@ -14,7 +14,8 @@
 //!    [STEP_CONTENT_LANGUAGE] 给文档一个生效的 `lang`（`xml:lang` → `lang`，根元素缺语言时
 //!    标上内容语言，见 [apply_content_language]）；
 //! 4. [STEP_BODY_IMAGES] 合并前导插图插到 `<body …>` 之后（TODO-1174）；
-//! 5. [STEP_READER_HEAD] 阅读器 head 注入（`<head>` 后 / `</head>` 前）；
+//! 5. [STEP_READER_HEAD] 阅读器 head 注入（`<head>` 后 / `</head>` 前；没有 `<head>` 时在
+//!    `<html …>` 之后，见 [inject_reader_head]）；
 //! 6. [CHAPTER_DOCUMENT] 输出最前面放 [STANDARDS_DOCTYPE]（整章文档恒为标准模式，BUG-6189）。
 //!
 //! ## 与 Dart 正则的等价性
@@ -42,9 +43,9 @@ use crate::{guard, hand_over_bytes, status};
 pub const STEP_XHTML: u32 = 1;
 /// 去掉正文 `<img>` 的 `loading` 属性（[strip_image_loading]）。
 pub const STEP_STRIP_IMAGE_LOADING: u32 = 2;
-/// 合并前导插图插到 `<body>` 后（旧 `injectImagesAfterBodyOpen`；插图串为空时是空操作）。
+/// 合并前导插图插到 `<body>` 后（[inject_images_after_body_open]；插图串为空时是空操作）。
 pub const STEP_BODY_IMAGES: u32 = 4;
-/// 阅读器 head 注入（旧 `injectReaderHead`）。
+/// 阅读器 head 注入（[inject_reader_head]）。
 pub const STEP_READER_HEAD: u32 = 8;
 /// 内容语言（[apply_content_language]）：`xml:lang` 补成 `lang`，根元素没有语言时标上调用方给的
 /// 内容语言。
@@ -74,11 +75,6 @@ pub const CHAPTER_DOCUMENT: u32 = 0x400;
 /// 也就没有判据与浏览器分词器不一致的可能。
 pub const STANDARDS_DOCTYPE: &[u8] = b"<!DOCTYPE html>";
 const ALL_FLAGS: u32 = ALL_STEPS | INPUT_IS_TEXT | WANT_TEXT_MAP | CHAPTER_DOCUMENT;
-
-/// head 注入时 `</head>` 出现在 `<head…>` 结束之前：旧实现在这里 `substring` 抛 RangeError，
-/// 调用方（资源拦截）把它当失败处理。原样保留这个失败，不另行「修正」。
-#[derive(Debug, PartialEq, Eq)]
-pub struct HeadOrderError;
 
 /// HTML5 void 元素（只有它们的 `/>` 在 text/html 里合法）。
 const VOID_ELEMENTS: [&[u8]; 15] = [
@@ -414,40 +410,15 @@ pub fn strip_image_loading(s: &[u8]) -> Cow<'_, [u8]> {
 // STEP_BODY_IMAGES / STEP_READER_HEAD
 // ---------------------------------------------------------------------------
 
-/// 旧 `<name[^>]*>`（不分大小写，无 `\b`）的 firstMatch 末尾。第一个 `<name` 之后没有 `>` 时，
-/// 更靠后的 `<name` 也不会有，所以只看第一个。
-fn first_open_tag_end(s: &[u8], name: &[u8]) -> Option<usize> {
-    let mut i = 0;
-    while let Some(p) = find_byte(s, i, b'<') {
-        if starts_with_ci(s, p + 1, name) {
-            return find_byte(s, p + 1 + name.len(), b'>').map(|q| q + 1);
-        }
-        i = p + 1;
-    }
-    None
-}
-
-/// 旧 `</head\s*>`（不分大小写）的 firstMatch 起点。
-fn first_head_close_start(s: &[u8]) -> Option<usize> {
-    let mut i = 0;
-    while let Some(p) = find_byte(s, i, b'<') {
-        if s.get(p + 1) == Some(&b'/') && starts_with_ci(s, p + 2, b"head") {
-            let k = skip_js_space(s, p + 6);
-            if s.get(k) == Some(&b'>') {
-                return Some(p);
-            }
-        }
-        i = p + 1;
-    }
-    None
-}
-
-/// 旧 `injectImagesAfterBodyOpen`：插图串前后各加一个换行，插到 `<body…>` 后；没有就整体前置。
+/// 合并前导插图：前后各加一个换行，插到 `<body …>` 之后；没有 `<body>` 开标签时插到解析器会
+/// 隐式开 `<body>` 的地方（`<html>` / `<head>` 与头部元素之后、第一段正文之前）。
 pub fn inject_images_after_body_open<'a>(s: &'a [u8], images: &[u8]) -> Cow<'a, [u8]> {
     if images.is_empty() {
         return Cow::Borrowed(s);
     }
-    let at = first_open_tag_end(s, b"body").unwrap_or(0);
+    let at = Tags::new(s)
+        .find(|t| t.opens(s, b"body"))
+        .map_or_else(|| implied_body_start(s), |t| t.end);
     let mut out = Vec::with_capacity(s.len() + images.len() + 2);
     out.extend_from_slice(&s[..at]);
     out.push(b'\n');
@@ -457,50 +428,241 @@ pub fn inject_images_after_body_open<'a>(s: &'a [u8], images: &[u8]) -> Cow<'a, 
     Cow::Owned(out)
 }
 
-/// 旧 `injectReaderHead`。`prefix` 原样放在输出最前面（整章文档的 doctype，必须先于没有
-/// `<head>` 时前置的注入内容）。
-fn inject_reader_head(
-    prefix: &[u8],
-    s: &[u8],
-    head_start: &[u8],
-    head_end: &[u8],
-) -> Result<Vec<u8>, HeadOrderError> {
-    let open = first_open_tag_end(s, b"head");
-    let close = first_head_close_start(s);
+/// 阅读器 head 注入。`prefix` 原样放在输出最前面（整章文档的 doctype）。
+///
+/// `head_start` 一定排在 `<html …>` 开标签**之后**：它带着往根元素内联样式写几何的脚本，而
+/// 解析器遇到 `<html>` 开标签时按「根元素还没有的属性」补——脚本先跑、根元素已经有了内联样式，
+/// 书的 `<html style>` 与脚本写的几何就只留得下一份（按标准丢书的那份；Chrome 实测丢几何，首次
+/// 排版没有几何，引擎装上后整章重排）。之后跳过空白 / 注释 / 声明：紧跟着 `<head …>` 就插
+/// 在它后面，否则就地插（解析器在那里隐式开 `<head>`，书的 CSS / CSP 都排在后面）。
+///
+/// `head_end` 只决定与书的样式谁排后面：文档写了 `<head …>` 就放在它的 `</head>` 之前；没写
+/// `<head>`、或 `<head>` 没有闭合时紧跟 `head_start`。
+fn inject_reader_head(prefix: &[u8], s: &[u8], head_start: &[u8], head_end: &[u8]) -> Vec<u8> {
+    let root_end = Tags::new(s)
+        .find(|t| t.opens(s, b"html"))
+        .map_or(0, |t| t.end);
+    let mut at = skip_ignorable(s, root_end);
+    let mut in_head = false;
+    while let Some(tag) = tag_at(s, at) {
+        if tag.opens(s, b"head") {
+            at = tag.end;
+            in_head = true;
+        } else if tag.opens(s, b"html") {
+            at = skip_ignorable(s, tag.end);
+            continue;
+        }
+        break;
+    }
+    let mut rest = Tags { s, i: at };
+    let has_head = in_head || rest.any(|t| t.opens(s, b"head"));
+    let close = if has_head {
+        rest.find(|t| t.closing && t.is(s, b"head"))
+    } else {
+        None
+    };
+
     let mut out =
-        Vec::with_capacity(prefix.len() + s.len() + head_start.len() + head_end.len() + 3);
+        Vec::with_capacity(prefix.len() + s.len() + head_start.len() + head_end.len() + 4);
     out.extend_from_slice(prefix);
-    match (open, close) {
-        (Some(open), Some(close)) => {
-            if close < open {
-                return Err(HeadOrderError);
+    out.extend_from_slice(&s[..at]);
+    if in_head {
+        out.push(b'\n');
+    }
+    out.extend_from_slice(head_start);
+    match close {
+        Some(close) => {
+            if !in_head {
+                out.push(b'\n');
             }
-            out.extend_from_slice(&s[..open]);
-            out.push(b'\n');
-            out.extend_from_slice(head_start);
-            out.extend_from_slice(&s[open..close]);
+            out.extend_from_slice(&s[at..close.start]);
             out.push(b'\n');
             out.extend_from_slice(head_end);
             out.push(b'\n');
-            out.extend_from_slice(&s[close..]);
+            out.extend_from_slice(&s[close.start..]);
         }
-        (Some(open), None) => {
-            out.extend_from_slice(&s[..open]);
-            out.push(b'\n');
-            out.extend_from_slice(head_start);
+        None => {
             out.push(b'\n');
             out.extend_from_slice(head_end);
-            out.extend_from_slice(&s[open..]);
-        }
-        (None, _) => {
-            out.extend_from_slice(head_start);
-            out.push(b'\n');
-            out.extend_from_slice(head_end);
-            out.push(b'\n');
-            out.extend_from_slice(s);
+            if !in_head {
+                out.push(b'\n');
+            }
+            out.extend_from_slice(&s[at..]);
         }
     }
-    Ok(out)
+    out
+}
+
+/// 没有 `<body>` 开标签的文档里正文从哪里开始：从头跳过解析器放在 `<body>` 之前的东西
+/// （空白、注释、声明、`<html>` / `<head>` 标签、头部元素连同内容），停在第一个别的东西上。
+fn implied_body_start(s: &[u8]) -> usize {
+    const HEAD_CONTENT: [&[u8]; 10] = [
+        b"html",
+        b"head",
+        b"base",
+        b"link",
+        b"meta",
+        b"title",
+        b"style",
+        b"script",
+        b"noscript",
+        b"noframes",
+    ];
+    let mut at = skip_ignorable(s, 0);
+    while let Some(tag) = tag_at(s, at) {
+        if !HEAD_CONTENT.iter().any(|name| tag.is(s, name)) {
+            break;
+        }
+        at = skip_ignorable(s, tag.content_end(s));
+    }
+    at
+}
+
+// ---------------------------------------------------------------------------
+// HTML 标签扫描（STEP_BODY_IMAGES / STEP_READER_HEAD / STEP_CONTENT_LANGUAGE 共用）
+//
+// 按 HTML 分词器认标签：注释、声明、原始文本元素（`<script>` 等）与属性值里的 `<` / `>` 都不是
+// 标签边界，标签名要整个相等（`<header>` 不是 `<head>`）。
+// ---------------------------------------------------------------------------
+
+/// 一个开标签或结束标签。
+struct Tag {
+    /// `<` 的位置。
+    start: usize,
+    name: (usize, usize),
+    /// `>` 之后的位置。
+    end: usize,
+    closing: bool,
+    attrs: LangAttrs,
+}
+
+impl Tag {
+    fn is(&self, s: &[u8], name: &[u8]) -> bool {
+        s[self.name.0..self.name.1].eq_ignore_ascii_case(name)
+    }
+
+    fn opens(&self, s: &[u8], name: &[u8]) -> bool {
+        !self.closing && self.is(s, name)
+    }
+
+    /// 下一个可能是标签的位置：原始文本元素的开标签跳到它的 `</name`；没有就是到文末（分词器
+    /// 同样把余下全文当这个元素的文本）。
+    fn content_end(&self, s: &[u8]) -> usize {
+        if self.closing || !TEXT_CONTENT_ELEMENTS.iter().any(|t| self.is(s, t)) {
+            return self.end;
+        }
+        let name = &s[self.name.0..self.name.1];
+        let mut i = self.end;
+        while let Some(p) = find_byte(s, i, b'<') {
+            if s.get(p + 1) == Some(&b'/')
+                && starts_with_ci(s, p + 2, name)
+                && s.get(p + 2 + name.len())
+                    .is_none_or(|&b| is_html_space(b) || matches!(b, b'/' | b'>'))
+            {
+                return p;
+            }
+            i = p + 1;
+        }
+        s.len()
+    }
+}
+
+/// 位置 [p] 处的标签；不是标签、或标签被文件末尾截断时为 None。
+fn tag_at(s: &[u8], p: usize) -> Option<Tag> {
+    if s.get(p) != Some(&b'<') {
+        return None;
+    }
+    let closing = s.get(p + 1) == Some(&b'/');
+    let name_start = p + 1 + usize::from(closing);
+    if !s.get(name_start).is_some_and(u8::is_ascii_alphabetic) {
+        return None;
+    }
+    let mut name_end = name_start;
+    while name_end < s.len() && !is_html_space(s[name_end]) && !matches!(s[name_end], b'/' | b'>') {
+        name_end += 1;
+    }
+    let (end, attrs) = scan_start_tag_attrs(s, name_end)?;
+    Some(Tag {
+        start: p,
+        name: (name_start, name_end),
+        end,
+        closing,
+        attrs,
+    })
+}
+
+/// 位置 [p] 处的注释 / 声明（`<!--…-->`、`<!DOCTYPE…>`、`<?xml…>`、`</` 后不是字母的结束标签）
+/// 的末尾；不是这些时为 None。没有闭合的一直到文末。
+fn markup_declaration_end(s: &[u8], p: usize) -> Option<usize> {
+    if s.get(p) != Some(&b'<') {
+        return None;
+    }
+    if starts_with_ci(s, p + 1, b"!--") {
+        // 从 `--` 起找：`<!-->` / `<!--->` 是空注释。
+        let mut i = p + 2;
+        while let Some(q) = find_byte(s, i, b'>') {
+            if s[p + 2..q].ends_with(b"--") || (q >= p + 7 && s[p + 4..q].ends_with(b"--!")) {
+                return Some(q + 1);
+            }
+            i = q + 1;
+        }
+        return Some(s.len());
+    }
+    match s.get(p + 1) {
+        Some(b'!' | b'?') => {}
+        Some(b'/') if !s.get(p + 2).is_some_and(u8::is_ascii_alphabetic) => {}
+        _ => return None,
+    }
+    Some(find_byte(s, p + 2, b'>').map_or(s.len(), |q| q + 1))
+}
+
+/// 从 [i] 起跳过空白、注释与声明。
+fn skip_ignorable(s: &[u8], mut i: usize) -> usize {
+    loop {
+        while i < s.len() && is_html_space(s[i]) {
+            i += 1;
+        }
+        match markup_declaration_end(s, i) {
+            Some(end) => i = end,
+            None => return i,
+        }
+    }
+}
+
+/// 依次给出文档里的每个标签；遇到被文件末尾截断的标签就结束。
+struct Tags<'a> {
+    s: &'a [u8],
+    i: usize,
+}
+
+impl<'a> Tags<'a> {
+    fn new(s: &'a [u8]) -> Self {
+        Tags { s, i: 0 }
+    }
+}
+
+impl Iterator for Tags<'_> {
+    type Item = Tag;
+
+    fn next(&mut self) -> Option<Tag> {
+        let s = self.s;
+        while let Some(p) = find_byte(s, self.i, b'<') {
+            if let Some(end) = markup_declaration_end(s, p) {
+                self.i = end;
+                continue;
+            }
+            let opener = p + 1 + usize::from(s.get(p + 1) == Some(&b'/'));
+            if !s.get(opener).is_some_and(u8::is_ascii_alphabetic) {
+                self.i = p + 1;
+                continue;
+            }
+            let tag = tag_at(s, p);
+            self.i = tag.as_ref().map_or(s.len(), |t| t.content_end(s));
+            return tag;
+        }
+        self.i = s.len();
+        None
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -514,13 +676,16 @@ fn is_html_space(b: u8) -> bool {
 }
 
 /// 内容是原始文本 / RCDATA 的元素：里面的 `<` 不是标签，扫到它们的开标签后直接跳到对应结束标签。
-const TEXT_CONTENT_ELEMENTS: [&[u8]; 6] = [
+const TEXT_CONTENT_ELEMENTS: [&[u8]; 9] = [
     b"script",
     b"style",
     b"textarea",
     b"title",
     b"xmp",
     b"noscript",
+    b"iframe",
+    b"noembed",
+    b"noframes",
 ];
 
 /// 开标签里与语言有关的两个属性：值 token 的原文范围（含引号）；属性在、但没有值时是空范围。
@@ -629,70 +794,31 @@ pub fn apply_content_language<'a>(s: &'a [u8], fallback: &[u8]) -> Cow<'a, [u8]>
     let mut out: Option<Vec<u8>> = None;
     let mut copied = 0;
     let mut saw_html = false;
-    let mut i = 0;
-    while let Some(p) = find_byte(s, i, b'<') {
-        if starts_with_ci(s, p + 1, b"!--") {
-            i = s[p + 4..]
-                .windows(3)
-                .position(|w| w == b"-->")
-                .map_or(s.len(), |e| p + 4 + e + 3);
+    for tag in Tags::new(s) {
+        if tag.closing {
             continue;
         }
-        if !s.get(p + 1).is_some_and(u8::is_ascii_alphabetic) {
-            i = p + 1;
-            continue;
-        }
-        let name_start = p + 1;
-        let mut name_end = name_start;
-        while name_end < s.len()
-            && !is_html_space(s[name_end])
-            && !matches!(s[name_end], b'/' | b'>')
-        {
-            name_end += 1;
-        }
-        let Some((tag_end, attrs)) = scan_start_tag_attrs(s, name_end) else {
-            break;
-        };
-        let name = &s[name_start..name_end];
+        let is_html = tag.is(s, b"html");
+        let name_end = tag.name.1;
         let mut insert: Vec<u8> = Vec::new();
-        match (attrs.lang, attrs.xml_lang) {
+        match (tag.attrs.lang, tag.attrs.xml_lang) {
             (None, Some(v)) if !attr_value_is_blank(s, v) => {
                 insert.extend_from_slice(b" lang=");
                 insert.extend_from_slice(&s[v.0..v.1]);
             }
-            (None, None)
-                if !saw_html && !fallback.is_empty() && name.eq_ignore_ascii_case(b"html") =>
-            {
+            (None, None) if !saw_html && !fallback.is_empty() && is_html => {
                 insert.extend_from_slice(b" lang=\"");
                 insert.extend_from_slice(fallback);
                 insert.push(b'"');
             }
             _ => {}
         }
-        if name.eq_ignore_ascii_case(b"html") {
-            saw_html = true;
-        }
+        saw_html |= is_html;
         if !insert.is_empty() {
             let o = out.get_or_insert_with(|| Vec::with_capacity(s.len() + 32));
             o.extend_from_slice(&s[copied..name_end]);
             o.extend_from_slice(&insert);
             copied = name_end;
-        }
-        i = tag_end;
-        if TEXT_CONTENT_ELEMENTS
-            .iter()
-            .any(|t| name.eq_ignore_ascii_case(t))
-        {
-            // 跳到 `</name`；没有就是到文末（分词器同样把余下全文当这个元素的文本）。
-            let mut k = tag_end;
-            i = s.len();
-            while let Some(q) = find_byte(s, k, b'<') {
-                if s.get(q + 1) == Some(&b'/') && starts_with_ci(s, q + 2, name) {
-                    i = q;
-                    break;
-                }
-                k = q + 1;
-            }
         }
     }
     if !saw_html && !fallback.is_empty() {
@@ -721,7 +847,7 @@ pub fn sanitize_chapter(
     head_start: &[u8],
     head_end: &[u8],
     lang: &[u8],
-) -> Result<Vec<u8>, HeadOrderError> {
+) -> Vec<u8> {
     let decoded = decode_lossy(input, steps);
     let prefix: &[u8] = if steps & CHAPTER_DOCUMENT != 0 {
         STANDARDS_DOCTYPE
@@ -753,9 +879,9 @@ pub fn sanitize_chapter(
         return inject_reader_head(prefix, &html, head_start, head_end);
     }
     if !prefix.is_empty() {
-        return Ok([prefix, &html].concat());
+        return [prefix, &html].concat();
     }
-    Ok(html.into_owned())
+    html.into_owned()
 }
 
 // ---------------------------------------------------------------------------
@@ -906,7 +1032,6 @@ unsafe fn slice_or_empty<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
 /// 本库分配，调用方用 `ffc_free_bytes` 释放。置 [WANT_TEXT_MAP] 时另把输出 HTML 的坐标映射表
 /// （[super::text_map::TextMap::encode]）写进 `map_ptr` / `map_len`（同样用 `ffc_free_bytes`
 /// 释放；映射表建不出来时写空），不置时这两个指针不读不写、可为空。
-/// 返回 `BAD_INPUT` 表示 `</head>` 出现在 `<head…>` 结束之前（旧实现在此抛 RangeError）。
 ///
 /// # Safety
 /// 各 `(ptr, len)` 在 `len > 0` 时指向可读字节；`out_ptr` / `out_len` 非空可写；置
@@ -951,22 +1076,18 @@ pub unsafe extern "C" fn ffc_parse_sanitize_chapter(
             return status::INVALID_ARGUMENT;
         }
 
-        match sanitize_chapter(input, steps, images, head_start, head_end, lang) {
-            Ok(bytes) => {
-                if want_map {
-                    match chapter_text_map(&String::from_utf8_lossy(&bytes)) {
-                        Ok(map) => hand_over_bytes(map.encode(), map_ptr, map_len),
-                        Err(_) => {
-                            *map_ptr = std::ptr::null_mut();
-                            *map_len = 0;
-                        }
-                    }
+        let bytes = sanitize_chapter(input, steps, images, head_start, head_end, lang);
+        if want_map {
+            match chapter_text_map(&String::from_utf8_lossy(&bytes)) {
+                Ok(map) => hand_over_bytes(map.encode(), map_ptr, map_len),
+                Err(_) => {
+                    *map_ptr = std::ptr::null_mut();
+                    *map_len = 0;
                 }
-                hand_over_bytes(bytes, out_ptr, out_len);
-                status::OK
             }
-            Err(HeadOrderError) => status::BAD_INPUT,
         }
+        hand_over_bytes(bytes, out_ptr, out_len);
+        status::OK
     })
 }
 
@@ -1098,18 +1219,136 @@ mod tests {
             b"S",
             b"E",
             b"",
-        )
-        .unwrap();
+        );
         assert_eq!(
             String::from_utf8(out).unwrap(),
             "<html><head>\nS\nE\n</head><body>\nIMG\n<p></p></body></html>"
         );
-        assert_eq!(
-            sanitize_chapter(b"<head </head>", ALL, b"", b"S", b"E", b""),
-            Err(HeadOrderError)
-        );
-        let out = sanitize_chapter(b"x", ALL, b"", b"S", b"E", b"").unwrap();
+        let out = sanitize_chapter(b"x", ALL, b"", b"S", b"E", b"");
         assert_eq!(out, b"S\nE\nx");
+    }
+
+    fn head(s: &str) -> String {
+        String::from_utf8(inject_reader_head(b"", s.as_bytes(), b"[S]", b"[E]"))
+            .unwrap()
+            .replace('\n', "")
+    }
+
+    /// 注入内容总在 `<html …>` 之后：往根元素写内联样式的脚本先跑的话，它写的与书的
+    /// `<html style>` 只留得下一份。
+    #[test]
+    fn reader_head_goes_after_the_html_tag() {
+        for (input, want) in [
+            // 有 <head>。
+            (
+                "<html style='a'><head><title>t</title></head><body>x",
+                "<html style='a'><head>[S]<title>t</title>[E]</head><body>x",
+            ),
+            ("<html><head><body>x", "<html><head>[S][E]<body>x"),
+            // 没有 <head>：书的头部元素、<body>、正文都排在后面。
+            (
+                "<html style='a'><title>t</title><body>x",
+                "<html style='a'>[S][E]<title>t</title><body>x",
+            ),
+            ("<HTML STYLE=a><BODY>x", "<HTML STYLE=a>[S][E]<BODY>x"),
+            ("<html style='a'>x", "<html style='a'>[S][E]x"),
+            // 没有 <head> 开标签但有 </head>。
+            (
+                "<html style='a'><link></head><body>x",
+                "<html style='a'>[S][E]<link></head><body>x",
+            ),
+            // 没有 <html>。
+            ("<body style='a'>x", "[S][E]<body style='a'>x"),
+            ("<Head><link></HEAD >x", "<Head>[S]<link>[E]</HEAD >x"),
+            ("<p>x</p>", "[S][E]<p>x</p>"),
+            ("", "[S][E]"),
+            // 声明与注释在前，里面写着的标签不算。
+            (
+                "<?xml version='1.0'?><!DOCTYPE html><!-- <html><head> --><html style='a'><!-- <head> --><body>x",
+                "<?xml version='1.0'?><!DOCTYPE html><!-- <html><head> --><html style='a'><!-- <head> -->[S][E]<body>x",
+            ),
+            ("<!--><html style=a>x", "<!--><html style=a>[S][E]x"),
+            (
+                "<!-- a --!><html style=a>x",
+                "<!-- a --!><html style=a>[S][E]x",
+            ),
+            // 属性值里的 `>` 与标签字样。
+            (
+                "<html data-a='>' style=\"b>\"><body>x",
+                "<html data-a='>' style=\"b>\">[S][E]<body>x",
+            ),
+            (
+                "<html title='<head>'><head class=\"a>b\"><style>/*</head>*/</style></head>x",
+                "<html title='<head>'><head class=\"a>b\">[S]<style>/*</head>*/</style>[E]</head>x",
+            ),
+            // `<header>` 不是 `<head>`。
+            (
+                "<html style='a'><body><header>h</header>x",
+                "<html style='a'>[S][E]<body><header>h</header>x",
+            ),
+            // <html> 前面有文字 / 元素：解析器把它的属性补到根上，仍要排在它后面。
+            (
+                "\u{feff}<html style='a'><head><link></head>x",
+                "\u{feff}<html style='a'><head>[S]<link>[E]</head>x",
+            ),
+            (
+                "<title>t</title><html style='a'><body>x",
+                "<title>t</title><html style='a'>[S][E]<body>x",
+            ),
+            // 两个 <html>。
+            (
+                "<html lang=ja><html style='a'><head></head>x",
+                "<html lang=ja><html style='a'><head>[S][E]</head>x",
+            ),
+            // <html> 与 <head> 之间有别的东西；`</head>` 排在 <head> 之前。
+            (
+                "<html>z<head><link></head>x",
+                "<html>[S]z<head><link>[E]</head>x",
+            ),
+            (
+                "</head><head><link></head>x",
+                "[S]</head><head><link>[E]</head>x",
+            ),
+            // 被截断的标签。
+            ("<html style='a'><head", "<html style='a'>[S][E]<head"),
+            ("<html style='a", "[S][E]<html style='a"),
+        ] {
+            assert_eq!(head(input), want, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn merged_images_open_the_body() {
+        let images = |s: &str| {
+            String::from_utf8(inject_images_after_body_open(s.as_bytes(), b"[I]").into_owned())
+                .unwrap()
+                .replace('\n', "")
+        };
+        for (input, want) in [
+            (
+                "<!-- <body> --><html><BODY class='a>b'>x",
+                "<!-- <body> --><html><BODY class='a>b'>[I]x",
+            ),
+            // 没有 <body>：在头部元素之后、正文之前，不把 <html> / <title> 挤进正文。
+            (
+                "<?xml version='1.0'?><html style='a'><head><title>t</title></head><p>x",
+                "<?xml version='1.0'?><html style='a'><head><title>t</title></head>[I]<p>x",
+            ),
+            (
+                "<html style='a'><meta><p>x",
+                "<html style='a'><meta>[I]<p>x",
+            ),
+            ("<p>x", "[I]<p>x"),
+            ("x", "[I]x"),
+        ] {
+            assert_eq!(images(input), want, "{input:?}");
+        }
+        // 两步连起来：插图不会让 head 注入落到 <html> 之前。
+        let out = sanitize_chapter(b"<html style='a'><p>x", ALL, b"[I]", b"[S]", b"[E]", b"ja");
+        assert_eq!(
+            String::from_utf8(out).unwrap().replace('\n', ""),
+            "<html lang=\"ja\" style='a'>[S][E][I]<p>x"
+        );
     }
 
     fn lang(s: &str, fallback: &str) -> String {
@@ -1203,24 +1442,22 @@ mod tests {
             b"S",
             b"E",
             b"zh",
-        )
-        .unwrap();
+        );
         let out = String::from_utf8(out).unwrap();
         assert!(out.starts_with("<!DOCTYPE html><?xml"), "{out}");
         assert!(out.contains(r#"<html lang="ja" xmlns="#), "{out}");
         // 不置这一步时不动。
-        let out = sanitize_chapter(input.as_bytes(), STEP_XHTML, b"", b"", b"", b"zh").unwrap();
+        let out = sanitize_chapter(input.as_bytes(), STEP_XHTML, b"", b"", b"", b"zh");
         assert_eq!(out, input.as_bytes());
     }
 
     #[test]
     fn lossy_decode_matches_whatwg() {
-        let out = sanitize_chapter(&[0xE3, 0x81, b'<', 0xFF], 0, b"", b"", b"", b"").unwrap();
+        let out = sanitize_chapter(&[0xE3, 0x81, b'<', 0xFF], 0, b"", b"", b"", b"");
         assert_eq!(String::from_utf8(out).unwrap(), "\u{FFFD}<\u{FFFD}");
-        let out = sanitize_chapter(&[0xEF, 0xBB, 0xBF, b'a'], 0, b"", b"", b"", b"").unwrap();
+        let out = sanitize_chapter(&[0xEF, 0xBB, 0xBF, b'a'], 0, b"", b"", b"", b"");
         assert_eq!(out, b"a");
-        let out =
-            sanitize_chapter(&[0xEF, 0xBB, 0xBF, b'a'], INPUT_IS_TEXT, b"", b"", b"", b"").unwrap();
+        let out = sanitize_chapter(&[0xEF, 0xBB, 0xBF, b'a'], INPUT_IS_TEXT, b"", b"", b"", b"");
         assert_eq!(out, [0xEF, 0xBB, 0xBF, b'a']);
     }
 
@@ -1399,7 +1636,7 @@ mod tests {
 
     #[test]
     fn chapter_document_doctype_precedes_every_injection() {
-        // 没有 <head> / <body> 的片段式章节：head 注入与前导插图都前置到整篇之前，doctype
+        // 没有 <head> / <body> 的片段式章节：head 注入与前导插图都在正文之前，doctype
         // 仍必须排第一。
         let (served, _) = chapter_with_map(
             b"<?xml version='1.0'?><p>book</p>",
@@ -1418,11 +1655,11 @@ mod tests {
         );
         // 不置位的单步入口不受影响。
         assert_eq!(
-            sanitize_chapter(b"<p/>", STEP_XHTML, b"", b"", b"", b"").unwrap(),
+            sanitize_chapter(b"<p/>", STEP_XHTML, b"", b"", b"", b""),
             b"<p></p>"
         );
         assert_eq!(
-            sanitize_chapter(b"<p/>", STEP_XHTML | CHAPTER_DOCUMENT, b"", b"", b"", b"").unwrap(),
+            sanitize_chapter(b"<p/>", STEP_XHTML | CHAPTER_DOCUMENT, b"", b"", b"", b""),
             b"<!DOCTYPE html><p></p>"
         );
     }
