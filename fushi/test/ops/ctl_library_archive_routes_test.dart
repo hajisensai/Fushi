@@ -340,4 +340,70 @@ void main() {
     expect(conflict.status, OpUndoStatus.superseded);
     expect(await archivedAt(a), isNull);
   });
+
+  test('原盘：只给一部分标题 → discsInUse 说清是谁；整张盘 → 只删码流，撤销取消归档放得回', () async {
+    final String root = p.join(temp.path, 'Disc');
+    File at(String rel) => File(p.join(root, rel))
+      ..createSync(recursive: true)
+      ..writeAsStringSync('x');
+    final File stream = at('BDMV/STREAM/00001.m2ts');
+    for (final String id in <String>['00001', '00002']) {
+      final File mpls = at('BDMV/PLAYLIST/$id.mpls');
+      await db.upsertVideoBook(
+        VideoBooksCompanion(
+          bookUid: Value('video/$id'),
+          title: Value(id),
+          videoPath: Value(rootRegistry.toStored(mpls.path)),
+          importedAt: const Value(1),
+        ),
+      );
+    }
+    final Map<Object?, Object?> partial =
+        await _call(
+              ops,
+              '${LibraryArchiveOps.root}/archive',
+              body: <String, Object?>{
+                'keys': <String>['video:video/00001'],
+              },
+            )
+            as Map<Object?, Object?>;
+    expect(partial['archived'], isEmpty);
+    expect(partial['discsInUse'], <Map<String, Object?>>[
+      <String, Object?>{
+        'entry': 'video:video/00001',
+        'otherEntries': <String>['video:video/00002'],
+      },
+    ]);
+    expect(stream.existsSync(), isTrue);
+
+    final Map<String, Object?> both = <String, Object?>{
+      'keys': <String>['video:video/00001', 'video:video/00002'],
+    };
+    await _call(ops, '${LibraryArchiveOps.root}/archive', body: both);
+    expect(stream.existsSync(), isFalse);
+    expect(stream.parent.existsSync(), isTrue);
+    expect(await archivedAt('video/00001'), isNotNull);
+
+    final FushiOp unarchive = op(LibraryArchiveOps.unarchive);
+    final OpArgs args = OpArgs.direct(LibraryArchiveOps.unarchive, body: both);
+    final Map<String, Object?> before = await unarchive.undo!.capture!(args);
+    final Object? r = await _call(
+      ops,
+      '${LibraryArchiveOps.root}/unarchive',
+      body: both,
+    );
+    final OpUndoRecord record = unarchive.undo!.record(args, before, r);
+    expect(
+      (await unarchive.undo!.revert(record.payload)).status,
+      OpUndoStatus.done,
+    );
+    expect(await archivedAt('video/00001'), isNotNull);
+
+    await _call(ops, '${LibraryArchiveOps.root}/unarchive', body: both);
+    stream.writeAsStringSync('back');
+    expect(
+      (await unarchive.undo!.revert(record.payload)).status,
+      OpUndoStatus.superseded,
+    );
+  });
 }

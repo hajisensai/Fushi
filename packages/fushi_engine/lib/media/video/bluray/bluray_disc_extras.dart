@@ -363,7 +363,10 @@ Future<BlurayDiscExtrasPlan?> _planForDisc(
   }
   final BlurayDiscExtrasPlan? plan = dvd
       ? await _dvdPlan(root)
-      : switch (await readBlurayDisc(root)) {
+      // 已归档的盘（码流删了）按结构划分：特典仍是特典，不能因为播不了就各自变成一部
+      // 作品去识别。
+      : switch (await readBlurayDisc(root) ??
+            await readBlurayDisc(root, requireClips: false)) {
           final BlurayDisc disc => classifyBlurayDiscExtras(disc),
           null => null,
         };
@@ -427,7 +430,9 @@ Future<String?> _discFingerprint(String root) async {
 Future<BlurayDiscExtrasPlan?> _dvdPlan(String root) async {
   final DvdDisc? disc;
   try {
-    disc = await readDvdDisc(root);
+    disc =
+        await readDvdDisc(root) ??
+        await readDvdDisc(root, requireStreams: false);
   } on DvdIfoFormatException {
     return null;
   }

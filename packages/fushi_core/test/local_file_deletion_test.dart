@@ -21,6 +21,42 @@ void main() {
     if (await tmp.exists()) await tmp.delete(recursive: true);
   });
 
+  test('clearReadOnly：只读文件（光盘拷来的）删得掉；默认不动属性、如实报失败', () async {
+    Future<File> readOnly(String name) async {
+      final File f = File(p.join(tmp.path, name))..writeAsStringSync('x');
+      await Process.run('attrib', <String>['+R', f.path]);
+      return f;
+    }
+
+    final File kept = await readOnly('kept.m2ts');
+    final File gone = await readOnly('gone.m2ts');
+    final LocalFileDeleteReport refused = await deleteLocalFiles(<String>[
+      kept.path,
+    ]);
+    expect(refused.failures.single.path, kept.path);
+    expect(kept.existsSync(), isTrue);
+
+    final LocalFileDeleteReport report = await deleteLocalFiles(<String>[
+      gone.path,
+    ], clearReadOnly: true);
+    expect(report.failures, isEmpty);
+    expect(report.removed, <String>[gone.path]);
+    expect(gone.existsSync(), isFalse);
+
+    // 句柄占着删不掉：只读属性放回去。
+    final RandomAccessFile holder = kept.openSync();
+    final LocalFileDeleteReport held = await deleteLocalFiles(<String>[
+      kept.path,
+    ], clearReadOnly: true);
+    holder.closeSync();
+    expect(held.failures, hasLength(1));
+    final ProcessResult attributes = await Process.run('attrib', <String>[
+      kept.path,
+    ]);
+    expect('${attributes.stdout}'.split(kept.path).first, contains('R'));
+    await Process.run('attrib', <String>['-R', kept.path]);
+  }, skip: Platform.isWindows ? false : '只读属性挡删除是 Windows 的行为');
+
   test('删文件、跳目录、跳不存在的路径', () async {
     final File a = File(p.join(tmp.path, 'a.mp3'))..writeAsStringSync('a');
     final Directory d = Directory(p.join(tmp.path, 'dir'))..createSync();
