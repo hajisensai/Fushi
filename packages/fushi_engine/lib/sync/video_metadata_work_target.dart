@@ -22,7 +22,9 @@ import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 /// 自然键 → 本地作品单元；合集不存在 / 单条目不在库 → null。
 ///
 /// 合集单元的成员只含**本机有行**的成员（客户端上「只在 host」的成员没有
-/// `VideoBooks` 行，`apply` 对它们只写作品级与分季/分集行，不绑 bookUid）。
+/// `VideoBooks` 行，`apply` 对它们只写作品级与分季/分集行，不绑 bookUid），且只含属于
+/// 合集那部作品的（[videoBookBelongsToCollectionWork]）：别的成员自己就是一部作品，
+/// host 另有它的条目。
 Future<VideoSourceScrapeWork?> resolveMetadataWorkTarget(
   FushiDatabase db,
   VideoMetadataWorkKey key,
@@ -34,14 +36,19 @@ Future<VideoSourceScrapeWork?> resolveMetadataWorkTarget(
           key.collectionType!,
         );
     if (collection == null) return null;
-    final List<VideoBookRow> members = <VideoBookRow>[];
-    for (final MediaCollectionItemRow item in await db.getCollectionItems(
-      collection.id,
-    )) {
-      if (item.mediaType != MediaKind.video.dbValue) continue;
-      final VideoBookRow? row = await db.getVideoBookByBookUid(item.entryKey);
-      if (row != null) members.add(row);
-    }
+    final List<String> uids = <String>[
+      for (final MediaCollectionItemRow item in await db.getCollectionItems(
+        collection.id,
+      ))
+        if (item.mediaType == MediaKind.video.dbValue) item.entryKey,
+    ];
+    final Map<String, VideoBookRow> rows = await db.videoBooksByUids(uids);
+    final List<VideoBookRow> members = <VideoBookRow>[
+      for (final String uid in uids)
+        if (rows[uid] case final VideoBookRow row
+            when videoBookBelongsToCollectionWork(row))
+          row,
+    ];
     return VideoSourceScrapeWork(
       source: null,
       collection: collection,

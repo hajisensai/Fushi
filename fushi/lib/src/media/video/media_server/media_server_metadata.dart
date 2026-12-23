@@ -284,7 +284,8 @@ class MediaServerMetadataSync {
     }
   }
 
-  /// 本机写入目标：剧 = 剧名合集 + 它的全部视频成员（含已下载到本机的集）；
+  /// 本机写入目标：剧 = 剧名合集 + 它的各集（含已下载到本机的；用户自己放进这个合集的
+  /// 剧场版等不是这部剧的集，资料归它自己）；
   /// 电影 = 它自己那一行。
   Future<VideoSourceScrapeWork?> _targetOf(
     MediaServerItem work,
@@ -309,16 +310,24 @@ class MediaServerMetadataSync {
           membership.collectionType,
         );
     if (collection == null) return null;
-    final List<VideoBookRow> members = <VideoBookRow>[];
-    for (final MediaCollectionItemRow item in await database.getCollectionItems(
-      collection.id,
-    )) {
-      if (item.mediaType != MediaKind.video.dbValue) continue;
-      final VideoBookRow? row = await database.getVideoBookByBookUid(
-        item.entryKey,
-      );
-      if (row != null) members.add(row);
-    }
+    final List<String> uids = <String>[
+      for (final MediaCollectionItemRow item
+          in await database.getCollectionItems(collection.id))
+        if (item.mediaType == MediaKind.video.dbValue) item.entryKey,
+    ];
+    final Map<String, VideoBookRow> rows = await database.videoBooksByUids(
+      uids,
+    );
+    final Set<String> episodes = <String>{
+      for (final MediaServerLeafRow leaf in leaves) leaf.bookUid,
+    };
+    final List<VideoBookRow> members = <VideoBookRow>[
+      for (final String uid in uids)
+        if (rows[uid] case final VideoBookRow row
+            when episodes.contains(uid) ||
+                videoBookBelongsToCollectionWork(row))
+          row,
+    ];
     if (members.isEmpty) return null;
     return VideoSourceScrapeWork(
       source: null,

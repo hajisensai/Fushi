@@ -2744,7 +2744,7 @@ class VideoSourceScrapeCoordinator
   /// 主循环让哈希决定作品身份的前提是「已确认 / 已落库 / NFO / 路径显式 id 都
   /// 没有」（[_resolveWork] 的 `hashDecidesIdentity`）。合并预处理跑在主循环之前，
   /// 必须按同一优先级放行：用户手动确认过的散文件（身份持久在 book 级作品行）若被
-  /// 按哈希合进新合集，落库时 `_removeBookOwnedWorksForCollection` 会把那一行连同
+  /// 按哈希合进新合集，落库时 `VideoMetadataDatabaseStore.apply` 会把那一行连同
   /// 用户的确认一起删掉——哈希静默换掉了手动指定的身份，正是拆分路径明文禁止的
   /// 事，合并路径没有理由例外。
   Future<bool> _hasAuthoritativeIdentity(

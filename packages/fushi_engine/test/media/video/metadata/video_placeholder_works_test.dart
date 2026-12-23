@@ -140,6 +140,18 @@ void main() {
           updatedAt: 1,
         ),
       );
+      // 剧集合集里放着一部自己刮好的剧场版：它的作品不归合集。
+      final int mixed = await show('Mixed', <String>['S01E01', 'S01E02']);
+      final VideoBookRow special = await book('Mixed The Movie');
+      await db.addToCollection(mixed, MediaKind.video, special.bookUid);
+      await db.upsertVideoMetadataWork(
+        VideoMetadataWorksCompanion.insert(
+          bookUid: Value<String?>(special.bookUid),
+          mediaType: 'movie',
+          title: 'Scraped movie',
+          updatedAt: 1,
+        ),
+      );
       final VideoBookRow movie = await book('Movie');
       works.add((
         work: VideoSourceScrapeWork(
@@ -213,6 +225,11 @@ void main() {
             store.applyPlaceholders(works),
       ),
       oneByOne,
+    );
+    expect(
+      oneByOne,
+      contains('work null/Mixed The Movie/Scraped movie/movie'),
+      reason: '自成一部作品的成员，资料原样留着',
     );
   });
 

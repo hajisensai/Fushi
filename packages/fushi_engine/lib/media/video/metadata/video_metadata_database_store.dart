@@ -87,12 +87,16 @@ class _NewPlaceholder {
     required this.index,
     required this.work,
     required this.metadata,
+    required this.absorbed,
     required this.bookByEpisode,
   });
 
   final int index;
   final VideoSourceScrapeWork work;
   final VideoMetadataWork metadata;
+
+  /// 归进这部合集作品的视频（见 [VideoMetadataDatabaseStore._absorbedMembers]）。
+  final Set<String> absorbed;
   final Map<(int, int), VideoBookRow> bookByEpisode;
   late final int workId;
 
@@ -261,8 +265,8 @@ class VideoMetadataDatabaseStore {
 
     await database.transaction(() async {
       // v99 字段锁：先读旧行，被锁字段一律保留旧值。必须在
-      // `_removeBookOwnedWorksForCollection` 之前读——那一步只删「成员自己拥有的
-      // 作品行」，但把读放在最前面才不用去推理它到底删了谁。
+      // 清成员作品行之前读——那一步只删「归进合集作品的成员自己拥有的作品行」，但把读
+      // 放在最前面才不用去推理它到底删了谁。
       VideoMetadataWorkRow? existingWork = localWork.collection == null
           ? await database.getVideoMetadataWorkByBook(
               localWork.members.single.bookUid,
@@ -274,9 +278,12 @@ class VideoMetadataDatabaseStore {
       // 自己的行、成员上恰好挂着一条作品行时，把那一行升格成合集行（改归属，
       // 不删），用户手填的值、字段锁、锁住的图 / 词条随行保留；下面的整组替换
       // 按「同一作品重刮」的语义作用在这条行上。
+      final Set<String> absorbed = localWork.collection == null
+          ? const <String>{}
+          : (await _absorbedMembers(<VideoSourceScrapeWork>[localWork]))[0];
       if (existingWork == null) {
         if (localWork.collection case final MediaCollectionRow collection) {
-          existingWork = await _promoteSoleMemberWork(collection.id);
+          existingWork = await _promoteSoleMemberWork(collection.id, absorbed);
         }
       }
       final Set<VideoMetadataLockableField> locked = parseLockedFields(
@@ -285,8 +292,10 @@ class VideoMetadataDatabaseStore {
       bool isLocked(VideoMetadataLockableField field) =>
           existingWork != null && locked.contains(field);
 
-      if (localWork.collection case final MediaCollectionRow collection) {
-        await _removeBookOwnedWorksForCollection(collection.id);
+      if (absorbed.isNotEmpty) {
+        await database.deleteVideoMetadataWorksOfBooks(absorbed);
+        // 成员自己那部作品（散装电影）刮来的系列关系随作品一起作废（v162 单视频起点）。
+        await database.deleteVideoBookRelations(absorbed);
       }
       workId = await database.upsertVideoMetadataWork(
         VideoMetadataWorksCompanion.insert(
@@ -724,21 +733,12 @@ class VideoMetadataDatabaseStore {
     final Set<int> collectionIds = <int>{
       for (final (:work, metadata: _) in works) ?work.collection?.id,
     };
-    // 合集成员以库里为准：计划只含本来源的那些。
-    final Map<int, Set<String>> membersOf = <int, Set<String>>{};
-    for (final MediaCollectionItemRow item
-        in await database.getCollectionItemsOfVideos(<String>[
-          for (final (:work, metadata: _) in works)
-            if (work.collection != null)
-              for (final VideoBookRow book in work.members) book.bookUid,
-        ])) {
-      if (item.mediaType != MediaKind.video.dbValue) continue;
-      if (!collectionIds.contains(item.collectionId)) continue;
-      (membersOf[item.collectionId] ??= <String>{}).add(item.entryKey);
-    }
-    Set<String> booksOf(VideoSourceScrapeWork work) => <String>{
-      for (final VideoBookRow book in work.members) book.bookUid,
-      ...?membersOf[work.collection?.id],
+    final List<Set<String>> absorbed = await _absorbedMembers(
+      <VideoSourceScrapeWork>[for (final (:work, metadata: _) in works) work],
+    );
+    Set<String> booksOf(int i) => <String>{
+      for (final VideoBookRow book in works[i].work.members) book.bookUid,
+      ...absorbed[i],
     };
     final Set<int> establishedCollections = <int>{};
     final Set<String> establishedBooks = <String>{};
@@ -746,7 +746,7 @@ class VideoMetadataDatabaseStore {
         in await database.getVideoMetadataWorksFor(
           collectionIds: collectionIds,
           bookUids: <String>{
-            for (final (:work, metadata: _) in works) ...booksOf(work),
+            for (int i = 0; i < works.length; i++) ...booksOf(i),
           },
         )) {
       if (row.collectionId case final int id) establishedCollections.add(id);
@@ -759,7 +759,7 @@ class VideoMetadataDatabaseStore {
     for (int i = 0; i < works.length; i++) {
       final (:VideoSourceScrapeWork work, :VideoMetadataWork metadata) =
           works[i];
-      final Set<String> books = booksOf(work);
+      final Set<String> books = booksOf(i);
       final List<VideoMetadataEpisode> episodes = <VideoMetadataEpisode>[
         for (final VideoMetadataSeason season in metadata.seasons)
           ...season.episodes,
@@ -783,6 +783,7 @@ class VideoMetadataDatabaseStore {
           index: i,
           work: work,
           metadata: metadata,
+          absorbed: absorbed[i],
           bookByEpisode: _localEpisodeBooks(
             work.members,
             const <String, (int, int)>{},
@@ -794,7 +795,7 @@ class VideoMetadataDatabaseStore {
 
     final List<int> ids = List<int>.filled(works.length, 0);
     if (fresh.isNotEmpty) {
-      await _insertPlaceholders(fresh, membersOf, now);
+      await _insertPlaceholders(fresh, now);
       for (final _NewPlaceholder placeholder in fresh) {
         ids[placeholder.index] = placeholder.workId;
       }
@@ -812,13 +813,11 @@ class VideoMetadataDatabaseStore {
 
   Future<void> _insertPlaceholders(
     List<_NewPlaceholder> placeholders,
-    Map<int, Set<String>> membersOf,
     int now,
   ) async {
     // 成员从前那部作品（散装电影）刮来的系列关系随改归合集作废，与 [apply] 同。
     await database.deleteVideoBookRelations(<String>{
-      for (final _NewPlaceholder p in placeholders)
-        ...?membersOf[p.work.collection?.id],
+      for (final _NewPlaceholder p in placeholders) ...p.absorbed,
     });
     await database.insertVideoMetadataWorks(<VideoMetadataWorksCompanion>[
       for (final _NewPlaceholder p in placeholders)
@@ -924,7 +923,7 @@ class VideoMetadataDatabaseStore {
 
   /// 删掉合集自己拥有的作品行（成员按 AniDB 作品拆成各自的电影作品后，合集级
   /// 的那一行是残留——否则合集详情页会继续展示旧身份）。与
-  /// [_removeBookOwnedWorksForCollection] 对称；季 / 集 / 身份 / 图随 FK 级联。
+  /// [apply] 清被吸收成员的作品行对称；季 / 集 / 身份 / 图随 FK 级联。
   /// 那部作品刮来的系列关系（合集起点、非 `local` 的行）一并删掉——它们描述的是
   /// 已经不存在的身份；按季拆分建的 `local` 行是用户结构，不动。
   Future<void> removeCollectionOwnedWork(int collectionId) async {
@@ -939,18 +938,18 @@ class VideoMetadataDatabaseStore {
         .go();
   }
 
-  /// [collectionId] 没有合集行、视频成员里恰好一个自己挂着作品行时，把那一行
+  /// [collectionId] 没有合集行、它吸收的成员（[memberBookUids]，见 [_absorbedMembers]；
+  /// 自成一部作品的成员不算，否则剧场版的资料会变成整部剧的）里恰好一个自己挂着作品行
+  /// 时，把那一行
   /// 改归属到合集（`book_uid` → `collection_id`），返回升格后的行；不满足（0 个
   /// 或多个成员各有作品——那是各自独立的作品，没有哪一条能代表合集）返回 null。
   /// 那部作品起点的系列关系一并改挂到合集（合集已有同 `(source, subject_id)` 的
-  /// 行时保留合集的，成员那条随后由 [_removeBookOwnedWorksForCollection] 清掉）。
+  /// 行时保留合集的，成员那条随后由 [apply] 清掉）。
   /// 调用方须在事务里。
-  Future<VideoMetadataWorkRow?> _promoteSoleMemberWork(int collectionId) async {
-    final Set<String> memberBookUids =
-        (await database.getCollectionItems(collectionId))
-            .where((MediaCollectionItemRow row) => row.mediaType == 'video')
-            .map((MediaCollectionItemRow row) => row.entryKey)
-            .toSet();
+  Future<VideoMetadataWorkRow?> _promoteSoleMemberWork(
+    int collectionId,
+    Set<String> memberBookUids,
+  ) async {
     if (memberBookUids.isEmpty) return null;
     final List<VideoMetadataWorkRow> owned = await (database.select(
       database.videoMetadataWorks,
@@ -979,16 +978,44 @@ class VideoMetadataDatabaseStore {
     return database.getVideoMetadataWorkByCollection(collectionId);
   }
 
-  Future<void> _removeBookOwnedWorksForCollection(int collectionId) async {
-    final Set<String> memberBookUids =
-        (await database.getCollectionItems(collectionId))
-            .where((MediaCollectionItemRow row) => row.mediaType == 'video')
-            .map((MediaCollectionItemRow row) => row.entryKey)
-            .toSet();
-    if (memberBookUids.isEmpty) return;
-    await database.deleteVideoMetadataWorksOfBooks(memberBookUids);
-    // 成员自己那部作品（散装电影）刮来的系列关系随作品一起作废（v162 单视频起点）。
-    await database.deleteVideoBookRelations(memberBookUids);
+  /// 每个合集作品吸收了哪些视频（单条作品为空集）：本次刮削单元里的成员，加上合集里其余
+  /// 属于这部作品的成员（[videoBookBelongsToCollectionWork]）——计划只含本来源的那些，
+  /// 别的来源的集也归它。它们自己名下的作品行、系列关系由合集作品取代。
+  ///
+  /// 自成一部作品的成员（放在剧集合集里的剧场版、解不出集号的文件）不在其中：把它们也当
+  /// 成被吸收的，每次给合集建档都会删掉它们已经刮好的资料。
+  Future<List<Set<String>>> _absorbedMembers(
+    List<VideoSourceScrapeWork> works,
+  ) async {
+    final Map<int, List<MediaCollectionItemRow>> items = await database
+        .getItemsOfCollections(<int>{
+          for (final VideoSourceScrapeWork work in works) ?work.collection?.id,
+        });
+    final List<Set<String>> absorbed = <Set<String>>[
+      for (final VideoSourceScrapeWork work in works)
+        if (work.collection == null)
+          const <String>{}
+        else
+          <String>{for (final VideoBookRow book in work.members) book.bookUid},
+    ];
+    Iterable<String> othersOf(int i) => <String>[
+      for (final MediaCollectionItemRow item
+          in items[works[i].collection?.id] ?? const <MediaCollectionItemRow>[])
+        if (item.mediaType == MediaKind.video.dbValue &&
+            !absorbed[i].contains(item.entryKey))
+          item.entryKey,
+    ];
+    final Set<String> belonging = <String>{
+      for (final VideoBookRow book in (await database.videoBooksByUids(<String>{
+        for (int i = 0; i < works.length; i++) ...othersOf(i),
+      })).values)
+        if (videoBookBelongsToCollectionWork(book)) book.bookUid,
+    };
+    for (int i = 0; i < works.length; i++) {
+      if (works[i].collection == null) continue;
+      absorbed[i].addAll(othersOf(i).where(belonging.contains).toList());
+    }
+    return absorbed;
   }
 
   Future<void> _clearReassignedEpisodeBooks({

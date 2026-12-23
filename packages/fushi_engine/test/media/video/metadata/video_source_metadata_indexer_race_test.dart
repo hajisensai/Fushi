@@ -122,13 +122,17 @@ void main() {
     return collection;
   }
 
-  test('散片长成合集：合集建档删掉的成员作品，同一轮重新建出来', () async {
+  test('散片长成合集：成了合集一集的成员并进合集作品，自成一部的成员资料原样留着', () async {
     final int collection = await show();
     await scraped('Show - 01');
     await scraped('Show Zeta');
     await index();
     expect(await db.getVideoMetadataWorkByCollection(collection), isNotNull);
-    expect(await db.getVideoMetadataWorkByBook('Show Zeta'), isNotNull);
+    expect(await db.getVideoMetadataWorkByBook('Show - 01'), isNull);
+    expect(
+      (await db.getVideoMetadataWorkByBook('Show Zeta'))?.title,
+      'Scraped Show Zeta',
+    );
     expect(await index(), isFalse);
   });
 

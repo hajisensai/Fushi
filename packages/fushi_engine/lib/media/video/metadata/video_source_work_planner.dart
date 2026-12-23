@@ -84,6 +84,19 @@ bool videoBookJoinsScrapePlan(VideoBookRow book) =>
     ) &&
     !isDiscStreamFilePath(rootRegistry.localPathOrEmpty(book.videoPath));
 
+/// 合集成员 [book] 是不是合集那部作品的一集：文件名解得出集号，或是原盘标题（盘合集整体
+/// 是一部作品，成员名是 `00001.mpls` / `TITLE_01.dvdtitle`，按文件名解集号要么解不出、
+/// 要么把播放列表号当集号，BUG-4245）。
+///
+/// 不是的成员（放在剧集合集里的剧场版、解不出集号的文件）自成一部作品，资料挂在它自己
+/// 名下：合集建档、同步落库都不动它的作品行。计划器与作品库按这一份判据分。
+bool videoBookBelongsToCollectionWork(VideoBookRow book) =>
+    isDiscMemberPath(rootRegistry.localPathOrEmpty(book.videoPath)) ||
+    parseVideoFilename(
+          p.basename(storedPathNamingText(book.videoPath)),
+        ).episode !=
+        null;
+
 /// [VideoSourceWorkPlanner.plan] 要读的三张表的一次性快照。合集与成员只取含库内
 /// 视频的那些（[FushiDatabase.getCollectionItemsOfLibraryVideos]）：计划只为库内
 /// 视频归组，别的合集（媒体服务器镜像的播放列表）贡献不了任何一条。
@@ -170,19 +183,9 @@ class VideoSourceWorkPlanner {
         continue;
       }
       final int? collectionId = primaryCollections[book.bookUid];
-      final VideoNameInfo parsed = parseVideoFilename(
-        p.basename(storedPathNamingText(book.videoPath)),
-      );
-      // 原盘标题（BUG-4245）：盘合集整体是一部作品。成员名是 `00001.mpls` /
-      // `TITLE_01.dvdtitle`，按文件名解集号要么解不出、要么把播放列表号当集号；
-      // 修前每条标题被拆成一部单独的「作品」，各自拿盘名去搜、下载任务的确认身份
-      // 也绑不回任何一部。
-      final bool discMember = isDiscMemberPath(
-        rootRegistry.localPathOrEmpty(book.videoPath),
-      );
       if (collectionId == null ||
           collections[collectionId] == null ||
-          (parsed.episode == null && !discMember)) {
+          !videoBookBelongsToCollectionWork(book)) {
         result.add(
           VideoSourceScrapeWork(
             source: source,
