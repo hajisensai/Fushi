@@ -1,6 +1,6 @@
 # Fushi settings reference
 
-> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 1028 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
+> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 1029 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
 
 How to read this:
 
@@ -523,6 +523,7 @@ How to read this:
 | Key | Name | 名称 | Where | Type | Values | Default | Notes |
 |---|---|---|---|---|---|---|---|
 | `music.gapless` | Gapless playback | 无缝播放 | Playback | bool |  | `true` | Preload the next track so albums play without gaps |
+| `music.play_opens_player` | Open the player when playing | 点播放直接进播放页 | Playback | bool |  | `false` | Tapping a song or a play button goes straight to the player page. When off, music plays in the bottom bar. |
 | `music.resume_mode` | Resume playback | 断点续播 | Playback | choice | `off`, `longTracks`, `all` | `longTracks` | Reopen a track where you left off. Long tracks are 8 minutes or more. Apple Music tracks always start from the beginning. |
 | `music.crossfade` | Crossfade | 交叉淡入 | Playback | number | 0.0 – 12.0 | `0.0` | Fade between tracks; no longer bit-perfect, and turned off automatically with exclusive output. |
 | `music.crossfade_continuous` | Crossfade gapless tracks too | 连续曲目也淡入 | Playback | bool |  | `false` |  |
@@ -1025,7 +1026,7 @@ How to read this:
 | `interconnect.auto_sync` | Auto sync | 自动同步 | Two-way sharing | bool |  | `true` | Merge progress, statistics, favorites and collections when the app opens, goes to the background, and periodically while it runs. |
 | `interconnect.upload_content` | Upload book files | 上传书籍文件 | Upload to peer | bool |  | `false` | Sync this device's books and reading content up to the interconnect peer. |
 | `interconnect.upload_manga_content` | Upload manga files | 上传漫画文件 | Upload to peer | bool |  | `false` | Sync this device's manga up to the interconnect peer. |
-| `interconnect.upload_audiobook_files` | Upload audiobook files | 上传有声书文件 | Upload to peer | bool |  | `false` | Sync this device's audiobook audio and subtitle packages up to the interconnect peer (large). |
+| `interconnect.upload_audiobook_files` | Upload audiobook files | 上传有声书文件 | Upload to peer | bool |  | `false` | Sync audiobook audio and subtitles with the interconnect peer both ways: send this device's new or changed audiobooks and download changes for books you already have (large). Turn it on on each device. |
 | `interconnect.upload_video_files` | Upload video files | 上传视频文件 | Upload to peer | bool |  | `false` | Sync this device's local video files up to the interconnect peer (large). |
 | `interconnect.dictionary_transfer` | Dictionaries | 词典 | Upload to peer | action |  |  |  |
 | `interconnect.local_audio_transfer` | Local audio databases | 本地音频数据库 | Upload to peer | action |  |  |  |

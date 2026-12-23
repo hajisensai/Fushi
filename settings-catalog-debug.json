@@ -13,7 +13,7 @@
   "windows",
   "macos"
  ],
- "count": 1028,
+ "count": 1029,
  "settings": [
   {
    "key": "appearance.language",
@@ -215,7 +215,7 @@
    "params": [
     {
      "name": "key",
-     "help": "条目键 book:<bookKey> / srt:<uid> / video:<bookUid>（library ls）",
+     "help": "条目键 book:<bookKey> / srt:<uid> / video:<bookUid>（library ls），或 collection:<合集 id>（整部作品的默认语言，没单独设置的成员继承）",
      "required": true
     },
     {
@@ -12811,6 +12811,24 @@
    "default": true
   },
   {
+   "key": "music.play_opens_player",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Open the player when playing",
+    "zh-CN": "点播放直接进播放页"
+   },
+   "path": {
+    "en": "Music › Playback",
+    "zh-CN": "音乐 › 播放"
+   },
+   "description": {
+    "en": "Tapping a song or a play button goes straight to the player page. When off, music plays in the bottom bar.",
+    "zh-CN": "点歌曲或播放按钮后直接打开播放页；关闭时只在底部播放条里播放。"
+   },
+   "default": false
+  },
+  {
    "key": "music.resume_mode",
    "kind": "value",
    "type": "choice",
@@ -21739,8 +21757,8 @@
     "zh-CN": "Fushi 互联 › 上传到对端"
    },
    "description": {
-    "en": "Sync this device's audiobook audio and subtitle packages up to the interconnect peer (large).",
-    "zh-CN": "把本设备的有声书音频+字幕包上传同步到互联对端（体积较大）。"
+    "en": "Sync audiobook audio and subtitles with the interconnect peer both ways: send this device's new or changed audiobooks and download changes for books you already have (large). Turn it on on each device.",
+    "zh-CN": "与互联对端双向同步有声书音频和字幕：上传本设备新增或改动的有声书，并为本设备已有的书下载对端的改动（体积较大）。每台设备都要打开。"
    },
    "default": false
   },
