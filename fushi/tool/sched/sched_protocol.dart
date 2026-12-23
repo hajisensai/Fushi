@@ -486,7 +486,11 @@ const int kSchedProtocol = 1;
 /// 57: Claude cloud machines as nodes (sched_remote_cloud.dart, only with a
 /// cloud.local.json beside the workers config), for clients whose hello
 /// purpose ends with kSchedCloudPurposeSuffix. Wire unchanged.
-const int kSchedGeneration = 57;
+///
+/// 58: a unit run in a hosted shard's place may go to them too (hello
+/// purpose `dist_assist +cloud`), and what they can run leaves this machine
+/// alone. Wire unchanged.
+const int kSchedGeneration = 58;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

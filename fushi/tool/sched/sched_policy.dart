@@ -639,6 +639,10 @@ String? _memoryLimitBar(SchedJob job, SchedNode node) {
 
 /// Why [node] lacks what [unit] itself needs (platform, capabilities).
 String? _unitNeedsBar(SchedUnit unit, SchedNode node) {
+  if (node.cloud) {
+    final String? unfit = kSchedCloudUnfit[unit.path];
+    if (unfit != null) return 'not on a cloud machine: $unfit';
+  }
   final Set<DistPlatform>? ps = unit.platforms;
   if (ps != null && !ps.contains(node.platform)) {
     return 'platform ${node.platform.name}';
@@ -660,6 +664,40 @@ String? _unitBar(
   if (needs != null) return needs;
   if (avoid && (job.avoid[node.name]?.contains(unit.id) ?? false)) {
     return 'avoided (failed it there)';
+  }
+  return null;
+}
+
+/// Why this machine leaves [unit] of [job] to the cloud machines: they are
+/// there so that it is not worn down by what can run elsewhere, and a price
+/// alone does not keep a free slot from taking the next batch.
+///
+///  - An assisted unit ([SchedJob.assistHosted]) waits for one even while
+///    none is up: nobody waits for it here, and the hosted shard it stands in
+///    for starts sooner or later.
+///  - Any other job of tests runs here until one is up, and keeps its last
+///    [kSchedCloudSpareMs].
+///
+/// Null when no cloud machine could take the unit (its platform, a program it
+/// needs, it failed there).
+String? _sparedBar(
+  SchedJob job,
+  SchedUnit unit,
+  SchedNode node,
+  List<SchedNode> nodes,
+) {
+  if (!node.local || !job.cloudOk || job.kind != SchedJobKind.test) return null;
+  if (!job.assistHosted &&
+      job.pending.fold<int>(0, (int s, SchedUnit u) => s + u.weightMs) <=
+          kSchedCloudSpareMs) {
+    return null;
+  }
+  for (final SchedNode n in nodes) {
+    if (n.cloud &&
+        _nodeBar(job, n, now: !job.assistHosted) == null &&
+        _unitBar(job, unit, n) == null) {
+      return 'left to ${n.name}, a cloud machine';
+    }
   }
   return null;
 }
@@ -1077,7 +1115,9 @@ class _Round {
 
   List<SchedUnit> eligibleOn(_JobState s, SchedNode node) => <SchedUnit>[
     for (final SchedUnit u in s.pending)
-      if (_unitBar(s.job, u, node) == null) u,
+      if (_unitBar(s.job, u, node) == null &&
+          _sparedBar(s.job, u, node, world.nodes) == null)
+        u,
   ];
 
   /// The best slot for [s]'s next batch right now, or null.
@@ -1149,6 +1189,7 @@ class _Round {
       if (identical(m, c.node)) continue;
       if (_nodeBar(s.job, m, now: true) != null) continue;
       if (_unitBar(s.job, unit, m) != null) continue;
+      if (_sparedBar(s.job, unit, m, world.nodes) != null) continue;
       final int reserved = reservedOn(m, s);
       if (_slotFor(s.job, m, runs, reserved, commit) != null) continue;
       // Busy: let its tasks end one by one in estimate order.

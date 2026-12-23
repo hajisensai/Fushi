@@ -65,6 +65,14 @@ Future<void> main(List<String> args) async {
       else
         File(arg),
   ];
+  // Only from a table that has them on is a missing suite known to skip
+  // nothing: until every suite was read once, nothing is said at all.
+  final Map<String, Set<String>> skips = <String, Set<String>>{
+    ...?readHostedSkips(File(tablePath)),
+  }..removeWhere((String path, _) => !bytes.containsKey(path));
+  final Set<String> skipsRead = <String>{
+    if (readHostedSkips(File(tablePath)) != null) ...timings.keys,
+  };
   int measured = 0;
   for (final File log in logs) {
     final Map<String, int> durations = suiteDurationsFromEvents(
@@ -76,6 +84,12 @@ Future<void> main(List<String> args) async {
       timings[e.key] = roundSuiteTiming(e.value);
     }
     measured += durations.length;
+    final Map<String, Set<String>> skipped = suiteSkipsFromEvents(
+      _readEvents(log),
+      bytes.keys.toSet(),
+    );
+    skips.addAll(skipped);
+    skipsRead.addAll(skipped.keys);
   }
   if (measured == 0) {
     stderr.writeln(
@@ -85,7 +99,11 @@ Future<void> main(List<String> args) async {
   }
   final File out = File(outPath ?? tablePath);
   out.parent.createSync(recursive: true);
-  writeSuiteTimings(out, timings);
+  writeSuiteTimings(
+    out,
+    timings,
+    hostedSkips: timings.keys.every(skipsRead.contains) ? skips : null,
+  );
 
   final Map<String, int> weights = suiteShardWeights(bytes, timings);
   final List<MapEntry<String, int>> slowest = weights.entries.toList()

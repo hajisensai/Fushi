@@ -55,6 +55,7 @@ class SchedCloudConfig {
     required this.box,
     required this.fireUrl,
     required this.tokenFile,
+    this.countForCi = true,
   });
 
   /// How many machines may be up at once.
@@ -67,6 +68,12 @@ class SchedCloudConfig {
   /// token itself: this config is read aloud in logs and status).
   final Uri fireUrl;
   final String tokenFile;
+
+  /// Whether this machine runs queued hosted unit shards on the cloud
+  /// machines and posts the wholly green ones itself (tool/local_gate.dart
+  /// --assist-hosted), so that GitHub skips them. On unless `"countForCi"` is
+  /// false: it is what the machines are for.
+  final bool countForCi;
 
   static SchedCloudConfig fromJson(Object? json) {
     if (json is! Map) throw DistConfigError('not a JSON object');
@@ -96,7 +103,12 @@ class SchedCloudConfig {
     if (!File(tokenFile).isAbsolute) {
       throw DistConfigError('"tokenFile" must be an absolute path');
     }
+    final Object? count = json['countForCi'] ?? true;
+    if (count is! bool) {
+      throw DistConfigError('"countForCi" must be true or false');
+    }
     return SchedCloudConfig(
+      countForCi: count,
       machines: machines,
       box: text('box'),
       fireUrl: url,
@@ -114,6 +126,20 @@ class SchedCloudConfig {
     } on DistConfigError catch (e) {
       throw FormatException('${f.path}: ${e.message}');
     }
+  }
+}
+
+/// Whether the cloud nodes beside [workersConfig] stand in for hosted unit
+/// shards ([SchedCloudConfig.countForCi]); not when there are none, or their
+/// config cannot be used.
+bool schedCloudCounts(String? workersConfig) {
+  if (workersConfig == null) return false;
+  try {
+    return SchedCloudConfig.beside(workersConfig)?.countForCi ?? false;
+  } on FormatException {
+    return false;
+  } on FileSystemException {
+    return false;
   }
 }
 
@@ -174,7 +200,7 @@ const Duration kSchedCloudWakeRest = Duration(hours: 6);
 
 /// One machine more for each of these waiting: below it, another machine's
 /// own start takes longer than it saves.
-const Duration kSchedCloudWorkPerMachine = Duration(minutes: 20);
+const Duration kSchedCloudWorkPerMachine = Duration(minutes: 8);
 
 /// How often a call's answer is looked for.
 const Duration kSchedCloudPoll = Duration(seconds: 3);

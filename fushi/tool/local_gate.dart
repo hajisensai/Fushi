@@ -138,11 +138,20 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'sched/sched_model.dart'
-    show kSchedNoCloudEnv, SchedPriority, kSchedPriorityEnv, localGatePriority;
+    show
+        kSchedAssistCloudEnv,
+        kSchedNoCloudEnv,
+        SchedPriority,
+        kSchedPriorityEnv,
+        localGatePriority;
+import 'sched/sched_remote_cloud.dart' show schedCloudCounts;
 import 'sched/sched_suites.dart' show schedDiscoverSuites;
+import 'test_flow/cloud_credit.dart';
 import 'test_flow/gh.dart' show kLocalGateDefaultRepo;
 import 'test_flow/git_bash.dart';
+import 'test_flow/heavy_offload.dart' show heavyOffloadConfig;
 import 'test_flow/hosted_queue.dart';
+import 'test_flow/suite_timings.dart' show kSuiteTimingsPath, readHostedSkips;
 import 'test_flow/unit_status.dart';
 import 'test_flow/git_changed_paths.dart';
 import 'test_flow/local_gate_baseline.dart';
@@ -1303,13 +1312,19 @@ Future<_Ran> _runDistTest(
       kAssistOutputEnv: args
           .singleWhere((a) => a.startsWith('--output-dir='))
           .substring('--output-dir='.length),
+    if (options.assistHosted &&
+        schedCloudCounts(heavyOffloadConfig(Platform.environment, _toolApp)))
+      kSchedAssistCloudEnv: '1',
     if (greenOutput != null) kGreenUnitOutputEnv: greenOutput,
   },
 );
 
+/// The app directory of this very script.
+final String _toolApp = File(Platform.script.toFilePath()).parent.parent.path;
+
 /// The environment of everything a gate runs: what comes of it may be posted
-/// as a commit status, so none of it goes to a cloud machine
-/// (sched_model.dart kSchedCloudPurposeSuffix).
+/// as a commit status, so none of it goes to a cloud machine but the units
+/// that stand in for hosted shards (sched_model.dart kSchedAssistCloudEnv).
 Map<String, String> gateChildEnvironment(Map<String, String>? own) =>
     <String, String>{...?own, kSchedNoCloudEnv: '1'};
 
@@ -3050,6 +3065,27 @@ Future<GateVerdict> _runUnits({
         notWhole[i] = v;
         continue;
       }
+      // Green is not enough when a cloud machine says so: nothing may have
+      // been left out there that GitHub's own shard runs.
+      final CloudCredit cloud = o.assistHosted
+          ? cloudCredit(
+              Directory('${logs.path}/dist-$tag'),
+              skippedByHosted: readHostedSkips(
+                File(tablePath ?? '$app/$kSuiteTimingsPath'),
+              ),
+            )
+          : const CloudCredit.none();
+      if (cloud.why.isNotEmpty) {
+        stdout.writeln(
+          '  [units] $tag: left to GitHub, not counted (a suite the machine '
+          'itself gets wrong belongs in kSchedCloudUnfit):',
+        );
+        for (final String w in cloud.why.take(20)) {
+          stdout.writeln('    $w');
+        }
+        notWhole[i] = v;
+        continue;
+      }
       ranHere.add(i);
       if (o.postStatus) {
         await gh(
@@ -3061,7 +3097,7 @@ Future<GateVerdict> _runUnits({
             description: unitDescription(
               digest: digest,
               table: table,
-              by: 'local',
+              by: cloud.ran ? 'cloud' : 'local',
               detail: v.summary,
             ),
           ),

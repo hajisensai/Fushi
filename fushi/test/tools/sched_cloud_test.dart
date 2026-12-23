@@ -70,7 +70,7 @@ void main() {
   final List<String> said = <String>[];
   CloudWorker worker(
     String name, {
-    Duration idle = const Duration(seconds: 1),
+    Duration idle = const Duration(seconds: 5),
   }) {
     final String home = '${tmp.path}/home-$name';
     Directory(home).createSync();
@@ -113,7 +113,7 @@ void main() {
     test('一台机器接连做几件活：输出、错误输出、退出码、标准输入都原样回来', () async {
       final CloudLink l = link();
       await l.offer();
-      final CloudWorker w = worker('a', idle: const Duration(seconds: 20));
+      final CloudWorker w = worker('a', idle: const Duration(minutes: 1));
       final Future<bool> served = w.serve();
       await up(l);
       final String disk = l.up!.boot;
@@ -158,7 +158,7 @@ void main() {
 
       final CloudLink l = link();
       await l.offer();
-      final CloudWorker w = worker('a', idle: const Duration(seconds: 20));
+      final CloudWorker w = worker('a', idle: const Duration(minutes: 1));
       unawaited(w.serve());
       await up(l);
       final made = await call(l, r'git init -q "$HOME/co/1"');
@@ -335,6 +335,7 @@ void main() {
       'tokenFile': File('${tmp.path}/token').absolute.path,
     };
     expect(SchedCloudConfig.fromJson(good).machines, 2);
+    expect(SchedCloudConfig.fromJson(good).countForCi, isTrue, reason: '默认打开');
     for (final (String key, Object? bad) in <(String, Object?)>[
       ('machines', 0),
       ('machines', kCloudMachinesMost + 1),
@@ -343,6 +344,7 @@ void main() {
       ('fireUrl', 'https://api.anthropic.com.example.invalid/v1/x/fire'),
       ('tokenFile', 'token'),
       ('tokenFile', null),
+      ('countForCi', 'no'),
     ]) {
       expect(
         () => SchedCloudConfig.fromJson(<String, Object?>{...good, key: bad}),
@@ -350,7 +352,19 @@ void main() {
         reason: '$key = $bad',
       );
     }
-    expect(SchedCloudConfig.beside('${tmp.path}/workers.json'), isNull);
+    final String workers = '${tmp.path}/workers.json';
+    expect(SchedCloudConfig.beside(workers), isNull);
+    expect(schedCloudCounts(null), isFalse);
+    expect(schedCloudCounts(workers), isFalse, reason: '没配云端');
+    final File beside = File(schedCloudConfigPath(workers));
+    beside.writeAsStringSync(jsonEncode(good));
+    expect(schedCloudCounts(workers), isTrue);
+    beside.writeAsStringSync(
+      jsonEncode(<String, Object?>{...good, 'countForCi': false}),
+    );
+    expect(schedCloudCounts(workers), isFalse);
+    beside.writeAsStringSync('{');
+    expect(schedCloudCounts(workers), isFalse, reason: '读不懂就当没有');
   });
 
   group('可能写成提交状态的活不上云', () {
@@ -362,15 +376,27 @@ void main() {
       flutterVersion: '1.0.0',
       cloud: true,
     );
-    SchedJob job({required bool cloudOk}) => SchedJob(
+    SchedJob job({
+      required bool cloudOk,
+      bool assistHosted = false,
+      int weightMs = 60000,
+      Set<DistPlatform>? platforms,
+    }) => SchedJob(
       id: 's/j',
       session: 's',
       kind: SchedJobKind.test,
       submittedUs: 0,
-      pending: const <SchedUnit>[
-        SchedUnit(id: 0, path: 'test/a_test.dart', weightMs: 60000),
+      pending: <SchedUnit>[
+        for (int i = 0; i < 2; i++)
+          SchedUnit(
+            id: i,
+            path: 'test/a${i}_test.dart',
+            weightMs: weightMs,
+            platforms: platforms,
+          ),
       ],
       remoteAllowed: true,
+      assistHosted: assistHosted,
       cloudOk: cloudOk,
       memMb: 1000,
       capMb: 1000,
@@ -388,11 +414,112 @@ void main() {
           job(cloudOk: true),
           job(cloudOk: false),
         ]),
-        const Duration(minutes: 1),
+        const Duration(minutes: 2),
       );
     });
 
-    test('本地门跑的一切都不说可以', () {
+    group('云端能跑的不占本机', () {
+      SchedNode cloudNode({bool healthy = true}) => SchedNode(
+        name: 'cloud-1',
+        platform: DistPlatform.linux,
+        capabilities: const <String>{},
+        slots: 1,
+        flutterVersion: '1.0.0',
+        cloud: true,
+        healthy: healthy,
+      );
+      const SchedNode here = SchedNode(
+        name: kSchedLocalNode,
+        platform: DistPlatform.windows,
+        capabilities: <String>{},
+        slots: 3,
+        flutterVersion: '1.0.0',
+        speed: 0.01,
+      );
+      Set<String> at(SchedJob j, {bool up = true}) => <String>{
+        for (final SchedPlacement p in schedPlace(
+          SchedWorld(
+            nowUs: 0,
+            nodes: <SchedNode>[
+              here,
+              cloudNode(healthy: up),
+            ],
+            jobs: <SchedJob>[j],
+            running: const <SchedRunning>[],
+          ),
+        ))
+          p.node,
+      };
+
+      test('机器在：再快的本机空槽也不拿；没来：照旧在本机', () {
+        expect(at(job(cloudOk: true)), <String>{'cloud-1'});
+        expect(at(job(cloudOk: true), up: false), <String>{kSchedLocalNode});
+      });
+
+      test('很短的活、云端跑不了的活、没说可以上云的活仍在本机', () {
+        expect(
+          at(job(cloudOk: true, weightMs: kSchedCloudSpareMs ~/ 2)),
+          contains(kSchedLocalNode),
+        );
+        expect(
+          at(
+            job(cloudOk: true, platforms: <DistPlatform>{DistPlatform.windows}),
+          ),
+          <String>{kSchedLocalNode},
+        );
+        expect(at(job(cloudOk: false)), <String>{kSchedLocalNode});
+      });
+
+      test('云端环境会跑错的文件不派给云端，也不拖累整片', () {
+        for (final String path in kSchedCloudUnfit.keys) {
+          expect(File(path).existsSync(), isTrue, reason: '$path 已不在');
+        }
+        final SchedJob unfit = SchedJob(
+          id: 's/u',
+          session: 's',
+          kind: SchedJobKind.test,
+          submittedUs: 0,
+          pending: <SchedUnit>[
+            SchedUnit(
+              id: 0,
+              path: kSchedCloudUnfit.keys.first,
+              weightMs: 60000,
+            ),
+          ],
+          remoteAllowed: true,
+          assistHosted: true,
+          cloudOk: true,
+          memMb: 1000,
+          capMb: 1000,
+          flutterVersion: '1.0.0',
+        );
+        expect(at(unfit), <String>{kSchedLocalNode});
+      });
+
+      test('替 GitHub 跑的分片：机器没来就等，不拿本机顶', () {
+        final SchedJob unit = job(
+          cloudOk: true,
+          assistHosted: true,
+          weightMs: 1000,
+        );
+        expect(at(unit), <String>{'cloud-1'});
+        expect(at(unit, up: false), isEmpty);
+        expect(
+          at(
+            job(
+              cloudOk: true,
+              assistHosted: true,
+              platforms: <DistPlatform>{DistPlatform.windows},
+            ),
+            up: false,
+          ),
+          <String>{kSchedLocalNode},
+          reason: '只有本机能跑的几个仍在本机',
+        );
+      });
+    });
+
+    test('替 GitHub 跑的分片说可以，本地门跑的其余一切都不说', () {
       expect(
         schedPurpose('dist_test', const <String, String>{}),
         endsWith(kSchedCloudPurposeSuffix),
@@ -411,6 +538,22 @@ void main() {
       expect(
         schedPurpose(kSchedAssistPurpose, const <String, String>{}),
         kSchedAssistPurpose,
+        reason: '主人没开，或旧检出',
+      );
+      final String unit = schedPurpose(
+        kSchedAssistPurpose,
+        gateChildEnvironment(<String, String>{kSchedAssistCloudEnv: '1'}),
+      );
+      expect(unit, '$kSchedAssistPurpose$kSchedCloudPurposeSuffix');
+      expect(schedAssists(unit), isTrue);
+      expect(schedAssists(kSchedAssistPurpose), isTrue);
+      expect(schedAssists('dist_test$kSchedCloudPurposeSuffix'), isFalse);
+      expect(
+        schedPurpose(
+          'dist_test',
+          gateChildEnvironment(<String, String>{kSchedAssistCloudEnv: '1'}),
+        ),
+        'dist_test',
       );
     });
   });

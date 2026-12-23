@@ -87,7 +87,11 @@ import 'sched_remote.dart';
 import 'sched_remote_claims.dart' show SchedRemoteClaims, kSchedRemoteSlotsDir;
 import 'sched_remote_nodes.dart';
 import 'sched_remote_cloud.dart'
-    show SchedWakeable, createCloudRemotes, schedCloudConfigPath;
+    show
+        SchedWakeable,
+        createCloudRemotes,
+        schedCloudConfigPath,
+        schedCloudCounts;
 import 'sched_remote_ssh.dart' show createSchedRemotes;
 import 'sched_worker_config.dart' show DistMemShort;
 import 'sched_stats.dart'
@@ -403,9 +407,7 @@ class _Job {
   /// --priority=gate); a lease is always normal.
   final SchedPriority priority;
   bool get assistHosted =>
-      !isLease &&
-      kind == SchedJobKind.test &&
-      session.purpose == kSchedAssistPurpose;
+      !isLease && kind == SchedJobKind.test && schedAssists(session.purpose);
   bool get cloudOk => session.cloudOk;
   int get serviceRank => schedServiceRank(priority, assistHosted);
 
@@ -978,11 +980,22 @@ class SchedDaemon {
           environment: launchEnv,
         );
 
+  /// The automatic runs are assistance on the cloud machines
+  /// ([_readAutoGate]).
+  bool _cloudAssist = false;
+
   /// Nothing waits for a slot and some node has one free: the moment an
   /// automatic gate run of an ordinary pull request may start without
   /// taking anything from a dev session (sched_auto_gate.dart).
   bool _idleCapacity() {
     if (_retiring || _stopped) return false;
+    if (_cloudAssist) {
+      // Their time, not this machine's, however busy it is.
+      return !_jobs.values.any(
+        (_Job j) =>
+            !j.ended && !j.doneSent && j.pending.isNotEmpty && j.cloudOk,
+      );
+    }
     if (_jobs.values.any(
       (_Job j) => !j.ended && !j.doneSent && j.pending.isNotEmpty,
     )) {
@@ -1011,10 +1024,13 @@ class SchedDaemon {
     if (gate == null || path == null) return;
     AutoGateConfig config;
     try {
+      final bool cloud = schedCloudCounts(path);
       config = AutoGateConfig.read(
         jsonDecode(File(path).readAsStringSync()),
         configPath: path,
+        cloudCounts: cloud,
       );
+      _cloudAssist = cloud && config.assistOnly;
     } on Object catch (e) {
       // Unreadable for a moment (an editor replacing it) or for good: off,
       // and the next change of the file is read again.

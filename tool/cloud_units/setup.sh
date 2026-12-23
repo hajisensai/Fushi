@@ -37,19 +37,36 @@ step "Flutter $version"
 # (test/media/novel/lnreader_fetch_bridge_test.dart).
 getent hosts localhost. > /dev/null || echo '127.0.0.1 localhost.' >> /etc/hosts
 
-# Some suites drive a real Chrome and fail without one, on purpose. The image
-# has none, and the default network does not reach Google's download host:
-# without it the run goes on and cloud_units.dart says so in its verdict.
-if ! command -v google-chrome > /dev/null; then
-  deb=$(mktemp --suffix=.deb)
-  if curl -fsS --retry 3 -o "$deb" https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb; then
-    apt-get update -qq
-    apt-get install -y -qq "$deb" > /dev/null
-    step "Chrome"
+# Some suites drive a real Chrome, and skip or fail without one: hosted runners
+# have it, this image does not. Google's package host is not on the default
+# network, its "Chrome for Testing" bucket (the same builds, one fixed version)
+# is.
+chrome=158.0.8127.88
+if [ ! -x "$base/chrome-$chrome/chrome-linux64/chrome" ]; then
+  rm -rf "$base/chrome.tmp"
+  mkdir -p "$base/chrome.tmp"
+  if curl -fsS --retry 3 -o "$base/chrome.zip" \
+    "https://storage.googleapis.com/chrome-for-testing-public/$chrome/linux64/chrome-linux64.zip" &&
+    python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' \
+      "$base/chrome.zip" "$base/chrome.tmp"; then
+    chmod -R a+rx "$base/chrome.tmp/chrome-linux64"
+    rm -rf "$base/chrome-$chrome"
+    mv "$base/chrome.tmp" "$base/chrome-$chrome"
   else
-    step "no Chrome: allow dl.google.com in the environment (docs/agent/cloud-units.md)"
+    step "no Chrome: the suites that need one are left to GitHub"
   fi
-  rm -f "$deb"
+  rm -rf "$base/chrome.zip" "$base/chrome.tmp"
+fi
+if [ -x "$base/chrome-$chrome/chrome-linux64/chrome" ]; then
+  missing=$(ldd "$base/chrome-$chrome/chrome-linux64/chrome" | grep -c 'not found' || true)
+  if [ "$missing" != 0 ]; then
+    apt-get update -qq
+    apt-get install -y -qq libnss3 libgbm1 libatk-bridge2.0-0t64 libcups2t64 \
+      libxcomposite1 libxdamage1 libxkbcommon0 libasound2t64 > /dev/null
+  fi
+  command -v google-chrome > /dev/null ||
+    ln -sfn "$base/chrome-$chrome/chrome-linux64/chrome" /usr/bin/google-chrome
+  step "$(google-chrome --version)"
 fi
 
 # Fills the pub cache, the patched-package and SDK stores and the vendored
