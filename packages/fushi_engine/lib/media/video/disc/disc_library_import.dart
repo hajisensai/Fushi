@@ -57,6 +57,7 @@ import 'package:fushi_engine/media/video/bluray/bluray_source.dart'
     show isBlurayPlaylistPath;
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show discRootForMemberPath;
+import 'package:fushi_engine/media/video/disc/disc_library_rows.dart';
 import 'package:fushi_engine/media/video/disc/disc_release_set.dart';
 import 'package:fushi_engine/media/video/dvd/dvd_disc.dart';
 import 'package:fushi_engine/media/video/dvd/dvd_library_title.dart';
@@ -355,23 +356,12 @@ class DiscLibraryImporter {
       }
     }
     if (!deleted) return false;
-    for (final VideoBookRow row in await _rowsOnDisc(disc.rootPath)) {
+    for (final VideoBookRow row in await videoRowsOnDisc(_db, disc.rootPath)) {
       if (isBlurayEpisodePath(rootRegistry.localPathOrEmpty(row.videoPath))) {
         return false;
       }
     }
     return true;
-  }
-
-  /// 库里盘根是 [discRootPath] 的行。
-  Future<List<VideoBookRow>> _rowsOnDisc(String discRootPath) async {
-    final String root = normalizeVideoPath(discRootPath);
-    return <VideoBookRow>[
-      for (final VideoBookRow row in await _videoRepo.listAll())
-        if (discRootForMemberPath(rootRegistry.localPathOrEmpty(row.videoPath))
-            case final String owner when normalizeVideoPath(owner) == root)
-          row,
-    ];
   }
 
   /// [title] 是不是入库时自动起的盘标题名（`<盘名>` / `<盘名> - NN`），用户没改过。
@@ -391,7 +381,7 @@ class DiscLibraryImporter {
       for (final BlurayTitle title in disc.titles)
         normalizeVideoPath(title.playlistPath): title.name,
     };
-    for (final VideoBookRow row in await _rowsOnDisc(disc.rootPath)) {
+    for (final VideoBookRow row in await videoRowsOnDisc(_db, disc.rootPath)) {
       final String? expected =
           nameByPath[normalizeVideoPath(
             rootRegistry.localPathOrEmpty(row.videoPath),
@@ -416,7 +406,7 @@ class DiscLibraryImporter {
     }
     if (episodesBySource.isEmpty) return const <_WholeTitleCarry>[];
     final Map<String, VideoBookRow> byPath = <String, VideoBookRow>{
-      for (final VideoBookRow row in await _rowsOnDisc(disc.rootPath))
+      for (final VideoBookRow row in await videoRowsOnDisc(_db, disc.rootPath))
         normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)): row,
     };
     final List<_WholeTitleCarry> carries = <_WholeTitleCarry>[];
@@ -473,7 +463,9 @@ class DiscLibraryImporter {
     );
     if (spans.length != carry.episodePaths.length) return;
     final Map<String, VideoBookRow> byPath = <String, VideoBookRow>{
-      for (final VideoBookRow row in await _videoRepo.listAll())
+      for (final VideoBookRow row in await _db.videoBooksAtStoredPaths(
+        carry.episodePaths.map(rootRegistry.toStored).toSet(),
+      ))
         normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)): row,
     };
     final List<VideoBookRow> episodes = <VideoBookRow>[];
@@ -562,7 +554,7 @@ class DiscLibraryImporter {
       for (final BlurayPlaylist playlist in disc.playlists)
         playlist.id: playlist,
     };
-    for (final VideoBookRow row in await _rowsOnDisc(disc.rootPath)) {
+    for (final VideoBookRow row in await videoRowsOnDisc(_db, disc.rootPath)) {
       final BlurayEpisodeRef? ref = parseBlurayEpisodePath(
         rootRegistry.localPathOrEmpty(row.videoPath),
       );
@@ -596,7 +588,7 @@ class DiscLibraryImporter {
         if (!title.isEpisode) title.playlist.id: title,
     };
     if (wholeTitles.isEmpty) return const <_RevertedEpisodes>[];
-    final List<VideoBookRow> rows = await _rowsOnDisc(disc.rootPath);
+    final List<VideoBookRow> rows = await videoRowsOnDisc(_db, disc.rootPath);
     final Map<String, VideoBookRow> byPath = <String, VideoBookRow>{
       for (final VideoBookRow row in rows)
         normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)): row,
@@ -788,7 +780,7 @@ class DiscLibraryImporter {
   /// 其它非标题非特典的行（厂标、章节子集等用户从原盘菜单点进去过的）不动。走既有
   /// 回收路径：不删用户文件、不写跨设备删除墓碑。拿不到刮削租约就留到下一轮。
   Future<void> _reclaimStaleDiscRows(BlurayDisc disc) async {
-    final List<VideoBookRow> rows = await _rowsOnDisc(disc.rootPath);
+    final List<VideoBookRow> rows = await videoRowsOnDisc(_db, disc.rootPath);
     final Set<String> present = <String>{
       for (final VideoBookRow row in rows)
         normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)),
@@ -855,7 +847,7 @@ class DiscLibraryImporter {
     bool proposeOnly = false,
   }) async {
     final Set<String> discUids = <String>{
-      for (final VideoBookRow row in await _rowsOnDisc(disc.rootPath))
+      for (final VideoBookRow row in await videoRowsOnDisc(_db, disc.rootPath))
         row.bookUid,
     };
     if (discUids.isEmpty) return;
@@ -998,10 +990,9 @@ class DiscLibraryImporter {
         await collectionHoldingOrganizeKey(_db, organizeKey) ??
         await _adoptCollection(
           organizeKey: organizeKey,
-          wantedPaths: <String>{
-            for (final PlaylistEntry entry in entries)
-              normalizeVideoPath(entry.path),
-          },
+          titlePaths: <String>[
+            for (final PlaylistEntry entry in entries) entry.path,
+          ],
           owns: owns,
           minDiscRoots: minDiscRoots,
           legacyNames: takenNames,
@@ -1041,7 +1032,7 @@ class DiscLibraryImporter {
   /// 返回 null。
   Future<MediaCollectionRow?> _adoptCollection({
     required String organizeKey,
-    required Set<String> wantedPaths,
+    required List<String> titlePaths,
     required bool Function(String discRoot) owns,
     required int minDiscRoots,
     required Set<String> legacyNames,
@@ -1049,7 +1040,7 @@ class DiscLibraryImporter {
     final ({MediaCollectionRow? keyless, MediaCollectionRow? aliased}) found =
         await _adoptableCollection(
           organizeKey: organizeKey,
-          wantedPaths: wantedPaths,
+          titlePaths: titlePaths,
           owns: owns,
           minDiscRoots: minDiscRoots,
           legacyNames: legacyNames,
@@ -1067,7 +1058,7 @@ class DiscLibraryImporter {
   }
 
   /// 修前（没有分组键时）建的、这组盘的合集。只看 `playlist` 合集（导入器只建这种），
-  /// 成员里有本轮的标题行（[wantedPaths]）、视频成员至少一半（[kConvergenceOverlapRatio]，
+  /// 成员里有本轮的标题行（[titlePaths]）、视频成员至少一半（[kConvergenceOverlapRatio]，
   /// 与收敛的成员重叠同一口径）在 [owns] 认的盘上、且跨了至少 [minDiscRoots] 张盘
   /// （几张盘并组时，修前那种一盘一个的单盘合集不当发布组合集认领，由
   /// [_dissolveSupersededDiscCollections] 收拾）。名字就是这组盘的合集名候选
@@ -1082,21 +1073,29 @@ class DiscLibraryImporter {
   Future<({MediaCollectionRow? keyless, MediaCollectionRow? aliased})>
   _adoptableCollection({
     required String organizeKey,
-    required Set<String> wantedPaths,
+    required List<String> titlePaths,
     required bool Function(String discRoot) owns,
     required int minDiscRoots,
     required Set<String> legacyNames,
   }) async {
-    final Map<String, VideoBookRow> byUid = <String, VideoBookRow>{
-      for (final VideoBookRow row in await _videoRepo.listAll())
-        row.bookUid: row,
+    // 候选必含本轮的标题行：从这些行所在的合集找起，不整表读视频库与合集成员。
+    final Set<String> titleUids = <String>{
+      for (final VideoBookRow row in await _db.videoBooksAtStoredPaths(
+        titlePaths.map(rootRegistry.toStored).toSet(),
+      ))
+        row.bookUid,
     };
     final Map<int, List<MediaCollectionItemRow>> itemsById =
         <int, List<MediaCollectionItemRow>>{};
     for (final MediaCollectionItemRow item
-        in await _db.getAllCollectionItems()) {
+        in await _db.getCollectionItemsOfVideos(titleUids)) {
+      if (item.mediaType != MediaKind.video.dbValue) continue;
       (itemsById[item.collectionId] ??= <MediaCollectionItemRow>[]).add(item);
     }
+    final Map<String, VideoBookRow> byUid = await _db.videoBooksByUids(<String>{
+      for (final List<MediaCollectionItemRow> items in itemsById.values)
+        for (final MediaCollectionItemRow item in items) item.entryKey,
+    });
     MediaCollectionRow? keyless;
     MediaCollectionRow? aliased;
     (int, int)? keylessScore;
@@ -1108,7 +1107,9 @@ class DiscLibraryImporter {
       return id < bestId!;
     }
 
-    for (final MediaCollectionRow c in await _db.getAllMediaCollections()) {
+    for (final int id in itemsById.keys) {
+      final MediaCollectionRow? c = await _db.getMediaCollectionById(id);
+      if (c == null) continue;
       final bool isKeyless =
           c.organizeKey == null && c.collectionType == 'playlist';
       final bool isAliased = decodeOrganizeAliases(
@@ -1119,17 +1120,11 @@ class DiscLibraryImporter {
       int owned = 0;
       int titles = 0;
       final Set<String> roots = <String>{};
-      for (final MediaCollectionItemRow item
-          in itemsById[c.id] ?? const <MediaCollectionItemRow>[]) {
-        if (item.mediaType != MediaKind.video.dbValue) continue;
+      for (final MediaCollectionItemRow item in itemsById[id]!) {
         final VideoBookRow? row = byUid[item.entryKey];
         if (row == null) continue;
         videos++;
-        if (wantedPaths.contains(
-          normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)),
-        )) {
-          titles++;
-        }
+        if (titleUids.contains(row.bookUid)) titles++;
         final String? owner = discRootForMemberPath(
           rootRegistry.localPathOrEmpty(row.videoPath),
         );
@@ -1238,17 +1233,17 @@ class DiscLibraryImporter {
       for (final BlurayDisc disc in set.discs)
         normalizeVideoPath(disc.rootPath): blurayDiscVolumeOrder(disc),
     };
-    final Map<String, VideoBookRow> byUid = <String, VideoBookRow>{
-      for (final VideoBookRow row in await _videoRepo.listAll())
-        row.bookUid: row,
-    };
+    final List<MediaCollectionItemRow> items = await _db.getCollectionItems(
+      collectionId,
+    );
+    final Map<String, VideoBookRow> byUid = await _db.videoBooksByUids(<String>{
+      for (final MediaCollectionItemRow item in items) item.entryKey,
+    });
     final List<({String uid, int volume, String root, String path})> members =
         <({String uid, int volume, String root, String path})>[];
     final List<({String uid, int episode, String path})> loose =
         <({String uid, int episode, String path})>[];
-    for (final MediaCollectionItemRow item in await _db.getCollectionItems(
-      collectionId,
-    )) {
+    for (final MediaCollectionItemRow item in items) {
       final VideoBookRow? row = item.mediaType == MediaKind.video.dbValue
           ? byUid[item.entryKey]
           : null;
@@ -1336,16 +1331,14 @@ class DiscLibraryImporter {
     required int? sourceId,
     required List<_PendingRemoval> removals,
   }) async {
-    final List<VideoBookRow> books = await _videoRepo.listAll();
-    final Map<String, VideoBookRow> byUid = <String, VideoBookRow>{
-      for (final VideoBookRow row in books) row.bookUid: row,
-    };
     final Set<String> members = <String>{
       for (final MediaCollectionItemRow item in await _db.getCollectionItems(
         collectionId,
       ))
         if (item.mediaType == MediaKind.video.dbValue) item.entryKey,
     };
+    // 对账前就在合集里的成员行：本轮新加的都是标题（在 [wanted] 里），不会被移出。
+    final Map<String, VideoBookRow> byUid = await _db.videoBooksByUids(members);
     final Set<String> wanted = <String>{
       for (final PlaylistEntry entry in entries) normalizeVideoPath(entry.path),
     };
@@ -1418,11 +1411,13 @@ class DiscLibraryImporter {
     String parentPath,
   ) async {
     final String parent = normalizeVideoPath(parentPath);
-    for (final MediaCollectionItemRow item in await _db.getCollectionItems(
-      collectionId,
-    )) {
-      final VideoBookRow? row = await _videoRepo.getByBookUid(item.entryKey);
-      if (row == null) continue;
+    final Map<String, VideoBookRow> members = await _db
+        .videoBooksByUids(<String>{
+          for (final MediaCollectionItemRow item
+              in await _db.getCollectionItems(collectionId))
+            item.entryKey,
+        });
+    for (final VideoBookRow row in members.values) {
       final String? owner = discRootForMemberPath(
         rootRegistry.localPathOrEmpty(row.videoPath),
       );

@@ -1383,33 +1383,48 @@ mixin _FushiDbPrefsMedia
     return out;
   }
 
-  /// `video_path` 在目录 [directory] 底下（不含它自己）的视频行，按入库先后排。走
+  /// `video_path` 在 [directories] 任一目录底下（不含目录自己）的视频行，按入库先后排。走
   /// `video_path` 索引的前缀范围（库内形态规范，见 [videoBooksAtStoredPaths]），不整表读：
   /// 原盘导入逐张盘问「这张盘上有哪些行」用它。
-  Future<List<VideoBookRow>> videoBooksUnderStoredPath(StoredPath directory) {
-    final String stored = directory.encode();
-    // 根外的 Windows 路径存反斜杠，其余形态一律 `/`。
-    final String separator = switch (directory) {
-      ExternalPath(:final String absolute) when absolute.contains(r'\') => r'\',
-      _ => '/',
+  Future<List<VideoBookRow>> videoBooksUnderStoredPaths(
+    Iterable<StoredPath> directories,
+  ) async {
+    final Set<String> prefixes = <String>{
+      for (final StoredPath directory in directories)
+        _storedDirectoryPrefix(directory),
     };
-    final String prefix = stored.endsWith(separator)
-        ? stored
-        : '$stored$separator';
-    final String end =
-        prefix.substring(0, prefix.length - 1) +
-        String.fromCharCode(separator.codeUnitAt(0) + 1);
+    if (prefixes.isEmpty) return const <VideoBookRow>[];
     return (select(videoBookEntries)
           ..where(
-            (t) =>
-                t.videoPath.isBiggerOrEqualValue(prefix) &
-                t.videoPath.isSmallerThanValue(end),
+            (t) => Expression.or(<Expression<bool>>[
+              for (final String prefix in prefixes)
+                // 别的前缀已经盖住它：不必再列一段范围。
+                if (!prefixes.any((o) => o != prefix && prefix.startsWith(o)))
+                  t.videoPath.isBiggerOrEqualValue(prefix) &
+                      t.videoPath.isSmallerThanValue(
+                        prefix.substring(0, prefix.length - 1) +
+                            String.fromCharCode(
+                              prefix.codeUnitAt(prefix.length - 1) + 1,
+                            ),
+                      ),
+            ]),
           )
           ..orderBy([
             (t) => OrderingTerm(expression: t.importedAt),
             (t) => OrderingTerm(expression: t.bookUid),
           ]))
         .get();
+  }
+
+  /// 目录 [directory] 底下所有库内路径的公共前缀（以分隔符结尾）。根外的 Windows 路径存
+  /// 反斜杠，其余形态一律 `/`。
+  static String _storedDirectoryPrefix(StoredPath directory) {
+    final String stored = directory.encode();
+    final String separator = switch (directory) {
+      ExternalPath(:final String absolute) when absolute.contains(r'\') => r'\',
+      _ => '/',
+    };
+    return stored.endsWith(separator) ? stored : '$stored$separator';
   }
 
   /// 还没有内容指纹（`video_content_fingerprints` 无行）的视频行，按 rowid 序。指纹补算

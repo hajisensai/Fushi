@@ -2,12 +2,15 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:drift/drift.dart' show ApplyInterceptor, Batch, Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/disc/disc_library_import.dart';
+import 'package:fushi_engine/media/video/disc/disc_library_rows.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import '../../../support/query_counter.dart';
 import '../bluray/bluray_fixture.dart';
 
 /// 在 [root] 下铺一张两条标题（各 1500 秒）的盘。
@@ -92,6 +95,72 @@ void main() {
     expect(again.discs.single.created, isFalse);
     expect(await db.getAllMediaCollections(), hasLength(1));
     expect(await db.allVideoBooks(), hasLength(2));
+  });
+
+  test('导入 / 重扫只读这张盘与它合集的行，不整表读视频库', () async {
+    final QueryCounter counter = QueryCounter();
+    final FushiDatabase counted = FushiDatabase.forTesting(
+      NativeDatabase.memory().interceptWith(counter),
+    );
+    try {
+      await counted.batch((Batch b) {
+        for (int i = 0; i < 300; i++) {
+          b.insert(
+            counted.videoBooks,
+            VideoBooksCompanion.insert(
+              bookUid: 'other$i',
+              title: 'other$i',
+              videoPath: rootRegistry.toStored(p.join(temp.path, 'o$i.mkv')),
+            ),
+          );
+        }
+      });
+      final List<String> roots = <String>[
+        for (int i = 1; i <= 3; i++) p.join(temp.path, 'Show $i', 'DISC1'),
+      ]..forEach(_writeDisc);
+      for (int round = 0; round < 2; round++) {
+        counter.reset();
+        await DiscLibraryImporter(counted).importBlurayDiscs(
+          roots,
+          sourceId: null,
+          restoreDissolvedGroups: false,
+        );
+        expect(
+          counter.selects.where(
+            (String s) => s.contains('"video_book') && !s.contains(' WHERE '),
+          ),
+          isEmpty,
+        );
+        expect(counter.rows, lessThan(300));
+      }
+      expect(await videoRowsOnDisc(counted, roots.first), hasLength(2));
+    } finally {
+      await counted.close();
+    }
+  });
+
+  test('盘上的行：前缀相同的别的盘不算，刚写进库的当场看得见', () async {
+    Future<void> add(String uid, String path) => db.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: Value<String>(uid),
+        title: Value<String>(uid),
+        videoPath: Value<StoredPath?>(rootRegistry.toStored(path)),
+      ),
+    );
+    final String disc = p.join(temp.path, 'Disc 1');
+    String member(String root) =>
+        p.join(root, 'BDMV', 'PLAYLIST', '00001.mpls');
+    await add('mine', member(disc));
+    await add('sibling', member('${disc}0'));
+    await add('nested', member(p.join(disc, 'Bonus')));
+    await add('plain', p.join(disc, 'movie.mkv'));
+    Future<List<String>> rows() async => <String>[
+      for (final VideoBookRow row in await videoRowsOnDisc(db, disc))
+        row.bookUid,
+    ];
+    expect(await rows(), <String>['mine']);
+    await add('dvd', p.join(disc, 'VIDEO_TS', 'TITLE_01.dvdtitle'));
+    expect(await rows(), unorderedEquals(<String>['mine', 'dvd']));
   });
 
   test('不同作品的盘同号播放列表身份不同：删掉旧盘后新盘不继承旧盘的合集成员', () async {
