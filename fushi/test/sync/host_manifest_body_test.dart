@@ -17,6 +17,7 @@ import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/media_link_sync.dart';
 import 'package:fushi_engine/sync/sync_manifest_codec.dart';
 import 'package:fushi_engine/sync/tag_sync.dart';
+import '../helpers/real_until.dart';
 import '../support/app_host_test_assembly.dart';
 
 /// BUG-5606：互联 host 的清单端点（合集 / 标签 / 作品图谱）在后台
@@ -508,12 +509,11 @@ void main() {
       stamp = 1;
       gate = Completer<void>();
       final Future<HostManifestBody> old = cache.get();
-      await settle();
-      expect(computes, 2);
+      await untilReal(() => computes == 2, what: '戳变了之后开始第二次重算');
       stamp = 2; // 第一次重算途中库又变了
       final Future<HostManifestBody> late = cache.get();
-      await settle();
-      expect(computes, 3, reason: '后来的读者不许共用它来之前开算的那次');
+      // 后来的读者不许共用它来之前开算的那次。
+      await untilReal(() => computes == 3, what: '第二位读者自己开算一次');
       gate.complete();
       expect(utf8.decode((await old).bytes), 'v2');
       expect(utf8.decode((await late).bytes), 'v3');

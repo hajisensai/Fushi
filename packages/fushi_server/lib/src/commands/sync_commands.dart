@@ -347,7 +347,7 @@ Map<String, int> aggregateSnapshotCounts(AggregateSnapshot s) => <String, int>{
 
 /// 跑一次聚合同步。默认只拉（host 快照折进本机 DB，只增不减、幂等，不写 host）；
 /// [push] 时走与 app 互联通道同一个 [AggregateSyncService.syncOverClient]
-/// （拉 → 并集 → 写回本机 → 合并结果推回 host）。
+/// （拉 → 并集 → 写回本机 → host 缺的行推回去，不缺就不推）。
 ///
 /// 老 host 无聚合端点时两种模式都抛 [SyncRemoteException]（69）：host 上 GET 与 PUT
 /// 是同一个处理器，GET 404 时 PUT 也必然 404，没有可退化的路径。
