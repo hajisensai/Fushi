@@ -1,7 +1,11 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/dictionary_dialog_page.dart';
+
+import '../helpers/dart_decl_ast.dart'
+    show DartSource, callsNamed, namedArgumentOf, stringValue;
 
 void main() {
   test('dictionary manager page library compiles', () {
@@ -9,20 +13,13 @@ void main() {
   });
 
   test('dictionary manager is a settings page, not a settings dialog', () {
-    final String source = File(
+    final DartSource ast = DartSource.file(
       'lib/src/pages/implementations/dictionary_dialog_page.dart',
-    ).readAsStringSync();
-    final int buildStart = source.indexOf(
-      '  Widget build(BuildContext context) {',
     );
-    final int clearDialogStart = source.indexOf(
-      '  Future<void> showDictionaryClearDialog()',
+    final String buildSource = ast.bodyCode(
+      'build',
+      owner: '_DictionaryDialogPageState',
     );
-
-    expect(buildStart, isNonNegative);
-    expect(clearDialogStart, greaterThan(buildStart));
-
-    final String buildSource = source.substring(buildStart, clearDialogStart);
 
     expect(buildSource, contains('SettingsKitScaffold.list'));
     expect(buildSource, isNot(contains('adaptiveAlertDialog(')));
@@ -80,16 +77,13 @@ void main() {
   test(
     'dictionary auto-update card separates from the list above (TODO-1343)',
     () {
-      final String source = File(
+      final DartSource ast = DartSource.file(
         'lib/src/pages/implementations/dictionary_dialog_page.dart',
-      ).readAsStringSync();
-
-      final int cardStart = source.indexOf('  Widget _buildAutoUpdateCard() {');
-      final int cardEnd = source.indexOf('  Widget _buildActionBar({');
-      expect(cardStart, isNonNegative);
-      expect(cardEnd, greaterThan(cardStart));
-
-      final String cardSource = source.substring(cardStart, cardEnd);
+      );
+      final String cardSource = ast.bodyCode(
+        '_buildAutoUpdateCard',
+        owner: '_DictionaryDialogPageState',
+      );
 
       // 外层 Padding 必须带顶部间距（top:），且用 MD3 spacing token 表达，不硬编码。
       expect(
@@ -109,21 +103,19 @@ void main() {
   );
 
   test('dictionary manager settings entry pushes a page route', () {
-    final String schemaSource = File(
+    final DartSource schemaAst = DartSource.file(
       'lib/src/settings/settings_schema_lookup.dart',
-    ).readAsStringSync();
-    final int lookupDictionaries = schemaSource.indexOf(
-      "id: 'lookup.dictionaries'",
     );
-    final int lookupCustomCss = schemaSource.indexOf("id: 'lookup.custom_css'");
+    final List<Expression> matches =
+        callsNamed(schemaAst.unit, 'SettingsNavigationItem').where((
+          Expression call,
+        ) {
+          final Expression? id = namedArgumentOf(call, 'id');
+          return id != null && stringValue(id) == 'lookup.dictionaries';
+        }).toList();
+    expect(matches, hasLength(1));
 
-    expect(lookupDictionaries, isNonNegative);
-    expect(lookupCustomCss, greaterThan(lookupDictionaries));
-
-    final String itemSource = schemaSource.substring(
-      lookupDictionaries,
-      lookupCustomCss,
-    );
+    final String itemSource = schemaAst.code(matches.single);
     expect(itemSource, contains('pushSettingsPage'));
     expect(itemSource, contains('DictionaryDialogPage'));
     expect(itemSource, isNot(contains('showAppDialog')));
@@ -216,39 +208,28 @@ void main() {
       isNot(contains('step < DictionaryCollapseState.values.length')),
       reason: '详情选择目标态必须只写一次，异步循环会与下一次选择交错',
     );
-    final int start = source.indexOf('  Future<void> _batchDelete() {');
-    expect(start, isNonNegative);
-    final String batchDelete = source.substring(
-      start,
-      source.indexOf('\n  }\n', start),
+    final DartSource ast = DartSource.file(
+      'lib/src/pages/implementations/dictionary_dialog_page.dart',
+    );
+    final String batchDelete = ast.bodyCode(
+      '_batchDelete',
+      owner: '_DictionaryDialogPageState',
     );
     expect(batchDelete, contains('_showDictionaryActionConfirmDialog('));
     expect(batchDelete, contains('_maintenance.deleteDictionary(dictionary)'));
   });
 
   test('dictionary folder import is not Android-only', () {
-    final String source = File(
+    final DartSource ast = DartSource.file(
       'lib/src/pages/implementations/dictionary_dialog_page.dart',
-    ).readAsStringSync();
-    final int pickerStart = source.indexOf(
-      '  Future<({Directory directory, Directory? cleanupDir})?>',
     );
-    final int folderImportStart = source.indexOf(
-      '  Future<void> _importDictionaryFolder()',
+    final String pickerSource = ast.bodyCode(
+      '_pickDictionaryImportDirectory',
+      owner: '_DictionaryDialogPageState',
     );
-    final int buildContentStart = source.indexOf('  Widget buildContent()');
-
-    expect(pickerStart, isNonNegative);
-    expect(folderImportStart, isNonNegative);
-    expect(buildContentStart, greaterThan(folderImportStart));
-
-    final String pickerSource = source.substring(
-      pickerStart,
-      folderImportStart,
-    );
-    final String folderImportSource = source.substring(
-      folderImportStart,
-      buildContentStart,
+    final String folderImportSource = ast.bodyCode(
+      '_importDictionaryFolder',
+      owner: '_DictionaryDialogPageState',
     );
 
     expect(
@@ -291,18 +272,13 @@ void main() {
   test(
     'per-category empty state matches the all-empty placeholder (BUG-058)',
     () {
-      final String source = File(
+      final DartSource ast = DartSource.file(
         'lib/src/pages/implementations/dictionary_dialog_page.dart',
-      ).readAsStringSync();
-      final int rowStart = source.indexOf(
-        '  Widget _buildEmptyCategoryRow() {',
       );
-      final int rowEnd = source.indexOf('  Widget _buildDictionaryTile(');
-
-      expect(rowStart, isNonNegative);
-      expect(rowEnd, greaterThan(rowStart));
-
-      final String rowSource = source.substring(rowStart, rowEnd);
+      final String rowSource = ast.bodyCode(
+        '_buildEmptyCategoryRow',
+        owner: '_DictionaryDialogPageState',
+      );
 
       // The empty-category state (e.g. the Kanji tab with no kanji dictionary)
       // must use the same centred icon + message placeholder as buildEmptyMessage,
@@ -434,11 +410,13 @@ void main() {
 
     expect(source, contains('Widget _buildDictionaryCollapseButton('));
 
-    final int tileStart = source.indexOf('Widget _buildDictionaryTile({');
-    final int tileEnd = source.indexOf('Widget _buildDictionaryGroupCard({');
-    expect(tileStart, isNonNegative);
-    expect(tileEnd, greaterThan(tileStart));
-    final String tileSource = source.substring(tileStart, tileEnd);
+    final DartSource ast = DartSource.file(
+      'lib/src/pages/implementations/dictionary_dialog_page.dart',
+    );
+    final String tileSource = ast.bodyCode(
+      '_buildDictionaryTile',
+      owner: '_DictionaryDialogPageState',
+    );
     // ① 折叠按钮就在行里。
     expect(tileSource, contains('_buildDictionaryCollapseButton(dictionary)'));
     // ② 行首：优先级序号 / 多选复选框。
@@ -450,13 +428,10 @@ void main() {
     expect(source, isNot(contains('getMenuItems(')));
 
     // ① 单击直接切换折叠状态（不经二级菜单）。
-    final int btnStart = source.indexOf(
-      'Widget _buildDictionaryCollapseButton(',
+    final String btnSource = ast.bodyCode(
+      '_buildDictionaryCollapseButton',
+      owner: '_DictionaryDialogPageState',
     );
-    final int btnEnd = source.indexOf('// 用自实现的 FushiReorderableColumn');
-    expect(btnStart, isNonNegative);
-    expect(btnEnd, greaterThan(btnStart));
-    final String btnSource = source.substring(btnStart, btnEnd);
     expect(
       btnSource,
       matches(
@@ -467,14 +442,10 @@ void main() {
       ),
     );
     expect(btnSource, contains('_saveDictionaryChange('));
-    final int saveStart = source.indexOf('Future<bool> _saveDictionaryChange(');
-    final int saveEnd = source.indexOf(
-      'Future<void> showDictionaryDeleteDialog(',
-      saveStart,
+    final String saveSource = ast.bodyCode(
+      '_saveDictionaryChange',
+      owner: '_DictionaryDialogPageState',
     );
-    expect(saveStart, isNonNegative);
-    expect(saveEnd, greaterThan(saveStart));
-    final String saveSource = source.substring(saveStart, saveEnd);
     expect(saveSource, contains('await save()'));
     expect(saveSource, contains('if (mounted) setState(() {})'));
     expect(saveSource, contains('showErrorDetails('));
@@ -485,13 +456,9 @@ void main() {
     // 状态按分区取（拍板 6uasoIUvSR）：行内按钮与详情分段共用
     // `_collapseStateInSection`——「汉字」分区读汉字卡的折叠态，其余读释义折叠态。
     expect(btnSource, contains('_collapseStateInSection(dictionary)'));
-    final int sectionStart = source.indexOf(
-      'DictionaryCollapseState _collapseStateInSection(',
-    );
-    expect(sectionStart, isNonNegative);
-    final String sectionSource = source.substring(
-      sectionStart,
-      source.indexOf(';', sectionStart) + 1,
+    final String sectionSource = ast.bodyCode(
+      '_collapseStateInSection',
+      owner: '_DictionaryDialogPageState',
     );
     expect(
       sectionSource,
@@ -538,9 +505,6 @@ void main() {
     final String source = File(
       'lib/src/pages/implementations/dictionary_dialog_page.dart',
     ).readAsStringSync();
-    final String panels = File(
-      'lib/src/pages/implementations/dictionary_manager_panels.dart',
-    ).readAsStringSync();
 
     expect(source, isNot(contains('Widget buildDictionaryTileTrailing(')));
     expect(
@@ -548,11 +512,10 @@ void main() {
       isNot(contains('List<FushiPopupMenuItem<VoidCallback>> getMenuItems(')),
     );
 
-    final int start = panels.indexOf('class DictionaryManagerDetail ');
-    final int end = panels.indexOf('class _QuickActionTile ');
-    expect(start, isNonNegative);
-    expect(end, greaterThan(start));
-    final String detail = panels.substring(start, end);
+    final DartSource panelsAst = DartSource.file(
+      'lib/src/pages/implementations/dictionary_manager_panels.dart',
+    );
+    final String detail = panelsAst.typeCode('DictionaryManagerDetail');
     expect(detail, contains('Icons.delete_outline'));
     expect(detail, contains('t.options_delete'));
     expect(detail, contains('onPressed: onDelete'));

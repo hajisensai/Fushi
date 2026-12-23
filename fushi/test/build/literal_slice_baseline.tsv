@@ -373,7 +373,6 @@ test/pages/base_source_popup_layer_key_guard_test.dart	1
 test/pages/book_manga_import_view_guard_test.dart	1
 test/pages/booklongpress_floating_lyric_toggle_test.dart	1
 test/pages/browse_handoff_shared_domain_test.dart	2
-test/pages/card_source_media_review_guard_test.dart	12
 test/pages/chapter_jump_double_jump_atomic_chain_test.dart	1
 test/pages/chapter_jump_pagination_in_flight_guard_test.dart	1
 test/pages/chapter_turn_queue_test.dart	1
@@ -383,7 +382,6 @@ test/pages/continue_cover_portrait_guard_test.dart	1
 test/pages/continue_hero_hover_parity_guard_test.dart	1
 test/pages/dict_style_preview_handler_coverage_test.dart	1
 test/pages/dictionary_child_popup_close_guard_test.dart	2
-test/pages/dictionary_dialog_layout_static_test.dart	11
 test/pages/dictionary_popup_inplace_navigation_test.dart	5
 test/pages/dictionary_popup_layer_body_swipe_close_test.dart	1
 test/pages/dictionary_popup_mining_target_remote_guard_test.dart	1
