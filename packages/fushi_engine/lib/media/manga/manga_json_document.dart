@@ -350,7 +350,8 @@ final class _Scanner {
     }
     while (true) {
       if (_peek() != _quote) _fail();
-      final String key = _decode()! as String;
+      final Object? key = _decode();
+      if (key is! String) _fail();
       _expect(_colon);
       _peek();
       onMember(key);
