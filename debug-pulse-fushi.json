@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-23T07:22:55Z",
+ "generatedAt": "2026-12-23T09:13:48Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "384c7fd393022614181cab651e005a9faca08cfd",
-  "seq": 39071
+  "sha": "436e17eb1eb139bc9d7b11f015a0f8bc3623b5a2",
+  "seq": 39131
  },
  "builds": [
   {
@@ -13,7 +13,7 @@
    "sha": "c07a997d4b290c96dbf6cd2a3845ce3a0b15f867",
    "unknown": false,
    "publishedAt": "2026-12-23T07:22:35Z",
-   "testflight": false,
+   "testflight": true,
    "baseSeq": 39049,
    "prs": [
     5498
@@ -116,9 +116,11 @@
   }
  ],
  "pending": {
-  "headSha": "384c7fd393022614181cab651e005a9faca08cfd",
-  "headSeq": 39071,
-  "prs": [],
+  "headSha": "436e17eb1eb139bc9d7b11f015a0f8bc3623b5a2",
+  "headSeq": 39131,
+  "prs": [
+   5514
+  ],
   "direct": [
    {
     "sha": "384c7fd393022614181cab651e005a9faca08cfd",
@@ -128,16 +130,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51295024262"
    },
    "windows": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51295023995"
    },
    "macos": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51295023995"
    },
    "ios": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51295023995"
    }
   }
  },
@@ -167,6 +173,15 @@
    "mergedAt": "2026-12-23T05:19:47Z",
    "additions": 23359,
    "deletions": 1306,
+   "labels": []
+  },
+  "5514": {
+   "number": 5514,
+   "title": "第四批集成：8 个 PR 按审查意见修完合入（字幕工作台、原盘归档、原速重听、站点验证等）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-23T09:12:35Z",
+   "additions": 40509,
+   "deletions": 2615,
    "labels": []
   }
  }
