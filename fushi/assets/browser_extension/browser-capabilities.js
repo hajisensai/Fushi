@@ -24,6 +24,22 @@
     };
   }
 
+  /** Firefox 侧边栏（sidebarAction / browser.sidebarAction）：有则返回该对象，否则 null。 */
+  function sidebarAction(api) {
+    var c = api || {};
+    if (c.sidebarAction && typeof c.sidebarAction.open === 'function') return c.sidebarAction;
+    if (typeof browser !== 'undefined' && browser && browser.sidebarAction && typeof browser.sidebarAction.open === 'function') {
+      return browser.sidebarAction;
+    }
+    return null;
+  }
+
+  /** 是否有 offscreen 文档 API（Firefox / Safari 没有，单词发音回落页面 <audio>）。 */
+  function hasOffscreen(api) {
+    var c = api || {};
+    return !!(c.offscreen && typeof c.offscreen.createDocument === 'function');
+  }
+
   /** 是否安卓（chrome.runtime.getPlatformInfo，不看 UA：桌面版网站模式会改 UA）。 */
   function isAndroid(api) {
     return new Promise(function (resolve) {
@@ -36,5 +52,5 @@
     });
   }
 
-  return { detect: detect, isAndroid: isAndroid };
+  return { detect: detect, sidebarAction: sidebarAction, hasOffscreen: hasOffscreen, isAndroid: isAndroid };
 });
