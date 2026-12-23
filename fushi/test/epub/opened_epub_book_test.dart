@@ -158,6 +158,19 @@ void main() {
     });
   });
 
+  test('chapterIndexContaining：首个含该句的章，跨过注音，找不到为 -1', () async {
+    write('c0.xhtml', chapter('むかしむかし'));
+    write('c1.xhtml', chapter('ある<ruby>所<rt>ところ</rt></ruby>にお爺さん'));
+    write('c2.xhtml', chapter('ある所にお爺さん'));
+    final OpenedEpubBook opened = OpenedEpubBook.openSync(
+      root: EpubExtractRoot(dir.path),
+      stored: null,
+      untitledTitle: 'u',
+    );
+    expect(await opened.chapterIndexContaining('ある所にお爺さん'), 1);
+    expect(await opened.chapterIndexContaining('どこにもない句'), -1);
+  });
+
   group('OpenedEpubBook.openSync', () {
     test('OPF 解析失败 → 按书行元数据懒建书，带封面、mediaType 与目录', () {
       write('OEBPS/c1.xhtml', chapter('第一章の本文'));

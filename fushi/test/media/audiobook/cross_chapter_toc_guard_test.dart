@@ -17,6 +17,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 
+import '../../helpers/source_guard.dart';
+
 void main() {
   group('SRT 跨章导航目标决策 (TODO-807)', () {
     test('反查到真实正文章（≠当前章、非目录）→ 返回该真实 index', () {
@@ -93,12 +95,23 @@ void main() {
       ).readAsStringSync();
     });
 
-    test('SRT 跨章经 _resolveSrtCueChapter 反查真实章 index', () {
-      expect(
-        src.contains('_resolveSrtCueChapter('),
-        isTrue,
-        reason: 'cue→章必须按 chapterHref/正文反查回真实 chapters index',
+    test('播放回调只查正文读回的映射，不逐句在全书正文里找章', () {
+      final String body = methodBody(
+        maskCommentsAndScriptLines(src),
+        '  void _onCueChanged() {',
       );
+      expect(body, contains('_audioCues.srtChapterOf(cue.sentenceIndex)'));
+      for (final String scan in <String>[
+        '_chapterIndexForText',
+        '_chapterIndexForCue',
+        'chapterPlainText',
+      ]) {
+        expect(
+          body,
+          isNot(contains(scan)),
+          reason: '没有映射的 cue 本来就不导航；逐句扫全书是白付几十毫秒',
+        );
+      }
     });
 
     test('SRT 跨章经纯决策 audiobookSrtCrossChapterTarget 收口（剔除目录/未命中）', () {

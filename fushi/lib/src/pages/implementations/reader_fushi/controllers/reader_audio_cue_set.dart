@@ -20,7 +20,7 @@ import 'package:fushi/src/reader/reader_audio_cue_offset_index.dart';
 ///   index。不按切章规则从 cue 重算：正文是「这本书按哪套章节生成」的唯一记录（旧书按
 ///   500 cue / 10 分钟生成，新书按内嵌章节标记 / 音频文件边界生成，见
 ///   [planCueChapters]），重算只会与其中一种对得上。配对进用户 EPUB 的 SRT 书正文里
-///   没有 cue span，映射为空，查询一律 null（跨章导航由页面按 chapterHref / 正文反查）。
+///   没有 cue span，映射为空，查询一律 null（页面据此不跨章，只高亮）。
 /// - **查词「音频坐标 → cue」预解码索引**（[cueForOffset]，查词卡顿 P2）：按播放器
 ///   cue 列表身份 + 章号自检失效。
 /// - **音频槽已落定**（[slotResolved]）：开书时有声书槽解析完一次即置真，

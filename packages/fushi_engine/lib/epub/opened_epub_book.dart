@@ -190,6 +190,18 @@ final class OpenedEpubBook {
         debugName: 'OpenedEpubBook.chapterImageSrcs',
       );
 
+  /// [needle] 首次出现在哪一章的 [EpubBook.chapterPlainText] 里（没有为 -1）。逐章读盘 +
+  /// 整章扫描，找不到时扫完全书，所以整段在后台 isolate。
+  Future<int> chapterIndexContaining(String needle) {
+    final EpubBook snapshot = book;
+    return runIsolateWithRoots(() {
+      for (int i = 0; i < snapshot.chapters.length; i++) {
+        if (snapshot.chapterPlainText(i).contains(needle)) return i;
+      }
+      return -1;
+    }, debugName: 'OpenedEpubBook.chapterIndexContaining');
+  }
+
   /// 后台 isolate 按当前口径（[kChapterCharCountCaliber]）重算每章字数，外加每章「读到
   /// 时还是在线书占位页」（正文含 [pendingChapterMarker]）的标记：占位章的计数只是
   /// 说明文字的字数，写回书行时不能盖掉书行里那一章的值（见 [persistChapterCharCounts]）。
