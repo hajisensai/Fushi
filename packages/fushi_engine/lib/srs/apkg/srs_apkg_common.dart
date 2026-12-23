@@ -113,6 +113,28 @@ final RegExp _staticRef = RegExp(
 /// 只配合「已知的文件名」用（[srsStaticMediaTokensIn] 的过滤、[srsRewriteMediaRefs] 的改名表）。
 final RegExp _staticToken = RegExp(r'''["'(]\s*([^"')\s]+)''');
 
+/// [_htmlMediaRef] 有没有可能命中：它要求 `src=` 或 `data=`（不分大小写），即某个「=」前面是 c 或 a。释义字段里全是
+/// `<span class=…>` 之类的标签，正则在每个「<」上都要试一遍、回溯到标签末尾，成千上万条笔记时占扫描的大头。
+bool _mayHaveMediaAttr(String html) {
+  for (int i = html.indexOf('='); i >= 0; i = html.indexOf('=', i + 1)) {
+    if (i == 0) continue;
+    final int before = html.codeUnitAt(i - 1) | 0x20;
+    if (before == 0x63 || before == 0x61) return true;
+  }
+  return false;
+}
+
+/// [html] 里标签属性的媒体引用（[_htmlMediaRef]）。
+Iterable<RegExpMatch> _htmlMediaRefs(String html) => _mayHaveMediaAttr(html)
+    ? _htmlMediaRef.allMatches(html)
+    : const <RegExpMatch>[];
+
+/// 把 [html] 里标签属性的媒体引用逐个换掉。
+String _replaceHtmlMediaRefs(String html, String Function(Match m) replace) =>
+    _mayHaveMediaAttr(html)
+    ? html.replaceAllMapped(_htmlMediaRef, replace)
+    : html;
+
 bool _isRemote(String name) => name.contains('://') || name.startsWith('data:');
 
 String _unescape(String s) {
@@ -138,7 +160,7 @@ Set<String> srsMediaRefsIn(String html, {bool includeStatic = false}) {
     return <String>{};
   }
   final Set<String> out = <String>{};
-  for (final RegExpMatch m in _htmlMediaRef.allMatches(html)) {
+  for (final RegExpMatch m in _htmlMediaRefs(html)) {
     final String raw = m.group(1) ?? m.group(2) ?? m.group(3) ?? '';
     if (raw.isEmpty || _isRemote(raw)) continue;
     out.add(_unescape(raw));
@@ -183,7 +205,7 @@ Set<String> srsStaticMediaTokensIn(
         '${whole.substring(at + raw.length)}';
   }
 
-  String out = html.replaceAllMapped(_htmlMediaRef, (Match mm) {
+  String out = _replaceHtmlMediaRefs(html, (Match mm) {
     final RegExpMatch m = mm as RegExpMatch;
     final int g = m.group(1) != null ? 1 : (m.group(2) != null ? 2 : 3);
     return mark(m, g);
@@ -212,7 +234,7 @@ String srsRewriteMediaRefs(
     return whole.substring(0, at) + to + whole.substring(at + raw.length);
   }
 
-  String out = html.replaceAllMapped(_htmlMediaRef, (Match mm) {
+  String out = _replaceHtmlMediaRefs(html, (Match mm) {
     final RegExpMatch m = mm as RegExpMatch;
     final int g = m.group(1) != null ? 1 : (m.group(2) != null ? 2 : 3);
     return rewriteGroup(m, g);
