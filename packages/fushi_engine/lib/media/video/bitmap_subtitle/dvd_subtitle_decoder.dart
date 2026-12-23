@@ -23,7 +23,6 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart';
-import 'package:image/image.dart' as img;
 
 import 'package:fushi_engine/media/video/bitmap_subtitle/bitmap_subtitle_cue.dart';
 import 'package:fushi_engine/media/video/bitmap_subtitle/mpegts_subtitle_demuxer.dart';
@@ -130,8 +129,6 @@ class DvdSubtitleCue implements BitmapSubtitleCue {
     bottomFieldOffset: _bottomFieldOffset,
   );
 
-  img.Image _renderCanvas(int padding) => _render(padding).toImage();
-
   BitmapSubtitleImage _render(int padding) => composeBitmapSubtitleRgba(
     bounds: area,
     padding: padding,
@@ -152,8 +149,15 @@ class DvdSubtitleCue implements BitmapSubtitleCue {
   BitmapSubtitleImage renderRgba({int padding = 16}) => _render(padding);
 
   @override
-  Uint8List renderPng({int padding = 16}) =>
-      img.encodePng(_renderCanvas(padding));
+  Uint8List renderPng({int padding = 16}) {
+    final BitmapSubtitleImage image = _render(padding);
+    return FushiComputeImage.instance.rawToPng(
+      image.rgba,
+      width: image.width,
+      height: image.height,
+      channels: 4,
+    )!;
+  }
 }
 
 /// 把一整轨 SPU 包解成 cue（按包顺序；坏包跳过）。

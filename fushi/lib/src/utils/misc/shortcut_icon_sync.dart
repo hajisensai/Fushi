@@ -6,8 +6,9 @@ import 'package:crypto/crypto.dart' show sha1;
 import 'package:flutter/foundation.dart' show Uint8List, debugPrint;
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:path/path.dart' as p;
+import 'package:fushi_compute/fushi_compute.dart'
+    show FfcDecodedImage, FfcInterpolation, FushiComputeImage;
 import 'package:fushi_platform/fushi_channels.dart';
-import 'package:image/image.dart' as img;
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
@@ -35,32 +36,36 @@ const List<int> kShortcutIcoSizes = <int>[16, 32, 48, 256];
 ///
 /// 解码失败返回 null（调用方据此降级，不写文件、不调 channel）。
 Uint8List? buildMultiSizeIco(Uint8List sourceBytes) {
-  img.Image? decoded;
-  try {
-    decoded = img.decodeImage(sourceBytes);
-  } catch (_) {
-    // image 库对部分畸形字节会 throw（而非返回 null），统一降级为不可解码。
-    return null;
-  }
+  final FushiComputeImage ops = FushiComputeImage.instance;
+  final FfcDecodedImage? decoded = ops.decode(sourceBytes);
   if (decoded == null) {
     return null;
   }
-  // 每个尺寸 copyResize 后 PNG 压缩（Vista+ 的 .ico 支持 PNG 帧）。手写 ICO 容器
-  // （ICONDIR 头 + 16 字节目录项 + 帧数据），避免引 image 库未导出的 IcoEncoder
-  // 内部文件（implementation_imports lint）。等价于 IcoEncoder().encodeImages。
-  final List<Uint8List> frames = <Uint8List>[
-    for (final int size in kShortcutIcoSizes)
-      Uint8List.fromList(
-        img.encodePng(
-          img.copyResize(
-            decoded,
-            width: size,
-            height: size,
-            interpolation: img.Interpolation.average,
-          ),
-        ),
-      ),
-  ];
+  // 每个尺寸在 Rust 侧按面积平均缩放后直接编成 PNG 帧（Vista+ 的 .ico 支持 PNG 帧）。
+  // 手写 ICO 容器（ICONDIR 头 + 16 字节目录项 + 帧数据）。
+  final List<Uint8List> frames = <Uint8List>[];
+  for (final int size in kShortcutIcoSizes) {
+    final Uint8List pixels = ops.resize(
+      decoded.pixels,
+      stride: decoded.width * decoded.channels,
+      channels: decoded.channels,
+      cropX: 0,
+      cropY: 0,
+      cropWidth: decoded.width,
+      cropHeight: decoded.height,
+      dstWidth: size,
+      dstHeight: size,
+      interpolation: FfcInterpolation.average,
+    );
+    final Uint8List? png = ops.rawToPng(
+      pixels,
+      width: size,
+      height: size,
+      channels: decoded.channels,
+    );
+    if (png == null) return null;
+    frames.add(png);
+  }
 
   const int kHeaderSize = 6;
   const int kEntrySize = 16;
