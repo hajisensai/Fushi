@@ -386,6 +386,9 @@ Future<_LandOutcome> _landEntry(
       updatedAt: entry.updatedAt,
     );
     return const _LandApplied();
+  } on NativeLibraryUnavailableError {
+    // 原生库是硬依赖：装载失败不是「这一部没落成」，原样上抛。
+    rethrow;
   } catch (e, stack) {
     return _LandFailed(e, stack);
   }

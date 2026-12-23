@@ -224,6 +224,9 @@ class MediaServerMetadataSync {
   }) async {
     try {
       await _sync(browser, work, leaves, membership);
+    } on NativeLibraryUnavailableError {
+      // 原生库是硬依赖：装载失败不是「这部作品同步失败」，原样上抛。
+      rethrow;
     } on Object catch (error, stack) {
       ErrorLogService.instance.log('MediaServerMetadataSync', error, stack);
     }
