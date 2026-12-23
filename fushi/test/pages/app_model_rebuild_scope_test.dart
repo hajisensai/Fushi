@@ -9,7 +9,6 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Batch, Value;
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart' show debugOnRebuildDirtyWidget;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -244,6 +243,15 @@ void main() {
   Future<void> replaceSnapshot() =>
       prefs.refreshFromDb(PrefsSnapshotCause.profileSwitch);
 
+  /// 重新开库：偏好仓库换了一代，值全都一样。画着旧一代的页面也要重建。
+  Future<void> reopenPrefs() async {
+    prefs = PreferencesRepository(db);
+    await prefs.loadFromDb();
+    appModel
+      ..wirePreferencesForTesting(prefs)
+      ..notifyListeners();
+  }
+
   Future<void> expectEachRebuilds(
     WidgetTester tester,
     Type page,
@@ -313,6 +321,7 @@ void main() {
       ),
       '功能模块': () => appModel.setModuleEnabled(ModuleId.services, false),
       '切换配置': replaceSnapshot,
+      '重新开库': reopenPrefs,
     });
     await unmount(tester);
   });

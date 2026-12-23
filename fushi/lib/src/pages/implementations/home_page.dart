@@ -484,15 +484,12 @@ class HomePage extends BasePage {
 }
 
 /// 外壳画的只有导航（模块开关与顺序、方向、文字、形态）；各 tab 的内容自己订阅。
+/// 关库由 initState 挂的 `databaseCloseNotifier` 单独触发重建，不在这里看。
 ///
 /// 刮削配置指纹：视频库 / 浏览拿到的刮削控制器与发现控制器按它换代
 /// （`_videoSourceScrapeController`、`_productionVideoDiscoveryController`），由这里重建时下发。
-final AppModelScope _homeShellScope = AppModelScope.select((
-  AppModel model,
-  PreferencesRepository prefs,
-) {
-  if (!model.isDatabaseOpen) return null;
-  return (
+final AppModelScope _homeShellScope = AppModelScope.select(
+  (AppModel model, PreferencesRepository prefs) => (
     model.moduleVisibility,
     prefs.reverseNavigationBar,
     prefs.navBarLabelsVisible,
@@ -502,8 +499,8 @@ final AppModelScope _homeShellScope = AppModelScope.select((
       prefs,
       uiLocaleTag: kFallbackVideoMetadataLocale,
     ).runtimeFingerprint,
-  );
-});
+  ),
+);
 
 class _HomePageState extends BasePageState<HomePage>
     with WidgetsBindingObserver {
