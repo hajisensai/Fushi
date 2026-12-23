@@ -484,7 +484,7 @@ void test_unsupported(const std::string& out_dir) {
 void test_yomitan(const std::string& out_dir) {
   const std::string dir = import_yomitan(
       "headword_yomi",
-      {{"index.json", R"({"title":"Yomi","format":3,"revision":"1"})"},
+      {{"index.json", R"({"title":"Yomi","format":3,"revision":"1","author":"A & B","description":"one\ntwo <x>"})"},
        {"term_bank_1.json", R"J([
          ["生","なま","","",0,["raw"],1,""],
          ["生","き","","",0,["pure"],2,""],
@@ -504,6 +504,8 @@ void test_yomitan(const std::string& out_dir) {
   if (dir.empty()) return;
   const std::string imported = read_all(index_path(dir));
   expect(imported.size() > 64, "yomitan import writes headwords.index");
+  expect(read_all(dir + "/description.html") == "<p>one<br>two &lt;x&gt;</p><p>A &amp; B</p><p>1</p>",
+         "yomitan description.html from index.json: [" + read_all(dir + "/description.html") + "]");
   fs::remove(fs::u8path(index_path(dir)));
   {
     DictionaryQuery q;
@@ -840,13 +842,16 @@ void test_description(const std::string& browse_dir, const std::string& hide_dir
   expect(read_all(hide_dir + "/description.html") == kDescriptionHtml,
          "description.html: one level of XML entities decoded, unknown ones kept: [" +
              read_all(hide_dir + "/description.html") + "]");
-  expect(!fs::exists(fs::u8path(browse_dir + "/description.html")), "no Description -> no description.html");
+  expect(fs::exists(fs::u8path(browse_dir + "/description.html")) && read_all(browse_dir + "/description.html").empty(),
+         "no Description -> empty description.html (imported, nothing to say)");
   DictionaryQuery q;
   q.add_term_dict(browse_dir);
   q.add_term_dict(hide_dir);
   HeadwordBrowser b(q);
   expect(b.description("Hide") == kDescriptionHtml, "engine reads description.html");
-  expect(!b.description("Browse").has_value(), "no description");
+  expect(b.description("Browse") == std::string(), "no description");
+  fs::remove(fs::u8path(browse_dir + "/description.html"));
+  expect(!b.description("Browse").has_value(), "imported before descriptions were kept");
   expect(!b.description("Nope").has_value(), "unknown dict has no description");
 
   // MdxBuilder 的占位说明当没有。
@@ -855,7 +860,7 @@ void test_description(const std::string& browse_dir, const std::string& hide_dir
       "Placeholder", {{"a", "a"}}, out,
       " Description=\"&lt;font size=5 color=red&gt;Paste the description of this product in HTML source code "
       "format here&lt;/font&gt;\"");
-  expect(!dir.empty() && !fs::exists(fs::u8path(dir + "/description.html")), "placeholder description dropped");
+  expect(!dir.empty() && read_all(dir + "/description.html").empty(), "placeholder description dropped");
 }
 
 void test_ffi_batch2(const std::string& hide_dir) {

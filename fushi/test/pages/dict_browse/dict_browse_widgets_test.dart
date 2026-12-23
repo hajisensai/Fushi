@@ -1101,6 +1101,43 @@ void main() {
     expect(find.text('表39'), findsOneWidget);
   });
 
+  testWidgets('「关于」：没有简介的不列；开始保留简介之前导入的提示重新导入', (WidgetTester tester) async {
+    Future<void> show(Map<String, String> descriptions) async {
+      final DictBrowseController c = DictBrowseController(
+        engine: FakeDictBrowseEngine(<String, List<String>>{
+          'DAIJIRIN': <String>['きか'],
+        }, descriptions: descriptions),
+        groupOf: (_) => _group,
+        hiddenPrefixesOf: (_) => const <String>[],
+      );
+      addTearDown(c.dispose);
+      await c.refreshGroup();
+      await tester.pumpWidget(
+        _app(
+          DictBrowseIndexPane(
+            key: UniqueKey(),
+            controller: c,
+            onOpenHeadword: (String d, HeadwordRow r) {},
+            onOpenSpecial: (String d, SpecialKeyPage p) {},
+            onOpenAbout: (_) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    final Finder about = find.byKey(
+      const ValueKey<String>('dict_browse_about'),
+    );
+    await show(const <String, String>{'DAIJIRIN': ''});
+    expect(about, findsNothing);
+    await show(const <String, String>{'DAIJIRIN': '<p>x</p>'});
+    expect(about, findsOneWidget);
+    expect(find.text(t.dict_browse_about_reimport), findsNothing);
+    await show(const <String, String>{});
+    expect(find.text(t.dict_browse_about_reimport), findsOneWidget);
+  });
+
   testWidgets('记住上次的匹配方式：每一档都存得住', (WidgetTester tester) async {
     final PreferencesRepository prefs = await openMemoryPrefs(tester: tester);
     expect(prefs.dictBrowseMatchMode, HeadwordMatch.prefix);

@@ -999,7 +999,9 @@ class DictBrowseController extends ChangeNotifier {
     try {
       records = switch (location.kind) {
         DictBrowseArticleKind.about => <String>[
-          if (await engine.description(dictionary) case final String html) html,
+          if (await engine.description(dictionary) case final String html
+              when html.isNotEmpty)
+            html,
         ],
         _ => await engine.records(
           dictionary,

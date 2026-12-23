@@ -23,6 +23,15 @@ struct Index {
   std::optional<std::string> targetLanguage;
 };
 
+// index.json 里给人看的那几项。单独一个结构：[Index] 会原样写回词典目录，这些不该跟着进去。
+struct IndexAbout {
+  std::string description;
+  std::string author;
+  std::string attribution;
+  std::string url;
+  std::string revision;
+};
+
 struct Term {
   std::string_view expression;
   std::string_view reading;

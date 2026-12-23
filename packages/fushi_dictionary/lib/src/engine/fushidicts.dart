@@ -847,8 +847,9 @@ abstract final class FushiDicts {
     String? reading,
   }) => _content<List<String>>(_CmdHeadwordRecords(dictionary, key, reading));
 
-  /// 「关于」：导入时从 MDX 头部 Description 写出的 `description.html`（HTML）。存量
-  /// 词典、非 MDX、头部没有 Description 时为 null（spec §3.8：存量的要重新导入才有）。
+  /// 「关于」：导入时从 MDX 头部 Description / Yomitan `index.json` 写出的
+  /// `description.html`（HTML）。空串 = 词典本来就没有简介；null = 不认识这本，或它是
+  /// 开始保留简介之前导入的（spec §3.8：重新导入才有）。
   static Future<String?> headwordDescription(String dictionary) =>
       _content<String?>(_CmdHeadwordDescription(dictionary));
 

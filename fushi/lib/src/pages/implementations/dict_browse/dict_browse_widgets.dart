@@ -833,15 +833,18 @@ class _DictBrowseIndexPaneState extends State<DictBrowseIndexPane>
           : null,
       onTap: () => widget.onOpenSpecial(dict, g.pages.first),
     );
-    children.add(const SizedBox(height: 8));
-    children.add(
-      DictBrowseRowTile(
-        key: const ValueKey<String>('dict_browse_about'),
-        label: t.dict_browse_about,
-        subtitle: c.description == null ? t.dict_browse_about_reimport : null,
-        onTap: () => widget.onOpenAbout(dict),
-      ),
-    );
+    // 空串 = 导入过、本来就没有简介，不列这一行；null = 老版本导入的，重新导入后才有。
+    if (c.description?.isEmpty != true) {
+      children.add(const SizedBox(height: 8));
+      children.add(
+        DictBrowseRowTile(
+          key: const ValueKey<String>('dict_browse_about'),
+          label: t.dict_browse_about,
+          subtitle: c.description == null ? t.dict_browse_about_reimport : null,
+          onTap: () => widget.onOpenAbout(dict),
+        ),
+      );
+    }
     children.add(const SizedBox(height: 16));
     return Stack(
       children: <Widget>[

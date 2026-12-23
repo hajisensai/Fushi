@@ -2565,6 +2565,11 @@
             "required": true
           },
           {
+            "name": "reading",
+            "type": "string",
+            "description": "Reading returned with the headword, to pick one of several entries spelled the same. Omit for all of them."
+          },
+          {
             "name": "maxChars",
             "type": "integer",
             "description": "Cap on returned text, all records together (default 4000, max 50000)."
@@ -2572,7 +2577,7 @@
           {
             "name": "html",
             "type": "boolean",
-            "description": "Also return each record's raw HTML (not truncated)."
+            "description": "Also return each record's raw content, HTML or structured-content JSON (not truncated)."
           }
         ]
       },
@@ -2587,13 +2592,17 @@
             "type": "string",
             "description": "Exact headword key as returned by dictionary.headwords.search."
           },
+          "reading": {
+            "type": "string",
+            "description": "Reading returned with the headword, to pick one of several entries spelled the same. Omit for all of them."
+          },
           "maxChars": {
             "type": "integer",
             "description": "Cap on returned text, all records together (default 4000, max 50000)."
           },
           "html": {
             "type": "boolean",
-            "description": "Also return each record's raw HTML (not truncated)."
+            "description": "Also return each record's raw content, HTML or structured-content JSON (not truncated)."
           }
         },
         "required": [
@@ -2620,12 +2629,13 @@
           {
             "name": "match",
             "type": "string",
-            "description": "prefix (default): headwords starting with the query; exact: headwords equal to it. suffix / contains are reserved and currently return no rows.",
+            "description": "prefix (default): headwords starting with the query; exact: headwords equal to it; suffix: ending with it; contains: containing it; pattern: the whole headword matches, where * is any run of characters and ? is one character. A query containing * is always matched as a pattern.",
             "enum": [
               "prefix",
               "exact",
               "suffix",
-              "contains"
+              "contains",
+              "pattern"
             ]
           },
           {
@@ -2649,12 +2659,13 @@
           },
           "match": {
             "type": "string",
-            "description": "prefix (default): headwords starting with the query; exact: headwords equal to it. suffix / contains are reserved and currently return no rows.",
+            "description": "prefix (default): headwords starting with the query; exact: headwords equal to it; suffix: ending with it; contains: containing it; pattern: the whole headword matches, where * is any run of characters and ? is one character. A query containing * is always matched as a pattern.",
             "enum": [
               "prefix",
               "exact",
               "suffix",
-              "contains"
+              "contains",
+              "pattern"
             ]
           },
           "dictionaries": {

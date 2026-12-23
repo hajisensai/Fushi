@@ -1016,12 +1016,12 @@ bool write_index(const std::string& path, std::ofstream& blobs, std::vector<std:
 }
 
 // 「关于」（spec docs/specs/2026-12-10-mdx-browse-mode.md §3.8）：MDX 头部 Description（已解开
-// 一层 XML 实体的 HTML）写成词典目录里的 description.html；没有就删掉旧的（同目录重导）。
-// 源 .mdx 导入后不保留，这是唯一能拿到它的时机。写失败不让导入失败（只是没有「关于」）。
+// 一层 XML 实体的 HTML）、Yomitan index.json 里的简介写成词典目录里的 description.html。
+// 源文件导入后不保留，这是唯一能拿到它的时机。没有简介也写一个空文件：没有这个文件的只有老版本
+// 导入的词典，界面据此区分「本来就没有」与「重新导入后可见」。写失败不让导入失败。
 void write_description(const std::string& path, const std::string& description) {
   const std::string file = path + "/" + std::string(kDescriptionFile);
   (void)memory::remove_file(file);
-  if (description.empty()) return;
   std::ofstream out(fushi::fs_path(file), std::ios::binary | std::ios::trunc);
   out.write(description.data(), static_cast<std::streamsize>(description.size()));
   if (!out.good()) {
@@ -1029,6 +1029,36 @@ void write_description(const std::string& path, const std::string& description) 
     (void)memory::remove_file(file);
     FUSHI_LOGW("description.html: write failed, skipped");
   }
+}
+
+// 纯文本 → HTML：简介与署名里的换行是排版，保留。
+std::string about_html(const std::string& index_json) {
+  IndexAbout about;
+  constexpr glz::opts opts{.error_on_unknown_keys = false, .error_on_missing_keys = false};
+  if (glz::read<opts>(about, index_json)) return {};
+  std::string out;
+  const auto line = [&](std::string_view prefix, std::string_view text) {
+    if (text.empty()) return;
+    out += "<p>";
+    out += prefix;
+    for (const char c : text) {
+      switch (c) {
+        case '&': out += "&amp;"; break;
+        case '<': out += "&lt;"; break;
+        case '>': out += "&gt;"; break;
+        case '\n': out += "<br>"; break;
+        case '\r': break;
+        default: out += c;
+      }
+    }
+    out += "</p>";
+  };
+  line("", about.description);
+  line("", about.author);
+  if (about.attribution != about.author) line("", about.attribution);
+  line("", about.url);
+  if (!out.empty()) line("", about.revision);
+  return out;
 }
 
 // 简单词典导入的 headwords.index（spec docs/specs/2026-12-10-mdx-browse-mode.md §3.7）。
@@ -2402,6 +2432,7 @@ ImportResult import_yomitan(Zip& zip, const std::string& output_dir, bool low_ra
     // Windows 上还开着写的文件不能映射。
     blobs.close();
     write_headword_index(path);
+    write_description(path, about_html(index_content));
   } catch (const std::exception& e) {
     result.success = false;
     result.errors.emplace_back(e.what());
@@ -2491,6 +2522,7 @@ SimpleDictSink open_simple_dict(const std::string& title, const std::string& out
     }
   }
 
+  write_description(sink.path, {});  // 带简介的格式（MDX）随后写上自己的
   sink.blobs.open(fushi::fs_path(sink.path + "/blobs.bin"), std::ios::binary);
   setup_stream_exceptions(sink.blobs);
   return sink;
