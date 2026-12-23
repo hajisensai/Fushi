@@ -14,7 +14,7 @@ import 'package:fushi_engine/sync/sync_audiobook_playback.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
-/// 有声书包的安装是一次整套切换（BUG-6282，拍板 pr5408）：
+/// 有声书包的安装是一次整套切换（BUG-6374，拍板 pr5408）：
 ///
 /// - 新的一套没有全部就绪之前，本机那一套（行、cue、每个文件的字节）原样不动——同名
 ///   文件也不例外；任何一步失败都不会留下新旧混用的书。

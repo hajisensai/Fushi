@@ -78,14 +78,14 @@ const String kPeerPushPresentSinceHeader = 'X-Fushi-Present-Since';
 
 /// 资产包 `PUT`（目前是 `/api/library/audiobooks/<identity>`）成功后的**响应头**：host
 /// 导入后这一项的内容版本（与清单的 [RemoteAudiobookInfo.contentRevision] 同值，ASCII）。
-/// 推送方据此当场记下「两端对齐」，不必推完再拉一次清单（BUG-6282）。新 header，无改名前
+/// 推送方据此当场记下「两端对齐」，不必推完再拉一次清单（BUG-6374）。新 header，无改名前
 /// 旧名；旧 host 不回 = null，推送方退回读清单。
 const String kAssetContentRevisionHeader = 'X-Fushi-Content-Revision';
 
 /// 推送有声书更新的前提：host 上这本书此刻仍是推送方判定时看到的那一版（值是
 /// [RemoteAudiobookInfo.contentRevision]，`none` = host 没有这本，见
 /// `AudiobookExpectedContent`）。不是了就回 412、什么都不改——推送方判「只有我改过」
-/// 之后 host 又改了，直接导入会丢掉 host 那次改动（BUG-6282）。不带 = 不设前提。
+/// 之后 host 又改了，直接导入会丢掉 host 那次改动（BUG-6374）。不带 = 不设前提。
 const String kExpectedContentRevisionHeader = 'X-Fushi-Expected-Revision';
 
 // ── 视频 / 字幕 push 的元数据 header ─────────────────────────────────────────
@@ -373,7 +373,7 @@ class RemoteAudiobookInfo {
 
   /// host 上这本 EPUB 有声书的**内容指纹**（`audiobookContentFingerprint`）：两台设备上
   /// 同一份内容算出同一个值；[contentRevision] 含 host 自己的路径与修改时刻，只能跟
-  /// host 自己上一次的值比。client 在内容版本说不清谁改过时拿它与本机的比（BUG-6282）。
+  /// host 自己上一次的值比。client 在内容版本说不清谁改过时拿它与本机的比（BUG-6374）。
   /// null = 旧 host 不下发 / 独立字幕书（未知）。
   final String? contentFingerprint;
 
@@ -383,7 +383,7 @@ class RemoteAudiobookInfo {
   /// 或旧 host：照旧原样交换。
   final List<int>? fileDurationsMs;
 
-  /// host 上这本有声书此刻正装在 host 自己的播放器里（BUG-6282）：推送更新会被拒收
+  /// host 上这本有声书此刻正装在 host 自己的播放器里（BUG-6374）：推送更新会被拒收
   /// （HTTP 423），client 这一轮不推。只在 true 时写键；旧 host 不带 = false。
   final bool inUse;
 

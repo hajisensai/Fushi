@@ -1102,7 +1102,7 @@ class SyncOrchestrator {
   final SyncAudiobookPullTasks? audiobookPullTasks;
 
   /// sweep 拉有声书覆盖本机这份之前问「这本书在不在播放器里」的端口
-  /// （[SyncAudiobookPlayback]，BUG-6282）：在播的这一轮不拉，下一轮再拉。null = 没有
+  /// （[SyncAudiobookPlayback]，BUG-6374）：在播的这一轮不拉，下一轮再拉。null = 没有
   /// 在播的书（测试 / 无界面宿主）。
   final SyncAudiobookPlayback? audiobookPlayback;
 

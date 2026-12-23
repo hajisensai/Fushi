@@ -714,7 +714,7 @@ void main() {
       },
     );
 
-    // BUG-6282：渲染期间后台同步把 host 的新版本拉了下来。
+    // BUG-6374：渲染期间后台同步把 host 的新版本拉了下来。
     group('渲染期间被同步拉取', () {
       Future<List<String>> land(
         FushiDatabase into,

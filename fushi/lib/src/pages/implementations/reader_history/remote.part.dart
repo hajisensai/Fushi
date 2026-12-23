@@ -315,7 +315,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
           stored: storedRevisions,
           sourceId: revisionSource,
         ),
-        // 同步 sweep 判出两端都改过的有声书：菜单多一项「保留本机这份」（BUG-6282）。
+        // 同步 sweep 判出两端都改过的有声书：菜单多一项「保留本机这份」（BUG-6374）。
         audiobookConflicts: <String, String>{
           for (final String key in remoteAudiobookConflictKeys(
             bookRefetch: bookRefetchIds,
@@ -1611,7 +1611,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
           audioDatabaseRoot: _audiobookDatabaseRoot(),
           bookKeyOverride: localBookKey,
           // 「下载更新」/「重新下载」是用户自己点的：本机这本正在播的话，等新文件整套
-          // 就绪再停下、换过去（BUG-6282）。首次下载时本机没有这本，空操作。
+          // 就绪再停下、换过去（BUG-6374）。首次下载时本机没有这本，空操作。
           stopPlayback: true,
         );
       }
@@ -1757,7 +1757,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
       _shouldLoadRemoteBooks &&
       (_lastRemoteState?.audiobookUpdates.contains(key) ?? false);
 
-  /// 本机这本 EPUB 有声书（本机 bookKey）处在同步 sweep 判出的冲突里（BUG-6282）。
+  /// 本机这本 EPUB 有声书（本机 bookKey）处在同步 sweep 判出的冲突里（BUG-6374）。
   bool _remoteAudiobookInConflict(String bookKey) =>
       _shouldLoadRemoteBooks &&
       (_lastRemoteState?.audiobookConflicts.containsKey(
@@ -1789,7 +1789,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
 
   /// 书卡 / 纯字幕书详情里「从对端更新字幕」「重新下载有声书」两项。[updateAvailable]
   /// （host 上下载之后换过内容）时重新下载那项改叫「下载更新」、换下载图标、排第一。
-  /// [keepLocal] 非 null（同步判出冲突，BUG-6282）时再加「保留本机这份」，排在「下载
+  /// [keepLocal] 非 null（同步判出冲突，BUG-6374）时再加「保留本机这份」，排在「下载
   /// 更新」之后：两项就是冲突的两个解法。
   List<DialogAction> _remoteRefetchActions({
     required bool updateAvailable,

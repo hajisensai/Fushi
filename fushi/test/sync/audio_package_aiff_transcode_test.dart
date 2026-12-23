@@ -143,7 +143,7 @@ void main() {
   );
 
   test(
-    'BUG-6282: content fingerprint survives the AIFF → FLAC conversion',
+    'BUG-6374: content fingerprint survives the AIFF → FLAC conversion',
     () async {
       // 发送端：两轨（一条 AIFF），每轨一句 cue。
       final File package = await () async {

@@ -2,9 +2,9 @@
 /// 那份推给 host 之后，记下 host 的 `contentRevision`（[RemoteAudiobookRevisionRecord.revision]）
 /// 和本机此刻的内容版本（[RemoteAudiobookRevisionRecord.localRevision]）。之后：
 /// - host 清单里的版本不同 = host 上换过音频 / 字幕：书架提示「有更新」，同步 sweep
-///   在本机没改过时自动拉（BUG-6282）；
+///   在本机没改过时自动拉（BUG-6374）；
 /// - 本机的版本不同 = 本机换过（例如有声书制作台补做了几章）：同步 sweep 在 host
-///   没改过时自动推（BUG-6282）；
+///   没改过时自动推（BUG-6374）；
 /// - 两边都改过 = 冲突，两边都不动，交用户。判定只在 [decideRemoteAudiobookUpdate]。
 ///
 /// 冲突本身也记在同一条记录里（[RemoteAudiobookRevisionRecord.conflictRevision]）：书架
@@ -17,7 +17,7 @@
 /// （[remoteAudiobookRevisionKeyForBook] / [remoteAudiobookRevisionKeyForSrt]）。
 /// 一本书对**每个来源**（每台配对过的 host）各有一条记录（[RemoteAudiobookRevisionTable]）：
 /// 对齐点是「本机与那一台」之间的事实，跟甲同步不能改写跟乙的对齐点，否则换着连两台 host
-/// 时每次都丢掉另一台的对齐点，分不清是谁改过（BUG-6282）。
+/// 时每次都丢掉另一台的对齐点，分不清是谁改过（BUG-6374）。
 /// 读写见 `remote_audiobook_revision_store.dart`；本文件只放纯函数。
 library;
 

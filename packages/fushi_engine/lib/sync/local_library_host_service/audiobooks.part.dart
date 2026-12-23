@@ -59,7 +59,7 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
         audiobook: rows.audiobooksRow,
         srtBook: srt,
       );
-      // 跨设备可比的内容指纹（BUG-6282），只有 EPUB 有声书有（自动 sweep 只管它们）。
+      // 跨设备可比的内容指纹（BUG-6374），只有 EPUB 有声书有（自动 sweep 只管它们）。
       final AudiobookRow? audiobookRow = rows.audiobooksRow;
       final String? fingerprint = audiobookRow == null
           ? null
