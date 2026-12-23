@@ -28,6 +28,7 @@ import '../test_flow/dist_plan.dart' show DistPlatform;
 import '../test_flow/heavy_budget.dart' show HeavyBudgetShare;
 import 'sched_cloud_box.dart';
 import 'sched_batch_logs.dart' show SchedBatchLogs;
+import 'sched_exes.dart' show schedExesOf;
 import 'sched_remote.dart';
 import 'sched_remote_claims.dart';
 import 'sched_remote_ssh.dart';
@@ -40,6 +41,16 @@ const String kSchedCloudConfigName = 'cloud.local.json';
 
 String schedCloudConfigPath(String workersConfig) =>
     '${File(workersConfig).parent.path}/$kSchedCloudConfigName';
+
+/// The host executables of a machine that tool/cloud_units/setup.sh set up
+/// (measured 2026-12-23): what is planned with until one has answered.
+const Set<String> kSchedCloudExpects = <String>{
+  'chrome',
+  'dbus-daemon',
+  'ffmpeg',
+  'node',
+  'python',
+};
 
 /// A node that has to be asked for before it is there.
 abstract interface class SchedWakeable {
@@ -709,8 +720,13 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
   @override
   DistPlatform get platform => _any.platform;
 
+  /// What the machine that is up says it has. Before one is, what the last
+  /// one of its kind will have ([kSchedCloudExpects]): otherwise a suite that
+  /// needs any of it would be told that no machine can ever run it, or land on
+  /// the owner's machine, while one is on its way.
   @override
-  Set<String> get capabilities => const <String>{};
+  Set<String> get capabilities =>
+      schedExesOf(link.up?.hello['exes']) ?? kSchedCloudExpects;
 
   @override
   int get slots => 1;

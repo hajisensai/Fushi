@@ -210,7 +210,9 @@ void main() {
       int beat = 1,
       DateTime? at,
       String boot = '0123456789abcdef',
+      Map<String, String> hello = const <String, String>{},
     }) => CloudOut(
+      hello: hello,
       boot: boot,
       beat: beat,
       atMs: (at ?? DateTime.now()).millisecondsSinceEpoch,
@@ -224,6 +226,25 @@ void main() {
       final r = await call(l, 'true');
       expect(r.code, 255);
       expect(r.err, contains('not been heard of'));
+    });
+
+    test('机器没来先按装好的样子排，来了以它自己报的为准', () async {
+      final CloudLink l = link();
+      final CloudSchedRemote node = CloudSchedRemote(
+        link: l,
+        make: (DistWorkerConfig _) => throw StateError('no machine'),
+        forget: (DistWorkerConfig _) {},
+        wake: () async => null,
+        record: File('${tmp.path}/asked.json'),
+        changed: () => DateTime(2026),
+      );
+      expect(node.capabilities, containsAll(<String>['node', 'chrome']));
+      await say(
+        end('cloud'),
+        machine(hello: <String, String>{'exes': 'node,python'}),
+      );
+      await l.look();
+      expect(node.capabilities, <String>{'node', 'python'});
     });
 
     test('换了一台机器，上一台的步骤按断线结束', () async {
