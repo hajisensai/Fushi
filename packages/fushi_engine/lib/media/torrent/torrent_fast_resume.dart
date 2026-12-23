@@ -80,8 +80,9 @@ Uint8List? rebaseFastResumeSavePath(
 /// 调用方必须保证引擎没有开着这个目录（否则引擎之后的落盘会把旧路径写回来）。
 Future<FastResumeRebase> rebaseFastResumeDirectory(
   String resumeDirectory,
-  String Function(String savePath) rebase,
-) async {
+  String Function(String savePath) rebase, {
+  Future<void> Function(File file, Uint8List originalBytes)? beforeWrite,
+}) async {
   final Directory dir = Directory(resumeDirectory);
   if (!dir.existsSync()) return const FastResumeRebase._(<_FastResumeFile>[]);
   final List<_FastResumeFile> pending = <_FastResumeFile>[];
@@ -98,6 +99,9 @@ Future<FastResumeRebase> rebaseFastResumeDirectory(
   final List<_FastResumeFile> written = <_FastResumeFile>[];
   try {
     for (final _FastResumeFile file in pending) {
+      if (beforeWrite != null) {
+        await beforeWrite(file.file, file.original);
+      }
       _replaceFileBytes(file.file, file.rebased);
       written.add(file);
     }
