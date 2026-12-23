@@ -11,6 +11,7 @@ import 'card_source_link.dart';
 import 'fushi_field_role.dart';
 import 'lapis_note_type.dart';
 import 'anki_note_composer.dart';
+import 'main_definition_swap.dart';
 import 'mining_field_mappings.dart';
 import 'mining_request_overrides.dart';
 
@@ -273,6 +274,57 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
   /// ContentProvider getNote）。note 不存在 / 后端不支持 / 句柄的收藏不是此刻那份
   /// （或不明）时返回 `null`——别的收藏里同号笔记的字段不是这张卡的。
   Future<Map<String, String>?> noteFields(AnkiNoteHandle note) async => null;
+
+  /// 拍板 b3m0LAqu-p：这个后端能不能把一张已制卡的主释义换成另一本词典的释义
+  /// （[swapMainDefinition]）。要能按句柄读字段、只写部分字段：AnkiConnect / AnkiDroid /
+  /// Fushi 复习可以；AnkiMobile（只有 addnote）、Anki 同步客户端与转发到配对设备的仓库
+  /// 不行，界面据此不出这个入口。
+  bool get canSwapMainDefinition => false;
+
+  /// 只渲染主释义字段（字段名 → 值），媒体随渲染落库。[canSwapMainDefinition] 为
+  /// `true` 的后端实现；映射里没有主释义字段、或 [note] 不是映射所属的那种笔记类型时抛
+  /// [MainDefinitionSwapException]，不落媒体。
+  @protected
+  Future<Map<String, String>> renderMainDefinition(
+    AnkiNoteHandle note,
+    MainDefinitionRequest request,
+  ) async => throw UnsupportedError('$runtimeType cannot swap main definition');
+
+  /// 把 [note] 的主释义换成 [dictionary] 的释义，只写主释义字段（见
+  /// [runMainDefinitionSwap]）。失败抛：[MainDefinitionSwapException] /
+  /// [AnkiNoteCollectionMismatch] / 后端错误。[onWriting] 在写之前交出撤销记录，写入
+  /// 报错时卡也可能已经变了。
+  Future<MainDefinitionSwap> swapMainDefinition({
+    required AnkiNoteHandle note,
+    required String rawPayloadJson,
+    required String dictionary,
+    required void Function(MainDefinitionSwap pending) onWriting,
+  }) async => runMainDefinitionSwap(
+    note: note,
+    request: MainDefinitionRequest.parse(rawPayloadJson, dictionary),
+    render: (MainDefinitionRequest request) =>
+        renderMainDefinition(note, request),
+    read: sourceNoteFields,
+    write: writeSourceNoteFields,
+    onWriting: onWriting,
+  );
+
+  /// 一张卡的笔记类型 [actual] 是不是 [settings] 的字段映射所属的那种；任一边读不出名字
+  /// 时放行。候选卡按首字段名反查，别的类型只要首字段同名也会命中，整卡覆写与换主释义
+  /// 写之前都要过这一关。
+  @protected
+  static bool isMappedNoteType(String? actual, AnkiSettings settings) {
+    final String? target = settings.selectedNoteType?.name;
+    return actual == null || target == null || actual == target;
+  }
+
+  /// 撤销 [swap]。主释义在那之后又被改过时抛（不覆盖），失败口径同 [swapMainDefinition]。
+  Future<void> undoMainDefinitionSwap(MainDefinitionSwap swap) =>
+      runMainDefinitionUndo(
+        swap: swap,
+        read: sourceNoteFields,
+        write: writeSourceNoteFields,
+      );
 
   /// 句柄核对（在 Dart 侧比对收藏的后端用；AnkiDroid 由 native 在同一次调用里比对）：
   /// [note] 收藏不明，或不是后端此刻的收藏 [current]，抛 [AnkiNoteCollectionMismatch]。

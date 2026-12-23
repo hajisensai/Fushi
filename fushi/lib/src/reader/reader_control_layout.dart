@@ -16,6 +16,7 @@ library;
 import 'dart:convert';
 
 import 'package:fushi/src/controls/control_layout.dart';
+import 'package:fushi/src/media/audiobook/audiobook_bar_key.dart';
 
 enum ReaderControlSlot implements ControlSlotSpec {
   topLeft('topLeft'),
@@ -160,6 +161,16 @@ enum ReaderControlItem implements ControlItemSpec<ReaderControlSlot> {
 
   @override
   final ReaderControlSlot recoverySlot;
+
+  /// 有声书播放条自带的那几颗里与本按钮同一件事的那颗；播放条没有的（±10 秒、非传输
+  /// 键）为 null。用户把它摆进底栏时，播放条不再画自己那颗。
+  AudiobookBarKey? get audiobookBarKey => switch (this) {
+    ReaderControlItem.audiobookPrev => AudiobookBarKey.previous,
+    ReaderControlItem.audiobookPlayPause => AudiobookBarKey.playPause,
+    ReaderControlItem.audiobookNext => AudiobookBarKey.next,
+    ReaderControlItem.audiobookFollow => AudiobookBarKey.follow,
+    _ => null,
+  };
 
   /// 有声书传输键（上一句 / 播放暂停 / 下一句 / ±10s / 跟随）。
   bool get isAudiobookTransport => switch (this) {

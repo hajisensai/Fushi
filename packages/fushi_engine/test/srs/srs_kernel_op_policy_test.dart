@@ -84,6 +84,8 @@ void main() {
         'relay_outbox',
         // 查词事件按页读快照（gen4/cmd/lookups.rs）。
         'lookup_read',
+        // 媒体盘点扫日志快照 / 还原点文件（gen4/cmd/media_mentions.rs）。
+        'media_mentions',
       },
     );
   });
@@ -105,6 +107,7 @@ void main() {
       'seal_file',
       'open_file',
       'media_hash',
+      'media_mentions',
     });
     expect(lane(SrsCoreLane.query), <String>{
       'read',

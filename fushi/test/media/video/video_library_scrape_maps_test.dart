@@ -1,10 +1,12 @@
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart' show ApplyInterceptor, Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_home_layout.dart';
 import 'package:fushi/src/media/video/video_library_scrape_maps.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/common.dart' show CommonDatabase;
+
+import '../../../../packages/fushi_engine/test/support/query_counter.dart';
 
 /// 拍板 design-nmv-video16-scrape-refresh ②：库页刮削展示映射改增量刷新。
 ///
@@ -188,9 +190,9 @@ void main() {
     );
 
     // 2. 原来没有剧照的那集补上剧照 → 进表；季号变了 → 两集都要重算。
-    final int epA2 = (await db.getAllVideoMetadataEpisodes())
-        .firstWhere((VideoMetadataEpisodeRow e) => e.bookUid == 'a2')
-        .id;
+    final int epA2 = (await db.getVideoEpisodeSlots(
+      boundOnly: true,
+    )).firstWhere((VideoEpisodeSlotRow e) => e.bookUid == 'a2').id;
     await still(epA2);
     await db.customStatement(
       'UPDATE video_metadata_seasons SET season_number = 2 WHERE id = ?',
@@ -263,6 +265,53 @@ void main() {
     (maps, cursor) = await step(maps, cursor, '全量清理');
     expect(maps.metadataWorkByCollection, isEmpty);
     expect(maps.airYearByUid, isEmpty);
+  });
+
+  test('整表装载不把没绑文件的分集搬过来；绑上文件后再读就有', () async {
+    final QueryCounter counter = QueryCounter();
+    final FushiDatabase counted = FushiDatabase.forTesting(
+      NativeDatabase.memory().interceptWith(counter),
+    );
+    addTearDown(counted.close);
+    await db.close();
+    db = counted;
+    await video('a1');
+    await video('a2');
+    final int seasonId = await season(
+      await collectionWork(
+        await db.createMediaCollection('A', collectionType: 'playlist'),
+      ),
+      1,
+    );
+    await episode(seasonId, 'a1', 1, minutes: 24);
+    counter.reset();
+    await VideoLibraryScrapeMaps.load(db);
+    final int before = counter.rows;
+
+    for (int n = 2; n <= 200; n++) {
+      await db
+          .into(db.videoMetadataEpisodes)
+          .insert(
+            VideoMetadataEpisodesCompanion.insert(
+              seasonId: seasonId,
+              episodeNumber: n,
+              updatedAt: 1,
+            ),
+          );
+    }
+    counter.reset();
+    final VideoLibraryScrapeMaps maps = await VideoLibraryScrapeMaps.load(db);
+    expect(counter.rows, before, reason: '199 集没有文件，一行都不该读回来');
+    expect(maps.runtimeMinutesByBookUid, <String, int>{'a1': 24});
+
+    await db.customStatement(
+      "UPDATE video_metadata_episodes SET book_uid = 'a2', "
+      'runtime_minutes = 25 WHERE episode_number = 200',
+    );
+    expect(
+      (await VideoLibraryScrapeMaps.load(db)).runtimeMinutesByBookUid,
+      <String, int>{'a1': 24, 'a2': 25},
+    );
   });
 }
 

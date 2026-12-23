@@ -597,11 +597,13 @@ class VideoSourceScrapeCoordinator
     final Map<int, int> seasonIds = <int, int>{};
     final Map<(int, int), int> episodeIds = <(int, int), int>{};
     final Map<String, (int, int)> episodeOverrides = <String, (int, int)>{};
-    for (final VideoMetadataSeasonRow season
-        in await database.getVideoMetadataSeasons(workId)) {
+    for (final (
+          :VideoMetadataSeasonRow season,
+          :List<VideoMetadataEpisodeRow> episodes,
+        )
+        in await database.getVideoMetadataSeasonsWithEpisodes(workId)) {
       seasonIds[season.seasonNumber] = season.id;
-      for (final VideoMetadataEpisodeRow episode
-          in await database.getVideoMetadataEpisodes(season.id)) {
+      for (final VideoMetadataEpisodeRow episode in episodes) {
         episodeIds[(season.seasonNumber, episode.episodeNumber)] = episode.id;
         if (episode.bookUid case final String bookUid) {
           episodeOverrides[bookUid] = (
@@ -2592,11 +2594,7 @@ class VideoSourceScrapeCoordinator
         continue;
       }
       result.add(
-        await _createAnidbEpisodicUnit(
-          group,
-          source,
-          replacingCollectionId: collection.id,
-        ),
+        await _createAnidbEpisodicUnit(group, source, replacing: collection),
       );
     }
     return result;
@@ -2846,17 +2844,17 @@ class VideoSourceScrapeCoordinator
   }
 
   /// 剧集组 → 新建（撞名时加 AniDB 后缀）播放列表合集收下成员，作为
-  /// `collection:` 剧集单元。[replacingCollectionId] 是拆分时正被拆掉的原合集：
-  /// 与它同名不算撞名。
+  /// `collection:` 剧集单元。[replacing] 是拆分时正被拆掉的原合集：与它
+  /// 同名不算撞名，它的作品级内容语言跟着成员带到新合集。
   Future<_SplitWork> _createAnidbEpisodicUnit(
     _PlannedSplitGroup group,
     SourceLibraryRow? source, {
-    int? replacingCollectionId,
+    MediaCollectionRow? replacing,
   }) async {
     String name = group.title;
     final MediaCollectionRow? clash = await database
         .getMediaCollectionByNaturalKey(name, 'playlist');
-    if (clash != null && clash.id != replacingCollectionId) {
+    if (clash != null && clash.id != replacing?.id) {
       name = '$name（AniDB ${group.animeId}）';
     }
     final int newId = await database.createMediaCollection(
@@ -2869,6 +2867,12 @@ class VideoSourceScrapeCoordinator
         MediaKind.video,
         member.bookUid,
         userIntent: false,
+      );
+    }
+    if (replacing != null) {
+      await database.carryCollectionContentLanguage(
+        targetId: newId,
+        source: replacing,
       );
     }
     final MediaCollectionRow row = (await database.getMediaCollectionById(
@@ -4866,6 +4870,11 @@ class VideoSourceScrapeCoordinator
     Directory? directory;
     int downloaded = 0;
     final Set<String> seen = <String>{};
+    final Map<String, VideoMetadataPersonRow> people = await database
+        .getVideoMetadataPeopleByKeys(<String>{
+          for (final VideoMetadataCredit credit in metadata.credits)
+            VideoMetadataDatabaseStore.personKeyFor(credit.person),
+        });
     for (final VideoMetadataCredit credit in metadata.credits) {
       if (downloaded >= kVideoMetadataMaxStaffImages) break;
       final String? url = credit.person.profileUrl?.trim();
@@ -4874,9 +4883,7 @@ class VideoSourceScrapeCoordinator
         credit.person,
       );
       if (!seen.add(personKey)) continue;
-      final VideoMetadataPersonRow? row = await database.getVideoMetadataPerson(
-        personKey,
-      );
+      final VideoMetadataPersonRow? row = people[personKey];
       if (row == null) continue;
       if (row.profilePath case final StoredPath existing
           when File(rootRegistry.localPathOrEmpty(existing)).existsSync()) {

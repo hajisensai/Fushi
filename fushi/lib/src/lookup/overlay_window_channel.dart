@@ -361,6 +361,15 @@ class OverlayWindowChannel {
       })) ??
       false;
 
+  /// 卡内改句子（拍板 7kbmnugTRi-window）：[active] 为 true 时原生激活这张卡并把键盘
+  /// 交给它的 WebView，记下此刻的前台；false 时收回键盘、前台交还给记下的窗口。返回卡片
+  /// 此刻是否持有键盘。编辑期间前台真被别的窗口拿走 = 失焦，卡片照常关闭（钉住的不关）。
+  Future<bool> setCardTextInput(bool active) async =>
+      (await _invoke<bool>('setCardTextInput', <String, Object?>{
+        'active': active,
+      })) ??
+      false;
+
   /// 防截屏 — SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)：窗口对用户可见
   /// 但从截图 / 录屏 / 屏幕共享里排除（pref lookupBlockCapture）。
   Future<void> setBlockCapture(bool block) =>

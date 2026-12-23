@@ -241,6 +241,7 @@
   "reader_stats_last_7_days": "過去 7 日間",
   "reader_stats_lookups": "検索 $n",
   "reader_stats_pages_per_hour": "$n ページ/時",
+  "reader_stats_paused_hint": "読書統計を一時停止中。タップで再開",
   "reader_stats_position": "読書位置",
   "reader_stats_position_book": "全体",
   "reader_stats_position_chapter": "この章",

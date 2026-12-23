@@ -11,7 +11,7 @@
   "updates_extension_auto_updated": "自動更新しました",
   "updates_history_clear": "履歴を消去",
   "updates_history_clear_confirm_action": "消去",
-  "updates_history_clear_confirm_body": "「$scope」のすべての項目を削除しますか？ まだ保留中の更新（未インストールの新しいアプリバージョンなど）は、次回の確認時に再び表示されます。",
+  "updates_history_clear_confirm_body": "「$scope」の履歴をすべて削除しますか？削除した通知は再表示されません。さらに新しいもの（より新しいバージョンなど）が出たときに改めて通知します。",
   "updates_history_clear_confirm_title": "更新履歴を消去しますか？",
   "updates_history_cleared": "$count 件を消去しました",
   "updates_kind_anime_extension": "動画拡張機能",

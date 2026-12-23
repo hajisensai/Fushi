@@ -51,6 +51,17 @@ class _UpdateDownloadSession {
     channel = channelForUpdateVersion(target.version);
   }
 
+  /// 装更新会结束本进程：有不可中断的任务在跑先问一句（问的时候收起浮层，不挡着框）。
+  /// false = 用户要等任务做完；下好的包留着，下次「检查更新」直接用。
+  Future<bool> confirmHandoff() async {
+    if (!UserExitGate.wouldAsk) return true;
+    final bool shown = overlayVisible.value;
+    overlayVisible.value = false;
+    final bool confirmed = await UserExitGate.confirmExit();
+    if (confirmed) overlayVisible.value = shown;
+    return confirmed;
+  }
+
   /// 交接只在这里发生。即使取消发生在哈希、改名或清理期间，也不能进入安装器。
   void beginInstall() {
     cancellation.throwIfCancelled();
@@ -336,6 +347,7 @@ abstract final class HeadlessUpdateFlow {
               overlay: overlay,
               onProgress: onProgress,
             );
+            UserExitGate.refuseUnattended();
             session.beginInstall();
             onInstalling((version: version, asset: asset));
             await updater.restartIntoStagedUpdate(version);
@@ -350,6 +362,7 @@ abstract final class HeadlessUpdateFlow {
             overlay: overlay,
             onProgress: onProgress,
           );
+          UserExitGate.refuseUnattended();
           session.beginInstall();
           onInstalling(result.target);
           await updater.apply(result.file, result.target.version);

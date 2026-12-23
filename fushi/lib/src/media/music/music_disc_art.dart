@@ -34,6 +34,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/music/music_disc_art_store.dart';
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
+import 'package:fushi_engine/storage/long_path_tree.dart';
 
 /// 认作盘面图的图片扩展名（小写，带点）。
 const Set<String> kMusicDiscArtImageExtensions = <String>{
@@ -576,10 +577,7 @@ _RootScan _scanRoot(String root) {
       if (e is File) {
         byRelative[name] = e.path;
       } else if (e is Directory && isMusicScanDirectoryName(name)) {
-        for (final FileSystemEntity f in e.listSync(
-          recursive: true,
-          followLinks: false,
-        )) {
+        for (final FileSystemEntity f in listTreeSync(e.path)) {
           if (f is! File) continue;
           final String rel = p.relative(f.path, from: root);
           if (p.split(rel).length > 3) continue;

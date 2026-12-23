@@ -48,6 +48,7 @@ import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/mining/galgame_repository.dart';
 import 'package:fushi_engine/pdf/pdf_importer.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
+import 'package:fushi_engine/storage/long_path_tree.dart';
 
 /// 「只有音频」的有声书排进转录队列（`AudiobookTranscribeImportQueue.enqueue` 的
 /// 形状）；返回任务 id。null 端口 = 本机不支持设备端转录。
@@ -544,9 +545,7 @@ class LibraryCtlImporter {
     if (isDirectory) {
       final List<String> files = <String>[];
       final Map<String, int> sizes = <String, int>{};
-      for (final FileSystemEntity entity in Directory(
-        path,
-      ).listSync(recursive: true, followLinks: false)) {
+      for (final FileSystemEntity entity in listTreeSync(path)) {
         if (entity is File) {
           files.add(entity.path);
           sizes[entity.path] = entity.lengthSync();
@@ -628,9 +627,7 @@ class LibraryCtlImporter {
         );
       }
       if (type == FileSystemEntityType.directory) {
-        for (final FileSystemEntity entity in Directory(
-          path,
-        ).listSync(recursive: true, followLinks: false)) {
+        for (final FileSystemEntity entity in listTreeSync(path)) {
           if (entity is File) files.add(entity.path);
         }
       } else {

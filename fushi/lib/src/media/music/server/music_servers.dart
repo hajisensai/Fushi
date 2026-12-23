@@ -4,6 +4,7 @@
 ///   `JellyfinServerConfig`），登录 / 登出 / 换线路都在原来的设置页，这里不另存一份；
 /// - **OpenSubsonic**：用户在 设置 › 在线服务 › 媒体服务器 › 服务器曲库 里自配（`music_subsonic_servers`，
 ///   凭据键、设备本地）；
+/// - 已配对的互联设备默认整库并进曲库显示（`interconnect_music_catalog.dart`），不走下面的混排；
 /// - 混排进本地曲库是每台服务器的显式 opt-in（`music_server_library_mix`），混进去的是专辑卡，
 ///   点开仍走服务器专辑页（按需取曲目）。
 /// - **Apple Music catalog**（MusicKit 方案 P1b / P2）：设置里显式打开后出现；未连接账号时只浏览 +
@@ -27,15 +28,20 @@ import 'package:fushi/src/media/music/music_remote_tracks.dart'
     show MusicServerBinding;
 import 'package:fushi/src/media/music/server/interconnect_music_client.dart';
 import 'package:fushi/src/media/music/server/jellyfin_music_client.dart';
+import 'package:fushi/src/media/music/server/music_device_library.dart';
 import 'package:fushi/src/media/music/server/music_server_shared.dart';
 import 'package:fushi/src/media/music/server/youtube_music_gate.dart';
 import 'package:fushi/src/media/video/media_server/media_server_config.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/store_compliance.dart'
     show interconnectMusicLibraryAvailable;
 import 'package:fushi/src/sync/jellyfin_video_client.dart'
     show JellyfinServerConfig;
 import 'package:fushi/src/sync/sync_repository.dart';
+
+export 'package:fushi/src/media/music/server/music_device_library.dart'
+    show MusicServerAlbumRef;
 
 /// 本机配置的全部音乐服务器（每次调用新建浏览器，不缓存实例：设置页登入 / 登出立即反映）。
 Future<List<MusicServerBrowser>> loadMusicServerBrowsers(AppModel app) async {
@@ -195,6 +201,15 @@ AppleMusicLinkedSources? appleMusicLinkedSourcesFor(
   );
 }
 
+/// 这台服务器此刻有没有显示在本地曲库里：已配对设备默认显示、可在设置里关掉；其它服务器默认
+/// 不显示、逐台打开。
+bool musicServerShownInLibrary(
+  PreferencesRepository prefs,
+  MusicServerBrowser server,
+) => server.kind == MusicServerKind.fushiHost
+    ? !prefs.musicDeviceLibraryHidden.contains(server.serverId)
+    : prefs.musicServerLibraryMix.contains(server.serverId);
+
 /// 这类来源能不能混排进本地曲库（Apple Music 只有热门榜、没有「整库」，不混）。
 bool musicServerSupportsLibraryMix(MusicServerKind kind) => switch (kind) {
   MusicServerKind.jellyfin ||
@@ -227,14 +242,6 @@ String musicServerSubtitle(MusicServerBrowser server) => switch (server) {
   },
 };
 
-/// 混排进曲库的一张服务器专辑（专辑网格里与本地专辑并列）。
-class MusicServerAlbumRef {
-  const MusicServerAlbumRef({required this.browser, required this.album});
-
-  final MusicServerBrowser browser;
-  final MusicServerAlbum album;
-}
-
 /// 每台混排服务器最多取多少张专辑进曲库网格（防一进曲库页就把几万张专辑全拉下来；
 /// 更多的去服务器页里翻）。
 const int kMusicServerMixAlbumLimit = 500;
@@ -249,17 +256,19 @@ Future<List<MusicServerAlbumRef>> loadMixedServerAlbums(
   if (mix.isEmpty) return const <MusicServerAlbumRef>[];
   final List<MusicServerAlbumRef> out = <MusicServerAlbumRef>[];
   for (final MusicServerBrowser b in await loadMusicServerBrowsers(app)) {
-    if (!mix.contains(b.serverId) || !musicServerSupportsLibraryMix(b.kind)) {
+    // 已配对设备不走这条 opt-in：整库默认并进曲库（interconnect_music_catalog.dart）。
+    if (b.kind == MusicServerKind.fushiHost ||
+        !mix.contains(b.serverId) ||
+        !musicServerSupportsLibraryMix(b.kind)) {
       continue;
     }
     try {
       int offset = 0;
       while (out.where((MusicServerAlbumRef r) => r.browser == b).length <
           kMusicServerMixAlbumLimit) {
-        final MusicServerPage<MusicServerAlbum> page =
-            b is InterconnectMusicBrowser
-            ? await b.publicAlbums(offset: offset)
-            : await b.listAlbums(offset: offset);
+        final MusicServerPage<MusicServerAlbum> page = await b.listAlbums(
+          offset: offset,
+        );
         out.addAll(<MusicServerAlbumRef>[
           for (final MusicServerAlbum a in page.items)
             MusicServerAlbumRef(browser: b, album: a),

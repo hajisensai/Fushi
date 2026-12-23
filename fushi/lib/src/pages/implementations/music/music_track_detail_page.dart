@@ -35,6 +35,8 @@ import 'package:fushi/src/pages/implementations/music/music_server_pages.dart'
 import 'package:fushi/src/pages/implementations/music/music_track_list.dart'
     show musicTrackResumeOf, watchMusicResumeMode;
 import 'package:fushi/src/pages/implementations/music/music_track_scrape_sections.dart';
+import 'package:fushi/src/pages/implementations/music/music_now_playing_bar.dart'
+    show openMusicPlayerIfPreferred;
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -270,15 +272,18 @@ class _MusicTrackDetailPageState extends ConsumerState<MusicTrackDetailPage> {
         child: FushiFilledButton.icon(
           size: FushiButtonSize.m,
           key: const ValueKey<String>('music_track_play'),
-          onPressed: () => unawaited(
-            engine.playQueue(<MusicPlayItem>[
-              musicPlayItemOf(
-                track,
-                album: album,
-                trackPathOf: (_) => embeddedCover,
-              ),
-            ], context: MusicQueueContext.mixed),
-          ),
+          onPressed: () {
+            unawaited(
+              engine.playQueue(<MusicPlayItem>[
+                musicPlayItemOf(
+                  track,
+                  album: album,
+                  trackPathOf: (_) => embeddedCover,
+                ),
+              ], context: MusicQueueContext.mixed),
+            );
+            openMusicPlayerIfPreferred(context);
+          },
           icon: const FushiIcon(FushiIcons.play),
           label: Text(t.music_play_all),
         ),
@@ -684,19 +689,22 @@ class _TrackResumeActionsState extends ConsumerState<_TrackResumeActions>
             child: FushiFilledButton.tonalIcon(
               size: FushiButtonSize.m,
               key: const ValueKey<String>('music_track_play_from_start'),
-              onPressed: () => unawaited(
-                session.engine.playQueue(
-                  <MusicPlayItem>[
-                    musicPlayItemOf(
-                      track,
-                      album: album,
-                      trackPathOf: (_) => widget.coverTrackPath,
-                    ),
-                  ],
-                  context: MusicQueueContext.mixed,
-                  resume: false,
-                ),
-              ),
+              onPressed: () {
+                unawaited(
+                  session.engine.playQueue(
+                    <MusicPlayItem>[
+                      musicPlayItemOf(
+                        track,
+                        album: album,
+                        trackPathOf: (_) => widget.coverTrackPath,
+                      ),
+                    ],
+                    context: MusicQueueContext.mixed,
+                    resume: false,
+                  ),
+                );
+                openMusicPlayerIfPreferred(context);
+              },
               icon: const FushiIcon(FushiIcons.restart),
               label: Text(t.music_action_play_from_start),
             ),

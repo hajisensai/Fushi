@@ -74,8 +74,9 @@ class _PluginRadioFeed implements MusicQueueFeed {
   }
 }
 
-/// 放插件电台：不给 [seed] = 个人电台（网易云私人 FM），给了 = 以这首起电台。
-Future<void> playMusicPluginRadio(
+/// 放插件电台：不给 [seed] = 个人电台（网易云私人 FM），给了 = 以这首起电台。返回是否已
+/// 起播；要不要进播放页由调用方在自己的失败提示之外决定（进页失败不是插件的错）。
+Future<bool> playMusicPluginRadio(
   BuildContext context,
   WidgetRef ref,
   MusicPluginManifest manifest, {
@@ -104,6 +105,7 @@ Future<void> playMusicPluginRadio(
       severity: ToastSeverity.warning,
     );
   }
+  return started;
 }
 
 /// 推荐页插件段头的「个人电台」按钮；插件没有 `radio` 能力回 null。
@@ -130,14 +132,17 @@ Future<void> _startPluginRadio(
   WidgetRef ref,
   MusicPluginManifest manifest,
 ) async {
+  final bool started;
   try {
-    await playMusicPluginRadio(context, ref, manifest);
+    started = await playMusicPluginRadio(context, ref, manifest);
   } on Object catch (e) {
     FushiToast.show(
       msg: _pluginActionError(manifest, e),
       severity: ToastSeverity.error,
     );
+    return;
   }
+  if (started && context.mounted) openMusicPlayerIfPreferred(context);
 }
 
 // -------------------------------------------------------------------------
@@ -294,8 +299,15 @@ List<MusicMenuAction> _pluginTrackActions(
         id: 'station',
         label: t.music_action_start_station,
         icon: FushiIcons.cast,
-        run: (BuildContext c) =>
-            playMusicPluginRadio(c, ref, manifest, seed: track),
+        run: (BuildContext c) async {
+          final bool started = await playMusicPluginRadio(
+            c,
+            ref,
+            manifest,
+            seed: track,
+          );
+          if (started && c.mounted) openMusicPlayerIfPreferred(c);
+        },
       ),
     if (artist != null && can(MusicPluginCapability.artist))
       MusicMenuAction(

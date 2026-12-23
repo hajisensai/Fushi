@@ -241,6 +241,7 @@
   "reader_stats_last_7_days": "7 วันที่ผ่านมา",
   "reader_stats_lookups": "ค้นหา $n",
   "reader_stats_pages_per_hour": "$n หน้า/ชม.",
+  "reader_stats_paused_hint": "หยุดสถิติการอ่านชั่วคราวแล้ว แตะเพื่อทำต่อ",
   "reader_stats_position": "ตำแหน่งที่อ่าน",
   "reader_stats_position_book": "หนังสือ",
   "reader_stats_position_chapter": "บท",

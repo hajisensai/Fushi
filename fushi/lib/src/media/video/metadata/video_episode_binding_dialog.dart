@@ -27,18 +27,16 @@ Future<bool> pinVideoEpisodeBinding({
   required int workId,
   required String bookUid,
 }) async {
-  final List<VideoMetadataSeasonRow> seasons = await database
-      .getVideoMetadataSeasons(workId);
+  final List<VideoMetadataSeasonEpisodes> loaded = await database
+      .getVideoMetadataSeasonsWithEpisodes(workId);
+  final List<VideoMetadataSeasonRow> seasons = <VideoMetadataSeasonRow>[
+    for (final VideoMetadataSeasonEpisodes s in loaded) s.season,
+  ];
   final Map<int, List<VideoMetadataEpisodeRow>> episodesBySeason =
       <int, List<VideoMetadataEpisodeRow>>{
-        for (final VideoMetadataSeasonRow season in seasons)
-          season.seasonNumber: await database.getVideoMetadataEpisodes(
-            season.id,
-          ),
+        for (final VideoMetadataSeasonEpisodes s in loaded)
+          if (s.episodes.isNotEmpty) s.season.seasonNumber: s.episodes,
       };
-  episodesBySeason.removeWhere(
-    (int _, List<VideoMetadataEpisodeRow> rows) => rows.isEmpty,
-  );
   if (!context.mounted) return false;
   if (episodesBySeason.isEmpty) {
     FushiToast.show(

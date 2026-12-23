@@ -571,6 +571,26 @@ class VideoPlayerController extends ChangeNotifier
   /// 顶掉 / 销毁）时由 [_endPlayRange] 完成（FDN66-xurt：试听按钮据此复位）。
   RangePlayback? _playRange;
 
+  /// [_endPlayRange] 每收尾一次就 +1：[playRangeMs] 等自己那次 seek 的时候又被作废
+  /// （用户 seek / 停止 / 换片 / 销毁），据此认出来，不再起播一段已经没人要的试听。
+  int _playRangeGeneration = 0;
+
+  /// 制卡试听（[previewRangeMs]）正借着播放头：观看进度此刻实际停在哪（播放器轴毫秒）。
+  /// 试听第一次挪动播放头前记下，之后再试听几次都不变；[endRangePreview] 放回去。
+  ///
+  /// null = 没在借，或期间用户自己定位过（[_noteSeekIssued] / [frameStep] 清掉）——播放头
+  /// 现在的位置就是用户要的。借着的时候进度落库 / 上报一律用它（[_viewingPositionMs]），
+  /// 试听到哪不算看到哪（拍板台 1svmxWOCYT）。
+  int? _previewReturnMs;
+
+  /// 制卡试听正借着播放头（[previewRangeMs] 到 [endRangePreview] 之间，用户没有自己定位过）：
+  /// 此刻的播放 / 位置 / 播完都是试听的，不是观看的。
+  bool get isRangePreviewing => _previewReturnMs != null;
+
+  /// 正在下发试听自己的 seek：同步前缀里为真，不算用户定位（同
+  /// [_automaticSubtitleEndHold] 的写法）。
+  bool _previewSeekIssuing = false;
+
   /// 当前启用的 mpv 着色器绝对路径（[load] 复用 / [applyShaders] 实时切换）。
   List<String> _shaderPaths = <String>[];
 
@@ -1250,6 +1270,10 @@ class VideoPlayerController extends ChangeNotifier
     // 用户 seek 也是显式播放控制意图（见 [remoteControlRevision]）；句尾自动停下的
     // 落点 seek 不是（见 [_automaticSubtitleEndHold]）。
     if (!_automaticSubtitleEndHold) _remoteControlRevision++;
+    // 试听期间用户自己定位：保留手动定位，结束试听时不再放回去。
+    if (!_automaticSubtitleEndHold && !_previewSeekIssuing) {
+      _previewReturnMs = null;
+    }
     _voidSubtitleEndHoldOfDepartedCue();
     return _beginTrackedSeek(kind, targetMs);
   }
@@ -3676,6 +3700,8 @@ class VideoPlayerController extends ChangeNotifier
       'Provide exactly one of videoFile or mediaUri.',
     );
     final int loadToken = ++_loadToken;
+    // 换片：上一片的试听归位点作废。
+    _previewReturnMs = null;
     // 换片：上一片的内封文本字幕自动抽取作废（BUG-4838），本片另起一个取消信号。
     _cancelEmbeddedTextExtract();
     _embeddedTextExtractCancel = Completer<void>();
@@ -4841,6 +4867,9 @@ class VideoPlayerController extends ChangeNotifier
     _logEndOfFile();
     // 终点落在片尾之后（或贴着片尾、位置回调没来得及越过）时，媒体播完就是这段播完。
     _endPlayRange(RangePlaybackEnd.reachedEnd);
+    // 试听借着播放头放到了片尾：看到哪没有变，不是看完——不报完成（停止上报 / 自动连播），
+    // 也不占用这一程唯一的完成名额，归位后真的看完时照常触发。
+    if (isRangePreviewing) return;
     if (isBlurayNavigationSession) return;
     if (_completedFiredForLoad) return;
     _completedFiredForLoad = true;
@@ -5085,6 +5114,7 @@ class VideoPlayerController extends ChangeNotifier
 
   /// [playRangeMs] 的唯一收尾点：作废终点，并以 [reason] 完成交给调用方的句柄。
   void _endPlayRange(RangePlaybackEnd reason) {
+    _playRangeGeneration++;
     _oneShotHoldUntilMs = null;
     final RangePlayback? playback = _playRange;
     _playRange = null;
@@ -5911,8 +5941,12 @@ class VideoPlayerController extends ChangeNotifier
       return (_discState!.positionSeconds * 1000).round();
     }
     if (_positionWriteTarget == null) return null;
-    return positionMs;
+    return _viewingPositionMs;
   }
+
+  /// 观看进度此刻在哪：试听借着播放头时是借走前的位置（[_previewReturnMs]），否则就是
+  /// [positionMs]。落库 / 上报的位置都取它。
+  int? get _viewingPositionMs => _previewReturnMs ?? positionMs;
 
   /// 经 [onPositionWrite] 写一次 [posMs]，并把整秒节流的基准挪到它。
   Future<void> _writePosition(String bookUid, int posMs) async {
@@ -5924,6 +5958,8 @@ class VideoPlayerController extends ChangeNotifier
   void _maybeSavePosition(int posMs) {
     final String? bookUid = _positionWriteTarget;
     if (bookUid == null) return;
+    // 试听借着播放头：位置不是观看进度。
+    if (isRangePreviewing) return;
     if (posMs ~/ 1000 == _lastSavedSec) return;
     unawaited(_writePosition(bookUid, posMs));
   }
@@ -5955,7 +5991,7 @@ class VideoPlayerController extends ChangeNotifier
       return;
     }
     final String? bookUid = _positionWriteTarget;
-    final int? posMs = positionMs;
+    final int? posMs = _viewingPositionMs;
     if (bookUid == null || posMs == null) return;
     await _writePosition(bookUid, posMs);
   }
@@ -6080,6 +6116,7 @@ class VideoPlayerController extends ChangeNotifier
   Future<void> frameStep({required bool forward}) async {
     await pause();
     _clearSeekTargetSnap();
+    _previewReturnMs = null;
     await _mpvCommand(<String>[forward ? 'frame-step' : 'frame-back-step']);
   }
 
@@ -6720,10 +6757,14 @@ class VideoPlayerController extends ChangeNotifier
     return clearAbLoop();
   }
 
+  /// 把用户此刻所在的位置记下来以后再用（播放器轴毫秒）：A-B 端点、制卡试听的归位点。
+  /// 有未落地的 seek 取它的目标（见 [resumePositionMs]）；无位置时为 null。
+  // 汇点：记下的位置。
+  int? _rememberedPositionMs() => resumePositionMs?.sinkMs;
+
   /// 在当前位置标 A（清掉旧 B，重新等 B）。无位置时返回 false。
   bool setAbLoopA() {
-    // 汇点：A-B 端点（播放器轴上的记下的位置）。
-    final int? now = resumePositionMs?.sinkMs;
+    final int? now = _rememberedPositionMs();
     if (now == null) return false;
     _abLoopAMs = now;
     _abLoopBMs = null;
@@ -6735,8 +6776,7 @@ class VideoPlayerController extends ChangeNotifier
   /// 在当前位置标 B 并开始循环。没有 A、无位置或 B 不晚于 A 时返回 false。
   bool setAbLoopB() {
     final int? a = _abLoopAMs;
-    // 汇点：A-B 端点。
-    final int? now = resumePositionMs?.sinkMs;
+    final int? now = _rememberedPositionMs();
     if (a == null || now == null || now <= a) return false;
     _abLoopBMs = now;
     // 此刻就在 [A, B) 的尾部：直接武装，下一拍越过 B 即回绕。
@@ -7115,19 +7155,57 @@ class VideoPlayerController extends ChangeNotifier
   /// 起播后即返回一个 [RangePlayback]：这段播到终点（或媒体播完）时以
   /// [RangePlaybackEnd.reachedEnd] 完成，被 seek / 换片 / [stopPlayRange] / 下一次
   /// [playRangeMs] / [dispose] 作废时以 [RangePlaybackEnd.interrupted] 完成。调用方
-  /// 的「正在试听」状态必须跟它走（FDN66-xurt）。空区间返回已结束的句柄、不起播。
+  /// 的「正在试听」状态必须跟它走（FDN66-xurt）。空区间返回已结束的句柄、不起播；等 seek
+  /// 的时候就被作废了（见 [_playRangeGeneration]）同样返回 interrupted、不起播。
   @startsPlayback
   Future<RangePlayback> playRangeMs(int startMs, int endMs) async {
     if (endMs <= startMs) {
       return RangePlayback.ended(RangePlaybackEnd.reachedEnd);
     }
     // seekMs 经 [_endPlayRange] 把上一段（若还在）以 interrupted 收尾。
-    await seekMs(startMs);
+    final Future<void> seek = seekMs(startMs);
+    final int generation = _playRangeGeneration;
+    await seek;
+    if (generation != _playRangeGeneration) {
+      return RangePlayback.ended(RangePlaybackEnd.interrupted);
+    }
     final RangePlayback playback = RangePlayback();
     _oneShotHoldUntilMs = endMs;
     _playRange = playback;
     await (_replayPlayOverride ?? play).call();
     return playback;
+  }
+
+  /// 制卡试听：借用播放头放 [startMs]–[endMs]（[playRangeMs]），观看进度另记
+  /// （[_previewReturnMs]），与选中的区间、试听放到哪互不相干。可以连着试听多次，全部结束后
+  /// 调一次 [endRangePreview] 放回去。
+  ///
+  /// 借走前在播的要不要续播不归这里：调用方用 `PlaybackHoldReason.dialog` 按住再放手。
+  @startsPlayback
+  Future<RangePlayback> previewRangeMs(int startMs, int endMs) {
+    if (endMs > startMs) {
+      _previewReturnMs ??= _rememberedPositionMs();
+    }
+    _previewSeekIssuing = true;
+    try {
+      // 异步函数的同步前缀就登记了那次 seek，标志不跨 await。
+      return playRangeMs(startMs, endMs);
+    } finally {
+      _previewSeekIssuing = false;
+    }
+  }
+
+  /// 试听全部结束（对话框导出或关闭）：停下试听，播放头放回借走前的位置并保持暂停；期间用户
+  /// 自己定位过的保留在用户定位的地方。
+  Future<void> endRangePreview() async {
+    final int? returnMs = _previewReturnMs;
+    _previewReturnMs = null;
+    final Future<void> stop = stopPlayRange();
+    final int generation = _playRangeGeneration;
+    await stop;
+    // 等暂停的时候用户又定位 / 换片了：不抢。
+    if (returnMs == null || generation != _playRangeGeneration) return;
+    await seekMs(returnMs);
   }
 
   /// 停止 [playRangeMs] 起的试听：作废终点并暂停。只 pause 不作废的话，用户之后自然
@@ -7694,7 +7772,7 @@ class VideoPlayerController extends ChangeNotifier
     // identity from synchronous dispose. The page awaits flushPosition first.
     if (isBlurayNavigationSession) return;
     final String? bookUid = _positionWriteTarget;
-    final int? posMs = positionMs;
+    final int? posMs = _viewingPositionMs;
     if (bookUid == null || posMs == null) return;
     unawaited(_writePosition(bookUid, posMs));
   }

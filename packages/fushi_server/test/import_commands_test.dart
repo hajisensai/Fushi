@@ -4,6 +4,7 @@ library;
 
 import 'dart:io';
 
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_server/src/commands/import_commands.dart';
 import 'package:path/path.dart' as p;
@@ -86,14 +87,14 @@ void main() {
       });
     });
 
-    test('坏 EPUB 记 failed、退出码 1，不影响同批其它书', () async {
+    test('坏 EPUB 记 failed、退出码是「部分成功」，不影响同批其它书', () async {
       final String good = p.join(h.tmp.path, 'good.epub');
       final String bad = p.join(h.tmp.path, 'bad.epub');
       writeTestEpub(good, 'Good');
       File(bad).writeAsStringSync('not a zip');
       expect(
         await h.run(module, <String>['import', 'epub', bad, good, '--json']),
-        1,
+        kExitPartial,
       );
       expect(h.json()['imported'], 1);
       expect(h.json()['failed'], 1);

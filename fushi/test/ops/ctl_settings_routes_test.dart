@@ -13,7 +13,7 @@ import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 
-import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart'
+import 'package:fushi/src/media/audiobook/tts/tts_voice_removal.dart'
     show ttsPresetsAfterDelete;
 import 'package:fushi/src/media/video/video_control_customization.dart';
 import 'package:fushi/src/media/video/video_custom_action_bindings.dart';
@@ -474,18 +474,18 @@ void main() {
         const TtsVoicePreset(id: 'tts_2', providerId: 'fake', name: 'M'),
       ];
       final ({List<TtsVoicePreset> presets, String? activeId}) a =
-          ttsPresetsAfterDelete(presets, 'tts_1', 'tts_1');
+          ttsPresetsAfterDelete(presets, 'tts_1', <String>{'tts_1'});
       expect(a.presets.map((TtsVoicePreset p) => p.id), <String>['tts_2']);
       expect(a.activeId, 'tts_2');
       expect(
-        ttsPresetsAfterDelete(presets, 'tts_2', 'tts_1').activeId,
+        ttsPresetsAfterDelete(presets, 'tts_2', <String>{'tts_1'}).activeId,
         'tts_2',
       );
       expect(
         ttsPresetsAfterDelete(
           <TtsVoicePreset>[base],
           'tts_1',
-          'tts_1',
+          <String>{'tts_1'},
         ).activeId,
         isNull,
       );

@@ -110,7 +110,7 @@ void main() {
     test('setChromeInsets is a real implementation, not the old no-op stub', () {
       expect(
         shell.contains(
-          'setChromeInsets: function(topPx, bottomPx) { return null; }',
+          'setChromeInsets: function(topPx, bottomPx, leftPx, rightPx) { return null; }',
         ),
         isFalse,
         reason:

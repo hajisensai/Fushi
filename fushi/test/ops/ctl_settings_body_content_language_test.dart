@@ -160,6 +160,25 @@ void main() {
     await run(<String, String>{'key': 'video:v1', 'language': 'ja'});
     expect((await db.getVideoBookByBookUid('v1'))!.language, 'ja');
 
+    // 整部作品：成员「自动」时报出继承值，成员列本身不动。
+    final int cid = await db.createMediaCollection('S');
+    await db.addToCollection(cid, MediaKind.epub, 'Bk');
+    expect(
+      await run(<String, String>{'key': 'collection:$cid', 'language': 'ko'}),
+      <String, Object?>{'key': 'collection:$cid', 'language': 'ko'},
+    );
+    expect(await run(<String, String>{'key': 'book:Bk'}), <String, Object?>{
+      'key': 'book:Bk',
+      'language': 'auto',
+      'inherited': 'ko',
+    });
+    await run(<String, String>{'key': 'collection:$cid', 'language': 'auto'});
+    expect((await db.getMediaCollectionById(cid))!.contentLanguage, isNull);
+    await expectLater(
+      run(<String, String>{'key': 'collection:9999', 'language': 'ja'}),
+      throwsArgumentError,
+    );
+
     await expectLater(
       run(<String, String>{'key': 'book:Bk', 'language': 'none'}),
       throwsArgumentError,

@@ -178,7 +178,19 @@ class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
     const double left = _kAppleSidebarPadding;
     const double width = kGlassNavSidebarWidth - 2 * left;
     final double k = _k;
-    final double rowHeight = _kAppleSidebarRowHeight * k;
+    final TextScaler scaler = MediaQuery.textScalerOf(context);
+    final double bodyLineHeight = math.max(
+      1.2,
+      Theme.of(context).textTheme.bodyMedium?.height ?? 1.2,
+    );
+    final double rowHeight = math.max(
+      _kAppleSidebarRowHeight * k,
+      scaler.scale(_kAppleSidebarFontSize * k) * bodyLineHeight + 8 * k,
+    );
+    final double sectionHeight = math.max(
+      _kAppleSidebarSectionHeight * k,
+      scaler.scale(_kAppleSidebarSectionFontSize * k) * 1.4 + 6 * k,
+    );
     final double rowGap = _kAppleSidebarRowGap * k;
     double y =
         topInset +
@@ -195,7 +207,7 @@ class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
       final AppleSidebarSection section = widget.sections[s];
       if (section.title != null) {
         sectionTops.add(y);
-        y += _kAppleSidebarSectionHeight * k;
+        y += sectionHeight;
       } else {
         sectionTops.add(double.nan);
       }
@@ -247,14 +259,18 @@ class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
       ...widget.footer,
     ];
     final Set<int> iconOnlyAlways = widget.footer.toSet();
+    final TextScaler tabScaler = MediaQuery.textScalerOf(context);
     double cellWidth(int i, {required bool iconOnly}) {
       if (iconOnly || iconOnlyAlways.contains(i)) return _kAppleTabCellHeight;
       final TextPainter painter = TextPainter(
         text: TextSpan(text: widget.items[i].label, style: labelStyle),
         textDirection: TextDirection.ltr,
+        textScaler: tabScaler,
         maxLines: 1,
       )..layout();
-      return 12 + 18 + 6 + painter.width + 12;
+      final double width = 12 + 18 + 6 + painter.width + 12;
+      painter.dispose();
+      return width;
     }
 
     double total({required bool iconOnly}) =>
@@ -817,7 +833,10 @@ class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
                 style: context.fushiType.bodyMedium.copyWith(
                   fontSize: _kAppleSidebarFontSize * k,
                   fontWeight: FontWeight.w400,
-                  height: 1.2,
+                  height: math.max(
+                    1.2,
+                    context.fushiType.bodyMedium.height ?? 1.2,
+                  ),
                   color: apple.label,
                 ),
               ),
@@ -853,7 +872,7 @@ class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
     final TextStyle sideLabel = context.fushiType.bodyMedium.copyWith(
       fontSize: _kAppleSidebarFontSize * k,
       fontWeight: FontWeight.w400,
-      height: 1.2,
+      height: math.max(1.2, context.fushiType.bodyMedium.height ?? 1.2),
     );
     final TextStyle label = TextStyle.lerp(sideLabel, tabLabel, s)!;
     // 选中态（2026-11-24 用户「侧栏还不是 macOS 27」）：侧栏是 macOS 26 源列表
@@ -1163,7 +1182,7 @@ class _AppleMorphDestinationState extends State<_AppleMorphDestination> {
         child: Semantics(
           button: true,
           selected: widget.selected,
-          label: item.label,
+          label: item.semanticsName,
           excludeSemantics: true,
           child: FushiFocusTarget(
             id: widget.id,

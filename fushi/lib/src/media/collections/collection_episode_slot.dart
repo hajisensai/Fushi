@@ -133,11 +133,10 @@ Future<List<CollectionEpisodeSlot>> loadCollectionEpisodeSlots({
     for (final MediaCollectionItemRow item in items)
       if (item.mediaType == MediaKind.video.dbValue) item.entryKey,
   ];
-  final Map<String, VideoBookRow> localByUid = <String, VideoBookRow>{};
-  for (final String key in videoKeys) {
-    final VideoBookRow? row = await repository.getByBookUid(key);
-    if (row != null) localByUid[key] = row;
-  }
+  final Map<String, VideoBookRow> localByUid = <String, VideoBookRow>{
+    for (final VideoBookRow row in await repository.getByBookUids(videoKeys))
+      row.bookUid: row,
+  };
   final List<String> missingKeys = <String>[
     for (final String key in videoKeys)
       if (!localByUid.containsKey(key)) key,

@@ -103,6 +103,36 @@ void main() {
     await queue.close();
   });
 
+  test('排任务时记下会被整组替换的有声书；失败是「它变了」时重试才换成现在这一份', () async {
+    String? existing = 'rev-1';
+    final _FakeRunner runner = _FakeRunner(workRoot)..outcome = 'fail';
+    final TtsRenderQueue queue = TtsRenderQueue(
+      store: store,
+      workRoot: workRoot,
+      runner: runner,
+      replacedAudiobook: (String bookKey) async => existing,
+    );
+    final TtsRenderJob job = await queue.enqueue(
+      bookKey: 'book-a',
+      title: 'A',
+      presetId: 'v',
+    );
+    expect(job.replaces, 'rev-1');
+    expect(TtsRenderJob.fromJson(job.toJson()).replaces, 'rev-1');
+    await _untilTerminal(queue, job.id);
+
+    existing = 'rev-2';
+    runner.failureCode = kTtsAudiobookChangedCode;
+    await queue.retry(job.id);
+    await _untilTerminal(queue, job.id);
+    expect(job.replaces, 'rev-1', reason: '别的失败：重试不替用户答应替换另一份');
+
+    await queue.retry(job.id);
+    await _untilTerminal(queue, job.id);
+    expect(job.replaces, 'rev-2');
+    await queue.close();
+  });
+
   test('准入判据拒收：enqueue 抛 TtsRenderRejected、不落清单；放行后照常排上', () async {
     final _FakeRunner runner = _FakeRunner(workRoot);
     final Set<String> blocked = <String>{'book-a'};

@@ -170,7 +170,8 @@ Future<void> applyStudySessionEdit(
     inserts.add(
       StudySegmentsCompanion.insert(
         uid: FushiDatabase.newStudySegmentUid(),
-        deviceId: await db.getOrCreateStudyDeviceId(),
+        // 手动补记的会话补字数仍是同一次补记，来源不能变成本机计时器。
+        deviceId: s.isManual ? s.deviceId : await db.getOrCreateStudyDeviceId(),
         mediaKind: s.mediaKind,
         mediaKey: s.mediaKey,
         title: s.title,
@@ -239,6 +240,10 @@ class StudySession {
 
   /// 游戏会话的骨架行 `galgame_sessions.id`（删除时硬删）；非游戏为 null。
   final int? gameSessionId;
+
+  /// 这次会话是计时器记下的、文件导入的，还是手动补记的。
+  StudyEntryOrigin get origin => StudyEntryOrigin.of(deviceId);
+  bool get isManual => origin == StudyEntryOrigin.manual;
 
   bool get isBook => mediaKind == kActivityMediaBook;
   bool get isVideo => mediaKind == kActivityMediaVideo;

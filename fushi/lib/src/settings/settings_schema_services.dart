@@ -721,7 +721,8 @@ SettingsDestination buildMusicServersDestination() => SettingsDestination(
   id: SettingsDestinationId.services,
   title: t.music_servers_title,
   icon: FushiIcons.cloud,
-  body: (SettingsContext c) => MusicServerSettingsBody(appModel: c.appModel),
+  body: (SettingsContext c) =>
+      MusicServerSettingsBody(appModel: c.appModel, prefs: c.prefs),
   bodySearchEntries: <SettingsBodySearchEntry>[
     SettingsBodySearchEntry(
       id: 'services.music_servers.add_subsonic',

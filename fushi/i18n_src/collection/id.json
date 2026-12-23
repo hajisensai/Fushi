@@ -23,6 +23,7 @@
   "collection_clear_confirm": "Hapus koleksi yang dipilih secara permanen? Ini tidak bisa dibatalkan.",
   "collection_clear_scope": "Hapus cakupan",
   "collection_collapse": "Ciutkan",
+  "collection_content_language_description": "Default language for the whole work. Items without their own language inherit it; items you set individually keep theirs. Automatic clears the default.",
   "collection_continue_progress": "Lanjutkan · EP $n",
   "collection_cover_failed": "Tidak dapat mengatur sampul",
   "collection_cover_reset": "Setel ulang ke sampul default",

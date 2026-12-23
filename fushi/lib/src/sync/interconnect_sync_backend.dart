@@ -31,6 +31,7 @@ import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
+import 'package:fushi_engine/sync/sync_audiobook_playback.dart';
 import 'package:fushi_engine/sync/peer_delete_operation.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/register/register_sync_kernel.dart'

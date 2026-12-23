@@ -26,7 +26,11 @@ assert.ok(end > start, 'revealElement not found after scrollToTarget');
 // `scrollToTarget: function(target) { ... },` → strip trailing comma.
 const method = source.slice(start, end).trim().replace(/,$/, '');
 
-function run({ rect, writingMode, eink, innerWidth = 400, innerHeight = 800 }) {
+const insetsStart = source.indexOf('  _chromeInsets: function() {');
+assert.ok(insetsStart >= 0, '_chromeInsets not found');
+const chromeInsets = source.slice(insetsStart, source.indexOf('\n  },\n', insetsStart) + 4);
+
+function run({ rect, writingMode, eink, insets = {}, innerWidth = 400, innerHeight = 800 }) {
   const calls = [];
   const ctx = {
     console,
@@ -43,14 +47,14 @@ function run({ rect, writingMode, eink, innerWidth = 400, innerHeight = 800 }) {
   ctx.getComputedStyle = (el) => ({
     writingMode: el === ctx.document.body ? writingMode : '',
     getPropertyValue: (name) =>
-      name === '--fushi-reader-eink-mode' ? (eink ? '1' : '') : '',
+      name === '--fushi-reader-eink-mode' ? (eink ? '1' : '') : insets[name] || '',
   });
   vm.createContext(ctx);
   // registerImageLateAnchor：BUG-2744 起揭示目标登记为迟到图片重锚锚（行为由
   // reader_follow_reveal_late_image_anchor_behavior_test.js 覆盖），这里只看滚动方式。
   const engine = vm.runInContext(
     `({ getRect: function() { return ${JSON.stringify(rect)}; }, ` +
-      `registerImageLateAnchor: function() {}, ${method} })`,
+      `registerImageLateAnchor: function() {}, ${chromeInsets}, ${method} })`,
     ctx,
   );
   const scrolled = engine.scrollToTarget({});
@@ -81,6 +85,13 @@ function run({ rect, writingMode, eink, innerWidth = 400, innerHeight = 800 }) {
   const r = run({ rect: { top: 300, bottom: 340, left: 0, right: 0 }, writingMode: 'horizontal-tb', eink: false });
   assert.strictEqual(r.scrolled, false);
   assert.strictEqual(r.calls.length, 0);
+}
+// 4b) 底栏预留 200：同一位置的下沿若落进底栏就要滚，落点在顶部预留之下。
+{
+  const insets = { '--chrome-top-inset': '100px', '--chrome-bottom-inset': '200px' };
+  const r = run({ rect: { top: 560, bottom: 600, left: 0, right: 0 }, writingMode: 'horizontal-tb', eink: false, insets });
+  assert.strictEqual(r.scrolled, true, 'a line behind the bottom bar has to scroll');
+  assert.strictEqual(r.calls[0].top, 560 - (100 + 500 * 0.15));
 }
 // 5) 墨水屏：短距离也瞬时。
 {

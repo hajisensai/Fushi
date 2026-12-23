@@ -246,7 +246,11 @@ String _renderOutcome(Map<Object?, Object?> data, String subject) {
   }
   final String issues = _reportIssues(data['report']);
   return <String>[
-    '${data['ok'] == true ? '完成' : '未成功'}：$subject  ${_reportLine(data['report'])}',
+    '${data['partial'] == true
+        ? '部分完成'
+        : data['ok'] == true
+        ? '完成'
+        : '未成功'}：$subject  ${_reportLine(data['report'])}',
     if (issues.isNotEmpty) issues,
   ].join('\n');
 }

@@ -6,6 +6,7 @@ import 'package:fushi/src/sync/external_reader_import/external_reader_backup.dar
 import 'package:fushi/src/sync/external_reader_import/hoshi_backup_books.dart';
 import 'package:fushi/src/sync/external_reader_import/ttu_export_books.dart';
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
+import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart';
 import 'package:path/path.dart' as p;
 
@@ -83,10 +84,7 @@ ExternalReaderBackup _scan(
 Map<String, ExternalReaderBackupEntry> _directoryEntries(Directory root) {
   final Map<String, ExternalReaderBackupEntry> out =
       <String, ExternalReaderBackupEntry>{};
-  for (final FileSystemEntity entity in root.listSync(
-    recursive: true,
-    followLinks: false,
-  )) {
+  for (final FileSystemEntity entity in listTreeSync(root.path)) {
     if (entity is! File) continue;
     final String name = _normalizeEntryName(
       p.relative(entity.path, from: root.path),

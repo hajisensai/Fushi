@@ -28,6 +28,8 @@
 //  ⑩ 外来段的落地原语 `upsertStudySegmentsIfNewer`（LWW + 墓碑门）只许 sync 域调：
 //     同步 / 备份落地与第三方阅读器备份导入（Hoshi Reader）。本地写入面仍只经
 //     StudyClock；这条堵的是「页面拿批量 LWW 原语绕开时钟直接拼段」。
+//  ⑪ 手动补记的落库入口 `insertManualStudyEntry` 只许引擎的 `saveManualStudyEntry` 调：
+//     查重、墓碑提示、来源标识都在那里，绕开就会重复统计或漏进排行榜。
 
 import 'dart:io';
 
@@ -205,6 +207,20 @@ void main() {
       '../packages/fushi_audio/lib/src/audiobook/study_clock.dart',
     );
     expect(containsIdentifier(clock, 'database.upsertStudySegment'), isTrue);
+  });
+
+  test('⑪ insertManualStudyEntry 只有一个调用方：manual_study_entry', () {
+    final List<String> callers = <String>[
+      for (final SourceFile f in dartFiles())
+        if (containsIdentifierCall(
+          f.text,
+          'insertManualStudyEntry',
+          allowNamedConstructor: false,
+        ))
+          norm(f.path),
+    ];
+    expect(callers, hasLength(1), reason: callers.join('\n'));
+    expect(callers.single, endsWith('/stats/manual_study_entry.dart'));
   });
 
   test('③ 统计页经 loadStatFacts 取数', () {

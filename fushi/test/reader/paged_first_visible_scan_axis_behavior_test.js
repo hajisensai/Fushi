@@ -191,7 +191,7 @@ for (const vertical of [true, false]) {
   }
   reader.createWalker = () => { let i = -1; return { nextNode() { i++; return nodes[i] || null; } }; };
 
-  // 4. getFirstVisibleCharOffset: the three failure exits and the success path,
+  // 4. getFirstVisibleCharOffset: the four failure exits and the success path,
   //    against the production caret helper (the stubs above are for step 3 only).
   reader._charOffsetAtPoint = realCharOffsetAtPoint;
   reader._caretCharCoversPoint = realCaretCharCoversPoint;
@@ -242,8 +242,19 @@ for (const vertical of [true, false]) {
   caretAt({ startContainer: nodes[2], startOffset: 3 });
   assert.strictEqual(reader.getFirstVisibleCharOffset(), 23, label + ': caret inside the third node');
   caretAt({ startContainer: nodes[2], startOffset: 99 });
-  assert.strictEqual(reader.getFirstVisibleCharOffset(), 32,
+  assert.strictEqual(reader._charOffsetAtPoint(1, 1, true).offset, 32,
     label + ': a caret offset past the node end is clamped to the node length');
+  // 4e. the caret resolves, but to a character that is not on this page: a page can start in the
+  //     middle of a paragraph (decision kk19EbWI7h) and WebKit gives a probe in the upper leading
+  //     of that line to the line above it, i.e. the last line of the previous page. Reporting it
+  //     sends the next restore one page back.
+  assert.strictEqual(reader.getFirstVisibleCharOffset(), 15,
+    label + ': a caret on the next page must fall back to the geometric scan');
+  caretAt({ startContainer: nodes[1], startOffset: 2 });
+  assert.strictEqual(reader._charOffsetAtPoint(1, 1, true).offset, 12,
+    label + ': the fixture caret is on the previous page');
+  assert.strictEqual(reader.getFirstVisibleCharOffset(), 15,
+    label + ': a caret on the previous page must fall back to the geometric scan');
   assert.strictEqual(rebuilds, 1, label + ': indexed nodes need no rebuild');
   // A stale index (DOM changed since it was built) is rebuilt once and then hits.
   reader.nodeStartOffsets = new WeakMap();

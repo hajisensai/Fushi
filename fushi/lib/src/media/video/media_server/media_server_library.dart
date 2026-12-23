@@ -688,11 +688,16 @@ buildMediaServerLaunch({
           // 没有这一段时同槽的集超过 32 条就会被打乱。
           : a.entryKey.compareTo(b.entryKey),
     );
+    final Map<String, VideoBookRow> rows = await database
+        .videoBooksByUids(<String>[
+          for (final MediaCollectionItemRow item in items)
+            if (item.mediaType == MediaKind.video.dbValue) item.entryKey,
+        ]);
     for (final MediaCollectionItemRow item in items) {
       if (item.mediaType != MediaKind.video.dbValue) continue;
       final VideoBookRow? member = item.entryKey == row.bookUid
           ? row
-          : await repository.getByBookUid(item.entryKey);
+          : rows[item.entryKey];
       if (member == null ||
           !isMediaServerVideoPath(
             rootRegistry.tryResolveNullable(member.videoPath),

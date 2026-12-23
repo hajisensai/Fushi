@@ -23,12 +23,13 @@ StudySession _session(
   int end = 60000,
   int ms = 60000,
   int chars = 0,
+  String deviceId = 'dev',
 }) => StudySession(
   mediaKind: kind,
   mediaKey: 'k-$uid',
   title: title,
   format: '',
-  deviceId: 'dev',
+  deviceId: deviceId,
   startAt: start,
   endAt: end,
   durationMs: ms,
@@ -116,6 +117,22 @@ void main() {
       findsOneWidget,
     );
     expect(find.text(t.stat_sessions_empty), findsNothing);
+  });
+
+  testWidgets('反馈 9NDvo0LHas：手动补记与文件导入各有标识，计时器记下的没有', (
+    WidgetTester tester,
+  ) async {
+    await _pump(
+      tester,
+      sessions: <StudySession>[
+        _session('a', deviceId: '${kManualStudyDevicePrefix}e1'),
+        _session('b', deviceId: '${kImportedStudyDevicePrefix}hoshi'),
+        _session('c'),
+      ],
+      onDelete: (_) async {},
+    );
+    expect(find.textContaining(t.stat_session_origin_manual), findsOneWidget);
+    expect(find.textContaining(t.stat_session_origin_import), findsOneWidget);
   });
 
   testWidgets('BUG-2417：命中合集的行带合集名，未命中只有条目名', (WidgetTester tester) async {

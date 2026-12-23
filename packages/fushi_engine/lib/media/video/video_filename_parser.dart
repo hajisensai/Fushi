@@ -10,6 +10,7 @@ import 'package:fushi_engine/media/video/scraper/scraper_types.dart';
 export 'package:fushi_engine/media/media_extensions.dart' show kVideoExtensions;
 import 'package:fushi_engine/media/collections/shelf_sort.dart'
     show naturalCompare;
+import 'package:fushi_engine/storage/long_path_tree.dart';
 
 /// 从视频文件名解析出的元信息：系列名 + 季 + 集号（Jellyfin / anitomy 式轻量实现）。
 ///
@@ -579,10 +580,7 @@ List<String> listVideoFilesInDirectory(String directory) {
   final Directory dir = Directory(directory);
   if (!dir.existsSync()) return const <String>[];
   final List<String> out = <String>[];
-  for (final FileSystemEntity entity in dir.listSync(
-    recursive: true,
-    followLinks: false,
-  )) {
+  for (final FileSystemEntity entity in listTreeSync(dir.path)) {
     if (entity is! File) continue;
     final String ext = p.extension(entity.path).toLowerCase();
     if (kVideoExtensions.contains(ext)) out.add(entity.path);

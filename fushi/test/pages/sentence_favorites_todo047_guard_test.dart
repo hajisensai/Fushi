@@ -282,10 +282,9 @@ void main() {
     });
 
     test('② 视频来源句也能解析音频片段并显示播放按钮', () {
-      // _load 增查 VideoBookRepository 填 _videoRowMap。
-      expect(src, contains('VideoBookRepository(db)'));
-      expect(src, contains('_videoRowMap'));
-      expect(src, contains('getByBookUid'));
+      // _load 一次批量读齐视频行填 _videoRowMap。
+      expect(src, contains('videoBooksByUids('));
+      expect(src, contains('_videoRowMap = videoRowMap'));
       // _hasAudio / _playItemAudio 对视频来源走 resolveVideoFavoriteAudioClip。
       expect(src, contains('resolveVideoFavoriteAudioClip'));
       expect(

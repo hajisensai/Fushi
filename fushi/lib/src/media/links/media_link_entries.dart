@@ -377,15 +377,17 @@ Future<_CollectionMembersScan> _scanCollectionMembers(
 ) async {
   final List<String> covers = <String>[];
   final List<String> remote = <String>[];
-  for (final MediaCollectionItemRow item in await db.getCollectionItems(
-    collectionId,
-  )) {
-    if (item.mediaType != MediaKind.video.dbValue) continue;
-    final VideoBookRow? row = await db.getVideoBookByBookUid(item.entryKey);
+  final List<String> uids = <String>[
+    for (final MediaCollectionItemRow item in await db.getCollectionItems(
+      collectionId,
+    ))
+      if (item.mediaType == MediaKind.video.dbValue) item.entryKey,
+  ];
+  final Map<String, VideoBookRow> rows = await db.videoBooksByUids(uids);
+  for (final String uid in uids) {
+    final VideoBookRow? row = rows[uid];
     if (row == null) {
-      if (remote.length < kMediaLinkRemoteMemberKeysMax) {
-        remote.add(item.entryKey);
-      }
+      if (remote.length < kMediaLinkRemoteMemberKeysMax) remote.add(uid);
       continue;
     }
     final String? cover = rootRegistry.tryResolveNullable(row.coverPath);

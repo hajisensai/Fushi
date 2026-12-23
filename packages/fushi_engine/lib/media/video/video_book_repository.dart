@@ -215,16 +215,16 @@ class VideoBookRepository {
       collectionId,
     );
     if (items.length < 2) return;
-    final Map<String, String> videoPathByUid = <String, String>{};
-    for (final MediaCollectionItemRow item in items) {
-      if (item.mediaType != MediaKind.video.dbValue) continue;
-      final VideoBookRow? book = await _db.getVideoBookByBookUid(item.entryKey);
-      if (book != null) {
-        videoPathByUid[book.bookUid] = rootRegistry.localPathOrEmpty(
-          book.videoPath,
+    final Map<String, String> videoPathByUid =
+        (await _db.videoBooksByUids(<String>[
+          for (final MediaCollectionItemRow item in items)
+            if (item.mediaType == MediaKind.video.dbValue) item.entryKey,
+        ])).map(
+          (String uid, VideoBookRow book) => MapEntry<String, String>(
+            uid,
+            rootRegistry.localPathOrEmpty(book.videoPath),
+          ),
         );
-      }
-    }
     // 与合集同步对 episodeOrdered 条目的合并同一个函数（BUG-2941）：两处口径
     // 不同，同步就会每轮判「本地与合并结果不一致」来回改写。
     await _db.reorderCollectionItemsAutomatically(
@@ -243,6 +243,10 @@ class VideoBookRepository {
   /// [getByBookUid]（BUG-4748：上万条 = 上万次查询）。
   Future<List<VideoBookRow>> getByBookUids(Iterable<String> bookUids) =>
       _db.getVideoBooksByBookUids(bookUids);
+
+  /// 合集的视频成员行，按合集内顺序（见 [FushiDatabase.getCollectionVideoBooks]）。
+  Future<List<VideoBookRow>> getCollectionVideos(int collectionId) =>
+      _db.getCollectionVideoBooks(collectionId);
 
   /// 播放器剧集面板（合集里的一集打开时）一次取齐的合集快照（video-5）。
   ///

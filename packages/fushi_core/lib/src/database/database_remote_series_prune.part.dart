@@ -44,7 +44,7 @@ const String debugRemoteSeriesPruneCandidatesSql =
 
 /// 清理候选：「没人动过」的媒体服务器剧名合集（判据全在本机，方案 §4.1）。
 ///
-/// A. 合集行：`origin = user`，封面 / AniList / 字幕音轨偏好 / 来源目录 / 分组键 /
+/// A. 合集行：`origin = user`，封面 / AniList / 字幕音轨偏好 / 内容语言 / 来源目录 / 分组键 /
 ///    别名全空，没手排过；
 /// B. 成员（[_remoteSeriesCollectionShapeSql]）：没有一个被钉住，没有一个在本机有视频行；
 /// C. 关联表都没有它：合集标签及其墓碑、刮削资料、图片、系列音量 / 倍速、作品资料、
@@ -58,6 +58,7 @@ const String _kRemoteSeriesPruneCandidatesSql =
     'AND c.cover_source IS NULL AND c.cover_path IS NULL '
     'AND c.anilist_id IS NULL '
     'AND c.subtitle_language IS NULL AND c.subtitle_release_group IS NULL '
+    'AND c.content_language IS NULL AND c.content_language_updated_at IS NULL '
     'AND c.audio_track_id IS NULL AND c.subtitle_delay_ms IS NULL '
     'AND c.secondary_subtitle_delay_ms IS NULL '
     'AND c.source_folder_path IS NULL '

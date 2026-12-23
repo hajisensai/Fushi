@@ -736,6 +736,48 @@ String fushiHostMusicCoverPath(String hostId, String coverRef) =>
 ({String hostId, String trackUid})? parseFushiHostMusicCoverPath(String path) =>
     _parseHostPath(path, kFushiHostMusicCoverScheme);
 
+const String _kAlbumCoverPrefix = 'a:';
+const String _kTrackCoverPrefix = 't:';
+
+/// 封面引用上的「host 标了 NSFW」记号。client 收到带 `nsfw` 的专辑 / 曲目时加上（[musicHostCoverRefOf]），
+/// 随占位地址走到每一处画封面的地方、也随远程曲目行落库，判定只有 `MediaNsfwSnapshot.isMusicCoverNsfw`
+/// 一处；向 host 取图前去掉（[musicHostCoverRefWithoutMark]）。
+const String _kNsfwCoverMark = '#nsfw';
+
+/// 专辑封面的 wire 引用。
+String musicHostAlbumCoverRef(String albumUid) =>
+    '$_kAlbumCoverPrefix$albumUid';
+
+/// 没有专辑的散曲的内嵌封面引用。
+String musicHostTrackCoverRef(String trackUid) =>
+    '$_kTrackCoverPrefix$trackUid';
+
+/// host 给的封面引用 [ref] → client 用的引用：[nsfw] 时带上记号。
+String? musicHostCoverRefOf(String? ref, {required bool nsfw}) =>
+    ref == null || !nsfw || ref.endsWith(_kNsfwCoverMark)
+    ? ref
+    : '$ref$_kNsfwCoverMark';
+
+String musicHostCoverRefWithoutMark(String ref) => ref.endsWith(_kNsfwCoverMark)
+    ? ref.substring(0, ref.length - _kNsfwCoverMark.length)
+    : ref;
+
+/// 封面引用指的是哪张专辑 / 哪首散曲、host 有没有标 NSFW；认不出的引用两个 uid 都为 null。
+({String? albumUid, String? trackUid, bool nsfw}) parseMusicHostCoverRef(
+  String ref,
+) {
+  final String bare = musicHostCoverRefWithoutMark(ref);
+  return (
+    albumUid: bare.startsWith(_kAlbumCoverPrefix)
+        ? bare.substring(_kAlbumCoverPrefix.length)
+        : null,
+    trackUid: bare.startsWith(_kTrackCoverPrefix)
+        ? bare.substring(_kTrackCoverPrefix.length)
+        : null,
+    nsfw: bare.length != ref.length,
+  );
+}
+
 bool isFushiHostMusicPath(String path) =>
     path.startsWith('$kFushiHostMusicScheme:///');
 

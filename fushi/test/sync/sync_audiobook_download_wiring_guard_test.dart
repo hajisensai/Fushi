@@ -146,8 +146,8 @@ void main() {
       // Pull 经既有解包原语落盘，并用本地 bookKey 作 override 绑定。
       expect(
         src,
-        contains('importAudioDatabasePackage('),
-        reason: 'toPull 必须经 importAudioDatabasePackage 解包落盘',
+        contains('installAudioDatabasePackageIfUnchanged('),
+        reason: 'toPull 必须经 installAudioDatabasePackageIfUnchanged 解包落盘',
       );
       expect(
         src,
@@ -209,20 +209,20 @@ void main() {
 
     test('all four pull write sites import audiobooks WITHOUT '
         'sanitizeTtuFilename(...title) as the bound key', () {
-      const List<String> sites = <String>[
-        'lib/src/pages/implementations/reader_history/remote.part.dart',
-        'lib/src/sync/sync_compare_dialog.dart',
-        'lib/src/sync/sync_orchestrator.dart',
-        'lib/src/sync/sync_orchestrator/audiobooks.part.dart',
-      ];
-      for (final String site in sites) {
+      // 后台 sweep 走「没变过才装」的入口（同一个导入原语，拒绝以返回值给出）。
+      const Map<String, String> sites = <String, String>{
+        'lib/src/pages/implementations/reader_history/remote.part.dart':
+            'importAudioDatabasePackage(',
+        'lib/src/sync/sync_compare_dialog.dart': 'importAudioDatabasePackage(',
+        'lib/src/sync/sync_orchestrator.dart': 'importAudioDatabasePackage(',
+        'lib/src/sync/sync_orchestrator/audiobooks.part.dart':
+            'installAudioDatabasePackageIfUnchanged(',
+      };
+      for (final MapEntry<String, String>(key: site, value: import)
+          in sites.entries) {
         final String src = read(site);
         // 各写入点都接了真实导入原语。
-        expect(
-          src,
-          contains('importAudioDatabasePackage('),
-          reason: '$site 必须经 importAudioDatabasePackage 落盘',
-        );
+        expect(src, contains(import), reason: '$site 必须经 $import…) 落盘');
         // 任一写入点都不得用 title 重算 audiobook key（BUG-414 整类回归）。
         expect(
           src,

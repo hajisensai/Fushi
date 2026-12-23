@@ -202,13 +202,15 @@ Future<void> copyImageFileToClipboard(File file) async {
   }
 }
 
-/// Windows 右键图片的菜单（「保存图片」+「复制图片」），锚在 [globalPosition]；
-/// 选中后调 [onSave] / [onCopy]。[onSave] 为 null 时不列保存项。
+/// Windows 右键图片的菜单（「保存图片」+「复制图片」+「用图片搜索」），锚在
+/// [globalPosition]；选中后调 [onSave] / [onCopy] / [onSearch]。[onSave] / [onSearch]
+/// 为 null 时不列对应项。
 Future<void> showImageCopyContextMenu(
   BuildContext context,
   Offset globalPosition, {
   required Future<void> Function() onCopy,
   Future<void> Function()? onSave,
+  Future<void> Function()? onSearch,
 }) async {
   // BUG-381 / 1438：[globalPosition] 是窗口坐标；换算到菜单路由所在 Overlay 的本地
   // 坐标（吸收全局界面缩放的 FittedBox）由 [showFushiContextMenu] 统一做，菜单内容
@@ -228,11 +230,19 @@ Future<void> showImageCopyContextMenu(
         icon: FushiIcons.copy,
         label: t.reader_copy_image,
       ),
+      if (onSearch != null)
+        FushiPopupMenuItem<String>(
+          value: 'search',
+          icon: FushiIcons.imageSearch,
+          label: t.visual_search_action,
+        ),
     ],
   );
   if (action == 'copy') {
     await onCopy();
   } else if (action == 'save') {
     await onSave?.call();
+  } else if (action == 'search') {
+    await onSearch?.call();
   }
 }

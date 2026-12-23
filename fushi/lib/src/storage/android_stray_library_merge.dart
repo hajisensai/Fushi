@@ -17,6 +17,7 @@ import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/data_root_migrator.dart';
 import 'package:fushi/src/storage/directory_move.dart'
     show kDirectoryCopyPartSuffix;
+import 'package:fushi_engine/storage/long_path_tree.dart';
 
 /// 两个 Android 书库根都有书时，把落选的根（[AppPaths.androidStrayLibraryRoot]）里的
 /// 书并进书库根（拍板台 review-library-anchor-both-roots，承接 BUG-5375）。
@@ -70,10 +71,7 @@ class AndroidStrayLibraryMerge {
     for (final String name in mergedTopLevelNames) {
       final Directory dir = Directory(p.join(strayRoot.path, name));
       if (!await dir.exists()) continue;
-      await for (final FileSystemEntity e in dir.list(
-        recursive: true,
-        followLinks: false,
-      )) {
+      await for (final FileSystemEntity e in listTree(dir.path)) {
         if (e is! File) continue;
         final String base = p.basename(e.path);
         final String rel = p.relative(e.path, from: strayRoot.path);

@@ -12,6 +12,7 @@ import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/utils/archive/archive_volumes.dart';
 import 'package:fushi_engine/media/discovery/import/discovery_archive_extractor.dart';
 import 'package:fushi_engine/media/discovery/import/discovery_import_plan.dart';
+import 'package:fushi_engine/storage/long_path_tree.dart';
 
 /// 各域导入器端口。返回值约定：入库成功返回身份键（bookKey/exe 路径），
 /// 因重复被跳过返回 null；失败抛异常。
@@ -119,10 +120,7 @@ class DiscoveryImportExecutor {
               '${archive.parent.path}${Platform.pathSeparator}${_stemOf(archive.path)}',
         );
         final List<String> merged = List<String>.of(filePaths);
-        for (final FileSystemEntity entity in extracted.listSync(
-          recursive: true,
-          followLinks: false,
-        )) {
+        for (final FileSystemEntity entity in listTreeSync(extracted.path)) {
           if (entity is File) {
             merged.add(entity.path);
             sizes[entity.path] = entity.lengthSync();
@@ -156,10 +154,7 @@ class DiscoveryImportExecutor {
       );
       final List<String> paths = <String>[];
       final Map<String, int> sizes = <String, int>{};
-      for (final FileSystemEntity entity in extracted.listSync(
-        recursive: true,
-        followLinks: false,
-      )) {
+      for (final FileSystemEntity entity in listTreeSync(extracted.path)) {
         if (entity is File) {
           paths.add(entity.path);
           sizes[entity.path] = entity.lengthSync();

@@ -7,6 +7,7 @@ import 'package:fushi/src/focus/fushi_focus_controller.dart' show FushiFocusId;
 import 'package:fushi/src/focus/fushi_focus_target.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_navigation.dart'
     show AdaptiveNavItem;
+import 'package:fushi/src/utils/adaptive/nav_count_badge.dart';
 import 'package:fushi/src/utils/adaptive/nav_overflow/nav_overflow_spec.dart';
 import 'package:fushi/src/utils/adaptive/nav_shape.dart';
 import 'package:fushi/src/utils/components/fushi_haptics.dart';
@@ -532,12 +533,16 @@ class _NavModeStripBarState extends State<NavModeStripBar>
       opacity: math.max(opacity, expand),
       child: Transform.scale(
         scale: scale,
-        child: FushiBadgeControl(
-          isLabelVisible: item.experimentalBadge,
-          child: FushiIcon(
-            expand > 0.5 ? (item.selectedIcon ?? item.icon) : item.icon,
-            size: _kIconSize,
-            color: color,
+        child: NavCountBadge(
+          count: item.badgeCount,
+          semanticsLabel: item.badgeLabel,
+          child: FushiBadgeControl(
+            isLabelVisible: item.experimentalBadge && item.badgeCount == 0,
+            child: FushiIcon(
+              expand > 0.5 ? (item.selectedIcon ?? item.icon) : item.icon,
+              size: _kIconSize,
+              color: color,
+            ),
           ),
         ),
       ),
@@ -572,7 +577,7 @@ class _NavModeStripBarState extends State<NavModeStripBar>
     // excludeSemantics 会连带吞掉下层 GestureDetector 的点按动作，读屏点不动：
     // 点按动作挂在这一层。
     return Semantics(
-      label: item.label,
+      label: item.semanticsName,
       button: true,
       selected: selected,
       onTap: () => _select(position),

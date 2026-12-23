@@ -37,15 +37,16 @@ extension _FushiSyncServerVideoMetadata on FushiSyncServer {
     } on FormatException catch (e) {
       return shelf.Response(400, body: 'Invalid body: $e');
     }
-    return _worksResponse(await host.getVideoMetadataByKeys(keys));
+    return _worksResponse(await host.encodeVideoMetadataByKeys(keys));
   }
 
-  shelf.Response _worksResponse(List<VideoMetadataWorkEntry> entries) =>
-      jsonResponse(<String, Object?>{
-        'works': <Object?>[
-          for (final VideoMetadataWorkEntry e in entries) e.toJson(),
-        ],
-      });
+  /// [body] 是 host 编码好的 `{"works": […]}`。
+  shelf.Response _worksResponse(Uint8List body) => shelf.Response.ok(
+    body,
+    headers: const <String, String>{
+      'Content-Type': 'application/json; charset=utf-8',
+    },
+  );
 
   Future<shelf.Response> _handleLibraryVideoMetadata(
     shelf.Request request,
@@ -61,7 +62,7 @@ extension _FushiSyncServerVideoMetadata on FushiSyncServer {
           );
           final String? bookUid = request.url.queryParameters['bookUid'];
           return _worksResponse(
-            await host.listVideoMetadata(
+            await host.encodeVideoMetadataListing(
               since: since,
               bookUid: bookUid == null || bookUid.isEmpty ? null : bookUid,
             ),

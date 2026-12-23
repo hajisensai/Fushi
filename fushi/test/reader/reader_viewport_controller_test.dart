@@ -1,8 +1,11 @@
+import 'package:drift/native.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_viewport_controller.dart';
+import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/utils/adaptive/fushi_fold_posture.dart';
+import 'package:fushi_core/fushi_core.dart';
 
 /// G6：阅读器 State 拆出的视口与排版尺寸子域 [ReaderViewportController]，直接行为测试。
 ///
@@ -13,19 +16,33 @@ void main() {
   ReaderViewportController controller({VoidCallback? onResizeSettled}) =>
       ReaderViewportController(onResizeSettled: onResizeSettled ?? () {});
 
-  test('系统 inset：只在上下 inset 变了时报告变化', () {
+  test('系统 inset：四边安全区（含横屏左右刘海）任一变化都报告并保存', () {
     final ReaderViewportController vp = controller();
     expect(vp.adoptSystemInsets(EdgeInsets.zero), isFalse);
     expect(vp.adoptSystemInsets(const EdgeInsets.only(top: 24)), isTrue);
     expect(vp.topInset, 24);
     expect(vp.bottomInset, 0);
+    expect(vp.leftInset, 0);
+    expect(vp.rightInset, 0);
+    // 横屏安全区（left / right）参与正文排版并透传给 WebView。
     expect(
       vp.adoptSystemInsets(const EdgeInsets.only(top: 24, left: 10)),
+      isTrue,
+    );
+    expect(vp.leftInset, 10);
+    expect(
+      vp.adoptSystemInsets(const EdgeInsets.only(top: 24, left: 10, right: 44)),
+      isTrue,
+    );
+    expect(vp.rightInset, 44);
+    expect(
+      vp.adoptSystemInsets(const EdgeInsets.only(top: 24, left: 10, right: 44)),
       isFalse,
-      reason: '左右 inset 不参与正文排版',
     );
     expect(
-      vp.adoptSystemInsets(const EdgeInsets.only(top: 24, bottom: 16)),
+      vp.adoptSystemInsets(
+        const EdgeInsets.only(top: 24, bottom: 16, left: 10, right: 44),
+      ),
       isTrue,
     );
     expect(vp.bottomInset, 16);
@@ -55,6 +72,20 @@ void main() {
     );
     expect(vp.windowSize, const Size(800, 600));
     expect(vp.spreadGutterPx, 0, reason: '无折痕没有铰链缝');
+  });
+
+  test('中缝 = 正文 content-box 中线：页边距按视口宽算，左右安全区不等时跟着偏', () async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final ReaderSettings settings = ReaderSettings(db);
+    await settings.refreshFromDb();
+    await settings.setMarginLeft(5);
+    await settings.setMarginRight(5);
+    final ReaderViewportController vp = controller();
+    expect(vp.spreadSpineX(settings, width: 1000), 500);
+    vp.adoptSystemInsets(const EdgeInsets.only(left: 48));
+    // 正文左缘 50 + 48、右缘 950。
+    expect(vp.spreadSpineX(settings, width: 1000), 524);
   });
 
   test('窗口全屏镜像与串行闸', () {

@@ -1520,6 +1520,8 @@ Future<void> _downloadLiveAudiobookFor(
       packageFile: audioTmp,
       audioDatabaseRoot: audioRoot,
       bookKeyOverride: localBookKey,
+      // 用户自己点的下载：本机这本正在播的话，新文件就绪后停下再换（BUG-6374）。
+      stopPlayback: true,
     );
     await recordRemoteAudiobookPackageDownload(
       db: db,

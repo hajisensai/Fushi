@@ -264,8 +264,8 @@ void main() {
       final ({ProfileMediaKind mediaType, String? languageTag}) work =
           await resolveWorkProfileContext(db, book);
       expect(work, (mediaType: ProfileMediaKind.video, languageTag: 'ja'));
-      expect(work, videoProfileContext(await db.getVideoBookByBookUid(book)));
-      expect(videoProfileContext(null), (
+      expect(work, await resolveVideoProfileContext(db, book));
+      expect(await resolveVideoProfileContext(db, 'not-in-library'), (
         mediaType: ProfileMediaKind.video,
         languageTag: null,
       ));

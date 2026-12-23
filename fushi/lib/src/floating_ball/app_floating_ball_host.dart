@@ -84,6 +84,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/gallery_image_picker.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/visual_search/visual_search_flow.dart'
+    show offerVisualSearchAfterOcr;
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 
 /// 外部查词请求（App Intent / 深链）。app 未初始化时先存着，宿主就绪后取走。
@@ -1902,6 +1904,13 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
     await _recognizeAndPick(bytes, fit: ScreenOcrImageFit.contain);
   }
 
+  /// 送检图没认出字：说明原因 [reason]，并给出「裁切后用图片搜索认字」。
+  Future<void> _offerVisualSearch(String reason, Uint8List bytes) async {
+    final BuildContext? ctx = _navigatorContext;
+    if (ctx == null) return;
+    await offerVisualSearchAfterOcr(ctx, reason: reason, bytes: bytes);
+  }
+
   /// 送检图 → 系统 OCR → 全屏选取页（点字查词）。截屏与拍照共用。
   Future<void> _recognizeAndPick(
     Uint8List bytes, {
@@ -1918,16 +1927,16 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
         // 不只提示「没就绪」：直接带用户去把模型配好（BUG-2906）。
         pendingSystemOcrSetup.value = true;
       } else {
-        _toast(t.floating_ball_ocr_failed);
+        await _offerVisualSearch(t.floating_ball_ocr_failed, bytes);
       }
       return;
     } on Exception catch (error, stack) {
       ErrorLogService.instance.log('floating_ball.screen_ocr', error, stack);
-      _toast(t.floating_ball_ocr_failed);
+      await _offerVisualSearch(t.floating_ball_ocr_failed, bytes);
       return;
     }
     if (result.isEmpty) {
-      _toast(t.floating_ball_ocr_empty);
+      await _offerVisualSearch(t.floating_ball_ocr_empty, bytes);
       return;
     }
     final NavigatorState? navigator = ref

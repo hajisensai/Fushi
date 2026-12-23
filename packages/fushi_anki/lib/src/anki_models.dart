@@ -1515,6 +1515,24 @@ class AnkiHandlebarRenderer {
     r'^\{glossary-first-(\d+)\}$',
   );
 
+  /// [template] 是不是一个主释义字段：用到的占位符全是「长按选词典」会改变内容的那几个
+  /// （`{glossary-first}` / `{selected-glossary}` / `{glossary-first-<n>}`），占位符之外的
+  /// 固定 HTML 不影响。混着句子、音频等别的占位符时不算——重渲染会把那些一起换掉。
+  static bool isMainDefinitionTemplate(String template) {
+    final Iterable<RegExpMatch> tokens = _handlebarRegex.allMatches(template);
+    return tokens.isNotEmpty &&
+        tokens.every((RegExpMatch m) {
+          final String token = m.group(0)!;
+          return token == AnkiHandlebar.glossaryFirst.wire ||
+              token == AnkiHandlebar.selectedGlossary.wire ||
+              _glossaryFirstNPattern.hasMatch(token);
+        });
+  }
+
+  /// [payload] 里有没有 [dictionary] 的释义（与渲染同一套认名规则）。
+  static bool hasGlossaryOf(AnkiMiningPayload payload, String dictionary) =>
+      _singleGlossaryForDictionary(payload, dictionary).trim().isNotEmpty;
+
   static String render(
     String template,
     AnkiMiningPayload payload,

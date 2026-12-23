@@ -96,7 +96,7 @@ class LyricVisualizerSubtitle extends StatelessWidget {
                       'lyric_visualizer_subtitle_${rows[r].kind.name}',
                     ),
                     textAlign: TextAlign.center,
-                    maxLines: 2,
+                    maxLines: 3,
                     overflow: TextOverflow.ellipsis,
                     // 双行时第二行（译文）退一级：字号 0.88、透明度 0.82、主题没给字重时 w400。
                     style: r == 0
@@ -122,7 +122,7 @@ class LyricVisualizerSubtitle extends StatelessWidget {
                   child: Text(
                     upcoming!,
                     textAlign: TextAlign.center,
-                    maxLines: 1,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: upcomingStyle,
                   ),

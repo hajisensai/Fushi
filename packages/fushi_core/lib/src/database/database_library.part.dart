@@ -1249,6 +1249,64 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
     ),
   );
 
+  /// 设 / 清整部作品的默认内容语言（schema v189）。只写合集这一行：成员没有自己的
+  /// 语言时读取侧继承（[WorkContentLanguages]），成员已设的值不动。[language] 为 null
+  /// = 清除；清除同样推进戳，才能跨端胜过对端的旧值。
+  ///
+  /// 戳按 [localSyncStampAfter] 推进：同一毫秒内连改两次、或同步来过一个略快的戳时，
+  /// 用户这次改动仍然是最新的。
+  Future<void> updateMediaCollectionContentLanguage(
+    int id,
+    String? language, {
+    int? nowMs,
+  }) => _writableCollectionId(id).then(
+    (int id) => transaction(() async {
+      final MediaCollectionRow? row = await getMediaCollectionById(id);
+      if (row == null) return;
+      await setMediaCollectionContentLanguageState(
+        id,
+        language: language,
+        updatedAtMs: localSyncStampAfter(
+          row.contentLanguageUpdatedAt ?? 0,
+          nowMs: nowMs ?? DateTime.now().millisecondsSinceEpoch,
+        ),
+      );
+    }),
+  );
+
+  /// 同步应用 / 合集合并拆分专用：把作品级内容语言与它的戳原样落库（不写 now）。
+  Future<void> setMediaCollectionContentLanguageState(
+    int id, {
+    required String? language,
+    required int? updatedAtMs,
+  }) {
+    final String tag = language?.trim() ?? '';
+    return (update(
+      mediaCollections,
+    )..where((t) => t.id.equals(_persistedCollectionId(id)))).write(
+      MediaCollectionsCompanion(
+        contentLanguage: Value<String?>(tag.isEmpty ? null : tag),
+        contentLanguageUpdatedAt: Value<int?>(updatedAtMs),
+      ),
+    );
+  }
+
+  /// 成员从 [source] 搬进 / 拆进 [targetId]（合并、按季拆分、改派）时把作品级内容语言
+  /// 带过去，否则这些成员会悄悄失去继承值。目标自己设过（含设过又清掉）的不动。
+  Future<void> carryCollectionContentLanguage({
+    required int targetId,
+    required MediaCollectionRow source,
+  }) async {
+    if (source.contentLanguage == null || source.id == targetId) return;
+    final MediaCollectionRow? target = await getMediaCollectionById(targetId);
+    if (target == null || target.contentLanguageUpdatedAt != null) return;
+    await setMediaCollectionContentLanguageState(
+      targetId,
+      language: source.contentLanguage,
+      updatedAtMs: source.contentLanguageUpdatedAt,
+    );
+  }
+
   /// 新建合集，返回自增 id。sortOrder 默认排末尾（现有最大 +1，空表 0）。同事务清
   /// 同自然键的合集级删除墓碑（重建 = 撤销删除，仿插书清书墓碑 [insertEpubBook]
   /// 一律；不清成员墓碑——成员重加走 [addToCollection] 逐键清）。
@@ -1500,6 +1558,11 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
     );
     if (!private && !locked) return;
     final int now = DateTime.now().millisecondsSinceEpoch;
+    final Map<String, String> bookKeys =
+        await resolveEpubBookKeysForMembers(<String>[
+          for (final (:String mediaType, :String entryKey) in leaving)
+            if (MediaKind.tryParse(mediaType) == MediaKind.epub) entryKey,
+        ]);
     for (final (:String mediaType, :String entryKey) in leaving) {
       final MediaKind? kind = MediaKind.tryParse(mediaType);
       // 对端未知种类：本机没有对应宿主、也没有出站路径，无从落标记。
@@ -1507,7 +1570,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
       // EPUB 成员键 v83 起是 uid，私密 / 上锁标记键是 bookKey；反查不上 = 透传行
       // （原值本就是 bookKey），照抄。
       final String hostKey = kind == MediaKind.epub
-          ? (await resolveEpubBookKeyByUid(entryKey) ?? entryKey)
+          ? (bookKeys[entryKey] ?? entryKey)
           : entryKey;
       final TagHostKind host = tagHostKindOfMediaKind(kind);
       if (private && !await isMediaPrivate(host, hostKey)) {
@@ -3747,6 +3810,25 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
       }
     });
   });
+
+  /// 命名空间 [bookKey] 下这组 cue 的代次：整组换过就变，没换就不变；不读 cue 内容（只扫
+  /// `idx_audio_cues_book_key`）。没有 cue 也是一个确定的值。
+  ///
+  /// cue 只有 [replaceCuesForBook] 一个改写口，它先删后插，而主键是 AUTOINCREMENT——用过的
+  /// id 不会再发，所以换过的一组 id 必与之前的不同。同样的内容重写一遍代次也会变，要比
+  /// 内容的调用方另算（有声书的内容指纹）。
+  Future<String> cueGenerationOf(String bookKey) async {
+    final Expression<int> count = audioCues.id.count();
+    final Expression<int> first = audioCues.id.min();
+    final Expression<int> last = audioCues.id.max();
+    final TypedResult row =
+        await (selectOnly(audioCues)
+              ..addColumns(<Expression<int>>[count, first, last])
+              ..where(audioCues.bookKey.equals(bookKey)))
+            .getSingle();
+    return '${row.read(count) ?? 0}:${row.read(first) ?? 0}:'
+        '${row.read(last) ?? 0}';
+  }
 
   // ── srt books ───────────────────────────────────────────────────
   Future<List<SrtBookRow>> getAllSrtBooks() => (select(

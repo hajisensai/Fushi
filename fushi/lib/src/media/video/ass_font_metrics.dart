@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart' show computeWithRoots;
+import 'package:fushi_engine/storage/long_path_tree.dart';
 
 /// ASS 字号语义的**真字体表**实现（BUG-897，对照 libass `ass_font.c::ass_face_set_size`）。
 ///
@@ -231,10 +232,7 @@ Future<Map<String, double>> scanSystemFontCellMetrics(List<String> dirs) async {
     try {
       final Directory d = Directory(dir);
       if (!d.existsSync()) continue;
-      await for (final FileSystemEntity e in d.list(
-        recursive: true,
-        followLinks: false,
-      )) {
+      await for (final FileSystemEntity e in listTree(d.path)) {
         if (e is! File) continue;
         final String lower = e.path.toLowerCase();
         if (!lower.endsWith('.ttf') &&

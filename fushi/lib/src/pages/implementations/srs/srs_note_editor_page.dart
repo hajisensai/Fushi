@@ -9,6 +9,7 @@
 /// - Lapis 字段多：常用的 Expression / ExpressionReading / MainDefinition / Sentence
 ///   放前面，其余折进「更多字段」。Fushi 卡片按卡面区块（[FushiCardBlock]）分组，
 ///   常用字段在前，其余进「更多字段」（同样按区块分组）。
+/// - 每组字段各成一张卡，组名在卡外；字段内容共用 [FushiFieldWell] 底框（拍板 Z58zEM6kX_）。
 library;
 
 import 'dart:async';
@@ -35,6 +36,7 @@ import 'package:fushi/src/pages/implementations/srs/srs_edit_history_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_field_ai_action.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_field_editors.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_field_label.dart';
+import 'package:fushi/src/utils/components/fushi_field_well.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_fushi_block_layout_panel.dart'
     show srsFushiBlockLabel;
 import 'package:fushi/src/pages/implementations/srs/srs_note_preview.dart';
@@ -49,11 +51,14 @@ import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_load_error.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -113,6 +118,10 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
   /// 打开底部抽屉。
   bool _inlinePreview = false;
 
+  /// 「更多字段」展开。
+  bool _moreOpen = false;
+  final FocusNode _tagsFocus = FocusNode(debugLabel: 'srs-note-tags');
+
   @override
   void initState() {
     super.initState();
@@ -125,6 +134,7 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
       m.dispose();
     }
     _tags.dispose();
+    _tagsFocus.dispose();
     super.dispose();
   }
 
@@ -277,29 +287,162 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
 
   static String _blockLabel(FushiCardBlock b) => srsFushiBlockLabel(b);
 
-  /// 一列分组字段：组标题（有的话）+ 字段，组与组之间多空一点。
-  List<Widget> _groupedFields(
+  /// 分组字段：每组一张卡，组名（有的话）在卡外；[entranceFrom] 起逐组错峰进场。
+  Widget _groupCards(
     BuildContext context,
     SrsNoteTypeView type,
-    List<_FieldGroup> groups,
-  ) {
+    List<_FieldGroup> groups, {
+    required int entranceFrom,
+  }) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    return <Widget>[
-      for (int g = 0; g < groups.length; g++) ...<Widget>[
-        if (groups[g].$1 != null)
-          Padding(
-            padding: EdgeInsets.only(top: g == 0 ? 0 : tokens.spacing.gap),
-            child: Text(
-              groups[g].$1!,
-              key: ValueKey<String>('srs-note-group-${groups[g].$1}'),
-              style: context.fushiType.titleSmall.copyWith(
-                color: Theme.of(context).colorScheme.primary,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: tokens.spacing.gap * 1.5,
+      children: <Widget>[
+        for (final (int g, (String?, List<SrsFieldDef>) group)
+            in groups.indexed)
+          FushiStaggeredEntrance(
+            index: entranceFrom + g,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                if (group.$1 != null)
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      4,
+                      tokens.spacing.gap,
+                      4,
+                      tokens.spacing.gap,
+                    ),
+                    child: Text(
+                      group.$1!,
+                      key: ValueKey<String>('srs-note-group-${group.$1}'),
+                      style: context.fushiType.titleSmall.copyWith(
+                        color: Theme.of(context).colorScheme.primary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                FushiCard(
+                  key: ValueKey<String>(
+                    'srs-note-group-card-${group.$1 ?? ''}',
+                  ),
+                  color: fushiFieldGroupCardColor(context),
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 18,
+                    children: <Widget>[
+                      for (final SrsFieldDef f in group.$2)
+                        _buildField(context, type, f),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// 「更多字段」：一行开关，展开后各组同样各成一张卡排在下面。
+  Widget _moreFields(
+    BuildContext context,
+    SrsNoteTypeView type,
+    List<_FieldGroup> rest,
+    int restCount, {
+    required int entranceFrom,
+  }) {
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        FushiStaggeredEntrance(
+          index: entranceFrom,
+          child: FushiCard(
+            padding: EdgeInsets.zero,
+            child: FushiExpansionTile(
+              key: const ValueKey<String>('srs-note-more-fields'),
+              leading: const FushiIcon(FushiIcons.expandMore),
+              title: Text(t.srs_note_more_fields(n: restCount)),
+              initiallyExpanded: _moreOpen,
+              onExpansionChanged: (bool open) =>
+                  setState(() => _moreOpen = open),
+            ),
+          ),
+        ),
+        FushiAnimatedSize(
+          duration: fushiMotionDuration(context, FushiMotion.short),
+          curve: FushiMotion.standard,
+          alignment: Alignment.topCenter,
+          child: SizedBox(
+            width: double.infinity,
+            // 折起来的字段也要保住输入框状态（光标 / 撤销栈）。
+            child: Visibility(
+              visible: _moreOpen,
+              maintainState: true,
+              child: Padding(
+                padding: EdgeInsets.only(top: tokens.spacing.gap * 1.5),
+                // 展开是新的一屏内容：重开进场窗口，各组卡错峰进来。
+                child: FushiEntranceScope(
+                  replayKey: _moreOpen,
+                  enabled: _moreOpen,
+                  child: _groupCards(context, type, rest, entranceFrom: 0),
+                ),
               ),
             ),
           ),
-        for (final SrsFieldDef f in groups[g].$2) _buildField(context, type, f),
+        ),
       ],
-    ];
+    );
+  }
+
+  /// 标签：与字段同一套「字段名 + 底框」。
+  Widget _tagsCard(BuildContext context) {
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    return FushiCard(
+      child: ListenableBuilder(
+        listenable: _tagsFocus,
+        builder: (BuildContext context, _) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: tokens.spacing.gap * 0.75,
+          children: <Widget>[
+            ExcludeSemantics(
+              child: AnimatedDefaultTextStyle(
+                duration: fushiMotionDuration(context, FushiMotion.short),
+                curve: FushiMotion.standard,
+                style: fushiFieldTitleStyle(
+                  context,
+                  editing: _tagsFocus.hasFocus,
+                ),
+                child: Text(t.srs_note_tags),
+              ),
+            ),
+            FushiFieldWell(
+              editing: _tagsFocus.hasFocus,
+              padding: EdgeInsets.zero,
+              child: Semantics(
+                label: t.srs_note_tags,
+                child: FushiTextField(
+                  key: const ValueKey<String>('srs-note-tags'),
+                  controller: _tags,
+                  focusNode: _tagsFocus,
+                  variant: FushiTextFieldVariant.embedded,
+                  contentPadding: fushiFieldContentPadding(context),
+                  style: fushiFieldInputStyle(context),
+                ),
+              ),
+            ),
+            Text(
+              t.srs_note_tags_hint,
+              style: context.fushiType.bodySmall.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   List<String> _parseTags() => _tags.text
@@ -693,57 +836,29 @@ class _SrsNoteEditorPageState extends ConsumerState<SrsNoteEditorPage> {
     int restCount,
     bool wide,
   ) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    // 单列时类型 / 牌组卡（与删除提示）排在字段前面，字段卡接着它们错峰。
+    final bool deleted = note != null && note.deletedAt != null;
+    final int entranceFrom = wide ? 0 : (deleted ? 2 : 1);
     final List<SrsSection> sections = <SrsSection>[
-      if (note != null && note.deletedAt != null)
+      if (deleted)
         SrsSection(pane: SrsPane.secondary, _buildDeletedBanner(note)),
       SrsSection(pane: SrsPane.secondary, _buildPickers(context, type)),
       SrsSection(
-        FushiCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: tokens.spacing.gap * 1.5,
-            children: _groupedFields(context, type, primary),
-          ),
-        ),
+        ownEntrance: true,
+        _groupCards(context, type, primary, entranceFrom: entranceFrom),
       ),
       if (restCount > 0)
         SrsSection(
-          FushiCard(
-            padding: EdgeInsets.zero,
-            child: FushiExpansionTile(
-              key: const ValueKey<String>('srs-note-more-fields'),
-              leading: const FushiIcon(FushiIcons.expandMore),
-              title: Text(t.srs_note_more_fields(n: restCount)),
-              // 折起来的字段也要保住输入框状态（光标 / 撤销栈）。
-              maintainState: true,
-              childrenPadding: EdgeInsets.fromLTRB(
-                tokens.spacing.card,
-                0,
-                tokens.spacing.card,
-                tokens.spacing.card,
-              ),
-              children: <Widget>[
-                for (final Widget w in _groupedFields(context, type, rest))
-                  Padding(
-                    padding: EdgeInsets.only(top: tokens.spacing.gap * 1.5),
-                    child: w,
-                  ),
-              ],
-            ),
+          ownEntrance: true,
+          _moreFields(
+            context,
+            type,
+            rest,
+            restCount,
+            entranceFrom: entranceFrom + primary.length,
           ),
         ),
-      SrsSection(
-        pane: SrsPane.secondary,
-        FushiCard(
-          child: FushiTextField(
-            key: const ValueKey<String>('srs-note-tags'),
-            controller: _tags,
-            labelText: t.srs_note_tags,
-            helperText: t.srs_note_tags_hint,
-          ),
-        ),
-      ),
+      SrsSection(pane: SrsPane.secondary, _tagsCard(context)),
       // 宽窗：右栏末尾常驻实时预览（类型 / 牌组 / 标签在上，横屏手机一屏仍看得到），
       // 左栏改字段右栏立即反映。
       if (wide)

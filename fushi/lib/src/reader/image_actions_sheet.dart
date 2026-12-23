@@ -1,7 +1,8 @@
 /// 长按图片的全局动作面板：阅读器正文（WebView 内长按）、缩放看图、阅读器与
 /// 书架端插图册、歌词模式插图——凡是「长按一张磁盘上的图片」都走这一个面板，
 /// 面板里的动作本体也各只有一份（保存 = [saveImageFileWithFeedback]，分享 =
-/// [shareImageFile]，复制 = [copyImageFileToClipboard]）。宿主只负责把图解析成
+/// [shareImageFile]，复制 = [copyImageFileToClipboard]，用图片搜索 =
+/// [searchImageFile]）。宿主只负责把图解析成
 /// [File]，可另外在前面挂几项宿主自己的动作（[ImageSheetExtraAction]，如漫画页
 /// 的「复制文字」）。
 library;
@@ -20,23 +21,32 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
+import 'package:fushi/src/visual_search/visual_search_flow.dart'
+    show searchImageFile;
 
 /// 面板里可能出现的动作。
-enum ImageAction { save, share, copy }
+enum ImageAction { save, share, copy, search }
 
 /// 纯函数：某个操作系统上面板列哪些动作（顺序即显示顺序，保存永远第一）。
 /// - 手机 / macOS：保存 + 系统分享；
 /// - Windows：保存 + 复制到剪贴板（原生 `copyImageFile` channel 只在 Windows 注册）；
-/// - Linux：只有保存（share_plus 在 Linux 没有注册）。
+/// - Linux：保存（share_plus 在 Linux 没有注册）；
+/// - 用图片搜索五个平台都有，恒在最后：它要联网，且先裁切、确认才发送。
 List<ImageAction> imageActionsFor(TargetPlatform platform) =>
     switch (platform) {
-      TargetPlatform.android || TargetPlatform.iOS || TargetPlatform.macOS =>
-        const <ImageAction>[ImageAction.save, ImageAction.share],
+      TargetPlatform.android ||
+      TargetPlatform.iOS ||
+      TargetPlatform.macOS => const <ImageAction>[
+        ImageAction.save,
+        ImageAction.share,
+        ImageAction.search,
+      ],
       TargetPlatform.windows => const <ImageAction>[
         ImageAction.save,
         ImageAction.copy,
+        ImageAction.search,
       ],
-      _ => const <ImageAction>[ImageAction.save],
+      _ => const <ImageAction>[ImageAction.save, ImageAction.search],
     };
 
 /// 宿主附加在图片动作**之前**的非图片动作（例如漫画长按 OCR 文本块时的「复制
@@ -81,16 +91,22 @@ Future<ImageAction?> showImageActionsSheet(
     await picked.run();
     return null;
   }
-  if (picked is! ImageAction) return null;
-  await runImageAction(picked, file);
+  if (picked is! ImageAction || !context.mounted) return null;
+  await runImageAction(context, picked, file);
   return picked;
 }
 
-/// 执行一个动作（面板之外的入口，例如 Windows 右键菜单，也走这里）。
-Future<void> runImageAction(ImageAction action, File file) => switch (action) {
+/// 执行一个动作（面板之外的入口，例如 Windows 右键菜单，也走这里）。[context] 给要弹
+/// 裁切 / 确认框的 [ImageAction.search] 用。
+Future<void> runImageAction(
+  BuildContext context,
+  ImageAction action,
+  File file,
+) => switch (action) {
   ImageAction.save => saveImageFileWithFeedback(file),
   ImageAction.share => shareImageFile(file),
   ImageAction.copy => copyImageFileToClipboard(file),
+  ImageAction.search => searchImageFile(context, file),
 };
 
 /// 面板本体：分段卡列表、错峰进场；点一项就带着它关面板。
@@ -172,6 +188,7 @@ IconData imageActionIcon(ImageAction action) => switch (action) {
   ImageAction.save => FushiIcons.download,
   ImageAction.share => FushiIcons.share,
   ImageAction.copy => FushiIcons.copy,
+  ImageAction.search => FushiIcons.imageSearch,
 };
 
 /// 动作的文案（面板与漫画右键菜单等其它入口共用）。
@@ -179,4 +196,5 @@ String imageActionLabel(ImageAction action) => switch (action) {
   ImageAction.save => t.reader_image_save,
   ImageAction.share => t.reader_image_share,
   ImageAction.copy => t.reader_copy_image,
+  ImageAction.search => t.visual_search_action,
 };

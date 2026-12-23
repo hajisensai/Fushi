@@ -109,11 +109,13 @@ function route({reader}) {
 }
 
 // Non-scrolling modes (R.nonScrollingSemantics: paginated and VN).
-const nonScrolling = {viewportScrollsNatively() { return false; }, paginate() {}};
+const nonScrolling = {viewportScrollsNatively() { return false; }, scrollOverflowingScreen() { return false; }, paginate() {}};
 assert(route({reader: nonScrolling}) === 1,
   'VN paginator without paginationMetrics must reach the shared wheel handler');
 assert(route({reader: {...nonScrolling, paginationMetrics: {}}}) === 1,
   'regular paged mode must keep its existing wheel route');
+assert(route({reader: {...nonScrolling, scrollOverflowingScreen() { return true; }}}) === 0,
+  'a VN block bigger than the screen scrolls first and does not turn the page');
 assert(route({reader: null}) === 0,
   'missing reader must remain rejected');
 

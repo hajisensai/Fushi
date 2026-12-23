@@ -52,12 +52,15 @@ void _paintText(
   Offset at,
   TextStyle style, {
   double alignX = 0,
+  TextScaler textScaler = TextScaler.noScaling,
 }) {
   final TextPainter tp = TextPainter(
     text: TextSpan(text: text, style: style),
     textDirection: TextDirection.ltr,
+    textScaler: textScaler,
   )..layout();
   tp.paint(canvas, Offset(at.dx - tp.width * alignX, at.dy - tp.height / 2));
+  tp.dispose();
 }
 
 /// 一张图的命中回调：局部坐标 + 绘图区宽度（`toggle` 只来自点按，悬停/拖拽不带）。
@@ -180,9 +183,8 @@ class _SrsCalibrationChartState extends State<SrsCalibrationChart> {
     return out;
   }
 
-  void _pick(Offset p, double width, {bool toggle = false}) {
-    const double left = 36;
-    final double plot = width - left - 8;
+  void _pick(Offset p, double width, double left, {bool toggle = false}) {
+    final double plot = math.max(1.0, width - left - 8);
     final double v = ((p.dx - left) / plot).clamp(0.0, 1.0);
     int bin = 0;
     while (bin < _kCalibrationBins - 1 && _calibrationEdge(bin + 1) <= v) {
@@ -200,18 +202,26 @@ class _SrsCalibrationChartState extends State<SrsCalibrationChart> {
   @override
   Widget build(BuildContext context) {
     final TextStyle style = _axisStyle(context);
+    final TextScaler scaler = MediaQuery.textScalerOf(context);
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    const double left = 36;
+    final StatChartAxisInsets insets = statChartAxisInsets(
+      yLabels: <String>[for (int i = 0; i <= 5; i++) _pct(i / 5)],
+      yStyle: style,
+      minLeftPadding: 36,
+      textScaler: scaler,
+    );
     final int? sel = _selected;
     final List<String>? tip = sel == null ? null : _tooltip(sel);
     return _PickableChart(
       height: widget.height,
       tooltip: tip,
       onExit: () => setState(() => _selected = null),
-      onPick: _pick,
+      onPick: (Offset p, double width, {bool toggle = false}) =>
+          _pick(p, width, insets.left, toggle: toggle),
       painter: (double width) => _SrsCalibrationPainter(
         lines: widget.lines,
-        left: left,
+        insets: insets,
+        textScaler: scaler,
         labelStyle: style,
         gridColor: scheme.onSurfaceVariant,
         surface: scheme.surfaceContainerLow,
@@ -227,7 +237,8 @@ class _SrsCalibrationChartState extends State<SrsCalibrationChart> {
 class _SrsCalibrationPainter extends CustomPainter {
   _SrsCalibrationPainter({
     required this.lines,
-    required this.left,
+    required this.insets,
+    required this.textScaler,
     required this.labelStyle,
     required this.gridColor,
     required this.surface,
@@ -238,7 +249,8 @@ class _SrsCalibrationPainter extends CustomPainter {
   });
 
   final List<SrsCalibrationLine> lines;
-  final double left;
+  final StatChartAxisInsets insets;
+  final TextScaler textScaler;
   final TextStyle labelStyle;
   final Color gridColor;
   final Color surface;
@@ -249,16 +261,19 @@ class _SrsCalibrationPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final double plotW = size.width - left - 8;
-    final double plotH = size.height - _kBottomPadding;
+    final double left = insets.left;
+    final double top = insets.top;
+    final double plotBottom = size.height - insets.bottom;
+    final double plotW = math.max(1.0, size.width - left - 8);
+    final double plotH = math.max(1.0, plotBottom - top);
     double x(double v) => left + v * plotW;
-    double y(double v) => plotH - v * plotH;
+    double y(double v) => plotBottom - v * plotH;
     final Paint grid = Paint()
       ..color = gridColor.withValues(alpha: 0.14)
       ..strokeWidth = 1;
     for (int i = 0; i <= 5; i++) {
       final double v = i / 5;
-      canvas.drawLine(Offset(x(v), 0), Offset(x(v), plotH), grid);
+      canvas.drawLine(Offset(x(v), top), Offset(x(v), plotBottom), grid);
       canvas.drawLine(Offset(left, y(v)), Offset(x(1), y(v)), grid);
       _paintText(
         canvas,
@@ -266,13 +281,15 @@ class _SrsCalibrationPainter extends CustomPainter {
         Offset(left - 4, y(v)),
         labelStyle,
         alignX: 1,
+        textScaler: textScaler,
       );
       _paintText(
         canvas,
         _pct(v),
-        Offset(x(v), plotH + _kBottomPadding / 2),
+        Offset(x(v), plotBottom + insets.bottom / 2),
         labelStyle,
         alignX: i == 0 ? 0 : (i == 5 ? 1 : 0.5),
+        textScaler: textScaler,
       );
     }
     // 每箱复习数：底部淡柱，最高到绘图区的 40%。
@@ -290,7 +307,12 @@ class _SrsCalibrationPainter extends CustomPainter {
           final double x0 = x(_calibrationEdge(b.index)) + 1;
           final double w = (x(_calibrationEdge(b.index + 1)) - x0 - 1) / n;
           final double h = b.count / maxCount * plotH * 0.4;
-          return Rect.fromLTWH(x0 + s * w, plotH - h, math.max(1, w - 1), h);
+          return Rect.fromLTWH(
+            x0 + s * w,
+            plotBottom - h,
+            math.max(1, w - 1),
+            h,
+          );
         }),
         Paint()..color = lines[s].color.withValues(alpha: 0.2),
       );
@@ -300,9 +322,9 @@ class _SrsCalibrationPainter extends CustomPainter {
       canvas.drawRect(
         Rect.fromLTRB(
           x(_calibrationEdge(sel)),
-          0,
+          top,
           x(_calibrationEdge(sel + 1)),
-          plotH,
+          plotBottom,
         ),
         Paint()..color = gridColor.withValues(alpha: 0.08),
       );
@@ -359,11 +381,12 @@ class _SrsCalibrationPainter extends CustomPainter {
         size,
         Offset(
           (x(_calibrationEdge(sel)) + x(_calibrationEdge(sel + 1))) / 2,
-          plotH * 0.3,
+          top + plotH * 0.3,
         ),
         lines2,
         tooltipStyle,
         tooltipBackground,
+        textScaler: textScaler,
       );
     }
   }
@@ -371,7 +394,8 @@ class _SrsCalibrationPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _SrsCalibrationPainter old) =>
       !identical(lines, old.lines) ||
-      left != old.left ||
+      insets != old.insets ||
+      textScaler != old.textScaler ||
       labelStyle != old.labelStyle ||
       gridColor != old.gridColor ||
       selected != old.selected ||
@@ -412,11 +436,10 @@ class _SrsUmPlusChartState extends State<SrsUmPlusChart> {
     if (_selected != null && _selected! >= widget.bins.length) _selected = null;
   }
 
-  void _pick(Offset p, double width, {bool toggle = false}) {
+  void _pick(Offset p, double width, double left, {bool toggle = false}) {
     if (widget.bins.isEmpty) return;
-    const double left = 40;
     final (double x0, double x1) = srsUmPlusDisagreementDomain(widget.bins);
-    final double plot = width - left - 8;
+    final double plot = math.max(1.0, width - left - 8);
     final double v = x0 + (p.dx - left) / plot * (x1 - x0);
     int best = 0;
     for (int i = 1; i < widget.bins.length; i++) {
@@ -431,8 +454,25 @@ class _SrsUmPlusChartState extends State<SrsUmPlusChart> {
   @override
   Widget build(BuildContext context) {
     final TextStyle style = _axisStyle(context);
+    final TextScaler scaler = MediaQuery.textScalerOf(context);
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    const double left = 40;
+    String signed(double v) => '${v > 0 ? '+' : ''}${(v * 100).round()}%';
+    final List<String> yLabels;
+    if (widget.bins.isEmpty) {
+      yLabels = const <String>['-10%', '0%', '+10%'];
+    } else {
+      final (double y0, double y1) = srsUmPlusErrorDomain(widget.bins);
+      yLabels = <String>[
+        for (int t = (y0 * 10).round(); t <= (y1 * 10).round(); t++)
+          signed(t / 10),
+      ];
+    }
+    final StatChartAxisInsets insets = statChartAxisInsets(
+      yLabels: yLabels,
+      yStyle: style,
+      minLeftPadding: 40,
+      textScaler: scaler,
+    );
     final int? sel = _selected;
     final List<String>? tip = sel == null
         ? null
@@ -441,14 +481,17 @@ class _SrsUmPlusChartState extends State<SrsUmPlusChart> {
       height: widget.height,
       tooltip: tip,
       onExit: () => setState(() => _selected = null),
-      onPick: _pick,
-      onDrag: _pick,
+      onPick: (Offset p, double width, {bool toggle = false}) =>
+          _pick(p, width, insets.left, toggle: toggle),
+      onDrag: (Offset p, double width, {bool toggle = false}) =>
+          _pick(p, width, insets.left, toggle: toggle),
       painter: (double width) => _SrsUmPlusPainter(
         bins: widget.bins,
         total: widget.total,
         fsrsColor: widget.fsrs.color,
         rwkvColor: widget.rwkv.color,
-        left: left,
+        insets: insets,
+        textScaler: scaler,
         labelStyle: style,
         gridColor: scheme.onSurfaceVariant,
         surface: scheme.surfaceContainerLow,
@@ -467,7 +510,8 @@ class _SrsUmPlusPainter extends CustomPainter {
     required this.total,
     required this.fsrsColor,
     required this.rwkvColor,
-    required this.left,
+    required this.insets,
+    required this.textScaler,
     required this.labelStyle,
     required this.gridColor,
     required this.surface,
@@ -481,7 +525,8 @@ class _SrsUmPlusPainter extends CustomPainter {
   final int total;
   final Color fsrsColor;
   final Color rwkvColor;
-  final double left;
+  final StatChartAxisInsets insets;
+  final TextScaler textScaler;
   final TextStyle labelStyle;
   final Color gridColor;
   final Color surface;
@@ -495,10 +540,13 @@ class _SrsUmPlusPainter extends CustomPainter {
     if (bins.isEmpty) return;
     final (double x0, double x1) = srsUmPlusDisagreementDomain(bins);
     final (double y0, double y1) = srsUmPlusErrorDomain(bins);
-    final double plotW = size.width - left - 8;
-    final double plotH = size.height - _kBottomPadding;
+    final double left = insets.left;
+    final double top = insets.top;
+    final double plotBottom = size.height - insets.bottom;
+    final double plotW = math.max(1.0, size.width - left - 8);
+    final double plotH = math.max(1.0, plotBottom - top);
     double x(double v) => left + (v - x0) / (x1 - x0) * plotW;
-    double y(double v) => (y1 - v) / (y1 - y0) * plotH;
+    double y(double v) => top + (y1 - v) / (y1 - y0) * plotH;
     String signed(double v) => '${v > 0 ? '+' : ''}${(v * 100).round()}%';
     final Paint grid = Paint()
       ..color = gridColor.withValues(alpha: 0.14)
@@ -506,14 +554,19 @@ class _SrsUmPlusPainter extends CustomPainter {
     final int xs = (x0 * 10).round(), xe = (x1 * 10).round();
     final int stepX = math.max(1, ((xe - xs) / 6).ceil());
     for (int t = xs; t <= xe; t++) {
-      canvas.drawLine(Offset(x(t / 10), 0), Offset(x(t / 10), plotH), grid);
+      canvas.drawLine(
+        Offset(x(t / 10), top),
+        Offset(x(t / 10), plotBottom),
+        grid,
+      );
       if ((t - xs) % stepX == 0) {
         _paintText(
           canvas,
           signed(t / 10),
-          Offset(x(t / 10), plotH + _kBottomPadding / 2),
+          Offset(x(t / 10), plotBottom + insets.bottom / 2),
           labelStyle,
           alignX: t == xs ? 0 : (t == xe ? 1 : 0.5),
+          textScaler: textScaler,
         );
       }
     }
@@ -540,6 +593,7 @@ class _SrsUmPlusPainter extends CustomPainter {
         Offset(left - 4, y(t / 10)),
         labelStyle,
         alignX: 1,
+        textScaler: textScaler,
       );
     }
     final int maxCount = bins.fold<int>(
@@ -551,7 +605,12 @@ class _SrsUmPlusPainter extends CustomPainter {
       canvas,
       bins.map((SrsUmPlusBin b) {
         final double h = b.count / maxCount * plotH * 0.35;
-        return Rect.fromLTWH(x(b.disagreement) - barW / 2, plotH - h, barW, h);
+        return Rect.fromLTWH(
+          x(b.disagreement) - barW / 2,
+          plotBottom - h,
+          barW,
+          h,
+        );
       }),
       Paint()..color = gridColor.withValues(alpha: 0.14),
     );
@@ -559,8 +618,8 @@ class _SrsUmPlusPainter extends CustomPainter {
     if (sel != null) {
       final double cx = x(bins[sel].disagreement);
       canvas.drawLine(
-        Offset(cx, 0),
-        Offset(cx, plotH),
+        Offset(cx, top),
+        Offset(cx, plotBottom),
         Paint()
           ..color = gridColor.withValues(alpha: 0.4)
           ..strokeWidth = 1,
@@ -608,10 +667,11 @@ class _SrsUmPlusPainter extends CustomPainter {
       _paintTooltip(
         canvas,
         size,
-        Offset(x(bins[sel].disagreement), plotH * 0.25),
+        Offset(x(bins[sel].disagreement), top + plotH * 0.25),
         lines,
         tooltipStyle,
         tooltipBackground,
+        textScaler: textScaler,
       );
     }
   }
@@ -621,6 +681,8 @@ class _SrsUmPlusPainter extends CustomPainter {
       !identical(bins, old.bins) ||
       fsrsColor != old.fsrsColor ||
       rwkvColor != old.rwkvColor ||
+      insets != old.insets ||
+      textScaler != old.textScaler ||
       labelStyle != old.labelStyle ||
       gridColor != old.gridColor ||
       selected != old.selected ||

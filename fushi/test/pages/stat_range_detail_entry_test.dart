@@ -70,7 +70,10 @@ Future<void> _pumpBar(
                   range: range,
                   onChanged: (_) {},
                   trailing: StatRangeActions(
-                    settings: StatTabSettings(onClearAll: () {}),
+                    settings: StatTabSettings(
+                      onAddEntry: () {},
+                      onClearAll: () {},
+                    ),
                     onOpenDetail: () => unawaited(
                       showStatPeriodDetailSheet(
                         context,
@@ -106,6 +109,10 @@ void main() {
       const ValueKey<String>('stat-settings-button'),
     );
     expect(detail, findsOneWidget);
+    final Finder add = find.byKey(
+      const ValueKey<String>('stat-add-entry-button'),
+    );
+    expect(tester.getCenter(add).dy, tester.getCenter(gear).dy);
     expect(gear, findsOneWidget);
     expect(tester.getCenter(detail).dy, tester.getCenter(gear).dy);
     expect(tester.getCenter(detail).dx, lessThan(tester.getCenter(gear).dx));

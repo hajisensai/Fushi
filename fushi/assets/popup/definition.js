@@ -41,6 +41,14 @@ function openExternalLink(url) {
     window.flutter_inappwebview.callHandler('openLink', url);
 }
 
+const TABLE_CELL_TAGS_DEF = new Set([
+    'TABLE', 'THEAD', 'TBODY', 'TFOOT', 'TR', 'TD', 'TH', 'COL', 'COLGROUP', 'CAPTION',
+]);
+const BLOCK_SC_TAGS_DEF = new Set([
+    'DIV', 'P', 'UL', 'OL', 'LI', 'BLOCKQUOTE', 'SECTION', 'ARTICLE', 'HEADER', 'FOOTER',
+    'MAIN', 'ASIDE', 'DETAILS', 'SUMMARY', 'DL', 'DT', 'DD', 'FIGURE', 'FIGCAPTION',
+]);
+
 function setStructuredContentElementStyle(element, style) {
     for (const [property, value] of Object.entries(style)) {
         if ((property === 'marginTop' || property === 'marginLeft' || property === 'marginRight' || property === 'marginBottom') && typeof value === 'number') {
@@ -56,6 +64,25 @@ function setStructuredContentElementStyle(element, style) {
         element.style.whiteSpace = '';
         element.style.display = 'inline-block';
         element.style.maxWidth = '100%';
+    }
+    if (!TABLE_CELL_TAGS_DEF.has(tag) && BLOCK_SC_TAGS_DEF.has(tag)) {
+        if (style.width !== undefined && style.maxWidth === undefined) {
+            element.style.maxWidth = '100%';
+            if (style.boxSizing === undefined) element.style.boxSizing = 'border-box';
+        }
+        if (style.minWidth !== undefined) {
+            const rawMinW = String(style.minWidth).trim();
+            if (rawMinW && rawMinW !== '0' && rawMinW !== 'auto' && rawMinW !== 'none' && !/^min\(/i.test(rawMinW)) {
+                element.style.minWidth = `min(100%, ${rawMinW})`;
+            }
+            if (style.maxWidth === undefined) element.style.maxWidth = '100%';
+        }
+        if (style.whiteSpace === 'nowrap' &&
+            style.overflowX !== 'auto' && style.overflowX !== 'scroll' &&
+            style.overflow !== 'auto' && style.overflow !== 'scroll') {
+            if (style.maxWidth === undefined) element.style.maxWidth = '100%';
+            element.style.overflowX = 'auto';
+        }
     }
 }
 
@@ -219,6 +246,7 @@ function createDefinitionImage(data, dictionary, exporting) {
     if (!inlineSvg && shouldRenderDefinitionImageToCanvas(path, appearance, usedWidth, invAspectRatio)) {
         imageContainer.appendChild(createDefinitionImageCanvas(imageUrl, nodeData?.alt || title || '', (canvas, sourceImage) => {
             renderDefinitionImageToCanvas(canvas, sourceImage, usedWidth, invAspectRatio, appearance);
+            reportHeight();
         }));
     } else {
         const img = document.createElement('img');
@@ -230,25 +258,26 @@ function createDefinitionImage(data, dictionary, exporting) {
             img.style.position = 'static';
             img.style.display = 'inline-block';
         }
-        if (!isSvg) {
-            img.addEventListener('load', () => {
-                if (img.naturalWidth <= 0 || img.naturalHeight <= 0) return;
-                if (useEmUnits && !hasMismatchedNaturalAspectRatio(img, invAspectRatio)) return;
-                if (!hasDimensions) {
-                    imageContainer.style.width = `${Math.min(img.naturalWidth, window.innerWidth - 20)}px`;
-                } else if (hasMismatchedNaturalAspectRatio(img, invAspectRatio)) {
-                    imageContainer.style.width = `${Math.min(img.naturalWidth, window.innerWidth - 20)}px`;
-                } else if (useEmUnits) {
-                    imageContainer.style.width = `${usedWidth}px`;
+        img.addEventListener('load', () => {
+            if (!isSvg && img.naturalWidth > 0 && img.naturalHeight > 0) {
+                if (!(useEmUnits && !hasMismatchedNaturalAspectRatio(img, invAspectRatio))) {
+                    if (!hasDimensions) {
+                        imageContainer.style.width = `${Math.min(img.naturalWidth, window.innerWidth - 20)}px`;
+                    } else if (hasMismatchedNaturalAspectRatio(img, invAspectRatio)) {
+                        imageContainer.style.width = `${Math.min(img.naturalWidth, window.innerWidth - 20)}px`;
+                    } else if (useEmUnits) {
+                        imageContainer.style.width = `${usedWidth}px`;
+                    }
+                    aspectRatioSizer.style.paddingTop = `${(img.naturalHeight / img.naturalWidth) * 100}%`;
+                    if (useEmUnits) {
+                        delete node.dataset.sizeUnits;
+                        node.style.maxWidth = '100%';
+                        imageContainer.style.maxWidth = '100%';
+                    }
                 }
-                aspectRatioSizer.style.paddingTop = `${(img.naturalHeight / img.naturalWidth) * 100}%`;
-                if (useEmUnits) {
-                    delete node.dataset.sizeUnits;
-                    node.style.maxWidth = '100%';
-                    imageContainer.style.maxWidth = '100%';
-                }
-            }, { once: true });
-        }
+            }
+            reportHeight();
+        }, { once: true });
         img.src = imageUrl;
         imageContainer.appendChild(img);
     }
@@ -518,13 +547,54 @@ function renderStructuredContent(parent, node, language, dictName, exporting) {
 
 // --- Entry point for DictionaryHtmlWidget ---
 
+function wrapRawTablesDef(root) {
+    if (!root || typeof root.querySelectorAll !== 'function') return;
+    const tables = [...root.querySelectorAll('table')];
+    for (const table of tables) {
+        if (!table.parentNode) continue;
+        if (table.closest && (table.closest('.gloss-sc-table-container') ||
+            (table.parentElement && table.parentElement.closest && table.parentElement.closest('table')))) {
+            continue;
+        }
+        const wrapper = document.createElement('div');
+        wrapper.classList.add('gloss-sc-table-container');
+        table.parentNode.insertBefore(wrapper, table);
+        wrapper.appendChild(table);
+    }
+}
+
+let _heightObserversInstalledDef = false;
+let _reportHeightRafDef = 0;
+let _lastReportedHeightDef = -1;
+
+function ensureHeightObserversDef() {
+    if (_heightObserversInstalledDef) return;
+    _heightObserversInstalledDef = true;
+    if (typeof ResizeObserver === 'function' && document.body) {
+        try {
+            new ResizeObserver(() => reportHeight()).observe(document.body);
+        } catch (_) { /* ignore */ }
+    }
+    if (typeof document.addEventListener === 'function') {
+        document.addEventListener('toggle', () => reportHeight(), true);
+    }
+    if (document.fonts) {
+        Promise.resolve(document.fonts.ready)
+            .then(() => reportHeight())
+            .catch((err) => console.error('definition height report failed', err));
+    }
+}
+
 window.renderDefinition = function(contentJson, dictName, dictCss, fontSize, isDark) {
     document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
     document.documentElement.style.setProperty('--font-size-no-units', fontSize);
+    ensureHeightObserversDef();
+    _lastReportedHeightDef = -1;
 
     const container = document.getElementById('content');
     container.innerHTML = '';
     container.style.fontSize = fontSize + 'px';
+    container.style.overflowWrap = 'anywhere';
     container.setAttribute('data-dictionary', dictName);
 
     if (dictCss) {
@@ -541,8 +611,15 @@ window.renderDefinition = function(contentJson, dictName, dictCss, fontSize, isD
         } catch {
             if (/<[a-z][\s\S]*>/i.test(contentJson)) {
                 const wrapper = document.createElement('div');
+                wrapper.style.overflowWrap = 'anywhere';
                 wrapper.innerHTML = rewriteDictLinks(contentJson, dictName, dictCss || '');
+                wrapRawTablesDef(wrapper);
                 applyDictTreeTheme(wrapper, isDark ? 'dark' : 'light');
+                if (typeof wrapper.querySelectorAll === 'function') {
+                    wrapper.querySelectorAll('img').forEach((img) => {
+                        img.addEventListener('load', () => reportHeight(), { once: true });
+                    });
+                }
                 container.appendChild(wrapper);
                 reportHeight();
                 return;
@@ -558,7 +635,17 @@ window.renderDefinition = function(contentJson, dictName, dictCss, fontSize, isD
 };
 
 function reportHeight() {
-    requestAnimationFrame(() => {
-        window.flutter_inappwebview.callHandler('contentHeight', document.body.scrollHeight);
+    if (_reportHeightRafDef) return;
+    const schedule = typeof requestAnimationFrame === 'function'
+        ? requestAnimationFrame
+        : (cb) => { cb(); return 0; };
+    _reportHeightRafDef = schedule(() => {
+        _reportHeightRafDef = 0;
+        const height = document.body ? document.body.scrollHeight : 0;
+        if (height === _lastReportedHeightDef) return;
+        _lastReportedHeightDef = height;
+        if (window.flutter_inappwebview && typeof window.flutter_inappwebview.callHandler === 'function') {
+            window.flutter_inappwebview.callHandler('contentHeight', height);
+        }
     });
 }

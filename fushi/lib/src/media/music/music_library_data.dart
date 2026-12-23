@@ -1,13 +1,18 @@
 /// 曲库页一次读出的快照 + 行 → 播放项的换算（纯 Dart，可单测）。
 library;
 
+import 'dart:math' as math;
+
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/music/music_cover_source.dart';
+import 'package:fushi_engine/media/music/server/music_server.dart'
+    show MusicServerAlbum, MusicServerArtist;
 
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_remote_tracks.dart';
+import 'package:fushi/src/media/music/server/music_device_library.dart';
 
 /// 曲库快照。
 class MusicLibrarySnapshot {
@@ -20,7 +25,14 @@ class MusicLibrarySnapshot {
     this.playlistTrackCounts = const <String, int>{},
     this.playlistEntryTrackUids = const <String, List<String>>{},
     this.remoteTracks = const <MusicRemoteEntry>[],
-  }) : albumByUid = <String, MusicAlbumRow>{
+    this.deviceTracks = const <MusicRemoteEntry>[],
+    this.deviceAlbums = const <MusicServerAlbumRef>[],
+    this.artistDevices = const <String, MusicArtistDevices>{},
+    this.deviceOnlyArtists = const <String>{},
+    Map<String, List<MusicRemoteEntry>> deviceTracksByArtist =
+        const <String, List<MusicRemoteEntry>>{},
+  }) : _deviceTracksByArtist = deviceTracksByArtist,
+       albumByUid = <String, MusicAlbumRow>{
          for (final MusicAlbumRow a in albums) a.albumUid: a,
        },
        discByUid = <String, MusicDiscSourceRow>{
@@ -54,11 +66,39 @@ class MusicLibrarySnapshot {
   /// 合规门没过的平台上只剩服务器曲目（[musicRemoteKindAvailable]）。
   final List<MusicRemoteEntry> remoteTracks;
 
-  /// 「歌曲」分区的条目：本地曲目在前，远程曲目随后（同一条队列）。快照不可变，算一次。
-  late final List<MusicLibraryEntry> songEntries = <MusicLibraryEntry>[
-    for (final MusicTrackRow t in tracks) MusicLocalEntry(t),
-    ...remoteTracks,
-  ];
+  /// 已配对设备上的曲目（[withDevices] 并进来的，反馈 OS0rqfT2Yf；本机曲库里已有同一 uid 的不在
+  /// 里面）。含用户另外「加入音乐库」过的，那些同时在 [remoteTracks] 里。
+  final List<MusicRemoteEntry> deviceTracks;
+
+  /// 已配对设备上的专辑，按设备顺序。
+  final List<MusicServerAlbumRef> deviceAlbums;
+
+  /// 艺人 uid → TA 在哪些设备上有曲目（纯本机的艺人不在里面）。只在设备上有的艺人也列在
+  /// [artists] 里，行是现造的、不在库里。
+  final Map<String, MusicArtistDevices> artistDevices;
+
+  /// [artists] 里只在设备上有的那些（现造的行）。
+  final Set<String> deviceOnlyArtists;
+
+  final Map<String, List<MusicRemoteEntry>> _deviceTracksByArtist;
+
+  /// 某位艺人在已配对设备上的曲目。
+  List<MusicRemoteEntry> deviceTracksOfArtist(String artistUid) =>
+      _deviceTracksByArtist[artistUid] ?? const <MusicRemoteEntry>[];
+
+  /// 「歌曲」分区的条目：本地曲目在前，加入音乐库的远程曲目、设备曲目随后（同一条队列）。快照
+  /// 不可变，算一次。
+  late final List<MusicLibraryEntry> songEntries = () {
+    final Set<String> added = <String>{
+      for (final MusicRemoteEntry r in remoteTracks) r.trackUid,
+    };
+    return <MusicLibraryEntry>[
+      for (final MusicTrackRow t in tracks) MusicLocalEntry(t),
+      ...remoteTracks,
+      for (final MusicRemoteEntry d in deviceTracks)
+        if (!added.contains(d.trackUid)) d,
+    ];
+  }();
 
   /// 光盘来源（`music_disc_sources`）：盘是一张带 `DVD` / `BD` 角标的专辑（§9.2）。
   final Map<String, MusicDiscSourceRow> discByUid;
@@ -77,6 +117,8 @@ class MusicLibrarySnapshot {
       tracks.isEmpty &&
       albums.isEmpty &&
       remoteTracks.isEmpty &&
+      deviceTracks.isEmpty &&
+      deviceAlbums.isEmpty &&
       playlists.isEmpty;
 
   /// 专辑内嵌封面所在的音频文件（[MusicAlbumRow.coverTrackUid] → 路径）。
@@ -154,6 +196,196 @@ class MusicLibrarySnapshot {
       },
       remoteTracks: remoteTracks,
     );
+  }
+
+  /// 并进已配对设备的曲库（反馈 OS0rqfT2Yf）：曲目、专辑、艺人一次并齐，歌曲 / 专辑 / 艺人视图与
+  /// 搜索都读这一份，不各自再并。只在内存里，不写库。
+  ///
+  /// - 本机曲库已有的曲目（同一 uid）不重复列；曲目全都在本机的专辑也不列；
+  /// - 几台设备有同一首时列第一台连得上的；同一张专辑也只列一张，归属同一规则，且只归给有曲目
+  ///   由它列出的设备；
+  /// - 本机上了锁的专辑 / 曲目（[visibility]，按同一 uid 认）在设备那份里也不列；
+  /// - 用户「加入音乐库」过的设备曲目补上来源设备（在线与否跟着设备走）。
+  MusicLibrarySnapshot withDevices(
+    List<MusicDeviceLibrary> devices, {
+    MediaVisibility visibility = MediaVisibility.all,
+  }) {
+    if (devices.isEmpty) return this;
+    final Map<String, MusicDeviceSource> byHost = <String, MusicDeviceSource>{
+      for (final MusicDeviceLibrary d in devices) d.device.hostKey: d.device,
+    };
+    // 在线的设备优先认领同一首；列出的顺序仍按设备顺序。
+    final Map<String, String> owner = <String, String>{};
+    for (final bool online in const <bool>[true, false]) {
+      for (final MusicDeviceLibrary d in devices) {
+        if (d.device.online != online) continue;
+        for (final MusicDeviceTrack t in d.tracks) {
+          owner.putIfAbsent(t.row.trackUid, () => d.device.hostKey);
+        }
+      }
+    }
+    final Map<String, int?> addedAt = <String, int?>{
+      for (final MusicRemoteEntry r in remoteTracks)
+        r.trackUid: r.track.libraryAddedAt,
+    };
+    final List<MusicRemoteEntry> entries = <MusicRemoteEntry>[];
+    final Map<String, List<MusicRemoteEntry>> byArtist =
+        <String, List<MusicRemoteEntry>>{};
+    final Map<String, List<MusicDeviceSource>> artistSources =
+        <String, List<MusicDeviceSource>>{};
+    // 设备 → 有曲目由它列出的专辑；设备 → 知道曲目的专辑（旧版本设备只取前若干张的曲目）。
+    final Map<String, Set<String>> claimedAlbums = <String, Set<String>>{};
+    final Map<String, Set<String>> knownAlbums = <String, Set<String>>{};
+    final Map<(String, String), String> freshCovers =
+        <(String, String), String>{};
+    final Map<String, Set<String>> artistAlbums = <String, Set<String>>{};
+    for (final MusicDeviceLibrary d in devices) {
+      final Set<String> claimed = claimedAlbums[d.device.hostKey] = <String>{};
+      final Set<String> known = knownAlbums[d.device.hostKey] = <String>{};
+      for (final MusicDeviceTrack t in d.tracks) {
+        final String uid = t.row.trackUid;
+        final String? album = t.row.albumId;
+        final bool local = _trackByUid.containsKey(uid);
+        if (album != null) {
+          known.add(album);
+          if (!local && owner[uid] == d.device.hostKey) claimed.add(album);
+          if (!albumByUid.containsKey(album) &&
+              !visibility.hidesMusicAlbum(album)) {
+            for (final String artist in t.artistIds) {
+              (artistAlbums[artist] ??= <String>{}).add(album);
+            }
+          }
+        }
+        if (t.row.coverRef case final String cover) {
+          freshCovers[(d.device.hostKey, uid)] = cover;
+        }
+        if (local ||
+            owner[uid] != d.device.hostKey ||
+            visibility.hidesMusicTrack(uid) ||
+            (album != null && visibility.hidesMusicAlbum(album))) {
+          continue;
+        }
+        final int? added = addedAt[uid];
+        final MusicRemoteEntry entry = MusicRemoteEntry(
+          added == null
+              ? t.row
+              : t.row.copyWith(libraryAddedAt: Value<int?>(added)),
+          device: d.device,
+        );
+        entries.add(entry);
+        for (final String artist in t.artistIds) {
+          (byArtist[artist] ??= <MusicRemoteEntry>[]).add(entry);
+          final List<MusicDeviceSource> sources = artistSources[artist] ??=
+              <MusicDeviceSource>[];
+          if (!sources.contains(d.device)) sources.add(d.device);
+        }
+      }
+    }
+    bool lists(MusicDeviceLibrary d, MusicServerAlbum a) =>
+        !visibility.hidesMusicAlbum(a.id) &&
+        (claimedAlbums[d.device.hostKey]!.contains(a.id) ||
+            !knownAlbums[d.device.hostKey]!.contains(a.id));
+    final Map<String, String> albumOwner = <String, String>{};
+    for (final bool online in const <bool>[true, false]) {
+      for (final MusicDeviceLibrary d in devices) {
+        if (d.device.online != online) continue;
+        for (final MusicServerAlbum a in d.albums) {
+          if (lists(d, a)) albumOwner.putIfAbsent(a.id, () => d.device.hostKey);
+        }
+      }
+    }
+    final List<MusicServerAlbumRef> albumRefs = <MusicServerAlbumRef>[
+      for (final MusicDeviceLibrary d in devices)
+        for (final MusicServerAlbum a in d.albums)
+          if (albumOwner[a.id] == d.device.hostKey)
+            MusicServerAlbumRef(browser: d.browser, album: a, device: d.device),
+    ];
+
+    // 艺人：同一位（uid 由名字派生）并成一行；只在设备上有的补一行现造的。
+    final Set<String> localArtists = <String>{
+      for (final MusicArtistRow a in artists) a.artistUid,
+    };
+    final Map<String, MusicArtistDevices> artistInfo =
+        <String, MusicArtistDevices>{};
+    final List<MusicArtistRow> deviceArtists = <MusicArtistRow>[];
+    for (final MusicDeviceLibrary d in devices) {
+      for (final MusicServerArtist a in d.artists) {
+        // 一首能列的都没有（全在本机 / 全被藏起来）的艺人不算设备上的。
+        final List<MusicDeviceSource>? sources = artistSources[a.id];
+        if (sources == null || !sources.contains(d.device)) continue;
+        final MusicArtistDevices? prev = artistInfo[a.id];
+        artistInfo[a.id] = MusicArtistDevices(
+          devices: sources,
+          // 按专辑 uid 去重数，几台设备上的同一张只算一次；曲目没带专辑时用设备报的数。
+          albumCount:
+              artistAlbums[a.id]?.length ??
+              math.max(prev?.albumCount ?? 0, a.albumCount ?? 0),
+          coverUrl:
+              prev?.coverUrl ?? d.browser.coverUri(a.coverRef)?.toString(),
+        );
+        if (prev == null && !localArtists.contains(a.id)) {
+          deviceArtists.add(
+            MusicArtistRow(artistUid: a.id, name: a.name, addedAt: 0),
+          );
+        }
+      }
+    }
+    return MusicLibrarySnapshot(
+      albums: albums,
+      tracks: tracks,
+      artists: deviceArtists.isEmpty
+          ? artists
+          : _mergeArtistsByName(artists, deviceArtists),
+      playlists: playlists,
+      discs: discByUid.values.toList(),
+      playlistTrackCounts: playlistTrackCounts,
+      playlistEntryTrackUids: playlistEntryTrackUids,
+      remoteTracks: <MusicRemoteEntry>[
+        for (final MusicRemoteEntry r in remoteTracks)
+          if (r.kind == MusicRemoteTrackKind.fushiHost &&
+              byHost[r.track.sourceKey] != null)
+            MusicRemoteEntry(
+              // 封面引用取设备此刻给的（加进曲库之后设备可能把专辑标了 NSFW）。
+              switch (freshCovers[(r.track.sourceKey, r.trackUid)]) {
+                final String cover => r.track.copyWith(
+                  coverRef: Value<String?>(cover),
+                ),
+                null => r.track,
+              },
+              server: r.server,
+              device: byHost[r.track.sourceKey],
+            )
+          else
+            r,
+      ],
+      deviceTracks: entries,
+      deviceAlbums: albumRefs,
+      artistDevices: artistInfo,
+      deviceOnlyArtists: <String>{
+        for (final MusicArtistRow a in deviceArtists) a.artistUid,
+      },
+      deviceTracksByArtist: byArtist,
+    );
+  }
+
+  /// 本机艺人保持原顺序，设备上的艺人按名字插进去（不重排本机那份）。
+  static List<MusicArtistRow> _mergeArtistsByName(
+    List<MusicArtistRow> local,
+    List<MusicArtistRow> device,
+  ) {
+    int compare(MusicArtistRow a, MusicArtistRow b) =>
+        a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    final List<MusicArtistRow> extra = List<MusicArtistRow>.of(device)
+      ..sort(compare);
+    final List<MusicArtistRow> out = <MusicArtistRow>[];
+    int j = 0;
+    for (final MusicArtistRow a in local) {
+      while (j < extra.length && compare(extra[j], a) < 0) {
+        out.add(extra[j++]);
+      }
+      out.add(a);
+    }
+    return out..addAll(extra.skip(j));
   }
 
   /// [remoteAvailable] 缺省按真实平台的合规门（[musicRemoteTracksAvailable]）；[servers] 缺省
@@ -293,12 +525,20 @@ final class MusicLocalEntry extends MusicLibraryEntry {
 
 /// 远程曲目（YouTube / 在线插件 / 服务器曲目）。
 final class MusicRemoteEntry extends MusicLibraryEntry {
-  const MusicRemoteEntry(this.track, {this.server});
+  const MusicRemoteEntry(this.track, {this.server, this.device});
 
   final MusicRemoteTrackRow track;
 
   /// 服务器曲目所在的服务器（当前配置）；这台设备没配它时为 null。其它种类恒为 null。
   final MusicServerBinding? server;
+
+  /// 互联设备曲目来自哪台设备、现在连不连得上（曲库页并进来的才有）；其它种类与还不知道是哪台
+  /// 时为 null。
+  final MusicDeviceSource? device;
+
+  /// 设备离线、又没有离线副本：列着但放不了，点了提示。
+  bool get deviceOffline =>
+      device?.online == false && musicRemoteLocalCopyOf(track) == null;
 
   MusicRemoteTrackKind? get kind => MusicRemoteTrackKind.fromWire(track.kind);
 
@@ -307,10 +547,10 @@ final class MusicRemoteEntry extends MusicLibraryEntry {
     null => false,
     MusicRemoteTrackKind.server =>
       server != null || musicRemoteLocalCopyOf(track) != null,
-    // 互联 host 曲目：起播时才找 host，离线时按单曲播放失败（同插件曲目）；下了离线副本的放本机文件。
-    MusicRemoteTrackKind.youtube ||
-    MusicRemoteTrackKind.plugin ||
-    MusicRemoteTrackKind.fushiHost => true,
+    // 互联 host 曲目：知道设备离线时不可用（不进队列）；不知道的（歌单页等）起播时才找 host，离线按
+    // 单曲播放失败。下了离线副本的放本机文件，恒可用。
+    MusicRemoteTrackKind.fushiHost => !deviceOffline,
+    MusicRemoteTrackKind.youtube || MusicRemoteTrackKind.plugin => true,
   };
 
   /// 封面地址（服务器曲目按当前配置现算）。
@@ -329,7 +569,7 @@ final class MusicRemoteEntry extends MusicLibraryEntry {
   MusicPlayItem? playItem(
     Map<String, MusicAlbumRow> albums, {
     MusicTrackPathOf? trackPathOf,
-  }) => musicPlayItemOfRemote(track, server: server);
+  }) => deviceOffline ? null : musicPlayItemOfRemote(track, server: server);
 }
 
 /// 远程曲目行 → 条目：滤掉种类不认识的（将来版本写的）与本平台不显示的（[online] 为合规门，

@@ -237,16 +237,17 @@ class MangaAudiobookSourceService {
         seriesKey.substring(collectionPrefix.length),
       );
       if (id != null) {
-        for (final MediaCollectionItemRow item in await _db.getCollectionItems(
-          id,
-        )) {
-          if (item.mediaType != 'epub') continue;
-          // 成员键可能是 uid（新行）或 bookKey（旧行），统一换成 bookKey。
-          final EpubBookRow? row =
-              await _db.getEpubBook(item.entryKey) ??
-              await _db.getEpubBookByUid(item.entryKey);
-          if (row != null) keys.add(row.bookKey);
-        }
+        final List<String> entryKeys = <String>[
+          for (final MediaCollectionItemRow item
+              in await _db.getCollectionItems(id))
+            if (item.mediaType == 'epub') item.entryKey,
+        ];
+        // 成员键可能是 uid（新行）或 bookKey（旧行），统一换成 bookKey。
+        final Map<String, String> bookKeys = await _db
+            .resolveEpubBookKeysForMembers(entryKeys);
+        keys.addAll(<String>[
+          for (final String key in entryKeys) ?bookKeys[key],
+        ]);
       }
     }
     keys.remove(bookKey);

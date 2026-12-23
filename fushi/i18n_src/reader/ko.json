@@ -241,6 +241,7 @@
   "reader_stats_last_7_days": "최근 7일",
   "reader_stats_lookups": "검색 $n회",
   "reader_stats_pages_per_hour": "$n페이지/시간",
+  "reader_stats_paused_hint": "독서 통계 일시 중지됨. 탭하여 다시 시작",
   "reader_stats_position": "읽기 위치",
   "reader_stats_position_book": "책",
   "reader_stats_position_chapter": "챕터",

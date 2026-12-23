@@ -67,6 +67,7 @@ Future<void> playMusicServerInstantMix(
     for (final MusicServerTrack t in tracks)
       musicServerPlayItem(browser, t, maxBitrateKbps: limit),
   ]);
+  if (context.mounted) openMusicPlayerIfPreferred(context);
 }
 
 /// 菜单里的「收藏 / 取消收藏」「即时混音」两项（服务器不支持的那项不出现）。

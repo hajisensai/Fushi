@@ -1351,6 +1351,43 @@ void main() {
       expect(up.ranges, <String>['bytes 0-0/0']);
     });
 
+    test('传到一半：鉴权失效 / 暂不可用保留原因码，服务端拒了这个文件才是 11；已传的都列出', () async {
+      final File a = File('${tmp.path}/a.bin')..writeAsBytesSync(<int>[1]);
+      final File b = File('${tmp.path}/b.bin')..writeAsBytesSync(<int>[2]);
+      for (final (int status, int code) in <(int, int)>[
+        (401, 77),
+        (409, 75),
+        (500, 11),
+      ]) {
+        up.stored.clear();
+        up.failPath = ('b.bin', status);
+        out.clear();
+        expect(
+          await upload(<String>[
+            '--json',
+            'upload',
+            a.path,
+            b.path,
+            '--lib',
+            'v',
+          ]),
+          code,
+          reason: '$status $err',
+        );
+        final Map<String, Object?> json =
+            jsonDecode('$out') as Map<String, Object?>;
+        expect(json['exitCode'], code);
+        expect(json['uploaded'], hasLength(1));
+        up.failPath = ('a.bin', status);
+        up.stored.clear();
+        expect(
+          await upload(<String>['upload', a.path, '--lib', 'v']),
+          code == 11 ? 1 : code,
+          reason: '一个都没传成',
+        );
+      }
+    });
+
     test('缺 --lib = 64，文件不存在 = 66，都不发请求', () async {
       expect(await upload(<String>['upload', '${tmp.path}/x']), 64);
       expect(
@@ -1872,9 +1909,24 @@ class _FakeUploadServer {
   final Map<String, List<int>> stored = <String, List<int>>{};
   final List<String> ranges = <String>[];
 
+  /// 传到这个路径就回这个状态码。
+  (String, int)? failPath;
+
   Uri get uri => Uri.parse('http://127.0.0.1:${_server.port}');
 
   Future<void> _handle(HttpRequest request) async {
+    if (failPath case (
+      final String path,
+      final int status,
+    ) when request.uri.queryParameters['path'] == path) {
+      await request.drain<void>();
+      request.response
+        ..statusCode = status
+        ..headers.contentType = ContentType.json
+        ..write(jsonEncode(<String, Object?>{'error': 'refused'}));
+      await request.response.close();
+      return;
+    }
     final String key =
         '${request.uri.queryParameters['library']}:${request.uri.queryParameters['path']}';
     final List<int> have = stored.putIfAbsent(key, () => <int>[]);

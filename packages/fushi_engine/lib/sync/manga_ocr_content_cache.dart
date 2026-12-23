@@ -17,6 +17,7 @@ import 'dart:io';
 import 'package:fushi_core/sha256_digest.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
     show readAtomicallyWrittenTextFileIfExists, writeTextFileAtomically;
 
@@ -133,10 +134,7 @@ class MangaOcrContentCache {
     try {
       if (!root.existsSync()) return;
       final List<(File, DateTime)> entries = <(File, DateTime)>[];
-      await for (final FileSystemEntity entity in root.list(
-        recursive: true,
-        followLinks: false,
-      )) {
+      await for (final FileSystemEntity entity in listTree(root.path)) {
         if (entity is! File || !entity.path.endsWith('.json')) continue;
         final FileStat stat = await entity.stat();
         entries.add((entity, stat.modified));

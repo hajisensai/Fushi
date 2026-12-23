@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:fushi/src/reader/font_file_health.dart'
     show kFontFileExtensions;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_platform/fushi_channels.dart';
 import 'package:path/path.dart' as p;
 
@@ -237,7 +238,10 @@ class SystemFontCatalog {
       final Directory dir = Directory(dirPath);
       if (!dir.existsSync()) continue;
       try {
-        await for (final FileSystemEntity entity in dir.list(recursive: true)) {
+        await for (final FileSystemEntity entity in listTree(
+          dir.path,
+          followLinks: true,
+        )) {
           if (entity is! File) continue;
           final String ext = p.extension(entity.path).toLowerCase();
           if (!kFontFileExtensions.contains(ext)) continue;

@@ -65,7 +65,7 @@ void main() {
     // 顶栏按钮的动作真相源在 _readerControlAction（顶栏本体只按布局槽位取）。
     final String header = methodBody(
       src,
-      '  ReaderHeaderAction _readerControlAction(ReaderControlItem item)',
+      '  ReaderHeaderAction _readerControlAction(',
     );
     final String render = methodBody(
       src,

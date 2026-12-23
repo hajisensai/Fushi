@@ -151,6 +151,18 @@ void main() {
       expect(keepBranch.contains('return;'), isTrue);
     });
 
+    test('制卡试听借着播放头时切后台：不带进后台，停下试听且不欠续播', () {
+      final String body = region(
+        'void _pauseForBackground() {',
+        'void _resumeAfterBackgroundIfNeeded() {',
+      );
+      expect(body.contains('!controller.isRangePreviewing &&'), isTrue);
+      expect(
+        code.contains('stopBorrowed: _playbackHoldTarget.stopPreview'),
+        isTrue,
+      );
+    });
+
     test('回前台先还原视频轨，再刷解码链', () {
       final String body = region(
         'case AppLifecycleState.resumed:',

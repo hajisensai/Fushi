@@ -677,12 +677,9 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
         videoBookUids.add(w.bookKey!);
       }
     }
-    final videoRepo = VideoBookRepository(db);
-    final videoRowMap = <String, VideoBookRow>{};
-    for (final bookUid in videoBookUids) {
-      final VideoBookRow? row = await videoRepo.getByBookUid(bookUid);
-      if (row != null) videoRowMap[bookUid] = row;
-    }
+    final Map<String, VideoBookRow> videoRowMap = await db.videoBooksByUids(
+      videoBookUids,
+    );
 
     final cueMap = <String, List<AudioCue>>{};
     final audioFileMap = <String, AudiobookPlaybackFiles>{};

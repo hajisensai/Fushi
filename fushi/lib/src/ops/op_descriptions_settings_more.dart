@@ -1389,6 +1389,10 @@ List<OpDescription> _voiceOps(OpDescribeKit kit) => <OpDescription>[
         required: true,
       ),
       OpParam.string('name', description: 'Preset name.'),
+      OpParam.string(
+        'group',
+        description: 'Group shown in voice lists, e.g. a series title.',
+      ),
       OpParam.object(
         'params',
         description:
@@ -1403,12 +1407,16 @@ List<OpDescription> _voiceOps(OpDescribeKit kit) => <OpDescription>[
     method: 'PUT',
     pattern: '/api/admin/voices/:id',
     summary:
-        'Change a voice preset\'s name or non-secret parameters (empty value '
-        'removes a parameter). Undo restores the previous name and parameters.',
+        'Change a voice preset\'s name, group or non-secret parameters (empty '
+        'value removes a parameter). Undo restores the previous values.',
     risk: OpRisk.write,
     params: const <OpParam>[
       _voiceRef,
       OpParam.string('name', description: 'New name.'),
+      OpParam.string(
+        'group',
+        description: 'New group; an empty string removes it from its group.',
+      ),
       OpParam.object(
         'params',
         description: 'Non-secret engine parameters to change, by key.',
@@ -1526,7 +1534,7 @@ TtsPresetStore _voices(OpDescribeKit kit) =>
 
 OpUndo _voiceUpdateUndo(OpDescribeKit kit) => _editedFieldsUndo(
   kit,
-  ownedFields: const <String>{'name', 'params', 'revision'},
+  ownedFields: const <String>{'name', 'group', 'params', 'revision'},
   snapshot: (String id) {
     final TtsVoicePreset voice = resolveCtlTtsPreset(
       _voices(kit).loadPresets(),
@@ -1535,6 +1543,7 @@ OpUndo _voiceUpdateUndo(OpDescribeKit kit) => _editedFieldsUndo(
     return <String, Object?>{
       'id': voice.id,
       'name': voice.name,
+      'group': voice.group,
       'params': voice.params,
       'revision': voice.revision,
     };
@@ -1554,6 +1563,7 @@ OpUndo _voiceUpdateUndo(OpDescribeKit kit) => _editedFieldsUndo(
     }
     final TtsVoicePreset updated = target.copyWith(
       name: patch['name'] as String?,
+      group: patch['group'] as String?,
       revision: patch['revision'] as int?,
       params: params,
     );

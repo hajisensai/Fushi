@@ -1133,10 +1133,12 @@ class AppCompanionLibraryData implements CompanionLibraryData {
       ).rows()) {
         rows[v.bookUid] = v;
       }
+      final Map<String, List<VideoMetadataEpisodeRow>> episodes = await _db
+          .getVideoMetadataEpisodesOfBooks(<String>[
+            for (final CompanionLibraryRecord m in members) m.key,
+          ]);
       for (final CompanionLibraryRecord m in members) {
-        final List<VideoMetadataEpisodeRow> eps = await _db
-            .getVideoMetadataEpisodesByBook(m.key);
-        if (eps.isNotEmpty) {
+        if (episodes[m.key] case final List<VideoMetadataEpisodeRow> eps) {
           if (eps.first.episodeNumber case final int n) numbers[m.key] = n;
           runtimes[m.key] = eps.first.runtimeMinutes;
           episodeTitles[m.key] = eps.first.title;
@@ -1209,21 +1211,22 @@ class AppCompanionLibraryData implements CompanionLibraryData {
   }
 
   Future<List<String>> _cast(int workId) async {
+    final List<String> personKeys = <String>[
+      for (final VideoMetadataCreditRow c in await _db.getVideoMetadataCredits(
+        workId: workId,
+      ))
+        if (const <String>{
+          'actor',
+          'voice_actor',
+          'cast',
+        }.contains(c.creditKind))
+          c.personKey,
+    ];
+    final Map<String, VideoMetadataPersonRow> people = await _db
+        .getVideoMetadataPeopleByKeys(personKeys);
     final List<String> names = <String>[];
-    for (final VideoMetadataCreditRow c in await _db.getVideoMetadataCredits(
-      workId: workId,
-    )) {
-      if (!const <String>{
-        'actor',
-        'voice_actor',
-        'cast',
-      }.contains(c.creditKind)) {
-        continue;
-      }
-      final VideoMetadataPersonRow? person = await _db.getVideoMetadataPerson(
-        c.personKey,
-      );
-      final String name = person?.name.trim() ?? '';
+    for (final String key in personKeys) {
+      final String name = people[key]?.name.trim() ?? '';
       if (name.isNotEmpty && !names.contains(name)) names.add(name);
       if (names.length >= 6) break;
     }

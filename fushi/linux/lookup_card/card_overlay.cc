@@ -62,6 +62,7 @@ const std::set<std::string>& DeferredHandlers() {
       "favoriteEntry",    "favoriteCheck",        "mineEntry",
       "duplicateCheck",   "overwriteTargetNoteId", "updateEntry",
       "findMinedMatches", "openMinedNote",        "openInAnki",
+      "swapMainDefinition",
       "srsTermStatus",    "srsTermStatusBatch", "kanjiStrokes",   "srsOpenCard",
       // review-gal-overlay-mine-fail: same list as the Windows router; Dart
       // answers queueOverwrite from the background-mine ledger.
@@ -377,6 +378,12 @@ Reply CardOverlay::Handle(const std::string& method, JsonObject* args) {
     // (overlaySelection), so a lookup hotkey never hands off to this card; the
     // explicit false tells Dart to dismiss it and capture the foreground
     // selection as usual.
+    return ValueReply(BoolNode(false));
+  }
+  if (method == "setCardTextInput") {
+    // The X11 card never takes the keyboard (gtk_window_set_accept_focus
+    // FALSE), so Dart keeps the sentence editor in the main window on Linux and
+    // does not ask. The reply is whether the card holds the keyboard: never.
     return ValueReply(BoolNode(false));
   }
   if (method == "suspendForCapture") {

@@ -259,6 +259,7 @@ class MusicTrackBlock extends StatelessWidget {
     this.embeddedFromPath,
     this.durationText,
     this.playing = false,
+    this.leadingIcon,
     this.onTap,
     this.onLongPress,
     this.menu,
@@ -276,6 +277,9 @@ class MusicTrackBlock extends StatelessWidget {
   final bool playing;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
+
+  /// 副行前的小图标（来自哪台设备）。
+  final IconData? leadingIcon;
 
   /// 这首的动作菜单（与右键同一份）：[onLongPress] 为 null 时长按从色块处弹它。
   final MusicItemMenu? menu;
@@ -305,6 +309,7 @@ class MusicTrackBlock extends StatelessWidget {
           art: FushiCoverBlockArt.square,
           title: title,
           subtitle: _nonEmpty(subtitle),
+          leadingIcon: leadingIcon,
           eyebrow: playing ? t.music_now_playing : null,
           chip: _nonEmpty(durationText),
           covers: <Widget>[

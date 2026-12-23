@@ -55,9 +55,24 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
       final String identity = rows.identity.progressKey;
       final String bookKey = rows.identity.bookKey ?? '';
       final AudiobookContentState content = await audiobookContentState(
+        _db,
         audiobook: rows.audiobooksRow,
         srtBook: srt,
       );
+      // 跨设备可比的内容指纹（BUG-6374），只有 EPUB 有声书有（自动 sweep 只管它们）。
+      final AudiobookRow? audiobookRow = rows.audiobooksRow;
+      final String? fingerprint = audiobookRow == null
+          ? null
+          : await audiobookContentFingerprint(
+              _db,
+              audiobook: audiobookRow,
+              srtBook: srt,
+              revision: content.revision,
+            );
+      final List<int> fileDurations =
+          audiobookRow?.alignmentFormat == kMangaAlignmentFormat
+          ? const <int>[]
+          : await audiobookStoredFileDurations(_db, identity);
       result.add(
         RemoteAudiobookInfo(
           bookKey: bookKey,
@@ -65,6 +80,9 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
           title: srt.title,
           hasAudio: content.hasAudio,
           contentRevision: content.revision,
+          contentFingerprint: fingerprint,
+          fileDurationsMs: fileDurations.isEmpty ? null : fileDurations,
+          inUse: _packages.audiobookInUse(identity),
           positionMs: positions[identity]?.positionMs ?? 0,
           positionUpdatedAtMs: positions[identity]?.updatedAtMs ?? 0,
           delayMs: delays[identity]?.delayMs ?? 0,
@@ -92,6 +110,7 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
     final SrtBookRow? srt = rows?.srtBook;
     if (rows == null || srt == null || !rows.exists) return null;
     return (await audiobookContentState(
+      _db,
       audiobook: rows.audiobooksRow,
       srtBook: srt,
     )).revision;
@@ -197,9 +216,24 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
 
   /// 把有声书包文件导入 host（解包写 DB + 音频文件）。
   @override
-  Future<void> importAudiobook(
+  Future<void> importAudiobook(File packageFile, {String? bookKeyOverride}) =>
+      _importPackage(packageFile, bookKeyOverride: bookKeyOverride);
+
+  @override
+  Future<void> importAudiobookIfUnchanged(
     File packageFile, {
-    String? bookKeyOverride,
+    required String bookKeyOverride,
+    required AudiobookExpectedContent expected,
+  }) => _importPackage(
+    packageFile,
+    bookKeyOverride: bookKeyOverride,
+    expected: expected,
+  );
+
+  Future<void> _importPackage(
+    File packageFile, {
+    required String? bookKeyOverride,
+    AudiobookExpectedContent? expected,
   }) async {
     final Directory root = _audioDatabaseRoot;
     await _runExclusive(() async {
@@ -207,6 +241,7 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
         packageFile: packageFile,
         audioDatabaseRoot: root,
         bookKeyOverride: bookKeyOverride,
+        expected: expected,
       );
     });
   }

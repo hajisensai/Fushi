@@ -859,7 +859,9 @@ class _FushiSearchViewBodyState extends State<_FushiSearchViewBody> {
           leadingDistribution: TextLeadingDistribution.even,
         );
     return Container(
-      height: kFushiSearchFieldLargeHeight,
+      constraints: const BoxConstraints(
+        minHeight: kFushiSearchFieldLargeHeight,
+      ),
       color: widget.fullScreen ? cs.surfaceContainerHigh : null,
       padding: const EdgeInsetsDirectional.only(start: 4, end: 4),
       child: Row(

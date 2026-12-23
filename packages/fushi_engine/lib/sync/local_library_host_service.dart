@@ -68,7 +68,6 @@ import 'package:fushi_engine/media/video/video_subtitle_source.dart'
 import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart'
     show VideoPendingScrapeWork, planScrapeWorksForCollection;
 import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart';
-import 'package:fushi_engine/media/video/metadata/video_metadata_locked_fields.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
     show VideoMetadataMediaKind, VideoMetadataProviderKind, VideoMetadataWork;
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart'
@@ -85,6 +84,8 @@ import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart
 import 'package:fushi_engine/media/source_library/source_library_row.dart'
     show SourceLibraryRow;
 import 'package:fushi_engine/sync/library_host_modules.dart';
+import 'package:fushi_engine/sync/sync_audiobook_playback.dart';
+import 'package:fushi_engine/sync/video_metadata_host_listing.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:fushi_engine/sync/video_metadata_work_target.dart';
 import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
@@ -129,9 +130,13 @@ import 'package:fushi_engine/sync/interconnect_profile_transfer.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/sync/audiobook_content_revision.dart';
+import 'package:fushi_engine/sync/audiobook_content_fingerprint.dart';
+import 'package:fushi_engine/sync/audiobook_position_layout.dart';
 import 'package:fushi_engine/sync/collection_sync_baseline.dart';
 import 'package:fushi_engine/sync/sync_channel_scope.dart';
 import 'package:fushi_engine/sync/epub_repackage.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart'
+    show kMangaAlignmentFormat;
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
     show extractAudioSegmentViaFfmpeg;
 import 'package:fushi_engine/media/video/video_clip_exporter.dart'

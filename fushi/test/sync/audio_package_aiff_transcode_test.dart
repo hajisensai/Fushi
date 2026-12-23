@@ -5,6 +5,8 @@ import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_audio/fushi_audio.dart' show AudiobookStorage;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/audiobook_content_fingerprint.dart';
+import 'package:fushi_engine/sync/audiobook_content_revision.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
 
@@ -88,6 +90,13 @@ void main() {
 
   Directory targetRoot() => Directory(p.join(temp.path, 'target'));
 
+  /// 这一版装在本书目录下的哪个版本目录。
+  Future<String> versionDir(String uid) async => p.dirname(
+    rootRegistry.localPathOrEmpty(
+      (await targetDb.getSrtBookByUid(uid))!.srtPath,
+    ),
+  );
+
   test(
     'received AIFF tracks land as FLAC, in order, without clobbering',
     () async {
@@ -103,7 +112,7 @@ void main() {
         audioDatabaseRoot: targetRoot(),
       );
 
-      final String dir = p.join(targetRoot().path, 'aiff-book');
+      final String dir = await versionDir('srtbook_epub_aiff-book');
       final List<String> expected = <String>[
         p.join(dir, 'a _1.flac'), // a.flac 是另一轨：不能被 a.aiff 的产物覆盖
         p.join(dir, 'b.mp3'),
@@ -124,12 +133,68 @@ void main() {
       expect(File(expected[2]).readAsStringSync(), 'pcm:a.flac');
       expect(File(expected[3]).readAsStringSync(), 'fLaC<pcm:c.AIF>');
       expect(
-        Directory(
-          dir,
-        ).listSync().map((FileSystemEntity e) => p.basename(e.path)),
+        targetRoot()
+            .listSync(recursive: true)
+            .map((FileSystemEntity e) => p.basename(e.path)),
         isNot(anyOf(contains('a.aiff'), contains('c.AIF'))),
         reason: '解出来的 AIFF 转完即删',
       );
+    },
+  );
+
+  test(
+    'BUG-6374: content fingerprint survives the AIFF → FLAC conversion',
+    () async {
+      // 发送端：两轨（一条 AIFF），每轨一句 cue。
+      final File package = await () async {
+        await exportReferenceBook(<String>['a.aiff', 'b.mp3']);
+        await sourceDb.replaceCuesForBook('aiff-book', <AudioCuesCompanion>[
+          for (int i = 0; i < 2; i++)
+            AudioCuesCompanion.insert(
+              bookKey: 'aiff-book',
+              chapterHref: 'ch$i.xhtml',
+              sentenceIndex: 0,
+              textFragmentId: 'f$i',
+              cueText: 'line $i',
+              startMs: 0,
+              endMs: 1000 + i,
+              audioFileIndex: i,
+            ),
+        ]);
+        return SyncAssetPackageService(db: sourceDb).exportAudioDatabasePackage(
+          bookKey: 'aiff-book',
+          srtBookUid: 'srtbook_epub_aiff-book',
+          outputFile: File(p.join(temp.path, 'book2.fushiaudio')),
+        );
+      }();
+      await SyncAssetPackageService(db: targetDb).importAudioDatabasePackage(
+        packageFile: package,
+        audioDatabaseRoot: targetRoot(),
+      );
+
+      Future<String> printOf(FushiDatabase db) async {
+        final AudiobookRow book = (await db.getAudiobookByBookKey(
+          'aiff-book',
+        ))!;
+        final SrtBookRow srt = (await db.getSrtBookByUid(
+          'srtbook_epub_aiff-book',
+        ))!;
+        return audiobookContentFingerprint(
+          db,
+          audiobook: book,
+          srtBook: srt,
+          revision: (await audiobookContentState(
+            db,
+            audiobook: book,
+            srtBook: srt,
+          )).revision,
+        );
+      }
+
+      final String sent = await printOf(sourceDb);
+      final String received = await printOf(targetDb);
+      expect(transcoded, <String>['a.aiff'], reason: '收端确实换了容器、文件大小不同');
+      expect(received, sent);
     },
   );
 
@@ -166,10 +231,10 @@ void main() {
 
     final SrtBookRow row = (await targetDb.getSrtBookByUid('srt-solo'))!;
     expect(rootRegistry.localPathsOrEmpty(row.audioPathsJson!), <String>[
-      p.join(targetRoot().path, 'srt-solo', 'voice.flac'),
+      p.join(await versionDir('srt-solo'), 'voice.flac'),
     ]);
     expect(
-      File(p.join(targetRoot().path, 'srt-solo', 'voice.aiff')).existsSync(),
+      File(p.join(await versionDir('srt-solo'), 'voice.aiff')).existsSync(),
       isFalse,
     );
   });
@@ -208,7 +273,7 @@ void main() {
         audioDatabaseRoot: targetRoot(),
       );
 
-      final String dir = p.join(targetRoot().path, 'aiff-book');
+      final String dir = await versionDir('srtbook_epub_aiff-book');
       final AudiobookRow book = (await targetDb.getAudiobookByBookKey(
         'aiff-book',
       ))!;
@@ -216,9 +281,10 @@ void main() {
         p.join(dir, 'a.flac'),
       ]);
       expect(
-        Directory(
-          dir,
-        ).listSync().map((FileSystemEntity e) => p.basename(e.path)),
+        Directory(p.join(targetRoot().path, 'aiff-book'))
+            .listSync(recursive: true)
+            .whereType<File>()
+            .map((File e) => p.basename(e.path)),
         unorderedEquals(<String>['a.flac', 'book.srt']),
       );
     },

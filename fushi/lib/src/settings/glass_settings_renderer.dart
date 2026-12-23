@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -545,6 +547,16 @@ class _GlassSettingsSidebarRowState extends State<GlassSettingsSidebarRow>
   @override
   Widget build(BuildContext context) {
     final FushiAppleColors apple = appleColorsOf(context);
+    final double k = fushiAppleMacScale(context);
+    final TextTheme textTheme = Theme.of(context).textTheme;
+    final double titleLineHeight = math.max(
+      1.25,
+      textTheme.bodyMedium?.height ?? 1.25,
+    );
+    final double subtitleLineHeight = math.max(
+      1.3,
+      textTheme.bodySmall?.height ?? 1.3,
+    );
     final bool selected = widget.selected;
     final Color fg = apple.label;
     final Color selectedFill = _windowActive
@@ -560,19 +572,19 @@ class _GlassSettingsSidebarRowState extends State<GlassSettingsSidebarRow>
       selected: selected,
       selectedBackground: selectedFill,
       focusable: !hasFocusRoot,
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: BorderRadius.circular(8 * k),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 28),
+        constraints: BoxConstraints(minHeight: 28 * k),
         child: Padding(
           padding: EdgeInsets.symmetric(
-            horizontal: 10,
-            vertical: subtitle == null ? 0 : 5,
+            horizontal: 10 * k,
+            vertical: subtitle == null ? 3 * k : 5 * k,
           ),
           child: Row(
             children: <Widget>[
               if (widget.icon case final IconData icon) ...<Widget>[
-                FushiIcon(icon, size: 16, color: accentIcon),
-                const SizedBox(width: 8),
+                FushiIcon(icon, size: 16 * k, color: accentIcon),
+                SizedBox(width: 8 * k),
               ],
               Expanded(
                 child: Column(
@@ -581,11 +593,11 @@ class _GlassSettingsSidebarRowState extends State<GlassSettingsSidebarRow>
                   children: <Widget>[
                     Text(
                       widget.title,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 13,
-                        height: 1.25,
+                        fontSize: 13 * k,
+                        height: titleLineHeight,
                         fontWeight: FontWeight.w400,
                         color: fg,
                       ),
@@ -593,11 +605,11 @@ class _GlassSettingsSidebarRowState extends State<GlassSettingsSidebarRow>
                     if (subtitle != null && subtitle.isNotEmpty)
                       Text(
                         subtitle,
-                        maxLines: 1,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 11,
-                          height: 1.3,
+                          fontSize: 11 * k,
+                          height: subtitleLineHeight,
                           color: apple.secondaryLabel,
                         ),
                       ),

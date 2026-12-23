@@ -441,6 +441,7 @@ Future<void> rehomeDissolvedOrganizerCollections(
       );
     }
     await db.absorbOrganizeIdentity(targetId: target.id, source: d.row);
+    await db.carryCollectionContentLanguage(targetId: target.id, source: d.row);
   }
 }
 

@@ -1286,10 +1286,11 @@
     }
     var w = liveResize.width + (viewportWidth() - liveResize.viewportW);
     var h = liveResize.height + (viewportHeight() - liveResize.viewportH);
+    var nextH = Math.max(LIVE_RESIZE_MIN_PX, Math.round(h));
     record.shell.style.width =
         Math.max(LIVE_RESIZE_MIN_PX, Math.round(w)) + 'px';
-    record.shell.style.height =
-        Math.max(LIVE_RESIZE_MIN_PX, Math.round(h)) + 'px';
+    record.shell.style.height = nextH + 'px';
+    record.manualHeightFloor = nextH;
     record.contentMeasureDirty = true;
     return true;
   }
@@ -1400,6 +1401,8 @@
       requiredGeometryEpoch: 0,
       observer: null,
       dirtyObserver: null,
+      desktopResizeObserver: null,
+      desktopClassObserver: null,
       contentSafetyTimer: null,
       revealSafetyTimer: null,
       route: cloneRoute(activeRoute),
@@ -1415,6 +1418,7 @@
       // really changes. This removes the depth-proportional reflow that used to
       // run before every overlaySize report.
       measuredContentHeight: 0,
+      manualHeightFloor: 0,
       contentMeasureDirty: true,
     };
     shell.__lookupRecord = record;
@@ -1487,6 +1491,7 @@
       }
       record.dirtyObserver = null;
     }
+    disconnectDesktopContentObservers(record);
     if (record.contentSafetyTimer != null) {
       clearTimerSafe(record.contentSafetyTimer);
       record.contentSafetyTimer = null;
@@ -1808,6 +1813,7 @@
     record.injectedSettingsJs = null;
     record.hasChildPopup = null;
     record.measuredContentHeight = 0;
+    record.manualHeightFloor = 0;
     record.contentMeasureDirty = true;
     record.shell.className = 'global-lookup-frame-shell';
     record.shell.setAttribute('data-frame-id', descriptor.id);
@@ -1875,6 +1881,7 @@
     record.injectedSettingsJs = null;
     record.hasChildPopup = null;
     record.measuredContentHeight = 0;
+    record.manualHeightFloor = 0;
     record.contentMeasureDirty = true;
     record.shell.className = 'global-lookup-frame-standby';
     record.shell.setAttribute('data-frame-id', record.id);
@@ -2001,6 +2008,7 @@
     }
     setGateFlag(record, ATTR_CONTENT_READY, 'contentReady');
     record.awaitingAsyncEntries = false;
+    observeDesktopContentResize(record, route);
     // Content height just changed -> the union bbox may grow. Re-measure
     // (coalesced) so Dart resizes the window to fit the filled card.
     // injectContent/width mutations mark the changed record dirty. Reuse clean
@@ -2063,6 +2071,137 @@
       markContentReady(record, route);
     }, CONTENT_READY_SAFETY_MS);
     record.contentSafetyTimer = contentTimer;
+  }
+
+  function disconnectDesktopContentObservers(record) {
+    if (!record) {
+      return;
+    }
+    if (record.desktopResizeObserver &&
+        typeof record.desktopResizeObserver.disconnect === 'function') {
+      try {
+        record.desktopResizeObserver.disconnect();
+      } catch (e) {
+        // no-op
+      }
+      record.desktopResizeObserver = null;
+    }
+    if (record.desktopClassObserver &&
+        typeof record.desktopClassObserver.disconnect === 'function') {
+      try {
+        record.desktopClassObserver.disconnect();
+      } catch (e) {
+        // no-op
+      }
+      record.desktopClassObserver = null;
+    }
+  }
+
+  function scheduleDesktopContentRemeasure(record, routeSnapshot) {
+    if (!record || !record.active || !record.contentReady || liveResize) {
+      return;
+    }
+    var route = cloneRoute(routeSnapshot || record.route);
+    if (route.source !== 'desktop' || !sameRoute(record.route, route)) {
+      return;
+    }
+    record.contentMeasureDirty = true;
+    scheduleMeasure(route);
+  }
+
+  // Keep lightweight post-ready height tracking active for desktop routes so
+  // opening in-card modal panels (Mined Card Action Panel 320px, Cross-App
+  // Audio Panel 380px), Ctrl+F find bar, or expanding collapsed <details>
+  // dictionaries resizes the shell & window instead of truncating the bottom.
+  // Ignores callbacks while liveResize is active and respects manualHeightFloor
+  // so a user-dragged card is never shrunk unexpectedly.
+  var DESKTOP_MODAL_CLASSES = [
+    'mined-action-open',
+    'crossapp-audio-open',
+    'fushi-find-open',
+  ];
+
+  function desktopModalClassSignature(docEl) {
+    if (!docEl) {
+      return '';
+    }
+    if (docEl.classList && typeof docEl.classList.contains === 'function') {
+      var out = '';
+      for (var i = 0; i < DESKTOP_MODAL_CLASSES.length; i++) {
+        out += docEl.classList.contains(DESKTOP_MODAL_CLASSES[i]) ? '1' : '0';
+      }
+      return out;
+    }
+    var cls = typeof docEl.className === 'string' ? docEl.className : '';
+    var mask = '';
+    for (var j = 0; j < DESKTOP_MODAL_CLASSES.length; j++) {
+      mask += cls.indexOf(DESKTOP_MODAL_CLASSES[j]) >= 0 ? '1' : '0';
+    }
+    return mask;
+  }
+
+  function observeDesktopContentResize(record, routeSnapshot) {
+    var route = cloneRoute(routeSnapshot || record.route);
+    if (route.source !== 'desktop' || !sameRoute(record.route, route) ||
+        !record.active) {
+      return;
+    }
+    var doc = null;
+    var body = null;
+    var docEl = null;
+    var frameWin = null;
+    try {
+      doc = record.iframe && record.iframe.contentDocument;
+      body = doc && doc.body;
+      docEl = doc && doc.documentElement;
+      frameWin = record.iframe && record.iframe.contentWindow;
+    } catch (e) {
+      return;
+    }
+    var RO = (frameWin && typeof frameWin.ResizeObserver === 'function')
+        ? frameWin.ResizeObserver
+        : (typeof window.ResizeObserver === 'function'
+            ? window.ResizeObserver
+            : null);
+    if (body && RO && !record.desktopResizeObserver) {
+      try {
+        var lastBodyH = body.scrollHeight || 0;
+        var lastBodyOffsetH = body.offsetHeight || 0;
+        record.desktopResizeObserver = new RO(function () {
+          var nextBodyH = body.scrollHeight || 0;
+          var nextBodyOffsetH = body.offsetHeight || 0;
+          if (nextBodyH === lastBodyH && nextBodyOffsetH === lastBodyOffsetH) {
+            return;
+          }
+          lastBodyH = nextBodyH;
+          lastBodyOffsetH = nextBodyOffsetH;
+          scheduleDesktopContentRemeasure(record, route);
+        });
+        record.desktopResizeObserver.observe(body);
+      } catch (e) {
+        record.desktopResizeObserver = null;
+      }
+    }
+    if (docEl && typeof window.MutationObserver === 'function' &&
+        !record.desktopClassObserver) {
+      try {
+        var lastModalSig = desktopModalClassSignature(docEl);
+        record.desktopClassObserver = new window.MutationObserver(function () {
+          var nextSig = desktopModalClassSignature(docEl);
+          if (nextSig === lastModalSig) {
+            return;
+          }
+          lastModalSig = nextSig;
+          scheduleDesktopContentRemeasure(record, route);
+        });
+        record.desktopClassObserver.observe(docEl, {
+          attributes: true,
+          attributeFilter: ['class'],
+        });
+      } catch (e) {
+        record.desktopClassObserver = null;
+      }
+    }
   }
 
   // Content readiness is a one-shot gate and disconnects its observer after the
@@ -2563,6 +2702,7 @@
       }
       record.dirtyObserver = null;
     }
+    disconnectDesktopContentObservers(record);
     if (record.contentSafetyTimer != null) {
       clearTimerSafe(record.contentSafetyTimer);
       record.contentSafetyTimer = null;
@@ -2968,6 +3108,8 @@
     resetRealmScroll(record);
     // Re-arm the content half of the reveal gate for the reused shell.
     record.contentReady = false;
+    record.manualHeightFloor = 0;
+    disconnectDesktopContentObservers(record);
     if (record.shell && typeof record.shell.setAttribute === 'function') {
       record.shell.setAttribute(ATTR_CONTENT_READY, 'false');
     }
@@ -3294,6 +3436,9 @@
           record, allowCachedMeasurements === true);
       if (measured > 0) {
         if (windowControls) measured += TITLE_HEIGHT;
+        if (record.manualHeightFloor > 0 && measured < record.manualHeightFloor) {
+          measured = record.manualHeightFloor;
+        }
         height = plannedHeight > 0 ? Math.min(plannedHeight, measured) : measured;
       }
       // One geometry truth for the promoted iframe surface, per-shell rounded

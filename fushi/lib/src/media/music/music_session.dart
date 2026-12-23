@@ -8,8 +8,10 @@ import 'dart:io';
 
 import 'package:fushi/src/media/music/server/interconnect_music_client.dart'
     show InterconnectMusicHosts;
+import 'package:fushi_engine/media/music/music_cover_source.dart'
+    show MusicCoverSource;
 import 'package:fushi_engine/media/music/server/music_server.dart'
-    show parseFushiHostMusicTrackPath;
+    show parseFushiHostMusicCoverPath, parseFushiHostMusicTrackPath;
 
 import 'package:fushi/src/media/music/music_remote_tracks.dart'
     show isTransientMusicPath;
@@ -26,6 +28,7 @@ import 'package:fushi/src/media/music/plugin/music_plugins.dart'
     show parseMusicPluginTrackPath;
 
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
+import 'package:fushi/src/media/music/music_embedded_cover_files.dart';
 import 'package:fushi/src/media/music/music_history.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
@@ -109,8 +112,12 @@ bool musicMediaSessionArtHidden({
   return snapshot.isMusicItemNsfw(
     albumUid: albumUid,
     coverPath: item.coverPath,
+    embeddedFromPath: item.embeddedCoverPath,
   );
 }
+
+/// 窗口外界面显示的「最近播放」（没有活动会话时）：曲目 + 能给它看的封面。
+typedef MusicSurfaceRecent = ({MusicPlayItem item, String? cover});
 
 class MusicSession extends ChangeNotifier {
   MusicSession({
@@ -128,7 +135,9 @@ class MusicSession extends ChangeNotifier {
     Stream<MediaNsfwSnapshot> Function(FushiDatabase db)? watchNsfw,
     ValueListenable<bool>? blurNsfwCovers,
     PresenceHub? presenceHub,
+    MusicEmbeddedCoverFiles? embeddedCovers,
   }) : _audio = audio,
+       _embeddedCovers = embeddedCovers ?? MusicEmbeddedCoverFiles.instance,
        _presence = PresencePlaybackReporter(hub: presenceHub),
        _watchNsfw = watchNsfw,
        _blurNsfwCovers = blurNsfwCovers,
@@ -165,7 +174,7 @@ class MusicSession extends ChangeNotifier {
     _audio.seat(MediaSessionOwner.music).onPreempted = _onMediaSessionPreempted;
     // 开关一变就重发当前媒体卡：暂停时没有进度 tick，不主动重发的话锁屏会一直挂着
     // 开关变化前发布的原图（HBK-AUDIT-217）。
-    _blurNsfwCovers?.addListener(_publishMediaSession);
+    _blurNsfwCovers?.addListener(_onSurfacePrivacyChanged);
     favorites?.addListener(notifyListeners);
     appleMusicFavorites?.addListener(notifyListeners);
     _subs.addAll(<StreamSubscription<Object?>>[
@@ -241,7 +250,7 @@ class MusicSession extends ChangeNotifier {
     _nsfwSub = watch(db).listen(
       (MediaNsfwSnapshot s) {
         _nsfw = s;
-        _publishMediaSession();
+        _onSurfacePrivacyChanged();
       },
       onError: (Object e, StackTrace st) =>
           ErrorLogService.instance.log('MusicSession.nsfwWatch', e, st),
@@ -832,12 +841,12 @@ class MusicSession extends ChangeNotifier {
       (MediaLockSnapshot next) {
         _locks = next;
         _filterLockedQueue();
-        _publishMediaSession();
+        _onSurfacePrivacyChanged();
       },
       onError: (Object error, StackTrace stack) {
         _locks = null;
         _filterLockedQueue();
-        _publishMediaSession();
+        _onSurfacePrivacyChanged();
         ErrorLogService.instance.log('MusicSession.lockWatch', error, stack);
       },
     );
@@ -850,9 +859,111 @@ class MusicSession extends ChangeNotifier {
     if (watchLocks == null) return false;
     _watchQueueLocks();
     final MediaLockSnapshot? snapshot = _locks;
+    return snapshot == null || _lockedBy(snapshot, item);
+  }
+
+  // ── 窗口外界面（锁屏 / 小组件 / 实时活动 / 伴屏）看到的曲目与封面 ──────────
+
+  final MusicEmbeddedCoverFiles _embeddedCovers;
+  bool _disposed = false;
+
+  /// 上次问封面的那首的内嵌封面来源：换到另一首时重新核对一次文件（标签可能改过）。
+  String? _surfaceEmbedded;
+
+  /// NSFW / 上锁的判定变了：窗口外的界面都要重取（锁屏卡直接重发，其余听本会话）。
+  void _onSurfacePrivacyChanged() {
+    if (_disposed) return;
+    _publishMediaSession();
+    notifyListeners();
+  }
+
+  /// 这一首不该露在 app 窗口外（上锁的专辑 / 曲目 / 插件、互联临时授权的曲目；上锁快照还没
+  /// 读到时也算）。锁屏媒体卡、桌面小组件、实时活动都据此整张不显示——即使本次会话已解锁，
+  /// 窗口外仍是别人看得到的地方。
+  bool hiddenFromSurfaces(MusicPlayItem item) => _suppressNotification(item);
+
+  bool _surfaceArtHidden(MusicPlayItem item) {
+    final ValueListenable<bool>? blur = _blurNsfwCovers;
+    if (blur == null || _watchNsfw == null) return false;
+    _ensureNsfwWatch();
+    return musicMediaSessionArtHidden(
+      blur: blur.value,
+      snapshot: _nsfw,
+      item: item,
+    );
+  }
+
+  /// 窗口外界面该给 [item] 显示的封面：`http(s)://` 地址或本机图片文件；没有 / 要遮挡为 null。
+  /// 锁屏媒体卡、小组件、实时活动、伴屏只从这里取，不各自读 [MusicPlayItem.coverPath]——那对
+  /// 只有内嵌封面的歌恒为空（反馈 ZlmDvCTNKQ）。
+  ///
+  /// 内嵌封面要先提取成文件（[MusicEmbeddedCoverFiles]，后台做）：第一次问先回 null，写好后
+  /// 重发媒体卡并 [notifyListeners]，各处再取一次就有了。
+  String? surfaceCover(MusicPlayItem item) {
+    final MusicCoverSource? source = item.coverSource;
+    if (source == null || _surfaceArtHidden(item)) return null;
+    final String? file = source.coverPath;
+    if (file != null) {
+      // 互联 host 的封面是要带钉扎证书去取的占位，窗口外的界面认不得，不能当文件路径给出去。
+      return parseFushiHostMusicCoverPath(file) == null ? file : null;
+    }
+    final String? embedded = source.embeddedFromPath;
+    if (embedded == null) return null;
+    final String? ready = _embeddedCovers.pathOf(embedded);
+    if (embedded != _surfaceEmbedded || !_embeddedCovers.isResolved(embedded)) {
+      _surfaceEmbedded = embedded;
+      unawaited(_resolveSurfaceCover(embedded, ready));
+    }
+    return ready;
+  }
+
+  Future<void> _resolveSurfaceCover(String embedded, String? shown) async {
+    final String? path = await _embeddedCovers.resolve(embedded);
+    if (_disposed || path == null || path == shown) return;
+    _publishMediaSession();
+    notifyListeners();
+  }
+
+  /// 没有活动会话时窗口外界面显示的最近一首：跳过不该露在窗口外的，封面同样按 NSFW 遮挡。
+  Future<MusicSurfaceRecent?> recentForSurfaces() async {
+    final FushiDatabase? db = _database();
+    if (db == null) return null;
+    final MediaLockSnapshot? locks = watchLocks == null
+        ? null
+        : _locks ?? await MediaLockSnapshot.load(db);
+    for (final MusicRecentTrack r in await recentTracks()) {
+      final MusicPlayItem item = r.item;
+      if (_isLockedPluginItem(item) ||
+          isTransientMusicPath(item.path) ||
+          (locks != null && _lockedBy(locks, item))) {
+        continue;
+      }
+      final bool blur = _blurNsfwCovers?.value == true && _watchNsfw != null;
+      final bool hideArt =
+          blur &&
+          musicMediaSessionArtHidden(
+            blur: true,
+            snapshot: _nsfw ?? await MediaNsfwSnapshot.load(db),
+            item: item,
+          );
+      final MusicCoverSource? source = hideArt ? null : item.coverSource;
+      final String? embedded = source?.embeddedFromPath;
+      final String? file = source?.coverPath;
+      return (
+        item: item,
+        cover:
+            (file != null && parseFushiHostMusicCoverPath(file) == null
+                ? file
+                : null) ??
+            (embedded == null ? null : await _embeddedCovers.resolve(embedded)),
+      );
+    }
+    return null;
+  }
+
+  static bool _lockedBy(MediaLockSnapshot snapshot, MusicPlayItem item) {
     final String? album = item.albumUid;
-    return snapshot == null ||
-        snapshot.isMusicTrackLocked(item.trackUid) ||
+    return snapshot.isMusicTrackLocked(item.trackUid) ||
         (album != null && snapshot.isMusicAlbumLocked(album));
   }
 
@@ -866,17 +977,6 @@ class MusicSession extends ChangeNotifier {
       if (handler.mediaItem.value != null) handler.clearNotification();
       return;
     }
-    _ensureNsfwWatch();
-    final ValueListenable<bool>? blurNsfwCovers = _blurNsfwCovers;
-    final bool hideArt =
-        blurNsfwCovers != null &&
-        _watchNsfw != null &&
-        musicMediaSessionArtHidden(
-          blur: blurNsfwCovers.value,
-          snapshot: _nsfw,
-          item: item,
-        );
-    final String? cover = hideArt ? null : item.coverPath;
     // 基础信息与当前歌词行一次组成最终卡片：本方法挂在每个进度 tick 上，分两次推
     // （先无歌词卡、再有歌词卡）会让两张卡交替、去重失效，每 tick 真推两次
     // setMediaItem（BUG-4507）。
@@ -885,7 +985,7 @@ class MusicSession extends ChangeNotifier {
       artist: item.artist,
       duration: musicMediaSessionDuration(item, engine.duration),
       // 服务器曲库的封面是 http(s) 地址（audio_service 自己下载），本地封面是文件。
-      artUri: musicMediaSessionArtUri(cover),
+      artUri: musicMediaSessionArtUri(surfaceCover(item)),
       subtitle: mediaSessionLyricLine?.call(),
     );
     handler.updatePlaybackState(
@@ -913,12 +1013,13 @@ class MusicSession extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     for (final StreamSubscription<Object?> s in _subs) {
       unawaited(s.cancel());
     }
     unawaited(_locksSub?.cancel());
     unawaited(_nsfwSub?.cancel());
-    _blurNsfwCovers?.removeListener(_publishMediaSession);
+    _blurNsfwCovers?.removeListener(_onSurfacePrivacyChanged);
     MediaLockSession.instance.unlocked.removeListener(_filterLockedQueue);
     InterconnectMusicHosts.accessRevision.removeListener(
       _onRemoteAccessChanged,

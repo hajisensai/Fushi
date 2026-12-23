@@ -25,6 +25,7 @@ import 'package:fushi/src/storage/directory_move.dart'
     show kDirectoryCopyPartSuffix, moveDirectoryMerging;
 import 'package:fushi/src/storage/macos_data_root_access.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:fushi_engine/storage/long_path_tree.dart';
 
 /// TODO-935 E0：应用数据根目录的**唯一入口**。
 ///
@@ -765,10 +766,7 @@ class AppPaths {
   }) async {
     if (!await target.exists()) return null;
     final List<String> toCompare = <String>[];
-    await for (final FileSystemEntity e in target.list(
-      recursive: true,
-      followLinks: false,
-    )) {
+    await for (final FileSystemEntity e in listTree(target.path)) {
       if (e is! File) continue;
       if (!isLibraryEvidenceFileName(p.basename(e.path))) continue;
       final String rel = p.relative(e.path, from: target.path);

@@ -36,6 +36,7 @@ import 'database_sql_keys.dart';
 import 'db_disk_space.dart';
 import 'drift_remote_cause.dart';
 import 'storage_write_gate.dart';
+import 'study_entry_origin.dart';
 import 'db_schema_version.dart';
 import 'epub_book_meta.dart';
 import 'galgame_cover_origin.dart';
@@ -55,6 +56,7 @@ import 'migrations/v184_release_payload.dart';
 import 'migrations/v185/runner.dart';
 import 'migrations/v187/runner.dart';
 import 'migrations/v188/runner.dart';
+import 'migrations/v189/runner.dart';
 import 'stat_calendar.dart';
 import 'media_source_util.dart'
     show
@@ -103,6 +105,7 @@ part 'database.g.dart';
 part 'database_infra.part.dart';
 part 'database_prefs_media.part.dart';
 part 'database_video_domain.part.dart';
+part 'database_video_metadata_batch.part.dart';
 part 'database_video_scrape_journal.part.dart';
 part 'database_library.part.dart';
 part 'database_library_insert_capture.part.dart';
@@ -1436,6 +1439,7 @@ base class FushiDatabase extends _$FushiDatabase
         _FushiDbContentMisc,
         _FushiDbStatistics,
         _FushiDbVideoDomain,
+        _FushiDbVideoMetadataBatch,
         _FushiDbVideoScrapeJournal,
         _FushiDbUpdateFeed,
         _FushiDbMangaDownload,
@@ -3265,7 +3269,11 @@ base class FushiDatabase extends _$FushiDatabase
             await m.alterTable(
               TableMigration(
                 galgameSessions,
-                newColumns: [galgameSessions.gameTitle],
+                // device_id 是 v189 才加的列：老表重建成当前形状时同样没有源列可抄。
+                newColumns: [
+                  galgameSessions.gameTitle,
+                  galgameSessions.deviceId,
+                ],
               ),
             );
           } finally {
@@ -4341,6 +4349,16 @@ base class FushiDatabase extends _$FushiDatabase
         // v188：尚未发版的持久化变化的唯一台阶——书签的用户标题 / 备注 / 编辑戳三列
         // （反馈 8li6TW_S6h，段 1）。见 migrations/v188/runner.dart；各段可重跑。
         await runV188Upgrade(
+          db: this,
+          migrator: m,
+          columnExists: _columnExists,
+        );
+      }
+      if (due(189)) {
+        // v189：作品级内容语言两列（反馈 b-dEyxLcFh）、游玩会话来源列（反馈
+        // 9NDvo0LHas）。v188 已被集成构建跑过，新列另开台阶，已在 v188 的库才补得上。
+        // 见 migrations/v189/runner.dart；各段可重跑。
+        await runV189Upgrade(
           db: this,
           migrator: m,
           columnExists: _columnExists,

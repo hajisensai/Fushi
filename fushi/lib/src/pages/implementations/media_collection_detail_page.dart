@@ -636,11 +636,15 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
             workId: canonicalWork.id,
           );
     if (canonicalWork != null) {
-      for (final VideoMetadataSeasonRow season
-          in await widget.database.getVideoMetadataSeasons(canonicalWork.id)) {
+      for (final (
+            :VideoMetadataSeasonRow season,
+            :List<VideoMetadataEpisodeRow> episodes,
+          )
+          in await widget.database.getVideoMetadataSeasonsWithEpisodes(
+            canonicalWork.id,
+          )) {
         canonicalSeasonNumberById[season.id] = season.seasonNumber;
-        for (final VideoMetadataEpisodeRow episode
-            in await widget.database.getVideoMetadataEpisodes(season.id)) {
+        for (final VideoMetadataEpisodeRow episode in episodes) {
           if (episode.bookUid case final String uid) {
             (canonicalEpisodes[uid] ??= <VideoMetadataEpisodeRow>[]).add(
               episode,
@@ -2102,6 +2106,8 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     final List<CollectionSplitGroupChoice> groups = choice.groups;
     final List<int> newIds = <int>[];
     await widget.database.transaction(() async {
+      final MediaCollectionRow? source = await widget.database
+          .getMediaCollectionById(widget.collection.id);
       for (final CollectionSplitGroupChoice group in groups) {
         final int id = await widget.database.createMediaCollection(
           group.name,
@@ -2109,6 +2115,12 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
         );
         for (final String uid in group.memberIds) {
           await widget.database.addToCollection(id, MediaKind.video, uid);
+        }
+        if (source != null) {
+          await widget.database.carryCollectionContentLanguage(
+            targetId: id,
+            source: source,
+          );
         }
         newIds.add(id);
       }

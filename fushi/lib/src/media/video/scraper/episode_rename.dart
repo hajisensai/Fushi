@@ -61,16 +61,17 @@ Future<List<EpisodeRenameProposal>> renameCollectionEpisodes({
   final CollectionScrapeMetaRow? collectionMeta = await db
       .getCollectionScrapeMeta(collectionId);
 
-  final List<MediaCollectionItemRow> items = await db.getCollectionItems(
+  final List<VideoBookRow> books = await db.getCollectionVideoBooks(
     collectionId,
   );
+  final Map<String, VideoScrapeMetaRow> metas = await db
+      .getVideoScrapeMetaForBooks(<String>[
+        for (final VideoBookRow book in books) book.bookUid,
+      ]);
   final List<({VideoBookRow book, VideoScrapeMetaRow meta, int episode})>
   scraped = <({VideoBookRow book, VideoScrapeMetaRow meta, int episode})>[];
-  for (final MediaCollectionItemRow item in items) {
-    if (item.mediaType != 'video') continue;
-    final VideoBookRow? book = await db.getVideoBookByBookUid(item.entryKey);
-    if (book == null) continue;
-    final VideoScrapeMetaRow? meta = await db.getVideoScrapeMeta(book.bookUid);
+  for (final VideoBookRow book in books) {
+    final VideoScrapeMetaRow? meta = metas[book.bookUid];
     final int? episode = meta?.episodeNumber;
     if (meta == null || episode == null) continue;
     scraped.add((book: book, meta: meta, episode: episode));

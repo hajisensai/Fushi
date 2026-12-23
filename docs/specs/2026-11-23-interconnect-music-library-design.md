@@ -213,6 +213,7 @@ abstract interface class InterconnectHostModule {
 | `GET /api/library/music/artists`、`/artists/<artistUid>/albums` | 艺人、艺人的专辑 |
 | `GET /api/library/music/playlists?offset&limit`、`/playlists/<uid>/tracks` | host 的本地歌单（智能歌单在 host 求值后给结果） |
 | `GET /api/library/music/search?q&limit` | 专辑 / 艺人 / 曲目 / 歌单 |
+| `GET /api/library/music/tracks?offset&limit` | 整库曲目页（每页最多 500，带 `artistIds`）：client 把整库并进本机曲库显示用；旧 host 没有这条（404），client 退回逐张专辑取 |
 | `GET /api/library/music/tracks/<uid>` | 单曲详情（客户端解析歌单 / 历史里的 uid 时用） |
 | `GET /api/library/music/covers/<ref>?size` | 封面（host 侧缩放；与书 / 视频封面同一个 `serveFileWithRange`） |
 | `GET /api/library/music/tracks/<uid>/lyrics` | §4.4 |

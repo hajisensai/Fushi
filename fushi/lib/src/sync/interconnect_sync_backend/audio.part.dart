@@ -115,10 +115,15 @@ mixin _AudioEndpoints on _InterconnectSession {
 
   /// 把本地 [file] 推送到对端 host，导入 bookKey 为 [bookKey] 的有声书。
   /// [presentSinceAt] 同 [putRemoteBook]（删除墓碑闸门，反馈 Et3pmRzo0k）。
-  Future<void> putRemoteAudiobook(
+  ///
+  /// [expected] 非 null 时作为前提发给 host（[kExpectedContentRevisionHeader]）。host 那本
+  /// 正在播（423）、或已不是那一版（412）时返回 [AudiobookPushDeferred]：host 那份没动，
+  /// 不是失败；其余非成功应答照旧抛。
+  Future<AudiobookPushResult> putRemoteAudiobook(
     String bookKey,
     File file, {
     int? presentSinceAt,
+    AudiobookExpectedContent? expected,
     SyncTransferProgress? onProgress,
   }) async {
     await _ensureResolved();
@@ -130,6 +135,13 @@ mixin _AudioEndpoints on _InterconnectSession {
     req.setHeader('Content-Type', 'application/octet-stream');
     req.setHeader('Content-Length', '$length');
     _setPresentSinceHeader(req, presentSinceAt);
+    if (expected != null) {
+      setInterconnectHeaderIn(
+        req.headers,
+        kExpectedContentRevisionHeader,
+        expected.toWire(),
+      );
+    }
     int sent = 0;
     req.addStream(
       file.openRead().map((List<int> chunk) {
@@ -139,7 +151,17 @@ mixin _AudioEndpoints on _InterconnectSession {
       }),
     );
     final _HostReply res = await _sendUnbounded(req);
+    if (res.statusCode == 423 || res.statusCode == 412) {
+      return AudiobookPushDeferred(
+        'PUT /api/library/audiobooks/$bookKey deferred: '
+        'HTTP ${res.statusCode}',
+      );
+    }
     _checkReply(res, 'PUT /api/library/audiobooks/$bookKey');
+    final String? revision = res.header(kAssetContentRevisionHeader)?.trim();
+    return AudiobookPushed(
+      hostRevision: revision == null || revision.isEmpty ? null : revision,
+    );
   }
 
   /// 通知对端 host 删除 bookKey 为 [bookKey] 的有声书。

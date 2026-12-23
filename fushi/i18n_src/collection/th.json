@@ -23,6 +23,7 @@
   "collection_clear_confirm": "ลบคอลเลกชันที่เลือกอย่างถาวร? ไม่สามารถยกเลิกได้",
   "collection_clear_scope": "ขอบเขตการล้าง",
   "collection_collapse": "ยุบ",
+  "collection_content_language_description": "Default language for the whole work. Items without their own language inherit it; items you set individually keep theirs. Automatic clears the default.",
   "collection_continue_progress": "ดูต่อ · ตอน $n",
   "collection_cover_failed": "ตั้งภาพปกไม่ได้",
   "collection_cover_reset": "คืนเป็นภาพปกเริ่มต้น",

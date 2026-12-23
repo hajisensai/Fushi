@@ -1225,6 +1225,7 @@ class _WeekChart extends StatelessWidget {
         builder: (BuildContext context, double progress) => CustomPaint(
           size: Size.infinite,
           painter: StatBarChartPainter(
+            textScaler: MediaQuery.textScalerOf(context),
             data: data,
             progress: progress,
             labelEvery: 2,

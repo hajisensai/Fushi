@@ -235,9 +235,20 @@ extension _VideoLookupMining on _VideoFushiPageState {
       endDeltaMs: endDeltaMs,
     );
     if (window == null) return null;
-    // 试听挪了播放头：对话框关闭时要把它放回查词位置（见 [_closeAdvancedMiningSession]）。
-    _advancedMiningSession?.previewed = true;
-    return controller.playRangeMs(window.startMs, window.endMs);
+    final _VideoAdvancedMiningSession? session = _advancedMiningSessionFor(
+      controller,
+    );
+    // 没有对话框会话就没人结账：照「重播这一段」放，播放头留在放到的地方。
+    if (session == null) {
+      return controller.playRangeMs(window.startMs, window.endMs);
+    }
+    // 试听借走播放头：观看位置由控制器另记，正在播的先按住（查词没暂停视频时），对话框
+    // 导出 / 关闭时一起还（见 [_closeAdvancedMiningSession]）。
+    if (!session.previewed) {
+      session.previewed = true;
+      _playbackHolds.acquire(PlaybackHoldReason.dialog, pause: true);
+    }
+    return controller.previewRangeMs(window.startMs, window.endMs);
   }
 
   /// 制卡（覆写 [DictionaryPageMixin.onMineEntry]）：在词典 [fields]（已含单词
@@ -406,7 +417,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
 
     // 「高级制卡」为这张卡做的调整：必须在首个 await 之前同步读完——视频车道的对话框
     // 以 `releaseWhenPayloadConsumed: true` 回点「+」，宿主读走制卡上下文后对话框就
-    // 关了（onClosed 会把播放头放回查词位置、释放锁帧），之后再读就读到别的状态。
+    // 关了（onClosed 会归还试听借走的播放头、释放锁帧），之后再读就读到别的状态。
     final MiningRequestOverrides? overrides = MiningRequestOverrides.readFrom(
       fields,
     );

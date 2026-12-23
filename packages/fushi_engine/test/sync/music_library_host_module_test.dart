@@ -13,6 +13,8 @@ import 'package:fushi_engine/media/music/host/engine_music_library_host.dart';
 import 'package:fushi_engine/media/music/host/music_stream_materializer.dart';
 import 'package:fushi_engine/media/music/metadata/music_video_match.dart'
     show MusicVideoKind;
+import 'package:fushi_engine/media/music/server/music_server.dart'
+    show musicHostCoverRefOf;
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/library_media_streams.dart';
 import 'package:fushi_engine/sync/remote_music_dto.dart';
@@ -458,6 +460,51 @@ void main() {
     );
   });
 
+  test('整库曲目分页：受保护的不给，带署名艺人 id', () async {
+    await db
+        .into(db.musicArtists)
+        .insert(
+          MusicArtistsCompanion.insert(
+            artistUid: 'ar1',
+            name: 'Aimer',
+            addedAt: 1,
+          ),
+        );
+    await db
+        .into(db.musicTrackCredits)
+        .insert(
+          MusicTrackCreditsCompanion.insert(
+            trackUid: 't1',
+            artistUid: 'ar1',
+            role: 'artist',
+            creditName: 'Aimer',
+          ),
+        );
+    const String path = '/api/library/music/tracks';
+    final _Res first = await _send(server, 'GET', '$path?limit=3');
+    expect(first.status, 200);
+    expect(_obj(first)['total'], 4);
+    expect(_obj(first)['nextOffset'], 3);
+    expect(_items(first).map((Map<String, Object?> t) => t['id']), <String>[
+      't1',
+      't2',
+      'cd',
+    ]);
+    expect(_items(first).first['artistIds'], <String>['ar1']);
+    expect(_items(first).first['album'], 'First Album');
+    final _Res rest = await _send(server, 'GET', '$path?limit=3&offset=3');
+    expect(_items(rest).single['id'], 'net');
+    expect(_obj(rest)['nextOffset'], isNull);
+
+    await db.setMediaLocked(TagHostKind.musicAlbum, 'alb1', true);
+    expect(
+      _items(
+        await _send(server, 'GET', path),
+      ).map((Map<String, Object?> t) => t['id']),
+      <String>['cd', 'net'],
+    );
+  });
+
   test('歌单：跳过 host 曲库以外的条目，带条目 id；写回新建 / 加 / 删 / 挪 / 改名 / 删除', () async {
     final MusicPlaylistRow pl = await db.createMusicPlaylist(
       'Mix',
@@ -746,6 +793,24 @@ void main() {
     expect(
       (await _send(server, 'GET', '/api/library/music/covers/a:alb2')).status,
       404,
+    );
+  });
+
+  test('专辑标 NSFW：专辑与它的曲目都带标记；带记号的封面引用照样取得到', () async {
+    Future<Object?> nsfwOf(String path, String id) async => _items(
+      await _send(server, 'GET', '/api/library/music/$path'),
+    ).firstWhere((Map<String, Object?> i) => i['id'] == id)['nsfw'];
+    expect(await nsfwOf('albums', 'alb1'), isNull);
+    await db.setMediaNsfw(TagHostKind.musicAlbum, 'alb1', true);
+    expect(await nsfwOf('albums', 'alb1'), isTrue);
+    expect(await nsfwOf('tracks', 't1'), isTrue);
+    expect(await nsfwOf('tracks', 'net'), isNull);
+    final String marked = Uri.encodeComponent(
+      musicHostCoverRefOf('a:alb1', nsfw: true)!,
+    );
+    expect(
+      (await _send(server, 'GET', '/api/library/music/covers/$marked')).status,
+      200,
     );
   });
 

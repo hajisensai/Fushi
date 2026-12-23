@@ -59,7 +59,7 @@ import 'package:fushi/src/pages/implementations/fushi_web_browser_page.dart'
 import 'package:fushi/src/pages/implementations/music/music_cover.dart'
     show MusicEmbeddedCoverCache, musicCoverImageProvider;
 import 'package:fushi/src/pages/implementations/music/music_now_playing_bar.dart'
-    show musicNowPlayingByline;
+    show musicNowPlayingByline, openMusicPlayerIfPreferred;
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
@@ -235,6 +235,10 @@ AdaptiveNavPeek homeNavPeekFor(
         load: () => _loadMusic(
           appModel: appModel,
           openMusic: () => goToTab(HomeTab.music),
+          onPlayed: () {
+            final BuildContext context = contextOf();
+            if (context.mounted) openMusicPlayerIfPreferred(context);
+          },
         ),
       );
     case HomeTab.dictionaries:
@@ -1625,6 +1629,7 @@ Future<AdaptiveNavPeekData> _loadHome({
 Future<AdaptiveNavPeekData> _loadMusic({
   required AppModel appModel,
   required VoidCallback openMusic,
+  required VoidCallback onPlayed,
 }) async {
   final FushiDatabase db = appModel.database;
   final NavPeekNsfwJudge nsfw = await NavPeekNsfwJudge.load(appModel);
@@ -1663,6 +1668,7 @@ Future<AdaptiveNavPeekData> _loadMusic({
       startIndex: index < 0 ? 0 : index,
       context: uid == null ? MusicQueueContext.mixed : MusicQueueContext.album,
     );
+    onPlayed();
   }
 
   Future<AdaptiveNavPeekEntry> entryOf(MusicTrackRow track) async {

@@ -91,6 +91,7 @@ void main() {
         io.kExitConflict,
         io.kExitTempFail,
         io.kExitNoPerm,
+        io.kExitPartial,
         // 两个 CLI 的结构化错误退出码（`CliOutcome.exitCodeFor`）。
         64, 69, 75, 77,
       ];

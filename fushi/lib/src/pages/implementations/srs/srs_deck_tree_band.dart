@@ -387,22 +387,24 @@ class SrsDeckCountChips extends StatelessWidget {
               height: 1,
               fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
             );
-    final double height = compact ? 22 : 28;
+    final double minHeight = compact ? 22 : 28;
     return FushiTooltip(
       message: tip,
       child: ConstrainedBox(
         constraints: BoxConstraints(
           minWidth: compact ? 28 : 46,
-          minHeight: height,
-          maxHeight: height,
+          minHeight: minHeight,
         ),
         child: DecoratedBox(
-          decoration: BoxDecoration(
+          decoration: ShapeDecoration(
             color: fill,
-            borderRadius: BorderRadius.circular(height / 2),
+            shape: const StadiumBorder(),
           ),
           child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: compact ? 6 : 9),
+            padding: EdgeInsets.symmetric(
+              horizontal: compact ? 6 : 9,
+              vertical: compact ? 3 : 4,
+            ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               mainAxisAlignment: MainAxisAlignment.center,

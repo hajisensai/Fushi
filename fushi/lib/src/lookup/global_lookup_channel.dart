@@ -174,6 +174,10 @@ abstract final class GlobalLookupChannel {
     returnForeground: returnForeground,
   );
 
+  /// 见 [OverlayWindowChannel.setCardTextInput]。
+  static Future<bool> setCardTextInput(bool active) =>
+      _impl.setCardTextInput(active);
+
   static void setHandlers({
     required Future<OverlayResourceReply?> Function(String url) onGetMedia,
     required void Function(Map<String, Object?> message) onJsMessage,

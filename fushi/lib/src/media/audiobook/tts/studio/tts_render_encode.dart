@@ -9,6 +9,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_engine/media/audiobook/audiobook_chapter_manifest.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/ffmpeg_watched_run.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
@@ -489,7 +490,7 @@ class TtsChapterVerification {
 }
 
 /// 已入库成品里一章的清单 sidecar 后缀（持久目录里与 `<stem>.m4a` 同名）。
-const String kTtsPersistedManifestSuffix = '.tts-chapter.json';
+const String kTtsPersistedManifestSuffix = kAudiobookChapterManifestSuffix;
 
 /// 任务工作目录里一章清单的后缀（`<stem>.json`）。
 const String kTtsWorkManifestSuffix = '.json';

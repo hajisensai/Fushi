@@ -21,6 +21,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart' show sha1;
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart';
@@ -309,16 +310,9 @@ class MediaServerMetadataSync {
           membership.collectionType,
         );
     if (collection == null) return null;
-    final List<VideoBookRow> members = <VideoBookRow>[];
-    for (final MediaCollectionItemRow item in await database.getCollectionItems(
+    final List<VideoBookRow> members = await database.getCollectionVideoBooks(
       collection.id,
-    )) {
-      if (item.mediaType != MediaKind.video.dbValue) continue;
-      final VideoBookRow? row = await database.getVideoBookByBookUid(
-        item.entryKey,
-      );
-      if (row != null) members.add(row);
-    }
+    );
     if (members.isEmpty) return null;
     return VideoSourceScrapeWork(
       source: null,
@@ -470,10 +464,11 @@ Future<void> importMediaServerProgress(
   List<MediaServerLeafRow> leaves,
 ) async {
   final VideoProgressStore store = VideoProgressStore.of(database);
+  final Map<String, VideoBookRow> rows = await database.videoBooksByUids(
+    <String>[for (final MediaServerLeafRow leaf in leaves) leaf.bookUid],
+  );
   for (final MediaServerLeafRow leaf in leaves) {
-    final VideoBookRow? row = await database.getVideoBookByBookUid(
-      leaf.bookUid,
-    );
+    final VideoBookRow? row = rows[leaf.bookUid];
     if (row == null) continue;
     final MediaServerItem item = leaf.item;
     final int serverAt = item.lastPlayedAtMs;
@@ -499,6 +494,12 @@ Future<void> importMediaServerProgress(
           row.bookUid,
           completedAt: completedStamp,
           stampAt: completedStamp,
+        );
+        // 同一文件可能对应多个叶子：后面的叶子要看到刚写下的「已看完」。
+        rows[row.bookUid] = row.copyWith(
+          completedAt: Value<DateTime?>(
+            DateTime.fromMillisecondsSinceEpoch(completedStamp),
+          ),
         );
       }
       continue;

@@ -23,6 +23,7 @@
   "collection_clear_confirm": "De geselecteerde collecties permanent verwijderen? Dit kan niet ongedaan worden gemaakt.",
   "collection_clear_scope": "Bereik wissen",
   "collection_collapse": "Inklappen",
+  "collection_content_language_description": "Default language for the whole work. Items without their own language inherit it; items you set individually keep theirs. Automatic clears the default.",
   "collection_continue_progress": "Verder · Afl. $n",
   "collection_cover_failed": "Omslag kon niet worden ingesteld",
   "collection_cover_reset": "Standaardomslag herstellen",

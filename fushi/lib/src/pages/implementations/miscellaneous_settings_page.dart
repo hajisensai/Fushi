@@ -169,6 +169,8 @@ class _AppIconPresetGridState extends BasePageState<AppIconPresetGrid> {
         FushiSnackBar(content: Text(t.icon_shortcut_failed(error: e.message))),
       );
       return;
+    } finally {
+      await discardCroppedImage(cropped);
     }
     if (ok && Platform.isWindows && mounted) setState(() {});
 

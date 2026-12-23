@@ -1,6 +1,7 @@
 {
   "library_agent_review_auto_setting": "가져온 뒤 AI 어시스턴트로 라이브러리 검토",
   "library_agent_review_auto_setting_notice": "고정 정리 단계가 끝난 뒤, AI 어시스턴트가 새 항목을 해당 시리즈 및 작품과 함께 확인하고 잘못된 컬렉션과 관계를 바로잡으며, 확실하지 않은 경우는 사용자에게 남깁니다. 처음, 그리고 변경이 많이 쌓이거나 한 달이 지나면 라이브러리 전체를 검토합니다. 제목, 저자 또는 브랜드, 연도, 비디오 폴더 이름을 어시스턴트의 AI 제공자에게 보냅니다. 라이브러리 전체 검토는 요청을 많이 사용합니다(요금이 청구될 수 있음). 모든 변경은 AI 작업 기록에서 되돌릴 수 있습니다.",
+  "library_agent_review_continue_prompt": "직전 답변이 출력 한도에서 끊겨 이 부분은 아직 검토되지 않았습니다. 지금 이어서 하세요. 계획이나 설명은 쓰지 말고 바로 도구를 호출하고, library.changes.apply는 한 번에 적은 항목만 넣으세요.",
   "library_agent_review_prompt": "가져오기 후 자동 라이브러리 검토: $since(epoch ms) 이후 새 항목 $count개. 먼저 skill.library.reorganize를 호출하세요. 그런 다음 각 라이브러리 페이지마다 addedSince=$since로 library.map을 읽고, 새 항목을 소속 컬렉션 및 작품과 함께 확인하세요(q로 해당 시리즈도 조회하세요): 잘못되었거나 누락되었거나 중복된 컬렉션, 잘못되었거나 누락된 관계. 확실한 것은 library.changes.apply로 수정하세요. 지켜보는 사람이 없습니다: 질문하지 말고, 확실하지 않은 경우는 그대로 두고 최종 보고서에 나열하세요.",
   "library_agent_review_segment_prompt": "자동 라이브러리 전체 검토의 한 부분: library.map view=$view, 전체 $total행 중 $offset행부터 $end행까지. 검토는 여러 부분으로 나뉘어 진행되며 나머지는 이후 부분에서 다루므로 이 부분 안에서만 작업하세요. 먼저 focus \"view=$view offset=$offset limit=$limit\"로 skill.library.reorganize를 호출한 뒤, view=$view, offset=$offset, limit=$limit로 library.map을 한 번 읽고 nextOffset은 따라가지 마세요. q는 이 부분 밖으로 이어지는 시리즈를 조회할 때만 사용하세요. 다음을 확인하세요: 잘못된 컬렉션에 있는 항목, 분할·병합·이름 변경이 필요한 컬렉션, 작품 간의 잘못되었거나 누락된 관계. 확실한 것은 library.changes.apply로 수정하세요. 지켜보는 사람이 없습니다: 질문하지 말고, 확실하지 않은 경우는 그대로 두고 최종 보고서에 나열하세요. 이 부분은 예산이 제한되어 있으니 짧게 끝내세요.",
   "library_arrangement": "블록 배치",

@@ -249,6 +249,43 @@ class FushiOutlinedFieldBorder extends OutlineInputBorder {
   );
 }
 
+/// 「外面的容器画底框」的输入框标记（`FushiTextFieldVariant.embedded`）：字段自己
+/// 不画底色、描边、指示线与聚焦环，只留内边距和尾部辅助钮——底框、聚焦态由外层容器
+/// 统一给（笔记编辑页的 `FushiFieldWell`）。两套设计系统与墨水屏同一含义。
+class FushiEmbeddedFieldBorder extends InputBorder {
+  const FushiEmbeddedFieldBorder() : super(borderSide: BorderSide.none);
+
+  @override
+  FushiEmbeddedFieldBorder copyWith({BorderSide? borderSide}) => this;
+
+  @override
+  bool get isOutline => false;
+
+  @override
+  EdgeInsetsGeometry get dimensions => EdgeInsets.zero;
+
+  @override
+  FushiEmbeddedFieldBorder scale(double t) => this;
+
+  @override
+  Path getInnerPath(Rect rect, {TextDirection? textDirection}) =>
+      Path()..addRect(rect);
+
+  @override
+  Path getOuterPath(Rect rect, {TextDirection? textDirection}) =>
+      Path()..addRect(rect);
+
+  @override
+  void paint(
+    Canvas canvas,
+    Rect rect, {
+    double? gapStart,
+    double gapExtent = 0,
+    double gapPercentage = 0,
+    TextDirection? textDirection,
+  }) {}
+}
+
 /// M3E 文本框状态层：悬停在填充色上叠 8% onSurface（M3 hover state layer）。
 const double kFushiFieldHoverStateOpacity = 0.08;
 
@@ -264,6 +301,18 @@ InputDecoration? fushiMd3FieldDecoration(
   BuildContext context,
   InputDecoration? decoration,
 ) {
+  final InputBorder? embedded = decoration?.border;
+  if (decoration != null && embedded is FushiEmbeddedFieldBorder) {
+    return decoration.copyWith(
+      filled: false,
+      hoverColor: Colors.transparent,
+      enabledBorder: embedded,
+      disabledBorder: embedded,
+      focusedBorder: embedded,
+      errorBorder: embedded,
+      focusedErrorBorder: embedded,
+    );
+  }
   if (decoration == null || isEinkTheme(context)) return decoration;
   final InputBorder? border = decoration.border;
   if (border == InputBorder.none) return decoration;
@@ -394,15 +443,15 @@ class FushiFieldFillScope extends InheritedWidget {
       oldWidget.color != color || oldWidget.foreground != foreground;
 }
 
-/// 带标题的填充式字段（M3 filled text field）的内边距：浮起标题的顶部留白
-/// **不被平台密度吃掉**（反馈 jIlpJV-xW4「文字显示不全」）。
+/// 带标题的填充式字段（M3 filled text field）的内边距：浮起标题的顶部留白与
+/// 输入底部的下伸部留白都**不被平台密度吃掉**（反馈 jIlpJV-xW4「文字显示不全」）。
 ///
-/// InputDecorator 把填充式字段的浮起标题画在 `contentPadding.top + 密度dy/2`
-/// 处，M3 默认 top 是 8（dense 4）。桌面（Windows / macOS / Linux）主题默认
-/// `VisualDensity.compact`（dy = -8），于是 dense 字段的标题顶在 0——字形直接贴着
-/// 填充块上沿被切（字幕合集面板的「Jimaku API 密钥」「番剧名」「偏好版本」）；
-/// 非 dense 也只剩 4。密度本意是压整体高度，这里把它从顶部补回来、只让它作用在
-/// 底部：标题顶距在所有平台都等于 M3 默认（8 / dense 4）。
+/// InputDecorator 把填充式字段的浮起标题画在 `contentPadding.top + 密度dy/2` 处，
+/// 输入底距同样按 `contentPadding.bottom + 密度dy/2` 算；M3 默认 top / bottom
+/// 都是 8（dense 4）。桌面（Windows / macOS / Linux）主题默认
+/// `VisualDensity.compact`（dy = -8），于是 dense 字段顶部与底部都退到 0——
+/// 上沿切标题、下沿切下伸部（g / y / p / j）并紧贴指示线。这里把负密度从上下
+/// 两端同步补回来，标题顶距与底部留白在所有平台都保持 M3 默认（8 / dense 4）。
 ///
 /// 调用方显式给了 [InputDecoration.contentPadding] 或 isCollapsed 时原样返回；
 /// 密度不为负时返回 null，交给 InputDecorator 的 M3 默认。
@@ -420,7 +469,8 @@ EdgeInsetsGeometry? fushiFilledLabelContentPadding(
   if (dy >= 0) return null;
   // InputDecorator 的 M3 填充式默认：dense (12, 4, 12, 4)，常规 (12, 8, 12, 8)。
   final double base = (decoration.isDense ?? false) ? 4.0 : 8.0;
-  return EdgeInsetsDirectional.fromSTEB(12, base - dy / 2, 12, base);
+  final double compensated = base - dy / 2;
+  return EdgeInsetsDirectional.fromSTEB(12, compensated, 12, compensated);
 }
 
 /// M3E outlined 变体（见 [FushiOutlinedFieldBorder]）：透明底、1px outline 描边，
@@ -1636,15 +1686,17 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
       ),
       child: child,
     );
-    Widget shell = buildShell(
-      capsule
-          ? Align(
-              alignment: AlignmentDirectional.centerStart,
-              heightFactor: 1,
-              child: row,
-            )
-          : row,
-    );
+    Widget shell = decoration.border is FushiEmbeddedFieldBorder
+        ? Padding(padding: padding, child: row)
+        : buildShell(
+            capsule
+                ? Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    heightFactor: 1,
+                    child: row,
+                  )
+                : row,
+          );
     if (decoration.constraints != null) {
       shell = ConstrainedBox(
         constraints: decoration.constraints!,

@@ -20,6 +20,7 @@ import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/manga/manga_importer.dart';
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:fushi_engine/utils/archive/archive_unpacker.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart'
@@ -332,10 +333,7 @@ class MangaSevenZipExtractor {
   Future<int> _validateExtractedImages(Directory staging, int budget) async {
     int imageCount = 0;
     int expandedImageBytes = 0;
-    await for (final FileSystemEntity entity in staging.list(
-      recursive: true,
-      followLinks: false,
-    )) {
+    await for (final FileSystemEntity entity in listTree(staging.path)) {
       if (entity is Link) {
         throw MangaImportException('Unsafe manga archive link: ${entity.path}');
       }

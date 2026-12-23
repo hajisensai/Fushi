@@ -18,6 +18,7 @@ import 'package:fushi_engine/mining/sentence_audio_format.dart'
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/anki/mine_failure_notice.dart';
 import 'package:fushi/src/dictionary/dict_script_storage.dart';
+import 'package:fushi/src/anki/mined_card_main_definition.dart';
 import 'package:fushi/src/anki/mined_card_tap_policy.dart';
 import 'package:fushi/src/floating_ball/screen_ocr_card_frame.dart';
 import 'package:fushi/src/floating_ball/screen_ocr_card_image.dart';
@@ -64,11 +65,15 @@ final class OverlayPopupBridgeHost implements PopupBridgeHost {
     required this.advancedMiningHandoff,
     required this.sourceStrip,
     required this.crossAppAudio,
+    this.cardTextInput = false,
   });
 
   final bool advancedMiningHandoff;
   final bool sourceStrip;
   final bool crossAppAudio;
+
+  /// 原生窗口能临时把键盘交给这张卡（Windows / macOS），句子就在卡里改。
+  final bool cardTextInput;
 
   @override
   bool supports(PopupBridge bridge) => switch (bridge) {
@@ -77,6 +82,7 @@ final class OverlayPopupBridgeHost implements PopupBridgeHost {
     PopupBridge.sourceStripLookup => sourceStrip,
     PopupBridge.crossAppAudioAvailable ||
     PopupBridge.crossAppAudioPreview => crossAppAudio,
+    PopupBridge.cardTextInput => cardTextInput,
     // 消息在控制器或 iframe 宿主中消费，不等 Dart 回包。
     PopupBridge.popupRendered ||
     PopupBridge.popupEntriesFetchFailed ||
@@ -107,6 +113,7 @@ final class OverlayPopupBridgeHost implements PopupBridgeHost {
     PopupBridge.srsOpenCard ||
     PopupBridge.findMinedMatches ||
     PopupBridge.openMinedNote ||
+    PopupBridge.swapMainDefinition ||
     PopupBridge.openInAnki ||
     PopupBridge.overwriteTargetNoteId ||
     PopupBridge.queueOverwrite ||
@@ -161,7 +168,11 @@ final class OverlayPopupBridgeHost implements PopupBridgeHost {
 /// [miningHandler]）据此截出查词前最后一句语音当句子音频；带委托的表面自己决定。
 ///
 /// [preMineSentenceEditor]（反馈 uEnwXmBIR0）：卡上点了「编辑例句后制卡」时宿主用来弹
-/// 编辑框的出口（桌面借主窗弹）。null = 宿主给不出编辑框，照常制卡。
+/// 编辑框的出口（Linux 借主窗弹）。null = 宿主给不出编辑框，照常制卡。
+///
+/// [cardTextInput]（拍板 7kbmnugTRi-window）：Windows / macOS 覆盖窗把键盘临时交给这张卡
+/// （true）/ 还回去（false），返回卡片此刻有没有拿到键盘。句子在卡里改完后以
+/// [kEditedSentenceOverrideKey] 随制卡请求上来，不再经过 [preMineSentenceEditor]。
 /// 覆盖窗上收下的一张卡交给发起它的那次查词（spec 2026-12-11「实现契约 B」，见 [LookupEventSessionSet.noteMined]）。
 typedef OverlayLookupMined = void Function(LookupMinedCard card);
 
@@ -175,6 +186,7 @@ bool maybeHandleOverlayDeferredBridge({
   MineOriginOnScreen? isOriginOnScreen,
   Future<CrossAppAudioSnapshot?>? sentenceAudio,
   PreMineSentenceEditor? preMineSentenceEditor,
+  Future<bool> Function(bool active)? cardTextInput,
   VoidCallback? onMineAccepted,
   OverlayLookupMined? onLookupMined,
 }) {
@@ -299,6 +311,23 @@ bool maybeHandleOverlayDeferredBridge({
     case PopupBridge.openMinedNote:
       unawaited(_handleOpenMinedNoteBridge(model, message, resolveBridge));
       return true;
+    // 拍板 b3m0LAqu-p：页内面板的「换主释义」与撤销，写卡与 app 内对话框同一处。
+    case PopupBridge.swapMainDefinition:
+      unawaited(
+        _resolveBridgeValue(
+          message,
+          resolveBridge,
+          () => swapMainDefinitionBridgeReply(
+            model?.miningAnkiRepository,
+            _firstMapArg(message),
+          ),
+          fallback: <String, Object?>{
+            'ok': false,
+            'message': t.anki_card_action_failed,
+          },
+        ),
+      );
+      return true;
     // BUG-2051 —— ↗「在 Anki 中打开这个词的卡」。app 内外走同一个仓库方法，
     // 判据与画 ✓ 的查重同源；app 外此前只能走 popup.js 的页内面板（先 findMinedMatches
     // 反查再 openMinedNote），那条反查按字段名查，跨笔记类型的卡永远查不到。
@@ -330,6 +359,23 @@ bool maybeHandleOverlayDeferredBridge({
           () => crossAppAudioPreviewReply(sentenceAudio),
           fallback: null,
         ),
+      );
+      return true;
+    case PopupBridge.cardTextInput:
+      final Object? args = message['args'];
+      final bool active = args is List && args.isNotEmpty && args.first == true;
+      unawaited(
+        _resolveBridgeValue(message, resolveBridge, () async {
+          final bool focused = await cardTextInput?.call(active) ?? false;
+          if (!active) return null;
+          return <String, Object?>{
+            'sentence': resolveMineSentence(
+              const <String, String>{},
+              sentenceContext,
+            ),
+            'focused': focused,
+          };
+        }, fallback: null),
       );
       return true;
     // review-gal-overlay-mine-fail：「已加入」（后台写卡）的 ✓ 再点一次。native 以前
@@ -1198,7 +1244,14 @@ Future<void> _handleFindMinedMatchesBridge(
         _overridesArg(data),
       );
       reply = <Map<String, Object?>>[
-        for (final MinedNoteRef note in matches) note.toJson(),
+        for (final MinedNoteRef note in matches)
+          <String, Object?>{
+            ...note.toJson(),
+            // 面板据此出不出「换主释义」/「撤销」。
+            if (repo.canSwapMainDefinition) 'canSwapMainDefinition': true,
+            if (MinedCardMainDefinition.instance.canUndo(note.note))
+              'canUndoMainDefinition': true,
+          },
       ];
     }
   } catch (e, st) {
@@ -1242,6 +1295,49 @@ Future<void> _handleOpenMinedNoteBridge(
     glog('mined-open: openMinedNote -> reply=$reply (id=$id)');
     unawaited(resolveBridge(id, reply));
   }
+}
+
+/// 桥 `swapMainDefinition` 的答复（拍板 b3m0LAqu-p）。[data] =
+/// `{noteId, noteCollection, dictionary, fields}` 换主释义，
+/// `{noteId, noteCollection, undo: true}` 撤销；回 `{ok, message, canUndo}`，
+/// 面板把 message 就地说出来。
+@visibleForTesting
+Future<Map<String, Object?>> swapMainDefinitionBridgeReply(
+  BaseAnkiRepository? repo,
+  Map<Object?, Object?> data,
+) async {
+  final AnkiNoteHandle? note = AnkiNoteHandle.fromMap(data);
+  if (repo == null || note == null) {
+    return <String, Object?>{
+      'ok': false,
+      'message': t.anki_card_action_failed,
+      'canUndo': false,
+    };
+  }
+  final MinedCardMainDefinition executor = MinedCardMainDefinition.instance;
+  final MainDefinitionReply reply;
+  if (data['undo'] == true) {
+    reply = await executor.undo(repo: repo, note: note);
+  } else {
+    final Object? raw = data['fields'];
+    final Map<String, String> fields = <String, String>{
+      if (raw is Map)
+        for (final MapEntry<Object?, Object?> e in raw.entries)
+          e.key.toString(): e.value?.toString() ?? '',
+    };
+    await writeDictionaryMediaCache(fields['dictionaryMedia'] ?? '');
+    reply = await executor.swap(
+      repo: repo,
+      note: note,
+      fields: fields,
+      dictionary: data['dictionary']?.toString() ?? '',
+    );
+  }
+  return <String, Object?>{
+    'ok': reply.ok,
+    'message': reply.message,
+    'canUndo': executor.canUndo(note),
+  };
 }
 
 /// BUG-2051 — resolves a DEFERRED `openInAnki` call by filtering Anki's browser

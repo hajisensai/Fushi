@@ -74,6 +74,7 @@ import 'package:fushi_engine/foundation/host_steps.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart'
     show QbConnectionConfig;
 import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart';
+import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_engine/sync/local_audio_library_store.dart'
     show
         LocalAudioLibraryStore,
@@ -260,9 +261,9 @@ final class ServerLayoutStep extends FileHostStep {
   Future<void> _checkExternalTorrentClient() async {
     final Directory source = paths.area(ServerV182Area.downloads);
     if (!source.existsSync()) return;
-    final bool holdsFiles = source
-        .listSync(recursive: true, followLinks: false)
-        .any((FileSystemEntity e) => e is! Directory);
+    final bool holdsFiles = listTreeSync(
+      source.path,
+    ).any((FileSystemEntity e) => e is! Directory);
     if (!holdsFiles) return;
     final List<String> jobTorrents = await _qbittorrentJobsInOldRoot(
       source.path,

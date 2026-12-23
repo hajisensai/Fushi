@@ -1681,6 +1681,7 @@ class FushiBadgeControl extends StatelessWidget {
                   .merge(textStyle),
               textAlign: TextAlign.center,
               maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               child: labelWidget,
             ),
           ),

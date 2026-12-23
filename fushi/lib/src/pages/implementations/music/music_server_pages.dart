@@ -47,8 +47,10 @@ import 'package:fushi/src/pages/implementations/music/music_subtitle_actions.dar
         musicSubtitleGenerationSupported,
         openMusicServerSubtitleGenerateSheet;
 import 'package:fushi/src/pages/implementations/music/music_track_actions.dart';
+import 'package:fushi/src/media/music/server/music_device_library.dart';
+import 'package:fushi/src/pages/implementations/music/music_device_badge.dart';
 import 'package:fushi/src/pages/implementations/music/music_now_playing_bar.dart'
-    show MusicFloatingBarHost;
+    show MusicFloatingBarHost, openMusicPlayerIfPreferred;
 import 'package:fushi/src/pages/implementations/music/music_cover.dart';
 import 'package:fushi/src/pages/implementations/music/music_detail_chrome.dart';
 import 'package:fushi/src/utils/components/fushi_masthead_scaffold.dart'
@@ -1051,15 +1053,27 @@ class _AlbumGrid extends StatelessWidget {
 void _openServerAlbum(
   BuildContext context,
   MusicServerBrowser browser,
-  MusicServerAlbum album,
-) => unawaited(
-  Navigator.of(context).push<void>(
-    adaptivePageRoute<void>(
-      context: context,
-      builder: (_) => MusicServerAlbumPage(browser: browser, album: album),
+  MusicServerAlbum album, {
+  MusicDeviceSource? device,
+}) {
+  // 离线设备上的专辑打不开：说明原因并重新探测，不推一张只会报错的页面。
+  if (device != null && !device.online) {
+    musicDeviceOfflineTapped(device);
+    return;
+  }
+  unawaited(
+    Navigator.of(context).push<void>(
+      adaptivePageRoute<void>(
+        context: context,
+        builder: (_) => MusicServerAlbumPage(browser: browser, album: album),
+      ),
     ),
-  ),
-);
+  );
+}
+
+/// 打开并进曲库的一张远端专辑（离线设备的只提示）。
+void openMusicServerAlbumRef(BuildContext context, MusicServerAlbumRef ref) =>
+    _openServerAlbum(context, ref.browser, ref.album, device: ref.device);
 
 /// 服务器专辑卡（服务器页的网格与混排进曲库的专辑都用它）：方形「唱片」材质
 /// （[ShelfCoverMaterial.glossyAlbum]，由网格外的 [ShelfCoverMaterialScope] 给；
@@ -1071,10 +1085,14 @@ class MusicServerAlbumCard extends StatelessWidget {
     super.key,
     required this.browser,
     required this.album,
+    this.device,
   });
 
   final MusicServerBrowser browser;
   final MusicServerAlbum album;
+
+  /// 来自已配对设备（并进曲库的）：云朵换成设备图标，离线时减淡、点了提示。
+  final MusicDeviceSource? device;
 
   @override
   Widget build(BuildContext context) {
@@ -1085,9 +1103,12 @@ class MusicServerAlbumCard extends StatelessWidget {
         browser,
         album,
       ),
-      FushiSkinSwitch(
-        apple: (BuildContext context) => _buildApple(context),
-        material: (BuildContext context) => _buildCard(context),
+      MusicDeviceDim(
+        online: device?.online ?? true,
+        child: FushiSkinSwitch(
+          apple: (BuildContext context) => _buildApple(context),
+          material: (BuildContext context) => _buildCard(context),
+        ),
       ),
     );
   }
@@ -1095,7 +1116,7 @@ class MusicServerAlbumCard extends StatelessWidget {
   /// Cupertino：平封面卡（宽度跟格子 / 货架走），副行尾一枚云朵（在服务器上）与
   /// 试听角标；服务器名照旧经语义标签读出。
   Widget _buildApple(BuildContext context) => Semantics(
-    label: browser.displayName,
+    label: _serverAlbumSourceLabel(browser, device),
     child: AppleMusicAutoCoverTile(
       key: ValueKey<String>('music-server-album-meta-${album.id}'),
       title: album.title,
@@ -1104,8 +1125,8 @@ class MusicServerAlbumCard extends StatelessWidget {
         if (album.year != null) '${album.year}',
       ].join(' · '),
       cover: browser.coverUri(album.coverRef)?.toString(),
-      subtitleTrailing: _appleServerBadges(context, browser),
-      onTap: () => _openServerAlbum(context, browser, album),
+      subtitleTrailing: _appleServerBadges(context, browser, device: device),
+      onTap: () => _openServerAlbum(context, browser, album, device: device),
     ),
   );
 
@@ -1113,15 +1134,7 @@ class MusicServerAlbumCard extends StatelessWidget {
     return FushiHoverLift(
       scale: kMusicHoverLiftScale,
       builder: (BuildContext context, bool _) => shelfCoverCard(
-        onTap: () => unawaited(
-          Navigator.of(context).push<void>(
-            adaptivePageRoute<void>(
-              context: context,
-              builder: (_) =>
-                  MusicServerAlbumPage(browser: browser, album: album),
-            ),
-          ),
-        ),
+        onTap: () => _openServerAlbum(context, browser, album, device: device),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1136,19 +1149,26 @@ class MusicServerAlbumCard extends StatelessWidget {
             ),
             // 云朵只是图标，服务器名经语义标签读出（原封面角标的 Semantics 原样保留）。
             Semantics(
-              label: browser.displayName,
+              label: _serverAlbumSourceLabel(browser, device),
               child: ShelfCardMeta(
                 key: ValueKey<String>('music-server-album-meta-${album.id}'),
                 title: album.title,
-                leadingIcon: FushiIcons.cloud,
+                leadingIcon: device == null ? FushiIcons.cloud : null,
                 subtitle: <String>[
                   album.artist ?? t.music_artist_unknown,
                   if (album.year != null) '${album.year}',
                 ].join(' · '),
                 // 试听来源的专辑：与原盘规格角标同位（副行尾部），封面上不压角标。
-                trailing: musicServerPreviewOnly(browser)
-                    ? const MusicPreviewBadge()
-                    : null,
+                // 设备专辑在同一处放设备图标（悬停念出是哪台设备）。
+                trailing: switch (device) {
+                  final MusicDeviceSource d => MusicDeviceBadge(
+                    devices: <MusicDeviceSource>[d],
+                  ),
+                  null =>
+                    musicServerPreviewOnly(browser)
+                        ? const MusicPreviewBadge()
+                        : null,
+                },
               ),
             ),
           ],
@@ -1166,11 +1186,15 @@ class MusicServerAlbumBlockCard extends StatelessWidget {
     required this.browser,
     required this.album,
     required this.size,
+    this.device,
     super.key,
   });
 
   final MusicServerBrowser browser;
   final MusicServerAlbum album;
+
+  /// 见 [MusicServerAlbumCard.device]。
+  final MusicDeviceSource? device;
   final FushiCoverBlockSize size;
 
   @override
@@ -1181,26 +1205,30 @@ class MusicServerAlbumBlockCard extends StatelessWidget {
       browser,
       album,
     ),
-    _buildBlock(context),
+    MusicDeviceDim(online: device?.online ?? true, child: _buildBlock(context)),
   );
 
   Widget _buildBlock(BuildContext context) => Semantics(
-    label: browser.displayName,
+    label: _serverAlbumSourceLabel(browser, device),
     child: MusicCollectionBlock(
       size: size,
       metaKey: ValueKey<String>('music-server-album-meta-${album.id}'),
       title: album.title,
       coverPath: browser.coverUri(album.coverRef)?.toString(),
-      leadingIcon: FushiIcons.cloud,
+      leadingIcon: switch (device) {
+        final MusicDeviceSource d => musicDeviceIcon(online: d.online),
+        null => FushiIcons.cloud,
+      },
       subtitle: <String>[
         album.artist ?? t.music_artist_unknown,
         if (album.year != null) '${album.year}',
+        if (device case final MusicDeviceSource d) musicDeviceLabel(d),
       ].join(' · '),
       trailing: musicServerPreviewOnly(browser)
           ? const MusicPreviewBadge()
           : null,
       // 服务器（含 Apple Music）专辑只有封面图、没有盘面图来源：不画唱片。
-      onTap: () => _openServerAlbum(context, browser, album),
+      onTap: () => _openServerAlbum(context, browser, album, device: device),
     ),
   );
 }
@@ -1211,11 +1239,15 @@ class MusicServerAlbumListRow extends StatelessWidget {
   const MusicServerAlbumListRow({
     required this.browser,
     required this.album,
+    this.device,
     super.key,
   });
 
   final MusicServerBrowser browser;
   final MusicServerAlbum album;
+
+  /// 见 [MusicServerAlbumCard.device]。
+  final MusicDeviceSource? device;
 
   @override
   Widget build(BuildContext context) => musicWithContextMenu(
@@ -1225,11 +1257,11 @@ class MusicServerAlbumListRow extends StatelessWidget {
       browser,
       album,
     ),
-    _buildRow(context),
+    MusicDeviceDim(online: device?.online ?? true, child: _buildRow(context)),
   );
 
   Widget _buildRow(BuildContext context) => Semantics(
-    label: browser.displayName,
+    label: _serverAlbumSourceLabel(browser, device),
     child: MusicCollectionRow(
       title: album.title,
       coverPath: browser.coverUri(album.coverRef)?.toString(),
@@ -1238,12 +1270,16 @@ class MusicServerAlbumListRow extends StatelessWidget {
         if (album.year != null) '${album.year}',
         if (album.trackCount != null)
           t.music_tracks_count(count: album.trackCount!),
+        if (device case final MusicDeviceSource d) musicDeviceLabel(d),
       ].join(' · '),
       badges: <Widget>[
-        const FushiIcon(FushiIcons.cloud, size: 16),
+        if (device case final MusicDeviceSource d)
+          MusicDeviceBadge(devices: <MusicDeviceSource>[d], size: 16)
+        else
+          const FushiIcon(FushiIcons.cloud, size: 16),
         if (musicServerPreviewOnly(browser)) const MusicPreviewBadge(),
       ],
-      onTap: () => _openServerAlbum(context, browser, album),
+      onTap: () => _openServerAlbum(context, browser, album, device: device),
     ),
   );
 }
@@ -1619,6 +1655,7 @@ class _MusicServerAlbumPageState extends ConsumerState<MusicServerAlbumPage>
         ),
       ),
     );
+    openMusicPlayerIfPreferred(context);
   }
 
   @override
@@ -2004,20 +2041,23 @@ class _MusicServerSearchPageState extends ConsumerState<MusicServerSearchPage>
                                 tracks: r.tracks,
                                 index: i,
                                 showAlbum: true,
-                                onPlay: (int i) => unawaited(
-                                  ref
-                                      .read(musicHostProvider)
-                                      .musicSession
-                                      .engine
-                                      .playQueue(
-                                        musicServerPlayItems(
-                                          ref,
-                                          widget.browser,
-                                          r.tracks,
+                                onPlay: (int i) {
+                                  unawaited(
+                                    ref
+                                        .read(musicHostProvider)
+                                        .musicSession
+                                        .engine
+                                        .playQueue(
+                                          musicServerPlayItems(
+                                            ref,
+                                            widget.browser,
+                                            r.tracks,
+                                          ),
+                                          startIndex: i,
                                         ),
-                                        startIndex: i,
-                                      ),
-                                ),
+                                  );
+                                  openMusicPlayerIfPreferred(context);
+                                },
                               ),
                           ],
                           if (r.artists.isNotEmpty) ...<Widget>[
@@ -2807,6 +2847,7 @@ class _MusicServerPlaylistPageState
         ),
       ),
     );
+    openMusicPlayerIfPreferred(context);
   }
 
   /// 改动成功后：通知网格、按服务器结果重读（条目 id 以服务器为准）。
@@ -3184,14 +3225,27 @@ class _MusicServerPlaylistPageState
 }
 
 /// Cupertino 平封面卡副行尾的服务器标记：一枚云朵（在服务器上），试听来源再加试听角标。
-Widget _appleServerBadges(BuildContext context, MusicServerBrowser browser) {
+Widget _appleServerBadges(
+  BuildContext context,
+  MusicServerBrowser browser, {
+  MusicDeviceSource? device,
+}) {
   final FushiAppleColors c = appleColorsOf(context);
   return Row(
     mainAxisSize: MainAxisSize.min,
     spacing: 4,
     children: <Widget>[
-      FushiIcon(FushiIcons.cloud, size: 12, color: c.tertiaryLabel),
+      if (device != null)
+        MusicDeviceBadge(devices: <MusicDeviceSource>[device], size: 12)
+      else
+        FushiIcon(FushiIcons.cloud, size: 12, color: c.tertiaryLabel),
       if (musicServerPreviewOnly(browser)) const MusicPreviewBadge(),
     ],
   );
 }
+
+/// 专辑卡语义里念出的来源：已配对设备带上「离线」，其它服务器念服务器名。
+String _serverAlbumSourceLabel(
+  MusicServerBrowser browser,
+  MusicDeviceSource? device,
+) => device == null ? browser.displayName : musicDeviceLabel(device);

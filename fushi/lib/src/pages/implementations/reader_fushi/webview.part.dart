@@ -886,6 +886,8 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // TODO-975：单一真相源 _readerBottomReserve（悬浮态 0 / 挤压态含底栏高 + 系统
       // inset），取代旧 `_showChrome ? height+inset : inset` 三元式。
       chromeBottomInset: _readerBottomReserve,
+      chromeLeftInset: _viewport.leftInset,
+      chromeRightInset: _viewport.rightInset,
       dartPageWidth: screenSize.width,
       dartPageHeight: screenSize.height,
       marginTop: s.marginTop,

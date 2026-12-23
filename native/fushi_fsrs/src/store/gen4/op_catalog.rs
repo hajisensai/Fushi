@@ -194,6 +194,8 @@ pub const OP_CATALOG: &[OpMeta] = &[
     op("media_gc_queue"),
     op("media_gc_collect"),
     op("media_live_refs"),
+    // 媒体盘点（`cmd/media_mentions.rs`；新代才有）：只读，本库读快照，还原点 / 备份流各自打开。
+    op("media_mentions"),
     // 身份（G9-4，`cmd/identity.rs`）
     op("identity").binding_read(),
     op("binding_set"),

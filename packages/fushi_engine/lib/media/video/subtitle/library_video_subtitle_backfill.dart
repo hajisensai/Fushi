@@ -215,7 +215,13 @@ libraryVideoSubtitleTarget(
       // 分集自己的时长比作品级 runtime 准（作品级常是「每集约 24 分钟」的均值，
       // 电影就是片长）。
       scrapedRuntimeMinutes: bound?.runtimeMinutes ?? work.runtimeMinutes,
-      contentLanguage: book.language,
+      contentLanguage: await declaredContentLanguage(
+        database,
+        MediaKind.video,
+        book.bookUid,
+        own: book.language,
+        preferredCollectionId: collection?.id,
+      ),
       originalLanguage: work.originalLanguage,
       explicitLanguage:
           explicitLanguage ??
@@ -242,8 +248,8 @@ libraryVideoEpisodeBinding(FushiDatabase database, String bookUid) async {
   final Map<int, int> seasonNumbers = <int, int>{
     for (final VideoMetadataSeasonRow s in rows.seasons) s.id: s.seasonNumber,
   };
-  VideoMetadataEpisodeRow? first;
-  for (final VideoMetadataEpisodeRow e in rows.episodes) {
+  VideoEpisodeSlotRow? first;
+  for (final VideoEpisodeSlotRow e in rows.episodes) {
     if (!seasonNumbers.containsKey(e.seasonId)) continue;
     if (first == null ||
         seasonNumbers[e.seasonId]! < seasonNumbers[first.seasonId]! ||
