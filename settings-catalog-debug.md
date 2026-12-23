@@ -1,6 +1,6 @@
 # Fushi settings reference
 
-> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 1029 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
+> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 1031 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
 
 How to read this:
 
@@ -469,6 +469,7 @@ How to read this:
 | `video.playback.double_tap` | Double-tap seek | 双击快进 | Controls and gestures | choice | `0`, `3`, `5`, `10`, `-1` | `0` | Double-tap the left or right of the video to seek |
 | `video.playback.tap_toggles_playback` | Tap video to play/pause | 点击画面播放/暂停 | Controls and gestures | bool |  | `true` | Turn off so tapping the video only reveals the controls · *only on windows, macos* |
 | `video.playback.double_tap_toggles_playback` | Double-tap video to play/pause | 双击画面播放/暂停 | Controls and gestures | bool |  | `true` | On touch screens, double-tapping the middle of the video (or anywhere when double-tap seek is off) toggles playback |
+| `video.playback.subtitle_lookup_trigger` | Look up on-screen subtitles by touch | 触摸画面字幕查词的手势 | Controls and gestures | choice | `tap`, `longPress`, `doubleTap` | `tap` | Applies to touch and stylus only; a mouse always looks up on click. When a tap does not look up, it shows or hides the controls. With double tap, double-tapping a word no longer seeks or pauses. The web player that opens to make queued cards always looks up on tap. |
 | `video.playback.long_press_speed` | Long-press speed | 长按倍速 | Controls and gestures | number | 1.0 – 4.0 | `2.0` | Temporarily use this speed while holding the video. |
 | `video.playback.hold_seek_forward_speed` | Hold → for temporary speed | 长按 → 临时倍速 | Controls and gestures | bool |  | `true` | Tap the seek-forward key (→ by default) to skip ahead; hold it to play at the long-press speed until released. |
 | `video.playback.seek_seconds` | Seek seconds | 快进/快退步长（秒） | Controls and gestures | number | 0.001 – 30.0 | `3.0` |  |
@@ -1053,6 +1054,7 @@ How to read this:
 | `storage.db_check` | Check database | 检查数据库 | Database maintenance | action |  |  | Check integrity, repair known damaged data and compact. A full backup is made first. · *destructive* |
 | `storage.library_recovery` | Recover library | 恢复书库 | Database maintenance | action |  |  | Restore points saved before updates and imports and by automatic backup, or re-register book folders left on disk |
 | `storage.srs_retained_copy` | Delete old-version retained copy | 删除旧版本保留副本 | Database maintenance | action |  |  | The review library from before the upgrade, kept so you can go back to the old version. It still holds the original text of anything purged since the upgrade. · *destructive* |
+| `storage.srs_kept_libraries` | Delete kept old libraries | 删除保留的旧库 | Database maintenance | action |  |  | Old review libraries kept after a safe rebuild. · *destructive* |
 | `storage.srs_retained_copy_unreadable` | Old-version retained copy is damaged | 旧版本保留副本已损坏 | Database maintenance | status |  |  | The review library from before the upgrade is no longer a readable file, so it can no longer be used to go back to the old version. Your current review data is not affected. |
 
 ## Home-screen widgets (主屏幕小组件)
