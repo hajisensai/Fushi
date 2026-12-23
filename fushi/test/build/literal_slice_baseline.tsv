@@ -91,7 +91,6 @@ test/diagnostics/diag_channels_test.dart	1
 test/diagnostics/fail_open_logging_guard_test.dart	1
 test/diagnostics/launch_presence_channel_contract_test.dart	2
 test/diagnostics/previous_exit_evidence_test.dart	1
-test/diagnostics/video_diag_wiring_guard_test.dart	18
 test/dictionary/dictionary_download_cancel_guard_test.dart	2
 test/dictionary/dictionary_rename_popup_guard_test.dart	1
 test/dictionary/fushidicts_ios_packaging_guard_test.dart	2
@@ -551,7 +550,6 @@ test/pages/video_immersive_lock_guard_test.dart	4
 test/pages/video_immersive_rail_lock_fade_guard_test.dart	1
 test/pages/video_immersive_tap_reveal_wiring_guard_test.dart	1
 test/pages/video_interconnect_original_quality_guard_test.dart	1
-test/pages/video_library_series_structure_guard_test.dart	7
 test/pages/video_lock_button_fade_parity_guard_test.dart	3
 test/pages/video_long_press_speed_badge_test.dart	3
 test/pages/video_long_press_speed_drag_static_test.dart	1

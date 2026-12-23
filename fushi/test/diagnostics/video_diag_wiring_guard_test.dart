@@ -1,7 +1,10 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show Argument, ArgumentList, CompilationUnit, NamedArgument;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource, nodesOf;
 import '../helpers/source_guard.dart';
 
 /// 视频 / 查词诊断日志的接线守卫（2026-09-22）。
@@ -18,9 +21,13 @@ void main() {
 
   group('libmpv 侧（video_player_controller.dart）', () {
     late String src;
-    setUpAll(
-      () => src = code('lib/src/media/video/video_player_controller.dart'),
-    );
+    late DartSource ast;
+    setUpAll(() {
+      src = code('lib/src/media/video/video_player_controller.dart');
+      ast = DartSource.library(
+        'lib/src/media/video/video_player_controller.dart',
+      );
+    });
 
     test('诊断开启时给 libmpv 下发它自己的 log-file + verbose msg-level', () {
       // 「跟 mpv 一样」的落地点：产出的是 libmpv 自己写的日志，不是仿格式的自研
@@ -59,8 +66,10 @@ void main() {
     test(
       'media-handle release cancels pending loads and awaits the AACS worker',
       () {
-        final int index = src.indexOf('Future<void> _releaseMediaHandles()');
-        final String body = src.substring(index, src.indexOf('\n  }', index));
+        final String body = ast.bodyCode(
+          '_releaseMediaHandles',
+          owner: 'VideoPlayerController',
+        );
         expect(body, contains('_loadToken++;'));
         expect(body, contains('_closeAacsSessionsExcept(null)'));
         expect(body, contains('await closingAacs;'));
@@ -70,33 +79,40 @@ void main() {
     test(
       'successor preparation retains relays until current native open completes',
       () {
-        final int adoption = src.indexOf('_aacsSessions.add(aacsSession)');
-        final int open = src.indexOf('await player.open(');
-        final int retirement = src.indexOf(
+        final String loadBody = ast.bodyCode(
+          'load',
+          owner: 'VideoPlayerController',
+        );
+        final int adoption = loadBody.indexOf('_aacsSessions.add(aacsSession)');
+        final int open = loadBody.indexOf('await player.open(');
+        final int retirement = loadBody.indexOf(
           '_closeAacsSessionsExcept(aacsSession)',
         );
         expect(adoption, greaterThan(0));
         expect(adoption, lessThan(open));
         expect(retirement, greaterThan(open));
+        final int recheck = loadBody.indexOf(
+          'if (!_isCurrentLoad(player, loadToken)) return;',
+          open,
+        );
+        expect(recheck, greaterThan(open));
+        expect(recheck, lessThan(retirement));
+        final int closeAfterAdoption = loadBody.indexOf('.close()', adoption);
         expect(
-          src.substring(open, retirement),
-          contains('if (!_isCurrentLoad(player, loadToken)) return;'),
+          closeAfterAdoption == -1 || closeAfterAdoption > open,
+          isTrue,
+          reason: 'adoption 与 open 之间不得提前 close() relay',
         );
-        expect(src.substring(adoption, open), isNot(contains('.close()')));
-        final int cleanup = src.indexOf(
-          'Future<void> _closeAacsSessionsExcept(',
-        );
-        final String body = src.substring(
-          cleanup,
-          src.indexOf('\n  }', cleanup),
+        final String body = ast.bodyCode(
+          '_closeAacsSessionsExcept',
+          owner: 'VideoPlayerController',
         );
         expect(
           body.indexOf('await session.close();'),
           lessThan(body.indexOf('_aacsSessions.remove(session);')),
         );
-        final int dispose = src.indexOf('void dispose()');
         expect(
-          src.substring(dispose, src.indexOf('\n  }', dispose)),
+          ast.bodyCode('dispose', owner: 'VideoPlayerController'),
           contains('_closeAacsSessionsExcept(null)'),
         );
       },
@@ -120,11 +136,10 @@ void main() {
     });
 
     test('诊断订阅与 Lua 订阅在同一处收口取消（Player 作用域）', () {
-      final int idx = src.indexOf('void _resetLuaScriptState() {');
-      expect(idx, greaterThan(0));
-      // 收在方法末尾的 `\n  }`——裸 `}` 会先命中体内的 `const <String, String?>{}`，
-      // 把切片截成一行、让断言变成恒假。
-      final String body = src.substring(idx, src.indexOf('\n  }', idx));
+      final String body = ast.bodyCode(
+        '_resetLuaScriptState',
+        owner: 'VideoPlayerController',
+      );
       expect(body, contains('_luaLogSub?.cancel()'));
       expect(
         body,
@@ -134,9 +149,10 @@ void main() {
     });
 
     test('周期采样在两个消费者都不需要时短路（默认路径零开销）', () {
-      final int idx = src.indexOf('void _maybeSampleBlackFlicker(');
-      expect(idx, greaterThan(0));
-      final String body = src.substring(idx, src.indexOf('\n  }', idx));
+      final String body = ast.bodyCode(
+        '_maybeSampleBlackFlicker',
+        owner: 'VideoPlayerController',
+      );
       expect(
         body,
         contains('if (!wantFlicker && !wantDiag) return;'),
@@ -159,13 +175,10 @@ void main() {
     });
 
     test('每个 await 之后仍用 _isCurrentLoad 双判据重校验（防原生 UAF）', () {
-      final int idx = src.indexOf('Future<void> _sampleBlackFlicker(');
-      expect(idx, greaterThan(0));
-      // 方法体的结束要从 `async {` 之后再找 `\n  }`——命名参数块自己就以
-      // `\n  }) async {` 收尾，直接找会把切片停在参数表末尾。
-      final int bodyStart = src.indexOf('async {', idx);
-      expect(bodyStart, greaterThan(idx));
-      final String body = src.substring(idx, src.indexOf('\n  }', bodyStart));
+      final String body = ast.bodyCode(
+        '_sampleBlackFlicker',
+        owner: 'VideoPlayerController',
+      );
       expect(
         'if (!_isCurrentLoad(player, loadToken)) return;'
             .allMatches(body)
@@ -178,9 +191,13 @@ void main() {
 
   group('视频页（video_fushi_page.dart）', () {
     late String src;
-    setUpAll(
-      () => src = code('lib/src/pages/implementations/video_fushi_page.dart'),
-    );
+    late DartSource ast;
+    setUpAll(() {
+      src = code('lib/src/pages/implementations/video_fushi_page.dart');
+      ast = DartSource.library(
+        'lib/src/pages/implementations/video_fushi_page.dart',
+      );
+    });
 
     test('帧耗时探针随页面生命周期起停', () {
       expect(src, contains('_frameProbe.start();'));
@@ -192,11 +209,14 @@ void main() {
     });
 
     test('dispose 里先停探针再拆页（保住最后一窗证据）', () {
-      final int stopIdx = src.indexOf('_frameProbeRelease.release();');
-      final int disposeIdx = src.lastIndexOf('void dispose() {', stopIdx);
-      expect(disposeIdx, greaterThan(0));
+      final String disposeBody = ast.bodyCode(
+        'dispose',
+        owner: '_VideoFushiPageState',
+      );
+      final int stopIdx = disposeBody.indexOf('_frameProbeRelease.release();');
+      expect(stopIdx, greaterThan(0));
       expect(
-        stopIdx - disposeIdx,
+        stopIdx,
         lessThan(200),
         reason: '停探针要排在 dispose 开头，卡死/黑闪就发生在退出之前的那一秒',
       );
@@ -216,9 +236,10 @@ void main() {
           '_subtitleListVisible.removeListener(_logSubtitleListToggleForDiag);',
         ),
       );
-      final int idx = src.indexOf('void _logSubtitleListToggleForDiag() {');
-      expect(idx, greaterThan(0));
-      final String body = src.substring(idx, src.indexOf('\n  }', idx));
+      final String body = ast.bodyCode(
+        '_logSubtitleListToggleForDiag',
+        owner: '_VideoFushiPageState',
+      );
       final int gate = body.indexOf(
         'videoDiagEnabledFor(VideoDiagCategory.video, VideoDiagLevel.info)',
       );
@@ -229,9 +250,10 @@ void main() {
     });
 
     test('热槽 seed 的结果进日志（小内存分叉点）', () {
-      final int idx = src.indexOf('void _seedWarmPopup() {');
-      expect(idx, greaterThan(0));
-      final String body = src.substring(idx, src.indexOf('\n  }', idx));
+      final String body = ast.bodyCode(
+        '_seedWarmPopup',
+        owner: '_VideoFushiPageState',
+      );
       expect(body, contains('VideoDiagCategory.warmSlot'));
       expect(body, contains('low-memory='));
     });
@@ -239,14 +261,12 @@ void main() {
 
   group('查词链路', () {
     test('pushNestedPopup 起计时，并在 search / fill / 放弃三处落阶段', () {
-      final String src = code(
+      final DartSource ast = DartSource.library(
         'lib/src/pages/implementations/dictionary_page_mixin.dart',
       );
-      final int idx = src.indexOf('Future<int> pushNestedPopup({');
-      expect(idx, greaterThan(0));
-      final String body = src.substring(
-        idx,
-        src.indexOf('\n  Future<void> loadMoreForEntry(', idx),
+      final String body = ast.bodyCode(
+        'pushNestedPopup',
+        owner: 'DictionaryPageMixin',
       );
       expect(body, contains('LookupPerfTrace.begin('));
       // 只钉阶段名，不钉排版——dart format 会随上下文改换行，守卫不该跟着碎。
@@ -263,23 +283,21 @@ void main() {
 
     test('阅读器家族（base_source_page）也开查词流水并落 search / fill / shown', () {
       // BUG-2967：阅读器查词此前不开流水，「空闲后首查慢」在诊断日志里无从拆段。
-      final String src = code('lib/src/pages/base_source_page.dart');
-      final int idx = src.indexOf('Future<int> searchDictionaryResult({');
-      expect(idx, greaterThan(0));
-      final String body = src.substring(
-        idx,
-        src.indexOf('Future<void> loadMoreForLayer(', idx),
+      final DartSource ast = DartSource.library(
+        'lib/src/pages/base_source_page.dart',
+      );
+      final String body = ast.bodyCode(
+        'searchDictionaryResult',
+        owner: 'BaseSourcePageState',
       );
       expect(body, contains('LookupPerfTrace.begin('));
       expect(body, contains("host: 'reader'"));
       expect(body, contains("'search'"));
       expect(body, contains("trace?.mark('fill'"));
       expect(body, contains("trace?.finish('superseded')"));
-      final int show = src.indexOf('void showDeferredPopup(');
-      expect(show, greaterThan(0));
-      final String showBody = src.substring(
-        show,
-        src.indexOf('int get activeLookupGeneration', show),
+      final String showBody = ast.bodyCode(
+        'showDeferredPopup',
+        owner: 'BaseSourcePageState',
       );
       expect(showBody, contains("LookupPerfTrace.current?.mark('shown')"));
       expect(
@@ -287,10 +305,8 @@ void main() {
         contains("LookupPerfTrace.current?.finish('empty')"),
         reason: '空结果走 Flutter 占位不经 WebView，不收尾会让游标悬着串到下一次查词',
       );
-      final int rendered = src.indexOf('void _onPopupLayerRendered(');
-      expect(rendered, greaterThan(0));
       expect(
-        src.substring(rendered, src.indexOf('void _dismissPopupAt(', rendered)),
+        ast.bodyCode('_onPopupLayerRendered', owner: 'BaseSourcePageState'),
         contains("LookupPerfTrace.current?.finish('revealed')"),
         reason: '阅读器路径带盖板先翻可见，revealRendered 不收尾，渲染完成处必须收',
       );
@@ -320,14 +336,12 @@ void main() {
     });
 
     test('兜底强制翻可见（用户看到的「闪」）记 warn 并收尾', () {
-      final String src = code(
+      final DartSource ast = DartSource.library(
         'lib/src/pages/implementations/dictionary_popup_controller.dart',
       );
-      final int idx = src.indexOf('void markPendingReveal(');
-      expect(idx, greaterThan(0));
-      final String body = src.substring(
-        idx,
-        src.indexOf('void _cancelRevealTimer(', idx),
+      final String body = ast.bodyCode(
+        'markPendingReveal',
+        owner: 'DictionaryPopupController',
       );
       expect(
         body,
@@ -341,12 +355,13 @@ void main() {
     });
 
     test('正常渲染翻可见记 reveal 并收尾成 revealed', () {
-      final String src = code(
+      final DartSource ast = DartSource.library(
         'lib/src/pages/implementations/dictionary_popup_controller.dart',
       );
-      final int idx = src.indexOf('bool revealRendered(');
-      expect(idx, greaterThan(0));
-      final String body = src.substring(idx, src.indexOf('\n  }', idx));
+      final String body = ast.bodyCode(
+        'revealRendered',
+        owner: 'DictionaryPopupController',
+      );
       expect(body, contains("mark('reveal')"));
       expect(body, contains("finish('revealed')"));
     });
@@ -366,10 +381,10 @@ void main() {
 
   group('内存策略（app_model.dart）', () {
     test('小内存模式的实际预算进日志', () {
-      final String src = code('lib/src/models/app_model.dart');
-      final int idx = src.indexOf('void _applyMemoryPolicy() {');
-      expect(idx, greaterThan(0));
-      final String body = src.substring(idx, src.indexOf('\n  }', idx));
+      final DartSource ast = DartSource.library(
+        'lib/src/models/app_model.dart',
+      );
+      final String body = ast.bodyCode('_applyMemoryPolicy', owner: 'AppModel');
       expect(body, contains('VideoDiagCategory.memory'));
       expect(body, contains('imageCache='));
       expect(body, contains('warm-slot='));
@@ -378,7 +393,11 @@ void main() {
 
   group('设置入口', () {
     late String src;
-    setUpAll(() => src = code('lib/src/settings/settings_schema_system.dart'));
+    late DartSource ast;
+    setUpAll(() {
+      src = code('lib/src/settings/settings_schema_system.dart');
+      ast = DartSource.library('lib/src/settings/settings_schema_system.dart');
+    });
 
     test('诊断 section 里既有开关也有导出', () {
       expect(src, contains("id: 'diagnostics.video_diag_log_enabled'"));
@@ -388,11 +407,23 @@ void main() {
     });
 
     test('导出不被开关状态挡住（复现完先关再导出是常见顺序）', () {
-      final int idx = src.indexOf("id: 'diagnostics.video_diag_export'");
-      expect(idx, greaterThan(0));
-      final String item = src.substring(idx, src.indexOf('),', idx));
+      final List<ArgumentList> matches = <ArgumentList>[
+        for (final CompilationUnit unit in ast.units)
+          for (final ArgumentList args in nodesOf<ArgumentList>(unit))
+            if (args.arguments.any(
+              (Argument a) =>
+                  a is NamedArgument &&
+                  a.name.lexeme == 'id' &&
+                  a.argumentExpression.toSource() ==
+                      "'diagnostics.video_diag_export'",
+            ))
+              args,
+      ];
+      expect(matches, hasLength(1));
       expect(
-        item.contains('visible:'),
+        matches.single.arguments.any(
+          (Argument a) => a is NamedArgument && a.name.lexeme == 'visible',
+        ),
         isFalse,
         reason: '导出项加可见性门控会让「关掉后导不出来」这种反直觉行为复活',
       );
