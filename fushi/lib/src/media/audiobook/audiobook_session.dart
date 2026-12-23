@@ -941,7 +941,8 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
       // 全书轴，与 totalDuration 同一时基。
       position: () => _displayPosition(controller.globalPosition),
       duration: () => controller.totalDuration,
-      speed: () => controller.speed,
+      // 对方按墙钟外推进度：要声音实际走的速度。
+      speed: () => controller.actualSpeed,
     );
   }
 
@@ -1054,7 +1055,8 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
       playing: controller.isPlaying,
       // 文件内位置，与 duration 同一时基。
       position: _displayPosition(controller.currentFilePosition),
-      speed: controller.speed,
+      // 系统按它外推进度条：要声音实际走的速度。
+      speed: controller.actualSpeed,
       duration: controller.duration,
       minimal: !full,
     );

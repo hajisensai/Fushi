@@ -146,10 +146,11 @@ SettingsDestination buildListeningDestination() {
             subtitle: t.audiobook_relisten_normal_speed_hint,
             icon: FushiIcons.replay,
             value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.audiobookRelistenNormalSpeed,
+                settingsContext.prefs.audiobookRelistenNormalSpeed,
             onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.prefsRepo
-                  .setAudiobookRelistenNormalSpeed(value: value);
+              await settingsContext.prefs.setAudiobookRelistenNormalSpeed(
+                value: value,
+              );
               settingsContext.refresh();
             },
           ),

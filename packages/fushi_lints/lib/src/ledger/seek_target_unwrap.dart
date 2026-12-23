@@ -33,7 +33,7 @@ abstract final class SeekTargetUnwrap {
         'fushi/lib/src/media/audiobook/audiobook_controller.dart',
         bestKnownSink,
         10,
-        '有声书控制器：换算时基后仍报成最佳已知位置的两个读口（cueClock 扣音画延迟、globalPosition 加前序文件时长），末文件已知时长（显示总长），单句试听回原位与快进快退的基准（播放器命令，2），跳转历史的出发点（持久化），三条落库路径（周期写 / 退后台写穿 / 停播前采样，3），按位置查句的导航',
+        '有声书控制器：换算时基后仍报成最佳已知位置的两个读口（cueClock 扣音画延迟、globalPosition 加前序文件时长），末文件已知时长（显示总长），出发点（跳转历史持久化、重听终点、单句试听回原位共用一个读口），快进快退的基准（播放器命令），是否听回重听终点（切回倍速的播放器命令），三条落库路径（周期写 / 退后台写穿 / 停播前采样，3），按位置查句的导航',
       ),
       Allowance(
         'fushi/lib/src/media/audiobook/audiobook_jump.dart',

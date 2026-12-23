@@ -193,7 +193,7 @@ extension _ReaderMining on _ReaderFushiPageState {
           // 读的是控制器当前实时倍速而非落库偏好：用户刚拨的倍速就是这次制卡的倍速。
           final double? sentenceAudioTempo =
               prefs.miningAudioFollowPlaybackSpeed
-              ? _audiobook.controller?.speed
+              ? _audiobook.controller?.actualSpeed
               : null;
           // 句子音频跟随播放音量（d7mXlstcv9）：开关开着时片段整体加上有声书播放器当前
           // 音量滑块的增益（按本平台播放后端的真实音量曲线换算）；关 → null（原始电平）。

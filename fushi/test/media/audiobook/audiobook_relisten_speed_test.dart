@@ -4,6 +4,7 @@ import 'package:drift/drift.dart' hide isNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
+import 'package:fushi/src/media/audiobook/audiobook_speed_slider.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -62,7 +63,7 @@ void main() {
             await open();
         await jump(c);
         await Future<void>.delayed(const Duration(milliseconds: 200));
-        expect(c.speed, 1.0);
+        expect(c.actualSpeed, 1.0);
         expect(persisted, isEmpty, reason: '重听的 1× 不能盖掉用户存的倍速');
       });
     });
@@ -71,7 +72,7 @@ void main() {
       final (:AudiobookPlayerController c, persisted: _) = await open();
       await c.seekRelative(-10);
       await Future<void>.delayed(const Duration(milliseconds: 200));
-      expect(c.speed, 1.0);
+      expect(c.actualSpeed, 1.0);
     });
   });
 
@@ -81,9 +82,9 @@ void main() {
     final int from = bestKnownMs(c.globalPosition)!;
     await c.seekGlobalMs(from - 1000);
     await Future<void>.delayed(const Duration(milliseconds: 400));
-    expect(c.speed, 1.0, reason: '还没听回原处');
+    expect(c.actualSpeed, 1.0, reason: '还没听回原处');
     await Future<void>.delayed(const Duration(milliseconds: 1100));
-    expect(c.speed, 1.95);
+    expect(c.actualSpeed, 1.95);
     expect(bestKnownMs(c.globalPosition)!, greaterThanOrEqualTo(from));
     expect(persisted, isEmpty);
   });
@@ -93,33 +94,33 @@ void main() {
     await c.seekGlobalMs(590000);
     await c.seekGlobalMs(580000);
     await c.seekGlobalMs(595000);
-    expect(c.speed, 1.0);
+    expect(c.actualSpeed, 1.0);
     await c.seekGlobalMs(601000);
-    expect(c.speed, 1.95, reason: '越过终点，重听结束');
+    expect(c.actualSpeed, 1.95, reason: '越过终点，重听结束');
   });
 
   test('往回跳得远（达到跳转距离）是换地方听，不降速；重听中跳远也恢复', () async {
     final (:AudiobookPlayerController c, persisted: _) = await open();
     await c.seekGlobalMs(590000);
-    expect(c.speed, 1.0);
+    expect(c.actualSpeed, 1.0);
     await c.seekGlobalMs(100000);
-    expect(c.speed, 1.95);
+    expect(c.actualSpeed, 1.95);
     await c.seekGlobalMs(0);
-    expect(c.speed, 1.0, reason: '离新出发点只有 100 秒');
+    expect(c.actualSpeed, 1.0, reason: '离新出发点只有 100 秒');
   });
 
   test('往前跳、开关关闭、本来就慢于原速：都不动倍速', () async {
     final (:AudiobookPlayerController c, persisted: _) = await open();
     await c.seekGlobalMs(610000);
-    expect(c.speed, 1.95);
+    expect(c.actualSpeed, 1.95);
 
     final off = await open(enabled: false);
     await off.c.seekGlobalMs(590000);
-    expect(off.c.speed, 1.95);
+    expect(off.c.actualSpeed, 1.95);
 
     final slow = await open(speed: 0.75);
     await slow.c.seekGlobalMs(590000);
-    expect(slow.c.speed, 0.75);
+    expect(slow.c.actualSpeed, 0.75);
   });
 
   test('重听中自己调倍速：以用户的为准并落库，之后不再改动', () async {
@@ -130,7 +131,44 @@ void main() {
     await c.setSpeed(1);
     expect(persisted, <double>[1]);
     await c.seekGlobalMs(601000);
-    expect(c.speed, 1.0);
+    expect(c.actualSpeed, 1.0);
+  });
+
+  test('自动回跳（查词后从句首重播）不降速；正在重听的不受影响', () async {
+    final (:AudiobookPlayerController c, persisted: _) = await open();
+    await c.skipToCue(cueAt(590000), automatic: true);
+    expect(c.actualSpeed, 1.95);
+    await c.seekGlobalMs(589000, automatic: true);
+    expect(c.actualSpeed, 1.95);
+
+    // 主动往回跳进了重听，这时查词重播：继续按原速，听到原来的终点才恢复。
+    await c.seekGlobalMs(585000);
+    expect(c.actualSpeed, 1.0);
+    await c.skipToCue(cueAt(583000), automatic: true);
+    expect(c.actualSpeed, 1.0);
+    await c.seekGlobalMs(601000);
+    expect(c.actualSpeed, 1.95);
+  });
+
+  test('悬浮字幕查词关掉后的从句首重播不降速', () async {
+    final (:AudiobookPlayerController c, persisted: _) = await open();
+    c.holdForFloatingLyricLookup(pause: true);
+    await c.releaseFloatingLyricLookup(restartAt: cueAt(590000));
+    expect(bestKnownMs(c.globalPosition)!, lessThan(600000));
+    expect(c.actualSpeed, 1.95);
+  });
+
+  test('重听期间用户选定的倍速不变：步进从它起算、落库的也是它', () async {
+    final (:AudiobookPlayerController c, :List<double> persisted) =
+        await open();
+    await c.seekGlobalMs(590000);
+    expect(c.actualSpeed, 1.0);
+    expect(c.selectedSpeed, 1.95);
+    // 加速快捷键：在选定倍速上加 0.1，不是在临时的 1× 上。
+    await c.setSpeed(AudiobookSpeedSlider.snap(c.selectedSpeed + 0.1));
+    expect(persisted, <double>[2.05]);
+    expect(c.actualSpeed, 2.05);
+    expect(c.selectedSpeed, 2.05);
   });
 
   test('偏好默认开，写入跨 reload 持久化', () async {
