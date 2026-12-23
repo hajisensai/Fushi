@@ -1610,7 +1610,7 @@ fn value_ids_by(key: &str, v: &Value, text: IdText<'_>) -> Result<Value, String>
 }
 
 /// 整份 JSON 里嵌的 ID（文件头「内嵌的 ID」）逐个换成 [text] 给的；`f` 当修改键交给 [key]。
-fn json_ids_by(v: &Value, text: IdText<'_>, key: IdText<'_>) -> Result<Value, String> {
+pub(super) fn json_ids_by(v: &Value, text: IdText<'_>, key: IdText<'_>) -> Result<Value, String> {
     Ok(match v {
         Value::Object(m) => {
             let edit_key = m.get("f").and_then(Value::as_str);

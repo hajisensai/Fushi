@@ -19,7 +19,7 @@ use crate::gen4::op::tests::id;
 use crate::gen4::op::{Body4, Log4};
 use crate::projection::{Alg, Day};
 use crate::store::gen4::cache::{CARD_LOGS_SQL, LOG_REP_SQL};
-use crate::store::gen4::derive::{Ref, SEQ_BASE, SEQ_INSERT_SQL};
+use crate::store::gen4::derive::{Ref, SEQ_BASE, SEQ_LAST_SQL};
 use crate::store::gen4::truth::Truth;
 use crate::store::projections::{self, RwkvRange};
 use crate::store::sync2::config::default_deck_id;
@@ -483,19 +483,19 @@ fn fingerprint_tail_and_scan_statements_use_the_arrival_order() {
             .any(|s| s.starts_with("SCAN") || s.contains("TEMP B-TREE")),
         "{CARD_LOGS_SQL}: {steps:?}"
     );
-    // 每条日志进索引时取落库序：`log_seq` 主键上的 MAX（不扫、不建临时表）。
-    let steps = plan(SEQ_INSERT_SQL);
+    // 日志进索引前取一次集合里最后的落库序：`log_seq` 主键上的 MAX（不扫、不建临时表）。
+    let steps = plan(SEQ_LAST_SQL);
     assert!(
         steps
             .iter()
             .any(|s| s == "SEARCH log_seq USING PRIMARY KEY (col=?)"),
-        "{SEQ_INSERT_SQL}: {steps:?}"
+        "{SEQ_LAST_SQL}: {steps:?}"
     );
     assert!(
         !steps
             .iter()
             .any(|s| s.starts_with("SCAN") || s.contains("TEMP B-TREE")),
-        "{SEQ_INSERT_SQL}: {steps:?}"
+        "{SEQ_LAST_SQL}: {steps:?}"
     );
 }
 

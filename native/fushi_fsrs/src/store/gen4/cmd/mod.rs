@@ -111,6 +111,8 @@ mod id_reply_tests;
 #[cfg(test)]
 mod identity_tests;
 #[cfg(test)]
+mod import_run_tests;
+#[cfg(test)]
 mod lookups_tests;
 #[cfg(test)]
 mod purge_scrub_tests;

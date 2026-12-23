@@ -509,9 +509,9 @@ fn run(
             })?
         }
         "import_drafts" => {
-            let items = items_of(blobs)?;
+            let items = cmd::writes::import_items(blobs)?;
             local_write(c, profile, req, |t, col| {
-                cmd::writes::import_drafts(t, col, req, &items)
+                cmd::writes::import_drafts(t, col, req, items)
             })?
         }
         "change" => {

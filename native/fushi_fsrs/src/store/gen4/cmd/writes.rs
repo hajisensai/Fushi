@@ -45,6 +45,7 @@
 //!   - `edits` 每项第 7 列是**输入下标**：这条修改来自调用方输入的第几项（`apply` / `change` 的输入原样计，
 //!     `import_drafts` 按筛掉初值之前的原输入计；意图命令自己拼的项、命令直接落的修改是 null）。值没变被丢掉的项不占位，
 //!     所以 Dart 按下标认领，不再按 (种类, 实体, 字段键) 猜、不再逐条点查归一（实体与键已是规范形）。
+//!     `import_drafts` 的请求带 `echoEdits: false` 时 `edits` 是空的（一批几千条，宿主不用就不带）。
 //!   - `tagWrites`：整列表 `tags` 项展开成的标签操作每项报一条 `[输入下标, 规范笔记 ID, 设备, 最后一条操作的 seq]`
 //!     （协议 3 的 `stamps` 给这一项的也是展开出的最后一条操作的身份）。不进 `edits`：它们不是修改记录，撤销记录器按
 //!     差量撤标签（Dart `noteTags`）。
@@ -72,6 +73,8 @@
 //! [Index::class_tags]，缓存层同一份），读之前把这条命令已写的操作收尾（[Session::settled]）——所以「先写后读」读到的
 //! 是包含本命令前面写入的状态，与协议 3 逐条投影之后再读相同。批内只为「需要读」收尾，纯日志的作答批不收尾到最后。
 
+use std::borrow::Borrow;
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rusqlite::params;
@@ -147,6 +150,29 @@ pub struct Session<'t, 'c> {
     /// 落下的修改记录进不进回包 `edits`（默认进）。`change` 的换类型段（`writes_retype.rs`）关掉它：那一段由内核自己拼、
     /// 可能是整个牌组的字段值，宿主用不上，回传只会让宿主把整批内容再解码一遍（BUG-5176）。
     echo_edits: bool,
+    /// 攒着还没落的操作（[Session::batch]）；None = 每条当场落。
+    run: Option<Run>,
+}
+
+/// 一次最多攒这么多条操作（占内存的上限；一批导入几千条）。
+const RUN_MAX: usize = 16384;
+
+#[cfg(test)]
+thread_local! {
+    /// 测试：[Session::batch] 不攒，每条操作当场落、由触发器标脏（`import_run_tests.rs` 拿它当对照）。
+    pub(super) static ONE_BY_ONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// [Session::batch] 攒着的一串操作。
+struct Run {
+    /// 下一条会拿到的操作号。
+    next: OpId,
+    now: i64,
+    bodies: Vec<Body4>,
+    /// 这一串里碰过的笔记：索引里还看不见它们，问「是不是全新」之前要先落。
+    notes: HashSet<Ref>,
+    /// 调用方声明的「这张卡是这条笔记的」（[Index::alias_card_hint]）：卡的证据落了之后才记得上。
+    hints: Vec<(Key, Key)>,
 }
 
 /// 一条写命令（见文件头「一条命令一个事务」）：[f] 在 [Session] 里做命令本体，返回命令自己的回包（JSON 对象）；
@@ -156,7 +182,7 @@ pub fn write<'c>(
     col: i64,
     f: impl FnOnce(&mut Session<'_, 'c>) -> Result<Value, String>,
 ) -> Result<Value, String> {
-    t.tx(|t| {
+    t.joined(|t| {
         let mut s = Session::open(t, col)?;
         let mut v = f(&mut s)?;
         if v.get("stale") == Some(&Value::Bool(true)) {
@@ -197,7 +223,98 @@ impl<'t, 'c> Session<'t, 'c> {
             edit_rows: false,
             others: None,
             echo_edits: true,
+            run: None,
         })
+    }
+
+    /// 之后落下的操作攒着、成串写（[Native::write_run]），直到要读派生层（[Session::settled_derived] / [Session::settled]
+    /// / [Session::finish]）才一次落下：结果与逐条落相同，只省掉每条操作各自的固定读写。给一次命令写几千条、其间基本不
+    /// 读现值的导入用。
+    fn batch(&mut self) -> Result<(), String> {
+        #[cfg(test)]
+        if ONE_BY_ONE.get() {
+            return Ok(());
+        }
+        if self.run.is_none() {
+            self.run = Some(Run {
+                next: self.native.next_id()?,
+                now: 0,
+                bodies: Vec::new(),
+                notes: HashSet::new(),
+                hints: Vec::new(),
+            });
+        }
+        Ok(())
+    }
+
+    /// 把攒着的操作落下（[Session::batch]）。读索引之前都要走这里。
+    fn flush(&mut self) -> Result<(), String> {
+        let Some(run) = &mut self.run else {
+            return Ok(());
+        };
+        if run.bodies.is_empty() {
+            return Ok(());
+        }
+        let bodies = std::mem::take(&mut run.bodies);
+        let n = bodies.len() as u64;
+        let first = self.native.write_run(&mut self.ix, bodies, run.now)?;
+        if first.map(|f| f.seq + n) != Some(run.next.seq) {
+            return Err("gen4 write: a batched run landed at unexpected op numbers".to_owned());
+        }
+        run.notes.clear();
+        for (card, note) in std::mem::take(&mut run.hints) {
+            self.ix.alias_card_hint(&card, &note);
+        }
+        Ok(())
+    }
+
+    /// 写一条已转成协议 4 的操作体：攒着（[Session::batch]）或当场落。
+    fn put(&mut self, body: Body4, now: i64) -> Result<OpId, String> {
+        self.dirty = true;
+        self.written += 1;
+        let Some(run) = &mut self.run else {
+            return Ok(self.native.write(&mut self.ix, body, now)?.0);
+        };
+        match &body {
+            Body4::Entity { kind, id, .. } if *kind == EntKind::Note => {
+                run.notes.insert(Ref::of(id));
+            }
+            Body4::Edit(e) if e.kind == EntKind::Note => {
+                run.notes.insert(Ref::of(&e.entity));
+            }
+            Body4::TagAdd { note, .. }
+            | Body4::TagRemove { note, .. }
+            | Body4::TagOrder { note, .. } => {
+                run.notes.insert(Ref::of(note));
+            }
+            _ => {}
+        }
+        run.now = now;
+        run.bodies.push(body);
+        let id = run.next;
+        run.next.seq += 1;
+        if run.bodies.len() >= RUN_MAX {
+            self.flush()?;
+        }
+        Ok(id)
+    }
+
+    /// 笔记 [id] 是不是全新的（[Index::brand_new_note]），连同还攒着没落的一起看。
+    fn brand_new_note(&self, id: &Ref, data: &str) -> Result<Option<Vec<Ref>>, String> {
+        let class = self.ix.brand_new_note(id, data)?;
+        Ok(class.filter(|c| {
+            self.run
+                .as_ref()
+                .is_none_or(|r| !c.iter().any(|x| r.notes.contains(x)))
+        }))
+    }
+
+    /// [Index::alias_card_hint]：卡的操作还攒着时等它落了再记。
+    fn card_hint(&mut self, card: Key, note: Key) {
+        match &mut self.run {
+            Some(run) => run.hints.push((card, note)),
+            None => self.ix.alias_card_hint(&card, &note),
+        }
     }
 
     /// 请求带 `editRows: true` 就在回包里补上落库修改行（文件头「回包」）。
@@ -223,6 +340,7 @@ impl<'t, 'c> Session<'t, 'c> {
     /// 先把这条命令已写的操作收尾（派生索引 + 缓存层），再交出索引：读缓存表（`notes` / `cards` / `stats`）之前走这里。
     /// 只读派生索引的读用 [Session::settled_derived]。
     pub(super) fn settled(&mut self) -> Result<&mut Index<'t, 'c>, String> {
+        self.flush()?;
         if self.dirty {
             let st = self.ix.settle()?;
             absorb(&mut self.settled, &st);
@@ -243,6 +361,7 @@ impl<'t, 'c> Session<'t, 'c> {
     /// 为什么分开：导入一批（约一千条修改记录、几十条笔记）里每条笔记都要「先写后读」一两次（身份记录在不在、此刻的标签），
     /// 以前每次都把缓存层整趟重算一遍（每趟重建笔记类型视图），一批几十趟，占导入原生耗时的七成。
     pub(super) fn settled_derived(&mut self) -> Result<&mut Index<'t, 'c>, String> {
+        self.flush()?;
         if self.dirty {
             let st = self.ix.settle_derived()?;
             absorb(&mut self.settled, &st);
@@ -254,6 +373,7 @@ impl<'t, 'c> Session<'t, 'c> {
 
     /// 派生层整个重建（`digest_heal`）：之后的读与收尾都基于重建结果。
     pub(super) fn rebuild(&mut self) -> Result<Settled, String> {
+        self.flush()?;
         let st =
             super::super::ingest::ingest_settle(self.t, &mut self.ix, self.col, ingest_mode())?;
         absorb(&mut self.settled, &st);
@@ -282,6 +402,11 @@ impl<'t, 'c> Session<'t, 'c> {
     /// 协议 4 原生操作体（[native_body4]：带旧戳 / 旧 HLC 的拒），经 [Native::write] 写。
     pub(super) fn land(&mut self, body: Body, now: i64) -> Result<OpId, String> {
         let body = self.canon_body(body)?;
+        self.land_canon(body, now)
+    }
+
+    /// [Session::land] 的后半段：[body] 已经归一过（[apply_in] 开头整批归一，不再逐条重来）。
+    fn land_canon(&mut self, body: Body, now: i64) -> Result<OpId, String> {
         let note = |kind: EntKind, e: &Key| (kind.wire().to_owned(), e.text());
         match &body {
             Body::Entity { kind, id, .. } => {
@@ -320,10 +445,7 @@ impl<'t, 'c> Session<'t, 'c> {
             ));
         }
         self.tally.native(&body);
-        let (id, _) = self.native.write(&mut self.ix, body, now)?;
-        self.dirty = true;
-        self.written += 1;
-        Ok(id)
+        self.put(body, now)
     }
 
     /// 写下一条已归一的操作体（[Session::land] 的后半段：不再归一、不记回包的 `changed` / `purged`）。[Session::purge_class]
@@ -334,7 +456,9 @@ impl<'t, 'c> Session<'t, 'c> {
         }
         self.tally.op(&body);
         let edit = match &body {
-            Body::Edit(e) => Some((e.kind, e.entity.text(), e.key.clone(), e.value.clone())),
+            Body::Edit(e) if self.echo_edits => {
+                Some((e.kind, e.entity.text(), e.key.clone(), e.value.clone()))
+            }
             _ => None,
         };
         // 派生排序键要用到写下后那条操作的 HLC（外来日志的上界，[derived_log_hlc]），先留下派生要的字段。
@@ -349,11 +473,8 @@ impl<'t, 'c> Session<'t, 'c> {
             )),
             _ => None,
         };
-        let b4 = native_body4(body)?;
-        let (id, _) = self.native.write(&mut self.ix, b4, now)?;
-        self.dirty = true;
-        self.written += 1;
-        if let Some((kind, entity, key, value)) = edit.filter(|_| self.echo_edits) {
+        let id = self.put(native_body4(body)?, now)?;
+        if let Some((kind, entity, key, value)) = edit {
             self.edits.push(json!([
                 kind.wire(),
                 entity,
@@ -371,6 +492,7 @@ impl<'t, 'c> Session<'t, 'c> {
             let text = match anki_source_hlc(&origin, &kind, anki_id, at) {
                 Some(text) => text,
                 None => {
+                    self.flush()?;
                     let hlc = self
                         .t
                         .entry(self.col, &id)?
@@ -392,6 +514,7 @@ impl<'t, 'c> Session<'t, 'c> {
 
     /// 收尾，补上统一的回包项（文件头「回包」）。
     fn finish(&mut self, v: &mut Value) -> Result<(), String> {
+        self.flush()?;
         // 全量收尾：派生索引 + 缓存层（含 [Session::settled_derived] 攒下没重算的）。
         let st = self.native.finish(&mut self.ix)?;
         absorb(&mut self.settled, &st);
@@ -545,10 +668,6 @@ impl<'t, 'c> Session<'t, 'c> {
 
     // ------------------------------------------------------------ 归一
 
-    pub(super) fn canon(&self, k: &Key) -> Result<Key, String> {
-        Ok(key_of(&self.ix.canonical(&Ref::of(k))?))
-    }
-
     /// 彻底清除实体 [entity] 的**整个别名类**（所有者拍板「清整个别名类」，设计 §10 第 19 条同源；`class.rs` 文件头
     /// 「没有并起来的」）：规范 ID 那一条照常经 [Session::land]（回包的 `changed` / `purged` 记规范 ID），类里此刻已知的
     /// 每个别的成员（带盐别名，`Index::class_of`）各落一条点名原值成员的 `Purge`。
@@ -595,54 +714,26 @@ impl<'t, 'c> Session<'t, 'c> {
         Ok(self.ix.canonical(&ref_of(s))?.text())
     }
 
-    fn canon_body(&self, body: Body) -> Result<Body, String> {
+    /// 一批输入项归一。同一条笔记的字段、同一张卡的日志反复提同几个 ID：这期间别名表不变，查过的记着。
+    fn canon_items(&mut self, items: Vec<Item>) -> Result<Vec<Item>, String> {
+        self.ix.pass_memo = Some(RefCell::default());
         let ix = &self.ix;
-        Ok(match body {
-            Body::Entity { kind, id, data } => {
-                let d: Value =
-                    serde_json::from_str(&data).map_err(|e| format!("gen4 write: {e}"))?;
-                Body::Entity {
-                    kind,
-                    id: self.canon(&id)?,
-                    data: canonical(&ix.canonical_json(&d)?),
-                }
-            }
-            Body::Edit(e) => {
-                let key = ix.canonical_key(&e.key)?;
-                let v: Value =
-                    serde_json::from_str(&e.value).map_err(|x| format!("gen4 write: {x}"))?;
-                Body::Edit(EditBody {
-                    entity: self.canon(&e.entity)?,
-                    value: canonical(&ix.canonical_value(&key, &v)?),
-                    key,
-                    ..e
+        let done = items
+            .into_iter()
+            .map(|item| {
+                Ok(Item {
+                    body: canon_body(ix, item.body)?,
+                    card_note: item.card_note.map(|n| canon_key(ix, &n)).transpose()?,
+                    chg: item.chg,
                 })
-            }
-            Body::Log(mut l) => {
-                l.id = self.canon(&l.id)?;
-                l.card = self.canon(&l.card)?;
-                l.note = l.note.as_ref().map(|n| self.canon(n)).transpose()?;
-                l.revokes = l.revokes.as_ref().map(|r| self.canon(r)).transpose()?;
-                Body::Log(l)
-            }
-            Body::TagAdd { note, tag } => Body::TagAdd {
-                note: self.canon(&note)?,
-                tag,
-            },
-            Body::TagRemove { note, tag } => Body::TagRemove {
-                note: self.canon(&note)?,
-                tag,
-            },
-            Body::TagOrder { note, tags } => Body::TagOrder {
-                note: self.canon(&note)?,
-                tags,
-            },
-            Body::Purge { kind, entity } => Body::Purge {
-                kind,
-                entity: self.canon(&entity)?,
-            },
-            other => other,
-        })
+            })
+            .collect();
+        self.ix.pass_memo = None;
+        done
+    }
+
+    fn canon_body(&self, body: Body) -> Result<Body, String> {
+        canon_body(&self.ix, body)
     }
 
     // ------------------------------------------------------------ 读现值
@@ -839,6 +930,59 @@ pub(super) struct ApplyOpts<'a> {
     pub(super) known: Option<&'a HashMap<(EntKind, String), Lines>>,
 }
 
+fn canon_key(ix: &Index<'_, '_>, k: &Key) -> Result<Key, String> {
+    Ok(key_of(&ix.canonical(&Ref::of(k))?))
+}
+
+/// [Session::canon_body] 的本体。
+fn canon_body(ix: &Index<'_, '_>, body: Body) -> Result<Body, String> {
+    Ok(match body {
+        Body::Entity { kind, id, data } => {
+            let d: Value = serde_json::from_str(&data).map_err(|e| format!("gen4 write: {e}"))?;
+            Body::Entity {
+                kind,
+                id: canon_key(ix, &id)?,
+                data: canonical(&ix.canonical_json(&d)?),
+            }
+        }
+        Body::Edit(e) => {
+            let key = ix.canonical_key(&e.key)?;
+            let v: Value =
+                serde_json::from_str(&e.value).map_err(|x| format!("gen4 write: {x}"))?;
+            Body::Edit(EditBody {
+                entity: canon_key(ix, &e.entity)?,
+                value: canonical(&ix.canonical_value(&key, &v)?),
+                key,
+                ..e
+            })
+        }
+        Body::Log(mut l) => {
+            l.id = canon_key(ix, &l.id)?;
+            l.card = canon_key(ix, &l.card)?;
+            l.note = l.note.as_ref().map(|n| canon_key(ix, n)).transpose()?;
+            l.revokes = l.revokes.as_ref().map(|r| canon_key(ix, r)).transpose()?;
+            Body::Log(l)
+        }
+        Body::TagAdd { note, tag } => Body::TagAdd {
+            note: canon_key(ix, &note)?,
+            tag,
+        },
+        Body::TagRemove { note, tag } => Body::TagRemove {
+            note: canon_key(ix, &note)?,
+            tag,
+        },
+        Body::TagOrder { note, tags } => Body::TagOrder {
+            note: canon_key(ix, &note)?,
+            tags,
+        },
+        Body::Purge { kind, entity } => Body::Purge {
+            kind,
+            entity: canon_key(ix, &entity)?,
+        },
+        other => other,
+    })
+}
+
 /// [apply_in] 的输入项是调用方的哪几项。
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) enum Origin<'a> {
@@ -948,27 +1092,31 @@ fn parse_item(it: &Value) -> Result<Item, String> {
 /// - 标签是 OR-Set：整列表 `tags` 按与此刻的值的差拆成添加 / 观察删除 + 一条显示顺序（协议 3 `expand_tags`）；此刻
 ///   的值含这一批前面写下的标签。
 /// - 非 `Absolute` 的日志盖此刻的配置快照（[Session::stamp_config]）。
-pub(super) fn apply_in(
+pub(super) fn apply_in<V: Borrow<Value>>(
     s: &mut Session<'_, '_>,
     now: i64,
-    items: &[Value],
+    items: &[V],
     opts: ApplyOpts<'_>,
 ) -> Result<Value, String> {
-    let mut parsed = Vec::with_capacity(items.len());
-    for it in items {
-        let item = parse_item(it)?;
-        if item.chg && !opts.chg {
-            return Err("import_drafts: chg items are not accepted".into());
-        }
-        // 归一提前做：`chg` 与标签的判定按规范的 (种类, 实体, 键) 比。
-        let body = s.canon_body(item.body)?;
-        let card_note = item.card_note.as_ref().map(|n| s.canon(n)).transpose()?;
-        parsed.push(Item {
-            body,
-            card_note,
-            ..item
-        });
+    let items = items
+        .iter()
+        .map(|it| parse_item(it.borrow()))
+        .collect::<Result<_, _>>()?;
+    apply_items(s, now, items, opts)
+}
+
+/// [apply_in]，输入项已经解好。
+fn apply_items(
+    s: &mut Session<'_, '_>,
+    now: i64,
+    items: Vec<Item>,
+    opts: ApplyOpts<'_>,
+) -> Result<Value, String> {
+    if !opts.chg && items.iter().any(|i| i.chg) {
+        return Err("import_drafts: chg items are not accepted".into());
     }
+    // 归一提前做：`chg` 与标签的判定按规范的 (种类, 实体, 键) 比。
+    let parsed = s.canon_items(items)?;
     let keep = drop_noops(s, &parsed, opts.known)?;
     // 实体归属闸（`writes_owner.rs`）：身份记录先各自过闸（牌组按同批的名字 / 父牌组自证）；过了闸的、这一批要建的实体
     // 算本集合的（同批先后到）。
@@ -1017,7 +1165,7 @@ pub(super) fn apply_in(
         if let Body::Entity { kind, id, data } = &item.body {
             let r = Ref::of(id);
             let new = match kind {
-                EntKind::Note => s.ix.brand_new_note(&r, data)?,
+                EntKind::Note => s.brand_new_note(&r, data)?,
                 _ => None,
             };
             let existed = match new {
@@ -1027,7 +1175,7 @@ pub(super) fn apply_in(
                 }
                 None => s.settled_derived()?.definition(&r)?.is_some(),
             };
-            s.land(item.body, now)?;
+            s.land_canon(item.body, now)?;
             landed[at] = !existed;
             continue;
         }
@@ -1053,11 +1201,11 @@ pub(super) fn apply_in(
         };
         let mut last = None;
         for b in bodies {
-            last = Some(s.land(b, now)?);
+            last = Some(s.land_canon(b, now)?);
             landed[at] = true;
         }
         if let Some((card, note)) = card_hint {
-            s.ix.alias_card_hint(&card, &note);
+            s.card_hint(card, note);
         }
         if let (Some(note), Some(id)) = (tags_of, last) {
             s.tag_writes
@@ -1274,6 +1422,65 @@ pub fn apply(t: &Truth<'_>, col: i64, req: &Value, items: &[Value]) -> Result<Va
     })
 }
 
+/// `import_drafts` 的一项输入。
+pub struct ImportDraft {
+    item: Item,
+    /// 「初值」：键上已有活着的修改就不落。
+    init: bool,
+}
+
+impl ImportDraft {
+    fn of(it: &Value) -> Result<ImportDraft, String> {
+        Ok(ImportDraft {
+            item: parse_item(it)?,
+            init: it["init"] == Value::Bool(true),
+        })
+    }
+
+    /// 初值项的修改内容。
+    fn initial(&self) -> Option<&EditBody> {
+        match &self.item.body {
+            Body::Edit(e) if self.init => Some(e),
+            _ => None,
+        }
+    }
+}
+
+/// `import_drafts` 的输入：每个字节块是一段输入项的 JSON 数组，各块按序接起来就是整份输入（下标按接起来的算）。一批几千
+/// 条，宿主切成几块，这里各在一个线程上解。
+pub fn import_items(blobs: &[Vec<u8>]) -> Result<Vec<ImportDraft>, String> {
+    if blobs.is_empty() {
+        return Err("import_drafts: missing input".to_owned());
+    }
+    let parse = |blob: &Vec<u8>| -> Result<Vec<ImportDraft>, String> {
+        let text = std::str::from_utf8(blob).map_err(|e| e.to_string())?;
+        crate::store::sync2::parse_apply_input(text)?
+            .iter()
+            .map(ImportDraft::of)
+            .collect()
+    };
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let parsed: Vec<Result<Vec<ImportDraft>, String>> = if blobs.len() < 2 {
+        blobs.iter().map(parse).collect()
+    } else {
+        std::thread::scope(|scope| {
+            let running: Vec<_> = blobs
+                .chunks(blobs.len().div_ceil(threads))
+                .map(|part| scope.spawn(move || part.iter().map(parse).collect::<Vec<_>>()))
+                .collect();
+            running
+                .into_iter()
+                .flat_map(|h| h.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
+                .collect()
+        })
+    };
+    let mut out = Vec::new();
+    for p in parsed {
+        out.extend(p?);
+    }
+    Ok(out)
+}
+
 /// `import_drafts`（导入攒的一批草稿，协议 3 `import_drafts_on`）：[apply_in] 的本体，外加
 ///
 /// - 输入项 `init: true` 是「新建实体的初值」：这个 (种类, 实体, 字段键) 落库这一刻已经有活着的修改（攒批期间同步
@@ -1285,66 +1492,55 @@ pub fn import_drafts(
     t: &Truth<'_>,
     col: i64,
     req: &Value,
-    items: &[Value],
+    items: Vec<ImportDraft>,
 ) -> Result<Value, String> {
     let now = now_of(req)?;
     write(t, col, |s| {
         s.want_edit_rows(req);
+        // 导入的宿主不用落库的修改记录：`echoEdits: false` 就不带回去（一批几千条，光序列化再解码就占一成）。
+        s.set_echo_edits(req.get("echoEdits") != Some(&Value::Bool(false)));
+        s.batch()?;
         let mut existed: BTreeSet<String> = BTreeSet::new();
-        for it in items {
-            if it["e"]["t"].as_str() != Some("entity") {
-                continue;
-            }
-            let Some(id) = it["e"]["x"]["id"].as_str() else {
+        for d in &items {
+            let Body::Entity { id, .. } = &d.item.body else {
                 continue;
             };
             let ix = s.settled_derived()?;
-            if ix.definition(&ref_of(id))?.is_some() {
-                existed.insert(id.to_owned());
+            if ix.definition(&Ref::of(id))?.is_some() {
+                existed.insert(id.text());
             }
         }
-        let is_init =
-            |it: &Value| it["init"] == Value::Bool(true) && it["e"]["t"].as_str() == Some("edit");
-        let mut authored: HashSet<(String, String, String)> = HashSet::new();
-        let mut seen: HashSet<(String, String)> = HashSet::new();
-        for it in items.iter().filter(|it| is_init(it)) {
-            let x = &it["e"]["x"];
-            let (Some(k), Some(e)) = (x["k"].as_str(), x["e"].as_str()) else {
-                continue;
-            };
-            if !seen.insert((k.to_owned(), e.to_owned())) {
+        let mut authored: HashSet<(EntKind, String, String)> = HashSet::new();
+        let mut seen: HashSet<(EntKind, &Key)> = HashSet::new();
+        for e in items.iter().filter_map(ImportDraft::initial) {
+            if !seen.insert((e.kind, &e.entity)) {
                 continue;
             }
-            let kind = EntKind::parse(k).ok_or("import_drafts: unknown entity kind")?;
-            for (json, _) in s.lines(kind, e)? {
+            let entity = e.entity.text();
+            for (json, _) in s.lines(e.kind, &entity)? {
                 let v: Value = serde_json::from_str(&json).unwrap_or(Value::Null);
                 if let Some(f) = v["f"].as_str() {
-                    authored.insert((k.to_owned(), e.to_owned(), f.to_owned()));
+                    authored.insert((e.kind, entity.clone(), f.to_owned()));
                 }
             }
         }
-        let mut kept: Vec<Value> = Vec::with_capacity(items.len());
+        let mut kept: Vec<Item> = Vec::with_capacity(items.len());
         let mut kept_at: Vec<usize> = Vec::with_capacity(items.len());
-        for (at, it) in items.iter().enumerate() {
-            if is_init(it) {
-                let x = &it["e"]["x"];
-                if let (Some(k), Some(e), Some(f)) =
-                    (x["k"].as_str(), x["e"].as_str(), x["f"].as_str())
-                {
-                    // 活着的修改行的键是规范形；输入的键归一了再比。
-                    let f = s.ix().canonical_key(f)?;
-                    if authored.contains(&(k.to_owned(), e.to_owned(), f)) {
-                        continue;
-                    }
+        for (at, d) in items.into_iter().enumerate() {
+            // 活着的修改行的键是规范形；输入的键归一了再比。
+            if let Some(e) = d.initial().filter(|_| !authored.is_empty()) {
+                let f = s.ix().canonical_key(&e.key)?;
+                if authored.contains(&(e.kind, e.entity.text(), f)) {
+                    continue;
                 }
             }
-            kept.push(it.clone());
+            kept.push(d.item);
             kept_at.push(at);
         }
-        let mut v = apply_in(
+        let mut v = apply_items(
             s,
             now,
-            &kept,
+            kept,
             ApplyOpts {
                 chg: false,
                 compact: false,

@@ -106,10 +106,10 @@ use serde_json::Value;
 use super::build_deck_tree;
 use super::{LogReps, deck_tree, default_deck, logs_between, logs_of_ids, ref_of, snapshot};
 use crate::projection::Day;
-use crate::store::gen4::derive::{Index, Ref};
+use crate::store::gen4::derive::{Index, Ref, Rows};
 use crate::store::gen4::schema::sql;
 use crate::store::gen4::truth::Truth;
-use crate::store::queue::{Dirty, Feed, LogState, StudyHub, TOUCH_ALL, TOUCH_CARD};
+use crate::store::queue::{Dirty, Feed, LogState, StudyHub, TOUCH_ALL, TOUCH_CARD, TOUCH_LOG};
 use crate::store::study::{self, CardIx, Tables};
 use crate::sync2::op::EntKind;
 
@@ -357,11 +357,17 @@ pub(crate) fn install_touch(hub: &Arc<StudyHub>, c: &Connection) -> Result<(), S
                 h.touch_stats_row(col.to_string(), ctx.get::<i64>(2)?);
                 return Ok(0i64);
             }
+            ALIAS_IN | ALIAS_OUT => {
+                let row = ctx.get::<String>(2)?;
+                let delta = if kind == ALIAS_IN { 1 } else { -1 };
+                h.decks.touch_net(format!("{col}:{row}"), delta);
+                h.touch_study_net(col.to_string(), row, delta);
+                return Ok(0i64);
+            }
             _ => {}
         }
         let id = match ctx.get_raw(2) {
             rusqlite::types::ValueRef::Null => String::new(),
-            _ if matches!(kind, ALIAS_IN | ALIAS_OUT) => String::new(),
             v => match Ref::column_result(v) {
                 Ok(r) => r.text(),
                 // 解不出这行的 ID：记不了单张，记整份重建（宁多不漏），不记空 ID 把这张卡的脏标记丢掉。
@@ -374,25 +380,74 @@ pub(crate) fn install_touch(hub: &Arc<StudyHub>, c: &Connection) -> Result<(), S
                 }
             },
         };
-        match kind {
-            ALIAS_IN | ALIAS_OUT => {
-                let row = ctx.get::<String>(2)?;
-                let delta = if kind == ALIAS_IN { 1 } else { -1 };
-                h.decks.touch_net(format!("{col}:{row}"), delta);
-                h.touch_study_net(col.to_string(), row, delta);
-            }
-            NOTE_ROW => h.touch_stats(true, col.to_string(), id),
-            CARD_EDIT => h.touch_study(TOUCH_CARD, col.to_string(), id),
-            TOUCH_CARD => {
-                h.touch_stats(false, col.to_string(), id.clone());
-                h.touch_study(kind, col.to_string(), id);
-            }
-            _ => h.touch_study(kind, col.to_string(), id),
-        }
+        touch_row(&h, kind, col, id);
         Ok(0i64)
     })
     .map_err(sql)?;
     c.execute_batch(&touch_triggers()).map_err(sql)
+}
+
+/// 一行按 ID 记的行该让哪些常驻状态重读（触发器与整批写共用这一份）。
+fn touch_row(h: &StudyHub, kind: i64, col: i64, id: String) {
+    match kind {
+        NOTE_ROW => h.touch_stats(true, col.to_string(), id),
+        CARD_EDIT => h.touch_study(TOUCH_CARD, col.to_string(), id),
+        TOUCH_CARD => {
+            h.touch_stats(false, col.to_string(), id.clone());
+            h.touch_study(kind, col.to_string(), id);
+        }
+        _ => h.touch_study(kind, col.to_string(), id),
+    }
+}
+
+/// 整批写下的索引行（[Truth::quiet] 期间触发器没跑）按 [touch_triggers] 里 `log_ix` / `reg_ix` / `ent_ix` 的插入触发器同一
+/// 口径记，去了重。
+pub(in crate::store::gen4) fn touch_index_rows(h: &StudyHub, col: i64, rows: &Rows) {
+    let (card, deck) = (EntKind::Card as i64, EntKind::Deck as i64);
+    if rows.ents.iter().any(|(_, _, kind)| *kind == deck)
+        || rows.regs.iter().any(|(r, _)| r.ekind == deck)
+    {
+        h.decks.touch();
+    }
+    let edited: BTreeSet<&Ref> = rows
+        .regs
+        .iter()
+        .filter(|(r, _)| r.ekind == card)
+        .map(|(r, _)| &r.ent)
+        .collect();
+    for c in edited {
+        touch_row(h, CARD_EDIT, col, c.text());
+    }
+    for l in &rows.logs {
+        touch_row(h, TOUCH_LOG, col, l.id.text());
+    }
+}
+
+/// 整批写期间摘掉的那几个**插入**触发器（[Truth::quiet]）。
+fn insert_touch() -> impl Iterator<Item = String> {
+    touch_triggers()
+        .split_inclusive("END;")
+        .filter(|s| s.contains(" AFTER INSERT ON "))
+        .map(str::to_owned)
+        .collect::<Vec<_>>()
+        .into_iter()
+}
+
+pub(in crate::store::gen4) fn drop_insert_touch(c: &Connection) -> Result<(), String> {
+    let mut q = String::new();
+    for s in insert_touch() {
+        let name = s
+            .split_whitespace()
+            .nth(6)
+            .ok_or("gen4 study: trigger without a name")?;
+        q.push_str(&format!("DROP TRIGGER IF EXISTS temp.{name};"));
+    }
+    c.execute_batch(&q).map_err(sql)
+}
+
+pub(in crate::store::gen4) fn create_insert_touch(c: &Connection) -> Result<(), String> {
+    c.execute_batch(&insert_touch().collect::<String>())
+        .map_err(sql)
 }
 
 // ---------------------------------------------------------------------- 会话的数据来源

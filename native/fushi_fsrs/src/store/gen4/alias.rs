@@ -813,7 +813,7 @@ impl Index<'_, '_> {
     }
 
     fn card_observed(&mut self, card: &Ref) -> Result<bool, String> {
-        if self.entity_seen_before(CARD, card.clone())? {
+        if self.run_seen.cards.contains(card) || self.entity_seen_before(CARD, card.clone())? {
             return Ok(true);
         }
         self.t
@@ -827,6 +827,9 @@ impl Index<'_, '_> {
     }
 
     fn log_observed(&self, id: &Ref) -> Result<bool, String> {
+        if self.run_seen.logs.contains(id) {
+            return Ok(true);
+        }
         self.t
             .conn()
             .prepare_cached(

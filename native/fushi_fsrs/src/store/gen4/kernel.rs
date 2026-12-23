@@ -468,7 +468,9 @@ impl G4Core {
     pub(super) fn truth<'c>(&self, conn: &'c Connection) -> Truth<'c> {
         let t = Truth::with_cfg_memo(conn, self.cfg_memo.clone()).with_cancel(self.cancel.clone());
         match self.mode {
-            OpenMode::Primary => t.with_decks(self.study.decks.clone()),
+            OpenMode::Primary => t
+                .with_decks(self.study.decks.clone())
+                .with_study(self.study.clone()),
             OpenMode::Secondary => t,
         }
     }

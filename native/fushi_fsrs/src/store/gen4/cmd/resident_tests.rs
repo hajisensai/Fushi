@@ -28,7 +28,7 @@ const N5: &str = "0193a1b2-0000-7000-8000-0000000000a5";
 const N6: &str = "0193a1b2-0000-7000-8000-0000000000a6";
 const NOW: i64 = T1 + 8 * 3_600_000;
 
-fn col_of(core: &G4Core) -> i64 {
+pub(super) fn col_of(core: &G4Core) -> i64 {
     core.read(|t| Ok(t.binding_of(P)?.unwrap().col)).unwrap()
 }
 
@@ -61,7 +61,7 @@ fn two_days(h: *mut SrsCoreHandle, core: &G4Core, col: i64, now: i64, tag: &str)
 }
 
 /// 三份常驻状态都与整份重算相同。
-fn check(h: *mut SrsCoreHandle, core: &G4Core, col: i64, now: i64, tag: &str) {
+pub(super) fn check(h: *mut SrsCoreHandle, core: &G4Core, col: i64, now: i64, tag: &str) {
     assert_stats_fresh(core, col, tag);
     let (kept, fresh) = core
         .read(|t| {

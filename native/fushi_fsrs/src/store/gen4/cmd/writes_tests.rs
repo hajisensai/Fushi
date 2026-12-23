@@ -326,6 +326,11 @@ fn apply_matches_protocol_3() {
     w.same_state(&[N1, N2, N3, N4, N5], &all_cards(), false);
 }
 
+/// `import_drafts` 的输入（宿主交来的字节块形）。
+fn drafts(items: &[Value]) -> Vec<writes::ImportDraft> {
+    writes::import_items(&[serde_json::to_vec(items).unwrap()]).unwrap()
+}
+
 /// `import_drafts`：`init` 项碰到已有修改的键不落；`existed` 两侧相同。
 #[test]
 fn import_drafts_matches_protocol_3() {
@@ -344,7 +349,8 @@ fn import_drafts_matches_protocol_3() {
         init(draft("note", N5, "f/fa", json!("魚"))),
     ];
     let pv = w.p3("import_drafts", T1, json!({}), Some(&items));
-    let gv = writes::import_drafts(&w.t(), w.p.col, &W::req(T1, json!({})), &items).unwrap();
+    let gv =
+        writes::import_drafts(&w.t(), w.p.col, &W::req(T1, json!({})), drafts(&items)).unwrap();
     assert_eq!(pv["existed"], gv["existed"]);
     assert_eq!(gv["existed"], json!([N1]));
     assert_eq!(pv["landed"], gv["landed"]);
@@ -354,7 +360,7 @@ fn import_drafts_matches_protocol_3() {
         &w.t(),
         w.p.col,
         &W::req(T1, json!({})),
-        &[chg(draft("note", N1, "f/fa", json!("x")))],
+        drafts(&[chg(draft("note", N1, "f/fa", json!("x")))]),
     )
     .unwrap_err();
     assert!(e.contains("chg"), "{e}");
@@ -387,7 +393,7 @@ fn importing_in_the_dart_order_never_recomputes_the_whole_alias_table() {
             json!({"name": "Card 1", "ord": 0, "ankiNum": 0, "front": "{{Front}}"}),
         ),
     ];
-    writes::import_drafts(&w.t(), w.p.col, &W::req(T1, json!({})), &first).unwrap();
+    writes::import_drafts(&w.t(), w.p.col, &W::req(T1, json!({})), drafts(&first)).unwrap();
     let mut n: i64 = 0;
     for batch in 0..4 {
         let mut items = Vec::new();
@@ -411,8 +417,13 @@ fn importing_in_the_dart_order_never_recomputes_the_whole_alias_table() {
             items.push(draft("card", &xc, "deck", json!(LANG)));
             items.push(draft("card", &xc, "suspended", json!(true)));
         }
-        let v =
-            writes::import_drafts(&w.t(), w.p.col, &W::req(T1 + batch, json!({})), &items).unwrap();
+        let v = writes::import_drafts(
+            &w.t(),
+            w.p.col,
+            &W::req(T1 + batch, json!({})),
+            drafts(&items),
+        )
+        .unwrap();
         assert_eq!(
             v["settled"]["aliasRebuilds"],
             json!(0),
@@ -451,7 +462,7 @@ fn importing_a_batch_builds_each_note_cache_row_once() {
             json!({"name": "Card 1", "ord": 0, "ankiNum": 0, "front": "{{Front}}"}),
         ),
     ];
-    writes::import_drafts(&w.t(), w.p.col, &W::req(T1, json!({})), &first).unwrap();
+    writes::import_drafts(&w.t(), w.p.col, &W::req(T1, json!({})), drafts(&first)).unwrap();
     const NOTES: i64 = 12;
     let mut n: i64 = 0;
     for batch in 0..3 {
@@ -479,8 +490,13 @@ fn importing_a_batch_builds_each_note_cache_row_once() {
         }
         use crate::store::gen4::derive::cost;
         let settles = cost::get(&cost::DERIVED_SETTLES);
-        let v =
-            writes::import_drafts(&w.t(), w.p.col, &W::req(T1 + batch, json!({})), &items).unwrap();
+        let v = writes::import_drafts(
+            &w.t(),
+            w.p.col,
+            &W::req(T1 + batch, json!({})),
+            drafts(&items),
+        )
+        .unwrap();
         // 全新的笔记（规范 ID、哪个成员都没出现过）不为「在不在」「此刻有哪些标签」收尾：一批只在命令末尾
         // （`Session::finish`）收尾，次数不随笔记数长；以前每条笔记另有两次（`alias.rs` [Index::brand_new_note]）。
         assert_eq!(
@@ -525,7 +541,7 @@ fn a_new_note_shortcut_sees_everything_written_before_it() {
             "d": {"createdAt": 1, "guid": guid, "noteTypeId": "NT"}}}, "note": null})
     };
     let run = |at: i64, items: &[Value]| {
-        writes::import_drafts(&w.t(), w.p.col, &W::req(at, json!({})), items).unwrap()
+        writes::import_drafts(&w.t(), w.p.col, &W::req(at, json!({})), drafts(items)).unwrap()
     };
     let tags = |note: &str| -> Vec<String> {
         w.t()
@@ -611,7 +627,7 @@ fn importing_remapped_logs_keeps_the_alias_table_incremental() {
             json!({"name": "Card 1", "ord": 0, "ankiNum": 0, "front": "{{Front}}"}),
         ),
     ];
-    writes::import_drafts(&w.t(), w.p.col, &W::req(T1, json!({})), &first).unwrap();
+    writes::import_drafts(&w.t(), w.p.col, &W::req(T1, json!({})), drafts(&first)).unwrap();
     const NOTES: i64 = 8;
     const LOGS: i64 = 3;
     let mut n: i64 = 0;
@@ -646,8 +662,13 @@ fn importing_remapped_logs_keeps_the_alias_table_incremental() {
                 }}, "note": x}));
             }
         }
-        let v =
-            writes::import_drafts(&w.t(), w.p.col, &W::req(T1 + batch, json!({})), &items).unwrap();
+        let v = writes::import_drafts(
+            &w.t(),
+            w.p.col,
+            &W::req(T1 + batch, json!({})),
+            drafts(&items),
+        )
+        .unwrap();
         assert_eq!(
             v["settled"]["aliasRebuilds"],
             json!(0),
@@ -693,8 +714,13 @@ fn importing_deleted_card_revlogs_keeps_the_alias_table_incremental() {
                 }}}));
             }
         }
-        let v =
-            writes::import_drafts(&w.t(), w.p.col, &W::req(T1 + batch, json!({})), &items).unwrap();
+        let v = writes::import_drafts(
+            &w.t(),
+            w.p.col,
+            &W::req(T1 + batch, json!({})),
+            drafts(&items),
+        )
+        .unwrap();
         assert_eq!(
             v["settled"]["aliasRebuilds"],
             json!(0),
@@ -2100,7 +2126,7 @@ fn an_anki_revlog_on_two_cards_of_a_lineage_counts_once() {
     assert_eq!(w.stat_rows_at(ANKI_AT), (1, 1));
     let items = vec![anki_item("a1copy", &c32, N3, "review", ANKI_AT, Some(3), 3)];
     w.p3("import_drafts", T1 + 1, json!({}), Some(&items));
-    writes::import_drafts(&w.t(), w.p.col, &W::req(T1 + 1, json!({})), &items).unwrap();
+    writes::import_drafts(&w.t(), w.p.col, &W::req(T1 + 1, json!({})), drafts(&items)).unwrap();
     assert_eq!(w.stat_rows_at(ANKI_AT), (1, 1));
     let anki = format!("{ANKI_AT}:0:anki");
     let hlcs = w.log_hlcs(&c32);
@@ -2121,7 +2147,7 @@ fn an_anki_review_older_than_a_native_one_does_not_reschedule_the_card() {
     assert_eq!(w.cards_last_at("r3"), 1);
     let items = vec![anki_item("a2", &c21, N2, "review", T0 + DAY, Some(1), 9)];
     w.p3("import_drafts", T1, json!({}), Some(&items));
-    writes::import_drafts(&w.t(), w.p.col, &W::req(T1, json!({})), &items).unwrap();
+    writes::import_drafts(&w.t(), w.p.col, &W::req(T1, json!({})), drafts(&items)).unwrap();
     assert_eq!(w.cards_last_at("r3"), 1);
     assert_eq!(w.cards_last_at("a2"), 0);
     w.same_state(&[N1, N2, N3, N4], &all_cards(), false);
@@ -2199,7 +2225,7 @@ fn a_foreign_native_review_older_than_a_local_one_does_not_reschedule_the_card()
     let at = T0 + DAY;
     let items = vec![foreign_item("f1", &c21, N2, at, 1, 9)];
     w.p3("import_drafts", T1, json!({}), Some(&items));
-    writes::import_drafts(&w.t(), w.p.col, &W::req(T1, json!({})), &items).unwrap();
+    writes::import_drafts(&w.t(), w.p.col, &W::req(T1, json!({})), drafts(&items)).unwrap();
     assert_eq!(w.cards_last_at("r3"), 1);
     assert_eq!(w.cards_last_at("f1"), 0);
     let f1 = w.p.canon("f1");
@@ -2240,7 +2266,7 @@ fn importing_the_same_foreign_logs_twice_changes_nothing() {
         foreign_item("f1", &c21, N2, T0 + DAY, 1, 9),
         foreign_item("f3", &c21, N2, T0 + 2 * DAY, 3, 11),
     ];
-    writes::import_drafts(&w.t(), w.p.col, &W::req(T1, json!({})), &items).unwrap();
+    writes::import_drafts(&w.t(), w.p.col, &W::req(T1, json!({})), drafts(&items)).unwrap();
     assert_eq!(w.cards_last_at("f3"), 1);
     let cards = |w: &W<'_>| -> Vec<String> {
         let mut stmt = w
@@ -2267,7 +2293,13 @@ fn importing_the_same_foreign_logs_twice_changes_nothing() {
         .unwrap()
     };
     let (rows, logs) = (cards(&w), w.log_hlcs(&c21));
-    writes::import_drafts(&w.t(), w.p.col, &W::req(T1 + DAY, json!({})), &items).unwrap();
+    writes::import_drafts(
+        &w.t(),
+        w.p.col,
+        &W::req(T1 + DAY, json!({})),
+        drafts(&items),
+    )
+    .unwrap();
     assert_eq!(cards(&w), rows);
     assert_eq!(w.log_hlcs(&c21), logs);
     assert_eq!(w.cards_last_at("f3"), 1);
@@ -2286,7 +2318,7 @@ fn a_foreign_log_from_the_future_does_not_pin_the_schedule() {
         &w.t(),
         w.p.col,
         &W::req(T1, json!({"logHlcs": true})),
-        &[foreign_item("f9", &c21, N2, future, 1, 9)],
+        drafts(&[foreign_item("f9", &c21, N2, future, 1, 9)]),
     )
     .unwrap();
     let derived = format!("{future}:0:fushi");

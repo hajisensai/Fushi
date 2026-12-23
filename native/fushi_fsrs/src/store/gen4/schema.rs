@@ -940,6 +940,7 @@ pub(crate) fn in_write_tx<T>(
 /// 内存库（测试）。
 pub fn open_in_memory() -> Result<Connection, String> {
     let conn = Connection::open_in_memory().map_err(sql)?;
+    stable_plans(&conn)?;
     in_tx(&conn, install)?;
     Ok(conn)
 }
@@ -963,7 +964,19 @@ pub(crate) fn configure(conn: &Connection) -> Result<(), String> {
     if on != 1 {
         return Err(format!("gen4 store: secure_delete is {on}, expected 1"));
     }
-    Ok(())
+    stable_plans(conn)
+}
+
+/// 查询计划只由语句文本与 schema 定，不看绑定的值（SQLite 的 QPSG）。不开时规划器会窥探绑定值估选择率，并把窥探过的
+/// 语句记成「一绑定新值就作废」：凡是拿绑定值比过部分索引条件的语句（`reg_ix` 按 `ekind`、`ops` 按 `kind` 的查询都是）每执行
+/// 一次就重新编译一次，编译比执行贵一个数量级。这里的计划本来就由手写统计（[PLANNER_STATS]）定，窥探没有用处。
+fn stable_plans(conn: &Connection) -> Result<(), String> {
+    conn.set_db_config(
+        rusqlite::config::DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG,
+        true,
+    )
+    .map(|_| ())
+    .map_err(sql)
 }
 
 /// 在一个事务里跑 [f]；出错整笔回滚。
@@ -1005,6 +1018,29 @@ pub fn table_bytes(conn: &Connection) -> Vec<(String, i64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 表上有部分索引的查询换着值反复执行，不因为绑定值重新编译（[stable_plans]）。
+    #[test]
+    fn binding_new_values_does_not_reprepare() {
+        let conn = open_in_memory().unwrap();
+        for q in [
+            "SELECT k FROM ops WHERE k BETWEEN ?1 AND ?2 AND kind = ?3",
+            "SELECT k, win FROM ent_ix WHERE col = ?1 AND id = ?2 AND ?3 > 0 ORDER BY k",
+            "SELECT k FROM reg_ix WHERE col = ?1 AND ekind = ?2 AND ent = ?3",
+            "SELECT id FROM alias_ix WHERE col = ?1 AND canon = ?2 AND how = ?3",
+        ] {
+            let mut st = conn.prepare(q).unwrap();
+            for i in 1..20_i64 {
+                let mut rows = st.query([i % 3, i, i % 5]).unwrap();
+                assert!(rows.next().unwrap().is_none());
+            }
+            assert_eq!(
+                st.get_status(rusqlite::StatementStatus::RePrepare),
+                0,
+                "{q}"
+            );
+        }
+    }
 
     /// 40029 的库里已有查词行，但那一版的摘要不含查词（没有 `dg_lookup_*` 触发器）：就地升到当前号时把它们记成待重算，
     /// 不然升级后的库与新建 / 重建的库对同一组操作给出不同的摘要。比 40029 新的库重开不再记。

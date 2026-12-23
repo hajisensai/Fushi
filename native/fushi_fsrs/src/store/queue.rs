@@ -68,7 +68,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// 触发器记下的行种类（`srs_study_touch` 的第一个参数）。
 pub(crate) const TOUCH_CARD: i64 = 0;
-const TOUCH_LOG: i64 = 1;
+pub(crate) const TOUCH_LOG: i64 = 1;
 /// 笔记：笔记缓存行、笔记的修改记录、修改记录的服务器时刻（浏览会话 store/browse.rs 用）。
 const TOUCH_NOTE: i64 = 2;
 /// 「整份都可能变了」（新代：别名表变了，日志 / 卡归到的规范 ID 可能整批改变）：直接记成攒满（[Dirty::overflow]），
