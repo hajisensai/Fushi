@@ -22,7 +22,6 @@ import 'dart:io';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_handler.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
-import 'package:fushi_engine/srs/srs_note_type_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:test/test.dart';
 
@@ -296,7 +295,7 @@ void main() {
     }
     await req('findNotes', <String, Object?>{});
     await req('notesInfo', <String, Object?>{
-      'notes': <Object?>[...allNotes, 42, int.parse(deletedNote!)],
+      'notes': <Object?>[...allNotes, 42, int.parse(deletedNote)],
     });
     await req('notesInfo', <String, Object?>{'query': 'deck:JP'});
     await req('cardsInfo', <String, Object?>{
