@@ -936,7 +936,7 @@ Uint8List prepareFeedbackImageBytes(Uint8List bytes) {
       qualities: const <int>[85, 70, 55, 40],
       maxBytes: FeedbackLimits.screenshotMaxBytes,
     );
-  } on Object {
+  } on Exception {
     fitted = null;
   }
   if (fitted == null) throw const FormatException('not a decodable image');
@@ -950,7 +950,7 @@ bool feedbackImageDimensionsAcceptable(Uint8List bytes) {
   final ({int width, int height, Object format})? info;
   try {
     info = probeImageNative(bytes, orient: false);
-  } on Object {
+  } on Exception {
     return false;
   }
   if (info == null) return false;

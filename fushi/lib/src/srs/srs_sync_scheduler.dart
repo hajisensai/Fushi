@@ -682,7 +682,7 @@ class SrsSyncScheduler {
         ),
       );
       _noteMediaVanished('SrsSyncScheduler.mediaBeforeUpload', media);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log(
         'SrsSyncScheduler.mediaBeforeUpload',
         e,
@@ -1265,7 +1265,7 @@ class SrsSyncScheduler {
         directoryKey,
         locationKey: locationKey,
       );
-    } on SrsStoreRetiredError catch (e) {
+    } on SrsStoreRetiredException catch (e) {
       if (!identical(e.store, store)) rethrow;
       return SrsSync2Report()..error = kSrsSync2Stopped;
     }
@@ -2114,11 +2114,15 @@ class SrsSyncScheduler {
           }
           await _noteSynced(l.locationId, folder, store);
         }
-      } catch (e, stack) {
+      } on Exception catch (e, stack) {
         folderErrors[l.id] = e;
         if (e is! FileSystemException) {
           ErrorLogService.instance.log('SrsSyncScheduler.folder', e, stack);
         }
+      } on Error catch (e) {
+        // 程序错误 / 原生库加载失败（硬依赖）中止整轮、原样上抛；这个位置照样记成没同步成。
+        folderErrors[l.id] = e;
+        rethrow;
       }
     }
     if (changed) _onDataChanged();
@@ -2148,7 +2152,7 @@ class SrsSyncScheduler {
           ran++;
           if (report.uploaded > 0) _onLocalDirectoryPublished?.call();
         }
-      } catch (e, stack) {
+      } on Exception catch (e, stack) {
         _hostFailureSeq++;
         errors.add(e);
         ErrorLogService.instance.log(
@@ -2156,6 +2160,10 @@ class SrsSyncScheduler {
           e,
           stack,
         );
+      } on Error {
+        // 错误原样上抛；经 host 那一路这一轮没同步成，缺口照样记下。
+        _hostFailureSeq++;
+        rethrow;
       }
     }
     return SrsSyncNowResult(ran: ran, errors: errors);

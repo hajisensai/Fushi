@@ -18,6 +18,17 @@ import 'package:fushi/src/media/manga/audio/manga_audio_write_gate.dart';
 
 enum MangaAudioAction { unlink, cleanUnlinkedFiles }
 
+/// 清理成品时这一卷还登记着（先解绑才能清）：确认框开着期间有新的登记进来就会撞上。
+class MangaAudioStillRegisteredException implements Exception {
+  const MangaAudioStillRegisteredException(this.bookKey);
+
+  final String bookKey;
+
+  @override
+  String toString() =>
+      'MangaAudioStillRegisteredException($bookKey): unlink the volume first';
+}
+
 /// 仅由本地卷键派生，不接受清单或外部导入传来的路径。
 Iterable<Directory> _products(AudioProductionHost host, String key) sync* {
   yield mangaRenderManifestFile(host, key).parent;
@@ -56,7 +67,7 @@ Future<void> manageMangaAudio(
       await repository.deleteAudiobookIdentity(audiobookIdForBook(key));
       return;
     }
-    if (row != null) throw StateError('Unlink the registered volume first');
+    if (row != null) throw MangaAudioStillRegisteredException(key);
     for (final Directory dir in _products(host, key)) {
       if (await FileSystemEntity.type(dir.path, followLinks: false) ==
           FileSystemEntityType.directory) {

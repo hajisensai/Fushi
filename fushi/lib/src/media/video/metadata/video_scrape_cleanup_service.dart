@@ -544,7 +544,7 @@ class VideoScrapeCleanupService {
         return _FileDisposition.deleted;
       } on VideoScrapeCleanupRecoveryException {
         rethrow;
-      } on Object {
+      } on Exception {
         if (quarantine != null && await quarantine.exists()) {
           final _QuarantineRestoreResult restore = await _restoreQuarantine(
             quarantine,
@@ -560,6 +560,13 @@ class VideoScrapeCleanupService {
         if (attempt < 5) {
           await Future<void>.delayed(const Duration(milliseconds: 40));
         }
+      } on Error {
+        // 程序错误与原生库加载失败（硬依赖）不算「这个文件删不了」：已隔离的先放回原路径，
+        // 原路径已被占用时隔离件留给下一轮按确定性名称恢复；错误原样上抛（BUG-5813）。
+        if (quarantine != null && await quarantine.exists()) {
+          await _restoreQuarantine(quarantine, target);
+        }
+        rethrow;
       }
     }
     return _FileDisposition.protected;
@@ -611,7 +618,7 @@ class VideoScrapeCleanupService {
       return _FileDisposition.protected;
     } on VideoScrapeCleanupRecoveryException {
       rethrow;
-    } on Object {
+    } on Exception {
       return _FileDisposition.protected;
     }
   }
@@ -821,7 +828,7 @@ class VideoScrapeCleanupService {
       return _LegacyQuarantineRecovery.replacement;
     } on VideoScrapeCleanupRecoveryException {
       rethrow;
-    } on Object {
+    } on Exception {
       return _LegacyQuarantineRecovery.blocked;
     }
   }
@@ -913,7 +920,7 @@ class VideoScrapeCleanupService {
         return _FileDisposition.deleted;
       } on VideoScrapeCleanupRecoveryException {
         rethrow;
-      } on Object {
+      } on Exception {
         if (quarantine != null && await quarantine.exists()) {
           final _QuarantineRestoreResult restore = await _restoreQuarantine(
             quarantine,
@@ -929,6 +936,13 @@ class VideoScrapeCleanupService {
         if (attempt < 5) {
           await Future<void>.delayed(const Duration(milliseconds: 40));
         }
+      } on Error {
+        // 程序错误与原生库加载失败（硬依赖）不算「这个文件删不了」：已隔离的先放回原路径，
+        // 原路径已被占用时隔离件留给下一轮按确定性名称恢复；错误原样上抛（BUG-5813）。
+        if (quarantine != null && await quarantine.exists()) {
+          await _restoreQuarantine(quarantine, target);
+        }
+        rethrow;
       }
     }
     return _FileDisposition.protected;

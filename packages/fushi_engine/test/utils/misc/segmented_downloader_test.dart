@@ -841,6 +841,37 @@ void main() {
       );
       expect(dest().existsSync(), isFalse);
     });
+
+    test('Error（原生库加载失败 / 程序错误）不换源重试，原样抛出（BUG-5813）', () async {
+      final Error fatal = StateError('simulated native load failure');
+      int opened = 0;
+      final List<int> backoffs = <int>[];
+      await expectLater(
+        SegmentedDownloader(
+          plan: DownloadPlan.ranged(
+            urls: const <String>['https://a/pack.zip', 'https://b/pack.zip'],
+            totalBytes: 200,
+            partSize: 100,
+          ),
+          destination: dest(),
+          partFile: part(),
+          progressFile: progress(),
+          concurrency: 1,
+          retryBackoff: (int attempt) {
+            backoffs.add(attempt);
+            return Duration.zero;
+          },
+          open: (Uri uri, Map<String, String> headers) {
+            opened++;
+            throw fatal;
+          },
+        ).download(),
+        throwsA(same(fatal)),
+      );
+      expect(opened, 1);
+      expect(backoffs, isEmpty);
+      expect(dest().existsSync(), isFalse);
+    });
   });
 
   group('断点续传', () {

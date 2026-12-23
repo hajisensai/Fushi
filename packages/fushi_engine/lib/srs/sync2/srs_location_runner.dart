@@ -16,6 +16,7 @@ import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_siblings.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
+import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:path/path.dart' as p;
 
@@ -318,13 +319,13 @@ Future<SrsLegacyWriterMedia> srsRescueLegacyWriterMedia(
               live,
               out,
             );
-          } on Object catch (e) {
+          } on Exception catch (e) {
             out.errors.add('${writer.name}/media/${f.name}: $e');
           }
         }
       }
       await _srsSweepLegacyWriter(store, writer, out.removed, out.errors);
-    } on Object catch (e) {
+    } on Exception catch (e) {
       out.errors.add('${writer.name}: $e');
     }
   }
@@ -473,11 +474,22 @@ Future<SrsMediaSyncReport> srsRunLocationMedia(
 Future<String> srsLocationMediaFolder(SrsLocationStore root4) async {
   final Uint8List? meta = await root4.get('meta.json');
   if (meta == null) {
-    throw StateError('srs media: the location has no v4/meta.json yet');
+    throw const FormatException(
+      'srs media: the location has no v4/meta.json yet',
+    );
   }
-  final Object? media = (jsonDecode(utf8.decode(meta)) as Map)['media'];
+  final String media = parseRemoteJson<String>(
+    'srs media: v4/meta.json',
+    jsonDecode(utf8.decode(meta)),
+    (Object? json) => switch ((json! as Map<String, Object?>)['media']) {
+      final String media => media,
+      final Object? other => '$other',
+    },
+  );
   if (media != kSrsSync2Folder && media != kSrs4Root) {
-    throw StateError('srs media: unknown media root $media in v4/meta.json');
+    throw FormatException(
+      'srs media: unknown media root $media in v4/meta.json',
+    );
   }
-  return media! as String;
+  return media;
 }

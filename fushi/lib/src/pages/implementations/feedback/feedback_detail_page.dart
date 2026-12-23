@@ -252,7 +252,7 @@ class _FeedbackDetailPageState extends ConsumerState<FeedbackDetailPage>
         },
       );
       await _reportRetry(r);
-    } on Object catch (e) {
+    } on Exception catch (e) {
       _snack(t.feedback_submit_failed(reason: feedbackErrorReason(e)));
     } finally {
       if (mounted) setState(() => _addingShot = false);
@@ -274,7 +274,7 @@ class _FeedbackDetailPageState extends ConsumerState<FeedbackDetailPage>
         final List<Uint8List> images;
         try {
           images = await readFeedbackImagesFromClipboard(limit: room);
-        } on Object catch (e, st) {
+        } on Exception catch (e, st) {
           ErrorLogService.instance.log('feedback.paste_image', e, st);
           if (explicit) _snack(t.feedback_compose_paste_failed);
           return const <Uint8List>[];

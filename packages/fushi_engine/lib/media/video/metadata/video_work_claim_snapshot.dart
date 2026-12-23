@@ -610,12 +610,17 @@ Future<VideoWorkClaimRevertResult> revertVideoWorkClaim(
       VideoWorkClaimRevertStatus.failed,
       '刮削批次进行中，等它结束再撤销',
     );
-  } on Object catch (error) {
+  } on Exception catch (error) {
     await journal.rollback();
     return VideoWorkClaimRevertResult(
       VideoWorkClaimRevertStatus.failed,
       '恢复失败，状态未变：$error',
     );
+  } on Error {
+    // 程序错误与原生库加载失败（硬依赖）不说成「恢复失败」：已动过的文件照样回滚，错误
+    // 原样上抛（BUG-5813）。
+    await journal.rollback();
+    rethrow;
   }
   await journal.commit();
   await discardVideoWorkClaimBackups(snapshot);

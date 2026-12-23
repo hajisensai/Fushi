@@ -310,7 +310,7 @@ const List<int> _pngSignature = <int>[
         FushiComputeImage.instance.probe(data, orient: false);
     if (info == null || info.width <= 0 || info.height <= 0) return null;
     return (width: info.width, height: info.height);
-  } catch (_) {
+  } on Exception {
     // 截断的文件头 / 非图片：量不出就是 null，调用方按「尺寸未知」处理。
     return null;
   }

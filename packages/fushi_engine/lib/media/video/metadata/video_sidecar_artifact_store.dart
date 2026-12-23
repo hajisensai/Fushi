@@ -35,7 +35,7 @@ class DatabaseSidecarGeneratedArtifactChecker
       }
       final String currentHash = await ffcSha256File(file.path);
       return artifact.sha256.toLowerCase() == currentHash.toLowerCase();
-    } on Object {
+    } on Exception {
       return false;
     }
   }

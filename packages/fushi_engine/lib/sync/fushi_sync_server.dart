@@ -2267,7 +2267,7 @@ class ExportPackageCache {
     // 几 GB 的包同步哈希会冻住 host 所在 isolate（BUG-3756 同理）。
     try {
       _reprDigests[target.path] = await computeReprDigestSha256(target);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       // 只损失整体校验（client 退回长度校验），不影响下载本身。
       engineLog.log('ExportPackageCache.reprDigest', e, stack);
     }
