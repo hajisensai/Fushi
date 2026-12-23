@@ -33,3 +33,53 @@ String platformPathKey(String path) {
 /// [a] 与 [b] 是否指向同一个文件（按 [platformPathKey]）。
 bool isSamePathIdentity(String a, String b) =>
     platformPathKey(a) == platformPathKey(b);
+
+/// [resolveRealPathIdentity] 的结果分类。
+enum PathIdentityKind {
+  /// 成功解析到真实物理位置（[ResolvedPathIdentity.key] 非空）。
+  resolved,
+
+  /// 父目录可读、目标本身确实不存在（并非断链或断开的网络盘）。
+  missing,
+
+  /// 解析不了（断链、权限不足、网络盘断开、相对路径或空串）。
+  /// 删除护栏遇此态必须保守按「还在用，不删」处理。
+  unresolvable,
+}
+
+typedef ResolvedPathIdentity = ({PathIdentityKind kind, String? key});
+
+/// 解析 [path] 的真实物理位置并返回用于比较的键（[platformPathKey] 口径）。
+///
+/// 会展开符号链接 / 目录链接 / 挂载映射（POSIX `realpath`、Windows
+/// `GetFinalPathNameByHandleW`），用于删除与归档前判断「两条路径是不是同一个物理
+/// 文件或目录」（BUG-6384）。相对路径与空串直接返回 [PathIdentityKind.unresolvable]，
+/// 不按当前工作目录猜位置。
+Future<ResolvedPathIdentity> resolveRealPathIdentity(String path) async {
+  final String trimmed = path.trim();
+  if (trimmed.isEmpty || !p.isAbsolute(trimmed)) {
+    return (kind: PathIdentityKind.unresolvable, key: null);
+  }
+  final String normalized = p.normalize(p.absolute(trimmed));
+  try {
+    final String resolved = await File(normalized).resolveSymbolicLinks();
+    return (kind: PathIdentityKind.resolved, key: platformPathKey(resolved));
+  } on FileSystemException {
+    try {
+      final FileSystemEntityType linkType = await FileSystemEntity.type(
+        normalized,
+        followLinks: false,
+      );
+      if (linkType == FileSystemEntityType.link) {
+        return (kind: PathIdentityKind.unresolvable, key: null);
+      }
+      final String parent = p.dirname(normalized);
+      if (parent != normalized && await Directory(parent).exists()) {
+        return (kind: PathIdentityKind.missing, key: null);
+      }
+    } on FileSystemException {
+      return (kind: PathIdentityKind.unresolvable, key: null);
+    }
+    return (kind: PathIdentityKind.unresolvable, key: null);
+  }
+}

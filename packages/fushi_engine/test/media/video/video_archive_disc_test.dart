@@ -596,4 +596,94 @@ void main() {
       expect(File(stream('00099')).existsSync(), isTrue);
     });
   });
+
+  group('BUG-6384：同一张盘经两条别名路径入库', () {
+    test('符号链接目录指向同一张盘：plan 补齐另一套，单归档一套不删码流，音乐 MV 别名同样挡住', () async {
+      final String aliasRoot = p.join(temp.path, 'alias');
+      Directory(aliasRoot).createSync(recursive: true);
+      final String aliasDisc = p.join(aliasRoot, 'BD');
+      Link(aliasDisc).createSync(disc);
+      final String aliasMember1 = p.join(
+        aliasDisc,
+        'BDMV',
+        'PLAYLIST',
+        '00001.mpls',
+      );
+      await db.upsertVideoBook(
+        VideoBooksCompanion.insert(
+          bookUid: 'video/alias-00001',
+          title: 'Alias 00001',
+          videoPath: rootRegistry.toStored(aliasMember1),
+        ),
+      );
+      final List<String> realUids = <String>[
+        (await rowAt(member('00001'))).bookUid,
+        (await rowAt(member('00002'))).bookUid,
+      ];
+      final Set<String> before = filesUnder(release);
+
+      final VideoArchivePlan plan = await planVideoArchive(
+        database: db,
+        bookUids: realUids,
+      );
+      expect(plan.sameDisc.map((VideoBookRow r) => r.bookUid), <String>[
+        'video/alias-00001',
+      ]);
+
+      final VideoArchiveResult blocked = await archiveVideoBooks(
+        database: db,
+        bookUids: realUids,
+      );
+      expect(blocked.archived, isEmpty);
+      expect(blocked.inUse.keys.toSet(), realUids.toSet());
+      expect(blocked.inUse[realUids.first]!.otherEntries, <String>[
+        'video/alias-00001',
+      ]);
+      expect(filesUnder(release), before);
+      expect(await db.videoBooksArchivedAt(realUids), isEmpty);
+
+      // 音乐 MV 绑了别名路径里的码流：三套一起归档也要挡住。
+      await addTrack('t-alias');
+      await bindMv(
+        't-alias',
+        MusicVideoKind.local,
+        p.join(aliasDisc, 'BDMV', 'STREAM', '00011.m2ts'),
+      );
+      final VideoArchiveResult mvBlocked = await archiveVideoBooks(
+        database: db,
+        bookUids: <String>[...realUids, 'video/alias-00001'],
+      );
+      expect(mvBlocked.archived, isEmpty);
+      expect(mvBlocked.inUse.values.first.musicTracks, 1);
+      expect(File(stream('00011')).existsSync(), isTrue);
+    });
+
+    test('断链原盘路径无法解析：不删不标，记进 filesRemain', () async {
+      final String brokenDisc = p.join(temp.path, 'broken_disc');
+      Link(brokenDisc).createSync(p.join(temp.path, 'missing_disc_target'));
+      final String brokenMember = p.join(
+        brokenDisc,
+        'BDMV',
+        'PLAYLIST',
+        '00001.mpls',
+      );
+      await db.upsertVideoBook(
+        VideoBooksCompanion.insert(
+          bookUid: 'video/broken-disc',
+          title: 'Broken Disc',
+          videoPath: rootRegistry.toStored(brokenMember),
+        ),
+      );
+      final VideoArchiveResult result = await archiveVideoBooks(
+        database: db,
+        bookUids: <String>['video/broken-disc'],
+      );
+      expect(result.archived, isEmpty);
+      expect(result.filesRemain, <String>['video/broken-disc']);
+      expect(
+        await db.videoBooksArchivedAt(<String>['video/broken-disc']),
+        isEmpty,
+      );
+    });
+  });
 }

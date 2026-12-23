@@ -7,7 +7,12 @@ library;
 
 import 'dart:io';
 
-import 'package:fushi_core/fushi_core.dart' show platformPathKey;
+import 'package:fushi_core/fushi_core.dart'
+    show
+        PathIdentityKind,
+        ResolvedPathIdentity,
+        platformPathKey,
+        resolveRealPathIdentity;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/video/disc/disc_format.dart';
@@ -20,6 +25,17 @@ typedef DiscUnit = ({String rootPath, bool isDvd});
 /// 盘的比较键（按本机路径同一性）。
 String discUnitKey(DiscUnit unit) =>
     '${unit.isDvd ? 'dvd' : 'bd'}|${platformPathKey(unit.rootPath)}';
+
+/// 盘的真实物理位置比较键（展开符号链接 / 目录链接 / 映射盘，BUG-6384）。
+/// 解析不了时返回 [PathIdentityKind.unresolvable]，删除护栏据此保守不删。
+Future<ResolvedPathIdentity> resolveDiscUnitRealKey(DiscUnit unit) async {
+  final ResolvedPathIdentity id = await resolveRealPathIdentity(unit.rootPath);
+  if (id.kind != PathIdentityKind.resolved || id.key == null) return id;
+  return (
+    kind: PathIdentityKind.resolved,
+    key: '${unit.isDvd ? 'dvd' : 'bd'}|${id.key}',
+  );
+}
 
 /// 原盘标题成员路径 [memberPath] 所在的盘；不是原盘标题返回 null。
 DiscUnit? discUnitForMemberPath(String memberPath) {
