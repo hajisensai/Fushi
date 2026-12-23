@@ -113,7 +113,8 @@ void main() {
       final AggregateSnapshot out = AggregateSnapshot.fromJson(pushed);
       expect(
         out.webHistory.map((WebHistoryRecord r) => r.url).toSet(),
-        <String>{_localVisit.url, _remoteVisit.url},
+        <String>{_localVisit.url},
+        reason: '只推 host 缺的',
       );
       expect(await _historyUrls(db), <String>{
         _localVisit.url,

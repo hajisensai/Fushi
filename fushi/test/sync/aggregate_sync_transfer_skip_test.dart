@@ -249,34 +249,6 @@ void main() {
 
       expect(await pushesAfterSync(db, const AggregateSnapshot().toJson()), 1);
     });
-
-    test('指纹区分内容、不区分顺序', () {
-      final String a = AggregateSyncService.unorderedSnapshotFingerprint(
-        <String, Object?>{
-          'l': <Object?>[1, 2],
-          'v': 1,
-        },
-      );
-      final String reordered =
-          AggregateSyncService.unorderedSnapshotFingerprint(<String, Object?>{
-            'v': 1,
-            'l': <Object?>[2, 1],
-          });
-      final String changed = AggregateSyncService.unorderedSnapshotFingerprint(
-        <String, Object?>{
-          'l': <Object?>[1, 3],
-          'v': 1,
-        },
-      );
-      final String duplicated =
-          AggregateSyncService.unorderedSnapshotFingerprint(<String, Object?>{
-            'l': <Object?>[1, 1, 2],
-            'v': 1,
-          });
-      expect(reordered, a);
-      expect(changed, isNot(a));
-      expect(duplicated, isNot(a));
-    });
   });
 
   test('WebDAV PROPFIND 解析出 getetag，缺失或为空时是 null', () {

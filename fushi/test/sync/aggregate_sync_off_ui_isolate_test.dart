@@ -94,7 +94,8 @@ void main() {
     final AggregateSnapshot sent = decodeAggregateWireSnapshot(pushed.single)!;
     expect(
       sent.miningStats.map((MiningRecord r) => r.dateKey).toSet(),
-      <String>{'2026-10-01', '2026-10-02'},
+      <String>{'2026-10-01'},
+      reason: '只推 host 缺的',
     );
   });
 
@@ -443,7 +444,7 @@ void main() {
     expect((await db.getMiningStatisticsBySource('book')).single.count, 8);
   });
 
-  test('planFold 与直接组合 merge / localDelta / 指纹逐项一致', () {
+  test('planLiveFold 与直接组合 merge / localDelta 一致，上行只含 host 缺的行', () {
     const AggregateSnapshot local = AggregateSnapshot(
       miningStats: <MiningRecord>[
         MiningRecord(sourceType: 'book', dateKey: '2026-10-01', count: 2),
@@ -457,33 +458,29 @@ void main() {
         MiningRecord(sourceType: 'video', dateKey: '2026-10-02', count: 1),
       ],
     );
-    final AggregateFoldPlan plan = AggregateSyncService.planFold(
+    final AggregateFoldPlan plan = AggregateSyncService.planLiveFold(
       local: local,
-      peerJsons: <Object?>[remote.toJson()],
+      remoteBody: encodeAggregateWireJson(remote.toJson()),
       stats: true,
       favorites: true,
       webHistory: false,
-      fingerprintPeer: true,
     );
     expect(
       plan.merged.toJson(),
       AggregateSyncService.mergeSnapshots(local, remote).toJson(),
     );
     expect(plan.applyNeeded, isTrue);
+    expect(plan.peer.toJson(), remote.toJson());
     expect(
-      plan.peerFingerprint,
-      AggregateSyncService.unorderedSnapshotFingerprint(remote.toJson()),
+      AggregateSyncService.pushDelta(plan.peer, plan.merged)!.toJson(),
+      const AggregateSnapshot(
+        miningStats: <MiningRecord>[
+          MiningRecord(sourceType: 'book', dateKey: '2026-09-30', count: 1),
+        ],
+      ).toJson(),
     );
-    final Uint8List? body = AggregateSyncService.liveOutgoingIfChanged(
-      plan.merged,
-      plan.peerFingerprint!,
-    );
-    expect(decodeAggregateWireJson(body!), plan.merged.toJson());
-    // 合并结果与 host 内容相同（不计顺序）就不 PUT。
-    expect(
-      AggregateSyncService.liveOutgoingIfChanged(remote, plan.peerFingerprint!),
-      isNull,
-    );
+    // host 什么都不缺就不 PUT。
+    expect(AggregateSyncService.pushDelta(plan.peer, remote), isNull);
   });
 
   test('planLiveFold：坏 JSON 抛 FormatException、非 object 当空快照', () {

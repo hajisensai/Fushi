@@ -172,10 +172,13 @@ void main() {
       );
 
       final AggregateSnapshot outgoing = AggregateSnapshot.fromJson(pushedJson);
+      expect(outgoing.readingStats, isEmpty, reason: 'host 已经有的行不再推回去');
       expect(
-        outgoing.readingStats.map((ReadingStatRecord r) => r.title),
+        (await db.getAllReadingStatistics()).map(
+          (ReadingStatisticRow r) => r.title,
+        ),
         contains('Peer Book'),
-        reason: '统计仍许可，必须照常共享',
+        reason: '统计仍许可，host 的照常落地',
       );
       expect(
         outgoing.miningStats.map((MiningRecord r) => r.dateKey),
@@ -218,8 +221,15 @@ void main() {
       expect(outgoing.lookupMiningCounters, isEmpty);
       expect(
         outgoing.favoriteWords.map((FavoriteWordRecord r) => r.expression),
+        <String>['localword'],
+        reason: '收藏仍许可，只推 host 缺的',
+      );
+      expect(
+        (await db.getAllFavoriteWords()).map(
+          (FavoriteWordRow r) => r.expression,
+        ),
         containsAll(<String>['peerword', 'localword']),
-        reason: '收藏仍许可，必须照常共享',
+        reason: '收藏仍许可，host 的照常落地',
       );
 
       // 下行：对端的阅读统计不得被折进本地库。

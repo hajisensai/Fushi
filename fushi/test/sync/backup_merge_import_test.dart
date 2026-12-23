@@ -189,10 +189,11 @@ void main() {
         format: BookFormat.epub.dbValue,
       );
       // 迁移自旧库的未区分行（format=''）也是普通一桶，照常并入。
-      await src.addUnattributedHourlyReadingTime(
+      await src.setReadingHourlyLog(
         dateKey: '2026-01-01',
         hour: 10,
-        deltaMs: 5000,
+        readingTimeMs: 5000,
+        format: '',
       );
       await src.setVideoHourlyLog(
         dateKey: '2026-01-01',

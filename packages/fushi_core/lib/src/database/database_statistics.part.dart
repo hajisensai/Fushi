@@ -124,6 +124,64 @@ mixin _FushiDbStatistics
         ),
       );
 
+  /// 同步落地：把一批 (title, dateKey) 逐列抬到 `max(已存, 给定)`，只增不减、幂等。
+  ///
+  /// 现值在同一事务里一次读齐、变化的行一次 [batch] 写回：判定与写入之间本机写不进来，
+  /// 所以调用方先前算好的合并值即便已经陈旧，也盖不掉这期间本机刚记下的更大值。
+  /// `pagesRead` 同 [setReadingStatistic] 不动。
+  Future<void> raiseReadingStatistics(
+    Iterable<ReadingStatisticsCompanion> stats,
+  ) => transaction(() async {
+    final List<ReadingStatisticsCompanion> inputs = stats.toList();
+    if (inputs.isEmpty) return;
+    final Map<(String, String), (int, int, int)> held =
+        <(String, String), (int, int, int)>{
+          for (final ReadingStatisticRow r in await getAllReadingStatistics())
+            (r.title, r.dateKey): (
+              r.charactersRead,
+              r.readingTimeMs,
+              r.lastStatisticModified,
+            ),
+        };
+    final Set<(String, String)> changed = <(String, String)>{};
+    for (final ReadingStatisticsCompanion s in inputs) {
+      final (String, String) key = (s.title.value, s.dateKey.value);
+      final (int, int, int)? old = held[key];
+      final (int, int, int) next = (
+        max(old?.$1 ?? 0, s.charactersRead.value),
+        max(old?.$2 ?? 0, s.readingTimeMs.value),
+        max(old?.$3 ?? 0, s.lastStatisticModified.value),
+      );
+      if (next == old) continue;
+      held[key] = next;
+      changed.add(key);
+    }
+    if (changed.isEmpty) return;
+    await batch((Batch b) {
+      for (final (String, String) key in changed) {
+        final (int chars, int ms, int modified) = held[key]!;
+        b.insert(
+          readingStatistics,
+          ReadingStatisticsCompanion.insert(
+            title: key.$1,
+            dateKey: key.$2,
+            charactersRead: chars,
+            readingTimeMs: ms,
+            lastStatisticModified: modified,
+          ),
+          onConflict: DoUpdate<$ReadingStatisticsTable, ReadingStatisticRow>(
+            (_) => ReadingStatisticsCompanion(
+              charactersRead: Value(chars),
+              readingTimeMs: Value(ms),
+              lastStatisticModified: Value(modified),
+            ),
+            target: [readingStatistics.title, readingStatistics.dateKey],
+          ),
+        );
+      }
+    });
+  });
+
   /// 全部逐日阅读统计行；[fromDateKey] 非 null 时只取统计日 ≥ 它的行。
   Future<List<ReadingStatisticRow>> getAllReadingStatistics({
     String? fromDateKey,
@@ -166,52 +224,74 @@ mixin _FushiDbStatistics
   }
 
   // ── reading hourly logs ─────────────────────────────────────────
-  /// 云聚合同步专用：把旧端（不带 format 的 wire 快照）贡献的、无法归因到任何
-  /// 写入面的逐时差额累加进 `''`（未区分）桶。普通写入面一律走带 [BookFormat]
-  /// 的 [addHourlyReadingTime]，不得用本方法制造新的未区分数据。
-  Future<void> addUnattributedHourlyReadingTime({
-    required String dateKey,
-    required int hour,
-    required int deltaMs,
-  }) => _addHourlyReadingTimeRaw(
-    dateKey: dateKey,
-    hour: hour,
-    deltaMs: deltaMs,
-    format: '',
-  );
-
-  Future<void> _addHourlyReadingTimeRaw({
-    required String dateKey,
-    required int hour,
-    required int deltaMs,
-    required String format,
+  /// 聚合同步落地阅读小时桶，只增不减、幂等；现值在同一事务里一次读齐、变化的桶一次
+  /// [batch] 写回（理由同 [raiseReadingStatistics]）。两步顺序有意：
+  ///
+  /// ① [buckets]：按写入面拆分的桶，逐桶抬到 `max(已存, 给定)`。`format` 收裸串而非
+  ///    [BookFormat]：wire 快照可能来自带未来新格式值的新版本端，逐字节保存、不折叠成
+  ///    已知枚举。
+  /// ② [totals]：某小时不分写入面的总量（旧端快照只有它）。超出本机该小时全部桶之和的
+  ///    部分无法归因到任何写入面，累加进 `''`（未区分）桶。sum_f MAX_d ≥ MAX_d sum_f，
+  ///    全新端环境差额恒 ≤ 0（绝不虚增）；重复应用同一快照差额为 0。
+  Future<void> raiseReadingHourlyLogs({
+    Iterable<({String dateKey, int hour, String format, int readingTimeMs})>
+        buckets =
+        const <
+          ({String dateKey, int hour, String format, int readingTimeMs})
+        >[],
+    Iterable<({String dateKey, int hour, int readingTimeMs})> totals =
+        const <({String dateKey, int hour, int readingTimeMs})>[],
   }) => transaction(() async {
-    final existing =
-        await (select(readingHourlyLogs)..where(
-              (t) =>
-                  t.dateKey.equals(dateKey) &
-                  t.hour.equals(hour) &
-                  t.format.equals(format),
-            ))
-            .getSingleOrNull();
-    if (existing != null) {
-      await (update(
-        readingHourlyLogs,
-      )..where((t) => t.id.equals(existing.id))).write(
-        ReadingHourlyLogsCompanion(
-          readingTimeMs: Value(existing.readingTimeMs + deltaMs),
-        ),
-      );
-    } else {
-      await into(readingHourlyLogs).insert(
-        ReadingHourlyLogsCompanion.insert(
-          dateKey: dateKey,
-          hour: hour,
-          readingTimeMs: deltaMs,
-          format: Value(format),
-        ),
-      );
+    if (buckets.isEmpty && totals.isEmpty) return;
+    final Map<(String, int, String), int> held = <(String, int, String), int>{};
+    final Map<(String, int), int> sums = <(String, int), int>{};
+    for (final ReadingHourlyLogRow r in await getAllReadingHourlyLogs()) {
+      held[(r.dateKey, r.hour, r.format)] = r.readingTimeMs;
+      final (String, int) slot = (r.dateKey, r.hour);
+      sums[slot] = (sums[slot] ?? 0) + r.readingTimeMs;
     }
+    final Set<(String, int, String)> changed = <(String, int, String)>{};
+    void raise((String, int, String) key, int value) {
+      final int? old = held[key];
+      if (old != null && value <= old) return;
+      held[key] = value;
+      final (String, int) slot = (key.$1, key.$2);
+      sums[slot] = (sums[slot] ?? 0) + value - (old ?? 0);
+      changed.add(key);
+    }
+
+    for (final b in buckets) {
+      raise((b.dateKey, b.hour, b.format), b.readingTimeMs);
+    }
+    for (final t in totals) {
+      final int deficit = t.readingTimeMs - (sums[(t.dateKey, t.hour)] ?? 0);
+      if (deficit <= 0) continue;
+      final (String, int, String) key = (t.dateKey, t.hour, '');
+      raise(key, (held[key] ?? 0) + deficit);
+    }
+    if (changed.isEmpty) return;
+    await batch((Batch b) {
+      for (final (String, int, String) key in changed) {
+        final int value = held[key]!;
+        b.insert(
+          readingHourlyLogs,
+          ReadingHourlyLogsCompanion.insert(
+            dateKey: key.$1,
+            hour: key.$2,
+            readingTimeMs: value,
+            format: Value(key.$3),
+          ),
+          onConflict: DoUpdate<$ReadingHourlyLogsTable, ReadingHourlyLogRow>(
+            (_) => ReadingHourlyLogsCompanion(readingTimeMs: Value(value)),
+            target: [
+              readingHourlyLogs.dateKey,
+              readingHourlyLogs.hour,
+              readingHourlyLogs.format,
+            ],
+          ),
+        );
+      }
+    });
   });
 
   Future<List<ReadingHourlyLogRow>> getHourlyLogsForDate(String dateKey) =>
@@ -232,30 +312,21 @@ mixin _FushiDbStatistics
     return q.get();
   }
 
-  /// OVERWRITE 语义：把 (dateKey, hour, format) 桶设为绝对值 [readingTimeMs]。
-  /// 云聚合合并已在 Dart 侧算好 MAX，这里直接落绝对值（对照
-  /// [addHourlyReadingTime] 的累加）。[format] 收裸串而非 [BookFormat]：wire 快照
-  /// 可能来自带未来新格式值的新版本端，本方法逐字节保存、不得折叠成已知枚举。
+  /// [raiseReadingHourlyLogs] 的单桶形态。
   Future<void> setReadingHourlyLog({
     required String dateKey,
     required int hour,
     required int readingTimeMs,
     required String format,
-  }) => into(readingHourlyLogs).insert(
-    ReadingHourlyLogsCompanion.insert(
-      dateKey: dateKey,
-      hour: hour,
-      readingTimeMs: readingTimeMs,
-      format: Value(format),
-    ),
-    onConflict: DoUpdate(
-      (_) => ReadingHourlyLogsCompanion(readingTimeMs: Value(readingTimeMs)),
-      target: [
-        readingHourlyLogs.dateKey,
-        readingHourlyLogs.hour,
-        readingHourlyLogs.format,
-      ],
-    ),
+  }) => raiseReadingHourlyLogs(
+    buckets: [
+      (
+        dateKey: dateKey,
+        hour: hour,
+        format: format,
+        readingTimeMs: readingTimeMs,
+      ),
+    ],
   );
 
   // ── video watch statistics ──────────────────────────────────────
@@ -734,25 +805,68 @@ mixin _FushiDbStatistics
     required int deletedAt,
     int? profileId,
     int? nowMs,
+  }) => transaction(
+    () async => applyStudySegmentTombstones(<StudySegmentTombstonesCompanion>[
+      _studySegmentTombstoneRow(
+        profileId ?? await resolveActiveProfileId(),
+        mediaKind,
+        mediaKey,
+        deletedAt,
+      ),
+    ], nowMs: nowMs),
+  );
+
+  /// [applyStudySegmentTombstone] 的批量形态（[tombstones] 须带 profileId）：已存碑一次
+  /// 读齐，抬戳与删段走一次 [batch]。收藏 / 段有任何变化时整族碑都会重放一遍，逐块
+  /// 「写碑 → 读回 → 删段」是每块三次往返。
+  ///
+  /// 按碑实际存着的删除戳压段：对端的毒戳碑没压过已存碑时不多删，落地时也已截过，不会把
+  /// 删除之后才开始的段一并删掉。
+  Future<void> applyStudySegmentTombstones(
+    Iterable<StudySegmentTombstonesCompanion> tombstones, {
+    int? nowMs,
   }) => transaction(() async {
-    final int scope = profileId ?? await resolveActiveProfileId();
-    // 按碑实际存着的删除戳压段：对端的毒戳碑没压过已存碑时不多删，落地时也已截过，
-    // 不会把删除之后才开始的段一并删掉。
-    final int landed = await upsertStudySegmentTombstone(
-      mediaKind: mediaKind,
-      mediaKey: mediaKey,
-      deletedAt: deletedAt,
-      profileId: scope,
-      nowMs: nowMs,
-    );
-    await (delete(studySegments)..where(
-          (t) =>
-              t.profileId.equals(scope) &
-              t.mediaKind.equals(mediaKind) &
-              t.mediaKey.equals(mediaKey) &
-              t.startAt.isSmallerThanValue(landed),
-        ))
-        .go();
+    final List<StudySegmentTombstonesCompanion> inputs = tombstones.toList();
+    if (inputs.isEmpty) return;
+    final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    final Map<(int, String, String), int> stored = <(int, String, String), int>{
+      for (final StudySegmentTombstoneRow t
+          in await getStudySegmentTombstones())
+        (t.profileId, t.mediaKind, t.mediaKey): t.deletedAt,
+    };
+    await batch((Batch b) {
+      for (final StudySegmentTombstonesCompanion t in inputs) {
+        final int profileId = t.profileId.value;
+        final String mediaKind = t.mediaKind.value;
+        final String mediaKey = t.mediaKey.value;
+        final (int, String, String) key = (profileId, mediaKind, mediaKey);
+        final int? held = stored[key];
+        final int landed;
+        if (held == null ||
+            syncStampNewer(t.deletedAt.value, held, nowMs: now)) {
+          landed = capFutureSyncStamp(t.deletedAt.value, nowMs: now);
+          stored[key] = landed;
+          b.insert(
+            studySegmentTombstones,
+            _studySegmentTombstoneRow(profileId, mediaKind, mediaKey, landed),
+            onConflict: _studySegmentTombstoneRaise(
+              t.deletedAt.value,
+              nowMs: now,
+            ),
+          );
+        } else {
+          landed = held;
+        }
+        b.deleteWhere(
+          studySegments,
+          ($StudySegmentsTable s) =>
+              s.profileId.equals(profileId) &
+              s.mediaKind.equals(mediaKind) &
+              s.mediaKey.equals(mediaKey) &
+              s.startAt.isSmallerThanValue(landed),
+        );
+      }
+    });
   });
 
   // deleteStudySegmentsForMedia / clearStudySegments 住 _FushiDbContentMisc
@@ -1317,70 +1431,76 @@ mixin _FushiDbStatistics
     return controller.stream;
   }
 
-  /// OVERWRITE 语义：把 (title, dateKey) 桶设为绝对值（对照 [setReadingStatistic]，
-  /// 供云聚合合并写回；[addVideoWatchStatistic] 是累加，云合并禁用会重复计数）。
+  /// [raiseVideoWatchStatistics] 的单桶形态。
   Future<void> setVideoWatchStatistic(VideoWatchStatisticsCompanion stat) =>
-      transaction(() async {
-        // v39：本地行按 bookUid 键控，但互通聚合线协议仍是 title 粒度。OVERWRITE
-        // 语义 =「删该 (title,dateKey) 全部行（含 per-uid 行）→ 写单一 NULL-uid
-        // 权威行」——沿用旧“每 (title,date) 一行”语义、避免与 per-uid 行叠加双计；
-        // 代价是启用互通统计同步的库该日行退化回 title 粒度（协议升级 per-uid 前
-        // 的已知限制，见 UI v2 计划文档）。
-        //
-        // v76（review3-5，与 setLookupCount 的 review-5 守卫同律）：wire 值不超过
-        // 本地全部行之和 → 完全 no-op。物化端按 title 求和上行（_foldVideoStatRows）
-        // 后，sync 自回声恒等 → 不塌缩，per-uid 行不再被每轮同步周期性抹掉（塌缩
-        // 还会顺带毁掉按 bookUid 收历史 title 的删除墓碑考古）。塌缩只发生在 wire
-        // 真知道更多时。
-        final List<VideoWatchStatisticRow> rows =
-            await (select(videoWatchStatistics)..where(
-                  (t) =>
-                      t.title.equals(stat.title.value) &
-                      t.dateKey.equals(stat.dateKey.value),
-                ))
-                .get();
-        int sumChars = 0, sumMs = 0;
-        for (final VideoWatchStatisticRow r in rows) {
-          sumChars += r.subtitleChars;
-          sumMs += r.watchTimeMs;
-        }
-        final int wireChars = stat.subtitleChars.present
-            ? stat.subtitleChars.value
-            : 0;
-        final int wireMs = stat.watchTimeMs.present
-            ? stat.watchTimeMs.value
-            : 0;
-        if (rows.isNotEmpty && wireChars <= sumChars && wireMs <= sumMs) {
-          return;
-        }
-        // 塌缩时逐列取 max(wire, 本地和)（review4-2）：守卫是两列 AND，单列超出
-        // 就整体塌缩——若照抄 wire 值，另一列在「物化→往返→应用」窗口里的本地
-        // 新增（还没上过行）会被砍掉，违反 MAX-union 单调。lastModified 同取 max。
-        int maxLastModified = stat.lastModified.present
-            ? stat.lastModified.value
-            : 0;
-        for (final VideoWatchStatisticRow r in rows) {
-          if (r.lastModified > maxLastModified) {
-            maxLastModified = r.lastModified;
-          }
-        }
-        await (delete(videoWatchStatistics)..where(
-              (t) =>
-                  t.title.equals(stat.title.value) &
-                  t.dateKey.equals(stat.dateKey.value),
-            ))
-            .go();
-        await into(videoWatchStatistics).insert(
-          VideoWatchStatisticsCompanion.insert(
-            title: stat.title.value,
-            bookUid: stat.bookUid,
-            dateKey: stat.dateKey.value,
-            subtitleChars: wireChars > sumChars ? wireChars : sumChars,
-            watchTimeMs: wireMs > sumMs ? wireMs : sumMs,
-            lastModified: maxLastModified,
-          ),
+      raiseVideoWatchStatistics(<VideoWatchStatisticsCompanion>[stat]);
+
+  /// 聚合同步落地视频观看桶（(title, dateKey) 粒度；[addVideoWatchStatistic] 是累加，
+  /// 聚合合并禁用会重复计数）。现值在同一事务里一次读齐、变化的桶一次 [batch] 写回。
+  ///
+  /// v39：本地行按 bookUid 键控，但互通聚合线协议仍是 title 粒度。wire 真知道更多时
+  /// 「删该 (title,dateKey) 全部行（含 per-uid 行）→ 写单一 NULL-uid 权威行」——避免与
+  /// per-uid 行叠加双计；代价是启用互通统计同步的库该日行退化回 title 粒度（协议升级
+  /// per-uid 前的已知限制，见 UI v2 计划文档）。
+  ///
+  /// v76（review3-5，与 [raiseLookupMiningCounters] 的 review-5 守卫同律）：wire 值不
+  /// 超过本地全部行之和 → 完全 no-op。物化端按 title 求和上行（_foldVideoStatRows）后，
+  /// sync 自回声恒等 → 不塌缩，per-uid 行不再被每轮同步周期性抹掉（塌缩还会顺带毁掉按
+  /// bookUid 收历史 title 的删除墓碑考古）。塌缩只发生在 wire 真知道更多时。
+  ///
+  /// 塌缩时逐列取 max(wire, 本地和)（review4-2）：守卫是两列 AND，单列超出就整体塌缩
+  /// ——若照抄 wire 值，另一列在「物化→往返→应用」窗口里的本地新增（还没上过行）会被
+  /// 砍掉，违反 MAX-union 单调。lastModified 同取 max。
+  Future<void> raiseVideoWatchStatistics(
+    Iterable<VideoWatchStatisticsCompanion> stats,
+  ) => transaction(() async {
+    final List<VideoWatchStatisticsCompanion> inputs = stats.toList();
+    if (inputs.isEmpty) return;
+    final Map<(String, String), (int, int, int)> sums =
+        <(String, String), (int, int, int)>{};
+    for (final VideoWatchStatisticRow r in await getAllVideoWatchStatistics()) {
+      final (String, String) key = (r.title, r.dateKey);
+      final (int chars, int ms, int modified) = sums[key] ?? (0, 0, 0);
+      sums[key] = (
+        chars + r.subtitleChars,
+        ms + r.watchTimeMs,
+        max(modified, r.lastModified),
+      );
+    }
+    final Map<(String, String), VideoWatchStatisticsCompanion> writes =
+        <(String, String), VideoWatchStatisticsCompanion>{};
+    for (final VideoWatchStatisticsCompanion s in inputs) {
+      final (String, String) key = (s.title.value, s.dateKey.value);
+      final int wireChars = s.subtitleChars.present ? s.subtitleChars.value : 0;
+      final int wireMs = s.watchTimeMs.present ? s.watchTimeMs.value : 0;
+      final (int, int, int)? held = sums[key];
+      if (held != null && wireChars <= held.$1 && wireMs <= held.$2) continue;
+      final (int chars, int ms, int modified) = sums[key] = (
+        max(wireChars, held?.$1 ?? 0),
+        max(wireMs, held?.$2 ?? 0),
+        max(s.lastModified.present ? s.lastModified.value : 0, held?.$3 ?? 0),
+      );
+      writes[key] = VideoWatchStatisticsCompanion.insert(
+        title: key.$1,
+        bookUid: s.bookUid,
+        dateKey: key.$2,
+        subtitleChars: chars,
+        watchTimeMs: ms,
+        lastModified: modified,
+      );
+    }
+    if (writes.isEmpty) return;
+    await batch((Batch b) {
+      writes.forEach(((String, String) key, VideoWatchStatisticsCompanion row) {
+        b.deleteWhere(
+          videoWatchStatistics,
+          ($VideoWatchStatisticsTable t) =>
+              t.title.equals(key.$1) & t.dateKey.equals(key.$2),
         );
+        b.insert(videoWatchStatistics, row);
       });
+    });
+  });
 
   // ── video hourly logs ───────────────────────────────────────────
   Future<List<VideoHourlyLogRow>> getVideoHourlyLogsForDate(String dateKey) =>
@@ -1397,23 +1517,51 @@ mixin _FushiDbStatistics
     return q.get();
   }
 
-  /// OVERWRITE 语义：把 (dateKey, hour) 桶设为绝对值 [watchTimeMs]（对照
-  /// [addVideoHourlyWatchTime] 的累加）。云聚合合并已在 Dart 侧算好 MAX。
+  /// 聚合同步落地视频小时桶：逐桶抬到 `max(已存, 给定)`（理由同 [raiseReadingStatistics]）。
+  Future<void> raiseVideoHourlyLogs(
+    Iterable<({String dateKey, int hour, int watchTimeMs})> buckets,
+  ) => transaction(() async {
+    if (buckets.isEmpty) return;
+    final Map<(String, int), int> held = <(String, int), int>{
+      for (final VideoHourlyLogRow r in await getAllVideoHourlyLogs())
+        (r.dateKey, r.hour): r.watchTimeMs,
+    };
+    final Set<(String, int)> changed = <(String, int)>{};
+    for (final b in buckets) {
+      final (String, int) key = (b.dateKey, b.hour);
+      final int? old = held[key];
+      if (old != null && b.watchTimeMs <= old) continue;
+      held[key] = b.watchTimeMs;
+      changed.add(key);
+    }
+    if (changed.isEmpty) return;
+    await batch((Batch b) {
+      for (final (String, int) key in changed) {
+        final int value = held[key]!;
+        b.insert(
+          videoHourlyLogs,
+          VideoHourlyLogsCompanion.insert(
+            dateKey: key.$1,
+            hour: key.$2,
+            watchTimeMs: value,
+          ),
+          onConflict: DoUpdate<$VideoHourlyLogsTable, VideoHourlyLogRow>(
+            (_) => VideoHourlyLogsCompanion(watchTimeMs: Value(value)),
+            target: [videoHourlyLogs.dateKey, videoHourlyLogs.hour],
+          ),
+        );
+      }
+    });
+  });
+
+  /// [raiseVideoHourlyLogs] 的单桶形态。
   Future<void> setVideoHourlyLog({
     required String dateKey,
     required int hour,
     required int watchTimeMs,
-  }) => into(videoHourlyLogs).insert(
-    VideoHourlyLogsCompanion.insert(
-      dateKey: dateKey,
-      hour: hour,
-      watchTimeMs: watchTimeMs,
-    ),
-    onConflict: DoUpdate(
-      (_) => VideoHourlyLogsCompanion(watchTimeMs: Value(watchTimeMs)),
-      target: [videoHourlyLogs.dateKey, videoHourlyLogs.hour],
-    ),
-  );
+  }) => raiseVideoHourlyLogs([
+    (dateKey: dateKey, hour: hour, watchTimeMs: watchTimeMs),
+  ]);
 
   // ── favorite words ──────────────────────────────────────────────
   /// 收藏一个词条（幂等：(expression, reading, sourceType) 已存在则跳过）。
@@ -1432,27 +1580,12 @@ mixin _FushiDbStatistics
     int? normCharLength,
     String? primarySubtitle,
     String? secondarySubtitle,
-  }) => transaction(() async {
-    final existing =
-        await (select(favoriteWords)..where(
-              (t) =>
-                  t.expression.equals(expression) &
-                  t.reading.equals(reading) &
-                  t.sourceType.equals(sourceType),
-            ))
-            .getSingleOrNull();
-    if (existing != null) return false;
-    // 删除传播：重新收藏同 (expression,reading,sourceType) → 清其 sync 删除墓碑，
-    // 防「取消了又收藏、墓碑还在」被 aggregate 抑制或跨端误删（范式仿插书清碑）。
-    await clearSyncDeletionTombstone(
-      SyncTombstoneKind.favoriteword.dbValue,
-      FushiDatabase.favoriteWordItemKey(expression, reading, sourceType),
-    );
+  }) async {
     // TODO-1252：[bookKey] / [title] 记「首次收藏归属书」——收藏时若在阅读器 / 视频
     // 页有书上下文则传入，供 per-book/video tile 聚合；无书来源保持 null / ''（只进
     // 汇总）。uniqueKey 仍 {expression, reading, sourceType} 全局去重，归属标签是新增
     // 旁路信息，不改去重 / 汇总 / 同步语义。
-    await into(favoriteWords).insert(
+    final int added = await addFavoriteWords(<FavoriteWordsCompanion>[
       FavoriteWordsCompanion.insert(
         expression: expression,
         reading: Value(reading),
@@ -1479,9 +1612,65 @@ mixin _FushiDbStatistics
         dateKey: dateKey,
         createdAt: DateTime.now().millisecondsSinceEpoch,
       ),
-    );
-    return true;
-  });
+    ]);
+    return added > 0;
+  }
+
+  /// [addFavoriteWord] 的批量形态（聚合同步落地对端收藏）：已收藏过的跳过，其余一次
+  /// [batch] 清墓碑 + 插入。返回新增条数。
+  Future<int> addFavoriteWords(Iterable<FavoriteWordsCompanion> words) =>
+      transaction(() async {
+        final Map<(String, String, String), FavoriteWordsCompanion> wanted =
+            <(String, String, String), FavoriteWordsCompanion>{};
+        for (final FavoriteWordsCompanion w in words) {
+          wanted.putIfAbsent((
+            w.expression.value,
+            w.reading.present ? w.reading.value : '',
+            w.sourceType.value,
+          ), () => w);
+        }
+        if (wanted.isEmpty) return 0;
+        for (final TypedResult r
+            in await (selectOnly(favoriteWords)
+                  ..addColumns(<Expression<Object>>[
+                    favoriteWords.expression,
+                    favoriteWords.reading,
+                    favoriteWords.sourceType,
+                  ])
+                  ..where(
+                    favoriteWords.expression.isInKeys(<String>{
+                      for (final (String, String, String) key in wanted.keys)
+                        key.$1,
+                    }),
+                  ))
+                .get()) {
+          wanted.remove((
+            r.read(favoriteWords.expression)!,
+            r.read(favoriteWords.reading)!,
+            r.read(favoriteWords.sourceType)!,
+          ));
+        }
+        if (wanted.isEmpty) return 0;
+        await batch((Batch b) {
+          wanted.forEach((
+            (String, String, String) key,
+            FavoriteWordsCompanion row,
+          ) {
+            // 删除传播：重新收藏同 (expression,reading,sourceType) → 清其 sync 删除墓碑，
+            // 防「取消了又收藏、墓碑还在」被 aggregate 抑制或跨端误删（范式仿插书清碑）。
+            b.deleteWhere(
+              syncDeletionTombstones,
+              ($SyncDeletionTombstonesTable t) =>
+                  t.mediaType.equals(SyncTombstoneKind.favoriteword.dbValue) &
+                  t.itemKey.equals(
+                    FushiDatabase.favoriteWordItemKey(key.$1, key.$2, key.$3),
+                  ),
+            );
+            b.insert(favoriteWords, row);
+          });
+        });
+        return wanted.length;
+      });
 
   /// 取消收藏（按 (expression, reading, sourceType) 删除）。返回删除的行数。
   ///
@@ -1598,27 +1787,45 @@ mixin _FushiDbStatistics
     required String sourceType,
     required String dateKey,
     required int count,
-  }) => transaction(() async {
-    final existing =
-        await (select(miningStatistics)..where(
-              (t) =>
-                  t.sourceType.equals(sourceType) & t.dateKey.equals(dateKey),
-            ))
-            .getSingleOrNull();
-    if (existing != null) {
-      if (count > existing.count) {
-        await (update(miningStatistics)..where((t) => t.id.equals(existing.id)))
-            .write(MiningStatisticsCompanion(count: Value(count)));
-      }
-    } else {
-      await into(miningStatistics).insert(
-        MiningStatisticsCompanion.insert(
-          sourceType: sourceType,
-          dateKey: dateKey,
-          count: Value(count),
-        ),
-      );
+  }) => raiseMiningCounts([
+    (sourceType: sourceType, dateKey: dateKey, count: count),
+  ]);
+
+  /// [setMiningCount] 的批量形态：现值在同一事务里一次读齐、变化的桶一次 [batch] 写回。
+  Future<void> raiseMiningCounts(
+    Iterable<({String sourceType, String dateKey, int count})> counts,
+  ) => transaction(() async {
+    if (counts.isEmpty) return;
+    final Map<(String, String), int> held = <(String, String), int>{
+      for (final MiningStatisticRow r in await getAllMiningStatistics())
+        (r.sourceType, r.dateKey): r.count,
+    };
+    final Set<(String, String)> changed = <(String, String)>{};
+    for (final c in counts) {
+      final (String, String) key = (c.sourceType, c.dateKey);
+      final int? old = held[key];
+      if (old != null && c.count <= old) continue;
+      held[key] = c.count;
+      changed.add(key);
     }
+    if (changed.isEmpty) return;
+    await batch((Batch b) {
+      for (final (String, String) key in changed) {
+        final int value = held[key]!;
+        b.insert(
+          miningStatistics,
+          MiningStatisticsCompanion.insert(
+            sourceType: key.$1,
+            dateKey: key.$2,
+            count: Value(value),
+          ),
+          onConflict: DoUpdate<$MiningStatisticsTable, MiningStatisticRow>(
+            (_) => MiningStatisticsCompanion(count: Value(value)),
+            target: [miningStatistics.sourceType, miningStatistics.dateKey],
+          ),
+        );
+      }
+    });
   });
 
   /// 取某来源（'book' / 'video'）的全部制卡计数行。统计行读取：生产代码一律经事实面
@@ -1630,7 +1837,7 @@ mixin _FushiDbStatistics
   )..where((t) => t.sourceType.equals(sourceType))).get();
 
   /// 逐行读取全部制卡计数行（所有来源），供云聚合同步 materialize 快照
-  /// （TODO-1056 phase B）。写回用 [setMiningCount]（MAX 语义、幂等）。
+  /// （TODO-1056 phase B）。写回用 [raiseMiningCounts]（MAX 语义、幂等）。
   Future<List<MiningStatisticRow>> getAllMiningStatistics() =>
       select(miningStatistics).get();
 
@@ -1768,145 +1975,143 @@ mixin _FushiDbStatistics
     });
   }
 
-  /// MAX-union 语义（非累加）：把 (title, sourceType, dateKey) 行的 [lookupCount]
-  /// 设为 `max(existing, count)`。为将来备份合并 / 云聚合幂等重导留口（本期 sync
-  /// 不接；与 [setMiningCount] 同范式）。
+  /// [raiseLookupMiningCounters] 只抬查词数的单桶形态。
   Future<void> setLookupCount({
     String? bookKey,
     String title = '',
     required String sourceType,
     required String dateKey,
     required int count,
-  }) => transaction(() async {
-    // v76：wire 协议冻结在 title 粒度（LookupMiningRecord 的合并键不含
-    // bookKey），本地行 v76 起 per-identity 可多行。分支（review-5 /
-    // review3-4 后的现行为，注意与 v76 前**不**逐字节一致）：
-    //  - 无行：落单行（带 wire metadata 身份，peer-only 桶保住身份）；
-    //  - wire 值 ≤ 本地和：完全 no-op（不塌缩，防 sync 自回声周期性抹掉
-    //    per-identity 行）；
-    //  - 单行且身份与 wire 一致：行内抬升，身份保留；
-    //  - 其余（身份错配 / 多行）：塌成单一 '' 权威行——归因不可判，''
-    //    如实标未归因。启用同步的库该日行退化回 title 粒度，与视频统计
-    //    同为已知限制。
-    final rows =
-        await (select(lookupMiningCounters)..where(
-              (t) =>
-                  t.title.equals(title) &
-                  t.sourceType.equals(sourceType) &
-                  t.dateKey.equals(dateKey),
-            ))
-            .get();
-    if (rows.isEmpty) {
-      await into(lookupMiningCounters).insert(
-        LookupMiningCountersCompanion.insert(
-          bookKey: Value(bookKey ?? ''),
-          title: Value(title),
-          sourceType: sourceType,
-          dateKey: dateKey,
-          lookupCount: Value(count),
-        ),
-      );
-      return;
-    }
-    int sumLookup = 0, sumMine = 0;
-    for (final LookupMiningCounterRow r in rows) {
-      sumLookup += r.lookupCount;
-      sumMine += r.mineCount;
-    }
-    // wire 值不超过本地和：MAX-union 无可抬升，**完全 no-op**——否则每轮
-    // sync 应用都会把 per-identity 行塌回 '' 行，v76 的分身份修复被周期性
-    // 回退、tile 数字震荡（review-5）。塌缩只发生在 wire 真的知道更多时。
-    if (count <= sumLookup) return;
-    // 单行且身份与 wire 一致（review3-4）：行内抬升、身份保留。身份错配
-    // （如本地只有 uid-2 行、wire 是混桶 null）不许行内抬——那会把别的视频
-    // 的查词记到 uid-2 头上；走下面的 '' 塌缩，如实标未归因。
-    final String wireIdentity = bookKey ?? '';
-    if (rows.length == 1 && rows.single.bookKey == wireIdentity) {
-      await (update(lookupMiningCounters)
-            ..where((t) => t.id.equals(rows.single.id)))
-          .write(LookupMiningCountersCompanion(lookupCount: Value(count)));
-      return;
-    }
-    await (delete(lookupMiningCounters)..where(
-          (t) =>
-              t.title.equals(title) &
-              t.sourceType.equals(sourceType) &
-              t.dateKey.equals(dateKey),
-        ))
-        .go();
-    await into(lookupMiningCounters).insert(
-      LookupMiningCountersCompanion.insert(
-        bookKey: const Value(''),
-        title: Value(title),
-        sourceType: sourceType,
-        dateKey: dateKey,
-        lookupCount: Value(count),
-        mineCount: Value(sumMine),
-      ),
-    );
-  });
+  }) => raiseLookupMiningCounters([
+    (
+      bookKey: bookKey,
+      title: title,
+      sourceType: sourceType,
+      dateKey: dateKey,
+      lookupCount: count,
+      mineCount: 0,
+    ),
+  ]);
 
-  /// MAX-union 语义（非累加）：把 (title, sourceType, dateKey) 行的 [mineCount]
-  /// 设为 `max(existing, count)`。备份合并 / 云聚合幂等留口（本期 sync 不接）。
+  /// [raiseLookupMiningCounters] 只抬制卡数的单桶形态。
   Future<void> setMineCountPerBook({
     String? bookKey,
     String title = '',
     required String sourceType,
     required String dateKey,
     required int count,
-  }) => transaction(() async {
-    // v76：三分支与 [setLookupCount] 对称，注释见彼处。
-    final rows =
-        await (select(lookupMiningCounters)..where(
-              (t) =>
-                  t.title.equals(title) &
-                  t.sourceType.equals(sourceType) &
-                  t.dateKey.equals(dateKey),
-            ))
-            .get();
-    if (rows.isEmpty) {
-      await into(lookupMiningCounters).insert(
-        LookupMiningCountersCompanion.insert(
-          bookKey: Value(bookKey ?? ''),
-          title: Value(title),
-          sourceType: sourceType,
-          dateKey: dateKey,
-          mineCount: Value(count),
-        ),
+  }) => raiseLookupMiningCounters([
+    (
+      bookKey: bookKey,
+      title: title,
+      sourceType: sourceType,
+      dateKey: dateKey,
+      lookupCount: 0,
+      mineCount: count,
+    ),
+  ]);
+
+  /// 聚合同步落地查词 / 制卡计数：把 (title, sourceType, dateKey) 桶的两列各自抬到
+  /// `max(本地和, 给定)`（MAX-union，非累加；幂等）。现值在同一事务里一次读齐、变化的
+  /// 桶一次 [batch] 写回。
+  ///
+  /// v76：wire 协议冻结在 title 粒度（合并键不含 bookKey），本地行 v76 起 per-identity
+  /// 可多行。逐桶分支（review-5 / review3-4）：
+  ///  - 无行：落单行（带 wire metadata 身份，peer-only 桶保住身份）；
+  ///  - 两列都不超过本地和：完全 no-op（不塌缩，防 sync 自回声周期性把 per-identity 行
+  ///    抹回 `''` 行、tile 数字震荡）；
+  ///  - 单行且身份与 wire 一致：行内抬升，身份保留；
+  ///  - 其余（身份错配 / 多行）：塌成单一 `''` 权威行——归因不可判，`''` 如实标未归因
+  ///    （身份错配时行内抬会把别的视频的查词记到那一行头上）。启用同步的库该日行退化回
+  ///    title 粒度，与视频统计同为已知限制。
+  Future<void> raiseLookupMiningCounters(
+    Iterable<
+      ({
+        String? bookKey,
+        String title,
+        String sourceType,
+        String dateKey,
+        int lookupCount,
+        int mineCount,
+      })
+    >
+    counters,
+  ) => transaction(() async {
+    if (counters.isEmpty) return;
+    final Map<(String, String, String), Map<String, (int, int)>> held =
+        <(String, String, String), Map<String, (int, int)>>{};
+    for (final LookupMiningCounterRow r in await getAllLookupMiningCounters()) {
+      (held[(r.title, r.sourceType, r.dateKey)] ??=
+          <String, (int, int)>{})[r.bookKey] = (
+        r.lookupCount,
+        r.mineCount,
       );
-      return;
     }
-    int sumLookup = 0, sumMine = 0;
-    for (final LookupMiningCounterRow r in rows) {
-      sumLookup += r.lookupCount;
-      sumMine += r.mineCount;
+    final Set<(String, String, String)> changed = <(String, String, String)>{};
+    for (final c in counters) {
+      final (String, String, String) key = (c.title, c.sourceType, c.dateKey);
+      final String identity = c.bookKey ?? '';
+      final Map<String, (int, int)>? rows = held[key];
+      if (rows == null) {
+        held[key] = <String, (int, int)>{
+          identity: (c.lookupCount, c.mineCount),
+        };
+        changed.add(key);
+        continue;
+      }
+      int lookups = 0, mines = 0;
+      for (final (int, int) r in rows.values) {
+        lookups += r.$1;
+        mines += r.$2;
+      }
+      if (c.lookupCount <= lookups && c.mineCount <= mines) continue;
+      held[key] = <String, (int, int)>{
+        rows.length == 1 && rows.containsKey(identity) ? identity : '': (
+          max(c.lookupCount, lookups),
+          max(c.mineCount, mines),
+        ),
+      };
+      changed.add(key);
     }
-    // 与 [setLookupCount] 三分支完全对称（review-5 / review3-4 注释见彼处）。
-    if (count <= sumMine) return;
-    final String wireIdentity = bookKey ?? '';
-    if (rows.length == 1 && rows.single.bookKey == wireIdentity) {
-      await (update(lookupMiningCounters)
-            ..where((t) => t.id.equals(rows.single.id)))
-          .write(LookupMiningCountersCompanion(mineCount: Value(count)));
-      return;
-    }
-    await (delete(lookupMiningCounters)..where(
-          (t) =>
-              t.title.equals(title) &
-              t.sourceType.equals(sourceType) &
-              t.dateKey.equals(dateKey),
-        ))
-        .go();
-    await into(lookupMiningCounters).insert(
-      LookupMiningCountersCompanion.insert(
-        bookKey: const Value(''),
-        title: Value(title),
-        sourceType: sourceType,
-        dateKey: dateKey,
-        lookupCount: Value(sumLookup),
-        mineCount: Value(count),
-      ),
-    );
+    if (changed.isEmpty) return;
+    await batch((Batch b) {
+      for (final (String, String, String) key in changed) {
+        // 变过的桶一定只剩一行：同身份行内抬升（行 id 不变），其余身份的旧行删掉。
+        final MapEntry<String, (int, int)> row = held[key]!.entries.single;
+        b.deleteWhere(
+          lookupMiningCounters,
+          ($LookupMiningCountersTable t) =>
+              t.title.equals(key.$1) &
+              t.sourceType.equals(key.$2) &
+              t.dateKey.equals(key.$3) &
+              t.bookKey.equals(row.key).not(),
+        );
+        b.insert(
+          lookupMiningCounters,
+          LookupMiningCountersCompanion.insert(
+            bookKey: Value(row.key),
+            title: Value(key.$1),
+            sourceType: key.$2,
+            dateKey: key.$3,
+            lookupCount: Value(row.value.$1),
+            mineCount: Value(row.value.$2),
+          ),
+          onConflict:
+              DoUpdate<$LookupMiningCountersTable, LookupMiningCounterRow>(
+                (_) => LookupMiningCountersCompanion(
+                  lookupCount: Value(row.value.$1),
+                  mineCount: Value(row.value.$2),
+                ),
+                target: [
+                  lookupMiningCounters.title,
+                  lookupMiningCounters.sourceType,
+                  lookupMiningCounters.dateKey,
+                  lookupMiningCounters.bookKey,
+                ],
+              ),
+        );
+      }
+    });
   });
 
   /// 取某来源（'book' / 'video'）的全部查词/制卡计数行。统计行读取：生产代码一律经
@@ -1918,7 +2123,7 @@ mixin _FushiDbStatistics
   )..where((t) => t.sourceType.equals(sourceType))).get();
 
   /// 逐行读取全部查词/制卡计数行（所有来源），供将来云聚合同步 materialize 快照。
-  /// 写回用 [setLookupCount] / [setMineCountPerBook]（MAX 语义、幂等）。
+  /// 写回用 [raiseLookupMiningCounters]（MAX 语义、幂等）。
   Future<List<LookupMiningCounterRow>> getAllLookupMiningCounters() =>
       select(lookupMiningCounters).get();
 

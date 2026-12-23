@@ -1508,17 +1508,26 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
     Iterable<String> itemKeys,
     int deletedAt,
   ) {
-    final List<String> keys = itemKeys.toSet().toList(growable: false);
-    if (keys.isEmpty) return Future<void>.value();
+    return writeSyncDeletionTombstonesAt(mediaType, <String, int>{
+      for (final String key in itemKeys) key: deletedAt,
+    });
+  }
+
+  /// [writeSyncDeletionTombstones] 的逐键戳形态（同步落地对端墓碑）：itemKey → deletedAt。
+  Future<void> writeSyncDeletionTombstonesAt(
+    String mediaType,
+    Map<String, int> deletedAtByKey,
+  ) {
+    if (deletedAtByKey.isEmpty) return Future<void>.value();
     return batch((Batch b) {
       b.insertAllOnConflictUpdate(
         syncDeletionTombstones,
         <SyncDeletionTombstoneRow>[
-          for (final String key in keys)
+          for (final MapEntry<String, int> e in deletedAtByKey.entries)
             SyncDeletionTombstoneRow(
               mediaType: mediaType,
-              itemKey: key,
-              deletedAt: deletedAt,
+              itemKey: e.key,
+              deletedAt: e.value,
               remotePublishedAt: 0,
               cloudFolderName: null,
               cloudFolderState: TombstoneCloudFolderState.pending.dbValue,
@@ -1911,6 +1920,22 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
             ),
         ]);
       });
+
+  /// 批量补某维度**还没有**的基线（assetKey → baseVersion）；已有的行原样不动——
+  /// 判定之后别处已推进的基线比这份旧，不能被盖回去。
+  Future<void> insertMissingSyncBaselines(
+    String dimension,
+    Map<String, int> values,
+  ) => batch((Batch b) {
+    b.insertAll(syncBaselines, <SyncBaselinesCompanion>[
+      for (final MapEntry<String, int> e in values.entries)
+        SyncBaselinesCompanion.insert(
+          assetKey: e.key,
+          dimension: dimension,
+          baseVersion: e.value,
+        ),
+    ], mode: InsertMode.insertOrIgnore);
+  });
 
   /// 批量删掉某维度的基线行（没有的键跳过）。
   Future<void> deleteSyncBaselines(

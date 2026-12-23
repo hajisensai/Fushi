@@ -170,27 +170,31 @@ void main() {
       expect(manga.readingTimeMs, 600000);
     });
 
-    test('unattributed bucket accumulates under empty format', () async {
+    test('totals only book the shortfall under the empty format', () async {
       final db = await _openDb();
-      await db.addUnattributedHourlyReadingTime(
+      await db.setReadingHourlyLog(
         dateKey: '2026-05-16',
         hour: 16,
-        deltaMs: 4000,
+        readingTimeMs: 1000,
+        format: 'epub',
       );
-      await db.addUnattributedHourlyReadingTime(
-        dateKey: '2026-05-16',
-        hour: 16,
-        deltaMs: 2000,
+      Future<void> total(int ms) => db.raiseReadingHourlyLogs(
+        totals: [(dateKey: '2026-05-16', hour: 16, readingTimeMs: ms)],
       );
+      await total(5000);
+      await total(5000); // 重放：差额为 0
+      await total(7000);
+      await total(900); // 比本地和小：不缩
 
       final logs = await db.getHourlyLogsForDate('2026-05-16');
-      expect(logs, hasLength(1));
-      expect(logs.single.format, '');
-      expect(logs.single.readingTimeMs, 6000);
+      expect(
+        <String, int>{for (final l in logs) l.format: l.readingTimeMs},
+        <String, int>{'epub': 1000, '': 6000},
+      );
     });
 
     test(
-      'setReadingHourlyLog overwrites per (dateKey, hour, format)',
+      'setReadingHourlyLog raises per (dateKey, hour, format), never lowers',
       () async {
         final db = await _openDb();
         // 模拟未来版本 wire 里的新格式值：必须逐字节透传，不折叠进已知枚举。
@@ -211,6 +215,12 @@ void main() {
           dateKey: '2026-05-16',
           hour: 17,
           readingTimeMs: 9500,
+          format: 'epub',
+        );
+        await db.setReadingHourlyLog(
+          dateKey: '2026-05-16',
+          hour: 17,
+          readingTimeMs: 100,
           format: 'epub',
         );
 
