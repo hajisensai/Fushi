@@ -16,8 +16,8 @@
 //   读到 null，消费方退回整表重读，不会漏。
 // - 只有第一次有消费方要游标时才安装，没人用就零开销。
 // - 两类消费方各读各的键种类、各持各的游标：刮削展示增量
-//   （[FushiDatabase.readVideoScrapePresentationDelta]）不含书库行种类；书库行增量
-//   （[FushiDatabase.readVideoBookRowChanges]）只含它。
+//   （[FushiDatabase.readVideoScrapePresentationDelta]）不含书库行 / 进度种类；书库行
+//   增量（[FushiDatabase.readVideoBookRowChanges]）只含这两种。
 part of 'database.dart';
 
 /// 日志游标：[epoch] 标识这一份日志（连接重开 / 重装后换新），[seq] 是已消费到的
@@ -81,14 +81,24 @@ class VideoScrapePresentationDelta {
 /// 自某个游标以来书库行（视图 `video_book_entries`）被写到的 uid：`video_books` 的插入 /
 /// 任一列更新 / 删除（含改 uid 时的新旧两个 uid），以及它投影的进度行（`video_progress`
 /// 的第 0 集）的写入。书库行的读缓存（`VideoLibraryProjection`）据此按 uid 重读。
+///
+/// 进度表的写入另给一份不限集号的 [progressUids]：远端视频 / host 播放列表的分集在本机
+/// 没有书库行，但它们的进度变了，远端卡片要跟着重算。
 class VideoBookRowChanges {
-  const VideoBookRowChanges({required this.cursor, required this.bookUids});
+  const VideoBookRowChanges({
+    required this.cursor,
+    required this.bookUids,
+    required this.progressUids,
+  });
 
   /// 读完这批增量后的新游标。
   final VideoScrapeJournalCursor cursor;
 
   /// 被写到的视频 uid（已去重）。重读时不存在的就是被删了。
   final Set<String> bookUids;
+
+  /// `video_progress` 里被写到的视频 uid（任一集，已去重；同值重写也算）。
+  final Set<String> progressUids;
 }
 
 /// [VideoScrapePresentationDelta] 涉及的键按当前库状态重读回来的行。
@@ -190,9 +200,12 @@ abstract final class _ScrapeJournalKind {
   static const int season = 5;
   static const int identity = 6;
 
-  /// 书库行的插入 / 更新 / 删除（`video_books` 与它投影的 `video_progress` 第 0 集；
-  /// 只给书库行增量用）。
+  /// `video_books` 行的插入 / 更新 / 删除（只给书库行增量用）。
   static const int bookRow = 7;
+
+  /// `video_progress` 行的插入 / 更新 / 删除，`int_key` = 集号（只给书库行增量用；
+  /// 第 0 集投影进书库行，同时算书库行变更）。
+  static const int progress = 8;
 }
 
 /// 日志最多保留的行数。超出时丢最旧的，并把下限抬上去：游标落在下限之前的
@@ -241,11 +254,12 @@ mixin _FushiDbVideoScrapeJournal on _$FushiDatabase {
       final List<QueryRow> rows = await customSelect(
         'SELECT DISTINCT kind, int_key, text_key '
         'FROM temp.$_kScrapeJournalTable '
-        'WHERE seq > ? AND seq <= ? AND kind != ?',
+        'WHERE seq > ? AND seq <= ? AND kind NOT IN (?, ?)',
         variables: <Variable<Object>>[
           Variable<int>(since.seq),
           Variable<int>(head),
           Variable<int>(_ScrapeJournalKind.bookRow),
+          Variable<int>(_ScrapeJournalKind.progress),
         ],
       ).get();
       for (final QueryRow row in rows) {
@@ -294,25 +308,34 @@ mixin _FushiDbVideoScrapeJournal on _$FushiDatabase {
     if (since.seq < meta.read<int>('floor')) return null;
     final int head = await _videoScrapeJournalHead();
     final Set<String> bookUids = <String>{};
+    final Set<String> progressUids = <String>{};
     if (head > since.seq) {
       for (final QueryRow row in await customSelect(
-        'SELECT DISTINCT text_key FROM temp.$_kScrapeJournalTable '
-        'WHERE seq > ? AND seq <= ? AND kind = ?',
+        'SELECT DISTINCT kind, int_key, text_key '
+        'FROM temp.$_kScrapeJournalTable '
+        'WHERE seq > ? AND seq <= ? AND kind IN (?, ?)',
         variables: <Variable<Object>>[
           Variable<int>(since.seq),
           Variable<int>(head),
           Variable<int>(_ScrapeJournalKind.bookRow),
+          Variable<int>(_ScrapeJournalKind.progress),
         ],
       ).get()) {
-        if (row.readNullable<String>('text_key') case final String uid) {
+        final String? uid = row.readNullable<String>('text_key');
+        if (uid == null) continue;
+        if (row.read<int>('kind') == _ScrapeJournalKind.bookRow) {
           bookUids.add(uid);
+          continue;
         }
+        progressUids.add(uid);
+        if (row.read<int>('int_key') == 0) bookUids.add(uid);
       }
     }
     await _pruneVideoScrapeJournal(head);
     return VideoBookRowChanges(
       cursor: VideoScrapeJournalCursor(epoch: epoch, seq: head),
       bookUids: bookUids,
+      progressUids: progressUids,
     );
   });
 
@@ -645,15 +668,12 @@ mixin _FushiDbVideoScrapeJournal on _$FushiDatabase {
     );
     // 书库行是视图 `video_book_entries`：断点 / 播放时刻 / 看完标记 / 片长投影自进度表的
     // `(book_uid, 0)`，进度写入同样是书库行变更（不记的话库页最近观看 / 卡片进度停在
-    // 旧值）。只有第 0 集投影进行；远端视频的 uid 在本机没有行，重读时自然落空。
+    // 旧值）。只有第 0 集投影进行；远端视频的 uid 在本机没有行，重读时自然落空。其余
+    // 各集也记：按 uid 的进度变化（[VideoBookRowChanges.progressUids]）不限集号。
     table(
       'video_progress',
       (String r) => <_ScrapeJournalKey>[
-        (
-          _ScrapeJournalKind.bookRow,
-          'NULL',
-          'CASE WHEN $r.episode_index = 0 THEN $r.video_uid END',
-        ),
+        (_ScrapeJournalKind.progress, '$r.episode_index', '$r.video_uid'),
       ],
     );
     return out;

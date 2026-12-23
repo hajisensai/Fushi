@@ -98,8 +98,8 @@ void main() {
       offenders,
       isEmpty,
       reason:
-          '要跟着视频库行变化走，订阅 VideoLibraryProjection.of(db).watch() / '
-          'changes()（首页类信号用 watchHomeDataChanges）；不要再对 video_books '
+          '要跟着视频库行变化走，订阅 VideoLibraryProjection.of(db) 的 '
+          'watch / changes(differs: 关心的字段)（首页类信号用 watchHomeDataChanges）；不要再对 video_books '
           '挂表级监听（tableUpdates / onTable / onAllTables / .watch() / readsFrom）',
     );
   });
@@ -122,7 +122,7 @@ void main() {
       'notifyUpdates({TableUpdate.onTable(videoBooks, kind: k)});',
       'select(videoBooks).get();',
       'tableUpdates(TableUpdateQuery.onTable(db.preferences)).listen(f);',
-      'VideoLibraryProjection.of(db).watch().listen(f);',
+      'VideoLibraryProjection.of(db).watch(differs: d).listen(f);',
     ];
     for (final String snippet in allowed) {
       expect(watchesVideoBooks(snippet), isFalse, reason: snippet);
@@ -162,7 +162,12 @@ void main() {
       'lib/src/pages/implementations/home_video_page.dart',
     ).readAsStringSync();
     expect(src, contains('VideoLibraryProjection.of('));
-    expect(src, contains('.watch().listen(_onLibrarySnapshot'));
+    expect(
+      RegExp(
+        r'\.watch\(differs: \w+\)\s*\.listen\(\s*_onLibrarySnapshot\b',
+      ).hasMatch(src),
+      isTrue,
+    );
     // 订阅经 StateResourceScope 登记（BUG-5604）：dispose 与挂载失败共用撤销。
     expect(
       RegExp(r'ownSubscription\(\s*VideoLibraryProjection\.of\(').hasMatch(src),

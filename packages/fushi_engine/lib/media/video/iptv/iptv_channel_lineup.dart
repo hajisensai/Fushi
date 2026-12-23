@@ -11,6 +11,7 @@ library;
 
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/m3u8_playlist.dart';
 import 'package:fushi_engine/media/video/strm_file.dart'
     show isNetworkStreamUrl;
@@ -56,6 +57,14 @@ bool isLiveIptvBook(VideoBookRow row) =>
       bookUid: row.bookUid,
       url: rootRegistry.localPathOrEmpty(row.videoPath),
     );
+
+/// 频道阵列里有没有东西变了：只认直播频道的行（按 uid 前缀，与
+/// [loadIptvChannelLineup] 的取数条件一致）的展示字段（含「最近看过」的播放时刻）；播放
+/// 别的视频时每秒一次的断点写入与阵列无关。
+bool iptvChannelRowDiffers(VideoBookRow? before, VideoBookRow? after) {
+  final String uid = (after ?? before)?.bookUid ?? '';
+  return isIptvChannelBookUid(uid) && videoBookDisplayDiffers(before, after);
+}
 
 /// 一组频道：一个合集，或 [collection] 为 null 的「没有归组」。
 final class IptvChannelLineupGroup {

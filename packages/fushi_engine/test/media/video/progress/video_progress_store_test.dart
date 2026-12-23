@@ -6,11 +6,28 @@
 // - 标记已看 / 清除进度归零断点并盖新戳，撤销原样恢复；
 // - 视频行的插入触发器补零值进度行，读模型视图跟着变。
 import 'dart:async';
+import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:test/test.dart';
+
+/// 闭包只捕获 [connection]（可发送）。
+Future<void> _writeFromIsolate(FushiSharedConnection connection) =>
+    runIsolateWithRoots<void>(() async {
+      final FushiDatabase db = await connection.open();
+      try {
+        await VideoProgressStore(db).putPosition(
+          const VideoProgressKey('from-isolate'),
+          positionMs: 1,
+          at: 1,
+        );
+      } finally {
+        await db.close();
+      }
+    });
 
 void main() {
   late FushiDatabase db;
@@ -383,23 +400,93 @@ void main() {
       );
     });
 
-    test('watch：进度变了才发，只看给定的视频', () async {
-      int fired = 0;
-      final StreamSubscription<void> sub = store
-          .watch(<String>{'v1'})
-          .listen((_) => fired++);
+    test('changes：按 uid 发出，任一集、任一写入路径都到，不读进度表', () async {
+      final List<Set<String>?> seen = <Set<String>?>[];
+      final StreamSubscription<VideoProgressChange> sub = store
+          .changes()
+          .listen((VideoProgressChange c) => seen.add(c.videoUids));
+      addTearDown(sub.cancel);
+      addTearDown(() => VideoLibraryProjection.release(db));
       await pumpEventQueue();
+      expect(seen, isEmpty, reason: '订阅只登记游标，不重放');
+
+      // 本机没有行的远端视频，非首集。
       await store.putPosition(
-        const VideoProgressKey('v2'),
+        const VideoProgressKey('remote/x', episodeIndex: 3),
         positionMs: 1,
         at: 1,
       );
       await pumpEventQueue();
-      expect(fired, 0);
+      expect(seen, <Set<String>?>[
+        <String>{'remote/x'},
+      ]);
+
+      // 别的写口（同步落库 / 另一个 store 实例）不经这个对象，一批只发一次。
+      final VideoProgressStore other = VideoProgressStore(db);
+      await db.transaction(() async {
+        await other.putPosition(key, positionMs: 5, at: 5);
+        await other.markCompleted('v2', at: 6);
+      });
+      await pumpEventQueue();
+      expect(seen, hasLength(2));
+      expect(seen.last, <String>{'v1', 'v2'});
+
+      // 清除进度也是变化。
+      await store.clear('v1');
+      await pumpEventQueue();
+      expect(seen.last, <String>{'v1'});
+    });
+
+    test('changes：后台 isolate 经共享连接写的同样按 uid 到', () async {
+      final Directory dir = Directory.systemTemp.createTempSync('fushi_vp_');
+      final FushiDatabase shared = FushiDatabase.forTesting(
+        NativeDatabase(File('${dir.path}/a.db')),
+      );
+      addTearDown(() async {
+        VideoLibraryProjection.release(shared);
+        await shared.close();
+        dir.deleteSync(recursive: true);
+      });
+      final List<Set<String>?> seen = <Set<String>?>[];
+      final StreamSubscription<VideoProgressChange> sub = VideoProgressStore.of(
+        shared,
+      ).changes().listen((VideoProgressChange c) => seen.add(c.videoUids));
+      addTearDown(sub.cancel);
+      await pumpEventQueue();
+      final FushiSharedConnection connection = await shared
+          .backgroundConnection();
+      await _writeFromIsolate(connection);
+      // 写入与通知隔着 isolate 端口：等到为止（超时由测试框架判红）。
+      while (seen.isEmpty) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(seen, <Set<String>?>[
+        <String>{'from-isolate'},
+      ]);
+    });
+
+    test('changes：日志重装后说不清是哪些，按全部发一次', () async {
+      final List<VideoProgressChange> seen = <VideoProgressChange>[];
+      final StreamSubscription<VideoProgressChange> sub = store
+          .changes()
+          .listen(seen.add);
+      addTearDown(sub.cancel);
+      addTearDown(() => VideoLibraryProjection.release(db));
+      await pumpEventQueue();
+      await db.customStatement(
+        'UPDATE temp.fushi_video_scrape_journal_meta SET epoch = epoch + 1',
+      );
       await store.putPosition(key, positionMs: 1, at: 1);
       await pumpEventQueue();
-      expect(fired, 1);
-      await sub.cancel();
+      expect(seen.single.videoUids, isNull);
+      expect(seen.single.touches('anything'), isTrue);
+      const VideoProgressChange one = VideoProgressChange(<String>{'a'});
+      expect(one.merge(seen.single).videoUids, isNull);
+      expect(
+        one.merge(const VideoProgressChange(<String>{'b'})).videoUids,
+        <String>{'a', 'b'},
+      );
+      expect(one.touches('b'), isFalse);
     });
   });
 

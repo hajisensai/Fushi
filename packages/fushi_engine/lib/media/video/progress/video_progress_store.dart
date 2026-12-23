@@ -18,6 +18,7 @@ import 'dart:async';
 
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/sync/position_lww.dart';
 
 /// 一条视频进度的身份。
@@ -258,61 +259,12 @@ class VideoProgressStore {
     nowMs: _clock(),
   );
 
-  /// 进度变了就 emit（不带数据）。[videoUids] 给了就只看这几条视频。首次只登记基线。
-  Stream<void> watch([Set<String>? videoUids]) {
-    Future<String> signature() async {
-      final SimpleSelectStatement<$VideoProgressRecordsTable, VideoProgressRow>
-      q = _db.select(_t)
-        ..orderBy(<OrderClauseGenerator<$VideoProgressRecordsTable>>[
-          (t) => OrderingTerm(expression: t.videoUid),
-          (t) => OrderingTerm(expression: t.episodeIndex),
-        ]);
-      if (videoUids != null) {
-        q.where((t) => t.videoUid.isIn(videoUids));
-      }
-      final StringBuffer b = StringBuffer();
-      for (final VideoProgressRow r in await q.get()) {
-        b.write(
-          '${r.videoUid}\u0001${r.episodeIndex}\u0001${r.positionMs}\u0001'
-          '${r.positionAt}\u0001${r.playedAt}\u0001${r.durationMs}\u0001'
-          '${r.completedAt}\u0001'
-          '${r.completedStampAt}\u0002',
-        );
-      }
-      return b.toString();
-    }
-
-    late final StreamController<void> controller;
-    StreamSubscription<void>? sub;
-    String? last;
-    Future<void> chain = Future<void>.value();
-    void check() {
-      chain = chain
-          .then((_) async {
-            final String s = await signature();
-            if (controller.isClosed) return;
-            final String? prev = last;
-            last = s;
-            if (prev != null && prev != s) controller.add(null);
-          })
-          .catchError((Object e, StackTrace st) {
-            if (!controller.isClosed) controller.addError(e, st);
-          });
-    }
-
-    controller = StreamController<void>(
-      onListen: () {
-        check();
-        sub = _db
-            .tableUpdates(TableUpdateQuery.onTable(_t))
-            .listen((_) => check());
-      },
-      onCancel: () async {
-        await sub?.cancel();
-      },
-    );
-    return controller.stream;
-  }
+  /// 订阅之后每批落库的进度变化，按 uid。来源是 SQLite 层的变更日志
+  /// （[VideoLibraryProjection.progressChanges]），不是本类的写入动作：互联 / 同步落库、
+  /// 共享连接的后台 isolate、裸 SQL 写的都到。不读进度表——播放页每秒写一次，订阅方按
+  /// 需只补读自己关心的那几条（[readMany]）。
+  Stream<VideoProgressChange> changes() =>
+      VideoLibraryProjection.of(_db).progressChanges();
 
   // ── 播放写入 ─────────────────────────────────────────────────────────
 

@@ -74,7 +74,7 @@ void main() {
     expect(progressed.byUid['a']!.lastPositionMs, 5000);
     expect(progressed.byUid['a']!.lastPlayedAt, 1700);
     expect(progressed.changedUids, <String>{'a'});
-    expect(progressed.uidSetChanged, isFalse);
+    expect(progressed.changedWhere(videoBookMembershipDiffers), isFalse);
     expect(
       identical(progressed.byUid['b'], first.byUid['b']),
       isTrue,
@@ -100,7 +100,7 @@ void main() {
     final VideoLibrarySnapshot changed = await projection.current();
     expect(changed.rows.map((VideoBookRow r) => r.bookUid), <String>['a', 'c']);
     expect(changed.changedUids, <String>{'b', 'c'});
-    expect(changed.uidSetChanged, isTrue);
+    expect(changed.changedWhere(videoBookMembershipDiffers), isTrue);
 
     expect(counter.fullReads, 1, reason: '增量只按 uid 读');
   });
@@ -109,7 +109,9 @@ void main() {
     await db.upsertVideoBook(_book('a'));
     final List<VideoLibrarySnapshot> seen = <VideoLibrarySnapshot>[];
     final StreamSubscription<VideoLibrarySnapshot> sub =
-        VideoLibraryProjection.of(db).watch().listen(seen.add);
+        VideoLibraryProjection.of(
+          db,
+        ).watch(differs: anyVideoBookFieldDiffers).listen(seen.add);
     addTearDown(sub.cancel);
     await pumpEventQueue();
     expect(seen, hasLength(1));
@@ -128,7 +130,9 @@ void main() {
     // 后来的订阅者立即拿到最新快照。
     final List<VideoLibrarySnapshot> late = <VideoLibrarySnapshot>[];
     final StreamSubscription<VideoLibrarySnapshot> sub2 =
-        VideoLibraryProjection.of(db).watch().listen(late.add);
+        VideoLibraryProjection.of(
+          db,
+        ).watch(differs: anyVideoBookFieldDiffers).listen(late.add);
     addTearDown(sub2.cancel);
     await pumpEventQueue();
     expect(late.first.revision, seen.last.revision);
@@ -167,7 +171,7 @@ void main() {
     await projection.current();
     final List<VideoLibrarySnapshot> seen = <VideoLibrarySnapshot>[];
     final StreamSubscription<VideoLibrarySnapshot> sub = projection
-        .changes()
+        .changes(differs: anyVideoBookFieldDiffers)
         .listen(seen.add);
     addTearDown(sub.cancel);
     await pumpEventQueue();
@@ -176,6 +180,70 @@ void main() {
     await _played(db, 'a', 1000, 1);
     await pumpEventQueue();
     expect(seen.single.changedUids, <String>{'a'});
+  });
+
+  test('订阅只收声明过的字段：断点每秒一写不发，声明的字段变了照发', () async {
+    await db.upsertVideoBook(_book('a'));
+    final VideoLibraryProjection projection = VideoLibraryProjection.of(db);
+    await projection.current();
+    final List<VideoLibrarySnapshot> added = <VideoLibrarySnapshot>[];
+    final List<VideoLibrarySnapshot> membership = <VideoLibrarySnapshot>[];
+    final List<VideoLibrarySnapshot> display = <VideoLibrarySnapshot>[];
+    for (final (VideoBookRowDiffers differs, List<VideoLibrarySnapshot> sink)
+        in <(VideoBookRowDiffers, List<VideoLibrarySnapshot>)>[
+          (videoBookAdded, added),
+          (videoBookMembershipDiffers, membership),
+          (videoBookDisplayDiffers, display),
+        ]) {
+      final StreamSubscription<VideoLibrarySnapshot> sub = projection
+          .changes(differs: differs)
+          .listen(sink.add);
+      addTearDown(sub.cancel);
+    }
+    await pumpEventQueue();
+
+    for (int i = 1; i <= 10; i++) {
+      await _played(db, 'a', i * 1000, i);
+      await pumpEventQueue();
+    }
+    expect(added, isEmpty);
+    expect(membership, isEmpty);
+    expect(display, hasLength(10));
+
+    await db.upsertVideoBook(_book('b'));
+    await pumpEventQueue();
+    expect((added.length, membership.length), (1, 1));
+    await db.customStatement("DELETE FROM video_books WHERE book_uid = 'b'");
+    await _played(db, 'a', 99000, 99); // 裸 SQL 不发表级通知，借这一笔带出来。
+    await pumpEventQueue();
+    expect((added.length, membership.length), (1, 2));
+  });
+
+  test('differsFrom 跨过几份快照仍看得见中间的变化', () async {
+    await db.upsertVideoBook(_book('a'));
+    final VideoLibraryProjection projection = VideoLibraryProjection.of(db);
+    final VideoLibrarySnapshot shown = await projection.current();
+
+    await _played(db, 'a', 1000, 1);
+    final VideoLibrarySnapshot played = await projection.current();
+    expect(played.differsFrom(shown, videoBookMembershipDiffers), isFalse);
+    expect(played.differsFrom(shown, anyVideoBookFieldDiffers), isTrue);
+
+    await db.upsertVideoBook(_book('b'));
+    await projection.current();
+    await _played(db, 'a', 2000, 2);
+    final VideoLibrarySnapshot latest = await projection.current();
+    expect(latest.changedWhere(videoBookMembershipDiffers), isFalse);
+    expect(latest.differsFrom(shown, videoBookMembershipDiffers), isTrue);
+
+    await db.customStatement("DELETE FROM video_books WHERE book_uid = 'b'");
+    expect(
+      (await projection.current()).differsFrom(
+        latest,
+        videoBookMembershipDiffers,
+      ),
+      isTrue,
+    );
   });
 
   test('一次碰到的行太多时整表重读（结果与整表读一致）', () async {
@@ -195,10 +263,9 @@ void main() {
   test('release 后同一连接再取得到新的投影，旧订阅收到完成', () async {
     final VideoLibraryProjection first = VideoLibraryProjection.of(db);
     final Completer<void> done = Completer<void>();
-    final StreamSubscription<VideoLibrarySnapshot> sub = first.watch().listen(
-      (_) {},
-      onDone: done.complete,
-    );
+    final StreamSubscription<VideoLibrarySnapshot> sub = first
+        .watch(differs: anyVideoBookFieldDiffers)
+        .listen((_) {}, onDone: done.complete);
     addTearDown(sub.cancel);
     await pumpEventQueue();
     VideoLibraryProjection.release(db);

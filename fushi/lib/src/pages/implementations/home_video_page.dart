@@ -701,8 +701,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   Timer? _remotePositionsReloadDebounce;
 
-  /// 本页不在前台时到达的本机远端断点变化：露出来再重算一次（同 [_pendingLibrary]）。
-  bool _remotePositionsStale = false;
+  /// 断点变了、还没叠到远端卡上的视频；null = 没有。防抖期间与不在前台期间都攒在这里，
+  /// 只攒 uid 不读库，叠的时候只补读这几条（同 [_pendingLibrary]）。
+  VideoProgressChange? _remotePositionsDirty;
 
   Timer? _collectionsReloadDebounce;
 
@@ -1079,7 +1080,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     // 半途抛错」两条退场路径共用这份撤销清单（BUG-5604）。随 widget 换的几项
     // （didUpdateWidget 里换挂）同槽位重挂，撤销落在挂上时的那个对象上。
     _bindImportDropPort();
-    // BUG-4303：本机视频进度变化监听（[VideoProgressStore.watch]）。本机远端断点
+    // BUG-4303：本机视频进度变化监听（[VideoProgressStore.changes]，按 uid）。本机远端断点
     // （sweep / 冲突弹窗 / 播放页 / 对端 PUT 写入）变了 → 远端卡的「看到 X」跟着重算。
     // 远端卡的「看到 X」是清单快照与本机库断点取较新（[withLocalRemoteVideoPositions]）；
     // 清单有 TTL 缓存、页面常驻，互联 sweep 落地 host 的新断点或本机刚看完回来时，
@@ -1087,7 +1088,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     ownSubscription(
       VideoProgressStore.of(
         appModelNoUpdate.database,
-      ).watch().listen(_onRemotePositionsChanged),
+      ).changes().listen(_onRemotePositionsChanged),
     );
     // BUG-1699：合集表（MediaCollections / MediaCollectionItems）变更监听。合集
     // 折叠映射（_collectionsById 等）是进页快照，而写入方很多（后台互联/云合集
@@ -1186,9 +1187,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     // 任意入口的入库 / 删除 / 播放断点 / 封面 / 刮削改名都经它到达，本页不再订阅
     // 表级流、不整表重读。
     ownSubscription(
-      VideoLibraryProjection.of(
-        appModelNoUpdate.database,
-      ).watch().listen(_onLibrarySnapshot, onError: _onLibraryError),
+      VideoLibraryProjection.of(appModelNoUpdate.database)
+          .watch(differs: anyVideoBookFieldDiffers)
+          .listen(_onLibrarySnapshot, onError: _onLibraryError),
     );
     _remoteFuture = _loadRemoteVideos();
     // 首帧就预取分组/排序映射（合集折叠首绘就要 _collectionsById，不能等刷新）。
@@ -1300,47 +1301,37 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       _libraryLoadFailed = false;
     });
     if (previous == null) return;
-    if (next.uidSetChanged) _onLibraryUidSetChanged();
-    if (_watchStateChanged(previous, next)) unawaited(_loadWatchRecency());
+    // 与页面上那份比，不看 [next] 自己相对上一份变了什么：不在眼前期间攒着的快照只留
+    // 最新一份，播放每秒一次的断点快照会把中间「入库了一条」那份顶掉。
+    if (next.differsFrom(previous, videoBookMembershipDiffers)) {
+      _onLibraryUidSetChanged();
+    }
+    if (next.differsFrom(previous, _watchStateDiffers)) {
+      unawaited(_loadWatchRecency());
+    }
   }
 
-  /// [previous] → [next] 之间有没有行的断点 / 断点时刻 / 看完时刻变了（「最近观看」
-  /// 与它们同一次播放写下）。跨了不止一份快照（在后台攒着）时比全部变过的行。
-  static bool _watchStateChanged(
-    VideoLibrarySnapshot previous,
-    VideoLibrarySnapshot next,
-  ) {
-    final Set<String>? changed = next.revision == previous.revision + 1
-        ? next.changedUids
-        : null;
-    final Iterable<String> uids = changed ?? next.byUid.keys;
-    for (final String uid in uids) {
-      final VideoBookRow? a = previous.byUid[uid];
-      final VideoBookRow? b = next.byUid[uid];
-      if (a == null || b == null) continue;
-      if (a.lastPositionMs != b.lastPositionMs ||
-          a.lastPlayedAt != b.lastPlayedAt ||
-          a.completedAt != b.completedAt) {
-        return true;
-      }
-    }
-    return false;
-  }
+  /// 断点 / 断点时刻 / 看完时刻变了（「最近观看」与它们同一次播放写下）。新增 / 删除的
+  /// 行不算：那由 uid 集合变化重载。
+  static bool _watchStateDiffers(VideoBookRow? before, VideoBookRow? after) =>
+      before != null &&
+      after != null &&
+      (before.lastPositionMs != after.lastPositionMs ||
+          before.lastPlayedAt != after.lastPlayedAt ||
+          before.completedAt != after.completedAt);
 
   /// BUG-4303：本机远端断点变了。前台 → 防抖后把本机断点重新叠到远端卡上
-  /// （[_overlayLocalRemotePositions]）；不在前台 → 记一笔，露出来时再叠。
-  void _onRemotePositionsChanged(void _) {
+  /// （[_overlayLocalRemotePositions]）；不在前台 → 只记下是哪些视频，露出来时再叠
+  /// （播放页盖着本页时每秒到一次，不读库、不排定时器）。
+  void _onRemotePositionsChanged(VideoProgressChange change) {
     if (!mounted) return;
+    _remotePositionsDirty = _remotePositionsDirty?.merge(change) ?? change;
+    if (!isShownToUser) return;
     _remotePositionsReloadDebounce?.cancel();
     _remotePositionsReloadDebounce = Timer(
       const Duration(milliseconds: 300),
       () {
-        if (!mounted) return;
-        if (!isShownToUser) {
-          _remotePositionsStale = true;
-          return;
-        }
-        _overlayLocalRemotePositions();
+        if (mounted && isShownToUser) _overlayLocalRemotePositions();
       },
     );
   }
@@ -1351,23 +1342,40 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   ///
   /// 接在当前 [_remoteFuture] 之后叠：在途的整轮重载照常完成、不被丢弃，完成后再叠
   /// 一次。叠加是「取较新时间戳」（[withLocalRemoteVideoPositions]），对已叠过的清单
-  /// 重复叠结果不变。
+  /// 重复叠结果不变，所以只叠断点变了的那几条。
   void _overlayLocalRemotePositions() {
-    _remotePositionsStale = false;
+    final VideoProgressChange? dirty = _remotePositionsDirty;
+    if (dirty == null) return;
+    _remotePositionsDirty = null;
     final Future<_RemoteVideoState?>? current = _remoteFuture;
     if (current == null) return;
     setState(() {
-      _remoteFuture = current.then(_withLocalRemotePositions);
+      _remoteFuture = current.then(
+        (_RemoteVideoState? state) => _withLocalRemotePositions(state, dirty),
+      );
     });
   }
 
   Future<_RemoteVideoState?> _withLocalRemotePositions(
     _RemoteVideoState? state,
+    VideoProgressChange dirty,
   ) async {
-    if (state == null || state.failed || state.videos.isEmpty) return state;
-    return state.copyWithVideos(
-      await _withRemoteVideoPositions(state.videos, state.owners),
-    );
+    if (state == null || state.failed) return state;
+    final List<RemoteVideoInfo> touched = <RemoteVideoInfo>[
+      for (final RemoteVideoInfo video in state.videos)
+        if (dirty.touches(video.id)) video,
+    ];
+    if (touched.isEmpty) return state;
+    final Map<String, RemoteVideoInfo> byId = <String, RemoteVideoInfo>{
+      for (final RemoteVideoInfo video in await _withRemoteVideoPositions(
+        touched,
+        state.owners,
+      ))
+        video.id: video,
+    };
+    return state.copyWithVideos(<RemoteVideoInfo>[
+      for (final RemoteVideoInfo video in state.videos) byId[video.id] ?? video,
+    ]);
   }
 
   /// 给远端卡叠上断点（BUG-4303 / BUG-4436）：互联 host 走三方判定，其余取清单
@@ -1402,7 +1410,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 露出来时补叠被推迟的本机远端断点（没有推迟的就什么都不做）。
   void _reloadStaleRemotePositions() {
     if (!mounted) return;
-    if (_remotePositionsStale) _overlayLocalRemotePositions();
+    _overlayLocalRemotePositions();
   }
 
   /// 刮削任务控制器不是 Flutter [Listenable]，手挂 + 同槽位登记撤销：换控制器时
@@ -2308,7 +2316,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     _jellyfinGateAtLastLoad = _jellyfinGate;
     // 每轮都按此刻的本机断点重算（[withLocalRemoteVideoPositions]），之前记下的
     // 「断点变了待重算」随之作废（BUG-4303）。
-    _remotePositionsStale = false;
+    _remotePositionsDirty = null;
     // 远端清单换代 = 封面文件路径集合可能变，记忆表随之作废（见 _remoteCoverFileExists）。
     _remoteCoverExists.clear();
     if (!_shouldLoadRemoteVideos) {

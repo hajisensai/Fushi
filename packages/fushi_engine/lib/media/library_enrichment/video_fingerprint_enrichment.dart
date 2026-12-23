@@ -102,15 +102,9 @@ final class VideoFingerprintEnrichment implements EnrichmentHandler {
   /// 只看新行落库（书库行读缓存 [VideoLibraryProjection] 的变化里有新增行；整表重读也算）：
   /// 改指 / 搬家的行由入库当场记指纹，播放进度等行内更新与指纹无关。
   @override
-  Stream<void> planTriggers() => VideoLibraryProjection.of(_db)
-      .changes()
-      .where(
-        (VideoLibrarySnapshot snapshot) => snapshot.changedWhere(
-          (VideoBookRow? before, VideoBookRow? after) =>
-              before == null && after != null,
-        ),
-      )
-      .map((_) {});
+  Stream<void> planTriggers() => VideoLibraryProjection.of(
+    _db,
+  ).changes(differs: videoBookAdded).map((_) {});
 
   @override
   Stream<void> unblocked() => const Stream<void>.empty();
