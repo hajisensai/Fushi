@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 import 'package:path/path.dart' as p;
 
@@ -13,6 +14,7 @@ import 'package:fushi/src/media/manga/manga_json_writeback.dart';
 import 'package:fushi_engine/media/manga/manga_json_background.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
+import '../../helpers/ast_receiver.dart';
 import '../../helpers/dart_decl_ast.dart';
 
 String _mangaJson() {
@@ -151,13 +153,25 @@ void main() {
 
     test('源码守卫：换整卷的唯一实现里，不删目标、只删自己的临时文件', () {
       // 行为断言证不了「中途没有不存在窗口」（测不到崩溃时刻），只能钉源码。
-      final String body = DartSource.file(
+      final FunctionBody body = DartSource.file(
         '../packages/fushi_engine/lib/media/manga/manga_json_background.dart',
-      ).bodyCode('replaceMangaJsonBytes');
-      expect(body, contains('renameSync(path)'));
+      ).body('replaceMangaJsonBytes');
+      final List<MethodInvocation> calls = nodesOf<MethodInvocation>(body);
       expect(
-        RegExp(r'(\w+)\.delete').allMatches(body).map((Match m) => m[1]),
-        everyElement('prepared'),
+        <String>[
+          for (final MethodInvocation call in calls)
+            if (call.methodName.name == 'renameSync')
+              '${receiverOf(call)}${call.argumentList}',
+        ],
+        <String>['prepared(path)'],
+      );
+      expect(
+        <String>[
+          for (final MethodInvocation call in calls)
+            if (call.methodName.name.startsWith('delete'))
+              '${receiverOf(call)}',
+        ],
+        <String>['prepared'],
         reason:
             'rename 已能覆盖已存在目标（Windows 实测 RENAME_OVER_EXISTING: OK）；'
             '先 delete 再 rename 会开出一个目标不存在的窗口',
