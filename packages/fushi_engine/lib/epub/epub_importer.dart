@@ -684,11 +684,13 @@ class _ParseResult {
 /// TODO-1192: 口径改为 [EpubBook.chapterCharacterCount]（只数假名/汉字/字母数字，
 /// 剔标点/括号/空白），与 hoshi 对齐；落库时同时打 [kChapterCharCountCaliber]。
 List<int> _computeCharacterCounts(EpubBook book) {
-  return List<int>.generate(
-    book.chapters.length,
-    (int index) => book.chapterCharacterCount(index),
-    growable: false,
-  );
+  return List<int>.generate(book.chapters.length, (int index) {
+    final int count = book.chapterCharacterCount(index);
+    // 数完一章就放掉它的正文：不放的话整本书的文本都留在内存里、随返回的 [EpubBook]
+    // 一直带到入库结束，而入库只要章名与字数。
+    book.chapters[index].discardCachedHtml();
+    return count;
+  }, growable: false);
 }
 
 /// 解析一个**已经解压好**的书目录（不解压、不写盘），供「漫画 → 书」转回重算
