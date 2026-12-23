@@ -73,11 +73,13 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
   /// 裁（既有行为）。
   @override
   Future<Uint8List> getAggregateBody() async =>
-      AggregateSyncService(_db).encodeLocalWireBody(
-        stats: true,
-        favorites: true,
-        webHistory: await readWebHistorySyncEnabled(_db),
-      );
+      (await getAggregateManifestBody()).bytes;
+
+  /// 上面那份报文体连同 ETag 与收取条件标记；库没变就用上一次的（
+  /// [HostManifestBodyCaches.aggregate]）。
+  @override
+  Future<HostManifestBody> getAggregateManifestBody() =>
+      _manifestBodyCaches.value.aggregate.get();
 
   /// 把 client 上报的聚合快照报文体折叠进 host DB。用
   /// [AggregateSyncService.foldIntoLocal]（先 materialize host 自己 → MAX / 并集
@@ -95,15 +97,40 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
   /// 合并 → 写回」（解码在锁外，不拉长锁的持有时间）。
   @override
   Future<bool> applyAggregateBody(Uint8List body) async =>
-      AggregateSyncService(
-        _db,
-        localApplyLock: _runSyncStateExclusive,
-      ).applyWireBody(
+      _aggregateInbound().applyWireBody(
         body,
         stats: true,
         favorites: true,
         webHistory: await readWebHistorySyncEnabled(_db),
       );
+
+  /// [applyAggregateBody]，并回执哪些行没收（client 带了要回执的头才走这里）。
+  /// [heldEtag] 给了就把落库之后的正文也算出来（顺手进 [HostManifestBodyCaches.aggregate]，
+  /// 下一次 GET 不必再算），回执附上相对它的增量。
+  ///
+  /// 库连接与它的缓存在第一个 await 之前一起取定：中途库换代，算出来的仍是旧库的正文，
+  /// 只许进旧库那份缓存。
+  @override
+  Future<AggregatePushReceipt?> applyAggregateBodyWithReceipt(
+    Uint8List body, {
+    String? heldEtag,
+  }) async {
+    final AggregateSyncService inbound = _aggregateInbound();
+    final ({String etag, HostManifestBodyCache bodies})? copyFor =
+        heldEtag == null
+        ? null
+        : (etag: heldEtag, bodies: _manifestBodyCaches.value.aggregate);
+    return inbound.applyWireBodyWithReceipt(
+      body,
+      stats: true,
+      favorites: true,
+      webHistory: await readWebHistorySyncEnabled(_db),
+      copyFor: copyFor,
+    );
+  }
+
+  AggregateSyncService _aggregateInbound() =>
+      AggregateSyncService(_db, localApplyLock: _runSyncStateExclusive);
 
   // ── 合集清单（多端库联合视图 §2.3 任务5.2）──────────────────────────────────
 
@@ -198,47 +225,58 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
 
   // ── 清单报文体（后台现算，host_manifest_bodies.dart）─────────────────────
 
-  /// 合集清单报文体缓存：数据源表有写入即作废（[collectionManifestSourceTables]）；
+  /// 各清单报文体缓存（[HostManifestBodyCaches]）。合集：数据源表有写入即作废（[collectionManifestSourceTables]）；
   /// 下载任务 / 订阅表的写入只在「由下载管理的合集」变了时作废
   /// （[collectionManifestProjectedTables]，下载进行中它们写得勤）。
-  /// 标签 / 作品图谱清单只有几 KB，现算代价远小于维护一份表清单的风险，不缓存。
+  /// 其余清单按库变更戳核对（[hostManifestStamp]）。
   ///
   /// 缓存与它的两条表写入订阅都**属于建它时的那条连接**（[LibraryHostContext.bind]）：库换代后第一次
   /// 读就把旧的连同订阅一起收掉、对着新连接重建，不会回旧库的清单与 ETag，也不会挂在已关的旧连接上。
-  late final LibraryBound<FushiDatabase, HostManifestBodyCache>
-  _collectionsBodyCache = _context.bind(
-    build: (FushiDatabase db) => HostManifestBodyCache(
-      invalidations: () => collectionManifestInvalidations(db),
-      projectedUpdates: () => collectionManifestProjectedUpdates(db),
-      projection: () => collectionManifestProjection(db),
-      compute: () => _encodeManifestInBackground(db, kCollectionsManifestKind),
+  late final LibraryBound<FushiDatabase, HostManifestBodyCaches>
+  _manifestBodyCaches = _context.bind(
+    build: (FushiDatabase db) => HostManifestBodyCaches(
+      db: db,
+      collections: HostManifestBodyCache(
+        invalidations: () => collectionManifestInvalidations(db),
+        projectedUpdates: () => collectionManifestProjectedUpdates(db),
+        projection: () => collectionManifestProjection(db),
+        compute: (BodyHistory? previous) =>
+            _encodeManifestInBackground(db, kCollectionsManifestKind, previous),
+      ),
+      compute:
+          (
+            HostedManifestKind<CanonicalJsonManifest> kind,
+            BodyHistory? previous,
+          ) => _encodeManifestInBackground(db, kind, previous),
+      computeAggregate: (BodyHistory? previous) async =>
+          AggregateSyncService(db).encodeLocalWireBody(
+            stats: true,
+            favorites: true,
+            webHistory: await readWebHistorySyncEnabled(db),
+            previous: previous,
+          ),
     ),
-    retire: (HostManifestBodyCache stale) => stale.close(),
+    retire: (HostManifestBodyCaches stale) => stale.close(),
   );
 
   @override
   Future<HostManifestBody> getManifestBody(
     HostedManifestKind<CanonicalJsonManifest> kind,
-  ) => switch (kind) {
-    CollectionsManifestKind() => _collectionsBodyCache.value.get(),
-    LwwManifestKind<CanonicalJsonManifest>() => _encodeManifestInBackground(
-      _db,
-      kind,
-    ),
-  };
+  ) => _manifestBodyCaches.value.of(kind).get();
 
   Future<HostManifestBody> _encodeManifestInBackground(
     FushiDatabase db,
     HostedManifestKind<CanonicalJsonManifest> kind,
+    BodyHistory? previous,
   ) async {
     final AggregateSyncOwner owner = await AggregateSyncOwner.spawn(db);
     try {
-      final (TransferableTypedData bytes, String etag) = await owner.run(
-        encodeLocalManifestCommand(kind),
-      );
+      final (TransferableTypedData bytes, String etag, BodyHistory history) =
+          await owner.run(encodeLocalManifestCommand(kind, previous));
       return HostManifestBody(
         bytes: bytes.materialize().asUint8List(),
         etag: etag,
+        history: history,
       );
     } finally {
       await owner.close();

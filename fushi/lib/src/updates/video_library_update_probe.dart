@@ -169,6 +169,9 @@ Future<void> _publish(
 ) async {
   if (added.isEmpty) return;
   final List<UpdateFeedDraft> drafts = <UpdateFeedDraft>[];
+  final Map<String, VideoBookRow> rows = await database.videoBooksByUids(
+    <String>[for (final RemoteVideoInfo i in added) i.id],
+  );
   for (final RemoteVideoInfo info in added) {
     final String? collectionName = info.collection?.collectionName;
     final MediaCollectionRow? collection = collectionName == null
@@ -178,7 +181,7 @@ Future<void> _publish(
             info.collection?.collectionType ?? 'playlist',
           );
     final int collectionId = collection?.id ?? 0;
-    final VideoBookRow? row = await database.getVideoBookByBookUid(info.id);
+    final VideoBookRow? row = rows[info.id];
     final String? imagePath = rootRegistry.tryResolveNullable(
       row?.coverPath ?? collection?.coverPath,
     );

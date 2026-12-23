@@ -757,7 +757,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'paired host key',
   'lib/src/sync/interconnect_subscription_client.dart#InterconnectSubscriptionClient._channels':
       'paired host key',
-  'lib/src/sync/interconnect_sync_backend/manifests.part.dart#_ManifestEndpoints._manifestSlots':
+  'lib/src/sync/interconnect_sync_backend.dart#_InterconnectSession._conditionalSlots':
+      'host route path',
+  'lib/src/sync/interconnect_sync_backend/manifests.part.dart#_ManifestEndpoints._manifestFlights':
       'manifest route name',
   'lib/src/sync/interconnect_sync_backend/videos.part.dart#_VideoEndpoints._playbackSessions':
       'video id on the paired host',
@@ -942,6 +944,10 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'secure-random pairing session id',
   '../packages/fushi_engine/lib/sync/fushi_sync_server.dart#ExportPackageCache._latest':
       'export content key (book key + variant)',
+  '../packages/fushi_engine/lib/sync/fushi_sync_server.dart#FushiSyncServer._jsonHistories':
+      'request path + query string',
+  '../packages/fushi_engine/lib/sync/body_delta.dart#_PushedChunks._byContent':
+      'content hash of a request body chunk',
   // 通用 host 任务：任务 id 由 Random.secure 生成并随记录落 `<jobRoot>/<id>/job.json`，
   // 进程重启后读盘接着认（不是进程内发号）；_runners 的键是 runner 自报的任务种类。
   '../packages/fushi_engine/lib/sync/host_jobs/host_job_manager.dart#HostJobManager._runners':
@@ -1054,6 +1060,10 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'MAL anime id (remote)',
   '../packages/fushi_engine/lib/media/video/metadata/tmdb_video_metadata_provider.dart#TmdbVideoMetadataProvider._byLanguage':
       'language code',
+  '../packages/fushi_engine/lib/media/video/metadata/video_metadata_work_loader.dart#_WorkAssembler._characters':
+      'video_metadata_characters.character_key',
+  '../packages/fushi_engine/lib/media/video/metadata/video_metadata_work_loader.dart#_WorkAssembler._people':
+      'video_metadata_people.person_key',
   '../packages/fushi_engine/lib/media/video/metadata/video_metadata_transport.dart#VideoMetadataHttpClient._cache':
       'HTTP request cache key (url)',
   '../packages/fushi_engine/lib/media/video/metadata/video_sidecar_artifact_store.dart#DatabaseSidecarArtifactStore._contexts':

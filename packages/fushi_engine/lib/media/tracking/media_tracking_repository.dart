@@ -1685,18 +1685,9 @@ class MediaTrackingRepository {
   /// 入口 [loadCollectionGroupKeysForVideos]）。service 据此判定「多季合集」并绕开
   /// 结构性失真的合集级映射；存量合集零迁移即受保护。
   Future<List<String>> loadCollectionVideoGroupKeys(int collectionId) async {
-    final List<MediaCollectionItemRow> items = await _db.getCollectionItems(
+    final List<VideoBookRow> videos = await _db.getCollectionVideoBooks(
       collectionId,
     );
-    final List<VideoBookRow> videos = <VideoBookRow>[];
-    for (final MediaCollectionItemRow item in items) {
-      if (item.mediaType != MediaKind.video.dbValue) continue;
-      final VideoBookRow? video = await _db.getVideoBookByBookUid(
-        item.entryKey,
-      );
-      if (video == null) continue;
-      videos.add(video);
-    }
     final Map<String, String> sectionKeys =
         await loadCollectionGroupKeysForVideos(_db, videos);
     return <String>[
@@ -1818,16 +1809,9 @@ class MediaTrackingRepository {
     if (mediaType != TrackingMediaType.videoCollection) return false;
     final int? collectionId = int.tryParse(mediaKey);
     if (collectionId == null) return false;
-    for (final MediaCollectionItemRow item in await _db.getCollectionItems(
+    return (await _db.getCollectionVideoBooks(
       collectionId,
-    )) {
-      if (item.mediaType != MediaKind.video.dbValue) continue;
-      final VideoBookRow? video = await _db.getVideoBookByBookUid(
-        item.entryKey,
-      );
-      if (video != null && isTrackedThroughMediaServer(video)) return true;
-    }
-    return false;
+    )).any(isTrackedThroughMediaServer);
   }
 
   /// Collections holding a library row added from a media server.
@@ -2367,15 +2351,21 @@ class MediaTrackingRepository {
       _db,
     ).knownDurationsMs();
 
+    final Map<String, VideoBookRow> mappedVideos = await _db
+        .videoBooksByUids(<String>[
+          for (final MediaTrackingMappingRow mapping in mappings)
+            if (mapping.progressMode == TrackingProgressMode.episode.value &&
+                mapping.mediaType == TrackingMediaType.video.value)
+              mapping.mediaKey,
+        ]);
+
     for (final MediaTrackingMappingRow mapping in mappings) {
       if (mapping.progressMode != TrackingProgressMode.episode.value) {
         continue;
       }
 
       if (mapping.mediaType == TrackingMediaType.video.value) {
-        final VideoBookRow? video = await _db.getVideoBookByBookUid(
-          mapping.mediaKey,
-        );
+        final VideoBookRow? video = mappedVideos[mapping.mediaKey];
         // A media server row sends through its server identity only.
         final int? watchedAt =
             video == null || isTrackedThroughMediaServer(video)
@@ -2406,9 +2396,13 @@ class MediaTrackingRepository {
                     item.mediaType == MediaKind.video.dbValue,
               )
               .toList(growable: false);
+      final Map<String, VideoBookRow> members = await _db.videoBooksByUids(
+        <String>[
+          for (final MediaCollectionItemRow item in items) item.entryKey,
+        ],
+      );
       final List<VideoBookRow?> videos = <VideoBookRow?>[
-        for (final MediaCollectionItemRow item in items)
-          await _db.getVideoBookByBookUid(item.entryKey),
+        for (final MediaCollectionItemRow item in items) members[item.entryKey],
       ];
       // A collection of media server rows sends through their server
       // identity only.

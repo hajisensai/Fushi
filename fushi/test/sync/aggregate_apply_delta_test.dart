@@ -7,7 +7,7 @@ import 'package:fushi_engine/sync/aggregate_sync_service.dart';
 import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 
 // 聚合同步写回只落「真正变化的行」：
-//  * 合并结果与本地内容相等（与 PUT 侧指纹同一「顺序无关」口径）→ 不进写回锁、
+//  * 合并结果与本地内容相等（与上行同一份「顺序无关」差集）→ 不进写回锁、
 //    不发任何写 SQL；
 //  * 远端只多一条段 → 只写那一条（一条批量语句、一个参数组），其它家族零写入；
 //  * 收藏族应用有跨行副作用（墓碑删本地行），变化时仍整族下发，删除照常生效。
@@ -15,12 +15,14 @@ import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
 /// 记录每条写语句（含批量语句的每组参数）。
 class _WriteLog extends QueryInterceptor {
   final List<String> writes = <String>[];
-  int batchedArgs = 0;
+
+  /// 批量 INSERT 的参数组数（批量重放的墓碑 DELETE 不算）。
+  int batchedInserts = 0;
   bool on = false;
 
   void reset() {
     writes.clear();
-    batchedArgs = 0;
+    batchedInserts = 0;
   }
 
   @override
@@ -45,7 +47,12 @@ class _WriteLog extends QueryInterceptor {
   Future<void> runBatched(QueryExecutor e, BatchedStatements b) {
     if (on) {
       writes.addAll(b.statements);
-      batchedArgs += b.arguments.length;
+      batchedInserts += b.arguments
+          .where(
+            (ArgumentsForBatchedStatement a) =>
+                b.statements[a.statementIndex].startsWith('INSERT'),
+          )
+          .length;
     }
     return e.runBatched(b);
   }
@@ -135,14 +142,20 @@ void main() {
     int pushes = 0;
     log.on = true;
     await svc.syncOverClient(
-      fetchRemote: () async =>
+      fetchRemote: ({String? ifNoneMatch}) async =>
           AggregateRemoteSnapshot(encodeAggregateWireJson(remote)),
-      pushMerged: (Uint8List _) async => pushes++,
+      pushMerged: (Uint8List _, {String? heldEtag}) async {
+        pushes++;
+        return null;
+      },
     );
     await svc.syncOverClient(
-      fetchRemote: () async =>
+      fetchRemote: ({String? ifNoneMatch}) async =>
           AggregateRemoteSnapshot(encodeAggregateWireJson(remote)),
-      pushMerged: (Uint8List _) async => pushes++,
+      pushMerged: (Uint8List _, {String? heldEtag}) async {
+        pushes++;
+        return null;
+      },
     );
     log.on = false;
 
@@ -190,10 +203,12 @@ void main() {
     final List<Object> pushed = <Object>[];
     log.on = true;
     await svc.syncOverClient(
-      fetchRemote: () async =>
+      fetchRemote: ({String? ifNoneMatch}) async =>
           AggregateRemoteSnapshot(encodeAggregateWireJson(remote)),
-      pushMerged: (Uint8List b) async =>
-          pushed.add(decodeAggregateWireJson(b)!),
+      pushMerged: (Uint8List b, {String? heldEtag}) async {
+        pushed.add(decodeAggregateWireJson(b)!);
+        return null;
+      },
     );
     log.on = false;
 
@@ -203,7 +218,7 @@ void main() {
         if (s.startsWith('INSERT') && s.contains('"study_segments"')) s,
     ];
     expect(segmentWrites, hasLength(1), reason: log.writes.join('\n'));
-    expect(log.batchedArgs, 1);
+    expect(log.batchedInserts, 1);
     for (final String table in <String>[
       'reading_statistics',
       'mining_statistics',
@@ -230,7 +245,7 @@ void main() {
     expect(landed.deviceId, 'peer');
     expect(landed.startAt, 5000);
     expect(landed.durationMs, 60000);
-    // 远端已含本地全部 + 新段 = merged，按指纹跳过 PUT。
+    // 远端已含本地全部 + 新段 = merged，host 什么都不缺，不 PUT。
     expect(pushed, isEmpty);
 
     // 下一轮回到稳态：不再写。
@@ -238,10 +253,12 @@ void main() {
       ..reset()
       ..on = true;
     await svc.syncOverClient(
-      fetchRemote: () async =>
+      fetchRemote: ({String? ifNoneMatch}) async =>
           AggregateRemoteSnapshot(encodeAggregateWireJson(remote)),
-      pushMerged: (Uint8List b) async =>
-          pushed.add(decodeAggregateWireJson(b)!),
+      pushMerged: (Uint8List b, {String? heldEtag}) async {
+        pushed.add(decodeAggregateWireJson(b)!);
+        return null;
+      },
     );
     log.on = false;
     expect(lockCalls, 1);
@@ -304,16 +321,12 @@ void main() {
     expect(await db.getAllFavoriteWords(), isEmpty);
   });
 
-  test('localDelta 与 PUT 侧指纹同口径：指纹相等 ⇔ 无增量', () async {
+  test('localDelta 只看内容不看行序；变化的家族只带变化的行', () async {
     final (FushiDatabase db, _WriteLog _) = await _seededDb();
     final AggregateSyncService svc = AggregateSyncService(db);
     final AggregateSnapshot local = await svc.materializeLocalSnapshot();
     final AggregateSnapshot reordered = AggregateSnapshot.fromJson(
       _reversed(local.toJson()),
-    );
-    expect(
-      AggregateSyncService.unorderedSnapshotFingerprint(reordered.toJson()),
-      AggregateSyncService.unorderedSnapshotFingerprint(local.toJson()),
     );
     expect(AggregateSyncService.localDelta(reordered, local), isNull);
 
@@ -326,10 +339,6 @@ void main() {
             count: 9,
           ).toJson(),
         ],
-    );
-    expect(
-      AggregateSyncService.unorderedSnapshotFingerprint(bumped.toJson()),
-      isNot(AggregateSyncService.unorderedSnapshotFingerprint(local.toJson())),
     );
     final AggregateSnapshot? delta = AggregateSyncService.localDelta(
       bumped,

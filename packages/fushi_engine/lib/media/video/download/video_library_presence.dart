@@ -244,10 +244,12 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
     final Set<String> boundBookUids = <String>{};
     final Map<String, List<(int, int)>> regularBoundByBookUid =
         <String, List<(int, int)>>{};
-    for (final VideoMetadataSeasonRow season
-        in await database.getVideoMetadataSeasons(work.id)) {
-      for (final VideoMetadataEpisodeRow episode
-          in await database.getVideoMetadataEpisodes(season.id)) {
+    for (final (
+          :VideoMetadataSeasonRow season,
+          :List<VideoMetadataEpisodeRow> episodes,
+        )
+        in await database.getVideoMetadataSeasonsWithEpisodes(work.id)) {
+      for (final VideoMetadataEpisodeRow episode in episodes) {
         final String? uid = episode.bookUid;
         if (uid == null) continue;
         boundBookUids.add(uid);
@@ -262,14 +264,9 @@ Future<VideoLibraryPresence> resolveVideoLibraryPresence(
     final List<({(int, int) release, (int, int) canonical})> anchors =
         <({(int, int) release, (int, int) canonical})>[];
     final List<(int, int)> unboundReleaseKeys = <(int, int)>[];
-    for (final MediaCollectionItemRow item in await database.getCollectionItems(
+    for (final VideoBookRow book in await database.getCollectionVideoBooks(
       collectionId,
     )) {
-      if (item.mediaType != MediaKind.video.dbValue) continue;
-      final VideoBookRow? book = await database.getVideoBookByBookUid(
-        item.entryKey,
-      );
-      if (book == null) continue;
       final (int, int)? releaseKey = _fileReleaseKey(book);
       if (boundBookUids.contains(book.bookUid)) {
         final List<(int, int)> bound =

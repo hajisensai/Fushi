@@ -6,6 +6,7 @@ import 'host_assembly_shape.dart';
 import 'import_section_order.dart';
 import 'isolate_with_roots.dart';
 import 'ledger.dart';
+import 'loop_db_reads.dart';
 import 'manga_chapter_navigation_boundary.dart';
 import 'no_dynamic_calls.dart';
 import 'no_legacy_design_import.dart';
@@ -39,6 +40,7 @@ List<RuleLedger> fushiLedgers() => <RuleLedger>[
   BackupMergeDatabaseHandle.ledger,
   BoundaryFailures.ledger,
   HostAssemblyShapes.ledger,
+  LoopDbReads.ledger,
   MangaChapterNavigationBoundary.ledger,
   LegacyDesignImports.ledger,
   DesignControls.ledger,

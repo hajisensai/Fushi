@@ -32,7 +32,10 @@ List<AggregateTombstoneRecord> _tombstoneList(Map<String, int> map) =>
         AggregateTombstoneRecord(itemKey: e.key, deletedAt: e.value),
     ];
 
-/// 历史并集（纯函数、可交换、幂等）。
+WebHistoryVisits _visitsOf(WebHistoryRecord r) =>
+    (title: r.title, lastVisitedAt: r.lastVisitedAt, visitCount: r.visitCount);
+
+/// 历史并集（纯函数、可交换、幂等）；同 url 的裁决是 [mergeWebHistoryVisits]，与落库同一条。
 List<WebHistoryRecord> mergeWebHistory(
   List<WebHistoryRecord> local,
   List<WebHistoryRecord> remote,
@@ -44,21 +47,15 @@ List<WebHistoryRecord> mergeWebHistory(
       byUrl[r.url] = r;
       continue;
     }
-    // 较新的访问决定标题；同刻取字典序较大的标题，保证交换律。
-    final bool rNewer =
-        r.lastVisitedAt > prev.lastVisitedAt ||
-        (r.lastVisitedAt == prev.lastVisitedAt &&
-            r.title.compareTo(prev.title) > 0);
-    final WebHistoryRecord newer = rNewer ? r : prev;
+    final WebHistoryVisits merged = mergeWebHistoryVisits(
+      _visitsOf(prev),
+      _visitsOf(r),
+    );
     byUrl[r.url] = WebHistoryRecord(
       url: r.url,
-      title: newer.title.isNotEmpty
-          ? newer.title
-          : (rNewer ? prev.title : r.title),
-      lastVisitedAt: newer.lastVisitedAt,
-      visitCount: r.visitCount > prev.visitCount
-          ? r.visitCount
-          : prev.visitCount,
+      title: merged.title,
+      lastVisitedAt: merged.lastVisitedAt,
+      visitCount: merged.visitCount,
     );
   }
   return byUrl.values.toList();
@@ -268,14 +265,17 @@ Future<void> applyWebBrowserFamilies(
       await _localTombstones(db, kind),
       nowMs: now,
     );
+    final Map<String, int> landing = <String, int>{};
     for (final AggregateTombstoneRecord t in incoming) {
       final int? held = existing[t.itemKey];
       if (held == null || syncStampNewer(t.deletedAt, held, nowMs: now)) {
-        final int landed = capFutureSyncStamp(t.deletedAt, nowMs: now);
-        await db.writeSyncDeletionTombstone(kind.dbValue, t.itemKey, landed);
-        existing[t.itemKey] = landed;
+        landing[t.itemKey] = existing[t.itemKey] = capFutureSyncStamp(
+          t.deletedAt,
+          nowMs: now,
+        );
       }
     }
+    await db.writeSyncDeletionTombstonesAt(kind.dbValue, landing);
     return existing;
   }
 
@@ -294,21 +294,20 @@ Future<void> applyWebBrowserFamilies(
     await db.removeWebBrowserBookmarksSuppressedBy(bookmarkTombs, nowMs: now);
   }
 
-  for (final WebHistoryRecord r in snapshot.webHistory) {
-    if (isWebHistorySuppressed(
-      url: r.url,
-      lastVisitedAt: r.lastVisitedAt,
-      tombstones: historyTombs,
-    )) {
-      continue;
-    }
-    await db.mergeWebBrowserHistoryEntry(
-      url: r.url,
-      title: r.title,
-      lastVisitedAt: r.lastVisitedAt,
-      visitCount: r.visitCount < 1 ? 1 : r.visitCount,
-    );
-  }
+  await db.mergeWebBrowserHistoryEntries([
+    for (final WebHistoryRecord r in snapshot.webHistory)
+      if (!isWebHistorySuppressed(
+        url: r.url,
+        lastVisitedAt: r.lastVisitedAt,
+        tombstones: historyTombs,
+      ))
+        (
+          url: r.url,
+          title: r.title,
+          lastVisitedAt: r.lastVisitedAt,
+          visitCount: r.visitCount < 1 ? 1 : r.visitCount,
+        ),
+  ]);
 
   // 父级先于子级落地：按 parentUid 拓扑排序（父级不在快照里的视作根）。剩余的
   // （环 / 孤儿）最后落，父级找不到时落根目录。

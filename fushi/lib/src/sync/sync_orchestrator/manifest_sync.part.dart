@@ -5,8 +5,7 @@ part of '../sync_orchestrator.dart';
 ///
 /// 全部种类、两条通道共用一套「拉 → 锁内并入 → 判要不要推 → 推 → 收尾」：
 ///
-/// - **互联**：GET host 的清单端点（client 侧带 ETag 条件请求；在线源条目的 host 端点暂不发
-///   ETag，那条路径每轮整份下载）。老 host 没有端点（404）经 [_notePeerGapLive] 记一条「对端
+/// - **互联**：GET host 的清单端点（带 ETag 条件请求，内容没变回 304）。老 host 没有端点（404）经 [_notePeerGapLive] 记一条「对端
 ///   版本过旧」后跳过这个种类；并集种类（[HostedManifestKind]）按
 ///   [HostedManifestKind.hostNeedsPush] 判要不要 POST，按设备分份的种类
 ///   （[PerDeviceManifestKind]）本机那份与 host 存着的不同才 PUT。
@@ -518,6 +517,6 @@ final class _OnlineLibraryManifestRound
     for (final String error in result.errors) {
       _report.errors.add('online library item $error');
     }
-    await runOnlineLibraryFollowUps(result.followUps);
+    await runCoverFollowUps(result.followUps);
   }
 }

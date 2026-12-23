@@ -99,12 +99,7 @@ Future<int?> loadWatchedEpisode(
   }
   final int? id = collectionIdOfTagEntryKey(adaptationKey);
   if (id == null) return null;
-  final List<VideoBookRow> rows = <VideoBookRow>[];
-  for (final MediaCollectionItemRow item in await db.getCollectionItems(id)) {
-    if (item.mediaType != MediaKind.video.dbValue) continue;
-    final VideoBookRow? row = await db.getVideoBookByBookUid(item.entryKey);
-    if (row != null) rows.add(row);
-  }
+  final List<VideoBookRow> rows = await db.getCollectionVideoBooks(id);
   final List<int?> numbers = parsedEpisodeNumbersOf(<String>[
     for (final VideoBookRow r in rows)
       rootRegistry.localPathOrEmpty(r.videoPath),

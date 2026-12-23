@@ -1449,11 +1449,12 @@ class DiscLibraryImporter {
     String parentPath,
   ) async {
     final String parent = normalizeVideoPath(parentPath);
-    for (final MediaCollectionItemRow item in await _db.getCollectionItems(
-      collectionId,
-    )) {
-      final VideoBookRow? row = await _videoRepo.getByBookUid(item.entryKey);
-      if (row == null) continue;
+    for (final VideoBookRow row in await _videoRepo.getByBookUids(<String>[
+      for (final MediaCollectionItemRow item in await _db.getCollectionItems(
+        collectionId,
+      ))
+        item.entryKey,
+    ])) {
       final String? owner = discRootForMemberPath(
         rootRegistry.localPathOrEmpty(row.videoPath),
       );

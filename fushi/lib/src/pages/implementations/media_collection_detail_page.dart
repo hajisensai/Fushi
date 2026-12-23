@@ -636,11 +636,15 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
             workId: canonicalWork.id,
           );
     if (canonicalWork != null) {
-      for (final VideoMetadataSeasonRow season
-          in await widget.database.getVideoMetadataSeasons(canonicalWork.id)) {
+      for (final (
+            :VideoMetadataSeasonRow season,
+            :List<VideoMetadataEpisodeRow> episodes,
+          )
+          in await widget.database.getVideoMetadataSeasonsWithEpisodes(
+            canonicalWork.id,
+          )) {
         canonicalSeasonNumberById[season.id] = season.seasonNumber;
-        for (final VideoMetadataEpisodeRow episode
-            in await widget.database.getVideoMetadataEpisodes(season.id)) {
+        for (final VideoMetadataEpisodeRow episode in episodes) {
           if (episode.bookUid case final String uid) {
             (canonicalEpisodes[uid] ??= <VideoMetadataEpisodeRow>[]).add(
               episode,

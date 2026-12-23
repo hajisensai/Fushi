@@ -46,7 +46,10 @@ const List<String> kLegacySyncOnlyWriters = <String>[
   'setVideoWatchStatistic',
   'setReadingHourlyLog',
   'setVideoHourlyLog',
-  'addUnattributedHourlyReadingTime',
+  'raiseReadingStatistics',
+  'raiseVideoWatchStatistics',
+  'raiseReadingHourlyLogs',
+  'raiseVideoHourlyLogs',
 ];
 
 /// legacy wire 家族的落地面：`sync/**`。

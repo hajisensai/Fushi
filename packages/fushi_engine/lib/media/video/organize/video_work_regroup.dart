@@ -120,13 +120,11 @@ Future<VideoRegroupResult> regroupVideoFiles(
   if (uids.isEmpty) {
     throw const VideoRegroupRejected('no_items', '没有给要挪动的视频');
   }
-  final Map<String, VideoBookRow> books = <String, VideoBookRow>{};
+  final Map<String, VideoBookRow> books = await db.videoBooksByUids(uids);
   for (final String uid in uids) {
-    final VideoBookRow? row = await db.getVideoBookByBookUid(uid);
-    if (row == null) {
+    if (!books.containsKey(uid)) {
       throw VideoRegroupRejected('unknown_file', '没有这个视频：$uid');
     }
-    books[uid] = row;
   }
 
   int? targetId;
@@ -247,12 +245,16 @@ Future<VideoRegroupResult> regroupVideoFiles(
   }
 
   final int now = DateTime.now().millisecondsSinceEpoch;
+  final Map<String, List<VideoMetadataEpisodeRow>> boundByUid = await db
+      .getVideoMetadataEpisodesOfBooks(<String>[
+        for (final (String uid, int? _, MediaCollectionItemRow? _) in plan) uid,
+      ]);
   final List<Map<String, Object?>> undoItems = <Map<String, Object?>>[];
   for (final (String uid, int? from, MediaCollectionItemRow? row) in plan) {
     final VideoEpisodeBindingOverrideRow? pin = await db
         .getVideoEpisodeBindingOverride(uid);
-    final List<VideoMetadataEpisodeRow> bound = await db
-        .getVideoMetadataEpisodesByBook(uid);
+    final List<VideoMetadataEpisodeRow> bound =
+        boundByUid[uid] ?? const <VideoMetadataEpisodeRow>[];
     undoItems.add(<String, Object?>{
       'uid': uid,
       'from': from,
@@ -337,6 +339,11 @@ Future<VideoRegroupRevert> revertVideoRegroup(
   int superseded = 0;
   int failed = 0;
   final int now = DateTime.now().millisecondsSinceEpoch;
+  // 撤销只搬合集与分集绑定，不增删视频行，开头读一次即可。
+  final Map<String, VideoBookRow> present = await db.videoBooksByUids(<String>[
+    for (final Object? raw in payload['items'] as List)
+      if (raw is Map && raw['uid'] is String) raw['uid'] as String,
+  ]);
   // 拆成独立作品的撤销：文件之后又被放进别的作品合集 = 不在「独立」这个位置了。
   final Map<String, int> primaryNow = target == null
       ? await primaryVideoWorkCollections(db)
@@ -355,7 +362,7 @@ Future<VideoRegroupRevert> revertVideoRegroup(
     }
     final String uid = raw['uid'] as String;
     final int? from = (raw['from'] as num?)?.toInt();
-    if (await db.getVideoBookByBookUid(uid) == null) {
+    if (!present.containsKey(uid)) {
       superseded++;
       continue;
     }

@@ -68,7 +68,6 @@ import 'package:fushi_engine/media/video/video_subtitle_source.dart'
 import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart'
     show VideoPendingScrapeWork, planScrapeWorksForCollection;
 import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart';
-import 'package:fushi_engine/media/video/metadata/video_metadata_locked_fields.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
     show VideoMetadataMediaKind, VideoMetadataProviderKind, VideoMetadataWork;
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart'
@@ -86,6 +85,7 @@ import 'package:fushi_engine/media/source_library/source_library_row.dart'
     show SourceLibraryRow;
 import 'package:fushi_engine/sync/library_host_modules.dart';
 import 'package:fushi_engine/sync/sync_audiobook_playback.dart';
+import 'package:fushi_engine/sync/video_metadata_host_listing.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:fushi_engine/sync/video_metadata_work_target.dart';
 import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
@@ -108,7 +108,9 @@ import 'package:fushi_engine/sync/pdf_sync_package.dart'
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_engine/sync/override_title_lookup.dart';
 import 'package:fushi_engine/sync/aggregate_sync_owner.dart';
+import 'package:fushi_engine/sync/aggregate_push_receipt.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart';
+import 'package:fushi_engine/sync/body_delta.dart';
 import 'package:fushi_engine/sync/host_background_io.dart';
 import 'package:fushi_engine/sync/host_manifest_bodies.dart';
 import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
@@ -609,6 +611,7 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
     videoDeletion: HostProvided<VideoDeletionHost>(videos),
     videoPlaybackSync: HostProvided<VideoPlaybackSyncHost>(videos),
     videoDanmakuKey: HostProvided<VideoDanmakuKeyHost>(videos),
+    videoLocalFiles: HostProvided<VideoLocalFilesHost>(videos),
     discShare: HostProvided<VideoDiscShareHost>(videos),
     videoClipExport: HostProvided<VideoClipExportHost>(videos),
     videoDiscTitleAudio: HostProvided<VideoDiscTitleAudioHost>(videos),

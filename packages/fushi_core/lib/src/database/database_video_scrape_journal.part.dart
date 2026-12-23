@@ -97,7 +97,7 @@ class VideoScrapePresentationRows {
   final List<VideoMetadataImageRow> workImages;
 
   /// `book_uid ∈ bookUids` 的分集，按 (season_id, episode_number, id)。
-  final List<VideoMetadataEpisodeRow> episodes;
+  final List<VideoEpisodeSlotRow> episodes;
 
   /// 上面那些分集所在的季。
   final List<VideoMetadataSeasonRow> seasons;
@@ -116,7 +116,7 @@ class VideoScrapePresentationRows {
 /// 一批视频文件绑定的分集、分集所在的季与分集图（[FushiDatabase.getVideoFileEpisodeRows]）。
 ///
 /// 首页主卡与合集选集页按文件挑「这一集自己的剧照」都从这三张表聚合；排序与对应
-/// 全表读取一致（分集按 [compareVideoMetadataEpisodesForDisplay]，图按 id 升序）。
+/// 全表读取一致（分集按 season_id → 集号 → id，图按 id 升序）。
 class VideoFileEpisodeRows {
   const VideoFileEpisodeRows({
     required this.episodes,
@@ -125,7 +125,7 @@ class VideoFileEpisodeRows {
   });
 
   /// `book_uid ∈ bookUids` 的分集，按 (season_id, episode_number, id)。
-  final List<VideoMetadataEpisodeRow> episodes;
+  final List<VideoEpisodeSlotRow> episodes;
 
   /// 上面那些分集所在的季。
   final List<VideoMetadataSeasonRow> seasons;
@@ -144,17 +144,28 @@ int compareMediaImagesForDisplay(MediaImageRow a, MediaImageRow b) {
   return a.id.compareTo(b.id);
 }
 
-/// 分集的展示顺序：season_id → episode_number → id。全表读取
-/// [FushiDatabase.getAllVideoMetadataEpisodes] 与增量重读同一口径。
-int compareVideoMetadataEpisodesForDisplay(
-  VideoMetadataEpisodeRow a,
-  VideoMetadataEpisodeRow b,
-) {
-  final int bySeason = a.seasonId.compareTo(b.seasonId);
-  if (bySeason != 0) return bySeason;
-  final int byNumber = a.episodeNumber.compareTo(b.episodeNumber);
-  if (byNumber != 0) return byNumber;
-  return a.id.compareTo(b.id);
+/// 分集行的窄投影：哪一季的第几集、绑着哪个本机文件、标题和时长。
+///
+/// 按文件聚合分集的读取方（库页映射、选集页剧照、全库清单、摆放审计）只用这几列；
+/// 整行还带着简介等长文本，全库读一遍多数时间花在搬它们上。
+class VideoEpisodeSlotRow {
+  const VideoEpisodeSlotRow({
+    required this.id,
+    required this.seasonId,
+    required this.bookUid,
+    required this.episodeNumber,
+    required this.title,
+    required this.runtimeMinutes,
+  });
+
+  final int id;
+  final int seasonId;
+
+  /// 绑着的本机文件；null = 只有资料、没有文件。
+  final String? bookUid;
+  final int episodeNumber;
+  final String? title;
+  final int? runtimeMinutes;
 }
 
 /// 日志里的键种类（TEMP 表 `kind` 列）。
@@ -176,12 +187,11 @@ const String _kScrapeJournalTable = 'fushi_video_scrape_journal';
 /// 一条触发器要记的键：`(kind, int 表达式, text 表达式)`，表达式里用 NEW / OLD。
 typedef _ScrapeJournalKey = (int kind, String intExpr, String textExpr);
 
-mixin _FushiDbVideoScrapeJournal on _$FushiDatabase {
+mixin _FushiDbVideoScrapeJournal on _$FushiDatabase, _FushiDbVideoDomain {
   static const _RowJournal _videoJournal = _RowJournal(
     table: _kScrapeJournalTable,
     triggerSql: _videoScrapeJournalTriggerSql,
   );
-
   /// 当前日志尾部的游标；日志还没装就先装上。
   ///
   /// 消费方在**发起整表读取之前**取一次：整表读到的快照至少包含这个游标之前的
@@ -364,20 +374,15 @@ mixin _FushiDbVideoScrapeJournal on _$FushiDatabase {
   Future<VideoFileEpisodeRows> getVideoFileEpisodeRows(
     Iterable<String> bookUids,
   ) async {
-    final List<VideoMetadataEpisodeRow> episodes = <VideoMetadataEpisodeRow>[];
-    for (final List<String> chunk in _journalChunks<String>(
-      bookUids.toSet().toList(growable: false),
-    )) {
-      episodes.addAll(
-        await (select(videoMetadataEpisodes)..where(
-              ($VideoMetadataEpisodesTable t) => t.bookUid.isInKeys(chunk),
-            ))
-            .get(),
-      );
-    }
+    final Set<String> uids = bookUids.toSet();
+    final List<VideoEpisodeSlotRow> episodes = uids.isEmpty
+        ? const <VideoEpisodeSlotRow>[]
+        : await _videoEpisodeSlots(
+            videoMetadataEpisodes.bookUid.isInKeys(uids),
+          );
     final List<VideoMetadataImageRow> episodeImages = <VideoMetadataImageRow>[];
     for (final List<int> chunk in _journalChunks<int>(<int>[
-      for (final VideoMetadataEpisodeRow e in episodes) e.id,
+      for (final VideoEpisodeSlotRow e in episodes) e.id,
     ])) {
       episodeImages.addAll(
         await (select(videoMetadataImages)..where(
@@ -389,7 +394,7 @@ mixin _FushiDbVideoScrapeJournal on _$FushiDatabase {
     final List<VideoMetadataSeasonRow> seasons = <VideoMetadataSeasonRow>[];
     for (final List<int> chunk in _journalChunks<int>(
       <int>{
-        for (final VideoMetadataEpisodeRow e in episodes) e.seasonId,
+        for (final VideoEpisodeSlotRow e in episodes) e.seasonId,
       }.toList(growable: false),
     )) {
       seasons.addAll(
@@ -399,7 +404,6 @@ mixin _FushiDbVideoScrapeJournal on _$FushiDatabase {
       );
     }
 
-    episodes.sort(compareVideoMetadataEpisodesForDisplay);
     episodeImages.sort(
       (VideoMetadataImageRow a, VideoMetadataImageRow b) =>
           a.id.compareTo(b.id),

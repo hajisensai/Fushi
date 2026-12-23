@@ -133,11 +133,17 @@ class SubtitleWorkContextLoader {
     final SubtitleGlossaryBindings bindings =
         await loadSubtitleGlossaryBindings(database);
     if (bindings.isEmpty) return work.withGlossary();
+    final Map<String, String> keyByUid = <String, String>{
+      for (final String bookUid in await _memberBookUids(collectionId))
+        bookUid: ?bindings.forBook(bookUid),
+    };
+    final Map<String, VideoBookRow> books = await database.videoBooksByUids(
+      keyByUid.keys,
+    );
     final Map<String, String> episodes = <String, String>{};
-    for (final String bookUid in await _memberBookUids(collectionId)) {
-      final String? key = bindings.forBook(bookUid);
-      if (key == null) continue;
-      final VideoBookRow? book = await database.getVideoBookByBookUid(bookUid);
+    for (final MapEntry<String, String>(key: String bookUid, value: String key)
+        in keyByUid.entries) {
+      final VideoBookRow? book = books[bookUid];
       if (book == null) continue;
       for (final String path in <String>[
         rootRegistry.localPathOrEmpty(book.videoPath),
@@ -291,16 +297,12 @@ class SubtitleWorkContextLoader {
                   t.entryKey.equals(bookUid),
             ))
             .get();
-    final List<MediaCollectionRow> out = <MediaCollectionRow>[];
-    final Set<int> seen = <int>{};
-    for (final MediaCollectionItemRow item in items) {
-      if (!seen.add(item.collectionId)) continue;
-      final MediaCollectionRow? row = await database.getMediaCollectionById(
-        item.collectionId,
-      );
-      if (row != null) out.add(row);
-    }
-    return out;
+    final Set<int> ids = <int>{
+      for (final MediaCollectionItemRow item in items) item.collectionId,
+    };
+    final Map<int, MediaCollectionRow> rows = await database
+        .getMediaCollectionsByIds(ids);
+    return <MediaCollectionRow>[for (final int id in ids) ?rows[id]];
   }
 
   Future<List<String>> _memberBookUids(int collectionId) async => <String>[
@@ -363,6 +365,10 @@ class SubtitleWorkContextLoader {
     return best?.title;
   }
 
+  static bool _isJapaneseVoice(VideoMetadataCreditRow row) =>
+      row.creditKind == _kVoiceActorCreditKind &&
+      (row.language == null || row.language == 'ja');
+
   /// 作品级演职员表里的角色（按 `sort_order`）：名字、日文原名、日语声优
   /// （人物日文名优先，否则显示名）。同一角色多条 credit（多位声优 / 多个 provider
   /// 的同名角色）只留一个，后面的条目只补前面缺的字段。
@@ -374,32 +380,28 @@ class SubtitleWorkContextLoader {
           (VideoMetadataCreditRow a, VideoMetadataCreditRow b) =>
               a.sortOrder.compareTo(b.sortOrder),
         );
-    final Map<String, VideoMetadataCharacterRow?> characterRows =
-        <String, VideoMetadataCharacterRow?>{};
-    final Map<String, VideoMetadataPersonRow?> personRows =
-        <String, VideoMetadataPersonRow?>{};
+    final Map<String, VideoMetadataCharacterRow> characterRows = await database
+        .getVideoMetadataCharactersByKeys(<String>{
+          for (final VideoMetadataCreditRow row in rows) ?row.characterKey,
+        });
+    final Map<String, VideoMetadataPersonRow> personRows = await database
+        .getVideoMetadataPeopleByKeys(<String>{
+          for (final VideoMetadataCreditRow row in rows)
+            if (row.characterKey != null && _isJapaneseVoice(row))
+              row.personKey,
+        });
     final List<String> order = <String>[];
     final Map<String, _CharacterDraft> drafts = <String, _CharacterDraft>{};
     for (final VideoMetadataCreditRow row in rows) {
       final String? characterKey = row.characterKey;
       if (characterKey == null) continue;
-      final VideoMetadataCharacterRow? character =
-          characterRows.containsKey(characterKey)
-          ? characterRows[characterKey]
-          : characterRows[characterKey] = await database
-                .getVideoMetadataCharacter(characterKey);
+      final VideoMetadataCharacterRow? character = characterRows[characterKey];
       if (character == null) continue;
       final String? name = _nonEmpty(character.name);
       if (name == null) continue;
       String? voiceActor;
-      if (row.creditKind == _kVoiceActorCreditKind &&
-          (row.language == null || row.language == 'ja')) {
-        final VideoMetadataPersonRow? person =
-            personRows.containsKey(row.personKey)
-            ? personRows[row.personKey]
-            : personRows[row.personKey] = await database.getVideoMetadataPerson(
-                row.personKey,
-              );
+      if (_isJapaneseVoice(row)) {
+        final VideoMetadataPersonRow? person = personRows[row.personKey];
         voiceActor = _nonEmpty(person?.originalName) ?? _nonEmpty(person?.name);
       }
       final String identity = _nameIdentity(name);

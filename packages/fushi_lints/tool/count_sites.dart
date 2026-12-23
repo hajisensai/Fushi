@@ -29,6 +29,7 @@ import 'package:analyzer/workspace/workspace.dart';
 import 'package:fushi_lints/src/ratchet.dart';
 import 'package:fushi_lints/src/rules/backup_merge_database_handle.dart';
 import 'package:fushi_lints/src/rules/episode_session_threading.dart';
+import 'package:fushi_lints/src/rules/loop_db_reads.dart';
 import 'package:fushi_lints/src/rules/no_dynamic_calls.dart';
 import 'package:fushi_lints/src/rules/partial_index_lookup.dart';
 import 'package:fushi_lints/src/rules/playback_play_sites.dart';
@@ -40,6 +41,7 @@ import 'package:path/path.dart' as p;
 Map<String, RatchetedRule Function()> _rules =
     <String, RatchetedRule Function()>{
       EpisodeSessionThreadingRule.ruleName: EpisodeSessionThreadingRule.new,
+      LoopDbReadsRule.ruleName: LoopDbReadsRule.new,
       NoDynamicCallsRule.ruleName: NoDynamicCallsRule.new,
       PartialIndexLookupRule.ruleName: PartialIndexLookupRule.new,
       PlaybackPlaySitesRule.ruleName: PlaybackPlaySitesRule.new,

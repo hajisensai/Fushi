@@ -106,11 +106,15 @@ Future<List<String>> seriesMemberBooksIn(
     );
   }
   final SeriesCastProfile profile = await store.load(seriesKey);
+  final Set<String> candidates = <String>{...ordered, ...profile.members};
+  final Set<String> inLibrary = (await db.resolveEpubBookKeysForMembers(
+    candidates,
+  )).values.toSet();
   final List<String> out = <String>[];
-  for (final String bookKey in <String>{...ordered, ...profile.members}) {
+  for (final String bookKey in candidates) {
     final String? link = await store.linkOf(bookKey);
     if (link != null && link != seriesKey) continue;
-    if (await db.getEpubBook(bookKey) == null) continue;
+    if (!inLibrary.contains(bookKey)) continue;
     out.add(bookKey);
   }
   return out;

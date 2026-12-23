@@ -22,7 +22,7 @@ import '../support/app_host_test_assembly.dart';
 /// 同一口径——这样远程制的卡在 host 本机回跳时，本地核验能对上。
 
 /// 只实现本测试触达的 [resolveVideoFile]；其余经 noSuchMethod 抛（触达即协议走偏）。
-class _Host implements FushiLibraryHostService {
+class _Host implements FushiLibraryHostService, VideoLocalFilesHost {
   _Host(this.files, {this.videos, this.beforeResolve});
 
   /// `(id, episodeIndex)` → host 上的原文件。
@@ -38,6 +38,18 @@ class _Host implements FushiLibraryHostService {
   @override
   Future<List<RemoteVideoInfo>> listVideos() async =>
       videos ?? (throw UnimplementedError('listVideos'));
+
+  @override
+  Future<List<String>> localVideoFilePaths() async => <String>[
+    for (final RemoteVideoInfo video in await listVideos())
+      for (final int episode
+          in video.episodes.isEmpty
+              ? const <int>[0]
+              : video.episodes.map((RemoteVideoEpisode e) => e.index.value))
+        if (await resolveVideoFile(video.id, episodeIndex: episode)
+            case final File file)
+          file.path,
+  ];
 
   @override
   Future<File?> resolveVideoFile(String id, {int episodeIndex = 0}) async {

@@ -204,11 +204,11 @@ void main() {
           db,
           localApplyLock: runExclusiveWithSyncStateApply,
         ).syncOverClient(
-          fetchRemote: () {
+          fetchRemote: ({String? ifNoneMatch}) {
             fetchStarted.complete();
             return network.future;
           },
-          pushMerged: (Uint8List body) async {},
+          pushMerged: (Uint8List body, {String? heldEtag}) async => null,
         );
       });
       await fetchStarted.future;
@@ -313,12 +313,14 @@ void main() {
             db,
             localApplyLock: runExclusiveWithSyncStateApply,
           ).syncOverClient(
-            fetchRemote: () {
+            fetchRemote: ({String? ifNoneMatch}) {
               fetchStarted.complete();
               return network.future;
             },
-            pushMerged: (Uint8List body) async =>
-                pushed = decodeAggregateWireJson(body),
+            pushMerged: (Uint8List body, {String? heldEtag}) async {
+              pushed = decodeAggregateWireJson(body);
+              return null;
+            },
           );
       // 出站同步已 materialize 本地（100），卡在拉远端。
       await fetchStarted.future;

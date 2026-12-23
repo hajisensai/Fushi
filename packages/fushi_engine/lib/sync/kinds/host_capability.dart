@@ -88,7 +88,11 @@ enum HostCapability {
   progressOnlyMangaChapters(kLiveLibraryProgressOnlyMangaChaptersCapability),
 
   /// host 收发更新中心通知的已读 / 清除状态（`NoticeStateSyncHost`）。
-  noticeStates('noticeStates');
+  noticeStates('noticeStates'),
+
+  /// host 按作品键回刮削元数据（`POST /api/library/metadata/works`）。没有这一位的
+  /// host，client 退回按 `since` 拉（见 app 的 `sync_orchestrator/video_metadata.part.dart`）。
+  videoMetadataByKeys('videoMetadataByKeys');
 
   const HostCapability(this.wireKey);
 

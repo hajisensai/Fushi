@@ -12064,15 +12064,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// （避免菜单关闭后静默无响应）。
   Future<void> _openCollectionSubtitles(MediaCollectionRow collection) async {
     final FushiDatabase db = ref.read(appProvider).database;
-    final List<MediaCollectionItemRow> items = await db.getCollectionItems(
+    final List<VideoBookRow> members = await db.getCollectionVideoBooks(
       collection.id,
     );
-    final List<VideoBookRow> members = <VideoBookRow>[];
-    for (final MediaCollectionItemRow m in items) {
-      if (m.mediaType != MediaKind.video.dbValue) continue;
-      final VideoBookRow? row = await widget.repo.getByBookUid(m.entryKey);
-      if (row != null) members.add(row);
-    }
     final MediaCollectionRow fresh =
         await db.getMediaCollectionById(collection.id) ?? collection;
     // 分季与合集详情页同口径（手动分栏 / 手动季集指定优先）。

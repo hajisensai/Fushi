@@ -6,6 +6,7 @@ import 'rules/exit_code_from_table.dart';
 import 'rules/host_assembly_shape.dart';
 import 'rules/import_section_order.dart';
 import 'rules/isolate_with_roots.dart';
+import 'rules/loop_db_reads.dart';
 import 'rules/manga_chapter_navigation_boundary.dart';
 import 'rules/no_dynamic_calls.dart';
 import 'rules/no_legacy_design_import.dart';
@@ -38,6 +39,7 @@ List<RatchetedRule> fushiRules() => <RatchetedRule>[
   BackupMergeDatabaseHandleRule(),
   BoundaryFailuresAreExceptions(),
   HostAssemblyShape(),
+  LoopDbReadsRule(),
   MangaChapterNavigationBoundaryRule(),
   NoLegacyDesignImport(),
   NoRawDesignControls(),

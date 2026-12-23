@@ -216,18 +216,23 @@ extension _SyncOrchestratorStreamVideos on SyncOrchestrator {
     // 封面尽力而为（YouTube 缩略图），失败只是占位，不进报告。
     try {
       final Directory coversDir = await VideoStorage.coversDir();
-      for (final ({String uid, String url}) c in created) {
-        try {
-          await backfillStreamVideoThumbnailCover(
-            _db,
-            bookUid: c.uid,
-            url: c.url,
-            coversDir: coversDir,
-          );
-        } catch (e) {
-          debugPrint('[SyncOrchestrator] stream video cover "${c.uid}": $e');
-        }
-      }
+      await runCoverFollowUps(<Future<void> Function()>[
+        for (final ({String uid, String url}) c in created)
+          () async {
+            try {
+              await backfillStreamVideoThumbnailCover(
+                _db,
+                bookUid: c.uid,
+                url: c.url,
+                coversDir: coversDir,
+              );
+            } catch (e) {
+              debugPrint(
+                '[SyncOrchestrator] stream video cover "${c.uid}": $e',
+              );
+            }
+          },
+      ]);
     } catch (e) {
       debugPrint('[SyncOrchestrator] stream video covers skipped: $e');
     }

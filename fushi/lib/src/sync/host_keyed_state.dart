@@ -136,6 +136,10 @@ const List<HostKeyedState> kHostKeyedStates = <HostKeyedState>[
     'videoRemoteCoverCache',
     note: '视频遥控封面磁盘缓存的命名空间：键变了只是重新下载封面。',
   ),
+  HostKeyedState.transient(
+    'videoMetadataPull',
+    note: '刮削元数据的拉取基线与账（VideoMetadataPullLedger）：键变了就当换了 host，重新全量拉一次。',
+  ),
 ];
 
 /// 复习库的持有者随数据库会话更换；不同入口临时构造的 SyncRepository 用同一个写口。

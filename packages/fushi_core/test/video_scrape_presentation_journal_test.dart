@@ -361,9 +361,7 @@ void main() {
     final VideoScrapePresentationRows rows = await db
         .getVideoScrapePresentationRows(delta);
     expect(rows.works.map((VideoMetadataWorkRow w) => w.id), <int>[workA]);
-    expect(rows.episodes.map((VideoMetadataEpisodeRow e) => e.id), <int>[
-      episodeA,
-    ]);
+    expect(rows.episodes.map((VideoEpisodeSlotRow e) => e.id), <int>[episodeA]);
     expect(rows.seasons.single.workId, workA);
   });
 
@@ -400,7 +398,7 @@ void main() {
       'a',
       'a',
     ]);
-    expect(rows.episodes.map((VideoMetadataEpisodeRow e) => e.id), <int>[
+    expect(rows.episodes.map((VideoEpisodeSlotRow e) => e.id), <int>[
       episodeA1,
       episodeA2,
     ], reason: '分集按 (季, 集号) 排，与全表读取同一口径；重复 uid 不重复取');

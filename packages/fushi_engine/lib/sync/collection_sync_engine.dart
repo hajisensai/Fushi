@@ -1248,44 +1248,87 @@ Future<int> applyCollectionLocalChanges(
   String localEntryKey(String mediaType, String entryKey) =>
       identities.localKey(mediaType, entryKey);
   await db.transaction(() async {
+    MediaCollectionNaturalKey keyOf(CollectionManifestEntry e) =>
+        (name: e.name, type: e.collectionType);
+    // 要读的一次读齐（条数与变更条目数无关），要写的攒齐再按表成批写：首次落地是上百个
+    // 合集、几千个成员，逐条往返会让整库排队几秒。
+    //
     // 本库现有墓碑（事务内读，与后面的整体替换同一快照）：同键同 deletedAt 的行沿用其
     // publishedAt，其余新知识盖 [stampMs]。
-    final Map<String, CollectionMemberTombstoneRow> existingTombs =
-        <String, CollectionMemberTombstoneRow>{
-          for (final CollectionMemberTombstoneRow t
-              in await db.getAllCollectionMemberTombstones())
-            _tombRowKey(
-              t.collectionName,
-              t.collectionType,
-              t.mediaType,
-              t.entryKey,
-            ): t,
-        };
-    int? publishedFor(
+    final Map<
+      MediaCollectionNaturalKey,
+      Map<_MemberKey, CollectionMemberTombstoneRow>
+    >
+    existingTombs =
+        <
+          MediaCollectionNaturalKey,
+          Map<_MemberKey, CollectionMemberTombstoneRow>
+        >{};
+    for (final CollectionMemberTombstoneRow t
+        in await db.getAllCollectionMemberTombstones()) {
+      (existingTombs[(name: t.collectionName, type: t.collectionType)] ??=
+              <_MemberKey, CollectionMemberTombstoneRow>{})[(
+            mediaType: t.mediaType,
+            entryKey: t.entryKey,
+          )] =
+          t;
+    }
+    final Map<
+      MediaCollectionNaturalKey,
+      List<CollectionMemberTombstonesCompanion>
+    >
+    tombWrites =
+        <
+          MediaCollectionNaturalKey,
+          List<CollectionMemberTombstonesCompanion>
+        >{};
+    // 目标墓碑与库里现有的一样就不写。
+    void mirrorTombstones(
       CollectionManifestEntry e,
-      String mediaType,
-      String entryKey,
-      int deletedAt,
-    ) {
-      final CollectionMemberTombstoneRow? old =
-          existingTombs[_tombRowKey(
-            e.name,
-            e.collectionType,
-            mediaType,
-            entryKey,
-          )];
-      return old != null && old.deletedAt == deletedAt
-          ? old.publishedAt
-          : stampMs;
+      List<CollectionMemberTombstone> wanted, {
+      String? organizeKey,
+      bool organizeMerged = false,
+      bool autoPruned = false,
+    }) {
+      final Map<_MemberKey, CollectionMemberTombstoneRow> current =
+          existingTombs[keyOf(e)] ??
+          const <_MemberKey, CollectionMemberTombstoneRow>{};
+      bool same = current.length == wanted.length;
+      final List<CollectionMemberTombstonesCompanion> rows =
+          <CollectionMemberTombstonesCompanion>[];
+      for (final CollectionMemberTombstone t in wanted) {
+        final CollectionMemberTombstoneRow? old =
+            current[(mediaType: t.mediaType, entryKey: t.entryKey)];
+        final bool known = old != null && old.deletedAt == t.removedAt;
+        same =
+            same &&
+            known &&
+            old.organizeKey == organizeKey &&
+            old.organizeMerged == organizeMerged &&
+            old.autoPruned == autoPruned;
+        rows.add(
+          CollectionMemberTombstonesCompanion.insert(
+            collectionName: e.name,
+            collectionType: e.collectionType,
+            mediaType: t.mediaType,
+            entryKey: t.entryKey,
+            deletedAt: t.removedAt,
+            publishedAt: Value<int?>(known ? old.publishedAt : stampMs),
+            organizeKey: Value<String?>(organizeKey),
+            organizeMerged: Value<bool>(organizeMerged),
+            autoPruned: Value<bool>(autoPruned),
+          ),
+        );
+      }
+      if (!same) tombWrites[keyOf(e)] = rows;
     }
 
+    final Map<MediaCollectionNaturalKey, MediaCollectionRow> rows = await db
+        .getMediaCollectionsByNaturalKeys(changes.entries.map(keyOf));
+    final List<CollectionManifestEntry> live = <CollectionManifestEntry>[];
     for (final CollectionManifestEntry e in changes.entries) {
-      final MediaCollectionRow? row = await db.getMediaCollectionByNaturalKey(
-        e.name,
-        e.collectionType,
-      );
-
-      if (e.deletedAt != null) {
+      final MediaCollectionRow? row = rows[keyOf(e)];
+      if (e.deletedAt case final int deletedAt) {
         // 目标态 = 已删：删本地行（若有），墓碑表只留哨兵（镜像 deletedAt）。
         if (row != null) {
           // v124：整理器合集被对端「并掉」时，本机这份可能多出对端没见过的成员
@@ -1302,134 +1345,156 @@ Future<int> applyCollectionLocalChanges(
           }
           await db.deleteMediaCollectionRaw(row.id);
         }
-        await db.replaceCollectionTombstonesFor(
-          e.name,
-          e.collectionType,
-          <CollectionMemberTombstonesCompanion>[
-            CollectionMemberTombstonesCompanion.insert(
-              collectionName: e.name,
-              collectionType: e.collectionType,
+        mirrorTombstones(
+          e,
+          <CollectionMemberTombstone>[
+            CollectionMemberTombstone(
               mediaType: FushiDatabase.collectionTombstoneSentinel,
               entryKey: FushiDatabase.collectionTombstoneSentinel,
-              deletedAt: e.deletedAt!,
-              publishedAt: Value<int?>(
-                publishedFor(
-                  e,
-                  FushiDatabase.collectionTombstoneSentinel,
-                  FushiDatabase.collectionTombstoneSentinel,
-                  e.deletedAt!,
-                ),
-              ),
-              // v124：镜像被删合集的分组键与「是否并掉」。
-              organizeKey: Value<String?>(e.organizeKey),
-              organizeMerged: Value<bool>(e.organizeMerged),
-              // v186：镜像「存量清理删的」。
-              autoPruned: Value<bool>(e.autoPruned),
+              removedAt: deletedAt,
             ),
           ],
+          // v124：镜像被删合集的分组键与「是否并掉」；v186：镜像「存量清理删的」。
+          organizeKey: e.organizeKey,
+          organizeMerged: e.organizeMerged,
+          autoPruned: e.autoPruned,
         );
         continue;
       }
-
+      // v83：墓碑镜像零换算——本地墓碑表 entryKey 冻结在 bookKey 域（= wire 域），
+      // 合集级删除哨兵 '' 同样原样镜像，绝不过 localEntryKey。
+      mirrorTombstones(e, e.memberTombstones);
       // 目标态 = 活：成员序列/序时间戳/成员墓碑全部镜像清单。
       if (e.members.isEmpty && e.createdEmptyAt == null) {
         // 活壳（全成员被移出）：本地沿用「移空自删」语义，不留 0 成员合集卡。用户建的
-        // 空合集带 [CollectionManifestEntry.createdEmptyAt]，走下面的建行分支（BUG-5715）。
-        if (row != null) {
-          await db.deleteMediaCollectionRaw(row.id);
-        }
+        // 空合集带 [CollectionManifestEntry.createdEmptyAt]，照常建行（BUG-5715）。
+        if (row != null) await db.deleteMediaCollectionRaw(row.id);
       } else {
-        final int id =
-            row?.id ??
-            await db.createMediaCollection(
-              e.name,
-              collectionType: e.collectionType,
+        live.add(e);
+      }
+    }
+    final Map<MediaCollectionNaturalKey, MediaCollectionRow> targets = await db
+        .createMediaCollections(<NewMediaCollection>[
+          for (final CollectionManifestEntry e in live)
+            (
+              key: keyOf(e),
               // v124：新建行按清单来源落库（默认 user 再按秩合并会把 ai 吞掉）。
               origin: CollectionOrigin.parse(e.origin),
               organizeKey: e.organizeKey,
               // BUG-5715：空合集按清单里的建行时刻落库，各端同一个值。
               createdAt: e.createdEmptyAt,
-            );
-        // 调和成员：删多余、按位置 upsert（sortIndex = 清单位置序号）。
-        final List<MediaCollectionItemRow> current = await db
-            .getCollectionItems(id);
-        // v83：desiredKeys 在**本地键域**比较——wire 成员先经 localEntryKey 整体
-        // 换域（epub bookKey→uid，查不上照抄透传），与 current 行同域直比。
-        final List<CollectionManifestMember> localMembers =
-            <CollectionManifestMember>[
-              for (final CollectionManifestMember m in e.members)
-                CollectionManifestMember(
-                  mediaType: m.mediaType,
-                  entryKey: localEntryKey(m.mediaType, m.entryKey),
-                  sortIndex: m.sortIndex,
-                  pinned: m.pinned,
-                ),
-            ];
-        final Set<String> desiredKeys = <String>{
-          for (final CollectionManifestMember m in localMembers)
-            '${m.mediaType}\u0000${m.entryKey}',
-        };
-        for (final MediaCollectionItemRow it in current) {
-          if (!desiredKeys.contains('${it.mediaType}\u0000${it.entryKey}')) {
-            await db.deleteCollectionItemRaw(id, it.mediaType, it.entryKey);
-          }
-        }
-        for (int i = 0; i < localMembers.length; i++) {
-          await db.upsertCollectionItemAt(
-            id,
-            localMembers[i].mediaType,
-            localMembers[i].entryKey,
-            i,
-            pinnedByUser: localMembers[i].pinned,
-          );
-        }
-        await db.setCollectionOrderUpdatedAt(id, e.orderUpdatedAt);
-        await db.setMediaCollectionContentLanguageState(
-          id,
-          language: e.contentLanguage,
-          updatedAtMs: e.contentLanguageUpdatedAt == 0
-              ? null
-              : e.contentLanguageUpdatedAt,
-        );
-        // v124：整理身份。清单没说的保留本地值（未知不是清空）；别名本地 ∪ 清单。
-        final MediaCollectionRow? fresh = await db.getMediaCollectionById(id);
-        if (fresh != null) {
-          await db.setMediaCollectionOrganizeState(
-            id,
-            origin: CollectionOrigin.parse(
-              mergeWireOrigin(fresh.origin, e.origin),
             ),
-            organizeKey: e.organizeKey ?? fresh.organizeKey,
-            organizeAliases: <String>{
-              ...decodeOrganizeAliases(fresh.organizeAliases),
-              ...e.organizeAliases,
-            }..remove(e.organizeKey ?? fresh.organizeKey),
-          );
-        }
-        // 合集清单里的标签名没有时钟：弱并入（addedAt=1），本机移除过的不复活；
-        // 增删 / 改名的真实传播走互联标签清单（tag_sync.dart）的 LWW 时钟。
-        await db.mergeRemoteCollectionTagNames(id, e.tagNames);
-      }
-      // v83：墓碑镜像零换算——本地墓碑表 entryKey 冻结在 bookKey 域（= wire 域），
-      // 合集级删除哨兵 '' 同样原样镜像，绝不过 localEntryKey。
-      await db.replaceCollectionTombstonesFor(
-        e.name,
-        e.collectionType,
-        <CollectionMemberTombstonesCompanion>[
-          for (final CollectionMemberTombstone t in e.memberTombstones)
-            CollectionMemberTombstonesCompanion.insert(
-              collectionName: e.name,
-              collectionType: e.collectionType,
-              mediaType: t.mediaType,
-              entryKey: t.entryKey,
-              deletedAt: t.removedAt,
-              publishedAt: Value<int?>(
-                publishedFor(e, t.mediaType, t.entryKey, t.removedAt),
-              ),
-            ),
-        ],
-      );
+        ]);
+    final Map<int, Map<_MemberKey, MediaCollectionItemRow>> members =
+        <int, Map<_MemberKey, MediaCollectionItemRow>>{};
+    for (final MediaCollectionItemRow it in await db.getItemsOfCollections(
+      <int>[for (final MediaCollectionRow row in targets.values) row.id],
+    )) {
+      (members[it.collectionId] ??= <_MemberKey, MediaCollectionItemRow>{})[(
+            mediaType: it.mediaType,
+            entryKey: it.entryKey,
+          )] =
+          it;
     }
+    final List<({int collectionId, String mediaType, String entryKey})>
+    itemDeletes = <({int collectionId, String mediaType, String entryKey})>[];
+    final List<CollectionItemWrite> itemWrites = <CollectionItemWrite>[];
+    final Map<int, MediaCollectionsCompanion> rowWrites =
+        <int, MediaCollectionsCompanion>{};
+    final List<RemoteHostMarks> tagNames = <RemoteHostMarks>[];
+    for (final CollectionManifestEntry e in live) {
+      final MediaCollectionRow row = targets[keyOf(e)]!;
+      final Map<_MemberKey, MediaCollectionItemRow> current =
+          members[row.id] ?? const <_MemberKey, MediaCollectionItemRow>{};
+      // 调和成员：删多余、按位置写（sortIndex = 清单位置序号），已经是目标态的不写。
+      // v83：在**本地键域**比较——wire 成员先经 localEntryKey 换域（epub bookKey→uid，
+      // 查不上照抄透传），与 current 行同域直比。
+      final Map<_MemberKey, CollectionItemWrite> desired =
+          <_MemberKey, CollectionItemWrite>{};
+      for (int i = 0; i < e.members.length; i++) {
+        final CollectionManifestMember m = e.members[i];
+        final String entryKey = localEntryKey(m.mediaType, m.entryKey);
+        final _MemberKey key = (mediaType: m.mediaType, entryKey: entryKey);
+        desired[key] = (
+          collectionId: row.id,
+          mediaType: m.mediaType,
+          entryKey: entryKey,
+          sortIndex: i,
+          pinnedByUser: m.pinned || (desired[key]?.pinnedByUser ?? false),
+        );
+      }
+      for (final _MemberKey key in current.keys) {
+        if (desired.containsKey(key)) continue;
+        itemDeletes.add((
+          collectionId: row.id,
+          mediaType: key.mediaType,
+          entryKey: key.entryKey,
+        ));
+      }
+      for (final MapEntry<_MemberKey, CollectionItemWrite> d
+          in desired.entries) {
+        final MediaCollectionItemRow? old = current[d.key];
+        if (old == null ||
+            old.sortIndex != d.value.sortIndex ||
+            (d.value.pinnedByUser && !old.pinnedByUser)) {
+          itemWrites.add(d.value);
+        }
+      }
+      // v124：整理身份。清单没说的保留本地值（未知不是清空）；别名本地 ∪ 清单。
+      final String? organizeKey = e.organizeKey ?? row.organizeKey;
+      final String language = e.contentLanguage?.trim() ?? '';
+      final MediaCollectionRow wanted = row.copyWith(
+        orderUpdatedAt: e.orderUpdatedAt,
+        contentLanguage: Value<String?>(language.isEmpty ? null : language),
+        contentLanguageUpdatedAt: Value<int?>(
+          e.contentLanguageUpdatedAt == 0 ? null : e.contentLanguageUpdatedAt,
+        ),
+        origin: CollectionOrigin.parse(
+          mergeWireOrigin(row.origin, e.origin),
+        ).dbValue,
+        organizeKey: Value<String?>(organizeKey),
+        organizeAliases: encodeOrganizeAliases(
+          <String>{
+            ...decodeOrganizeAliases(row.organizeAliases),
+            ...e.organizeAliases,
+          }..remove(organizeKey),
+        ),
+      );
+      if (wanted != row) {
+        rowWrites[row.id] = MediaCollectionsCompanion(
+          orderUpdatedAt: Value<int>(wanted.orderUpdatedAt),
+          contentLanguage: Value<String?>(wanted.contentLanguage),
+          contentLanguageUpdatedAt: Value<int?>(
+            wanted.contentLanguageUpdatedAt,
+          ),
+          origin: Value<String>(wanted.origin),
+          organizeKey: Value<String?>(wanted.organizeKey),
+          organizeAliases: Value<String>(wanted.organizeAliases),
+        );
+      }
+      // 合集清单里的标签名没有时钟：弱并入（addedAt=1），本机移除过的不复活；
+      // 增删 / 改名的真实传播走互联标签清单（tag_sync.dart）的 LWW 时钟。
+      if (e.tagNames.isNotEmpty) {
+        tagNames.add((
+          kind: TagHostKind.collection,
+          entryKey: collectionTagEntryKey(row.id),
+          tags: (
+            addedAt: <String, int>{
+              for (final String n in e.tagNames)
+                if (n.isNotEmpty) n: 1,
+            },
+            tombstones: const <String, int>{},
+          ),
+          privacy: null,
+          nsfw: null,
+          locked: null,
+        ));
+      }
+    }
+    await db.writeCollectionItems(deletes: itemDeletes, upserts: itemWrites);
+    await db.updateMediaCollectionRows(rowWrites);
+    if (tagNames.isNotEmpty) await db.mergeRemoteHostMarks(tagNames);
+    await db.replaceCollectionTombstones(tombWrites);
   });
   // 被解散合集的自有封面 / 附加图：删行时受管文件账本的触发器已释放引用，由回收器
   // （`ManagedFileKeeper`）在事务外删，这里不碰文件。
@@ -1437,13 +1502,8 @@ Future<int> applyCollectionLocalChanges(
   return changes.changedCollections;
 }
 
-/// 墓碑行四元主键的查表键（NUL 分隔，四段都不含 NUL）。
-String _tombRowKey(
-  String collectionName,
-  String collectionType,
-  String mediaType,
-  String entryKey,
-) => '$collectionName\u0000$collectionType\u0000$mediaType\u0000$entryKey';
+/// 合集里一个成员的身份（本地键域）。
+typedef _MemberKey = ({String mediaType, String entryKey});
 
 /// 合集同步一轮**推进基线之后**调：把对端带来的同系列整理器合集在本机合成一个
 /// （v124，AI 整理库 spec §8.4，[convergeOrganizedCollections]）。

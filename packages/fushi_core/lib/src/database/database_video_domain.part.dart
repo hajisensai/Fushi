@@ -75,6 +75,48 @@ class VideoScrapeRecordsBusyException implements Exception {
   String toString() => 'VideoScrapeRecordsBusyException';
 }
 
+/// 刮削资料从属行（身份 / 职员表 / 图片）的一批归属：作品、季、集、人物、角色。
+class VideoMetadataOwners {
+  const VideoMetadataOwners({
+    this.workIds = const <int>{},
+    this.seasonIds = const <int>{},
+    this.episodeIds = const <int>{},
+    this.personKeys = const <String>{},
+    this.characterKeys = const <String>{},
+  });
+
+  final Set<int> workIds;
+  final Set<int> seasonIds;
+  final Set<int> episodeIds;
+  final Set<String> personKeys;
+  final Set<String> characterKeys;
+
+  bool get isEmpty =>
+      workIds.isEmpty &&
+      seasonIds.isEmpty &&
+      episodeIds.isEmpty &&
+      personKeys.isEmpty &&
+      characterKeys.isEmpty;
+
+  /// 对每种非空的归属交出「这一行归它们」的条件（逐列一条，各走各的索引）。
+  void _forEach(
+    Expression<int> workId,
+    Expression<int> seasonId,
+    Expression<int> episodeId,
+    Expression<String>? personKey,
+    Expression<String>? characterKey,
+    void Function(Expression<bool> owned) visit,
+  ) {
+    if (workIds.isNotEmpty) visit(workId.isInKeys(workIds));
+    if (seasonIds.isNotEmpty) visit(seasonId.isInKeys(seasonIds));
+    if (episodeIds.isNotEmpty) visit(episodeId.isInKeys(episodeIds));
+    if (personKeys.isNotEmpty) visit(personKey!.isInKeys(personKeys));
+    if (characterKeys.isNotEmpty) {
+      visit(characterKey!.isInKeys(characterKeys));
+    }
+  }
+}
+
 mixin _FushiDbVideoDomain
     on _$FushiDatabase, _FushiDbLibrary, _FushiDbTagsSync {
   // ── video_scrape_meta（条目刮削资料，v54）─────────────────────────
@@ -82,6 +124,13 @@ mixin _FushiDbVideoDomain
   /// 写入/覆盖一本视频的刮削资料（bookUid 主键，重刮即覆盖）。
   Future<void> upsertVideoScrapeMeta(VideoScrapeMetaCompanion meta) =>
       into(videoScrapeMeta).insertOnConflictUpdate(meta);
+
+  /// [upsertVideoScrapeMeta] 的批量版：一批书的刮削资料一次写完。
+  Future<void> upsertVideoScrapeMetas(List<VideoScrapeMetaCompanion> metas) =>
+      batch(
+        (Batch batch) =>
+            batch.insertAllOnConflictUpdate(videoScrapeMeta, metas),
+      );
 
   /// 取单本刮削资料；未刮过返回 null。
   Future<VideoScrapeMetaRow?> getVideoScrapeMeta(String bookUid) =>
@@ -643,6 +692,18 @@ mixin _FushiDbVideoDomain
     };
   }
 
+  /// 归属在 [collectionIds] 任一合集或 [bookUids] 任一视频上的作品行，一次取齐。
+  Future<List<VideoMetadataWorkRow>> getVideoMetadataWorksFor({
+    required Iterable<int> collectionIds,
+    required Iterable<String> bookUids,
+  }) =>
+      (select(videoMetadataWorks)..where(
+            ($VideoMetadataWorksTable t) =>
+                t.collectionId.isInKeys(collectionIds) |
+                t.bookUid.isInKeys(bookUids),
+          ))
+          .get();
+
   Future<VideoMetadataWorkRow?> getVideoMetadataWorkByCollection(
     int collectionId,
   ) =>
@@ -689,8 +750,7 @@ mixin _FushiDbVideoDomain
             ..where(($VideoMetadataWorksTable t) => t.bookUid.equals(bookUid)))
           .getSingleOrNull();
 
-  /// 把作品行的 `updatedAt` 钉成远端给的戳（互联 7c 客户端落库后用 host 的
-  /// updatedAt 覆盖 apply 写的本机 now，新旧判定才能跨设备成立）。
+  /// 改作品行的 `updatedAt`。
   Future<void> setVideoMetadataWorkUpdatedAt(int workId, int updatedAt) async {
     await (update(videoMetadataWorks)
           ..where(($VideoMetadataWorksTable t) => t.id.equals(workId)))
@@ -803,41 +863,44 @@ mixin _FushiDbVideoDomain
   }
 
   /// 用一次完整源响应替换作品的季集合；同季号走 UPSERT 保留 id 与下游绑定，源已
-  /// 不再返回的季才删除。
+  /// 不再返回的季才删除（[prune] 为 false 时只补不删）。
   Future<void> replaceVideoMetadataSeasons(
     int workId,
-    List<VideoMetadataSeasonsCompanion> seasons,
-  ) => transaction(() async {
+    List<VideoMetadataSeasonsCompanion> seasons, {
+    bool prune = true,
+  }) async {
     final Set<int> numbers = <int>{};
     for (final VideoMetadataSeasonsCompanion season in seasons) {
       if (!season.seasonNumber.present) {
         throw ArgumentError('seasonNumber must be present');
       }
       numbers.add(season.seasonNumber.value);
-      final VideoMetadataSeasonsCompanion normalized = season.copyWith(
-        workId: Value<int>(workId),
-      );
-      await into(videoMetadataSeasons).insert(
-        normalized,
-        onConflict: DoUpdate(
-          (_) => normalized,
-          target: <Column<Object>>[
-            videoMetadataSeasons.workId,
-            videoMetadataSeasons.seasonNumber,
-          ],
-        ),
-      );
     }
-    final DeleteStatement<$VideoMetadataSeasonsTable, VideoMetadataSeasonRow>
-    statement = delete(videoMetadataSeasons)
-      ..where(($VideoMetadataSeasonsTable t) {
-        final Expression<bool> owner = t.workId.equals(workId);
-        return numbers.isEmpty
-            ? owner
-            : owner & t.seasonNumber.isNotInKeys(numbers);
-      });
-    await statement.go();
-  });
+    await batch((Batch batch) {
+      for (final VideoMetadataSeasonsCompanion season in seasons) {
+        final VideoMetadataSeasonsCompanion row = season.copyWith(
+          workId: Value<int>(workId),
+        );
+        batch.insert(
+          videoMetadataSeasons,
+          row,
+          onConflict: DoUpdate(
+            (_) => row,
+            target: <Column<Object>>[
+              videoMetadataSeasons.workId,
+              videoMetadataSeasons.seasonNumber,
+            ],
+          ),
+        );
+      }
+      if (!prune) return;
+      batch.deleteWhere(
+        videoMetadataSeasons,
+        ($VideoMetadataSeasonsTable t) =>
+            t.workId.equals(workId) & t.seasonNumber.isNotInKeys(numbers),
+      );
+    });
+  }
 
   Future<List<VideoMetadataSeasonRow>> getVideoMetadataSeasons(int workId) =>
       (select(videoMetadataSeasons)
@@ -889,37 +952,56 @@ mixin _FushiDbVideoDomain
   Future<void> replaceVideoMetadataEpisodes(
     int seasonId,
     List<VideoMetadataEpisodesCompanion> episodes,
-  ) => transaction(() async {
-    final Set<int> numbers = <int>{};
-    for (final VideoMetadataEpisodesCompanion episode in episodes) {
-      if (!episode.episodeNumber.present) {
-        throw ArgumentError('episodeNumber must be present');
+  ) => replaceVideoMetadataEpisodesOfSeasons(
+    <int, List<VideoMetadataEpisodesCompanion>>{seasonId: episodes},
+  );
+
+  /// [replaceVideoMetadataEpisodes] 的批量版：[episodesBySeason] 是 season_id → 该季
+  /// 全部分集，整批一次写完（[prune] 为 false 时只补不删）。
+  Future<void> replaceVideoMetadataEpisodesOfSeasons(
+    Map<int, List<VideoMetadataEpisodesCompanion>> episodesBySeason, {
+    bool prune = true,
+  }) async {
+    for (final List<VideoMetadataEpisodesCompanion> episodes
+        in episodesBySeason.values) {
+      for (final VideoMetadataEpisodesCompanion episode in episodes) {
+        if (!episode.episodeNumber.present) {
+          throw ArgumentError('episodeNumber must be present');
+        }
       }
-      numbers.add(episode.episodeNumber.value);
-      final VideoMetadataEpisodesCompanion normalized = episode.copyWith(
-        seasonId: Value<int>(seasonId),
-      );
-      await into(videoMetadataEpisodes).insert(
-        normalized,
-        onConflict: DoUpdate(
-          (_) => normalized,
-          target: <Column<Object>>[
-            videoMetadataEpisodes.seasonId,
-            videoMetadataEpisodes.episodeNumber,
-          ],
-        ),
-      );
     }
-    final DeleteStatement<$VideoMetadataEpisodesTable, VideoMetadataEpisodeRow>
-    statement = delete(videoMetadataEpisodes)
-      ..where(($VideoMetadataEpisodesTable t) {
-        final Expression<bool> owner = t.seasonId.equals(seasonId);
-        return numbers.isEmpty
-            ? owner
-            : owner & t.episodeNumber.isNotInKeys(numbers);
-      });
-    await statement.go();
-  });
+    if (episodesBySeason.isEmpty) return;
+    await batch((Batch batch) {
+      for (final MapEntry<int, List<VideoMetadataEpisodesCompanion>> season
+          in episodesBySeason.entries) {
+        final Set<int> numbers = <int>{};
+        for (final VideoMetadataEpisodesCompanion episode in season.value) {
+          numbers.add(episode.episodeNumber.value);
+          final VideoMetadataEpisodesCompanion row = episode.copyWith(
+            seasonId: Value<int>(season.key),
+          );
+          batch.insert(
+            videoMetadataEpisodes,
+            row,
+            onConflict: DoUpdate(
+              (_) => row,
+              target: <Column<Object>>[
+                videoMetadataEpisodes.seasonId,
+                videoMetadataEpisodes.episodeNumber,
+              ],
+            ),
+          );
+        }
+        if (!prune) continue;
+        batch.deleteWhere(
+          videoMetadataEpisodes,
+          ($VideoMetadataEpisodesTable t) =>
+              t.seasonId.equals(season.key) &
+              t.episodeNumber.isNotInKeys(numbers),
+        );
+      }
+    });
+  }
 
   Future<List<VideoMetadataEpisodeRow>> getVideoMetadataEpisodes(
     int seasonId,
@@ -934,17 +1016,48 @@ mixin _FushiDbVideoDomain
             ]))
           .get();
 
-  /// 排序与 [compareVideoMetadataEpisodesForDisplay] 同一口径（id 兜底）。
-  Future<List<VideoMetadataEpisodeRow>> getAllVideoMetadataEpisodes() =>
-      (select(videoMetadataEpisodes)
-            ..orderBy(<OrderingTerm Function($VideoMetadataEpisodesTable)>[
-              ($VideoMetadataEpisodesTable t) =>
-                  OrderingTerm(expression: t.seasonId),
-              ($VideoMetadataEpisodesTable t) =>
-                  OrderingTerm(expression: t.episodeNumber),
-              ($VideoMetadataEpisodesTable t) => OrderingTerm(expression: t.id),
-            ]))
-          .get();
+  /// 全库分集的窄投影（见 [VideoEpisodeSlotRow]），按 season_id → 集号 → id。
+  ///
+  /// [boundOnly]：只要绑着本机文件的分集。库里绝大多数分集行没有本机文件，按文件
+  /// 聚合的读取方不该把它们连同简介一起搬过来。
+  Future<List<VideoEpisodeSlotRow>> getVideoEpisodeSlots({
+    required bool boundOnly,
+  }) => _videoEpisodeSlots(
+    boundOnly ? videoMetadataEpisodes.bookUid.isNotNull() : null,
+  );
+
+  Future<List<VideoEpisodeSlotRow>> _videoEpisodeSlots(
+    Expression<bool>? where,
+  ) {
+    final JoinedSelectStatement<HasResultSet, dynamic> query =
+        selectOnly(videoMetadataEpisodes)
+          ..addColumns(<Expression<Object>>[
+            videoMetadataEpisodes.id,
+            videoMetadataEpisodes.seasonId,
+            videoMetadataEpisodes.bookUid,
+            videoMetadataEpisodes.episodeNumber,
+            videoMetadataEpisodes.title,
+            videoMetadataEpisodes.runtimeMinutes,
+          ])
+          ..orderBy(<OrderingTerm>[
+            OrderingTerm(expression: videoMetadataEpisodes.seasonId),
+            OrderingTerm(expression: videoMetadataEpisodes.episodeNumber),
+            OrderingTerm(expression: videoMetadataEpisodes.id),
+          ]);
+    if (where != null) query.where(where);
+    return query
+        .map(
+          (TypedResult row) => VideoEpisodeSlotRow(
+            id: row.read(videoMetadataEpisodes.id)!,
+            seasonId: row.read(videoMetadataEpisodes.seasonId)!,
+            bookUid: row.read(videoMetadataEpisodes.bookUid),
+            episodeNumber: row.read(videoMetadataEpisodes.episodeNumber)!,
+            title: row.read(videoMetadataEpisodes.title),
+            runtimeMinutes: row.read(videoMetadataEpisodes.runtimeMinutes),
+          ),
+        )
+        .get();
+  }
 
   // ── video_episode_binding_overrides（v111，Shoko UserVerified）──
 
@@ -1334,41 +1447,17 @@ mixin _FushiDbVideoDomain
       personKey: personKey,
       characterKey: characterKey,
     );
-    return transaction(() async {
-      final DeleteStatement<
-        $VideoMetadataProviderIdentitiesTable,
-        VideoMetadataProviderIdentityRow
-      >
-      statement = delete(videoMetadataProviderIdentities);
-      if (workId != null) {
-        statement.where(
-          ($VideoMetadataProviderIdentitiesTable t) => t.workId.equals(workId),
-        );
-      } else if (seasonId != null) {
-        statement.where(
-          ($VideoMetadataProviderIdentitiesTable t) =>
-              t.seasonId.equals(seasonId),
-        );
-      } else if (episodeId != null) {
-        statement.where(
-          ($VideoMetadataProviderIdentitiesTable t) =>
-              t.episodeId.equals(episodeId),
-        );
-      } else if (personKey != null) {
-        statement.where(
-          ($VideoMetadataProviderIdentitiesTable t) =>
-              t.personKey.equals(personKey),
-        );
-      } else {
-        statement.where(
-          ($VideoMetadataProviderIdentitiesTable t) =>
-              t.characterKey.equals(characterKey!),
-        );
-      }
-      await statement.go();
-      for (final VideoMetadataProviderIdentitiesCompanion identity
-          in identities) {
-        await into(videoMetadataProviderIdentities).insertOnConflictUpdate(
+    return replaceVideoMetadataIdentitiesOf(
+      VideoMetadataOwners(
+        workIds: <int>{?workId},
+        seasonIds: <int>{?seasonId},
+        episodeIds: <int>{?episodeId},
+        personKeys: <String>{?personKey},
+        characterKeys: <String>{?characterKey},
+      ),
+      <VideoMetadataProviderIdentitiesCompanion>[
+        for (final VideoMetadataProviderIdentitiesCompanion identity
+            in identities)
           identity.copyWith(
             workId: Value<int?>(workId),
             seasonId: Value<int?>(seasonId),
@@ -1376,8 +1465,30 @@ mixin _FushiDbVideoDomain
             personKey: Value<String?>(personKey),
             characterKey: Value<String?>(characterKey),
           ),
-        );
-      }
+      ],
+    );
+  }
+
+  /// 把 [owners] 名下的 provider 身份整组换成 [identities]（每行自带归属列），一次写完。
+  Future<void> replaceVideoMetadataIdentitiesOf(
+    VideoMetadataOwners owners,
+    List<VideoMetadataProviderIdentitiesCompanion> identities,
+  ) async {
+    if (owners.isEmpty) return;
+    await batch((Batch batch) {
+      owners._forEach(
+        videoMetadataProviderIdentities.workId,
+        videoMetadataProviderIdentities.seasonId,
+        videoMetadataProviderIdentities.episodeId,
+        videoMetadataProviderIdentities.personKey,
+        videoMetadataProviderIdentities.characterKey,
+        (Expression<bool> owned) =>
+            batch.deleteWhere(videoMetadataProviderIdentities, (_) => owned),
+      );
+      batch.insertAllOnConflictUpdate(
+        videoMetadataProviderIdentities,
+        identities,
+      );
     });
   }
 
@@ -1521,18 +1632,16 @@ mixin _FushiDbVideoDomain
     required int workId,
     required List<VideoMetadataTermsCompanion> terms,
     required List<VideoMetadataWorkTermsCompanion> mappings,
-  }) => transaction(() async {
-    for (final VideoMetadataTermsCompanion term in terms) {
-      await into(videoMetadataTerms).insertOnConflictUpdate(term);
-    }
-    await (delete(
+  }) => batch((Batch batch) {
+    batch.insertAllOnConflictUpdate(videoMetadataTerms, terms);
+    batch.deleteWhere(
       videoMetadataWorkTerms,
-    )..where(($VideoMetadataWorkTermsTable t) => t.workId.equals(workId))).go();
-    for (final VideoMetadataWorkTermsCompanion mapping in mappings) {
-      await into(
-        videoMetadataWorkTerms,
-      ).insert(mapping.copyWith(workId: Value<int>(workId)));
-    }
+      ($VideoMetadataWorkTermsTable t) => t.workId.equals(workId),
+    );
+    batch.insertAll(videoMetadataWorkTerms, <VideoMetadataWorkTermsCompanion>[
+      for (final VideoMetadataWorkTermsCompanion mapping in mappings)
+        mapping.copyWith(workId: Value<int>(workId)),
+    ]);
   });
 
   Future<List<VideoMetadataTermRow>> getVideoMetadataTermsForWork(
@@ -1575,38 +1684,49 @@ mixin _FushiDbVideoDomain
       seasonId: seasonId,
       episodeId: episodeId,
     );
-    return transaction(() async {
-      if (!keepExisting) {
-        final DeleteStatement<
-          $VideoMetadataCreditsTable,
-          VideoMetadataCreditRow
-        >
-        statement = delete(videoMetadataCredits);
-        if (workId != null) {
-          statement.where(
-            ($VideoMetadataCreditsTable t) => t.workId.equals(workId),
-          );
-        } else if (seasonId != null) {
-          statement.where(
-            ($VideoMetadataCreditsTable t) => t.seasonId.equals(seasonId),
-          );
-        } else {
-          statement.where(
-            ($VideoMetadataCreditsTable t) => t.episodeId.equals(episodeId!),
-          );
-        }
-        await statement.go();
-      }
-      for (final VideoMetadataCreditsCompanion credit in credits) {
-        await into(videoMetadataCredits).insert(
+    return replaceVideoMetadataCreditsOf(
+      VideoMetadataOwners(
+        workIds: <int>{?workId},
+        seasonIds: <int>{?seasonId},
+        episodeIds: <int>{?episodeId},
+      ),
+      <VideoMetadataCreditsCompanion>[
+        for (final VideoMetadataCreditsCompanion credit in credits)
           credit.copyWith(
             workId: Value<int?>(workId),
             seasonId: Value<int?>(seasonId),
             episodeId: Value<int?>(episodeId),
           ),
-          mode: keepExisting ? InsertMode.insertOrIgnore : InsertMode.insert,
+      ],
+      keepExisting: keepExisting,
+    );
+  }
+
+  /// 把 [owners]（作品 / 季 / 集）名下的职员表整组换成 [credits]（每行自带归属列），
+  /// 一次写完。[keepExisting] 见 [replaceVideoMetadataCredits]。
+  Future<void> replaceVideoMetadataCreditsOf(
+    VideoMetadataOwners owners,
+    List<VideoMetadataCreditsCompanion> credits, {
+    bool keepExisting = false,
+  }) async {
+    if (owners.isEmpty) return;
+    await batch((Batch batch) {
+      if (!keepExisting) {
+        owners._forEach(
+          videoMetadataCredits.workId,
+          videoMetadataCredits.seasonId,
+          videoMetadataCredits.episodeId,
+          null,
+          null,
+          (Expression<bool> owned) =>
+              batch.deleteWhere(videoMetadataCredits, (_) => owned),
         );
       }
+      batch.insertAll(
+        videoMetadataCredits,
+        credits,
+        mode: keepExisting ? InsertMode.insertOrIgnore : InsertMode.insert,
+      );
     });
   }
 
@@ -1659,33 +1779,16 @@ mixin _FushiDbVideoDomain
       personKey: personKey,
       characterKey: characterKey,
     );
-    return transaction(() async {
-      final DeleteStatement<$VideoMetadataImagesTable, VideoMetadataImageRow>
-      statement = delete(videoMetadataImages);
-      if (workId != null) {
-        statement.where(
-          ($VideoMetadataImagesTable t) => t.workId.equals(workId),
-        );
-      } else if (seasonId != null) {
-        statement.where(
-          ($VideoMetadataImagesTable t) => t.seasonId.equals(seasonId),
-        );
-      } else if (episodeId != null) {
-        statement.where(
-          ($VideoMetadataImagesTable t) => t.episodeId.equals(episodeId),
-        );
-      } else if (personKey != null) {
-        statement.where(
-          ($VideoMetadataImagesTable t) => t.personKey.equals(personKey),
-        );
-      } else {
-        statement.where(
-          ($VideoMetadataImagesTable t) => t.characterKey.equals(characterKey!),
-        );
-      }
-      await statement.go();
-      for (final VideoMetadataImagesCompanion image in images) {
-        await into(videoMetadataImages).insert(
+    return replaceVideoMetadataImagesOf(
+      VideoMetadataOwners(
+        workIds: <int>{?workId},
+        seasonIds: <int>{?seasonId},
+        episodeIds: <int>{?episodeId},
+        personKeys: <String>{?personKey},
+        characterKeys: <String>{?characterKey},
+      ),
+      <VideoMetadataImagesCompanion>[
+        for (final VideoMetadataImagesCompanion image in images)
           image.copyWith(
             workId: Value<int?>(workId),
             seasonId: Value<int?>(seasonId),
@@ -1693,8 +1796,27 @@ mixin _FushiDbVideoDomain
             personKey: Value<String?>(personKey),
             characterKey: Value<String?>(characterKey),
           ),
-        );
-      }
+      ],
+    );
+  }
+
+  /// 把 [owners] 名下的图片候选整组换成 [images]（每行自带归属列），一次写完。
+  Future<void> replaceVideoMetadataImagesOf(
+    VideoMetadataOwners owners,
+    List<VideoMetadataImagesCompanion> images,
+  ) async {
+    if (owners.isEmpty) return;
+    await batch((Batch batch) {
+      owners._forEach(
+        videoMetadataImages.workId,
+        videoMetadataImages.seasonId,
+        videoMetadataImages.episodeId,
+        videoMetadataImages.personKey,
+        videoMetadataImages.characterKey,
+        (Expression<bool> owned) =>
+            batch.deleteWhere(videoMetadataImages, (_) => owned),
+      );
+      batch.insertAll(videoMetadataImages, images);
     });
   }
 
@@ -1746,17 +1868,19 @@ mixin _FushiDbVideoDomain
   Future<void> replaceOnlineVideoMetadataExtras(
     int workId,
     List<VideoMetadataExtrasCompanion> extras,
-  ) => transaction(() async {
-    await (delete(videoMetadataExtras)..where(
-          ($VideoMetadataExtrasTable t) =>
-              t.workId.equals(workId) & t.sourceKind.equals('online'),
-        ))
-        .go();
-    for (final VideoMetadataExtrasCompanion extra in extras) {
-      await into(
-        videoMetadataExtras,
-      ).insertOnConflictUpdate(extra.copyWith(workId: Value<int>(workId)));
-    }
+  ) => batch((Batch batch) {
+    batch.deleteWhere(
+      videoMetadataExtras,
+      ($VideoMetadataExtrasTable t) =>
+          t.workId.equals(workId) & t.sourceKind.equals('online'),
+    );
+    batch.insertAllOnConflictUpdate(
+      videoMetadataExtras,
+      <VideoMetadataExtrasCompanion>[
+        for (final VideoMetadataExtrasCompanion extra in extras)
+          extra.copyWith(workId: Value<int>(workId)),
+      ],
+    );
   });
 
   /// 新增或更新本地附件；同一个 VideoBook 只能绑定一部作品。
@@ -3867,6 +3991,18 @@ mixin _FushiDbVideoDomain
       (update(videoBooks)..where((t) => t.bookUid.equals(bookUid))).write(
         VideoBooksCompanion(title: Value(title)),
       );
+
+  /// [updateVideoBookTitle] 的批量版：[titles] 是 book_uid → 新标题。
+  Future<void> updateVideoBookTitles(Map<String, String> titles) =>
+      batch((Batch batch) {
+        for (final MapEntry<String, String> e in titles.entries) {
+          batch.update(
+            videoBooks,
+            VideoBooksCompanion(title: Value<String>(e.value)),
+            where: ($VideoBooksTable t) => t.bookUid.equals(e.key),
+          );
+        }
+      });
 
   /// 把 [bookUids] 标成「已归档」（v187 `video_books.archived_at`，见该列说明），时刻为
   /// [atMs]。已归档的行原样保留首次归档的时刻；返回这次新标上的行数。

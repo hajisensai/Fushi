@@ -72,14 +72,10 @@ void main() {
         webHistory: <WebHistoryRecord>[_h('https://a/', at: 100, title: 'y')],
         webBookmarks: <WebBookmarkRecord>[_b('u', updatedAt: 5, title: 'R')],
       );
-      expect(
-        AggregateSyncService.unorderedSnapshotFingerprint(
-          AggregateSyncService.mergeSnapshots(l, r).toJson(),
-        ),
-        AggregateSyncService.unorderedSnapshotFingerprint(
-          AggregateSyncService.mergeSnapshots(r, l).toJson(),
-        ),
-      );
+      final AggregateSnapshot lr = AggregateSyncService.mergeSnapshots(l, r);
+      final AggregateSnapshot rl = AggregateSyncService.mergeSnapshots(r, l);
+      expect(AggregateSyncService.localDelta(lr, rl), isNull);
+      expect(AggregateSyncService.localDelta(rl, lr), isNull);
     });
 
     test('历史逐条墓碑：删除晚于访问 → 出局；之后再访问 → 复活、墓碑退场', () {

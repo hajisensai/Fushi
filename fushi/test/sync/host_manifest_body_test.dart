@@ -7,6 +7,7 @@ import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/body_delta.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/collection_sync_engine.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
@@ -15,7 +16,9 @@ import 'package:fushi_engine/sync/http_etag.dart';
 import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/media_link_sync.dart';
+import 'package:fushi_engine/sync/sync_manifest_codec.dart';
 import 'package:fushi_engine/sync/tag_sync.dart';
+import '../helpers/real_until.dart';
 import '../support/app_host_test_assembly.dart';
 
 /// BUG-5606：互联 host 的清单端点（合集 / 标签 / 作品图谱）在后台
@@ -362,7 +365,7 @@ void main() {
       int computes = 0;
       final HostManifestBodyCache cache = HostManifestBodyCache(
         invalidations: () => updates.stream,
-        compute: () async {
+        compute: (BodyHistory? _) async {
           computes++;
           await Future<void>.delayed(Duration.zero);
           return body('v$computes');
@@ -392,7 +395,7 @@ void main() {
       int computes = 0;
       final HostManifestBodyCache cache = HostManifestBodyCache(
         invalidations: () => updates.stream,
-        compute: () async {
+        compute: (BodyHistory? _) async {
           computes++;
           if (computes == 1) await gate.future;
           return body('v$computes');
@@ -419,7 +422,7 @@ void main() {
       int projections = 0;
       final HostManifestBodyCache cache = HostManifestBodyCache(
         invalidations: () => updates.stream,
-        compute: () async {
+        compute: (BodyHistory? _) async {
           computes++;
           return body('v$computes:$state');
         },
@@ -466,7 +469,7 @@ void main() {
       int computes = 0;
       final HostManifestBodyCache cache = HostManifestBodyCache(
         invalidations: () => updates.stream,
-        compute: () async {
+        compute: (BodyHistory? _) async {
           computes++;
           if (computes == 1) await gate.future;
           return body('v$computes');
@@ -485,6 +488,162 @@ void main() {
       expect(computes, 2);
       await updates.close();
       await projected.close();
+    });
+
+    test('按戳核对：戳不变不重算；并发同戳共用；算的途中变了不当成新戳的结果', () async {
+      int stamp = 0;
+      int computes = 0;
+      Completer<void>? gate;
+      final HostManifestBodyCache cache = HostManifestBodyCache.stamped(
+        stamp: () async => '$stamp',
+        compute: (BodyHistory? _) async {
+          computes++;
+          final String text = 'v$computes';
+          await gate?.future;
+          return body(text);
+        },
+      );
+      await Future.wait(<Future<HostManifestBody>>[cache.get(), cache.get()]);
+      await cache.get();
+      expect(computes, 1);
+
+      stamp = 1;
+      gate = Completer<void>();
+      final Future<HostManifestBody> old = cache.get();
+      await untilReal(() => computes == 2, what: '戳变了之后开始第二次重算');
+      stamp = 2; // 第一次重算途中库又变了
+      final Future<HostManifestBody> late = cache.get();
+      // 后来的读者不许共用它来之前开算的那次。
+      await untilReal(() => computes == 3, what: '第二位读者自己开算一次');
+      gate.complete();
+      expect(utf8.decode((await old).bytes), 'v2');
+      expect(utf8.decode((await late).bytes), 'v3');
+      expect(utf8.decode((await cache.get()).bytes), 'v3');
+      expect(computes, 3);
+
+      cache.close();
+      await cache.get();
+      expect(computes, 4);
+    });
+
+    test('真库：标签 / 图谱 / 读完 / 归档清单库没变不重算（每次读只一条戳查询），'
+        '任何写法的写入（含不发表通知的 customStatement）之后都读到新内容', () async {
+      final _TableRecorder recorder = _TableRecorder();
+      final FushiDatabase db = memDb(
+        NativeDatabase.memory().interceptWith(recorder),
+      );
+      final LocalLibraryHostService svc = buildSvc(db);
+      final int tag = await db.createTag('旧名', 0);
+      for (final String key in <String>['b1', 'b2']) {
+        await db.insertEpubBook(
+          EpubBooksCompanion.insert(
+            bookKey: key,
+            title: key,
+            epubPath: '/tmp/$key.epub',
+            extractDir: rootRegistry.toStored('/tmp/$key'),
+            chapterCount: 1,
+            chaptersJson: '[]',
+            importedAt: 1,
+          ),
+        );
+      }
+      await db.addTagToBook('b1', tag);
+
+      Future<HostManifestBody> read(
+        HostedManifestKind<CanonicalJsonManifest> kind,
+      ) => svc.syncState.getManifestBody(kind);
+      Future<void> expectFresh(
+        HostedManifestKind<CanonicalJsonManifest> kind,
+        HostManifestBody before,
+        String reason,
+      ) async {
+        final HostManifestBody now = await read(kind);
+        expect(now.etag, isNot(before.etag), reason: reason);
+        expect(
+          utf8.decode(now.bytes),
+          (await kind.loadHostView(db)).canonicalJson(),
+          reason: reason,
+        );
+      }
+
+      final List<HostedManifestKind<CanonicalJsonManifest>> kinds =
+          <HostedManifestKind<CanonicalJsonManifest>>[
+            kTagsManifestKind,
+            kMediaLinksManifestKind,
+            kBookFinishMarksManifestKind,
+            kVideoArchiveMarksManifestKind,
+          ];
+      final List<HostManifestBody> first = <HostManifestBody>[
+        for (final HostedManifestKind<CanonicalJsonManifest> k in kinds)
+          await read(k),
+      ];
+      recorder
+        ..selects = 0
+        ..recording = true;
+      for (int i = 0; i < kinds.length; i++) {
+        expect(
+          identical(await read(kinds[i]), first[i]),
+          isTrue,
+          reason: '${kinds[i].id}：库没变不重算',
+        );
+      }
+      recorder.recording = false;
+      expect(recorder.selects, kinds.length);
+      expect(recorder.tables, <String>{'pragma_data_version'});
+
+      // 不声明 updates 的写入：drift 不发表通知，缓存照样要发现。
+      await db.customStatement(
+        "UPDATE book_tags SET name = '新名' WHERE name = '旧名'",
+      );
+      await expectFresh(kTagsManifestKind, first[0], '改标签名');
+
+      await db.upsertManualMediaLink(
+        relation: MediaLinkRelation.values.first,
+        from: (kind: MediaLinkKind.book, key: 'b1'),
+        to: (kind: MediaLinkKind.book, key: 'b2'),
+      );
+      await expectFresh(kMediaLinksManifestKind, first[1], '新连接');
+
+      await db.setEpubBookCompleted('b1', DateTime(2026));
+      await expectFresh(kBookFinishMarksManifestKind, first[2], '标记读完');
+    });
+
+    test('通知已读清单随时钟过期：戳带分钟，其余清单只随库变', () async {
+      final FushiDatabase db = memDb();
+      const int minute = Duration.millisecondsPerMinute;
+      expect(
+        kNoticeStatesManifestKind.ambientStamp(db, nowMs: 10 * minute),
+        kNoticeStatesManifestKind.ambientStamp(db, nowMs: 11 * minute - 1),
+      );
+      expect(
+        kNoticeStatesManifestKind.ambientStamp(db, nowMs: 10 * minute),
+        isNot(kNoticeStatesManifestKind.ambientStamp(db, nowMs: 11 * minute)),
+      );
+      expect(kBookFinishMarksManifestKind.ambientStamp(db, nowMs: 1), isEmpty);
+    });
+
+    test('音乐插件上锁只落锁文件、不写库：标签与图谱清单照样作废', () async {
+      final Directory dir = Directory.systemTemp.createTempSync('hbk_lock');
+      final FushiDatabase db = FushiDatabase(dir.path);
+      try {
+        for (final HostedManifestKind<CanonicalJsonManifest> kind
+            in <HostedManifestKind<CanonicalJsonManifest>>[
+              kTagsManifestKind,
+              kMediaLinksManifestKind,
+            ]) {
+          final Directory locks = Directory(
+            '${dir.path}/${MusicPluginLock.directory}',
+          );
+          final String before = await hostManifestStamp(db, kind);
+          expect(await hostManifestStamp(db, kind), before);
+          MusicPluginLock.marker(locks, 'p').createSync(recursive: true);
+          expect(await hostManifestStamp(db, kind), isNot(before));
+          locks.deleteSync(recursive: true);
+        }
+      } finally {
+        await db.close();
+        dir.deleteSync(recursive: true);
+      }
     });
 
     test('真库：下载任务的非合集列写入（租约续期）不作废合集清单缓存；'
@@ -549,6 +708,7 @@ void main() {
 /// 录下 SELECT 语句里 FROM / JOIN 的表名。
 class _TableRecorder extends QueryInterceptor {
   bool recording = false;
+  int selects = 0;
   final Set<String> tables = <String>{};
   final RegExp _from = RegExp(
     r'\b(?:FROM|JOIN)\s+"?([A-Za-z_][A-Za-z0-9_]*)"?',
@@ -562,6 +722,7 @@ class _TableRecorder extends QueryInterceptor {
     List<Object?> args,
   ) {
     if (recording) {
+      selects++;
       for (final RegExpMatch m in _from.allMatches(statement)) {
         tables.add(m.group(1)!);
       }

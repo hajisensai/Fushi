@@ -119,29 +119,25 @@ class VideoMetadataCreditRepository {
   Future<VideoMetadataWorkCredits> _readWork(int workId) async {
     final List<VideoMetadataCreditRow> rows = await _database
         .getVideoMetadataCredits(workId: workId);
-    final Set<String> personKeys = <String>{
-      for (final VideoMetadataCreditRow row in rows) row.personKey,
-    };
-    final Set<String> characterKeys = <String>{
-      for (final VideoMetadataCreditRow row in rows)
-        if (row.characterKey != null) row.characterKey!,
-    };
-    final List<VideoMetadataPersonSummary?> people = await Future.wait(
-      personKeys.map(_readPerson),
+    final VideoMetadataCastRows cast = await _database.getVideoMetadataCastRows(
+      rows,
     );
-    final List<VideoMetadataCharacterSummary?> characters = await Future.wait(
-      characterKeys.map(_readCharacter),
+    final Map<String, VideoMetadataPersonSummary> peopleByKey = cast.people.map(
+      (String key, VideoMetadataPersonRow row) =>
+          MapEntry<String, VideoMetadataPersonSummary>(
+            key,
+            _personOf(row, cast.personIdentities[key]),
+          ),
     );
-    final Map<String, VideoMetadataPersonSummary> peopleByKey =
-        <String, VideoMetadataPersonSummary>{
-          for (final VideoMetadataPersonSummary? person in people)
-            if (person != null) person.personKey: person,
-        };
-    final Map<String, VideoMetadataCharacterSummary> charactersByKey =
-        <String, VideoMetadataCharacterSummary>{
-          for (final VideoMetadataCharacterSummary? character in characters)
-            if (character != null) character.characterKey: character,
-        };
+    final Map<String, VideoMetadataCharacterSummary> charactersByKey = cast
+        .characters
+        .map(
+          (String key, VideoMetadataCharacterRow row) =>
+              MapEntry<String, VideoMetadataCharacterSummary>(
+                key,
+                _characterOf(row, cast.characterIdentities[key]),
+              ),
+        );
     return VideoMetadataWorkCredits(
       workId: workId,
       identities: _identities(
@@ -167,25 +163,20 @@ class VideoMetadataCreditRepository {
     );
   }
 
-  Future<VideoMetadataPersonSummary?> _readPerson(String personKey) async {
-    final VideoMetadataPersonRow? row = await _database.getVideoMetadataPerson(
-      personKey,
-    );
-    if (row == null) return null;
-    return VideoMetadataPersonSummary(
-      personKey: row.personKey,
-      name: row.name,
-      originalName: row.originalName,
-      biography: row.biography,
-      profileUrl: _dropPlaceholder(row.profileUrl),
-      profilePath: rootRegistry.tryResolveNullable(row.profilePath),
-      identities: _identities(
-        await _database.getVideoMetadataProviderIdentities(
-          personKey: personKey,
-        ),
-      ),
-    );
-  }
+  static VideoMetadataPersonSummary _personOf(
+    VideoMetadataPersonRow row,
+    List<VideoMetadataProviderIdentityRow>? identities,
+  ) => VideoMetadataPersonSummary(
+    personKey: row.personKey,
+    name: row.name,
+    originalName: row.originalName,
+    biography: row.biography,
+    profileUrl: _dropPlaceholder(row.profileUrl),
+    profilePath: rootRegistry.tryResolveNullable(row.profilePath),
+    identities: _identities(
+      identities ?? const <VideoMetadataProviderIdentityRow>[],
+    ),
+  );
 
   /// 存量库里已落的 Jikan 问号占位图（BUG-2612 ⑤ 之前原样入库）：写侧 upsert 现在
   /// 只补空，旧占位 URL 不会被 null 覆盖、重刮也清不掉，读侧归 null 才能让 UI 走
@@ -193,25 +184,19 @@ class VideoMetadataCreditRepository {
   static String? _dropPlaceholder(String? url) =>
       url == null || isMalPlaceholderImageUrl(url) ? null : url;
 
-  Future<VideoMetadataCharacterSummary?> _readCharacter(
-    String characterKey,
-  ) async {
-    final VideoMetadataCharacterRow? row = await _database
-        .getVideoMetadataCharacter(characterKey);
-    if (row == null) return null;
-    return VideoMetadataCharacterSummary(
-      characterKey: row.characterKey,
-      name: row.name,
-      description: row.description,
-      imageUrl: _dropPlaceholder(row.imageUrl),
-      imagePath: rootRegistry.tryResolveNullable(row.imagePath),
-      identities: _identities(
-        await _database.getVideoMetadataProviderIdentities(
-          characterKey: characterKey,
-        ),
-      ),
-    );
-  }
+  static VideoMetadataCharacterSummary _characterOf(
+    VideoMetadataCharacterRow row,
+    List<VideoMetadataProviderIdentityRow>? identities,
+  ) => VideoMetadataCharacterSummary(
+    characterKey: row.characterKey,
+    name: row.name,
+    description: row.description,
+    imageUrl: _dropPlaceholder(row.imageUrl),
+    imagePath: rootRegistry.tryResolveNullable(row.imagePath),
+    identities: _identities(
+      identities ?? const <VideoMetadataProviderIdentityRow>[],
+    ),
+  );
 
   static List<VideoMetadataIdentitySummary> _identities(
     Iterable<VideoMetadataProviderIdentityRow> rows,

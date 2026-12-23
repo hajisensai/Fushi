@@ -162,20 +162,25 @@ void main() {
 
       Object? pushedJson;
       await AggregateSyncService(db).syncOverClient(
-        fetchRemote: () async => AggregateRemoteSnapshot(
+        fetchRemote: ({String? ifNoneMatch}) async => AggregateRemoteSnapshot(
           encodeAggregateWireJson(_peerSnapshot().toJson()),
         ),
-        pushMerged: (Uint8List body) async =>
-            pushedJson = decodeAggregateWireJson(body),
+        pushMerged: (Uint8List body, {String? heldEtag}) async {
+          pushedJson = decodeAggregateWireJson(body);
+          return null;
+        },
         shareStats: true,
         shareFavorites: false,
       );
 
       final AggregateSnapshot outgoing = AggregateSnapshot.fromJson(pushedJson);
+      expect(outgoing.readingStats, isEmpty, reason: 'host 已经有的行不再推回去');
       expect(
-        outgoing.readingStats.map((ReadingStatRecord r) => r.title),
+        (await db.getAllReadingStatistics()).map(
+          (ReadingStatisticRow r) => r.title,
+        ),
         contains('Peer Book'),
-        reason: '统计仍许可，必须照常共享',
+        reason: '统计仍许可，host 的照常落地',
       );
       expect(
         outgoing.miningStats.map((MiningRecord r) => r.dateKey),
@@ -203,11 +208,13 @@ void main() {
 
       Object? pushedJson;
       await AggregateSyncService(db).syncOverClient(
-        fetchRemote: () async => AggregateRemoteSnapshot(
+        fetchRemote: ({String? ifNoneMatch}) async => AggregateRemoteSnapshot(
           encodeAggregateWireJson(_peerSnapshot().toJson()),
         ),
-        pushMerged: (Uint8List body) async =>
-            pushedJson = decodeAggregateWireJson(body),
+        pushMerged: (Uint8List body, {String? heldEtag}) async {
+          pushedJson = decodeAggregateWireJson(body);
+          return null;
+        },
         shareStats: false,
         shareFavorites: true,
       );
@@ -218,8 +225,15 @@ void main() {
       expect(outgoing.lookupMiningCounters, isEmpty);
       expect(
         outgoing.favoriteWords.map((FavoriteWordRecord r) => r.expression),
+        <String>['localword'],
+        reason: '收藏仍许可，只推 host 缺的',
+      );
+      expect(
+        (await db.getAllFavoriteWords()).map(
+          (FavoriteWordRow r) => r.expression,
+        ),
         containsAll(<String>['peerword', 'localword']),
-        reason: '收藏仍许可，必须照常共享',
+        reason: '收藏仍许可，host 的照常落地',
       );
 
       // 下行：对端的阅读统计不得被折进本地库。
@@ -233,13 +247,16 @@ void main() {
       bool fetched = false;
       bool pushed = false;
       await AggregateSyncService(db).syncOverClient(
-        fetchRemote: () async {
+        fetchRemote: ({String? ifNoneMatch}) async {
           fetched = true;
           return AggregateRemoteSnapshot(
             encodeAggregateWireJson(_peerSnapshot().toJson()),
           );
         },
-        pushMerged: (Uint8List body) async => pushed = true,
+        pushMerged: (Uint8List body, {String? heldEtag}) async {
+          pushed = true;
+          return null;
+        },
         shareStats: false,
         shareFavorites: false,
       );
@@ -262,11 +279,13 @@ void main() {
 
       Object? pushedJson;
       await AggregateSyncService(db).syncOverClient(
-        fetchRemote: () async => AggregateRemoteSnapshot(
+        fetchRemote: ({String? ifNoneMatch}) async => AggregateRemoteSnapshot(
           encodeAggregateWireJson(const AggregateSnapshot().toJson()),
         ),
-        pushMerged: (Uint8List body) async =>
-            pushedJson = decodeAggregateWireJson(body),
+        pushMerged: (Uint8List body, {String? heldEtag}) async {
+          pushedJson = decodeAggregateWireJson(body);
+          return null;
+        },
         shareStats: true,
         shareFavorites: false,
       );

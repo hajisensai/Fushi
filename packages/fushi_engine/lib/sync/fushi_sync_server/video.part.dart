@@ -1874,16 +1874,20 @@ int _episodeIndexFromRequest(shelf.Request request) {
 }
 
 /// 起服务后挂上视频指纹落盘缓存，并在 [FushiSyncServer._videoFingerprintWarmDelay]
-/// 后开始后台低优先级预热（拍板台 left3657）。host 不提供媒体库时只挂缓存。
+/// 后开始后台低优先级预热（拍板台 left3657）。host 列不出本地视频文件时只挂缓存。
 extension _FushiSyncServerVideoFingerprintWarmup on FushiSyncServer {
   void _startVideoFingerprintWarmup() {
     _videoFingerprintsClosed = false;
     _videoFingerprintCancel = VideoFingerprintCancellation();
     _videoFingerprints.store = _videoFingerprintStore;
-    final FushiLibraryHostService? svc = _libraryService;
-    if (svc == null) return;
+    final VideoLocalFilesHost? files =
+        _libraryModules?.videoLocalFiles.valueOrNull;
+    if (files == null) return;
     final VideoFingerprintWarmer warmer = VideoFingerprintWarmer(
-      listPaths: () => _videoFingerprintWarmPaths(svc),
+      listPaths: () async => <String>[
+        for (final String path in await files.localVideoFilePaths())
+          if (VideoSourceFingerprint.isLocalPath(path)) path,
+      ],
       fingerprints: _videoFingerprints,
     );
     _videoFingerprintWarmer = warmer;
@@ -1939,32 +1943,6 @@ extension _FushiSyncServerVideoFingerprintWarmup on FushiSyncServer {
   /// 重试；不能回 [kVideoFingerprintUnavailableStatus]（那是「这份字节担保不了」）。
   shelf.Response _videoFingerprintHostStopping() =>
       shelf.Response(503, body: 'Host is stopping');
-}
-
-/// 预热要算的文件：对端能经 host 播放的每条视频的每一集，取与 `/streamurl`、
-/// `/fingerprint` 同一个 [FushiLibraryHostService.resolveVideoFile] 解析出的本地文件。
-Future<List<String>> _videoFingerprintWarmPaths(
-  FushiLibraryHostService svc,
-) async {
-  final List<String> paths = <String>[];
-  for (final RemoteVideoInfo video in await svc.listVideos()) {
-    if (!video.peerPlayable) continue;
-    final List<int> episodes = video.episodes.isEmpty
-        ? const <int>[0]
-        : <int>[
-            for (final RemoteVideoEpisode e in video.episodes) e.index.value,
-          ];
-    for (final int episode in episodes) {
-      final File? file = await svc.resolveVideoFile(
-        video.id,
-        episodeIndex: episode,
-      );
-      if (file != null && VideoSourceFingerprint.isLocalPath(file.path)) {
-        paths.add(file.path);
-      }
-    }
-  }
-  return paths;
 }
 
 /// `/fingerprint` 担保不了字节时的应答（BUG-4782）：不是 404，免得 client 当成老 host。

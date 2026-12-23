@@ -4197,23 +4197,24 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     bool completed,
   ) async {
     final FushiDatabase db = appModel.database;
-    final Map<String, String> bookKeyOf = await db
-        .resolveEpubBookKeysForMembers(<String>[
-          for (final MediaCollectionItemRow m in members)
-            if (m.mediaType == MediaKind.epub.dbValue) m.entryKey,
-        ]);
+    List<String> keysOf(MediaKind kind) => <String>[
+      for (final MediaCollectionItemRow m in members)
+        if (MediaKind.tryParse(m.mediaType) == kind) m.entryKey,
+    ];
+    final Map<String, String> epubKeys = await db.resolveEpubBookKeysForMembers(
+      keysOf(MediaKind.epub),
+    );
+    final Map<String, SrtBookRow> srtBooks = await db.getSrtBooksByUids(
+      keysOf(MediaKind.srt),
+    );
     final Set<String> bookKeys = <String>{};
     for (final MediaCollectionItemRow m in members) {
       switch (MediaKind.tryParse(m.mediaType)) {
         case MediaKind.epub:
-          bookKeys.add(bookKeyOf[m.entryKey] ?? m.entryKey);
+          bookKeys.add(epubKeys[m.entryKey] ?? m.entryKey);
         case MediaKind.srt:
-          final SrtBook? book = await SrtBookRepository(
-            db,
-          ).findByUid(m.entryKey);
-          if (book != null && book.bookKey.isNotEmpty) {
-            bookKeys.add(book.bookKey);
-          }
+          final String bookKey = srtBooks[m.entryKey]?.bookKey ?? '';
+          if (bookKey.isNotEmpty) bookKeys.add(bookKey);
         case MediaKind.video:
         case MediaKind.game:
         case null:
@@ -4271,15 +4272,18 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     required void Function() onBookDeleted,
     required void Function() onVideoDeleted,
   }) async {
+    final Map<String, String> bookKeys = await appModel.database
+        .resolveEpubBookKeysForMembers(<String>[
+          for (final MediaCollectionItemRow m in members)
+            if (MediaKind.tryParse(m.mediaType) == MediaKind.epub) m.entryKey,
+        ]);
     for (final MediaCollectionItemRow m in members) {
       switch (MediaKind.tryParse(m.mediaType)) {
         case MediaKind.epub:
           // v83：本地成员行 entryKey = uid，删本体前反查 bookKey；反查不上的是
           // 透传行（远端-only 书，本地无行可删）或残留 bookKey 旧值——沿用原值
           // 交给 deleteBook 按 bookKey 处理（本地无行时自然 no-op，不误删）。
-          final String epubBookKey =
-              await appModel.database.resolveEpubBookKeyByUid(m.entryKey) ??
-              m.entryKey;
+          final String epubBookKey = bookKeys[m.entryKey] ?? m.entryKey;
           final DeleteBookResult result = await ReaderFushiSource.instance
               .deleteBook(
                 db: appModel.database,

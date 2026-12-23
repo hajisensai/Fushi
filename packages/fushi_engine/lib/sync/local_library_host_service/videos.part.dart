@@ -11,6 +11,7 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
         VideoDeletionHost,
         VideoPlaybackSyncHost,
         VideoDanmakuKeyHost,
+        VideoLocalFilesHost,
         VideoDiscShareHost,
         VideoClipExportHost,
         VideoDiscTitleAudioHost,
@@ -84,18 +85,9 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     // （[resolveVideoFile] 恒 null，对端点开只会撞 `/streamurl` 404，反馈
     // _xEjClqXTQ），所以标 [RemoteVideoInfo.peerPlayable] = false，由对端展示层
     // 不出远端占位卡。光盘标题走盘共享，可播。
-    final List<VideoBookRow> rows =
-        (await VideoLibraryProjection.of(_db).rows())
-            .where(
-              (VideoBookRow row) =>
-                  !isAnimeSourceVideoPath(
-                    rootRegistry.tryResolveNullable(row.videoPath),
-                  ) &&
-                  !isMediaServerVideoPath(
-                    rootRegistry.tryResolveNullable(row.videoPath),
-                  ),
-            )
-            .toList();
+    final List<VideoBookRow> rows = (await VideoLibraryProjection.of(
+      _db,
+    ).rows()).where(_isListedForPeers).toList();
     // 按 importedAt 降序（null 排最后）
     rows.sort((VideoBookRow a, VideoBookRow b) {
       final int? ta = a.importedAt;
@@ -429,13 +421,15 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   Future<String?> _resolveEpisodeVideoPath(String id, int episodeIndex) async {
     if (episodeIndex < 0) return null; // 非法下标安全拒绝。
     final VideoBookRow? row = await _db.getVideoBookByBookUid(id);
-    if (row == null) return null;
-    return videoBookEpisodePath(
-      videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
-      playlistJson: row.playlistJson,
-      episodeIndex: episodeIndex,
-    );
+    return row == null ? null : _episodeVideoPath(row, episodeIndex);
   }
+
+  static String? _episodeVideoPath(VideoBookRow row, int episodeIndex) =>
+      videoBookEpisodePath(
+        videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
+        playlistJson: row.playlistJson,
+        episodeIndex: episodeIndex,
+      );
 
   /// 按 [id]（即 `VideoBooks.bookUid`）反查真实视频文件。
   ///
@@ -444,8 +438,35 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   /// 媒体字节，同样返回 null——本地 `.strm` 虽然磁盘上存在，下发出去的只是一行
   /// 地址文本，对端会当视频去播。
   @override
-  Future<File?> resolveVideoFile(String id, {int episodeIndex = 0}) async {
-    final String? path = await _resolveEpisodeVideoPath(id, episodeIndex);
+  Future<File?> resolveVideoFile(String id, {int episodeIndex = 0}) async =>
+      _existingEpisodeFile(await _resolveEpisodeVideoPath(id, episodeIndex));
+
+  /// 清单里有没有这一行：在线视频源与媒体服务器入库的条目不下发（见 [listVideos]）。
+  static bool _isListedForPeers(VideoBookRow row) {
+    final String? path = rootRegistry.tryResolveNullable(row.videoPath);
+    return !isAnimeSourceVideoPath(path) && !isMediaServerVideoPath(path);
+  }
+
+  /// 指纹预热（[VideoLocalFilesHost]）：行取自库行投影，不逐条查库。
+  @override
+  Future<List<String>> localVideoFilePaths() async {
+    final List<String> paths = <String>[];
+    for (final VideoBookRow row in await VideoLibraryProjection.of(
+      _db,
+    ).rows()) {
+      if (!_isListedForPeers(row)) continue;
+      final int listed = row.playlistJson?.length ?? 0;
+      for (int episode = 0; episode < (listed > 1 ? listed : 1); episode++) {
+        final File? file = await _existingEpisodeFile(
+          _episodeVideoPath(row, episode),
+        );
+        if (file != null) paths.add(file.path);
+      }
+    }
+    return paths;
+  }
+
+  Future<File?> _existingEpisodeFile(String? path) async {
     if (path == null || path.isEmpty) return null;
     if (lacksLocalMediaFile(path)) return null;
     // async stat：视频常在网络盘上，同步 existsSync 会冻结 host 所在 isolate（BUG-3756）。
