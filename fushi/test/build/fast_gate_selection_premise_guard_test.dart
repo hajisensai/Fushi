@@ -12,24 +12,47 @@
 // 扫描面：判定要全仓库文件清单与全部测试源码，随任何改动都跑（声明随 tests_for_changes.dart 带入）。
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart' show parseString;
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
 import '../../tool/local_gate.dart' show parseFullSuitePattern;
 import '../../tool/test_flow/app_test_selector.dart';
 import '../../tool/tests_for_changes.dart';
+import '../helpers/dart_decl_ast.dart' show nodesOf;
 
-final RegExp _directive = RegExp(
-  r'''^(?:import|export|part)\s[^;]*;''',
-  multiLine: true,
-);
+final RegExp _fileName = RegExp(r'^[\w.+@-]+\.\w+$');
+final RegExp _path = RegExp(r'^(?:[\w.+@-]+/)*[\w.+@-]+$');
+final RegExp _leadingDots = RegExp(r'^/?(?:\.{1,2}/)*');
 
-/// 以文件名结尾的字面量的尾段：`'…/Foo.java'`、`'$_dir/Foo.java'`、`'Foo.java'`。
-final RegExp _nameAtEnd = RegExp(r'''['"/]([\w.+@-]+\.\w+)['"]''');
-
-/// 字面量里的路径（去掉 `../` 与插值前缀），用来判「写出了那个目录」。
-final RegExp _pathLiteral = RegExp(
-  r'''['"/}]((?:[\w.+@-]+/)*[\w.+@-]+)/?['"]''',
-);
+/// [source] 里的字符串字面量写出的文件名与路径（import / export / part 的 URI 不算）：
+/// - 文件名：以它结尾的字面量，`'…/Foo.java'`、`'$_dir/Foo.java'`、`'Foo.java'`；
+/// - 路径：去掉 `../` 与插值前缀的那段，用来判「写出了那个目录」。
+(Set<String>, Set<String>) _literalsIn(String source) {
+  final CompilationUnit unit = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  ).unit;
+  final Set<String> names = <String>{};
+  final Set<String> paths = <String>{};
+  for (final SingleStringLiteral literal in nodesOf<SingleStringLiteral>(
+    unit,
+  )) {
+    if (literal.thisOrAncestorOfType<Directive>() != null) continue;
+    final (String tail, bool whole) = switch (literal) {
+      final SimpleStringLiteral s => (s.value, true),
+      final StringInterpolation s => (s.lastString.value, false),
+    };
+    final int slash = tail.lastIndexOf('/');
+    final String name = tail.substring(slash + 1);
+    if ((whole || slash >= 0) && _fileName.hasMatch(name)) names.add(name);
+    final String path =
+        (tail.endsWith('/') ? tail.substring(0, tail.length - 1) : tail)
+            .replaceFirst(_leadingDots, '');
+    if (_path.hasMatch(path)) paths.add(path);
+  }
+  return (names, paths);
+}
 
 String _name(String path) => path.substring(path.lastIndexOf('/') + 1);
 
@@ -63,16 +86,7 @@ void main() {
     final Map<RepoPath, (Set<String>, Set<String>)> literals =
         <RepoPath, (Set<String>, Set<String>)>{};
     (Set<String>, Set<String>) literalsOf(RepoPath path) =>
-        literals.putIfAbsent(path, () {
-          final String text = read(path)!.replaceAll(_directive, '');
-          return (
-            <String>{for (final Match m in _nameAtEnd.allMatches(text)) m[1]!},
-            <String>{
-              for (final Match m in _pathLiteral.allMatches(text))
-                m[1]!.replaceAll(RegExp(r'^(?:\.{1,2}/)+'), ''),
-            },
-          );
-        });
+        literals.putIfAbsent(path, () => _literalsIn(read(path)!));
 
     final Map<String, List<RepoPath>> byName = <String, List<RepoPath>>{};
     for (final RepoPath f in tracked) {

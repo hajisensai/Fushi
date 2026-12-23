@@ -1018,10 +1018,12 @@ void main() {
       await drag.up();
       await tester.pumpAndSettle();
       expect(calls, hasLength(1));
-      final RegExpMatch end = RegExp(
-        r'^edit 日本語3 start=6000 end=(\d+)$',
-      ).firstMatch(calls.single)!;
-      expect(int.parse(end.group(1)!), closeTo(_primary[3].endMs - 700, 20));
+      const String edited = 'edit 日本語3 start=6000 end=';
+      expect(calls.single, startsWith(edited));
+      expect(
+        int.parse(calls.single.substring(edited.length)),
+        closeTo(_primary[3].endMs - 700, 20),
+      );
     });
 
     for (final Size size in const <Size>[
