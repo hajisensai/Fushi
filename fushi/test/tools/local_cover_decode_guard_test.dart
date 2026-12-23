@@ -56,10 +56,9 @@ class _Visitor extends RecursiveAstVisitor<void> {
   void _creation(String name, AstNode node, ArgumentList arguments) {
     if (name != 'FileImage' && name != 'Image.file') return;
     // 清缓存的键，不解码。
-    if (node.parent case MethodInvocation(
-      :final methodName,
-      :final target,
-    ) when identical(target, node) && methodName.name == 'evict') {
+    if (node.parent case final MethodInvocation call
+        when identical(call.realTarget, node) &&
+            call.methodName.name == 'evict') {
       return;
     }
     if (RegExp(r'\bcache(Width|Height):').hasMatch(arguments.toSource())) {
@@ -83,7 +82,7 @@ class _Visitor extends RecursiveAstVisitor<void> {
     super.visitMethodInvocation(node);
     // 未解析的 AST 里不带 new / const 的构造就是方法调用。
     final String name = <String>[
-      if (node.target != null) node.target!.toSource(),
+      if (node.realTarget case final Expression receiver) receiver.toSource(),
       node.methodName.name,
     ].join('.');
     _creation(name, node, node.argumentList);
@@ -165,6 +164,7 @@ void main() {
       0,
     );
     expect(full('FileImage(x).evict();'), 0);
+    expect(full('return Image..file(x);'), 1);
     int exists(String s) => _scan(s).syncExists;
     expect(exists('class A { Widget b() => c.existsSync() ? d : e; }'), 1);
     expect(exists('ImageProvider? f() { return g.existsSync() ? h : i; }'), 1);
