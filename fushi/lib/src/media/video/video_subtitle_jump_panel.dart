@@ -1370,6 +1370,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
     // （M3E / 经典）与排版环境估算，这些只能从 context 读。
     _attachPlaybackListeners();
     _listenSearchRequests();
+    listenTo(PaintingBinding.instance.systemFonts, _onSystemFontsChanged);
     // PR#1032 审查 B1：挂载即对齐水位线。Ctrl+F 在列表关着时按下，页面会先开列表再立刻 +1，
     // 而面板要到下一帧才 mount —— 那一刻 notifier 上零监听者。只靠 addListener 的边沿
     // 通知必然丢掉这次请求（症状：第一次 Ctrl+F 只把列表开出来，要再按一次才出搜索框）。
@@ -1586,6 +1587,13 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
       _onPositionChanged,
       slot: #position,
     );
+  }
+
+  /// 字体在运行期装好 / 换掉：字宽变了，行文本自己会重排，按旧字宽量的行高也要整份作废——换句只重量两行，
+  /// 不重建就一直拿旧行高裁掉多出来的那行（BUG-1034）。行高变了偏移也跟着变，当前句重新居中。
+  void _onSystemFontsChanged() {
+    setState(() => _lastScrolledIndex = -1);
+    _scheduleScrollToCurrentCue();
   }
 
   // 在两个空档之间跳转时，控制器的命中仍是 -1，只有位置推送会到。

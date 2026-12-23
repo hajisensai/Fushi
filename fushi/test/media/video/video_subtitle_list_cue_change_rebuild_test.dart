@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart' show ByteData, FontLoader;
 import 'package:flutter/widgets.dart' show debugOnRebuildDirtyWidget;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
@@ -27,6 +30,7 @@ class _Host extends StatefulWidget {
     required this.favorites,
     required this.onPredicate,
     this.onFavoriteCue,
+    this.fontFamily,
   });
 
   final VideoPlayerController controller;
@@ -34,6 +38,7 @@ class _Host extends StatefulWidget {
   final Set<int> favorites;
   final VoidCallback onPredicate;
   final Future<void> Function(AudioCue cue)? onFavoriteCue;
+  final String? fontFamily;
 
   @override
   State<_Host> createState() => _HostState();
@@ -60,6 +65,7 @@ class _HostState extends State<_Host> {
     title: 'Subtitle list',
     emptyHint: 'empty',
     width: 420,
+    fontFamily: widget.fontFamily,
   );
 }
 
@@ -89,6 +95,7 @@ void main() {
       Future<void> pump(
         WidgetTester tester, {
         Future<void> Function(AudioCue cue)? onFavoriteCue,
+        String? fontFamily,
       }) async {
         await tester.pumpWidget(
           withShortcutScope(
@@ -106,6 +113,7 @@ void main() {
                         favorites: favorites,
                         onPredicate: () => predicateCalls++,
                         onFavoriteCue: onFavoriteCue,
+                        fontFamily: fontFamily,
                       ),
                     ),
                   ],
@@ -189,6 +197,38 @@ void main() {
         host.currentState!.refresh();
         await tester.pumpAndSettle();
         expect(_starredRows(tester), contains(500));
+      });
+
+      testWidgets('字体在面板开着时才装好：行高跟着重量，不停在旧字宽的行高', (WidgetTester tester) async {
+        controller
+          ..setCues(<AudioCue>[
+            for (int i = 0; i < 1000; i++)
+              _cue(i)..text = '$i the quick brown fox jumps over the lazy dog',
+          ])
+          ..updateCueForPosition(500 * 2000 + 100);
+        // 字体装了就卸不掉，两种排法各用一个家族名。
+        final String family = 'LateSubtitleFont-${layout.name}';
+        await pump(tester, fontFamily: family);
+        double height() =>
+            tester.getSize(find.byKey(const ValueKey<int>(500))).height;
+        final double before = height();
+        await tester.runAsync(
+          () =>
+              (FontLoader(family)..addFont(
+                    File(
+                      '../third_party/m_extension_server/upstream_src/'
+                      'AndroidCompat/src/main/resources/font/NotoSans/'
+                      'NotoSans-VariableFont_wdth,wght.ttf',
+                    ).readAsBytes().then(ByteData.sublistView),
+                  ))
+                  .load(),
+        );
+        await tester.pumpAndSettle();
+        final double after = height();
+        expect(after, lessThan(before), reason: '新字体窄，换行变少');
+        host.currentState!.refresh();
+        await tester.pumpAndSettle();
+        expect(height(), after);
       });
 
       testWidgets('页面层没重建时，列表自己触发的收藏也会刷新', (WidgetTester tester) async {
