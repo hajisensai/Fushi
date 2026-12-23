@@ -1,7 +1,14 @@
 import 'dart:async';
 
 import 'package:drift/drift.dart'
-    show QueryExecutor, QueryInterceptor, ApplyInterceptor, Value;
+    show
+        ApplyInterceptor,
+        QueryExecutor,
+        QueryInterceptor,
+        ResultSetImplementation,
+        TableUpdate,
+        TableUpdateQuery,
+        Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
@@ -57,6 +64,47 @@ void main() {
   tearDown(() async {
     VideoLibraryProjection.release(db);
     await db.close();
+  });
+
+  test('rowsTouched 与直接挂表级监听同时到，早于 changes 的重读', () async {
+    await db.upsertVideoBook(_book('a'));
+    await VideoLibraryProjection.of(db).current();
+    final List<String> order = <String>[];
+    final Completer<void> reread = Completer<void>();
+    // 对照：入库批从前自己挂的那条监听（两张表一条订阅）。
+    final StreamSubscription<void> direct = db
+        .tableUpdates(
+          TableUpdateQuery.onAllTables(
+            <ResultSetImplementation<dynamic, dynamic>>[
+              db.videoBooks,
+              db.sourceEntries,
+            ],
+          ),
+        )
+        .listen((_) {
+          order.add('direct');
+          // 同一轮微任务里 rowsTouched 也必须到了，不许拖到后面的事件循环。
+          scheduleMicrotask(() => order.add('after direct'));
+        });
+    final StreamSubscription<Set<TableUpdate>> touched =
+        VideoLibraryProjection.rowsTouched(
+          db,
+          alsoTables: <ResultSetImplementation<dynamic, dynamic>>[
+            db.sourceEntries,
+          ],
+        ).listen((_) => order.add('touched'));
+    final StreamSubscription<VideoLibrarySnapshot> changes =
+        VideoLibraryProjection.of(db).changes().listen((_) {
+          order.add('changes');
+          reread.complete();
+        });
+    addTearDown(direct.cancel);
+    addTearDown(touched.cancel);
+    addTearDown(changes.cancel);
+
+    await db.upsertVideoBook(_book('b'));
+    await reread.future;
+    expect(order, <String>['direct', 'touched', 'after direct', 'changes']);
   });
 
   test('首载整表读一次；之后的增删改按 uid 增量，不再整表重读', () async {
