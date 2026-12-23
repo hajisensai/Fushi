@@ -42,6 +42,7 @@ import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart';
 import 'package:fushi_engine/ocr/manga_ocr_engine_id.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
+import 'package:fushi_engine/media/image_kernels.dart' show decodeImageToRgba8;
 import 'package:fushi_engine/ocr/manga_ocr_page_snapshot.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service_impl.dart';
@@ -57,7 +58,6 @@ import 'package:fushi_server/src/host_bindings.dart'
 import 'package:fushi_server/src/ocr_session_factory.dart'
     show serverOrtLibraryPath;
 import 'package:fushi_server/src/server_runtime.dart';
-import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/foundation/storage_area.dart';
 
@@ -562,7 +562,8 @@ class OcrCommands extends CliModule {
       final MangaOcrTextImageSession textSession =
           session as MangaOcrTextImageSession;
       for (final File image in images) {
-        final img.Image? decoded = img.decodeImage(await image.readAsBytes());
+        final ({Uint8List pixels, int width, int height})? decoded =
+            decodeImageToRgba8(await image.readAsBytes(), orient: false);
         if (decoded == null) {
           throw FormatException(
             tr(
@@ -571,16 +572,14 @@ class OcrCommands extends CliModule {
             ),
           );
         }
-        final img.Image rgbaImage = decoded.convert(numChannels: 4);
-        final Uint8List rgba = rgbaImage.getBytes(order: img.ChannelOrder.rgba);
         final List<int> runsMs = <int>[];
         OcrRecognition? last;
         for (int i = 0; i < repeat; i++) {
           final Stopwatch run = Stopwatch()..start();
           last = await textSession.recognizeTextImage(
-            rgba,
-            width: rgbaImage.width,
-            height: rgbaImage.height,
+            decoded.pixels,
+            width: decoded.width,
+            height: decoded.height,
           );
           runsMs.add(run.elapsedMilliseconds);
         }
@@ -590,8 +589,8 @@ class OcrCommands extends CliModule {
         reports.add(<String, Object?>{
           'mode': 'text',
           'image': image.path,
-          'width': rgbaImage.width,
-          'height': rgbaImage.height,
+          'width': decoded.width,
+          'height': decoded.height,
           'sessionMs': sessionMs,
           'runsMs': runsMs,
           'vertical': result.vertical,

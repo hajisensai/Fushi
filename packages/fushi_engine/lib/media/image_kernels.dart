@@ -192,6 +192,61 @@ Uint8List? encodeImageAsJpeg(Uint8List bytes, {required int quality}) =>
 Uint8List? encodeImageAsPng(Uint8List bytes) =>
     FushiComputeImage.instance.toPng(bytes);
 
+/// 图片字节 → 按 EXIF 转正、长边不超过 [maxLongEdge]（只缩不放，等比）的 JPEG
+/// （[quality] 1..100，保留 ICC 配置，忽略 alpha）。解码 / 缩放 / 编码全在原生内核。
+/// 认不出或解不开返回 null。
+Uint8List? fitImageLongEdgeAsJpeg(
+  Uint8List bytes, {
+  required int maxLongEdge,
+  required int quality,
+}) {
+  if (bytes.isEmpty || maxLongEdge <= 0) return null;
+  final ({int width, int height, FfcImageFormat format})? info =
+      FushiComputeImage.instance.probe(bytes, orient: true);
+  if (info == null || info.width <= 0 || info.height <= 0) return null;
+  final int w = info.width;
+  final int h = info.height;
+  final int longest = w >= h ? w : h;
+  final int dstW;
+  final int dstH;
+  if (longest <= maxLongEdge) {
+    dstW = w;
+    dstH = h;
+  } else {
+    final double scale = maxLongEdge / longest;
+    dstW = (w * scale).round().clamp(1, w);
+    dstH = (h * scale).round().clamp(1, h);
+  }
+  return FushiComputeImage.instance.fitJpeg(
+    bytes,
+    width: dstW,
+    height: dstH,
+    quality: quality.clamp(1, 100),
+  );
+}
+
+/// 原生解码图片字节 → 行紧排 RGBA8888 像素（3 通道补 alpha=255，4 通道原样保留）。
+/// 认不出或解不开返回 null。
+({Uint8List pixels, int width, int height})? decodeImageToRgba8(
+  Uint8List bytes, {
+  bool orient = true,
+}) {
+  final FfcDecodedImage? d = FushiComputeImage.instance.decode(
+    bytes,
+    orient: orient,
+  );
+  if (d == null) return null;
+  final Uint8List rgba = d.channels == 4
+      ? d.pixels
+      : FushiComputeImage.instance.toRgba8(
+          d.pixels,
+          d.channels,
+          d.width,
+          d.height,
+        );
+  return (pixels: rgba, width: d.width, height: d.height);
+}
+
 /// 原生 PNG 解码，像素布局同 `img.decodePng`（灰度 1 通道 / 灰度 + alpha 2 通道 / RGB / RGBA，
 /// 调色板展开，不转方向）；不是 PNG 或解不开返回 null。16 位与 1/2/4 位灰度一律给 8 位。
 img.Image? decodePngNative(Uint8List bytes) {
