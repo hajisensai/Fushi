@@ -398,4 +398,111 @@ void main() {
     expect(result.filesRemain, <String>['video/broken-file']);
     expect((await row('video/broken-file')).archivedAt, isNull);
   });
+
+  group('在库引用的真实位置解析不了（映射盘断开、网络共享还通）', () {
+    /// 一条指着 [path] 的在库条目，[path] 所在的「盘」（目录链接）已经断开。
+    Future<String> insertDisconnected(String uid, String fileName) async {
+      final String drive = p.join(temp.path, 'drive-target');
+      final String mount = p.join(temp.path, 'Z');
+      if (!Link(mount).existsSync()) {
+        Directory(drive).createSync();
+        Link(mount).createSync(drive);
+        Directory(drive).deleteSync();
+      }
+      await db.upsertVideoBook(
+        VideoBooksCompanion.insert(
+          bookUid: uid,
+          title: uid,
+          videoPath: rootRegistry.toStored(p.join(mount, 'Movies', fileName)),
+        ),
+      );
+      return uid;
+    }
+
+    test('末级名相同（不分大小写）：按还在用处理，不删不标', () async {
+      final String path = p.join(temp.path, 'share', 'Movie.mkv');
+      _touch(path);
+      final String uid = await admit(path);
+      await insertDisconnected('video/z', 'movie.MKV');
+      final VideoArchiveResult result = await archiveVideoBooks(
+        database: db,
+        bookUids: <String>[uid],
+      );
+      expect(result.archived, isEmpty);
+      expect(result.filesRemain, <String>[uid]);
+      expect(File(path).existsSync(), isTrue);
+      expect((await row(uid)).archivedAt, isNull);
+    });
+
+    test('要删的是链接、真身才与断开的引用同名：同样不删', () async {
+      final String real = p.join(temp.path, 'share', 'Movie.mkv');
+      _touch(real);
+      final String alias = p.join(temp.path, 'lib', 'renamed.mkv');
+      Directory(p.dirname(alias)).createSync(recursive: true);
+      Link(alias).createSync(real);
+      final String uid = await admit(alias);
+      await insertDisconnected('video/z', 'Movie.mkv');
+      final VideoArchiveResult result = await archiveVideoBooks(
+        database: db,
+        bookUids: <String>[uid],
+      );
+      expect(result.archived, isEmpty);
+      expect(Link(alias).existsSync(), isTrue);
+      expect(File(real).existsSync(), isTrue);
+    });
+
+    test('名字对不上的失效引用不挡归档', () async {
+      final String path = p.join(temp.path, 'share', 'Movie.mkv');
+      _touch(path);
+      final String uid = await admit(path);
+      await insertDisconnected('video/z1', 'Another.mkv');
+      await insertDisconnected('video/z2', 'Third.mkv');
+      final VideoArchiveResult result = await archiveVideoBooks(
+        database: db,
+        bookUids: <String>[uid],
+      );
+      expect(result.archived, <String>[uid]);
+      expect(File(path).existsSync(), isFalse);
+    });
+
+    test('确实已被删掉的同名文件（目录还在）不算在用', () async {
+      final String path = p.join(temp.path, 'share', 'Movie.mkv');
+      _touch(path);
+      final String uid = await admit(path);
+      final String deleted = p.join(temp.path, 'old', 'Movie.mkv');
+      Directory(p.dirname(deleted)).createSync(recursive: true);
+      await db.upsertVideoBook(
+        VideoBooksCompanion.insert(
+          bookUid: 'video/deleted',
+          title: 'deleted',
+          videoPath: rootRegistry.toStored(deleted),
+        ),
+      );
+      expect(
+        (await archiveVideoBooks(
+          database: db,
+          bookUids: <String>[uid],
+        )).archived,
+        <String>[uid],
+      );
+    });
+  });
+
+  test('在库的另一条是改了名的文件链接：名字不同也认得出，不删它指着的文件', () async {
+    final String real = p.join(temp.path, 'lib', 'Movie.mkv');
+    _touch(real);
+    // 同目录还有别的文件，走「按目录成批解析」那条路。
+    _touch(p.join(temp.path, 'lib', 'Other.mkv'));
+    final String uid = await admit(real);
+    await admit(p.join(temp.path, 'lib', 'Other.mkv'));
+    final String alias = p.join(temp.path, 'lib', 'totally-different.mkv');
+    Link(alias).createSync(real);
+    await admit(alias);
+    final VideoArchiveResult result = await archiveVideoBooks(
+      database: db,
+      bookUids: <String>[uid],
+    );
+    expect(result.archived, isEmpty);
+    expect(File(real).existsSync(), isTrue);
+  });
 }

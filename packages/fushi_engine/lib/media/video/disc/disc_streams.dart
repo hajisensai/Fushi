@@ -8,16 +8,13 @@ library;
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart'
-    show
-        PathIdentityKind,
-        ResolvedPathIdentity,
-        platformPathKey,
-        resolveRealPathIdentity;
+    show PathIdentityKind, ResolvedPathIdentity, platformPathKey;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/video/disc/disc_format.dart';
 import 'package:fushi_engine/media/video/dvd/dvd_title_path.dart'
     show isDiscImagePath, isDvdTitlePath, kDvdVideoDirectory;
+import 'package:fushi_engine/storage/real_path_resolver.dart';
 
 /// 一张盘。BD 与 DVD 可以同在一个盘根下（混合发布），是两张互不相干的盘。
 typedef DiscUnit = ({String rootPath, bool isDvd});
@@ -28,13 +25,30 @@ String discUnitKey(DiscUnit unit) =>
 
 /// 盘的真实物理位置比较键（展开符号链接 / 目录链接 / 映射盘，BUG-6384）。
 /// 解析不了时返回 [PathIdentityKind.unresolvable]，删除护栏据此保守不删。
-Future<ResolvedPathIdentity> resolveDiscUnitRealKey(DiscUnit unit) async {
-  final ResolvedPathIdentity id = await resolveRealPathIdentity(unit.rootPath);
+Future<ResolvedPathIdentity> resolveDiscUnitRealKey(
+  DiscUnit unit,
+  RealPathResolver resolver,
+) async {
+  final ResolvedPathIdentity id = await resolver.resolve(unit.rootPath);
   if (id.kind != PathIdentityKind.resolved || id.key == null) return id;
   return (
     kind: PathIdentityKind.resolved,
     key: '${unit.isDvd ? 'dvd' : 'bd'}|${id.key}',
   );
+}
+
+/// 盘的名字键：盘根目录名 + 类型。盘的真实位置解析不了时，靠它判断「有没有可能就是要删的
+/// 那张」。盘直接躺在盘符 / 共享根下的没有名字，只与同样没有名字的盘相等。
+String discUnitNameKey(DiscUnit unit) =>
+    '${unit.isDvd ? 'dvd' : 'bd'}|${pathLeafName(unit.rootPath)}';
+
+/// 文件的名字键，用途同 [discUnitNameKey]：普通文件是末级名；盘的码流每张盘都叫
+/// `00001.m2ts` 之类，要连盘的名字一起比。
+String mediaFileNameKey(String path) {
+  final DiscUnit? disc = discUnitForStreamFilePath(path);
+  return disc == null
+      ? pathLeafName(path)
+      : '${discUnitNameKey(disc)}|${pathLeafName(path)}';
 }
 
 /// 原盘标题成员路径 [memberPath] 所在的盘；不是原盘标题返回 null。
