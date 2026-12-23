@@ -143,6 +143,7 @@ void main() {
       'aacsHttpClientFactory',
       'debugTsDemuxSessionFactory',
       'debugAggregateSnapshotWorkHook',
+      'debugVideoMetadataEntriesHook',
       'srsDebugReadObserver',
       'libraryMediaRelayClientForTesting',
     };
