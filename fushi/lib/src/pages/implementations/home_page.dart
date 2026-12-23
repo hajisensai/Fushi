@@ -104,6 +104,8 @@ import 'package:fushi/src/media/video/video_subtitle_attach_messages.dart';
 import 'package:fushi/src/media/video/metadata/video_country_display.dart';
 import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
+import 'package:fushi_engine/media/video/metadata/video_metadata_languages.dart'
+    show kFallbackVideoMetadataLocale;
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_scope.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart'
@@ -495,9 +497,10 @@ final AppModelScope _homeShellScope = AppModelScope.select((
     prefs.reverseNavigationBar,
     prefs.navBarLabelsVisible,
     prefs.navBarStyle,
+    // 只用来认「刮削偏好变没变」；切界面语言会重挂整棵树，不必跟。
     videoDiscoveryScrapeConfig(
       prefs,
-      uiLocaleTag: model.appLocale.toLanguageTag(),
+      uiLocaleTag: kFallbackVideoMetadataLocale,
     ).runtimeFingerprint,
   );
 });
