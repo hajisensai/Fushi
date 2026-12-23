@@ -95,6 +95,61 @@ enum SchedPriority {
 /// Cross-generation delegates retain their existing normal scheduling.
 const String kSchedAssistPurpose = 'dist_assist';
 
+/// Ends the hello purpose of a client whose jobs may go to a cloud machine
+/// ([SchedNode.cloud]). A cloud session is not allowed to say what CI goes
+/// by; this machine's tool/local_gate.dart does, with its owner's sign-in. It
+/// sets [kSchedNoCloudEnv] for everything it runs, so nothing of a gate goes
+/// there, but for one thing: the unit shards it runs in place of queued
+/// hosted ones ([kSchedAssistPurpose]) carry [kSchedAssistCloudEnv] unless
+/// the owner turned that off (SchedCloudConfig.countForCi), and count only
+/// when nothing in them was left out (test_flow/cloud_credit.dart). A client
+/// that says nothing -- an older checkout's gate -- gets no cloud machine.
+const String kSchedCloudPurposeSuffix = ' +cloud';
+const String kSchedNoCloudEnv = 'FUSHI_SCHED_NO_CLOUD';
+const String kSchedAssistCloudEnv = 'FUSHI_SCHED_ASSIST_CLOUD';
+
+String schedPurpose(String purpose, Map<String, String> environment) {
+  final bool cloud = purpose == kSchedAssistPurpose
+      ? environment[kSchedAssistCloudEnv] == '1'
+      : (environment[kSchedNoCloudEnv] ?? '').isEmpty;
+  return cloud ? '$purpose$kSchedCloudPurposeSuffix' : purpose;
+}
+
+/// Whether a session of hello [purpose] runs a unit in a hosted shard's
+/// place, with or without the cloud machines.
+bool schedAssists(String purpose) =>
+    purpose == kSchedAssistPurpose ||
+    purpose == '$kSchedAssistPurpose$kSchedCloudPurposeSuffix';
+
+/// Suites of the app that come out differently on a cloud machine because of
+/// the machine, not the code, and what about it: they run elsewhere, so that
+/// one of them does not spoil the unit it is in. When a unit is left to GitHub
+/// over a suite like these (local_gate.dart prints which), it belongs here.
+/// Measured 2026-12-23 (docs/agent/cloud-units.md).
+const Map<String, String> kSchedCloudUnfit = <String, String>{
+  'test/build/baked_secret_files_untracked_guard_test.dart':
+      'its git (2.43) fetches no missing object from file://',
+  'test/media/source_library/webdav_source_file_system_test.dart': 'no IPv6',
+  'test/media/video/picked_video_copy_adoption_test.dart': 'runs as root',
+  'test/media/video/video_cover_extractor_test.dart':
+      'its ffmpeg (6.1) reads no cover attached to an mkv',
+  'test/reader/custom_font_weight_css_test.dart':
+      'its Chrome shows a lower page than the window asked for',
+  'test/reader/paginated_page_first_fixed_point_test.dart':
+      'its Chrome shows a lower page than the window asked for',
+  'test/tools/dist_shim_test.dart': 'ends processes as root in a container',
+  'test/tools/dist_shim_update_test.dart':
+      'ends processes as root in a container',
+  'test/utils/net/android_system_proxy_test.dart': 'a proxy is configured',
+  'test/utils/net/app_proxy_local_bypass_test.dart': 'a proxy is configured',
+};
+
+/// With less than this left to run (at this machine's speed), a job that a
+/// cloud machine could take may still run here: a quick targeted test is not
+/// worth the way there. Anything longer leaves this machine alone while one
+/// is up (sched_policy.dart _sparedBar).
+const int kSchedCloudSpareMs = 20000;
+
 /// Assistance may use spare capacity but never outrank foreground work.
 int schedServiceRank(SchedPriority priority, bool assist) =>
     assist ? -1 : priority.index;
@@ -167,9 +222,14 @@ class SchedNode {
     this.measuredMb = const <String, int>{},
     this.trialOnly = false,
     this.standby = false,
+    this.cloud = false,
   });
 
   final String name;
+
+  /// A cloud machine (sched_remote_cloud.dart): takes only jobs that say so
+  /// ([SchedJob.cloudOk]).
+  final bool cloud;
   bool get local => name == kSchedLocalNode;
 
   /// A remote node its owner keeps in reserve (workers.local.json
@@ -671,7 +731,12 @@ class SchedJob {
     this.memShortCongested = const <String>{},
     this.priority = SchedPriority.normal,
     this.assistHosted = false,
+    this.cloudOk = false,
   });
+
+  /// Its results stay on this machine, so a cloud machine may find them
+  /// ([kSchedCloudPurposeSuffix]).
+  final bool cloudOk;
 
   final String id;
 

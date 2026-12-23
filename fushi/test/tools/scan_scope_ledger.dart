@@ -332,6 +332,8 @@ kUnscopedListings = <String, UnscopedListing>{
         '子进程日志目录（<调度器状态>/auto-gate）清 14 天前的旧文件：路径运行时给，不是仓库树',
   ),
   'fushi/tool/sched/sched_batch_logs.dart': (sites: 2, reason: _toolRuntime),
+  'fushi/tool/sched/sched_remote_claims.dart': (sites: 1, reason: _toolRuntime),
+  'fushi/tool/cloud_worker.dart': (sites: 2, reason: _toolRuntime),
   'fushi/tool/sched/sched_remote_nodes.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/site_previews/fetch_library_fixtures.dart': (
     sites: 1,
