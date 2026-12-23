@@ -12,12 +12,20 @@ import 'package:test/test.dart';
 class _CueReads extends QueryInterceptor {
   int count = 0;
 
+  /// 下一次版本查询先跑它再真正去查（抛错 = 这次读库失败）。
+  Future<void> Function()? beforeNextVersion;
+
   @override
   Future<List<Map<String, Object?>>> runSelect(
     QueryExecutor executor,
     String statement,
     List<Object?> args,
-  ) {
+  ) async {
+    final Future<void> Function()? hook = beforeNextVersion;
+    if (hook != null && statement.startsWith('SELECT COUNT(*) AS n')) {
+      beforeNextVersion = null;
+      await hook();
+    }
     if (statement.startsWith('SELECT * FROM "audio_cues"')) count++;
     return super.runSelect(executor, statement, args);
   }
@@ -120,6 +128,25 @@ void main() {
     expect(seen, hasLength(2));
     expect(seen.last.single.text, 'a 9');
     expect(reads.count, 1);
+  });
+
+  test('watch：读库失败期间换过的字幕，不等下一次写入就补上', () async {
+    final List<List<AudioCue>> seen = <List<AudioCue>>[];
+    final List<Object> errors = <Object>[];
+    final StreamSubscription<List<AudioCue>> sub = store
+        .watch(a)
+        .listen(seen.add, onError: (Object e) => errors.add(e));
+    addTearDown(sub.cancel);
+    await pumpEventQueue();
+    reads.beforeNextVersion = () async {
+      await repo.saveCues(bookKey: 'a', cues: <AudioCue>[_cue('a', 9)]);
+      await pumpEventQueue();
+      throw StateError('read failed');
+    };
+    await repo.saveCues(bookKey: 'b', cues: <AudioCue>[_cue('b', 0)]);
+    await pumpEventQueue(times: 60);
+    expect(errors, hasLength(1));
+    expect(seen.last.single.text, 'a 9');
   });
 
   test('最多存两本，挤掉最久没用的', () async {

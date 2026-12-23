@@ -284,9 +284,8 @@ final class VideoLibraryProjection {
     final VideoBookRowChanges? changes = await _db.readVideoBookRowChanges(
       since,
     );
-    if (changes == null) return _reload();
-    if (changes.bookUids.length > maxPatchUids) {
-      return _reload(progressUids: changes.progressUids);
+    if (changes == null || changes.bookUids.length > maxPatchUids) {
+      return _reload();
     }
     if (changes.bookUids.isEmpty) {
       _cursor = changes.cursor;
@@ -307,9 +306,11 @@ final class VideoLibraryProjection {
   }
 
   /// 整表重读。游标先于读取取：读到的快照至少包含游标之前的全部写入，之后的由
-  /// 下一轮增量补上（重读一次已包含的行是幂等的）。[progressUids] 是这次整表重读之前
-  /// 日志给出的进度变化；null = 日志说不清（失效），首次加载则没有「变化」可发。
-  Future<void> _reload({Set<String>? progressUids}) async {
+  /// 下一轮增量补上（重读一次已包含的行是幂等的）。
+  ///
+  /// 游标往前跳过的那一段没有逐条看过（日志失效，或读完日志到取新游标之间又有写入），
+  /// 进度变化因此按「说不清是哪些」发；首次加载没有「变化」可发。
+  Future<void> _reload() async {
     final VideoScrapeJournalCursor cursor = await _db
         .videoScrapePresentationJournalCursor();
     final List<VideoBookRow> rows = await _db.allVideoBooks();
@@ -324,7 +325,7 @@ final class VideoLibraryProjection {
         previousByUid: const <String, VideoBookRow>{},
       ),
     );
-    if (!first) _publishProgress(progressUids);
+    if (!first) _publishProgress(null);
   }
 
   /// [uids] 为 null = 说不清是哪些，按全部发；空集不发。

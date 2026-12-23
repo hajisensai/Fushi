@@ -83,9 +83,9 @@ final class AudiobookCueStore {
       dirty = true;
       if (running) return;
       running = true;
-      try {
-        while (dirty && !out.isClosed) {
-          dirty = false;
+      while (dirty && !out.isClosed) {
+        dirty = false;
+        try {
           final List<AudioCue>? changed = await _queued(() async {
             final _CueScope scope = await _scopeOf(owner);
             final _CueVersion version = await _versionOf(scope);
@@ -96,12 +96,12 @@ final class AudiobookCueStore {
             return read.cues;
           });
           if (changed != null && !out.isClosed) out.add(changed);
+        } on Object catch (error, stack) {
+          // 只报这一次：失败期间到达的写入（[dirty]）照样在下一圈再问。
+          if (!out.isClosed) out.addError(error, stack);
         }
-      } on Object catch (error, stack) {
-        if (!out.isClosed) out.addError(error, stack);
-      } finally {
-        running = false;
       }
+      running = false;
     }
 
     // 手动 controller（不用 async*）：订阅取消必须能收敛（BUG-834）。

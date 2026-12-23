@@ -12,12 +12,20 @@ import 'package:test/test.dart';
 class _FullReadCounter extends QueryInterceptor {
   int fullReads = 0;
 
+  /// 下一次读书库行变更日志时跑一次。
+  void Function()? onJournalRead;
+
   @override
   Future<List<Map<String, Object?>>> runSelect(
     QueryExecutor executor,
     String statement,
     List<Object?> args,
   ) {
+    if (statement.contains('kind IN (?, ?)')) {
+      final void Function()? hook = onJournalRead;
+      onJournalRead = null;
+      hook?.call();
+    }
     if (statement.contains('FROM "video_book_entries"') &&
         !statement.contains('WHERE')) {
       fullReads++;
@@ -258,6 +266,35 @@ void main() {
     expect(snapshot.changedUids, isNull);
     expect(snapshot.rows, hasLength(VideoLibraryProjection.maxPatchUids + 1));
     expect(counter.fullReads, 2);
+  });
+
+  test('整表重读跳过的那段日志里有进度写入：进度变化照样发到', () async {
+    final VideoLibraryProjection projection = VideoLibraryProjection.of(db);
+    await projection.current();
+    final List<VideoProgressChange> seen = <VideoProgressChange>[];
+    final StreamSubscription<VideoProgressChange> sub = projection
+        .progressChanges()
+        .listen(seen.add);
+    addTearDown(sub.cancel);
+    await pumpEventQueue();
+
+    // 读完日志、决定整表重读之后，取新游标之前落库的一条远端断点（本机没有行）。
+    // 从测试自己的 zone 发起：不能算进读日志的那个事务里。
+    final Zone outside = Zone.current;
+    Future<void>? raced;
+    counter.onJournalRead = () =>
+        outside.run(() => raced = _played(db, 'remote/x', 5000, 5));
+    await db.transaction(() async {
+      for (int i = 0; i <= VideoLibraryProjection.maxPatchUids; i++) {
+        await db.upsertVideoBook(_book('v$i'));
+      }
+    });
+    await projection.current();
+    await raced;
+    await projection.current();
+    await pumpEventQueue();
+    expect(raced, isNotNull);
+    expect(seen.any((VideoProgressChange c) => c.touches('remote/x')), isTrue);
   });
 
   test('release 后同一连接再取得到新的投影，旧订阅收到完成', () async {
