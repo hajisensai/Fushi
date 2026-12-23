@@ -1,0 +1,1013 @@
+// A Claude cloud machine as a remote node (docs/agent/cloud-units.md).
+//
+// It is driven exactly like a trusted ssh worker -- the same lock, prepare,
+// run, kill and exit-line protocol, all of it SshSchedRemote's -- over
+// another transport: [CloudLink] answers the "ssh" and "git push" that class
+// starts with a [_CloudCall], which goes through the mailbox
+// (sched_cloud_box.dart) and comes back as a process with an output and an
+// exit code. A machine that goes away mid-step looks like a lost ssh
+// connection (exit 255), which gives the batch another node.
+//
+// What is different from a machine of one's own: it is not there until it is
+// asked for. [SchedWakeable.wanted] asks (one POST to the owner's routine),
+// it answers a few minutes later, serves job after job, and ends by itself
+// once nothing came for a while. Until it answers the node is unhealthy, so
+// work runs where it always did.
+//
+// The nodes come from [kSchedCloudConfigName] beside the workers config: a
+// file of its own, because an older checkout's tools refuse a workers config
+// with a kind they do not know, and would lose every remote node over it.
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import '../test_flow/dist_plan.dart' show DistPlatform;
+import '../test_flow/heavy_budget.dart' show HeavyBudgetShare;
+import 'sched_cloud_box.dart';
+import 'sched_batch_logs.dart' show SchedBatchLogs;
+import 'sched_exes.dart' show schedExesOf;
+import 'sched_remote.dart';
+import 'sched_remote_claims.dart';
+import 'sched_remote_ssh.dart';
+import 'sched_work.dart';
+import 'sched_worker_config.dart'
+    show DistConfigError, DistWorkerConfig, DistWorkerKind;
+
+/// The cloud nodes' config, in the workers config's directory.
+const String kSchedCloudConfigName = 'cloud.local.json';
+
+String schedCloudConfigPath(String workersConfig) =>
+    '${File(workersConfig).parent.path}/$kSchedCloudConfigName';
+
+/// The host executables of a machine that tool/cloud_units/setup.sh set up
+/// (measured 2026-12-23): what is planned with until one has answered.
+const Set<String> kSchedCloudExpects = <String>{
+  'chrome',
+  'dbus-daemon',
+  'ffmpeg',
+  'node',
+  'python',
+};
+
+/// A node that has to be asked for before it is there.
+abstract interface class SchedWakeable {
+  /// Work of [waiting] (at this machine's speed) that this node may take has
+  /// no node yet. Called often; asks for the machine when that is worth it
+  /// and it was not asked for just now.
+  void wanted(Duration waiting, {required void Function(String line) log});
+}
+
+class SchedCloudConfig {
+  const SchedCloudConfig({
+    required this.machines,
+    required this.box,
+    required this.fireUrl,
+    required this.tokenFile,
+    this.countForCi = true,
+  });
+
+  /// How many machines may be up at once.
+  final int machines;
+
+  /// The mailbox repository, as this machine's git reaches it.
+  final String box;
+
+  /// The routine's API trigger, and the file its token is in (never the
+  /// token itself: this config is read aloud in logs and status).
+  final Uri fireUrl;
+  final String tokenFile;
+
+  /// Whether this machine runs queued hosted unit shards on the cloud
+  /// machines and posts the wholly green ones itself (tool/local_gate.dart
+  /// --assist-hosted), so that GitHub skips them. On unless `"countForCi"` is
+  /// false: it is what the machines are for.
+  final bool countForCi;
+
+  static SchedCloudConfig fromJson(Object? json) {
+    if (json is! Map) throw DistConfigError('not a JSON object');
+    final Object? machines = json['machines'];
+    if (machines is! int || machines < 1 || machines > kCloudMachinesMost) {
+      throw DistConfigError('"machines" must be 1..$kCloudMachinesMost');
+    }
+    String text(String key) {
+      final Object? v = json[key];
+      if (v is! String || v.trim().isEmpty || v.startsWith('-')) {
+        throw DistConfigError('"$key" is missing');
+      }
+      return v.trim();
+    }
+
+    final Uri? url = Uri.tryParse(text('fireUrl'));
+    // The token goes there: nowhere but to Anthropic.
+    if (url == null ||
+        url.scheme != 'https' ||
+        url.host != 'api.anthropic.com' ||
+        !url.path.endsWith('/fire')) {
+      throw DistConfigError(
+        '"fireUrl" must be the routine\'s https://api.anthropic.com/.../fire',
+      );
+    }
+    final String tokenFile = text('tokenFile');
+    if (!File(tokenFile).isAbsolute) {
+      throw DistConfigError('"tokenFile" must be an absolute path');
+    }
+    final Object? count = json['countForCi'] ?? true;
+    if (count is! bool) {
+      throw DistConfigError('"countForCi" must be true or false');
+    }
+    return SchedCloudConfig(
+      countForCi: count,
+      machines: machines,
+      box: text('box'),
+      fireUrl: url,
+      tokenFile: tokenFile,
+    );
+  }
+
+  /// The config beside [workersConfig], null when there is none. Throws
+  /// [FormatException] when it cannot be used.
+  static SchedCloudConfig? beside(String workersConfig) {
+    final File f = File(schedCloudConfigPath(workersConfig));
+    if (!f.existsSync()) return null;
+    try {
+      return fromJson(jsonDecode(f.readAsStringSync()));
+    } on DistConfigError catch (e) {
+      throw FormatException('${f.path}: ${e.message}');
+    }
+  }
+
+  /// [beside], or null when it cannot be used, with why given to [bad]. A
+  /// mistake in this file costs the cloud nodes only: whoever also has the
+  /// workers config's nodes reads it through here.
+  static SchedCloudConfig? usableBeside(
+    String workersConfig, {
+    void Function(String why)? bad,
+  }) {
+    try {
+      return beside(workersConfig);
+    } on FormatException catch (e) {
+      bad?.call('$kSchedCloudConfigName cannot be used: ${e.message}');
+    } on FileSystemException catch (e) {
+      bad?.call('$kSchedCloudConfigName cannot be read: ${e.message}');
+    }
+    return null;
+  }
+}
+
+/// Whether the cloud nodes beside [workersConfig] stand in for hosted unit
+/// shards ([SchedCloudConfig.countForCi]); not when there are none, or their
+/// config cannot be used.
+bool schedCloudCounts(String? workersConfig) =>
+    workersConfig != null &&
+    (SchedCloudConfig.usableBeside(workersConfig)?.countForCi ?? false);
+
+/// Asks for a machine; null when it was asked, else why not. [again]: it may
+/// go through later as things are (the network, a limit); without it, only
+/// the owner can change that (the token, the routine).
+typedef SchedCloudWake = Future<({String why, bool again})?> Function();
+
+/// The routine's API trigger. The answer's body is not read: it is not
+/// needed, and nothing of it belongs in a log.
+SchedCloudWake schedCloudFire(SchedCloudConfig config) => () async {
+  final String token;
+  try {
+    token = File(config.tokenFile).readAsStringSync().trim();
+  } on FileSystemException {
+    return (
+      why: 'cannot read the token file ${config.tokenFile}',
+      again: false,
+    );
+  }
+  final HttpClient http = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 20)
+    ..findProxy = HttpClient.findProxyFromEnvironment;
+  try {
+    final HttpClientRequest q = await http.postUrl(config.fireUrl);
+    q
+      ..followRedirects = false
+      ..headers.set(HttpHeaders.authorizationHeader, 'Bearer $token')
+      ..headers.set('anthropic-version', '2023-06-01')
+      ..headers.set('anthropic-beta', 'experimental-cc-routine-2026-04-01')
+      ..headers.contentType = ContentType.json
+      ..write('{}');
+    final HttpClientResponse r = await q.close().timeout(
+      const Duration(seconds: 60),
+    );
+    await r.drain<void>();
+    final int code = r.statusCode;
+    if (code == 200) return null;
+    return (
+      why: 'the trigger answered $code',
+      again: code == 429 || code >= 500,
+    );
+  } on Object catch (e) {
+    return (why: 'the trigger was not reached: ${e.runtimeType}', again: true);
+  } finally {
+    http.close(force: true);
+  }
+};
+
+/// Before a machine asked for has answered, it is not asked for again: a
+/// cold one installs Flutter first.
+const Duration kSchedCloudWakePatience = Duration(minutes: 15);
+
+/// After this many in a row that never answered (or a trigger that refused),
+/// it is left for [kSchedCloudWakeRest]: each try costs usage.
+const int kSchedCloudWakeTries = 3;
+const Duration kSchedCloudWakeRest = Duration(hours: 6);
+
+/// One machine more for each of these waiting: below it, another machine's
+/// own start takes longer than it saves.
+const Duration kSchedCloudWorkPerMachine = Duration(minutes: 8);
+
+/// How often a call's answer is looked for.
+const Duration kSchedCloudPoll = Duration(seconds: 3);
+
+String schedCloudId([Random? random]) {
+  final Random r = random ?? Random.secure();
+  return <String>[
+    for (int i = 0; i < 8; i++)
+      r.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ].join();
+}
+
+/// This end of the mailbox for machine [machine]: the calls in flight, and
+/// what the machine last said.
+class CloudLink {
+  CloudLink({
+    required this.machine,
+    required this.box,
+    this.poll = kSchedCloudPoll,
+    this.gone = kCloudGone,
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now;
+
+  final int machine;
+  final CloudBox box;
+  final Duration poll;
+  final Duration gone;
+  final DateTime Function() _clock;
+
+  final Map<String, _CloudCall> _calls = <String, _CloudCall>{};
+  final Stopwatch _sinceBeat = Stopwatch();
+  String? _outTip;
+  CloudOut? _out;
+  String? _wake;
+  Timer? _timer;
+  bool _closed = false;
+
+  /// Serializes the pushes of the `in` branch and the looks at `out`.
+  Future<void> _tail = Future<void>.value();
+  bool _publishQueued = false;
+
+  Future<T> _serial<T>(Future<T> Function() body) {
+    final Future<T> r = _tail.then((_) => body());
+    _tail = r.then<void>((_) {}, onError: (Object _) {});
+    return r;
+  }
+
+  /// The machine as it last said, null while there is none to give work to.
+  CloudOut? get up {
+    final CloudOut? o = _out;
+    if (o == null || o.closed || o.protocol != kCloudBoxProtocol) return null;
+    return _sinceBeat.elapsed < gone ? o : null;
+  }
+
+  /// Why there is none.
+  String get downWhy {
+    final CloudOut? o = _out;
+    if (o == null) return 'no cloud machine has been here yet';
+    if (o.closed) return 'the cloud machine ended (nothing to do for a while)';
+    if (o.protocol != kCloudBoxProtocol) {
+      return 'the cloud machine speaks mailbox ${o.protocol}, '
+          'this scheduler $kCloudBoxProtocol';
+    }
+    return 'the cloud machine has not been heard of for '
+        '${_sinceBeat.elapsed.inSeconds}s';
+  }
+
+  /// Reads what the machine last pushed. Throws [CloudBoxError].
+  Future<void> look() => _serial(_look);
+
+  Future<void> _look() async {
+    final String branch = cloudBranch(machine, CloudLeg.outbox);
+    final String? tip = (await box.tips())[branch];
+    if (tip != null && tip != _outTip) {
+      final Map<String, String> files = await box.fetch(branch);
+      final String? state = files[kCloudStateFile];
+      final CloudOut? said = state == null
+          ? null
+          : CloudOut.decode(await box.read(state));
+      if (said != null) {
+        final bool first = _outTip == null;
+        _outTip = tip;
+        _out = said;
+        // Seen before: it changed just now. Seen for the first time (this
+        // scheduler just started): as old as it says.
+        final Duration age = _clock().difference(
+          DateTime.fromMillisecondsSinceEpoch(said.atMs),
+        );
+        if (!first || age.abs() < gone) {
+          _sinceBeat
+            ..reset()
+            ..start();
+        } else {
+          _out = CloudOut(
+            boot: said.boot,
+            beat: said.beat,
+            atMs: said.atMs,
+            wake: said.wake,
+            protocol: said.protocol,
+            closed: true,
+          );
+        }
+        for (final _CloudCall c in _calls.values.toList()) {
+          await _deliver(c, said, files);
+        }
+      }
+    }
+    if (up != null) return;
+    for (final _CloudCall c in _calls.values.toList()) {
+      _finish(c, 255, 'fushi-cloud: $downWhy');
+    }
+  }
+
+  Future<void> _deliver(
+    _CloudCall c,
+    CloudOut said,
+    Map<String, String> files,
+  ) async {
+    if (said.boot != c.boot) {
+      _finish(c, 255, 'fushi-cloud: another cloud machine took its place');
+      return;
+    }
+    if (!said.exits.containsKey(c.id)) {
+      // Not taken up yet, or our list was overwritten by another scheduler
+      // of this machine on its way out: say it again, then give up.
+      c.missed++;
+      if (c.missed == 3) _publish();
+      if (c.missed > 6) {
+        _finish(c, 255, 'fushi-cloud: the cloud machine never took this up');
+      }
+      return;
+    }
+    final List<String> parts =
+        files.keys
+            .where((String f) => f.startsWith('${c.id}/'))
+            .where((String f) => !c.seen.contains(f))
+            .toList()
+          ..sort();
+    for (final String f in parts) {
+      final String text = await box.read(files[f]!);
+      c.seen.add(f);
+      c.said(text, error: f.endsWith('.e'));
+    }
+    final int? exit = said.exits[c.id];
+    if (exit != null) _finish(c, exit);
+  }
+
+  void _finish(_CloudCall c, int exit, [String? why]) {
+    if (_calls.remove(c.id) == null) return;
+    if (why != null) c.said('$why\n', error: true);
+    c.finish(exit);
+    // Given up here: it must end there now. One that ended there by itself
+    // goes off the list with the next push.
+    if (exit < 0 || exit == 255) _publish();
+    _watch();
+  }
+
+  void _watch() {
+    if (_calls.isEmpty || _closed) {
+      _timer?.cancel();
+      _timer = null;
+      return;
+    }
+    _timer ??= Timer.periodic(poll, (_) {
+      if (_looking) return;
+      _looking = true;
+      unawaited(
+        look()
+            .catchError((Object _) {
+              // The mailbox was not reached: the machine's silence counts.
+              if (up != null) return;
+              for (final _CloudCall c in _calls.values.toList()) {
+                _finish(c, 255, 'fushi-cloud: $downWhy');
+              }
+            })
+            .whenComplete(() => _looking = false),
+      );
+    });
+  }
+
+  bool _looking = false;
+
+  /// Pushes what is wanted now; several changes at once go as one push.
+  void _publish() {
+    if (_publishQueued || _closed) return;
+    _publishQueued = true;
+    unawaited(
+      _serial(() async {
+        _publishQueued = false;
+        await _push();
+      }),
+    );
+  }
+
+  Future<void> _push() async {
+    final List<_CloudCall> calls = _calls.values.toList();
+    for (int attempt = 1; ; attempt++) {
+      try {
+        final Map<String, String> files = <String, String>{
+          kCloudStateFile: await box.store(
+            CloudIn(
+              wake: _wake,
+              calls: <String>[for (final _CloudCall c in calls) c.id],
+            ).encode(),
+          ),
+        };
+        for (final _CloudCall c in calls) {
+          files['${c.id}/cmd'] = c.commandBlob ??= await box.store(c.command);
+          files['${c.id}/stdin'] = c.stdinBlob ??= await box.store(c.input);
+        }
+        await box.publish(cloudBranch(machine, CloudLeg.inbox), files);
+        return;
+      } on Object catch (e) {
+        if (attempt < 3) {
+          await Future<void>.delayed(Duration(seconds: attempt * 2));
+          continue;
+        }
+        for (final _CloudCall c in calls) {
+          _finish(c, 255, 'fushi-cloud: the mailbox was not reached: $e');
+        }
+        return;
+      }
+    }
+  }
+
+  /// Once every push asked for so far is out.
+  Future<void> settled() => _tail;
+
+  /// Asks for a machine: a new wake id on the `in` branch, which the next
+  /// machine to start answers.
+  Future<void> offer() {
+    _wake = schedCloudId();
+    return _serial(_push);
+  }
+
+  /// SshSchedRemote's way to start a process ([SchedProcessStart]).
+  Future<Process> start(
+    String executable,
+    List<String> arguments, {
+    Map<String, String>? environment,
+    String? workingDirectory,
+  }) async {
+    if (executable == 'git') {
+      return _CloudCall(
+        '',
+        (_CloudCall c) => unawaited(_sendCode(c, arguments, workingDirectory!)),
+      );
+    }
+    return _CloudCall(arguments.last, _submit);
+  }
+
+  /// SshSchedRemote's way to end one ([SchedProcessKill]).
+  Future<void> end(Process p) async {
+    if (p is! _CloudCall || p.over) return;
+    if (_calls.containsKey(p.id)) {
+      _finish(p, -1);
+    } else {
+      p.finish(-1);
+    }
+  }
+
+  void _submit(_CloudCall c) {
+    final CloudOut? o = up;
+    if (o == null || _closed) {
+      c
+        ..said('fushi-cloud: $downWhy\n', error: true)
+        ..finish(255);
+      return;
+    }
+    c.boot = o.boot;
+    _calls[c.id] = c;
+    _publish();
+    _watch();
+  }
+
+  /// `git push <host>:<checkout> +<commit>:<ref> ...`: the snapshot's tree
+  /// goes to the mailbox, and the machine makes the commit of it. The same
+  /// commit, byte for byte, so everything that goes by its id holds; its
+  /// parents stay here (a shallow commit there).
+  Future<void> _sendCode(
+    _CloudCall c,
+    List<String> arguments,
+    String repoRoot,
+  ) async {
+    // The first one carries the whole tree: said while it goes, since a
+    // push that is silent for kDistPushStall is ended.
+    Timer? alive;
+    try {
+      final String checkout = arguments
+          .firstWhere((String a) => a.contains(':') && !a.startsWith('+'))
+          .split(':')
+          .last;
+      final List<String> spec = arguments
+          .firstWhere((String a) => a.startsWith('+'))
+          .substring(1)
+          .split(':');
+      final String commit = spec.first;
+      final String ref = spec.last;
+      final String branch = cloudBranch(machine, CloudLeg.code);
+      alive = Timer.periodic(
+        const Duration(seconds: 20),
+        (_) => c.said('fushi-cloud: sending the snapshot\n', error: true),
+      );
+      final String tree = (await box.git(<String>[
+        'rev-parse',
+        '$commit^{tree}',
+      ], at: repoRoot)).trim();
+      await box.publishTree(
+        branch,
+        tree,
+        at: repoRoot,
+        within: const Duration(minutes: 30),
+      );
+      c
+        ..command = schedCloudReceive(
+          checkout: checkout,
+          branch: branch,
+          commit: commit,
+          ref: ref,
+        )
+        ..input = await box.git(<String>[
+          'cat-file',
+          'commit',
+          commit,
+        ], at: repoRoot);
+      if (!c.over) _submit(c);
+    } on Object catch (e) {
+      c
+        ..said('fushi-cloud: sending the snapshot: $e\n', error: true)
+        ..finish(1);
+    } finally {
+      alive?.cancel();
+    }
+  }
+
+  Future<void> close() async {
+    for (final _CloudCall c in _calls.values.toList()) {
+      _finish(c, 255, 'fushi-cloud: closed');
+    }
+    await _tail;
+    _closed = true;
+    _watch();
+    await box.close();
+  }
+}
+
+/// What the machine runs to receive a snapshot: the raw commit is on stdin.
+String schedCloudReceive({
+  required String checkout,
+  required String branch,
+  required String commit,
+  required String ref,
+}) =>
+    '''
+set -euo pipefail
+box=\$FUSHI_CLOUD_BOX
+git -C "\$box" fetch --quiet --no-tags origin '+refs/heads/$branch:refs/cloud/$branch'
+cd "\$HOME/$checkout"
+git fetch --quiet --no-tags "\$box" '+refs/cloud/$branch:refs/dist/received'
+got=\$(git hash-object -t commit -w --stdin)
+[ "\$got" = $commit ] || { echo "the snapshot arrived as \$got, not $commit" >&2; exit 1; }
+grep -qx $commit .git/shallow 2> /dev/null || echo $commit >> .git/shallow
+git update-ref $ref $commit
+''';
+
+/// A step of SshSchedRemote's on its way through the mailbox.
+class _CloudCall implements Process {
+  _CloudCall(this.command, void Function(_CloudCall call) send)
+    : id = schedCloudId() {
+    stdin = IOSink(
+      _Collect((String text) {
+        input = text;
+        if (!over) send(this);
+      }),
+    );
+  }
+
+  final String id;
+  String command;
+  String input = '';
+  String? commandBlob;
+  String? stdinBlob;
+
+  /// The machine it was given to ([CloudOut.boot]).
+  String? boot;
+  int missed = 0;
+  final Set<String> seen = <String>{};
+
+  final StreamController<List<int>> _out = StreamController<List<int>>();
+  final StreamController<List<int>> _err = StreamController<List<int>>();
+  final Completer<int> _exit = Completer<int>();
+
+  bool get over => _exit.isCompleted;
+
+  void said(String text, {required bool error}) {
+    if (over) return;
+    (error ? _err : _out).add(utf8.encode(text));
+  }
+
+  void finish(int code) {
+    if (over) return;
+    _exit.complete(code);
+    unawaited(_out.close());
+    unawaited(_err.close());
+  }
+
+  @override
+  late final IOSink stdin;
+
+  @override
+  Stream<List<int>> get stdout => _out.stream;
+
+  @override
+  Stream<List<int>> get stderr => _err.stream;
+
+  @override
+  Future<int> get exitCode => _exit.future;
+
+  /// No process of this machine.
+  @override
+  int get pid => 0;
+
+  @override
+  bool kill([ProcessSignal signal = ProcessSignal.sigterm]) => false;
+}
+
+class _Collect implements StreamConsumer<List<int>> {
+  _Collect(this.onClose);
+  final void Function(String text) onClose;
+  final BytesBuilder _bytes = BytesBuilder(copy: false);
+
+  @override
+  Future<void> addStream(Stream<List<int>> stream) =>
+      stream.forEach(_bytes.add);
+
+  @override
+  Future<void> close() async =>
+      onClose(utf8.decode(_bytes.takeBytes(), allowMalformed: true));
+}
+
+/// Machine [CloudLink.machine] as a node: SshSchedRemote over [link], made
+/// anew for every machine that takes the place ([CloudOut.boot]), since the
+/// next one has nothing of what the last one held.
+class CloudSchedRemote implements SchedRemote, SchedWakeable {
+  CloudSchedRemote({
+    required this.link,
+    required this.make,
+    required this.forget,
+    required SchedCloudWake wake,
+    required this.record,
+    required this.changed,
+    DateTime Function()? clock,
+  }) : _fire = wake,
+       _clock = clock ?? DateTime.now;
+
+  final CloudLink link;
+
+  /// The node of one machine, driven over [link]; [forget] drops what this
+  /// machine has on record of an earlier one's checkout.
+  final SchedRemote Function(DistWorkerConfig config) make;
+  final void Function(DistWorkerConfig config) forget;
+  final SchedCloudWake _fire;
+
+  /// When machines were asked for: outlives this scheduler.
+  final File record;
+
+  /// When its owner last changed what asking goes by (the config, the
+  /// token): what failed before that says nothing any more.
+  final DateTime Function() changed;
+  final DateTime Function() _clock;
+
+  static String nodeName(int machine) => 'cloud-$machine';
+
+  DistWorkerConfig _config(String boot) => DistWorkerConfig(
+    name: name,
+    kind: DistWorkerKind.sshTrusted,
+    platform: DistPlatform.linux,
+    host: 'cloud@$name',
+    workdir: 'fushi-dist/$boot',
+    // Nothing else runs there, and it has no swap.
+    dedicatedMemory: true,
+    memBudgetShare: (num: 4, den: 5),
+  );
+
+  late final DistWorkerConfig _any = _config('0' * 16);
+
+  SchedRemote? _node;
+  String? _boot;
+
+  /// ready() until yieldSlot(): the node in between stays the one it was.
+  bool _inUse = false;
+  bool _waking = false;
+
+  SchedRemoteFailure _down() =>
+      SchedRemoteFailure(SchedRemoteFailureKind.unreachable, link.downWhy);
+
+  @override
+  String get name => nodeName(link.machine);
+
+  @override
+  String get address => _any.host!;
+
+  @override
+  String? get ownWhy => _node?.ownWhy;
+
+  @override
+  DistPlatform get platform => _any.platform;
+
+  /// What the machine that is up says it has. Before one is, what the last
+  /// one of its kind will have ([kSchedCloudExpects]): otherwise a suite that
+  /// needs any of it would be told that no machine can ever run it, or land on
+  /// the owner's machine, while one is on its way.
+  @override
+  Set<String> get capabilities =>
+      schedExesOf(link.up?.hello['exes']) ?? kSchedCloudExpects;
+
+  @override
+  int get slots => 1;
+
+  @override
+  HeavyBudgetShare get memBudgetShare => _any.memBudgetShare;
+
+  @override
+  bool get dedicatedMemory => _any.dedicatedMemory;
+
+  @override
+  bool get standby => false;
+
+  @override
+  int? get concurrency => null;
+
+  @override
+  bool get runsItests => false;
+
+  @override
+  String? warmCommit(int slot) => _node?.warmCommit(slot);
+
+  @override
+  Set<int> get heldSlots => _node?.heldSlots ?? const <int>{};
+
+  @override
+  Map<int, String> get inUseElsewhere =>
+      _node?.inUseElsewhere ?? const <int, String>{};
+
+  @override
+  Future<SchedProbe> probe({bool executables = false}) async {
+    try {
+      await link.look();
+    } on Object catch (e) {
+      return SchedProbe(reachable: false, why: 'the mailbox: $e');
+    }
+    final CloudOut? up = link.up;
+    if (up == null) {
+      return SchedProbe(reachable: false, why: '${link.downWhy}${_asked()}');
+    }
+    _answered(up);
+    if (up.boot != _boot && !_inUse) {
+      if (_boot case final String was) forget(_config(was));
+      _boot = up.boot;
+      _node = make(_config(up.boot));
+    }
+    return schedProbeOf(up.hello);
+  }
+
+  @override
+  Future<void> ready(
+    int slot,
+    SchedSnapshot snapshot, {
+    required void Function(String line) log,
+  }) async {
+    final SchedRemote? node = _node;
+    if (node == null || link.up?.boot != _boot) throw _down();
+    _inUse = true;
+    await node.ready(slot, snapshot, log: log);
+  }
+
+  @override
+  Future<void> prefetch(
+    SchedSnapshot snapshot, {
+    required void Function(String line) log,
+  }) async {
+    if (link.up?.boot != _boot) return;
+    await _node?.prefetch(snapshot, log: log);
+  }
+
+  @override
+  Future<SchedRemoteResult> run(
+    int slot,
+    SchedWork work,
+    List<String> units, {
+    required Duration timeout,
+    required void Function(String line) onLine,
+    required void Function(String line) log,
+    SchedRemoteMemory? memory,
+  }) => _node!.run(
+    slot,
+    work,
+    units,
+    timeout: timeout,
+    onLine: onLine,
+    log: log,
+    memory: memory,
+  );
+
+  @override
+  Future<void> kill(int slot) async => _node?.kill(slot);
+
+  @override
+  Future<String> updateScripts() async =>
+      'a cloud machine runs develop\'s scripts from its start on';
+
+  @override
+  Future<void> yieldSlot(int slot) async {
+    try {
+      // Before another scheduler here may use the machine: a push of ours
+      // that lands after its first would take its calls off the list.
+      await link.settled();
+      await _node?.yieldSlot(slot);
+    } finally {
+      _inUse = false;
+    }
+  }
+
+  @override
+  Future<void> release(int slot, {Duration? idleFor}) async =>
+      _node?.release(slot, idleFor: idleFor);
+
+  @override
+  Future<void> close() => _closing ??= () async {
+    await _node?.close();
+    await link.close();
+  }();
+  Future<void>? _closing;
+
+  // ----------------------------------------------------------------- wake
+
+  ({int askedMs, int tries, String? why}) _read() {
+    try {
+      final Object? m = jsonDecode(record.readAsStringSync());
+      if (m is Map &&
+          m['askedMs'] is int &&
+          m['tries'] is int &&
+          (m['why'] == null ||
+              (m['askedMs'] as int) > changed().millisecondsSinceEpoch)) {
+        return (
+          askedMs: m['askedMs'] as int,
+          tries: m['tries'] as int,
+          why: m['why'] as String?,
+        );
+      }
+    } on Object {
+      // None yet.
+    }
+    return (askedMs: 0, tries: 0, why: null);
+  }
+
+  void _write({required int askedMs, required int tries, String? why}) {
+    try {
+      record.parent.createSync(recursive: true);
+      record.writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          'askedMs': askedMs,
+          'tries': tries,
+          'why': why,
+        }),
+      );
+    } on FileSystemException {
+      // Asked for again too early at worst.
+    }
+  }
+
+  String _asked() {
+    final ({int askedMs, int tries, String? why}) r = _read();
+    if (r.tries == 0) return '';
+    final int min =
+        (_clock().millisecondsSinceEpoch - r.askedMs) ~/
+        Duration.millisecondsPerMinute;
+    return '; asked for $min min ago'
+        '${r.why == null ? '' : ': ${r.why}'}';
+  }
+
+  void _answered(CloudOut up) {
+    if (_read().tries != 0) _write(askedMs: 0, tries: 0);
+  }
+
+  @override
+  void wanted(Duration waiting, {required void Function(String line) log}) {
+    if (_waking || _closing != null || link.up != null) return;
+    if (waiting <= kSchedCloudWorkPerMachine * (link.machine - 1)) return;
+    final ({int askedMs, int tries, String? why}) last = _read();
+    final int now = _clock().millisecondsSinceEpoch;
+    final Duration rest = last.tries >= kSchedCloudWakeTries
+        ? kSchedCloudWakeRest
+        : kSchedCloudWakePatience;
+    if (last.tries > 0 && now - last.askedMs < rest.inMilliseconds) return;
+    final int tries = last.tries >= kSchedCloudWakeTries ? 1 : last.tries + 1;
+    _waking = true;
+    unawaited(() async {
+      try {
+        // It may be up already: this scheduler only just started.
+        await link.look();
+        if (link.up != null) return;
+        // On record before it is sent: a crash in between must not ask again
+        // and again.
+        _write(askedMs: now, tries: tries);
+        await link.offer();
+        final ({String why, bool again})? refused = await _fire();
+        if (refused != null) {
+          _write(
+            askedMs: now,
+            tries: refused.again ? tries : kSchedCloudWakeTries,
+            why: refused.why,
+          );
+        }
+        log(
+          refused == null
+              ? 'asked for a cloud machine (${waiting.inMinutes} min of tests '
+                    'waiting)'
+              : 'no cloud machine: ${refused.why}',
+        );
+      } on Object catch (e) {
+        log('asking for a cloud machine: $e');
+      } finally {
+        _waking = false;
+      }
+    }());
+  }
+}
+
+/// The cloud nodes beside the workers config at [configPath]; none without
+/// a [kSchedCloudConfigName], or with one that cannot be used ([log] says
+/// why). [stateDir] is the machine's (heavy directory):
+/// the mailbox's objects and when machines were asked for. The rest as for
+/// [createSchedRemotes].
+List<SchedRemote> createCloudRemotes(
+  String configPath, {
+  required Directory stateDir,
+  required String slotScript,
+  required SchedWorkerFilesFn workerFiles,
+  required SchedRemoteClaims claims,
+  required void Function(String line) log,
+  SchedBatchLogs? batchLogs,
+  SchedCloudWake? wake,
+}) {
+  final SchedCloudConfig? config = SchedCloudConfig.usableBeside(
+    configPath,
+    bad: (String why) => log('$why (no cloud nodes)'),
+  );
+  if (config == null) return const <SchedRemote>[];
+  final Directory dir = Directory('${stateDir.path}/cloud');
+  CloudSchedRemote node(int k) {
+    final CloudLink link = CloudLink(
+      machine: k,
+      box: CloudBox(
+        repo: '${dir.path}/box-$k.git',
+        remote: config.box,
+        scratch: dir,
+      ),
+    );
+    return CloudSchedRemote(
+      link: link,
+      wake: wake ?? schedCloudFire(config),
+      record: File('${dir.path}/asked-$k.json'),
+      changed: () {
+        final DateTime a = File(
+          schedCloudConfigPath(configPath),
+        ).statSync().modified;
+        final DateTime b = File(config.tokenFile).statSync().modified;
+        return a.isAfter(b) ? a : b;
+      },
+      make: (DistWorkerConfig c) => SshSchedRemote(
+        c,
+        slotScript: slotScript,
+        workerFiles: workerFiles,
+        claims: claims,
+        batchLogs: batchLogs,
+        start: link.start,
+        killTree: link.end,
+      ),
+      forget: (DistWorkerConfig c) => claims.forget(
+        node: c.name,
+        host: c.host!,
+        checkout: schedRemoteCheckout(c, 0),
+      ),
+    );
+  }
+
+  return <SchedRemote>[for (int k = 1; k <= config.machines; k++) node(k)];
+}
