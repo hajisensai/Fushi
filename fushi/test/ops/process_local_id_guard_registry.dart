@@ -230,7 +230,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'static keyboard key codes',
   'lib/src/srs/srs_providers.dart#SrsDeckDeleteController._deleting':
       'persistent deck id (SRS store)',
-  'lib/src/sync/interconnect_download_client.dart#InterconnectDownloadClient._channels':
+  'lib/src/sync/interconnect_host_channel.dart#InterconnectHostChannelPool._channels':
       'paired host id',
   // 互联下载：键是「主机 + 条目」拼出来的内容键，记录落盘、跨进程稳定。
   'lib/src/sync/interconnect_download_manager.dart#InterconnectDownloadManager._tasks':
@@ -758,10 +758,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'pointer id from the input event',
   'lib/src/sync/game_stream_touch.dart#GameStreamTouchInterpreter._touches':
       'pointer id from the input event',
-  'lib/src/sync/interconnect_assistant_client.dart#InterconnectAssistantClient._channels':
-      'paired host key',
-  'lib/src/sync/interconnect_subscription_client.dart#InterconnectSubscriptionClient._channels':
-      'paired host key',
   'lib/src/sync/interconnect_sync_backend/manifests.part.dart#_ManifestEndpoints._manifestSlots':
       'manifest route name',
   'lib/src/sync/interconnect_sync_backend/videos.part.dart#_VideoEndpoints._playbackSessions':
