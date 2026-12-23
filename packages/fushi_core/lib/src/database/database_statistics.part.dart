@@ -875,6 +875,24 @@ mixin _FushiDbStatistics
   Future<List<StudySegmentTombstoneRow>> getStudySegmentTombstones() =>
       select(studySegmentTombstones).get();
 
+  /// [mediaKind] 这一种媒体里，有学习段或段墓碑的全部媒体键（跨 Profile，去重）。
+  ///
+  /// 只回答「同步报文里会出现哪些媒体」，不带任何时长 / 次数；聚合同步拿它算收取条件的
+  /// 标记（哪些上锁的曲目不对外发）。
+  Future<Set<String>> getStudySyncMediaKeys(String mediaKind) async => <String>{
+    for (final QueryRow row in await customSelect(
+      'SELECT media_key FROM study_segments WHERE media_kind = ?1 '
+      'UNION SELECT media_key FROM study_segment_tombstones '
+      'WHERE media_kind = ?1',
+      variables: <Variable<Object>>[Variable<String>(mediaKind)],
+      readsFrom: <ResultSetImplementation<dynamic, dynamic>>{
+        studySegments,
+        studySegmentTombstones,
+      },
+    ).get())
+      row.read<String>('media_key'),
+  };
+
   /// v178：段内查词（`study_segments.lookups`）按（媒体种类, 媒体, 统计日）聚合成与
   /// `lookup_mining_counters` **同形**的行（拍板台 4KOWK3c2mn）。
   ///

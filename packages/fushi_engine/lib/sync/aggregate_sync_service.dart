@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:isolate';
 import 'dart:typed_data';
 
-import 'package:drift/drift.dart' show QueryRow, Value, Variable;
+import 'package:drift/drift.dart' show Value;
 import 'package:fushi_engine/stats/stat_facts.dart' show StatFactsChangeStamp;
 import 'package:fushi_engine/sync/aggregate_merge_service.dart';
 import 'package:fushi_engine/sync/aggregate_peer_snapshot_cache.dart';
@@ -1119,20 +1119,9 @@ class AggregateSyncService {
   @visibleForTesting
   Future<String> acceptanceToken({required bool webHistory}) async {
     final MusicSyncScope music = await MusicSyncScope.load(_db);
-    final Set<String> musicKeys = <String>{
-      for (final QueryRow row
-          in await _db
-              .customSelect(
-                'SELECT media_key AS k FROM study_segments WHERE media_kind = ?1 '
-                'UNION SELECT media_key FROM study_segment_tombstones '
-                'WHERE media_kind = ?1',
-                variables: <Variable<Object>>[
-                  const Variable<String>(kActivityMediaMusic),
-                ],
-              )
-              .get())
-        row.read<String>('k'),
-    };
+    final Set<String> musicKeys = await _db.getStudySyncMediaKeys(
+      kActivityMediaMusic,
+    );
     return weakContentEtag(
       utf8.encode(
         jsonEncode(<Object?>[

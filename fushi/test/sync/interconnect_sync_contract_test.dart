@@ -225,7 +225,6 @@ void main() {
   late Directory work;
   late FushiDatabase host;
   late FushiDatabase client;
-  late FushiSyncServer server;
   late _Wire wire;
   late InterconnectSyncBackend backend;
   late Set<SyncToggle> enabled;
@@ -276,7 +275,7 @@ void main() {
     client = _memDb();
     addTearDown(host.close);
     addTearDown(client.close);
-    (server, wire) = await serve(host, 'host');
+    (_, wire) = await serve(host, 'host');
     backend = await connect(wire.base);
     enabled = <SyncToggle>{SyncToggle.statistics, SyncToggle.favorites};
   });
