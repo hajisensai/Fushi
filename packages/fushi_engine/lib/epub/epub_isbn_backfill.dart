@@ -26,12 +26,7 @@ Future<int> backfillEpubIsbns(FushiDatabase db) async {
             (bookKey: b.bookKey, extractDir: dir),
       ];
   if (pending.isEmpty) return 0;
-  final List<_IsbnReadResult> results = await runIsolateWithRoots(
-    () => <_IsbnReadResult>[
-      for (final ({String bookKey, String extractDir}) book in pending)
-        _readIsbn(book.bookKey, book.extractDir),
-    ],
-  );
+  final List<_IsbnReadResult> results = await _readIsbns(pending);
   final Map<String, String> found = <String, String>{};
   for (final _IsbnReadResult result in results) {
     final String? error = result.error;
@@ -55,6 +50,17 @@ Future<int> backfillEpubIsbns(FushiDatabase db) async {
     return written;
   });
 }
+
+/// 单独成函数：送进后台 isolate 的闭包会带上所在作用域里被别的闭包捕获的变量，
+/// 跟写库的事务闭包放在一起就会把数据库对象也带过去，发送直接失败。
+Future<List<_IsbnReadResult>> _readIsbns(
+  List<({String bookKey, String extractDir})> pending,
+) => runIsolateWithRoots(
+  () => <_IsbnReadResult>[
+    for (final ({String bookKey, String extractDir}) book in pending)
+      _readIsbn(book.bookKey, book.extractDir),
+  ],
+);
 
 /// 一本书的读取结果。跨 isolate 边界只传字符串（异常对象未必可发送）。
 typedef _IsbnReadResult = ({String bookKey, String? isbn, String? error});
