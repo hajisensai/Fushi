@@ -189,7 +189,9 @@ class _MediaUploadTransaction {
   static const int _kUploadChunkBytes = 4 * 1024 * 1024;
 
   /// Stores [files]; returns the error of every file that did not make it (empty
-  /// = all stored). Never throws: one file's failure is the caller's decision.
+  /// = all stored): one file's failure is the caller's decision. The exception is
+  /// a native library that cannot load: that is not about any one file, so it is
+  /// thrown, and whatever was written stays registered for [rollback].
   Future<Map<String, AsyncError>> uploadAll(Iterable<_MediaFile> files) async {
     final Map<String, _MediaFile> fresh = <String, _MediaFile>{};
     final Set<String> names = <String>{};
@@ -206,12 +208,15 @@ class _MediaUploadTransaction {
         );
       }
     }
-    final Map<String, AsyncError> failures = <String, AsyncError>{};
-    for (final String filename in names) {
-      final AsyncError? failure = await _uploads[filename]!;
-      if (failure != null) failures[filename] = failure;
-    }
-    return failures;
+    // Await them together: when the shared batch throws, every filename's future
+    // completes with that error, and one left unawaited would be unhandled.
+    final List<String> order = names.toList(growable: false);
+    final List<AsyncError?> outcomes = await Future.wait(<Future<AsyncError?>>[
+      for (final String name in order) _uploads[name]!,
+    ]);
+    return <String, AsyncError>{
+      for (int i = 0; i < order.length; i++) order[i]: ?outcomes[i],
+    };
   }
 
   Future<Map<String, AsyncError>> _uploadFresh(
@@ -263,6 +268,8 @@ class _MediaUploadTransaction {
     for (final _MediaFile media in chunk) {
       try {
         payloads.add(await _payload(media));
+      } on NativeLibraryUnavailableError {
+        rethrow;
       } catch (error, stack) {
         failures[media.filename] = AsyncError(error, stack);
       }
@@ -296,6 +303,8 @@ class _MediaUploadTransaction {
           onDone?.call(filenames[i], result.result);
         }
       }
+    } on NativeLibraryUnavailableError {
+      rethrow;
     } catch (error, stack) {
       for (final String filename in filenames) {
         failures[filename] = AsyncError(error, stack);
@@ -2818,9 +2827,6 @@ class AnkiConnectRepository extends BaseAnkiRepository {
     if (media == null) return word.outcome;
     final AsyncError? failure = failures[media.filename];
     if (failure == null) return AudioFetchOutcome.stored(media.filename);
-    if (failure.error is NativeLibraryUnavailableError) {
-      Error.throwWithStackTrace(failure.error, failure.stackTrace);
-    }
     return _failedWordAudio(failure.error, failure.stackTrace, url);
   }
 

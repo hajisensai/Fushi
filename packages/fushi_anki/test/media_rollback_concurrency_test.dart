@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_core/fushi_core.dart' show NativeLibraryUnavailableError;
 import 'package:http/http.dart' as http;
 
 import 'support/per_item_multi.dart';
@@ -244,6 +245,21 @@ class _RemoteAudioCleanupRetryService extends AnkiConnectService
   }
 }
 
+/// 两个文件都写进了 Anki，然后本机的原生库加载不了。
+class _NativeLibraryMissingService extends _TerminalAddNoteService {
+  _NativeLibraryMissingService() : super(result: _AddNoteResult.knownFailure);
+
+  @override
+  Future<void> storeMediaFile({
+    required String filename,
+    String? data,
+    String? path,
+  }) async {
+    await super.storeMediaFile(filename: filename, data: data, path: path);
+    throw NativeLibraryUnavailableError('fushi_compute', 'not found');
+  }
+}
+
 enum _AddNoteResult { duplicate, knownFailure, commitUnknown }
 
 class _TerminalAddNoteService extends AnkiConnectService with PerItemMulti {
@@ -476,6 +492,29 @@ void main() {
       expect(service.media, isEmpty);
     },
   );
+
+  // 单词音频的失败本来只降级成提示；加载失败不是某个文件的事，必须传出去，
+  // 同一批里的每个文件都撤掉，也不留没人接的异步错误（留了这条用例就红）。
+  test('原生库加载失败不当成某个文件上传失败：制卡抛出，已写的都撤掉', () async {
+    final _NativeLibraryMissingService service = _NativeLibraryMissingService();
+    final _Repository repository = _Repository(
+      _settings(audioMapping: '{audio}'),
+      service,
+    );
+
+    await expectLater(
+      repository.mineEntry(
+        rawPayloadJson: '{"expression":"audio","audio":"${audio.uri}"}',
+        context: AnkiMiningContext(sentence: '', coverPath: cover.path),
+      ),
+      throwsA(isA<NativeLibraryUnavailableError>()),
+    );
+
+    expect(service.addAttempts, 0);
+    expect(service.stored, hasLength(2));
+    expect(service.deleted, unorderedEquals(service.stored));
+    expect(service.media, isEmpty);
+  });
 
   test('known addNote rejection rolls back newly uploaded media', () async {
     final _TerminalAddNoteService service = _TerminalAddNoteService(
