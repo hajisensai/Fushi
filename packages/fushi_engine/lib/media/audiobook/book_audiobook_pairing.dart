@@ -21,6 +21,8 @@
 /// 路径只做字符串运算，按 [p.Context] 解释（网络来源传 `p.url`），原样保留输入写法。
 library;
 
+import 'package:collection/collection.dart' show ListEquality;
+
 import 'package:fushi_audio/fushi_audio_core.dart'
     show AudioIntakeLayout, orderAudiobookFiles;
 import 'package:fushi_core/fushi_core.dart' show foldMediaTitle;
@@ -66,7 +68,7 @@ class BookAudiobookPairing {
       other.bookPath == bookPath &&
       other.subtitlePath == subtitlePath &&
       other.rule == rule &&
-      _sameList(other.audioPaths, audioPaths);
+      const ListEquality<String>().equals(other.audioPaths, audioPaths);
 
   @override
   int get hashCode =>
@@ -663,12 +665,4 @@ class _UnitIndex {
           sub,
     ];
   }
-}
-
-bool _sameList(List<String> a, List<String> b) {
-  if (a.length != b.length) return false;
-  for (int i = 0; i < a.length; i++) {
-    if (a[i] != b[i]) return false;
-  }
-  return true;
 }

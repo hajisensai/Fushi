@@ -29,6 +29,7 @@ library;
 
 import 'dart:convert';
 
+import 'package:collection/collection.dart' show ListEquality;
 import 'package:fushi_anki/fushi_anki_core.dart'
     show FushiCardFields, FushiFieldRole, ankiStripHtml;
 import 'package:meta/meta.dart' show immutable;
@@ -118,7 +119,7 @@ class SrsTtsSound {
       other.lang == lang &&
       other.speed == speed &&
       other.sentence == sentence &&
-      _sameList(other.voices, voices);
+      const ListEquality<String>().equals(other.voices, voices);
 
   @override
   int get hashCode =>
@@ -128,14 +129,6 @@ class SrsTtsSound {
   String toString() =>
       'SrsTtsSound(${text.length} chars, lang=$lang, voices=$voices, '
       'speed=$speed, sentence=$sentence)';
-}
-
-bool _sameList(List<String> a, List<String> b) {
-  if (a.length != b.length) return false;
-  for (int i = 0; i < a.length; i++) {
-    if (a[i] != b[i]) return false;
-  }
-  return true;
 }
 
 /// [name]（`[sound:]` 里的名字）是不是朗读键。
