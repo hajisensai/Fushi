@@ -1352,12 +1352,13 @@ class MangaDownloadService {
           sidecarFetcher(entry, chapter),
           token,
         );
-        if (sidecar != null && looksLikeMokuroSidecar(sidecar)) {
-          final MokuroSidecarMergeResult merged = mergeMokuroSidecar(
-            downloaded: payload,
-            sidecarJson: sidecar,
-            sourceUrls: sourceUrls,
-          );
+        if (sidecar != null) {
+          final MokuroSidecarMergeResult merged =
+              await mergeMokuroSidecarInBackground(
+                downloaded: payload,
+                sidecarJson: sidecar,
+                sourceUrls: sourceUrls,
+              );
           if (merged.accepted) payload = merged.payload;
         }
       } on _Interrupted {
@@ -1692,15 +1693,7 @@ class MangaDownloadService {
     );
     if (current == null || !current.autoOcr) return;
     try {
-      final MokuroPayload existing = parseMangaJson(
-        await mangaJson.readAsString(),
-      );
-      if (existing.images.isNotEmpty &&
-          existing.images.every(
-            (MokuroImage image) => image.blocks.isNotEmpty,
-          )) {
-        return;
-      }
+      if (await isMangaJsonFullyRecognized(mangaJson.path)) return;
     } on Object catch (error, stack) {
       ErrorLogService.instance.log(
         'MangaDownloadService.sidecarOcrCheck ${job.jobId}',

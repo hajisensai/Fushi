@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/src/media/manga/**
 /// manga.json 写侧：字号估算 + 并发写串行化 + 原子落盘 + 锁覆盖守卫。
 library;
 
@@ -5,12 +6,15 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/manga/manga_json_writeback.dart';
+import 'package:fushi_engine/media/manga/manga_json_background.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
+import '../../helpers/ast_receiver.dart';
 import '../../helpers/dart_decl_ast.dart';
 
 String _mangaJson() {
@@ -97,28 +101,6 @@ void main() {
     });
   });
 
-  test(
-    'parseMangaJsonOffUi / parseMokuroOffUi: isolate result equals in-place parse',
-    () async {
-      final File file = _writeTempMangaJson();
-      final String source = file.readAsStringSync();
-      final MokuroPayload offUi = await parseMangaJsonOffUi(source);
-      expect(
-        mangaPayloadToJson(offUi),
-        mangaPayloadToJson(parseMangaJson(source)),
-      );
-      const String mokuro =
-          '{"version":"0.2.0","title":"t","volume":"v","pages":['
-          '{"img_path":"p1.jpg","img_width":10,"img_height":20,"blocks":[]}]}';
-      final MokuroPayload external = await parseMokuroOffUi(mokuro);
-      expect(
-        mangaPayloadToJson(external),
-        mangaPayloadToJson(parseMokuro(mokuro)),
-      );
-      expect(external.images, hasLength(1));
-    },
-  );
-
   group('writeMangaJsonAtomically', () {
     test('rename 直接覆盖已存在的目标：绝不先 delete（那是唯一的原子性缺口）', () async {
       final File file = _writeTempMangaJson();
@@ -131,25 +113,201 @@ void main() {
       expect(File('${file.path}.tmp').existsSync(), isFalse);
     });
 
-    test('源码守卫：writeMangaJsonAtomically 里不得出现 delete()', () {
-      // 行为断言证不了「中途没有不存在窗口」（测不到崩溃时刻），只能钉源码。
-      final File source = File('lib/src/media/manga/manga_json_writeback.dart');
-      final String body = source.readAsStringSync();
-      // 返回落盘后的 payload（并进了 PDF 文字层），签名随之从 Future<void> 改成
-      // Future<MokuroPayload>。
-      final int start = body.indexOf(
-        'Future<MokuroPayload> writeMangaJsonAtomically(',
+    test('写失败：旧文件原样，临时文件清掉，锁照常放行', () async {
+      final File file = _writeTempMangaJson();
+      final String source = file.readAsStringSync();
+      final MokuroPayload payload = parseMangaJson(source);
+      // `.tmp` 被一个目录占住：写不进去。
+      final Directory blocker = Directory('${file.path}.tmp')..createSync();
+      await expectLater(
+        runExclusiveOnMangaJson<void>(
+          file.path,
+          () => writeMangaJsonAtomically(file.path, payload),
+        ),
+        throwsA(isA<FileSystemException>()),
       );
-      expect(start, greaterThan(0));
-      final int end = body.indexOf('\n}', start);
-      expect(end, greaterThan(start));
+      expect(file.readAsStringSync(), source);
+      blocker.deleteSync();
+      await runExclusiveOnMangaJson<void>(
+        file.path,
+        () => writeMangaJsonAtomically(
+          file.path,
+          MokuroPayload(images: <MokuroImage>[payload.images.first]),
+        ),
+      );
+      expect(parseMangaJson(file.readAsStringSync()).images, hasLength(1));
+    });
+
+    test('rename 失败：临时文件不留在书目录里', () {
+      final File file = _writeTempMangaJson();
+      final Directory target = Directory(p.join(file.parent.path, 'taken'))
+        ..createSync();
+      File(p.join(target.path, 'x')).writeAsStringSync('x');
       expect(
-        body.substring(start, end),
-        isNot(contains('.delete()')),
+        () => replaceMangaJsonBytes(target.path, file.readAsBytesSync()),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(File('${target.path}.tmp').existsSync(), isFalse);
+      expect(target.existsSync(), isTrue);
+    });
+
+    test('源码守卫：换整卷的唯一实现里，不删目标、只删自己的临时文件', () {
+      // 行为断言证不了「中途没有不存在窗口」（测不到崩溃时刻），只能钉源码。
+      final FunctionBody body = DartSource.file(
+        '../packages/fushi_engine/lib/media/manga/manga_json_background.dart',
+      ).body('replaceMangaJsonBytes');
+      final List<MethodInvocation> calls = nodesOf<MethodInvocation>(body);
+      expect(
+        <String>[
+          for (final MethodInvocation call in calls)
+            if (call.methodName.name == 'renameSync')
+              '${receiverOf(call)}${call.argumentList}',
+        ],
+        <String>['prepared(path)'],
+      );
+      expect(
+        <String>[
+          for (final MethodInvocation call in calls)
+            if (call.methodName.name.startsWith('delete'))
+              '${receiverOf(call)}',
+        ],
+        <String>['prepared'],
         reason:
             'rename 已能覆盖已存在目标（Windows 实测 RENAME_OVER_EXISTING: OK）；'
             '先 delete 再 rename 会开出一个目标不存在的窗口',
       );
+    });
+  });
+
+  group('patchMangaJsonPages', () {
+    MokuroImage patched(MokuroImage page, String text) => MokuroImage(
+      url: page.url,
+      size: page.size,
+      blocks: <MokuroBlock>[
+        _block(const MokuroRect.fromLTRB(0, 0, 50, 50), text),
+      ],
+    );
+
+    MangaJsonPagePatch patchOf(MokuroImage page, String text, {String? base}) =>
+        (
+          url: page.url,
+          base: base ?? mangaPageSignature(page),
+          page: mangaPageSignature(patched(page, text)),
+        );
+
+    test('没动的页逐字节不变，连本 app 不认识的字段也留着', () async {
+      final File file = _writeTempMangaJson();
+      file.writeAsStringSync(
+        '{ "note" : "外部工具写的",\n "pages": [\n'
+        ' {"url":"a.jpg","width":10,"height":20,"blocks":[],"extra":1},\n'
+        ' {"url":"b.jpg","width":10,"height":20,"blocks":[]}\n] }',
+      );
+      final MokuroPayload before = parseMangaJson(file.readAsStringSync());
+      final MangaJsonPagePatch patch = patchOf(before.images[1], '字');
+      expect(
+        await patchMangaJsonPages(file.path, <MangaJsonPagePatch>[patch]),
+        <int, int>{1: 0},
+      );
+      expect(
+        file.readAsStringSync(),
+        '{ "note" : "外部工具写的",\n "pages": [\n'
+        ' {"url":"a.jpg","width":10,"height":20,"blocks":[],"extra":1},\n'
+        ' ${patch.page}\n] }',
+      );
+    });
+
+    test('连续快速写 + 中途外部改文件：每次都从盘上现读，谁的改动都不丢', () async {
+      final File file = _writeTempMangaJson();
+      const int pages = 12;
+      List<MokuroImage> images(String text) => <MokuroImage>[
+        for (int i = 0; i < pages; i++)
+          MokuroImage(
+            url: 'p$i.jpg',
+            size: const MokuroSize(100, 100),
+            blocks: <MokuroBlock>[
+              _block(const MokuroRect.fromLTRB(0, 0, 9, 9), text),
+            ],
+          ),
+      ];
+      final List<MokuroImage> before = images('旧');
+      file.writeAsStringSync(
+        jsonEncode(mangaPayloadToJson(MokuroPayload(images: before))),
+      );
+      Future<Map<int, int>> patch(int i) => runExclusiveOnMangaJson(
+        file.path,
+        () => patchMangaJsonPages(file.path, <MangaJsonPagePatch>[
+          patchOf(before[i], '新$i'),
+        ]),
+      );
+      final List<Future<Map<int, int>>> first = <Future<Map<int, int>>>[
+        for (int i = 0; i < 5; i++) patch(i),
+      ];
+      // 别的程序直接改盘上的第 6 页（拿锁只为让它落在两批之间）。
+      final Future<void> external = runExclusiveOnMangaJson(
+        file.path,
+        () async {
+          final List<MokuroImage> now = List<MokuroImage>.of(
+            parseMangaJson(file.readAsStringSync()).images,
+          );
+          now[5] = patched(now[5], '外部');
+          file.writeAsStringSync(
+            jsonEncode(mangaPayloadToJson(MokuroPayload(images: now))),
+          );
+        },
+      );
+      final List<Future<Map<int, int>>> second = <Future<Map<int, int>>>[
+        for (int i = 5; i < 9; i++) patch(i),
+      ];
+      expect((await Future.wait(first)).every((m) => m.length == 1), isTrue);
+      await external;
+      final List<Map<int, int>> late = await Future.wait(second);
+      expect(late.first, isEmpty, reason: '第 6 页已被外部改过，不拿旧快照盖');
+      expect(
+        <String>[
+          for (final MokuroImage page in parseMangaJson(
+            file.readAsStringSync(),
+          ).images)
+            page.blocks.single.lines.single,
+        ],
+        <String>[
+          for (int i = 0; i < 5; i++) '新$i',
+          '外部',
+          for (int i = 6; i < 9; i++) '新$i',
+          for (int i = 9; i < pages; i++) '旧',
+        ],
+      );
+    });
+
+    test('只换盘上没变的页，回报盘上序号；其余页与署名原样', () async {
+      final File file = _writeTempMangaJson();
+      final MokuroPayload before = parseMangaJson(file.readAsStringSync());
+      final Map<int, int> written = await patchMangaJsonPages(
+        file.path,
+        <MangaJsonPagePatch>[
+          patchOf(before.images[0], 'x', base: 'stale'),
+          patchOf(before.images[1], '改寫'),
+        ],
+      );
+      expect(written, <int, int>{1: 1});
+      final MokuroPayload after = parseMangaJson(file.readAsStringSync());
+      expect(after.images[0].blocks, isEmpty);
+      expect(after.images[1].blocks.single.lines, <String>['改寫']);
+      expect(after.ocr!.engineSignature, 'sig-abc');
+      expect(File('${file.path}.tmp').existsSync(), isFalse);
+    });
+
+    test('一页都没换 / 文件不在：不写', () async {
+      final File file = _writeTempMangaJson();
+      final MokuroPayload before = parseMangaJson(file.readAsStringSync());
+      final String source = file.readAsStringSync();
+      final List<MangaJsonPagePatch> stale = <MangaJsonPagePatch>[
+        patchOf(before.images[0], 'x', base: 'stale'),
+      ];
+      expect(await patchMangaJsonPages(file.path, stale), isEmpty);
+      expect(file.readAsStringSync(), source);
+      final String missing = p.join(file.parent.path, 'none.json');
+      expect(await patchMangaJsonPages(missing, stale), isEmpty);
+      expect(File(missing).existsSync(), isFalse);
     });
   });
 
@@ -183,8 +341,71 @@ void main() {
       ).bodyCode('persistMangaOcrResult');
       final int lock = fn.indexOf('runExclusiveOnMangaJson');
       expect(lock, greaterThan(0));
-      expect(fn.indexOf('mergeMangaOcrResult('), greaterThan(lock));
-      expect(fn.indexOf('writeMangaJsonAtomically('), greaterThan(lock));
+      expect(fn.indexOf('mergeMangaOcrResultDocument('), greaterThan(lock));
+      expect(fn.indexOf('replaceMangaJson('), greaterThan(lock));
+    });
+
+    test('按页回写 / 文字层回写的调用方也持锁', () {
+      for (final (String path, String write) in const <(String, String)>[
+        (
+          'lib/src/media/manga/ocr/manga_ai_ocr_stream.dart',
+          'await patchMangaJsonPages(',
+        ),
+        (
+          'lib/src/media/manga/pdf_text_layer_backfill.dart',
+          'await writeMangaJsonAtomically(',
+        ),
+      ]) {
+        final String body = File(path).readAsStringSync();
+        final int at = body.indexOf(write);
+        expect(at, greaterThan(0), reason: path);
+        expect(
+          body.lastIndexOf('runExclusiveOnMangaJson', at),
+          greaterThan(0),
+          reason: path,
+        );
+      }
+    });
+
+    test('UI isolate 上不整份编解码 manga.json：阅读器侧只经后台入口', () {
+      final RegExp onUi = RegExp(
+        r'\bparseMangaJson\(|\bparseMokuro\(|mangaPayloadToJson\(|'
+        r'\bmergeMokuroSidecar\(',
+      );
+      final List<String> offenders = <String>[
+        for (final FileSystemEntity f in Directory(
+          'lib/src/media/manga',
+        ).listSync(recursive: true))
+          if (f is File &&
+              f.path.endsWith('.dart') &&
+              onUi.hasMatch(f.readAsStringSync()))
+            p.basename(f.path),
+      ];
+      expect(offenders, isEmpty);
+    });
+
+    // 结果对不对的用例分不出活在哪个 isolate 上做，这几处只能钉源码：整卷对象图发给
+    // 后台是发送方同步深拷贝，整份在后台造对象又会逼出整组回收，两种旧写法都会停 UI。
+    test('整卷对象不进出 isolate：写分片编码、读分片造对象、向导不同步校验目录', () {
+      final String write = DartSource.file(
+        'lib/src/media/manga/manga_json_writeback.dart',
+      ).bodyCode('writeMangaJsonAtomically');
+      expect(write, contains('encodeMangaJsonInSlices(payload)'));
+      expect(write, isNot(contains('runIsolateWithRoots')));
+      expect(
+        DartSource.file(
+          '../packages/fushi_engine/lib/media/manga/manga_json_background.dart',
+        ).bodyCode('readMangaJsonInBackground'),
+        contains('decodeMangaJsonInSlices('),
+      );
+      final String wizard = File(
+        'lib/src/media/manga/manga_ocr_wizard_dialog.dart',
+      ).readAsStringSync();
+      expect(
+        RegExp(r'(?<!\[)\bcheckOcrFolder\(').allMatches(wizard),
+        hasLength(2),
+        reason: '只剩声明与 checkOcrFolderOffUi 里那次',
+      );
     });
 
     test('每处 writeMangaJsonAtomically 调用都由 runExclusiveOnMangaJson 包住', () {

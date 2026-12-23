@@ -395,10 +395,10 @@ final class LocalMangaLibraryHost extends _LibraryHostModule
     for (final Map<String, Object?> json in _mangaChapterItems(row)) {
       final String key = json['key']?.toString() ?? '';
       if (key.isEmpty) continue;
-      final MokuroPayload? payload =
+      final MangaJsonDocument? payload =
           rootRegistry.localPathOrEmpty(row.extractDir).isEmpty
           ? null
-          : await readDownloadedChapterPayload(
+          : await readDownloadedChapterDocument(
               mangaChapterDirectoryByDigest(
                 rootRegistry.localPathOrEmpty(row.extractDir),
                 mangaChapterDigest(key),
@@ -412,7 +412,7 @@ final class LocalMangaLibraryHost extends _LibraryHostModule
         RemoteMangaChapterInfo(
           key: key,
           name: json['name']?.toString() ?? '',
-          pageCount: payload?.images.length ?? 0,
+          pageCount: payload?.pageCount ?? 0,
           number: (json['number'] as num?)?.toDouble(),
           scanlator: scanlator.isEmpty ? null : scanlator,
           uploadedAt: uploadedAt <= 0 ? null : uploadedAt,

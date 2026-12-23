@@ -82,7 +82,7 @@ class EpubSpreadAnalyzer {
     final File? file = book.extractRoot
         ?.resolve(resolveImageHref(book.chapters[index].href, imgSrc))
         ?.file;
-    return file != null && file.existsSync() ? file.path : null;
+    return file?.path;
   }
 }
 
@@ -101,9 +101,13 @@ class _EdgePair {
 Map<int, bool> _analyzeInIsolate(List<_EdgePair> pairs) {
   final Map<int, bool> results = <int, bool>{};
   for (final _EdgePair pair in pairs) {
+    final File left = File(pair.leftPath);
+    final File right = File(pair.rightPath);
+    // 图不在盘上的那一对没有结论（不记 false：图补回来以后还能重新判）。
+    if (!left.existsSync() || !right.existsSync()) continue;
     try {
-      final Uint8List leftBytes = File(pair.leftPath).readAsBytesSync();
-      final Uint8List rightBytes = File(pair.rightPath).readAsBytesSync();
+      final Uint8List leftBytes = left.readAsBytesSync();
+      final Uint8List rightBytes = right.readAsBytesSync();
       final double score = EpubEdgeMatcher.compareEdges(leftBytes, rightBytes);
       results[pair.chapterIndex] = score >= EpubEdgeMatcher.spreadThreshold;
     } on NativeLibraryUnavailableError {

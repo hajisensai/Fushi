@@ -110,12 +110,16 @@ void main() {
     return file.readAsStringSync();
   }
 
-  test('任务注册表读整卷产物走 readAtomicallyWrittenTextFile', () {
-    final String source = read(
+  test('整卷产物落盘时走 readAtomicallyWrittenBytes 读', () {
+    // 任务注册表与向导只交路径，读在 persistMangaOcrResult 的后台那一段。
+    final String source = read('lib/src/media/manga/manga_json_writeback.dart');
+    expect(source, contains('readAtomicallyWrittenBytes('));
+    for (final String caller in <String>[
       'lib/src/media/manga/ocr/manga_ocr_job_registry.dart',
-    );
-    expect(source, contains('readAtomicallyWrittenTextFile(File(resultPath))'));
-    expect(source, isNot(contains('File(resultPath).readAsString()')));
+      'lib/src/media/manga/manga_ocr_wizard_dialog.dart',
+    ]) {
+      expect(read(caller), isNot(contains('File(resultPath)')), reason: caller);
+    }
   });
 
   test('互联 host 回传整卷产物走 readAtomicallyWrittenTextFile', () {

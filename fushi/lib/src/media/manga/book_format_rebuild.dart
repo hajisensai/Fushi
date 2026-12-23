@@ -44,6 +44,7 @@ import 'package:fushi/src/media/manga/book_format_convert.dart';
 import 'package:fushi/src/media/manga/pdf_text_layer_backfill.dart';
 import 'package:fushi_engine/media/manga/manga_archive_importer.dart';
 import 'package:fushi_engine/media/manga/manga_importer.dart';
+import 'package:fushi_engine/media/manga/manga_json_document.dart';
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/pdf/pdf_raster.dart';
@@ -194,9 +195,8 @@ abstract final class BookFormatRebuild {
     void Function(int done, int total)? onProgress,
   }) async {
     final String bookDir = rootRegistry.localPathOrEmpty(row.extractDir);
-    final ({int pageCount, String coverRel})? reused = _reusableMangaArtifacts(
-      bookDir,
-    );
+    final ({int pageCount, String coverRel})? reused =
+        await _reusableMangaArtifactsOffUi(bookDir);
     final ({int pageCount, String coverRel}) artifacts =
         reused ??
         await _buildMangaArtifacts(
@@ -228,6 +228,11 @@ abstract final class BookFormatRebuild {
     });
   }
 
+  /// [_reusableMangaArtifacts] 放进后台 isolate（整份解析 + 逐页探文件）。
+  static Future<({int pageCount, String coverRel})?>
+  _reusableMangaArtifactsOffUi(String bookDir) =>
+      runIsolateWithRoots(() => _reusableMangaArtifacts(bookDir));
+
   /// 书目录里已有的漫画产物还能不能直接用：`manga.json` 解析得通、有页、且它引用的
   /// 每一张页图都还在。能用就返回页数与封面相对路径，否则 null（要重建）。
   static ({int pageCount, String coverRel})? _reusableMangaArtifacts(
@@ -235,20 +240,17 @@ abstract final class BookFormatRebuild {
   ) {
     final File json = File(p.join(bookDir, MangaStorage.kMangaJsonFileName));
     if (!json.existsSync()) return null;
-    final MokuroPayload payload;
+    final MangaJsonDocument document;
     try {
-      payload = parseMangaJson(json.readAsStringSync());
+      document = MangaJsonDocument.scan(json.readAsBytesSync());
     } catch (_) {
       return null;
     }
-    if (payload.images.isEmpty) return null;
-    for (final MokuroImage image in payload.images) {
-      if (!MangaStorage.destFile(bookDir, image.url).existsSync()) return null;
+    if (document.pageCount == 0) return null;
+    for (final String url in document.urls) {
+      if (!MangaStorage.destFile(bookDir, url).existsSync()) return null;
     }
-    return (
-      pageCount: payload.images.length,
-      coverRel: payload.images.first.url,
-    );
+    return (pageCount: document.pageCount, coverRel: document.urls.first);
   }
 
   static Future<({int pageCount, String coverRel})> _buildMangaArtifacts({

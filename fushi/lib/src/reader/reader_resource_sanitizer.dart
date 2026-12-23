@@ -1,15 +1,18 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
+import 'package:fushi_engine/epub/epub_book.dart' show EpubChapter;
 import 'package:fushi_engine/models/content_language.dart' show htmlLanguageTag;
 
 /// 阅读器下发章节 HTML / 书内 CSS 前的清洗链。
 ///
 /// 实现只有一份，在 `native/fushi_compute/src/parse/sanitize.rs`（经
 /// [ReaderSanitizeNative] 调用），输出与原 Dart 正则实现逐字节一致；这里只是门面。生产路径
-/// （`webview.part.dart`）走字节入口 [buildChapterHtml] / [sanitizeCssBytes]，整条链
-/// 一次 FFI。下面的 String 入口是同一份原生实现的单步视图，供测试与零散调用（String 先编成
+/// （`webview.part.dart`）走后台入口 [buildChapterFileOffUi] / [sanitizeCssFileOffUi]：
+/// 读盘与整条链（一次 FFI，长章十几毫秒）都在后台 isolate，成品经 isolate 退出移交。下面的 String 入口是同一份原生实现的单步视图，供测试与零散调用（String 先编成
 /// UTF-8 再过界，孤立代理会变成 U+FFFD——生产路径的输入是磁盘字节，不受影响）。
 ///
 /// 各步语义（规则记在这里，正则 / 回溯等价性写在 Rust 侧）：
@@ -78,6 +81,31 @@ abstract final class ReaderResourceSanitizer {
     return SanitizedChapterHtml(out.html, out.textMap);
   }
 
+  /// [buildChapterHtml] 的后台 isolate 版：自己读 [filePath]。[pendingMarker] 给了就顺带
+  /// 回报原文里有没有它（在线书占位页的标记，见 [BuiltChapterHtml.pending]）。
+  static Future<BuiltChapterHtml> buildChapterFileOffUi(
+    String filePath, {
+    required String mergedImagesHtml,
+    required String headStart,
+    required String headEnd,
+    required String? contentLanguage,
+    String? pendingMarker,
+  }) => runIsolateWithRoots(() {
+    final Uint8List raw = File(filePath).readAsBytesSync();
+    return BuiltChapterHtml(
+      buildChapterHtml(
+        raw,
+        mergedImagesHtml: mergedImagesHtml,
+        headStart: headStart,
+        headEnd: headEnd,
+        contentLanguage: contentLanguage,
+      ),
+      pending:
+          pendingMarker != null &&
+          utf8.decode(raw, allowMalformed: true).contains(pendingMarker),
+    );
+  }, debugName: 'reader-chapter-html');
+
   /// 一章的 [ChapterTextMap]，章节还没下发过（有声书跨章换算、TTS 朗读计划、后台重定位）
   /// 时用：走 [buildChapterHtml] 同一条链里会改变建出来的树的那两步（XHTML 自闭合展开、
   /// 标准模式 doctype）。其余几步不产生文本节点——去 `loading` 属性只改属性、合并插图只插 `<img>`、head 注入
@@ -88,8 +116,22 @@ abstract final class ReaderResourceSanitizer {
   static ChapterTextMap? chapterTextMap(String chapterHtml) =>
       _native.chapterTextMapOfText(chapterHtml);
 
+  /// [chapterTextMap] 的后台 isolate 版：章节正文也在那边读。
+  static Future<ChapterTextMap?> chapterTextMapOffUi(EpubChapter chapter) =>
+      runIsolateWithRoots(
+        () => chapterTextMap(chapter.transientHtml),
+        debugName: 'reader-chapter-text-map',
+      );
+
   /// 书内 CSS 整条链：原始字节进、最终 UTF-8 字节出（非 UTF-8 字节容忍，HBK-AUDIT-118）。
   static Uint8List sanitizeCssBytes(Uint8List raw) => _native.css(raw);
+
+  /// [sanitizeCssBytes] 的后台 isolate 版：自己读 [filePath]。
+  static Future<Uint8List> sanitizeCssFileOffUi(String filePath) =>
+      runIsolateWithRoots(
+        () => sanitizeCssBytes(File(filePath).readAsBytesSync()),
+        debugName: 'reader-css',
+      );
 
   /// 单步：自闭合非 void 元素展开成成对标签。
   static String sanitizeXhtml(String html) =>
@@ -150,4 +192,14 @@ final class SanitizedChapterHtml {
 
   final Uint8List bytes;
   final ChapterTextMap? textMap;
+}
+
+/// [ReaderResourceSanitizer.buildChapterFileOffUi] 的产物。
+final class BuiltChapterHtml {
+  const BuiltChapterHtml(this.chapter, {required this.pending});
+
+  final SanitizedChapterHtml chapter;
+
+  /// 这一份是在线书还没取到正文的占位页：预取到它不进缓存，也不拿去应付之后的请求。
+  final bool pending;
 }

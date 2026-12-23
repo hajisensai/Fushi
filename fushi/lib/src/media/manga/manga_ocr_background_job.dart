@@ -1,4 +1,6 @@
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi/src/media/manga/manga_json_writeback.dart'
+    show MangaJsonDocument, MangaJsonPagePatch;
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi_engine/ocr/manga_ocr_page_snapshot.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
@@ -75,16 +77,17 @@ typedef MangaOcrPageUpdate = ({int pageIndex, MokuroImage page});
 /// 名额也被它一直占着；而外部 mokuro / 配对主机的进度事件不带页内容，所有工作
 /// 都被推到 finished 之后串行。拆出来以后由注册表按这个契约驱动：
 /// - 任务进行中每个带页的进度交给 [onProgress]，改好的页从 [updates] 回来；
-/// - finished 落盘前 [mergeInto] 把已改好的页同步并进整卷结果（不等任何请求）；
+/// - finished 落盘前 [takeRewrites] 交出已改好的页，由落盘那边并进整卷结果（不等任何
+///   请求）；
 /// - 落盘后 [onPersisted] 交出书根 manga.json：剩下的页在任务**结束之后**继续
 ///   处理，每改好一页经 manga.json 写锁读改写落盘，再从 [updates] 发出；
 /// - [cancel] 中止一切（任务取消、删书、同目录起了新任务），之后不再写盘。
 abstract interface class MangaOcrJobFollower {
   void onProgress(MangaOcrBackgroundEvent event);
 
-  MokuroPayload mergeInto(MokuroPayload payload);
+  List<MangaJsonPagePatch> takeRewrites();
 
-  void onPersisted(String mangaJsonPath, MokuroPayload payload);
+  void onPersisted(String mangaJsonPath, MangaJsonDocument written);
 
   Stream<MangaOcrPageUpdate> get updates;
 

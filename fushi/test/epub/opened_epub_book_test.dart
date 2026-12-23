@@ -86,6 +86,108 @@ void main() {
     });
   });
 
+  group('图片页结论随开书带回', () {
+    const String plate = '<html><body><img src="p.jpg"/></body></html>';
+    final String prose = '<html><body><p>${'字' * 40}</p></body></html>';
+
+    OpenedEpubBook openPlates({required bool currentCounts}) {
+      write('c0.xhtml', plate);
+      write('c1.xhtml', prose);
+      write('c2.xhtml', plate);
+      write('p.jpg', 'x');
+      return OpenedEpubBook.openSync(
+        root: EpubExtractRoot(dir.path),
+        stored: row(
+          chaptersJson: jsonEncode(<Object?>[
+            for (final (int i, int chars) in <(int, int)>[
+              (0, 0),
+              (1, 40),
+              (2, 0),
+            ])
+              <String, Object?>{
+                'id': 'c$i',
+                'href': 'c$i.xhtml',
+                'mediaType': 'application/xhtml+xml',
+                'characters': chars,
+                if (currentCounts) 'charCaliber': kChapterCharCountCaliber,
+              },
+          ]),
+        ),
+        untitledTitle: 'u',
+      );
+    }
+
+    // 盘上文件删光还答得对 = 问的时候没有再读盘解析。
+    test('字数口径过期（没有提示）的书：全部章开书时就有结论，正文不留在内存', () {
+      final OpenedEpubBook opened = openPlates(currentCounts: false);
+      expect(opened.storedCharCountsCurrent, isFalse);
+      dir.deleteSync(recursive: true);
+      expect(
+        <bool>[for (int i = 0; i < 3; i++) opened.book.isImageOnlyChapter(i)],
+        <bool>[true, false, true],
+      );
+      expect(opened.book.chapterImageSrcs(2), <String>['p.jpg']);
+      expect(opened.book.chapters[1].html, isEmpty);
+    });
+
+    test('当前口径：字数够的正文章不扫，插图章照样带回', () {
+      final OpenedEpubBook opened = openPlates(currentCounts: true);
+      expect(opened.book.chapters[1].imageFacts, isNull);
+      dir.deleteSync(recursive: true);
+      expect(opened.book.isImageOnlyChapter(0), isTrue);
+      expect(opened.book.isImageOnlyChapter(2), isTrue);
+    });
+
+    test('盘上那一章被换掉后结论重算；换掉之前起扫的结果不采用', () async {
+      final OpenedEpubBook opened = openPlates(currentCounts: false);
+      final EpubChapter chapter = opened.book.chapters[0];
+      final EpubChapterImageFacts stale = chapter.imageFacts!;
+      final int version = chapter.contentVersion;
+      write('c0.xhtml', prose);
+      chapter.discardCachedHtml();
+      chapter.adoptImageFacts(stale, scannedVersion: version);
+      expect(opened.book.isImageOnlyChapter(0), isFalse);
+      expect(await opened.chapterImageSrcs(0), isEmpty);
+    });
+
+    test('一章读不出来：备结论时跳过它，其余章照常', () {
+      final EpubBook book = EpubBook(
+        title: 't',
+        chapters: <EpubChapter>[
+          _UnreadableChapter(),
+          EpubChapter(
+            id: 'c1',
+            href: 'c1.xhtml',
+            mediaType: 'application/xhtml+xml',
+            html: plate,
+          ),
+        ],
+      )..primeChapterImageFacts();
+      expect(book.chapters[0].imageFacts, isNull);
+      expect(book.chapters[1].imageFacts!.imageOnly, isTrue);
+    });
+
+    test('没扫过的章经后台取图片引用，记回章节', () async {
+      final OpenedEpubBook opened = openPlates(currentCounts: true);
+      write('c1.xhtml', '<html><body><p>字</p><img src="q.png"/></body></html>');
+      expect(await opened.chapterImageSrcs(1), <String>['q.png']);
+      expect(opened.book.chapters[1].imageFacts, isNotNull);
+    });
+  });
+
+  test('chapterIndexContaining：首个含该句的章，跨过注音，找不到为 -1', () async {
+    write('c0.xhtml', chapter('むかしむかし'));
+    write('c1.xhtml', chapter('ある<ruby>所<rt>ところ</rt></ruby>にお爺さん'));
+    write('c2.xhtml', chapter('ある所にお爺さん'));
+    final OpenedEpubBook opened = OpenedEpubBook.openSync(
+      root: EpubExtractRoot(dir.path),
+      stored: null,
+      untitledTitle: 'u',
+    );
+    expect(await opened.chapterIndexContaining('ある所にお爺さん'), 1);
+    expect(await opened.chapterIndexContaining('どこにもない句'), -1);
+  });
+
   group('OpenedEpubBook.openSync', () {
     test('OPF 解析失败 → 按书行元数据懒建书，带封面、mediaType 与目录', () {
       write('OEBPS/c1.xhtml', chapter('第一章の本文'));
@@ -193,4 +295,18 @@ void main() {
     );
     expect(await OpenedEpubBook.tocAnchorCharOffsets(book), isEmpty);
   });
+}
+
+/// 盘上文件在、但读不出来（权限 / 坏块）的章。
+class _UnreadableChapter extends EpubChapter {
+  _UnreadableChapter()
+    : super(
+        id: 'c0',
+        href: 'c0.xhtml',
+        mediaType: 'application/xhtml+xml',
+        html: '',
+      );
+
+  @override
+  String get transientHtml => throw const FileSystemException('denied');
 }

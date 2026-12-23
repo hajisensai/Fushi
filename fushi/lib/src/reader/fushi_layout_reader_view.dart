@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:fushi_engine/epub/epub_book.dart'
     show EpubBook, EpubChapter, normalizeHref;
 import 'package:fushi_layout/device_fonts.dart';
@@ -331,17 +332,28 @@ class _FushiLayoutReaderViewState extends State<FushiLayoutReaderView> {
     return bytes;
   }
 
-  String _prepareChapterHtml(int section, FlSettings flSettings) {
+  /// 一章备好的正文与学习字数。读章、净化、注入样式、整章解析计数都在后台 isolate：
+  /// 长章合起来是几十毫秒，邻章预取又正好落在翻页动画里。
+  Future<({String html, int units})> _prepareChapter(
+    int section,
+    FlSettings flSettings,
+  ) async {
     final EpubChapter chapter = widget.book.chapters[section];
-    String rawHtml = chapter.html;
-    if (rawHtml.isEmpty) {
-      final Uint8List? disk = widget.book.readResource(chapter.href);
-      if (disk != null) {
-        rawHtml = utf8.decode(disk, allowMalformed: true);
-      }
-    }
-    String html = ReaderResourceSanitizer.sanitizeXhtml(rawHtml);
+    final String styleBlock = _chapterStyleBlock(flSettings);
+    final ({String html, int units})? own = await buildFlChapterOffUi(
+      chapter,
+      styleBlock,
+    );
+    if (own != null) return own;
+    // 章节文件是空的：退回资源表里的同名资源。
+    final Uint8List? disk = widget.book.readResource(chapter.href);
+    return buildFlChapter(
+      disk == null ? '' : utf8.decode(disk, allowMalformed: true),
+      styleBlock,
+    );
+  }
 
+  String _chapterStyleBlock(FlSettings flSettings) {
     // 注入干净的 Fushi 阅读样式覆盖层（不含 WebView 专用 column-count 布局补丁），
     // 让 fushi-layout 的原生多语种分页与排版规范完整发挥作用。
     final ReaderSettings s = widget.settings;
@@ -362,8 +374,7 @@ class _FushiLayoutReaderViewState extends State<FushiLayoutReaderView> {
     final String padLeft = '${s.marginLeft.toStringAsFixed(1)}%';
     final String padRight = '${s.marginRight.toStringAsFixed(1)}%';
 
-    final String styleBlock =
-        '''
+    return '''
 <style id="fushi-layout-theme">
 :root, html, body {
   background-color: $bgHex;
@@ -382,15 +393,6 @@ $fontWeightRule
 $furiganaRule
 ${s.isContinuousMode ? '' : fushiNativePageCss}
 </style>''';
-
-    final RegExp headClose = RegExp(r'</head\s*>', caseSensitive: false);
-    final RegExpMatch? m = headClose.firstMatch(html);
-    if (m != null) {
-      html = html.replaceRange(m.start, m.start, '\n$styleBlock\n');
-    } else {
-      html = '$styleBlock\n$html';
-    }
-    return html;
   }
 
   static String _colorToHex(Color c) {
@@ -474,14 +476,11 @@ ${s.isContinuousMode ? '' : fushiNativePageCss}
 
       Future<FlChapterSource> load(FlSpineItem item, FlSettings s) async {
         final int sec = spine.section(item.key);
-        final String html = _prepareChapterHtml(sec, s);
-        if (utf8.encode(html).length > FushiLayoutRuntime.maxChapterHtmlBytes) {
-          throw StateError('chapter_exceeds_1mib');
-        }
-        final int units = FushiLayoutRuntime.countHtmlStudyUnitsPerTextNode(
-          html,
+        final ({String html, int units}) chapter = await _prepareChapter(
+          sec,
+          s,
         );
-        return (html: html, units: units, entry: item.resource);
+        return (html: chapter.html, units: chapter.units, entry: item.resource);
       }
 
       if (continuous) {
@@ -1133,4 +1132,32 @@ ${s.isContinuousMode ? '' : fushiNativePageCss}
       },
     );
   }
+}
+
+/// [chapter] 的正文备好后交给排版进程；正文是空的返回 null。在后台 isolate 里做。
+Future<({String html, int units})?> buildFlChapterOffUi(
+  EpubChapter chapter,
+  String styleBlock,
+) => runIsolateWithRoots<({String html, int units})?>(() {
+  final String raw = chapter.transientHtml;
+  return raw.isEmpty ? null : buildFlChapter(raw, styleBlock);
+}, debugName: 'fl-chapter-html');
+
+/// 净化 [rawHtml]、注入 [styleBlock] 并数学习字数；超过排版进程上限时抛 [StateError]。
+({String html, int units}) buildFlChapter(String rawHtml, String styleBlock) {
+  String html = ReaderResourceSanitizer.sanitizeXhtml(rawHtml);
+  final RegExpMatch? headClose = RegExp(
+    r'</head\s*>',
+    caseSensitive: false,
+  ).firstMatch(html);
+  html = headClose == null
+      ? '$styleBlock\n$html'
+      : html.replaceRange(headClose.start, headClose.start, '\n$styleBlock\n');
+  if (utf8.encode(html).length > FushiLayoutRuntime.maxChapterHtmlBytes) {
+    throw StateError('chapter_exceeds_1mib');
+  }
+  return (
+    html: html,
+    units: FushiLayoutRuntime.countHtmlStudyUnitsPerTextNode(html),
+  );
 }

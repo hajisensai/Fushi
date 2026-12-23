@@ -14,7 +14,7 @@ import 'package:fushi/src/media/manga/library/online_manga_chapter_updates.dart'
     show mangaChapterDisplayName;
 import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart';
 import 'package:fushi/src/media/manga/manga_json_writeback.dart'
-    show parseMangaJsonOffUi;
+    show readMangaJsonInBackground;
 import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi/src/media/manga/manga_spread_model.dart';
@@ -395,10 +395,9 @@ final class MangaChapterLoader implements MangaBookmarkChapterContext {
     }
     final String imagesDir = p.join(p.dirname(mangaJsonPath), 'images');
 
-    // 大书的 manga.json 解析下放 isolate（不卡 UI）；与 OCR 任务登记处共用同一个
-    // 顶层函数（闭包只捕获字符串，恒可发送，见 manga_json_writeback.dart）。
+    // 大书的 manga.json 读 + 解析都在后台 isolate（不卡 UI）。
     MokuroPayload payload =
-        preparsed ?? await parseMangaJsonOffUi(await jsonFile.readAsString());
+        preparsed ?? await readMangaJsonInBackground(mangaJsonPath);
     // 由 PDF 转来、还没提取过文字层的卷（加这一步之前导入的）：开书时补一次。
     // 判据先看内存里的版本号，只有确实要补才碰 PDFium。
     if (payload.pdfTextLayerVersion == null &&
@@ -721,7 +720,6 @@ final class MangaChapterLoader implements MangaBookmarkChapterContext {
     // 解析整份 manga.json，装载再读一遍是同一份字节的第二次解析。
     final MokuroPayload? downloadedPayload = await readDownloadedChapterPayload(
       chapterDir,
-      parse: parseMangaJsonOffUi,
     );
     final bool downloaded = downloadedPayload != null;
     // 每章进度：切回读过一半的旧章要落回原页，而不是从头开始（v88 前

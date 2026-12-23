@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -47,13 +48,10 @@ void main() {
         'Future<_ReaderResourceResponse> _readerResourcePayload(',
       );
       expect(
-        containsCodeLine(
-          payloadBody,
-          '_buildAndCacheChapterHtml(resolved, data)',
-        ),
+        containsCodeLine(payloadBody, '_chapterContent.loadHtml('),
         isTrue,
         reason:
-            'HTML 冷路径必须走 _buildAndCacheChapterHtml（构建后入缓存），'
+            'HTML 冷路径必须走 loadHtml（与在飞预取共用一个任务、建好入缓存），'
             '不能在资源分支里内联 sanitize+inject',
       );
 
@@ -105,7 +103,7 @@ void main() {
       expect(
         containsCodeLine(
           src,
-          'SanitizedChapterHtml _buildSanitizedChapterHtml(',
+          'Future<BuiltChapterHtml> _buildSanitizedChapterHtml(',
         ),
         isTrue,
         reason: 'sanitize+inject 构建入口必须还在',
@@ -169,20 +167,11 @@ void main() {
 
       final String prefBody = methodBody(src, 'void _prefetchAdjacentChapter(');
       expect(
-        containsCodeLine(
-          prefBody,
-          'if (!content.beginPrefetch(filePath)) return;',
-        ),
+        containsCodeLine(prefBody, 'await content.loadHtml('),
         isTrue,
-        reason: '已缓存 / 在途就跳过预取，避免与落地导航重复读盘',
+        reason: '去重与跨样式失效由 loadHtml 负责（行为测试见下）',
       );
-      expect(
-        containsCodeLine(prefBody, 'content.endPrefetch(filePath);'),
-        isTrue,
-        reason: '在途标记必须在 finally 里归还',
-      );
-      // 渐进重建 phase2：microtask 在当前任务展开后立刻同步执行，读盘+净化全落在同一
-      // 帧内（假「后台」）。现钉事件队列任务 + 异步 IO + style epoch 过期丢弃三件套。
+      expect(containsCodeLine(prefBody, 'if (!needed()) return;'), isTrue);
       expect(
         containsCodeLine(prefBody, 'scheduleMicrotask'),
         isFalse,
@@ -192,18 +181,6 @@ void main() {
         prefBody.replaceAll(RegExp(r'\s+'), ''),
         contains('unawaited(Future<void>(()'),
         reason: '预取走事件队列任务（当前帧先收尾）+ 异步读盘',
-      );
-      expect(
-        containsCodeLine(prefBody, 'await file.readAsBytes()'),
-        isTrue,
-        reason: 'IO 必须异步，让出主 isolate',
-      );
-      expect(
-        containsCodeLine(prefBody, 'content.styleEpoch != styleEpochAtStart'),
-        isTrue,
-        reason:
-            '真异步后必须按 style epoch 丢弃跨样式失效的过期结果'
-            '（styleTag 烤进缓存条目，旧代际入缓存=脏样式）',
       );
     });
   });
@@ -252,22 +229,19 @@ void main() {
       expect(cache.hasHtml(at('a.xhtml')), isTrue);
     });
 
-    test('样式失效：丢 styleTag、代际自增、整表丢 HTML；CSS 只在整体重载时清', () {
+    test('样式失效：丢 styleTag、整表丢 HTML；CSS 只在整体重载时清', () {
       int computed = 0;
       String compute() => 'tag${++computed}';
       cache.putHtml(at('a.xhtml'), html('a'));
       cache.putCss(at('s.css'), Uint8List.fromList(<int>[1]));
       expect(cache.styleTag(compute), 'tag1');
       expect(cache.styleTag(compute), 'tag1', reason: '同一代际只建一次');
-      final int epoch = cache.styleEpoch;
       cache.invalidateStyle();
-      expect(cache.styleEpoch, epoch + 1);
       expect(cache.hasHtml(at('a.xhtml')), isFalse);
       expect(cache.css(at('s.css')), isNotNull);
       expect(cache.styleTag(compute), 'tag2');
       cache.invalidateAll();
       expect(cache.css(at('s.css')), isNull);
-      expect(cache.styleEpoch, epoch + 2);
     });
 
     test('CSS 缓存按插入序封顶，重写已有键不逐出别人', () {
@@ -282,17 +256,98 @@ void main() {
       expect(cache.css(at('extra.css')), isNotNull);
     });
 
-    test('在飞预取去重：已缓存 / 已在飞不再开始，结束后可再开始', () {
-      final EpubResolvedPath p = at('Text/9.xhtml');
-      expect(cache.beginPrefetch(p), isTrue);
-      expect(cache.beginPrefetch(p), isFalse);
-      cache.endPrefetch(at('Text/other.xhtml'));
-      expect(cache.beginPrefetch(p), isFalse, reason: '只归还自己那条');
-      cache.endPrefetch(p);
-      expect(cache.beginPrefetch(p), isTrue);
-      cache.endPrefetch(p);
-      cache.putHtml(p, html('x'));
-      expect(cache.beginPrefetch(p), isFalse, reason: '已缓存不再预取');
+    // 一章的建造由测试手动放行；[builds] 数起了几次。
+    group('loadHtml：同章同代际只建一次', () {
+      late List<Completer<BuiltChapterHtml>> builds;
+      setUp(() => builds = <Completer<BuiltChapterHtml>>[]);
+      Future<BuiltChapterHtml> build() {
+        final Completer<BuiltChapterHtml> c = Completer<BuiltChapterHtml>();
+        builds.add(c);
+        return c.future;
+      }
+
+      BuiltChapterHtml built(String s, {bool pending = false}) =>
+          BuiltChapterHtml(html(s), pending: pending);
+      final EpubResolvedPath path = at('Text/9.xhtml');
+
+      test('拦截未命中等正在跑的预取，不重复建；之后命中缓存', () async {
+        final Future<SanitizedChapterHtml> prefetch = cache.loadHtml(
+          path,
+          build,
+        );
+        expect(cache.isBuildingHtml(path), isTrue);
+        final Future<SanitizedChapterHtml> intercept = cache.loadHtml(
+          path,
+          build,
+        );
+        builds.single.complete(built('a'));
+        expect(text(await prefetch), 'a');
+        expect(text(await intercept), 'a');
+        expect(text(await cache.loadHtml(path, build)), 'a');
+        expect(builds, hasLength(1));
+        expect(cache.isBuildingHtml(path), isFalse);
+      });
+
+      test('在飞时样式变了：旧结果不进缓存，等的人拿到新样式那份', () async {
+        final Future<SanitizedChapterHtml> load = cache.loadHtml(path, build);
+        cache.invalidateStyle();
+        builds.single.complete(built('old'));
+        await pumpEventQueue();
+        expect(cache.hasHtml(path), isFalse);
+        expect(builds, hasLength(2));
+        builds.last.complete(built('new'));
+        expect(text(await load), 'new');
+        expect(text(cache.servedHtml(path)), 'new');
+      });
+
+      test('在飞时这一章换了正文（dropHtml / dropHtmlWhere）同样重建', () async {
+        for (final void Function() drop in <void Function()>[
+          () => cache.dropHtml(path),
+          () => cache.dropHtmlWhere((EpubResolvedPath p) => p == path),
+        ]) {
+          builds.clear();
+          cache.dropHtml(path);
+          final Future<SanitizedChapterHtml> load = cache.loadHtml(path, build);
+          drop();
+          final Future<SanitizedChapterHtml> after = cache.loadHtml(
+            path,
+            build,
+          );
+          expect(builds, hasLength(2), reason: '失效之后的请求不搭旧任务的车');
+          builds.first.complete(built('placeholder'));
+          builds.last.complete(built('body'));
+          expect(text(await load), 'body');
+          expect(text(await after), 'body');
+        }
+      });
+
+      test('预取到的占位页不进缓存，搭车的请求自己再建', () async {
+        final Future<SanitizedChapterHtml> prefetch = cache.loadHtml(
+          path,
+          build,
+        );
+        final Future<SanitizedChapterHtml> intercept = cache.loadHtml(
+          path,
+          build,
+        );
+        builds.single.complete(built('placeholder', pending: true));
+        expect(text(await prefetch), 'placeholder');
+        await pumpEventQueue();
+        expect(cache.hasHtml(path), isFalse);
+        builds.last.complete(built('body'));
+        expect(text(await intercept), 'body');
+        expect(builds, hasLength(2));
+      });
+
+      test('建造失败：错误交给等的人，下次重来', () async {
+        final Future<SanitizedChapterHtml> load = cache.loadHtml(path, build);
+        builds.single.completeError(StateError('x'));
+        await expectLater(load, throwsStateError);
+        expect(cache.isBuildingHtml(path), isFalse);
+        final Future<SanitizedChapterHtml> again = cache.loadHtml(path, build);
+        builds.last.complete(built('ok'));
+        expect(text(await again), 'ok');
+      });
     });
 
     test('dropHtml / dropHtmlWhere 只丢指定章', () {

@@ -136,11 +136,8 @@ void main() {
         reason: '落点必须走纯函数 imagePageProgressAnchor',
       );
       // 只动进度 UI 字段，不碰 DB 落库 / session 累计。
-      expect(
-        body.contains('_progressCurrentChars = anchor.currentChars'),
-        isTrue,
-      );
-      expect(body.contains('_progressTotalChars = anchor.totalChars'), isTrue);
+      expect(body.contains('currentChars: anchor.currentChars,'), isTrue);
+      expect(body.contains('totalChars: anchor.totalChars,'), isTrue);
     });
   });
 }

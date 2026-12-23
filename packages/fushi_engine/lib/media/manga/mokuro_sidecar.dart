@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
 class MokuroSidecarMergeResult {
@@ -11,6 +12,21 @@ class MokuroSidecarMergeResult {
   final int matchedPages;
   bool get accepted => matchedPages > 0;
 }
+
+/// [mergeMokuroSidecar] 的后台 isolate 版：整份 `.mokuro` 解析与逐页配对都不占调用方。
+/// [downloaded] 是刚下载的页表（没有文字块），传过去的量很小。
+Future<MokuroSidecarMergeResult> mergeMokuroSidecarInBackground({
+  required MokuroPayload downloaded,
+  required String sidecarJson,
+  List<String>? sourceUrls,
+}) => runIsolateWithRoots<MokuroSidecarMergeResult>(
+  () => mergeMokuroSidecar(
+    downloaded: downloaded,
+    sidecarJson: sidecarJson,
+    sourceUrls: sourceUrls,
+  ),
+  debugName: 'mokuro-sidecar-merge',
+);
 
 MokuroSidecarMergeResult mergeMokuroSidecar({
   required MokuroPayload downloaded,
@@ -120,15 +136,4 @@ bool _validBlock(MokuroBlock block, MokuroSize size) {
       r.bottom <= size.height &&
       r.right > r.left &&
       r.bottom > r.top;
-}
-
-bool looksLikeMokuroSidecar(String body) {
-  try {
-    final Object? value = jsonDecode(body);
-    return value is Map &&
-        value['pages'] is List &&
-        (value['pages'] as List).isNotEmpty;
-  } on Object {
-    return false;
-  }
 }
