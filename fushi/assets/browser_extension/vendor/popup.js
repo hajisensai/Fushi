@@ -9705,7 +9705,7 @@ function __fushiRefreshDictTheme() {
     for (const [name, node] of __fushiDictStyleNodes) {
         const source = __fushiDictStyleSources.get(node);
         if (!node.isConnected || !source || !source.dictStyle) continue;
-        const text = source.base + '\n' + hostedDictCss(stripDictCssRemoteRefs(source.dictStyle), name, theme);
+        const text = source.base + '\n' + __fushiHostedDictCss(stripDictCssRemoteRefs(source.dictStyle), name, theme);
         if (node.textContent !== text) node.textContent = text;
     }
     applyCustomCSS();
@@ -9716,6 +9716,26 @@ function __fushiRefreshDictTheme() {
         }
     }
 }
+// 每本词典一个专属类名，挂在它的 [data-dictionary] 容器上，并折进词典样式的作用域前缀。
+// 浏览器跳过无关规则靠的是「祖先里有没有这个类名 / id / 属性名」，不看属性值；弹窗里每个
+// 节点都在某个 data-dictionary 里，只写 [data-dictionary="甲"] 时，甲的每条规则都要在
+// 乙、丙……的全部节点上逐个试配（38 本词典、3 万节点实测试配约 1800 万次）。带上类名后
+// 别的词典的规则一步就排除。:where() 不计特异度，层叠结果与原前缀相同。
+const __fushiDictScopeClasses = new Map();
+function __fushiDictScopeClass(dictName) {
+    let name = __fushiDictScopeClasses.get(dictName);
+    if (name === undefined) {
+        name = `fushi-dict-scope-${__fushiDictScopeClasses.size + 1}`;
+        __fushiDictScopeClasses.set(dictName, name);
+    }
+    return name;
+}
+function __fushiHostedDictCss(css, dictName, theme) {
+    return hostedDictCss(css, dictName, theme, dictName === null
+        ? undefined
+        : `[data-dictionary="${dictName}"]:where(.${__fushiDictScopeClass(dictName)})`);
+}
+
 function __fushiDictStyleParent() {
     return window.__fushiRoot || document.head || document.body;
 }
@@ -9954,6 +9974,7 @@ function createGlossarySection(dictName, contents, dictIdx, entryIdx, totalDicts
     
     const dictWrapper = document.createElement('div');
     dictWrapper.setAttribute('data-dictionary', dictName);
+    dictWrapper.classList.add(__fushiDictScopeClass(dictName));
     const compactCss = window.compactGlossaries ? `
         ul[data-sc-content="glossary"],
         ol[data-sc-content="glossary"],
@@ -9989,7 +10010,7 @@ function createGlossarySection(dictName, contents, dictIdx, entryIdx, totalDicts
     `.trim();
     const base = styleText;
     if (dictStyle) {
-        styleText += '\n' + hostedDictCss(stripDictCssRemoteRefs(dictStyle), dictName, __dictSandboxHostTheme());
+        styleText += '\n' + __fushiHostedDictCss(stripDictCssRemoteRefs(dictStyle), dictName, __dictSandboxHostTheme());
     }
     ensureDictionaryStyle(dictName, styleText);
     __fushiDictStyleSources.set(__fushiDictStyleNodes.get(dictName), { base, dictStyle });
@@ -10155,6 +10176,7 @@ function buildEntryElement(entry, idx, maximumDictionaryBlocks = Infinity) {
             entryIdx: idx,
             nextDictionaryIndex: dictionaryBlockLimit,
         };
+        body.__fushiExpectedCards = dictNames.length;
     }
 
     return entryDiv;
@@ -10338,19 +10360,17 @@ function appendNextDeferredGlossaryBlock(entryDiv) {
     // BUG-1727：body 已被 masonry 接管（dataset.masonryCols 在）时，既有卡片全是绝对定位、
     // body 高度被钉死——此刻 append 的静态流卡片会从 body 顶部铺开，压在旧卡片上，直到全部
     // 词典块建完 _firePopupRendered 才重排（--dict-columns>=2 且词典>=2 时整个渲染期卡片叠成
-    // 一团）。先把新卡片藏成 absolute+hidden（不进流、不可见），交给下面合帧的 layoutMasonry
+    // 一团）。先把新卡片藏好（不进流、不可见）并写好列宽，交给下面合帧的 layoutMasonry
     // 统一定位并恢复可见——中间帧彻底消失。
     if (state.body.dataset.masonryCols) {
-        section.style.visibility = 'hidden';
-        section.style.position = 'absolute';
-        section.style.left = '0';
-        section.style.top = '0';
+        __fushiPrestageMasonryItem(section, state.body);
     }
     state.body.appendChild(section);
     postProcessRuby(section);
     state.nextDictionaryIndex++;
     if (state.nextDictionaryIndex >= state.dictNames.length) {
         delete entryDiv.__fushiDeferredGlossaryState;
+        delete state.body.__fushiExpectedCards;
     }
     // BUG-1727：每追加一块就合帧重排（masonryRaf 去重，同帧多次调用只跑一次 layoutMasonry），
     // 不再等全部建完——新卡片在下一帧就落到自己的列位并可见。只标脏本词条的 body：
@@ -11088,7 +11108,7 @@ function applyCustomCSS() {
             if (node.raw === desired[i].raw && node.theme === theme) continue;
             node.raw = desired[i].raw;
             node.theme = theme;
-            node.style.textContent = hostedDictCss(node.raw, desired[i].dictName, theme);
+            node.style.textContent = __fushiHostedDictCss(node.raw, desired[i].dictName, theme);
         }
         return;
     }
@@ -11100,7 +11120,7 @@ function applyCustomCSS() {
     __fushiCustomCssNodes = desired.map((d) => {
         const style = document.createElement('style');
         style.className = 'fushi-custom-css';
-        style.textContent = hostedDictCss(d.raw, d.dictName, theme);
+        style.textContent = __fushiHostedDictCss(d.raw, d.dictName, theme);
         parent.appendChild(style);
         return { key: d.key, raw: d.raw, style: style, theme };
     });
@@ -11643,7 +11663,7 @@ function resetMasonryBody(body) {
         item.style.top = '';
         item.style.width = '';
         item.style.marginTop = '';
-        item.style.visibility = ''; // BUG-1727：清增量预藏，回落 CSS 流布局时卡片必须可见
+        __fushiSetMasonryItemHidden(item, false); // BUG-1727：清增量预藏，回落 CSS 流布局时卡片必须可见
         delete item.dataset.masonryCol;
     });
 }
@@ -11665,6 +11685,54 @@ function setStyleIfChanged(el, prop, value) {
 // body.__fushiKeepColumns：高度变了也不换列（从粘顶标题开合过，见 __fushiToggleStuckDictionary）。
 // 最近一次真实量到的词典义项容器宽度（相 1），供被跳过渲染的词条预写列宽。
 let __fushiMasonryBodyWidth = 0;
+
+// 还没摆过位的卡片先藏起来。用 clip-path 而不是 visibility：visibility 是继承属性，藏一次、
+// 显一次各让整张卡片的全部后代重算一遍样式（一本大词典一张卡就有上万节点）；clip-path 不
+// 继承，只动卡片自己，同样不绘制、不接收点击。
+function __fushiSetMasonryItemHidden(item, hidden) {
+    setStyleIfChanged(item, 'clipPath', hidden ? 'inset(100%)' : '');
+}
+
+// 该词条铺几列：封顶到它的词典本数。尾批还没建完时按最终本数算，先到的卡片从一开始就在
+// 最终列宽上，不会先占满整行、下一块到了再缩窄重排。
+function masonryColumnCount(body, itemCount, configured) {
+    return Math.min(configured, Math.max(itemCount, body.__fushiExpectedCards || 0));
+}
+
+function masonryColumnWidth(bodyWidth, cols, gap) {
+    return (bodyWidth - (cols - 1) * gap) / cols;
+}
+
+// 尾批往已铺好的 body 里追加卡片：藏好、脱离文档流，并直接写上最终列宽。不写宽度的绝对
+// 定位卡片要先按「内容自适应」把整棵子树量一遍，layoutMasonry 给出列宽后再排第二遍。
+function __fushiPrestageMasonryItem(item, body) {
+    __fushiSetMasonryItemHidden(item, true);
+    item.style.position = 'absolute';
+    item.style.left = '0';
+    item.style.top = '0';
+    if (__fushiMasonryBodyWidth > 0) {
+        const cols = masonryColumnCount(body, body.children.length + 1, dictColumns());
+        item.style.marginTop = '0';
+        item.style.width = `${masonryColumnWidth(__fushiMasonryBodyWidth, cols, masonryGap())}px`;
+    }
+}
+// 首词条还有后续词典块时，首帧就进 masonry，不先按 CSS grid 排一遍再整体切换。
+function __fushiEnterMasonryForFirstPaint(body) {
+    if (body && masonrySupported()) layoutMasonry([body]);
+}
+
+// 卡片脱离文档流并落到列宽上。
+function writeMasonryBox(body, items, columnWidth) {
+    setStyleIfChanged(body, 'position', 'relative');
+    setStyleIfChanged(body, 'display', 'block');
+    const width = `${columnWidth}px`;
+    items.forEach(item => {
+        if (item.style.position !== 'absolute') item.style.position = 'absolute';
+        setStyleIfChanged(item, 'marginTop', '0');
+        setStyleIfChanged(item, 'width', width);
+    });
+}
+
 function layoutMasonry(targetBodies) {
     const configured = dictColumns();
     const gap = masonryGap();
@@ -11677,7 +11745,7 @@ function layoutMasonry(targetBodies) {
         // __fushiOnLazyEntryVisibility 随后只剩量高与摆位。
         if (__fushiBodyRenderSkipped(body)) {
             if (configured > 1 && items.length > 0) {
-                presize.push({ body, items, cols: Math.min(configured, items.length) });
+                presize.push({ body, items, cols: masonryColumnCount(body, items.length, configured) });
             }
             return;
         }
@@ -11692,29 +11760,38 @@ function layoutMasonry(targetBodies) {
         // 没有卡片的列。cols 每 body 独立计算（不同词条词典数不同）；masonry 仍绝对定位、按
         // 最短列打包。cols=1 时 columnWidth=整宽、单卡摆在 (0,0) 即满宽（取代旧「单卡回落
         // 半宽 grid」——grid 用全局 --dict-columns 无法感知本词条只有 1 本词典）。
-        const cols = Math.min(configured, items.length);
+        const cols = masonryColumnCount(body, items.length, configured);
         plans.push({ body, items, cols, columnWidth: 0, itemHeights: null });
     });
     if (plans.length === 0 && presize.length === 0) return;
 
+    // 相 0（写）：还没进 masonry 的 body 先按上次量到的容器宽落好最终布局。直接去读宽度会让
+    // 新内容先以 CSS grid 完整算一遍样式和排版，相 2 切成绝对定位后再全部重来。各词条同构
+    // 同宽，猜中时相 2 什么也不改；猜错（弹窗刚改过尺寸）由相 1 的实测值改正。
+    if (__fushiMasonryBodyWidth > 0) {
+        plans.forEach(({ body, items, cols }) => {
+            if (body.dataset.masonryCols) return;
+            writeMasonryBox(body, items, masonryColumnWidth(__fushiMasonryBodyWidth, cols, gap));
+        });
+    }
     // 相 1（读）：所有 body 的可用宽度一次读完。body 从 grid 切到 block 不改变其宽度
-    //（都是撑满父容器的块级盒），故可先读后写。
+    //（都是撑满父容器的块级盒），故不必先写后读。
     plans.forEach(plan => {
-        plan.columnWidth = (plan.body.clientWidth - (plan.cols - 1) * gap) / plan.cols;
+        plan.columnWidth = masonryColumnWidth(plan.body.clientWidth, plan.cols, gap);
         __fushiMasonryBodyWidth = plan.body.clientWidth;
     });
     // 被跳过渲染的 body 与已渲染的 body 同宽（同一容器下的同构词条），用最近一次真实量到
     // 的宽度；一次都没量过（首屏全被跳过，不会发生）就不预写，留给可见时整铺。
     if (__fushiMasonryBodyWidth > 0) {
         presize.forEach(({ body, items, cols }) => {
-            const width = `${(__fushiMasonryBodyWidth - (cols - 1) * gap) / cols}px`;
+            const width = `${masonryColumnWidth(__fushiMasonryBodyWidth, cols, gap)}px`;
             setStyleIfChanged(body, 'position', 'relative');
             setStyleIfChanged(body, 'display', 'block');
             items.forEach(item => {
                 // 还没摆过位的卡片先藏起来（同 BUG-1727 增量预藏）：可见时相 4 摆位并恢复，
                 // 绝不露出叠在 (0,0) 的一帧。
                 if (item.dataset.masonryCol === undefined) {
-                    item.style.visibility = 'hidden';
+                    __fushiSetMasonryItemHidden(item, true);
                     setStyleIfChanged(item, 'left', '0');
                     setStyleIfChanged(item, 'top', '0');
                 }
@@ -11727,16 +11804,7 @@ function layoutMasonry(targetBodies) {
     if (plans.length === 0) return;
     // 相 2（写）：定位与列宽。宽度决定高度，必须在量高之前落下；位置（left / top）不影响
     // 高度，留到相 4。
-    plans.forEach(({ body, items, columnWidth }) => {
-        setStyleIfChanged(body, 'position', 'relative');
-        setStyleIfChanged(body, 'display', 'block');
-        const width = `${columnWidth}px`;
-        items.forEach(item => {
-            if (item.style.position !== 'absolute') item.style.position = 'absolute';
-            setStyleIfChanged(item, 'marginTop', '0');
-            setStyleIfChanged(item, 'width', width);
-        });
-    });
+    plans.forEach(({ body, items, columnWidth }) => writeMasonryBox(body, items, columnWidth));
     // 相 3（读）：按目标列宽回流后一次量完全部卡片高度——整轮唯一一次因写而起的强制布局。
     plans.forEach(plan => {
         plan.itemHeights = plan.items.map(item => item.offsetHeight);
@@ -11769,7 +11837,7 @@ function layoutMasonry(targetBodies) {
             }
             setStyleIfChanged(item, 'left', `${c * (columnWidth + gap)}px`);
             setStyleIfChanged(item, 'top', `${heights[c]}px`);
-            item.style.visibility = ''; // BUG-1727：增量预藏的卡片定位完成即恢复可见
+            __fushiSetMasonryItemHidden(item, false); // BUG-1727：增量预藏的卡片定位完成即恢复可见
             item.__fushiMasonryHeight = itemHeights[index]; // 供 ResizeObserver 判「真变了没」
             const rowGap = item.open === false ? masonryCollapsedRowGap() : gap;
             heights[c] += itemHeights[index] + rowGap;
@@ -11835,13 +11903,14 @@ function __fushiMarkLazyEntry(entryEl) {
 //     只作用于从没进过视口的部分。
 //   · 只标已有元素、绝不插包装：插包装会让词典 CSS 的 `>` / `+` / `:first-child` 失配，
 //     包进行内元素还会改变断行。「文字 + <br>」平铺的正文因此不切（整块渲染）。
-//   · `li` 永不标；词典样式 / 用户 CSS / 正文内联样式里出现 counter 或 list-item（隐式
-//     列表计数器）的整张卡不切。
+//   · `li` 永不标；词典样式 / 用户 CSS / 正文内联样式里出现 counter 的整张卡不切；出现
+//     list-item（隐式列表计数器）时，<ol> 里面不自成列表的段不切。
 const LAZY_GLOSSARY_MIN_CHARS = 300;    // 正文不到这个量的卡片不切（切了也省不了什么）
 const LAZY_CHUNK_SPLIT_CHARS = 2400;    // 子树比这大就继续往里切
 const LAZY_CHUNK_MIN_CHARS = 30;        // 比这小的块不值得单独成段
 const LAZY_CHUNK_TAGS = new Set(['DIV', 'P', 'TABLE', 'SECTION', 'ARTICLE', 'UL', 'OL', 'DL', 'BLOCKQUOTE', 'DETAILS']);
-const LAZY_COUNTER_PATTERN = /counter|list-item/;
+const LAZY_COUNTER_PATTERN = /counter/;
+const LAZY_LIST_ITEM_PATTERN = /list-item/;
 
 // 只在 Blink（WebView2 / Android WebView / Chrome 扩展）上切块。WebKit（iOS / macOS
 // WKWebView，Mac 实测 macOS 27.2）在元素摘掉 content-visibility 后不重建渲染对象：containment
@@ -11857,11 +11926,11 @@ const __fushiLazyChunksSupported = __fushiLazyEntriesSupported && (() => {
     }
 })();
 
-function __fushiDictCssUsesCounters(dictName) {
+function __fushiDictCssMatches(dictName, pattern) {
     const custom = window.customDictCSS && typeof window.customDictCSS === 'object'
         ? window.customDictCSS[dictName] : '';
     return [window.dictionaryStyles?.[dictName], window.globalDictCSS, custom]
-        .some(css => typeof css === 'string' && LAZY_COUNTER_PATTERN.test(css));
+        .some(css => typeof css === 'string' && pattern.test(css));
 }
 
 // 段回到普通渲染：摘类名与预估高度、卸监听。浏览器判定它将要可见时（预渲染区）与空闲
@@ -11888,9 +11957,15 @@ function __fushiChunkLongGlossary(root, dictName) {
     // 历史页回退要按真实高度恢复滚动位，同 lazyTailEntries 的约定：这次渲染全量排版。
     if (window.__fushiPendingScrollTop > 0) return;
     if (root.textContent.length < LAZY_GLOSSARY_MIN_CHARS) return;
-    if (__fushiDictCssUsesCounters(dictName)) return;
-    if (typeof root.querySelector === 'function'
-        && root.querySelector('[style*="counter"], [style*="list-item"]')) return;
+    if (__fushiDictCssMatches(dictName, LAZY_COUNTER_PATTERN)) return;
+    const hasInline = (text) => typeof root.querySelector === 'function'
+        && !!root.querySelector(`[style*="${text}"]`);
+    if (hasInline('counter')) return;
+    // `display: list-item` 的元素会占用外层 <ol> 的编号，段被跳过时后面的编号就少算一格。
+    // 只有 <ol> 里面、且不自成一个列表的段有这个问题；别处（最常见的是折叠箭头
+    // summary{display:list-item}）照切。
+    const listItemsCount = __fushiDictCssMatches(dictName, LAZY_LIST_ITEM_PATTERN)
+        || hasInline('list-item');
     // 预估高度只求量级对：未渲染的段按「字数 / 每行字数 × 行高」占位，渲染过一次后
     // `auto` 记住真实高度。宽度取最近一次量到的词典容器宽度（不读几何，不强制排版）。
     const zoom = __fushiDocumentZoom();
@@ -11899,23 +11974,35 @@ function __fushiChunkLongGlossary(root, dictName) {
     const columnWidth = bodyWidth / Math.max(1, dictColumns());
     const fontPx = 16;
     const charsPerLine = Math.max(8, Math.floor(columnWidth / fontPx));
-    const walk = (node) => {
+    const walk = (node, insideOl) => {
         for (const child of node.children) {
             const chars = (child.textContent || '').length;
             if (chars === 0) continue;
+            const tag = child.tagName;
+            const childInsideOl = tag === 'OL' || (insideOl && tag !== 'UL');
             if (chars > LAZY_CHUNK_SPLIT_CHARS && child.children.length > 0) {
-                walk(child);
+                walk(child, childInsideOl);
                 continue;
             }
-            if (chars < LAZY_CHUNK_MIN_CHARS || !LAZY_CHUNK_TAGS.has(child.tagName)) continue;
+            if (chars < LAZY_CHUNK_MIN_CHARS) continue;
+            if (listItemsCount && insideOl && tag !== 'UL' && tag !== 'OL') {
+                walk(child, childInsideOl);
+                continue;
+            }
+            // 不少 MDX 词典全用 <span> 搭结构，样式里再设成块级。建 DOM 时还不知道它最终是
+            // 不是块级：行内元素上 content-visibility 不起作用，标了也无害，所以标上之后还要
+            // 继续往里找真正的块。
+            const span = tag === 'SPAN';
+            if (!span && !LAZY_CHUNK_TAGS.has(tag)) continue;
             const lines = Math.ceil(chars / charsPerLine);
             child.classList.add('fushi-lazy-chunk');
             child.style.containIntrinsicSize = `auto ${Math.round(lines * fontPx * 1.8)}px`;
             child.__fushiRenderSkipped = true;
             child.addEventListener('contentvisibilityautostatechange', __fushiOnLazyChunkVisibility);
+            if (span) walk(child, childInsideOl);
         }
     };
-    walk(root);
+    walk(root, false);
 }
 
 function __fushiUnlazyEntry(entryEl) {
@@ -11977,7 +12064,9 @@ function __fushiWarmLazyContent(generation) {
             // 进过预渲染区的段已在事件里回到普通渲染，剩下的都是从没渲染过的。
             const chunk = root.querySelector('.fushi-lazy-chunk');
             if (!chunk) return;
+            // 字数已含里面嵌着的段，一次放开；逐层放开等于同一段内容重排好几遍。
             budget -= (chunk.textContent || '').length;
+            chunk.querySelectorAll('.fushi-lazy-chunk').forEach(__fushiReleaseLazyChunk);
             __fushiReleaseLazyChunk(chunk);
         }
         schedule(step);
@@ -12751,6 +12840,7 @@ window.renderPopup = function() {
     window._renderedGlossaryCounts = [entries[0].glossaries.length];
     window._entryDomIndex = [entryDomIndex[0]];
     if (window.__fushiPopupDebug) { console.log('[popup-perf] renderPopup first-entry: ' + (performance.now() - t0).toFixed(1) + 'ms entries=' + entries.length); }
+    __fushiEnterMasonryForFirstPaint(firstEntry?.__fushiDeferredGlossaryState?.body);
     _firePopupRendered(true);
     _emitPopupRenderPerf('first-entry-dom', t0, entries.length);
 
