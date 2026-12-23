@@ -4,6 +4,8 @@ import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/shaped_lookup_text_test_helpers.dart';
+
 /// ASS 高级特效守卫：`\t` 通用动画（颜色/透明度插值）、卡拉 OK `\k`/`\kf` 逐字变色、
 /// `\fsp` 字间距、`\frx` 3D 旋转、样式表 Angle/ScaleX/Y/Spacing/SecondaryColour。
 const String _kAssHead = r'''
@@ -45,9 +47,8 @@ Future<VideoPlayerController> _pump(
   return c;
 }
 
-Text _fill(WidgetTester tester, String ch) => tester
-    .widgetList<Text>(find.text(ch))
-    .firstWhere((Text t) => t.style?.foreground == null);
+TextStyle _fillStyle(WidgetTester tester, String ch) =>
+    shapedGraphemeStyle(tester, ch);
 
 void main() {
   test(r'parser: \t transitions / \fsp / karaoke / style extras captured', () {
@@ -74,12 +75,12 @@ void main() {
     );
     final VideoPlayerController c = await _pump(tester, cues, 500);
     // t=500 → p=0.5 → alpha 从 1 → 0 的中点。
-    expect(_fill(tester, 'あ').style!.color!.a, closeTo(0.5, 0.05));
+    expect(_fillStyle(tester, 'あ').color!.a, closeTo(0.5, 0.05));
     // t=1500（窗口后）→ 全透明。
     c.debugSetPositionForTesting(1500);
     c.debugUpdateCueForPosition(1500);
     await tester.pump();
-    expect(_fill(tester, 'あ').style!.color!.a, closeTo(0.0, 0.01));
+    expect(_fillStyle(tester, 'あ').color!.a, closeTo(0.0, 0.01));
   });
 
   testWidgets(r'\t colour animation reaches target', (
@@ -90,12 +91,12 @@ void main() {
     );
     final VideoPlayerController c = await _pump(tester, cues, 0);
     // 起点红（BGR 0000FF）。
-    expect(_fill(tester, 'あ').style!.color!.toARGB32(), 0xFFFF0000);
+    expect(_fillStyle(tester, 'あ').color!.toARGB32(), 0xFFFF0000);
     c.debugSetPositionForTesting(1200);
     c.debugUpdateCueForPosition(1200);
     await tester.pump();
     // 窗口结束 → 蓝（BGR FF0000）。
-    expect(_fill(tester, 'あ').style!.color!.toARGB32(), 0xFF0000FF);
+    expect(_fillStyle(tester, 'あ').color!.toARGB32(), 0xFF0000FF);
   });
 
   testWidgets(r'\k karaoke: syllable lights up at its start time', (
@@ -106,12 +107,12 @@ void main() {
     );
     final VideoPlayerController c = await _pump(tester, cues, 100);
     // t=100ms：音节1（0-500ms）已点亮=主色白；音节2（500ms 起）未到=副色红。
-    expect(_fill(tester, 'あ').style!.color!.toARGB32(), 0xFFFFFFFF);
-    expect(_fill(tester, 'い').style!.color!.toARGB32(), 0xFFFF0000);
+    expect(_fillStyle(tester, 'あ').color!.toARGB32(), 0xFFFFFFFF);
+    expect(_fillStyle(tester, 'い').color!.toARGB32(), 0xFFFF0000);
     c.debugSetPositionForTesting(600);
     c.debugUpdateCueForPosition(600);
     await tester.pump();
-    expect(_fill(tester, 'い').style!.color!.toARGB32(), 0xFFFFFFFF);
+    expect(_fillStyle(tester, 'い').color!.toARGB32(), 0xFFFFFFFF);
   });
 
   testWidgets(r'\kf karaoke: gradual sweep approximated as colour lerp', (
@@ -122,7 +123,7 @@ void main() {
     );
     await _pump(tester, cues, 500);
     // 音节窗口 0-1000ms 中点：红(副)→白(主) 的中间色。
-    final Color mid = _fill(tester, 'あ').style!.color!;
+    final Color mid = _fillStyle(tester, 'あ').color!;
     expect(mid.r, closeTo(1.0, 0.05));
     expect(mid.g, greaterThan(0.3));
     expect(mid.g, lessThan(0.7));
@@ -135,7 +136,7 @@ void main() {
       r'Dialogue: 0,0:00:00.00,0:00:02.00,K,,0,0,0,,{\fsp10}あ',
     );
     await _pump(tester, cues, 100);
-    final double? ls = _fill(tester, 'あ').style!.letterSpacing;
+    final double? ls = _fillStyle(tester, 'あ').letterSpacing;
     // 600(测试视口高)/1080 × 10 ≈ 5.56；只断言按比例缩放后为正且 < 10。
     expect(ls, isNotNull);
     expect(ls!, greaterThan(0));

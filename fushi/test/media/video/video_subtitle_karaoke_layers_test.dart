@@ -104,7 +104,7 @@ void main() {
     final List<Element> fills = find
         .byWidgetPredicate(
           (Widget w) =>
-              w is Text && w.data == 'め' && w.style?.foreground == null,
+              w is Text && w.data == 'めいっぱい' && w.style?.foreground == null,
         )
         .evaluate()
         .toList();

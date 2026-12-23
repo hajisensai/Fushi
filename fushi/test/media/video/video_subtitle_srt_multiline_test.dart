@@ -4,6 +4,8 @@ import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/shaped_lookup_text_test_helpers.dart';
+
 /// #2312：双语 SRT / VTT（原文一行 + 译文一行）在屏上并成一排。
 ///
 /// 根因：srt / vtt 解析器把时间行之后的多行文本 `join(' ')`，渲染层只认
@@ -49,12 +51,8 @@ Future<void> _mount(
   await tester.pump();
 }
 
-Rect _fillRect(WidgetTester tester, String ch) {
-  final Finder fill = find.byWidgetPredicate(
-    (Widget w) => w is Text && w.data == ch && w.style?.foreground == null,
-  );
-  return tester.getRect(fill.first);
-}
+Rect _fillRect(WidgetTester tester, String ch) =>
+    shapedGraphemeRect(tester, ch);
 
 void main() {
   test('SRT 解析：多行 cue 记录换行下标，plainText 仍以空格连接', () {

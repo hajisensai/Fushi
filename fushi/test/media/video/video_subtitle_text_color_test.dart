@@ -7,6 +7,8 @@ import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
 import 'package:fushi/src/media/video/video_subtitle_style.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/shaped_lookup_text_test_helpers.dart';
+
 /// TODO-1326（用户报「字幕没办法改颜色·加一下」）：给视频字幕**文字颜色**加自定义
 /// 设置。模型层（[VideoSubtitleStyle.textColor] 字段 + encode/decode/copyWith）早已就位，
 /// 缺的是设置入口 + overlay 真正应用用户色。本文件锁定三件事：
@@ -63,13 +65,9 @@ VideoPlayerController _stubWithCues(List<AudioCue> cues) {
   return c;
 }
 
-/// 读某字符 stroke+fill 双层里的**填充层**（`foreground == null`）；描边层是
-/// `foreground != null`（[buildSubtitleStrokePaint] 的画笔）。与 markup_test 同款读法。
-Text _fillText(WidgetTester tester, String char) {
-  return tester
-      .widgetList<Text>(find.text(char))
-      .firstWhere((Text t) => t.style?.foreground == null);
-}
+/// 读某字符 stroke+fill 双层里的**填充层**有效 [TextStyle]。
+TextStyle _fillStyle(WidgetTester tester, String char) =>
+    shapedGraphemeStyle(tester, char);
 
 void main() {
   testWidgets(
@@ -92,7 +90,7 @@ void main() {
       );
       await tester.pump();
       expect(
-        _fillText(tester, 'A').style?.color,
+        _fillStyle(tester, 'A').color,
         userColor,
         reason: '统一外观下正文填充色应为用户选的字幕文字颜色',
       );
@@ -124,7 +122,7 @@ void main() {
       );
       await tester.pump();
       expect(
-        _fillText(tester, 'A').style?.color,
+        _fillStyle(tester, 'A').color,
         userColor,
         reason: 'respect 开但 ASS 无主色时应回退用户文字颜色（不冲突、不吞掉用户设置）',
       );
@@ -156,7 +154,7 @@ void main() {
       );
       await tester.pump();
       expect(
-        _fillText(tester, '歌').style?.color,
+        _fillStyle(tester, '歌').color,
         userColor,
         reason: '开关文案明示「关闭则一律使用你的外观设置」，行内 \\c 不得穿透',
       );
@@ -210,7 +208,7 @@ void main() {
       await tester.pump();
       // ASS 是 &HBBGGRR：&H0000FF& = 红。
       expect(
-        _fillText(tester, '歌').style?.color,
+        _fillStyle(tester, '歌').color,
         const Color(0xFFFF0000),
         reason: '开关打开时 ASS 主色必须优先，修复不得反向破坏尊重路径',
       );
@@ -320,14 +318,11 @@ void main() {
           );
           await tester.pump();
           expect(
-            _fillText(tester, '字').style?.color,
+            _fillStyle(tester, '字').color,
             kDefaultSubtitleTextColor,
             reason: '未指定文字色的字幕填充必须是固定白，不得取主题 onSurface',
           );
-          expect(
-            _fillText(tester, '无').style?.color,
-            kDefaultSubtitleTextColor,
-          );
+          expect(_fillStyle(tester, '无').color, kDefaultSubtitleTextColor);
         });
       }
     }

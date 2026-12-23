@@ -9,6 +9,8 @@ import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/shaped_lookup_text_test_helpers.dart';
+
 // 与反馈截图同结构：Default 底部样式，两条同起止时间的事件用 \pos 分别放在 y=900（上）
 // 与 y=1020（下），文件序是「上面那行先写」。
 const String _kPosPair = r'''
@@ -144,8 +146,8 @@ void main() {
 
   testWidgets('纯字幕模式：\\pos 排成上下的同时间戳两行保持作者的上下次序', (WidgetTester tester) async {
     await _pumpPlain(tester, _kPosPair, 148000);
-    final double upperTop = tester.getRect(find.text('羽').first).top;
-    final double lowerTop = tester.getRect(find.text('鳥').first).top;
+    final double upperTop = shapedGraphemeRect(tester, '羽').top;
+    final double lowerTop = shapedGraphemeRect(tester, '鳥').top;
     expect(
       upperTop,
       lessThan(lowerTop),
@@ -159,8 +161,8 @@ void main() {
     WidgetTester tester,
   ) async {
     await _pumpPlain(tester, _kPlainPair, 2000);
-    final double firstTop = tester.getRect(find.text('羽').first).top;
-    final double secondTop = tester.getRect(find.text('鳥').first).top;
+    final double firstTop = shapedGraphemeRect(tester, '羽').top;
+    final double secondTop = shapedGraphemeRect(tester, '鳥').top;
     expect(firstTop, greaterThan(secondTop));
   });
 }

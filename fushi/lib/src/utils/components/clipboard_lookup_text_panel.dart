@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/rendering.dart' show RenderStack;
+import 'package:flutter/rendering.dart'
+    show MatrixUtils, RenderParagraph, RenderStack;
 import 'package:flutter/services.dart';
 import 'package:fushi/src/lookup/latin_word_lookup.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -8,6 +9,7 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/misc/lookup_input_limits.dart';
 import 'package:fushi/src/utils/components/fushi_scrollbar.dart';
 import 'package:fushi/src/utils/content_text_direction.dart';
+import 'package:fushi/src/utils/shaped_lookup_text.dart';
 
 /// 查词弹窗 headword 的字号，单位逻辑像素。
 ///
@@ -329,8 +331,10 @@ class SourceLookupTextPanel extends StatefulWidget {
 
 class _SourceLookupTextPanelState extends State<SourceLookupTextPanel> {
   int? _lastShiftHoverIndex;
-  final GlobalKey _selectedGlyphKey = GlobalKey();
+  final GlobalKey _paragraphKey = GlobalKey();
   bool _revealPending = true;
+  List<GraphemeUtf16Range> _lastRanges = const <GraphemeUtf16Range>[];
+  String _lastCappedText = '';
 
   @override
   void didUpdateWidget(SourceLookupTextPanel oldWidget) {
@@ -351,18 +355,42 @@ class _SourceLookupTextPanelState extends State<SourceLookupTextPanel> {
 
   void _revealSelectedGlyph() {
     if (!mounted || !widget.revealHighlight) return;
-    final BuildContext? selected = _selectedGlyphKey.currentContext;
-    if (selected == null) return;
-    final RenderObject? render = selected.findRenderObject();
-    final ScrollableState? scrollable = Scrollable.maybeOf(selected);
+    final int selectedIndex =
+        widget.highlight?.start ?? widget.initialCharIndex;
+    if (selectedIndex < 0 || selectedIndex >= _lastRanges.length) return;
+    final BuildContext? paragraphContext = _paragraphKey.currentContext;
+    if (paragraphContext == null) return;
+    final RenderParagraph? paragraph = findDescendantRenderParagraph(
+      paragraphContext.findRenderObject(),
+    );
+    final ScrollableState? scrollable = Scrollable.maybeOf(paragraphContext);
     final RenderObject? viewport = scrollable?.context.findRenderObject();
-    if (render is! RenderBox || viewport is! RenderBox) return;
-    final Offset top = render.localToGlobal(Offset.zero, ancestor: viewport);
-    if (top.dy >= 0 && top.dy + render.size.height <= viewport.size.height) {
+    if (paragraph == null ||
+        !paragraph.attached ||
+        !paragraph.hasSize ||
+        viewport is! RenderBox) {
+      return;
+    }
+    final GraphemeUtf16Range range = _lastRanges[selectedIndex];
+    final Rect localRect = paragraphRangeLocalRect(
+      paragraph,
+      range.start,
+      range.end,
+    );
+    if (localRect.isEmpty) return;
+    final Rect inViewport = MatrixUtils.transformRect(
+      paragraph.getTransformTo(viewport),
+      localRect,
+    );
+    if (inViewport.top >= 0 && inViewport.bottom <= viewport.size.height) {
       return;
     }
     // Reveal only this source viewport, never the definition or its host.
-    scrollable!.position.ensureVisible(render, alignment: 0.5);
+    final ScrollPosition position = scrollable!.position;
+    final double target =
+        (position.pixels + inViewport.center.dy - viewport.size.height / 2)
+            .clamp(position.minScrollExtent, position.maxScrollExtent);
+    position.jumpTo(target);
   }
 
   @override
@@ -379,106 +407,110 @@ class _SourceLookupTextPanelState extends State<SourceLookupTextPanel> {
         (_) => _revealSelectedGlyph(),
       );
     }
-    final int selectedIndex =
-        widget.highlight?.start ?? widget.initialCharIndex;
     final ThemeData theme = Theme.of(context);
-    // BUG-442：逐字符建一个可点 widget 塞进 Wrap，节点数 = 码点数。超长剪贴板
-    // 文本（成千上万码点）会在构建期产出巨量 widget → 主 isolate OOM / 引擎崩溃。
-    // 硬兜底：只渲染前 kMaxLookupInputChars 个可点字符（上游通常已截断，这里是
-    // 即便上游漏截断也永不爆的最后防线）。截断后的文本同时作为 _lookupAt 的后缀真值。
+    // BUG-442 / BUG-6391：仍按 kMaxLookupInputChars 截断字素簇（与后缀真值同一上限），
+    // 并整段交给单一 `Text.rich` 塑形（不再逐字建 widget 塞进 Wrap）：阿拉伯 / 波斯文
+    // 保持连写、成对标点镜像与 UAX#9 换行重排，同时彻底消除逐字千级 widget 节点开销。
     final List<String> chars = sourceLookupStripGraphemes(trimmed);
-    // 每个字符是独立可点 span，逐字保持原有点击/Shift 悬停查词行为。
+    final String cappedText = chars.join();
+    final List<GraphemeUtf16Range> ranges = cappedText == _lastCappedText
+        ? _lastRanges
+        : graphemeUtf16Ranges(cappedText);
+    _lastCappedText = cappedText;
+    _lastRanges = ranges;
+
+    final TextDirection textDirection = contentTextDirection(cappedText);
     final TextStyle charStyle = _dictionaryHeadwordTextStyle(
       context,
     ).copyWith(color: theme.colorScheme.onSurface, height: 1.5);
     // 命中高亮底色与弹窗 WebView 内的命中同一口径：M3E 下是 popup.css
     // `html.fushi-m3e` 段的 primaryContainer，否则是 `--fushi-primary-highlight`
-    // （`popup_theme_css.dart` 的 `cssRgba035(scheme.primary)`）。源文本条与弹窗
-    // 卡片是同一次查词的两个可见面，底色不同会让用户以为是两种不同的标记。
+    // （`popup_theme_css.dart` 的 `cssRgba035(scheme.primary)`）。
     final bool tonalHighlight = SourceLookupTextPanel.tonalHighlightOf(context);
     final Color highlightColor = tonalHighlight
         ? theme.colorScheme.primaryContainer
         : theme.colorScheme.primary.withValues(alpha: 0.35);
-    final Radius highlightCorner = tonalHighlight
-        ? const Radius.circular(10)
-        : FushiDesignTokens.of(context).radii.chipCorner;
-    final TextStyle litStyle = tonalHighlight
-        ? charStyle.copyWith(color: theme.colorScheme.onPrimaryContainer)
-        : charStyle;
-    // 逐字给底框而不是一个整块 Rect：本条是 Wrap，命中段跨行时整块 Rect 画不出来，
-    // 逐字底框天然在换行处断开、各行各自贴合。spacing:0 使同一行内的相邻底框严丝
-    // 合缝，视觉上仍是一个连续的框。
+    final double highlightCornerRadius = tonalHighlight
+        ? 10.0
+        : FushiDesignTokens.of(context).radii.chipCorner.x;
+
     final SourceLookupHighlight? highlight = widget.highlight;
-    final int highlightStart = highlight?.start ?? -1;
-    final int highlightEnd = highlight == null
-        ? -1
-        : highlight.start + highlight.length;
-    // 左对齐并占满可用宽度：剪贴板文本条挂在 home_dictionary_page 的 Column 下，
-    // Column 默认 crossAxisAlignment.center 会把收缩到内容宽度的本条居中。
-    // Align(topLeft) 在父级宽度有界时撑满该宽度并把内容钉左上角，宽度无界时
-    // （如直接放进只给 left/top 的 Positioned）安全回退到内容宽度，不强行要求
-    // 无限宽度。对齐由本组件决定，不依赖父级的 crossAxisAlignment。
-    //
-    // 逐字的排布方向取自内容而不是界面（BUG-6191）：阿拉伯语界面下的英文 / 日文
-    // 从左往右排、钉左上角；希伯来 / 阿拉伯文从右往左排、钉右上角。对齐与命中底框
-    // 的圆角都写成 start / end，跟着所在方向走。
+    final bool validHighlight =
+        highlight != null &&
+        highlight.length > 0 &&
+        highlight.start >= 0 &&
+        highlight.start < ranges.length;
+    ShapedParagraphHighlightSpec? highlightSpec;
+    int hlUtf16Start = 0;
+    int hlUtf16End = 0;
+    if (validHighlight) {
+      final int lastGrapheme = (highlight.start + highlight.length - 1).clamp(
+        highlight.start,
+        ranges.length - 1,
+      );
+      hlUtf16Start = ranges[highlight.start].start;
+      hlUtf16End = ranges[lastGrapheme].end;
+      highlightSpec = ShapedParagraphHighlightSpec(
+        utf16Start: hlUtf16Start,
+        utf16End: hlUtf16End,
+        color: highlightColor,
+        textDirection: textDirection,
+        cornerRadius: highlightCornerRadius,
+      );
+    }
+
+    Widget textWidget = tonalHighlight && highlightSpec != null
+        ? Text.rich(
+            TextSpan(
+              children: <InlineSpan>[
+                if (hlUtf16Start > 0)
+                  TextSpan(text: cappedText.substring(0, hlUtf16Start)),
+                TextSpan(
+                  text: cappedText.substring(hlUtf16Start, hlUtf16End),
+                  style: TextStyle(color: theme.colorScheme.onPrimaryContainer),
+                ),
+                if (hlUtf16End < cappedText.length)
+                  TextSpan(text: cappedText.substring(hlUtf16End)),
+              ],
+            ),
+            key: _paragraphKey,
+            style: charStyle,
+            textAlign: TextAlign.start,
+            textDirection: textDirection,
+          )
+        : Text(
+            cappedText,
+            key: _paragraphKey,
+            style: charStyle,
+            textAlign: TextAlign.start,
+            textDirection: textDirection,
+          );
+    if (highlightSpec != null) {
+      textWidget = ShapedParagraphDecoration(
+        highlight: highlightSpec,
+        child: textWidget,
+      );
+    }
+
+    // 占满父级宽度并按内容方向对齐（BUG-175 / BUG-6191）：LTR 内容钉左上角，
+    // RTL 内容钉右上角，不继承界面方向，也不受父级 Column 默认居中影响。
     return ContentDirectionality(
-      text: widget.text,
+      text: cappedText,
       child: Align(
         alignment: AlignmentDirectional.topStart,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-          child: ContentDirectionWrap(
-            runSpacing: 2,
-            texts: chars,
-            children: <Widget>[
-              for (int i = 0; i < chars.length; i++)
-                Builder(
-                  key: widget.revealHighlight && i == selectedIndex
-                      ? _selectedGlyphKey
-                      : null,
-                  builder: (BuildContext charContext) {
-                    final bool lit = i >= highlightStart && i < highlightEnd;
-                    final Widget glyph = Text(
-                      chars[i],
-                      style: lit ? litStyle : charStyle,
-                    );
-                    return MouseRegion(
-                      cursor: SystemMouseCursors.click,
-                      onHover: (_) =>
-                          _handleShiftHover(i, context, charContext),
-                      onExit: (_) {
-                        if (_lastShiftHoverIndex == i) {
-                          _lastShiftHoverIndex = null;
-                        }
-                      },
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () => _lookupAt(i, context, charContext),
-                        child: lit
-                            ? DecoratedBox(
-                                decoration: BoxDecoration(
-                                  color: highlightColor,
-                                  // 只有命中段的两端收圆角，中间各字保持直角，拼起来
-                                  // 才是一个整词框而不是一串独立药丸。
-                                  borderRadius:
-                                      BorderRadiusDirectional.horizontal(
-                                        start: i == highlightStart
-                                            ? highlightCorner
-                                            : Radius.zero,
-                                        end: i == highlightEnd - 1
-                                            ? highlightCorner
-                                            : Radius.zero,
-                                      ),
-                                ),
-                                child: glyph,
-                              )
-                            : glyph,
-                      ),
-                    );
-                  },
-                ),
-            ],
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            onHover: (PointerHoverEvent event) =>
+                _handleShiftHover(event.position, context),
+            onExit: (_) => _lastShiftHoverIndex = null,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapUp: (TapUpDetails details) =>
+                  _handleTapAt(details.globalPosition, context),
+              child: textWidget,
+            ),
           ),
         ),
       ),
@@ -497,26 +529,58 @@ class _SourceLookupTextPanelState extends State<SourceLookupTextPanel> {
     return base.copyWith(fontSize: kPopupHeadwordFontSize * safeScale);
   }
 
-  void _handleShiftHover(
-    int index,
-    BuildContext panelContext,
-    BuildContext charContext,
+  ({int index, RenderParagraph paragraph, Rect localRect})? _hitAt(
+    Offset globalPosition,
   ) {
+    final BuildContext? paragraphContext = _paragraphKey.currentContext;
+    if (paragraphContext == null || _lastRanges.isEmpty) return null;
+    final RenderParagraph? paragraph = findDescendantRenderParagraph(
+      paragraphContext.findRenderObject(),
+    );
+    if (paragraph == null || !paragraph.attached || !paragraph.hasSize) {
+      return null;
+    }
+    final Offset localPoint = paragraph.globalToLocal(globalPosition);
+    final List<Rect> rects = paragraphGraphemeLocalRects(
+      paragraph,
+      _lastRanges,
+    );
+    final int hit = resolveGraphemeRectHit(rects, localPoint);
+    if (hit < 0) return null;
+    return (index: hit, paragraph: paragraph, localRect: rects[hit]);
+  }
+
+  void _handleTapAt(Offset globalPosition, BuildContext panelContext) {
+    final ({int index, RenderParagraph paragraph, Rect localRect})? hit =
+        _hitAt(globalPosition);
+    if (hit == null) return;
+    _lookupAt(hit.index, panelContext, hit.paragraph, hit.localRect);
+  }
+
+  void _handleShiftHover(Offset globalPosition, BuildContext panelContext) {
     if (!HardwareKeyboard.instance.isShiftPressed) {
       _lastShiftHoverIndex = null;
       return;
     }
-    if (_lastShiftHoverIndex == index) return;
-    _lastShiftHoverIndex = index;
-    _lookupAt(index, panelContext, charContext);
+    final ({int index, RenderParagraph paragraph, Rect localRect})? hit =
+        _hitAt(globalPosition);
+    if (hit == null) {
+      _lastShiftHoverIndex = null;
+      return;
+    }
+    if (_lastShiftHoverIndex == hit.index) return;
+    _lastShiftHoverIndex = hit.index;
+    _lookupAt(hit.index, panelContext, hit.paragraph, hit.localRect);
   }
 
   void _lookupAt(
     int index,
     BuildContext panelContext,
-    BuildContext charContext,
+    RenderParagraph paragraph,
+    Rect charLocalRect,
   ) {
-    // 英文等拉丁文：点单词里任一字母都从词首起查，高亮锚点随之落在词首。
+    // 空格分词语言（拉丁 / 阿拉伯 / 波斯 / 希伯来 / 西里尔 / 希腊等）：点单词里任一
+    // 字母都从词首起查，高亮锚点随之落在词首。
     final ({String suffix, int start})? scan = sourceLookupSuffixAt(
       widget.text,
       index,
@@ -524,30 +588,33 @@ class _SourceLookupTextPanelState extends State<SourceLookupTextPanel> {
     if (scan == null) return;
     widget.onLookup(
       scan.suffix,
-      _localRectOf(panelContext, charContext),
+      _reportedRectOf(panelContext, paragraph, charLocalRect),
       scan.start,
     );
   }
 
-  Rect _localRectOf(BuildContext panelContext, BuildContext charContext) {
-    final RenderObject? child = charContext.findRenderObject();
-    if (child is! RenderBox || !child.hasSize) return Rect.zero;
-    // TODO-617：globalCoordinates 时回报**屏幕（global）坐标**——两角各过 localToGlobal
-    // （位置与尺寸同被祖先变换缩放，等同 focus_geometry.globalRectOfBox），供首页根 Overlay
-    // 弹窗按真实屏幕空间定位。两角法而非 `localToGlobal(zero) & size`：缩放下后者把缩放后的
-    // 位置配未缩放局部尺寸会错。
+  Rect _reportedRectOf(
+    BuildContext panelContext,
+    RenderParagraph paragraph,
+    Rect charLocalRect,
+  ) {
+    // TODO-617：globalCoordinates 时回报**屏幕（global）坐标**（含祖先变换缩放），
+    // 供首页根 Overlay 弹窗按真实屏幕空间定位。
     if (widget.globalCoordinates) {
-      return Rect.fromPoints(
-        child.localToGlobal(Offset.zero),
-        child.localToGlobal(child.size.bottomRight(Offset.zero)),
+      return MatrixUtils.transformRect(
+        paragraph.getTransformTo(null),
+        charLocalRect,
       );
     }
     final RenderObject? panel =
         widget.coordinateSpaceKey?.currentContext?.findRenderObject() ??
-        charContext.findAncestorRenderObjectOfType<RenderStack>() ??
+        _paragraphKey.currentContext
+            ?.findAncestorRenderObjectOfType<RenderStack>() ??
         panelContext.findRenderObject();
     if (panel is! RenderBox) return Rect.zero;
-    final Offset global = child.localToGlobal(Offset.zero);
-    return panel.globalToLocal(global) & child.size;
+    return MatrixUtils.transformRect(
+      paragraph.getTransformTo(panel),
+      charLocalRect,
+    );
   }
 }

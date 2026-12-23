@@ -3,6 +3,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/subtitle_transcript_text.dart';
+import 'package:fushi/src/utils/shaped_lookup_text.dart';
 
 void main() {
   test('shared suffix preserves grapheme positions and Latin word starts', () {
@@ -120,9 +121,11 @@ void main() {
     await tester.pumpWidget(app((start: 5, count: 2)));
     expect(find.byKey(highlight), findsOneWidget);
     expect(tester.getRect(find.byKey(paragraph)), before);
-    final CustomPaint paint = tester.widget<CustomPaint>(find.byKey(highlight));
-    expect(paint.painter, isNotNull);
-    expect(paint.foregroundPainter, isNull);
+    final ShapedParagraphDecoration decoration = tester
+        .widget<ShapedParagraphDecoration>(find.byKey(highlight));
+    expect(decoration.highlight, isNotNull);
+    expect(decoration.highlight!.utf16Start, 5);
+    expect(decoration.highlight!.utf16End, 7);
 
     // Hit testing still resolves the tapped glyph through the highlight layer.
     final RenderParagraph render = tester.renderObject<RenderParagraph>(
@@ -171,14 +174,28 @@ void main() {
       return parts;
     }
 
+    ShapedParagraphCaretSpec? caretSpec() {
+      final Finder finder = find.byType(ShapedParagraphDecoration);
+      if (finder.evaluate().isEmpty) return null;
+      return tester.widget<ShapedParagraphDecoration>(finder).caret;
+    }
+
     await pumpCaret(null);
     expect(spans(), <String>['😀日本語'], reason: 'No caret without focus');
+    expect(caretSpec(), isNull);
 
+    // BUG-6391：光标走 ShapedParagraphDecoration 在字形下绘底块，不劈断 TextSpan。
     await pumpCaret(2);
-    expect(spans(), <String>['😀日', '本', '語']);
+    expect(spans(), <String>['😀日本語']);
+    expect(caretSpec(), isNotNull);
+    expect(caretSpec()!.utf16Start, 3);
+    expect(caretSpec()!.utf16End, 4);
 
     await pumpCaret(99);
-    expect(spans(), <String>['😀日本', '語', '']);
+    expect(spans(), <String>['😀日本語']);
+    expect(caretSpec(), isNotNull);
+    expect(caretSpec()!.utf16Start, 4);
+    expect(caretSpec()!.utf16End, 5);
   });
 
   testWidgets('a controlled caret leaves movement to its owner and looks up '
@@ -229,13 +246,16 @@ void main() {
       LogicalKeyboardKey.end,
     ]);
     expect(lookups, <int>[1], reason: 'Enter looks up at the owner caret');
-    final List<String> parts = <String>[];
-    tester.widget<RichText>(find.byKey(paragraph)).text.visitChildren((
-      InlineSpan span,
-    ) {
-      if (span is TextSpan && span.text != null) parts.add(span.text!);
-      return true;
-    });
-    expect(parts, <String>['日', '本', '語'], reason: 'Caret stays at 1');
+    final ShapedParagraphDecoration decoration = tester
+        .widget<ShapedParagraphDecoration>(
+          find.byType(ShapedParagraphDecoration),
+        );
+    expect(decoration.caret, isNotNull);
+    expect(decoration.caret!.utf16Start, 1, reason: 'Caret stays at 1');
+    expect(decoration.caret!.utf16End, 2, reason: 'Caret stays at 1');
+    expect(
+      tester.widget<RichText>(find.byKey(paragraph)).text.toPlainText(),
+      '日本語',
+    );
   });
 }

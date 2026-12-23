@@ -8,6 +8,9 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/misc/lookup_input_limits.dart';
+import 'package:fushi/src/utils/shaped_lookup_text.dart';
+
+import '../helpers/shaped_lookup_text_test_helpers.dart';
 
 void main() {
   Widget buildSubject({
@@ -30,20 +33,22 @@ void main() {
     );
   }
 
-  /// 本条内画在某个字底下的高亮框（条外的 Material chrome 也有 DecoratedBox，
-  /// 必须先限定在本条子树里再往上找祖先）。
-  Finder highlightBoxOf(String char) => find.ancestor(
-    of: find.text(char),
-    matching: find.descendant(
-      of: find.byType(SourceLookupTextPanel),
-      matching: find.byType(DecoratedBox),
-    ),
-  );
-
-  Finder allHighlightBoxes() => find.descendant(
-    of: find.byType(SourceLookupTextPanel),
-    matching: find.byType(DecoratedBox),
-  );
+  /// 面板内当前生效的高亮装饰渲染对象（无高亮时 null）。
+  RenderShapedParagraphDecoration? highlightDecorationOf(WidgetTester tester) {
+    for (final Element e
+        in find
+            .descendant(
+              of: find.byType(SourceLookupTextPanel),
+              matching: find.byType(ShapedParagraphDecoration),
+            )
+            .evaluate()) {
+      final RenderObject? ro = e.renderObject;
+      if (ro is RenderShapedParagraphDecoration && ro.highlight != null) {
+        return ro;
+      }
+    }
+    return null;
+  }
 
   testWidgets('tapping a character looks up the suffix from that character', (
     WidgetTester tester,
@@ -61,7 +66,13 @@ void main() {
       ),
     );
 
-    await tester.tap(find.text('う'));
+    await tester.tapAt(
+      shapedGraphemeCenter(
+        tester,
+        'う',
+        within: find.byType(SourceLookupTextPanel),
+      ),
+    );
 
     expect(query, 'うえおか');
     expect(rect, isNotNull);
@@ -86,7 +97,13 @@ void main() {
       ),
     );
 
-    await tester.tap(find.text('r'));
+    await tester.tapAt(
+      shapedGraphemeCenter(
+        tester,
+        'r',
+        within: find.byType(SourceLookupTextPanel),
+      ),
+    );
 
     expect(query, 'world');
     expect(anchor, 6);
@@ -108,13 +125,18 @@ void main() {
       ),
     );
 
+    final Offset target = shapedGraphemeCenter(
+      tester,
+      'う',
+      within: find.byType(SourceLookupTextPanel),
+    );
     await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
     final TestGesture mouse = await tester.createGesture(
       kind: PointerDeviceKind.mouse,
     );
-    await mouse.addPointer(location: tester.getCenter(find.text('う')));
+    await mouse.addPointer(location: target);
     await tester.pump();
-    await mouse.moveTo(tester.getCenter(find.text('う')));
+    await mouse.moveTo(target);
     await tester.pump();
     await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
     await mouse.removePointer();
@@ -150,7 +172,13 @@ void main() {
       ),
     );
 
-    await tester.tap(find.text('a'));
+    await tester.tapAt(
+      shapedGraphemeCenter(
+        tester,
+        'a',
+        within: find.byType(SourceLookupTextPanel),
+      ),
+    );
 
     expect(rect, isNotNull);
     expect(rect!.left, greaterThanOrEqualTo(40));
@@ -202,7 +230,13 @@ void main() {
     expect(find.textContaining('Clipboard'), findsNothing);
     expect(find.textContaining('剪贴板'), findsNothing);
 
-    await tester.tap(find.text('え'));
+    await tester.tapAt(
+      shapedGraphemeCenter(
+        tester,
+        'え',
+        within: find.byType(SourceLookupTextPanel),
+      ),
+    );
 
     expect(query, 'えおか');
   });
@@ -291,7 +325,11 @@ void main() {
     expect(panelWidth, equals(screenWidth));
 
     // 左对齐：第一个字符紧贴 16px 左内边距，不被居中推到屏幕中间。
-    final double firstCharLeft = tester.getTopLeft(find.text('あ')).dx;
+    final double firstCharLeft = shapedGraphemeRect(
+      tester,
+      'あ',
+      within: find.byType(SourceLookupTextPanel),
+    ).left;
     expect(firstCharLeft, lessThan(screenWidth / 4));
 
     // Align 把内容钉在行首上角；日文内容从左往右，行首就是左（BUG-6191：写成
@@ -307,14 +345,23 @@ void main() {
     expect(align.alignment, AlignmentDirectional.topStart);
     expect(
       align.alignment.resolve(
-        Directionality.of(tester.element(find.text('あ'))),
+        Directionality.of(
+          tester.element(
+            find
+                .descendant(
+                  of: find.byType(SourceLookupTextPanel),
+                  matching: find.byType(Text),
+                )
+                .first,
+          ),
+        ),
       ),
       Alignment.topLeft,
     );
   });
 
-  // BUG-442：超长剪贴板文本逐字符建可点 widget 会把主 isolate 撑爆。面板必须对
-  // 渲染字符数硬截断到 kMaxLookupInputChars（即便上游漏截断，渲染层永不爆）。
+  // BUG-442 / BUG-6391：超长剪贴板文本不仅截断到 kMaxLookupInputChars，而且只建
+  // 单一整段塑形 Text.rich 与单一 GestureDetector，彻底消除千级逐字 widget 膨胀。
   testWidgets('caps rendered characters to kMaxLookupInputChars (BUG-442)', (
     WidgetTester tester,
   ) async {
@@ -325,13 +372,15 @@ void main() {
     );
     await tester.pump();
 
-    // 不抛异常（pumpWidget 已经过）且可点字符数被钳到上限。
-    final int gestureCount = find.byType(GestureDetector).evaluate().length;
-    expect(gestureCount, lessThanOrEqualTo(kMaxLookupInputChars));
+    expect(find.byType(GestureDetector), findsOneWidget);
+    final String rendered = findRenderParagraphs(
+      tester,
+      within: find.byType(SourceLookupTextPanel),
+    ).single.text.toPlainText(includeSemanticsLabels: false);
     expect(
-      gestureCount,
+      rendered.characters.length,
       kMaxLookupInputChars,
-      reason: '超过上限的输入应渲染恰好 kMaxLookupInputChars 个可点字符',
+      reason: '超过上限的输入应截断渲染恰好 kMaxLookupInputChars 个字素簇',
     );
     expect(tester.takeException(), isNull);
   });
@@ -355,10 +404,13 @@ void main() {
     );
     await tester.pump();
 
-    final Finder visibleChars = find.text('あ');
-    expect(visibleChars, findsWidgets);
+    final Offset firstCenter = shapedGraphemeCenter(
+      tester,
+      'あ',
+      within: find.byType(SourceLookupTextPanel),
+    );
     // 第一个字符总在视口内，点它取整段后缀（= 截断后的全部可点字符）。
-    await tester.tap(visibleChars.first, warnIfMissed: false);
+    await tester.tapAt(firstCenter);
 
     expect(query, isNotNull);
     expect(
@@ -383,11 +435,14 @@ void main() {
       ),
     );
 
-    expect(allHighlightBoxes(), findsNWidgets(2), reason: '只框住命中的两个字');
-    expect(highlightBoxOf('言'), findsOneWidget);
-    expect(highlightBoxOf('い'), findsOneWidget);
-    expect(highlightBoxOf('と'), findsNothing, reason: '命中段之前的字不该被框');
-    expect(highlightBoxOf('つ'), findsNothing, reason: '命中段之后的字不该被框');
+    final RenderShapedParagraphDecoration? deco = highlightDecorationOf(tester);
+    expect(deco, isNotNull);
+    final ShapedParagraphHighlightSpec spec = deco!.highlight!;
+    expect('と言いつつ'.substring(spec.utf16Start, spec.utf16End), '言い');
+    final List<ParagraphHighlightShape> shapes = deco.resolveHighlightShapes(
+      spec,
+    );
+    expect(shapes, hasLength(1));
   });
 
   testWidgets('no highlight parameter leaves the strip completely unboxed', (
@@ -397,7 +452,7 @@ void main() {
       buildSubject(text: 'と言いつつ', onLookup: (_, __, ___) {}),
     );
 
-    expect(allHighlightBoxes(), findsNothing);
+    expect(highlightDecorationOf(tester), isNull);
   });
 
   // 非 M3E 口径（Apple 主题，查词卡不挂 `html.fushi-m3e`）：命中高亮与卡内
@@ -431,34 +486,20 @@ void main() {
         ),
       );
 
-      BoxDecoration decorationOf(String char) =>
-          tester.widget<DecoratedBox>(highlightBoxOf(char)).decoration
-              as BoxDecoration;
-
+      final RenderShapedParagraphDecoration deco = highlightDecorationOf(
+        tester,
+      )!;
+      final ShapedParagraphHighlightSpec spec = deco.highlight!;
       // 与 WebView 卡片内的 `--fushi-primary-highlight` 同色
       // （popup_theme_css.dart 的 cssRgba035(scheme.primary)）。
-      expect(
-        decorationOf('あ').color,
-        theme.colorScheme.primary.withValues(alpha: 0.35),
-      );
+      expect(spec.color, theme.colorScheme.primary.withValues(alpha: 0.35));
 
       const Radius corner = Radius.circular(FushiRadii.chipValue);
-      // 圆角写成 start / end（BUG-6191），日文内容从左往右：按 LTR 解析成物理角。
-      final BorderRadius first = decorationOf(
-        'あ',
-      ).borderRadius!.resolve(TextDirection.ltr);
-      final BorderRadius middle = decorationOf(
-        'い',
-      ).borderRadius!.resolve(TextDirection.ltr);
-      final BorderRadius last = decorationOf(
-        'う',
-      ).borderRadius!.resolve(TextDirection.ltr);
-      expect(first.topLeft, corner);
-      expect(first.topRight, Radius.zero, reason: '首字右侧要与下一个字严丝合缝');
-      expect(middle.topLeft, Radius.zero);
-      expect(middle.topRight, Radius.zero, reason: '中间的字两侧都不能收圆角');
-      expect(last.topLeft, Radius.zero);
-      expect(last.topRight, corner);
+      final ParagraphHighlightShape shape = deco
+          .resolveHighlightShapes(spec)
+          .single;
+      expect(shape.radius.topLeft, corner);
+      expect(shape.radius.topRight, corner);
     },
   );
 
@@ -474,15 +515,15 @@ void main() {
         ),
       );
 
-      expect(allHighlightBoxes(), findsNWidgets(1));
-      final BorderRadius radius =
-          (tester.widget<DecoratedBox>(highlightBoxOf('い')).decoration
-                  as BoxDecoration)
-              .borderRadius!
-              .resolve(TextDirection.ltr);
+      final RenderShapedParagraphDecoration deco = highlightDecorationOf(
+        tester,
+      )!;
+      final ParagraphHighlightShape shape = deco
+          .resolveHighlightShapes(deco.highlight)
+          .single;
       const Radius corner = Radius.circular(FushiRadii.chipValue);
-      expect(radius.topLeft, corner);
-      expect(radius.topRight, corner);
+      expect(shape.radius.topLeft, corner);
+      expect(shape.radius.topRight, corner);
     },
   );
 
@@ -508,19 +549,19 @@ void main() {
           ),
         ),
       );
-      final BoxDecoration first =
-          tester.widget<DecoratedBox>(highlightBoxOf('あ')).decoration
-              as BoxDecoration;
-      expect(first.color, theme.colorScheme.primaryContainer);
+      final RenderShapedParagraphDecoration deco = highlightDecorationOf(
+        tester,
+      )!;
+      expect(deco.highlight!.color, theme.colorScheme.primaryContainer);
       expect(
-        first.borderRadius!.resolve(TextDirection.ltr).topLeft,
+        deco.resolveHighlightShapes(deco.highlight).single.radius.topLeft,
         const Radius.circular(10),
       );
     },
   );
 
-  // BUG-6191：逐字 Wrap 的排布方向取自内容，不继承界面方向。阿拉伯语界面下的
-  // 英文 / 日文照样从左往右；希伯来文在任何界面下都从右往左。
+  // BUG-6191 / BUG-6391：整段塑形文本的方向与对齐取自内容，不继承界面方向。阿拉伯语界面下的
+  // 英文 / 日文照样从左往右；希伯来文 / 波斯文在任何界面下都从右往左。
   for (final TextDirection ui in TextDirection.values) {
     testWidgets('glyph order follows the content, not the ${ui.name} UI', (
       WidgetTester tester,
@@ -542,12 +583,11 @@ void main() {
         );
       }
 
-      double x(String ch) => tester.getCenter(find.text(ch)).dx;
-      BorderRadius radiusOf(String ch) =>
-          ((tester.widget<DecoratedBox>(highlightBoxOf(ch)).decoration
-                      as BoxDecoration)
-                  .borderRadius!)
-              .resolve(Directionality.of(tester.element(find.text(ch))));
+      double x(String ch) => shapedGraphemeCenter(
+        tester,
+        ch,
+        within: find.byType(SourceLookupTextPanel),
+      ).dx;
 
       await pump(
         'ABC',
@@ -555,11 +595,12 @@ void main() {
       );
       expect(x('A'), lessThan(x('B')));
       expect(x('B'), lessThan(x('C')));
-      // LTR 内容钉在左上角，首字的圆角在物理左边。
+      // LTR 内容钉在左上角，高亮规格方向为 LTR。
       expect(x('A'), lessThan(400));
-      expect(radiusOf('A').topLeft, isNot(Radius.zero));
-      expect(radiusOf('A').topRight, Radius.zero);
-      expect(radiusOf('C').topRight, isNot(Radius.zero));
+      expect(
+        highlightDecorationOf(tester)!.highlight!.textDirection,
+        TextDirection.ltr,
+      );
 
       await pump('日本語');
       expect(x('日'), lessThan(x('本')));
@@ -571,11 +612,12 @@ void main() {
       );
       expect(x('א'), greaterThan(x('ב')));
       expect(x('ב'), greaterThan(x('ג')));
-      // RTL 内容钉在右上角，首字的圆角在物理右边。
+      // RTL 内容钉在右上角，高亮规格方向为 RTL。
       expect(x('א'), greaterThan(400));
-      expect(radiusOf('א').topRight, isNot(Radius.zero));
-      expect(radiusOf('א').topLeft, Radius.zero);
-      expect(radiusOf('ג').topLeft, isNot(Radius.zero));
+      expect(
+        highlightDecorationOf(tester)!.highlight!.textDirection,
+        TextDirection.rtl,
+      );
     });
   }
 
@@ -592,7 +634,7 @@ void main() {
     );
 
     expect(tester.takeException(), isNull);
-    expect(allHighlightBoxes(), findsNothing);
+    expect(highlightDecorationOf(tester), isNull);
   });
 
   group('SourceLookupScan.fromSuffix（后缀 → 查询串 + 高亮锚）', () {

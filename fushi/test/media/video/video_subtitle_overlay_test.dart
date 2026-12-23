@@ -6,6 +6,8 @@ import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
 import 'package:fushi/src/media/video/video_subtitle_style.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/shaped_lookup_text_test_helpers.dart';
+
 AudioCue _cue(String text) {
   return AudioCue()
     ..bookKey = 'b'
@@ -386,8 +388,8 @@ void main() {
       tester,
       VideoSubtitleOverlay(controller: c, blurEnabled: false),
     );
-    // 默认统一外观：每字单层 Text（Niratan 软投影）。
-    expect(find.text('テ'), findsOneWidget);
+    // 默认统一外观：单层整行塑形 Text（Niratan 软投影）。
+    expect(find.text('テスト'), findsOneWidget);
     expect(find.byType(ImageFiltered), findsNothing);
   });
 
@@ -469,9 +471,7 @@ void main() {
       final VideoSubtitleHitTester ht = VideoSubtitleHitTester();
       await _pump(tester, VideoSubtitleOverlay(controller: c, hitTester: ht));
 
-      final Offset center = tester.getCenter(
-        find.text('ス').first,
-      ); // grapheme 1
+      final Offset center = shapedGraphemeCenter(tester, 'ス'); // grapheme 1
       final SubtitleCharHit? hit = ht.hitTest(center);
       expect(hit, isNotNull);
       expect(hit!.sentence, 'テスト');
@@ -497,7 +497,7 @@ void main() {
         VideoSubtitleOverlay(controller: c, hitTester: ht, blurEnabled: true),
       );
 
-      final Offset center = tester.getCenter(find.text('ス').first);
+      final Offset center = shapedGraphemeCenter(tester, 'ス');
       expect(ht.hitTest(center), isNull);
     });
 
@@ -564,7 +564,7 @@ void main() {
           },
         ),
       );
-      await tester.tapAt(tester.getCenter(find.text('ス').first)); // grapheme 1
+      await tester.tapAt(shapedGraphemeCenter(tester, 'ス')); // grapheme 1
       await tester.pump();
       expect(tappedSentence, 'テスト');
       expect(tappedIndex, 1);

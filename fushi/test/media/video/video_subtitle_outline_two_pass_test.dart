@@ -1,12 +1,13 @@
-// BUG-2541：尊重 .ass 时描边曾逐字 Stack(描边, 填充)——后一个字的描边画在前一个字的
-// 填充之上，斜体 / 紧排时黑描边啃进前字的白填充，笔画看着变粗；重叠量随字号 / 亚像素
-// 位置变，于是「字重随窗口大小变」。libass 先合成整行描边位图再叠整行填充位图。
-// 另：缩放后描边宽曾夹 [0.5, 24]，小窗口里细描边被下限截断、相对字身越缩越粗。
-import 'package:material_ui/material_ui.dart';
+// BUG-2541 / BUG-6391：尊重 .ass 时描边与填充分成整行两遍——底层整行塑形描边，
+// 上层整行塑形填充（描边不啃相邻字填充，且阿拉伯 / 波斯连写轮廓保持连续）。
+// 另：缩放后描边宽不再被 0.5 下限截断。
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../helpers/shaped_lookup_text_test_helpers.dart';
 
 const String _kHead = r'''
 [Script Info]
@@ -55,7 +56,7 @@ Future<void> _pump(
 }
 
 void main() {
-  testWidgets('带描边的行：所有描边层先于所有填充层（整行两遍，描边不压相邻字填充）', (
+  testWidgets('带描边的行：整行描边层先于整行填充层（两遍几何同构，描边不压相邻字填充）', (
     WidgetTester tester,
   ) async {
     await _pump(
@@ -69,36 +70,25 @@ void main() {
             matching: find.byType(Text),
           ),
         )
-        .where((Text t) => t.data != null && 'abc'.contains(t.data!))
+        .where((Text t) => (t.data ?? t.textSpan?.toPlainText()) == 'abc')
         .toList();
-    expect(texts, hasLength(6), reason: '3 字 × (描边 + 填充)');
+    expect(texts, hasLength(2), reason: '整行描边遍 + 整行填充遍各一');
     final List<bool> isStroke = texts
         .map((Text t) => t.style?.foreground != null)
         .toList();
-    expect(isStroke, <bool>[
-      true,
-      true,
-      true,
-      false,
-      false,
-      false,
-    ], reason: '树序 = 绘制序：整行描边在下、整行填充在上');
+    expect(isStroke, <bool>[true, false], reason: '树序 = 绘制序：整行描边在下、整行填充在上');
     // 两遍几何同构：同一字的描边 / 填充矩形重合。
-    final Rect strokeRect = tester.getRect(
-      find
-          .byWidgetPredicate(
-            (Widget w) =>
-                w is Text && w.data == 'b' && w.style?.foreground != null,
-          )
-          .first,
+    final Rect strokeRect = shapedGraphemeRect(
+      tester,
+      'b',
+      within: find.byType(VideoSubtitleOverlay),
+      strokePass: true,
     );
-    final Rect fillRect = tester.getRect(
-      find
-          .byWidgetPredicate(
-            (Widget w) =>
-                w is Text && w.data == 'b' && w.style?.foreground == null,
-          )
-          .first,
+    final Rect fillRect = shapedGraphemeRect(
+      tester,
+      'b',
+      within: find.byType(VideoSubtitleOverlay),
+      strokePass: false,
     );
     expect(fillRect, strokeRect);
   });

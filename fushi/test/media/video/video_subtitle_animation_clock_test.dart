@@ -4,6 +4,8 @@ import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_overlay.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/shaped_lookup_text_test_helpers.dart';
+
 /// c32 gap-vidmisc-2：ASS 动画（`\fad` / `\t` / `\move` / 卡拉 OK）在场时，逐帧 ticker
 /// 只在字幕时钟变了时重建字幕层；暂停（时钟不动）时不再按屏幕刷新率整层重建。
 ///
@@ -25,9 +27,14 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 List<AudioCue> _parse(String dialogue) =>
     AssParser.parseString(content: '$_kAssHead$dialogue\n', bookKey: 'clk');
 
-Text _fill(WidgetTester tester, String ch) => tester
-    .widgetList<Text>(find.text(ch))
-    .firstWhere((Text t) => t.style?.foreground == null);
+RichText _fillWidget(WidgetTester tester, String ch) {
+  final Element? el = findShapedRichTextElement(tester, ch);
+  expect(el, isNotNull, reason: '未找到包含「$ch」的填充段落');
+  return el!.widget as RichText;
+}
+
+TextStyle _fillStyle(WidgetTester tester, String ch) =>
+    shapedGraphemeStyle(tester, ch);
 
 Future<VideoPlayerController> _pump(
   WidgetTester tester,
@@ -58,12 +65,12 @@ void main() {
       r'Dialogue: 0,0:00:00.00,0:00:02.00,K,,0,0,0,,{\k50}あ{\k50}い',
     );
     await _pump(tester, cues, 600);
-    final Text before = _fill(tester, 'い');
+    final RichText before = _fillWidget(tester, 'い');
     for (int i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 8));
     }
     expect(
-      identical(_fill(tester, 'い'), before),
+      identical(_fillWidget(tester, 'い'), before),
       isTrue,
       reason: '时钟没变，字幕层不该被 ticker 逐帧重建',
     );
@@ -74,15 +81,15 @@ void main() {
       r'Dialogue: 0,0:00:00.00,0:00:02.00,K,,0,0,0,,{\t(0,1000,\1a&HFF&)}あ',
     );
     final VideoPlayerController c = await _pump(tester, cues, 500);
-    final Text before = _fill(tester, 'あ');
-    expect(before.style!.color!.a, closeTo(0.5, 0.05));
+    final RichText before = _fillWidget(tester, 'あ');
+    expect(_fillStyle(tester, 'あ').color!.a, closeTo(0.5, 0.05));
 
     // 只动时钟、不发通知：靠 ticker 发现时钟变了而重建。
     c.debugSetPositionForTesting(750);
     await tester.pump(const Duration(milliseconds: 8));
-    final Text after = _fill(tester, 'あ');
+    final RichText after = _fillWidget(tester, 'あ');
     expect(identical(after, before), isFalse);
-    expect(after.style!.color!.a, closeTo(0.25, 0.05));
+    expect(_fillStyle(tester, 'あ').color!.a, closeTo(0.25, 0.05));
   });
 
   testWidgets(r'时钟不动但调轴变了：ticker 照样重建（调轴是动画时间输入的一部分）', (
@@ -92,10 +99,10 @@ void main() {
       r'Dialogue: 0,0:00:00.00,0:00:02.00,K,,0,0,0,,{\t(0,1000,\1a&HFF&)}あ',
     );
     final VideoPlayerController c = await _pump(tester, cues, 500);
-    expect(_fill(tester, 'あ').style!.color!.a, closeTo(0.5, 0.05));
+    expect(_fillStyle(tester, 'あ').color!.a, closeTo(0.5, 0.05));
     c.debugSetDelayMsForTesting(250, positionMs: 500);
     await tester.pump(const Duration(milliseconds: 8));
     // 字幕晚 250 ms → 等效位置 250 ms → p=0.25 → alpha 0.75。
-    expect(_fill(tester, 'あ').style!.color!.a, closeTo(0.75, 0.05));
+    expect(_fillStyle(tester, 'あ').color!.a, closeTo(0.75, 0.05));
   });
 }
