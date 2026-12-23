@@ -30,6 +30,8 @@ import 'package:fushi/src/pages/implementations/home_dashboard_page.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart'
     show homeShellTabNotifier, HomeTab;
 import 'package:fushi/src/pages/implementations/home_srs_panel.dart';
+import 'package:fushi/src/pages/implementations/home_widget_frame.dart'
+    show HomeWidgetFrame;
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_deck_list_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart';
@@ -371,6 +373,15 @@ void main() {
       await tester.pumpWidget(app(dashboard(), apple: apple));
       await settle(tester);
       expect(panel, findsOneWidget);
+      // 维护者 2026-12-24 拍板：复习卡保留主题色铺底。
+      expect(
+        tester
+            .widget<HomeWidgetFrame>(
+              find.byKey(const ValueKey<String>('home-srs-panel')),
+            )
+            .tinted,
+        isTrue,
+      );
       await unmount(tester);
     });
 

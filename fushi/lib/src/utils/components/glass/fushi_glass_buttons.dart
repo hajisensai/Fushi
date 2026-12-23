@@ -491,7 +491,8 @@ Widget _glassButton(
         horizontal: plain
             ? metrics.plainHorizontalPadding
             : metrics.horizontalPadding,
-        vertical: compact ? 1.5 * macScale : 3,
+        // 高度只是下限：大字号 / 折行时按钮长高，字与边之间留住这点距离。
+        vertical: height / 12,
       );
   final Size? minimumSize = style?.minimumSize?.resolve(resolveStates);
   final Size? fixedSize = style?.fixedSize?.resolve(resolveStates);

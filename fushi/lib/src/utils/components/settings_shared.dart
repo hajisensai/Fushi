@@ -28,6 +28,7 @@ import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
     show showFushiTextInputDialog;
 import 'package:fushi/src/utils/misc/decimal_input.dart';
 import 'package:fushi/src/utils/components/fushi_pill_segmented_button.dart';
+import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/settings_section_anchor.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart'
     show settingsGlassDetailHorizontalInset;
