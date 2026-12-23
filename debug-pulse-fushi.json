@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-23T21:55:03Z",
+ "generatedAt": "2026-12-23T22:07:23Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "d0668e7b6dc4d94420ee575162da1a793717e110",
-  "seq": 39135
+  "sha": "29b8feae916500b97c2b384219d3ec75535455c1",
+  "seq": 39143
  },
  "builds": [
   {
@@ -149,7 +149,33 @@
    }
   }
  ],
- "pending": null,
+ "pending": {
+  "headSha": "29b8feae916500b97c2b384219d3ec75535455c1",
+  "headSeq": 39143,
+  "prs": [
+   5528
+  ],
+  "direct": [],
+  "truncated": false,
+  "platforms": {
+   "android": {
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51448931616"
+   },
+   "windows": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51448931593"
+   },
+   "macos": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51448931593"
+   },
+   "ios": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51448931593"
+   }
+  }
+ },
  "prs": {
   "5498": {
    "number": 5498,
@@ -176,6 +202,15 @@
    "mergedAt": "2026-12-23T09:12:35Z",
    "additions": 40509,
    "deletions": 2615,
+   "labels": []
+  },
+  "5528": {
+   "number": 5528,
+   "title": "sched: 测试优先交给 Claude 云端机器，并替 GitHub 跑单测分片",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-23T22:04:17Z",
+   "additions": 4288,
+   "deletions": 36,
    "labels": []
   },
   "5581": {
