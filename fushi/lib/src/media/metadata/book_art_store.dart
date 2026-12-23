@@ -689,6 +689,8 @@ class BookArtStore extends ChangeNotifier {
           if (!kept) await write(record: claimed.withBannerOf(null));
         }
       }
+      // 贴上的背景图行先落盘：旧目录是它们唯一的来源。
+      await _database.flushCommitsToDisk();
       await legacy.delete(recursive: true);
     } catch (e, stack) {
       // 文件还被占着 / 库忙：旧目录留着，下一次调用接着搬（已搬的记录已改成新布局，

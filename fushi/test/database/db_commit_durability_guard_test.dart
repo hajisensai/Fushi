@@ -93,6 +93,21 @@ const List<({String file, String function, String step})> _sites =
         function: 'clearAll',
         step: 'removeAllWhereOrigin(',
       ),
+      (
+        file: 'lib/src/mining/video_mine_queue.dart',
+        function: '_deleteBundle',
+        step: 'dir.delete(',
+      ),
+      (
+        file: 'lib/src/media/metadata/book_art_store.dart',
+        function: '_migrateLegacyBanners',
+        step: 'legacy.delete(',
+      ),
+      (
+        file: 'lib/src/media/manga/audio/manga_audio_package_import.dart',
+        function: 'revertMangaAudioPackageImport',
+        step: 'dir.delete(',
+      ),
     ];
 
 /// 共用的「按清单删文件」原语：任何函数调它，同一函数里它前面都要有落盘屏障。

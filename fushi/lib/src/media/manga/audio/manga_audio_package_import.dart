@@ -916,6 +916,7 @@ Future<MangaPackageUndoResult> revertMangaAudioPackageImport(
         if (v['created'] == true) {
           await _deleteCreatedBook(db, bookKey);
           deletedVolumes.add(bookKey);
+          await db.flushCommitsToDisk();
           for (final Object? d in dirs.values) {
             if (d is! Map) continue;
             final Directory dir = Directory('${d['dir']}');
@@ -1013,6 +1014,8 @@ Future<MangaPackageUndoResult> revertMangaAudioPackageImport(
         }
       }
 
+      // 撤销记录与备份只有这一份：撤回的登记先落盘再删。
+      await db.flushCommitsToDisk();
       await undoDir.delete(recursive: true);
       if (kept.isEmpty) {
         return (status: 'done', message: '已撤销 $undone 卷');
