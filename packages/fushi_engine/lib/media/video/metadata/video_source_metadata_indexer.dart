@@ -2,7 +2,10 @@ library;
 
 export 'package:fushi_engine/media/video/metadata/video_local_extra_classifier.dart';
 
-import 'package:drift/drift.dart' show BooleanExpressionOperators, Value;
+import 'dart:async';
+
+import 'package:drift/drift.dart'
+    show BooleanExpressionOperators, TableUpdate, TableUpdateQuery, Value;
 import 'package:fushi_engine/media/video/bluray/bluray_disc_extras.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_library_title.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_source.dart'
@@ -55,10 +58,25 @@ class VideoSourceMetadataIndexer {
     final VideoScrapeOperationLease? lease =
         VideoScrapeOperationGate.tryEnterOperation();
     if (lease == null) return Future<bool>.value(false);
-    return _indexUnlocked(source).whenComplete(lease.release);
+    // 门只挡 maintenance：在线刮削、别端同步、删视频都能与本轮并行改作品行。
+    bool worksChanged = false;
+    final StreamSubscription<Set<TableUpdate>> writes = database
+        .tableUpdates(TableUpdateQuery.onTable(database.videoMetadataWorks))
+        .listen((Set<TableUpdate> _) => worksChanged = true);
+    return _indexUnlocked(
+      source,
+      worksChanged: () => worksChanged,
+    ).whenComplete(() {
+      lease.release();
+      return writes.cancel();
+    });
   }
 
-  Future<bool> _indexUnlocked(SourceLibraryRow source) async {
+  /// [worksChanged]：本轮开始之后作品表有没有被写过（不论谁写的）。
+  Future<bool> _indexUnlocked(
+    SourceLibraryRow source, {
+    required bool Function() worksChanged,
+  }) async {
     // 认领孤儿蓝光标题要把它们挂到一个真实来源行上；无来源范围没有扫描根、也没有
     // 可写的来源 id，不认领（它们本身就落在无来源范围里，下面照常索引）。
     bool changed =
@@ -87,8 +105,9 @@ class VideoSourceMetadataIndexer {
       ),
     );
     final Map<int, _IndexedWorkRoot> indexed = <int, _IndexedWorkRoot>{};
-    // 已建档的作品行一次取齐；这一轮真写过作品（[store.apply] 可能连带改别的行）之后
-    // 改逐个现查。
+    // 已建档的作品行一次取齐；这一轮真写过作品（[store.apply] 可能连带改别的行）或
+    // 别的写手动过作品表之后改逐个现查：拿旧快照判「还没建档」会用占位资料顶掉刚刮好的
+    // 作品。
     ({
       Map<int, VideoMetadataWorkRow> byCollection,
       Map<String, VideoMetadataWorkRow> byBook,
@@ -96,6 +115,7 @@ class VideoSourceMetadataIndexer {
     known = await _knownWorks(works);
     for (final VideoSourceScrapeWork work in works) {
       final int? collectionId = work.collection?.id;
+      if (worksChanged()) known = null;
       final VideoMetadataWorkRow? existing = switch (known) {
         null =>
           collectionId == null
