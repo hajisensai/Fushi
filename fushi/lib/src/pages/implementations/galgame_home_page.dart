@@ -297,7 +297,10 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage>
         if (_shows(g, hideNsfw: hideNsfw)) g,
     ];
     // 指标卡与时间线共用同一次事实面加载（共享缓存条目）。
-    final StatFacts facts = await loadStatFacts(_db);
+    final StatFacts facts = await loadStatFacts(
+      _db,
+      activityLimit: _kTimelineActivityLimit,
+    );
     final _GameKpis kpis = _computeKpis(visible, facts);
     final List<ActivityEventRow> rows = _gameTimelineRows(games, facts);
     if (!mounted) return;
@@ -1946,6 +1949,9 @@ typedef _CollageTimeline = ({
 
 /// 时间线块里最多放几行（设计稿块内只露最近两天，其余接在块下）。
 const int _kTimelineHeadRows = 4;
+
+/// 时间线取最近多少条活动流行。
+const int _kTimelineActivityLimit = 200;
 
 /// 「最近玩过」封面行：单张宽度、封面高（卡盒 1:1.6，与游戏库同形）与整行高
 /// （封面 + 两行标题 + 上下留给悬停抬升 / 焦点环 / 接触阴影的余量）。

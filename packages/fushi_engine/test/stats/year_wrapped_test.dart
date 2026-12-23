@@ -147,8 +147,6 @@ void main() {
         _fact('2026-01-01', hour: 7, ms: 30 * _min),
         _fact('2025-12-31', hour: 7, ms: 90 * _min),
       ],
-      segments: const <StudySegmentRow>[],
-      legacyActivity: const <ActivityEventRow>[],
       epubRows: const <EpubBookMeta>[],
     );
     final Map<String, Object?> p = _build(facts);
@@ -198,8 +196,6 @@ void main() {
         _fact('2026-02-01', ms: 10 * _min, chars: 1),
       ],
       hourly: const <StatFact>[],
-      segments: const <StudySegmentRow>[],
-      legacyActivity: const <ActivityEventRow>[],
       epubRows: const <EpubBookMeta>[],
       sessions: <StudySession>[
         _session(
@@ -245,8 +241,6 @@ void main() {
     final StatFacts facts = StatFacts(
       daily: <StatFact>[_fact('2026-03-01', ms: _min)],
       hourly: const <StatFact>[],
-      segments: const <StudySegmentRow>[],
-      legacyActivity: const <ActivityEventRow>[],
       epubRows: const <EpubBookMeta>[],
     );
     for (final String source in <String>['audiobook', 'lyrics', 'manga']) {
@@ -284,8 +278,6 @@ void main() {
     final StatFacts facts = StatFacts(
       daily: <StatFact>[_fact('2025-12-31', ms: _min)],
       hourly: const <StatFact>[],
-      segments: const <StudySegmentRow>[],
-      legacyActivity: const <ActivityEventRow>[],
       epubRows: const <EpubBookMeta>[],
       sessions: <StudySession>[_session(DateTime(2026, 1, 1, 2), 50 * _min)],
     );
@@ -296,8 +288,6 @@ void main() {
     final StatFacts facts = StatFacts(
       daily: <StatFact>[_fact('2026-05-05', ms: _min)],
       hourly: const <StatFact>[],
-      segments: const <StudySegmentRow>[],
-      legacyActivity: const <ActivityEventRow>[],
       epubRows: const <EpubBookMeta>[],
       counters: StatCounterFacts(
         lookupCounters: const <LookupMiningCounterRow>[
@@ -365,8 +355,6 @@ void main() {
     final StatFacts facts = StatFacts(
       daily: <StatFact>[_fact('2026-05-05', ms: _min)],
       hourly: const <StatFact>[],
-      segments: const <StudySegmentRow>[],
-      legacyActivity: const <ActivityEventRow>[],
       epubRows: const <EpubBookMeta>[],
     );
     expect(_build(facts).containsKey('lb'), isFalse);

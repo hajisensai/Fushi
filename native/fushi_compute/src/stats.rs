@@ -5,7 +5,8 @@
 //! `deriveStudySessions` 归并会话、统计中心总览再按日求和——大库在 UI isolate 上 90～250 ms。
 //! 现在库读取在后台 isolate，读出的原始行一次打包交给这里，派生全在 Rust，只回一份快照：
 //!
-//! - **日面 / 小时面**（`StatFacts.daily` / `hourly`）：顺序、字段与旧 Dart 逐条相同；
+//! - **日面 / 小时面**（`StatFacts.daily` / `hourly`）：顺序、字段与旧 Dart 相同，段按
+//!   （媒体, 日, 小时）归并成一条（见 [SegmentCell]），两面共用；
 //! - **会话流**（`StatFacts.sessions`）：段按同 (deviceId, mediaKind, mediaKey) 相邻 ≤ gap 归并，
 //!   游戏以 `galgame_sessions` 行为骨架吸收区间相交的字数段；两处排序照搬 Dart `List.sort`
 //!   （不稳定，并列元素的去向必须一致，见 [crate::dart::sort]）；
@@ -56,6 +57,7 @@
 //! activity: n, 每行 来源(0 = legacy 活动行 / 1 = 段 / 2 = 游玩会话骨架), 该来源表里的下标
 //! ```
 
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 use crate::{dart, guard, hand_over_bytes, status};
@@ -365,7 +367,36 @@ fn parse<'a>(r: &mut Reader<'a>) -> Result<Input<'a>, BadInput> {
     Ok(input)
 }
 
-/// 日面 + 小时面（旧 `loadStatFacts` 的构造顺序逐条照搬）。
+/// 段在日面 / 小时面里的归并格子：展示与分组用到的全部身份列 + 三个量各自是否为正。
+///
+/// 后三位让读方「时长与字数都有才算阅读速度」「字数为正才计」这类**逐行**判据在归并后
+/// 仍选中同一批量：不同正负形态的段不并到一起。
+#[derive(PartialEq, Eq, Hash)]
+struct SegmentCell<'a> {
+    kind: Str<'a>,
+    key: Str<'a>,
+    title: Str<'a>,
+    format: Str<'a>,
+    date_key: Str<'a>,
+    hour: i64,
+    positive: (bool, bool, bool),
+}
+
+impl<'a> SegmentCell<'a> {
+    fn of(s: &Segment<'a>) -> Self {
+        Self {
+            kind: s.kind,
+            key: s.key,
+            title: s.title,
+            format: s.format,
+            date_key: s.date_key,
+            hour: s.hour,
+            positive: (s.duration_ms > 0, s.chars > 0, s.pages > 0),
+        }
+    }
+}
+
+/// 日面 + 小时面（旧 `loadStatFacts` 的构造顺序；段按 [SegmentCell] 归并，落在首见的位置）。
 fn derive_facts<'a>(
     input: &Input<'a>,
     c: &'a Consts,
@@ -482,10 +513,26 @@ fn derive_facts<'a>(
             last_active: ts,
         });
     }
-    // v92 段：两面各一份；写零的段不进。
+    // v92 段：同一（媒体, 日, 小时）合成一条、两面共用；写零的段不进。段是几十秒一条的
+    // 写入粒度，没有读方按段数问日面 / 小时面（逐段的问题由会话流 / 活动流回答），一段一条
+    // 只会让每个读方白扫几十倍的行。
+    let mut merged: HashMap<SegmentCell<'a>, usize> = HashMap::new();
     for s in &input.segments {
         if s.is_zero() {
             continue;
+        }
+        match merged.entry(SegmentCell::of(s)) {
+            Entry::Occupied(e) => {
+                let f = &mut daily[*e.get()];
+                f.ms = f.ms.wrapping_add(s.duration_ms);
+                f.chars = f.chars.wrapping_add(s.chars);
+                f.pages = f.pages.wrapping_add(s.pages);
+                f.last_active = f.last_active.max(s.end_at);
+                continue;
+            }
+            Entry::Vacant(e) => {
+                e.insert(daily.len());
+            }
         }
         hourly.push(HourlyEntry::Shared(daily.len()));
         daily.push(Fact {

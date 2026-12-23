@@ -271,12 +271,9 @@ StatRecency statRecencyOf(Iterable<StatFact> facts) {
 }
 
 /// [mediaKind] 这个域的 [StatRecency]（当前激活 Profile）。经共享事实面读
-/// （[loadStatFacts] 的域范围，与首页 / 速览同一份缓存条目）。
+/// （[StatFactsService.loadDomain]：首页 / 小组件已有整份事实面时直接切它）。
 Future<StatRecency> loadStatRecency(FushiDatabase db, String mediaKind) async {
-  final StatFacts facts = await loadStatFacts(
-    db,
-    scope: StatFactsScope.domain(mediaKind),
-  );
+  final StatFacts facts = await StatFactsService.of(db).loadDomain(mediaKind);
   return statRecencyOf(
     facts.daily.where((StatFact f) => f.mediaKind == mediaKind),
   );
@@ -304,43 +301,27 @@ class StatFacts {
   const StatFacts({
     required this.daily,
     required this.hourly,
-    required this.segments,
-    required this.legacyActivity,
     required this.epubRows,
     this.sessions = const <StudySession>[],
     this.activityRows = const <ActivityEventRow>[],
     this.dayTotals = const <StatDayTotal>[],
     this.bookDayTotals = const <StatDayTotal>[],
-    this.recentGameSessions = const <GalgameSessionRow>[],
-    this.gameNamesById = const <String, String>{},
     this.counters = StatCounterFacts.empty,
-    this.activityLimit = 200,
     this.derivedOnIsolate,
   });
 
   static const StatFacts empty = StatFacts(
     daily: <StatFact>[],
     hourly: <StatFact>[],
-    segments: <StudySegmentRow>[],
-    legacyActivity: <ActivityEventRow>[],
     epubRows: <EpubBookMeta>[],
   );
-
-  /// 最近的游玩会话（v92 起游玩只写 galgame_sessions，活动流从这里合成）。
-  final List<GalgameSessionRow> recentGameSessions;
-
-  /// galgames.id → 显示名（合成游玩事件的 title 快照）。
-  final Map<String, String> gameNamesById;
 
   /// 查词 / 制卡 / 收藏计数面（只在 `loadStatFacts(includeCounters: true)` 时装载，
   /// 否则是 [StatCounterFacts.empty]——首页时间轴不需要，不白付四个全表读）。
   final StatCounterFacts counters;
 
-  /// [activityRows] 的条数上限（与 legacy 行的取数上限同值）。
-  final int activityLimit;
-
   /// **活动流的唯一数据源**：legacy 活动行 ∪ 段合成行（写零的段不进）∪ 游玩会话
-  /// 合成行，按精确时刻倒序、截到 [activityLimit]。游戏首页时间线与互联 host 的远端
+  /// 合成行，按精确时刻倒序、截到 `loadStatFacts(activityLimit:)`（缺省 0 = 空）。游戏首页时间线与互联 host 的远端
   /// 活动端点都只吃它。加载时由 Rust 在后台 isolate 里一并排好、截好（`stats.rs`
   /// `derive_activity`，BUG-5203），读方不再现算。
   final List<ActivityEventRow> activityRows;
@@ -361,15 +342,10 @@ class StatFacts {
   /// [kStatFactsIsolateDebugName]，测试据此钉住「不在调用方 isolate 派生」。
   final String? derivedOnIsolate;
 
+  /// 同一（媒体, 日, 小时）的段合成一条（`stats.rs` `SegmentCell`），两面共用；要逐段
+  /// 的起止时刻看 [sessions] / [activityRows]，原始段行不出派生 isolate。
   final List<StatFact> daily;
   final List<StatFact> hourly;
-
-  /// 原始段（活动流的 session 归并需要 startAt / endAt）。
-  final List<StudySegmentRow> segments;
-
-  /// legacy `activity_events` 行（v92 前的 read / watch / game 行 + 至今仍在写的
-  /// `added` 导入事件）。活动流（[activityRows]）把它与段 / 游玩会话合成行并集。
-  final List<ActivityEventRow> legacyActivity;
 
   /// 加载 legacy 阅读行身份时顺带取的书表瘦投影（页面复用：title→bookKey /
   /// uid / importedAt / format），不带章节 JSON 大列。
@@ -390,9 +366,7 @@ class StatFacts {
 
 /// 从 DB 加载统一事实面（**唯一**读取入口；阅读 / 视频 / 游戏统计页与首页都走它）。
 ///
-/// [activityLimit] 是 legacy 活动行的条数上限（首页时间轴只看最近 200 条）；统计页
-/// 不需要活动行可传 0。
-/// 统计页不要活动行时最近游玩会话仍按这个上限取（会话流骨架）。
+/// 不要活动流（`activityLimit: 0`）时最近游玩会话仍按这个上限取（会话流骨架）。
 const int kRecentGameSessionsLimit = 200;
 
 /// legacy 活动行里属于「学习统计」的事件类型（v92 前的 read / watch / game 行）：
@@ -496,8 +470,12 @@ const String kStatFactsIsolateDebugName = 'stat-facts';
 ///
 /// [scope]：只读一个域 / 一个媒体（见 [StatFactsScope]）。默认全域。
 ///
+/// [activityLimit]：要几条活动流行（[StatFacts.activityRows]）。缺省 0 = 不要——要活动流的
+/// 只有游戏首页时间线与互联 host 的远端活动端点，它们显式写条数；首页 / 小组件 / 伴屏 /
+/// 统计页都用缺省，于是共用同一份派生（条数是请求身份的一部分，写不同的值就各算一遍）。
+///
 /// **共享与失效**：等价于 `StatFactsService.of(db).load(...)`——同一个库上的同一份请求
-/// 在库没有变化时只读一次、派生一次，所有调用方（首页、侧栏速览、统计页、小组件、
+/// 在它读的表没有变化时只读一次、派生一次，所有调用方（首页、侧栏速览、统计页、小组件、
 /// 伴屏、互联 host、排行榜……）共用结果；在途的同一请求合并成一次。结果是只读的。
 ///
 /// **执行位置（BUG-4960）**：全部库读取、行映射与派生都在一个一次性后台 isolate 里
@@ -507,7 +485,7 @@ const String kStatFactsIsolateDebugName = 'stat-facts';
 /// srs.db 句柄，在调用方读（只有几百行四列整数）。
 Future<StatFacts> loadStatFacts(
   FushiDatabase db, {
-  int activityLimit = 200,
+  int activityLimit = 0,
   bool includeCounters = false,
   int? profileId,
   StatReviewSource? reviewsFrom,
@@ -523,20 +501,19 @@ Future<StatFacts> loadStatFacts(
 /// 统计事实面的唯一持有者：一个库实例一个（[StatFactsService.of]），缓存最近的
 /// 事实面、合并在途的同一请求（Q2 `stat-facts-no-resident-state` 第一步）。
 ///
-/// **失效由 SQLite 自己驱动，不靠写出口打点**：每次取用先读一次库的变更戳
-/// （[StatFactsChangeStamp]：本连接的 `total_changes()` + `PRAGMA data_version`），
-/// 戳变了就整体作废。这样任何写法都失效得到——drift 的类型化写、不带 `updates:` 的
-/// `customStatement`、同步合并、导入、清进度、Profile / 可见性改动、ATTACH 合并，
-/// 以及**别的进程**（Android 查词弹窗进程、复习写入宿主）写同一个库文件——不存在
-/// 「漏打一处点就和库静默偏离」的写出口清单。代价是不相干表的写入也会作废缓存；
-/// 学习进行中事实表本来就在写，那段时间缓存省不下全量重读，省下的是同一次变化
-/// 触发的多个消费者（首页、速览、小组件、伴屏）各读一遍。
+/// **失效由 SQLite 自己驱动，不靠写出口打点，且只认请求真正读的表**：每次取用先读一次
+/// 按表修订号（[FushiDatabase.readTableRevisions]），条目自己依赖的表（[tablesReadBy]）
+/// 有一张变过就作废，别的表（偏好、阅读位置、书签……）写多少都不影响。任何写法都失效得
+/// 到——drift 的类型化写、不带 `updates:` 的 `customStatement`、同步合并、导入、外键级联、
+/// ATTACH 合并。**别的进程**（Android 查词弹窗进程、复习写入宿主）写同一个库文件时
+/// SQLite 只说得出「有人提交过」，整体作废。读表之外的输入（激活 Profile、legacy 归属、
+/// 执行位置）每次现取、按值进缓存键。
 ///
 /// 复习格子（srs.db，另一个库）每次在调用方现读（几百行），按值进缓存键：复习、
 /// undo、换「今日」重置整点都会让格子变，从而重派生。
 ///
-/// 戳在发出读取**之前**取：读取期间有新写入时，缓存条目挂在旧戳上，下一次取用就会
-/// 因戳不同而重读，不会把半新半旧的结果当成新戳的结果。
+/// 修订号在发出读取**之前**取：读取期间有新写入时，缓存条目挂在旧号上，下一次取用就会
+/// 因号不同而重读，不会把半新半旧的结果当成新号的结果。
 final class StatFactsService {
   StatFactsService._(this._db) {
     _live.add(WeakReference<StatFactsService>(this));
@@ -567,7 +544,7 @@ final class StatFactsService {
   static final List<WeakReference<StatFactsService>> _live =
       <WeakReference<StatFactsService>>[];
 
-  /// 同一个库戳下最多留多少份不同请求的结果（统计页三个 tab + 单书 / 单视频浮层 +
+  /// 最多留多少份不同请求的结果（统计页三个 tab + 单书 / 单视频浮层 +
   /// 首页 / 小组件 / 伴屏的几种组合，远小于此）。
   ///
   /// **常驻上限**：库空闲（没有写入）时缓存不会自己作废，最多这么多份事实面一直
@@ -578,7 +555,6 @@ final class StatFactsService {
   static const int maxEntries = 16;
 
   final FushiDatabase _db;
-  StatFactsChangeStamp? _stamp;
   final Map<_StatFactsKey, _StatFactsEntry> _entries =
       <_StatFactsKey, _StatFactsEntry>{};
 
@@ -592,32 +568,60 @@ final class StatFactsService {
       final StatFactsService? service = ref.target;
       if (service == null) return true;
       service._entries.clear();
-      service._stamp = null;
       return false;
     });
   }
 
+  /// [kind] 这个域在当前激活 Profile 的事实面，只保证 [StatFacts.daily] 里该域的行齐全。
+  /// 缓存里有还作数的全域条目就用它（首页 / 小组件 / 伴屏都要全域），没有才只读一个域。
+  Future<StatFacts> loadDomain(String kind) async {
+    final int profile = await _db.resolveActiveProfileId();
+    final bool legacyVisible = await _db.legacyStatsVisibleTo(profile);
+    await _dropStale();
+    for (final MapEntry<_StatFactsKey, _StatFactsEntry> e in _entries.entries) {
+      final _StatFactsKey key = e.key;
+      if (key.profile == profile &&
+          key.legacyVisible == legacyVisible &&
+          key.mediaKind == null &&
+          key.fromDateKey == null &&
+          key.inline == debugStatFactsInline) {
+        return e.value.facts;
+      }
+    }
+    return load(profileId: profile, scope: StatFactsScope.domain(kind));
+  }
+
+  /// 读一次修订号，扔掉依赖的表已经变过的条目，返回这次的修订号。
+  Future<TableRevisions> _dropStale() async {
+    final TableRevisions now = await _db.readTableRevisions(_trackedTables);
+    _entries.removeWhere(
+      (_StatFactsKey _, _StatFactsEntry e) =>
+          !now.unchangedSince(e.revisions, e.tables),
+    );
+    return now;
+  }
+
   /// 见 [loadStatFacts]。
   Future<StatFacts> load({
-    int activityLimit = 200,
+    int activityLimit = 0,
     bool includeCounters = false,
     int? profileId,
     StatReviewSource? reviewsFrom,
     StatFactsScope scope = StatFactsScope.all,
   }) async {
-    final StatFactsChangeStamp stamp = await StatFactsChangeStamp.read(_db);
+    final int limit = activityLimit < 0 ? 0 : activityLimit;
+    // 键里的值先取、修订号后取，二者都在读事实之前：之后的任何写入都落在比对里。
     final int profile = profileId ?? await _db.resolveActiveProfileId();
+    final bool legacyVisible = await _db.legacyStatsVisibleTo(profile);
     final StatReviewSource? source = reviewsFrom;
     final StatReviewGrid? reviews = source == null
         ? null
         : await _loadStatReviewGrid(_db, source, profileId: profile);
-    if (stamp != _stamp) {
-      _entries.clear();
-      _stamp = stamp;
-    }
+    final TableRevisions revisions = await _dropStale();
     final _StatFactsKey key = (
       profile: profile,
-      activityLimit: activityLimit,
+      legacyVisible: legacyVisible,
+      activityLimit: limit,
       includeCounters: includeCounters,
       mediaKind: scope.mediaKind,
       mediaKey: scope.mediaKey,
@@ -632,7 +636,8 @@ final class StatFactsService {
     }
     final _StatLoad request = _StatLoad(
       profile: profile,
-      activityLimit: activityLimit,
+      legacyVisible: legacyVisible,
+      activityLimit: limit,
       includeCounters: includeCounters,
       scope: scope,
       reviews: reviews,
@@ -641,7 +646,16 @@ final class StatFactsService {
       _db,
       request,
     ).then(_freezeStatFacts);
-    final _StatFactsEntry entry = _StatFactsEntry(reviews, facts);
+    final _StatFactsEntry entry = _StatFactsEntry(
+      reviews: reviews,
+      facts: facts,
+      revisions: revisions,
+      tables: tablesReadBy(
+        scope: scope,
+        activityLimit: limit,
+        includeCounters: includeCounters,
+      ),
+    );
     _entries[key] = entry;
     while (_entries.length > maxEntries) {
       _entries.remove(_entries.keys.first);
@@ -657,43 +671,52 @@ final class StatFactsService {
     );
     return facts;
   }
-}
 
-/// 一个库「有没有变过」的戳：本连接累计改动行数（`total_changes()`，同进程所有
-/// isolate 的读写都经 drift 后台 isolate 的同一条连接）+ `PRAGMA data_version`
-/// （别的连接 / 进程提交过就变）。两者都不变 = 库内容没变。
-@immutable
-final class StatFactsChangeStamp {
-  const StatFactsChangeStamp(this.totalChanges, this.dataVersion);
+  /// 这样一次请求读哪些表 = 它的缓存条目依赖哪些表。[_loadStatFactsHere] 多读一张表就
+  /// 必须加进来（`stat_facts_service_test.dart` 拦下真实查询逐张核对）。
+  @visibleForTesting
+  static Set<String> tablesReadBy({
+    StatFactsScope scope = StatFactsScope.all,
+    int activityLimit = 0,
+    bool includeCounters = false,
+  }) => <String>{
+    'study_segments',
+    if (scope.covers(kActivityMediaBook)) ...<String>[
+      'epub_books',
+      'reading_statistics',
+      if (!scope.isMedia) 'reading_hourly_logs',
+    ],
+    if (scope.covers(kActivityMediaVideo)) ...<String>[
+      'video_watch_statistics',
+      if (!scope.isMedia) 'video_hourly_logs',
+    ],
+    if (scope.covers(kActivityMediaGame)) ...<String>[
+      'galgame_sessions',
+      'galgames',
+    ],
+    // 游戏域的 legacy 字数行、活动流的 legacy 行都在这张表。
+    if (scope.covers(kActivityMediaGame) || activityLimit > 0)
+      'activity_events',
+    if (includeCounters) ...<String>[
+      'lookup_mining_counters',
+      if (!scope.isMedia) ...<String>[
+        'mining_statistics',
+        'favorite_words',
+        'favorite_sentences',
+      ],
+    ],
+  };
 
-  final int totalChanges;
-  final int dataVersion;
-
-  static Future<StatFactsChangeStamp> read(FushiDatabase db) async {
-    final QueryRow row = await db
-        .customSelect(
-          'SELECT total_changes() AS c, data_version AS v '
-          'FROM pragma_data_version()',
-        )
-        .getSingle();
-    return StatFactsChangeStamp(row.read<int>('c'), row.read<int>('v'));
-  }
-
-  @override
-  bool operator ==(Object other) =>
-      other is StatFactsChangeStamp &&
-      other.totalChanges == totalChanges &&
-      other.dataVersion == dataVersion;
-
-  @override
-  int get hashCode => Object.hash(totalChanges, dataVersion);
-
-  @override
-  String toString() => 'StatFactsChangeStamp($totalChanges, $dataVersion)';
+  static final Set<String> _trackedTables = tablesReadBy(
+    activityLimit: 1,
+    includeCounters: true,
+  );
 }
 
 typedef _StatFactsKey = ({
   int profile,
+  // legacy 行露不露（归属存在偏好里，不在事实表里）。
+  bool legacyVisible,
   int activityLimit,
   bool includeCounters,
   String? mediaKind,
@@ -705,10 +728,21 @@ typedef _StatFactsKey = ({
 });
 
 final class _StatFactsEntry {
-  const _StatFactsEntry(this.reviews, this.facts);
+  const _StatFactsEntry({
+    required this.reviews,
+    required this.facts,
+    required this.revisions,
+    required this.tables,
+  });
 
   final StatReviewGrid? reviews;
   final Future<StatFacts> facts;
+
+  /// 发出读取之前的修订号。
+  final TableRevisions revisions;
+
+  /// 依赖的表（[StatFactsService.tablesReadBy]）。
+  final Set<String> tables;
 }
 
 bool _sameReviewGrid(StatReviewGrid? a, StatReviewGrid? b) {
@@ -732,17 +766,11 @@ StatFacts _freezeStatFacts(StatFacts f) {
   return StatFacts(
     daily: UnmodifiableListView<StatFact>(f.daily),
     hourly: UnmodifiableListView<StatFact>(f.hourly),
-    segments: UnmodifiableListView<StudySegmentRow>(f.segments),
-    legacyActivity: UnmodifiableListView<ActivityEventRow>(f.legacyActivity),
     epubRows: UnmodifiableListView<EpubBookMeta>(f.epubRows),
     sessions: UnmodifiableListView<StudySession>(f.sessions),
     activityRows: UnmodifiableListView<ActivityEventRow>(f.activityRows),
     dayTotals: UnmodifiableListView<StatDayTotal>(f.dayTotals),
     bookDayTotals: UnmodifiableListView<StatDayTotal>(f.bookDayTotals),
-    recentGameSessions: UnmodifiableListView<GalgameSessionRow>(
-      f.recentGameSessions,
-    ),
-    gameNamesById: UnmodifiableMapView<String, String>(f.gameNamesById),
     counters: StatCounterFacts(
       mining: UnmodifiableListView<MiningStatisticRow>(c.mining),
       lookupCounters: UnmodifiableListView<LookupMiningCounterRow>(
@@ -753,7 +781,6 @@ StatFacts _freezeStatFacts(StatFacts f) {
         c.favoriteSentences,
       ),
     ),
-    activityLimit: f.activityLimit,
     derivedOnIsolate: f.derivedOnIsolate,
   );
 }
@@ -768,6 +795,7 @@ Future<StatFacts> _computeStatFacts(FushiDatabase db, _StatLoad request) async {
 final class _StatLoad {
   const _StatLoad({
     required this.profile,
+    required this.legacyVisible,
     required this.activityLimit,
     required this.includeCounters,
     required this.scope,
@@ -775,6 +803,7 @@ final class _StatLoad {
   });
 
   final int profile;
+  final bool legacyVisible;
   final int activityLimit;
   final bool includeCounters;
   final StatFactsScope scope;
@@ -811,7 +840,7 @@ Future<StatFacts> _loadStatFactsHere(
   final int profile = request.profile;
   final int activityLimit = request.activityLimit;
   final StatFactsScope scope = request.scope;
-  final bool legacyVisible = await db.legacyStatsVisibleTo(profile);
+  final bool legacyVisible = request.legacyVisible;
   final bool books = scope.covers(kActivityMediaBook);
   final bool videos = scope.covers(kActivityMediaVideo);
   final bool games = scope.covers(kActivityMediaGame);
@@ -856,9 +885,9 @@ Future<StatFacts> _loadStatFactsHere(
   final Future<Map<String, String>> gameSessionTitlesF = games
       ? db.getGalgameSessionTitles()
       : Future<Map<String, String>>.value(<String, String>{});
-  final Future<List<ActivityEventRow>> activityF = db.getRecentActivityEvents(
-    limit: activityLimit,
-  );
+  final Future<List<ActivityEventRow>> activityF = activityLimit <= 0
+      ? Future<List<ActivityEventRow>>.value(<ActivityEventRow>[])
+      : db.getRecentActivityEvents(limit: activityLimit);
   // legacy 活动行：v92 前的游戏 hook 字数只存在这里（chars-only game 行），派生只取
   // 它们的字数进日面（时长真相源是 galgame_sessions，取了就双计）。
   final Future<List<ActivityEventRow>> gameActivityF = legacyVisible && games
@@ -962,13 +991,8 @@ Future<StatFacts> _loadStatFactsHere(
     activityRows: derived.activityRows,
     dayTotals: derived.dayTotals,
     bookDayTotals: derived.bookDayTotals,
-    segments: segments,
-    legacyActivity: activity,
     epubRows: epubRows,
-    recentGameSessions: recentGameSessions,
-    gameNamesById: gameNamesById,
     counters: await countersF,
-    activityLimit: activityLimit,
     derivedOnIsolate: Isolate.current.debugName,
   );
 }

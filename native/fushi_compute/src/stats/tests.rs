@@ -506,3 +506,57 @@ fn activity_merges_sources_sorts_desc_and_truncates() {
     assert_eq!(s.activity, vec![(0, 1), (1, 2), (2, 0), (1, 0), (0, 0)]);
     assert!(run(&build(0)).unwrap().activity.is_empty());
 }
+
+/// 段按（媒体, 日, 小时）归并：量求和、最后活跃取最大、落在首见位置；标题 / 小时 / 正负形态
+/// 不同的不并；会话流与按日合计仍按每一段算。
+#[test]
+fn segments_fold_into_media_day_hour_cells() {
+    let p = sessions_input(
+        1_000,
+        |p| {
+            let k = "book";
+            let d = "2026-01-05";
+            // (uid, title, hour, start, end, ms, chars, pages)
+            let rows: [(&str, &str, i64, i64, i64, i64, i64, i64); 7] = [
+                ("u1", "A", 9, 0, 100, 100, 10, 0),
+                ("u2", "A", 9, 100, 300, 200, 20, 0),
+                ("u3", "A", 10, 300, 400, 100, 5, 0), // 别的小时
+                ("u4", "A2", 9, 400, 500, 100, 7, 0), // 改过名
+                ("u5", "A", 9, 500, 900, 50, 0, 0),   // 只有时长
+                ("u6", "A", 9, 900, 901, 0, 0, 0),    // 写零：不进
+                ("u7", "A", 9, 901, 950, 1, 1, 0),
+            ];
+            for (uid, title, hour, start, end, ms, chars, pages) in rows {
+                p.s(uid).s("dev").s(k).s("ka").s(title).s("epub").s(d);
+                p.i(start).i(end).i(hour).i(ms).i(chars).i(pages);
+            }
+            rows.len() as i64
+        },
+        &[],
+        &[],
+    );
+    let s = run(&p).unwrap();
+    let cell = |title: &str, n: [i64; 5]| {
+        (
+            "book".to_string(),
+            "ka".to_string(),
+            title.to_string(),
+            "epub".to_string(),
+            "2026-01-05".to_string(),
+            n,
+        )
+    };
+    assert_eq!(
+        s.daily,
+        vec![
+            cell("A", [9, 301, 31, 0, 950]),
+            cell("A", [10, 100, 5, 0, 400]),
+            cell("A2", [9, 100, 7, 0, 500]),
+            cell("A", [9, 50, 0, 0, 900]),
+        ]
+    );
+    // 两面共用同一条。
+    assert_eq!(s.hourly, vec![(0, None), (1, None), (2, None), (3, None)]);
+    assert_eq!(s.days, vec![("2026-01-05".into(), 43, 551)]);
+    assert_eq!(s.sessions.len(), 1);
+}

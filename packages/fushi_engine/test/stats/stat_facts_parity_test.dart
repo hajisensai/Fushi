@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math' as math;
 
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -26,6 +27,52 @@ Map<String, Object?> _snapshot(StatFacts f) => <String, Object?>{
   ],
   'activity': f.activityRows.map(activityRowJson).toList(),
 };
+
+/// 冻结向量里段是一条一行；日面 / 小时面现在把同一（媒体, 日, 小时）的段合成一条
+/// （`stats.rs` `SegmentCell`）。这里按同一条规则把向量里的段行归并后再逐条比较：量求和、
+/// 最后活跃取最大、落在首见位置，时长 / 字数 / 页数各自是否为正不同的不并。[skip] 是开头
+/// 不参与的行数（小时面的 legacy 行：没有身份、但带小时）。
+List<Object?> _foldSegments(List<Object?> rows, {int skip = 0}) {
+  final List<List<Object?>> out = <List<Object?>>[];
+  final Map<String, List<Object?>> cells = <String, List<Object?>>{};
+  for (int i = 0; i < rows.length; i++) {
+    final List<Object?> r = List<Object?>.of(rows[i]! as List<Object?>);
+    final int hour = r[5]! as int;
+    if (i < skip || hour < 0 || r[0] == kStatMediaReview) {
+      out.add(r);
+      continue;
+    }
+    final String cell = jsonEncode(<Object?>[
+      ...r.take(6),
+      for (int k = 6; k < 9; k++) (r[k]! as int) > 0,
+    ]);
+    final List<Object?>? into = cells[cell];
+    if (into == null) {
+      cells[cell] = r;
+      out.add(r);
+      continue;
+    }
+    for (int k = 6; k < 9; k++) {
+      into[k] = (into[k]! as int) + (r[k]! as int);
+    }
+    into[9] = math.max(into[9]! as int, r[9]! as int);
+  }
+  return out;
+}
+
+/// 冻结向量 [want] 归并后的样子；会话流 / 活动流 / 按日合计仍与向量逐条相同。
+Map<String, Object?> _foldedWant(Map<String, Object?> want) {
+  final List<Object?> daily = want['daily']! as List<Object?>;
+  final List<Object?> hourly = want['hourly']! as List<Object?>;
+  final int shared = daily
+      .where((Object? r) => ((r! as List<Object?>)[5]! as int) >= 0)
+      .length;
+  return <String, Object?>{
+    ...want,
+    'daily': _foldSegments(daily),
+    'hourly': _foldSegments(hourly, skip: hourly.length - shared),
+  };
+}
 
 /// JSON 往返一次，让 int / String / null / 嵌套列表与 fixture 同形比较。
 Object? _normalize(Object? v) => jsonDecode(jsonEncode(v));
@@ -69,13 +116,22 @@ void main() {
 
   for (final (String name, Future<StatFacts> Function(FushiDatabase) load)
       in kStatParityScopes) {
-    test('$name：与迁移前 Dart 实现逐条相同（后台 isolate 派生）', () async {
+    test('$name：与迁移前 Dart 实现（段按格归并后）逐条相同（后台 isolate 派生）', () async {
       final StatFacts facts = await load(db);
       expect(facts.derivedOnIsolate, kStatFactsIsolateDebugName);
       expect(facts.derivedOnIsolate, isNot(Isolate.current.debugName));
       final Map<String, Object?> got =
           _normalize(_snapshot(facts))! as Map<String, Object?>;
-      final Map<String, Object?> want = fixture[name]! as Map<String, Object?>;
+      final Map<String, Object?> frozen =
+          fixture[name]! as Map<String, Object?>;
+      final Map<String, Object?> want = _foldedWant(frozen);
+      if (name == 'overview') {
+        expect(
+          (want['daily']! as List<Object?>).length,
+          lessThan((frozen['daily']! as List<Object?>).length),
+          reason: '用例里要真有同格的段',
+        );
+      }
       for (final String part in want.keys) {
         expect(got[part], want[part], reason: '$name.$part');
       }

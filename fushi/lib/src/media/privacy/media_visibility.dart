@@ -246,8 +246,8 @@ final class MediaVisibility {
   bool hidesStatFact(StatFact fact) =>
       !fact.isReview && hidesWork(key: fact.mediaKey, title: fact.title);
 
-  /// 统计事实面去掉上锁作品的全部行（日面 / 小时面 / 段 / 活动 / 游玩会话 / 按书
-  /// 计数 / 收藏词），统计页、首页、活动时间线、伴屏都只吃这一份。没有要藏的时
+  /// 统计事实面去掉上锁作品的全部行（日面 / 小时面 / 书表 / 按书计数 /
+  /// 收藏词），统计页、首页、活动时间线、伴屏都只吃这一份。没有要藏的时
   /// 原样返回。总量随之不含上锁作品——解锁前它们在这台设备上就像不存在。
   StatFacts visibleStatFacts(StatFacts facts) {
     if (!hidesAnything) return facts;
@@ -261,23 +261,10 @@ final class MediaVisibility {
         for (final StatFact f in facts.hourly)
           if (!hidesStatFact(f)) f,
       ],
-      segments: <StudySegmentRow>[
-        for (final StudySegmentRow s in facts.segments)
-          if (!hidesWork(key: s.mediaKey, title: s.title)) s,
-      ],
-      legacyActivity: visibleActivityRows(facts.legacyActivity),
       epubRows: <EpubBookMeta>[
         for (final EpubBookMeta r in facts.epubRows)
           if (!hidesBook(r.bookKey)) r,
       ],
-      recentGameSessions: <GalgameSessionRow>[
-        for (final GalgameSessionRow g in facts.recentGameSessions)
-          if (!hidesGame(g.gameId)) g,
-      ],
-      gameNamesById: <String, String>{
-        for (final MapEntry<String, String> e in facts.gameNamesById.entries)
-          if (!hidesGame(e.key)) e.key: e.value,
-      },
       counters: StatCounterFacts(
         mining: counters.mining,
         lookupCounters: <LookupMiningCounterRow>[
@@ -290,7 +277,6 @@ final class MediaVisibility {
         ],
         favoriteSentences: counters.favoriteSentences,
       ),
-      activityLimit: facts.activityLimit,
     );
   }
 

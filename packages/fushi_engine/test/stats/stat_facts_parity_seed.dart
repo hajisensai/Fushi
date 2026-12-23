@@ -338,8 +338,8 @@ List<Object?> activityRowJson(ActivityEventRow e) => <Object?>[
   e.charsDelta,
 ];
 
-/// 对拍覆盖的四种读口：统计中心总览（全域、不要活动行、带计数面）、首页（全域、
-/// 活动行 200 条）、游戏域页签、单书侧栏。
+/// 对拍覆盖的四种读口：统计中心总览（全域、不要活动行、带计数面）、游戏首页（全域、
+/// 活动行 200 条；fixture 键名沿用 `home`）、游戏域页签、单书侧栏。
 final List<(String, Future<StatFacts> Function(FushiDatabase))>
 kStatParityScopes = <(String, Future<StatFacts> Function(FushiDatabase))>[
   (
@@ -347,7 +347,7 @@ kStatParityScopes = <(String, Future<StatFacts> Function(FushiDatabase))>[
     (FushiDatabase db) =>
         loadStatFacts(db, activityLimit: 0, includeCounters: true),
   ),
-  ('home', (FushiDatabase db) => loadStatFacts(db)),
+  ('home', (FushiDatabase db) => loadStatFacts(db, activityLimit: 200)),
   (
     'game',
     (FushiDatabase db) => loadStatFacts(
