@@ -73,6 +73,7 @@ function load(extraGlobals, opts) {
       'lookupPos: __fushiTocLookupPos,',
       'blocks: __fushiTocBlocks,',
       'tocOf: __fushiTocOf,',
+      'scanner: __fushiTocScanner,',
       'findOpen: __fushiFindOpen,',
       'findClose: __fushiFindClose,',
       'findState: () => __fushiFind,',
@@ -82,6 +83,7 @@ function load(extraGlobals, opts) {
       'findScopeCount: __fushiFindScopeCount,',
       'tocReset: __fushiTocReset,',
       'tocSchedule: __fushiTocSchedule,',
+      'skippedHost: __fushiSkippedHostOf,',
       'tipWithKey: __fushiTocTipWithKey,',
       'keyHint: __fushiTocKeyHint,',
     ].join('\n'),
@@ -735,7 +737,129 @@ function testDisabledByDefault() {
   assert.strictEqual(sb.window.fushiPopupRunAction('find'), false, 'find action returns false when disabled');
 }
 
+// 性能约束（BUG-6244 的后续）：① 扫描可以在块边界停下，分步与一次扫完结果相同，且扫描
+// 本身不写 DOM；② 粘顶偏移写在标题上，不写在会继承给整页的词条容器上；③ 高亮用
+// StaticRange，量几何复用同一个活 Range；④ user-select 按父元素只读一次。
+function testPerformanceContracts() {
+  const reads = new Map();
+  const highlights = new Map();
+  class FakeStaticRange { constructor(init) { Object.assign(this, init); } }
+  const api = load({
+    getComputedStyle(node) { reads.set(node, (reads.get(node) || 0) + 1); return fakeComputedStyle(node); },
+    CSS: { highlights: { set(k, v) { highlights.set(k, v); }, delete(k) { highlights.delete(k); } } },
+    Highlight: class { constructor(...r) { this.ranges = r; } },
+    StaticRange: FakeStaticRange,
+  });
+  let live = 0;
+  sb.document.createRange = () => {
+    live++;
+    return { setStart() {}, setEnd() {}, getBoundingClientRect() { return { top: 1, bottom: 2, width: 1, height: 1 }; } };
+  };
+  const container = buildEntries();
+  const block = api.blocks()[1];
+  const whole = api.buildBody(block.bodyEl);
+  const scanner = api.scanner(block.bodyEl);
+  let steps = 1;
+  while (!scanner.step(() => false)) steps++;
+  assert.ok(steps > 3, 'scan stops at every block when out of budget');
+  assert.strictEqual(block.summaryEl.querySelector('.fushi-toc-crumb'), null, 'scanning does not write to the DOM');
+  const sliced = api.buildBody(block.bodyEl, scanner);
+  assert.strictEqual(sliced.source, whole.source);
+  const digest = (toc) => JSON.stringify(toc.flat.map((n) => [n.label, n.order]));
+  assert.strictEqual(digest(sliced), digest(whole));
+
+  const written = [];
+  for (const node of [container, ...api.blocks().map((b) => b.summaryEl)]) {
+    node.style.setProperty = (name) => { written.push([node, name]); };
+  }
+  api.findOpen({ kind: 'all' });
+  const sticky = written.filter(([, name]) => name === '--fushi-sticky-top').map(([node]) => node);
+  assert.ok(sticky.length > 0 && !sticky.includes(container), 'sticky offset goes on the headers only');
+
+  const textParent = h('div', {}, 'place place place place');
+  block.bodyEl.appendChild(textParent);
+  api.findState().flowGen++;
+  reads.clear();
+  api.findQuery('place');
+  assert.strictEqual(reads.get(textParent), 1, 'user-select is read once per parent element');
+  const painted = highlights.get('fushi-find').ranges;
+  assert.ok(painted.length >= 4 && painted.every((r) => r instanceof FakeStaticRange), 'hits are painted with StaticRange');
+  api.findStep(1);
+  api.findStep(1);
+  assert.ok(live <= 1, 'one live Range is reused for measuring, got ' + live);
+  api.findClose();
+}
+
+// 总目录菜单不等目录建完：点开那一下不扫正文，没建好的行先占位（可点），后台补齐后与
+// 建好再打开的菜单逐行相同；用户已经动过菜单就不替他展开、挪焦点。
+function testMenuOpensBeforeBuild() {
+  const open = (touch) => {
+    let reads = 0;
+    const jobs = [];
+    load({
+      getComputedStyle(node) { reads++; return fakeComputedStyle(node); },
+      setTimeout(fn) { jobs.push(fn); return jobs.length; },
+      clearTimeout() {},
+      requestIdleCallback(fn) { jobs.push(fn); return jobs.length; },
+      MessageChannel: undefined,
+    });
+    buildEntries();
+    const menuState = () => sb.window.__fushiTocDebug.menu();
+    const rows = () => Array.from(menuState().menu.querySelectorAll('.fushi-toc-row'));
+    const shape = () => rows().map((r) => [r.className, r.getAttribute('aria-expanded'), r.textContent]);
+    const drain = () => { for (let i = 0; i < 500 && jobs.length; i++) jobs.shift()(); };
+    assert.strictEqual(sb.window.fushiPopupToggleToc(), true);
+    const bodyReads = reads;
+    const waiting = rows().filter((r) => r.__fushiSpec.pendingGroup);
+    assert.strictEqual(waiting.length, 3, 'every unbuilt dictionary is listed right away');
+    assert.ok(waiting.every((r) => typeof r.__fushiActivate === 'function'), 'placeholder rows still jump');
+    for (const g of sb.document.body.querySelectorAll('.glossary-group')) {
+      assert.strictEqual(g.__fushiToc, undefined, 'opening the menu must not build any TOC');
+    }
+    if (touch) dispatchTo(menuState().menu, 'keydown', { key: 'End', preventDefault() {}, stopPropagation() {} });
+    const focused = menuState().focused;
+    drain();
+    assert.ok(reads > bodyReads, 'the scan ran after opening');
+    assert.strictEqual(rows().filter((r) => r.__fushiSpec.pendingGroup).length, 0, 'all rows are filled in');
+    const filled = shape();
+    const after = menuState().focused;
+    sb.window.fushiPopupToggleToc();
+    sb.window.fushiPopupToggleToc();
+    return { filled, fresh: shape(), freshFocus: menuState().focused.textContent, focused, after };
+  };
+  const idle = open(false);
+  eq(idle.filled, JSON.parse(JSON.stringify(idle.fresh)), 'filled menu equals one opened after the build');
+  assert.strictEqual(idle.after.textContent, idle.freshFocus);
+  const busy = open(true);
+  assert.strictEqual(busy.after.__fushiSpec.label, busy.focused.__fushiSpec.label, 'focus stays on the row the user chose');
+  assert.ok(busy.filled.every((r) => r[1] !== 'true'), 'nothing is expanded under the user');
+}
+
+function dispatchTo(node, type, event) {
+  for (const fn of (node.listeners && node.listeners[type]) || []) fn(event);
+}
+
+// 小地图刻度：元素在还没渲染的按需段里时改量最外层那一段，不逼浏览器排版段内容。
+function testMinimapSkipsUnrenderedContent() {
+  const api = load();
+  const target = h('b', {}, 'x');
+  const inner = h('div', { class: 'fushi-lazy-chunk' }, target);
+  const outer = h('div', { class: 'fushi-lazy-chunk' }, inner);
+  const entry = h('div', { class: 'entry fushi-lazy-entry' }, outer);
+  sb.document.body.appendChild(entry);
+  assert.strictEqual(api.skippedHost(target), null, 'rendered content is measured directly');
+  inner.__fushiRenderSkipped = true;
+  assert.strictEqual(api.skippedHost(target), inner);
+  outer.__fushiRenderSkipped = true;
+  assert.strictEqual(api.skippedHost(target.childNodes[0]), outer);
+  entry.__fushiRenderSkipped = true;
+  assert.strictEqual(api.skippedHost(target), entry);
+}
+
 testDisabledByDefault();
+testPerformanceContracts();
+testMenuOpensBeforeBuild();
+testMinimapSkipsUnrenderedContent();
 testTagsSource();
 testAnchorsSource();
 testLayoutSource();

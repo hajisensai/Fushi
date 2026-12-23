@@ -256,10 +256,10 @@ void main() {
           '静态流新卡会压在绝对定位的旧卡上',
     );
     expect(
-      RegExp(r"visibility\s*=\s*'hidden'").hasMatch(fnBody),
+      fnBody.contains('__fushiPrestageMasonryItem(section, state.body)'),
       isTrue,
       reason:
-          'masonry 态下新 append 的卡片必须先 visibility:hidden 预藏，'
+          'masonry 态下新 append 的卡片必须先预藏，'
           '由 layoutMasonry 统一定位后恢复，消灭重叠中间帧',
     );
     expect(
@@ -273,9 +273,9 @@ void main() {
     final int lmEnd = js.indexOf('\n}', lmAt);
     final String lmBody = js.substring(lmAt, lmEnd);
     expect(
-      RegExp(r"item\.style\.visibility\s*=\s*''").hasMatch(lmBody),
+      lmBody.contains('__fushiSetMasonryItemHidden(item, false)'),
       isTrue,
-      reason: 'layoutMasonry 定位每张卡片时必须清 visibility 预藏（恢复可见）',
+      reason: 'layoutMasonry 定位每张卡片时必须清预藏（恢复可见）',
     );
     // 回落 CSS 流布局（resetMasonryBody）同样要清预藏，不留死藏卡。
     final int rmAt = js.indexOf('function resetMasonryBody(');
@@ -283,9 +283,9 @@ void main() {
     final int rmEnd = js.indexOf('\n}', rmAt);
     final String rmBody = js.substring(rmAt, rmEnd);
     expect(
-      RegExp(r"visibility\s*=\s*''").hasMatch(rmBody),
+      rmBody.contains('__fushiSetMasonryItemHidden(item, false)'),
       isTrue,
-      reason: 'resetMasonryBody 回落时必须清 visibility 预藏',
+      reason: 'resetMasonryBody 回落时必须清预藏',
     );
   });
 }

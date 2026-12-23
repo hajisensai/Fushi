@@ -55,7 +55,7 @@ void main() {
     expect(
       js,
       contains(
-        "if (typeof __fushiTocFeatureEnabled === 'function' && __fushiTocFeatureEnabled()) {\n"
+        'if (__fushiIsTocFeatureEnabled()) {\n'
         '        dictWrapper.__fushiTocItems = contents;\n'
         '    }',
       ),
@@ -63,6 +63,13 @@ void main() {
     final String injection = File(
       'lib/src/pages/implementations/popup_settings_injection.dart',
     ).readAsStringSync();
+    // JS 侧总开关只从 Dart 这个常量来：不注入的话打开常量也没有目录。
+    expect(
+      injection,
+      contains(
+        r'window.__fushiTocFeatureEnabled = $kPopupTocSearchFeatureEnabled;',
+      ),
+    );
     expect(
       injection,
       matches(
