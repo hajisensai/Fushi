@@ -490,6 +490,10 @@ pub struct Truth<'c> {
     /// 库句柄的取消令牌（`cancel.rs`，`kernel.rs` `G4Core::truth` 给）：每一次写入的守卫先看它。没有 = 不可取消
     /// （迁移、测试装置）。
     cancel: Option<super::cancel::Cancel>,
+    /// 库句柄的常驻牌组树（`deck_trees.rs`，`kernel.rs` `G4Core::truth` 给 Primary 的命令）与这条命令开事务之前取的
+    /// 记号。没有 = 每次现拼。
+    decks: Option<Arc<super::deck_trees::DeckTrees>>,
+    decks_mark: Cell<Option<u64>>,
 }
 
 struct N<'a, 'c>(&'a Truth<'c>);
@@ -663,7 +667,40 @@ impl<'c> Truth<'c> {
             voided: Cell::new(false),
             cfg_memo: None,
             cancel: None,
+            decks: None,
+            decks_mark: Cell::new(None),
         }
+    }
+
+    /// 带上库句柄的常驻牌组树（`deck_trees.rs`）。
+    pub fn with_decks(self, decks: Arc<super::deck_trees::DeckTrees>) -> Truth<'c> {
+        Truth {
+            decks: Some(decks),
+            ..self
+        }
+    }
+
+    /// 最外层事务开始之前调（`cmd::snapshot`、[Truth::tx] / [Truth::tx_immediate]）：记下常驻牌组树此刻的记号。
+    pub(super) fn mark_decks(&self) {
+        self.decks_mark
+            .set(self.decks.as_ref().and_then(|d| d.mark()));
+    }
+
+    /// 这个事务的读快照里牌组是哪一代（[super::deck_trees] 文件头「读快照与常驻树是不是同一版」）；None = 不能用、
+    /// 也不能留常驻的那份。只在事务里有值：事务外每条读各看各的库。
+    pub(super) fn decks_at(&self) -> Result<Option<(&super::deck_trees::DeckTrees, u64)>, String> {
+        let (Some(decks), Some(mark)) = (&self.decks, self.decks_mark.get()) else {
+            return Ok(None);
+        };
+        if self.conn.is_autocommit() {
+            return Ok(None);
+        }
+        // 延迟事务的读快照由第一条读定下：先读一行，再核对记号。
+        self.conn
+            .prepare_cached("SELECT 1 FROM collections LIMIT 1")
+            .and_then(|mut s| s.query_row([], |_| Ok(())).optional())
+            .map_err(sql)?;
+        Ok((decks.mark() == Some(mark)).then_some((&**decks, mark)))
     }
 
     /// 带上库句柄的取消令牌（`cancel.rs`）：[Truth::write] 与 [Truth::check_cancelled] 看它。
@@ -732,6 +769,7 @@ impl<'c> Truth<'c> {
         let outer = self.conn.is_autocommit();
         if outer {
             self.reset();
+            self.mark_decks();
         }
         let r = in_tx(self.conn, |_| {
             let v = f(self)?;
@@ -759,6 +797,7 @@ impl<'c> Truth<'c> {
             return self.tx(f);
         }
         self.reset();
+        self.mark_decks();
         let r = in_write_tx(self.conn, |_| {
             let v = f(self)?;
             self.ensure_snapshot()?;

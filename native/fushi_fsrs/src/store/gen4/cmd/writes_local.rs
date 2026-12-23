@@ -320,19 +320,8 @@ pub fn status(t: &Truth<'_>, col: i64) -> Result<Value, String> {
                 }
             }
         }
-        // 刚建、还没写过操作的本机身份不在 `devs` 里（设备表按日志登记），协议 3 的设备表恒有本机一行：补上。
-        let mut rows: Vec<(Id, u64)> = devs.iter().map(|d| (d.id, d.last)).collect();
-        if !rows.iter().any(|(id, _)| *id == me.device) {
-            rows.push((me.device, 0));
-        }
-        // 停着的重切件（`cmd/sync_park.rs`）挂在等的那台设备一行上：它本机还没有日志（只读过 head 的重切者）也补一行，
-        // 不然用户在同步页上找不到要确认的设备。
         let blocked = super::sync_park::blocked(t, col)?;
-        for b in &blocked {
-            if !rows.iter().any(|(id, _)| *id == b.wait) {
-                rows.push((b.wait, 0));
-            }
-        }
+        let rows = device_rows(&devs, &me.device, &blocked);
         // 扣着的删除 / 清除，按作者分开计数（冲突中心「待确认的设备」卡片的条数）。
         let (held_dels, held_purges) = {
             let ix = super::super::derive::Index::new(t, col);
@@ -488,6 +477,40 @@ pub fn status(t: &Truth<'_>, col: i64) -> Result<Value, String> {
             "locations": locations,
         }))
     })
+}
+
+/// 同步页列出的设备（[status] 的 `devices` 行）：(设备, 本机日志末尾)。
+///
+/// - 刚建、还没写过操作的本机身份不在 [devs] 里（设备表按日志登记），协议 3 的设备表恒有本机一行：补上；
+/// - 停着的重切件（`cmd/sync_park.rs`）挂在等的那台设备一行上：它本机还没有日志（只读过 head 的重切者）也补一行，不然
+///   用户在同步页上找不到要确认的设备。
+fn device_rows(
+    devs: &[super::super::truth::DevInfo],
+    me: &Id,
+    blocked: &[super::sync_park::Blocked],
+) -> Vec<(Id, u64)> {
+    let mut rows: Vec<(Id, u64)> = devs.iter().map(|d| (d.id, d.last)).collect();
+    for id in std::iter::once(me).chain(blocked.iter().map(|b| &b.wait)) {
+        if !rows.iter().any(|(x, _)| x == id) {
+            rows.push((*id, 0));
+        }
+    }
+    rows
+}
+
+/// 待确认信任的设备数：[status] 里 `trust = pending` 的行（Dart `SrsDeviceView.needsTrust`）。没有本机身份 = 0。
+pub(super) fn pending_trust(t: &Truth<'_>, col: i64) -> Result<usize, String> {
+    let Some(me) = t.self_identity(col)? else {
+        return Ok(0);
+    };
+    let blocked = super::sync_park::blocked(t, col)?;
+    let mut n = 0;
+    for (id, _) in device_rows(&t.devices(col)?, &me.device, &blocked) {
+        if let Some((trust, _)) = t.trust_entry(col, &id)? {
+            n += usize::from(trust_text(Some(trust)).unwrap_or("pending") == "pending");
+        }
+    }
+    Ok(n)
 }
 
 /// 原生等待缓冲（`op_wait`）里卡住的操作按「卡在谁身上」归账：`(gap, blocking)`，判据与协议 3 `devices.rs` `stuck`

@@ -170,7 +170,7 @@ class _SrsStatisticsTabState extends ConsumerState<SrsStatisticsTab>
     super.dispose();
   }
 
-  /// [srsRevisionProvider] 的一跳：只有会改变统计结果的事件落了库（[SrsDbStore.statsFingerprint] 变了）才重读。
+  /// [srsStatsRevisionProvider] 的一跳：只有会改变统计结果的事件落了库（[SrsDbStore.statsFingerprint] 变了）才重读。
   /// 以前任何写（牌组收起 / 展开、同步空轮、媒体、去重跳过的制卡…）都整份重跑统计。
   Future<void> _onRevision() async {
     if (await _needsReload()) await _load();
@@ -403,7 +403,7 @@ class _SrsStatisticsTabState extends ConsumerState<SrsStatisticsTab>
   @override
   Widget build(BuildContext context) {
     ref.listen<int>(
-      srsRevisionProvider,
+      srsStatsRevisionProvider,
       (int? a, int b) => unawaited(_onRevision()),
     );
     ref.listen<AsyncValue<SrsDbStore?>>(srsStoreProvider, (

@@ -22,6 +22,7 @@ import 'package:fushi_engine/srs/srs_stats.dart' show SrsStatsReport;
 import 'package:fushi_srs/fushi_srs.dart' show SrsDayContext;
 import 'package:fushi_engine/srs/srs_stats_loader.dart'
     show SrsStatsLoad, loadSrsStats;
+import 'package:fushi_engine/srs/srs_store_change.dart' show SrsStoreChange;
 import 'package:fushi_engine/mining/mining_destination.dart'
     show resolveMiningDestination;
 import 'package:fushi_engine/stats/stat_facts.dart';
@@ -186,7 +187,7 @@ class WidgetSnapshotSource {
       appModel.database,
     ).listen((_) => requestRefresh());
     _srsSubscription = _ref.listenManual<int>(
-      srsRevisionProvider,
+      srsDeckCountsRevisionProvider,
       (int? _, int __) => requestRefresh(),
     );
     appModel.musicHost.musicSession.addListener(_onPlaybackChanged);
@@ -797,15 +798,7 @@ class WidgetSnapshotSource {
     final SrsDbStore? store = decks?.store;
     final _SrsStatsDigest? digest = store == null
         ? null
-        : await _srsStatsDigest(
-            store,
-            nowMs,
-            // 评分只 bump 本地写入号、不 bump 修订号（复习页里直接回桌面时也要新数字）。
-            // RWKV 就绪不是 store 的写入（不 bump 修订号），却会让明天的数从「不知道」变成真实计数。
-            revision:
-                '${_ref.read(srsRevisionProvider)}/${_ref.read(srsLocalWriteProvider)}'
-                '/${store.rwkv?.ready ?? false}',
-          );
+        : await _srsStatsDigest(store, nowMs);
     // RWKV 还没给出到期数（[SrsDeckListData.rwkvPending]）时复习数不全，估出来的用时会偏少：不估算。
     final SrsDueCosts? cost = _showSrsEta && !(decks?.rwkvPending ?? false)
         ? await _guardDueCost(() => _ref.read(srsDueCostProvider.future))
@@ -856,11 +849,7 @@ class WidgetSnapshotSource {
       ),
       revision: revision,
     );
-    final _SrsStatsDigest? digest = await _srsStatsDigest(
-      store,
-      nowMs,
-      revision: '$revision',
-    );
+    final _SrsStatsDigest? digest = await _srsStatsDigest(store, nowMs);
     final SrsDueCosts? cost = _showSrsEta && !decks.rwkvPending
         ? await _guardDueCost(store.dueCost)
         : null;
@@ -939,8 +928,8 @@ class WidgetSnapshotSource {
     );
   }
 
-  /// 别的复习库的事件订阅（复习库 uid → 订阅时的副本与订阅）。复习页看的那份库由 [srsRevisionProvider]
-  /// 管，这里只管 [_collectLibrarySrs] 读过的库；一轮采集没再用到的库在 [_releaseUnusedLibraries] 里退订。
+  /// 别的复习库的事件订阅（复习库 uid → 订阅时的副本与订阅）。复习页看的那份库由
+  /// [srsDeckCountsRevisionProvider] 管，这里只管 [_collectLibrarySrs] 读过的库；一轮采集没再用到的库在 [_releaseUnusedLibraries] 里退订。
   final Map<String, ({SrsDbStore store, StreamSubscription<Object?> sub})>
   _libraryWatches =
       <String, ({SrsDbStore store, StreamSubscription<Object?> sub})>{};
@@ -958,7 +947,10 @@ class WidgetSnapshotSource {
     unawaited(current?.sub.cancel());
     _libraryWatches[uid] = (
       store: store,
-      sub: store.changes.listen((_) => requestRefresh()),
+      // 只落了查词日志的变化不改变任何复习数，不为它重采。
+      sub: store.changes
+          .where((SrsStoreChange c) => c.structure || c.stats || c.rwkv)
+          .listen((_) => requestRefresh()),
     );
   }
 
@@ -985,14 +977,14 @@ class WidgetSnapshotSource {
   final Map<String, _SrsStatsDigest> _srsStatsCache =
       <String, _SrsStatsDigest>{};
 
-  /// [loadSrsStats] 要读整库复习日志，较重：按（store 实例、[revision]、统计日 + SRS 日）缓存，
-  /// 只有复习数据真变了、翻日（或调用方把别的状态编进 [revision]，如 RWKV 刚就绪）才重算。失败返回 null（计数当 0）。
-  Future<_SrsStatsDigest?> _srsStatsDigest(
-    SrsDbStore store,
-    int nowMs, {
-    required String revision,
-  }) async {
+  /// 整库统计 + 明天的计数，较重：按（store 实例、复习数据的指纹、统计日 + SRS 日）缓存，只有复习数据真变了、RWKV 刚
+  /// 就绪、翻日才重算（指纹由内核按类别记，评分 / 收段都推进；查词、收起牌组不动它）。失败返回 null（计数当 0）。
+  Future<_SrsStatsDigest?> _srsStatsDigest(SrsDbStore store, int nowMs) async {
     try {
+      // 算之前取：途中有写入时存下的是旧指纹，下次照样重算。RWKV 就绪不是库的写入，却会让明天的数从「不知道」变成
+      // 真实计数。
+      final String revision =
+          '${store.statsFingerprint}/${store.rwkvScoresKey}/${store.rwkv?.ready ?? false}';
       final SrsDayContext srsDay = await store.dayContext();
       // SRS 日（默认凌晨 4 点翻日）与统计日各有各的日界，两个都换才算同一天。
       final String day =

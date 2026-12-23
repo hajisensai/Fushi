@@ -95,6 +95,7 @@ use crate::sync2::id::{Id, Key};
 use crate::sync2::op::{Body, EditBody, EntKind, Intent, LogBody};
 use crate::sync2::replay::SNAPSHOT_KEY;
 use crate::sync2::vv::OpId;
+use std::sync::Arc;
 
 #[path = "writes_owner.rs"]
 mod owner;
@@ -121,7 +122,7 @@ pub struct Session<'t, 'c> {
     /// 派生索引已判完（[Session::settled_derived]）、缓存层还没跟上：下一次 [Session::settled] / [Session::finish] 重算。
     caches_stale: bool,
     /// 牌组树（日志的配置快照用）；落过非日志操作就作废重读（协议 3 `stamp_local_config` 同口径）。
-    tree: Option<DeckTree>,
+    tree: Option<Arc<DeckTree>>,
     edits: Vec<Value>,
     changed: BTreeSet<(String, String)>,
     purged: BTreeSet<(String, String)>,
@@ -736,12 +737,8 @@ impl<'t, 'c> Session<'t, 'c> {
     /// 卡（规范 ID）的有效牌组（只读规则 [super::card_deck]；读之前先收尾，同 [Session::lines]）。
     pub(super) fn card_deck(&mut self, card: &str, note: Option<&str>) -> Result<String, String> {
         self.deck_tree()?;
-        let tree = self.tree.take().expect("tree just loaded");
-        let r = self
-            .settled_derived()
-            .and_then(|ix| super::card_deck(ix, &tree, card, note));
-        self.tree = Some(tree);
-        r
+        let tree = Arc::clone(self.tree.as_ref().expect("tree just loaded"));
+        super::card_deck(self.settled_derived()?, &tree, card, note)
     }
 
     /// 本机新写的派生日志记下此刻的生效配置（协议 3 `stamp_config`；重放按它算，改配置不追溯）。`Absolute` 意图的

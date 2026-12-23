@@ -28,7 +28,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/srs/apkg/srs_donation_export.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
-import 'package:fushi_srs/fushi_srs.dart' show SrsDeckTree, SrsDeckView;
+import 'package:fushi_srs/fushi_srs.dart'
+    show SrsDeckTree, SrsDeckView, SrsTimeSource;
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart' show PackageInfo;
 
@@ -999,6 +1000,9 @@ class _FakeDonationStore implements SrsDbStore {
 
   @override
   Stream<SrsStoreChange> get changes => const Stream<SrsStoreChange>.empty();
+
+  @override
+  (int, SrsTimeSource) now() => (0, SrsTimeSource.wall);
 
   @override
   Future<SrsDeckTree> deckTree() async => SrsDeckTree(const <SrsDeckView>[]);

@@ -11,7 +11,8 @@
 /// - [srsLibraryStore]：激活配置制卡落的那份库（[SrsLibraries.activeUid]）的副本——复习页切到别的库时
 ///   制卡、制卡落点选项仍落激活配置的库。
 /// - [srsStoreChangeFeedProvider]：库自己发的变更流（[SrsDbStore.changes]）在 app 里的入口；
-///   [srsRevisionProvider]（列表 / 计数的重读信号）与 [srsLocalWriteProvider]（互联推送信号）都只读、由它派生。
+///   按种类的重读信号（[srsContentRevisionProvider] / [srsStructureRevisionProvider] / [srsStatsRevisionProvider] /
+///   [srsDeckCountsRevisionProvider]……）与 [srsLocalWriteProvider]（互联推送信号）都只读、由它派生。
 ///   **写入方不通知任何人**：写命令落库，库发事件，订阅方重读。消费方仍按数据自己判断要不要真重算：整库扫一遍的
 ///   角标（同步冲突 / 待裁决 / 旧 Lapis 迁移提醒）按 [SrsDbStore.contentFingerprint] 复用上次结果
 ///   （[_srsMemoByContent]），评分只落日志，不重扫它们。
@@ -26,12 +27,16 @@ import 'package:drift/drift.dart'
 import 'package:fushi_engine/media/video/video_series_index.dart';
 import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'package:flutter/foundation.dart'
-    show ChangeNotifier, ValueListenable, ValueNotifier, visibleForTesting;
+    show
+        ChangeNotifier,
+        ValueListenable,
+        ValueNotifier,
+        mapEquals,
+        visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_engine/srs/srs_miner.dart';
 import 'package:fushi_engine/srs/srs_collection_binding.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
-import 'package:fushi_engine/srs/srs_duplicate_notes.dart';
 import 'package:fushi_engine/srs/srs_legacy_lapis_migration.dart';
 import 'package:fushi_engine/srs/srs_profile_departure.dart';
 import 'package:fushi_engine/srs/srs_purge.dart';
@@ -56,7 +61,6 @@ import 'package:fushi/src/models/preference_keys.dart'
 import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/srs/srs_card_appearance.dart';
 import 'package:fushi/src/srs/srs_card_tts_audio.dart';
-import 'package:fushi/src/srs/srs_device_view.dart';
 import 'package:fushi/src/srs/srs_library.dart';
 import 'package:fushi/src/srs/srs_persisted_ids.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
@@ -317,10 +321,10 @@ final Provider<String?> srsCardFontRootProvider = Provider<String?>((Ref ref) {
   }
 });
 
-/// 订阅 [srsRevisionProvider] 与制卡去向偏好；store 不可用时为 null。
+/// 订阅 [srsStructureRevisionProvider] 与制卡去向偏好；store 不可用时为 null。
 final FutureProvider<SrsMiningChoices?>
 srsMiningChoicesProvider = FutureProvider<SrsMiningChoices?>((Ref ref) async {
-  ref.watch(srsRevisionProvider);
+  ref.watch(srsStructureRevisionProvider);
   final SrsMiningDestination destination = ref.watch(
     appProvider.select((AppModel app) => app.srsMiningDestination),
   );
@@ -768,44 +772,83 @@ final ValueNotifier<int> srsActiveReviewSessions = ValueNotifier<int>(0);
 final Provider<ValueNotifier<int>> srsActiveReviewSessionsProvider =
     Provider<ValueNotifier<int>>((Ref ref) => srsActiveReviewSessions);
 
-/// [srsStoreChangeFeedProvider] 的状态：两个只增的计数，各自的订阅方只看自己那一个。
-class SrsChangeTicks {
-  const SrsChangeTicks({this.data = 0, this.localWrite = 0});
+/// 界面数据依赖的种类（[SrsStoreChange] 的同名标志，内核按类别记）：订阅方只订自己真正读的那几类。
+enum SrsDataKind {
+  /// 笔记 / 卡 / 笔记类型 / 牌组的定义与修改，信任、绑定、还原这类整体变化。
+  content,
 
-  /// 列表 / 计数该重读了（[srsRevisionProvider]）。
-  final int data;
+  /// 牌组树与界面状态（[content] 变时它也变，另加收起 / 排序位）。
+  structure,
+
+  /// 会改变统计与到期计数的落库（复习日志、排程；[content] 变时它也变）。
+  stats,
+
+  /// RWKV 分数表要整表重查。
+  rwkv,
+
+  /// 任何落库，含不碰上面几类的（每次查词落下的查词日志、本机状态）。
+  landed,
+}
+
+/// [srsStoreChangeFeedProvider] 的状态：按种类各一个只增的计数，订阅方经下面的几个 provider 只看自己依赖的。
+class SrsChangeTicks {
+  const SrsChangeTicks({
+    this.kinds = const <SrsDataKind, int>{},
+    this.live = 0,
+    this.localWrite = 0,
+  });
+
+  final Map<SrsDataKind, int> kinds;
+
+  /// 复习数据变了，含复习页自己压着的写入（[srsLiveRevisionProvider]）。
+  final int live;
 
   /// 本机写了要推给别的设备的数据（[srsLocalWriteProvider]）。
   final int localWrite;
 
+  /// [of] 里任一类变了就变的计数。
+  int sumOf(Set<SrsDataKind> of) =>
+      of.fold<int>(0, (int n, SrsDataKind k) => n + (kinds[k] ?? 0));
+
   @override
   bool operator ==(Object other) =>
       other is SrsChangeTicks &&
-      other.data == data &&
-      other.localWrite == localWrite;
+      other.live == live &&
+      other.localWrite == localWrite &&
+      mapEquals(other.kinds, kinds);
 
   @override
-  int get hashCode => Object.hash(data, localWrite);
+  int get hashCode => Object.hash(
+    live,
+    localWrite,
+    Object.hashAll(<int?>[
+      for (final SrsDataKind k in SrsDataKind.values) kinds[k],
+    ]),
+  );
 }
 
 /// 激活副本的变更流（[SrsDbStore.changes]）在 app 里的唯一入口。
 ///
 /// 以前界面靠写入方各自记得递增一个无类型的修订号（`bumpSrsRevision`，约 60 处），又叠了两层补丁分来源
 /// （`SrsRevisionOrigin` 记同步拉入的那一跳、`srsLocalWriteProvider` 只给互联推送）。现在这里订阅库的事件：
-/// - 每条事件 → [SrsChangeTicks.data] +1（列表 / 计数重读）；来源是本机写入（[SrsStoreChange.needsPush]）的
-///   → [SrsChangeTicks.localWrite] +1（互联 / 云盘去抖后推一轮）。同步拉入的事件来源是 pulled，不会又触发推送
+/// - 每条事件 → 它标了的那几类（[SrsDataKind]）各 +1，依赖那几类的列表 / 计数重读；只落了查词日志的事件不叫醒任何
+///   列表（以前不分种类：每查一次词，牌组列表、首页统计、角标全部重读一遍）。来源是本机写入
+///   （[SrsStoreChange.needsPush]）的 → [SrsChangeTicks.localWrite] +1（互联 / 云盘去抖后推一轮）。同步拉入的事件来源是 pulled，不会又触发推送
 ///   （反馈 I1Bg6uMZ32）——来源由库按发过的命令定，不靠调用方选对递增函数。
 /// - [quietly]：复习页自己的写入（评分 / 撤销 / 搁置……）不叫醒被它盖住的列表（每评一张卡整库重算计数、整页重建，
 ///   正撞在下一张卡上屏的那几帧），欠下的那一次重读在 [settle]（复习页退出）时补发。其中改了卡片内容的那几笔
 ///   （复习时编辑字段）包在 [loudly] 里：列表上的预览 / 浏览页此刻就该是新的，不压。
-/// - 要看种类 / 碰过的卡的订阅方直接订阅库（[SrsDbStore.changes]）；这里只给界面两个计数。
+/// - 要看碰过的卡的订阅方直接订阅库（[SrsDbStore.changes]）。
 class SrsStoreChangeFeed extends Notifier<SrsChangeTicks> {
   SrsCollection? _store;
   StreamSubscription<SrsStoreChange>? _sub;
   int _quiet = 0;
   int _loud = 0;
   int _noPush = 0;
-  bool _owed = false;
+  final Set<SrsDataKind> _owed = <SrsDataKind>{};
+
+  /// 上一次叫醒计数类（[SrsDataKind.stats]）时库的「此刻」：到期数、今日已学按 SRS 日算，过了翻日就不再是今天的。
+  int? _countsAt;
   bool _disposed = false;
 
   @override
@@ -829,14 +872,36 @@ class SrsStoreChangeFeed extends Notifier<SrsChangeTicks> {
     unawaited(_sub?.cancel());
     _store = store;
     _sub = store?.changes.listen(_onChange);
+    _countsAt = store?.now().$1;
     // 换了一份库（切配置 / 关模块再开）：订阅方手里的都是旧库的数据。第一次挂上不算（还没人读过）。
-    if (replaced) {
-      state = SrsChangeTicks(
-        data: state.data + 1,
-        localWrite: state.localWrite,
-      );
-    }
+    if (replaced) _bump(SrsDataKind.values.toSet());
   }
+
+  /// [kinds] 各跳一次。
+  void _bump(
+    Set<SrsDataKind> kinds, {
+    bool live = true,
+    bool localWrite = false,
+  }) {
+    if (kinds.contains(SrsDataKind.stats)) _countsAt = _store?.now().$1;
+    state = SrsChangeTicks(
+      kinds: <SrsDataKind, int>{
+        ...state.kinds,
+        for (final SrsDataKind k in kinds) k: (state.kinds[k] ?? 0) + 1,
+      },
+      live: live ? state.live + 1 : state.live,
+      localWrite: localWrite ? state.localWrite + 1 : state.localWrite,
+    );
+  }
+
+  /// 一条事件碰了哪几类。
+  static Set<SrsDataKind> _kindsOf(SrsStoreChange change) => <SrsDataKind>{
+    SrsDataKind.landed,
+    if (change.content || change.binding) SrsDataKind.content,
+    if (change.structure || change.binding) SrsDataKind.structure,
+    if (change.stats || change.binding) SrsDataKind.stats,
+    if (change.rwkv || change.binding) SrsDataKind.rwkv,
+  };
 
   void _onChange(SrsStoreChange change) {
     if (_disposed) return;
@@ -844,16 +909,39 @@ class SrsStoreChangeFeed extends Notifier<SrsChangeTicks> {
     // 「自己这个会话的写入」：本机写入，或远程复习会话里发给主机的写入（远程库的事件来源都是 remote）。
     final bool own = local || change.origin == SrsChangeOrigin.remote;
     final bool hold = own && _quiet > 0 && _loud == 0;
-    // 只是界面状态的写入（`quietly(push: false)`）不欠重读：那一行已经按本地覆盖画好了。
-    if (hold && _noPush == 0) _owed = true;
-    // 这一条让列表重读了：之前欠的那一次也就一并还了。
-    if (!hold) _owed = false;
-    state = SrsChangeTicks(
-      data: hold ? state.data : state.data + 1,
-      localWrite: local && _noPush == 0
-          ? state.localWrite + 1
-          : state.localWrite,
+    final Set<SrsDataKind> kinds = _kindsOf(change);
+    final bool data = kinds.length > 1;
+    if (hold) {
+      // 只是界面状态的写入（`quietly(push: false)`）不欠重读：那一行已经按本地覆盖画好了。
+      if (_noPush == 0) _owed.addAll(kinds);
+    } else {
+      // 这几类的列表这一条就重读了：之前欠的也就一并还了。
+      _owed.removeAll(kinds);
+    }
+    _bump(
+      hold ? const <SrsDataKind>{} : kinds,
+      live: data && !(hold && _noPush > 0),
+      localWrite: local && _noPush == 0,
     );
+    if (!hold && !kinds.contains(SrsDataKind.stats)) {
+      unawaited(_wakeCountsOnNewDay());
+    }
+  }
+
+  /// 计数类上次被叫醒之后翻过了 SRS 日就补叫一次：这条事件（查词、收起牌组）没改复习数据，但到期数、今日已学已经是
+  /// 昨天的（app 开着过夜，第二天先查词、还没复习）。
+  Future<void> _wakeCountsOnNewDay() async {
+    final SrsCollection? store = _store;
+    if (store == null) return;
+    try {
+      final SrsDayContext day = await store.dayContext();
+      final int? since = _countsAt;
+      if (_disposed || since == null || !identical(store, _store)) return;
+      if (day.dayIndexOf(since) == day.dayIndexOf(store.now().$1)) return;
+      _bump(const <SrsDataKind>{SrsDataKind.stats});
+    } catch (e, stack) {
+      ErrorLogService.instance.log('SrsStoreChangeFeed.newDay', e, stack);
+    }
   }
 
   /// 跑 [body]；期间落下的本机写入只记互联推送，不让列表重读（欠一次，[settle] 时补）。见类注释。
@@ -890,12 +978,16 @@ class SrsStoreChangeFeed extends Notifier<SrsChangeTicks> {
 
   /// 把 [quietly] 欠下的那一次重读补发（没欠就什么也不做）。
   ///
-  /// [resurfaced]：被盖住的列表回到屏上了（复习页退出）——没欠也发一次：到期数随时间走，一轮复习下来库没变
+  /// [resurfaced]：被盖住的列表回到屏上了（复习页退出）——没欠也发一次计数类的：到期数随时间走，一轮复习下来库没变
   /// 它也可能变了。
   void settle({bool resurfaced = false}) {
-    if (_disposed || !(_owed || resurfaced)) return;
-    _owed = false;
-    state = SrsChangeTicks(data: state.data + 1, localWrite: state.localWrite);
+    if (_disposed || (_owed.isEmpty && !resurfaced)) return;
+    final Set<SrsDataKind> kinds = <SrsDataKind>{
+      ..._owed,
+      if (resurfaced) ...<SrsDataKind>{SrsDataKind.stats, SrsDataKind.landed},
+    };
+    _owed.clear();
+    _bump(kinds);
   }
 
   /// 库之外的东西让本机库变了、而激活副本此后没发过命令（Android 辅助进程经原生转交之外的路径、别的副本对象
@@ -912,7 +1004,7 @@ class SrsStoreChangeFeed extends Notifier<SrsChangeTicks> {
   /// 文件：卡片上的图 / 音频此刻才有，列表与卡面要重读，而库没有变。
   void syncRoundChanged() {
     if (_disposed) return;
-    state = SrsChangeTicks(data: state.data + 1, localWrite: state.localWrite);
+    _bump(SrsDataKind.values.toSet());
   }
 
   /// 测试：当成库发了一条事件（假库不发事件时用）。
@@ -931,21 +1023,75 @@ srsStoreChangeFeedProvider =
       SrsStoreChangeFeed.new,
     );
 
-/// 列表 / 计数的重读信号（单调递增，只读）：库变了就跳（[SrsStoreChangeFeed]）。没有递增它的入口——写入方写库即可。
-final Provider<int> srsRevisionProvider = Provider<int>(srsDataTickOf);
+/// [srsStoreChangeFeedProvider] 里 [kinds] 任一类的重读信号（单调递增，只读）。没有递增它的入口——写入方写库即可。
+Provider<int> _srsKindProvider(Set<SrsDataKind> kinds) =>
+    Provider<int>(_srsKindTick(kinds));
 
-/// [srsRevisionProvider] 的取值（自带 ProviderScope 的远程复习会话覆写时复用，让它读作用域里的那份流）。
-int srsDataTickOf(Ref ref) =>
-    ref.watch(srsStoreChangeFeedProvider.select((SrsChangeTicks t) => t.data));
+int Function(Ref ref) _srsKindTick(Set<SrsDataKind> kinds) =>
+    (Ref ref) => ref.watch(
+      srsStoreChangeFeedProvider.select((SrsChangeTicks t) => t.sumOf(kinds)),
+    );
 
-/// [srsLocalWriteProvider] 的取值（同 [srsDataTickOf]）。
-int srsLocalWriteTickOf(Ref ref) => ref.watch(
+const Set<SrsDataKind> _kContentKinds = <SrsDataKind>{SrsDataKind.content};
+const Set<SrsDataKind> _kStructureKinds = <SrsDataKind>{SrsDataKind.structure};
+const Set<SrsDataKind> _kStatsKinds = <SrsDataKind>{
+  SrsDataKind.stats,
+  SrsDataKind.rwkv,
+};
+const Set<SrsDataKind> _kDeckCountsKinds = <SrsDataKind>{
+  SrsDataKind.structure,
+  SrsDataKind.stats,
+  SrsDataKind.rwkv,
+};
+const Set<SrsDataKind> _kLandedKinds = <SrsDataKind>{SrsDataKind.landed};
+
+/// 只读内容的（冲突 / 待裁决 / 迁移角标、绑定状态、捐赠排除名单）：评分、收起牌组、查词都不叫醒它们。
+final Provider<int> srsContentRevisionProvider = _srsKindProvider(
+  _kContentKinds,
+);
+
+/// 只读牌组树与笔记类型的（制卡落点选项）。
+final Provider<int> srsStructureRevisionProvider = _srsKindProvider(
+  _kStructureKinds,
+);
+
+/// 只读复习统计的（首页统计、今日已复习、每卡用时、统计页）。RWKV 分数变了可提取度也跟着变。
+final Provider<int> srsStatsRevisionProvider = _srsKindProvider(_kStatsKinds);
+
+/// 牌组列表的行与到期计数、显示中的卡（复习页）：除了只落查词日志这类写入，什么变了都要看。
+final Provider<int> srsDeckCountsRevisionProvider = _srsKindProvider(
+  _kDeckCountsKinds,
+);
+
+/// 任何落库（含每次查词的日志）都跳。列表 / 计数不订它，订上面按类别的几个（`srs_store_change_feed_test` 守卫，
+/// 例外要写明理由）：查词、本机簿记不改变它们读的任何东西。
+final Provider<int> srsRevisionProvider = _srsKindProvider(_kLandedKinds);
+
+/// 复习数据变了，**含**复习页自己压着的写入（评分）：伴屏的摘要在复习途中也要跟着走。
+final Provider<int> srsLiveRevisionProvider = Provider<int>(_srsLiveTick);
+
+int _srsLiveTick(Ref ref) =>
+    ref.watch(srsStoreChangeFeedProvider.select((SrsChangeTicks t) => t.live));
+
+/// 自带 ProviderScope 的远程复习会话：变更流与由它派生的每个信号都换成作用域自己的一份（只覆写流的话，派生的几个
+/// 还读根容器里本机库的那份）。新加派生信号时加进这里（守卫同上）。
+List<Override> srsChangeFeedScopeOverrides() => <Override>[
+  srsStoreChangeFeedProvider.overrideWith(SrsStoreChangeFeed.new),
+  srsContentRevisionProvider.overrideWith(_srsKindTick(_kContentKinds)),
+  srsStructureRevisionProvider.overrideWith(_srsKindTick(_kStructureKinds)),
+  srsStatsRevisionProvider.overrideWith(_srsKindTick(_kStatsKinds)),
+  srsDeckCountsRevisionProvider.overrideWith(_srsKindTick(_kDeckCountsKinds)),
+  srsRevisionProvider.overrideWith(_srsKindTick(_kLandedKinds)),
+  srsLiveRevisionProvider.overrideWith(_srsLiveTick),
+  srsLocalWriteProvider.overrideWith(_srsLocalWriteTick),
+];
+
+int _srsLocalWriteTick(Ref ref) => ref.watch(
   srsStoreChangeFeedProvider.select((SrsChangeTicks t) => t.localWrite),
 );
 
-/// 本机写了要推给别的设备的数据（单调递增，只读）：互联快速通道（`srs_app_runtime.dart`）与桌面小组件 / 伴屏
-/// 订阅它。同步拉入的变更不跳；复习页自己的写入照跳（[SrsStoreChangeFeed.quietly] 只压列表重读）。
-final Provider<int> srsLocalWriteProvider = Provider<int>(srsLocalWriteTickOf);
+/// 本机写了要推给别的设备的数据（单调递增，只读）：互联快速通道（`srs_app_runtime.dart`）订阅它。查词日志也要推。同步拉入的变更不跳；复习页自己的写入照跳（[SrsStoreChangeFeed.quietly] 只压列表重读）。
+final Provider<int> srsLocalWriteProvider = Provider<int>(_srsLocalWriteTick);
 
 /// 删牌组的执行与进度（BUG-3543 的分块删除）：app 级，不随牌组列表页销毁。
 ///
@@ -1134,14 +1280,14 @@ List<SrsDeckSummary> srsVisibleDecks(
   ];
 }
 
-/// 牌组列表（订阅 [srsRevisionProvider]，写操作后自动重读）。模块关着时为 null。
+/// 牌组列表（订阅 [srsDeckCountsRevisionProvider]，写操作后自动重读）。模块关着时为 null。
 ///
 /// 只读牌组行：同步冲突数是另一个 provider（[srsConflictCountProvider]）。以前两者合在一个
 /// Future 里，新建 / 改名牌组后列表要等冲突扫描（读回并解析全部修改记录）跑完才换成新数据，
 /// 新牌组迟迟不出现（BUG-3548）。
 final FutureProvider<SrsDeckListData?>
 srsDeckListProvider = FutureProvider<SrsDeckListData?>((Ref ref) async {
-  ref.watch(srsRevisionProvider);
+  ref.watch(srsDeckCountsRevisionProvider);
   SrsOpLedger.mark('deck_list');
   final SrsDbStore? store = await ref.watch(srsStoreProvider.future);
   if (store == null) return null;
@@ -1153,7 +1299,7 @@ srsDeckListProvider = FutureProvider<SrsDeckListData?>((Ref ref) async {
     defaultDeckId: store.defaultDeckId,
   );
   // RWKV 牌组的到期数在等 RWKV（[SrsDeckSummary.rwkvPending]）：RWKV 就绪不是 store 的写入，不推进
-  // [srsRevisionProvider]，这里自己等它就绪再重读，列表 / 首页的「准备中」才会换成真实计数。
+  // [srsDeckCountsRevisionProvider]，这里自己等它就绪再重读，列表 / 首页的「准备中」才会换成真实计数。
   // 不在这里 await 服务：启动时库先交出、服务后挂（[SrsDbStore.hostsRwkv]），等它会让列表一直转圈；先交出
   // 「准备中」，服务到了再订阅（远程复习时是主机的状态，[srsRwkvStatusProvider]）。
   if (decks.any((SrsDeckSummary d) => d.rwkvPending)) {
@@ -1239,21 +1385,20 @@ final Expando<_SrsContentMemo> _limitUnitLegacyMemo = Expando<_SrsContentMemo>(
 );
 
 /// 按 [SrsDbStore.contentFingerprint] 复用 [compute] 的结果：指纹没变（这期间只落了复习日志 /
-/// 界面状态类修改记录）时直接给上次的 Future，不再扫库。以前每评一张卡 [srsRevisionProvider]
+/// 界面状态类修改记录）时直接给上次的 Future，不再扫库。以前每评一张卡重读信号
 /// 递增，被复习页盖住的牌组列表就把同步冲突（对全部修改记录分组）、旧 Lapis 迁移提醒各重扫一遍。
 ///
 /// 指纹在开始算**之前**取：算的途中有写入落库，存下的是旧指纹，下次照样重算。失败不缓存（原样
 /// 抛给 provider，下次重试）。
 ///
-/// [fingerprintOf] 缺省取内容指纹；结果还取决于复习日志的计数要换成能覆盖那部分变化的键（见
-/// [_srsContentAndMergeFingerprint]）。
+/// 本机评分只落日志、不变内容指纹；别的设备的复习日志并进来（同步收段 / 导入）时内核把刷新键整份作废，内容指纹跟着变
+/// （`gen4/cmd/sync.rs` `Tally::all()`）——取决于旧复习日志的计数（[srsLimitUnitLegacyCountProvider]）也会重算。
 Future<int> _srsMemoByContent(
   Expando<_SrsContentMemo> memo,
   SrsDbStore store,
-  Future<int> Function() compute, {
-  String Function(SrsDbStore store)? fingerprintOf,
-}) {
-  final String fingerprint = (fingerprintOf ?? _srsContentFingerprint)(store);
+  Future<int> Function() compute,
+) {
+  final String fingerprint = store.contentFingerprint;
   final _SrsContentMemo? hit = memo[store];
   if (hit != null && hit.fingerprint == fingerprint) return hit.value;
   final Future<int> value = compute();
@@ -1268,23 +1413,13 @@ Future<int> _srsMemoByContent(
   return value;
 }
 
-String _srsContentFingerprint(SrsDbStore store) => store.contentFingerprint;
-
-/// 内容指纹 + RWKV 整表重查键。内容指纹不随本机复习日志变（本机评分不让角标重扫）。协议 3 里别的设备的复习日志
-/// 并进来（同步合并、导入）也不推进它，当时靠拼上 RWKV 键（每次合并别的设备的事件都推进）让「只并进来旧复习日志」
-/// 也重算。新代（协议 4）里收段 / 导入只要落了东西就把刷新键整份作废（内核 `gen4/cmd/sync.rs` `Tally::all()`，
-/// `gen4/refresh.rs` 文件头「谁推进」），内容指纹本身就会推进，RWKV 这一半是冗余的保险，不再是唯一信号
-/// （`srs_limit_unit_legacy_count_test` 断言了这条前提）。
-String _srsContentAndMergeFingerprint(SrsDbStore store) =>
-    '${store.contentFingerprint}|${store.rwkvScoresKey}';
-
 /// 还能迁到 Fushi 卡片的旧 Lapis 笔记 + 可补迁遗漏字段的笔记，合计（牌组列表的迁移提醒）。
 /// 提醒关着时不算（不为看不见的提示扫库）。内容没变时复用上次结果（[_srsMemoByContent]）。
 /// 当前 profile 的集合绑定状态（内核持有，见 srs_collection_binding.dart；这里只是每次修订号变化时现读一次）。
 /// 复习页据此提示「还没加入同步位置上已有的复习数据」（`provisional`）。
 final FutureProvider<SrsCollectionBinding?> srsCollectionBindingProvider =
     FutureProvider<SrsCollectionBinding?>((Ref ref) async {
-      ref.watch(srsRevisionProvider);
+      ref.watch(srsContentRevisionProvider);
       final SrsDbStore? store = await ref.watch(srsStoreProvider.future);
       return store?.collectionBinding();
     });
@@ -1292,7 +1427,7 @@ final FutureProvider<SrsCollectionBinding?> srsCollectionBindingProvider =
 final FutureProvider<int> srsLegacyLapisPendingProvider = FutureProvider<int>((
   Ref ref,
 ) async {
-  ref.watch(srsRevisionProvider);
+  ref.watch(srsContentRevisionProvider);
   if (!ref.watch(srsLapisMigrationReminderProvider)) return 0;
   final SrsDbStore? store = await ref.watch(srsStoreProvider.future);
   if (store == null) return 0;
@@ -1305,18 +1440,16 @@ final FutureProvider<int> srsLegacyLapisPendingProvider = FutureProvider<int>((
 
 /// 本机升级到懂每日上限单位的版本之前就在用、还没写过单位的牌组数（[SrsDbStore.limitUnitLegacyDecks]，牌组页的一次性
 /// 提醒）。复用上次结果（[_srsMemoByContent]）：它只取决于牌组设置与本机升级之前的复习，本机评分只落升级之后的日志，
-/// 不会变；升级之前的复习只可能随别的设备的事件并进来，所以键要随合并推进（[_srsContentAndMergeFingerprint]；新代里内容指纹
-/// 本身就随收段推进）。
+/// 不会变；升级之前的复习只可能随别的设备的事件并进来，那时内容指纹跟着变。
 final FutureProvider<int> srsLimitUnitLegacyCountProvider = FutureProvider<int>(
   (Ref ref) async {
-    ref.watch(srsRevisionProvider);
+    ref.watch(srsContentRevisionProvider);
     final SrsDbStore? store = await ref.watch(srsStoreProvider.future);
     if (store == null) return 0;
     return _srsMemoByContent(
       _limitUnitLegacyMemo,
       store,
       () async => (await store.limitUnitLegacyDecks()).length,
-      fingerprintOf: _srsContentAndMergeFingerprint,
     );
   },
 );
@@ -1324,29 +1457,20 @@ final FutureProvider<int> srsLimitUnitLegacyCountProvider = FutureProvider<int>(
 /// 待处理的同步冲突（标志 / 设置类）+ 扣着的删除 + 待确认设备 + 待裁决笔记 + 可能重复的笔记组，合计（牌组列表顶栏的
 /// 冲突角标）。口径与冲突页（srs_conflicts_page.dart `_load`）列出的分区一一对应：以前漏数重复笔记组，只有它时角标为 0、
 /// 进页面却有内容（反馈 4cqrL4u9UI）。
-/// 订阅 [srsRevisionProvider]；与牌组列表各自重读，互不等待。模块关着时为 0。内容没变时复用
+/// 订阅 [srsContentRevisionProvider]；与牌组列表各自重读，互不等待。模块关着时为 0。内容没变时复用
 /// 上次结果（[_srsMemoByContent]）：评分只落日志，冲突数不可能因此变。
 final FutureProvider<int> srsConflictCountProvider = FutureProvider<int>((
   Ref ref,
 ) async {
-  ref.watch(srsRevisionProvider);
+  ref.watch(srsContentRevisionProvider);
   SrsOpLedger.mark('conflict_count');
   final SrsDbStore? store = await ref.watch(srsStoreProvider.future);
   if (store == null) return 0;
-  return _srsMemoByContent(_conflictCountMemo, store, () async {
-    final int conflicts = (await store.syncConflicts()).length;
-    final int held = (await store.sync2Conflicts()).length;
-    // 待确认的设备（删除 / 彻底清除扣着等本机确认，store/sync2/trust.rs）与冲突同级进角标。
-    final int untrusted = srsDeviceViewsOf(
-      await store.sync2Status(),
-    ).where((SrsDeviceView d) => d.needsTrust).length;
-    final int duplicates = (await store.duplicateNoteGroups()).length;
-    return conflicts +
-        held +
-        untrusted +
-        await store.pendingDecisionCount() +
-        duplicates;
-  });
+  return _srsMemoByContent(
+    _conflictCountMemo,
+    store,
+    () async => (await store.attentionCounts()).total,
+  );
 });
 
 /// 等 store 就绪（页面动作里用）。

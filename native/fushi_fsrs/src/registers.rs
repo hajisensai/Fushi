@@ -1728,6 +1728,14 @@ pub(crate) fn judge_register(edits: &[StoredEdit<'_>]) -> Result<(Vec<usize>, bo
     Ok((r.live, r.conflicted))
 }
 
+/// 同一个字段键上的全部写入里有没有要进「同步冲突记录」的被覆盖候选（[Register::visible_losers]，Dart
+/// `SrsRegister.visibleLosers` 不空）。
+pub(crate) fn has_visible_losers(edits: &[StoredEdit<'_>]) -> Result<bool, String> {
+    let parsed = parse_stored(edits)?;
+    let idx: Vec<usize> = (0..parsed.len()).collect();
+    Ok(!resolve("", &parsed, &idx).visible_losers.is_empty())
+}
+
 /// 某实体某字段键的生效值（多值寄存器按读路径的规则取胜者；没有记录 = null）。
 pub(crate) fn register_value(edits: &[StoredEdit<'_>], key: &str) -> Result<Value, String> {
     let parsed = parse_stored(edits)?;

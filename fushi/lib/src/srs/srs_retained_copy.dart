@@ -187,7 +187,8 @@ Future<void> confirmAndDeleteSrsRetainedCopy(BuildContext context) async {
   container.invalidate(srsRetainedCopyProvider);
 }
 
-/// 彻底清除字节层收尾的状态（内核 `scrub_state`）：随复习库的修订号重读；库没就绪 = null。
+/// 彻底清除字节层收尾的状态（内核 `scrub_state`）：随复习库的修订号重读（收尾进度是本机状态，不属于
+/// 任何一类复习数据；一次单行读）；库没就绪 = null。
 final FutureProvider<SrsScrubState?> srsScrubStateProvider =
     FutureProvider<SrsScrubState?>((Ref ref) async {
       ref.watch(srsRevisionProvider);
