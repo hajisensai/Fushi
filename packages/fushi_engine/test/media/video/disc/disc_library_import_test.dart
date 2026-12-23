@@ -163,6 +163,23 @@ void main() {
     expect(await rows(), unorderedEquals(<String>['mine', 'dvd']));
   });
 
+  test('目录名里带反斜杠的 POSIX 盘根也按目录查得到', () async {
+    // 库内形态与宿主平台无关，直接用库内路径写。
+    await db.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: const Value<String>('odd'),
+        title: const Value<String>('odd'),
+        videoPath: Value<StoredPath?>(
+          ExternalPath(r'/m/a\b/BDMV/PLAYLIST/00001.mpls'),
+        ),
+      ),
+    );
+    final List<VideoBookRow> rows = await db.videoBooksUnderStoredPaths(
+      <StoredPath>[ExternalPath(r'/m/a\b')],
+    );
+    expect(rows.map((VideoBookRow r) => r.bookUid), <String>['odd']);
+  });
+
   test('不同作品的盘同号播放列表身份不同：删掉旧盘后新盘不继承旧盘的合集成员', () async {
     // 实例：辉夜姬 Disc 1 的 00001.mpls 拿到了删掉的上低音号盘留下的 `video/00001`，
     // 出现在上低音号的用户合集里。身份必须带盘名，不能只按 `00001` 派生。

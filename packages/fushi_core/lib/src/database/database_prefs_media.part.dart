@@ -1417,11 +1417,13 @@ mixin _FushiDbPrefsMedia
   }
 
   /// 目录 [directory] 底下所有库内路径的公共前缀（以分隔符结尾）。根外的 Windows 路径存
-  /// 反斜杠，其余形态一律 `/`。
+  /// 反斜杠，其余形态一律 `/`（POSIX 目录名里可以有反斜杠，那不是分隔符）。
   static String _storedDirectoryPrefix(StoredPath directory) {
     final String stored = directory.encode();
     final String separator = switch (directory) {
-      ExternalPath(:final String absolute) when absolute.contains(r'\') => r'\',
+      ExternalPath(:final String absolute)
+          when !absolute.startsWith('/') && absolute.contains(r'\') =>
+        r'\',
       _ => '/',
     };
     return stored.endsWith(separator) ? stored : '$stored$separator';

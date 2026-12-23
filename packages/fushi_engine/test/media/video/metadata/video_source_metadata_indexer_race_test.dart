@@ -96,6 +96,56 @@ void main() {
     );
   });
 
+  /// 一部剧的合集：两集正片，外加一个解不出集号、放在别的目录、在计划里另成一部的成员。
+  Future<int> show() async {
+    final List<String> names = <String>['Show - 01', 'Show - 02', 'Show Zeta'];
+    final int collection = await db.createMediaCollection(
+      'Show',
+      collectionType: 'playlist',
+    );
+    for (final String name in names) {
+      final File video = File(
+        p.join(root.path, name.contains('-') ? 'Show' : 'Zeta', '$name.mkv'),
+      );
+      await video.create(recursive: true);
+      await video.writeAsBytes(const <int>[0]);
+      await db.upsertVideoBook(
+        VideoBooksCompanion(
+          bookUid: Value<String>(name),
+          title: Value<String>(name),
+          videoPath: Value<StoredPath?>(rootRegistry.toStored(video.path)),
+          sourceId: Value<int?>(sourceId),
+        ),
+      );
+      await db.addToCollection(collection, MediaKind.video, name);
+    }
+    return collection;
+  }
+
+  test('散片长成合集：合集建档删掉的成员作品，同一轮重新建出来', () async {
+    final int collection = await show();
+    await scraped('Show - 01');
+    await scraped('Show Zeta');
+    await index();
+    expect(await db.getVideoMetadataWorkByCollection(collection), isNotNull);
+    expect(await db.getVideoMetadataWorkByBook('Show Zeta'), isNotNull);
+    expect(await index(), isFalse);
+  });
+
+  test('合集带 NFO、成员是占位单片：两部都留下', () async {
+    final int collection = await show();
+    await File(
+      p.join(root.path, 'Show', 'tvshow.nfo'),
+    ).writeAsString('<tvshow><title>From NFO</title></tvshow>');
+    await index();
+    expect(
+      (await db.getVideoMetadataWorkByCollection(collection))?.title,
+      'From NFO',
+    );
+    expect(await db.getVideoMetadataWorkByBook('Show Zeta'), isNotNull);
+    expect(await index(), isFalse);
+  });
+
   test('没人写作品表：第二轮零写入', () async {
     expect(await index(), isTrue);
     expect(await index(), isFalse);

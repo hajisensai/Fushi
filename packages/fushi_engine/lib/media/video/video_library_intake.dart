@@ -30,7 +30,7 @@ library;
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:math' show min;
+import 'dart:math' show max, min;
 
 import 'package:drift/drift.dart'
     show ResultSetImplementation, TableUpdate, TableUpdateQuery, Value;
@@ -919,6 +919,7 @@ class VideoLibraryIntake {
           uid,
           stored,
           draft,
+          s.nextStamp(),
           existing == null
               ? VideoAdmissionKind.created
               : VideoAdmissionKind.replaced,
@@ -1119,7 +1120,14 @@ class VideoLibraryIntake {
     final String stored = await _settledPath(item, uid);
     final VideoRowDraft draft = await item.prepare(uid, null);
     s.claimPath(normalizeVideoPath(stored), uid);
-    return _Plan.write(item, uid, stored, draft, VideoAdmissionKind.created);
+    return _Plan.write(
+      item,
+      uid,
+      stored,
+      draft,
+      s.nextStamp(),
+      VideoAdmissionKind.created,
+    );
   }
 
   /// BUG-2979 / BUG-4820 / BUG-5530：同文件名族的旧行文件已经不在原处，**而且有正证据**
@@ -1313,7 +1321,10 @@ class VideoLibraryIntake {
               : const Value<int?>.absent(),
           importedAt: draft.fields.importedAt.present || !created
               ? draft.fields.importedAt
-              : Value<int?>(now),
+              : Value<int?>(plan.stampMs),
+          localAddedAt: draft.fields.localAddedAt.present
+              ? draft.fields.localAddedAt
+              : Value<int?>(plan.stampMs),
         ),
       );
       if (draft.cues.isNotEmpty) cues[uid] = draft.cues;
@@ -1470,10 +1481,12 @@ final class _Plan {
   }) : kind = VideoAdmissionKind.reused,
        storedPath = rowPath,
        draft = null,
+       stampMs = null,
        fingerprint = null;
   _Plan.moved(this.item, this.bookUid, this.storedPath)
     : kind = VideoAdmissionKind.moved,
       draft = null,
+      stampMs = null,
       fingerprint = null,
       discardsTransientCopy = false;
   _Plan.write(
@@ -1481,6 +1494,7 @@ final class _Plan {
     this.bookUid,
     this.storedPath,
     VideoRowDraft this.draft,
+    int this.stampMs,
     this.kind,
   ) : fingerprint = null,
       discardsTransientCopy = false;
@@ -1490,6 +1504,7 @@ final class _Plan {
       kind = plan.kind,
       storedPath = plan.storedPath,
       draft = plan.draft,
+      stampMs = plan.stampMs,
       discardsTransientCopy = plan.discardsTransientCopy;
 
   final VideoAdmission item;
@@ -1504,6 +1519,9 @@ final class _Plan {
   /// 行的文件）。按路径认回的行存的可能就是这个副本，删了行就打不开。
   final bool discardsTransientCopy;
   final VideoRowDraft? draft;
+
+  /// 写行时记的入库时刻（[_AdmissionBatch.nextStamp]）；不写行时为 null。
+  final int? stampMs;
 
   /// 本机文件落库时要记的内容指纹（事务外算好，见 [VideoLibraryIntake._resolve]）。
   final VideoContentFingerprint? fingerprint;
@@ -1820,6 +1838,15 @@ final class _AdmissionBatch {
   Map<int, String>? _sourceRoots;
   final List<({String uid, String path, int sourceId})> _reownChecks =
       <({String uid, String path, int sourceId})>[];
+
+  int _lastStampMs = 0;
+
+  /// 下一行的入库时刻：解析它的那一刻，且严格晚于本批上一行。一块行合在一个事务里写，
+  /// 「最近添加」与入库先后都按这个时刻排，不能让整块同一毫秒、次序靠平手规则定。
+  int nextStamp() => _lastStampMs = max(
+    DateTime.now().millisecondsSinceEpoch,
+    _lastStampMs + 1,
+  );
 
   void claimPath(String key, String uid) => _claimedPaths[key] = uid;
 

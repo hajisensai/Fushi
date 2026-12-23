@@ -244,6 +244,20 @@ void main() {
     expect((await db.allVideoContentFingerprints()).length, 210);
   });
 
+  test('同一块里的行：入库时刻仍按扫描先后严格递增', () async {
+    final List<String> uids = <String>[
+      for (final VideoAdmissionOutcome o in await admit(files(120)))
+        o.admittedOrThrow.bookUid,
+    ];
+    final Map<String, VideoBookRow> rows = await db.videoBooksByUids(uids);
+    for (int i = 1; i < uids.length; i++) {
+      final VideoBookRow before = rows[uids[i - 1]]!;
+      final VideoBookRow after = rows[uids[i]]!;
+      expect(after.importedAt, greaterThan(before.importedAt!));
+      expect(after.localAddedAt, greaterThan(before.localAddedAt!));
+    }
+  });
+
   test('跨块：落库后下一块重新预取，不退回逐条查', () async {
     final one = await firstScan(files(200, dir: 'one'));
     final three = await firstScan(files(600, dir: 'three'));

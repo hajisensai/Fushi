@@ -67,6 +67,23 @@ class VideoSourceMetadataIndexer {
   /// 一次建档 / 取作品行的作品部数。
   static const int _blockSize = 100;
 
+  /// [works] 分块，合集作品全在单条作品前面、不同块。合集建档会删掉（或升格）成员自己
+  /// 名下的作品行，而解不出集号的成员在计划里另是一部单条作品：等合集都落定再读单条的
+  /// 现状，它才不会先被判成「已建档」、随后作品行又被合集删掉。
+  static Iterable<List<VideoSourceScrapeWork>> _blocksOf(
+    List<VideoSourceScrapeWork> works,
+  ) sync* {
+    for (final bool collections in <bool>[true, false]) {
+      final List<VideoSourceScrapeWork> pass = <VideoSourceScrapeWork>[
+        for (final VideoSourceScrapeWork work in works)
+          if ((work.collection != null) == collections) work,
+      ];
+      for (int start = 0; start < pass.length; start += _blockSize) {
+        yield pass.sublist(start, min(start + _blockSize, pass.length));
+      }
+    }
+  }
+
   Future<bool> _indexUnlocked(SourceLibraryRow source) async {
     // 认领孤儿蓝光标题要把它们挂到一个真实来源行上；无来源范围没有扫描根、也没有
     // 可写的来源 id，不认领（它们本身就落在无来源范围里，下面照常索引）。
@@ -96,11 +113,7 @@ class VideoSourceMetadataIndexer {
       ),
     );
     final Map<int, _IndexedWorkRoot> indexed = <int, _IndexedWorkRoot>{};
-    for (int start = 0; start < works.length; start += _blockSize) {
-      final List<VideoSourceScrapeWork> block = works.sublist(
-        start,
-        min(start + _blockSize, works.length),
-      );
+    for (final List<VideoSourceScrapeWork> block in _blocksOf(works)) {
       final _KnownWorks known = await _knownWorks(block);
       final List<_WorkToSettle> unsettled = <_WorkToSettle>[];
       for (final VideoSourceScrapeWork work in block) {
