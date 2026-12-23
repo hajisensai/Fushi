@@ -57,6 +57,7 @@ import 'migrations/v185/runner.dart';
 import 'migrations/v187/runner.dart';
 import 'migrations/v188/runner.dart';
 import 'migrations/v189/runner.dart';
+import 'migrations/v190/runner.dart';
 import 'stat_calendar.dart';
 import 'media_source_util.dart'
     show
@@ -4333,8 +4334,7 @@ base class FushiDatabase extends _$FushiDatabase
         // 章状态的 progress-only 记录两表（同一拍板，外部 PR #4666，段 10）、手改字幕覆盖层的
         // 终点列 `video_subtitle_text_overrides.edited_end_ms`（拍板台 N1s4veFrjT，段 11）、
         // 制卡历史 note id 的收藏身份列 `mined_sentences.anki_collection`（拍板台 pr5240a，段 12）、
-        // 视频「已归档」列 `video_books.archived_at` + 读模型视图重建（段 13）、手改字幕
-        // 覆盖层的起点列 `video_subtitle_text_overrides.edited_start_ms`（段 14）。见
+        // 视频「已归档」列 `video_books.archived_at` + 读模型视图重建（段 13）。见
         // migrations/v187/runner.dart；各段可重跑。
         await runV187Upgrade(
           db: this,
@@ -4358,6 +4358,15 @@ base class FushiDatabase extends _$FushiDatabase
         // 9NDvo0LHas）。v188 已被集成构建跑过，新列另开台阶，已在 v188 的库才补得上。
         // 见 migrations/v189/runner.dart；各段可重跑。
         await runV189Upgrade(
+          db: this,
+          migrator: m,
+          columnExists: _columnExists,
+        );
+      }
+      if (due(190)) {
+        // v190：手改字幕覆盖层的起点列（字幕工作台打轴）。v189 已被滚动构建跑过，新列
+        // 另开台阶，已在 v189 的库才补得上。见 migrations/v190/runner.dart；各段可重跑。
+        await runV190Upgrade(
           db: this,
           migrator: m,
           columnExists: _columnExists,

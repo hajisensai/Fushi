@@ -16118,16 +16118,6 @@
             "dsl_features": []
           },
           {
-            "name": "edited_start_ms",
-            "getter_name": "editedStartMs",
-            "moor_type": "int",
-            "nullable": true,
-            "customConstraints": null,
-            "default_dart": null,
-            "default_client_dart": null,
-            "dsl_features": []
-          },
-          {
             "name": "updated_at",
             "getter_name": "updatedAt",
             "moor_type": "int",
@@ -23616,7 +23606,7 @@
       "sql": [
         {
           "dialect": "sqlite",
-          "sql": "CREATE TABLE IF NOT EXISTS \"video_subtitle_text_overrides\" (\"video_key\" TEXT NOT NULL, \"source_key\" TEXT NOT NULL, \"start_ms\" INTEGER NOT NULL, \"original_text\" TEXT NOT NULL, \"edited_text\" TEXT NOT NULL, \"edited_end_ms\" INTEGER NULL, \"edited_start_ms\" INTEGER NULL, \"updated_at\" INTEGER NOT NULL, PRIMARY KEY (\"video_key\", \"source_key\", \"start_ms\", \"original_text\"));"
+          "sql": "CREATE TABLE IF NOT EXISTS \"video_subtitle_text_overrides\" (\"video_key\" TEXT NOT NULL, \"source_key\" TEXT NOT NULL, \"start_ms\" INTEGER NOT NULL, \"original_text\" TEXT NOT NULL, \"edited_text\" TEXT NOT NULL, \"edited_end_ms\" INTEGER NULL, \"updated_at\" INTEGER NOT NULL, PRIMARY KEY (\"video_key\", \"source_key\", \"start_ms\", \"original_text\"));"
         }
       ]
     },

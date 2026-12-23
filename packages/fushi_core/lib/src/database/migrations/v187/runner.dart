@@ -77,11 +77,7 @@
 ///    读模型 `video_book_entries` 要投影这一列，视图删掉按当前定义重建（v183 建的是冻结的
 ///    旧形状，见 `kV183VideoBookEntriesViewSql`）。重建无条件做：视图不存数据，重跑幂等。
 ///
-/// 14. DDL（用户 2026-12-23「改成打轴的操作方法」）：
-///    `video_subtitle_text_overrides.edited_start_ms`——字幕工作台里改过的起点（字幕时间轴
-///    毫秒）。存量全部 NULL = 起点没改过；命中键 `start_ms` 仍是字幕源里的起点。
-///
-/// 段 1 / 2 / 4 / 6 / 7 / 8 / 11 / 12 / 13 / 14 的新列、段 9 / 10 的新表没有新索引；段 3 的索引与其余声明一起由台阶收尾的
+/// 段 1 / 2 / 4 / 6 / 7 / 8 / 11 / 12 / 13 的新列、段 9 / 10 的新表没有新索引；段 3 的索引与其余声明一起由台阶收尾的
 /// `_createDeclaredIndexes` 建齐。
 library;
 
@@ -147,13 +143,6 @@ Future<void> runV187Upgrade({
     await migrator.addColumn(
       db.videoSubtitleTextOverrides,
       db.videoSubtitleTextOverrides.editedEndMs,
-    );
-  }
-  // 段 14：手改字幕覆盖层的起点列（纯加列）。
-  if (!await columnExists('video_subtitle_text_overrides', 'edited_start_ms')) {
-    await migrator.addColumn(
-      db.videoSubtitleTextOverrides,
-      db.videoSubtitleTextOverrides.editedStartMs,
     );
   }
   // 段 12：制卡历史里 note id 的收藏身份列（纯加列）。
