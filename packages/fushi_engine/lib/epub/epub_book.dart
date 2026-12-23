@@ -504,14 +504,32 @@ class EpubBook {
         ? decodeEpubHrefComponent(uri.fragment)
         : null;
 
-    for (int i = 0; i < chapters.length; i++) {
-      if (_canonicalEpubPath(chapters[i].href) == epubPath) {
-        return (chapterIndex: i, fragment: fragment);
-      }
-    }
-
-    return null;
+    final int? index = _chapterPathIndex.exact[epubPath];
+    return index == null ? null : (chapterIndex: index, fragment: fragment);
   }
+
+  /// 规范化章节路径 → 章号，首个匹配优先；[_ChapterPathIndex.folded] 是大小写折叠后的
+  /// 同一张表。目录有几百上千项的网文，每个目录项都从头扫一遍章节表是平方级。
+  /// 按章节表实例建一次，章节表换了（[adoptTrailingChapters]）才重建。
+  _ChapterPathIndex get _chapterPathIndex {
+    final _ChapterPathIndex? cached = _pathIndex;
+    if (cached != null && cached.describes(_chapters)) return cached;
+    final Map<String, int> exact = <String, int>{};
+    final Map<String, int> folded = <String, int>{};
+    for (int i = 0; i < _chapters.length; i++) {
+      final String path = _canonicalEpubPath(_chapters[i].href);
+      exact.putIfAbsent(path, () => i);
+      folded.putIfAbsent(path.toLowerCase(), () => i);
+    }
+    return _pathIndex = _ChapterPathIndex(
+      _chapters,
+      _chapters.length,
+      exact,
+      folded,
+    );
+  }
+
+  _ChapterPathIndex? _pathIndex;
 
   /// TODO-796: maps a stored book href to its spine chapter index, or -1 when no
   /// spine chapter owns it.
@@ -546,18 +564,8 @@ class EpubBook {
     final String target = _canonicalEpubPath(href);
     if (target.isEmpty) return -1;
 
-    for (int i = 0; i < chapters.length; i++) {
-      if (_canonicalEpubPath(chapters[i].href) == target) {
-        return i;
-      }
-    }
-    final String targetLower = target.toLowerCase();
-    for (int i = 0; i < chapters.length; i++) {
-      if (_canonicalEpubPath(chapters[i].href).toLowerCase() == targetLower) {
-        return i;
-      }
-    }
-    return -1;
+    final _ChapterPathIndex index = _chapterPathIndex;
+    return index.exact[target] ?? index.folded[target.toLowerCase()] ?? -1;
   }
 
   /// TODO-807：章节 [index] 是否为 EPUB 导航/目录文档（见 [EpubChapter.isNav]）。
@@ -771,6 +779,19 @@ class EpubRubyAnnotation {
   final int start;
   final int end;
   final String reading;
+}
+
+/// [EpubBook._chapterPathIndex] 的表，连同建表时的章节表身份与章数。
+final class _ChapterPathIndex {
+  const _ChapterPathIndex(this._source, this._count, this.exact, this.folded);
+
+  final List<EpubChapter> _source;
+  final int _count;
+  final Map<String, int> exact;
+  final Map<String, int> folded;
+
+  bool describes(List<EpubChapter> chapters) =>
+      identical(_source, chapters) && _count == chapters.length;
 }
 
 /// 一章的图片结论（[EpubChapter.scanImageFacts]）。
