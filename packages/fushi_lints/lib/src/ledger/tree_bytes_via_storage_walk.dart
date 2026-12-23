@@ -27,7 +27,7 @@ abstract final class TreeBytesWalks {
     Allowance(
       'fushi/lib/src/storage/data_root_migrator.dart',
       sizedWalkKind,
-      2,
+      1,
       '跨盘搬数据根：逐文件复制校验后把已复制的字节数记进进度 / 取证摘要（复制的副产物，不是占用）',
     ),
     Allowance(

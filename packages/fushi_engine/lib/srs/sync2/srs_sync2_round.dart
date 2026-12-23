@@ -20,6 +20,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:fushi_core/fushi_core.dart' show InvariantError;
+import 'package:fushi_engine/srs/sync2/srs_kernel_reply.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync4_steps.dart';
@@ -254,7 +255,7 @@ Future<SrsSync2Report> srsSync2Round({
     SrsKernelOp.identity,
     <String, Object?>{'now': nowMs()},
   )).map;
-  report.locationDir = id['dir'] as String?;
+  report.locationDir = srsReply<String?>('identity.dir', id['dir']);
   onStep?.call('handshake');
   final SrsLocationRoot? rooted = await srsSync4LocationRoot(
     host: host,
@@ -302,11 +303,12 @@ Future<SrsSync2Report> srsSync2Round({
     }
   }
   // 收段时可能换了身份（分叉）：发件用换完之后的身份。
-  final String self =
-      (await host.sync2Command(SrsKernelOp.identity, <String, Object?>{
-            'now': nowMs(),
-          })).map['device']!
-          as String;
+  final String self = srsReply<String>(
+    'identity.device',
+    (await host.sync2Command(SrsKernelOp.identity, <String, Object?>{
+      'now': nowMs(),
+    })).map['device'],
+  );
   final List<String> present = List<String>.of(
     listed['devices/$self'] ?? const <String>[],
   );
@@ -398,7 +400,7 @@ Future<SrsSync2Report> srsSync2Round({
     headRequest(skip: true),
   );
   if (head.map['unchanged'] == true &&
-      !await location.exists(head.map['path']! as String)) {
+      !await location.exists(srsReply<String>('head.path', head.map['path']))) {
     head = await host.sync2Command(SrsKernelOp.head, headRequest(skip: false));
   }
   String? written;
@@ -432,7 +434,7 @@ Future<SrsSync2Report> srsSync2Round({
     },
   )).map;
   await srsRunPooled(
-    _pathsOf(obsolete['delete']),
+    srsReplyStrings('obsolete.delete', obsolete['delete']),
     kSrsSync2Concurrency,
     location.delete,
   );
@@ -565,7 +567,10 @@ Future<SrsLocationRoot?> srsSync4LocationRoot({
     },
     <Uint8List>[?meta4, ?meta3],
   );
-  final String state = root.map['state']! as String;
+  final String state = srsReply<String>(
+    'location_root.state',
+    root.map['state'],
+  );
   if (state == kSrs4RootNeedsUpgrade) {
     report.needsUpgrade = true;
     return null;
@@ -576,7 +581,7 @@ Future<SrsLocationRoot?> srsSync4LocationRoot({
     final Object? code = root.map['code'];
     report.error =
         code == kSrsLocationProtocol1Root || code == kSrsLocationNewRootMissing
-        ? code! as String
+        ? srsReply<String>('location_root.code', code)
         : code == kSrs4MetaUnavailableCode
         ? kSrsSync2MetaUnavailable
         : code == null
@@ -584,10 +589,10 @@ Future<SrsLocationRoot?> srsSync4LocationRoot({
         : '$kSrs4LocationRefused: $code: ${root.map['error']}';
     return null;
   }
-  final Set<String> ensure = <String>{
-    for (final Object? p in (root.map['ensure'] as List?) ?? const <Object?>[])
-      p! as String,
-  };
+  final Set<String> ensure = srsReplyStrings(
+    'location_root.ensure',
+    root.map['ensure'],
+  ).toSet();
   // 先新根、后旧根（围栏让旧版本停下之前，新根必须已经立住）：内核给的顺序就是写入顺序。
   for (final (String path, Uint8List bytes) in root.files) {
     final bool isNew = path.startsWith('$kSrs4Root/');
@@ -609,11 +614,12 @@ Future<SrsLocationRoot?> srsSync4LocationRoot({
       }),
     );
   }
-  final String media = (root.map['media'] as String?) ?? kSrs4Root;
+  final String media =
+      srsReply<String?>('location_root.media', root.map['media']) ?? kSrs4Root;
   report.mediaRoot = media;
   return SrsLocationRoot(
     keyHex: keyHex,
-    loc: root.map['loc']! as String,
+    loc: srsReply<String>('location_root.loc', root.map['loc']),
     media: media,
   );
 }
@@ -784,8 +790,7 @@ Future<bool> srsSync2Pull({
     <Uint8List>[...heads, ...relayedHeads],
   )).map;
   report.errors.addAll(<String>[
-    for (final Object? x in (plan['errors'] as List?) ?? const <Object?>[])
-      '$x',
+    for (final Object? x in srsReplyList('plan.errors', plan['errors'])) '$x',
   ]);
   if (keyHex == null && plan['sealed'] == true && progressId != null) {
     // 本位置自写的 head 带 `seal`：位置是加密的（设计 §4.4）。记下，调用方据此不发件。
@@ -804,25 +809,27 @@ Future<bool> srsSync2Pull({
   // 本机身份的段只用来比链找分叉点：内核在收段会话里跨批累积、收尾才换身份（[SrsSync2Host.sync2IngestBegin]），
   // 所以它们和别的段一样受字节预算约束。
   final List<String> wanted = <String>[
-    for (final Object? f in (plan['fetch'] as List?) ?? const <Object?>[])
-      for (final Object? name
-          in ((f! as Map)['files'] as List?) ?? const <Object?>[])
-        name! as String,
+    for (final Object? f in srsReplyList('plan.fetch', plan['fetch']))
+      ...srsReplyStrings(
+        'plan.fetch.files',
+        srsReply<Map<Object?, Object?>>('plan.fetch', f)['files'],
+      ),
   ];
   // 分批拉、分批收（首次同步一台老设备可能是几千个段）：每批独立提交，中途断网 / 被杀 / 关库都只丢在途
   // 那一批（已收的进了本机投影或因果缓冲，plan 下一轮不再要它们）；写锁每批只占一小会儿，复习写入不被
   // 整轮挡住；返回给 Dart 的投影变化也按批解析，不会一次把几十万条事件压在 UI isolate 上。中途收手不收尾：
   // 分叉点可能还没看全，不换身份，下一轮 plan 照样再要本机身份的段。
   void absorb(Map<String, Object?> r) {
-    report.applied += (r['applied'] as int?) ?? 0;
-    report.pending = (r['pending'] as int?) ?? 0;
+    final int applied = srsReply<int?>('ingest.applied', r['applied']) ?? 0;
+    report.applied += applied;
+    report.pending = srsReply<int?>('ingest.pending', r['pending']) ?? 0;
     report.fork = report.fork || r['fork'] == true;
     report.changed =
         report.changed ||
-        ((r['applied'] as int?) ?? 0) > 0 ||
-        ((r['moved'] as int?) ?? 0) > 0;
+        applied > 0 ||
+        (srsReply<int?>('ingest.moved', r['moved']) ?? 0) > 0;
     report.errors.addAll(<String>[
-      for (final Object? x in (r['errors'] as List?) ?? const <Object?>[]) '$x',
+      for (final Object? x in srsReplyList('ingest.errors', r['errors'])) '$x',
     ]);
   }
 
@@ -891,10 +898,6 @@ Future<bool> srsSync2Pull({
   }
   return true;
 }
-
-List<String> _pathsOf(Object? list) => <String>[
-  for (final Object? p in (list as List?) ?? const <Object?>[]) p! as String,
-];
 
 /// 段文件对应的转发件路径（`devices/<设备>/seg-…` → `rly-…`，内核 segment.rs `relay_file_name`）；不是段文件原样返回。
 String srsRelayPath(String path) {

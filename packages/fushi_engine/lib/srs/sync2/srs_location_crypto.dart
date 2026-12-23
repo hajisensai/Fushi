@@ -23,6 +23,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_engine/srs/sync2/srs_kernel_reply.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp, SrsSync2Result;
@@ -216,7 +217,7 @@ Future<SrsLocationKey> srsDeriveLocationKey(
         'p': k.parallelism,
       });
   return SrsLocationKey(
-    keyHex: r.map['key']! as String,
+    keyHex: srsReply<String>('derive_key.key', r.map['key']),
     kdf: k,
     pendingEnable: pendingEnable,
   );
@@ -237,22 +238,28 @@ class SrsLocationSeal {
   /// 最近见到的密钥校验值（[SrsLocationKey.check]）：位置上的 `kdf` 不见了时，靠它判断输入的口令对不对。
   final String? check;
 
+  /// 内核回包 → 记下的加密事实。记着的 `kdf` 是从位置的 `meta.json` 抄来的，不可信：参数认不出就只留「加密过」；参数
+  /// 认得、校验值却不是文本 = 这条记录坏了，说不清该信哪把钥匙，抛 [FormatException]（调用方这一轮什么都不写）。
   static SrsLocationSeal _of(Map<String, Object?> m) {
+    final bool sealed = srsReply<bool>('location_sealed.sealed', m['sealed']);
     final Object? k = m['kdf'];
-    SrsKdf? kdf;
-    String? check;
-    if (k is Map) {
-      try {
-        kdf = SrsKdf.fromJson(k.cast<String, Object?>());
-        check = k['check'] as String?;
-      } on FormatException {
-        kdf = null;
-      }
+    if (k is! Map) return SrsLocationSeal(sealed: sealed);
+    final SrsKdf kdf;
+    try {
+      kdf = SrsKdf.fromJson(k.cast<String, Object?>());
+    } on FormatException {
+      return SrsLocationSeal(sealed: sealed);
+    }
+    final Object? check = k['check'];
+    if (check != null && check is! String) {
+      throw const FormatException(
+        'the encryption record of this location is damaged (key check)',
+      );
     }
     return SrsLocationSeal(
-      sealed: m['sealed'] == true,
+      sealed: sealed,
       kdf: kdf,
-      check: kdf == null ? null : check,
+      check: check is String ? check : null,
     );
   }
 }
@@ -412,7 +419,13 @@ Future<SrsLocationHandshake> srsLocationHandshake(
     h.error = kSrsSync2MetaUnavailable;
     return h;
   }
-  if (((meta['minReader'] as num?)?.toInt() ?? 1) > protocol) {
+  final Object? wants = meta['minReader'];
+  if (wants != null && wants is! num) {
+    // 解析得了却说不清要哪一版才能读：同样不重写。
+    h.error = kSrsSync2MetaUnavailable;
+    return h;
+  }
+  if (wants is num && (wants.isFinite ? wants.toInt() : wants) > protocol) {
     h.needsUpgrade = true;
     return h;
   }
@@ -526,13 +539,15 @@ class SrsMediaCipher {
 
   /// 把明文文件 [src] 封进 [dst]，返回明文的 sha256（与 [src] 此刻被读到的内容一致——内容寻址的核对不必再读一遍）。
   Future<String> sealFile(String name, File src, File dst) async =>
-      (await host.sync2Command(SrsKernelOp.sealFile, <String, Object?>{
-            'key': keyHex,
-            'name': name,
-            'src': src.path,
-            'dst': dst.path,
-          })).map['sha256']!
-          as String;
+      srsReply<String>(
+        'seal_file.sha256',
+        (await host.sync2Command(SrsKernelOp.sealFile, <String, Object?>{
+          'key': keyHex,
+          'name': name,
+          'src': src.path,
+          'dst': dst.path,
+        })).map['sha256'],
+      );
 
   /// 把 [src] 解封进 [dst]，交回明文的 sha256；解不开时交回原因（[SrsMediaOpenFailure]），且不留 [dst]。
   Future<SrsMediaOpened> openFile(String name, File src, File dst) async {
@@ -554,7 +569,10 @@ class SrsMediaCipher {
         failure: SrsMediaOpenFailure.unauthenticated,
       ),
       'corrupt' => (sha256: null, failure: SrsMediaOpenFailure.corrupt),
-      _ => (sha256: r['sha256']! as String, failure: null),
+      _ => (
+        sha256: srsReply<String>('open_file.sha256', r['sha256']),
+        failure: null,
+      ),
     };
   }
 

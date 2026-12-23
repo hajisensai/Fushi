@@ -534,6 +534,13 @@ impl Index<'_, '_> {
         self.alias_held = on;
     }
 
+    /// 之前的事务攒着别名表没重算就提交了（[Index::hold_aliases]，只有还没建完的重建集合这样做）：这一趟收尾整表重算。
+    pub(super) fn force_aliases(&mut self) {
+        self.alias_held = false;
+        self.alias_dirty = true;
+        self.salts_dirty = true;
+    }
+
     /// 证据变了（或者带盐的操作进出过、还没看盐集合变没变），别名表还没重算。
     pub fn aliases_stale(&self) -> bool {
         self.alias_dirty || self.salts_dirty || !self.alias_delta.is_empty()

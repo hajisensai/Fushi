@@ -333,12 +333,16 @@ void main() {
     final int opsBefore = await written();
     // 空的一批：一条命令都不发。
     expect(
-      await _cost(s, 'purge(0)', () => srsPurgeNotesNow(s, const <String>[])),
+      await _cost(
+        s,
+        'purge(0)',
+        () => srsPurgeNotesNow(s, const <String>[], kept: SrsPurgeKept.leave),
+      ),
       (statements: 0, core: 0),
     );
     late SrsPurgeReport report;
     costs['purge(5)'] = await _cost(s, 'purge(5)', () async {
-      report = await srsPurgeNotesNow(s, five);
+      report = await srsPurgeNotesNow(s, five, kept: SrsPurgeKept.leave);
     });
     expect(report.notes, 5);
     expect(purged(), 5);
@@ -348,7 +352,7 @@ void main() {
       reason: '每条笔记一条删除 + 一条 Purge，与逐条发相同',
     );
     costs['purge(205)'] = await _cost(s, 'purge(205)', () async {
-      report = await srsPurgeNotesNow(s, many);
+      report = await srsPurgeNotesNow(s, many, kept: SrsPurgeKept.leave);
     });
     expect(report.notes, 205);
     expect(purged(), 210);

@@ -45,12 +45,9 @@ void main() {
     support = Directory(p.join(tmp.path, 'internal', 'files'))
       ..createSync(recursive: true);
     newDocs = Directory(p.join(tmp.path, 'external', 'files', 'data'));
-    DataRootMigrator.debugForceCopyFallback = true;
   });
 
   tearDown(() {
-    DataRootMigrator.debugForceCopyFallback = false;
-    DataRootMigrator.debugTargetFoldsCaseOverride = null;
     if (tmp.existsSync()) tmp.deleteSync(recursive: true);
   });
 
@@ -88,13 +85,15 @@ void main() {
         p.join(oldDocs.path, 'fushi_books', 'B', 'img.png'),
       )..writeAsStringSync('lower-lower');
       await openDb();
-      DataRootMigrator.debugTargetFoldsCaseOverride = true;
       bool committed = false;
 
       await expectLater(
-        const DataRootMigrator().migrate(
-          request(onCommit: (_) => committed = true),
-        ),
+        const DataRootMigrator(
+          testHooks: DataRootMigratorTestHooks(
+            forceCopyFallback: true,
+            targetFoldsCase: true,
+          ),
+        ).migrate(request(onCommit: (_) => committed = true)),
         throwsA(
           isA<DataRootNameCollisionException>().having(
             (DataRootNameCollisionException e) => <String>{
@@ -120,10 +119,14 @@ void main() {
         ..createSync(recursive: true)
         ..writeAsStringSync('2');
       await openDb();
-      DataRootMigrator.debugTargetFoldsCaseOverride = true;
 
       await expectLater(
-        const DataRootMigrator().migrate(request(onCommit: (_) {})),
+        const DataRootMigrator(
+          testHooks: DataRootMigratorTestHooks(
+            forceCopyFallback: true,
+            targetFoldsCase: true,
+          ),
+        ).migrate(request(onCommit: (_) {})),
         throwsA(isA<DataRootNameCollisionException>()),
       );
       expect(
@@ -148,9 +151,13 @@ void main() {
         p.join(oldDocs.path, 'fushi_books', 'B', 'img.png'),
       ).writeAsStringSync('lower');
       await openDb();
-      DataRootMigrator.debugTargetFoldsCaseOverride = false;
 
-      await const DataRootMigrator().migrate(request(onCommit: (_) {}));
+      await const DataRootMigrator(
+        testHooks: DataRootMigratorTestHooks(
+          forceCopyFallback: true,
+          targetFoldsCase: false,
+        ),
+      ).migrate(request(onCommit: (_) {}));
       expect(
         File(
           p.join(newDocs.path, 'fushi_books', 'B', 'Img.png'),
@@ -187,7 +194,6 @@ void main() {
     setUp(() {
       src = Directory(p.join(tmp.path, 'src'))..createSync();
       dst = Directory(p.join(tmp.path, 'dst'))..createSync();
-      DataRootMigrator.debugTargetFoldsCaseOverride = false;
     });
 
     test('文件：目标上已有同名文件 → 拒绝，不覆盖', () async {
@@ -199,11 +205,12 @@ void main() {
         ..writeAsStringSync('first-copy');
 
       await expectLater(
-        const DataRootMigrator().copyTreeWithProgressForTesting(
-          src,
-          dst,
-          (int _, int _) {},
-        ),
+        const DataRootMigrator(
+          testHooks: DataRootMigratorTestHooks(
+            forceCopyFallback: true,
+            targetFoldsCase: false,
+          ),
+        ).copyTreeWithProgressForTesting(src, dst, (int _, int _) {}),
         throwsA(isA<DataRootNameCollisionException>()),
       );
       expect(occupied.readAsStringSync(), 'first-copy');
@@ -216,11 +223,12 @@ void main() {
       Directory(p.join(dst.path, 'dict')).createSync();
 
       await expectLater(
-        const DataRootMigrator().copyTreeWithProgressForTesting(
-          src,
-          dst,
-          (int _, int _) {},
-        ),
+        const DataRootMigrator(
+          testHooks: DataRootMigratorTestHooks(
+            forceCopyFallback: true,
+            targetFoldsCase: false,
+          ),
+        ).copyTreeWithProgressForTesting(src, dst, (int _, int _) {}),
         throwsA(isA<DataRootNameCollisionException>()),
       );
       expect(File(p.join(dst.path, 'dict', 'a.json')).existsSync(), isFalse);
@@ -240,10 +248,14 @@ void main() {
     final List<int> dbBefore = File(
       p.join(support.path, 'fushi.db'),
     ).readAsBytesSync();
-    DataRootMigrator.debugTargetFoldsCaseOverride = false;
     final List<String> diagnostics = <String>[];
 
-    await const DataRootMigrator().migrate(
+    await const DataRootMigrator(
+      testHooks: DataRootMigratorTestHooks(
+        forceCopyFallback: true,
+        targetFoldsCase: false,
+      ),
+    ).migrate(
       request(
         onCommit: (_) {},
         onDiagnostic: (String s) async => diagnostics.add(s),
@@ -295,6 +307,78 @@ void main() {
     expect(
       dataRootMigrationFailureHint(generic, custom),
       t.data_storage_migrate_failed_suggestions,
+    );
+  });
+
+  test('没搬回去的数据：写清从哪移回哪、不许删，不再建议换个空目录重试', () {
+    final DataRootMigrationTarget android =
+        DataRootMigrationTarget.androidDocuments(
+          documentsRoot: '/ext/files/data',
+          supportRoot: '/data/user/0/pkg/files',
+          location: AppPaths.androidDocumentsLocationExternal,
+        );
+    final DataRootMigrationTarget custom = DataRootMigrationTarget.customRoot(
+      '/picked/root',
+    );
+    const DataRootRetainedMove move = (
+      from: '/picked/root/documents/fushi_books/a.html',
+      to: '/home/me/Documents/fushi_books/a.html',
+    );
+    const DataRootMigrationException retained = DataRootMigrationException(
+      'x',
+      retained: <DataRootRetainedMove>[move],
+      leftoverPaths: <String>['/picked/root/documents/extra'],
+    );
+    for (final DataRootMigrationTarget target in <DataRootMigrationTarget>[
+      custom,
+      android,
+    ]) {
+      final String hint = dataRootMigrationFailureHint(retained, target)!;
+      expect(
+        hint,
+        contains(
+          t.data_storage_migrate_retained_item(from: move.from, to: move.to),
+        ),
+      );
+      expect(hint, contains(move.from));
+      expect(hint, contains(move.to));
+      expect(hint, isNot(contains(t.data_storage_migrate_failed_suggestions)));
+      // 还有唯一一份没搬回时，不能同时叫用户去删东西。
+      expect(hint, isNot(contains('/picked/root/documents/extra')));
+    }
+
+    // 太多时归到整个目录，仍是完整的对应关系。
+    final String many = dataRootMigrationFailureHint(
+      DataRootMigrationException(
+        'x',
+        retained: <DataRootRetainedMove>[
+          for (int i = 0; i < 100; i++) (from: '/new/d/$i', to: '/old/d/$i'),
+        ],
+        retainedRoots: const <DataRootRetainedMove>[
+          (from: '/new/d', to: '/old/d'),
+        ],
+      ),
+      custom,
+    )!;
+    expect(
+      many,
+      contains(
+        t.data_storage_migrate_retained_item(from: '/new/d', to: '/old/d'),
+      ),
+    );
+    expect(many, isNot(contains('/new/d/0')));
+
+    final String leftovers = dataRootMigrationFailureHint(
+      const DataRootMigrationException(
+        'x',
+        leftoverPaths: <String>['/picked/root/documents/extra'],
+      ),
+      custom,
+    )!;
+    expect(leftovers, contains('/picked/root/documents/extra'));
+    expect(
+      leftovers,
+      isNot(contains(t.data_storage_migrate_failed_suggestions)),
     );
   });
 }

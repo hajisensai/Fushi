@@ -6044,8 +6044,21 @@ class VideoPlayerController extends ChangeNotifier
     } else {
       _commandedPlaying = null;
       _remoteControlRevision++;
+      // media_kit 控制条按钮 / 快捷键直调 `player.playOrPause()` 起播。
+      if (playing) onUserPlaybackStart?.call();
     }
     notifyListeners();
+  }
+
+  /// 用户自己起播（[play] / [playOrPause] / 控制条按钮），不含本页替用户做的续播
+  /// （[resumePlayback]）与一次性试听（[replayCue] / [playRangeMs]）。宿主据此知道按住
+  /// 播放期间用户已接管（`PlaybackHoldSet.surrender`）。
+  VoidCallback? onUserPlaybackStart;
+
+  /// 只下发播放，不算用户起播。
+  Future<void> _startPlayback() async {
+    _notePlaybackIntent(true);
+    await _player?.play();
   }
 
   /// 开始播放（未 load 时 no-op 安全）。
@@ -6054,9 +6067,9 @@ class VideoPlayerController extends ChangeNotifier
   /// 自然播完时照常执行——media_kit 的 `play()` 在 `completed` 态会先 seek 回 0 再播，
   /// 那正是「播完再按播放 = 重看」的预期。本页替临时暂停续播走 [resumePlayback]。
   @startsPlayback
-  Future<void> play() async {
-    _notePlaybackIntent(true);
-    await _player?.play();
+  Future<void> play() {
+    onUserPlaybackStart?.call();
+    return _startPlayback();
   }
 
   /// 媒体是否停在自然播完处：EOF 之后、还没被 seek / 换片拉离结尾
@@ -6079,7 +6092,7 @@ class VideoPlayerController extends ChangeNotifier
   @startsPlayback
   Future<bool> resumePlayback() async {
     if (_player == null || isAtNaturalEnd) return false;
-    await play();
+    await _startPlayback();
     return true;
   }
 
@@ -6092,7 +6105,9 @@ class VideoPlayerController extends ChangeNotifier
   @startsPlayback
   Future<void> playOrPause() async {
     final Player? player = _player;
-    _notePlaybackIntent(player == null ? null : !player.state.playing);
+    final bool? target = player == null ? null : !player.state.playing;
+    if (target ?? false) onUserPlaybackStart?.call();
+    _notePlaybackIntent(target);
     await player?.playOrPause();
   }
 
@@ -7138,7 +7153,7 @@ class VideoPlayerController extends ChangeNotifier
     // 但没有可挂 hold 的下标，退化成「跳过去接着播」，不静默假装能停。
     // 两条分支共用同一个起播出口——分头调 play 会让退化路径绕开测试注入、也埋下
     // 「以后只改一处」的隐患。
-    await (_replayPlayOverride ?? play).call();
+    await (_replayPlayOverride ?? _startPlayback).call();
   }
 
   /// 测试可见：当前一次性「只播这一句就停」目标下标（[_oneShotHoldCueIndex]）。
@@ -7172,7 +7187,7 @@ class VideoPlayerController extends ChangeNotifier
     final RangePlayback playback = RangePlayback();
     _oneShotHoldUntilMs = endMs;
     _playRange = playback;
-    await (_replayPlayOverride ?? play).call();
+    await (_replayPlayOverride ?? _startPlayback).call();
     return playback;
   }
 

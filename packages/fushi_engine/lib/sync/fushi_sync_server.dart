@@ -113,9 +113,13 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/game_stream/game_stream_service.dart';
 import 'package:fushi_engine/sync/remote_lookup_routes.dart';
 import 'package:fushi_engine/sync/remote_mining_target.dart';
+import 'package:fushi_engine/srs/srs_rebuild_service.dart'
+    show kSrsRebuildCapability;
 import 'package:fushi_engine/srs/srs_remote_generation.dart';
 import 'package:fushi_engine/srs/srs_remote_store.dart';
 import 'package:fushi_engine/srs/srs_remote_store_routes.dart';
+import 'package:fushi_engine/srs/sync2/srs_host_directory.dart'
+    show srsIsHostSrsPath;
 import 'package:fushi_engine/sync/srs_change_feed.dart';
 import 'package:fushi_engine/sync/video_remote_service.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart' show sanitizeTtuFilename;
@@ -1696,19 +1700,22 @@ class FushiSyncServer {
     bool published = false,
     String? writer,
   }) {
+    final String relative = reqPath.startsWith('/')
+        ? reqPath.substring(1)
+        : reqPath;
     if (published &&
         response.statusCode >= 200 &&
         response.statusCode < 300 &&
-        // 复习同步的命名空间（srs/sync2/srs_location_store.dart kSrsSync2Namespace）下的 head：段先于 head
+        // 复习同步的命名空间（[srsIsHostSrsPath]）下的 head：段先于 head
         // 写，head 落地才说明这一轮的段齐了，只在这时唤醒长轮询。
-        reqPath.contains('/fushi-srs/') &&
+        srsIsHostSrsPath(relative) &&
         p.posix.basename(reqPath).startsWith('head-')) {
       srsChanges.bump(writer: writer);
     }
     final void Function(String relativePath)? cb = onClientWrite;
     if (cb != null && response.statusCode >= 200 && response.statusCode < 300) {
       try {
-        cb(reqPath.startsWith('/') ? reqPath.substring(1) : reqPath);
+        cb(relative);
       } catch (e, stack) {
         engineLog.log('FushiSyncServer.onClientWrite', e, stack);
       }
@@ -1719,10 +1726,7 @@ class FushiSyncServer {
         response.statusCode >= 200 &&
         response.statusCode < 300) {
       try {
-        upload(
-          reqPath.startsWith('/') ? reqPath.substring(1) : reqPath,
-          writer,
-        );
+        upload(relative, writer);
       } catch (e, stack) {
         engineLog.log('FushiSyncServer.onClientUpload', e, stack);
       }

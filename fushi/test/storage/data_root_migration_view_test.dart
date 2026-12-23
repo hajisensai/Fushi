@@ -119,6 +119,29 @@ void main() {
       expect(restarts, equals(1));
     });
 
+    testWidgets('成功但旧位置留有新文件：完成态列出它们，等用户点重启', (WidgetTester tester) async {
+      int restarts = 0;
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: MaterialApp(
+            home: DataRootMigrationView(
+              notice: 'kept: /old/late.txt',
+              onRestart: () => restarts++,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text(t.data_storage_migrate_done_title), findsOneWidget);
+      expect(find.text(t.data_storage_migrate_failed_title), findsNothing);
+      expect(find.text('kept: /old/late.txt'), findsOneWidget);
+      expect(find.byType(FushiLinearProgressIndicator), findsNothing);
+      await tester.tap(find.text(t.data_storage_migrate_failed_restart));
+      await tester.pump();
+      expect(restarts, 1);
+    });
+
     testWidgets('失败态没有建议时只显示原因（撞名 / Android 固定目标）', (
       WidgetTester tester,
     ) async {

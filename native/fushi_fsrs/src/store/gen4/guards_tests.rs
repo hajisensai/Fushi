@@ -63,6 +63,10 @@ const FROZEN: &[(i64, &str)] = &[
         40_031,
         "da4feff04e1872880ba01eb3d0e8f84107191eefe756ac4f1b0d606e96f5617b",
     ),
+    (
+        40_032,
+        "a4eda2a3e47308a27591fb52db8b20287b5fd3679f7220af13314ebf329f702a",
+    ),
 ];
 
 /// 从 [schema::ADDITIVE_FROM] 的旧号升到当前号新增的对象（`sqlite_schema` 的 (type, name)）：旧号形状 = 新建库去掉它们。
@@ -80,6 +84,12 @@ const ADDED_SINCE: &[(i64, &[(&str, &str)])] = &[
             ("trigger", "dg_lookup_i"),
             ("trigger", "dg_lookup_d"),
             ("table", "note_languages"),
+            ("table", "erased"),
+            ("index", "erased_todo"),
+            ("trigger", "purge_erased_i"),
+            ("trigger", "purge_erased_u"),
+            ("table", "carried"),
+            ("index", "carried_ask"),
         ],
     ),
     (
@@ -92,6 +102,12 @@ const ADDED_SINCE: &[(i64, &[(&str, &str)])] = &[
             ("trigger", "dg_lookup_i"),
             ("trigger", "dg_lookup_d"),
             ("table", "note_languages"),
+            ("table", "erased"),
+            ("index", "erased_todo"),
+            ("trigger", "purge_erased_i"),
+            ("trigger", "purge_erased_u"),
+            ("table", "carried"),
+            ("index", "carried_ask"),
         ],
     ),
     (
@@ -101,9 +117,37 @@ const ADDED_SINCE: &[(i64, &[(&str, &str)])] = &[
             ("trigger", "dg_lookup_i"),
             ("trigger", "dg_lookup_d"),
             ("table", "note_languages"),
+            ("table", "erased"),
+            ("index", "erased_todo"),
+            ("trigger", "purge_erased_i"),
+            ("trigger", "purge_erased_u"),
+            ("table", "carried"),
+            ("index", "carried_ask"),
         ],
     ),
-    (40_030, &[("table", "note_languages")]),
+    (
+        40_030,
+        &[
+            ("table", "note_languages"),
+            ("table", "erased"),
+            ("index", "erased_todo"),
+            ("trigger", "purge_erased_i"),
+            ("trigger", "purge_erased_u"),
+            ("table", "carried"),
+            ("index", "carried_ask"),
+        ],
+    ),
+    (
+        40_031,
+        &[
+            ("table", "erased"),
+            ("index", "erased_todo"),
+            ("trigger", "purge_erased_i"),
+            ("trigger", "purge_erased_u"),
+            ("table", "carried"),
+            ("index", "carried_ask"),
+        ],
+    ),
 ];
 
 fn src_root() -> PathBuf {

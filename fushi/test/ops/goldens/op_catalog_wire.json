@@ -427,10 +427,19 @@
     "POST /api/admin/srs/notes/batch/set-field",
     "POST /api/admin/srs/notes/batch/find-replace",
     "POST /api/admin/srs/conflicts/pending/resolve",
+    "GET /api/admin/srs/deck-order",
+    "POST /api/admin/srs/deck-order",
     "GET /api/admin/srs/model/templates",
     "GET /api/admin/srs/model/styling",
     "POST /api/admin/srs/model/templates",
     "POST /api/admin/srs/model/styling",
+    "GET /api/admin/srs/rebuild",
+    "POST /api/admin/srs/rebuild/start",
+    "POST /api/admin/srs/rebuild/follow",
+    "POST /api/admin/srs/rebuild/cancel",
+    "POST /api/admin/srs/rebuild/revert",
+    "POST /api/admin/srs/rebuild/clear",
+    "POST /api/admin/srs/rebuild/discard",
     "POST /api/admin/srs/import-mined",
     "GET /api/admin/tts/voices",
     "GET /api/admin/tts/manga/:key",
@@ -16992,6 +17001,130 @@
       },
       "needsConfirmation": false
     },
+    "srs.deck.order": {
+      "describe": {
+        "id": "srs.deck.order",
+        "summary": "Read the card order settings of a deck (newOrder, newMix, reviewOrder) and which deck they are inherited from.",
+        "method": "GET",
+        "path": "/api/admin/srs/deck-order",
+        "risk": "read",
+        "params": [
+          {
+            "name": "deck",
+            "type": "string",
+            "description": "Deck id or full name.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "deck": {
+            "type": "string",
+            "description": "Deck id or full name."
+          }
+        },
+        "required": [
+          "deck"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "srs.deck.order.update": {
+      "describe": {
+        "id": "srs.deck.order.update",
+        "summary": "Change the card order settings of a deck. Omitted settings are kept. A deck that inherits its settings is rejected: change the deck it inherits from. Undo writes the old values back.",
+        "method": "POST",
+        "path": "/api/admin/srs/deck-order",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "deck",
+            "type": "string",
+            "description": "Deck id or full name.",
+            "required": true
+          },
+          {
+            "name": "newOrder",
+            "type": "string",
+            "description": "Which new cards come first: frequency (rank saved on the card, default), position, deck (deck list order), or frequencyWaiting (1 in every 4 new cards is the one created earliest, ranked or not, the others follow frequency).",
+            "enum": [
+              "frequency",
+              "position",
+              "deck",
+              "frequencyWaiting"
+            ]
+          },
+          {
+            "name": "newMix",
+            "type": "string",
+            "description": "New cards after reviews (default), before them, or mixed.",
+            "enum": [
+              "afterReviews",
+              "beforeReviews",
+              "mixed"
+            ]
+          },
+          {
+            "name": "reviewOrder",
+            "type": "string",
+            "description": "Order of due reviews. Decks scheduled by RWKV always use retrievability.",
+            "enum": [
+              "retrievability",
+              "dueDate",
+              "difficulty",
+              "intervalAscending",
+              "random"
+            ]
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "deck": {
+            "type": "string",
+            "description": "Deck id or full name."
+          },
+          "newOrder": {
+            "type": "string",
+            "description": "Which new cards come first: frequency (rank saved on the card, default), position, deck (deck list order), or frequencyWaiting (1 in every 4 new cards is the one created earliest, ranked or not, the others follow frequency).",
+            "enum": [
+              "frequency",
+              "position",
+              "deck",
+              "frequencyWaiting"
+            ]
+          },
+          "newMix": {
+            "type": "string",
+            "description": "New cards after reviews (default), before them, or mixed.",
+            "enum": [
+              "afterReviews",
+              "beforeReviews",
+              "mixed"
+            ]
+          },
+          "reviewOrder": {
+            "type": "string",
+            "description": "Order of due reviews. Decks scheduled by RWKV always use retrievability.",
+            "enum": [
+              "retrievability",
+              "dueDate",
+              "difficulty",
+              "intervalAscending",
+              "random"
+            ]
+          }
+        },
+        "required": [
+          "deck"
+        ]
+      },
+      "needsConfirmation": false
+    },
     "srs.decks.list": {
       "describe": {
         "id": "srs.decks.list",
@@ -17638,6 +17771,245 @@
         "required": [
           "targetField"
         ]
+      },
+      "needsConfirmation": false
+    },
+    "srs.rebuild.cancel": {
+      "describe": {
+        "id": "srs.rebuild.cancel",
+        "summary": "Cancel the running rebuild, or drop an unfinished one. The current library is not affected.",
+        "method": "POST",
+        "path": "/api/admin/srs/rebuild/cancel",
+        "risk": "irreversible",
+        "params": [
+          {
+            "name": "confirm",
+            "type": "boolean",
+            "description": "The user confirmed this in the app. Every caller must send it to delete a kept library or decide on pending items; the other operations need it only from the AI.",
+            "userGate": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "needsConfirmation": true
+    },
+    "srs.rebuild.clear": {
+      "describe": {
+        "id": "srs.rebuild.clear",
+        "summary": "Clear the pending items of the current library (see pending in the status): they were purged in the library this device came back from, but have newer contents here. The library is synced with every enabled location first and nothing is cleared when that fails. Without review, or when the contents changed, it answers with pending and review for the user to look at; repeat with that review. Clearing also removes them on the other devices using this library and cannot be undone. A kept library is not cleared in place: go back to it first. shared is how many of the pending items are now the same note as one that is still valid: clearing changes that note too (what cannot be told apart is replaced by the version of the library that purged it, or removed when that has none); tell the user.",
+        "method": "POST",
+        "path": "/api/admin/srs/rebuild/clear",
+        "risk": "irreversible",
+        "params": [
+          {
+            "name": "collection",
+            "type": "string",
+            "description": "Id of the current library (collection of the status). Refused with 409 when it is not the current one.",
+            "required": true
+          },
+          {
+            "name": "review",
+            "type": "string",
+            "description": "review next to the pending count of that library, after the user has seen it: items purged in another copy of the library that have newer contents in this one. Valid only for exactly what was shown."
+          },
+          {
+            "name": "keep",
+            "type": "boolean",
+            "description": "Keep the pending items instead of clearing them, and stop asking."
+          },
+          {
+            "name": "confirm",
+            "type": "boolean",
+            "description": "The user confirmed this in the app. Every caller must send it to delete a kept library or decide on pending items; the other operations need it only from the AI.",
+            "userGate": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "collection": {
+            "type": "string",
+            "description": "Id of the current library (collection of the status). Refused with 409 when it is not the current one."
+          },
+          "review": {
+            "type": "string",
+            "description": "review next to the pending count of that library, after the user has seen it: items purged in another copy of the library that have newer contents in this one. Valid only for exactly what was shown."
+          },
+          "keep": {
+            "type": "boolean",
+            "description": "Keep the pending items instead of clearing them, and stop asking."
+          }
+        },
+        "required": [
+          "collection"
+        ]
+      },
+      "needsConfirmation": true
+    },
+    "srs.rebuild.discard": {
+      "describe": {
+        "id": "srs.rebuild.discard",
+        "summary": "Delete kept old libraries from this device for good. Omit collection to delete all of them. They cannot be restored afterwards, and this device can never switch again to a rebuilt library it went back from.",
+        "method": "POST",
+        "path": "/api/admin/srs/rebuild/discard",
+        "risk": "irreversible",
+        "params": [
+          {
+            "name": "collection",
+            "type": "string",
+            "description": "Id of a kept library, from the retained list of the status."
+          },
+          {
+            "name": "confirm",
+            "type": "boolean",
+            "description": "The user confirmed this in the app. Every caller must send it to delete a kept library or decide on pending items; the other operations need it only from the AI.",
+            "userGate": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "collection": {
+            "type": "string",
+            "description": "Id of a kept library, from the retained list of the status."
+          }
+        },
+        "required": []
+      },
+      "needsConfirmation": true
+    },
+    "srs.rebuild.follow": {
+      "describe": {
+        "id": "srs.rebuild.follow",
+        "summary": "Switch to the rebuilt library found from another device (see found in the rebuild status), in the background. Without review it stops and reports when this device has content the rebuilt library lacks, or when a device this library does not trust wrote in it. The old library is kept.",
+        "method": "POST",
+        "path": "/api/admin/srs/rebuild/follow",
+        "risk": "irreversible",
+        "params": [
+          {
+            "name": "collection",
+            "type": "string",
+            "description": "Id of the rebuilt library the user looked at (found.collection of the status). Refused with 409 when another one was found meanwhile.",
+            "required": true
+          },
+          {
+            "name": "review",
+            "type": "string",
+            "description": "found.review of the status, after the user has seen found.missing (content that then exists only in the kept old library) and found.untrusted (devices this library does not trust). Valid only for exactly what was shown."
+          },
+          {
+            "name": "confirm",
+            "type": "boolean",
+            "description": "The user confirmed this in the app. Every caller must send it to delete a kept library or decide on pending items; the other operations need it only from the AI.",
+            "userGate": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "collection": {
+            "type": "string",
+            "description": "Id of the rebuilt library the user looked at (found.collection of the status). Refused with 409 when another one was found meanwhile."
+          },
+          "review": {
+            "type": "string",
+            "description": "found.review of the status, after the user has seen found.missing (content that then exists only in the kept old library) and found.untrusted (devices this library does not trust). Valid only for exactly what was shown."
+          }
+        },
+        "required": [
+          "collection"
+        ]
+      },
+      "needsConfirmation": true
+    },
+    "srs.rebuild.revert": {
+      "describe": {
+        "id": "srs.rebuild.revert",
+        "summary": "Go back to a kept old library. Reviews made since the switch stay in the library being left, which is kept in turn. When that library has pending items (see the status) review is needed too (nothing is cleared by going back; clear them afterwards); without it this is refused with 409.",
+        "method": "POST",
+        "path": "/api/admin/srs/rebuild/revert",
+        "risk": "irreversible",
+        "params": [
+          {
+            "name": "collection",
+            "type": "string",
+            "description": "Id of a kept library with revertable=true, from the status.",
+            "required": true
+          },
+          {
+            "name": "review",
+            "type": "string",
+            "description": "review next to the pending count of that library, after the user has seen it: items purged in another copy of the library that have newer contents in this one. Valid only for exactly what was shown."
+          },
+          {
+            "name": "confirm",
+            "type": "boolean",
+            "description": "The user confirmed this in the app. Every caller must send it to delete a kept library or decide on pending items; the other operations need it only from the AI.",
+            "userGate": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "collection": {
+            "type": "string",
+            "description": "Id of a kept library with revertable=true, from the status."
+          },
+          "review": {
+            "type": "string",
+            "description": "review next to the pending count of that library, after the user has seen it: items purged in another copy of the library that have newer contents in this one. Valid only for exactly what was shown."
+          }
+        },
+        "required": [
+          "collection"
+        ]
+      },
+      "needsConfirmation": true
+    },
+    "srs.rebuild.start": {
+      "describe": {
+        "id": "srs.rebuild.start",
+        "summary": "Start or resume a safe rebuild in the background: build a clean copy of the current content, upload it to every enabled sync location, read it back, then switch. Every location must be reachable. Reviews keep working meanwhile and the old library is kept. Poll the rebuild status for progress and the result.",
+        "method": "POST",
+        "path": "/api/admin/srs/rebuild/start",
+        "risk": "irreversible",
+        "params": [
+          {
+            "name": "confirm",
+            "type": "boolean",
+            "description": "The user confirmed this in the app. Every caller must send it to delete a kept library or decide on pending items; the other operations need it only from the AI.",
+            "userGate": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "needsConfirmation": true
+    },
+    "srs.rebuild.status": {
+      "describe": {
+        "id": "srs.rebuild.status",
+        "summary": "Safe rebuild of the review library: the running task and its progress, the last result (blocked locations, media whose file is missing), a rebuilt library found from another device, and the old libraries kept on this device with their size.",
+        "method": "GET",
+        "path": "/api/admin/srs/rebuild",
+        "risk": "read",
+        "params": []
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
       },
       "needsConfirmation": false
     },

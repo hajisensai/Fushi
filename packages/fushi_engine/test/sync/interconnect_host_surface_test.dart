@@ -48,7 +48,7 @@ const String _token = 'surface-token';
 
 /// 什么都没接的 host（`FushiSyncServer(syncDataDir, port, token)`）。
 const String _kMinimalCapabilitiesJson =
-    '{"srsChangesV1":true,"lookup":{"dictionary":false,"history":false}'
+    '{"srsChangesV1":true,"srsRebuildV1":true,"lookup":{"dictionary":false,"history":false}'
     ',"mining":false,"gameStream":false,"hostUpdate":false,"webdav":{"t'
     'reeListingLevels":2},"liveLibrary":{"dictionaries":false,"books":f'
     'alse,"audio":false,"localAudioContentIdV2":false,"videos":false,"m'
@@ -67,7 +67,7 @@ const String _kMinimalCapabilitiesJson =
 
 /// 每个能力位都取最满一态的 host（[_maximalServer]）。
 const String _kMaximalCapabilitiesJson =
-    '{"srsChangesV1":true,"mangaChapterProgress":{"v":1},"lookup":{"dic'
+    '{"srsChangesV1":true,"srsRebuildV1":true,"mangaChapterProgress":{"v":1},"lookup":{"dic'
     'tionary":true,"history":true},"mining":true,"gameStream":true,"hos'
     'tUpdate":true,"webdav":{"treeListingLevels":2},"liveLibrary":{"dic'
     'tionaries":true,"books":true,"audio":true,"localAudioContentIdV2":'
@@ -611,7 +611,7 @@ const Map<String, String> _kMinimalSurface = <String, String>{
   'PROPFIND /api/ai/relay': '401 denied:unauthorized / 404 Not found',
   'OPTIONS /api/ai/relay': '200 / 200',
   'GET /api/capabilities':
-      '401 denied:unauthorized / 200 {"srsChangesV1":true,"lookup":{"dictionary":false,"history":',
+      '401 denied:unauthorized / 200 {"srsChangesV1":true,"srsRebuildV1":true,"lookup":{"dictiona',
   'HEAD /api/capabilities': '401 / 405',
   'POST /api/capabilities':
       '401 denied:unauthorized / 405 denied:method_not_allowed',
@@ -2008,7 +2008,7 @@ const Map<String, String> _kFeaturedSurface = <String, String>{
   'PROPFIND /api/ai/relay': '401 denied:unauthorized / 404 Not found',
   'OPTIONS /api/ai/relay': '200 / 200',
   'GET /api/capabilities':
-      '401 denied:unauthorized / 200 {"srsChangesV1":true,"mangaChapterProgress":{"v":1},"lookup"',
+      '401 denied:unauthorized / 200 {"srsChangesV1":true,"srsRebuildV1":true,"mangaChapterProgre',
   'HEAD /api/capabilities': '401 / 405',
   'POST /api/capabilities':
       '401 denied:unauthorized / 405 denied:method_not_allowed',

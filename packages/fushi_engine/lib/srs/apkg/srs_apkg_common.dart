@@ -14,6 +14,7 @@ const List<String> srsFushiExtDeckKeys = <String>[
   SrsFieldKeys.deckFsrs6Params,
   SrsFieldKeys.deckFsrs7Params,
   SrsFieldKeys.deckRetention,
+  SrsFieldKeys.deckAutoOptimize,
   SrsFieldKeys.deckSteps,
   SrsFieldKeys.deckLimits,
   SrsFieldKeys.deckLimitUnit,
@@ -25,9 +26,20 @@ const List<String> srsFushiExtDeckKeys = <String>[
   SrsFieldKeys.deckTtsFill,
   SrsFieldKeys.deckRwkvQueue,
   SrsFieldKeys.deckNewPlan,
+  SrsFieldKeys.deckNewOrder,
   SrsFieldKeys.deckReviewOrder,
   SrsFieldKeys.deckNewMix,
 ];
+
+/// 不进 fushi-ext 的牌组键 → 不带的理由。[SrsFieldKeys] 里每个牌组键必须在 [srsFushiExtDeckKeys] 或这里登记
+/// 一处，两处都没有就是漏了（`fushi/test/srs/srs_apkg_deck_keys_guard_test.dart`）。
+const Map<String, String> srsFushiExtOmittedDeckKeys = <String, String>{
+  SrsFieldKeys.deckParent: '由牌组全名表达，导入按全名建父子关系',
+  SrsFieldKeys.deckCollapsed: '写在 Anki 牌组自己的 collapsed 里，导入从那里读',
+  SrsFieldKeys.deckPosition: '相对导出方全部同级牌组的手动排序位，换一份库没有意义；导入后按名字排',
+  SrsFieldKeys.deckOptimizeBaseline: '上次优化时导出方库里的时刻与日志数，不是设置；换一份库按自己的日志重新起算',
+  SrsFieldKeys.deckExtendLimits: '只对写下那一天生效的临时追加，过后无效',
+};
 
 // Anki 预设的出卡顺序（ankitects/anki proto/anki/deck_config.proto：`new_mix` = 30 是 ReviewMix
 // MIX_WITH_REVIEWS 0 / AFTER_REVIEWS 1 / BEFORE_REVIEWS 2；`review_order` = 33 是 ReviewCardOrder

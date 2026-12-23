@@ -352,6 +352,15 @@ class MaterialVideoControlsThemeData {
   /// See third_party/media_kit_video/PATCHES.md.
   final Listenable? restartHideTimerSignal;
 
+  /// Optional [Listenable] the host fires to deliver one touch tap on the
+  /// picture (Fushi patch). A host overlay above the controls (tappable subtitle
+  /// words) absorbs pointers so the seek bar's raw [Listener] cannot see them;
+  /// when such a tap turns out not to be for the overlay, the host hands it back
+  /// here and the controls react exactly as to their own touch tap.
+  /// Null (upstream default) = no signal, behaviour identical to pub.dev.
+  /// See third_party/media_kit_video/PATCHES.md.
+  final Listenable? surfaceTapSignal;
+
   /// Optional host-driven "keep the controls up" hold (Fushi patch), mobile
   /// counterpart of [MaterialDesktopVideoControlsThemeData.holdVisible]: while
   /// its value is `true` the auto-hide timer does not hide the bar (a popup
@@ -493,6 +502,7 @@ class MaterialVideoControlsThemeData {
     this.shiftSubtitlesOnControlsVisibilityChange = false,
     this.visibilityNotifier,
     this.restartHideTimerSignal,
+    this.surfaceTapSignal,
     this.holdVisible,
     this.onSeekStart,
     this.onSeekEnd,
@@ -559,6 +569,7 @@ class MaterialVideoControlsThemeData {
     bool? shiftSubtitlesOnControlsVisibilityChange,
     ValueNotifier<bool>? visibilityNotifier,
     Listenable? restartHideTimerSignal,
+    Listenable? surfaceTapSignal,
     ValueListenable<bool>? holdVisible,
     void Function()? onSeekStart,
     void Function(Duration)? onSeekEnd,
@@ -648,6 +659,7 @@ class MaterialVideoControlsThemeData {
       visibilityNotifier: visibilityNotifier ?? this.visibilityNotifier,
       restartHideTimerSignal:
           restartHideTimerSignal ?? this.restartHideTimerSignal,
+      surfaceTapSignal: surfaceTapSignal ?? this.surfaceTapSignal,
       holdVisible: holdVisible ?? this.holdVisible,
       onSeekStart: onSeekStart ?? this.onSeekStart,
       onSeekEnd: onSeekEnd ?? this.onSeekEnd,
@@ -713,6 +725,9 @@ class _MaterialVideoControlsState extends State<_MaterialVideoControls> {
   // currently subscribed to, kept so dispose() / a theme change can detach the
   // exact listener we attached (the theme's listenable identity can change).
   Listenable? _restartHideTimerSignal;
+
+  /// Fushi patch: see [MaterialVideoControlsThemeData.surfaceTapSignal].
+  Listenable? _surfaceTapSignal;
 
   /// Fushi patch: the host hold currently bound (see
   /// [MaterialVideoControlsThemeData.holdVisible]).
@@ -897,6 +912,12 @@ class _MaterialVideoControlsState extends State<_MaterialVideoControls> {
       _restartHideTimerSignal = signal;
       _restartHideTimerSignal?.addListener(_restartHideTimer);
     }
+    final Listenable? surfaceTap = _theme(context).surfaceTapSignal;
+    if (!identical(surfaceTap, _surfaceTapSignal)) {
+      _surfaceTapSignal?.removeListener(_onSurfaceTapSignal);
+      _surfaceTapSignal = surfaceTap;
+      _surfaceTapSignal?.addListener(_onSurfaceTapSignal);
+    }
     // Fushi patch: (re)bind the host's hold, same lifecycle as the signal above.
     final ValueListenable<bool>? hold = _theme(context).holdVisible;
     if (!identical(hold, _holdVisible)) {
@@ -904,6 +925,11 @@ class _MaterialVideoControlsState extends State<_MaterialVideoControls> {
       _holdVisible = hold;
       _holdVisible?.addListener(_onHoldChanged);
     }
+  }
+
+  /// Fushi patch: the host handed a tap on the picture back to the controls.
+  void _onSurfaceTapSignal() {
+    if (mounted) onTap();
   }
 
   /// Fushi patch: the hold was released — give the bar a fresh auto-hide
@@ -946,6 +972,8 @@ class _MaterialVideoControlsState extends State<_MaterialVideoControls> {
     // Fushi patch (TODO-1059): detach the host's restart-hide-timer listener.
     _restartHideTimerSignal?.removeListener(_restartHideTimer);
     _restartHideTimerSignal = null;
+    _surfaceTapSignal?.removeListener(_onSurfaceTapSignal);
+    _surfaceTapSignal = null;
     _holdVisible?.removeListener(_onHoldChanged);
     _holdVisible = null;
     super.dispose();

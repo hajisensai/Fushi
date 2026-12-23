@@ -137,6 +137,12 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   // 模块门 + 存储只读门。
   'POST /api/admin/library/archive': _Change.newWriteRoute,
   'POST /api/admin/library/unarchive': _Change.newWriteRoute,
+  // 复习库安全重建（拍板 pr5320-ask2，`SrsRebuildOps`）：与其余复习路由同一道模块门。follow / revert /
+  // clear 必带 `collection`，本用例不带、三种状态都回同一个 400，没有条目。
+  'GET /api/admin/srs/rebuild': _Change.newRoute,
+  'POST /api/admin/srs/rebuild/start': _Change.newRoute,
+  'POST /api/admin/srs/rebuild/cancel': _Change.newRoute,
+  'POST /api/admin/srs/rebuild/discard': _Change.newRoute,
 };
 
 /// 一条路由相对 develop 的差异不符合 [change] 那一组的形状时回原因。

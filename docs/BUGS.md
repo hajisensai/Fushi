@@ -46,11 +46,15 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5612 条。点号进各自文件。
+> 共 5616 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6376](bugs/BUG-6376-step-pipe-read-cancelled-on-thread-exit.md) | ✅ | ✅ | step-pipe-read-cancelled-on-thread-exit |
+| [BUG-6375](bugs/BUG-6375-managed-file-release-time-truncated-1ms-early.md) | 🚧 | 🚧 | managed-file-release-time-truncated-1ms-early |
 | [BUG-6374](bugs/BUG-6374-audiobook-update-never-resynced.md) | ✅ | ✅ | Changed audiobook (added chapters, new subtitles) never reaches the interconnect peer |
+| [BUG-6371](bugs/BUG-6371-data-root-move-no-durable-journal.md) | 🚧 | 🚧 | 数据根同盘搬移到一半被强杀或断电：下次启动按旧根开出空库，看起来像全新安装，数据分散在两处 |
+| [BUG-6370](bugs/BUG-6370-video-lookup-user-takeover-resume.md) | ✅ | ✅ | 查词中途用户自己播放又暂停，收起查词仍被续播 |
 | [BUG-6369](bugs/BUG-6369-settings-jump-bar-lazy-loop.md) | ✅ | ✅ | 设置页分组跳转条与懒加载列表互相推，停着也无休止重排 |
 | [BUG-6368](bugs/BUG-6368-manga-audio-uncovered-ocr-blocks-unreported.md) | ✅ | ✅ | manga-audio-uncovered-ocr-blocks-unreported |
 | [BUG-6367](bugs/BUG-6367-manga-audio-silent-render-passes-done.md) | ✅ | ✅ | manga-audio-silent-render-passes-done |
@@ -3715,8 +3719,8 @@
 | [BUG-2075](bugs/BUG-2075-macos-data-root-channel-unregistered.md) | ✅ | ✅ | macOS 更改数据位置失败：data_root_access 通道未注册 |
 | [BUG-2074](bugs/BUG-2074-leaf-identity-latched-unmeasured-exe.md) | ✅ | ✅ | 白2 一次瞬时的 exe 摘要测量失败被钉成永久身份拒绝，整场语音降级 Loopback |
 | [BUG-2073](bugs/BUG-2073-macos-icloud-data-root-rename-timeout.md) | ✅ | ✅ | macOS iCloud Documents 迁移到本地目录时 rename 超时并回滚 |
-| [BUG-2072](bugs/BUG-2072-data-root-rollback-misses-inflight-plan.md) | 🚧 | 🚧 | 数据根迁移回滚：搬移途中抛错的 plan 从未进 done，已 rename 的顶层项随新根被删 |
-| [BUG-2071](bugs/BUG-2071-data-root-rollback-skips-mixed-deferred-plan.md) | 🚧 | 🚧 | 数据根迁移回滚：混合 rename+copy 的选择性 plan 被整条跳过，已 rename 的顶层项随新根被删 |
+| [BUG-2072](bugs/BUG-2072-data-root-rollback-misses-inflight-plan.md) | ✅ | ✅ | 数据根迁移回滚：搬移途中抛错的 plan 从未进 done，已 rename 的顶层项随新根被删 |
+| [BUG-2071](bugs/BUG-2071-data-root-rollback-skips-mixed-deferred-plan.md) | ✅ | ✅ | 数据根迁移回滚：混合 rename+copy 的选择性 plan 被整条跳过，已 rename 的顶层项随新根被删 |
 | [BUG-2070](bugs/BUG-2070-kirikiri-wuopus-voice-degrades-to-loopback.md) | 🚧 | 🚧 | KiriKiri Z + wuopus 语音（ATRI）整句音频恒降级为系统混音 |
 | [BUG-2069](bugs/BUG-2069-gal-mining-animation-shorter-than-sentence.md) | ✅ | ✅ | galgame 制卡动图固定 1.25 秒不覆盖整句语音 |
 | [BUG-2068](bugs/BUG-2068-gal-engine-exact-thread-manual-select.md) | ✅ | ✅ | 引擎精确文本线程首次启动需手动选择 |

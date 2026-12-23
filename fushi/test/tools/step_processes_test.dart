@@ -30,6 +30,7 @@ import '../../tool/test_flow/step_processes_windows.dart'
         debugFailStepWait,
         debugStepResourcesHeld;
 import '../helpers/real_until.dart';
+import '../helpers/sdk_dart_executable.dart';
 import '../helpers/windows_step_child.dart';
 
 /// Whether [pid] is a live process (a zombie is not).
@@ -395,6 +396,67 @@ void main() {
       ], mode: ProcessStartMode.inheritStdio);
       expect(() => p.stdout, throwsStateError);
       expect(await p.exitCode, 5);
+    });
+
+    // BUG-6376: Windows cancels what a thread left pending when it exits; the
+    // threads an isolate runs on come and go. A child silent for minutes lost
+    // the read waiting for it, its stream looked finished, and its next write
+    // failed: tool/native_libs.ps1 exited 1 after every long Rust link. Its
+    // own VM, whose idle threads end at once, with other isolates taking the
+    // main one's threads over: the read the child's silence leaves pending
+    // outlives the thread that made it.
+    test('a silent child keeps its pipes while the threads of the VM come and '
+        'go', () async {
+      final Directory tmp = Directory.systemTemp.createTempSync('step_quiet');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final Uri tool = Directory.current.uri.resolve(
+        'tool/test_flow/step_processes.dart',
+      );
+      final File script = File('${tmp.path}/quiet.dart')
+        ..writeAsStringSync('''
+import 'dart:convert';
+import 'dart:io';
+import 'dart:isolate';
+import '$tool';
+
+Future<void> main() => inStepProcesses((StepProcesses steps) async {
+  final Process p = await steps.start('powershell.exe', const <String>[
+    '-NoProfile',
+    '-NonInteractive',
+    '-Command',
+    'Write-Host one; Start-Sleep 3; Write-Host two; '
+        '[Console]::Error.WriteLine("three"); exit 7',
+  ]);
+  final Future<String> out = p.stdout.transform(utf8.decoder).join();
+  final Future<String> err = p.stderr.transform(utf8.decoder).join();
+  await p.stdin.close();
+  bool done = false;
+  p.exitCode.then((int _) => done = true);
+  while (!done) {
+    await Future.wait(<Future<void>>[
+      for (int i = 0; i < 4; i++)
+        Isolate.run(() => sleep(const Duration(milliseconds: 20))),
+    ]);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+  }
+  print(jsonEncode(<Object>[
+    await p.exitCode,
+    (await out).split(RegExp(r'\\s+')),
+    (await err).trim(),
+  ]));
+});
+''');
+      final ProcessResult r = await Process.run(sdkDartExecutable(), <String>[
+        '--worker-timeout-millis=1',
+        '--packages=${Directory.current.parent.path}/.dart_tool/package_config.json',
+        script.path,
+      ]);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      expect(jsonDecode('${r.stdout}'.trim()), <Object>[
+        7,
+        <String>['one', 'two', ''],
+        'three',
+      ]);
     });
 
     // Review of #4821: a wait Windows refuses (the process's exit, a pipe's

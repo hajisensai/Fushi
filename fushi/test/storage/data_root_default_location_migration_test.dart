@@ -511,11 +511,11 @@ void main() {
       final String src = readSource('lib/src/storage/data_root_migrator.dart');
       expect(src.contains('if (!supportUnchanged) {'), isTrue);
       expect(
-        src.contains('if (!supportUnchanged && !mergeSupport) newSupport,'),
+        src.contains('if (await dst.exists()) return;'),
         isTrue,
         reason:
-            'BUG-1188：平台固定落点进了 _cleanupCreatedSubtrees 就会被整目录删掉，'
-            '用户全部设置与 data_root 配置一起没',
+            'BUG-1188：平台固定落点先于迁移就在，不得记成本次自建的目录（行为由上面的'
+            '回滚用例与 data_root_migrator_rollback_fault_test.dart 的合并矩阵核对）',
       );
     });
   });

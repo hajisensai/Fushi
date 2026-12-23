@@ -903,6 +903,9 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       '缺省手动；遮布层只在开启 + 智能模式时建识别器，切回手动即拆）',
   'video/Mask strength':
       'test/media/video/video_subtitle_mask_test.dart（强度 → 纯色不透明度）',
+  'video/Look up on-screen subtitles by touch':
+      'test/pages/video_subtitle_lookup_trigger_test.dart'
+      '（三种触发 × 字幕上 / 字幕外 × 单击 / 双击 / 长按的归属）',
   'video/Tap picture to show subtitles':
       'test/media/video/video_immersive_tap_reveal_test.dart'
       '（判据四条件 + 句柄显示 / 遮回 / 换句遮回）；页面接线见 '

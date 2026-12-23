@@ -483,7 +483,7 @@ pub struct Truth<'c> {
     conn: &'c Connection,
     st: RefCell<State>,
     no_deps: Arc<Vv>,
-    /// 这个会话里有操作落成了空洞（[Truth::advance_purge]）：提交之后要做字节层收尾（`scrub.rs`）。
+    /// 这个会话里有内容被抹掉（[Truth::owe_scrub]）：提交之后要做字节层收尾（`scrub.rs`）。
     voided: Cell<bool>,
     /// 库句柄的缓存配置记忆（`cache.rs` [super::cache::CfgMemo]，`kernel.rs` `G4Core::truth` 给）。没有 = 每次现算。
     cfg_memo: Option<Arc<super::cache::CfgMemo>>,
@@ -698,7 +698,15 @@ impl<'c> Truth<'c> {
         self.conn
     }
 
-    /// 取走「这个会话里有操作落成了空洞」（[Truth::advance_purge]）：写命令提交之后据此做字节层收尾（`scrub.rs`）。
+    /// 这个事务删掉了可能含有「彻底清除」原文的行（落空洞、整个丢掉一份集合）：同一个事务里记下欠一次字节层收尾，并让写命令
+    /// 提交之后立刻做（`scrub.rs`）。唯一入口。
+    pub(crate) fn owe_scrub(&self) -> Result<(), String> {
+        super::scrub::mark_due(self.conn)?;
+        self.voided.set(true);
+        Ok(())
+    }
+
+    /// 取走「这个会话欠一次字节层收尾」（[Truth::owe_scrub]）：写命令提交之后据此做字节层收尾（`scrub.rs`）。
     pub(crate) fn take_voided(&self) -> bool {
         self.voided.replace(false)
     }
@@ -868,12 +876,13 @@ impl<'c> Truth<'c> {
     }
 
     /// 位置目录名是 [dir] 的本机 profile（按 uid 排）。一个集合只绑一个 profile，但目录名不唯一（并入后两个本机
-    /// 集合可能指向同一个目录），所以回列表。`collections` 一台设备只有几行，全表扫（不加索引、不升 SCHEMA）。
+    /// 集合可能指向同一个目录），所以回列表。复习库重建的暂存 / 保留集合（`cmd/collection_rebuild.rs`）不是 profile，不列。`collections` 一台设备只有几行，全表扫（不加索引、不升 SCHEMA）。
     pub fn profiles_of_dir(&self, dir: &str) -> Result<Vec<String>, String> {
         let mut st = self
             .conn
             .prepare_cached(
-                "SELECT profile_uid FROM collections WHERE dir = ?1 ORDER BY profile_uid",
+                "SELECT profile_uid FROM collections WHERE dir = ?1 \
+                 AND substr(profile_uid, 1, 8) != 'rebuild-' ORDER BY profile_uid",
             )
             .map_err(sql)?;
         let rows = st
@@ -909,6 +918,36 @@ impl<'c> Truth<'c> {
                 .execute(params![profile, collection.0.as_slice(), dir])
                 .map_err(sql)?;
             Ok(self.conn.last_insert_rowid())
+        })
+    }
+
+    /// 把集合 [col] 改挂到 profile uid [profile] 名下（集合标识、目录名、数据都不动）。**只给复习库重建的切换用**
+    /// （`cmd/collection_rebuild.rs`）：一个事务里先把旧集合挂到保留 uid、再把新集合挂到 profile，两行一起提交。
+    pub(super) fn reassign(&self, col: i64, profile: &str) -> Result<(), String> {
+        self.write(|| {
+            let n = self
+                .conn
+                .prepare_cached("UPDATE collections SET profile_uid = ?2 WHERE col = ?1")
+                .map_err(sql)?
+                .execute(params![col, profile])
+                .map_err(sql)?;
+            if n != 1 {
+                return Err(format!("gen4 store: no collection {col}"));
+            }
+            Ok(())
+        })
+    }
+
+    /// 要丢掉的集合 [col] 摘走：改挂到系统 uid [grave] 名下、换一个谁都不认识的集合标识（原来的标识马上可能又要绑）。
+    pub(super) fn bury(&self, col: i64, grave: &str) -> Result<(), String> {
+        self.reassign(col, grave)?;
+        self.write(|| {
+            self.conn
+                .prepare_cached("UPDATE collections SET collection = randomblob(16) WHERE col = ?1")
+                .map_err(sql)?
+                .execute([col])
+                .map_err(sql)?;
+            Ok(())
         })
     }
 
@@ -3196,61 +3235,82 @@ impl<'c> Truth<'c> {
             // 的件改成待删（由重切件同名重写或删掉；`sync_state.rs` [Truth::relay_purged]），同一个事务。
             self.relay_purged(col, &target.device, target.seq)?;
             // 字节层：原文还在空闲空间与 WAL 旧帧里，提交之后要收尾（`scrub.rs`）。同一个事务里记下欠着的收尾。
-            super::scrub::mark_due(self.conn)?;
-            self.voided.set(true);
+            self.owe_scrub()?;
+            super::scrub::note_erasure(self.conn, col)?;
+            if let Some(op) = e.op() {
+                self.note_erased(col, op)?;
+            }
             Ok(true)
         })
     }
 
-    /// 本机生效的、管得到 [op] 的 Purge（操作号最小的那条）：目标在 [op] 的清除目标里（`gen4/op.rs`
-    /// `purge_targets_v1`）、[op] 的作者写它时没见过、本机执行它（`purge_ix.state = 1`：落库了、作者受信）。派生层
-    /// 判「已清除」用的是同一组条件（`weigh.rs`「彻底清除」），所以本机执行清除时（`Index::execute_purges` 之后）总找得到。
+    /// 查词的清除只点名操作号，换一个集合就对不上了：清掉的这一刻记下是哪条事件、是哪几条清除清的（`erased`）。实体的清除本来就点名
+    /// 实体，由 `purge_ix` 上的触发器记（没有内容可清的也记，`schema.rs`）。
+    fn note_erased(&self, col: i64, op: &Op4) -> Result<(), String> {
+        let id = match op.body() {
+            Ok(Body4::Lookup(l)) => Ref::of(&l.id),
+            _ => return Ok(()),
+        };
+        let mut put = self
+            .conn
+            .prepare_cached(
+                "INSERT INTO erased (col, kind, id, k, todo) VALUES (?1, ?2, ?3, ?4, 1) \
+                 ON CONFLICT(col, kind, id, k) DO NOTHING",
+            )
+            .map_err(sql)?;
+        for (kind, _, k) in self.purges_covering(col, op)? {
+            put.execute(params![col, kind, id, k]).map_err(sql)?;
+        }
+        Ok(())
+    }
+
+    /// 本机生效的、管得到 [op] 的 Purge（操作号最小的那条）。
     fn purge_covering(&self, col: i64, op: &Op4) -> Result<Option<OpId>, String> {
         let mut best: Option<OpId> = None;
-        if let Some(dot) = crate::gen4::op::purge_targets_v2(op) {
-            if let Some(key) = self.key_of(col, &dot)? {
-                let mut stmt = self
-                    .conn
-                    .prepare_cached(
-                        "SELECT k FROM purge_ix WHERE col=?1 AND ekind=?2 AND ent=?3 AND state=1",
-                    )
-                    .map_err(sql)?;
-                let rows = stmt
-                    .query_map(
-                        params![col, super::derive::LOOKUP_TARGET, key.to_string()],
-                        |r| r.get::<_, i64>(0),
-                    )
-                    .map_err(sql)?;
-                for row in rows {
-                    let id = self.id_of_key(row.map_err(sql)?)?;
-                    if purge_unseen_by(op, &id) && best.is_none_or(|p| id < p) {
-                        best = Some(id);
-                    }
-                }
-            }
-            return Ok(best);
-        }
-        for (kind, key) in purge_targets_v1(op) {
-            let ks: Vec<i64> = {
-                let mut stmt = self
-                    .conn
-                    .prepare_cached(
-                        "SELECT k FROM purge_ix WHERE col = ?1 AND ekind = ?2 AND ent = ?3 AND state = 1",
-                    )
-                    .map_err(sql)?;
-                let rows = stmt
-                    .query_map(params![col, kind as i64, Ref::of(&key)], |r| r.get(0))
-                    .map_err(sql)?;
-                rows.collect::<rusqlite::Result<_>>().map_err(sql)?
-            };
-            for k in ks {
-                let p = self.id_of_key(k)?;
-                if purge_unseen_by(op, &p) && best.is_none_or(|b| p < b) {
-                    best = Some(p);
-                }
+        for (_, _, k) in self.purges_covering(col, op)? {
+            let p = self.id_of_key(k)?;
+            if best.is_none_or(|b| p < b) {
+                best = Some(p);
             }
         }
         Ok(best)
+    }
+
+    /// 本机生效的、管得到 [op] 的全部 Purge：`(种类, purge_ix 里的目标, 操作主键)`。目标在 [op] 的清除目标里（`gen4/op.rs`
+    /// `purge_targets_v1`）、[op] 的作者写它时没见过、本机执行它（`purge_ix.state = 1`：落库了、作者受信）。派生层
+    /// 判「已清除」用的是同一组条件（`weigh.rs`「彻底清除」），所以本机执行清除时（`Index::execute_purges` 之后）总找得到。
+    fn purges_covering(&self, col: i64, op: &Op4) -> Result<Vec<(i64, Ref, i64)>, String> {
+        let targets: Vec<(i64, Ref)> = match crate::gen4::op::purge_targets_v2(op) {
+            Some(dot) => self
+                .key_of(col, &dot)?
+                .map(|key| (super::derive::LOOKUP_TARGET, Ref::Text(key.to_string())))
+                .into_iter()
+                .collect(),
+            None => purge_targets_v1(op)
+                .into_iter()
+                .map(|(kind, key)| (kind as i64, Ref::of(&key)))
+                .collect(),
+        };
+        let mut stmt = self
+            .conn
+            .prepare_cached(
+                "SELECT k FROM purge_ix WHERE col = ?1 AND ekind = ?2 AND ent = ?3 AND state = 1",
+            )
+            .map_err(sql)?;
+        let mut out = Vec::new();
+        for (kind, ent) in targets {
+            let ks: Vec<i64> = stmt
+                .query_map(params![col, kind, ent], |r| r.get(0))
+                .map_err(sql)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(sql)?;
+            for k in ks {
+                if purge_unseen_by(op, &self.id_of_key(k)?) {
+                    out.push((kind, ent.clone(), k));
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// 本机执行了一条 Dedup、其中一对说 [target] 是 [of] 的副本：完整内容 → 副本记录（`gen4::translate::dedup_slot`

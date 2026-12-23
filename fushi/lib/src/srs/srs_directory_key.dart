@@ -16,6 +16,8 @@
 /// 同一个物理目录会重新起步、可能整库重发；两个不同账户都落成「空」更会互相套用进度、误判换化身。
 library;
 
+import 'package:fushi_engine/srs/srs_rebuild_service.dart'
+    show kSrsRebuildCapability;
 import 'package:fushi_engine/srs/sync2/srs_host_directory.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 
@@ -52,6 +54,18 @@ Future<bool?> srsChannelPeerJoined(SyncAssetStore store) async {
     inner = inner.inner;
   }
   return interconnectHostOf(inner)?.hostSrsSyncJoined();
+}
+
+/// [store] 是互联主机时：它认不认得安全重建出来的库（`/api/capabilities` 声明的能力位）；不是互联主机 = null。问不到时抛。
+Future<bool> Function()? srsRebuildHostCheck(SyncAssetStore store) {
+  SyncAssetStore inner = store;
+  while (inner is ObfuscatingSyncBackend) {
+    inner = inner.inner;
+  }
+  final InterconnectSyncBackend? host = interconnectHostOf(inner);
+  if (host == null) return null;
+  return () async =>
+      (await host.hostCapabilities()).declaresModule(kSrsRebuildCapability);
 }
 
 /// [store] 所指同步目录的身份；拿不到稳定身份时 null（见库注释）。

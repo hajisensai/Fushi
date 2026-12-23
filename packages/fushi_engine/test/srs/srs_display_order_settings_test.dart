@@ -14,6 +14,15 @@ void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
 
   test('wire 值往返；没写 / 不认识的值回落缺省（与 Rust from_wire 同一条）', () {
+    for (final SrsNewCardOrder o in SrsNewCardOrder.values) {
+      expect(SrsNewCardOrder.fromWire(o.wire), o);
+    }
+    expect(
+      <String>[for (final SrsNewCardOrder o in SrsNewCardOrder.values) o.wire],
+      <String>['frequency', 'position', 'deck', 'frequencyWaiting'],
+    );
+    expect(SrsNewCardOrder.fromWire(null), SrsNewCardOrder.frequency);
+    expect(SrsNewCardOrder.fromWire('oldest'), SrsNewCardOrder.frequency);
     for (final SrsReviewCardOrder o in SrsReviewCardOrder.values) {
       expect(SrsReviewCardOrder.fromWire(o.wire), o);
     }

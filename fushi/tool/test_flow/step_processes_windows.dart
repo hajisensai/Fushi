@@ -16,14 +16,23 @@
 // would sit in every step's kill-on-close job and die with the first one.)
 //
 // I/O without native code of our own: the parent ends of the pipes are
-// overlapped; each read / write is NtReadFile / NtWriteFile on an event
-// (their NTSTATUS is the return value: no GetLastError between FFI calls),
-// and the event's completion reaches this isolate through
-// RegisterWaitForSingleObject and a NativeCallable.listener -- the shape of
-// Dart's own process I/O (overlapped named pipes, a wait on the process
-// handle for the exit code). The child ends are plain inheritable handles,
-// and PROC_THREAD_ATTRIBUTE_HANDLE_LIST limits what the child inherits to
-// exactly them.
+// overlapped; each read / write is NtReadFile / NtWriteFile (their NTSTATUS
+// is the return value: no GetLastError between FFI calls), and its completion
+// reaches this isolate through the process's thread pool completion port
+// (BindIoCompletionCallback) and a NativeCallable.listener; the exit code
+// through RegisterWaitForSingleObject on the process -- the shape of Dart's
+// own process I/O. The child ends are plain inheritable handles, and
+// PROC_THREAD_ATTRIBUTE_HANDLE_LIST limits what the child inherits to exactly
+// them.
+//
+// Why a completion port and not an event per pipe (until 2026-12-23): Windows
+// cancels what a thread left pending when that thread exits, unless the
+// request goes to a completion port and has no event. A Dart isolate runs on
+// threads of the VM's pool, which end after a few idle seconds: a child that
+// was silent for minutes (a Rust release link) lost the read waiting for it,
+// the stream looked finished, our end was closed, and the child failed on its
+// next write -- tool/native_libs.ps1 exited 1 with nothing said, and worked
+// when run again because the build itself was done.
 //
 // Command line, environment and flags follow Dart's Process.start on Windows
 // (sdk runtime/bin/process_win.cc, lib/_internal/vm/bin/process_patch.dart):
@@ -50,11 +59,11 @@ import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 void Function(int pid)? debugAfterStepProcessCreated;
 
 /// A test's stand-in for RegisterWaitForSingleObject refusing: asked before
-/// each registration (the process's exit, a pipe's first operation), true
+/// each registration (the process's exit, a pipe's completions), true
 /// fails it. Null outside tests.
 bool Function()? debugFailStepWait;
 
-/// The handles (pipe ends, events, the process) and I/O blocks this file
+/// The handles (pipe ends, the process) and I/O blocks this file
 /// holds right now: every path, failures included, gives back what it
 /// took (step_processes_test.dart counts them around failed starts).
 int get debugStepResourcesHeld => _held;
@@ -466,7 +475,7 @@ typedef _WaitNative = Void Function(Pointer<Void> context, Uint8 fired);
 final Map<int, void Function()> _onSignal = <int, void Function()>{};
 int _waitIds = 0;
 
-/// Waits whose signal is still to come: while there are any, the isolate
+/// Waits and pipe operations still to complete: while there are any, the isolate
 /// stays alive (as it does for Dart's own process I/O).
 int _awaited = 0;
 
@@ -481,16 +490,14 @@ void _dispatch(Pointer<Void> context, int fired) =>
 
 void _expect(int delta) {
   _awaited += delta;
-  _waitCallback.keepIsolateAlive = _awaited > 0;
+  final bool alive = _awaited > 0;
+  _waitCallback.keepIsolateAlive = alive;
+  _ioCallback.keepIsolateAlive = alive;
 }
 
-/// Registers [onSignal] for [object] ([once]: one signal only); returns
-/// (the wait handle, the context id).
-(int, int) _registerWait(
-  int object,
-  void Function() onSignal, {
-  required bool once,
-}) {
+/// Registers [onSignal] for [object], one signal only; returns (the wait
+/// handle, the context id).
+(int, int) _registerWait(int object, void Function() onSignal) {
   final int Function() lastError = _getLastError;
   final int id = ++_waitIds;
   _onSignal[id] = onSignal;
@@ -503,7 +510,7 @@ void _expect(int delta) {
               _waitCallback.nativeFunction,
               Pointer<Void>.fromAddress(id),
               _kInfinite,
-              _kWtExecuteInWaitThread | (once ? _kWtExecuteOnlyOnce : 0),
+              _kWtExecuteInWaitThread | _kWtExecuteOnlyOnce,
             ) ==
             0) {
       _onSignal.remove(id);
@@ -517,8 +524,8 @@ void _expect(int delta) {
   }
 }
 
-void _unregisterWait(int wait, int id, {required bool blocking}) {
-  _unregisterWaitEx(wait, blocking ? _kInvalidHandle : 0);
+void _unregisterWait(int wait, int id) {
+  _unregisterWaitEx(wait, 0);
   _onSignal.remove(id);
 }
 
@@ -527,15 +534,30 @@ void _unregisterWait(int wait, int id, {required bool blocking}) {
 /// What [_Pipe.read] gives at the end of the stream.
 const int _kEnd = -1;
 
+typedef _IoNative =
+    Void Function(Uint32 error, Uint32 bytes, Pointer<Void> overlapped);
+
+/// What each armed pipe does when its operation completed, by the address of
+/// its I/O block.
+final Map<int, void Function()> _onIo = <int, void Function()>{};
+
+NativeCallable<_IoNative>? _ioCallable;
+
+NativeCallable<_IoNative> get _ioCallback =>
+    _ioCallable ??= NativeCallable<_IoNative>.listener(
+      (int error, int bytes, Pointer<Void> overlapped) =>
+          _onIo[overlapped.address]?.call(),
+    )..keepIsolateAlive = false;
+
 /// Our end of one pipe: one read or write at a time, completed through the
-/// pipe's event.
+/// thread pool's completion port.
 class _Pipe {
   _Pipe(this._handle);
 
   int _handle;
-  int _event = 0;
-  int _wait = 0;
-  int _id = 0;
+
+  /// The I/O block, which is also what names the operation in the completion
+  /// (an OVERLAPPED begins with it, and the pool hands back the pointer).
   Pointer<_IoStatusBlock> _iosb = nullptr;
   Completer<int>? _pending;
   bool _writing = false;
@@ -558,7 +580,7 @@ class _Pipe {
     required int length,
   }) {
     if (_handle == 0 || _closing) return _failed(write, _kStatusCancelled);
-    if (_event == 0 && !_arm()) {
+    if (_iosb == nullptr && !_arm()) {
       return Future<int>.error(_pipeError(_kStatusInsufficientResources));
     }
     _iosb.ref
@@ -567,9 +589,9 @@ class _Pipe {
     final int status =
         (write ? _ntWriteFile : _ntReadFile)(
           _handle,
-          _event,
+          0,
           nullptr,
-          nullptr,
+          _iosb.cast(),
           _iosb,
           buffer,
           length,
@@ -577,48 +599,37 @@ class _Pipe {
           nullptr,
         ) &
         0xFFFFFFFF;
-    // An error status: nothing was queued, the event stays unset. Anything
-    // else (pending, or done at once) completes through the event.
+    // An error status: nothing was queued, no completion comes. Anything
+    // else (pending, or done at once) completes through the port.
     if (_ntError(status)) return _failed(write, status);
     _writing = write;
     _expect(1);
     return (_pending = Completer<int>()).future;
   }
 
-  /// Makes the event, the I/O block and the wait the pipe's operations
-  /// complete through; false, with none of them left behind, when Windows
-  /// refuses one.
+  /// Makes the I/O block and binds the pipe to the completion port; false,
+  /// with nothing left behind, when Windows refuses.
   bool _arm() {
-    final int event = _createEvent(nullptr, 0, 0, nullptr);
-    if (event == 0) return false;
-    _hold(event);
-    final Pointer<_IoStatusBlock> iosb = calloc<_IoStatusBlock>();
-    _held++;
-    final (int, int) w;
-    try {
-      w = _registerWait(event, _signalled, once: false);
-    } on StateError {
-      calloc.free(iosb);
-      _held--;
-      _release(event);
+    if ((debugFailStepWait?.call() ?? false) ||
+        _bindIoCompletion(_handle, _ioCallback.nativeFunction, 0) == 0) {
       return false;
     }
-    _event = event;
-    _iosb = iosb;
-    _wait = w.$1;
-    _id = w.$2;
+    // Room for a whole OVERLAPPED, which is what the pool takes it for.
+    _iosb = calloc<Uint8>(_kOverlappedSize).cast();
+    _held++;
+    _onIo[_iosb.address] = _completed;
     return true;
   }
 
-  Future<int> _failed(bool write, int status) => !write && _endOfStream(status)
+  Future<int> _failed(bool write, int status) =>
+      !write && (_endOfStream(status) || (_closing && _cancelled(status)))
       ? Future<int>.value(_kEnd)
       : Future<int>.error(_pipeError(status));
 
-  void _signalled() {
+  void _completed() {
     final Completer<int>? c = _pending;
     if (c == null) return;
     final int status = _iosb.ref.status & 0xFFFFFFFF;
-    if (status == _kStatusPending) return; // not this operation's signal
     _pending = null;
     _expect(-1);
     if (!_ntError(status)) {
@@ -651,10 +662,8 @@ class _Pipe {
 
   void _closeNow() {
     if (_handle == 0) return;
-    if (_event != 0) {
-      _unregisterWait(_wait, _id, blocking: true);
-      _release(_event);
-      _event = 0;
+    if (_iosb != nullptr) {
+      _onIo.remove(_iosb.address);
       calloc.free(_iosb);
       _held--;
       _iosb = nullptr;
@@ -666,14 +675,16 @@ class _Pipe {
 
 bool _ntError(int status) => status >= 0xC0000000;
 
-/// A read status that means the stream ended: every writer closed its end,
-/// or ours was closed (the read cancelled).
+/// A read status that means the stream ended: every writer closed its end.
 bool _endOfStream(int status) =>
     status == _kStatusPipeBroken ||
     status == _kStatusEof ||
     status == _kStatusPipeClosing ||
-    status == _kStatusPipeDisconnected ||
-    status == _kStatusCancelled;
+    status == _kStatusPipeDisconnected;
+
+/// The end of the stream only when closing our end is what cancelled it.
+/// Otherwise output of the child's is missing, and that is an error.
+bool _cancelled(int status) => status == _kStatusCancelled;
 
 FileSystemException _pipeError(int status) => FileSystemException(
   'pipe I/O failed',
@@ -780,7 +791,7 @@ final class _JobProcess implements Process {
   ) : _stdout = stdoutPipe == null ? null : _readStream(stdoutPipe),
       _stderr = stderrPipe == null ? null : _readStream(stderrPipe),
       _stdin = _stdinPipe == null ? null : IOSink(_PipeSink(_stdinPipe)) {
-    final (int, int) w = _registerWait(_process, _exited, once: true);
+    final (int, int) w = _registerWait(_process, _exited);
     _wait = w.$1;
     _waitId = w.$2;
     _expect(1);
@@ -801,7 +812,7 @@ final class _JobProcess implements Process {
   void _exited() {
     if (_exit.isCompleted) return;
     _expect(-1);
-    _unregisterWait(_wait, _waitId, blocking: false);
+    _unregisterWait(_wait, _waitId);
     final Pointer<Uint32> code = calloc<Uint32>();
     final int got = _getExitCodeProcess(_process, code) == 0
         ? -1
@@ -936,6 +947,9 @@ const int _kWtExecuteOnlyOnce = 0x8;
 
 const int _kFormatMessageFromSystem = 0x1000;
 const int _kFormatMessageIgnoreInserts = 0x200;
+
+/// sizeof(OVERLAPPED), 64-bit.
+const int _kOverlappedSize = 32;
 
 const int _kStatusPending = 0x103;
 const int _kStatusEof = 0xC0000011;
@@ -1077,11 +1091,12 @@ _createFile = _kernel32
       )
     >('CreateFileW');
 
-final int Function(Pointer<Void>, int, int, Pointer<Utf16>) _createEvent =
-    _kernel32.lookupFunction<
-      IntPtr Function(Pointer<Void>, Int32, Int32, Pointer<Utf16>),
-      int Function(Pointer<Void>, int, int, Pointer<Utf16>)
-    >('CreateEventW');
+final int Function(int, Pointer<NativeFunction<_IoNative>>, int)
+_bindIoCompletion = _kernel32
+    .lookupFunction<
+      Int32 Function(IntPtr, Pointer<NativeFunction<_IoNative>>, Uint32),
+      int Function(int, Pointer<NativeFunction<_IoNative>>, int)
+    >('BindIoCompletionCallback');
 
 typedef _NtIoNative =
     Int32 Function(

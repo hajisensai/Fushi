@@ -13,7 +13,7 @@
 //! - 按设备下标的 `log_marks`：`WHERE dev = ?`；
 //! - `srs_meta` 里按集合号记的键：`self_info/<col>`（`device_info`）、`gen4_out/<col>/…`（已传水位）、
 //!   `gen4_retired/<col>/…`（停用记录）、`gen4_rhead/<col>/…`（转发用的别的设备的 head）、`gen4_absorbed/<col>/…`
-//!   （本机负责补发的被并入作者，`cmd/sync_absorb.rs`）——[META_COL_PREFIXES]；
+//!   （本机负责补发的被并入作者，`cmd/sync_absorb.rs`）、`gen4_erasures/<col>`（抹除计数，`scrub.rs`）——[META_COL_PREFIXES]；
 //! - 最后是绑定 `collections` 那一行。
 //!
 //! # 缓存层代号
@@ -57,6 +57,8 @@
 //! `discard_statements_use_an_index` 对库里的每张表用同一个 [delete_sql] 拼出语句、查执行计划，不许 `SCAN`。
 //! [disposable] 的几条语句同样有执行计划测试（[DISPOSABLE_SQL]）。
 
+use std::time::Instant;
+
 use rusqlite::{OptionalExtension, params};
 
 use super::schema::{k_range, sql};
@@ -64,7 +66,8 @@ use super::truth::Truth;
 use crate::gen4::op::KIND_JOIN;
 
 /// `srs_meta` 里按集合号记的键前缀（`<前缀><col>` 或 `<前缀><col>/…`）。
-pub(crate) const META_COL_PREFIXES: [&str; 5] = [
+pub(crate) const META_COL_PREFIXES: [&str; 6] = [
+    super::scrub::ERASURES_PREFIX,
     "self_info/",
     "gen4_out/",
     "gen4_retired/",
@@ -128,6 +131,88 @@ pub(crate) fn delete_sql(table: &str, addr: Addr) -> String {
         Addr::Key => format!("DELETE FROM \"{t}\" WHERE k BETWEEN ?1 AND ?2"),
         Addr::Dev => format!("DELETE FROM \"{t}\" WHERE dev = ?1"),
     }
+}
+
+/// 删一张表里本集合的行、最多几行的语句：前几个参数同 [delete_sql]，末一个 = 行数上限。[key] = 主键列（没有主键的表按 rowid）。
+pub(crate) fn delete_some_sql(table: &str, addr: Addr, key: &[String]) -> String {
+    let t = table.replace('"', "\"\"");
+    let cols = if key.is_empty() {
+        "rowid".to_owned()
+    } else {
+        key.iter()
+            .map(|k| format!("\"{k}\""))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let (at, n) = match addr {
+        Addr::Col => ("col = ?1", 2),
+        Addr::Key => ("k BETWEEN ?1 AND ?2", 3),
+        Addr::Dev => ("dev = ?1", 2),
+    };
+    format!(
+        "DELETE FROM \"{t}\" WHERE {at} AND ({cols}) IN (SELECT {cols} FROM \"{t}\" WHERE {at} LIMIT ?{n})"
+    )
+}
+
+/// [table] 的主键列。
+pub(crate) fn key_columns(t: &Truth<'_>, table: &str) -> Result<Vec<String>, String> {
+    let mut stmt = t
+        .conn()
+        .prepare_cached("SELECT name FROM pragma_table_info(?1) WHERE pk > 0 ORDER BY pk")
+        .map_err(sql)?;
+    let rows = stmt.query_map([table], |r| r.get(0)).map_err(sql)?;
+    rows.collect::<Result<_, _>>().map_err(sql)
+}
+
+/// 分批删集合 [col]：一次一小批（[step] 行）地删，过了 [until] 就停。返回还有没有剩；没有了 = 只差 [discard_collection] 收尾的那
+/// 几行（`devs`、代号、绑定）。按时间停而不按行数：各表一行的代价差几十倍。半删的集合读出来是残的，调用方要先把它从 profile 名下
+/// 摘走（`cmd/collection_rebuild.rs`「丢掉一份集合」）。
+pub(crate) fn discard_some(
+    t: &Truth<'_>,
+    col: i64,
+    step: i64,
+    until: Instant,
+) -> Result<bool, String> {
+    let devs: Vec<i64> = t.devices(col)?.into_iter().map(|d| d.dev).collect();
+    let mut deleted = false;
+    for (table, addr) in tables(t)? {
+        // `devs` 是别的表按设备寻址的依据，最后删。
+        if table == CACHE_GEN || table == "devs" {
+            continue;
+        }
+        let q = delete_some_sql(&table, addr, &key_columns(t, &table)?);
+        let mut stmt = t.conn().prepare_cached(&q).map_err(sql)?;
+        let spans: Vec<Vec<i64>> = match addr {
+            Addr::Col => vec![vec![col]],
+            Addr::Key => devs
+                .iter()
+                .map(|&d| {
+                    let (lo, hi) = k_range(d);
+                    vec![lo, hi]
+                })
+                .collect(),
+            Addr::Dev => devs.iter().map(|&d| vec![d]).collect(),
+        };
+        for mut args in spans {
+            args.push(step);
+            loop {
+                let n = stmt
+                    .execute(rusqlite::params_from_iter(args.iter()))
+                    .map_err(sql)? as i64;
+                deleted |= n > 0;
+                if n > 0 && Instant::now() >= until {
+                    t.reset();
+                    return Ok(true);
+                }
+                if n < step {
+                    break;
+                }
+            }
+        }
+    }
+    t.reset();
+    // 删的途中触发器可能又往前面的表里记了东西：删过就再看一遍。
+    Ok(deleted)
 }
 
 /// [discard_collection] 删了什么。

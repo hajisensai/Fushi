@@ -607,11 +607,7 @@ extension _VideoLayout on _VideoFushiPageState {
                                   _videoControlEditMode,
                                 ]),
                                 builder: (BuildContext _, __) => IgnorePointer(
-                                  ignoring:
-                                      _immersiveLocked.value ||
-                                      _videoSidePanel.value != null ||
-                                      _episodeListVisible.value ||
-                                      _videoControlEditMode.value,
+                                  ignoring: _videoControlsIgnorePointers,
                                   child: AdaptiveVideoControls(state),
                                 ),
                               );
@@ -683,6 +679,7 @@ extension _VideoLayout on _VideoFushiPageState {
                                         controller,
                                       ),
                                       onCharTap: _handleSubtitleLookupTap,
+                                      touchLookup: _subtitleTouchLookup,
                                       // TODO-756a 桌面 Shift-鼠标悬停查词：走去重入口 [_handleSubtitleHoverLookup]
                                       // →（[_handleSubtitleLookupTap] → [_lookupAt]，内部已 _immersiveAllowsLookup
                                       // 门控），故按住 Shift 悬停字幕字符与点击该字符行为一致。移动端无 hover、

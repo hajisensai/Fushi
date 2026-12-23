@@ -20,7 +20,7 @@ AudioCue _cue(String t, int s, int e) => AudioCue()
 ///
 /// media_kit `MaterialSeekBar` 的 seek 走**裸 [Listener.onPointerDown]/[Listener.onPointerUp]**
 /// （`onPointerUp` 直接 `player.seek(...)`），Listener **不参与手势竞技场** —— 字幕的
-/// [_SubtitleCharTapRecognizer] 赢竞技场也拦不住它，只要指针在命中路径上就会 seek。
+/// [SubtitleLookupGestureLayer] 赢竞技场也拦不住它，只要指针在命中路径上就会 seek。
 /// 生产表现：控制条可见时字幕被抬到进度条上缘，进度条的透明触摸热区向上覆盖到字幕底行，
 /// 用户点字查词却命中热区 → 跳走。
 ///

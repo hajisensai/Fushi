@@ -204,7 +204,7 @@ Future<SrsRepositionSource> loadSrsReposition(
       fallback: store.defaultDeckId,
     );
     return tree[deck] != null &&
-        tree.paramsOwner(deck).newCardOrder == SrsNewCardOrder.frequency;
+        tree.paramsOwner(deck).newCardOrder.ranksByFrequency;
   }
 
   return SrsRepositionSource(

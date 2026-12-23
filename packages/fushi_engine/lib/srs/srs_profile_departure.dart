@@ -27,9 +27,9 @@ import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
 import 'package:fushi_engine/srs/srs_profile_link.dart'
-    show kSrsLocationJsonMaxBytes, kSrsProfileInfoName;
+    show kSrsProfileInfoName;
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart'
-    show kSrsSync2Namespace;
+    show kSrsLocationJsonMaxBytes, srsNamespaceOfDir;
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart' show kSrs4Root;
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 
@@ -154,7 +154,9 @@ Future<bool> srsWriteLeaveNotice(
   SyncAssetStore store,
   SrsProfileDeparture departure,
 ) async {
-  final String ns = await store.ensureNamespace(kSrsSync2Namespace);
+  final String ns = await store.ensureNamespace(
+    srsNamespaceOfDir(departure.dir),
+  );
   final AssetEntry? dir = await _folderNamed(store, ns, departure.dir);
   if (dir == null) return false;
   final AssetEntry? root = await _folderNamed(store, dir.id, kSrs4Root);
@@ -186,7 +188,7 @@ Future<List<SrsProfileDeparture>> srsReadLeaveNotices(
   String dir, {
   Directory? tempDir,
 }) async {
-  final String ns = await store.ensureNamespace(kSrsSync2Namespace);
+  final String ns = await store.ensureNamespace(srsNamespaceOfDir(dir));
   final AssetEntry? folder = await _folderNamed(store, ns, dir);
   if (folder == null) return const <SrsProfileDeparture>[];
   final List<SrsProfileDeparture> out = <SrsProfileDeparture>[];
