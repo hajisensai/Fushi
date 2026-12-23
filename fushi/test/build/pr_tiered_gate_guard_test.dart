@@ -201,7 +201,7 @@ void main() {
     expect(fullFn[0], contains('echo "packages=true"'));
   });
 
-  test('仅主机测试和 Jammy 工具链变更不编 APK，Android 输入仍全量', () {
+  test('仅主机测试和 Jammy 工具链变更不编 APK，Android 源码只编 APK', () {
     RegExp trigger(String name) =>
         RegExp(RegExp(r"pattern='([^']+)'").firstMatch(job(name))![1]!);
     final RegExp plan = trigger('plan');
@@ -228,36 +228,89 @@ void main() {
       '.github/workflows/_build-android.yml',
       'tool/native_crates.py',
       'native/crates.json',
-      'fushi/android/app/build.gradle',
-      'packages/example/android/src/Main.kt',
+      'ci/apply-patches.sh',
+      'ci/ensure_android_ndk.sh',
+      'ci/patches/hosted/example-1.0.0/lib/a.dart',
+      'ci/new_script.sh',
       'pubspec.lock',
     ]) {
       expect(plan.hasMatch(path), isTrue, reason: path);
       expect(r8.hasMatch(path), isTrue, reason: path);
     }
+    for (final String path in <String>[
+      'fushi/android/app/build.gradle',
+      'packages/example/android/src/Main.kt',
+    ]) {
+      expect(plan.hasMatch(path), isFalse, reason: path);
+      expect(r8.hasMatch(path), isTrue, reason: path);
+    }
   });
 
-  test('plan 的全量 pattern 是 R8 门 pattern 的超集', () {
-    // build job 的 R8 / JVM 步骤按 steps.r8 的 pattern 决定跑不跑；R8 门命中的改动面（Android / 原生 /
-    // 插件 / pubspec）选测看不全，必须判全量。（Android 的 .so 由同一个门下的 android-native-libs 备，
-    // 不再依赖 packages 输出。）
+  test('进不了应用测试进程的脚本、数据和文档不触发全量', () {
+    final RegExp plan = RegExp(
+      RegExp(r"pattern='([^']+)'").firstMatch(job('plan'))![1]!,
+    );
+    final RegExp r8 = RegExp(buildR8Pattern());
+    for (final String path in <String>[
+      'ci/ios_sdk.py',
+      'ci/ios_sdk_test.py',
+      'ci/comprehensive-test.ps1',
+      'ci/emulator-test.sh',
+      'ci/lib/provision-ankidroid.sh',
+      'tool/feedback_link.mjs',
+      'tool/bug.dart',
+      'fushi/tool/dist_test/worker_run.sh',
+      'fushi/tool/test_flow/suite_timings.json',
+      'native/fushi_fsrs/README.md',
+      'docs/agent/fast-workflow.md',
+    ]) {
+      expect(plan.hasMatch(path), isFalse, reason: path);
+      expect(r8.hasMatch(path), isFalse, reason: path);
+    }
+    for (final String path in <String>[
+      'fushi/tool/flutter_test_failures.dart',
+      'fushi/tool/test_flow/suite_timings.dart',
+      'tool/native_crates.py',
+      'tool/vendored_binaries.json',
+    ]) {
+      expect(plan.hasMatch(path), isTrue, reason: path);
+    }
+    // 包测试会读这几棵树（AnkiDroid 通道源码、原生构建脚本），不跑全量时也要跑全部包。
+    expect(
+      job('plan'),
+      contains(r"grep -qE '^(fushi/android/|tool/|ci/)' <<<"),
+    );
+  });
+
+  test('plan 的全量 pattern 加 apk_only 盖住 R8 门 pattern', () {
+    // build job 的 R8 / JVM 步骤按 steps.r8 的 pattern 决定跑不跑；R8 门命中的改动面（原生 / 插件 /
+    // pubspec）选测看不全，必须判全量。只有 Android 源码例外：它进不了 flutter_tester，由 Android job
+    // 与按路径点名的守卫覆盖，登记在 apk_only，只拆出 Android job、不跑九片。
     final List<String> plan = alternatives(job('plan'));
+    final List<String> apkOnly = RegExp(
+      r"apk_only='\^\((.+)\)'",
+    ).firstMatch(job('plan'))![1]!.split('|');
     buildR8Pattern(); // 原文里唯一的 pattern 行就是 r8 步骤那一行
     final List<String> r8 = alternatives(androidBuildText());
     expect(r8.length, greaterThanOrEqualTo(8), reason: 'R8 pattern 解析塌了');
     for (final String alt in r8) {
-      expect(plan, contains(alt), reason: 'plan pattern 缺 R8 门的分支 $alt');
+      expect(
+        <String>[...plan, ...apkOnly],
+        contains(alt),
+        reason: 'plan pattern 缺 R8 门的分支 $alt',
+      );
     }
-    expect(r8, contains(r'native/(?![^/]+/tests/.*[.](rs|cpp)$)'));
+    expect(apkOnly, <String>['fushi/android/', 'packages/[^/]+/android/']);
+    expect(plan.toSet().intersection(apkOnly.toSet()), isEmpty);
+    expect(r8, contains(r'native/(?![^/]+/tests/.*[.](rs|cpp)$|.*[.]md$)'));
     expect(job('plan'), contains(r'grep -m1 -P "$pattern"'));
     expect(buildR8(), contains(r'grep -qP "$pattern"'));
     expect(job('plan'), contains('previous_filename'));
     // 选测看不见影响面的测试基础设施：改了就全量。
     for (final String alt in <String>[
-      'fushi/tool/',
+      r'fushi/tool/(?!dist_test/|test_flow/suite_timings[.]json$)',
       r'fushi/dart_test\.yaml$',
       r'fushi/test/flutter_test_config\.dart$',
-      r'docs/agent/fast-workflow\.md$',
     ]) {
       expect(plan, contains(alt));
     }
