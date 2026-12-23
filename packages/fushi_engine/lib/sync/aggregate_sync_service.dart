@@ -1063,7 +1063,13 @@ class AggregateSyncService {
     final bool unreadable =
         version is int && version > AggregateSnapshot.currentVersion;
     final Map<String, Object?>? missing = pushDelta(host, taken)?.toJson();
-    final Set<String> families = <String>{};
+    final Set<String> families = <String>{
+      // 本机不认识的家族（对端比本机新、快照版本没变）：整族落不了库。
+      for (final MapEntry<String, Object?> e in wire.entries)
+        if (e.value case final List<Object?> sent
+            when sent.isNotEmpty && !takenJson.containsKey(e.key))
+          e.key,
+    };
     final Map<String, List<int>> rows = <String, List<int>>{};
     for (final MapEntry<String, Object?> e in takenJson.entries) {
       final String family = e.key;

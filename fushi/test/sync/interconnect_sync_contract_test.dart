@@ -578,7 +578,7 @@ void main() {
       expect(await _chars(host), isEmpty);
     });
 
-    test('回执按请求体下标指行，读不懂的行也算不收', () {
+    test('回执按请求体下标指行，读不懂的行、不认识的家族也算不收', () {
       final AggregateSnapshot taken = AggregateSnapshot.fromJson(
         <String, Object?>{},
       );
@@ -607,6 +607,19 @@ void main() {
       expect(broken.refusedRows, <String, List<int>>{
         'webHistory': <int>[0],
       });
+      final AggregatePushReceipt unknown = AggregateSyncService.receiptFor(
+        wire: <String, Object?>{
+          'version': AggregateSnapshot.currentVersion,
+          'familyFromNewerClient': <Object?>[
+            <String, Object?>{'k': 1},
+          ],
+          'emptyFamilyFromNewerClient': <Object?>[],
+        },
+        taken: taken,
+        host: taken,
+        acceptance: 'a',
+      );
+      expect(unknown.refusedFamilies, <String>{'familyFromNewerClient'});
       expect(
         AggregatePushReceipt.fromJson(
           jsonDecode(jsonEncode(broken.toJson())),
