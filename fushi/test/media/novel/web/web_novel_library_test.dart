@@ -55,6 +55,14 @@ class _FakeFetcher implements WebNovelPageFetcher {
     if (page == null) throw WebNovelFetchException('no fixture for $url');
     return page;
   }
+
+  int userAgentReads = 0;
+
+  @override
+  Future<String?> userAgent() async {
+    userAgentReads++;
+    return 'Browser/1';
+  }
 }
 
 /// 浏览器预览的结果（[WebNovelLibrary.save] 的输入）。
@@ -132,7 +140,10 @@ void main() {
 
   WebNovelLibrary library({WebNovelImageFetch? fetchImage}) => WebNovelLibrary(
     database: db,
-    fetchImage: fetchImage ?? (Uri url, {required Uri referer}) async => null,
+    fetchImage:
+        fetchImage ??
+        (Uri url, {required Uri referer, required String? userAgent}) async =>
+            null,
     importEpub:
         ({
           required FushiDatabase db,
@@ -181,10 +192,10 @@ void main() {
       final WebNovelIngest ingest = await session.ingest(html, Uri.parse(url));
       expect(ingest.status.accepted, isTrue, reason: url);
       return (
-        page: (html: html, url: Uri.parse(url)),
+        page: (html: html, url: Uri.parse(url), userAgent: null),
         snapshot: session.snapshot(),
         index: ingest.index!,
-        content: await lib.materialize(ingest.article),
+        content: await lib.materialize(ingest.article, userAgent: null),
         existing: existing,
       );
     } finally {
@@ -310,6 +321,7 @@ void main() {
       ch2Url: (
         html: fixture('syosetu_n9669bk_10.html'),
         url: Uri.parse(ch2Url),
+        userAgent: null,
       ),
     });
     final WebNovelChapterLoader loader = WebNovelChapterLoader(
@@ -436,6 +448,7 @@ void main() {
           ),
         ),
         url: Uri.parse(ch2Url),
+        userAgent: null,
       ),
     });
     final OnlineNovelChapterLoaded? loaded =
@@ -492,6 +505,7 @@ void main() {
       ch2Url: (
         html: fixture('syosetu_n9669bk_10.html'),
         url: Uri.parse(ch2Url),
+        userAgent: null,
       ),
     });
     final String placeholder = lnReaderOnlineChapterFile(
@@ -618,6 +632,7 @@ void main() {
             utf8.encode('<html><body>Just a moment...</body></html>'),
           ),
           url: Uri.parse(ch2Url),
+          userAgent: null,
         ),
       }),
       bookKey: bookKey,
@@ -638,11 +653,14 @@ void main() {
   });
 
   test('正文图：取到的换成书内文件名，取不到的留缺图占位（原图地址 + 引用页）', () async {
+    final Set<String?> userAgents = <String?>{};
     final WebNovelLibrary lib = library(
-      fetchImage: (Uri url, {required Uri referer}) async {
-        expect(referer.toString(), 'https://a.example/book/1/2.html');
-        return url.path.endsWith('ok.png') ? _png : null;
-      },
+      fetchImage:
+          (Uri url, {required Uri referer, required String? userAgent}) async {
+            expect(referer.toString(), 'https://a.example/book/1/2.html');
+            userAgents.add(userAgent);
+            return url.path.endsWith('ok.png') ? _png : null;
+          },
     );
     final WebArticle article = await WebArticleExtractor.extract(
       Uint8List.fromList(
@@ -658,7 +676,12 @@ void main() {
       Uri.parse('https://a.example/book/1/2.html'),
     );
     expect(article.images, hasLength(2));
-    final WebNovelChapterContent content = await lib.materialize(article);
+    final WebNovelChapterContent content = await lib.materialize(
+      article,
+      userAgent: 'Page/1',
+    );
+    // cookie 来自显示这一页的浏览器，UA 要一起带（BUG-6371）。
+    expect(userAgents, <String?>{'Page/1'});
     expect(content.images, hasLength(1));
     expect(content.images.single.mediaType, 'image/png');
     expect(content.images.single.fileName, startsWith('images/w'));
@@ -676,11 +699,14 @@ void main() {
   test('阅读器补取网页小说书的缺图：只重取图不重取页；补到后按格式定文件名、换回 <img>', () async {
     bool imageOk = false;
     final List<String> referers = <String>[];
+    final Set<String?> userAgents = <String?>{};
     final WebNovelLibrary lib = library(
-      fetchImage: (Uri url, {required Uri referer}) async {
-        referers.add(referer.toString());
-        return imageOk ? _png : null;
-      },
+      fetchImage:
+          (Uri url, {required Uri referer, required String? userAgent}) async {
+            referers.add(referer.toString());
+            userAgents.add(userAgent);
+            return imageOk ? _png : null;
+          },
     );
     final String bookKey = await readPage(
       lib,
@@ -735,6 +761,9 @@ void main() {
     expect(failed.recovered, 0);
     expect(failed.remaining, 2);
     expect(referers, <String>['https://ref.example/page', ch1Url]);
+    // 没有取页，UA 向浏览器要，一轮只问一次。
+    expect(userAgents, <String?>{'Browser/1'});
+    expect(fetcher.userAgentReads, 1);
     expect(
       parseLnReaderMissingImages(
         file.readAsStringSync(),
@@ -763,7 +792,9 @@ void main() {
   test('HBK-AUDIT-034：补取缺图的复核与写回进按书提交锁，'
       '不夹进整本重建「读旧树打包 → 换树」之间', () async {
     final WebNovelLibrary lib = library(
-      fetchImage: (Uri url, {required Uri referer}) async => _png,
+      fetchImage:
+          (Uri url, {required Uri referer, required String? userAgent}) async =>
+              _png,
     );
     final String bookKey = await readPage(
       lib,
@@ -894,7 +925,7 @@ void main() {
           database: db,
           library: lib,
           fetcher: _FakeFetcher(<String, WebNovelFetchedPage>{
-            ch2Url: (html: ch2Page(), url: Uri.parse(ch2Url)),
+            ch2Url: (html: ch2Page(), url: Uri.parse(ch2Url), userAgent: null),
           }),
           bookKey: bookKey,
           extractDir: rootRegistry.localPathOrEmpty(before.extractDir),
@@ -959,7 +990,7 @@ void main() {
           database: db,
           library: lib,
           fetcher: _FakeFetcher(<String, WebNovelFetchedPage>{
-            ch2Url: (html: ch2Page(), url: Uri.parse(ch2Url)),
+            ch2Url: (html: ch2Page(), url: Uri.parse(ch2Url), userAgent: null),
           }),
           bookKey: bookKey,
           extractDir: rootRegistry.localPathOrEmpty(before.extractDir),
@@ -1041,7 +1072,7 @@ void main() {
           database: db,
           library: lib,
           fetcher: _FakeFetcher(<String, WebNovelFetchedPage>{
-            ch2Url: (html: ch2Page(), url: Uri.parse(ch2Url)),
+            ch2Url: (html: ch2Page(), url: Uri.parse(ch2Url), userAgent: null),
           }),
           bookKey: bookKey,
           extractDir: rootRegistry.localPathOrEmpty(row.extractDir),

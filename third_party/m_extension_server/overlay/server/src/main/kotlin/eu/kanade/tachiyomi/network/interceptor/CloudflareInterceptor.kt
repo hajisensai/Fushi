@@ -18,8 +18,9 @@ import java.io.IOException
  * challenge in, so a Cloudflare interstitial simply came back to the extension as a
  * 403/503 HTML page and every source behind Cloudflare read as "broken". The host does
  * have a browser (the desktop WebView login page), so the sidecar's job is only to
- * recognise the interstitial and report it with what the browser needs: the blocked URL
- * and the exact User-Agent the request went out with -- `cf_clearance` is bound to it.
+ * recognise the interstitial and report the blocked URL (and, as the Android host does,
+ * the User-Agent the request went out with). The browser verifies as itself; requests then
+ * follow its User-Agent, see [ClearanceUserAgents].
  *
  * Detection mirrors the Android host's interceptor byte for byte, on purpose: the two
  * runtimes must agree on what counts as a challenge or the same source behaves

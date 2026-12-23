@@ -7,6 +7,8 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:fushi/src/media/video/web_video_hosting.dart'
     show windowedHostingArguments;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/web_browser/tab_view/web_browser_page_settings.dart'
+    show applyWebBrowserDesktopMode;
 import 'package:fushi_core/fushi_core.dart' show InvariantError;
 import 'package:fushi_engine/utils/net/app_proxy.dart';
 
@@ -283,6 +285,65 @@ abstract final class MangaWebViewEnvironment {
         );
       }
     }
+    return null;
+  }
+}
+
+/// 会话要导出给宿主运行时的 WebView（站点登录、站点验证）的设置。
+///
+/// 导出的 cookie 带着这张 WebView 的 UA 走（`MangaCookie.userAgent`），之后宿主对该站的
+/// 请求都照它发，所以 UA 要满足两条：
+/// 1. **不冒充别的引擎**：WebKit 冒充 Chrome 解出来的 `cf_clearance` 是废的（BUG-6371）；
+/// 2. 是**桌面版**：源的选择器按桌面页面写，宿主默认发的也是桌面 UA。手机 WebView 的
+///    默认 UA 带 `Mobile` / `; wv`，导出后按 UA 分版的站会一直回移动版页面。
+///
+/// 两条由「浏览」标签页的桌面版网页规则一起满足（[applyWebBrowserDesktopMode]）：Android
+/// 换成同版本引擎的桌面 UA，iOS 走 WebKit 自己的桌面内容模式；桌面平台本来就是，不动。
+/// [desktopSite] = false：会话不导出，保持 WebView 默认。
+Future<InAppWebViewSettings> browserSessionWebViewSettings({
+  bool desktopSite = true,
+  TargetPlatform? platform,
+  @visibleForTesting Future<String?> Function()? defaultUserAgentReader,
+}) async {
+  final InAppWebViewSettings settings = InAppWebViewSettings(
+    javaScriptEnabled: true,
+    sharedCookiesEnabled: true,
+  );
+  if (!desktopSite) return settings;
+  final TargetPlatform target = platform ?? defaultTargetPlatform;
+  String? defaultUserAgent;
+  if (target == TargetPlatform.android) {
+    try {
+      defaultUserAgent =
+          await (defaultUserAgentReader ??
+              InAppWebViewController.getDefaultUserAgent)();
+    } on Object {
+      defaultUserAgent = null; // 读不到用兜底的桌面 UA（同为 Chromium）。
+    }
+  }
+  applyWebBrowserDesktopMode(
+    settings,
+    platform: target,
+    desktopMode: true,
+    defaultUserAgent: defaultUserAgent,
+  );
+  return settings;
+}
+
+/// [controller] 那张 WebView 实际发出的 UA（`navigator.userAgent`）；读不到为 null。
+///
+/// 从 WebView 导出 cookie、或带着它的 cookie 发请求时必须一起取（见
+/// `MangaCookie.userAgent`）。
+Future<String?> readWebViewUserAgent(InAppWebViewController? controller) async {
+  if (controller == null) return null;
+  try {
+    final Object? value = await controller.evaluateJavascript(
+      source: 'navigator.userAgent',
+    );
+    final String userAgent = value is String ? value.trim() : '';
+    return userAgent.isEmpty ? null : userAgent;
+  } on Object {
+    // 页面正在换 / WebView 已销毁。
     return null;
   }
 }

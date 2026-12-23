@@ -1,5 +1,9 @@
 package mextensionserver
 
+import org.objectweb.asm.ClassReader
+import org.objectweb.asm.tree.ClassNode
+import org.objectweb.asm.tree.LdcInsnNode
+import org.objectweb.asm.tree.MethodNode
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 
@@ -32,12 +36,40 @@ object ExtensionAbiRefs {
     /** The lines of [resource] the host does not provide. */
     fun missing(resource: String): List<String> = lines(resource).filterNot(::resolves)
 
+    /** Whether the host has the method on [line], but with a body that only throws "Stub!". */
+    fun isStub(line: String): Boolean {
+        if (!line.startsWith("M ")) return false
+        val member = line.substringAfter("->")
+        val name = member.substringBefore('(')
+        val descriptor = member.substring(name.length)
+        val owner = classFor(line.substringAfter(' ').substringBefore("->").substringBefore('|')) ?: return false
+        val method = hierarchy(owner).firstNotNullOfOrNull { methodNode(it, name, descriptor) } ?: return false
+        return method.instructions.any { it is LdcInsnNode && it.cst == "Stub!" }
+    }
+
+    private fun methodNode(
+        cls: Class<*>,
+        name: String,
+        descriptor: String,
+    ): MethodNode? {
+        val bytes = loader.getResourceAsStream(cls.name.replace('.', '/') + ".class")?.use { it.readBytes() } ?: return null
+        val node = ClassNode().also { ClassReader(bytes).accept(it, 0) }
+        return node.methods.firstOrNull { it.name == name && it.desc == descriptor }
+    }
+
     private fun resolves(line: String): Boolean {
         val kind = line.substringBefore(' ')
         val ref = line.substringAfter(' ')
         if (kind == "C") return classFor(ref) != null
         val member = ref.substringAfter("->")
-        return ref.substringBefore("->").split('|').any { owner -> resolves(kind, owner, member) }
+        return ref.substringBefore("->").split('|').any { owner ->
+            try {
+                resolves(kind, owner, member)
+            } catch (_: LinkageError) {
+                // Another signature of the class names a type that is not on the classpath.
+                false
+            }
+        }
     }
 
     private fun resolves(

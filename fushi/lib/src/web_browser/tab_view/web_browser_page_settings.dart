@@ -214,14 +214,11 @@ Future<void> applyWebBrowserPageStyle(
   );
 }
 
-/// 把桌面版 / 文字大小 / 深色模式落到一份 [InAppWebViewSettings] 上（建 WebView
-/// 与运行中 `setSettings` 共用）。
-void applyWebBrowserPageSettings(
+/// 把「桌面版 / 移动版网页」落到一份 [InAppWebViewSettings] 上。桌面平台无事可做。
+void applyWebBrowserDesktopMode(
   InAppWebViewSettings settings, {
   required TargetPlatform platform,
   required bool desktopMode,
-  required int textZoom,
-  required bool forceDark,
   required String? defaultUserAgent,
 }) {
   final String? userAgent = webBrowserUserAgentFor(
@@ -233,13 +230,31 @@ void applyWebBrowserPageSettings(
   if (platform == TargetPlatform.android) {
     settings.useWideViewPort = true;
     settings.loadWithOverviewMode = desktopMode;
-    settings.textZoom = textZoom;
   }
   if (platform == TargetPlatform.iOS) {
     settings.preferredContentMode = desktopMode
         ? UserPreferredContentMode.DESKTOP
         : UserPreferredContentMode.RECOMMENDED;
   }
+}
+
+/// 把桌面版 / 文字大小 / 深色模式落到一份 [InAppWebViewSettings] 上（建 WebView
+/// 与运行中 `setSettings` 共用）。
+void applyWebBrowserPageSettings(
+  InAppWebViewSettings settings, {
+  required TargetPlatform platform,
+  required bool desktopMode,
+  required int textZoom,
+  required bool forceDark,
+  required String? defaultUserAgent,
+}) {
+  applyWebBrowserDesktopMode(
+    settings,
+    platform: platform,
+    desktopMode: desktopMode,
+    defaultUserAgent: defaultUserAgent,
+  );
+  if (platform == TargetPlatform.android) settings.textZoom = textZoom;
 }
 
 /// 退出网页全屏后把页面缩放还原成进全屏前的样子（Android）。

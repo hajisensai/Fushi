@@ -19,6 +19,7 @@ class MangaCookie {
     this.secure = false,
     this.hostOnly = false,
     this.expiresAt,
+    this.userAgent,
   });
 
   factory MangaCookie.fromJson(Map<String, Object?> json) => MangaCookie(
@@ -29,6 +30,7 @@ class MangaCookie {
     secure: json['secure'] == true,
     hostOnly: json['hostOnly'] == true,
     expiresAt: (json['expiresAt'] as num?)?.toInt(),
+    userAgent: json['userAgent']?.toString(),
   );
 
   final String name;
@@ -52,6 +54,35 @@ class MangaCookie {
   /// 过期时刻（毫秒时间戳）；null = 会话 cookie，随文件保留直到被替换。
   final int? expiresAt;
 
+  /// 拿到这条 cookie 的那个浏览器的 UA；null = 不知道（运行时自己收到的 cookie）。
+  ///
+  /// cookie 与 UA 是**同一份身份**：`cf_clearance` 只认解题时的 UA，而解题时的 UA 又
+  /// 必须是浏览器引擎自己的——让 WebKit 冒充 Chrome 去解题，Cloudflare 照样发一条
+  /// `cf_clearance`，但那条是废的，下一个请求立刻再被拦（BUG-6371）。所以 UA 由浏览器
+  /// 定、跟着 cookie 存，发请求的一方照它发，而不是反过来让浏览器迁就请求方。
+  final String? userAgent;
+
+  /// 同一条 cookie，换上 [userAgent]。
+  MangaCookie withUserAgent(String? userAgent) => MangaCookie(
+    name: name,
+    value: value,
+    domain: domain,
+    path: path,
+    secure: secure,
+    hostOnly: hostOnly,
+    expiresAt: expiresAt,
+    userAgent: userAgent,
+  );
+
+  bool get isClearance => name == kCloudflareClearanceCookie;
+
+  /// Cloudflare 自己下发的 cookie（`cf_clearance` / `__cf_bm` / `_cfuvid` …）：只跟
+  /// 浏览器过没过验证有关，与站点登录会话无关。
+  bool get isCloudflareManaged =>
+      name.startsWith('cf_') ||
+      name.startsWith('__cf') ||
+      name.startsWith('_cf');
+
   /// 去掉前导点的规范域，用于匹配与去重。
   String get canonicalDomain => canonicalizeDomain(domain);
 
@@ -59,7 +90,7 @@ class MangaCookie {
 
   bool isExpiredAt(int nowMs) => expiresAt != null && expiresAt! <= nowMs;
 
-  /// 与 [other] 的**全部**持久化字段都相同（值、域、路径、标志位、过期时刻）。
+  /// 与 [other] 的**全部**持久化字段都相同（值、域、路径、标志位、过期时刻、UA）。
   ///
   /// 合并判「有没有变化」必须看全字段：只比值的话，服务端同值续期（同名同值、
   /// 只把 `Expires` / `Max-Age` 往后推）会被当成无变化丢掉，jar 里留着旧的过期
@@ -71,7 +102,8 @@ class MangaCookie {
       path == other.path &&
       secure == other.secure &&
       hostOnly == other.hostOnly &&
-      expiresAt == other.expiresAt;
+      expiresAt == other.expiresAt &&
+      userAgent == other.userAgent;
 
   /// 这条 cookie 该不该发给 [host]。
   ///
@@ -88,6 +120,7 @@ class MangaCookie {
     'secure': secure,
     if (hostOnly) 'hostOnly': true,
     if (expiresAt != null) 'expiresAt': expiresAt,
+    if (userAgent != null) 'userAgent': userAgent,
   };
 
   static String canonicalizeDomain(String domain) {
@@ -103,6 +136,35 @@ class MangaCookie {
     if (lowerHost.isEmpty || domain.isEmpty) return false;
     return lowerHost == domain || lowerHost.endsWith('.$domain');
   }
+}
+
+/// [host] 对 [userAgent] 这个浏览器直接放行、没有发 `cf_clearance`。
+///
+/// 有放行 cookie 时 UA 跟着 cookie 走（[MangaCookie.userAgent]），不另记这一条；这里只记
+/// 「没有 cookie 可带、放行的凭据就是 UA」的站。只对这一个 host 生效：验证只在它身上
+/// 做过。
+///
+/// 与 cookie 存在同一个文件的同一个数组里，但**没有 `name`**：不认识它的旧版本把它当
+/// 无效 cookie 跳过，不会因为文件变形而丢掉整份登录态。
+class MangaBrowserPass {
+  const MangaBrowserPass({required this.host, required this.userAgent});
+
+  static MangaBrowserPass? fromJson(Map<String, Object?> json) {
+    final Object? host = json['passedHost'];
+    final Object? userAgent = json['userAgent'];
+    if (host is! String || userAgent is! String) return null;
+    final String canonical = MangaCookie.canonicalizeDomain(host);
+    if (canonical.isEmpty || userAgent.isEmpty) return null;
+    return MangaBrowserPass(host: canonical, userAgent: userAgent);
+  }
+
+  final String host;
+  final String userAgent;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'passedHost': host,
+    'userAgent': userAgent,
+  };
 }
 
 /// 文件持久化的 cookie jar。
@@ -130,6 +192,7 @@ class MangaCookieJar {
   final int Function() _clock;
   File? _file;
   List<MangaCookie> _cookies = const <MangaCookie>[];
+  List<MangaBrowserPass> _passes = const <MangaBrowserPass>[];
   Future<void>? _loading;
 
   List<MangaCookie> get cookies => List<MangaCookie>.unmodifiable(_cookies);
@@ -140,7 +203,7 @@ class MangaCookieJar {
   /// 失败不记忆：路径解析（平台通道未就绪）或 IO 失败时清掉备忘，下一次调用
   /// 重试——否则一次启动期抖动会把所有扩展调用毒到重启。
   ///
-  /// **会抛**：写路径（[replaceForHost] / [clear]）拿不到文件就没法保证写入，
+  /// **会抛**：写路径（[replaceForSite] / [clear]）拿不到文件就没法保证写入，
   /// 必须让调用方知道。只读 cookie 的调用方走 [ensureLoadedBestEffort]。
   Future<void> ensureLoaded() =>
       _loading ??= _load().onError((Object error, StackTrace stack) {
@@ -179,17 +242,22 @@ class MangaCookieJar {
     try {
       final Object? decoded = jsonDecode(utf8.decode(bytes));
       if (decoded is! List<Object?>) return;
-      _cookies = decoded
+      final List<Map<String, Object?>> entries = decoded
           .whereType<Map<Object?, Object?>>()
-          .map(
-            (Map<Object?, Object?> item) =>
-                MangaCookie.fromJson(item.cast<String, Object?>()),
-          )
+          .map((Map<Object?, Object?> item) => item.cast<String, Object?>())
+          .toList(growable: false);
+      _cookies = entries
+          .map(MangaCookie.fromJson)
           .where((MangaCookie cookie) => cookie.isValid)
+          .toList(growable: false);
+      _passes = entries
+          .map(MangaBrowserPass.fromJson)
+          .nonNulls
           .toList(growable: false);
     } on FormatException {
       // 坏文件（UTF-8 / JSON 解不开）= 没 cookie；下一次写入会覆盖它。
       _cookies = const <MangaCookie>[];
+      _passes = const <MangaBrowserPass>[];
     }
   }
 
@@ -228,11 +296,22 @@ class MangaCookieJar {
         .where(
           (MangaCookie cookie) =>
               !cookie.isExpiredAt(now) &&
-              (MangaCookie.hostMatchesDomain(site, cookie.canonicalDomain) ||
-                  MangaCookie.hostMatchesDomain(cookie.canonicalDomain, site)),
+              _sameSite(site, cookie.canonicalDomain),
         )
         .toList(growable: false);
   }
+
+  /// 属于 [host] 这个站点的直接放行记录；选取范围与 [cookiesForSite] 相同。
+  List<MangaBrowserPass> passesForSite(String host) {
+    final String site = MangaCookie.canonicalizeDomain(host);
+    return _passes
+        .where((MangaBrowserPass pass) => _sameSite(site, pass.host))
+        .toList(growable: false);
+  }
+
+  static bool _sameSite(String site, String domain) =>
+      MangaCookie.hostMatchesDomain(site, domain) ||
+      MangaCookie.hostMatchesDomain(domain, site);
 
   /// `Cookie:` 请求头值；无匹配返回 null。
   String? cookieHeaderFor(Uri url) {
@@ -243,42 +322,91 @@ class MangaCookieJar {
         .join('; ');
   }
 
-  /// 是否已持有对 [url] 生效的 Cloudflare 放行 cookie。
-  bool hasClearanceFor(Uri url) => clearanceValueFor(url) != null;
-
-  /// 对 [url] 生效的 `cf_clearance` 的**值**；没有返回 null。调用方用它判断
-  /// 「排队解题期间 jar 是否已被别的调用换上新放行 cookie」——值变了直接重试，
-  /// 不必再弹解题页。
-  String? clearanceValueFor(Uri url) {
+  /// 对 [url] 生效的 `cf_clearance`；没有返回 null。解题页拿它当「已被拒的旧放行」。
+  MangaCookie? clearanceFor(Uri url) {
     for (final MangaCookie cookie in cookiesFor(url)) {
-      if (cookie.name == kCloudflareClearanceCookie) return cookie.value;
+      if (cookie.isClearance) return cookie;
     }
     return null;
   }
 
-  /// 用 WebView 导出的整组 cookie **替换**该站点（[host] 所属的全部注册域）
-  /// 的旧条目：旧的 `cf_clearance` 已经失效才会走到解题，留着只会让运行时多发
-  /// 一个被拒的 cookie。其它站点的条目不动。
-  Future<void> replaceForHost(String host, List<MangaCookie> fresh) async {
+  /// 发给 [url] 的请求该用的 UA；[chosen] 是请求方自己指定的（null = 没指定）。
+  /// 返回 null = jar 没有意见，用请求方的默认值。
+  ///
+  /// 站点只放行过某个浏览器时没得选：带 `cf_clearance` 就用解题那个浏览器的 UA，没有
+  /// 放行 cookie、只凭 UA 放行的（[MangaBrowserPass]）同样用它的，换一个就再被拦。
+  /// 普通会话 cookie 只在请求方没自己指定时补上登录时的 UA——源可能靠 UA 选移动版 /
+  /// 桌面版页面，硬改会让它解析不出内容。
+  ///
+  /// [sendsJarCookies] = false：请求方自带 `Cookie`、jar 的一条都不发，那么跟着 cookie
+  /// 走的 UA 也不掺进去；只凭 UA 的放行不依赖 cookie，照旧。
+  String? userAgentFor(Uri url, {String? chosen, bool sendsJarCookies = true}) {
+    final List<MangaCookie> sent = sendsJarCookies
+        ? cookiesFor(url)
+        : const <MangaCookie>[];
+    for (final MangaCookie cookie in sent) {
+      if (cookie.isClearance && cookie.userAgent != null) {
+        return cookie.userAgent;
+      }
+    }
+    final String host = MangaCookie.canonicalizeDomain(url.host);
+    for (final MangaBrowserPass pass in _passes) {
+      if (pass.host == host) return pass.userAgent;
+    }
+    if (chosen != null) return chosen;
+    for (final MangaCookie cookie in sent) {
+      if (cookie.userAgent != null) return cookie.userAgent;
+    }
+    return null;
+  }
+
+  /// 浏览器过了 [challengeUrl] 的站点验证：记下放行身份，并并入它的 cookie。
+  ///
+  /// 放行身份 = 浏览器的 UA + **可选**的 `cf_clearance`。站点可能只嫌请求方的 UA、对真
+  /// 浏览器根本不出挑战，这时没有放行 cookie 可存，能带回来的只有 UA——单记一条
+  /// [MangaBrowserPass]，否则重试仍发旧 UA、原样再被拦，永远验证不完。
+  ///
+  /// 验证页**不是登录快照**：浏览器里那份会话可能是匿名的，也可能比 jar 旧（扩展运行时
+  /// 会轮转 token，系统浏览器导入的登录也不一定在这个 WebView 里）。所以只有
+  /// Cloudflare 自己的 cookie 以浏览器为准，其余只补 jar 没有的，不覆盖已登录的会话。
+  /// 走到验证页说明旧放行已被拒，一律删掉。
+  Future<void> recordBrowserVerification(
+    Uri challengeUrl, {
+    required String userAgent,
+    required List<MangaCookie> cookies,
+  }) async {
     await ensureLoaded();
     final int now = _clock();
-    final List<MangaCookie> incoming = fresh
-        .where(
-          (MangaCookie cookie) =>
-              cookie.isValid &&
-              !cookie.isExpiredAt(now) &&
-              MangaCookie.hostMatchesDomain(host, cookie.canonicalDomain),
-        )
-        .toList(growable: false);
-    final Set<String> replacedDomains = incoming
-        .map((MangaCookie cookie) => cookie.canonicalDomain)
-        .toSet();
-    _cookies = <MangaCookie>[
+    final String host = MangaCookie.canonicalizeDomain(challengeUrl.host);
+    String keyOf(MangaCookie cookie) =>
+        '${cookie.name}\n${cookie.canonicalDomain}';
+
+    final Map<String, MangaCookie> merged = <String, MangaCookie>{
       for (final MangaCookie cookie in _cookies)
         if (!cookie.isExpiredAt(now) &&
-            !replacedDomains.contains(cookie.canonicalDomain))
-          cookie,
-      ...incoming,
+            !(cookie.isClearance && cookie.matchesHost(host)))
+          keyOf(cookie): cookie,
+    };
+    bool cleared = false;
+    for (final MangaCookie cookie in cookies) {
+      if (!cookie.isValid ||
+          cookie.isExpiredAt(now) ||
+          !MangaCookie.hostMatchesDomain(host, cookie.canonicalDomain)) {
+        continue;
+      }
+      final MangaCookie owned = cookie.withUserAgent(userAgent);
+      if (owned.isCloudflareManaged) {
+        merged[keyOf(owned)] = owned;
+        cleared = cleared || owned.isClearance;
+      } else {
+        merged.putIfAbsent(keyOf(owned), () => owned);
+      }
+    }
+    _cookies = merged.values.toList(growable: false);
+    _passes = <MangaBrowserPass>[
+      for (final MangaBrowserPass pass in _passes)
+        if (pass.host != host) pass,
+      if (!cleared) MangaBrowserPass(host: host, userAgent: userAgent),
     ];
     await _persist();
   }
@@ -286,46 +414,64 @@ class MangaCookieJar {
   /// 用浏览器导出的整组 cookie **替换**整个站点（[host] 的父域与子域全算）的
   /// 旧条目，各自的真实域原样保留。
   ///
-  /// 与 [replaceForHost] 的区别：那个只收「域覆盖 host」的条目（Cloudflare 放行
-  /// cookie 就是这种），子域条目会被丢掉。登录导出必须连子域一起收——日站的会话
-  /// cookie 常常只作用在登录子域上。
+  /// 连子域一起收：日站的会话 cookie 常常只作用在登录子域上。
+  ///
+  /// 已有的直接放行（[MangaBrowserPass]）改记成这次登录的浏览器：它也是真浏览器、同样
+  /// 进得去，而会话与 UA 是同一份身份，新会话不能配旧浏览器的 UA。
   Future<void> replaceForSite(String host, List<MangaCookie> fresh) async {
     await ensureLoaded();
     final int now = _clock();
     final String site = MangaCookie.canonicalizeDomain(host);
-    bool belongsToSite(String domain) =>
-        MangaCookie.hostMatchesDomain(site, domain) ||
-        MangaCookie.hostMatchesDomain(domain, site);
-
     final List<MangaCookie> incoming = fresh
         .where(
           (MangaCookie cookie) =>
               cookie.isValid &&
               !cookie.isExpiredAt(now) &&
-              belongsToSite(cookie.canonicalDomain),
+              _sameSite(site, cookie.canonicalDomain),
         )
         .toList(growable: false);
+    final String? userAgent = incoming
+        .map((MangaCookie cookie) => cookie.userAgent)
+        .nonNulls
+        .firstOrNull;
     _cookies = <MangaCookie>[
       for (final MangaCookie cookie in _cookies)
-        if (!cookie.isExpiredAt(now) && !belongsToSite(cookie.canonicalDomain))
+        if (!cookie.isExpiredAt(now) &&
+            !_sameSite(site, cookie.canonicalDomain))
           cookie,
       ...incoming,
     ];
+    if (userAgent != null) {
+      _passes = <MangaBrowserPass>[
+        for (final MangaBrowserPass pass in _passes)
+          _sameSite(site, pass.host)
+              ? MangaBrowserPass(host: pass.host, userAgent: userAgent)
+              : pass,
+      ];
+    }
     await _persist();
   }
 
   /// 合并运行时回传的 `Set-Cookie` 结果：**按 (name, domain) 逐条覆盖**，不动
   /// 其它条目。
   ///
-  /// 与 [replaceForHost] 的区别是刻意的、也是必须的：登录页导出的是浏览器的
+  /// 与 [replaceForSite] 的区别是刻意的、也是必须的：登录页导出的是浏览器的
   /// **完整**站点快照，整站替换才能把失效条目清干净；而运行时回传的只是**这
   /// 一次请求**碰到的增量（会话续期、轮转 token），拿它整站替换会把同站其它
   /// 域的登录 cookie 一起抹掉——那等于每发一次请求就登出一部分。
   ///
+  /// `cf_clearance` 一律不收：它只能由浏览器跑完挑战脚本得到，运行时回传的只会是宿主
+  /// 注入过的那条。收下来就会让刚被验证页删掉 / 换掉的旧放行，从运行时的缓存（或验证
+  /// 期间还没返回的请求）里复活。
+  ///
   /// 返回是否真的产生了变化（任一字段，含过期时刻——同值续期也算）：没变就不
   /// 落盘，避免每个请求都写一次文件。
-  Future<bool> mergeFromRuntime(List<MangaCookie> incoming) =>
-      _mergeByKey(incoming, expiredDeletes: false);
+  Future<bool> mergeFromRuntime(List<MangaCookie> incoming) => _mergeByKey(
+    incoming
+        .where((MangaCookie cookie) => !cookie.isClearance)
+        .toList(growable: false),
+    expiredDeletes: false,
+  );
 
   /// 合并宿主自己发出的请求收到的 `Set-Cookie`（LNReader 出站桥）：同
   /// [mergeFromRuntime] 按 (name, domain) 逐条覆盖，另外**已过期的条目表示删除**
@@ -360,7 +506,10 @@ class MangaCookieJar {
     );
     for (final MangaCookie cookie in valid) {
       if (!cookie.isExpiredAt(now)) {
-        merged[keyOf(cookie)] = cookie;
+        // 运行时不知道 UA：它收到的续期 / 轮转是带着原条目的 UA 请求换来的，身份不变。
+        merged[keyOf(cookie)] = cookie.userAgent == null
+            ? cookie.withUserAgent(merged[keyOf(cookie)]?.userAgent)
+            : cookie;
       } else if (expiredDeletes) {
         merged.remove(keyOf(cookie));
       }
@@ -384,13 +533,18 @@ class MangaCookieJar {
     final List<MangaCookie> kept = _cookies
         .where((MangaCookie cookie) => !cookie.matchesHost(host))
         .toList(growable: false);
-    if (kept.length == _cookies.length) {
+    final String canonical = MangaCookie.canonicalizeDomain(host);
+    final List<MangaBrowserPass> keptPasses = _passes
+        .where((MangaBrowserPass pass) => pass.host != canonical)
+        .toList(growable: false);
+    if (kept.length == _cookies.length && keptPasses.length == _passes.length) {
       // 清除动作以落盘为准。并发清除时等先前写入完成；若上次写失败，
       // 本次明确请求仍要把内存里的清除结果写回，不能按内存空了就报成功。
       if (_snapshotPending) await _persist();
       return false;
     }
     _cookies = kept;
+    _passes = keptPasses;
     await _persist();
     return true;
   }
@@ -398,6 +552,7 @@ class MangaCookieJar {
   Future<void> clear() async {
     await ensureLoaded();
     _cookies = const <MangaCookie>[];
+    _passes = const <MangaBrowserPass>[];
     await _persist();
   }
 
@@ -439,9 +594,10 @@ class MangaCookieJar {
     await target.parent.create(recursive: true);
     final File staged = File('${target.path}.tmp');
     await staged.writeAsString(
-      jsonEncode(
-        _cookies.map((MangaCookie cookie) => cookie.toJson()).toList(),
-      ),
+      jsonEncode(<Map<String, Object?>>[
+        for (final MangaCookie cookie in _cookies) cookie.toJson(),
+        for (final MangaBrowserPass pass in _passes) pass.toJson(),
+      ]),
       flush: true,
     );
     await staged.rename(target.path);
