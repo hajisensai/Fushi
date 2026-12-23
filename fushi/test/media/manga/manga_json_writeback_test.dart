@@ -369,6 +369,30 @@ void main() {
       expect(offenders, isEmpty);
     });
 
+    // 结果对不对的用例分不出活在哪个 isolate 上做，这几处只能钉源码：整卷对象图发给
+    // 后台是发送方同步深拷贝，整份在后台造对象又会逼出整组回收，两种旧写法都会停 UI。
+    test('整卷对象不进出 isolate：写分片编码、读分片造对象、向导不同步校验目录', () {
+      final String write = DartSource.file(
+        'lib/src/media/manga/manga_json_writeback.dart',
+      ).bodyCode('writeMangaJsonAtomically');
+      expect(write, contains('encodeMangaJsonInSlices(payload)'));
+      expect(write, isNot(contains('runIsolateWithRoots')));
+      expect(
+        DartSource.file(
+          '../packages/fushi_engine/lib/media/manga/manga_json_background.dart',
+        ).bodyCode('readMangaJsonInBackground'),
+        contains('decodeMangaJsonInSlices('),
+      );
+      final String wizard = File(
+        'lib/src/media/manga/manga_ocr_wizard_dialog.dart',
+      ).readAsStringSync();
+      expect(
+        RegExp(r'(?<!\[)\bcheckOcrFolder\(').allMatches(wizard),
+        hasLength(2),
+        reason: '只剩声明与 checkOcrFolderOffUi 里那次',
+      );
+    });
+
     test('每处 writeMangaJsonAtomically 调用都由 runExclusiveOnMangaJson 包住', () {
       for (final String path in consumers) {
         final String body = File(path).readAsStringSync();

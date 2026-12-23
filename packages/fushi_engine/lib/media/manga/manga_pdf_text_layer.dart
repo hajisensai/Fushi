@@ -107,18 +107,22 @@ MokuroRect? _union(MokuroRect? a, MokuroRect b) {
 enum _Axis { vertical, horizontal, unknown }
 
 class _Line {
-  _Line(PdfTextLayerGlyph first) : glyphs = <PdfTextLayerGlyph>[first];
+  _Line(PdfTextLayerGlyph first)
+    : glyphs = <PdfTextLayerGlyph>[first],
+      _box = _union(null, first.rect);
 
   final List<PdfTextLayerGlyph> glyphs;
   _Axis axis = _Axis.unknown;
+  MokuroRect? _box;
 
-  MokuroRect get bounds {
-    MokuroRect? box;
-    for (final PdfTextLayerGlyph glyph in glyphs) {
-      box = _union(box, glyph.rect);
-    }
-    return box!;
+  /// 接一个字，外框跟着长。切行时每个字都要问一次外框，每次从头并整行就是行长的平方，
+  /// 而这段在 UI isolate 上逐页跑（见 `MangaPdfTextLayer.ensure`）。
+  void add(PdfTextLayerGlyph glyph) {
+    glyphs.add(glyph);
+    _box = _union(_box, glyph.rect);
   }
+
+  MokuroRect get bounds => _box!;
 
   /// 行的「粗细」：竖排看列宽、横排看行高（单字行取两者较大）。字号与分块都按它比。
   double get crossExtent {
@@ -220,7 +224,7 @@ List<MokuroBlock> buildPdfTextLayerBlocks(List<PdfTextLayerGlyph> glyphs) {
     final _Axis? axis = current == null ? null : _continuation(current, glyph);
     if (current != null && axis != null) {
       current.axis = axis;
-      current.glyphs.add(glyph);
+      current.add(glyph);
     } else {
       lines.add(_Line(glyph));
     }

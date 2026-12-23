@@ -10,6 +10,8 @@ import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 const String _style = '<style id="x">p{color:red}</style>';
 const String _source =
     '<html><head><title/></head><body><p>猫が鳴く。</p></body></html>';
@@ -80,5 +82,15 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('阅读页取章先走后台；就地备章只留给空章退回资源表', () {
+    final String body = DartSource.file(
+      'lib/src/reader/fushi_layout_reader_view.dart',
+    ).bodyCode('_prepareChapter');
+    final int off = body.indexOf('await buildFlChapterOffUi(');
+    expect(off, greaterThanOrEqualTo(0));
+    expect(body.indexOf('buildFlChapter('), greaterThan(off));
+    expect(body, isNot(contains('.html;')));
   });
 }
