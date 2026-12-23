@@ -759,17 +759,21 @@ class _MangaAudioScriptPageState extends State<MangaAudioScriptPage>
           ],
         ),
       if (s.script.retired.isNotEmpty)
-        MangaAudioRetiredSection(
-          script: s.script,
-          onReannotate: _locked
-              ? null
-              : () => unawaited(
-                  _annotate(
-                    wholeVolume: false,
-                    only: s.script.pagesAwaitingReannotation.toSet(),
+        AdaptiveSettingsSection(
+          key: const ValueKey<String>('manga-audio-retired'),
+          title: t.manga_audio_retired_section,
+          children: mangaRetiredRows(
+            s.script,
+            onReannotate: _locked
+                ? null
+                : () => unawaited(
+                    _annotate(
+                      wholeVolume: false,
+                      only: s.script.pagesAwaitingReannotation.toSet(),
+                    ),
                   ),
-                ),
-          onOpen: (MangaRetiredPage page) => unawaited(_openRetired(page)),
+            onOpen: (MangaRetiredPage page) => unawaited(_openRetired(page)),
+          ),
         ),
       AdaptiveSettingsSection(
         key: ValueKey<String>('manga-audio-page-$_page'),

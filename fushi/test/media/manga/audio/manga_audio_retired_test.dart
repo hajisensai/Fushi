@@ -309,8 +309,8 @@ void main() {
               body: Builder(
                 builder: (BuildContext context) => ListView(
                   children: <Widget>[
-                    MangaAudioRetiredSection(
-                      script: script,
+                    ...mangaRetiredRows(
+                      script,
                       onReannotate: () => reannotated++,
                       onOpen: (MangaRetiredPage page) async => discarded.add(
                         await showMangaRetiredPageDialog(
@@ -333,17 +333,17 @@ void main() {
       expect(find.text('页已删除，旧台词留着备查 · 1 句旧台词'), findsOneWidget);
       expect(find.text('原第 4 页'), findsOneWidget);
 
-      await tester.tap(find.byKey(MangaAudioRetiredSection.reannotateKey));
+      await tester.tap(find.byKey(kMangaRetiredReannotateKey));
       expect(reannotated, 1);
 
-      await tester.tap(find.byKey(MangaAudioRetiredSection.pageKey(_changed)));
+      await tester.tap(find.byKey(mangaRetiredPageKey(_changed)));
       await tester.pumpAndSettle();
       expect(find.text('手改的旧台词'), findsOneWidget);
       await tester.tap(find.text(t.dialog_close));
       await tester.pumpAndSettle();
       expect(discarded, <bool>[false]);
 
-      await tester.tap(find.byKey(MangaAudioRetiredSection.pageKey(_changed)));
+      await tester.tap(find.byKey(mangaRetiredPageKey(_changed)));
       await tester.pumpAndSettle();
       await tester.tap(find.text(t.manga_audio_retired_discard));
       await tester.pumpAndSettle();

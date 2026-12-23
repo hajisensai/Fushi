@@ -25,69 +25,50 @@ String mangaRetiredPageTitle(MangaRetiredPage page) => page.toPage == null
     ? t.manga_audio_retired_was_page(page: page.fromPage + 1)
     : t.manga_audio_page(page: page.toPage! + 1);
 
-class MangaAudioRetiredSection extends StatelessWidget {
-  const MangaAudioRetiredSection({
-    required this.script,
-    required this.onReannotate,
-    required this.onOpen,
-    super.key,
-  });
+const Key kMangaRetiredReannotateKey = ValueKey<String>(
+  'manga-audio-retired-reannotate',
+);
 
-  static const Key reannotateKey = ValueKey<String>(
-    'manga-audio-retired-reannotate',
-  );
+Key mangaRetiredPageKey(MangaRetiredPage page) =>
+    ValueKey<String>('manga-audio-retired-${page.key}');
 
-  static Key pageKey(MangaRetiredPage page) =>
-      ValueKey<String>('manga-audio-retired-${page.key}');
-
-  final MangaAudioScript script;
-
-  /// 重新标注待重标的页；null = 现在不能（有任务在跑）。
-  final VoidCallback? onReannotate;
-
-  /// 点开一页旧台词。
-  final ValueChanged<MangaRetiredPage> onOpen;
-
-  @override
-  Widget build(BuildContext context) {
-    final int awaiting = script.pagesAwaitingReannotation.length;
-    return AdaptiveSettingsSection(
-      title: t.manga_audio_retired_section,
-      children: <Widget>[
-        if (awaiting > 0)
-          AdaptiveSettingsRow(
-            key: reannotateKey,
-            icon: FushiIcons.ai,
-            showIcon: true,
-            title: t.manga_audio_retired_reannotate,
-            subtitle: t.manga_audio_retired_pages(n: awaiting),
-            subtitleMaxLines: 3,
-            onTap: onReannotate,
-          ),
-        for (final MangaRetiredPage page in script.retired)
-          AdaptiveSettingsRow(
-            key: pageKey(page),
-            icon:
-                script.retiredStateOf(page) ==
-                    MangaRetiredState.awaitingAnnotation
-                ? FushiIcons.warning
-                : null,
-            showIcon:
-                script.retiredStateOf(page) ==
-                MangaRetiredState.awaitingAnnotation,
-            title: mangaRetiredPageTitle(page),
-            subtitle: <String>[
-              mangaRetiredStateLabel(script.retiredStateOf(page)),
-              t.manga_audio_retired_lines(n: page.lines.length),
-              if (page.userEditedLines > 0)
-                t.manga_audio_retired_edited(n: page.userEditedLines),
-            ].join(' · '),
-            subtitleMaxLines: 2,
-            onTap: () => onOpen(page),
-          ),
-      ],
-    );
-  }
+/// 这一节的行（节本身由演出稿页拼）。[onReannotate]：重新标注待重标的页，null = 现在不能
+/// （有任务在跑）；[onOpen]：点开一页旧台词。
+List<Widget> mangaRetiredRows(
+  MangaAudioScript script, {
+  required VoidCallback? onReannotate,
+  required ValueChanged<MangaRetiredPage> onOpen,
+}) {
+  final int awaiting = script.pagesAwaitingReannotation.length;
+  bool waits(MangaRetiredPage page) =>
+      script.retiredStateOf(page) == MangaRetiredState.awaitingAnnotation;
+  return <Widget>[
+    if (awaiting > 0)
+      AdaptiveSettingsRow(
+        key: kMangaRetiredReannotateKey,
+        icon: FushiIcons.ai,
+        showIcon: true,
+        title: t.manga_audio_retired_reannotate,
+        subtitle: t.manga_audio_retired_pages(n: awaiting),
+        subtitleMaxLines: 3,
+        onTap: onReannotate,
+      ),
+    for (final MangaRetiredPage page in script.retired)
+      AdaptiveSettingsRow(
+        key: mangaRetiredPageKey(page),
+        icon: waits(page) ? FushiIcons.warning : null,
+        showIcon: waits(page),
+        title: mangaRetiredPageTitle(page),
+        subtitle: <String>[
+          mangaRetiredStateLabel(script.retiredStateOf(page)),
+          t.manga_audio_retired_lines(n: page.lines.length),
+          if (page.userEditedLines > 0)
+            t.manga_audio_retired_edited(n: page.userEditedLines),
+        ].join(' · '),
+        subtitleMaxLines: 2,
+        onTap: () => onOpen(page),
+      ),
+  ];
 }
 
 /// 看一页旧台词；用户点了删除返回 true。
