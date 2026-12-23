@@ -192,6 +192,7 @@ import 'package:fushi/src/platform/widget_snapshot.dart'
         StudyGoalProgress,
         StudyGoalState,
         WidgetGoalsInput,
+        WidgetImmersionInput,
         computeStudyGoals,
         studyGoalDailySeries,
         studyGoalDailyShare;
@@ -204,7 +205,7 @@ import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi/src/stats/study_goal_language_scope.dart';
 import 'package:fushi/src/stats/study_goals.dart';
 import 'package:fushi_engine/stats/study_goal_language.dart'
-    show StudyGoalUnit, loadStudyGoalMediaLanguages;
+    show StudyGoalLanguageScope, StudyGoalUnit, loadStudyGoalMediaLanguages;
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
@@ -866,6 +867,15 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   final HomeDashboardMemo<_WeekBarsData> _weekBarsMemo =
       HomeDashboardMemo<_WeekBarsData>();
 
+  /// 今日字数 / 时长、每日沉浸量、各语言目标的沉浸量：都要把整张日面扫一遍，同样只在
+  /// 日面（[_dayDeps]）换新时重算。
+  final HomeDashboardMemo<({int chars, int ms})> _todayTotalsMemo =
+      HomeDashboardMemo<({int chars, int ms})>();
+  final HomeDashboardMemo<WidgetImmersionInput> _immersionMemo =
+      HomeDashboardMemo<WidgetImmersionInput>();
+  final Map<String, HomeDashboardMemo<WidgetImmersionInput>>
+  _languageImmersionMemos = <String, HomeDashboardMemo<WidgetImmersionInput>>{};
+
   /// [_loadDashboardDataUnsafe] 载入的游戏库整表缓存（P4：日明细「游戏」节 +
   /// 活动时间轴游戏行的显示名反查用；空表 = 库为空或尚未载入）。
   List<GalgameEntry> _allGames = const <GalgameEntry>[];
@@ -909,6 +919,14 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// （BUG-1993：目标口径 = 学习域）。派生 getter，不另存状态。
   Iterable<StatFact> get _dailyRows =>
       _readingRows.followedBy(_watchRows).followedBy(_gameRows);
+
+  /// 按日派生的记忆依赖：日面三份行集 + 统计窗口（换日 / 改日界 / 改周起始日都换新）。
+  List<Object?> get _dayDeps => <Object?>[
+    _readingRows,
+    _watchRows,
+    _gameRows,
+    _statWindow,
+  ];
 
   /// 目标分子用的媒体语言表与制卡日表（随快照加载，改目标后 [_reloadGoalData] 重载）。
   Map<String, String> _goalMediaLanguages = const <String, String>{};
@@ -3063,10 +3081,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       // 学习字数版只依赖日面三份行集与统计窗口（及界面语言）：按身份记忆，日面
       // 重载前的每次 build 直接复用，不再每帧对整张日面扫 7 遍。
       return _weekBarsMemo.get(<Object?>[
-        _readingRows,
-        _watchRows,
-        _gameRows,
-        _statWindow,
+        ..._dayDeps,
         t,
       ], _computeStudyCharsWeekBars);
     }
@@ -3074,7 +3089,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final List<int> values = studyGoalDailySeries(
       goal: goal.goal,
       goals: input,
-      immersion: buildStudyImmersionInput(_dailyRows, _statWindow),
+      immersion: _studyImmersion,
       dayKeys: keys,
       reviewsByDay: _studyGoalReviews(input),
     );
@@ -4262,8 +4277,37 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       daily: _dailyRows,
       window: _statWindow,
       minedByDay: _minedByDay,
+      rememberImmersion:
+          (
+            StudyGoalLanguageScope scope,
+            WidgetImmersionInput Function() compute,
+          ) =>
+              (_languageImmersionMemos[scope.language ?? ''] ??=
+                      HomeDashboardMemo<WidgetImmersionInput>())
+                  .get(<Object?>[
+                    ..._dayDeps,
+                    scope.mediaLanguages,
+                    scope.fallbackLanguage,
+                    scope.onlyLanguage,
+                  ], compute),
     );
   }
+
+  /// 全部语言的每日沉浸量（目标分子与柱条共用）。
+  WidgetImmersionInput get _studyImmersion => _immersionMemo.get(
+    _dayDeps,
+    () => buildStudyImmersionInput(_dailyRows, _statWindow),
+  );
+
+  /// 今日学习字数 / 时长（全部语言）。
+  ({int chars, int ms}) get _todayTotals => _todayTotalsMemo.get(_dayDeps, () {
+    final String todayKey = _statWindow.todayKey;
+    int ms = 0;
+    for (final StatFact f in _dailyRows) {
+      if (f.dateKey == todayKey) ms += f.ms;
+    }
+    return (chars: studyGoalCharsForDay(_dailyRows, todayKey), ms: ms);
+  });
 
   /// 复习日表（统计日 → 复习数）：只在有复习目标且走内置 SRS 时读（与复习首页共用
   /// 一份统计）；null = 复习数不可得（复习目标不出现）。
@@ -4287,7 +4331,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   List<StudyGoalProgress> _studyGoalProgress(WidgetGoalsInput input) {
     return computeStudyGoals(
       goals: input,
-      immersion: buildStudyImmersionInput(_dailyRows, _statWindow),
+      immersion: _studyImmersion,
       day: _statWindow.todayKey,
       reviewsByDay: _studyGoalReviews(input),
     );

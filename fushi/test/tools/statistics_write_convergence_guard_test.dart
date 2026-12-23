@@ -473,10 +473,14 @@ void main() {
         'lib/src/pages/implementations/reading_statistics_page.dart';
     final Map<String, String> pins = <String, String>{
       // 首页「今日」格的今日字数：完整日面 _dailyRows（书 ∪ 视频 ∪ 游戏）。
-      // 「今日」格画在首页的 part 文件里。
-      homeCells: 'studyGoalCharsForDay(_dailyRows,todayKey)',
+      // 「今日」格画在首页的 part 文件里，吃按日面身份记住的合计。
+      '$home#today': 'chars:studyGoalCharsForDay(_dailyRows,todayKey)',
+      '$homeCells#today': '(chars:inttodayChars,ms:inttodayMs)=_todayTotals',
+      // 目标分子与柱条共用按日面身份记住的那一份（_studyImmersion）。
       '$home#immersion':
-          'immersion:buildStudyImmersionInput(_dailyRows,_statWindow)',
+          'WidgetImmersionInputget_studyImmersion=>_immersionMemo.get(_dayDeps,'
+          '()=>buildStudyImmersionInput(_dailyRows,_statWindow),)',
+      '$home#goals': 'goals:input,immersion:_studyImmersion,day:',
       '$home#languages': 'daily:_dailyRows,',
       // 统计页目标分子同样是完整日面 _dailyFacts，与首页同口径。
       stats: '_todayStudyChars=studyGoalCharsForDay(_dailyFacts,w.todayKey)',

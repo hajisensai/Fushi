@@ -1417,13 +1417,8 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
     final StudyGoalUnit unit = classicGoal == null
         ? StudyGoalUnit.chars
         : studyGoalUnitOf(classicGoal, appModel.prefsRepo.readingGoalTextUnit);
-    final String todayKey = _statWindow.todayKey;
-    final int todayChars = studyGoalCharsForDay(_dailyRows, todayKey);
+    final (chars: int todayChars, ms: int todayMs) = _todayTotals;
     final int goalChars = todayChars;
-    int todayMs = 0;
-    for (final StatFact f in _dailyRows) {
-      if (f.dateKey == todayKey) todayMs += f.ms;
-    }
     final bool hasGoal = goal > 0;
     final String todayTime = formatStatTime(todayMs);
     // 副行只写目标（设计稿 11-20 #12）：大字已经是今日字数，副行再写一遍

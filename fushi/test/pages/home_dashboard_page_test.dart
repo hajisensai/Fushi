@@ -56,6 +56,7 @@ import 'package:fushi/src/pages/implementations/stat_shared.dart'
 import 'package:fushi/src/pages/implementations/stat_charts.dart'
     show formatStatCharsAxis;
 import 'package:fushi/src/stats/study_goal_record.dart';
+import 'package:fushi/src/stats/study_goals.dart' show debugStudyImmersionScans;
 import 'package:fushi/src/pages/implementations/study_goal_visuals.dart'
     show StudyGoalDayStrip, StudyGoalProgressBar, StudyGoalRing;
 import 'package:fushi/src/platform/widget_snapshot.dart'
@@ -3778,6 +3779,46 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(page('c'), findsOneWidget);
     expect(appModel.prefsRepo.homeTodayMainGoal, 'c');
+  });
+
+  testWidgets('重建不重扫日面：目标 / 柱条只在日面换新时重算，写入后数字跟上', (WidgetTester tester) async {
+    useSize(tester, const Size(1280, 900));
+    appModel.forwardPreferenceChangesForTesting();
+    await seedSampleData();
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
+      goalRecord('t', StudyGoalId.total, 20),
+      goalRecord('ja', StudyGoalId.chars, 1000, language: 'ja'),
+    ]);
+    await tester.pumpWidget(buildApp());
+    await pumpDashboard(tester);
+    expect(debugStudyImmersionScans, greaterThan(0));
+
+    debugStudyImmersionScans = 0;
+    for (int i = 0; i < 5; i++) {
+      // 任一偏好变更都会让首页整页重建。
+      await appModel.prefsRepo.setPref('home_rebuild_probe', '$i');
+      tester.element(find.byType(HomeDashboardPage)).markNeedsBuild();
+      await tester.pump();
+    }
+    expect(debugStudyImmersionScans, 0);
+
+    // 又学了 30 分钟：日面换新，按新的重算一次（全部语言 + 日语各一遍）。
+    await seedLegacyReading(
+      title: '別の本',
+      dateKey: FushiTimeFormat.dayKey(DateTime.now()),
+      charsRead: 100,
+      timeMs: 1800000,
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    await pumpDashboard(tester);
+    expect(tester.takeException(), isNull);
+    expect(debugStudyImmersionScans, 2);
+    final Finder page = find.byKey(const ValueKey<String>('home-today-goal-t'));
+    expect(
+      find.descendant(of: page, matching: find.textContaining('40')),
+      findsWidgets,
+      reason: '10 + 30 分钟',
+    );
   });
 
   testWidgets('设置「你的目标」：删除立即生效，提示条「撤销」把目标放回原位', (WidgetTester tester) async {
