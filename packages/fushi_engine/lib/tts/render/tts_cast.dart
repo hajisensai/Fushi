@@ -293,6 +293,7 @@ class TtsCast {
     List<String>? retryVoices,
     Map<int, List<TtsCastPov>>? pov,
     Map<int, List<String>>? leads,
+    Map<String, String>? avatars,
     this.annotatedSections = const <int>{},
     this.defaultSeed = 0,
   }) : lines = lines ?? <String, TtsCastLine>{},
@@ -300,6 +301,7 @@ class TtsCast {
        roster = roster ?? <String, TtsCastCharacter>{},
        pov = pov ?? <int, List<TtsCastPov>>{},
        leads = leads ?? <int, List<String>>{},
+       avatars = avatars ?? <String, String>{},
        retryVoices = retryVoices ?? <String>[];
 
   /// 行键（[ttsLineKey]）→ 角色。
@@ -321,6 +323,9 @@ class TtsCast {
   /// 章 → 用户在制作页指定的主角（播放页聊天气泡里在右侧的人，可多位）。没有条目 = 自动，
   /// 见 [leadsOf]。重新标注不动它；改名 / 合并时跟着改。
   final Map<int, List<String>> leads;
+
+  /// 角色（含旁白 / 不明说话人）→ 头像图片文件名，本书自己的一层；读一律走 [avatarOf]。
+  final Map<String, String> avatars;
 
   /// 本书自己的「切配置重试」候选声音（按顺序试，排在系列的候选前面）。书不属于
   /// 任何系列时只有这一份。
@@ -357,7 +362,11 @@ class TtsCast {
   bool voiceInherited(String speaker) =>
       !voices.containsKey(speaker) && voiceOf(speaker) != null;
 
-  bool get isEmpty => lines.isEmpty && voices.isEmpty;
+  /// 某个角色的头像：本书 → 系列；null = 没设。
+  String? avatarOf(String speaker) =>
+      avatars[speaker] ?? series?.avatars[speaker];
+
+  bool get isEmpty => lines.isEmpty && voices.isEmpty && avatars.isEmpty;
 
   String speakerOf(int section, int matchStart) =>
       lines[ttsLineKey(section, matchStart)]?.speaker ?? kTtsNarrator;
@@ -619,6 +628,8 @@ class TtsCast {
     );
     final String? voice = voices.remove(from);
     if (voice != null) voices.putIfAbsent(to, () => voice);
+    final String? avatar = avatars.remove(from);
+    if (avatar != null) avatars.putIfAbsent(to, () => avatar);
     _renameNarrator(from, to);
     _renameLead(from, to);
     // 角色表：旧名成为新名的别名（下次标注时 LLM 会把它认作同一人）。
@@ -657,6 +668,7 @@ class TtsCast {
         for (final MapEntry<int, List<String>> e in leads.entries)
           '${e.key}': e.value,
       },
+    if (avatars.isNotEmpty) 'avatars': avatars,
     if (retryVoices.isNotEmpty) 'retry': retryVoices,
     if (defaultSeed != 0) 'seed': defaultSeed,
   };
@@ -671,7 +683,14 @@ class TtsCast {
     final Object? seed = raw['seed'];
     final Object? pov = raw['pov'];
     final Object? leads = raw['leads'];
+    final Object? avatars = raw['avatars'];
     return TtsCast(
+      avatars: <String, String>{
+        if (avatars is Map)
+          for (final MapEntry<Object?, Object?> e in avatars.entries)
+            if (e.key is String && e.value is String)
+              e.key! as String: e.value! as String,
+      },
       leads: <int, List<String>>{
         if (leads is Map)
           for (final MapEntry<Object?, Object?> e in leads.entries)

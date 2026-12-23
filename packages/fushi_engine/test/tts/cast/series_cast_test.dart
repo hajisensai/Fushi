@@ -55,6 +55,34 @@ void main() {
     });
   });
 
+  test('头像：本书 → 系列；落盘往返、改名跟着走、目标已有时留目标的', () {
+    final CastVoiceAssignment series = CastVoiceAssignment.fromJson(
+      CastVoiceAssignment(
+        avatars: <String, String>{'A': 's-a.png', 'B': 's-b.png'},
+      ).toJson(),
+    );
+    expect(series.isEmpty, isFalse);
+    final TtsCast cast = TtsCast.fromJson(
+      TtsCast(avatars: <String, String>{'B': 'b-b.png'}).toJson(),
+    )..series = series;
+    expect(cast.isEmpty, isFalse);
+    expect(cast.avatarOf('A'), 's-a.png');
+    expect(cast.avatarOf('B'), 'b-b.png');
+    expect(cast.avatarOf('C'), isNull);
+
+    cast.renameSpeaker('B', 'Z');
+    series.renameCharacter('A', 'B');
+    expect(cast.avatars, <String, String>{'Z': 'b-b.png'});
+    expect(series.avatars, <String, String>{'B': 's-b.png'});
+
+    expect(
+      TtsCast.fromJson(<String, Object?>{
+        'avatars': <String, Object?>{'A': 1, 'B': 'ok.png'},
+      }).avatars,
+      <String, String>{'B': 'ok.png'},
+    );
+  });
+
   group('SeriesCastProfile / store', () {
     late Directory dir;
     setUp(() => dir = Directory.systemTemp.createTempSync('series_cast'));

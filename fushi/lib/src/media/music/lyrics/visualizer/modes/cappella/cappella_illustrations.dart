@@ -1,4 +1,4 @@
-/// 群唱里的书中插画（有声书）：按需解码的图片池 + 图片消息的尺寸与画法。
+/// 群唱里有声书的图：按需解码的图片池（书中插画、说话人头像共用）+ 图片消息的尺寸与画法。
 library;
 
 import 'dart:async';
@@ -8,7 +8,6 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_cover.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_assets.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/cappella/cappella_layout.dart';
@@ -37,17 +36,16 @@ Size cappellaIllustrationSize(double aspect, CappellaViewport vp) {
   return Size(w.roundToDouble(), (w / a).roundToDouble());
 }
 
-/// 当前这一章的插画图片池：第一次要用时才解码，久不用的先释放。
-class CappellaIllustrationPool extends ChangeNotifier {
-  List<LyricVisualizerIllustration> _items =
-      const <LyricVisualizerIllustration>[];
+/// 按编号取图的池子（插画按插画 id，头像按说话人下标）：第一次要用时才解码，久不用的先释放。
+class CappellaLazyImagePool extends ChangeNotifier {
+  Map<int, ImageProvider> _items = const <int, ImageProvider>{};
   final LinkedHashMap<int, LyricVisualizerImageLoader> _loaders =
       LinkedHashMap<int, LyricVisualizerImageLoader>();
   final Set<int> _requested = <int>{};
   bool _disposed = false;
 
-  /// 换一批插画（同一个列表什么都不做）。
-  void update(List<LyricVisualizerIllustration> items) {
+  /// 换一批图（同一个对象什么都不做）。
+  void update(Map<int, ImageProvider> items) {
     if (identical(items, _items)) return;
     _items = items;
     _clear();
@@ -67,23 +65,21 @@ class CappellaIllustrationPool extends ChangeNotifier {
 
   void _start(int id) {
     if (_disposed || !_requested.remove(id)) return;
-    for (final LyricVisualizerIllustration item in _items) {
-      if (item.id != id) continue;
-      final LyricVisualizerImageLoader loader = LyricVisualizerImageLoader()
-        ..addListener(_changed);
-      _loaders[id] = loader;
-      loader.loadProvider(
-        ResizeImage(
-          item.image,
-          width: _kDecodeSide,
-          height: _kDecodeSide,
-          policy: ResizeImagePolicy.fit,
-        ),
-      );
-      while (_loaders.length > _kKeepDecoded) {
-        _release(_loaders.remove(_loaders.keys.first)!);
-      }
-      return;
+    final ImageProvider? image = _items[id];
+    if (image == null) return;
+    final LyricVisualizerImageLoader loader = LyricVisualizerImageLoader()
+      ..addListener(_changed);
+    _loaders[id] = loader;
+    loader.loadProvider(
+      ResizeImage(
+        image,
+        width: _kDecodeSide,
+        height: _kDecodeSide,
+        policy: ResizeImagePolicy.fit,
+      ),
+    );
+    while (_loaders.length > _kKeepDecoded) {
+      _release(_loaders.remove(_loaders.keys.first)!);
     }
   }
 

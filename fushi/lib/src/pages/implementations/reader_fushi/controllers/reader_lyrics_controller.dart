@@ -379,6 +379,7 @@ final class ReaderLyricsController {
 
   bool _visualizerOn = false;
   AudiobookSpeakerIndex? _speakers;
+  Map<int, ImageProvider> _avatars = const <int, ImageProvider>{};
   AudiobookLyricTimeline? _visualizerTimeline;
   List<AudioCue>? _visualizerCues;
   List<LyricsIllustration>? _visualizerIllustrations;
@@ -386,10 +387,17 @@ final class ReaderLyricsController {
   /// 全屏歌词动画在场（歌词 WebView 停在屏外）。不落库：每次进歌词模式从歌词页开始。
   bool get visualizerShown => _mode && _visualizerOn;
 
+  /// 制作台里给说话人设的头像（时间轴 agents 下标 → 图），与选角索引同时读入。
+  Map<int, ImageProvider> get visualizerAvatars => _avatars;
+
   /// 打开全屏歌词动画。[speakers] 是这本书选角表的索引（没做过选角为 null），每次打开重读，
   /// 刚标完的选角当场生效。
-  void showVisualizer(AudiobookSpeakerIndex? speakers) {
+  void showVisualizer(
+    AudiobookSpeakerIndex? speakers, [
+    Map<int, ImageProvider> avatars = const <int, ImageProvider>{},
+  ]) {
     _speakers = speakers;
+    _avatars = avatars;
     _visualizerTimeline = null;
     _visualizerOn = true;
   }
@@ -398,6 +406,7 @@ final class ReaderLyricsController {
   void hideVisualizer() {
     _visualizerOn = false;
     _speakers = null;
+    _avatars = const <int, ImageProvider>{};
     _visualizerTimeline = null;
     _visualizerCues = null;
     _visualizerIllustrations = null;

@@ -609,6 +609,7 @@ class LyricVisualizerContext {
     this.leadAgents,
     this.illustrations = const <LyricVisualizerIllustration>[],
     this.lockedIllustrations = const <int>{},
+    this.agentImages = const <int, ImageProvider>{},
     this.onOpenIllustration,
   });
 
@@ -669,6 +670,10 @@ class LyricVisualizerContext {
 
   /// 还在打码（防剧透）的插画 id：样式只能画模糊后的样子。
   final Set<int> lockedIllustrations;
+
+  /// 说话人（[LyricTimeline.agents] 下标）→ 用户给他设的头像；不在表里的由样式自己配。
+  /// 同一次打开始终是同一个对象。
+  final Map<int, ImageProvider> agentImages;
 
   /// 点插画看大图（参数是插画 id）；null = 不可点。
   final ValueChanged<int>? onOpenIllustration;
@@ -746,6 +751,7 @@ class LyricVisualizerContext {
     Set<int>? leadAgents,
     List<LyricVisualizerIllustration>? illustrations,
     Set<int>? lockedIllustrations,
+    Map<int, ImageProvider>? agentImages,
     ValueChanged<int>? onOpenIllustration,
     bool clearTheme = false,
     bool clearAudio = false,
@@ -772,6 +778,7 @@ class LyricVisualizerContext {
     leadAgents: leadAgents ?? this.leadAgents,
     illustrations: illustrations ?? this.illustrations,
     lockedIllustrations: lockedIllustrations ?? this.lockedIllustrations,
+    agentImages: agentImages ?? this.agentImages,
     onOpenIllustration: onOpenIllustration ?? this.onOpenIllustration,
   );
 
@@ -802,6 +809,7 @@ class LyricVisualizerContext {
       setEquals(other.leadAgents, leadAgents) &&
       identical(other.illustrations, illustrations) &&
       setEquals(other.lockedIllustrations, lockedIllustrations) &&
+      identical(other.agentImages, agentImages) &&
       other.onOpenIllustration == onOpenIllustration;
 
   @override

@@ -301,6 +301,53 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    test('发送者认得出是哪位说话人；歌曲的发送者不是', () {
+      final List<CappellaMessage> m = messagesOf(const <int>{2});
+      expect(m.map((CappellaMessage x) => cappellaAgentOf(x.sender)), <int>[
+        0,
+        3,
+        1,
+        2,
+        0,
+        3,
+      ]);
+      for (final CappellaMessage x in messagesOf(null)) {
+        expect(cappellaAgentOf(x.sender), isNull);
+      }
+    });
+
+    testWidgets('设了头像的说话人画自己的图，没设的画自动头像', (WidgetTester tester) async {
+      await tester.runAsync(() async {
+        const Rect rect = Rect.fromLTWH(0, 0, 40, 40);
+        final ui.PictureRecorder red = ui.PictureRecorder();
+        Canvas(red).drawColor(const Color(0xFFFF0000), BlendMode.src);
+        final ui.Image own = await red.endRecording().toImage(8, 8);
+        Future<List<int>> centerOf(ui.Image? image) async {
+          final ui.PictureRecorder r = ui.PictureRecorder();
+          paintCappellaAvatar(
+            Canvas(r),
+            rect,
+            source: CappellaAvatarSource.generated,
+            sender: messagesOf(const <int>{2})[1].sender,
+            seed: 1,
+            palette: LyricVisualizerPalette.fromScheme(
+              const ColorScheme.dark(),
+            ),
+            opacity: 1,
+            own: image,
+          );
+          final ui.Image out = await r.endRecording().toImage(40, 40);
+          final ByteData px = (await out.toByteData())!;
+          out.dispose();
+          return px.buffer.asUint8List((20 * 40 + 20) * 4, 4).toList();
+        }
+
+        expect(await centerOf(own), <int>[255, 0, 0, 255]);
+        expect(await centerOf(null), isNot(<int>[255, 0, 0, 255]));
+        own.dispose();
+      });
+    });
+
     testWidgets('逐帧画出来不抛异常', (WidgetTester tester) async {
       final FakeVisualizerClock clock = FakeVisualizerClock();
       final LyricVisualizerContext c = visualizerContextFor(

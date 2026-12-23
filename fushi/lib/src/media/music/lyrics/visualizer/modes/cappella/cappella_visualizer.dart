@@ -168,7 +168,9 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
   final LyricVisualizerImageLoader _cover = LyricVisualizerImageLoader();
   late final CappellaAssetPack _avatarPack;
   late final CappellaAssetPack _emojiPack;
-  final CappellaIllustrationPool _illustrations = CappellaIllustrationPool();
+  final CappellaLazyImagePool _illustrations = CappellaLazyImagePool();
+  List<LyricVisualizerIllustration>? _illustrationsFor;
+  final CappellaLazyImagePool _agentImages = CappellaLazyImagePool();
 
   /// initState 跑完前（缓存命中时图会同步回调）只记下、不 setState。
   bool _ready = false;
@@ -181,7 +183,8 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
     _emojiPack = CappellaAssetPack(openStore: widget.openAssetStore)
       ..addListener(_assetsChanged);
     _cover.addListener(_coverChanged);
-    _illustrations.addListener(_illustrationsChanged);
+    _illustrations.addListener(_poolChanged);
+    _agentImages.addListener(_poolChanged);
     _loadPacks();
     _scene = CappellaScene(_buildConfig());
     _cover.load(widget.context.cover);
@@ -209,7 +212,10 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
       ..removeListener(_assetsChanged)
       ..dispose();
     _illustrations
-      ..removeListener(_illustrationsChanged)
+      ..removeListener(_poolChanged)
+      ..dispose();
+    _agentImages
+      ..removeListener(_poolChanged)
       ..dispose();
     _scene.dispose();
     super.dispose();
@@ -241,8 +247,8 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
     if (_ready) setState(() => _revision++);
   }
 
-  /// 一张插画解码好了：只重画。
-  void _illustrationsChanged() {
+  /// 一张插画 / 头像解码好了：只重画。
+  void _poolChanged() {
     if (mounted) setState(() => _revision++);
   }
 
@@ -272,7 +278,14 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
     );
     final int pool = customEmoji ? _emojiPack.length : kCappellaStickerCount;
     final String title = cappellaTitleText(c);
-    _illustrations.update(c.illustrations);
+    if (!identical(_illustrationsFor, c.illustrations)) {
+      _illustrationsFor = c.illustrations;
+      _illustrations.update(<int, ImageProvider>{
+        for (final LyricVisualizerIllustration item in c.illustrations)
+          item.id: item.image,
+      });
+    }
+    _agentImages.update(c.agentImages);
     final Object key = (
       _lines,
       intensity,
@@ -313,6 +326,7 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
       emojiPool: customEmoji ? _emojiPack : null,
       illustrationPool: _illustrations,
       lockedIllustrations: c.lockedIllustrations,
+      agentImagePool: c.agentImages.isEmpty ? null : _agentImages,
     );
   }
 

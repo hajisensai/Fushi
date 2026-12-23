@@ -17,10 +17,12 @@ class CastVoiceAssignment {
     Map<String, String>? byCharacter,
     Map<String, Map<CastLineKind, String>>? byCharacterKind,
     List<String>? retryVoices,
+    Map<String, String>? avatars,
   }) : byCharacter = byCharacter ?? <String, String>{},
        byCharacterKind =
            byCharacterKind ?? <String, Map<CastLineKind, String>>{},
-       retryVoices = retryVoices ?? <String>[];
+       retryVoices = retryVoices ?? <String>[],
+       avatars = avatars ?? <String, String>{};
 
   /// 作品默认声音；null = 当前朗读声音。
   String? defaultVoice;
@@ -38,12 +40,16 @@ class CastVoiceAssignment {
   /// 这里的声音（跳过已经失败过的）。空 = 不自动换声音，只能手动指定。
   final List<String> retryVoices;
 
+  /// 角色（含旁白 / 不明说话人）→ 头像图片文件名（图片由宿主存放），与声音一起跟着角色走。
+  final Map<String, String> avatars;
+
   bool get isEmpty =>
       defaultVoice == null &&
       narrationVoice == null &&
       byCharacter.isEmpty &&
       byCharacterKind.isEmpty &&
-      retryVoices.isEmpty;
+      retryVoices.isEmpty &&
+      avatars.isEmpty;
 
   /// 解析一句该用的声音（纯函数）：叙述类 → 叙述行 → 作品默认；其余 → 角色 × 类型
   /// → 角色 → 作品默认。返回 null = 用当前朗读声音。
@@ -77,6 +83,8 @@ class CastVoiceAssignment {
   /// 角色改名 / 合并：声音跟着人走；目标已有设置时保留目标的。
   void renameCharacter(String from, String to) {
     if (from == to) return;
+    final String? avatar = avatars.remove(from);
+    if (avatar != null) avatars.putIfAbsent(to, () => avatar);
     final String? voice = byCharacter.remove(from);
     if (voice != null) byCharacter.putIfAbsent(to, () => voice);
     final Map<CastLineKind, String>? kinds = byCharacterKind.remove(from);
@@ -107,6 +115,7 @@ class CastVoiceAssignment {
           },
       },
     if (retryVoices.isNotEmpty) 'retry': retryVoices,
+    if (avatars.isNotEmpty) 'avatars': avatars,
   };
 
   static CastVoiceAssignment fromJson(Object? raw) {
@@ -114,6 +123,7 @@ class CastVoiceAssignment {
     final Object? byChar = raw['char'];
     final Object? byCharKind = raw['charKind'];
     final Object? retry = raw['retry'];
+    final Object? avatars = raw['avatars'];
     final Map<String, Map<CastLineKind, String>> kinds =
         <String, Map<CastLineKind, String>>{};
     if (byCharKind is Map) {
@@ -147,6 +157,12 @@ class CastVoiceAssignment {
           for (final Object? v in retry)
             if (v is String && v.isNotEmpty) v,
       ],
+      avatars: <String, String>{
+        if (avatars is Map)
+          for (final MapEntry<Object?, Object?> e in avatars.entries)
+            if (e.key is String && e.value is String)
+              e.key! as String: e.value! as String,
+      },
     );
   }
 }

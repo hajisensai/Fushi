@@ -5,7 +5,7 @@
 library;
 
 import 'dart:async';
-import 'dart:io' show IOException;
+import 'dart:io' show Directory, File, IOException;
 import 'dart:math' as math;
 
 import 'package:fushi_core/fushi_core.dart';
@@ -39,6 +39,8 @@ import 'package:fushi/src/media/audiobook/tts/cast/cast_substitutions_page.dart'
 import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audiobook_m4b_export_section.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_annotator.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_avatar_picker.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_avatars.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_lines_page.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_name_referents.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_set.dart';
@@ -64,6 +66,8 @@ import 'package:fushi/src/media/audiobook/tts/tts_voice_choice.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_preview.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/pages/implementations/crop_image_dialog_page.dart'
+    show discardCroppedImage;
 import 'package:fushi/src/pages/implementations/ai_settings_route.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/settings/settings_schema_widgets.dart'
@@ -891,6 +895,96 @@ class _TtsStudioPageState extends State<TtsStudioPage>
       );
     }
   }
+
+  late final Directory _avatarDir = ttsCastAvatarDirFor(widget.appModel);
+
+  /// 给 [speaker] 设头像：与声音写同一层（[_voiceScope]），换下来的图片没人用了就删。
+  Future<void> _pickCastAvatar(String speaker) async {
+    final TtsCastAvatarChoice? choice = await pickTtsCastAvatar(
+      context,
+      speakerLabel: ttsCastSpeakerLabel(speaker),
+      hasAvatar: _cast.avatarOf(speaker) != null,
+      bookImages: () async {
+        final EpubBookRow? row = _loaded?.row;
+        if (row == null) return const <String>[];
+        try {
+          return await loadTtsCastAvatarSources(widget.appModel.database, row);
+        } catch (e, stack) {
+          ErrorLogService.instance.log('TtsStudio.avatarImages', e, stack);
+          return const <String>[];
+        }
+      },
+    );
+    if (choice == null) return;
+    String? avatar;
+    if (choice.image case final File image) {
+      try {
+        if (mounted && !_castLocked) {
+          avatar = await saveTtsCastAvatar(_avatarDir, image);
+        }
+      } catch (e, stack) {
+        ErrorLogService.instance.log('TtsStudio.saveAvatar', e, stack);
+        FushiToast.show(msg: t.audiobook_studio_cast_avatar_failed);
+      } finally {
+        await discardCroppedImage(image);
+      }
+      if (avatar == null) return;
+    }
+    if (!mounted || _castLocked) {
+      if (avatar != null) await deleteTtsCastAvatar(_avatarDir, avatar);
+      return;
+    }
+    final TtsVoiceScope scope = _voiceScope;
+    final Set<String> before = <String>{
+      ?_cast.avatars[speaker],
+      ?_series?.voices.avatars[speaker],
+    };
+    bool seriesChanged = false;
+    setState(() {
+      seriesChanged = setTtsCastAvatar(
+        cast: _cast,
+        series: _series,
+        speaker: speaker,
+        avatar: avatar,
+        scope: scope,
+      );
+    });
+    // 本书这一层：写进系列时让开，否则照设。
+    final TtsCast? saved = await _updateCast((TtsCast fresh) {
+      if (seriesChanged || avatar == null) {
+        fresh.avatars.remove(speaker);
+      } else {
+        fresh.avatars[speaker] = avatar;
+      }
+    });
+    if (seriesChanged) {
+      await _updateSeries((SeriesCastProfile fresh) {
+        if (avatar == null) {
+          fresh.voices.avatars.remove(speaker);
+        } else {
+          fresh.voices.avatars[speaker] = avatar;
+        }
+      });
+    }
+    // 存盘失败时旧图可能还被引用着，不删。
+    if (saved == null) return;
+    final TtsCastBundle now = await _loadCastBundle();
+    for (final String name in before) {
+      if (now.cast.avatars.containsValue(name)) continue;
+      if (now.series?.voices.avatars.containsValue(name) ?? false) continue;
+      await deleteTtsCastAvatar(_avatarDir, name);
+    }
+  }
+
+  Widget _avatarButton(String speaker, {required IconData fallback}) =>
+      TtsCastAvatarButton(
+        key: ValueKey<String>('tts-studio-cast-avatar-$speaker'),
+        file: ttsCastAvatarFile(_avatarDir, _cast.avatarOf(speaker)),
+        fallback: fallback,
+        onPressed: _castLocked
+            ? null
+            : () => unawaited(_pickCastAvatar(speaker)),
+      );
 
   Future<void> _renameSpeaker(String from) async {
     final String? to = await showFushiTextInputDialog(
@@ -2203,6 +2297,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
     required String voice,
     required String traits,
     bool header = false,
+    Widget? leading,
     Widget? trailing,
     VoidCallback? onTap,
     Key? key,
@@ -2221,9 +2316,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
       key: key,
       density: FushiListDensity.compact,
       onTap: onTap,
-      leading: header
-          ? const SizedBox(width: 24)
-          : const FushiIcon(FushiIcons.voice),
+      leading: SizedBox(width: 48, child: leading),
       title: Row(
         children: <Widget>[
           Expanded(flex: 3, child: Text(name, style: cellStyle)),
@@ -2243,6 +2336,10 @@ class _TtsStudioPageState extends State<TtsStudioPage>
   }
 
   Widget _narratorRow(BuildContext context, {required bool table}) {
+    final Widget avatar = _avatarButton(
+      kTtsNarrator,
+      fallback: FushiIcons.audiobook,
+    );
     final VoidCallback? onTap = _castLocked
         ? null
         : () => unawaited(_pickCastVoice(kTtsNarrator));
@@ -2250,6 +2347,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
       return _castTableRow(
         context,
         key: const ValueKey<String>('tts-studio-cast-narrator'),
+        leading: avatar,
         name: t.audiobook_studio_cast_narrator,
         lines: '',
         voice: _speakerVoiceLabel(kTtsNarrator),
@@ -2259,7 +2357,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
     }
     return FushiListItem(
       key: const ValueKey<String>('tts-studio-cast-narrator'),
-      leading: const FushiIcon(FushiIcons.audiobook),
+      leading: avatar,
       title: Text(t.audiobook_studio_cast_narrator),
       subtitle: Text(_speakerVoiceLabel(kTtsNarrator)),
       onTap: onTap,
@@ -2267,6 +2365,10 @@ class _TtsStudioPageState extends State<TtsStudioPage>
   }
 
   Widget _unknownRow(BuildContext context, int count, {required bool table}) {
+    final Widget avatar = _avatarButton(
+      kTtsUnknown,
+      fallback: FushiIcons.voice,
+    );
     final Widget assign = FushiTextButton(
       key: const ValueKey<String>('tts-studio-cast-assign-all'),
       onPressed: _castLocked ? null : () => unawaited(_assignUnknown()),
@@ -2279,6 +2381,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
       return _castTableRow(
         context,
         key: const ValueKey<String>('tts-studio-cast-unknown'),
+        leading: avatar,
         name: t.audiobook_studio_cast_unknown,
         lines: t.audiobook_studio_cast_lines(n: count),
         voice: _speakerVoiceLabel(kTtsUnknown),
@@ -2289,7 +2392,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
     }
     return FushiListItem(
       key: const ValueKey<String>('tts-studio-cast-unknown'),
-      leading: const FushiIcon(FushiIcons.voice),
+      leading: avatar,
       title: Text(t.audiobook_studio_cast_unknown),
       subtitle: Text(
         '${t.audiobook_studio_cast_lines(n: count)}'
@@ -2305,6 +2408,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
     ({String speaker, int count}) s, {
     required bool table,
   }) {
+    final Widget avatar = _avatarButton(s.speaker, fallback: FushiIcons.voice);
     final Widget rename = FushiIconButtonControl(
       key: ValueKey<String>('tts-studio-cast-speaker-${s.speaker}-rename'),
       tooltip: t.audiobook_studio_cast_rename,
@@ -2322,6 +2426,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
       return _castTableRow(
         context,
         key: key,
+        leading: avatar,
         name: s.speaker,
         lines: t.audiobook_studio_cast_lines(n: s.count),
         voice: _speakerVoiceLabel(s.speaker),
@@ -2332,7 +2437,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
     }
     return FushiListItem(
       key: key,
-      leading: const FushiIcon(FushiIcons.voice),
+      leading: avatar,
       title: Text(s.speaker),
       subtitle: Text(
         <String>[

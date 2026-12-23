@@ -147,6 +147,7 @@ class CappellaSceneConfig {
     this.emojiPool,
     this.illustrationPool,
     this.lockedIllustrations = const <int>{},
+    this.agentImagePool,
   });
 
   final List<CappellaLine> lines;
@@ -172,8 +173,11 @@ class CappellaSceneConfig {
   final CappellaImagePool? emojiPool;
 
   /// 书中插画的图片池与还在打码的插画 id（有声书）。
-  final CappellaIllustrationPool? illustrationPool;
+  final CappellaLazyImagePool? illustrationPool;
   final Set<int> lockedIllustrations;
+
+  /// 用户给说话人设的头像（有声书，按说话人下标）；没设的照 [avatarSource] 画。
+  final CappellaLazyImagePool? agentImagePool;
 }
 
 /// 整个聊天流的状态机 + 绘制。
@@ -582,6 +586,10 @@ class CappellaScene {
       cover: cover,
       initial: c.initials[m.sender],
       customPool: c.avatarPool,
+      own: switch (cappellaAgentOf(m.sender)) {
+        final int agent => c.agentImagePool?.imageOf(agent),
+        null => null,
+      },
     );
 
     final Rect box = _boxOf(r, vp);

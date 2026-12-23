@@ -738,6 +738,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
           if (illustrations?.isLocked(item.id) ?? true) item.id,
       },
       onOpenIllustration: _openVisualizerIllustration,
+      agentImages: _lyrics.visualizerAvatars,
       clock: _ReaderLyricsClock(this),
       offsetMs: built.offsetMs(ctrl.delayMs.value),
       playing: ctrl.isPlaying,
@@ -809,6 +810,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   Future<void> _openLyricsVisualizer() async {
     if (!_lyrics.mode || _lyrics.visualizerShown) return;
     AudiobookSpeakerIndex? speakers;
+    Map<int, ImageProvider> avatars = const <int, ImageProvider>{};
     try {
       final TtsCastBundle bundle = await loadTtsCastBundle(
         appModel,
@@ -817,13 +819,18 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       if (bundle.cast.lines.isNotEmpty) {
         speakers = AudiobookSpeakerIndex.of(bundle.cast);
       }
+      avatars = ttsCastAvatarImages(
+        bundle.cast,
+        ttsCastAvatarDirFor(appModel),
+        audiobookAgentIndex(speakers?.speakers ?? const <String>[]),
+      );
     } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.visualizerCast', e, stack);
     }
     if (!mounted || !_lyrics.mode) return;
     _exitCaret();
     if (isDictionaryShown) clearDictionaryResult();
-    _rebuild(() => _lyrics.showVisualizer(speakers));
+    _rebuild(() => _lyrics.showVisualizer(speakers, avatars));
   }
 
   void _closeLyricsVisualizer() {

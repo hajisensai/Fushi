@@ -81,6 +81,7 @@ class MusicLyricVisualizerView extends StatefulWidget {
     this.leadAgents,
     this.illustrations = const <LyricVisualizerIllustration>[],
     this.lockedIllustrations = const <int>{},
+    this.agentImages = const <int, ImageProvider>{},
     this.onOpenIllustration,
   });
 
@@ -144,6 +145,9 @@ class MusicLyricVisualizerView extends StatefulWidget {
   /// 有声书的书中插画（见 [LyricVisualizerContext.illustrations] 及其后两项）；歌曲没有。
   final List<LyricVisualizerIllustration> illustrations;
   final Set<int> lockedIllustrations;
+
+  /// 有声书说话人的头像（见 [LyricVisualizerContext.agentImages]）；歌曲没有。
+  final Map<int, ImageProvider> agentImages;
   final ValueChanged<int>? onOpenIllustration;
 
   @override
@@ -368,6 +372,7 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
         leadAgents: widget.leadAgents,
         illustrations: widget.illustrations,
         lockedIllustrations: widget.lockedIllustrations,
+        agentImages: widget.agentImages,
         onOpenIllustration: widget.onOpenIllustration,
       );
       final LyricVisualizerContext c = fresh == _lastContext

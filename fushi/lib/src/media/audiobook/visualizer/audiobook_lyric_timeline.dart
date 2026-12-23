@@ -242,6 +242,13 @@ class AudiobookLyricTimeline {
 const int kAudiobookNarratorAgent = 0;
 const int kAudiobookDialogueAgent = 1;
 
+/// 说话人名字 → [LyricTimeline.agents] 下标。[named] 是 [AudiobookSpeakerIndex.speakers]。
+Map<String, int> audiobookAgentIndex(List<String> named) => <String, int>{
+  kTtsNarrator: kAudiobookNarratorAgent,
+  kTtsUnknown: kAudiobookDialogueAgent,
+  for (int i = 0; i < named.length; i++) named[i]: i + 2,
+};
+
 /// 把 [cues] 的 `[start, end)` 换成时间轴。[textOf] 取这句的正文原文（带标点），[globalMsOf]
 /// 取它在全书时间轴上的起点，[speakers] 是选角表索引（没有选角为 null）。[illustrations] 是
 /// 全书插图表，[positionOf] 取这句的书中位置（认不出为 null）。
@@ -262,11 +269,7 @@ AudiobookLyricTimeline buildAudiobookLyricTimeline({
   ];
   final List<bool> dialogue = audiobookDialogueFlags(texts);
   final List<String> named = speakers?.speakers ?? const <String>[];
-  final Map<String, int> agentOf = <String, int>{
-    kTtsNarrator: kAudiobookNarratorAgent,
-    kTtsUnknown: kAudiobookDialogueAgent,
-    for (int i = 0; i < named.length; i++) named[i]: i + 2,
-  };
+  final Map<String, int> agentOf = audiobookAgentIndex(named);
   final int baseMs = start < end ? globalMsOf(cues[start]) : 0;
   final Map<int, int> counts = <int, int>{};
   final Set<int> chapterLeads = <int>{};

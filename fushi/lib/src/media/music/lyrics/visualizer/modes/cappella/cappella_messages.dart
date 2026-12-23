@@ -249,6 +249,12 @@ const CappellaSender kCappellaIllustrationSender = CappellaSender(
   avatarIndex: kCappellaRightAvatarIndex + 1,
 );
 
+/// 有声书的发送者是哪位说话人（时间轴 agents 下标）；歌曲与标题的发送者为 null。
+int? cappellaAgentOf(CappellaSender sender) =>
+    sender.avatarIndex > kCappellaRightAvatarIndex
+    ? sender.avatarIndex - kCappellaRightAvatarIndex - 1
+    : null;
+
 /// 字符串 → [0, 1]（folia `seededUnit`：FNV-1a / 0xffffffff）。
 double cappellaSeededUnit(List<Object> parts) =>
     lyricVisualizerSeedOf(parts.join('|')) / 0xFFFFFFFF;
