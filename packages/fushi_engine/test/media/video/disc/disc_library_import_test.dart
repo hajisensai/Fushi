@@ -97,7 +97,7 @@ void main() {
     expect(await db.allVideoBooks(), hasLength(2));
   });
 
-  test('导入 / 重扫只读这张盘与它合集的行，不整表读视频库', () async {
+  test('导入 / 重扫只读这张盘与它合集的行，不整表读视频库与合集', () async {
     final QueryCounter counter = QueryCounter();
     final FushiDatabase counted = FushiDatabase.forTesting(
       NativeDatabase.memory().interceptWith(counter),
@@ -111,6 +111,23 @@ void main() {
               bookUid: 'other$i',
               title: 'other$i',
               videoPath: rootRegistry.toStored(p.join(temp.path, 'o$i.mkv')),
+            ),
+          );
+          b.insert(
+            counted.mediaCollections,
+            MediaCollectionsCompanion.insert(
+              id: Value<int>(1000 + i),
+              name: 'other$i',
+              createdAt: 1,
+              organizeKey: Value<String?>('title:video:other$i'),
+            ),
+          );
+          b.insert(
+            counted.mediaCollectionItems,
+            MediaCollectionItemsCompanion.insert(
+              collectionId: 1000 + i,
+              mediaType: MediaKind.video.dbValue,
+              entryKey: 'other$i',
             ),
           );
         }
@@ -127,7 +144,11 @@ void main() {
         );
         expect(
           counter.selects.where(
-            (String s) => s.contains('"video_book') && !s.contains(' WHERE '),
+            (String s) =>
+                (s.contains('"video_book') ||
+                    s.contains('FROM "media_collection')) &&
+                !s.contains(' WHERE ') &&
+                !s.contains(' LIMIT '),
           ),
           isEmpty,
         );

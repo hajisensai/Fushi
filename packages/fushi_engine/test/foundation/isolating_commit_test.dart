@@ -49,23 +49,29 @@ void main() {
     });
   });
 
-  test('writeInBlocks：按块提交；抛出的那个撤销，它前面的留着，后面的不跑', () async {
+  test('commitInBlocks：按块提交；抛出的那个撤销，它前面的留着，后面的不跑', () async {
     final QueryCounter counter = QueryCounter();
     final FushiDatabase db = FushiDatabase.forTesting(
       NativeDatabase.memory().interceptWith(counter),
     );
     addTearDown(db.close);
-    Future<void> write(int i) async {
-      await db.createMediaCollection('c$i');
-      if (i == 7) throw StateError('bad');
-    }
+    Future<List<String>> commit(List<int> block) => db.transaction(() async {
+      await db.createMediaCollections(<MediaCollectionDraft>[
+        for (final int i in block) MediaCollectionDraft('c$i'),
+      ]);
+      if (block.contains(7)) throw StateError('bad');
+      return <String>[for (final int i in block) 'c$i'];
+    });
 
     await db.getAllMediaCollections();
     counter.reset();
-    await writeInBlocks(db, <int>[0, 1, 2, 3, 4], write, blockSize: 2);
+    expect(
+      await commitInBlocks(<int>[0, 1, 2, 3, 4], commit: commit, blockSize: 2),
+      <String>['c0', 'c1', 'c2', 'c3', 'c4'],
+    );
     expect(counter.commits, 3);
     await expectLater(
-      writeInBlocks(db, <int>[5, 6, 7, 8], write, blockSize: 4),
+      commitInBlocks(<int>[5, 6, 7, 8], commit: commit, blockSize: 4),
       throwsStateError,
     );
     expect(

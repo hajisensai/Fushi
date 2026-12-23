@@ -732,7 +732,9 @@ class DiscLibraryImporter {
   }) async {
     if (reverted.isEmpty) return;
     final List<MediaCollectionItemRow> items = await _db
-        .getAllCollectionItems();
+        .getCollectionItemsOfVideos(<String>{
+          for (final _RevertedEpisodes group in reverted) ...group.uids,
+        });
     final Map<String, bool> belongsCache = <String, bool>{};
     for (final _RevertedEpisodes group in reverted) {
       final Set<String> uids = group.uids.toSet();
@@ -854,7 +856,7 @@ class DiscLibraryImporter {
     final Map<int, List<MediaCollectionItemRow>> byCollection =
         <int, List<MediaCollectionItemRow>>{};
     for (final MediaCollectionItemRow item
-        in await _db.getAllCollectionItems()) {
+        in await _db.getCollectionItemsOfVideos(discUids)) {
       byCollection
           .putIfAbsent(item.collectionId, () => <MediaCollectionItemRow>[])
           .add(item);
@@ -1008,7 +1010,7 @@ class DiscLibraryImporter {
     // 哨兵），重扫不复活。
     if (!restoreDissolvedGroups &&
         (await _db.hasCollectionDeletionTombstone(name, 'playlist') ||
-            (await _db.getRejectedOrganizeGroups()).containsKey(organizeKey))) {
+            await _db.isOrganizeKeyRejected(organizeKey))) {
       return null;
     }
     final SplitPlaylistImportResult result = await VideoLibraryIntake(_db)

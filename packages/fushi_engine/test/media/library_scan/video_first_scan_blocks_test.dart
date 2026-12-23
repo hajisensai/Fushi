@@ -59,7 +59,16 @@ void main() {
   });
 
   /// 首扫 [shows] 部各 12 集，返回各项计数。
-  Future<({int commits, int books, int works, int projections, int writes})>
+  Future<
+    ({
+      int commits,
+      int books,
+      int works,
+      int projections,
+      int writes,
+      int savepoints,
+    })
+  >
   firstScan(int shows) async {
     final QueryCounter counter = QueryCounter();
     final FushiDatabase db = FushiDatabase.forTesting(
@@ -103,13 +112,8 @@ void main() {
         books: counter.selectsMatching('FROM "video_book'),
         works: counter.selectsMatching('FROM "video_metadata_'),
         projections: counter.selectsMatching('_scrape_meta"'),
-        writes: counter.writes
-            .where(
-              (String s) =>
-                  !s.contains('"media_collection') &&
-                  !s.contains('"collection_member_tombstones"'),
-            )
-            .length,
+        writes: counter.writes.length,
+        savepoints: counter.transactions - counter.commits,
       );
 
       final List<VideoBookRow> rows = await db.allVideoBooks();
@@ -144,5 +148,6 @@ void main() {
     expect(large.commits, lessThan(20));
     expect(large.books, lessThan(72));
     expect(large.writes, lessThan(40));
+    expect(large.savepoints, lessThan(60));
   });
 }

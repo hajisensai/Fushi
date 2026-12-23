@@ -2067,8 +2067,8 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   /// 或删除。
   ///
   /// 一个事务包住「建合集 + 成员映射 + 关系链」——无半拆状态；且天然可重入
-  ///（createMediaCollection 撞 (name, type) 复用、addToCollection INSERT OR
-  /// IGNORE、replaceCollectionRelations 整体替换）。「保留原合集 = 成员不动」而
+  ///（createMediaCollections 撞 (name, type) 复用、addAllToCollections 对已有
+  /// 成员幂等、replaceCollectionRelations 整体替换）。「保留原合集 = 成员不动」而
   /// 非「变空壳」：removeFromCollection* 清空即自动删合集，空壳在数据模型上不存
   /// 在；成员本就允许多归属，拆分只是**新增**每季的归属映射，不动原映射。删除
   /// 原合集在事务外走 FushiDatabase.deleteMediaCollection（含文件 IO，语义与
@@ -2102,17 +2102,23 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     final List<CollectionSplitGroupChoice> groups = choice.groups;
     final List<int> newIds = <int>[];
     await widget.database.transaction(() async {
-      for (final CollectionSplitGroupChoice group in groups) {
-        final int id = await widget.database.createMediaCollection(
-          group.name,
-          collectionType: 'playlist',
-        );
-        await widget.database.addAllToCollection(id, <CollectionMemberAddition>[
-          for (final String uid in group.memberIds)
-            CollectionMemberAddition.of(MediaKind.video, uid),
-        ]);
-        newIds.add(id);
+      newIds.addAll(
+        await widget.database.createMediaCollections(<MediaCollectionDraft>[
+          for (final CollectionSplitGroupChoice group in groups)
+            MediaCollectionDraft(group.name, collectionType: 'playlist'),
+        ]),
+      );
+      // 两组起了同一个名字会落到同一个合集：成员并在一起。
+      final Map<int, List<CollectionMemberAddition>> members =
+          <int, List<CollectionMemberAddition>>{};
+      for (int i = 0; i < groups.length; i++) {
+        (members[newIds[i]] ??= <CollectionMemberAddition>[])
+            .addAll(<CollectionMemberAddition>[
+              for (final String uid in groups[i].memberIds)
+                CollectionMemberAddition.of(MediaKind.video, uid),
+            ]);
       }
+      await widget.database.addAllToCollections(members);
       // 前传/续作链：只连真实季（extras 组无先后语义，不入链）。source 用
       // 'local'（本地拆分产生的边，非刮削源），subjectId 用 'collection:<目标id>'
       // ——与唯一键 (collectionId, source, subjectId) 天然兼容且稳定可重入。

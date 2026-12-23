@@ -11,6 +11,9 @@ abstract final class BatchDbWrites {
   static const Map<String, String> batchOf = <String, String>{
     'addToCollection': 'addAllToCollection',
     'addToCollectionRaw': 'addAllToCollection',
+    'addAllToCollection': 'addAllToCollections',
+    'createMediaCollection': 'createMediaCollections',
+    'reorderCollectionItemsAutomatically': 'reorderCollectionsAutomatically',
     'removeFromCollection': 'removeAllFromCollection',
     'removeFromCollectionRaw': 'removeAllFromCollection',
     'removeFromCollectionAutomatically': 'removeAllFromCollectionAutomatically',
@@ -32,19 +35,48 @@ abstract final class BatchDbWrites {
     kinds: batchOf.keys.toSet(),
     allowances: const <Allowance>[
       Allowance(
+        'packages/fushi_engine/lib/media/collections/collection_merge.dart',
+        'addAllToCollection',
+        1,
+        '逐个源合集并进同一个目标：下一个源要看到上一个并完后的成员、墓碑与分组键',
+      ),
+      Allowance(
+        'packages/fushi_engine/lib/media/collections/library_organize/library_organize_apply.dart',
+        'addAllToCollection',
+        2,
+        '一条整理提案一步、各自记账可单独撤销；后一条看得到前一条写完的库',
+      ),
+      Allowance(
+        'packages/fushi_engine/lib/media/collections/library_organize/library_organize_apply.dart',
+        'createMediaCollection',
+        4,
+        '同上：建合集与撤销重建都按单条提案进行，查重要看到前一条的结果',
+      ),
+      Allowance(
+        'packages/fushi_engine/lib/media/collections/library_organize/organize_convergence.dart',
+        'addAllToCollection',
+        1,
+        '逐个被删合集找接手者：下一个的接手者可能就是上一个刚重建 / 刚吸收分组键的',
+      ),
+      Allowance(
+        'packages/fushi_engine/lib/media/collections/library_organize/organize_convergence.dart',
+        'createMediaCollection',
+        1,
+        '同上',
+      ),
+      Allowance(
+        'packages/fushi_engine/lib/sync/collection_sync_engine.dart',
+        'createMediaCollection',
+        1,
+        '同步按清单逐个合集裁决并落地，每个合集另有自己的成员镜像与墓碑替换',
+      ),
+      Allowance(
         'packages/fushi_engine/lib/media/video/download/video_download_pipeline/'
             'library_video_stages.part.dart',
         'updateVideoDownloadJobFile',
         1,
         '伴随件逐个在磁盘上改名，改完一个就得把新位置落库：攒到最后写，中途被杀掉时'
             '已搬走的文件在库里还指着旧位置',
-      ),
-      Allowance(
-        'packages/fushi_engine/lib/media/video/video_library_intake.dart',
-        'addToCollection',
-        1,
-        '同一个条目加进若干个不同的合集（循环的是合集，每个合集只加一条），'
-            '批量写口是「一个合集加一批成员」，用不上',
       ),
     ],
   );

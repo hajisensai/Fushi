@@ -12,12 +12,19 @@ final class QueryCounter extends QueryInterceptor {
   /// 其中不套在别的事务里的（真正提交到库的次数）。
   int commits = 0;
 
+  /// 批量执行（`db.batch`）的次数；里面的语句不进 [writes]。
+  int batches = 0;
+
+  /// 往返数据库的总次数。
+  int get roundTrips => selects.length + writes.length + batches + transactions;
+
   void reset() {
     selects.clear();
     writes.clear();
     rows = 0;
     transactions = 0;
     commits = 0;
+    batches = 0;
   }
 
   /// 命中 [pattern] 的查询条数。
@@ -29,6 +36,15 @@ final class QueryCounter extends QueryInterceptor {
     transactions++;
     if (parent is! TransactionExecutor) commits++;
     return super.beginTransaction(parent);
+  }
+
+  @override
+  Future<void> runBatched(
+    QueryExecutor executor,
+    BatchedStatements statements,
+  ) {
+    batches++;
+    return super.runBatched(executor, statements);
   }
 
   @override

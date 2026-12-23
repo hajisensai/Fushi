@@ -90,6 +90,101 @@ void main() {
     }
   }
 
+  /// 首次归组 [shows] 个系列 / 目录的往返数据库次数。
+  Future<int> firstGrouping(int shows, String groupingMode) async {
+    final QueryCounter counter = QueryCounter();
+    final FushiDatabase db = FushiDatabase.forTesting(
+      NativeDatabase.memory().interceptWith(counter),
+    );
+    try {
+      final List<String> paths = <String>[
+        for (int s = 0; s < shows; s++)
+          for (int e = 1; e <= 3; e++)
+            '/m/Show ${_word(s)}/Show ${_word(s)} - 0$e.mkv',
+        for (int s = 0; s < shows; s++)
+          for (int e = 1; e <= 3; e++)
+            '/m/flat ${_word(s)}/Flat ${_word(s)} - 0$e.mkv',
+      ];
+      await db.batch((Batch b) {
+        for (final String path in paths) {
+          b.insert(
+            db.videoBooks,
+            VideoBooksCompanion.insert(
+              bookUid: path,
+              title: path,
+              videoPath: rootRegistry.toStored(path),
+            ),
+          );
+        }
+      });
+      await db.getAllMediaCollections();
+      counter.reset();
+      final VideoFolderGroupSummary summary =
+          await VideoFolderGroupCoordinator(
+            database: db,
+            repository: VideoBookRepository(db),
+          ).groupPaths(
+            videoPaths: paths,
+            groupingMode: groupingMode,
+            sourceRoot: '/m',
+          );
+      final int trips = counter.roundTrips;
+      expect(summary.createdCollectionIds, hasLength(2 * shows));
+      expect(await db.getAllCollectionItems(), hasLength(paths.length));
+      return trips;
+    } finally {
+      await db.close();
+    }
+  }
+
+  for (final String mode in <String>['series', 'folder']) {
+    test('首次归组（$mode）：建合集、加成员、定顺序的往返次数与合集数无关', () async {
+      expect(await firstGrouping(40, mode), await firstGrouping(4, mode));
+    });
+  }
+
+  test('某个系列写不进去：前面的留着、抛出；修好后重跑补齐，不建重复合集', () async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final List<String> paths = <String>[
+      for (int s = 0; s < 6; s++)
+        for (int e = 1; e <= 3; e++) '/m/Show ${_word(s)} - 0$e.mkv',
+    ];
+    await db.batch((Batch b) {
+      for (final String path in paths) {
+        b.insert(
+          db.videoBooks,
+          VideoBooksCompanion.insert(
+            bookUid: path,
+            title: path,
+            videoPath: rootRegistry.toStored(path),
+          ),
+        );
+      }
+    });
+    Future<VideoFolderGroupSummary> run() => VideoFolderGroupCoordinator(
+      database: db,
+      repository: VideoBookRepository(db),
+    ).groupPaths(videoPaths: paths);
+    await db.customStatement(
+      'CREATE TRIGGER broken BEFORE INSERT ON media_collections '
+      "WHEN NEW.name = 'Show ${_word(3)}' "
+      "BEGIN SELECT RAISE(ABORT, 'broken'); END",
+    );
+    await expectLater(run(), throwsA(anything));
+    expect(
+      (await db.getAllMediaCollections()).map((MediaCollectionRow c) => c.name),
+      <String>[for (int s = 0; s < 3; s++) 'Show ${_word(s)}'],
+    );
+    await db.customStatement('DROP TRIGGER broken');
+    expect((await run()).createdCollectionIds, hasLength(3));
+    expect(
+      (await db.getAllMediaCollections()).map((MediaCollectionRow c) => c.name),
+      <String>[for (int s = 0; s < 6; s++) 'Show ${_word(s)}'],
+    );
+    expect(await db.getAllCollectionItems(), hasLength(paths.length));
+  });
+
   test('散片翻倍只多解析散片自己；合集成员不随组数重复解析，视频表只读一次', () async {
     final result = await regroup(40);
     final doubled = await regroup(80);

@@ -17,7 +17,7 @@
 /// 纯 Dart（不 import flutter / 插件 / `package:fushi`）。
 library;
 
-import 'package:drift/drift.dart' show BooleanExpressionOperators, Value;
+import 'package:drift/drift.dart' show Batch, BooleanExpressionOperators, Value;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/scraper/collection_member_policy.dart'
     show multiMemberCollectionIdByVideoUid;
@@ -418,23 +418,33 @@ Future<VideoRegroupRevert> revertVideoRegroup(
         (mediaType: MediaKind.video.dbValue, entryKey: uid),
     ], userIntent: false);
   }
-  for (final MapEntry<int, Map<String, int?>> back in returning.entries) {
-    await db.addAllToCollection(back.key, <CollectionMemberAddition>[
-      for (final String uid in back.value.keys)
-        CollectionMemberAddition.of(MediaKind.video, uid, pinnedByUser: false),
-    ], userIntent: false);
-    for (final MapEntry<String, int?> member in back.value.entries) {
-      final int? sortIndex = member.value;
-      if (sortIndex == null) continue;
-      await (db.update(db.mediaCollectionItems)..where(
-            (tbl) =>
-                tbl.collectionId.equals(back.key) &
-                tbl.mediaType.equals(MediaKind.video.dbValue) &
-                tbl.entryKey.equals(member.key),
-          ))
-          .write(MediaCollectionItemsCompanion(sortIndex: Value(sortIndex)));
+  await db.addAllToCollections(<int, List<CollectionMemberAddition>>{
+    for (final MapEntry<int, Map<String, int?>> back in returning.entries)
+      back.key: <CollectionMemberAddition>[
+        for (final String uid in back.value.keys)
+          CollectionMemberAddition.of(
+            MediaKind.video,
+            uid,
+            pinnedByUser: false,
+          ),
+      ],
+  }, userIntent: false);
+  await db.batch((Batch b) {
+    for (final MapEntry<int, Map<String, int?>> back in returning.entries) {
+      for (final MapEntry<String, int?> member in back.value.entries) {
+        final int? sortIndex = member.value;
+        if (sortIndex == null) continue;
+        b.update(
+          db.mediaCollectionItems,
+          MediaCollectionItemsCompanion(sortIndex: Value(sortIndex)),
+          where: ($MediaCollectionItemsTable tbl) =>
+              tbl.collectionId.equals(back.key) &
+              tbl.mediaType.equals(MediaKind.video.dbValue) &
+              tbl.entryKey.equals(member.key),
+        );
+      }
     }
-  }
+  });
   if (reverted > 0) db.notifyVideoLibraryChanged();
   return (reverted: reverted, superseded: superseded, failed: failed);
 });

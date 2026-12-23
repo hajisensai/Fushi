@@ -445,13 +445,33 @@ Future<MediaCollectionRow?> collectionHoldingOrganizeKey(
   FushiDatabase db,
   String key,
 ) async {
-  final List<ConvergenceCollection> holders = <ConvergenceCollection>[
-    for (final ConvergenceCollection c in await loadConvergenceCollections(db))
-      if (c.participates && c.holdsKey(key)) c,
-  ]..sort(_winnerOrder);
+  // 判据与胜方序都只看合集行自己的字段，不读成员。
+  final Map<ConvergenceCollection, MediaCollectionRow> holders =
+      <ConvergenceCollection, MediaCollectionRow>{
+        for (final MediaCollectionRow row
+            in await db.getMediaCollectionsWithOrganizeKey(key))
+          _convergenceCollectionOf(row): row,
+      }..removeWhere(
+        (ConvergenceCollection c, _) => !c.participates || !c.holdsKey(key),
+      );
   if (holders.isEmpty) return null;
-  return db.getMediaCollectionById(holders.first.id);
+  return holders[(holders.keys.toList()..sort(_winnerOrder)).first];
 }
+
+ConvergenceCollection _convergenceCollectionOf(
+  MediaCollectionRow row, {
+  Set<String> memberWireKeys = const <String>{},
+  Set<String> pinnedMemberWireKeys = const <String>{},
+}) => ConvergenceCollection(
+  id: row.id,
+  name: row.name,
+  collectionType: row.collectionType,
+  origin: CollectionOrigin.parse(row.origin),
+  organizeKey: row.organizeKey,
+  organizeAliases: decodeOrganizeAliases(row.organizeAliases),
+  memberWireKeys: memberWireKeys,
+  pinnedMemberWireKeys: pinnedMemberWireKeys,
+);
 
 /// 从库里取收敛输入。
 Future<List<ConvergenceCollection>> loadConvergenceCollections(
@@ -472,13 +492,8 @@ Future<List<ConvergenceCollection>> loadConvergenceCollections(
   }
   return <ConvergenceCollection>[
     for (final MediaCollectionRow row in await db.getAllMediaCollections())
-      ConvergenceCollection(
-        id: row.id,
-        name: row.name,
-        collectionType: row.collectionType,
-        origin: CollectionOrigin.parse(row.origin),
-        organizeKey: row.organizeKey,
-        organizeAliases: decodeOrganizeAliases(row.organizeAliases),
+      _convergenceCollectionOf(
+        row,
         memberWireKeys: membersById[row.id] ?? const <String>{},
         pinnedMemberWireKeys: pinnedById[row.id] ?? const <String>{},
       ),

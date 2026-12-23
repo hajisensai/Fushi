@@ -1375,24 +1375,14 @@ class VideoLibraryIntake {
       await _db.addTagToVideoBook(live.bookUid, tag.id);
     }
     final String video = MediaKind.video.dbValue;
-    final List<MediaCollectionItemRow> collectionItems = await _db
-        .getAllCollectionItems();
-    final Set<int> liveCollections = <int>{
-      for (final MediaCollectionItemRow item in collectionItems)
-        if (item.mediaType == video && item.entryKey == live.bookUid)
-          item.collectionId,
-    };
-    for (final MediaCollectionItemRow item in collectionItems) {
-      if (item.mediaType != video || item.entryKey != stale.bookUid) continue;
-      if (liveCollections.add(item.collectionId)) {
-        await _db.addToCollection(
-          item.collectionId,
-          MediaKind.video,
-          live.bookUid,
-          userIntent: false,
-        );
-      }
-    }
+    await _db.addAllToCollections(<int, List<CollectionMemberAddition>>{
+      for (final MediaCollectionItemRow item
+          in await _db.getCollectionItemsOfVideos(<String>[stale.bookUid]))
+        if (item.mediaType == video && item.entryKey == stale.bookUid)
+          item.collectionId: <CollectionMemberAddition>[
+            CollectionMemberAddition.of(MediaKind.video, live.bookUid),
+          ],
+    }, userIntent: false);
     await _repo.deleteVideoBooks(<String>[stale.bookUid]);
   }
 }
