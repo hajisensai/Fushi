@@ -5,6 +5,7 @@
 //   同步拉入的事件让界面重读、不触发推送（反馈 I1Bg6uMZ32：以前拉入 → 修订号 +1 → 5 秒后又推一轮同步）；
 //   本机写入两个都推进。来源由库的事件带着，不靠写入方选对递增函数。
 // - 复习页自己的写入（quietly）不叫醒被它盖住的列表，欠下的一次在 settle 时补（评分后下一张卡掉帧的那个 BUG）。
+// - 重读信号按类别分：只落了查词日志不叫醒任何列表，评分不叫醒只看内容的角标；说不清的变化全部叫醒。
 // - 守卫：lib 里没有手动递增修订号的入口——写入方写库即可，漏通知 / 多通知都写不出来。
 // - 拼起来的那一条：真实 SrsDbStore（真内核）接到 feed，经文件夹位置真跑一轮同步拉入——上面合成事件的用例只钉
 //   「收到 pulled 不推」，引擎侧 srs_store_changes_test.dart 只钉「库把拉入标成 pulled」，这条钉两半接上之后的结果。
@@ -207,6 +208,221 @@ void main() {
       feed.checkStore();
       expect(store.lastUnattributed, SrsChangeOrigin.external);
     });
+  });
+
+  group('按类别叫醒', () {
+    /// 每个信号一个名字。
+    final Map<String, ProviderListenable<int>> signals =
+        <String, ProviderListenable<int>>{
+          'content': srsContentRevisionProvider,
+          'structure': srsStructureRevisionProvider,
+          'stats': srsStatsRevisionProvider,
+          'counts': srsDeckCountsRevisionProvider,
+          'any': srsRevisionProvider,
+          'live': srsLiveRevisionProvider,
+          'push': srsLocalWriteProvider,
+        };
+    late _EventStore store;
+    late ProviderContainer c;
+
+    setUp(() async {
+      store = _EventStore();
+      c = ProviderContainer(
+        overrides: <Override>[
+          srsStoreProvider.overrideWith((Ref ref) => store),
+        ],
+      );
+      addTearDown(c.dispose);
+      for (final ProviderListenable<int> p in signals.values) {
+        c.listen<int>(p, (int? a, int b) {});
+      }
+      await c.read(srsStoreProvider.future);
+      await Future<void>.delayed(Duration.zero);
+    });
+
+    /// 跑 [body] 期间跳了的信号。
+    Future<Set<String>> woke(FutureOr<void> Function() body) async {
+      final Map<String, int> before = <String, int>{
+        for (final MapEntry<String, ProviderListenable<int>> e
+            in signals.entries)
+          e.key: c.read(e.value),
+      };
+      await body();
+      return <String>{
+        for (final MapEntry<String, ProviderListenable<int>> e
+            in signals.entries)
+          if (c.read(e.value) != before[e.key]) e.key,
+      };
+    }
+
+    SrsStoreChange local({
+      bool content = false,
+      bool structure = false,
+      bool stats = false,
+      bool rwkv = false,
+    }) => SrsStoreChange(
+      origin: SrsChangeOrigin.local,
+      content: content,
+      structure: structure,
+      stats: stats,
+      rwkv: rwkv,
+    );
+
+    test('只落了查词日志：只推送，不叫醒任何列表', () async {
+      expect(await woke(() => store.controller.add(local())), <String>{
+        'any',
+        'push',
+      });
+    });
+
+    test('评分只叫醒统计与计数；收起牌组只叫醒牌组树与计数；改内容全部叫醒；RWKV 重查叫醒统计与计数', () async {
+      expect(
+        await woke(() => store.controller.add(local(stats: true))),
+        <String>{'stats', 'counts', 'any', 'live', 'push'},
+      );
+      expect(
+        await woke(() => store.controller.add(local(structure: true))),
+        <String>{'structure', 'counts', 'any', 'live', 'push'},
+      );
+      expect(
+        await woke(
+          () => store.controller.add(
+            local(content: true, structure: true, stats: true),
+          ),
+        ),
+        signals.keys.toSet(),
+      );
+      expect(
+        await woke(() => store.controller.add(local(rwkv: true))),
+        <String>{'stats', 'counts', 'any', 'live', 'push'},
+      );
+    });
+
+    test('说不清的变化（远程写入、换绑定、同步下载到媒体）叫醒全部', () async {
+      final Set<String> all = signals.keys.toSet()..remove('push');
+      expect(
+        await woke(
+          () => store.controller.add(
+            const SrsStoreChange.everything(SrsChangeOrigin.remote),
+          ),
+        ),
+        all,
+      );
+      expect(
+        await woke(
+          () => store.controller.add(
+            const SrsStoreChange(
+              origin: SrsChangeOrigin.external,
+              binding: true,
+            ),
+          ),
+        ),
+        all,
+      );
+      expect(
+        await woke(
+          c.read(srsStoreChangeFeedProvider.notifier).syncRoundChanged,
+        ),
+        all,
+      );
+    });
+
+    test('复习页压着的评分：伴屏照跟；欠的按类别补，别的类别的重读不替它还', () async {
+      final SrsStoreChangeFeed feed = c.read(
+        srsStoreChangeFeedProvider.notifier,
+      );
+      expect(
+        await woke(
+          () => feed.quietly(
+            () async => store.controller.add(local(stats: true)),
+          ),
+        ),
+        <String>{'live', 'push'},
+      );
+      // 收起牌组让牌组树的读者重读了，首页统计并没有：欠它的那次还在。
+      store.controller.add(local(structure: true));
+      expect(await woke(feed.settle), <String>{'stats', 'counts', 'live'});
+      expect(await woke(feed.settle), isEmpty);
+      // 复习页退出：到期数随时间走，计数类的补一次，角标这类只看内容的不动。
+      expect(await woke(() => feed.settle(resurfaced: true)), <String>{
+        'stats',
+        'counts',
+        'any',
+        'live',
+      });
+    });
+
+    test('远程复习的作用域：每个信号都换成作用域自己的一份', () async {
+      final _EventStore remote = _EventStore();
+      final ProviderContainer scope = ProviderContainer(
+        parent: c,
+        overrides: <Override>[
+          ...srsCollectionScopeOverrides(remote),
+          ...srsChangeFeedScopeOverrides(),
+        ],
+      );
+      addTearDown(scope.dispose);
+      for (final ProviderListenable<int> p in signals.values) {
+        scope.listen<int>(p, (int? a, int b) {});
+      }
+      await scope.read(srsCollectionProvider.future);
+      await Future<void>.delayed(Duration.zero);
+      final Map<String, int> before = <String, int>{
+        for (final MapEntry<String, ProviderListenable<int>> e
+            in signals.entries)
+          e.key: scope.read(e.value),
+      };
+      expect(
+        await woke(
+          () => remote.controller.add(
+            const SrsStoreChange.everything(SrsChangeOrigin.local),
+          ),
+        ),
+        isEmpty,
+        reason: '主机的库变了，本机库的列表不重读',
+      );
+      for (final MapEntry<String, ProviderListenable<int>> e
+          in signals.entries) {
+        expect(
+          scope.read(e.value),
+          before[e.key]! +
+              (e.key == 'stats'
+                  ? 2
+                  : e.key == 'counts'
+                  ? 3
+                  : 1),
+          reason: '${e.key}：漏进 srsChangeFeedScopeOverrides 就还读本机库的那份',
+        );
+      }
+    });
+  });
+
+  test('守卫：列表 / 计数只订自己依赖的类别，不订「任何落库」的信号', () {
+    // 订「任何落库」= 每查一次词就重读一遍。例外要在这里写明理由。
+    const Map<String, String> allowed = <String, String>{
+      'lib/src/srs/srs_providers.dart': '定义处与远程复习作用域的覆写',
+      'lib/src/srs/srs_retained_copy.dart': '收尾进度是本机状态，不属于任何一类；一次单行读',
+    };
+    final RegExp any = RegExp(r'\bsrsRevisionProvider\b');
+    // 直接 watch 整个状态 = 任一计数跳都重建，同一个问题。
+    final RegExp whole = RegExp(
+      r'(watch|listen|listenManual)(<[^>]*>)?\(\s*srsStoreChangeFeedProvider\s*[,)]',
+    );
+    final List<String> hits = <String>[];
+    for (final SourceFile e in dartSourcesUnder('lib')) {
+      final String code = maskComments(e.text.replaceAll('\r\n', '\n'));
+      if (whole.hasMatch(code)) hits.add('${e.path}: 订了整个变更流状态');
+      if (any.hasMatch(code) && !allowed.keys.any(e.path.endsWith)) {
+        hits.add('${e.path}: 订了 srsRevisionProvider');
+      }
+    }
+    expect(
+      hits,
+      isEmpty,
+      reason:
+          '按读什么选信号：srsContentRevisionProvider / srsStructureRevisionProvider / '
+          'srsStatsRevisionProvider / srsDeckCountsRevisionProvider（srs_providers.dart）。',
+    );
   });
 
   test('守卫：lib 里没有手动递增修订号的入口，推送只听本机写入那一个信号', () {

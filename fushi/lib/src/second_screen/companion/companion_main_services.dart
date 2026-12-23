@@ -290,12 +290,9 @@ companionBridgeProvider = Provider<CompanionBridge>((Ref ref) {
       unawaited(s.cancel());
     }
   });
+  // 含复习页压着的评分（摘要在复习途中也要跟着走）；查词不改变复习数，不为它重收一遍摘要。
   ref.listen<int>(
-    srsRevisionProvider,
-    (int? _, int _) => bridge.notifyReviewsChanged(),
-  );
-  ref.listen<int>(
-    srsLocalWriteProvider,
+    srsLiveRevisionProvider,
     (int? _, int _) => bridge.notifyReviewsChanged(),
   );
   bool started = false;

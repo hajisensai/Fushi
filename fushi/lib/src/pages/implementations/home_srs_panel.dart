@@ -5,7 +5,7 @@
 /// 再挂今天已做的复习（张数 · 用时 · 正确率，[srsTodayReviewSummaryProvider]，与复习
 /// 统计页「今天」同口径；4mY-bG0T96）。计数直接读牌组列表同一个 provider
 /// （[srsDeckListProvider]）的顶层行之和，口径与牌组列表逐字相同，不另算一套；写操作 /
-/// 制卡 / 同步都经 [srsRevisionProvider] 让它重读。
+/// 制卡 / 同步都经库的变更流（`SrsStoreChangeFeed`）让它重读。
 ///
 /// 计数异步加载：数据回来前挂骨架；格子尺寸由网格决定，首页首帧不等数据库、也不跳布局。
 library;
@@ -50,10 +50,10 @@ final Provider<AsyncValue<SrsDeckListData?>> homeSrsDeckListProvider =
     );
 
 /// 今天已做的复习（[SrsDbStore.todayReviewSummary]，与复习统计页「今天」同口径）；写操作 / 作答 / 同步
-/// 都经 [srsRevisionProvider] 让它重读。没有复习库时为 null。
+/// 都经 [srsStatsRevisionProvider] 让它重读。没有复习库时为 null。
 final FutureProvider<SrsTodayReviewSummary?> srsTodayReviewSummaryProvider =
     FutureProvider<SrsTodayReviewSummary?>((Ref ref) async {
-      ref.watch(srsRevisionProvider);
+      ref.watch(srsStatsRevisionProvider);
       final SrsDbStore? store = await ref.watch(srsStoreProvider.future);
       return store?.todayReviewSummary();
     });
