@@ -465,10 +465,16 @@ Future<SrsRebuildState> srsRebuildState(SrsDbStore store) async {
     SrsKernelOp.identity,
     <String, Object?>{'now': store.now().$1},
   )).map;
-  final Map<String, Object?> s = (await store.sync2Command(
+  final SrsCollectionRef own = (
+    collection: srsReply<String>('identity.collection', id['collection']),
+    dir: srsReply<String>('identity.dir', id['dir']),
+  );
+  final Map<String, Object?> state = (await store.sync2Command(
     SrsKernelOp.collectionRebuildState,
   )).map;
-  return parseContract('collection_rebuild_state', s, (Object? _) {
+  return parseContract('collection_rebuild_state', state, (
+    Map<String, Object?> s,
+  ) {
     List<Map<String, Object?>> rows(String key) => <Map<String, Object?>>[
       for (final Object? r in s[key]! as List<Object?>)
         (r! as Map<Object?, Object?>).cast<String, Object?>(),
@@ -478,7 +484,7 @@ Future<SrsRebuildState> srsRebuildState(SrsDbStore store) async {
     final Object? offer = staging?['offer'];
     return SrsRebuildState(
       profile: store.profileUid,
-      own: (collection: id['collection']! as String, dir: id['dir']! as String),
+      own: own,
       replaced: <String, SrsCollectionRef>{
         for (final Map<String, Object?> r in rows('superseded'))
           r['collection']! as String: (

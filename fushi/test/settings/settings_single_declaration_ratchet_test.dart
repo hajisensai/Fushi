@@ -2,6 +2,7 @@
 
 import 'dart:convert';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -14,8 +15,10 @@ import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_schema.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/settings_destination_body_scan.dart';
 import '../helpers/source_corpus.dart';
+import '../helpers/source_corpus_ast.dart';
 import '../helpers/source_guard.dart';
 import '../helpers/test_platform_services.dart';
 
@@ -378,8 +381,8 @@ class Other {
 
   test('只有动作与任务状态的分组：没有带值的控件', () {
     // 这些分组不声明设置项（没有值可读写、可搜索、可经 CLI 改），只借 AdaptiveSettingsSection 的外观放动作行
-    // 与任务进度，schema 里没有对应的声明可迁。按「只许用这几个组件」核对，不列禁用清单：加进任何带值的行 /
-    // 控件（开关、分段、选择、滑块、输入框……，含以后新增的）都会红，那一项要写进 schema。
+    // 与任务进度，schema 里没有对应的声明可迁。按「只许出现这几个公共组件」核对，不列禁用清单：加进任何带值的
+    // 行 / 控件（开关、分段、选择、滑块、输入框……，含以后新增的）都会红，那一项要写进 schema。
     const Set<String> allowed = <String>{
       'AdaptiveSettingsSection',
       'AdaptiveSettingsRow',
@@ -388,24 +391,26 @@ class Other {
       'FushiIconButton',
       'FushiInlineNotice',
       'FushiLinearProgressIndicator',
+      // 不是组件：图标、动效时长与提示级别的取值。
+      'FushiIcons',
+      'FushiMotion',
+      'FushiNoticeSeverity',
     };
-    final RegExp component = RegExp(
-      r'(?<![A-Za-z0-9_$.])((?:[Aa]daptive|Fushi)[A-Za-z0-9]*)(?:\.[a-z]\w*)?\(',
-    );
     for (final String path in _actionOnlySections) {
-      final SourceFile f = dartSourcesUnder(
+      final CompilationUnit unit = dartSourcesUnder(
         'lib/src',
-      ).firstWhere((SourceFile s) => s.path == 'lib/src/$path');
-      final Set<String> used = <String>{
-        for (final RegExpMatch m in component.allMatches(f.maskedCode)) m[1]!,
-      };
+      ).firstWhere((SourceFile s) => s.path == 'lib/src/$path').unit;
+      final Set<String> shared = <String>{
+        ...identifiersIn(unit),
+        for (final NamedType t in nodesOf<NamedType>(unit)) t.name.lexeme,
+      }.where(_isSharedComponentName).toSet();
       expect(
-        used,
+        shared,
         contains('AdaptiveSettingsSection'),
         reason: '$path 不再手搭分组：从 _actionOnlySections 删掉',
       );
       expect(
-        used.difference(allowed),
+        shared.difference(allowed),
         isEmpty,
         reason: '$path 里有带值的控件或没认过的组件：设置项写进 schema',
       );
@@ -641,6 +646,12 @@ const Set<String> _schemaDerivedSettingsViews = <String>{
   'pages/implementations/combo_editor_page.dart',
   'profile/combo/work_combo_panel.dart',
 };
+
+/// 设计系统公共组件（`utils/components/`、`utils/adaptive/`）的名字：`Adaptive…` / `adaptive…` / `Fushi…`。
+bool _isSharedComponentName(String name) =>
+    name.startsWith('Adaptive') ||
+    name.startsWith('adaptive') ||
+    name.startsWith('Fushi');
 
 /// 只有动作与任务状态、不声明设置项的分组（见上面的测试）。
 const Set<String> _actionOnlySections = <String>{
