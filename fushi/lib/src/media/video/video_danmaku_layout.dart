@@ -119,7 +119,10 @@ class VideoDanmakuLayout {
     final int loIndex = _lowerBoundByStartMs(items, positionMs - maxDurationMs);
     final int hiIndex = _lowerBoundByStartMs(items, positionMs + 1);
     _board.forgetBefore(loIndex);
-    final List<_ActiveItem> active = <_ActiveItem>[];
+    // 切片本身就按出现顺序排好（同时刻按下标），逐条裁决落位即可，不必再收集、排序。
+    final List<VideoDanmakuLayoutEntry> entries = <VideoDanmakuLayoutEntry>[];
+    int activeCount = 0;
+    double measure(String text) => textMetrics.widthOf(text, fontScale);
     for (int i = loIndex; i < hiIndex; i++) {
       final VideoDanmakuItem item = items[i];
       final int elapsed = positionMs - item.startMs;
@@ -127,45 +130,28 @@ class VideoDanmakuLayout {
           ? scrollDuration.inMilliseconds
           : fixedDuration.inMilliseconds;
       if (elapsed < 0 || elapsed > durationMs) continue;
-      active.add(_ActiveItem(index: i, item: item, elapsedMs: elapsed));
-    }
-    if (active.isEmpty) {
-      return const VideoDanmakuLayoutSnapshot(
-        entries: <VideoDanmakuLayoutEntry>[],
-        droppedForDensity: 0,
+      activeCount++;
+      // 行号与宽度在出生那一刻定死并终身不变；密度上限同样在出生那一刻裁决。已经在场
+      // 的弹幕永远续渲染，所以任何一条退场都不会牵动其余弹幕的位置或可见性。
+      final VideoDanmakuPlacement? placement = _board.placementFor(
+        index: i,
+        item: item,
+        measureTextWidth: measure,
+        admitNewborn: entries.length < allowed,
       );
-    }
-    active.sort((_ActiveItem a, _ActiveItem b) {
-      final int byStart = a.item.startMs.compareTo(b.item.startMs);
-      return byStart == 0 ? a.index.compareTo(b.index) : byStart;
-    });
-    final List<VideoDanmakuLayoutEntry> entries = <VideoDanmakuLayoutEntry>[];
-    for (final _ActiveItem activeItem in active) {
+      if (placement == null) continue;
       // 实测渲染宽度（非估算）：progress 走到 1 的同一刻弹幕离开活动集，宽度算少了
       // 就会在文本右半截还可见时被整条抹掉。
-      final double width = textMetrics.widthOf(activeItem.item.text, fontScale);
+      final double width = placement.textWidth;
       // 弹幕真正占的地盘是「文本框 + 两侧阴影」。位移几何与行占用都按这个实际尺寸
       // 算，退场才发生在屏幕之外（否则文本框刚压线出屏时，屏幕左缘还挂着一道阴影
       // 残影跟着被抹掉），同一行的前后两条也才真的不叠边。
       final double occupiedWidth = width + 2 * kVideoDanmakuShadowOverflow;
-      // 行号在出生那一刻定死并终身不变；密度上限同样在出生那一刻裁决。已经在场的
-      // 弹幕永远续渲染，所以任何一条退场都不会牵动其余弹幕的位置或可见性。
-      final int? row = _board.rowFor(
-        index: activeItem.index,
-        item: activeItem.item,
-        width: occupiedWidth,
-        admitNewborn: entries.length < allowed,
-      );
-      if (row == null) continue;
-      final double progress = _progressFor(
-        activeItem,
-        scrollDuration,
-        fixedDuration,
-      );
+      final double progress = (elapsed / durationMs).clamp(0.0, 1.0).toDouble();
       // 滚动行程 = 视口宽 + 占地宽；`+ kVideoDanmakuShadowOverflow` 把坐标从「阴影框
       // 左边缘」换算回「文本框左边缘」。progress=1 时文本右边缘停在 -阴影溢出 处，
       // 连同阴影一起走完全屏，下一帧离开活动集才不会在画面里被抹掉。
-      final double x = switch (activeItem.item.mode) {
+      final double x = switch (item.mode) {
         VideoDanmakuMode.scroll =>
           viewportSize.width -
               (viewportSize.width + occupiedWidth) * progress +
@@ -175,30 +161,19 @@ class VideoDanmakuLayout {
       };
       entries.add(
         VideoDanmakuLayoutEntry(
-          index: activeItem.index,
-          item: activeItem.item,
-          lane: row,
-          position: Offset(x, row * laneHeight),
+          index: i,
+          item: item,
+          lane: placement.row,
+          position: Offset(x, placement.row * laneHeight),
           width: width,
-          opacity: _opacityFor(activeItem.item.mode, progress),
+          opacity: _opacityFor(item.mode, progress),
         ),
       );
     }
     return VideoDanmakuLayoutSnapshot(
       entries: entries,
-      droppedForDensity: active.length - entries.length,
+      droppedForDensity: activeCount - entries.length,
     );
-  }
-
-  static double _progressFor(
-    _ActiveItem activeItem,
-    Duration scrollDuration,
-    Duration fixedDuration,
-  ) {
-    final int durationMs = activeItem.item.mode == VideoDanmakuMode.scroll
-        ? scrollDuration.inMilliseconds
-        : fixedDuration.inMilliseconds;
-    return (activeItem.elapsedMs / durationMs).clamp(0.0, 1.0).toDouble();
   }
 
   /// 末段淡出**只属于固定弹幕**（top/bottom）：它们不移动，不淡出就是凭空消失。
@@ -228,16 +203,4 @@ class VideoDanmakuLayout {
     }
     return lo;
   }
-}
-
-class _ActiveItem {
-  const _ActiveItem({
-    required this.index,
-    required this.item,
-    required this.elapsedMs,
-  });
-
-  final int index;
-  final VideoDanmakuItem item;
-  final int elapsedMs;
 }

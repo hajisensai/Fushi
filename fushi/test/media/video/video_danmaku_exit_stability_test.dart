@@ -20,6 +20,17 @@ class _Placement {
   final double dy;
 }
 
+/// 数每条文本被量过几次。
+class _CountingMetrics extends VideoDanmakuTextMetrics {
+  int calls = 0;
+
+  @override
+  double widthOf(String text, double fontScale) {
+    calls++;
+    return super.widthOf(text, fontScale);
+  }
+}
+
 void main() {
   // layout 用 TextPainter 实测文本宽高，需要测试 binding 提供字体集合。
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -129,6 +140,37 @@ void main() {
       );
     });
   });
+
+  test(
+    'width is measured once per admitted comment, never for dropped ones',
+    () {
+      // 热门片段：8 秒窗口里上千条互不相同的弹幕，密度上限只放 20 条。修前每帧对窗口里
+      // 每一条都问宽度，不同文本超过测量缓存容量时每帧重排上千条文本（实测 57 ms / 帧）。
+      final List<VideoDanmakuItem> items = <VideoDanmakuItem>[
+        for (int i = 0; i < 2000; i++) _item(i * 6, 'コメント$i'),
+      ];
+      final _CountingMetrics metrics = _CountingMetrics();
+      final VideoDanmakuLayout layout = VideoDanmakuLayout();
+      final Set<int> everShown = <int>{};
+      for (int positionMs = 6000; positionMs <= 11000; positionMs += 16) {
+        everShown.addAll(
+          layout
+              .layout(
+                items: items,
+                positionMs: positionMs,
+                viewportSize: viewport,
+                maxActive: 20,
+                maxLanes: 4,
+                metrics: metrics,
+              )
+              .entries
+              .map((VideoDanmakuLayoutEntry e) => e.index),
+        );
+      }
+      expect(everShown.length, greaterThanOrEqualTo(20));
+      expect(metrics.calls, everShown.length);
+    },
+  );
 
   group('弹幕退场发生在屏幕之外（BUG-1607）', () {
     test('the last rendered frame puts text and its shadow past the edge', () {

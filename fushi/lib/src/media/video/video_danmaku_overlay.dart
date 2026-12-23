@@ -76,9 +76,16 @@ class _VideoDanmakuOverlayState extends State<VideoDanmakuOverlay>
   List<VideoDanmakuItem>? _textsItems;
   double? _textsFontScale;
 
+  /// 此刻在场弹幕的落位，[_DanmakuFlowDelegate] 按它摆放。
+  final _DanmakuFrame _frame = _DanmakuFrame();
+
+  /// 最近一次布局拿到的弹幕层尺寸；null = 还没布局过。
+  Size? _viewport;
+
   @override
   void initState() {
     super.initState();
+    _ticker.addListener(_onTick);
     _syncTicker();
   }
 
@@ -91,7 +98,38 @@ class _VideoDanmakuOverlayState extends State<VideoDanmakuOverlay>
   @override
   void dispose() {
     _ticker.dispose();
+    _frame.dispose();
     super.dispose();
+  }
+
+  /// 逐帧推进：在场的还是同一批弹幕时只挪位置（重放图层，不重建、不重排任何组件）；
+  /// 有弹幕出生 / 退场时才重建子节点列表。
+  void _onTick() {
+    final Size? viewport = _viewport;
+    if (viewport == null) return;
+    final List<VideoDanmakuLayoutEntry> next = _layoutEntries(viewport);
+    if (_frame.hasSameDanmaku(next)) {
+      _frame.move(next);
+    } else {
+      setState(() {});
+    }
+  }
+
+  List<VideoDanmakuLayoutEntry> _layoutEntries(Size viewport) {
+    final VideoDanmakuStyle style = widget.style;
+    return _layout
+        .layout(
+          items: widget.items,
+          positionMs: _smoothPositionMs(),
+          viewportSize: viewport,
+          maxActive: widget.maxActive,
+          maxLanes: widget.maxLanes,
+          scrollDuration: style.scrollDuration,
+          fixedDuration: style.fixedDuration,
+          fontScale: style.fontScale,
+          areaFraction: style.areaFraction,
+        )
+        .entries;
   }
 
   void _syncTicker() {
@@ -203,31 +241,18 @@ class _VideoDanmakuOverlayState extends State<VideoDanmakuOverlay>
       // 整层自成重绘边界：弹幕每帧都在动，不能连带同一画面上的控制条、遮布、字幕等
       // 兄弟节点每帧一起重录（BUG-4852）。
       child: RepaintBoundary(
-        child: AnimatedBuilder(
-          animation: _ticker,
-          builder: (BuildContext context, _) {
-            return LayoutBuilder(
-              builder: (BuildContext context, BoxConstraints constraints) {
-                final VideoDanmakuLayoutSnapshot snapshot = _layout.layout(
-                  items: widget.items,
-                  positionMs: _smoothPositionMs(),
-                  viewportSize: constraints.biggest,
-                  maxActive: widget.maxActive,
-                  maxLanes: widget.maxLanes,
-                  scrollDuration: style.scrollDuration,
-                  fixedDuration: style.fixedDuration,
-                  fontScale: style.fontScale,
-                  areaFraction: style.areaFraction,
-                );
-                if (snapshot.entries.isEmpty) {
-                  _texts.clear();
-                  return const SizedBox.expand();
-                }
-                return Stack(
-                  clipBehavior: Clip.hardEdge,
-                  children: _buildEntries(snapshot.entries, style),
-                );
-              },
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            _viewport = constraints.biggest;
+            final List<VideoDanmakuLayoutEntry> entries = _layoutEntries(
+              constraints.biggest,
+            );
+            // 正在布局：直接换数据，不通知（下面的 Flow 随布局必然重绘）。
+            _frame.replace(entries);
+            // 子节点自带重绘边界（[_buildEntries]），不用 Flow 再包一层。
+            return Flow.unwrapped(
+              delegate: _DanmakuFlowDelegate(_frame, opacity: style.opacity),
+              children: _buildEntries(entries, style),
             );
           },
         ),
@@ -235,9 +260,8 @@ class _VideoDanmakuOverlayState extends State<VideoDanmakuOverlay>
     );
   }
 
-  /// 每条弹幕：位置与透明度每帧变，留在边界**外**；文本自成重绘边界，录好的 picture
-  /// 从出生到退场原样复用，每帧只换图层偏移。（`RenderOpacity` 在可见时本身也是重绘
-  /// 边界，这里显式包一层，让这条性质不依赖透明度取值。）
+  /// 在场弹幕的文本子树：每条自成重绘边界，录好的 picture 从出生到退场原样复用；位置
+  /// 与透明度每帧变，由 [_DanmakuFlowDelegate] 在绘制时给出，不经组件树。
   ///
   /// 文本 picture 重录的代价不只是 Dart 侧 paint：引擎每次 paint 段落都新建
   /// TextFrame，Impeller 的模糊文字（阴影）缓存以 TextFrame 为键，重录就意味着这条
@@ -261,23 +285,13 @@ class _VideoDanmakuOverlayState extends State<VideoDanmakuOverlay>
     for (final VideoDanmakuLayoutEntry entry in entries) {
       live.add(entry.index);
       children.add(
-        Positioned(
-          key: ValueKey<int>(entry.index),
-          left: entry.position.dx,
-          top: entry.position.dy,
-          child: Opacity(
-            opacity: (entry.opacity * style.opacity).clamp(0.0, 1.0).toDouble(),
-            // 同一条弹幕复用同一个 widget 实例：element 见到同一实例直接跳过整棵
-            // 文本子树的重建与比较。
-            child: _texts.putIfAbsent(
-              entry.index,
-              () => RepaintBoundary(
-                child: _DanmakuText(
-                  item: entry.item,
-                  fontScale: style.fontScale,
-                ),
-              ),
-            ),
+        // 同一条弹幕复用同一个 widget 实例：element 见到同一实例直接跳过整棵文本
+        // 子树的重建与比较。
+        _texts.putIfAbsent(
+          entry.index,
+          () => RepaintBoundary(
+            key: ValueKey<int>(entry.index),
+            child: _DanmakuText(item: entry.item, fontScale: style.fontScale),
           ),
         ),
       );
@@ -285,6 +299,70 @@ class _VideoDanmakuOverlayState extends State<VideoDanmakuOverlay>
     _texts.removeWhere((int index, Widget _) => !live.contains(index));
     return children;
   }
+}
+
+/// 在场弹幕此刻的落位；[move] 通知绘制方重放图层。
+class _DanmakuFrame extends ChangeNotifier {
+  List<VideoDanmakuLayoutEntry> get entries => _entries;
+  List<VideoDanmakuLayoutEntry> _entries = const <VideoDanmakuLayoutEntry>[];
+
+  /// 在场的是不是同一批弹幕（同一份 items 内下标即身份，且恒升序）。
+  bool hasSameDanmaku(List<VideoDanmakuLayoutEntry> next) {
+    if (next.length != _entries.length) return false;
+    for (int i = 0; i < next.length; i++) {
+      if (next[i].index != _entries[i].index) return false;
+    }
+    return true;
+  }
+
+  void replace(List<VideoDanmakuLayoutEntry> next) => _entries = next;
+
+  void move(List<VideoDanmakuLayoutEntry> next) {
+    for (int i = 0; i < next.length; i++) {
+      if (next[i].position != _entries[i].position ||
+          next[i].opacity != _entries[i].opacity) {
+        _entries = next;
+        notifyListeners();
+        return;
+      }
+    }
+  }
+}
+
+/// 第 i 个子节点摆在 [_DanmakuFrame.entries] 第 i 条的位置。位置与透明度只在绘制时用，
+/// 弹幕滚动的一帧因此只重放图层，不重建组件、不重新布局。
+class _DanmakuFlowDelegate extends FlowDelegate {
+  _DanmakuFlowDelegate(this._frame, {required this.opacity})
+    : super(repaint: _frame);
+
+  final _DanmakuFrame _frame;
+  final double opacity;
+
+  /// 弹幕按自然宽度排版（可以比视口宽、可以整条在视口外）。
+  @override
+  BoxConstraints getConstraintsForChild(int i, BoxConstraints constraints) =>
+      const BoxConstraints();
+
+  @override
+  void paintChildren(FlowPaintingContext context) {
+    final List<VideoDanmakuLayoutEntry> entries = _frame.entries;
+    for (int i = 0; i < context.childCount; i++) {
+      final VideoDanmakuLayoutEntry entry = entries[i];
+      context.paintChild(
+        i,
+        transform: Matrix4.translationValues(
+          entry.position.dx,
+          entry.position.dy,
+          0,
+        ),
+        opacity: (entry.opacity * opacity).clamp(0.0, 1.0).toDouble(),
+      );
+    }
+  }
+
+  /// 只在 overlay 重建时问到：那次构建已经换了 [_DanmakuFrame.entries]（不通知），一律重绘。
+  @override
+  bool shouldRepaint(_DanmakuFlowDelegate oldDelegate) => true;
 }
 
 class _DanmakuText extends StatelessWidget {
