@@ -56,7 +56,8 @@ Future<VideoMetadataWork?> loadVideoMetadataWork(
     db,
     <VideoMetadataWorkRow>[row],
   )).single;
-  if (load.damaged case final StateError error) throw error;
+  final StateError? damaged = load.damaged;
+  if (damaged != null) throw damaged;
   return load.work;
 }
 

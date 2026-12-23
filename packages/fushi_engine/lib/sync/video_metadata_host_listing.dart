@@ -52,7 +52,7 @@ Future<VideoMetadataEntries> videoMetadataEntriesOf(
         if (keys.containsKey(row.id)) row,
     ],
   )) {
-    if (load.damaged case final StateError error) damaged.add(error);
+    damaged.addAll(<StateError>[?load.damaged]);
     if (load.work case final VideoMetadataWork work) {
       entries.add(
         VideoMetadataWorkEntry(

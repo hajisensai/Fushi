@@ -34,7 +34,6 @@ import 'package:fushi_audio/fushi_audio_core.dart' show AudioCue;
 import 'package:fushi_core/fushi_core.dart'
     show
         FushiDatabase,
-        MediaCollectionItemRow,
         MediaCollectionRow,
         MediaKind,
         StoredSubtitleSource,

@@ -231,9 +231,7 @@ import 'package:fushi/src/shortcuts/text_field_key_ownership.dart'
 import 'package:fushi_core/fushi_core.dart'
     show
         FushiDatabase,
-        MediaCollectionItemRow,
         MediaCollectionRow,
-        MediaKind,
         MediaSourceRow,
         SourceContentMode,
         SourceLibraryKind,

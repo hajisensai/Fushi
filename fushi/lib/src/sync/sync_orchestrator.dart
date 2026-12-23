@@ -2012,34 +2012,31 @@ class SyncOrchestrator {
     // tags 稳健档：清单条目累积「知识的并集」——本地标签 LWW 时钟与既有条目（他端
     // 已发布）取 max 并集，使单一共享清单文件不因后写覆盖丢掉他端标签知识；下载端按
     // max(add) vs max(removed) 逐名解析。删除靠墓碑跨端传播、防复活。
-    // 两张表在全部上传结束后各读一次：上传可能持续很久，此刻读到的才是要发布的。
+    // 两张表在全部上传结束后各读一次：上传可能持续很久，此刻读到的才是要发布的。读不出
+    // = 清单发布不了，是整段失败，直接抛给阶段执行器（不写冷却戳，下一轮就重试）。
     if (present.isNotEmpty) {
-      try {
-        final Map<String, Map<String, int>> addedAt = await _db
-            .allVideoTagAddedAtByName();
-        final Map<String, Map<String, int>> tombstones = await _db
-            .allTagTombstonesByName(MediaKind.video);
-        for (final RemoteVideoManifestEntry e in present) {
-          final RemoteVideoManifestEntry? prior = byUid[e.uid];
-          byUid[e.uid] = RemoteVideoManifestEntry(
-            uid: e.uid,
-            title: e.title,
-            videoAsset: e.videoAsset,
-            sizeBytes: e.sizeBytes,
-            importedAtMs: e.importedAtMs,
-            coverAsset: e.coverAsset,
-            tagsAddedAt: _unionMaxIntMap(
-              addedAt[e.uid] ?? const <String, int>{},
-              prior?.tagsAddedAt ?? const <String, int>{},
-            ),
-            tagTombstones: _unionMaxIntMap(
-              tombstones[e.uid] ?? const <String, int>{},
-              prior?.tagTombstones ?? const <String, int>{},
-            ),
-          );
-        }
-      } catch (e) {
-        _noteDimensionError(report, 'video tags', e);
+      final Map<String, Map<String, int>> addedAt = await _db
+          .allVideoTagAddedAtByName();
+      final Map<String, Map<String, int>> tombstones = await _db
+          .allTagTombstonesByName(MediaKind.video);
+      for (final RemoteVideoManifestEntry e in present) {
+        final RemoteVideoManifestEntry? prior = byUid[e.uid];
+        byUid[e.uid] = RemoteVideoManifestEntry(
+          uid: e.uid,
+          title: e.title,
+          videoAsset: e.videoAsset,
+          sizeBytes: e.sizeBytes,
+          importedAtMs: e.importedAtMs,
+          coverAsset: e.coverAsset,
+          tagsAddedAt: _unionMaxIntMap(
+            addedAt[e.uid] ?? const <String, int>{},
+            prior?.tagsAddedAt ?? const <String, int>{},
+          ),
+          tagTombstones: _unionMaxIntMap(
+            tombstones[e.uid] ?? const <String, int>{},
+            prior?.tagTombstones ?? const <String, int>{},
+          ),
+        );
       }
     }
 
