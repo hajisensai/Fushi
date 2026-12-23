@@ -13,40 +13,7 @@
 // 由同名 .dart wrapper 通过 Process.run('node', ...) 驱动（无 node 时 skip）。
 
 const assert = require('node:assert');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
-
-const popupSrc = fs.readFileSync(
-  path.resolve(__dirname, '..', '..', 'assets', 'popup', 'popup.js'), 'utf8');
-
-function extract(pattern, what) {
-  const m = popupSrc.match(pattern);
-  assert.ok(m, `popup.js 里找不到 ${what}`);
-  return m[0];
-}
-
-const childFn = extract(
-  /function entryHeaderChildByClass\(parent, className\) \{[\s\S]*?\n\}/,
-  'entryHeaderChildByClass');
-const sectionWidthFn = extract(
-  /function metaSectionRowWidth\(section\) \{[\s\S]*?\n\}/,
-  'metaSectionRowWidth');
-const measureFn = extract(
-  /function measureEntryHeaderMetaStacked\(header\) \{[\s\S]*?\n\}/,
-  'measureEntryHeaderMetaStacked');
-const batchFn = extract(
-  /function updateEntryHeaderMetaLayouts\(headers\) \{[\s\S]*?\n\}/,
-  'updateEntryHeaderMetaLayouts');
-const updateFn = extract(
-  /function updateEntryHeaderMetaLayout\(header\) \{[\s\S]*?\n\}/,
-  'updateEntryHeaderMetaLayout');
-const flushFn = extract(
-  /function flushEntryHeaderMetaLayout\(\) \{[\s\S]*?\n\}/,
-  'flushEntryHeaderMetaLayout');
-const observeFn = extract(
-  /function observeEntryHeaderMetaLayout\(header\) \{[\s\S]*?\n\}/,
-  'observeEntryHeaderMetaLayout');
+const { loadPopup } = require('../pages/_popup_dom_host.js');
 
 class FakeClassList {
   constructor(names) { this._set = new Set(names); }
@@ -82,11 +49,11 @@ class FakeEl {
   }
 }
 
-const context = {
-  getComputedStyle: (e) => e.style,
-};
-vm.createContext(context);
-vm.runInContext(`${childFn}\n${sectionWidthFn}\n${measureFn}\n${batchFn}\n${updateFn}\nthis.update = updateEntryHeaderMetaLayout;\nthis.updateAll = updateEntryHeaderMetaLayouts;`, context);
+const host = loadPopup({
+  globals: { getComputedStyle: (e) => e.style },
+  exports: 'update: updateEntryHeaderMetaLayout, updateAll: updateEntryHeaderMetaLayouts, createEntryHeader',
+});
+const context = host.window.__test;
 
 // M3E 词头：行 gap 12、左簇 gap 12、元数据列 16px → 14em = 224。
 function buildHeader({ row, headword, buttons }) {
@@ -205,9 +172,7 @@ assert.deepStrictEqual(bareStates, [false, false, false, false, false, false],
 // 上面那条只是兜底；根治是词头一律套 .expression-scroll（滚动容器的 scrollWidth 恒为
 // 完整单行宽，挂不挂类都一样），同时让左簇 min-content 下限（BUG-3320「词头不被挤压」）
 // 对多段注音 / 无注音词头也成立。
-const headerFn = extract(
-  /function createEntryHeader\(entry, idx\) \{[\s\S]*?\n\}/,
-  'createEntryHeader');
+const headerFn = String(context.createEntryHeader);
 assert.ok(!/needsScroll/.test(headerFn),
   'createEntryHeader 不能再按 needsScroll 决定是否套 .expression-scroll');
 assert.ok(/const expressionScroll = el\('div', \{ className: 'expression-scroll' \}\);\s*expressionScroll\.appendChild\(expressionSpan\);\s*headerMain\.appendChild\(expressionScroll\);/
@@ -246,20 +211,18 @@ assert.ok(/const expressionScroll = el\('div', \{ className: 'expression-scroll'
 {
   const rafQueue = [];
   let observerCallback = null;
-  const roContext = {
-    getComputedStyle: (e) => e.style,
-    requestAnimationFrame: (fn) => { rafQueue.push(fn); return rafQueue.length; },
-    ResizeObserver: class {
-      constructor(cb) { observerCallback = cb; }
-      observe() {}
+  const roHost = loadPopup({
+    globals: {
+      getComputedStyle: (e) => e.style,
+      requestAnimationFrame: (fn) => { rafQueue.push(fn); return rafQueue.length; },
+      ResizeObserver: class {
+        constructor(cb) { observerCallback = cb; }
+        observe() {}
+      },
     },
-  };
-  vm.createContext(roContext);
-  vm.runInContext(
-    'var __fushiHeaderMetaObserver = null;\nvar __fushiHeaderMetaDirty = new Set();\n'
-    + 'var __fushiHeaderMetaRaf = 0;\n'
-    + `${childFn}\n${measureFn}\n${batchFn}\n${updateFn}\n${flushFn}\n${observeFn}\n`
-    + 'this.observe = observeEntryHeaderMetaLayout;', roContext);
+    exports: 'observe: observeEntryHeaderMetaLayout',
+  });
+  const roContext = roHost.window.__test;
   const a = buildHeader({ row: 360, headword: 168, buttons: 176 });
   const b = buildHeader({ row: 360, headword: 168, buttons: 176 });
   roContext.observe(a);

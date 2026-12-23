@@ -1,7 +1,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const vm = require('vm');
+const { loadDictMedia } = require('../../pages/_popup_dom_host.js');
 
 // 查词弹窗性能：`constructDictCss` 的调用点是 createGlossarySection，即「每条词条的
 // 每个词典块」各调一次。N 条词条 × M 本词典 = N×M 次对同一本词典那份（Yomitan 词典
@@ -27,12 +27,7 @@ const DICT_MEDIA_PATHS = [
 ];
 
 function load(dictMediaPath) {
-  const context = { console, window: {} };
-  context.globalThis = context;
-  vm.runInNewContext(fs.readFileSync(dictMediaPath, 'utf8'), context, {
-    filename: dictMediaPath,
-  });
-  return context;
+  return loadDictMedia({ filePath: dictMediaPath });
 }
 
 for (const dictMediaPath of DICT_MEDIA_PATHS) {

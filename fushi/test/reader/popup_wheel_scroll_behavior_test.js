@@ -17,71 +17,53 @@
 // latches to its device class so a large mid-fling touchpad frame is not mis-tamed.
 
 const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
+const { loadPopup: loadPopupHost } = require('../pages/_popup_dom_host.js');
 const { installEventBridge } = require('../helpers/webview_event_bridge_fake.js');
-
-const popupPath = path.resolve(__dirname, '../../assets/popup/popup.js');
-const popupSrc = fs.readFileSync(popupPath, 'utf8');
 
 // A controllable monotonic clock so the idle-reset branch is deterministic.
 let clockMs = 1000;
 
-function makeContext() {
-  const listeners = {};
-  const documentElement = { style: { zoom: '1' } };
-  const body = { nodeType: 1, style: {}, scrollHeight: 1000000, clientHeight: 400, scrollTop: 0 };
+function loadPopup() {
   let scrollY = 0;
   // BUG-2834: 粗滚轮一格走 rAF 缓动——帧回调排队，由 flush() 逐帧推进。
   const frames = [];
   let frameSeq = 0;
-  const noopEl = () => ({
-    tagName: 'DIV', nodeType: 1, style: {}, dataset: {}, children: [],
-    classList: { add() {}, remove() {}, contains() { return false; } },
-    appendChild() {}, append() {}, addEventListener() {}, setAttribute() {},
-    querySelector() { return null; },
-  });
-  const win = {
-    devicePixelRatio: 1, innerWidth: 360, innerHeight: 640,
-    scrollBy(opts) { scrollY += (opts && typeof opts.top === 'number') ? opts.top : 0; },
-    get scrollY() { return scrollY; },
-    getSelection() { return { toString() { return ''; }, removeAllRanges() {} }; },
-    getComputedStyle() { return { overflowY: 'visible', fontSize: '15px' }; },
-    flutter_inappwebview: { callHandler() { return Promise.resolve(true); } },
-  };
-  installEventBridge(win);
-  const document = {
-    body, documentElement,
-    addEventListener(type, handler) { (listeners[type] = listeners[type] || []).push(handler); },
-    createElement() { return noopEl(); },
-    createTextNode(t) { return { nodeType: 3, textContent: String(t) }; },
-    createRange() { return { setStart() {}, setEnd() {} }; },
-    caretRangeFromPoint() { return null; },
-    querySelector() { return null; },
-    getElementById() { return null; },
-  };
-  const context = {
-    console, document, window: win,
-    performance: { now() { return clockMs; } },
-    getComputedStyle() { return { overflowY: 'visible', fontSize: '15px' }; },
-    setTimeout() { return 0; }, clearTimeout() {},
-    requestAnimationFrame(cb) { frameSeq += 1; frames.push([frameSeq, cb]); return frameSeq; },
-    cancelAnimationFrame(id) {
-      const i = frames.findIndex((f) => f[0] === id);
-      if (i >= 0) frames.splice(i, 1);
+  const context = loadPopupHost({
+    window: {
+      devicePixelRatio: 1, innerWidth: 360, innerHeight: 640,
+      scrollBy(opts) { scrollY += (opts && typeof opts.top === 'number') ? opts.top : 0; },
+      getSelection() { return { toString() { return ''; }, removeAllRanges() {} }; },
+      getComputedStyle() { return { overflowY: 'visible', fontSize: '15px' }; },
+      flutter_inappwebview: { callHandler() { return Promise.resolve(true); } },
     },
-    // ELEMENT_NODE 不能少：缺了它，生产代码里
-    // `nodeType !== Node.ELEMENT_NODE` 会恒真 → 遍历静默返回空，不抛错。
-    Node: { TEXT_NODE: 3, ELEMENT_NODE: 1 },
-    Image: class { addEventListener() {} set src(_v) {} },
-    event: null,
-  };
-  context.globalThis = context;
-  win.window = win;
-  context.__listeners = listeners;
-  context.__win = win;
-  context.__setZoom = (z) => { documentElement.style.zoom = String(z); };
+    globals: {
+      performance: { now() { return clockMs; } },
+      getComputedStyle() { return { overflowY: 'visible', fontSize: '15px' }; },
+      setTimeout() { return 0; },
+      clearTimeout() {},
+      requestAnimationFrame(cb) { frameSeq += 1; frames.push([frameSeq, cb]); return frameSeq; },
+      cancelAnimationFrame(id) {
+        const i = frames.findIndex((f) => f[0] === id);
+        if (i >= 0) frames.splice(i, 1);
+      },
+      Image: class { addEventListener() {} set src(_v) {} },
+      event: null,
+    },
+    beforeRun(sb) {
+      Object.defineProperty(sb.window, 'scrollY', { get: () => scrollY, configurable: true });
+      sb.window.window = sb.window;
+      installEventBridge(sb.window);
+      sb.document.documentElement.style.zoom = '1';
+      sb.document.body.scrollHeight = 1000000;
+      sb.document.body.clientHeight = 400;
+      sb.document.body.scrollTop = 0;
+      sb.document.createRange = () => ({ setStart() {}, setEnd() {} });
+      sb.document.caretRangeFromPoint = () => null;
+    },
+  });
+  context.__listeners = context.document.listeners;
+  context.__win = context.window;
+  context.__setZoom = (z) => { context.document.documentElement.style.zoom = String(z); };
   context.__setScrollY = (y) => { scrollY = y; };
   context.__pendingFrames = () => frames.length;
   // 跑 n 帧（缺省跑到队列空）；返回实际跑了几帧。
@@ -95,12 +77,6 @@ function makeContext() {
     }
     return ran;
   };
-  return context;
-}
-
-function loadPopup() {
-  const context = makeContext();
-  vm.runInNewContext(popupSrc, context, { filename: popupPath });
   assert.ok(context.__listeners.wheel && context.__listeners.wheel.length,
     'popup.js must register a document wheel listener');
   return context;
