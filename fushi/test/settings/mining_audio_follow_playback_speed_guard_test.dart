@@ -94,9 +94,9 @@ void main() {
       expect(src, readsPrefs('miningAudioFollowPlaybackSpeed'));
       expect(
         src,
-        contains('? _audiobook.controller?.speed'),
+        contains('? _audiobook.controller?.actualSpeed'),
         reason:
-            '读的必须是控制器当前实时倍速（用户刚拨的倍速就是这次制卡的倍速），'
+            '读的必须是播放器此刻实际的速度（原速重听时听到的就是 1×，卡片跟着 1×），'
             '不是落库偏好',
       );
       expect(src, contains('tempo: sentenceAudioTempo,'));

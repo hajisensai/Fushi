@@ -91,6 +91,8 @@
   "audiobook_play_from_selection_no_cue": "この文に対応する音声がありません",
   "audiobook_reference_original": "元のファイルを参照",
   "audiobook_reference_original_desc": "音声をそのままの場所に保持し、元のパスから再生します。ファイルが移動または削除されると本が壊れます。",
+  "audiobook_relisten_normal_speed": "戻ったときは等速で聞き直す",
+  "audiobook_relisten_normal_speed_hint": "1×より速く再生中に少し前へ戻ると、元の位置に追いつくまで1×で再生し、その後は元の速度に戻ります",
   "audiobook_relocate": "ファイルを移動",
   "audiobook_relocate_count_changed_message": "この本の音声ファイルは ${expected} 個でしたが、${picked} 個選ばれました。字幕はファイルを順につないだ時間で並ぶため、結合・分割後の合計時間が同じ場合のみ一致します",
   "audiobook_relocate_count_changed_title": "ファイル数が変わりますが続けますか？",

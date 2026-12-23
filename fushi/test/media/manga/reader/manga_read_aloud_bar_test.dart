@@ -109,7 +109,7 @@ class _AudioPlayer extends ChangeNotifier implements MangaAudioPlayerPort {
   final List<int> seeks = <int>[];
 
   @override
-  Future<void> seekMs(int ms) async {
+  Future<void> seekMs(int ms, {required bool automatic}) async {
     seeks.add(ms);
     pos = ms;
     notifyListeners();

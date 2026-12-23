@@ -91,6 +91,8 @@
   "audiobook_play_from_selection_no_cue": "No audio for this sentence",
   "audiobook_reference_original": "Reference original files",
   "audiobook_reference_original_desc": "Keep audio where it is and play from its original path; the book breaks if the file is moved or deleted.",
+  "audiobook_relisten_normal_speed": "Normal speed when jumping back",
+  "audiobook_relisten_normal_speed_hint": "When playing faster than 1×, jumping back a short way plays at 1× until you reach where you were, then your speed returns",
   "audiobook_relocate": "Relocate file",
   "audiobook_relocate_count_changed_message": "This book had ${expected} audio files and you picked ${picked}. Subtitles run across the files back to back, so they only stay in sync if the merged or split files add up to the same length",
   "audiobook_relocate_count_changed_title": "Use a different number of files?",

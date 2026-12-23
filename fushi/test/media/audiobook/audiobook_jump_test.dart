@@ -16,6 +16,7 @@ class _JumpController extends AudiobookPlayerController {
   Future<void> seekGlobalMs(
     int globalMs, {
     JumpSource jumpSource = JumpSource.progressBar,
+    bool automatic = false,
   }) async {
     expect(jumpSource, JumpSource.positionJump);
     timeMs = globalMs;
@@ -27,6 +28,7 @@ class _JumpController extends AudiobookPlayerController {
     bool callerPositionsReader = false,
     bool revealReader = false,
     JumpSource jumpSource = JumpSource.cue,
+    bool automatic = false,
   }) async {
     target = cue;
     reveal = revealReader;

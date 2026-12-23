@@ -3,13 +3,17 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/ops/ctl_online_routes.dart'
+    show ctlAudiobookPlaybackJson;
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_routes.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 
+import '../helpers/fake_just_audio.dart';
 import '../helpers/memory_prefs.dart';
 
 /// 在线源 / 下载域撤销往返（spec §11）：真实描述 + 真实目录装配，路由 handler 换成
@@ -109,6 +113,13 @@ class _World {
     'positionMs': 10000,
     'speed': 1.0,
   };
+
+  /// 非空时播放遥控的是这台真控制器，快照走生产的 wire 映射。
+  AudiobookPlayerController? audiobook;
+
+  Map<String, Object?> _audiobookSnapshot(AudiobookPlayerController c) =>
+      ctlAudiobookPlaybackJson(c, bookKey: 'book', title: 'Book');
+
   int _nextJob = 0;
   final List<String> deletedBooks = <String>[];
   final Map<String, Object?> novelTask = <String, Object?>{
@@ -330,7 +341,8 @@ class _World {
       task['status'] = 'running';
       return task;
     },
-    'GET /api/admin/playback': (CtlCall c) async => playback,
+    'GET /api/admin/playback': (CtlCall c) async =>
+        audiobook == null ? playback : _audiobookSnapshot(audiobook!),
     'POST /api/admin/playback/seek': (CtlCall c) async {
       final num seconds = c.body['seconds']! as num;
       final int ms = (seconds * 1000).round();
@@ -355,6 +367,11 @@ class _World {
       return playback;
     },
     'POST /api/admin/playback/rate': (CtlCall c) async {
+      final AudiobookPlayerController? player = audiobook;
+      if (player != null) {
+        await player.setSpeed((c.body['rate']! as num).toDouble());
+        return _audiobookSnapshot(player);
+      }
       playback = <String, Object?>{...playback, 'speed': c.body['rate']};
       return playback;
     },
@@ -1024,6 +1041,37 @@ void main() {
         OpUndoStatus.superseded,
       );
       expect(world.playback['speed'], 2.0);
+    });
+
+    test('有声书重听的临时 1× 不进倍速撤销：恢复 / 判取代都按用户选定的倍速', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final AudiobookPlayerController c = await loadFakeAudiobookController(
+        initialPositionMs: 60000,
+      );
+      addTearDown(c.dispose);
+      c.relistenAtNormalSpeed = () => true;
+      await c.setSpeed(1.95);
+      final List<double> persisted = <double>[];
+      c.onSpeedPersist = (double v) async => persisted.add(v);
+      world.audiobook = c;
+
+      // 重听中调速，再撤销：回到 1.95×，不是 1×。
+      await c.seekGlobalMs(50000);
+      expect(c.actualSpeed, 1.0);
+      OpUndoRecord r = await run('playback.rate', <String, Object?>{
+        'rate': 1.5,
+      });
+      expect((await revert('playback.rate', r)).status, OpUndoStatus.done);
+      expect(c.selectedSpeed, 1.95);
+      expect(persisted, <double>[1.5, 1.95]);
+
+      // 调速后往回跳进重听，再撤销：没被别人改过，照样恢复。
+      r = await run('playback.rate', <String, Object?>{'rate': 1.5});
+      await c.seekGlobalMs(40000);
+      expect(c.actualSpeed, 1.0);
+      expect((await revert('playback.rate', r)).status, OpUndoStatus.done);
+      expect(c.selectedSpeed, 1.95);
+      expect(persisted.last, 1.95);
     });
   });
 

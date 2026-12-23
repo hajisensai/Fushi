@@ -91,6 +91,8 @@
   "audiobook_play_from_selection_no_cue": "Tidak ada audio untuk kalimat ini",
   "audiobook_reference_original": "Referensi file asli",
   "audiobook_reference_original_desc": "Biarkan audio di tempatnya dan putar dari jalur aslinya; buku akan rusak jika file dipindah atau dihapus.",
+  "audiobook_relisten_normal_speed": "Normal speed when jumping back",
+  "audiobook_relisten_normal_speed_hint": "When playing faster than 1×, jumping back a short way plays at 1× until you reach where you were, then your speed returns",
   "audiobook_relocate": "Pindahkan file",
   "audiobook_relocate_count_changed_message": "Buku ini punya ${expected} file audio dan Anda memilih ${picked}. Subtitel berjalan berurutan di sepanjang file, jadi hanya tetap sinkron bila total durasi file yang digabung atau dipecah sama",
   "audiobook_relocate_count_changed_title": "Gunakan jumlah file yang berbeda?",

@@ -358,6 +358,25 @@ List<CtlRoute> buildOnlineCtlRoutes(OpContext context) {
 final ProcessLocalTable<DiscoveryResourceItem> _discoveryResults =
     ProcessLocalTable<DiscoveryResourceItem>('r', capacity: 500);
 
+/// 有声书的互联播放快照（wire）；视频的是 [ctlVideoPlaybackJson]。
+Map<String, Object?> ctlAudiobookPlaybackJson(
+  AudiobookPlayerController controller, {
+  String? bookKey,
+  String? title,
+}) => <String, Object?>{
+  'active': true,
+  'kind': 'audiobook',
+  'bookKey': bookKey,
+  'title': title,
+  'playing': controller.isPlaying,
+  // 汇点：互联播放快照（wire）。
+  'positionMs': controller.globalPosition.sinkMs,
+  'durationMs': controller.totalDuration.inMilliseconds,
+  // 用户选定的倍速：调速的撤销快照也取自这里，重听期间临时的 1× 不能进来。
+  'speed': controller.selectedSpeed,
+  'cue': controller.currentCue?.text,
+};
+
 class _OnlineCtl {
   _OnlineCtl(this.context);
 
@@ -1956,18 +1975,11 @@ class _OnlineCtl {
   static Map<String, Object?> _playbackJson(
     AudiobookSession session,
     AudiobookPlayerController controller,
-  ) => <String, Object?>{
-    'active': true,
-    'kind': 'audiobook',
-    'bookKey': session.book?.bookKey,
-    'title': session.book?.title,
-    'playing': controller.isPlaying,
-    // 汇点：互联播放快照（wire）。
-    'positionMs': controller.globalPosition.sinkMs,
-    'durationMs': controller.totalDuration.inMilliseconds,
-    'speed': controller.speed,
-    'cue': controller.currentCue?.text,
-  };
+  ) => ctlAudiobookPlaybackJson(
+    controller,
+    bookKey: session.book?.bookKey,
+    title: session.book?.title,
+  );
 
   static Never _unknownAction(String action) => throw CtlFailure.badRequest(
     '未知动作：$action（pause | resume | toggle | next | prev）',
