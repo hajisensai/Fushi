@@ -516,7 +516,7 @@ void main() {
       // hover hit-test，盖在其下的 media_kit MouseRegion 收不到鼠标 → 鼠标移到
       // 字幕文字上控制条不再被唤起、光标被吃。根因修后字符层不得再有 opaque
       // GestureDetector；tap 命中统一交给一片 translucent 的 RawGestureDetector
-      // （承载按字符门控的 tap 识别器 _SubtitleCharTapRecognizer，BUG-553）——
+      // （整层一份、按字符门控，SubtitleLookupGestureLayer，BUG-553）——
       // translucent 保持 hover 透传 / media_kit 在命中路径不回归。
       final VideoPlayerController c = _controllerWithCue('テスト');
       await _pump(

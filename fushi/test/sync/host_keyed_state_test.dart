@@ -164,7 +164,7 @@ void main() {
     expect(await revisionSources(), <String, String>{
       'book:1': '$kInterconnectRemoteLibrarySourceId|$key',
     });
-    // 换来源时整条记录原样保留（BUG-6282：本机版本、冲突一个都不能丢）。
+    // 换来源时整条记录原样保留（BUG-6374：本机版本、冲突一个都不能丢）。
     final RemoteAudiobookRevisionRecord record =
         RemoteAudiobookRevisionRecord.fromJson(
           (await revisionJson())['book:1'],

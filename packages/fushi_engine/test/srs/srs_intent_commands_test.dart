@@ -275,7 +275,10 @@ void main() {
         basic.fields[1].id: '<img src="x.png">',
       },
     );
-    expect((await srsPurgeNotesNow(s, <String>[id])).notes, 1);
+    expect(
+      (await srsPurgeNotesNow(s, <String>[id], kept: SrsPurgeKept.leave)).notes,
+      1,
+    );
     expect(await s.pendingMediaGc(), isEmpty);
   });
 

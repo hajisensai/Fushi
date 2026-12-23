@@ -379,6 +379,16 @@ impl<'t, 'c> Index<'t, 'c> {
         self.class_registers(kind, canon, None, None)
     }
 
+    /// [Index::class_winners]，但只看 [keep] 留下的写入（按操作主键），重判一遍。
+    pub(super) fn class_winners_in(
+        &mut self,
+        kind: EntKind,
+        canon: &Ref,
+        keep: &dyn Fn(i64) -> bool,
+    ) -> Result<Vec<ClassWinner>, String> {
+        self.class_registers(kind, canon, None, Some(keep))
+    }
+
     /// 一个别名类里一个寄存器（[canon_key] 是规范键）的生效值；没有写入 = None。
     pub fn class_value(
         &mut self,

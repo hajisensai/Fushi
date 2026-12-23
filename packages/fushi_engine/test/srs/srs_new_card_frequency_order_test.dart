@@ -126,6 +126,44 @@ void main() {
     expect((await s.cardRow(b))!.newPosition, 2);
   });
 
+  test('词频 + 等待：每 4 张里 1 张取加入得最早的，不改位置，出的张数同按词频', () async {
+    final SrsDbStore s = await open();
+    // 先加两张没有名次的，再加九张常用的：只按词频时前两张要等九张都出完。
+    final List<String> c = await addLapis(s, <(String, String)>[
+      ('空', ''),
+      ('海', ''),
+      for (int i = 1; i <= 9; i++) ('語$i', '$i'),
+    ]);
+    await s.editFields(SrsEntityKind.deck, s.defaultDeckId, <String, Object?>{
+      SrsFieldKeys.deckLimits: <String, int>{'new': 8, 'review': 200},
+      SrsFieldKeys.deckNewOrder: SrsNewCardOrder.frequencyWaiting.wire,
+    });
+    expect(
+      (await s.deckTree())[s.defaultDeckId]!.newCardOrder,
+      SrsNewCardOrder.frequencyWaiting,
+    );
+    final List<String> order = await drain(s);
+    expect(order, hasLength(8), reason: '每日上限不变');
+    final List<int> waited = <int>[
+      for (int i = 0; i < order.length; i++)
+        if (order[i] == c[0] || order[i] == c[1]) i,
+    ];
+    expect(waited, hasLength(2));
+    expect(order[waited.first], c[0], reason: '加入得早的先出');
+    expect(waited[1] - waited[0], 4);
+    expect(
+      <String>[
+        for (final String id in order)
+          if (id != c[0] && id != c[1]) id,
+      ],
+      c.sublist(2, 8),
+      reason: '其余仍按词频',
+    );
+    for (final String id in c) {
+      expect((await s.cardRow(id))!.newPosition, isNull);
+    }
+  });
+
   test('改笔记的 FreqSort：名次随笔记刷新', () async {
     final SrsDbStore s = await open();
     final List<String> c = await addLapis(s, <(String, String)>[

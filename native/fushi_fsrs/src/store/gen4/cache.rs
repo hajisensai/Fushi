@@ -119,7 +119,7 @@ use std::sync::Arc;
 
 use rusqlite::types::ValueRef;
 use rusqlite::{OptionalExtension, params};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::class::builtin_template_members;
 use super::derive::{Index, R_LIVE, Ref, Reg, Settled, body_of};
@@ -128,6 +128,7 @@ use crate::anki_import_rules::derived_log_hlc;
 use crate::gen4::heritage::SlotBody;
 use crate::gen4::name::{read_edit_key, write_edit_key};
 use crate::gen4::op::{Body4, Log4};
+use crate::gen4::stamp::StampHlc;
 use crate::gen4_ids::rules;
 use crate::history::{self, StoredLog};
 use crate::registers::{self, StoredEdit};
@@ -141,6 +142,7 @@ use crate::store::sync2::{
     canonical, config, group_lineage, log_json, note_type_key_affects_caches, tails_with,
 };
 use crate::sync2::codec::{Reader, Writer};
+use crate::sync2::hlc::MAX_AHEAD_MS;
 use crate::sync2::id::{Id, Key};
 use crate::sync2::op::{EntKind, Intent, LogBody};
 use crate::sync2::replay::{Row, replay};
@@ -697,6 +699,8 @@ pub(super) struct LogIn {
     /// 规范卡；种子跟着换的话，带盐的存量日志迁移后到期日会变。
     seed_card: String,
     pub(super) order_id: Option<String>,
+    /// 重建时抄来的 HLC 原文（[LogSource::hlc]）；[json] 里的是排序用的（[bounded_hlc]）。
+    source_hlc: Option<String>,
 }
 
 impl LogIn {
@@ -762,6 +766,129 @@ fn history_from(key: &[u8]) -> Result<Option<String>, String> {
 
 fn ref_of(text: &str) -> Ref {
     Ref::of(&Key::of(text))
+}
+
+/// 复习库重建（`cmd/collection_rebuild.rs`）搬过来的日志在 `extra` 里带的来历：这条日志原来排序与重放用、又不在规范形日志
+/// 里的四样。新集合里每条日志都是本机一个作者新写的，不带它们的话：同一事件的副本不再有相同的 HLC、会被算两次；按服务器
+/// 时刻钳位的顺序会变；带盐存量卡的 fuzz 种子（原值卡 ID）换掉、到期日会变。
+///
+/// **不可信**：它随同步 / 导入来，却能指定这条日志排在哪。所以只在重建出来的集合里认（[Index::rebuilt]；别的集合里它只是
+/// `extra` 里一个没用的键），且排序用的时刻最多比载着它的那条操作晚 [MAX_AHEAD_MS]（[bounded_hlc]，与收远端操作时本机时钟
+/// 肯跟多远同一个上限）——否则一条伪造的「未来」日志会排在此后本机所有复习之后，把排程钉死。超出的按上限排、彼此仍按原来的
+/// 先后；原文照记（[LogIn::source]）：真有设备的时钟快过几年时，内容摘要不能因此两边不同。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct LogSource {
+    /// 作者给的 HLC（`物理:计数:写入者`）。
+    pub(super) hlc: Option<String>,
+    pub(super) server_time: Option<i64>,
+    /// 原值卡 ID（与规范卡不同时）。
+    pub(super) card: Option<String>,
+    /// 原值日志 ID（与规范日志 ID 不同时）。
+    pub(super) id: Option<String>,
+}
+
+/// [LogSource] 在 `extra` 里的键。
+const LOG_SOURCE_KEY: &str = "srsRebuiltFrom";
+
+impl LogSource {
+    /// 写命令 / 导入给的 `extra` 里不许带来历：它能指定排序用的 HLC，只有重建自己写得出。
+    pub(super) fn strip(extra: &str) -> Option<String> {
+        if !extra.contains(LOG_SOURCE_KEY) {
+            return None;
+        }
+        let Ok(Value::Object(mut m)) = serde_json::from_str::<Value>(extra) else {
+            return None;
+        };
+        m.remove(LOG_SOURCE_KEY)?;
+        Some(canonical(&Value::Object(m)))
+    }
+
+    /// 取出 [l] 带的来历（没有 / HLC 解析不了 = 全空），把 HLC / 服务器时刻放回字段、键从 `extra` 里拿掉：之后与承袭的日志同一条
+    /// 路。[op_wall]：载着它的操作 HLC 的物理时刻。只对重建出来的集合调（[Index::rebuilt]）。
+    pub(super) fn take(l: &mut Log4, op_wall: i64) -> LogSource {
+        if !l.extra.contains(LOG_SOURCE_KEY) {
+            return LogSource::default();
+        }
+        let Ok(Value::Object(mut extra)) = serde_json::from_str::<Value>(&l.extra) else {
+            return LogSource::default();
+        };
+        let Some(v) = extra.remove(LOG_SOURCE_KEY) else {
+            return LogSource::default();
+        };
+        let text = |k: &str| v[k].as_str().map(str::to_owned);
+        let out = LogSource {
+            hlc: text("hlc"),
+            server_time: v["st"].as_i64(),
+            card: text("card"),
+            id: text("id"),
+        };
+        l.extra = canonical(&Value::Object(extra));
+        match &out.hlc {
+            Some(h) => match bounded_hlc(h, op_wall) {
+                Some(h) => l.hlc = Some(StampHlc::of(&h)),
+                None => return LogSource::default(),
+            },
+            None if v["hlc"].is_null() => {}
+            None => return LogSource::default(),
+        }
+        l.server_time = out.server_time.or(l.server_time);
+        out
+    }
+
+    /// 把来历写进 [l] 的 `extra`（原来就有的换掉），清掉原生日志不能带的两个字段。
+    pub(super) fn put(&self, l: &mut Log4) {
+        let mut extra = match serde_json::from_str::<Value>(&l.extra) {
+            Ok(Value::Object(m)) => m,
+            _ => Map::new(),
+        };
+        let mut v = json!({});
+        for (k, x) in [("hlc", &self.hlc), ("card", &self.card), ("id", &self.id)] {
+            if let Some(x) = x {
+                v[k] = json!(x);
+            }
+        }
+        if let Some(st) = self.server_time {
+            v["st"] = json!(st);
+        }
+        extra.insert(LOG_SOURCE_KEY.to_owned(), v);
+        l.extra = canonical(&Value::Object(extra));
+        l.hlc = None;
+        l.server_time = None;
+    }
+}
+
+/// 来历里的 HLC [text] 在排序里用的样子（None = 解析不了）：物理时刻比 [op_wall] 晚过 [MAX_AHEAD_MS] 的换成
+/// `上限:超出多少:写入者`。同一事件的副本（HLC 相同、同一笔写下）换出来仍相同，不同的仍按原来的先后。
+fn bounded_hlc(text: &str, op_wall: i64) -> Option<String> {
+    let (p, c, w) = crate::history::parse_hlc(text).ok()?;
+    let cap = op_wall.saturating_add(MAX_AHEAD_MS);
+    if p <= cap {
+        return Some(text.to_owned());
+    }
+    let over = p.saturating_sub(cap).saturating_mul(1 << 16);
+    Some(format!("{cap}:{}:{w}", over.saturating_add(c)))
+}
+
+impl LogIn {
+    /// 这条日志的来历（重建时抄过去；自己就是抄来的 = 原文）与它排序键里的物理时刻。
+    pub(super) fn source(&self) -> Result<(LogSource, i64), String> {
+        let row: Value = serde_json::from_str(&self.json).map_err(|e| e.to_string())?;
+        let hlc = match &self.source_hlc {
+            Some(h) => h.clone(),
+            None => row["hlc"].as_str().unwrap_or_default().to_owned(),
+        };
+        let physical = crate::history::parse_hlc(&hlc).map_or(0, |(p, ..)| p);
+        Ok((
+            LogSource {
+                hlc: Some(hlc),
+                server_time: self.server_time,
+                card: Some(self.seed_card.clone())
+                    .filter(|c| Some(c.as_str()) != row["card"].as_str()),
+                id: self.order_id.clone(),
+            },
+            physical,
+        ))
+    }
 }
 
 /// [op_wall]：载着这条日志的操作 HLC 的物理时刻（外来日志派生排序键的上界，[derived_log_hlc]）。
@@ -919,6 +1046,73 @@ impl<'t, 'c> Index<'t, 'c> {
         self.t
             .set_derive_cfg(self.col, RULES_KEY, Some(&CACHE_RULES.to_string()))?;
         // `rwkv_last` 随卡行整份填满了：分批回填（BUG-5547）没做完的也不用再做。
+        self.t.set_derive_cfg(self.col, RWKV_FILL_KEY, None)?;
+        Ok(())
+    }
+
+    /// 分批物化（[Index::rebuild_caches] 的小事务版，`cmd/collection_rebuild.rs` 建新集合时用：没有人在读的集合，不必一口气
+    /// 占着写锁做完）：先 [Index::cache_slices_begin]，再把 [Index::cache_worklist] 的笔记与卡分批交给 [Index::cache_slice]，
+    /// 最后 [Index::cache_slices_end]。各一个事务；派生索引在这期间不能变。没做完就断了的从头来。
+    pub(super) fn cache_slices_begin(&mut self) -> Result<(), String> {
+        self.writing()?;
+        for table in TABLES {
+            self.t
+                .conn()
+                .execute(&format!("DELETE FROM {table} WHERE col = ?1"), [self.col])
+                .map_err(sql)?;
+        }
+        Ok(())
+    }
+
+    /// 要物化的全部：(笔记, 卡)，规范 ID、升序。卡是操作里出现过的那些——笔记应有的卡随笔记算，这里带上没有笔记的。
+    pub(super) fn cache_worklist(&self) -> Result<(Vec<Ref>, Vec<Ref>), String> {
+        let list = |q: &str| -> Result<Vec<Ref>, String> {
+            let mut stmt = self.t.conn().prepare_cached(q).map_err(sql)?;
+            let rows = stmt
+                .query_map([self.col], |r| r.get::<_, Ref>(0))
+                .map_err(sql)?;
+            let mut out = BTreeSet::new();
+            for r in rows {
+                out.insert(self.canon(&r.map_err(sql)?)?);
+            }
+            Ok(out.into_iter().collect())
+        };
+        let (note, card) = (EntKind::Note as i64, EntKind::Card as i64);
+        Ok((
+            list(&format!(
+                "SELECT id FROM ent_ix WHERE col = ?1 AND kind = {note} AND win = 1"
+            ))?,
+            list(&format!(
+                "SELECT id FROM ent_ix WHERE col = ?1 AND kind = {card} AND win = 1 \
+                 UNION SELECT ent FROM reg_ix WHERE col = ?1 AND ekind = {card} \
+                 UNION SELECT card FROM log_ix WHERE col = ?1"
+            ))?,
+        ))
+    }
+
+    pub(super) fn cache_slice(
+        &mut self,
+        notes: BTreeSet<Ref>,
+        cards: BTreeSet<Ref>,
+    ) -> Result<(), String> {
+        self.writing()?;
+        let Some(cfg) = self.cache_config()? else {
+            return Ok(());
+        };
+        self.cache_pass(&cfg, notes, cards, false, &mut Settled::default())?;
+        self.cache_touched.clear();
+        Ok(())
+    }
+
+    pub(super) fn cache_slices_end(&mut self) -> Result<(), String> {
+        self.writing()?;
+        self.cache_log_flush(true)?;
+        let Some(cfg) = self.cache_config()? else {
+            return Ok(());
+        };
+        self.write_type_signatures_with(&cfg)?;
+        self.t
+            .set_derive_cfg(self.col, RULES_KEY, Some(&CACHE_RULES.to_string()))?;
         self.t.set_derive_cfg(self.col, RWKV_FILL_KEY, None)?;
         Ok(())
     }
@@ -1289,7 +1483,7 @@ impl<'t, 'c> Index<'t, 'c> {
     }
 
     /// 一条笔记（规范 ID）没被清除的标签操作里最大的 HLC 物理时刻（没有 = 0）。
-    fn tag_time(&self, note: &Ref) -> Result<i64, String> {
+    pub(super) fn tag_time(&self, note: &Ref) -> Result<i64, String> {
         let mut top = 0;
         for m in self.class_of(note)? {
             let ks: Vec<i64> = {
@@ -1384,6 +1578,16 @@ impl<'t, 'c> Index<'t, 'c> {
         Ok(best.map(|(_, k, at, card)| (k, at, card)))
     }
 
+    /// 这个集合是不是重建出来的（`cmd/collection_rebuild.rs`）。只有那里的日志带得了 [LogSource]。
+    pub(super) fn rebuilt(&self) -> Result<bool, String> {
+        if let Some(v) = self.rebuilt.get() {
+            return Ok(*v);
+        }
+        let b = self.t.binding(self.col)?;
+        let v = b.is_some_and(|b| super::cmd::collection_rebuild::is_rebuilt_dir(&b.dir));
+        Ok(*self.rebuilt.get_or_init(|| v))
+    }
+
     /// 一条日志操作的投影行（协议 3 `log_row` 同一份拼法）。
     pub(super) fn log_at(&self, k: i64) -> Result<LogIn, String> {
         let e = self
@@ -1398,12 +1602,17 @@ impl<'t, 'c> Index<'t, 'c> {
             }
             _ => return Err(format!("gen4 cache: log row {k} is not an op")),
         };
-        let Some(Body4::Log(l)) = body_of(&e) else {
+        let Some(Body4::Log(mut l)) = body_of(&e) else {
             return Err(format!("gen4 cache: log row {k} is not a log"));
+        };
+        let source = if self.rebuilt()? {
+            LogSource::take(&mut l, wall)
+        } else {
+            LogSource::default()
         };
         let (server_time, intent) = (l.server_time, l.intent.clone());
         let note = l.note.as_ref().map(Ref::of);
-        let seed_card = Ref::of(&l.card).text();
+        let seed_card = source.card.unwrap_or_else(|| Ref::of(&l.card).text());
         let device = e.id.device;
         // 投影行里的 profile 只是协议 3 的分区列，读侧不用；集合内取常量。
         let row = log_json("", &log_body(l, wall), || {
@@ -1415,7 +1624,8 @@ impl<'t, 'c> Index<'t, 'c> {
         let order_id = original_id
             .as_str()
             .filter(|_| original_id != &canonical_row["id"])
-            .map(str::to_owned);
+            .map(str::to_owned)
+            .or(source.id);
         Ok(LogIn {
             json: canonical(&canonical_row),
             server_time,
@@ -1424,6 +1634,7 @@ impl<'t, 'c> Index<'t, 'c> {
             note,
             seed_card,
             order_id,
+            source_hlc: source.hlc,
         })
     }
 

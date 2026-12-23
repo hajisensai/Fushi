@@ -211,6 +211,7 @@ void main() {
       <String>[gone],
       mediaRoot: media,
       mediaGrace: Duration.zero,
+      kept: SrsPurgeKept.leave,
     );
     expect(r.notes, 1);
     expect(r.mediaFiles, 1);
@@ -255,7 +256,12 @@ void main() {
     expect(await opsCarrying(b, 'secret-snow'), greaterThan(0));
 
     t += 1000;
-    expect((await srsPurgeNotesNow(a, <String>[gone])).notes, 1);
+    expect(
+      (await srsPurgeNotesNow(a, <String>[
+        gone,
+      ], kept: SrsPurgeKept.leave)).notes,
+      1,
+    );
     await expectPurged(a, gone, goneCard, 'secret-');
     await syncAll(<SrsDbStore>[a, b]);
     await expectPurged(b, gone, goneCard, 'secret-');
@@ -302,9 +308,12 @@ void main() {
       // 制卡路径：SrsMediaStore.store 复用了同内容文件（刷新修改时间），返回名字，
       // 引用它的笔记还没提交——回收恰好在这时跑。
       reused.setLastModifiedSync(DateTime.now());
-      final SrsPurgeReport r = await srsPurgeNotesNow(a, <String>[
-        gone,
-      ], mediaRoot: media);
+      final SrsPurgeReport r = await srsPurgeNotesNow(
+        a,
+        <String>[gone],
+        mediaRoot: media,
+        kept: SrsPurgeKept.leave,
+      );
       expect(r.notes, 1);
       expect(r.mediaFiles, 1);
       expect(stale.existsSync(), isFalse, reason: '过了宽限期且无引用');
@@ -332,7 +341,13 @@ void main() {
       final String gone = await addNote(a, '猫', extra: '<img src="cat.png">');
       await a.deleteNote(gone);
       f.setLastModifiedSync(DateTime.now());
-      await srsPurgeNotesNow(a, <String>[gone], mediaRoot: media);
+      final SrsPurgeReport report = await srsPurgeNotesNow(
+        a,
+        <String>[gone],
+        mediaRoot: media,
+        kept: SrsPurgeKept.leave,
+      );
+      expect(report.keptLibraries, 0);
       expect(await a.pendingMediaGc(), <String>{'cat.png'});
 
       await addNote(a, '虎', extra: '<img src="CAT.png">');
@@ -365,6 +380,7 @@ void main() {
         <String>[gone],
         mediaRoot: media,
         mediaGrace: Duration.zero,
+        kept: SrsPurgeKept.leave,
       );
       // 让清除先跑到等锁那一步（它若能插进来，这里就会删掉马上被引用的文件）。
       await pumpEventQueue();

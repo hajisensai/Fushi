@@ -296,10 +296,16 @@ final Map<String, _Write> _writes = <String, _Write>{
       s.rescheduleDeck(x.deck),
   'extendTodayLimits': (SrsDbStore s, _Side own, _Target x) async =>
       (await s.extendTodayLimits(x.deck, newCards: 5)).newCards,
-  'sync2Purge 笔记': (SrsDbStore s, _Side own, _Target x) =>
-      s.sync2PurgeMany(SrsEntityKind.note, <String>[x.note]),
-  'sync2Purge 卡片': (SrsDbStore s, _Side own, _Target x) =>
-      s.sync2PurgeMany(SrsEntityKind.card, <String>[x.card]),
+  'sync2Purge 笔记': (SrsDbStore s, _Side own, _Target x) => s.sync2PurgeMany(
+    SrsEntityKind.note,
+    <String>[x.note],
+    kept: SrsPurgeKept.leave,
+  ),
+  'sync2Purge 卡片': (SrsDbStore s, _Side own, _Target x) => s.sync2PurgeMany(
+    SrsEntityKind.card,
+    <String>[x.card],
+    kept: SrsPurgeKept.leave,
+  ),
   'resolveConflict': (SrsDbStore s, _Side own, _Target x) =>
       s.resolveConflict(SrsEntityKind.card, x.card, SrsFieldKeys.flag, 4),
   'mergeNotes 吸收别人的笔记': (SrsDbStore s, _Side own, _Target x) async =>

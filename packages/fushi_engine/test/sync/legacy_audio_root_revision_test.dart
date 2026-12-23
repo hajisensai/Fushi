@@ -113,7 +113,7 @@ void main() {
   );
 
   // iOS 升级换容器、用户搬数据根：库里的逻辑路径不变，解析出的绝对路径全变。内容版本
-  // 不能跟着变，否则整个有声书库会被判成改过、重新推拉一遍（BUG-6282）。
+  // 不能跟着变，否则整个有声书库会被判成改过、重新推拉一遍（BUG-6374）。
   test('moving the managed root keeps the content revision', () async {
     final Directory tmp = Directory.systemTemp.createTempSync('fushi_move_');
     addTearDown(() => tmp.deleteSync(recursive: true));

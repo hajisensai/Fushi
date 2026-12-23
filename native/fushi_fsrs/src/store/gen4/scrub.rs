@@ -66,9 +66,36 @@ pub(crate) fn mark_secure_from_birth(conn: &Connection) -> Result<(), String> {
     put(conn, SECURE_KEY)
 }
 
-/// 记下「欠一次字节层收尾」（落空洞的同一个事务里调）。
-pub(crate) fn mark_due(conn: &Connection) -> Result<(), String> {
+/// 记下「欠一次字节层收尾」。只由 `Truth::owe_scrub` 调（它同时让这一笔提交之后立刻收尾）。
+pub(super) fn mark_due(conn: &Connection) -> Result<(), String> {
     put(conn, DUE_KEY)
+}
+
+/// `srs_meta` 键 `gen4_erasures/<col>`：集合里执行过多少次「完整内容 → 空洞」（[note_erasure]）。只增；随集合一起删。
+pub(crate) const ERASURES_PREFIX: &str = "gen4_erasures/";
+
+/// 集合 [col] 又抹掉了一条内容（落空洞的同一个事务里调）。拿着旧快照的内容往别处写的命令（`cmd/collection_rebuild.rs`）据此
+/// 认出「快照之后有内容被彻底清除过」。
+pub(crate) fn note_erasure(conn: &Connection, col: i64) -> Result<(), String> {
+    conn.prepare_cached(
+        "INSERT INTO srs_meta (key, value) VALUES (?1, '1') \
+         ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1",
+    )
+    .map_err(sql)?
+    .execute([format!("{ERASURES_PREFIX}{col}")])
+    .map_err(sql)?;
+    Ok(())
+}
+
+/// 集合 [col] 的抹除计数（[note_erasure]）。
+pub(crate) fn erasures(conn: &Connection, col: i64) -> Result<i64, String> {
+    Ok(conn
+        .prepare_cached("SELECT CAST(value AS INTEGER) FROM srs_meta WHERE key = ?1")
+        .map_err(sql)?
+        .query_row([format!("{ERASURES_PREFIX}{col}")], |r| r.get(0))
+        .optional()
+        .map_err(sql)?
+        .unwrap_or(0))
 }
 
 /// 有没有欠着的字节层收尾。

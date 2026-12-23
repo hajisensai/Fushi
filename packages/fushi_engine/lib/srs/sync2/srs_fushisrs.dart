@@ -44,7 +44,8 @@ import 'package:fushi_core/fushi_core.dart'
     show createScratchTemp, runIsolateWithRoots;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_media_sync.dart';
-import 'package:fushi_srs/fushi_srs.dart' show SrsOpTooLargeException;
+import 'package:fushi_srs/fushi_srs.dart'
+    show SrsOpTooLargeException, SrsReplacedLibraryException;
 import 'package:path/path.dart' as p;
 
 const String kSrsFushiSrsExtension = 'fushisrs';
@@ -398,7 +399,7 @@ Future<Map<String, Object?>> _kernelImport(
 /// `corrupt .fushisrs`。一条改动超过载荷上限的已在 FFI 边界类型化成 [SrsOpTooLargeException]（文件没坏，是那一条太大），
 /// 与认不出的一样原样交回（调用方 rethrow），导入页按类型给专门的提示。
 Object srsFushiSrsKernelError(Object e) {
-  if (e is SrsOpTooLargeException) return e;
+  if (e is SrsOpTooLargeException || e is SrsReplacedLibraryException) return e;
   final String m = e.toString();
   if (m.contains('belongs to another collection')) {
     return const FormatException('this .fushisrs belongs to another profile');

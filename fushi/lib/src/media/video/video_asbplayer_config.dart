@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi/src/media/video/subtitle_touch_lookup.dart';
 import 'package:fushi/src/media/video/video_horizontal_seek_gesture.dart';
 
 class VideoAsbplayerConfig {
@@ -15,6 +16,7 @@ class VideoAsbplayerConfig {
     required this.brightnessSwipeGesture,
     required this.volumeSwipeGesture,
     required this.holdSeekForwardSpeed,
+    required this.subtitleLookupTrigger,
   });
 
   /// 双击「字幕跳句」哨兵值（TODO-173/BUG-231）：[doubleTapSeekSeconds] 取此值时，
@@ -67,6 +69,7 @@ class VideoAsbplayerConfig {
     brightnessSwipeGesture: true,
     volumeSwipeGesture: true,
     holdSeekForwardSpeed: true,
+    subtitleLookupTrigger: VideoSubtitleLookupTrigger.tap,
   );
 
   /// 短步进秒数，默认 3；可带小数（精确到毫秒），整秒恒为 int。合法区间
@@ -125,6 +128,10 @@ class VideoAsbplayerConfig {
   /// true。关掉后按住快进键回到旧行为：随 OS 重复率连续快进。
   final bool holdSeekForwardSpeed;
 
+  /// 触屏 / 触控笔在画面字幕上用哪个手势查词（反馈 3g6YdW5W91），默认单击。鼠标不读
+  /// 本字段。手势归属见 [SubtitleTouchLookup]。
+  final VideoSubtitleLookupTrigger subtitleLookupTrigger;
+
   VideoAsbplayerConfig copyWith({
     num? seekSeconds,
     num? longSeekSeconds,
@@ -137,6 +144,7 @@ class VideoAsbplayerConfig {
     bool? brightnessSwipeGesture,
     bool? volumeSwipeGesture,
     bool? holdSeekForwardSpeed,
+    VideoSubtitleLookupTrigger? subtitleLookupTrigger,
   }) {
     return VideoAsbplayerConfig(
       seekSeconds: seekSeconds ?? this.seekSeconds,
@@ -152,6 +160,8 @@ class VideoAsbplayerConfig {
           brightnessSwipeGesture ?? this.brightnessSwipeGesture,
       volumeSwipeGesture: volumeSwipeGesture ?? this.volumeSwipeGesture,
       holdSeekForwardSpeed: holdSeekForwardSpeed ?? this.holdSeekForwardSpeed,
+      subtitleLookupTrigger:
+          subtitleLookupTrigger ?? this.subtitleLookupTrigger,
     );
   }
 
@@ -167,6 +177,7 @@ class VideoAsbplayerConfig {
     'brightnessSwipeGesture': brightnessSwipeGesture,
     'volumeSwipeGesture': volumeSwipeGesture,
     'holdSeekForwardSpeed': holdSeekForwardSpeed,
+    'subtitleLookupTrigger': subtitleLookupTrigger.name,
   };
 
   static String encode(VideoAsbplayerConfig config) =>
@@ -219,6 +230,10 @@ class VideoAsbplayerConfig {
         holdSeekForwardSpeed:
             raw['holdSeekForwardSpeed'] as bool? ??
             defaults.holdSeekForwardSpeed,
+        // 旧档没有本键 → 单击，既有查词行为原样保留。
+        subtitleLookupTrigger: VideoSubtitleLookupTrigger.fromName(
+          raw['subtitleLookupTrigger'],
+        ),
       );
     } catch (_) {
       return defaults;

@@ -27,7 +27,10 @@ import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi_engine/srs/srs_media_sync.dart';
 import 'package:fushi_engine/srs/srs_miner.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
+import 'package:fushi_engine/srs/srs_library_rebuild.dart';
 import 'package:fushi_engine/srs/srs_profile_link.dart';
+import 'package:fushi_engine/srs/srs_rebuild_manifest.dart';
+import 'package:fushi_engine/srs/srs_rebuild_service.dart';
 import 'package:fushi_engine/srs/srs_remote_store.dart';
 import 'package:fushi_engine/srs/srs_rwkv_attach.dart';
 import 'package:fushi_engine/srs/srs_rwkv_models.dart';
@@ -40,6 +43,7 @@ import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_runner.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 import 'package:fushi_engine/sync/local_directory_asset_store.dart';
+import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi_engine/sync/sync_root_folder.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_server/src/config/server_srs_config.dart';
@@ -427,6 +431,104 @@ class ServerSrsProfile {
   SrsMediaStore? get media =>
       state == ServerSrsProfileState.ready ? _media : null;
 
+  /// 复习库安全重建（拍板 pr5320-ask2）。服务端只有一个同步位置：本机的互联同步目录；重建 / 跟过去与同步轮次排在同一条队里
+  /// （[ServerSrs._rounds]），期间远程复习、制卡照常写库，只是晚一点才同步出去。
+  late final SrsRebuildService rebuild = SrsRebuildService(
+    openStore: () async =>
+        store ?? (throw const SrsUnavailableException('srs store closed')),
+    run:
+        <T>(
+          Future<T> Function(SrsLibraryRebuild rebuild) body, {
+          required void Function(SrsRebuildProgress progress) onProgress,
+          required bool Function() shouldStop,
+        }) async {
+          late T out;
+          await _owner._rounds.run(() async {
+            final SrsDbStore? s = store;
+            if (s == null || _closed) {
+              throw const SrsUnavailableException('srs store closed');
+            }
+            out = await body(
+              SrsLibraryRebuild(
+                store: s,
+                locations: <SrsRebuildLocation>[
+                  SrsRebuildLocation(
+                    id: _owner.directoryKey,
+                    title: _owner.syncRoot.path,
+                    open: () async => SrsLocationBackend(
+                      LocalDirectoryAssetStore(_owner.syncRoot),
+                    ),
+                  ),
+                ],
+                mediaRoot: _media?.root,
+                profileName: name,
+                shouldStop: () => _closed || s.isWindingDown || shouldStop(),
+                onProgress: onProgress,
+              ),
+            );
+          });
+          return out;
+        },
+    onChanged: _rebuildChanged,
+    exclusive: (Future<void> Function() body) => _owner._rounds.run(body),
+    lookEvery: Duration.zero,
+    onError: (Object e, StackTrace stack) =>
+        engineLog.log('ServerSrs.rebuild', e, stack),
+  );
+
+  SrsRebuildEnd? _rebuildSeen;
+
+  /// 切换过去了：别的入口（远程复习、统计）重读，并马上同步一轮把清单与新库的状态发出去。
+  void _rebuildChanged() {
+    final SrsRebuildEnd? end = rebuild.job.end;
+    if (identical(end, _rebuildSeen)) return;
+    _rebuildSeen = end;
+    if (end case SrsRebuildEnded(outcome: SrsRebuildSwitched())) {
+      _mediaReconciledAt = null;
+      _publishedInfo = null;
+      _owner._onChanged(uid);
+      scheduleSync(delay: Duration.zero);
+    }
+  }
+
+  /// 自动跟过去停下来等管理员时的（重建库, 本机内容指纹）：两个都没变就不再自动试。
+  (String, String)? _followHeld;
+  DateTime? _followTriedAt;
+
+  /// 一轮同步成功之后：别的设备重建好了这份库就自动跟过去——只限本机信任的设备签的；不认识 / 待确认的设备签的只记为「发现」，等管理员
+  /// 明确切换（位置谁都可能写）。这里有它没有的内容、或里面有不信任的设备写的东西时 [SrsRebuildService.follow] 停在
+  /// [SrsRebuildReview]、什么都不换，细节在状态里，等管理员在 WebUI / `srs rebuild-follow --review` 确认。
+  Future<void> _followRebuild(SyncAssetStore assets, SrsDbStore s) async {
+    final SrsRebuildManifest? m = await rebuild.look(
+      _owner.directoryKey,
+      assets,
+      s,
+    );
+    if (m == null || !m.authorTrusted || _closed || rebuild.job.running) return;
+    final (String, String) key = (m.collection, s.contentFingerprint);
+    final DateTime now = DateTime.now();
+    final DateTime? tried = _followTriedAt;
+    if (_followHeld == key ||
+        (tried != null &&
+            now.difference(tried) < SrsRebuildService.kLookEvery)) {
+      return;
+    }
+    _followTriedAt = now;
+    // 不等它：它要排进同一条队（[ServerSrs._rounds]），而这里正在队里。没做成（位置读不全）过一会再来；有要看的、出错、或管理员
+    // 取消了就停着，这里的内容变了才再试（错误在状态里）。
+    unawaited(
+      rebuild.follow(srsRebuildTargetOf(s), m.collection).then((
+        SrsRebuildEnd end,
+      ) {
+        if (end is SrsRebuildCancelled ||
+            end is SrsRebuildFailed ||
+            end is SrsRebuildEnded && end.outcome is SrsRebuildReview) {
+          _followHeld = key;
+        }
+      }),
+    );
+  }
+
   /// 这份库的 RWKV 准备状态（WebUI / admin API 显示；库没打开时 null）。
   SrsRwkvStatus? get rwkvStatus => _rwkv?.status;
 
@@ -577,6 +679,8 @@ class ServerSrsProfile {
           _setState(ServerSrsProfileState.ready, null);
         }
         await _reconcileMedia(backend, s, key, r);
+        await srsPublishOwnRebuild(assets, s, profileName: name);
+        await _followRebuild(assets, s);
         if (r.uploaded > 0 || r.relayed > 0) _owner._onPublished();
         if (r.changed || r.applied > 0 || r.fork) _owner._onChanged(uid);
       }
@@ -682,6 +786,8 @@ class ServerSrsProfile {
     await _writes?.cancel();
     _writes = null;
     await _running;
+    // 在跑的重建在下一个检查点收手（它也看 [_closed]）；做到一半的留着，下次接着做。
+    await rebuild.settled;
     // 先关 RWKV（存快照、等在途的回放取数结束、关后台 runtime），再退役库：反过来的话它在已关的库上取数。
     // 关了的服务永远「没就绪」，退役完成之前到来的排队不出 RWKV 牌组的复习卡（不会落到 FSRS-7 的到期日上）。
     try {

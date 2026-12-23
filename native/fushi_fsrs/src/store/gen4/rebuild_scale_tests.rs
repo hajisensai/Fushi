@@ -238,3 +238,83 @@ fn rebuild_scale_duplicated_logs() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 安全重建（`cmd/collection_rebuild.rs`）各步的耗时，以及期间另一条写命令（复习的作答）最多要等多久写锁。跑法同上，过滤词
+/// `rebuild_scale_library`。
+#[test]
+#[ignore = "benchmark: run with --ignored --nocapture"]
+fn rebuild_scale_library() {
+    use super::cmd::collection_rebuild as cr;
+    use super::files::{GEN4_FILE, OpenMode};
+    use super::kernel::G4Core;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let scales = std::env::var("FUSHI_REBUILD_SCALE").unwrap_or_else(|_| "2000,8000".to_owned());
+    let root = std::env::temp_dir().join(format!("fushi-rebuild-lib-{}", std::process::id()));
+    for notes in scales
+        .split(',')
+        .map(|s| s.trim().parse::<usize>().unwrap())
+    {
+        let dir = root.join(notes.to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        {
+            let conn = open(&dir.join(GEN4_FILE)).unwrap();
+            let t = Truth::new(&conn);
+            let (col, _) = build(&t, notes);
+            t.tx(|t| Index::new(t, col).rebuild_all()).unwrap();
+            t.tx(|t| t.create_self(col, &id(0xa1), &[7; 32], None, T0))
+                .unwrap();
+            // 真的库绑定时就声明了 profile 自己的盐。
+            t.tx(|t| super::cmd::identity::declare_salts(t, col, &[P.to_owned()].into(), T0))
+                .unwrap();
+        }
+        let core = G4Core::open(&dir, OpenMode::Primary).unwrap();
+        let now = T0 + 86_400_000 * 30;
+        let step = |name: &str, f: &dyn Fn() -> Result<serde_json::Value, String>| {
+            let done = AtomicBool::new(false);
+            let (v, took, waited) = std::thread::scope(|s| {
+                let other = s.spawn(|| {
+                    let mut worst = 0.0f64;
+                    while !done.load(Ordering::SeqCst) {
+                        let at = Instant::now();
+                        core.write_local(|_| Ok(())).unwrap();
+                        worst = worst.max(at.elapsed().as_secs_f64());
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    worst
+                });
+                let at = Instant::now();
+                let v = f();
+                let took = at.elapsed().as_secs_f64();
+                done.store(true, Ordering::SeqCst);
+                (v.unwrap(), took, other.join().unwrap())
+            });
+            eprintln!(
+                "[rebuild_scale] library {notes} notes {} logs: {name} {took:.2}s, another write waited at most {waited:.3}s",
+                notes * LOGS
+            );
+            v
+        };
+        let v = step("begin", &|| cr::begin(&core, P, &json!({ "now": now })));
+        step("begin again", &|| {
+            cr::begin(&core, P, &json!({ "now": now }))
+        });
+        let ok = step("check", &|| {
+            cr::check(&core, P, &json!({ "verified": v["digest"] }))
+        });
+        step("switch", &|| {
+            let req = json!({"now": now, "verified": v["digest"], "token": ok["token"]});
+            core.write(|t| cr::switch(t, P, &req)).map(|r| {
+                assert_eq!(r.0["switched"], json!(true));
+                r.0
+            })
+        });
+        let gone = |id: &serde_json::Value| {
+            core.write(|t| cr::discard(t, P, &json!({"collections": [id]})))?;
+            cr::sweep(&core)?;
+            Ok(json!({}))
+        };
+        step("discard", &|| gone(&v["source"]));
+        core.close();
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}

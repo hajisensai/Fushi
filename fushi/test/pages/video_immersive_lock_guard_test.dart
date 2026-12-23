@@ -65,7 +65,7 @@ void main() {
   test('② 锁定态 gate AdaptiveVideoControls 的指针（控制条不弹）', () {
     // AdaptiveVideoControls 必须被 IgnorePointer 包住、ignoring 跟随锁定态，鼠标 hover
     // 收不到 → media_kit 控制条不被唤起。BUG-253 起 ignoring 还并入侧栏门控
-    // （_videoSidePanel），故只断言 ignoring 含 _immersiveLocked.value、child 是
+    // （_videoSidePanel），故只断言 ignoring 的判据含 _immersiveLocked.value、child 是
     // AdaptiveVideoControls（折行无关，压成单空格后匹配）。
     final int idx = src.indexOf('IgnorePointer(');
     expect(
@@ -76,11 +76,19 @@ void main() {
     final String flat = src.replaceAll(RegExp(r'\s+'), ' ');
     expect(
       RegExp(
-        r'IgnorePointer\( ignoring: _immersiveLocked\.value[^,]*, '
+        r'IgnorePointer\( ignoring: _videoControlsIgnorePointers, '
         r'child: AdaptiveVideoControls\(state\),',
       ).hasMatch(flat),
       isTrue,
       reason: 'IgnorePointer.ignoring 必须跟随锁定态、child 必须是 AdaptiveVideoControls',
+    );
+    // 门控判据收成一个 getter（字幕单击转交给控制条时同一判据，见 _forwardSubtitleTapToControls）。
+    expect(
+      RegExp(
+        r'bool get _videoControlsIgnorePointers => _immersiveLocked\.value \|\| ',
+      ).hasMatch(flat),
+      isTrue,
+      reason: '控制条指针门控必须含锁定态',
     );
   });
 

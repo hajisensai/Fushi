@@ -94,7 +94,7 @@ pub(super) fn try_g4(
 }
 
 /// 导出到 [dir] 下的 `ops.bin`：回包（清单里归内核的部分）与文件路径。
-fn export_to(h: *mut SrsCoreHandle, profile: &str, dir: &Path) -> (Value, PathBuf) {
+pub(super) fn export_to(h: *mut SrsCoreHandle, profile: &str, dir: &Path) -> (Value, PathBuf) {
     let path = dir.join(format!("ops-{}.bin", Id::random().text()));
     let v = try_g4(
         h,
@@ -108,11 +108,11 @@ fn export_to(h: *mut SrsCoreHandle, profile: &str, dir: &Path) -> (Value, PathBu
 }
 
 /// 导出回包 → 清单（Dart 写进 manifest.json 的那几项）。
-fn manifest(exp: &Value) -> Value {
+pub(super) fn manifest(exp: &Value) -> Value {
     json!({"collection": exp["collection"], "dir": exp["dir"], "salts": exp["salts"], "peers": exp["peers"]})
 }
 
-fn import_path(
+pub(super) fn import_path(
     h: *mut SrsCoreHandle,
     profile: &str,
     path: &Path,

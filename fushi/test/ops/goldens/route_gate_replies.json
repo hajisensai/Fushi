@@ -302,6 +302,10 @@
     "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
     "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
   },
+  "GET /api/admin/srs/rebuild": {
+    "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
+    "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
+  },
   "GET /api/admin/srs/retained": {
     "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
     "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
@@ -849,6 +853,18 @@
     "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
   },
   "POST /api/admin/srs/notes/batch/set-field": {
+    "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
+    "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
+  },
+  "POST /api/admin/srs/rebuild/cancel": {
+    "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
+    "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
+  },
+  "POST /api/admin/srs/rebuild/discard": {
+    "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
+    "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
+  },
+  "POST /api/admin/srs/rebuild/start": {
     "modulesOff": "422 rejected 复习模块已关闭（设置 › 模块里打开）",
     "both": "422 rejected 复习模块已关闭（设置 › 模块里打开）"
   },

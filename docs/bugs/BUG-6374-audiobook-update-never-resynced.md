@@ -1,4 +1,4 @@
-## BUG-6282 · Changed audiobook (added chapters, new subtitles) never reaches the interconnect peer
+## BUG-6374 · Changed audiobook (added chapters, new subtitles) never reaches the interconnect peer
 - **报告**：2026-12-19（用户：生成的有声书补做章节后，服务器和手机还是旧的那一版）
 - **真实性**：✅ 真 bug。互联 sweep 的有声书文件同步只比「两端有没有音频」：
   `fushi/lib/src/sync/sync_orchestrator/audiobooks.part.dart` 的 `computeKeyUnionDiff`
@@ -46,7 +46,7 @@
   - 「上传有声书文件」开关说明改成双向，并说明每台设备都要打开（17 种语言）。
 - **[x] ② 自动化测试** — `fushi/test/sync/remote_audiobook_update_decision_test.dart`
   （判定真值表、记录编解码）；`fushi/test/sync/sync_orchestrator_live_audio_test.dart`
-  「BUG-6282」（真 host：补章节后推、host 换字幕后拉、冲突 → 保留本机这份 → 推、
+  「BUG-6374」（真 host：补章节后推、host 换字幕后拉、冲突 → 保留本机这份 → 推、
   同内容首次对齐、早已分叉（含本机多一章）→ 冲突 → 用户选 → 推、正在播的书
   推迟拉取、PUT 应答带版本），每条都多跑一轮确认不来回重传；拉取后两端指纹相等。
   `packages/fushi_engine/test/sync/audiobook_staged_install_test.dart`（写库半途失败 / 缺文件 /

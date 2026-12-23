@@ -84,8 +84,7 @@ pub(crate) const META_SETS: [(&str, &str); 2] = [
 ];
 
 /// `profile_uids`：全部绑定的 profile（`collections` 全表；行数 = 绑定数）。
-pub(crate) const PROFILE_UIDS_SQL: &str =
-    "SELECT profile_uid FROM collections ORDER BY profile_uid";
+pub(crate) const PROFILE_UIDS_SQL: &str = "SELECT profile_uid FROM collections WHERE substr(profile_uid, 1, 8) != 'rebuild-' ORDER BY profile_uid";
 
 /// 本机状态行的键（`local_state/` 开头，主键区间：`/` 的下一个字符是 `0`）。
 pub(crate) const LOCAL_STATE_UIDS_SQL: &str =
@@ -97,7 +96,7 @@ pub(crate) const MERGE_MARKS_SQL: &str = "SELECT key, value FROM srs_meta WHERE 
 /// `srs_meta` 的一个键（主键点读）。
 const META_GET_SQL: &str = "SELECT value FROM srs_meta WHERE key = ?1";
 
-fn meta_get(t: &Truth<'_>, key: &str) -> Result<Option<String>, String> {
+pub(super) fn meta_get(t: &Truth<'_>, key: &str) -> Result<Option<String>, String> {
     t.conn()
         .prepare_cached(META_GET_SQL)
         .map_err(sql)?
@@ -106,7 +105,7 @@ fn meta_get(t: &Truth<'_>, key: &str) -> Result<Option<String>, String> {
         .map_err(sql)
 }
 
-fn meta_put(t: &Truth<'_>, key: &str, value: &str) -> Result<(), String> {
+pub(super) fn meta_put(t: &Truth<'_>, key: &str, value: &str) -> Result<(), String> {
     t.conn()
         .prepare_cached(
             "INSERT INTO srs_meta (key, value) VALUES (?1, ?2) \
@@ -118,7 +117,7 @@ fn meta_put(t: &Truth<'_>, key: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn meta_delete(t: &Truth<'_>, key: &str) -> Result<i64, String> {
+pub(super) fn meta_delete(t: &Truth<'_>, key: &str) -> Result<i64, String> {
     Ok(t.conn()
         .prepare_cached("DELETE FROM srs_meta WHERE key = ?1")
         .map_err(sql)?
@@ -293,6 +292,8 @@ pub fn profile_purge(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Value,
         Some(b) => discard_collection(t, b.col)?,
         None => Discarded::default(),
     };
+    // 复习库重建留在本机的暂存 / 保留集合只属于这个 profile（`cmd/collection_rebuild.rs`）：随它一起删。
+    super::collection_rebuild::purge_owned(t, profile)?;
     let state = meta_delete(t, &[LOCAL_STATE_PREFIX, profile].concat())?;
     if state > 0 {
         gone.rows += state;
@@ -397,6 +398,7 @@ pub fn profile_merge_commit(t: &Truth<'_>, req: &Value) -> Result<Emitting, Stri
         // 丢之前切好本机在 `from` 里写过的段，导入之后存进 `to` 的转发缓存（BUG-5908，`cmd/sync_absorb.rs`）。
         let to_col = t.binding_of(to)?.map(|b| b.col);
         let absorbed = super::sync_absorb::collect(t, src.col, to_col, now)?;
+        super::collection_rebuild::rehome(t, from, to)?;
         discard_collection(t, src.col)?;
         // `to` 没绑定 / 没有本机身份就按打开 profile 的口径建（模块文件头「方向固定、`to` 绝不改绑」），已有的不动。
         identity_ensure(t, to, now)?;

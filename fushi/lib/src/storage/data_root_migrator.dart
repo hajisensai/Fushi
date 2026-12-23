@@ -1806,7 +1806,9 @@ class DataRootMigrator {
       if (ignoreTopLevel?.call(p.basename(e.path)) ?? false) continue;
       // 链接也算已有内容：它是别人放在这里的，迁移不能当空位占用。
       if (e is! Directory) return true;
-      if (await _hasAnyFileAsync(e)) return true;
+      await for (final FileSystemEntity nested in listTree(e.path)) {
+        if (nested is! Directory) return true;
+      }
     }
     return false;
   }

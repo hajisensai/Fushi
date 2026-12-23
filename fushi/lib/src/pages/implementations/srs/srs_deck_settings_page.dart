@@ -1524,6 +1524,8 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
             subtitle: switch (_newCardOrder) {
               SrsNewCardOrder.frequency =>
                 t.srs_settings_new_order_frequency_hint,
+              SrsNewCardOrder.frequencyWaiting =>
+                t.srs_settings_new_order_frequency_waiting_hint,
               SrsNewCardOrder.position =>
                 t.srs_settings_new_order_position_hint,
               SrsNewCardOrder.deck => t.srs_settings_new_order_deck_hint,
@@ -1532,6 +1534,10 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
               ButtonSegment<SrsNewCardOrder>(
                 value: SrsNewCardOrder.frequency,
                 label: Text(t.srs_settings_new_order_frequency),
+              ),
+              ButtonSegment<SrsNewCardOrder>(
+                value: SrsNewCardOrder.frequencyWaiting,
+                label: Text(t.srs_settings_new_order_frequency_waiting),
               ),
               ButtonSegment<SrsNewCardOrder>(
                 value: SrsNewCardOrder.position,

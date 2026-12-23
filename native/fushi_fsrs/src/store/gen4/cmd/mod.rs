@@ -61,6 +61,7 @@ pub mod backup;
 pub mod browse;
 pub mod center;
 pub mod collection_merge;
+pub mod collection_rebuild;
 pub mod columns;
 pub mod fushisrs;
 pub mod history;

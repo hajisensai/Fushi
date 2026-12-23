@@ -469,6 +469,8 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
         'srsChanges',
         capabilities: <InterconnectCapability>[
           InterconnectCapability('srsChangesV1', () => true),
+          // 认得重建库的命名空间（`srs_host_directory.dart` 的变更通知、清理）：没有它，别的设备不经这台主机安全重建。
+          InterconnectCapability(kSrsRebuildCapability, () => true),
         ],
         routes: <InterconnectRoute<Object?>>[
           _gated(

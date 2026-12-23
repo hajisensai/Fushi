@@ -38,6 +38,8 @@ final class SrsKernelOpPolicy {
   /// - `lookup_read`：查词事件按页读快照（`gen4/cmd/lookups.rs`），捐赠导出要读完整个 profile。
   /// - `media_mentions`：媒体盘点问一批内容哈希在日志 / 还原点文件里提没提到过，只读快照。
   /// - `digest`：新代读快照上算语义摘要（内核 `Index::digest`，派生层 `dg_ix` 增量维护），不写库。
+  /// - 复习库重建的比较与分段写（`collection_rebuild_begin` / `_check` / `collection_content`，内核
+  ///   `gen4/cmd/collection_rebuild.rs`「不挡作答」）：只动本副本不读的暂存集合。
   /// - 同步一轮里只读快照的几步（内核 `gen4/cmd/sync_oldroot.rs` / `media_sync.rs`）：`oldroot_scan`、
   ///   `heritage_plan` / `heritage_outbox`、`media_manifests`、`relay_outbox`。
   ///
@@ -169,6 +171,41 @@ extension SrsKernelOpPolicyOf on SrsKernelOp {
     SrsKernelOp.collectionMerge => const SrsKernelOpPolicy(),
     SrsKernelOp.collectionMerges => const SrsKernelOpPolicy(),
     SrsKernelOp.collectionMergeDone => const SrsKernelOpPolicy(),
+    // 复习库安全重建（拍板 pr5320-ask2）：建 / 切换 / 换回本机的集合，只由本机发，不放给远程客户端。
+    // 建与核对免锁：大库要几十秒，比较在读快照上做、写入是一个个小事务，只落在还没人用的暂存集合里，作答从中间插进去。
+    SrsKernelOp.collectionRebuildBegin => const SrsKernelOpPolicy(
+      lockFree: true,
+    ),
+    SrsKernelOp.collectionRebuildSign => const SrsKernelOpPolicy(
+      lockFree: true,
+    ),
+    SrsKernelOp.collectionRebuildOffer => const SrsKernelOpPolicy(
+      lockFree: true,
+    ),
+    SrsKernelOp.collectionRebuildReceive => const SrsKernelOpPolicy(
+      lockFree: true,
+    ),
+    SrsKernelOp.collectionRebuildProbe => const SrsKernelOpPolicy(),
+    SrsKernelOp.collectionRebuildState => const SrsKernelOpPolicy(
+      lockFree: true,
+    ),
+    SrsKernelOp.collectionRebuildCheck => const SrsKernelOpPolicy(
+      lockFree: true,
+    ),
+    SrsKernelOp.collectionContent => const SrsKernelOpPolicy(lockFree: true),
+    SrsKernelOp.collectionRebuildSwitch => const SrsKernelOpPolicy(),
+    // 丢掉一份集合：摘走是一瞬间，删是许多个小事务，大库要几秒。
+    SrsKernelOp.collectionRebuildAbort => const SrsKernelOpPolicy(
+      lockFree: true,
+    ),
+    SrsKernelOp.collectionRebuildRevert => const SrsKernelOpPolicy(),
+    SrsKernelOp.collectionRebuildClear => const SrsKernelOpPolicy(),
+    SrsKernelOp.collectionRebuildDiscard => const SrsKernelOpPolicy(
+      lockFree: true,
+    ),
+    SrsKernelOp.collectionRebuildSweep => const SrsKernelOpPolicy(
+      lockFree: true,
+    ),
     SrsKernelOp.locationRoot => const SrsKernelOpPolicy(),
     SrsKernelOp.plan => const SrsKernelOpPolicy(),
     SrsKernelOp.ingest => const SrsKernelOpPolicy(),

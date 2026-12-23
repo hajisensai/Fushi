@@ -147,8 +147,50 @@ Future<List<R>> srsRunPooled<T, R>(
   return <R>[for (final R? r in out) r as R];
 }
 
+/// 位置上读来的说明 / meta / 提示 / 清单文件最多读多大（外来数据，不可信）：都是几十到几百字节的 JSON。
+const int kSrsLocationJsonMaxBytes = 64 * 1024;
+
+/// 位置上一个 JSON 小文件 [a] 的原样字节；太大 / 列出来之后不见了为 null。读失败原样抛。
+///
+/// 上限按**真的收到的字节**判：后端可以不报大小（[AssetEntry.sizeBytes] 为 null = 不知道，不是 0），也可以报错；报了的只用来
+/// 提前拒。`getBytesAsset` 自己按块计数、有硬上限，不会把整块内存喂给坏的远端。
+Future<Uint8List?> srsReadSmallAsset(SyncAssetStore store, AssetEntry a) async {
+  final int? size = a.sizeBytes;
+  if (size != null && size > kSrsLocationJsonMaxBytes) return null;
+  final Uint8List? bytes;
+  try {
+    bytes = await store.getBytesAsset(a.id);
+  } on SyncAssetTooLarge {
+    return null;
+  }
+  return bytes == null || bytes.length > kSrsLocationJsonMaxBytes
+      ? null
+      : bytes;
+}
+
 /// 集合根在现有同步后端上的位置：`fushi-srs/<目录名>/v3/`（协议 2）；目录名见 [srsLocationDirOf]。
 const String kSrsSync2Namespace = 'fushi-srs';
+
+/// 重建出来的集合（拍板 pr5320-ask2，srs_library_rebuild.dart）的命名空间：与 [kSrsSync2Namespace] 并列、布局相同
+/// （`<目录名>/v4/`）。旧客户端只列 `fushi-srs/`，看不见这里，不会把重建库当候选并进去；`__x__` 形状是旧版本也认的
+/// 保留名（sync_reserved_namespaces.dart），不会被当成书文件夹列出来 / 清掉。
+const String kSrsRebuiltNamespace = '__fushi_srs_rebuilt__';
+
+/// 重建出来的集合的目录名前缀（后面跟集合标识）；与内核 `cmd/collection_rebuild.rs` `REBUILT_DIR_PREFIX` 相同。
+const String kSrsRebuiltDirPrefix = 'r1-';
+
+/// 全部集合命名空间。
+const List<String> kSrsNamespaces = <String>[
+  kSrsSync2Namespace,
+  kSrsRebuiltNamespace,
+];
+
+/// 目录名 [dir] 是不是重建出来的集合的。
+bool srsIsRebuiltDir(String dir) => dir.startsWith(kSrsRebuiltDirPrefix);
+
+/// 集合目录 [dir] 在哪个命名空间下：只由目录名定，凡是要拼集合路径的地方都问它，不各自写死 `fushi-srs`。
+String srsNamespaceOfDir(String dir) =>
+    srsIsRebuiltDir(dir) ? kSrsRebuiltNamespace : kSrsSync2Namespace;
 
 /// [profileUid] 的集合根在同步位置上的目录名（`fushi-srs/<它>/`）：向内核要（[SrsKernelIds.locationDir]），
 /// Dart 不按 uid 自己拼（docs/specs/2026-11-11-srs-generation-break.md §5.1）。G7 之前内核答的就是 uid 本身。
@@ -348,14 +390,15 @@ class SrsAssetLocationStore implements SrsLocationStore, SrsLocationFileStore {
   ///
   /// 顶层命名空间 `fushi-srs` 仍只认 [SyncAssetStore.ensureNamespace] 给的那一个：契约没有列后端根目录的接口。
   Future<List<String>> _resolveRootDirs() async {
+    final String dir = locationDir ?? srsLocationDirOf(profileUid);
     final String ns = await srsEnsureNamespaceShared(
       store,
       backendIdentity,
-      kSrsSync2Namespace,
+      srsNamespaceOfDir(dir),
     );
     final List<String> profiles = await _childFoldersOrCreate(<String>[
       ns,
-    ], locationDir ?? srsLocationDirOf(profileUid));
+    ], dir);
     return _childFoldersOrCreate(profiles, folder);
   }
 

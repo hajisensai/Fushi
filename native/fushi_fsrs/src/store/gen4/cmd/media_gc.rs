@@ -114,7 +114,7 @@ pub fn collect(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Value, Strin
     let Some((col, cfg)) = materialized(t, profile)? else {
         return Ok(json!({"deleted": 0, "next": Value::Null, "deferred": true}));
     };
-    let alive = live_refs(t, col, &cfg, args.alive_after)?;
+    let alive = live_refs_of(t, profile, col, &cfg, args.alive_after)?;
     let swept = sweep(&set, &args, &alive);
     if !swept.settled.is_empty() {
         for n in &swept.settled {
@@ -133,7 +133,7 @@ pub fn live_refs_json(t: &Truth<'_>, profile: &str, alive_after: i64) -> Result<
              config), live media references cannot be read"
         )
     })?;
-    Ok(json!({"refs": live_refs(t, col, &cfg, alive_after)?}))
+    Ok(json!({"refs": live_refs_of(t, profile, col, &cfg, alive_after)?}))
 }
 
 /// profile 绑定的集合与它的缓存配置；没绑定、或缓存层没物化（没设缓存配置）= None。
@@ -145,6 +145,24 @@ fn materialized(
         return Ok(None);
     };
     Ok(Index::new(t, b.col).cache_config()?.map(|cfg| (b.col, cfg)))
+}
+
+/// [profile] 的存活引用：它绑着的集合 [col] 的，并上复习库重建后保留着的旧集合的（`cmd/collection_rebuild.rs`：换回去时
+/// 媒体还得在；同一个媒体目录）。
+fn live_refs_of(
+    t: &Truth<'_>,
+    profile: &str,
+    col: i64,
+    cfg: &CacheConfig,
+    alive_after: i64,
+) -> Result<BTreeSet<String>, String> {
+    let mut out = live_refs(t, col, cfg, alive_after)?;
+    for kept in super::collection_rebuild::retained_cols(t, profile)? {
+        let cfg = Index::new(t, kept).cache_config()?;
+        let cfg = cfg.ok_or("gen4: media_live_refs: a kept library has no cache config")?;
+        out.append(&mut live_refs(t, kept, &cfg, alive_after)?);
+    }
+    Ok(out)
 }
 
 /// 存活引用（文件头）：[alive_after] = 删除时刻晚于它的已删笔记也算。只留裸文件名。

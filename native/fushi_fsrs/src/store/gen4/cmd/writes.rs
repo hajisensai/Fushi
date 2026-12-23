@@ -89,6 +89,7 @@ use crate::gen4::op::Body4;
 use crate::gen4::translate::native_body4;
 use crate::registers::{self, StoredEdit};
 use crate::store::caches::NoteInfo;
+use crate::store::gen4::cache::LogSource;
 use crate::store::sync2::config::{self, DeckTree};
 use crate::store::sync2::{body_of_event, canonical};
 use crate::sync2::id::{Id, Key};
@@ -916,6 +917,9 @@ fn parse_item(it: &Value) -> Result<Item, String> {
         Body::Log(mut l) => {
             l.legacy_hlc = None;
             l.legacy_server_time = None;
+            if let Some(clean) = LogSource::strip(&l.extra) {
+                l.extra = clean;
+            }
             Body::Log(l)
         }
         b => b,
@@ -1394,6 +1398,25 @@ pub fn purge(t: &Truth<'_>, col: i64, req: &Value) -> Result<Value, String> {
         }
         Ok(json!({"foreign": foreign}))
     })
+}
+
+/// 只彻底清除 [ids] 这几个原值实体，不带上同一个别名类里别的成员，也不删整条（类里还有要留下的）：
+/// `cmd/collection_rebuild_carry.rs` 清掉并进来的那一份时用。
+pub(super) fn purge_members(
+    t: &Truth<'_>,
+    col: i64,
+    kind: EntKind,
+    ids: &[Ref],
+    now: i64,
+) -> Result<(), String> {
+    write(t, col, |s| {
+        for id in ids {
+            let entity = key_of(id);
+            s.append(Body::Purge { kind, entity }, now)?;
+        }
+        Ok(json!({}))
+    })?;
+    Ok(())
 }
 
 /// `checkpoint`（还原点）。[req]：`{"now", "name", "reason"}`。

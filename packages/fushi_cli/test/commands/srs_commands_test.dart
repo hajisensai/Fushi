@@ -87,6 +87,30 @@ void main() {
       _usageError(),
     );
   });
+  test('deck-order / set-deck-order：同一组操作声明，写走可撤销入口，坏值与空改动本地拦下', () {
+    expect(_spec('deck-order').op, same(SrsDeckOps.order));
+    expect(_spec('set-deck-order').op, same(SrsDeckOps.updateOrder));
+    expect(_build('deck-order', <String>['Core', '2k']).query, <String, String>{
+      'deck': 'Core 2k',
+    });
+    final CtlRequestSpec write = _build('set-deck-order', <String>[
+      'Core',
+      '--new-order',
+      'frequencyWaiting',
+    ]);
+    expect(write.path, kCtlOpsCallPath);
+    expect(write.body, <String, Object?>{
+      'id': SrsDeckOps.updateOrder.id,
+      'args': <String, Object?>{'deck': 'Core', 'newOrder': 'frequencyWaiting'},
+    });
+    expect(() => _build('deck-order', <String>[]), _usageError());
+    expect(() => _build('set-deck-order', <String>['Core']), _usageError());
+    expect(
+      () => _build('set-deck-order', <String>['Core', '--new-order', 'oldest']),
+      throwsA(isA<FormatException>()),
+    );
+  });
+
   test('srs 组在总表里只注册一次，命令不重名、都有 summary 与 render', () {
     expect(
       kCtlCommandGroups.where((CtlCommandGroup g) => g.name == 'srs'),
