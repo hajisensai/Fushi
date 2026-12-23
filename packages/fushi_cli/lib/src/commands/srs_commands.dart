@@ -303,7 +303,7 @@ const List<CtlCommandSpec> _sharedSrsCommands = <CtlCommandSpec>[
     summaryEn:
         'Switch to the library rebuilt on another device; content it lacks and authors not trusted here are reported first, then repeat with --review <code>',
     op: SrsRebuildOps.follow,
-    configure: _configureFollow,
+    configure: _configureRebuildReview,
     call: _callFollow,
     localizedRender: _renderRebuild,
   ),
@@ -324,18 +324,18 @@ const List<CtlCommandSpec> _sharedSrsCommands = <CtlCommandSpec>[
     usage: '<库标识>',
     usageEn: '<collection id>',
     op: SrsRebuildOps.revert,
-    configure: _configureKeptReview,
+    configure: _configureRebuildReview,
     call: _callRevert,
     localizedRender: _renderRebuild,
   ),
   CtlCommandSpec(
     name: 'rebuild-clear',
     summary:
-        '清掉现在这份库里待处理的（在换下去的那份里彻底清除过、这里却有更新的内容）：先同步一轮，不带 --review 只报最新的条数与确认码；清掉会同步到其它设备。--keep = 留着、不再问（需 --yes）',
+        '清掉现在这份库里待处理的（在换下去的那份里彻底清除过、这里却有更新的内容）：先同步一轮，不带 --review 只报最新的条数与确认码；清掉会同步到其它设备。--leave = 留着、不再问（需 --yes）',
     summaryEn:
-        'Clear the pending items of the current library (purged in the library you came back from, but with newer contents here): syncs first; without --review it only reports the latest count and code; clearing also reaches your other devices. --keep keeps them and stops asking (needs --yes)',
-    usage: '<现在的库标识> [--review <确认码>] [--keep] --yes',
-    usageEn: '<current collection id> [--review <code>] [--keep] --yes',
+        'Clear the pending items of the current library (purged in the library you came back from, but with newer contents here): syncs first; without --review it only reports the latest count and code; clearing also reaches your other devices. --leave keeps them and stops asking (needs --yes)',
+    usage: '<现在的库标识> [--review <确认码>] [--leave] --yes',
+    usageEn: '<current collection id> [--review <code>] [--leave] --yes',
     op: SrsRebuildOps.clear,
     configure: _configureClear,
     call: _callClear,
@@ -373,6 +373,8 @@ void addCtlSrsOptions(ArgParser parser) {
   _batchOptions(parser, tr, CtlSurface.server.srsQueryOption);
   _valueOption(parser, tr);
   _replaceOptions(parser, tr);
+  _configureRebuildReview(parser, tr);
+  _leaveOption(parser, tr);
 }
 
 String _zh(String zh, String en) => zh;
@@ -1375,10 +1377,14 @@ CtlOpCall _writeModel(CtlCommandContext c) {
 
 CtlOpCall _callRebuild(CtlCommandContext c) => CtlOpCall(args: _profileArg(c));
 
-void _configureFollow(ArgParser parser) {
+/// 三条要看过再做的命令共用一个确认码选项；为什么要它写在各自的 summary 里。
+void _configureRebuildReview(ArgParser parser, [CtlTranslate tr = _zh]) {
   parser.addOption(
     'review',
-    help: 'rebuild-status 给的确认码：看过这里独有的条数与不信任的设备、仍要切换',
+    help: tr(
+      '安全重建：rebuild-status（或上一次没带它的回答）给的确认码，看过那些内容再带上',
+      'Safe rebuild: the code from rebuild-status (or from the answer without it), after checking what it lists',
+    ),
   );
 }
 
@@ -1401,13 +1407,21 @@ CtlOpCall _callRevert(CtlCommandContext c) => CtlOpCall(
   },
 );
 
-void _configureKeptReview(ArgParser parser) {
-  parser.addOption('review', help: 'rebuild-status 给那份库的确认码：看过待处理的条数（换回只换不清）');
+/// 不叫 `--keep`：服务端的参数表平铺，那个名字已是 `conflict-resolve --keep current|replaced`（带值）。
+void _leaveOption(ArgParser parser, CtlTranslate tr) {
+  parser.addFlag(
+    'leave',
+    negatable: false,
+    help: tr(
+      'rebuild-clear：留着、不再问',
+      'rebuild-clear: keep the pending items and stop asking',
+    ),
+  );
 }
 
 void _configureClear(ArgParser parser) {
-  _configureKeptReview(parser);
-  parser.addFlag('keep', negatable: false, help: '留着、不再问');
+  _configureRebuildReview(parser);
+  _leaveOption(parser, _zh);
   _configureYes(parser);
 }
 
@@ -1415,7 +1429,7 @@ CtlOpCall _callClear(CtlCommandContext c) => CtlOpCall(
   args: <String, Object?>{
     SrsRebuildOps.current.name: c.positional(0, c.text('库标识', 'collection id')),
     SrsRebuildOps.pendingReview.name: ?c.option('review'),
-    if (c.flag('keep')) SrsRebuildOps.keep.name: true,
+    if (c.flag('leave')) SrsRebuildOps.keep.name: true,
     ..._profileArg(c),
   },
 );
@@ -1432,7 +1446,7 @@ String _sharedNote(Object? shared, CtlTranslate tr) => switch (shared) {
 String _renderCleared(Object? data, CtlTranslate tr) {
   final Map<Object?, Object?> v = data! as Map<Object?, Object?>;
   if (v['review'] case final Object code) {
-    return '${tr('待处理 ${v['pending']} 条，什么都没改。看过之后带 --review $code 再来：清掉会同步到使用这份库的其它设备，不能恢复；要留着就再加 --keep', '${v['pending']} pending, nothing was changed. After checking, repeat with --review $code: clearing also removes them on the other devices using this library and cannot be undone; add --keep to keep them instead')}${_sharedNote(v['shared'], tr)}';
+    return '${tr('待处理 ${v['pending']} 条，什么都没改。看过之后带 --review $code 再来：清掉会同步到使用这份库的其它设备，不能恢复；要留着就再加 --leave', '${v['pending']} pending, nothing was changed. After checking, repeat with --review $code: clearing also removes them on the other devices using this library and cannot be undone; add --leave to keep them instead')}${_sharedNote(v['shared'], tr)}';
   }
   if (v['kept'] case final Object n) {
     return tr('留下了 $n 条，不再问', 'Kept $n item(s); they are no longer pending');

@@ -92,6 +92,13 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   _bound(SrsPendingOps.resolve, 'server.${SrsPendingOps.resolve.id}'),
   _bound(SrsDeckOps.order, 'server.${SrsDeckOps.order.id}'),
   _bound(SrsDeckOps.updateOrder, 'server.${SrsDeckOps.updateOrder.id}'),
+  _bound(SrsRebuildOps.status, 'server.${SrsRebuildOps.status.id}'),
+  _bound(SrsRebuildOps.start, 'server.${SrsRebuildOps.start.id}'),
+  _bound(SrsRebuildOps.follow, 'server.${SrsRebuildOps.follow.id}'),
+  _bound(SrsRebuildOps.cancel, 'server.${SrsRebuildOps.cancel.id}'),
+  _bound(SrsRebuildOps.revert, 'server.${SrsRebuildOps.revert.id}'),
+  _bound(SrsRebuildOps.clear, 'server.${SrsRebuildOps.clear.id}'),
+  _bound(SrsRebuildOps.discard, 'server.${SrsRebuildOps.discard.id}'),
   _bound(SrsModelOps.templates, 'server.${SrsModelOps.templates.id}'),
   _bound(SrsModelOps.styling, 'server.${SrsModelOps.styling.id}'),
   _bound(

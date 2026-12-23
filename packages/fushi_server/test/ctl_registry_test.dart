@@ -41,6 +41,37 @@ void main() {
     }
   });
 
+  test('命令自己声明的每个选项都在平铺的参数表里，种类一致', () {
+    // 桌面端按子命令挂选项，服务端全部平铺在一层：漏登记一个，用户敲它就报错；同名却一处带值、一处是开关，
+    // 后面的参数会被吞成它的值（`--keep --yes`）。
+    final ArgParser flat = buildCtlParser();
+    final List<String> problems = <String>[];
+    for (final CtlCommandGroup group in kServerCtlGroups) {
+      for (final CtlCommandSpec spec in group.commands) {
+        final ArgParser own = ArgParser();
+        spec.configure?.call(own);
+        for (final Option option in own.options.values) {
+          // 搜索文本这一项按端改名（[CtlSurface.srsQueryOption]），两边都由命令从 surface 取。
+          final String name = option.name == CtlSurface.desktop.srsQueryOption
+              ? CtlSurface.server.srsQueryOption
+              : option.name;
+          final Option? shared = flat.options[name];
+          final String label = '${group.name} ${spec.name} --$name';
+          if (shared == null) {
+            problems.add('$label: 没登记');
+          } else if (shared.isFlag != option.isFlag ||
+              shared.isMultiple != option.isMultiple) {
+            problems.add('$label: 种类不同');
+          } else if (shared.allowed != null &&
+              option.allowed?.join(',') != shared.allowed!.join(',')) {
+            problems.add('$label: 平铺表只收 ${shared.allowed}');
+          }
+        }
+      }
+    }
+    expect(problems, isEmpty);
+  });
+
   test('双语帮助覆盖所有可执行动作，列出的选项都能在原单层参数表解析', () {
     final ArgParser parser = buildCtlParser();
     for (final String language in <String>['zh', 'en']) {
