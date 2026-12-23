@@ -295,9 +295,13 @@ class _ImageVideoTs implements _VideoTsFiles {
 /// [keepWithoutTitles]：入库选片一条都没选出（全部短于入库下限）时仍返回这张盘
 /// （[DvdDisc.titles] 为空、[DvdDisc.candidates] 照常）。音乐的「章节导入为曲目」用：MV
 /// 合集的单曲 title 可能不足视频入库的一分钟下限。
+///
+/// [requireStreams] 为 false 时不要求各 title set 的 VOB 在盘上：只要盘的结构，不要求能播
+/// （已归档的盘只剩 IFO）。
 Future<DvdDisc?> readDvdDisc(
   String rootPath, {
   bool keepWithoutTitles = false,
+  bool requireStreams = true,
 }) async {
   if (isDiscImagePath(rootPath) &&
       FileSystemEntity.typeSync(rootPath) == FileSystemEntityType.file) {
@@ -311,6 +315,7 @@ Future<DvdDisc?> readDvdDisc(
     name: p.basename(p.normalize(root)),
     files: _FolderVideoTs(paths),
     keepWithoutTitles: keepWithoutTitles,
+    requireStreams: requireStreams,
   );
 }
 
@@ -351,6 +356,7 @@ Future<DvdDisc?> _readDisc({
   required _VideoTsFiles files,
   String? volumeLabel,
   bool keepWithoutTitles = false,
+  bool requireStreams = true,
 }) async {
   final DvdVmgInfo vmg = await _readWithBackup<DvdVmgInfo>(
     files,
@@ -364,7 +370,8 @@ Future<DvdDisc?> _readDisc({
   for (final DvdTitleEntry entry in vmg.titles) {
     if (titleSets.containsKey(entry.titleSetNumber)) continue;
     final String stem = _vtsStem(entry.titleSetNumber);
-    final bool hasVob = files.has('${stem.substring(0, 7)}1.VOB');
+    final bool hasVob =
+        !requireStreams || files.has('${stem.substring(0, 7)}1.VOB');
     DvdTitleSetInfo? info;
     if (hasVob) {
       try {

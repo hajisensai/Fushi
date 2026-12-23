@@ -4,14 +4,16 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_menu_info.dart';
 import 'package:path/path.dart' as p;
 
-VideoBookRow _book(String uid, String path, {int? playedAt}) => VideoBookRow(
-  bookUid: uid,
-  title: uid,
-  videoPath: rootRegistry.toStored(path),
-  lastPositionMs: 0,
-  lastPlayedAt: playedAt,
-  currentEpisode: 0,
-);
+VideoBookRow _book(String uid, String path, {int? playedAt, int? archivedAt}) =>
+    VideoBookRow(
+      archivedAt: archivedAt,
+      bookUid: uid,
+      title: uid,
+      videoPath: rootRegistry.toStored(path),
+      lastPositionMs: 0,
+      lastPlayedAt: playedAt,
+      currentEpisode: 0,
+    );
 
 String _mpls(String disc, String name) =>
     p.join('/box', disc, 'BDMV', 'PLAYLIST', '$name.mpls');
@@ -32,6 +34,14 @@ void main() {
         reason: 'natural order: Disc 10 after Disc 2; plain files are no disc',
       );
       expect(discs[1].rootPath, p.normalize(p.join('/box', 'Disc 2')));
+    });
+
+    test('an archived disc has no streams left, so it offers no menu', () {
+      final List<DiscRef> discs = collectDiscRefs(<VideoBookRow>[
+        _book('gone', _mpls('Disc 1', '00001'), archivedAt: 1),
+        _book('here', _mpls('Disc 2', '00001')),
+      ]);
+      expect(discs.map((DiscRef d) => d.label), <String>['Disc 2']);
     });
 
     test('each disc opens with its most recently played member', () {

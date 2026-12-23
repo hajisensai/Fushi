@@ -116,6 +116,29 @@ class VideoSourceWorkPlanner {
 
   final FushiDatabase _database;
 
+  /// 已归档、盘上又读不出划分的原盘特典（镜像形态的盘归档后整个 `.iso` 都没了）：沿用归档
+  /// 前索引器挂好的绑定，仍当特典，不各自变成一部作品去识别。
+  Future<Set<String>> _archivedDiscExtras(
+    List<VideoBookRow> books,
+    Map<String, String> discExtras,
+  ) async {
+    final List<String> candidates = <String>[
+      for (final VideoBookRow book in books)
+        if (book.archivedAt != null)
+          if (rootRegistry.localPathOrEmpty(book.videoPath)
+              case final String path
+              when isDiscMemberPath(path) &&
+                  !discExtras.containsKey(normalizeVideoPath(path)))
+            book.bookUid,
+    ];
+    return <String>{
+      for (final String uid in candidates)
+        if ((await _database.getVideoMetadataExtraByBook(uid))?.sourceKind ==
+            'local')
+          uid,
+    };
+  }
+
   /// [source] 也可以是无来源范围（[sourcelessLocalVideoScrapeScope]），此时规划
   /// `sourceId` 为 NULL 的本机视频。
   ///
@@ -140,6 +163,11 @@ class VideoSourceWorkPlanner {
       sourceBooks.map(
         (VideoBookRow row) => rootRegistry.localPathOrEmpty(row.videoPath),
       ),
+    );
+
+    final Set<String> archivedExtras = await _archivedDiscExtras(
+      sourceBooks,
+      discExtras,
     );
 
     final List<MediaCollectionItemRow> allItems =
@@ -169,6 +197,7 @@ class VideoSourceWorkPlanner {
       )) {
         continue;
       }
+      if (archivedExtras.contains(book.bookUid)) continue;
       final int? collectionId = primaryCollections[book.bookUid];
       final VideoNameInfo parsed = parseVideoFilename(
         p.basename(storedPathNamingText(book.videoPath)),

@@ -119,7 +119,11 @@ import 'package:fushi_engine/media/video/disc/disc_share_manifest.dart'
     show DiscShareFile;
 import 'package:fushi/src/media/video/video_library_delete.dart';
 import 'package:fushi_engine/media/video/video_archive.dart'
-    show VideoArchiveResult, videoBookArchivable;
+    show
+        VideoArchivePlan,
+        VideoArchiveResult,
+        planVideoArchive,
+        videoBookArchivable;
 import 'package:fushi_engine/media/video/video_archive_sync.dart'
     show unarchiveVideoIfOriginalPresent;
 import 'package:fushi/src/media/video/video_archive_prompt.dart';
@@ -3165,13 +3169,18 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       );
       final bool anyLocalFile = targetRows.any(videoBookHasLocalFiles);
       // 「只删文件，保留记录」一档：至少一条有本机原件、还没归档才摆。
-      final bool anyArchivable = targetRows.any(videoBookArchivable);
+      final VideoArchivePlan? archivePlan = targetRows.any(videoBookArchivable)
+          ? await planVideoArchive(
+              database: ref.read(appProvider).database,
+              bookUids: targetUids,
+            )
+          : null;
       if (!mounted) return;
       final DeleteConfirmChoice? choice = await showDeleteOrArchiveConfirm(
         context,
         title: t.dialog_delete,
         message: message,
-        archive: anyArchivable ? _archiveOption : null,
+        archive: archivePlan == null ? null : _archiveOptionFor(archivePlan),
         db: ref.read(appProvider).database,
         localFilesSubtitle: anyLocalFile
             ? t.delete_local_files_video_desc
@@ -3187,7 +3196,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
           message: t.video_library_delete_progress_removing(n: mediaCount),
         );
         try {
-          await _archiveVideos(targetUids, syncMark: choice.syncMark);
+          await _archiveVideos(
+            archivePlan!.bookUids,
+            syncMark: choice.syncMark,
+          );
         } finally {
           progress.close();
           _batchDeleteInFlight = false;
@@ -6123,14 +6135,18 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   }
 
   /// 删除确认框里「只删文件，保留记录与封面」那一档的文案（单条 / 批量共用）。
-  DeleteArchiveOption get _archiveOption => DeleteArchiveOption(
-    deleteLabel: t.video_archive_mode_delete,
-    archiveLabel: t.video_archive_mode_archive,
-    description: t.video_archive_mode_desc,
-    confirmLabel: t.video_archive_confirm_action,
-    syncLabel: t.video_archive_sync_option,
-    syncDescription: t.video_archive_sync_option_desc,
-  );
+  DeleteArchiveOption _archiveOptionFor(VideoArchivePlan plan) =>
+      DeleteArchiveOption(
+        deleteLabel: t.video_archive_mode_delete,
+        archiveLabel: t.video_archive_mode_archive,
+        description: videoArchivePlanDescription(
+          plan,
+          visibility: MediaVisibility.of(context),
+        ),
+        confirmLabel: t.video_archive_confirm_action,
+        syncLabel: t.video_archive_sync_option,
+        syncDescription: t.video_archive_sync_option_desc,
+      );
 
   /// 「删除文件，保留记录与封面」：删 [bookUids] 的本机原件、条目标成已归档
   /// （[archiveVideoBooksKeepingRecord]，与控制通道 `library.video.archive` 同一方法）。
@@ -6193,13 +6209,22 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     MediaCollectionRow collection,
     List<String> memberUids,
   ) async {
+    final VideoArchivePlan plan = await planVideoArchive(
+      database: ref.read(appProvider).database,
+      bookUids: memberUids,
+    );
+    if (!mounted) return;
     final bool? syncMark = await showVideoArchiveConfirm(
       context,
       database: ref.read(appProvider).database,
-      message: t.video_archive_confirm_message(title: collection.name),
+      message: videoArchiveCollectionMessage(
+        plan,
+        collectionName: collection.name,
+        visibility: MediaVisibility.of(context),
+      ),
     );
     if (syncMark == null || !mounted) return;
-    await _archiveVideos(memberUids, syncMark: syncMark);
+    await _archiveVideos(plan.bookUids, syncMark: syncMark);
   }
 
   Future<void> _confirmDelete(VideoBookRow book) async {
@@ -6214,11 +6239,18 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         : null;
     // 统计与「条目还在不在库里」正交：默认不勾，勾了才连观看时长/字数一起删。
     final String statisticsSubtitle = t.delete_statistics_video_desc;
+    final VideoArchivePlan? archivePlan = videoBookArchivable(book)
+        ? await planVideoArchive(
+            database: appModel.database,
+            bookUids: <String>[book.bookUid],
+          )
+        : null;
+    if (!mounted) return;
     final DeleteConfirmChoice? choice = await showDeleteOrArchiveConfirm(
       context,
       title: t.video_delete_title,
       message: message,
-      archive: videoBookArchivable(book) ? _archiveOption : null,
+      archive: archivePlan == null ? null : _archiveOptionFor(archivePlan),
       db: appModel.database,
       localFilesSubtitle: localFilesSubtitle,
       statisticsSubtitle: statisticsSubtitle,
@@ -6229,7 +6261,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       case null:
         return;
       case ArchiveFilesChoice(:final bool syncMark):
-        await _archiveVideos(<String>[book.bookUid], syncMark: syncMark);
+        await _archiveVideos(archivePlan!.bookUids, syncMark: syncMark);
         return;
       case DeleteEntriesChoice(decision: final DeleteDecision d):
         decision = d;
