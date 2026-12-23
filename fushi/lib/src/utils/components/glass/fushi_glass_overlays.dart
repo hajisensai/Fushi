@@ -34,6 +34,8 @@ import 'package:fushi/src/utils/components/glass/fushi_dialog_content_scroll.dar
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
+    show FushiAppleMetrics;
 import 'package:fushi/src/utils/components/glass/fushi_glass_menu.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -187,7 +189,12 @@ class FushiAppleDialogPanel extends StatelessWidget {
     final Widget inner = FushiDialogScope(
       child: Material(
         type: MaterialType.transparency,
-        child: FushiDialogScrollbarInset(cornerRadius: radius, child: child),
+        child: FushiDialogScrollbarInset(
+          cornerRadius: radius,
+          // 面板是浮起面：深色的分组底抬一级，否则表单分组和面板同色、看不出是一张卡。
+          // 全屏形态（radius 0）就是页面底，不抬。
+          child: radius <= 0 ? child : FushiAppleElevatedScope(child: child),
+        ),
       ),
     );
     final Color? explicitTint = tint != null && tint!.a > 0 ? tint : null;
@@ -3544,8 +3551,10 @@ class _FushiSnackBarActionState extends State<SnackBarAction> {
 /// + 统一 Apple 菜单面板；@design dual），
 /// `decoration` 的 labelText / label / hintText / helperText / errorText /
 /// prefixIcon / suffixIcon 画在字段周围，validator / onSaved /
-/// autovalidateMode 语义与原控件一致。
-class FushiDropdownButtonFormField<T> extends StatelessWidget {
+/// autovalidateMode 语义与原控件一致。作 inset grouped 分组的一整行
+/// （[FushiAppleFormRowScope]）时是「左标题 + 行尾当前值」的选择行。
+class FushiDropdownButtonFormField<T> extends StatelessWidget
+    implements FushiAppleFormRowField {
   const FushiDropdownButtonFormField({
     super.key,
     required this.items,
@@ -3689,7 +3698,65 @@ class FushiDropdownButtonFormField<T> extends StatelessWidget {
             deco.label ??
             (deco.labelText == null ? null : Text(deco.labelText!));
         final String? error = field.errorText ?? deco.errorText;
-        final String? helper = deco.helperText;
+        final FushiAppleFormRowScope? rowScope = FushiAppleFormRowScope.maybeOf(
+          context,
+        );
+        final String? helper = deco.helperText ?? rowScope?.helper;
+        final String? note = error ?? helper;
+        final Widget? noteText = note == null
+            ? null
+            : Text(
+                note,
+                maxLines: deco.helperMaxLines ?? deco.errorMaxLines ?? 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: error != null
+                      ? apple.destructive
+                      : apple.secondaryLabel,
+                ),
+              );
+        Widget button({required bool expanded}) => FushiDropdownButton<T>(
+          items: items,
+          selectedItemBuilder: selectedItemBuilder,
+          value: field.value,
+          hint: hint ?? (deco.hintText == null ? null : Text(deco.hintText!)),
+          disabledHint: disabledHint,
+          onChanged: onChanged == null
+              ? null
+              : (T? v) {
+                  field.didChange(v);
+                  onChanged!(v);
+                },
+          onTap: onTap,
+          style: style,
+          icon: icon,
+          iconDisabledColor: iconDisabledColor,
+          iconEnabledColor: iconEnabledColor,
+          iconSize: iconSize,
+          isDense: isDense,
+          isExpanded: expanded,
+          itemHeight: itemHeight,
+          focusNode: focusNode,
+          autofocus: autofocus,
+          menuMaxHeight: menuMaxHeight,
+          enableFeedback: enableFeedback,
+          alignment: alignment,
+          padding: padding,
+          barrierDismissible: barrierDismissible,
+        );
+        if (rowScope != null) {
+          final String? scopeLabel = rowScope.label;
+          return _buildFormRow(
+            context,
+            leading: rowScope.leading,
+            label: scopeLabel == null ? label : Text(scopeLabel),
+            labelColor: error != null ? apple.destructive : apple.label,
+            prefix: deco.prefixIcon,
+            suffix: deco.suffixIcon,
+            note: noteText,
+            button: button,
+          );
+        }
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3712,62 +3779,88 @@ class FushiDropdownButtonFormField<T> extends StatelessWidget {
                   deco.prefixIcon!,
                   const SizedBox(width: 8),
                 ],
-                Expanded(
-                  child: FushiDropdownButton<T>(
-                    items: items,
-                    selectedItemBuilder: selectedItemBuilder,
-                    value: field.value,
-                    hint:
-                        hint ??
-                        (deco.hintText == null ? null : Text(deco.hintText!)),
-                    disabledHint: disabledHint,
-                    onChanged: onChanged == null
-                        ? null
-                        : (T? v) {
-                            field.didChange(v);
-                            onChanged!(v);
-                          },
-                    onTap: onTap,
-                    style: style,
-                    icon: icon,
-                    iconDisabledColor: iconDisabledColor,
-                    iconEnabledColor: iconEnabledColor,
-                    iconSize: iconSize,
-                    isDense: isDense,
-                    isExpanded: true,
-                    itemHeight: itemHeight,
-                    focusNode: focusNode,
-                    autofocus: autofocus,
-                    menuMaxHeight: menuMaxHeight,
-                    enableFeedback: enableFeedback,
-                    alignment: alignment,
-                    padding: padding,
-                    barrierDismissible: barrierDismissible,
-                  ),
-                ),
+                Expanded(child: button(expanded: true)),
                 if (deco.suffixIcon != null) ...<Widget>[
                   const SizedBox(width: 8),
                   deco.suffixIcon!,
                 ],
               ],
             ),
-            if (error != null || helper != null)
+            if (noteText != null)
               Padding(
                 padding: const EdgeInsets.only(left: 4, top: 6),
-                child: Text(
-                  error ?? helper!,
-                  maxLines: deco.helperMaxLines ?? deco.errorMaxLines ?? 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: error != null
-                        ? apple.destructive
-                        : apple.secondaryLabel,
-                  ),
-                ),
+                child: noteText,
               ),
           ],
         );
       },
+    );
+  }
+
+  /// 分组里的一整行：左标题、行尾当前值按钮，说明 / 错误在行内下方；度量与文本
+  /// 表单行同一组（[FushiAppleMetrics]）。没有标题时按钮占满整行。
+  Widget _buildFormRow(
+    BuildContext context, {
+    required Widget? leading,
+    required Widget? label,
+    required Color labelColor,
+    required Widget? prefix,
+    required Widget? suffix,
+    required Widget? note,
+    required Widget Function({required bool expanded}) button,
+  }) {
+    final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
+    final bool desktop = metrics.desktop;
+    final double scale = metrics.scale;
+    return Container(
+      constraints: BoxConstraints(minHeight: metrics.rowMinHeight),
+      alignment: AlignmentDirectional.centerStart,
+      padding: EdgeInsets.symmetric(
+        horizontal: metrics.rowHorizontal,
+        vertical: desktop ? 4 * scale : 6,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              if (leading != null) leading,
+              if (prefix != null) ...<Widget>[prefix, const SizedBox(width: 8)],
+              if (label != null) ...<Widget>[
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: desktop ? 180 * scale : 150,
+                  ),
+                  child: DefaultTextStyle.merge(
+                    style: metrics
+                        .titleStyle(context)
+                        .copyWith(color: labelColor),
+                    child: label,
+                  ),
+                ),
+                SizedBox(width: (desktop ? 12 : 16) * scale),
+              ],
+              Expanded(
+                child: label == null
+                    ? button(expanded: true)
+                    : Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        heightFactor: 1,
+                        // 按当前值取宽，放不下时在剩余宽度里省略。
+                        child: IntrinsicWidth(child: button(expanded: false)),
+                      ),
+              ),
+              if (suffix != null) ...<Widget>[const SizedBox(width: 8), suffix],
+            ],
+          ),
+          if (note != null)
+            Padding(
+              padding: EdgeInsets.only(top: 4 * scale),
+              child: note,
+            ),
+        ],
+      ),
     );
   }
 }

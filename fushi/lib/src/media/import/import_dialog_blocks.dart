@@ -11,7 +11,7 @@
 ///   （音频 = 有声书酒红、文件夹 = 绿…），小 glyph（封面已选时是缩略图）+ 名称 +
 ///   副行 + 底部圆形动作钮；由 [ImportPickTileGrid] 排成等高网格。
 /// - [ImportSectionBlock]：表单分组色块（网络来源的连接 / 认证 / 位置、视频的在线
-///   流…），色块里放 M3E 填充式字段。
+///   流…），色块就是分组卡，字段一行一个、行间分隔线（墨水屏是一列描边字段）。
 ///
 /// 墨水屏：取色表退成主题中性色，块靠 [FushiCard] / 描边分界，不做浮起与淡入。
 ///
@@ -33,6 +33,7 @@ import 'package:fushi/src/media/import/import_glyph.dart';
 import 'package:fushi/src/media/import/import_surface_spec.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_block_color_scope.dart';
 import 'package:fushi/src/utils/components/fushi_cover_block.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -42,7 +43,12 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart'
-    show AdaptiveSettingsRow, AdaptiveSettingsSection, SettingsRowIconProbe;
+    show
+        AdaptiveSettingsRow,
+        AdaptiveSettingsSection,
+        SettingsGroupField,
+        SettingsGroupRows,
+        SettingsRowIconProbe;
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart'
     show FushiAppleColors, appleColorsOf;
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
@@ -926,7 +932,8 @@ class ImportSectionBlock extends StatelessWidget {
     required this.children,
     this.icon,
     this.title,
-    this.trailing,
+    this.moreFields = const <Widget>[],
+    this.moreExpanded = false,
     this.groupTitle,
     super.key,
   });
@@ -943,49 +950,60 @@ class ImportSectionBlock extends StatelessWidget {
 
   final List<Widget> children;
 
-  /// 字段列之后、不加字段间距的尾部（如可折叠的高级字段，收起时不留空隙）。
-  final Widget? trailing;
+  /// 可折叠的次要字段，接在 [children] 下面；[moreExpanded] 为 false 时收起、不占
+  /// 位也不留分隔线。
+  final List<Widget> moreFields;
+  final bool moreExpanded;
 
   @override
   Widget build(BuildContext context) =>
       FushiSkinSwitch(apple: _buildApple, material: _buildMaterial);
 
   /// Apple：一组表单行（分组外标题 + inset grouped 分组），不画块色与 glyph。
-  /// 每个字段一行：直接是输入框的由分组排成 iOS / macOS 表单行
-  /// （[FushiAppleFormRowScope]，标题当占位 / 左标题，无填充框），其余件
+  Widget _buildApple(BuildContext context) => AdaptiveSettingsSection(
+    title: title ?? groupTitle,
+    children: _rows(context),
+  );
+
+  /// 每个字段一行：输入框 / 下拉由分组排成 iOS / macOS 表单行（无填充框），其余件
   /// （提示条、按钮、组合行）按行内边距排在自己的一行里。
-  Widget _buildApple(BuildContext context) {
+  List<Widget> _rows(BuildContext context) {
     final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
-    final Widget? tail = trailing;
-    Widget padded(Widget child) => Padding(
-      padding: EdgeInsets.symmetric(
-        horizontal: metrics.rowHorizontal,
-        vertical: metrics.rowHorizontal * 0.75,
-      ),
-      child: child,
+    final EdgeInsets padding = EdgeInsets.symmetric(
+      horizontal: metrics.rowHorizontal,
+      vertical: metrics.rowHorizontal * 0.75,
     );
     final List<Widget> rows = <Widget>[
       for (final Widget child in children)
-        child is FushiAppleFormRowField ? child : padded(child),
+        SettingsGroupField.row(child, padding: padding),
     ];
-    if (tail != null) {
-      // 尾部（可折叠的高级字段）贴在最后一行下面，收起时不多出一行分隔。
-      final Widget? last = rows.isEmpty ? null : rows.removeLast();
-      rows.add(
-        Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            if (last != null) FushiAppleFormRowScope.wrapRow(last),
-            Padding(
-              padding: EdgeInsets.symmetric(horizontal: metrics.rowHorizontal),
-              child: tail,
-            ),
-          ],
-        ),
-      );
-    }
-    return AdaptiveSettingsSection(title: title ?? groupTitle, children: rows);
+    if (moreFields.isEmpty || rows.isEmpty) return rows;
+    // 折叠段贴在最后一行下面，收起时不多出一行分隔。
+    final Widget last = rows.removeLast();
+    return <Widget>[
+      ...rows,
+      Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          SettingsGroupRows(children: <Widget>[last]),
+          _moreFields(
+            context,
+            SettingsGroupRows.fields(fields: moreFields, leadingDivider: true),
+          ),
+        ],
+      ),
+    ];
+  }
+
+  Widget _moreFields(BuildContext context, Widget child) {
+    final FushiSpringSpec motion = context.fushiMotion.spatialDefault;
+    return FushiAnimatedSize(
+      duration: motion.duration,
+      curve: motion.curve,
+      alignment: AlignmentDirectional.topStart,
+      child: moreExpanded ? child : const SizedBox(width: double.infinity),
+    );
   }
 
   Widget _buildMaterial(BuildContext context) {
@@ -993,10 +1011,32 @@ class ImportSectionBlock extends StatelessWidget {
     final bool eink = isEinkTheme(context);
     final IconData? glyph = icon;
     final String? head = title;
-    final Widget? tail = trailing;
+    final double fieldGap = FushiDesignTokens.of(context).spacing.gap * 1.5;
+    // 内容层（非墨水屏的 Fushi 设计）：色块本身就是分组卡，字段排成无填充框的行，
+    // 行自带左右内边距；墨水屏仍是一列描边字段。
+    final bool rows = usesAppleContentLayer(context);
+    final double headInset = rows
+        ? FushiAppleMetrics.of(context).rowHorizontal
+        : 0;
     // 色块里的填充式字段（灰底压在彩色块上发脏）：经 FushiFieldFillScope 只改
     // 字段 / 下拉的配色。墨水屏块本身就是中性色。
-    Widget fields = FushiFormSection(children: children);
+    Widget fields = rows
+        ? SettingsGroupRows(children: _rows(context))
+        : Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              FushiFormSection(children: children),
+              if (moreFields.isNotEmpty)
+                _moreFields(
+                  context,
+                  Padding(
+                    padding: EdgeInsets.only(top: fieldGap),
+                    child: FushiFormSection(children: moreFields),
+                  ),
+                ),
+            ],
+          );
     if (!eink) {
       fields = FushiFieldFillScope(
         // 块色上叠 8% 块前景：同一色相里高一级的填充，静止指示线 / 标题 /
@@ -1021,44 +1061,49 @@ class ImportSectionBlock extends StatelessWidget {
         ).copyWith(side: eink ? BorderSide(color: colors.onContainer) : null),
       ),
       child: Padding(
-        // 与 [ImportPickTile] 同内边距 / 同外形（half 档色块）。
-        padding: const EdgeInsets.all(14),
+        // 与 [ImportPickTile] 同内边距 / 同外形（half 档色块）；排成行时左右留白由
+        // 行自己给，上下只留到标题 / 首尾行。
+        padding: rows
+            ? EdgeInsets.only(top: head == null ? 4 : 14, bottom: 4)
+            : const EdgeInsets.all(14),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             if (head != null) ...<Widget>[
-              Row(
-                children: <Widget>[
-                  if (glyph != null) ...<Widget>[
-                    ExcludeSemantics(
-                      child: ImportGlyph(
-                        icon: glyph,
-                        colors: colors,
-                        seed: 'import-section-$head',
-                        size: 30,
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: headInset),
+                child: Row(
+                  children: <Widget>[
+                    if (glyph != null) ...<Widget>[
+                      ExcludeSemantics(
+                        child: ImportGlyph(
+                          icon: glyph,
+                          colors: colors,
+                          seed: 'import-section-$head',
+                          size: 30,
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 10),
-                  ],
-                  Expanded(
-                    child: Semantics(
-                      header: true,
-                      child: Text(
-                        head,
-                        style: context.fushiType.titleSmall.copyWith(
-                          fontWeight: FontWeight.w800,
-                          color: colors.onContainer,
+                      const SizedBox(width: 10),
+                    ],
+                    Expanded(
+                      child: Semantics(
+                        header: true,
+                        child: Text(
+                          head,
+                          style: context.fushiType.titleSmall.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: colors.onContainer,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-              const SizedBox(height: 12),
+              SizedBox(height: rows ? 4 : 12),
             ],
             fields,
-            ?tail,
           ],
         ),
       ),

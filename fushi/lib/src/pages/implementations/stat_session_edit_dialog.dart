@@ -10,6 +10,8 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show SettingsFieldGroup;
 
 /// 会话编辑弹窗（用户 2026-09-10：「里面的每个会话做成可编辑，日期和字符都能编辑」）。
 ///
@@ -120,12 +122,13 @@ class _StatSessionEditDialogState extends State<StatSessionEditDialog> {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final ColorScheme colors = Theme.of(context).colorScheme;
     final bool dateValid = _parsedDay != null;
     final bool charsValid = _parsedChars != null;
     return FushiDialogFrame(
       maxWidth: 420,
       maxHeightFactor: 0.74,
+      // 只滚正文（[FushiModalSheetFrame.scrollable]），保存 / 取消始终在视野里。
+      scrollable: false,
       child: FushiModalSheetFrame(
         title: t.stat_session_edit,
         leadingIcon: FushiIcons.edit,
@@ -148,37 +151,39 @@ class _StatSessionEditDialogState extends State<StatSessionEditDialog> {
           children: <Widget>[
             Text(widget.itemTitle, style: tokens.type.listSubtitle),
             SizedBox(height: tokens.spacing.gap),
-            FushiTextField(
-              key: const ValueKey<String>('stat-session-edit-date'),
-              controller: _dateController,
-              labelText: t.stat_session_edit_date,
-              hintText: 'YYYY-MM-DD',
-              autofocus: true,
-              // M3E 填充框自带的错误态（error 色下划线 + 辅助文字）。
-              errorText: dateValid ? null : t.stat_session_edit_date_invalid,
-              onChanged: (_) => setState(() {}),
-              suffixIcon: FushiIconButtonControl(
-                tooltip: t.stat_session_edit_date,
-                icon: const FushiIcon(FushiIcons.calendar, size: 18),
-                onPressed: _pickDate,
-              ),
-            ),
-            SizedBox(height: tokens.spacing.gap),
-            FushiTextField(
-              key: const ValueKey<String>('stat-session-edit-chars'),
-              controller: _charsController,
-              labelText: t.stat_session_edit_chars,
-              keyboardType: TextInputType.number,
-              errorText: charsValid ? null : t.stat_session_edit_chars_invalid,
-              onChanged: (_) => setState(() {}),
-              onSubmitted: (_) => _submit(),
-            ),
-            SizedBox(height: tokens.spacing.gap),
-            Text(
-              t.stat_session_edit_message,
-              style: tokens.type.metadata.copyWith(
-                color: colors.onSurfaceVariant,
-              ),
+            SettingsFieldGroup(
+              bottomSpacing: 0,
+              footnote: t.stat_session_edit_message,
+              fields: <Widget>[
+                FushiTextField(
+                  key: const ValueKey<String>('stat-session-edit-date'),
+                  controller: _dateController,
+                  labelText: t.stat_session_edit_date,
+                  hintText: 'YYYY-MM-DD',
+                  autofocus: true,
+                  // M3E 填充框自带的错误态（error 色下划线 + 辅助文字）。
+                  errorText: dateValid
+                      ? null
+                      : t.stat_session_edit_date_invalid,
+                  onChanged: (_) => setState(() {}),
+                  suffixIcon: FushiIconButtonControl(
+                    tooltip: t.stat_session_edit_date,
+                    icon: const FushiIcon(FushiIcons.calendar, size: 18),
+                    onPressed: _pickDate,
+                  ),
+                ),
+                FushiTextField(
+                  key: const ValueKey<String>('stat-session-edit-chars'),
+                  controller: _charsController,
+                  labelText: t.stat_session_edit_chars,
+                  keyboardType: TextInputType.number,
+                  errorText: charsValid
+                      ? null
+                      : t.stat_session_edit_chars_invalid,
+                  onChanged: (_) => setState(() {}),
+                  onSubmitted: (_) => _submit(),
+                ),
+              ],
             ),
           ],
         ),

@@ -48,6 +48,8 @@ import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/bt_site_parser_rule.dart';
 import 'package:fushi_engine/media/torrent/bt_site_probe.dart';
 import 'package:fushi/src/utils/components/fushi_text_selection.dart';
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show SettingsFieldGroup;
 
 /// BT 站设置的读写口。
 abstract interface class BtSiteSettingsStore {
@@ -740,31 +742,35 @@ class _BtSiteEditDialogState extends State<BtSiteEditDialog> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          FushiTextFieldControl(
-            key: const ValueKey<String>('bt-site-dialog-url'),
-            controller: _url,
-            autofocus: widget.initial == null,
-            enabled: !_detecting,
-            keyboardType: TextInputType.url,
-            textInputAction: TextInputAction.next,
-            decoration: InputDecoration(
-              labelText: t.bt_site_url_label,
-              hintText: t.bt_site_url_hint,
-              border: const OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 12),
-          FushiTextFieldControl(
-            key: const ValueKey<String>('bt-site-dialog-name'),
-            controller: _name,
-            enabled: !_detecting,
-            textInputAction: TextInputAction.done,
-            onSubmitted: (_) => unawaited(_submit()),
-            decoration: InputDecoration(
-              labelText: t.bt_site_name_label,
-              hintText: t.bt_site_name_hint,
-              border: const OutlineInputBorder(),
-            ),
+          SettingsFieldGroup(
+            bottomSpacing: 0,
+            fields: <Widget>[
+              FushiTextFieldControl(
+                key: const ValueKey<String>('bt-site-dialog-url'),
+                controller: _url,
+                autofocus: widget.initial == null,
+                enabled: !_detecting,
+                keyboardType: TextInputType.url,
+                textInputAction: TextInputAction.next,
+                decoration: InputDecoration(
+                  labelText: t.bt_site_url_label,
+                  hintText: t.bt_site_url_hint,
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+              FushiTextFieldControl(
+                key: const ValueKey<String>('bt-site-dialog-name'),
+                controller: _name,
+                enabled: !_detecting,
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => unawaited(_submit()),
+                decoration: InputDecoration(
+                  labelText: t.bt_site_name_label,
+                  hintText: t.bt_site_name_hint,
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 16),
           Text(t.bt_site_domains_label, style: theme.textTheme.labelLarge),

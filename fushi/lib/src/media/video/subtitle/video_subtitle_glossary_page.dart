@@ -41,6 +41,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show SettingsFieldGroup;
 
 /// 误写一栏的分隔：半角 / 全角逗号与顿号都认。
 final RegExp _kListSeparator = RegExp('[,，、]');
@@ -616,11 +618,9 @@ class _GlossaryEntryDialogState extends State<_GlossaryEntryDialog> {
             : t.video_subtitle_glossary_edit,
       ),
       scrollable: true,
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 12,
-        children: <Widget>[
+      content: SettingsFieldGroup(
+        bottomSpacing: 0,
+        fields: <Widget>[
           FushiTextField(
             key: const ValueKey<String>('video-subtitle-glossary-field-ja'),
             controller: _ja,

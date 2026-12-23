@@ -460,12 +460,7 @@ class _SrsVisualTemplatePanelState extends State<SrsVisualTemplatePanel> {
             alignment: Alignment.topCenter,
             child: open && hasProps
                 ? Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      tokens.spacing.card,
-                      0,
-                      tokens.spacing.card,
-                      tokens.spacing.card,
-                    ),
+                    padding: EdgeInsets.only(bottom: tokens.spacing.gap),
                     child: _props(context, b),
                   )
                 : const SizedBox(width: double.infinity),
@@ -476,14 +471,13 @@ class _SrsVisualTemplatePanelState extends State<SrsVisualTemplatePanel> {
   }
 
   Widget _props(BuildContext context, SrsVisualBlock b) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final bool textual =
         b.kind == SrsVisualBlockKind.field || b.kind == SrsVisualBlockKind.text;
     final SrsFieldDef? field = widget.type.fieldById(b.fieldId ?? '');
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: tokens.spacing.gap,
-      children: <Widget>[
+    // 属性行接在区块标题行下面：行自带内边距与分隔线，外层不再缩进。
+    return SettingsGroupRows.fields(
+      leadingDivider: true,
+      fields: <Widget>[
         if (b.kind == SrsVisualBlockKind.field)
           AdaptiveSettingsNavigationRow(
             key: ValueKey<String>('srs-visual-field-${b.id}'),

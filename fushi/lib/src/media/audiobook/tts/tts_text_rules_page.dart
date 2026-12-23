@@ -352,9 +352,9 @@ class _TtsTextRuleDialogState extends State<TtsTextRuleDialog> {
             ? t.audiobook_studio_pronunciation_add
             : ttsTextRuleKindTitle(widget.kind),
       ),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
+      content: SettingsFieldGroup(
+        bottomSpacing: 0,
+        fields: <Widget>[
           FushiTextFormFieldControl(
             key: const ValueKey<String>('tts-text-rule-written'),
             controller: _written,
@@ -366,7 +366,6 @@ class _TtsTextRuleDialogState extends State<TtsTextRuleDialog> {
             ),
             onChanged: (_) => setState(() {}),
           ),
-          const SizedBox(height: 12),
           FushiTextFormFieldControl(
             key: const ValueKey<String>('tts-text-rule-spoken'),
             controller: _spoken,

@@ -11,6 +11,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_row_intrinsics.dart';
 import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
     show FushiM3eShape;
@@ -128,8 +129,9 @@ class FushiAppleGroupedRowScope extends InheritedWidget {
 }
 
 /// 标记接口：Apple 设计系统下，作为 inset grouped 分组里**一整行**时渲染成
-/// iOS / macOS 表单行的文本输入组件（[FushiTextFieldControl]、
-/// [FushiTextFormFieldControl]、`FushiTextField`、`SettingsFormField`）。
+/// iOS / macOS 表单行的输入组件（[FushiTextFieldControl]、
+/// [FushiTextFormFieldControl]、`FushiTextField`、`SettingsFormField`、带标签的下拉
+/// `FushiDropdownButtonFormField`）。
 ///
 /// 分组容器（`AdaptiveSettingsSection` 等）只给**直接**是这类组件的行挂
 /// [FushiAppleFormRowScope]（见 [FushiAppleFormRowScope.wrapRow]），嵌在自绘
@@ -2036,50 +2038,57 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
                 child: note,
               ),
         child: inlineControl
-            ? LayoutBuilder(
-                builder: (BuildContext context, BoxConstraints constraints) {
-                  final Widget text = Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      if (label != null)
-                        DefaultTextStyle.merge(
-                          style: metrics
-                              .titleStyle(context)
-                              .copyWith(color: labelColor),
-                          child: label,
-                        ),
-                      if (note != null) note,
-                    ],
-                  );
-                  // 并排放不下时数字换到标题下一行（靠右），不把标题挤成一字一行。
-                  if (constraints.maxWidth < _kInlineControlMinWidth * scale) {
-                    return Column(
+            // 对话框正文问 intrinsic 宽：按并排排法答，不问进 LayoutBuilder。
+            ? FushiRowIntrinsics(
+                minWidth: _kInlineControlMinWidth * scale / 2,
+                maxWidth: _kInlineControlMinWidth * scale,
+                height: metrics.rowMinHeight,
+                child: LayoutBuilder(
+                  builder: (BuildContext context, BoxConstraints constraints) {
+                    final Widget text = Column(
                       mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        Row(
-                          children: <Widget>[
-                            if (leading != null) leading,
-                            Expanded(child: text),
-                          ],
-                        ),
-                        Align(
-                          alignment: AlignmentDirectional.centerEnd,
-                          child: field,
-                        ),
+                        if (label != null)
+                          DefaultTextStyle.merge(
+                            style: metrics
+                                .titleStyle(context)
+                                .copyWith(color: labelColor),
+                            child: label,
+                          ),
+                        if (note != null) note,
                       ],
                     );
-                  }
-                  return Row(
-                    children: <Widget>[
-                      if (leading != null) leading,
-                      Expanded(child: text),
-                      SizedBox(width: (desktop ? 12 : 16) * scale),
-                      field,
-                    ],
-                  );
-                },
+                    // 并排放不下时数字换到标题下一行（靠右），不把标题挤成一字一行。
+                    if (constraints.maxWidth <
+                        _kInlineControlMinWidth * scale) {
+                      return Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          Row(
+                            children: <Widget>[
+                              if (leading != null) leading,
+                              Expanded(child: text),
+                            ],
+                          ),
+                          Align(
+                            alignment: AlignmentDirectional.centerEnd,
+                            child: field,
+                          ),
+                        ],
+                      );
+                    }
+                    return Row(
+                      children: <Widget>[
+                        if (leading != null) leading,
+                        Expanded(child: text),
+                        SizedBox(width: (desktop ? 12 : 16) * scale),
+                        field,
+                      ],
+                    );
+                  },
+                ),
               )
             : field,
       ),

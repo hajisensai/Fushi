@@ -959,6 +959,14 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/pages/jimaku_default_language_test.dart',
   'services/AJATT subtitle library':
       'test/media/video/subtitle/ajatt_setting_effect_test.dart',
+  // 在线字幕来源（Jimaku / OpenSubtitles / SubDL）各自的「启用」与 OpenSubtitles 的
+  // 「允许不安全 HTTP」：2026-12 起是分组里的标准开关行，遍历开始能驱动它们。写穿与
+  // 默认值由 video_external_provider_settings_section_test.dart 咬住；生效点是来源装配
+  // 时装不装那一家，由下面的专项测试咬住。明文 HTTP 被拒存也在前一个文件里。
+  'services/Enabled':
+      'test/media/video/configured_subtitle_providers_preferences_test.dart',
+  'services/Allow insecure HTTP':
+      'test/settings/video_external_provider_settings_section_test.dart',
   // mpv Lua 脚本装载开关。写 prefsRepo（changed=true），生效点在视频播放器创建后
   // 经 libmpv `load-script` 命令装载脚本目录（widget harness 无 libmpv Player，
   // 无可探渲染输入）；由专项测试咬住目录枚举（仅顶层 .lua、排序）、load-script

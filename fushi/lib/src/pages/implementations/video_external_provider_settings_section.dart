@@ -537,9 +537,12 @@ class _VideoExternalProviderSettingsSectionState
                 'services.opensubtitles.user_agent',
           }[key.value]
         : null;
-    return target == null
-        ? field
-        : SettingsSearchTarget(id: target, child: field);
+    // 分组里的一整行；搜索锚点包在行里面，不挡住表单行作用域。
+    return SettingsGroupField(
+      field: target == null
+          ? field
+          : SettingsSearchTarget(id: target, child: field),
+    );
   }
 
   Widget _torznabCard(ThemeData theme, int index) {
@@ -550,9 +553,8 @@ class _VideoExternalProviderSettingsSectionState
       key: ValueKey<String>('video-torznab-${draft.id}'),
       variant: FushiCardVariant.outlined,
       margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.fromLTRB(16, 12, 12, 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: SettingsCardBody(
         children: <Widget>[
           Row(
             children: <Widget>[
@@ -586,78 +588,73 @@ class _VideoExternalProviderSettingsSectionState
               ),
             ],
           ),
-          _field(
-            key: ValueKey<String>('video-torznab-$index-name'),
-            label: t.video_torznab_name,
-            initialValue: draft.name,
-            errorText: draft.name.trim().isEmpty
-                ? t.video_external_save_error
-                : null,
-            onChanged: (String value) =>
-                _updateTorznab(index, draft.copyWith(name: value)),
-          ),
-          _field(
-            key: ValueKey<String>('video-torznab-$index-endpoint'),
-            label: t.video_torznab_endpoint,
-            initialValue: draft.endpoint,
-            helper: t.video_torznab_endpoint_hint,
-            keyboardType: TextInputType.url,
-            errorText: draft.hasValidEndpoint
-                ? null
-                : t.video_external_endpoint_invalid,
-            onChanged: (String value) =>
-                _updateTorznab(index, draft.copyWith(endpoint: value)),
-          ),
-          _field(
-            key: ValueKey<String>('video-torznab-$index-api-key'),
-            label: t.video_torznab_api_key,
-            initialValue: draft.apiKey,
-            secret: true,
-            onChanged: (String value) =>
-                _updateTorznab(index, draft.copyWith(apiKey: value)),
-          ),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Expanded(
-                child: _field(
-                  key: ValueKey<String>('video-torznab-$index-priority'),
-                  label: t.video_torznab_priority,
-                  initialValue: draft.priority,
-                  keyboardType: TextInputType.number,
-                  errorText: int.tryParse(draft.priority.trim()) == null
-                      ? t.video_external_save_error
-                      : null,
-                  onChanged: (String value) =>
-                      _updateTorznab(index, draft.copyWith(priority: value)),
-                ),
+          SettingsGroupRows.fields(
+            leadingDivider: true,
+            fields: <Widget>[
+              _field(
+                key: ValueKey<String>('video-torznab-$index-name'),
+                label: t.video_torznab_name,
+                initialValue: draft.name,
+                errorText: draft.name.trim().isEmpty
+                    ? t.video_external_save_error
+                    : null,
+                onChanged: (String value) =>
+                    _updateTorznab(index, draft.copyWith(name: value)),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: _field(
-                  key: ValueKey<String>('video-torznab-$index-categories'),
-                  label: t.video_torznab_categories,
-                  initialValue: draft.categories,
-                  helper: t.video_torznab_categories_hint,
-                  keyboardType: TextInputType.number,
-                  errorText: draft.categoriesValid
-                      ? null
-                      : t.video_external_categories_invalid,
-                  onChanged: (String value) =>
-                      _updateTorznab(index, draft.copyWith(categories: value)),
+              _field(
+                key: ValueKey<String>('video-torznab-$index-endpoint'),
+                label: t.video_torznab_endpoint,
+                initialValue: draft.endpoint,
+                helper: t.video_torznab_endpoint_hint,
+                keyboardType: TextInputType.url,
+                errorText: draft.hasValidEndpoint
+                    ? null
+                    : t.video_external_endpoint_invalid,
+                onChanged: (String value) =>
+                    _updateTorznab(index, draft.copyWith(endpoint: value)),
+              ),
+              _field(
+                key: ValueKey<String>('video-torznab-$index-api-key'),
+                label: t.video_torznab_api_key,
+                initialValue: draft.apiKey,
+                secret: true,
+                onChanged: (String value) =>
+                    _updateTorznab(index, draft.copyWith(apiKey: value)),
+              ),
+              _field(
+                key: ValueKey<String>('video-torznab-$index-priority'),
+                label: t.video_torznab_priority,
+                initialValue: draft.priority,
+                keyboardType: TextInputType.number,
+                errorText: int.tryParse(draft.priority.trim()) == null
+                    ? t.video_external_save_error
+                    : null,
+                onChanged: (String value) =>
+                    _updateTorznab(index, draft.copyWith(priority: value)),
+              ),
+              _field(
+                key: ValueKey<String>('video-torznab-$index-categories'),
+                label: t.video_torznab_categories,
+                initialValue: draft.categories,
+                helper: t.video_torznab_categories_hint,
+                keyboardType: TextInputType.number,
+                errorText: draft.categoriesValid
+                    ? null
+                    : t.video_external_categories_invalid,
+                onChanged: (String value) =>
+                    _updateTorznab(index, draft.copyWith(categories: value)),
+              ),
+              AdaptiveSettingsSwitchRow(
+                key: ValueKey<String>('video-torznab-$index-insecure-http'),
+                title: t.video_external_insecure_http,
+                subtitle: t.video_external_insecure_http_hint,
+                value: draft.allowInsecureHttp,
+                onChanged: (bool value) => _updateTorznab(
+                  index,
+                  draft.copyWith(allowInsecureHttp: value),
                 ),
               ),
             ],
-          ),
-          FushiSwitchListTile(
-            key: ValueKey<String>('video-torznab-$index-insecure-http'),
-            contentPadding: EdgeInsets.zero,
-            dense: true,
-            title: Text(t.video_external_insecure_http),
-            subtitle: Text(t.video_external_insecure_http_hint),
-            value: draft.allowInsecureHttp,
-            onChanged: (bool value) =>
-                _updateTorznab(index, draft.copyWith(allowInsecureHttp: value)),
           ),
         ],
       ),
@@ -666,14 +663,11 @@ class _VideoExternalProviderSettingsSectionState
 
   Widget _openSubtitlesFields() {
     final _OpenSubtitlesDraft draft = _openSubtitles;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        FushiSwitchListTile(
+    return SettingsGroupRows.fields(
+      fields: <Widget>[
+        AdaptiveSettingsSwitchRow(
           key: const ValueKey<String>('video-opensubtitles-enabled'),
-          contentPadding: EdgeInsets.zero,
-          dense: true,
-          title: Text(t.video_external_enabled),
+          title: t.video_external_enabled,
           value: draft.enabled,
           onChanged: (bool value) =>
               _updateOpenSubtitles(draft.copyWith(enabled: value)),
@@ -707,30 +701,20 @@ class _VideoExternalProviderSettingsSectionState
           onChanged: (String value) =>
               _updateOpenSubtitles(draft.copyWith(apiKey: value)),
         ),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Expanded(
-              child: _field(
-                key: const ValueKey<String>('video-opensubtitles-username'),
-                label: t.video_external_username_optional,
-                initialValue: draft.username,
-                onChanged: (String value) =>
-                    _updateOpenSubtitles(draft.copyWith(username: value)),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: _field(
-                key: const ValueKey<String>('video-opensubtitles-password'),
-                label: t.video_external_password_optional,
-                initialValue: draft.password,
-                secret: true,
-                onChanged: (String value) =>
-                    _updateOpenSubtitles(draft.copyWith(password: value)),
-              ),
-            ),
-          ],
+        _field(
+          key: const ValueKey<String>('video-opensubtitles-username'),
+          label: t.video_external_username_optional,
+          initialValue: draft.username,
+          onChanged: (String value) =>
+              _updateOpenSubtitles(draft.copyWith(username: value)),
+        ),
+        _field(
+          key: const ValueKey<String>('video-opensubtitles-password'),
+          label: t.video_external_password_optional,
+          initialValue: draft.password,
+          secret: true,
+          onChanged: (String value) =>
+              _updateOpenSubtitles(draft.copyWith(password: value)),
         ),
         _field(
           key: const ValueKey<String>('video-opensubtitles-user-agent'),
@@ -742,12 +726,10 @@ class _VideoExternalProviderSettingsSectionState
           onChanged: (String value) =>
               _updateOpenSubtitles(draft.copyWith(userAgent: value)),
         ),
-        FushiSwitchListTile(
+        AdaptiveSettingsSwitchRow(
           key: const ValueKey<String>('video-opensubtitles-insecure-http'),
-          contentPadding: EdgeInsets.zero,
-          dense: true,
-          title: Text(t.video_external_insecure_http),
-          subtitle: Text(t.video_external_insecure_http_hint),
+          title: t.video_external_insecure_http,
+          subtitle: t.video_external_insecure_http_hint,
           value: draft.allowInsecureHttp,
           onChanged: (bool value) =>
               _updateOpenSubtitles(draft.copyWith(allowInsecureHttp: value)),
@@ -764,15 +746,12 @@ class _VideoExternalProviderSettingsSectionState
   ///
   /// key 输入框这里不 setState —— 输入框自己持有文本，重建只会把光标弹回去。
   Widget _jimakuFields() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        FushiSwitchListTile(
+    return SettingsGroupRows.fields(
+      fields: <Widget>[
+        AdaptiveSettingsSwitchRow(
           key: const ValueKey<String>('video-jimaku-enabled'),
-          contentPadding: EdgeInsets.zero,
-          dense: true,
-          title: Text(t.video_external_enabled),
-          subtitle: Text(t.video_jimaku_enabled_hint, maxLines: 3),
+          title: t.video_external_enabled,
+          subtitle: t.video_jimaku_enabled_hint,
           value: _jimakuEnabled,
           onChanged: (bool value) {
             setState(() => _jimakuEnabled = value);
@@ -796,15 +775,12 @@ class _VideoExternalProviderSettingsSectionState
 
   /// SubDL：开关 + API key，与 [_jimakuFields] 逐字同形（同一种双门控）。
   Widget _subdlFields() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        FushiSwitchListTile(
+    return SettingsGroupRows.fields(
+      fields: <Widget>[
+        AdaptiveSettingsSwitchRow(
           key: const ValueKey<String>('video-subdl-enabled'),
-          contentPadding: EdgeInsets.zero,
-          dense: true,
-          title: Text(t.video_external_enabled),
-          subtitle: Text(t.video_subdl_enabled_hint, maxLines: 3),
+          title: t.video_external_enabled,
+          subtitle: t.video_subdl_enabled_hint,
           value: _subdlEnabled,
           onChanged: (bool value) {
             setState(() => _subdlEnabled = value);
@@ -831,11 +807,10 @@ class _VideoExternalProviderSettingsSectionState
   /// 而不是某一家的卡片内字段——此前它长在 OpenSubtitles 块里，读起来像
   /// 「OpenSubtitles 的首选语言」，实际连 Jimaku 一起管。
   Widget _subtitleLanguageField() {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: SizedBox(
-        width: double.infinity,
-        child: FushiDropdownButtonFormField<String>(
+    return SettingsGroupRows.fields(
+      leadingDivider: true,
+      fields: <Widget>[
+        FushiDropdownButtonFormField<String>(
           key: const ValueKey<String>('video-subtitle-default-language'),
           initialValue: _preferredLanguage,
           // `isExpanded` + 逐项省略：不加的话 DropdownButton 按**内容固有宽度**
@@ -881,7 +856,7 @@ class _VideoExternalProviderSettingsSectionState
             );
           },
         ),
-      ),
+      ],
     );
   }
 
@@ -926,12 +901,10 @@ class _VideoExternalProviderSettingsSectionState
 
   /// AJATT 只有一个开关：零配置、无 key、无配额（见 `ajatt_catalog.dart` 文件头）。
   Widget _ajattFields() {
-    return FushiSwitchListTile(
+    return AdaptiveSettingsSwitchRow(
       key: const ValueKey<String>('video-ajatt-enabled'),
-      contentPadding: EdgeInsets.zero,
-      dense: true,
-      title: Text(t.video_external_enabled),
-      subtitle: Text(t.video_ajatt_enabled_hint, maxLines: 3),
+      title: t.video_external_enabled,
+      subtitle: t.video_ajatt_enabled_hint,
       value: _ajattEnabled,
       onChanged: (bool value) {
         setState(() => _ajattEnabled = value);
@@ -1017,17 +990,15 @@ class _VideoExternalProviderSettingsSectionState
       // 上面已提前返回分组形态。
       VideoExternalProviderScope.downloadRouting => const <Widget>[],
     };
-    return _alignSectionBaseline(
-      context,
-      Column(
-        key: ValueKey<VideoExternalProviderScope>(widget.scope),
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          if (_saveFailed) _saveFailedBanner(theme),
-          ...blocks,
-          const SizedBox(height: 8),
-        ],
-      ),
+    // 说明 / 标题按行基线缩进，成组的输入行铺到分组卡两边（见 [SettingsCardBody]）。
+    return SettingsCardBody(
+      inset: FushiDesignTokens.of(context).spacing.rowHorizontal,
+      key: ValueKey<VideoExternalProviderScope>(widget.scope),
+      children: <Widget>[
+        if (_saveFailed) _saveFailedBanner(theme),
+        ...blocks,
+        const SizedBox(height: 8),
+      ],
     );
   }
 

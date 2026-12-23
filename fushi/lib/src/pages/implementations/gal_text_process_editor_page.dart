@@ -43,6 +43,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show AdaptiveSettingsSwitchRow, SettingsGroupRows;
 
 /// 取「当前所选线程最近抓到的一行」。返回空串 = 拿不到（未选线程 / 该线程还没出过文本），
 /// 页面据此把「使用最近抓到的一行」按钮置灰。
@@ -715,42 +717,51 @@ class _GalTextProcessEditorPageState extends State<GalTextProcessEditorPage> {
       key: ValueKey<String>('gtp-step-${step.id}'),
       grouped: group.grouped,
       borderRadius: group.radiusOf(context, index, count),
+      // 参数是卡里的整行（自带行内边距与分隔线），所以内边距归各行自己。
+      padding: EdgeInsets.zero,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              const FushiDragHandle(size: 18),
-              SizedBox(width: tokens.spacing.gap),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(_kindLabel(step.kind), style: tokens.type.listTitle),
-                    Text(
-                      _kindDescription(step.kind),
-                      style: tokens.type.listSubtitle,
-                    ),
-                  ],
+          Padding(
+            padding: EdgeInsets.all(tokens.spacing.card),
+            child: Row(
+              children: <Widget>[
+                const FushiDragHandle(size: 18),
+                SizedBox(width: tokens.spacing.gap),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(_kindLabel(step.kind), style: tokens.type.listTitle),
+                      Text(
+                        _kindDescription(step.kind),
+                        style: tokens.type.listSubtitle,
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              FushiSwitch(
-                key: ValueKey<String>('gtp-step-enabled-${step.id}'),
-                value: step.enabled,
-                onChanged: (bool value) => _updateStep(
-                  step.id,
-                  (GalTextProcessStep s) => s.copyWith(enabled: value),
+                FushiSwitch(
+                  key: ValueKey<String>('gtp-step-enabled-${step.id}'),
+                  value: step.enabled,
+                  onChanged: (bool value) => _updateStep(
+                    step.id,
+                    (GalTextProcessStep s) => s.copyWith(enabled: value),
+                  ),
                 ),
-              ),
-              FushiIconButtonControl(
-                key: ValueKey<String>('gtp-step-delete-${step.id}'),
-                tooltip: t.dialog_delete,
-                icon: const FushiIcon(Icons.delete_outline, size: 20),
-                onPressed: () => _removeStep(step.id),
-              ),
-            ],
+                FushiIconButtonControl(
+                  key: ValueKey<String>('gtp-step-delete-${step.id}'),
+                  tooltip: t.dialog_delete,
+                  icon: const FushiIcon(Icons.delete_outline, size: 20),
+                  onPressed: () => _removeStep(step.id),
+                ),
+              ],
+            ),
           ),
-          ..._buildStepParameters(tokens, step),
+          if (step.kind.hasParameters)
+            SettingsGroupRows.fields(
+              leadingDivider: true,
+              fields: _buildStepParameters(tokens, step),
+            ),
         ],
       ),
     );
@@ -760,30 +771,24 @@ class _GalTextProcessEditorPageState extends State<GalTextProcessEditorPage> {
     FushiDesignTokens tokens,
     GalTextProcessStep step,
   ) {
-    if (!step.kind.hasParameters) {
-      return const <Widget>[];
-    }
-    return <Widget>[
-      SizedBox(height: tokens.spacing.gap),
-      ...switch (step.kind) {
-        GalTextProcessKind.takeLines => _buildTakeLinesParameters(tokens, step),
-        GalTextProcessKind.dedupeChars || GalTextProcessKind.dedupeBlockFixed =>
-          _buildRepeatParameters(tokens, step),
-        GalTextProcessKind.filterLineBreaks => <Widget>[
-          FushiTextField(
-            key: ValueKey<String>('gtp-step-line-replacement-${step.id}'),
-            initialValue: step.replacement,
-            labelText: t.game_text_process_param_line_replacement,
-            onChanged: (String value) => _updateStep(
-              step.id,
-              (GalTextProcessStep s) => s.copyWith(replacement: value),
-            ),
+    return switch (step.kind) {
+      GalTextProcessKind.takeLines => _buildTakeLinesParameters(tokens, step),
+      GalTextProcessKind.dedupeChars || GalTextProcessKind.dedupeBlockFixed =>
+        _buildRepeatParameters(tokens, step),
+      GalTextProcessKind.filterLineBreaks => <Widget>[
+        FushiTextField(
+          key: ValueKey<String>('gtp-step-line-replacement-${step.id}'),
+          initialValue: step.replacement,
+          labelText: t.game_text_process_param_line_replacement,
+          onChanged: (String value) => _updateStep(
+            step.id,
+            (GalTextProcessStep s) => s.copyWith(replacement: value),
           ),
-        ],
-        GalTextProcessKind.replace => _buildReplaceParameters(tokens, step),
-        _ => const <Widget>[],
-      },
-    ];
+        ),
+      ],
+      GalTextProcessKind.replace => _buildReplaceParameters(tokens, step),
+      _ => const <Widget>[],
+    };
   }
 
   List<Widget> _buildTakeLinesParameters(
@@ -806,11 +811,9 @@ class _GalTextProcessEditorPageState extends State<GalTextProcessEditorPage> {
         );
       },
     ),
-    SizedBox(height: tokens.spacing.gap),
-    _buildSwitchRow(
-      tokens,
+    AdaptiveSettingsSwitchRow(
       key: ValueKey<String>('gtp-step-from-end-${step.id}'),
-      label: t.game_text_process_param_from_end,
+      title: t.game_text_process_param_from_end,
       value: step.fromEnd,
       onChanged: (bool value) => _updateStep(
         step.id,
@@ -823,10 +826,9 @@ class _GalTextProcessEditorPageState extends State<GalTextProcessEditorPage> {
     FushiDesignTokens tokens,
     GalTextProcessStep step,
   ) => <Widget>[
-    _buildSwitchRow(
-      tokens,
+    AdaptiveSettingsSwitchRow(
       key: ValueKey<String>('gtp-step-repeat-auto-${step.id}'),
-      label: t.game_text_process_param_repeat_auto,
+      title: t.game_text_process_param_repeat_auto,
       value: step.repeatCount == null,
       onChanged: (bool value) => _updateStep(
         step.id,
@@ -835,8 +837,7 @@ class _GalTextProcessEditorPageState extends State<GalTextProcessEditorPage> {
             : s.copyWith(repeatCount: 2),
       ),
     ),
-    if (step.repeatCount != null) ...<Widget>[
-      SizedBox(height: tokens.spacing.gap),
+    if (step.repeatCount != null)
       FushiTextField(
         key: ValueKey<String>('gtp-step-repeat-${step.id}'),
         initialValue: '${step.repeatCount}',
@@ -851,7 +852,6 @@ class _GalTextProcessEditorPageState extends State<GalTextProcessEditorPage> {
           );
         },
       ),
-    ],
   ];
 
   List<Widget> _buildReplaceParameters(
@@ -878,8 +878,7 @@ class _GalTextProcessEditorPageState extends State<GalTextProcessEditorPage> {
           (GalTextProcessStep s) => s.copyWith(pattern: value),
         ),
       ),
-      if (invalidPattern) ...<Widget>[
-        SizedBox(height: tokens.spacing.gap / 2),
+      if (invalidPattern)
         Text(
           t.game_text_process_param_pattern_invalid,
           key: ValueKey<String>('gtp-step-pattern-invalid-${step.id}'),
@@ -887,8 +886,6 @@ class _GalTextProcessEditorPageState extends State<GalTextProcessEditorPage> {
             color: fushiStatusColor(context, FushiStatusTone.error),
           ),
         ),
-      ],
-      SizedBox(height: tokens.spacing.gap),
       FushiTextField(
         key: ValueKey<String>('gtp-step-replacement-${step.id}'),
         initialValue: step.replacement,
@@ -898,11 +895,9 @@ class _GalTextProcessEditorPageState extends State<GalTextProcessEditorPage> {
           (GalTextProcessStep s) => s.copyWith(replacement: value),
         ),
       ),
-      SizedBox(height: tokens.spacing.gap),
-      _buildSwitchRow(
-        tokens,
+      AdaptiveSettingsSwitchRow(
         key: ValueKey<String>('gtp-step-regex-${step.id}'),
-        label: t.game_text_process_param_regex,
+        title: t.game_text_process_param_regex,
         value: step.isRegex,
         onChanged: (bool value) => _updateStep(
           step.id,
@@ -911,19 +906,6 @@ class _GalTextProcessEditorPageState extends State<GalTextProcessEditorPage> {
       ),
     ];
   }
-
-  Widget _buildSwitchRow(
-    FushiDesignTokens tokens, {
-    required Key key,
-    required String label,
-    required bool value,
-    required ValueChanged<bool> onChanged,
-  }) => Row(
-    children: <Widget>[
-      Expanded(child: Text(label, style: tokens.type.listSubtitle)),
-      FushiSwitch(key: key, value: value, onChanged: onChanged),
-    ],
-  );
 
   Future<void> _promptAddStep() async {
     final Set<GalTextProcessKind> used = _steps

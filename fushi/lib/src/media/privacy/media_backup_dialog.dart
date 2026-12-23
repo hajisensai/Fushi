@@ -18,6 +18,8 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show SettingsFieldGroup;
 
 /// 不把明文恢复到现有扫描根里，否则普通扫描可能比上锁登记更早发现文件。
 Future<bool> isSeparateBackupDestination(FushiDatabase db, String path) async {
@@ -243,32 +245,35 @@ class _MediaBackupDialogState extends State<MediaBackupDialog> {
                       ? t.media_backup_restore_hint
                       : t.media_backup_password_hint,
                 ),
-                for (final bool repeat in <bool>[
-                  false,
-                  if (!widget.restore) true,
-                ])
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: FushiTextField(
-                      key: ValueKey<String>(
-                        repeat ? 'backup-confirm' : 'backup-password',
+                const SizedBox(height: 12),
+                SettingsFieldGroup(
+                  bottomSpacing: 0,
+                  fields: <Widget>[
+                    for (final bool repeat in <bool>[
+                      false,
+                      if (!widget.restore) true,
+                    ])
+                      FushiTextField(
+                        key: ValueKey<String>(
+                          repeat ? 'backup-confirm' : 'backup-password',
+                        ),
+                        controller: repeat ? _confirm : _password,
+                        labelText: repeat
+                            ? t.media_lock_passcode_confirm_label
+                            : t.media_backup_password,
+                        obscureText: true,
+                        autocorrect: false,
+                        showInputAssist: false,
+                        autofocus: !repeat,
+                        textInputAction: repeat || widget.restore
+                            ? TextInputAction.done
+                            : TextInputAction.next,
+                        onSubmitted: repeat || widget.restore
+                            ? (_) => unawaited(_submit())
+                            : null,
                       ),
-                      controller: repeat ? _confirm : _password,
-                      labelText: repeat
-                          ? t.media_lock_passcode_confirm_label
-                          : t.media_backup_password,
-                      obscureText: true,
-                      autocorrect: false,
-                      showInputAssist: false,
-                      autofocus: !repeat,
-                      textInputAction: repeat || widget.restore
-                          ? TextInputAction.done
-                          : TextInputAction.next,
-                      onSubmitted: repeat || widget.restore
-                          ? (_) => unawaited(_submit())
-                          : null,
-                    ),
-                  ),
+                  ],
+                ),
                 if (_error != null)
                   Text(
                     _error!,

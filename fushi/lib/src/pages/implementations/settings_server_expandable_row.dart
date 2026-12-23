@@ -12,6 +12,8 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show SettingsCardBody;
 
 class SettingsServerExpandableRow extends StatelessWidget {
   const SettingsServerExpandableRow({
@@ -33,7 +35,8 @@ class SettingsServerExpandableRow extends StatelessWidget {
   final bool expanded;
   final VoidCallback onToggle;
 
-  /// 展开后显示的面板内容。
+  /// 展开后显示的面板内容；成组的输入行用 [SettingsGroupRows]，排法见
+  /// [SettingsCardBody]。
   final List<Widget> panel;
 
   /// 摘要行（可点击的那一行）的 key，测试用来展开。
@@ -76,12 +79,8 @@ class SettingsServerExpandableRow extends StatelessWidget {
                 child: !expanded
                     ? const SizedBox(width: double.infinity)
                     : Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          mainAxisSize: MainAxisSize.min,
-                          children: panel,
-                        ),
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: SettingsCardBody(children: panel),
                       ),
               ),
             ],

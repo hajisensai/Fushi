@@ -200,6 +200,9 @@ void main() {
       testWidgets('[$ds][$name] 牌组选项：左栏基础项，右栏高级项（宽窗默认展开）', (
         WidgetTester tester,
       ) async {
+        // 测试字体每个拉丁字形宽 1em（约真字体的两倍），分段行按真字宽估算摆放，英文
+        // 段名会被判成放得下行尾却画不下；全角字两边都是 1em，用中文文案才与真机一致。
+        LocaleSettings.setLocale(AppLocale.zhCn);
         await open(tester);
         final String deck = await _db(
           tester,

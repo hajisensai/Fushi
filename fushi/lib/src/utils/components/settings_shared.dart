@@ -12,8 +12,7 @@ import 'package:flutter/rendering.dart'
         BoxHitTestResult,
         ContainerBoxParentData,
         ContainerRenderObjectMixin,
-        RenderBoxContainerDefaultsMixin,
-        RenderProxyBox;
+        RenderBoxContainerDefaultsMixin;
 import 'package:flutter/services.dart';
 import 'package:fushi/src/shortcuts/gamepad_forwarding_action.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -25,6 +24,7 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_pill_segmented_button.dart';
+import 'package:fushi/src/utils/components/fushi_row_intrinsics.dart';
 import 'package:fushi/src/utils/components/settings_section_anchor.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart'
     show settingsGlassDetailHorizontalInset;
@@ -379,10 +379,15 @@ class AdaptiveSettingsSection extends StatefulWidget {
     this.summary,
     this.footer,
     this.titleTrailing,
+    this.bottomSpacing,
   });
 
   final String? title;
   final List<Widget> children;
+
+  /// 分组下方留的距离；null = 分组间距（设置页一组接一组）。对话框 / 表单自己排
+  /// 间距时给 0，免得末尾多出一段空白。
+  final double? bottomSpacing;
 
   /// 分组外标题行尾的动作（如「编辑」/「完成」），与标题同一行、按基线对齐；
   /// 只在标题画在组外（[SettingsSectionTitlePlacement.outside]）时出现。标题行高度
@@ -467,13 +472,7 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
         expanded: expanded,
       );
     }
-    final List<Widget> rows = _withDividers(context, widget.children);
-    final Widget rowsColumn = Column(
-      mainAxisSize: MainAxisSize.min,
-      // 说明文字等窄内容也从行首排起，不在卡里居中。
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: rows,
-    );
+    final Widget rowsColumn = SettingsGroupRows(children: widget.children);
 
     final Widget group;
     if (collapsible) {
@@ -533,7 +532,9 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
         : null;
     return Padding(
       // 玻璃：iOS inset grouped 分组之间的大间距（分组标题落在这段间距里）。
-      padding: EdgeInsets.only(bottom: apple?.groupSpacing ?? 12),
+      padding: EdgeInsets.only(
+        bottom: widget.bottomSpacing ?? apple?.groupSpacing ?? 12,
+      ),
       child: Column(
         // 有界高度下也按内容收高（BUG-3501；对话框内容区的滚动外壳给有界高度）。
         mainAxisSize: MainAxisSize.min,
@@ -718,7 +719,9 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
 
     final ThemeData theme = Theme.of(context);
     return Padding(
-      padding: EdgeInsets.only(bottom: tokens.spacing.card),
+      padding: EdgeInsets.only(
+        bottom: widget.bottomSpacing ?? tokens.spacing.card,
+      ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -740,6 +743,40 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
       ),
     );
   }
+}
+
+/// 分组卡里的行列：行间分隔线 + 每行的分组 / 表单行作用域，不画卡面。
+///
+/// [AdaptiveSettingsSection] 的卡里用它；已经自带容器面的块（导入对话框的色块）
+/// 直接用它，那块面就是分组卡，不再套一层卡。
+class SettingsGroupRows extends StatelessWidget {
+  const SettingsGroupRows({
+    required this.children,
+    super.key,
+    this.leadingDivider = false,
+  });
+
+  /// 表单资料版：[fields] 按 [SettingsGroupField.row] 排成行（见 [SettingsFieldGroup]）。
+  SettingsGroupRows.fields({
+    required List<Widget> fields,
+    super.key,
+    this.leadingDivider = false,
+  }) : children = <Widget>[
+         for (final Widget field in fields) SettingsGroupField.row(field),
+       ];
+
+  final List<Widget> children;
+
+  /// 第一行上方也画分隔线：接在同一张卡的标题行 / 前一段行下面时用。
+  final bool leadingDivider;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    // 说明文字等窄内容也从行首排起，不在卡里居中。
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: _withDividers(context, children),
+  );
 
   List<Widget> _withDividers(BuildContext context, List<Widget> rows) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
@@ -748,14 +785,15 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
     // 分隔线与表单行（无框输入行）都是内容层，Fushi 设计也用。
     final bool appleSeparators = usesAppleContentLayer(context);
     for (int i = 0; i < rows.length; i++) {
-      if (i > 0 && appleSeparators) {
+      final bool divided = i > 0 || leadingDivider;
+      if (divided && appleSeparators) {
         // 「玻璃」设计系统：iOS 27 inset grouped 的行分隔——物理 1px
         // separator，从上一行的文字起点开始缩进（有行首图标时从图标后开始），
         // 右端同样缩进行内边距（在 chevron 之前结束，左右对称）；最后一行之后
         // 没有分隔线。
         final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
         final double iconInset =
-            !metrics.form && _settingsRowHasIcon(rows[i - 1])
+            !metrics.form && i > 0 && _settingsRowHasIcon(rows[i - 1])
             ? metrics.iconTileSize + tokens.spacing.gap + 4
             : 0;
         result.add(
@@ -767,7 +805,7 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
             color: appleColorsOf(context).separator,
           ),
         );
-      } else if (i > 0) {
+      } else if (divided) {
         result.add(
           Divider(
             height: 1,
@@ -797,6 +835,10 @@ bool settingsRowIconShown(BuildContext context, bool showIcon, IconData? icon) {
   if (!showIcon || icon == null) return false;
   return !(isGlassDesign(context) && FushiAppleMetrics.of(context).form);
 }
+
+/// 标记接口：自带行内边距与行高的设置行。排进分组时原样当一行，不再加内边距
+/// （见 [SettingsGroupField.row]）。
+abstract interface class SettingsGroupRow {}
 
 /// 不改变行外观、只在设置行外面套一层的包装（schema 派发、搜索落点等）实现它，
 /// 让 [settingsRowHasLeadingIcon] 能看穿包装判断里面那一行有没有行首图标。
@@ -886,7 +928,7 @@ class SettingsTonalIconsScope extends InheritedWidget {
       tone != oldWidget.tone;
 }
 
-class AdaptiveSettingsRow extends StatelessWidget {
+class AdaptiveSettingsRow extends StatelessWidget implements SettingsGroupRow {
   const AdaptiveSettingsRow({
     required this.title,
     super.key,
@@ -1144,7 +1186,7 @@ class AdaptiveSettingsRow extends StatelessWidget {
         );
       },
     );
-    final Widget content = _SettingsRowIntrinsics(
+    final Widget content = FushiRowIntrinsics(
       minWidth: intrinsicMin,
       maxWidth: intrinsicMax,
       height: intrinsicHeight,
@@ -1280,87 +1322,6 @@ class AdaptiveSettingsRow extends StatelessWidget {
       ),
     );
   }
-}
-
-/// 替 [AdaptiveSettingsRow] 里的 LayoutBuilder 回答 intrinsic 尺寸（BUG-3501）。
-///
-/// 布局 / 绘制 / 命中全部原样交给子树；只有 intrinsic 查询不往下问（往下问就撞上
-/// LayoutBuilder：release 答 0、debug 抛「LayoutBuilder does not support returning
-/// intrinsic dimensions」）。
-class _SettingsRowIntrinsics extends SingleChildRenderObjectWidget {
-  const _SettingsRowIntrinsics({
-    required this.minWidth,
-    required this.maxWidth,
-    required this.height,
-    required super.child,
-  });
-
-  final double minWidth;
-  final double maxWidth;
-  final double height;
-
-  @override
-  _RenderSettingsRowIntrinsics createRenderObject(BuildContext context) =>
-      _RenderSettingsRowIntrinsics(
-        minWidth: minWidth,
-        maxWidth: maxWidth,
-        height: height,
-      );
-
-  @override
-  void updateRenderObject(
-    BuildContext context,
-    _RenderSettingsRowIntrinsics renderObject,
-  ) {
-    renderObject
-      ..minWidth = minWidth
-      ..maxWidth = maxWidth
-      ..height = height;
-  }
-}
-
-class _RenderSettingsRowIntrinsics extends RenderProxyBox {
-  _RenderSettingsRowIntrinsics({
-    required double minWidth,
-    required double maxWidth,
-    required double height,
-  }) : _minWidth = minWidth,
-       _maxWidth = maxWidth,
-       _height = height;
-
-  double _minWidth;
-  set minWidth(double v) {
-    if (v == _minWidth) return;
-    _minWidth = v;
-    markNeedsLayout();
-  }
-
-  double _maxWidth;
-  set maxWidth(double v) {
-    if (v == _maxWidth) return;
-    _maxWidth = v;
-    markNeedsLayout();
-  }
-
-  double _height;
-  set height(double v) {
-    if (v == _height) return;
-    _height = v;
-    markNeedsLayout();
-  }
-
-  @override
-  double computeMinIntrinsicWidth(double height) => _minWidth;
-
-  @override
-  double computeMaxIntrinsicWidth(double height) =>
-      _maxWidth < _minWidth ? _minWidth : _maxWidth;
-
-  @override
-  double computeMinIntrinsicHeight(double width) => _height;
-
-  @override
-  double computeMaxIntrinsicHeight(double width) => _height;
 }
 
 /// 折叠分组头：[label]（标题，自带两侧 padding）+ [trailing]（摘要 + 箭头）横排。
@@ -1616,7 +1577,8 @@ class _SettingsRowFocusTargetState extends State<_SettingsRowFocusTarget> {
   }
 }
 
-class AdaptiveSettingsSwitchRow extends StatelessWidget {
+class AdaptiveSettingsSwitchRow extends StatelessWidget
+    implements SettingsGroupRow {
   const AdaptiveSettingsSwitchRow({
     required this.title,
     required this.value,
@@ -1724,7 +1686,8 @@ Widget glassSettingsSwitch({
   );
 }
 
-class AdaptiveSettingsSwitchActionRow extends StatelessWidget {
+class AdaptiveSettingsSwitchActionRow extends StatelessWidget
+    implements SettingsGroupRow {
   const AdaptiveSettingsSwitchActionRow({
     required this.title,
     required this.value,
@@ -2038,7 +2001,8 @@ double estimateSegmentedStripWidth({
       metrics.trackExtra;
 }
 
-class AdaptiveSettingsSegmentedRow<T extends Object> extends StatelessWidget {
+class AdaptiveSettingsSegmentedRow<T extends Object> extends StatelessWidget
+    implements SettingsGroupRow {
   const AdaptiveSettingsSegmentedRow({
     required this.title,
     required this.segments,
@@ -2480,7 +2444,7 @@ class AppleSettingsSegmentedControl extends StatelessWidget {
 /// （原说明另起一行接在后面），点整行在行上弹出 MD3 菜单（[showFushiMenu]，
 /// 当前项打勾）。焦点：整行是一个停靠点，Enter / 手柄 A 打开菜单，菜单里方向键
 /// 选项、Enter 确认、Esc 取消。
-class SettingsChoiceMenuRow extends StatefulWidget {
+class SettingsChoiceMenuRow extends StatefulWidget implements SettingsGroupRow {
   const SettingsChoiceMenuRow({
     required this.title,
     required this.labels,
@@ -3143,7 +3107,8 @@ class AdaptiveSettingsPickerOption<T> {
   final String label;
 }
 
-class AdaptiveSettingsPickerRow<T> extends StatelessWidget {
+class AdaptiveSettingsPickerRow<T> extends StatelessWidget
+    implements SettingsGroupRow {
   const AdaptiveSettingsPickerRow({
     required this.title,
     required this.options,
@@ -3208,37 +3173,45 @@ class AdaptiveSettingsPickerRow<T> extends StatelessWidget {
         option.label,
     ];
     void pick(int index) => onChanged(options[index].value);
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        // Fushi 设计一律「当前值 + 上下箭头」，不把少量选项摊成 Apple 分段。
-        final bool useSegments =
-            isGlassDesign(context) &&
-            settingsChoiceUsesSegments(
+    Widget row({required bool useSegments}) => AdaptiveSettingsRow(
+      title: title,
+      subtitle: subtitle,
+      icon: icon,
+      showIcon: showIcon,
+      trailing: useSegments
+          ? AppleSettingsSegmentedControl(
+              semanticLabel: title,
               labels: labels,
-              controlWidth: appleSegmentedControlWidth(labels),
-              rowWidth: constraints.maxWidth,
-            );
-        return AdaptiveSettingsRow(
-          title: title,
-          subtitle: subtitle,
-          icon: icon,
-          showIcon: showIcon,
-          trailing: useSegments
-              ? AppleSettingsSegmentedControl(
-                  semanticLabel: title,
-                  labels: labels,
-                  selectedIndex: _selectedIndex,
-                  onChanged: pick,
-                )
-              : GlassSettingsPopUpButton(
-                  semanticLabel: title,
-                  labels: labels,
-                  selectedIndex: _selectedIndex,
-                  placeholder: placeholder,
-                  onChanged: pick,
-                ),
-        );
-      },
+              selectedIndex: _selectedIndex,
+              onChanged: pick,
+            )
+          : GlassSettingsPopUpButton(
+              semanticLabel: title,
+              labels: labels,
+              selectedIndex: _selectedIndex,
+              placeholder: placeholder,
+              onChanged: pick,
+            ),
+    );
+    // Fushi 设计一律「当前值 + 上下箭头」，不把少量选项摊成 Apple 分段。
+    if (!isGlassDesign(context)) return row(useSegments: false);
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    return FushiRowIntrinsics(
+      minWidth: kSettingsRowLabelMinWidth + 2 * tokens.spacing.rowHorizontal,
+      maxWidth:
+          kSettingsRowIntrinsicLabelWidth +
+          kSettingsPickerDefaultWidth +
+          2 * tokens.spacing.rowHorizontal,
+      height: FushiAppleMetrics.of(context).rowMinHeight,
+      child: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) => row(
+          useSegments: settingsChoiceUsesSegments(
+            labels: labels,
+            controlWidth: appleSegmentedControlWidth(labels),
+            rowWidth: constraints.maxWidth,
+          ),
+        ),
+      ),
     );
   }
 
@@ -3626,19 +3599,93 @@ class SettingsFormField extends StatelessWidget
   }
 }
 
-/// 一组只有输入框的表单（服务器地址 / 账号 / 密码这类登录资料）：每个字段占分组
-/// 一行。收进来的是要提交的资料，不是设置项——设置项走 schema。
+/// 已有自绘标题 / 按钮的卡片正文：成组的设置行（[SettingsGroupRows]、单独的设置行
+/// [SettingsGroupRow]）自带行内边距与分隔线，铺到卡片两边；其余内容（标题、说明、按钮、
+/// 提示条）按 [inset] 缩进到行文字的同一条基线。卡片自己因此不再给水平内边距——给了
+/// 就是行内边距叠两层。与设计系统无关（只排版，行由各自组件分派）。
+class SettingsCardBody extends StatelessWidget {
+  const SettingsCardBody({required this.children, super.key, this.inset = 16});
+
+  final List<Widget> children;
+
+  /// 非成组内容的左右缩进。
+  final double inset;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: <Widget>[
+      for (final Widget child in children)
+        switch (child) {
+          SettingsGroupRows() ||
+          SettingsGroupRow() ||
+          SettingsCardBody() => child,
+          _ => Padding(
+            padding: EdgeInsets.symmetric(horizontal: inset),
+            child: child,
+          ),
+        },
+    ],
+  );
+}
+
+/// 一组表单资料（服务器地址 / 账号 / 密码这类要提交的资料）排成一张分组卡：每个
+/// 字段占一行、行间分隔线、没有各自的填充框。设置项走 schema，不走它。
+///
+/// [fields] 里输入框与带标签的下拉排成表单行，设置行（开关、选择）原样当一行，其余
+/// 件（提示、按钮）按行内边距排，见 [SettingsGroupField.row]。
 class SettingsFieldGroup extends StatelessWidget {
-  const SettingsFieldGroup({required this.fields, super.key});
+  const SettingsFieldGroup({
+    required this.fields,
+    super.key,
+    this.title,
+    this.footnote,
+    this.bottomSpacing,
+  });
 
   final List<Widget> fields;
 
+  /// 分组外标题。
+  final String? title;
+
+  /// 整组的说明，排在分组卡下方。
+  final String? footnote;
+
+  /// 见 [AdaptiveSettingsSection.bottomSpacing]。
+  final double? bottomSpacing;
+
   @override
-  Widget build(BuildContext context) => AdaptiveSettingsSection(
-    children: <Widget>[
-      for (final Widget field in fields) SettingsGroupField(field: field),
-    ],
-  );
+  Widget build(BuildContext context) {
+    final String? note = footnote;
+    return AdaptiveSettingsSection(
+      title: title,
+      bottomSpacing: bottomSpacing,
+      footer: note == null ? null : SettingsGroupFootnote(note),
+      children: <Widget>[
+        for (final Widget field in fields) SettingsGroupField.row(field),
+      ],
+    );
+  }
+}
+
+/// 分组卡下方的说明文字，左缘与行文字对齐。
+class SettingsGroupFootnote extends StatelessWidget {
+  const SettingsGroupFootnote(this.text, {super.key});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: usesAppleContentLayer(context)
+            ? FushiAppleMetrics.of(context).rowHorizontal
+            : FushiDesignTokens.of(context).spacing.rowHorizontal,
+      ),
+      child: Text(text, style: settingsHintTextStyle(context)),
+    );
+  }
 }
 
 /// 设置分组里一整行的输入框（字段本身就是分组的一行，不挂行标题）：Apple 内容层
@@ -3648,9 +3695,12 @@ class SettingsGroupField extends StatelessWidget
     implements FushiAppleFormRowField {
   const SettingsGroupField({
     required this.field,
-    this.padding = const EdgeInsets.fromLTRB(16, 8, 16, 8),
+    this.padding = _defaultPadding,
+    this.trailing,
     super.key,
   });
+
+  static const EdgeInsets _defaultPadding = EdgeInsets.fromLTRB(16, 8, 16, 8);
 
   /// 输入框（通常是 [FushiTextField]）。
   final Widget field;
@@ -3658,22 +3708,45 @@ class SettingsGroupField extends StatelessWidget
   /// M3E 下的行内边距。
   final EdgeInsets padding;
 
-  /// 分组里自成一行的任意子节点：文本输入组件（[FushiAppleFormRowField]）交给
-  /// [SettingsGroupField]（Apple 排成表单行）；其余组合行（带开关 / 删除钮）两套
-  /// 设计系统都按 [padding] 排在自己的一行里。分组只认**直接**子节点的类型，所以
-  /// 这里按子节点类型分派，页面不各写一遍。
-  static Widget row(Widget child, {required EdgeInsets padding}) =>
-      child is FushiAppleFormRowField
-      ? SettingsGroupField(padding: padding, field: child)
-      : Padding(padding: padding, child: child);
+  /// 与输入框同一行、排在输入框外的行尾按钮（粘贴 / 删除…）。放进输入框自己的
+  /// `suffixIcon` 会顶掉它的内建按钮（口令的显隐眼睛）时用；整行仍是一个表单行，
+  /// 输入框照样不画自己的填充框。
+  final Widget? trailing;
+
+  /// 分组里自成一行的任意子节点：文本输入 / 下拉组件（[FushiAppleFormRowField]）
+  /// 交给 [SettingsGroupField]（Apple 排成表单行）；自带行内边距的设置行
+  /// （[SettingsGroupRow]）原样；其余组合行（带删除钮、提示、按钮）两套设计系统都按
+  /// [padding] 排在自己的一行里。分组只认**直接**子节点的类型，所以这里按子节点
+  /// 类型分派，页面不各写一遍。
+  static Widget row(Widget child, {EdgeInsets padding = _defaultPadding}) =>
+      switch (child) {
+        SettingsGroupField() || SettingsGroupRow() => child,
+        FushiAppleFormRowField() => SettingsGroupField(
+          padding: padding,
+          field: child,
+        ),
+        _ => Padding(padding: padding, child: child),
+      };
 
   @override
-  Widget build(BuildContext context) => usesAppleContentLayer(context)
-      ? field
-      : Padding(padding: padding, child: field);
+  Widget build(BuildContext context) {
+    final bool apple = usesAppleContentLayer(context);
+    final Widget? action = trailing;
+    final Widget content = action == null
+        ? field
+        : Row(
+            children: <Widget>[
+              Expanded(child: field),
+              action,
+              if (apple) const SizedBox(width: 8),
+            ],
+          );
+    return apple ? content : Padding(padding: padding, child: content);
+  }
 }
 
-class AdaptiveSettingsStepperRow extends StatelessWidget {
+class AdaptiveSettingsStepperRow extends StatelessWidget
+    implements SettingsGroupRow {
   const AdaptiveSettingsStepperRow({
     required this.title,
     required this.value,
@@ -4211,7 +4284,8 @@ Widget gamepadSeekableSlider({
   );
 }
 
-class AdaptiveSettingsSliderRow extends StatelessWidget {
+class AdaptiveSettingsSliderRow extends StatelessWidget
+    implements SettingsGroupRow {
   const AdaptiveSettingsSliderRow({
     required this.title,
     required this.value,
@@ -4427,7 +4501,8 @@ class AdaptiveSettingsSliderRow extends StatelessWidget {
   }
 }
 
-class AdaptiveSettingsNavigationRow extends StatelessWidget {
+class AdaptiveSettingsNavigationRow extends StatelessWidget
+    implements SettingsGroupRow {
   const AdaptiveSettingsNavigationRow({
     required this.title,
     required this.onTap,

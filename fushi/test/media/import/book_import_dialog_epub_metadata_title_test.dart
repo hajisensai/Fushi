@@ -73,10 +73,11 @@ Widget _host(BookImportDialog dialog) {
 }
 
 String _titleFieldText(WidgetTester tester) {
-  final Iterable<TextField> fields = tester.widgetList<TextField>(
-    find.byType(TextField),
+  // 分组里的行按设计系统渲染成不同的输入框，EditableText 两套都有。
+  final Iterable<EditableText> fields = tester.widgetList<EditableText>(
+    find.byType(EditableText),
   );
-  return fields.first.controller!.text;
+  return fields.first.controller.text;
 }
 
 Future<void> _pumpUntil(
