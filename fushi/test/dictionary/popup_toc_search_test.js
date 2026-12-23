@@ -73,6 +73,7 @@ function load(extraGlobals, opts) {
       'lookupPos: __fushiTocLookupPos,',
       'blocks: __fushiTocBlocks,',
       'tocOf: __fushiTocOf,',
+      'scanner: __fushiTocScanner,',
       'findOpen: __fushiFindOpen,',
       'findClose: __fushiFindClose,',
       'findState: () => __fushiFind,',
@@ -735,7 +736,61 @@ function testDisabledByDefault() {
   assert.strictEqual(sb.window.fushiPopupRunAction('find'), false, 'find action returns false when disabled');
 }
 
+// 性能约束（BUG-6244 的后续）：① 扫描可以在块边界停下，分步与一次扫完结果相同，且扫描
+// 本身不写 DOM；② 粘顶偏移写在标题上，不写在会继承给整页的词条容器上；③ 高亮用
+// StaticRange，量几何复用同一个活 Range；④ user-select 按父元素只读一次。
+function testPerformanceContracts() {
+  const reads = new Map();
+  const highlights = new Map();
+  class FakeStaticRange { constructor(init) { Object.assign(this, init); } }
+  const api = load({
+    getComputedStyle(node) { reads.set(node, (reads.get(node) || 0) + 1); return fakeComputedStyle(node); },
+    CSS: { highlights: { set(k, v) { highlights.set(k, v); }, delete(k) { highlights.delete(k); } } },
+    Highlight: class { constructor(...r) { this.ranges = r; } },
+    StaticRange: FakeStaticRange,
+  });
+  let live = 0;
+  sb.document.createRange = () => {
+    live++;
+    return { setStart() {}, setEnd() {}, getBoundingClientRect() { return { top: 1, bottom: 2, width: 1, height: 1 }; } };
+  };
+  const container = buildEntries();
+  const block = api.blocks()[1];
+  const whole = api.buildBody(block.bodyEl);
+  const scanner = api.scanner(block.bodyEl);
+  let steps = 1;
+  while (!scanner.step(() => false)) steps++;
+  assert.ok(steps > 3, 'scan stops at every block when out of budget');
+  assert.strictEqual(block.summaryEl.querySelector('.fushi-toc-crumb'), null, 'scanning does not write to the DOM');
+  const sliced = api.buildBody(block.bodyEl, scanner);
+  assert.strictEqual(sliced.source, whole.source);
+  const digest = (toc) => JSON.stringify(toc.flat.map((n) => [n.label, n.order]));
+  assert.strictEqual(digest(sliced), digest(whole));
+
+  const written = [];
+  for (const node of [container, ...api.blocks().map((b) => b.summaryEl)]) {
+    node.style.setProperty = (name) => { written.push([node, name]); };
+  }
+  api.findOpen({ kind: 'all' });
+  const sticky = written.filter(([, name]) => name === '--fushi-sticky-top').map(([node]) => node);
+  assert.ok(sticky.length > 0 && !sticky.includes(container), 'sticky offset goes on the headers only');
+
+  const textParent = h('div', {}, 'place place place place');
+  block.bodyEl.appendChild(textParent);
+  api.findState().flowGen++;
+  reads.clear();
+  api.findQuery('place');
+  assert.strictEqual(reads.get(textParent), 1, 'user-select is read once per parent element');
+  const painted = highlights.get('fushi-find').ranges;
+  assert.ok(painted.length >= 4 && painted.every((r) => r instanceof FakeStaticRange), 'hits are painted with StaticRange');
+  api.findStep(1);
+  api.findStep(1);
+  assert.ok(live <= 1, 'one live Range is reused for measuring, got ' + live);
+  api.findClose();
+}
+
 testDisabledByDefault();
+testPerformanceContracts();
 testTagsSource();
 testAnchorsSource();
 testLayoutSource();
