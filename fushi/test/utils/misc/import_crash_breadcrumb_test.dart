@@ -1,6 +1,8 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/diagnostics/previous_exit_log.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// 词典批量导入崩溃面包屑：native 词典解析在进程级硬崩（访问违例 / 栈溢出）时
@@ -143,66 +145,82 @@ void main() {
     expect(logFile.readAsStringSync(), isEmpty);
   });
 
-  group('TODO-892：native 步进面包屑折进 crashRecovered', () {
+  group('TODO-892：native 步进面包屑', () {
     test('importStepBreadcrumbDir 在 init 后指向注入目录', () async {
       await ErrorLogService.instance.init(directoryOverride: tmp);
       expect(ErrorLogService.instance.importStepBreadcrumbDir, tmp.path);
     });
 
-    test('导入面包屑 + native 步进文件都残留：crashRecovered 同时含文件名与最后步骤', () async {
-      File(
-        '${tmp.path}/import_crash_breadcrumb.txt',
-      ).writeAsStringSync('native 词典导入未返回：C:/dicts/big.zip');
-      // 文件名必须与 native import_breadcrumb::kStepFileName 一致。
-      File(
-        '${tmp.path}/import_step_breadcrumb.txt',
-      ).writeAsStringSync('yomitan: term_bank #3 / term_bank_3.json');
-
+    Future<List<ExitReportEntry>> nextLaunch({required bool clean}) async {
+      File('${tmp.path}/session_marker.json').writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          'pid': 4242,
+          'startedAt': 1000,
+          'version': 'v',
+          'lifecycle': clean ? 'exit' : 'resumed',
+          'lifecycleAt': 4000,
+          'clean': clean,
+          'initialised': true,
+        }),
+      );
       await ErrorLogService.instance.init(directoryOverride: tmp);
+      expect(ErrorLogService.instance.entries, isEmpty);
+      return <ExitReportEntry>[
+        for (final ExitReportEntry e in await PreviousExitLog.collect(
+          diagnosticsDir: tmp,
+          version: 'v',
+          isAndroid: false,
+          isWindows: false,
+          isMacOS: false,
+          isIOS: false,
+          nowMs: 9000,
+        ))
+          if (e.source == kActivityCrashRecoveredSource) e,
+      ];
+    }
 
-      final log = ErrorLogService.instance.getFullLog();
-      expect(log, contains('DictImport.crashRecovered'));
-      expect(log, contains('big.zip'));
-      expect(
-        log,
-        contains('native 最后步骤=yomitan: term_bank #3 / term_bank_3.json'),
-      );
+    File importFile() => File('${tmp.path}/import_crash_breadcrumb.txt');
+    // 文件名必须与 native import_breadcrumb::kStepFileName 一致。
+    File stepFile() => File('${tmp.path}/import_step_breadcrumb.txt');
 
-      // 读完即删：两个面包屑都清掉，下次启动不重复报警。
-      expect(
-        File('${tmp.path}/import_crash_breadcrumb.txt').existsSync(),
-        isFalse,
-      );
-      expect(
-        File('${tmp.path}/import_step_breadcrumb.txt').existsSync(),
-        isFalse,
-      );
+    test('导入中停在前台没了：文件名与 native 最后步骤都按严重记，读完即删', () async {
+      importFile().writeAsStringSync('native 词典导入未返回：C:/dicts/big.zip');
+      stepFile().writeAsStringSync('yomitan: term_bank #3 / term_bank_3.json');
+
+      final List<ExitReportEntry> entries = await nextLaunch(clean: false);
+
+      expect(entries, hasLength(2));
+      expect(entries.every((ExitReportEntry e) => e.severe), isTrue);
+      final String text = entries.map((ExitReportEntry e) => e.text).join('\n');
+      expect(text, contains('big.zip'));
+      expect(text, contains('yomitan: term_bank #3 / term_bank_3.json'));
+      expect(importFile().existsSync(), isFalse);
+      expect(stepFile().existsSync(), isFalse);
     });
 
-    test('只有 native 步进文件残留（导入面包屑已清）：仍报告最后步骤', () async {
-      File(
-        '${tmp.path}/import_step_breadcrumb.txt',
-      ).writeAsStringSync('yomitan: media #1 / cover.png');
+    test('只有 native 步进文件残留、且写到半个字符：仍报告最后步骤', () async {
+      stepFile().writeAsBytesSync(<int>[
+        ...utf8.encode('yomitan: media #1 / '),
+        0xe8,
+        0xbe,
+      ]);
 
-      await ErrorLogService.instance.init(directoryOverride: tmp);
-
-      final log = ErrorLogService.instance.getFullLog();
-      expect(log, contains('DictImport.crashRecovered'));
-      expect(log, contains('native 最后步骤=yomitan: media #1 / cover.png'));
-      expect(
-        File('${tmp.path}/import_step_breadcrumb.txt').existsSync(),
-        isFalse,
-      );
+      final ExitReportEntry e = (await nextLaunch(clean: false)).single;
+      expect(e.text, contains('yomitan: media #1 / '));
+      expect(stepFile().existsSync(), isFalse);
     });
 
-    test('两个面包屑都不存在（正常路径）：不产生 crashRecovered', () async {
-      await ErrorLogService.instance.init(directoryOverride: tmp);
-      final log = ErrorLogService.instance.getFullLog();
-      expect(log, isNot(contains('DictImport.crashRecovered')));
+    test('导入中正常退出：只作诊断，不报崩溃', () async {
+      importFile().writeAsStringSync('native 词典导入未返回：C:/dicts/big.zip');
+      expect((await nextLaunch(clean: true)).single.severe, isFalse);
+    });
+
+    test('两个面包屑都不存在（正常路径）：不产生条目', () async {
+      expect(await nextLaunch(clean: false), isEmpty);
     });
 
     tearDown(() async {
-      // TODO-1383：这些用例经 init() 触发 log('DictImport.crashRecovered')，其
+      // TODO-1383：这些用例经 init() 可能触发写日志，其
       // fire-and-forget 落盘（_appendToFile）会与顶层 tearDown 的 deleteSync 竞态
       // （Windows errno 32 / PathNotFound）。先确定性排空在途落盘链再清 + 删目录。
       await ErrorLogService.instance.pendingFileWrite;

@@ -180,7 +180,7 @@ void main() {
     expect(File(p.join(legacy.path, 'error_log.txt')).existsSync(), isFalse);
   });
 
-  test('旧位置的面包屑搬过来后，ErrorLogService.init 仍能做崩溃恢复', () async {
+  test('旧位置的查词面包屑搬过来后仍能读出', () async {
     File(
       p.join(legacy.path, 'lookup_crash_breadcrumb.txt'),
     ).writeAsStringSync('depth=2');
@@ -190,6 +190,9 @@ void main() {
     await service.init(directoryOverride: target);
 
     expect(service.appDirectory?.path, target.path);
+    final List<ExitReportEntry> recovered = collectActivityBreadcrumbs(target);
+    expect(recovered.single.source, kActivityCrashRecoveredSource);
+    expect(recovered.single.text, contains('depth=2'));
     expect(
       File(p.join(target.path, 'lookup_crash_breadcrumb.txt')).existsSync(),
       isFalse,
@@ -198,10 +201,6 @@ void main() {
     expect(
       File(p.join(legacy.path, 'lookup_crash_breadcrumb.txt')).existsSync(),
       isFalse,
-    );
-    expect(
-      service.entries.map((ErrorLogEntry e) => e.source),
-      contains('Lookup.crashRecovered'),
     );
     // 恢复条目是 fire-and-forget 落盘：写完再让 tearDown 删临时目录（Windows 上
     // 在途写入持有句柄，删目录会 errno 32）。
