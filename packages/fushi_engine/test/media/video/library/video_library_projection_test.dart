@@ -28,7 +28,8 @@ class _FullReadCounter extends QueryInterceptor {
     String statement,
     List<Object?> args,
   ) {
-    if (statement.contains('kind IN (?, ?)')) {
+    if (statement.contains('fushi_video_scrape_journal') &&
+        statement.contains('kind IN (')) {
       final void Function()? hook = onJournalRead;
       onJournalRead = null;
       hook?.call();

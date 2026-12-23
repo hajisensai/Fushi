@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/reader_engine_sources.dart';
 
 /// BUG-1017 源码守卫：固定版式 SVG 竖排 EPUB 打开一片空白。
@@ -109,12 +110,9 @@ void main() {
       contains('revealDocument: () => _revealBodyDocument(controller),'),
       reason: '装章流水线失败',
     );
-    final String navigation = read('$pages/navigation.part.dart');
-    final int start = navigation.indexOf('void _onRestoreFailed(');
-    final String failed = navigation.substring(
-      start,
-      navigation.indexOf('\n  }\n', start),
-    );
+    final String failed = DartSource.library(
+      'lib/src/pages/implementations/reader_fushi_page.dart',
+    ).bodyCode('_onRestoreFailed', owner: '_ReaderNavigation');
     expect(
       failed.indexOf('_revealBodyDocument(controller)'),
       allOf(isNonNegative, lessThan(failed.indexOf('if (!failure.revealed'))),

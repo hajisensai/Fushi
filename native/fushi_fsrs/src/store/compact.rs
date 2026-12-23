@@ -614,8 +614,39 @@ mod tests {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/.cargo/config.toml");
         let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
         assert!(
-            text.contains("LIBSQLITE3_FLAGS = { value = \"-USQLITE_TEMP_STORE -DSQLITE_TEMP_STORE=1 -DSQLITE_STMTJRNL_SPILL=262144\", force = true }"),
+            text.contains("LIBSQLITE3_FLAGS = { value = \"-USQLITE_TEMP_STORE -DSQLITE_TEMP_STORE=1 -DSQLITE_STMTJRNL_SPILL=126976\", force = true }"),
             "{path} 缺 LIBSQLITE3_FLAGS 覆盖"
         );
+        let ios = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../fushi_ios_umbrella/.cargo/config.toml"
+        );
+        let text = std::fs::read_to_string(ios).unwrap_or_else(|e| panic!("{ios}: {e}"));
+        assert!(
+            text.contains("-DSQLITE_STMTJRNL_SPILL=126976\""),
+            "{ios} 的语句日志阈值与 {path} 不一致"
+        );
+    }
+
+    /// 语句日志涨过内存阈值、改落临时文件时照样写得下。阈值设到 128 KiB 及以上时，unix VFS 的单次写把整块截成 0 字节，
+    /// 这条语句在 Linux / macOS / Android / iOS 上报「database or disk is full」（Windows 的 VFS 没有这个限制，照过）。
+    #[test]
+    fn statement_journal_spills_to_disk() {
+        let mut c = Connection::open(temp_db("spill")).unwrap();
+        c.execute_batch(
+            "PRAGMA journal_mode = WAL; CREATE TABLE t (k INTEGER PRIMARY KEY, u INTEGER UNIQUE, pad BLOB);
+             WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 4000)
+             INSERT INTO t SELECT i, i, zeroblob(1000) FROM n;",
+        )
+        .unwrap();
+        let tx = c.transaction().unwrap();
+        // 一条语句改一千多页，且可能中途 ABORT（UNIQUE）：每页的旧内容都进语句日志，约 4 MB。
+        tx.execute("UPDATE t SET u = -u, pad = randomblob(1000)", [])
+            .unwrap();
+        tx.commit().unwrap();
+        let moved: i64 = c
+            .query_row("SELECT COUNT(*) FROM t WHERE u < 0", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(moved, 4000);
     }
 }

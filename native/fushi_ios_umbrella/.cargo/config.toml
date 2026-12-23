@@ -11,6 +11,6 @@ rustflags = ["--cfg", "aes_armv8"]
 [target.aarch64-apple-ios-sim]
 rustflags = ["--cfg", "aes_armv8"]
 
-# 语句日志在内存里放到 256 KiB 才落临时文件：同 native/fushi_fsrs/.cargo/config.toml（那份在这里不生效），理由见那里。
+# 语句日志在内存里放到 124 KiB 才落临时文件：同 native/fushi_fsrs/.cargo/config.toml（那份在这里不生效），理由见那里。
 [env]
-LIBSQLITE3_FLAGS = { value = "-DSQLITE_STMTJRNL_SPILL=262144", force = true }
+LIBSQLITE3_FLAGS = { value = "-DSQLITE_STMTJRNL_SPILL=126976", force = true }
