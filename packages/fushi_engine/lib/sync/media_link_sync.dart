@@ -4,8 +4,7 @@ import 'package:fushi_engine/privacy/music_sync_scope.dart';
 import 'package:fushi_engine/sync/collection_book_identity_index.dart';
 import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:fushi_engine/sync/sync_manifest_codec.dart';
-import 'package:fushi_engine/sync/tag_sync.dart'
-    show collectionTagWireKey, parseCollectionTagWireKey;
+import 'package:fushi_engine/sync/tag_sync.dart' show collectionTagWireKey;
 
 /// 互联作品图谱同步（`media_links`，spec `docs/specs/2026-10-24-cross-media-links.md`）。
 ///

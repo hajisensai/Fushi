@@ -252,14 +252,18 @@ final class RemoteVideoMetadataLanding {
   static List<VideoMetadataWorkEntry> _decode(
     Uint8List body,
     Set<VideoMetadataWorkKey>? only,
-  ) => <VideoMetadataWorkEntry>[
-    for (final VideoMetadataWorkEntry e in parseRemoteJson(
+  ) {
+    final List<VideoMetadataWorkEntry> works = parseRemoteJson(
       'video metadata',
       utf8.decoder.fuse(json.decoder).convert(body),
       decodeVideoMetadataWorks,
-    ))
-      if (only == null || only.contains(e.key)) e,
-  ];
+    );
+    if (only == null) return works;
+    return <VideoMetadataWorkEntry>[
+      for (final VideoMetadataWorkEntry e in works)
+        if (only.contains(e.key)) e,
+    ];
+  }
 
   static AggregateOwnerCommand<List<RemoteVideoMetadataHead>> _loadCommand(
     Uint8List body,

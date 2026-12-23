@@ -3625,8 +3625,9 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
     for (final MediaCollectionRow row
         in await (select(mediaCollections)
               ..where(
-                ($MediaCollectionsTable t) =>
-                    t.name.isInKeys(<String>{for (final k in wanted) k.name}),
+                ($MediaCollectionsTable t) => t.name.isInKeys(<String>{
+                  for (final MediaCollectionNaturalKey key in wanted) key.name,
+                }),
               )
               ..orderBy(<OrderingTerm Function($MediaCollectionsTable)>[
                 ($MediaCollectionsTable t) => OrderingTerm(expression: t.id),
