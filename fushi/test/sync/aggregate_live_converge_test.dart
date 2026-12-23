@@ -149,10 +149,12 @@ Future<AggregateSnapshot?> _round(
   Future<void> Function()? afterFetch,
   Future<void> Function()? beforeHostFold,
   bool failPut = false,
+  bool shareWebHistory = false,
 }) async {
   final AggregateSyncService hostService = AggregateSyncService(host);
   AggregateSnapshot? pushed;
   await AggregateSyncService(client).syncOverClient(
+    shareWebHistory: shareWebHistory,
     fetchRemote: () async {
       final Map<String, Object?> json =
           (await hostService.materializeLocalSnapshot()).toJson();
@@ -261,6 +263,45 @@ void main() {
       (await client.getAllFavoriteWords()).single.glossary,
       'client gloss',
     );
+  });
+
+  test('浏览历史同刻不同标题（一端没拿到标题）：标题传到对端，下一轮不再 PUT', () async {
+    final (FushiDatabase client, _Sql clientSql) = await _open('P');
+    final (FushiDatabase host, _Sql _) = await _open('P');
+    const String toHost = 'https://to-host/';
+    const String toClient = 'https://to-client/';
+    for (final (FushiDatabase db, String url, String title)
+        in <(FushiDatabase, String, String)>[
+          (client, toHost, 'Title'),
+          (host, toHost, ''),
+          (client, toClient, ''),
+          (host, toClient, 'Title'),
+        ]) {
+      await db.mergeWebBrowserHistoryEntry(
+        url: url,
+        title: title,
+        lastVisitedAt: 1000,
+        visitCount: 1,
+      );
+    }
+    final AggregateSnapshot? pushed = await _round(
+      client,
+      host,
+      shareWebHistory: true,
+    );
+    expect(pushed!.webHistory.single.url, toHost);
+    for (final FushiDatabase db in <FushiDatabase>[client, host]) {
+      expect(
+        <String>[
+          for (final WebBrowserHistoryRow r in await db.getWebBrowserHistory())
+            r.title,
+        ],
+        <String>['Title', 'Title'],
+      );
+    }
+    clientSql.reset();
+    expect(await _round(client, host, shareWebHistory: true), isNull);
+    expect(clientSql.writes, 0);
   });
 
   test('旧 host（快照没有段 / 墓碑 / 浏览器家族）：该族照推，别的族不陪跑', () async {

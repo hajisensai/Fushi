@@ -32,7 +32,10 @@ List<AggregateTombstoneRecord> _tombstoneList(Map<String, int> map) =>
         AggregateTombstoneRecord(itemKey: e.key, deletedAt: e.value),
     ];
 
-/// 历史并集（纯函数、可交换、幂等）。
+WebHistoryVisits _visitsOf(WebHistoryRecord r) =>
+    (title: r.title, lastVisitedAt: r.lastVisitedAt, visitCount: r.visitCount);
+
+/// 历史并集（纯函数、可交换、幂等）；同 url 的裁决是 [mergeWebHistoryVisits]，与落库同一条。
 List<WebHistoryRecord> mergeWebHistory(
   List<WebHistoryRecord> local,
   List<WebHistoryRecord> remote,
@@ -44,21 +47,15 @@ List<WebHistoryRecord> mergeWebHistory(
       byUrl[r.url] = r;
       continue;
     }
-    // 较新的访问决定标题；同刻取字典序较大的标题，保证交换律。
-    final bool rNewer =
-        r.lastVisitedAt > prev.lastVisitedAt ||
-        (r.lastVisitedAt == prev.lastVisitedAt &&
-            r.title.compareTo(prev.title) > 0);
-    final WebHistoryRecord newer = rNewer ? r : prev;
+    final WebHistoryVisits merged = mergeWebHistoryVisits(
+      _visitsOf(prev),
+      _visitsOf(r),
+    );
     byUrl[r.url] = WebHistoryRecord(
       url: r.url,
-      title: newer.title.isNotEmpty
-          ? newer.title
-          : (rNewer ? prev.title : r.title),
-      lastVisitedAt: newer.lastVisitedAt,
-      visitCount: r.visitCount > prev.visitCount
-          ? r.visitCount
-          : prev.visitCount,
+      title: merged.title,
+      lastVisitedAt: merged.lastVisitedAt,
+      visitCount: merged.visitCount,
     );
   }
   return byUrl.values.toList();
