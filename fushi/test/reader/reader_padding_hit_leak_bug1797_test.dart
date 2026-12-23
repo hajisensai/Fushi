@@ -13,7 +13,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/reader/reader_selection_scripts.dart';
+
+import '../helpers/reader_engine_sources.dart';
 
 void main() {
   test(
@@ -26,7 +27,7 @@ void main() {
       final File payloadFile = File('${temp.path}/payload.json')
         ..writeAsStringSync(
           jsonEncode(<String, String>{
-            'selection': ReaderSelectionScripts.source(),
+            'selection': readerEngineFile('selection'),
           }),
         );
       late final ProcessResult result;

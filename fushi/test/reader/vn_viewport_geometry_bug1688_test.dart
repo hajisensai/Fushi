@@ -58,54 +58,64 @@ void main() {
       );
     });
 
-    test('VN initialize applies the chrome insets + page box from the config', () {
-      expect(
-        shell.contains('applyViewportVars: function()'),
-        isTrue,
-        reason: 'VN shell must own a viewport-var applier',
-      );
-      for (final String pair in <String>[
-        "setProperty('--chrome-top-inset', (Number(C.chromeTopInset) || 0)",
-        "setProperty('--chrome-bottom-inset', (Number(C.chromeBottomInset) || 0)",
-      ]) {
+    test(
+      'VN initialize applies the chrome insets + page box from the config',
+      () {
         expect(
-          shell.contains(pair),
+          shell.contains('applyViewportVars: function()'),
           isTrue,
-          reason:
-              'VN must push the Dart-side chrome insets into the document '
-              '($pair missing) — otherwise the stage lays out over the chrome',
+          reason: 'VN shell must own a viewport-var applier',
         );
-      }
-      expect(
-        shell.contains("setProperty('--page-width', pageWidth + 'px')"),
-        isTrue,
-        reason: 'VN must publish --page-width for the screen measurement',
-      );
-      expect(
-        shell.contains("setProperty('--page-height', pageHeight + 'px')"),
-        isTrue,
-        reason: 'VN must publish --page-height for the screen measurement',
-      );
-      // 必须排在建舞台/切屏之前：fitScreensToViewport 是按当前屏盒切的。
-      final int applyAt = shell.indexOf('this.applyViewportVars();');
-      final int stageAt = shell.indexOf('this.ensureStage();');
-      final int buildAt = shell.indexOf('this.buildScreens();');
-      expect(
-        applyAt,
-        greaterThan(-1),
-        reason: 'initialize must call applyViewportVars',
-      );
-      expect(
-        applyAt,
-        lessThan(stageAt),
-        reason: 'viewport vars must land before the stage is built',
-      );
-      expect(
-        applyAt,
-        lessThan(buildAt),
-        reason: 'viewport vars must land before screens are split',
-      );
-    });
+        for (final String pair in <String>[
+          '__fushiReaderGeometry.chromeInsets(\n'
+              '        C.chromeTopInset, C.chromeBottomInset, '
+              'C.chromeLeftInset, C.chromeRightInset);',
+          "['--chrome-top-inset', px(top)]",
+          "['--chrome-bottom-inset', px(bottom)]",
+          "['--chrome-left-inset', px(left)]",
+          "['--chrome-right-inset', px(right)]",
+        ]) {
+          expect(
+            shell.contains(pair),
+            isTrue,
+            reason:
+                'VN must push the Dart-side chrome insets into the document '
+                '($pair missing) — otherwise the stage lays out over the chrome',
+          );
+        }
+        expect(
+          shell.contains(
+            '__fushiReaderGeometry.pageBox(pageWidth, pageHeight, pageHeight);',
+          ),
+          isTrue,
+          reason: 'VN must publish --page-width for the screen measurement',
+        );
+        expect(
+          shell.contains("setVar('--page-height', pageHeight + 'px')"),
+          isTrue,
+          reason: 'VN must publish --page-height for the screen measurement',
+        );
+        // 必须排在建舞台/切屏之前：fitScreensToViewport 是按当前屏盒切的。
+        final int applyAt = shell.indexOf('this.applyViewportVars();');
+        final int stageAt = shell.indexOf('this.ensureStage();');
+        final int buildAt = shell.indexOf('this.buildScreens();');
+        expect(
+          applyAt,
+          greaterThan(-1),
+          reason: 'initialize must call applyViewportVars',
+        );
+        expect(
+          applyAt,
+          lessThan(stageAt),
+          reason: 'viewport vars must land before the stage is built',
+        );
+        expect(
+          applyAt,
+          lessThan(buildAt),
+          reason: 'viewport vars must land before screens are split',
+        );
+      },
+    );
 
     test('setChromeInsets is a real implementation, not the old no-op stub', () {
       expect(
@@ -120,17 +130,10 @@ void main() {
       );
       expect(
         shell.contains(
-          "setProperty('--chrome-top-inset', (Number(topPx) || 0)",
+          '__fushiReaderGeometry.chromeInsets(topPx, bottomPx, leftPx, rightPx);',
         ),
         isTrue,
-        reason: 'setChromeInsets must write the top inset variable',
-      );
-      expect(
-        shell.contains(
-          "setProperty('--chrome-bottom-inset', (Number(bottomPx) || 0)",
-        ),
-        isTrue,
-        reason: 'setChromeInsets must write the bottom inset variable',
+        reason: 'setChromeInsets must write all four inset variables',
       );
       expect(
         shell.contains('this.refitScreensToCurrentViewport();'),

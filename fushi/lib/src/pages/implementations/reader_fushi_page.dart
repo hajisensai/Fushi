@@ -202,7 +202,9 @@ import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_
 import 'package:fushi_compute/fushi_compute.dart'
     show ChapterTextMap, MatchableOffset, StudyOffset, StudySpan;
 import 'package:fushi/src/reader/reader_chapter_perf_trace.dart';
+import 'package:fushi/src/reader/reader_chapter_head.dart';
 import 'package:fushi/src/reader/reader_chapter_install.dart';
+import 'package:fushi/src/reader/reader_layout_geometry.dart';
 import 'package:fushi/src/reader/reading_position_driver.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_injection_batch.dart';
@@ -965,7 +967,7 @@ ${readerBodyEventBridgeScript(doc: documentId, gen: navigationGeneration)}
   // BUG-1745：改动前这里是手抄的第二份实现（旧的「轴」判据、只传 2 个参数），
   // 于是触摸板聚合闸门只修好了正文侧，双页模式上下滑一次照样翻 3 页。
 $kFushiTouchTrackerJs
-${ReaderEngineAssets.file('wheel_paged')}
+${ReaderEngineAssets.script('wheel_paged')}
   document.addEventListener('wheel', function(e){
     window.__fushiPagedWheel.handleTick(e);
   }, {passive: false});
@@ -1679,6 +1681,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// spread 文档和正文章节，于是在保留 baseUrl 的平台上会把整份正文引擎注进
   /// spread 文档。详见 `_onChapterLoadComplete` 的守卫注释。
   bool _spreadDocumentLoaded = false;
+
   ReaderSettings? _settings;
 
   /// 读配对 SrtBook 的封面列（BUG-5045：字幕 + 音频导入的书的唯一封面来源）；书没配

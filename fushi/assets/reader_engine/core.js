@@ -271,27 +271,120 @@ R.bodyTextWalker = function(root) {
   return window.fushiSelection.bodyTextWalker(root);
 };
 
-/** 一段文本在映射表两个口径上的计数（学习单位、可匹配码元），各条正文遍历共用。 */
-R.textMapTally = function() {
+/**
+ * 一个文本节点在章内坐标两个口径上的计数：`{ text, studyUnits, matchableLength }`。
+ * 按节点记住、取用时与节点当前文本比对，文本没变就不重数——正文遍历（[R.documentText]、
+ * VN 的 contentStream）各走各的序列，但同一段文字只数一次。
+ */
+R.measureTextNode = (function() {
   var T = R.textSemantics;
+  var measured = new WeakMap();
+  return function(node) {
+    var text = node.textContent || '';
+    var m = measured.get(node);
+    if (m && m.text === text) return m;
+    m = {
+      text: text,
+      studyUnits: T.countChars(text),
+      matchableLength: T.normalizeText(text).length
+    };
+    measured.set(node, m);
+    return m;
+  };
+})();
+
+/**
+ * 当前 document 正文的文本索引：章内字数、节点起点与「第几个字在哪个节点」的唯一来源。
+ * 装章对账、节点偏移表、进度定位、分页度量、滚动采样都读它，正文不变就只走一趟。
+ *
+ * BUG-2903：滚动中的进度回报每帧都要「视口边之前有多少字」（onReaderScroll →
+ * fushiProgressDetails），旧实现每次对整章做三遍 walk——6000 个文本节点的长章桌面 Chrome
+ * 实测一次 150–200ms，体感是「往下滚会卡在某处停一会」。索引只依赖 DOM 文本结构，不依赖几何。
+ *
+ * 失效：MutationObserver 记账，取用时同步 takeRecords 判脏，不吃异步回调的时序。只有会改变
+ * 文本节点序列或其内容的变动才作废（文本改写、增删含文本节点的子树、改「是不是正文」的
+ * data-fushi-chrome 标记）；插图包 wrapper、挂空的占位块这类不含文字的增删不影响任何偏移，
+ * 索引照用——开章时这些都发生在第一次建索引之后。判据中的标签（isNonBodyText）改不了，
+ * 祖先换了则必然是含文本子树的移动。作废即断开观察，下次取用时重建。
+ *
+ * [index] 的字段：
+ * - `all`：全部正文文本节点（文档序，含纯空白 / 零字节点）；
+ * - `nodes` / `starts`：有学习单位的文本节点与各自的章内起始字数；
+ * - `offsets`：`all` 里每个节点 → 章内起始字数（WeakMap，只读）；
+ * - `total` / `matchableLength`：全章两个口径的总数。
+ */
+R.documentText = (function() {
+  var cache = null;
+  var observer = null;
+  function hasTextNode(node) {
+    if (node.nodeType === 3) return true;
+    for (var c = node.firstChild; c; c = c.nextSibling) {
+      if (hasTextNode(c)) return true;
+    }
+    return false;
+  }
+  function anyHasTextNode(nodes) {
+    for (var i = 0; i < nodes.length; i++) {
+      if (hasTextNode(nodes[i])) return true;
+    }
+    return false;
+  }
+  function changesText(record) {
+    if (record.type !== 'childList') return true;
+    return anyHasTextNode(record.addedNodes) || anyHasTextNode(record.removedNodes);
+  }
+  function note(records) {
+    if (!cache) return;
+    for (var i = 0; i < records.length; i++) {
+      if (!changesText(records[i])) continue;
+      cache = null;
+      observer.disconnect();
+      return;
+    }
+  }
   return {
-    studyUnits: 0,
-    matchableLength: 0,
-    add: function(text) {
-      this.studyUnits += T.countChars(text);
-      this.matchableLength += T.normalizeText(text).length;
+    // [createWalker]：正文遍历器工厂（缺省 [R.bodyTextWalker]；fushiReader 传自己的同名方法）。
+    index: function(createWalker) {
+      if (cache) note(observer.takeRecords());
+      if (cache && cache.body === document.body) return cache;
+      if (!observer) observer = new MutationObserver(note);
+      observer.disconnect();
+      observer.observe(document.body, {
+        childList: true, characterData: true, subtree: true,
+        attributes: true, attributeFilter: ['data-fushi-chrome']
+      });
+      var all = [];
+      var nodes = [];
+      var starts = [];
+      var offsets = new WeakMap();
+      var total = 0;
+      var matchableLength = 0;
+      var walker = createWalker ? createWalker() : R.bodyTextWalker(document.body);
+      var node;
+      while ((node = walker.nextNode())) {
+        var m = R.measureTextNode(node);
+        all.push(node);
+        offsets.set(node, total);
+        matchableLength += m.matchableLength;
+        if (m.studyUnits <= 0) continue;
+        nodes.push(node);
+        starts.push(total);
+        total += m.studyUnits;
+      }
+      cache = {
+        body: document.body, all: all, nodes: nodes, starts: starts, offsets: offsets,
+        total: total, matchableLength: matchableLength
+      };
+      return cache;
     }
   };
-};
+})();
 
 /** 当前 document 正文（[R.bodyTextWalker] 序列）的映射表计数。 */
 R.countDocumentText = function() {
-  var tally = R.textMapTally();
-  if (!document.body) return tally;
-  var walker = R.bodyTextWalker(document.body);
-  var node;
-  while ((node = walker.nextNode())) tally.add(node.textContent);
-  return tally;
+  if (!document.body) return { studyUnits: 0, matchableLength: 0 };
+  var index = R.documentText.index();
+  return { studyUnits: index.total, matchableLength: index.matchableLength };
 };
 
 /**
@@ -299,7 +392,7 @@ R.countDocumentText = function() {
  * 同一次调用里算出的总数（`ChapterTextMap`：学习单位数、可匹配码元数）。引擎里每一条
  * 自建的正文遍历都要在建好时把自己数出的总数报进来（[traversal] 标明是哪一条）：
  * - `'document'`：install 在任何 mode 改动 DOM 之前（VN 搬节点、无缝跨章挂邻章都在 shell
- *   安装之后）按 [R.bodyTextWalker] 数一遍；分页 / 连续的坐标都出自这条序列。
+ *   安装之后）建好 [R.documentText] 报上来；分页 / 连续的坐标都出自这份索引。
  * - `'vn-source'`：VN 把章节源节点搬进 sourceRoot 后按自己的 walkTextNodes 建
  *   contentStream，VN 的进度 / cue / 收藏坐标都出自它。
  * 任何一条与映射表不一致都说明它与映射表失步（解析差异、注入改了正文、某条遍历的
@@ -531,17 +624,12 @@ R.sharedMethods = function(C) {
   // 此刻采到的锚就是章首，rAF 里 scrollToCharOffset(0) 便把用户钉回章首并落库。
   // 这里判「无变化」，调用方直接返回——不采样、不置旗、不动 metrics。
   _chromeInsetsUnchanged: function(topPx, bottomPx, leftPx, rightPx) {
-    var st = document.documentElement.style;
-    if (st.getPropertyValue('--chrome-top-inset') !== topPx + 'px') return false;
-    if (st.getPropertyValue('--chrome-bottom-inset') !== bottomPx + 'px') return false;
-    if (leftPx !== undefined && st.getPropertyValue('--chrome-left-inset') !== leftPx + 'px') return false;
-    if (rightPx !== undefined && st.getPropertyValue('--chrome-right-inset') !== rightPx + 'px') return false;
-    var box = this._imageMaxBox();
-    // 插图页块向尺寸只有翻页 shell 写（BUG-6035）；写过才比，连续 shell 不因它恒判「有变化」。
-    var pageBlock = st.getPropertyValue('--fushi-page-block-size');
-    if (pageBlock && pageBlock !== box.block + 'px') return false;
-    return st.getPropertyValue('--fushi-image-max-width') === box.w + 'px' &&
-        st.getPropertyValue('--fushi-image-max-height') === box.h + 'px';
+    return window.__fushiReaderGeometry.chromeInsetsAre(topPx, bottomPx, leftPx, rightPx) &&
+        R.imageBox.matches(this._imageMaxBox());
+  },
+  // 几何 / 样式变了之后按当前 content-box 重算图片上限（写入口见 R.imageBox）。
+  _resetImageMaxVars: function() {
+    R.imageBox.set(this._imageMaxBox());
   },
   _imageMaxBox: function() {
     var cs = this._contentSize();
@@ -608,22 +696,10 @@ R.sharedMethods = function(C) {
     }
   },
   findNodeAtProgress: function(progress) {
-    var walker = this.createWalker();
-    var totalChars = 0;
-    var node;
-    while (node = walker.nextNode()) {
-      totalChars += this.countChars(node.textContent);
-    }
-    if (totalChars <= 0) return null;
-    var targetCharCount = Math.ceil(totalChars * progress);
-    var runningSum = 0;
-    var targetNode = null;
-    walker = this.createWalker();
-    while (node = walker.nextNode()) {
-      runningSum += this.countChars(node.textContent);
-      if (runningSum > targetCharCount) { targetNode = node; break; }
-    }
-    if (!targetNode) return null;
+    var index = this._textIndex();
+    var nodes = index.nodes;
+    var slot = this._textIndexSlot(index, Math.ceil(index.total * progress));
+    if (slot < 0) return null;
     // BUG-5015：落点只能取**画出来了**的文本。计数口径（与 calculateProgress / 度量的
     // totalChars 同源）含没有排版盒的文本节点（正文里的 <script> / <style>、书自带
     // display:none 的元素），目标字落在这种节点上时它没有任何矩形：分页 getRect 退回
@@ -631,13 +707,11 @@ R.sharedMethods = function(C) {
     // contentStart > gap 时每落一次还再退一页）；连续的 scrollIntoView 对它是空操作。
     // 进度把这段字算在下一个画出来的节点之前（progressStops 只给有矩形的节点立桩），
     // 所以往后取第一个画出来的节点；后面全都没画出来时取前面最近的一个。
-    node = targetNode;
-    do {
-      if (this.countChars(node.textContent) > 0 && this.renderedTextStartRect(node)) return node;
-    } while (node = walker.nextNode());
-    walker.currentNode = targetNode;
-    while (node = walker.previousNode()) {
-      if (this.countChars(node.textContent) > 0 && this.renderedTextStartRect(node)) return node;
+    for (var i = slot; i < nodes.length; i++) {
+      if (this.renderedTextStartRect(nodes[i])) return nodes[i];
+    }
+    for (var j = slot - 1; j >= 0; j--) {
+      if (this.renderedTextStartRect(nodes[j])) return nodes[j];
     }
     return null;
   },
@@ -790,60 +864,29 @@ R.sharedMethods = function(C) {
     var rect = target.getClientRects()[0];
     return rect || target.getBoundingClientRect();
   },
+  // 节点偏移表就是章内文本索引的 offsets（正文没变时重复调用不再走章）。
   buildNodeOffsets: function() {
-    var offsets = new WeakMap();
-    var walker = this.createWalker();
-    var count = 0;
-    var node;
-    while (node = walker.nextNode()) {
-      offsets.set(node, count);
-      count += this.countChars(node.textContent);
-    }
-    this.nodeStartOffsets = offsets;
+    this.nodeStartOffsets = this._textIndex().offsets;
     if (this.paginationMetrics !== undefined) this.paginationMetrics = null;
   },
-  // BUG-2903：章内文本索引——按文档序列出有可匹配字符的文本节点、各自的章内起始字数与
-  // 章总字数。滚动中的进度回报每帧都要「视口边之前有多少字」（onReaderScroll →
-  // fushiProgressDetails），旧实现每次对整章做三遍 walk（总字数 / calculateProgress /
-  // getLastVisibleCharOffset），后两遍还逐节点 getClientRects——6000 个文本节点的长章
-  // 桌面 Chrome 实测一次 150–200ms，滚轮 rAF 缓动（BUG-2830）在其间整段冻住，体感是
-  // 「往下滚会卡在某处停一会」。索引只依赖 DOM 文本结构，不依赖几何，建一次即可；
-  // 正文 DOM 变化（有声书 span 包裹兜底、注音切换等）由 MutationObserver 记账，取用时
-  // 同步 takeRecords 判脏，不吃异步回调的时序。
-  //
-  // 两个 shell 共用（_sharedJs）：分页的「字符偏移 → 文本节点」（textNodeAtCharOffset：
-  // 恢复落页 / 每次进度采样的页上校验 charOffsetOnCurrentPage）、越界判据与扫描兜底此前
-  // 也各自从章首逐节点 walk——10 万字单章桌面 Chrome 实测章末一次 fushiProgressDetails
-  // 19ms、插图页（caret 落图走扫描兜底）56ms（路线图 m1 / gap-readerjs1-3）。
-  _textIndexCache: null,
-  _textIndexObserver: null,
+  // 章内文本索引（唯一实现 [R.documentText]，失效规则见那里）。
   _textIndex: function() {
-    var obs = this._textIndexObserver;
-    if (obs && obs.takeRecords().length > 0) this._textIndexCache = null;
-    var cache = this._textIndexCache;
-    if (cache && cache.body === document.body) return cache;
-    if (!obs) {
-      var self = this;
-      obs = new MutationObserver(function() { self._textIndexCache = null; });
-      this._textIndexObserver = obs;
+    var self = this;
+    return R.documentText.index(function() { return self.createWalker(); });
+  },
+  // 第 charOffset 个学习单位所在节点在 index.nodes 里的下标；越界（含 NaN）返 -1。零字节点
+  // 不在 nodes 里，结果与逐节点累加的「第一个 running + 字数 > charOffset 的节点」相同。
+  _textIndexSlot: function(index, charOffset) {
+    if (!(charOffset < index.total)) return -1;
+    var starts = index.starts;
+    var lo = 0;
+    var hi = starts.length - 1;
+    while (lo < hi) {
+      var mid = (lo + hi + 1) >> 1;
+      if (starts[mid] <= charOffset) lo = mid;
+      else hi = mid - 1;
     }
-    obs.disconnect();
-    obs.observe(document.body, {childList: true, characterData: true, subtree: true});
-    var nodes = [];
-    var starts = [];
-    var total = 0;
-    var walker = this.createWalker();
-    var node;
-    while (node = walker.nextNode()) {
-      var len = this.countChars(node.textContent);
-      if (len <= 0) continue;
-      nodes.push(node);
-      starts.push(total);
-      total += len;
-    }
-    cache = {body: document.body, nodes: nodes, starts: starts, total: total};
-    this._textIndexCache = cache;
-    return cache;
+    return lo;
   },
   // BUG-492 (TODO-1053 Bug A) 越界判据（分页/连续共用，_sharedJs）：charOffset 是否落在
   // 本章可匹配字符总数之内。恢复端用它护住旧脏收藏——写入端曾把某句错记成相邻章
@@ -858,21 +901,12 @@ R.sharedMethods = function(C) {
   // 目标单位之前的单位数），越界返 null。分页 scrollToCharOffset 与 charOffsetOnCurrentPage
   // 共用这一份走查（countChars / createWalker 口径，furigana 已 REJECT）——两处各写一份时
   // 只改一处就会让「落页」与「页上校验」对同一个偏移给出不同的字。
-  // 走章内文本索引二分：索引只收字数 > 0 的节点，与逐节点累加的「第一个 running + 字数 >
-  // charOffset 的节点」是同一个（零字节点永远不满足那个条件）。
   textNodeAtCharOffset: function(charOffset) {
     if (typeof charOffset !== 'number' || charOffset < 0) return null;
     var index = this._textIndex();
-    if (charOffset >= index.total) return null;
-    var starts = index.starts;
-    var lo = 0;
-    var hi = starts.length - 1;
-    while (lo < hi) {
-      var mid = (lo + hi + 1) >> 1;
-      if (starts[mid] <= charOffset) lo = mid;
-      else hi = mid - 1;
-    }
-    return { node: index.nodes[lo], remaining: charOffset - starts[lo] };
+    var slot = this._textIndexSlot(index, charOffset);
+    if (slot < 0) return null;
+    return { node: index.nodes[slot], remaining: charOffset - index.starts[slot] };
   },
   // WebKit vertical text can give a collapsed caret range an all-zero rect,
   // even for an off-screen character. Measure that character instead; treating
@@ -1178,16 +1212,16 @@ R.sharedMethods = function(C) {
     return span.end > firstEdge && span.start < lastEdge;
   },
   buildSentenceAudioNormIndex: function() {
-    // 一次性遍历 DOM 文本节点（createWalker 跳过振假名 rt/rp），构建归一化
+    // 遍历章内文本索引的全部正文文本节点（不含振假名 rt/rp），构建归一化
     // 全文 full 与反查表 map：map[k] = {node,start,end}（第 k 个归一化字符在其
     // 文本节点内的原始 UTF-16 偏移区间）。归一化口径 = isMatchableChar，与
     // normalizeText 同口径（白名单：假名/汉字/字母数字），再经 foldCodePoint
     // 做值折叠（片假名→平假名/大小写/全角→ASCII），与 Dart AudioTextNormalizer 对齐（TODO-630）。
-    var walker = this.createWalker();
-    var node;
+    var nodes = this._textIndex().all;
     var map = [];
     var full = '';
-    while (node = walker.nextNode()) {
+    for (var n = 0; n < nodes.length; n++) {
+      var node = nodes[n];
       var text = node.textContent;
       var i = 0;
       var chunk = '';
@@ -1719,12 +1753,9 @@ R.sharedMethods = function(C) {
   },
   scrollToSearchMatch: function(query, hintOffset) {
     if (!query) return null;
-    var walker = this.createWalker();
-    var node;
-    var segments = [];
-    while (node = walker.nextNode()) {
-      segments.push({ node: node, text: node.textContent });
-    }
+    var segments = this._textIndex().all.map(function(node) {
+      return { node: node, text: node.textContent };
+    });
     var fullText = segments.map(function(s) { return s.text; }).join('');
     var lowerQuery = query.toLowerCase();
     var lowerFull = fullText.toLowerCase();
@@ -1796,6 +1827,56 @@ R.sharedMethods = function(C) {
 R.installCssHighlightSupport = function() {
 window.__fushiCssHighlightsSupported = (!!(window.CSS && CSS.highlights && window.Highlight) && !(function(){var ua=typeof navigator!=="undefined"&&navigator.userAgent||"";var m=/Chrome\/(\d+)\./.exec(ua);return !!m && +m[1] < 120;})());
 };
+
+/**
+ * 图片上限（`--fushi-image-max-width` / `-height`）与翻页模式插图页的块向尺寸
+ * （`--fushi-page-block-size`，BUG-6035，只有翻页模式的样式读它）的唯一写入口。
+ *
+ * 这三个值要量过正文盒才知道，写的时候整章已经排好版。它们只被图片与插图块读，所以落在只
+ * 命中这几类元素的一条规则上，重算样式只涉及图片；写在根元素上会让整章每个元素重算一遍。
+ * 图片在别的 shadow root 里的，由那一方用 alsoFor 把宿主元素加进来，图片经它继承。样式元素随
+ * 章节 HTML 下发（ReaderChapterHead），不是我们下发的文档在这里补建。
+ */
+R.imageBox = (function() {
+  var ID = '__fushi-image-box';
+  var targets = ['img', 'svg', '.block-img-wrapper'];
+  function style() {
+    var el = document.getElementById(ID);
+    if (!el) {
+      el = document.createElement('style');
+      el.id = ID;
+      document.head.appendChild(el);
+    }
+    var sheet = el.sheet;
+    if (!sheet) return null;
+    if (!sheet.cssRules.length) {
+      sheet.insertRule(targets.join(', ') + ' {}', 0);
+    }
+    return sheet.cssRules[0].style;
+  }
+  function entries(box) {
+    var out = [['--fushi-image-max-width', box.w + 'px'], ['--fushi-image-max-height', box.h + 'px']];
+    if (box.block !== undefined) out.push(['--fushi-page-block-size', box.block + 'px']);
+    return out;
+  }
+  return {
+    // 在第一次写上限之前调用（mode 的模块安装时）。
+    alsoFor: function(selector) {
+      if (targets.indexOf(selector) < 0) targets.push(selector);
+    },
+    matches: function(box) {
+      var target = style();
+      return !target || entries(box).every(function(e) { return target.getPropertyValue(e[0]) === e[1]; });
+    },
+    set: function(box) {
+      var target = style();
+      if (!target) return;
+      entries(box).forEach(function(e) {
+        if (target.getPropertyValue(e[0]) !== e[1]) target.setProperty(e[0], e[1]);
+      });
+    }
+  };
+})();
 
 /** 三种 shell 共用的视口 meta 重写（BUG-1688 / BUG-2639，唯一值 K.viewportContent）。 */
 R.initViewport = function() {

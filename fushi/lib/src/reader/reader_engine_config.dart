@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show immutable;
 import 'package:fushi/src/reader/continuous_chapter_turn_resistance.dart';
+import 'package:fushi/src/reader/reader_layout_geometry.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
 /// BUG-1140 第二阶段①：阅读器引擎 JS 的**每次导航参数**。
@@ -50,16 +51,7 @@ class ReaderEngineConfig {
     required this.initialCharOffset,
     required this.initialCharOffsetEnd,
     required this.initialFragment,
-    required this.chromeTopInset,
-    required this.chromeBottomInset,
-    this.chromeLeftInset = 0,
-    this.chromeRightInset = 0,
-    required this.dartPageWidth,
-    required this.dartPageHeight,
-    required this.marginTop,
-    required this.marginBottom,
-    required this.marginLeft,
-    required this.marginRight,
+    required this.layout,
     required this.blurImages,
     required this.revealedKeys,
     required this.perfTraceEnabled,
@@ -149,16 +141,8 @@ class ReaderEngineConfig {
   final String? initialFragment;
 
   // ── 版面几何 ──────────────────────────────────────────────────────
-  final double chromeTopInset;
-  final double chromeBottomInset;
-  final double chromeLeftInset;
-  final double chromeRightInset;
-  final double? dartPageWidth;
-  final double? dartPageHeight;
-  final double marginTop;
-  final double marginBottom;
-  final double marginLeft;
-  final double marginRight;
+  /// 与章节 `<head>` 里先行写入的那份同源（[ReaderLayoutGeometry]）。
+  final ReaderLayoutGeometry layout;
 
   // ── 图片 ──────────────────────────────────────────────────────────
   final bool blurImages;
@@ -238,16 +222,7 @@ class ReaderEngineConfig {
     'initialCharOffset': initialCharOffset,
     'initialCharOffsetEnd': initialCharOffsetEnd,
     'initialFragment': initialFragment,
-    'chromeTopInset': chromeTopInset,
-    'chromeBottomInset': chromeBottomInset,
-    'chromeLeftInset': chromeLeftInset,
-    'chromeRightInset': chromeRightInset,
-    'dartPageWidth': dartPageWidth?.round(),
-    'dartPageHeight': dartPageHeight?.round(),
-    'marginTop': marginTop,
-    'marginBottom': marginBottom,
-    'marginLeft': marginLeft,
-    'marginRight': marginRight,
+    ...layout.toJson(),
     'blurImages': blurImages,
     'revealedKeys': revealedKeys,
     'perfTraceEnabled': perfTraceEnabled,

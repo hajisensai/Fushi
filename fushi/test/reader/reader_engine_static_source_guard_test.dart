@@ -2,9 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/reader/reader_caret_scripts.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_engine_config.dart';
+import 'package:fushi/src/reader/reader_layout_geometry.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/reader_engine_sources.dart';
@@ -84,14 +84,37 @@ void main() {
       final String src = ReaderEngineBundle.source(
         ReaderViewMode.paginated,
       ).trim();
-      // 顶层只有四个全局赋值：常量表、跨宿主片段表、模块函数表、mode 模块数组，最后是
+      // 顶层是几何写入口（只定义函数；重复执行是空操作）与四个全局赋值：常量表、跨宿主片段表、模块函数表、mode 模块数组，最后是
       // install.js 的 window.__fushiEngine 对象字面量；模块体全部包在函数里，由 install
       // 按名调用——顶层副作用会脱离 install 的时序控制。
-      expect(src.startsWith('window.__fushiEngineK = {'), isTrue);
+      final String head = ReaderEngineAssets.script(
+        ReaderEngineAssets.manifest.head,
+      ).trim();
+      expect(
+        head.startsWith(
+          'window.__fushiReaderGeometry = '
+          'window.__fushiReaderGeometry || (function() {',
+        ),
+        isTrue,
+      );
+      expect(src.startsWith(head), isTrue);
+      expect(
+        src.substring(head.length).trimLeft(),
+        startsWith('window.__fushiEngineK = {'),
+      );
       final String entry = readerEngineFile('install').trim();
       expect(entry.startsWith('window.__fushiEngine = {'), isTrue);
       expect(entry.endsWith('};'), isTrue);
-      expect(src.endsWith('};'), isTrue);
+      // 下发的脚本最后一句是就位标记：前面任何一处没执行到，文档里都不会有它。
+      final String stamp =
+          'window.__fushiEngineId = '
+          '"${ReaderEngineBundle.script(ReaderViewMode.paginated).id}";';
+      expect(stamp.allMatches(src).length, 1);
+      expect(src.endsWith(stamp), isTrue);
+      expect(
+        src.substring(0, src.length - stamp.length).trimRight().endsWith('};'),
+        isTrue,
+      );
       expect('install: function(C) {'.allMatches(src).length, 1);
     });
   });
@@ -106,7 +129,7 @@ void main() {
         // 不带信封的事件发送口，阅读器的发送口由装章注入批的第一段装。
         'selection': readerEngineFile('selection'),
         'longPressDrag': readerEngineFile('long_press_drag'),
-        'caret': ReaderCaretScripts.source(),
+        'caret': readerEngineFile('caret'),
       };
       final Map<String, String> engines = <String, String>{
         'paged': ReaderEngineBundle.assemble(ReaderViewMode.paginated),
@@ -243,9 +266,25 @@ void main() {
     test('BUG-1812 engine turns margin percentages into Dart-sized pixels', () {
       final String engine = ReaderEngineBundle.source(ReaderViewMode.paginated);
       expect(engine, contains('window.__fushiApplyReaderMargins = function'));
-      expect(engine, contains('h * pct(C.marginTop) / 100'));
-      expect(engine, contains('w * pct(C.marginRight) / 100'));
-      expect(engine, contains("setProperty('--reader-margin-top'"));
+      expect(
+        engine,
+        contains('window.__fushiReaderGeometry.margins(C, w, h);'),
+      );
+      expect(
+        engine,
+        contains(
+          "setVar('--reader-margin-top', "
+          "Math.round(h * percent(source.marginTop) / 100) + 'px')",
+        ),
+      );
+      expect(
+        engine,
+        contains('right: Math.round(w * percent(source.marginRight) / 100)'),
+      );
+      expect(
+        engine,
+        contains("setVar('--reader-margin-right', rightMargin() + 'px')"),
+      );
       expect(
         readerEngineModeJs(ReaderViewMode.paginated),
         contains(
@@ -305,11 +344,11 @@ void main() {
       // 引擎源码 + boot 拼成同一份字符串、同一次注入，位置就是改动前
       // evaluateJavascript(整份 setup 脚本) 的那一处：docLoad 打点之后、
       // evalSetupScript 打点之前、同一个 _navigateGeneration 守卫下。
-      final int buildIdx = webview.indexOf(
-        RegExp(r'final String\s+setupScript ='),
-      );
+      final int buildIdx = webview.indexOf('await injectReaderChapterEngine(');
       final int evalIdx = webview.indexOf(
-        'await controller.evaluateJavascript(source: setupScript),',
+        RegExp(
+          r'await controller\.evaluateJavascript\(\s*source: setupScript,',
+        ),
       );
       final int markIdx = webview.indexOf(
         "ReaderChapterPerfTrace.mark('evalSetupScript')",
@@ -342,10 +381,16 @@ void main() {
         final String region = compactCode(webview.substring(start, end));
         expect('evaluateJavascript('.allMatches(region).length, 1);
         // 每段是 ReaderInjectionBatch 里的一个独立执行单元（自己的 try/catch，失败经
-        // onInjectionSegmentFailed 报回 Dart）。
-        expect(region, contains('ReaderInjectionBatch('));
+        // onInjectionSegmentFailed 报回 Dart）。引擎由章节 <head> 引用的静态脚本带来，
+        // 文档回报它没就位时才补发源码（injectReaderChapterEngine）。
+        expect(region, contains('injectReaderChapterEngine('));
+        expect(region, contains('ReaderEngineBundle.script('));
+        expect(
+          region,
+          isNot(contains('ReaderEngineBundle.source(')),
+          reason: '平时那一批不带引擎源码',
+        );
         for (final String part in <String>[
-          'ReaderInjectionSegment.engine: ReaderEngineBundle.source(',
           'ReaderInjectionSegment.boot: ReaderEngineBundle.boot(engineConfig)',
           // 晚到的光标重锚经 deferred 记在本段名下回报（ReaderInjectionBatch）。
           'whenInitialRestoreSettled(',
@@ -429,14 +474,16 @@ ReaderEngineConfig _sampleConfig({String? sentenceAudioCuesJson}) =>
       initialCharOffset: -1,
       initialCharOffsetEnd: -1,
       initialFragment: null,
-      chromeTopInset: 0,
-      chromeBottomInset: 64,
-      dartPageWidth: 800,
-      dartPageHeight: 600,
-      marginTop: 1.3,
-      marginBottom: 2.7,
-      marginLeft: 3.1,
-      marginRight: 4.2,
+      layout: const ReaderLayoutGeometry(
+        chromeTopInset: 0,
+        chromeBottomInset: 64,
+        pageWidth: 800,
+        pageHeight: 600,
+        marginTop: 1.3,
+        marginBottom: 2.7,
+        marginLeft: 3.1,
+        marginRight: 4.2,
+      ),
       blurImages: false,
       revealedKeys: const <String>[],
       perfTraceEnabled: false,

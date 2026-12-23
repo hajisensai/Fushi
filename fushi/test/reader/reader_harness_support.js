@@ -11,6 +11,12 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const { plainEventBridgeSource } = require('../helpers/webview_event_bridge_fake.js');
 
+/// core 的 `R.imageBox` 写图片上限的那条 CSSOM 规则的替身：给假 document 的
+/// `getElementById('__fushi-image-box')` 返回，值落在 [style] 上。
+function fakeImageBoxElement(style) {
+  return { sheet: { cssRules: [{ style }] } };
+}
+
 /// Dart 测试把 payload 经 stdin 送进来（`test/helpers/node_runtime.dart` 的 runNodeHarness）。
 /// 跑手要在探测 Chrome / 提前退出之前读：先退出时 Dart 那头的写端会撞上已关闭的管道。
 function readPayload() {
@@ -117,6 +123,7 @@ function vnShellPage(scripts, body, boot) {
 }
 
 module.exports = {
+  fakeImageBoxElement,
   readPayload,
   shellObjectLiteral,
   vnHostContractScript,

@@ -27,6 +27,7 @@ void main() {
         nodeExe,
         'test/reader/seamless_start_failure_harness.mjs',
         <String, String>{
+          'core': readerEngineModuleScript('core'),
           'seamless': readerEngineModuleScript('part_seamless_chapters'),
         },
       );

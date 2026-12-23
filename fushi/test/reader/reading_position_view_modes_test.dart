@@ -255,6 +255,8 @@ class _Reader {
         engineConfig = state.target;
         return ReaderEngineInstallOutcome.installed;
       },
+      revealDocument: () async =>
+          fail('the engine installed; it removes the cloak itself'),
       sideSteps: <ReaderChapterSideStep>[
         ReaderChapterSideStep(
           'restoreFragmentConsumed',

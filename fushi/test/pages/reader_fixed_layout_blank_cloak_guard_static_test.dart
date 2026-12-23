@@ -101,4 +101,24 @@ void main() {
       reason: '兜底 microtask 与尾部快路径两处都要摘 fushi-cloak',
     );
   });
+
+  test('引擎没装上的失败路径由宿主摘文档遮罩（引擎不在就没有别人会摘）', () {
+    const String pages = 'lib/src/pages/implementations/reader_fushi';
+    expect(
+      read('$pages/webview.part.dart'),
+      contains('revealDocument: () => _revealBodyDocument(controller),'),
+      reason: '装章流水线失败',
+    );
+    final String navigation = read('$pages/navigation.part.dart');
+    final int start = navigation.indexOf('void _onRestoreFailed(');
+    final String failed = navigation.substring(
+      start,
+      navigation.indexOf('\n  }\n', start),
+    );
+    expect(
+      failed.indexOf('_revealBodyDocument(controller)'),
+      allOf(isNonNegative, lessThan(failed.indexOf('if (!failure.revealed'))),
+      reason: '看门狗到点 / 文档装载失败',
+    );
+  });
 }

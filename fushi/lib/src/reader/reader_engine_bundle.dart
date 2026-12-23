@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:fushi/src/focus/webview_key_bridge.dart';
 import 'package:fushi/src/reader/continuous_chapter_turn_resistance.dart';
@@ -27,6 +29,7 @@ abstract final class ReaderEngineAssets {
 
   static ReaderEngineManifest? _manifest;
   static Map<String, String>? _files;
+  static final Map<String, String> _scripts = <String, String>{};
   static final StartupTask<void> _loading = StartupTask<void>(_loadFromBundle);
 
   /// 从 asset bundle 读清单与全部文件（幂等，并发调用共用同一次读取）。
@@ -59,7 +62,8 @@ abstract final class ReaderEngineAssets {
     }
     _manifest = manifest;
     _files = Map<String, String>.unmodifiable(files);
-    ReaderEngineBundle._cache.clear();
+    _scripts.clear();
+    ReaderEngineBundle._scripts.clear();
   }
 
   static bool get isLoaded => _files != null;
@@ -92,11 +96,31 @@ abstract final class ReaderEngineAssets {
     }
     return body;
   }
+
+  /// 下发给 WebView 的 `<name>.js`：[file] 去掉整行 `//` 注释、空行与行首缩进（每个文件
+  /// 只算一次）。源码近四成是中文注释，每换一章都要整份跨通道送进新文档再求值；注释与
+  /// 缩进只给读源码的人看，不必跟着走。发进页面的脚本一律取这里，测试 / 守卫读源码用 [file]。
+  static String script(String name) =>
+      _scripts.putIfAbsent(name, () => _withoutCommentLines(file(name)));
+
+  static final RegExp _commentOrBlankLine = RegExp(
+    r'^[ \t]*(?://[^\n]*|\r?)\n',
+    multiLine: true,
+  );
+  static final RegExp _indent = RegExp(r'^[ \t]+', multiLine: true);
+
+  /// 按行处理、不做词法分析。成立的前提是引擎文件里没有跨行的字面量（模板字面量、
+  /// 反斜杠续行）、整行 `//` 注释里没有 `*/`：这时每个行首要么在代码里、要么在块注释里，
+  /// 删掉的只会是注释与空白，其余换行原样保留（自动分号插入不受影响）。前提与
+  /// 「去掉注释后逐行相同」由 `test/reader/reader_engine_bundle_test.dart` 对每个文件核对。
+  static String _withoutCommentLines(String source) =>
+      source.replaceAll(_commentOrBlankLine, '').replaceAll(_indent, '');
 }
 
 /// `assets/reader_engine/manifest.json` 的解析结果。
 class ReaderEngineManifest {
   const ReaderEngineManifest({
+    required this.head,
     required this.modules,
     required this.modes,
     required this.entry,
@@ -132,12 +156,17 @@ class ReaderEngineManifest {
       );
     }
     return ReaderEngineManifest(
+      head: raw['head'] as String,
       modules: names(raw['modules']),
       modes: modes,
       entry: raw['entry'] as String,
       hostSnippets: names(raw['host']),
     );
   }
+
+  /// 视口几何的写入口。章节 HTML 的 `<head>` 内联它（`ReaderChapterHead`），引擎产物也以它
+  /// 开头：不经我们的 `<head>` 的文档（错误页、测试夹具）照样装得上；重复执行是空操作。
+  final String head;
 
   /// 各 mode 共用的模块，按 install 调用顺序以外的任意顺序定义（install.js 按名调用）。
   final List<String> modules;
@@ -153,6 +182,7 @@ class ReaderEngineManifest {
 
   /// 清单点到的全部文件名。
   List<String> get allFiles => <String>{
+    head,
     ...modules,
     for (final List<String> list in modes.values) ...list,
     entry,
@@ -198,20 +228,59 @@ abstract final class ReaderEngineConstants {
   };
 }
 
-/// 把 [ReaderEngineAssets] 装配成一次 `evaluateJavascript` 的引擎源码。
+/// 引擎脚本作为拦截域下的静态资源：URL 路径带内容哈希，内容变了路径就变，所以可以无限期
+/// 缓存；同一份内容在一个 WebView 里只取一次，之后每章由它的内存缓存直接给。
+class ReaderEngineScript {
+  /// [assembled] 是 [ReaderEngineBundle.assemble] 的产物。末尾补一句 `window.[idGlobal] = …`：
+  /// 脚本被截断、有语法错误、或根本没执行，文档里都不会有它。
+  factory ReaderEngineScript._(ReaderViewMode mode, String assembled) {
+    final String id = '${mode.storedName}.${_hash(utf8.encode(assembled))}';
+    return ReaderEngineScript._stamped(
+      mode,
+      id,
+      '$assembled\nwindow.$idGlobal = ${jsonEncode(id)};\n',
+    );
+  }
+
+  ReaderEngineScript._stamped(this.mode, this.id, this.source);
+
+  static String _hash(List<int> bytes) =>
+      sha256.convert(bytes).toString().substring(0, 16);
+
+  /// 文档里已就位的是哪份引擎：全文执行完才写，值是 [id]。
+  static const String idGlobal = '__fushiEngineId';
+
+  static const String urlPrefix = '/reader-engine/';
+
+  /// `<head>` 里引用引擎的那个 `<script>` 带的标记属性。
+  static const String tagAttribute = 'data-fushi-engine';
+
+  final ReaderViewMode mode;
+
+  /// view mode + 内容哈希，写进 `window.[idGlobal]`。
+  final String id;
+  final String source;
+  late final Uint8List bytes = utf8.encode(source);
+  late final String urlPath = '$urlPrefix${mode.storedName}.${_hash(bytes)}.js';
+}
+
+/// 把 [ReaderEngineAssets] 装配成引擎源码。
 ///
 /// 产物结构（每种 mode 一份，进程内 memoize）：
 /// ```
+/// <geometry.js>                                // window.__fushiReaderGeometry
 /// window.__fushiEngineK = {…};                 // ReaderEngineConstants
 /// window.__fushiEngineHost = {name: function(){…}, …};   // Dart 提供的跨宿主片段
 /// window.__fushiEngineModules = {name: function(C, K){<name>.js}, …};
 /// window.__fushiEngineModeModules = [function(C, K){<mode 文件>}, …];
 /// <install.js>                                 // window.__fushiEngine.install(C)
+/// window.__fushiEngineId = "…";                // 只在下发的脚本里（ReaderEngineScript）
 /// ```
 /// 模块函数体与改动前「内联在 install 函数体里」的执行时刻、执行序一致：install.js
 /// 在原位置按名调用它们，`C` / `K` 是参数。
 abstract final class ReaderEngineBundle {
-  static final Map<ReaderViewMode, String> _cache = <ReaderViewMode, String>{};
+  static final Map<ReaderViewMode, ReaderEngineScript> _scripts =
+      <ReaderViewMode, ReaderEngineScript>{};
 
   /// Dart 提供的跨宿主脚本片段（键名必须与清单的 `host` 一一对应）。
   static Map<String, String> get hostSnippets => <String, String>{
@@ -223,17 +292,34 @@ abstract final class ReaderEngineBundle {
     ),
   };
 
-  /// 注入用的引擎源码（按 mode memoized）。
+  /// 下发给 WebView 的引擎脚本（按 mode memoized）。
   ///
-  /// 不再剥注释：以前的 ReaderScriptCompactor 是在「每次跨章现拼一遍数百 KB 脚本」的年代
-  /// 为省传输加的。现在产物按 mode 只装配一次，而实测（node / V8，三种 mode 各 15 次取
-  /// 中位数）剥注释前后的编译耗时差在噪声内（5.17→4.80 / 5.23→5.45 / 6.24→5.82 ms），
-  /// 同一条 evaluate 通道的固定往返又与载荷大小几乎无关（见 `_onChapterLoadComplete`），
-  /// 留一个自写的 JS 词法扫描器没有实测收益，删了。
-  static String source(ReaderViewMode mode) =>
-      _cache.putIfAbsent(mode, () => assemble(mode));
+  /// 引擎文件取 [ReaderEngineAssets.script]（不带整行注释与缩进）。V8 编译耗时在去注释
+  /// 前后没有可测的差别，所以只按行去掉、不为更小的产物引入 JS 词法扫描器或压缩器。
+  static ReaderEngineScript script(ReaderViewMode mode) => _scripts.putIfAbsent(
+    mode,
+    () => ReaderEngineScript._(
+      mode,
+      assemble(mode, file: ReaderEngineAssets.script),
+    ),
+  );
 
-  /// 装配产物。[file] 给出 `<name>.js` 的内容（默认读已装好的 [ReaderEngineAssets]；
+  /// [script] 的源码文本：给没有经 `<script src>` 装上引擎的文档随注入批补发
+  /// （`injectReaderChapterEngine`）。
+  static String source(ReaderViewMode mode) => script(mode).source;
+
+  /// 拦截域名下的路径 → 引擎脚本。哈希对不上（不是当前这份内容）返回 null：那个 URL 会被
+  /// 长期缓存，绝不能给它别的内容。
+  static ReaderEngineScript? scriptForUrlPath(String path) {
+    if (!path.startsWith(ReaderEngineScript.urlPrefix)) return null;
+    for (final ReaderViewMode mode in ReaderViewMode.values) {
+      final ReaderEngineScript candidate = script(mode);
+      if (candidate.urlPath == path) return candidate;
+    }
+    return null;
+  }
+
+  /// 装配产物。[file] 给出 `<name>.js` 的内容（默认取源码原文 [ReaderEngineAssets.file]，
   /// test/js 的对拍夹具传占位符，见 `test/reader/reader_engine_js_fixture_test.dart`）。
   static String assemble(
     ReaderViewMode mode, {
@@ -249,6 +335,7 @@ abstract final class ReaderEngineBundle {
       );
     }
     final StringBuffer out = StringBuffer()
+      ..writeln(file(manifest.head))
       ..writeln(
         'window.__fushiEngineK = ${jsonEncode(ReaderEngineConstants.values)};',
       )
@@ -283,8 +370,7 @@ abstract final class ReaderEngineBundle {
     return out.toString();
   }
 
-  /// 每次导航下发的那一小份：config + 一次 install 调用。与 [source] 拼在**同一次**
-  /// `evaluateJavascript` 里发出去；分开只是为了让引擎那半边可以 memoize。
+  /// 每次导航下发的那一小份：config + 一次 install 调用。
   static String boot(ReaderEngineConfig config) =>
       'window.__fushiReaderConfig = ${config.toJsLiteral()};'
       'window.__fushiEngine.install(window.__fushiReaderConfig);';

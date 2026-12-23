@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi/src/reader/reader_engine_config.dart';
+import 'package:fushi/src/reader/reader_seamless_chapters_script.dart';
 import 'package:test/test.dart';
 
 import '../helpers/node_runtime.dart';
@@ -36,7 +37,9 @@ void main() {
       process.stdin.add(
         utf8.encode(
           jsonEncode(<String, String>{
+            'core': readerEngineModuleScript('core'),
             'seamless': readerEngineModuleScript('part_seamless_chapters'),
+            'hostTag': kSeamlessChapterHostTag,
             'extend': readerSeamlessExtendOrderInvocation(
               const <ReaderSeamlessChapterEntry>[
                 ReaderSeamlessChapterEntry(

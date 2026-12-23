@@ -466,6 +466,12 @@ class ReaderFushiSource extends ReaderMediaSource {
     return 'https://$kHost/epub/$encoded';
   }
 
+  /// 引擎脚本的地址，[urlPath] 是 `ReaderEngineScript.urlPath`（带内容哈希、不需转义）。
+  static String engineScriptUrl(String urlPath) =>
+      webViewUsesCustomSchemeTransport
+      ? '$kResourceScheme://$kHost$urlPath'
+      : 'https://$kHost$urlPath';
+
   static String fontUrl(String path) {
     final String encoded = Uri.encodeComponent(path);
     if (webViewUsesCustomSchemeTransport) {

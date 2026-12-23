@@ -47,7 +47,7 @@ function chapterHtml(baseCss, doctype) {
     `<p><span class="ref">田</span><span class="tcy">${s}</span>田と書いた。${FILLER}</p>`).join('\n');
   const rest = Array.from({ length: 30 }, (_, k) => `<p>【${k}】${FILLER}${FILLER}</p>`).join('\n');
   return `${doctype ? '<!DOCTYPE html>' : ''}<html lang="ja"><head><meta charset="utf-8"/>
-<style id="fushi-cloak">body{visibility:hidden!important}</style>
+<style id="fushi-cloak">body{opacity:0!important}</style>
 <style>${BOOK_CSS}</style>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"/>
 <style id="fushi-reader-style">

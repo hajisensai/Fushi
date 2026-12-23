@@ -25,7 +25,8 @@
 //!   （软件包还原 Unix 权限位 / 符号链接）与 `progress`（进度出口）两个参数；v7：`ffc_parse_sanitize_chapter`
 //!   加 `lang` 参数（[parse::sanitize::STEP_CONTENT_LANGUAGE] 的兜底内容语言）；v8：学习统计派生从一次性的
 //!   `ffc_stats_derive` 换成常驻状态的 `ffc_stats_open` / `ffc_stats_apply` / `ffc_stats_view` / `ffc_stats_close`；
-//!   v10：`ffc_stats_apply` 的游玩会话行加来源 `deviceId`（输入格式 4；9 是阅读器分支的 `ffc_parse_sanitize_chapter`，两边合流））。
+//!   v9：`ffc_parse_sanitize_chapter` 的 head 注入总在 `<html …>` 之后，不再因标签次序返回 `BAD_INPUT`；
+//!   v10：`ffc_stats_apply` 的游玩会话行加来源 `deviceId`（输入格式 4））。
 
 // 让 cargo 的新鲜度指纹带上「这是哪个 worktree」：多个 worktree 共用一个 CARGO_TARGET_DIR 时，没有它会把别的
 // worktree 编出的产物当成本 worktree 的直接用（假绿 / 假红）。值来自仓库根 .cargo/config.toml 的 [env]，不进产物。

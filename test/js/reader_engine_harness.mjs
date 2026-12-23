@@ -97,7 +97,7 @@ const CHAPTER_BODY = "<p>吾輩は猫である。名前はまだ無い。</p><p>
  */
 export async function installEngine(
   mode,
-  { config = {}, body = CHAPTER_BODY, modeFiles, segments = {} } = {},
+  { config = {}, body = CHAPTER_BODY, modeFiles, segments = {}, beforeInstall } = {},
 ) {
   const dom = new JSDOM(`<!DOCTYPE html><html><head></head><body>${body}</body></html>`, {
     runScripts: "outside-only",
@@ -147,6 +147,8 @@ export async function installEngine(
   window.console.log = () => {};
   window.console.warn = () => {};
   window.console.error = () => {};
+  // 求值注入批之前对窗口做的准备（挂计数器等）。
+  if (beforeInstall) beforeInstall(window);
   const errors = [];
   let result = null;
   const C = engineConfig(mode, config);

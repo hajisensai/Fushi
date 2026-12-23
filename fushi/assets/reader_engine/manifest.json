@@ -1,4 +1,5 @@
 {
+  "head": "geometry",
   "modules": [
     "selection",
     "study_unit",

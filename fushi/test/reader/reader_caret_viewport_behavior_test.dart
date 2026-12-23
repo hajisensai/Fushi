@@ -2,7 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/reader/reader_caret_scripts.dart';
+
+import '../helpers/reader_engine_sources.dart';
 
 void main() {
   test(
@@ -13,7 +14,7 @@ void main() {
       );
       final File payload = File('${temp.path}/caret.json')
         ..writeAsStringSync(
-          jsonEncode(<String, String>{'caret': ReaderCaretScripts.source()}),
+          jsonEncode(<String, String>{'caret': readerEngineFile('caret')}),
         );
       late final ProcessResult result;
       try {

@@ -55,38 +55,25 @@ void main() {
     },
   );
 
-  test('all image-max setProperty sites route through _imageMaxBox', () {
-    // 每个 --fushi-image-max-width / -height 赋值都必须取自 _imageMaxBox() 的返回
-    // （__imgBox.w/.h 或 box.w/.h），不得留裸的整 content-box `cs.w * ratio` / `cs.h`。
-    final RegExp widthSet = RegExp(
-      r"setProperty\('--fushi-image-max-width', ([^)]+)\)",
-    );
-    final Iterable<RegExpMatch> widthMatches = widthSet.allMatches(source);
+  test('图片上限只有一个写入口，值一律取自 _imageMaxBox', () {
+    // 写入口是 core 的 R.imageBox（mode 文件里不得直接写变量）；
+    // 分页 / 连续各处只经 _resetImageMaxVars 走 _imageMaxBox()，不得自己算整 content-box。
     expect(
-      widthMatches.length,
+      "setProperty('--fushi-image-max-width'".allMatches(source).length,
+      lessThanOrEqualTo(1),
+      reason: '除 R.imageBox 之外还有别处直接写图片 max-width',
+    );
+    expect(source, contains('R.imageBox.set(this._imageMaxBox());'));
+    expect(
+      'R.imageBox.set('.allMatches(source).length,
+      1,
+      reason: '分页 / 连续 shell 只有 _resetImageMaxVars 一处写入',
+    );
+    expect(
+      'this._resetImageMaxVars();'.allMatches(source).length,
       greaterThanOrEqualTo(4),
-      reason: '分页/连续 initialize+updatePageSize 至少 4 处设置图片 max-width',
+      reason: '分页/连续 initialize+updatePageSize 至少 4 处重算图片上限',
     );
-    for (final RegExpMatch m in widthMatches) {
-      final String value = m.group(1)!;
-      expect(
-        value.contains('imgBox.w') || value.contains('box.w'),
-        isTrue,
-        reason: '图片 max-width 必须取自 _imageMaxBox()，实际=`$value`',
-      );
-    }
-
-    final RegExp heightSet = RegExp(
-      r"setProperty\('--fushi-image-max-height', ([^)]+)\)",
-    );
-    for (final RegExpMatch m in heightSet.allMatches(source)) {
-      final String value = m.group(1)!;
-      expect(
-        value.contains('imgBox.h') || value.contains('box.h'),
-        isTrue,
-        reason: '图片 max-height 必须取自 _imageMaxBox()，实际=`$value`',
-      );
-    }
   });
 
   test(

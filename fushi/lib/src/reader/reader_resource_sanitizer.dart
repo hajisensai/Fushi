@@ -30,11 +30,13 @@ import 'package:fushi_engine/models/content_language.dart' show htmlLanguageTag;
 ///   每张图的真实尺寸：懒图在离视口远的分页列 / 脱离文档的 VN 源树里永不加载、保持 0 尺寸，
 ///   章节被算短，插图还没看完就被判到章末跨章。跨章首开的读图开销由下一章插图预热承担。
 /// - **合并前导插图**（[injectImagesAfterBodyOpen]，TODO-1174）：插到 `<body…>` 之后（独立
-///   插图属于它引出的那章的开头）；没有 `<body>` 时前置到整篇之前。
+///   插图属于它引出的那章的开头）；没有 `<body>` 时插到正文开头（头部元素之后）。
 /// - **head 注入**（[injectReaderHead]）：`headStart` 紧跟 `<head>`（FOUC 遮罩必须先于书内 CSS
 ///   生效），`headEnd` 紧贴 `</head>` 之前（阅读器样式在 `!important` 平局中胜出，阅读器
 ///   viewport meta 排在书自带的之后——WebKit 取最后一个）。没有 `</head>` 时两段都放 `<head>`
-///   后；没有 `<head>` 时前置到整篇之前。
+///   后；没有 `<head>` 时两段都放在 `<html…>` 之后——绝不早于它：`headStart` 里的脚本往根
+///   元素写内联样式，先于 `<html style>` 执行的话，书的根样式与脚本写的几何只留得下一份。
+///   标签按 HTML 分词器认（注释、属性值、原始文本里的字样不算）。
 /// - **标准模式**（只在整章入口 [buildChapterHtml] / [chapterTextMap]，BUG-6189）：输出最前面
 ///   恒为 `<!DOCTYPE html>`。XHTML 按 XML 解析时没有怪异模式，当 text/html 下发后却由第一个
 ///   DOCTYPE 定文档模式——缺声明落 quirks（表格不继承字号、行盒 strut 与百分比高度规则都
@@ -56,7 +58,6 @@ abstract final class ReaderResourceSanitizer {
   /// `xml:lang` 的元素补上同值的 `lang`，根元素没声明语言时标上 [contentLanguage]（本书的
   /// 内容语言，经 [htmlLanguageTag] 归一；null = 不标）。没有生效的语言时，字体链兜不住的字形
   /// 由系统区域的 CJK 回退字体画——中文系统上日文书出中文字形，反之亦然。
-  /// 文档里 `</head>` 早于 `<head…>` 结束时抛 [RangeError]（与旧实现相同）。
   static SanitizedChapterHtml buildChapterHtml(
     Uint8List raw, {
     required String mergedImagesHtml,

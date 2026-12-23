@@ -205,7 +205,7 @@ class ReaderCaretScripts {
   // 同步）：_isStop（本文件含弹窗标点/scope/clickable 门控）、_ensureRing（ring id fushi-caret-ring
   // vs fushi-lyrics-caret-ring）、_drawRing（本文件做视口 clamp）、_walker（本文件走 document.body
   // 全文）。
-  static String source() => ReaderEngineAssets.file('caret');
+  static String source() => ReaderEngineAssets.script('caret');
 }
 
 /// 把正文光标放到 [edge]（`'forward'` / `'backward'`）一侧的入场边缘。

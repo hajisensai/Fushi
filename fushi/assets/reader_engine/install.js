@@ -20,32 +20,15 @@ install: function(C) {
   });
   window.scanNonJapaneseText = C.scanNonJapaneseText;
   // BEGIN READER_MARGINS
-  // BUG-1812: WKWebView may report innerWidth/innerHeight as 0 even though
-  // Dart has the real logical viewport. Raw vh/vw margins then collapse to
-  // zero. Materialize all four percentages into px from the same Dart-sized
-  // viewport used by pagination, and expose one resize hook to every shell.
+  // One resize hook for every shell; the vars themselves are written by
+  // geometry.js (BUG-1812: percentages sized from the Dart viewport).
   window.__fushiApplyReaderMargins = function(width, height) {
     var w = Math.max(0, Number(width) || 0);
     var h = Math.max(0, Number(height) || 0);
     // BUG-2471: remember the viewport the margins were sized from so a live
     // margin change (updateLive) can re-materialize without a resize.
     window.__fushiReaderMarginsLast = { w: w, h: h };
-    var root = document.documentElement;
-    function pct(value) {
-      var n = Number(value);
-      return Number.isFinite(n) ? Math.max(0, Math.min(50, n)) : 0;
-    }
-    // 边距取整：分页的列宽 = 视口 − 边距，带小数的列宽会逐列累积误差（见
-    // mode_paginated.js 的 _snapMultiColumnMargin）。
-    var mt = Math.round(h * pct(C.marginTop) / 100);
-    var mb = Math.round(h * pct(C.marginBottom) / 100);
-    var ml = Math.round(w * pct(C.marginLeft) / 100);
-    var mr = Math.round(w * pct(C.marginRight) / 100);
-    window.__fushiReaderBaseMargins = { w: w, h: h, mt: mt, mb: mb, ml: ml, mr: mr };
-    root.style.setProperty('--reader-margin-top', mt + 'px');
-    root.style.setProperty('--reader-margin-bottom', mb + 'px');
-    root.style.setProperty('--reader-margin-left', ml + 'px');
-    root.style.setProperty('--reader-margin-right', mr + 'px');
+    window.__fushiReaderGeometry.margins(C, w, h);
   };
   // END READER_MARGINS
   window.__fushiApplyReaderMargins(C.dartPageWidth, C.dartPageHeight);
@@ -55,7 +38,9 @@ install: function(C) {
   M.sentence_audio_relocation(C, K);
   M.core(C, K);
   // 在任何 mode / 部件改动 DOM 之前对账（见 R.reconcileTextMap）。
-  window.__fushiReaderCore.reconcileTextMap(C, 'document', window.__fushiReaderCore.countDocumentText());
+  if (C.textMap) {
+    window.__fushiReaderCore.reconcileTextMap(C, 'document', window.__fushiReaderCore.countDocumentText());
+  }
   M.part_ruby_gap(C, K);
   window.__fushiEngineModeModules.forEach(function(run) { run(C, K); });
   window.__fushiInstallShell(C);

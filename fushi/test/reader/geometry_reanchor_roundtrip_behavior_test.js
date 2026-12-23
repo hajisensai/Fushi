@@ -17,6 +17,7 @@
 //
 // Run through geometry_reanchor_roundtrip_behavior_test.dart.
 const assert = require('node:assert/strict');
+const { fakeImageBoxElement } = require('./reader_harness_support.js');
 const { installEventBridge } = require('../helpers/webview_event_bridge_fake.js');
 // The chapter text index shared by both shells asks a MutationObserver whether
 // the DOM changed since it was built. The installer resolves it as a global; this
@@ -188,7 +189,7 @@ function createModel(installProductionShell, initialTop = 0,
     },
     getClientRects() { return [this.getBoundingClientRect()]; },
   }));
-  const targets = new Map();
+  const targets = new Map([['__fushi-image-box', fakeImageBoxElement(style)]]);
   const document = {
     body, documentElement: root, hidden, readyState: 'loading', createRange: range,
     createElement: layerElement,
