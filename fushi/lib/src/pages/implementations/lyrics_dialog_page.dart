@@ -33,6 +33,9 @@ class LyricsDialogPage extends BasePage {
 }
 
 class _LyricsDialogPageState extends BasePageState<LyricsDialogPage> {
+  @override
+  AppModelScope get appModelScope => AppModelScope.handleOnly;
+
   late final TextEditingController _titleController;
   late final TextEditingController _artistController;
   final ScrollController _contentScrollController = ScrollController();

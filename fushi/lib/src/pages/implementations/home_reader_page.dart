@@ -1,3 +1,7 @@
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
+import 'package:fushi/src/models/app_model.dart'
+    show AppModel, discoveryHostProvider;
 import 'package:flutter/widgets.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/media_type.dart';
@@ -36,7 +40,16 @@ class HomeReaderPage extends BaseTabPage {
   BaseTabPageState<HomeReaderPage> createState() => _HomeReaderPageState();
 }
 
+/// 书架页由当前来源决定；「发现」页签的出没与其余页签各自订阅。
+final AppModelScope _homeReaderScope = AppModelScope.select(
+  (AppModel model, PreferencesRepository prefs) =>
+      model.getCurrentSourceForMediaType(mediaType: ReaderMediaType.instance),
+);
+
 class _HomeReaderPageState extends BaseTabPageState<HomeReaderPage> {
+  @override
+  AppModelScope get appModelScope => _homeReaderScope;
+
   @override
   MediaType get mediaType => ReaderMediaType.instance;
 
@@ -56,6 +69,8 @@ class _HomeReaderPageState extends BaseTabPageState<HomeReaderPage> {
     final bool mediaServers = ref.watch(
       userMediaServersAvailableProvider(UserMediaServersDomain.book),
     );
+    // 「发现」页签按注册表里有没有用户自配的服务器源出没。
+    ref.watch(discoveryHostProvider);
     return MediaLibraryShell(
       focusIdPrefix: 'book-library-view',
       views: <MediaLibraryViewSpec>[

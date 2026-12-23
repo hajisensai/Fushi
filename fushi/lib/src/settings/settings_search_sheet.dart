@@ -118,6 +118,9 @@ class SettingsSearchPage extends BasePage {
 
 class _SettingsSearchPageState extends BasePageState<SettingsSearchPage>
     with SettingsContextHost<SettingsSearchPage> {
+  @override
+  AppModelScope get appModelScope => AppModelScope.anyPref;
+
   final TextEditingController _controller = TextEditingController();
   String _query = '';
   List<SettingsSearchEntry> _results = const <SettingsSearchEntry>[];
@@ -130,6 +133,7 @@ class _SettingsSearchPageState extends BasePageState<SettingsSearchPage>
 
   @override
   Widget build(BuildContext context) {
+    watchAppModelScope();
     final SettingsContext settingsContext = createSettingsContext(ref: ref);
     final List<SettingsDestination> destinations =
         buildSettingsSchema(settingsContext)

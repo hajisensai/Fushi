@@ -269,8 +269,8 @@ extension _VideoLayout on _VideoFushiPageState {
             child: Center(
               child: cover == null || cover.isEmpty
                   ? placeholder
-                  : Image.file(
-                      File(cover),
+                  : Image(
+                      image: resizedFileImage(File(cover), width: 1920),
                       fit: BoxFit.contain,
                       errorBuilder: (_, __, ___) => placeholder,
                     ),

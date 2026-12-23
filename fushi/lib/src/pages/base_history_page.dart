@@ -10,6 +10,8 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 
+export 'package:fushi/src/pages/base_page.dart' show AppModelScope;
+
 /// A template for a single media type's history body content in the main menu
 /// given a selected media source.
 abstract class BaseHistoryPage extends BasePage {

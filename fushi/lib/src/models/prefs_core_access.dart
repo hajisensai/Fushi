@@ -35,10 +35,21 @@ void _publishSnapshotReplaced(PrefsSnapshotReplaced event) =>
 ValueListenable<int> prefsSnapshotEpoch(PrefsSnapshotCause cause) =>
     _snapshotEpochs[cause]!;
 
+/// `AppModel` 自己的可变状态（不在偏好表里的）在 [StateKeyListenable] 里的键前缀。
+const String kAppModelStateKeyPrefix = 'AppModel.';
+
+/// 说得出自己跟着哪些状态键通知的 [Listenable]。挂着它的 `ListenableBuilder` /
+/// `ValueListenableBuilder` 算订了这些键（`app_state_read_audit.dart`）。
+abstract interface class StateKeyListenable {
+  /// [key] 变了会不会通知。
+  bool listensTo(String key);
+}
+
 /// 一个偏好键生效值的 [ValueListenable]：只在这个键的生效值变了时通知（单键写入、整表
 /// 重载、作品叠加层进出都算）。给 `ValueListenableBuilder` / `ListenableBuilder` 用；
 /// Riverpod 侧用 `prefProvider`。
-final class PrefValueListenable<T> implements ValueListenable<T> {
+final class PrefValueListenable<T>
+    implements ValueListenable<T>, StateKeyListenable {
   /// [core] 上 [key] 的生效值。
   const PrefValueListenable(this._core, this._key);
 
@@ -47,6 +58,9 @@ final class PrefValueListenable<T> implements ValueListenable<T> {
 
   @override
   T get value => _core.get(_key);
+
+  @override
+  bool listensTo(String key) => key == _key.name;
 
   @override
   void addListener(VoidCallback listener) =>
@@ -58,12 +72,15 @@ final class PrefValueListenable<T> implements ValueListenable<T> {
 }
 
 /// 一组偏好键里任何一个的生效值变了就通知的 [Listenable]（一个逻辑设置由多个键承载时）。
-final class PrefKeysListenable implements Listenable {
+final class PrefKeysListenable implements Listenable, StateKeyListenable {
   /// [core] 上 [keys] 这些键。
   const PrefKeysListenable(this._core, this._keys);
 
   final PrefsCore _core;
   final Set<String> _keys;
+
+  @override
+  bool listensTo(String key) => _keys.contains(key);
 
   @override
   void addListener(VoidCallback listener) {

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:fushi/src/utils/cover_image.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_player.dart'
@@ -785,8 +786,11 @@ class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer>
             )
           : ClipPath(
               clipper: ShapeBorderClipper(shape: coverShape),
-              child: Image.file(
-                File(coverPath),
+              child: Image(
+                image: resizedFileImage(
+                  File(coverPath),
+                  width: kMiniCoverDecodePixelWidth,
+                ),
                 key: const ValueKey<String>('audiobook_mini_player_cover'),
                 fit: BoxFit.cover,
                 errorBuilder: (_, __, ___) => ColoredBox(color: cs.primary),

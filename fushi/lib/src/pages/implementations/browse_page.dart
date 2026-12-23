@@ -433,7 +433,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   /// 「在线源」页签：内容域选择条 + 来源 / 扩展切换 + 各域可横滑、保活的
   /// 在线来源面。
   Widget _buildOnlineTab() {
-    final AppModel appModel = ref.watch(appProvider);
+    final AppModel appModel = ref.read(appProvider);
     final List<OnlineSourceKind> domains = visibleOnlineSourceKinds(
       appModel.moduleVisibility,
     );
@@ -813,7 +813,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
   Widget _buildResourceHub() {
     // 模块门控：四个域分属 books / manga / games / video，关掉的模块不出段，
     // 它的发现页也一并不建（隐藏域不该继续挂在树上跑网络）。
-    final AppModel appModel = ref.watch(appProvider);
+    final AppModel appModel = ref.read(appProvider);
     final List<_DownloadsResourceDomain> domains = _visibleResourceDomains(
       appModel.moduleVisibility,
       gamesForm: appModel.gamesModuleForm,
@@ -1235,7 +1235,12 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
 
   @override
   Widget build(BuildContext context) {
-    final List<BrowseTab> tabs = _visibleTabs(ref.watch(appProvider));
+    // 页签 / 内容域跟模块开关；任务列表的管线句柄、各域发现页的源清单由这里的重建带下去
+    // （下载中心 / 发现域换代时才通知）。
+    ref.watch(appProvider.select((AppModel m) => m.moduleVisibility));
+    ref.watch(downloadCenterProvider);
+    ref.watch(discoveryHostProvider);
+    final List<BrowseTab> tabs = _visibleTabs(ref.read(appProvider));
     // 初始页签：跳转请求 / initialTab 播种进 [_selectedTab]，此刻不可见就落第一个
     // 页签（见 [_syncTabController]）。
     final TabController controller = _syncTabController(tabs);
@@ -1606,10 +1611,11 @@ class BrowseDownloadSettingsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool servicesEnabled = ref
-        .watch(appProvider)
-        .moduleVisibility
-        .isEnabled(ModuleId.services);
+    final bool servicesEnabled = ref.watch(
+      appProvider.select(
+        (AppModel m) => m.moduleVisibility.isEnabled(ModuleId.services),
+      ),
+    );
     return BrowseSubPage(
       title: t.download_settings,
       // 与设置详情页同一种页面：页边距由这里给，正文全是真正的设置分组

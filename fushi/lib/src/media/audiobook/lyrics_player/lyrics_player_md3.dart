@@ -685,7 +685,7 @@ class _CoverTileState extends State<_CoverTile>
 
   /// 读封面真实尺寸：方形的有声书封面和竖长的书封都按原比例放，不硬裁。
   void _resolveAspect() {
-    final ImageProvider? cover = widget.cover;
+    final ImageProvider? cover = lyricsArtworkImage(widget.cover);
     final ImageStream? next = cover?.resolve(
       createLocalImageConfiguration(context),
     );
@@ -742,7 +742,7 @@ class _CoverTileState extends State<_CoverTile>
     final bool fitWidth = _aspect >= boxW / math.max(1, boxH);
     final double w = fitWidth ? boxW : boxH * _aspect;
     final double h = fitWidth ? boxW / _aspect : boxH;
-    final ImageProvider? cover = widget.cover;
+    final ImageProvider? cover = lyricsArtworkImage(widget.cover);
     final double badge = math.min(w, h) * 0.46;
     final Widget face = SizedBox(
       width: w,

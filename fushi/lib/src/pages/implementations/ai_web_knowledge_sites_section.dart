@@ -141,12 +141,11 @@ class _AiWebKnowledgeCustomSitesSectionState
     extends ConsumerState<AiWebKnowledgeCustomSitesSection> {
   @override
   Widget build(BuildContext context) {
-    final AppModel appModel = ref.watch(appProvider);
     return AdaptiveSettingsSection(
       key: const ValueKey<String>('ai-web-knowledge-custom-sites'),
       children: buildAiWebKnowledgeCustomSiteRows(
         context,
-        appModel.prefsRepo,
+        ref.watch(preferencesRepositoryProvider),
         _refresh,
       ),
     );

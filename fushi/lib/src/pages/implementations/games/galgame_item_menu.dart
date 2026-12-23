@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/media/async_file_existence_cache.dart';
+import 'package:fushi/src/utils/cover_image.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/privacy/media_nsfw.dart'
     show nsfwCollectionsContaining;
@@ -427,15 +429,7 @@ List<GalgameItemMenuItem> galgameItemMenuItems(
 
 /// 菜单头部封面：有封面文件整图可见，没有画手柄图标占位。
 Widget _dialogCover(BuildContext context, GalgameEntry game) {
-  final String? cover = game.coverPath;
-  if (cover != null && cover.isNotEmpty && File(cover).existsSync()) {
-    return ShelfFileCover(
-      path: cover,
-      placeholder: const SizedBox.shrink(),
-      fit: BoxFit.contain,
-    );
-  }
-  return SizedBox(
+  final Widget placeholder = SizedBox(
     height: 120,
     child: Center(
       child: FushiIcon(
@@ -445,14 +439,18 @@ Widget _dialogCover(BuildContext context, GalgameEntry game) {
       ),
     ),
   );
+  final String? cover = game.coverPath;
+  return LocalCoverPresence.instance.mayExist(cover)
+      ? ShelfFileCover(
+          path: cover!,
+          placeholder: placeholder,
+          fit: BoxFit.contain,
+        )
+      : placeholder;
 }
 
-ImageProvider? _dialogCoverBackdrop(GalgameEntry game) {
-  final String? cover = game.coverPath;
-  if (cover == null || cover.isEmpty) return null;
-  final File file = File(cover);
-  return file.existsSync() ? FileImage(file) : null;
-}
+ImageProvider? _dialogCoverBackdrop(GalgameEntry game) =>
+    presentCoverImage(game.coverPath);
 
 /// 菜单各项的执行体。持有菜单弹出前的 [context]（首页 State 的 context），
 /// 每个 await 之后先判 `context.mounted`。

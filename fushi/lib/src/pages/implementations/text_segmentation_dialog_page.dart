@@ -46,6 +46,9 @@ class TextSegmentationDialogPage extends BasePage {
 
 class _TextSegmentationDialogPage
     extends BasePageState<TextSegmentationDialogPage> {
+  @override
+  AppModelScope get appModelScope => AppModelScope.handleOnly;
+
   final ScrollController _scrollController = ScrollController();
 
   final Map<int, ValueNotifier<bool>> _valuesSelected = {};

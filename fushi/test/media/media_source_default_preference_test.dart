@@ -44,6 +44,9 @@ class _TestPage extends BasePage {
 
 class _TestPageState extends BasePageState {
   @override
+  AppModelScope get appModelScope => AppModelScope.handleOnly;
+
+  @override
   Widget build(BuildContext context) {
     return const SizedBox.shrink();
   }

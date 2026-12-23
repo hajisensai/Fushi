@@ -38,7 +38,9 @@ class _MotionAppModel extends AppModel {
 }
 
 /// [_MotionAppModel] 覆写的 [ThemeNotifier] 成员。
-class _MotionAppModelTheme extends Fake implements ThemeNotifier {
+class _MotionAppModelTheme extends Fake
+    with ChangeNotifier
+    implements ThemeNotifier {
   _MotionAppModelTheme(this._app);
 
   final _MotionAppModel _app;

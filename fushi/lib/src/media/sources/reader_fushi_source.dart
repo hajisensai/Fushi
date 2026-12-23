@@ -1,14 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/drift.dart'
-    show ResultSetImplementation, TableUpdateQuery;
+import 'package:drift/drift.dart' show ResultSetImplementation;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi/src/media/db_backed_provider.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/mining/after_mining_popup_action.dart';
 import 'package:fushi/src/media/sources/book_cover_file_resolver.dart';
@@ -18,6 +18,7 @@ import 'package:fushi/src/media/sources/reader_pdf_source.dart';
 import 'package:fushi_engine/media/media_pref_keys.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/models/prefs_core_access.dart' show appPrefsCore;
 import 'package:fushi/src/pages/base_page.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_history_page.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
@@ -65,69 +66,71 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_engine/media/media_pref_keys.dart' as pref_keys;
 import 'package:fushi/src/media/sources/book_media_identifier.dart';
 import 'package:fushi/src/lookup/hover_lookup_modifier.dart';
+import 'package:fushi/src/models/app_state_read_audit.dart'
+    show AuditedServiceProvider;
+import 'package:fushi/src/prefs/pref_providers.dart' show prefChangesProvider;
 import 'package:fushi/src/reader/reader_view_mode.dart';
 export 'package:fushi_engine/media/media_pref_keys.dart'
     show kReaderSourcePersistedKey;
 
-/// BUG-793：EPUB 书 bookKey 集合的响应式来源。`.distinct(listEquals)` 按集合去重
-/// ——插入/删除触发，改作者/封面等纯列更新（集合不变）不触发，避免书架无谓重算。
-/// [fushiBooksProvider] 订阅它后，任意导入路径落库都自动刷新，无需每个导入点各自
-/// `ref.invalidate`（现存 invalidate 保留为即时刷新兜底，二者不冲突）。
-final _epubBookKeysProvider = StreamProvider<List<String>>((ref) {
-  return ref
-      .watch(appProvider)
-      .database
-      .watchEpubBookKeys()
-      .distinct(listEquals);
-});
+/// 「自定义显示名」改动的失效信号：它存在偏好表（`override_title://…`），不在书行里，
+/// 书架 / 首页拼卡时按 [MediaItem] 现查——名字一改就换一份新书单，按书单身份记忆化的
+/// 派生（首页「继续」「最近添加」）才会跟着重算。任何写口（编辑页、刮削、同步采纳对端
+/// 改名、ctl / AI 操作）都经偏好核心，都发这个信号。
+StaleSignal _displayTitleEdits(FushiDatabase db) => (void Function() onStale) {
+  final PrefsCore prefs = appPrefsCore(db);
+  void onKeys(Set<String> keys) {
+    if (keys.any((String k) => k.contains(kOverrideTitleKeyMarker))) onStale();
+  }
 
-/// BUG-793：有声书（SrtBooks）uid 集合的响应式来源，作用同 [_epubBookKeysProvider]。
-final _srtBookUidsProvider = StreamProvider<List<String>>((ref) {
-  return ref
-      .watch(appProvider)
-      .database
-      .watchSrtBookUids()
-      .distinct(listEquals);
-});
+  prefs.addChangeListener(onKeys);
+  return () => prefs.removeChangeListener(onKeys);
+};
 
-/// BUG-4356：在线漫画「已读章」集合的响应式来源。书架在线漫画进度按章 readAt
-/// 算，而标记已读 / 未读（作品页单章、多选、「此章及更早」、Kavita 对齐）只写
-/// `manga_chapter_states`、不碰书行，[_epubBookKeysProvider] 感知不到。
-final _mangaChapterReadKeysProvider = StreamProvider<List<String>>((ref) {
-  return ref
-      .watch(appProvider)
-      .database
-      .watchMangaChapterReadKeys()
-      .distinct(listEquals);
-});
+/// 「自定义显示名」改动的订阅口：画面上直接按书键现查显示名（`displayTitleForBook` 一类）、
+/// 又不经 [fushiBooksProvider] 换新书单的页面 watch 它。
+final AuditedServiceProvider<PrefsCore> displayTitleEditsProvider =
+    prefChangesProvider((String key) => key.contains(kOverrideTitleKeyMarker));
 
+/// 书架书单。失效源：
+/// - 书行（BUG-793：任意导入 / 删除路径；改名、换封面、就地恢复正文同理）：先比书架投影
+///   的内容戳，读完标记这类不影响书单的写入不重载；
+/// - 漫画章的**已读集合**（BUG-4356：在线漫画进度按章 readAt 算），翻页只写页码，比戳
+///   挡掉；
+/// - 自定义显示名（[_displayTitleEdits]）；
+/// - 阅读位置：翻页就写，挂着的书架 / 首页自己按节流失效，这里只保证没人看着时落的
+///   位置下次打开读得到。
 final fushiBooksProvider = FutureProvider.family<List<MediaItem>, Language>((
   ref,
   language,
 ) {
-  // BUG-793：订阅 EPUB 书集合变化，任意导入路径落库后自动重算书架。
-  ref.watch(_epubBookKeysProvider);
-  // BUG-4356：章已读集合一变（任一标记已读入口），在线漫画进度即时重算。
-  ref.watch(_mangaChapterReadKeysProvider);
-  // BUG-5332：最近阅读时刻表（[bookLastReadAtProvider]）也认章 readAt，章已读集合
-  // 变了要一起重算。在这里转一手：时刻表自己再订一条 drift 流的话，没人监听时
-  // 首次出值会把还在加载的它标脏，`ref.read(...future)` 就永远等不到结果。
-  ref.listen<AsyncValue<List<String>>>(_mangaChapterReadKeysProvider, (
-    AsyncValue<List<String>>? previous,
-    AsyncValue<List<String>> next,
-  ) {
-    if (previous?.hasValue ?? false) ref.invalidate(bookLastReadAtProvider);
-  });
-  return ReaderFushiSource.instance.getBooksFromDb(
-    appModel: ref.watch(appProvider),
+  final FushiDatabase db = ref.watch(fushiDatabaseProvider);
+  final AppModel appModel = ref.watch(appProvider.notifier);
+  return loadFromDatabase<List<MediaItem>>(
+    ref,
+    db: db,
+    tables: <ResultSetImplementation<dynamic, dynamic>, DbStamp?>{
+      db.epubBooks: db.getEpubBookShelfStamp,
+      db.mangaChapterStates: db.getMangaChapterReadKeys,
+    },
+    idleUpdates: db.watchBookPositionsChanged(),
+    signals: <StaleSignal>[_displayTitleEdits(db)],
+    load: () => ReaderFushiSource.instance.getBooksFromDb(appModel: appModel),
   );
 });
 
+/// 有声书 / 字幕书列表：`srt_books` 任何写入（BUG-793：任意导入路径）都重载。
 final srtBooksProvider = FutureProvider<List<SrtBook>>((ref) {
-  // BUG-793：订阅有声书集合变化，任意导入路径落库后自动重算。
-  ref.watch(_srtBookUidsProvider);
-  final db = ref.watch(appProvider).database;
-  return SrtBookRepository(db).listAll();
+  final FushiDatabase db = ref.watch(fushiDatabaseProvider);
+  return loadFromDatabase<List<SrtBook>>(
+    ref,
+    db: db,
+    tables: <ResultSetImplementation<dynamic, dynamic>, DbStamp?>{
+      db.srtBooks: null,
+    },
+    signals: <StaleSignal>[_displayTitleEdits(db)],
+    load: SrtBookRepository(db).listAll,
+  );
 });
 
 /// 书架字幕书卡「音频文件丢失」的断链 uid 集合（gap-novelmisc-2）：[srtBooksProvider]
@@ -138,49 +141,30 @@ final srtBooksProvider = FutureProvider<List<SrtBook>>((ref) {
 final srtBookMissingAudioUidsProvider = FutureProvider<Set<String>>((
   ref,
 ) async {
-  // 只要库句柄：重算由书单（[srtBooksProvider]）触发，不订阅整个 AppModel。
-  final FushiDatabase db = ref.read(appProvider).database;
+  final FushiDatabase db = ref.watch(fushiDatabaseProvider);
   await ref.watch(srtBooksProvider.future);
   return SrtBookRepository(db).probeMissingAudioUids();
 });
 
-/// 状况表所依据的事实（书行 `epub_books`、来源成员表 `source_entries`）有改动的响应式
-/// 信号：导入 / 删除 / 就地恢复正文 / 回填来源（书行），扫描收尾（原件已变更 / 缺失的
-/// 标记）与「从原件刷新」（成员行）都会让 [bookSourceConditionsProvider] 重算。
-///
-/// 用 `tableUpdates` 而不是书键 `.watch()` 流：状况取决于书行的内容（`extractDir` /
-/// `epubPath` / `sourceId`），不只是书键集合——同键就地恢复正文（BUG-5569）后书键不变，
-/// 只订书键会让「不可用」停在旧值；`tableUpdates` 也不经 drift 的查询流缓存，卸载时不
-/// 留零延时 timer（BUG-1495 那类挂死），订它的书架 widget 测试不必再逐个打桩。
-final _bookSourceFactsChangedProvider = StreamProvider<int>((ref) {
-  // 只订库句柄：偏好等 AppModel 其余状态变化不该重建表改动流。
-  final FushiDatabase db = ref.watch(
-    appProvider.select((AppModel m) => m.database),
-  );
-  int tick = 0;
-  return db
-      .tableUpdates(
-        TableUpdateQuery.onAllTables(
-          <ResultSetImplementation<dynamic, dynamic>>[
-            db.epubBooks,
-            db.sourceEntries,
-          ],
-        ),
-      )
-      .map((_) => ++tick);
-});
-
 /// 书架书卡的「不可用 / 原件已变更」状况表（`book_key` → 状况，拍板台 1DaVBFXQEIb /
-/// 1DaVBFXQEIc）：书行或来源成员表变了、用户刷新书架时由引擎
-/// [loadBookSourceConditions] 整表算一次（每本书两三次 stat），卡片 build 只查表，不
-/// 逐卡探盘。没有状况的书不在表里。
+/// 1DaVBFXQEIc）：由引擎 [loadBookSourceConditions] 整表算一次（每本书两三次 stat），卡片
+/// build 只查表，不逐卡探盘。没有状况的书不在表里。
+///
+/// 所依据的事实是书行（`extractDir` / `epubPath` / `sourceId`，不只是书键集合——同键就地
+/// 恢复正文后书键不变，BUG-5569）与来源成员表（扫描收尾的「原件已变更 / 缺失」标记、
+/// 「从原件刷新」），两张表任何写入都重算；用户刷新书架另走显式失效。
 final bookSourceConditionsProvider =
-    FutureProvider<Map<String, BookSourceCondition>>((ref) async {
-      // 只要库句柄：重算由 [_bookSourceFactsChangedProvider] 与显式失效触发，不订阅整个
-      // AppModel。
-      final FushiDatabase db = ref.read(appProvider).database;
-      ref.watch(_bookSourceFactsChangedProvider);
-      return loadBookSourceConditions(db);
+    FutureProvider<Map<String, BookSourceCondition>>((ref) {
+      final FushiDatabase db = ref.watch(fushiDatabaseProvider);
+      return loadFromDatabase<Map<String, BookSourceCondition>>(
+        ref,
+        db: db,
+        tables: <ResultSetImplementation<dynamic, dynamic>, DbStamp?>{
+          db.epubBooks: null,
+          db.sourceEntries: null,
+        },
+        load: () => loadBookSourceConditions(db),
+      );
     });
 
 /// 每本书的「最后阅读时间」（毫秒，key=书稳定身份：
@@ -192,11 +176,19 @@ final bookSourceConditionsProvider =
 ///
 /// 唯一来源 [FushiDatabase.getBookLastReadAt]：`reader_positions` 与漫画章状态
 /// （`updatedAt` / `readAt`）取大——漫画的进度只在章上（设计 §3.9），在线漫画只在作品页
-/// 「标记已读」（或 Kavita 对齐）过的章也算读过（BUG-5332）。章状态一变由
-/// [fushiBooksProvider] 转手失效本表（它本来就订着那条流），本表不再自己订 drift 流。
-final bookLastReadAtProvider = FutureProvider<Map<String, int>>((ref) async {
-  final FushiDatabase db = ref.watch(appProvider).database;
-  return db.getBookLastReadAt();
+/// 「标记已读」（或 Kavita 对齐）过的章也算读过（BUG-5332）。已读集合一变就重算；翻页写的
+/// 位置与 [fushiBooksProvider] 同一口径（挂着的页面按节流失效，没人看着时才在这里失效）。
+final bookLastReadAtProvider = FutureProvider<Map<String, int>>((ref) {
+  final FushiDatabase db = ref.watch(fushiDatabaseProvider);
+  return loadFromDatabase<Map<String, int>>(
+    ref,
+    db: db,
+    tables: <ResultSetImplementation<dynamic, dynamic>, DbStamp?>{
+      db.mangaChapterStates: db.getMangaChapterReadKeys,
+    },
+    idleUpdates: db.watchBookPositionsChanged(),
+    load: db.getBookLastReadAt,
+  );
 });
 
 /// 「读完」的书的 bookKey 集合（`EpubBooks.completedAt` 非 null：手动标记或读到
@@ -210,24 +202,24 @@ final bookLastReadAtProvider = FutureProvider<Map<String, int>>((ref) async {
 /// FutureProvider，书架菜单 / 批量 / 关书各自失效，ctl / AI ops 的
 /// `setBooksFinished` 调用方根本不失效，合集页与首页就停在旧值）。
 final completedEpubBookKeysProvider = StreamProvider<Set<String>>((ref) {
-  final FushiDatabase db = ref.watch(appProvider).database;
+  final FushiDatabase db = ref.watch(fushiDatabaseProvider);
   return db.watchCompletedEpubBookKeys().distinct(setEquals);
 });
 
 /// bookKey → `EpubBooks.uid` 换算表（v82）。书架/首页的通货是 MediaItem
 /// （身份 = mediaIdentifier 里的 bookKey），查 [bookLastReadAtProvider] 前经此
 /// 换算；空 uid 行不进表（查不到 = 无阅读记录，与 resolveEpubBookUid 契约一致）。
-/// 订阅书集合流，导入/删除后自动重算（uid 对既有行恒不变）。
-final epubBookUidByKeyProvider = FutureProvider<Map<String, String>>((
-  ref,
-) async {
-  ref.watch(_epubBookKeysProvider);
-  final FushiDatabase db = ref.watch(appProvider).database;
-  final List<EpubBookMeta> rows = await db.getEpubBookMetas();
-  return <String, String>{
-    for (final EpubBookMeta r in rows)
-      if (r.uid.isNotEmpty) r.bookKey: r.uid,
-  };
+/// 书行一变先比这张表本身，只有导入 / 删除才重载（uid 对既有行恒不变）。
+final epubBookUidByKeyProvider = FutureProvider<Map<String, String>>((ref) {
+  final FushiDatabase db = ref.watch(fushiDatabaseProvider);
+  return loadFromDatabase<Map<String, String>>(
+    ref,
+    db: db,
+    tables: <ResultSetImplementation<dynamic, dynamic>, DbStamp?>{
+      db.epubBooks: db.getEpubBookUidsByKey,
+    },
+    load: db.getEpubBookUidsByKey,
+  );
 });
 
 /// 按 bookKey 查 [bookLastReadAtProvider] 映射：先经 [epubBookUidByKeyProvider]

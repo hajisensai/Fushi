@@ -1,3 +1,5 @@
+import 'package:fushi/src/media/manga/online/mokuro_moe_source_row.dart'
+    show isMokuroMoeSourceEnabled;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -46,7 +48,9 @@ class _MokuroMoeCatalogPageState extends ConsumerState<MokuroMoeCatalogPage> {
 
   @override
   Widget build(BuildContext context) {
-    final AppModel appModel = ref.watch(appProvider);
+    final bool enabled = ref.watch(
+      appProvider.select(isMokuroMoeSourceEnabled),
+    );
     // 与书架 / 视频 / 来源同构：DesktopContentLayout + FushiPageHeader，
     // 外层 Scaffold 由 HomePage 提供。
     return DesktopContentLayout(
@@ -102,9 +106,9 @@ class _MokuroMoeCatalogPageState extends ConsumerState<MokuroMoeCatalogPage> {
                 horizontal: FushiDesignTokens.of(context).spacing.page,
               ),
               child: MokuroMoeCatalogView(
-                db: widget.db ?? appModel.database,
+                db: widget.db ?? ref.watch(fushiDatabaseProvider),
                 embedded: true,
-                enabledOverride: appModel.prefsRepo.mangaOnlineCatalogEnabled,
+                enabledOverride: enabled,
                 snapshotNotifier: _snapshot,
               ),
             ),

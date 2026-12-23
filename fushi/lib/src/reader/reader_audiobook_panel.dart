@@ -13,6 +13,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
+import 'package:fushi/src/utils/cover_image.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
@@ -375,8 +376,8 @@ class _ReaderAudiobookPanelState extends State<ReaderAudiobookPanel>
                     // NSFW 书（祖先挂了要模糊的 [ShelfCoverNsfw]）封面打模糊。
                     child: NsfwCoverBlur(
                       blur: ShelfCoverNsfw.blurOf(context),
-                      child: Image.file(
-                        File(coverPath),
+                      child: Image(
+                        image: resizedFileImage(File(coverPath)),
                         key: const ValueKey<String>('fushi_audiobook_cover'),
                         width: 92,
                         height: 128,

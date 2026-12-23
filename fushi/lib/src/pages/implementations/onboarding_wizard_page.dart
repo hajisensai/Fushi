@@ -200,6 +200,10 @@ class OnboardingWizardPage extends BasePage {
 
 class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
     with SettingsContextHost<OnboardingWizardPage> {
+  /// 每一步都内嵌设置行，跟着词典清单、服务开关、外壳布局、快捷键等走；只在引导期间出现。
+  @override
+  AppModelScope get appModelScope => AppModelScope.everything;
+
   /// 已勾选的功能。模块项在 initState 从当前偏好播种（重开向导时反映现状）；
   /// 能力项默认勾 [kOnboardingDefaultCapabilities]：手动补充资源 + 制卡与复习 + 字体
   /// （词典是查词教程的前提，查词→制卡是本应用的最大公约数，字体是几乎所有人都会碰

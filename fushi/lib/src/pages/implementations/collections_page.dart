@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
 import 'package:fushi_engine/foundation/engine_paths.dart' show appScratchPath;
@@ -425,8 +427,15 @@ class CollectionsPage extends BasePage {
   BasePageState<CollectionsPage> createState() => _CollectionsPageState();
 }
 
+final AppModelScope _collectionsScope = AppModelScope.select(
+  (AppModel model, PreferencesRepository prefs) => model.moduleVisibility,
+);
+
 class _CollectionsPageState extends BasePageState<CollectionsPage>
     with MediaVisibilityDependent<CollectionsPage> {
+  @override
+  AppModelScope get appModelScope => _collectionsScope;
+
   bool _loading = true;
 
   /// 最近一次带进度的重读失败了、页面没有列表可显示：错误占位的内容。
@@ -1790,6 +1799,8 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
 
   @override
   Widget build(BuildContext context) {
+    // 收藏句的书名按书键现查显示名。
+    ref.watch(displayTitleEditsProvider);
     return FushiPageScaffold(
       masthead: true,
       title: t.collections,

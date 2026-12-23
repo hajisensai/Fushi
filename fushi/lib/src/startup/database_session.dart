@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi/src/models/app_state_read_audit.dart';
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 
 /// 资源收尾时抛出的错误交给谁记（生产接 `ErrorLogService`，测试可截获）。
@@ -82,7 +83,8 @@ final class _ResourceStack {
     if (_sealed) {
       throw DatabaseSessionClosedException(owner, 'own($label)');
     }
-    final T resource = create();
+    // 谁第一次取用谁触发建造（可能正在 build 里）：读到的偏好归这个服务自己跟。
+    final T resource = readWithoutSubscribing('建随会话存续的服务', create);
     final _Entry entry = _Entry(label, () => close(resource));
     _entries.add(entry);
     onOwned?.call(resource, entry);

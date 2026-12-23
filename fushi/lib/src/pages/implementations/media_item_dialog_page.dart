@@ -340,6 +340,10 @@ class MediaItemDialogPage extends BasePage {
 }
 
 class _MediaItemDialogPageState extends BasePageState<MediaItemDialogPage> {
+  /// 作品弹窗按来源现取封面、标题与动作（各来源读的状态不同），只在打开期间存在。
+  @override
+  AppModelScope get appModelScope => AppModelScope.everything;
+
   MediaSource get mediaSource => widget.item.getMediaSource(appModel: appModel);
 
   // -- action categorisation ------------------------------------------------

@@ -429,6 +429,26 @@ void main() {
     expect(jobs, hasLength(2), reason: '已排队的章不重复入队');
   });
 
+  testWidgets('作品页开着时切配置：章节排序当场换成新配置的', (WidgetTester tester) async {
+    sizeView(tester);
+    final _TestAppModel appModel = _TestAppModel(db, library, root);
+    await tester.runAsync(() async {
+      final EpubBookRow row = await library.add(_entry());
+      await tester.pumpWidget(
+        _harness(appModel, row.bookKey, registry: _RecordingRegistry()),
+      );
+      await _pumpUntil(tester, find.text('Chapter 1'));
+    });
+    double topOf(String chapter) => tester.getTopLeft(find.text(chapter)).dy;
+    expect(topOf('Chapter 3'), lessThan(topOf('Chapter 1')), reason: '前提：新→旧');
+
+    await switchProfilePrefs(appModel.prefsRepo, db, <String, Object>{
+      'manga_chapter_list_newest_first': false,
+    }, tester: tester);
+    await tester.pump();
+    expect(topOf('Chapter 3'), greaterThan(topOf('Chapter 1')));
+  });
+
   testWidgets('自动识别 chip：写穿偏好表，随后入队的章 autoOcr=true', (
     WidgetTester tester,
   ) async {

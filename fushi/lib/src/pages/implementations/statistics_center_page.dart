@@ -86,6 +86,9 @@ class StatisticsCenterPage extends BasePage {
 }
 
 class _StatisticsCenterPageState extends BasePageState<StatisticsCenterPage> {
+  @override
+  AppModelScope get appModelScope => AppModelScope.handleOnly;
+
   /// 四个 tab 共享的范围选择（Niratan 式「Range」）：切 tab 不丢范围，各 tab 按
   /// 自己域的最早日解析成 [StatRange]。只活在本页（不持久化），重进统计中心回到
   /// 默认「本月」。

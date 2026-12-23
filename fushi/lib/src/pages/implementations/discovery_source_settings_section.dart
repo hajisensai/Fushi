@@ -1,3 +1,6 @@
+import 'package:fushi/src/models/discovery_host.dart' show DiscoveryHost;
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -32,19 +35,23 @@ class _DiscoverySourceSettingsSectionState
     extends ConsumerState<DiscoverySourceSettingsSection> {
   @override
   Widget build(BuildContext context) {
-    final AppModel appModel = ref.watch(appProvider);
+    final DiscoveryHost discovery = ref.watch(discoveryHostProvider);
+    // 停用清单是偏好：切配置 / 同步设置只换偏好表，发现域不通知。
+    ref.watch(
+      preferencesRepositoryProvider.select(
+        (PreferencesRepository p) => p.discoveryDisabledSources,
+      ),
+    );
     // 只列**内置**源：自配源（OPDS / AList / BT 站）的开关是它自己那条记录上的
     // `enabled`，
     // 由各自的配置区管。两套开关同时作用在一个源上会两头对不上，见
     // [MediaDiscoverySource.isUserConfigured]。
-    final List<MediaDiscoverySource> sources = appModel
-        .discoveryHost
+    final List<MediaDiscoverySource> sources = discovery
         .mediaDiscoveryService
         .sources
         .where((MediaDiscoverySource s) => !s.isUserConfigured)
         .toList(growable: false);
-    final Set<String> disabled =
-        appModel.discoveryHost.discoveryDisabledSourceIds;
+    final Set<String> disabled = discovery.discoveryDisabledSourceIds;
     // 与 TorrentSettingsSection 同一条 16px 左右基线：
     // 设置详情 pane 里本区与它上下相邻，不对齐会一眼看出是两块拼上去的。
     return Padding(
@@ -74,10 +81,7 @@ class _DiscoverySourceSettingsSectionState
                 ),
             ],
             onChanged: (String sourceId, bool enabled) async {
-              await appModel.discoveryHost.setDiscoverySourceEnabled(
-                sourceId,
-                enabled,
-              );
+              await discovery.setDiscoverySourceEnabled(sourceId, enabled);
               if (mounted) setState(() {});
             },
           ),

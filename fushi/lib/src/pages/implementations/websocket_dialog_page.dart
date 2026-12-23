@@ -29,6 +29,9 @@ class WebsocketDialogPage extends BasePage {
 }
 
 class _WebsocketDialogPageState extends BasePageState<WebsocketDialogPage> {
+  @override
+  AppModelScope get appModelScope => AppModelScope.handleOnly;
+
   late final TextEditingController _addressController;
   final ScrollController _contentScrollController = ScrollController();
 

@@ -211,6 +211,11 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
         WidgetsBindingObserver,
         SharedLookupPopupOwnerState<HomeDictionaryPage>
     implements HomeDictionarySearchDebug, DictBrowseReaderHost {
+  /// 词典清单与查词历史不是 Listenable，变化只由 AppModel 广播；查词弹窗 mixin 另读十几项
+  /// 外观偏好。
+  @override
+  AppModelScope get appModelScope => AppModelScope.everything;
+
   @override
   AppModel get mixinAppModel => appModel;
 

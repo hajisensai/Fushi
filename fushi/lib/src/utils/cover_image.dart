@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 
+import 'package:fushi/src/media/async_file_existence_cache.dart';
 import 'package:fushi/src/media/video/cover_ui/cover_aspect_probe.dart';
 import 'package:fushi/src/utils/components/prebaked_blur_image.dart';
 import 'package:fushi/src/utils/misc/image_analysis_cache.dart';
@@ -48,6 +49,15 @@ ImageProvider resizedFileImage(
       ? AvifFileImage(file, maxWidth: width)
       : ResizeImage(FileImage(file), width: width, allowUpscaling: false);
 }
+
+/// [path] 的封面图源（限尺寸解码）；没有路径或文件已知不在时为 null。可在 build 里调：
+/// 存在性读 [LocalCoverPresence]，不做同步 IO。
+ImageProvider? presentCoverImage(
+  String? path, {
+  int width = kLocalCoverDecodePixelWidth,
+}) => LocalCoverPresence.instance.mayExist(path)
+    ? resizedFileImage(File(path!), width: width)
+    : null;
 
 /// 本进程里 [resizedFileImage] 出现过的全部解码宽度（含默认 720）。
 ///
@@ -173,4 +183,6 @@ Future<void> evictLocalCoverCache(String path) async {
     // 取色种子、背景图主体位置等按图缓存的分析结果（代际号已由上面推进）。
     ImageAnalysisCache.evictEverywhere(provider);
   }
+  // 这条路径上的文件刚写好或刚删掉。只探它自己：批量刮削逐张走到这里。
+  LocalCoverPresence.instance.recheck(path);
 }

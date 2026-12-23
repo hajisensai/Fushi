@@ -130,6 +130,10 @@ class CustomThemePage extends BasePage {
 }
 
 class _CustomThemePageState extends BasePageState<CustomThemePage> {
+  /// 编辑页实时预览整套主题：取色覆盖、墨水屏、纯黑、系统色、已存主题都参与。
+  @override
+  AppModelScope get appModelScope => AppModelScope.everything;
+
   /// 用户选的主题色。`_accentAutoTone` 关闭（默认）时它就是最终 primary，所见即
   /// 所得；开启时只作 seed，由 Material 按明暗各自派生色调。
   late Color _accent;

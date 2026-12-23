@@ -19,6 +19,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/media/discovery/audiobookshelf_server_config.dart';
 import 'package:fushi/src/media/discovery/discovery_server_probes.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/app_state_read_audit.dart';
 import 'package:fushi/src/pages/implementations/settings_server_expandable_row.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/pages/implementations/source_toggle_section.dart';
@@ -66,13 +67,15 @@ class _AudiobookshelfServerSettingsSectionState
 
   @override
   Widget build(BuildContext context) {
-    final AppModel appModel = ref.watch(appProvider);
+    final AppModel appModel = ref.watch(appProvider.notifier);
     _appModel = appModel;
     if (!_loaded) {
       _loaded = true;
       _drafts = <_AbsDraft>[
-        for (final AudiobookshelfServerConfig config
-            in appModel.prefsRepo.discoveryAudiobookshelfServers)
+        for (final AudiobookshelfServerConfig config in readWithoutSubscribing(
+          '载入编辑草稿：跟着偏好重建会冲掉正在输入的内容',
+          () => appModel.prefsRepo.discoveryAudiobookshelfServers,
+        ))
           _AbsDraft.fromConfig(config),
       ];
     }

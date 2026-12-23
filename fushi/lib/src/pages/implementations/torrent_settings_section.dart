@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_detail_page.dart';
@@ -681,7 +683,15 @@ class _TorrentSettingsSectionState
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final QbConnectionConfig c = _config;
-    final AppModel appModel = ref.watch(appProvider);
+    final AppModel appModel = ref.watch(appProvider.notifier);
+    ref.watch(downloadCenterProvider);
+    ref.watch(appProvider.select((AppModel m) => m.moduleVisibility));
+    ref.watch(
+      preferencesRepositoryProvider.select(
+        (PreferencesRepository p) =>
+            (p.getPref(kQbConnectionConfigPrefKey), p.downloadExecutionHostUrl),
+      ),
+    );
     final String backend = c.resolveBackend(
       embeddedSupported: _supportsEmbedded,
     );

@@ -4128,12 +4128,6 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
     srtBooks,
   )..orderBy([(t) => OrderingTerm.desc(t.importedAt)])).get();
 
-  /// 监听有声书（SrtBooks）uid 集合，供书架有声书列表在任意导入路径落库后自动
-  /// 刷新（把书籍从「每个导入点各自记得 invalidate」的
-  /// 脆弱模式解放出来，BUG-793）。消费方按集合 `.distinct` 去重，纯列更新不触发。
-  Stream<List<String>> watchSrtBookUids() =>
-      select(srtBooks).map((SrtBookRow row) => row.uid).watch();
-
   Future<SrtBookRow?> getSrtBookByUid(String uid) =>
       (select(srtBooks)..where((t) => t.uid.equals(uid))).getSingleOrNull();
 

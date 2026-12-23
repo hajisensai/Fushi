@@ -5,6 +5,7 @@ import 'dart:math' as math;
 
 import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
 import 'package:fushi/src/media/playback/starts_playback.dart';
+import 'package:fushi/src/utils/cover_image.dart' show resizedFileImage;
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';

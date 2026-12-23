@@ -31,6 +31,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:transparent_image/transparent_image.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 import '../helpers/book_stream_overrides.dart';
 
 MediaItem _book(String title, {required int position}) => MediaItem(
@@ -259,5 +260,26 @@ void main() {
     await tester.pumpWidget(buildApp());
     await tester.pumpAndSettle();
     expect(badgeScale(tester), 0);
+  });
+
+  testWidgets('页面开着时切配置：阅读状态筛选当场换成新配置的', (WidgetTester tester) async {
+    await tester.pumpWidget(
+      buildApp(
+        books: <MediaItem>[
+          _book('Alpha', position: 0),
+          _book('Beta', position: 50),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Alpha'), findsWidgets);
+
+    await switchProfilePrefs(prefs, db, <String, Object>{
+      'shelf_read_status_filter': 'reading',
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('Alpha'), findsNothing);
+    expect(find.text('Beta'), findsWidgets);
+    expect(badgeScale(tester), 1);
   });
 }

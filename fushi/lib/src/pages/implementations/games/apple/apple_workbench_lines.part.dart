@@ -543,11 +543,9 @@ class _AppleLineRowState extends ConsumerState<_AppleLineRow>
     final FushiAppleColors apple = appleColorsOf(context);
     final _LineRowModel row = widget.row;
     final TexthookerLineEntry line = _line;
-    final TextStyle? wordStyle = ref
-        .watch(appProvider)
-        .applyGameTextFont(
-          metrics.titleStyle(context).copyWith(height: 1.6, color: apple.label),
-        );
+    final TextStyle? wordStyle = ref.watch(gameTextFontProvider)(
+      metrics.titleStyle(context).copyWith(height: 1.6, color: apple.label),
+    );
     final String source =
         line.sourceLabel ?? texthookerLineSourceLabel(line.source);
     final List<

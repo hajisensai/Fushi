@@ -1,3 +1,4 @@
+import 'package:fushi/src/models/app_model.dart' show mediaHistoryProvider;
 import 'package:collection/collection.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/pages/base_page.dart';
@@ -29,7 +30,14 @@ class OpenStashDialogPage extends BasePage {
   BasePageState createState() => _OpenStashDialogPage();
 }
 
+final AppModelScope _openStashScope = AppModelScope.following(
+  mediaHistoryProvider,
+);
+
 class _OpenStashDialogPage extends BasePageState<OpenStashDialogPage> {
+  @override
+  AppModelScope get appModelScope => _openStashScope;
+
   final ScrollController _scrollController = ScrollController();
 
   final ValueNotifier<int?> _selectionNotifier = ValueNotifier<int?>(null);

@@ -1,6 +1,7 @@
 import 'dart:async' show unawaited;
-import 'dart:io' show File;
+import 'dart:io' show File, FileSystemException;
 
+import 'package:fushi/src/utils/cover_image.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
@@ -511,9 +512,9 @@ class _UpdateEntryTile extends StatelessWidget {
       entry.detailJson,
     );
     // 配图 / 发布时刻是域侧写进 detailJson 的可选投影（番剧域有，其余没有）；
-    // 图文件可能已被封面 GC 收走，不在就退回域图标。
+    // 图文件可能已被封面 GC 收走，加载不出来就退回域图标。
     final String? imagePath = detail['imagePath'] as String?;
-    final bool hasImage = imagePath != null && File(imagePath).existsSync();
+    final bool hasImage = imagePath != null && imagePath.isNotEmpty;
     final int? publishedAt = detail['publishedAt'] as int?;
     final String subtitle = <String>[
       if (extensionAutoUpdateStatusLabel(detail) case final String status)
@@ -541,18 +542,24 @@ class _UpdateEntryTile extends StatelessWidget {
       leading: hasImage
           ? ClipRRect(
               borderRadius: FushiM3eShape.smallRadius,
-              child: Image.file(
-                File(imagePath),
+              child: Image(
+                image: resizedFileImage(
+                  File(imagePath),
+                  width: kActivityCoverDecodePixelWidth,
+                ),
                 width: 64,
                 height: 36,
                 fit: BoxFit.cover,
                 // BUG-2496：坏图（截断/非图片字节）解码失败不再是致命
                 // FlutterError，退回域图标并留一条诊断痕迹。
+                // 文件不在（被 GC 收走）是正常情形，不记。
                 errorBuilder: (_, Object error, __) {
-                  ErrorLogService.instance.logDiagnostic(
-                    'UpdatesCenterPage.coverDecode',
-                    '$imagePath: $error',
-                  );
+                  if (error is! FileSystemException) {
+                    ErrorLogService.instance.logDiagnostic(
+                      'UpdatesCenterPage.coverDecode',
+                      '$imagePath: $error',
+                    );
+                  }
                   return kindLeading;
                 },
               ),

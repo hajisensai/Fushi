@@ -359,7 +359,7 @@ class _ArtworkState extends State<_Artwork> with StateResourceScope<_Artwork> {
   }
 
   void _resolve() {
-    final ImageProvider? cover = widget.cover;
+    final ImageProvider? cover = lyricsArtworkImage(widget.cover);
     if (cover == null) {
       releaseSlot(#stream);
       _stream = null;
@@ -391,7 +391,7 @@ class _ArtworkState extends State<_Artwork> with StateResourceScope<_Artwork> {
   Widget build(BuildContext context) {
     final bool playing = widget.isPlaying;
     final double size = widget.size;
-    final ImageProvider? cover = widget.cover;
+    final ImageProvider? cover = lyricsArtworkImage(widget.cover);
     // 书封多是竖版：比例未知前按 0.7 占位，避免解码完成时卡片跳变太大。
     final double aspect = _aspect ?? 0.7;
     final double cardW = aspect >= 1 ? size : size * aspect;

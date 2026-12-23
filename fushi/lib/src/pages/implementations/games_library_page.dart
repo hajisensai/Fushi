@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:fushi/src/media/async_file_existence_cache.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_continue_blocks.dart';
 import 'package:fushi/src/utils/components/fushi_continue_card_row.dart';
@@ -34,7 +35,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/pages/implementations/collection_management_page.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/prefs/decoded_pref.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preference_keys.dart';
+import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/shortcuts/gamepad_forwarding_action.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
@@ -222,10 +226,13 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   /// 本页持有的**全量**游戏列表（渲染前经 [_view] 过滤排序）。
   late List<GalgameEntry> _games = _repo.games;
 
-  /// 搜索 / 排序 / 筛选视图状态（除搜索词外持久化）。
-  late GalgameLibraryView _view = GalgameLibraryView.decode(
-    _appModel.prefsRepo.galgameLibraryView,
-  );
+  /// 搜索 / 排序 / 筛选视图状态：搜索词是本页的，其余现读偏好（切配置当场跟上）。
+  GalgameLibraryView get _view => _viewPref
+      .of(_appModel.prefsRepo.galgameLibraryView)
+      .copyWith(search: _search);
+  final DecodedPref<GalgameLibraryView> _viewPref =
+      DecodedPref<GalgameLibraryView>(GalgameLibraryView.decode);
+  String _search = '';
 
   final TextEditingController _searchController = TextEditingController();
 
@@ -236,8 +243,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
         textController: _searchController,
         buttonFocusId: const FushiFocusId('games-library-search'),
         hintText: t.game_search,
-        onQueryChanged: (String value) =>
-            setState(() => _view = _view.copyWith(search: value)),
+        onQueryChanged: (String value) => setState(() => _search = value),
       );
 
   /// 页头「排序」按钮打开的菜单（常驻锚点见 [_buildSortMenuAnchor]）。
@@ -278,21 +284,29 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
 
   /// 网格 / 列表布局（偏好 `games_library_layout`）。页头切换钮
   /// （[GamesLibraryLayoutToggle]）写偏好，本页监听偏好仓储跟着换。
-  late bool _listLayout = _appModel.prefsRepo.gamesLibraryListLayout;
+  bool get _listLayout => _appModel.prefsRepo.gamesLibraryListLayout;
 
-  void _onPrefsChanged() {
-    final bool list = _appModel.prefsRepo.gamesLibraryListLayout;
-    if (!mounted || list == _listLayout) return;
-    setState(() => _listLayout = list);
+  /// 布局、视图（排序 / 筛选）与手动序换了值：build 里现读。
+  void _onViewPrefsChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void initState() {
     super.initState();
-    listenTo(_appModel.prefsRepo, _onPrefsChanged);
+    listenTo(
+      PrefKeysListenable(_appModel.prefsRepo.core, const <String>{
+        'games_library_layout',
+        'galgame_library_view',
+        '$kLibraryManualOrderPrefKeyPrefix$_manualOrderLibrary',
+      }),
+      _onViewPrefsChanged,
+    );
     // 仓储是 ChangeNotifier：监听它，游戏从任何入口落库（「导入」视图快速导入、
     // 详情页编辑等）本页都能自动刷新，不再依赖「写操作都发生在本页」的隐含假设。
     listenTo(_repo, _refresh);
+    // 封面文件缺失是后台探到的：探到后换成无封面版式。
+    listenTo(LocalCoverPresence.instance, _refresh);
     // BUG-1911：下载中的游戏要在库页占位，所以也得跟着下载队列刷新。
     listenTo(
       EngineListenable(_appModel.discoveryHost.discoveryDownloadQueue),
@@ -352,6 +366,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
 
   /// 从 DB 全量重载（三个批量查询，无 N+1）+ 合集分组映射。
   Future<void> _reload() async {
+    LocalCoverPresence.instance.recheckMissing();
     await _repo.load();
     await _loadCollectionMaps();
     _refresh();
@@ -493,9 +508,11 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
 
   /// 「手动」排序的名次表（单元 tieKey → 下标；合集 `c<id>`、游戏 id），存在偏好
   /// `library_manual_order::game`。
-  late Map<String, int> _manualRanks = decodeShelfManualOrder(
+  Map<String, int> get _manualRanks => _manualRanksPref.of(
     _appModel.prefsRepo.libraryManualOrder(_manualOrderLibrary),
   );
+  final DecodedPref<Map<String, int>> _manualRanksPref =
+      DecodedPref<Map<String, int>>(decodeShelfManualOrder);
 
   static const String _manualOrderLibrary = 'game';
 
@@ -535,10 +552,11 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   void _endReorder() => setState(() => _reordering = false);
 
   void _setManualOrder(List<String> order) {
-    final String encoded = encodeShelfManualOrder(order);
-    _manualRanks = decodeShelfManualOrder(encoded);
     unawaited(
-      _appModel.prefsRepo.setLibraryManualOrder(_manualOrderLibrary, encoded),
+      _appModel.prefsRepo.setLibraryManualOrder(
+        _manualOrderLibrary,
+        encodeShelfManualOrder(order),
+      ),
     );
   }
 
@@ -586,8 +604,8 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
 
   /// 改视图状态并持久化（搜索词不落库，见 [GalgameLibraryView]）。
   void _setView(GalgameLibraryView next) {
-    setState(() => _view = next);
     unawaited(_appModel.prefsRepo.setGalgameLibraryView(next.encode()));
+    setState(() => _search = next.search);
   }
 
   /// 当前要渲染的列表（筛选 + 搜索 + 排序，纯函数）。上锁（未解锁）的游戏先拿掉
@@ -1252,11 +1270,10 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
         controller: _searchController,
         hintText: t.game_search,
         // 搜索词只影响本次会话，不落库（见 GalgameLibraryView 注释）。
-        onChanged: (String value) =>
-            setState(() => _view = _view.copyWith(search: value)),
+        onChanged: (String value) => setState(() => _search = value),
         onClear: () {
           _searchController.clear();
-          setState(() => _view = _view.copyWith(search: ''));
+          setState(() => _search = '');
         },
       ),
       filters: <Widget>[
@@ -1842,9 +1859,6 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
     final GalHookSessionController? session = _windowsSession;
     final bool blocks = FushiContinueBlocks.active(context);
     FushiContinueEntry entryOf(GalgameEntry game) {
-      final String? cover = game.coverPath;
-      final bool hasCover =
-          cover != null && cover.isNotEmpty && File(cover).existsSync();
       final bool running =
           session != null &&
           galHookSessionRunsGame(
@@ -1884,7 +1898,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
             : _nonEmptyOrNull(game.developer),
         material: ShelfCoverMaterial.gameCase,
         coverAspectRatio: kShelfGameCaseAspectRatio,
-        colorSource: hasCover ? resizedFileImage(File(cover)) : null,
+        colorSource: presentCoverImage(game.coverPath),
         title: game.displayName,
         subtitle: meta.isEmpty ? null : meta.join(' · '),
         onOpen: () => unawaited(_launchGame(game)),
@@ -2174,9 +2188,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
         it.payload.coverPath,
     ];
     for (final String? path in candidates) {
-      if (path != null && path.isNotEmpty && File(path).existsSync()) {
-        return FileImage(File(path));
-      }
+      if (presentCoverImage(path) case final ImageProvider image) return image;
     }
     return null;
   }
@@ -2233,8 +2245,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
         it.payload,
     ];
     final String? own = rootRegistry.tryResolveNullable(collection.coverPath);
-    final bool hasOwnCover =
-        own != null && own.isNotEmpty && File(own).existsSync();
+    final bool hasOwnCover = LocalCoverPresence.instance.mayExist(own);
     // NSFW 逐张判定（拍板台 w04vrhUAaX）：合集自设封面按合集，成员封面按成员
     // （成人向标记或所在 NSFW 合集）。不在卡壳挂合集一层——没标的合集会把其中
     // 成人向游戏的封面原样露出来。只有最前那张压「已隐藏」图标。
@@ -2243,7 +2254,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
         MediaNsfwCover(
           target: MediaNsfwTarget.collection(collection.id),
           child: ShelfFileCover(
-            path: own,
+            path: own!,
             placeholder: const ShelfCoverPlaceholder(
               icon: FushiIcons.collection,
               iconSize: 40,
@@ -2284,7 +2295,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
               series: _collectionSeriesMeta(collection, members.length),
               covers: covers.take(3).toList(growable: false),
               tintImage: hasOwnCover
-                  ? resizedFileImage(File(own))
+                  ? resizedFileImage(File(own!))
                   : _gameCoverImage(members.isEmpty ? null : members.first),
               title: collection.name,
               subtitle: playFigure == null
@@ -3333,13 +3344,10 @@ class _GameCard extends StatelessWidget {
 /// 有 coverPath 且文件真实存在 → 经 [ShelfFileCover] 降采样加载（BUG-959 同类：
 /// 旧裸 `Image.file` 整帧解码游戏包装图会撑爆 ImageCache）；否则共享占位件
 /// [ShelfCoverPlaceholder]（保留原 surfaceContainerHighest 底色 + 手柄图标 48）。
-/// existsSync 短路语义保留：缺失文件直接画占位，不进图片加载失败路径。
+/// 已知缺失的文件（[LocalCoverPresence]）直接画占位，不进图片加载失败路径。
 /// 游戏封面的取色图源（与 [GameCoverThumb] 同一文件）；无封面为 null。
-ImageProvider? _gameCoverImage(GalgameEntry? game) {
-  final String? cover = game?.coverPath;
-  if (cover == null || cover.isEmpty || !File(cover).existsSync()) return null;
-  return resizedFileImage(File(cover));
-}
+ImageProvider? _gameCoverImage(GalgameEntry? game) =>
+    presentCoverImage(game?.coverPath);
 
 /// 游戏库的封面色块卡（色块布局下代替 [GalgamePosterCard]）：卡壳与海报卡同一
 /// 套——[shelfCoverCard]（点击 / Enter / 焦点 / 右键）+ 手柄长按 A + 悬停抬升 +
@@ -3462,8 +3470,8 @@ class GameCoverThumb extends StatelessWidget {
       backgroundColor: colors.surfaceContainerHighest,
     );
     final String? cover = game.coverPath;
-    if (cover != null && cover.isNotEmpty && File(cover).existsSync()) {
-      return ShelfFileCover(path: cover, placeholder: placeholder);
+    if (LocalCoverPresence.instance.mayExist(cover)) {
+      return ShelfFileCover(path: cover!, placeholder: placeholder);
     }
     return placeholder;
   }

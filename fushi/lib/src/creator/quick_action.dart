@@ -83,16 +83,6 @@ abstract class QuickAction {
   /// initialisation step.
   Future<void> prepareResources() async {}
 
-  /// If non-null, sets a custom enabled color that this action should have for
-  /// a certain condition in the application. By default, this is the
-  /// foreground color.
-  Future<Color?> getIconColor({
-    required AppModel appModel,
-    required DictionaryEntry entry,
-  }) async {
-    return null;
-  }
-
   /// Execute the functionality of this action.
   @startsPlayback
   Future<void> executeAction({

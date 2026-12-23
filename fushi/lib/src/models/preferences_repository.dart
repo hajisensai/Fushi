@@ -362,7 +362,8 @@ class PreferencesRepository extends ChangeNotifier
         AiSettingsSource,
         GalgameSourceCredentials,
         AiSavedPromptStore,
-        AiSrsFieldActionStore {
+        AiSrsFieldActionStore,
+        StateKeyListenable {
   PreferencesRepository(this._db)
     : _readOnly = false,
       _core = appPrefsCore(_db) {
@@ -453,6 +454,9 @@ class PreferencesRepository extends ChangeNotifier
   /// 偏好缓存本身：按键订阅（[PrefsCore.addKeyListener]）、类型化读写、快照替换事件、
   /// [PrefMirror] 登记都在它上面。
   PrefsCore get core => _core;
+
+  @override
+  bool listensTo(String key) => !key.startsWith(kAppModelStateKeyPrefix);
 
   /// 类型化读（[PrefKey] 自带类型、默认值与编解码）。
   T get<T>(PrefKey<T> key) => _core.get(key);
@@ -1053,8 +1057,10 @@ class PreferencesRepository extends ChangeNotifier
   String libraryManualOrder(String library) =>
       prefOf<String>('$kLibraryManualOrderPrefKeyPrefix$library', '');
 
-  Future<void> setLibraryManualOrder(String library, String encoded) =>
-      setPref('$kLibraryManualOrderPrefKeyPrefix$library', encoded);
+  Future<void> setLibraryManualOrder(String library, String encoded) async {
+    await setPref('$kLibraryManualOrderPrefKeyPrefix$library', encoded);
+    notifyListeners();
+  }
 
   /// 书架搜索栏「阅读状态」筛选的 [ShelfReadStatus] `.name`（unread/reading/
   /// finished）；空串 = 全部。跨重启保留（与游戏库页游玩状态筛选同一决定）。
@@ -1063,6 +1069,7 @@ class PreferencesRepository extends ChangeNotifier
 
   Future<void> setShelfReadStatusFilterName(String name) async {
     await setPref('shelf_read_status_filter', name);
+    notifyListeners();
   }
 
   /// 视频库排序方式 `.name`。默认 recent（最近观看，用户拍板；一键可切回导入时间）。
@@ -2667,9 +2674,8 @@ class PreferencesRepository extends ChangeNotifier
   ///
   /// **刻意不 [notifyListeners]**（与本类多数 setter 不同，这是有意的例外）：遮蔽模式
   /// 只被视频页字幕层与视频设置面板读取，而 [AppModel] 把本仓库的通知转成全局广播
-  /// （`prefsRepo.addListener(notifyListeners)`，且 `BasePageState.appModel` 是
-  /// `ref.watch(appProvider)`）——每个 watch 者、包括当前路由下方仍挂载的首页/书架整棵
-  /// 树都会跟着重建一次。B / Shift+B / H 是播放中的高频快捷键，为一个字幕开关重建整个
+  /// （`prefsRepo.addListener(notifyListeners)`）——整体订阅它的页面（阅读器、查词页等，见
+  /// `AppModelScope.everything`）会跟着重建一次，其余页面也要重算自己订的状态。B / Shift+B / H 是播放中的高频快捷键，为一个字幕开关重建整个
   /// app 正是「切换遮罩模式好卡」的主要成本。两个读取方各有自己的刷新路径：视频页
   /// `_setSubtitleObscureMode` 的 setState、设置面板 `_segmented` 的
   /// `settingsContext.refresh()`。**新增读取方必须自带刷新**，别在这里加回广播。

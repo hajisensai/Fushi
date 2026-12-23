@@ -4,6 +4,9 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
+import 'package:fushi/src/models/app_model.dart' show AppModel;
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:fushi/src/prefs/pref_providers.dart'
     show activeStatCalendarProvider;
 import 'package:fushi/src/media/privacy/media_visibility.dart';
@@ -88,8 +91,16 @@ class ReadingStatisticsPage extends BasePage {
       _ReadingStatisticsPageState();
 }
 
+/// 统计行走库表重读；这里只有目标的单位来自偏好。
+final AppModelScope _readingStatisticsScope = AppModelScope.select(
+  (AppModel model, PreferencesRepository prefs) => prefs.readingGoalTextUnit,
+);
+
 class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
     with MediaVisibilityDependent<ReadingStatisticsPage> {
+  @override
+  AppModelScope get appModelScope => _readingStatisticsScope;
+
   /// 解锁 / 重新上锁 / 上锁标记变了：重读（上锁作品不进统计，[MediaVisibility]）。
   @override
   void onMediaVisibilityChanged() => unawaited(_loadFromDatabase());
@@ -578,6 +589,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
 
   @override
   Widget build(BuildContext context) {
+    watchAppModelScope();
     final Widget body = buildStatPageBody(
       loading: _loading,
       error: _error,

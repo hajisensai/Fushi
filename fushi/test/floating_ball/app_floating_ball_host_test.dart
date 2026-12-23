@@ -62,7 +62,9 @@ class _ReadyAppModel extends AppModel {
 }
 
 /// [_ReadyAppModel] 覆写的 [ThemeNotifier] 成员。
-class _ReadyAppModelTheme extends Fake implements ThemeNotifier {
+class _ReadyAppModelTheme extends Fake
+    with ChangeNotifier
+    implements ThemeNotifier {
   // 桩没有主题子系统；宿主读它决定球要不要动画。
   @override
   bool get einkMode => false;

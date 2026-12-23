@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -11,6 +13,7 @@ import 'package:fushi/src/utils/components/glass/fushi_apple_scroll_chrome.dart'
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/models/app_model.dart'
     show
+        AppModel,
         appProvider,
         appUpdatesProvider,
         dictionaryLookupProvider,
@@ -102,6 +105,8 @@ import 'package:fushi/src/media/video/video_subtitle_attach_messages.dart';
 import 'package:fushi/src/media/video/metadata/video_country_display.dart';
 import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
+import 'package:fushi_engine/media/video/metadata/video_metadata_languages.dart'
+    show kFallbackVideoMetadataLocale;
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_scope.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart'
@@ -491,8 +496,30 @@ class HomePage extends BasePage {
   BasePageState<HomePage> createState() => _HomePageState();
 }
 
+/// 外壳画的只有导航（模块开关与顺序、方向、文字、形态）；各 tab 的内容自己订阅。
+/// 关库由 initState 挂的 `databaseCloseNotifier` 单独触发重建，不在这里看。
+///
+/// 刮削配置指纹：视频库 / 浏览拿到的刮削控制器与发现控制器按它换代
+/// （`_videoSourceScrapeController`、`_productionVideoDiscoveryController`），由这里重建时下发。
+final AppModelScope _homeShellScope = AppModelScope.select(
+  (AppModel model, PreferencesRepository prefs) => (
+    model.moduleVisibility,
+    prefs.reverseNavigationBar,
+    prefs.navBarLabelsVisible,
+    prefs.navBarStyle,
+    // 只用来认「刮削偏好变没变」；切界面语言会重挂整棵树，不必跟。
+    videoDiscoveryScrapeConfig(
+      prefs,
+      uiLocaleTag: kFallbackVideoMetadataLocale,
+    ).runtimeFingerprint,
+  ),
+);
+
 class _HomePageState extends BasePageState<HomePage>
     with WidgetsBindingObserver {
+  @override
+  AppModelScope get appModelScope => _homeShellScope;
+
   /// BUG-1836：更新检查的「本机当前版本」走 [resolveCurrentAppVersion]，
   /// 半更新态下 exe 版本资源会谎报新版本，客户端据它永判「已是最新」。
   String get appVersion =>

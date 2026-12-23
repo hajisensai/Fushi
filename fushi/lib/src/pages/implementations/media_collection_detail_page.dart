@@ -13,6 +13,7 @@ import 'package:fushi/src/utils/components/fushi_bottom_action_bar.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/library_reorder.dart';
 import 'package:fushi/src/media/collections/collection_owned_subscriptions.dart';
+import 'package:fushi/src/utils/cover_image.dart';
 import 'package:fushi/src/utils/net/app_http_image.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_thumbnail_play_badge.dart';
@@ -2290,7 +2291,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
       case null:
         return kPendingCoverImage;
       case true:
-        return FileImage(File(cachedPath!));
+        return resizedFileImage(File(cachedPath!));
       case false:
         break;
     }
@@ -2848,8 +2849,8 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
                                 const ColoredBox(color: Color(0x1FFFFFFF))
                               else if (thumb != null &&
                                   _coverExists.lookup(thumb)!)
-                                Image.file(
-                                  File(thumb),
+                                Image(
+                                  image: resizedFileImage(File(thumb)),
                                   fit: BoxFit.cover,
                                   // BUG-2496：坏缩略图解码失败退回底色块，不当致命错误。
                                   errorBuilder: (_, Object error, __) {
