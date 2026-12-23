@@ -158,6 +158,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'store directory path',
   'lib/src/media/metadata/book_art_store.dart#BookArtStore._records':
       'persistent book key',
+  'lib/src/media/music/metadata/music_video_auto_match.dart#MusicVideoAutoMatcher._finished':
+      'track directory path',
   'lib/src/media/music/music_library_data.dart#MusicLibrarySnapshot._deviceTracksByArtist':
       'artist uid derived from the artist name (same on every device)',
   'lib/src/media/music/music_library_data.dart#MusicLibrarySnapshot._trackByUid':
