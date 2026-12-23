@@ -66,6 +66,7 @@
 #include "../types/server_trust_challenge.h"
 #include "../types/web_resource_error.h"
 #include "../types/web_resource_request.h"
+#include "../types/web_resource_response.h"
 #include "../types/web_view_transport.h"
 #include "../credential_database.h"
 #include "../flutter_inappwebview_linux_plugin_private.h"
@@ -4019,6 +4020,43 @@ gboolean InAppWebView::OnDecidePolicy(WebKitWebView* web_view, WebKitPolicyDecis
     gint64 contentLength = webkit_uri_response_get_content_length(response);
     guint statusCode = webkit_uri_response_get_status_code(response);
     
+    // Fushi: HTTP errors are reported here, before the decision, for the main
+    // frame and subframes alike -- same point and same rule as the Apple
+    // implementation. WebKit then loads the error body and load-changed still
+    // reaches FINISHED, so onLoadStop follows as on the other platforms.
+    if (statusCode >= 400 && self->channel_delegate_) {
+      WebKitURIRequest* error_request = webkit_response_policy_decision_get_request(response_decision);
+      const gchar* method = webkit_uri_request_get_http_method(error_request);
+      const gchar* reason = soup_status_get_phrase(statusCode);
+
+      std::map<std::string, std::string> headers;
+      SoupMessageHeaders* response_headers = webkit_uri_response_get_http_headers(response);
+      if (response_headers != nullptr) {
+        soup_message_headers_foreach(
+            response_headers,
+            [](const char* name, const char* value, gpointer data) {
+              auto* out = static_cast<std::map<std::string, std::string>*>(data);
+              std::string& entry = (*out)[name];
+              entry += entry.empty() ? value : std::string(", ") + value;
+            },
+            &headers);
+      }
+
+      self->channel_delegate_->onReceivedHttpError(
+          std::make_shared<WebResourceRequest>(
+              uri != nullptr ? std::optional<std::string>(uri) : std::nullopt,
+              method != nullptr ? std::optional<std::string>(method) : std::nullopt,
+              std::nullopt,  // headers
+              std::optional<bool>(is_main_frame != FALSE)),
+          std::make_shared<WebResourceResponse>(
+              mimeType != nullptr ? std::optional<std::string>(mimeType) : std::nullopt,
+              std::nullopt,  // contentEncoding: WebKit does not expose it
+              std::optional<int64_t>(statusCode),
+              reason != nullptr ? std::optional<std::string>(reason) : std::nullopt,
+              std::make_optional(std::move(headers)),
+              std::nullopt));
+    }
+
     // If channel_delegate exists and settings permit, send onNavigationResponse event
     if (self->channel_delegate_ && self->settings_ && self->settings_->useOnNavigationResponse) {
       // Keep decision alive for async callback
