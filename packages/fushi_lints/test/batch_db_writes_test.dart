@@ -92,23 +92,23 @@ import 'package:fushi_core/fushi_core.dart';
 
 Future<void> f(FushiDatabase db, List<int> collections) async {
   for (final int id in collections) {
-    await db.addToCollection(id, 'k');
+    await db.addAllToCollection(id, <String>['k']);
   }
 }
 ''';
         final String path = BatchDbWrites.ledger.allowances
-            .firstWhere((a) => a.kind == 'addToCollection')
+            .firstWhere((a) => a.kind == 'addAllToCollection' && a.count == 1)
             .path
             .substring('packages/fushi_engine/'.length);
         await t.assertNoDiagnosticsInFile(t.writePackageFile(path, once));
         final String other = t.writePackageFile('lib/media/other.dart', once);
         await t.assertDiagnosticsInFile(other, <ExpectedDiagnostic>[
-          t.lintAt(once, 'addToCollection'),
+          t.lintAt(once, 'addAllToCollection'),
         ]);
       },
       'allowance_unused_isStale': (BatchDbWritesInEngineTest t) async {
         final String path = BatchDbWrites.ledger.allowances
-            .firstWhere((a) => a.kind == 'addToCollection')
+            .firstWhere((a) => a.kind == 'addAllToCollection' && a.count == 1)
             .path
             .substring('packages/fushi_engine/'.length);
         await t.assertDiagnosticsInFile(
