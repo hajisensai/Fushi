@@ -235,7 +235,14 @@ class MangaImporter {
   /// 抽成公开函数是因为「导入一本新漫画」与「把已在库的书就地转成漫画」
   /// （`book_format_rebuild.dart`）用的是同一批页图事实：两处各写一遍枚举/解码，
   /// 排序或宽高口径一旦漂开，转化产出的 `manga.json` 就与导入产出的不是同一种东西。
-  static Future<MokuroPayload> payloadFromImageFolder(Directory root) async {
+  ///
+  /// [originals]：[root] 里的页图（相对路径）→ 它刚刚拷自的原件，尺寸从原件量。内容相同，
+  /// 但刚写出来的文件头一次打开要等系统的实时防护扫描（Windows 上两千页约 8 秒，量原件
+  /// 不到 1 秒）。
+  static Future<MokuroPayload> payloadFromImageFolder(
+    Directory root, {
+    Map<String, File> originals = const <String, File>{},
+  }) async {
     if (!root.existsSync()) {
       throw MangaImportException('Manga image folder not found: ${root.path}');
     }
@@ -248,7 +255,10 @@ class MangaImporter {
       pages.add(
         MokuroImage(
           url: page.relativeUrl,
-          size: await pageSizeOfFile(page.file, page.relativeUrl),
+          size: await pageSizeOfFile(
+            originals[page.relativeUrl] ?? page.file,
+            page.relativeUrl,
+          ),
           blocks: const <MokuroBlock>[],
         ),
       );

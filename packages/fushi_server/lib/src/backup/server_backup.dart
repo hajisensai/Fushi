@@ -250,11 +250,10 @@ Future<File> createServerBackup({
       '${_dataPrefix}support/$fushiDatabaseFileName': snapshot.path,
       if (hasSrs)
         '${_dataPrefix}support/$kSrsGen4DatabaseFileName': srsSnapshot.path,
-      for (final MapEntry<String, String> e in _dataFiles(
-        paths,
+      ...await _dataFilesInBackground(
+        dataDir,
         includeDocuments: includeDocuments,
-      ).entries)
-        e.key: e.value,
+      ),
     };
     final bool hasConfig = configFile != null && configFile.existsSync();
     if (hasConfig) entries[_configEntry] = configFile.path;
@@ -430,6 +429,15 @@ List<Directory> _documentsStateDirectories(ServerPaths paths) => <Directory>[
   paths.area(EngineStorageArea.manualTorrents),
   paths.torrentResume.parent,
 ];
+
+/// [_dataFiles] 放进后台 isolate：serve 在跑时自动备份也走这里，整棵数据目录的遍历随文件数
+/// 增长，不能占着应答请求的 isolate（空间估算与指纹同理，各自已在后台数）。
+Future<Map<String, String>> _dataFilesInBackground(
+  String dataDir, {
+  required bool includeDocuments,
+}) => runIsolateWithRoots(
+  () => _dataFiles(ServerPaths(dataDir), includeDocuments: includeDocuments),
+);
 
 /// 数据目录里要进包的文件：zip 条目名 → 源路径。
 Map<String, String> _dataFiles(

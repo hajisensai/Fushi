@@ -392,8 +392,13 @@ abstract final class MangaArchiveImporter {
   ///
   /// 与 [isPureImageEpub] 同理公开：导入压缩包与「就地把书转成漫画」必须产出同一
   /// 批页、同一种排序，否则同一本书从两条路进来页序不同。
-  static Future<void> copyEpubPages(EpubBook book, Directory staging) =>
-      _copyEpubPages(book, staging);
+  ///
+  /// 返回 铺出的文件名 → 它所拷自的书内原件，交给
+  /// [MangaImporter.payloadFromImageFolder] 量尺寸。
+  static Future<Map<String, File>> copyEpubPages(
+    EpubBook book,
+    Directory staging,
+  ) => _copyEpubPages(book, staging);
 
   /// [epubProbeDir]：`.epub` 定性探测的解压落点，见 [imageEpubRejection]。
   static bool looksLikeImageArchive(
@@ -1278,16 +1283,19 @@ abstract final class MangaArchiveImporter {
   }
 
   /// [moveFromExtraction]：[book] 的解压树归调用方独占、用完即删时为 true，页图从
-  /// 解压树直接**挪**进 [staging]（同卷一次 rename，manga-23），不再读进内存再写一
-  /// 遍；同一张图被多页引用时第二次起从已挪到的位置拷。公开的 [copyEpubPages] 用于
-  /// 就地转化在库的书，解压树是书本身，只能拷。
-  static Future<void> _copyEpubPages(
+  /// 解压树直接**挪**进 [staging]（同卷一次 rename，manga-23）；同一张图被多页引用时
+  /// 第二次起从已挪到的位置拷。公开的 [copyEpubPages] 用于就地转化在库的书，解压树是
+  /// 书本身，只能拷——由系统按文件拷，不把页图读进内存再逐页落盘等刷盘。
+  ///
+  /// 返回 铺出的文件名 → 拷贝来源（挪走的没有原件，不在里面）。
+  static Future<Map<String, File>> _copyEpubPages(
     EpubBook book,
     Directory staging, {
     bool moveFromExtraction = false,
   }) async {
     int page = 0;
     final Map<String, File> moved = <String, File>{};
+    final Map<String, File> originals = <String, File>{};
     for (int index = 0; index < book.chapters.length; index++) {
       final EpubChapter chapter = book.chapters[index];
       if (!chapter.linear || chapter.isNav) continue;
@@ -1300,54 +1308,37 @@ abstract final class MangaArchiveImporter {
             'page_${page.toString().padLeft(6, '0')}$extension',
           ),
         );
-        if (moveFromExtraction &&
-            await _moveEpubResource(book, href, output, moved)) {
-          page += 1;
-          continue;
-        }
-        // [resolveImageHref] 已把 src 里的转义解过一次（BUG-6206），这里不再按
-        // 「原样 / 再解一次」两个候选找：文件名真含字面 `%20` 时再解就指向别的文件。
-        final Uint8List? bytes = book.readResource(href);
-        if (bytes == null) {
+        final String? path = _epubPagePath(book, href);
+        final String key = path == null ? '' : p.canonicalize(path);
+        final File? source = path == null ? null : moved[key] ?? File(path);
+        if (source == null || !source.existsSync()) {
           throw MangaImportException('EPUB manga page not found: $href');
         }
-        await output.writeAsBytes(bytes, flush: true);
+        if (moveFromExtraction && !moved.containsKey(key)) {
+          await MangaImporter.movePageFile(source, output);
+          moved[key] = output;
+        } else {
+          await source.copy(output.path);
+          originals[p.basename(output.path)] = source;
+        }
         page += 1;
       }
     }
     if (page == 0) {
       throw const MangaImportException('EPUB manga has no spine images');
     }
+    return originals;
   }
 
-  /// 把 [href] 指向的解压树文件挪到 [output]（[moved]：已挪走的源 → 新位置）。找不到
-  /// 对应的盘上文件时返回 false，由调用方走读字节的老路（报「page not found」）。
-  /// 查找口径与 [EpubBook.readResource] 一致：[href] 是 [resolveImageHref] 给出的已解码
-  /// 路径，原样查、不再解码（BUG-6206）。
-  static Future<bool> _moveEpubResource(
-    EpubBook book,
-    String href,
-    File output,
-    Map<String, File> moved,
-  ) async {
+  /// [href] 指向的解压树文件路径（不看存不存在）；越出解压根的引用为 null。查找口径与
+  /// [EpubBook.readResource] 一致：[href] 是 [resolveImageHref] 给出的已解码路径，原样查、
+  /// 不再按「再解一次」找（BUG-6206：文件名真含字面 `%20` 时再解就指向别的文件）。
+  static String? _epubPagePath(EpubBook book, String href) {
     final String normalized = normalizeHref(href);
     // 资源表的路径由解析器做过根内校验；表外的回退走 [EpubBook.rootFilePath]，
-    // `../别的书/page.jpg` 这类越出解压根的引用得 null，不挪（挪是破坏性的）。
-    final String? path =
-        book.resources[normalized]?.filePath ??
+    // `../别的书/page.jpg` 这类越出解压根的引用得 null（挪是破坏性的）。
+    return book.resources[normalized]?.filePath ??
         book.rootFilePath(normalized)?.path;
-    if (path == null) return false;
-    final String key = p.canonicalize(path);
-    final File? earlier = moved[key];
-    if (earlier != null) {
-      await earlier.copy(output.path);
-      return true;
-    }
-    final File source = File(path);
-    if (!source.existsSync()) return false;
-    await MangaImporter.movePageFile(source, output);
-    moved[key] = output;
-    return true;
   }
 
   /// 以文件流打开 zip：只读中央目录，条目内容在首次访问 `.content` 时才按需

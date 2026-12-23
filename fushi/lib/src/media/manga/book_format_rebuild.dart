@@ -94,10 +94,22 @@ abstract final class BookFormatRebuild {
   ///
   /// 纯 IO，不做任何判断——「能不能转」全部交给 `book_format_convert.dart` 的纯
   /// 函数，这样判据只有一份、且能不碰磁盘地单测。
-  static BookConvertProbe probeSource(EpubBookRow row) {
-    // 「主产物在哪」只有 [bookMainFilePath] 一份真相源；这里只探测它存不存在。
-    final String source = bookMainFilePath(row);
-    switch (BookFormat.parseOrEpub(row.format)) {
+  ///
+  /// 整段在后台 isolate 里跑：要解析 OPF、逐章扫一遍正文判是不是纯图，两千页的书是
+  /// 大几百毫秒。
+  static Future<BookConvertProbe> probeSource(EpubBookRow row) =>
+      computeWithRoots(_probeBookSource, (
+        // 「主产物在哪」只有 [bookMainFilePath] 一份真相源；这里只探测它存不存在。
+        source: bookMainFilePath(row),
+        format: BookFormat.parseOrEpub(row.format),
+        extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
+      ), debugName: 'book-convert-probe');
+
+  static BookConvertProbe _probeBookSource(
+    ({String source, BookFormat format, String extractDir}) book,
+  ) {
+    final String source = book.source;
+    switch (book.format) {
       case BookFormat.pdf:
         return BookConvertProbe(
           probe: BookSourceProbe(
@@ -108,12 +120,12 @@ abstract final class BookFormatRebuild {
           sourcePath: source,
         );
       case BookFormat.epub:
-        final EpubBook? book = tryParseExtractedBook(source);
+        final EpubBook? parsed = tryParseExtractedBook(source);
         return BookConvertProbe(
           probe: BookSourceProbe(
-            sourceExists: book != null,
+            sourceExists: parsed != null,
             sourceIsImageArchive:
-                book != null && MangaArchiveImporter.isPureImageEpub(book),
+                parsed != null && MangaArchiveImporter.isPureImageEpub(parsed),
           ),
           sourcePath: source,
         );
@@ -122,9 +134,7 @@ abstract final class BookFormatRebuild {
           probe: BookSourceProbe(
             sourceExists: File(source).existsSync(),
             sourceIsImageArchive: false,
-            recoverableOriginalPath: recoverableBookSource(
-              rootRegistry.localPathOrEmpty(row.extractDir),
-            ),
+            recoverableOriginalPath: recoverableBookSource(book.extractDir),
           ),
           sourcePath: source,
         );
@@ -135,11 +145,11 @@ abstract final class BookFormatRebuild {
   ///
   /// UI 在**点击时**调它（而不是在建菜单时）：探测要解析 OPF，放进 build 会把
   /// 书架每次重绘都拖进磁盘 IO；而且被挡住时给一句具体原因，比灰掉一个按钮有用。
-  static BookConvertVerdict resolveVerdict({
+  static Future<BookConvertVerdict> resolveVerdict({
     required EpubBookRow row,
     required BookFormatTarget target,
-  }) {
-    final BookConvertProbe probed = probeSource(row);
+  }) async {
+    final BookConvertProbe probed = await probeSource(row);
     final BookFormat format = BookFormat.parseOrEpub(row.format);
     switch (target) {
       case BookFormatTarget.manga:
@@ -167,7 +177,10 @@ abstract final class BookFormatRebuild {
     required BookFormatTarget target,
     void Function(int done, int total)? onProgress,
   }) async {
-    final BookConvertVerdict verdict = resolveVerdict(row: row, target: target);
+    final BookConvertVerdict verdict = await resolveVerdict(
+      row: row,
+      target: target,
+    );
     final BookConvertBlocker? blocker = verdict.blocker;
     if (blocker != null) throw BookConvertBlockedException(blocker);
     final String source = verdict.sourcePath!;
@@ -269,45 +282,73 @@ abstract final class BookFormatRebuild {
     try {
       switch (sourceFormat) {
         case BookFormat.pdf:
+          // PDFium 有自己的 worker、编码另在后台 isolate，编排留在这里。
           final PdfPageStager stager = debugPdfPageStager ?? _rasterizePdfPages;
           await stager(sourcePath, staging, onProgress);
         case BookFormat.epub:
-          // 解压树就是页图来源；沿 spine 顺序铺成 `page_%06d.<ext>`，与压缩包导入
-          // 走的是同一个函数（页序必须同口径）。
-          final EpubBook? book = tryParseExtractedBook(sourcePath);
-          if (book == null) {
-            throw const MangaImportException(
-              'Extracted EPUB could not be parsed',
-            );
-          }
-          await MangaArchiveImporter.copyEpubPages(book, staging);
+          break;
         case BookFormat.manga:
           throw const MangaImportException('Already a manga');
       }
-
-      final MokuroPayload payload = await MangaImporter.payloadFromImageFolder(
-        staging,
-      );
-      final List<String> destRels = MangaImporter.planMangaDestRels(
-        srcDir: staging,
-        payload: payload,
-      );
-      _refuseIfWouldClobberBookFiles(bookDir: bookDir, destRels: destRels);
       // `return await`（不是 `return`）：在 async 函数里裸 `return future` 会让
       // finally 在 future 完成**之前**就跑，暂存目录被删在拷图中途，第二页起
       // PathNotFoundException。
-      return await MangaImporter.copyMangaArtifacts(
-        srcDir: staging,
-        payload: payload,
-        destRels: destRels,
-        bookDir: bookDir,
-        onProgress: onProgress,
-        // 暂存目录是本函数自己建、finally 里删掉的：页图直接移进书目录。
-        pageSource: MangaPageSource.disposable,
+      return await runIsolateJobWithRoots(
+        _assembleMangaArtifacts,
+        (
+          extractedEpub: sourceFormat == BookFormat.epub ? sourcePath : null,
+          staging: staging.path,
+          bookDir: bookDir,
+        ),
+        onProgress: onProgress == null
+            ? null
+            : (Object? progress) {
+                final (int done, int total) = progress! as (int, int);
+                onProgress(done, total);
+              },
+        debugName: 'book-to-manga',
       );
     } finally {
       await deleteWriteResidue(staging, WriteResidueKind.staging);
     }
+  }
+
+  /// 暂存页图 → 书目录里的漫画产物，整段在后台 isolate 里跑：解析解压树、铺页图、逐页量
+  /// 尺寸、按页同步探目标文件、整份编码 `manga.json`，每一步都随页数增长。
+  /// `extractedEpub` 非 null 时先把那棵解压树的页图铺进暂存目录。
+  static Future<({int pageCount, String coverRel})> _assembleMangaArtifacts(
+    ({String? extractedEpub, String staging, String bookDir}) job,
+    void Function(Object? progress) emit,
+  ) async {
+    final Directory staging = Directory(job.staging);
+    Map<String, File> originals = const <String, File>{};
+    if (job.extractedEpub case final String extractDir) {
+      // 解压树就是页图来源；沿 spine 顺序铺成 `page_%06d.<ext>`，与压缩包导入
+      // 走的是同一个函数（页序必须同口径）。
+      final EpubBook? book = tryParseExtractedBook(extractDir);
+      if (book == null) {
+        throw const MangaImportException('Extracted EPUB could not be parsed');
+      }
+      originals = await MangaArchiveImporter.copyEpubPages(book, staging);
+    }
+    final MokuroPayload payload = await MangaImporter.payloadFromImageFolder(
+      staging,
+      originals: originals,
+    );
+    final List<String> destRels = MangaImporter.planMangaDestRels(
+      srcDir: staging,
+      payload: payload,
+    );
+    _refuseIfWouldClobberBookFiles(bookDir: job.bookDir, destRels: destRels);
+    return MangaImporter.copyMangaArtifacts(
+      srcDir: staging,
+      payload: payload,
+      destRels: destRels,
+      bookDir: job.bookDir,
+      onProgress: (int done, int total) => emit((done, total)),
+      // 暂存目录是调用方自己建、finally 里删掉的：页图直接移进书目录。
+      pageSource: MangaPageSource.disposable,
+    );
   }
 
   /// 漫画产物落在 `<bookDir>/images/`，而 EPUB 的解压树也住在同一个书目录里。若某本
