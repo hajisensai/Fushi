@@ -398,7 +398,7 @@ void main() {
       expect(await p.exitCode, 5);
     });
 
-    // BUG-6374: Windows cancels what a thread left pending when it exits; the
+    // BUG-6376: Windows cancels what a thread left pending when it exits; the
     // threads an isolate runs on come and go. A child silent for minutes lost
     // the read waiting for it, its stream looked finished, and its next write
     // failed: tool/native_libs.ps1 exited 1 after every long Rust link. Its
