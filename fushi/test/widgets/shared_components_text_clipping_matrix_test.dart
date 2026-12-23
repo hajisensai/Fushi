@@ -37,6 +37,7 @@ const String _kRussianLong = 'Восстановить настройки по �
 
 ThemeData _buildMatrixTheme({
   required bool apple,
+  bool eink = false,
   TargetPlatform platform = TargetPlatform.android,
   VisualDensity visualDensity = VisualDensity.standard,
   Locale? locale,
@@ -57,6 +58,7 @@ ThemeData _buildMatrixTheme({
     textTheme: FushiTypeScale.buildTextTheme(seed),
     glass: FushiGlassMaterial.off,
     glassDesign: apple,
+    eink: eink,
   ).copyWith(platform: platform, visualDensity: visualDensity);
 }
 
@@ -64,6 +66,7 @@ Future<void> _pumpMatrix(
   WidgetTester tester, {
   required Widget child,
   required bool apple,
+  bool eink = false,
   Size surfaceSize = const Size(900, 700),
   TargetPlatform platform = TargetPlatform.android,
   VisualDensity visualDensity = VisualDensity.standard,
@@ -78,6 +81,7 @@ Future<void> _pumpMatrix(
     MaterialApp(
       theme: _buildMatrixTheme(
         apple: apple,
+        eink: eink,
         platform: platform,
         visualDensity: visualDensity,
         locale: locale,
@@ -484,10 +488,12 @@ void main() {
           },
         );
 
-        testWidgets(
-          '${apple ? 'Apple' : 'MD3'} FushiCompactSearchRow at ${scale}x: '
-          'grows cleanly',
-          (WidgetTester tester) async {
+        // 默认外观与 Apple 共用搜索胶囊，M3E 填充行只剩墨水屏（2026-12-24 拍板）。
+        for (final bool eink in <bool>[false, if (!apple) true])
+          testWidgets('${apple ? 'Apple' : (eink ? 'M3E e-ink' : 'Fushi')} '
+              'FushiCompactSearchRow at ${scale}x: grows cleanly', (
+            WidgetTester tester,
+          ) async {
             final TextEditingController controller = TextEditingController(
               text: _kCjkSample,
             );
@@ -498,6 +504,7 @@ void main() {
             await _pumpMatrix(
               tester,
               apple: apple,
+              eink: eink,
               textScale: scale,
               child: SizedBox(
                 width: 360,
@@ -515,11 +522,22 @@ void main() {
             final Rect rowRect = tester.getRect(
               find.byType(FushiCompactSearchRow),
             );
-            if (!apple && scale >= 2.0) {
+            if (eink && scale >= 2.0) {
               expect(rowRect.height, greaterThan(44));
             }
-          },
-        );
+            // 正文整行都在搜索框里：不靠压行高、不被上下裁掉。
+            final RenderEditable editable = tester
+                .state<EditableTextState>(find.byType(EditableText))
+                .renderEditable;
+            final Rect text =
+                editable.localToGlobal(Offset.zero) & editable.size;
+            expect(
+              text.height,
+              greaterThanOrEqualTo(editable.preferredLineHeight - 0.5),
+            );
+            expect(text.top, greaterThanOrEqualTo(rowRect.top));
+            expect(text.bottom, lessThanOrEqualTo(rowRect.bottom));
+          });
       }
     }
   });
@@ -530,9 +548,11 @@ void main() {
       text: 'gypjqy $_kVietnameseSample',
     );
     addTearDown(controller.dispose);
+    // M3 填充框只剩墨水屏（2026-12-24 拍板：默认外观用自绘实色件）。
     await _pumpMatrix(
       tester,
       apple: false,
+      eink: true,
       platform: TargetPlatform.windows,
       visualDensity: VisualDensity.compact,
       child: SizedBox(

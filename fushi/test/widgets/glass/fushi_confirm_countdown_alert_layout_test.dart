@@ -59,10 +59,10 @@ void main() {
       )
       .first;
 
-  // 测试字体每个字一个 em 宽：'OK (3)' 一半宽里放不下（竖排），'O (3)' 放得下（并排）。
+  // 测试字体每个字一个 em 宽：'Done (3)' 一半宽里放不下（竖排），'OK (3)' 放得下（并排）。
   for (final (String confirm, bool stacked) in const <(String, bool)>[
-    ('O', false),
-    ('OK', true),
+    ('OK', false),
+    ('Done', true),
   ]) {
     for (final bool destructive in <bool>[false, true]) {
       testWidgets(
@@ -106,7 +106,7 @@ void main() {
           expect(countdown, findsOneWidget);
           await tester.pump(const Duration(seconds: 3));
           expect(find.text(confirm), findsOneWidget);
-          // 标签变短后 'OK' 一半宽里放得下了，排布仍不变：键不能在手指底下移位。
+          // 标签变短后 'Done' 一半宽里放得下了，排布仍不变：键不能在手指底下移位。
           expect(tester.getRect(actionOf(confirm)), b);
           expect(tester.getRect(actionOf('NO')), a);
           await tester.tapAt(b.center);

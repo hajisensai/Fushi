@@ -31,6 +31,7 @@ void main() {
                     child: HomeWidgetFrame(
                       title: 'Review',
                       icon: Icons.repeat,
+                      dense: false,
                       tinted: tinted,
                       child: const Text('body'),
                     ),

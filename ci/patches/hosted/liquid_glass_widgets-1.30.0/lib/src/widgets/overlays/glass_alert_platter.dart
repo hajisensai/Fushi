@@ -842,13 +842,12 @@ class _GlassAlertPlatterButtonState extends State<_GlassAlertPlatterButton> {
       foregroundColor: action.foregroundColor,
     );
 
-    // One line, as native, except at accessibility sizes where native wraps the
-    // title and grows the button rather than truncating it.
-    final wraps = _isInAccessibilityMode(context);
+    // Fushi: always wraps and grows instead of truncating. Side-by-side buttons
+    // only exist when both labels fit on one line, so this affects a full-width
+    // button whose label is longer than the platter.
+    final accessibility = _isInAccessibilityMode(context);
     final label = Text(
       action.label,
-      maxLines: wraps ? null : 1,
-      overflow: wraps ? null : TextOverflow.ellipsis,
       textAlign: TextAlign.center,
       style: widget.textStyle.copyWith(color: textColor),
     );
@@ -870,7 +869,7 @@ class _GlassAlertPlatterButtonState extends State<_GlassAlertPlatterButton> {
     // continuous corners (measured on iOS 27.0 at AX-XXXL) instead of
     // ballooning into an oval. A caller's shape is kept at every text size.
     final ShapeBorder shape = widget.shape ??
-        (wraps
+        (accessibility
             ? const RoundedSuperellipseBorder(
                 borderRadius: BorderRadius.all(Radius.circular(32)),
               )

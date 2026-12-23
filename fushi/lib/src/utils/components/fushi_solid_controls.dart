@@ -337,6 +337,8 @@ class FushiSolidSliderState extends State<FushiSolidSlider>
   /// 滑块中心上一帧的位置与低通后的速度（像素 / 秒）。
   double? _lastX;
   double _speed = 0;
+
+  /// 滑块能走的长度，按下 / 拖动时取自控件此刻的宽。
   double _travel = 0;
   double? _dragValue;
 
@@ -432,19 +434,21 @@ class FushiSolidSliderState extends State<FushiSolidSlider>
     widget.onChangeEnd(next);
   }
 
+  void _measure() =>
+      _travel = math.max(0, context.size!.width - widget.thumbRadius * 2);
+
   void _start(DragStartDetails _) {
+    _measure();
     _setPressed(true);
     // 外层在这个回调里把值跳到指针下。
     widget.onChangeStart(widget.value);
   }
 
-  void _update(DragUpdateDetails details, double width) {
-    final double usable = width - widget.thumbRadius * 2;
-    if (usable <= 0) return;
-    double t = ((details.localPosition.dx - widget.thumbRadius) / usable).clamp(
-      0.0,
-      1.0,
-    );
+  void _update(DragUpdateDetails details) {
+    _measure();
+    if (_travel <= 0) return;
+    double t = ((details.localPosition.dx - widget.thumbRadius) / _travel)
+        .clamp(0.0, 1.0);
     if (Directionality.of(context) == TextDirection.rtl) t = 1 - t;
     final double next = _snap(widget.min + t * _range);
     if (next == (_dragValue ?? widget.value)) return;
@@ -487,42 +491,34 @@ class FushiSolidSliderState extends State<FushiSolidSlider>
         semanticOnDecrease: _enabled ? () => _adjust(-1) : null,
         onKeyboardIncrease: _enabled ? () => _adjust(1) : null,
         onKeyboardDecrease: _enabled ? () => _adjust(-1) : null,
-        child: LayoutBuilder(
-          builder: (BuildContext context, BoxConstraints constraints) {
-            final double width = constraints.maxWidth;
-            _travel = math.max(0, width - widget.thumbRadius * 2);
-            return GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              excludeFromSemantics: true,
-              onHorizontalDragStart: _enabled ? _start : null,
-              onHorizontalDragUpdate: _enabled
-                  ? (DragUpdateDetails d) => _update(d, width)
-                  : null,
-              onHorizontalDragEnd: _enabled ? (_) => _end() : null,
-              // 系统打断拖动（来电、手势被收走）也要收尾，否则滑块停在放大态。
-              onHorizontalDragCancel: _enabled ? _cancel : null,
-              child: SizedBox(
-                width: width,
-                height: height,
-                child: RepaintBoundary(
-                  child: CustomPaint(
-                    painter: _SolidSliderPainter(
-                      fraction: _fraction,
-                      rtl: Directionality.of(context) == TextDirection.rtl,
-                      active: widget.activeColor,
-                      inactive: widget.inactiveColor,
-                      thumb: widget.thumbColor,
-                      shadow: cs.shadow,
-                      thumbRadius: widget.thumbRadius,
-                      trackHeight: widget.trackHeight,
-                      motion: () => (lift: _lift, stretch: _stretch),
-                      frame: _frame,
-                    ),
-                  ),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          excludeFromSemantics: true,
+          onHorizontalDragStart: _enabled ? _start : null,
+          onHorizontalDragUpdate: _enabled ? _update : null,
+          onHorizontalDragEnd: _enabled ? (_) => _end() : null,
+          // 系统打断拖动（来电、手势被收走）也要收尾，否则滑块停在放大态。
+          onHorizontalDragCancel: _enabled ? _cancel : null,
+          child: SizedBox(
+            width: double.infinity,
+            height: height,
+            child: RepaintBoundary(
+              child: CustomPaint(
+                painter: _SolidSliderPainter(
+                  fraction: _fraction,
+                  rtl: Directionality.of(context) == TextDirection.rtl,
+                  active: widget.activeColor,
+                  inactive: widget.inactiveColor,
+                  thumb: widget.thumbColor,
+                  shadow: cs.shadow,
+                  thumbRadius: widget.thumbRadius,
+                  trackHeight: widget.trackHeight,
+                  motion: () => (lift: _lift, stretch: _stretch),
+                  frame: _frame,
                 ),
               ),
-            );
-          },
+            ),
+          ),
         ),
       ),
     );

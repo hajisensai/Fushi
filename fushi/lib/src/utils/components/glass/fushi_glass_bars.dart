@@ -15,6 +15,7 @@ import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
 import 'package:fushi/src/utils/components/fushi_floating_page_chrome.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiShellHeaderActions, fushiHeaderTitleFloor;
+import 'package:fushi/src/utils/components/fushi_intrinsic_size.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
     show
@@ -2443,16 +2444,27 @@ class _FushiGlassTabBarState extends State<_FushiGlassTabBar>
       unselectedStyle: unselectedStyle,
     );
     final Widget track = fill && content != null
-        ? LayoutBuilder(
-            builder: (BuildContext context, BoxConstraints constraints) =>
-                control(
-                  fushiSegmentWidths(
-                    content: content,
-                    extra: List<double>.filled(content.length, extra),
-                    available: constraints.maxWidth - 2 * _trackPadding,
-                    fill: true,
+        // 对话框正文问固有宽：按各段内容宽答，不问进 LayoutBuilder。放不下时可以
+        // 横向滚动，最小宽给一段就够。
+        ? FushiIntrinsicSize(
+            width:
+                content.fold<double>(0, (double a, double b) => a + b) +
+                content.length * extra +
+                2 * _trackPadding,
+            minWidth: content.reduce(math.max) + 2 * _trackPadding,
+            height: height,
+            fillsBoundedWidth: true,
+            child: LayoutBuilder(
+              builder: (BuildContext context, BoxConstraints constraints) =>
+                  control(
+                    fushiSegmentWidths(
+                      content: content,
+                      extra: List<double>.filled(content.length, extra),
+                      available: constraints.maxWidth - 2 * _trackPadding,
+                      fill: true,
+                    ),
                   ),
-                ),
+            ),
           )
         : control(content);
     // 左右各 8 = 轨道离边 6 + 轨道内边距 2（`LibrarySectionTabs` 按 16 扣除）。

@@ -233,7 +233,7 @@ void main() {
             )
             .first,
       );
-      final Rect cancel = capsule('Cancel');
+      final Rect cancel = capsule('No');
       final Rect ok = capsule('OK');
       expect(cancel.top, ok.top);
       expect(cancel.width, moreOrLessEquals(ok.width, epsilon: 0.5));
