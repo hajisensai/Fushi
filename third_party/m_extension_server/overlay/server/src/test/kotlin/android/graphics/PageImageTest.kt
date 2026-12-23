@@ -12,7 +12,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
-/** What extensions do to page images: cut, reorder, combine, recolour and encode them (BUG-6373). */
+/** What extensions do to page images: cut, reorder, combine, recolour and encode them (BUG-6388). */
 class PageImageTest {
     private val red = 0xFFFF0000.toInt()
     private val green = 0xFF00FF00.toInt()

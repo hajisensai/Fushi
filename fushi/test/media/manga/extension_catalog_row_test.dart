@@ -99,7 +99,7 @@ void main() {
     expect(first.left, greaterThan(second.right));
   });
 
-  // BUG-6374：第二遍布局曾把卡片钉成紧约束，卡片成了布局边界——装扩展时进度条
+  // BUG-6389：第二遍布局曾把卡片钉成紧约束，卡片成了布局边界——装扩展时进度条
   // 展开，新高度传不到行，行高停在旧值，卡片内容溢出。逐帧看：弹簧展开的每一帧
   // 都不许溢出，收起后行高要回到原样。
   for (final TargetPlatform platform in <TargetPlatform>[

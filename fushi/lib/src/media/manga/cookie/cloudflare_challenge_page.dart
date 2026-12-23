@@ -25,7 +25,7 @@ const String kCloudflarePassedScript =
 /// （[MangaCookieJar.recordBrowserVerification]），之后对该站的请求由各运行时改用这个
 /// UA（[MangaCookieJar.userAgentFor]）。
 ///
-/// 不能反过来让 WebView 冒充被拦请求的 UA（BUG-6371）：Linux 的 WPE / Apple 的
+/// 不能反过来让 WebView 冒充被拦请求的 UA（BUG-6386）：Linux 的 WPE / Apple 的
 /// WKWebView 不是 Chromium，冒充 Chrome 时 Cloudflare 每轮都发一条新
 /// `cf_clearance` 却一直不放行，拿到第一条就关页只会带回一条废 cookie。
 ///

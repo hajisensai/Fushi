@@ -149,7 +149,7 @@ void main() {
     expect(jar.clearanceValue, 'freshly-solved');
   });
 
-  // BUG-6371：放行 cookie 只认解题浏览器自己的 UA，两者必须一起落 jar。
+  // BUG-6386：放行 cookie 只认解题浏览器自己的 UA，两者必须一起落 jar。
   testWidgets('放行 cookie 连同浏览器自己的 UA 一起存；读不到 UA 就等下一轮', (
     WidgetTester tester,
   ) async {
@@ -272,7 +272,7 @@ void main() {
     expect(popped(), isTrue);
   });
 
-  // BUG-6371：UA 由唯一的一处决定（同引擎桌面版），两张页面都不自己拼设置。
+  // BUG-6386：UA 由唯一的一处决定（同引擎桌面版），两张页面都不自己拼设置。
   test('验证页与登录页的 WebView 设置只来自 browserSessionWebViewSettings', () {
     for (final String path in <String>[
       'lib/src/media/manga/cookie/cloudflare_challenge_page.dart',

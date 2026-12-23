@@ -8,7 +8,7 @@ import kotlin.test.assertTrue
 /**
  * Page images reach an extension through `android.graphics`: many sites serve shuffled pages and
  * the extension cuts them up and draws them back in order. AndroidCompat covers only part of
- * that package, and the gap shows only when a page is opened (BUG-6373), so every member that
+ * that package, and the gap shows only when a page is opened (BUG-6388), so every member that
  * published extensions reference must exist with a real body.
  *
  * Regenerate the fixture with `tool/mihon/extract_extension_abi_refs.py` (see its header).

@@ -10,7 +10,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** BUG-6371: a clearance only works with the User-Agent of the browser that earned it. */
+/** BUG-6386: a clearance only works with the User-Agent of the browser that earned it. */
 class ClearanceUserAgentInterceptorTest {
     private val userAgents = ClearanceUserAgents()
 

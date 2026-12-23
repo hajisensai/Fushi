@@ -58,7 +58,7 @@ class MangaCookie {
   ///
   /// cookie 与 UA 是**同一份身份**：`cf_clearance` 只认解题时的 UA，而解题时的 UA 又
   /// 必须是浏览器引擎自己的——让 WebKit 冒充 Chrome 去解题，Cloudflare 照样发一条
-  /// `cf_clearance`，但那条是废的，下一个请求立刻再被拦（BUG-6371）。所以 UA 由浏览器
+  /// `cf_clearance`，但那条是废的，下一个请求立刻再被拦（BUG-6386）。所以 UA 由浏览器
   /// 定、跟着 cookie 存，发请求的一方照它发，而不是反过来让浏览器迁就请求方。
   final String? userAgent;
 

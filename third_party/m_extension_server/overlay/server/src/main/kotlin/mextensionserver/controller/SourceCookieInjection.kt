@@ -38,7 +38,7 @@ const val COOKIE_HEADER = "X-Fushi-Cookies"
 
 /**
  * Request header listing the hosts that let the host's browser through without issuing a
- * `cf_clearance` (BUG-6371), as base64(UTF-8 JSON array) of `{host, userAgent}`.
+ * `cf_clearance` (BUG-6386), as base64(UTF-8 JSON array) of `{host, userAgent}`.
  *
  * A clearance carries its User-Agent on the cookie in [COOKIE_HEADER]; here the User-Agent
  * *is* the whole credential, so there is no cookie to carry it.

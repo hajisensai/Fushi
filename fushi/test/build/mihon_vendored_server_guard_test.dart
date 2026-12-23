@@ -60,9 +60,9 @@ const List<String> _overlayOverridesUpstream = <String>[
   'server/src/test/kotlin/mextensionserver/impl/ExtensionInstanceCacheTest.kt',
   // manga-18b：页图代理边收边转，不再整张读进内存才回响应头。
   'server/src/main/kotlin/mextensionserver/controller/ImageProxyHandler.kt',
-  // BUG-6371：站点验证的放行归宿主所有，宿主删掉的旧 cf_clearance 要从这份内存 jar 清掉。
+  // BUG-6386：站点验证的放行归宿主所有，宿主删掉的旧 cf_clearance 要从这份内存 jar 清掉。
   'server/src/main/kotlin/eu/kanade/tachiyomi/network/MemoryCookieJar.kt',
-  // BUG-6373：扩展拼 / 解密页图用的 android.graphics，上游只有一部分。
+  // BUG-6388：扩展拼 / 解密页图用的 android.graphics，上游只有一部分。
   'AndroidCompat/src/main/java/android/graphics/Bitmap.java',
   'AndroidCompat/src/main/java/android/graphics/BitmapFactory.java',
   'AndroidCompat/src/main/java/android/graphics/Canvas.java',
@@ -90,9 +90,9 @@ const List<String> _overlayNewFiles = <String>[
   'server/src/main/kotlin/mextensionserver/impl/HostDetailsMerge.kt',
   'server/src/main/kotlin/mextensionserver/impl/WireEntries.kt',
   'server/src/main/kotlin/mextensionserver/impl/HostReaderImageFormats.kt',
-  // BUG-6371：浏览器过了验证的站，请求改用那个浏览器的 UA。
+  // BUG-6386：浏览器过了验证的站，请求改用那个浏览器的 UA。
   'server/src/main/kotlin/eu/kanade/tachiyomi/network/interceptor/ClearanceUserAgentInterceptor.kt',
-  // BUG-6373：上游没有、运行时落到 android-jar 桩（一构造就抛 "Stub!"）的类。
+  // BUG-6388：上游没有、运行时落到 android-jar 桩（一构造就抛 "Stub!"）的类。
   'AndroidCompat/src/main/java/android/graphics/RectF.java',
   'AndroidCompat/src/main/java/android/graphics/Matrix.java',
   'AndroidCompat/src/main/java/android/graphics/ColorFilter.java',

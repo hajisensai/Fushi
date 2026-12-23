@@ -20,7 +20,7 @@ const val CLOUDFLARE_CLEARANCE_COOKIE = "cf_clearance"
  *
  * Cloudflare only honours a clearance together with the User-Agent it was issued to, and
  * a browser cannot earn a working one while claiming to be another engine (WebKit posing
- * as Chrome is handed a clearance that is refused on the next request, BUG-6371). So the
+ * as Chrome is handed a clearance that is refused on the next request, BUG-6386). So the
  * browser verifies as itself and the requests to that site follow.
  *
  * A site may also let the browser in without issuing a clearance at all, because its rule

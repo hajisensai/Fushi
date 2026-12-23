@@ -165,7 +165,7 @@ void main() {
       'session',
       'member',
     });
-    // BUG-6371：回传请求就是那个浏览器发的，它的 UA 跟着 cookie 走。
+    // BUG-6386：回传请求就是那个浏览器发的，它的 UA 跟着 cookie 走。
     expect(forJar.map((MangaCookie c) => c.userAgent).toSet(), <String>{
       'Browser/1',
     });

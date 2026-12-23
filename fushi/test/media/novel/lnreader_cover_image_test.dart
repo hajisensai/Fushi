@@ -123,7 +123,7 @@ void main() {
       );
       expect(own['cookie'], 'a=b');
       expect(own['User-Agent'], LnReaderFetchBridge.defaultUserAgent);
-      // BUG-6371：放行 cookie 与解题浏览器的 UA 成对发，插件自选的 UA 让位。
+      // BUG-6386：放行 cookie 与解题浏览器的 UA 成对发，插件自选的 UA 让位。
       final Map<String, String> chosen = lnReaderImageHeaders(
         uri: uri,
         pluginHeaders: const <String, String>{'user-agent': 'PluginUA/1'},

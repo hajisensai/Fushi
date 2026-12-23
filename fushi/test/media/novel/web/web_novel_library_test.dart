@@ -680,7 +680,7 @@ void main() {
       article,
       userAgent: 'Page/1',
     );
-    // cookie 来自显示这一页的浏览器，UA 要一起带（BUG-6371）。
+    // cookie 来自显示这一页的浏览器，UA 要一起带（BUG-6386）。
     expect(userAgents, <String?>{'Page/1'});
     expect(content.images, hasLength(1));
     expect(content.images.single.mediaType, 'image/png');

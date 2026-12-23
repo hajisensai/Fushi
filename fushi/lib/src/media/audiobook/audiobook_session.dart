@@ -340,7 +340,7 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
   /// 是否有正在运行的后台听书会话。
   bool get isActive => _controller != null;
 
-  /// 正在装载或正在停掉的书（bookKey → 几个未完的操作，BUG-6374）。[_controller] 只在
+  /// 正在装载或正在停掉的书（bookKey → 几个未完的操作，BUG-6389）。[_controller] 只在
   /// 装载完成之后、停止开始之前非空，而这两头会话都还握着这本书的旧文件与旧 cue：装载要
   /// 几秒，停止要等解码器放掉句柄、把断点按库里的 cue 落盘。
   final Map<String, int> _transitioning = <String, int>{};
@@ -374,7 +374,7 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
   Future<void> releaseAudiobook(String sessionBookKey) =>
       stopIfPlayingAny(<String>[sessionBookKey]);
 
-  /// 登记为同步的播放端口（[syncAudiobookPlayback]，BUG-6374）；[dispose] 时注销。
+  /// 登记为同步的播放端口（[syncAudiobookPlayback]，BUG-6389）；[dispose] 时注销。
   /// 只由进程级会话的宿主（`AudiobookSessionHost`）调。
   void registerAsSyncPlayback() {
     syncAudiobookPlayback = this;

@@ -293,7 +293,7 @@ abstract final class MangaWebViewEnvironment {
 ///
 /// 导出的 cookie 带着这张 WebView 的 UA 走（`MangaCookie.userAgent`），之后宿主对该站的
 /// 请求都照它发，所以 UA 要满足两条：
-/// 1. **不冒充别的引擎**：WebKit 冒充 Chrome 解出来的 `cf_clearance` 是废的（BUG-6371）；
+/// 1. **不冒充别的引擎**：WebKit 冒充 Chrome 解出来的 `cf_clearance` 是废的（BUG-6386）；
 /// 2. 是**桌面版**：源的选择器按桌面页面写，宿主默认发的也是桌面 UA。手机 WebView 的
 ///    默认 UA 带 `Mobile` / `; wv`，导出后按 UA 分版的站会一直回移动版页面。
 ///

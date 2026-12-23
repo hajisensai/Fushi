@@ -242,7 +242,7 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
 
   /// 在宿主的浏览器里解 Cloudflare 挑战，把拿到的整站 cookie 写进 [_cookies]。
   ///
-  /// [userAgent]（sidecar 发出的 UA）在桌面用不上：放行只认解题浏览器自己的 UA，浏览器冒充不了别的引擎（BUG-6371），所以是 sidecar 改用浏览器的。
+  /// [userAgent]（sidecar 发出的 UA）在桌面用不上：放行只认解题浏览器自己的 UA，浏览器冒充不了别的引擎（BUG-6386），所以是 sidecar 改用浏览器的。
   /// 写进的是同一个 jar 实例，下一次调用 [_headersFor] 就会把新 cookie 与 UA 注入
   /// sidecar，不需要重启子进程。
   @override

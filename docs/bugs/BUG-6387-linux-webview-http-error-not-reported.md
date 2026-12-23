@@ -1,5 +1,5 @@
-## BUG-6372 · Linux 内嵌网页不上报 HTTP 错误（4xx / 5xx）
-- **报告**：2026-12-22（修 BUG-6371 时发现）
+## BUG-6387 · Linux 内嵌网页不上报 HTTP 错误（4xx / 5xx）
+- **报告**：2026-12-22（修 BUG-6386 时发现）
 - **真实性**：✅ 真 bug。`packages/flutter_inappwebview_linux/linux/in_app_webview/webview_channel_delegate.cc:1256` 有 `onReceivedHttpError`，Dart 侧接收分支也齐，但原生没有任何调用点：`in_app_webview.cc` 的 `OnDecidePolicy` 已经读到状态码，只交给了 `onNavigationResponse`。后果：
   - 站点验证页（`cloudflare_challenge_page.dart`）靠它把站点自己的 4xx / 5xx 页排除在「放行」之外，Linux 上错误页会被当成放行而关页，源随后仍报原错误。
   - 「浏览」标签页空响应体的 HTTP 错误在 Linux 上不出失败页，只剩一片空白。

@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
 
-/// BUG-6372 守卫：Linux WebView 的事件声明了就得有人发。
+/// BUG-6387 守卫：Linux WebView 的事件声明了就得有人发。
 ///
 /// `WebViewChannelDelegate` 里的事件方法与 Dart 侧的接收分支都齐全、只差原生没有调用点时，
 /// 编译、静态检查和 app 都不会报错，页面只是永远收不到这个事件（`onReceivedHttpError`

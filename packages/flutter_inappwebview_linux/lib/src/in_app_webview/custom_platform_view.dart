@@ -106,7 +106,7 @@ PointerButton _getButton(int value) {
   }
 }
 
-/// Fushi（BUG-6370）：键盘修饰键此刻的状态，按 WPE 的 `wpe_input_modifier` 位
+/// Fushi（BUG-6385）：键盘修饰键此刻的状态，按 WPE 的 `wpe_input_modifier` 位
 /// （Control=1、Shift=2、Alt=4、Meta=8）编码。
 ///
 /// 按键与**每一个**指针事件（鼠标移动 / 按下 / 抬起 / 滚轮，以及触摸）都带上这一值，与 GDK / X11

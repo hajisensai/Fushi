@@ -28,7 +28,7 @@ class SourceCookieInjectionTest {
             "Ii8iLCJzZWN1cmUiOnRydWUsImhvc3RPbmx5Ijp0cnVlLCJleHBpcmVzQXQiOjE3ODkwMDAwMDAwMDB9LHsibmFtZSI6ImNz" +
             "cmYiLCJ2YWx1ZSI6Ing7eSx6IiwiZG9tYWluIjoiYm9va3dhbGtlci5qcCIsInBhdGgiOiIvIiwic2VjdXJlIjpmYWxzZX1d"
 
-    /** Host -> sidecar only: what a browser's clearance looks like (BUG-6371). */
+    /** Host -> sidecar only: what a browser's clearance looks like (BUG-6386). */
     private val hostWire =
         "W3sibmFtZSI6ImNmX2NsZWFyYW5jZSIsInZhbHVlIjoidG9rIiwiZG9tYWluIjoic29yYXJhdy5leGFtcGxlIiwicGF0aCI6" +
             "Ii8iLCJzZWN1cmUiOnRydWUsImV4cGlyZXNBdCI6NDEwMjQ0NDgwMDAwMCwidXNlckFnZW50IjoiTW96aWxsYS81LjAgKFgx" +

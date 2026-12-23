@@ -1,4 +1,4 @@
-// BUG-6372：Linux（WPE WebKit）内嵌网页要像其它平台一样上报 HTTP 错误。
+// BUG-6387：Linux（WPE WebKit）内嵌网页要像其它平台一样上报 HTTP 错误。
 //
 // 不起 AppModel、不出网：本地 HttpServer 出 200 / 404 / 500，断言
 //   ① 主文档 404 → onReceivedHttpError 一次（主框架、状态码、响应头），正文照常加载完；

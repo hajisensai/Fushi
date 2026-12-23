@@ -211,7 +211,7 @@ void main() {
     ]);
   });
 
-  testWidgets('导出的 cookie 带着登录浏览器的 UA，之后的请求照它发（BUG-6371）', (
+  testWidgets('导出的 cookie 带着登录浏览器的 UA，之后的请求照它发（BUG-6386）', (
     WidgetTester tester,
   ) async {
     final MihonCookieJar store = jar();

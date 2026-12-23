@@ -1,5 +1,5 @@
-## BUG-6373 · 桌面端 Mihon 漫画源：解密 / 拼图页图打不开（AndroidCompat 缺 android.graphics 成员）
-- **报告**：2026-12-22（修 BUG-6371 后用真扩展走全流程时发现）
+## BUG-6388 · 桌面端 Mihon 漫画源：解密 / 拼图页图打不开（AndroidCompat 缺 android.graphics 成员）
+- **报告**：2026-12-22（修 BUG-6386 后用真扩展走全流程时发现）
 - **真实性**：✅ 真 bug。不少站点把页图切块打乱，扩展取回后用 `android.graphics` 裁开重拼。桌面端跑扩展的 sidecar 靠 AndroidCompat 提供这些类，而 `third_party/m_extension_server/upstream_src/AndroidCompat/src/main/java/android/graphics/Bitmap.java:121` 起只有两种 `createBitmap`，没有由像素数组建图的重载；dex 按描述符链接，编译期看不出来，一开章节才抛 `NoSuchMethodError`，图片代理回 500，阅读器退到「本章尚未下载」。拿 keiyoushi 当前全部 1732 个 APK 的引用表对照，这是一类问题：
   - 完全缺失 24 个成员，其中 `Rect.set(int, int, int, int)` 有 90 个扩展在用；
   - `RectF` / `Matrix` / `ColorMatrix` 落到 android-jar 桩，一构造就抛 `Stub!`；

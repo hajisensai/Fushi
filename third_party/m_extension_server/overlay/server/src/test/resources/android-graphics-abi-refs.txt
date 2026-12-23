@@ -1,7 +1,7 @@
 # Every android.graphics class and member that the published keiyoushi/extensions APKs reference
 # (1732 APKs, 2026-12-22), by JVM descriptor. AndroidGraphicsAbiTest resolves every line against
 # AndroidCompat; one that is missing or only throws "Stub!" fails there unless it is listed, with
-# its reason, in android-graphics-known-gaps.txt (BUG-6373).
+# its reason, in android-graphics-known-gaps.txt (BUG-6388).
 # Written by `tool/mihon/extract_extension_abi_refs.py apk --prefix android/graphics/ <apks>`,
 # which reads the dex tables only (no extension code is run).
 C Landroid/graphics/Bitmap$CompressFormat;

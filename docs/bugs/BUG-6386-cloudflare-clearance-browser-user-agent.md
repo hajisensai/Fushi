@@ -1,4 +1,4 @@
-## BUG-6371 · Linux 上「站点验证」过了仍然被 Cloudflare 拦（WebView 冒充 Chrome 解题）
+## BUG-6386 · Linux 上「站点验证」过了仍然被 Cloudflare 拦（WebView 冒充 Chrome 解题）
 - **报告**：2026-12-22（社区用户转述，Linux：漫画源 `soraraw.com` 的「站点验证」页直接显示一页 JSON、不自动关，关掉后仍报 `Source requires browser verification`）
 - **真实性**：✅ 真 bug。解题页把 WebView 的 UA 改成被拦请求的 UA（桌面 sidecar 默认 Chrome 91）：`fushi/lib/src/media/manga/cookie/cloudflare_challenge_page.dart:234`（修复前）。Linux 的 WPE WebKit 冒充 Chrome 时，Cloudflare 每轮照发一条新 `cf_clearance`，但那条是废的、下一个请求立刻再被拦；页面拿到第一条就当解完，源于是永远过不去。
   - 实测（WebKitGTK 2.54 + curl，同一站同一地址）：WebKit 自己的 UA → 约 12 秒拿到放行，cookie + 同 UA 重放 200、不带 cookie 403；Chrome 91 UA → 4 轮都拿到 cookie 但一直被重新挑战，重放 403。

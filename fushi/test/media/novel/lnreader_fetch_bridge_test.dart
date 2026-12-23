@@ -222,7 +222,7 @@ void main() {
     expect(cookie, isNot(contains('stale')));
   });
 
-  // BUG-6371：放行只认解题浏览器的 UA；每一跳按目标站重算，不带到别的站去。
+  // BUG-6386：放行只认解题浏览器的 UA；每一跳按目标站重算，不带到别的站去。
   test('带放行 cookie 的请求用解题浏览器的 UA，跳到别的站就换回来', () async {
     final LnReaderCloudflare cloudflare = await newCloudflare();
     await cloudflare.jar.replaceForSite('127.0.0.1', const <MangaCookie>[
@@ -312,7 +312,7 @@ void main() {
     );
   });
 
-  // BUG-6371：站点只嫌请求方的 UA、对浏览器不出挑战，没有放行 cookie 可带。
+  // BUG-6386：站点只嫌请求方的 UA、对浏览器不出挑战，没有放行 cookie 可带。
   test('浏览器被直接放行：重试改用它的 UA，插件自选 UA / 自带 Cookie 也一样', () async {
     final LnReaderCloudflare cloudflare = await newCloudflare();
     await cloudflare.jar.recordBrowserVerification(

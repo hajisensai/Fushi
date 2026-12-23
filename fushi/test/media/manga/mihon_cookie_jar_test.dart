@@ -39,7 +39,7 @@ void main() {
     userAgent: userAgent,
   );
 
-  // BUG-6371：cookie 与拿到它的浏览器的 UA 是同一份身份。
+  // BUG-6386：cookie 与拿到它的浏览器的 UA 是同一份身份。
   group('cookie 携带浏览器的 UA', () {
     final Uri site = Uri.parse('https://bookwalker.jp/');
 
@@ -106,7 +106,7 @@ void main() {
     });
   });
 
-  // BUG-6371：放行身份 = 浏览器 UA + 可选的 cf_clearance。
+  // BUG-6386：放行身份 = 浏览器 UA + 可选的 cf_clearance。
   group('recordBrowserVerification', () {
     final Uri site = Uri.parse('https://bookwalker.jp/');
 
@@ -666,7 +666,7 @@ void main() {
       expect(decoded[1].expiresAt, isNull);
     });
 
-    test('UA 随 cookie 发给 sidecar 的那一份（跨语言契约，BUG-6371）', () {
+    test('UA 随 cookie 发给 sidecar 的那一份（跨语言契约，BUG-6386）', () {
       // 与 `SourceCookieInjectionTest.kt` 的 `hostWire` 逐字节相同，同上理由。
       const String toKotlin =
           'W3sibmFtZSI6ImNmX2NsZWFyYW5jZSIsInZhbHVlIjoidG9rIiwiZG9tYWluIjoic29yYXJhdy5leGFtcGxlIiwicGF0aCI6'

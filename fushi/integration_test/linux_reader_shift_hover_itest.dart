@@ -1,4 +1,4 @@
-// BUG-6370 Linux 端到端：阅读器按住 Shift 悬停查词。
+// BUG-6385 Linux 端到端：阅读器按住 Shift 悬停查词。
 //
 // Linux 的阅读器正文是 WPE WebView（packages/flutter_inappwebview_linux），悬停查词走
 // JS 腿：页面 `mousemove` 看 `e.shiftKey`（`window.__fushiHoverKey`）。键盘留在 Flutter
@@ -81,7 +81,7 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets(
-    'BUG-6370: Linux reader Shift-hover lookup without WebView focus',
+    'BUG-6385: Linux reader Shift-hover lookup without WebView focus',
     timeout: const Timeout(Duration(minutes: 12)),
     (WidgetTester tester) async {
       if (!Platform.isLinux) return;

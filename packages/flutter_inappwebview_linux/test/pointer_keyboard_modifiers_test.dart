@@ -1,4 +1,4 @@
-// BUG-6370：Linux WebView 的每个指针事件都要带上此刻的键盘修饰键。
+// BUG-6385：Linux WebView 的每个指针事件都要带上此刻的键盘修饰键。
 //
 // 阅读器 / 漫画的悬停查词看页面 `mousemove` 的 `e.shiftKey`；WebView 没有 Flutter
 // 键盘焦点（本仓让键盘留在宿主，见 custom_platform_view.dart 的 `autofocus: false`）

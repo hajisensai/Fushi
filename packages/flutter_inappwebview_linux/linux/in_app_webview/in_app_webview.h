@@ -287,7 +287,7 @@ class InAppWebView {
 
   // Input handling
   void SetTextureOffset(double x, double y);
-  // Fushi (BUG-6370): every pointer event, mouse or touch, carries the keyboard modifier state
+  // Fushi (BUG-6385): every pointer event, mouse or touch, carries the keyboard modifier state
   // it happened under (WPE bits: Control=1, Shift=2, Alt=4, Meta=8), as GDK /
   // X11 pointer events carry `state`. WebKit fills MouseEvent.shiftKey & co.
   // from the event's own modifiers; with the state taken only from key events,

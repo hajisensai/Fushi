@@ -12,7 +12,7 @@
 namespace flutter_inappwebview_plugin {
 
 namespace {
-// Fushi (BUG-6370): the keyboard modifier state a pointer call carries (WPE
+// Fushi (BUG-6385): the keyboard modifier state a pointer call carries (WPE
 // bits, see InAppWebView::SetCursorPos). Dart always sends it; a missing or
 // non-int value reads as "no modifier held".
 uint32_t ReadKeyboardModifiers(FlValue* value) {
