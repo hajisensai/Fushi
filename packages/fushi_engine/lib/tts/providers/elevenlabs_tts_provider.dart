@@ -1,6 +1,7 @@
 /// ElevenLabs 官方 REST TTS（用户自填 API key）：
-/// - `POST https://api.elevenlabs.io/v1/text-to-speech/{voice_id}?output_format=mp3_44100_128`，
-///   请求头 `xi-api-key`，JSON 体 `{text, model_id, language_code?, seed?}` → MP3；
+/// - `POST https://api.elevenlabs.io/v1/text-to-speech/{voice_id}/with-timestamps?output_format=mp3_44100_128`，
+///   请求头 `xi-api-key`，JSON 体 `{text, model_id, language_code?, seed?}` →
+///   `{audio_base64, alignment}`：MP3 与原文逐字的起止秒数；
 /// - `GET /v1/models` → 能合成的模型（`can_do_text_to_speech`）；
 /// - `GET /v2/voices` → 账户里的声音（预置 / 自己克隆的 / 从声音库收藏的）。
 ///
@@ -16,6 +17,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:fushi_engine/tts/providers/cloud_voice_providers.dart'
     show
@@ -66,7 +68,7 @@ class ElevenLabsTtsDescriptor extends CloudVoiceDescriptor {
 
   @override
   TtsCapabilities get capabilities => const TtsCapabilities(
-    timing: TtsTimingGranularity.sentence,
+    timing: TtsTimingGranularity.word,
     online: true,
     needsCredential: true,
     // 免费档 multilingual v2 并发 2（flash 4）；付费档可在预设里调高。
@@ -221,27 +223,38 @@ class ElevenLabsTtsProvider extends TtsProvider
         ),
       ),
     );
-    await _credentials.send(
+    final Object? raw = await _credentials.send(
       cancel,
-      () => ttsSendToFile(
+      () => ttsSendForJson(
         client: _client,
         method: 'POST',
         uri: _base.replace(
-          path: '/v1/text-to-speech/${Uri.encodeComponent(_voice)}',
+          path:
+              '/v1/text-to-speech/${Uri.encodeComponent(_voice)}'
+              '/with-timestamps',
           queryParameters: <String, String>{'output_format': 'mp3_44100_128'},
         ),
-        outputPath: outputPath,
         cancel: cancel,
         body: body,
         headers: <String, String>{
           ..._auth,
           HttpHeaders.contentTypeHeader: 'application/json; charset=utf-8',
-          HttpHeaders.acceptHeader: 'audio/mpeg',
+          HttpHeaders.acceptHeader: 'application/json',
         },
         classifyError: elevenLabsFailureFor,
       ),
     );
-    return const TtsResult(format: TtsAudioFormat.mp3);
+    await ttsWriteBase64Audio(
+      raw is Map ? raw['audio_base64'] : null,
+      outputPath,
+    );
+    return TtsResult(
+      format: TtsAudioFormat.mp3,
+      boundaries: elevenLabsBoundaries(
+        text,
+        raw is Map ? raw['alignment'] : null,
+      ),
+    );
   }
 
   @override
@@ -330,6 +343,43 @@ Map<String, Object?> elevenLabsSpeechRequest({
   // 文档范围 0..4294967295。
   if (seed != null) 'seed': seed & 0xFFFFFFFF,
 };
+
+/// 响应的 `alignment`（原文逐字的起止秒数）→ 字边界。各字拼起来不是 [text] 时为空：坐标
+/// 对不上，宁缺勿错。空白不算字。
+List<TtsBoundary> elevenLabsBoundaries(String text, Object? alignment) {
+  if (alignment is! Map) return const <TtsBoundary>[];
+  final Object? chars = alignment['characters'];
+  final Object? starts = alignment['character_start_times_seconds'];
+  final Object? ends = alignment['character_end_times_seconds'];
+  if (chars is! List ||
+      starts is! List ||
+      ends is! List ||
+      chars.length != starts.length ||
+      chars.length != ends.length ||
+      chars.join() != text) {
+    return const <TtsBoundary>[];
+  }
+  final List<TtsBoundary> out = <TtsBoundary>[];
+  int at = 0;
+  for (int i = 0; i < chars.length; i++) {
+    final String ch = '${chars[i]}';
+    final Object? start = starts[i], end = ends[i];
+    if (start is! num || end is! num) return const <TtsBoundary>[];
+    if (ch.trim().isNotEmpty) {
+      final int startMs = (start * 1000).round();
+      out.add(
+        TtsBoundary(
+          textOffset: at,
+          textLength: ch.length,
+          offsetMs: startMs,
+          durationMs: math.max(0, (end * 1000).round() - startMs),
+        ),
+      );
+    }
+    at += ch.length;
+  }
+  return out;
+}
 
 /// ElevenLabs 错误正文 → 失败码。新形状 `{detail: {type, code, status, ...}}` 认
 /// `code`，旧形状只有 `detail.status`；都没有返回 null（按 HTTP 状态归一）。

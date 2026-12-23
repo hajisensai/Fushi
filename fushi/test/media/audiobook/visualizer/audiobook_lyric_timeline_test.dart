@@ -276,6 +276,53 @@ void main() {
     });
   });
 
+  group('逐字时间', () {
+    List<(String, int, int)> syllables(AudioCue cue) =>
+        _build(<AudioCue>[_cue(0, '前。'), cue]).timeline.lines.last.syllables
+            .map((LyricSyllable s) => (s.text, s.startMs, s.endMs))
+            .toList();
+
+    test('有就用真实时间，一字一个，行内时间加上句首', () {
+      final AudioCue cue = _cue(1, 'はい、猫')
+        ..tokenTiming = CueTokenTiming(
+          tokens: <String>['はい', '猫'],
+          offsetsMs: <int>[100, 600],
+        );
+      expect(syllables(cue), <(String, int, int)>[
+        ('は', 1100, 1350),
+        ('い', 1350, 1600),
+        ('、', 1600, 1600),
+        ('猫', 1600, 1800),
+      ]);
+    });
+
+    test('拉丁词不拆开', () {
+      final AudioCue cue = _cue(1, "I can't go")
+        ..tokenTiming = CueTokenTiming(
+          tokens: <String>['I', "can't", 'go'],
+          offsetsMs: <int>[0, 200, 600],
+        );
+      expect(
+        syllables(cue)
+            .where(((String, int, int) s) => s.$1.trim().isNotEmpty)
+            .map(((String, int, int) s) => (s.$1, s.$2)),
+        <(String, int)>[('I', 1000), ("can't", 1200), ('go', 1600)],
+      );
+    });
+
+    test('没有或对不上原文的整句一段', () {
+      expect(syllables(_cue(1, 'はい')), <(String, int, int)>[
+        ('はい', 1000, 1800),
+      ]);
+      final AudioCue wrong = _cue(1, '全然違う文章です')
+        ..tokenTiming = CueTokenTiming(
+          tokens: <String>['こんにちは'],
+          offsetsMs: <int>[0],
+        );
+      expect(syllables(wrong), hasLength(1));
+    });
+  });
+
   test('行时间从窗口首句起算，跨音频文件连续；偏移把全书位置换回来', () {
     final List<AudioCue> cues = <AudioCue>[
       _cue(0, '前の章。'),

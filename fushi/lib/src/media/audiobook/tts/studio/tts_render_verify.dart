@@ -74,6 +74,45 @@ List<String> ttsHeardTextPerWindow(
   return <String>[for (final StringBuffer b in buffers) b.toString()];
 }
 
+/// 用识别结果给还没有逐字时间的 cue 补上（引擎自己给过的更准，不动）。每句取落在自己
+/// 时间窗里的 token，对回原文；对不上（听错太多）的留空，动画按整句估。
+///
+/// 只收逐 token 的识别结果：整条 cue 只有一个中点时刻的（[ttsHeardTokensFromAsr] 没有
+/// `timings` 时）不能当逐字时间用，调用方不要传进来。
+void attachTtsHeardTimings(
+  List<AudioCue> cues,
+  List<TtsHeardToken> heard, {
+  Set<int> skip = const <int>{},
+}) {
+  final List<TtsHeardToken> sorted = List<TtsHeardToken>.of(heard)
+    ..sort((TtsHeardToken a, TtsHeardToken b) => a.atMs.compareTo(b.atMs));
+  int at = 0;
+  for (final AudioCue cue in cues) {
+    while (at < sorted.length && sorted[at].atMs < cue.startMs) {
+      at++;
+    }
+    final int first = at;
+    while (at < sorted.length && sorted[at].atMs < cue.endMs) {
+      at++;
+    }
+    if (at == first ||
+        cue.tokenTiming != null ||
+        skip.contains(cue.sentenceIndex)) {
+      continue;
+    }
+    cue.tokenTiming = cueTokenTimingForText(
+      cue.text,
+      CueTokenTiming(
+        tokens: <String>[for (int i = first; i < at; i++) sorted[i].text],
+        offsetsMs: <int>[
+          for (int i = first; i < at; i++) sorted[i].atMs - cue.startMs,
+        ],
+      ),
+      cue.endMs - cue.startMs,
+    );
+  }
+}
+
 /// 编辑距离（按 UTF-16 码元；归一化后的日文文本基本都在 BMP 内）。
 int ttsLevenshtein(String a, String b) {
   if (a == b) return 0;

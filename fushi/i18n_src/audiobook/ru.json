@@ -289,7 +289,7 @@
   "audiobook_studio_unvoiced_type_text": "Ввести текст для чтения",
   "audiobook_studio_unvoiced_working": "Заполнение ${done} из ${total}",
   "audiobook_studio_verify": "Проверить распознаванием речи",
-  "audiobook_studio_verify_hint": "Транскрибировать результат и отметить неверно прочитанные или пропущенные предложения",
+  "audiobook_studio_verify_hint": "Транскрибировать результат и отметить неверно прочитанные или пропущенные предложения; также определить время слов для голосов, которые его не передают",
   "audiobook_studio_verify_unavailable": "Модель распознавания речи не установлена",
   "audiobook_studio_voice": "Голос",
   "audiobook_studio_voice_scope": "Сохранять выбор голосов для",

@@ -289,7 +289,7 @@
   "audiobook_studio_unvoiced_type_text": "読み上げるテキストを入力",
   "audiobook_studio_unvoiced_working": "${total} 件中 ${done} 件を補完中",
   "audiobook_studio_verify": "音声認識で確認",
-  "audiobook_studio_verify_hint": "結果を文字起こしし、読み間違いや読み飛ばしの文に印を付けます",
+  "audiobook_studio_verify_hint": "結果を文字起こしし、読み間違いや読み飛ばしの文に印を付けます。文字ごとの時間を返さない音声では、その時間も補います",
   "audiobook_studio_verify_unavailable": "音声認識モデルがインストールされていません",
   "audiobook_studio_voice": "声",
   "audiobook_studio_voice_scope": "声の選択の保存先",

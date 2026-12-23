@@ -289,7 +289,7 @@
   "audiobook_studio_unvoiced_type_text": "手動填寫",
   "audiobook_studio_unvoiced_working": "正在補回 ${done}/${total}",
   "audiobook_studio_verify": "用語音識別校對",
-  "audiobook_studio_verify_hint": "轉錄生成的音訊，標出讀錯、漏讀的句子",
+  "audiobook_studio_verify_hint": "轉錄生成的音訊，標出讀錯、漏讀的句子；聲音沒有逐字時間的，也在這一步補上",
   "audiobook_studio_verify_unavailable": "未安裝語音識別模型",
   "audiobook_studio_voice": "聲音",
   "audiobook_studio_voice_scope": "聲音選擇寫入",

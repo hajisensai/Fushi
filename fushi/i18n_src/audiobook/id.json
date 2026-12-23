@@ -289,7 +289,7 @@
   "audiobook_studio_unvoiced_type_text": "Ketik teks untuk dibaca",
   "audiobook_studio_unvoiced_working": "Melengkapi ${done} dari ${total}",
   "audiobook_studio_verify": "Periksa dengan pengenalan suara",
-  "audiobook_studio_verify_hint": "Transkripsi hasilnya dan tandai kalimat yang salah baca atau terlewat",
+  "audiobook_studio_verify_hint": "Transkripsi hasilnya dan tandai kalimat yang salah baca atau terlewat; juga mengambil waktu per kata untuk suara yang tidak menyediakannya",
   "audiobook_studio_verify_unavailable": "Tidak ada model pengenalan suara yang terpasang",
   "audiobook_studio_voice": "Suara",
   "audiobook_studio_voice_scope": "Simpan pilihan suara ke",

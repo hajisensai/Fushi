@@ -289,7 +289,7 @@
   "audiobook_studio_unvoiced_type_text": "읽을 텍스트 입력",
   "audiobook_studio_unvoiced_working": "${total}개 중 ${done}개 채우는 중",
   "audiobook_studio_verify": "음성 인식으로 확인",
-  "audiobook_studio_verify_hint": "결과를 전사해 잘못 읽거나 건너뛴 문장을 표시합니다",
+  "audiobook_studio_verify_hint": "결과를 전사해 잘못 읽거나 건너뛴 문장을 표시합니다. 글자별 시간을 제공하지 않는 음성은 그 시간도 채웁니다",
   "audiobook_studio_verify_unavailable": "설치된 음성 인식 모델이 없습니다",
   "audiobook_studio_voice": "목소리",
   "audiobook_studio_voice_scope": "목소리 선택 저장 위치",

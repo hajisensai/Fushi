@@ -289,7 +289,7 @@
   "audiobook_studio_unvoiced_type_text": "Vorzulesenden Text eingeben",
   "audiobook_studio_unvoiced_working": "Ergänze ${done} von ${total}",
   "audiobook_studio_verify": "Mit Spracherkennung prüfen",
-  "audiobook_studio_verify_hint": "Das Ergebnis transkribieren und falsch gelesene oder übersprungene Sätze markieren",
+  "audiobook_studio_verify_hint": "Das Ergebnis transkribieren und falsch gelesene oder übersprungene Sätze markieren; liefert auch Wortzeiten für Stimmen, die keine mitbringen",
   "audiobook_studio_verify_unavailable": "Kein Spracherkennungsmodell installiert",
   "audiobook_studio_voice": "Stimme",
   "audiobook_studio_voice_scope": "Stimmenwahl speichern für",

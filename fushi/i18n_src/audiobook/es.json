@@ -289,7 +289,7 @@
   "audiobook_studio_unvoiced_type_text": "Escribir el texto a leer",
   "audiobook_studio_unvoiced_working": "Completando ${done} de ${total}",
   "audiobook_studio_verify": "Comprobar con reconocimiento de voz",
-  "audiobook_studio_verify_hint": "Transcribe el resultado y marca las oraciones mal leídas u omitidas",
+  "audiobook_studio_verify_hint": "Transcribe el resultado y marca las oraciones mal leídas u omitidas; también obtiene los tiempos por palabra para las voces que no los incluyen",
   "audiobook_studio_verify_unavailable": "No hay ningún modelo de reconocimiento de voz instalado",
   "audiobook_studio_voice": "Voz",
   "audiobook_studio_voice_scope": "Guardar la elección de voces en",

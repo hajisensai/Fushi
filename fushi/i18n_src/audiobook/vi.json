@@ -289,7 +289,7 @@
   "audiobook_studio_unvoiced_type_text": "Nhập văn bản cần đọc",
   "audiobook_studio_unvoiced_working": "Đang bổ sung ${done} / ${total}",
   "audiobook_studio_verify": "Kiểm tra bằng nhận dạng giọng nói",
-  "audiobook_studio_verify_hint": "Phiên âm kết quả và đánh dấu các câu đọc sai hoặc bị bỏ qua",
+  "audiobook_studio_verify_hint": "Phiên âm kết quả và đánh dấu các câu đọc sai hoặc bị bỏ qua; đồng thời lấy thời gian từng từ cho các giọng không cung cấp",
   "audiobook_studio_verify_unavailable": "Chưa cài mô hình nhận dạng giọng nói",
   "audiobook_studio_voice": "Giọng đọc",
   "audiobook_studio_voice_scope": "Lưu lựa chọn giọng vào",

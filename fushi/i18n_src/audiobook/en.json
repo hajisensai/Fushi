@@ -289,7 +289,7 @@
   "audiobook_studio_unvoiced_type_text": "Type text to read",
   "audiobook_studio_unvoiced_working": "Filling in ${done} of ${total}",
   "audiobook_studio_verify": "Check with speech recognition",
-  "audiobook_studio_verify_hint": "Transcribe the result and flag misread or skipped sentences",
+  "audiobook_studio_verify_hint": "Transcribe the result and flag misread or skipped sentences; also gets word timing for voices that don’t provide it",
   "audiobook_studio_verify_unavailable": "No speech recognition model is installed",
   "audiobook_studio_voice": "Voice",
   "audiobook_studio_voice_scope": "Save voice choices to",

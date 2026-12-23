@@ -289,7 +289,7 @@
   "audiobook_studio_unvoiced_type_text": "พิมพ์ข้อความที่จะอ่าน",
   "audiobook_studio_unvoiced_working": "กำลังเติม ${done} จาก ${total}",
   "audiobook_studio_verify": "ตรวจด้วยการรู้จำเสียงพูด",
-  "audiobook_studio_verify_hint": "ถอดเสียงผลลัพธ์และทำเครื่องหมายประโยคที่อ่านผิดหรือข้ามไป",
+  "audiobook_studio_verify_hint": "ถอดเสียงผลลัพธ์และทำเครื่องหมายประโยคที่อ่านผิดหรือข้ามไป และหาเวลาของแต่ละคำให้เสียงที่ไม่มีข้อมูลนี้",
   "audiobook_studio_verify_unavailable": "ยังไม่ได้ติดตั้งโมเดลรู้จำเสียงพูด",
   "audiobook_studio_voice": "เสียง",
   "audiobook_studio_voice_scope": "บันทึกการเลือกเสียงไปที่",

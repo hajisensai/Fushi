@@ -5,11 +5,14 @@
 ///   重新开始才自然）；超长的章按 [kAudiobookVisualizerMaxLines] 切块。
 /// - **时间**：行时间以窗口首句为 0（宿主的 `offsetMs` 补回全书位置），气泡上的时间戳就是
 ///   章内时间，不会显示成「732:05」。
+/// - **逐字时间**：cue 带逐 token 时间（[AudioCue.tokenTiming]：语音识别对齐过的，或合成时存下
+///   的）就按它给每个字定时间；没有、或对不上原文的句子整句一段，由样式按字数估。
 /// - **说话人**：只用现成的选角表（多角色配音时标好的 [TtsCast]），按正文区间认；没有选角的
 ///   句子只按引号分「台词 / 旁白」两类，不猜是谁说的。
 /// - **插画**：书中插画在播放走到它的位置时出现，与歌词页的插图卡同一把尺（[LyricsBookPosition]）。
 library;
 
+import 'package:characters/characters.dart';
 import 'package:flutter/foundation.dart' show immutable;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
@@ -18,6 +21,8 @@ import 'package:fushi_music/fushi_music.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustrations.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart'
     show LyricVisualizerIllustration;
+import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_runtime.dart'
+    show lyricVisualizerIsCjk;
 
 /// 一个窗口最多装几句。
 const int kAudiobookVisualizerMaxLines = 1000;
@@ -267,6 +272,15 @@ AudiobookLyricTimeline buildAudiobookLyricTimeline({
     for (int i = start; i < end; i++)
       textOf(cues[i]).replaceAll(blank, ' ').trim(),
   ];
+  final List<List<CueCharTime>?> charTimes =
+      cueCharTimesBatch(<CueCharTimingRequest>[
+        for (int i = start; i < end; i++)
+          (
+            text: texts[i - start],
+            timing: cues[i].tokenTiming,
+            durationMs: cues[i].endMs - cues[i].startMs,
+          ),
+      ]);
   final List<bool> dialogue = audiobookDialogueFlags(texts);
   final List<String> named = speakers?.speakers ?? const <String>[];
   final Map<String, int> agentOf = audiobookAgentIndex(named);
@@ -305,9 +319,16 @@ AudiobookLyricTimeline buildAudiobookLyricTimeline({
         startMs: from,
         endMs: to,
         agent: agent,
-        syllables: <LyricSyllable>[
-          LyricSyllable(text: text, startMs: from, endMs: to),
-        ],
+        syllables: switch (charTimes[i - start]) {
+          final List<CueCharTime> times => audiobookSyllables(
+            text,
+            times,
+            from,
+          ),
+          null => <LyricSyllable>[
+            LyricSyllable(text: text, startMs: from, endMs: to),
+          ],
+        },
       ),
     );
   }
@@ -343,6 +364,33 @@ AudiobookLyricTimeline buildAudiobookLyricTimeline({
       lines: lines,
     ),
   );
+}
+
+/// 一句的逐字时间 [times]（相对句首，按 UTF-16 码元）→ 音节，行内时间加上句首 [fromMs]。
+/// 汉字 / 假名 / 标点一字一个；连写的拉丁词一词一个（样式按音节认词，不能把词拆开）。
+List<LyricSyllable> audiobookSyllables(
+  String text,
+  List<CueCharTime> times,
+  int fromMs,
+) {
+  final RegExp wordChar = RegExp(r"[\p{L}\p{N}\p{M}'’-]", unicode: true);
+  final List<LyricSyllable> out = <LyricSyllable>[];
+  bool lastInWord = false;
+  int at = 0;
+  for (final String ch in text.characters) {
+    final int startMs = fromMs + times[at].startMs;
+    at += ch.length;
+    final int endMs = fromMs + times[at - 1].endMs;
+    final bool inWord = !lyricVisualizerIsCjk(ch) && wordChar.hasMatch(ch);
+    if (inWord && lastInWord) {
+      final LyricSyllable word = out.removeLast();
+      out.add(word.copyWith(text: word.text + ch, endMs: endMs));
+    } else {
+      out.add(LyricSyllable(text: ch, startMs: startMs, endMs: endMs));
+    }
+    lastInWord = inWord;
+  }
+  return out;
 }
 
 /// 窗口 `[start, end)` 里要出现的插画：每张挂在第一句书中位置不早于它的 cue 上（与歌词页

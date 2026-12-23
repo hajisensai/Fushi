@@ -289,7 +289,7 @@
   "audiobook_studio_unvoiced_type_text": "手动填写",
   "audiobook_studio_unvoiced_working": "正在补回 ${done}/${total}",
   "audiobook_studio_verify": "用语音识别校对",
-  "audiobook_studio_verify_hint": "转录生成的音频，标出读错、漏读的句子",
+  "audiobook_studio_verify_hint": "转录生成的音频，标出读错、漏读的句子；声音没有逐字时间的，也在这一步补上",
   "audiobook_studio_verify_unavailable": "未安装语音识别模型",
   "audiobook_studio_voice": "声音",
   "audiobook_studio_voice_scope": "选声音写入",

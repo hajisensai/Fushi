@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -180,6 +181,32 @@ void main() {
       );
     });
 
+    test('逐字时间跟着 cue 走，换到单时间轴也不丢', () {
+      final CueTokenTiming timing = CueTokenTiming(
+        tokens: <String>['two'],
+        offsetsMs: <int>[40],
+      );
+      final List<AudioCue> cues = buildTtsChapterCues(
+        bookKey: 'book',
+        sentences: plan,
+        chapter: chapters[0],
+        durationsMs: <int>[1200, 800],
+        timings: <CueTokenTiming?>[null, timing],
+      );
+      expect(cues.map((AudioCue c) => c.tokenTiming), <Object?>[null, timing]);
+      expect(ttsCuesOnSingleTimeline(cues).last.tokenTiming, timing);
+      expect(
+        () => buildTtsChapterCues(
+          bookKey: 'book',
+          sentences: plan,
+          chapter: chapters[0],
+          durationsMs: <int>[1200, 800],
+          timings: <CueTokenTiming?>[timing],
+        ),
+        throwsArgumentError,
+      );
+    });
+
     test('单时间轴：第二个文件整体后移第一个文件的时长', () {
       final List<AudioCue> perFile = <AudioCue>[
         ...buildTtsChapterCues(
@@ -255,6 +282,41 @@ void main() {
         isTrue,
       );
     });
+    test('逐字时间往返；坏了按没有处理，不作废整章', () {
+      const TtsChapterManifest m = TtsChapterManifest(
+        section: 3,
+        keys: <String>['a', 'b'],
+        durationsMs: <int>[200, 300],
+        pausePreset: 'standard',
+        loudnorm: false,
+      );
+      expect(m.withTimings(<CueTokenTiming?>[null, null]).timings, isNull);
+      final TtsChapterManifest timed = m
+          .withTimings(<CueTokenTiming?>[
+            null,
+            CueTokenTiming(tokens: <String>['b'], offsetsMs: <int>[30]),
+          ])
+          .withVerification(null);
+      final TtsChapterManifest back = TtsChapterManifest.decode(
+        timed.encode(),
+      )!;
+      expect(back.timings!.first, isNull);
+      expect(back.timings!.last!.tokens, <String>['b']);
+      expect(back.timings!.last!.offsetsMs, <int>[30]);
+      final Map<String, Object?> json =
+          jsonDecode(timed.encode()) as Map<String, Object?>;
+      for (final Object bad in <Object>[
+        'x',
+        <Object?>[null],
+      ]) {
+        final TtsChapterManifest? broken = TtsChapterManifest.decode(
+          jsonEncode(<String, Object?>{...json, 'timings': bad}),
+        );
+        expect(broken, isNotNull);
+        expect(broken!.timings, isNull);
+      }
+    });
+
     test('往返 + 键序 / 停顿预设 / 响度开关比较', () {
       const TtsChapterManifest m = TtsChapterManifest(
         section: 3,
@@ -405,6 +467,37 @@ void main() {
       );
       final List<TtsHeardToken> coarse = ttsHeardTokensFromAsr(asr, null);
       expect(coarse.map((TtsHeardToken t) => t.atMs), <int>[2000, 3500]);
+    });
+
+    test('识别结果补逐字时间：只补没有的、跳过占位句、听错的留空', () {
+      final CueTokenTiming own = CueTokenTiming(
+        tokens: <String>['かき'],
+        offsetsMs: <int>[5],
+      );
+      final List<AudioCue> cues = <AudioCue>[
+        _cue(0, 1000, 'あい。')..sentenceIndex = 0,
+        _cue(1000, 2000, 'かき')
+          ..sentenceIndex = 1
+          ..tokenTiming = own,
+        _cue(2000, 3000, 'さし')..sentenceIndex = 2,
+        _cue(3000, 4000, 'たちつてと')..sentenceIndex = 3,
+      ];
+      attachTtsHeardTimings(
+        cues,
+        const <TtsHeardToken>[
+          TtsHeardToken(atMs: 2100, text: 'さし'),
+          TtsHeardToken(atMs: 100, text: 'あ'),
+          TtsHeardToken(atMs: 400, text: 'い'),
+          TtsHeardToken(atMs: 1100, text: 'かき'),
+          TtsHeardToken(atMs: 3100, text: 'まみむめも'),
+        ],
+        skip: <int>{2},
+      );
+      expect(cues[0].tokenTiming!.tokens.join(), 'あい。');
+      expect(cues[0].tokenTiming!.offsetsMs.take(2), <int>[100, 400]);
+      expect(cues[1].tokenTiming, own);
+      expect(cues[2].tokenTiming, isNull);
+      expect(cues[3].tokenTiming, isNull);
     });
 
     test('低于阈值的句被标出，带计划下标与听到的文本', () {

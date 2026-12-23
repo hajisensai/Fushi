@@ -235,13 +235,15 @@ String ttsSilenceFile(
 
 /// 一章的 cue（时间相对本章文件）。[durationsMs] 与 [TtsRenderChapter.planIndices]
 /// 一一对应；[gapsMs]（见 [ttsChapterGapsMs]）给出章首 / 句间 / 章尾的停顿，cue 只
-/// 覆盖句音频本身，不含停顿。省略 = 首尾相接无停顿。
+/// 覆盖句音频本身，不含停顿。省略 = 首尾相接无停顿。[timings] 是各句的逐字时间（没有的句子
+/// 为 null，见 [TtsChapterManifest.timings]）。
 List<AudioCue> buildTtsChapterCues({
   required String bookKey,
   required List<TtsPlanSentence> sentences,
   required TtsRenderChapter chapter,
   required List<int> durationsMs,
   List<int>? gapsMs,
+  List<CueTokenTiming?>? timings,
 }) {
   if (durationsMs.length != chapter.planIndices.length) {
     throw ArgumentError.value(
@@ -252,6 +254,9 @@ List<AudioCue> buildTtsChapterCues({
   }
   if (gapsMs != null && gapsMs.length != durationsMs.length + 1) {
     throw ArgumentError.value(gapsMs.length, 'gapsMs');
+  }
+  if (timings != null && timings.length != durationsMs.length) {
+    throw ArgumentError.value(timings.length, 'timings');
   }
   final List<AudioCue> cues = <AudioCue>[];
   int cursor = gapsMs?[0] ?? 0;
@@ -272,6 +277,7 @@ List<AudioCue> buildTtsChapterCues({
         )
         ..startMs = cursor
         ..endMs = end
+        ..tokenTiming = timings?[k]
         ..audioFileIndex = chapter.fileIndex,
     );
     cursor = end + (gapsMs?[k + 1] ?? 0);
@@ -302,6 +308,7 @@ List<AudioCue> ttsCuesOnSingleTimeline(
         ..textFragmentId = c.textFragmentId
         ..startMs = c.startMs + offsets[c.audioFileIndex]
         ..endMs = c.endMs + offsets[c.audioFileIndex]
+        ..tokenTiming = c.tokenTiming
         ..audioFileIndex = 0,
   ];
 }
@@ -312,10 +319,10 @@ List<AudioCue> ttsCuesOnSingleTimeline(
 /// 停顿（类型 / 一拍 / 说话人）都会重编码——cue 时间轴按本次算的停顿累加，成品里的
 /// 静音必须是同一份。
 ///
-/// 另带两项不参与「是不是同一章」判断的记录（旧版本解码时忽略多出的字段，版本号
+/// 另带三项不参与「是不是同一章」判断的记录（旧版本解码时忽略多出的字段，版本号
 /// 不变）：[presetId] = 编这章的任务默认声音（补回未配音句时按章取，而不是取最近
 /// 一个任务的），[verification] = 这章入库时的语音识别校对结果（合并后的有声书按章
-/// 汇总 health）。
+/// 汇总 health），[timings] = 各句的逐字时间（沿用这章时不重新合成，时间只能从这里取）。
 class TtsChapterManifest {
   const TtsChapterManifest({
     required this.section,
@@ -327,6 +334,7 @@ class TtsChapterManifest {
     this.gapsMs,
     this.presetId,
     this.verification,
+    this.timings,
   });
 
   static const int _version = 2;
@@ -352,6 +360,10 @@ class TtsChapterManifest {
   /// 入库时这章的校对结果；null = 没校对过（或旧 sidecar）。
   final TtsChapterVerification? verification;
 
+  /// 各句的逐字时间，与 [keys] 一一对应（引擎没给、也没经语音识别补上的句子为 null）；
+  /// 整份 null = 一句都没有，或旧 sidecar。
+  final List<CueTokenTiming?>? timings;
+
   /// 这章成品文件的总时长（句音频 + 停顿）；旧 sidecar 没记停顿时为 null。
   int? get fileDurationMs {
     final List<int>? gaps = gapsMs;
@@ -359,17 +371,29 @@ class TtsChapterManifest {
   }
 
   TtsChapterManifest withVerification(TtsChapterVerification? verification) =>
-      TtsChapterManifest(
-        section: section,
-        keys: keys,
-        durationsMs: durationsMs,
-        pausePreset: pausePreset,
-        loudnorm: loudnorm,
-        opus: opus,
-        gapsMs: gapsMs,
-        presetId: presetId,
-        verification: verification,
-      );
+      _with(verification: verification, timings: timings);
+
+  /// 换上各句的逐字时间；一句都没有时记 null。
+  TtsChapterManifest withTimings(List<CueTokenTiming?> timings) => _with(
+    verification: verification,
+    timings: timings.any((CueTokenTiming? t) => t != null) ? timings : null,
+  );
+
+  TtsChapterManifest _with({
+    required TtsChapterVerification? verification,
+    required List<CueTokenTiming?>? timings,
+  }) => TtsChapterManifest(
+    section: section,
+    keys: keys,
+    durationsMs: durationsMs,
+    pausePreset: pausePreset,
+    loudnorm: loudnorm,
+    opus: opus,
+    gapsMs: gapsMs,
+    presetId: presetId,
+    verification: verification,
+    timings: timings,
+  );
 
   /// [gapsMs] 是这次要插的停顿；[legacyGapsMs] 是只按预设算的停顿，用来认旧 sidecar
   /// （它没记停顿，编码时插的就是这一份）。
@@ -409,6 +433,10 @@ class TtsChapterManifest {
     if (gapsMs != null) 'gaps': gapsMs,
     if (presetId != null) 'preset': presetId,
     if (verification != null) 'asr': verification!.toJson(),
+    if (timings != null)
+      'timings': <String?>[
+        for (final CueTokenTiming? t in timings!) t?.toJson(),
+      ],
   });
 
   /// 解析失败 / 版本不符 / 长度不一致返回 null（调用方当作没编码过）。
@@ -452,6 +480,8 @@ class TtsChapterManifest {
       if (g.length != gaps.length || g.length != k.length + 1) return null;
     }
     final Object? preset = json['preset'];
+    // 逐字时间是派生数据：坏了按没有处理，不让整章作废重编。
+    final Object? timings = json['timings'];
     return TtsChapterManifest(
       section: section,
       keys: k,
@@ -462,6 +492,12 @@ class TtsChapterManifest {
       gapsMs: g,
       presetId: preset is String && preset.isNotEmpty ? preset : null,
       verification: TtsChapterVerification.fromJson(json['asr']),
+      timings: timings is List && timings.length == k.length
+          ? <CueTokenTiming?>[
+              for (final Object? t in timings)
+                CueTokenTiming.tryParseJson(t is String ? t : null),
+            ]
+          : null,
     );
   }
 }

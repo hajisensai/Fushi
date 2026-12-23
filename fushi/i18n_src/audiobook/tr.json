@@ -289,7 +289,7 @@
   "audiobook_studio_unvoiced_type_text": "Okunacak metni yazın",
   "audiobook_studio_unvoiced_working": "Dolduruluyor ${done} / ${total}",
   "audiobook_studio_verify": "Konuşma tanımayla kontrol et",
-  "audiobook_studio_verify_hint": "Sonucu yazıya döküp yanlış okunan veya atlanan cümleleri işaretle",
+  "audiobook_studio_verify_hint": "Sonucu yazıya döküp yanlış okunan veya atlanan cümleleri işaretle; kelime zamanlaması vermeyen sesler için bunu da çıkar",
   "audiobook_studio_verify_unavailable": "Yüklü konuşma tanıma modeli yok",
   "audiobook_studio_voice": "Ses",
   "audiobook_studio_voice_scope": "Ses seçimlerini şuraya kaydet",

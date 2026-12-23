@@ -289,7 +289,7 @@
   "audiobook_studio_unvoiced_type_text": "Voor te lezen tekst typen",
   "audiobook_studio_unvoiced_working": "${done} van ${total} aanvullen",
   "audiobook_studio_verify": "Controleren met spraakherkenning",
-  "audiobook_studio_verify_hint": "Transcribeer het resultaat en markeer verkeerd voorgelezen of overgeslagen zinnen",
+  "audiobook_studio_verify_hint": "Transcribeer het resultaat en markeer verkeerd voorgelezen of overgeslagen zinnen; haalt ook woordtijden op voor stemmen die ze niet leveren",
   "audiobook_studio_verify_unavailable": "Er is geen spraakherkenningsmodel geïnstalleerd",
   "audiobook_studio_voice": "Stem",
   "audiobook_studio_voice_scope": "Stemkeuzes opslaan voor",

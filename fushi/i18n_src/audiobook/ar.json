@@ -289,7 +289,7 @@
   "audiobook_studio_unvoiced_type_text": "كتابة النص المراد قراءته",
   "audiobook_studio_unvoiced_working": "جارٍ إكمال ${done} من ${total}",
   "audiobook_studio_verify": "التحقق بالتعرف على الكلام",
-  "audiobook_studio_verify_hint": "تفريغ النتيجة وتعليم الجمل المقروءة خطأً أو المتخطاة",
+  "audiobook_studio_verify_hint": "تفريغ النتيجة وتعليم الجمل المقروءة خطأً أو المتخطاة؛ ويوفّر أيضًا توقيت كل كلمة للأصوات التي لا تتضمنه",
   "audiobook_studio_verify_unavailable": "لا يوجد نموذج تعرف على الكلام مثبت",
   "audiobook_studio_voice": "الصوت",
   "audiobook_studio_voice_scope": "حفظ اختيارات الصوت في",

@@ -289,7 +289,7 @@
   "audiobook_studio_unvoiced_type_text": "Digitar texto a ser lido",
   "audiobook_studio_unvoiced_working": "Preenchendo ${done} de ${total}",
   "audiobook_studio_verify": "Verificar com reconhecimento de fala",
-  "audiobook_studio_verify_hint": "Transcreve o resultado e sinaliza frases lidas errado ou puladas",
+  "audiobook_studio_verify_hint": "Transcreve o resultado e sinaliza frases lidas errado ou puladas; também obtém o tempo de cada palavra para vozes que não o fornecem",
   "audiobook_studio_verify_unavailable": "Nenhum modelo de reconhecimento de fala instalado",
   "audiobook_studio_voice": "Voz",
   "audiobook_studio_voice_scope": "Salvar escolhas de voz em",
