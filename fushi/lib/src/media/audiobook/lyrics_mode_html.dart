@@ -1900,6 +1900,35 @@ _lc.addEventListener('mousedown', function(e) {
   };
 })();
 
+// 选区盖住的行：导出片段 / 从此句播放按它认 cue（本文档没有正文的章内坐标）。首尾落在
+// 跳读灰显行时另报该行的 data-after，宿主据此把那段正文算进选区。
+window.__lyricsSelectionRows = function(parts) {
+  function rowOf(part, selector) {
+    var el = part && part.node ? part.node.parentElement : null;
+    return el ? el.closest(selector) : null;
+  }
+  function gapAfter(part) {
+    var gap = rowOf(part, '.ly-gap');
+    return gap ? parseInt(gap.getAttribute('data-after'), 10) : null;
+  }
+  var cues = [];
+  var last = null;
+  for (var i = 0; i < parts.length; i++) {
+    var row = rowOf(parts[i], '.cue');
+    if (!row || row === last) continue;
+    last = row;
+    cues.push({
+      textFragmentId: row.getAttribute('data-text-fragment-id'),
+      cueIndex: parseInt(row.getAttribute('data-cue-index'), 10),
+    });
+  }
+  return {
+    cues: cues,
+    leadingGapAfter: gapAfter(parts[0]),
+    trailingGapAfter: gapAfter(parts[parts.length - 1]),
+  };
+};
+
 // ── 收藏标记 ──
 window.__lyricsMarkFavorites = function(texts) {
   var set = new Set(texts || []);

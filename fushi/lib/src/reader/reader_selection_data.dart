@@ -1,6 +1,8 @@
 import 'package:fushi_core/fushi_core.dart' show parseUntrusted;
 import 'package:fushi_dictionary/fushi_dictionary.dart' show FushiRubySpan;
 
+import 'package:fushi/src/reader/lyrics_cue_selection.dart';
+
 class ReaderSelectionData {
   ReaderSelectionData({
     required this.text,
@@ -26,6 +28,7 @@ class ReaderSelectionData {
     this.fromHover = false,
     this.carriesLyricsCueContext = false,
     this.lyricsCueContext,
+    this.lyricsRows,
     this.rubySpans = const <FushiRubySpan>[],
     this.sentenceRubySpans = const <FushiRubySpan>[],
     this.rubySnapTap,
@@ -66,6 +69,7 @@ class ReaderSelectionData {
         fromHover: json['fromHover'] as bool? ?? false,
         carriesLyricsCueContext: json.containsKey('lyricsCueContext'),
         lyricsCueContext: _readStringKeyedMap(json['lyricsCueContext']),
+        lyricsRows: LyricsSelectionRows.fromWire(json['lyricsRows']),
         rubySpans: FushiRubySpan.listFromWire(json['rubyReadings']),
         sentenceRubySpans: FushiRubySpan.listFromWire(
           json['sentenceRubyReadings'],
@@ -154,6 +158,9 @@ class ReaderSelectionData {
 
   /// 歌词文档选词那一刻的命中 cue：`{textFragmentId, cueIndex}`；没命中 cue 为 null。
   final Map<String, dynamic>? lyricsCueContext;
+
+  /// 歌词文档的选区盖住的行；正文文档 / 旧 payload 为 null。
+  final LyricsSelectionRows? lyricsRows;
 
   /// [text] 里带原文振假名的基字（`{s, e, r}`：UTF-16 区间 + `<rt>` 读音），由
   /// `buildSelectionPayload` 从 DOM 的 `<ruby>` 读出。查词据此让读音吻合的同长度候选
