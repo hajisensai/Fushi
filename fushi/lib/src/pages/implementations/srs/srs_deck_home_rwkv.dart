@@ -282,46 +282,48 @@ class _SrsRwkvNowCard extends StatelessWidget {
   }
 }
 
+/// 默认外观首页的 [_srsHomeDueCards]。
+List<Widget> _srsHomeDefaultDueCards(
+  SrsHomeStats stats,
+  SrsDeckListData data,
+) => _srsHomeDueCards(
+  stats,
+  data,
+  forecast: (Key key) => _SrsForecastCard(key: key, stats: stats),
+  rwkvNow: (Key key, SrsRwkvNow now, int? queued) =>
+      _SrsRwkvNowCard(key: key, stats: stats, now: now, queued: queued),
+);
+
 /// 首页统计卡里热力图之后的那几张：按到期日排队的卡有预测时画「未来 7 天」，有 RWKV 排队的复习卡时画
 /// 「RWKV 此刻」；纯 RWKV 的库只有后者（到期日预测对它们恒为空，[srsHomeShowsForecast]）。[data] 是全库牌组
 /// 计数，给「RWKV 此刻」和头部「N 到期」对账（[srsHomeRwkvQueued]）。
 ///
-/// [apple]：外观用哪一套（条件、key 与重画判据两套同）。
+/// 条件、key 与重画判据两套外观同；卡长什么样由各自的首页给（[forecast] / [rwkvNow]）。
 List<Widget> _srsHomeDueCards(
   SrsHomeStats stats,
   SrsDeckListData data, {
-  required bool apple,
+  required Widget Function(Key key) forecast,
+  required Widget Function(Key key, SrsRwkvNow now, int? queued) rwkvNow,
 }) => <Widget>[
   if (stats.showsForecast)
     FushiInputMemo(
       key: const ValueKey<String>('srs-home-forecast-memo'),
       inputs: <Object?>[stats.dueFigures],
-      builder: (BuildContext context) {
-        const ValueKey<String> key = ValueKey<String>('srs-home-forecast');
-        return apple
-            ? _AppleSrsForecastCard(key: key, stats: stats)
-            : _SrsForecastCard(key: key, stats: stats);
-      },
+      builder: (BuildContext context) =>
+          forecast(const ValueKey<String>('srs-home-forecast')),
     ),
   if (stats.rwkvNow case final SrsRwkvNow now)
     FushiInputMemo(
       key: const ValueKey<String>('srs-home-rwkv-now-memo'),
       inputs: <Object?>[stats.dueFigures, data.todayReview, data.rwkvPending],
-      builder: (BuildContext context) {
-        const ValueKey<String> key = ValueKey<String>('srs-home-rwkv-now');
-        final int? queued = srsHomeRwkvQueued(
+      builder: (BuildContext context) => rwkvNow(
+        const ValueKey<String>('srs-home-rwkv-now'),
+        now,
+        srsHomeRwkvQueued(
           reviewCount: data.todayReview,
           hasDueDateCards: stats.hasDueDateCards,
           rwkvPending: data.rwkvPending,
-        );
-        return apple
-            ? _AppleSrsRwkvNowCard(
-                key: key,
-                stats: stats,
-                now: now,
-                queued: queued,
-              )
-            : _SrsRwkvNowCard(key: key, stats: stats, now: now, queued: queued);
-      },
+        ),
+      ),
     ),
 ];

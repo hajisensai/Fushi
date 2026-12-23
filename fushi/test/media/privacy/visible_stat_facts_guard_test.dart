@@ -4,8 +4,10 @@
 // 引擎的 `loadStatFacts` / `loadStatRecency` / `StatFactsService` 给的是全量；`lib/` 里
 // 只有 `visible_stat_facts.dart` 可以碰它们，其余一律 `loadVisibleStatFacts` /
 // `loadVisibleStatRecency`。要全量的走 `loadRawStatFacts(use:)`，并在 [_rawReads] 登记。
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/scan_scale.dart';
 import '../../helpers/source_corpus.dart';
 import '../../helpers/source_guard.dart';
@@ -89,19 +91,26 @@ void main() {
   });
 
   test('未过滤的读取都登记了用途，登记的都还在', () {
-    final RegExp use = RegExp(r'\buse\s*:\s*StatRawUse\s*\.\s*(\w+)');
     final Map<String, String> found = <String, String>{};
     for (final SourceFile f in files) {
       if (f.path == _entry) continue;
       if (!containsIdentifier(f.text, 'loadRawStatFacts')) continue;
-      final int calls = identifierCall(
-        'loadRawStatFacts',
-      ).allMatches(f.masked).length;
-      final List<String> uses = <String>[
-        for (final RegExpMatch m in use.allMatches(f.masked)) m.group(1)!,
-      ];
-      expect(uses, hasLength(calls), reason: '${f.path}：用途要写成字面量');
-      found[f.path] = uses.toSet().join(',');
+      final Set<String> uses = <String>{
+        for (final CompilationUnit unit in DartSource(f.text).units)
+          for (final Expression call in callsNamed(unit, 'loadRawStatFacts'))
+            switch (namedArgumentOf(call, 'use')) {
+              PrefixedIdentifier(
+                prefix: SimpleIdentifier(name: 'StatRawUse'),
+                :final SimpleIdentifier identifier,
+              ) =>
+                identifier.name,
+              final Expression? other => fail(
+                '${f.path}：用途要写成 StatRawUse 字面量，现在是 $other',
+              ),
+            },
+      };
+      expect(uses, isNotEmpty, reason: '${f.path}：只许直接调用，不许传函数本身');
+      found[f.path] = uses.join(',');
     }
     expect(found, _rawReads);
   });

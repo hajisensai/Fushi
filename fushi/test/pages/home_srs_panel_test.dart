@@ -60,6 +60,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../srs/srs_test_support.dart' show SrsTestEngine, openSrsTestStorage;
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/fushi_icon_fonts.dart';
+import '../helpers/pump_real_until.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/book_stream_overrides.dart';
 
@@ -388,6 +389,22 @@ void main() {
     }
   }
 
+  /// 等到 [done] 成立再断言：只看状态，不赌几轮够不够。成立之后仍转满 [minRounds]
+  /// 轮，让尾活（后到的读库、动画）落定。
+  Future<void> settleUntil(
+    WidgetTester tester,
+    bool Function() done, {
+    required String what,
+    int minRounds = 12,
+  }) => pumpRealUntil(
+    tester,
+    done,
+    what: what,
+    realStep: const Duration(milliseconds: 5),
+    pumpStep: const Duration(milliseconds: 60),
+    minRounds: minRounds,
+  );
+
   Future<void> unmount(WidgetTester tester) async {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 1));
@@ -428,7 +445,11 @@ void main() {
         await addNote('食べる');
       });
       await tester.pumpWidget(app(dashboard(), apple: apple));
-      await settle(tester);
+      await settleUntil(
+        tester,
+        () => panel.evaluate().isNotEmpty,
+        what: '复习块出现',
+      );
       expect(panel, findsOneWidget);
       // 维护者 2026-12-24 拍板：复习卡保留主题色铺底。
       expect(
@@ -476,7 +497,11 @@ void main() {
       );
 
       await tester.runAsync(() => useSrs(target: SrsMiningTarget.anki));
-      await settle(tester);
+      await settleUntil(
+        tester,
+        () => panel.evaluate().isNotEmpty,
+        what: '模块打开后复习块回来',
+      );
       expect(panel, findsOneWidget, reason: '布局里保留着，模块打开就回来');
 
       await tester.runAsync(
@@ -522,7 +547,14 @@ void main() {
             layout: layout,
           ),
         );
-        await settle(tester);
+        await settleUntil(
+          tester,
+          () => find
+              .byKey(const ValueKey<String>('home-srs-panel-counts'))
+              .evaluate()
+              .isNotEmpty,
+          what: '首页三色计数出现',
+        );
         // 封面网格（卡片外观）与拼贴（海报色块）的 2×1 复习块都挂同一个三色计数
         // `home-srs-panel-counts`（SrsCountTriple）。
         final SrsCountTriple home = tester.widget<SrsCountTriple>(
@@ -539,7 +571,18 @@ void main() {
           store.deckSummaries,
         ))!;
         page.value = const SrsDeckListPage();
-        await settle(tester);
+        await settleUntil(
+          tester,
+          () => decks
+              .where((SrsDeckSummary d) => d.depth == 0)
+              .every(
+                (SrsDeckSummary d) => find
+                    .byKey(ValueKey<String>('srs-deck-${d.deck.id}'))
+                    .evaluate()
+                    .isNotEmpty,
+              ),
+          what: '牌组列表的顶层行都出现',
+        );
         int sumNew = 0, sumLearn = 0, sumReview = 0;
         for (final SrsDeckSummary d in decks.where(
           (SrsDeckSummary d) => d.depth == 0,
@@ -585,7 +628,11 @@ void main() {
         await addNote('食べる');
       });
       await tester.pumpWidget(app(dashboard(), apple: apple));
-      await settle(tester);
+      await settleUntil(
+        tester,
+        () => start.evaluate().isNotEmpty,
+        what: '「开始」按钮出现',
+      );
       expect(start, findsOneWidget);
 
       await tester.tap(
@@ -596,7 +643,11 @@ void main() {
       homeShellTabNotifier.value = HomeTab.home;
 
       await tester.tap(start);
-      await settle(tester);
+      await settleUntil(
+        tester,
+        () => find.byType(SrsReviewPage).evaluate().isNotEmpty,
+        what: '进到复习页',
+      );
       final SrsReviewPage review = tester.widget<SrsReviewPage>(
         find.byType(SrsReviewPage),
       );
@@ -610,7 +661,11 @@ void main() {
       useSize(tester, const Size(420, 900));
       await tester.runAsync(() => useSrs(target: SrsMiningTarget.srs));
       await tester.pumpWidget(app(dashboard(), apple: apple));
-      await settle(tester);
+      await settleUntil(
+        tester,
+        () => find.text(t.home_srs_panel_done).evaluate().isNotEmpty,
+        what: '复习块显示已完成',
+      );
       expect(panel, findsOneWidget);
       expect(find.text(t.home_srs_panel_done), findsOneWidget);
       expect(start, findsNothing);
@@ -638,7 +693,14 @@ void main() {
         }
       });
       await tester.pumpWidget(app(dashboard(), apple: apple));
-      await settle(tester);
+      await settleUntil(
+        tester,
+        () => find
+            .byKey(const ValueKey<String>('home-srs-panel-today'))
+            .evaluate()
+            .isNotEmpty,
+        what: '今天一行出现',
+      );
       final Finder today = find.descendant(
         of: panel,
         matching: find.byKey(const ValueKey<String>('home-srs-panel-today')),
@@ -658,7 +720,11 @@ void main() {
         tester.element(panel),
       );
       container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
-      await settle(tester);
+      await settleUntil(
+        tester,
+        () => tester.widget<Text>(today).data!.contains('%'),
+        what: '今天一行带上正确率',
+      );
       final SrsTodayReviewSummary summary = (await tester.runAsync(
         store.todayReviewSummary,
       ))!;
@@ -690,7 +756,14 @@ void main() {
         }
       });
       await tester.pumpWidget(app(dashboard(), apple: apple));
-      await settle(tester);
+      await settleUntil(
+        tester,
+        () => find
+            .byKey(const ValueKey<String>('home-srs-panel-eta'))
+            .evaluate()
+            .isNotEmpty,
+        what: '预计用时出现',
+      );
       final SrsDueCosts costs = (await tester.runAsync(store.dueCost))!;
       // 还没有作答：每卡按默认用时（新卡 20 秒 + 一轮学习步 20 秒），也没有哪个顶层牌组有自己的一份。
       expect(costs.all.samples, 0);
@@ -739,7 +812,7 @@ void main() {
           SrsOpLedger.debugWindow()['dart:load_stats']?.count ?? 0;
       SrsOpLedger.reset();
       await tester.pumpWidget(app(dashboard(), apple: apple));
-      await settle(tester);
+      await settleUntil(tester, () => statsReads() > 0, what: '首页读了复习统计');
       expect(statsReads(), greaterThan(0), reason: '对照：首页在屏上确实读这份统计');
 
       final BuildContext home = tester.element(find.byType(HomeDashboardPage));
@@ -755,7 +828,7 @@ void main() {
       expect(statsReads(), 0);
 
       navigator.pop();
-      await settle(tester);
+      await settleUntil(tester, () => statsReads() > 0, what: '回到首页后补读复习统计');
       expect(statsReads(), 1);
       await unmount(tester);
     });
@@ -779,7 +852,11 @@ void main() {
           findsOneWidget,
         );
         final double loadingHeight = tester.getSize(panel).height;
-        await settle(tester);
+        await settleUntil(
+          tester,
+          () => find.text(t.home_srs_panel_done).evaluate().isNotEmpty,
+          what: '复习块显示已完成',
+        );
         expect(tester.getSize(panel).height, loadingHeight);
         expect(find.text(t.home_srs_panel_done), findsOneWidget);
 
@@ -789,7 +866,11 @@ void main() {
           tester.element(panel),
         );
         container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
-        await settle(tester);
+        await settleUntil(
+          tester,
+          () => start.evaluate().isNotEmpty,
+          what: '制卡后「开始」按钮出现',
+        );
         expect(start, findsOneWidget);
         expect(
           tester
@@ -835,7 +916,14 @@ void main() {
           findsOneWidget,
         );
         expect(tester.takeException(), isNull, reason: '骨架溢出');
-        await settle(tester);
+        await settleUntil(
+          tester,
+          () => find
+              .byKey(const ValueKey<String>('home-srs-panel-remaining'))
+              .evaluate()
+              .isNotEmpty,
+          what: '剩余数出现',
+        );
         expect(
           find.byKey(const ValueKey<String>('home-srs-panel-remaining')),
           findsOneWidget,
@@ -950,7 +1038,20 @@ void main() {
             await tester.pumpWidget(
               app(dashboard(), apple: apple, layout: layout),
             );
-            await settle(tester, rounds: 20);
+            await settleUntil(
+              tester,
+              () =>
+                  find
+                      .byKey(const ValueKey<String>('home-study-card'))
+                      .evaluate()
+                      .isNotEmpty &&
+                  find
+                      .byKey(const ValueKey<String>('home-srs-panel-remaining'))
+                      .evaluate()
+                      .isNotEmpty,
+              what: '今日卡与复习卡都读到数',
+              minRounds: 20,
+            );
             expect(tester.takeException(), isNull);
 
             final Finder today = find.byKey(
@@ -1075,7 +1176,12 @@ void main() {
           });
           useSize(tester, shot.$2, dpr: 2);
           await tester.pumpWidget(app(dashboard(), apple: apple));
-          await settle(tester, rounds: 20);
+          await settleUntil(
+            tester,
+            () => panel.evaluate().isNotEmpty,
+            what: '复习块出现',
+            minRounds: 20,
+          );
           expect(panel, findsOneWidget);
           await tester.runAsync(() async {
             final RenderRepaintBoundary boundary =

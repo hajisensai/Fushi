@@ -603,6 +603,10 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'row index of the editor',
   'lib/src/pages/implementations/collections_page.dart#_CollectionsPageState._videoRowMap':
       'persistent book uid',
+  'lib/src/utils/adaptive/nav_rail/apple_sidebar_tabs.part.dart#_AppleSidebarTabsShellState._nodes':
+      'destination index of the sidebar',
+  '../packages/fushi_engine/lib/stats/stat_resident.part.dart#_ResidentStats._activity':
+      'activity stream row limit (request parameter)',
   'lib/src/pages/implementations/dictionary_dialog_page.dart#_DictionaryDialogPageState._rowFocusNodes':
       'dictionary name',
   'lib/src/pages/implementations/dictionary_popup_resource_source.dart#RemoteDictionaryPopupResources._media':

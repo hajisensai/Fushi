@@ -478,7 +478,7 @@ class _SrsHomeView extends StatelessWidget {
           final List<Widget> statCards = <Widget>[
             if (s != null) ...<Widget>[
               _heatmap(s),
-              ..._srsHomeDueCards(s, data, apple: false),
+              ..._srsHomeDefaultDueCards(s, data),
             ],
           ];
           // 两栏时热力图（宽）跟在树下面，未来 7 天 / RWKV 此刻（窄）跟在详情下面，两栏高度大致平衡；
@@ -2266,7 +2266,7 @@ class _SrsHomeStatsPair extends StatelessWidget {
           key: const ValueKey<String>('srs-home-heatmap'),
           stats: stats,
         ),
-        ..._srsHomeDueCards(stats, data, apple: false),
+        ..._srsHomeDefaultDueCards(stats, data),
       ],
     );
   }

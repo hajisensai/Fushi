@@ -22,6 +22,7 @@ import 'package:fushi/src/utils/components/fushi_skin.dart'
     show FushiRowChevron;
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/utils/cover_image.dart' show resizedFileImage;
 import 'package:fushi/src/utils/fushi_icons.dart';
 
 /// 角色行前面的头像按钮：设了显示头像，没设显示 [fallback] 图标。
@@ -62,8 +63,8 @@ class _AvatarImage extends StatelessWidget {
     final File? image = file;
     if (image == null) return FushiIcon(fallback);
     return ClipOval(
-      child: Image.file(
-        image,
+      child: Image(
+        image: resizedFileImage(image),
         width: size,
         height: size,
         fit: BoxFit.cover,

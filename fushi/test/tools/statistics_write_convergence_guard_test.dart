@@ -498,7 +498,9 @@ void main() {
       // 作品）；目标分子是同三域的 _goalDailyRows（目标不列作品，按全量算，BUG-6381）。
       // 「今日」格画在首页的 part 文件里，吃按日面身份记住的合计。
       '$home#today': 'chars:studyGoalCharsForDay(_dailyRows,todayKey)',
-      '$homeCells#today': '(chars:inttodayChars,ms:inttodayMs)=_todayTotals',
+      '$homeCells#today': 'finalinttodayChars=_todayTotals.chars;',
+      '$homeCells#todayTime':
+          '_todayTimeText()=>formatStatTime(_todayTotals.ms);',
       // 目标分子与柱条共用按日面身份记住的那一份（_studyImmersion）。
       '$home#immersion':
           'WidgetImmersionInputget_studyImmersion=>_immersionMemo.get(_goalDayDeps,'

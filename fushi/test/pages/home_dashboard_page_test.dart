@@ -3378,7 +3378,9 @@ void main() {
     );
     await pumpDashboard(tester);
     expect(semanticsLabeled(formatStatChars(200)), findsOneWidget);
-    expect(find.text(formatStatTime(120000)), findsOneWidget);
+    // 「今日」格的合计与分项都是时长，都得跟着口径走。
+    expect(find.text(formatStatTime(120000)), findsWidgets);
+    expect(find.text(formatStatTime(480000)), findsNothing);
     expect(semanticsLabeled(formatStatChars(800)), findsNothing);
     expect(ring(), closeTo(0.8, 1e-9));
 
@@ -3387,7 +3389,8 @@ void main() {
       mediaVisibilityScopeForTest(visibility: MediaVisibility.all, child: app),
     );
     expect(semanticsLabeled(formatStatChars(800)), findsOneWidget);
-    expect(find.text(formatStatTime(480000)), findsOneWidget);
+    expect(find.text(formatStatTime(480000)), findsWidgets);
+    expect(find.text(formatStatTime(120000)), findsNothing);
 
     await tester.pumpWidget(
       mediaVisibilityScopeForTest(visibility: locked, child: app),

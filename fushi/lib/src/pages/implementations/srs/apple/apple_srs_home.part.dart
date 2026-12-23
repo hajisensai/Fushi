@@ -612,7 +612,18 @@ class _AppleSrsHomeView extends StatelessWidget {
           ..._pairedSection(),
           if (s != null) ...<Widget>[
             _streakCard(s, weeks: _kAppleSrsHeatmapWeeksNarrow),
-            ..._srsHomeDueCards(s, data, apple: true),
+            ..._srsHomeDueCards(
+              s,
+              data,
+              forecast: (Key key) => _AppleSrsForecastCard(key: key, stats: s),
+              rwkvNow: (Key key, SrsRwkvNow now, int? queued) =>
+                  _AppleSrsRwkvNowCard(
+                    key: key,
+                    stats: s,
+                    now: now,
+                    queued: queued,
+                  ),
+            ),
           ],
         ],
         padding: padding,
