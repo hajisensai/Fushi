@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math';
 
 import 'package:drift/drift.dart'
@@ -138,6 +137,7 @@ void main() {
     final StreamSubscription<MusicLibraryRows> sub = projection.watch().listen(
       seen.add,
     );
+    addTearDown(sub.cancel);
     await projection.current();
     await pumpEventQueue();
     return (seen, sub);
@@ -275,11 +275,7 @@ void main() {
   });
 
   test('测响度：行换新、曲库版本不动，一次整库读都没有', () async {
-    final (
-      List<MusicLibraryRows> seen,
-      StreamSubscription<MusicLibraryRows> sub,
-    ) = await listen();
-    addTearDown(sub.cancel);
+    final (List<MusicLibraryRows> seen, _) = await listen();
     final int library = seen.last.libraryRevision;
     counter.reset();
     for (int i = 1; i <= 3; i++) {
@@ -299,11 +295,7 @@ void main() {
   });
 
   test('播放事件：只推进「最近播放」；已听时长的推进什么都不发', () async {
-    final (
-      List<MusicLibraryRows> seen,
-      StreamSubscription<MusicLibraryRows> sub,
-    ) = await listen();
-    addTearDown(sub.cancel);
+    final (List<MusicLibraryRows> seen, _) = await listen();
     final MusicLibraryRows before = seen.last;
     counter.reset();
     final int event = await db.startMusicPlayEvent(
@@ -327,11 +319,7 @@ void main() {
   });
 
   test('重扫把整行原样写一遍不算变化', () async {
-    final (
-      List<MusicLibraryRows> seen,
-      StreamSubscription<MusicLibraryRows> sub,
-    ) = await listen();
-    addTearDown(sub.cancel);
+    final (List<MusicLibraryRows> seen, _) = await listen();
     final int published = seen.length;
     for (final MusicTrackRow t in await db.listMusicTracks()) {
       await db.into(db.musicTracks).insertOnConflictUpdate(t);
@@ -343,11 +331,7 @@ void main() {
   });
 
   test('在途期间的一串写入并成一轮（单飞 + 尾沿）', () async {
-    final (
-      List<MusicLibraryRows> seen,
-      StreamSubscription<MusicLibraryRows> sub,
-    ) = await listen();
-    addTearDown(sub.cancel);
+    final (List<MusicLibraryRows> seen, _) = await listen();
     final int published = seen.length;
     await Future.wait(<Future<void>>[
       for (int i = 0; i < 30; i++)
@@ -365,7 +349,6 @@ void main() {
       List<MusicLibraryRows> seen,
       StreamSubscription<MusicLibraryRows> sub,
     ) = await listen();
-    addTearDown(sub.cancel);
     sub.pause();
     await pumpEventQueue();
     counter.reset();
@@ -397,7 +380,6 @@ void main() {
       List<MusicLibraryRows> seen,
       StreamSubscription<MusicLibraryRows> sub,
     ) = await listen();
-    addTearDown(sub.cancel);
     sub.pause();
     await db.softDeleteMusicTrack('a1-1', deletedAt: 5);
     await projection.current();
@@ -497,7 +479,7 @@ void main() {
 }
 
 Future<void> _writeInBackground(FushiSharedConnection connection) =>
-    Isolate.run(() async {
+    runIsolateWithRoots(() async {
       final FushiDatabase db = await connection.open();
       await (db.update(
         db.musicTracks,

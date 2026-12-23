@@ -736,11 +736,14 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
 
   /// 没有人在看本页的曲库（本页看不见，也没有搜索页在用它）时暂停订阅，有人看时补齐。
   void _syncLibraryRowsPaused() {
-    final StreamSubscription<MusicLibraryRows>? rows = _libraryRows;
-    if (rows == null) return;
     final bool wanted = isOnScreen || _openSearchPages > 0;
-    if (wanted == !rows.isPaused) return;
-    wanted ? rows.resume() : rows.pause();
+    // 没有订阅、或已经是要的状态（`pause` 按次数计，不能重复叫）。
+    if (_libraryRows?.isPaused != wanted) return;
+    if (wanted) {
+      _libraryRows?.resume();
+    } else {
+      _libraryRows?.pause();
+    }
   }
 
   @override
