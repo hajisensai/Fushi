@@ -1881,10 +1881,13 @@ mixin _FushiDbStatistics
       )..where((t) => t.sourceType.equals(sourceType))).get();
 
   /// 取全部收藏词，按 createdAt 倒序（最近在前），供收藏夹导出（TODO-829）。
-  /// 纯 select，不动 schema。
-  Future<List<FavoriteWordRow>> getAllFavoriteWords() => (select(
-    favoriteWords,
-  )..orderBy([(t) => OrderingTerm.desc(t.createdAt)])).get();
+  /// 同一毫秒按 id 倒序。纯 select，不动 schema。
+  Future<List<FavoriteWordRow>> getAllFavoriteWords() =>
+      (select(favoriteWords)..orderBy([
+            (t) => OrderingTerm.desc(t.createdAt),
+            (t) => OrderingTerm.desc(t.id),
+          ]))
+          .get();
 
   /// 最近 [limit] 条收藏词（createdAt 倒序）。桌面小组件「每日词汇」用：只取头部几行，
   /// 不要为它把整张收藏表读进内存（[getAllFavoriteWords] 给收藏夹导出用）。
@@ -2366,10 +2369,13 @@ mixin _FushiDbStatistics
     });
   }
 
-  /// 全部制卡历史（不含释义），按 createdAt 倒序（最近在前）。
-  Future<List<MinedSentenceRow>> getAllMinedSentences() => (select(
-    minedSentences,
-  )..orderBy([(t) => OrderingTerm.desc(t.createdAt)])).get();
+  /// 全部制卡历史（不含释义），按 createdAt 倒序（最近在前；同一毫秒按 id 倒序）。
+  Future<List<MinedSentenceRow>> getAllMinedSentences() =>
+      (select(minedSentences)..orderBy([
+            (t) => OrderingTerm.desc(t.createdAt),
+            (t) => OrderingTerm.desc(t.id),
+          ]))
+          .get();
 
   /// 制卡历史 [ids] 里还在的那些。
   Future<Set<int>> existingMinedSentenceIds(Iterable<int> ids) async {
