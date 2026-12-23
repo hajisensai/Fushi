@@ -12,9 +12,21 @@
 
 - **工具栏 / 顶栏动作默认展开、空间不足才收起（用户 2026-10-06 拍板）**：顶栏、阅读器 / 播放器 / 库页的动作按钮默认全部平铺显示，**只有宽度放不下时**才按优先级把放不下的收进「⋯」溢出菜单（最常用的最后收）；不许固定写死成「收起 / 更多」菜单。一律复用 `FushiFloatingTopBar` 的 `adaptiveOverflow`（`fushi/lib/src/utils/components/fushi_floating_toolbar.dart`，测试 `fushi/test/widgets/fushi_floating_top_bar_adaptive_overflow_test.dart`），不另写测宽逻辑。**底部浮动工具栏 / 主导航底栏默认纯图标**：文字只进 tooltip 与无障碍语义（Semantics label 用原文案），命中区 ≥48dp，不画组间分隔线。出厂默认的「相机模式条」样式（`AdaptiveNavBarStyle.modeStrip`，2026-10-23 拍板设为默认）同样纯图标（2026-10-24 用户拍板去掉当前项名字）。**主导航的选中高亮一律是该目的地的 M3E 专属多边形**（底栏、各底栏样式与侧栏同一套，`fushi/lib/src/utils/adaptive/nav_shape.dart` 的 `NavMorphShape` / `navShapeOf`，用户 2026-10-24 拍板），不再画药丸。
 
+## Fushi 外观的实色件与流体菜单
+
+- **默认 Fushi 外观用自绘实色件与流体菜单（维护者 2026-12-24 拍板，pr5496 选 a，PR #5496）**：此前「公共组件 = M3E 分支 + Cupertino 分支」里，默认外观的开关 / 滑条 / 分段 / 菜单是 M3E 件；现在默认 Fushi 外观改为：
+  - 开关 / 滑条 / 分段 = `fushi/lib/src/utils/components/fushi_solid_controls.dart` 的 `FushiSolidSwitch` / `FushiSolidSlider` / `FushiSolidSegments`（主题色、实色、不用液态玻璃），外层行为与 Apple 同一份（`fushi_glass_toggles.dart`）；播放器音量滑条同样如此。
+  - 菜单与下拉 = 从触发按钮里长出、收回时并回按钮的流体菜单，恒为不透明实色。
+  - 列表行、分组卡、输入框、对话框结构与 Apple 共用，只保留主题色当强调色；导航、栏、按钮仍按 `isGlassDesign` 分两套。
+  - **例外：墨水屏一律仍走 M3E**（不挂动画、可读性调校都在 M3E 组件上）；读不到 Fushi 主题扩展的裸 `ThemeData` 同样按 M3E。判据只有 `usesAppleControls` / `usesFluidMenu` / `usesAppleContentLayer`（`fushi/lib/src/utils/adaptive/adaptive_platform.dart`），不另写。
+  - **不许丢的裁字规矩**：这些控件与 Apple 件一样随系统字号长高、只给最小高；分段单行放不下先折两行（不拆词）、仍放不下才横向滚动，不许定高裁字或省略（`shared_components_text_clipping_matrix_test.dart`、`fushi_solid_segments_text_scale_test.dart`）。带倒计时的确认框按整段倒计时里最宽的文字定排布，归零时按键不移位（`fushi_confirm_countdown_alert_layout_test.dart`）。
+- **封面放大进详情，不做「任意处横拖返回」（同日，pr5496-gesture 选 b）**：从封面卡进详情用 `FushiZoomPageRoute` + `FushiZoomLayer`；页面返回手势只有系统自带的边缘侧滑 / 预测返回，不加整页横拖、不加下拉缩回。
+- **书架封面铺满书皮、允许裁边（同日，pr5496-cover 选 a，推翻 TODO-552 的「不裁切」）**：`_bookCardCoverFit` 是 `BoxFit.cover`，等比不变形；封面区恒为书封比例，常见 2:3 封面上下合计只裁约 5%。
+- **合集页单栏平铺（同日，pr5496-collection 选 a）**；**首页「复习」卡保留主题色铺底、Apple 外观跟随系统时强调色跟系统（同日，pr5496-look 选 a）**。
+
 ## 分段选择用设计系统组件
 
-- **分段选择一律用设计系统组件，禁止裸 `SegmentedButton`（用户 2026-10-16 拍板：「分段选择器还是老样式，用 m3e，写进规则吧都用新的」）**：单选分段用 `adaptiveSegmentedButton(...)`（`fushi/lib/src/utils/adaptive/adaptive_widgets.dart`；Material = M3E 胶囊分段、Apple = iOS 分段），设置行用 `AdaptiveSettingsSegmentedRow`；多选 / 竖排 / 允许空选等 `SegmentedButton` 同参需求用 `FushiSegmentedButton`（Material = M3E 连接式按钮组）。页面里直接 `SegmentedButton(...)` 会绕过设计系统分派、画出旧版 MD3 描边分段。由 analyzer 规则 `fushi_no_raw_design_controls`（`packages/fushi_lints`）判定：按解析出的元素判，构造、构造函数 tear-off、typedef 别名、**继承**（`class X extends SegmentedButton<T>`）都算；唯一登记的例外是 M3E 胶囊分段 `FushiPillSegmentedButton` 自身的那一处继承。
+- **分段选择一律用设计系统组件，禁止裸 `SegmentedButton`（用户 2026-10-16 拍板：「分段选择器还是老样式，用 m3e，写进规则吧都用新的」）**：单选分段用 `adaptiveSegmentedButton(...)`（`fushi/lib/src/utils/adaptive/adaptive_widgets.dart`；Fushi = 自绘实色分段、Apple = iOS 分段、墨水屏 = M3E 胶囊分段，2026-12-24 起），设置行用 `AdaptiveSettingsSegmentedRow`；多选 / 竖排 / 允许空选等 `SegmentedButton` 同参需求用 `FushiSegmentedButton`（墨水屏 = M3E 连接式按钮组；Fushi / Apple 的多选等形态 = 一排实色切换胶囊）。页面里直接 `SegmentedButton(...)` 会绕过设计系统分派、画出旧版 MD3 描边分段。由 analyzer 规则 `fushi_no_raw_design_controls`（`packages/fushi_lints`）判定：按解析出的元素判，构造、构造函数 tear-off、typedef 别名、**继承**（`class X extends SegmentedButton<T>`）都算；唯一登记的例外是 M3E 胶囊分段 `FushiPillSegmentedButton` 自身的那一处继承。
 
 ## 存量 Dart 重写成 Rust
 

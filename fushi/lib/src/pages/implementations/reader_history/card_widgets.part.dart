@@ -4,8 +4,9 @@ part of '../reader_fushi_history_page.dart';
 /// 书架封面图铺满书皮：等比缩放（永不变形）、居中，比书形更窄的封面上下各裁一点。
 ///
 /// 封面区恒为书封比例（[shelfBookCellAspectRatio]，1:1.42），常见的 2:3 封面上下合计
-/// 只裁约 5%。此前是 [BoxFit.fitHeight]：那时封面区比书封扁（TODO-552），铺满会裁掉
-/// 一大截；现在它只会让窄封面两侧露出书皮衬底（用户 2026-12-23「不要裸露」）。
+/// 只裁约 5%。此前是 [BoxFit.fitHeight]（TODO-552「不裁切」）：那时封面区比书封扁，
+/// 铺满会裁掉一大截；现在它只会让窄封面两侧露出书皮衬底。维护者 2026-12-24 拍板推翻
+/// TODO-552：封面铺满书皮、允许裁边。
 BoxFit get _bookCardCoverFit => BoxFit.cover;
 
 /// Book / audiobook / SRT / remote shelf card slot aspect ratio (width / height).
@@ -179,7 +180,6 @@ extension _ReaderHistoryCardWidgets on _ReaderFushiHistoryPageState {
 
     final Widget card = FushiZoomSource(
       id: focusId ?? selectionKey ?? cardKey,
-      borderRadius: shelfCoverRadius(context),
       child: Builder(builder: buildInteractive),
     );
     // 悬停抬升：与游戏库 / 视频库同一个壳（内含墨水屏与「减弱动态效果」两处

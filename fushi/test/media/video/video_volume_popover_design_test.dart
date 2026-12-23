@@ -64,6 +64,8 @@ void main() {
     testWidgets('Fushi volume popover uses the solid slider '
         '(scale $uiScale)', (WidgetTester tester) async {
       await _pump(tester, apple: false, uiScale: uiScale);
+      // 维护者 2026-12-24 拍板（pr5496 选 a）：默认 Fushi 外观的滑条是自绘实色件；
+      // M3E 滑条只剩墨水屏在用。
       expect(find.byType(Slider), findsNothing);
       expect(find.byType(FushiSolidSlider), findsOneWidget);
 

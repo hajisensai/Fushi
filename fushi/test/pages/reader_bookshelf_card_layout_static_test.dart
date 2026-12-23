@@ -83,6 +83,8 @@ void main() {
     );
   });
 
+  // 维护者 2026-12-24 拍板（pr5496-cover 选 a）推翻 TODO-552 的「不裁切」：封面铺满
+  // 书皮、允许裁边，仍等比不变形。
   test('book cover artwork fills the book shape (no distortion, no bare board) '
       'across all shelf sources', () {
     final String source = readReaderHistorySource();
@@ -100,7 +102,7 @@ void main() {
     expect(
       source,
       contains('BoxFit get _bookCardCoverFit => BoxFit.cover;'),
-      reason: '封面区恒为书封比例，封面铺满书皮：等比不变形，窄封面两侧不露衬底',
+      reason: '封面铺满书皮：等比不变形，窄封面两侧不露衬底（2026-12-24 拍板）',
     );
     expect(
       RegExp(r'fit: _bookCardCoverFit').allMatches(remoteCover).length,
