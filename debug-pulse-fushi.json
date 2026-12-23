@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-23T06:48:26Z",
+ "generatedAt": "2026-12-23T07:22:55Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "384c7fd393022614181cab651e005a9faca08cfd",
@@ -12,7 +12,7 @@
    "version": "3.4.2",
    "sha": "c07a997d4b290c96dbf6cd2a3845ce3a0b15f867",
    "unknown": false,
-   "publishedAt": "2026-12-23T06:48:08Z",
+   "publishedAt": "2026-12-23T07:22:35Z",
    "testflight": false,
    "baseSeq": 39049,
    "prs": [
@@ -30,16 +30,13 @@
      "state": "ok"
     },
     "windows": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51264775184"
+     "state": "ok"
     },
     "macos": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51264775184"
+     "state": "ok"
     },
     "ios": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51264775184"
+     "state": "ok"
     }
    }
   },
@@ -116,40 +113,6 @@
      "state": "ok"
     }
    }
-  },
-  {
-   "seq": 38853,
-   "version": "3.4.2",
-   "sha": "d3e75633c84f114708a304ffb15a06a2baee6562",
-   "unknown": false,
-   "publishedAt": "2026-12-22T20:03:28Z",
-   "testflight": true,
-   "baseSeq": 38624,
-   "prs": [
-    5487
-   ],
-   "direct": [
-    {
-     "sha": "e2ef2e2dd5ea04cf7c80f0458f542a29b09781ee",
-     "subject": "chore(bugs): settle BUG numbers and rebuild index on 792a0d695 [skip ci]"
-    }
-   ],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51112462255"
-    },
-    "windows": {
-     "state": "ok"
-    },
-    "macos": {
-     "state": "ok"
-    },
-    "ios": {
-     "state": "ok"
-    }
-   }
   }
  ],
  "pending": {
@@ -179,15 +142,6 @@
   }
  },
  "prs": {
-  "5487": {
-   "number": 5487,
-   "title": "批量集成 12-22：外部修复 PR、反馈 bug 与已拍板事项",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-22T16:40:05Z",
-   "additions": 92842,
-   "deletions": 12178,
-   "labels": []
-  },
   "5495": {
    "number": 5495,
    "title": "12-22 拍板项第二批：11 个功能分支集成",
