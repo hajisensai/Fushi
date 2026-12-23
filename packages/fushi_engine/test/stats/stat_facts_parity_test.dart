@@ -1,4 +1,4 @@
-// BUG-4960：统计事实面的派生迁到 Rust（`ffc_stats_derive`）后，与迁移前的 Dart 实现
+// BUG-4960：统计事实面的派生迁到 Rust（`ffc_stats_*`）后，与迁移前的 Dart 实现
 // 逐条对拍；并钉住读库 + 派生不在调用方 isolate 执行。
 import 'dart:convert';
 import 'dart:io';
@@ -58,6 +58,68 @@ List<Object?> _foldSegments(List<Object?> rows, {int skip = 0}) {
     into[9] = math.max(into[9]! as int, r[9]! as int);
   }
   return out;
+}
+
+/// 段行的先后在迁移前跟着 SQL 读出的顺序走（没有 ORDER BY，本就没有约定）；现在由段的
+/// 内容决定（`stats.rs`：最早一段的开始时刻，再 uid），另有断言钉住。所以与冻结向量比较时
+/// 只有开头 [legacy] 行按原序，段行按内容排过再比。
+List<Object?> _segmentsByContent(List<Object?> rows, int legacy) => <Object?>[
+  ...rows.take(legacy),
+  ...rows.skip(legacy).map(jsonEncode).toList()..sort(),
+];
+
+/// 只把相邻、[at] 相同的行按内容排，别的先后不动。
+List<Object?> _tiesByContent(List<Object?> rows, int Function(Object?) at) {
+  final List<Object?> out = <Object?>[];
+  for (int i = 0; i < rows.length;) {
+    int j = i + 1;
+    while (j < rows.length && at(rows[j]) == at(rows[i])) {
+      j++;
+    }
+    out.addAll(rows.sublist(i, j).map(jsonEncode).toList()..sort());
+    i = j;
+  }
+  return out;
+}
+
+Map<String, Object?> _comparable(
+  Map<String, Object?> s,
+  Map<String, int> startOf,
+) {
+  final List<Object?> daily = s['daily']! as List<Object?>;
+  final List<Object?> hourly = s['hourly']! as List<Object?>;
+  final int legacy = daily
+      .takeWhile((Object? r) => ((r! as List<Object?>)[5]! as int) < 0)
+      .length;
+  List<Object?> byDay(String part) =>
+      (s[part]! as List<Object?>).map(jsonEncode).toList()..sort();
+  return <String, Object?>{
+    ...s,
+    'daily': _segmentsByContent(daily, legacy),
+    'hourly': _segmentsByContent(
+      hourly,
+      hourly.length - (daily.length - legacy),
+    ),
+    // 按日合计的先后 = 日面里首次出现的先后（下面与日面对照）。
+    'dayTotals': byDay('dayTotals'),
+    'bookDayTotals': byDay('bookDayTotals'),
+    // 会话里同一时刻开始的几段、活动流里同一时刻的几行，迁移前也跟着读出的顺序走；其余
+    // 先后仍与向量逐条相同。
+    'sessions': <Object?>[
+      for (final Object? row in s['sessions']! as List<Object?>)
+        <Object?>[
+          ...(row! as List<Object?>).take(11),
+          _tiesByContent(
+            (row as List<Object?>)[11]! as List<Object?>,
+            (Object? uid) => startOf[uid]!,
+          ),
+        ],
+    ],
+    'activity': _tiesByContent(
+      s['activity']! as List<Object?>,
+      (Object? row) => (row! as List<Object?>)[5]! as int,
+    ),
+  };
 }
 
 /// 冻结向量 [want] 归并后的样子；会话流 / 活动流 / 按日合计仍与向量逐条相同。
@@ -132,8 +194,16 @@ void main() {
           reason: '用例里要真有同格的段',
         );
       }
+      final Map<String, int> startOf = <String, int>{
+        for (final StudySegmentRow s in await db.getStudySegments(
+          allProfiles: true,
+        ))
+          s.uid: s.startAt,
+      };
+      final Map<String, Object?> gotRows = _comparable(got, startOf);
+      final Map<String, Object?> wantRows = _comparable(want, startOf);
       for (final String part in want.keys) {
-        expect(got[part], want[part], reason: '$name.$part');
+        expect(gotRows[part], wantRows[part], reason: '$name.$part');
       }
       // 按日合计与日面自洽（总览不再自己遍历日面求和）。
       expect(
@@ -158,6 +228,60 @@ void main() {
       );
     });
   }
+
+  test('日面里段格子的先后 = 格子里最早一段的（开始时刻, uid）', () async {
+    final StatFacts facts = await kStatParityScopes.first.$2(db);
+    final int profile = await db.resolveActiveProfileId();
+    final List<StudySegmentRow> segments =
+        (await db.getStudySegments(profileId: profile))
+          ..sort((StudySegmentRow a, StudySegmentRow b) {
+            final int c = a.startAt.compareTo(b.startAt);
+            return c != 0 ? c : a.uid.compareTo(b.uid);
+          });
+    String cell(
+      String kind,
+      String key,
+      String title,
+      String format,
+      String day,
+      int hour,
+      int ms,
+      int chars,
+      int pages,
+    ) => jsonEncode(<Object?>[
+      kind, key, title, format, day, hour, ms > 0, chars > 0, pages > 0, //
+    ]);
+    final Set<String> want = <String>{
+      for (final StudySegmentRow s in segments)
+        if (s.durationMs > 0 || s.chars > 0 || s.pages > 0)
+          cell(
+            s.mediaKind,
+            s.mediaKey,
+            s.title,
+            s.format,
+            s.dateKey,
+            s.hour,
+            s.durationMs,
+            s.chars,
+            s.pages,
+          ),
+    };
+    expect(<String>[
+      for (final StatFact f in facts.daily)
+        if (f.hour >= 0 && !f.isReview)
+          cell(
+            f.mediaKind,
+            f.mediaKey,
+            f.title,
+            f.format,
+            f.dateKey,
+            f.hour,
+            f.ms,
+            f.chars,
+            f.pages,
+          ),
+    ], want.toList());
+  });
 
   test('inline 模式（只给 FakeAsync 界面测试用）结果与后台 isolate 相同', () async {
     final StatFacts background = await kStatParityScopes.first.$2(db);

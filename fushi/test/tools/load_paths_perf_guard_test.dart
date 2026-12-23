@@ -121,17 +121,16 @@ void main() {
   group('dashboard / stat facts', () {
     test('loadStatFacts fans out its reads', () {
       final String src = read(
-        '../packages/fushi_engine/lib/stats/stat_facts.dart',
+        '../packages/fushi_engine/lib/stats/stat_resident.part.dart',
       );
-      // BUG-4960：读库 + 派生整体在后台 isolate 的 _loadStatFactsHere 里。
+      // 除段之外的来源都经 _readStatSources：先全部发出、再一起等。
       final String body = methodBody(
         src,
-        'Future<StatFacts> _loadStatFactsHere(',
+        'Future<_StatRows> _readStatSources(',
         topLevel: true,
       );
-      expect(body.contains('await Future.wait<Object?>('), isTrue);
-      expect(body.contains('await db.getAllReadingStatistics()'), isFalse);
-      expect(body.contains('await db.getStudySegments()'), isFalse);
+      expect(body.contains('await Future.wait<void>(reads)'), isTrue);
+      expect('await '.allMatches(body), hasLength(1));
     });
 
     test('_loadDashboardDataUnsafe fans out its reads', () {

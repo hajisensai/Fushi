@@ -3,7 +3,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_engine/stats/study_sessions.dart';
 
-/// BUG-4960 对拍：统计事实面迁到 Rust（`ffc_stats_derive`）前后，同一份库读出的
+/// BUG-4960 对拍：统计事实面迁到 Rust（`ffc_stats_*`）前后，同一份库读出的
 /// 日面 / 小时面 / 会话流 / 按日合计 / 活动流必须逐条相同。
 ///
 /// [seedStatParityDb] 往库里写一份确定性的「大杂烩」：legacy 四表（唯一同名反查、同名

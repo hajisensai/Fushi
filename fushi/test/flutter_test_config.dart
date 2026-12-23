@@ -162,7 +162,7 @@ void installPerTestSrsOpLedger() => setUp(SrsOpLedger.reset);
 /// （BUG-4960 起生产路径是一次性后台 isolate）。
 ///
 /// 组件测试跑在 FakeAsync 里，真实的跨 isolate 消息推不动：首页 / 统计中心 / 各统计页 /
-/// 伴屏等几十个界面测试会卡到超时。派生本身照样走 Rust（`ffc_stats_derive`），只是执行
+/// 伴屏等几十个界面测试会卡到超时。派生本身照样走 Rust（`ffc_stats_*`），只是执行
 /// 位置不同；「真后台 isolate + 与迁移前逐条对拍」由
 /// `packages/fushi_engine/test/stats/stat_facts_parity_test.dart` 钉住。
 void installInlineStatFacts() {

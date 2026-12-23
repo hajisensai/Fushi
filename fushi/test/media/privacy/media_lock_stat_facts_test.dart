@@ -275,6 +275,54 @@ void main() {
     }
   });
 
+  test('读过之后又写了几段（增量更新）：上锁过滤照样等于库里从来没有它', () async {
+    final FushiDatabase onlyOpen = FushiDatabase.forTesting(
+      NativeDatabase.memory(),
+    );
+    addTearDown(onlyOpen.close);
+    await _seedWork(db, tag: 'open', scale: 1);
+    await _seedWork(db, tag: 'locked', scale: 7);
+    await _seedWork(onlyOpen, tag: 'open', scale: 1);
+    await lockAll();
+    await _load(db);
+
+    Future<void> tick(FushiDatabase on, String key, String uid, int chars) =>
+        on.upsertStudySegment(
+          StudySegmentsCompanion.insert(
+            uid: uid,
+            deviceId: 'd',
+            mediaKind: kActivityMediaBook,
+            mediaKey: key,
+            title: key == 'bk-open' ? 'Book open' : 'Book locked',
+            startAt: _t0 + 90000000,
+            endAt: _t0 + 90000000 + chars * 1000,
+            dateKey: _day2,
+            hour: 10,
+            durationMs: Value<int>(chars * 1000),
+            chars: Value<int>(chars),
+            lookups: Value<int>(chars),
+            updatedAt: chars,
+          ),
+        );
+    for (int i = 1; i <= 3; i++) {
+      await tick(db, 'bk-locked', 'live-locked', i * 11);
+      await tick(db, 'bk-open', 'live-open', i);
+      await tick(onlyOpen, 'bk-open', 'live-open', i);
+      final Map<String, Object> want = _snapshot(await _load(onlyOpen));
+      final Map<String, Object> got = _snapshot(
+        (await MediaVisibility.load(db)).visibleStatFacts(await _load(db)),
+      );
+      for (final String part in want.keys) {
+        expect(got[part], want[part], reason: '第 $i 次写入后 $part');
+      }
+    }
+    expect(
+      StatFactsService.of(db).residentRebuilds,
+      1,
+      reason: '走的是增量，不是每次整份重算',
+    );
+  });
+
   test('没有上锁作品 / 已解锁：原对象返回；重新上锁、再解锁都当场生效', () async {
     await _seedWork(db, tag: 'open', scale: 1);
     await _seedWork(db, tag: 'locked', scale: 7);

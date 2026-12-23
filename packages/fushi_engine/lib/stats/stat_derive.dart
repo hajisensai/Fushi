@@ -5,13 +5,14 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_engine/stats/study_sessions.dart';
 
-/// 学习统计事实面的派生：原始行打包 → Rust（`ffc_stats_derive`，
+/// 学习统计事实面的派生：原始行打包 → Rust（`ffc_stats_*`，
 /// `native/fushi_compute/src/stats.rs`）→ 快照解成 [StatFact] / [StudySession]。
 ///
-/// BUG-4960：日面 / 小时面的构造、会话归并、按日合计原先是 Dart，在 UI isolate 上跑；
-/// 现在派生只有 Rust 这一份（没有 Dart 回退），本文件只做格式搬运，且只在
-/// [loadStatFacts] 的后台 isolate 里被调用（[deriveStudySessions] 是给编辑预览 / 测试的
-/// 小输入入口）。打包顺序必须与 `stats.rs` 文件头的表顺序逐字段一致。
+/// 派生只有 Rust 这一份（没有 Dart 回退），本文件只做格式搬运：[StatChanges] 打包改动，
+/// [StatViewRequest] 打包请求，[StatViewDelta] 是一份快照与上一份的差异，套回上一份得到
+/// [StatDerived]。打包顺序必须与 `stats.rs` 文件头逐字段一致。常驻状态由
+/// `StatFactsService` 持有（`stat_resident.part.dart`）；[deriveStatFacts] 是装一次、取一次的
+/// 小输入入口。
 
 /// 一个统计日的合计（总览的范围图 / 所选范围卡 / 学习日历 / 阅读速度）。
 final class StatDayTotal {
@@ -71,217 +72,478 @@ final class StatReviewGrid {
   int get length => day.length;
 }
 
-/// 一次派生的全部产物。
+/// 一份快照的全部产物。
 final class StatDerived {
-  const StatDerived({
+  const StatDerived._({
+    required this.generation,
+    required this.hourlyFrom,
     required this.daily,
+    required this.legacyHourly,
     required this.hourly,
     required this.sessions,
-    required this.activityRows,
     required this.dayTotals,
     required this.bookDayTotals,
+    required this.activityRows,
+    required this.segmentLookups,
   });
 
+  static const StatDerived _empty = StatDerived._(
+    generation: -1,
+    hourlyFrom: 0,
+    daily: <StatFact>[],
+    legacyHourly: <StatFact>[],
+    hourly: <StatFact>[],
+    sessions: <StudySession>[],
+    dayTotals: <StatDayTotal>[],
+    bookDayTotals: <StatDayTotal>[],
+    activityRows: <ActivityEventRow>[],
+    segmentLookups: <LookupMiningCounterRow>[],
+  );
+
+  /// 这份快照在 Rust 状态里的代际（下一次取快照时告诉它手里是哪一份）。
+  final int generation;
+  final int hourlyFrom;
+
   final List<StatFact> daily;
+  final List<StatFact> legacyHourly;
+
+  /// [legacyHourly] 接 [daily] 的第 [hourlyFrom] 条往后（同一批 [StatFact] 对象）。
   final List<StatFact> hourly;
   final List<StudySession> sessions;
-  final List<ActivityEventRow> activityRows;
   final List<StatDayTotal> dayTotals;
   final List<StatDayTotal> bookDayTotals;
+  final List<ActivityEventRow> activityRows;
+
+  /// 段内查词按（媒体种类, 媒体, 统计日）的合计（请求要了才有）。
+  final List<LookupMiningCounterRow> segmentLookups;
 }
 
 /// 输入格式版本（`stats.rs` 的 `INPUT_VERSION`）。
-const int _kInputVersion = 2;
+const int _kInputVersion = 3;
 
-/// 整份派生（见 `stats.rs` 文件头）。大库上是几十毫秒的同步调用，只在后台 isolate 调。
-StatDerived deriveStatFacts({
-  List<EpubBookMeta> epubs = const <EpubBookMeta>[],
-  List<ReadingStatisticRow> reading = const <ReadingStatisticRow>[],
-  List<VideoWatchStatisticRow> watch = const <VideoWatchStatisticRow>[],
-  List<ReadingHourlyLogRow> readingHourly = const <ReadingHourlyLogRow>[],
-  List<VideoHourlyLogRow> videoHourly = const <VideoHourlyLogRow>[],
-  Map<String, String> gameTitles = const <String, String>{},
-  List<(String, String, int)> gameDaily = const <(String, String, int)>[],
-  List<ActivityEventRow> gameActivity = const <ActivityEventRow>[],
-  List<StudySegmentRow> segments = const <StudySegmentRow>[],
-  StatReviewGrid? reviews,
-  List<GalgameSessionRow> gameSessions = const <GalgameSessionRow>[],
-  Map<String, String> gameNames = const <String, String>{},
+/// 一批改动（`ffc_stats_apply` 的输入）：除段之外，每个方法都是**整份替换**那张表。
+final class StatChanges {
+  final FfcStatInput _p = FfcStatInput()..int64(_kInputVersion);
+
+  FfcStatInput get packed => _p;
+
+  void _op(int code, int rows) => _p
+    ..int64(code)
+    ..int64(rows);
+
+  void epubs(List<EpubBookMeta> rows) {
+    _op(1, rows.length);
+    for (final EpubBookMeta e in rows) {
+      _p
+        ..string(e.title)
+        ..string(e.bookKey)
+        ..string(e.format);
+    }
+  }
+
+  void reading(List<ReadingStatisticRow> rows) {
+    _op(2, rows.length);
+    for (final ReadingStatisticRow r in rows) {
+      _p
+        ..string(r.title)
+        ..string(r.dateKey)
+        ..int64(r.readingTimeMs)
+        ..int64(r.charactersRead)
+        ..int64(r.pagesRead)
+        ..int64(r.lastStatisticModified);
+    }
+  }
+
+  void watch(List<VideoWatchStatisticRow> rows) {
+    _op(3, rows.length);
+    for (final VideoWatchStatisticRow w in rows) {
+      _p
+        ..string(w.bookUid ?? '')
+        ..string(w.title)
+        ..string(w.dateKey)
+        ..int64(w.watchTimeMs)
+        ..int64(w.subtitleChars)
+        ..int64(w.lastModified);
+    }
+  }
+
+  void readingHourly(List<ReadingHourlyLogRow> rows) {
+    _op(4, rows.length);
+    for (final ReadingHourlyLogRow h in rows) {
+      _p
+        ..string(h.format)
+        ..string(h.dateKey)
+        ..int64(h.hour)
+        ..int64(h.readingTimeMs);
+    }
+  }
+
+  void videoHourly(List<VideoHourlyLogRow> rows) {
+    _op(5, rows.length);
+    for (final VideoHourlyLogRow h in rows) {
+      _p
+        ..string(h.dateKey)
+        ..int64(h.hour)
+        ..int64(h.watchTimeMs);
+    }
+  }
+
+  void _names(int code, Map<String, String> names) {
+    _op(code, names.length);
+    names.forEach((String id, String name) {
+      _p
+        ..string(id)
+        ..string(name);
+    });
+  }
+
+  /// 已从库移除的游戏：会话行上的快照名。
+  void gameTitles(Map<String, String> titles) => _names(6, titles);
+
+  void gameDaily(List<(String, String, int)> rows) {
+    _op(7, rows.length);
+    for (final (String id, String dateKey, int seconds) in rows) {
+      _p
+        ..string(id)
+        ..string(dateKey)
+        ..int64(seconds);
+    }
+  }
+
+  void gameActivity(List<ActivityEventRow> rows) {
+    _op(8, rows.length);
+    for (final ActivityEventRow e in rows) {
+      _p
+        ..string(e.mediaKey ?? '')
+        ..string(e.title)
+        ..string(e.dateKey)
+        ..int64(e.charsDelta ?? 0)
+        ..int64(e.timestampMs);
+    }
+  }
+
+  /// 按 uid 增改这些段。
+  void upsertSegments(List<StudySegmentRow> rows) {
+    _op(9, rows.length);
+    for (final StudySegmentRow s in rows) {
+      _p
+        ..string(s.uid)
+        ..string(s.deviceId)
+        ..string(s.mediaKind)
+        ..string(s.mediaKey)
+        ..string(s.title)
+        ..string(s.format)
+        ..string(s.dateKey)
+        ..int64(s.startAt)
+        ..int64(s.endAt)
+        ..int64(s.hour)
+        ..int64(s.durationMs)
+        ..int64(s.chars)
+        ..int64(s.pages)
+        ..int64(s.lookups);
+    }
+  }
+
+  void removeSegments(Iterable<String> uids) {
+    _op(10, uids.length);
+    uids.forEach(_p.string);
+  }
+
+  void gameSessions(List<GalgameSessionRow> rows) {
+    _op(11, rows.length);
+    for (final GalgameSessionRow g in rows) {
+      _p
+        ..string(g.gameId)
+        ..string(g.dateKey)
+        ..int64(g.id)
+        ..int64(g.startMs)
+        ..int64(g.endMs)
+        ..int64(g.durationSeconds);
+    }
+  }
+
+  /// 库内游戏的显示名。
+  void gameNames(Map<String, String> names) => _names(12, names);
+}
+
+/// 要一份什么样的快照（`ffc_stats_view` 的输入）。
+final class StatViewRequest {
+  const StatViewRequest({
+    required this.skeletonLimit,
+    this.mediaKind,
+    this.activityLimit = 0,
+    this.lookups = false,
+    this.base = -1,
+    this.reviews,
+    this.legacyToken = 0,
+    this.legacyActivityAt = const <int>[],
+  });
+
+  /// null = 全域。
+  final String? mediaKind;
+  final int activityLimit;
+
+  /// 取最近几条游玩会话当会话流骨架。
+  final int skeletonLimit;
+
+  /// 要不要 [StatDerived.segmentLookups]。
+  final bool lookups;
+
+  /// 手里那份快照的 [StatDerived.generation]；-1 = 没有。
+  final int base;
+  final StatReviewGrid? reviews;
+
+  /// legacy 活动行那张表的版本：变了，同一个下标就不再是同一行。
+  final int legacyToken;
+
+  /// legacy 活动行的时刻（按行的顺序）。
+  final List<int> legacyActivityAt;
+
+  StatViewRequest withLegacyActivity(List<int> at) => StatViewRequest(
+    mediaKind: mediaKind,
+    activityLimit: activityLimit,
+    skeletonLimit: skeletonLimit,
+    lookups: lookups,
+    base: base,
+    reviews: reviews,
+    legacyToken: legacyToken,
+    legacyActivityAt: at,
+  );
+
+  FfcStatInput pack() {
+    final FfcStatInput p = FfcStatInput()
+      ..int64(_kInputVersion)
+      ..int64(activityLimit)
+      ..int64(skeletonLimit)
+      ..int64(lookups ? 1 : 0)
+      ..int64(base)
+      ..int64(legacyToken)
+      ..string(mediaKind ?? '');
+    final StatReviewGrid grid = reviews ?? StatReviewGrid.empty;
+    p.int64(grid.length);
+    for (int i = 0; i < grid.length; i++) {
+      p
+        ..int64(grid.day[i])
+        ..int64(grid.hour[i])
+        ..int64(grid.ms[i])
+        ..int64(grid.last[i]);
+    }
+    p.int64(legacyActivityAt.length);
+    legacyActivityAt.forEach(p.int64);
+    return p;
+  }
+}
+
+/// 一张表的差异：[parts] 依次拼接，`(from ≥ 0, n)` 取旧表那一截，`(-1, n)` 接着取 [fresh]。
+final class _ListDelta<T> {
+  const _ListDelta(this.parts, this.fresh);
+
+  final List<(int from, int length)> parts;
+  final List<T> fresh;
+
+  /// 什么都没变时返回 [old] 本身（几份快照共用一个列表，不各拷一份）。
+  List<T> applyTo(List<T> old) => mapped(old, (T v) => v);
+
+  List<R> mapped<R>(List<R> old, R Function(T fresh) resolve) {
+    if (parts.isEmpty && old.isEmpty) return old;
+    if (parts.length == 1 && parts.single == (0, old.length)) return old;
+    final List<R> out = <R>[];
+    int at = 0;
+    for (final (int from, int length) in parts) {
+      if (from >= 0) {
+        out.addAll(old.getRange(from, from + length));
+      } else {
+        out.addAll(fresh.getRange(at, at + length).map(resolve));
+        at += length;
+      }
+    }
+    return out;
+  }
+}
+
+/// 活动流的一条新行：段 / 游玩会话合成的行，或 legacy 活动行的下标（行对象在调用方）。
+typedef _ActivityItem = ({ActivityEventRow? row, int legacy});
+
+/// 一份快照与调用方手里那份的差异（可跨 isolate 发送）。
+final class StatViewDelta {
+  StatViewDelta._({
+    required this.generation,
+    required this.incremental,
+    required this.hourlyFrom,
+    required _ListDelta<StatFact> daily,
+    required _ListDelta<StatFact> legacyHourly,
+    required _ListDelta<StudySession> sessions,
+    required _ListDelta<StatDayTotal> dayTotals,
+    required _ListDelta<StatDayTotal> bookDayTotals,
+    required _ListDelta<_ActivityItem> activity,
+    required _ListDelta<LookupMiningCounterRow> lookups,
+  }) : _daily = daily,
+       _legacyHourly = legacyHourly,
+       _sessions = sessions,
+       _dayTotals = dayTotals,
+       _bookDayTotals = bookDayTotals,
+       _activity = activity,
+       _lookups = lookups;
+
+  /// 从 [state] 取一份快照。
+  factory StatViewDelta.read(FfcStatState state, StatViewRequest request) =>
+      _decode(state.view(request.pack()));
+
+  final int generation;
+
+  /// false = 整份（旧表当作空）。
+  final bool incremental;
+  final int hourlyFrom;
+  final _ListDelta<StatFact> _daily;
+  final _ListDelta<StatFact> _legacyHourly;
+  final _ListDelta<StudySession> _sessions;
+  final _ListDelta<StatDayTotal> _dayTotals;
+  final _ListDelta<StatDayTotal> _bookDayTotals;
+  final _ListDelta<_ActivityItem> _activity;
+  final _ListDelta<LookupMiningCounterRow> _lookups;
+
+  /// 套到手里那份（请求里 `base` 指的那份）上。[legacyActivity] 是 legacy 活动行本身。
+  StatDerived applyTo(
+    StatDerived? held, {
+    List<ActivityEventRow> legacyActivity = const <ActivityEventRow>[],
+  }) {
+    if (incremental && held == null) {
+      throw InvariantError(
+        'stat view delta without the snapshot it is based on',
+      );
+    }
+    final StatDerived old = incremental ? held! : StatDerived._empty;
+    final List<StatFact> daily = _daily.applyTo(old.daily);
+    final List<StatFact> legacyHourly = _legacyHourly.applyTo(old.legacyHourly);
+    final bool sameHourly =
+        identical(daily, old.daily) &&
+        identical(legacyHourly, old.legacyHourly) &&
+        hourlyFrom == old.hourlyFrom;
+    return StatDerived._(
+      generation: generation,
+      hourlyFrom: hourlyFrom,
+      daily: daily,
+      legacyHourly: legacyHourly,
+      hourly: sameHourly
+          ? old.hourly
+          : <StatFact>[
+              ...legacyHourly,
+              ...daily.getRange(hourlyFrom, daily.length),
+            ],
+      sessions: _sessions.applyTo(old.sessions),
+      dayTotals: _dayTotals.applyTo(old.dayTotals),
+      bookDayTotals: _bookDayTotals.applyTo(old.bookDayTotals),
+      activityRows: _activity.mapped(
+        old.activityRows,
+        (_ActivityItem a) => a.row ?? legacyActivity[a.legacy],
+      ),
+      segmentLookups: _lookups.applyTo(old.segmentLookups),
+    );
+  }
+}
+
+/// 整份派生：装一次、取一次、扔掉。大库上是几十毫秒的同步调用，只在后台 isolate 调
+/// （[deriveStudySessions] 是给编辑预览 / 测试的小输入入口）。
+StatDerived deriveStatFacts(
+  StatChanges changes,
+  StatViewRequest request, {
   List<ActivityEventRow> legacyActivity = const <ActivityEventRow>[],
-  int activityLimit = 0,
   Duration gap = kStudySessionGap,
 }) {
-  final FfcStatInput p = FfcStatInput()
-    ..int64(_kInputVersion)
-    ..int64(gap.inMilliseconds)
-    ..int64(activityLimit);
-  p.int64(epubs.length);
-  for (final EpubBookMeta e in epubs) {
-    p
-      ..string(e.title)
-      ..string(e.bookKey)
-      ..string(e.format);
+  final FfcStatState state = openStatState(gap: gap);
+  try {
+    state.apply(changes.packed);
+    return StatViewDelta.read(
+      state,
+      request,
+    ).applyTo(null, legacyActivity: legacyActivity);
+  } finally {
+    state.close();
   }
-  p.int64(reading.length);
-  for (final ReadingStatisticRow r in reading) {
-    p
-      ..string(r.title)
-      ..string(r.dateKey)
-      ..int64(r.readingTimeMs)
-      ..int64(r.charactersRead)
-      ..int64(r.pagesRead)
-      ..int64(r.lastStatisticModified);
-  }
-  p.int64(watch.length);
-  for (final VideoWatchStatisticRow w in watch) {
-    p
-      ..string(w.bookUid ?? '')
-      ..string(w.title)
-      ..string(w.dateKey)
-      ..int64(w.watchTimeMs)
-      ..int64(w.subtitleChars)
-      ..int64(w.lastModified);
-  }
-  p.int64(readingHourly.length);
-  for (final ReadingHourlyLogRow h in readingHourly) {
-    p
-      ..string(h.format)
-      ..string(h.dateKey)
-      ..int64(h.hour)
-      ..int64(h.readingTimeMs);
-  }
-  p.int64(videoHourly.length);
-  for (final VideoHourlyLogRow h in videoHourly) {
-    p
-      ..string(h.dateKey)
-      ..int64(h.hour)
-      ..int64(h.watchTimeMs);
-  }
-  p.int64(gameTitles.length);
-  gameTitles.forEach((String id, String title) {
-    p
-      ..string(id)
-      ..string(title);
-  });
-  p.int64(gameDaily.length);
-  for (final (String id, String dateKey, int seconds) in gameDaily) {
-    p
-      ..string(id)
-      ..string(dateKey)
-      ..int64(seconds);
-  }
-  p.int64(gameActivity.length);
-  for (final ActivityEventRow e in gameActivity) {
-    p
-      ..string(e.mediaKey ?? '')
-      ..string(e.title)
-      ..string(e.dateKey)
-      ..int64(e.charsDelta ?? 0)
-      ..int64(e.timestampMs);
-  }
-  p.int64(segments.length);
-  for (final StudySegmentRow s in segments) {
-    p
-      ..string(s.uid)
-      ..string(s.deviceId)
-      ..string(s.mediaKind)
-      ..string(s.mediaKey)
-      ..string(s.title)
-      ..string(s.format)
-      ..string(s.dateKey)
-      ..int64(s.startAt)
-      ..int64(s.endAt)
-      ..int64(s.hour)
-      ..int64(s.durationMs)
-      ..int64(s.chars)
-      ..int64(s.pages);
-  }
-  final StatReviewGrid grid = reviews ?? StatReviewGrid.empty;
-  p.int64(grid.length);
-  for (int i = 0; i < grid.length; i++) {
-    p
-      ..int64(grid.day[i])
-      ..int64(grid.hour[i])
-      ..int64(grid.ms[i])
-      ..int64(grid.last[i]);
-  }
-  p.int64(gameSessions.length);
-  for (final GalgameSessionRow g in gameSessions) {
-    p
-      ..string(g.gameId)
-      ..int64(g.id)
-      ..int64(g.startMs)
-      ..int64(g.endMs)
-      ..int64(g.durationSeconds);
-  }
-  p.int64(gameNames.length);
-  gameNames.forEach((String id, String name) {
-    p
-      ..string(id)
-      ..string(name);
-  });
-  p.int64(legacyActivity.length);
-  for (final ActivityEventRow e in legacyActivity) {
-    p.int64(e.timestampMs);
-  }
-  return _decode(
-    FushiComputeStats.instance.derive(p),
-    legacyActivity: legacyActivity,
-    segments: segments,
-    gameSessions: gameSessions,
-    gameNames: gameNames,
-  );
 }
+
+/// 一份空的派生状态。
+FfcStatState openStatState({Duration gap = kStudySessionGap}) =>
+    FfcStatState.open(gapMs: gap.inMilliseconds);
 
 /// 段合成的活动流行（id=0 哨兵，display-only 不落库——与互联远端行同一手法），喂既有
 /// `aggregateActivityEvents`：同日同媒体多段按 30 分钟 gap 归并成 session 数，时长 /
 /// 字数求和。eventType 按 kind：book→read、video→watch、game→game。写零的段 Rust 侧
 /// 已排除（与事实面同一判据）。
-ActivityEventRow _segmentActivityRow(StudySegmentRow s) => ActivityEventRow(
+ActivityEventRow _segmentActivityRow({
+  required String kind,
+  required String key,
+  required String title,
+  required String dateKey,
+  required int endAt,
+  required int durationMs,
+  required int chars,
+}) => ActivityEventRow(
   id: 0,
-  eventType: switch (s.mediaKind) {
+  eventType: switch (kind) {
     kActivityMediaVideo => kActivityWatch,
     kActivityMediaGame => kActivityGame,
     _ => kActivityRead,
   },
-  mediaType: s.mediaKind,
-  title: s.title,
-  mediaKey: s.mediaKey,
-  dateKey: s.dateKey,
-  timestampMs: s.endAt,
-  durationMs: s.durationMs,
-  charsDelta: s.chars,
+  mediaType: kind,
+  title: title,
+  mediaKey: key,
+  dateKey: dateKey,
+  timestampMs: endAt,
+  durationMs: durationMs,
+  charsDelta: chars,
 );
 
 /// 游玩会话合成的「游玩」活动行（id=0 哨兵）：v92 前 `GalgamePlayTracker` 会在
 /// galgame_sessions 之外再写一条带 durationMs 的 game 活动行（第二本账），现在只在读取
-/// 时合成。title 取库内显示名；游戏已从库移除时是会话行上的快照名（v113，经
-/// [loadStatFacts] 并进 gameNames），都没有才空串（展示层回退 mediaKey）。
-ActivityEventRow _gameActivityRow(
-  GalgameSessionRow s,
-  Map<String, String> gameNames,
-) => ActivityEventRow(
+/// 时合成。title 取库内显示名；游戏已从库移除时是会话行上的快照名（v113），都没有才空串
+/// （展示层回退 mediaKey）。
+ActivityEventRow _gameActivityRow({
+  required String key,
+  required String title,
+  required String dateKey,
+  required int endAt,
+  required int durationMs,
+}) => ActivityEventRow(
   id: 0,
   eventType: kActivityGame,
   mediaType: kActivityMediaGame,
-  title: gameNames[s.gameId] ?? '',
-  mediaKey: s.gameId,
-  dateKey: s.dateKey,
-  timestampMs: s.endMs,
-  durationMs: s.durationSeconds * 1000,
+  title: title,
+  mediaKey: key,
+  dateKey: dateKey,
+  timestampMs: endAt,
+  durationMs: durationMs,
   charsDelta: null,
 );
 
-StatDerived _decode(
-  FfcStatSnapshot snap, {
-  required List<ActivityEventRow> legacyActivity,
-  required List<StudySegmentRow> segments,
-  required List<GalgameSessionRow> gameSessions,
-  required Map<String, String> gameNames,
-}) {
+StatViewDelta _decode(FfcStatSnapshot snap) {
   final Int64List v = snap.ints;
   final List<String> s = snap.strings;
   int i = 0;
+
+  _ListDelta<T> list<T>(T Function() item) {
+    final int total = v[i++];
+    final int nParts = v[i++];
+    final List<(int, int)> parts = <(int, int)>[];
+    final List<T> fresh = <T>[];
+    int rows = 0;
+    for (int k = 0; k < nParts; k++) {
+      final int from = v[i];
+      final int length = v[i + 1];
+      i += 2;
+      parts.add((from, length));
+      rows += length;
+      if (from >= 0) continue;
+      for (int n = 0; n < length; n++) {
+        fresh.add(item());
+      }
+    }
+    if (rows != total) {
+      throw InvariantError('ffc_stats_view: $rows rows, expected $total');
+    }
+    return _ListDelta<T>(parts, fresh);
+  }
+
   StatFact fact() {
     final StatFact f = StatFact(
       mediaKind: s[v[i]],
@@ -299,45 +561,8 @@ StatDerived _decode(
     return f;
   }
 
-  List<StatDayTotal> totals() {
-    final int n = v[i++];
-    return List<StatDayTotal>.generate(n, (_) {
-      final StatDayTotal t = StatDayTotal(
-        dateKey: s[v[i]],
-        chars: v[i + 1],
-        ms: v[i + 2],
-      );
-      i += 3;
-      return t;
-    }, growable: false);
-  }
-
-  final int nDaily = v[i++];
-  final List<StatFact> daily = List<StatFact>.generate(
-    nDaily,
-    (_) => fact(),
-    growable: false,
-  );
-  final int nHourly = v[i++];
-  final List<StatFact> hourly = List<StatFact>.generate(nHourly, (_) {
-    final int shared = v[i++];
-    // ≥0：与日面那一行是同一条事实（段 / 复习两面各一份，同一个对象）。
-    return shared >= 0 ? daily[shared] : fact();
-  }, growable: false);
-  final int nSessions = v[i++];
-  final List<StudySession> sessions = List<StudySession>.generate(nSessions, (
-    _,
-  ) {
-    final String kind = s[v[i]];
-    final String key = s[v[i + 1]];
-    final String title = s[v[i + 2]];
-    final String format = s[v[i + 3]];
-    final String deviceId = s[v[i + 4]];
-    final int startAt = v[i + 5];
-    final int endAt = v[i + 6];
-    final int durationMs = v[i + 7];
-    final int chars = v[i + 8];
-    final int pages = v[i + 9];
+  StudySession session() {
+    final int at = i;
     i += 10;
     final int? gameSessionId = v[i++] >= 0 ? v[i++] : null;
     final int nUids = v[i++];
@@ -348,48 +573,101 @@ StatDerived _decode(
     );
     i += nUids;
     return StudySession(
-      mediaKind: kind,
-      mediaKey: key,
-      title: title,
-      format: format,
-      deviceId: deviceId,
-      startAt: startAt,
-      endAt: endAt,
-      durationMs: durationMs,
-      chars: chars,
-      pages: pages,
+      mediaKind: s[v[at]],
+      mediaKey: s[v[at + 1]],
+      title: s[v[at + 2]],
+      format: s[v[at + 3]],
+      deviceId: s[v[at + 4]],
+      startAt: v[at + 5],
+      endAt: v[at + 6],
+      durationMs: v[at + 7],
+      chars: v[at + 8],
+      pages: v[at + 9],
       segmentUids: uids,
       gameSessionId: gameSessionId,
     );
-  }, growable: false);
-  final List<StatDayTotal> dayTotals = totals();
-  final List<StatDayTotal> bookDayTotals = totals();
-  // 活动流：Rust 只回 (来源, 下标)，只对截出来的这几百条建行对象。
-  final int nActivity = v[i++];
-  final List<ActivityEventRow> activityRows = List<ActivityEventRow>.generate(
-    nActivity,
-    (_) {
-      final int source = v[i];
-      final int index = v[i + 1];
-      i += 2;
-      return switch (source) {
-        0 => legacyActivity[index],
-        1 => _segmentActivityRow(segments[index]),
-        2 => _gameActivityRow(gameSessions[index], gameNames),
-        _ => throw StateError('ffc_stats_derive: bad activity source $source'),
-      };
-    },
-    growable: false,
+  }
+
+  StatDayTotal day() {
+    final StatDayTotal t = StatDayTotal(
+      dateKey: s[v[i]],
+      chars: v[i + 1],
+      ms: v[i + 2],
+    );
+    i += 3;
+    return t;
+  }
+
+  _ActivityItem activity() {
+    final int tag = v[i++];
+    final int at = i;
+    switch (tag) {
+      case 0:
+        i += 1;
+        return (row: null, legacy: v[at]);
+      case 1:
+        i += 7;
+        return (
+          row: _segmentActivityRow(
+            kind: s[v[at]],
+            key: s[v[at + 1]],
+            title: s[v[at + 2]],
+            dateKey: s[v[at + 3]],
+            endAt: v[at + 4],
+            durationMs: v[at + 5],
+            chars: v[at + 6],
+          ),
+          legacy: -1,
+        );
+      case 2:
+        i += 5;
+        return (
+          row: _gameActivityRow(
+            key: s[v[at]],
+            title: s[v[at + 1]],
+            dateKey: s[v[at + 2]],
+            endAt: v[at + 3],
+            durationMs: v[at + 4],
+          ),
+          legacy: -1,
+        );
+      default:
+        throw InvariantError('ffc_stats_view: bad activity source $tag');
+    }
+  }
+
+  // 与 `lookup_mining_counters` 同形（`FushiDatabase.getStudySegmentLookupCounters`）。
+  LookupMiningCounterRow lookup() {
+    final LookupMiningCounterRow row = LookupMiningCounterRow(
+      id: 0,
+      sourceType: s[v[i]],
+      bookKey: s[v[i + 1]],
+      title: s[v[i + 2]],
+      dateKey: s[v[i + 3]],
+      lookupCount: v[i + 4],
+      mineCount: 0,
+    );
+    i += 5;
+    return row;
+  }
+
+  final int generation = v[i++];
+  final bool incremental = v[i++] == 1;
+  final int hourlyFrom = v[i++];
+  final StatViewDelta delta = StatViewDelta._(
+    generation: generation,
+    incremental: incremental,
+    hourlyFrom: hourlyFrom,
+    daily: list(fact),
+    legacyHourly: list(fact),
+    sessions: list(session),
+    dayTotals: list(day),
+    bookDayTotals: list(day),
+    activity: list(activity),
+    lookups: list(lookup),
   );
   if (i != v.length) {
-    throw StateError('ffc_stats_derive: trailing snapshot data');
+    throw InvariantError('ffc_stats_view: trailing snapshot data');
   }
-  return StatDerived(
-    daily: daily,
-    hourly: hourly,
-    sessions: sessions,
-    activityRows: activityRows,
-    dayTotals: dayTotals,
-    bookDayTotals: bookDayTotals,
-  );
+  return delta;
 }

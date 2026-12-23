@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:test/test.dart';
@@ -162,5 +163,120 @@ void main() {
       await b.close();
       await dir.delete(recursive: true);
     }
+  });
+
+  group('行日志', () {
+    Future<void> addSegment(FushiDatabase db, String uid, {int chars = 1}) =>
+        db.upsertStudySegment(
+          StudySegmentsCompanion.insert(
+            uid: uid,
+            deviceId: 'd',
+            mediaKind: 'book',
+            mediaKey: 'k',
+            title: 'T',
+            startAt: 1,
+            endAt: 2,
+            dateKey: '2026-01-01',
+            hour: 1,
+            chars: Value<int>(chars),
+            updatedAt: 1,
+          ),
+        );
+
+    Future<RowChanges> since(RowJournalMark? mark) =>
+        db.readRowChanges('study_segments', since: mark);
+
+    test('增 / 改 / 删 / 换主键 / 不带 updates 的写入都点名到行', () async {
+      final RowJournalMark start = (await since(null)).mark;
+      expect((await since(start)).keys, isEmpty);
+      await addSegment(db, 'a');
+      await addSegment(db, 'b');
+      final RowChanges added = await since(start);
+      expect(added.keys, <String>{'a', 'b'});
+      await db.customStatement(
+        "UPDATE study_segments SET chars = 9 WHERE uid = 'a'",
+      );
+      expect((await since(added.mark)).keys, <String>{'a'});
+      await db.customStatement(
+        "UPDATE study_segments SET uid = 'c' WHERE uid = 'a'",
+      );
+      final RowChanges renamed = await since(added.mark);
+      expect(renamed.keys, <String>{'a', 'c'});
+      await db.customStatement(
+        "INSERT OR REPLACE INTO study_segments SELECT * FROM study_segments "
+        "WHERE uid = 'b'",
+      );
+      expect((await since(renamed.mark)).keys, <String>{'b'});
+      await db.customStatement('DELETE FROM study_segments');
+      final RowChanges cleared = await since(renamed.mark);
+      expect(cleared.keys, <String>{'b', 'c'});
+      expect((await since(cleared.mark)).keys, isEmpty);
+      // 更早的记号仍答得出全部。
+      expect((await since(start)).keys, <String>{'a', 'b', 'c'});
+    });
+
+    test('触发器写日志不影响写入方看到的 changes() / last_insert_rowid()', () async {
+      await since(null);
+      final int rowid = await db
+          .into(db.favoriteWords)
+          .insert(
+            FavoriteWordsCompanion.insert(
+              expression: 'w',
+              dateKey: '2026-01-01',
+              createdAt: 1,
+              sourceType: 'book',
+            ),
+          );
+      await addSegment(db, 'a');
+      await addSegment(db, 'b');
+      expect(rowid, 1);
+      expect(await db.customUpdate('UPDATE study_segments SET chars = 5'), 2);
+    });
+
+    test('在回滚的事务里读到的记号：之后答「说不清」，不漏回滚掉的那行', () async {
+      await since(null);
+      await addSegment(db, 'kept');
+      late RowJournalMark inside;
+      await expectLater(
+        db.transaction(() async {
+          await addSegment(db, 'rolled-back');
+          inside = (await since(null)).mark;
+          throw StateError('rollback');
+        }),
+        throwsStateError,
+      );
+      // 序号会被这一条重新用上，修订号不会。
+      await addSegment(db, 'later');
+      final RowChanges after = await since(inside);
+      expect(after.keys, isNull);
+      expect(after.mark.seq, inside.seq);
+      await addSegment(db, 'next');
+      expect((await since(after.mark)).keys, <String>{'next'});
+    });
+
+    test('超过容量：旧记号答「说不清」，日志不再长', () async {
+      final RowJournalMark start = (await since(null)).mark;
+      const int over = kRowJournalCapacity + 50;
+      await db.customStatement(
+        'WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n '
+        'WHERE i < $over) INSERT INTO study_segments (uid, device_id, '
+        'media_kind, media_key, title, start_at, end_at, date_key, hour, '
+        "updated_at) SELECT 'u' || i, 'd', 'book', 'k', 'T', i, i, "
+        "'2026-01-01', 1, 1 FROM n",
+      );
+      final RowChanges after = await since(start);
+      expect(after.keys, isNull);
+      expect(
+        (await db
+                .customSelect(
+                  'SELECT COUNT(*) AS c FROM temp.fushi_rows_study_segments',
+                )
+                .getSingle())
+            .read<int>('c'),
+        lessThanOrEqualTo(kRowJournalCapacity + 1),
+      );
+      await addSegment(db, 'u1', chars: 3);
+      expect((await since(after.mark)).keys, <String>{'u1'});
+    });
   });
 }

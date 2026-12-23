@@ -38,7 +38,7 @@ Future<void> main(List<String> args) async {
     stdout.writeln(
       'idle baseline          : max timer gap median ${idle[2] ~/ 1000} ms',
     );
-    // 统计真的变了（重读重派生）对只写了无关的偏好（应当命中缓存）；不先写点什么，第二轮
+    // 写了一段（常驻派生状态按段增量补，都在调用方）对只写了无关的偏好（应当命中缓存）；不先写点什么，第二轮
     // 起量到的就全是缓存命中。
     for (final (bool inline, bool factWrite) in <(bool, bool)>[
       (true, true),
@@ -72,7 +72,7 @@ Future<void> main(List<String> args) async {
       gaps.sort();
       walls.sort();
       stdout.writeln(
-        '${inline ? 'caller isolate (inline)' : 'background isolate     '} '
+        '${inline ? 'caller isolate (inline)' : 'production path        '} '
         '${factWrite ? 'after a segment write  ' : 'after an unrelated pref'}: '
         'max main-isolate block median ${gaps[2] ~/ 1000} ms '
         '(min ${gaps.first ~/ 1000}, max ${gaps.last ~/ 1000}); '

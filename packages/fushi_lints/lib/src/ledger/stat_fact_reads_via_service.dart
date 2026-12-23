@@ -79,6 +79,7 @@ abstract final class StatFactReads {
   static const Map<String, String> nonFactReads = <String, String>{
     // 事实面要用的共享读取 / 判据。
     'readTableRevisions': '各表的写入修订号（缓存失效信号），不读统计行',
+    'readRowChanges': '哪些行变过（只给行键，增量派生用），不读统计行',
     'getEpubBookMetas': '书表瘦投影，书架 / 阅读器共用',
     'getAllGalgames': '游戏库表',
     'hasGalgameSessionsForUndo': '撤销导入时的跨配置引用检查，只返回是否使用过，不向上层交付会话行',

@@ -13,6 +13,11 @@
 // 别的连接 / 进程（Android 查词弹窗、复习写入宿主）的写入不经过这条连接的触发器，
 // SQLite 只给得出「有人提交过」（`PRAGMA data_version`），不知道是哪张表，变了就当
 // 全部表都变了。
+//
+// 行多、又一条一条写的表（[_kRowJournalKeys]）另记一份「哪些行变过」：同一批触发器把行键与
+// 修订号追加进 TEMP 日志，常驻派生状态据此只重读变过的行。日志只留最近
+// [kRowJournalCapacity] 条；读方拿着自己上次读到的那一条来问，那一条不在了
+// （挤掉了 / 所在事务回滚了 / 连接或触发器重装了）就答「说不清」，读方整份重读。
 part of 'database.dart';
 
 /// [FushiDatabase.readTableRevisions] 的一次结果。
@@ -44,6 +49,29 @@ class TableRevisions {
   @override
   String toString() => 'TableRevisions($epoch, $dataVersion, $byTable)';
 }
+
+/// 行日志里读到哪了：（序号, 写入时的修订号）。事务回滚后序号会被重新发出，修订号不会，
+/// 两个都对上才是同一条。
+typedef RowJournalMark = ({int seq, int rev});
+
+/// [FushiDatabase.readRowChanges] 的一次结果。
+class RowChanges {
+  const RowChanges({required this.mark, required this.keys});
+
+  /// 下一次从这里接着问。
+  final RowJournalMark mark;
+
+  /// 这期间插入 / 改过 / 删掉的行键；null = 说不清，整份重读。
+  final Set<String>? keys;
+}
+
+/// 行日志最多留多少条变更；再多，整份重读比逐行补更便宜。
+const int kRowJournalCapacity = 2048;
+
+/// 记行日志的表 → 行键列。
+const Map<String, String> _kRowJournalKeys = <String, String>{
+  'study_segments': 'uid',
+};
 
 const String _kTableRevisionsTable = 'fushi_table_revisions';
 const String _kTableRevisionTriggerPrefix = 'fushi_rev_';
@@ -77,6 +105,76 @@ mixin _FushiDbTableRevisions on _$FushiDatabase {
       epoch: epoch,
       dataVersion: dataVersion,
       byTable: byTable,
+    );
+  }
+
+  /// [table]（须在 [_kRowJournalKeys] 里）自 [since] 起变过哪些行；[since] 为 null 只问现在
+  /// 记到哪了（整份读取**之前**问，读取期间的写入下一次会再出现）。
+  Future<RowChanges> readRowChanges(
+    String table, {
+    RowJournalMark? since,
+  }) async {
+    if (!await _tableRevisionsTracked(<String>{table})) {
+      await transaction(() => _trackTableRevisions(<String>{table}));
+    }
+    final String journal = _rowJournalTable(table);
+    if (since != null) {
+      final List<QueryRow> rows = await customSelect(
+        'SELECT seq, rev, "key" FROM temp.$journal WHERE seq >= ? ORDER BY seq',
+        variables: <Variable<Object>>[Variable<int>(since.seq)],
+      ).get();
+      if (rows.isNotEmpty && _journalMark(rows.first) == since) {
+        return RowChanges(
+          mark: _journalMark(rows.last),
+          keys: <String>{
+            for (final QueryRow row in rows.skip(1)) row.read<String>('key'),
+          },
+        );
+      }
+    }
+    return RowChanges(
+      mark: _journalMark(
+        await customSelect(
+          'SELECT seq, rev FROM temp.$journal ORDER BY seq DESC LIMIT 1',
+        ).getSingle(),
+      ),
+      keys: null,
+    );
+  }
+
+  static RowJournalMark _journalMark(QueryRow row) =>
+      (seq: row.read<int>('seq'), rev: row.read<int>('rev'));
+
+  static String _rowJournalTable(String table) => 'fushi_rows_$table';
+
+  /// 触发器体里记行日志的语句（没有行日志的表为空）。
+  static String _rowJournalStatements(String table, String op) {
+    final String? key = _kRowJournalKeys[table];
+    if (key == null) return '';
+    final String journal = _rowJournalTable(table);
+    String append(String row) =>
+        'INSERT INTO $journal ("key", rev) SELECT $row.$key, total_changes()';
+    return <String>[
+      // 改了行键 = 旧行没了、新行来了。
+      if (op == 'update') '${append('OLD')} WHERE OLD.$key <> NEW.$key; ',
+      '${append(op == 'delete' ? 'OLD' : 'NEW')}; ',
+      'DELETE FROM $journal '
+          'WHERE seq < last_insert_rowid() - $kRowJournalCapacity; ',
+    ].join();
+  }
+
+  /// 日志清空、放一条起始记号：触发器装上之前的变化不可知，旧记号一律对不上。
+  Future<void> _resetRowJournal(String table, int installed) async {
+    if (!_kRowJournalKeys.containsKey(table)) return;
+    final String journal = _rowJournalTable(table);
+    await customStatement(
+      'CREATE TEMP TABLE IF NOT EXISTS $journal '
+      '(seq INTEGER PRIMARY KEY, "key" TEXT NOT NULL, rev INTEGER NOT NULL)',
+    );
+    await customStatement('DELETE FROM temp.$journal');
+    await customStatement(
+      'INSERT INTO temp.$journal ("key", rev) VALUES (?, ?)',
+      <Object>['', installed],
     );
   }
 
@@ -120,7 +218,9 @@ mixin _FushiDbTableRevisions on _$FushiDatabase {
         ),
         'unknown table $table',
       );
-      bool complete = true;
+      if (await _tableRevisionsTracked(<String>{table})) continue;
+      // 触发器体引用日志表，先建它。
+      await _resetRowJournal(table, installed);
       for (final String op in _kTableRevisionOps) {
         final String trigger = _tableRevisionTrigger(table, op);
         final bool exists = (await customSelect(
@@ -128,16 +228,15 @@ mixin _FushiDbTableRevisions on _$FushiDatabase {
           variables: <Variable<Object>>[Variable<String>(trigger)],
         ).get()).isNotEmpty;
         if (exists) continue;
-        complete = false;
         // 触发器体里不许写库名限定；TEMP 表先于主库解析，指的就是它。
         await customStatement(
           'CREATE TEMP TRIGGER $trigger '
           'AFTER ${op.toUpperCase()} ON main.$table BEGIN '
+          '${_rowJournalStatements(table, op)}'
           'UPDATE $_kTableRevisionsTable SET rev = total_changes() '
           "WHERE name = '$table'; END",
         );
       }
-      if (complete) continue;
       await customStatement(
         'INSERT OR REPLACE INTO temp.$_kTableRevisionsTable (name, rev) '
         'VALUES (?, ?)',

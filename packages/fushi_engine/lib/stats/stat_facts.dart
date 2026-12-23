@@ -11,11 +11,14 @@ import 'package:fushi_engine/stats/study_goal_language.dart'
 import 'package:fushi_engine/stats/study_sessions.dart';
 import 'package:fushi_srs/fushi_srs.dart'
     show SrsColumns, SrsCore, SrsIntColumn;
+import 'package:fushi_compute/fushi_compute.dart' show FfcStatState;
 import 'package:fushi_core/fushi_core.dart';
 // 引擎只准 import 纯 Dart 子 barrel（全 barrel 会导出 just_audio 等插件，
 // 把 Flutter 拖进无头服务端的 AOT 编译）。
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:meta/meta.dart';
+
+part 'stat_resident.part.dart';
 
 /// 一条学习统计事实的统一形状（v92 统计域重构）。
 ///
@@ -379,8 +382,8 @@ class StatFacts {
 
   /// **活动流的唯一数据源**：legacy 活动行 ∪ 段合成行（写零的段不进）∪ 游玩会话
   /// 合成行，按精确时刻倒序、截到 `loadStatFacts(activityLimit:)`（缺省 0 = 空）。游戏首页时间线与互联 host 的远端
-  /// 活动端点都只吃它。加载时由 Rust 在后台 isolate 里一并排好、截好（`stats.rs`
-  /// `derive_activity`，BUG-5203），读方不再现算。
+  /// 活动端点都只吃它。由 Rust 随派生一并排好、截好（BUG-5203），
+  /// 读方不再现算。
   final List<ActivityEventRow> activityRows;
 
   /// **会话流的唯一数据源**（统计中心总览 + 三个域 tab + 按媒体的会话列表都吃它）：
@@ -395,8 +398,8 @@ class StatFacts {
   /// 只算阅读域（[dailyBooks]）的按日合计：总览所选范围卡的阅读速度（`statBookCphOf`）。
   final List<StatDayTotal> bookDayTotals;
 
-  /// 派生在哪个 isolate 里跑的（[Isolate.debugName]）：生产恒为
-  /// [kStatFactsIsolateDebugName]，测试据此钉住「不在调用方 isolate 派生」。
+  /// 派生在哪个 isolate 里跑的（[Isolate.debugName]）：整份读取恒在
+  /// [kStatFactsIsolateDebugName]，只补几段的增量在调用方。测试据此钉住两者。
   final String? derivedOnIsolate;
 
   /// 同一（媒体, 日, 小时）的段合成一条（`stats.rs` `SegmentCell`），两面共用；要逐段
@@ -589,11 +592,15 @@ const String kStatFactsIsolateDebugName = 'stat-facts';
 /// 在它读的表没有变化时只读一次、派生一次，所有调用方（首页、侧栏速览、统计页、小组件、
 /// 伴屏、互联 host、排行榜……）共用结果；在途的同一请求合并成一次。结果是只读的。
 ///
-/// **执行位置（BUG-4960）**：全部库读取、行映射与派生都在一个一次性后台 isolate 里
-/// （经 [FushiDatabase.backgroundConnection] 接同一个库），派生本身在 Rust
-/// （`ffc_stats_derive`，见 `stat_derive.dart`）；调用方 isolate 只发请求、收结果
-/// （[Isolate.run] 以 `Isolate.exit` 交回，不逐对象拷贝）。复习格子要用调用方持有的
-/// srs.db 句柄，在调用方读（只有几百行四列整数）。
+/// **增量**：跨全历史的请求（全域 / 一个域）由每个 Profile 一份的常驻派生状态供给
+/// （[_ResidentStats]，状态在 Rust）——写过几段之后只重读那几段、只重算它们碰到的格子与
+/// 会话，耗时与历史总量无关。单媒体 / 某日之后的请求每次只读一小撮行，不留状态。
+///
+/// **执行位置（BUG-4960）**：整份读取与派生、来源表的重读都在一次性后台 isolate 里
+/// （经 [FushiDatabase.backgroundConnection] 接同一个库，结果以 `Isolate.exit` 交回，不逐
+/// 对象拷贝）；只补几段的增量留在调用方（起 isolate 比这点活贵）。派生本身只有 Rust 一份
+/// （`ffc_stats_*`，见 `stat_derive.dart`）。复习格子要用调用方持有的 srs.db 句柄，在调用方
+/// 读（只有几百行四列整数）。
 Future<StatFacts> loadStatFacts(
   FushiDatabase db, {
   int activityLimit = 0,
@@ -669,6 +676,19 @@ final class StatFactsService {
   final Map<_StatFactsKey, _StatFactsEntry> _entries =
       <_StatFactsKey, _StatFactsEntry>{};
 
+  /// 最多同时留几份常驻派生状态：当前 Profile，加上小组件 / 伴屏可能钉着的别的 Profile。
+  static const int maxResidents = 3;
+
+  /// 每个（Profile, legacy 归属可见性）一份常驻派生状态（最近使用的排在末尾）。
+  final Map<({int profile, bool legacyVisible}), _ResidentStats> _residents =
+      <({int profile, bool legacyVisible}), _ResidentStats>{};
+
+  /// 常驻状态整份重建过几次、按行重读过几段（回归测试用它们钉住「写一段不重读历史」）。
+  @visibleForTesting
+  int residentRebuilds = 0;
+  @visibleForTesting
+  int residentSegmentReads = 0;
+
   /// 放掉每个还活着的服务缓存的全部事实面（内存压力时调；在途的请求照常交给已在等的
   /// 调用方）。之后每个请求重读一次。
   ///
@@ -679,6 +699,10 @@ final class StatFactsService {
       final StatFactsService? service = ref.target;
       if (service == null) return true;
       service._entries.clear();
+      for (final _ResidentStats resident in service._residents.values) {
+        unawaited(resident.dispose());
+      }
+      service._residents.clear();
       return false;
     });
   }
@@ -710,6 +734,34 @@ final class StatFactsService {
           !now.unchangedSince(e.revisions, e.tables),
     );
     return now;
+  }
+
+  /// 缓存没有时真正算一次：跨全历史的请求走常驻状态，只读一小撮行的读一遍就扔。
+  Future<StatFacts> _compute(
+    _StatLoad request,
+    TableRevisions revisions,
+  ) async {
+    final StatFactsScope scope = request.scope;
+    if (scope.isMedia || scope.fromDateKey != null) {
+      return debugStatFactsInline
+          ? _loadStatFactsOnce(_db, request)
+          : _runInBackground(
+              await _db.backgroundConnection(),
+              request,
+              _loadStatFactsOnce,
+            );
+    }
+    final ({int profile, bool legacyVisible}) key = (
+      profile: request.profile,
+      legacyVisible: request.legacyVisible,
+    );
+    final _ResidentStats resident =
+        _residents.remove(key) ?? _ResidentStats(this);
+    _residents[key] = resident;
+    if (_residents.length > maxResidents) {
+      unawaited(_residents.remove(_residents.keys.first)!.dispose());
+    }
+    return resident.load(request, revisions);
   }
 
   /// 见 [loadStatFacts]。
@@ -753,9 +805,9 @@ final class StatFactsService {
       scope: scope,
       reviews: reviews,
     );
-    final Future<StatFacts> facts = _computeStatFacts(
-      _db,
+    final Future<StatFacts> facts = _compute(
       request,
+      revisions,
     ).then(_freezeStatFacts);
     final _StatFactsEntry entry = _StatFactsEntry(
       reviews: reviews,
@@ -783,8 +835,8 @@ final class StatFactsService {
     return facts;
   }
 
-  /// 这样一次请求读哪些表 = 它的缓存条目依赖哪些表。[_loadStatFactsHere] 多读一张表就
-  /// 必须加进来（`stat_facts_service_test.dart` 拦下真实查询逐张核对）。
+  /// 这样一次请求读哪些表 = 它的缓存条目依赖哪些表（`stat_facts_service_test.dart` 拦下
+  /// 真实查询逐张核对）。
   @visibleForTesting
   static Set<String> tablesReadBy({
     StatFactsScope scope = StatFactsScope.all,
@@ -792,30 +844,12 @@ final class StatFactsService {
     bool includeCounters = false,
   }) => <String>{
     'study_segments',
-    if (scope.covers(kActivityMediaBook)) ...<String>[
-      'epub_books',
-      'reading_statistics',
-      if (!scope.isMedia) 'reading_hourly_logs',
-    ],
-    if (scope.covers(kActivityMediaVideo)) ...<String>[
-      'video_watch_statistics',
-      if (!scope.isMedia) 'video_hourly_logs',
-    ],
-    if (scope.covers(kActivityMediaGame)) ...<String>[
-      'galgame_sessions',
-      'galgames',
-    ],
-    // 游戏域的 legacy 字数行、活动流的 legacy 行都在这张表。
-    if (scope.covers(kActivityMediaGame) || activityLimit > 0)
-      'activity_events',
-    if (includeCounters) ...<String>[
-      'lookup_mining_counters',
-      if (!scope.isMedia) ...<String>[
-        'mining_statistics',
-        'favorite_words',
-        'favorite_sentences',
-      ],
-    ],
+    for (final _StatSource source in _StatSource.neededBy(
+      scope: scope,
+      activityLimit: activityLimit,
+      includeCounters: includeCounters,
+    ))
+      source.table,
   };
 
   static final Set<String> _trackedTables = tablesReadBy(
@@ -896,12 +930,6 @@ StatFacts _freezeStatFacts(StatFacts f) {
   );
 }
 
-/// 真正读库 + 派生一次（只由 [StatFactsService] 调用；生产在后台 isolate）。
-Future<StatFacts> _computeStatFacts(FushiDatabase db, _StatLoad request) async {
-  if (debugStatFactsInline) return _loadStatFactsHere(db, request);
-  return _loadStatFactsInBackground(await db.backgroundConnection(), request);
-}
-
 /// [loadStatFacts] 的一次请求（全是可跨 isolate 发送的值）。
 final class _StatLoad {
   const _StatLoad({
@@ -919,222 +947,13 @@ final class _StatLoad {
   final bool includeCounters;
   final StatFactsScope scope;
   final StatReviewGrid? reviews;
-}
 
-/// 起一次性后台 isolate 跑 [_loadStatFactsHere]。闭包只捕获本函数的两个参数（都可发送），
-/// 不碰调用方的库对象。
-Future<StatFacts> _loadStatFactsInBackground(
-  FushiSharedConnection connection,
-  _StatLoad request,
-) => runIsolateWithRoots<StatFacts>(
-  () => _loadStatFactsOnConnection(connection, request),
-  debugName: kStatFactsIsolateDebugName,
-);
-
-Future<StatFacts> _loadStatFactsOnConnection(
-  FushiSharedConnection connection,
-  _StatLoad request,
-) async {
-  final FushiDatabase db = await connection.open();
-  try {
-    return await _loadStatFactsHere(db, request);
-  } finally {
-    await db.close();
-  }
-}
-
-/// 读库 + 派生（在 [loadStatFacts] 的后台 isolate 里；测试 inline 模式下在调用方）。
-Future<StatFacts> _loadStatFactsHere(
-  FushiDatabase db,
-  _StatLoad request,
-) async {
-  final int profile = request.profile;
-  final int activityLimit = request.activityLimit;
-  final StatFactsScope scope = request.scope;
-  final bool legacyVisible = request.legacyVisible;
-  final bool books = scope.covers(kActivityMediaBook);
-  final bool videos = scope.covers(kActivityMediaVideo);
-  final bool games = scope.covers(kActivityMediaGame);
-  final String? mediaKey = scope.mediaKey;
-  final String? fallbackTitle = scope._fallbackTitle;
-  final String? fromDateKey = scope.fromDateKey;
-  // 十个全表读互不依赖（includeCounters 时再挂计数面的四个）：一次全部发出去让
-  // Drift 后台执行器流水线化，而不是每个都等上一个往返回来。先 Future.wait 挂上
-  // 监听，某个失败时其余错误不会成为无人接的未处理异常。[scope] 不覆盖的域直接不读。
-  final Future<List<EpubBookMeta>> epubRowsF = !books
-      ? Future<List<EpubBookMeta>>.value(<EpubBookMeta>[])
-      : db.getEpubBookMetas(matchingBookKey: mediaKey, orTitle: fallbackTitle);
-  final Future<List<ReadingStatisticRow>> readingF = !(legacyVisible && books)
-      ? Future<List<ReadingStatisticRow>>.value(<ReadingStatisticRow>[])
-      : mediaKey == null
-      ? db.getAllReadingStatistics(fromDateKey: fromDateKey)
-      : _readingStatisticsForBook(db, epubRowsF, mediaKey, fallbackTitle);
-  final Future<List<VideoWatchStatisticRow>> watchF = !(legacyVisible && videos)
-      ? Future<List<VideoWatchStatisticRow>>.value(<VideoWatchStatisticRow>[])
-      : mediaKey == null
-      ? db.getAllVideoWatchStatistics(fromDateKey: fromDateKey)
-      : db.getVideoWatchStatisticsForMedia(
-          bookUid: mediaKey,
-          orTitle: fallbackTitle,
-        );
-  // legacy 小时行没有身份，单媒体范围下不读（它们不属于任何一本）。
-  final Future<List<ReadingHourlyLogRow>> readingHourlyF =
-      legacyVisible && books && mediaKey == null
-      ? db.getAllReadingHourlyLogs(fromDateKey: fromDateKey)
-      : Future<List<ReadingHourlyLogRow>>.value(<ReadingHourlyLogRow>[]);
-  final Future<List<VideoHourlyLogRow>> videoHourlyF =
-      legacyVisible && videos && mediaKey == null
-      ? db.getAllVideoHourlyLogs(fromDateKey: fromDateKey)
-      : Future<List<VideoHourlyLogRow>>.value(<VideoHourlyLogRow>[]);
-  final Future<List<(String, String, int)>> gameDailyF = games
-      ? db.getGalgameDailySecondsByGame(
-          profileId: profile,
-          fromDateKey: fromDateKey,
-        )
-      : Future<List<(String, String, int)>>.value(<(String, String, int)>[]);
-  // v113：已从库移除的游戏，其会话留着、名字在会话行的快照上。
-  final Future<Map<String, String>> gameSessionTitlesF = games
-      ? db.getGalgameSessionTitles()
-      : Future<Map<String, String>>.value(<String, String>{});
-  final Future<List<ActivityEventRow>> activityF = activityLimit <= 0
-      ? Future<List<ActivityEventRow>>.value(<ActivityEventRow>[])
-      : db.getRecentActivityEvents(limit: activityLimit);
-  // legacy 活动行：v92 前的游戏 hook 字数只存在这里（chars-only game 行），派生只取
-  // 它们的字数进日面（时长真相源是 galgame_sessions，取了就双计）。
-  final Future<List<ActivityEventRow>> gameActivityF = legacyVisible && games
-      ? db.getRecentActivityEvents(
-          limit: 1 << 31,
-          eventTypes: const <String>[kActivityGame],
-          fromDateKey: fromDateKey,
-        )
-      : Future<List<ActivityEventRow>>.value(<ActivityEventRow>[]);
-  final Future<List<StudySegmentRow>> segmentsF = db.getStudySegments(
-    fromDateKey: fromDateKey,
-    profileId: profile,
-    mediaKind: scope.mediaKind,
-    mediaKey: mediaKey,
-    orTitle: fallbackTitle,
-  );
-  // 最近游玩会话不随 activityLimit 门控：会话流（[StatFacts.sessions]）在统计页
-  // 也要它——统计页传 0 只是不要 legacy 活动行。
-  final Future<List<GalgameSessionRow>> recentGameSessionsF = games
-      ? db.getRecentGalgameSessions(
-          limit: activityLimit <= 0 ? kRecentGameSessionsLimit : activityLimit,
-          profileId: profile,
-        )
-      : Future<List<GalgameSessionRow>>.value(<GalgameSessionRow>[]);
-  // 计数面：四个来源一起挂进同一批并发读（统计页要，首页时间轴不要）。单媒体
-  // 范围只要本媒体的查词 / 制卡计数（制卡日计数 / 收藏不分书）。
-  final Future<StatCounterFacts> countersF = !request.includeCounters
-      ? Future<StatCounterFacts>.value(StatCounterFacts.empty)
-      : mediaKey == null
-      ? _loadCounterFacts(db, profile)
-      : Future.wait<List<LookupMiningCounterRow>>(
-          <Future<List<LookupMiningCounterRow>>>[
-            db.getLookupMiningCountersForBook(
-              bookKey: mediaKey,
-              orTitle: fallbackTitle,
-            ),
-            db.getStudySegmentLookupCounters(
-              profileId: profile,
-              mediaKey: mediaKey,
-            ),
-          ],
-        ).then(
-          (List<List<LookupMiningCounterRow>> parts) => StatCounterFacts(
-            mining: const <MiningStatisticRow>[],
-            lookupCounters: <LookupMiningCounterRow>[...parts[0], ...parts[1]],
-            favoriteWords: const <FavoriteWordRow>[],
-            favoriteSentences: const <FavoriteSentenceStatRow>[],
-          ),
-        );
-  await Future.wait<Object?>(<Future<Object?>>[
-    epubRowsF,
-    readingF,
-    watchF,
-    readingHourlyF,
-    videoHourlyF,
-    gameDailyF,
-    gameSessionTitlesF,
-    activityF,
-    gameActivityF,
-    segmentsF,
-    recentGameSessionsF,
-    countersF,
-  ]);
-
-  final List<EpubBookMeta> epubRows = await epubRowsF;
-  final Map<String, String> gameSessionTitles = await gameSessionTitlesF;
-  // v105：legacy 学习行只给归属 Profile；`added` 等库事件不分 Profile。
-  final List<ActivityEventRow> activity = legacyVisible
-      ? await activityF
-      : <ActivityEventRow>[
-          for (final ActivityEventRow e in await activityF)
-            if (!kLegacyStudyActivityTypes.contains(e.eventType)) e,
-        ];
-  final List<StudySegmentRow> segments = await segmentsF;
-  final List<GalgameSessionRow> recentGameSessions = await recentGameSessionsF;
-  // 库内显示名优先；已移除游戏的孤儿会话回落会话行上的快照名（v113）。
-  final Map<String, String> gameNamesById = recentGameSessions.isEmpty
-      ? const <String, String>{}
-      : <String, String>{
-          ...gameSessionTitles,
-          for (final GalgameRow g in await db.getAllGalgames()) g.id: g.name,
-        };
-  // 日面 / 小时面 / 会话流 / 按日合计：Rust 一次派生（顺序、判据见 stats.rs）。
-  final StatDerived derived = deriveStatFacts(
-    epubs: epubRows,
-    reading: await readingF,
-    watch: await watchF,
-    readingHourly: await readingHourlyF,
-    videoHourly: await videoHourlyF,
-    gameTitles: gameSessionTitles,
-    gameDaily: await gameDailyF,
-    gameActivity: await gameActivityF,
-    segments: segments,
-    reviews: request.reviews,
-    gameSessions: recentGameSessions,
-    gameNames: gameNamesById,
-    legacyActivity: activity,
+  /// 除段之外要读的来源。
+  Set<_StatSource> get sources => _StatSource.neededBy(
+    scope: scope,
     activityLimit: activityLimit,
+    includeCounters: includeCounters,
   );
-  return StatFacts(
-    daily: derived.daily,
-    hourly: derived.hourly,
-    sessions: derived.sessions,
-    activityRows: derived.activityRows,
-    dayTotals: derived.dayTotals,
-    bookDayTotals: derived.bookDayTotals,
-    epubRows: epubRows,
-    counters: await countersF,
-    derivedOnIsolate: Isolate.current.debugName,
-  );
-}
-
-/// 单书范围下的 legacy 逐日阅读行。legacy 行只有 title，身份靠「库内唯一同名书」
-/// 反查，所以能归到 [bookKey] 名下的行只可能是：title = 这本书的库内标题（唯一时
-/// 反查到它），或 title = [fallbackTitle]（同名歧义 / 查不到时按标题回退）。两种
-/// 标题各走一次 (title, dateKey) 唯一键前缀；最终归属仍由 [statFactBelongsToBook] 判。
-Future<List<ReadingStatisticRow>> _readingStatisticsForBook(
-  FushiDatabase db,
-  Future<List<EpubBookMeta>> epubRowsF,
-  String bookKey,
-  String? fallbackTitle,
-) async {
-  final Set<String> titles = <String>{
-    if (fallbackTitle != null) fallbackTitle,
-    for (final EpubBookMeta m in await epubRowsF)
-      if (m.bookKey == bookKey && m.title.isNotEmpty) m.title,
-  };
-  final List<List<ReadingStatisticRow>> perTitle =
-      await Future.wait<List<ReadingStatisticRow>>(
-        <Future<List<ReadingStatisticRow>>>[
-          for (final String t in titles) db.getReadingStatisticsForTitle(t),
-        ],
-      );
-  return <ReadingStatisticRow>[
-    for (final List<ReadingStatisticRow> rows in perTitle) ...rows,
-  ];
 }
 
 /// [profileId] 这个 Profile 的 SRS 复习时长格子：(自 1970-01-01 的天数, 本地小时) → 时长 /
@@ -1190,45 +1009,6 @@ Future<StatReviewGrid> _loadStatReviewGrid(
     hour: column('hour'),
     ms: column('ms'),
     last: column('last'),
-  );
-}
-
-/// 计数面的四个全表读（与主事实面同一批并发）。收藏句不读正文（v166 起是表；
-/// 之前是偏好里的整段 JSON，每次在主 isolate 解码，大库 27.6 ms）。
-///
-/// 查词两处来源相加（v178，拍板台 4KOWK3c2mn）：按天计数表 + [profile] 的段内查词
-/// （[FushiDatabase.getStudySegmentLookupCounters]，同形行）。两处互斥写入，不双计。
-Future<StatCounterFacts> _loadCounterFacts(
-  FushiDatabase db,
-  int profile,
-) async {
-  final Future<List<MiningStatisticRow>> miningF = db.getAllMiningStatistics();
-  final Future<List<LookupMiningCounterRow>> countersF =
-      Future.wait<List<LookupMiningCounterRow>>(
-        <Future<List<LookupMiningCounterRow>>>[
-          db.getAllLookupMiningCounters(),
-          db.getStudySegmentLookupCounters(profileId: profile),
-        ],
-      ).then(
-        (List<List<LookupMiningCounterRow>> parts) => <LookupMiningCounterRow>[
-          ...parts[0],
-          ...parts[1],
-        ],
-      );
-  final Future<List<FavoriteWordRow>> favoriteWordsF = db.getAllFavoriteWords();
-  final Future<List<FavoriteSentenceStatRow>> favoriteSentencesF = db
-      .getFavoriteSentenceStatRows();
-  await Future.wait<Object?>(<Future<Object?>>[
-    miningF,
-    countersF,
-    favoriteWordsF,
-    favoriteSentencesF,
-  ]);
-  return StatCounterFacts(
-    mining: await miningF,
-    lookupCounters: await countersF,
-    favoriteWords: await favoriteWordsF,
-    favoriteSentences: await favoriteSentencesF,
   );
 }
 
