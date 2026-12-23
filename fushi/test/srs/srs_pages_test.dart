@@ -3191,11 +3191,11 @@ void main() {
         matching: find.text(t.srs_settings_new_order_position),
       );
       if (position.evaluate().isEmpty) {
-        // 行宽放不下分段时设置行降级成菜单（设计系统行为）：先点开再选。
+        // 行宽放不下分段时设置行降级成弹出按钮（设计系统行为）：点当前值开菜单再选。
         await tester.tap(
           find.descendant(
             of: order,
-            matching: find.text(t.srs_settings_new_order),
+            matching: find.byType(GlassSettingsPopUpButton),
           ),
         );
         await _settle(tester);

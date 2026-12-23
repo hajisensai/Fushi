@@ -1542,6 +1542,7 @@ class FushiBadgeControl extends StatelessWidget {
     this.alignment,
     this.offset,
     this.label,
+    this.semanticLabel,
     this.isLabelVisible = true,
     this.child,
   }) : _count = null,
@@ -1559,6 +1560,7 @@ class FushiBadgeControl extends StatelessWidget {
     this.offset,
     required int count,
     int maxCount = 999,
+    this.semanticLabel,
     this.isLabelVisible = true,
     this.child,
   }) : label = null,
@@ -1574,6 +1576,10 @@ class FushiBadgeControl extends StatelessWidget {
   final AlignmentGeometry? alignment;
   final Offset? offset;
   final Widget? label;
+
+  /// 读屏念什么（「3 张排队卡片」）；null 时念角标上的文字。只对 Apple 生效，
+  /// MD3 的 [label] 自带语义。
+  final String? semanticLabel;
   final bool isLabelVisible;
   final Widget? child;
   final int? _count;
@@ -1636,14 +1642,17 @@ class FushiBadgeControl extends StatelessWidget {
             textColor: textColor ?? Colors.white,
             surfaceStyle: GlassSurfaceStyle.solid,
             // 库的默认读屏文案是写死的英文「n notifications」。
-            semanticLabel: count > _maxCount ? '$_maxCount+' : '$count',
+            semanticLabel:
+                semanticLabel ?? (count > _maxCount ? '$_maxCount+' : '$count'),
             child: base,
           )
         : GlassBadge.dot(
             dotColor: isLabelVisible ? bg : Colors.transparent,
             position: position,
             surfaceStyle: GlassSurfaceStyle.solid,
-            semanticLabel: isLabelVisible ? (labelText ?? '') : '',
+            semanticLabel: isLabelVisible
+                ? (semanticLabel ?? labelText ?? '')
+                : '',
             child: base,
           );
     // 库的 Stack 把 child 摆在左上角：父级给的盒子比 child 大时整体居中，角标跟着
