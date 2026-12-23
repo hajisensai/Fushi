@@ -148,10 +148,7 @@ void main() {
       // 挂起分支必须在按住播放之前 return，否则回前台会被当成「我们停的」再 play。
       expect(mark, greaterThan(suspend));
       final int returnAfterSuspend = body.indexOf('return;', suspend);
-      expect(
-        returnAfterSuspend > suspend && returnAfterSuspend < mark,
-        isTrue,
-      );
+      expect(returnAfterSuspend > suspend && returnAfterSuspend < mark, isTrue);
     });
 
     test('制卡试听借着播放头时切后台：不带进后台，停下试听且不欠续播', () {
