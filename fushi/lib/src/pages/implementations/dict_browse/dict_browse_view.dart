@@ -321,80 +321,87 @@ class _DictBrowseWideViewState extends State<DictBrowseWideView>
       width: 0.5,
     );
     final bool expanded = s.readerExpanded;
-    return Row(
-      key: const ValueKey<String>('dict_browse_wide'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        AnimatedContainer(
-          duration: duration,
-          curve: FushiMotion.standard,
-          width: expanded ? 0 : 184,
-          decoration: BoxDecoration(border: Border(right: divider)),
-          child: ClipRect(
-            child: OverflowBox(
-              alignment: AlignmentDirectional.centerStart,
-              minWidth: 184,
-              maxWidth: 184,
-              child: ExcludeFocus(
-                excluding: expanded,
-                child: DictBrowseSidebar(
-                  panel: c.panel,
-                  onPanel: c.setPanel,
-                  groupLabel: s.groupLabel,
-                  onPickGroup: () => unawaited(s.pickGroup(context)),
+    // 翻阅层与查词层在宽屏上同时挂着，tab 的主滚动控制器归查词左栏（BUG-6051）；这里整层
+    // 隔开，候选、索引（含切换时两者并存的那几帧）各用自己的控制器。
+    return PrimaryScrollController.none(
+      child: Row(
+        key: const ValueKey<String>('dict_browse_wide'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          AnimatedContainer(
+            duration: duration,
+            curve: FushiMotion.standard,
+            width: expanded ? 0 : 184,
+            decoration: BoxDecoration(border: Border(right: divider)),
+            child: ClipRect(
+              child: OverflowBox(
+                alignment: AlignmentDirectional.centerStart,
+                minWidth: 184,
+                maxWidth: 184,
+                child: ExcludeFocus(
+                  excluding: expanded,
+                  child: DictBrowseSidebar(
+                    panel: c.panel,
+                    onPanel: c.setPanel,
+                    groupLabel: s.groupLabel,
+                    onPickGroup: () => unawaited(s.pickGroup(context)),
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-        AnimatedContainer(
-          duration: duration,
-          curve: FushiMotion.standard,
-          width: expanded ? 0 : 300,
-          decoration: BoxDecoration(border: Border(right: divider)),
-          child: ClipRect(
-            child: OverflowBox(
-              alignment: AlignmentDirectional.centerStart,
-              minWidth: 300,
-              maxWidth: 300,
-              child: ExcludeFocus(
-                excluding: expanded,
-                child: AnimatedSwitcher(
-                  duration: fushiMotionDuration(context, FushiMotion.short),
-                  child: c.panel == DictBrowsePanel.search
-                      ? DictBrowseSearchPane(
-                          key: const ValueKey<String>(
-                            'dict_browse_pane_search',
+          AnimatedContainer(
+            duration: duration,
+            curve: FushiMotion.standard,
+            width: expanded ? 0 : 300,
+            decoration: BoxDecoration(border: Border(right: divider)),
+            child: ClipRect(
+              child: OverflowBox(
+                alignment: AlignmentDirectional.centerStart,
+                minWidth: 300,
+                maxWidth: 300,
+                child: ExcludeFocus(
+                  excluding: expanded,
+                  child: AnimatedSwitcher(
+                    duration: fushiMotionDuration(context, FushiMotion.short),
+                    child: c.panel == DictBrowsePanel.search
+                        ? DictBrowseSearchPane(
+                            key: const ValueKey<String>(
+                              'dict_browse_pane_search',
+                            ),
+                            controller: c,
+                            onOpen: (String d, String k) =>
+                                unawaited(c.openHeadword(d, k)),
+                          )
+                        : DictBrowseIndexPane(
+                            key: const ValueKey<String>(
+                              'dict_browse_pane_index',
+                            ),
+                            controller: c,
+                            onOpenHeadword: (String d, String k) =>
+                                unawaited(c.openHeadword(d, k)),
+                            onOpenSpecial: (String d, SpecialKeyPage p) =>
+                                unawaited(c.openSpecial(d, p)),
+                            onOpenAbout: (String d) =>
+                                unawaited(c.openAbout(d)),
                           ),
-                          controller: c,
-                          onOpen: (String d, String k) =>
-                              unawaited(c.openHeadword(d, k)),
-                        )
-                      : DictBrowseIndexPane(
-                          key: const ValueKey<String>('dict_browse_pane_index'),
-                          controller: c,
-                          onOpenHeadword: (String d, String k) =>
-                              unawaited(c.openHeadword(d, k)),
-                          onOpenSpecial: (String d, SpecialKeyPage p) =>
-                              unawaited(c.openSpecial(d, p)),
-                          onOpenAbout: (String d) => unawaited(c.openAbout(d)),
-                        ),
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-        Expanded(
-          child: DictBrowseReader(
-            key: widget.readerKey,
-            controller: c,
-            host: widget.host,
-            prefs: s.prefs,
-            expanded: expanded,
-            onToggleExpanded: s.toggleReaderExpanded,
+          Expanded(
+            child: DictBrowseReader(
+              key: widget.readerKey,
+              controller: c,
+              host: widget.host,
+              prefs: s.prefs,
+              expanded: expanded,
+              onToggleExpanded: s.toggleReaderExpanded,
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
