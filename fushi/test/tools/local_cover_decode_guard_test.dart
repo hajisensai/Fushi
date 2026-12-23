@@ -4,7 +4,8 @@
 ///
 /// 1. 封面走 `resizedFileImage` / `presentCoverImage`（限尺寸解码、换图能驱逐）。裸
 ///    `FileImage(` 与不带 `cacheWidth` / `cacheHeight` 的 `Image.file(` 是整幅解码，只有
-///    真要看原图的地方才留，逐个登记理由。
+///    真要看原图的地方才留，逐个登记理由。BUG-959：原生分辨率的封面整帧进缓存，十几张
+///    就撑爆 ImageCache，滚动时反复淘汰重解。
 /// 2. 返回组件 / 图源的同步函数（build 路径）里不做 `existsSync()`：读
 ///    `LocalCoverPresence`（或页面自己的 `AsyncFileExistenceCache`）。
 @TestOn('vm')
@@ -56,10 +57,9 @@ class _Visitor extends RecursiveAstVisitor<void> {
   void _creation(String name, AstNode node, ArgumentList arguments) {
     if (name != 'FileImage' && name != 'Image.file') return;
     // 清缓存的键，不解码。
-    if (node.parent case MethodInvocation(
-      :final methodName,
-      :final target,
-    ) when identical(target, node) && methodName.name == 'evict') {
+    if (node.parent case final MethodInvocation call
+        when identical(call.realTarget, node) &&
+            call.methodName.name == 'evict') {
       return;
     }
     if (RegExp(r'\bcache(Width|Height):').hasMatch(arguments.toSource())) {
@@ -83,7 +83,7 @@ class _Visitor extends RecursiveAstVisitor<void> {
     super.visitMethodInvocation(node);
     // 未解析的 AST 里不带 new / const 的构造就是方法调用。
     final String name = <String>[
-      if (node.target != null) node.target!.toSource(),
+      if (node.realTarget case final Expression receiver) receiver.toSource(),
       node.methodName.name,
     ].join('.');
     _creation(name, node, node.argumentList);
@@ -165,6 +165,7 @@ void main() {
       0,
     );
     expect(full('FileImage(x).evict();'), 0);
+    expect(full('return Image..file(x);'), 1);
     int exists(String s) => _scan(s).syncExists;
     expect(exists('class A { Widget b() => c.existsSync() ? d : e; }'), 1);
     expect(exists('ImageProvider? f() { return g.existsSync() ? h : i; }'), 1);
