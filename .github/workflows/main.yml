@@ -125,6 +125,8 @@ jobs:
           # 统一 FFmpeg 配方（版本 / 补丁 / 能力清单）：播放器与制卡共用，守卫在 fushi/test。
           tool/ffmpeg-unified/**
           tool/release_sequence.sh
+          # 仓库级 cargo 配置：Android job 与主机测试库的 Rust 编译都读它。
+          .cargo/config.toml
           .github/workflows/main.yml
           .github/workflows/_build-android.yml
           .github/actions/provide-baked-secrets/**
@@ -224,13 +226,17 @@ jobs:
         # Standalone native test sources are not linked into the app.
         # Keep this PCRE compatible with local_gate.dart's RegExp.
         # What can change the outcome of app tests the selection cannot name:
-        # native libraries, plugins, pubspecs, the test runner itself. Left to
-        # affected-tests (guards name these by path or scan scope) plus their own
-        # gates: root tool/ (ci-config-gate.yml), device scripts in ci/, the LAN
-        # cluster's fushi/tool/dist_test/, the timing table, Markdown.
-        pattern='^(native/(?![^/]+/tests/.*[.](rs|cpp)$|.*[.]md$)|rust-toolchain\.toml$|fushi/\.fvmrc$|third_party/|ci/(?!ios_sdk(_test)?[.]py$|(comprehensive-test|emulator-test|integration-test|anki-integration-test)[.](sh|ps1)$|lib/provision-ankidroid[.]sh$)|packages/[^/]+/pubspec\.yaml$|fushi/pubspec\.yaml$|pubspec\.yaml$|pubspec\.lock$|tool/native_crates\.py$|tool/vendored_binaries\.(json|py)$|\.github/workflows/(main|_build-android)\.yml$|\.github/actions/(?!host-test-libs/|jammy-gcc14/)|\.github/actions/(host-test-libs|jammy-gcc14)/|fushi/tool/(?!dist_test/|test_flow/suite_timings[.]json$)|fushi/dart_test\.yaml$|fushi/analysis_options\.yaml$|fushi/test/flutter_test_config\.dart$)'
+        # native libraries, plugins, pubspecs, the test runner itself. Everything
+        # else reaches app tests only as text they read, and is left to
+        # affected-tests: root tool/ (also ci-config-gate.yml), device scripts in
+        # ci/, the LAN cluster's fushi/tool/dist_test/, the timing table, Markdown.
+        # That the selection finds every test naming such a file is asserted by
+        # fushi/test/build/fast_gate_selection_premise_guard_test.dart; do not
+        # take a path out of this pattern for which that test is not green.
+        pattern='^(native/(?![^/]+/tests/.*[.](rs|cpp)$|.*[.]md$)|rust-toolchain\.toml$|\.cargo/config\.toml$|fushi/\.fvmrc$|third_party/|ci/(?!ios_sdk(_test)?[.]py$|(comprehensive-test|emulator-test|integration-test|anki-integration-test)[.](sh|ps1)$|lib/provision-ankidroid[.]sh$)|packages/[^/]+/pubspec\.yaml$|fushi/pubspec\.yaml$|pubspec\.yaml$|pubspec\.lock$|tool/native_crates\.py$|tool/vendored_binaries\.(json|py)$|\.github/workflows/(main|_build-android)\.yml$|\.github/actions/(?!host-test-libs/|jammy-gcc14/)|\.github/actions/(host-test-libs|jammy-gcc14)/|fushi/tool/(?!dist_test/|test_flow/suite_timings[.]json$)|fushi/dart_test\.yaml$|fushi/analysis_options\.yaml$|fushi/test/flutter_test_config\.dart$)'
         # Android sources never enter flutter_tester: the Android job (R8 + JVM
-        # tests) and the guards reading them cover the change, not nine shards.
+        # tests) and the guards reading them (same premise test) cover the change,
+        # not nine shards.
         apk_only='^(fushi/android/|packages/[^/]+/android/)'
         if grep -qP "$apk_only" <<< "$changed"; then
           # Scheduling hint only, like the one below.
@@ -247,9 +253,11 @@ jobs:
         [ "$IS_FORK" != "true" ] || full "fork PR"
         [ "$HAS_FULL_LABEL" != "true" ] || full "full-ci label"
         echo "full=false" >> "$GITHUB_OUTPUT"
-        if grep -qE '^(fushi/android/|tool/|ci/)' <<< "$changed"; then
-          # Package tests read these trees (AnkiDroid channel sources, native
-          # build scripts). No changed_packages: every package is tested.
+        # Package tests read these trees (AnkiDroid channel sources, native build
+        # scripts): every package is tested, so no changed_packages. local_gate.dart
+        # reads this line too (parseAllPackagesPattern).
+        all_packages='^(fushi/android/|tool/|ci/)'
+        if grep -qE "$all_packages" <<< "$changed"; then
           echo "packages=true" >> "$GITHUB_OUTPUT"
         elif grep -qE '^packages/' <<< "$changed"; then
           echo "packages=true" >> "$GITHUB_OUTPUT"

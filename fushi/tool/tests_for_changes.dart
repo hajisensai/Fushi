@@ -481,10 +481,14 @@ Iterable<String> inheritedTriggerGlobs({
 Map<RepoPath, TestTriggerFace> buildReferenceIndex(
   RepoFs fs, {
   void Function(RepoPath path, String source)? onTest,
+  void Function(RepoPath test, List<RepoPath> closure)? onClosure,
+  Map<RepoPath, String?>? sources,
 }) {
   final Map<RepoPath, TestTriggerFace> index = <RepoPath, TestTriggerFace>{};
-  final Map<RepoPath, String?> sources = <RepoPath, String?>{};
-  String? read(RepoPath path) => sources.putIfAbsent(path, () {
+  // 调用方要正文（选测器按文件名找引用）就传入自己的表，读过的文件只读一次。
+  sources ??= <RepoPath, String?>{};
+  final Map<RepoPath, String?> texts = sources;
+  String? read(RepoPath path) => texts.putIfAbsent(path, () {
     final File f = File('${fs.root.path}/$path');
     return f.existsSync() ? f.readAsStringSync() : null;
   });
@@ -496,14 +500,16 @@ Map<RepoPath, TestTriggerFace> buildReferenceIndex(
     final String source = read(test)!;
     onTest?.call(test, source);
     final Set<RepoPath> fixtures = extractDeclaredIgnoredPaths(source);
+    final List<RepoPath> closure = relativeImportClosure(
+      test,
+      read,
+      imports: imports,
+    );
+    onClosure?.call(test, closure);
     index[test] = TestTriggerFace(
       referencedPaths: extractRepoPathReferences(source, fs),
       declaredGlobs: <String>{
-        for (final RepoPath f in relativeImportClosure(
-          test,
-          read,
-          imports: imports,
-        ))
+        for (final RepoPath f in closure)
           ...inheritedTriggerGlobs(
             dependency: f,
             declarations: globs.putIfAbsent(

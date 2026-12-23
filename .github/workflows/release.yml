@@ -67,6 +67,8 @@ on:
       - '.github/actions/android-native-libs/**'
       - '.github/actions/setup-fushi-flutter/**'
       - 'rust-toolchain.toml'
+      # 仓库级 cargo 配置：Android .so 与主机测试库都读它（native-fsrs-gate.yml 的 PR 门不编 arm64）。
+      - '.cargo/config.toml'
       - '.github/actions/pdfium-hook-cache/**'
       - '.github/actions/host-test-libs/**'
       - '.github/scripts/verify_torrent_abi.sh'

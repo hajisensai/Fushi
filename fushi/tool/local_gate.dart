@@ -82,7 +82,9 @@
 //                      plus the directory-enumerating guards
 //                      (tests_for_changes --scope-guards), on dist_test
 //   packages           dist_test --package= for each changed workspace package
-//                      that has tests (packages/fushi_server: server-gate.yml)
+//                      that has tests (packages/fushi_server: server-gate.yml);
+//                      for all of them when the hosted run tests all of them
+//                      ([hostedTestsEveryPackage])
 //
 // Units (2026-12-09; test_flow/unit_status.dart has the design): a full run
 // splits fushi/test into the n file shards of main.yml's unit-tests matrix,
@@ -149,6 +151,7 @@ import 'test_flow/local_gate_reads.dart';
 import 'test_flow/local_gate_reuse.dart';
 import 'test_flow/local_gate_status.dart';
 import 'test_flow/merge_permission.dart';
+import 'test_flow/pre_push_selection.dart' show kCiSkippedPackages;
 import 'tests_for_changes.dart'
     show
         RepoFs,
@@ -782,12 +785,20 @@ List<String> parsePathList(String output) => <String>[
 
 /// The workspace packages whose tests the change needs: `packages/<name>` of a
 /// changed file, without fushi_server (server-gate.yml) and without packages
-/// that have no tests ([hasTests]).
+/// that have no tests ([hasTests]). [every] (the packages of the checkout) when
+/// the hosted run tests all of them ([hostedTestsEveryPackage]).
 List<String> changedPackages(
   Iterable<String> changed,
-  bool Function(String package) hasTests,
-) {
-  final Set<String> out = <String>{};
+  bool Function(String package) hasTests, {
+  Iterable<String> every = const <String>[],
+}) {
+  final Set<String> out = <String>{
+    for (final String package in every)
+      if (package != 'packages/fushi_server' &&
+          !kCiSkippedPackages.contains(package.split('/').last) &&
+          hasTests(package))
+        package,
+  };
   for (final String path in changed) {
     final RegExpMatch? m = RegExp(r'^packages/([^/]+)/').firstMatch(path);
     if (m == null || m.group(1) == 'fushi_server') continue;
@@ -808,13 +819,31 @@ const int kLocalGateUnitConcurrency = 2;
 /// decide a full run (`pattern='^(...)'` of its "Decide fast gate vs full
 /// suite" step), or null when the step or the line is missing. Read from the
 /// gated commit's own main.yml: that is the file its hosted run uses.
-RegExp? parseFullSuitePattern(String mainWorkflow) {
+RegExp? parseFullSuitePattern(String mainWorkflow) =>
+    _planPattern(mainWorkflow, 'pattern');
+
+/// The pattern of the same step for changes after which every package is tested
+/// (`all_packages='^(...)'`: trees package tests read), or null when the commit
+/// has no such rule.
+RegExp? parseAllPackagesPattern(String mainWorkflow) =>
+    _planPattern(mainWorkflow, 'all_packages');
+
+/// Whether the hosted run of the commit tests every package, not only the
+/// changed ones: always in a full run, else when a changed file matches
+/// main.yml's all_packages.
+bool hostedTestsEveryPackage({
+  required bool full,
+  required List<String> changed,
+  required RegExp? allPackages,
+}) => full || (allPackages != null && changed.any(allPackages.hasMatch));
+
+RegExp? _planPattern(String mainWorkflow, String variable) {
   final int step = mainWorkflow.indexOf(
     '- name: Decide fast gate vs full suite',
   );
   if (step < 0) return null;
   final RegExpMatch? m = RegExp(
-    r"^\s*pattern='([^']+)'\s*$",
+    "^\\s*$variable='([^']+)'\\s*\$",
     multiLine: true,
   ).firstMatch(mainWorkflow.substring(step));
   if (m == null) return null;
@@ -2501,6 +2530,19 @@ Future<int> _gate(LocalGateOptions o) async {
             final List<String> packages = changedPackages(
               changed,
               (String p) => Directory('$workdir/$p/test').existsSync(),
+              every:
+                  hostedTestsEveryPackage(
+                    full: fullReason != null,
+                    changed: changed,
+                    allPackages: parseAllPackagesPattern(mainWorkflow),
+                  )
+                  ? _git(root, <String>[
+                      'ls-tree',
+                      '--name-only',
+                      sha,
+                      'packages/',
+                    ]).split('\n')
+                  : const <String>[],
             );
             if (packages.isEmpty) {
               return const GateVerdict.pass(

@@ -5,7 +5,8 @@ import 'package:test/test.dart';
 
 import '../../tool/test_flow/ci_workflows.dart';
 import '../../tool/test_flow/unit_status.dart';
-import '../helpers/native_registry.dart' show resolvePython3;
+import '../helpers/native_registry.dart'
+    show resolvePython3, workflowPathFilters;
 import '../helpers/workflow_yaml.dart';
 
 /// PR 主门分层（.github/workflows/main.yml 的 plan job）：PR 上默认只跑快门
@@ -276,16 +277,39 @@ void main() {
       expect(plan.hasMatch(path), isTrue, reason: path);
     }
     // 包测试会读这几棵树（AnkiDroid 通道源码、原生构建脚本），不跑全量时也要跑全部包。
+    expect(job('plan'), contains("all_packages='^(fushi/android/|tool/|ci/)'"));
+    expect(job('plan'), contains(r'grep -qE "$all_packages" <<<'));
+  });
+
+  test('仓库级 cargo 配置：PR 与合并后都有编 arm64 的门', () {
+    // native-fsrs-gate 的 Android job 不编 arm64，理由是同一改动下 main.yml / release.yml 会编；
+    // 它监听的输入另外两处必须也监听，否则只改这一个文件时没有任何一处编 arm64。
+    const String path = '.cargo/config.toml';
+    expect(File('../$path').existsSync(), isTrue);
     expect(
-      job('plan'),
-      contains(r"grep -qE '^(fushi/android/|tool/|ci/)' <<<"),
+      File('../.github/workflows/native-fsrs-gate.yml').readAsStringSync(),
+      contains("- '$path'"),
+    );
+    expect(
+      workflowPathFilters('main.yml').expand((List<String> l) => l),
+      contains(path),
+    );
+    final YamlMap push = workflowYaml('release.yml')['on']['push'] as YamlMap;
+    expect(push['paths'], contains(path));
+    expect(RegExp(buildR8Pattern()).hasMatch(path), isTrue);
+    expect(
+      RegExp(
+        RegExp(r"pattern='([^']+)'").firstMatch(job('plan'))![1]!,
+      ).hasMatch(path),
+      isTrue,
     );
   });
 
   test('plan 的全量 pattern 加 apk_only 盖住 R8 门 pattern', () {
     // build job 的 R8 / JVM 步骤按 steps.r8 的 pattern 决定跑不跑；R8 门命中的改动面（原生 / 插件 /
     // pubspec）选测看不全，必须判全量。只有 Android 源码例外：它进不了 flutter_tester，由 Android job
-    // 与按路径点名的守卫覆盖，登记在 apk_only，只拆出 Android job、不跑九片。
+    // 与点名它的守卫覆盖（选得中每一个：fast_gate_selection_premise_guard_test.dart），登记在
+    // apk_only，只拆出 Android job、不跑九片。
     final List<String> plan = alternatives(job('plan'));
     final List<String> apkOnly = RegExp(
       r"apk_only='\^\((.+)\)'",
