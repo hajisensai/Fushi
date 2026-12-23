@@ -498,6 +498,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'subtitle file cache key',
   'lib/src/media/video/subtitle/video_stream_subtitle_audio.dart#VideoStreamSubtitleAudioStager._inflight':
       'stream url + track key',
+  'lib/src/media/video/video_danmaku_lane_board.dart#VideoDanmakuLaneBoard._placementByIndex':
+      'danmaku comment index',
   'lib/src/media/video/video_danmaku_overlay.dart#_VideoDanmakuOverlayState._texts':
       'danmaku comment index',
   'lib/src/media/video/video_episode_panel.dart#_VideoEpisodePanelState._railKeys':
