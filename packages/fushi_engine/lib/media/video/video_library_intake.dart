@@ -628,7 +628,8 @@ class VideoLibraryIntake {
             )
           : await _admitEach(items, batch, sourceId, claim, onItem: onItem);
     } finally {
-      await writes.cancel();
+      // 退订当场生效，不等它的 future：那个 future 由建流的 zone 完成，假时钟里等不到。
+      unawaited(writes.cancel());
       batch.dropPrefetched();
     }
     if (atomicity == VideoAdmissionAtomicity.perItem) {
