@@ -12,7 +12,7 @@ import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'temp_dir_cleanup.dart';
 
 /// 释义还在 `mined_sentences.glossary` 里的旧版（v189 / v190）备份：覆盖恢复与合并导入都要
-/// 先把释义拆进新表，拼回来逐字节相同；v190 备份里手改过的字幕起点跟着回来。
+/// 先把释义拆进新表，拼回来逐字节相同；覆盖恢复时 v190 备份里手改过的字幕起点跟着回来。
 void main() {
   for (final int version in <int>[189, 190]) {
     group('v$version 备份', () => _tests(version));
@@ -104,27 +104,27 @@ void _tests(int version) {
 
   tearDown(() => cleanupTempDir(tmp));
 
-  Future<(Map<String, String?>, int styles)> restored() async {
+  Future<(Map<String, String?>, int styles, List<int?> editedStarts)>
+  restored() async {
     final FushiDatabase db = FushiDatabase(dbDirectory);
     try {
       final List<MinedSentenceRow> rows = await db.getAllMinedSentences();
       final Map<int, String> glossaries = await db.minedGlossariesOf(
         rows.map((MinedSentenceRow r) => r.id),
       );
-      final List<VideoSubtitleTextOverrideRow> edits = await db
-          .getVideoSubtitleTextOverrides(
-            videoKey: 'v',
-            sourceKey: 'file:a.srt',
-          );
-      expect(
-        edits.map((VideoSubtitleTextOverrideRow r) => r.editedStartMs),
-        version >= 190 ? <int>[4800] : isEmpty,
-      );
       return (
         <String, String?>{
           for (final MinedSentenceRow r in rows) r.expression: glossaries[r.id],
         },
         (await db.select(db.minedGlossaryStyles).get()).length,
+        <int?>[
+          for (final VideoSubtitleTextOverrideRow r
+              in await db.getVideoSubtitleTextOverrides(
+                videoKey: 'v',
+                sourceKey: 'file:a.srt',
+              ))
+            r.editedStartMs,
+        ],
       );
     } finally {
       await db.close();
@@ -136,8 +136,10 @@ void _tests(int version) {
       dbDirectory: dbDirectory,
       zipPath: zipPath,
     );
-    final (Map<String, String?> words, int styles) = await restored();
+    final (Map<String, String?> words, int styles, List<int?> starts) =
+        await restored();
     expect(words, <String, String?>{'旧': glossary});
+    expect(starts, version >= 190 ? <int>[4800] : isEmpty);
     expect(styles, 1);
   });
 
@@ -146,7 +148,10 @@ void _tests(int version) {
       dbDirectory: dbDirectory,
       zipPath: zipPath,
     );
-    final (Map<String, String?> words, int styles) = await restored();
+    final (Map<String, String?> words, int styles, List<int?> starts) =
+        await restored();
+    // 手改字幕的键是本机视频 uid，不进合并导入（`table_rules.part.dart`）。
+    expect(starts, isEmpty);
     expect(words, <String, String?>{
       '今': '<style>$css</style>今',
       '旧': glossary,
