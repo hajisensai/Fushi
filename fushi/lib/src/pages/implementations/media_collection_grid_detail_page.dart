@@ -1357,7 +1357,7 @@ class _MediaCollectionGridDetailPageState
               )
             : wideTiles
             ? 200
-            : math.max(110.0, (available - spacing * 2) / 3);
+            : math.max(100.0, (available - spacing * 2) / 3);
         final ({int columns, double cardWidth}) layout = unifiedShelfCardLayout(
           availableWidth: available > 0 ? available : targetWidth,
           targetWidth: targetWidth,
@@ -1392,6 +1392,7 @@ class _MediaCollectionGridDetailPageState
         final ({Widget search, Widget actions}) toolbar = _toolbarParts(
           arranged,
           entries,
+          compact: constraints.maxWidth - hPad * 2 < _kToolbarRowWidth,
         );
         // 宽屏平铺头部把工具条并进自己那一行，这里不再另占一行。
         final bool toolbarInHeader =
@@ -1909,10 +1910,12 @@ class _MediaCollectionGridDetailPageState
   }
 
   /// 成员区工具条：搜索 · 筛选 · 排序 · 网格 / 列表 · 多选。
+  /// [compact]（手机宽）：网格 / 列表收成一枚切换键，搜索与动作才排得进一行。
   ({Widget search, Widget actions}) _toolbarParts(
     List<CollectionMemberEntry> arranged,
-    List<CollectionMemberEntry> entries,
-  ) {
+    List<CollectionMemberEntry> entries, {
+    required bool compact,
+  }) {
     final int activeFilters =
         _tagFilter.length + (_statusFilter == null ? 0 : 1);
     final bool hasFilterDims =
@@ -1944,6 +1947,7 @@ class _MediaCollectionGridDetailPageState
           ),
         _buildSortMenu(arranged),
         _ViewModeToggle(
+          compact: compact,
           mode: _viewMode,
           onChanged: (CollectionMemberViewMode m) =>
               setState(() => _viewMode = m),
@@ -1967,7 +1971,7 @@ class _MediaCollectionGridDetailPageState
     final (:Widget search, :Widget actions) = parts;
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints c) {
-        if (c.maxWidth >= 640) {
+        if (c.maxWidth >= _kToolbarRowWidth) {
           return Row(
             children: <Widget>[
               SizedBox(
@@ -1975,6 +1979,15 @@ class _MediaCollectionGridDetailPageState
                 child: search,
               ),
               const Spacer(),
+              actions,
+            ],
+          );
+        }
+        if (c.maxWidth >= _kToolbarCompactRowWidth) {
+          return Row(
+            spacing: tokens.spacing.gap / 2,
+            children: <Widget>[
+              Expanded(child: search),
               actions,
             ],
           );
@@ -2344,14 +2357,42 @@ ShelfCoverMaterial? _dominantCoverMaterial(List<MediaCollectionItemRow> rows) {
   return best;
 }
 
-class _ViewModeToggle extends StatelessWidget {
-  const _ViewModeToggle({required this.mode, required this.onChanged});
+/// 工具条宽到这个值，搜索取固定宽、动作靠右；更窄时搜索占满余下的宽。
+const double _kToolbarRowWidth = 640;
 
+/// 比这还窄时搜索与动作各占一行。
+const double _kToolbarCompactRowWidth = 320;
+
+class _ViewModeToggle extends StatelessWidget {
+  const _ViewModeToggle({
+    required this.compact,
+    required this.mode,
+    required this.onChanged,
+  });
+
+  /// 一枚按钮，画的是点了会切到的那种视图。
+  final bool compact;
   final CollectionMemberViewMode mode;
   final ValueChanged<CollectionMemberViewMode> onChanged;
 
   @override
   Widget build(BuildContext context) {
+    if (compact) {
+      return switch (mode) {
+        CollectionMemberViewMode.grid => FushiIconButton(
+          key: const ValueKey<String>('collection_detail_view_list'),
+          icon: FushiIcons.viewAgenda,
+          tooltip: t.collection_detail_view_list,
+          onTap: () => onChanged(CollectionMemberViewMode.list),
+        ),
+        CollectionMemberViewMode.list => FushiIconButton(
+          key: const ValueKey<String>('collection_detail_view_grid'),
+          icon: FushiIcons.gridView,
+          tooltip: t.collection_detail_view_grid,
+          onTap: () => onChanged(CollectionMemberViewMode.grid),
+        ),
+      };
+    }
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: adaptiveSegmentedButton<CollectionMemberViewMode>(
@@ -2422,7 +2463,8 @@ int _coverColumns({
   required double spacing,
   required int count,
 }) {
-  final int natural = ((available + spacing) / (target + spacing))
+  // [target] 本身由列数反推（窄屏三等分）时商正好是整数，浮点误差会让它少一列。
+  final int natural = ((available + spacing) / (target + spacing) + 1e-6)
       .floor()
       .clamp(1, 1 << 10);
   if (count >= natural) return natural;
@@ -2550,12 +2592,8 @@ class _CollectionFlatHeader extends StatelessWidget {
                 spacing: tokens.spacing.gap * 1.5,
                 children: <Widget>[
                   Flexible(child: statsText),
-                  Expanded(
-                    child: switch (progress) {
-                      final double value => bar(value),
-                      null => const SizedBox.shrink(),
-                    },
-                  ),
+                  if (progress case final double value)
+                    Expanded(child: bar(value)),
                   if (tags.isEmpty) tagRow,
                 ],
               ),

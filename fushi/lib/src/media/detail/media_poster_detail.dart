@@ -99,9 +99,12 @@ ThemeData mediaPosterDetailTheme(ThemeData base, FushiCoverBlockColors colors) {
   // 组件主题（进度条轨道、菜单、分段……）把 scheme 烘进了自己的字段，只换
   // colorScheme 会留下全局主题的颜色：整套按面板配色重建。
   final ThemeData themed = rethemeFushiWithScheme(base, scheme);
+  // 正文铺的是 `colorScheme.surface`：Apple 下它是系统底色而不是封面色，页面底色
+  // 跟着它，滚动后的顶栏才与正文同色。
+  final Color page = themed.colorScheme.surface;
   return themed.copyWith(
-    scaffoldBackgroundColor: bg,
-    canvasColor: bg,
+    scaffoldBackgroundColor: page,
+    canvasColor: page,
     cardColor: mix(0.06),
     dividerColor: mix(0.18),
     textTheme: base.textTheme.apply(bodyColor: on, displayColor: on),

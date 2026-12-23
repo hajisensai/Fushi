@@ -2068,9 +2068,9 @@ Widget? _fushiTextFieldInputSuffix({
   FocusNode? revealOnFocus,
 }) {
   if (controller == null) return null;
-  // Apple（iOS / macOS 没有常驻的输入辅助钮）：给了字段焦点节点就只在字段聚焦
+  // Cupertino 输入框（Apple 与 Fushi；iOS / macOS 没有常驻的输入辅助钮）：给了字段焦点节点就只在字段聚焦
   // （或钮自己拿着焦点）时出现，不在每个框尾巴上常驻一枚键盘 / 粘贴图标。
-  if (revealOnFocus != null && isGlassDesign(context)) {
+  if (revealOnFocus != null && usesAppleContentLayer(context)) {
     final Widget? button = _fushiTextFieldInputSuffix(
       context: context,
       controller: controller,
@@ -2125,12 +2125,12 @@ Widget? _fushiTextFieldInputSuffix({
   );
 }
 
-/// 输入框尾部「只在编辑中出现」的件（Apple 的清除钮 / 输入辅助钮）：[builder]
+/// 输入框尾部「只在编辑中出现」的件（Cupertino 输入框的清除钮 / 输入辅助钮）：[builder]
 /// 的 `active` = 字段 [fieldFocus] 聚焦，或这组件里的按钮自己拿着焦点（键盘 /
 /// 手柄从字段 Tab 到按钮上时不消失）。整组挂在字段的 [TextFieldTapRegion] 里：
 /// 点按钮不算「点到字段外」，桌面上不会先失焦把按钮收掉、点击落空。
 ///
-/// 与设计系统无关的行为原语（外观由 [builder] 给）；目前只有 Apple 分支用。
+/// 与设计系统无关的行为原语（外观由 [builder] 给）；墨水屏不用。
 class FushiFieldFocusReveal extends StatefulWidget {
   const FushiFieldFocusReveal({
     required this.fieldFocus,
