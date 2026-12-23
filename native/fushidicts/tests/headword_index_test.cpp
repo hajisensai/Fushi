@@ -1041,6 +1041,7 @@ void test_search_scopes(const std::string& out_dir) {
        {"X:1:File:a", "<b>page</b>"},
        {"XYZ:7:Contents", "<b>contents</b>"},
        {"chart", "@@@LINK=XYZ:7:Contents"},
+       {"XYZ3.J: Contents", "@@@LINK=XYZ:7:Contents"},
        {":appendix-A", "@@@LINK=X:1:File:a"},
        {"X:1:File:a.html", "@@@LINK=X:1:File:a"},
        {"go[verb]",

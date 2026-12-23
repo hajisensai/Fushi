@@ -6607,8 +6607,9 @@ function mountDictScriptSandbox(wrapper, html, dictName) {
         // 词典 styles.css 与正文里的 <style> / style 属性中的 url() 同理（沙箱 <base> 是词典资源根，
         // 相对引用就是启动期请求）。一份预算，按文档序：head 里的 styles.css 先记账。
         const budget = fushiDictInlineBudget();
-        const dictCss = await fushiDictSandboxInlineCss(__dictSandboxDictCss(dictName), dictName, budget);
-        body = await fushiDictSandboxInlineMedia(body, dictName, budget);
+        const dictStyles = __dictSandboxDictCss(dictName);
+        const dictCss = await fushiDictSandboxInlineCss(dictStyles, dictName, budget, body);
+        body = await fushiDictSandboxInlineMedia(body, dictName, budget, dictStyles);
         const storage = await __dictStorageLoad(dictName);
         if (!wrapper.isConnected) return;
         const frame = document.createElement('iframe');

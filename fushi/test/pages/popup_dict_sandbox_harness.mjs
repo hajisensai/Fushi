@@ -88,6 +88,7 @@ const SHEET = '.btn{display:inline-block;width:20px;height:20px;border-radius:50
   '.not-in-this-entry, table .nor-this{font-family:Elsewhere}\n' +
   ".big{font-family:DictF;background-image:url('big.png')}\n";
 const MEDIA_FIXTURE = {
+  'image://?dictionary=D&path=css%2Ffonts%2Fused.woff': { mime: 'font/woff', data: FONT_STUB },
   // 取得到、但这条用不上的字体：不许内联。
   'image://?dictionary=D&path=css%2Ffonts%2Felsewhere.woff': { mime: 'font/woff', data: FONT_STUB },
   'image://?dictionary=D&path=img%2Fa.png': { mime: 'image/png', data: PNG_RED },
@@ -1088,13 +1089,17 @@ try {
       ' message: "css:" + bg("s") + "|" + bg("p") + "|" + bg("d") }, "*");' +
       `parent.postMessage({ __fushiDictSandbox: 1, type: "error", message: "${SANDBOX_DONE}" }, "*");` +
       '})();</script>';
-    const dictStyles = { D: '.d{width:20px;height:20px;background:url("img/bg.png")}' };
+    // 随词典导入的样式表同样只带这条用得上的字体：Used 有字用到，Elsewhere 的规则没有命中。
+    const dictStyles = { D: '.d{width:20px;height:20px;background:url("img/bg.png")}' +
+      '@font-face{font-family:Used;src:url("css/fonts/used.woff")}.s{font-family:Used}' +
+      '@font-face{font-family:Elsewhere;src:url("css/fonts/elsewhere.woff")}.nowhere{font-family:Elsewhere}' };
     const r = await driver.evalOnPage(page(LOCKED, dictStyles), renderExpr(content, { until: sandboxDone }));
     assert.equal(r.frames.length, 1, 'scripted block mounted into one iframe');
     const srcdoc = r.frames[0].srcdoc;
     const custom = [...srcdoc.matchAll(/image:\/\/[^"')\s]*/gi)].map((m) => m[0])
       .filter((u) => u !== 'image://dict/' && u !== `image://dict/${encodeURIComponent('D')}/`);
-    assert.deepEqual(custom, [], `no image:// reference left in any CSS text (${custom})`);
+    assert.deepEqual(custom, ['image://?dictionary=D&path=css%2Ffonts%2Felsewhere.woff'],
+      `only the font no element uses keeps an image:// reference (${custom})`);
     const probe = r.reports.find((m) => m.includes('css:'));
     assert.ok(probe && probe.includes('css:data|data|data'),
       `<style>, style attribute and dictionary styles.css url() are data: at startup (${r.reports})`);

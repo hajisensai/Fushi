@@ -44,8 +44,18 @@ inline bool is_internal_id(std::string_view key) {
 
 // `XYZ:99:…`：开头就是「大写代号:数字:」的内部编号。没有附录指过去的页（目录、单独的图表）也
 // 是这种键，不靠链接就能认出来。
+// `XYZ3.J: Contents`（代号带点、冒号后有空格）是同一批页的另一个名字。
 inline bool is_book_id(std::string_view key) {
   const size_t name = key.find(':');
+  if (name != std::string_view::npos && name >= 3 && key.substr(name).starts_with(": ") && key[0] >= 'A' &&
+      key[0] <= 'Z') {
+    const std::string_view code = key.substr(0, name);
+    const size_t dot = code.find('.');
+    if (dot != std::string_view::npos && dot > 0 && dot + 1 < code.size() &&
+        code.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.") == std::string_view::npos) {
+      return true;
+    }
+  }
   if (name == std::string_view::npos || name < 3) return false;
   const size_t number = key.find(':', name + 1);
   if (number == std::string_view::npos || number == name + 1) return false;

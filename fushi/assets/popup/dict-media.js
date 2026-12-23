@@ -647,11 +647,21 @@ function __dictInlineStyleText(css) {
 
 // 词典 styles.css（popup.js 的 __dictSandboxDocument 注入沙箱 head）里的 url() 同样内联：
 // 沙箱以词典资源根为 <base href>，相对引用会变成启动期的 image:// 请求，Windows 上收不到。
-function fushiDictSandboxInlineCss(css, dictName, budget) {
-    return __dictInlineCssText(css, '', dictName, budget);
+// [html] 是它要配的正文：样式表全书共用，只取回这条正文用得上的字体（__dictFontUsage）。
+function fushiDictSandboxInlineCss(css, dictName, budget, html = '') {
+    let usage = null;
+    if (/@font-face/i.test(css)) {
+        const template = document.createElement('template');
+        template.innerHTML = `${html}`;
+        const root = template.content;
+        usage = __dictFontUsage(root, `${html}`,
+            [css, ...[...root.querySelectorAll('style')].map((style) => style.textContent)]);
+    }
+    return __dictInlineCssText(css, '', dictName, budget, usage);
 }
 
-async function fushiDictSandboxInlineMedia(html, dictName, budget = fushiDictInlineBudget()) {
+// [dictCss]：同一个沙箱里的词典 styles.css，它的规则也可能用到这里定义的字体。
+async function fushiDictSandboxInlineMedia(html, dictName, budget = fushiDictInlineBudget(), dictCss = '') {
     const source = `${html}`;
     if (!/(?:image|dictmedia):\/\/|url\(/i.test(source)) return source;
     const template = document.createElement('template');
@@ -688,7 +698,7 @@ async function fushiDictSandboxInlineMedia(html, dictName, budget = fushiDictInl
         if (take(result)) img.setAttribute('src', __dictInlineDataUrl(result));
     });
     const usage = __dictFontUsage(root, source,
-        [...sheets.map((sheet) => sheet.css), ...styles.map((style) => style.textContent)]);
+        [dictCss, ...sheets.map((sheet) => sheet.css), ...styles.map((style) => style.textContent)]);
     for (const sheet of sheets) {
         const css = await __dictInlineCssText(sheet.css, sheet.stylesheetPath, dictName, budget, usage);
         const style = template.ownerDocument.createElement('style');
