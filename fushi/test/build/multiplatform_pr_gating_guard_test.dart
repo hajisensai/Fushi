@@ -326,11 +326,11 @@ void main() {
     final YamlMap input =
         (on['workflow_dispatch'] as YamlMap)['inputs']['platform'] as YamlMap;
     expect(input['default'], 'all');
-    expect(
-      (input['options'] as YamlList).toSet(),
-      <String>{'all', 'android', ...gatedJobs.keys},
-      reason: '每个平台都能单独挑，挑得到的都有 job',
-    );
+    expect((input['options'] as YamlList).toSet(), <String>{
+      'all',
+      'android',
+      ...gatedJobs.keys,
+    }, reason: '每个平台都能单独挑，挑得到的都有 job');
     final YamlMap classify = changes.steps.singleWhere(
       (YamlMap step) => step['id'] == 'classify',
     );
