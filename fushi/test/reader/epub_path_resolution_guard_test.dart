@@ -901,6 +901,12 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
       r'indexOf(item)',
     ], _listIndex),
   },
+  'lib/src/reader/reader_engine_bundle.dart': <String, _Use>{
+    'ReaderEngineAssets._withoutCommentLines': _Use(<String>[
+      r'replaceAll(_commentOrBlankLine)',
+      r'replaceAll(_indent)',
+    ], _textRewrite),
+  },
   'lib/src/reader/reader_gallery_page.dart': <String, _Use>{
     '_ReaderGalleryPageState._ensureCardVisible': _Use(<String>[
       r'indexOf(ref)',

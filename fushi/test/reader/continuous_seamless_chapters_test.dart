@@ -230,7 +230,13 @@ void main() {
       final String source = ReaderEngineBundle.source(
         ReaderViewMode.continuous,
       );
-      expect(source, ReaderEngineBundle.assemble(ReaderViewMode.continuous));
+      expect(
+        source,
+        ReaderEngineBundle.assemble(
+          ReaderViewMode.continuous,
+          file: ReaderEngineAssets.script,
+        ),
+      );
       expect(source, contains('onSeamlessChapterActivated'));
     });
 
