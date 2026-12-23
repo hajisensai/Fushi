@@ -845,6 +845,7 @@ class SchedDaemon {
   final SchedRemotesFn Function(
     SchedWorkerFilesBox files,
     SchedRemoteClaims claims,
+    void Function(String line) log,
   )
   _remotesOf;
 
@@ -860,7 +861,11 @@ class SchedDaemon {
   /// the loaded resources and [_workerFiles]. Late only because
   /// [_workerFiles] is made in the same initializer list; whether there is
   /// a source at all was settled by the constructor ([_remotesSource]).
-  late final SchedRemotesFn remotes = _remotesOf(_workerFiles, remoteClaims);
+  late final SchedRemotesFn remotes = _remotesOf(
+    _workerFiles,
+    remoteClaims,
+    _log,
+  );
 
   /// Probes this machine's host executables once, at [start].
   final SchedLocalExesFn localExecutables;
@@ -895,6 +900,7 @@ class SchedDaemon {
   static SchedRemotesFn Function(
     SchedWorkerFilesBox files,
     SchedRemoteClaims claims,
+    void Function(String line) log,
   )
   _remotesSource(
     SchedRemotesFn? remotes,
@@ -902,7 +908,7 @@ class SchedDaemon {
     Directory heavyDir,
   ) {
     if (remotes != null) {
-      return (SchedWorkerFilesBox _, SchedRemoteClaims _) => remotes;
+      return (SchedWorkerFilesBox _, SchedRemoteClaims _, _) => remotes;
     }
     if (resources == null) {
       throw ArgumentError(
@@ -915,7 +921,11 @@ class SchedDaemon {
     final SchedBatchLogs batchLogs = SchedBatchLogs(
       Directory('${heavyDir.path}/$kSchedBatchLogsDir'),
     );
-    return (SchedWorkerFilesBox box, SchedRemoteClaims claims) =>
+    return (
+      SchedWorkerFilesBox box,
+      SchedRemoteClaims claims,
+      void Function(String line) log,
+    ) =>
         (String path) => <SchedRemote>[
           ...createSchedRemotes(
             path,
@@ -926,6 +936,7 @@ class SchedDaemon {
           ),
           ...createCloudRemotes(
             path,
+            log: log,
             stateDir: heavyDir,
             slotScript: resources.slotScript,
             workerFiles: () => box.read(),

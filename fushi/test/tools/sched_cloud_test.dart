@@ -18,8 +18,11 @@ import 'package:test/test.dart';
 import '../../tool/cloud_worker.dart';
 import '../../tool/local_gate.dart' show gateChildEnvironment;
 import '../../tool/sched/sched_cloud_box.dart';
+import '../../tool/sched/sched_daemon.dart';
+import '../../tool/sched/sched_launch.dart' show SchedResources;
 import '../../tool/sched/sched_model.dart';
 import '../../tool/sched/sched_policy.dart';
+import '../../tool/sched/sched_remote.dart' show SchedRemote;
 import '../../tool/sched/sched_remote_cloud.dart';
 import '../../tool/sched/sched_worker_config.dart' show DistWorkerConfig;
 import '../../tool/test_flow/dist_plan.dart' show DistPlatform;
@@ -386,6 +389,67 @@ void main() {
     expect(schedCloudCounts(workers), isFalse);
     beside.writeAsStringSync('{');
     expect(schedCloudCounts(workers), isFalse, reason: '读不懂就当没有');
+  });
+
+  test('坏的云端配置只丢云端节点，ssh 节点照常', () {
+    final File workers = File('${tmp.path}/workers.json')
+      ..writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          'workers': <Object?>[
+            <String, Object?>{
+              'name': 'mac',
+              'kind': 'ssh-trusted',
+              'os': 'macos',
+              'host': 'me@mac',
+            },
+          ],
+        }),
+      );
+    final File cloud = File(schedCloudConfigPath(workers.path));
+    final Map<String, Object?> good = <String, Object?>{
+      'machines': 1,
+      'box': 'https://example.invalid/box.git',
+      'fireUrl':
+          'https://api.anthropic.com/v1/claude_code/routines/trig_1/fire',
+      'tokenFile': File('${tmp.path}/token').absolute.path,
+    };
+    final Directory state = Directory('${tmp.path}/sched')..createSync();
+    final SchedDaemon daemon = SchedDaemon(
+      stateDir: state.absolute,
+      heavyDir: tmp.absolute,
+      resources: const SchedResources(slotScript: ''),
+      localSlots: 1,
+    );
+    List<String> names() => <String>[
+      for (final SchedRemote r in daemon.remotes(workers.absolute.path)) r.name,
+    ];
+
+    cloud.writeAsStringSync(jsonEncode(good));
+    expect(names(), <String>['mac', CloudSchedRemote.nodeName(1)]);
+    for (final List<int> bad in <List<int>>[
+      utf8.encode('{"machines": 1,'),
+      utf8.encode('[]'),
+      utf8.encode(
+        jsonEncode(<String, Object?>{
+          ...good,
+          'machines': kCloudMachinesMost + 1,
+        }),
+      ),
+      utf8.encode(
+        jsonEncode(<String, Object?>{...good, 'fireUrl': 'http://x/fire'}),
+      ),
+      utf8.encode(jsonEncode(<String, Object?>{...good, 'tokenFile': 'token'})),
+      <int>[0xff, 0xfe, 0x00],
+    ]) {
+      cloud.writeAsBytesSync(bad);
+      expect(names(), <String>['mac'], reason: '$bad');
+      String? why;
+      expect(
+        SchedCloudConfig.usableBeside(workers.path, bad: (String w) => why = w),
+        isNull,
+      );
+      expect(why, contains(kSchedCloudConfigName));
+    }
   });
 
   group('可能写成提交状态的活不上云', () {

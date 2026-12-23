@@ -340,9 +340,14 @@ Set<String>? _nodesOf(Set<String>? workers, String repoRoot) {
   final Map<String, DistWorkerConfig> byName = <String, DistWorkerConfig>{
     for (final DistWorkerConfig w in config) w.name: w,
   };
+  String? noClouds;
   final int clouds = path == null
       ? 0
-      : SchedCloudConfig.beside(path)?.machines ?? 0;
+      : SchedCloudConfig.usableBeside(
+              path,
+              bad: (String why) => noClouds = why,
+            )?.machines ??
+            0;
   final Set<String> cloud = <String>{
     for (int k = 1; k <= clouds; k++) CloudSchedRemote.nodeName(k),
   };
@@ -355,7 +360,8 @@ Set<String>? _nodesOf(Set<String>? workers, String repoRoot) {
       else
         throw FormatException(
           '--workers: no worker named $w '
-          '(${path ?? 'no worker config'}; `local` is this machine)',
+          '(${path ?? 'no worker config'}; `local` is this machine)'
+          '${noClouds == null ? '' : '; $noClouds'}',
         ),
   };
 }

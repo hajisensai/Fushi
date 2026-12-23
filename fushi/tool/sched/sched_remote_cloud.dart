@@ -138,21 +138,31 @@ class SchedCloudConfig {
       throw FormatException('${f.path}: ${e.message}');
     }
   }
+
+  /// [beside], or null when it cannot be used, with why given to [bad]. A
+  /// mistake in this file costs the cloud nodes only: whoever also has the
+  /// workers config's nodes reads it through here.
+  static SchedCloudConfig? usableBeside(
+    String workersConfig, {
+    void Function(String why)? bad,
+  }) {
+    try {
+      return beside(workersConfig);
+    } on FormatException catch (e) {
+      bad?.call('$kSchedCloudConfigName cannot be used: ${e.message}');
+    } on FileSystemException catch (e) {
+      bad?.call('$kSchedCloudConfigName cannot be read: ${e.message}');
+    }
+    return null;
+  }
 }
 
 /// Whether the cloud nodes beside [workersConfig] stand in for hosted unit
 /// shards ([SchedCloudConfig.countForCi]); not when there are none, or their
 /// config cannot be used.
-bool schedCloudCounts(String? workersConfig) {
-  if (workersConfig == null) return false;
-  try {
-    return SchedCloudConfig.beside(workersConfig)?.countForCi ?? false;
-  } on FormatException {
-    return false;
-  } on FileSystemException {
-    return false;
-  }
-}
+bool schedCloudCounts(String? workersConfig) =>
+    workersConfig != null &&
+    (SchedCloudConfig.usableBeside(workersConfig)?.countForCi ?? false);
 
 /// Asks for a machine; null when it was asked, else why not. [again]: it may
 /// go through later as things are (the network, a limit); without it, only
@@ -942,7 +952,8 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
 }
 
 /// The cloud nodes beside the workers config at [configPath]; none without
-/// a [kSchedCloudConfigName]. [stateDir] is the machine's (heavy directory):
+/// a [kSchedCloudConfigName], or with one that cannot be used ([log] says
+/// why). [stateDir] is the machine's (heavy directory):
 /// the mailbox's objects and when machines were asked for. The rest as for
 /// [createSchedRemotes].
 List<SchedRemote> createCloudRemotes(
@@ -951,10 +962,14 @@ List<SchedRemote> createCloudRemotes(
   required String slotScript,
   required SchedWorkerFilesFn workerFiles,
   required SchedRemoteClaims claims,
+  required void Function(String line) log,
   SchedBatchLogs? batchLogs,
   SchedCloudWake? wake,
 }) {
-  final SchedCloudConfig? config = SchedCloudConfig.beside(configPath);
+  final SchedCloudConfig? config = SchedCloudConfig.usableBeside(
+    configPath,
+    bad: (String why) => log('$why (no cloud nodes)'),
+  );
   if (config == null) return const <SchedRemote>[];
   final Directory dir = Directory('${stateDir.path}/cloud');
   CloudSchedRemote node(int k) {
