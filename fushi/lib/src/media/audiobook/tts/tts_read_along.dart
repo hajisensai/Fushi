@@ -14,7 +14,6 @@
 library;
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -540,7 +539,9 @@ class TtsReadAlong extends ChangeNotifier {
     if (descriptor.validate(preset).isNotEmpty) {
       throw const TtsStartException(TtsStartProblem.voiceIncomplete);
     }
-    if (jsonEncode(preset.toJson()) == jsonEncode(_preset.toJson())) {
+    if (preset.speaksLike(_preset)) {
+      // 名字 / 分组可能改过：会话报出去的声音跟着更新，合成不动。
+      _preset = preset;
       return TtsVoiceSwitchOutcome.unchanged;
     }
     if (descriptor.capabilities.maxInputLength < _longestSpokenLength) {

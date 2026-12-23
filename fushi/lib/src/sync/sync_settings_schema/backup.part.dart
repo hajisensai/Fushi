@@ -209,8 +209,10 @@ RestorePointUiFlows restorePointUiFlowsFor(AppModel appModel) =>
 /// 的劣质重复（缺前台标志、macOS 会崩）。
 /// **兜底 never-break**：`restartApp` 起新进程失败或平台不支持时，退回旧的纯退出分支（移动端
 /// `lifecycle.exitApp()`，经退出协调器标 clean），至少让用户手动重开，绝不制造「老进程没了、新
-/// 进程也没起来」的假崩溃。抽成顶层函数供 `main.dart` 注入为 `onRestart`。
+/// 进程也没起来」的假崩溃。别的不可中断任务还在跑时先问（用户选「继续」就停在结果页，按钮还
+/// 在）；导入自己的登记在结果页出现时已撤掉，不会问自己。抽成顶层函数供 `main.dart` 注入为 `onRestart`。
 Future<void> backupImportRestart(AppModel appModel) async {
+  if (!await UserExitGate.confirmExit()) return;
   final PlatformLifecycleService lifecycle =
       appModel.platformServices.lifecycle;
   if (lifecycle.supportsRestart) {

@@ -98,6 +98,9 @@ function instantiate(shellSource, env) {
   );
   const reader = factory(env.window, env.document, env.C, env.console, env.window.CSS, env.window.Highlight, env.setTimeout);
   reader.warmPaginationMetrics = () => {};
+  // 图片解码后按实际视口重算高度 / 图片盒：替身没有布局，这里不算。
+  reader._syncContinuousHeight = () => {};
+  reader._resetImageMaxVars = () => {};
   return reader;
 }
 

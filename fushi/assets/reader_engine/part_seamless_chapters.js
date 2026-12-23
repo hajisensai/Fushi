@@ -560,6 +560,8 @@ window.__fushiReaderParts.seamlessChapters = function(C) {
         preserveViewport(function() {
           insertHost(res.host, dir);
           finishHostStyles(res.host);
+          var r = reader();
+          if (r) r._syncContinuousHeight();
         });
       });
     }, function(err) {
@@ -845,8 +847,10 @@ window.__fushiReaderParts.seamlessChapters = function(C) {
         var rect = n.getBoundingClientRect();
         if (tag !== 'SCRIPT' && tag !== 'STYLE' && tag !== 'TEMPLATE' && (rect.width > 0 || rect.height > 0)) last = n;
       }
-      if (last) last.scrollIntoView({block: 'end', inline: 'nearest', behavior: 'instant'});
-      else S.alignActiveEnd();
+      if (last) {
+        last.scrollIntoView({block: 'end', inline: 'nearest', behavior: 'instant'});
+        this._scrollEndClearOfInsets(last);
+      } else S.alignActiveEnd();
     };
   });
   // 文档内换章计数：触摸边界控制器在手势起点记下、松手时比对，变了就说明这次手势里已经

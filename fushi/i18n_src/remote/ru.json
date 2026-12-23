@@ -2,6 +2,7 @@
   "remote_audio_source": "Удалённое аудио",
   "remote_book_audiobook_download": "Скачать аудиокнигу с пира",
   "remote_book_audiobook_download_failed": "Не удалось загрузить аудиокнигу для этой книги",
+  "remote_book_audiobook_keep_local": "Оставить версию этого устройства",
   "remote_book_audiobook_redownload": "Заново скачать аудиокнигу с сопряжённого устройства",
   "remote_book_audiobook_redownloaded": "Аудиокнига заново скачана с сопряжённого устройства",
   "remote_book_audiobook_update_available": "Есть обновление на сопряжённом устройстве",

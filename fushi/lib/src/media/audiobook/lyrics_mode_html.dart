@@ -327,7 +327,7 @@ class LyricsModeHtml {
     // 一列一句右起排开；row 是行内方向（自上而下），会把所有句子塞进一屏高里竖着
     // 叠成一摞、每句被压成几行碎块（TODO-907 初版就是这样，竖排从来没正常显示过）。
     final String containerAxisCss = vertical
-        ? 'flex-direction: column; justify-content: flex-start; align-items: center;'
+        ? 'height: 100%; flex-direction: column; justify-content: flex-start; align-items: center;'
         : 'flex-direction: column; align-items: center;';
     // 主轴方向的「45vh/45vw 居中余量 + 用户边距」。横排=上下(vh)，竖排=左右(vw)。
     // 注意竖排 vertical-rl 视觉「先读」在右，但 padding 仍按物理 left/right 写，
@@ -1231,11 +1231,16 @@ function __lyricsFitCues() {
   // 全程阻塞：就绪握手、resize、后续 loadData 全部排队）。
   var n = _cues.length, measured = new Array(n), i, el;
   for (i = 0; i < n; i++) { el = _cues[i]; el.style.fontSize = ''; }
-  // offsetHeight/offsetWidth are the layout-box extents and (unlike
-  // getBoundingClientRect) exclude the .current scale transform, so the
-  // measurement is scale-independent and the shared avail (already discounted
-  // by --cue-scale) applies uniformly to current and non-current cues alike.
-  for (i = 0; i < n; i++) { el = _cues[i]; measured[i] = __lyricsVertical ? el.offsetHeight : el.offsetWidth; }
+  // offset* / scroll* are layout-box extents and (unlike getBoundingClientRect)
+  // exclude the .current scale transform, so the shared avail (already discounted
+  // by --cue-scale) applies uniformly. scroll* is taken too because the cue box is
+  // capped at the screen: an unbreakable run only shows up as overflow.
+  for (i = 0; i < n; i++) {
+    el = _cues[i];
+    measured[i] = __lyricsVertical
+      ? Math.max(el.offsetHeight, el.scrollHeight)
+      : Math.max(el.offsetWidth, el.scrollWidth);
+  }
   for (i = 0; i < n; i++) _lyricsFitCue(_cues[i], measured[i], avail, base);
   // 字号变了行就变了：按此刻进度重搭扫过层。
   _lySweepRelayout();
@@ -1349,7 +1354,9 @@ window.__lyricsSpliceCues = function(prependHtml, appendHtml, trimHead, trimTail
     var avail = _lyricsAvailExtent(lc);
     var measured = new Array(fresh.length);
     for (i = 0, n = fresh.length; i < n; i++) {
-      measured[i] = __lyricsVertical ? fresh[i].offsetHeight : fresh[i].offsetWidth;
+      measured[i] = __lyricsVertical
+        ? Math.max(fresh[i].offsetHeight, fresh[i].scrollHeight)
+        : Math.max(fresh[i].offsetWidth, fresh[i].scrollWidth);
     }
     for (i = 0; i < n; i++) _lyricsFitCue(fresh[i], measured[i], avail, base);
   }

@@ -22,6 +22,7 @@ class PlaybackActivityState {
     this.canFavorite = false,
     this.favorited = false,
     this.realtimeLabels = false,
+    this.cover,
   });
 
   final String title;
@@ -43,10 +44,14 @@ class PlaybackActivityState {
   /// 进度条走本章、文字是整本，且倍速下墙钟与音频时间对不上。
   final bool realtimeLabels;
 
+  /// 本机封面文件的绝对路径（原生侧缩略后拷进 App Group）；没有为 null。放在内容里而不是
+  /// 起活动时发一次的属性里：换曲、内嵌封面提取好（迟到）都要能换图。
+  final String? cover;
+
   /// 不含随时间自走的量（进度 / 时间标签 / 起止时刻）：只有它变了才值得推一次更新。
   String get significantKey =>
       '$title|$subtitle|$line|$nextLine|$isPlaying|$detail|$canFavorite|'
-      '$favorited';
+      '$favorited|$cover';
 
   Map<String, Object?> toJson() => <String, Object?>{
     'title': title,
@@ -63,6 +68,7 @@ class PlaybackActivityState {
     'canFavorite': canFavorite,
     'favorited': favorited,
     'realtimeLabels': realtimeLabels,
+    'cover': cover,
   };
 }
 
@@ -77,7 +83,7 @@ class PlaybackActivitySample {
 
   final String kind;
 
-  /// Swift `FushiPlaybackInfo`（`kind` / `cover` / 无障碍文案）；只在起活动时发一次。
+  /// Swift `FushiPlaybackInfo`（`kind` / 无障碍文案）；只在起活动时发一次。
   final Map<String, Object?> attributes;
   final PlaybackActivityState state;
 }

@@ -416,6 +416,8 @@
        约 0.16em，0.3em 有余量），字号取 .entry-header 上的 --fushi-headword-size（各设计系统层改它）。
        透明 padding 叠在下一行（重定向标签 / 元数据列）上方几 px，但后者 DOM 顺序在后，
        绘制与命中都在上层，不会挡点击。 */
+    padding-top: calc(var(--fushi-headword-size) * 0.22);
+    margin-top: calc(var(--fushi-headword-size) * -0.22);
     padding-bottom: calc(var(--fushi-headword-size) * 0.3);
     margin-bottom: calc(var(--fushi-headword-size) * -0.3);
 }
@@ -1012,12 +1014,13 @@
 .fushi-btn-tip {
     position: fixed;
     z-index: 10000;
-    max-width: 220px;
+    max-width: min(240px, calc(100vw - 16px));
     padding: 4px 10px;
     border-radius: 12px;
     font-size: 13px;
     line-height: 1.4;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
     color: var(--text-color, #fff);
     background: var(--md-surface-container-high, rgba(30, 30, 30, 0.95));
     border: 1px solid var(--md-outline-variant, rgba(255, 255, 255, 0.15));
@@ -1243,6 +1246,8 @@
     font-size: 11px;
     padding: 2px 4px;
     margin-right: 2px;
+    max-width: 100%;
+    overflow-wrap: anywhere;
     background-color: var(--expr-tag-color, rgba(120, 140, 160, 0.22));
     border-radius: 4px;
     color: var(--expr-tag-text-color, inherit);
@@ -1253,6 +1258,8 @@
     font-size: 11px;
     padding: 2px 4px;
     margin-right: 2px;
+    max-width: 100%;
+    overflow-wrap: anywhere;
     background-color: rgba(128, 128, 128, 0.2);
     border-radius: 4px;
     color: inherit;
@@ -1350,6 +1357,9 @@
 
 .frequency-group {
     display: inline-flex;
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
     font-size: 11px;
     border: 1px solid var(--freq-tag-color, #77aaeb);
     border-radius: 4px;
@@ -1358,14 +1368,20 @@
 
 .frequency-dict-label {
     padding: 2px 4px;
+    min-width: 0;
+    max-width: 100%;
     background-color: var(--freq-tag-color, #77aaeb);
     color: #fff;
     font-weight: 500;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 .frequency-values {
     padding: 2px 4px;
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
 }
 
 :where(#entries-container) hr {
@@ -1667,6 +1683,7 @@
 
 .gloss-sc-table-container {
     display: block;
+    max-width: 100%;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
 }
@@ -1695,6 +1712,12 @@
 .glossary-content {
     font-size: 15px;
     padding: 0 8px;
+    max-width: 100%;
+}
+
+.glossary-content pre {
+    max-width: 100%;
+    overflow-x: auto;
 }
 
 /* Furigana inside dictionary glossary bodies. Three layout invariants live in
@@ -1815,9 +1838,11 @@
    [(x+0, y+0, 22.5x7.5), (x+22.5, y+0, 15x7.5)], reading overlap 0px. */
 :where(.glossary-group, .glossary-content) .ruby-rt {
     position: absolute;
-    left: 0;
-    right: 0;
+    left: 50%;
     top: 0;
+    transform: translateX(-50%);
+    width: -webkit-max-content;
+    width: max-content;
     /* The em chain lives on the BOX, not on <rt>: an absolutely positioned box
        derives its strut from its OWN font-size, so leaving the box at 1em made
        it 16px tall and pushed the reading out of the padding band.
@@ -2193,6 +2218,7 @@
    对比度（不写死 Niratan 的 #94a6eb）。圆角走满圆 pill。 */
 .pitch-dict-label {
     display: inline-block;
+    max-width: 100%;
     font-size: 10px;
     line-height: 1.4;
     padding: 1px 6px;
@@ -2201,7 +2227,8 @@
     background-color: var(--md-primary, var(--primary-color, #386A58));
     color: var(--md-on-primary, #ffffff);
     font-weight: 600;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
     vertical-align: middle;
     -webkit-user-select: none;
     user-select: none;
@@ -2223,7 +2250,7 @@
     z-index: 30;
     display: none;
     width: max-content;
-    max-width: 16em;
+    max-width: min(16em, calc(100vw - 24px));
     padding: 4px 8px;
     border-radius: 4px;
     background-color: var(--md-inverse-surface, rgba(40, 40, 40, 0.92));
@@ -2232,7 +2259,13 @@
     font-weight: normal;
     line-height: 1.4;
     white-space: normal;
+    overflow-wrap: anywhere;
     pointer-events: none;
+}
+
+.pitch-dict-count[data-sources][data-sources-align="end"]::after {
+    left: auto;
+    right: 0;
 }
 
 .pitch-dict-count[data-sources][aria-expanded="false"]:hover::after {
@@ -2255,7 +2288,8 @@
 
 .pitch-entries > li {
     display: inline;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 .pitch-entries > li:not(:last-child)::after {
@@ -2277,16 +2311,19 @@
 
 .pitch-transcription {
     display: inline-flex;
+    max-width: 100%;
 }
 
 .pitch-transcription-tag {
+    max-width: 100%;
     font-size: 12px;
     line-height: 1.4;
     padding: 0 4px;
     border-radius: 4px;
     background-color: rgba(127, 127, 127, 0.16);
     opacity: 0.85;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 /* https://github.com/yomidevs/yomitan/blob/master/ext/css/display-pronunciation.css */
@@ -3002,6 +3039,37 @@
     cursor: default;
 }
 
+/* 「换主释义」（popup.js createMainDefinitionSwap）：按钮下展开的词典列表与结果说明。 */
+.mined-definition-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-height: 140px;
+    overflow-y: auto;
+    animation: fushi-mined-definition-in 0.2s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.mined-definition-choice {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+
+.mined-definition-status.failed {
+    color: #e57373;
+    opacity: 1;
+}
+
+@keyframes fushi-mined-definition-in {
+    from {
+        opacity: 0;
+        transform: translateY(-4px);
+    }
+}
+
+.mined-definition-list.no-motion {
+    animation: none;
+}
+
 /* 瞬态查词窗的窗口高度会被 host（global_lookup_host.js measureAndReport）收缩到卡片
    内容高度：矮卡片下这个 fixed 面板会被窗口下沿裁掉半截。面板打开期间给文档撑一个
    最小高度，下一次测量就把窗口放大到够放面板；关掉即恢复原尺寸。 */
@@ -3019,6 +3087,40 @@
 .crossapp-audio-panel {
     width: min(480px, 100%);
     animation: fushi-crossapp-panel-in 0.22s cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* 卡内句子编辑框（拍板 7kbmnugTRi-window）。遮罩整体 user-select: none，WebKit 下会连输入框
+   一起禁掉编辑，这里显式放开。 */
+.crossapp-sentence-field {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 4.5em;
+    max-height: 40vh;
+    padding: 8px 12px;
+    border: 1px solid var(--md-outline-variant, color-mix(in srgb, var(--text-color) 30%, transparent));
+    border-radius: 8px;
+    outline: none;
+    background: var(--md-surface-container, color-mix(in srgb, var(--text-color) 6%, transparent));
+    color: var(--text-color);
+    caret-color: var(--md-primary, var(--primary-color));
+    font: inherit;
+    line-height: 1.5;
+    resize: none;
+    field-sizing: content;
+    -webkit-user-select: text;
+    user-select: text;
+    animation: fushi-crossapp-panel-in 0.2s cubic-bezier(0.2, 0, 0, 1);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.crossapp-sentence-field:focus {
+    border-color: var(--md-primary, var(--primary-color));
+    box-shadow: 0 0 0 1px var(--md-primary, var(--primary-color));
+}
+
+.crossapp-audio-panel.no-motion .crossapp-sentence-field {
+    animation: none;
+    transition: none;
 }
 
 .crossapp-audio-wave {
@@ -3142,6 +3244,11 @@
 :where(#entries-container).crossapp-audio-open,
 :where(#entries-container).crossapp-audio-open body {
     min-height: 380px;
+}
+
+:where(#entries-container).crossapp-sentence-open,
+:where(#entries-container).crossapp-sentence-open body {
+    min-height: 500px;
 }
 
 :where(html.fushi-apple, .fushi-glass) .frequency-group {
@@ -3562,12 +3669,15 @@
     display: inline-flex;
     align-items: center;
     box-sizing: border-box;
-    height: 24px;
+    min-height: 24px;
+    min-width: 0;
+    max-width: 100%;
     margin-right: 0;
     border-radius: var(--md-sys-shape-corner-small);
     font-size: var(--md-sys-typescale-label-medium-size);
-    line-height: 1;
-    white-space: nowrap;
+    line-height: 1.25;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 /* 词头标签（词形 / 读音）与变形链：secondaryContainer 色块。词典内义项标签同族但更小。 */
@@ -3582,12 +3692,13 @@
 
 :where(#entries-container).fushi-m3e .expr-tag,
 :where(#entries-container).fushi-m3e .deinflection-tag {
-    padding: 0 10px;
+    padding: 3px 10px;
 }
 
 /* 频率：outlined assist chip。词典名段 tertiaryContainer 色块、数值段落在卡面上，
    整枚 1px outlineVariant 描边（多枚并排时不再是一排饱和色块抢词头的戏）。 */
 :where(#entries-container).fushi-m3e .frequency-group {
+    flex-wrap: wrap;
     align-items: stretch;
     border: 1px solid var(--md-sys-color-outline-variant);
     background-color: transparent;
@@ -3604,11 +3715,11 @@
     background-color: var(--md-sys-color-tertiary-container);
     color: var(--md-sys-color-on-tertiary-container);
     font-weight: var(--md-sys-typescale-weight-emphasized);
-    padding: 0 8px;
+    padding: 3px 8px;
 }
 
 :where(#entries-container).fushi-m3e .frequency-values {
-    padding: 0 10px 0 8px;
+    padding: 3px 10px 3px 8px;
     font-weight: var(--md-sys-typescale-weight-medium);
     font-variant-numeric: tabular-nums;
 }
@@ -3629,7 +3740,7 @@
 }
 
 :where(#entries-container).fushi-m3e .pitch-dict-label {
-    padding: 0 10px;
+    padding: 3px 10px;
     font-weight: var(--md-sys-typescale-weight-medium);
     background-color: var(--md-sys-color-primary-container);
     color: var(--md-sys-color-on-primary-container);
@@ -3907,6 +4018,14 @@
     background: var(--md-sys-color-surface-container);
 }
 
+:where(#entries-container).fushi-m3e .mined-definition-list {
+    gap: 8px;
+}
+
+:where(#entries-container).fushi-m3e .mined-definition-status.failed {
+    color: var(--md-sys-color-error);
+}
+
 :where(#entries-container).fushi-m3e .mined-action-btn {
     min-height: 40px;
     padding: 0 20px;
@@ -3944,6 +4063,19 @@
     border-radius: var(--md-sys-shape-corner-medium);
     background: var(--md-sys-color-surface-container);
     color: var(--md-sys-color-primary);
+}
+
+:where(#entries-container).fushi-m3e .crossapp-sentence-field {
+    padding: 12px 16px;
+    border-radius: var(--md-sys-shape-corner-large);
+    border-color: var(--md-sys-color-outline-variant);
+    background: var(--md-sys-color-surface-container);
+    color: var(--md-sys-color-on-surface);
+    font-size: var(--md-sys-typescale-body-large-size, inherit);
+}
+
+:where(#entries-container).fushi-m3e .crossapp-sentence-field:focus {
+    border-color: var(--md-sys-color-primary);
 }
 
 :where(#entries-container).fushi-m3e .crossapp-audio-playhead {
@@ -4063,8 +4195,6 @@
     border-radius: 0;
     background-color: var(--fa-cell);
     box-shadow: none;
-    /* 按压底色铺满标题行，圆角由卡片裁出（overflow:clip 不建滚动容器，不影响 fixed 浮层）。 */
-    overflow: clip;
 }
 
 :where(#entries-container).fushi-apple:not(.eink) .glossary-group[open] {
@@ -4105,6 +4235,16 @@
     border-bottom-right-radius: var(--fa-group-radius);
 }
 
+:where(#entries-container).fushi-apple:not(.eink) .glossary-section > .category-body > .glossary-group:first-child > .dict-label {
+    border-top-left-radius: var(--fa-group-radius);
+    border-top-right-radius: var(--fa-group-radius);
+}
+
+:where(#entries-container).fushi-apple:not(.eink) .glossary-section > .category-body > .glossary-group:last-child:not([open]) > .dict-label {
+    border-bottom-left-radius: var(--fa-group-radius);
+    border-bottom-right-radius: var(--fa-group-radius);
+}
+
 /* 多列（popup.js updateEffectiveDictColumns 按有效列数 > 1 挂 html.fushi-dict-multicol；
    masonry 与 CSS grid 回落两种排法都覆盖）：各自独立的圆角 cell，不画分隔线。与上面单列
    分组的几条同特异度，靠排在其后生效。 */
@@ -4112,6 +4252,16 @@
     border-radius: var(--fa-group-radius);
     background-image: none;
     box-shadow: inset 0 1px 0 var(--fa-cell-rim), inset 0 0 0 0.5px var(--fa-cell-line);
+}
+
+:where(#entries-container).fushi-apple:not(.eink).fushi-dict-multicol .glossary-section > .category-body > .glossary-group > .dict-label {
+    border-top-left-radius: var(--fa-group-radius);
+    border-top-right-radius: var(--fa-group-radius);
+}
+
+:where(#entries-container).fushi-apple:not(.eink).fushi-dict-multicol .glossary-section > .category-body > .glossary-group:not([open]) > .dict-label {
+    border-bottom-left-radius: var(--fa-group-radius);
+    border-bottom-right-radius: var(--fa-group-radius);
 }
 
 :where(#entries-container).fushi-apple:not(.eink).fushi-dict-multicol[data-theme="dark"] .glossary-section > .category-body > .glossary-group {
@@ -4128,6 +4278,16 @@
 /* 汉字区块单独成一个分组（不在词典列表里）。 */
 :where(#entries-container).fushi-apple:not(.eink) .kanji-card-section.glossary-group {
     border-radius: var(--fa-group-radius);
+}
+
+:where(#entries-container).fushi-apple:not(.eink) .kanji-card-section.glossary-group > .dict-label {
+    border-top-left-radius: var(--fa-group-radius);
+    border-top-right-radius: var(--fa-group-radius);
+}
+
+:where(#entries-container).fushi-apple:not(.eink) .kanji-card-section.glossary-group:not([open]) > .dict-label {
+    border-bottom-left-radius: var(--fa-group-radius);
+    border-bottom-right-radius: var(--fa-group-radius);
 }
 
 /* ── 词典名行：列表行 + 行尾 chevron ── */
@@ -4226,6 +4386,33 @@
 }
 
 /* ── 元数据行（词形 / 变形 / 频率 / 音调）：22 高小圆角块，行内 6、行间 6 ── */
+/* 卡内句子编辑框：Apple 的无描边填充输入框，聚焦时只画强调色光环。 */
+:where(#entries-container).fushi-apple:not(.eink) .crossapp-sentence-field {
+    padding: 10px 12px;
+    border-color: transparent;
+    border-radius: 10px;
+    background: var(--fa-tertiary-fill);
+    color: var(--fa-label);
+    caret-color: var(--fa-accent);
+}
+
+:where(#entries-container).fushi-apple:not(.eink) .crossapp-sentence-field:focus {
+    border-color: transparent;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--fa-accent) 45%, transparent);
+}
+
+/* 「换主释义」的词典候选：Apple 的无描边填充按钮，按下变淡。 */
+:where(#entries-container).fushi-apple:not(.eink) .mined-definition-choice {
+    border-color: transparent;
+    background: var(--fa-tertiary-fill);
+    color: var(--fa-label);
+    transition: opacity 0.2s var(--fa-ease);
+}
+
+:where(#entries-container).fushi-apple:not(.eink) .mined-definition-choice:where(:not(:disabled)):active {
+    opacity: 0.6;
+}
+
 :where(#entries-container).fushi-apple:not(.eink) .entry-tags {
     margin-top: 6px;
 }
@@ -4266,25 +4453,29 @@
     display: inline-flex;
     align-items: center;
     box-sizing: border-box;
-    height: 22px;
+    min-height: 22px;
+    min-width: 0;
+    max-width: 100%;
     margin-right: 0;
     border: none;
     border-radius: 6px;
     font-size: 12px;
-    line-height: 1;
+    line-height: 1.25;
     font-weight: 500;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 :where(#entries-container).fushi-apple:not(.eink) .expr-tag,
 :where(#entries-container).fushi-apple:not(.eink) .deinflection-tag {
-    padding: 0 8px;
+    padding: 2px 8px;
     color: var(--fa-secondary-label);
     background-color: var(--fa-tertiary-fill);
 }
 
 /* 频率：一枚块，来源名强调色、数值 label 色等宽数字，中间一条发丝竖线。 */
 :where(#entries-container).fushi-apple:not(.eink) .frequency-group {
+    flex-wrap: wrap;
     align-items: stretch;
     color: var(--fa-label);
     background-color: var(--fa-tertiary-fill);
@@ -4297,7 +4488,7 @@
 }
 
 :where(#entries-container).fushi-apple:not(.eink) .frequency-dict-label {
-    padding: 0 7px 0 8px;
+    padding: 2px 7px 2px 8px;
     color: var(--fa-accent);
     background-color: transparent;
     font-weight: 600;
@@ -4305,7 +4496,7 @@
 }
 
 :where(#entries-container).fushi-apple:not(.eink) .frequency-values {
-    padding: 0 8px 0 7px;
+    padding: 2px 8px 2px 7px;
     font-variant-numeric: tabular-nums;
 }
 
@@ -4324,7 +4515,7 @@
 }
 
 :where(#entries-container).fushi-apple:not(.eink) .pitch-dict-label {
-    padding: 0 8px;
+    padding: 2px 8px;
     font-weight: 600;
     color: var(--fa-accent);
     background-color: color-mix(in srgb, var(--fa-accent) 14%, transparent);
@@ -4801,12 +4992,14 @@
     transition: none;
 }
 
-/* 标题行带了位置条 / 命中数：词典名不参与收缩（否则被挤成「LDO / CE5 / ++」几截），
-   超过半行才换行（用户 10-09 拍板换行、不省略）；位置条先让、自己省略号。 */
+/* 标题行带了位置条 / 命中数：位置条先让（收缩权重 100，自己省略号），让到最小宽还放
+   不下（窄的多列卡）词典名才跟着收缩换行（用户 10-09 拍板换行、不省略），不把右侧的
+   命中数 / 位置条 / 折叠箭头顶出卡片右缘。 */
 .glossary-group > .dict-label.fushi-toc-labelled > .dict-name,
 :where(#entries-container).fushi-m3e .glossary-group > .dict-label.fushi-toc-labelled > .dict-name,
 :where(#entries-container).fushi-apple:not(.eink) .glossary-group > .dict-label.fushi-toc-labelled > .dict-name {
-    flex-shrink: 0;
+    flex: 0 1 auto;
+    min-width: 0;
     max-width: 50%;
     /* 不再靠词典名撑满把折叠箭头推到行尾：右侧的命中数 / 位置条 / 箭头整体靠右。 */
     margin-right: auto;

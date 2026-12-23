@@ -70,6 +70,8 @@ void main() {
         '.reduce((int a, int b) => a + b + f.lengthSync());',
       ])
         'for (final e in d.listSync(recursive: true)) { $sum }',
+      // 公共的递归列目录函数。
+      'for (final e in listTreeSync(d.path)) { total += e.lengthSync(); }',
       // 平铺列举（TtsAudioCache.sizeBytes 原来的写法）。
       'await for (final e in root.list()) { if (e is File) total += '
           'await e.length(); }',
@@ -194,7 +196,8 @@ void main() {
 }
 
 /// 规则 fushi_tree_bytes_via_storage_walk 的文本近似（只给规则作用域外的包用），按
-/// 整个文件认：[code]（已去注释）里**同时**有目录枚举（`list(` / `listSync(`，不论参数）、
+/// 整个文件认：[code]（已去注释）里**同时**有目录枚举（`list(` / `listSync(`，不论参数；
+/// `listTree(` / `listTreeSync(`）、
 /// 读文件大小（`length()` / `lengthSync()` / `stat()` / `statSync()`）和数值归约（`+=`、
 /// 二元 `+`、`fold` / `reduce` / `sum`）。
 ///
@@ -203,6 +206,6 @@ void main() {
 /// 作用域外的包零容忍、且现状没有一个文件三样同时出现，多报就是该迁到
 /// storage_tree_walk 或把包挂进规则作用域的信号。
 bool looksLikeSizedWalk(String code) =>
-    RegExp(r'\.list(?:Sync)?\(').hasMatch(code) &&
+    RegExp(r'(?:\.list|\blistTree)(?:Sync)?\(').hasMatch(code) &&
     RegExp(r'\.(?:length|stat)(?:Sync)?\(\s*\)').hasMatch(code) &&
     RegExp(r'\.(?:fold|reduce)\s*[<(]|\.sum\b|\+=|[^+]\+[^+=]').hasMatch(code);

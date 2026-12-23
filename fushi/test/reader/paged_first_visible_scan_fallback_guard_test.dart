@@ -97,9 +97,12 @@ void main() {
             '取子树首个文本节点会算出章首附近的假偏移（BUG-2492）',
       );
       expect(
-        pagedGetFirstCode.contains(
-          'return caret ? caret.offset : this.firstVisibleCharOffsetByScanPaged();',
-        ),
+        pagedGetFirstCode
+            .replaceAll(RegExp(r'\s+'), ' ')
+            .contains(
+              'return caret && this.charOffsetOnCurrentPage(caret.offset) '
+              '? caret.offset : this.firstVisibleCharOffsetByScanPaged();',
+            ),
         isTrue,
         reason:
             '分页版的失败出口都必须回退 firstVisibleCharOffsetByScanPaged，'

@@ -1004,6 +1004,10 @@ void main() {
       endMs: 125000,
       durationSeconds: 120,
     );
+    // 手动补记的会话（反馈 9NDvo0LHas）：来源要跟着走，否则换台设备就变成正常游玩。
+    await src.customStatement(
+      "UPDATE galgame_sessions SET device_id = 'manual:x'",
+    );
     final zipDir = await _tempDir('mg_zip_');
     addTearDown(() => cleanupTempDir(zipDir));
     final zip = p.join(zipDir.path, 'b.zip');
@@ -1030,6 +1034,11 @@ void main() {
       (await after.getGalgameSessions('111000000')).single.durationSeconds,
       120,
     );
+    expect(
+      (await after.getGalgameSessions('111000000')).single.deviceId,
+      'manual:x',
+    );
+    expect((await after.getGalgameSessions('222000000')).single.deviceId, '');
   });
 
   test(

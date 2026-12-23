@@ -635,6 +635,24 @@ struct FushiWidgetSnapshot: Decodable {
     privacy.hideTitles ? kindLabel(media.kind) : media.title
   }
 
+  /// 隐私开关打开时，作品的标题换成种类名，作者与封面不给：封面（连同按封面取的底色）同样
+  /// 认得出是哪部作品。在 [load] 这一个出口遮，各视图照常取字段即可。与 Android 同口径。
+  func redacted() -> FushiWidgetSnapshot {
+    guard privacy.hideTitles else { return self }
+    var copy = self
+    copy.shelf = shelf.map { item in
+      var item = item
+      item.title = kindLabel(item.kind)
+      item.subtitle = ""
+      item.cover = ""
+      return item
+    }
+    copy.nowPlaying?.title = nowPlaying.map { kindLabel($0.kind) } ?? ""
+    copy.nowPlaying?.subtitle = ""
+    copy.nowPlaying?.cover = ""
+    return copy
+  }
+
   /// 「今日一词」：按统计日在最近的词里轮换（同一天固定同一个词）。
   var wordOfTheDay: Vocab? {
     guard !vocab.isEmpty else { return nil }
@@ -649,7 +667,7 @@ struct FushiWidgetSnapshot: Decodable {
     guard let snapshot = try? JSONDecoder().decode(FushiWidgetSnapshot.self, from: data),
       snapshot.v == currentVersion
     else { return nil }
-    return snapshot
+    return snapshot.redacted()
   }
 }
 

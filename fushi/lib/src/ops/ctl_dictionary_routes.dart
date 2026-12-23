@@ -29,7 +29,6 @@ import 'package:fushi/src/models/dictionary_repository.dart'
     show DictionaryRepository;
 import 'package:fushi/src/dictionary/recommended_dictionary_installer.dart';
 import 'package:fushi/src/ops/ctl_dictionary_json.dart';
-import 'package:fushi/src/ops/ctl_write_outcome.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -672,16 +671,23 @@ Future<Map<String, Object?>> _importDictionaries(
       .map((Dictionary d) => d.name)
       .where((String n) => !before.contains(n))
       .toList();
-  return <String, Object?>{
-    'ok': results.every((Map<String, Object?> r) => r['ok'] == true),
-    'added': added,
-    'addedRows': <Map<String, Object?>>[
-      for (final Dictionary d in model.dictRepo.dictionaries)
-        if (added.contains(d.name)) ctlDictionaryJson(d),
-    ],
-    'results': results,
-    if (memoryError) 'memoryError': true,
-  };
+  final int failed = results
+      .where((Map<String, Object?> r) => r['ok'] != true)
+      .length;
+  return ctlBatchOutcome(
+    <String, Object?>{
+      'ok': true,
+      'added': added,
+      'addedRows': <Map<String, Object?>>[
+        for (final Dictionary d in model.dictRepo.dictionaries)
+          if (added.contains(d.name)) ctlDictionaryJson(d),
+      ],
+      'results': results,
+      if (memoryError) 'memoryError': true,
+    },
+    done: results.length - failed,
+    failed: failed,
+  );
 }
 
 // ── 在线更新（后台任务） ──────────────────────────────────────────────────

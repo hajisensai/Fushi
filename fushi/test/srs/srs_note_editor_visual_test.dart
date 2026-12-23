@@ -719,6 +719,7 @@ void main() {
     await _settle(tester, rounds: 6);
     final Finder toggle = _key('srs-field-toggle-IsSentenceCard');
     await tester.ensureVisible(toggle);
+    await tester.pump();
     await tester.tap(toggle);
     await _settle(tester, rounds: 4);
     await _save(tester);

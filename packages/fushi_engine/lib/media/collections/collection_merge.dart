@@ -57,6 +57,7 @@ Future<int> mergeMediaCollectionsInto(
       );
     }
     await db.absorbOrganizeIdentity(targetId: targetId, source: source);
+    await db.carryCollectionContentLanguage(targetId: targetId, source: source);
     await db.deleteMediaCollection(
       sourceId,
       deletedAt: deletedAt,

@@ -164,7 +164,12 @@ void main() {
       cpp,
       'void GlobalLookupWindow::HandleGlobalClick(',
     );
-    expect(click, contains('if (context_menu_active_) return;'));
+    // 「菜单开着不关卡」与钉住 / 改句子的判据在 window_activation_policy.h 一处，
+    // 真值表由 windows/runner/tests/window_activation_policy_test.cpp 钉。
+    expect(
+      click,
+      contains('ShouldHandleGlobalCardClick(IsShowing(), context_menu_active_'),
+    );
 
     final String hook = functionBody(
       cpp,

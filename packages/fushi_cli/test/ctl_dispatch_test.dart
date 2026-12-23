@@ -202,6 +202,34 @@ void main() {
     expect('$err', isEmpty);
   });
 
+  test('批量写操作：全成 0、部分成 11、全败 1，在线与离线同一套', () async {
+    Future<int> online({required int done, required int failed}) async {
+      transport.response = ctlBatchOutcome(
+        <String, Object?>{'n': done},
+        done: done,
+        failed: failed,
+      );
+      return execute(_group.find('ls')!, json: true);
+    }
+
+    for (final (int done, int failed, int code) in <(int, int, int)>[
+      (2, 0, kExitOk),
+      (0, 0, kExitOk),
+      (1, 1, kExitPartial),
+      (0, 2, kExitFailure),
+    ]) {
+      expect(await online(done: done, failed: failed), code);
+      expect(batchExitCode(done: done, failed: failed), code);
+    }
+    expect(kExitPartial, 11);
+    expect(writeOutcomeExitCode(null), kExitOk);
+    // 没做成的盖过部分成功。
+    expect(
+      writeOutcomeExitCode(<String, Object?>{'ok': false, 'partial': true}),
+      kExitFailure,
+    );
+  });
+
   test('条件命令只执行一条分支，异步传输失败同样走共享错误出口', () async {
     final CtlCommandSpec spec = CtlCommandSpec(
       name: 'logs',

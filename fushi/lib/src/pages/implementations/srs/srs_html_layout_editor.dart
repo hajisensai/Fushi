@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show FushiDividerControl;
 
+import 'package:fushi/src/utils/components/fushi_field_well.dart';
 import 'package:fushi/src/srs/srs_html_layout.dart';
 import 'package:fushi/src/srs/srs_html_text_parts.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -142,6 +143,8 @@ class SrsHtmlLayoutEditor extends StatefulWidget {
     required this.fieldName,
     required this.html,
     required this.onChanged,
+    this.onFocusChange,
+    this.scrollPadding = const EdgeInsets.all(20),
   });
 
   /// 字段名（控件 key 用）。
@@ -151,6 +154,12 @@ class SrsHtmlLayoutEditor extends StatefulWidget {
   final String html;
 
   final ValueChanged<String> onChanged;
+
+  /// 有段落拿到 / 全部失去焦点。
+  final ValueChanged<bool>? onFocusChange;
+
+  /// 见 [FushiTextFieldControl.scrollPadding]。
+  final EdgeInsets scrollPadding;
 
   @override
   State<SrsHtmlLayoutEditor> createState() => _SrsHtmlLayoutEditorState();
@@ -184,6 +193,13 @@ class _SrsHtmlLayoutEditorState extends State<SrsHtmlLayoutEditor> {
     super.dispose();
   }
 
+  bool _focused = false;
+
+  void _onFocusChange(bool focused) {
+    setState(() => _focused = focused);
+    widget.onFocusChange?.call(focused);
+  }
+
   void _onPartChanged(int part, String text) {
     _values[part] = text;
     widget.onChanged(_parts.join(_values));
@@ -191,23 +207,23 @@ class _SrsHtmlLayoutEditorState extends State<SrsHtmlLayoutEditor> {
 
   @override
   Widget build(BuildContext context) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final ColorScheme scheme = Theme.of(context).colorScheme;
     if (_controllers.isEmpty) {
-      return Text(
-        t.srs_note_field_edit_text_empty,
-        style: context.fushiType.bodySmall,
+      return FushiFieldWell(
+        child: Text(
+          t.srs_note_field_edit_text_empty,
+          style: context.fushiType.bodySmall,
+        ),
       );
     }
-    return Container(
-      key: ValueKey<String>('srs-field-layout-${widget.fieldName}'),
-      padding: EdgeInsets.all(tokens.spacing.gap),
-      decoration: BoxDecoration(
-        color: tokens.surfaces.card,
-        borderRadius: tokens.radii.controlRadius,
-        border: Border.all(color: scheme.primary.withValues(alpha: 0.5)),
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onFocusChange: _onFocusChange,
+      child: FushiFieldWell(
+        key: ValueKey<String>('srs-field-layout-${widget.fieldName}'),
+        editing: _focused,
+        child: _box(context, _root),
       ),
-      child: _box(context, _root),
     );
   }
 
@@ -230,6 +246,7 @@ class _SrsHtmlLayoutEditorState extends State<SrsHtmlLayoutEditor> {
       maxLines: null,
       keyboardType: TextInputType.multiline,
       decoration: null,
+      scrollPadding: widget.scrollPadding,
     );
   }
 

@@ -10,11 +10,10 @@ typedef MangaWorkSessionEnter = Future<void> Function(String? languageTag);
 /// 默认组合）。与 EPUB / 视频阅读器同范式：非致命、与开书链并行；漫画的 bookKey 就是
 /// Profile 的 book 级 entryKey（见 book_format_convert.dart 的身份说明）。
 ///
-/// 漫画与 EPUB 共用 `epub_books` 表，语言取该行的 `language` 列。**注意当前它
-/// 对漫画基本恒为 NULL**：`manga_importer` 的插入不带 language（CBZ / 图片包
+/// 漫画与 EPUB 共用 `epub_books` 表，语言取该行的 `language` 列，没有则继承所在作品
+/// 的默认内容语言（[declaredBookContentLanguage]）。**注意那一列对漫画基本恒为 NULL**：`manga_importer` 的插入不带 language（CBZ / 图片包
 /// 没有任何语言声明可读，PDF 也没有稳定的 `dc:language` 对应物），只有用户手动
-/// 指定过的行才有值。通道在此接通，值有没有是数据侧的事——恒 NULL 时语言级整级
-/// 跳过，行为与接通前逐字节一致。
+/// 指定过的行才有值。两档都没有时语言级整级跳过。
 class MangaProfileResolver {
   MangaProfileResolver({
     required FushiDatabase database,
@@ -32,7 +31,7 @@ class MangaProfileResolver {
   Future<void> resolveAndApply() async {
     String? languageTag;
     try {
-      languageTag = (await _database.getEpubBook(_bookKey))?.language;
+      languageTag = await declaredBookContentLanguage(_database, _bookKey);
     } catch (e, st) {
       debugPrint('[MangaFushi] 读内容语言失败（非致命，退回媒体类型绑定）: $e\n$st');
     }

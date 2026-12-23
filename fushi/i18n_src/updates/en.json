@@ -11,7 +11,7 @@
   "updates_extension_auto_updated": "Updated automatically",
   "updates_history_clear": "Clear history",
   "updates_history_clear_confirm_action": "Clear",
-  "updates_history_clear_confirm_body": "Remove all entries under \"$scope\"? Updates that are still pending, such as a newer app version you have not installed, will show up again on the next check.",
+  "updates_history_clear_confirm_body": "Remove all entries under \"$scope\"? Entries you clear will not be shown again; you will be notified when something newer comes out.",
   "updates_history_clear_confirm_title": "Clear update history?",
   "updates_history_cleared": "Cleared $count entries",
   "updates_kind_anime_extension": "Video extensions",

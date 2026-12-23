@@ -7,6 +7,7 @@ import 'package:fushi_cli/src/cli_output.dart';
 import 'package:fushi_cli/src/ctl_commands.dart';
 import 'package:fushi_cli/src/ctl_protocol.dart';
 import 'package:fushi_cli/src/ctl_transport.dart';
+import 'package:fushi_cli/src/ctl_write_outcome.dart';
 
 /// 帮助由参与分发的同一份命令表生成。桌面端按域展示，服务端平铺展示。
 String ctlCommandList(Iterable<CtlCommandGroup> groups, {bool server = true}) {
@@ -101,7 +102,7 @@ abstract final class CliOutcome {
     } else {
       io.out.writeln(renderCtlJson(shown));
     }
-    return response is Map && response['ok'] == false ? kExitFailure : kExitOk;
+    return writeOutcomeExitCode(response);
   }
 
   static String _describe(CtlException error) => switch (error.code) {

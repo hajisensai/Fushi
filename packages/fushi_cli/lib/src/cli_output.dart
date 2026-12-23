@@ -10,7 +10,8 @@
 ///   或另一条离线命令占着、app 还在初始化、外部服务暂时不可用，稍后重试）、76 对端回的东西
 ///   不合约定（app 的回复缺字段 / 形状不对）、77 鉴权失败、78 配置错误（解析不出控制通道
 ///   目录之类）。fushi_server 远程更新装完要求重启用的是另一个专用码
-///   [kExitSelfUpdated]（10）：服务单元据此「75 不重启、10 重启」。**退出码只取本表的常量**：
+///   [kExitSelfUpdated]（10）：服务单元据此「75 不重启、10 重启」。批量写操作有成有败是
+///   [kExitPartial]（11）。**退出码只取本表的常量**：
 ///   类型 [ExitCode] 的构造函数私有，表外的数字编译不过。
 /// - 输出端：一次调用一个 [CommandIo]，只由 CLI 的分发处按 [CommandIo.forCommand] 从解析
 ///   结果建一次（`--json` 位随之定死），再传给各命令；命令自己不建、不换 json 位。
@@ -84,6 +85,11 @@ const ExitCode kExitConfig = ExitCode._(78);
 /// LSB（1–7）、sysexits（64–78）、shell（≥126）与 systemd 自用（200+）的有含义区间里。
 /// 契约钉在 fushi_server 的 `cli_exit_code_test.dart`。
 const ExitCode kExitSelfUpdated = ExitCode._(10);
+
+/// 批量写操作只做成了一部分：做成的已经落地，失败明细在输出里。脚本只看退出码也能发现，
+/// 又和「什么都没做成」（[kExitFailure]）分得开。取值理由同 [kExitSelfUpdated]。
+/// 判定只有一处：`ctl_write_outcome.dart` 的 `writeOutcomeExitCode`。
+const ExitCode kExitPartial = ExitCode._(11);
 
 // ── 人读文案语言 ────────────────────────────────────────────────────────
 

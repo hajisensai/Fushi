@@ -1,7 +1,8 @@
 // 本机书架汇总：把本地库 + 统计事实面折成排行榜的上报形状（设计 §3.2 / §3.3）。
 //
 // 数据来源（只读，一次性全表读，库规模是几千行量级）：
-// - 字数 / 时长：`loadStatFacts(profileId:)` 的日面事实，按 (mediaKind, mediaKey) 汇总。
+// - 字数 / 时长：`loadStatFacts(profileId:, includeManual: false)` 的日面事实，按
+//   (mediaKind, mediaKey) 汇总；统计中心手动补记的不上报（反馈 9NDvo0LHas）。
 //   legacy 无身份行（mediaKey 为空）不归入任何作品，只进每日字数。
 // - 书 / 漫画：`epub_books`（format manga → 漫画），读完 = completedAt 非空。
 // - 视频：作品单位 = 刮削作品（剧 = collectionId，电影 = bookUid），无作品则按主合集，
@@ -187,17 +188,23 @@ Future<LocalShelf> buildLocalShelf(
   // study_segments 以全局 uid 为主键，同步副本已按来源去重；legacy
   // 只由归属配置读取。每个配置只取一次，不按日期或相等字数错误地合并两次阅读。
   final Set<int> members = <int>{profileId, ...includedProfiles};
+  // 上报的数量只算计时器记下的与文件导入的；手动补记（[StudyEntryOrigin.manual]）没有
+  // 计时佐证，不进任何上报数字，但它说明这部作品归本 Profile，归属判定要看到它。
   final List<StatFact> daily = <StatFact>[];
+  final Set<String> ownMedia = <String>{};
   for (final int id in members) {
     final StatFacts facts = await loadStatFacts(
       db,
       activityLimit: 0,
       profileId: id,
+      includeManual: false,
     );
     daily.addAll(facts.daily);
+    ownMedia.addAll(await _profileMedia(db, id));
   }
   final _ShelfBuild build = _ShelfBuild(
     totals: _Totals.fromFacts(daily),
+    ownMedia: ownMedia,
     otherProfiles: await _otherProfileMedia(db, members),
     nowMs: at.millisecondsSinceEpoch,
     nsfwExtensions: await _nsfwExtensionPackages(db),
@@ -308,7 +315,7 @@ int? leaderboardUnattributedOwner({
 }
 
 /// 别的 Profile 有学习记录的媒体（`mediaKind|mediaKey`）；只有一个 Profile 时为空集。
-/// 与本 Profile 同一口径（[loadStatFacts] 的日面事实），只是换个 profileId。
+/// 与本 Profile 同一口径（[_profileMedia]），只是换个 profileId。
 Future<Set<String>> _otherProfileMedia(
   FushiDatabase db,
   Set<int> members,
@@ -316,16 +323,23 @@ Future<Set<String>> _otherProfileMedia(
   final Set<String> media = <String>{};
   for (final ProfileRow p in await db.select(db.profiles).get()) {
     if (members.contains(p.id)) continue;
-    final StatFacts facts = await loadStatFacts(
-      db,
-      activityLimit: 0,
-      profileId: p.id,
-    );
-    for (final StatFact f in facts.daily) {
-      if (f.mediaKey.isNotEmpty) media.add('${f.mediaKind}|${f.mediaKey}');
-    }
+    media.addAll(await _profileMedia(db, p.id));
   }
   return media;
+}
+
+/// [profileId] 有学习记录的媒体（`mediaKind|mediaKey`），含手动补记：只用来判「这部作品是
+/// 哪个 Profile 的」，不产生任何上报数字。
+Future<Set<String>> _profileMedia(FushiDatabase db, int profileId) async {
+  final StatFacts facts = await loadStatFacts(
+    db,
+    activityLimit: 0,
+    profileId: profileId,
+  );
+  return <String>{
+    for (final StatFact f in facts.daily)
+      if (f.mediaKey.isNotEmpty) '${f.mediaKind}|${f.mediaKey}',
+  };
 }
 
 /// 分级为 NSFW 的已装扩展包名（漫画 / 视频扩展共表）。
@@ -339,6 +353,7 @@ Future<Set<String>> _nsfwExtensionPackages(FushiDatabase db) async => <String>{
 class _ShelfBuild {
   _ShelfBuild({
     required this.totals,
+    required this.ownMedia,
     required this.otherProfiles,
     required this.nowMs,
     required this.nsfwExtensions,
@@ -348,6 +363,9 @@ class _ShelfBuild {
 
   final _Totals totals;
   final int nowMs;
+
+  /// 本 Profile（及合并上报的 Profile）有学习记录的媒体，见 [_profileMedia]。
+  final Set<String> ownMedia;
 
   /// 别的 Profile 有学习记录的媒体（`mediaKind|mediaKey`），见 [_otherProfileMedia]。
   final Set<String> otherProfiles;
@@ -369,7 +387,7 @@ class _ShelfBuild {
   /// 这部作品（的任一成员）是否归别的 Profile：本 Profile 没有学习记录、别的 Profile
   /// 有。两边都没有记录的作品不归任何 Profile，不算别人的。
   bool belongsToOtherProfile(String mediaKind, Iterable<String> mediaKeys) =>
-      !mediaKeys.any((String k) => totals.has(mediaKind, k)) &&
+      !mediaKeys.any((String k) => ownMedia.contains('$mediaKind|$k')) &&
       mediaKeys.any((String k) => otherProfiles.contains('$mediaKind|$k'));
 
   /// 这部作品是否计入作品读者数：有学习记录的作品归本 Profile（归别人的已在
@@ -379,7 +397,8 @@ class _ShelfBuild {
       countsUnattributed ||
       mediaKeys.any(
         (String k) =>
-            totals.has(mediaKind, k) || otherProfiles.contains('$mediaKind|$k'),
+            ownMedia.contains('$mediaKind|$k') ||
+            otherProfiles.contains('$mediaKind|$k'),
       );
 
   void skip(String localKey, String reason) =>
@@ -432,10 +451,6 @@ class _Totals {
     final (int chars, int ms) v = _byMedia['$mediaKind|$mediaKey'] ?? (0, 0);
     return (v.$1 < 0 ? 0 : v.$1, v.$2 < 0 ? 0 : v.$2);
   }
-
-  /// 有没有这件媒体的学习记录（哪怕字数 / 时长为 0）。
-  bool has(String mediaKind, String mediaKey) =>
-      _byMedia.containsKey('$mediaKind|$mediaKey');
 
   /// 这件媒体最后活跃时刻（毫秒）；没有记录为 null。
   int? lastActive(String mediaKind, String mediaKey) =>

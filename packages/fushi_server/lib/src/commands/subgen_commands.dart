@@ -59,6 +59,7 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_r
 import 'package:fushi_engine/media/video/video_duration_probe.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_cli/cli_output.dart';
+import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_server/src/config/server_ai_config.dart';
 import 'package:fushi_server/src/host_bindings.dart';
 import 'package:fushi_server/src/server_runtime.dart';
@@ -311,9 +312,7 @@ List<SubgenGroup> collectSubgenGroups(
   for (final String input in inputs) {
     if (FileSystemEntity.isDirectorySync(input)) {
       final List<String> videos = <String>[
-        for (final FileSystemEntity e in Directory(
-          input,
-        ).listSync(recursive: true, followLinks: false))
+        for (final FileSystemEntity e in listTreeSync(input))
           if (e is File && isVideo(e.path)) e.path,
       ]..sort();
       groups.add(SubgenGroup(videos: videos, folder: input, wholeSeason: true));
@@ -563,6 +562,7 @@ Future<ExitCode> runSubgen(
 
   final List<Map<String, Object?>> report = <Map<String, Object?>>[];
   final SubtitleAiUsageTally total = SubtitleAiUsageTally();
+  int groupsDone = 0;
   int failures = 0;
   for (final SubgenGroup group in groups) {
     if (group.videos.isEmpty) continue;
@@ -644,6 +644,7 @@ Future<ExitCode> runSubgen(
             frames: options.frames && (provider?.acceptsImages ?? false),
           ),
         );
+        groupsDone++;
         continue;
       }
       final Stopwatch watch = Stopwatch()..start();
@@ -697,6 +698,7 @@ Future<ExitCode> runSubgen(
             },
         ],
       });
+      groupsDone++;
     } on SubtitlePipelineCancelled {
       return io.fail(
         kExitFailure,
@@ -800,7 +802,7 @@ Future<ExitCode> runSubgen(
   } else {
     _printReport(io.out, report, total, dryRun: options.dryRun);
   }
-  return failures == 0 ? kExitOk : kExitFailure;
+  return batchExitCode(done: groupsDone, failed: failures);
 }
 
 /// 失败的一组照样进结果与总账：已经花掉的 AI 用量不能因为失败就显示成 0 次调用。

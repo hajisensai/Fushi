@@ -42,6 +42,7 @@ import 'package:fushi/src/media/manga/audio/manga_audio_package_tasks.dart'
 import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart'
     show isLocalMangaVolume;
 import 'package:fushi/src/media/manga/audio/manga_audio_stores.dart';
+import 'package:fushi_engine/storage/long_path_tree.dart';
 
 /// 撤销日志只留最近这么多次导入。
 const int kMangaPackageUndoKeep = 5;
@@ -480,7 +481,10 @@ Future<String?> _verifyVolumeFiles(
   if (!await dir.exists()) return '包里没有这一卷的文件';
   final Map<String, String> digests = <String, String>{};
   int bytes = 0;
-  await for (final FileSystemEntity e in dir.list(recursive: true)) {
+  await for (final FileSystemEntity e in listTree(
+    dir.path,
+    followLinks: true,
+  )) {
     if (e is! File) continue;
     final String rel = p.posix.joinAll(
       p.split(p.relative(e.path, from: staging.path)),

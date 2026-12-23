@@ -1063,7 +1063,8 @@ void main() {
         '新标签',
         '不存在',
       ], key: key('book:猫'));
-      expect(added['ok'], isFalse);
+      expect(added.containsKey('ok'), isFalse);
+      expect(added['partial'], isTrue, reason: '一个打上了，两个标签不存在');
       final Map<String, Object?> created = await shelf.addTags(
         <String>['新标签'],
         key: key('book:猫'),

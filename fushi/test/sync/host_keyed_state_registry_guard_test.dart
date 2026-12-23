@@ -123,15 +123,16 @@ _storageWrites = <RegExp, Map<String, String>>{
     'fushi/lib/src/sync/host_keyed_state.dart': '偏好键定义处 / 键归并与重放',
     'fushi/lib/src/sync/sync_repository.dart': '设备本地偏好键清单（不写）',
   },
-  // 有声书版本记录（sourceId 里带 host 键）只在存储里造；不分 host 的写口只在存储文件
-  // 里用（recordRemoteAudiobookPackageDownload 按「有没有 host」分流）。
+  // 有声书版本记录（sourceId 里带 host 键）只在存储里造（换来源只经表的 mergeSources，
+  // 供键归并用）；不分 host 的写口只在存储文件里用（recordRemoteAudiobookPackageDownload /
+  // recordRemoteAudiobookConflict 按「有没有 host」分流）。
   RegExp(
-    r'\bRemoteAudiobookRevisionRecord\(|\brecordUnhostedRevision\(',
+    r'\bRemoteAudiobookRevisionRecord\(|\brecordUnhostedRevision\(|'
+    r'\.withSource\(|\brecordConflict\(',
   ): <String, String>{
     'fushi/lib/src/sync/remote_audiobook_revision.dart': '类型定义 / 解码',
     'fushi/lib/src/sync/remote_audiobook_revision_store.dart':
         'sourceId 由存储按 HostKeyedScope 的键拼',
-    'fushi/lib/src/sync/host_keyed_state.dart': '键归并',
   },
 };
 
@@ -154,6 +155,7 @@ final Map<String, List<RegExp>> _scopedWrites = <String, List<RegExp>>{
   ],
   'fushi/lib/src/sync/remote_audiobook_revision_store.dart': <RegExp>[
     RegExp(r'\brecordHostedRevision\(\s*HostKeyedScope scope\b'),
+    RegExp(r'\brecordConflict\(\s*HostKeyedScope\? scope\b'),
   ],
 };
 

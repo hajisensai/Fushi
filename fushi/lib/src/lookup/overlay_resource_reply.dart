@@ -16,6 +16,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_core/fushi_core.dart' show mimeTypeForFilePath;
+import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:path/path.dart' as p;
 
 /// `getMedia` 回包里字节的键（原生三端按同名键读）。
@@ -67,7 +68,10 @@ Future<Map<String, String>> popupAssetContentTypes(String assetsDir) async {
   final Directory dir = Directory(assetsDir);
   if (!await dir.exists()) return <String, String>{};
   final Map<String, String> types = <String, String>{};
-  await for (final FileSystemEntity entity in dir.list(recursive: true)) {
+  await for (final FileSystemEntity entity in listTree(
+    dir.path,
+    followLinks: true,
+  )) {
     if (entity is! File) continue;
     final String relative = p
         .relative(entity.path, from: assetsDir)

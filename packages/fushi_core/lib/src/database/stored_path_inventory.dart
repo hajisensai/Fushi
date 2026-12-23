@@ -724,6 +724,7 @@ const List<NotStoredPathText> kNotStoredPathTextColumns = <NotStoredPathText>[
     'game_id',
     'date_key',
     'game_title',
+    'device_id',
   ], _kPlain),
   NotStoredPathText('galgame_sources', <String>[
     'game_id',
@@ -925,6 +926,7 @@ const List<NotStoredPathText> kNotStoredPathTextColumns = <NotStoredPathText>[
     'audio_track_id',
     'subtitle_language',
     'subtitle_release_group',
+    'content_language',
     'origin',
     'organize_key',
     'organize_aliases',

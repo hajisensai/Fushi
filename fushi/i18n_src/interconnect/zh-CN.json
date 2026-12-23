@@ -239,7 +239,7 @@
   "interconnect_unpair_forget_dictionaries": "同时忘掉它的词典设置",
   "interconnect_unpair_forget_dictionaries_desc": "从本机删除 $name 上各词典的排序与开关设置。保留的话，重新配对后会原样恢复。",
   "interconnect_upload_audiobook_files": "上传有声书文件",
-  "interconnect_upload_audiobook_files_hint": "把本设备的有声书音频+字幕包上传同步到互联对端（体积较大）。",
+  "interconnect_upload_audiobook_files_hint": "与互联对端双向同步有声书音频和字幕：上传本设备新增或改动的有声书，并为本设备已有的书下载对端的改动（体积较大）。每台设备都要打开。",
   "interconnect_upload_content": "上传书籍文件",
   "interconnect_upload_content_hint": "把本设备的书籍/阅读内容上传同步到互联对端。",
   "interconnect_upload_manga_content": "上传漫画文件",

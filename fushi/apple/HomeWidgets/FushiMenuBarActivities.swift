@@ -290,7 +290,7 @@
     }
 
     @ViewBuilder private var cover: some View {
-      if let path = info.cover, let url = FushiAppGroup.resolve(path),
+      if let path = state.cover, let url = FushiAppGroup.resolve(path),
         let image = NSImage(contentsOf: url)
       {
         Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)

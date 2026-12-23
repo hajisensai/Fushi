@@ -164,12 +164,16 @@ final class FushiHomeWidgets {
       result(activitiesEnabled())
     case "startPlayback":
       // 封面要先缩略进 App Group（扩展进程读不到 app 沙盒），文件 IO 不占主线程。
-      sink.prepareActivityCover(args["attributes"]) { attributes in
-        DispatchQueue.main.async { result(self.startPlayback(attributes: attributes, args)) }
+      sink.prepareActivityCover(args["state"]) { state in
+        DispatchQueue.main.async { result(self.startPlayback(args, state: state)) }
       }
     case "updatePlayback":
-      updatePlayback(args)
-      result(nil)
+      sink.prepareActivityCover(args["state"]) { state in
+        DispatchQueue.main.async {
+          self.updatePlayback(args, state: state)
+          result(nil)
+        }
+      }
     case "startTask":
       result(startTask(args))
     case "updateTask":
@@ -242,9 +246,9 @@ final class FushiHomeWidgets {
     #endif
   }
 
-  private func startPlayback(attributes: Any?, _ args: [String: Any]) -> String? {
-    guard let info = decode(FushiPlaybackInfo.self, attributes),
-      let state = decode(FushiPlaybackContent.self, args["state"])
+  private func startPlayback(_ args: [String: Any], state: Any?) -> String? {
+    guard let info = decode(FushiPlaybackInfo.self, args["attributes"]),
+      let state = decode(FushiPlaybackContent.self, state)
     else { return nil }
     #if canImport(ActivityKit) && os(iOS)
       if #available(iOS 16.2, *) {
@@ -265,9 +269,9 @@ final class FushiHomeWidgets {
     #endif
   }
 
-  private func updatePlayback(_ args: [String: Any]) {
+  private func updatePlayback(_ args: [String: Any], state: Any?) {
     guard let id = args["id"] as? String,
-      let state = decode(FushiPlaybackContent.self, args["state"])
+      let state = decode(FushiPlaybackContent.self, state)
     else { return }
     #if canImport(ActivityKit) && os(iOS)
       if #available(iOS 16.2, *) {
@@ -387,7 +391,7 @@ final class FushiWidgetSnapshotSink {
   static let maxEdge = 512
 
   private let queue = DispatchQueue(label: "app.fushi.widgets.snapshot")
-  /// 最近一次起的播放活动用的封面（同一时刻只有一个播放活动；prune 时保留）。只在 [queue] 上读写。
+  /// 当前播放活动用的封面（同一时刻只有一个播放活动；prune 时保留）。只在 [queue] 上读写。
   private var activityCover: String?
   /// 上一份快照引用的封面；只在 [queue] 上读写。
   private var snapshotCovers: Set<String> = []
@@ -428,12 +432,12 @@ final class FushiWidgetSnapshotSink {
     }
   }
 
-  /// 起播放活动前：把 `attributes.cover`（本机绝对路径）换成 App Group 里的相对路径。
-  /// [completion] 在 [queue] 上回调，参数是改写后的 attributes。
-  func prepareActivityCover(_ attributes: Any?, completion: @escaping (Any?) -> Void) {
+  /// 起 / 更新播放活动前：把 `state.cover`（本机绝对路径）换成 App Group 里的相对路径。
+  /// [completion] 在 [queue] 上回调，参数是改写后的内容。
+  func prepareActivityCover(_ state: Any?, completion: @escaping (Any?) -> Void) {
     queue.async {
-      guard var map = attributes as? [String: Any] else {
-        completion(attributes)
+      guard var map = state as? [String: Any] else {
+        completion(state)
         return
       }
       if let dir = FushiAppGroup.widgetsDirectory, let path = map["cover"] as? String,

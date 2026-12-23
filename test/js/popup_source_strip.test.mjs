@@ -68,6 +68,7 @@ function setup(desc) {
     ${GATE_CODE}
     function __fushiEventTarget(e) { return e.target; }
     function __fushiClickEndsTextSelection(e) { return false; }
+    function __fushiScheduleContentResizeReport() {}
     ${STRIP_CODE}
     window.__render = () => __fushiRenderSourceStrip(document.getElementById('entries-container'));
     window.__inStrip = (target) => __fushiInSourceStrip({ target });

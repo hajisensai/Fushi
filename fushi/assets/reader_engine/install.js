@@ -19,6 +19,7 @@ install: function(C) {
     try { var c = document.getElementById('fushi-cloak'); if (c) c.remove(); } catch (_ignored) {}
   });
   window.scanNonJapaneseText = C.scanNonJapaneseText;
+  // BEGIN READER_MARGINS
   // BUG-1812: WKWebView may report innerWidth/innerHeight as 0 even though
   // Dart has the real logical viewport. Raw vh/vw margins then collapse to
   // zero. Materialize all four percentages into px from the same Dart-sized
@@ -34,11 +35,19 @@ install: function(C) {
       var n = Number(value);
       return Number.isFinite(n) ? Math.max(0, Math.min(50, n)) : 0;
     }
-    root.style.setProperty('--reader-margin-top', (h * pct(C.marginTop) / 100) + 'px');
-    root.style.setProperty('--reader-margin-bottom', (h * pct(C.marginBottom) / 100) + 'px');
-    root.style.setProperty('--reader-margin-left', (w * pct(C.marginLeft) / 100) + 'px');
-    root.style.setProperty('--reader-margin-right', (w * pct(C.marginRight) / 100) + 'px');
+    // 边距取整：分页的列宽 = 视口 − 边距，带小数的列宽会逐列累积误差（见
+    // mode_paginated.js 的 _snapMultiColumnMargin）。
+    var mt = Math.round(h * pct(C.marginTop) / 100);
+    var mb = Math.round(h * pct(C.marginBottom) / 100);
+    var ml = Math.round(w * pct(C.marginLeft) / 100);
+    var mr = Math.round(w * pct(C.marginRight) / 100);
+    window.__fushiReaderBaseMargins = { w: w, h: h, mt: mt, mb: mb, ml: ml, mr: mr };
+    root.style.setProperty('--reader-margin-top', mt + 'px');
+    root.style.setProperty('--reader-margin-bottom', mb + 'px');
+    root.style.setProperty('--reader-margin-left', ml + 'px');
+    root.style.setProperty('--reader-margin-right', mr + 'px');
   };
+  // END READER_MARGINS
   window.__fushiApplyReaderMargins(C.dartPageWidth, C.dartPageHeight);
   M.selection(C, K);
   M.study_unit(C, K);
@@ -1012,6 +1021,11 @@ install: function(C) {
     // JS 不再自持固定窗口 _wheelTimer；横向触控板 burst 由跨文档 Dart State 聚合，
     // 纵向鼠标滚轮仍走 _paginate 固定窗口。invertSwipeDirection 管触摸/鼠标拖动与
     // 触控板两指滑（BUG-3358），不管鼠标滚轮。
+    // VN 里拆不开又放不下的一屏（大表格）自己能滚：先滚完再翻屏。
+    if (r.scrollOverflowingScreen(e)) {
+      e.preventDefault();
+      return;
+    }
     _handlePagedWheelTick(e);
   }, {passive: false});
   // 悬停查词（mousemove → 选词，带背压）：正文与歌词文档共用 selection.js 里的同一份。
@@ -1157,6 +1171,7 @@ updateLive: function(patch) {
   var last = window.__fushiReaderMarginsLast;
   if (marginsChanged && last && window.__fushiApplyReaderMargins) {
     window.__fushiApplyReaderMargins(last.w, last.h);
+    if (window.fushiReader) window.fushiReader.pageMarginsChanged();
   }
   return marginsChanged;
 }

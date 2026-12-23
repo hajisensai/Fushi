@@ -212,6 +212,45 @@ void main() {
     );
   });
 
+  testWidgets('批量内容语言：散卡写自己的语言，合集写作品默认语言，成员行不动', (WidgetTester tester) async {
+    await seedVideo('video/ep1', '第1集');
+    await seedVideo('video/ep2', '第2集');
+    await seedVideo('video/looseL', '散卡L');
+    final int cid = await createSeriesCollection(db, '合集甲');
+    await db.addToCollection(cid, MediaKind.video, 'video/ep1');
+    await db.addToCollection(cid, MediaKind.video, 'video/ep2');
+    await db.updateVideoBookLanguage('video/ep2', 'en');
+
+    await pumpPage(tester);
+    await enterSelectionMode(tester);
+    await tester.tap(
+      find.byKey(ValueKey<String>('home_video_collection_card_$cid')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('home_video_video/looseL')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('home_video_batch_language')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('한국어 (ko)'));
+    await tester.pumpAndSettle();
+
+    Future<String?> own(String uid) async =>
+        (await db.getVideoBookByBookUid(uid))!.language;
+    expect((await db.getMediaCollectionById(cid))!.contentLanguage, 'ko');
+    expect(await own('video/looseL'), 'ko');
+    expect(await own('video/ep1'), isNull);
+    expect(await own('video/ep2'), 'en', reason: '用户改过的单集值保留');
+    expect(
+      find.byKey(const ValueKey<String>('home_video_batch_language')),
+      findsNothing,
+      reason: '做完退出多选',
+    );
+  });
+
   testWidgets('块3 档1：仅散卡 → 命名弹窗新建合集', (WidgetTester tester) async {
     await seedVideo('video/looseA', 'Alpha');
     await seedVideo('video/looseB', 'Beta');

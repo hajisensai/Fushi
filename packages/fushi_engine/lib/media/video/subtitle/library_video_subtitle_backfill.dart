@@ -215,7 +215,13 @@ libraryVideoSubtitleTarget(
       // 分集自己的时长比作品级 runtime 准（作品级常是「每集约 24 分钟」的均值，
       // 电影就是片长）。
       scrapedRuntimeMinutes: bound?.runtimeMinutes ?? work.runtimeMinutes,
-      contentLanguage: book.language,
+      contentLanguage: await declaredContentLanguage(
+        database,
+        MediaKind.video,
+        book.bookUid,
+        own: book.language,
+        preferredCollectionId: collection?.id,
+      ),
       originalLanguage: work.originalLanguage,
       explicitLanguage:
           explicitLanguage ??

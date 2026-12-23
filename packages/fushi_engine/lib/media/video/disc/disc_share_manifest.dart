@@ -28,6 +28,7 @@ import 'package:fushi_engine/media/video/bluray/bluray_encryption.dart'
 import 'package:fushi_engine/media/video/disc/disc_format.dart';
 import 'package:fushi_engine/media/video/dvd/dvd_disc.dart'
     show findDvdVideoTsIfo, isDiscImagePath;
+import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_engine/sync/remote_json.dart' show remoteJsonParser;
 import 'package:fushi_engine/utils/misc/safe_file_name.dart'
     show windowsUnsafeFileNameChars;
@@ -289,9 +290,7 @@ String? _childDirectory(String root, String name) {
 void _collectTree(String root, String directory, List<DiscShareFile> out) {
   final List<FileSystemEntity> entities;
   try {
-    entities = Directory(
-      directory,
-    ).listSync(recursive: true, followLinks: false);
+    entities = listTreeSync(directory);
   } on FileSystemException {
     return;
   }

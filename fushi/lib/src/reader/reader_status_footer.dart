@@ -50,6 +50,13 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 /// 是 chrome 的铁律（见 reader_chrome_floating.dart 文件头）。
 const double kReaderStatusFooterHeight = 28;
 
+/// 底部状态行在当前 [textScaler] 下的实渲 / 预留高度：1.0x 严格等于
+/// [kReaderStatusFooterHeight]，无障碍大字号（1.5x–2.0x）下按实际行盒同步扩容避免裁字。
+double readerScaledStatusFooterHeight(TextScaler textScaler) {
+  final double scaledLine = textScaler.scale(kReaderStatusFooterFontSize) * 1.2;
+  return math.max(kReaderStatusFooterHeight, (scaledLine + 12).ceilToDouble());
+}
+
 /// 悬浮形态（[ReaderStatusFooter.floating]）读数胶囊离窗口底边的外边距：胶囊是浮在
 /// 正文上的悬浮件，不能贴着窗口底边（无系统底 inset 的桌面窗口里会被切掉半截阴影、
 /// 看着像被挤出窗外，10-06 反馈）。有更大的系统底 inset 时以 inset 为准。
@@ -467,6 +474,78 @@ class ReaderStudyClockButton extends StatelessWidget {
   }
 }
 
+/// 「手动暂停统计」的提示是否要自己画在屏底角上：暂停着、首屏已就绪，而此刻屏上没有
+/// 读数行可以挂它（状态行随控制栏收起、四个读数全关，且读数也没并进播放条）。
+/// 读数行在场时提示就画在行里（[ReaderStatusReadouts]），两处互斥，不会画两枚。
+bool readerStatsPausedBadgeStandalone({
+  required bool paused,
+  required bool hasEverLoaded,
+  required bool footerVisible,
+  required bool inlineStatusPainted,
+}) => paused && hasEverLoaded && !footerVisible && !inlineStatusPainted;
+
+/// 独立画在屏底角上时的命中区边长（逻辑 px）：周围没有行高约束，给满 48。
+const double kReaderStatsPausedBadgeStandaloneSize = 48;
+
+/// 手动暂停统计期间常驻在进度信息旁的小暂停图标（拍板 AlLTnbhJ1o-hint）：点它继续计时。
+///
+/// 与计时开关键（[ReaderStudyClockButton]）是两回事：那颗是开关，计时中也在、还可以随
+/// 「显示阅读计时器」关掉；这枚只在手动暂停期间出现、不受任何读数开关与控制栏显隐影响，
+/// 用来避免暂停后忘了恢复。字形用实心圆里的暂停号，与开关键的裸 ⏸ 分得开；颜色取满不透明
+/// 度的正文色（读数是 55%），在各种纸色上都看得见。
+///
+/// 出现时缩放淡入（[fushiMotionDuration]，墨水屏 / 减弱动态效果下瞬时）。按钮走
+/// [FushiIconButtonControl]，MD3 与 Apple 两套外观都由它给；图标经 [FushiIcon] 在 Apple
+/// 设计下换成 `pause_circle_fill`。与状态行其它键同样 [ExcludeFocus]（TODO-700）。
+class ReaderStatsPausedBadge extends StatelessWidget {
+  const ReaderStatsPausedBadge({
+    super.key,
+    required this.color,
+    required this.onPressed,
+    this.size = kReaderStatusFooterHeight,
+    this.iconSize,
+  });
+
+  /// 正文前景色（不调透明度）。
+  final Color color;
+
+  /// 继续计时。
+  final VoidCallback? onPressed;
+
+  /// 命中区边长。
+  final double size;
+
+  /// 图标边长；null = [size] 的六成。
+  final double? iconSize;
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0, end: 1),
+      duration: fushiMotionDuration(context, FushiMotion.short),
+      curve: FushiMotion.standard,
+      builder: (BuildContext context, double value, Widget? child) => Opacity(
+        opacity: value.clamp(0.0, 1.0),
+        child: Transform.scale(scale: 0.6 + 0.4 * value, child: child),
+      ),
+      child: ExcludeFocus(
+        child: FushiIconButtonControl(
+          icon: FushiIcon(FushiIcons.filled(FushiIcons.pauseCircle)),
+          color: color,
+          iconSize: iconSize ?? size * 0.6,
+          padding: EdgeInsets.zero,
+          constraints: BoxConstraints.tightFor(width: size, height: size),
+          style: IconButton.styleFrom(
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          tooltip: t.reader_stats_paused_hint,
+          onPressed: onPressed,
+        ),
+      ),
+    );
+  }
+}
+
 /// 状态行 / 播放条里的短进度条：一段圆角轨道 + 已读比例填充。
 class ReaderStatusProgressTrack extends StatelessWidget {
   const ReaderStatusProgressTrack({
@@ -561,7 +640,11 @@ class ReaderStatusFooter extends StatefulWidget {
     this.resting = false,
     this.slotTexts,
     this.slotGestures = ReaderStatusBarRowGestures.none,
+    this.statsPaused = false,
   });
+
+  /// 统计被手动暂停着：读数最前面常驻一枚 [ReaderStatsPausedBadge]，点它 = [onTapTracker]。
+  final bool statsPaused;
 
   /// 页脚左 / 中 / 右三格的文字（[ReaderStatusBarLayout] 页脚槽位，反馈 JONk4qmF8V）。
   /// null = 页脚没放内容，读数照旧整串贴右（或居中）——老用户的默认形态逐字不变。
@@ -734,15 +817,22 @@ class _ReaderStatusFooterState extends State<ReaderStatusFooter>
   Widget build(BuildContext context) {
     final StudySessionTotals totals = widget.sessionTotals();
     final bool readoutsShown =
+        widget.statsPaused ||
         widget.showTimer ||
         widget.showChars ||
         widget.showSpeed ||
         widget.showProgress;
     final Color muted = widget.textColor.withValues(alpha: 0.55);
+    final TextScaler textScaler =
+        MediaQuery.maybeTextScalerOf(context) ?? TextScaler.noScaling;
+    final double effectiveHeight = math.max(
+      widget.height,
+      readerScaledStatusFooterHeight(textScaler),
+    );
     final double bandHeight = readerStatusFooterBandHeight(
       footerReserve: readerStatusFooterPaintedHeight(
         floating: widget.floating,
-        height: widget.height,
+        height: effectiveHeight,
       ),
       bottomInset: widget.bottomInset,
     );
@@ -755,7 +845,12 @@ class _ReaderStatusFooterState extends State<ReaderStatusFooter>
           height: bandHeight,
           child: Padding(
             // 读数行贴带顶，多出的安全区在读数之下（BUG-2470）。
-            padding: EdgeInsets.fromLTRB(16, 0, 16, bandHeight - widget.height),
+            padding: EdgeInsets.fromLTRB(
+              16,
+              0,
+              16,
+              bandHeight - effectiveHeight,
+            ),
             child: LayoutBuilder(
               builder: (BuildContext context, BoxConstraints constraints) {
                 final ({String? start, String? center, String? end})? slots =
@@ -776,8 +871,10 @@ class _ReaderStatusFooterState extends State<ReaderStatusFooter>
                   showSpeed: widget.showSpeed,
                   showProgress: widget.showProgress,
                   color: muted,
-                  clockSize: widget.height,
-                  rowHeight: widget.height,
+                  statsPaused: widget.statsPaused,
+                  pausedColor: widget.textColor,
+                  clockSize: effectiveHeight,
+                  rowHeight: effectiveHeight,
                   maxWidth:
                       readoutsMaxWidth -
                       (widget.floating ? 2 * _pillPadding : 0),
@@ -846,9 +943,17 @@ class ReaderStatusReadouts extends StatelessWidget {
     required this.rowHeight,
     required this.maxWidth,
     this.allowLabeled = true,
+    this.statsPaused = false,
+    this.pausedColor,
     this.onTapTracker,
     this.onTapStats,
   });
+
+  /// 统计被手动暂停着：整串读数最前面画 [ReaderStatsPausedBadge]。
+  final bool statsPaused;
+
+  /// 暂停提示的颜色；null = [color]。
+  final Color? pausedColor;
 
   /// 各段 key 的前缀（`<prefix>_tracker` / `_chars` / `_speed` / `_progress` …）。
   final String keyPrefix;
@@ -909,7 +1014,7 @@ class ReaderStatusReadouts extends StatelessWidget {
     final TextStyle style = TextStyle(
       fontSize: kReaderStatusFooterFontSize,
       color: color,
-      height: 1.0,
+      height: 1.2,
       fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
     );
     final TextScaler scaler =
@@ -950,7 +1055,10 @@ class ReaderStatusReadouts extends StatelessWidget {
     }
 
     final ReaderStatusReadoutDensity density = readerStatusPickDensity(
-      maxWidth: maxWidth,
+      // 暂停提示占掉的宽从预算里扣，读数按剩下的宽降级。
+      maxWidth: statsPaused
+          ? maxWidth - clockSize - kReaderStatusClockTextGap
+          : maxWidth,
       allowLabeled: allowLabeled,
       widthOf: (ReaderStatusReadoutDensity d) => readerStatusReadoutWidth(
         textsFor(d),
@@ -1008,6 +1116,16 @@ class ReaderStatusReadouts extends StatelessWidget {
     ];
 
     final List<Widget> children = <Widget>[
+      if (statsPaused) ...<Widget>[
+        ReaderStatsPausedBadge(
+          key: ValueKey<String>('${keyPrefix}_paused'),
+          color: pausedColor ?? color,
+          size: clockSize,
+          onPressed: onTapTracker,
+        ),
+        if (clock != null || statsSegments.isNotEmpty)
+          const SizedBox(width: kReaderStatusClockTextGap),
+      ],
       if (clock != null)
         _hitTarget(
           onTap: onTapTracker,
@@ -1085,8 +1203,12 @@ class ReaderStatusInline extends StatefulWidget {
     required this.textColor,
     this.onToggleTimer,
     this.onOpenStats,
+    this.statsPaused = false,
     this.tick = const Duration(seconds: 1),
   });
+
+  /// 同 [ReaderStatusFooter.statsPaused]，点它 = [onToggleTimer]。
+  final bool statsPaused;
 
   final StudySessionTotals Function() sessionTotals;
   final int? currentChars;
@@ -1143,6 +1265,8 @@ class _ReaderStatusInlineState extends State<ReaderStatusInline>
             showSpeed: widget.showSpeed,
             showProgress: widget.showProgress,
             color: widget.textColor.withValues(alpha: 0.55),
+            statsPaused: widget.statsPaused,
+            pausedColor: widget.textColor,
             clockSize: kReaderStatusInlineClockButtonSize,
             rowHeight: kReaderStatusInlineClockButtonSize,
             maxWidth: constraints.maxWidth,

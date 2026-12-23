@@ -194,6 +194,13 @@ class GlobalLookupWindow {
   bool RestoreAfterCapture(int64_t capture_generation,
                            HWND return_foreground = nullptr);
 
+  // 卡内改句子（拍板 7kbmnugTRi-window）：true = 记下此刻的前台、激活这张卡并把键盘
+  // 交给 WebView2；false = 收回键盘、把前台交还给记下的窗口。返回卡片此刻是否持有键盘。
+  // 平时的「卡片永不拿焦点」契约（WS_EX_NOACTIVATE + ActivationGuardProc）不变，只在
+  // 这段窗口期放行。编辑期间前台真被别的窗口拿走（WM_ACTIVATE/WA_INACTIVE）才算失焦
+  // 关卡；输入法候选窗不激活，点它不关卡。离屏 / 未上屏的卡片恒返回 false。
+  bool SetTextInputActive(bool active);
+
   // Injects |popup_json| and calls window.renderPopup(). Cached until the
   // WebView2 finishes initial navigation if called too early.
   void RenderJson(const std::string& popup_json);
@@ -382,6 +389,11 @@ class GlobalLookupWindow {
   // 注册 Ctrl+C 热键，命中后由 native 取选区写剪贴板；右键菜单改为本窗自己弹的
   // Win32 菜单（天然在置顶带之上）。
   void OnOverlaySelectionChanged(bool has_selection);
+  // 收回键盘并把前台交还给 text_input_return_foreground_（前台此刻还在本卡时）。
+  // 幂等；Hide 也经这里，否则藏掉一个前台窗口会让系统随便挑下一个。
+  void EndTextInput();
+  // 编辑期间前台被别的窗口拿走（由 WM_ACTIVATE 投递、出了激活流程再判）。
+  void HandleTextInputFocusLoss();
   void UpdateCopyHotkey();
   void CopyOverlaySelectionToClipboard();
   void HandleContextMenuRequested(
@@ -622,8 +634,11 @@ class GlobalLookupWindow {
   // 「点卡外」关卡。
   bool context_menu_active_ = false;
   // 本进程主动把前台交还给的那个窗口（为弹菜单临时抢前台后交还，BUG-2651；
-  // 截屏识字框选完把前台还给原程序，反馈 6RETmKY1TH）；前台钩子看到它回来时不关卡。
+  // 卡内改完句子后交还；截屏识字框选完把前台还给原程序，反馈 6RETmKY1TH）；前台钩子看到它回来时不关卡。
   HWND expected_foreground_return_ = nullptr;
+  // 卡内改句子进行中，以及改完要把前台交还给谁。
+  bool text_input_active_ = false;
+  HWND text_input_return_foreground_ = nullptr;
   wil::com_ptr<ICoreWebView2ContextMenuRequestedEventArgs>
       pending_context_menu_args_;
   wil::com_ptr<ICoreWebView2Deferral> pending_context_menu_deferral_;

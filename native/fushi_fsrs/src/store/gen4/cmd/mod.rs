@@ -21,6 +21,7 @@
 //! - [lookups]：查词事件 `lookup_record` / `lookup_read`（种类 16 `Lookup` 与它的投影 `lookup_ix`）。
 //! - [media_gc]：媒体回收 `media_gc_queue` / `media_gc_collect` / `media_live_refs`（协议 3 `store/media_gc.rs`，同一份
 //!   逐名规则；待回收集合在本机状态行里，存活引用读缓存层；S1b）。
+//! - [media_mentions]：媒体盘点问「这些内容哈希在历史 / 同步队列 / 还原点里提到过没有」`media_mentions`（只读，新代才有）。
 //!
 //! 分发器命令与新代实现的逐条对照（哪条已有、归谁、S1 怎么接）见 `docs/specs/2026-11-15-srs-gen4-handoff.md`
 //! 「分发器命令对照表」。
@@ -68,6 +69,7 @@ pub mod lineage;
 pub mod lookups;
 // 媒体同步（G8-7b）：见 [media_sync] 文件头。
 pub mod media_gc;
+pub mod media_mentions;
 pub mod media_sync;
 pub mod preview;
 pub mod profile;

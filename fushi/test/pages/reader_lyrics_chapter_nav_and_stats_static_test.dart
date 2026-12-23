@@ -195,7 +195,7 @@ void main() {
       );
       final String action = methodBody(
         src,
-        '  ReaderHeaderAction _readerControlAction(ReaderControlItem item)',
+        '  ReaderHeaderAction _readerControlAction(',
       );
       final int at = action.indexOf('case ReaderControlItem.jumpHistory:');
       expect(at, greaterThan(0));
@@ -230,7 +230,7 @@ void main() {
     test('顶栏导航键挂了集成测试用的 key', () {
       final String header = methodBody(
         src,
-        '  ReaderHeaderAction _readerControlAction(ReaderControlItem item)',
+        '  ReaderHeaderAction _readerControlAction(',
       );
       expect(header, contains("'fushi_reader_navigation_button'"));
     });

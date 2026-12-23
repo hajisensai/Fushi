@@ -11,7 +11,7 @@
   "updates_extension_auto_updated": "Diperbarui otomatis",
   "updates_history_clear": "Hapus riwayat",
   "updates_history_clear_confirm_action": "Hapus",
-  "updates_history_clear_confirm_body": "Hapus semua entri di bawah \"$scope\"? Pembaruan yang masih tertunda, seperti versi aplikasi lebih baru yang belum Anda pasang, akan muncul lagi pada pemeriksaan berikutnya.",
+  "updates_history_clear_confirm_body": "Hapus semua entri di \"$scope\"? Entri yang dihapus tidak akan muncul lagi; Anda akan diberi tahu saat ada yang lebih baru, misalnya versi yang lebih baru.",
   "updates_history_clear_confirm_title": "Hapus riwayat pembaruan?",
   "updates_history_cleared": "$count entri dihapus",
   "updates_kind_anime_extension": "Ekstensi video",

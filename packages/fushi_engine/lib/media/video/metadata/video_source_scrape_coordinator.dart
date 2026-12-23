@@ -2592,11 +2592,7 @@ class VideoSourceScrapeCoordinator
         continue;
       }
       result.add(
-        await _createAnidbEpisodicUnit(
-          group,
-          source,
-          replacingCollectionId: collection.id,
-        ),
+        await _createAnidbEpisodicUnit(group, source, replacing: collection),
       );
     }
     return result;
@@ -2846,17 +2842,17 @@ class VideoSourceScrapeCoordinator
   }
 
   /// 剧集组 → 新建（撞名时加 AniDB 后缀）播放列表合集收下成员，作为
-  /// `collection:` 剧集单元。[replacingCollectionId] 是拆分时正被拆掉的原合集：
-  /// 与它同名不算撞名。
+  /// `collection:` 剧集单元。[replacing] 是拆分时正被拆掉的原合集：与它
+  /// 同名不算撞名，它的作品级内容语言跟着成员带到新合集。
   Future<_SplitWork> _createAnidbEpisodicUnit(
     _PlannedSplitGroup group,
     SourceLibraryRow? source, {
-    int? replacingCollectionId,
+    MediaCollectionRow? replacing,
   }) async {
     String name = group.title;
     final MediaCollectionRow? clash = await database
         .getMediaCollectionByNaturalKey(name, 'playlist');
-    if (clash != null && clash.id != replacingCollectionId) {
+    if (clash != null && clash.id != replacing?.id) {
       name = '$name（AniDB ${group.animeId}）';
     }
     final int newId = await database.createMediaCollection(
@@ -2869,6 +2865,12 @@ class VideoSourceScrapeCoordinator
         MediaKind.video,
         member.bookUid,
         userIntent: false,
+      );
+    }
+    if (replacing != null) {
+      await database.carryCollectionContentLanguage(
+        targetId: newId,
+        source: replacing,
       );
     }
     final MediaCollectionRow row = (await database.getMediaCollectionById(

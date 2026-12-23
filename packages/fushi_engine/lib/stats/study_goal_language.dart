@@ -279,7 +279,7 @@ class StudyGoalLanguageScope {
 /// 读出书 / 视频 / 游戏的内容语言，键与 [StatFact.mediaKey] 同一身份
 /// （书 bookKey、视频 bookUid、游戏 galgames.id）。只收非空语言。
 ///
-/// 三张表各一条只取两列的查询，不拉章节 JSON 等大列。
+/// 三张表各一条只取两列的查询，不拉章节 JSON 等大列；书与视频再补作品级默认语言。
 Future<Map<String, String>> loadStudyGoalMediaLanguages(
   FushiDatabase db,
 ) async {
@@ -317,6 +317,19 @@ Future<Map<String, String>> loadStudyGoalMediaLanguages(
             ..where(db.videoBooks.language.isNotNull()))
           .get();
   addAll(videos, db.videoBooks.bookUid, db.videoBooks.language);
+  // 没有自己语言的书 / 视频继承作品的默认内容语言（与阅读 / 播放同一条链）。
+  for (final MediaKind kind in const <MediaKind>[
+    MediaKind.epub,
+    MediaKind.video,
+  ]) {
+    final WorkContentLanguages works = await WorkContentLanguages.load(
+      db,
+      kind,
+    );
+    for (final String key in works.entryKeys) {
+      out.putIfAbsent(key, () => works.inheritedFor(key)!);
+    }
+  }
   final List<TypedResult> games =
       await (db.selectOnly(db.galgames)
             ..addColumns(<Expression<Object>>[

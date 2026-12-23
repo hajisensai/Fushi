@@ -9,7 +9,8 @@ import 'package:fushi/src/sync/desktop_lookup_service.dart';
 /// 应用外查词卡临时「借」主窗做一件要 Flutter 界面的事（截屏识字「制卡时框选截图」、
 /// 制卡前编辑例句……）的统一出口。
 ///
-/// 覆盖窗查词卡画不了 Flutter 对话框、Windows 上也收不到键盘（`WS_EX_NOACTIVATE`），
+/// 覆盖窗查词卡画不了 Flutter 对话框（制卡前改例句在 Windows / macOS 已改到卡里自己做，
+/// 见 `GlobalLookupController.canTypeInCard`；只剩 Linux 还借主窗），
 /// 这类界面只能放进主窗。反馈 6RETmKY1TH：借完必须还——主窗放回原处（托盘 / 最小化 /
 /// 原样），前台还给用户发起查词时在用的程序，查词卡原样放回，结果照常在卡上说。
 /// 不经这里、自己 `bringMainWindowToFront` 的话，Fushi 会一直停在前台。

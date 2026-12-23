@@ -62,10 +62,13 @@ class KaraokeLineLayout {
     required TextPainter? glow,
     required List<(TextPainter, Offset)> subs,
     required List<(double, double)> lineBands,
+    required List<(double, double)> lineHorizontalBounds,
+    required this.bleed,
     required this.feather,
     required this.lineLevel,
   }) : _base = base,
        _lineBands = lineBands,
+       _lineHorizontalBounds = lineHorizontalBounds,
        _active = active,
        _outline = outline,
        _glow = glow,
@@ -91,6 +94,13 @@ class KaraokeLineLayout {
   /// 不越到同一句折出来的另一视觉行上（否则正在唱的字会把上下行的字也染成已唱色）。
   final List<(double, double)> _lineBands;
 
+  /// 主文本每一视觉行的左右字形边界 `(minLeft, maxRight)`，用于行首/行尾音节按
+  /// [bleed] 外放描边与辉光裁剪，而不侵入同一行相邻音节。
+  final List<(double, double)> _lineHorizontalBounds;
+
+  /// 描边与辉光在行边界处需要预留的外扩像素。
+  final double bleed;
+
   /// 羽化边宽度。
   final double feather;
 
@@ -104,6 +114,7 @@ class KaraokeLineLayout {
     required KaraokeResolvedStyle resolved,
     required TextAlign align,
     required bool lineLevel,
+    double liftPx = 0,
   }) {
     debugLayoutCount++;
     final TextScaler scaler = resolved.textScaler;
@@ -149,16 +160,20 @@ class KaraokeLineLayout {
     final bool anyOutline = line.syllables.any(
       (LyricSyllable s) => s.fill == LyricFill.outline,
     );
+    final double outlineWidth = anyOutline
+        ? (fontSize / 22).clamp(1.0, 2.5)
+        : 0.0;
     final TextPainter? outline = anyOutline
         ? painter(
             mainStyle.copyWith(
               foreground: Paint()
                 ..style = PaintingStyle.stroke
-                ..strokeWidth = (fontSize / 22).clamp(1.0, 2.5)
+                ..strokeWidth = outlineWidth
                 ..color = resolved.active,
             ),
           )
         : null;
+    final double glowBlur = resolved.glow ? fontSize * 0.45 : 0.0;
     final TextPainter? glow = resolved.glow
         ? painter(
             mainStyle.copyWith(
@@ -166,34 +181,61 @@ class KaraokeLineLayout {
               shadows: <Shadow>[
                 Shadow(
                   color: resolved.active.withValues(alpha: 0.55),
-                  blurRadius: fontSize * 0.45,
+                  blurRadius: glowBlur,
                 ),
               ],
             ),
           )
         : null;
-    final double textTop = anyRuby ? rubyHeight / 2 : 0;
-    final List<(double, double)> lineBands = karaokeLineBands(
-      base.computeLineMetrics(),
-      textTop: textTop,
-    );
+    final double bleed = math.max(outlineWidth, glowBlur);
 
-    final List<KaraokeSyllableGeometry> geoms = <KaraokeSyllableGeometry>[];
+    // 先按 textTop = 0 测出所有音节框与注音相对位置，再按实测最小 ruby top + liftPx
+    // 确定顶部预留 textTop，确保首行注音连同上浮位移始终 top >= 0 不被裁切。
+    final List<
+      ({
+        int start,
+        int end,
+        List<Rect> rawBoxes,
+        double total,
+        TextPainter? rIn,
+        TextPainter? rAct,
+        double rubyX,
+        double rawRubyTop,
+      })
+    >
+    pending =
+        <
+          ({
+            int start,
+            int end,
+            List<Rect> rawBoxes,
+            double total,
+            TextPainter? rIn,
+            TextPainter? rAct,
+            double rubyX,
+            double rawRubyTop,
+          })
+        >[];
+    double minRubyTop = double.infinity;
     int at = 0;
     for (final LyricSyllable s in line.syllables) {
       final int end = at + s.text.length;
-      final List<Rect> boxes = <Rect>[
+      final List<Rect> rawBoxes = <Rect>[
         for (final TextBox b in base.getBoxesForSelection(
           TextSelection(baseOffset: at, extentOffset: end),
         ))
-          if (b.right > b.left) b.toRect().shift(Offset(0, textTop)),
+          if (b.right > b.left) b.toRect(),
       ];
-      final double total = boxes.fold(0.0, (double w, Rect r) => w + r.width);
+      final double total = rawBoxes.fold(
+        0.0,
+        (double w, Rect r) => w + r.width,
+      );
       TextPainter? rIn;
       TextPainter? rAct;
-      Offset rOff = Offset.zero;
+      double rubyX = 0;
+      double rawRubyTop = 0;
       final String ruby = s.ruby ?? '';
-      if (anyRuby && ruby.isNotEmpty && boxes.isNotEmpty) {
+      if (anyRuby && ruby.isNotEmpty && rawBoxes.isNotEmpty) {
         TextPainter rp(Color c) => TextPainter(
           text: TextSpan(
             text: ruby,
@@ -204,23 +246,71 @@ class KaraokeLineLayout {
         )..layout();
         rIn = rp(resolved.inactive);
         rAct = rp(resolved.active);
-        final Rect first = boxes.first;
-        final double top =
+        final Rect first = rawBoxes.first;
+        rawRubyTop =
             first.top + (first.height - scaledFont * 1.2) / 2 - rIn.height + 1;
-        rOff = Offset(first.center.dx - rIn.width / 2, top);
+        if (rawRubyTop < minRubyTop) minRubyTop = rawRubyTop;
+        final double maxRubyX = math.max(0.0, width - rIn.width);
+        rubyX = (first.center.dx - rIn.width / 2)
+            .clamp(0.0, maxRubyX)
+            .toDouble();
       }
-      geoms.add(
-        KaraokeSyllableGeometry(
-          start: at,
-          end: end,
-          boxes: boxes,
-          totalWidth: total,
-          rubyInactive: rIn,
-          rubyActive: rAct,
-          rubyOffset: rOff,
-        ),
-      );
+      pending.add((
+        start: at,
+        end: end,
+        rawBoxes: rawBoxes,
+        total: total,
+        rIn: rIn,
+        rAct: rAct,
+        rubyX: rubyX,
+        rawRubyTop: rawRubyTop,
+      ));
       at = end;
+    }
+
+    final double safeLift = math.max(0.0, liftPx);
+    final double textTop = anyRuby
+        ? math.max(
+            rubyHeight / 2 + safeLift,
+            minRubyTop.isFinite ? math.max(0.0, safeLift - minRubyTop) : 0.0,
+          )
+        : 0.0;
+    final List<(double, double)> lineBands = karaokeLineBands(
+      base.computeLineMetrics(),
+      textTop: textTop,
+    );
+    final List<KaraokeSyllableGeometry> geoms = <KaraokeSyllableGeometry>[
+      for (final item in pending)
+        KaraokeSyllableGeometry(
+          start: item.start,
+          end: item.end,
+          boxes: <Rect>[
+            for (final Rect r in item.rawBoxes) r.shift(Offset(0, textTop)),
+          ],
+          totalWidth: item.total,
+          rubyInactive: item.rIn,
+          rubyActive: item.rAct,
+          rubyOffset: item.rIn == null
+              ? Offset.zero
+              : Offset(item.rubyX, item.rawRubyTop + textTop),
+        ),
+    ];
+
+    final List<(double, double)> lineHorizontalBounds = <(double, double)>[
+      for (int i = 0; i < lineBands.length; i++)
+        (double.infinity, double.negativeInfinity),
+    ];
+    for (final KaraokeSyllableGeometry g in geoms) {
+      for (final Rect box in g.boxes) {
+        final int bandIdx = _bandIndexOf(lineBands, box);
+        if (bandIdx >= 0 && bandIdx < lineHorizontalBounds.length) {
+          final (double lo, double hi) = lineHorizontalBounds[bandIdx];
+          lineHorizontalBounds[bandIdx] = (
+            math.min(lo, box.left),
+            math.max(hi, box.right),
+          );
+        }
+      }
     }
 
     double y = textTop + base.height;
@@ -255,6 +345,8 @@ class KaraokeLineLayout {
       glow: glow,
       subs: subs,
       lineBands: lineBands,
+      lineHorizontalBounds: lineHorizontalBounds,
+      bleed: bleed,
       feather: scaledFont * 0.6,
       lineLevel: lineLevel,
     );
@@ -319,6 +411,14 @@ class KaraokeLineLayout {
   Path _donePath = Path();
   Path _futurePath = Path();
 
+  static int _bandIndexOf(List<(double, double)> bands, Rect box) {
+    final double y = box.center.dy;
+    for (int i = 0; i < bands.length; i++) {
+      if (y < bands[i].$2) return i;
+    }
+    return bands.isEmpty ? -1 : bands.length - 1;
+  }
+
   void _ensurePaths(int doneUpTo, int futureFrom) {
     if (doneUpTo == _cachedDone && futureFrom == _cachedPending) return;
     _cachedDone = doneUpTo;
@@ -328,9 +428,9 @@ class KaraokeLineLayout {
     for (int i = 0; i < syllables.length; i++) {
       for (final Rect r in syllables[i].boxes) {
         if (i < doneUpTo) {
-          done.addRect(_glyphClip(r));
+          done.addRect(_paintBoxClip(r));
         } else if (i >= futureFrom) {
-          future.addRect(_glyphClip(r));
+          future.addRect(_paintBoxClip(r));
         }
       }
     }
@@ -340,17 +440,12 @@ class KaraokeLineLayout {
 
   /// [box] 所在视觉行的纵向带。
   (double, double) _bandOf(Rect box) {
-    final double y = box.center.dy;
-    for (final (double top, double bottom) in _lineBands) {
-      if (y < bottom) return (top, bottom);
-    }
-    return _lineBands.isEmpty
-        ? (double.negativeInfinity, double.infinity)
-        : _lineBands.last;
+    final int i = _bandIndexOf(_lineBands, box);
+    return i < 0 ? (double.negativeInfinity, double.infinity) : _lineBands[i];
   }
 
   /// 字形框上下各放出一点，容纳超出 tight 框的笔画，但不越出本视觉行的带（折行时不碰
-  /// 上下行的字）；左右不放（相邻音节共边，放了会叠画）。
+  /// 上下行的字）；左右不放（命中测试与相邻音节不叠）。
   Rect _glyphClip(Rect r) {
     final (double top, double bottom) = _bandOf(r);
     return Rect.fromLTRB(
@@ -361,18 +456,41 @@ class KaraokeLineLayout {
     );
   }
 
-  /// 测试用：音节字形框 [box] 实际参与绘制的裁剪区（含辉光的纵向外扩）。
+  /// 绘制用裁剪框：在 [_glyphClip] 基础上，对视觉行首/行尾的外侧边界按 [bleed]
+  /// 外扩，防止描边、斜体探出与辉光在行边界被切平。
+  Rect _paintBoxClip(Rect r) {
+    final Rect base = _glyphClip(r);
+    if (bleed <= 0) return base;
+    final int idx = _bandIndexOf(_lineBands, r);
+    if (idx < 0 || idx >= _lineHorizontalBounds.length) return base;
+    final (double minLeft, double maxRight) = _lineHorizontalBounds[idx];
+    final bool atStart = r.left <= minLeft + 0.5;
+    final bool atEnd = r.right >= maxRight - 0.5;
+    if (!atStart && !atEnd) return base;
+    return Rect.fromLTRB(
+      atStart ? base.left - bleed : base.left,
+      base.top,
+      atEnd ? base.right + bleed : base.right,
+      base.bottom,
+    );
+  }
+
+  /// 测试用：音节字形框 [box] 实际参与绘制的裁剪区（含辉光的纵向与外扩边界）。
   @visibleForTesting
   Rect debugPaintClipOf(Rect box) => _glowClip(box, box.width);
 
-  /// 辉光裁剪：横向只到已擦过的宽度，纵向给阴影留一个字高，但同样不越出本视觉行的带。
+  /// 辉光裁剪：只在进度前沿裁断，非前沿一侧外放 [bleed]；纵向给阴影留一个字高，
+  /// 但同样不越出本视觉行的带。
   Rect _glowClip(Rect box, double fillW) {
     final (double top, double bottom) = _bandOf(box);
-    final Rect clip = _glyphClip(box);
+    final Rect clip = _paintBoxClip(box);
+    final double right = fillW >= box.width
+        ? clip.right + bleed
+        : box.left + fillW;
     return Rect.fromLTRB(
-      box.left,
+      clip.left - bleed,
       math.max(clip.top - box.height, top),
-      box.left + fillW,
+      right,
       math.min(clip.bottom + box.height, bottom),
     );
   }
@@ -443,8 +561,8 @@ class KaraokeLineLayout {
       final KaraokeSyllableGeometry g = syllables[i];
       final LyricSyllable s = syl[i];
       final double p = karaokeSyllableProgress(s, timeMs);
+      double lift = 0;
       if (i >= doneUpTo && i < futureFrom) {
-        double lift = 0;
         double scale = 1;
         if (motion) {
           if (p > 0 && p < 1) {
@@ -466,27 +584,25 @@ class KaraokeLineLayout {
           glow: motion && p > 0 && p < 1,
         );
       }
-      // 注音跟着本音节的进度擦色。
+      // 注音跟着本音节的进度擦色，并与活跃音节同步上浮。
       final TextPainter? rIn = g.rubyInactive;
       final TextPainter? rAct = g.rubyActive;
       if (rIn != null && rAct != null) {
+        final Offset rubyPos = lift == 0
+            ? g.rubyOffset
+            : g.rubyOffset.translate(0, -lift);
         if (p <= 0) {
-          rIn.paint(canvas, g.rubyOffset);
+          rIn.paint(canvas, rubyPos);
         } else if (p >= 1) {
-          rAct.paint(canvas, g.rubyOffset);
+          rAct.paint(canvas, rubyPos);
         } else {
-          rIn.paint(canvas, g.rubyOffset);
+          rIn.paint(canvas, rubyPos);
           canvas
             ..save()
             ..clipRect(
-              Rect.fromLTWH(
-                g.rubyOffset.dx,
-                g.rubyOffset.dy,
-                rIn.width * p,
-                rIn.height,
-              ),
+              Rect.fromLTWH(rubyPos.dx, rubyPos.dy, rIn.width * p, rIn.height),
             );
-          rAct.paint(canvas, g.rubyOffset);
+          rAct.paint(canvas, rubyPos);
           canvas.restore();
         }
       }
@@ -536,18 +652,17 @@ class KaraokeLineLayout {
     double remaining = g.totalWidth * p;
     final Rect bounds = g.bounds;
     for (final Rect box in g.boxes) {
-      final Rect clip = _glyphClip(box);
+      final Rect clip = _paintBoxClip(box);
       final (double bandTop, double bandBottom) = _bandOf(box);
-      final Rect outer = clip
-          .shift(Offset(0, -lift))
-          .inflate(scale > 1 ? box.height * 0.1 : 0);
+      final double scalePad = scale > 1 ? box.height * 0.1 : 0;
+      final Rect outer = clip.shift(Offset(0, -lift)).inflate(scalePad);
       canvas.save();
-      // 呼吸放大只往左右多给，纵向仍不出本视觉行的带（随上浮一起上移）。
+      // 呼吸放大与描边/辉光外扩只往左右放，纵向仍不出本视觉行的带（随上浮一起上移）。
       canvas.clipRect(
         Rect.fromLTRB(
-          outer.left,
+          outer.left - bleed,
           math.max(outer.top, bandTop - lift),
-          outer.right,
+          outer.right + bleed,
           math.min(outer.bottom, bandBottom - lift),
         ),
       );
@@ -574,51 +689,57 @@ class KaraokeLineLayout {
             _active.paint(canvas, textOrigin);
             _outline?.paint(canvas, textOrigin);
           case LyricFill.sweep:
-            final double edge = box.left + fillW;
-            final double f = fillW >= box.width ? 0 : feather;
-            final Rect hard = Rect.fromLTRB(
-              box.left,
-              clip.top,
-              edge - f / 2,
-              clip.bottom,
-            );
-            if (hard.width > 0) {
-              canvas
-                ..save()
-                ..clipRect(hard);
+            if (fillW >= box.width) {
               _active.paint(canvas, textOrigin);
-              canvas.restore();
-            }
-            if (f > 0) {
-              final Rect soft = Rect.fromLTRB(
-                (edge - f / 2).clamp(box.left, box.right),
+            } else {
+              final double cutX = box.left + fillW;
+              final double f = feather;
+              final Rect hard = Rect.fromLTRB(
+                clip.left,
                 clip.top,
-                (edge + f / 2).clamp(box.left, box.right),
+                cutX - f / 2,
                 clip.bottom,
               );
-              if (soft.width > 0) {
-                canvas.saveLayer(soft, Paint());
-                canvas.clipRect(soft);
+              if (hard.width > 0) {
+                canvas
+                  ..save()
+                  ..clipRect(hard);
                 _active.paint(canvas, textOrigin);
-                _featherPaint.shader = ui.Gradient.linear(
-                  Offset(edge - f / 2, 0),
-                  Offset(edge + f / 2, 0),
-                  const <Color>[Color(0xFFFFFFFF), Color(0x00FFFFFF)],
-                );
-                canvas.drawRect(soft, _featherPaint);
                 canvas.restore();
+              }
+              if (f > 0) {
+                final Rect soft = Rect.fromLTRB(
+                  (cutX - f / 2).clamp(clip.left, clip.right),
+                  clip.top,
+                  (cutX + f / 2).clamp(clip.left, clip.right),
+                  clip.bottom,
+                );
+                if (soft.width > 0) {
+                  canvas.saveLayer(soft, Paint());
+                  canvas.clipRect(soft);
+                  _active.paint(canvas, textOrigin);
+                  _featherPaint.shader = ui.Gradient.linear(
+                    Offset(cutX - f / 2, 0),
+                    Offset(cutX + f / 2, 0),
+                    const <Color>[Color(0xFFFFFFFF), Color(0x00FFFFFF)],
+                  );
+                  canvas.drawRect(soft, _featherPaint);
+                  canvas.restore();
+                }
               }
             }
         }
       }
+      canvas.restore();
       final TextPainter? glowPainter = _glow;
       if (glow && glowPainter != null && fillW > 0) {
-        canvas.clipRect(_glowClip(box, fillW));
+        canvas
+          ..save()
+          ..clipRect(_glowClip(box, fillW));
         glowPainter.paint(canvas, textOrigin);
+        canvas.restore();
       }
-      canvas
-        ..restore()
-        ..restore();
+      canvas.restore();
     }
   }
 

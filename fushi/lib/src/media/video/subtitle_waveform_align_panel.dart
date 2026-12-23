@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -520,8 +521,46 @@ class _SubtitleWaveformZoomViewState extends State<SubtitleWaveformZoomView>
   /// 就把它重新居中。留边距而非每句都居中，避免播放中把用户的手动平移反复拽回。
   static const double _playheadFollowMarginPx = 96.0;
 
-  /// 字幕列表固定行高（逻辑像素）：给定 itemExtent 让虚拟化与自动滚动定位都是 O(1)。
-  static const double _listItemExtent = 54.0;
+  /// 字幕列表最小行高（逻辑像素，实际行高随 textScaler 放宽，见 [_listItemExtentFor]）。
+  static const double _minListItemExtent = 54.0;
+
+  /// 最近一次 build 算出的字幕列表行高，供自动滚动居中对齐同源复用。
+  double _currentListItemExtent = _minListItemExtent;
+
+  double _listItemExtentFor(BuildContext context) {
+    final TextScaler scaler = MediaQuery.textScalerOf(context);
+    final TextStyle? body = Theme.of(context).textTheme.bodyMedium;
+    final double bodyFontSize = body?.fontSize ?? 14.0;
+    final double bodyLineHeight = scaler.scale(bodyFontSize) * 1.25;
+    final double tsFontSize = context.fushiType.labelSmall.fontSize ?? 11.0;
+    final double tsLineHeight = scaler.scale(tsFontSize) * 1.3;
+    final double content = math.max(
+      bodyLineHeight * 2,
+      math.max(tsLineHeight, 24.0),
+    );
+    return math.max(_minListItemExtent, (content + 14.0).ceilToDouble());
+  }
+
+  double _timestampColumnWidthFor(BuildContext context, List<AudioCue> cues) {
+    final TextScaler scaler = MediaQuery.textScalerOf(context);
+    final TextStyle style = context.fushiType.labelSmall.tabular;
+    int maxStartMs = 0;
+    for (final int i in _displayCueIndices) {
+      if (cues[i].startMs > maxStartMs) maxStartMs = cues[i].startMs;
+    }
+    final String sample = maxStartMs >= 3600 * 1000
+        ? _formatTime(maxStartMs)
+        : '00:00.00';
+    final TextPainter painter = TextPainter(
+      text: TextSpan(text: sample, style: style),
+      textDirection: Directionality.of(context),
+      textScaler: scaler,
+      maxLines: 1,
+    )..layout();
+    final double width = painter.width;
+    painter.dispose();
+    return math.max(52.0, (width + 4.0).ceilToDouble());
+  }
 
   /// 字幕列表可视区高度（逻辑像素）。
   static const double _cueListHeight = 240.0;
@@ -699,7 +738,9 @@ class _SubtitleWaveformZoomViewState extends State<SubtitleWaveformZoomView>
     final int? row = _origToDisplayRow[cueIndex];
     if (row == null || !_listController.hasClients) return;
     final double target =
-        (row * _listItemExtent - _cueListHeight / 2 + _listItemExtent / 2)
+        (row * _currentListItemExtent -
+                _cueListHeight / 2 +
+                _currentListItemExtent / 2)
             .clamp(0.0, _listController.position.maxScrollExtent);
     if (!animate) {
       _listController.jumpTo(target);
@@ -1475,11 +1516,17 @@ class _SubtitleWaveformZoomViewState extends State<SubtitleWaveformZoomView>
             valueListenable: _livePositionMs,
             builder: (BuildContext _, int posMs, __) {
               final int activeIdx = _currentCueIndex(posMs);
+              final double itemExtent = _listItemExtentFor(context);
+              _currentListItemExtent = itemExtent;
+              final double timestampWidth = _timestampColumnWidthFor(
+                context,
+                cues,
+              );
               return FushiScrollbar(
                 controller: _listController,
                 child: ListView.builder(
                   controller: _listController,
-                  itemExtent: _listItemExtent,
+                  itemExtent: itemExtent,
                   itemCount: _displayCueIndices.length,
                   itemBuilder: (BuildContext _, int row) {
                     final int i = _displayCueIndices[row];
@@ -1517,10 +1564,14 @@ class _SubtitleWaveformZoomViewState extends State<SubtitleWaveformZoomView>
                                         : cs.onSurfaceVariant,
                                   ),
                                 ),
-                              SizedBox(
-                                width: 52,
+                              ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  minWidth: timestampWidth,
+                                ),
                                 child: Text(
                                   _formatTime(cue.startMs),
+                                  maxLines: 1,
+                                  softWrap: false,
                                   style: context.fushiType.labelSmall.tabular
                                       .copyWith(
                                         color: active

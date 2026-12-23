@@ -28,6 +28,7 @@ abstract final class PlaybackPlaySites {
       '$_video.replayCurrentCueThenPause';
   static const String videoReplayCue = '$_video.replayCue';
   static const String videoPlayRange = '$_video.playRangeMs';
+  static const String videoPreviewRange = '$_video.previewRangeMs';
   static const String videoPlayFromCue = '$_video.playFromCue';
   static const String videoPlayFromPreviousCue = '$_video.playFromPreviousCue';
   static const String audiobookPlay = '$_audiobook.play';
@@ -126,6 +127,7 @@ abstract final class PlaybackPlaySites {
     videoReplayCueThenPause,
     videoReplayCue,
     videoPlayRange,
+    videoPreviewRange,
     videoPlayFromCue,
     videoPlayFromPreviousCue,
     audiobookPlay,
@@ -213,6 +215,7 @@ abstract final class PlaybackPlaySites {
       videoReplayCueThenPause: <String>[_videoImpl],
       videoReplayCue: <String>[_videoImpl],
       videoPlayRange: <String>[_videoImpl],
+      videoPreviewRange: <String>[_videoImpl],
       videoPlayFromCue: <String>[_videoImpl],
       videoPlayFromPreviousCue: <String>[_videoImpl],
       mediaKitPlay: <String>[_videoImpl],
@@ -966,7 +969,13 @@ abstract final class PlaybackPlaySites {
         'fushi/lib/src/pages/implementations/video_fushi/lookup_mining.part.dart',
         videoPlayRange,
         1,
-        '制卡区间试听（用户点）',
+        '制卡区间重播（用户点，没有高级制卡会话时）',
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/video_fushi/lookup_mining.part.dart',
+        videoPreviewRange,
+        1,
+        '高级制卡区间试听（用户点；观看位置与播放状态由 PlaybackHoldReason.dialog 归还）',
       ),
       Allowance(
         'fushi/lib/src/pages/implementations/video_fushi/mini_window.part.dart',

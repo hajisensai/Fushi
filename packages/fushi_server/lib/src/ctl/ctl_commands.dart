@@ -528,9 +528,18 @@ Future<ExitCode> _upload(
         );
       }
     } on AdminApiException catch (ex) {
+      // 连不上 / 鉴权失败 / 暂不可用是整条命令断在这里，保留原因码（脚本据此重新登录或稍后
+      // 重试，已传的在 uploaded 里）；只有服务端拒了这一个文件才按部分成功算。
+      final ExitCode reason = CliOutcome.exitCodeFor(ex);
       return io.fail(
-        CliOutcome.exitCodeFor(ex),
+        reason == kExitFailure
+            ? batchExitCode(
+                done: results.length,
+                failed: files.length - results.length,
+              )
+            : reason,
         tr('\n$rel 上传失败: $ex', '\n$rel upload failed: $ex'),
+        extra: <String, Object?>{if (results.isNotEmpty) 'uploaded': results},
       );
     }
   }

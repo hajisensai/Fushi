@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart' show sha256;
 import 'package:fushi_compute/fushi_compute.dart' show FushiComputeCrypto;
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:fushi_engine/leaderboard/leaderboard_identity.dart';
+import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart'
     show nativeDeflatedArchiveFile;
 import 'package:path/path.dart' as p;
@@ -88,12 +89,8 @@ Future<LeaderboardIdentity> _loadOrCreateKey(
 }
 
 Uint8List _zipDirectory(String directory) {
-  final List<File> files =
-      Directory(directory)
-          .listSync(recursive: true, followLinks: false)
-          .whereType<File>()
-          .toList()
-        ..sort((File a, File b) => a.path.compareTo(b.path));
+  final List<File> files = listTreeSync(directory).whereType<File>().toList()
+    ..sort((File a, File b) => a.path.compareTo(b.path));
   final Archive archive = Archive();
   for (final File file in files) {
     // zip 里的路径一律正斜杠。

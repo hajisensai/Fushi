@@ -7,6 +7,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/system_tts.dart';
 import 'package:fushi/src/utils/misc/system_tts_voices.dart';
 import 'package:fushi/src/utils/misc/windows_speech_worker.dart';
+import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_engine/tts/tts_audio_probe.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi_engine/utils/process/system_command.dart';
@@ -392,8 +393,7 @@ bool isKanaOnlyText(String text) {
 
 List<String> _listHtsVoices(String dir) {
   try {
-    return Directory(dir)
-        .listSync(recursive: true, followLinks: false)
+    return listTreeSync(dir)
         .whereType<File>()
         .map((File f) => f.path)
         .where((String path) => path.endsWith('.htsvoice'))

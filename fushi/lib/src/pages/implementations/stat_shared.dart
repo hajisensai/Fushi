@@ -27,7 +27,6 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
-import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi_engine/stats/study_goal_language.dart';
@@ -35,7 +34,11 @@ import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 // 时长 / 词数外显挪到统计层（统计层不 import 本 UI 文件），这里原样转出。
 export 'package:fushi/src/stats/stat_format.dart'
-    show formatStatHeatmapDay, formatStatTime, formatStatWords;
+    show
+        formatStatHeatmapDay,
+        formatStatSessionRange,
+        formatStatTime,
+        formatStatWords;
 export 'package:fushi/src/pages/implementations/activity_feed.dart'
     show formatActivityRelativeTime;
 
@@ -433,7 +436,14 @@ class StatSummaryLine {
 /// 每日目标卡进入、刷新砍掉——切 tab / 回到页面本来就会重聚合）。
 @immutable
 class StatTabSettings {
-  const StatTabSettings({required this.onClearAll, this.enabled = true});
+  const StatTabSettings({
+    required this.onAddEntry,
+    required this.onClearAll,
+    this.enabled = true,
+  });
+
+  /// 「补记学习」（[StatAddEntryButton]）：打开 `addManualStudyEntry`，写完重聚合。
+  final VoidCallback onAddEntry;
 
   /// 「清空统计」：清本 tab 那一域（总览 = 三域一起）。确认弹窗由回调自己弹。
   final VoidCallback onClearAll;
@@ -494,7 +504,23 @@ class StatSettingsButton extends ConsumerWidget {
   }
 }
 
-/// 范围条行尾的两颗按钮：「明细」+ 统计设置（[StatSettingsButton]）。
+/// 「补记学习」入口（反馈 9NDvo0LHas）：手动加一条学习记录。
+class StatAddEntryButton extends StatelessWidget {
+  const StatAddEntryButton({required this.settings, super.key});
+
+  final StatTabSettings settings;
+
+  @override
+  Widget build(BuildContext context) => FushiIconButton(
+    key: const ValueKey<String>('stat-add-entry-button'),
+    icon: FushiIcons.add,
+    tooltip: t.stat_manual_entry_add,
+    onTap: settings.onAddEntry,
+  );
+}
+
+/// 范围条行尾的三颗按钮：「补记学习」（[StatAddEntryButton]）+「明细」+ 统计设置
+/// （[StatSettingsButton]）。
 ///
 /// 「明细」打开时段明细 sheet（`showStatPeriodDetailSheet`：来源分节 → 合集分组
 /// → 按作品时长倒序），时段 = 范围条当前所选区间（日 / 自然周 / 月 / 年 / 全部 /
@@ -518,6 +544,7 @@ class StatRangeActions extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
+        StatAddEntryButton(settings: settings),
         FushiIconButton(
           key: const ValueKey<String>('stat-range-detail-button'),
           icon: FushiIcons.toc,
@@ -530,10 +557,17 @@ class StatRangeActions extends StatelessWidget {
   }
 }
 
-/// 空数据态顶部的统计设置行（范围条不出现时，重置时刻 / 清空仍要够得着）。
+/// 空数据态顶部的补记 + 统计设置行（范围条不出现时，补记 / 重置时刻 / 清空仍要够得着；
+/// 只在线下学习的人第一条记录就是从这里补的）。
 Widget buildStatSettingsHeader(StatTabSettings settings) => Align(
   alignment: AlignmentDirectional.centerEnd,
-  child: StatSettingsButton(settings: settings),
+  child: Row(
+    mainAxisSize: MainAxisSize.min,
+    children: <Widget>[
+      StatAddEntryButton(settings: settings),
+      StatSettingsButton(settings: settings),
+    ],
+  ),
 );
 
 /// 统计页滚动内容的收尾留白：原有的两倍卡片间距 + 底部安全区（BUG-2440）。
@@ -578,6 +612,7 @@ Widget buildStatDailyDurationChartSection(
         builder: (BuildContext context, double progress) => CustomPaint(
           size: Size.infinite,
           painter: StatBarChartPainter(
+            textScaler: MediaQuery.textScalerOf(context),
             data: daily,
             barColor: chartColors.series,
             barRadius: tokens.radii.chipCorner,
@@ -835,15 +870,6 @@ Map<String, int> aggregateStatFavoritesByTitle(List<FavoriteWordRow> rows) {
     out[r.title] = (out[r.title] ?? 0) + 1;
   }
   return out;
-}
-
-/// 一次会话的时间范围文案：`2026-07-24 21:03 → 22:41`（游戏详情页会话列表与统计页
-/// 会话流同一口径）。委托 [FushiTimeFormat]（起点 = dateHourMinute，终点 = hourMinute）。
-String formatStatSessionRange(int startMs, int endMs) {
-  final DateTime start = DateTime.fromMillisecondsSinceEpoch(startMs);
-  final DateTime end = DateTime.fromMillisecondsSinceEpoch(endMs);
-  return '${FushiTimeFormat.dateHourMinute(start)} → '
-      '${FushiTimeFormat.hourMinute(end)}';
 }
 
 /// 目标单位的外显文案（输入框后缀 / 小组件单位）。
@@ -1130,6 +1156,7 @@ Widget _buildStatHourlyChartSection(
           child: CustomPaint(
             size: Size.infinite,
             painter: StatHourlyChartPainter(
+              textScaler: MediaQuery.textScalerOf(context),
               bands: bands,
               barRadius: tokens.radii.chipCorner,
               labelColor: colorScheme.onSurfaceVariant,

@@ -52,6 +52,7 @@ import 'package:fushi/src/anki/anki_view_model.dart'
 import 'package:fushi/src/anki/lapis_template_service.dart';
 import 'package:fushi/src/leaderboard/leaderboard_paired_login.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
+import 'package:fushi/src/startup/user_exit_gate.dart';
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/external_provider.dart';
@@ -116,6 +117,7 @@ import 'package:fushi/src/media/video/web_video_bridge.dart'
     show shouldOpenInWebVideoPlayer;
 import 'package:fushi/src/media/video/video_player_controller.dart'
     show VideoPlayerController;
+import 'package:fushi/src/mining/queued_mine_count_provider.dart';
 import 'package:fushi/src/mining/web_mine_background.dart';
 import 'package:fushi/src/mining/web_mine_queue_store.dart';
 import 'package:fushi/src/pages/implementations/web_video_fushi_page.dart'
@@ -333,13 +335,22 @@ HomeTab homeTabForVisualIndex({
 /// 单个 [HomeTab] 的导航项（图标 + 标签）。顶层函数，供 HomePage 的 rail/底栏与 macOS
 /// 根侧栏共用，保证三处标签/图标一致。MD3 侧栏另读 [AdaptiveNavItem.railShape]
 /// （各模块的专属形状）与 [peek]（悬停速览卡，只有 HomePage 的 rail 传）。
-AdaptiveNavItem homeNavItemFor(HomeTab tab, {AdaptiveNavPeek? peek}) {
+/// [queuedMines] 是全部视频还排着队的卡片张数，画成「视频」入口的数字角标。
+AdaptiveNavItem homeNavItemFor(
+  HomeTab tab, {
+  AdaptiveNavPeek? peek,
+  int queuedMines = 0,
+}) {
   final AdaptiveNavItem base = _homeNavItemBase(tab);
   return AdaptiveNavItem(
     icon: base.icon,
     selectedIcon: base.selectedIcon,
     label: base.label,
     experimentalBadge: base.experimentalBadge,
+    badgeCount: tab == HomeTab.video ? queuedMines : 0,
+    badgeLabel: tab == HomeTab.video && queuedMines > 0
+        ? t.video_mine_queue_nav_badge(n: queuedMines)
+        : null,
     railShape: homeNavRailShapeFor(tab),
     peek: peek,
   );
@@ -1639,6 +1650,8 @@ class _HomePageState extends BasePageState<HomePage>
       return const SizedBox.shrink();
     }
 
+    _queuedMines = queuedMineCountOf(ref, appModel.database);
+
     final Widget home = HomeSyncExitScope(
       isSettingsTab: () => _visibleTab == HomeTab.settings,
       child: Actions(
@@ -1997,10 +2010,14 @@ class _HomePageState extends BasePageState<HomePage>
         redesign: shellRedesignActive(context),
       );
 
+  /// 全部视频里还排着队的卡片张数（[build] 每次读 [queuedMineCountOf]）。
+  int _queuedMines = 0;
+
   /// 单个 [HomeTab] 的导航项（图标 + 标签）。底栏/侧栏/macOS 根侧栏共用同一顶层
   /// [homeNavItemFor]，保证三处标签/选中图标一致。
   AdaptiveNavItem _navItemFor(HomeTab tab) => homeNavItemFor(
     tab,
+    queuedMines: _queuedMines,
     peek: homeNavPeekFor(
       tab,
       ref: ref,
@@ -4664,7 +4681,7 @@ class HomeSyncExitScope extends StatelessWidget {
               onExit: () => Navigator.pop(ctx, true),
             ),
           );
-          if (confirmed == true) {
+          if (confirmed == true && await UserExitGate.confirmExit()) {
             SystemNavigator.pop();
           }
         },

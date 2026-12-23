@@ -5,6 +5,7 @@ import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:fushi_core/scratch_root.dart' show createScratchTemp;
 import 'package:fushi_core/sha256_digest.dart';
+import 'package:fushi_core/storage/long_path_tree.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -180,10 +181,7 @@ final RegExp kGalgameHelperStalePattern = RegExp(r'\.stale\d*$');
 /// best-effort：仍被占用的留给下轮。
 void galgameHelperSweepStaleFiles(Directory dir) {
   if (!dir.existsSync()) return;
-  for (final FileSystemEntity entity in dir.listSync(
-    recursive: true,
-    followLinks: false,
-  )) {
+  for (final FileSystemEntity entity in listTreeSync(dir.path)) {
     if (entity is File &&
         kGalgameHelperStalePattern.hasMatch(p.basename(entity.path))) {
       try {
@@ -242,10 +240,9 @@ Future<void> galgameHelperSwapInstall({
   await target.create(recursive: true);
   final String stagingRoot = p.normalize(staging.absolute.path);
   final String targetRoot = p.normalize(target.absolute.path);
-  final List<File> newFiles = staging
-      .listSync(recursive: true, followLinks: false)
-      .whereType<File>()
-      .toList();
+  final List<File> newFiles = listTreeSync(
+    staging.path,
+  ).whereType<File>().toList();
   newFiles.sort((File a, File b) => a.path.compareTo(b.path));
   final List<_GalgameHelperSwapOp> done = <_GalgameHelperSwapOp>[];
   try {
@@ -374,8 +371,7 @@ class GalgameHelperInstaller {
     if (!dir.existsSync()) {
       return galgameHelperRequiredFiles(arch);
     }
-    final Iterable<String> present = dir
-        .listSync(recursive: true, followLinks: false)
+    final Iterable<String> present = listTreeSync(dir.path)
         .whereType<File>()
         .map(
           (File file) =>

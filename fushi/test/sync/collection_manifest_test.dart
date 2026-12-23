@@ -387,4 +387,37 @@ void main() {
     );
     expect(entry.toJson().containsKey('tagNames'), isFalse);
   });
+
+  test('作品默认内容语言：没设过不写 key；清除只写戳；没有戳的值不认', () {
+    const CollectionManifestEntry bare = CollectionManifestEntry(
+      name: 'S',
+      collectionType: 'playlist',
+    );
+    expect(bare.toJson().keys, isNot(contains('contentLanguage')));
+    expect(bare.toJson().keys, isNot(contains('contentLanguageUpdatedAt')));
+    const CollectionManifestEntry cleared = CollectionManifestEntry(
+      name: 'S',
+      collectionType: 'playlist',
+      contentLanguageUpdatedAt: 7,
+    );
+    expect(cleared.toJson().keys, isNot(contains('contentLanguage')));
+    expect(cleared.toJson()['contentLanguageUpdatedAt'], 7);
+    final CollectionManifestEntry back = CollectionManifestEntry.fromJson(
+      const CollectionManifestEntry(
+        name: 'S',
+        collectionType: 'playlist',
+        contentLanguage: 'ja',
+        contentLanguageUpdatedAt: 9,
+      ).toJson(),
+    );
+    expect(back.contentLanguage, 'ja');
+    expect(back.contentLanguageUpdatedAt, 9);
+    expect(
+      CollectionManifestEntry.fromJson(<String, dynamic>{
+        ...bare.toJson(),
+        'contentLanguage': 'ja',
+      }).contentLanguage,
+      isNull,
+    );
+  });
 }

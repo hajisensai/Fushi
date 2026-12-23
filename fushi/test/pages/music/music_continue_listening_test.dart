@@ -22,6 +22,7 @@ import 'package:fushi/src/models/theme_notifier.dart';
 
 import '../../helpers/test_music_host.dart';
 import '../../helpers/popup_mining_target_overrides.dart';
+import '../../helpers/pump_real_until.dart';
 import '../../helpers/test_platform_services.dart';
 import '../../helpers/shortcut_scope.dart';
 
@@ -209,14 +210,24 @@ Future<({MusicPlayerEngine engine, _Backend backend})> _pumpLibrary(
   return (engine: app.musicHost.musicSession.engine, backend: backend);
 }
 
-/// 让真 IO（数据库、播放页读歌词）落地，再推几帧走完转场。
-Future<void> _settle(WidgetTester tester) async {
-  for (int i = 0; i < 5; i++) {
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+/// 等点按的结果到位：起播、读歌词是真 IO，交替放真实时间与推帧，只看 [done] 这个状态。
+Future<void> _until(WidgetTester tester, bool Function() done, String what) =>
+    pumpRealUntil(
+      tester,
+      done,
+      what: what,
+      pumpStep: const Duration(milliseconds: 20),
     );
-    await tester.pump(const Duration(milliseconds: 100));
-  }
+
+/// 拆掉页面，等会话把播放事件写完（真 IO）再收尾。
+Future<void> _leave(WidgetTester tester) async {
+  final MusicSession session = ProviderScope.containerOf(
+    tester.element(find.byType(MusicLibraryPage, skipOffstage: false)),
+    listen: false,
+  ).read(musicHostProvider).musicSession;
+  await tester.pumpWidget(const SizedBox.shrink());
+  await tester.runAsync(() => session.playEventWorkIdle);
+  await tester.pump(const Duration(milliseconds: 500));
 }
 
 final Finder _hero = find.byKey(const ValueKey<String>('music-continue-hero'));
@@ -231,7 +242,13 @@ void main() {
     expect(_hero, findsOneWidget);
 
     await tester.tap(_hero);
-    await _settle(tester);
+    await _until(
+      tester,
+      () =>
+          find.byType(MusicLyricsPage).evaluate().isNotEmpty &&
+          backend.opened.isNotEmpty,
+      '进播放页并起播',
+    );
     expect(find.byType(MusicLyricsPage), findsOneWidget, reason: '点卡进播放页');
     expect(backend.opened, <String>['t2']);
     expect(engine.current?.trackUid, 't2');
@@ -240,8 +257,7 @@ void main() {
       't2',
     ]);
 
-    await tester.pumpWidget(const SizedBox.shrink());
-    await _settle(tester);
+    await _leave(tester);
   });
 
   testWidgets('「继续收听」主卡：当前曲已是这首时不重建队列、暂停着就接着放，并进播放页（BUG-5259）', (
@@ -269,7 +285,13 @@ void main() {
     ];
 
     await tester.tap(_hero);
-    await _settle(tester);
+    await _until(
+      tester,
+      () =>
+          find.byType(MusicLyricsPage).evaluate().isNotEmpty &&
+          engine.isPlaying,
+      '进播放页并接着放',
+    );
     expect(find.byType(MusicLyricsPage), findsOneWidget, reason: '点卡进播放页');
     expect(backend.opened, <String>['t2'], reason: '没有再整队打开、从头重放');
     expect(engine.shuffled, isTrue, reason: '原队列原样保留');
@@ -280,8 +302,38 @@ void main() {
     expect(backend.plays, 1, reason: '暂停着就接着放');
     expect(engine.isPlaying, isTrue);
 
-    await tester.pumpWidget(const SizedBox.shrink());
-    await _settle(tester);
+    await _leave(tester);
+  });
+
+  testWidgets('点歌曲：默认只在播放条里放；开了「点播放直接进播放页」就打开播放页（反馈 OS0rqfT2Yf）', (
+    WidgetTester tester,
+  ) async {
+    final (:MusicPlayerEngine engine, backend: _) = await _pumpLibrary(tester);
+    final PreferencesRepository prefs = ProviderScope.containerOf(
+      tester.element(find.byType(MusicLibraryPage)),
+      listen: false,
+    ).read(appProvider).prefsRepo;
+    expect(prefs.musicPlayOpensPlayer, isFalse, reason: '默认保持现状');
+    await tester.tap(find.text(t.music_section_songs).first);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Song t1'));
+    await _until(tester, () => engine.current?.trackUid == 't1', '起播点的那首');
+    expect(engine.current?.trackUid, 't1');
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(MusicLyricsPage), findsNothing);
+
+    await tester.runAsync(() => prefs.setMusicPlayOpensPlayer(true));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(find.text('Song t1').first);
+    await _until(
+      tester,
+      () => find.byType(MusicLyricsPage).evaluate().isNotEmpty,
+      '打开播放页',
+    );
+    expect(find.byType(MusicLyricsPage), findsOneWidget);
+
+    await _leave(tester);
   });
 
   testWidgets('「继续收听」在曲库各分区是列表首块、随内容一起滚，不钉在列表上方', (WidgetTester tester) async {
@@ -350,7 +402,6 @@ void main() {
       );
     }
 
-    await tester.pumpWidget(const SizedBox.shrink());
-    await _settle(tester);
+    await _leave(tester);
   });
 }

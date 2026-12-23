@@ -61,6 +61,7 @@ import 'package:fushi_server/src/server_paths.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsCore;
 import 'package:path/path.dart' as p;
 import 'package:fushi_cli/cli_output.dart';
+import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:yaml/yaml.dart';
 
 /// manifest 里的格式标记。
@@ -738,9 +739,9 @@ Future<ServerRestoreResult> restoreServerBackup({
       }
       // 逐项换的状态目录挪回去后，previous 里可能只剩它们的空上级目录。
       if (previous.existsSync() &&
-          !previous
-              .listSync(recursive: true, followLinks: false)
-              .any((FileSystemEntity e) => e is! Directory)) {
+          !listTreeSync(
+            previous.path,
+          ).any((FileSystemEntity e) => e is! Directory)) {
         await previous.delete(recursive: true);
       }
       throw ServerBackupException(

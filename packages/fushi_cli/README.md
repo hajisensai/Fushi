@@ -74,11 +74,18 @@ app 侧路由在 `fushi/lib/src/ops/ctl_*.dart`，CLI 侧命令在 `lib/src/comm
 `--no-launch`。
 
 退出码与 `fushi_server ctl` 同一套 sysexits 约定：0 成功 / 1 app 拒绝或请求失败 /
+11 批量写操作只做成了一部分（失败明细在输出里）/
 64 用法错误 / 69 app 未运行、找不到或起不来 / 75 等待就绪超时（稍后重试；`ai ask`
 的那句话没送进对话也是它）/ 76 app 的回复不合约定（缺字段、形状不对）/ 77 鉴权失败 /
 78 控制通道目录解析不出。退出码只取 `lib/src/cli_output.dart` 的那张表。`--json` 时失败
 （含用法错误）在 stdout 给 `{"ok":false,"exitCode":…,"error":…}`，原因同时写 stderr；
 参数本身解析不出来时认不出 `--json`，只写 stderr。
+
+批量写操作的回包在顶层标结论：`ok: false` = 一项都没做成；`partial: true` = 有成有败，这时
+**不带 `ok: false`**（`ok` 可能是 `true` 或没有）；都没有 = 全部成功。脚本判断「全部成功」要
+看退出码是不是 0，或 `ok != false && partial != true`，只看 `.ok` 会把部分失败当成功。退出码
+11 由命令行按 `partial` 算出：旧版 `fushi_cli` 不认识它，连新版 app 时部分失败也退出 0，
+命令行要和 app 一起更新。
 
 ## 控制通道
 

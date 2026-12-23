@@ -109,6 +109,7 @@ import 'package:fushi/src/media/audiobook/tts/tts_read_along.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_read_along_voices.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_voice_choice.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_quick_switch.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
@@ -133,6 +134,7 @@ import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_theme_host.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_lookup_routing.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi/src/media/audiobook/highlight_bridge.dart';
+import 'package:fushi/src/media/audiobook/audiobook_bar_key.dart';
 import 'package:fushi/src/media/audiobook/audiobook_play_bar.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_typography_panel.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_av_sync_panel.dart'
@@ -2310,16 +2312,30 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     hasSlotItems: _statusBarLayout.hasFooter,
   );
 
+  /// 上次向 WebView 下发预留时的无障碍字号缩放：变化时重下 chrome insets。
+  TextScaler _lastChromeTextScaler = TextScaler.noScaling;
+
+  TextScaler get _chromeTextScaler =>
+      MediaQuery.maybeTextScalerOf(context) ?? TextScaler.noScaling;
+
+  /// 常驻页眉实渲 / 预留高度（随系统字号缩放同步扩容，1.0x 严格为 [kReaderStatusHeaderHeight]）。
+  double get _statusHeaderHeight =>
+      readerScaledStatusHeaderHeight(_chromeTextScaler);
+
+  /// 底部状态行实渲 / 预留高度（随系统字号缩放同步扩容，1.0x 严格为 [kReaderStatusFooterHeight]）。
+  double get _statusFooterHeight =>
+      readerScaledStatusFooterHeight(_chromeTextScaler);
+
   /// 常驻页眉 / 页脚布局（反馈 JONk4qmF8V）。默认两条都空：页眉不画不占位、页脚
   /// 只有原来的读数胶囊。
   ReaderStatusBarLayout get _statusBarLayout =>
       ReaderFushiSource.instance.statusBarLayout;
 
-  /// 页眉的顶部预留：放了内容就占 [kReaderStatusHeaderHeight]（挤压式、常驻，不随
+  /// 页眉的顶部预留：放了内容就占 [_statusHeaderHeight]（挤压式、常驻，不随
   /// 控制栏显隐变——它就是要常驻），否则 0。并进 [_readerTopOffset] 喂 WebView，
   /// 分页 / 连续 / vn 三种模式按扣掉后的高度排版。
   double get _statusHeaderReserve =>
-      _statusBarLayout.hasHeader ? kReaderStatusHeaderHeight : 0;
+      _statusBarLayout.hasHeader ? _statusHeaderHeight : 0;
 
   /// 悬浮控制栏收起后读数胶囊是否常驻（「收起控制栏时保留读数」）。页脚槽位放了
   /// 内容时页脚就是常驻状态栏，一律常驻（否则时间 / 页码会随控制栏一起消失）。
@@ -2336,11 +2352,13 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 会重下 chrome insets，不引入额外 reflow。
   double get _statusFooterReserve => readerStatusFooterReserve(
     enabled: _statusFooterEnabled,
-    // 挤压态照旧 28；悬浮态只在读数常驻时才占，按胶囊**画出来**的带高（含离窗底
-    // 的外边距）预留，视觉 == 预留。
+    // 挤压态取随 textScaler 同步扩容的 _statusFooterHeight；悬浮态按胶囊画出来的带高预留。
     footerHeight: _bottomBarFloating
-        ? readerStatusFooterPaintedHeight(floating: _floatingToolbars)
-        : kReaderStatusFooterHeight,
+        ? readerStatusFooterPaintedHeight(
+            floating: _floatingToolbars,
+            height: _statusFooterHeight,
+          )
+        : _statusFooterHeight,
     absorbedByBar: _statusFooterAbsorbedByBar,
     // 悬浮态状态行随控制栏显隐、不占预留（2026-09-13）；读数常驻时照占。
     floating: _bottomBarFloating,
@@ -2369,13 +2387,28 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     persistent: _statusFooterPersistent,
   );
 
-  /// 状态行**画出来**占的底部带高（悬浮态唤出时 28px，收起时 0），是底栏在窄屏
+  /// 「统计已手动暂停」提示此刻是否要自己画（[readerStatsPausedBadgeStandalone]）；读数行
+  /// 或播放条右端的读数在屏上时由它们画。
+  bool get _statsPausedBadgeShouldPaint => readerStatsPausedBadgeStandalone(
+    paused: _studyClock.needsManualResume,
+    hasEverLoaded: _hasEverLoaded,
+    footerVisible: _statusFooterShouldPaint,
+    inlineStatusPainted:
+        _playbackStatusInline &&
+        _bottomBarShouldPaint &&
+        _audiobook.controller != null,
+  );
+
+  /// 状态行**画出来**占的底部带高（悬浮态唤出时为状态行带高，收起时 0），是底栏在窄屏
   /// 坐落的高度；与 [_statusFooterBand]（预留口径）的区别只在悬浮态。
   double get _statusFooterPaintedBand => readerStatusFooterBandHeight(
     // 悬浮读数胶囊离窗底留外边距（[readerStatusFooterPaintedHeight]），底部悬浮
     // 件坐在它之上，与 [ReaderStatusFooter] 同一口径。
     footerReserve: _statusFooterShouldPaint
-        ? readerStatusFooterPaintedHeight(floating: _floatingToolbars)
+        ? readerStatusFooterPaintedHeight(
+            floating: _floatingToolbars,
+            height: _statusFooterHeight,
+          )
         : 0,
     bottomInset: _viewport.bottomInset,
   );
@@ -2407,6 +2440,11 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// 冻住的旧数。
   bool get _desktopChromeEnabled => true;
 
+  /// 顶部工具栏自然高度（随 textScaler 扩容，1.0x 严格为常量基线）。
+  double get _desktopHeaderBaseHeight => _floatingToolbars
+      ? kReaderFloatingHeaderExtent
+      : readerScaledDesktopHeaderHeight(_chromeTextScaler);
+
   /// 顶部工具栏的顶部预留高：挤压态占位时占工具栏高；悬浮态 0（隐藏满屏、唤出
   /// 盖在正文上，用户 2026-09-13 拍板；历史见 [readerDesktopHeaderReserve]），
   /// 并入 [_readerTopOffset]。
@@ -2414,18 +2452,14 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     enabled: _desktopChromeEnabled,
     barOccupiesLayout: _hasEverLoaded && _chromeBarsExpanded,
     floating: _bottomBarFloating,
-    // 悬浮工具栏样式（默认）顶部是浮在正文上的胶囊行，挤压态预留它的整段外框
-    // （上外边距 + 胶囊高 + 下外边距）；贴边样式照旧 48。
-    headerHeight: _floatingToolbars
-        ? kReaderFloatingHeaderExtent
-        : kReaderDesktopHeaderHeight,
+    headerHeight: _desktopHeaderBaseHeight,
   );
 
-  /// 顶部进度信息条的预留高（单一真相源 [kTopProgressStripHeight]）。历史值为裸
-  /// `_infoFontSize * 1.5`，未计入 BUG-547 毛玻璃 pill 后加的上下内边距，导致挤压模式
-  /// 下 pill 实高（文字行盒 + 6px 内边距）超出预留、压住正文首行；现改为共享
-  /// [kTopProgressStripHeight]（行盒估计 + pill 内边距）。
-  static const double _infoStripHeight = kTopProgressStripHeight;
+  /// 顶部进度信息条的预留高（单一真相源 [kTopProgressStripHeight] 经
+  /// [readerScaledTopProgressStripHeight] 随系统字号缩放同步扩容，1.0x 严格为
+  /// [kTopProgressStripHeight]）。
+  double get _infoStripHeight =>
+      readerScaledTopProgressStripHeight(_chromeTextScaler);
 
   /// TODO-975 决策#2：顶部进度是否悬浮（点击唤出 + 自动收起 + 不占预留）。
   bool get _topProgressFloating =>
@@ -2947,10 +2981,11 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
         return retrier == null ? null : _createOnlineMissingImages(retrier);
       },
     );
-    // 正文语言：本书手动指定/导入回填的 dc:language > 全局默认内容语言。
+    // 正文语言：本书手动指定/导入回填的 dc:language > 所在作品的默认语言 > 全局默认
+    // 内容语言。
     // 书这一档没有独立的「元数据」层——dc:language 在导入时就写进同一列了。
     _session.setExplicitContentLanguage(
-      bookRow?.language,
+      await declaredBookContentLanguage(db, widget.bookKey),
       globalDefault: appModel.prefsRepo.defaultContentLanguage,
     );
     // 查词卡的**词头**跟这本书的语言走（释义跟词典走）。开书即登记。
@@ -3804,7 +3839,11 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // 两项都要记下，不能短路。
     final bool systemInsetChanged = _viewport.adoptSystemInsets(vp);
     final bool bannerChanged = _mining.adoptReviewBannerHeight(bannerHeight);
-    final bool insetChanged = systemInsetChanged || bannerChanged;
+    final TextScaler currentTextScaler = _chromeTextScaler;
+    final bool textScalerChanged = currentTextScaler != _lastChromeTextScaler;
+    _lastChromeTextScaler = currentTextScaler;
+    final bool insetChanged =
+        systemInsetChanged || bannerChanged || textScalerChanged;
     if (insetChanged) {
       unawaited(_applyChromeInsets());
     }
@@ -4111,6 +4150,10 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
                           _coveredByLyricsOverlay(
                             'status_footer',
                             _buildStatusFooter(),
+                          ),
+                          _coveredByLyricsOverlay(
+                            'stats_paused',
+                            _buildStatsPausedBadge(),
                           ),
                           _coveredByLyricsOverlay(
                             'status_header',

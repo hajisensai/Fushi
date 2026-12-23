@@ -1573,6 +1573,18 @@ class MediaCollections extends Table {
   /// nullable 无 default → 旧库既有行全 NULL = 行为与旧版一致。
   TextColumn get subtitleReleaseGroup => text().nullable()();
 
+  /// 整部作品的默认内容语言（BCP-47，schema v189，反馈 b-dEyxLcFh）。成员没有自己的
+  /// 内容语言（`EpubBooks` / `SrtBooks` / `VideoBooks` 的 `language` 为空）时继承它，
+  /// 读取一律经 [WorkContentLanguages]，不往成员行里写。NULL = 没设。
+  ///
+  /// 与 [subtitleLanguage] 是两回事：那个是「要什么语言的字幕」，这个是「内容本身是
+  /// 什么语言」（字体链、查词、配置方案语言绑定）。
+  TextColumn get contentLanguage => text().nullable()();
+
+  /// [contentLanguage] 最后一次改动的毫秒戳（清除也算改动；NULL = 从没设过）。随合集
+  /// 清单跨端同步的 LWW 比较键；同步应用镜像对端的戳，不写 now。
+  IntColumn get contentLanguageUpdatedAt => integer().nullable()();
+
   /// 合集由谁建 / 归谁管（schema v124，AI 整理库 spec
   /// `docs/specs/2026-10-20-ai-library-organize-design.md` §5.1）：
   /// `user`（用户或其它非整理器路径建的；整理器 / 导入器要移出它的成员或把它并掉时
@@ -3738,6 +3750,11 @@ class GalgameSessions extends Table {
   /// 里时恒为空串、读取端一律以库内当前显示名为准；游戏移除后 [gameId] 反查不到
   /// 行，统计页 / 会话流靠它显示名字而不是裸 id。
   TextColumn get gameTitle => text().withDefault(const Constant(''))();
+
+  /// v189（反馈 9NDvo0LHas）：这次游玩从哪来，解读只经 [StudyEntryOrigin.of]，与
+  /// [StudySegments.deviceId] 同律。空串 = 计时器记下的；`manual:<id>` = 统计中心手动
+  /// 补记的，同一次补记的字数段带同一个值。游玩会话不出本机，不记真实设备 id。
+  TextColumn get deviceId => text().withDefault(const Constant(''))();
 }
 
 // ── study_segments ──────────────────────────────────────────────────
@@ -3778,7 +3795,8 @@ class StudySegments extends Table {
   TextColumn get uid => text()();
 
   /// 产生本段的设备（`sync_device_id` 偏好，见 [FushiDatabase.getOrCreateStudyDeviceId]）。
-  /// 同步 v2 按 (uid) 并集时它是 provenance，不进任何合并判据。
+  /// 同步 v2 按 (uid) 并集时它是 provenance，不进任何合并判据。文件导入 / 手动补记的段
+  /// 在这里写来源身份而不是设备 id，解读只经 [StudyEntryOrigin.of]。
   TextColumn get deviceId => text()();
 
   /// 'book' | 'video' | 'game'（[ActivityMediaKind.dbValue] 同值域）。

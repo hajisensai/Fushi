@@ -13,7 +13,6 @@ import 'package:fushi/src/creator/fields/frequency_field.dart'
     show FrequencyField;
 import 'package:fushi/src/creator/fields/pitch_accent_field.dart'
     show PitchAccentField;
-import 'package:fushi/src/ops/ctl_write_outcome.dart';
 
 /// dictionary 域控制通道的纯函数部分：词典 / 查词结果 / Anki 配置的 JSON 投影、
 /// 按名定位词典、重排序与制卡字段拼装。不碰 [AppModel]，便于单测。

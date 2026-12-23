@@ -42,6 +42,10 @@ backfillScrapedWorkSubtitles({
       if (book.subtitleSource != null) book.bookUid,
   };
   final MediaCollectionRow? collection = notice.work.collection;
+  final WorkContentLanguages workLanguages = await WorkContentLanguages.load(
+    database,
+    MediaKind.video,
+  );
   final List<SubtitleBackfillTarget> targets = scrapedSubtitleTargets(
     members: notice.work.members,
     metadata: notice.metadata,
@@ -49,6 +53,10 @@ backfillScrapedWorkSubtitles({
     explicitLanguage: collection == null
         ? null
         : seriesLanguage(collection.name.trim().toLowerCase()),
+    inheritedLanguage: (String bookUid) => workLanguages.inheritedFor(
+      bookUid,
+      preferredCollectionId: collection?.id,
+    ),
     episodeOverrides: notice.episodeOverrides,
   );
   // 整季共用一个解析器：下载文件行只扫一次，不是逐集全表扫描。

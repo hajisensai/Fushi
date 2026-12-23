@@ -278,6 +278,31 @@ int main() {
     ++cases;
   }
 
+  // 注音比字长：居中放宽；在行首 / 行尾整条挪回正文区；比正文区还长时从起边放。
+  {
+    const auto fit = [](float lo, float hi, float extent) {
+      const D2D1_RECT_F h = vertical::FitRubyLane(
+          D2D1::RectF(lo, 5.0f, hi, 9.0f), false, extent, 0.0f, 200.0f);
+      const D2D1_RECT_F v = vertical::FitRubyLane(
+          D2D1::RectF(5.0f, lo, 9.0f, hi), true, extent, 0.0f, 200.0f);
+      assert(h.top == 5.0f && h.bottom == 9.0f);
+      assert(v.left == 5.0f && v.right == 9.0f);
+      assert(h.left == v.top && h.right == v.bottom);
+      return h;
+    };
+    D2D1_RECT_F r = fit(80.0f, 120.0f, 20.0f);
+    assert(r.left == 80.0f && r.right == 120.0f);
+    r = fit(80.0f, 120.0f, 60.0f);
+    assert(r.left == 70.0f && r.right == 130.0f);
+    r = fit(0.0f, 40.0f, 100.0f);
+    assert(r.left == 0.0f && r.right == 100.0f);
+    r = fit(160.0f, 200.0f, 100.0f);
+    assert(r.left == 100.0f && r.right == 200.0f);
+    r = fit(80.0f, 120.0f, 300.0f);
+    assert(r.left == 0.0f && r.right == 300.0f);
+    ++cases;
+  }
+
   // 横排的留白仍在字的上方；失败回退把方向恢复成横排默认值。
   {
     DWRITE_HIT_TEST_METRICS box = {};

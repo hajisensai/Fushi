@@ -219,7 +219,10 @@ class _IllustrationsViewerPageState extends State<IllustrationsViewerPage> {
                     routeContext,
                     position,
                     onCopy: () => copyImageFileToClipboard(file),
-                    onSave: () => runImageAction(ImageAction.save, file),
+                    onSave: () =>
+                        runImageAction(routeContext, ImageAction.save, file),
+                    onSearch: () =>
+                        runImageAction(routeContext, ImageAction.search, file),
                   ),
                 )
               : null,

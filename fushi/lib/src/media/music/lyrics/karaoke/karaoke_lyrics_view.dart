@@ -8,6 +8,7 @@
 ///   高对比度与上述情形下自动关非当前行模糊。
 library;
 
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -270,7 +271,7 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
     Rect global = Rect.zero;
     if (local != null && box != null && box.hasSize) {
       final Offset origin = Offset(
-        widget.appearance.horizontalPadding,
+        _effectiveHorizontalPadding,
         _tops[row] - _scroll.value,
       );
       global = Rect.fromPoints(
@@ -382,13 +383,27 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
     );
   }
 
+  double _totalContentHeight = 0;
+
+  double get _effectiveHorizontalPadding {
+    final KaraokeLyricsAppearance a = widget.appearance;
+    final double bleed = a.glow ? a.fontSize * 0.45 : 4.0;
+    return math.max(a.horizontalPadding, bleed);
+  }
+
   double get _minScroll => _tops.isEmpty
       ? 0
       : _tops.first - _viewportHeight * widget.appearance.anchor;
 
-  double get _maxScroll => _tops.isEmpty
-      ? 0
-      : _tops.last - _viewportHeight * widget.appearance.anchor;
+  double get _maxScroll {
+    if (_tops.isEmpty) return 0;
+    final double anchorScroll =
+        _tops.last - _viewportHeight * widget.appearance.anchor;
+    final double bottomPad = widget.appearance.rowSpacing;
+    final double contentScroll =
+        _totalContentHeight - _viewportHeight + bottomPad;
+    return math.max(anchorScroll, contentScroll);
+  }
 
   int _rowAtAnchor() {
     final double y = _scroll.value + _viewportHeight * widget.appearance.anchor;
@@ -464,6 +479,7 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
       style,
       a.align,
       a.syllableHighlight,
+      a.liftPx,
     );
     if (key == _layoutKey) return;
     _layoutKey = key;
@@ -491,6 +507,7 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
         resolved: style,
         align: align,
         lineLevel: lineLevel,
+        liftPx: a.liftPx,
       );
       double y = main.size.height;
       final List<(KaraokeLineLayout, double)> bgs =
@@ -504,6 +521,7 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
           resolved: style,
           align: align,
           lineLevel: lineLevel,
+          liftPx: a.liftPx,
         );
         bgs.add((bg, y));
         y += bg.size.height;
@@ -518,6 +536,7 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
       acc += l.size.height + widget.appearance.rowSpacing;
     }
     _tops = tops;
+    _totalContentHeight = out.isEmpty ? 0 : tops.last + out.last.size.height;
     _lastTarget = null;
     _scheduleAutoScroll();
   }
@@ -614,8 +633,11 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
     final Duration fade = fushiMotionDuration(context, FushiMotion.medium);
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
-        final double width = (constraints.maxWidth - a.horizontalPadding * 2)
-            .clamp(1.0, double.infinity);
+        final double hPad = _effectiveHorizontalPadding;
+        final double width = (constraints.maxWidth - hPad * 2).clamp(
+          1.0,
+          double.infinity,
+        );
         _viewportHeight = constraints.maxHeight.isFinite
             ? constraints.maxHeight
             : 600;
@@ -666,7 +688,7 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
                       sizes: <Size>[
                         for (final _RowLayout l in _layouts) l.size,
                       ],
-                      padding: a.horizontalPadding,
+                      padding: hPad,
                     ),
                     children: children,
                   ),

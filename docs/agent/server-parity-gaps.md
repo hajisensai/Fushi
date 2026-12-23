@@ -237,6 +237,48 @@ Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-de
   differs, the shelf card shows "Update on peer" and the dialog offers "Download update
   from peer". A subtitles-only refetch does not touch the record, so the flag stays until
   the user downloads the full package.
+- The record is a pair (BUG-6282): the host's revision and this device's own revision
+  (`audiobookContentState` on local paths) at the moment the two copies matched. It is
+  written after a full package download and after each package the sync sweep pushes. The
+  host recomputes the revision on its own paths, so it returns it on the `PUT` reply
+  (header `X-Fushi-Content-Revision`); for an old host without the header the sweep reads
+  the list once for that book. For an EPUB audiobook both sides have, the interconnect
+  sweep ("Upload audiobook files" on) asks `decideRemoteAudiobookUpdate`
+  (`fushi/lib/src/sync/remote_audiobook_revision.dart`): only this device changed → push,
+  only the host changed → pull, both changed → conflict. Old hosts that send no revision
+  are not judged. Standalone subtitle books stay manual (shelf flag), as before. The cloud
+  channel still uploads an audiobook package only when the book folder has none.
+- The record is kept per host: one book can have one pair for each paired host
+  (`RemoteAudiobookRevisionTable`; the value of a key is one record, or a list when there are
+  several hosts). Syncing with one host never touches another host's pair.
+- The list also carries an optional `contentFingerprint`
+  (`packages/fushi_engine/lib/sync/audiobook_content_fingerprint.dart`): per audio file its
+  extension and byte size (`lossless` for AIFF / FLAC, which the receiver may convert), its
+  cues, and the alignment, subtitle and token file sizes. No paths or mtimes, so two devices
+  holding the same content compute the same value. It is used only where the revisions cannot
+  decide: with no aligned pair, with a pre-BUG-6282 record, and when both sides changed. Same
+  fingerprint → record the pair. Different → conflict; the side with more chapters does not
+  win automatically. No fingerprint to compare (old host) → nothing is done or recorded.
+- A conflict is stored in the same record (`conflictRevision`, the host revision at the
+  time). The sweep reports it once, and the shelf menu offers "Keep this device's
+  version" next to "Download update". The first marks the record (`keepLocal`) and runs an
+  interconnect sync, which then pushes. A later host change voids the choice.
+- An audiobook loaded in the player is never replaced in the background, on either side. The
+  check is in the only install point, `SyncAssetPackageService` (`SyncAudiobookPlayback`,
+  registered by the app's audiobook session): when the install starts, and again inside the
+  database transaction that switches versions. A host refuses such a `PUT` with `423` and marks
+  the book `inUse` in its list; the client treats both as "later", not as an error, and the
+  next round decides again. A user-started update (shelf, sync compare page) stops playback
+  once the new files are ready, just before the switch.
+- A push or pull says which version it means to replace (`X-Fushi-Expected-Revision`, `none` =
+  the book is absent; `AudiobookExpectedContent`). If the copy changed after the decision, the
+  install is refused (`412`) and nothing is lost. Old clients send no header and are not
+  checked.
+- Installing a package is one switch: the files are unpacked into a new
+  `<book folder>/rev-*/` folder, checked, and only then one transaction points the rows and
+  cues at them. Any failure before that leaves the old version complete. The previous version's
+  files inside the book folder, and folders left by a killed install, go to the managed-file
+  reclaimer afterwards (`_discardSupersededFiles` in `sync_asset_package_service.dart`).
 
 ## App operations: server side
 

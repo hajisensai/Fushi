@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:battery_plus/battery_plus.dart';
 import 'package:flutter/services.dart' show MissingPluginException;
@@ -17,6 +18,13 @@ import 'package:fushi/src/utils/state_resource_scope.dart';
 /// 视觉高度 == 喂给 WebView 的顶部预留高度（chrome 铁律，见
 /// reader_chrome_floating.dart 文件头）。
 const double kReaderStatusHeaderHeight = 24;
+
+/// 页眉在当前 [textScaler] 下的实渲 / 预留高度：1.0x 严格等于
+/// [kReaderStatusHeaderHeight]，系统大字号（1.5x–2.0x）下按实际行盒同步扩容避免裁字。
+double readerScaledStatusHeaderHeight(TextScaler textScaler) {
+  final double scaledLine = textScaler.scale(kReaderStatusFooterFontSize) * 1.2;
+  return math.max(kReaderStatusHeaderHeight, (scaledLine + 8).ceilToDouble());
+}
 
 /// 页脚右槽文字与读数胶囊之间的间距。
 const double kReaderStatusBarTrailingGap = 10;
@@ -255,7 +263,7 @@ class _ReaderStatusBarClockState extends State<ReaderStatusBarClock>
 TextStyle readerStatusBarTextStyle(Color textColor) => TextStyle(
   fontSize: kReaderStatusFooterFontSize,
   color: textColor.withValues(alpha: kReaderStatusBarTextAlpha),
-  height: 1.0,
+  height: 1.2,
   fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
 );
 

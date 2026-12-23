@@ -30,10 +30,10 @@ const String kBangumiTokenEnv = 'FUSHI_BANGUMI_TOKEN';
 const String kServerBangumiUserAgent =
     'hajisensai/Fushi-Server (https://github.com/hajisensai/fushi)';
 
-/// 一轮同步结果 → 退出码：未授权 69，有失败 1，否则 0。
+/// 一轮同步结果 → 退出码：未授权 69，其余按批量写操作（全成 0、部分 11、全败 1）。
 ExitCode trackingSyncExitCode(MediaTrackingSyncResult r) {
   if (r.unauthorized) return kExitUnavailable;
-  return r.failed > 0 ? kExitFailure : kExitOk;
+  return batchExitCode(done: r.succeeded, failed: r.failed);
 }
 
 class TrackingModule extends CliModule {

@@ -12,6 +12,9 @@
 #include <d2d1helper.h>
 #include <dwrite.h>
 
+#include <algorithm>
+#include <cmath>
+
 namespace fushi::lyric_vertical_text {
 
 // 字从上往下、列从右往左。任一步失败都把两个方向恢复成横排并返回 false，绝不留下
@@ -43,6 +46,20 @@ inline D2D1_RECT_F RubyLane(const DWRITE_HIT_TEST_METRICS& box, bool vertical,
   const float bottom = box.top + box.height;
   return vertical ? D2D1::RectF(right - lane, box.top, right, bottom)
                   : D2D1::RectF(box.left, box.top, right, box.top + lane);
+}
+
+// 注音沿阅读方向的长度 |ruby_extent| 可以比它底下的字长。把留白 |lane| 居中放宽到
+// 放得下注音，再整条挪进正文区 [|begin|, |end|]（layout 局部坐标，横排是左右、竖排
+// 是上下）；比正文区还长时从起边开始放。
+inline D2D1_RECT_F FitRubyLane(D2D1_RECT_F lane, bool vertical,
+                               float ruby_extent, float begin, float end) {
+  float& lo = vertical ? lane.top : lane.left;
+  float& hi = vertical ? lane.bottom : lane.right;
+  const float length = std::max(hi - lo, std::ceil(ruby_extent));
+  const float centered = (lo + hi - length) * 0.5f;
+  lo = std::max(begin, std::min(centered, end - length));
+  hi = lo + length;
+  return lane;
 }
 
 }  // namespace fushi::lyric_vertical_text

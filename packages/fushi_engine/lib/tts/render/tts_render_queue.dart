@@ -148,6 +148,7 @@ class TtsRenderJob {
     this.onlineConcurrency,
     this.sentenceGapMs = 0,
     this.rateLimitAction = TtsRateLimitAction.waitRetry,
+    this.replaces,
     this.status = TtsRenderJobStatus.queued,
     this.phase,
     this.done = 0,
@@ -196,6 +197,12 @@ class TtsRenderJob {
 
   /// 在线声音被限流时怎么办。
   final TtsRateLimitAction rateLimitAction;
+
+  /// 排这个任务时，这本书已有的、会被**整组替换**的有声书（不是制作台做的那种）的内容
+  /// 标识；null = 那时没有这样的有声书。渲染要跑很久，入库时现有的若不是这一份（期间同步
+  /// 拉来了另一份、用户另外导入了一份），就不能照排队时的打算替换它
+  /// （[kTtsAudiobookChangedCode]）。
+  String? replaces;
 
   /// 要求了响度归一化但本机 ffmpeg 不支持而跳过（UI 提示，不算失败）。
   bool loudnessSkipped = false;
@@ -256,6 +263,7 @@ class TtsRenderJob {
     if (sentenceGapMs > 0) 'gapMs': sentenceGapMs,
     if (rateLimitAction != TtsRateLimitAction.waitRetry)
       'onRateLimit': rateLimitAction.name,
+    'replaces': ?replaces,
     'loudnessSkipped': loudnessSkipped,
     if (unvoiced > 0) 'unvoiced': unvoiced,
     if (unvoicedCauses.isNotEmpty)
@@ -325,6 +333,7 @@ class TtsRenderJob {
           json['onRateLimit'],
           TtsRateLimitAction.waitRetry,
         ),
+        replaces: json['replaces'] as String?,
         createdAt: (json['createdAt'] as int?) ?? 0,
         updatedAt: (json['updatedAt'] as int?) ?? 0,
         status: byName(
@@ -501,6 +510,13 @@ class TtsRenderRejected implements Exception {
 /// 排新任务前的准入判据：返回原因码 = 拒收，null = 放行。
 typedef TtsRenderAdmission = String? Function(String bookKey);
 
+/// 这本书此刻有没有会被制作结果**整组替换**的有声书：有就返回它的内容标识，没有（没有有声
+/// 书，或是制作台做的、按章合并）返回 null。
+typedef TtsReplacedAudiobook = Future<String?> Function(String bookKey);
+
+/// 失败码：渲染期间这本书的有声书换成了另一份，照原打算入库会整组盖掉它，所以没入库。
+const String kTtsAudiobookChangedCode = 'audiobook_changed';
+
 class TtsRenderQueue extends EngineChangeNotifier {
   TtsRenderQueue({
     required File store,
@@ -508,14 +524,24 @@ class TtsRenderQueue extends EngineChangeNotifier {
     required TtsRenderRunner runner,
     DateTime Function()? now,
     TtsRenderAdmission? admission,
+    TtsReplacedAudiobook? replacedAudiobook,
   }) : _store = store,
        _workRoot = workRoot,
        _runner = runner,
        _now = now ?? DateTime.now,
-       _admission = admission;
+       _admission = admission,
+       _replacedAudiobook = replacedAudiobook;
 
   /// 排新任务前的准入判据（null = 一律放行）。
   final TtsRenderAdmission? _admission;
+
+  /// 排任务时取 [TtsRenderJob.replaces]（null = 宿主没有这回事）。
+  final TtsReplacedAudiobook? _replacedAudiobook;
+
+  Future<String?> _replacedBy(TtsRenderJobKind kind, String bookKey) async =>
+      kind == TtsRenderJobKind.book
+      ? await _replacedAudiobook?.call(bookKey)
+      : null;
 
   final File _store;
 
@@ -623,6 +649,8 @@ class TtsRenderQueue extends EngineChangeNotifier {
     TtsRateLimitAction rateLimitAction = TtsRateLimitAction.waitRetry,
   }) async {
     await load();
+    // 所有入口（制作台、系列批量、补回、控制通道）都从这里排，前提只在这里取一次。
+    final String? replaces = await _replacedBy(kind, bookKey);
     for (final TtsRenderJob job in _jobs) {
       if (!job.isTerminal && job.bookKey == bookKey) return job;
     }
@@ -647,6 +675,7 @@ class TtsRenderQueue extends EngineChangeNotifier {
       onlineConcurrency: onlineConcurrency,
       sentenceGapMs: sentenceGapMs.clamp(0, kTtsRenderMaxSentenceGapMs),
       rateLimitAction: rateLimitAction,
+      replaces: replaces,
       createdAt: now,
       updatedAt: now,
     );
@@ -684,6 +713,13 @@ class TtsRenderQueue extends EngineChangeNotifier {
         (job.status != TtsRenderJobStatus.failed &&
             job.status != TtsRenderJobStatus.cancelled)) {
       return;
+    }
+    if (job.error == kTtsAudiobookChangedCode) {
+      // 失败文案已经说明「现有的有声书变了，重试会用新做的章替换它」：重试就是用户对
+      // 现在这一份的选择。别的失败重试不更新前提，免得替用户答应。
+      final String? replaces = await _replacedBy(job.kind, job.bookKey);
+      if (_find(id) != job || !job.isTerminal) return;
+      job.replaces = replaces;
     }
     job
       ..status = TtsRenderJobStatus.queued

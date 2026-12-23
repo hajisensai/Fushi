@@ -7,6 +7,7 @@ import 'package:fushi/src/focus/fushi_focus_controller.dart' show FushiFocusId;
 import 'package:fushi/src/focus/fushi_focus_target.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_navigation.dart'
     show AdaptiveNavItem;
+import 'package:fushi/src/utils/adaptive/nav_count_badge.dart';
 import 'package:fushi/src/utils/adaptive/nav_overflow/nav_overflow_spec.dart';
 import 'package:fushi/src/utils/adaptive/nav_shape.dart';
 import 'package:fushi/src/utils/components/fushi_haptics.dart';
@@ -902,12 +903,16 @@ class _DialItem extends StatelessWidget {
           child: DecoratedBox(
             decoration: ShapeDecoration(color: bg, shape: border),
             child: Center(
-              child: FushiIcon(
-                (current || p > 0.5)
-                    ? (item.selectedIcon ?? item.icon)
-                    : item.icon,
-                size: 24,
-                color: fg,
+              child: NavCountBadge(
+                count: item.badgeCount,
+                semanticsLabel: item.badgeLabel,
+                child: FushiIcon(
+                  (current || p > 0.5)
+                      ? (item.selectedIcon ?? item.icon)
+                      : item.icon,
+                  size: 24,
+                  color: fg,
+                ),
               ),
             ),
           ),

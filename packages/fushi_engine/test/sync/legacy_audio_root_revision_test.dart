@@ -17,7 +17,7 @@ import 'package:test/test.dart';
 /// a different value as "the host changed this book" (offer to download it
 /// again), so the repair must not change the revision.
 ///
-/// The revision signs the resolved audio paths in order (plus subtitle and
+/// The revision signs the stored (logical) audio paths in order (plus subtitle and
 /// alignment files), not the columns they came from. Before this change a
 /// folder row resolved by enumerating its folder in name order; the repair
 /// stores exactly that list. So "folder row after the repair" must sign the
@@ -87,10 +87,12 @@ void main() {
         reason: 'the stored list is the old name-order enumeration',
       );
       final AudiobookContentState repaired = await audiobookContentState(
+        db,
         audiobook: null,
         srtBook: legacy,
       );
       final AudiobookContentState reference = await audiobookContentState(
+        db,
         audiobook: null,
         srtBook: listed,
       );
@@ -101,6 +103,7 @@ void main() {
       expect((await materializeLegacyAudioRoots(db)).filled, 0);
       expect(
         (await audiobookContentState(
+          db,
           audiobook: null,
           srtBook: (await db.getSrtBookByUid('legacy'))!,
         )).revision,
@@ -108,4 +111,51 @@ void main() {
       );
     },
   );
+
+  // iOS 升级换容器、用户搬数据根：库里的逻辑路径不变，解析出的绝对路径全变。内容版本
+  // 不能跟着变，否则整个有声书库会被判成改过、重新推拉一遍（BUG-6282）。
+  test('moving the managed root keeps the content revision', () async {
+    final Directory tmp = Directory.systemTemp.createTempSync('fushi_move_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    addTearDown(rootRegistry.reset);
+    Directory at(String name) => Directory(p.join(tmp.path, name));
+    void use(String name) => rootRegistry.registerRoots(
+      StorageRootTable(<StorageRootId, String>{
+        StorageRootId.documents: at(name).path,
+      }),
+    );
+    at('container-1').createSync();
+    use('container-1');
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final String audio = p.join(at('container-1').path, 'a.mp3');
+    final String srt = p.join(at('container-1').path, 'a.srt');
+    for (final String path in <String>[audio, srt]) {
+      File(path).writeAsStringSync(path);
+    }
+    await db.upsertSrtBook(
+      SrtBooksCompanion.insert(
+        uid: 'solo',
+        title: 'solo',
+        srtPath: rootRegistry.toStored(srt),
+        importedAt: 1,
+        audioPathsJson: Value<List<StoredPathElement>?>(
+          rootRegistry.toStoredAll(<String>[audio]),
+        ),
+      ),
+    );
+    Future<AudiobookContentState> state() async => audiobookContentState(
+      db,
+      audiobook: null,
+      srtBook: (await db.getSrtBookByUid('solo'))!,
+    );
+    final AudiobookContentState before = await state();
+    expect(before.hasAudio, isTrue);
+
+    at('container-1').renameSync(at('container-2').path);
+    use('container-2');
+    final AudiobookContentState after = await state();
+    expect(after.hasAudio, isTrue);
+    expect(after.revision, before.revision);
+  });
 }

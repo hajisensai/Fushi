@@ -132,6 +132,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'feedback id issued by the feedback server',
   'lib/src/media/audiobook/audiobook_section_cue_index.dart#AudiobookSectionCueIndex._bySection':
       'section index of the open audiobook',
+  // 声音设置页还没落盘的编辑：键是声音预设自己的 id（随清单存在偏好里）。
+  'lib/src/media/audiobook/tts/tts_voice_settings_page.dart#_TtsVoiceSettingsPageState._unsaved':
+      'persisted TTS voice preset id',
   'lib/src/media/audiobook/tts/tts_voice_settings_page.dart#_TtsVoiceEditorPageState._controllers':
       'form field names of the voice editor',
   // 每卷最近一次标注任务：键是 bookKey（一卷同时只有一个）。
@@ -155,8 +158,15 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'store directory path',
   'lib/src/media/metadata/book_art_store.dart#BookArtStore._records':
       'persistent book key',
+  'lib/src/media/music/music_library_data.dart#MusicLibrarySnapshot._deviceTracksByArtist':
+      'artist uid derived from the artist name (same on every device)',
   'lib/src/media/music/music_library_data.dart#MusicLibrarySnapshot._trackByUid':
       'persistent track uid (database)',
+  // 已配对设备的整库目录：键是配对记录里那台设备自报的 hostId（落盘，跨进程稳定）。
+  'lib/src/media/music/server/interconnect_music_catalog.dart#InterconnectMusicCatalog._catalogs':
+      'paired host id (persisted pairing identity)',
+  'lib/src/media/music/server/interconnect_music_catalog.dart#InterconnectMusicCatalog._built':
+      'paired host id (persisted pairing identity)',
   'lib/src/media/novel/online/lnreader_online_book.dart#LnReaderOnlineChapterLoader._unacknowledged':
       'chapter index of the open book',
   // 视频库的 YouTube 订阅：键是用户订阅的频道 / 播放列表 URL（随订阅一起落盘在偏好里）。
@@ -233,6 +243,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'host key + binding token + fingerprint',
   'lib/src/sync/interconnect_host_channel.dart#InterconnectHostChannel._pinned':
       'host + pinned certificate fingerprint',
+  // 有声书与各 host 的对齐记录：键是 `book:<bookKey>` / `srt:<uid>`，整张表存在偏好里。
+  'lib/src/sync/remote_audiobook_revision.dart#RemoteAudiobookRevisionTable._byKey':
+      'library audiobook key (book:<bookKey> / srt:<uid>), persisted in a preference',
   'lib/src/sync/sync_auto_trigger.dart#_exitChannelReruns': 'sync channel name',
   // 等待令牌是调用方手里的对象身份（Object），只在进程内比较，不出进程。
   'lib/src/sync/sync_task_board.dart#SyncTaskHandle._waits':
@@ -1285,6 +1298,10 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'staging file name inside one snapshot directory',
   '../packages/fushi_engine/lib/sync/fushi_sync_server.dart#ExportPackageCache._produce:_seq(interpolated)':
       'temporary export file name',
+  // 有声书一次安装的版本目录 `rev-<微秒>-<序号>`：路径落库，时间戳保证重启后不重名；
+  // 没有谁拿这个名字回来查进程内的对象。
+  '../packages/fushi_engine/lib/sync/sync_asset_package_service.dart#_StagedAudiobook.use:_sequence(interpolated)':
+      'version directory name is rev-<microseconds>-<seq>: time-based',
   '../packages/fushi_engine/lib/tts/render/tts_render_queue.dart#TtsRenderQueue.enqueue:_idSeq(interpolated)':
       'persisted render job id is <milliseconds>-<seq>: time-based',
   '../packages/fushi_music/lib/src/plugin/plugin_instance.dart#MusicPluginInstance._storageWrite:_storageWrites(interpolated)':
@@ -1378,6 +1395,8 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'in-flight background write id, compared in process',
   'lib/src/mining/tyrano_dom/tyrano_dom_cdp.dart#CdpConnection.send:_nextId(id)':
       'CDP message id within one DevTools connection',
+  'lib/src/pages/implementations/crop_image_dialog_page.dart#_newCropFile:_cropSerial(interpolated)':
+      'temporary crop output file name is <microseconds>_<seq> inside the per-process scratch directory',
   'lib/src/pages/implementations/dictionary_popup_webview.dart#(anonymous):_renderToken(interpolated)':
       'stale-render token, printed in a debug log line',
   'lib/src/pages/implementations/kavita/kavita_books_view.dart#_KavitaBooksViewState._loadMore:_libraryIndex(id)':

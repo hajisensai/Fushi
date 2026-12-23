@@ -178,22 +178,95 @@ List<StatAxisLabelSlot> statXAxisLabelSlots({
 
 const int _kAxisTickCount = 4;
 
+/// 统计图表的坐标轴留白（左纵轴标签宽 + 顶半个纵轴标签高 + 底横轴标签高），
+/// 由当前 [TextScaler] 实测得出，避免顶刻度在 `y < 0` 处被腰斩或大字号下横轴裁切。
+@immutable
+class StatChartAxisInsets {
+  const StatChartAxisInsets({
+    required this.left,
+    required this.top,
+    required this.bottom,
+  });
+
+  final double left;
+  final double top;
+  final double bottom;
+
+  @override
+  bool operator ==(Object other) =>
+      other is StatChartAxisInsets &&
+      other.left == left &&
+      other.top == top &&
+      other.bottom == bottom;
+
+  @override
+  int get hashCode => Object.hash(left, top, bottom);
+}
+
+/// 在 [textScaler] 下测量单行轴标签的实际行高。
+double statAxisLineHeight(
+  TextStyle style, {
+  TextScaler textScaler = TextScaler.noScaling,
+  String sample = '0',
+}) {
+  final TextPainter tp = TextPainter(
+    text: TextSpan(text: sample, style: style),
+    textDirection: TextDirection.ltr,
+    textScaler: textScaler,
+    maxLines: 1,
+  )..layout();
+  final double height = tp.height;
+  tp.dispose();
+  return height;
+}
+
 /// 纵轴标签区的宽度：至少 [minPadding]，标签更宽时（中日文单位「小时 / 時間」
-/// 比 `h` 宽）按最宽标签 + 6dp 让出，避免刻度文字被画到画布左缘之外。
+/// 比 `h` 宽，或系统文字放大）按最宽标签 + 6dp 让出，避免刻度文字被画到画布左缘之外。
 double statAxisLeftPadding(
   List<String> labels,
   TextStyle style,
-  double minPadding,
-) {
+  double minPadding, {
+  TextScaler textScaler = TextScaler.noScaling,
+}) {
   double widest = 0;
   for (final String label in labels) {
     final TextPainter tp = TextPainter(
       text: TextSpan(text: label, style: style),
       textDirection: TextDirection.ltr,
+      textScaler: textScaler,
+      maxLines: 1,
     )..layout();
     widest = math.max(widest, tp.width);
+    tp.dispose();
   }
   return math.max(minPadding, widest + 6);
+}
+
+/// 统一计算统计图表四边坐标轴留白：顶部留半个纵轴标签高使顶刻度不裁切，
+/// 底部留横轴标签高 + 6dp（不小于 [minBottomPadding]），左侧走 [statAxisLeftPadding]。
+StatChartAxisInsets statChartAxisInsets({
+  required List<String> yLabels,
+  required TextStyle yStyle,
+  required double minLeftPadding,
+  TextStyle? xStyle,
+  TextScaler textScaler = TextScaler.noScaling,
+  double minBottomPadding = 20.0,
+}) {
+  final double yHeight = statAxisLineHeight(yStyle, textScaler: textScaler);
+  final double xHeight = statAxisLineHeight(
+    xStyle ?? yStyle,
+    textScaler: textScaler,
+  );
+  return StatChartAxisInsets(
+    left: statAxisLeftPadding(
+      yLabels,
+      yStyle,
+      minLeftPadding,
+      textScaler: textScaler,
+    ),
+    top: (yHeight / 2).ceilToDouble(),
+    bottom: math.max(minBottomPadding, (xHeight + 6).ceilToDouble()),
+  );
 }
 
 /// 时长纵轴的候选步长（毫秒）：秒 / 分 / 小时里的自然刻度，每个都是其单位的整数
@@ -280,12 +353,14 @@ class StatHourlyChartPainter extends CustomPainter {
     required this.barRadius,
     required this.labelColor,
     required this.labelStyle,
+    required this.textScaler,
   });
 
   final List<StatHourlyBand> bands;
   final Radius barRadius;
   final Color labelColor;
   final TextStyle labelStyle;
+  final TextScaler textScaler;
 
   static int _valueAt(StatHourlyBand band, int hour) =>
       hour < band.values.length ? band.values[hour] : 0;
@@ -305,68 +380,76 @@ class StatHourlyChartPainter extends CustomPainter {
       totalAt,
       growable: false,
     );
-    final maxMs = totals.fold<int>(0, (prev, ms) => ms > prev ? ms : prev);
+    final int maxMs = totals.fold<int>(
+      0,
+      (int prev, int ms) => ms > prev ? ms : prev,
+    );
     if (maxMs == 0) return;
 
     // 与最近 N 天时长图同一套刻度（[statDurationAxisScale]）：整轴一个单位、刻度
     // 取整、柱高按轴顶归一。
     final StatAxisScale scale = statDurationAxisScale(maxMs);
-    const bottomPadding = 20.0;
-    final double leftPadding = statAxisLeftPadding(
-      scale.labels,
-      labelStyle,
-      32.0,
+    final StatChartAxisInsets insets = statChartAxisInsets(
+      yLabels: scale.labels,
+      yStyle: labelStyle,
+      minLeftPadding: 32.0,
+      textScaler: textScaler,
     );
-    final chartHeight = size.height - bottomPadding;
-    final chartWidth = size.width - leftPadding;
-    final step = chartWidth / kStatHourlyBuckets;
-    final barWidth = step * 0.7;
-    final gap = step * 0.15;
+    final double leftPadding = insets.left;
+    final double topPadding = insets.top;
+    final double chartBottom = size.height - insets.bottom;
+    final double chartHeight = math.max(1.0, chartBottom - topPadding);
+    final double chartWidth = math.max(1.0, size.width - leftPadding);
+    final double step = chartWidth / kStatHourlyBuckets;
+    final double barWidth = step * 0.7;
+    final double gap = step * 0.15;
 
-    final axisPaint = Paint()
+    final Paint axisPaint = Paint()
       ..color = labelColor.withValues(alpha: 0.55)
       ..strokeWidth = 1;
-    final gridPaint = Paint()
+    final Paint gridPaint = Paint()
       ..color = labelColor.withValues(alpha: 0.16)
       ..strokeWidth = 1;
 
     canvas.drawLine(
-      Offset(leftPadding, 0),
-      Offset(leftPadding, chartHeight),
+      Offset(leftPadding, topPadding),
+      Offset(leftPadding, chartBottom),
       axisPaint,
     );
     canvas.drawLine(
-      Offset(leftPadding, chartHeight),
-      Offset(size.width, chartHeight),
+      Offset(leftPadding, chartBottom),
+      Offset(size.width, chartBottom),
       axisPaint,
     );
 
     final int axisMax = scale.max;
     for (int i = 0; i < scale.ticks.length; i++) {
-      final y = chartHeight - (chartHeight * scale.ticks[i] / axisMax);
+      final double y = chartBottom - (chartHeight * scale.ticks[i] / axisMax);
       canvas.drawLine(Offset(leftPadding, y), Offset(size.width, y), gridPaint);
-      final tp = TextPainter(
+      final TextPainter tp = TextPainter(
         text: TextSpan(text: scale.labels[i], style: labelStyle),
         textDirection: TextDirection.ltr,
+        textScaler: textScaler,
       )..layout();
       tp.paint(canvas, Offset(leftPadding - tp.width - 4, y - tp.height / 2));
+      tp.dispose();
     }
 
     for (int i = 0; i < kStatHourlyBuckets; i++) {
-      final x = leftPadding + i * step + gap;
-      final total = totals[i];
+      final double x = leftPadding + i * step + gap;
+      final int total = totals[i];
 
       if (total > 0) {
-        final barHeight = (total / axisMax) * chartHeight;
-        final rect = RRect.fromRectAndRadius(
-          Rect.fromLTWH(x, chartHeight - barHeight, barWidth, barHeight),
+        final double barHeight = (total / axisMax) * chartHeight;
+        final RRect rect = RRect.fromRectAndRadius(
+          Rect.fromLTWH(x, chartBottom - barHeight, barWidth, barHeight),
           barRadius,
         );
         // 整根柱子先剪成圆角，各段按普通矩形填进去——圆角只在柱子两端出现，不必
         // 为「首段 / 末段 / 单段」写三套 RRect 分支。
         canvas.save();
         canvas.clipRRect(rect);
-        double segmentBottom = chartHeight;
+        double segmentBottom = chartBottom;
         int accumulated = 0;
         for (final StatHourlyBand band in bands) {
           final int value = _valueAt(band, i);
@@ -374,7 +457,7 @@ class StatHourlyChartPainter extends CustomPainter {
           accumulated += value;
           // 用累计值算上沿而非逐段累加高度：避免每段各取一次舍入后段间出现缝隙。
           final double segmentTop =
-              chartHeight - (accumulated / axisMax) * chartHeight;
+              chartBottom - (accumulated / axisMax) * chartHeight;
           canvas.drawRect(
             Rect.fromLTWH(x, segmentTop, barWidth, segmentBottom - segmentTop),
             Paint()..color = band.color,
@@ -383,17 +466,28 @@ class StatHourlyChartPainter extends CustomPainter {
         }
         canvas.restore();
       }
+    }
 
-      if (i % 3 == 0) {
-        final tp = TextPainter(
+    final List<TextPainter> xPainters = <TextPainter>[
+      for (int i = 0; i < kStatHourlyBuckets; i++)
+        TextPainter(
           text: TextSpan(text: i.toString().padLeft(2, '0'), style: labelStyle),
           textDirection: TextDirection.ltr,
-        )..layout();
-        tp.paint(
-          canvas,
-          Offset(x + barWidth / 2 - tp.width / 2, chartHeight + 4),
-        );
-      }
+          textScaler: textScaler,
+        )..layout(),
+    ];
+    for (final StatAxisLabelSlot slot in statXAxisLabelSlots(
+      count: kStatHourlyBuckets,
+      minEvery: 3,
+      centerOf: (int i) => leftPadding + i * step + gap + barWidth / 2,
+      widthOf: (int i) => xPainters[i].width,
+      minX: leftPadding - 4,
+      maxX: size.width,
+    )) {
+      xPainters[slot.index].paint(canvas, Offset(slot.left, chartBottom + 4));
+    }
+    for (final TextPainter tp in xPainters) {
+      tp.dispose();
     }
   }
 
@@ -402,7 +496,8 @@ class StatHourlyChartPainter extends CustomPainter {
       !_bandsEqual(bands, oldDelegate.bands) ||
       barRadius != oldDelegate.barRadius ||
       labelColor != oldDelegate.labelColor ||
-      labelStyle != oldDelegate.labelStyle;
+      labelStyle != oldDelegate.labelStyle ||
+      textScaler != oldDelegate.textScaler;
 
   static bool _bandsEqual(List<StatHourlyBand> a, List<StatHourlyBand> b) {
     if (a.length != b.length) return false;
@@ -430,6 +525,7 @@ class StatBarChartPainter extends CustomPainter {
     this.labelOf = statDayLabel,
     this.labelEvery = 5,
     this.progress = 1,
+    required this.textScaler,
   });
 
   final List<StatDayData> data;
@@ -450,75 +546,81 @@ class StatBarChartPainter extends CustomPainter {
 
   /// 把数据点映射成横轴标签（默认 [statDayLabel] 取 `MM-DD`；趋势聚合传自定义）。
   final String Function(StatDayData) labelOf;
+  final TextScaler textScaler;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (data.isEmpty) return;
 
-    final maxValue = data.fold<int>(
+    final int maxValue = data.fold<int>(
       0,
-      (prev, d) => valueOf(d) > prev ? valueOf(d) : prev,
+      (int prev, StatDayData d) => valueOf(d) > prev ? valueOf(d) : prev,
     );
     if (maxValue == 0) return;
 
     // 网格线与柱高都按轴顶（最高刻度）归一，而不是按数据最大值——否则取整后的
     // 最高刻度线会落在画布外，最高的那根柱子也会顶破它。
     final StatAxisScale scale = axisScaleOf(maxValue);
-    const bottomPadding = 20.0;
-    final double leftPadding = statAxisLeftPadding(
-      scale.labels,
-      labelStyle,
-      36.0,
+    final StatChartAxisInsets insets = statChartAxisInsets(
+      yLabels: scale.labels,
+      yStyle: labelStyle,
+      minLeftPadding: 36.0,
+      textScaler: textScaler,
     );
-    final chartHeight = size.height - bottomPadding;
-    final chartWidth = size.width - leftPadding;
-    final barWidth = (chartWidth / data.length) * 0.7;
-    final gap = (chartWidth / data.length) * 0.3;
-    final step = chartWidth / data.length;
+    final double leftPadding = insets.left;
+    final double topPadding = insets.top;
+    final double chartBottom = size.height - insets.bottom;
+    final double chartHeight = math.max(1.0, chartBottom - topPadding);
+    final double chartWidth = math.max(1.0, size.width - leftPadding);
+    final double barWidth = (chartWidth / data.length) * 0.7;
+    final double gap = (chartWidth / data.length) * 0.3;
+    final double step = chartWidth / data.length;
 
-    final paint = Paint()
+    final Paint paint = Paint()
       ..color = barColor
       ..style = PaintingStyle.fill;
-    final axisPaint = Paint()
+    final Paint axisPaint = Paint()
       ..color = labelColor.withValues(alpha: 0.55)
       ..strokeWidth = 1;
-    final gridPaint = Paint()
+    final Paint gridPaint = Paint()
       ..color = labelColor.withValues(alpha: 0.16)
       ..strokeWidth = 1;
 
     canvas.drawLine(
-      Offset(leftPadding, 0),
-      Offset(leftPadding, chartHeight),
+      Offset(leftPadding, topPadding),
+      Offset(leftPadding, chartBottom),
       axisPaint,
     );
     canvas.drawLine(
-      Offset(leftPadding, chartHeight),
-      Offset(size.width, chartHeight),
+      Offset(leftPadding, chartBottom),
+      Offset(size.width, chartBottom),
       axisPaint,
     );
 
     final int axisMax = scale.max;
     for (int i = 0; i < scale.ticks.length; i++) {
-      final y = chartHeight - (chartHeight * scale.ticks[i] / axisMax);
+      final double y = chartBottom - (chartHeight * scale.ticks[i] / axisMax);
       canvas.drawLine(Offset(leftPadding, y), Offset(size.width, y), gridPaint);
-      final tp = TextPainter(
+      final TextPainter tp = TextPainter(
         text: TextSpan(text: scale.labels[i], style: labelStyle),
         textDirection: TextDirection.ltr,
+        textScaler: textScaler,
       )..layout();
       tp.paint(canvas, Offset(leftPadding - tp.width - 4, y - tp.height / 2));
+      tp.dispose();
     }
 
     for (int i = 0; i < data.length; i++) {
-      final d = data[i];
-      final x = leftPadding + i * step + gap / 2;
-      final value = valueOf(d);
+      final StatDayData d = data[i];
+      final double x = leftPadding + i * step + gap / 2;
+      final int value = valueOf(d);
       // 进场动画：柱高随 [progress] 从 0 长到满高（刻度与标签不动）。
-      final barHeight =
+      final double barHeight =
           (value / axisMax) * chartHeight * progress.clamp(0.0, 1.0);
 
       if (value > 0 && barHeight > 0) {
-        final rect = RRect.fromRectAndRadius(
-          Rect.fromLTWH(x, chartHeight - barHeight, barWidth, barHeight),
+        final RRect rect = RRect.fromRectAndRadius(
+          Rect.fromLTWH(x, chartBottom - barHeight, barWidth, barHeight),
           barRadius,
         );
         canvas.drawRRect(rect, paint);
@@ -531,6 +633,7 @@ class StatBarChartPainter extends CustomPainter {
         TextPainter(
           text: TextSpan(text: labelOf(d), style: labelStyle),
           textDirection: TextDirection.ltr,
+          textScaler: textScaler,
         )..layout(),
     ];
     for (final StatAxisLabelSlot slot in statXAxisLabelSlots(
@@ -541,7 +644,10 @@ class StatBarChartPainter extends CustomPainter {
       minX: leftPadding - 4,
       maxX: size.width,
     )) {
-      labels[slot.index].paint(canvas, Offset(slot.left, chartHeight + 4));
+      labels[slot.index].paint(canvas, Offset(slot.left, chartBottom + 4));
+    }
+    for (final TextPainter tp in labels) {
+      tp.dispose();
     }
   }
 
@@ -556,7 +662,8 @@ class StatBarChartPainter extends CustomPainter {
       axisScaleOf != oldDelegate.axisScaleOf ||
       labelOf != oldDelegate.labelOf ||
       labelEvery != oldDelegate.labelEvery ||
-      progress != oldDelegate.progress;
+      progress != oldDelegate.progress ||
+      textScaler != oldDelegate.textScaler;
 }
 
 /// 折线图的一条线：值序列 + 颜色 + 线宽 + 是否描点。值与 [StatLineChartPainter]
@@ -592,6 +699,7 @@ class StatLineChartPainter extends CustomPainter {
     required this.labelStyle,
     required this.labelFormatter,
     this.labelEvery = 5,
+    required this.textScaler,
   });
 
   final List<StatLineSeries> series;
@@ -602,6 +710,7 @@ class StatLineChartPainter extends CustomPainter {
   final TextStyle labelStyle;
   final String Function(double) labelFormatter;
   final int labelEvery;
+  final TextScaler textScaler;
 
   /// 所有线里的最大点数（决定横轴刻度数）。
   int get _pointCount => series.fold<int>(
@@ -622,17 +731,21 @@ class StatLineChartPainter extends CustomPainter {
     }
     if (maxValue <= 0) maxValue = 1; // 全零时退化成平底线，避免除零。
 
-    const double bottomPadding = 20.0;
     const int yTicks = 4;
-    final double leftPadding = statAxisLeftPadding(
-      <String>[
-        for (int i = 0; i <= yTicks; i++) labelFormatter(maxValue * i / yTicks),
-      ],
-      labelStyle,
-      40.0,
+    final List<String> yLabels = <String>[
+      for (int i = 0; i <= yTicks; i++) labelFormatter(maxValue * i / yTicks),
+    ];
+    final StatChartAxisInsets insets = statChartAxisInsets(
+      yLabels: yLabels,
+      yStyle: labelStyle,
+      minLeftPadding: 40.0,
+      textScaler: textScaler,
     );
-    final double chartHeight = size.height - bottomPadding;
-    final double chartWidth = size.width - leftPadding;
+    final double leftPadding = insets.left;
+    final double topPadding = insets.top;
+    final double chartBottom = size.height - insets.bottom;
+    final double chartHeight = math.max(1.0, chartBottom - topPadding);
+    final double chartWidth = math.max(1.0, size.width - leftPadding);
     // 单点时居中，多点时等距铺满。
     final double step = n > 1 ? chartWidth / (n - 1) : 0;
 
@@ -644,30 +757,31 @@ class StatLineChartPainter extends CustomPainter {
       ..strokeWidth = 1;
 
     canvas.drawLine(
-      Offset(leftPadding, 0),
-      Offset(leftPadding, chartHeight),
+      Offset(leftPadding, topPadding),
+      Offset(leftPadding, chartBottom),
       axisPaint,
     );
     canvas.drawLine(
-      Offset(leftPadding, chartHeight),
-      Offset(size.width, chartHeight),
+      Offset(leftPadding, chartBottom),
+      Offset(size.width, chartBottom),
       axisPaint,
     );
 
     for (int i = 0; i <= yTicks; i++) {
-      final double value = maxValue * i / yTicks;
-      final double y = chartHeight - (chartHeight * i / yTicks);
+      final double y = chartBottom - (chartHeight * i / yTicks);
       canvas.drawLine(Offset(leftPadding, y), Offset(size.width, y), gridPaint);
       final TextPainter tp = TextPainter(
-        text: TextSpan(text: labelFormatter(value), style: labelStyle),
+        text: TextSpan(text: yLabels[i], style: labelStyle),
         textDirection: TextDirection.ltr,
+        textScaler: textScaler,
       )..layout();
       tp.paint(canvas, Offset(leftPadding - tp.width - 4, y - tp.height / 2));
+      tp.dispose();
     }
 
     double xAt(int i) =>
         n > 1 ? leftPadding + i * step : leftPadding + chartWidth / 2;
-    double yAt(double v) => chartHeight - (v / maxValue) * chartHeight;
+    double yAt(double v) => chartBottom - (v / maxValue) * chartHeight;
 
     for (final StatLineSeries s in series) {
       if (s.values.isEmpty) continue;
@@ -717,6 +831,7 @@ class StatLineChartPainter extends CustomPainter {
         TextPainter(
           text: TextSpan(text: xLabels[i], style: labelStyle),
           textDirection: TextDirection.ltr,
+          textScaler: textScaler,
         )..layout(),
     ];
     for (final StatAxisLabelSlot slot in statXAxisLabelSlots(
@@ -727,7 +842,10 @@ class StatLineChartPainter extends CustomPainter {
       minX: leftPadding - 4,
       maxX: size.width,
     )) {
-      labels[slot.index].paint(canvas, Offset(slot.left, chartHeight + 4));
+      labels[slot.index].paint(canvas, Offset(slot.left, chartBottom + 4));
+    }
+    for (final TextPainter tp in labels) {
+      tp.dispose();
     }
   }
 
@@ -759,7 +877,8 @@ class StatLineChartPainter extends CustomPainter {
       labelColor != oldDelegate.labelColor ||
       labelStyle != oldDelegate.labelStyle ||
       labelFormatter != oldDelegate.labelFormatter ||
-      labelEvery != oldDelegate.labelEvery;
+      labelEvery != oldDelegate.labelEvery ||
+      textScaler != oldDelegate.textScaler;
 
   static bool _seriesEquals(List<StatLineSeries> a, List<StatLineSeries> b) {
     if (a.length != b.length) return false;

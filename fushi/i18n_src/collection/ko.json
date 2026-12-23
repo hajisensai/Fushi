@@ -23,6 +23,7 @@
   "collection_clear_confirm": "선택한 컬렉션을 영구 삭제하시겠습니까? 되돌릴 수 없습니다.",
   "collection_clear_scope": "범위 지우기",
   "collection_collapse": "접기",
+  "collection_content_language_description": "Default language for the whole work. Items without their own language inherit it; items you set individually keep theirs. Automatic clears the default.",
   "collection_continue_progress": "계속 · EP $n",
   "collection_cover_failed": "표지를 설정할 수 없습니다",
   "collection_cover_reset": "기본 표지로 재설정",

@@ -162,6 +162,7 @@ class _TtsHandlers {
           <String, Object?>{
             'id': v.id,
             'name': v.name,
+            if (v.group.isNotEmpty) 'group': v.group,
             'provider': v.providerId,
           },
       ],

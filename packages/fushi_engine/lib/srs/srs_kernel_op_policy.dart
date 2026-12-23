@@ -36,6 +36,7 @@ final class SrsKernelOpPolicy {
   /// - 只走读连接（WAL 快照，只见已提交的行）：`status` / `media_known` / `conflicts` / `checkpoints` / `history`；
   ///   `media_hash`（本机媒体文件的 sha256，首次对账要把几万个文件各读一遍；结论交给进写锁的 `media_scan`）。
   /// - `lookup_read`：查词事件按页读快照（`gen4/cmd/lookups.rs`），捐赠导出要读完整个 profile。
+  /// - `media_mentions`：媒体盘点问一批内容哈希在日志 / 还原点文件里提没提到过，只读快照。
   /// - `digest`：新代读快照上算语义摘要（内核 `Index::digest`，派生层 `dg_ix` 增量维护），不写库。
   /// - 同步一轮里只读快照的几步（内核 `gen4/cmd/sync_oldroot.rs` / `media_sync.rs`）：`oldroot_scan`、
   ///   `heritage_plan` / `heritage_outbox`、`media_manifests`、`relay_outbox`。
@@ -141,6 +142,12 @@ extension SrsKernelOpPolicyOf on SrsKernelOp {
     SrsKernelOp.mediaGcQueue => const SrsKernelOpPolicy(),
     SrsKernelOp.mediaGcCollect => const SrsKernelOpPolicy(),
     SrsKernelOp.mediaLiveRefs => const SrsKernelOpPolicy(),
+    // 媒体盘点：在读快照上扫整条日志 / 一份还原点文件，可能要几秒，走文件道、不进写锁。按请求给的路径读本机文件，
+    // 不放给远程。
+    SrsKernelOp.mediaMentions => const SrsKernelOpPolicy(
+      lane: SrsCoreLane.file,
+      lockFree: true,
+    ),
     SrsKernelOp.identity => const SrsKernelOpPolicy(),
     SrsKernelOp.bindingSet => const SrsKernelOpPolicy(),
     SrsKernelOp.collectionInfo => const SrsKernelOpPolicy(),

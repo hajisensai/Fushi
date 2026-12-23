@@ -992,8 +992,9 @@ class VideoLibraryIntake {
     // 本机原件 / 原盘标题此刻就在盘上（入库只收找得到的文件）：认到的行若是「已归档」
     // （用户删了原件、留了记录），文件回来了就取消归档——重扫认回、重新导入、下载重登记
     // 都走这里，不各写一份（用户 2026-12-17）。没归档的行是一条不命中的条件 UPDATE。
+    // 归档时把标记同步出去过的，另记「待问要不要取消其他设备上的标记」（`reimported`）。
     if (item is LocalVideoFileAdmission || item is DiscTitleAdmission) {
-      await _db.clearVideoBooksArchived(<String>[uid]);
+      await _db.clearVideoBooksArchived(<String>[uid], reimported: true);
     }
     switch (plan.kind) {
       case VideoAdmissionKind.reused:

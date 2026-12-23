@@ -73,6 +73,7 @@
 
 - **Flutter 焦点必须跟着原生焦点进平台视图**，输入法 client 才会交给 WebView；否则宿主里持焦的 Flutter 文本框一直握着输入连接，网页里显示着光标、字却打进 Flutter 文本框。Android 的 inappwebview fork 把 `onFocus` 传给 `initExpensiveAndroidView` / `initSurfaceAndroidView`（上游漏传，`third_party/flutter_inappwebview_android/PATCHES.md`「Platform view focus」），引擎的 `viewFocused` 才落到 `PlatformViewLink`。新写平台视图一律带上这条回调。
 - **反方向：Flutter 持焦时由快捷键在网页里聚焦了输入框**（弹窗 Ctrl+F），脚本 `focus()` 只挪 DOM 焦点，要再调 `moveKeyboardFocusIntoWebView`（`lib/src/webview/webview_keyboard_focus.dart`）把系统键盘焦点交进去。各平台在控制器 method channel 上答同名 `moveFocusIntoWebView`（Linux 是 Flutter 焦点请求）；iOS 受 WebKit 限制无解，返回 false。别为单个页面另写平台分支。
+- **应用外查词卡平时不拿键盘**（Windows `WS_EX_NOACTIVATE`、macOS 非激活 `NSPanel`）：卡里要打字（制卡前改句子）先经桥 `cardTextInput` 向原生借，提交 / 取消 / 关卡先还键盘并交还前台，再做别的。前台真被别的程序拿走就关卡（钉住的不关），输入法候选窗不算点卡外；组词中的 Esc 归输入法。新增卡内输入框一律走这条桥，别在 popup.js 里单独 `focus()`；Linux 覆盖窗没有这条借用，仍借主窗。
 
 ## 漫画页（已接入，注意两处与阅读器相反的规则）
 

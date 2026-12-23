@@ -14,6 +14,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:path/path.dart' as p;
 
 /// 安装目录里的暂存目录名（下载包与解压树都在这里）。
@@ -97,7 +98,10 @@ Future<void> swapServerBundle({
   Future<void> Function(int step)? debugAfterStep,
 }) async {
   final List<String> rels = <String>[
-    for (final FileSystemEntity e in newBundle.listSync(recursive: true))
+    for (final FileSystemEntity e in listTreeSync(
+      newBundle.path,
+      followLinks: true,
+    ))
       if (e is File) p.relative(e.path, from: newBundle.path),
   ]..sort();
   if (rels.isEmpty) {

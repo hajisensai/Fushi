@@ -31,4 +31,28 @@ void main() {
   test('palette tones handle the tinted / vibrant rendering modes', () {
     expect(shared, contains('environment.widgetRenderingMode == .fullColor'));
   });
+
+  // 隐藏标题时封面、作者名和按封面取的底色都不能露：在读快照的唯一出口统一遮，视图里
+  // 不逐处判（新加的卡面容易漏）。
+  test('hidden titles are redacted where the snapshot is read', () {
+    final String snapshot = File(
+      'apple/HomeWidgets/Shared/FushiWidgetSnapshot.swift',
+    ).readAsStringSync();
+    expect(snapshot, contains('return snapshot.redacted()'));
+    expect(
+      'JSONDecoder().decode(FushiWidgetSnapshot.self'
+          .allMatches('$snapshot\n$views\n$shared')
+          .length,
+      1,
+    );
+    for (final String cleared in <String>[
+      'item.title = kindLabel(item.kind)',
+      'item.subtitle = ""',
+      'item.cover = ""',
+      'copy.nowPlaying?.subtitle = ""',
+      'copy.nowPlaying?.cover = ""',
+    ]) {
+      expect(snapshot, contains(cleared));
+    }
+  });
 }

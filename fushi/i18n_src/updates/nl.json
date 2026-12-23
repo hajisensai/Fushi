@@ -11,7 +11,7 @@
   "updates_extension_auto_updated": "Automatisch bijgewerkt",
   "updates_history_clear": "Geschiedenis wissen",
   "updates_history_clear_confirm_action": "Wissen",
-  "updates_history_clear_confirm_body": "Alle items onder \"$scope\" verwijderen? Updates die nog openstaan, zoals een nieuwere app-versie die je niet hebt geïnstalleerd, verschijnen bij de volgende controle opnieuw.",
+  "updates_history_clear_confirm_body": "Alle items onder \"$scope\" verwijderen? Gewiste items verschijnen niet opnieuw; je krijgt pas weer een melding als er iets nieuwers is, zoals een nieuwere versie.",
   "updates_history_clear_confirm_title": "Updategeschiedenis wissen?",
   "updates_history_cleared": "$count items gewist",
   "updates_kind_anime_extension": "Video-extensies",

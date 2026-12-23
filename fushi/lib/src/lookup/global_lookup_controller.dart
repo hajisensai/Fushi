@@ -191,6 +191,11 @@ class GlobalLookupController {
   /// affinity、macOS sharingType 有，X11 没有这种能力。
   static bool get canBlockCapture => isSupported && !Platform.isLinux;
 
+  /// 覆盖窗能不能临时把键盘交给查词卡（卡内改句子，拍板 7kbmnugTRi-window）：Windows /
+  /// macOS 的原生窗口实现了 `setCardTextInput`；Linux 的卡片是另一个进程的窗口，没有，
+  /// 仍借主窗弹编辑框。
+  static bool get canTypeInCard => Platform.isWindows || Platform.isMacOS;
+
   /// 覆盖窗此刻能否接查词（平台支持且 [start] 已跑）。悬浮字幕点词以此决定走
   /// 覆盖窗还是退回主窗 tab，请求不丢。
   bool get isAvailable => isSupported && _started;
@@ -2851,11 +2856,15 @@ class GlobalLookupController {
       // BUG-3652 续：本消息在发起它的查词 route 的 zone 里派发；回包时这张卡还在屏上
       // ⇔ 那条 route 仍是当前 route 且未作废（关窗、换词都会作废它）。
       isOriginOnScreen: _mineOriginProbe(GlobalLookupChannel.currentRoute),
-      // 反馈 uEnwXmBIR0：「编辑例句后制卡」的编辑框借主窗弹（覆盖窗收不到键盘）。游戏内
-      // 查词卡（galCard）画在游戏画面里、借不了主窗，不给入口。
+      // 反馈 uEnwXmBIR0：「编辑例句后制卡」。Windows / macOS 在卡里改（[canTypeInCard]）；
+      // Linux 的编辑框借主窗弹。游戏内查词卡（galCard）画在游戏画面里，两样都不给。
       preMineSentenceEditor:
-          _preMineSentenceEditAvailable(GlobalLookupChannel.currentRoute)
+          _preMineSentenceEditAvailable(GlobalLookupChannel.currentRoute) &&
+              !canTypeInCard
           ? _editMineSentenceInMainWindow
+          : null,
+      cardTextInput: _cardTextInputAvailable(GlobalLookupChannel.currentRoute)
+          ? GlobalLookupChannel.setCardTextInput
           : null,
       onMineAccepted: _afterMineAcceptedFor(
         GlobalLookupChannel.currentRoute,
@@ -3527,6 +3536,7 @@ class GlobalLookupController {
       clampRootShellToWorkArea: route.source != 'galCard',
       advancedMiningHandoff: _advancedMiningHandoffAvailable(route),
       preMineSentenceEdit: _preMineSentenceEditAvailable(route),
+      cardTextInput: _cardTextInputAvailable(route),
       rootAnchorVertical: _rootAnchorVertical,
       staticRevisions: _hostStaticRevisions,
       hostKey: hostKey,
@@ -3586,9 +3596,9 @@ class GlobalLookupController {
   /// TODO-867 P3c C3 — insertion-order index (stack depth, 0 = root) of the frame
   /// with [frameId], or -1 when unknown. The host stamps tapOutside with the
   /// frame id; Dart maps it to the layer index for closeChildPopups.
-  /// 反馈 uEnwXmBIR0：借主窗弹「编辑例句」框（[runMainWindowExcursion]：收起查词卡、
-  /// 主窗拉到前台；改完无论取消与否都把主窗放回原处、前台还给原程序、卡放回原位，
-  /// 制卡结果照常在卡上说）。返回改好的句子；null = 放弃 / 主窗不可用。
+  /// 反馈 uEnwXmBIR0：借主窗弹「编辑例句」框，只有 Linux 走这里（见 [canTypeInCard]）。
+  /// 经 [runMainWindowExcursion]：收起查词卡、主窗拉到前台；改完无论取消与否都把主窗放回原处、前台还给原程序、卡放回原位，
+  /// 制卡结果照常在卡上说。返回改好的句子；null = 放弃 / 主窗不可用。
   Future<String?> _editMineSentenceInMainWindow(String sentence) async {
     final OverlayExcursionContext? excursion = _currentExcursion;
     await excursion?.prepare?.call();
@@ -3613,9 +3623,13 @@ class GlobalLookupController {
   bool _advancedMiningHandoffAvailable(GlobalLookupRoute route) =>
       route.source != 'galCard' && _currentMiningHandler == null;
 
-  /// 这张覆盖窗卡给不给「编辑例句后制卡」入口（反馈 uEnwXmBIR0）。编辑框借主窗弹
-  /// （[_editMineSentenceInMainWindow]），游戏内查词卡（`galCard`）画在游戏画面里、借不了
-  /// 主窗，不给；渲染门控与桥上的编辑出口共用这一处判据。
+  /// 这张卡能不能把句子放在卡里改：给了编辑入口、且原生窗口能交出键盘。
+  bool _cardTextInputAvailable(GlobalLookupRoute route) =>
+      canTypeInCard && _preMineSentenceEditAvailable(route);
+
+  /// 这张覆盖窗卡给不给「编辑例句后制卡」入口（反馈 uEnwXmBIR0）。游戏内查词卡
+  /// （`galCard`）画在游戏画面里，既拿不到键盘也借不了主窗，不给；渲染门控与桥上的编辑
+  /// 出口共用这一处判据。
   bool _preMineSentenceEditAvailable(GlobalLookupRoute route) =>
       route.source != 'galCard';
 

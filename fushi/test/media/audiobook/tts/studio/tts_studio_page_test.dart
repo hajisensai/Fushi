@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/ai/ai_failure_text.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_annotator.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_actions.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_text.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
@@ -42,6 +43,49 @@ TtsRenderJob _job({
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
+
+  group('TtsStudioVoiceSelection', () {
+    TtsVoicePreset voice(String id) =>
+        TtsVoicePreset(id: id, providerId: 'edge', name: id);
+    List<TtsVoicePreset> voices(String ids) => <TtsVoicePreset>[
+      for (final String id in ids.split('')) voice(id),
+    ];
+    TtsStudioVoiceSelection selected(String id) => TtsStudioVoiceSelection(
+      presets: voices('abc'),
+      preferredPresetId: id,
+      activePresetId: 'c',
+    );
+
+    test('deleting the voice falls back, undoing brings it back', () {
+      final TtsStudioVoiceSelection s = selected('a');
+      expect(s.resolve(presets: voices('bc'), activePresetId: 'c'), isTrue);
+      expect(s.id, 'c');
+      expect(s.resolve(presets: voices('bc'), activePresetId: 'b'), isFalse);
+      expect(s.resolve(presets: voices('abc'), activePresetId: 'c'), isTrue);
+      expect(s.id, 'a');
+    });
+
+    test('a voice picked in between wins over the restored one', () {
+      final TtsStudioVoiceSelection s = selected('a')
+        ..resolve(presets: voices('bc'), activePresetId: 'c')
+        ..pick('b');
+      expect(s.resolve(presets: voices('abc'), activePresetId: 'c'), isFalse);
+      expect(s.id, 'b');
+    });
+
+    test('deleting the only voice and undoing', () {
+      final TtsStudioVoiceSelection s = TtsStudioVoiceSelection(
+        presets: voices('a'),
+        preferredPresetId: 'gone',
+        activePresetId: null,
+      );
+      expect(s.id, 'a');
+      s.resolve(presets: const <TtsVoicePreset>[], activePresetId: null);
+      expect(s.id, isNull);
+      s.resolve(presets: voices('ba'), activePresetId: null);
+      expect(s.id, 'a');
+    });
+  });
 
   group('ttsRenderFailureText', () {
     test('maps studio failure codes', () {

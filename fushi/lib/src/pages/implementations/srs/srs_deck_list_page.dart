@@ -26,6 +26,7 @@ import 'package:fushi_engine/srs/apkg/srs_import_report.dart';
 import 'package:fushi_engine/srs/srs_browse.dart' show srsDeckQuery;
 import 'package:fushi_engine/srs/srs_collection_binding.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:fushi_engine/srs/srs_media_store.dart' show SrsMediaStore;
 import 'package:fushi_engine/srs/srs_stats.dart'
     show SrsRwkvHorizon, SrsRwkvNow;
 import 'package:fushi_engine/srs/srs_legacy_lapis_migration.dart';
@@ -37,6 +38,8 @@ import 'package:fushi_engine/srs/srs_remote_store.dart'
         SrsRemoteWireError;
 import 'package:fushi_srs/fushi_srs.dart';
 
+import 'package:fushi/src/sync/auto_backup/auto_backup_settings.dart'
+    show autoBackupSupportsCustomFolder;
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/prefs/pref_providers.dart'
@@ -53,6 +56,7 @@ import 'package:fushi/src/pages/implementations/srs/srs_deck_settings_page.dart'
 import 'package:fushi/src/pages/implementations/srs/srs_legacy_lapis_migration_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_load_error.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_library_switcher.dart';
+import 'package:fushi/src/pages/implementations/srs/srs_media_check_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_note_editor_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_note_types_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_remote_review_page.dart';
@@ -81,6 +85,7 @@ import 'package:fushi/src/srs/srs_import_task.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_import_tasks_bar.dart';
 import 'package:fushi/src/srs/srs_home_stats.dart';
 import 'package:fushi/src/utils/components/section_visibility.dart';
+import 'package:fushi/src/srs/srs_media_check.dart' show takeSrsMediaCheck;
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/srs/srs_retained_copy.dart';
 import 'package:fushi/src/srs/srs_remote_store_client.dart'
@@ -332,6 +337,26 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
       onMigrateToFushiCard: srsMigrateNotesToFushiCard,
     ),
   );
+
+  Future<void> _openMediaCheck() async {
+    final SrsDbStore store = await requireSrsStore(ref);
+    final SrsMediaStore? media = await ref.read(srsMediaStoreProvider.future);
+    if (!mounted || media == null) return;
+    final AppModel app = ref.read(appProvider);
+    await _push<void>(
+      (_) => SrsMediaCheckPage(
+        media: media,
+        take: () => takeSrsMediaCheck(
+          store: store,
+          mediaRoot: media.root,
+          databaseDirectory: app.databaseDirectory.path,
+          backupFolder: app.autoBackup.settings.effectiveFolder(
+            supportsCustomFolder: autoBackupSupportsCustomFolder,
+          ),
+        ),
+      ),
+    );
+  }
 
   Future<void> _openNoteTypes() => _push<void>((_) => const SrsNoteTypesPage());
 
@@ -703,6 +728,13 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
       icon: FushiIcons.ankiCard,
       label: t.srs_note_types_title,
       onPressed: () => srsRunLogged('SrsDeckList.noteTypes', _openNoteTypes),
+    ),
+    // 媒体的只读盘点（未引用 / 缺失 / 占用空间）。
+    FushiToolbarItem(
+      key: const ValueKey<String>('srs_media_check'),
+      icon: FushiIcons.imageSearch,
+      label: t.srs_media_check_title,
+      onPressed: () => srsRunLogged('SrsDeckList.mediaCheck', _openMediaCheck),
     ),
     // 复习历史捐赠：状态、更新捐赠、撤回（横幅关掉后也从这里进）。
     if (srsDonationAvailable)

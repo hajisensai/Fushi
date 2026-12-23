@@ -15,6 +15,8 @@ import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/pages/implementations/home_widget_frame.dart'
+    show homeWidgetLineExtent;
 import 'package:fushi/src/utils/components/apple/apple_text_style.dart';
 
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
@@ -1036,8 +1038,7 @@ class HomeWeekBars extends StatelessWidget {
       color: a.secondaryLabel,
     );
     final double axisHeight =
-        MediaQuery.textScalerOf(context).scale(axisStyle.fontSize ?? 11) * 1.2 +
-        2;
+        homeWidgetLineExtent(context, axisStyle).ceilToDouble() + 2;
     // 柱区至少留 24 高才挂星期行，矮格只画柱。
     final bool showAxis =
         axis != null &&
@@ -1135,13 +1136,17 @@ class HomeWeekBars extends StatelessWidget {
                       for (int i = 0; i < axis.length; i++) ...<Widget>[
                         if (i > 0) SizedBox(width: gap),
                         Expanded(
-                          child: Text(
-                            axis[i],
-                            maxLines: 1,
-                            softWrap: false,
-                            overflow: TextOverflow.clip,
-                            textAlign: TextAlign.center,
-                            style: axisStyle,
+                          child: Center(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                axis[i],
+                                maxLines: 1,
+                                softWrap: false,
+                                textAlign: TextAlign.center,
+                                style: axisStyle,
+                              ),
+                            ),
                           ),
                         ),
                       ],

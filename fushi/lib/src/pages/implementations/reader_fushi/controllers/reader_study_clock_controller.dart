@@ -111,6 +111,9 @@ final class ReaderStudyClockController {
   /// 都不再 `start()`，直到用户点继续或（翻页后开始）首次向前翻页。
   bool get manualPause => startGate.manualPause;
 
+  /// 阅读页是否要常驻「统计已暂停」提示（[ReaderStudyClockStartGate.needsManualResume]）。
+  bool get needsManualResume => startGate.needsManualResume;
+
   /// 有面板 / 弹层持有停表（[whilePaused] / [holdModal]）。选区菜单、手柄查词这些
   /// 「延迟到达的正文消息」用它判断正文此刻是否被压住。
   bool get modalHeld => _modalDepth > 0;
