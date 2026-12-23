@@ -5,41 +5,17 @@
 // 变了哪几行，消费方（视频库页）只能整表重读重算。大库刮削批次里每 2 s 一轮，
 // 3000 行实测每轮占 UI isolate 中位 19.8 ms / P95 35.3 ms（PR #3829 测量组 m3）。
 //
-// 这里用本连接的 TEMP 表 + TEMP 触发器记下每次写入碰到的**归属键**（视频 uid /
-// 合集 id / 作品 id / 「外部身份变了」），消费方按游标只取自己上次以来的增量，
-// 只重读这些键的行。触发器挂在 SQLite 层，任何写入路径（DAO、customStatement、
-// 外键级联、全量清理）都逃不掉，不靠写入方各自记得登记。
+// 逐行变更日志的机制（TEMP 表 + 触发器、epoch / 游标 / 裁剪）见
+// `database_row_journal.part.dart`；这里只有视频库自己的键种类（视频 uid / 合集 id /
+// 作品 id /「外部身份变了」）与读法。
 //
-// - TEMP 对象只活在本连接里、不进 schema、不进备份；库是单连接
-//   （`NativeDatabase.createInBackground`，无读连接池），所有写入都经过它。
-// - 连接重开（备份恢复 / 换库）后 TEMP 对象消失：重新安装时换一个新 epoch，旧游标
-//   读到 null，消费方退回整表重读，不会漏。
-// - 只有第一次有消费方要游标时才安装，没人用就零开销。
 // - 两类消费方各读各的键种类、各持各的游标：刮削展示增量
 //   （[FushiDatabase.readVideoScrapePresentationDelta]）不含书库行种类；书库行增量
 //   （[FushiDatabase.readVideoBookRowChanges]）只含它。
 part of 'database.dart';
 
-/// 日志游标：[epoch] 标识这一份日志（连接重开 / 重装后换新），[seq] 是已消费到的
-/// 序号（含）。
-class VideoScrapeJournalCursor {
-  const VideoScrapeJournalCursor({required this.epoch, required this.seq});
-
-  final int epoch;
-  final int seq;
-
-  @override
-  bool operator ==(Object other) =>
-      other is VideoScrapeJournalCursor &&
-      other.epoch == epoch &&
-      other.seq == seq;
-
-  @override
-  int get hashCode => Object.hash(epoch, seq);
-
-  @override
-  String toString() => 'VideoScrapeJournalCursor($epoch, $seq)';
-}
+/// 视频库日志的游标，见 [RowJournalCursor]。
+typedef VideoScrapeJournalCursor = RowJournalCursor;
 
 /// 自某个游标以来刮削展示层写入碰到的归属键（已去重、已把分集 / 季解析成视频 uid）。
 class VideoScrapePresentationDelta {
@@ -195,59 +171,44 @@ abstract final class _ScrapeJournalKind {
   static const int bookRow = 7;
 }
 
-/// 日志最多保留的行数。超出时丢最旧的，并把下限抬上去：游标落在下限之前的
-/// 消费方读到 null、退回整表重读（长时间不消费的页面不会让 TEMP 表无限长）。
-const int _kVideoScrapeJournalRetainRows = 50000;
-
 const String _kScrapeJournalTable = 'fushi_video_scrape_journal';
-const String _kScrapeJournalMetaTable = 'fushi_video_scrape_journal_meta';
 
 /// 一条触发器要记的键：`(kind, int 表达式, text 表达式)`，表达式里用 NEW / OLD。
 typedef _ScrapeJournalKey = (int kind, String intExpr, String textExpr);
 
 mixin _FushiDbVideoScrapeJournal on _$FushiDatabase {
+  static const _RowJournal _videoJournal = _RowJournal(
+    table: _kScrapeJournalTable,
+    triggerSql: _videoScrapeJournalTriggerSql,
+  );
+
   /// 当前日志尾部的游标；日志还没装就先装上。
   ///
   /// 消费方在**发起整表读取之前**取一次：整表读到的快照至少包含这个游标之前的
   /// 全部写入，之后的写入由 [readVideoScrapePresentationDelta] 补上。
   Future<VideoScrapeJournalCursor> videoScrapePresentationJournalCursor() =>
-      transaction(() async {
-        final int epoch = await _ensureVideoScrapeJournal();
-        return VideoScrapeJournalCursor(
-          epoch: epoch,
-          seq: await _videoScrapeJournalHead(),
-        );
-      });
+      _videoJournal.cursor(this);
 
   /// 自 [since] 以来的增量。日志重装过（epoch 不符）或 [since] 之后的行已被裁掉时
   /// 返回 null：增量不完整，消费方必须整表重读。
   Future<VideoScrapePresentationDelta?> readVideoScrapePresentationDelta(
     VideoScrapeJournalCursor since,
-  ) => transaction(() async {
-    final int epoch = await _ensureVideoScrapeJournal();
-    if (epoch != since.epoch) return null;
-    final QueryRow meta = await customSelect(
-      'SELECT floor FROM temp.$_kScrapeJournalMetaTable',
-    ).getSingle();
-    if (since.seq < meta.read<int>('floor')) return null;
-    final int head = await _videoScrapeJournalHead();
+  ) => _videoJournal.readSince(this, since, (
+    VideoScrapeJournalCursor head,
+  ) async {
     final Set<String> bookUids = <String>{};
     final Set<int> collectionIds = <int>{};
     final Set<int> workIds = <int>{};
     final Set<int> episodeIds = <int>{};
     final Set<int> seasonIds = <int>{};
     bool identitiesChanged = false;
-    if (head > since.seq) {
-      final List<QueryRow> rows = await customSelect(
-        'SELECT DISTINCT kind, int_key, text_key '
-        'FROM temp.$_kScrapeJournalTable '
-        'WHERE seq > ? AND seq <= ? AND kind != ?',
-        variables: <Variable<Object>>[
-          Variable<int>(since.seq),
-          Variable<int>(head),
-          Variable<int>(_ScrapeJournalKind.bookRow),
-        ],
-      ).get();
+    if (head.seq > since.seq) {
+      final List<QueryRow> rows = await _videoJournal.keys(
+        this,
+        since,
+        head,
+        where: ' AND kind != ${_ScrapeJournalKind.bookRow}',
+      );
       for (final QueryRow row in rows) {
         final int? intKey = row.readNullable<int>('int_key');
         final String? textKey = row.readNullable<String>('text_key');
@@ -270,9 +231,8 @@ mixin _FushiDbVideoScrapeJournal on _$FushiDatabase {
       // 分集表自己的触发器已记下旧 book_uid，这里只需解析仍存在的。
       bookUids.addAll(await _episodeBookUids(episodeIds, seasonIds));
     }
-    await _pruneVideoScrapeJournal(head);
     return VideoScrapePresentationDelta(
-      cursor: VideoScrapeJournalCursor(epoch: epoch, seq: head),
+      cursor: head,
       bookUids: bookUids,
       collectionIds: collectionIds,
       workIds: workIds,
@@ -285,35 +245,21 @@ mixin _FushiDbVideoScrapeJournal on _$FushiDatabase {
   /// 消费方必须整表重读。
   Future<VideoBookRowChanges?> readVideoBookRowChanges(
     VideoScrapeJournalCursor since,
-  ) => transaction(() async {
-    final int epoch = await _ensureVideoScrapeJournal();
-    if (epoch != since.epoch) return null;
-    final QueryRow meta = await customSelect(
-      'SELECT floor FROM temp.$_kScrapeJournalMetaTable',
-    ).getSingle();
-    if (since.seq < meta.read<int>('floor')) return null;
-    final int head = await _videoScrapeJournalHead();
+  ) => _videoJournal.readSince(this, since, (
+    VideoScrapeJournalCursor head,
+  ) async {
     final Set<String> bookUids = <String>{};
-    if (head > since.seq) {
-      for (final QueryRow row in await customSelect(
-        'SELECT DISTINCT text_key FROM temp.$_kScrapeJournalTable '
-        'WHERE seq > ? AND seq <= ? AND kind = ?',
-        variables: <Variable<Object>>[
-          Variable<int>(since.seq),
-          Variable<int>(head),
-          Variable<int>(_ScrapeJournalKind.bookRow),
-        ],
-      ).get()) {
-        if (row.readNullable<String>('text_key') case final String uid) {
-          bookUids.add(uid);
-        }
+    for (final QueryRow row in await _videoJournal.keys(
+      this,
+      since,
+      head,
+      where: ' AND kind = ${_ScrapeJournalKind.bookRow}',
+    )) {
+      if (row.readNullable<String>('text_key') case final String uid) {
+        bookUids.add(uid);
       }
     }
-    await _pruneVideoScrapeJournal(head);
-    return VideoBookRowChanges(
-      cursor: VideoScrapeJournalCursor(epoch: epoch, seq: head),
-      bookUids: bookUids,
-    );
+    return VideoBookRowChanges(cursor: head, bookUids: bookUids);
   });
 
   /// 按 [delta] 涉及的键重读当前行（见 [VideoScrapePresentationRows]）。
@@ -466,62 +412,7 @@ mixin _FushiDbVideoScrapeJournal on _$FushiDatabase {
   }
 
   /// 本连接上的日志是否已安装（测试 / 诊断用）。
-  Future<bool> videoScrapeJournalInstalled() async => (await customSelect(
-    "SELECT 1 FROM sqlite_temp_master WHERE type = 'table' AND name = ?",
-    variables: <Variable<Object>>[Variable<String>(_kScrapeJournalMetaTable)],
-  ).get()).isNotEmpty;
-
-  /// 装上日志（已装则不动），返回本份日志的 epoch。调用方须在事务里。
-  Future<int> _ensureVideoScrapeJournal() async {
-    if (await videoScrapeJournalInstalled()) {
-      final QueryRow meta = await customSelect(
-        'SELECT epoch FROM temp.$_kScrapeJournalMetaTable',
-      ).getSingle();
-      return meta.read<int>('epoch');
-    }
-    await customStatement(
-      'CREATE TEMP TABLE IF NOT EXISTS $_kScrapeJournalTable ('
-      'seq INTEGER PRIMARY KEY AUTOINCREMENT, '
-      'kind INTEGER NOT NULL, int_key INTEGER, text_key TEXT)',
-    );
-    for (final String sql in _videoScrapeJournalTriggerSql()) {
-      await customStatement(sql);
-    }
-    // epoch 取安装时刻（微秒）：同一进程里连接重开后装的新日志必然不同。
-    final int epoch = DateTime.now().microsecondsSinceEpoch;
-    await customStatement(
-      'CREATE TEMP TABLE $_kScrapeJournalMetaTable '
-      '(epoch INTEGER NOT NULL, floor INTEGER NOT NULL)',
-    );
-    await customStatement(
-      'INSERT INTO temp.$_kScrapeJournalMetaTable (epoch, floor) VALUES (?, 0)',
-      <Object>[epoch],
-    );
-    return epoch;
-  }
-
-  /// 已发出的最大序号。表被裁空时 `MAX(seq)` 为 NULL，改读 AUTOINCREMENT 的已发号，
-  /// 游标不会倒退。
-  Future<int> _videoScrapeJournalHead() async {
-    final QueryRow? row = await customSelect(
-      'SELECT seq FROM temp.sqlite_sequence WHERE name = ?',
-      variables: <Variable<Object>>[Variable<String>(_kScrapeJournalTable)],
-    ).getSingleOrNull();
-    return row?.read<int>('seq') ?? 0;
-  }
-
-  Future<void> _pruneVideoScrapeJournal(int head) async {
-    final int floor = head - _kVideoScrapeJournalRetainRows;
-    if (floor <= 0) return;
-    await customStatement(
-      'DELETE FROM temp.$_kScrapeJournalTable WHERE seq <= ?',
-      <Object>[floor],
-    );
-    await customStatement(
-      'UPDATE temp.$_kScrapeJournalMetaTable SET floor = MAX(floor, ?)',
-      <Object>[floor],
-    );
-  }
+  Future<bool> videoScrapeJournalInstalled() => _videoJournal.installed(this);
 
   Future<Set<String>> _episodeBookUids(
     Set<int> episodeIds,
@@ -557,7 +448,7 @@ mixin _FushiDbVideoScrapeJournal on _$FushiDatabase {
       _chunkForSqlVariables<T>(items, _kVideoDeleteChunkSize);
 
   /// 每张展示层表写入后记下的键。UPDATE 新旧两份都记（改归属时旧主人也要重算）。
-  static List<String> _videoScrapeJournalTriggerSql() {
+  static List<String> _videoScrapeJournalTriggerSql(_$FushiDatabase _) {
     final List<String> out = <String>[];
     void table(String name, List<_ScrapeJournalKey> Function(String row) keys) {
       String insert(_ScrapeJournalKey key, {_ScrapeJournalKey? unlessSameAs}) {

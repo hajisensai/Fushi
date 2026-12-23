@@ -107,6 +107,7 @@ part 'database.g.dart';
 part 'database_infra.part.dart';
 part 'database_prefs_media.part.dart';
 part 'database_video_domain.part.dart';
+part 'database_row_journal.part.dart';
 part 'database_video_scrape_journal.part.dart';
 part 'database_library.part.dart';
 part 'database_library_insert_capture.part.dart';
@@ -122,6 +123,7 @@ part 'database_srs.part.dart';
 part 'database_web_browser.part.dart';
 part 'database_media_links.part.dart';
 part 'database_music.part.dart';
+part 'database_music_library_journal.part.dart';
 part 'database_music_identity.part.dart';
 part 'database_music_scrape.part.dart';
 part 'database_theme_song_spans.part.dart';
@@ -1445,6 +1447,7 @@ base class FushiDatabase extends _$FushiDatabase
         _FushiDbMangaDownload,
         _FushiDbWebBrowser,
         _FushiDbMusic,
+        _FushiDbMusicLibraryJournal,
         _FushiDbMusicIdentity,
         _FushiDbMusicScrape,
         _FushiDbThemeSongSpans,
@@ -1740,6 +1743,9 @@ base class FushiDatabase extends _$FushiDatabase
   /// 只是语句经本 isolate 转一手。
   ///
   /// 不要在 drift 事务里调用（转发服务端会排在事务后面等）。
+  ///
+  /// 一份只接一次：转发服务端随它的那一个客户端关闭而退出，关掉之后再 `open()` 永远等
+  /// 不到应答。先后要两次就取两份。
   ///
   /// 本 isolate 登记过根注册表时，受管根表也随连接交过去：对端
   /// [FushiSharedConnection.open] 时登记进它自己的 `rootRegistry` 并绑定库里定义的根（每个

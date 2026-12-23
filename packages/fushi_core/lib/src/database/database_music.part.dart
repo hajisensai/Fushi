@@ -619,10 +619,12 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
             ]))
           .watch();
 
-  /// 曲库里的全部在库曲目（软删除外），按专辑 / 碟号 / 轨号 / 标题排序。
+  /// 曲库里的全部在库曲目（软删除外），按专辑 / 碟号 / 轨号 / 标题排序；[trackUids]
+  /// 只取其中这些。
   Future<List<MusicTrackRow>> listMusicTracks({
     String? albumUid,
     int? sourceId,
+    Iterable<String>? trackUids,
   }) {
     final SimpleSelectStatement<$MusicTracksTable, MusicTrackRow> q = select(
       musicTracks,
@@ -632,6 +634,9 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
     }
     if (albumUid != null) {
       q.where(($MusicTracksTable t) => t.albumUid.equals(albumUid));
+    }
+    if (trackUids != null) {
+      q.where(($MusicTracksTable t) => t.trackUid.isInKeys(trackUids));
     }
     q.orderBy(<OrderingTerm Function($MusicTracksTable)>[
       ($MusicTracksTable t) => OrderingTerm(expression: t.albumUid),
@@ -648,8 +653,8 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
           .getSingleOrNull();
 
   /// 至少有一首在库曲目的专辑，以及光盘专辑（盘加进曲库、章节还没导入时也要能看到它，
-  /// 「章节导入为曲目」的入口就在这张专辑上），按标题排序。
-  Future<List<MusicAlbumRow>> listMusicAlbums() {
+  /// 「章节导入为曲目」的入口就在这张专辑上），按标题排序；[albumUids] 只取其中这些。
+  Future<List<MusicAlbumRow>> listMusicAlbums({Iterable<String>? albumUids}) {
     final Expression<bool> hasLiveTrack = existsQuery(
       select(musicTracks)..where(
         ($MusicTracksTable t) =>
@@ -657,7 +662,12 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
       ),
     );
     return (select(musicAlbums)
-          ..where(($MusicAlbumsTable t) => hasLiveTrack | t.discUid.isNotNull())
+          ..where(
+            ($MusicAlbumsTable t) => albumUids == null
+                ? hasLiveTrack | t.discUid.isNotNull()
+                : t.albumUid.isInKeys(albumUids) &
+                      (hasLiveTrack | t.discUid.isNotNull()),
+          )
           ..orderBy(<OrderingTerm Function($MusicAlbumsTable)>[
             ($MusicAlbumsTable t) => OrderingTerm(
               expression: coalesce(<Expression<String>>[t.titleSort, t.title]),
@@ -666,14 +676,26 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
         .get();
   }
 
+  /// 一批专辑的行（不看还有没有在库曲目：歌单条目可能指向已软删的曲目）。
+  Future<Map<String, MusicAlbumRow>> listMusicAlbumsByUid(
+    Iterable<String> albumUids,
+  ) async => <String, MusicAlbumRow>{
+    for (final MusicAlbumRow a in await (select(
+      musicAlbums,
+    )..where(($MusicAlbumsTable t) => t.albumUid.isInKeys(albumUids))).get())
+      a.albumUid: a,
+  };
+
   Future<MusicAlbumRow?> getMusicAlbum(String albumUid) =>
       (select(musicAlbums)
             ..where(($MusicAlbumsTable t) => t.albumUid.equals(albumUid)))
           .getSingleOrNull();
 
-  /// 以 [role]（默认曲目艺人）出现在至少一首在库曲目里的艺人，按排序名。
+  /// 以 [roles]（默认曲目艺人）出现在至少一首在库曲目里的艺人，按排序名；[artistUids]
+  /// 只取其中这些。
   Future<List<MusicArtistRow>> listMusicArtists({
     Set<String> roles = const <String>{'artist', 'album_artist'},
+    Iterable<String>? artistUids,
   }) {
     final Expression<bool> credited = existsQuery(
       select(musicTrackCredits).join(<Join>[
@@ -688,7 +710,11 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
       ),
     );
     return (select(musicArtists)
-          ..where((_) => credited)
+          ..where(
+            ($MusicArtistsTable t) => artistUids == null
+                ? credited
+                : t.artistUid.isInKeys(artistUids) & credited,
+          )
           ..orderBy(<OrderingTerm Function($MusicArtistsTable)>[
             ($MusicArtistsTable t) => OrderingTerm(
               expression: coalesce(<Expression<String>>[t.sortName, t.name]),
@@ -696,6 +722,30 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
           ]))
         .get();
   }
+
+  /// 除 [excludingTracks] 外，还有在库曲目署名（[roles]）的艺人 uid：藏起上锁曲目后
+  /// 判哪些艺人还该列出来。
+  Future<Set<String>> creditedMusicArtistUids({
+    required Iterable<String> excludingTracks,
+    Set<String> roles = const <String>{'artist', 'album_artist'},
+  }) async => <String>{
+    for (final TypedResult r
+        in await (selectOnly(musicTrackCredits, distinct: true).join(<Join>[
+                innerJoin(
+                  musicTracks,
+                  musicTracks.trackUid.equalsExp(musicTrackCredits.trackUid) &
+                      musicTracks.deletedAt.isNull(),
+                  useColumns: false,
+                ),
+              ])
+              ..addColumns(<Expression<Object>>[musicTrackCredits.artistUid])
+              ..where(
+                musicTrackCredits.role.isInKeys(roles) &
+                    musicTrackCredits.trackUid.isNotInKeys(excludingTracks),
+              ))
+            .get())
+      r.read(musicTrackCredits.artistUid)!,
+  };
 
   /// 某艺人署名（[roles]）的在库曲目。
   Future<List<MusicTrackRow>> listMusicTracksByArtist(
@@ -1227,6 +1277,20 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
   Future<List<MusicTrackRow>> listRecentlyPlayedMusicTracks({
     int limit = 20,
   }) async {
+    final List<String> uids = await recentlyPlayedMusicTrackUids(limit: limit);
+    if (uids.isEmpty) return const <MusicTrackRow>[];
+    final Map<String, MusicTrackRow> byUid = <String, MusicTrackRow>{
+      for (final MusicTrackRow t in await listMusicTracks(trackUids: uids))
+        t.trackUid: t,
+    };
+    return <MusicTrackRow>[
+      for (final String uid in uids)
+        if (byUid[uid] != null) byUid[uid]!,
+    ];
+  }
+
+  /// [listRecentlyPlayedMusicTracks] 的曲目 uid（新的在前）。
+  Future<List<String>> recentlyPlayedMusicTrackUids({int limit = 20}) async {
     final Expression<int> lastPlayed = musicPlayEvents.startedAt.max();
     final List<TypedResult> rows =
         await (selectOnly(musicPlayEvents).join(<Join>[
@@ -1247,22 +1311,8 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
               ])
               ..limit(limit))
             .get();
-    final List<String> uids = <String>[
+    return <String>[
       for (final TypedResult r in rows) r.read(musicPlayEvents.trackUid)!,
-    ];
-    if (uids.isEmpty) return const <MusicTrackRow>[];
-    final Map<String, MusicTrackRow> byUid = <String, MusicTrackRow>{
-      for (final MusicTrackRow t
-          in await (select(musicTracks)..where(
-                ($MusicTracksTable t) =>
-                    t.trackUid.isInKeys(uids) & t.deletedAt.isNull(),
-              ))
-              .get())
-        t.trackUid: t,
-    };
-    return <MusicTrackRow>[
-      for (final String uid in uids)
-        if (byUid[uid] != null) byUid[uid]!,
     ];
   }
 
@@ -1447,6 +1497,32 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
               ),
             );
       });
+
+  /// 各歌单条目的曲目 uid（歌单 uid → 按位置排；没有条目的歌单不在里面）；
+  /// [playlistUids] 只取其中这些。
+  Future<Map<String, List<String>>> musicPlaylistEntryTrackUids({
+    Iterable<String>? playlistUids,
+  }) async {
+    final SimpleSelectStatement<
+      $MusicPlaylistEntriesTable,
+      MusicPlaylistEntryRow
+    >
+    q = select(musicPlaylistEntries)
+      ..orderBy(<OrderingTerm Function($MusicPlaylistEntriesTable)>[
+        ($MusicPlaylistEntriesTable t) => OrderingTerm(expression: t.position),
+        ($MusicPlaylistEntriesTable t) => OrderingTerm(expression: t.id),
+      ]);
+    if (playlistUids != null) {
+      q.where(
+        ($MusicPlaylistEntriesTable t) => t.playlistUid.isInKeys(playlistUids),
+      );
+    }
+    final Map<String, List<String>> out = <String, List<String>>{};
+    for (final MusicPlaylistEntryRow r in await q.get()) {
+      (out[r.playlistUid] ??= <String>[]).add(r.trackUid);
+    }
+    return out;
+  }
 
   /// 歌单条目（按位置排）。
   Future<List<MusicPlaylistEntryRow>> listMusicPlaylistEntries(

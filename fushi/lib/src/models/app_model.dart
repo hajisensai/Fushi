@@ -277,6 +277,7 @@ import 'package:fushi/src/media/video/video_specs_service.dart';
 import 'package:fushi/src/media/video/metadata/video_scrape_runtime.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/library/video_library_maintenance.dart';
+import 'package:fushi_engine/media/music/library/music_library_projection.dart';
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/subtitle/embedded_reference_subtitle_sync.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_repository.dart';
@@ -1214,6 +1215,10 @@ class AppModel
     session.onClosing(
       () => VideoLibraryProjection.release(database),
       label: 'videoLibraryProjection',
+    );
+    session.onClosing(
+      () => MusicLibraryProjection.release(database),
+      label: 'musicLibraryProjection',
     );
     // 存储占用快照里书 / 词典两类的测量由这一代连接的库表更新流负责失效（D4）。
     StorageUsageService.shared.trackLibraryChanges(database);

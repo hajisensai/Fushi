@@ -11,7 +11,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
-import 'package:flutter/foundation.dart' show immutable;
+import 'package:flutter/foundation.dart' show immutable, listEquals;
 import 'package:fushi/src/media/links/theme_song/theme_song_detector.dart';
 import 'package:fushi/src/media/links/theme_song/theme_song_plan.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -105,6 +105,12 @@ class MusicVideoNearbyFiles {
 
   bool get isEmpty =>
       videos.isEmpty && discStreams.isEmpty && releaseVideos.isEmpty;
+
+  /// 候选（含各文件的版本）逐项相同：后台匹配据此认出「这个目录上次看完之后没变过」。
+  bool sameAs(MusicVideoNearbyFiles other) =>
+      listEquals(videos, other.videos) &&
+      listEquals(discStreams, other.discStreams) &&
+      listEquals(releaseVideos, other.releaseVideos);
 }
 
 MusicVideoFileStamp? _stampOf(File f) {
@@ -206,9 +212,11 @@ List<MusicVideoFileStamp> _releaseVideoStamps(
 /// 原盘流的大小门槛与「附近原盘」同一套（[kMusicDiscVideoStreamMinBytes] 等）。
 Future<List<MusicRelease>> loadMusicReleases(FushiDatabase db) async {
   final List<MusicRelease> out = <MusicRelease>[];
+  final Map<String, List<VideoDownloadJobFileRow>> files = await db
+      .getAllVideoDownloadJobFilesByJob();
   for (final VideoDownloadJobRow job in await db.getVideoDownloadJobs()) {
     final MusicRelease? release = musicReleaseOfDownloadJob(
-      await db.getVideoDownloadJobFiles(job.jobId),
+      files[job.jobId] ?? const <VideoDownloadJobFileRow>[],
       minDiscBytes: kMusicDiscVideoStreamMinBytes,
       maxDiscBytes: kMusicDiscVideoStreamMaxBytes,
       discStreamLimit: kMusicDiscVideoStreamLimit,

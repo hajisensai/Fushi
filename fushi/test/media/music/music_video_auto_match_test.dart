@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart'
+    show ApplyInterceptor, QueryExecutor, QueryInterceptor, Value;
 import 'package:drift/native.dart';
 import 'package:fushi/src/media/links/theme_song/theme_song_detector.dart';
 import 'package:fushi/src/media/links/theme_song/theme_song_plan.dart'
@@ -133,7 +134,7 @@ void main() {
     expect(a.single.offsetMs, 5000);
     expect(await db.listMusicVideos('b'), isEmpty);
     final Map<(String, StoredPath), MusicVideoMatchCheckRow> checks = await db
-        .allMusicVideoMatchChecks();
+        .musicVideoMatchChecksOf(<String>['a', 'b']);
     expect(
       checks.keys,
       containsAll(<(String, StoredPath)>[
@@ -165,6 +166,70 @@ void main() {
     expect(decodesOf(f.decoder, stream), 1, reason: '新版本重算一次声纹');
     expect(decodesOf(f.decoder, p.join(cd, 'b.flac')), 1, reason: 'b 重对');
     expect(decodesOf(f.decoder, p.join(cd, 'a.flac')), 0, reason: 'a 已绑定不找');
+  });
+
+  test('目录没变的那一轮不再读对齐记录；候选 / 歌 / 绑定变了才重看', () async {
+    final _SelectLog log = _SelectLog();
+    final FushiDatabase counted = FushiDatabase.forTesting(
+      NativeDatabase.memory().interceptWith(log),
+    );
+    addTearDown(counted.close);
+    final FushiDatabase outer = db;
+    db = counted;
+    addTearDown(() => db = outer);
+    for (int i = 0; i < 3; i++) {
+      await db.upsertVideoDownloadJob(
+        VideoDownloadJobsCompanion.insert(
+          jobId: 'job$i',
+          resourceProvider: 'nyaa:test',
+          selectedResourceId: 'r',
+          mediaKind: 'tv',
+          title: 'Show',
+          backendKind: 'embedded',
+          fingerprint: 'fp$i',
+          createdAt: 1,
+          updatedAt: 1,
+        ),
+      );
+    }
+    await addTrack('a', p.join(cd, 'a.flac'));
+    await addTrack('b', p.join(cd, 'b.flac'));
+    final f = fresh();
+    Future<({int checks, int jobFiles})> round() async {
+      log.statements.clear();
+      await f.matcher.schedule();
+      int reads(String table) => log.statements
+          .where(
+            (String s) => s.startsWith('SELECT') && s.contains('FROM "$table"'),
+          )
+          .length;
+      return (
+        checks: reads('music_video_match_checks'),
+        jobFiles: reads('video_download_job_files'),
+      );
+    }
+
+    expect(await round(), (checks: 1, jobFiles: 1), reason: '任务文件一次读齐');
+    expect((await db.listMusicVideos('a')).single.ref, stream);
+    expect((await round()).checks, 0, reason: '什么都没变');
+
+    // 新歌进来。
+    File(p.join(cd, 'c.flac')).writeAsStringSync('audio');
+    await addTrack('c', p.join(cd, 'c.flac'));
+    f.decoder.inputs.clear();
+    expect((await round()).checks, 1);
+    expect(decodesOf(f.decoder, p.join(cd, 'c.flac')), 1);
+    expect((await round()).checks, 0);
+
+    // 视频换了版本。
+    File(stream).writeAsStringSync('video-v2-longer');
+    expect((await round()).checks, 1);
+    expect((await round()).checks, 0);
+
+    // a 解绑：它又要找，且新版本的流还没和它对过。
+    await db.deleteMusicVideo((await db.listMusicVideos('a')).single.id);
+    expect((await round()).checks, 1);
+    expect((await db.listMusicVideos('a')).single.ref, stream);
   });
 
   test('手动「找本地 MV」强制重对，但视频声纹走落库缓存不重解码', () async {
@@ -381,7 +446,7 @@ void main() {
 
     expect(svc.attempted, <String>['a', 'b'], reason: 'a 出错后接着对 b');
     final Map<(String, StoredPath), MusicVideoMatchCheckRow> checks = await db
-        .allMusicVideoMatchChecks();
+        .musicVideoMatchChecksOf(<String>['a', 'b']);
     expect(checks.keys, contains(('b', rootRegistry.toStored(stream))));
     expect(
       checks.keys,
@@ -399,6 +464,20 @@ void main() {
     final Uint32List print = Uint32List.fromList(<int>[0, 1, 0xFFFFFFFF, 42]);
     expect(decodeMusicVideoPrint(encodeMusicVideoPrint(print)), print);
   });
+}
+
+class _SelectLog extends QueryInterceptor {
+  final List<String> statements = <String>[];
+
+  @override
+  Future<List<Map<String, Object?>>> runSelect(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    statements.add(statement);
+    return executor.runSelect(statement, args);
+  }
 }
 
 MusicVideoRow _row({required String ref, bool userBound = false}) =>

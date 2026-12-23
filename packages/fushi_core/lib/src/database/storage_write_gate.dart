@@ -295,11 +295,20 @@ final class StorageWriteGateInterceptor extends QueryInterceptor {
     caseSensitive: false,
   );
 
+  /// 只动本连接 TEMP 对象的语句（逐行变更日志 `database_row_journal.part.dart` 的建表 /
+  /// 建触发器 / 裁剪）：不落库文件，只读时照常放行——否则只读时连读缓存都装不上日志、
+  /// 库页一行都读不出来。
+  static final RegExp _tempOnly = RegExp(
+    r'^\s*(?:CREATE\s+TEMP(?:ORARY)?\s|'
+    r'(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+temp\.)',
+    caseSensitive: false,
+  );
+
   /// 只读时照常可写的表：本机偏好。
   static const Set<String> exemptTables = <String>{'preferences'};
 
   void _check(String statement) {
-    if (!_gate.isReadonly) return;
+    if (!_gate.isReadonly || _tempOnly.hasMatch(statement)) return;
     final String table =
         _target.firstMatch(statement)?.group(1)?.toLowerCase() ?? '';
     if (exemptTables.contains(table)) return;

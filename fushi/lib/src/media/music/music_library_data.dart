@@ -5,6 +5,7 @@ import 'dart:math' as math;
 
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/music/library/music_library_projection.dart';
 import 'package:fushi_engine/media/music/music_cover_source.dart';
 import 'package:fushi_engine/media/music/server/music_server.dart'
     show MusicServerAlbum, MusicServerArtist;
@@ -388,93 +389,95 @@ class MusicLibrarySnapshot {
     return out..addAll(extra.skip(j));
   }
 
-  /// [remoteAvailable] 缺省按真实平台的合规门（[musicRemoteTracksAvailable]）；[servers] 缺省
-  /// 走进程级装配点 [musicServerBindingLoader]（只在有服务器曲目时才读）。
+  /// 见 [loadMusicLibrary]；只要快照的调用方用这个。
   static Future<MusicLibrarySnapshot> load(
     FushiDatabase db, {
     bool? remoteAvailable,
     MusicServerBindingLoader? servers,
-  }) async {
-    final List<MusicAlbumRow> albums = await db.listMusicAlbums();
-    final List<MusicTrackRow> tracks = await db.listMusicTracks();
-    final List<MusicArtistRow> artists = await db.listMusicArtists();
-    final List<MusicPlaylistRow> playlists = await db.listMusicPlaylists();
-    final List<MusicDiscSourceRow> discs = await db.listMusicDiscSources();
-    final Map<String, List<String>> entries = await _playlistEntryTrackUids(db);
-    final List<MusicRemoteEntry> remote = await musicRemoteEntriesOf(
-      await db.listMusicRemoteLibraryTracks(),
-      online: remoteAvailable ?? musicRemoteTracksAvailable,
-      servers: servers,
-    );
-    final MediaVisibility visibility = await MediaVisibility.load(db);
-    final Set<String> hidden = <String>{
-      for (final List<String> uids in entries.values)
-        ...uids.where(visibility.hidesMusicTrack),
-      for (final MusicTrackRow t in tracks)
-        if (visibility.hidesMusicTrack(t.trackUid) ||
-            (t.albumUid != null && visibility.hidesMusicAlbum(t.albumUid!)))
-          t.trackUid,
-      for (final MusicRemoteEntry r in remote)
-        if (visibility.hidesMusicTrack(r.trackUid)) r.trackUid,
-    };
-    final Set<String> visibleArtists = <String>{};
-    if (hidden.isNotEmpty && artists.isNotEmpty) {
-      final Set<String> shown = <String>{
-        for (final MusicTrackRow t in tracks)
-          if (!hidden.contains(t.trackUid)) t.trackUid,
-      };
-      for (final MusicTrackCreditRow credit
-          in await db.select(db.musicTrackCredits).get()) {
-        if (shown.contains(credit.trackUid) &&
-            (credit.role == 'artist' || credit.role == 'album_artist')) {
-          visibleArtists.add(credit.artistUid);
-        }
-      }
-    }
-    for (final List<String> uids in entries.values) {
-      uids.removeWhere(hidden.contains);
-    }
-    return MusicLibrarySnapshot(
-      albums: albums
-          .where((MusicAlbumRow a) => !visibility.hidesMusicAlbum(a.albumUid))
-          .toList(),
-      tracks: tracks
-          .where((MusicTrackRow t) => !hidden.contains(t.trackUid))
-          .toList(),
-      artists: hidden.isEmpty
-          ? artists
-          : artists
-                .where(
-                  (MusicArtistRow a) => visibleArtists.contains(a.artistUid),
-                )
-                .toList(),
-      playlists: playlists,
-      discs: discs,
-      playlistTrackCounts: <String, int>{
-        for (final MapEntry<String, List<String>> entry in entries.entries)
-          if (entry.value.isNotEmpty) entry.key: entry.value.length,
-      },
-      playlistEntryTrackUids: entries,
-      remoteTracks: remote
-          .where((MusicRemoteEntry r) => !hidden.contains(r.trackUid))
-          .toList(),
-    );
-  }
+  }) async => (await loadMusicLibrary(
+    db,
+    remoteAvailable: remoteAvailable,
+    servers: servers,
+  )).snapshot;
 }
 
-Future<Map<String, List<String>>> _playlistEntryTrackUids(
-  FushiDatabase db,
-) async {
-  final Map<String, List<String>> out = <String, List<String>>{};
-  for (final MusicPlaylistEntryRow r
-      in await (db.select(db.musicPlaylistEntries)
-            ..orderBy(<OrderClauseGenerator<$MusicPlaylistEntriesTable>>[
-              (t) => OrderingTerm(expression: t.position),
-            ]))
-          .get()) {
-    (out[r.playlistUid] ??= <String>[]).add(r.trackUid);
-  }
-  return out;
+/// 本机曲库的快照，连同它按哪份行、哪份可见性算出来的。
+typedef MusicLibraryLoad = ({
+  MusicLibraryRows rows,
+  MediaVisibility visibility,
+  MusicLibrarySnapshot snapshot,
+});
+
+/// 从共用的行读缓存（[MusicLibraryProjection]）算出此刻的本机曲库，上锁的专辑 / 曲目不在
+/// 里面。先取行再取锁：扫描刚提交时不会用旧的可见性展示新条目。
+///
+/// [remoteAvailable] 缺省按真实平台的合规门（[musicRemoteTracksAvailable]）；[servers] 缺省
+/// 走进程级装配点 [musicServerBindingLoader]（只在有服务器曲目时才读）。
+Future<MusicLibraryLoad> loadMusicLibrary(
+  FushiDatabase db, {
+  bool? remoteAvailable,
+  MusicServerBindingLoader? servers,
+}) async {
+  final MusicLibraryRows rows = await MusicLibraryProjection.of(db).current();
+  final List<MusicRemoteEntry> remote = await musicRemoteEntriesOf(
+    rows.remoteTracks,
+    online: remoteAvailable ?? musicRemoteTracksAvailable,
+    servers: servers,
+  );
+  final MediaVisibility visibility = await MediaVisibility.load(db);
+  final Set<String> hidden = <String>{
+    for (final List<String> uids in rows.playlistEntryTrackUids.values)
+      ...uids.where(visibility.hidesMusicTrack),
+    for (final MusicTrackRow t in rows.tracks)
+      if (visibility.hidesMusicTrack(t.trackUid) ||
+          (t.albumUid != null && visibility.hidesMusicAlbum(t.albumUid!)))
+        t.trackUid,
+    for (final MusicRemoteEntry r in remote)
+      if (visibility.hidesMusicTrack(r.trackUid)) r.trackUid,
+  };
+  final Set<String> visibleArtists = hidden.isEmpty || rows.artists.isEmpty
+      ? const <String>{}
+      : await db.creditedMusicArtistUids(excludingTracks: hidden);
+  final Map<String, List<String>> entries = hidden.isEmpty
+      ? rows.playlistEntryTrackUids
+      : <String, List<String>>{
+          for (final MapEntry<String, List<String>> e
+              in rows.playlistEntryTrackUids.entries)
+            e.key: <String>[
+              for (final String uid in e.value)
+                if (!hidden.contains(uid)) uid,
+            ],
+        };
+  final MusicLibrarySnapshot snapshot = MusicLibrarySnapshot(
+    albums: <MusicAlbumRow>[
+      for (final MusicAlbumRow a in rows.albums)
+        if (!visibility.hidesMusicAlbum(a.albumUid)) a,
+    ],
+    tracks: hidden.isEmpty
+        ? rows.tracks
+        : <MusicTrackRow>[
+            for (final MusicTrackRow t in rows.tracks)
+              if (!hidden.contains(t.trackUid)) t,
+          ],
+    artists: hidden.isEmpty
+        ? rows.artists
+        : <MusicArtistRow>[
+            for (final MusicArtistRow a in rows.artists)
+              if (visibleArtists.contains(a.artistUid)) a,
+          ],
+    playlists: rows.playlists,
+    discs: rows.discs,
+    playlistTrackCounts: <String, int>{
+      for (final MapEntry<String, List<String>> entry in entries.entries)
+        if (entry.value.isNotEmpty) entry.key: entry.value.length,
+    },
+    playlistEntryTrackUids: entries,
+    remoteTracks: <MusicRemoteEntry>[
+      for (final MusicRemoteEntry r in remote)
+        if (!hidden.contains(r.trackUid)) r,
+    ],
+  );
+  return (rows: rows, visibility: visibility, snapshot: snapshot);
 }
 
 /// 曲库 / 歌单里的一首：本地曲库曲目，或只能串流的远程曲目（v148）。两者 uid 命名空间不同，

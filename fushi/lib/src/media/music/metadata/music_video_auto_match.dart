@@ -8,7 +8,12 @@
 /// - **视频只解码一次**：视频音轨声纹落库（`music_video_prints`，文件大小 / 修改时刻变了才
 ///   重算），一张盘十首歌只解码一遍，重启也不再解码；
 /// - **一对只对一次**：（歌, 视频版本）对过就记（`music_video_match_checks`），没对上也记，
-///   文件不变下次直接跳过——所以没有 MV 的 B 面曲不会每次扫描都再对一遍。
+///   文件不变下次直接跳过——所以没有 MV 的 B 面曲不会每次扫描都再对一遍；
+/// - **目录没变就不再配对**：候选文件与要找的歌都和上次看完时一样的目录整个跳过，连对齐
+///   记录都不读（[_FinishedDir]，只在内存里，重启后第一轮照常看一遍）。
+///
+/// 读库、列目录、算配对都在后台 isolate（「曲目 × 候选」是几万对），本 isolate 只收到
+/// 要对齐的那几对。
 ///
 /// 已有绑定的曲目不找（用户确认过的、在线的、本机文件还在的）；只有本地绑定的文件都已
 /// 不在时才重新找。歌词页本身不触发任何解码，只读绑定。手动「找本地 MV」照旧强制重对。
@@ -46,6 +51,94 @@ Future<Map<String, MusicVideoNearbyFiles>> _collectInBackground(
   },
 );
 
+/// 一首还没有 MV 的本机曲目，和拿来挑候选的标签。
+typedef _WantedTrack = ({String uid, String title, String? artist});
+
+/// 一个曲目目录这一轮要看的东西。
+typedef _WantedDir = ({
+  List<_WantedTrack> tracks,
+  List<MusicReleaseVideoCandidate> release,
+});
+
+/// 一个看完了的目录：候选里没有还要对的。下一轮两样都没变就跳过。
+typedef _FinishedDir = ({
+  MusicVideoNearbyFiles files,
+  List<_WantedTrack> tracks,
+});
+
+/// 要对齐的一首歌与它的候选视频（按次序，对上一个就停）。
+typedef _TrackPairs = ({String uid, List<MusicVideoFileStamp> videos});
+
+/// 本库还没有 MV 的本机曲目，按目录分组，连同各目录所属下载发布里的候选。
+Future<Map<String, _WantedDir>> _wantedDirsInBackground(
+  FushiSharedConnection connection,
+) => runIsolateWithRoots(() async {
+  final FushiDatabase db = await connection.open();
+  try {
+    final Map<String, List<MusicVideoRow>> bound = await db
+        .musicVideosByTrack();
+    final Map<String, List<_WantedTrack>> byDir =
+        <String, List<_WantedTrack>>{};
+    for (final MusicTrackRow t in await db.listMusicTracks()) {
+      if (!musicTrackWantsAutoVideoMatch(t)) continue;
+      final List<MusicVideoRow>? rows = bound[t.trackUid];
+      if (rows != null && musicVideoBindingsSatisfied(rows)) continue;
+      (byDir[p.dirname(rootRegistry.localPathOrEmpty(t.path))] ??=
+              <_WantedTrack>[])
+          .add((uid: t.trackUid, title: t.title, artist: t.artistCredit));
+    }
+    if (byDir.isEmpty) return const <String, _WantedDir>{};
+    final List<MusicRelease> releases = await loadMusicReleases(db);
+    return <String, _WantedDir>{
+      for (final MapEntry<String, List<_WantedTrack>> e in byDir.entries)
+        e.key: (
+          tracks: e.value,
+          release: musicReleaseVideosForDir(e.key, releases),
+        ),
+    };
+  } finally {
+    await db.close();
+  }
+}, debugName: 'music-mv-wanted');
+
+/// [dirs] 里还没对过的（歌, 视频版本），按目录、曲目次序；没有要对的歌不在里面。
+Future<Map<String, List<_TrackPairs>>> _pairsInBackground(
+  FushiSharedConnection connection,
+  Map<String, _FinishedDir> dirs,
+) => runIsolateWithRoots(() async {
+  final FushiDatabase db = await connection.open();
+  try {
+    final Map<(String, StoredPath), MusicVideoMatchCheckRow> checks = await db
+        .musicVideoMatchChecksOf(<String>[
+          for (final _FinishedDir d in dirs.values)
+            for (final _WantedTrack t in d.tracks) t.uid,
+        ]);
+    // 同一个视频是整个目录（往往好几个目录）每首歌的候选：路径换算只做一次。
+    final Map<String, StoredPath> stored = <String, StoredPath>{};
+    StoredPath storedPathOf(MusicVideoFileStamp video) =>
+        stored[video.path] ??= rootRegistry.toStored(video.path);
+    return <String, List<_TrackPairs>>{
+      for (final MapEntry<String, _FinishedDir> d in dirs.entries)
+        d.key: <_TrackPairs>[
+          for (final _WantedTrack t in d.value.tracks)
+            if (musicVideoPairsToCheck(
+                  d.value.files,
+                  trackUid: t.uid,
+                  title: t.title,
+                  artist: t.artist,
+                  checks: checks,
+                  storedPathOf: storedPathOf,
+                )
+                case final List<MusicVideoFileStamp> videos
+                when videos.isNotEmpty)
+              (uid: t.uid, videos: videos),
+        ],
+    };
+  } finally {
+    await db.close();
+  }
+}, debugName: 'music-mv-pairs');
+
 /// 这首曲目参不参加后台匹配：本机文件、本身不是视频。纯函数。
 bool musicTrackWantsAutoVideoMatch(MusicTrackRow track) =>
     track.deletedAt == null &&
@@ -79,6 +172,10 @@ class MusicVideoAutoMatcher extends ChangeNotifier {
   final bool Function() _enabled;
   final MusicVideoService Function(FushiDatabase db) _service;
   final MusicVideoNearbyCollector _collect;
+
+  /// 上次看完的目录，只对 [_finishedOf] 这一个库有效。
+  final Map<String, _FinishedDir> _finished = <String, _FinishedDir>{};
+  FushiDatabase? _finishedOf;
 
   bool _running = false;
   bool _again = false;
@@ -129,58 +226,82 @@ class MusicVideoAutoMatcher extends ChangeNotifier {
   }
 
   Future<void> _runOnceOn(FushiDatabase db, DatabaseWorkToken work) async {
-    final Map<String, List<MusicTrackRow>> byDir =
-        <String, List<MusicTrackRow>>{};
-    for (final MusicTrackRow t in await db.listMusicTracks()) {
-      if (!musicTrackWantsAutoVideoMatch(t)) continue;
-      (byDir[p.dirname(rootRegistry.localPathOrEmpty(t.path))] ??=
-              <MusicTrackRow>[])
-          .add(t);
+    if (!identical(_finishedOf, db)) {
+      _finished.clear();
+      _finishedOf = db;
     }
-    if (byDir.isEmpty) return;
-    final List<MusicRelease> releases = await loadMusicReleases(db);
-    final Map<String, MusicVideoNearbyFiles> near = await _collect(
-      <String, List<MusicReleaseVideoCandidate>>{
-        for (final String dir in byDir.keys)
-          dir: musicReleaseVideosForDir(dir, releases),
-      },
+    final Map<String, _WantedDir> wanted = await _wantedDirsInBackground(
+      await db.backgroundConnection(),
     );
-    final Set<String> withVideos = await db.musicTrackUidsWithVideos();
-    final Map<(String, StoredPath), MusicVideoMatchCheckRow> checks = await db
-        .allMusicVideoMatchChecks();
-    final MusicVideoService service = _service(db);
-    for (final MapEntry<String, List<MusicTrackRow>> dir in byDir.entries) {
-      final MusicVideoNearbyFiles? files = near[dir.key];
+    _finished.removeWhere((String dir, _) => !wanted.containsKey(dir));
+    if (wanted.isEmpty) return;
+    final Map<String, MusicVideoNearbyFiles> near =
+        await _collect(<String, List<MusicReleaseVideoCandidate>>{
+          for (final MapEntry<String, _WantedDir> d in wanted.entries)
+            d.key: d.value.release,
+        });
+    final Map<String, _FinishedDir> changed = <String, _FinishedDir>{};
+    for (final MapEntry<String, _WantedDir> d in wanted.entries) {
+      final MusicVideoNearbyFiles? files = near[d.key];
       if (files == null || files.isEmpty) continue;
-      for (final MusicTrackRow track in dir.value) {
+      final _FinishedDir? last = _finished[d.key];
+      if (last != null &&
+          listEquals(last.tracks, d.value.tracks) &&
+          last.files.sameAs(files)) {
+        continue;
+      }
+      changed[d.key] = (files: files, tracks: d.value.tracks);
+    }
+    if (changed.isEmpty) return;
+    work.throwIfCancelled();
+    final Map<String, List<_TrackPairs>> pairs = await _pairsInBackground(
+      await db.backgroundConnection(),
+      changed,
+    );
+    final MusicVideoService service = _service(db);
+    for (final MapEntry<String, _FinishedDir> dir in changed.entries) {
+      final Set<String> bound = <String>{};
+      bool complete = true;
+      for (final _TrackPairs t in pairs[dir.key]!) {
         if (!_enabled()) return;
-        if (withVideos.contains(track.trackUid) &&
-            musicVideoBindingsSatisfied(
-              await db.listMusicVideos(track.trackUid),
-            )) {
+        final MusicTrackRow? track = await db.getMusicTrack(t.uid);
+        // 前面的歌对了很久：这期间被移除、或被手动绑好的不再找。
+        if (track == null ||
+            track.deletedAt != null ||
+            musicVideoBindingsSatisfied(await db.listMusicVideos(t.uid))) {
+          complete = false;
           continue;
         }
-        for (final MusicVideoFileStamp video in musicVideoPairsToCheck(
-          files,
-          track: track,
-          checks: checks,
-        )) {
+        for (final MusicVideoFileStamp video in t.videos) {
           if (!_enabled()) return;
           work.throwIfCancelled();
-          if (await _alignPair(service, track, video, work)) {
+          final bool? aligned = await _alignPair(service, track, video, work);
+          if (aligned == null) complete = false;
+          if (aligned ?? false) {
             _boundThisRun++;
+            bound.add(t.uid);
             notifyListeners();
             break;
           }
         }
+      }
+      if (complete) {
+        _finished[dir.key] = (
+          files: dir.value.files,
+          tracks: <_WantedTrack>[
+            for (final _WantedTrack t in dir.value.tracks)
+              if (!bound.contains(t.uid)) t,
+          ],
+        );
       }
     }
   }
 
   /// 对一对（歌, 视频）。一对出错只影响这一对：记日志、不记「已对过」（下一轮再试），
   /// 本轮接着对后面的——不能让一个读不了的文件把整轮、以及之后每一轮都挡在同一处。
-  /// 起止各记一条诊断（带耗时），卡住时能从诊断环看出卡在哪一对。
-  Future<bool> _alignPair(
+  /// 起止各记一条诊断（带耗时），卡住时能从诊断环看出卡在哪一对。返回绑上了没有；出错
+  /// 为 null。
+  Future<bool?> _alignPair(
     MusicVideoService service,
     MusicTrackRow track,
     MusicVideoFileStamp video,
@@ -210,7 +331,7 @@ class MusicVideoAutoMatcher extends ChangeNotifier {
             '${rootRegistry.localPathOrEmpty(track.path)} <-> ${video.path}: $e',
         st,
       );
-      return false;
+      return null;
     }
   }
 }
@@ -219,20 +340,15 @@ class MusicVideoAutoMatcher extends ChangeNotifier {
 /// 视频版本已经对过」的。
 List<MusicVideoFileStamp> musicVideoPairsToCheck(
   MusicVideoNearbyFiles files, {
-  required MusicTrackRow track,
+  required String trackUid,
+  required String title,
+  required String? artist,
   required Map<(String, StoredPath), MusicVideoMatchCheckRow> checks,
+  required StoredPath Function(MusicVideoFileStamp video) storedPathOf,
 }) => <MusicVideoFileStamp>[
   for (final ({MusicVideoFileStamp file, double score}) c
-      in musicVideoCandidatesFor(
-        files,
-        title: track.title,
-        artist: track.artistCredit,
-      ))
-    if (!_checked(
-      checks[(track.trackUid, rootRegistry.toStored(c.file.path))],
-      c.file,
-    ))
-      c.file,
+      in musicVideoCandidatesFor(files, title: title, artist: artist))
+    if (!_checked(checks[(trackUid, storedPathOf(c.file))], c.file)) c.file,
 ];
 
 bool _checked(MusicVideoMatchCheckRow? row, MusicVideoFileStamp file) =>
