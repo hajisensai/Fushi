@@ -980,7 +980,7 @@ void main() {
     await withTracks().run(
       videoPaths: <String>[ep],
       work: work,
-      keepRecordedAudio: true,
+      consistencyOnly: true,
     );
     expect(asked, hasLength(1));
     expect(rec.calls, hasLength(2));

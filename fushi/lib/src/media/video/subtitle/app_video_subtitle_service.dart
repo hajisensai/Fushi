@@ -1747,7 +1747,6 @@ class AppVideoSubtitleService {
       VideoSubtitleSegmenterMode mode = job.options.segmenter;
       AsrAudioProfile? audioProfile = job.options.audioProfile;
       bool wantFrames = job.options.frames;
-      bool otherSubtitles = job.options.otherSubtitles;
       String? cloudId = cloud == null
           ? null
           : cloudVideoSubtitleRecognizerId(cloud);
@@ -1769,10 +1768,6 @@ class AppVideoSubtitleService {
           rerun.add(video);
           recognizerId ??= _recordedRecognizer(dir);
           if (_recordedFrames(dir)) wantFrames = true;
-          // 证据集合得与跑校对时一致，否则管线会判成证据变了、把校对整个作废重来。
-          if (_recordedState(dir)['otherSubtitles'] == false) {
-            otherSubtitles = false;
-          }
         }
         if (rerun.isEmpty) {
           job.errorMessage = t.video_subtitle_ai_nothing_to_rerun;
@@ -1839,7 +1834,7 @@ class AppVideoSubtitleService {
           frames: wantFrames && provider.acceptsImages
               ? target.frameSource ?? _frameSource
               : null,
-          otherSubtitles: otherSubtitles,
+          otherSubtitles: job.options.otherSubtitles,
           useGlossary: job.options.useGlossary,
         );
       }
@@ -1888,7 +1883,7 @@ class AppVideoSubtitleService {
           for (final AppVideoSubtitleEpisode e in target.episodes)
             if (e.audioTrack case final int track) e.videoPath: track,
         },
-        keepRecordedAudio: job.consistencyOnly,
+        consistencyOnly: job.consistencyOnly,
       );
       job.result = result;
       // 登记逐集独立（BUG-5008）：一集写库抛错不能让后面已经导出的集都不登记。
@@ -1973,18 +1968,14 @@ class AppVideoSubtitleService {
   };
 
   /// 任务目录记的「上次校对带没带画面参考」（`state.json` 的 `frames`）。
-  static bool _recordedFrames(Directory dir) =>
-      _recordedState(dir)['frames'] == true;
-
-  /// 任务目录里记下的上一次运行状态；没有 / 读不了是空表。
-  static Map<Object?, Object?> _recordedState(Directory dir) {
+  static bool _recordedFrames(Directory dir) {
     final File state = File(p.join(dir.path, VideoSubtitleJobFiles.state));
-    if (!state.existsSync()) return const <Object?, Object?>{};
+    if (!state.existsSync()) return false;
     try {
       final Object? decoded = jsonDecode(state.readAsStringSync());
-      return decoded is Map ? decoded : const <Object?, Object?>{};
+      return decoded is Map && decoded['frames'] == true;
     } on FormatException {
-      return const <Object?, Object?>{};
+      return false;
     }
   }
 

@@ -321,6 +321,7 @@ void main() {
       SubtitleFrameSource? frames,
       SubtitleEvidenceSource? evidence,
       bool otherSubtitles = true,
+      bool useGlossary = true,
     }) => VideoSubtitlePipeline(
       recognizer: _FakeRecognizer(drafts),
       jobsRoot: jobs,
@@ -331,6 +332,7 @@ void main() {
         glossaryStore: store,
         frames: frames,
         otherSubtitles: otherSubtitles,
+        useGlossary: useGlossary,
       ),
       probeDurationMs: (String path) async => 1440000,
     );
@@ -479,6 +481,110 @@ void main() {
       expect(off.join(), isNot(contains('唯来了')));
       final List<String> on = await proofreadPrompts(others: true);
       expect(on.join(), contains('唯来了'));
+    });
+
+    const SubtitleEvidenceTrack zhTrack = SubtitleEvidenceTrack(
+      label: 'player-secondary',
+      kind: SubtitleEvidenceKind.text,
+      language: 'zh',
+      cues: <SubtitleEvidenceCue>[
+        SubtitleEvidenceCue(startMs: 1000, endMs: 3000, text: '唯来了'),
+      ],
+    );
+    bool isS3(String s) => s.startsWith('あなたは日本語アニメ字幕の校正者');
+    bool isS0(String s) => s.contains('誤認識されやすい固有名詞の表');
+
+    test('关掉专名表：照样校对，不生成也不读表；开关一变校对重跑', () async {
+      // 本作已经有一张表：关着时不许读进提示词。
+      await pipeline(
+        FakeAiCompleter(_pipelineAnswer),
+      ).run(videoPaths: <String>[video], work: work);
+
+      // 校对把「結衣」改成「唯」：成品是校对过的，不是识别稿原样。
+      String correcting(String prompt, int call) => isS3(prompt)
+          ? <String>['0\t唯が来た', kAiLineReplyEnd].join('\n')
+          : _pipelineAnswer(prompt, call);
+      final FakeAiCompleter off = FakeAiCompleter(correcting);
+      final VideoSubtitlePipelineResult result = await pipeline(
+        off,
+        useGlossary: false,
+      ).run(videoPaths: <String>[video], work: work);
+      expect(off.prompts.where(isS0), isEmpty);
+      expect(off.prompts.where(isS3), isNotEmpty);
+      expect(
+        off.prompts.where(isS3).join(),
+        isNot(contains('ゆい')),
+        reason: '表里的读音没进提示词',
+      );
+      expect(result.glossary, isNull);
+      expect(
+        File(p.join(videos.path, 'ep01.ja.srt')).readAsStringSync(),
+        contains('唯が来た'),
+      );
+
+      // 开关没变：成品直接复用，不发请求。
+      final ExplodingAiCompleter none = ExplodingAiCompleter();
+      await pipeline(
+        none,
+        useGlossary: false,
+      ).run(videoPaths: <String>[video], work: work);
+      expect(none.calls, 0);
+
+      // 再打开：重新校对，表进提示词。
+      final FakeAiCompleter on = FakeAiCompleter(_pipelineAnswer);
+      await pipeline(on).run(videoPaths: <String>[video], work: work);
+      expect(on.prompts.where(isS3).join(), contains('ゆい'));
+    });
+
+    test('关着「其它语言字幕」校对过，关 AI 跑一遍：批缓存仍在', () async {
+      final _FixedEvidence evidence = _FixedEvidence(<SubtitleEvidenceTrack>[
+        zhTrack,
+      ]);
+      await pipeline(
+        FakeAiCompleter(_pipelineAnswer),
+        otherSubtitles: false,
+        useGlossary: false,
+        evidence: evidence,
+      ).run(videoPaths: <String>[video], work: work);
+      await VideoSubtitlePipeline(
+        recognizer: _FakeRecognizer(drafts),
+        jobsRoot: jobs,
+        styleReference: null,
+        evidence: evidence,
+        probeDurationMs: (String path) async => 1440000,
+      ).run(videoPaths: <String>[video], work: work);
+      final FakeAiCompleter again = FakeAiCompleter(_pipelineAnswer);
+      await pipeline(
+        again,
+        otherSubtitles: false,
+        useGlossary: false,
+        evidence: evidence,
+      ).run(videoPaths: <String>[video], work: work);
+      expect(again.prompts.where(isS3), isEmpty);
+    });
+
+    test('只重跑写法统一：沿用上次校对用没用其它语言字幕，不重新校对', () async {
+      final _FixedEvidence evidence = _FixedEvidence(<SubtitleEvidenceTrack>[
+        zhTrack,
+      ]);
+      await pipeline(
+        FakeAiCompleter(_pipelineAnswer),
+        otherSubtitles: false,
+        useGlossary: false,
+        evidence: evidence,
+      ).run(videoPaths: <String>[video], work: work);
+      await resetVideoSubtitleJobFrom(
+        pipeline(ExplodingAiCompleter()).jobDirFor(video),
+        VideoSubtitleStage.consistency,
+      );
+      // 发起方给的是默认开关（都开）。
+      final FakeAiCompleter rerun = FakeAiCompleter(_pipelineAnswer);
+      final VideoSubtitlePipelineResult result = await pipeline(
+        rerun,
+        evidence: evidence,
+      ).run(videoPaths: <String>[video], work: work, consistencyOnly: true);
+      expect(rerun.prompts.where(isS3), isEmpty);
+      expect(result.episodes.single.exported, isTrue);
     });
   });
 

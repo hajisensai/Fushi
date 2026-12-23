@@ -45,7 +45,9 @@
   - `video_subtitle_ai_frames` 画面，**默认关**（2026-11-11 曾定为默认开）；
   - `video_subtitle_ai_other_subtitles` 其它语言字幕，**默认开**；
   - `video_subtitle_ai_glossary` 专名表，**默认开**。
-  后两样关掉时 `state.json` 记 `otherSubtitles` / `glossary`，开关一变从 AI 校对起重跑。
+  后两样记进 `state.json` 的 `otherSubtitles` / `glossary`；开着 AI 时用到的参考变了（专名表
+  开关、画面开关、实际用上的证据）从 AI 校对起重跑，关 AI 跑一遍不看也不改这些记录，批缓存
+  留着。专名表关着 = 按空表校对与统一写法，不是跳过校对。「只重跑写法统一」逐集沿用记录。
 - 真的发图要同时满足：开关开着、指派的提供商开了图片输入（`AiProviderConfig.acceptsImages`）、
   用户看过写明「会发画面」的说明（`video_subtitle_ai_frames_consented`）。
 - 首次开 AI 校对的说明改写为如实列出会发的东西：识别文本、视频已带字幕里的台词、专名表，
