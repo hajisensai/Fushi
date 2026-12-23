@@ -36,7 +36,7 @@ const int kTtsCastAvatarBookImageLimit = 200;
 /// 头像图片目录。
 Directory ttsCastAvatarDirFor(AudioProductionHost host) => Directory(
   p.join(
-    AppStorageArea.ttsCast.pathUnder(host.databaseDirectory.path),
+    EngineStorageArea.ttsCast.pathUnder(host.databaseDirectory.path),
     'avatars',
   ),
 );

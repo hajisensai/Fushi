@@ -7,7 +7,6 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_page_update.dart';
-import 'package:fushi_engine/tts/manga_audio/manga_audio_volume_gate.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
