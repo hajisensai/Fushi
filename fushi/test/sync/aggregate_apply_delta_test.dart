@@ -142,14 +142,20 @@ void main() {
     int pushes = 0;
     log.on = true;
     await svc.syncOverClient(
-      fetchRemote: () async =>
+      fetchRemote: ({String? ifNoneMatch}) async =>
           AggregateRemoteSnapshot(encodeAggregateWireJson(remote)),
-      pushMerged: (Uint8List _) async => pushes++,
+      pushMerged: (Uint8List _) async {
+        pushes++;
+        return null;
+      },
     );
     await svc.syncOverClient(
-      fetchRemote: () async =>
+      fetchRemote: ({String? ifNoneMatch}) async =>
           AggregateRemoteSnapshot(encodeAggregateWireJson(remote)),
-      pushMerged: (Uint8List _) async => pushes++,
+      pushMerged: (Uint8List _) async {
+        pushes++;
+        return null;
+      },
     );
     log.on = false;
 
@@ -197,10 +203,12 @@ void main() {
     final List<Object> pushed = <Object>[];
     log.on = true;
     await svc.syncOverClient(
-      fetchRemote: () async =>
+      fetchRemote: ({String? ifNoneMatch}) async =>
           AggregateRemoteSnapshot(encodeAggregateWireJson(remote)),
-      pushMerged: (Uint8List b) async =>
-          pushed.add(decodeAggregateWireJson(b)!),
+      pushMerged: (Uint8List b) async {
+        pushed.add(decodeAggregateWireJson(b)!);
+        return null;
+      },
     );
     log.on = false;
 
@@ -245,10 +253,12 @@ void main() {
       ..reset()
       ..on = true;
     await svc.syncOverClient(
-      fetchRemote: () async =>
+      fetchRemote: ({String? ifNoneMatch}) async =>
           AggregateRemoteSnapshot(encodeAggregateWireJson(remote)),
-      pushMerged: (Uint8List b) async =>
-          pushed.add(decodeAggregateWireJson(b)!),
+      pushMerged: (Uint8List b) async {
+        pushed.add(decodeAggregateWireJson(b)!);
+        return null;
+      },
     );
     log.on = false;
     expect(lockCalls, 1);

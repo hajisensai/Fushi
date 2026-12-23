@@ -171,7 +171,7 @@ sealed class LwwManifestKind<M extends CanonicalJsonManifest>
 }
 
 /// 本机上锁的音乐插件（`MusicSyncScope` 读的锁文件目录，不在库里）。
-String _musicPluginLockStamp(FushiDatabase db) =>
+String musicPluginLockStamp(FushiDatabase db) =>
     (db.lockedMusicPluginIds().toList()..sort()).join('\n');
 
 /// 标签（`tag_sync.dart`）：书 / 漫画 / 字幕书 / 视频 / 合集 / 游戏六类宿主的标签时钟，
@@ -202,7 +202,7 @@ final class TagsManifestKind extends LwwManifestKind<TagManifest> {
 
   @override
   String ambientStamp(FushiDatabase db, {required int nowMs}) =>
-      _musicPluginLockStamp(db);
+      musicPluginLockStamp(db);
 
   @override
   Set<String> get landingTables => const <String>{
@@ -249,7 +249,7 @@ final class MediaLinksManifestKind extends LwwManifestKind<MediaLinkManifest> {
 
   @override
   String ambientStamp(FushiDatabase db, {required int nowMs}) =>
-      _musicPluginLockStamp(db);
+      musicPluginLockStamp(db);
 
   @override
   Set<String> get landingTables => const <String>{'media_links'};

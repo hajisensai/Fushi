@@ -26,6 +26,7 @@ import 'package:fushi_engine/media/collections/library_organize/organize_converg
         loadConvergenceCollections,
         planOrganizeConvergenceWithProposals;
 import 'package:fushi_engine/stats/stat_facts.dart' show StatFactsChangeStamp;
+import 'package:fushi_engine/sync/aggregate_push_receipt.dart';
 import 'package:fushi_engine/sync/aggregate_sync_owner.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/collection_sync_engine.dart';
@@ -36,10 +37,17 @@ import 'package:fushi_engine/sync/sync_manifest_codec.dart';
 /// 编码好的清单报文体（UTF-8 JSON）+ 它的弱 ETag（`weakContentEtag`，可直接放进
 /// 响应头）。
 final class HostManifestBody {
-  const HostManifestBody({required this.bytes, required this.etag});
+  const HostManifestBody({
+    required this.bytes,
+    required this.etag,
+    this.acceptance,
+  });
 
   final Uint8List bytes;
   final String etag;
+
+  /// 只有聚合快照有：host 此刻的收取条件标记（[kAggregateAcceptanceHeader]）。
+  final String? acceptance;
 }
 
 /// POST 合并的结果：并入后的清单报文体，或请求体不合法（端点回 400，什么都没写）。
@@ -78,6 +86,13 @@ abstract interface class HostManifestBodyHost {
     Uint8List body, {
     String? encodingName,
   });
+
+  /// 聚合快照（`/api/library/aggregate`）的当前报文体、ETag 与收取条件标记。纯读。
+  Future<HostManifestBody> getAggregateManifestBody();
+
+  /// 把 client 推来的聚合报文体 [body] 折进 host 并回执哪些行不收；报文体不合法
+  /// （端点回 400，什么都没写）返回 null。
+  Future<AggregatePushReceipt?> applyAggregateBodyWithReceipt(Uint8List body);
 }
 
 /// 后台所有者里的一份已解码清单（POST 的第一步解码在锁外做，结果暂存在所有者的
@@ -377,7 +392,12 @@ final class HostManifestBodyCaches {
       HostedManifestKind<CanonicalJsonManifest> kind,
     )
     compute,
+    required Future<HostManifestBody> Function() computeAggregate,
   }) : _db = db,
+       aggregate = HostManifestBodyCache.stamped(
+         stamp: () => aggregateBodyStamp(db),
+         compute: computeAggregate,
+       ),
        _compute = compute,
        _caches =
            <HostedManifestKind<CanonicalJsonManifest>, HostManifestBodyCache>{
@@ -385,6 +405,10 @@ final class HostManifestBodyCaches {
            };
 
   final FushiDatabase _db;
+
+  /// 聚合快照（统计 + 收藏 + 浏览历史）的报文体，按 [aggregateBodyStamp] 核对。
+  final HostManifestBodyCache aggregate;
+
   final Future<HostManifestBody> Function(
     HostedManifestKind<CanonicalJsonManifest> kind,
   )
@@ -404,6 +428,7 @@ final class HostManifestBodyCaches {
 
   /// 全部收掉（库换代）。
   void close() {
+    aggregate.close();
     for (final HostManifestBodyCache cache in _caches.values) {
       cache.close();
     }
@@ -422,6 +447,12 @@ Future<String> hostManifestStamp(
 ) async =>
     '${await StatFactsChangeStamp.read(db)}|'
     '${kind.ambientStamp(db, nowMs: DateTime.now().millisecondsSinceEpoch)}';
+
+/// 聚合快照报文体此刻的戳：库的变更戳 + 快照里唯一的库外输入（上锁的音乐插件不外发
+/// 曲目段）。不用表级通知的理由同 [hostManifestStamp]，这里更甚：统计事实面读的表最多、
+/// 写它们的进程也最多（查词弹窗、阅读 Hook）。
+Future<String> aggregateBodyStamp(FushiDatabase db) async =>
+    '${await StatFactsChangeStamp.read(db)}|${musicPluginLockStamp(db)}';
 
 /// [db] 里合集清单数据源表（[collectionManifestSourceTables]）的写入流。
 Stream<Object?> collectionManifestInvalidations(FushiDatabase db) =>

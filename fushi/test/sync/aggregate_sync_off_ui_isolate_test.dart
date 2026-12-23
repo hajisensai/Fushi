@@ -79,8 +79,12 @@ void main() {
     final List<Uint8List> pushed = <Uint8List>[];
     final List<String> callerWork = await _callerSnapshotWork(
       () => AggregateSyncService(db).syncOverClient(
-        fetchRemote: () async => AggregateRemoteSnapshot(hostBody),
-        pushMerged: (Uint8List body) async => pushed.add(body),
+        fetchRemote: ({String? ifNoneMatch}) async =>
+            AggregateRemoteSnapshot(hostBody),
+        pushMerged: (Uint8List body) async {
+          pushed.add(body);
+          return null;
+        },
       ),
     );
 
@@ -120,8 +124,12 @@ void main() {
               return body();
             },
           ).syncOverClient(
-            fetchRemote: () async => AggregateRemoteSnapshot(same),
-            pushMerged: (Uint8List _) async => pushes++,
+            fetchRemote: ({String? ifNoneMatch}) async =>
+                AggregateRemoteSnapshot(same),
+            pushMerged: (Uint8List _) async {
+              pushes++;
+              return null;
+            },
           ),
     );
     expect(callerWork, isEmpty);
@@ -141,8 +149,12 @@ void main() {
     AggregateLiveSyncOutcome? outcome;
     final List<String> callerWork = await _callerSnapshotWork(() async {
       outcome = await AggregateSyncService(db).syncOverClient(
-        fetchRemote: () async => const AggregateRemoteEndpointMissing(),
-        pushMerged: (Uint8List body) async => pushed.add(body),
+        fetchRemote: ({String? ifNoneMatch}) async =>
+            const AggregateRemoteEndpointMissing(),
+        pushMerged: (Uint8List body) async {
+          pushed.add(body);
+          return null;
+        },
       );
     });
     expect(outcome, AggregateLiveSyncOutcome.endpointMissing);
@@ -178,8 +190,9 @@ void main() {
               );
             },
           ).syncOverClient(
-            fetchRemote: () async => AggregateRemoteSnapshot(hostBody),
-            pushMerged: (Uint8List _) async {},
+            fetchRemote: ({String? ifNoneMatch}) async =>
+                AggregateRemoteSnapshot(hostBody),
+            pushMerged: (Uint8List _) async => null,
           ),
     );
     expect(callerWork, isEmpty);
@@ -364,8 +377,9 @@ void main() {
         .tableUpdates(TableUpdateQuery.onTable(db.miningStatistics))
         .first;
     await AggregateSyncService(db).syncOverClient(
-      fetchRemote: () async => AggregateRemoteSnapshot(hostBody),
-      pushMerged: (Uint8List body) async {},
+      fetchRemote: ({String? ifNoneMatch}) async =>
+          AggregateRemoteSnapshot(hostBody),
+      pushMerged: (Uint8List body) async => null,
     );
     expect(await _miningCount(db, '2026-10-21'), 2, reason: '确实在后台写了库');
     await notified;

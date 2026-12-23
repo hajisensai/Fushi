@@ -105,16 +105,21 @@ VideoMetadataWork withLookupIdentity(
 }
 
 /// [applyRemoteVideoMetadata] 的结果：[applied] 实际落库条数；[deferred] 因本机
-/// 还没有目标（合集未同步到 / 单条目未下载）而跳过的条数——调用方据此**不推进**
-/// 增量基线，下轮再拉一遍这些作品。
+/// 还没有目标（合集未同步到 / 单条目未下载）而跳过的条数；[settled] 处理完了、不必
+/// 为它再拉一次的作品（落库、本机已有不比它旧的、落库报错已记日志）。
+///
+/// 不在 [settled] 里的（没有目标、清理刮削资料期间没轮到）由调用方记进
+/// `VideoMetadataPullLedger`，等目标出现再按键补拉；增量基线照常推进。
 class RemoteVideoMetadataApplyResult {
   const RemoteVideoMetadataApplyResult({
     required this.applied,
     required this.deferred,
+    required this.settled,
   });
 
   final int applied;
   final int deferred;
+  final Set<VideoMetadataWorkKey> settled;
 }
 
 /// 7c 客户端侧：把 host 下发的作品条目落进本地 DB。
@@ -131,6 +136,7 @@ Future<RemoteVideoMetadataApplyResult> applyRemoteVideoMetadata(
   final VideoMetadataDatabaseStore store = VideoMetadataDatabaseStore(db);
   int applied = 0;
   int deferred = 0;
+  final Set<VideoMetadataWorkKey> settled = <VideoMetadataWorkKey>{};
   for (final VideoMetadataWorkEntry entry in entries) {
     try {
       final VideoSourceScrapeWork? target = await resolveMetadataWorkTarget(
@@ -149,15 +155,14 @@ Future<RemoteVideoMetadataApplyResult> applyRemoteVideoMetadata(
       if (existing != null &&
           existing.updatedAt >= entry.updatedAt &&
           await lookupOfWork(db, existing.id) != null) {
+        settled.add(entry.key);
         continue;
       }
       final VideoMetadataLookup? lookup = entry.lookup;
       final VideoScrapeOperationLease? lease =
           VideoScrapeOperationGate.tryEnterOperation();
-      if (lease == null) {
-        onError?.call(VideoScrapeMaintenanceActiveError(), StackTrace.current);
-        break;
-      }
+      // 正在清理刮削资料：这一条和剩下的都不算处理完，调用方记着、之后再拉。
+      if (lease == null) break;
       try {
         final PersistedVideoMetadata persisted = await store.apply(
           target,
@@ -173,9 +178,15 @@ Future<RemoteVideoMetadataApplyResult> applyRemoteVideoMetadata(
         lease.release();
       }
       applied += 1;
+      settled.add(entry.key);
     } catch (e, stack) {
+      settled.add(entry.key);
       onError?.call(e, stack);
     }
   }
-  return RemoteVideoMetadataApplyResult(applied: applied, deferred: deferred);
+  return RemoteVideoMetadataApplyResult(
+    applied: applied,
+    deferred: deferred,
+    settled: settled,
+  );
 }

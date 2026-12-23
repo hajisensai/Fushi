@@ -30,19 +30,30 @@ mixin _VideoMetadataEndpoints on _InterconnectSession {
       return null;
     }
     _checkStatus(res.statusCode, 'GET $_videoMetadataPath');
-    return res.decode((Object? decoded) {
-      final List<VideoMetadataWorkEntry> out = <VideoMetadataWorkEntry>[];
-      if (decoded is Map && decoded['works'] is List) {
-        for (final Object? raw in decoded['works'] as List<Object?>) {
-          try {
-            out.add(VideoMetadataWorkEntry.fromJson(raw));
-          } on FormatException {
-            // 单条坏数据跳过，不让整份清单失效。
-          }
+    return res.decode(_decodeWorks);
+  }
+
+  /// 7c：只取 [keys] 这几部作品（host 没有的键不在结果里）。调用方先看能力位
+  /// [HostCapability.videoMetadataByKeys]。
+  Future<List<VideoMetadataWorkEntry>> getRemoteVideoMetadataByKeys(
+    List<VideoMetadataWorkKey> keys,
+  ) => _postMetadataJson('$_videoMetadataPath/works', <String, Object?>{
+    'keys': <Object?>[for (final VideoMetadataWorkKey k in keys) k.toJson()],
+  }, _decodeWorks);
+
+  @remoteJsonParser
+  static List<VideoMetadataWorkEntry> _decodeWorks(Object? decoded) {
+    final List<VideoMetadataWorkEntry> out = <VideoMetadataWorkEntry>[];
+    if (decoded is Map && decoded['works'] is List) {
+      for (final Object? raw in decoded['works'] as List<Object?>) {
+        try {
+          out.add(VideoMetadataWorkEntry.fromJson(raw));
+        } on FormatException {
+          // 单条坏数据跳过，不让整份清单失效。
         }
       }
-      return out;
-    });
+    }
+    return out;
   }
 
   /// 7a：让 host 按 [query] 搜候选（host 自己的 provider / 主源 / 资料语言配置）。

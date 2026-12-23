@@ -114,7 +114,8 @@ void main() {
           entry(key: const VideoMetadataWorkKey.book('not-downloaded')),
         ]);
     expect(applied.applied, 0);
-    expect(applied.deferred, 2, reason: '目标缺失计入 deferred，基线不得推进');
+    expect(applied.deferred, 2);
+    expect(applied.settled, isEmpty, reason: '目标出现后还要再拉一次，不能算处理完');
   });
 
   test('客户端自己锁的字段不被 host 覆盖', () async {

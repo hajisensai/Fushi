@@ -162,11 +162,13 @@ void main() {
 
       Object? pushedJson;
       await AggregateSyncService(db).syncOverClient(
-        fetchRemote: () async => AggregateRemoteSnapshot(
+        fetchRemote: ({String? ifNoneMatch}) async => AggregateRemoteSnapshot(
           encodeAggregateWireJson(_peerSnapshot().toJson()),
         ),
-        pushMerged: (Uint8List body) async =>
-            pushedJson = decodeAggregateWireJson(body),
+        pushMerged: (Uint8List body) async {
+          pushedJson = decodeAggregateWireJson(body);
+          return null;
+        },
         shareStats: true,
         shareFavorites: false,
       );
@@ -206,11 +208,13 @@ void main() {
 
       Object? pushedJson;
       await AggregateSyncService(db).syncOverClient(
-        fetchRemote: () async => AggregateRemoteSnapshot(
+        fetchRemote: ({String? ifNoneMatch}) async => AggregateRemoteSnapshot(
           encodeAggregateWireJson(_peerSnapshot().toJson()),
         ),
-        pushMerged: (Uint8List body) async =>
-            pushedJson = decodeAggregateWireJson(body),
+        pushMerged: (Uint8List body) async {
+          pushedJson = decodeAggregateWireJson(body);
+          return null;
+        },
         shareStats: false,
         shareFavorites: true,
       );
@@ -243,13 +247,16 @@ void main() {
       bool fetched = false;
       bool pushed = false;
       await AggregateSyncService(db).syncOverClient(
-        fetchRemote: () async {
+        fetchRemote: ({String? ifNoneMatch}) async {
           fetched = true;
           return AggregateRemoteSnapshot(
             encodeAggregateWireJson(_peerSnapshot().toJson()),
           );
         },
-        pushMerged: (Uint8List body) async => pushed = true,
+        pushMerged: (Uint8List body) async {
+          pushed = true;
+          return null;
+        },
         shareStats: false,
         shareFavorites: false,
       );
@@ -272,11 +279,13 @@ void main() {
 
       Object? pushedJson;
       await AggregateSyncService(db).syncOverClient(
-        fetchRemote: () async => AggregateRemoteSnapshot(
+        fetchRemote: ({String? ifNoneMatch}) async => AggregateRemoteSnapshot(
           encodeAggregateWireJson(const AggregateSnapshot().toJson()),
         ),
-        pushMerged: (Uint8List body) async =>
-            pushedJson = decodeAggregateWireJson(body),
+        pushMerged: (Uint8List body) async {
+          pushedJson = decodeAggregateWireJson(body);
+          return null;
+        },
         shareStats: true,
         shareFavorites: false,
       );

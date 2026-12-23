@@ -62,7 +62,7 @@ const String _kMinimalCapabilitiesJson =
     'oClipAudioDiscTitleDvd":false,"videoClipAudioDiscTitleDvdAngle":fa'
     'lse,"videoSubtitleBackfill":false,"videoGraphicSubtitleTrack":fals'
     'e,"videoMetadataOrdering":false,"serviceConfig":false,"sourceShare'
-    '":false,"pluginRelay":false,"profileTransfer":false,"bookFinishMarks":false,"videoArchiveMarks":false,"progressOnly":false,"progressOnlyMangaChapters":false,"noticeStates":false},"tls":{"enabl'
+    '":false,"pluginRelay":false,"profileTransfer":false,"bookFinishMarks":false,"videoArchiveMarks":false,"progressOnly":false,"progressOnlyMangaChapters":false,"noticeStates":false,"videoMetadataByKeys":false},"tls":{"enabl'
     'ed":false},"pairing":{"v2":true}}';
 
 /// 每个能力位都取最满一态的 host（[_maximalServer]）。
@@ -81,7 +81,7 @@ const String _kMaximalCapabilitiesJson =
     'deoClipAudioDiscTitleDvd":true,"videoClipAudioDiscTitleDvdAngle":t'
     'rue,"videoSubtitleBackfill":true,"videoGraphicSubtitleTrack":true,'
     '"videoMetadataOrdering":true,"serviceConfig":true,"sourceShare":tr'
-    'ue,"pluginRelay":true,"profileTransfer":true,"bookFinishMarks":true,"videoArchiveMarks":true,"progressOnly":true,"progressOnlyMangaChapters":true,"noticeStates":true},"tls":{"enabled":tru'
+    'ue,"pluginRelay":true,"profileTransfer":true,"bookFinishMarks":true,"videoArchiveMarks":true,"progressOnly":true,"progressOnlyMangaChapters":true,"noticeStates":true,"videoMetadataByKeys":true},"tls":{"enabled":tru'
     'e,"fingerprint":"aa:bb"},"pairing":{"v2":true},"videoRemoteControl'
     'V1":true,"leaderboardDeviceLinkV1":true,"srsRemoteStoreV2":true,"s'
     'rsRemoteStoreV1":true,"srsRemoteStoreWire":5,"screenOcrV1":true,"a'

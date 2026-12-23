@@ -1,14 +1,20 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:isolate';
 import 'dart:typed_data';
 
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart' show QueryRow, Value, Variable;
+import 'package:fushi_engine/stats/stat_facts.dart' show StatFactsChangeStamp;
 import 'package:fushi_engine/sync/aggregate_merge_service.dart';
 import 'package:fushi_engine/sync/aggregate_peer_snapshot_cache.dart';
+import 'package:fushi_engine/sync/aggregate_push_receipt.dart';
 import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/aggregate_sync_owner.dart';
 import 'package:fushi_engine/sync/aggregate_web_browser.dart';
 import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
+import 'package:fushi_engine/sync/host_manifest_bodies.dart'
+    show HostManifestBody;
+import 'package:fushi_engine/sync/http_etag.dart' show weakContentEtag;
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi_engine/sync/sync_channel_scope.dart';
 import 'package:fushi_audio/fushi_audio_core.dart'
@@ -109,9 +115,24 @@ sealed class AggregateRemoteRead {
 
 /// host 有聚合端点：[body] 是它的快照报文体（UTF-8 JSON 原始字节，可能是空快照）。
 final class AggregateRemoteSnapshot extends AggregateRemoteRead {
-  const AggregateRemoteSnapshot(this.body);
+  const AggregateRemoteSnapshot(this.body, {this.etag, this.acceptance});
 
   final Uint8List body;
+
+  /// [body] 的 ETag；老 host 不发，为 null（不留副本，每轮整份下载）。
+  final String? etag;
+
+  /// host 的收取条件标记（[kAggregateAcceptanceHeader]）；老 host 不发，为 null。
+  final String? acceptance;
+}
+
+/// host 的快照与条件请求带去的那份副本相同（304）：正文没有下载。
+final class AggregateRemoteNotModified extends AggregateRemoteRead {
+  const AggregateRemoteNotModified({this.acceptance});
+
+  /// 同 [AggregateRemoteSnapshot.acceptance]。正文没变、收取条件也可能变（host 刚清掉
+  /// 一块统计墓碑），所以 304 也带。
+  final String? acceptance;
 }
 
 /// host 没有聚合端点（GET 404）：版本过旧，或那台 host 没接书库服务。
@@ -164,8 +185,9 @@ class AggregateSyncService {
 
   final FushiDatabase _db;
 
-  /// 对端快照的本地副本（见 [AggregatePeerSnapshotCache]）。null = 每轮都下载全部
-  /// 对端快照（测试 / 无头服务端，那里没有出站云同步）。
+  /// 对端快照的本地副本（见 [AggregatePeerSnapshotCache]）：云通道是各设备的快照文件，
+  /// 互联通道是 host 那一份（版本标记 = ETag）。null = 每轮都下载全部对端快照（测试 /
+  /// 无头服务端 / 对比弹窗的一次性合并）。
   final AggregatePeerSnapshotCache? peerSnapshotCache;
 
   /// 包住「把合并结果写回本地 DB」这一步的窄互斥（BUG-2717）。
@@ -386,9 +408,13 @@ class AggregateSyncService {
   /// endpoint ends the round right there — nothing is materialised, folded or
   /// pushed — and the outcome is [AggregateLiveSyncOutcome.endpointMissing] for
   /// the caller to surface as "peer too old" (never a PUT into a 404).
+  /// With a held copy of the host's last body ([peerSnapshotCache]) the GET is
+  /// conditional: `ifNoneMatch` carries its ETag and an unchanged host answers
+  /// [AggregateRemoteNotModified] instead of the body.
   /// [pushMerged] PUTs the rows the host is missing as a ready-encoded UTF-8 JSON
   /// body (an ordinary, just smaller, snapshot), which the host folds into its own
-  /// DB (MAX / union, idempotent).
+  /// DB (MAX / union, idempotent). It returns the host's receipt, or null when the
+  /// host gives none (old host).
   ///
   /// HBK-AUDIT-028：传输层只搬字节；一轮里的 DB 读取、快照组装、报文体解码、折叠、
   /// 锁内重读写回、墓碑裁剪、上行判定与编码全部在同一个后台所有者
@@ -400,6 +426,14 @@ class AggregateSyncService {
   /// what the host lacks. First sync (host empty) still converges: an empty peer
   /// folds to the local snapshot, applied as a no-op, then pushed whole so the host
   /// converges. When the host lacks nothing there is no PUT at all.
+  ///
+  /// 稳态：host 回 304、本机内容也与上次收敛时相同 → 只组装一次本地快照，不解码、不
+  /// 折叠、不写、不推（[AggregateHostLedger.settled]）。「本机内容相同」必须现算：本地
+  /// 数据可能没有墓碑就丢过（恢复备份、换数据目录），只看 host 没变会永远漏掉它的数据。
+  ///
+  /// host 在回执里说过不收的行不再推（[AggregateHostLedger.refusalsUnder]）：host 的
+  /// 收取条件标记一变就全部作废、重新推一次让 host 重新裁决；行自己的内容变了（摘要不
+  /// 同）也重新推。
   ///
   /// No schema change; the snapshot is a transient JSON payload, local state
   /// lives in the existing statistic tables + favorite_sentences table.
@@ -414,8 +448,9 @@ class AggregateSyncService {
   /// [shareWebHistory] 是设备级「同步浏览历史」（默认关，见
   /// [kSyncWebHistoryPrefKey]），与上面两个许可同律上下行一起裁。
   Future<AggregateLiveSyncOutcome> syncOverClient({
-    required Future<AggregateRemoteRead> Function() fetchRemote,
-    required Future<void> Function(Uint8List body) pushMerged,
+    required Future<AggregateRemoteRead> Function({String? ifNoneMatch})
+    fetchRemote,
+    required Future<AggregatePushReceipt?> Function(Uint8List body) pushMerged,
     bool shareStats = true,
     bool shareFavorites = true,
     bool shareWebHistory = false,
@@ -426,13 +461,43 @@ class AggregateSyncService {
 
     // 1) Fetch the host's snapshot first: a host without the endpoint answers the
     //    PUT with the same 404, so there is nothing to materialise or push.
+    final AggregateHostLedger ledger = AggregateHostLedger.decode(
+      await _db.getPrefTyped<String>(aggregateHostLedgerPrefKey(scope), ''),
+    );
+    final Uint8List? held = await _readHostCopy(ledger.etag);
     final Uint8List remoteBody;
-    switch (await fetchRemote()) {
+    final String? etag;
+    final String? acceptance;
+    final bool unchanged;
+    switch (await fetchRemote(ifNoneMatch: held == null ? null : ledger.etag)) {
       case AggregateRemoteEndpointMissing():
         return AggregateLiveSyncOutcome.endpointMissing;
-      case AggregateRemoteSnapshot(:final Uint8List body):
-        remoteBody = body;
+      case final AggregateRemoteNotModified answer:
+        if (held == null) {
+          throw const FormatException(
+            'aggregate: 304 to an unconditional request',
+          );
+        }
+        remoteBody = held;
+        etag = ledger.etag;
+        acceptance = answer.acceptance;
+        unchanged = true;
+      case final AggregateRemoteSnapshot answer:
+        remoteBody = answer.body;
+        etag = answer.etag;
+        acceptance = answer.acceptance;
+        unchanged = false;
+        await _writeHostCopy(etag, remoteBody);
     }
+    ({Set<String> families, Set<String> rows}) refusals = ledger.refusalsUnder(
+      acceptance,
+    );
+    String? settled;
+    final ({bool stats, bool favorites, bool webHistory}) shares = (
+      stats: shareStats,
+      favorites: shareFavorites,
+      webHistory: shareWebHistory,
+    );
 
     final AggregateSyncOwner owner = await AggregateSyncOwner.spawn(_db);
     try {
@@ -444,6 +509,12 @@ class AggregateSyncService {
           webHistory: shareWebHistory,
         ),
       );
+      if (unchanged && ledger.settled != null) {
+        final String? now = await owner.run(
+          _settledDigestCommand(etag, acceptance, shares),
+        );
+        if (now == ledger.settled) return AggregateLiveSyncOutcome.synced;
+      }
 
       // 3) Fold the host snapshot into the local one through the same pure merge
       //    the cloud channel uses (single source of truth; commutative/idempotent).
@@ -468,21 +539,72 @@ class AggregateSyncService {
       //    折叠，只推它真会写下的行（[AggregateSyncService.pushDelta]）；差集为空不推。
       //    推送失败不留任何状态：下一轮 host 仍缺这些行，差集自然还在。
       final TransferableTypedData? outgoing = await owner.run(
-        _liveOutgoingBodyCommand(),
+        _liveOutgoingBodyCommand(refusals),
       );
+      String? acceptedUnder = acceptance;
       if (outgoing != null) {
-        await pushMerged(outgoing.materialize().asUint8List());
+        final AggregatePushReceipt? receipt = await pushMerged(
+          outgoing.materialize().asUint8List(),
+        );
+        if (receipt != null) {
+          acceptedUnder = receipt.acceptance;
+          refusals = await owner.run(
+            _recordRefusalsCommand(
+              receipt,
+              keepKnown: receipt.acceptance == acceptance,
+            ),
+          );
+        }
+      } else if (etag != null && peerSnapshotCache != null) {
+        settled = await owner.run(
+          _settledAfterRoundCommand(etag, acceptance, shares),
+        );
       }
+      await _writeHostLedger(
+        ledger,
+        AggregateHostLedger(
+          // 没有副本的调用方（对比弹窗）不动副本的账。
+          etag: peerSnapshotCache == null ? ledger.etag : etag,
+          acceptance: acceptedUnder,
+          refusedFamilies: refusals.families,
+          refusedRows: refusals.rows,
+          settled: settled,
+        ),
+      );
       return AggregateLiveSyncOutcome.synced;
     } finally {
       await owner.close();
     }
   }
 
-  /// host 侧 GET `/api/library/aggregate` 的报文体：在后台所有者里 materialize 本机
-  /// 快照、按许可裁剪、编码成 UTF-8 JSON（HBK-AUDIT-028：app 里 host 与 UI 同一个
-  /// isolate，以前组装与拷贝都在这边）。
-  Future<Uint8List> encodeLocalWireBody({
+  /// 互联通道那份 host 快照副本在 [peerSnapshotCache] 里的位置：版本标记就是 ETag，
+  /// 自成一个子目录（云通道的 [AggregatePeerSnapshotCache.retainOnly] 清不到它）。
+  String get _hostCopyChannel => '${scope.id}.host_aggregate';
+
+  static AssetEntry _hostCopyEntry(String? etag) =>
+      AssetEntry(id: 'host', name: 'host', revision: etag);
+
+  Future<Uint8List?> _readHostCopy(String? etag) async => etag == null
+      ? null
+      : await peerSnapshotCache?.read(_hostCopyChannel, _hostCopyEntry(etag));
+
+  Future<void> _writeHostCopy(String? etag, Uint8List body) async =>
+      peerSnapshotCache?.write(_hostCopyChannel, _hostCopyEntry(etag), body);
+
+  /// 只在变了时写：稳态一轮不写库。
+  Future<void> _writeHostLedger(
+    AggregateHostLedger before,
+    AggregateHostLedger after,
+  ) async {
+    final String encoded = after.encode();
+    if (encoded == before.encode()) return;
+    await _db.setPrefTyped<String>(aggregateHostLedgerPrefKey(scope), encoded);
+  }
+
+  /// host 侧 GET `/api/library/aggregate` 的报文体、ETag 与收取条件标记：在后台所有者里
+  /// materialize 本机快照、按许可裁剪、编码成 UTF-8 JSON（HBK-AUDIT-028：app 里 host
+  /// 与 UI 同一个 isolate，以前组装与拷贝都在这边）。
+  Future<HostManifestBody> encodeLocalWireBody({
     required bool stats,
     required bool favorites,
     required bool webHistory,
@@ -496,10 +618,13 @@ class AggregateSyncService {
           webHistory: webHistory,
         ),
       );
-      final TransferableTypedData body = await owner.run(
-        _encodeLocalBodyCommand(),
+      final (TransferableTypedData body, String etag, String acceptance) =
+          await owner.run(_encodeLocalBodyCommand(webHistory: webHistory));
+      return HostManifestBody(
+        bytes: body.materialize().asUint8List(),
+        etag: etag,
+        acceptance: acceptance,
       );
-      return body.materialize().asUint8List();
     } finally {
       await owner.close();
     }
@@ -517,6 +642,44 @@ class AggregateSyncService {
     required bool stats,
     required bool favorites,
     required bool webHistory,
+  }) => _applyWireBody<bool>(
+    body,
+    stats: stats,
+    favorites: favorites,
+    webHistory: webHistory,
+    rejected: false,
+    accepted: (AggregateSyncOwner _) => true,
+  );
+
+  /// [applyWireBody]，并回执这次推来的哪些行没收（[receiptFor]）；报文体不合法返回
+  /// null。回执在写锁外、落库之后现算，只多读一次本机快照。
+  Future<AggregatePushReceipt?> applyWireBodyWithReceipt(
+    Uint8List body, {
+    required bool stats,
+    required bool favorites,
+    required bool webHistory,
+  }) => _applyWireBody<AggregatePushReceipt?>(
+    body,
+    stats: stats,
+    favorites: favorites,
+    webHistory: webHistory,
+    rejected: null,
+    accepted: (AggregateSyncOwner owner) => owner.run(
+      _receiptCommand(
+        stats: stats,
+        favorites: favorites,
+        webHistory: webHistory,
+      ),
+    ),
+  );
+
+  Future<R> _applyWireBody<R>(
+    Uint8List body, {
+    required bool stats,
+    required bool favorites,
+    required bool webHistory,
+    required R rejected,
+    required FutureOr<R> Function(AggregateSyncOwner owner) accepted,
   }) async {
     final AggregateSyncOwner owner = await AggregateSyncOwner.spawn(_db);
     try {
@@ -528,9 +691,9 @@ class AggregateSyncService {
           webHistory: webHistory,
         ),
       );
-      if (!valid) return false;
+      if (!valid) return rejected;
       await _withLocalApplyLock(() => owner.run(_foldIncomingCommand()));
-      return true;
+      return await accepted(owner);
     } finally {
       await owner.close();
     }
@@ -567,6 +730,7 @@ class AggregateSyncService {
     required bool webHistory,
   }) => (AggregateOwnerContext context) async {
     final _OwnerRound round = _round(context);
+    round.localStamp = await StatFactsChangeStamp.read(context.db);
     round.local = (await round.service.materializeLocalSnapshot()).select(
       stats: stats,
       favorites: favorites,
@@ -574,11 +738,92 @@ class AggregateSyncService {
     );
   };
 
-  static AggregateOwnerCommand<TransferableTypedData>
-  _encodeLocalBodyCommand() =>
-      (AggregateOwnerContext context) => _transferable(
-        encodeAggregateWireJson(_round(context).local.toJson()),
-      );
+  static AggregateOwnerCommand<(TransferableTypedData, String, String)>
+  _encodeLocalBodyCommand({required bool webHistory}) =>
+      (AggregateOwnerContext context) async {
+        final _OwnerRound round = _round(context);
+        final Uint8List body = encodeAggregateWireJson(round.local.toJson());
+        return (
+          _transferable(body),
+          weakContentEtag(body),
+          await round.service.acceptanceToken(webHistory: webHistory),
+        );
+      };
+
+  /// 走完一轮后要记下的 [AggregateHostLedger.settled]。
+  ///
+  /// 本机库从组装快照到现在写过东西（[_OwnerRound.localStamp] 变了）返回 null：那份
+  /// 快照的内容已经没有了，拿它的摘要当「收敛时的本机内容」，以后本机退回去（恢复备份）
+  /// 会被误认成没变。落地增量非空、却一行都写不下的稳态（本机也有不收的行）戳不变，照样
+  /// 算收敛。
+  static AggregateOwnerCommand<String?> _settledAfterRoundCommand(
+    String? etag,
+    String? acceptance,
+    ({bool stats, bool favorites, bool webHistory}) shares,
+  ) =>
+      (AggregateOwnerContext context) async =>
+          await StatFactsChangeStamp.read(context.db) ==
+              _round(context).localStamp
+          ? await _settledDigestCommand(etag, acceptance, shares)(context)
+          : null;
+
+  /// 「两端此刻的内容」的摘要；含有未来戳时为 null（见 [settledDigest]）。
+  static AggregateOwnerCommand<String?> _settledDigestCommand(
+    String? etag,
+    String? acceptance,
+    ({bool stats, bool favorites, bool webHistory}) shares,
+  ) => (AggregateOwnerContext context) async {
+    final _OwnerRound round = _round(context);
+    return round.service.settledDigest(
+      local: round.local,
+      peer: round.peer,
+      etag: etag,
+      acceptance: acceptance,
+      shares: shares,
+    );
+  };
+
+  static AggregateOwnerCommand<AggregatePushReceipt> _receiptCommand({
+    required bool stats,
+    required bool favorites,
+    required bool webHistory,
+  }) => (AggregateOwnerContext context) async {
+    final _OwnerRound round = _round(context);
+    return receiptFor(
+      wire: round.incomingWire!,
+      taken: round.incoming!,
+      host: (await round.service.materializeLocalSnapshot()).select(
+        stats: stats,
+        favorites: favorites,
+        webHistory: webHistory,
+      ),
+      acceptance: await round.service.acceptanceToken(webHistory: webHistory),
+    );
+  };
+
+  /// 把回执里的下标换成刚推的那些行的摘要；[keepKnown]（host 的收取条件没变）时连同这
+  /// 一轮因已知不收而没推的一起留着。
+  static AggregateOwnerCommand<({Set<String> families, Set<String> rows})>
+  _recordRefusalsCommand(
+    AggregatePushReceipt receipt, {
+    required bool keepKnown,
+  }) => (AggregateOwnerContext context) {
+    final _OwnerRound round = _round(context);
+    final Map<String, Object?> pushed = round.pushed!.toJson();
+    return (
+      families: <String>{
+        if (keepKnown) ...round.heldBackFamilies,
+        ...receipt.refusedFamilies,
+      },
+      rows: <String>{
+        if (keepKnown) ...round.heldBackRows,
+        for (final MapEntry<String, List<int>> e in receipt.refusedRows.entries)
+          if (pushed[e.key] case final List<Object?> rows)
+            for (final int i in e.value)
+              if (i >= 0 && i < rows.length) rowDigest(e.key, rows[i]),
+      },
+    );
+  };
 
   static AggregateOwnerCommand<bool> _planLiveCommand(
     Uint8List remoteBody, {
@@ -641,13 +886,28 @@ class AggregateSyncService {
         return round.service.foldIntoLocal(round.merged!);
       };
 
-  static AggregateOwnerCommand<TransferableTypedData?>
-  _liveOutgoingBodyCommand() => (AggregateOwnerContext context) async {
+  static AggregateOwnerCommand<TransferableTypedData?> _liveOutgoingBodyCommand(
+    ({Set<String> families, Set<String> rows}) refusals,
+  ) => (AggregateOwnerContext context) async {
     final _OwnerRound round = _round(context);
     final AggregateSnapshot outgoing = await round.service.filterTombstoned(
       round.merged!,
     );
-    final AggregateSnapshot? delta = pushDelta(round.peer!, outgoing);
+    final AggregateSnapshot? delta = round.pushed = pushDelta(
+      round.peer!,
+      outgoing,
+      heldBack: (String family, Object? row) {
+        if (refusals.families.contains(family)) {
+          round.heldBackFamilies.add(family);
+          return true;
+        }
+        if (refusals.rows.isEmpty) return false;
+        final String digest = rowDigest(family, row);
+        if (!refusals.rows.contains(digest)) return false;
+        round.heldBackRows.add(digest);
+        return true;
+      },
+    );
     return delta == null
         ? null
         : _transferable(encodeAggregateWireJson(delta.toJson()));
@@ -678,20 +938,22 @@ class AggregateSyncService {
     required bool favorites,
     required bool webHistory,
   }) => (AggregateOwnerContext context) {
-    final AggregateSnapshot? decoded;
+    final Object? json;
     try {
-      // fromJson 容错：未知高版本 / 缺字段 / 坏行降级为空或跳过，绝不抛；只有
-      // 非法 UTF-8 / JSON 抛 FormatException，顶层非 object 为 null。
-      decoded = decodeAggregateWireSnapshot(body);
+      json = decodeAggregateWireJson(body);
     } on FormatException {
       return false;
     }
-    if (decoded == null) return false;
-    _round(context).incoming = decoded.select(
-      stats: stats,
-      favorites: favorites,
-      webHistory: webHistory,
-    );
+    if (json is! Map<String, Object?>) return false;
+    // fromJson 容错：未知高版本 / 缺字段 / 坏行降级为空或跳过，绝不抛。
+    _round(context)
+      ..incomingWire = json
+      ..incoming = _peerSnapshot(
+        json,
+        stats: stats,
+        favorites: favorites,
+        webHistory: webHistory,
+      );
     return true;
   };
 
@@ -762,18 +1024,186 @@ class AggregateSyncService {
   ///
   /// 增量就是一份普通快照，折叠是逐键 MAX / 并集 / LWW，缺行等于「没有意见」，所以任何
   /// 版本的 host 都照收；host 期间本地又有写入也只是再折一次。
+  ///
+  /// [heldBack] 说 true 的行不推（host 说过不收的那些）。
   @visibleForTesting
   static AggregateSnapshot? pushDelta(
     AggregateSnapshot peer,
-    AggregateSnapshot outgoing,
-  ) {
+    AggregateSnapshot outgoing, {
+    bool Function(String family, Object? row)? heldBack,
+  }) {
     final AggregateSnapshot? delta = localDelta(
       mergeSnapshots(peer, outgoing),
       peer,
-      wholeFavoriteFamilies: false,
+      wholeFamilies: false,
+      omit: heldBack,
     );
     return delta == null || delta.isEmpty ? null : delta;
   }
+
+  /// host 对一次 PUT 的回执：[wire] 是请求体（解码后的 JSON），[taken] 是按 host 的许可
+  /// 裁剪后真正拿去折叠的部分，[host] 是**落库之后**按同样许可裁剪的本机快照。
+  ///
+  /// 「不收」不另写一套规则：拿落库后的本机快照再演算一遍 client 下一轮会算的差集
+  /// （[pushDelta]），还剩下的就是 client 会每轮重推、host 每轮都写不下的行。许可裁掉的
+  /// 整族按家族报。
+  @visibleForTesting
+  static AggregatePushReceipt receiptFor({
+    required Map<String, Object?> wire,
+    required AggregateSnapshot taken,
+    required AggregateSnapshot host,
+    required String acceptance,
+  }) {
+    final Map<String, Object?> takenJson = taken.toJson();
+    final Map<String, Object?> decoded = AggregateSnapshot.fromJson(
+      wire,
+    ).toJson();
+    final Object? version = wire['version'];
+    // 比本机新的快照版本整份不读（[AggregateSnapshot.fromJson]）。
+    final bool unreadable =
+        version is int && version > AggregateSnapshot.currentVersion;
+    final Map<String, Object?>? missing = pushDelta(host, taken)?.toJson();
+    final Set<String> families = <String>{};
+    final Map<String, List<int>> rows = <String, List<int>>{};
+    for (final MapEntry<String, Object?> e in takenJson.entries) {
+      final String family = e.key;
+      final (Object? sent, Object? kept) = (wire[family], e.value);
+      if (sent is! List<Object?> || sent.isEmpty || kept is! List<Object?>) {
+        continue;
+      }
+      if (unreadable ||
+          (kept.isEmpty && (decoded[family]! as List<Object?>).isNotEmpty)) {
+        families.add(family);
+        continue;
+      }
+      final Set<String> lost = switch (missing?[family]) {
+        final List<Object?> l => _encodeItems(family, l).toSet(),
+        _ => const <String>{},
+      };
+      final List<int> refused = <int>[
+        for (int i = 0; i < sent.length; i++)
+          if (AggregateSnapshot.fromJson(<String, Object?>{
+                family: <Object?>[sent[i]],
+              }).toJson()[family]
+              case final List<Object?> own
+              // 空 = 本机读不懂这一行（缺字段 / 新形状），落不了库。
+              when own.isEmpty || _encodeItems(family, own).any(lost.contains))
+            i,
+      ];
+      if (refused.isNotEmpty) rows[family] = refused;
+    }
+    return AggregatePushReceipt(
+      acceptance: acceptance,
+      refusedFamilies: families,
+      refusedRows: rows,
+    );
+  }
+
+  /// 本机「收不收对端的一行」取决于什么，编成不透明的标记。作 host 时随应答发给 client
+  /// （[kAggregateAcceptanceHeader]），作 client 时进 [settledDigest]：
+  ///   - [webHistory]：没开浏览历史同步就整族不收；
+  ///   - 统计墓碑：删过统计的书 / 视频，对端的旧数字不收；
+  ///   - Profile 名：墓碑按名字落到本机 Profile，对不上就丢弃；
+  ///   - 上锁的音乐曲目：段收下了但不对外发，对端看着就是「没收」；
+  ///   - 库结构版本、快照版本与它认识的家族：升级后收得下的更多。
+  /// 落地规则（[applySnapshotToLocal] / [materializeLocalSnapshot]）新增一条「不收」的
+  /// 依据，就加进这里：漏了，两边都会一直沿用旧的裁决。
+  ///
+  /// Profile 连创建时刻一起算：两台刚装好的 host 设置全相同，靠它不会得出同一个标记。
+  @visibleForTesting
+  Future<String> acceptanceToken({required bool webHistory}) async {
+    final MusicSyncScope music = await MusicSyncScope.load(_db);
+    final Set<String> musicKeys = <String>{
+      for (final QueryRow row
+          in await _db
+              .customSelect(
+                'SELECT media_key AS k FROM study_segments WHERE media_kind = ?1 '
+                'UNION SELECT media_key FROM study_segment_tombstones '
+                'WHERE media_kind = ?1',
+                variables: <Variable<Object>>[
+                  const Variable<String>(kActivityMediaMusic),
+                ],
+              )
+              .get())
+        row.read<String>('k'),
+    };
+    return weakContentEtag(
+      utf8.encode(
+        jsonEncode(<Object?>[
+          _db.schemaVersion,
+          AggregateSnapshot.currentVersion,
+          const AggregateSnapshot().toJson().keys.toList(),
+          webHistory,
+          <String>[
+            for (final (String title, String source)
+                in await _db.getStatisticsTombstoneKeys())
+              '$source\n$title',
+          ]..sort(),
+          <String>[
+            for (final ProfileRow p in await _db.getAllProfiles())
+              '${p.createdAt}\n${p.name}',
+          ]..sort(),
+          musicKeys.where(music.hidesTrack).toList()..sort(),
+        ]),
+      ),
+    );
+  }
+
+  /// 「这一轮的输入」的摘要：本机快照 [local]、host 快照（[etag]）、host 与本机各自的收取
+  /// 条件、本机共享许可 [shares]。折叠、差集与落地是它们的纯函数，摘要没变就不必再算。
+  ///
+  /// 后三样都不在快照内容里，漏一样就有收不到的数据：本机清掉统计墓碑 / 建了同名 Profile
+  /// 之后收得下 host 早就有的行；刚打开浏览历史同步的 client 自己还没有任何历史。
+  ///
+  /// 唯一的例外是时钟：未来的戳按「毒戳」处理，等真到了那个时刻裁决会变。任一侧还有未来
+  /// 戳就返回 null，照常每轮折叠。
+  @visibleForTesting
+  Future<String?> settledDigest({
+    required AggregateSnapshot local,
+    required AggregateSnapshot? peer,
+    required String? etag,
+    required String? acceptance,
+    required ({bool stats, bool favorites, bool webHistory}) shares,
+  }) async {
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    if (_hasStampAfter(local, now) ||
+        (peer != null && _hasStampAfter(peer, now))) {
+      return null;
+    }
+    return _fnv1a64(
+      utf8.encode(
+        jsonEncode(<Object?>[
+          etag,
+          acceptance,
+          await acceptanceToken(webHistory: shares.webHistory),
+          shares.stats,
+          shares.favorites,
+          _fnv1a64(encodeAggregateWireJson(local.toJson())),
+        ]),
+      ),
+    );
+  }
+
+  /// [s] 里参与「谁更新」裁决的戳有没有晚于 [now] 的。
+  static bool _hasStampAfter(AggregateSnapshot s, int now) =>
+      s.studySegments.any((StudySegmentRecord r) => r.updatedAt > now) ||
+      s.studySegmentTombstones.any(
+        (StudyTombstoneRecord r) => r.deletedAt > now,
+      ) ||
+      s.webBookmarks.any((WebBookmarkRecord r) => r.updatedAt > now) ||
+      <List<AggregateTombstoneRecord>>[
+        s.webHistoryTombstones,
+        s.webBookmarkTombstones,
+      ].any(
+        (List<AggregateTombstoneRecord> l) =>
+            l.any((AggregateTombstoneRecord r) => r.deletedAt > now),
+      );
+
+  /// 一行的摘要（家族 + 内容，与 [localDelta] 同一比较口径）。
+  @visibleForTesting
+  static String rowDigest(String family, Object? row) => _fnv1a64(
+    utf8.encode('$family\n${_encodeItems(family, <Object?>[row])[0]}'),
+  );
 
   /// [foldIntoLocal] 的纯计算：[incoming] 折进 [local] 后相对 [local] 的写回增量
   /// （无变化为 null）。
@@ -829,9 +1259,11 @@ class AggregateSyncService {
   ///     对未变化的总量行恒 ≤ 0（本地总量 = 本地分桶和，分桶只会被抬高）。
   ///   - 学习段墓碑：段或碑任一有变化就整族下发（重放已有碑是 no-op，但它会顺带
   ///     删掉同身份下更早开始的本地段——与修前每轮整库写回的效果保持一致）。
-  ///   - 收藏族：见 [_favoriteFamilyKeys]，有变化就整族下发。[wholeFavoriteFamilies]
-  ///     为 false（上行）时行家族只取新增行、墓碑仍整族：整族重写只是**本机写回**的
-  ///     要求，host 收到后会对自己的库另算一次整族增量。浏览器历史 / 书签同此。
+  ///   - 收藏族：见 [_favoriteFamilyKeys]，有变化就整族下发，浏览器历史 / 书签同此。
+  ///
+  /// [wholeFamilies] 为 false（上行）时所有家族（含墓碑）都只取新增行：整族重写只是
+  /// **本机写回**的要求，host 收到后会对自己的库另算一次整族增量。[omit] 说 true 的新增
+  /// 行当作不存在。
   ///
   /// [merged] 从 [local] **删掉**的记录（仲裁压制的收藏 / 段）也会让该家族判为
   /// 「有变化」，于是删除照常经整族下发的墓碑生效；行家族是按键 MAX，[merged] 的键
@@ -840,7 +1272,8 @@ class AggregateSyncService {
   static AggregateSnapshot? localDelta(
     AggregateSnapshot merged,
     AggregateSnapshot local, {
-    bool wholeFavoriteFamilies = true,
+    bool wholeFamilies = true,
+    bool Function(String family, Object? row)? omit,
   }) {
     final Map<String, Object?> m = merged.toJson();
     final Map<String, Object?> l = local.toJson();
@@ -861,7 +1294,7 @@ class AggregateSyncService {
         final int n = remaining[encoded[i]] ?? 0;
         if (n > 0) {
           remaining[encoded[i]] = n - 1;
-        } else {
+        } else if (omit == null || !omit(entry.key, mv[i])) {
           added.add(i);
         }
       }
@@ -888,9 +1321,11 @@ class AggregateSyncService {
     List<T> added<T>(String key, List<T> all) => <T>[
       for (final int i in addedIndexes[key]!) all[i],
     ];
-    List<T> whole<T>(bool include, List<T> all) => include ? all : <T>[];
-    List<T> favoriteRows<T>(bool include, String key, List<T> all) =>
-        wholeFavoriteFamilies ? whole(include, all) : added(key, all);
+    List<T> whole<T>(bool include, String key, List<T> all) => !wholeFamilies
+        ? added(key, all)
+        : include
+        ? all
+        : <T>[];
     return AggregateSnapshot(
       readingStats: added('readingStats', merged.readingStats),
       videoStats: added('videoStats', merged.videoStats),
@@ -908,42 +1343,43 @@ class AggregateSyncService {
       studySegments: added('studySegments', merged.studySegments),
       studySegmentTombstones: whole(
         segmentsChanged,
+        'studySegmentTombstones',
         merged.studySegmentTombstones,
       ),
-      favoriteWords: favoriteRows(
+      favoriteWords: whole(
         favoritesChanged,
         'favoriteWords',
         merged.favoriteWords,
       ),
-      favoriteSentences: favoriteRows(
+      favoriteSentences: whole(
         favoritesChanged,
         'favoriteSentences',
         merged.favoriteSentences,
       ),
       favoriteWordTombstones: whole(
         favoritesChanged,
+        'favoriteWordTombstones',
         merged.favoriteWordTombstones,
       ),
       favoriteSentenceTombstones: whole(
         favoritesChanged,
+        'favoriteSentenceTombstones',
         merged.favoriteSentenceTombstones,
       ),
-      webHistory: favoriteRows(
-        webHistoryChanged,
-        'webHistory',
-        merged.webHistory,
-      ),
+      webHistory: whole(webHistoryChanged, 'webHistory', merged.webHistory),
       webHistoryTombstones: whole(
         webHistoryChanged,
+        'webHistoryTombstones',
         merged.webHistoryTombstones,
       ),
-      webBookmarks: favoriteRows(
+      webBookmarks: whole(
         webBookmarksChanged,
         'webBookmarks',
         merged.webBookmarks,
       ),
       webBookmarkTombstones: whole(
         webBookmarksChanged,
+        'webBookmarkTombstones',
         merged.webBookmarkTombstones,
       ),
     );
@@ -2149,6 +2585,9 @@ final class _OwnerRound {
   /// 按共享许可裁剪后的本地快照（[AggregateSyncService.materializeLocalSnapshot]）。
   AggregateSnapshot local = const AggregateSnapshot();
 
+  /// 开始组装 [local] 之前本机库的变更戳。
+  StatFactsChangeStamp? localStamp;
+
   /// 本地与对端折叠后的结果。
   AggregateSnapshot? merged;
 
@@ -2158,6 +2597,12 @@ final class _OwnerRound {
   /// 云通道：待上传的快照报文体（哈希判定要上传时才取回调用方）。
   Uint8List? outgoingBody;
 
-  /// host PUT：解码并裁剪好的对端快照。
+  /// 互联通道：这一轮实际要推的行，与因 host 说过不收而留下没推的（家族 / 行摘要）。
+  AggregateSnapshot? pushed;
+  final Set<String> heldBackFamilies = <String>{};
+  final Set<String> heldBackRows = <String>{};
+
+  /// host PUT：解码并裁剪好的对端快照，与它的原始 JSON（回执按请求体里的下标指行）。
   AggregateSnapshot? incoming;
+  Map<String, Object?>? incomingWire;
 }

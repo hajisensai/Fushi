@@ -9,17 +9,24 @@ extension _SyncOrchestratorVideoMetadata on SyncOrchestrator {
   /// 同步建出来。老 host 无端点（404 → null）跳过，并经 [_notePeerGapLive] 记一条
   /// 「对端版本过旧」（拍板 other-sync-peer-version-errors：静默跳过会让用户以为
   /// 简介 / 评分 / 分集名已经同步）。单条 apply 失败记日志、不中断。
+  ///
+  /// 增量：只拉 host updatedAt 晚于上次见过的作品（审查 #4：全库逐表装载 + 数 MB JSON
+  /// 不能每轮重来），基线每轮都推进。本机还没有目标的作品（合集下一轮才同步到 / 视频还
+  /// 没下载）记在账上（[VideoMetadataPullLedger]），目标出现后按键补拉。
   Future<void> _syncVideoMetadataLive(
     SyncRunReport report,
     InterconnectSyncBackend backend,
   ) async {
-    // 增量：只拉 host updatedAt 晚于上次见过的作品（审查 #4：全库逐表装载 +
-    // 数 MB JSON 不能每轮重来）。基线按通道分槽，与合集基线同纪律。
     final SyncRepository repo = SyncRepository(_db);
-    final int since = await repo.getVideoMetadataSyncSinceMs(_scope);
-    final List<VideoMetadataWorkEntry>? entries = await backend
+    final String host = await backend.connectedHostIdentity();
+    final VideoMetadataPullLedger before = await repo
+        .getVideoMetadataPullLedger(_scope);
+    final int stored = await repo.getVideoMetadataSyncSinceMs(_scope);
+    final bool sameHost = before.belongsTo(host);
+    final int since = sameHost ? stored : 0;
+    final List<VideoMetadataWorkEntry>? changed = await backend
         .getRemoteVideoMetadata(since: since > 0 ? since : null);
-    if (entries == null) {
+    if (changed == null) {
       await _notePeerGapLive(
         report,
         backend,
@@ -27,6 +34,71 @@ extension _SyncOrchestratorVideoMetadata on SyncOrchestrator {
       );
       return;
     }
+    final Map<VideoMetadataWorkKey, PulledVideoMetadata> works =
+        <VideoMetadataWorkKey, PulledVideoMetadata>{
+          if (sameHost) ...before.works,
+        };
+    final Set<VideoMetadataWorkKey> changedKeys = <VideoMetadataWorkKey>{
+      for (final VideoMetadataWorkEntry e in changed) e.key,
+    };
+    // 目标在落库**之前**取：途中目标换了一个，记下的是旧的，下一轮照样补拉。
+    final Map<VideoMetadataWorkKey, int> targets =
+        await localVideoMetadataTargets(_db, <VideoMetadataWorkKey>{
+          ...works.keys,
+          ...changedKeys,
+        });
+    await _applyVideoMetadata(report, changed, targets, works);
+    final Map<VideoMetadataWorkKey, PulledVideoMetadata> arrived =
+        <VideoMetadataWorkKey, PulledVideoMetadata>{
+          for (final VideoMetadataWorkKey key in VideoMetadataPullLedger(
+            works: works,
+          ).due(targets))
+            if (!changedKeys.contains(key)) key: works[key]!,
+        };
+    if (arrived.isNotEmpty) {
+      final List<VideoMetadataWorkEntry> pulled = await _pullArrivedMetadata(
+        report,
+        backend,
+        arrived,
+      );
+      await _applyVideoMetadata(report, pulled, targets, works);
+      // host 上已经没有的作品：这个目标不再问，目标换了再问。
+      for (final VideoMetadataWorkKey key in arrived.keys.toSet().difference(
+        <VideoMetadataWorkKey>{
+          for (final VideoMetadataWorkEntry e in pulled) e.key,
+        },
+      )) {
+        works[key] = PulledVideoMetadata(
+          updatedAt: works[key]!.updatedAt,
+          target: targets[key],
+        );
+      }
+    }
+    // 途中换了 host（会话重新选址）：这一轮记的账混了两台的，不要。
+    if (await backend.connectedHostIdentity() != host) return;
+    int newest = since;
+    for (final VideoMetadataWorkEntry e in changed) {
+      if (e.updatedAt > newest) newest = e.updatedAt;
+    }
+    if (newest == stored &&
+        before.host == host &&
+        mapEquals(works, before.works)) {
+      return;
+    }
+    await repo.saveVideoMetadataPull(
+      _scope,
+      sinceMs: newest,
+      ledger: VideoMetadataPullLedger(host: host, works: works),
+    );
+  }
+
+  /// 落库并记账：处理完的记上它的目标（[targets]），没落成的记 null。
+  Future<void> _applyVideoMetadata(
+    SyncRunReport report,
+    List<VideoMetadataWorkEntry> entries,
+    Map<VideoMetadataWorkKey, int> targets,
+    Map<VideoMetadataWorkKey, PulledVideoMetadata> works,
+  ) async {
     if (entries.isEmpty) return;
     final RemoteVideoMetadataApplyResult result =
         await applyRemoteVideoMetadata(
@@ -38,15 +110,37 @@ extension _SyncOrchestratorVideoMetadata on SyncOrchestrator {
           },
         );
     report.videoMetadataUpdated += result.applied;
-    // 有条目因本机目标缺失被延后（合集下一轮才同步到 / 视频还没下载）就不推进
-    // 基线，否则它们再也拉不到。
-    if (result.deferred > 0) return;
-    int newest = since;
     for (final VideoMetadataWorkEntry e in entries) {
-      if (e.updatedAt > newest) newest = e.updatedAt;
+      works[e.key] = PulledVideoMetadata(
+        updatedAt: e.updatedAt,
+        target: result.settled.contains(e.key) ? targets[e.key] : null,
+      );
     }
-    if (newest > since) {
-      await repo.setVideoMetadataSyncSinceMs(_scope, newest);
+  }
+
+  /// 补拉目标刚出现的 [arrived]。host 没有按键端点（老版本）时按它们里最早的 `updatedAt`
+  /// 起拉一次、只留要的；之后目标没再变就不会重来。
+  Future<List<VideoMetadataWorkEntry>> _pullArrivedMetadata(
+    SyncRunReport report,
+    InterconnectSyncBackend backend,
+    Map<VideoMetadataWorkKey, PulledVideoMetadata> arrived,
+  ) async {
+    if ((await _roundHostCapabilities(
+      report,
+      backend,
+    )).has(HostCapability.videoMetadataByKeys)) {
+      return backend.getRemoteVideoMetadataByKeys(arrived.keys.toList());
     }
+    final int since = arrived.values
+        .map((PulledVideoMetadata w) => w.updatedAt - 1)
+        .reduce(math.min);
+    return <VideoMetadataWorkEntry>[
+      for (final VideoMetadataWorkEntry e
+          in await backend.getRemoteVideoMetadata(
+                since: since > 0 ? since : null,
+              ) ??
+              const <VideoMetadataWorkEntry>[])
+        if (arrived.containsKey(e.key)) e,
+    ];
   }
 }

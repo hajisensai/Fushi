@@ -3992,6 +3992,12 @@ abstract interface class VideoMetadataHost {
     String? bookUid,
   });
 
+  /// [keys] 这几部作品的刮削元数据：client 上原来没有目标、后来才有的作品按键补拉
+  /// （能力位 `videoMetadataByKeys`）。host 上没有 / 没刮过的键不出现在结果里。纯读。
+  Future<List<VideoMetadataWorkEntry>> getVideoMetadataByKeys(
+    List<VideoMetadataWorkKey> keys,
+  );
+
   /// 7a：在 host 上按 [query] 搜候选（host 自己的 provider 配置 / 主源选择 / 资料
   /// 语言）。[key] 用来定作品形态（电影 / 剧集）与来源设置；host 无刮削链或作品
   /// 不在任何本地来源的计划里时返回空列表。

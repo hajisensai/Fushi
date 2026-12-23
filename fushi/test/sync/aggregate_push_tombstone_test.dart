@@ -205,11 +205,13 @@ void main() {
 
     Object? pushedJson;
     await AggregateSyncService(db).syncOverClient(
-      fetchRemote: () async => AggregateRemoteSnapshot(
+      fetchRemote: ({String? ifNoneMatch}) async => AggregateRemoteSnapshot(
         encodeAggregateWireJson(_peerSnapshot(sentence).toJson()),
       ),
-      pushMerged: (Uint8List body) async =>
-          pushedJson = decodeAggregateWireJson(body),
+      pushMerged: (Uint8List body) async {
+        pushedJson = decodeAggregateWireJson(body);
+        return null;
+      },
     );
 
     expect(pushedJson, isNotNull);
@@ -243,7 +245,7 @@ void main() {
 
     Object? pushedJson;
     await AggregateSyncService(db).syncOverClient(
-      fetchRemote: () async => AggregateRemoteSnapshot(
+      fetchRemote: ({String? ifNoneMatch}) async => AggregateRemoteSnapshot(
         encodeAggregateWireJson(
           AggregateSnapshot(
             favoriteSentences: <FavoriteSentence>[sentence],
@@ -252,6 +254,7 @@ void main() {
       ),
       pushMerged: (Uint8List body) async {
         pushedJson = decodeAggregateWireJson(body);
+        return null;
       },
     );
     expect(pushedJson, isNotNull, reason: '纯删除也必须上行');

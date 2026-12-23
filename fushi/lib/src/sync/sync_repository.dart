@@ -71,11 +71,14 @@ import 'package:fushi_engine/sync/interconnect_transcode_prefs.dart';
 import 'package:fushi_engine/sync/pairing/interconnect_device_key.dart';
 import 'package:fushi_engine/sync/sync_channel_scope.dart';
 import 'package:fushi_engine/sync/collection_sync_baseline.dart';
+import 'package:fushi_engine/sync/aggregate_push_receipt.dart'
+    show kAggregateHostLedgerPrefPrefix;
 import 'package:fushi_engine/sync/aggregate_sync_service.dart'
     show
         kAggregateLastPushedHashPrefBase,
         kSyncWebHistoryPrefKey,
         readWebHistorySyncEnabled;
+import 'package:fushi_engine/sync/video_metadata_pull_ledger.dart';
 export 'package:fushi_engine/sync/sync_channel_scope.dart'
     show SyncChannelScope;
 
@@ -765,8 +768,29 @@ class SyncRepository implements InterconnectPairingSource {
     return s == null ? 0 : int.tryParse(s) ?? 0;
   }
 
-  Future<void> setVideoMetadataSyncSinceMs(SyncChannelScope scope, int ms) =>
-      _setString(scope.key(_keyVideoMetadataSyncSinceMs), ms.toString());
+  /// 与基线成对的账：host 的作品各落到了本机哪个目标上。
+  Future<VideoMetadataPullLedger> getVideoMetadataPullLedger(
+    SyncChannelScope scope,
+  ) async => VideoMetadataPullLedger.decode(
+    await _db.getPrefTyped<String>(videoMetadataPullLedgerPrefKey(scope), ''),
+  );
+
+  /// 基线与账一起写（同一事务）：换了 host 时账换成新 host 的而基线还是旧 host 的，
+  /// 新 host 上更早刮好的作品就再也拉不到。
+  Future<void> saveVideoMetadataPull(
+    SyncChannelScope scope, {
+    required int sinceMs,
+    required VideoMetadataPullLedger ledger,
+  }) => _db.transaction(() async {
+    await _setString(
+      scope.key(_keyVideoMetadataSyncSinceMs),
+      sinceMs.toString(),
+    );
+    await _db.setPrefTyped<String>(
+      videoMetadataPullLedgerPrefKey(scope),
+      ledger.encode(),
+    );
+  });
 
   /// 流媒体书拉取基线：上次从该通道见过的最大 host 拥有时刻（毫秒，host 时钟）。
   /// 0 = 从未拉过（全量）。设备本地、按通道分槽。
@@ -3515,6 +3539,21 @@ class SyncRepository implements InterconnectPairingSource {
         policy: PrefPolicy.unscoped,
         kind: PrefKind.state,
       ),
+    // 互联 host 的账（引擎 `AggregateSyncService`）：全部以 host 内容为准（ETag / 收取条件 /
+    // 行摘要），对不上就自动作废；配套的快照副本在本机磁盘上，所以是设备本地。
+    const PrefKeyFamily<String>(
+      prefix: kAggregateHostLedgerPrefPrefix,
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
+    // 刮削元数据每部作品落到了本机哪个目标上，与 [_keyVideoMetadataSyncSinceMs] 成对写。
+    const PrefKeyFamily<String>(
+      prefix: kVideoMetadataPullLedgerPrefPrefix,
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
   ];
 
   /// 按通道分槽、每轮同步都写、但不在设备本地清单里、按裸字符串读写的状态键基名（见

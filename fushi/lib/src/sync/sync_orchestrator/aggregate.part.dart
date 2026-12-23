@@ -16,16 +16,7 @@ extension _SyncOrchestratorAggregate on SyncOrchestrator {
       _db,
       scope: _scope,
       localApplyLock: runExclusiveWithSyncStateApply,
-      peerSnapshotCache: DirectoryAggregatePeerSnapshotCache(
-        () async => Directory(
-          p.join(
-            AppStorageArea.syncCache.pathUnder(
-              (await enginePaths.supportRootDirectory()).path,
-            ),
-            'aggregate',
-          ),
-        ),
-      ),
+      peerSnapshotCache: _syncCacheMirror('aggregate'),
     ).sync(
       store: _backend,
       deviceId: deviceId,
@@ -103,6 +94,8 @@ extension _SyncOrchestratorAggregate on SyncOrchestrator {
   /// [InterconnectSyncBackend.getRemoteAggregateBody]，PUT 走
   /// [InterconnectSyncBackend.putRemoteAggregateBody]。
   ///
+  /// host 快照在本机留一份副本，下一轮带它的 ETag 去问：内容没变 host 回 304，不下载。
+  ///
   /// host 没有聚合端点（[AggregateLiveSyncOutcome.endpointMissing]：老版本，或没接书库
   /// 服务的 host）时这一维度没法同步：与合集 / 标签同纪律记一条「对端版本过旧」
   /// （[_notePeerGapLive]）。不 PUT 由 [AggregateSyncService.syncOverClient] 自己保证。
@@ -118,6 +111,7 @@ extension _SyncOrchestratorAggregate on SyncOrchestrator {
           _db,
           scope: _scope,
           localApplyLock: runExclusiveWithSyncStateApply,
+          peerSnapshotCache: _syncCacheMirror('aggregate'),
         ).syncOverClient(
           fetchRemote: backend.getRemoteAggregateBody,
           pushMerged: backend.putRemoteAggregateBody,

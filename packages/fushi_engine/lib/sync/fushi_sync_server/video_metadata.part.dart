@@ -5,6 +5,7 @@ part of '../fushi_sync_server.dart';
 /// | 方法 | 路径 | 语义 |
 /// |---|---|---|
 /// | GET  | `/api/library/metadata?since=<ms>&bookUid=<uid>` | 7c：host 全部作品（增量按 updatedAt；带 bookUid 只回该视频的作品） |
+/// | POST | `/api/library/metadata/works` | 7c：`{keys: [key…]}` → 只回这几部作品（能力位 `videoMetadataByKeys`） |
 /// | POST | `/api/library/metadata/candidates` | 7a：`{key, query}` → 候选列表 |
 /// | POST | `/api/library/metadata/scrape` | 7a：`{key, lookup}` → host 重刮 |
 /// | PUT  | `/api/library/metadata` | 7b：`{key, lookup, work, replaceIdentity}` → host 落库 |
@@ -15,6 +16,37 @@ part of '../fushi_sync_server.dart';
 /// client 静默跳过）。可解释拒绝回 409 + [VideoMetadataWriteResult] JSON；坏 JSON /
 /// 缺字段 400。
 extension _FushiSyncServerVideoMetadata on FushiSyncServer {
+  /// 按键取：应答与 7c 的 GET 同形。host 没有的键不在结果里，client 据此不再问。
+  Future<shelf.Response> _handleVideoMetadataByKeys(
+    shelf.Request request,
+    String method,
+    VideoMetadataHost host,
+  ) async {
+    if (method != 'POST') return shelf.Response(405);
+    final Map<String, dynamic>? json = await readJsonObjectBody(request);
+    if (json == null) return shelf.Response(400, body: 'Invalid JSON');
+    final Object? raw = json['keys'];
+    if (raw is! List<Object?>) {
+      return shelf.Response(400, body: 'Invalid body: keys missing');
+    }
+    final List<VideoMetadataWorkKey> keys;
+    try {
+      keys = <VideoMetadataWorkKey>[
+        for (final Object? key in raw) VideoMetadataWorkKey.fromJson(key),
+      ];
+    } on FormatException catch (e) {
+      return shelf.Response(400, body: 'Invalid body: $e');
+    }
+    return _worksResponse(await host.getVideoMetadataByKeys(keys));
+  }
+
+  shelf.Response _worksResponse(List<VideoMetadataWorkEntry> entries) =>
+      jsonResponse(<String, Object?>{
+        'works': <Object?>[
+          for (final VideoMetadataWorkEntry e in entries) e.toJson(),
+        ],
+      });
+
   Future<shelf.Response> _handleLibraryVideoMetadata(
     shelf.Request request,
     String method,
@@ -28,16 +60,12 @@ extension _FushiSyncServerVideoMetadata on FushiSyncServer {
             request.url.queryParameters['since'] ?? '',
           );
           final String? bookUid = request.url.queryParameters['bookUid'];
-          final List<VideoMetadataWorkEntry> entries = await host
-              .listVideoMetadata(
-                since: since,
-                bookUid: bookUid == null || bookUid.isEmpty ? null : bookUid,
-              );
-          return jsonResponse(<String, Object?>{
-            'works': <Object?>[
-              for (final VideoMetadataWorkEntry e in entries) e.toJson(),
-            ],
-          });
+          return _worksResponse(
+            await host.listVideoMetadata(
+              since: since,
+              bookUid: bookUid == null || bookUid.isEmpty ? null : bookUid,
+            ),
+          );
         case 'PUT':
           final Map<String, dynamic>? json = await readJsonObjectBody(request);
           if (json == null) return shelf.Response(400, body: 'Invalid JSON');

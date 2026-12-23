@@ -1,10 +1,12 @@
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show sha1;
-import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show debugPrint, mapEquals, visibleForTesting;
 import 'package:fushi/src/sync/interconnect_role.dart'
     show kInterconnectClientApplicability, loadSyncApplicabilityInputs;
 import 'package:fushi/src/anki/pending_mining/pending_mine_relay.dart';
@@ -27,6 +29,7 @@ import 'package:fushi/src/sync/peer_book_tombstone_alias.dart';
 import 'package:fushi_engine/models/local_audio_content_id.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
+import 'package:fushi_engine/sync/video_metadata_pull_ledger.dart';
 import 'package:fushi_engine/sync/video_metadata_work_target.dart';
 import 'package:fushi_engine/sync/manga_sync_package.dart'
     show
@@ -932,6 +935,19 @@ void _rethrowIfAbortsRound(Object error) {
   if (error is Exception && syncErrorAbortsRound(error)) throw error;
 }
 
+/// 远端文件的本机镜像，落在同步缓存区的 [folder] 下（各用途各一个目录）。
+AggregatePeerSnapshotCache _syncCacheMirror(String folder) =>
+    DirectoryAggregatePeerSnapshotCache(
+      () async => Directory(
+        p.join(
+          AppStorageArea.syncCache.pathUnder(
+            (await enginePaths.supportRootDirectory()).path,
+          ),
+          folder,
+        ),
+      ),
+    );
+
 class SyncOrchestrator {
   SyncOrchestrator({
     required FushiDatabase db,
@@ -952,18 +968,7 @@ class SyncOrchestrator {
     this.audiobookPullTasks,
     AggregatePeerSnapshotCache? remoteManifestMirror,
   }) : _db = db,
-       _manifestMirror =
-           remoteManifestMirror ??
-           DirectoryAggregatePeerSnapshotCache(
-             () async => Directory(
-               p.join(
-                 AppStorageArea.syncCache.pathUnder(
-                   (await enginePaths.supportRootDirectory()).path,
-                 ),
-                 'manifests',
-               ),
-             ),
-           ),
+       _manifestMirror = remoteManifestMirror ?? _syncCacheMirror('manifests'),
        _backend = backend,
        _channel = SyncRemoteChannel.of(backend),
        enabled = Set<SyncToggle>.unmodifiable(enabled),

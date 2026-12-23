@@ -155,7 +155,7 @@ Future<AggregateSnapshot?> _round(
   AggregateSnapshot? pushed;
   await AggregateSyncService(client).syncOverClient(
     shareWebHistory: shareWebHistory,
-    fetchRemote: () async {
+    fetchRemote: ({String? ifNoneMatch}) async {
       final Map<String, Object?> json =
           (await hostService.materializeLocalSnapshot()).toJson();
       await afterFetch?.call();
@@ -168,6 +168,7 @@ Future<AggregateSnapshot?> _round(
       pushed = decodeAggregateWireSnapshot(body);
       await beforeHostFold?.call();
       await hostService.foldIntoLocal(pushed!);
+      return null;
     },
   );
   return pushed;

@@ -46,6 +46,33 @@ final class LocalVideoMetadataHost extends _LibraryHostModule
     return entries;
   }
 
+  @override
+  Future<List<VideoMetadataWorkEntry>> getVideoMetadataByKeys(
+    List<VideoMetadataWorkKey> keys,
+  ) async {
+    final List<VideoMetadataWorkEntry> entries = <VideoMetadataWorkEntry>[];
+    for (final VideoMetadataWorkKey key in keys.toSet()) {
+      final VideoMetadataWorkRow? row;
+      if (key.bookUid case final String bookUid) {
+        row = await _db.getVideoMetadataWorkByBook(bookUid);
+      } else {
+        final MediaCollectionRow? collection = await _db
+            .getMediaCollectionByNaturalKey(
+              key.collectionName!,
+              key.collectionType!,
+            );
+        row = collection == null
+            ? null
+            : await _db.getVideoMetadataWorkByCollection(collection.id);
+      }
+      final VideoMetadataWorkEntry? entry = row == null
+          ? null
+          : await _entryForWorkRow(row);
+      if (entry != null) entries.add(entry);
+    }
+    return entries;
+  }
+
   /// 作品行 → wire 条目；键解析不到（悬空合集 / 无 bookUid）、还没刮削（无可用
   /// 身份的骨架，静默跳过）或装载失败（mediaType 损坏，记日志）→ null，跳过而不是
   /// 让整份清单 500。

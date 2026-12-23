@@ -1033,6 +1033,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             _syncCapability(SyncKindId.videoMetadata),
             f.videoMetadata,
           ),
+          _liveFeature(const <String>['videoMetadataByKeys'], f.videoMetadata),
           _liveFeature(const <String>[
             'videoMetadataOrdering',
           ], f.videoMetadataOrdering),
@@ -1053,6 +1054,12 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             ),
             _otherMethods(InterconnectPath.exact(path)),
           ],
+          _of(
+            const InterconnectPath.exact('/api/library/metadata/works'),
+            f.videoMetadata,
+            (InterconnectRequest r, VideoMetadataHost host) =>
+                _handleVideoMetadataByKeys(r.raw, r.upperMethod, host),
+          ),
           _of(
             InterconnectPath.subtree(
               _syncEndpoint(SyncKindId.videoMetadata).path,

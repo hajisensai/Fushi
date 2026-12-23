@@ -73,11 +73,13 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
   /// 裁（既有行为）。
   @override
   Future<Uint8List> getAggregateBody() async =>
-      AggregateSyncService(_db).encodeLocalWireBody(
-        stats: true,
-        favorites: true,
-        webHistory: await readWebHistorySyncEnabled(_db),
-      );
+      (await getAggregateManifestBody()).bytes;
+
+  /// 上面那份报文体连同 ETag 与收取条件标记；库没变就用上一次的（
+  /// [HostManifestBodyCaches.aggregate]）。
+  @override
+  Future<HostManifestBody> getAggregateManifestBody() =>
+      _manifestBodyCaches.value.aggregate.get();
 
   /// 把 client 上报的聚合快照报文体折叠进 host DB。用
   /// [AggregateSyncService.foldIntoLocal]（先 materialize host 自己 → MAX / 并集
@@ -95,15 +97,26 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
   /// 合并 → 写回」（解码在锁外，不拉长锁的持有时间）。
   @override
   Future<bool> applyAggregateBody(Uint8List body) async =>
-      AggregateSyncService(
-        _db,
-        localApplyLock: _runSyncStateExclusive,
-      ).applyWireBody(
+      _aggregateInbound().applyWireBody(
         body,
         stats: true,
         favorites: true,
         webHistory: await readWebHistorySyncEnabled(_db),
       );
+
+  /// [applyAggregateBody]，并回执哪些行没收（client 带了要回执的头才走这里）。
+  @override
+  Future<AggregatePushReceipt?> applyAggregateBodyWithReceipt(
+    Uint8List body,
+  ) async => _aggregateInbound().applyWireBodyWithReceipt(
+    body,
+    stats: true,
+    favorites: true,
+    webHistory: await readWebHistorySyncEnabled(_db),
+  );
+
+  AggregateSyncService _aggregateInbound() =>
+      AggregateSyncService(_db, localApplyLock: _runSyncStateExclusive);
 
   // ── 合集清单（多端库联合视图 §2.3 任务5.2）──────────────────────────────────
 
@@ -218,6 +231,12 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
       ),
       compute: (HostedManifestKind<CanonicalJsonManifest> kind) =>
           _encodeManifestInBackground(db, kind),
+      computeAggregate: () async =>
+          AggregateSyncService(db).encodeLocalWireBody(
+            stats: true,
+            favorites: true,
+            webHistory: await readWebHistorySyncEnabled(db),
+          ),
     ),
     retire: (HostManifestBodyCaches stale) => stale.close(),
   );

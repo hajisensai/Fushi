@@ -16,25 +16,46 @@ mixin _ManifestEndpoints on _InterconnectSession {
   /// HBK-AUDIT-028：本 backend 只搬字节、不解码。整份快照的 UTF-8 / JSON 解码在
   /// [AggregateSyncService.syncOverClient] 里与折叠同一次后台计算完成（对比弹窗走
   /// [AggregateSyncService.readingStatCountsByTitle]），不落在调用方（UI）isolate。
-  Future<AggregateRemoteRead> getRemoteAggregateBody() async {
+  ///
+  /// [ifNoneMatch] 是调用方手上那份副本的 ETag：host 内容没变回 304 =
+  /// [AggregateRemoteNotModified]，正文没有下载。老 host 忽略这个头，照回 200 全文。
+  Future<AggregateRemoteRead> getRemoteAggregateBody({
+    String? ifNoneMatch,
+  }) async {
     await _ensureResolved();
     final _HostRequest req = _request('GET', '$_apiBase$_aggregatePath');
+    if (ifNoneMatch != null) {
+      req.setHeader(HttpHeaders.ifNoneMatchHeader, ifNoneMatch);
+    }
     final _HostReply res = await _send(req);
     if (res.statusCode == 404) return const AggregateRemoteEndpointMissing();
+    final String? acceptance = res.header(kAggregateAcceptanceHeader);
+    if (res.statusCode == HttpStatus.notModified && ifNoneMatch != null) {
+      return AggregateRemoteNotModified(acceptance: acceptance);
+    }
     _checkStatus(res.statusCode, 'GET $_aggregatePath');
-    return AggregateRemoteSnapshot(res.bodyBytes);
+    return AggregateRemoteSnapshot(
+      res.bodyBytes,
+      etag: res.header(HttpHeaders.etagHeader),
+      acceptance: acceptance,
+    );
   }
 
   /// 向 host 上报（已在 client 端与 host 并集合并的）聚合快照（TODO-1056 phase C）。
   /// host 端用 MAX / 并集 upsert 折叠进自己 DB（幂等）。[body] 是在后台 isolate
   /// 编码好的 UTF-8 JSON 报文体（HBK-AUDIT-028），本 backend 只负责 PUT 搬运。
-  Future<void> putRemoteAggregateBody(Uint8List body) async {
+  /// 返回 host 的回执（哪些行它不收）；老 host 回空体 = null。
+  Future<AggregatePushReceipt?> putRemoteAggregateBody(Uint8List body) async {
     await _ensureResolved();
     final _HostRequest req = _request('PUT', '$_apiBase$_aggregatePath');
     req.setHeader('Content-Type', 'application/json; charset=utf-8');
+    req.setHeader(kAggregateReceiptRequestHeader, '1');
     req.add(body);
     final _HostReply res = await _send(req);
     _checkStatus(res.statusCode, 'PUT $_aggregatePath');
+    return res.bodyBytes.isEmpty
+        ? null
+        : res.decode(AggregatePushReceipt.fromJson);
   }
 
   // ── 清单类种类（互联 live 端点）───────────────────────────────────────

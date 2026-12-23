@@ -144,8 +144,12 @@ Future<void> main(List<String> args) async {
               client,
               localApplyLock: lock,
             ).syncOverClient(
-              fetchRemote: () async => AggregateRemoteSnapshot(hostBody),
-              pushMerged: (Uint8List b) async => pushedBytes = b.length,
+              fetchRemote: ({String? ifNoneMatch}) async =>
+                  AggregateRemoteSnapshot(hostBody),
+              pushMerged: (Uint8List b) async {
+                pushedBytes = b.length;
+                return null;
+              },
             );
           }),
         );
