@@ -1489,6 +1489,87 @@ class _FushiGlassPopoverState extends State<FushiGlassPopover> {
   }
 }
 
+/// 从锚点按钮长出一块自由内容面板的路由（库页筛选、歌词倍速 / 文字 / 音画同步）：
+/// 与菜单 / 下拉同一套流体形变；墨水屏不形变、没有时长。页面里摆
+/// [FushiAnchoredPopover]。[context] 是锚点所在处（按它的主题定外观）。
+class FushiAnchoredPopoverRoute<T> extends RawDialogRoute<T>
+    with FushiGlassMenuRouteMixin<T> {
+  FushiAnchoredPopoverRoute({
+    required BuildContext context,
+    required WidgetBuilder builder,
+    super.traversalEdgeBehavior,
+  }) : usesGlassMenu = usesFluidMenu(context),
+       super(
+         pageBuilder: (BuildContext context, _, _) => builder(context),
+         // 锚定面板不压暗页面，点外部即关。
+         barrierDismissible: true,
+         barrierColor: Colors.transparent,
+         barrierLabel: MaterialLocalizations.of(
+           context,
+         ).modalBarrierDismissLabel,
+       );
+
+  @override
+  final bool usesGlassMenu;
+
+  @override
+  Duration get transitionDuration => usesGlassMenu
+      ? fushiRouteMotionDuration(this, kFushiGlassMenuOpenDuration)
+      : Duration.zero;
+
+  @override
+  Duration get reverseTransitionDuration => usesGlassMenu
+      ? fushiRouteMotionDuration(this, kFushiGlassMenuCloseDuration)
+      : Duration.zero;
+
+  /// 形变由弹层自己画，路由不再套对话框默认的淡入。
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) => child;
+}
+
+/// [FushiAnchoredPopoverRoute] 里的面板：流体外观从 [anchor]（路由坐标）长出，面与
+/// 投影由弹层画；墨水屏由 [flatBuilder] 自己定位、画底。
+class FushiAnchoredPopover extends StatelessWidget {
+  const FushiAnchoredPopover({
+    required this.anchor,
+    required this.width,
+    required this.contentBuilder,
+    required this.flatBuilder,
+    super.key,
+  });
+
+  final Rect anchor;
+  final double width;
+  final WidgetBuilder contentBuilder;
+  final WidgetBuilder flatBuilder;
+
+  @override
+  Widget build(BuildContext context) {
+    final ModalRoute<Object?>? route = ModalRoute.of(context);
+    if (route is! FushiAnchoredPopoverRoute<Object?> || !route.usesGlassMenu) {
+      return flatBuilder(context);
+    }
+    return Stack(
+      children: <Widget>[
+        Positioned.fromRect(
+          rect: anchor,
+          child: FushiGlassPopover(
+            route: route,
+            width: width,
+            contentBuilder: (BuildContext context, VoidCallback _) =>
+                contentBuilder(context),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 /// [MenuAnchor] 的 Apple 实现：菜单项走 [GlassMenu]，自由内容（滑杆、状态卡）走
 /// [GlassPopover]；开合状态仍由调用方的 [MenuController] 持有。
 class FushiGlassMenuAnchor extends StatefulWidget {

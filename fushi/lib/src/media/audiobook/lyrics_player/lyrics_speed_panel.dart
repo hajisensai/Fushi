@@ -6,19 +6,12 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiTooltip;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/audiobook_speed_slider.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show usesFluidMenu;
 import 'package:fushi/src/utils/components/fushi_glass_surface.dart';
-import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_menu.dart'
-    show
-        FushiGlassMenuRouteMixin,
-        FushiGlassPopover,
-        kFushiGlassMenuCloseDuration,
-        kFushiGlassMenuOpenDuration;
+    show FushiAnchoredPopover, FushiAnchoredPopoverRoute;
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 // 歌词模式倍速面板（2026-10-05，用户：「倍数可以设成跟普通的阅读模式一样，直接
@@ -77,7 +70,7 @@ Future<void> showLyricsSpeedPanel({
 }
 
 /// 从 [anchorContext]（覆盖层控件条上的按钮）弹出一块锚定小面板：与菜单 / 下拉
-/// 同一套流体形变，从按钮长出（[FushiGlassPopover]）；墨水屏直接摆在按钮上方，
+/// 同一套流体形变，从按钮长出（[FushiAnchoredPopoverRoute]）；墨水屏直接摆在按钮上方，
 /// 放不下翻到下方。主题沿用按钮所在的歌词模式主题。倍速面板与「Aa」文字
 /// 面板共用。面板关闭时 Future 完成。
 Future<void> showLyricsAnchoredPanel({
@@ -104,90 +97,30 @@ Future<void> showLyricsAnchoredPanel({
     to: navigator.context,
   );
   return navigator.push<void>(
-    _LyricsSpeedPanelRoute(
-      usesGlassMenu: usesFluidMenu(anchorContext),
-      anchor: anchor,
-      themes: themes,
-      builder: builder,
-      barrierLabel: MaterialLocalizations.of(
-        anchorContext,
-      ).modalBarrierDismissLabel,
+    FushiAnchoredPopoverRoute<void>(
+      context: anchorContext,
+      builder: (BuildContext context) => themes.wrap(
+        FushiAnchoredPopover(
+          anchor: anchor,
+          width: math.max(
+            0,
+            math.min(
+              _kPanelWidth,
+              MediaQuery.sizeOf(context).width - 2 * _kScreenMargin,
+            ),
+          ),
+          contentBuilder: builder,
+          flatBuilder: (BuildContext context) => CustomSingleChildLayout(
+            delegate: _AnchoredPanelLayout(
+              anchor: anchor,
+              padding: MediaQuery.paddingOf(context),
+            ),
+            child: Builder(builder: builder),
+          ),
+        ),
+      ),
     ),
   );
-}
-
-class _LyricsSpeedPanelRoute extends PopupRoute<void>
-    with FushiGlassMenuRouteMixin<void> {
-  _LyricsSpeedPanelRoute({
-    required this.usesGlassMenu,
-    required this.anchor,
-    required this.themes,
-    required this.builder,
-    required this.barrierLabel,
-  });
-
-  @override
-  final bool usesGlassMenu;
-  final Rect anchor;
-  final CapturedThemes themes;
-  final WidgetBuilder builder;
-
-  @override
-  final String barrierLabel;
-
-  @override
-  Color? get barrierColor => null;
-
-  @override
-  bool get barrierDismissible => true;
-
-  @override
-  Duration get transitionDuration => usesGlassMenu
-      ? fushiRouteMotionDuration(this, kFushiGlassMenuOpenDuration)
-      : Duration.zero;
-
-  @override
-  Duration get reverseTransitionDuration => usesGlassMenu
-      ? fushiRouteMotionDuration(this, kFushiGlassMenuCloseDuration)
-      : Duration.zero;
-
-  @override
-  Widget buildPage(
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-  ) {
-    if (usesGlassMenu) {
-      return themes.wrap(
-        Stack(
-          children: <Widget>[
-            Positioned.fromRect(
-              rect: anchor,
-              child: FushiGlassPopover(
-                route: this,
-                width: math.max(
-                  0,
-                  math.min(
-                    _kPanelWidth,
-                    MediaQuery.sizeOf(context).width - 2 * _kScreenMargin,
-                  ),
-                ),
-                contentBuilder: (BuildContext context, VoidCallback _) =>
-                    builder(context),
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-    final EdgeInsets padding = MediaQuery.paddingOf(context);
-    return themes.wrap(
-      CustomSingleChildLayout(
-        delegate: _AnchoredPanelLayout(anchor: anchor, padding: padding),
-        child: Builder(builder: builder),
-      ),
-    );
-  }
 }
 
 /// 面板优先放在按钮上方（控制条都在屏幕下半），放不下才翻到下方；水平居中于

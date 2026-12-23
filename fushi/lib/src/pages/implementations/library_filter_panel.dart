@@ -20,23 +20,20 @@ import 'package:fushi/src/utils/components/settings_shared.dart'
         AdaptiveSettingsSegmentedRow,
         GlassSettingsPopUpButton;
 import 'package:fushi/src/utils/fushi_icons.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
     hide FushiSpringCurve;
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
-import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_menu.dart'
     show
-        FushiGlassMenuRouteMixin,
-        FushiGlassPopover,
-        kFushiGlassMenuCloseDuration,
-        kFushiGlassMenuOpenDuration;
+        FushiAnchoredPopover,
+        FushiAnchoredPopoverRoute,
+        FushiPopoverSurfaceScope;
 
 // 库页「筛选」面板（游戏库 / 视频库共用，2026-10-14 用户定案）。
 //
@@ -46,7 +43,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_menu.dart'
 //
 // - 宽窗（≥ [kFushiSheetWideBreakpoint]，Material = M3E）：锚定在「筛选」按钮
 //   处的下拉面板（popover）——Fushi 设计与菜单 / 下拉同一套流体形变，实色面
-//   （[FushiGlassPopover]）；墨水屏是按钮正下方描边的静态面板；点外部 / Esc / 手柄 B 关闭，打开时焦点进面板首项，关闭后
+//   （[FushiAnchoredPopoverRoute]）；墨水屏是按钮正下方描边的静态面板；点外部 / Esc / 手柄 B 关闭，打开时焦点进面板首项，关闭后
 //   焦点回到筛选按钮。按钮被收进页头「⋯」时锚到「⋯」（页头右侧动作区下沿）。
 //   触发控件经 [FushiActionOrigin] 取得（页头按钮 / 「⋯」派发时同步登记）。
 // - 窄窗 / 手机（M3E）：全应用唯一的弹层入口 [adaptiveModalSheet]（底部弹层），
@@ -229,74 +226,29 @@ Future<void> _showLibraryFilterPopover({
       ancestor: overlay,
     ),
   );
-  final bool fluid = usesFluidMenu(context);
   final CapturedThemes themes = InheritedTheme.capture(
     from: context,
     to: navigator.context,
   );
   await navigator.push<void>(
-    _LibraryFilterRoute(
-      usesGlassMenu: fluid,
-      barrierDismissible: true,
-      // 下拉面板不压暗页面（M3 菜单 / 下拉同口径），点外部即关。
-      barrierColor: Colors.transparent,
-      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+    FushiAnchoredPopoverRoute<void>(
+      context: context,
       traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
-      pageBuilder:
-          (
-            BuildContext routeContext,
-            Animation<double> animation,
-            Animation<double> secondaryAnimation,
-          ) => themes.wrap(
-            _LibraryFilterPopover(
-              anchor: anchor,
-              title: title,
-              sections: sections,
-              clearLabel: clearLabel,
-              onClearAll: onClearAll,
-              canClear: canClear,
-              clearKey: clearKey,
-            ),
-          ),
+      builder: (BuildContext routeContext) => themes.wrap(
+        _LibraryFilterPopover(
+          anchor: anchor,
+          title: title,
+          sections: sections,
+          clearLabel: clearLabel,
+          onClearAll: onClearAll,
+          canClear: canClear,
+          clearKey: clearKey,
+        ),
+      ),
     ),
   );
   // 关闭后焦点回到触发它的按钮（被收进「⋯」时回到「⋯」）。
   if (origin.mounted) _firstFocusNodeIn(origin)?.requestFocus();
-}
-
-/// 筛选面板的路由：流体弹层时收回形变由库播完，路由等它停稳再销毁。
-class _LibraryFilterRoute extends RawDialogRoute<void>
-    with FushiGlassMenuRouteMixin<void> {
-  _LibraryFilterRoute({
-    required this.usesGlassMenu,
-    required super.pageBuilder,
-    super.barrierDismissible,
-    super.barrierColor,
-    super.barrierLabel,
-    super.traversalEdgeBehavior,
-  });
-
-  @override
-  final bool usesGlassMenu;
-
-  @override
-  Duration get transitionDuration => usesGlassMenu
-      ? fushiRouteMotionDuration(this, kFushiGlassMenuOpenDuration)
-      : Duration.zero;
-
-  @override
-  Duration get reverseTransitionDuration => usesGlassMenu
-      ? fushiRouteMotionDuration(this, kFushiGlassMenuCloseDuration)
-      : Duration.zero;
-
-  /// 形变由弹层自己画，路由不再套对话框默认的淡入。
-  @override
-  Widget buildTransitions(
-    BuildContext context,
-    Animation<double> animation,
-    Animation<double> secondaryAnimation,
-    Widget child,
-  ) => child;
 }
 
 /// [context] 子树里第一个可聚焦节点（页头按钮自己的焦点节点）。
@@ -376,44 +328,6 @@ class _LibraryFilterPopoverState extends State<_LibraryFilterPopover>
     debugLabel: 'library-filter-popover',
     skipTraversal: true,
   );
-
-  /// Apple 与 Fushi：面板、形变与点外面关闭都是库的弹层，从锚点按钮长出。
-  Widget _buildFluidPopover(BuildContext context) {
-    final MediaQueryData media = MediaQuery.of(context);
-    final double width = math.min(
-      _FilterPopoverSkin.of(context).preferredWidth(context),
-      media.size.width - _kPopoverMargin * 2,
-    );
-    final double maxHeight = math.max(
-      _kPopoverMinHeight,
-      media.size.height - media.padding.vertical - _kPopoverMargin * 2,
-    );
-    return Stack(
-      children: <Widget>[
-        Positioned.fromRect(
-          rect: widget.anchor,
-          child: FushiGlassPopover(
-            route: ModalRoute.of(context) as _LibraryFilterRoute?,
-            width: width,
-            contentBuilder: (BuildContext context, VoidCallback close) =>
-                Semantics(
-                  role: SemanticsRole.dialog,
-                  label: widget.title,
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(maxHeight: maxHeight),
-                    child: _AfterMount(
-                      onMounted: _focusFirst,
-                      child: _FilterPopoverSkin.of(
-                        context,
-                      ).panel(context, this),
-                    ),
-                  ),
-                ),
-          ),
-        ),
-      ],
-    );
-  }
 
   @override
   void initState() {
@@ -514,18 +428,19 @@ class _LibraryFilterPopoverState extends State<_LibraryFilterPopover>
   Widget _buildMaterialPanel(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool fluid = usesFluidMenu(context);
+    // 弹层已经画了面、圆角与投影时不再铺底。
+    final bool hosted = FushiPopoverSurfaceScope.of(context);
     return Material(
-      type: fluid ? MaterialType.transparency : MaterialType.canvas,
-      color: fluid ? null : cs.surfaceContainerHigh,
+      type: hosted ? MaterialType.transparency : MaterialType.canvas,
+      color: hosted ? null : cs.surfaceContainerHigh,
       surfaceTintColor: Colors.transparent,
-      shape: fluid
+      shape: hosted
           ? null
           : RoundedRectangleBorder(
               borderRadius: const BorderRadius.all(Radius.circular(24)),
               side: BorderSide(color: cs.outline),
             ),
-      clipBehavior: fluid ? Clip.none : Clip.antiAlias,
+      clipBehavior: hosted ? Clip.none : Clip.antiAlias,
       child: FushiDialogScope(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -585,9 +500,32 @@ class _LibraryFilterPopoverState extends State<_LibraryFilterPopover>
   }
 
   @override
-  Widget build(BuildContext context) => usesFluidMenu(context)
-      ? _buildFluidPopover(context)
-      : _buildStaticPopover(context);
+  Widget build(BuildContext context) {
+    final MediaQueryData media = MediaQuery.of(context);
+    final double maxHeight = math.max(
+      _kPopoverMinHeight,
+      media.size.height - media.padding.vertical - _kPopoverMargin * 2,
+    );
+    return FushiAnchoredPopover(
+      anchor: widget.anchor,
+      width: math.min(
+        _FilterPopoverSkin.of(context).preferredWidth(context),
+        media.size.width - _kPopoverMargin * 2,
+      ),
+      contentBuilder: (BuildContext context) => Semantics(
+        role: SemanticsRole.dialog,
+        label: widget.title,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: _AfterMount(
+            onMounted: _focusFirst,
+            child: _FilterPopoverSkin.of(context).panel(context, this),
+          ),
+        ),
+      ),
+      flatBuilder: _buildStaticPopover,
+    );
+  }
 
   /// 墨水屏：不形变，直接摆在按钮下方。
   Widget _buildStaticPopover(BuildContext context) {
@@ -769,13 +707,14 @@ class LibraryFilterSection extends StatelessWidget {
                 bottom: tokens.spacing.gap,
               ),
               // 菜单 / 弹层里的文字不着强调色（与下拉同口径）。
-              child: Text(
-                title,
-                style: tokens.type.sectionLabel.copyWith(
-                  color: usesFluidMenu(context)
-                      ? tokens.surfaces.onVariant
-                      : null,
+              child: FushiContentSkinSwitch(
+                apple: (_) => Text(
+                  title,
+                  style: tokens.type.sectionLabel.copyWith(
+                    color: tokens.surfaces.onVariant,
+                  ),
                 ),
+                material: (_) => Text(title, style: tokens.type.sectionLabel),
               ),
             ),
             Wrap(

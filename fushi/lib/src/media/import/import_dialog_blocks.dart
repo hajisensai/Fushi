@@ -1006,15 +1006,20 @@ class ImportSectionBlock extends StatelessWidget {
     );
   }
 
-  Widget _buildMaterial(BuildContext context) {
+  /// 内容层（非墨水屏的 Fushi 设计）：色块本身就是分组卡，字段排成无填充框的行；
+  /// 墨水屏仍是一列描边字段。
+  Widget _buildMaterial(BuildContext context) => FushiContentSkinSwitch(
+    apple: (BuildContext context) => _buildBlock(context, rows: true),
+    material: (BuildContext context) => _buildBlock(context, rows: false),
+  );
+
+  Widget _buildBlock(BuildContext context, {required bool rows}) {
     final FushiCoverBlockColors colors = importToneColors(context, tone);
     final bool eink = isEinkTheme(context);
     final IconData? glyph = icon;
     final String? head = title;
     final double fieldGap = FushiDesignTokens.of(context).spacing.gap * 1.5;
-    // 内容层（非墨水屏的 Fushi 设计）：色块本身就是分组卡，字段排成无填充框的行，
-    // 行自带左右内边距；墨水屏仍是一列描边字段。
-    final bool rows = usesAppleContentLayer(context);
+    // 行自带左右内边距，标题与它对齐。
     final double headInset = rows
         ? FushiAppleMetrics.of(context).rowHorizontal
         : 0;
