@@ -103,6 +103,13 @@ class MusicVideoNearbyFiles {
   /// 分在两棵目录树里，「附近」看不到。文件名不带歌名，不按名字筛，交给声纹判。
   final List<MusicVideoFileStamp> releaseVideos;
 
+  /// 三类候选合在一起。
+  Iterable<MusicVideoFileStamp> get all => <MusicVideoFileStamp>[
+    ...videos,
+    ...discStreams,
+    ...releaseVideos,
+  ];
+
   bool get isEmpty =>
       videos.isEmpty && discStreams.isEmpty && releaseVideos.isEmpty;
 
@@ -509,7 +516,6 @@ class MusicVideoService {
       videoPath: rootRegistry.toStored(video.path),
       fileSizeBytes: video.size,
       fileModifiedAt: video.mtimeMs,
-      checkedAt: _clock(),
     );
     return (match: m, bound: accept);
   }

@@ -113,7 +113,6 @@ class Audiobooks extends Table {
   name: 'idx_audio_cues_book_chapter_sentence',
   columns: {#bookKey, #chapterHref, #sentenceIndex},
 )
-@TableIndex(name: 'idx_audio_cues_book_key', columns: {#bookKey})
 class AudioCues extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get bookKey => text()();
@@ -1263,12 +1262,14 @@ class LookupMiningCounters extends Table {
 /// [noteId] + [ankiCollection] 是制出的那张卡的句柄（`AnkiNoteHandle`，拍板台 pr5240a）；
 /// 后端没回句柄时都为 null。书内/视频制卡才有定位锚点；独立查词页 / 首页词典制卡无书无章，定位列存 null（展示为
 /// 不可跳转条目，与收藏夹现有非视频纯查词条目一致）。
+///
+/// 释义不在本表（v190，见 mined_glossary_tables.dart）：一条约 86 KB，读它要明说
+/// （`FushiDatabase.minedGlossariesOf`）。
 @DataClassName('MinedSentenceRow')
 class MinedSentences extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get expression => text().withDefault(const Constant(''))();
   TextColumn get reading => text().withDefault(const Constant(''))();
-  TextColumn get glossary => text().withDefault(const Constant(''))();
   TextColumn get sentence => text().withDefault(const Constant(''))();
 
   /// 跳转/分流来源标识，与 `kFavoriteSentenceSource*` 同值（'book' | 'video' |
@@ -1612,7 +1613,12 @@ class MediaCollections extends Table {
 // 合集**；删合集 cascade 只删本表引用行。entryKey 是逻辑外键（epub=bookKey / srt=uid /
 // video=bookUid / game=galgames.id），不加本地媒体表 DB FK——与 [ShelfEntries].entryKey
 // 同理由（远端条目无本地行，写 FK 会违反约束）。孤儿由删除路径主动清理 + 读取期过滤兜底。
+/// 主键以合集打头，按条目反查它在哪些合集走 `idx_media_collection_items_entry`（v190）。
 @DataClassName('MediaCollectionItemRow')
+@TableIndex(
+  name: 'idx_media_collection_items_entry',
+  columns: {#entryKey, #mediaType},
+)
 class MediaCollectionItems extends Table {
   /// 所属合集（[MediaCollections].id）。onDelete:cascade = 删合集连带删本引用行。
   IntColumn get collectionId => integer().references(

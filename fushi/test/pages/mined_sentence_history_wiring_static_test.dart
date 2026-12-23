@@ -145,11 +145,7 @@ void main() {
       'lib/src/pages/implementations/collections_page.dart',
     ).readAsStringSync();
     expect(src, contains('_CollectionType.mined'), reason: '收藏夹应有独立的「制卡句」条目类型');
-    expect(
-      src,
-      contains('getMinedSentenceMetas('),
-      reason: '收藏夹应从 DB 读全部制卡历史（瘦投影）',
-    );
+    expect(src, contains('getAllMinedSentences('), reason: '收藏夹应从 DB 读全部制卡历史');
     expect(src, contains('removeMinedSentence('), reason: '制卡历史条目应可按 id 删除');
     expect(src, contains('t.collection_mined'), reason: '制卡句条目应有自己的 i18n 标签');
   });

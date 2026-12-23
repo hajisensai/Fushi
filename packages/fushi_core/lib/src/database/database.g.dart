@@ -28808,18 +28808,6 @@ class $MinedSentencesTable extends MinedSentences
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
-  static const VerificationMeta _glossaryMeta = const VerificationMeta(
-    'glossary',
-  );
-  @override
-  late final GeneratedColumn<String> glossary = GeneratedColumn<String>(
-    'glossary',
-    aliasedName,
-    false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-    defaultValue: const Constant(''),
-  );
   static const VerificationMeta _sentenceMeta = const VerificationMeta(
     'sentence',
   );
@@ -28987,7 +28975,6 @@ class $MinedSentencesTable extends MinedSentences
     id,
     expression,
     reading,
-    glossary,
     sentence,
     source,
     documentTitle,
@@ -29029,12 +29016,6 @@ class $MinedSentencesTable extends MinedSentences
       context.handle(
         _readingMeta,
         reading.isAcceptableOrUnknown(data['reading']!, _readingMeta),
-      );
-    }
-    if (data.containsKey('glossary')) {
-      context.handle(
-        _glossaryMeta,
-        glossary.isAcceptableOrUnknown(data['glossary']!, _glossaryMeta),
       );
     }
     if (data.containsKey('sentence')) {
@@ -29172,10 +29153,6 @@ class $MinedSentencesTable extends MinedSentences
         DriftSqlType.string,
         data['${effectivePrefix}reading'],
       )!,
-      glossary: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}glossary'],
-      )!,
       sentence: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}sentence'],
@@ -29250,7 +29227,6 @@ class MinedSentenceRow extends DataClass
   final int id;
   final String expression;
   final String reading;
-  final String glossary;
   final String sentence;
 
   /// 跳转/分流来源标识，与 `kFavoriteSentenceSource*` 同值（'book' | 'video' |
@@ -29295,7 +29271,6 @@ class MinedSentenceRow extends DataClass
     required this.id,
     required this.expression,
     required this.reading,
-    required this.glossary,
     required this.sentence,
     required this.source,
     this.documentTitle,
@@ -29318,7 +29293,6 @@ class MinedSentenceRow extends DataClass
     map['id'] = Variable<int>(id);
     map['expression'] = Variable<String>(expression);
     map['reading'] = Variable<String>(reading);
-    map['glossary'] = Variable<String>(glossary);
     map['sentence'] = Variable<String>(sentence);
     map['source'] = Variable<String>(source);
     if (!nullToAbsent || documentTitle != null) {
@@ -29364,7 +29338,6 @@ class MinedSentenceRow extends DataClass
       id: Value(id),
       expression: Value(expression),
       reading: Value(reading),
-      glossary: Value(glossary),
       sentence: Value(sentence),
       source: Value(source),
       documentTitle: documentTitle == null && nullToAbsent
@@ -29414,7 +29387,6 @@ class MinedSentenceRow extends DataClass
       id: serializer.fromJson<int>(json['id']),
       expression: serializer.fromJson<String>(json['expression']),
       reading: serializer.fromJson<String>(json['reading']),
-      glossary: serializer.fromJson<String>(json['glossary']),
       sentence: serializer.fromJson<String>(json['sentence']),
       source: serializer.fromJson<String>(json['source']),
       documentTitle: serializer.fromJson<String?>(json['documentTitle']),
@@ -29439,7 +29411,6 @@ class MinedSentenceRow extends DataClass
       'id': serializer.toJson<int>(id),
       'expression': serializer.toJson<String>(expression),
       'reading': serializer.toJson<String>(reading),
-      'glossary': serializer.toJson<String>(glossary),
       'sentence': serializer.toJson<String>(sentence),
       'source': serializer.toJson<String>(source),
       'documentTitle': serializer.toJson<String?>(documentTitle),
@@ -29462,7 +29433,6 @@ class MinedSentenceRow extends DataClass
     int? id,
     String? expression,
     String? reading,
-    String? glossary,
     String? sentence,
     String? source,
     Value<String?> documentTitle = const Value.absent(),
@@ -29482,7 +29452,6 @@ class MinedSentenceRow extends DataClass
     id: id ?? this.id,
     expression: expression ?? this.expression,
     reading: reading ?? this.reading,
-    glossary: glossary ?? this.glossary,
     sentence: sentence ?? this.sentence,
     source: source ?? this.source,
     documentTitle: documentTitle.present
@@ -29514,7 +29483,6 @@ class MinedSentenceRow extends DataClass
           ? data.expression.value
           : this.expression,
       reading: data.reading.present ? data.reading.value : this.reading,
-      glossary: data.glossary.present ? data.glossary.value : this.glossary,
       sentence: data.sentence.present ? data.sentence.value : this.sentence,
       source: data.source.present ? data.source.value : this.source,
       documentTitle: data.documentTitle.present
@@ -29555,7 +29523,6 @@ class MinedSentenceRow extends DataClass
           ..write('id: $id, ')
           ..write('expression: $expression, ')
           ..write('reading: $reading, ')
-          ..write('glossary: $glossary, ')
           ..write('sentence: $sentence, ')
           ..write('source: $source, ')
           ..write('documentTitle: $documentTitle, ')
@@ -29580,7 +29547,6 @@ class MinedSentenceRow extends DataClass
     id,
     expression,
     reading,
-    glossary,
     sentence,
     source,
     documentTitle,
@@ -29604,7 +29570,6 @@ class MinedSentenceRow extends DataClass
           other.id == this.id &&
           other.expression == this.expression &&
           other.reading == this.reading &&
-          other.glossary == this.glossary &&
           other.sentence == this.sentence &&
           other.source == this.source &&
           other.documentTitle == this.documentTitle &&
@@ -29626,7 +29591,6 @@ class MinedSentencesCompanion extends UpdateCompanion<MinedSentenceRow> {
   final Value<int> id;
   final Value<String> expression;
   final Value<String> reading;
-  final Value<String> glossary;
   final Value<String> sentence;
   final Value<String> source;
   final Value<String?> documentTitle;
@@ -29646,7 +29610,6 @@ class MinedSentencesCompanion extends UpdateCompanion<MinedSentenceRow> {
     this.id = const Value.absent(),
     this.expression = const Value.absent(),
     this.reading = const Value.absent(),
-    this.glossary = const Value.absent(),
     this.sentence = const Value.absent(),
     this.source = const Value.absent(),
     this.documentTitle = const Value.absent(),
@@ -29667,7 +29630,6 @@ class MinedSentencesCompanion extends UpdateCompanion<MinedSentenceRow> {
     this.id = const Value.absent(),
     this.expression = const Value.absent(),
     this.reading = const Value.absent(),
-    this.glossary = const Value.absent(),
     this.sentence = const Value.absent(),
     required String source,
     this.documentTitle = const Value.absent(),
@@ -29690,7 +29652,6 @@ class MinedSentencesCompanion extends UpdateCompanion<MinedSentenceRow> {
     Expression<int>? id,
     Expression<String>? expression,
     Expression<String>? reading,
-    Expression<String>? glossary,
     Expression<String>? sentence,
     Expression<String>? source,
     Expression<String>? documentTitle,
@@ -29711,7 +29672,6 @@ class MinedSentencesCompanion extends UpdateCompanion<MinedSentenceRow> {
       if (id != null) 'id': id,
       if (expression != null) 'expression': expression,
       if (reading != null) 'reading': reading,
-      if (glossary != null) 'glossary': glossary,
       if (sentence != null) 'sentence': sentence,
       if (source != null) 'source': source,
       if (documentTitle != null) 'document_title': documentTitle,
@@ -29734,7 +29694,6 @@ class MinedSentencesCompanion extends UpdateCompanion<MinedSentenceRow> {
     Value<int>? id,
     Value<String>? expression,
     Value<String>? reading,
-    Value<String>? glossary,
     Value<String>? sentence,
     Value<String>? source,
     Value<String?>? documentTitle,
@@ -29755,7 +29714,6 @@ class MinedSentencesCompanion extends UpdateCompanion<MinedSentenceRow> {
       id: id ?? this.id,
       expression: expression ?? this.expression,
       reading: reading ?? this.reading,
-      glossary: glossary ?? this.glossary,
       sentence: sentence ?? this.sentence,
       source: source ?? this.source,
       documentTitle: documentTitle ?? this.documentTitle,
@@ -29785,9 +29743,6 @@ class MinedSentencesCompanion extends UpdateCompanion<MinedSentenceRow> {
     }
     if (reading.present) {
       map['reading'] = Variable<String>(reading.value);
-    }
-    if (glossary.present) {
-      map['glossary'] = Variable<String>(glossary.value);
     }
     if (sentence.present) {
       map['sentence'] = Variable<String>(sentence.value);
@@ -29843,7 +29798,6 @@ class MinedSentencesCompanion extends UpdateCompanion<MinedSentenceRow> {
           ..write('id: $id, ')
           ..write('expression: $expression, ')
           ..write('reading: $reading, ')
-          ..write('glossary: $glossary, ')
           ..write('sentence: $sentence, ')
           ..write('source: $source, ')
           ..write('documentTitle: $documentTitle, ')
@@ -86244,6 +86198,759 @@ class ProgressOnlyMangaChaptersCompanion
   }
 }
 
+class $MinedGlossariesTable extends MinedGlossaries
+    with TableInfo<$MinedGlossariesTable, MinedGlossaryRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $MinedGlossariesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _minedSentenceIdMeta = const VerificationMeta(
+    'minedSentenceId',
+  );
+  @override
+  late final GeneratedColumn<int> minedSentenceId = GeneratedColumn<int>(
+    'mined_sentence_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES mined_sentences (id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _markupMeta = const VerificationMeta('markup');
+  @override
+  late final GeneratedColumn<String> markup = GeneratedColumn<String>(
+    'markup',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [minedSentenceId, markup];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'mined_glossaries';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<MinedGlossaryRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('mined_sentence_id')) {
+      context.handle(
+        _minedSentenceIdMeta,
+        minedSentenceId.isAcceptableOrUnknown(
+          data['mined_sentence_id']!,
+          _minedSentenceIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('markup')) {
+      context.handle(
+        _markupMeta,
+        markup.isAcceptableOrUnknown(data['markup']!, _markupMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_markupMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {minedSentenceId};
+  @override
+  MinedGlossaryRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return MinedGlossaryRow(
+      minedSentenceId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}mined_sentence_id'],
+      )!,
+      markup: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}markup'],
+      )!,
+    );
+  }
+
+  @override
+  $MinedGlossariesTable createAlias(String alias) {
+    return $MinedGlossariesTable(attachedDatabase, alias);
+  }
+}
+
+class MinedGlossaryRow extends DataClass
+    implements Insertable<MinedGlossaryRow> {
+  final int minedSentenceId;
+
+  /// 释义 HTML，按 `mined_glossary_style_refs` 抽走长样式的正文；没有引用时就是原文。
+  final String markup;
+  const MinedGlossaryRow({required this.minedSentenceId, required this.markup});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['mined_sentence_id'] = Variable<int>(minedSentenceId);
+    map['markup'] = Variable<String>(markup);
+    return map;
+  }
+
+  MinedGlossariesCompanion toCompanion(bool nullToAbsent) {
+    return MinedGlossariesCompanion(
+      minedSentenceId: Value(minedSentenceId),
+      markup: Value(markup),
+    );
+  }
+
+  factory MinedGlossaryRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return MinedGlossaryRow(
+      minedSentenceId: serializer.fromJson<int>(json['minedSentenceId']),
+      markup: serializer.fromJson<String>(json['markup']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'minedSentenceId': serializer.toJson<int>(minedSentenceId),
+      'markup': serializer.toJson<String>(markup),
+    };
+  }
+
+  MinedGlossaryRow copyWith({int? minedSentenceId, String? markup}) =>
+      MinedGlossaryRow(
+        minedSentenceId: minedSentenceId ?? this.minedSentenceId,
+        markup: markup ?? this.markup,
+      );
+  MinedGlossaryRow copyWithCompanion(MinedGlossariesCompanion data) {
+    return MinedGlossaryRow(
+      minedSentenceId: data.minedSentenceId.present
+          ? data.minedSentenceId.value
+          : this.minedSentenceId,
+      markup: data.markup.present ? data.markup.value : this.markup,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MinedGlossaryRow(')
+          ..write('minedSentenceId: $minedSentenceId, ')
+          ..write('markup: $markup')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(minedSentenceId, markup);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is MinedGlossaryRow &&
+          other.minedSentenceId == this.minedSentenceId &&
+          other.markup == this.markup);
+}
+
+class MinedGlossariesCompanion extends UpdateCompanion<MinedGlossaryRow> {
+  final Value<int> minedSentenceId;
+  final Value<String> markup;
+  const MinedGlossariesCompanion({
+    this.minedSentenceId = const Value.absent(),
+    this.markup = const Value.absent(),
+  });
+  MinedGlossariesCompanion.insert({
+    this.minedSentenceId = const Value.absent(),
+    required String markup,
+  }) : markup = Value(markup);
+  static Insertable<MinedGlossaryRow> custom({
+    Expression<int>? minedSentenceId,
+    Expression<String>? markup,
+  }) {
+    return RawValuesInsertable({
+      if (minedSentenceId != null) 'mined_sentence_id': minedSentenceId,
+      if (markup != null) 'markup': markup,
+    });
+  }
+
+  MinedGlossariesCompanion copyWith({
+    Value<int>? minedSentenceId,
+    Value<String>? markup,
+  }) {
+    return MinedGlossariesCompanion(
+      minedSentenceId: minedSentenceId ?? this.minedSentenceId,
+      markup: markup ?? this.markup,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (minedSentenceId.present) {
+      map['mined_sentence_id'] = Variable<int>(minedSentenceId.value);
+    }
+    if (markup.present) {
+      map['markup'] = Variable<String>(markup.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MinedGlossariesCompanion(')
+          ..write('minedSentenceId: $minedSentenceId, ')
+          ..write('markup: $markup')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $MinedGlossaryStylesTable extends MinedGlossaryStyles
+    with TableInfo<$MinedGlossaryStylesTable, MinedGlossaryStyleRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $MinedGlossaryStylesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _contentHashMeta = const VerificationMeta(
+    'contentHash',
+  );
+  @override
+  late final GeneratedColumn<String> contentHash = GeneratedColumn<String>(
+    'content_hash',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways('UNIQUE'),
+  );
+  static const VerificationMeta _cssMeta = const VerificationMeta('css');
+  @override
+  late final GeneratedColumn<String> css = GeneratedColumn<String>(
+    'css',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [id, contentHash, css];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'mined_glossary_styles';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<MinedGlossaryStyleRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('content_hash')) {
+      context.handle(
+        _contentHashMeta,
+        contentHash.isAcceptableOrUnknown(
+          data['content_hash']!,
+          _contentHashMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_contentHashMeta);
+    }
+    if (data.containsKey('css')) {
+      context.handle(
+        _cssMeta,
+        css.isAcceptableOrUnknown(data['css']!, _cssMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_cssMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  MinedGlossaryStyleRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return MinedGlossaryStyleRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      contentHash: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}content_hash'],
+      )!,
+      css: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}css'],
+      )!,
+    );
+  }
+
+  @override
+  $MinedGlossaryStylesTable createAlias(String alias) {
+    return $MinedGlossaryStylesTable(attachedDatabase, alias);
+  }
+}
+
+class MinedGlossaryStyleRow extends DataClass
+    implements Insertable<MinedGlossaryStyleRow> {
+  final int id;
+
+  /// 正文 UTF-8 的 SHA-256（十六进制）：去重键，也是跨库（备份合并）对齐的身份。
+  final String contentHash;
+  final String css;
+  const MinedGlossaryStyleRow({
+    required this.id,
+    required this.contentHash,
+    required this.css,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['content_hash'] = Variable<String>(contentHash);
+    map['css'] = Variable<String>(css);
+    return map;
+  }
+
+  MinedGlossaryStylesCompanion toCompanion(bool nullToAbsent) {
+    return MinedGlossaryStylesCompanion(
+      id: Value(id),
+      contentHash: Value(contentHash),
+      css: Value(css),
+    );
+  }
+
+  factory MinedGlossaryStyleRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return MinedGlossaryStyleRow(
+      id: serializer.fromJson<int>(json['id']),
+      contentHash: serializer.fromJson<String>(json['contentHash']),
+      css: serializer.fromJson<String>(json['css']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'contentHash': serializer.toJson<String>(contentHash),
+      'css': serializer.toJson<String>(css),
+    };
+  }
+
+  MinedGlossaryStyleRow copyWith({int? id, String? contentHash, String? css}) =>
+      MinedGlossaryStyleRow(
+        id: id ?? this.id,
+        contentHash: contentHash ?? this.contentHash,
+        css: css ?? this.css,
+      );
+  MinedGlossaryStyleRow copyWithCompanion(MinedGlossaryStylesCompanion data) {
+    return MinedGlossaryStyleRow(
+      id: data.id.present ? data.id.value : this.id,
+      contentHash: data.contentHash.present
+          ? data.contentHash.value
+          : this.contentHash,
+      css: data.css.present ? data.css.value : this.css,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MinedGlossaryStyleRow(')
+          ..write('id: $id, ')
+          ..write('contentHash: $contentHash, ')
+          ..write('css: $css')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(id, contentHash, css);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is MinedGlossaryStyleRow &&
+          other.id == this.id &&
+          other.contentHash == this.contentHash &&
+          other.css == this.css);
+}
+
+class MinedGlossaryStylesCompanion
+    extends UpdateCompanion<MinedGlossaryStyleRow> {
+  final Value<int> id;
+  final Value<String> contentHash;
+  final Value<String> css;
+  const MinedGlossaryStylesCompanion({
+    this.id = const Value.absent(),
+    this.contentHash = const Value.absent(),
+    this.css = const Value.absent(),
+  });
+  MinedGlossaryStylesCompanion.insert({
+    this.id = const Value.absent(),
+    required String contentHash,
+    required String css,
+  }) : contentHash = Value(contentHash),
+       css = Value(css);
+  static Insertable<MinedGlossaryStyleRow> custom({
+    Expression<int>? id,
+    Expression<String>? contentHash,
+    Expression<String>? css,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (contentHash != null) 'content_hash': contentHash,
+      if (css != null) 'css': css,
+    });
+  }
+
+  MinedGlossaryStylesCompanion copyWith({
+    Value<int>? id,
+    Value<String>? contentHash,
+    Value<String>? css,
+  }) {
+    return MinedGlossaryStylesCompanion(
+      id: id ?? this.id,
+      contentHash: contentHash ?? this.contentHash,
+      css: css ?? this.css,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (contentHash.present) {
+      map['content_hash'] = Variable<String>(contentHash.value);
+    }
+    if (css.present) {
+      map['css'] = Variable<String>(css.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MinedGlossaryStylesCompanion(')
+          ..write('id: $id, ')
+          ..write('contentHash: $contentHash, ')
+          ..write('css: $css')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $MinedGlossaryStyleRefsTable extends MinedGlossaryStyleRefs
+    with TableInfo<$MinedGlossaryStyleRefsTable, MinedGlossaryStyleRefRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $MinedGlossaryStyleRefsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _minedSentenceIdMeta = const VerificationMeta(
+    'minedSentenceId',
+  );
+  @override
+  late final GeneratedColumn<int> minedSentenceId = GeneratedColumn<int>(
+    'mined_sentence_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES mined_glossaries (mined_sentence_id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _positionMeta = const VerificationMeta(
+    'position',
+  );
+  @override
+  late final GeneratedColumn<int> position = GeneratedColumn<int>(
+    'position',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _styleIdMeta = const VerificationMeta(
+    'styleId',
+  );
+  @override
+  late final GeneratedColumn<int> styleId = GeneratedColumn<int>(
+    'style_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES mined_glossary_styles (id)',
+    ),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [minedSentenceId, position, styleId];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'mined_glossary_style_refs';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<MinedGlossaryStyleRefRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('mined_sentence_id')) {
+      context.handle(
+        _minedSentenceIdMeta,
+        minedSentenceId.isAcceptableOrUnknown(
+          data['mined_sentence_id']!,
+          _minedSentenceIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_minedSentenceIdMeta);
+    }
+    if (data.containsKey('position')) {
+      context.handle(
+        _positionMeta,
+        position.isAcceptableOrUnknown(data['position']!, _positionMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_positionMeta);
+    }
+    if (data.containsKey('style_id')) {
+      context.handle(
+        _styleIdMeta,
+        styleId.isAcceptableOrUnknown(data['style_id']!, _styleIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_styleIdMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {minedSentenceId, position};
+  @override
+  MinedGlossaryStyleRefRow map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return MinedGlossaryStyleRefRow(
+      minedSentenceId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}mined_sentence_id'],
+      )!,
+      position: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}position'],
+      )!,
+      styleId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}style_id'],
+      )!,
+    );
+  }
+
+  @override
+  $MinedGlossaryStyleRefsTable createAlias(String alias) {
+    return $MinedGlossaryStyleRefsTable(attachedDatabase, alias);
+  }
+
+  @override
+  bool get withoutRowId => true;
+}
+
+class MinedGlossaryStyleRefRow extends DataClass
+    implements Insertable<MinedGlossaryStyleRefRow> {
+  final int minedSentenceId;
+
+  /// 样式正文插回 `markup` 的位置（UTF-16 码元下标，按抽走之后的标记算）。
+  final int position;
+  final int styleId;
+  const MinedGlossaryStyleRefRow({
+    required this.minedSentenceId,
+    required this.position,
+    required this.styleId,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['mined_sentence_id'] = Variable<int>(minedSentenceId);
+    map['position'] = Variable<int>(position);
+    map['style_id'] = Variable<int>(styleId);
+    return map;
+  }
+
+  MinedGlossaryStyleRefsCompanion toCompanion(bool nullToAbsent) {
+    return MinedGlossaryStyleRefsCompanion(
+      minedSentenceId: Value(minedSentenceId),
+      position: Value(position),
+      styleId: Value(styleId),
+    );
+  }
+
+  factory MinedGlossaryStyleRefRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return MinedGlossaryStyleRefRow(
+      minedSentenceId: serializer.fromJson<int>(json['minedSentenceId']),
+      position: serializer.fromJson<int>(json['position']),
+      styleId: serializer.fromJson<int>(json['styleId']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'minedSentenceId': serializer.toJson<int>(minedSentenceId),
+      'position': serializer.toJson<int>(position),
+      'styleId': serializer.toJson<int>(styleId),
+    };
+  }
+
+  MinedGlossaryStyleRefRow copyWith({
+    int? minedSentenceId,
+    int? position,
+    int? styleId,
+  }) => MinedGlossaryStyleRefRow(
+    minedSentenceId: minedSentenceId ?? this.minedSentenceId,
+    position: position ?? this.position,
+    styleId: styleId ?? this.styleId,
+  );
+  MinedGlossaryStyleRefRow copyWithCompanion(
+    MinedGlossaryStyleRefsCompanion data,
+  ) {
+    return MinedGlossaryStyleRefRow(
+      minedSentenceId: data.minedSentenceId.present
+          ? data.minedSentenceId.value
+          : this.minedSentenceId,
+      position: data.position.present ? data.position.value : this.position,
+      styleId: data.styleId.present ? data.styleId.value : this.styleId,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MinedGlossaryStyleRefRow(')
+          ..write('minedSentenceId: $minedSentenceId, ')
+          ..write('position: $position, ')
+          ..write('styleId: $styleId')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(minedSentenceId, position, styleId);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is MinedGlossaryStyleRefRow &&
+          other.minedSentenceId == this.minedSentenceId &&
+          other.position == this.position &&
+          other.styleId == this.styleId);
+}
+
+class MinedGlossaryStyleRefsCompanion
+    extends UpdateCompanion<MinedGlossaryStyleRefRow> {
+  final Value<int> minedSentenceId;
+  final Value<int> position;
+  final Value<int> styleId;
+  const MinedGlossaryStyleRefsCompanion({
+    this.minedSentenceId = const Value.absent(),
+    this.position = const Value.absent(),
+    this.styleId = const Value.absent(),
+  });
+  MinedGlossaryStyleRefsCompanion.insert({
+    required int minedSentenceId,
+    required int position,
+    required int styleId,
+  }) : minedSentenceId = Value(minedSentenceId),
+       position = Value(position),
+       styleId = Value(styleId);
+  static Insertable<MinedGlossaryStyleRefRow> custom({
+    Expression<int>? minedSentenceId,
+    Expression<int>? position,
+    Expression<int>? styleId,
+  }) {
+    return RawValuesInsertable({
+      if (minedSentenceId != null) 'mined_sentence_id': minedSentenceId,
+      if (position != null) 'position': position,
+      if (styleId != null) 'style_id': styleId,
+    });
+  }
+
+  MinedGlossaryStyleRefsCompanion copyWith({
+    Value<int>? minedSentenceId,
+    Value<int>? position,
+    Value<int>? styleId,
+  }) {
+    return MinedGlossaryStyleRefsCompanion(
+      minedSentenceId: minedSentenceId ?? this.minedSentenceId,
+      position: position ?? this.position,
+      styleId: styleId ?? this.styleId,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (minedSentenceId.present) {
+      map['mined_sentence_id'] = Variable<int>(minedSentenceId.value);
+    }
+    if (position.present) {
+      map['position'] = Variable<int>(position.value);
+    }
+    if (styleId.present) {
+      map['style_id'] = Variable<int>(styleId.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MinedGlossaryStyleRefsCompanion(')
+          ..write('minedSentenceId: $minedSentenceId, ')
+          ..write('position: $position, ')
+          ..write('styleId: $styleId')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $MusicTracksTable extends MusicTracks
     with TableInfo<$MusicTracksTable, MusicTrackRow> {
   @override
@@ -98713,34 +99420,35 @@ class MusicVideoPrintsCompanion extends UpdateCompanion<MusicVideoPrintRow> {
   }
 }
 
-class $MusicVideoMatchChecksTable extends MusicVideoMatchChecks
-    with TableInfo<$MusicVideoMatchChecksTable, MusicVideoMatchCheckRow> {
+class $MusicVideoMatchFilesTable extends MusicVideoMatchFiles
+    with TableInfo<$MusicVideoMatchFilesTable, MusicVideoMatchFileRow> {
   @override
   final GeneratedDatabase attachedDatabase;
   final String? _alias;
-  $MusicVideoMatchChecksTable(this.attachedDatabase, [this._alias]);
-  static const VerificationMeta _trackUidMeta = const VerificationMeta(
-    'trackUid',
-  );
+  $MusicVideoMatchFilesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
   @override
-  late final GeneratedColumn<String> trackUid = GeneratedColumn<String>(
-    'track_uid',
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
     aliasedName,
     false,
-    type: DriftSqlType.string,
-    requiredDuringInsert: true,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
   );
   @override
-  late final GeneratedColumnWithTypeConverter<StoredPath, String> videoPath =
+  late final GeneratedColumnWithTypeConverter<StoredPath, String> path =
       GeneratedColumn<String>(
-        'video_path',
+        'path',
         aliasedName,
         false,
         type: DriftSqlType.string,
         requiredDuringInsert: true,
-      ).withConverter<StoredPath>(
-        $MusicVideoMatchChecksTable.$convertervideoPath,
-      );
+        defaultConstraints: GeneratedColumn.constraintIsAlways('UNIQUE'),
+      ).withConverter<StoredPath>($MusicVideoMatchFilesTable.$converterpath);
   static const VerificationMeta _fileSizeBytesMeta = const VerificationMeta(
     'fileSizeBytes',
   );
@@ -98763,44 +99471,27 @@ class $MusicVideoMatchChecksTable extends MusicVideoMatchChecks
     type: DriftSqlType.int,
     requiredDuringInsert: true,
   );
-  static const VerificationMeta _checkedAtMeta = const VerificationMeta(
-    'checkedAt',
-  );
-  @override
-  late final GeneratedColumn<int> checkedAt = GeneratedColumn<int>(
-    'checked_at',
-    aliasedName,
-    false,
-    type: DriftSqlType.int,
-    requiredDuringInsert: true,
-  );
   @override
   List<GeneratedColumn> get $columns => [
-    trackUid,
-    videoPath,
+    id,
+    path,
     fileSizeBytes,
     fileModifiedAt,
-    checkedAt,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
   String get actualTableName => $name;
-  static const String $name = 'music_video_match_checks';
+  static const String $name = 'music_video_match_files';
   @override
   VerificationContext validateIntegrity(
-    Insertable<MusicVideoMatchCheckRow> instance, {
+    Insertable<MusicVideoMatchFileRow> instance, {
     bool isInserting = false,
   }) {
     final context = VerificationContext();
     final data = instance.toColumns(true);
-    if (data.containsKey('track_uid')) {
-      context.handle(
-        _trackUidMeta,
-        trackUid.isAcceptableOrUnknown(data['track_uid']!, _trackUidMeta),
-      );
-    } else if (isInserting) {
-      context.missing(_trackUidMeta);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
     }
     if (data.containsKey('file_size_bytes')) {
       context.handle(
@@ -98824,34 +99515,23 @@ class $MusicVideoMatchChecksTable extends MusicVideoMatchChecks
     } else if (isInserting) {
       context.missing(_fileModifiedAtMeta);
     }
-    if (data.containsKey('checked_at')) {
-      context.handle(
-        _checkedAtMeta,
-        checkedAt.isAcceptableOrUnknown(data['checked_at']!, _checkedAtMeta),
-      );
-    } else if (isInserting) {
-      context.missing(_checkedAtMeta);
-    }
     return context;
   }
 
   @override
-  Set<GeneratedColumn> get $primaryKey => {trackUid, videoPath};
+  Set<GeneratedColumn> get $primaryKey => {id};
   @override
-  MusicVideoMatchCheckRow map(
-    Map<String, dynamic> data, {
-    String? tablePrefix,
-  }) {
+  MusicVideoMatchFileRow map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
-    return MusicVideoMatchCheckRow(
-      trackUid: attachedDatabase.typeMapping.read(
-        DriftSqlType.string,
-        data['${effectivePrefix}track_uid'],
+    return MusicVideoMatchFileRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
       )!,
-      videoPath: $MusicVideoMatchChecksTable.$convertervideoPath.fromSql(
+      path: $MusicVideoMatchFilesTable.$converterpath.fromSql(
         attachedDatabase.typeMapping.read(
           DriftSqlType.string,
-          data['${effectivePrefix}video_path'],
+          data['${effectivePrefix}path'],
         )!,
       ),
       fileSizeBytes: attachedDatabase.typeMapping.read(
@@ -98862,9 +99542,290 @@ class $MusicVideoMatchChecksTable extends MusicVideoMatchChecks
         DriftSqlType.int,
         data['${effectivePrefix}file_modified_at'],
       )!,
-      checkedAt: attachedDatabase.typeMapping.read(
+    );
+  }
+
+  @override
+  $MusicVideoMatchFilesTable createAlias(String alias) {
+    return $MusicVideoMatchFilesTable(attachedDatabase, alias);
+  }
+
+  static TypeConverter<StoredPath, String> $converterpath =
+      const StoredPathConverter();
+}
+
+class MusicVideoMatchFileRow extends DataClass
+    implements Insertable<MusicVideoMatchFileRow> {
+  /// 视频版本的编号；AUTOINCREMENT，删掉的号不再发。
+  final int id;
+
+  /// 视频文件的本机路径。
+  final StoredPath path;
+
+  /// 对齐当时视频文件的大小（字节）。
+  final int fileSizeBytes;
+
+  /// 对齐当时视频文件的修改时刻（毫秒）。
+  final int fileModifiedAt;
+  const MusicVideoMatchFileRow({
+    required this.id,
+    required this.path,
+    required this.fileSizeBytes,
+    required this.fileModifiedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    {
+      map['path'] = Variable<String>(
+        $MusicVideoMatchFilesTable.$converterpath.toSql(path),
+      );
+    }
+    map['file_size_bytes'] = Variable<int>(fileSizeBytes);
+    map['file_modified_at'] = Variable<int>(fileModifiedAt);
+    return map;
+  }
+
+  MusicVideoMatchFilesCompanion toCompanion(bool nullToAbsent) {
+    return MusicVideoMatchFilesCompanion(
+      id: Value(id),
+      path: Value(path),
+      fileSizeBytes: Value(fileSizeBytes),
+      fileModifiedAt: Value(fileModifiedAt),
+    );
+  }
+
+  factory MusicVideoMatchFileRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return MusicVideoMatchFileRow(
+      id: serializer.fromJson<int>(json['id']),
+      path: serializer.fromJson<StoredPath>(json['path']),
+      fileSizeBytes: serializer.fromJson<int>(json['fileSizeBytes']),
+      fileModifiedAt: serializer.fromJson<int>(json['fileModifiedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'path': serializer.toJson<StoredPath>(path),
+      'fileSizeBytes': serializer.toJson<int>(fileSizeBytes),
+      'fileModifiedAt': serializer.toJson<int>(fileModifiedAt),
+    };
+  }
+
+  MusicVideoMatchFileRow copyWith({
+    int? id,
+    StoredPath? path,
+    int? fileSizeBytes,
+    int? fileModifiedAt,
+  }) => MusicVideoMatchFileRow(
+    id: id ?? this.id,
+    path: path ?? this.path,
+    fileSizeBytes: fileSizeBytes ?? this.fileSizeBytes,
+    fileModifiedAt: fileModifiedAt ?? this.fileModifiedAt,
+  );
+  MusicVideoMatchFileRow copyWithCompanion(MusicVideoMatchFilesCompanion data) {
+    return MusicVideoMatchFileRow(
+      id: data.id.present ? data.id.value : this.id,
+      path: data.path.present ? data.path.value : this.path,
+      fileSizeBytes: data.fileSizeBytes.present
+          ? data.fileSizeBytes.value
+          : this.fileSizeBytes,
+      fileModifiedAt: data.fileModifiedAt.present
+          ? data.fileModifiedAt.value
+          : this.fileModifiedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MusicVideoMatchFileRow(')
+          ..write('id: $id, ')
+          ..write('path: $path, ')
+          ..write('fileSizeBytes: $fileSizeBytes, ')
+          ..write('fileModifiedAt: $fileModifiedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(id, path, fileSizeBytes, fileModifiedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is MusicVideoMatchFileRow &&
+          other.id == this.id &&
+          other.path == this.path &&
+          other.fileSizeBytes == this.fileSizeBytes &&
+          other.fileModifiedAt == this.fileModifiedAt);
+}
+
+class MusicVideoMatchFilesCompanion
+    extends UpdateCompanion<MusicVideoMatchFileRow> {
+  final Value<int> id;
+  final Value<StoredPath> path;
+  final Value<int> fileSizeBytes;
+  final Value<int> fileModifiedAt;
+  const MusicVideoMatchFilesCompanion({
+    this.id = const Value.absent(),
+    this.path = const Value.absent(),
+    this.fileSizeBytes = const Value.absent(),
+    this.fileModifiedAt = const Value.absent(),
+  });
+  MusicVideoMatchFilesCompanion.insert({
+    this.id = const Value.absent(),
+    required StoredPath path,
+    required int fileSizeBytes,
+    required int fileModifiedAt,
+  }) : path = Value(path),
+       fileSizeBytes = Value(fileSizeBytes),
+       fileModifiedAt = Value(fileModifiedAt);
+  static Insertable<MusicVideoMatchFileRow> custom({
+    Expression<int>? id,
+    Expression<String>? path,
+    Expression<int>? fileSizeBytes,
+    Expression<int>? fileModifiedAt,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (path != null) 'path': path,
+      if (fileSizeBytes != null) 'file_size_bytes': fileSizeBytes,
+      if (fileModifiedAt != null) 'file_modified_at': fileModifiedAt,
+    });
+  }
+
+  MusicVideoMatchFilesCompanion copyWith({
+    Value<int>? id,
+    Value<StoredPath>? path,
+    Value<int>? fileSizeBytes,
+    Value<int>? fileModifiedAt,
+  }) {
+    return MusicVideoMatchFilesCompanion(
+      id: id ?? this.id,
+      path: path ?? this.path,
+      fileSizeBytes: fileSizeBytes ?? this.fileSizeBytes,
+      fileModifiedAt: fileModifiedAt ?? this.fileModifiedAt,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (path.present) {
+      map['path'] = Variable<String>(
+        $MusicVideoMatchFilesTable.$converterpath.toSql(path.value),
+      );
+    }
+    if (fileSizeBytes.present) {
+      map['file_size_bytes'] = Variable<int>(fileSizeBytes.value);
+    }
+    if (fileModifiedAt.present) {
+      map['file_modified_at'] = Variable<int>(fileModifiedAt.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('MusicVideoMatchFilesCompanion(')
+          ..write('id: $id, ')
+          ..write('path: $path, ')
+          ..write('fileSizeBytes: $fileSizeBytes, ')
+          ..write('fileModifiedAt: $fileModifiedAt')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $MusicVideoMatchChecksTable extends MusicVideoMatchChecks
+    with TableInfo<$MusicVideoMatchChecksTable, MusicVideoMatchCheckRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $MusicVideoMatchChecksTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _videoIdMeta = const VerificationMeta(
+    'videoId',
+  );
+  @override
+  late final GeneratedColumn<int> videoId = GeneratedColumn<int>(
+    'video_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'REFERENCES music_video_match_files (id) ON DELETE CASCADE',
+    ),
+  );
+  static const VerificationMeta _trackUidMeta = const VerificationMeta(
+    'trackUid',
+  );
+  @override
+  late final GeneratedColumn<String> trackUid = GeneratedColumn<String>(
+    'track_uid',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [videoId, trackUid];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'music_video_match_checks';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<MusicVideoMatchCheckRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('video_id')) {
+      context.handle(
+        _videoIdMeta,
+        videoId.isAcceptableOrUnknown(data['video_id']!, _videoIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_videoIdMeta);
+    }
+    if (data.containsKey('track_uid')) {
+      context.handle(
+        _trackUidMeta,
+        trackUid.isAcceptableOrUnknown(data['track_uid']!, _trackUidMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_trackUidMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {videoId, trackUid};
+  @override
+  MusicVideoMatchCheckRow map(
+    Map<String, dynamic> data, {
+    String? tablePrefix,
+  }) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return MusicVideoMatchCheckRow(
+      videoId: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
-        data['${effectivePrefix}checked_at'],
+        data['${effectivePrefix}video_id'],
+      )!,
+      trackUid: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}track_uid'],
       )!,
     );
   }
@@ -98874,55 +99835,33 @@ class $MusicVideoMatchChecksTable extends MusicVideoMatchChecks
     return $MusicVideoMatchChecksTable(attachedDatabase, alias);
   }
 
-  static TypeConverter<StoredPath, String> $convertervideoPath =
-      const StoredPathConverter();
+  @override
+  bool get withoutRowId => true;
 }
 
 class MusicVideoMatchCheckRow extends DataClass
     implements Insertable<MusicVideoMatchCheckRow> {
+  /// 对过的视频版本。排在主键前面：后台匹配按候选视频取记录，级联删除也按它找。
+  final int videoId;
+
   /// `music_tracks.track_uid`（无外键，见文件头）。
   final String trackUid;
-
-  /// 对过的视频文件本机路径。
-  final StoredPath videoPath;
-
-  /// 对齐当时视频文件的大小（字节）：文件换了就要重对。
-  final int fileSizeBytes;
-
-  /// 对齐当时视频文件的修改时刻（毫秒）。
-  final int fileModifiedAt;
-
-  /// 对齐时刻（毫秒）。
-  final int checkedAt;
   const MusicVideoMatchCheckRow({
+    required this.videoId,
     required this.trackUid,
-    required this.videoPath,
-    required this.fileSizeBytes,
-    required this.fileModifiedAt,
-    required this.checkedAt,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
+    map['video_id'] = Variable<int>(videoId);
     map['track_uid'] = Variable<String>(trackUid);
-    {
-      map['video_path'] = Variable<String>(
-        $MusicVideoMatchChecksTable.$convertervideoPath.toSql(videoPath),
-      );
-    }
-    map['file_size_bytes'] = Variable<int>(fileSizeBytes);
-    map['file_modified_at'] = Variable<int>(fileModifiedAt);
-    map['checked_at'] = Variable<int>(checkedAt);
     return map;
   }
 
   MusicVideoMatchChecksCompanion toCompanion(bool nullToAbsent) {
     return MusicVideoMatchChecksCompanion(
+      videoId: Value(videoId),
       trackUid: Value(trackUid),
-      videoPath: Value(videoPath),
-      fileSizeBytes: Value(fileSizeBytes),
-      fileModifiedAt: Value(fileModifiedAt),
-      checkedAt: Value(checkedAt),
     );
   }
 
@@ -98932,171 +99871,93 @@ class MusicVideoMatchCheckRow extends DataClass
   }) {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return MusicVideoMatchCheckRow(
+      videoId: serializer.fromJson<int>(json['videoId']),
       trackUid: serializer.fromJson<String>(json['trackUid']),
-      videoPath: serializer.fromJson<StoredPath>(json['videoPath']),
-      fileSizeBytes: serializer.fromJson<int>(json['fileSizeBytes']),
-      fileModifiedAt: serializer.fromJson<int>(json['fileModifiedAt']),
-      checkedAt: serializer.fromJson<int>(json['checkedAt']),
     );
   }
   @override
   Map<String, dynamic> toJson({ValueSerializer? serializer}) {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return <String, dynamic>{
+      'videoId': serializer.toJson<int>(videoId),
       'trackUid': serializer.toJson<String>(trackUid),
-      'videoPath': serializer.toJson<StoredPath>(videoPath),
-      'fileSizeBytes': serializer.toJson<int>(fileSizeBytes),
-      'fileModifiedAt': serializer.toJson<int>(fileModifiedAt),
-      'checkedAt': serializer.toJson<int>(checkedAt),
     };
   }
 
-  MusicVideoMatchCheckRow copyWith({
-    String? trackUid,
-    StoredPath? videoPath,
-    int? fileSizeBytes,
-    int? fileModifiedAt,
-    int? checkedAt,
-  }) => MusicVideoMatchCheckRow(
-    trackUid: trackUid ?? this.trackUid,
-    videoPath: videoPath ?? this.videoPath,
-    fileSizeBytes: fileSizeBytes ?? this.fileSizeBytes,
-    fileModifiedAt: fileModifiedAt ?? this.fileModifiedAt,
-    checkedAt: checkedAt ?? this.checkedAt,
-  );
+  MusicVideoMatchCheckRow copyWith({int? videoId, String? trackUid}) =>
+      MusicVideoMatchCheckRow(
+        videoId: videoId ?? this.videoId,
+        trackUid: trackUid ?? this.trackUid,
+      );
   MusicVideoMatchCheckRow copyWithCompanion(
     MusicVideoMatchChecksCompanion data,
   ) {
     return MusicVideoMatchCheckRow(
+      videoId: data.videoId.present ? data.videoId.value : this.videoId,
       trackUid: data.trackUid.present ? data.trackUid.value : this.trackUid,
-      videoPath: data.videoPath.present ? data.videoPath.value : this.videoPath,
-      fileSizeBytes: data.fileSizeBytes.present
-          ? data.fileSizeBytes.value
-          : this.fileSizeBytes,
-      fileModifiedAt: data.fileModifiedAt.present
-          ? data.fileModifiedAt.value
-          : this.fileModifiedAt,
-      checkedAt: data.checkedAt.present ? data.checkedAt.value : this.checkedAt,
     );
   }
 
   @override
   String toString() {
     return (StringBuffer('MusicVideoMatchCheckRow(')
-          ..write('trackUid: $trackUid, ')
-          ..write('videoPath: $videoPath, ')
-          ..write('fileSizeBytes: $fileSizeBytes, ')
-          ..write('fileModifiedAt: $fileModifiedAt, ')
-          ..write('checkedAt: $checkedAt')
+          ..write('videoId: $videoId, ')
+          ..write('trackUid: $trackUid')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(
-    trackUid,
-    videoPath,
-    fileSizeBytes,
-    fileModifiedAt,
-    checkedAt,
-  );
+  int get hashCode => Object.hash(videoId, trackUid);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is MusicVideoMatchCheckRow &&
-          other.trackUid == this.trackUid &&
-          other.videoPath == this.videoPath &&
-          other.fileSizeBytes == this.fileSizeBytes &&
-          other.fileModifiedAt == this.fileModifiedAt &&
-          other.checkedAt == this.checkedAt);
+          other.videoId == this.videoId &&
+          other.trackUid == this.trackUid);
 }
 
 class MusicVideoMatchChecksCompanion
     extends UpdateCompanion<MusicVideoMatchCheckRow> {
+  final Value<int> videoId;
   final Value<String> trackUid;
-  final Value<StoredPath> videoPath;
-  final Value<int> fileSizeBytes;
-  final Value<int> fileModifiedAt;
-  final Value<int> checkedAt;
-  final Value<int> rowid;
   const MusicVideoMatchChecksCompanion({
+    this.videoId = const Value.absent(),
     this.trackUid = const Value.absent(),
-    this.videoPath = const Value.absent(),
-    this.fileSizeBytes = const Value.absent(),
-    this.fileModifiedAt = const Value.absent(),
-    this.checkedAt = const Value.absent(),
-    this.rowid = const Value.absent(),
   });
   MusicVideoMatchChecksCompanion.insert({
+    required int videoId,
     required String trackUid,
-    required StoredPath videoPath,
-    required int fileSizeBytes,
-    required int fileModifiedAt,
-    required int checkedAt,
-    this.rowid = const Value.absent(),
-  }) : trackUid = Value(trackUid),
-       videoPath = Value(videoPath),
-       fileSizeBytes = Value(fileSizeBytes),
-       fileModifiedAt = Value(fileModifiedAt),
-       checkedAt = Value(checkedAt);
+  }) : videoId = Value(videoId),
+       trackUid = Value(trackUid);
   static Insertable<MusicVideoMatchCheckRow> custom({
+    Expression<int>? videoId,
     Expression<String>? trackUid,
-    Expression<String>? videoPath,
-    Expression<int>? fileSizeBytes,
-    Expression<int>? fileModifiedAt,
-    Expression<int>? checkedAt,
-    Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
+      if (videoId != null) 'video_id': videoId,
       if (trackUid != null) 'track_uid': trackUid,
-      if (videoPath != null) 'video_path': videoPath,
-      if (fileSizeBytes != null) 'file_size_bytes': fileSizeBytes,
-      if (fileModifiedAt != null) 'file_modified_at': fileModifiedAt,
-      if (checkedAt != null) 'checked_at': checkedAt,
-      if (rowid != null) 'rowid': rowid,
     });
   }
 
   MusicVideoMatchChecksCompanion copyWith({
+    Value<int>? videoId,
     Value<String>? trackUid,
-    Value<StoredPath>? videoPath,
-    Value<int>? fileSizeBytes,
-    Value<int>? fileModifiedAt,
-    Value<int>? checkedAt,
-    Value<int>? rowid,
   }) {
     return MusicVideoMatchChecksCompanion(
+      videoId: videoId ?? this.videoId,
       trackUid: trackUid ?? this.trackUid,
-      videoPath: videoPath ?? this.videoPath,
-      fileSizeBytes: fileSizeBytes ?? this.fileSizeBytes,
-      fileModifiedAt: fileModifiedAt ?? this.fileModifiedAt,
-      checkedAt: checkedAt ?? this.checkedAt,
-      rowid: rowid ?? this.rowid,
     );
   }
 
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
+    if (videoId.present) {
+      map['video_id'] = Variable<int>(videoId.value);
+    }
     if (trackUid.present) {
       map['track_uid'] = Variable<String>(trackUid.value);
-    }
-    if (videoPath.present) {
-      map['video_path'] = Variable<String>(
-        $MusicVideoMatchChecksTable.$convertervideoPath.toSql(videoPath.value),
-      );
-    }
-    if (fileSizeBytes.present) {
-      map['file_size_bytes'] = Variable<int>(fileSizeBytes.value);
-    }
-    if (fileModifiedAt.present) {
-      map['file_modified_at'] = Variable<int>(fileModifiedAt.value);
-    }
-    if (checkedAt.present) {
-      map['checked_at'] = Variable<int>(checkedAt.value);
-    }
-    if (rowid.present) {
-      map['rowid'] = Variable<int>(rowid.value);
     }
     return map;
   }
@@ -99104,12 +99965,8 @@ class MusicVideoMatchChecksCompanion
   @override
   String toString() {
     return (StringBuffer('MusicVideoMatchChecksCompanion(')
-          ..write('trackUid: $trackUid, ')
-          ..write('videoPath: $videoPath, ')
-          ..write('fileSizeBytes: $fileSizeBytes, ')
-          ..write('fileModifiedAt: $fileModifiedAt, ')
-          ..write('checkedAt: $checkedAt, ')
-          ..write('rowid: $rowid')
+          ..write('videoId: $videoId, ')
+          ..write('trackUid: $trackUid')
           ..write(')'))
         .toString();
   }
@@ -103904,10 +104761,6 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
     'idx_audio_cues_book_chapter_sentence',
     'CREATE INDEX idx_audio_cues_book_chapter_sentence ON audio_cues (book_key, chapter_href, sentence_index)',
   );
-  late final Index idxAudioCuesBookKey = Index(
-    'idx_audio_cues_book_key',
-    'CREATE INDEX idx_audio_cues_book_key ON audio_cues (book_key)',
-  );
   late final Index idxSrtBooksAudiobookId = Index(
     'idx_srt_books_audiobook_id',
     'CREATE INDEX idx_srt_books_audiobook_id ON srt_books (audiobook_id)',
@@ -103971,6 +104824,10 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
   late final Index idxLookupMiningCountersBookTitle = Index(
     'idx_lookup_mining_counters_book_title',
     'CREATE INDEX idx_lookup_mining_counters_book_title ON lookup_mining_counters (book_key, title)',
+  );
+  late final Index idxMediaCollectionItemsEntry = Index(
+    'idx_media_collection_items_entry',
+    'CREATE INDEX idx_media_collection_items_entry ON media_collection_items (entry_key, media_type)',
   );
   late final Index idxVideoMetadataEpisodesBook = Index(
     'idx_video_metadata_episodes_book',
@@ -104096,6 +104953,13 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
     'idx_ai_agent_actions_session',
     'CREATE INDEX idx_ai_agent_actions_session ON ai_agent_actions (session_id, created_at)',
   );
+  late final $MinedGlossariesTable minedGlossaries = $MinedGlossariesTable(
+    this,
+  );
+  late final $MinedGlossaryStylesTable minedGlossaryStyles =
+      $MinedGlossaryStylesTable(this);
+  late final $MinedGlossaryStyleRefsTable minedGlossaryStyleRefs =
+      $MinedGlossaryStyleRefsTable(this);
   late final $MusicTracksTable musicTracks = $MusicTracksTable(this);
   late final $MusicTrackUidAliasesTable musicTrackUidAliases =
       $MusicTrackUidAliasesTable(this);
@@ -104133,6 +104997,8 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
   late final $MusicVideoPrintsTable musicVideoPrints = $MusicVideoPrintsTable(
     this,
   );
+  late final $MusicVideoMatchFilesTable musicVideoMatchFiles =
+      $MusicVideoMatchFilesTable(this);
   late final $MusicVideoMatchChecksTable musicVideoMatchChecks =
       $MusicVideoMatchChecksTable(this);
   late final $MediaLinkAiVerdictsTable mediaLinkAiVerdicts =
@@ -104149,6 +105015,10 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
       $PersonIdentityBridgesTable(this);
   late final $AdaptationProgressAnchorsTable adaptationProgressAnchors =
       $AdaptationProgressAnchorsTable(this);
+  late final Index idxMinedGlossaryStyleRefsStyle = Index(
+    'idx_mined_glossary_style_refs_style',
+    'CREATE INDEX idx_mined_glossary_style_refs_style ON mined_glossary_style_refs (style_id)',
+  );
   late final Index idxMusicTracksAlbum = Index(
     'idx_music_tracks_album',
     'CREATE INDEX idx_music_tracks_album ON music_tracks (album_uid, disc_no, track_no)',
@@ -104339,7 +105209,6 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
     idxAudiobooksAudiobookId,
     idxAudiobooksBookKey,
     idxAudioCuesBookChapterSentence,
-    idxAudioCuesBookKey,
     idxSrtBooksAudiobookId,
     idxSrtBooksBookKey,
     idxBookmarksBookUidCreated,
@@ -104356,6 +105225,7 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
     idxVideoBooksVideoPath,
     idxFavoriteWordsSourceType,
     idxLookupMiningCountersBookTitle,
+    idxMediaCollectionItemsEntry,
     idxVideoMetadataEpisodesBook,
     idxVideoMetadataIdentityExternal,
     idxVideoScrapeRunsSourceStarted,
@@ -104387,6 +105257,9 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
     idxAiAgentSessionsUpdated,
     idxAiAgentActionsCreated,
     idxAiAgentActionsSession,
+    minedGlossaries,
+    minedGlossaryStyles,
+    minedGlossaryStyleRefs,
     musicTracks,
     musicTrackUidAliases,
     musicAlbums,
@@ -104407,6 +105280,7 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
     videoThemeSongSpans,
     videoContentFingerprints,
     musicVideoPrints,
+    musicVideoMatchFiles,
     musicVideoMatchChecks,
     mediaLinkAiVerdicts,
     musicScrapeMeta,
@@ -104415,6 +105289,7 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
     gameVoiceCasts,
     personIdentityBridges,
     adaptationProgressAnchors,
+    idxMinedGlossaryStyleRefsStyle,
     idxMusicTracksAlbum,
     idxMusicTracksPath,
     idxMusicTracksPathKey,
@@ -104968,10 +105843,35 @@ abstract class _$FushiDatabase extends GeneratedDatabase {
     ),
     WritePropagation(
       on: TableUpdateQuery.onTableName(
+        'mined_sentences',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [TableUpdate('mined_glossaries', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'mined_glossaries',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [
+        TableUpdate('mined_glossary_style_refs', kind: UpdateKind.delete),
+      ],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
         'music_playlists',
         limitUpdateKind: UpdateKind.delete,
       ),
       result: [TableUpdate('music_playlist_entries', kind: UpdateKind.delete)],
+    ),
+    WritePropagation(
+      on: TableUpdateQuery.onTableName(
+        'music_video_match_files',
+        limitUpdateKind: UpdateKind.delete,
+      ),
+      result: [
+        TableUpdate('music_video_match_checks', kind: UpdateKind.delete),
+      ],
     ),
   ]);
 }
@@ -123299,7 +124199,6 @@ typedef $$MinedSentencesTableCreateCompanionBuilder =
       Value<int> id,
       Value<String> expression,
       Value<String> reading,
-      Value<String> glossary,
       Value<String> sentence,
       required String source,
       Value<String?> documentTitle,
@@ -123321,7 +124220,6 @@ typedef $$MinedSentencesTableUpdateCompanionBuilder =
       Value<int> id,
       Value<String> expression,
       Value<String> reading,
-      Value<String> glossary,
       Value<String> sentence,
       Value<String> source,
       Value<String?> documentTitle,
@@ -123338,6 +124236,41 @@ typedef $$MinedSentencesTableUpdateCompanionBuilder =
       Value<String> dateKey,
       Value<int> createdAt,
     });
+
+final class $$MinedSentencesTableReferences
+    extends
+        BaseReferences<
+          _$FushiDatabase,
+          $MinedSentencesTable,
+          MinedSentenceRow
+        > {
+  $$MinedSentencesTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static MultiTypedResultKey<$MinedGlossariesTable, List<MinedGlossaryRow>>
+  _minedGlossariesRefsTable(_$FushiDatabase db) =>
+      MultiTypedResultKey.fromTable(
+        db.minedGlossaries,
+        aliasName: 'mined_sentences__id__mined_glossaries__mined_sentence_id',
+      );
+
+  $$MinedGlossariesTableProcessedTableManager get minedGlossariesRefs {
+    final manager = $$MinedGlossariesTableTableManager(
+      $_db,
+      $_db.minedGlossaries,
+    ).filter((f) => f.minedSentenceId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _minedGlossariesRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+}
 
 class $$MinedSentencesTableFilterComposer
     extends Composer<_$FushiDatabase, $MinedSentencesTable> {
@@ -123360,11 +124293,6 @@ class $$MinedSentencesTableFilterComposer
 
   ColumnFilters<String> get reading => $composableBuilder(
     column: $table.reading,
-    builder: (column) => ColumnFilters(column),
-  );
-
-  ColumnFilters<String> get glossary => $composableBuilder(
-    column: $table.glossary,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -123442,6 +124370,31 @@ class $$MinedSentencesTableFilterComposer
     column: $table.createdAt,
     builder: (column) => ColumnFilters(column),
   );
+
+  Expression<bool> minedGlossariesRefs(
+    Expression<bool> Function($$MinedGlossariesTableFilterComposer f) f,
+  ) {
+    final $$MinedGlossariesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.minedGlossaries,
+      getReferencedColumn: (t) => t.minedSentenceId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$MinedGlossariesTableFilterComposer(
+            $db: $db,
+            $table: $db.minedGlossaries,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $$MinedSentencesTableOrderingComposer
@@ -123465,11 +124418,6 @@ class $$MinedSentencesTableOrderingComposer
 
   ColumnOrderings<String> get reading => $composableBuilder(
     column: $table.reading,
-    builder: (column) => ColumnOrderings(column),
-  );
-
-  ColumnOrderings<String> get glossary => $composableBuilder(
-    column: $table.glossary,
     builder: (column) => ColumnOrderings(column),
   );
 
@@ -123569,9 +124517,6 @@ class $$MinedSentencesTableAnnotationComposer
   GeneratedColumn<String> get reading =>
       $composableBuilder(column: $table.reading, builder: (column) => column);
 
-  GeneratedColumn<String> get glossary =>
-      $composableBuilder(column: $table.glossary, builder: (column) => column);
-
   GeneratedColumn<String> get sentence =>
       $composableBuilder(column: $table.sentence, builder: (column) => column);
 
@@ -123632,6 +124577,31 @@ class $$MinedSentencesTableAnnotationComposer
 
   GeneratedColumn<int> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  Expression<T> minedGlossariesRefs<T extends Object>(
+    Expression<T> Function($$MinedGlossariesTableAnnotationComposer a) f,
+  ) {
+    final $$MinedGlossariesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.id,
+      referencedTable: $db.minedGlossaries,
+      getReferencedColumn: (t) => t.minedSentenceId,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$MinedGlossariesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.minedGlossaries,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return f(composer);
+  }
 }
 
 class $$MinedSentencesTableTableManager
@@ -123645,16 +124615,9 @@ class $$MinedSentencesTableTableManager
           $$MinedSentencesTableAnnotationComposer,
           $$MinedSentencesTableCreateCompanionBuilder,
           $$MinedSentencesTableUpdateCompanionBuilder,
-          (
-            MinedSentenceRow,
-            BaseReferences<
-              _$FushiDatabase,
-              $MinedSentencesTable,
-              MinedSentenceRow
-            >,
-          ),
+          (MinedSentenceRow, $$MinedSentencesTableReferences),
           MinedSentenceRow,
-          PrefetchHooks Function()
+          PrefetchHooks Function({bool minedGlossariesRefs})
         > {
   $$MinedSentencesTableTableManager(
     _$FushiDatabase db,
@@ -123674,7 +124637,6 @@ class $$MinedSentencesTableTableManager
                 Value<int> id = const Value.absent(),
                 Value<String> expression = const Value.absent(),
                 Value<String> reading = const Value.absent(),
-                Value<String> glossary = const Value.absent(),
                 Value<String> sentence = const Value.absent(),
                 Value<String> source = const Value.absent(),
                 Value<String?> documentTitle = const Value.absent(),
@@ -123694,7 +124656,6 @@ class $$MinedSentencesTableTableManager
                 id: id,
                 expression: expression,
                 reading: reading,
-                glossary: glossary,
                 sentence: sentence,
                 source: source,
                 documentTitle: documentTitle,
@@ -123716,7 +124677,6 @@ class $$MinedSentencesTableTableManager
                 Value<int> id = const Value.absent(),
                 Value<String> expression = const Value.absent(),
                 Value<String> reading = const Value.absent(),
-                Value<String> glossary = const Value.absent(),
                 Value<String> sentence = const Value.absent(),
                 required String source,
                 Value<String?> documentTitle = const Value.absent(),
@@ -123736,7 +124696,6 @@ class $$MinedSentencesTableTableManager
                 id: id,
                 expression: expression,
                 reading: reading,
-                glossary: glossary,
                 sentence: sentence,
                 source: source,
                 documentTitle: documentTitle,
@@ -123754,9 +124713,47 @@ class $$MinedSentencesTableTableManager
                 createdAt: createdAt,
               ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map(
+                (e) => (
+                  e.readTable(table),
+                  $$MinedSentencesTableReferences(db, table, e),
+                ),
+              )
               .toList(),
-          prefetchHooksCallback: null,
+          prefetchHooksCallback: ({minedGlossariesRefs = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [
+                if (minedGlossariesRefs) db.minedGlossaries,
+              ],
+              addJoins: null,
+              getPrefetchedDataCallback: (items) async {
+                return [
+                  if (minedGlossariesRefs)
+                    await $_getPrefetchedData<
+                      MinedSentenceRow,
+                      $MinedSentencesTable,
+                      MinedGlossaryRow
+                    >(
+                      currentTable: table,
+                      referencedTable: $$MinedSentencesTableReferences
+                          ._minedGlossariesRefsTable(db),
+                      managerFromTypedResult: (p0) =>
+                          $$MinedSentencesTableReferences(
+                            db,
+                            table,
+                            p0,
+                          ).minedGlossariesRefs,
+                      referencedItemsForCurrentItem: (item, referencedItems) =>
+                          referencedItems.where(
+                            (e) => e.minedSentenceId == item.id,
+                          ),
+                      typedResults: items,
+                    ),
+                ];
+              },
+            );
+          },
         ),
       );
 }
@@ -123771,12 +124768,9 @@ typedef $$MinedSentencesTableProcessedTableManager =
       $$MinedSentencesTableAnnotationComposer,
       $$MinedSentencesTableCreateCompanionBuilder,
       $$MinedSentencesTableUpdateCompanionBuilder,
-      (
-        MinedSentenceRow,
-        BaseReferences<_$FushiDatabase, $MinedSentencesTable, MinedSentenceRow>,
-      ),
+      (MinedSentenceRow, $$MinedSentencesTableReferences),
       MinedSentenceRow,
-      PrefetchHooks Function()
+      PrefetchHooks Function({bool minedGlossariesRefs})
     >;
 typedef $$MusicAutoSourceDismissalsTableCreateCompanionBuilder =
     MusicAutoSourceDismissalsCompanion Function({
@@ -161499,6 +162493,848 @@ typedef $$ProgressOnlyMangaChaptersTableProcessedTableManager =
       ProgressOnlyMangaChapterRow,
       PrefetchHooks Function()
     >;
+typedef $$MinedGlossariesTableCreateCompanionBuilder =
+    MinedGlossariesCompanion Function({
+      Value<int> minedSentenceId,
+      required String markup,
+    });
+typedef $$MinedGlossariesTableUpdateCompanionBuilder =
+    MinedGlossariesCompanion Function({
+      Value<int> minedSentenceId,
+      Value<String> markup,
+    });
+
+final class $$MinedGlossariesTableReferences
+    extends
+        BaseReferences<
+          _$FushiDatabase,
+          $MinedGlossariesTable,
+          MinedGlossaryRow
+        > {
+  $$MinedGlossariesTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $MinedSentencesTable _minedSentenceIdTable(_$FushiDatabase db) => db
+      .minedSentences
+      .createAlias('mined_glossaries__mined_sentence_id__mined_sentences__id');
+
+  $$MinedSentencesTableProcessedTableManager get minedSentenceId {
+    final $_column = $_itemColumn<int>('mined_sentence_id')!;
+
+    final manager = $$MinedSentencesTableTableManager(
+      $_db,
+      $_db.minedSentences,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_minedSentenceIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$MinedGlossariesTableFilterComposer
+    extends Composer<_$FushiDatabase, $MinedGlossariesTable> {
+  $$MinedGlossariesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get markup => $composableBuilder(
+    column: $table.markup,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$MinedSentencesTableFilterComposer get minedSentenceId {
+    final $$MinedSentencesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.minedSentenceId,
+      referencedTable: $db.minedSentences,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$MinedSentencesTableFilterComposer(
+            $db: $db,
+            $table: $db.minedSentences,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$MinedGlossariesTableOrderingComposer
+    extends Composer<_$FushiDatabase, $MinedGlossariesTable> {
+  $$MinedGlossariesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get markup => $composableBuilder(
+    column: $table.markup,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$MinedSentencesTableOrderingComposer get minedSentenceId {
+    final $$MinedSentencesTableOrderingComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.minedSentenceId,
+      referencedTable: $db.minedSentences,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$MinedSentencesTableOrderingComposer(
+            $db: $db,
+            $table: $db.minedSentences,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$MinedGlossariesTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $MinedGlossariesTable> {
+  $$MinedGlossariesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get markup =>
+      $composableBuilder(column: $table.markup, builder: (column) => column);
+
+  $$MinedSentencesTableAnnotationComposer get minedSentenceId {
+    final $$MinedSentencesTableAnnotationComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.minedSentenceId,
+      referencedTable: $db.minedSentences,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$MinedSentencesTableAnnotationComposer(
+            $db: $db,
+            $table: $db.minedSentences,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$MinedGlossariesTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $MinedGlossariesTable,
+          MinedGlossaryRow,
+          $$MinedGlossariesTableFilterComposer,
+          $$MinedGlossariesTableOrderingComposer,
+          $$MinedGlossariesTableAnnotationComposer,
+          $$MinedGlossariesTableCreateCompanionBuilder,
+          $$MinedGlossariesTableUpdateCompanionBuilder,
+          (MinedGlossaryRow, $$MinedGlossariesTableReferences),
+          MinedGlossaryRow,
+          PrefetchHooks Function({bool minedSentenceId})
+        > {
+  $$MinedGlossariesTableTableManager(
+    _$FushiDatabase db,
+    $MinedGlossariesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$MinedGlossariesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$MinedGlossariesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$MinedGlossariesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> minedSentenceId = const Value.absent(),
+                Value<String> markup = const Value.absent(),
+              }) => MinedGlossariesCompanion(
+                minedSentenceId: minedSentenceId,
+                markup: markup,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> minedSentenceId = const Value.absent(),
+                required String markup,
+              }) => MinedGlossariesCompanion.insert(
+                minedSentenceId: minedSentenceId,
+                markup: markup,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable(table),
+                  $$MinedGlossariesTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({minedSentenceId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (minedSentenceId) {
+                      state =
+                          state.withJoin(
+                                currentTable: table,
+                                currentColumn: table.minedSentenceId,
+                                referencedTable:
+                                    $$MinedGlossariesTableReferences
+                                        ._minedSentenceIdTable(db),
+                                referencedColumn:
+                                    $$MinedGlossariesTableReferences
+                                        ._minedSentenceIdTable(db)
+                                        .id,
+                              )
+                              as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$MinedGlossariesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $MinedGlossariesTable,
+      MinedGlossaryRow,
+      $$MinedGlossariesTableFilterComposer,
+      $$MinedGlossariesTableOrderingComposer,
+      $$MinedGlossariesTableAnnotationComposer,
+      $$MinedGlossariesTableCreateCompanionBuilder,
+      $$MinedGlossariesTableUpdateCompanionBuilder,
+      (MinedGlossaryRow, $$MinedGlossariesTableReferences),
+      MinedGlossaryRow,
+      PrefetchHooks Function({bool minedSentenceId})
+    >;
+typedef $$MinedGlossaryStylesTableCreateCompanionBuilder =
+    MinedGlossaryStylesCompanion Function({
+      Value<int> id,
+      required String contentHash,
+      required String css,
+    });
+typedef $$MinedGlossaryStylesTableUpdateCompanionBuilder =
+    MinedGlossaryStylesCompanion Function({
+      Value<int> id,
+      Value<String> contentHash,
+      Value<String> css,
+    });
+
+final class $$MinedGlossaryStylesTableReferences
+    extends
+        BaseReferences<
+          _$FushiDatabase,
+          $MinedGlossaryStylesTable,
+          MinedGlossaryStyleRow
+        > {
+  $$MinedGlossaryStylesTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static MultiTypedResultKey<
+    $MinedGlossaryStyleRefsTable,
+    List<MinedGlossaryStyleRefRow>
+  >
+  _minedGlossaryStyleRefsRefsTable(_$FushiDatabase db) =>
+      MultiTypedResultKey.fromTable(
+        db.minedGlossaryStyleRefs,
+        aliasName:
+            'mined_glossary_styles__id__mined_glossary_style_refs__style_id',
+      );
+
+  $$MinedGlossaryStyleRefsTableProcessedTableManager
+  get minedGlossaryStyleRefsRefs {
+    final manager = $$MinedGlossaryStyleRefsTableTableManager(
+      $_db,
+      $_db.minedGlossaryStyleRefs,
+    ).filter((f) => f.styleId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _minedGlossaryStyleRefsRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+}
+
+class $$MinedGlossaryStylesTableFilterComposer
+    extends Composer<_$FushiDatabase, $MinedGlossaryStylesTable> {
+  $$MinedGlossaryStylesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get contentHash => $composableBuilder(
+    column: $table.contentHash,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get css => $composableBuilder(
+    column: $table.css,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  Expression<bool> minedGlossaryStyleRefsRefs(
+    Expression<bool> Function($$MinedGlossaryStyleRefsTableFilterComposer f) f,
+  ) {
+    final $$MinedGlossaryStyleRefsTableFilterComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.id,
+          referencedTable: $db.minedGlossaryStyleRefs,
+          getReferencedColumn: (t) => t.styleId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$MinedGlossaryStyleRefsTableFilterComposer(
+                $db: $db,
+                $table: $db.minedGlossaryStyleRefs,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
+}
+
+class $$MinedGlossaryStylesTableOrderingComposer
+    extends Composer<_$FushiDatabase, $MinedGlossaryStylesTable> {
+  $$MinedGlossaryStylesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get contentHash => $composableBuilder(
+    column: $table.contentHash,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get css => $composableBuilder(
+    column: $table.css,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$MinedGlossaryStylesTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $MinedGlossaryStylesTable> {
+  $$MinedGlossaryStylesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get contentHash => $composableBuilder(
+    column: $table.contentHash,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get css =>
+      $composableBuilder(column: $table.css, builder: (column) => column);
+
+  Expression<T> minedGlossaryStyleRefsRefs<T extends Object>(
+    Expression<T> Function($$MinedGlossaryStyleRefsTableAnnotationComposer a) f,
+  ) {
+    final $$MinedGlossaryStyleRefsTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.id,
+          referencedTable: $db.minedGlossaryStyleRefs,
+          getReferencedColumn: (t) => t.styleId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$MinedGlossaryStyleRefsTableAnnotationComposer(
+                $db: $db,
+                $table: $db.minedGlossaryStyleRefs,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
+}
+
+class $$MinedGlossaryStylesTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $MinedGlossaryStylesTable,
+          MinedGlossaryStyleRow,
+          $$MinedGlossaryStylesTableFilterComposer,
+          $$MinedGlossaryStylesTableOrderingComposer,
+          $$MinedGlossaryStylesTableAnnotationComposer,
+          $$MinedGlossaryStylesTableCreateCompanionBuilder,
+          $$MinedGlossaryStylesTableUpdateCompanionBuilder,
+          (MinedGlossaryStyleRow, $$MinedGlossaryStylesTableReferences),
+          MinedGlossaryStyleRow,
+          PrefetchHooks Function({bool minedGlossaryStyleRefsRefs})
+        > {
+  $$MinedGlossaryStylesTableTableManager(
+    _$FushiDatabase db,
+    $MinedGlossaryStylesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$MinedGlossaryStylesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$MinedGlossaryStylesTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$MinedGlossaryStylesTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<String> contentHash = const Value.absent(),
+                Value<String> css = const Value.absent(),
+              }) => MinedGlossaryStylesCompanion(
+                id: id,
+                contentHash: contentHash,
+                css: css,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required String contentHash,
+                required String css,
+              }) => MinedGlossaryStylesCompanion.insert(
+                id: id,
+                contentHash: contentHash,
+                css: css,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable(table),
+                  $$MinedGlossaryStylesTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({minedGlossaryStyleRefsRefs = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [
+                if (minedGlossaryStyleRefsRefs) db.minedGlossaryStyleRefs,
+              ],
+              addJoins: null,
+              getPrefetchedDataCallback: (items) async {
+                return [
+                  if (minedGlossaryStyleRefsRefs)
+                    await $_getPrefetchedData<
+                      MinedGlossaryStyleRow,
+                      $MinedGlossaryStylesTable,
+                      MinedGlossaryStyleRefRow
+                    >(
+                      currentTable: table,
+                      referencedTable: $$MinedGlossaryStylesTableReferences
+                          ._minedGlossaryStyleRefsRefsTable(db),
+                      managerFromTypedResult: (p0) =>
+                          $$MinedGlossaryStylesTableReferences(
+                            db,
+                            table,
+                            p0,
+                          ).minedGlossaryStyleRefsRefs,
+                      referencedItemsForCurrentItem: (item, referencedItems) =>
+                          referencedItems.where((e) => e.styleId == item.id),
+                      typedResults: items,
+                    ),
+                ];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$MinedGlossaryStylesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $MinedGlossaryStylesTable,
+      MinedGlossaryStyleRow,
+      $$MinedGlossaryStylesTableFilterComposer,
+      $$MinedGlossaryStylesTableOrderingComposer,
+      $$MinedGlossaryStylesTableAnnotationComposer,
+      $$MinedGlossaryStylesTableCreateCompanionBuilder,
+      $$MinedGlossaryStylesTableUpdateCompanionBuilder,
+      (MinedGlossaryStyleRow, $$MinedGlossaryStylesTableReferences),
+      MinedGlossaryStyleRow,
+      PrefetchHooks Function({bool minedGlossaryStyleRefsRefs})
+    >;
+typedef $$MinedGlossaryStyleRefsTableCreateCompanionBuilder =
+    MinedGlossaryStyleRefsCompanion Function({
+      required int minedSentenceId,
+      required int position,
+      required int styleId,
+    });
+typedef $$MinedGlossaryStyleRefsTableUpdateCompanionBuilder =
+    MinedGlossaryStyleRefsCompanion Function({
+      Value<int> minedSentenceId,
+      Value<int> position,
+      Value<int> styleId,
+    });
+
+final class $$MinedGlossaryStyleRefsTableReferences
+    extends
+        BaseReferences<
+          _$FushiDatabase,
+          $MinedGlossaryStyleRefsTable,
+          MinedGlossaryStyleRefRow
+        > {
+  $$MinedGlossaryStyleRefsTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $MinedGlossaryStylesTable _styleIdTable(_$FushiDatabase db) =>
+      db.minedGlossaryStyles.createAlias(
+        'mined_glossary_style_refs__style_id__mined_glossary_styles__id',
+      );
+
+  $$MinedGlossaryStylesTableProcessedTableManager get styleId {
+    final $_column = $_itemColumn<int>('style_id')!;
+
+    final manager = $$MinedGlossaryStylesTableTableManager(
+      $_db,
+      $_db.minedGlossaryStyles,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_styleIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
+
+class $$MinedGlossaryStyleRefsTableFilterComposer
+    extends Composer<_$FushiDatabase, $MinedGlossaryStyleRefsTable> {
+  $$MinedGlossaryStyleRefsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get position => $composableBuilder(
+    column: $table.position,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  $$MinedGlossaryStylesTableFilterComposer get styleId {
+    final $$MinedGlossaryStylesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.styleId,
+      referencedTable: $db.minedGlossaryStyles,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$MinedGlossaryStylesTableFilterComposer(
+            $db: $db,
+            $table: $db.minedGlossaryStyles,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
+}
+
+class $$MinedGlossaryStyleRefsTableOrderingComposer
+    extends Composer<_$FushiDatabase, $MinedGlossaryStyleRefsTable> {
+  $$MinedGlossaryStyleRefsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get position => $composableBuilder(
+    column: $table.position,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  $$MinedGlossaryStylesTableOrderingComposer get styleId {
+    final $$MinedGlossaryStylesTableOrderingComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.styleId,
+          referencedTable: $db.minedGlossaryStyles,
+          getReferencedColumn: (t) => t.id,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$MinedGlossaryStylesTableOrderingComposer(
+                $db: $db,
+                $table: $db.minedGlossaryStyles,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return composer;
+  }
+}
+
+class $$MinedGlossaryStyleRefsTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $MinedGlossaryStyleRefsTable> {
+  $$MinedGlossaryStyleRefsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get position =>
+      $composableBuilder(column: $table.position, builder: (column) => column);
+
+  $$MinedGlossaryStylesTableAnnotationComposer get styleId {
+    final $$MinedGlossaryStylesTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.styleId,
+          referencedTable: $db.minedGlossaryStyles,
+          getReferencedColumn: (t) => t.id,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$MinedGlossaryStylesTableAnnotationComposer(
+                $db: $db,
+                $table: $db.minedGlossaryStyles,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return composer;
+  }
+}
+
+class $$MinedGlossaryStyleRefsTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $MinedGlossaryStyleRefsTable,
+          MinedGlossaryStyleRefRow,
+          $$MinedGlossaryStyleRefsTableFilterComposer,
+          $$MinedGlossaryStyleRefsTableOrderingComposer,
+          $$MinedGlossaryStyleRefsTableAnnotationComposer,
+          $$MinedGlossaryStyleRefsTableCreateCompanionBuilder,
+          $$MinedGlossaryStyleRefsTableUpdateCompanionBuilder,
+          (MinedGlossaryStyleRefRow, $$MinedGlossaryStyleRefsTableReferences),
+          MinedGlossaryStyleRefRow,
+          PrefetchHooks Function({bool styleId})
+        > {
+  $$MinedGlossaryStyleRefsTableTableManager(
+    _$FushiDatabase db,
+    $MinedGlossaryStyleRefsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$MinedGlossaryStyleRefsTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$MinedGlossaryStyleRefsTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$MinedGlossaryStyleRefsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<int> minedSentenceId = const Value.absent(),
+                Value<int> position = const Value.absent(),
+                Value<int> styleId = const Value.absent(),
+              }) => MinedGlossaryStyleRefsCompanion(
+                minedSentenceId: minedSentenceId,
+                position: position,
+                styleId: styleId,
+              ),
+          createCompanionCallback:
+              ({
+                required int minedSentenceId,
+                required int position,
+                required int styleId,
+              }) => MinedGlossaryStyleRefsCompanion.insert(
+                minedSentenceId: minedSentenceId,
+                position: position,
+                styleId: styleId,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable(table),
+                  $$MinedGlossaryStyleRefsTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({styleId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (styleId) {
+                      state =
+                          state.withJoin(
+                                currentTable: table,
+                                currentColumn: table.styleId,
+                                referencedTable:
+                                    $$MinedGlossaryStyleRefsTableReferences
+                                        ._styleIdTable(db),
+                                referencedColumn:
+                                    $$MinedGlossaryStyleRefsTableReferences
+                                        ._styleIdTable(db)
+                                        .id,
+                              )
+                              as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$MinedGlossaryStyleRefsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $MinedGlossaryStyleRefsTable,
+      MinedGlossaryStyleRefRow,
+      $$MinedGlossaryStyleRefsTableFilterComposer,
+      $$MinedGlossaryStyleRefsTableOrderingComposer,
+      $$MinedGlossaryStyleRefsTableAnnotationComposer,
+      $$MinedGlossaryStyleRefsTableCreateCompanionBuilder,
+      $$MinedGlossaryStyleRefsTableUpdateCompanionBuilder,
+      (MinedGlossaryStyleRefRow, $$MinedGlossaryStyleRefsTableReferences),
+      MinedGlossaryStyleRefRow,
+      PrefetchHooks Function({bool styleId})
+    >;
 typedef $$MusicTracksTableCreateCompanionBuilder =
     MusicTracksCompanion Function({
       required String trackUid,
@@ -167856,24 +169692,359 @@ typedef $$MusicVideoPrintsTableProcessedTableManager =
       MusicVideoPrintRow,
       PrefetchHooks Function()
     >;
-typedef $$MusicVideoMatchChecksTableCreateCompanionBuilder =
-    MusicVideoMatchChecksCompanion Function({
-      required String trackUid,
-      required StoredPath videoPath,
+typedef $$MusicVideoMatchFilesTableCreateCompanionBuilder =
+    MusicVideoMatchFilesCompanion Function({
+      Value<int> id,
+      required StoredPath path,
       required int fileSizeBytes,
       required int fileModifiedAt,
-      required int checkedAt,
-      Value<int> rowid,
+    });
+typedef $$MusicVideoMatchFilesTableUpdateCompanionBuilder =
+    MusicVideoMatchFilesCompanion Function({
+      Value<int> id,
+      Value<StoredPath> path,
+      Value<int> fileSizeBytes,
+      Value<int> fileModifiedAt,
+    });
+
+final class $$MusicVideoMatchFilesTableReferences
+    extends
+        BaseReferences<
+          _$FushiDatabase,
+          $MusicVideoMatchFilesTable,
+          MusicVideoMatchFileRow
+        > {
+  $$MusicVideoMatchFilesTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static MultiTypedResultKey<
+    $MusicVideoMatchChecksTable,
+    List<MusicVideoMatchCheckRow>
+  >
+  _musicVideoMatchChecksRefsTable(_$FushiDatabase db) =>
+      MultiTypedResultKey.fromTable(
+        db.musicVideoMatchChecks,
+        aliasName:
+            'music_video_match_files__id__music_video_match_checks__video_id',
+      );
+
+  $$MusicVideoMatchChecksTableProcessedTableManager
+  get musicVideoMatchChecksRefs {
+    final manager = $$MusicVideoMatchChecksTableTableManager(
+      $_db,
+      $_db.musicVideoMatchChecks,
+    ).filter((f) => f.videoId.id.sqlEquals($_itemColumn<int>('id')!));
+
+    final cache = $_typedResult.readTableOrNull(
+      _musicVideoMatchChecksRefsTable($_db),
+    );
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: cache),
+    );
+  }
+}
+
+class $$MusicVideoMatchFilesTableFilterComposer
+    extends Composer<_$FushiDatabase, $MusicVideoMatchFilesTable> {
+  $$MusicVideoMatchFilesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnWithTypeConverterFilters<StoredPath, StoredPath, String> get path =>
+      $composableBuilder(
+        column: $table.path,
+        builder: (column) => ColumnWithTypeConverterFilters(column),
+      );
+
+  ColumnFilters<int> get fileSizeBytes => $composableBuilder(
+    column: $table.fileSizeBytes,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get fileModifiedAt => $composableBuilder(
+    column: $table.fileModifiedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  Expression<bool> musicVideoMatchChecksRefs(
+    Expression<bool> Function($$MusicVideoMatchChecksTableFilterComposer f) f,
+  ) {
+    final $$MusicVideoMatchChecksTableFilterComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.id,
+          referencedTable: $db.musicVideoMatchChecks,
+          getReferencedColumn: (t) => t.videoId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$MusicVideoMatchChecksTableFilterComposer(
+                $db: $db,
+                $table: $db.musicVideoMatchChecks,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
+}
+
+class $$MusicVideoMatchFilesTableOrderingComposer
+    extends Composer<_$FushiDatabase, $MusicVideoMatchFilesTable> {
+  $$MusicVideoMatchFilesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get path => $composableBuilder(
+    column: $table.path,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get fileSizeBytes => $composableBuilder(
+    column: $table.fileSizeBytes,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get fileModifiedAt => $composableBuilder(
+    column: $table.fileModifiedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$MusicVideoMatchFilesTableAnnotationComposer
+    extends Composer<_$FushiDatabase, $MusicVideoMatchFilesTable> {
+  $$MusicVideoMatchFilesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumnWithTypeConverter<StoredPath, String> get path =>
+      $composableBuilder(column: $table.path, builder: (column) => column);
+
+  GeneratedColumn<int> get fileSizeBytes => $composableBuilder(
+    column: $table.fileSizeBytes,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get fileModifiedAt => $composableBuilder(
+    column: $table.fileModifiedAt,
+    builder: (column) => column,
+  );
+
+  Expression<T> musicVideoMatchChecksRefs<T extends Object>(
+    Expression<T> Function($$MusicVideoMatchChecksTableAnnotationComposer a) f,
+  ) {
+    final $$MusicVideoMatchChecksTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.id,
+          referencedTable: $db.musicVideoMatchChecks,
+          getReferencedColumn: (t) => t.videoId,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$MusicVideoMatchChecksTableAnnotationComposer(
+                $db: $db,
+                $table: $db.musicVideoMatchChecks,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return f(composer);
+  }
+}
+
+class $$MusicVideoMatchFilesTableTableManager
+    extends
+        RootTableManager<
+          _$FushiDatabase,
+          $MusicVideoMatchFilesTable,
+          MusicVideoMatchFileRow,
+          $$MusicVideoMatchFilesTableFilterComposer,
+          $$MusicVideoMatchFilesTableOrderingComposer,
+          $$MusicVideoMatchFilesTableAnnotationComposer,
+          $$MusicVideoMatchFilesTableCreateCompanionBuilder,
+          $$MusicVideoMatchFilesTableUpdateCompanionBuilder,
+          (MusicVideoMatchFileRow, $$MusicVideoMatchFilesTableReferences),
+          MusicVideoMatchFileRow,
+          PrefetchHooks Function({bool musicVideoMatchChecksRefs})
+        > {
+  $$MusicVideoMatchFilesTableTableManager(
+    _$FushiDatabase db,
+    $MusicVideoMatchFilesTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$MusicVideoMatchFilesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$MusicVideoMatchFilesTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$MusicVideoMatchFilesTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<StoredPath> path = const Value.absent(),
+                Value<int> fileSizeBytes = const Value.absent(),
+                Value<int> fileModifiedAt = const Value.absent(),
+              }) => MusicVideoMatchFilesCompanion(
+                id: id,
+                path: path,
+                fileSizeBytes: fileSizeBytes,
+                fileModifiedAt: fileModifiedAt,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required StoredPath path,
+                required int fileSizeBytes,
+                required int fileModifiedAt,
+              }) => MusicVideoMatchFilesCompanion.insert(
+                id: id,
+                path: path,
+                fileSizeBytes: fileSizeBytes,
+                fileModifiedAt: fileModifiedAt,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable(table),
+                  $$MusicVideoMatchFilesTableReferences(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: ({musicVideoMatchChecksRefs = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [
+                if (musicVideoMatchChecksRefs) db.musicVideoMatchChecks,
+              ],
+              addJoins: null,
+              getPrefetchedDataCallback: (items) async {
+                return [
+                  if (musicVideoMatchChecksRefs)
+                    await $_getPrefetchedData<
+                      MusicVideoMatchFileRow,
+                      $MusicVideoMatchFilesTable,
+                      MusicVideoMatchCheckRow
+                    >(
+                      currentTable: table,
+                      referencedTable: $$MusicVideoMatchFilesTableReferences
+                          ._musicVideoMatchChecksRefsTable(db),
+                      managerFromTypedResult: (p0) =>
+                          $$MusicVideoMatchFilesTableReferences(
+                            db,
+                            table,
+                            p0,
+                          ).musicVideoMatchChecksRefs,
+                      referencedItemsForCurrentItem: (item, referencedItems) =>
+                          referencedItems.where((e) => e.videoId == item.id),
+                      typedResults: items,
+                    ),
+                ];
+              },
+            );
+          },
+        ),
+      );
+}
+
+typedef $$MusicVideoMatchFilesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$FushiDatabase,
+      $MusicVideoMatchFilesTable,
+      MusicVideoMatchFileRow,
+      $$MusicVideoMatchFilesTableFilterComposer,
+      $$MusicVideoMatchFilesTableOrderingComposer,
+      $$MusicVideoMatchFilesTableAnnotationComposer,
+      $$MusicVideoMatchFilesTableCreateCompanionBuilder,
+      $$MusicVideoMatchFilesTableUpdateCompanionBuilder,
+      (MusicVideoMatchFileRow, $$MusicVideoMatchFilesTableReferences),
+      MusicVideoMatchFileRow,
+      PrefetchHooks Function({bool musicVideoMatchChecksRefs})
+    >;
+typedef $$MusicVideoMatchChecksTableCreateCompanionBuilder =
+    MusicVideoMatchChecksCompanion Function({
+      required int videoId,
+      required String trackUid,
     });
 typedef $$MusicVideoMatchChecksTableUpdateCompanionBuilder =
     MusicVideoMatchChecksCompanion Function({
+      Value<int> videoId,
       Value<String> trackUid,
-      Value<StoredPath> videoPath,
-      Value<int> fileSizeBytes,
-      Value<int> fileModifiedAt,
-      Value<int> checkedAt,
-      Value<int> rowid,
     });
+
+final class $$MusicVideoMatchChecksTableReferences
+    extends
+        BaseReferences<
+          _$FushiDatabase,
+          $MusicVideoMatchChecksTable,
+          MusicVideoMatchCheckRow
+        > {
+  $$MusicVideoMatchChecksTableReferences(
+    super.$_db,
+    super.$_table,
+    super.$_typedResult,
+  );
+
+  static $MusicVideoMatchFilesTable _videoIdTable(_$FushiDatabase db) =>
+      db.musicVideoMatchFiles.createAlias(
+        'music_video_match_checks__video_id__music_video_match_files__id',
+      );
+
+  $$MusicVideoMatchFilesTableProcessedTableManager get videoId {
+    final $_column = $_itemColumn<int>('video_id')!;
+
+    final manager = $$MusicVideoMatchFilesTableTableManager(
+      $_db,
+      $_db.musicVideoMatchFiles,
+    ).filter((f) => f.id.sqlEquals($_column));
+    final item = $_typedResult.readTableOrNull(_videoIdTable($_db));
+    if (item == null) return manager;
+    return ProcessedTableManager(
+      manager.$state.copyWith(prefetchedData: [item]),
+    );
+  }
+}
 
 class $$MusicVideoMatchChecksTableFilterComposer
     extends Composer<_$FushiDatabase, $MusicVideoMatchChecksTable> {
@@ -167889,26 +170060,28 @@ class $$MusicVideoMatchChecksTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
-  ColumnWithTypeConverterFilters<StoredPath, StoredPath, String>
-  get videoPath => $composableBuilder(
-    column: $table.videoPath,
-    builder: (column) => ColumnWithTypeConverterFilters(column),
-  );
-
-  ColumnFilters<int> get fileSizeBytes => $composableBuilder(
-    column: $table.fileSizeBytes,
-    builder: (column) => ColumnFilters(column),
-  );
-
-  ColumnFilters<int> get fileModifiedAt => $composableBuilder(
-    column: $table.fileModifiedAt,
-    builder: (column) => ColumnFilters(column),
-  );
-
-  ColumnFilters<int> get checkedAt => $composableBuilder(
-    column: $table.checkedAt,
-    builder: (column) => ColumnFilters(column),
-  );
+  $$MusicVideoMatchFilesTableFilterComposer get videoId {
+    final $$MusicVideoMatchFilesTableFilterComposer composer = $composerBuilder(
+      composer: this,
+      getCurrentColumn: (t) => t.videoId,
+      referencedTable: $db.musicVideoMatchFiles,
+      getReferencedColumn: (t) => t.id,
+      builder:
+          (
+            joinBuilder, {
+            $addJoinBuilderToRootComposer,
+            $removeJoinBuilderFromRootComposer,
+          }) => $$MusicVideoMatchFilesTableFilterComposer(
+            $db: $db,
+            $table: $db.musicVideoMatchFiles,
+            $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+            joinBuilder: joinBuilder,
+            $removeJoinBuilderFromRootComposer:
+                $removeJoinBuilderFromRootComposer,
+          ),
+    );
+    return composer;
+  }
 }
 
 class $$MusicVideoMatchChecksTableOrderingComposer
@@ -167925,25 +170098,29 @@ class $$MusicVideoMatchChecksTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
-  ColumnOrderings<String> get videoPath => $composableBuilder(
-    column: $table.videoPath,
-    builder: (column) => ColumnOrderings(column),
-  );
-
-  ColumnOrderings<int> get fileSizeBytes => $composableBuilder(
-    column: $table.fileSizeBytes,
-    builder: (column) => ColumnOrderings(column),
-  );
-
-  ColumnOrderings<int> get fileModifiedAt => $composableBuilder(
-    column: $table.fileModifiedAt,
-    builder: (column) => ColumnOrderings(column),
-  );
-
-  ColumnOrderings<int> get checkedAt => $composableBuilder(
-    column: $table.checkedAt,
-    builder: (column) => ColumnOrderings(column),
-  );
+  $$MusicVideoMatchFilesTableOrderingComposer get videoId {
+    final $$MusicVideoMatchFilesTableOrderingComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.videoId,
+          referencedTable: $db.musicVideoMatchFiles,
+          getReferencedColumn: (t) => t.id,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$MusicVideoMatchFilesTableOrderingComposer(
+                $db: $db,
+                $table: $db.musicVideoMatchFiles,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return composer;
+  }
 }
 
 class $$MusicVideoMatchChecksTableAnnotationComposer
@@ -167958,21 +170135,29 @@ class $$MusicVideoMatchChecksTableAnnotationComposer
   GeneratedColumn<String> get trackUid =>
       $composableBuilder(column: $table.trackUid, builder: (column) => column);
 
-  GeneratedColumnWithTypeConverter<StoredPath, String> get videoPath =>
-      $composableBuilder(column: $table.videoPath, builder: (column) => column);
-
-  GeneratedColumn<int> get fileSizeBytes => $composableBuilder(
-    column: $table.fileSizeBytes,
-    builder: (column) => column,
-  );
-
-  GeneratedColumn<int> get fileModifiedAt => $composableBuilder(
-    column: $table.fileModifiedAt,
-    builder: (column) => column,
-  );
-
-  GeneratedColumn<int> get checkedAt =>
-      $composableBuilder(column: $table.checkedAt, builder: (column) => column);
+  $$MusicVideoMatchFilesTableAnnotationComposer get videoId {
+    final $$MusicVideoMatchFilesTableAnnotationComposer composer =
+        $composerBuilder(
+          composer: this,
+          getCurrentColumn: (t) => t.videoId,
+          referencedTable: $db.musicVideoMatchFiles,
+          getReferencedColumn: (t) => t.id,
+          builder:
+              (
+                joinBuilder, {
+                $addJoinBuilderToRootComposer,
+                $removeJoinBuilderFromRootComposer,
+              }) => $$MusicVideoMatchFilesTableAnnotationComposer(
+                $db: $db,
+                $table: $db.musicVideoMatchFiles,
+                $addJoinBuilderToRootComposer: $addJoinBuilderToRootComposer,
+                joinBuilder: joinBuilder,
+                $removeJoinBuilderFromRootComposer:
+                    $removeJoinBuilderFromRootComposer,
+              ),
+        );
+    return composer;
+  }
 }
 
 class $$MusicVideoMatchChecksTableTableManager
@@ -167986,16 +170171,9 @@ class $$MusicVideoMatchChecksTableTableManager
           $$MusicVideoMatchChecksTableAnnotationComposer,
           $$MusicVideoMatchChecksTableCreateCompanionBuilder,
           $$MusicVideoMatchChecksTableUpdateCompanionBuilder,
-          (
-            MusicVideoMatchCheckRow,
-            BaseReferences<
-              _$FushiDatabase,
-              $MusicVideoMatchChecksTable,
-              MusicVideoMatchCheckRow
-            >,
-          ),
+          (MusicVideoMatchCheckRow, $$MusicVideoMatchChecksTableReferences),
           MusicVideoMatchCheckRow,
-          PrefetchHooks Function()
+          PrefetchHooks Function({bool videoId})
         > {
   $$MusicVideoMatchChecksTableTableManager(
     _$FushiDatabase db,
@@ -168021,40 +170199,69 @@ class $$MusicVideoMatchChecksTableTableManager
               ),
           updateCompanionCallback:
               ({
+                Value<int> videoId = const Value.absent(),
                 Value<String> trackUid = const Value.absent(),
-                Value<StoredPath> videoPath = const Value.absent(),
-                Value<int> fileSizeBytes = const Value.absent(),
-                Value<int> fileModifiedAt = const Value.absent(),
-                Value<int> checkedAt = const Value.absent(),
-                Value<int> rowid = const Value.absent(),
               }) => MusicVideoMatchChecksCompanion(
+                videoId: videoId,
                 trackUid: trackUid,
-                videoPath: videoPath,
-                fileSizeBytes: fileSizeBytes,
-                fileModifiedAt: fileModifiedAt,
-                checkedAt: checkedAt,
-                rowid: rowid,
               ),
           createCompanionCallback:
-              ({
-                required String trackUid,
-                required StoredPath videoPath,
-                required int fileSizeBytes,
-                required int fileModifiedAt,
-                required int checkedAt,
-                Value<int> rowid = const Value.absent(),
-              }) => MusicVideoMatchChecksCompanion.insert(
-                trackUid: trackUid,
-                videoPath: videoPath,
-                fileSizeBytes: fileSizeBytes,
-                fileModifiedAt: fileModifiedAt,
-                checkedAt: checkedAt,
-                rowid: rowid,
-              ),
+              ({required int videoId, required String trackUid}) =>
+                  MusicVideoMatchChecksCompanion.insert(
+                    videoId: videoId,
+                    trackUid: trackUid,
+                  ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map(
+                (e) => (
+                  e.readTable(table),
+                  $$MusicVideoMatchChecksTableReferences(db, table, e),
+                ),
+              )
               .toList(),
-          prefetchHooksCallback: null,
+          prefetchHooksCallback: ({videoId = false}) {
+            return PrefetchHooks(
+              db: db,
+              explicitlyWatchedTables: [],
+              addJoins:
+                  <
+                    T extends TableManagerState<
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic,
+                      dynamic
+                    >
+                  >(state) {
+                    if (videoId) {
+                      state =
+                          state.withJoin(
+                                currentTable: table,
+                                currentColumn: table.videoId,
+                                referencedTable:
+                                    $$MusicVideoMatchChecksTableReferences
+                                        ._videoIdTable(db),
+                                referencedColumn:
+                                    $$MusicVideoMatchChecksTableReferences
+                                        ._videoIdTable(db)
+                                        .id,
+                              )
+                              as T;
+                    }
+
+                    return state;
+                  },
+              getPrefetchedDataCallback: (items) async {
+                return [];
+              },
+            );
+          },
         ),
       );
 }
@@ -168069,16 +170276,9 @@ typedef $$MusicVideoMatchChecksTableProcessedTableManager =
       $$MusicVideoMatchChecksTableAnnotationComposer,
       $$MusicVideoMatchChecksTableCreateCompanionBuilder,
       $$MusicVideoMatchChecksTableUpdateCompanionBuilder,
-      (
-        MusicVideoMatchCheckRow,
-        BaseReferences<
-          _$FushiDatabase,
-          $MusicVideoMatchChecksTable,
-          MusicVideoMatchCheckRow
-        >,
-      ),
+      (MusicVideoMatchCheckRow, $$MusicVideoMatchChecksTableReferences),
       MusicVideoMatchCheckRow,
-      PrefetchHooks Function()
+      PrefetchHooks Function({bool videoId})
     >;
 typedef $$MediaLinkAiVerdictsTableCreateCompanionBuilder =
     MediaLinkAiVerdictsCompanion Function({
@@ -170669,6 +172869,15 @@ class $FushiDatabaseManager {
         _db,
         _db.progressOnlyMangaChapters,
       );
+  $$MinedGlossariesTableTableManager get minedGlossaries =>
+      $$MinedGlossariesTableTableManager(_db, _db.minedGlossaries);
+  $$MinedGlossaryStylesTableTableManager get minedGlossaryStyles =>
+      $$MinedGlossaryStylesTableTableManager(_db, _db.minedGlossaryStyles);
+  $$MinedGlossaryStyleRefsTableTableManager get minedGlossaryStyleRefs =>
+      $$MinedGlossaryStyleRefsTableTableManager(
+        _db,
+        _db.minedGlossaryStyleRefs,
+      );
   $$MusicTracksTableTableManager get musicTracks =>
       $$MusicTracksTableTableManager(_db, _db.musicTracks);
   $$MusicTrackUidAliasesTableTableManager get musicTrackUidAliases =>
@@ -170721,6 +172930,8 @@ class $FushiDatabaseManager {
       );
   $$MusicVideoPrintsTableTableManager get musicVideoPrints =>
       $$MusicVideoPrintsTableTableManager(_db, _db.musicVideoPrints);
+  $$MusicVideoMatchFilesTableTableManager get musicVideoMatchFiles =>
+      $$MusicVideoMatchFilesTableTableManager(_db, _db.musicVideoMatchFiles);
   $$MusicVideoMatchChecksTableTableManager get musicVideoMatchChecks =>
       $$MusicVideoMatchChecksTableTableManager(_db, _db.musicVideoMatchChecks);
   $$MediaLinkAiVerdictsTableTableManager get mediaLinkAiVerdicts =>

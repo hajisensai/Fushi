@@ -1935,18 +1935,67 @@ class BackupMergeEngine extends BackupMergePreviewer {
   /// MinedSentences have NO unique constraint, so INSERT OR IGNORE would never
   /// dedupe. Dedupe by content fingerprint {source, date_key, expression,
   /// reading, created_at} via NOT EXISTS (select-then-insert at SQL scope).
+  ///
+  /// v190 起释义在另外三张表里、按历史行 id 挂着，所以先给要搬的行定好新 id（接着本机用过
+  /// 的最大 id 往后发，与 AUTOINCREMENT 同一结果），历史行、释义、样式引用照这张对照表搬。
+  /// 样式按内容哈希对齐：本机已有同一份的不再插。
   Future<void> _mergeMinedSentences() async {
-    final List<String> cols = await _columnsExceptId('mined_sentences');
-    final String colList = cols.join(', ');
-    await _target.write(
-      BackupMergeTable.minedSentences,
-      'INSERT INTO mined_sentences ($colList) '
-      'SELECT $colList FROM $_srcAlias.mined_sentences AS s '
-      'WHERE NOT EXISTS (SELECT 1 FROM mined_sentences AS t '
-      'WHERE t.source = s.source AND t.date_key = s.date_key '
-      'AND t.expression = s.expression AND t.reading = s.reading '
-      'AND t.created_at = s.created_at)',
-    );
+    const BackupMergeScratchTable map = BackupMergeScratchTable.minedMap;
+    await _target.createScratch(map);
+    try {
+      await _target.write(
+        map,
+        'INSERT INTO ${map.sql} (src_id, dst_id) '
+        'SELECT s.id, row_number() OVER (ORDER BY s.id) + max('
+        'coalesce((SELECT max(id) FROM mined_sentences), 0), '
+        "coalesce((SELECT seq FROM main.sqlite_sequence WHERE name = 'mined_sentences'), 0)) "
+        'FROM $_srcAlias.mined_sentences AS s '
+        'WHERE NOT EXISTS (SELECT 1 FROM mined_sentences AS t '
+        'WHERE t.source = s.source AND t.date_key = s.date_key '
+        'AND t.expression = s.expression AND t.reading = s.reading '
+        'AND t.created_at = s.created_at)',
+      );
+      final String colList = (await _columnsExceptId(
+        'mined_sentences',
+      )).join(', ');
+      await _target.write(
+        BackupMergeTable.minedSentences,
+        'INSERT INTO mined_sentences (id, $colList) '
+        'SELECT m.dst_id, $colList FROM ${map.sql} AS m '
+        'JOIN $_srcAlias.mined_sentences AS s ON s.id = m.src_id '
+        'ORDER BY m.dst_id',
+      );
+      await _target.write(
+        BackupMergeTable.minedGlossaries,
+        'INSERT INTO mined_glossaries (mined_sentence_id, markup) '
+        'SELECT m.dst_id, g.markup FROM ${map.sql} AS m '
+        'JOIN $_srcAlias.mined_glossaries AS g '
+        'ON g.mined_sentence_id = m.src_id',
+      );
+      await _target.write(
+        BackupMergeTable.minedGlossaryStyles,
+        'INSERT INTO mined_glossary_styles (content_hash, css) '
+        'SELECT y.content_hash, y.css '
+        'FROM $_srcAlias.mined_glossary_styles AS y '
+        'WHERE y.id IN (SELECT r.style_id FROM ${map.sql} AS m '
+        'JOIN $_srcAlias.mined_glossary_style_refs AS r '
+        'ON r.mined_sentence_id = m.src_id) '
+        'AND NOT EXISTS (SELECT 1 FROM mined_glossary_styles AS t '
+        'WHERE t.content_hash = y.content_hash)',
+      );
+      await _target.write(
+        BackupMergeTable.minedGlossaryStyleRefs,
+        'INSERT INTO mined_glossary_style_refs '
+        '(mined_sentence_id, position, style_id) '
+        'SELECT m.dst_id, r.position, t.id FROM ${map.sql} AS m '
+        'JOIN $_srcAlias.mined_glossary_style_refs AS r '
+        'ON r.mined_sentence_id = m.src_id '
+        'JOIN $_srcAlias.mined_glossary_styles AS y ON y.id = r.style_id '
+        'JOIN mined_glossary_styles AS t ON t.content_hash = y.content_hash',
+      );
+    } finally {
+      await _target.dropScratch(map);
+    }
   }
 
   /// ActivityEvents dedupe-UNION（session 粒度事实流，与 [_mergeMinedSentences]
@@ -3282,6 +3331,7 @@ List<String> mergeSkippedDeviceLocalTableNames() =>
       'video_content_fingerprints',
       // v172：本地 MV 自动匹配缓存——本机文件算出来的，必须本机重算。
       'music_video_prints',
+      'music_video_match_files',
       'music_video_match_checks',
       // v185：自动导入歌单的列表文件指纹——本机那份文件的事实，设备本地。
       'music_playlist_file_imports',

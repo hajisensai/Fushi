@@ -891,14 +891,88 @@ void main() {
         )).map((MinedSentenceRow r) => r.expression),
         isNot(contains('昔')),
       );
-      expect(
-        (await after.getMinedSentenceMetas()).map(
-          (MinedSentenceMeta r) => r.id,
-        ),
-        rows.map((MinedSentenceRow r) => r.id),
-      );
     },
   );
+
+  test('制卡历史合并：释义逐字节跟着新 id 走，样式按内容并、不留孤儿', () async {
+    final String shared = '.shared{color:red}' * 30;
+    final String mine = '.mine{color:red}' * 30;
+    final String theirs = '.theirs{color:red}' * 30;
+    final String dropped = '.dropped{color:red}' * 30;
+    Future<void> add(
+      FushiDatabase db,
+      String word,
+      int at,
+      String glossary,
+    ) async {
+      await db.addMinedSentence(
+        source: 'book',
+        dateKey: '2026-01-01',
+        expression: word,
+        glossary: glossary,
+      );
+      await db.customStatement(
+        'UPDATE mined_sentences SET created_at = ? WHERE expression = ?',
+        <Object?>[at, word],
+      );
+    }
+
+    final Directory curDir = await _tempDir('mg_cur_');
+    addTearDown(() => cleanupTempDir(curDir));
+    final FushiDatabase cur = FushiDatabase(curDir.path);
+    await add(cur, '共', 1, '<style>$shared</style>本机');
+    await add(cur, '我', 2, '<style>$mine</style>我');
+    // 删掉最大的 id：合并进来的行不能再用这个号。
+    await add(cur, '删', 3, '');
+    final int removed = (await cur.getAllMinedSentences()).first.id;
+    await cur.removeMinedSentence(removed);
+    await cur.close();
+
+    final Directory srcDir = await _tempDir('mg_src_');
+    addTearDown(() => cleanupTempDir(srcDir));
+    final FushiDatabase src = FushiDatabase(srcDir.path);
+    await add(src, '他', 4, '<style>$theirs</style>𠮟<style>$shared</style>');
+    await add(src, '共', 1, '<style>$dropped</style>备份');
+    await add(src, '空', 5, '');
+    final Directory zipDir = await _tempDir('mg_zip_');
+    addTearDown(() => cleanupTempDir(zipDir));
+    final String zip = p.join(zipDir.path, 'b.zip');
+    await _exportZip(src, srcDir.path, zip);
+    await src.close();
+
+    // 合两遍：第二遍不增行。
+    for (int i = 0; i < 2; i++) {
+      await BackupRestoreService.mergeRestoreBackup(
+        dbDirectory: curDir.path,
+        zipPath: zip,
+      );
+    }
+    final FushiDatabase after = FushiDatabase(curDir.path);
+    addTearDown(after.close);
+    final List<MinedSentenceRow> rows = await after.getAllMinedSentences();
+    final Map<int, String> glossaries = await after.minedGlossariesOf(
+      rows.map((MinedSentenceRow r) => r.id),
+    );
+    expect(
+      <String, String?>{
+        for (final MinedSentenceRow r in rows) r.expression: glossaries[r.id],
+      },
+      <String, String?>{
+        '共': '<style>$shared</style>本机',
+        '我': '<style>$mine</style>我',
+        '他': '<style>$theirs</style>𠮟<style>$shared</style>',
+        '空': null,
+      },
+    );
+    expect(rows.map((MinedSentenceRow r) => r.id), isNot(contains(removed)));
+    expect(
+      (await after.select(after.minedGlossaryStyles).get()).map(
+        (MinedGlossaryStyleRow s) => s.css,
+      ),
+      unorderedEquals(<String>[shared, mine, theirs]),
+      reason: '重复行带的样式不搬进来',
+    );
+  });
 
   // P4 B3：activity_events 补 union 合并（此前 merge 对它零处理 = 静默丢弃）。
   test('activity events dedupe-union by {type, media, title, ms}; idempotent '

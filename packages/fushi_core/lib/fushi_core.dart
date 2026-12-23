@@ -79,7 +79,10 @@ export 'src/database/session_write_verdict.dart';
 export 'src/database/sync_stamp.dart';
 export 'src/database/epub_book_meta.dart';
 export 'src/database/media_image_kind.dart';
-export 'src/database/mined_sentence_meta.dart';
+export 'src/database/mined_glossary_store.dart'
+    show joinMinedGlossary, splitMinedGlossary, SplitMinedGlossary;
+export 'src/database/mined_glossary_tables.dart'
+    show MinedGlossaries, MinedGlossaryStyleRefs, MinedGlossaryStyles;
 export 'src/database/partial_index_keys.dart';
 export 'src/database/media_kind.dart';
 export 'src/database/media_kind_mappings.dart';

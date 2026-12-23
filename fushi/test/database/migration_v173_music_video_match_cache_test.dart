@@ -9,7 +9,7 @@ import 'package:test/test.dart';
 import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
 
 /// v173：本地 MV 自动匹配的两张缓存 `music_video_prints` / `music_video_match_checks`。
-/// 纯建表、幂等、无外键；声纹按文件版本（大小 + 修改时刻）失效。
+/// 纯建表、幂等（配对表 v190 起按编号指着 `music_video_match_files`）；声纹按文件版本（大小 + 修改时刻）失效。
 void main() {
   late Directory tmp;
 
@@ -26,7 +26,7 @@ void main() {
     <Object?>[name],
   ).isNotEmpty;
 
-  test('v172 → v173 建表；重跑不报错不清数据；无外键', () async {
+  test('v172 → v173 建表；重跑不报错不清数据', () async {
     final String path = p.join(tmp.path, 'fushi.db');
     createV182File(path);
 
@@ -49,7 +49,6 @@ void main() {
       videoPath: rootRegistry.toStored('/bd/00001.m2ts'),
       fileSizeBytes: 10,
       fileModifiedAt: 1,
-      checkedAt: 2,
     );
     await migrated.close();
 
@@ -60,14 +59,10 @@ void main() {
     );
     for (final String t in <String>[
       'music_video_prints',
+      'music_video_match_files',
       'music_video_match_checks',
     ]) {
       expect(tableExists(probe, t), isTrue);
-      expect(
-        probe.select('PRAGMA foreign_key_list($t)'),
-        isEmpty,
-        reason: '设备本地缓存不挂外键',
-      );
     }
     probe.execute('PRAGMA user_version = 171');
     probe.dispose();
@@ -96,8 +91,10 @@ void main() {
       reason: '文件换了（大小变）声纹失效',
     );
     expect(
-      (await reopened.musicVideoMatchChecksOf(<String>['t'])).keys,
-      <(String, StoredPath)>[('t', rootRegistry.toStored('/bd/00001.m2ts'))],
+      (await reopened.musicVideoCheckedFiles(<StoredPath>[
+        rootRegistry.toStored('/bd/00001.m2ts'),
+      ])).values.single.trackUids,
+      <String>{'t'},
     );
   });
 }

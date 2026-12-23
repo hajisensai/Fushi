@@ -162,11 +162,7 @@ void main() {
     expect(find.text('本の文。'), findsOneWidget);
     expect(recorder.countOf('"mined_sentences"'), 1);
     expect(
-      recorder.selects.where(
-        (String s) =>
-            s.contains('mined_sentences') &&
-            (s.contains('glossary') || s.contains('*')),
-      ),
+      recorder.selects.where((String s) => s.contains('mined_glossar')),
       isEmpty,
     );
     expect(recorder.countOf('video_book'), 1);
@@ -198,8 +194,8 @@ void main() {
 
     await favorites.removeById('remote');
     await db.removeMinedSentence(
-      (await db.getMinedSentenceMetas())
-          .firstWhere((MinedSentenceMeta m) => m.sentence == '最初の文。')
+      (await db.getAllMinedSentences())
+          .firstWhere((MinedSentenceRow m) => m.sentence == '最初の文。')
           .id,
     );
     await tester.pumpAndSettle();
@@ -222,10 +218,7 @@ void main() {
       await tester.pumpAndSettle();
     }
     int listReads() => recorder.selects
-        .where(
-          (String s) =>
-              s.contains('mined_sentences') && s.contains('document_title'),
-        )
+        .where((String s) => s.startsWith('SELECT * FROM "mined_sentences"'))
         .length;
     expect(listReads(), 0);
 

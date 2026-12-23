@@ -609,7 +609,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
     final abRepo = AudiobookRepository(db);
 
     final allFavorites = await favoriteRepo.getAll();
-    final allMined = await db.getMinedSentenceMetas();
+    final allMined = await db.getAllMinedSentences();
     // BUG-462：弹窗 ☆ 收藏的词（FavoriteWords 表）此前只进导出管线、从不进收藏列表，
     // 用户「收藏里没有收藏的单词」。这里与书签/收藏句/制卡句同结构落 _CollectionItem。
     final allWords = await db.getAllFavoriteWords();
@@ -1257,23 +1257,28 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
   Future<List<ExportMinedSentence>> _loadMinedForExport({
     Set<String> bookKeys = const <String>{},
   }) async {
+    // BUG-1906：制卡句段此前**恒是 DB 全量**，来源选择只作用于收藏句——用户选了
+    // 一部作品却导出了全库制卡句，这个不对称没有任何理由。现在两段同一范围。
     final List<MinedSentenceRow> rows = <MinedSentenceRow>[
       for (final MinedSentenceRow r
           in await appModel.database.getAllMinedSentences())
-        if (!_hiddenByLock(
-          bookKey: r.bookKey,
-          title: r.documentTitle,
-          source: r.source,
-        ))
+        if ((bookKeys.isEmpty || bookKeys.contains(r.bookKey)) &&
+            !_hiddenByLock(
+              bookKey: r.bookKey,
+              title: r.documentTitle,
+              source: r.source,
+            ))
           r,
     ];
-    final List<ExportMinedSentence> mapped = rows
+    final Map<int, String> glossaries = await appModel.database
+        .minedGlossariesOf(rows.map((MinedSentenceRow r) => r.id));
+    return rows
         .map(
           (r) => ExportMinedSentence(
             sentence: r.sentence,
             expression: r.expression,
             reading: r.reading,
-            glossary: r.glossary,
+            glossary: glossaries[r.id] ?? '',
             bookTitle:
                 _displayBookTitleFor(
                   bookKey: r.bookKey,
@@ -1286,12 +1291,6 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
             bookKey: r.bookKey,
           ),
         )
-        .toList();
-    // BUG-1906：制卡句段此前**恒是 DB 全量**，来源选择只作用于收藏句——用户选了
-    // 一部作品却导出了全库制卡句，这个不对称没有任何理由。现在两段同一范围。
-    if (bookKeys.isEmpty) return mapped;
-    return mapped
-        .where((ExportMinedSentence m) => bookKeys.contains(m.bookKey))
         .toList();
   }
 

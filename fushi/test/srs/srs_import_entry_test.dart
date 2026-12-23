@@ -403,7 +403,6 @@ void main() {
           MinedSentencesCompanion.insert(
             expression: const Value<String>('雪'),
             reading: const Value<String>('ゆき'),
-            glossary: const Value<String>('snow'),
             sentence: const Value<String>('雪が降る。'),
             source: 'book',
             documentTitle: const Value<String?>('Snow Country'),
@@ -413,6 +412,16 @@ void main() {
             normCharLength: const Value<int?>(1),
             dateKey: '2026-09-01',
             createdAt: t0,
+          ),
+        );
+    await db
+        .into(db.minedGlossaries)
+        .insert(
+          MinedGlossariesCompanion.insert(
+            minedSentenceId: Value<int>(
+              (await db.getAllMinedSentences()).single.id,
+            ),
+            markup: 'snow',
           ),
         );
     await db

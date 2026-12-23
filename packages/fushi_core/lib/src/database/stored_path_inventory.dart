@@ -477,13 +477,12 @@ kStoredPathColumns = List<StoredPathColumn>.unmodifiable(<StoredPathColumn>[
     ),
   ),
   StoredPathColumn(
-    (FushiDatabase db) => db.musicVideoMatchChecks.videoPath,
+    (FushiDatabase db) => db.musicVideoMatchFiles.path,
     _bare,
     empty: EmptyStoredPath.deleteRow,
     unique: const UniquePathKey(
-      otherColumns: <String>['track_uid'],
-      keepOrder: 'checked_at DESC, rowid DESC',
-      reason: '对齐记录缓存：留最近对齐的那条。',
+      keepOrder: 'id DESC',
+      reason: '对齐记录缓存：留最近登记的那个版本，另一行的配对随它级联删掉、下次重对。',
     ),
   ),
 ]);
@@ -1038,10 +1037,14 @@ const List<NotStoredPathText> kNotStoredPathTextColumns = <NotStoredPathText>[
     'details_json',
   ], _kPlain),
   NotStoredPathText('media_type_profiles', <String>['media_type'], _kPlain),
+  NotStoredPathText('mined_glossaries', <String>['markup'], _kPlain),
+  NotStoredPathText('mined_glossary_styles', <String>[
+    'content_hash',
+    'css',
+  ], _kPlain),
   NotStoredPathText('mined_sentences', <String>[
     'expression',
     'reading',
-    'glossary',
     'sentence',
     'source',
     'document_title',

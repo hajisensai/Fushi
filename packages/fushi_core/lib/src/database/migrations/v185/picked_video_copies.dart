@@ -8,7 +8,7 @@
 ///
 /// 本步把这些存量副本**挪**进选择器副本区域（[kPickedVideoCopiesArea]，`<support>/imported_videos`），
 /// 再按「旧逻辑路径 → 新逻辑路径」整库改写（[rewriteAllStoredPaths]：路径列清单的每一列
-/// 与路径类偏好键，`music_video_match_checks.video_path` 这类按视频路径记账的列一并跟上）。
+/// 与路径类偏好键，`music_video_match_files.path` 这类按视频路径记账的列一并跟上）。
 /// 改写发生在 v185 已重建的受管文件触发器之下，新值随写入事务入账本队列；最后按属主
 /// 视频行回填一次账本（[ManagedFileLedger.syncOwners]），BUG-2863 之后运行期已收进区域、
 /// 但此前没有账本声明的副本也在这一步登记。

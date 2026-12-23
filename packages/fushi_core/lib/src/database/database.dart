@@ -44,7 +44,8 @@ import 'media_kind.dart';
 import 'media_kind_mappings.dart';
 import 'media_image_kind.dart';
 import 'media_link_kind.dart';
-import 'mined_sentence_meta.dart';
+import 'mined_glossary_store.dart';
+import 'mined_glossary_tables.dart';
 import 'partial_index_keys.dart';
 import 'migrations/v183/i1_audiobook_identity_sql.dart'
     show audiobookIdForBook, bookKeyOfAudiobookId, kEpubBackedSrtUidPrefix;
@@ -59,6 +60,7 @@ import 'migrations/v185/runner.dart';
 import 'migrations/v187/runner.dart';
 import 'migrations/v188/runner.dart';
 import 'migrations/v189/runner.dart';
+import 'migrations/v190/runner.dart';
 import 'stat_calendar.dart';
 import 'media_source_util.dart'
     show
@@ -1280,6 +1282,9 @@ void _requireOneVideoMetadataOwner({
     FavoriteSentences,
     MiningStatistics,
     MinedSentences,
+    MinedGlossaries,
+    MinedGlossaryStyles,
+    MinedGlossaryStyleRefs,
     MediaSources,
     MusicAutoSourceDismissals,
     Series,
@@ -1384,6 +1389,7 @@ void _requireOneVideoMetadataOwner({
     VideoThemeSongSpans,
     VideoContentFingerprints,
     MusicVideoPrints,
+    MusicVideoMatchFiles,
     MusicVideoMatchChecks,
     MediaLinkAiVerdicts,
     MusicScrapeMeta,
@@ -2045,6 +2051,9 @@ base class FushiDatabase extends _$FushiDatabase
           to: to,
         );
       }
+      // v190 段 3：MV 匹配记录换成「视频表 + 编号」。放在整条阶梯最前面——后面按路径清单
+      // 逐列改写的台阶（v183 / v185 / v187）认的是当前形状。旧列不在时是空操作。
+      await reshapeMusicVideoMatchChecks(this, m, columnExists: _columnExists);
       // v84（BUG-1502）：给 preferences 一列 updated_at，让「是内容的偏好行」
       // （书改名的 `override_title://` 覆盖行）能跨端 last-write-wins。
       //
@@ -4149,6 +4158,7 @@ base class FushiDatabase extends _$FushiDatabase
           await m.createTable(musicVideoPrints);
         }
         if (!await _tableExists('music_video_match_checks')) {
+          await m.createTable(musicVideoMatchFiles);
           await m.createTable(musicVideoMatchChecks);
         }
       }
@@ -4370,6 +4380,15 @@ base class FushiDatabase extends _$FushiDatabase
           columnExists: _columnExists,
         );
       }
+      if (due(190)) {
+        // v190：制卡释义拆表、样式去重，合集成员反查索引换掉重复的字幕索引，MV 匹配记录
+        // 改存编号（用户 2026-12-23 拍板）。见 migrations/v190/runner.dart；各段可重跑。
+        await runV190Upgrade(
+          db: this,
+          migrator: m,
+          columnExists: _columnExists,
+        );
+      }
       // 阶梯收尾（F8）：已声明索引按当前形状建齐、旧定义按声明重建。索引的唯一来源
       // 是表类上的 `@TableIndex`，台阶不再各写各的 CREATE INDEX；从任何起点升上来的
       // 库都在这一步与新装同一组索引，开库对账（[_reconcileSchemaShape]）只剩同版本
@@ -4391,6 +4410,8 @@ base class FushiDatabase extends _$FushiDatabase
       // v183 H1：本地视频行插入即带 `(book_uid, 0)` 进度行。插入触发器只是写口便利，
       // 视图 `video_book_entries` 左连接进度表、不依赖它。
       await createVideoProgressRowTrigger(m);
+      await createMinedGlossaryTriggers(m);
+      await createMusicVideoMatchTriggers(m);
     },
     beforeOpen: (details) async {
       // Second, belt-and-suspenders downgrade guard. drift calls beforeOpen

@@ -3851,7 +3851,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   });
 
   /// 命名空间 [bookKey] 下这组 cue 的代次：整组换过就变，没换就不变；不读 cue 内容（只扫
-  /// `idx_audio_cues_book_key`）。没有 cue 也是一个确定的值。
+  /// `idx_audio_cues_book_chapter_sentence`）。没有 cue 也是一个确定的值。
   ///
   /// cue 只有 [replaceCuesForBook] 一个改写口，它先删后插，而主键是 AUTOINCREMENT——用过的
   /// id 不会再发，所以换过的一组 id 必与之前的不同。同样的内容重写一遍代次也会变，要比

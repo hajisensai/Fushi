@@ -137,7 +137,7 @@ Map<String, Object?> buildYearWrapped({
   required int year,
   required int resetHour,
   required YearWrappedIsPrivate isPrivate,
-  required List<MinedSentenceMeta> mined,
+  required List<MinedSentenceRow> mined,
   required List<FavoriteSentenceRow> favoriteSentences,
   required String profileName,
   YearWrappedReviews? reviews,
@@ -242,17 +242,17 @@ Map<String, Object?> buildYearWrapped({
     }
   }
 
-  final List<MinedSentenceMeta> yearMined =
-      <MinedSentenceMeta>[
-        for (final MinedSentenceMeta m in mined)
+  final List<MinedSentenceRow> yearMined =
+      <MinedSentenceRow>[
+        for (final MinedSentenceRow m in mined)
           if (m.dateKey.startsWith(prefix) && m.expression.isNotEmpty) m,
       ]..sort(
-        (MinedSentenceMeta a, MinedSentenceMeta b) =>
+        (MinedSentenceRow a, MinedSentenceRow b) =>
             a.createdAt.compareTo(b.createdAt),
       );
-  final MinedSentenceMeta? first = yearMined.isEmpty ? null : yearMined.first;
+  final MinedSentenceRow? first = yearMined.isEmpty ? null : yearMined.first;
   final Map<String, int> minedByTitle = <String, int>{};
-  for (final MinedSentenceMeta m in yearMined) {
+  for (final MinedSentenceRow m in yearMined) {
     final String title = m.documentTitle ?? '';
     if (title.isEmpty || _sourcePrivate(isPrivate, m.source, m.bookKey)) {
       continue;

@@ -82,7 +82,7 @@ Future<String> _buildFragment(int year, WidgetRef ref) async {
     year: year,
     resetHour: calendar.dayResetHour,
     isPrivate: privacy.isActivityMediaPrivate,
-    mined: await db.getMinedSentenceMetas(),
+    mined: await db.getAllMinedSentences(),
     favoriteSentences: await db.getAllFavoriteSentenceRows(),
     profileName: await appModel.activeProfileName() ?? '',
     reviews: srsOn ? await _yearReviews(year, ref) : null,
