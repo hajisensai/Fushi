@@ -303,14 +303,7 @@ void main() {
 
     test('发送者认得出是哪位说话人；歌曲的发送者不是', () {
       final List<CappellaMessage> m = messagesOf(const <int>{2});
-      expect(m.map((CappellaMessage x) => cappellaAgentOf(x.sender)), <int>[
-        0,
-        3,
-        1,
-        2,
-        0,
-        3,
-      ]);
+      expect(m.map((CappellaMessage x) => cappellaAgentOf(x.sender)), agents);
       for (final CappellaMessage x in messagesOf(null)) {
         expect(cappellaAgentOf(x.sender), isNull);
       }

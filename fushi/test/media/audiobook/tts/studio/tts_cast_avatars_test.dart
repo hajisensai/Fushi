@@ -145,6 +145,19 @@ void main() {
     expect(result(), (bookKey: 'v2', image: (path: b.path, section: 3)));
   });
 
+  testWidgets('插画读不出来显示加载出错，不当成没有插画', (WidgetTester tester) async {
+    await openDialog<TtsCastPickedImage>(
+      tester,
+      TtsCastBookImageDialog(
+        volumes: const <TtsCastVolume>[(bookKey: 'v1', title: '第一卷')],
+        initial: 'v1',
+        load: (_) async => throw StateError('x'),
+      ),
+    );
+    expect(find.text(t.error_load_failed), findsOneWidget);
+    expect(find.text(t.audiobook_studio_cast_avatar_no_images), findsNothing);
+  });
+
   testWidgets('头像管理框：列出起点与只用于本书的，移除返回那一张', (WidgetTester tester) async {
     const CastAvatar shared = CastAvatar(file: 'a', book: 'v1', section: 0);
     const CastAvatar own = CastAvatar(file: 'b', book: 'v2', section: 3);

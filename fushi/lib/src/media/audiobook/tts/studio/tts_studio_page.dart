@@ -1078,7 +1078,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
       return await loadTtsCastAvatarSources(widget.appModel.database, bookKey);
     } catch (e, stack) {
       ErrorLogService.instance.log('TtsStudio.avatarImages', e, stack);
-      return const <TtsCastBookImage>[];
+      rethrow;
     }
   }
 

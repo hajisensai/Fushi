@@ -199,6 +199,8 @@ class TtsCastBookImageDialog extends StatefulWidget {
 
   final List<TtsCastVolume> volumes;
   final String initial;
+
+  /// 取一卷的插画；抛出时框里显示加载出错（与「没有插画」分开）。
   final Future<List<TtsCastBookImage>> Function(String bookKey) load;
 
   @override
@@ -268,6 +270,12 @@ class _TtsCastBookImageDialogState extends State<TtsCastBookImageDialog> {
         (BuildContext context, AsyncSnapshot<List<TtsCastBookImage>> snap) {
           if (snap.connectionState != ConnectionState.done) {
             return const FushiLoadingView();
+          }
+          if (snap.hasError) {
+            return FushiPlaceholderMessage(
+              icon: FushiIcons.brokenImage,
+              message: t.error_load_failed,
+            );
           }
           final List<TtsCastBookImage> images =
               snap.data ?? const <TtsCastBookImage>[];
