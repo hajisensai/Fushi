@@ -193,6 +193,7 @@ import 'package:fushi/src/storage/app_database_host_context.dart';
 import 'package:fushi/src/storage/app_host_steps.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/books_directory.dart';
+import 'package:fushi/src/storage/data_root_migrator.dart';
 import 'package:fushi/src/storage/download_layout.dart';
 import 'package:fushi/src/storage/download_root_migrator.dart';
 import 'package:fushi/src/storage/export_directory.dart';
@@ -4046,6 +4047,36 @@ class AppModel
     // Windows 安装向导里选的「数据存储位置」经一次性引导文件送达，必须在 resolve
     // 读 data_root pref 之前消费（全新安装才生效，见该函数契约）。
     await consumeInstallerDataRootBootstrap();
+    // BUG-6371：在解析数据根和打开数据库之前，先恢复上次中断的数据根搬移账本。
+    // 恢复不了会抛 DataRootMigrationRecoveryException，直接进入失败页展示数据位置，绝不新建空库。
+    if (!popupDictionary.isDictionaryPopupProcess) {
+      final Directory platformSupport =
+          await AppPaths.platformSupportRootDirectory();
+      final File journalFile = File(
+        AppStorageArea.dataRootMoveJournal.pathUnder(platformSupport.path),
+      );
+      final DataRootMoveRecoveryReport? recovery =
+          await DataRootMigrator.recoverFromJournal(
+            journalFile: journalFile,
+            isTargetCommitted: (DataRootMoveTargetSnapshot target) =>
+                AppPaths.isDataRootMoveTargetCommitted(
+                  dataRootPrefValue: target.dataRootPrefValue,
+                  androidDocumentsLocation: target.androidDocumentsLocation,
+                  isDefaultLocation: target.isDefaultLocation,
+                ),
+          );
+      if (recovery != null) {
+        ErrorLogService.instance.logDataLocation(
+          'DataRootMigration.recovered',
+          'outcome=${recovery.outcome.name} '
+              'oldDocs=${recovery.oldDocumentsRoot} '
+              'newDocs=${recovery.newDocumentsRoot} '
+              'oldSupport=${recovery.oldSupportRoot} '
+              'newSupport=${recovery.newSupportRoot} '
+              'leftovers=${recovery.leftoverPaths.length}',
+        );
+      }
+    }
     // TODO-935 E0：三个数据根经唯一入口 [AppPaths] 解析（内部已honor测试分支
     // [fushiTestDirectory]，故行为与旧的 test/production 双分支逐字节等价）。
     _appPaths = await AppPaths.resolve();

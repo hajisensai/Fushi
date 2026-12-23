@@ -1241,6 +1241,19 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.userData,
   ),
 
+  /// 数据根搬移的持久化账本 `<平台 support>/data_root_move.json`（BUG-6371）：与
+  /// `shared_preferences.json` 同目录、不随数据根搬走。每搬一项前先记录意图并刷盘，
+  /// 改写 fast-resume 前记录原字节，提交前写 `committing`、提交后写 `committed`；
+  /// 启动时在 `AppPaths.resolve()` 与开库之前按它恢复。
+  dataRootMoveJournal(
+    id: 'data_root_move_journal',
+    root: StorageRootId.platformSupport,
+    relativePath: 'data_root_move.json',
+    looseNamePatterns: <String>['data_root_move.json*'],
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
   /// 从 AnkiMobile 备份导入的已制卡词条快照
   /// `<平台 support>/ankimobile_imported_expressions.json`（单个文件，用户导入的）。
   ankiMobileImportedExpressions(

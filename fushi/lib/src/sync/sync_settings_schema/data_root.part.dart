@@ -282,6 +282,9 @@ Future<DataRootMigrationRunOutcome> runDataRootMigration({
           target: target,
           platformSupportRoot: platformSupport,
           provenance: provenance,
+          journalFile: File(
+            AppStorageArea.dataRootMoveJournal.pathUnder(platformSupport.path),
+          ),
           swapLease: lease,
           commitLocation: (DataRootMigrationTarget t) async {
             final SharedPreferences sp = await SharedPreferences.getInstance();

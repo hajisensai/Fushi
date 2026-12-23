@@ -283,6 +283,7 @@ class _PlatformFixedRestore {
         // 暂存目录里只会是半成品。
         if (area == null ||
             area == AppStorageArea.sharedPreferences ||
+            area == AppStorageArea.dataRootMoveJournal ||
             area == AppStorageArea.platformFixedRestore) {
           continue;
         }
