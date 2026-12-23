@@ -14,6 +14,13 @@ import kotlin.test.assertEquals
 class ClearanceUserAgentInterceptorTest {
     private val userAgents = ClearanceUserAgents()
 
+    private fun report(
+        cookie: Cookie? = null,
+        userAgent: String? = "WebKit/1",
+        passes: Map<String, String> = emptyMap(),
+        site: String = "raw.test",
+    ) = userAgents.replaceForSite(site, listOfNotNull(cookie?.let { it to userAgent }), passes)
+
     private fun clearance(
         domain: String = "raw.test",
         name: String = CLOUDFLARE_CLEARANCE_COOKIE,
@@ -67,7 +74,7 @@ class ClearanceUserAgentInterceptorTest {
 
     @Test
     fun `requests carrying a clearance use the browser's user agent`() {
-        userAgents.bind(clearance(), "WebKit/1")
+        report(clearance())
 
         assertEquals("WebKit/1" to "WebKit/1", send("https://raw.test/top.json"))
         assertEquals("WebKit/1" to "WebKit/1", send("https://api.raw.test/top.json"))
@@ -75,7 +82,7 @@ class ClearanceUserAgentInterceptorTest {
 
     @Test
     fun `other sites keep the source's own user agent`() {
-        userAgents.bind(clearance(), "WebKit/1")
+        report(clearance())
 
         assertEquals("Source/1" to "Source/1", send("https://elsewhere.test/"))
         assertEquals("Source/1" to "Source/1", send("https://notraw.test/"))
@@ -83,25 +90,50 @@ class ClearanceUserAgentInterceptorTest {
 
     @Test
     fun `ordinary cookies never change the user agent`() {
-        userAgents.bind(clearance(name = "session"), "WebKit/1")
+        report(clearance(name = "session"))
 
         assertEquals("Source/1" to "Source/1", send("https://raw.test/"))
     }
 
     @Test
     fun `an expired clearance stops applying`() {
-        userAgents.bind(clearance(expiresAt = System.currentTimeMillis() - 1), "WebKit/1")
+        report(clearance(expiresAt = System.currentTimeMillis() - 1))
 
         assertEquals("Source/1" to "Source/1", send("https://raw.test/"))
     }
 
     @Test
     fun `the latest clearance wins and one of unknown origin releases the override`() {
-        userAgents.bind(clearance(), "WebKit/1")
-        userAgents.bind(clearance(), "WebKit/2")
+        report(clearance())
+        report(clearance(), "WebKit/2")
         assertEquals("WebKit/2", userAgents.userAgentFor("https://raw.test/".toHttpUrl()))
 
-        userAgents.bind(clearance(), null)
+        report(clearance(), null)
         assertEquals("Source/1" to "Source/1", send("https://raw.test/"))
+    }
+
+    // The site refused the source's User-Agent but never challenged the browser: there is
+    // no clearance, and a retry that kept the source's User-Agent would be refused forever.
+    @Test
+    fun `a host that let the browser in without a clearance gets its user agent too`() {
+        report(passes = mapOf("raw.test" to "WebKit/1"))
+
+        assertEquals("WebKit/1" to "WebKit/1", send("https://raw.test/top.json"))
+        // Only the host that was verified: nothing is known about the others.
+        assertEquals("Source/1" to "Source/1", send("https://api.raw.test/top.json"))
+        assertEquals("Source/1" to "Source/1", send("https://elsewhere.test/"))
+    }
+
+    @Test
+    fun `each report replaces what was known about that site and only that site`() {
+        report(clearance(domain = "other.test"), userAgent = "Other/1", site = "other.test")
+        report(clearance())
+
+        report(passes = mapOf("raw.test" to "WebKit/2"))
+        assertEquals("WebKit/2" to "WebKit/2", send("https://raw.test/"))
+
+        report()
+        assertEquals("Source/1" to "Source/1", send("https://raw.test/"))
+        assertEquals("Other/1" to "Other/1", send("https://other.test/"))
     }
 }

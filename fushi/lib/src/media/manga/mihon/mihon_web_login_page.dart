@@ -154,7 +154,8 @@ class MihonWebLoginPage extends StatefulWidget {
 
   /// 测试注入：默认读这张 WebView 的 `navigator.userAgent`。
   ///
-  /// 登录页一律用浏览器自己的 UA，导出时随 cookie 存下（[MangaCookie.userAgent]）：
+  /// 登录页一律用浏览器自己引擎的 UA（手机上是它的桌面版，
+  /// [browserSessionWebViewSettings]），导出时随 cookie 存下（[MangaCookie.userAgent]）：
   /// 站点把会话（以及顺手解掉的 `cf_clearance`）绑在 UA 上时，之后的请求照它发。
   final Future<String?> Function()? userAgentReader;
 
@@ -200,6 +201,7 @@ class _MihonWebLoginPageState extends State<MihonWebLoginPage> {
   /// 环境就绪前不建 WebView（见类文档）。
   bool _environmentReady = false;
   WebViewEnvironment? _environment;
+  InAppWebViewSettings? _settings;
 
   InAppWebViewController? _controller;
   bool _canGoBack = false;
@@ -301,6 +303,10 @@ class _MihonWebLoginPageState extends State<MihonWebLoginPage> {
     } on Object {
       environment = null;
     }
+    // 不导出时（Android 漫画扩展直接读系统 cookie）UA 归扩展自己定，保持 WebView 默认。
+    _settings = await browserSessionWebViewSettings(
+      desktopSite: widget.jar != null,
+    );
     if (!mounted) return;
     setState(() {
       _environment = environment;
@@ -641,10 +647,7 @@ class _MihonWebLoginPageState extends State<MihonWebLoginPage> {
         key: const ValueKey<String>('mihon_login_webview'),
         webViewEnvironment: _environment,
         initialUrlRequest: URLRequest(url: WebUri.uri(widget.baseUrl)),
-        initialSettings: InAppWebViewSettings(
-          javaScriptEnabled: true,
-          sharedCookiesEnabled: true,
-        ),
+        initialSettings: _settings,
         onWebViewCreated: (InAppWebViewController controller) {
           if (mounted) setState(() => _controller = controller);
         },

@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:fushi/src/media/manga/cookie/cloudflare_challenge_page.dart';
 import 'package:fushi/src/media/manga/cookie/manga_cookie_jar.dart';
+import 'package:fushi/src/media/manga/cookie/manga_web_view_environment.dart';
 
 /// BUG-1876 审查修复：过盾页「解完」的判据是出现一个**值不同于 jar 现存条目**
 /// 的 `cf_clearance`——共享 cookie 存储里的陈旧 cookie 不能秒判成功；持久化
@@ -17,10 +18,10 @@ class _MemoryJar extends MangaCookieJar {
   _MemoryJar() : super(File('unused-by-memory-jar'));
 
   String? clearanceValue;
-  String? clearanceUserAgent;
   bool failPersist = false;
-  int replaceCalls = 0;
-  List<MangaCookie>? merged;
+  int saveCalls = 0;
+  String? savedUserAgent;
+  List<MangaCookie>? saved;
 
   @override
   Future<void> ensureLoaded() async {}
@@ -33,28 +34,25 @@ class _MemoryJar extends MangaCookieJar {
       name: kCloudflareClearanceCookie,
       value: value,
       domain: url.host,
-      userAgent: clearanceUserAgent,
     );
   }
 
   @override
-  Future<bool> mergeResponseCookies(List<MangaCookie> incoming) async {
-    merged = incoming;
-    return true;
-  }
-
-  @override
-  Future<void> replaceForHost(String host, List<MangaCookie> fresh) async {
-    replaceCalls++;
+  Future<void> recordBrowserVerification(
+    Uri challengeUrl, {
+    required String userAgent,
+    required List<MangaCookie> cookies,
+  }) async {
+    saveCalls++;
     if (failPersist) {
       throw const FileSystemException('disk full');
     }
-    for (final MangaCookie cookie in fresh) {
-      if (cookie.name == kCloudflareClearanceCookie) {
-        clearanceValue = cookie.value;
-        clearanceUserAgent = cookie.userAgent;
-      }
-    }
+    saved = cookies;
+    savedUserAgent = userAgent;
+    clearanceValue = cookies
+        .where((MangaCookie cookie) => cookie.isClearance)
+        .map((MangaCookie cookie) => cookie.value)
+        .firstOrNull;
   }
 }
 
@@ -129,7 +127,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.byType(CloudflareChallengePage), findsOneWidget);
       expect(popped(), isNull);
-      expect(jar.replaceCalls, 0);
+      expect(jar.saveCalls, 0);
     },
   );
 
@@ -165,13 +163,13 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 200));
     expect(popped(), isNull);
-    expect(jar.replaceCalls, 0, reason: '没有 UA 的放行 cookie 是废的，不能存');
+    expect(jar.saveCalls, 0, reason: '没有 UA 的放行 cookie 是废的，不能存');
 
     userAgent = 'WebKit/1';
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pumpAndSettle();
     expect(popped(), isTrue);
-    expect(jar.clearanceUserAgent, 'WebKit/1');
+    expect(jar.savedUserAgent, 'WebKit/1');
   });
 
   // 用户看到的就是这个：浏览器里那条放行仍有效，站点直接出 JSON、不发新 cookie。
@@ -194,10 +192,12 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     await tester.pumpAndSettle();
     expect(popped(), isTrue);
-    expect(jar.clearanceUserAgent, 'WebKit/1');
+    expect(jar.savedUserAgent, 'WebKit/1');
   });
 
-  testWidgets('站点不给浏览器出挑战：收尾，只并 cookie 并删掉被拒的旧放行', (WidgetTester tester) async {
+  testWidgets('站点不给浏览器出挑战：收尾并记下浏览器的 UA，没有放行 cookie 也算过', (
+    WidgetTester tester,
+  ) async {
     final _MemoryJar jar = _MemoryJar()..clearanceValue = 'refused';
     final bool? Function() popped = await openPage(
       tester,
@@ -208,11 +208,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     await tester.pumpAndSettle();
     expect(popped(), isTrue);
-    expect(jar.replaceCalls, 0, reason: '整站替换会抹掉 jar 里的登录会话');
-    expect(
-      jar.merged!.map((MangaCookie c) => '${c.name}:${c.isExpiredAt(1)}'),
-      <String>['pref:false', '$kCloudflareClearanceCookie:true'],
-    );
+    expect(jar.savedUserAgent, 'WebKit');
+    expect(jar.saved!.map((MangaCookie c) => c.name), <String>['pref']);
+    expect(jar.clearanceValue, isNull);
   });
 
   testWidgets('跳转途中闪过一次放行不收尾', (WidgetTester tester) async {
@@ -274,20 +272,69 @@ void main() {
     expect(popped(), isTrue);
   });
 
-  test('验证页与登录页都不覆盖 WebView 的 UA', () {
+  // BUG-6371：UA 由唯一的一处决定（同引擎桌面版），两张页面都不自己拼设置。
+  test('验证页与登录页的 WebView 设置只来自 browserSessionWebViewSettings', () {
     for (final String path in <String>[
       'lib/src/media/manga/cookie/cloudflare_challenge_page.dart',
       'lib/src/media/manga/mihon/mihon_web_login_page.dart',
     ]) {
       final String source = File(path).readAsStringSync();
-      final Iterable<Match> settings = RegExp(
-        r'InAppWebViewSettings\([^)]*\)',
-      ).allMatches(source);
-      expect(settings, isNotEmpty, reason: path);
-      for (final Match match in settings) {
-        expect(match[0], isNot(contains('userAgent:')), reason: path);
-      }
+      expect(source, contains('await browserSessionWebViewSettings('));
+      expect(source, contains('initialSettings: _settings,'));
+      expect(source, isNot(contains('InAppWebViewSettings(')), reason: path);
     }
+  });
+
+  group('browserSessionWebViewSettings', () {
+    const String androidUa =
+        'Mozilla/5.0 (Linux; Android 15; Pixel 9 Build/X; wv) '
+        'AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 '
+        'Chrome/140.0.7339.51 Mobile Safari/537.36';
+
+    test('Android：同版本引擎的桌面 UA；读不到默认 UA 也不退回手机版', () async {
+      final InAppWebViewSettings settings = await browserSessionWebViewSettings(
+        platform: TargetPlatform.android,
+        defaultUserAgentReader: () async => androidUa,
+      );
+      expect(
+        settings.userAgent,
+        'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 '
+        '(KHTML, like Gecko) Chrome/140.0.7339.51 Safari/537.36',
+      );
+      expect(settings.sharedCookiesEnabled, isTrue);
+      final InAppWebViewSettings fallback = await browserSessionWebViewSettings(
+        platform: TargetPlatform.android,
+        defaultUserAgentReader: () async => throw StateError('no webview'),
+      );
+      expect(fallback.userAgent, isNot(contains('Mobile')));
+    });
+
+    test('iOS 用 WebKit 自己的桌面模式，不改 UA 字符串（不冒充 Chrome）', () async {
+      final InAppWebViewSettings settings = await browserSessionWebViewSettings(
+        platform: TargetPlatform.iOS,
+      );
+      expect(settings.userAgent, InAppWebViewSettings().userAgent);
+      expect(settings.preferredContentMode, UserPreferredContentMode.DESKTOP);
+    });
+
+    test('桌面平台与不导出的登录页保持 WebView 自己的 UA', () async {
+      final String? untouched = InAppWebViewSettings().userAgent;
+      for (final TargetPlatform platform in <TargetPlatform>[
+        TargetPlatform.linux,
+        TargetPlatform.macOS,
+        TargetPlatform.windows,
+      ]) {
+        final InAppWebViewSettings settings =
+            await browserSessionWebViewSettings(platform: platform);
+        expect(settings.userAgent, untouched, reason: '$platform');
+      }
+      final InAppWebViewSettings android = await browserSessionWebViewSettings(
+        desktopSite: false,
+        platform: TargetPlatform.android,
+        defaultUserAgentReader: () async => androidUa,
+      );
+      expect(android.userAgent, untouched);
+    });
   });
 
   testWidgets('persist failure keeps the page open and retries next poll', (
@@ -303,7 +350,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     expect(find.byType(CloudflareChallengePage), findsOneWidget);
     expect(popped(), isNull);
-    expect(jar.replaceCalls, greaterThan(1)); // 每轮轮询都在重试持久化
+    expect(jar.saveCalls, greaterThan(1)); // 每轮轮询都在重试持久化
 
     // 磁盘恢复后下一轮补写成功、正常收尾。
     jar.failPersist = false;

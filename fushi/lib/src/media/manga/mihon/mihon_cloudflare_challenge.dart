@@ -7,10 +7,10 @@ import 'package:fushi/src/utils/app_ui_scale.dart';
 
 /// 把「在 WebView 里解 Cloudflare 挑战」装成 [MihonCloudflareGate.resolver]。
 /// 在 app 根 navigator 就绪后调用一次；桌面 Mihon 运行时的 `solveCloudflare`
-/// 会推一页 [CloudflareChallengePage]，拿到 `cf_clearance` 后自动关闭。
+/// 会推一页 [CloudflareChallengePage]，站点放行后自动关闭。
 ///
 /// 页面本体与 LNReader 小说源共用：两边的需求逐字相同（打开被拦 URL、
-/// 轮询到一个值不同于 jar 现存条目的 `cf_clearance`、连同浏览器 UA 整站回存），分成两页只会
+/// 等它放行、把放行身份记回 jar），分成两页只会
 /// 让完成判据悄悄漂移。
 ///
 /// 按 host 单飞：同站的并发解题共享同一次，后到的等第一次的结果。顺序是硬要求

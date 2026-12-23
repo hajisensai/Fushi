@@ -94,7 +94,7 @@ void main() {
       final MangaCookieJar jar = MangaCookieJar(
         File('${dir.path}/cookies.json'),
       );
-      await jar.replaceForHost('img.example', <MangaCookie>[
+      await jar.replaceForSite('img.example', <MangaCookie>[
         const MangaCookie(
           name: 'cf_clearance',
           value: 'token',

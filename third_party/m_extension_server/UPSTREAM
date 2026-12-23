@@ -344,7 +344,21 @@ overlay/.../network/interceptor/CloudflareInterceptor.kt:
   CloudflareChallengeRequiredException carrying the blocked URL and the exact
   User-Agent the request went out with; DalvikHandler walks the cause chain and
   reports errorKind "cloudflare" + challengeUrl + userAgent so the host can open
-  a browser with the same identity -- cf_clearance is bound to both.
+  a browser there.
+
+overlay/.../network/interceptor/ClearanceUserAgentInterceptor.kt (new),
+.../network/NetworkHelper.kt, .../network/MemoryCookieJar.kt,
+overlay/.../controller/SourceCookieInjection.kt (BUG-6371):
+  A site that wants verification only accepts the browser that passed it, and a
+  browser cannot pass while posing as another engine, so the requests follow the
+  browser and not the other way round. Every call carries the host's complete
+  verification state of the source's site: each cf_clearance with the User-Agent
+  that earned it (field `userAgent` in X-Fushi-Cookies), and the hosts that let
+  the browser in without issuing one (X-Fushi-Browser-Passes, base64 JSON array
+  of {host, userAgent}). It replaces what the sidecar knew about that site:
+  MemoryCookieJar.replace drops clearances the host no longer sends, which would
+  otherwise keep going out and be handed back as good. The interceptor sits on
+  the shared client, so extensions deriving client hints see the same browser.
 
 overlay/.../network/Requests.kt, .../network/interceptor/RateLimitInterceptor.kt,
 .../network/interceptor/SpecificHostRateLimitInterceptor.kt (BUG-2601):
@@ -502,6 +516,11 @@ overlay/ (full-file replacements):
   .../network/interceptor/CloudflareInterceptor.kt
                                                 detects Cloudflare challenges
                                                 and reports URL + User-Agent
+  .../network/interceptor/ClearanceUserAgentInterceptor.kt
+                                                User-Agent of the browser a
+                                                site was verified in
+  .../network/MemoryCookieJar.kt                atomic replace, so clearances
+                                                the host dropped do not stay
   .../network/Requests.kt                       suspend OkHttpClient.get/post
                                                 (extensions-lib 16)
   .../network/interceptor/RateLimitInterceptor.kt

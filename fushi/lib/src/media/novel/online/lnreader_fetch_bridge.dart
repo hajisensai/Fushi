@@ -226,11 +226,15 @@ class LnReaderFetchBridge {
         } else {
           headers['cookie'] = cookie;
         }
-        // 每一跳重算：会话属于哪个站，UA 就跟到哪个站。
-        headers['user-agent'] =
-            cloudflare.jar.userAgentFor(current, chosen: pluginUserAgent) ??
-            requestUserAgent;
       }
+      // 每一跳重算：会话属于哪个站，UA 就跟到哪个站。
+      headers['user-agent'] =
+          cloudflare.jar.userAgentFor(
+            current,
+            chosen: pluginUserAgent,
+            sendsJarCookies: !pluginCookie,
+          ) ??
+          requestUserAgent;
       headers.forEach((String name, String value) {
         if (_managedRequestHeaders.contains(name)) return;
         request.headers.set(name, value, preserveHeaderCase: true);
@@ -437,25 +441,25 @@ Map<String, String> lnReaderImageHeaders({
       headers['Cookie'] = cookies
           .map((MangaCookie cookie) => '${cookie.name}=${cookie.value}')
           .join('; ');
-      final String? chosen = pluginHeaders.entries
-          .where(
-            (MapEntry<String, String> header) =>
-                header.key.toLowerCase() == 'user-agent',
-          )
-          .map((MapEntry<String, String> header) => header.value)
-          .firstOrNull;
-      final String? userAgent = cloudflare?.jar.userAgentFor(
-        uri,
-        chosen: chosen,
-      );
-      if (userAgent != null) {
-        headers
-          ..removeWhere(
-            (String key, String _) => key.toLowerCase() == 'user-agent',
-          )
-          ..['User-Agent'] = userAgent;
-      }
     }
+  }
+  final String? chosen = pluginHeaders.entries
+      .where(
+        (MapEntry<String, String> header) =>
+            header.key.toLowerCase() == 'user-agent',
+      )
+      .map((MapEntry<String, String> header) => header.value)
+      .firstOrNull;
+  // 只凭 UA 放行的站没有 cookie 可带，所以不挂在「有没有 cookie」上。
+  final String? userAgent = cloudflare?.jar.userAgentFor(
+    uri,
+    chosen: chosen,
+    sendsJarCookies: !hasCookie,
+  );
+  if (userAgent != null) {
+    headers
+      ..removeWhere((String key, String _) => key.toLowerCase() == 'user-agent')
+      ..['User-Agent'] = userAgent;
   }
   return headers;
 }

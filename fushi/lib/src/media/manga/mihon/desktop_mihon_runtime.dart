@@ -155,9 +155,13 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
   /// 各不相同），按 baseUrl 筛会把只作用在登录子域上的会话 cookie 整个丢掉。域
   /// 匹配由 sidecar 那边的 okhttp jar 按每个实际请求 URL 去做。
   ///
-  /// UA 不在这里单独设：它是 cookie 的一部分（[MangaCookie.userAgent]），随载荷一起
-  /// 过去。sidecar 只在请求带着 `cf_clearance` 时换成解题浏览器的 UA
-  /// （`ClearanceUserAgentInterceptor`），其余请求保持源自己选的 UA。
+  /// 源的 UA 不在这里改：sidecar 只对浏览器过了验证的站换成那个浏览器的 UA
+  /// （`ClearanceUserAgentInterceptor`），其余请求保持源自己选的。UA 或随 `cf_clearance`
+  /// 走（[MangaCookie.userAgent]），或在站点没发放行 cookie 时单独走
+  /// [kMihonBrowserPassHeader]。
+  ///
+  /// 放行归宿主所有：sidecar 按每次调用收到的这两份整体替换该站的旧放行，宿主删掉的
+  /// 不会留在它的内存 jar 里继续发。
   Future<Map<String, String>> _headersFor(
     Map<String, String> headers,
     MihonSource? source,
@@ -168,6 +172,10 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
     final List<MangaCookie> cookies = _cookies.cookiesForSite(base.host);
     if (cookies.isNotEmpty) {
       headers[kMihonCookieHeader] = encodeMihonCookieWire(cookies);
+    }
+    final List<MangaBrowserPass> passes = _cookies.passesForSite(base.host);
+    if (passes.isNotEmpty) {
+      headers[kMihonBrowserPassHeader] = encodeMihonBrowserPassWire(passes);
     }
     return headers;
   }
@@ -234,8 +242,7 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
 
   /// 在宿主的浏览器里解 Cloudflare 挑战，把拿到的整站 cookie 写进 [_cookies]。
   ///
-  /// [userAgent]（sidecar 发出的 UA）在桌面用不上：`cf_clearance` 只认解题浏览器
-  /// 自己的 UA，浏览器冒充不了别的引擎（BUG-6371），所以是 sidecar 改用浏览器的。
+  /// [userAgent]（sidecar 发出的 UA）在桌面用不上：放行只认解题浏览器自己的 UA，浏览器冒充不了别的引擎（BUG-6371），所以是 sidecar 改用浏览器的。
   /// 写进的是同一个 jar 实例，下一次调用 [_headersFor] 就会把新 cookie 与 UA 注入
   /// sidecar，不需要重启子进程。
   @override

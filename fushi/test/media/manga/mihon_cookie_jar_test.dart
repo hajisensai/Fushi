@@ -44,7 +44,7 @@ void main() {
     final Uri site = Uri.parse('https://bookwalker.jp/');
 
     test('落盘后另一个实例读得回来', () async {
-      await jar().replaceForHost('bookwalker.jp', <MangaCookie>[
+      await jar().replaceForSite('bookwalker.jp', <MangaCookie>[
         cookie(kCloudflareClearanceCookie, userAgent: 'WebKit/1'),
       ]);
       final MihonCookieJar reopened = jar();
@@ -57,13 +57,13 @@ void main() {
       expect(store.userAgentFor(site), isNull);
       expect(store.userAgentFor(site, chosen: 'Plugin/1'), 'Plugin/1');
 
-      await store.replaceForHost('bookwalker.jp', <MangaCookie>[
+      await store.replaceForSite('bookwalker.jp', <MangaCookie>[
         cookie('session', userAgent: 'Login/1'),
       ]);
       expect(store.userAgentFor(site), 'Login/1');
       expect(store.userAgentFor(site, chosen: 'Plugin/1'), 'Plugin/1');
 
-      await store.replaceForHost('bookwalker.jp', <MangaCookie>[
+      await store.replaceForSite('bookwalker.jp', <MangaCookie>[
         cookie('session', userAgent: 'Login/1'),
         cookie(kCloudflareClearanceCookie, userAgent: 'WebKit/1'),
       ]);
@@ -76,7 +76,7 @@ void main() {
 
     test('放行过期后不再指定 UA', () async {
       final MihonCookieJar store = jar();
-      await store.replaceForHost('bookwalker.jp', <MangaCookie>[
+      await store.replaceForSite('bookwalker.jp', <MangaCookie>[
         cookie(
           kCloudflareClearanceCookie,
           expiresAt: now + 1000,
@@ -90,27 +90,142 @@ void main() {
 
     test('运行时回传的同名 cookie 不带 UA：沿用原来的，不清掉', () async {
       final MihonCookieJar store = jar();
-      await store.replaceForHost('bookwalker.jp', <MangaCookie>[
-        cookie(kCloudflareClearanceCookie, userAgent: 'WebKit/1'),
+      await store.replaceForSite('bookwalker.jp', <MangaCookie>[
+        cookie('session', userAgent: 'WebKit/1'),
       ]);
       expect(
-        await store.mergeFromRuntime(<MangaCookie>[
-          cookie(kCloudflareClearanceCookie),
-        ]),
+        await store.mergeFromRuntime(<MangaCookie>[cookie('session')]),
         isFalse,
         reason: '同值回传不算变化，不该每个请求都写盘',
       );
       await store.mergeFromRuntime(<MangaCookie>[
-        cookie(kCloudflareClearanceCookie, value: 'renewed'),
+        cookie('session', value: 'renewed'),
       ]);
-      expect(store.clearanceFor(site)?.value, 'renewed');
-      expect(store.clearanceFor(site)?.userAgent, 'WebKit/1');
+      expect(store.cookiesFor(site).single.value, 'renewed');
+      expect(store.cookiesFor(site).single.userAgent, 'WebKit/1');
+    });
+  });
+
+  // BUG-6371：放行身份 = 浏览器 UA + 可选的 cf_clearance。
+  group('recordBrowserVerification', () {
+    final Uri site = Uri.parse('https://bookwalker.jp/');
+
+    test('没发放行 cookie 的站：UA 就是凭据，压过请求方自选的，重启仍在', () async {
+      await jar().recordBrowserVerification(
+        site,
+        userAgent: 'WebKit/1',
+        cookies: const <MangaCookie>[],
+      );
+      final MihonCookieJar store = jar();
+      await store.ensureLoaded();
+      expect(store.userAgentFor(site, chosen: 'Plugin/1'), 'WebKit/1');
+      expect(
+        store.userAgentFor(site, chosen: 'Plugin/1', sendsJarCookies: false),
+        'WebKit/1',
+        reason: '不依赖 cookie 的放行，请求方自带 Cookie 时照样要用',
+      );
+      // 只验证过这一个 host。
+      expect(
+        store.userAgentFor(Uri.parse('https://api.bookwalker.jp/')),
+        isNull,
+      );
+      // 旧版本把没有 name 的条目当无效 cookie 跳过，文件仍是它认识的数组。
+      expect(store.cookies, isEmpty);
+      expect(jsonDecode(file().readAsStringSync()), isA<List<Object?>>());
+    });
+
+    test('验证页不是登录快照：已登录的会话不被浏览器里的匿名会话盖掉', () async {
+      final MihonCookieJar store = jar();
+      // 旧版本登录的会话（没有 UA）也一样。
+      await store.replaceForSite('bookwalker.jp', <MangaCookie>[
+        cookie('session', value: 'signed-in'),
+        cookie(kCloudflareClearanceCookie, value: 'refused'),
+      ]);
+      for (final List<MangaCookie> earned in <List<MangaCookie>>[
+        <MangaCookie>[],
+        <MangaCookie>[cookie(kCloudflareClearanceCookie, value: 'fresh')],
+      ]) {
+        await store.recordBrowserVerification(
+          site,
+          userAgent: 'WebKit/1',
+          cookies: <MangaCookie>[
+            cookie('session', value: 'anonymous'),
+            cookie('pref'),
+            ...earned,
+          ],
+        );
+        expect(store.cookieHeaderFor(site), contains('session=signed-in'));
+        expect(store.cookieHeaderFor(site), contains('pref=v'));
+        expect(
+          store.clearanceFor(site)?.value,
+          earned.isEmpty ? isNull : 'fresh',
+          reason: '走到验证页说明旧放行已被拒',
+        );
+        expect(store.userAgentFor(site, chosen: 'Plugin/1'), 'WebKit/1');
+      }
+    });
+
+    test('拿到放行 cookie 后 UA 跟着它走，过期就放开，不留只凭 UA 的记录', () async {
+      final MihonCookieJar store = jar();
+      await store.recordBrowserVerification(
+        site,
+        userAgent: 'WebKit/1',
+        cookies: const <MangaCookie>[],
+      );
+      expect(store.passesForSite('bookwalker.jp'), hasLength(1));
+      await store.recordBrowserVerification(
+        site,
+        userAgent: 'WebKit/2',
+        cookies: <MangaCookie>[
+          cookie(kCloudflareClearanceCookie, expiresAt: now + 1000),
+        ],
+      );
+      expect(store.passesForSite('bookwalker.jp'), isEmpty);
+      expect(store.userAgentFor(site, chosen: 'Plugin/1'), 'WebKit/2');
+      now += 2000;
+      expect(store.userAgentFor(site, chosen: 'Plugin/1'), 'Plugin/1');
+    });
+
+    test('运行时回传的旧放行不会复活', () async {
+      final MihonCookieJar store = jar();
+      await store.replaceForSite('bookwalker.jp', <MangaCookie>[
+        cookie(kCloudflareClearanceCookie, value: 'refused'),
+      ]);
+      await store.recordBrowserVerification(
+        site,
+        userAgent: 'WebKit/1',
+        cookies: const <MangaCookie>[],
+      );
+      expect(
+        await store.mergeFromRuntime(<MangaCookie>[
+          cookie(kCloudflareClearanceCookie, value: 'refused'),
+        ]),
+        isFalse,
+      );
+      expect(store.clearanceFor(site), isNull);
+    });
+
+    test('换一个浏览器登录后放行跟着换；登出一并清掉', () async {
+      final MihonCookieJar store = jar();
+      await store.recordBrowserVerification(
+        site,
+        userAgent: 'WebKit/1',
+        cookies: const <MangaCookie>[],
+      );
+      await store.replaceForSite('bookwalker.jp', <MangaCookie>[
+        cookie('session', userAgent: 'Chrome/1'),
+      ]);
+      expect(store.userAgentFor(site, chosen: 'Plugin/1'), 'Chrome/1');
+      await store.clearForHost('bookwalker.jp');
+      final MihonCookieJar reopened = jar();
+      await reopened.ensureLoaded();
+      expect(reopened.userAgentFor(site, chosen: 'Plugin/1'), 'Plugin/1');
     });
   });
 
   group('持久化与域匹配', () {
     test('写入后另一个实例读得回来（进程重启不掉登录）', () async {
-      await jar().replaceForHost('bookwalker.jp', <MangaCookie>[
+      await jar().replaceForSite('bookwalker.jp', <MangaCookie>[
         cookie('session', value: 'abc'),
       ]);
 
@@ -124,7 +239,7 @@ void main() {
 
     test('Secure 的 cookie 只发给 https，明文请求不带', () async {
       final MihonCookieJar store = jar();
-      await store.replaceForHost('bookwalker.jp', <MangaCookie>[
+      await store.replaceForSite('bookwalker.jp', <MangaCookie>[
         const MangaCookie(
           name: 'session',
           value: 'abc',
@@ -153,10 +268,10 @@ void main() {
 
     test('父域 cookie 对子域生效，无关站点不串味', () async {
       final MihonCookieJar store = jar();
-      await store.replaceForHost('bookwalker.jp', <MangaCookie>[
+      await store.replaceForSite('bookwalker.jp', <MangaCookie>[
         cookie('session', value: 'abc'),
       ]);
-      await store.replaceForHost('cmoa.jp', <MangaCookie>[
+      await store.replaceForSite('cmoa.jp', <MangaCookie>[
         cookie('other', value: 'zzz', domain: 'cmoa.jp'),
       ]);
 
@@ -169,7 +284,7 @@ void main() {
 
     test('过期条目不再发出', () async {
       final MihonCookieJar store = jar();
-      await store.replaceForHost('bookwalker.jp', <MangaCookie>[
+      await store.replaceForSite('bookwalker.jp', <MangaCookie>[
         cookie('session', value: 'abc', expiresAt: now + 1000),
       ]);
 
@@ -189,7 +304,7 @@ void main() {
 
     test('清除落盘失败后再次明确清除，重启也不能恢复旧登录态', () async {
       final MihonCookieJar store = jar();
-      await store.replaceForHost('bookwalker.jp', <MangaCookie>[
+      await store.replaceForSite('bookwalker.jp', <MangaCookie>[
         cookie('session'),
       ]);
       final Directory blocked = await Directory('${file().path}.tmp').create();
@@ -206,10 +321,10 @@ void main() {
 
     test('clearForHost 只清该站，其它站保留', () async {
       final MihonCookieJar store = jar();
-      await store.replaceForHost('bookwalker.jp', <MangaCookie>[
+      await store.replaceForSite('bookwalker.jp', <MangaCookie>[
         cookie('session'),
       ]);
-      await store.replaceForHost('cmoa.jp', <MangaCookie>[
+      await store.replaceForSite('cmoa.jp', <MangaCookie>[
         cookie('other', domain: 'cmoa.jp'),
       ]);
 
@@ -286,10 +401,10 @@ void main() {
     });
   });
 
-  group('mergeFromRuntime 的语义与 replaceForHost 刻意不同', () {
+  group('mergeFromRuntime 的语义与 replaceForSite 刻意不同', () {
     test('逐条覆盖同名条目，不动同站其它条目', () async {
       final MihonCookieJar store = jar();
-      await store.replaceForHost('bookwalker.jp', <MangaCookie>[
+      await store.replaceForSite('bookwalker.jp', <MangaCookie>[
         cookie('session', value: 'old'),
         cookie('remember', value: 'keep'),
       ]);
@@ -309,7 +424,7 @@ void main() {
 
     test('值没变就不落盘（每个请求都写一次文件是不可接受的）', () async {
       final MihonCookieJar store = jar();
-      await store.replaceForHost('bookwalker.jp', <MangaCookie>[
+      await store.replaceForSite('bookwalker.jp', <MangaCookie>[
         cookie('session', value: 'same'),
       ]);
       final DateTime before = file().lastModifiedSync();
@@ -331,7 +446,7 @@ void main() {
   group('mergeResponseCookies（LNReader 出站桥的 Set-Cookie）', () {
     test('过期条目表示删除同名同域条目；mergeFromRuntime 仍只忽略它', () async {
       final MihonCookieJar store = jar();
-      await store.replaceForHost('bookwalker.jp', <MangaCookie>[
+      await store.replaceForSite('bookwalker.jp', <MangaCookie>[
         cookie('session', value: 'old'),
         cookie('remember', value: 'keep'),
       ]);
@@ -413,7 +528,7 @@ void main() {
     // 审查（PR #2986）：加载时 IO 失败曾被当成「加载成功、空 jar」，紧接着第一次
     // 合并就拿空快照覆盖掉磁盘上的登录 / cf_clearance。
     test('加载遇 IO 失败不当成空 jar：写入失败、磁盘不被覆盖，下次重试加载后再合并', () async {
-      await jar().replaceForHost('bookwalker.jp', <MangaCookie>[
+      await jar().replaceForSite('bookwalker.jp', <MangaCookie>[
         cookie('session', value: 'signed-in'),
         cookie(kCloudflareClearanceCookie, value: 'cf'),
       ]);
@@ -453,7 +568,7 @@ void main() {
     });
 
     test('加载 IO 失败时读路径照样按无 cookie 继续，不拦调用', () async {
-      await jar().replaceForHost('bookwalker.jp', <MangaCookie>[
+      await jar().replaceForSite('bookwalker.jp', <MangaCookie>[
         cookie('session', value: 'signed-in'),
       ]);
       final MangaCookieJar store = MangaCookieJar.lazy(
@@ -557,6 +672,16 @@ void main() {
       );
     });
 
+    test('没有放行 cookie 的放行发给 sidecar 的那一份（跨语言契约）', () {
+      // 与 `SourceCookieInjectionTest.kt` 的 `passWire` 逐字节相同，同上理由。
+      expect(
+        encodeMihonBrowserPassWire(const <MangaBrowserPass>[
+          MangaBrowserPass(host: 'raw.test', userAgent: 'Mozilla/5.0 WebKit/1'),
+        ]),
+        'W3siaG9zdCI6InJhdy50ZXN0IiwidXNlckFnZW50IjoiTW96aWxsYS81LjAgV2ViS2l0LzEifV0=',
+      );
+    });
+
     test('坏载荷降级成空表，不抛', () {
       expect(decodeMihonCookieWire('not-base64!!'), isEmpty);
       expect(decodeMihonCookieWire(base64Encode(utf8.encode('{}'))), isEmpty);
@@ -627,6 +752,32 @@ void main() {
       expect(headers.containsKey(kMihonCookieHeader), isFalse);
     });
 
+    test('浏览器被直接放行：没有任何 cookie 也把放行身份交给 sidecar', () async {
+      final MihonCookieJar store = jar();
+      await store.recordBrowserVerification(
+        Uri.parse('https://api.bookwalker.jp/v1'),
+        userAgent: 'WebKit/1',
+        cookies: const <MangaCookie>[],
+      );
+
+      final Map<String, String> headers = await runtimeWith(
+        store,
+      ).debugRequestHeaders(source);
+
+      expect(headers.containsKey(kMihonCookieHeader), isFalse);
+      expect(
+        jsonDecode(
+          utf8.decode(base64Decode(headers[kMihonBrowserPassHeader]!)),
+        ),
+        <Object>[
+          <String, Object?>{
+            'host': 'api.bookwalker.jp',
+            'userAgent': 'WebKit/1',
+          },
+        ],
+      );
+    });
+
     test('不设源 UA：既不发专用头，也不借用传输层的 User-Agent', () async {
       final MihonCookieJar store = jar();
       await store.replaceForSite('bookwalker.jp', <MangaCookie>[
@@ -669,7 +820,7 @@ void main() {
 
     test('响应回传的 cookie 被并回宿主 jar（会话轮转不掉登录）', () async {
       final MihonCookieJar store = jar();
-      await store.replaceForHost('bookwalker.jp', <MangaCookie>[
+      await store.replaceForSite('bookwalker.jp', <MangaCookie>[
         cookie('session', value: 'old'),
       ]);
 
@@ -692,7 +843,7 @@ void main() {
 
     test('没有回传头时不动 jar', () async {
       final MihonCookieJar store = jar();
-      await store.replaceForHost('bookwalker.jp', <MangaCookie>[
+      await store.replaceForSite('bookwalker.jp', <MangaCookie>[
         cookie('session', value: 'old'),
       ]);
 

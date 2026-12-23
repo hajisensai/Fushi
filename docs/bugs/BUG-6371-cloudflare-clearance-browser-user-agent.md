@@ -10,7 +10,10 @@
   - 解题页多一个完成信号：主文档加载完、没有加载错误、也没有 Cloudflare 的 `_cf_chl_opt` 标记，连续两轮成立就收尾（站点不给浏览器出挑战、或放行没换值时都不会有新 cookie）。没拿到放行时只并 cookie，不整站替换 jar 里的会话。
   - 扩展回传的 cookie 取回传请求自己的 UA。
   - 规则只写一次：`MangaCookieJar.userAgentFor`（放行 cookie 的 UA 必须用；普通会话 cookie 只补缺省）。小说桥逐跳重算，图片头同规则。
+  - 放行身份 = 浏览器 UA + **可选**的 `cf_clearance`（合并审查时补）：站点只嫌请求方的 UA、对真浏览器不出挑战时没有放行 cookie，只把 UA 挂在 cookie 上就带不回去，验证页报成功、源照旧报要验证、无限重复。这种站记 `MangaBrowserPass`（host + UA），经 `X-Fushi-Browser-Passes` 头交给 sidecar。
+  - 放行归宿主所有：sidecar 每次调用按宿主给的整体替换该站的放行（`ClearanceUserAgents.replaceForSite` + `MemoryCookieJar.replace`），宿主也不再收运行时回传的 `cf_clearance`；否则删掉的旧放行会从 sidecar 的内存 jar 写回来。
+  - 手机（小说源）：登录页 / 验证页用同引擎的桌面版 UA（`browserSessionWebViewSettings` → `webBrowserUserAgentFor`，iOS 走 WebKit 的桌面内容模式），未指定 UA 的插件请求照旧是桌面版。
   - sidecar：`ClearanceUserAgentInterceptor` 是共享 client 上的应用层拦截器，排在扩展自己的拦截器之前，扩展按 UA 推出的其它头随之一致。
   - 网页小说取图带显示那一页的浏览器的 UA；补取缺图时向浏览器要。
 - **[x] ② 已加自动化测试** — `cloudflare_challenge_page_test.dart`、`mihon_cookie_jar_test.dart`、`mihon_web_login_page_test.dart`、`lnreader_fetch_bridge_test.dart`、`lnreader_cover_image_test.dart`、`web_novel_library_test.dart`、`fushi_api_server_site_cookies_test.dart`；Kotlin：`ClearanceUserAgentInterceptorTest.kt`、`SourceCookieInjectionTest.kt`（同一份线格式载荷钉在两侧）。
-- **备注**：Linux 桌面 app 已实测（2026-12-22，Debian trixie 容器 + Xvfb，临时集成测试开真的解题页、对真站，未入库）：首次解题 5.8 秒自动关页，cookie + 浏览器 UA 取回 200、经 sidecar 网络层也是 200；浏览器仍持有有效放行（cookie 不换值）时 1.1 秒自动关页；删掉旧放行重开 5.1 秒。对照：WebView 冒充 Chrome 91 也拿到 `cf_clearance`，重放仍 403。同日又装真扩展走完整条 UI（加仓库 → 安装 → 打开源 → 验证 → 自动重试 → 列表 → 章节）：修复后验证页自己关，列表载入；换回旧代码连验三次都报同一个错。途中发现的两个问题见 BUG-6373、BUG-6374。站点放行浏览器、却按别的特征（如 TLS 指纹）拦 sidecar 时，页面会正常关闭，但重试仍报原错误。站点自己的 4xx / 5xx 页不算放行，Linux 上靠 BUG-6372 补上的 HTTP 错误上报。
+- **备注**：Linux 桌面 app 已实测（2026-12-22，Debian trixie 容器 + Xvfb，临时集成测试开真的解题页、对真站，未入库）：首次解题 5.8 秒自动关页，cookie + 浏览器 UA 取回 200、经 sidecar 网络层也是 200；浏览器仍持有有效放行（cookie 不换值）时 1.1 秒自动关页；删掉旧放行重开 5.1 秒。对照：WebView 冒充 Chrome 91 也拿到 `cf_clearance`，重放仍 403。同日又装真扩展走完整条 UI（加仓库 → 安装 → 打开源 → 验证 → 自动重试 → 列表 → 章节）：修复后验证页自己关，列表载入；换回旧代码连验三次都报同一个错。未实测（合并审查后的改动）：Android / iOS 的登录与验证、「不发 cookie 直接放行」的真站，只有自动化测试。途中发现的两个问题见 BUG-6373、BUG-6374。站点放行浏览器、却按别的特征（如 TLS 指纹）拦 sidecar 时，页面会正常关闭，但重试仍报原错误。站点自己的 4xx / 5xx 页不算放行，Linux 上靠 BUG-6372 补上的 HTTP 错误上报。

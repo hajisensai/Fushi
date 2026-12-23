@@ -20,14 +20,16 @@ const String kCloudflarePassedScript =
     "document.readyState==='complete'&&"
     "typeof window._cf_chl_opt==='undefined')?'passed':''";
 
-/// 用浏览器**自己的 User-Agent** 加载被拦的页面，让用户/浏览器完成 Cloudflare
-/// 验证；`cf_clearance` 一落到 WebView 的 cookie 存储就连同该 UA 整站导出到 [jar]
-/// 并返回 true，之后带这条 cookie 的请求由各运行时改用这个 UA
-/// （[MangaCookieJar.userAgentFor]）。
+/// 用浏览器**自己引擎的 User-Agent** 加载被拦的页面，让用户/浏览器完成 Cloudflare
+/// 验证；完成后把放行身份（UA + 可选的 `cf_clearance`）记进 [jar] 并返回 true
+/// （[MangaCookieJar.recordBrowserVerification]），之后对该站的请求由各运行时改用这个
+/// UA（[MangaCookieJar.userAgentFor]）。
 ///
 /// 不能反过来让 WebView 冒充被拦请求的 UA（BUG-6371）：Linux 的 WPE / Apple 的
 /// WKWebView 不是 Chromium，冒充 Chrome 时 Cloudflare 每轮都发一条新
 /// `cf_clearance` 却一直不放行，拿到第一条就关页只会带回一条废 cookie。
+///
+/// 手机上用同引擎的桌面版 UA（[browserSessionWebViewSettings]）。
 ///
 /// 完成信号有两个，先到先算：
 /// 1. 出现一个**值不同于 jar 里现存条目**的 `cf_clearance`。只查存在不行：WebView 的
@@ -51,7 +53,7 @@ class CloudflareChallengePage extends StatefulWidget {
 
   final Uri challengeUrl;
 
-  /// 解完后整站 cookie 写进这里。基类即可：桌面 Mihon 与 LNReader 小说源各有
+  /// 解完后放行身份与 cookie 记进这里。基类即可：桌面 Mihon 与 LNReader 小说源各有
   /// 自己的 jar，解题页对两边逐字相同，不再复制一页。
   final MangaCookieJar jar;
 
@@ -104,7 +106,6 @@ class _CloudflareChallengePageState extends State<CloudflareChallengePage>
   /// jar 里现存（= 已被判失效）的 `cf_clearance` 值；WebView 里出现同值只说明
   /// 共享 cookie 存储还留着旧账，不算解完。null = 基线未就绪，先不判。
   Set<String>? _staleClearance;
-  MangaCookie? _stale;
 
   /// 主文档这次加载失败（断网、站点自己的 4xx / 5xx）：错误页里也没有挑战标记，不能
   /// 当成放行。
@@ -116,6 +117,7 @@ class _CloudflareChallengePageState extends State<CloudflareChallengePage>
   /// 环境就绪前不建 WebView、也不轮询（cookie 查询要绑它）。
   bool _environmentReady = false;
   WebViewEnvironment? _environment;
+  InAppWebViewSettings? _settings;
   InAppWebViewController? _controller;
 
   @override
@@ -164,6 +166,7 @@ class _CloudflareChallengePageState extends State<CloudflareChallengePage>
       environment = null;
     }
     _environment = environment;
+    _settings = await browserSessionWebViewSettings();
   }
 
   Future<MangaCookie?> _initBaseline() async {
@@ -175,7 +178,6 @@ class _CloudflareChallengePageState extends State<CloudflareChallengePage>
       // jar 读不动就当没有旧值：最坏情况是把陈旧 cookie 误判为解完，
       // 重试失败后调用方按原错误上报，不会卡死。
     }
-    _stale = current;
     _staleClearance = <String>{?current?.value};
     return current;
   }
@@ -229,10 +231,10 @@ class _CloudflareChallengePageState extends State<CloudflareChallengePage>
       final String? userAgent = await _readUserAgent();
       if (userAgent == null || !mounted) return;
       try {
-        await _export(
-          cookies
-              .map((Cookie cookie) => _toJarCookie(cookie, userAgent))
-              .toList(growable: false),
+        await widget.jar.recordBrowserVerification(
+          widget.challengeUrl,
+          userAgent: userAgent,
+          cookies: cookies.map(_toJarCookie).toList(growable: false),
         );
       } on Object {
         // 持久化失败先不置 _done：cookie 还在 WebView 里，下一轮轮询重试；
@@ -266,36 +268,13 @@ class _CloudflareChallengePageState extends State<CloudflareChallengePage>
     }
   }
 
-  Future<void> _export(List<MangaCookie> cookies) async {
-    final String host = widget.challengeUrl.host;
-    final bool hasClearance = cookies.any(
-      (MangaCookie cookie) => cookie.name == kCloudflareClearanceCookie,
-    );
-    if (hasClearance) return widget.jar.replaceForHost(host, cookies);
-    // 没出挑战就放行：浏览器这份不是登录快照，别拿它整站替换掉 jar 里的会话；只并进去，
-    // 并删掉已被拒的旧放行。
-    final MangaCookie? stale = _stale;
-    await widget.jar.mergeResponseCookies(<MangaCookie>[
-      ...cookies,
-      if (stale != null)
-        MangaCookie(
-          name: stale.name,
-          value: stale.value,
-          domain: stale.domain,
-          path: stale.path,
-          expiresAt: 0,
-        ),
-    ]);
-  }
-
-  MangaCookie _toJarCookie(Cookie cookie, String userAgent) => MangaCookie(
+  MangaCookie _toJarCookie(Cookie cookie) => MangaCookie(
     name: cookie.name,
     value: cookie.value?.toString() ?? '',
     domain: cookie.domain ?? widget.challengeUrl.host,
     path: cookie.path ?? '/',
     secure: cookie.isSecure ?? false,
     expiresAt: cookie.expiresDate,
-    userAgent: userAgent,
   );
 
   @override
@@ -333,11 +312,7 @@ class _CloudflareChallengePageState extends State<CloudflareChallengePage>
                           initialUrlRequest: URLRequest(
                             url: WebUri.uri(widget.challengeUrl),
                           ),
-                          initialSettings: InAppWebViewSettings(
-                            // 刻意不设 userAgent：见类文档。
-                            javaScriptEnabled: true,
-                            sharedCookiesEnabled: true,
-                          ),
+                          initialSettings: _settings,
                           onWebViewCreated:
                               (InAppWebViewController controller) =>
                                   _controller = controller,

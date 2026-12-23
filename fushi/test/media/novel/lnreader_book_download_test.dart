@@ -255,7 +255,7 @@ void main() {
         final LnReaderCloudflare cloudflare = LnReaderCloudflare(
           MangaCookieJar(File('${root.path}/cookies.json')),
         );
-        await cloudflare.jar.replaceForHost('127.0.0.1', const <MangaCookie>[
+        await cloudflare.jar.replaceForSite('127.0.0.1', const <MangaCookie>[
           MangaCookie(
             name: 'cf_clearance',
             value: 'token',

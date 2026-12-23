@@ -1,7 +1,10 @@
 package mextensionserver.controller
 
+import android.app.Application
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import eu.kanade.tachiyomi.network.NetworkHelper
 import okhttp3.Cookie
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -164,5 +167,60 @@ class SourceCookieInjectionTest {
     fun `domainOf falls back to localhost for sources without a base url`() {
         assertEquals("localhost", SourceCookieInjection.domainOf(null))
         assertEquals("localhost", SourceCookieInjection.domainOf("not a source"))
+    }
+
+    /** Host -> sidecar only; the same literal is pinned in `mihon_cookie_jar_test.dart`. */
+    private val passWire =
+        "W3siaG9zdCI6InJhdy50ZXN0IiwidXNlckFnZW50IjoiTW96aWxsYS81LjAgV2ViS2l0LzEifV0="
+
+    @Test
+    fun `browser passes decode, and a malformed list means none`() {
+        assertEquals(
+            mapOf("raw.test" to "Mozilla/5.0 WebKit/1"),
+            SourceCookieInjection.decodeBrowserPasses(passWire),
+        )
+        assertEquals(emptyMap(), SourceCookieInjection.decodeBrowserPasses("not-base64!!"))
+        assertEquals(
+            emptyMap(),
+            SourceCookieInjection.decodeBrowserPasses(
+                java.util.Base64.getEncoder().encodeToString(
+                    """[{"host":"a.test","userAgent":"bad\nvalue"},{"host":"","userAgent":"x"}]""".toByteArray(),
+                ),
+            ),
+        )
+    }
+
+    // The jar outlives the call: a refused clearance the host dropped used to stay here,
+    // go out again with the next request and be handed back to the host as good.
+    @Test
+    fun `a clearance the host no longer sends leaves the jar, the session stays`() {
+        val network = NetworkHelper(Application())
+        val clearance =
+            Cookie
+                .Builder()
+                .name("cf_clearance")
+                .value("refused")
+                .domain("raw.test")
+                .build()
+        val session =
+            Cookie
+                .Builder()
+                .name("session")
+                .value("signed-in")
+                .domain("raw.test")
+                .build()
+        SourceCookieInjection.applyHostSession(
+            network,
+            "raw.test",
+            listOf(clearance, session).map { SourceCookieInjection.HostCookie(it, "WebKit/1") },
+            emptyMap(),
+        )
+        val url = "https://raw.test/".toHttpUrl()
+        assertEquals(setOf("cf_clearance", "session"), network.cookieJar.loadForRequest(url).map { it.name }.toSet())
+
+        SourceCookieInjection.applyHostSession(network, "raw.test", emptyList(), mapOf("raw.test" to "WebKit/2"))
+
+        assertEquals(listOf("session"), network.cookieJar.loadForRequest(url).map { it.name })
+        assertEquals("WebKit/2", network.clearanceUserAgents.userAgentFor(url))
     }
 }

@@ -16,41 +16,82 @@ import okhttp3.Response
 const val CLOUDFLARE_CLEARANCE_COOKIE = "cf_clearance"
 
 /**
- * The User-Agent of the browser that earned each `cf_clearance` the host injected.
+ * The User-Agent of the browser each site let through, as the host last reported it.
  *
  * Cloudflare only honours a clearance together with the User-Agent it was issued to, and
  * a browser cannot earn a working one while claiming to be another engine (WebKit posing
  * as Chrome is handed a clearance that is refused on the next request, BUG-6371). So the
- * browser verifies as itself and the requests carrying its clearance follow.
+ * browser verifies as itself and the requests to that site follow.
+ *
+ * A site may also let the browser in without issuing a clearance at all, because its rule
+ * only objected to the source's User-Agent. There is no cookie to hang the User-Agent on
+ * then, so such a host is listed on its own (a "pass"); without it the retry would go out
+ * unchanged and be refused again, forever.
  */
 class ClearanceUserAgents {
-    private val byDomain = LinkedHashMap<String, Pair<Cookie, String>>()
+    private val clearances = mutableListOf<Pair<Cookie, String>>()
+    private val passes = mutableMapOf<String, String>()
 
-    /** Records who earned [cookie]; `null` when the host does not know. */
+    /**
+     * Makes [clearances] and [passes] everything known about [site].
+     *
+     * A clearance whose User-Agent the host does not know (`null`) sets no override.
+     */
     @Synchronized
-    fun bind(
-        cookie: Cookie,
-        userAgent: String?,
+    fun replaceForSite(
+        site: String,
+        clearances: List<Pair<Cookie, String?>>,
+        passes: Map<String, String>,
     ) {
-        if (cookie.name != CLOUDFLARE_CLEARANCE_COOKIE) return
-        if (userAgent == null) {
-            byDomain.remove(cookie.domain)
-        } else {
-            byDomain[cookie.domain] = cookie to userAgent
+        this.clearances.removeAll { (cookie, _) ->
+            isStaleClearance(cookie, site, passes.keys) ||
+                clearances.any { (fresh, _) -> fresh.domain == cookie.domain }
         }
+        clearances.forEach { (cookie, userAgent) ->
+            if (cookie.name == CLOUDFLARE_CLEARANCE_COOKIE && userAgent != null) {
+                this.clearances.add(cookie to userAgent)
+            }
+        }
+        this.passes.keys.removeAll { isSameSite(site, it) }
+        this.passes.putAll(passes)
     }
 
     /** The User-Agent a request to [url] must use, or `null` when it may keep its own. */
     @Synchronized
     fun userAgentFor(url: HttpUrl): String? =
-        byDomain.values
+        clearances
             .firstOrNull { (cookie, _) ->
                 cookie.matches(url) && cookie.expiresAt > System.currentTimeMillis()
-            }?.second
+            }?.second ?: passes[url.host]
+
+    companion object {
+        /**
+         * Whether [cookie] is a clearance the host's report for [site] supersedes: one of
+         * the site's own, or one covering a host that was let through without any.
+         */
+        fun isStaleClearance(
+            cookie: Cookie,
+            site: String,
+            passedHosts: Set<String>,
+        ): Boolean =
+            cookie.name == CLOUDFLARE_CLEARANCE_COOKIE &&
+                (isSameSite(site, cookie.domain) || passedHosts.any { covers(cookie.domain, it) })
+
+        /** Same rule as the host's `cookiesForSite`: either one covers the other. */
+        private fun isSameSite(
+            site: String,
+            domain: String,
+        ): Boolean = covers(site, domain) || covers(domain, site)
+
+        private fun covers(
+            domain: String,
+            host: String,
+        ): Boolean = host.equals(domain, ignoreCase = true) || host.endsWith(".$domain", ignoreCase = true)
+    }
 }
 
 /**
- * Overrides the source's own User-Agent on requests that carry a browser's clearance.
+ * Overrides the source's own User-Agent on requests to a site a browser was let into.
  *
  * An application interceptor on the shared client, not a network one: extensions derive
  * their other browser headers (client hints, header order) from the User-Agent they see

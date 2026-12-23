@@ -1,8 +1,11 @@
 package mextensionserver.controller
 
+import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import eu.kanade.tachiyomi.network.NetworkHelper
+import eu.kanade.tachiyomi.network.interceptor.CLOUDFLARE_CLEARANCE_COOKIE
+import eu.kanade.tachiyomi.network.interceptor.ClearanceUserAgents
 import eu.kanade.tachiyomi.source.online.HttpSource
 import fi.iki.elonen.NanoHTTPD
 import okhttp3.Cookie
@@ -32,6 +35,15 @@ import java.util.Base64
  * so one codec serves both directions.
  */
 const val COOKIE_HEADER = "X-Fushi-Cookies"
+
+/**
+ * Request header listing the hosts that let the host's browser through without issuing a
+ * `cf_clearance` (BUG-6371), as base64(UTF-8 JSON array) of `{host, userAgent}`.
+ *
+ * A clearance carries its User-Agent on the cookie in [COOKIE_HEADER]; here the User-Agent
+ * *is* the whole credential, so there is no cookie to carry it.
+ */
+const val BROWSER_PASS_HEADER = "X-Fushi-Browser-Passes"
 
 /**
  * Response header carrying the cookies a call left in the source's jar.
@@ -96,27 +108,43 @@ object SourceCookieInjection {
      * Domains arrive as the browser recorded them, so a session cookie scoped to
      * a login subdomain stays scoped there instead of being widened to the
      * source's registrable domain and all of its subdomains.
+     *
+     * Verification state is replaced, not added to: only a browser can earn a
+     * `cf_clearance`, so the host's list is the complete one. A clearance it no longer
+     * sends was refused, and one left behind here would keep going out with every
+     * request (and be reported back as if it were still good).
      */
     fun injectRequestCookies(
         session: NanoHTTPD.IHTTPSession,
         source: Any?,
     ) {
-        val header = headerOf(session, COOKIE_HEADER) ?: return
-        val cookies = decodeHostCookies(header)
-        if (cookies.isEmpty()) return
         val network = networkOf(source) ?: return
-        val jar = network.cookieJar
-        cookies.forEach { (cookie, userAgent) ->
-            network.clearanceUserAgents.bind(cookie, userAgent)
-            jar.addAll(
-                HttpUrl
-                    .Builder()
-                    .scheme(if (cookie.secure) "https" else "http")
-                    .host(cookie.domain)
-                    .build(),
-                listOf(cookie),
-            )
-        }
+        applyHostSession(
+            network,
+            domainOf(source),
+            headerOf(session, COOKIE_HEADER)?.let(::decodeHostCookies).orEmpty(),
+            headerOf(session, BROWSER_PASS_HEADER)?.let(::decodeBrowserPasses).orEmpty(),
+        )
+    }
+
+    /** [injectRequestCookies] after decoding, so a test needs no loaded extension. */
+    internal fun applyHostSession(
+        network: NetworkHelper,
+        site: String,
+        cookies: List<HostCookie>,
+        passes: Map<String, String>,
+    ) {
+        network.clearanceUserAgents.replaceForSite(
+            site,
+            cookies
+                .filter { it.cookie.name == CLOUDFLARE_CLEARANCE_COOKIE }
+                .map { it.cookie to it.userAgent },
+            passes,
+        )
+        network.cookieJar.replace(
+            stale = { ClearanceUserAgents.isStaleClearance(it, site, passes.keys) },
+            cookies = cookies.map { it.cookie },
+        )
     }
 
     /** Applies the host-supplied source UA, if it sent one. */
@@ -208,6 +236,37 @@ object SourceCookieInjection {
     /** Inverse of [encodeCookies]; a malformed payload means "no cookies". */
     fun decodeCookies(raw: String): List<Cookie> = decodeHostCookies(raw).map { it.cookie }
 
+    /** Decodes [BROWSER_PASS_HEADER] into host -> User-Agent; malformed means none. */
+    fun decodeBrowserPasses(raw: String): Map<String, String> =
+        try {
+            val nodes = jsonMapper.readTree(String(Base64.getDecoder().decode(raw), Charsets.UTF_8))
+            nodes
+                .takeIf { it.isArray }
+                ?.toList()
+                .orEmpty()
+                .mapNotNull { node ->
+                    val host =
+                        node
+                            .path("host")
+                            .asText("")
+                            .trim()
+                            .lowercase()
+                    val userAgent = userAgentOf(node)
+                    if (host.isEmpty() || userAgent == null) null else host to userAgent
+                }.toMap()
+        } catch (error: IllegalArgumentException) {
+            emptyMap()
+        } catch (error: com.fasterxml.jackson.core.JacksonException) {
+            emptyMap()
+        }
+
+    /** OkHttp throws on a header value outside printable ASCII, so such a UA is no UA. */
+    private fun userAgentOf(node: JsonNode): String? =
+        node
+            .path("userAgent")
+            .asText("")
+            .takeIf { it.isNotBlank() && it.all { char -> char in ' '..'~' } }
+
     /** [decodeCookies] plus each cookie's [HostCookie.userAgent]. */
     fun decodeHostCookies(raw: String): List<HostCookie> =
         try {
@@ -227,12 +286,7 @@ object SourceCookieInjection {
                     if (name.isEmpty() || domain.isEmpty()) {
                         null
                     } else {
-                        // OkHttp throws on a header value outside printable ASCII.
-                        val userAgent =
-                            node
-                                .path("userAgent")
-                                .asText("")
-                                .takeIf { it.isNotBlank() && it.all { char -> char in ' '..'~' } }
+                        val userAgent = userAgentOf(node)
                         Cookie
                             .Builder()
                             .name(name)
