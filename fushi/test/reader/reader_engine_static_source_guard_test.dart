@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_engine_config.dart';
+import 'package:fushi/src/reader/reader_layout_geometry.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/reader_engine_sources.dart';
@@ -83,10 +84,24 @@ void main() {
       final String src = ReaderEngineBundle.source(
         ReaderViewMode.paginated,
       ).trim();
-      // 顶层只有四个全局赋值：常量表、跨宿主片段表、模块函数表、mode 模块数组，最后是
+      // 顶层是几何写入口（只定义函数；重复执行是空操作）与四个全局赋值：常量表、跨宿主片段表、模块函数表、mode 模块数组，最后是
       // install.js 的 window.__fushiEngine 对象字面量；模块体全部包在函数里，由 install
       // 按名调用——顶层副作用会脱离 install 的时序控制。
-      expect(src.startsWith('window.__fushiEngineK = {'), isTrue);
+      final String head = ReaderEngineAssets.script(
+        ReaderEngineAssets.manifest.head,
+      ).trim();
+      expect(
+        head.startsWith(
+          'window.__fushiReaderGeometry = '
+          'window.__fushiReaderGeometry || (function() {',
+        ),
+        isTrue,
+      );
+      expect(src.startsWith(head), isTrue);
+      expect(
+        src.substring(head.length).trimLeft(),
+        startsWith('window.__fushiEngineK = {'),
+      );
       final String entry = readerEngineFile('install').trim();
       expect(entry.startsWith('window.__fushiEngine = {'), isTrue);
       expect(entry.endsWith('};'), isTrue);
@@ -242,9 +257,24 @@ void main() {
     test('BUG-1812 engine turns margin percentages into Dart-sized pixels', () {
       final String engine = ReaderEngineBundle.source(ReaderViewMode.paginated);
       expect(engine, contains('window.__fushiApplyReaderMargins = function'));
-      expect(engine, contains('h * pct(C.marginTop) / 100'));
-      expect(engine, contains('w * pct(C.marginRight) / 100'));
-      expect(engine, contains("setProperty('--reader-margin-top'"));
+      expect(
+        engine,
+        contains('window.__fushiReaderGeometry.margins(C, w, h);'),
+      );
+      expect(
+        engine,
+        contains(
+          "setVar('--reader-margin-top', "
+          "(h * percent(source.marginTop) / 100) + 'px')",
+        ),
+      );
+      expect(
+        engine,
+        contains(
+          "setVar('--reader-margin-right', "
+          "(w * percent(source.marginRight) / 100) + 'px')",
+        ),
+      );
       expect(
         readerEngineModeJs(ReaderViewMode.paginated),
         contains(
@@ -344,7 +374,9 @@ void main() {
         // onInjectionSegmentFailed 报回 Dart）。
         expect(region, contains('ReaderInjectionBatch('));
         for (final String part in <String>[
-          'ReaderInjectionSegment.engine: ReaderEngineBundle.source(',
+          // 引擎由章节 <head> 引用的静态脚本带来，只有没引用它的文档才补发源码。
+          'if (_documentEngineMode != engineConfig.viewMode) '
+              'ReaderInjectionSegment.engine: ReaderEngineBundle.source(',
           'ReaderInjectionSegment.boot: ReaderEngineBundle.boot(engineConfig)',
           // 晚到的光标重锚经 deferred 记在本段名下回报（ReaderInjectionBatch）。
           'whenInitialRestoreSettled(',
@@ -428,14 +460,16 @@ ReaderEngineConfig _sampleConfig({String? sentenceAudioCuesJson}) =>
       initialCharOffset: -1,
       initialCharOffsetEnd: -1,
       initialFragment: null,
-      chromeTopInset: 0,
-      chromeBottomInset: 64,
-      dartPageWidth: 800,
-      dartPageHeight: 600,
-      marginTop: 1.3,
-      marginBottom: 2.7,
-      marginLeft: 3.1,
-      marginRight: 4.2,
+      layout: const ReaderLayoutGeometry(
+        chromeTopInset: 0,
+        chromeBottomInset: 64,
+        pageWidth: 800,
+        pageHeight: 600,
+        marginTop: 1.3,
+        marginBottom: 2.7,
+        marginLeft: 3.1,
+        marginRight: 4.2,
+      ),
       blurImages: false,
       revealedKeys: const <String>[],
       perfTraceEnabled: false,

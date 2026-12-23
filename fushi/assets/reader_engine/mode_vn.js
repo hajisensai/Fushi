@@ -1004,7 +1004,6 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     if (this.readyPromise) return this.readyPromise;
     this.readyPromise = Promise.resolve(document.fonts && document.fonts.ready)
       .then(() => {
-        this.detachChapterSource();
         // BUG-1688：视口 meta 必须最先落地。缺了它 WKWebView 按 980 CSS px 布局再
         // 缩放，文档的 CSS 像素空间与 Dart 逻辑像素空间差 ~2.6 倍（iOS 实测
         // innerWidth=980 vs dartPageWidth=375），下面写进去的 px 全是错单位。
@@ -1012,6 +1011,9 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
         // 几何变量必须在建舞台/量屏之前落地——`fitScreensToViewport` 是按当前
         // `.fushi-vn-screen` 盒切屏的，晚一步就会先按错的盒切一遍。
         this.applyViewportVars();
+        // 整章正文此刻还挂在文档里、加载时已经排好版：摘下之前把各块的尺寸记下来。
+        this.measureSourceExtents();
+        this.detachChapterSource();
         this.ensureStage();
         this.applyImageMaxVars();
         this.buildSourceIndexes();
@@ -1063,6 +1065,119 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
       while (document.body.firstChild) document.body.removeChild(document.body.firstChild);
     }
   },
+  // 估「哪些屏一定装得下」用的底料：整章正文在加载时的那次排版里，每个屏源块沿块轴占多长
+  // （连到下一块的间距一起算），以及那时的行长与字面积。摘下正文之后再也量不到。
+  measureSourceExtents: function() {
+    this.sourceFitBasis = null;
+    var body = document.body;
+    if (!body || !body.getBoundingClientRect || !document.createRange) return;
+    var vertical = this.isVertical();
+    var contentStreamApi = window.fushiReaderVnContentStream;
+    // 块级插图的归类（collectBlockScreenSources 要用）只有挂着的时候量得到；标记幂等。
+    if (contentStreamApi && typeof contentStreamApi.markBookBlockImages === 'function') {
+      contentStreamApi.markBookBlockImages(document);
+    }
+    var range = document.createRange();
+    var blocks = this.collectBlockScreenSources(body).map(function(source) {
+      var target = source.node;
+      if (target.nodeType === Node.TEXT_NODE) {
+        range.selectNodeContents(target);
+        target = range;
+      }
+      var rect = target.getBoundingClientRect();
+      return {
+        node: source.node,
+        start: vertical ? -rect.right : rect.top,
+        extent: vertical ? rect.width : rect.height,
+        evenText: source.node.nodeType === Node.TEXT_NODE ||
+          !source.node.querySelector('img, svg, video, table')
+      };
+    });
+    for (var i = 0; i + 1 < blocks.length; i++) {
+      blocks[i].extent = Math.max(blocks[i].extent, blocks[i + 1].start - blocks[i].start);
+    }
+    this.sourceFitBasis = {
+      blocks: blocks,
+      inlineSize: vertical ? body.clientHeight : body.clientWidth,
+      type: this.typeSizeOf(body)
+    };
+  },
+  // 行高，与一个字占的面积（字号 × 行高；只用来比较两套样式之间的倍数）。
+  typeSizeOf: function(element) {
+    var style = window.getComputedStyle(element);
+    var fontSize = parseFloat(style.fontSize) || 0;
+    var line = parseFloat(style.lineHeight) || fontSize;
+    return { line: line, area: fontSize * line };
+  },
+  // 返回「这一屏肯定装得下吗」的判断函数；没有底料时返回 null，逐屏实测。
+  // 按本屏覆盖的原文区间把各块占的长度加起来，折算到屏盒的行长与当前字面积（只占一块的一部分
+  // 时按字数折算；块里有图 / 表格时字数说明不了长度，按整块算），凡是折算过的每块另加一行，
+  // 盖住折行取整。合计不超过屏盒的八成五才算肯定装得下：余量留给字宽不匀与屏内外样式的小差别。估算只省掉实测，不作数——
+  // 屏真正显示出来时 confirmScreenFits 用实测的判据再核一次，不符就弃用底料、全部实测重切。
+  screenFitEstimator: function() {
+    var basis = this.sourceFitBasis;
+    if (!basis || !basis.blocks.length || !(basis.inlineSize > 0) || !(basis.type.area > 0)) return null;
+    var box = this.screenContentBox();
+    var vertical = this.isVertical();
+    var inlineSize = vertical ? box.height : box.width;
+    var blockSize = vertical ? box.width : box.height;
+    if (!(inlineSize > 0) || !(blockSize > 0)) return null;
+    if (!basis.spans) {
+      basis.spans = [];
+      for (var i = 0; i < basis.blocks.length; i++) {
+        var stats = this.statsForSourceNode(basis.blocks[i].node);
+        if (!stats.hasText) continue;
+        basis.spans.push({
+          startRaw: stats.startRaw,
+          endRaw: stats.endRaw,
+          extent: basis.blocks[i].extent,
+          evenText: basis.blocks[i].evenText
+        });
+      }
+    }
+    var spans = basis.spans;
+    var type = this.typeSizeOf(this.screen);
+    var scale = basis.inlineSize / inlineSize * (type.area / basis.type.area);
+    var rewrapped = Math.abs(scale - 1) > 0.001;
+    var limit = blockSize * 0.85;
+    var self = this;
+    return function(screen) {
+      var startRaw = self.screenStartRawCount(screen);
+      var endRaw = self.screenEndRawCount(screen);
+      var low = 0;
+      var high = spans.length;
+      while (low < high) {
+        var mid = (low + high) >> 1;
+        if (spans[mid].endRaw <= startRaw) low = mid + 1; else high = mid;
+      }
+      var total = 0;
+      var uncovered = endRaw - startRaw;
+      for (var at = low; at < spans.length && spans[at].startRaw < endRaw; at++) {
+        var span = spans[at];
+        var covered = Math.min(endRaw, span.endRaw) - Math.max(startRaw, span.startRaw);
+        var share = covered / (span.endRaw - span.startRaw);
+        uncovered -= covered;
+        if (!span.evenText) share = 1;
+        total += span.extent * share * scale + (share < 1 || rewrapped ? type.line : 0);
+        if (total > limit) return false;
+      }
+      // 不在任何块里的字（块间空白）按字面积摊。
+      return total > 0 && total + uncovered * type.area / inlineSize <= limit;
+    };
+  },
+  // 按估算放行的屏（fitAssumed）第一次上屏时核实。返回 false = 估错了：屏表已经全部按实测
+  // 重切，调用方按字符偏移重新找屏。
+  confirmScreenFits: function(index, content) {
+    var screen = this.screens[index];
+    if (!screen || !screen.fitAssumed) return true;
+    if (this.measuredContentFits({ root: this.screen, content: content })) {
+      screen.fitAssumed = false;
+      return true;
+    }
+    this.sourceFitBasis = null;
+    this.refitScreens();
+    return false;
+  },
   applyViewportMeta: function() {
   R.initViewport();
 
@@ -1076,17 +1191,10 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     // 100vh 兜底：舞台按整个视口排版、量尺比真实屏大出整条 chrome 预留带，于是每屏
     // 首尾行都被顶栏/底栏盖住（iOS 上还要再叠刘海与 home indicator，所以最严重）。
     // 这里与分页 shell 用同一份 C 字段、同一组变量名对齐，VN 不再自成一套几何。
-    var root = document.documentElement;
-    if (!root || !root.style) return;
-    root.style.setProperty('--chrome-top-inset', (Number(C.chromeTopInset) || 0) + 'px');
-    root.style.setProperty('--chrome-bottom-inset', (Number(C.chromeBottomInset) || 0) + 'px');
+    window.__fushiReaderGeometry.chromeInsets(C.chromeTopInset, C.chromeBottomInset);
     var pageWidth = Number(C.dartPageWidth) || window.innerWidth || 0;
     var pageHeight = Number(C.dartPageHeight) || window.innerHeight || 0;
-    if (pageWidth > 0) root.style.setProperty('--page-width', pageWidth + 'px');
-    if (pageHeight > 0) {
-      root.style.setProperty('--page-height', pageHeight + 'px');
-      root.style.setProperty('--reader-viewport-height', pageHeight + 'px');
-    }
+    window.__fushiReaderGeometry.pageBox(pageWidth, pageHeight, pageHeight);
   },
   ensureStage: function() {
     if (this.stage && this.screen) return;
@@ -1108,8 +1216,6 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     // shrink-to-fit `.fushi-vn-content` flex item, VN images rendered tiny. Set
     // the vars to the actual VN viewport so a promoted `.block-img` fills the
     // screen the same way it does in paginated mode.
-    var root = document.documentElement;
-    if (!root || !root.style) return;
     var ratio = K.imageWidthRatio;
     // BUG-1688：「实际 VN 视口」就是 `.fushi-vn-screen` 这个盒——它已扣掉 chrome
     // 预留带与用户边距。原来读 window.innerWidth/Height（整个视口）会把插图算到
@@ -1117,6 +1223,11 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     // BUG-3395：用户左右边距是屏盒的 padding，rect 宽高是 border-box、含 padding。按它
     // 算上限时，边距一加大（右边距 9%）插图就比内容盒宽，只能往一侧溢出被裁（iOS 实机
     // 插图左缘切掉一截、整体偏右）。上限取扣掉 padding 的内容盒。
+    var box = this.screenContentBox();
+    R.imageBox.set({ w: Math.max(1, Math.floor(box.width * ratio)), h: box.height });
+  },
+  // 屏盒扣掉 padding 的内容盒；取不到盒时退回整个视口。
+  screenContentBox: function() {
     var screenBox = this.screen && this.screen.getBoundingClientRect
       ? this.screen.getBoundingClientRect()
       : null;
@@ -1127,10 +1238,10 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
       padX = (parseFloat(screenStyle.paddingLeft) || 0) + (parseFloat(screenStyle.paddingRight) || 0);
       padY = (parseFloat(screenStyle.paddingTop) || 0) + (parseFloat(screenStyle.paddingBottom) || 0);
     }
-    var vw = Math.max(1, ((screenBox && screenBox.width) || window.innerWidth || 0) - padX);
-    var vh = Math.max(1, ((screenBox && screenBox.height) || window.innerHeight || 0) - padY);
-    root.style.setProperty('--fushi-image-max-width', Math.max(1, Math.floor(vw * ratio)) + 'px');
-    root.style.setProperty('--fushi-image-max-height', vh + 'px');
+    return {
+      width: Math.max(1, ((screenBox && screenBox.width) || window.innerWidth || 0) - padX),
+      height: Math.max(1, ((screenBox && screenBox.height) || window.innerHeight || 0) - padY)
+    };
   },
   buildSourceIndexes: function() {
     var contentStreamFactory = window.fushiReaderVnContentStream && window.fushiReaderVnContentStream.create;
@@ -1451,13 +1562,20 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
   },
   fitScreensToViewport: function(screens) {
     if (!screens || !screens.length || !this.stage || !this.screen) return screens || [];
-    var measurement = this.createScreenMeasurement();
-    if (!measurement) return screens;
+    var surelyFits = this.screenFitEstimator();
+    var measurement = null;
     var fitted = [];
     try {
       for (var i = 0; i < screens.length; i++) {
         var screen = screens[i];
-        if (!screen.splittable || this.measureScreenFits(screen, measurement)) {
+        screen.fitAssumed = !!(screen.splittable && surelyFits && surelyFits(screen));
+        if (!screen.splittable || screen.fitAssumed) {
+          fitted.push(screen);
+          continue;
+        }
+        if (!measurement) measurement = this.createScreenMeasurement();
+        if (!measurement) return screens;
+        if (this.measureScreenFits(screen, measurement)) {
           fitted.push(screen);
           continue;
         }
@@ -1469,7 +1587,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
         }
       }
     } finally {
-      if (measurement.root && measurement.root.parentNode) {
+      if (measurement && measurement.root && measurement.root.parentNode) {
         measurement.root.parentNode.removeChild(measurement.root);
       }
     }
@@ -1526,6 +1644,10 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
       while (measurement.content.firstChild) measurement.content.removeChild(measurement.content.firstChild);
     }
     measurement.content.appendChild(screen.render());
+    return this.measuredContentFits(measurement);
+  },
+  // 已经渲染进 [measurement].content 的内容装得下吗（量尺与真实屏共用这一份判据）。
+  measuredContentFits: function(measurement) {
     if (this.measurementScrollFits(measurement)) return true;
     var bounds = this.measurementBounds(measurement);
     if (!bounds) return true;
@@ -1620,30 +1742,96 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     if (!items.length) return [];
     var units = this.viewportSplitUnitsForItems(items);
     if (!units.length) return [];
+    var sliceScreen = (from, to) => {
+      var items = this.textItemsFromViewportUnits(units, from, to);
+      return this.screenFromTextItems(items, 0, items.length, screen.ids);
+    };
     var result = [];
     var start = 0;
+    // 调用方刚量过整屏、装不下：第一屏的断点直接从它的排版里读，不用再排一遍。
+    var guess = this.firstOverflowingUnit(units, 0, units.length, measurement);
     while (start < units.length) {
-      var low = start + 1;
-      var high = units.length;
-      var best = -1;
-      while (low <= high) {
-        var mid = Math.floor((low + high) / 2);
-        var candidateItems = this.textItemsFromViewportUnits(units, start, mid);
-        var candidate = this.screenFromTextItems(candidateItems, 0, candidateItems.length, screen.ids);
-        if (this.measureScreenFits(candidate, measurement)) {
-          best = mid;
-          low = mid + 1;
-        } else {
-          high = mid - 1;
-        }
-      }
-      if (best <= start) best = start + 1;
-      best = this.viewportSplitKinsokuBoundary(units, start, best);
-      var splitItems = this.textItemsFromViewportUnits(units, start, best);
-      result.push(this.screenFromTextItems(splitItems, 0, splitItems.length, screen.ids));
-      start = best;
+      var end = this.viewportSplitEnd(units, start, guess,
+        (to) => this.measureScreenFits(sliceScreen(start, to), measurement), measurement);
+      guess = 2 * end - start;
+      end = this.viewportSplitKinsokuBoundary(units, start, end);
+      result.push(sliceScreen(start, end));
+      start = end;
     }
     return result;
+  },
+  // 从 start 起一屏最多装到哪个单元（不含）：fits(end) 成立而 fits(end + 1) 不成立的那个 end。
+  // 每次 fits 都要渲染并强制排版一次，所以不对半瞎猜：把后面的正文一次排出来，从字的位置直接
+  // 读出第一个越界的字，再从那里向两边倍增试探；猜中时再量两次就能定下来。guess：第一屏是整段
+  // 排版里读出来的断点；之后按上一屏装下的单元数推，只用来少排一些肯定装不下的正文。
+  viewportSplitEnd: function(units, start, guess, fits, measurement) {
+    var low = start;
+    var high = units.length + 1;
+    var probe = guess;
+    if (start > 0) {
+      var limit = Math.min(units.length, guess + ((guess - start) >> 2) + 8);
+      if (fits(limit)) {
+        if (limit >= units.length) return limit;
+        low = limit;
+        limit = units.length;
+        if (fits(limit)) return limit;
+      }
+      high = limit;
+      probe = this.firstOverflowingUnit(units, start, high, measurement);
+    }
+    probe = Math.max(low + 1, Math.min(high - 1, probe));
+    var up = null;
+    for (var step = 1; low + 1 < high; step *= 2) {
+      if (fits(probe)) {
+        low = probe;
+        if (up === false) break;
+        up = true;
+        probe = Math.min(high - 1, probe + step);
+      } else {
+        high = probe;
+        if (up === true) break;
+        up = false;
+        probe = Math.max(low + 1, probe - step);
+      }
+    }
+    while (low + 1 < high) {
+      var mid = (low + high) >> 1;
+      if (fits(mid)) low = mid; else high = mid;
+    }
+    return Math.max(low, start + 1);
+  },
+  // 量尺里此刻排着 units[start, end) 且装不下：第一个越出内容盒的字落在哪个单元。
+  firstOverflowingUnit: function(units, start, end, measurement) {
+    var bounds = this.measurementBounds(measurement);
+    if (!bounds) return end;
+    var walker = this.createWalker(measurement.content);
+    var range = document.createRange();
+    var overflows = (node, from, to) => {
+      range.setStart(node, from);
+      range.setEnd(node, to);
+      return Array.prototype.some.call(range.getClientRects(), (rect) =>
+        (rect.width || rect.height) && !this.rectFitsBounds(rect, bounds, 1));
+    };
+    var before = 0;
+    var node;
+    while (node = walker.nextNode()) {
+      if (overflows(node, 0, node.length)) break;
+      before += node.length;
+    }
+    if (!node) return end;
+    var low = 0;
+    var high = node.length;
+    while (low < high) {
+      var mid = (low + high) >> 1;
+      if (overflows(node, 0, mid + 1)) high = mid; else low = mid + 1;
+    }
+    before += low;
+    for (var i = start; i < end; i++) {
+      var items = units[i].items;
+      for (var j = 0; j < items.length; j++) before -= items[j].end - items[j].start;
+      if (before < 0) return i;
+    }
+    return end;
   },
   // BUG-2905：二分只认「装得下」，切点落在哪个字上全凭运气——段落恰好多出一个「。」
   // 就切出一屏孤零零的「。」，「…しょうな！」」切成「…しょうな！」+「」」。同一段被切
@@ -2670,8 +2858,14 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     }
     var content = document.createElement('div');
     content.className = 'fushi-vn-content';
-    content.appendChild(this.screens[safeIndex].render());
+    var shown = this.screens[safeIndex];
+    content.appendChild(shown.render());
     this.screen.appendChild(content);
+    if (!this.confirmScreenFits(safeIndex, content)) {
+      var confirmed = this.screenIndexForCharOffset(this.screenStartCharCount(shown));
+      this.renderScreen(confirmed < 0 ? safeIndex : confirmed, fullyRevealed);
+      return;
+    }
     this.prewrapScreenSentenceAudioCues();
     this.centerScreenInk(content);
     if (fullyRevealed || this.revealSpeed <= 0) {
@@ -3500,6 +3694,13 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     if (window.__fushiLanes) window.__fushiLanes.repaint();
     this.reportTextLeadsScreenCues(false);
   },
+  // 按当前屏盒从未拆的屏重新拆一遍。
+  refitScreens: function() {
+    this.screens = this.fitScreensToViewport(this.baseScreens
+      ? this.mergeSentenceAudioCrossScreenScreens(this.baseScreens)
+      : this.screens);
+    this.assignScreenProgressAnchors();
+  },
   refitScreensToCurrentViewport: function(anchorCharOffset, rebuildBaseScreens) {
     if (!this.screens || !this.screens.length) return;
     var before = this.screens[this.currentScreenIndex];
@@ -3510,15 +3711,12 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
       this.viewportFitTextItems = null;
       this.buildScreens();
     } else {
-      this.screens = this.fitScreensToViewport(this.baseScreens
-        ? this.mergeSentenceAudioCrossScreenScreens(this.baseScreens)
-        : this.screens);
-      this.assignScreenProgressAnchors();
+      this.refitScreens();
     }
     var anchor = anchorCharOffset;
     if (anchor === undefined) {
       var same = this.screenIndexOfSameSlice(before);
-      if (same >= 0) {
+      if (same >= 0 && this.confirmScreenFits(same, this.screen && this.screen.firstElementChild)) {
         this.keepCurrentScreenAt(same);
         return;
       }
@@ -3552,16 +3750,9 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     // BUG-1688：原实现整个忽略入参，`--page-width/--page-height` 于是永远是 VN
     // 从没写过的空值，量尺只能退回 100vw/100vh。这里与分页 shell 的 updatePageSize
     // 写同一组变量（含 `--reader-viewport-height`），再按新盒重切屏。
-    var root = document.documentElement;
     var w = Math.round(Number(width) || 0);
     var h = Math.round(Number(height) || 0);
-    if (root && root.style) {
-      if (w > 0) root.style.setProperty('--page-width', w + 'px');
-      if (h > 0) {
-        root.style.setProperty('--page-height', h + 'px');
-        root.style.setProperty('--reader-viewport-height', h + 'px');
-      }
-    }
+    window.__fushiReaderGeometry.pageBox(w, h, h);
     if (window.__fushiApplyReaderMargins) {
       window.__fushiApplyReaderMargins(w, h);
     }
@@ -3588,15 +3779,8 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     // _chromeInsetsUnchanged 同一判据）：悬浮底栏下预留恒为 0，开关工具栏前后数值相同，
     // 此前每次都把整章每个可拆屏重量一遍。applyViewportVars 在初始化时写的是同一组内联
     // 变量，所以首次内容就绪的补发也在这里短路。
-    var root = document.documentElement;
-    if (root && root.style) {
-      if (root.style.getPropertyValue('--chrome-top-inset') === (Number(topPx) || 0) + 'px' &&
-          root.style.getPropertyValue('--chrome-bottom-inset') === (Number(bottomPx) || 0) + 'px') {
-        return null;
-      }
-      root.style.setProperty('--chrome-top-inset', (Number(topPx) || 0) + 'px');
-      root.style.setProperty('--chrome-bottom-inset', (Number(bottomPx) || 0) + 'px');
-    }
+    if (window.__fushiReaderGeometry.chromeInsetsAre(topPx, bottomPx)) return null;
+    window.__fushiReaderGeometry.chromeInsets(topPx, bottomPx);
     this.refitScreensToCurrentViewport();
     return null;
   },

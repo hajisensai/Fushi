@@ -6,8 +6,8 @@ import 'package:fushi_engine/epub/reading_position_machine.dart';
 
 /// 往章节文档里装正文引擎（[runReaderChapterInstall] 的 `installEngine`）的结果。
 enum ReaderEngineInstallOutcome {
-  /// 恢复链三段（发送口 / 引擎源码 / boot）都在成败表上确认执行成功：恢复由引擎的
-  /// 异步回执落定。
+  /// 提交了的恢复链段（发送口 / 引擎源码 / boot）都在成败表上确认执行成功：恢复由
+  /// 引擎的异步回执落定。
   installed,
 
   /// 装之前已被新导航顶掉：这一代不再是当前代，什么都不做。
@@ -20,20 +20,25 @@ enum ReaderEngineInstallOutcome {
 
 /// 装章那一次注入（[ReaderInjectionBatch]）的成败表 → [ReaderEngineInstallOutcome]。
 ///
-/// 装章这一批总会提交恢复链上的三段（[ReaderInjectionSegment.onRestoreChain]），所以
-/// 判据是「三段都在成败表上确认 succeeded 才算 installed」，其余一律 failed：
-///  * 某段报了失败 → 回执不会来；
+/// [submitted] 是这一批提交的段。发送口与 boot 每批都有；引擎源码段只在文档没有自己经
+/// `<script src>` 装上引擎时才提交。判据是「恢复链上（[ReaderInjectionSegment.onRestoreChain]）
+/// 该执行的段都在成败表上确认 succeeded 才算 installed」，其余一律 failed：
+///  * 某段报了失败 → 回执不会来。引擎脚本没取到 / 没执行时 `window.__fushiEngine` 不在，
+///    boot 自己抛错，也归这里；
 ///  * 成败表缺失 / 读不出来 → 整批根本没执行。段只隔离**运行时**异常，任一段（包括
 ///    有声书桥、高亮这类旁路段）有语法错误时整份脚本解析失败、一段都不执行，
 ///    `evaluateJavascript` 此时返回 null 而不抛——发送口、引擎、boot 一样没装上。
 /// 光标、有声书桥、高亮的运行时失败是旁路，各自经 `onInjectionSegmentFailed` 回报、
 /// 只记日志，不影响这里。被新导航顶掉的旧代由位置机的代际判据丢弃，不误伤当前导航。
 ReaderEngineInstallOutcome readerEngineInstallOutcomeOf(
-  ReaderInjectionResult injected,
-) =>
-    ReaderInjectionSegment.values
-        .where((ReaderInjectionSegment segment) => segment.onRestoreChain)
-        .every(injected.succeeded)
+  ReaderInjectionResult injected, {
+  required Iterable<ReaderInjectionSegment> submitted,
+}) =>
+    <ReaderInjectionSegment>{
+      ReaderInjectionSegment.bridge,
+      ReaderInjectionSegment.boot,
+      ...submitted.where((ReaderInjectionSegment s) => s.onRestoreChain),
+    }.every(injected.succeeded)
     ? ReaderEngineInstallOutcome.installed
     : ReaderEngineInstallOutcome.failed;
 

@@ -46,6 +46,9 @@ function makeStyle() {
     setProperty(name, value) {
       props[name] = value;
     },
+    getPropertyValue(name) {
+      return props[name] || '';
+    },
   };
 }
 
@@ -60,6 +63,7 @@ function makeContext() {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
+  vm.runInContext(engineFile('geometry'), ctx);
   return { ctx, style };
 }
 

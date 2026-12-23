@@ -81,7 +81,7 @@ const String _readJs = r'''
     pt: bcs.paddingTop, pb: bcs.paddingBottom, colW: bcs.columnWidth,
     inner: [window.innerWidth, window.innerHeight],
     firstP: first,
-    imgMax: [dcs.getPropertyValue('--fushi-image-max-width').trim(), dcs.getPropertyValue('--fushi-image-max-height').trim()]
+    imgMax: [document.getElementById('__fushi-image-box').sheet.cssRules[0].style.getPropertyValue('--fushi-image-max-width').trim(), document.getElementById('__fushi-image-box').sheet.cssRules[0].style.getPropertyValue('--fushi-image-max-height').trim()]
   });
 })()
 ''';

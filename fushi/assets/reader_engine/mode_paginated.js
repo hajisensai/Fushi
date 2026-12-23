@@ -1534,8 +1534,7 @@ window.fushiReader = Object.assign({
     if (this._chromeInsetsUnchanged(topPx, bottomPx)) return;
     var inFlight = this._reanchorPending === true;
     var anchor = inFlight ? null : this._captureGeometryReanchorAnchor();
-    document.documentElement.style.setProperty('--chrome-top-inset', topPx + 'px');
-    document.documentElement.style.setProperty('--chrome-bottom-inset', bottomPx + 'px');
+    window.__fushiReaderGeometry.chromeInsets(topPx, bottomPx);
     // Chrome insets participate in the paginated column-width/pageStep CSS.
     // Cached min/max bounds were built against the previous pitch; retaining
     // them can stop pagination before the final columns after the bottom bar
@@ -1560,13 +1559,6 @@ window.fushiReader = Object.assign({
   // 用分页原生 hint 原语：reflow 前记 getPagePosition(getScrollContext())（分页 ±1 列保持
   // 原页，与 setChromeInsets 的成熟重锚同源），配分页 2 参 scrollToCharOffset(off, hint)。
   // 连续 shell 的对应版本另用 _readContinuousScroll（内容轴 raw scroll），各自 this 解析。
-  _resetImageMaxVars: function() {
-    var box = this._imageMaxBox();
-    document.documentElement.style.setProperty('--fushi-image-max-width', box.w + 'px');
-    document.documentElement.style.setProperty('--fushi-image-max-height', box.h + 'px');
-    // 插图页撑满一页的块向尺寸（BUG-6035），只有翻页模式的 CSS 读它。
-    document.documentElement.style.setProperty('--fushi-page-block-size', box.block + 'px');
-  },
   beginStyleReanchor: function(styleEl, css) {
     // 显式样式变化开启新基线；在飞回调仍持有旧锚完成这次补偿，不取消其 token。
     this._geometryReanchorAnchor = null;
@@ -1647,8 +1639,7 @@ window.fushiReader = Object.assign({
     if (window.fushiReader.didInitialize) return;
     window.fushiReader.didInitialize = true;
     this.perfMark('initStart');
-    document.documentElement.style.setProperty('--chrome-top-inset', C.chromeTopInset + 'px');
-    document.documentElement.style.setProperty('--chrome-bottom-inset', C.chromeBottomInset + 'px');
+    window.__fushiReaderGeometry.chromeInsets(C.chromeTopInset, C.chromeBottomInset);
     R.initViewport();
 
     // TODO-736 B-1：存图片宽比值供 _resetImageMaxVars 读（_sharedJs 不插值，见那里注释）。
@@ -1665,21 +1656,14 @@ window.fushiReader = Object.assign({
     console.log('[FushiInit] dartW=' + dartW + ' dartH=' + dartH
       + ' innerW=' + window.innerWidth + ' innerH=' + window.innerHeight
       + ' usedW=' + pageWidth + ' usedH=' + pageHeight + ' viewportH=' + viewportHeight);
-    document.documentElement.style.setProperty('--page-height', pageHeight + 'px');
-    document.documentElement.style.setProperty('--reader-viewport-height', viewportHeight + 'px');
-    document.documentElement.style.setProperty('--page-width', pageWidth + 'px');
+    window.__fushiReaderGeometry.pageBox(pageWidth, viewportHeight, pageHeight);
     this._resetImageMaxVars();
     window.fushiReader.pageHeight = pageHeight;
     window.fushiReader.viewportHeight = viewportHeight;
     window.fushiReader.pageWidth = pageWidth;
     var imagePromises = R.initImages(C);
 
-    var spacer = document.createElement('div');
-    spacer.style.height = K.trailingSpacerHeightCss;
-    spacer.style.width = K.trailingSpacerWidthCss;
-    spacer.style.display = 'block';
-    spacer.style.breakInside = 'avoid';
-    document.body.appendChild(spacer);
+    window.__fushiReaderGeometry.trailingSpacer(K.trailingSpacerHeightCss, K.trailingSpacerWidthCss);
     this.perfMark('initSyncDone');
     Promise.all(imagePromises).then(function() {
       window.fushiReader.perfMark('imagesReady');
@@ -1709,9 +1693,7 @@ window.fushiReader = Object.assign({
     // 与 inset 变化共用精确语义锚，不能退回节点粒度 progress（高度往返会再量化）。
     var inFlight = this._reanchorPending === true;
     var anchor = inFlight ? null : this._captureGeometryReanchorAnchor();
-    document.documentElement.style.setProperty('--page-height', newHeight + 'px');
-    document.documentElement.style.setProperty('--reader-viewport-height', newViewportHeight + 'px');
-    document.documentElement.style.setProperty('--page-width', newWidth + 'px');
+    window.__fushiReaderGeometry.pageBox(newWidth, newViewportHeight, newHeight);
     window.__fushiApplyReaderMargins(newWidth, newViewportHeight);
     this._resetImageMaxVars();
     this.pageHeight = newHeight;

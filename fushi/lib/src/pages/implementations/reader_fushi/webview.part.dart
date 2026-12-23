@@ -75,6 +75,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       });
     }
     _dispatchPosition(const DocumentRequested());
+    _documentEngineMode = null;
     // 新文档从这一刻起才是事件的合法来源：被它替换的文档晚到的事件由 router 丢弃。
     _bodyJsRouter.beginDocument();
     try {
@@ -149,6 +150,25 @@ extension _ReaderWebView on _ReaderFushiPageState {
           asset.offsetInBytes,
           asset.lengthInBytes,
         ),
+      );
+    }
+
+    if (path.startsWith(ReaderEngineScript.urlPrefix)) {
+      final ReaderEngineScript? script = ReaderEngineBundle.scriptForUrlPath(
+        path,
+      );
+      if (script == null) return _notFound('unknown engine script: $path');
+      const String mime = 'application/javascript';
+      return _ReaderResourceResponse(
+        contentType: mime,
+        contentEncoding: _contentEncodingForMime(mime),
+        statusCode: 200,
+        reasonPhrase: 'OK',
+        headers: const <String, String>{
+          'Access-Control-Allow-Origin': '*',
+          'Cache-Control': 'public, max-age=31536000, immutable',
+        },
+        data: script.bytes,
       );
     }
 
@@ -276,7 +296,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
           'Access-Control-Allow-Origin': '*',
           'Cache-Control': 'no-cache',
         },
-        data: cachedBytes,
+        data: servesStyledHtml ? _withLiveHead(url, cachedBytes) : cachedBytes,
       );
     }
 
@@ -327,7 +347,10 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // disk read. Here is the cold miss: sanitize + inject once and cache. The
       // cache is dropped on every style change (invalidateStyle), so a
       // cached entry always carries the current styleTag.
-      data = _buildAndCacheChapterHtml(resolved, data).bytes;
+      data = _withLiveHead(
+        url,
+        _buildAndCacheChapterHtml(resolved, data).bytes,
+      );
     }
 
     // TODO-1074 (root cause B): images are immutable on disk and carry no live
@@ -349,6 +372,46 @@ extension _ReaderWebView on _ReaderFushiPageState {
         'Cache-Control': cacheControl,
       },
       data: data,
+    );
+  }
+
+  /// 下发前把章节 `<head>` 里随窗口变的那一半填上（[ReaderChapterHead]）：此刻的几何与
+  /// 引擎脚本的引用。下发的是当前章时记下它引用了哪种 mode 的引擎。
+  Uint8List _withLiveHead(WebUri url, Uint8List html) {
+    final ReaderSettings? s = _settings;
+    // 页面已经关掉：这份响应没有人看，也不再有窗口尺寸可问。
+    if (!mounted || s == null) return html;
+    final ReaderViewMode mode = s.viewMode;
+    if (_isCurrentChapterDocumentUrl(url.toString())) {
+      _documentEngineMode = mode;
+    }
+    return ReaderChapterHead.splice(
+      html,
+      ReaderChapterHead.liveScripts(
+        mode: mode,
+        verticalWriting: s.writingMode.startsWith('vertical'),
+        geometry: _readerLayoutGeometry(s),
+        engineUrl: ReaderFushiSource.engineScriptUrl(
+          ReaderEngineBundle.script(mode).urlPath,
+        ),
+      ),
+    );
+  }
+
+  /// 此刻的视口几何：章节 `<head>` 与引擎 config 共用这一处取值。
+  ReaderLayoutGeometry _readerLayoutGeometry(ReaderSettings s) {
+    final Size screenSize = MediaQuery.of(context).size;
+    return ReaderLayoutGeometry(
+      chromeTopInset: _readerTopOffset,
+      // TODO-975：单一真相源 _readerBottomReserve（悬浮态 0 / 挤压态含底栏高 + 系统
+      // inset），取代旧 `_showChrome ? height+inset : inset` 三元式。
+      chromeBottomInset: _readerBottomReserve,
+      pageWidth: screenSize.width,
+      pageHeight: screenSize.height,
+      marginTop: s.marginTop,
+      marginBottom: s.marginBottom,
+      marginLeft: s.marginLeft,
+      marginRight: s.marginRight,
     );
   }
 
@@ -573,8 +636,6 @@ extension _ReaderWebView on _ReaderFushiPageState {
     Uint8List rawData, {
     int chapterIndex = -1,
   }) {
-    const String hideUntilReady =
-        '<style id="fushi-cloak">body{visibility:hidden!important}</style>';
     return ReaderResourceSanitizer.buildChapterHtml(
       rawData,
       // 正文插图一律按浏览器默认（eager）加载（连原书自带的 loading="lazy" 也去掉，
@@ -593,7 +654,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // Cloak goes early (right after <head>) to hide FOUC. Reader style goes
       // last (before </head>) so it wins over EPUB CSS in !important
       // specificity ties.
-      headStart: hideUntilReady,
+      headStart: ReaderChapterHead.cachedStart,
       // BUG-2639: the viewport meta is served with the document instead of
       // only being added later by the shell's initialize(). Without it
       // WKWebView lays the chapter out at the default 980 CSS px (scale
@@ -882,16 +943,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       // BUG-461: 收藏句跳转的句尾锚（连续模式横排整句对齐进可见区）；非跳转/无句长 = -1。
       initialCharOffsetEnd: _position.state.target.charOffsetEnd,
       initialFragment: _position.state.target.fragment,
-      chromeTopInset: _readerTopOffset,
-      // TODO-975：单一真相源 _readerBottomReserve（悬浮态 0 / 挤压态含底栏高 + 系统
-      // inset），取代旧 `_showChrome ? height+inset : inset` 三元式。
-      chromeBottomInset: _readerBottomReserve,
-      dartPageWidth: screenSize.width,
-      dartPageHeight: screenSize.height,
-      marginTop: s.marginTop,
-      marginBottom: s.marginBottom,
-      marginLeft: s.marginLeft,
-      marginRight: s.marginRight,
+      layout: _readerLayoutGeometry(s),
       blurImages: s.blurImages,
       // TODO-1289：把本次会话已揭开的防剧透图 key 下发，重载时不再重新遮罩。
       revealedKeys: _revealedImageKeys.toList(),
@@ -1533,11 +1585,11 @@ extension _ReaderWebView on _ReaderFushiPageState {
         }
         ReaderChapterPerfTrace.mark('sentenceAudioCues');
         // 装章要注入的其余几块所需的数据（有声书按章 cue、本章收藏）先查齐，再把全部
-        // 脚本拼成**一次** evaluateJavascript：发送口 + 引擎（按 view-mode memoized）+
-        // boot config + 光标重锚 + 有声书桥 + 收藏高亮。实测那条通道的固定往返约
+        // 脚本拼成**一次** evaluateJavascript：发送口 + boot config + 光标重锚 + 有声书桥
+        // + 收藏高亮（引擎源码由章节 `<head>` 引用的静态脚本带来）。实测那条通道的固定往返约
         // 7.5ms、与载荷大小几乎无关；以前这里是串行的五次往返。每段各自隔离运行时
         // 异常（[ReaderInjectionBatch]）：旁路段抛错不连带引擎，失败经
-        // onInjectionSegmentFailed 回报；恢复链三段须在成败表上都确认成功才算装上，
+        // onInjectionSegmentFailed 回报；恢复链各段须在成败表上都确认成功才算装上，
         // 否则（含任一段语法错误使整批不执行、成败表读不出来）由流水线归引擎没装上。
         // 旁路段的数据查不出来只少装那一段，不拦引擎。
         final ({String script, void Function() commit})? audiobookBridge =
@@ -1578,9 +1630,12 @@ extension _ReaderWebView on _ReaderFushiPageState {
             doc: documentId,
             gen: gen,
           ),
-          ReaderInjectionSegment.engine: ReaderEngineBundle.source(
-            engineConfig.viewMode,
-          ),
+          // 章节文档的 <head> 已经引用了这种 mode 的引擎脚本（load 之前执行完）；只有
+          // 没引用的文档才随这一批补发源码。
+          if (_documentEngineMode != engineConfig.viewMode)
+            ReaderInjectionSegment.engine: ReaderEngineBundle.source(
+              engineConfig.viewMode,
+            ),
           ReaderInjectionSegment.boot: ReaderEngineBundle.boot(engineConfig),
           // 引擎每次 install 都重建 window.fushiCaret（未激活）。光标原本在正文上就在
           // 新章重新落位——排到初次恢复落定之后，读的是恢复后的版面；晚到的异常经
@@ -1610,7 +1665,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
         if (injected.succeeded(ReaderInjectionSegment.audiobookBridge)) {
           audiobookBridge?.commit();
         }
-        return readerEngineInstallOutcomeOf(injected);
+        return readerEngineInstallOutcomeOf(injected, submitted: segments.keys);
       },
       sideSteps: <ReaderChapterSideStep>[
         ReaderChapterSideStep(

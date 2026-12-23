@@ -19,25 +19,15 @@ install: function(C) {
     try { var c = document.getElementById('fushi-cloak'); if (c) c.remove(); } catch (_ignored) {}
   });
   window.scanNonJapaneseText = C.scanNonJapaneseText;
-  // BUG-1812: WKWebView may report innerWidth/innerHeight as 0 even though
-  // Dart has the real logical viewport. Raw vh/vw margins then collapse to
-  // zero. Materialize all four percentages into px from the same Dart-sized
-  // viewport used by pagination, and expose one resize hook to every shell.
+  // One resize hook for every shell; the vars themselves are written by
+  // geometry.js (BUG-1812: percentages sized from the Dart viewport).
   window.__fushiApplyReaderMargins = function(width, height) {
     var w = Math.max(0, Number(width) || 0);
     var h = Math.max(0, Number(height) || 0);
     // BUG-2471: remember the viewport the margins were sized from so a live
     // margin change (updateLive) can re-materialize without a resize.
     window.__fushiReaderMarginsLast = { w: w, h: h };
-    var root = document.documentElement;
-    function pct(value) {
-      var n = Number(value);
-      return Number.isFinite(n) ? Math.max(0, Math.min(50, n)) : 0;
-    }
-    root.style.setProperty('--reader-margin-top', (h * pct(C.marginTop) / 100) + 'px');
-    root.style.setProperty('--reader-margin-bottom', (h * pct(C.marginBottom) / 100) + 'px');
-    root.style.setProperty('--reader-margin-left', (w * pct(C.marginLeft) / 100) + 'px');
-    root.style.setProperty('--reader-margin-right', (w * pct(C.marginRight) / 100) + 'px');
+    window.__fushiReaderGeometry.margins(C, w, h);
   };
   window.__fushiApplyReaderMargins(C.dartPageWidth, C.dartPageHeight);
   M.selection(C, K);

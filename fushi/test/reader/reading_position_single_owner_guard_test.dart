@@ -132,7 +132,8 @@ void main() {
       compactCode(install),
       contains(
         compactCode(
-          'return readerEngineInstallOutcomeOf(injected); }, '
+          'return readerEngineInstallOutcomeOf(injected, '
+          'submitted: segments.keys); }, '
           'sideSteps: <ReaderChapterSideStep>[',
         ),
       ),

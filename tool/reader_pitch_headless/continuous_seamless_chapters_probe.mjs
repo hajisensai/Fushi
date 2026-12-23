@@ -52,7 +52,7 @@ function chapterHtml(i, vertical, parasOverride) {
   const css = i === 2 ? '../Styles/style.css' : '../Styles/style.css';
   const img = c.image ? `<p><img src="../Images/pic.svg" alt=""/></p>` : '';
   return `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"/>
-<style id="fushi-cloak">body{visibility:hidden!important}</style>
+<style id="fushi-cloak">body{opacity:0!important}</style>
 <link rel="stylesheet" type="text/css" href="${css}"/>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"/>
 <style id="fushi-reader-style">${readerCss(vertical)}</style></head>

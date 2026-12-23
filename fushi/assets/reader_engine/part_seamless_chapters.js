@@ -22,6 +22,8 @@ window.__fushiReaderParts.seamlessChapters = function(C) {
   if (C.seamlessChapters !== true) return;
   if (window.__fushiSeamless) return;
   var HOST_TAG = K.seamlessChapterHostTag;
+  // 邻章的图片在宿主的 shadow root 里，尺寸上限经宿主继承进去。
+  window.__fushiReaderCore.imageBox.alsoFor(HOST_TAG);
   var HYSTERESIS = K.seamlessPromoteHysteresisPx;
   var TAP_SLOP = K.seamlessTapSlopPx;
   var ORDER = Array.isArray(C.seamlessChapterOrder) ? C.seamlessChapterOrder : [];

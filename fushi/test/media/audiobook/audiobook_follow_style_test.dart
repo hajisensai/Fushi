@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart';
 import 'package:fushi/src/media/audiobook/audiobook_follow_style.dart';
 import 'package:fushi/src/reader/reader_engine_config.dart';
+import 'package:fushi/src/reader/reader_layout_geometry.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
@@ -254,14 +255,16 @@ void main() {
         initialCharOffset: -1,
         initialCharOffsetEnd: -1,
         initialFragment: null,
-        chromeTopInset: 0,
-        chromeBottomInset: 0,
-        dartPageWidth: 100,
-        dartPageHeight: 100,
-        marginTop: 0,
-        marginBottom: 0,
-        marginLeft: 0,
-        marginRight: 0,
+        layout: const ReaderLayoutGeometry(
+          chromeTopInset: 0,
+          chromeBottomInset: 0,
+          pageWidth: 100,
+          pageHeight: 100,
+          marginTop: 0,
+          marginBottom: 0,
+          marginLeft: 0,
+          marginRight: 0,
+        ),
         blurImages: false,
         revealedKeys: <String>[],
         perfTraceEnabled: false,

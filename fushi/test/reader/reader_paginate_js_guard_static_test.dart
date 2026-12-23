@@ -275,20 +275,27 @@ void main() {
     test(
       '注入半边：initialize/updatePageSize setProperty(--reader-viewport-height)',
       () {
-        final int count = '--reader-viewport-height'.allMatches(source).length;
-        // setProperty 至少出现在 initialize 与 updatePageSize 两处（注释引用不计精确数，
-        // 用 setProperty 调用形态确认确实写穿到 DOM）。
+        // 写入口是 geometry.js 的 pageBox；initialize 与 updatePageSize 都要经它写穿到 DOM。
         expect(
-          source.contains(
-            "document.documentElement.style.setProperty('--reader-viewport-height'",
+          readerEngineFile('geometry'),
+          contains(
+            "setVar('--reader-viewport-height', viewportHeight + 'px');",
           ),
-          isTrue,
-          reason: 'V 必须经 setProperty 注入 DOM，CSS 变量才非空（否则回退 100vh 失配）',
+          reason: 'V 必须注入 DOM，CSS 变量才非空（否则回退 100vh 失配）',
         );
         expect(
-          count >= 2,
-          isTrue,
-          reason: 'initialize 与 updatePageSize 两处都要注入 --reader-viewport-height',
+          source,
+          contains(
+            '__fushiReaderGeometry.pageBox(pageWidth, viewportHeight, pageHeight);',
+          ),
+          reason: 'initialize 要注入 --reader-viewport-height',
+        );
+        expect(
+          source,
+          contains(
+            '__fushiReaderGeometry.pageBox(newWidth, newViewportHeight, newHeight);',
+          ),
+          reason: 'updatePageSize 要注入 --reader-viewport-height',
         );
       },
     );

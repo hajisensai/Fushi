@@ -2,37 +2,40 @@ import 'package:test/test.dart';
 import '../helpers/reader_engine_sources.dart';
 
 void main() {
-  test('paginated chrome inset changes invalidate cached pagination metrics', () {
-    final String source = readReaderSources(
-      dart: const <String>['lib/src/reader/reader_pagination_scripts.dart'],
-      engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
-    );
-    final int start = source.indexOf(
-      '  setChromeInsets: function(topPx, bottomPx) {',
-    );
-    final int end = source.indexOf('\n  },\n', start);
-    expect(start, greaterThanOrEqualTo(0));
-    expect(end, greaterThan(start));
-    final String function = source.substring(start, end);
+  test(
+    'paginated chrome inset changes invalidate cached pagination metrics',
+    () {
+      final String source = readReaderSources(
+        dart: const <String>['lib/src/reader/reader_pagination_scripts.dart'],
+        engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
+      );
+      final int start = source.indexOf(
+        '  setChromeInsets: function(topPx, bottomPx) {',
+      );
+      final int end = source.indexOf('\n  },\n', start);
+      expect(start, greaterThanOrEqualTo(0));
+      expect(end, greaterThan(start));
+      final String function = source.substring(start, end);
 
-    final int bottomInsetWrite = function.indexOf(
-      "document.documentElement.style.setProperty('--chrome-bottom-inset', bottomPx + 'px');",
-    );
-    final int invalidate = function.indexOf('this.paginationMetrics = null;');
-    final int inFlightReturn = function.indexOf('if (inFlight) return;');
+      final int bottomInsetWrite = function.indexOf(
+        "window.__fushiReaderGeometry.chromeInsets(topPx, bottomPx);",
+      );
+      final int invalidate = function.indexOf('this.paginationMetrics = null;');
+      final int inFlightReturn = function.indexOf('if (inFlight) return;');
 
-    expect(bottomInsetWrite, greaterThanOrEqualTo(0));
-    expect(
-      invalidate,
-      greaterThan(bottomInsetWrite),
-      reason: 'metrics must be invalidated after the CSS geometry changes',
-    );
-    expect(
-      inFlightReturn,
-      greaterThan(invalidate),
-      reason: 'rapid/in-flight inset changes must not retain stale metrics',
-    );
-  });
+      expect(bottomInsetWrite, greaterThanOrEqualTo(0));
+      expect(
+        invalidate,
+        greaterThan(bottomInsetWrite),
+        reason: 'metrics must be invalidated after the CSS geometry changes',
+      );
+      expect(
+        inFlightReturn,
+        greaterThan(invalidate),
+        reason: 'rapid/in-flight inset changes must not retain stale metrics',
+      );
+    },
+  );
 
   test(
     'chrome inset changes re-derive the image max box in both shells (BUG-2468)',
@@ -63,7 +66,7 @@ void main() {
         final int end = source.indexOf('\n  },\n', start);
         final String function = source.substring(start, end);
         final int bottomInsetWrite = function.indexOf(
-          "document.documentElement.style.setProperty('--chrome-bottom-inset', bottomPx + 'px');",
+          "window.__fushiReaderGeometry.chromeInsets(topPx, bottomPx);",
         );
         final int reset = function.indexOf('this._resetImageMaxVars();');
         final int inFlightReturn = function.indexOf(

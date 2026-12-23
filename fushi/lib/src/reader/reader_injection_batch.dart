@@ -9,7 +9,9 @@ enum ReaderInjectionSegment {
   /// 必须排第一：其余各段与它们的失败回报都经它发事件。
   bridge,
 
-  /// 正文引擎源码（按 view mode memoized 的那份，定义 `window.__fushiEngine`）。
+  /// 正文引擎源码（定义 `window.__fushiEngine`）。只给没有经 `<head>` 里的
+  /// `<script src>` 装上引擎的文档：不是我们净化下发的章节文件（SVG 页、取不到的章），
+  /// 或下发之后换过 view mode。
   engine,
 
   /// 本次导航的 config + `window.__fushiEngine.install(...)`。

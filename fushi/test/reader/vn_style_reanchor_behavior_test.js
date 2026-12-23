@@ -44,6 +44,7 @@ function makeVn(opts) {
     assignScreenProgressAnchors() { log.anchors++; },
     fitScreensToViewport(screens) { log.refits++; return opts.refit ? opts.refit(screens) : screens; },
     mergeSentenceAudioCrossScreenScreens(s) { return s; },
+    confirmScreenFits() { return true; },
     screenIndexForProgress(p) { log.progressFallback.push(p); return 0; },
     renderScreen(i) { log.render.push(i); vn.currentScreenIndex = i; }
   };

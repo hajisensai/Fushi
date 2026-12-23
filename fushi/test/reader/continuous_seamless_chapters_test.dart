@@ -9,6 +9,7 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_engine_config.dart';
+import 'package:fushi/src/reader/reader_layout_geometry.dart';
 import 'package:fushi/src/reader/reader_seamless_chapters_script.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/reader/reader_settings_ia.dart';
@@ -61,14 +62,16 @@ ReaderEngineConfig _config({
   initialCharOffset: -1,
   initialCharOffsetEnd: -1,
   initialFragment: null,
-  chromeTopInset: 0,
-  chromeBottomInset: 0,
-  dartPageWidth: 400,
-  dartPageHeight: 800,
-  marginTop: 0,
-  marginBottom: 0,
-  marginLeft: 0,
-  marginRight: 0,
+  layout: const ReaderLayoutGeometry(
+    chromeTopInset: 0,
+    chromeBottomInset: 0,
+    pageWidth: 400,
+    pageHeight: 800,
+    marginTop: 0,
+    marginBottom: 0,
+    marginLeft: 0,
+    marginRight: 0,
+  ),
   blurImages: false,
   revealedKeys: const <String>[],
   perfTraceEnabled: false,

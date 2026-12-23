@@ -618,15 +618,12 @@ R.sharedMethods = function(C) {
   // 此刻采到的锚就是章首，rAF 里 scrollToCharOffset(0) 便把用户钉回章首并落库。
   // 这里判「无变化」，调用方直接返回——不采样、不置旗、不动 metrics。
   _chromeInsetsUnchanged: function(topPx, bottomPx) {
-    var st = document.documentElement.style;
-    if (st.getPropertyValue('--chrome-top-inset') !== topPx + 'px') return false;
-    if (st.getPropertyValue('--chrome-bottom-inset') !== bottomPx + 'px') return false;
-    var box = this._imageMaxBox();
-    // 插图页块向尺寸只有翻页 shell 写（BUG-6035）；写过才比，连续 shell 不因它恒判「有变化」。
-    var pageBlock = st.getPropertyValue('--fushi-page-block-size');
-    if (pageBlock && pageBlock !== box.block + 'px') return false;
-    return st.getPropertyValue('--fushi-image-max-width') === box.w + 'px' &&
-        st.getPropertyValue('--fushi-image-max-height') === box.h + 'px';
+    return window.__fushiReaderGeometry.chromeInsetsAre(topPx, bottomPx) &&
+        R.imageBox.matches(this._imageMaxBox());
+  },
+  // 几何 / 样式变了之后按当前 content-box 重算图片上限（写入口见 R.imageBox）。
+  _resetImageMaxVars: function() {
+    R.imageBox.set(this._imageMaxBox());
   },
   _imageMaxBox: function() {
     var cs = this._contentSize();
@@ -1824,6 +1821,56 @@ R.sharedMethods = function(C) {
 R.installCssHighlightSupport = function() {
 window.__fushiCssHighlightsSupported = (!!(window.CSS && CSS.highlights && window.Highlight) && !(function(){var ua=typeof navigator!=="undefined"&&navigator.userAgent||"";var m=/Chrome\/(\d+)\./.exec(ua);return !!m && +m[1] < 120;})());
 };
+
+/**
+ * 图片上限（`--fushi-image-max-width` / `-height`）与翻页模式插图页的块向尺寸
+ * （`--fushi-page-block-size`，BUG-6035，只有翻页模式的样式读它）的唯一写入口。
+ *
+ * 这三个值要量过正文盒才知道，写的时候整章已经排好版。它们只被图片与插图块读，所以落在只
+ * 命中这几类元素的一条规则上，重算样式只涉及图片；写在根元素上会让整章每个元素重算一遍。
+ * 图片在别的 shadow root 里的，由那一方用 alsoFor 把宿主元素加进来，图片经它继承。样式元素随
+ * 章节 HTML 下发（ReaderChapterHead），不是我们下发的文档在这里补建。
+ */
+R.imageBox = (function() {
+  var ID = '__fushi-image-box';
+  var targets = ['img', 'svg', '.block-img-wrapper'];
+  function style() {
+    var el = document.getElementById(ID);
+    if (!el) {
+      el = document.createElement('style');
+      el.id = ID;
+      document.head.appendChild(el);
+    }
+    var sheet = el.sheet;
+    if (!sheet) return null;
+    if (!sheet.cssRules.length) {
+      sheet.insertRule(targets.join(', ') + ' {}', 0);
+    }
+    return sheet.cssRules[0].style;
+  }
+  function entries(box) {
+    var out = [['--fushi-image-max-width', box.w + 'px'], ['--fushi-image-max-height', box.h + 'px']];
+    if (box.block !== undefined) out.push(['--fushi-page-block-size', box.block + 'px']);
+    return out;
+  }
+  return {
+    // 在第一次写上限之前调用（mode 的模块安装时）。
+    alsoFor: function(selector) {
+      if (targets.indexOf(selector) < 0) targets.push(selector);
+    },
+    matches: function(box) {
+      var target = style();
+      return !target || entries(box).every(function(e) { return target.getPropertyValue(e[0]) === e[1]; });
+    },
+    set: function(box) {
+      var target = style();
+      if (!target) return;
+      entries(box).forEach(function(e) {
+        if (target.getPropertyValue(e[0]) !== e[1]) target.setProperty(e[0], e[1]);
+      });
+    }
+  };
+})();
 
 /** 三种 shell 共用的视口 meta 重写（BUG-1688 / BUG-2639，唯一值 K.viewportContent）。 */
 R.initViewport = function() {

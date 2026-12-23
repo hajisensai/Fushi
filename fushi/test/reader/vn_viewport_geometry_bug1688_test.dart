@@ -65,8 +65,9 @@ void main() {
         reason: 'VN shell must own a viewport-var applier',
       );
       for (final String pair in <String>[
-        "setProperty('--chrome-top-inset', (Number(C.chromeTopInset) || 0)",
-        "setProperty('--chrome-bottom-inset', (Number(C.chromeBottomInset) || 0)",
+        '__fushiReaderGeometry.chromeInsets(C.chromeTopInset, C.chromeBottomInset);',
+        "setVar('--chrome-top-inset', px(top));",
+        "setVar('--chrome-bottom-inset', px(bottom));",
       ]) {
         expect(
           shell.contains(pair),
@@ -77,12 +78,14 @@ void main() {
         );
       }
       expect(
-        shell.contains("setProperty('--page-width', pageWidth + 'px')"),
+        shell.contains(
+          '__fushiReaderGeometry.pageBox(pageWidth, pageHeight, pageHeight);',
+        ),
         isTrue,
         reason: 'VN must publish --page-width for the screen measurement',
       );
       expect(
-        shell.contains("setProperty('--page-height', pageHeight + 'px')"),
+        shell.contains("setVar('--page-height', pageHeight + 'px')"),
         isTrue,
         reason: 'VN must publish --page-height for the screen measurement',
       );
@@ -119,18 +122,9 @@ void main() {
             'out under the top/bottom chrome',
       );
       expect(
-        shell.contains(
-          "setProperty('--chrome-top-inset', (Number(topPx) || 0)",
-        ),
+        shell.contains('__fushiReaderGeometry.chromeInsets(topPx, bottomPx);'),
         isTrue,
-        reason: 'setChromeInsets must write the top inset variable',
-      );
-      expect(
-        shell.contains(
-          "setProperty('--chrome-bottom-inset', (Number(bottomPx) || 0)",
-        ),
-        isTrue,
-        reason: 'setChromeInsets must write the bottom inset variable',
+        reason: 'setChromeInsets must write both inset variables',
       );
       expect(
         shell.contains('this.refitScreensToCurrentViewport();'),
