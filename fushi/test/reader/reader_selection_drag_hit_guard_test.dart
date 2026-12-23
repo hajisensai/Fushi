@@ -12,6 +12,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 
+import '../helpers/source_guard.dart' show SourceLexicon, methodBody;
+
 /// 移动端 EPUB 文本选择「坐标 -> 文本位置」解析层守卫。
 ///
 /// 症状（用户报）：长按进入选择、拖选/拖手柄时，手指落在**字缝、行尾、行首、行距、段间空白**
@@ -57,7 +59,11 @@ void main() {
     expect(driver, greaterThan(geometric));
     expect(resolve, greaterThan(driver));
     // 驱动函数必须是「先 native、失败再 geometric」。
-    final String driverBody = js.substring(driver, resolve);
+    final String driverBody = methodBody(
+      js,
+      'caretPositionAtPoint: function',
+      lexicon: SourceLexicon.js,
+    );
     expect(driverBody, contains('nativeCaretAtPoint'));
     expect(
       driverBody.indexOf('geometricCaretAtPoint'),
@@ -68,9 +74,10 @@ void main() {
 
   test('原生 caret 路径：两条 WebView 方言 + 只认文本节点 + 可见性收口', () {
     final String js = ReaderSelectionScripts.source();
-    final String body = js.substring(
-      js.indexOf('nativeCaretAtPoint: function'),
-      js.indexOf('geometricCaretAtPoint: function'),
+    final String body = methodBody(
+      js,
+      'nativeCaretAtPoint: function',
+      lexicon: SourceLexicon.js,
     );
     expect(
       body,
@@ -91,9 +98,10 @@ void main() {
 
   test('几何兜底按「交叉轴 -> 行内轴」定行/定 caret（与布局引擎同判据）', () {
     final String js = ReaderSelectionScripts.source();
-    final String body = js.substring(
-      js.indexOf('geometricCaretAtPoint: function'),
-      js.indexOf('caretPositionAtPoint: function'),
+    final String body = methodBody(
+      js,
+      'geometricCaretAtPoint: function',
+      lexicon: SourceLexicon.js,
     );
     // 交叉轴（横排 y / 竖排 x）先定行 —— 否则拖到行尾右侧时端点会跳到下一行。
     expect(body, contains('crossDist'), reason: '缺交叉轴距离');
@@ -119,9 +127,10 @@ void main() {
     // 取元素层本身：优先 elementsFromPoint（拿元素栈才跳得掉手柄），老 WebView 退回
     // elementFromPoint，并且必须真的认识手柄标记——否则手指压在手柄上时几何兜底会把
     // 手柄（一个 div）当成文本块，扫不到任何字符、端点解析恒失败。
-    final String hitBody = js.substring(
-      js.indexOf('_hitElementUnderPoint: function'),
-      js.indexOf('geometricCaretAtPoint: function'),
+    final String hitBody = methodBody(
+      js,
+      '_hitElementUnderPoint: function',
+      lexicon: SourceLexicon.js,
     );
     expect(hitBody, contains('elementsFromPoint'));
     expect(hitBody, contains('elementFromPoint'));
@@ -134,9 +143,10 @@ void main() {
 
   test('端点规范化：跳过的纯空白 / 振假名节点必须挪到正文节点', () {
     final String js = ReaderSelectionScripts.source();
-    final String body = js.substring(
-      js.indexOf('normalizeEndpoint: function'),
-      js.indexOf('caretHasVisibleNeighbour: function'),
+    final String body = methodBody(
+      js,
+      'normalizeEndpoint: function',
+      lexicon: SourceLexicon.js,
     );
     // Filtered endpoints do not obey the range walker's contract. Directional
     // failure alone is not proof that no body text exists (e.g. a leading indent).
@@ -153,9 +163,10 @@ void main() {
 
   test('端点解析：严格命中优先（零回归）+ 落空才走坐标解析 + 端点必须可见', () {
     final String js = ReaderSelectionScripts.source();
-    final String body = js.substring(
-      js.indexOf('resolveSelectionEndpoint: function'),
-      js.indexOf('selectionAnchorAtHit: function'),
+    final String body = methodBody(
+      js,
+      'resolveSelectionEndpoint: function',
+      lexicon: SourceLexicon.js,
     );
     expect(body, contains('if (strictHit)'), reason: '手指压在字符矩形上时必须沿用严格命中结果');
     expect(body, contains('this.caretPositionAtPoint('));
@@ -170,9 +181,10 @@ void main() {
   group('单词选择模式（Android 手柄拖动语义）', () {
     test('空格分词词的边界用与扫描模型同一套真值', () {
       final String js = ReaderSelectionScripts.source();
-      final String body = js.substring(
-        js.indexOf('spaceDelimitedWordBounds: function'),
-        js.indexOf('normalizeEndpoint: function'),
+      final String body = methodBody(
+        js,
+        'spaceDelimitedWordBounds: function',
+        lexicon: SourceLexicon.js,
       );
       // BUG-2056 的字母集/词内撇号判据 —— 不另造一套「什么算单词」的定义。
       expect(body, contains('isSpaceDelimitedLetter'));
@@ -193,9 +205,10 @@ void main() {
         isNot(contains('wordSelectMode')),
         reason: '「单词选择模式」开关随之移除：CJK 与拉丁都走同一条逐字路径',
       );
-      final String endpointBody = js.substring(
-        js.indexOf('resolveSelectionEndpoint: function'),
-        js.indexOf('selectionAnchorAtHit: function'),
+      final String endpointBody = methodBody(
+        js,
+        'resolveSelectionEndpoint: function',
+        lexicon: SourceLexicon.js,
       );
       expect(
         endpointBody,
@@ -204,9 +217,10 @@ void main() {
       );
       // 长按仍然选中整词：那是**锚点**的语义（selectionAnchorAtHit），与拖动端点无关。
       expect(
-        js.substring(
-          js.indexOf('selectionAnchorAtHit: function'),
-          js.indexOf('getSentenceContext: function'),
+        methodBody(
+          js,
+          'selectionAnchorAtHit: function',
+          lexicon: SourceLexicon.js,
         ),
         contains('spaceDelimitedWordBounds'),
         reason: '锚点仍按词定区间，长按选中整词的语义不变',
@@ -223,7 +237,11 @@ void main() {
       expect(end, greaterThan(update));
       // 长按：直接画锚点区间，不经过端点解析（手指还压在这次长按的锚点上，解析会把刚
       // 定下的词截成手指所在的那一个字）。
-      final String beginBody = js.substring(begin, update);
+      final String beginBody = methodBody(
+        js,
+        'beginRangeSelection: function',
+        lexicon: SourceLexicon.js,
+      );
       expect(beginBody, contains('this.collectRangeBetween('));
       expect(
         beginBody,
@@ -232,7 +250,11 @@ void main() {
       );
       // 拖动：端点**始终**解析 —— 没有「落在锚点区间内就维持锚点」的粘滞分支（那会让
       // 拉丁词永远只按整词进退、选不到词内的任意字符）。
-      final String updateBody = js.substring(update, end);
+      final String updateBody = methodBody(
+        js,
+        'updateRangeSelection: function',
+        lexicon: SourceLexicon.js,
+      );
       expect(updateBody, contains('this.selectionEndpointAtPoint('));
       expect(updateBody, contains('if (!endpoint) return null;'));
       expect(updateBody, contains('anchor.moved = true'));
@@ -243,9 +265,10 @@ void main() {
         reason: '不得保留锚点区间粘滞判定',
       );
       // Only an actual drag resolves the last release coordinate; a hold keeps the word.
-      final String endBody = js.substring(
-        end,
-        js.indexOf('_selectionVertical: function'),
+      final String endBody = methodBody(
+        js,
+        'endRangeSelection: function',
+        lexicon: SourceLexicon.js,
       );
       expect(
         endBody,
@@ -259,7 +282,7 @@ void main() {
       );
       // 会话状态复位。
       expect(
-        js.substring(js.indexOf('clearSelection: function')),
+        methodBody(js, 'clearSelection: function', lexicon: SourceLexicon.js),
         contains('this.dragAnchor = null'),
       );
     });
@@ -268,9 +291,10 @@ void main() {
       'clear/detach invalidates the long-press session before end can show a menu',
       () {
         final String js = ReaderSelectionScripts.source();
-        final String end = js.substring(
-          js.indexOf('endRangeSelection: function'),
-          js.indexOf('_selectionVertical: function'),
+        final String end = methodBody(
+          js,
+          'endRangeSelection: function',
+          lexicon: SourceLexicon.js,
         );
         expect(end, contains('if (!this.dragAnchor) return false;'));
         expect(end, contains('if (!this.liveDragAnchor())'));
@@ -282,9 +306,10 @@ void main() {
           end.indexOf('if (!this.liveDragAnchor())'),
           lessThan(end.indexOf('this.fireSelectionMenu(')),
         );
-        final String points = js.substring(
-          js.indexOf('liveSelectionPoint: function'),
-          js.indexOf('_glyphRect: function'),
+        final String points = methodBody(
+          js,
+          'liveSelectionPoint: function',
+          lexicon: SourceLexicon.js,
         );
         expect(points, contains('node.isConnected'));
         expect(points, contains('document.body.contains(node)'));
@@ -296,9 +321,10 @@ void main() {
       'begin reacquires a hit only after old wrappers normalize the DOM',
       () {
         final String js = ReaderSelectionScripts.source();
-        final String begin = js.substring(
-          js.indexOf('beginRangeSelection: function'),
-          js.indexOf('notifySelectionDragStarted: function'),
+        final String begin = methodBody(
+          js,
+          'beginRangeSelection: function',
+          lexicon: SourceLexicon.js,
         );
         expect(
           begin,
@@ -319,9 +345,10 @@ void main() {
 
     test('长按锚点是区间（词首..词末 / 单字），反向拖动不丢词尾', () {
       final String js = ReaderSelectionScripts.source();
-      final String body = js.substring(
-        js.indexOf('selectionAnchorAtHit: function'),
-        js.indexOf('getSentenceContext: function'),
+      final String body = methodBody(
+        js,
+        'selectionAnchorAtHit: function',
+        lexicon: SourceLexicon.js,
       );
       expect(body, contains('spaceDelimitedWordBounds'));
       expect(body, contains('offset: bounds.start'));
@@ -339,11 +366,25 @@ void main() {
   group('未破坏既有约束', () {
     test('解析层绝不触碰原生选区（不复活 TODO-1279 双选区）', () {
       final String js = ReaderSelectionScripts.source();
-      // 解析层所在区间：插在几何命中层与句子解析之间。
-      final String layer = js.substring(
-        js.indexOf('charRangeAt: function'),
-        js.indexOf('getSentenceContext: function'),
-      );
+      // 解析层所在方法集：插在几何命中层与句子解析之间。
+      const List<String> layerMethods = <String>[
+        'charRangeAt: function',
+        'charAxisBounds: function',
+        'compareTextPosition: function',
+        'spaceDelimitedWordBounds: function',
+        'normalizeEndpoint: function',
+        'caretHasVisibleNeighbour: function',
+        'nativeCaretAtPoint: function',
+        '_hitElementUnderPoint: function',
+        'geometricCaretAtPoint: function',
+        'caretPositionAtPoint: function',
+        'resolveSelectionEndpoint: function',
+        'selectionEndpointAtPoint: function',
+        'selectionAnchorAtHit: function',
+      ];
+      final String layer = layerMethods
+          .map((String sig) => methodBody(js, sig, lexicon: SourceLexicon.js))
+          .join('\n');
       expect(
         layer,
         isNot(contains('window.getSelection')),
@@ -355,9 +396,10 @@ void main() {
 
     test('查词命中分层未被改动（查词仍剔除词边界）', () {
       final String js = ReaderSelectionScripts.source();
-      final String body = js.substring(
-        js.indexOf('getCharacterAtPoint: function'),
-        js.indexOf('getSelectableCharacterAtPoint: function'),
+      final String body = methodBody(
+        js,
+        'getCharacterAtPoint: function',
+        lexicon: SourceLexicon.js,
       );
       expect(body, contains('isScanBoundary'));
       expect(body, contains('this.getSelectableCharacterAtPoint(x, y)'));
@@ -369,11 +411,11 @@ void main() {
       expect('resolveSelectionEndpoint: function'.allMatches(js).length, 1);
       expect('this.resolveSelectionEndpoint('.allMatches(js).length, 1);
       expect('this.selectionEndpointAtPoint('.allMatches(js).length, 2);
-      final int tapStart = js.indexOf('selectText: function');
-      final int tapEnd = js.indexOf('selectFromPosition: function');
-      expect(tapStart, greaterThan(0));
-      expect(tapEnd, greaterThan(tapStart));
-      final String tap = js.substring(tapStart, tapEnd);
+      final String tap = methodBody(
+        js,
+        'selectText: function',
+        lexicon: SourceLexicon.js,
+      );
       expect(
         tap,
         isNot(contains('resolveSelectionEndpoint')),
@@ -388,9 +430,10 @@ void main() {
 
     test('both drag entries use one transparent endpoint window', () {
       final String js = ReaderSelectionScripts.source();
-      final String body = js.substring(
-        js.indexOf('selectionEndpointAtPoint: function'),
-        js.indexOf('selectionAnchorAtHit: function'),
+      final String body = methodBody(
+        js,
+        'selectionEndpointAtPoint: function',
+        lexicon: SourceLexicon.js,
       );
       final int transparent = body.indexOf("pointerEvents = 'none'");
       final int hit = body.indexOf('this.getSelectableCharacterAtPoint(');
@@ -409,9 +452,10 @@ void main() {
       'normalization failure is terminal and a normalized endpoint stays visible',
       () {
         final String js = ReaderSelectionScripts.source();
-        final String body = js.substring(
-          js.indexOf('resolveSelectionEndpoint: function'),
-          js.indexOf('selectionEndpointAtPoint: function'),
+        final String body = methodBody(
+          js,
+          'resolveSelectionEndpoint: function',
+          lexicon: SourceLexicon.js,
         );
         expect(
           body,
