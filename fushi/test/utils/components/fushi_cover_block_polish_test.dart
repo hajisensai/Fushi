@@ -24,9 +24,11 @@ void main() {
     WidgetTester tester,
     FushiCoverBlock block, {
     Size size = const Size(480, 220),
+    ThemeData? theme,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
+        theme: theme,
         home: Scaffold(
           body: Align(
             alignment: Alignment.topLeft,
@@ -215,6 +217,54 @@ void main() {
           }
         });
       }
+    }
+
+    // 叠音标的语种大字行高是 1.15（不是 0.92）：保底盒高要按同一行高算，否则一行都
+    // 排不下、水印又不画了。locale 由 app 主题写进文字样式（AppModel.textStyle）。
+    for (final (String language, String title) in <(String, String)>[
+      ('th', 'รวมเพลงประกอบภาพยนตร์ฉบับสมบูรณ์พิเศษครบรอบสิบปีทั้งหมดทุกตอน'),
+      ('vi', 'Tuyển tập nhạc phim đầy đủ phiên bản đặc biệt kỷ niệm mười năm'),
+    ]) {
+      testWidgets('半高块长标题在 $language 下也有水印', (WidgetTester tester) async {
+        for (final (Size size, FushiCoverBlockSize blockSize)
+            in <(Size, FushiCoverBlockSize)>[
+              (const Size(330, 125), FushiCoverBlockSize.half),
+              (const Size(240, 100), FushiCoverBlockSize.half),
+              (const Size(480, 204), FushiCoverBlockSize.regular),
+            ]) {
+          await pumpBlock(
+            tester,
+            FushiCoverBlock(
+              title: title,
+              subtitle: 'Artist',
+              size: blockSize,
+              art: FushiCoverBlockArt.square,
+              covers: const <Widget>[ColoredBox(color: Colors.teal)],
+            ),
+            size: size,
+            theme: ThemeData(
+              textTheme: Typography.material2021().black
+                  .apply(fontFamily: 'FlutterTest')
+                  .copyWith(
+                    bodyMedium: TextStyle(
+                      fontSize: 14,
+                      locale: Locale(language),
+                    ),
+                  ),
+            ),
+          );
+          expect(fitPaint(title), findsOneWidget, reason: '$size');
+          final FushiFitTitlePainter painter =
+              tester.widget<CustomPaint>(fitPaint(title)).painter!
+                  as FushiFitTitlePainter;
+          expect(painter.style.height, 1.15);
+          final Size canvas = tester.getSize(fitPaint(title));
+          expect(
+            painter.titleRect(canvas).bottom,
+            lessThanOrEqualTo(canvas.height + 0.5),
+          );
+        }
+      });
     }
 
     testWidgets('没封面（生成封面）或调用方关掉时不画水印', (WidgetTester tester) async {
