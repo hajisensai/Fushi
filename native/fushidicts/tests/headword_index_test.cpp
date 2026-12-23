@@ -50,6 +50,7 @@ struct FfiHeadwordRow {
   int32_t flags;
   char* text;
   char* anchor;
+  char* title;
 };
 struct FfiHeadwordRows {
   FfiHeadwordRow* rows;
@@ -1031,6 +1032,8 @@ void test_search_scopes(const std::string& out_dir) {
        {"盗人", "@@@LINK=ぬすびと【盗人】"},
        {"盗人にも三分の理", stub("query=\"盗人にも三分の理\" data-mk-search-route=\"t-4\"")},
        {"盗", stub("query=\"盗\"")},
+       {"／8／12・をか／形", "<b>oka</b>"},
+       {"泥棒", stub("query=\"泥棒\"")},
        {"偸人", stub("query=\"偸人\"")},
        {"偸人", "@@@LINK=ぬすびと【盗人】"},
        {"go", stub("query=\"go\"")},
@@ -1050,6 +1053,8 @@ void test_search_scopes(const std::string& out_dir) {
          ["Word",["starts"],[],true,null,{"split":false,"ranges":[["a","z","native-0-0"]]}],
          ["English",["starts"],[],true,null,{"split":true,"ranges":[["a","z","native-0-1"]]}],
          ["Idiom",["starts"],[],false,null,{"split":true,"lemmaShard":"native-1-lemmas","ranges":[["a","z","native-1-0"],["あ","ん","native-1-1"]]}],
+         ["Example",["starts"],[["a","z","terms-2-0"]],false],
+         ["JC",["starts"],[["a","z","terms-3-0"]],true],
          ["Unknown",["starts"],[],false,null,{"ranges":[["a","z","native-9-0"]]}]
        ],"rowSize":2});)J"},
       // 排在前面的行给了更大的先后号；48 = 只供通配，不收；64 = 只在完全一致时算。
@@ -1058,9 +1063,12 @@ void test_search_scopes(const std::string& out_dir) {
       {"\\monokakido-search\\native-0-1.js",
        R"J(monokakidoSearch.put([["go",[1,6,63,2,7,63]]]);)J"},
       {"\\monokakido-search\\native-1-0.js",
-       R"J(monokakidoSearch.put([["go",[900,1,7,100,2,7]],["go away",[100,2,7]],["goal",[950,3,7]],["gone",[960,0,48]],["away",[100,2,71]]]);)J"},
+       R"J(monokakidoSearch.put([["go",[900,1,7,100,2,7]],["go away",[100,2,7]],["goal",[-281473715208192,3,7]],["gone",[960,0,48]],["away",[100,2,71]]]);)J"},
       {"\\monokakido-search\\native-1-1.js",
        R"J(monokakidoSearch.put([["三分の理",[2000,4,7]],["ぬすびとにも",[2000,4,7],"ヌスビトにも"]]);)J"},
+      {"\\monokakido-search\\terms-2-0.js",
+       R"J(monokakidoSearch.put([["come",[1]],["go",[1,3]],["goal",[3]]]);)J"},
+      {"\\monokakido-search\\terms-3-0.js", R"J(monokakidoSearch.put([["泥棒",[4]],["泥棒猫",[5]]]);)J"},
       {"\\monokakido-search\\native-1-lemmas.js", R"J(monokakidoSearch.put({"went":"go"});)J"},
       {"\\monokakido-search\\rows-0.js",
        R"J(monokakidoSearch.put([["x","","x","","x"],["go[verb]","a1","<i>go</i> &amp; come","","a"]]);)J"},
@@ -1089,6 +1097,8 @@ void test_search_scopes(const std::string& out_dir) {
     expect(records("盗人") == std::vector<std::string>({"<b>thief</b>"}), "a stub next to a link adds nothing");
     expect(records("盗人にも三分の理") == std::vector<std::string>({"<b>thief</b>"}),
            "a stub for a phrase becomes the entry the phrase is in");
+    expect(records("泥棒") == std::vector<std::string>({"<b>thief</b>"}),
+           "a stub resolved through a tab that only has plain shards");
     expect(records("盗").empty(), "a stub that names no entry is not a headword");
     expect(records(":monokakido-search").empty() && records("MONOKAKIDO:1:ArticleList:1").empty(),
            "the search page itself is not imported");
@@ -1100,7 +1110,7 @@ void test_search_scopes(const std::string& out_dir) {
     expect(special.size() == 1 && special[0].name == "appendix-A", "the search page is not an appendix");
     size_t rows = 0;
     for (const auto& section : browser.sections(r.title)) rows += section.count;
-    expect(rows == 4, "only the entries are listed: not aliases, not an appendix page's internal id");
+    expect(rows == 5, "only the entries are listed: not aliases, not an appendix page's internal id");
   }
 
   const std::string yomi = import_yomitan(
@@ -1135,11 +1145,30 @@ void test_search_scopes(const std::string& out_dir) {
   same(idiom("ヌスビト", HeadwordMatch::Prefix), "Scoped(1) 盗人にも三分の理<ぬすびと【盗人】#b1>", "scope: folded kana");
   same(scope_rows(b.search_scope("食べ", HeadwordMatch::Prefix, 2, both, 10)), "YScoped(1) ご飯を食べる<食べる/たべる#>",
        "scope from search_scopes.json");
-  same(scope_rows(b.search_scope("go", HeadwordMatch::Prefix, 2, std::vector<std::string>{"Scoped"}, 10)), "",
+  same(scope_rows(b.search_scope("go", HeadwordMatch::Prefix, 3, std::vector<std::string>{"Scoped"}, 10)), "",
        "a scope the dictionary lacks gives no group");
-  expect(b.traits("Scoped") == (HeadwordBrowser::kTraitVertical | 1u << 1), "traits: idiom + vertical");
+  // 出版社没给索引的栏：只有「词 → 行号」。
+  const auto example = [&](const char* query) {
+    return scope_rows(b.search_scope(query, HeadwordMatch::Exact, 2, std::vector<std::string>{"Scoped"}, 10));
+  };
+  same(example("go"), "Scoped(2) go & come<go[verb]#a1> a goal<go[verb]#a3>", "plain shards");
+  same(example("go goal"), "Scoped(1) a goal<go[verb]#a3>", "plain shards: every word has to be in the row");
+  expect(b.traits("Scoped") == (HeadwordBrowser::kTraitVertical | 1u << 1 | 1u << 2), "traits: idiom + example + vertical");
   expect(b.traits("YScoped") == (HeadwordBrowser::kTraitVertical | 1u << 2), "yomitan traits: example + vertical");
   expect(b.traits("none") == 0, "traits of an unknown dictionary");
+
+  // 键带着区分用的标注时，列表显示词典自己给的词头；指不到这个键的写法（偸人）不算。
+  const auto title = [&](const char* key) {
+    const auto at = b.locate("Scoped", key, {}, {});
+    const auto rows = at ? b.window("Scoped", *at, 0, 0) : std::vector<HeadwordRow>();
+    return rows.empty() ? std::string("?") : rows[0].key + "=" + rows[0].title;
+  };
+  same(title("go[verb]"), "go[verb]=go", "display headword from the dictionary's own index");
+  same(title("go well[exclamation]"), "go well[exclamation]=go well", "display headword keeps inner spaces");
+  same(title("／8／12・をか／形"), "／8／12・をか／形=をか 形", "numbering is stripped from a key without a display headword");
+  same(title("ぬすびと【偸人】"), "ぬすびと【偸人】=", "no display headword: the key is shown");
+  expect(b.search_scope("go away", HeadwordMatch::Prefix, 1, both, 10).at(0).rows.at(0).title == "go",
+         "a sentence row carries its entry's display headword");
 
   // 存量词典（导入时还没有这份索引）由启动期补建补上，产物相同；坏文件重建。
   for (const std::string& bad : {std::string(), built.substr(0, built.size() / 2)}) {
@@ -1159,7 +1188,7 @@ void test_search_scopes(const std::string& out_dir) {
              std::string(g.groups[0].rows[0].anchor) == "a3",
          "ffi scope row carries text + anchor");
   fushidicts_free_headword_groups(&g);
-  expect(fushidicts_headword_traits(h, "Scoped") == (0x80000000u | 2u), "ffi traits");
+  expect(fushidicts_headword_traits(h, "Scoped") == (0x80000000u | 2u | 4u), "ffi traits");
   fushidicts_destroy(h);
 }
 

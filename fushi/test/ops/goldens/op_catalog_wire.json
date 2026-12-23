@@ -2627,6 +2627,22 @@
             "required": true
           },
           {
+            "name": "scope",
+            "type": "string",
+            "description": "What to search: headword (default), or one of the indexes a dictionary ships: idiom, example (sentences), kanji, collocation, meaning, category, fulltext, compound. Dictionaries without that index return nothing. Rows then carry the matched \"text\" and the headword it belongs to; words separated by spaces must all match.",
+            "enum": [
+              "headword",
+              "idiom",
+              "example",
+              "kanji",
+              "collocation",
+              "meaning",
+              "category",
+              "fulltext",
+              "compound"
+            ]
+          },
+          {
             "name": "match",
             "type": "string",
             "description": "prefix (default): headwords starting with the query; exact: headwords equal to it; suffix: ending with it; contains: containing it; pattern: the whole headword matches, where * is any run of characters and ? is one character. A query containing * is always matched as a pattern.",
@@ -2656,6 +2672,21 @@
           "query": {
             "type": "string",
             "description": "Headword text to look up in the dictionaries' headword lists (matched case-, width- and kana-insensitively, punctuation ignored). Not a deinflecting lookup: \"食べた\" will not find \"食べる\"."
+          },
+          "scope": {
+            "type": "string",
+            "description": "What to search: headword (default), or one of the indexes a dictionary ships: idiom, example (sentences), kanji, collocation, meaning, category, fulltext, compound. Dictionaries without that index return nothing. Rows then carry the matched \"text\" and the headword it belongs to; words separated by spaces must all match.",
+            "enum": [
+              "headword",
+              "idiom",
+              "example",
+              "kanji",
+              "collocation",
+              "meaning",
+              "category",
+              "fulltext",
+              "compound"
+            ]
           },
           "match": {
             "type": "string",

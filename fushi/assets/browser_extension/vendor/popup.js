@@ -5530,6 +5530,9 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     try { id = decodeURIComponent(match[1]); } catch (e) { id = match[1]; }
     return fragmentTarget(id) ? id : null;
   }
+  // 目标右沿离 frame 右沿多远。竖排正文往左长：frame 的宽度随内容撑开时，离左沿的距离会变，
+  // 离右沿的不变。
+  function fromRight(rect) { return window.innerWidth - rect.right; }
   function fragmentTarget(id) {
     var byId = document.getElementById(id);
     if (byId) return byId;
@@ -5551,7 +5554,7 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
         var jumpTo = fragmentTarget(fragment);
         if (jumpTo) {
           var jumpRect = jumpTo.getBoundingClientRect();
-          post({ type: 'scroll', y: jumpRect.top, x: jumpRect.left, width: jumpRect.width });
+          post({ type: 'scroll', y: jumpRect.top, right: fromRight(jumpRect) });
         }
         return;
       }
@@ -5595,19 +5598,44 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     // 父页面 → 本文档的锚点请求只走这里交出去的专用 port：本文档是不透明源，父页面若用
     // window.postMessage 只能对 '*' 广播；port 由本文档自己建、随 articleReady 交给父页面，
     // 父页面认 frame 的口径与其它沙箱消息相同（origin 'null' + 在册 frame 的 contentWindow）。
+    var anchored = '';
+    var anchorAt = '';
+    var reportAnchor = function () {
+      if (!anchored) return;
+      var target = fragmentTarget(anchored);
+      if (!target) return;
+      var rect = target.getBoundingClientRect();
+      var at = Math.round(rect.top) + ',' + Math.round(fromRight(rect));
+      if (at === anchorAt) return;
+      anchorAt = at;
+      post({ type: 'anchor', id: anchored, y: rect.top, right: fromRight(rect) });
+    };
     var anchorRequest = function (event) {
       var data = event.data;
       if (!data || data.type !== 'fushi-article-anchor') return;
-      var id = String(data.id || '');
-      var target = document.getElementById(id) || (document.getElementsByName(id)[0] || null);
-      if (!target) return;
-      var rect = target.getBoundingClientRect();
-      post({ type: 'anchor', id: id, x: rect.left, y: rect.top, width: rect.width });
+      anchored = String(data.id || '');
+      anchorAt = '';
+      reportAnchor();
     };
+    // 字体、图片晚到会把目标推走：用户还没动过手就跟着重报，动了就不再跟。
+    ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach(function (type) {
+      window.addEventListener(type, function () {
+        if (!anchored) return;
+        anchored = '';
+        post({ type: 'anchorRelease' });
+      }, { passive: true, capture: true });
+    });
     document.addEventListener('DOMContentLoaded', function () {
       reportWidth();
-      try { new ResizeObserver(reportWidth).observe(document.documentElement); }
-      catch (e) { setInterval(reportWidth, 500); }
+      var reflowed = function () { reportWidth(); reportAnchor(); };
+      try {
+        var articleSize = new ResizeObserver(reflowed);
+        articleSize.observe(document.documentElement);
+        if (document.body) articleSize.observe(document.body);
+      } catch (e) { setInterval(reflowed, 500); }
+      if (document.fonts && document.fonts.addEventListener) {
+        document.fonts.addEventListener('loadingdone', reflowed);
+      }
       var channel = typeof MessageChannel === 'function' ? new MessageChannel() : null;
       if (channel) channel.port1.onmessage = anchorRequest;
       post({ type: 'articleReady' }, channel ? [channel.port2] : []);
@@ -6016,6 +6044,7 @@ function __dictSandboxHandleMessage(frame, data, ports) {
         // 所以不占下面的动作节流；仍要求用户激活，沙箱脚本不能自顾自地把弹窗滚走。
         if (!__dictSandboxUserActive(frame)) return;
         // 竖排整条阅读：目标所在的列滚到阅读区右沿（横向），不是纵向。
+        window.__fushiArticleHeldAnchor = null;
         if (__fushiArticleRevealFramePoint(frame, data)) return;
         const y = Number(data.y);
         if (Number.isFinite(y)) scrollPopupToElementOffset(frame, Math.max(0, Math.min(y, 20000)));
@@ -6033,7 +6062,7 @@ function __dictSandboxHandleMessage(frame, data, ports) {
         return;
     }
     if (data.type === 'width' || data.type === 'wheel' || data.type === 'anchor' ||
-        data.type === 'articleReady') {
+        data.type === 'anchorRelease' || data.type === 'articleReady') {
         __fushiArticleFrameMessage(frame, data, ports);
         return;
     }
@@ -6152,13 +6181,20 @@ function __fushiArticleState() {
 // 不透明源的 frame 只能经它投递，不对 '*' 广播；frame 摘掉后随 WeakMap 一起回收。
 const __fushiArticleFramePorts = new WeakMap();
 
-// 沙箱 frame 回报的目标位置（frame 内坐标 x / width）：竖排时横向定位并返回 true。
+// 元素自己的 1px 在视口里是多少 px：界面缩放（<html> 的 zoom）与阅读字号（容器的 zoom）都算在内。
+// 视口坐标与元素内坐标 / 滚动量之间换算用它。
+function __fushiElementScale(element) {
+    const rect = element.getBoundingClientRect();
+    const layout = element.offsetWidth;
+    return rect.width > 0 && layout > 0 ? rect.width / layout : 1;
+}
+
+// 沙箱 frame 回报的目标位置（离 frame 右沿多远，frame 内坐标）：竖排时横向定位并返回 true。
 function __fushiArticleRevealFramePoint(frame, data) {
     const state = __fushiArticleState();
     if (!state || !state.vertical) return false;
-    const x = Math.max(-200000, Math.min(Number(data.x) || 0, 200000));
-    const width = Math.max(0, Math.min(Number(data.width) || 0, 200000));
-    __fushiArticleRevealRight(frame.getBoundingClientRect().left + x + width);
+    const right = Math.max(-200000, Math.min(Number(data.right) || 0, 200000));
+    __fushiArticleRevealRight(frame.getBoundingClientRect().right - right * __fushiElementScale(frame));
     return true;
 }
 
@@ -6188,13 +6224,23 @@ function __fushiArticleFrameMessage(frame, data, ports) {
         return;
     }
     if (data.type === 'anchor') {
-        // 只认宿主正在等的那个锚点：沙箱脚本不能自己把阅读区滚走。
+        // 只认宿主正在等的那个锚点，或刚定位过、用户还没动手的那个（字体晚到会把它推走，frame
+        // 重报）：沙箱脚本不能自己把阅读区滚走。
         const id = `${data.id || ''}`;
-        if (!id || id !== window.__fushiArticlePendingAnchor) return;
-        window.__fushiArticlePendingAnchor = null;
+        if (!id) return;
+        if (id === window.__fushiArticlePendingAnchor) {
+            window.__fushiArticlePendingAnchor = null;
+            window.__fushiArticleHeldAnchor = { id, frame };
+        } else if (id !== window.__fushiArticleHeldAnchor?.id || frame !== window.__fushiArticleHeldAnchor.frame) {
+            return;
+        }
         if (!__fushiArticleRevealFramePoint(frame, data)) {
             scrollPopupToElementOffset(frame, Math.max(0, Math.min(Number(data.y) || 0, 200000)));
         }
+        return;
+    }
+    if (data.type === 'anchorRelease') {
+        window.__fushiArticleHeldAnchor = null;
         return;
     }
     if (data.type === 'swipe') {
@@ -13866,7 +13912,10 @@ function scrollPopupToElementOffset(element, offsetY) {
         ? container : (document.scrollingElement || document.documentElement);
     const viewportTop = scroller === (document.scrollingElement || document.documentElement)
         ? 0 : scroller.getBoundingClientRect().top;
-    scroller.scrollTop += element.getBoundingClientRect().top + offsetY - viewportTop;
+    // offsetY 是 element 自己的 px，滚动量是滚动容器自己的 px；两边都可能带缩放。
+    const onDocument = scroller === (document.scrollingElement || document.documentElement);
+    const delta = element.getBoundingClientRect().top + offsetY * __fushiElementScale(element) - viewportTop;
+    scroller.scrollTop += onDocument ? delta : delta / __fushiElementScale(scroller);
 }
 
 // MDX 的页内跳转：`#id`，以及 MDict 约定的 `entry://#id`（= 当前词条内的锚点）。返回解码后
@@ -14213,21 +14262,39 @@ html.fushi-article-vertical #entries-container {
        必须钉成视口宽，横向溢出才落在它自己的滚动条上。zoom 之前的尺寸要除回倍数。 */
     width: calc(100% / var(--fushi-article-scale, 1));
     max-width: calc(100% / var(--fushi-article-scale, 1));
-    height: calc(100vh / var(--fushi-article-scale, 1));
+    height: calc(100vh / var(--fushi-article-page-zoom, 1) / var(--fushi-article-scale, 1));
     overflow-x: auto;
     overflow-y: hidden;
     box-sizing: border-box;
 }
 html.fushi-article-vertical #entries-container iframe.dict-script-sandbox {
-    height: calc(100vh / var(--fushi-article-scale, 1) - 24px) !important;
+    height: calc(100vh / var(--fushi-article-page-zoom, 1) / var(--fushi-article-scale, 1) - 24px) !important;
 }
 `;
+
+// vh 不随 <html> 的 zoom（界面大小 × 词典字号，Ctrl+滚轮还会就地改）缩放：竖排的整屏高要除回去，
+// 不然界面缩小时正文只占上面一截。
+let __fushiArticleZoomObserver = null;
+function __fushiArticleSyncPageZoom() {
+    const root = document.documentElement;
+    const zoom = String(__fushiPopupContentZoom());
+    if (root.style.getPropertyValue('--fushi-article-page-zoom') !== zoom) {
+        root.style.setProperty('--fushi-article-page-zoom', zoom);
+    }
+    if (!__fushiArticleZoomObserver && typeof MutationObserver === 'function') {
+        __fushiArticleZoomObserver = new MutationObserver(__fushiArticleSyncPageZoom);
+        __fushiArticleZoomObserver.observe(root, { attributes: true, attributeFilter: ['style'] });
+    }
+}
 
 window.__fushiSetArticle = function (options) {
     const opts = options && typeof options === 'object' ? options : null;
     const root = document.documentElement;
     if (!opts) {
         window.__fushiArticle = null;
+        window.__fushiArticleHeldAnchor = null;
+        __fushiArticleZoomObserver?.disconnect();
+        __fushiArticleZoomObserver = null;
         root.classList.remove('fushi-article', 'fushi-article-vertical');
         __fushiArticleSyncListeners();
         __fushiArticleSyncEmpty();
@@ -14249,6 +14316,7 @@ window.__fushiSetArticle = function (options) {
     root.classList.add('fushi-article');
     root.classList.toggle('fushi-article-vertical', window.__fushiArticle.vertical);
     root.style.setProperty('--fushi-article-scale', String(window.__fushiArticle.scale));
+    __fushiArticleSyncPageZoom();
     // 阅读区只有这一本：它的记录一律展开（压过「折叠词典」设置，静态段重发也随之再补）。
     const dict = window.__fushiArticle.dictionary;
     const expanded = Array.isArray(window.expandedDictionaryNames)
@@ -14257,6 +14325,7 @@ window.__fushiSetArticle = function (options) {
         window.expandedDictionaryNames = expanded.concat([dict]);
     }
     window.__fushiArticlePendingAnchor = null;
+    window.__fushiArticleHeldAnchor = null;
     __fushiArticleSyncListeners();
     __fushiArticleSyncEmpty();
 };
@@ -14271,6 +14340,7 @@ function __fushiArticleScroller() {
 window.__fushiArticlePage = function (dir) {
     const scroller = __fushiArticleScroller();
     if (!scroller) return;
+    window.__fushiArticleHeldAnchor = null;
     const state = __fushiArticleState();
     const forward = dir > 0 ? 1 : -1;
     if (state && state.vertical) {
@@ -14289,6 +14359,7 @@ function __fushiArticleWheelBy(deltaX, deltaY, deltaMode) {
     const unit = deltaMode === 1 ? 16 : (deltaMode === 2 ? scroller.clientWidth : 1);
     const dy = Number(deltaY) || 0;
     const dx = Number(deltaX) || 0;
+    window.__fushiArticleHeldAnchor = null;
     const delta = Math.abs(dy) >= Math.abs(dx) ? -dy : dx;
     const clamped = Math.max(-4000, Math.min(4000, delta * unit));
     if (clamped) scroller.scrollBy({ left: clamped, behavior: 'auto' });
@@ -14374,6 +14445,12 @@ function __fushiArticleSwipe(dir) {
     }
 }
 
+// 用户在宿主文档里动了手（滚动条、键盘、触摸）：定位过的锚点不再跟着版面变化重新对齐。
+const __FUSHI_ARTICLE_RELEASE_EVENTS = ['wheel', 'pointerdown', 'touchstart', 'keydown'];
+function __fushiArticleReleaseAnchor() {
+    window.__fushiArticleHeldAnchor = null;
+}
+
 let __fushiArticleWheelAttached = false;
 let __fushiArticleInputAttached = false;
 
@@ -14393,10 +14470,14 @@ function __fushiArticleSyncListeners() {
     if (wantInput !== __fushiArticleInputAttached) {
         if (wantInput) {
             window.addEventListener('keydown', __fushiArticleKeyListener, true);
+            __FUSHI_ARTICLE_RELEASE_EVENTS.forEach((type) =>
+                window.addEventListener(type, __fushiArticleReleaseAnchor, { passive: true, capture: true }));
             window.addEventListener('touchstart', __fushiArticleTouchStart, { passive: true });
             window.addEventListener('touchend', __fushiArticleTouchEnd, { passive: true });
         } else {
             window.removeEventListener('keydown', __fushiArticleKeyListener, true);
+            __FUSHI_ARTICLE_RELEASE_EVENTS.forEach((type) =>
+                window.removeEventListener(type, __fushiArticleReleaseAnchor, true));
             window.removeEventListener('touchstart', __fushiArticleTouchStart);
             window.removeEventListener('touchend', __fushiArticleTouchEnd);
             __fushiArticleTouch = null;
@@ -14409,7 +14490,10 @@ function __fushiArticleSyncListeners() {
 function __fushiArticleRevealRight(rightX) {
     const scroller = __fushiArticleScroller();
     if (!scroller || !Number.isFinite(rightX)) return;
-    scroller.scrollBy({ left: rightX - scroller.getBoundingClientRect().right, behavior: 'auto' });
+    scroller.scrollBy({
+        left: (rightX - scroller.getBoundingClientRect().right) / __fushiElementScale(scroller),
+        behavior: 'auto',
+    });
 }
 
 // 宿主文档里的页内跳转目标：竖排时横向定位并返回 true；横排返回 false 交给纵向滚动。
@@ -14427,6 +14511,7 @@ window.__fushiArticleScrollTo = function (id) {
     if (!anchorId) return false;
     const container = __fushiContainer();
     if (!container) return false;
+    window.__fushiArticleHeldAnchor = null;
     const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(anchorId)
         : anchorId.replace(/["\\]/g, '\\$&');
     const local = container.querySelector(`[id="${escaped}"], [name="${escaped}"]`);

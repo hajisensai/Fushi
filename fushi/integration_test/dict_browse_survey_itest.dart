@@ -91,7 +91,8 @@ void main() {
         );
 
         /// 阅读区的正文画出来了没有，以及它的大小、方向、滚动位置。
-        Future<Map<String, Object?>> probe() async {
+        /// 声明竖排的等到正文报出竖排为止（方向要排版完才知道）。
+        Future<Map<String, Object?>> probe({bool vertical = false}) async {
           Map<String, Object?> out = <String, Object?>{};
           for (int i = 0; i < 40; i++) {
             await tester.pump(const Duration(milliseconds: 250));
@@ -127,7 +128,9 @@ JSON.stringify((function () {
             out = jsonDecode(raw) as Map<String, Object?>;
             final List<Object?> frames = out['frames']! as List<Object?>;
             if (frames.any(
-              (Object? f) => ((f! as Map<String, Object?>)['h']! as int) > 0,
+              (Object? f) =>
+                  ((f! as Map<String, Object?>)['h']! as int) > 0 &&
+                  (!vertical || (f as Map<String, Object?>)['v'] == true),
             )) {
               break;
             }
@@ -212,7 +215,9 @@ JSON.stringify((function () {
           } else {
             await c.openRow(hit.$1, hit.$2);
           }
-          final Map<String, Object?> body = await probe();
+          final Map<String, Object?> body = await probe(
+            vertical: traits.vertical,
+          );
           final List<Object?> links =
               (body.remove('links') as List<Object?>?) ?? const <Object?>[];
           record(id, 'body', <String, Object?>{
@@ -309,14 +314,29 @@ JSON.stringify((function () {
             ..setIndexDictionary(dict);
           await waitFor(() => !c.indexLoading && c.sections.isNotEmpty);
           await shot('$id-3-index');
+          // 每段头几个词头：看显示的字和分段对不对。
+          final Map<String, List<String>> heads = <String, List<String>>{};
+          for (final HeadwordSection s in c.sections.take(60)) {
+            final List<HeadwordRow> rows = await FushiDicts.headwordWindow(
+              dict,
+              s.startRank,
+              before: 0,
+              after: 2,
+            );
+            heads[s.bucket] = <String>[
+              for (final HeadwordRow r in rows) r.label,
+            ];
+          }
           record(id, 'index', <String, Object?>{
+            'heads': heads,
             'sections': <String>[
               for (final HeadwordSection s in c.sections)
                 '${s.bucket}:${s.count}',
             ],
             'appendix': c.specialKeys.length,
             'appendixNames': <String>[
-              for (final SpecialKeyGroup g in c.specialKeys.take(8)) g.name,
+              for (final SpecialKeyGroup g in c.specialKeys.take(8))
+                DictBrowseController.specialGroupLabel(g.name),
             ],
             'about': c.description?.length,
           });

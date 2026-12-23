@@ -1128,6 +1128,7 @@ struct FfiHeadwordRow {
   int32_t flags;  // bit0 别名，bit1 fold 退回
   char* text;    // 见出し以外的范围：显示的那句，否则空串
   char* anchor;  // 同上：它在词条里的锚点
+  char* title;   // 显示的词头，与 key 相同时是空串
 };
 
 struct FfiHeadwordRows {
@@ -1205,6 +1206,7 @@ static FfiHeadwordRow* fill_headword_rows(const std::vector<HeadwordRow>& rows, 
     out[i].via_alias = dup(r.via_alias);
     out[i].text = dup(r.text);
     out[i].anchor = dup(r.anchor);
+    out[i].title = dup(r.title);
     out[i].rank = r.rank;
     out[i].canonical_rank = r.canonical_rank;
     out[i].record_count = r.record_count;
@@ -1220,6 +1222,7 @@ static void free_headword_rows(FfiHeadwordRow* rows, int32_t count) {
     free(rows[i].via_alias);
     free(rows[i].text);
     free(rows[i].anchor);
+    free(rows[i].title);
   }
   free(rows);
 }

@@ -1212,17 +1212,32 @@ class DictBrowseController extends ChangeNotifier {
         if (p.key == key) return specialPageLabel(g, p);
       }
     }
-    return key.startsWith(':') ? key.substring(1) : key;
+    return specialGroupLabel(key.startsWith(':') ? key.substring(1) : key);
   }
 
   /// 付録页按钮上的字：组名，多页时第 n 页带「（n）」。
   static String specialPageLabel(SpecialKeyGroup group, SpecialKeyPage page) =>
       group.pages.length > 1 && page.page > 0
       ? t.dict_browse_appendix_page_label(
-          name: group.name,
+          name: specialGroupLabel(group.name),
           page: '${page.page}',
         )
-      : group.name;
+      : specialGroupLabel(group.name);
+
+  static final RegExp _kAppendixPrefix = RegExp(
+    r'^(?:appendix[-_])+',
+    caseSensitive: false,
+  );
+
+  /// 附录组名显示时去掉键名里的 `appendix-`（`appendix-Appendix_地名` → `地名`）、
+  /// 下划线换成空格；去完是空的就原样。
+  static String specialGroupLabel(String name) {
+    final String label = name
+        .replaceFirst(_kAppendixPrefix, '')
+        .replaceAll('_', ' ')
+        .trim();
+    return label.isEmpty ? name : label;
+  }
 
   /// 上一条 / 下一条，以及（主键表词条的）规范行的键。
   Future<(DictBrowseNeighbor?, DictBrowseNeighbor?, String?)> _neighborsOf(

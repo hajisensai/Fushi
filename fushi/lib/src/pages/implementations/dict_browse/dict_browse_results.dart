@@ -322,8 +322,8 @@ class _DictBrowseResultsState extends State<DictBrowseResults> {
           // 一个词条里可以有几条命中（几个例句），按词头取的 key 会重。
           key: ValueKey<String>(
             text == null
-                ? 'dict_browse_row:${g.dictionaryName}:${row.label}'
-                : 'dict_browse_row:${g.dictionaryName}:${row.label}:$i',
+                ? 'dict_browse_row:${g.dictionaryName}:${headwordLabel(row.key, row.reading)}'
+                : 'dict_browse_row:${g.dictionaryName}:${row.key}:$i',
           ),
           label: text ?? row.label,
           subtitle: text == null || text == row.label ? null : row.label,

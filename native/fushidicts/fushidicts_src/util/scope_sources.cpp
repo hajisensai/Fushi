@@ -91,6 +91,18 @@ class json_reader {
     return v;
   }
 
+  // 倒排项的先后号：可以是负数（読解古語辞典的变化形排在词头前面）。平移成无符号，大小次序不变，
+  // 且留出最高位给「排在所有命中之后」。
+  uint64_t order_number() {
+    peek();
+    int64_t v = 0;
+    const auto [end, ec] = std::from_chars(p_, end_, v);
+    constexpr int64_t kBias = int64_t{1} << 62;
+    if (ec != std::errc{} || v >= kBias || v < -kBias) ok_ = false;
+    p_ = end;
+    return ok_ ? static_cast<uint64_t>(v + kBias) : 0;
+  }
+
   // 数组 / 对象的每一项各调一次；[item] 必须恰好读掉一个值。
   template <typename Item>
   void array(const Item& item) {
@@ -284,6 +296,7 @@ std::optional<scope_kind> kind_of_tab(std::string_view tab) {
       {"Kanji", scope_kind::kanji},       {"Collocation", scope_kind::collocation},
       {"Meanings", scope_kind::meaning},  {"Group", scope_kind::category},
       {"Full-Text", scope_kind::fulltext}, {"Compound Noun", scope_kind::compound},
+      {"Compound", scope_kind::compound},
   };
   for (const auto& [name, kind] : kTabs) {
     if (name == tab) return kind;
@@ -304,6 +317,8 @@ struct tab_info {
   bool split = false;
   std::string lemmas;
   std::vector<std::string> shards;
+  // 旧式分片（出版社没给索引的栏）：[词, [行号…]]，行号就是先后，几个词要同时命中。
+  std::vector<std::string> plain_shards;
 };
 
 // 占位要找的词：折叠键的哈希 → 同一折叠的几个下标（next 串起来）；命中平铺成一条条记录。
@@ -343,8 +358,21 @@ struct stub_lookup {
 
 // 见出し行的显示文字去掉末尾的词类标注（`go <i …>verb</i>`）。
 std::string headword_text(const std::string& html) {
-  const size_t at = html.rfind("<i ");
+  size_t at = html.rfind("<i");
+  while (at != std::string::npos && at > 0 && html.compare(at, 3, "<i ") != 0 && html.compare(at, 3, "<i>") != 0) {
+    at = html.rfind("<i", at - 1);
+  }
   return plain_text(at == std::string::npos || at == 0 ? html : html.substr(0, at));
+}
+
+// 一行带的词头：没有锚点的行整行就是词头；有的词典每行都带锚点，词头后面跟一段释义
+// （mk-result-field），取它之前的。例句、惯用句行没有词头，返回空串。
+std::string row_title(const std::string& html, bool anchored) {
+  const size_t field = html.find("<span class=\"mk-result-field\"");
+  if (field == std::string::npos && anchored) return {};
+  std::string text = headword_text(field == std::string::npos ? html : html.substr(0, field));
+  while (!text.empty() && text.back() == ' ') text.pop_back();
+  return text;
 }
 
 bool is_headword_tab(std::string_view tab) {
@@ -366,7 +394,8 @@ bool collect_stub_rows(const media_store& media, const tab_info& tab, stub_looku
       }
     });
   }
-  for (const std::string& shard : tab.shards) {
+  const bool plain = tab.shards.empty();
+  for (const std::string& shard : plain ? tab.plain_shards : tab.shards) {
     const std::string js = media.read(std::string(kMonokakido) + shard + ".js");
     json_reader r(js_payload(js));
     r.array([&] {
@@ -381,11 +410,17 @@ bool collect_stub_rows(const media_store& media, const tab_info& tab, stub_looku
           for (uint32_t i = stubs.find(term_hash); i != stub_lookup::kNone; i = stubs.next[i]) ids.push_back(i);
           const auto [from, to] = by_lemma.equal_range(term_hash);
           for (auto it = from; it != to; ++it) ids.push_back(it->second);
+        } else if (field == 2 && !ids.empty() && plain) {
+          r.array([&] {
+            const auto row = static_cast<uint32_t>(r.number());
+            for (const uint32_t i : ids) stubs.hits.push_back({i, row, row, 0});
+          });
         } else if (field == 2 && !ids.empty()) {
           uint64_t triple[3];
           size_t n = 0;
           r.array([&] {
-            triple[n++] = r.number();
+            triple[n] = n == 0 ? r.order_number() : r.number();
+            n++;
             if (n < 3) return;
             n = 0;
             if (!(triple[2] & 4)) return;
@@ -420,6 +455,17 @@ bool read_monokakido(const media_store& media, std::string_view manifest, std::v
         m.array([&] {
           if (at++ == 0) {
             tab.name = m.string();
+          } else if (at == 3 && m.peek() == '[') {
+            m.array([&] {  // [首键, 尾键, 分片名]
+              size_t field = 0;
+              m.array([&] {
+                if (field++ == 2) {
+                  tab.plain_shards.push_back(m.string());
+                } else {
+                  m.skip();
+                }
+              });
+            });
           } else if (at == 6 && m.peek() == '{') {
             m.object([&](const std::string& option) {
               if (option == "split") {
@@ -478,12 +524,13 @@ bool read_monokakido(const media_store& media, std::string_view manifest, std::v
   }
   for (const tab_info& tab : tabs) {
     const std::optional<scope_kind> kind = kind_of_tab(tab.name);
-    if (!kind || tab.shards.empty()) continue;
+    const bool plain = tab.shards.empty();
+    if (!kind || (plain && tab.plain_shards.empty())) continue;
     auto it = std::find_if(out.begin(), out.end(), [&](const scope_source& s) { return s.kind == *kind; });
     if (it == out.end()) {
       it = out.insert(out.end(), scope_source{});
       it->kind = *kind;
-      it->split = tab.split;
+      it->split = plain || tab.split;
     }
     scope_source& source = *it;
     const auto source_at = static_cast<size_t>(it - out.begin());
@@ -504,7 +551,12 @@ bool read_monokakido(const media_store& media, std::string_view manifest, std::v
       r.object([&](const std::string& form) { lemma_of[form] = r.string(); });
       if (!r.ok()) lemma_of.clear();
     }
-    for (const std::string& shard : tab.shards) {
+    const auto add_posting = [&](const std::string& term, uint32_t row, uint64_t sort, bool exact_only) {
+      postings.push_back({term, row, exact_only});
+      const auto [slot, fresh] = first_sort.try_emplace(row, sort);
+      if (!fresh) slot->second = std::min(slot->second, sort);
+    };
+    for (const std::string& shard : plain ? tab.plain_shards : tab.shards) {
       const std::string js = media.read(std::string(kMonokakido) + shard + ".js");
       json_reader r(js_payload(js));
       r.array([&] {
@@ -513,18 +565,21 @@ bool read_monokakido(const media_store& media, std::string_view manifest, std::v
         r.array([&] {
           if (field++ == 0) {
             term = r.string();
+          } else if (field == 2 && plain) {
+            r.array([&] {
+              const auto row = static_cast<uint32_t>(r.number());
+              add_posting(term, row, row, false);
+            });
           } else if (field == 2) {
             uint64_t triple[3];
             size_t n = 0;
             r.array([&] {
-              triple[n++] = r.number();
+              triple[n] = n == 0 ? r.order_number() : r.number();
+              n++;
               if (n < 3) return;
               n = 0;
               if (!(triple[2] & 0xF)) return;
-              const auto row = static_cast<uint32_t>(triple[1]);
-              postings.push_back({term, row, (triple[2] & 64) != 0});
-              const auto [slot, fresh] = first_sort.try_emplace(row, triple[0]);
-              if (!fresh) slot->second = std::min(slot->second, triple[0]);
+              add_posting(term, static_cast<uint32_t>(triple[1]), triple[0], (triple[2] & 64) != 0);
             });
           } else {
             r.skip();
@@ -559,8 +614,6 @@ bool read_monokakido(const media_store& media, std::string_view manifest, std::v
       source.postings.push_back({std::move(p.term), row, p.exact_only});
     }
   }
-  if (out.empty() && stub_rows.empty()) return true;
-
   // 占位也可能是一条惯用句 / 复合词：整条文字相同，就算它所在的词条，排在词头命中之后。
   constexpr uint64_t kPhraseSort = uint64_t{1} << 63;
   std::vector<std::pair<uint32_t, stub_request::link>> phrases;  // 行号, 对应
@@ -569,6 +622,22 @@ bool read_monokakido(const media_store& media, std::string_view manifest, std::v
     for (uint32_t i = stubs->find(stub_lookup::hash_of(row.text)); i != stub_lookup::kNone; i = stubs->next[i]) {
       phrases.push_back({number, {i, target_id(row.key)}});
     }
+  };
+
+  // 词条键 → 显示的词头；没有锚点的行说了算。
+  struct title {
+    std::string text;
+    bool anchored;
+  };
+  ankerl::unordered_dense::map<std::string, title> titles;
+  const auto take_title = [&](const std::string& key, bool anchored, const std::string& html) {
+    const auto it = titles.find(key);
+    if (it != titles.end() && (anchored || !it->second.anchored)) return;
+    std::string text = row_title(html, anchored);
+    // 键里没有这几个字的不是这一条的词头（指向它的别的写法）。
+    const std::string fold = text_processor::headword_fold(text);
+    if (fold.empty() || text_processor::headword_fold(key).find(fold) == std::string::npos) return;
+    titles.insert_or_assign(key, title{std::move(text), anchored});
   };
 
   // rows-<n>.js：[词条键, 锚点, 显示用 HTML, 附注, 词条锚点]
@@ -584,10 +653,6 @@ bool read_monokakido(const media_store& media, std::string_view manifest, std::v
       const auto number = static_cast<uint32_t>(row++);
       const auto stub_row = stub_rows.find(number);
       const auto [from, to] = wanted.equal_range(number);
-      if (from == to && stub_row == stub_rows.end()) {
-        r.skip();
-        return;
-      }
       scope_source::row value;
       size_t field = 0;
       r.array([&] {
@@ -600,7 +665,8 @@ bool read_monokakido(const media_store& media, std::string_view manifest, std::v
           value.anchor = r.string();
         } else {
           const std::string html = r.string();
-          value.text = plain_text(html);
+          take_title(value.key, !value.anchor.empty(), html);
+          if (from != to) value.text = plain_text(html);
           if (stub_row != stub_rows.end()) stub_row->second.text = stub_lookup::hash_of(headword_text(html));
         }
       });
@@ -612,6 +678,15 @@ bool read_monokakido(const media_store& media, std::string_view manifest, std::v
     });
     if (!r.ok()) return false;
   }
+  scope_source display;
+  display.kind = hash::kTitleKind;
+  display.split = false;
+  for (auto& [key, title] : titles) {
+    if (title.text == key) continue;
+    display.postings.push_back({key, static_cast<uint32_t>(display.rows.size()), false});
+    display.rows.push_back({key, {}, {}, std::move(title.text)});
+  }
+  out.push_back(std::move(display));
   if (stubs) {
     struct found {
       stub_request::link link;

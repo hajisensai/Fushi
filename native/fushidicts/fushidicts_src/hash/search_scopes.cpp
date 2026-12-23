@@ -81,7 +81,9 @@ bool slot(const uint8_t* table, uint32_t count, const uint8_t* limit, uint32_t i
 }  // namespace
 
 bool search_scopes::build(std::vector<scope_source> sources, const std::string& path) {
-  std::erase_if(sources, [](const scope_source& s) { return s.rows.empty() || s.postings.empty(); });
+  std::erase_if(sources, [](const scope_source& s) {
+    return s.kind != kTitleKind && (s.rows.empty() || s.postings.empty());
+  });
   if (sources.empty()) return true;
   std::vector<uint8_t> out(std::begin(kMagic), std::end(kMagic));
   put(out, kFormatVersion);
@@ -161,6 +163,7 @@ bool search_scopes::open(const std::string& dir, search_scopes& out) {
   if (count > 64 || kHeaderBytes + count * kScopeBytes > size) return false;
   std::vector<table> tables;
   uint32_t kinds = 0;
+  bool native = false;
   for (uint32_t i = 0; i < count; i++) {
     const uint8_t* p = base + kHeaderBytes + i * kScopeBytes;
     table t;
@@ -178,13 +181,18 @@ bool search_scopes::open(const std::string& dir, search_scopes& out) {
     t.rows = base + rows;
     t.keys = base + keys;
     t.end = base + end;
-    if (t.kind == 0 || t.kind > kMaxScopeKind) continue;
-    kinds |= 1u << t.kind;
+    if (t.kind == static_cast<uint32_t>(kTitleKind)) {
+      native = true;
+    } else {
+      if (t.kind == 0 || t.kind > kMaxScopeKind) continue;
+      kinds |= 1u << t.kind;
+    }
     tables.push_back(t);
   }
   out.mapping_ = std::move(mapping);
   out.tables_ = std::move(tables);
   out.kinds_ = kinds;
+  out.native_ = native;
   return true;
 }
 
@@ -286,6 +294,79 @@ std::vector<uint32_t> search_scopes::search(scope_kind kind, std::string_view qu
   std::set_difference(found.all.begin(), found.all.end(), found.exact.begin(), found.exact.end(),
                       std::back_inserter(out));
   return out;
+}
+
+namespace {
+
+// ` (22688)`、` (107·9)` 括号里的那串。
+bool is_number(std::string_view s) {
+  constexpr std::string_view kMiddle = "·";
+  const size_t dot = s.find(kMiddle);
+  if (dot == std::string_view::npos) return !s.empty() && s.find_first_not_of("0123456789") == std::string_view::npos;
+  return is_number(s.substr(0, dot)) && is_number(s.substr(dot + kMiddle.size()));
+}
+
+bool all_digits(std::string_view s) {
+  return !s.empty() && s.find_first_not_of("0123456789") == std::string_view::npos;
+}
+
+// 词典自带索引里没有显示词头的键（部首、识别表、词条的片段），按键的固定写法去掉编号：
+// `／10／が／識別表` → `が 識別表`，`／1／13747・月／つき` → `月 つき`，`<H>age</H> (1495109)` → `age`，
+// `コケ／情景 0.5::▶ 植物` → `コケ／情景 ▶ 植物`。
+std::string strip_numbering(std::string_view key) {
+  constexpr std::string_view kSlash = "／";
+  constexpr std::string_view kDot = "・";
+  std::string out;
+  if (key.starts_with(kSlash)) {
+    const size_t second = key.find(kSlash, kSlash.size());
+    if (second == std::string_view::npos || !all_digits(key.substr(kSlash.size(), second - kSlash.size()))) return {};
+    const std::string_view rest = key.substr(second);
+    for (size_t at = 0; at < rest.size();) {
+      at += kSlash.size();
+      const size_t end = std::min(rest.find(kSlash, at), rest.size());
+      std::string part;
+      for (size_t p = at; p <= end;) {
+        const size_t stop = std::min(rest.substr(0, end).find(kDot, p), end);
+        std::string_view piece = rest.substr(p, stop - p);
+        // `13566:瓠`、`std_51418:魸`：外字编号后面跟着字。
+        if (const size_t colon = piece.find(':'); colon != std::string_view::npos) piece.remove_prefix(colon + 1);
+        if (!piece.empty() && !all_digits(piece) && !piece.starts_with("{img/")) {
+          if (!part.empty()) part += kDot;
+          part += piece;
+        }
+        p = stop + kDot.size();
+      }
+      if (!part.empty()) out += (out.empty() ? "" : " ") + part;
+      at = end;
+    }
+    return out;
+  }
+  if (key.starts_with("<H>")) {
+    const size_t end = key.find("</H>");
+    return end == std::string_view::npos ? std::string() : std::string(key.substr(3, end - 3));
+  }
+  if (const size_t mark = key.find(" 0.5::"); mark != std::string_view::npos) {
+    return std::string(key.substr(0, mark + 1)) + std::string(key.substr(mark + 6));
+  }
+  const size_t open = key.rfind(" (");
+  if (open != std::string_view::npos && open > 0 && key.back() == ')' &&
+      is_number(key.substr(open + 2, key.size() - open - 3))) {
+    return std::string(key.substr(0, open));
+  }
+  return {};
+}
+
+}  // namespace
+
+std::string search_scopes::title_of(std::string_view key) const {
+  if (!native_) return {};
+  scope_source::row row;
+  if (const table* t = find(kTitleKind)) {
+    for (const uint32_t i : match_term(*t, text_processor::headword_fold(key), match::exact).all) {
+      if (read(kTitleKind, i, row) && row.key == key) return std::move(row.text);
+    }
+  }
+  return strip_numbering(key);
 }
 
 bool search_scopes::read(scope_kind kind, uint32_t row, scope_source::row& out) const {

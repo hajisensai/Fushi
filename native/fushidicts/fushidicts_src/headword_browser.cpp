@@ -393,6 +393,7 @@ struct HeadwordBrowser::Loaded {
   HeadwordRow make_row(const headword_index::row& r) const {
     HeadwordRow out;
     head_at(r.first_record, out.key, out.reading);
+    out.title = scopes.title_of(out.key);
     out.rank = r.rank;
     out.canonical_rank = r.alias() ? r.canonical_rank : headword_index::kNoRank;
     out.record_count = static_cast<uint16_t>(std::min<uint32_t>(r.record_count, 0xFFFF));
@@ -714,6 +715,7 @@ std::vector<HeadwordGroup> HeadwordBrowser::search_scope(std::string_view query,
       HeadwordRow row;
       row.rank = locate(dicts[d], source.key, {}, source.reading).value_or(headword_index::kNoRank);
       row.record_count = 1;
+      row.title = l->scopes.title_of(source.key);
       row.key = std::move(source.key);
       row.reading = std::move(source.reading);
       row.text = std::move(source.text);

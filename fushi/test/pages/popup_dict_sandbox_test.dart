@@ -77,7 +77,7 @@ void main() {
         );
         expect(
           out.toString(),
-          contains('PASS 27 dictionary sandbox scenarios'),
+          contains('PASS 28 dictionary sandbox scenarios'),
         );
       } finally {
         temp.deleteSync(recursive: true);

@@ -38,6 +38,11 @@ enum class scope_kind : uint32_t {
 };
 inline constexpr uint32_t kMaxScopeKind = 8;
 
+// 不是检索范围，借同一种表存的「词条键 → 列表里显示的词头」：有的词典给键加了区分用的编号
+// （`go (22688)`、`／2／水／`），那是查词用的，不是给人看的。只存与键不同的。不进 kinds()。
+// 物書堂的 MDX 总有这张表（可以是空的），据此认出它的键该去编号。
+inline constexpr auto kTitleKind = static_cast<scope_kind>(32);
+
 struct scope_source {
   struct row {
     std::string key;
@@ -58,7 +63,7 @@ struct scope_source {
 
 class search_scopes {
  public:
-  static constexpr uint32_t kFormatVersion = 1;
+  static constexpr uint32_t kFormatVersion = 2;
 
   // 同目录临时文件写完再改名。没有任何行的范围不写；一个都不剩时不建文件、返回 true。
   static bool build(std::vector<scope_source> sources, const std::string& path);
@@ -73,6 +78,8 @@ class search_scopes {
   // 命中的行号：先是有检索词与 [query] 完全一致的，再是其余，各按行号升序。
   std::vector<uint32_t> search(scope_kind kind, std::string_view query, match how) const;
   bool read(scope_kind kind, uint32_t row, scope_source::row& out) const;
+  // 键的显示词头（见 kTitleKind）；与键相同时是空串。
+  std::string title_of(std::string_view key) const;
 
  private:
   struct table {
@@ -92,6 +99,7 @@ class search_scopes {
   memory::shared_mapping mapping_;
   std::vector<table> tables_;
   uint32_t kinds_ = 0;
+  bool native_ = false;  // 有 kTitleKind 表
 };
 
 }  // namespace hash

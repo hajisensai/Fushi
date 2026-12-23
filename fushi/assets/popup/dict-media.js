@@ -541,14 +541,48 @@ const __dictFontFaceRe = /@font-face\s*\{[^}]*\}/gi;
 
 // 一份正文连同它的样式表用到了哪些字、提到了哪些字体名。[cssTexts] 里的 @font-face 是声明，
 // 不算提到；content 里的转义（\25b6）与正文实体都按解码后的字算。
+//
+// 物書堂的样式表是全书一份，几千条规则里每种字体都有人提到，但一条词条只用得上几条：所以按
+// 规则的选择器在正文里有没有命中来算。带脚本的正文会自己增删节点与 class，选择器说明不了
+// 什么，整份样式表都算。
 function __dictFontUsage(root, html, cssTexts) {
-    const css = cssTexts.join('\n').replace(__dictFontFaceRe, '');
+    const css = cssTexts.join('\n').replace(__dictFontFaceRe, '').replace(/\/\*[\s\S]*?\*\//g, '');
+    const scripted = /<script\b/i.test(html);
     const chars = new Set();
-    for (const text of [root.textContent, html, css]) {
+    const addText = (text) => {
         for (const ch of text) chars.add(ch.codePointAt(0));
+        // CSS 转义（\2315）与 HTML 里没解码的写法都按码点补上。
+        for (const match of text.matchAll(/\\([0-9a-f]{1,6})/gi)) chars.add(parseInt(match[1], 16));
+    };
+    addText(root.textContent);
+    if (scripted) addText(html);
+    const names = [html];
+    for (const rule of css.matchAll(/([^{};]*)\{([^{}]*)\}/g)) {
+        const body = rule[2];
+        const styled = /font|--/i.test(body);
+        const generated = /content\s*:/i.test(body);
+        if (!styled && !generated) continue;
+        if (!scripted && !__dictSelectorMatches(root, rule[1].trim())) continue;
+        if (styled) names.push(body);
+        if (generated) for (const content of body.matchAll(/content\s*:([^;]*)/gi)) addText(content[1]);
     }
-    for (const match of css.matchAll(/\\([0-9a-f]{1,6})/gi)) chars.add(parseInt(match[1], 16));
-    return { chars: [...chars], names: `${css}\n${html}`.toLowerCase() };
+    return { chars: [...chars], names: names.join('\n').toLowerCase() };
+}
+
+// 选择器在正文里有没有命中。伪元素 / 交互状态去掉再问（问的是「可能用到」）；指到 html / body
+// 的、解析不了的一律当命中。
+function __dictSelectorMatches(root, selector) {
+    if (!selector || /(^|[^\w-])(html|body|:root|:host)(?![\w-])/i.test(selector)) return true;
+    const plain = selector
+        .replace(/::[\w-]+(\([^)]*\))?/g, '')
+        .replace(/:(before|after|first-letter|first-line|hover|focus|focus-visible|focus-within|active|visited|link|any-link|target|checked)(?![\w-])/gi, '')
+        .replace(/\s*([,)])/g, '$1')
+        .replace(/(^|[,>+~(])\s*(?=$|[,)])/g, '$1*');
+    try {
+        return root.querySelector(plain) !== null;
+    } catch (_) {
+        return true;
+    }
 }
 
 // 这条 @font-face 会不会被用到：字体名有人提到，且 unicode-range（没写 = 全部）里有用到的字。

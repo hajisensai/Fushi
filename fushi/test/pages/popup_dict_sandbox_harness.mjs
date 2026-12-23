@@ -83,6 +83,9 @@ const SHEET = '.btn{display:inline-block;width:20px;height:20px;border-radius:50
   '@font-face{font-family:DictF;src:url(fonts/kanji.woff);unicode-range:U+4E00-4E0F, U+3???}\n' +
   '@font-face{font-family:DictF;src:url(fonts/x.woff);unicode-range:U+0070-007A}\n' +
   '@font-face{font-family:Nobody;src:url(fonts/nobody.woff)}\n' +
+  // 样式表全书共用：这条里没有的元素用的字体不必带上。
+  '@font-face{font-family:Elsewhere;src:url(fonts/elsewhere.woff)}\n' +
+  '.not-in-this-entry, table .nor-this{font-family:Elsewhere}\n' +
   ".big{font-family:DictF;background-image:url('big.png')}\n";
 const MEDIA_FIXTURE = {
   'image://?dictionary=D&path=img%2Fa.png': { mime: 'image/png', data: PNG_RED },
@@ -933,6 +936,7 @@ try {
     assert.deepEqual(custom, [
       'image://?dictionary=D&path=css%2Ffonts%2Fkanji.woff',
       'image://?dictionary=D&path=css%2Ffonts%2Fnobody.woff',
+      'image://?dictionary=D&path=css%2Ffonts%2Felsewhere.woff',
       'image://?dictionary=D&path=css%2Fbig.png',
     ], `only unused fonts and the over-limit file keep a (resolved) image:// URL (${custom})`);
     assert.ok(srcdoc.includes(`data:font/woff;base64,${FONT_STUB}AAAA`),
@@ -1215,6 +1219,61 @@ try {
       { op: 'apply', dictionary: 'D', clear: false, changes: [['cfg', 'zh-hans'], ['extra', null]] },
     ]);
     assert.equal(r.frames[0].sandbox, 'allow-scripts', 'the frame is still an opaque-origin sandbox');
+    passed++;
+  }
+
+  step('28');
+  // 28. 翻阅的竖排整条阅读，界面缩小（<html> zoom 0.8）时：正文仍占满视口高度；跳到锚点后目标列
+  //     贴在右沿，前面的内容晚到（字体、图片）把它推走也跟着归位；用户动手滚过就不再拉回。
+  {
+    const content = '<div style="writing-mode:vertical-rl;font-size:16px;line-height:2">' +
+      '<div id="late"></div>' + '前の語釈。'.repeat(900) + '<p id="t9" style="margin:0">目標</p>' +
+      '後の語釈。'.repeat(1200) + '</div><script>setTimeout(function () {' +
+      'document.getElementById("late").textContent = new Array(400).join("遅れて来た。"); }, 1200);</script>';
+    const r = await driver.evalOnPage(page(LOCKED), `(async () => {
+      const wait = (ms) => new Promise((f) => setTimeout(f, ms));
+      document.body.replaceChildren();
+      document.body.style.margin = '0';
+      document.documentElement.style.zoom = '0.8';
+      const box = document.createElement('div');
+      box.id = 'entries-container';
+      document.body.appendChild(box);
+      window.__fushiSetArticle({ dictionary: 'D', vertical: true });
+      box.appendChild(createGlossarySection('D', [{ content: ${JSON.stringify(content)},
+        definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+      const frame = () => document.querySelector('iframe');
+      for (let i = 0; i < 300 && !(frame() && parseFloat(frame().style.width) > 2000); i++) await wait(20);
+      window.__fushiArticleScrollTo('t9');
+      await wait(300);
+      // 目标列右沿离视口右沿多远：frame 里报的 right 是到 frame 右沿的距离。
+      const off = () => new Promise((resolve) => {
+        const onMessage = (e) => {
+          if (e.source !== frame().contentWindow || !e.data || e.data.type !== 'anchor') return;
+          removeEventListener('message', onMessage);
+          const rect = frame().getBoundingClientRect();
+          const scale = rect.width / frame().offsetWidth;
+          resolve(Math.round(box.getBoundingClientRect().right - (rect.right - e.data.right * scale)));
+        };
+        addEventListener('message', onMessage);
+        window.__fushiArticleScrollTo('t9');
+      });
+      const before = box.scrollLeft;
+      const width = frame().offsetWidth;
+      for (let i = 0; i < 300 && frame().offsetWidth <= width; i++) await wait(20);
+      await wait(300);
+      const moved = box.scrollLeft;
+      const landed = await off();
+      const out = { height: Math.round(frame().getBoundingClientRect().height), view: innerHeight,
+        before, moved, grown: frame().offsetWidth > width, landed, after: box.scrollLeft };
+      document.documentElement.style.zoom = '';
+      window.__fushiSetArticle(null);
+      return out;
+    })()`);
+    assert.ok(r.height > r.view * 0.94 && r.height <= r.view,
+      `the vertical frame fills the viewport whatever the interface zoom (${JSON.stringify(r)})`);
+    assert.ok(r.grown && r.moved < r.before - 100, `late content moves the held anchor along (${JSON.stringify(r)})`);
+    assert.ok(Math.abs(r.moved - r.after) <= 2 && Math.abs(r.landed) <= 40,
+      `the anchor sits at the right edge (${JSON.stringify(r)})`);
     passed++;
   }
 

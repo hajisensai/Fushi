@@ -784,6 +784,7 @@ final class FfiHeadwordRow extends Struct {
   external int flags;
   external Pointer<Utf8> text;
   external Pointer<Utf8> anchor;
+  external Pointer<Utf8> title;
 }
 
 final class FfiHeadwordRows extends Struct {

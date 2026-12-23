@@ -30,6 +30,7 @@ HeadwordRow _headwordRowOf(FfiHeadwordRow r) {
   final String reading = _utf8OrEmpty(r.reading);
   final String text = _utf8OrEmpty(r.text);
   final String anchor = _utf8OrEmpty(r.anchor);
+  final String title = _utf8OrEmpty(r.title);
   return HeadwordRow(
     key: _utf8OrEmpty(r.key),
     reading: reading.isEmpty ? null : reading,
@@ -41,6 +42,7 @@ HeadwordRow _headwordRowOf(FfiHeadwordRow r) {
     viaAlias: via.isEmpty ? null : via,
     text: text.isEmpty ? null : text,
     anchor: anchor.isEmpty ? null : anchor,
+    title: title.isEmpty ? null : title,
   );
 }
 

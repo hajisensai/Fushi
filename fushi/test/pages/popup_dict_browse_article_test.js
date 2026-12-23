@@ -223,18 +223,33 @@ function frameIn(container, dict) {
     const intruder = { sent: [], postMessage(msg) { this.sent.push(msg); } };
     w.__test.sandboxMessage(frame, { type: 'articleReady' }, [intruder]);
     assert.strictEqual(intruder.sent.length, 0, 'second articleReady cannot swap the port');
-    w.__test.sandboxMessage(frame, { type: 'anchor', id: 'mk0', x: 0, y: 0, width: 0 });
+    w.__test.sandboxMessage(frame, { type: 'anchor', id: 'mk0', y: 0, right: 0 });
     scrolls.length = 0;
     // 宿主文档里没有 → 经 port 问 frame；frame 回报位置后才滚，且只认正在等的那个。
     assert.strictEqual(w.__fushiArticleScrollTo('mk1'), false, 'anchor not in host doc');
     assert.deepEqual(frame.posted.pop(), { type: 'fushi-article-anchor', id: 'mk1' }, 'asked frame');
-    w.__test.sandboxMessage(frame, { type: 'anchor', id: 'other', x: 0, y: 0, width: 10 });
+    w.__test.sandboxMessage(frame, { type: 'anchor', id: 'other', y: 0, right: 0 });
     assert.strictEqual(scrolls.length, 0, 'unexpected anchor ignored');
-    w.__test.sandboxMessage(frame, { type: 'anchor', id: 'mk1', x: 300, y: 0, width: 40 });
-    // frame.left(-1200) + x(300) + width(40) = -860 → 相对容器右沿 500：-1360。
+    w.__test.sandboxMessage(frame, { type: 'anchor', id: 'mk1', y: 0, right: 1360 });
+    // 离 frame 右沿 1360，frame 右沿就在容器右沿：往左滚 1360。
     assert.deepEqual(scrolls.pop(), { left: -1360, behavior: 'auto' }, 'scroll so anchor column is at the right edge');
-    w.__test.sandboxMessage(frame, { type: 'anchor', id: 'mk1', x: 0, y: 0, width: 10 });
-    assert.strictEqual(scrolls.length, 0, 'anchor consumed once');
+    // 字体晚到把目标推走：同一个锚点重报还跟；用户动过手（或别的 frame 冒充）就不跟了。
+    w.__test.sandboxMessage(frame, { type: 'anchor', id: 'mk1', y: 0, right: 1400 });
+    assert.deepEqual(scrolls.pop(), { left: -1400, behavior: 'auto' }, 'held anchor follows a late reflow');
+    w.__test.sandboxMessage(frameIn(container), { type: 'anchor', id: 'mk1', y: 0, right: 10 });
+    assert.strictEqual(scrolls.length, 0, 'another frame cannot move a held anchor');
+    w.__test.sandboxMessage(frame, { type: 'anchorRelease' });
+    w.__test.sandboxMessage(frame, { type: 'anchor', id: 'mk1', y: 0, right: 0 });
+    assert.strictEqual(scrolls.length, 0, 'released after user input');
+    // 界面缩放 0.5：frame 内 px 与滚动量都是缩放前的，视口坐标是缩放后的。
+    frame.offsetWidth = 3400;
+    container.offsetWidth = 1000;
+    w.__fushiArticleScrollTo('mk1');
+    frame.posted.pop();
+    w.__test.sandboxMessage(frame, { type: 'anchor', id: 'mk1', y: 0, right: 1360 });
+    assert.deepEqual(scrolls.pop(), { left: -1360, behavior: 'auto' }, 'zoomed page: same distance in layout px');
+    frame.offsetWidth = 1700;
+    container.offsetWidth = 500;
 
     // 第二个 frame 还没载完：articleReady 交来 port 时再问一次。
     const late = frameIn(container);
@@ -255,14 +270,14 @@ function frameIn(container, dict) {
     assert.ok(ev.prevented, 'vertical wheel prevented');
     assert.deepEqual(scrolls.pop(), { left: -48, behavior: 'auto' }, 'line-mode wheel scaled');
 
-    // 竖排页内跳转（沙箱回报 frame 内 x / width）：横向把目标列滚到右沿，不纵向滚。
-    w.__test.sandboxMessage(frame, { type: 'scroll', y: 4000, x: 100, width: 20 });
-    // frame.left(-1200) + 100 + 20 = -1080 → 相对右沿 500：-1580。
+    // 竖排页内跳转（沙箱回报离 frame 右沿多远）：横向把目标列滚到右沿，不纵向滚。
+    w.__test.sandboxMessage(frame, { type: 'scroll', y: 4000, right: 1580 });
     assert.deepEqual(scrolls.pop(), { left: -1580, behavior: 'auto' }, 'vertical in-frame jump is horizontal');
 
     // 横排：frame 宽度消息不改宽，滚轮不拦（监听已摘）。
     w.__fushiSetArticle({ dictionary: '大辞林', vertical: false });
-    assert.strictEqual((winListeners.wheel || []).length, 0, 'horizontal: wheel listener detached');
+    assert.strictEqual((winListeners.wheel || []).filter((l) => l.opts && l.opts.passive === false).length, 0,
+      'horizontal: blocking wheel listener detached');
     frame.style.width = '';
     w.__test.sandboxMessage(frame, { type: 'width', value: 900 });
     assert.strictEqual(frame.style.width, '', 'horizontal: width message ignored');
@@ -280,7 +295,9 @@ function frameIn(container, dict) {
   {
     const { sb, winListeners } = harness();
     const w = sb.window;
-    const count = (type) => (winListeners[type] || []).length;
+    // 松开锚点用的 passive 监听不算在内，它们另在下面数。
+    const release = (l) => l.fn.name === '__fushiArticleReleaseAnchor';
+    const count = (type) => (winListeners[type] || []).filter((l) => !release(l)).length;
     for (const type of ['wheel', 'keydown', 'touchstart', 'touchend']) {
       assert.strictEqual(count(type), 0, `no resident ${type} listener outside article`);
     }
@@ -288,7 +305,7 @@ function frameIn(container, dict) {
     assert.strictEqual(count('wheel'), 0, 'horizontal article: no wheel listener');
     assert.strictEqual(count('keydown'), 1, 'article: keydown attached');
     assert.strictEqual(count('touchstart'), 1, 'article: touchstart attached');
-    assert.ok(winListeners.touchstart[0].opts && winListeners.touchstart[0].opts.passive,
+    assert.ok(winListeners.touchstart.every((l) => l.opts && l.opts.passive),
       'touch listeners are passive');
     w.__fushiSetArticle({ dictionary: '大辞林', vertical: true });
     w.__fushiSetArticle({ dictionary: '大辞林', vertical: true, scale: 1.5 });
@@ -334,7 +351,7 @@ function frameIn(container, dict) {
     assert.strictEqual(dir(t0, 200, 300, 1800), 0, 'too slow');
 
     w.__fushiSetArticle({ dictionary: '大辞林', vertical: false });
-    const start = winListeners.touchstart[0].fn;
+    const start = winListeners.touchstart.find((l) => l.fn.name !== '__fushiArticleReleaseAnchor').fn;
     const end = winListeners.touchend[0].fn;
     start({ touches: [{ clientX: 300, clientY: 300 }], target: container });
     end({ changedTouches: [{ clientX: 180, clientY: 310 }] });

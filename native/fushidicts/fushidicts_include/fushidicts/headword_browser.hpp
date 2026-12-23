@@ -37,6 +37,8 @@ struct HeadwordRow {
   // 见出し以外的检索范围（慣用句、用例……）：列表里显示的那句，与它在词条里的锚点。
   std::string text;
   std::string anchor;
+  // 列表 / 标题里显示的词头；空 = 就是 key（key 带着区分用的编号时才不同，如 `go (22688)`）。
+  std::string title;
 };
 
 struct HeadwordGroup {

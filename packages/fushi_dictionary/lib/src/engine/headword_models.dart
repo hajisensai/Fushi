@@ -111,6 +111,7 @@ class HeadwordRow {
     required this.viaAlias,
     this.text,
     this.anchor,
+    this.title,
   });
 
   /// 原始键（带读音的词典 = 表记）。取内容用 `headwordRecords(词典, key, reading: reading)`。
@@ -139,8 +140,11 @@ class HeadwordRow {
   /// [text] 在词条正文里的锚点 id；null = 从词条开头看。
   final String? anchor;
 
+  /// 词典自己给的显示词头；null = 就是 [key]。[key] 带着区分用的编号时才不同（`go (22688)`）。
+  final String? title;
+
   /// 列表里显示的字。键表按读音排，所以读音在前：`なま【生】`，与 MDX 辞书的键同形。
-  String get label => headwordLabel(key, reading);
+  String get label => title ?? headwordLabel(key, reading);
 
   @override
   String toString() =>

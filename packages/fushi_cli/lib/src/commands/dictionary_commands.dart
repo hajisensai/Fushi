@@ -335,7 +335,11 @@ String _renderDictHeadwords(Object? data) {
       final String via = h['via'] is String ? '  ← ${h['via']}' : '';
       final String multi = records is int && records > 1 ? '  ×$records' : '';
       final String reading = h['reading'] is String ? '  ${h['reading']}' : '';
-      out.writeln('  ${h['headword']}$reading$multi$via');
+      // 按例句 / 惯用语等分栏检索时，命中的是那一句，词头只是它的出处。
+      final String text = h['text'] is String ? '${h['text']}  — ' : '';
+      // 显示词头与键不同时两个都给：`dict article` 要的是键。
+      final String title = h['title'] is String ? '${h['title']}  = ' : '';
+      out.writeln('  $text$title${h['headword']}$reading$multi$via');
     }
   }
   if (notReady.isNotEmpty) {

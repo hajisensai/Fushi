@@ -189,6 +189,7 @@ Future<Object?> _headwordsSearch(
                 'records': r.recordCount,
                 if (r.isAlias) 'alias': true,
                 if (r.viaAlias case final String via) 'via': via,
+                if (r.title case final String title) 'title': title,
                 if (r.text case final String text) 'text': text,
               },
           ],

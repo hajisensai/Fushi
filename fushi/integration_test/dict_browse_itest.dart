@@ -572,9 +572,15 @@ void main() {
           find.byKey(ValueKey<String>('dict_browse_row:$dict:$bodyKey')).first,
         );
         await settle(30);
-        await activate(
-          find.byKey(const ValueKey<String>('dict_browse_reader_vertical')),
-        );
+        // 词典声明竖排的（明鏡 / 大辞林）打开就是竖排，再点按钮反而切回横排。
+        final bool declaredVertical = (await FushiDicts.headwordTraits(<String>[
+          dict,
+        ]))[dict]!.vertical;
+        if (!declaredVertical) {
+          await activate(
+            find.byKey(const ValueKey<String>('dict_browse_reader_vertical')),
+          );
+        }
         await settle(40);
         final Map<String, Object?> vertical = await waitReadable();
         record('vertical', <String, Object?>{'key': currentKey(), ...vertical});
@@ -598,7 +604,11 @@ void main() {
         }
         await settle(10);
         await shot('b4-10-vertical-paged');
-        await appModel.prefsRepo.setDictBrowseVertical(dict, false);
+        await appModel.prefsRepo.setDictBrowseVertical(
+          dict,
+          declaredVertical,
+          declared: declaredVertical,
+        );
 
         record('flutter-errors', <String, Object?>{'errors': flutterErrors});
       } finally {

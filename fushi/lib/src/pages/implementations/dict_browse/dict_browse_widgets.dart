@@ -562,7 +562,7 @@ class _DictBrowseIndexPaneState extends State<DictBrowseIndexPane>
     }
     Widget appendixTile(SpecialKeyGroup g) => DictBrowseRowTile(
       key: ValueKey<String>('dict_browse_appendix:${g.name}'),
-      label: g.name,
+      label: DictBrowseController.specialGroupLabel(g.name),
       subtitle: g.pages.length > 1
           ? t.dict_browse_appendix_pages(count: g.pages.length)
           : null,
@@ -669,7 +669,7 @@ class _DictBrowseIndexPaneState extends State<DictBrowseIndexPane>
                   final HeadwordRow row = rows[i];
                   return DictBrowseRowTile(
                     key: ValueKey<String>(
-                      'dict_browse_section_row:${row.label}',
+                      'dict_browse_section_row:${headwordLabel(row.key, row.reading)}',
                     ),
                     label: row.label,
                     selected:
