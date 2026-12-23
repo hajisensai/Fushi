@@ -3,7 +3,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/visualizer/audiobook_lyric_timeline.dart';
 import 'package:fushi_audio/fushi_audio.dart';
-import 'package:fushi_engine/tts/cast/cast_first_person.dart' show TtsCastPov;
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_music/fushi_music.dart';
 
@@ -147,53 +146,48 @@ void main() {
       for (final int a in t.leadAgents) t.timeline.agents[a].name,
     };
 
-    test('主角按这一章定：没记叙述者取本章台词最多的，不看全书', () {
-      // 全书太郎台词最多，但第 0 章的这一段花子说得多。
-      final List<AudioCue> cues = <AudioCue>[
-        _cue(0, '「一」', start: 10, end: 14),
-        _cue(1, '「二」', start: 14, end: 20),
-        _cue(2, '「三」', start: 20, end: 40),
-      ];
-      final AudiobookLyricTimeline t = _build(cues, speakers: index);
-      expect(leads(t), <String>{'花子'});
-      final AudiobookLyricTimeline tail = _build(
-        cues,
-        start: 2,
+    final List<AudioCue> cues = <AudioCue>[
+      _cue(0, '「一」', start: 10, end: 14),
+      _cue(1, '「二」', start: 14, end: 20),
+      _cue(2, '「三」', start: 20, end: 40),
+      _cue(3, '「四」', section: 1, start: 5, end: 9),
+    ];
+
+    test('主角按章定：不同章可以是不同的人；同一个人的下标全书稳定', () {
+      final AudiobookLyricTimeline first = _build(
+        cues.sublist(0, 3),
         speakers: index,
       );
-      expect(leads(tail), <String>{'太郎'});
+      final AudiobookLyricTimeline second = _build(
+        cues,
+        start: 3,
+        speakers: index,
+      );
+      expect(leads(first), <String>{'太郎'});
+      expect(leads(second), <String>{'花子'});
       expect(
-        tail.timeline.lines.single.agent,
-        t.timeline.lines.last.agent,
-        reason: '同一个人的下标全书稳定，换章不换头像',
+        second.timeline.lines.single.agent,
+        first.timeline.lines.first.agent,
+        reason: '换章、换边都不换头像',
       );
     });
 
-    test('记了第一人称叙述者就是他；多位都算主角；没开口的不算', () {
-      final List<AudioCue> cues = <AudioCue>[
-        _cue(0, '「一」', start: 10, end: 14),
-        _cue(1, '「二」', start: 14, end: 20),
-        _cue(2, '「三」', start: 20, end: 40),
-      ];
-      Set<String> withPov(List<String> names) => leads(
+    test('制作页指定的主角优先，可多位；这一段没开口就换成这段台词最多的', () {
+      Set<String> picked(List<String> names) => leads(
         _build(
-          cues,
+          cues.sublist(0, 3),
           speakers: AudiobookSpeakerIndex.of(
             TtsCast(
               annotatedSections: <int>{0},
               lines: cast.lines,
-              pov: <int, List<TtsCastPov>>{
-                0: <TtsCastPov>[
-                  for (final String n in names) TtsCastPov(name: n),
-                ],
-              },
+              leads: <int, List<String>>{0: names},
             ),
           ),
         ),
       );
-      expect(withPov(<String>['太郎']), <String>{'太郎'});
-      expect(withPov(<String>['太郎', '花子']), <String>{'太郎', '花子'});
-      expect(withPov(<String>['次郎']), <String>{'花子'});
+      expect(picked(<String>['花子']), <String>{'花子'});
+      expect(picked(<String>['太郎', '花子']), <String>{'太郎', '花子'});
+      expect(picked(<String>['次郎']), <String>{'花子'});
     });
   });
 

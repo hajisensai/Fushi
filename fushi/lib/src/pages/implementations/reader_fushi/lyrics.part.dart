@@ -688,7 +688,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
                     // 动画设置（面板里改）与音画同步偏移当场生效。
                     ? ListenableBuilder(
                         listenable: Listenable.merge(<Listenable>[
-                          appModel.prefsRepo,
+                          ref.read(preferencesRepositoryProvider),
                           ctrl.delayMs,
                         ]),
                         builder: (BuildContext context, Widget? _) =>
@@ -706,7 +706,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   /// 全屏歌词动画：与音乐歌词页同一个宿主、同一套样式，默认群唱（聊天气泡）。时间轴是当前
   /// 章的句子，说话人来自这本书的选角表（见 [buildAudiobookLyricTimeline]）。
   Widget _buildLyricsVisualizer(AudiobookPlayerController ctrl) {
-    final PreferencesRepository prefs = appModel.prefsRepo;
+    final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);
     final List<AudioCue> all = ctrl.allBookCuesSnapshot;
     final List<AudioCue> cues = all.isNotEmpty ? all : ctrl.chapterCuesSnapshot;
     int current = all.isEmpty ? ctrl.currentCueIdx : ctrl.lyricsCueAllBookIdx;
@@ -801,7 +801,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   /// 换样式。样式参数与音乐共用一份，选中的样式和随机开关单独记。面板压着期间停表
   /// （BUG-2208 同一口径）。
   Future<void> _pickLyricsVisualizer() async {
-    final PreferencesRepository prefs = appModel.prefsRepo;
+    final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);
     LyricVisualizerPick? pick;
     await _studyClock.whilePaused(() async {
       pick = await showLyricVisualizerPicker(

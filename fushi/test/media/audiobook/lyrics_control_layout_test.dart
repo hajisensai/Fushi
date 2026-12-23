@@ -91,8 +91,9 @@ void main() {
         fallback: LyricsControlLayout.compactDefaults,
       );
       expect(decoded, custom);
-      // 出厂「更多」里已有进度跳转 / 跳转记录 / 同步，挪进来的重播排在其后。
+      // 出厂「更多」里已有歌词动画 / 进度跳转 / 跳转记录 / 同步，挪进来的重播排在其后。
       expect(decoded.itemsIn(LyricsControlSlot.overflow), <LyricsControlItem>[
+        LyricsControlItem.visualizer,
         LyricsControlItem.positionJump,
         LyricsControlItem.jumpHistory,
         LyricsControlItem.avSync,
@@ -132,6 +133,7 @@ void main() {
         LyricsControlItem.speed,
         LyricsControlItem.mask,
         LyricsControlItem.avSync,
+        LyricsControlItem.visualizer,
       ]);
       // 窄屏存量布局：同步键回填进「更多」。
       final LyricsControlLayout compactPartial = LyricsControlLayout.decode(

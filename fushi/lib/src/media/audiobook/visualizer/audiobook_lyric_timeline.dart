@@ -11,7 +11,6 @@ library;
 
 import 'package:flutter/foundation.dart' show immutable;
 import 'package:fushi_audio/fushi_audio.dart';
-import 'package:fushi_engine/tts/cast/cast_first_person.dart' show TtsCastPov;
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_music/fushi_music.dart';
 
@@ -107,7 +106,7 @@ class AudiobookSpeakerIndex {
   AudiobookSpeakerIndex._(
     this._sections,
     this._annotated,
-    this._narrators,
+    this._leads,
     this.speakers,
   );
 
@@ -142,8 +141,8 @@ class AudiobookSpeakerIndex {
       sections,
       Set<int>.of(cast.annotatedSections),
       <int, List<String>>{
-        for (final MapEntry<int, List<TtsCastPov>> e in cast.pov.entries)
-          e.key: <String>[for (final TtsCastPov p in e.value) p.name],
+        for (final int section in <int>{...sections.keys, ...cast.leads.keys})
+          section: cast.leadsOf(section),
       },
       ranked,
     );
@@ -151,11 +150,10 @@ class AudiobookSpeakerIndex {
 
   final Map<int, List<({int start, String speaker})>> _sections;
   final Set<int> _annotated;
-  final Map<int, List<String>> _narrators;
+  final Map<int, List<String>> _leads;
 
-  /// [section] 这一章的第一人称叙述者（没有记录为空）。
-  List<String> narratorsOf(int section) =>
-      _narrators[section] ?? const <String>[];
+  /// [section] 这一章的主角（[TtsCast.leadsOf]，制作页里定；没有为空）。
+  List<String> leadsOf(int section) => _leads[section] ?? const <String>[];
 
   /// 全书有名字的角色，按台词数从多到少（同数按名字，顺序稳定）。
   final List<String> speakers;
@@ -259,7 +257,7 @@ AudiobookLyricTimeline buildAudiobookLyricTimeline({
   };
   final int baseMs = start < end ? globalMsOf(cues[start]) : 0;
   final Map<int, int> counts = <int, int>{};
-  final Set<int> narrators = <int>{};
+  final Set<int> chapterLeads = <int>{};
   final List<LyricLine> lines = <LyricLine>[];
   for (int i = start; i < end; i++) {
     final String text = texts[i - start];
@@ -269,8 +267,8 @@ AudiobookLyricTimeline buildAudiobookLyricTimeline({
         ? null
         : SubtitleRematchCodec.tryDecode(cue.textFragmentId);
     if (at != null) {
-      for (final String name in speakers!.narratorsOf(at.sectionIndex)) {
-        if (agentOf[name] case final int agent) narrators.add(agent);
+      for (final String name in speakers!.leadsOf(at.sectionIndex)) {
+        if (agentOf[name] case final int agent) chapterLeads.add(agent);
       }
     }
     final String who =
@@ -302,7 +300,7 @@ AudiobookLyricTimeline buildAudiobookLyricTimeline({
     start: start,
     end: end,
     baseMs: baseMs,
-    leadAgents: _leadAgents(counts, narrators),
+    leadAgents: _leadAgents(counts, chapterLeads),
     timeline: LyricTimeline(
       format: 'audiobook',
       source: 'audiobook',
@@ -316,10 +314,10 @@ AudiobookLyricTimeline buildAudiobookLyricTimeline({
   );
 }
 
-/// 这一段右侧的「我」：主角按章不同，也可以不止一位。选角表记了这几章的第一人称叙述者就是
-/// 他们（要在这一段开过口）；没有记录取这一段台词最多的角色；一个有名字的都没有时是台词那一侧。
-Set<int> _leadAgents(Map<int, int> counts, Set<int> narrators) {
-  final Set<int> speaking = narrators.where(counts.containsKey).toSet();
+/// 这一段右侧的「我」：制作页里定的本章主角（要在这一段开过口，可以多位）。都没开口时取这一段
+/// 台词最多的角色；一个有名字的都没有时是台词那一侧。
+Set<int> _leadAgents(Map<int, int> counts, Set<int> chapterLeads) {
+  final Set<int> speaking = chapterLeads.where(counts.containsKey).toSet();
   if (speaking.isNotEmpty) return speaking;
   int lead = kAudiobookDialogueAgent;
   counts.forEach((int agent, int n) {
