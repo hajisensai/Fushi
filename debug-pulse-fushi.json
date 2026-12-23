@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-23T09:44:55Z",
+ "generatedAt": "2026-12-23T10:10:12Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "cdde696a517cb88933ac9ab876da95ddab850d6d",
@@ -12,7 +12,7 @@
    "version": "3.4.2",
    "sha": "436e17eb1eb139bc9d7b11f015a0f8bc3623b5a2",
    "unknown": false,
-   "publishedAt": "2026-12-23T09:44:40Z",
+   "publishedAt": "2026-12-23T10:09:57Z",
    "testflight": false,
    "baseSeq": 39070,
    "prs": [
@@ -30,16 +30,13 @@
      "state": "ok"
     },
     "windows": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51295023995"
+     "state": "ok"
     },
     "macos": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51295023995"
+     "state": "ok"
     },
     "ios": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51295023995"
+     "state": "ok"
     }
    }
   },
@@ -116,40 +113,6 @@
      "state": "ok"
     }
    }
-  },
-  {
-   "seq": 38977,
-   "version": "3.4.2",
-   "sha": "4f58131cd7f2eea29300eddc8b32fe9ebf917761",
-   "unknown": false,
-   "publishedAt": "2026-12-23T03:44:09Z",
-   "testflight": true,
-   "baseSeq": 38853,
-   "prs": [
-    5495
-   ],
-   "direct": [
-    {
-     "sha": "47adb9deba26e288ad3d0a231cdd824b1550b0a7",
-     "subject": "chore(bugs): settle BUG numbers and rebuild index on d3e75633c [skip ci]"
-    }
-   ],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51229644119"
-    },
-    "windows": {
-     "state": "ok"
-    },
-    "macos": {
-     "state": "ok"
-    },
-    "ios": {
-     "state": "ok"
-    }
-   }
   }
  ],
  "pending": {
@@ -179,15 +142,6 @@
   }
  },
  "prs": {
-  "5495": {
-   "number": 5495,
-   "title": "12-22 拍板项第二批：11 个功能分支集成",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-23T02:36:05Z",
-   "additions": 66204,
-   "deletions": 4778,
-   "labels": []
-  },
   "5498": {
    "number": 5498,
    "title": "换数据目录：回滚不丢数据，平台固定的私钥 / 密码不再被搬走，能迁回默认位置",
