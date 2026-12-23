@@ -1,5 +1,5 @@
-/// 角色头像：图片存在 `<db>/tts_cast/avatars/`，选角表 / 系列档案只记文件名（与声音同样分
-/// 「本书 / 系列」两层，见 [TtsCast.avatarOf]）。播放时的群唱气泡动画用它当说话人头像。
+/// 角色头像的图片：存在 `<db>/tts_cast/avatars/`，选角表 / 系列档案只记文件名与起用的卷章
+/// （[CastAvatar]，与声音同样分「本书 / 系列」两层）。播放时的群唱气泡动画用它当说话人头像。
 library;
 
 import 'dart:io';
@@ -16,9 +16,8 @@ import 'package:fushi_engine/tts/cast/series_cast.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
-import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart'
-    show TtsVoiceScope;
 import 'package:fushi/src/reader/illustration_aspect_probe.dart';
 import 'package:fushi/src/reader/reader_collection_volumes.dart'
     show openImportedEpubForPeek;
@@ -41,8 +40,8 @@ Directory ttsCastAvatarDirFor(AudioProductionHost host) => Directory(
   ),
 );
 
-/// 把裁好的 [source] 缩到 [kTtsCastAvatarMaxPixels] 以内存进 [dir]，返回记进选角表的文件名（每次一个新名字，换头像后图片缓存
-/// 不会留着旧的）。
+/// 把裁好的 [source] 缩到 [kTtsCastAvatarMaxPixels] 以内存进 [dir]，
+/// 返回记进选角表的文件名（每次一个新名字，图片缓存不会串）。
 Future<String> saveTtsCastAvatar(Directory dir, File source) async {
   await dir.create(recursive: true);
   final String name = '${DateTime.now().microsecondsSinceEpoch}.png';
@@ -87,49 +86,62 @@ Future<void> deleteTtsCastAvatar(Directory dir, String name) async {
   }
 }
 
-/// 给 [speaker] 设头像（[avatar] 为 null = 移除）。写哪一层与声音同规则（`setTtsCastVoice`）；
-/// 移除：写系列时两层都清；只写本书时清本书的，本书没设（显示的是系列的）才清系列的。
-/// 返回系列档案是否要存。
-bool setTtsCastAvatar({
-  required TtsCast cast,
-  required SeriesCastProfile? series,
-  required String speaker,
-  required String? avatar,
-  required TtsVoiceScope scope,
-}) {
-  if (avatar == null) {
-    final bool own = cast.avatars.remove(speaker) != null;
-    if (own && scope == TtsVoiceScope.book) return false;
-    return series?.voices.avatars.remove(speaker) != null;
-  }
-  if (series == null || scope == TtsVoiceScope.book) {
-    cast.avatars[speaker] = avatar;
-    return false;
-  }
-  series.voices.avatars[speaker] = avatar;
-  cast.avatars.remove(speaker);
-  cast.series = series.voices;
-  return true;
-}
-
-/// 设了头像的说话人：编号 → 图。[agents] 是说话人 → 编号（`audiobookAgentIndex`）。
+/// 播到 [book] 的 [section] 时，设了头像的说话人：编号 → 图。[agents] 是说话人 → 编号
+/// （`audiobookAgentIndex`），[volumes] 是系列各卷的先后。
 Map<int, ImageProvider> ttsCastAvatarImages(
   TtsCast cast,
   Directory dir,
-  Map<String, int> agents,
-) => <int, ImageProvider>{
+  Map<String, int> agents, {
+  required String book,
+  required int section,
+  required List<String> volumes,
+}) => <int, ImageProvider>{
   for (final MapEntry<String, int> e in agents.entries)
-    if (ttsCastAvatarFile(dir, cast.avatarOf(e.key)) case final File file)
+    if (ttsCastAvatarFile(
+          dir,
+          cast
+              .avatarAt(e.key, book: book, section: section, volumes: volumes)
+              ?.file,
+        )
+        case final File file)
       e.value: FileImage(file),
 };
 
-/// 这本书里能拿来框头像的图（含封面）。
-Future<List<String>> loadTtsCastAvatarSources(
-  FushiDatabase db,
-  EpubBookRow row,
+/// 系列里的一卷。
+typedef TtsCastVolume = ({String bookKey, String title});
+
+/// 这本书所属系列的各卷，按系列顺序；不属于系列时只有它自己。
+Future<List<TtsCastVolume>> loadTtsCastVolumes(
+  AudioProductionHost host,
+  String bookKey,
+  SeriesCastProfile? series,
 ) async {
-  final String? extractDir = rootRegistry.tryResolveNullable(row.extractDir);
-  if (extractDir == null || extractDir.isEmpty) return const <String>[];
+  final List<String> keys = series == null
+      ? <String>[bookKey]
+      : await seriesMemberBooks(host, series.seriesKey);
+  return <TtsCastVolume>[
+    for (final String key
+        in keys.contains(bookKey) ? keys : <String>[...keys, bookKey])
+      (
+        bookKey: key,
+        title: (await host.database.getEpubBook(key))?.title ?? '',
+      ),
+  ];
+}
+
+/// 书里的一张图和它所在的章（封面算第 0 章）。
+typedef TtsCastBookImage = ({String path, int section});
+
+/// 这本书里能拿来框头像的图（含封面）。
+Future<List<TtsCastBookImage>> loadTtsCastAvatarSources(
+  FushiDatabase db,
+  String bookKey,
+) async {
+  final EpubBookRow? row = await db.getEpubBook(bookKey);
+  final String? extractDir = rootRegistry.tryResolveNullable(row?.extractDir);
+  if (row == null || extractDir == null || extractDir.isEmpty) {
+    return const <TtsCastBookImage>[];
+  }
   final OpenedEpubBook opened = await openImportedEpubForPeek(
     db,
     uid: row.uid,
@@ -138,27 +150,34 @@ Future<List<String>> loadTtsCastAvatarSources(
   );
   return computeWithRoots(scanTtsCastAvatarSources, (
     extractDir: extractDir,
-    srcs: <String>[for (final EpubImageRef r in await opened.images()) r.src],
+    images: <({String src, int section})>[
+      for (final EpubImageRef r in await opened.images())
+        (src: r.src, section: math.max(0, r.chapterIndex)),
+    ],
   ));
 }
 
 /// isolate 入口：书里能拿来框头像的图（书序、去重，跳过外字之类的行内小图和越界路径）。
-List<String> scanTtsCastAvatarSources(
-  ({String extractDir, List<String> srcs}) args,
+List<TtsCastBookImage> scanTtsCastAvatarSources(
+  ({String extractDir, List<({String src, int section})> images}) args,
 ) {
   final PathContainment root = PathContainment.local(args.extractDir);
-  final Map<String, String> paths = <String, String>{};
-  for (final String src in args.srcs) {
-    final String? path = root.untrustedTarget(src);
-    if (path != null) paths.putIfAbsent(p.canonicalize(path), () => path);
+  final Map<String, TtsCastBookImage> found = <String, TtsCastBookImage>{};
+  for (final ({String src, int section}) image in args.images) {
+    final String? path = root.untrustedTarget(image.src);
+    if (path == null) continue;
+    found.putIfAbsent(
+      p.canonicalize(path),
+      () => (path: path, section: image.section),
+    );
   }
-  final Map<String, ImagePixelSize> sizes = probeIllustrationSizes(
-    paths.values.toList(),
-  );
-  return <String>[
-    for (final String path in paths.values)
-      if (sizes[path] case final ImagePixelSize size
+  final Map<String, ImagePixelSize> sizes = probeIllustrationSizes(<String>[
+    for (final TtsCastBookImage image in found.values) image.path,
+  ]);
+  return <TtsCastBookImage>[
+    for (final TtsCastBookImage image in found.values)
+      if (sizes[image.path] case final ImagePixelSize size
           when !isInlineSizedImage(size))
-        path,
+        image,
   ].take(kTtsCastAvatarBookImageLimit).toList();
 }

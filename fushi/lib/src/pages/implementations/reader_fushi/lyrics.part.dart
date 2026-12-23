@@ -810,7 +810,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
   Future<void> _openLyricsVisualizer() async {
     if (!_lyrics.mode || _lyrics.visualizerShown) return;
     AudiobookSpeakerIndex? speakers;
-    Map<int, ImageProvider> avatars = const <int, ImageProvider>{};
+    AudiobookAvatarsOf? avatarsOf;
     try {
       final TtsCastBundle bundle = await loadTtsCastBundle(
         appModel,
@@ -819,10 +819,25 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       if (bundle.cast.lines.isNotEmpty) {
         speakers = AudiobookSpeakerIndex.of(bundle.cast);
       }
-      avatars = ttsCastAvatarImages(
+      final List<String> volumes = <String>[
+        for (final TtsCastVolume v in await loadTtsCastVolumes(
+          appModel,
+          widget.bookKey,
+          bundle.series,
+        ))
+          v.bookKey,
+      ];
+      final Directory dir = ttsCastAvatarDirFor(appModel);
+      final Map<String, int> agents = audiobookAgentIndex(
+        speakers?.speakers ?? const <String>[],
+      );
+      avatarsOf = (int section) => ttsCastAvatarImages(
         bundle.cast,
-        ttsCastAvatarDirFor(appModel),
-        audiobookAgentIndex(speakers?.speakers ?? const <String>[]),
+        dir,
+        agents,
+        book: widget.bookKey,
+        section: section,
+        volumes: volumes,
       );
     } on Exception catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi.visualizerCast', e, stack);
@@ -830,7 +845,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     if (!mounted || !_lyrics.mode) return;
     _exitCaret();
     if (isDictionaryShown) clearDictionaryResult();
-    _rebuild(() => _lyrics.showVisualizer(speakers, avatars));
+    _rebuild(() => _lyrics.showVisualizer(speakers, avatarsOf));
   }
 
   void _closeLyricsVisualizer() {

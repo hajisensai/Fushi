@@ -88,6 +88,9 @@ class LyricsCueWindow {
   }
 }
 
+/// 播到某一章（spine 下标）时说话人的头像：时间轴 agents 下标 → 图。
+typedef AudiobookAvatarsOf = Map<int, ImageProvider> Function(int section);
+
 /// 小说阅读器「歌词模式」子域（G6 从阅读器 State 拆出）。
 ///
 /// 歌词模式是独立模式（2026-11-10）：有自己的 WebView、自己的阅读位置与统计（单元 =
@@ -379,6 +382,7 @@ final class ReaderLyricsController {
 
   bool _visualizerOn = false;
   AudiobookSpeakerIndex? _speakers;
+  AudiobookAvatarsOf? _avatarsOf;
   Map<int, ImageProvider> _avatars = const <int, ImageProvider>{};
   AudiobookLyricTimeline? _visualizerTimeline;
   List<AudioCue>? _visualizerCues;
@@ -387,17 +391,17 @@ final class ReaderLyricsController {
   /// 全屏歌词动画在场（歌词 WebView 停在屏外）。不落库：每次进歌词模式从歌词页开始。
   bool get visualizerShown => _mode && _visualizerOn;
 
-  /// 制作台里给说话人设的头像（时间轴 agents 下标 → 图），与选角索引同时读入。
+  /// 当前时间轴这一章里说话人的头像（agents 下标 → 图），随 [visualizerTimelineFor] 换章更新。
   Map<int, ImageProvider> get visualizerAvatars => _avatars;
 
   /// 打开全屏歌词动画。[speakers] 是这本书选角表的索引（没做过选角为 null），每次打开重读，
   /// 刚标完的选角当场生效。
   void showVisualizer(
     AudiobookSpeakerIndex? speakers, [
-    Map<int, ImageProvider> avatars = const <int, ImageProvider>{},
+    AudiobookAvatarsOf? avatarsOf,
   ]) {
     _speakers = speakers;
-    _avatars = avatars;
+    _avatarsOf = avatarsOf;
     _visualizerTimeline = null;
     _visualizerOn = true;
   }
@@ -406,6 +410,7 @@ final class ReaderLyricsController {
   void hideVisualizer() {
     _visualizerOn = false;
     _speakers = null;
+    _avatarsOf = null;
     _avatars = const <int, ImageProvider>{};
     _visualizerTimeline = null;
     _visualizerCues = null;
@@ -438,6 +443,11 @@ final class ReaderLyricsController {
     );
     _visualizerCues = cues;
     _visualizerIllustrations = items;
+    int? chapter;
+    for (int i = window.start; i < window.end && chapter == null; i++) {
+      chapter = chapterOf(cues[i]);
+    }
+    _avatars = _avatarsOf?.call(chapter ?? 0) ?? const <int, ImageProvider>{};
     return _visualizerTimeline = buildAudiobookLyricTimeline(
       cues: cues,
       start: window.start,

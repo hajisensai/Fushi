@@ -67,7 +67,7 @@ import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_preview.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/crop_image_dialog_page.dart'
-    show discardCroppedImage;
+    show discardCroppedImage, showCropImageDialog;
 import 'package:fushi/src/pages/implementations/ai_settings_route.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/settings/settings_schema_widgets.dart'
@@ -89,6 +89,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/misc/gallery_image_picker.dart';
+import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 export 'package:fushi/src/media/audiobook/tts/studio/tts_studio_text.dart';
@@ -397,6 +399,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
       _bookMissing = loaded == null;
       _existing = existing;
     });
+    unawaited(_loadVolumes());
     await _rebuildPlan();
   }
 
@@ -670,6 +673,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
       _series = bundle.series;
       _unvoicedCount = unvoiced;
     });
+    unawaited(_loadVolumes());
     unawaited(_refreshAudioStates());
   }
 
@@ -898,80 +902,216 @@ class _TtsStudioPageState extends State<TtsStudioPage>
 
   late final Directory _avatarDir = ttsCastAvatarDirFor(widget.appModel);
 
-  /// 给 [speaker] 设头像：与声音写同一层（[_voiceScope]），换下来的图片没人用了就删。
-  Future<void> _pickCastAvatar(String speaker) async {
-    final TtsCastAvatarChoice? choice = await pickTtsCastAvatar(
-      context,
-      speakerLabel: ttsCastSpeakerLabel(speaker),
-      hasAvatar: _cast.avatarOf(speaker) != null,
-      bookImages: () async {
-        final EpubBookRow? row = _loaded?.row;
-        if (row == null) return const <String>[];
-        try {
-          return await loadTtsCastAvatarSources(widget.appModel.database, row);
-        } catch (e, stack) {
-          ErrorLogService.instance.log('TtsStudio.avatarImages', e, stack);
-          return const <String>[];
-        }
-      },
-    );
-    if (choice == null) return;
-    String? avatar;
-    if (choice.image case final File image) {
-      try {
-        if (mounted && !_castLocked) {
-          avatar = await saveTtsCastAvatar(_avatarDir, image);
-        }
-      } catch (e, stack) {
-        ErrorLogService.instance.log('TtsStudio.saveAvatar', e, stack);
-        FushiToast.show(msg: t.audiobook_studio_cast_avatar_failed);
-      } finally {
-        await discardCroppedImage(image);
-      }
-      if (avatar == null) return;
+  /// 系列各卷（头像的起点按它排先后）；读出来之前只当有这一本。
+  List<TtsCastVolume> _volumes = const <TtsCastVolume>[];
+
+  /// 系列关联或选角表重读后跟着重读各卷。
+  Future<void> _loadVolumes() async {
+    try {
+      final List<TtsCastVolume> volumes = await loadTtsCastVolumes(
+        widget.appModel,
+        widget.bookKey,
+        _series,
+      );
+      if (mounted) setState(() => _volumes = volumes);
+    } catch (e, stack) {
+      ErrorLogService.instance.log('TtsStudio.volumes', e, stack);
     }
-    if (!mounted || _castLocked) {
-      if (avatar != null) await deleteTtsCastAvatar(_avatarDir, avatar);
+  }
+
+  /// 「某卷 · 某章」：本书写到章名，别的卷只写书名（章名要打开那本书才知道）。
+  String _avatarStartLabel(CastAvatar avatar) {
+    if (avatar.book != widget.bookKey) {
+      final String? title = _volumes
+          .where((TtsCastVolume v) => v.bookKey == avatar.book)
+          .firstOrNull
+          ?.title;
+      return title ?? avatar.book;
+    }
+    // 整页插画自成一章、没有句子：算到它后面那一章头上。
+    final TtsStudioChapter? chapter =
+        _chapters
+            .where((TtsStudioChapter c) => c.section >= avatar.section)
+            .firstOrNull ??
+        _chapters.lastOrNull;
+    final String title = _loaded?.row.title ?? '';
+    return chapter == null ? title : '$title · ${chapter.label}';
+  }
+
+  /// 管理 [speaker] 的头像：做完一个动作回到列表，直到用户关掉。
+  Future<void> _manageCastAvatars(String speaker) async {
+    while (mounted && !_castLocked) {
+      final List<CastAvatar> own =
+          _cast.avatars[speaker] ?? const <CastAvatar>[];
+      final TtsCastAvatarChoice? choice =
+          await showAppDialog<TtsCastAvatarChoice>(
+            context: context,
+            builder: (_) => TtsCastAvatarDialog(
+              speakerLabel: ttsCastSpeakerLabel(speaker),
+              avatars: _cast.avatarsOf(speaker),
+              fileOf: (CastAvatar a) => ttsCastAvatarFile(_avatarDir, a.file),
+              startLabelOf: _avatarStartLabel,
+              ownOf: own.contains,
+              scopeLabel: _series == null
+                  ? null
+                  : _voiceScope == TtsVoiceScope.series
+                  ? t.audiobook_studio_voice_scope_series
+                  : t.audiobook_studio_voice_scope_book,
+            ),
+          );
+      if (choice == null || !mounted || _castLocked) return;
+      final CastAvatar? avatar = choice.avatar;
+      switch (choice.action) {
+        case TtsCastAvatarAction.fromBook:
+        case TtsCastAvatarAction.fromFile:
+          await _addCastAvatar(
+            speaker,
+            fromBook: choice.action == TtsCastAvatarAction.fromBook,
+          );
+        case TtsCastAvatarAction.remove:
+          await _editAvatars(
+            series: !own.contains(avatar),
+            speaker: speaker,
+            edit: (CastAvatars all) => removeCastAvatar(all, speaker, avatar!),
+          );
+        case TtsCastAvatarAction.moveStart:
+          final int? section = await _pickAvatarStart(avatar);
+          if (section == null) continue;
+          await _editAvatars(
+            series: !own.contains(avatar),
+            speaker: speaker,
+            edit: (CastAvatars all) {
+              removeCastAvatar(all, speaker, avatar!);
+              addCastAvatar(
+                all,
+                speaker,
+                CastAvatar(
+                  file: avatar.file,
+                  book: widget.bookKey,
+                  section: section,
+                ),
+              );
+            },
+          );
+      }
+    }
+  }
+
+  /// 从本书哪一章起用；取消返回 null。
+  Future<int?> _pickAvatarStart(CastAvatar? current) async {
+    if (_chapters.isEmpty) return 0;
+    return showFushiChoiceDialog<int>(
+      context: context,
+      title: t.audiobook_studio_cast_avatar_start,
+      selected: current?.book == widget.bookKey ? current?.section : null,
+      options: <FushiChoiceOption<int>>[
+        for (final (int i, TtsStudioChapter c) in _chapters.indexed)
+          FushiChoiceOption<int>(value: i == 0 ? 0 : c.section, label: c.label),
+      ],
+    );
+  }
+
+  /// 加一张：插画从它所在的卷章起用；自己的图，第一张从头用、再加时问从哪章起。
+  Future<void> _addCastAvatar(String speaker, {required bool fromBook}) async {
+    final bool series = _series != null && _voiceScope == TtsVoiceScope.series;
+    String book = widget.bookKey;
+    int section = 0;
+    final File? original;
+    if (fromBook) {
+      final TtsCastPickedImage? picked =
+          await showAppDialog<TtsCastPickedImage>(
+            context: context,
+            builder: (_) => TtsCastBookImageDialog(
+              volumes: _volumes,
+              initial: widget.bookKey,
+              load: _avatarBookImages,
+            ),
+          );
+      original = picked == null ? null : File(picked.image.path);
+      // 只用于这本书时，从别的卷挑来的图从本书开头起用。
+      if (picked != null && (series || picked.bookKey == widget.bookKey)) {
+        book = picked.bookKey;
+        section = picked.image.section;
+      }
+    } else {
+      original = await pickGalleryImageFile();
+    }
+    if (original == null || !mounted) return;
+    final File? cropped = await showCropImageDialog(
+      context,
+      original,
+      aspectRatio: 1,
+      maxDimension: kTtsCastAvatarSourceMaxPixels,
+    );
+    if (cropped == null) return;
+    String? name;
+    try {
+      if (!fromBook && mounted && _cast.avatarsOf(speaker).isNotEmpty) {
+        final int? start = await _pickAvatarStart(null);
+        if (start == null) return;
+        section = start;
+      }
+      if (!mounted || _castLocked) return;
+      name = await saveTtsCastAvatar(_avatarDir, cropped);
+    } catch (e, stack) {
+      ErrorLogService.instance.log('TtsStudio.saveAvatar', e, stack);
+      FushiToast.show(msg: t.audiobook_studio_cast_avatar_failed);
+    } finally {
+      await discardCroppedImage(cropped);
+    }
+    if (name == null) return;
+    final CastAvatar added = CastAvatar(
+      file: name,
+      book: book,
+      section: section,
+    );
+    await _editAvatars(
+      series: series,
+      speaker: speaker,
+      edit: (CastAvatars all) => addCastAvatar(all, speaker, added),
+    );
+  }
+
+  Future<List<TtsCastBookImage>> _avatarBookImages(String bookKey) async {
+    try {
+      return await loadTtsCastAvatarSources(widget.appModel.database, bookKey);
+    } catch (e, stack) {
+      ErrorLogService.instance.log('TtsStudio.avatarImages', e, stack);
+      return const <TtsCastBookImage>[];
+    }
+  }
+
+  /// 改一层头像（[series] = 系列档案，否则本书选角表）并存盘，换下来的图片没人用了就删。
+  Future<void> _editAvatars({
+    required bool series,
+    required String speaker,
+    required void Function(CastAvatars avatars) edit,
+  }) async {
+    final Set<String> before = <String>{
+      for (final CastAvatar a in _cast.avatarsOf(speaker)) a.file,
+    };
+    if (series) {
+      await _updateSeries((SeriesCastProfile s) => edit(s.voices.avatars));
+    } else {
+      await _updateCast((TtsCast cast) => edit(cast.avatars));
+    }
+    // 以落盘的为准：没存进去时旧图还被引用着，不会删。
+    final TtsCast saved;
+    try {
+      saved = (await loadTtsCastBundle(widget.appModel, widget.bookKey)).cast;
+    } catch (e, stack) {
+      ErrorLogService.instance.log('TtsStudio.avatarCleanup', e, stack);
       return;
     }
-    final TtsVoiceScope scope = _voiceScope;
-    final Set<String> before = <String>{
-      ?_cast.avatars[speaker],
-      ?_series?.voices.avatars[speaker],
+    final Set<String> used = <String>{
+      for (final CastAvatars all in <CastAvatars>[
+        saved.avatars,
+        ?saved.series?.avatars,
+      ])
+        for (final List<CastAvatar> list in all.values)
+          for (final CastAvatar a in list) a.file,
     };
-    bool seriesChanged = false;
-    setState(() {
-      seriesChanged = setTtsCastAvatar(
-        cast: _cast,
-        series: _series,
-        speaker: speaker,
-        avatar: avatar,
-        scope: scope,
-      );
-    });
-    // 本书这一层：写进系列时让开，否则照设。
-    final TtsCast? saved = await _updateCast((TtsCast fresh) {
-      if (seriesChanged || avatar == null) {
-        fresh.avatars.remove(speaker);
-      } else {
-        fresh.avatars[speaker] = avatar;
-      }
-    });
-    if (seriesChanged) {
-      await _updateSeries((SeriesCastProfile fresh) {
-        if (avatar == null) {
-          fresh.voices.avatars.remove(speaker);
-        } else {
-          fresh.voices.avatars[speaker] = avatar;
-        }
-      });
-    }
-    // 存盘失败时旧图可能还被引用着，不删。
-    if (saved == null) return;
-    final TtsCastBundle now = await _loadCastBundle();
-    for (final String name in before) {
-      if (now.cast.avatars.containsValue(name)) continue;
-      if (now.series?.voices.avatars.containsValue(name) ?? false) continue;
+    for (final String name in before.difference(used)) {
       await deleteTtsCastAvatar(_avatarDir, name);
     }
   }
@@ -979,11 +1119,23 @@ class _TtsStudioPageState extends State<TtsStudioPage>
   Widget _avatarButton(String speaker, {required IconData fallback}) =>
       TtsCastAvatarButton(
         key: ValueKey<String>('tts-studio-cast-avatar-$speaker'),
-        file: ttsCastAvatarFile(_avatarDir, _cast.avatarOf(speaker)),
+        file: ttsCastAvatarFile(
+          _avatarDir,
+          _cast
+              .avatarAt(
+                speaker,
+                book: widget.bookKey,
+                section: 0,
+                volumes: <String>[
+                  for (final TtsCastVolume v in _volumes) v.bookKey,
+                ],
+              )
+              ?.file,
+        ),
         fallback: fallback,
         onPressed: _castLocked
             ? null
-            : () => unawaited(_pickCastAvatar(speaker)),
+            : () => unawaited(_manageCastAvatars(speaker)),
       );
 
   Future<void> _renameSpeaker(String from) async {
@@ -2208,6 +2360,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
           AdaptiveSettingsSegmentedRow<TtsVoiceScope>(
             key: const ValueKey<String>('tts-studio-voice-scope'),
             title: t.audiobook_studio_voice_scope,
+            subtitle: t.audiobook_studio_voice_scope_avatars,
             segments: <ButtonSegment<TtsVoiceScope>>[
               ButtonSegment<TtsVoiceScope>(
                 value: TtsVoiceScope.series,

@@ -672,7 +672,7 @@ class LyricVisualizerContext {
   final Set<int> lockedIllustrations;
 
   /// 说话人（[LyricTimeline.agents] 下标）→ 用户给他设的头像；不在表里的由样式自己配。
-  /// 同一次打开始终是同一个对象。
+  /// 同一段时间轴始终是同一个对象。
   final Map<int, ImageProvider> agentImages;
 
   /// 点插画看大图（参数是插画 id）；null = 不可点。

@@ -1,7 +1,10 @@
 /// 声音指派表：漫画演出稿、小说选角表、系列角色声音档案共用一套。
 library;
 
+import 'package:fushi_engine/tts/cast/cast_avatar.dart';
 import 'package:fushi_engine/tts/cast/cast_line_kind.dart';
+
+export 'package:fushi_engine/tts/cast/cast_avatar.dart';
 
 /// 声音指派表（设计 §5）：作品默认 → 角色 → 角色 × 类型，从粗到细逐级回落；
 /// 「叙述」类不属于任何角色，单独一行。值是声音 id（某份声音预设，或某个声音包的
@@ -17,12 +20,12 @@ class CastVoiceAssignment {
     Map<String, String>? byCharacter,
     Map<String, Map<CastLineKind, String>>? byCharacterKind,
     List<String>? retryVoices,
-    Map<String, String>? avatars,
+    CastAvatars? avatars,
   }) : byCharacter = byCharacter ?? <String, String>{},
        byCharacterKind =
            byCharacterKind ?? <String, Map<CastLineKind, String>>{},
        retryVoices = retryVoices ?? <String>[],
-       avatars = avatars ?? <String, String>{};
+       avatars = avatars ?? <String, List<CastAvatar>>{};
 
   /// 作品默认声音；null = 当前朗读声音。
   String? defaultVoice;
@@ -40,8 +43,8 @@ class CastVoiceAssignment {
   /// 这里的声音（跳过已经失败过的）。空 = 不自动换声音，只能手动指定。
   final List<String> retryVoices;
 
-  /// 角色（含旁白 / 不明说话人）→ 头像图片文件名（图片由宿主存放），与声音一起跟着角色走。
-  final Map<String, String> avatars;
+  /// 角色（含旁白 / 不明说话人）→ 头像，与声音一起跟着角色走。
+  final CastAvatars avatars;
 
   bool get isEmpty =>
       defaultVoice == null &&
@@ -83,8 +86,7 @@ class CastVoiceAssignment {
   /// 角色改名 / 合并：声音跟着人走；目标已有设置时保留目标的。
   void renameCharacter(String from, String to) {
     if (from == to) return;
-    final String? avatar = avatars.remove(from);
-    if (avatar != null) avatars.putIfAbsent(to, () => avatar);
+    renameCastAvatars(avatars, from, to);
     final String? voice = byCharacter.remove(from);
     if (voice != null) byCharacter.putIfAbsent(to, () => voice);
     final Map<CastLineKind, String>? kinds = byCharacterKind.remove(from);
@@ -115,7 +117,7 @@ class CastVoiceAssignment {
           },
       },
     if (retryVoices.isNotEmpty) 'retry': retryVoices,
-    if (avatars.isNotEmpty) 'avatars': avatars,
+    if (avatars.isNotEmpty) 'avatars': castAvatarsToJson(avatars),
   };
 
   static CastVoiceAssignment fromJson(Object? raw) {
@@ -123,7 +125,6 @@ class CastVoiceAssignment {
     final Object? byChar = raw['char'];
     final Object? byCharKind = raw['charKind'];
     final Object? retry = raw['retry'];
-    final Object? avatars = raw['avatars'];
     final Map<String, Map<CastLineKind, String>> kinds =
         <String, Map<CastLineKind, String>>{};
     if (byCharKind is Map) {
@@ -157,12 +158,7 @@ class CastVoiceAssignment {
           for (final Object? v in retry)
             if (v is String && v.isNotEmpty) v,
       ],
-      avatars: <String, String>{
-        if (avatars is Map)
-          for (final MapEntry<Object?, Object?> e in avatars.entries)
-            if (e.key is String && e.value is String)
-              e.key! as String: e.value! as String,
-      },
+      avatars: castAvatarsFromJson(raw['avatars']),
     );
   }
 }
