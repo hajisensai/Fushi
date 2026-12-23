@@ -141,6 +141,16 @@ WPE 的按键经 Flutter 转发：只有 `CustomPlatformView` 的 `_focusNode` �
   （无视图返回 false）。Windows / Android / macOS 在 method channel 上答同名方法；app 只经
   `fushi/lib/src/webview/webview_keyboard_focus.dart` 调用。
 
+### 指针事件自带键盘修饰键（BUG-6370，2026-12-22）
+
+WebKit 填 `MouseEvent.shiftKey` / `TouchEvent.shiftKey` 等字段只看指针事件自己的 modifiers。上游只在按键事件里同步修饰键，
+而平台视图不再 autofocus（见上），没焦点时收不到按键，按住 Shift 悬停的 `mousemove` 恒为
+`shiftKey=false`，阅读器 / 漫画的悬停查词失效。
+
+- `SetCursorPos` / `SetPointerButton` / `SetScrollDelta` / `SendTouchEvent` 必传 `keyboardModifiers`；Dart 侧由
+  `wpeKeyboardModifiersOf` 读 `HardwareKeyboard`（按键路径同一函数），InAppBrowser 窗口取 GDK 事件的 `state`。
+- 测试：`test/pointer_keyboard_modifiers_test.dart`、`fushi/integration_test/linux_reader_shift_hover_itest.dart`。
+
 ## 升级
 
 上游发正式版且本仓整体升到 `flutter_inappwebview` 6.2+ / 接口 1.4 时，删掉本目录，改回

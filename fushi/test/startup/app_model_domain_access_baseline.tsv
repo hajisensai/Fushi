@@ -197,7 +197,7 @@ lib/src/pages/implementations/music/apple/apple_music_recommend_layout.part.dart
 lib/src/pages/implementations/music/music_album_page.dart	2
 lib/src/pages/implementations/music/music_apple_music_pages.dart	7
 lib/src/pages/implementations/music/music_item_links.dart	2
-lib/src/pages/implementations/music/music_library_page.dart	5
+lib/src/pages/implementations/music/music_library_page.dart	4
 lib/src/pages/implementations/music/music_listen_from_video.dart	2
 lib/src/pages/implementations/music/music_local_playlist_page.dart	1
 lib/src/pages/implementations/music/music_lyrics_page.dart	42
@@ -214,7 +214,7 @@ lib/src/pages/implementations/music/music_server_item_actions.dart	2
 lib/src/pages/implementations/music/music_server_pages.dart	1
 lib/src/pages/implementations/music/music_server_settings.dart	4
 lib/src/pages/implementations/music/music_signal_path_panel.dart	8
-lib/src/pages/implementations/music/music_sources_page.dart	14
+lib/src/pages/implementations/music/music_sources_page.dart	11
 lib/src/pages/implementations/music/music_subtitle_actions.dart	3
 lib/src/pages/implementations/music/music_track_list.dart	2
 lib/src/pages/implementations/music/music_unified_search.dart	2
