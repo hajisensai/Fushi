@@ -2667,10 +2667,7 @@ class FushiMenuAnchor extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 自由内容（滑杆、状态卡）在 Fushi 设计下仍是 M3 面板。
-    if (isGlassDesign(context) ||
-        (usesFluidMenu(context) &&
-            !fushiMenuIsFreeform(context, menuChildren))) {
+    if (usesFluidMenu(context)) {
       return MenuOverlayScrollBoundary(
         child: FushiGlassMenuAnchor(
           controller: controller,

@@ -5,7 +5,7 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_menu.dart'
-    show fushiOverlayGlassSettings;
+    show FushiPopoverSurfaceScope, fushiOverlayGlassSettings;
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
@@ -260,6 +260,8 @@ class FushiFloatingPanelSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 流体弹层已经画了面、圆角与投影。
+    if (FushiPopoverSurfaceScope.of(context)) return child;
     final bool apple = isGlassDesign(context);
     final BorderRadius radius = elevated
         ? (apple

@@ -45,9 +45,12 @@ Cupertino 主题）；没有设置 `CupertinoTheme` 时它就是系统蓝，与�
 `shared/glass_menu_internal.dart` 的 `_panelSurface` 画在主面板与子菜单卡片下面，跟着形变走；
 不传时与上游一致，玻璃档不受影响。
 
+`GlassPopover`（`glass_popover.dart`、`shared/glass_popover_internal.dart`）同样加可选
+`opaqueColor` / `opaqueShadows`：上游只有菜单有实色面，自由内容的弹层没有。带箭头的弹层不受影响。
+
 影响范围：Fushi 设计的全部菜单 / 下拉，以及 Apple 设计的「实色」画质档。无原生改动。
 
-**删除条件**：上游让实色面板带阴影（或给出等价参数）后，升级并删除这两个文件与本节。
+**删除条件**：上游让实色面板带阴影、弹层也能用实色（或给出等价参数）后，升级并删除这四个文件与本节。
 
 # Fushi：靠边的宽按钮，菜单与按钮同侧边对齐
 

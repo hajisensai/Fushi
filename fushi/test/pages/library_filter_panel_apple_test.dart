@@ -284,7 +284,10 @@ void main() {
       find
           .ancestor(
             of: find.byKey(const ValueKey<String>('panel_clear')),
-            matching: find.byType(GlassContainer),
+            // 面板本体：玻璃 / 实底两种画法里都有这一层。
+            matching: find.byWidgetPredicate(
+              (Widget w) => w.runtimeType.toString() == 'GlassGlow',
+            ),
           )
           .last,
     );
@@ -321,6 +324,49 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey<String>('panel_clear')), findsNothing);
+  });
+
+  testWidgets('Fushi 宽窗：与下拉同一套流体弹层，实色面不画玻璃；收回播完形变', (
+    WidgetTester tester,
+  ) async {
+    final _State state = _State();
+    await _pumpHost(
+      tester,
+      state,
+      glass: false,
+      platform: TargetPlatform.windows,
+      size: const Size(1400, 900),
+    );
+    final GlassPopover popover = tester.widget<GlassPopover>(
+      find.byType(GlassPopover),
+    );
+    final ColorScheme cs = Theme.of(
+      tester.element(find.byType(GlassPopover)),
+    ).colorScheme;
+    expect(popover.opaqueColor, cs.surfaceContainerLowest);
+    expect(popover.opaqueShadows, isNotEmpty);
+    expect(find.byType(FushiChoiceChip), findsWidgets);
+    expect(
+      find.ancestor(
+        of: find.byKey(const ValueKey<String>('panel_clear')),
+        matching: find.byType(GlassContainer),
+      ),
+      findsNothing,
+    );
+    await tester.tap(find.text('watched'));
+    await tester.pumpAndSettle();
+    expect(state.watch, _Watch.watched);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 32));
+    expect(
+      find.byKey(const ValueKey<String>('panel_clear')),
+      findsOneWidget,
+      reason: '收回是形变，不是当场消失',
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(GlassPopover), findsNothing);
   });
 
   testWidgets('M3E 不变：chip 分组 + 底部「清除筛选」', (WidgetTester tester) async {

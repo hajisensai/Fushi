@@ -42,6 +42,7 @@ const Map<String, String> _exempt = <String, String>{
       '出厂字阶本身（FushiPageTitleMetrics），出口 titleScaleOf 在它之上叠用户样式',
   'utils/components/glass/fushi_glass_bars.dart:fushiAppleInlineTitleStyle':
       'Apple 内联标题的出厂字阶，工具栏 / 选择条也用；页头处经 _glassTitleStyle 等出口',
+  'utils/components/glass/fushi_glass_menu.dart:_titleStyle': '菜单项标题，不是页名',
   'utils/components/glass/fushi_glass_overlays.dart:_glassDialogTitleStyle':
       '对话框标题，不是页面标题',
   'utils/components/glass/fushi_glass_lists.dart:titleStyle': '列表行标题',

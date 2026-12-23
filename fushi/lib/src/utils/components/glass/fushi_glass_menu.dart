@@ -59,6 +59,34 @@ LiquidGlassSettings fushiOverlayGlassSettings(
   );
 }
 
+/// 菜单与弹层不画玻璃时的实色面与投影；null = 画玻璃。
+///
+/// Fushi 设计：同一套流体形变，面是不透明实色，没有玻璃。配色照 prism_ui 的菜单
+/// （chen08209/prism_ui，GPL-3.0）：浅色取最亮的面、深色取 surfaceContainerHigh，
+/// 靠一层柔和投影分层级，不描边；文字、图标、对勾一律 onSurface，不着强调色。
+({Color color, List<BoxShadow> shadows})? fushiMenuSolid(BuildContext context) {
+  final ColorScheme cs = Theme.of(context).colorScheme;
+  final bool dark = cs.brightness == Brightness.dark;
+  final Color color;
+  if (!isGlassDesign(context)) {
+    color = dark ? cs.surfaceContainerHigh : cs.surfaceContainerLowest;
+  } else if (glassMaterialOf(context) == FushiGlassMaterial.off) {
+    color = dark ? const Color(0xFF2C2C2E) : Colors.white;
+  } else {
+    return null;
+  }
+  return (
+    color: color,
+    shadows: <BoxShadow>[
+      BoxShadow(
+        color: cs.shadow.withValues(alpha: dark ? 0.177 : 0.118),
+        blurRadius: 29,
+        offset: const Offset(0, 8),
+      ),
+    ],
+  );
+}
+
 /// 带结构化文案的菜单项（仓库的 FushiPopupMenuItem 实现它）：Apple 菜单据此
 /// 直接生成 [GlassMenuItem]，不用 MD3 的 child。
 abstract interface class FushiMenuItemData {
@@ -1308,20 +1336,11 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
   Widget build(BuildContext context) {
     final _MenuMetrics m = _MenuMetrics.of(context);
     final List<Widget> items = widget.items(context);
-    final bool dark =
-        Theme.of(context).colorScheme.brightness == Brightness.dark;
     final double width = _width(context, items, m);
     final double? pointX = _pointX;
-    // Fushi 设计：同一套流体形变，面是不透明实色，没有玻璃。配色照 prism_ui 的菜单
-    // （chen08209/prism_ui，GPL-3.0）：浅色取最亮的面、深色取 surfaceContainerHigh，
-    // 靠一层柔和投影分层级，不描边；文字、图标、对勾一律 onSurface，不着强调色。
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    final bool fushi = !isGlassDesign(context);
-    final Color? opaque = fushi
-        ? (dark ? cs.surfaceContainerHigh : cs.surfaceContainerLowest)
-        : glassMaterialOf(context) == FushiGlassMaterial.off
-        ? (dark ? const Color(0xFF2C2C2E) : Colors.white)
-        : null;
+    final ({Color color, List<BoxShadow> shadows})? solid = fushiMenuSolid(
+      context,
+    );
     return Actions(
       actions: <Type, Action<Intent>>{
         // 手柄 B 先退子菜单再关菜单，不冒泡成全局「返回」把整页退掉；十字键左右与
@@ -1357,22 +1376,14 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
             settings: fushiOverlayGlassSettings(
               context,
               thick: true,
-              tint: fushi ? opaque : null,
+              tint: isGlassDesign(context) ? null : solid?.color,
             ),
             maxStackHeight: widget.maxHeight,
             menuBorderRadius: m.radius,
             menuSemanticLabel: widget.semanticLabel,
             quality: fushiGlassQuality(context, prominent: true),
-            opaqueColor: opaque,
-            opaqueShadows: opaque == null
-                ? null
-                : <BoxShadow>[
-                    BoxShadow(
-                      color: cs.shadow.withValues(alpha: dark ? 0.177 : 0.118),
-                      blurRadius: 29,
-                      offset: const Offset(0, 8),
-                    ),
-                  ],
+            opaqueColor: solid?.color,
+            opaqueShadows: solid?.shadows,
             morphSpeed: fushiMotionEnabled(context)
                 ? MorphSpeed.normal
                 : MorphSpeed.instant,
@@ -1382,6 +1393,98 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
           ),
         ),
       ),
+    );
+  }
+}
+
+/// 内容正画在 [FushiGlassPopover] 的面上：里面的面板不再自己铺底（见
+/// `FushiFloatingPanelSurface`）。
+class FushiPopoverSurfaceScope extends InheritedWidget {
+  const FushiPopoverSurfaceScope({required super.child, super.key});
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<FushiPopoverSurfaceScope>() !=
+      null;
+
+  @override
+  bool updateShouldNotify(FushiPopoverSurfaceScope oldWidget) => false;
+}
+
+/// 库的 [GlassPopover]（自由内容的弹层），从本组件所占的矩形长出，与菜单同一套
+/// 形变、面与投影（[fushiMenuSolid]）。
+class FushiGlassPopover extends StatefulWidget {
+  const FushiGlassPopover({
+    required this.width,
+    required this.contentBuilder,
+    super.key,
+    this.controller,
+    this.route,
+    this.onClose,
+  });
+
+  final double width;
+  final Widget Function(BuildContext context, VoidCallback close)
+  contentBuilder;
+  final GlassPopoverController? controller;
+
+  /// 弹层自己是一条路由时传它：第一帧排好后自动打开，两边的关闭互相带上。
+  final FushiGlassMenuRouteMixin<Object?>? route;
+  final VoidCallback? onClose;
+
+  @override
+  State<FushiGlassPopover> createState() => _FushiGlassPopoverState();
+}
+
+class _FushiGlassPopoverState extends State<FushiGlassPopover> {
+  final GlassPopoverController _internal = GlassPopoverController();
+
+  GlassPopoverController get _controller => widget.controller ?? _internal;
+
+  @override
+  void initState() {
+    super.initState();
+    final FushiGlassMenuRouteMixin<Object?>? route = widget.route;
+    if (route == null) return;
+    route._closeMorph = () {
+      if (mounted) _controller.close();
+    };
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !route.glassClosing.value) _controller.open();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ({Color color, List<BoxShadow> shadows})? solid = fushiMenuSolid(
+      context,
+    );
+    return GlassPopover(
+      controller: _controller,
+      popoverWidth: widget.width,
+      settings: fushiOverlayGlassSettings(
+        context,
+        thick: true,
+        tint: isGlassDesign(context) ? null : solid?.color,
+      ),
+      opaqueColor: solid?.color,
+      opaqueShadows: solid?.shadows,
+      quality: fushiGlassQuality(context, prominent: true),
+      morphSpeed: fushiMotionEnabled(context)
+          ? MorphSpeed.normal
+          : MorphSpeed.instant,
+      onClose: () {
+        widget.route?._menuClosed();
+        widget.onClose?.call();
+      },
+      triggerBuilder: (BuildContext context, VoidCallback toggle) =>
+          const SizedBox.expand(),
+      contentBuilder: (BuildContext context, VoidCallback close) =>
+          FushiPopoverSurfaceScope(
+            child: Builder(
+              builder: (BuildContext context) =>
+                  widget.contentBuilder(context, close),
+            ),
+          ),
     );
   }
 }
@@ -1512,18 +1615,11 @@ class _FushiGlassMenuAnchorState extends State<FushiGlassMenuAnchor> {
 
   Widget _buildPopover(BuildContext context) {
     final Widget first = widget.menuChildren.first;
-    return GlassPopover(
+    return FushiGlassPopover(
       controller: _popover,
       // 自由内容用最外层 [SizedBox] 声明宽度。
-      settings: fushiOverlayGlassSettings(context, thick: true),
-      popoverWidth: first is SizedBox ? first.width ?? 280 : 280,
-      quality: fushiGlassQuality(context, prominent: true),
-      morphSpeed: fushiMotionEnabled(context)
-          ? MorphSpeed.normal
-          : MorphSpeed.instant,
+      width: first is SizedBox ? first.width ?? 280 : 280,
       onClose: _controller.close,
-      triggerBuilder: (BuildContext context, VoidCallback toggle) =>
-          const SizedBox.expand(),
       contentBuilder: (BuildContext context, VoidCallback close) => Material(
         type: MaterialType.transparency,
         child: Column(
