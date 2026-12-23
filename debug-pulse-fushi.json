@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-23T06:19:01Z",
+ "generatedAt": "2026-12-23T06:21:14Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "6d3ec2e0761334843034aeac9db2f22973d2458c",
-  "seq": 39050
+  "sha": "c07a997d4b290c96dbf6cd2a3845ce3a0b15f867",
+  "seq": 39070
  },
  "builds": [
   {
@@ -13,7 +13,7 @@
    "sha": "5cdd868ddd409f4e7fe5397a3b59bd5c400f7aa1",
    "unknown": false,
    "publishedAt": "2026-12-23T06:18:42Z",
-   "testflight": false,
+   "testflight": true,
    "baseSeq": 38977,
    "prs": [
     5506
@@ -116,9 +116,11 @@
   }
  ],
  "pending": {
-  "headSha": "6d3ec2e0761334843034aeac9db2f22973d2458c",
-  "headSeq": 39050,
-  "prs": [],
+  "headSha": "c07a997d4b290c96dbf6cd2a3845ce3a0b15f867",
+  "headSeq": 39070,
+  "prs": [
+   5498
+  ],
   "direct": [
    {
     "sha": "6d3ec2e0761334843034aeac9db2f22973d2458c",
@@ -128,16 +130,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51264775187"
    },
    "windows": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51264775184"
    },
    "macos": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51264775184"
    },
    "ios": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51264775184"
    }
   }
  },
@@ -158,6 +164,15 @@
    "mergedAt": "2026-12-23T02:36:05Z",
    "additions": 66204,
    "deletions": 4778,
+   "labels": []
+  },
+  "5498": {
+   "number": 5498,
+   "title": "换数据目录：回滚不丢数据，平台固定的私钥 / 密码不再被搬走，能迁回默认位置",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-23T06:20:19Z",
+   "additions": 4924,
+   "deletions": 245,
    "labels": []
   },
   "5506": {
