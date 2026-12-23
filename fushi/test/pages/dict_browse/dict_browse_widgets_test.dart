@@ -350,6 +350,37 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('索引：同名的桶（记号在码点上分几段）各画一格，不报重复 key（BUG-6391）', (
+    WidgetTester tester,
+  ) async {
+    final PreferencesRepository prefs = await openMemoryPrefs(tester: tester);
+    final FakeDictBrowseEngine engine = _engine()
+      ..sectionsOf['DAIJIRIN'] = const <HeadwordSection>[
+        HeadwordSection(bucket: 'symbol', startRank: 0, count: 1),
+        HeadwordSection(bucket: 'a', startRank: 1, count: 1),
+        HeadwordSection(bucket: 'symbol', startRank: 2, count: 2),
+      ];
+    final DictBrowseSession s = _mdxSession(prefs, engine);
+    addTearDown(s.dispose);
+    await tester.pumpWidget(
+      _app(DictBrowseWideView(session: s, host: _FakeReaderHost())),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('dict_browse_nav:catalog')),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(
+      find.byKey(const ValueKey<String>('dict_browse_section:symbol:0')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('dict_browse_section:symbol:2')),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('词典设置：隐藏前缀一行一个写回偏好；不能翻阅的词典不画分组', (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     final PreferencesRepository prefs = await openMemoryPrefs(tester: tester);
