@@ -1,11 +1,13 @@
 // 自动优化调度（计划 PR6）：空闲判据、6 小时节流、门槛判定、写回参数组、取消
 // （进入复习页 / app 进后台），以及排程内核不可用时什么都不做。用假计算任务，不跑 FFI。
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/srs/srs_optimization_scheduler.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
+import 'package:fushi_engine/srs/srs_core_workers.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_op_ledger.dart';
 import 'package:fushi_engine/srs/srs_optimizer.dart';
@@ -64,6 +66,9 @@ class _RevEngine extends SrsTestEngine {
   bool isKnownFsrsRev(String other) =>
       other == rev || superseded.contains(other);
 }
+
+/// 占住一个内核 worker（顶层函数：发进 worker 的闭包不能捕获测试对象）。
+void _holdWorker(SrsCore _) => sleep(const Duration(milliseconds: 1500));
 
 void main() {
   late FushiDatabase db;
@@ -244,6 +249,30 @@ void main() {
       force: true,
     );
     expect(next!.applied, hasLength(1));
+  });
+
+  test('选训练集的命令已经发出去之后取消：取消标志送到内核，不当成选完了', () async {
+    final _InlineJob job = _InlineJob();
+    final SrsOptimizationScheduler s = make(job: () => job);
+    addTearDown(s.dispose);
+    // 占满这条道，选训练集的命令发出去之后排着队，取消必定落在它在途的时候。
+    final SrsCoreWorkers workers = SrsCoreWorkers.of(store.core.libraryPath);
+    final List<Future<void>> held = <Future<void>>[
+      for (int i = 0; i < SrsCoreWorkers.maxWorkers; i++)
+        workers.run<void>(store.core.address, _holdWorker),
+    ];
+    final Future<SrsOptimizationRound?> running = s.runNow(
+      onlyDeckId: store.defaultDeckId,
+      force: true,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    s.cancel();
+    final SrsOptimizationRound? r = await running;
+    await Future.wait(held);
+    expect(r!.cancelled, isTrue);
+    expect(r.checkedDecks, isEmpty, reason: '内核没有交回训练集');
+    expect(job.runs, 0);
+    expect(await paramSet(), isNull);
   });
 
   test('升级 fsrs-rs 后：旧 rev 的参数组照常优化，写回新 rev', () async {
