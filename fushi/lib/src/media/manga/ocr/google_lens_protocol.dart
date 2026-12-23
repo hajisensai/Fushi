@@ -10,10 +10,9 @@ import 'dart:ui';
 
 import 'package:characters/characters.dart';
 import 'package:fushi_engine/ocr/manga_ocr_text_join.dart';
-import 'package:fushi_compute/fushi_compute.dart' show FushiComputeImage;
-import 'package:fushi_engine/media/image_kernels.dart';
+import 'package:fushi_compute/fushi_compute.dart'
+    show FfcImageFormat, FushiComputeImage;
 import 'package:fushi_engine/ocr/ocr_types.dart' show OcrRgbaImage;
-import 'package:image/image.dart' as img;
 
 const int kGoogleLensMaximumImageDimension = 1500;
 const int kGoogleLensMaximumResponseBytes = 12 * 1024 * 1024;
@@ -231,30 +230,34 @@ class GoogleLensProtocol {
     Uint8List source, {
     int maximumDimension = kGoogleLensMaximumImageDimension,
   }) {
-    // 原生解码（已转正）。
-    final img.Image? oriented = decodeImageNative(source);
-    if (oriented == null) {
+    final ({int width, int height, FfcImageFormat format})? info =
+        FushiComputeImage.instance.probe(source, orient: true);
+    if (info == null || info.width <= 0 || info.height <= 0) {
       throw const GoogleLensProtocolException('image could not be decoded');
     }
-    final int longest = math.max(oriented.width, oriented.height);
-    final img.Image resized;
+    final int longest = math.max(info.width, info.height);
+    int width = info.width;
+    int height = info.height;
     if (longest > maximumDimension) {
       final double scale = maximumDimension / longest;
-      resized = img.copyResize(
-        oriented,
-        width: math.max(1, (oriented.width * scale).round()),
-        height: math.max(1, (oriented.height * scale).round()),
-        interpolation: img.Interpolation.average,
-      );
-    } else {
-      resized = oriented;
+      width = math.max(1, (info.width * scale).round());
+      height = math.max(1, (info.height * scale).round());
+    }
+    final Uint8List? jpeg = FushiComputeImage.instance.fitJpeg(
+      source,
+      width: width,
+      height: height,
+      quality: 92,
+    );
+    if (jpeg == null) {
+      throw const GoogleLensProtocolException('image could not be decoded');
     }
     return GoogleLensPreparedImage(
-      data: Uint8List.fromList(img.encodeJpg(resized, quality: 92)),
-      width: resized.width,
-      height: resized.height,
-      originalWidth: oriented.width,
-      originalHeight: oriented.height,
+      data: jpeg,
+      width: width,
+      height: height,
+      originalWidth: info.width,
+      originalHeight: info.height,
     );
   }
 
