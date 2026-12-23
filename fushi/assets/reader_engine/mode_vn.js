@@ -1085,10 +1085,13 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
         target = range;
       }
       var rect = target.getBoundingClientRect();
+      // 图还没解码完的块此刻的尺寸作不了数，按肯定装不下算、留给实测。
+      var unloaded = source.node.nodeType !== Node.TEXT_NODE &&
+        Array.from(source.node.querySelectorAll('img')).some(function(img) { return !img.complete; });
       return {
         node: source.node,
         start: vertical ? -rect.right : rect.top,
-        extent: vertical ? rect.width : rect.height,
+        extent: unloaded ? Infinity : vertical ? rect.width : rect.height,
         evenText: source.node.nodeType === Node.TEXT_NODE ||
           !source.node.querySelector('img, svg, video, table')
       };
@@ -1166,7 +1169,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     };
   },
   // 按估算放行的屏（fitAssumed）第一次上屏时核实。返回 false = 估错了：屏表已经全部按实测
-  // 重切，调用方按字符偏移重新找屏。
+  // 重切，调用方按原来的目标重新找屏（旧下标与旧屏的起点都不再等于目标）。
   confirmScreenFits: function(index, content) {
     var screen = this.screens[index];
     if (!screen || !screen.fitAssumed) return true;
@@ -2825,19 +2828,38 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     R.wrapBlockImage(element);
   },
   renderInitialScreen: function() {
-    var index = -1;
-    if (this.initialFragment) {
-      index = this.screenIndexForFragment(this.initialFragment);
-    }
-    // BUG-2576：fragment 在屏表里查无（id 落在收不进 screen.ids 的元素上）时不再
-    // 硬落第 0 屏，退回进度锚；进度走 restore 口径（>= 0.99 = 章末）。
-    if (index < 0 && this.initialProgress > 0) {
-      index = this.screenIndexForRestoreProgress(this.initialProgress);
-    }
-    if (index < 0) index = 0;
-    this.renderScreen(index, !!this.initialFragment || index !== 0 || this.revealSpeed <= 0 || this.initialProgress > 0);
+    var locate = () => {
+      var index = -1;
+      if (this.initialFragment) {
+        index = this.screenIndexForFragment(this.initialFragment);
+      }
+      // BUG-2576：fragment 在屏表里查无（id 落在收不进 screen.ids 的元素上）时不再
+      // 硬落第 0 屏，退回进度锚；进度走 restore 口径（>= 0.99 = 章末）。
+      if (index < 0 && this.initialProgress > 0) {
+        index = this.screenIndexForRestoreProgress(this.initialProgress);
+      }
+      return Math.max(0, index);
+    };
+    var index = locate();
+    this.renderScreen(index, !!this.initialFragment || index !== 0 || this.revealSpeed <= 0 || this.initialProgress > 0, locate);
   },
-  renderScreen: function(index, fullyRevealed) {
+  // 屏表里与 slice 的原文区间相交的第一屏（last = true 时最后一屏）；查无返回 -1。
+  screenIndexForSlice: function(slice, last) {
+    var startRaw = this.screenStartRawCount(slice);
+    var endRaw = this.screenEndRawCount(slice);
+    var found = -1;
+    for (var i = 0; i < this.screens.length; i++) {
+      var screen = this.screens[i];
+      if (this.screenEndRawCount(screen) <= startRaw || this.screenStartRawCount(screen) >= endRaw) continue;
+      found = i;
+      if (!last) break;
+    }
+    return found;
+  },
+  // locate：在当前屏表里重新算出目标屏的函数。显示时才发现这一屏估错、屏表已重切的话，
+  // 按它重新定位；不给就落在原来那一屏正文的开头。凡是冲着某个位置来的（恢复、章末、
+  // 搜索、跟读）都要给，否则会停在那一段的第一屏而不是目标所在的那一屏。
+  renderScreen: function(index, fullyRevealed, locate) {
     if (!this.screens.length) return;
     var safeIndex = Math.min(Math.max(0, index), this.screens.length - 1);
     // renderScreen 会替换 DOM（同屏重建也一样），先清理仍引用旧节点的选区。
@@ -2862,8 +2884,9 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     content.appendChild(shown.render());
     this.screen.appendChild(content);
     if (!this.confirmScreenFits(safeIndex, content)) {
-      var confirmed = this.screenIndexForCharOffset(this.screenStartCharCount(shown));
-      this.renderScreen(confirmed < 0 ? safeIndex : confirmed, fullyRevealed);
+      var confirmed = locate ? locate() : -1;
+      if (confirmed < 0) confirmed = this.screenIndexForSlice(shown, false);
+      this.renderScreen(confirmed < 0 ? safeIndex : confirmed, fullyRevealed, locate);
       return;
     }
     this.prewrapScreenSentenceAudioCues();
@@ -3204,7 +3227,8 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
       return "scrolled";
     }
     if (this.currentScreenIndex <= 0) return "limit";
-    this.renderScreen(this.currentScreenIndex - 1, true);
+    var previous = this.screens[this.currentScreenIndex - 1];
+    this.renderScreen(this.currentScreenIndex - 1, true, () => this.screenIndexForSlice(previous, true));
     return "scrolled";
   },
   calculateProgress: function() {
@@ -3238,7 +3262,8 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
   },
   restoreProgress: async function(progress) {
     await this.ensureReady();
-    this.renderScreen(this.screenIndexForRestoreProgress(progress), true);
+    var locate = () => this.screenIndexForRestoreProgress(progress);
+    this.renderScreen(locate(), true, locate);
     this.notifyRestoreComplete();
   },
   screenIndexForFragment: function(fragment) {
@@ -3251,12 +3276,13 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
   },
   jumpToFragment: async function(fragment) {
     await this.ensureReady();
-    var index = this.screenIndexForFragment(fragment);
+    var locate = () => this.screenIndexForFragment(fragment);
+    var index = locate();
     if (index < 0) {
       this.notifyRestoreComplete();
       return false;
     }
-    this.renderScreen(index, true);
+    this.renderScreen(index, true, locate);
     this.notifyRestoreComplete();
     return true;
   },
@@ -3550,7 +3576,8 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     this.activeCueId = activeCueId && this.sentenceAudioCueMap.has(activeCueId) ? activeCueId : null;
     if (shouldRebuildScreens) {
       this.buildScreens();
-      this.renderScreen(this.screenIndexForProgress(progress), true);
+      var locate = () => this.screenIndexForProgress(progress);
+      this.renderScreen(locate(), true, locate);
       return;
     }
     this.buildNodeOffsets();
@@ -3569,7 +3596,8 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
       this.refreshSentenceAudioCuePresentation();
       return null;
     }
-    var targetIndex = this.screenIndexForSentenceAudioCue(cueObject);
+    var locate = () => this.screenIndexForSentenceAudioCue(cueObject);
+    var targetIndex = locate();
     if (targetIndex < 0) {
       this.refreshSentenceAudioCuePresentation();
       return null;
@@ -3582,7 +3610,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
         this.refreshSentenceAudioCuePresentation();
         return null;
       }
-      this.renderScreen(targetIndex, true);
+      this.renderScreen(targetIndex, true, locate);
       this.refreshSentenceAudioCuePresentation();
       return this.calculateProgress();
     }
@@ -3722,9 +3750,11 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
       }
       if (rebuildBaseScreens) anchor = this.screenStartCharCount(before);
     }
-    var index = this.screenIndexForCharOffset(anchor === undefined ? -1 : anchor);
-    if (index < 0) index = this.screenIndexForProgress(progress);
-    this.renderScreen(index, true);
+    var locate = () => {
+      var index = this.screenIndexForCharOffset(anchor === undefined ? -1 : anchor);
+      return index < 0 ? this.screenIndexForProgress(progress) : index;
+    };
+    this.renderScreen(locate(), true, locate);
   },
   // BUG-2261：样式实时下发的两阶段重锚入口（与分页/连续 shell 同名同契约：begin 同步
   // 换 CSS + 采锚、返回字符偏移或 -1；commit 在 Dart postFrame settle 后落位）。VN 曾整体
@@ -3956,7 +3986,8 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     var stream = this.contentStream;
     if (!stream || typeof stream.sourcePositionForNode !== 'function') return null;
     var position = stream.sourcePositionForNode(node);
-    var index = this.screenIndexForCharOffset(position ? position.startChar : -1);
+    var locate = () => this.screenIndexForCharOffset(position ? position.startChar : -1);
+    var index = locate();
     if (index < 0) return null;
     var markActive = (function() {
       // 当前屏是克隆出来的，class 每次 renderScreen 都会重建——所以只能在
@@ -3978,7 +4009,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     if (index !== this.currentScreenIndex) {
       // reveal=false 是「别打断用户当前阅读位置」的显式请求，不许翻屏。
       if (!reveal) return null;
-      this.renderScreen(index, true);
+      this.renderScreen(index, true, locate);
       markActive();
       return this.calculateProgress();
     }
@@ -4039,10 +4070,11 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
       ? stream.countChars.bind(stream)
       : function(t) { return String(t || '').length; };
     var charOffset = seg.entry.startChar + countChars(prefix);
-    var index = this.screenIndexForCharOffset(charOffset);
+    var locate = () => this.screenIndexForCharOffset(charOffset);
+    var index = locate();
     if (index < 0) return null;
     if (index !== this.currentScreenIndex) {
-      this.renderScreen(index, true);
+      this.renderScreen(index, true, locate);
     } else if (!this.revealComplete) {
       // 停在当前屏时也得先把这一屏渲完，否则命中词还没被打字机揭开，屏内
       // 文本节点里根本没有它 → 高亮建不出来。
@@ -4126,13 +4158,13 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     // 两段式查找只有 screenIndexForCharOffset 一份（此处曾是逐字重复的第二份，
     // 且已经和 helper 分叉）。恢复独有的进度兜底留在这里：helper 查无 = -1 时，
     // 恢复必须落到某一屏，不能像跟随 / 搜索那样什么都不做。
-    var index = this.screenIndexForCharOffset(target);
-    if (index < 0) {
-      index = this.screenIndexForProgress(this.totalChapterChars
-        ? target / this.totalChapterChars
-        : 0);
-    }
-    this.renderScreen(index, true);
+    var locate = () => {
+      var index = this.screenIndexForCharOffset(target);
+      return index < 0
+        ? this.screenIndexForProgress(this.totalChapterChars ? target / this.totalChapterChars : 0)
+        : index;
+    };
+    this.renderScreen(locate(), true, locate);
     this.notifyRestoreComplete();
   }
 });

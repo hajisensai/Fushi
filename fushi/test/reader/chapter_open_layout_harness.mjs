@@ -79,6 +79,29 @@ try {
       ok(refit.differed && refit.long >= 0, 'the poisoned estimate did not merge the long paragraph (test is vacuous)');
       ok(refit.corrected && refit.fits && refit.left === 0,
         `a wrong estimate survived being displayed: ${JSON.stringify(refit)}`);
+      // 估错的屏表里两个长段各占一屏：跳转后必须停在实测屏表里目标所在的那一屏。
+      const landed = await driver.evalHere(`(async () => { const r = window.fushiReader;
+        const exact = r.screens;
+        const start = (s) => r.screenStartCharCount(s), raw = (s) => r.screenStartRawCount(s);
+        const last = exact.length - 1;
+        const short = exact.findIndex((s, i) => i > 160 && r.screenEndRawCount(s) - raw(s) < 10);
+        const poison = () => {
+          r.sourceFitBasis = { blocks: [{}], spans: [{ startRaw: 0, endRaw: 1e9, extent: 0.01, evenText: false }],
+            inlineSize: 1000, type: r.typeSizeOf(document.body) };
+          r.refitScreens(); return r.screens.length < exact.length; };
+        const out = { vacuous: [], short };
+        const at = async (name, want, go) => { if (!poison()) out.vacuous.push(name); await go();
+          out[name] = [r.currentScreenIndex, want]; };
+        await at('chapterEnd', last, () => r.restoreProgress(0.99));
+        await at('charOffset', last - 1, () => r.restoreToCharOffset(start(exact[last - 1]) + 3));
+        await at('back', short - 1, () => { r.currentScreenIndex = r.screens.findIndex((s) => raw(s) === raw(exact[short]));
+          r.paginate('backward'); });
+        return out; })()`);
+      ok(landed.short > 160 && landed.vacuous.length === 0, `the jump cases are vacuous: ${JSON.stringify(landed)}`);
+      for (const name of ['chapterEnd', 'charOffset', 'back']) {
+        ok(landed[name][0] === landed[name][1],
+          `${name}: a wrong estimate moved the landing screen to ${landed[name][0]}, expected ${landed[name][1]}`);
+      }
     }
     const stale = await open(page, page.bootResized);
     ok(stale.restored === true, 'the engine never reported onRestoreComplete after a resize');

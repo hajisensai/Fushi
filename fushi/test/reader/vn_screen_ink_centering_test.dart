@@ -37,7 +37,7 @@ void main() {
     () {
       final String render = methodBody(
         shell,
-        'renderScreen: function(index, fullyRevealed)',
+        'renderScreen: function(index, fullyRevealed, locate)',
         lexicon: SourceLexicon.js,
       );
       final int append = render.indexOf('this.screen.appendChild(content);');

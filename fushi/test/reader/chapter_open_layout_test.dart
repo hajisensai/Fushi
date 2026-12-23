@@ -25,7 +25,8 @@ import '../helpers/reader_engine_js_fixture.dart';
 ///    一个字都不变；
 ///  * 窗口在下发之后变过：引擎按 config 的几何改写，不停在 `<head>` 里的旧值；
 ///  * 图片上限不写在根元素上，但图片读得到；
-///  * VN 免实测放行的屏一旦估错，显示时按实测重切，结果与全程实测一致。
+///  * VN 免实测放行的屏一旦估错，显示时按实测重切，结果与全程实测一致；冲着某个位置来的跳转
+///    （章末、字符偏移、往前翻）仍落在目标所在的那一屏，不停在那一段的开头。
 void main() {
   const ReaderLayoutGeometry geometry = ReaderLayoutGeometry(
     chromeTopInset: 10,
@@ -50,12 +51,14 @@ void main() {
   final String image =
       'data:image/svg+xml,'
       '${Uri.encodeComponent('<svg xmlns="http://www.w3.org/2000/svg" width="700" height="900"/>')}';
+  final String longParagraph =
+      '<p>${'何でも薄暗いじめじめした所でニャーニャー泣いていた事だけは記憶している。' * 30}</p>';
   final String chapter =
       '<html><head><title>t</title></head><body>'
       '${<String>[for (int i = 0; i < 160; i++) '<p>　$i<ruby>吾輩<rt>わがはい</rt></ruby>は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。</p>'].join('\n')}'
       '<p><img src="$image"/></p>'
       // 一屏装不下的长段：VN 必须真的量、真的拆。
-      '<p>${'何でも薄暗いじめじめした所でニャーニャー泣いていた事だけは記憶している。' * 30}</p>'
+      '$longParagraph<p>短い。</p>$longParagraph'
       '</body></html>';
 
   Future<Map<String, Object?>> page(
