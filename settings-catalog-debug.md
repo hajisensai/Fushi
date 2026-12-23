@@ -1,6 +1,6 @@
 # Fushi settings reference
 
-> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 1031 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
+> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 1032 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
 
 How to read this:
 
@@ -325,6 +325,7 @@ How to read this:
 | `listening.media_notification` | Show media notification | 显示媒体通知 | Playback | bool |  | `true` | When off, a minimal notification (title and play/pause only) stays during playback so the system doesn't stop audio in the background. |
 | `listening.volume_key_sentence_nav` | Volume key sentence navigation | 音量键句子导航 | Playback | bool |  | `true` | Use the volume keys to jump to the previous or next sentence. · *only on android* |
 | `listening.audiobook_jump_threshold` | Return-to-position jump distance | 返回原位置的跳转距离 | Playback | choice | `15`, `30`, `60`, `120`, `300`, `600`, `900`, `1800` | `120` | Audio jumps at least this far (dragging the progress bar, tapping a sentence, chapter jumps) offer a return-to-position pill |
+| `listening.relisten_normal_speed` | Normal speed when jumping back | 往回跳时用原速重听 | Playback | bool |  | `true` | When playing faster than 1×, jumping back a short way plays at 1× until you reach where you were, then your speed returns |
 | `reading_controls.invert_audiobook_skip_direction` | Invert bottom-bar skip buttons | 反转底栏前进后退按钮 | Playback | bool |  | `false` | Swap the previous and next sentence buttons in the bottom bar. |
 | `listening.image_pause` | Pause on image | 图片暂停 | Playback | number | 0.0 – 60.0 | `0.0` | Auto-pause when an image appears during playback. |
 | `listening.page_split_follow` | Sentences split across pages | 跨页句子 | Playback | choice | `next_sentence`, `page_edge`, `line_advance` | `page_edge` | Applies when Follow audio is on. Decides how the page moves when the current sentence does not fit on it. Advance by lines keeps the page and shifts it by just the lines the sentence needs. |

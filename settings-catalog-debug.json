@@ -13,7 +13,7 @@
   "windows",
   "macos"
  ],
- "count": 1031,
+ "count": 1032,
  "settings": [
   {
    "key": "appearance.language",
@@ -8508,6 +8508,24 @@
     }
    ],
    "default": "120"
+  },
+  {
+   "key": "listening.relisten_normal_speed",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Normal speed when jumping back",
+    "zh-CN": "往回跳时用原速重听"
+   },
+   "path": {
+    "en": "Listening › Playback",
+    "zh-CN": "听书 › 播放"
+   },
+   "description": {
+    "en": "When playing faster than 1×, jumping back a short way plays at 1× until you reach where you were, then your speed returns",
+    "zh-CN": "倍速高于 1× 时，往回跳一小段会先用 1× 播放，听回跳转前的位置后自动恢复倍速"
+   },
+   "default": true
   },
   {
    "key": "reading_controls.invert_audiobook_skip_direction",
