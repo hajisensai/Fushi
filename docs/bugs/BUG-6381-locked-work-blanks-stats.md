@@ -1,0 +1,6 @@
+## BUG-6381 · 有作品上锁时统计中心的合计、阅读速度与会话流变空
+- **报告**：2026-12-23（开发统计页性能时读代码发现，非用户报告）
+- **真实性**：✅ 真 bug，旧代码上测试复现。修前 `fushi/lib/src/media/privacy/media_visibility.dart:252` 的 `visibleStatFacts` 在有作品上锁且未解锁时新建 `StatFacts`，只传了日面 / 小时面 / 书表 / 计数面；`packages/fushi_engine/lib/stats/stat_facts.dart:301` 的其余字段（会话流、活动流、按日合计、阅读域按日合计）是带默认值的可选参数，漏传不报错、静默变空。于是只要有任一作品上锁：统计中心总览的范围图 / 日历 / 所选范围合计 / 阅读速度 / 最近沉浸全空（`statistics_center_page.dart:323`），阅读 / 观看 / 游戏三个统计页的会话列表也空（如 `game_statistics_page.dart:218`）。同一处还漏了另一个方向：制卡按日合计与收藏句计数原样放行，上锁作品的次数照样算在里面；v92 前的小时行分不出作品，也照样放行。
+- **[x] ① 已修复** — `StatFacts` / `StatCounterFacts` 的构造参数全部必填，过滤收成引擎里的 `StatFacts.withoutWorks`：新加一面而过滤处没处理就编不过。会话流、活动流按作品过滤；按日合计由滤过的日面重算（`statDayTotalsOf`，域页签的 `sumStatDaysByKey` 改为复用它，与 Rust 的合计对拍）；制卡合计减去上锁作品的 `mineCount`；收藏句读口多带出处身份与标题来判；上锁作品留有旧日行的那天，同域的旧小时行整天不给。年度总结不再自己另滤会话流，`buildYearWrapped` 直接用事实面里的那份；它的制卡记录与收藏句也按同一口径滤掉上锁作品。
+- **[x] ② 已加自动化测试** — `fushi/test/media/privacy/media_lock_stat_facts_test.dart`：每一面都等于「库里从来没有这几部作品」时读到的那一份、没有上锁 / 已解锁返回原对象、重新上锁与解锁当场生效、复习事实保留、旧小时行、快照未读完时全藏（五条在旧代码上全红）；`packages/fushi_engine/test/stats/stat_facts_parity_test.dart` 补 Dart 合计与 Rust 合计逐条相同。
+- **备注**：per-book 制卡计数出现之前的制卡、以及同步塌缩掉身份的行，归不到作品，仍留在制卡合计里。首页、桌面小组件、伴屏摘要与控制通道的统计读口没有经过 `visibleStatFacts`，总量仍含上锁作品，不在本条范围。未在真机上复测。

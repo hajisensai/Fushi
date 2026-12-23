@@ -26,6 +26,22 @@ final class StatDayTotal {
   final int ms;
 }
 
+/// 日面事实按 dateKey 的合计（dateKey 首次出现的顺序），与 `stats.rs` 的 `day_totals`
+/// 同一口径（`stat_facts_parity_test` 对拍）。只给**已经派生好的**日面切片用（上锁过滤
+/// 后的日面、域页签的切片）；整份事实面的合计随加载在后台 isolate 里算好。
+List<StatDayTotal> statDayTotalsOf(Iterable<StatFact> daily) {
+  final Map<String, ({int chars, int ms})> byDay =
+      <String, ({int chars, int ms})>{};
+  for (final StatFact f in daily) {
+    final ({int chars, int ms}) sum = byDay[f.dateKey] ?? (chars: 0, ms: 0);
+    byDay[f.dateKey] = (chars: sum.chars + f.chars, ms: sum.ms + f.ms);
+  }
+  return <StatDayTotal>[
+    for (final MapEntry<String, ({int chars, int ms})> e in byDay.entries)
+      StatDayTotal(dateKey: e.key, chars: e.value.chars, ms: e.value.ms),
+  ];
+}
+
 /// SRS 复习时长的 (统计日, 本地小时) 格子（srs.db 的 `review_grid` 读出的四列；
 /// [day] 是自 1970-01-01 的天数，Rust 侧转成统计日 key）。
 final class StatReviewGrid {

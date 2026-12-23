@@ -143,6 +143,13 @@ void main() {
         }),
         <String, Object?>{'a': got['dayTotals'], 'b': got['bookDayTotals']},
       );
+      // 切片用的 Dart 合计（上锁过滤 / 域页签）与 Rust 随加载算好的逐条相同。
+      List<Object?> totals(Iterable<StatFact> daily) => <Object?>[
+        for (final StatDayTotal t in statDayTotalsOf(daily))
+          <Object?>[t.dateKey, t.chars, t.ms],
+      ];
+      expect(totals(facts.daily), got['dayTotals']);
+      expect(totals(facts.dailyBooks), got['bookDayTotals']);
       // 段 / 复习两面共用同一条事实对象（与迁移前同形）。
       final Set<StatFact> daily = facts.daily.toSet();
       expect(

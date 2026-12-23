@@ -9,7 +9,6 @@ import 'package:fushi_engine/srs/srs_stats.dart';
 import 'package:fushi_engine/srs/srs_stats_loader.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
-import 'package:fushi_engine/stats/study_sessions.dart';
 import 'package:fushi_engine/stats/year_wrapped.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsStoreOpenBlocked;
 import 'package:url_launcher/url_launcher.dart' show LaunchMode, launchUrl;
@@ -75,15 +74,27 @@ Future<String> _buildFragment(int year, WidgetRef ref) async {
   final MediaPrivacySnapshot privacy = await MediaPrivacySnapshot.load(db);
   final Map<String, Object?> payload = buildYearWrapped(
     facts: visibility.visibleStatFacts(raw),
-    sessions: <StudySession>[
-      for (final StudySession s in raw.sessions)
-        if (!visibility.hidesWork(key: s.mediaKey, title: s.title)) s,
-    ],
     year: year,
     resetHour: calendar.dayResetHour,
     isPrivate: privacy.isActivityMediaPrivate,
-    mined: await db.getAllMinedSentences(),
-    favoriteSentences: await db.getAllFavoriteSentenceRows(),
+    mined: <MinedSentenceRow>[
+      for (final MinedSentenceRow m in await db.getAllMinedSentences())
+        if (!visibility.hidesFavorite(
+          source: m.source,
+          bookKey: m.bookKey,
+          title: m.documentTitle ?? '',
+        ))
+          m,
+    ],
+    favoriteSentences: <FavoriteSentenceRow>[
+      for (final FavoriteSentenceRow s in await db.getAllFavoriteSentenceRows())
+        if (!visibility.hidesFavorite(
+          source: s.source,
+          bookKey: s.bookKey,
+          title: s.bookTitle,
+        ))
+          s,
+    ],
     profileName: await appModel.activeProfileName() ?? '',
     reviews: srsOn ? await _yearReviews(year, ref) : null,
     leaderboard: await _leaderboardIdentity(ref),

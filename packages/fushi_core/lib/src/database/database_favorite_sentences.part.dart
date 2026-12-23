@@ -2,11 +2,14 @@
 // `FavoriteSentenceRepository`；本文件只放表读写原语与 v166 迁移。
 part of 'database.dart';
 
-/// 统计计数面只用到的三列（不读句子正文）：来源、收藏日、收藏时刻。
+/// 统计计数面只用到的几列（不读句子正文）：来源、收藏日、收藏时刻，以及判上锁要的
+/// 出处身份与标题快照。
 typedef FavoriteSentenceStatRow = ({
   String source,
   String? dateKey,
   DateTime createdAt,
+  String? bookKey,
+  String bookTitle,
 });
 
 /// 只用来判上锁、按天计数的四列（不读句子正文）：首页「收藏句子」小组件在有作品
@@ -71,7 +74,7 @@ mixin _FushiDbFavoriteSentences on _$FushiDatabase, _FushiDbInfra {
   Future<List<FavoriteSentenceRow>> getAllFavoriteSentenceRows() =>
       (select(favoriteSentences)..orderBy(_newestFirst)).get();
 
-  /// 统计计数面：每条收藏句只取来源 / 收藏日 / 收藏时刻三列。
+  /// 统计计数面：每条收藏句只取 [FavoriteSentenceStatRow] 那几列。
   Future<List<FavoriteSentenceStatRow>> getFavoriteSentenceStatRows() async {
     final $FavoriteSentencesTable t = favoriteSentences;
     final List<TypedResult> rows =
@@ -79,6 +82,8 @@ mixin _FushiDbFavoriteSentences on _$FushiDatabase, _FushiDbInfra {
               t.source,
               t.dateKey,
               t.createdAtUs,
+              t.bookKey,
+              t.bookTitle,
             ]))
             .get();
     return <FavoriteSentenceStatRow>[
@@ -89,6 +94,8 @@ mixin _FushiDbFavoriteSentences on _$FushiDatabase, _FushiDbInfra {
           createdAt: DateTime.fromMicrosecondsSinceEpoch(
             r.read(t.createdAtUs)!,
           ),
+          bookKey: r.read(t.bookKey),
+          bookTitle: r.read(t.bookTitle)!,
         ),
     ];
   }

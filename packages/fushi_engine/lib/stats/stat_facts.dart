@@ -96,6 +96,10 @@ final class StatReviewSource {
   final int dayResetHour;
 }
 
+/// 一行统计是否属于要藏起来的作品：[key] 是来源身份，为空时按 [title] 回退。两样都
+/// 没有 = 归不到任何作品，只有「全部先藏」的口径才答 true。
+typedef StatHidesWork = bool Function({String? key, String title});
+
 /// 「查词 / 制卡 / 收藏词 / 收藏句」四类计数事实（学习事实面之外的**计数面**）。
 ///
 /// 与 [StatFact] 严格分列：这四类行没有时长 / 字数 / 页数，粒度是
@@ -107,14 +111,20 @@ final class StatReviewSource {
 /// 是跨域视图，数字必须恰好等于两个域 tab 之和，各页各查一遍就会在口径漂移时
 /// 静默对不上（此前总览干脆没有这四个数字，域 tab 各查各的）。
 class StatCounterFacts {
+  /// 每一面都必填，理由同 [StatFacts.new]。
   const StatCounterFacts({
-    this.mining = const <MiningStatisticRow>[],
-    this.lookupCounters = const <LookupMiningCounterRow>[],
-    this.favoriteWords = const <FavoriteWordRow>[],
-    this.favoriteSentences = const <FavoriteSentenceStatRow>[],
+    required this.mining,
+    required this.lookupCounters,
+    required this.favoriteWords,
+    required this.favoriteSentences,
   });
 
-  static const StatCounterFacts empty = StatCounterFacts();
+  static const StatCounterFacts empty = StatCounterFacts(
+    mining: <MiningStatisticRow>[],
+    lookupCounters: <LookupMiningCounterRow>[],
+    favoriteWords: <FavoriteWordRow>[],
+    favoriteSentences: <FavoriteSentenceStatRow>[],
+  );
 
   /// 制卡的按日全局计数（`mining_statistics`，已按 (sourceType, dateKey) 聚合）。
   final List<MiningStatisticRow> mining;
@@ -127,9 +137,48 @@ class StatCounterFacts {
   /// 收藏词（`favorite_words`，每行一条 = 计 1）。
   final List<FavoriteWordRow> favoriteWords;
 
-  /// 收藏句（`favorite_sentences` 表，每条一行 = 计 1；只取来源 / 收藏日 / 收藏时刻
-  /// 三列，不读正文）。
+  /// 收藏句（`favorite_sentences` 表，每条一行 = 计 1；只取来源 / 收藏日 / 收藏时刻 /
+  /// 出处身份与标题，不读正文）。
   final List<FavoriteSentenceStatRow> favoriteSentences;
+
+  /// 去掉 [hidesWork] 选中的作品（收藏句按 [hidesFavorite]）的计数。
+  ///
+  /// [mining] 是不分作品的按日合计，靠同一事务并行写的 per-book `mineCount` 把被藏作品
+  /// 那一份减掉。归不到作品的行也要藏时（见 [StatHidesWork]）整面清空。
+  StatCounterFacts withoutWorks({
+    required StatHidesWork hidesWork,
+    required bool Function(FavoriteSentenceStatRow row) hidesFavorite,
+  }) {
+    final List<LookupMiningCounterRow> visibleCounters =
+        <LookupMiningCounterRow>[];
+    final Map<(String, String), int> hiddenMines = <(String, String), int>{};
+    for (final LookupMiningCounterRow c in lookupCounters) {
+      if (!hidesWork(key: c.bookKey, title: c.title)) {
+        visibleCounters.add(c);
+        continue;
+      }
+      final (String, String) bucket = (c.sourceType, c.dateKey);
+      hiddenMines[bucket] = (hiddenMines[bucket] ?? 0) + c.mineCount;
+    }
+    return StatCounterFacts(
+      mining: <MiningStatisticRow>[
+        if (!hidesWork(key: null, title: ''))
+          for (final MiningStatisticRow m in mining)
+            if (m.count - (hiddenMines[(m.sourceType, m.dateKey)] ?? 0)
+                case final int count when count > 0)
+              count == m.count ? m : m.copyWith(count: count),
+      ],
+      lookupCounters: visibleCounters,
+      favoriteWords: <FavoriteWordRow>[
+        for (final FavoriteWordRow w in favoriteWords)
+          if (!hidesWork(key: w.bookKey, title: w.title)) w,
+      ],
+      favoriteSentences: <FavoriteSentenceStatRow>[
+        for (final FavoriteSentenceStatRow s in favoriteSentences)
+          if (!hidesFavorite(s)) s,
+      ],
+    );
+  }
 
   /// 按统计来源过滤 per-book 计数行（[source] 为 null = 跨域全取）。
   List<LookupMiningCounterRow> lookupCountersFor(StatSourceKind? source) =>
@@ -298,22 +347,30 @@ bool statFactBelongsToBook(
 }
 
 class StatFacts {
+  /// 每一面都必填：新加一面时，[withoutWorks]（上锁过滤）与共享缓存的只读封装不处理它
+  /// 就编不过。曾经是带默认值的可选参数，过滤处漏传的几面静默变空（BUG-6381）。
   const StatFacts({
     required this.daily,
     required this.hourly,
     required this.epubRows,
-    this.sessions = const <StudySession>[],
-    this.activityRows = const <ActivityEventRow>[],
-    this.dayTotals = const <StatDayTotal>[],
-    this.bookDayTotals = const <StatDayTotal>[],
-    this.counters = StatCounterFacts.empty,
-    this.derivedOnIsolate,
+    required this.sessions,
+    required this.activityRows,
+    required this.dayTotals,
+    required this.bookDayTotals,
+    required this.counters,
+    required this.derivedOnIsolate,
   });
 
   static const StatFacts empty = StatFacts(
     daily: <StatFact>[],
     hourly: <StatFact>[],
     epubRows: <EpubBookMeta>[],
+    sessions: <StudySession>[],
+    activityRows: <ActivityEventRow>[],
+    dayTotals: <StatDayTotal>[],
+    bookDayTotals: <StatDayTotal>[],
+    counters: StatCounterFacts.empty,
+    derivedOnIsolate: null,
   );
 
   /// 查词 / 制卡 / 收藏计数面（只在 `loadStatFacts(includeCounters: true)` 时装载，
@@ -362,6 +419,60 @@ class StatFacts {
       );
   Iterable<StatFact> get dailyVideos => daily.where((StatFact f) => f.isVideo);
   Iterable<StatFact> get dailyGames => daily.where((StatFact f) => f.isGame);
+
+  /// 去掉 [hidesWork] 选中的作品之后的事实面：逐行的面按行滤，按日合计由滤过的日面重算，
+  /// 结果等于「库里从来没有这些作品」时读到的那一份。复习事实不属于任何作品，恒保留。
+  ///
+  /// v92 前的小时行没有作品身份，分不出哪一部分属于被藏的作品：被藏作品在某天留有旧日行
+  /// 时，那天同域的旧小时行整天不给（宁可多藏）。
+  StatFacts withoutWorks({
+    required StatHidesWork hidesWork,
+    required bool Function(FavoriteSentenceStatRow row) hidesFavorite,
+  }) {
+    bool hidden(StatFact f) =>
+        !f.isReview && hidesWork(key: f.mediaKey, title: f.title);
+    final List<StatFact> visibleDaily = <StatFact>[];
+    final Set<(String, String)> hiddenLegacyDays = <(String, String)>{};
+    for (final StatFact f in daily) {
+      if (!hidden(f)) {
+        visibleDaily.add(f);
+      } else if (f.hour < 0) {
+        hiddenLegacyDays.add((f.mediaKind, f.dateKey));
+      }
+    }
+    bool mixesHiddenLegacy(StatFact f) =>
+        f.mediaKey.isEmpty &&
+        f.title.isEmpty &&
+        hiddenLegacyDays.contains((f.mediaKind, f.dateKey));
+    return StatFacts(
+      daily: visibleDaily,
+      hourly: <StatFact>[
+        for (final StatFact f in hourly)
+          if (!hidden(f) && !mixesHiddenLegacy(f)) f,
+      ],
+      epubRows: <EpubBookMeta>[
+        for (final EpubBookMeta r in epubRows)
+          if (!hidesWork(key: r.bookKey, title: r.title)) r,
+      ],
+      sessions: <StudySession>[
+        for (final StudySession s in sessions)
+          if (!hidesWork(key: s.mediaKey, title: s.title)) s,
+      ],
+      activityRows: <ActivityEventRow>[
+        for (final ActivityEventRow r in activityRows)
+          if (!hidesWork(key: r.mediaKey, title: r.title)) r,
+      ],
+      dayTotals: statDayTotalsOf(visibleDaily),
+      bookDayTotals: statDayTotalsOf(
+        visibleDaily.where((StatFact f) => f.isBook),
+      ),
+      counters: counters.withoutWorks(
+        hidesWork: hidesWork,
+        hidesFavorite: hidesFavorite,
+      ),
+      derivedOnIsolate: derivedOnIsolate,
+    );
+  }
 }
 
 /// 从 DB 加载统一事实面（**唯一**读取入口；阅读 / 视频 / 游戏统计页与首页都走它）。
@@ -931,7 +1042,10 @@ Future<StatFacts> _loadStatFactsHere(
           ],
         ).then(
           (List<List<LookupMiningCounterRow>> parts) => StatCounterFacts(
+            mining: const <MiningStatisticRow>[],
             lookupCounters: <LookupMiningCounterRow>[...parts[0], ...parts[1]],
+            favoriteWords: const <FavoriteWordRow>[],
+            favoriteSentences: const <FavoriteSentenceStatRow>[],
           ),
         );
   await Future.wait<Object?>(<Future<Object?>>[
@@ -1079,7 +1193,7 @@ Future<StatReviewGrid> _loadStatReviewGrid(
   );
 }
 
-/// 计数面的四个全表读（与主事实面同一批并发）。收藏句只取三列（v166 起是表；
+/// 计数面的四个全表读（与主事实面同一批并发）。收藏句不读正文（v166 起是表；
 /// 之前是偏好里的整段 JSON，每次在主 isolate 解码，大库 27.6 ms）。
 ///
 /// 查词两处来源相加（v178，拍板台 4KOWK3c2mn）：按天计数表 + [profile] 的段内查词

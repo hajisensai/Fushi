@@ -23,6 +23,8 @@ library;
 import 'package:drift/drift.dart'
     show ResultSetImplementation, TableUpdateQuery;
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:fushi_audio/fushi_audio_core.dart'
+    show kFavoriteSentenceSourceWeb;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_repository.dart'
     show TrackingMediaType;
@@ -242,52 +244,29 @@ final class MediaVisibility {
     return work.members.any((VideoBookRow m) => hidesVideo(m.bookUid));
   }
 
-  /// 统计事实（日面 / 小时面）是否属于上锁作品。复习事实不属于任何作品。
-  bool hidesStatFact(StatFact fact) =>
-      !fact.isReview && hidesWork(key: fact.mediaKey, title: fact.title);
+  /// 收藏句 / 收藏词 / 制卡行的来源作品是否上锁。网页收藏的 [bookKey] 是网址，不是
+  /// 作品身份，按 [title] 判。
+  bool hidesFavorite({
+    required String source,
+    String? bookKey,
+    String title = '',
+  }) => hidesWork(
+    key: source == kFavoriteSentenceSourceWeb ? null : bookKey,
+    title: title,
+  );
 
-  /// 统计事实面去掉上锁作品的全部行（日面 / 小时面 / 书表 / 按书计数 /
-  /// 收藏词），统计页、首页、活动时间线、伴屏都只吃这一份。没有要藏的时
-  /// 原样返回。总量随之不含上锁作品——解锁前它们在这台设备上就像不存在。
-  StatFacts visibleStatFacts(StatFacts facts) {
-    if (!hidesAnything) return facts;
-    final StatCounterFacts counters = facts.counters;
-    return StatFacts(
-      daily: <StatFact>[
-        for (final StatFact f in facts.daily)
-          if (!hidesStatFact(f)) f,
-      ],
-      hourly: <StatFact>[
-        for (final StatFact f in facts.hourly)
-          if (!hidesStatFact(f)) f,
-      ],
-      epubRows: <EpubBookMeta>[
-        for (final EpubBookMeta r in facts.epubRows)
-          if (!hidesBook(r.bookKey)) r,
-      ],
-      counters: StatCounterFacts(
-        mining: counters.mining,
-        lookupCounters: <LookupMiningCounterRow>[
-          for (final LookupMiningCounterRow c in counters.lookupCounters)
-            if (!hidesWork(key: c.bookKey, title: c.title)) c,
-        ],
-        favoriteWords: <FavoriteWordRow>[
-          for (final FavoriteWordRow w in counters.favoriteWords)
-            if (!hidesWork(key: w.bookKey, title: w.title)) w,
-        ],
-        favoriteSentences: counters.favoriteSentences,
-      ),
-    );
-  }
-
-  /// 活动流行（legacy `activity_events` / 合成行）去掉上锁作品的。
-  List<ActivityEventRow> visibleActivityRows(List<ActivityEventRow> rows) =>
-      !hidesAnything
-      ? rows
-      : <ActivityEventRow>[
-          for (final ActivityEventRow r in rows)
-            if (!hidesWork(key: r.mediaKey, title: r.title)) r,
-        ];
+  /// 统计事实面去掉上锁作品（[StatFacts.withoutWorks]，每一面与合计都不含它们）。
+  /// 没有要藏的时原样返回。总量随之不含上锁作品——解锁前它们在这台设备上就像不存在。
+  StatFacts visibleStatFacts(StatFacts facts) => !hidesAnything
+      ? facts
+      : facts.withoutWorks(
+          hidesWork: hidesWork,
+          hidesFavorite: (FavoriteSentenceStatRow s) => hidesFavorite(
+            source: s.source,
+            bookKey: s.bookKey,
+            title: s.bookTitle,
+          ),
+        );
 
   /// 现读一份口径（没有 BuildContext 的异步 loader 用）：已解锁 = [all]。
   static Future<MediaVisibility> load(FushiDatabase db) async {

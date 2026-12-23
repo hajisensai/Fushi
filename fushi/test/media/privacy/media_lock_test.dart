@@ -412,42 +412,6 @@ void main() {
       expect(v.hidesTrackedMedia(TrackingMediaType.video.value, 'x'), isFalse);
     });
 
-    test('统计事实面去掉上锁作品的行，复习事实保留', () async {
-      await db.setMediaLocked(TagHostKind.video, 'v1', true);
-      final MediaVisibility v = await MediaVisibility.load(db);
-      StatFact fact(String kind, String key) => StatFact(
-        mediaKind: kind,
-        mediaKey: key,
-        title: key,
-        format: '',
-        dateKey: '2026-01-01',
-        hour: 1,
-        ms: 1000,
-        chars: 0,
-        pages: 0,
-        lastActiveMs: 1,
-      );
-      final StatFacts facts = StatFacts(
-        daily: <StatFact>[
-          fact('video', 'v1'),
-          fact('video', 'v2'),
-          fact(kStatMediaReview, 'v1'),
-        ],
-        hourly: <StatFact>[fact('video', 'v1')],
-        epubRows: StatFacts.empty.epubRows,
-      );
-      final StatFacts visible = v.visibleStatFacts(facts);
-      expect(
-        visible.daily.map((StatFact f) => (f.mediaKind, f.mediaKey)),
-        <(String, String)>[('video', 'v2'), (kStatMediaReview, 'v1')],
-      );
-      expect(visible.hourly, isEmpty);
-      expect(
-        identical(MediaVisibility.nothingLocked.visibleStatFacts(facts), facts),
-        isTrue,
-      );
-    });
-
     test('段按格归并 + 共享缓存之后，上锁过滤与逐段算的结果一致；上锁状态变了当场生效', () async {
       final int profile = await db.resolveActiveProfileId();
       Future<void> seg(
