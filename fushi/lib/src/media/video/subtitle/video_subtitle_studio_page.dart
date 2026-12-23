@@ -57,6 +57,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/toast_severity.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 
@@ -1341,66 +1342,68 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
             onExit: _keys.requestFocus,
           ),
           // 图标一行放不下时横着滚，不换行：换行会把表格挤没。
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              spacing: compact ? 0 : 8,
-              children: <Widget>[
-                button(
-                  'set-start',
-                  FushiIcons.firstPage,
-                  t.video_subtitle_studio_line_start_here,
-                  _markStart,
-                ),
-                button(
-                  'set-end',
-                  FushiIcons.lastPage,
-                  t.video_subtitle_studio_line_end_next,
-                  _markEnd,
-                ),
-                if (playable) ...<Widget>[
+          HorizontalDragScrollable(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                spacing: compact ? 0 : 8,
+                children: <Widget>[
                   button(
-                    'play-head',
-                    FushiIcons.fastRewind,
-                    t.video_subtitle_studio_play_head,
-                    () => _playEdge(head: true),
-                    iconOnly: true,
+                    'set-start',
+                    FushiIcons.firstPage,
+                    t.video_subtitle_studio_line_start_here,
+                    _markStart,
                   ),
                   button(
-                    'play-tail',
-                    FushiIcons.fastForward,
-                    t.video_subtitle_studio_play_tail,
-                    () => _playEdge(head: false),
-                    iconOnly: true,
+                    'set-end',
+                    FushiIcons.lastPage,
+                    t.video_subtitle_studio_line_end_next,
+                    _markEnd,
                   ),
+                  if (playable) ...<Widget>[
+                    button(
+                      'play-head',
+                      FushiIcons.fastRewind,
+                      t.video_subtitle_studio_play_head,
+                      () => _playEdge(head: true),
+                      iconOnly: true,
+                    ),
+                    button(
+                      'play-tail',
+                      FushiIcons.fastForward,
+                      t.video_subtitle_studio_play_tail,
+                      () => _playEdge(head: false),
+                      iconOnly: true,
+                    ),
+                  ],
+                  if (restore != null && cue.uneditedCue != null)
+                    button(
+                      'restore',
+                      FushiIcons.undo,
+                      t.video_subtitle_studio_line_restore,
+                      () {
+                        _textField.currentState?.showSource();
+                        unawaited(_run('restore', () => restore(cue)));
+                      },
+                    ),
+                  if (zoomable) ...<Widget>[
+                    button(
+                      'zoom-out',
+                      FushiIcons.zoomOut,
+                      t.video_subtitle_waveform_zoom_out,
+                      _stripZoom.zoomOut,
+                      iconOnly: true,
+                    ),
+                    button(
+                      'zoom-in',
+                      FushiIcons.zoomIn,
+                      t.video_subtitle_waveform_zoom_in,
+                      _stripZoom.zoomIn,
+                      iconOnly: true,
+                    ),
+                  ],
                 ],
-                if (restore != null && cue.uneditedCue != null)
-                  button(
-                    'restore',
-                    FushiIcons.undo,
-                    t.video_subtitle_studio_line_restore,
-                    () {
-                      _textField.currentState?.showSource();
-                      unawaited(_run('restore', () => restore(cue)));
-                    },
-                  ),
-                if (zoomable) ...<Widget>[
-                  button(
-                    'zoom-out',
-                    FushiIcons.zoomOut,
-                    t.video_subtitle_waveform_zoom_out,
-                    _stripZoom.zoomOut,
-                    iconOnly: true,
-                  ),
-                  button(
-                    'zoom-in',
-                    FushiIcons.zoomIn,
-                    t.video_subtitle_waveform_zoom_in,
-                    _stripZoom.zoomIn,
-                    iconOnly: true,
-                  ),
-                ],
-              ],
+              ),
             ),
           ),
         ],
@@ -2343,7 +2346,8 @@ class _CueTextField extends StatefulWidget {
   State<_CueTextField> createState() => _CueTextFieldState();
 }
 
-class _CueTextFieldState extends State<_CueTextField> {
+class _CueTextFieldState extends State<_CueTextField>
+    with StateResourceScope<_CueTextField> {
   late final TextEditingController _text = TextEditingController(
     text: widget.cue.text,
   );
@@ -2352,11 +2356,14 @@ class _CueTextFieldState extends State<_CueTextField> {
   /// 一次，跟它一样就不重复提交；自己提交的结果回来时也不动正在输入的内容。
   late String _saved;
 
+  /// 已经提交、等这一帧过去再交给页面的保存。
+  final List<VoidCallback> _saves = <VoidCallback>[];
+
   @override
   void initState() {
     super.initState();
     _saved = widget.cue.text;
-    widget.focusNode.addListener(_onFocus);
+    listenTo(widget.focusNode, _onFocus);
   }
 
   @override
@@ -2375,8 +2382,10 @@ class _CueTextFieldState extends State<_CueTextField> {
 
   @override
   void dispose() {
-    widget.focusNode.removeListener(_onFocus);
+    releaseResources();
     _commit(widget);
+    // 登记过的微任务到这里就不跑了：用户改过的字不能跟着页面一起丢，剩下的在这里交出去。
+    if (_saves.isNotEmpty) scheduleMicrotask(_flushSaves);
     _text.dispose();
     super.dispose();
   }
@@ -2398,7 +2407,16 @@ class _CueTextFieldState extends State<_CueTextField> {
     if (text.isEmpty || text == _saved.trim()) return;
     _saved = text;
     // 可能在 build / dispose 里（换句、关页面）：保存会通知整页，挪出这一帧。
-    scheduleMicrotask(() => from.onCommit(from.cue, text));
+    _saves.add(() => from.onCommit(from.cue, text));
+    scheduleScopedMicrotask(_flushSaves);
+  }
+
+  void _flushSaves() {
+    final List<VoidCallback> saves = List<VoidCallback>.of(_saves);
+    _saves.clear();
+    for (final VoidCallback save in saves) {
+      save();
+    }
   }
 
   void _submit() {

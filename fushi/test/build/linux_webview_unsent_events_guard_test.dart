@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// BUG-6372 守卫：Linux WebView 的事件声明了就得有人发。
 ///
 /// `WebViewChannelDelegate` 里的事件方法与 Dart 侧的接收分支都齐全、只差原生没有调用点时，
@@ -24,10 +26,7 @@ void main() {
   );
   const String delegate = 'in_app_webview/webview_channel_delegate';
 
-  String code(File file) => file
-      .readAsStringSync()
-      .replaceAll(RegExp(r'/\*.*?\*/', dotAll: true), '')
-      .replaceAll(RegExp(r'//[^\n]*'), '');
+  String code(File file) => maskComments(file.readAsStringSync());
 
   test('every declared webview event has a native call site', () {
     final Set<String> declared =
