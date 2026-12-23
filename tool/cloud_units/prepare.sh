@@ -11,13 +11,16 @@
 #       normal source). Every one is checked like
 #       .github/actions/host-test-libs does. The variables the tests need go
 #       to <checkout>/.codex-test/cloud-units/env, one NAME=VALUE per line.
+#   prepare.sh artifact <checkout> <artifact endpoint> <out.zip>
+#       one artifact of the hosted run, through gh.
 #
 # Flutter (the version in fushi/.fvmrc) must be on PATH or under
 # $FUSHI_CLOUD_FLUTTER (setup.sh puts it there).
 set -euo pipefail
 
-mode=${1:?usage: prepare.sh deps|libs <checkout> [--build]}
-cd "${2:?usage: prepare.sh deps|libs <checkout> [--build]}"
+usage='usage: prepare.sh deps|libs|artifact <checkout> [...]'
+mode=${1:?$usage}
+cd "${2:?$usage}"
 root=$PWD
 export PATH="${FUSHI_CLOUD_FLUTTER:-/opt/fushi-cloud/flutter}/bin:$PATH"
 
@@ -36,6 +39,12 @@ case "$mode" in
   libs)
     platform=linux
     if [ "${3:-}" = --build ]; then
+      # The C++ dictionary engine needs a newer standard library than the
+      # image's default compiler has (host-test-libs installs the same).
+      if ! command -v g++-14 > /dev/null; then
+        apt-get update -qq
+        apt-get install -y -qq ninja-build cmake gcc-14 g++-14 libstdc++-14-dev > /dev/null
+      fi
       # Same settings as host-test-libs: disposable test libraries, no
       # whole-program LTO, one shared build directory.
       export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
@@ -57,8 +66,14 @@ case "$mode" in
     python3 tool/native_crates.py host-test-env "$platform" --root "$root" \
       > .codex-test/cloud-units/env
     ;;
+  artifact)
+    if ! gh api "${3:?$usage}" > "${4:?$usage}"; then
+      echo "could not download $3: the cloud environment has to allow GitHub's artifact hosts (docs/agent/cloud-units.md)" >&2
+      exit 1
+    fi
+    ;;
   *)
-    echo "usage: prepare.sh deps|libs <checkout> [--build]" >&2
+    echo "$usage" >&2
     exit 64
     ;;
 esac

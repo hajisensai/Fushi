@@ -36,7 +36,7 @@ import 'test_flow/cloud_units.dart';
 import 'test_flow/gh.dart';
 import 'test_flow/hosted_units.dart';
 import 'test_flow/merge_permission.dart';
-import 'test_flow/suite_load_stall.dart' show killProcessTree;
+import 'test_flow/step_processes.dart';
 import 'test_flow/unit_status.dart';
 
 const int _notPermitted = 77;
@@ -225,17 +225,6 @@ Future<String> _gh(List<String> args) async {
   return '${r.stdout}';
 }
 
-Future<void> _download(String endpoint, File out) async {
-  out.parent.createSync(recursive: true);
-  final IOSink sink = out.openWrite();
-  final Process p = await Process.start('gh', <String>['api', endpoint]);
-  final Future<String> err = p.stderr.transform(utf8.decoder).join();
-  await p.stdout.pipe(sink);
-  if (await p.exitCode != 0) {
-    throw _Stop('gh api $endpoint: ${(await err).trim()}');
-  }
-}
-
 /// Runs a step with its output going to this process's, and stops on a
 /// non-zero exit.
 Future<void> _step(
@@ -246,14 +235,15 @@ Future<void> _step(
   Map<String, String>? env,
 }) async {
   final Stopwatch t = Stopwatch()..start();
-  final Process p = await Process.start(
-    executable,
-    args,
-    workingDirectory: cwd,
-    environment: env,
-    mode: ProcessStartMode.inheritStdio,
+  final int code = await inStepProcesses(
+    (StepProcesses steps) async => (await steps.start(
+      executable,
+      args,
+      workingDirectory: cwd,
+      environment: env,
+      mode: ProcessStartMode.inheritStdio,
+    )).exitCode,
   );
-  final int code = await p.exitCode;
   stdout.writeln('  [prepare] $what: exit $code, ${t.elapsed.inSeconds} s');
   if (code != 0) throw _Stop('$what failed (exit $code)');
 }
@@ -288,10 +278,8 @@ Future<_Checkout> _checkOut(String root, String ref, String? workdir) async {
       '${Directory(root).parent.path}/fushi-wt/cloud-'
           '${ref.replaceAll(RegExp('[^0-9A-Za-z]'), '-')}';
   if (!Directory(where).existsSync()) {
-    await _step('fetch', 'git', <String>[
-      'fetch',
-      '--quiet',
-      '--depth=1',
+    await _step('fetch', 'bash', <String>[
+      'tool/git_fetch_commit.sh',
       'origin',
       ref,
     ], cwd: root);
@@ -394,23 +382,23 @@ Future<_UnitEnd> _runUnit(
   required int total,
   required String? timings,
   Future<String?> Function()? drop,
-}) async {
+}) => inStepProcesses((StepProcesses steps) async {
   final Stopwatch t = Stopwatch()..start();
-  final Process p = await Process.start(
+  final Process p = await steps.start(
     c.dart,
     cloudUnitCommand(index: index, total: total, timings: timings),
     workingDirectory: c.app,
     environment: c.env,
   );
   // The tool's own verdict and summary; the events are in flutter_test.jsonl.
-  final Future<void> out = p.stdout
+  Future<void> echo(Stream<List<int>> output) => output
       .transform(const Utf8Decoder(allowMalformed: true))
       .transform(const LineSplitter())
       .forEach((String l) => stdout.writeln('    $l'));
-  final Future<void> err = p.stderr
-      .transform(const Utf8Decoder(allowMalformed: true))
-      .transform(const LineSplitter())
-      .forEach((String l) => stdout.writeln('    $l'));
+  final Future<void> echoed = Future.wait(<Future<void>>[
+    echo(p.stdout),
+    echo(p.stderr),
+  ]);
   String? dropped;
   bool asking = false;
   final Timer? watch = drop == null
@@ -423,7 +411,7 @@ Future<_UnitEnd> _runUnit(
             if (why != null && timer.isActive) {
               dropped = why;
               timer.cancel();
-              killProcessTree(p.pid);
+              await steps.end(p);
             }
           } on Exception {
             // An unanswered question is no reason to stop; ask again.
@@ -433,7 +421,7 @@ Future<_UnitEnd> _runUnit(
         });
   final int code = await p.exitCode;
   watch?.cancel();
-  await Future.wait(<Future<void>>[out, err]);
+  await echoed;
   final String took = '${t.elapsed.inMinutes}m${t.elapsed.inSeconds % 60}s';
   if (dropped != null) {
     stdout.writeln('  [unit $index/$total] dropped after $took: $dropped');
@@ -441,7 +429,7 @@ Future<_UnitEnd> _runUnit(
   }
   stdout.writeln('  [unit $index/$total] exit $code in $took');
   return code == 0 ? _UnitEnd.green : _UnitEnd.red;
-}
+});
 
 Future<CloudUnitsResult> _measure(CloudUnitsOptions o) async {
   final String root = _toolRoot();
@@ -564,10 +552,13 @@ Future<CloudUnitsResult> _help(CloudUnitsOptions o) async {
   // Before the checkout: a network that does not let these through should
   // cost seconds, not minutes.
   for (final int id in libs) {
-    await _download(
+    await _step('artifact $id', 'bash', <String>[
+      'tool/cloud_units/prepare.sh',
+      'artifact',
+      root,
       'repos/${o.repo}/actions/artifacts/$id/zip',
-      File('${files.path}/$id.zip'),
-    );
+      '${files.path}/$id.zip',
+    ], cwd: root);
   }
   final String timings = '${files.path}/suite_timings.json';
   await _step(

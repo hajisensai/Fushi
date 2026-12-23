@@ -23,4 +23,8 @@ if [ ! -x "$flutter/bin/dart" ]; then
   echo "no Flutter at $flutter: the environment's setup script did not run" >&2
   bash ../tool/cloud_units/setup.sh
 fi
-exec "$flutter/bin/dart" tool/cloud_units.dart "${args[@]}"
+# This checkout has had no pub get; the seed's packages are the ones the tool
+# itself needs (its own code is found by relative path).
+exec "$flutter/bin/dart" \
+  --packages=/opt/fushi-cloud/seed/.dart_tool/package_config.json \
+  tool/cloud_units.dart "${args[@]}"
