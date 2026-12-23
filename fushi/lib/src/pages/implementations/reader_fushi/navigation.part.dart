@@ -278,8 +278,10 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       // 净化，这里省的是读盘+解码，后者在带插图的章里大一个数量级（见
       // _prefetchAdjacentChapterImages 的实测注释与配额）。方向来自 _beginNavigation 的
       // 采样：倒着读时预热上一章，而不是刚离开的那一章。
-      _prefetchAdjacentChapterImages(
-        _currentChapter + _pageTurn.advanceDirection,
+      unawaited(
+        _prefetchAdjacentChapterImages(
+          _currentChapter + _pageTurn.advanceDirection,
+        ),
       );
       // BUG-2424：积压的翻页意图在收尾的**最后**重放——此刻遮罩已撤、新章可见、
       // `fushiReader` 已就绪，页边界判定是在真实状态上做的（这正是原始「跳两章」

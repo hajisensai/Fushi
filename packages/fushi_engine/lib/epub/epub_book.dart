@@ -109,15 +109,8 @@ class EpubBook {
   /// on first [images] access and cached; the illustration set is immutable for
   /// the lifetime of an opened book. Kept *out* of the constructor so [EpubBook]
   /// stays an immutable value type (all declared fields final) -- derived caches
-  /// like this one and [_imageOnlyChapterMemo] are never constructor inputs.
+  /// like this one are never constructor inputs.
   List<EpubImageRef>? _images;
-
-  /// 按章号记忆化的 [isImageOnlyChapter] 结果。章节文件在一本已打开的书的生命周期
-  /// 内不变，答案恒定；spread 配对（[EpubSpreadMap]）、边缘分析
-  /// （EpubSpreadAnalyzer）、章节服务与预取会对同一章反复提问，未记忆化时每问一次
-  /// 就是一次整章 html_parser 全 DOM 解析（主 isolate）。缓存收在数据拥有者这里，
-  /// 所有调用方（含旧页面级缓存覆盖不到的 spread/analyzer 路径）统一受益。
-  final Map<int, bool> _imageOnlyChapterMemo = <int, bool>{};
 
   /// 每章「实义字符数」提示（[kChapterCharCountCaliber] 当前口径，见
   /// [chapterCharacterCount]），用于 [isImageOnlyChapter] 免解析短路。
@@ -307,26 +300,37 @@ class EpubBook {
   /// a real prose chapter from ever being absorbed.
   bool isImageOnlyChapter(int index) {
     if (index < 0 || index >= chapters.length) return false;
-    if (chapters[index].isRasterImage) return true;
-    final bool? memo = _imageOnlyChapterMemo[index];
-    if (memo != null) return memo;
-    // 字数提示短路（方向安全性见 [_charCountHints]）：实义字数已超阈值的正文章
-    // 直接判非纯图片章，免去读盘 + 全 DOM 解析——纯文字书的 spread 分析由此
-    // 从「逐章解析全书」降为纯内存比较。
-    final List<int>? hints = _charCountHints;
-    if (hints != null &&
-        index < hints.length &&
-        hints[index] > _imageChapterMaxTextChars) {
-      return _imageOnlyChapterMemo[index] = false;
+    final EpubChapter chapter = chapters[index];
+    if (chapter.isRasterImage) return true;
+    final EpubChapterImageFacts? known = chapter.imageFacts;
+    if (known != null) return known.imageOnly;
+    if (_proseByCount(_charCountHints, index)) return false;
+    return chapter.scanImageFacts().imageOnly;
+  }
+
+  /// 字数提示短路（方向安全性见 [_charCountHints]）：实义字数已超阈值的正文章直接判
+  /// 非纯图片章，免去读盘 + 全 DOM 解析。
+  static bool _proseByCount(List<int>? counts, int index) =>
+      counts != null &&
+      index < counts.length &&
+      counts[index] > _imageChapterMaxTextChars;
+
+  /// 把 [from] 起每一章的图片结论（[EpubChapter.imageFacts]）一次备齐，字数提示
+  /// [counts]（当前口径，没有为 null）已能判成正文的章跳过。
+  ///
+  /// 给后台 isolate 用（`OpenedEpubBook.open` / `reparse`）：结论跟着章节对象带回，
+  /// UI isolate 上的 spread 配对、插图并入正文、进度兜底只查表。扫描失败的章留空，
+  /// 由真正问到它的调用方照旧拿到那个异常。
+  void primeChapterImageFacts({List<int>? counts, int from = 0}) {
+    for (int i = from; i < chapters.length; i++) {
+      final EpubChapter chapter = chapters[i];
+      if (chapter.isRasterImage || _proseByCount(counts, i)) continue;
+      try {
+        chapter.scanImageFacts();
+      } on FormatException {
+        continue;
+      }
     }
-    final EpubChapterScan scan = _scanChapter(
-      index,
-      EpubScanRequest.text | EpubScanRequest.imageRefs,
-    );
-    final bool value =
-        scan.imageRefs!.isNotEmpty &&
-        scan.text!.length <= _imageChapterMaxTextChars;
-    return _imageOnlyChapterMemo[index] = value;
   }
 
   /// The first chapter-relative image reference of chapter [index] (see
@@ -360,12 +364,12 @@ class EpubBook {
     if (chapter.isRasterImage) {
       return <String>[p.posix.basename(normalizeHref(chapter.href))];
     }
-    final List<String> refs = _scanChapter(
-      index,
-      EpubScanRequest.imageRefs,
-    ).imageRefs!;
+    return (chapter.imageFacts ?? chapter.scanImageFacts()).srcs;
+  }
+
+  /// [refs] 按图片文件去重，留首次出现的那个写法（见 [chapterImageSrcs]）。
+  static List<String> _dedupeImageRefs(String chapterHref, List<String> refs) {
     if (refs.length < 2) return refs;
-    final String chapterHref = chapters[index].href;
     final Set<String> seen = <String>{};
     return <String>[
       for (final String ref in refs)
@@ -769,6 +773,17 @@ class EpubRubyAnnotation {
   final String reading;
 }
 
+/// 一章的图片结论（[EpubChapter.scanImageFacts]）。
+final class EpubChapterImageFacts {
+  const EpubChapterImageFacts({required this.imageOnly, required this.srcs});
+
+  /// 纯插图页（判据见 [EpubBook.isImageOnlyChapter]）。
+  final bool imageOnly;
+
+  /// 本章的图片引用，按文件去重（见 [EpubBook.chapterImageSrcs]）。
+  final List<String> srcs;
+}
+
 class EpubChapter {
   /// Eager constructor — [html] is already in memory. Used by DB-metadata /
   /// legacy fallbacks, audiobook import dialogs, and tests.
@@ -839,6 +854,39 @@ class EpubChapter {
   /// （lazy 章节一读就常驻在 [_lazyHtml]）。eager 章节恒为 0。
   int get contentVersion => _contentVersion;
 
+  EpubChapterImageFacts? _imageFacts;
+
+  /// 本章已扫出的图片结论；还没扫过、或盘上文件换过（[discardCachedHtml]）为 null。
+  EpubChapterImageFacts? get imageFacts => _imageFacts;
+
+  /// 扫一遍本章，记下并返回 [imageFacts]。「是不是纯图片页」与「有哪些图」一次扫描
+  /// 一起得出。正文不留在 [html] 里：开书时会对很多章调用，整本留在内存就失去了
+  /// lazy 章节的意义。
+  EpubChapterImageFacts scanImageFacts() {
+    final EpubChapterScan scan = EpubChapterScanner.instance.scan(
+      normalizeSelfClosingRawTextTags(
+        _eagerHtml ?? _lazyHtml ?? _readChapterFile(_filePath),
+      ),
+      EpubScanRequest.text | EpubScanRequest.imageRefs,
+    );
+    final List<String> refs = scan.imageRefs!;
+    return _imageFacts = EpubChapterImageFacts(
+      imageOnly:
+          refs.isNotEmpty &&
+          scan.text!.length <= EpubBook._imageChapterMaxTextChars,
+      srcs: List<String>.unmodifiable(EpubBook._dedupeImageRefs(href, refs)),
+    );
+  }
+
+  /// 采用后台 isolate 对本章扫出的 [facts]；[scannedVersion] 是起扫时的
+  /// [contentVersion]，期间文件换过的结果作废。
+  void adoptImageFacts(
+    EpubChapterImageFacts facts, {
+    required int scannedVersion,
+  }) {
+    if (scannedVersion == _contentVersion) _imageFacts = facts;
+  }
+
   /// The on-disk XHTML backing a lazy chapter; null for an eager one. Derived
   /// caches (the illustration index) fingerprint these files.
   String? get filePath => _filePath;
@@ -856,6 +904,7 @@ class EpubChapter {
   /// 正文，下次访问 [html] 重新读盘。eager 章节没有盘上文件，不受影响。
   void discardCachedHtml() {
     _lazyHtml = null;
+    _imageFacts = null;
     _contentVersion++;
   }
 

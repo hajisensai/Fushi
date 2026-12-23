@@ -157,6 +157,6 @@ extension _ReaderSeamlessChapters on _ReaderFushiPageState {
     _startProgressPoll();
     final int? prefetchTarget = _htmlPrefetchTarget(to);
     if (prefetchTarget != null) _prefetchAdjacentChapter(prefetchTarget);
-    _prefetchAdjacentChapterImages(to + _pageTurn.advanceDirection);
+    unawaited(_prefetchAdjacentChapterImages(to + _pageTurn.advanceDirection));
   }
 }

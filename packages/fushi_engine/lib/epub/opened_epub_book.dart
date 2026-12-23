@@ -102,16 +102,21 @@ final class OpenedEpubBook {
       }
     }
     final int chapterCount = book.chapters.length;
+    final List<int>? counts = stored == null
+        ? null
+        : storedChapterCharCounts(stored.chaptersJson, chapterCount);
+    final bool countsCurrent =
+        stored != null &&
+        storedChapterCharCaliberIsCurrent(stored.chaptersJson, chapterCount);
+    // 双页配对与「插图并入正文」开书就要逐章问「是不是纯图片页」：在这里（后台）
+    // 一次答完，UI isolate 不再为它读盘解析。
+    book.primeChapterImageFacts(counts: countsCurrent ? counts : null);
     return OpenedEpubBook._(
       book: book,
       root: root,
       source: source,
-      storedCharCounts: stored == null
-          ? null
-          : storedChapterCharCounts(stored.chaptersJson, chapterCount),
-      storedCharCountsCurrent:
-          stored != null &&
-          storedChapterCharCaliberIsCurrent(stored.chaptersJson, chapterCount),
+      storedCharCounts: counts,
+      storedCharCountsCurrent: countsCurrent,
     );
   }
 
@@ -157,11 +162,33 @@ final class OpenedEpubBook {
   /// 解压树，交给 [EpubBook.adoptTrailingChapters] 并进已打开的书。
   Future<EpubBook> reparse() {
     final String directory = root.directory;
+    final int known = book.chapters.length;
     return runIsolateWithRoots(
-      () => EpubParser.parseFromExtracted(directory),
+      () => EpubParser.parseFromExtracted(directory)
+        // 只有尾部新章会被并进来。
+        ..primeChapterImageFacts(from: known),
       debugName: 'OpenedEpubBook.reparse',
     );
   }
+
+  /// [EpubBook.chapterImageSrcs]，还没扫过的章放后台 isolate 扫（结果记回章节）。
+  Future<List<String>> chapterImageSrcs(int index) async {
+    if (index < 0 || index >= book.chapters.length) return const <String>[];
+    final EpubChapter chapter = book.chapters[index];
+    if (!chapter.isRasterImage && chapter.imageFacts == null) {
+      final int version = chapter.contentVersion;
+      final EpubChapterImageFacts facts = await _scanImageFacts(chapter);
+      chapter.adoptImageFacts(facts, scannedVersion: version);
+      return facts.srcs;
+    }
+    return book.chapterImageSrcs(index);
+  }
+
+  static Future<EpubChapterImageFacts> _scanImageFacts(EpubChapter chapter) =>
+      runIsolateWithRoots(
+        chapter.scanImageFacts,
+        debugName: 'OpenedEpubBook.chapterImageSrcs',
+      );
 
   /// 后台 isolate 按当前口径（[kChapterCharCountCaliber]）重算每章字数，外加每章「读到
   /// 时还是在线书占位页」（正文含 [pendingChapterMarker]）的标记：占位章的计数只是

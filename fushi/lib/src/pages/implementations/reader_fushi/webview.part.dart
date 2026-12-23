@@ -751,13 +751,24 @@ extension _ReaderWebView on _ReaderFushiPageState {
   /// [_ReaderFushiPageState._kImagePrefetchMaxCount] 张、累计原始字节不超过
   /// [_ReaderFushiPageState._kImagePrefetchMaxBytes]（按磁盘文件大小计，读 stat 不读内容），
   /// 超出即停——预热本就是尽力而为，少热几张只是少省一点，不影响正确性。
-  void _prefetchAdjacentChapterImages(int index) {
-    final EpubBook? book = _session.book;
+  Future<void> _prefetchAdjacentChapterImages(int index) async {
+    final OpenedEpubBook? opened = _session.opened;
     final InAppWebViewController? controller = _controller;
-    if (book == null || controller == null) return;
+    if (opened == null || controller == null) return;
+    final EpubBook book = opened.book;
     if (index < 0 || index >= book.chapters.length) return;
-    final List<String> srcs = book.chapterImageSrcs(index);
+    final List<String> srcs;
+    try {
+      srcs = await opened.chapterImageSrcs(index);
+    } on FormatException {
+      return; // 这一章解析不了：没有可预热的图。
+    }
     if (srcs.isEmpty) return;
+    if (!mounted ||
+        !identical(_session.opened, opened) ||
+        !identical(_controller, controller)) {
+      return;
+    }
     final EpubExtractRoot? root = _session.root;
     final String chapterHref = book.chapters[index].href;
     final List<String> urls = <String>[];

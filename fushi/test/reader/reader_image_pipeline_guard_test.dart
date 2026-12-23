@@ -51,7 +51,7 @@ void main() {
       // 旧窗口越过方法末尾 317 字符读进下一个方法，两条配额断言可能命中错对象。
       final String body = methodBody(
         src,
-        'void _prefetchAdjacentChapterImages(',
+        'Future<void> _prefetchAdjacentChapterImages(',
       );
       expect(
         body.contains('_kImagePrefetchMaxCount'),
