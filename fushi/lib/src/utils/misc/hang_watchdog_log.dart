@@ -6,13 +6,13 @@ import 'package:fushi/src/diagnostics/diag_channels.dart';
 /// Linux `fushi/linux/runner/hang_watchdog.cc`，BUG-5625）上次运行留下的记录折进 `ErrorLogService`。
 ///
 /// 卡死 / 卡顿（主线程不再泵消息）不是崩溃：没有异常、`SetUnhandledExceptionFilter` 不会触发、
-/// WER 不留 dump，Dart 侧的查词面包屑下次启动只能报一条 `Lookup.crashRecovered`——分不清
+/// WER 不留 dump，Dart 侧的查词面包屑下次启动只能说明「没的时候在查词」——分不清
 /// 「崩了」还是「卡死后被强杀」，更看不到主线程当时卡在哪。看门狗在主线程连续停泵超过
 /// 阈值（`kStallDumpThresholdMs`，3 s）时从旁路线程抓一份全线程栈 minidump（`crashdumps\hang-<pid>-<tick>.dmp`，诊断区
 /// 「崩溃转储」页自动列出），并往同目录 `hang_watchdog.log` 追加一行「什么时候、卡了多久、
 /// dump 在哪」。启动时（`ErrorLogService.init` 之后）[foldNativeEvidence] 按登记表里的
 /// [hangWatchdogChannel] 把这一行读出折成 `MainThread.hangRecovered`，与
-/// `Lookup.crashRecovered` 并排出现在错误日志里；读后清空。本类只剩 Dart 侧的写入。
+/// `Process.activityCrashRecovered` 并排出现在错误日志里；读后清空。本类只剩 Dart 侧的写入。
 class HangWatchdogLog {
   HangWatchdogLog._();
 
