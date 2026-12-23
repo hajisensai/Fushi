@@ -372,6 +372,24 @@ overlay/.../AppModule.kt:
   is explicit because `ProtoBuf` is a companion object and inference would
   register it under ProtoBuf.Default.
 
+overlay/AndroidCompat/.../android/graphics/** (BUG-6373):
+  Extensions of sites that serve shuffled or layered pages cut the page image
+  up and draw it back together through android.graphics. AndroidCompat covered
+  only part of that, and a dex links by descriptor, so opening a chapter ended
+  in NoSuchMethodError (Rect.set alone is called by 90 of the 1732 keiyoushi
+  APKs of 2026-12-22) or in RuntimeException("Stub!") from the android-jar
+  stubs. Bitmap, BitmapFactory, Canvas and Rect replace the upstream files;
+  RectF, Matrix, ColorFilter, ColorMatrix and ColorMatrixColorFilter replace
+  stubs (shadowJar and the test classpath take the project's class first).
+  Canvas.drawBitmap honours a null / overhanging source rect and the paint's
+  alpha, filter flag and colour filter; save / restore cover the clip;
+  BitmapFactory returns true colour bitmaps and null for undecodable data;
+  Rect(Rect) copies its argument (upstream assigned the new rect to itself).
+  AndroidGraphicsAbiTest resolves every android.graphics member those APKs
+  reference (src/test/resources/android-graphics-abi-refs.txt); what is still
+  missing (text drawing, PdfRenderer, Android windows) is listed with its
+  reason in android-graphics-known-gaps.txt next to it.
+
 server-build.gradle.patch:
   build.gradle.kts                 org.jogamp resolution: SciJava mirror first,
                                    then jogamp.org, both content-filtered to
