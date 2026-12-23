@@ -292,6 +292,7 @@ void main() {
           (StudyGoalUnitChoice v) => v != prefs.readingGoalTextUnit,
         ),
       ),
+      '默认内容语言': () => prefs.setDefaultContentLanguage('en'),
       '服务器继续': () => prefs.setAudiobookshelfShowInHome(true),
       '切换配置': replaceSnapshot,
     });

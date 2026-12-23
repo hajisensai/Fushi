@@ -232,4 +232,26 @@ void main() {
       isTrue,
     );
   });
+
+  testWidgets('停用清单被整表换掉（切配置 / 同步设置）时开关跟着变', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(800, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(harness());
+    await tester.pumpAndSettle();
+    final String sourceId = appModel.discoveryHost.mediaDiscoveryService.sources
+        .firstWhere((MediaDiscoverySource s) => !s.isUserConfigured)
+        .id;
+    final Finder row = find.byKey(
+      ValueKey<String>('discovery-source-$sourceId'),
+    );
+    bool shown() =>
+        tester.widget<SwitchListTile>(glassUnwrap<SwitchListTile>(row)).value;
+    expect(shown(), isTrue);
+
+    // 只写偏好，不经发现域的写口（它才会发自己的通知）。
+    await prefs.setDiscoveryDisabledSources(sourceId);
+    await tester.pumpAndSettle();
+    expect(shown(), isFalse);
+  });
 }

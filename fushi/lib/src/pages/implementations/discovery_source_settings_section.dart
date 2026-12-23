@@ -1,4 +1,6 @@
 import 'package:fushi/src/models/discovery_host.dart' show DiscoveryHost;
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -34,6 +36,12 @@ class _DiscoverySourceSettingsSectionState
   @override
   Widget build(BuildContext context) {
     final DiscoveryHost discovery = ref.watch(discoveryHostProvider);
+    // 停用清单是偏好：切配置 / 同步设置只换偏好表，发现域不通知。
+    ref.watch(
+      preferencesRepositoryProvider.select(
+        (PreferencesRepository p) => p.discoveryDisabledSources,
+      ),
+    );
     // 只列**内置**源：自配源（OPDS / AList / BT 站）的开关是它自己那条记录上的
     // `enabled`，
     // 由各自的配置区管。两套开关同时作用在一个源上会两头对不上，见

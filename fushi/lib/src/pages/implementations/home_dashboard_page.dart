@@ -777,6 +777,8 @@ final AppModelScope _homeDashboardScope = AppModelScope.select((
     swipeGoals: prefs.homeTodaySwipeGoals,
     todayLayout: prefs.homeTodayLayout,
     textUnit: prefs.readingGoalTextUnit,
+    // 限定语言的目标把没标语言的作品算进默认内容语言（[studyGoalScopeFor]）。
+    contentLanguage: prefs.defaultContentLanguage,
     serverContinue: serverContinueGates(
       prefs: prefs,
       visibility: visibility,

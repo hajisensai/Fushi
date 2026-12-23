@@ -200,9 +200,14 @@ class _DownloadLocationSectionState
   Widget build(BuildContext context) {
     final AppModel app = ref.watch(appProvider.notifier);
     ref.watch(downloadCenterProvider);
-    final bool isDefaultRoot = ref.watch(
+    // [_domains] 按后端决定出不出 torrent 行、按分类拼路径；本区与 torrent 设置区是
+    // 并列的 const 兄弟，那边改后端不会带着这里重建。
+    final (bool isDefaultRoot, Object? _) = ref.watch(
       preferencesRepositoryProvider.select(
-        (PreferencesRepository p) => p.downloadSaveRootIsDefault,
+        (PreferencesRepository p) => (
+          p.downloadSaveRootIsDefault,
+          p.getPref(kQbConnectionConfigPrefKey),
+        ),
       ),
     );
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
