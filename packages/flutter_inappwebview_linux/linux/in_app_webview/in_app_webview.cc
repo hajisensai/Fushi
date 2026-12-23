@@ -3648,7 +3648,9 @@ void InAppWebView::SendKeyEvent(int type, int64_t keyCode, int scanCode, int mod
 
 void InAppWebView::SendTouchEvent(
     int type, int id, double x, double y,
-    const std::vector<std::tuple<int, double, double, int>>& touchPoints) {
+    const std::vector<std::tuple<int, double, double, int>>& touchPoints,
+    uint32_t keyboardModifiers) {
+  current_modifiers_ = keyboardModifiers & kKeyboardModifierMask;
 #ifdef HAVE_WPE_PLATFORM
   if (wpe_view_ == nullptr)
     return;

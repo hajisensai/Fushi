@@ -287,7 +287,7 @@ class InAppWebView {
 
   // Input handling
   void SetTextureOffset(double x, double y);
-  // Fushi (BUG-6370): every pointer event carries the keyboard modifier state
+  // Fushi (BUG-6370): every pointer event, mouse or touch, carries the keyboard modifier state
   // it happened under (WPE bits: Control=1, Shift=2, Alt=4, Meta=8), as GDK /
   // X11 pointer events carry `state`. WebKit fills MouseEvent.shiftKey & co.
   // from the event's own modifiers; with the state taken only from key events,
@@ -299,7 +299,8 @@ class InAppWebView {
   void SendKeyEvent(int type, int64_t keyCode, int scanCode, int modifiers,
                     const std::string& characters);
   void SendTouchEvent(int type, int id, double x, double y,
-                      const std::vector<std::tuple<int, double, double, int>>& touchPoints);
+                      const std::vector<std::tuple<int, double, double, int>>& touchPoints,
+                      uint32_t keyboardModifiers);
 
   // Texture pixel buffer access (called by texture classes)
   size_t GetPixelBufferSize(uint32_t* out_width, uint32_t* out_height) const;

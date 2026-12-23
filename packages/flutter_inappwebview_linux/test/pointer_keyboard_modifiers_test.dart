@@ -3,7 +3,7 @@
 // 阅读器 / 漫画的悬停查词看页面 `mousemove` 的 `e.shiftKey`；WebView 没有 Flutter
 // 键盘焦点（本仓让键盘留在宿主，见 custom_platform_view.dart 的 `autofocus: false`）
 // 时 Shift 键事件到不了原生侧，修饰键只能随指针事件一起送过去。这里在 WebView
-// **没有焦点**的前提下按住 Shift，再悬停 / 点击 / 滚轮，逐条核对送往原生的调用。
+// **没有焦点**的前提下按住 Shift，再悬停 / 点击 / 滚轮 / 触摸，逐条核对送往原生的调用。
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -58,7 +58,7 @@ void main() {
   });
 
   /// 指针调用送出的修饰键：setCursorPos / setScrollDelta 是列表第 3 项，
-  /// setPointerButton 是 map 的 `modifiers`。
+  /// setPointerButton / sendTouchEvent 是 map 的 `modifiers`。
   int? modifiersOf(MethodCall call) {
     final Object? args = call.arguments;
     if (args is List) return args.length > 2 ? args[2] as int? : null;
@@ -164,6 +164,61 @@ void main() {
     await tester.pump();
     expect(modifiersOf(pointerCalls('setCursorPos').last), 0);
 
+    await mouse.removePointer();
+  });
+
+  testWidgets('touch events carry their own modifiers, not the last hover\'s', (
+    WidgetTester tester,
+  ) async {
+    final Offset center = await pumpView(tester);
+    final TestGesture mouse = await tester.createGesture(
+      kind: PointerDeviceKind.mouse,
+    );
+    await mouse.addPointer(location: center);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await mouse.moveBy(const Offset(4, 0));
+    await tester.pump();
+    expect(modifiersOf(pointerCalls('setCursorPos').last), _kShift);
+
+    // Shift 在鼠标停住之后松开，没有新的鼠标事件把它清掉：触摸不得带着它。
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    calls.clear();
+    final TestGesture plain = await tester.startGesture(center);
+    await tester.pump();
+    await plain.moveBy(const Offset(0, 6));
+    await plain.up();
+    await tester.pump();
+    expect(
+      pointerCalls('sendTouchEvent').map((MethodCall c) {
+        return (c.arguments as Map)['type'];
+      }),
+      <int>[0, 2, 1],
+    );
+    expect(pointerCalls('sendTouchEvent').map(modifiersOf), everyElement(0));
+
+    // 按着 Shift 触摸：按下 / 移动 / 抬起 / 取消都带上。
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    calls.clear();
+    final TestGesture shifted = await tester.startGesture(center);
+    await tester.pump();
+    await shifted.moveBy(const Offset(0, 6));
+    await shifted.up();
+    final TestGesture cancelled = await tester.startGesture(center);
+    await tester.pump();
+    await cancelled.cancel();
+    await tester.pump();
+    expect(
+      pointerCalls('sendTouchEvent').map((MethodCall c) {
+        return (c.arguments as Map)['type'];
+      }),
+      <int>[0, 2, 1, 0, 3],
+    );
+    expect(
+      pointerCalls('sendTouchEvent').map(modifiersOf),
+      everyElement(_kShift),
+    );
+
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
     await mouse.removePointer();
   });
 

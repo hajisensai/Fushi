@@ -432,7 +432,8 @@ void CustomPlatformView::HandleMethodCallImpl(FlMethodCall* method_call) {
     return;
   }
 
-  // sendTouchEvent: {"type": int, "id": int, "x": double, "y": double, "touchPoints": list}
+  // sendTouchEvent: {"type": int, "id": int, "x": double, "y": double, "touchPoints": list,
+  //                  "modifiers": int}
   if (strcmp(method, "sendTouchEvent") == 0) {
     if (fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
       FlValue* type_value = fl_value_lookup_string(args, "type");
@@ -492,7 +493,9 @@ void CustomPlatformView::HandleMethodCallImpl(FlMethodCall* method_call) {
       }
 
       if (webview_) {
-        webview_->SendTouchEvent(type, id, x, y, touchPoints);
+        webview_->SendTouchEvent(
+            type, id, x, y, touchPoints,
+            ReadKeyboardModifiers(fl_value_lookup_string(args, "modifiers")));
       }
     }
     fl_method_call_respond_success(method_call, nullptr, nullptr);

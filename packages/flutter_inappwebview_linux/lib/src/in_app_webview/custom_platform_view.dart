@@ -109,7 +109,7 @@ PointerButton _getButton(int value) {
 /// Fushi（BUG-6370）：键盘修饰键此刻的状态，按 WPE 的 `wpe_input_modifier` 位
 /// （Control=1、Shift=2、Alt=4、Meta=8）编码。
 ///
-/// 按键与**每一个**指针事件（移动 / 按下 / 抬起 / 滚轮）都带上这一值，与 GDK / X11
+/// 按键与**每一个**指针事件（鼠标移动 / 按下 / 抬起 / 滚轮，以及触摸）都带上这一值，与 GDK / X11
 /// 事件自带 `state` 同一语义：WebKit 填 `MouseEvent.shiftKey` 等字段只看事件自己的
 /// modifiers。上游只在按键事件里同步修饰键，而本仓让键盘留在 Flutter（`autofocus:
 /// false`），WebView 没焦点时收不到 Shift，悬停的 `mousemove` 永远是
@@ -317,12 +317,15 @@ class CustomPlatformViewController
   /// Sends a touch event to the webview.
   /// [type]: 0=down, 1=up, 2=move, 3=cancel
   /// [touchPoints]: List of touch point maps with {id, x, y, type}
+  /// [modifiers]: the keyboard modifier state of this touch event
+  /// ([wpeKeyboardModifiersOf]).
   Future<void> _sendTouchEvent(
     int type,
     int id,
     double x,
     double y,
     List<Map<String, dynamic>> touchPoints,
+    int modifiers,
   ) async {
     if (_isDisposed) {
       return;
@@ -334,6 +337,7 @@ class CustomPlatformViewController
       'x': x,
       'y': y,
       'touchPoints': touchPoints,
+      'modifiers': modifiers,
     });
   }
 
@@ -538,6 +542,7 @@ class _CustomPlatformViewState extends State<CustomPlatformView> {
                       0,
                       ev.pointer,
                       ev.localPosition,
+                      modifiers,
                     ); // 0 = down
                     return;
                   }
@@ -581,7 +586,12 @@ class _CustomPlatformViewState extends State<CustomPlatformView> {
                   if (ev.kind == PointerDeviceKind.touch) {
                     // Handle touch event
                     _activeTouchPoints[ev.pointer] = ev.localPosition;
-                    _sendTouchEvent(1, ev.pointer, ev.localPosition); // 1 = up
+                    _sendTouchEvent(
+                      1,
+                      ev.pointer,
+                      ev.localPosition,
+                      _currentWpeKeyboardModifiers(),
+                    ); // 1 = up
                     _activeTouchPoints.remove(ev.pointer);
                     return;
                   }
@@ -603,6 +613,7 @@ class _CustomPlatformViewState extends State<CustomPlatformView> {
                       3,
                       ev.pointer,
                       ev.localPosition,
+                      _currentWpeKeyboardModifiers(),
                     ); // 3 = cancel
                     return;
                   }
@@ -624,6 +635,7 @@ class _CustomPlatformViewState extends State<CustomPlatformView> {
                       2,
                       ev.pointer,
                       ev.localPosition,
+                      _currentWpeKeyboardModifiers(),
                     ); // 2 = move
                     return;
                   }
@@ -677,8 +689,14 @@ class _CustomPlatformViewState extends State<CustomPlatformView> {
     );
   }
 
-  /// Sends a touch event to the webview with all active touch points
-  void _sendTouchEvent(int type, int pointerId, Offset position) {
+  /// Sends a touch event to the webview with all active touch points.
+  /// [modifiers]: see [CustomPlatformViewController._sendTouchEvent].
+  void _sendTouchEvent(
+    int type,
+    int pointerId,
+    Offset position,
+    int modifiers,
+  ) {
     // Build list of all active touch points for multi-touch support
     final touchPoints = _activeTouchPoints.entries.map((entry) {
       // Determine the type for each touch point in the event
@@ -698,6 +716,7 @@ class _CustomPlatformViewState extends State<CustomPlatformView> {
       position.dx,
       position.dy,
       touchPoints,
+      modifiers,
     );
   }
 
