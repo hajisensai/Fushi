@@ -92,13 +92,21 @@ bool presenceSubjectBlocked(
   };
 }
 
+/// 三份快照从视频行上读的列：身份、所属来源（隐私来源的条目）、片名（上锁快照按片名
+/// 认统计里的条目）。
+bool _privacyInputsDiffer(VideoBookRow? before, VideoBookRow? after) =>
+    before?.bookUid != after?.bookUid ||
+    before?.sourceId != after?.sourceId ||
+    before?.title != after?.title;
+
 /// 三份快照的重读触发：先发一次，之后相关数据每变一次发一次。范围 = 三份快照各自
 /// `load` 读的表的并集（标记表、合集成员、隐私来源与条目的来源归属、音乐曲目的归属）。
 /// 正在显示的作品被改成私密 / NSFW 时，控制器靠它在下一次重读后立刻清空状态。
 ///
 /// 视频库行与音乐库行不挂表级监听：`video_books` 只许书库行读缓存一家监听
 /// （`fushi/test/pages/video_library_projection_guard_test.dart`），这里订阅读缓存的
-/// [VideoLibraryProjection.changes] / [MusicLibraryProjection.deltas]。
+/// [VideoLibraryProjection.changes]（只认快照读到的列，[_privacyInputsDiffer]——播放时
+/// 每秒一次的断点写入不重读）/ [MusicLibraryProjection.deltas]。
 Stream<void> presencePrivacyReloadTriggers(FushiDatabase db) => reloadTriggers(
   <Stream<Object?>>[
     db.tableUpdates(
@@ -114,6 +122,6 @@ Stream<void> presencePrivacyReloadTriggers(FushiDatabase db) => reloadTriggers(
     MusicLibraryProjection.of(db).deltas().where(
       (MusicLibraryDelta? d) => d == null || d.memberTrackUids.isNotEmpty,
     ),
-    VideoLibraryProjection.of(db).changes(),
+    VideoLibraryProjection.of(db).changes(differs: _privacyInputsDiffer),
   ],
 );

@@ -237,6 +237,13 @@ class AudiobookRepository {
     return rows.map(AudioCue.fromRow).toList();
   }
 
+  /// [bookKey] 名下 cue 推出的各文件时长（[audiobookFileDurationsFromCues] 的口径），在
+  /// 库里聚合：换字幕 / 换音频时换算断点只要这几个数，不读回整本 cue。
+  Future<List<int>> fileDurationsOf(String bookKey) async =>
+      audiobookFileDurationsFromMaxEnds(
+        await _db.audioCueMaxEndByFile(bookKey),
+      );
+
   Future<AudioCue?> findCue({
     required String bookKey,
     required String chapterHref,
@@ -258,16 +265,14 @@ class AudiobookRepository {
     required String bookKey,
     required List<AudioCue> cues,
   }) => _db.transaction(() async {
-    final List<AudioCueRow> before = await _db.getCuesForBook(bookKey);
+    final List<int> before = await fileDurationsOf(bookKey);
     await _db.replaceCuesForBook(
       bookKey,
       cues.map(AudioCue.toCompanion).toList(),
     );
     await rebaseStoredPositionForCueChange(
       positionKey: bookKey,
-      oldDurationsMs: audiobookFileDurationsFromCues(
-        before.map(AudioCue.fromRow),
-      ),
+      oldDurationsMs: before,
       newDurationsMs: audiobookFileDurationsFromCues(cues),
     );
   });
@@ -344,9 +349,7 @@ class AudiobookRepository {
             before.audioRoot != null ||
             !audiobookPositionSurvivesAudioChange(
               globalMs: await readPositionMs(bookKey),
-              durationsMs: audiobookFileDurationsFromCues(
-                await cuesForBook(bookKey),
-              ),
+              durationsMs: await fileDurationsOf(bookKey),
               oldPaths: oldPaths,
               newPaths: audioPaths,
             ));
@@ -450,9 +453,7 @@ class AudiobookRepository {
       }
       next[e.key] = rootRegistry.toStored(e.value);
     }
-    final List<int> oldDurations = audiobookFileDurationsFromCues(
-      await cuesForBook(bookKey),
-    );
+    final List<int> oldDurations = await fileDurationsOf(bookKey);
     await _db.replaceCuesForBook(
       bookKey,
       cues.map(AudioCue.toCompanion).toList(),

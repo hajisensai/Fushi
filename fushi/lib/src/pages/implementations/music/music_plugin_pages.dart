@@ -82,6 +82,7 @@ import 'package:fushi/src/utils/components/fushi_poster_block.dart'
         FushiPosterText,
         FushiPosterWatermarkEdge;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
+import 'package:fushi/src/utils/components/fushi_row_selector.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
@@ -370,9 +371,9 @@ class _TrackRow extends StatelessWidget {
                       .musicSession
                       .engine;
                   final String uid = musicPluginTrackUid(plugin, track.id);
-                  return MusicNowPlayingMatch(
-                    listenable: engine,
-                    isCurrent: () => engine.current?.trackUid == uid,
+                  return FushiRowSelector<bool>(
+                    changes: engine,
+                    select: () => engine.current?.trackUid == uid,
                     builder: (BuildContext context, bool playing) =>
                         row(playing),
                   );

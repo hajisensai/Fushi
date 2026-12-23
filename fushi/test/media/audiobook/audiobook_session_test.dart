@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:audio_service/audio_service.dart' as ag;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:drift/drift.dart'
+    show ApplyInterceptor, QueryExecutor, QueryInterceptor;
 import 'package:drift/native.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
@@ -36,6 +38,21 @@ const StatCalendar _kCal = StatCalendar(
 ///    getCurrentReaderSection 复位成 -1（跨章守卫天然不动作）；
 ///  - cue 变化 attach 期转发给 reader（保正文高亮链路），detach 后不再转发；
 ///  - start 第二本书顶掉第一本（同一时刻一本会话）。
+/// 数把整组 cue 行读回来的查询。
+class _CueReads extends QueryInterceptor {
+  int count = 0;
+
+  @override
+  Future<List<Map<String, Object?>>> runSelect(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    if (statement.startsWith('SELECT * FROM "audio_cues"')) count++;
+    return super.runSelect(executor, statement, args);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -1109,6 +1126,51 @@ void main() {
           'the live controller adopts the new cues before any stop, so '
           'periodic writes are encoded with the new per-file durations',
     );
+  });
+
+  test('导入 / 互联写别的书的 cue：在播书一行都不重读，停播换编码也不再读', () async {
+    final _CueReads reads = _CueReads();
+    final FushiDatabase db = FushiDatabase.forTesting(
+      NativeDatabase.memory().interceptWith(reads),
+    );
+    addTearDown(db.close);
+    await AudiobookRepository(
+      db,
+    ).saveCues(bookKey: 'a', cues: <AudioCue>[cue(0), cue(1000)]);
+    // 启动器取一遍。
+    final List<AudioCue> cues = await AudiobookCueStore.of(
+      db,
+    ).cuesOf(const AudiobookCueOwner.book('a'));
+
+    installPlatform();
+    final AudiobookSession session = makeSession(db: db);
+    addTearDown(session.dispose);
+    await session.start(
+      info: SessionBookInfo(
+        bookKey: 'a',
+        audiobook: ab('a'),
+        title: 'Book a',
+        mediaIdentifier: 'fushi://book/a',
+      ),
+      audioFiles: <File>[makeFile('fushi-session-cue-reads.mp3')],
+      prefs: prefs(),
+      persist: SessionPersistCallbacks(
+        onPositionWrite: (_, int ms) async {},
+        onDelayPersist: (_) async {},
+        onSpeedPersist: (_) async {},
+        onVolumePersist: (_) async {},
+        onFollowAudioPersist: (_) async {},
+      ),
+      cues: cues,
+    );
+    for (int i = 0; i < 5; i++) {
+      await AudiobookRepository(
+        db,
+      ).saveCues(bookKey: 'other', cues: <AudioCue>[cue(i * 1000)]);
+      await pumpEventQueue();
+    }
+    await session.stop();
+    expect(reads.count, 1, reason: '只有启动器那一遍');
   });
 
   group('Discord 动态：后台听书来源', () {

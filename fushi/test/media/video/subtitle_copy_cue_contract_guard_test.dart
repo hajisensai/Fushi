@@ -83,7 +83,11 @@ void main() {
         reason: 'BUG-2093：行内 State 会被列表的 key 翻转清零，状态必须归面板',
       );
       expect(
-        containsCodeLine(actions, 'rawIndex == _copiedRawIndex'),
+        containsCodeLine(
+              methodBody(panelSrc, '_RowLook _rowLook('),
+              'copied: rawIndex == _copiedRawIndex,',
+            ) &&
+            containsCodeLine(actions, 'final bool copied = look.copied;'),
         isTrue,
         reason: '✓ 按面板持有的 rawIndex 渲染',
       );

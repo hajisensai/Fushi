@@ -513,6 +513,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'subtitle file cache key',
   'lib/src/media/video/subtitle/video_stream_subtitle_audio.dart#VideoStreamSubtitleAudioStager._inflight':
       'stream url + track key',
+  'lib/src/media/video/video_danmaku_lane_board.dart#VideoDanmakuLaneBoard._placementByIndex':
+      'danmaku comment index',
   'lib/src/media/video/video_danmaku_overlay.dart#_VideoDanmakuOverlayState._texts':
       'danmaku comment index',
   'lib/src/media/video/video_episode_panel.dart#_VideoEpisodePanelState._railKeys':
@@ -534,8 +536,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   'lib/src/media/video/video_subtitle_jump_panel.dart#_VideoSubtitleJumpPanelState._cachedEffectSpanByRaw':
       'subtitle cue index of the open video',
   'lib/src/media/video/video_subtitle_jump_panel.dart#_VideoSubtitleJumpPanelState._rowHitCues':
-      'subtitle cue index of the open video',
-  'lib/src/media/video/video_subtitle_jump_panel.dart#_VideoSubtitleJumpPanelState._rowKeys':
       'subtitle cue index of the open video',
   'lib/src/media/video/video_subtitle_jump_panel.dart#_VideoSubtitleJumpPanelState._rowTextKeys':
       'subtitle cue index of the open video',
@@ -689,8 +689,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'subtitle group key of the search result',
   'lib/src/pages/implementations/text_segmentation_dialog_page.dart#_TextSegmentationDialogPage._valuesSelected':
       'row index of the dialog',
-  'lib/src/pages/implementations/video_remote/video_remote_transcript_view.dart#_VideoRemoteTranscriptViewState._rowKeys':
-      'subtitle cue index of the transcript',
   'lib/src/pages/implementations/video_statistics_page.dart#_VideoStatisticsPageState._byDay':
       'calendar day key',
   'lib/src/pages/shared/library_section_tabs.dart#_FushiSectionTabBarState._tabKeys':
@@ -823,8 +821,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'extension storage key names',
   'lib/src/web_browser/features/extension_host/web_browser_extension_storage.dart#WebBrowserExtensionStorage._computed':
       'extension storage key names',
-  'lib/src/web_browser/features/extension_host/web_browser_subtitle_panel.dart#WebBrowserSubtitlePanelState._rowKeys':
-      'subtitle cue index of the panel',
   'lib/src/web_browser/features/open_in_fushi/web_page_content.dart#WebPageContentFeature._kinds':
       'browser tab id (time-based)',
   'lib/src/web_browser/features/page_visibility/web_browser_page_visibility_feature.dart#WebBrowserPageVisibilityFeature._applied':

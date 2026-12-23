@@ -187,7 +187,9 @@ class AudiobookSessionLauncher {
     // _updateCurrentCue 提前 return、currentCue 恒 null → 悬浮窗推空串（TODO-354
     // 「开着悬浮字幕进书再出来才有字」根因）。后台一本书按扁平 cue 处理（无章节上
     // 下文），与 reader 的 sasayaki/allSrtDefault 分支同序。
-    final List<AudioCue> cues = await repo.cuesForBook(bookKey);
+    final List<AudioCue> cues = await AudiobookCueStore.of(
+      _db,
+    ).cuesOf(AudiobookCueOwner.book(bookKey));
 
     return AudiobookSessionStartRequest(
       info: SessionBookInfo(
@@ -224,7 +226,9 @@ class AudiobookSessionLauncher {
     final SessionPersistCallbacks persist = _persistFor(repo, key);
     // 独立字幕书的 cue 全挂在 SrtParser.defaultChapter 下（扁平），按 uid 取（与 reader
     // `_primeAudioCuesForCurrentBook` 的 `_srtBookUid` 分支同源）。
-    final List<AudioCue> cues = await SrtBookRepository(_db).cuesFor(key);
+    final List<AudioCue> cues = await AudiobookCueStore.of(
+      _db,
+    ).cuesOf(AudiobookCueOwner.srtBook(key));
 
     // BUG-1018 (A1)：override 书名按身份取——配对行 / 有生成正文的挂在正文 bookKey 上，
     // 没有正文的挂在 `hoshi://srtbook/<uid>` 身份上（A3）。

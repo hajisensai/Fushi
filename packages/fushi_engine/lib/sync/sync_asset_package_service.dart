@@ -1515,19 +1515,15 @@ class SyncAssetPackageService {
     String cueKey,
     List<AudioCuesCompanion> rows,
   ) async {
-    final List<AudioCueRow> before = await _db.getCuesForBook(cueKey);
+    final AudiobookRepository repo = AudiobookRepository(_db);
+    final List<int> before = await repo.fileDurationsOf(cueKey);
     await _db.replaceCuesForBook(cueKey, rows);
     // 本机第一次有这本书的 cue：存着的断点（随书同步来的）已经是这一版的编码。
     if (before.isEmpty) return;
-    final List<AudioCueRow> after = await _db.getCuesForBook(cueKey);
-    await AudiobookRepository(_db).rebaseStoredPositionForCueChange(
+    await repo.rebaseStoredPositionForCueChange(
       positionKey: cueKey,
-      oldDurationsMs: audiobookFileDurationsFromCues(
-        before.map(AudioCue.fromRow),
-      ),
-      newDurationsMs: audiobookFileDurationsFromCues(
-        after.map(AudioCue.fromRow),
-      ),
+      oldDurationsMs: before,
+      newDurationsMs: await repo.fileDurationsOf(cueKey),
     );
   }
 

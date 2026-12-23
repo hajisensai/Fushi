@@ -432,18 +432,6 @@ class SrsLapisBackfillPreview {
 }
 
 extension SrsLegacyLapisMigrationOps on SrsDbStore {
-  /// 全部笔记类型，**含已删除的**（补迁要认迁移前所属、后来被删掉的类型的字段）。
-  Future<List<SrsNoteTypeView>> _allNoteTypesWithDeleted() async {
-    final List<String> ids = (await readTable('entities', <String, Object?>{
-      'kind': SrsEntityKind.noteType.wire,
-      'bare': true,
-    })).strings('id').toList();
-    return <SrsNoteTypeView>[
-      for (final SrsNoteTypeView? v in (await noteTypesById(ids)).values)
-        if (v != null) v,
-    ];
-  }
-
   Future<SrsNoteTypeView> _fushiCardType() async {
     final SrsNoteTypeView? to = await noteType(fushiCardNoteTypeId);
     if (to == null || to.deletedAt != null) {
@@ -479,13 +467,14 @@ extension SrsLegacyLapisMigrationOps on SrsDbStore {
         SrsLapisFieldValue(c, e.value),
   ];
 
-  /// fieldId → 它所属的旧 Lapis 变体字段（含已删除的类型；不含 [exceptTypeId] 自己的字段）。
+  /// fieldId → 它所属的旧 Lapis 变体字段（含已删除的类型：补迁要认迁移前所属、后来被删掉的类型；不含
+  /// [exceptTypeId] 自己的字段）。
   Future<Map<String, SrsLapisFieldCandidate>> _lapisFieldOwners({
     required String exceptTypeId,
   }) async {
     final Map<String, SrsLapisFieldCandidate> out =
         <String, SrsLapisFieldCandidate>{};
-    for (final SrsNoteTypeView t in await _allNoteTypesWithDeleted()) {
+    for (final SrsNoteTypeView t in await noteTypesWithDeleted()) {
       if (t.id == exceptTypeId || srsDetectLapisVariant(t) == null) continue;
       for (final SrsFieldDef f in t.fields) {
         out[f.id] = SrsLapisFieldCandidate(

@@ -285,22 +285,43 @@ class _SrsRwkvNowCard extends StatelessWidget {
 /// 首页统计卡里热力图之后的那几张：按到期日排队的卡有预测时画「未来 7 天」，有 RWKV 排队的复习卡时画
 /// 「RWKV 此刻」；纯 RWKV 的库只有后者（到期日预测对它们恒为空，[srsHomeShowsForecast]）。[data] 是全库牌组
 /// 计数，给「RWKV 此刻」和头部「N 到期」对账（[srsHomeRwkvQueued]）。
-List<Widget> _srsHomeDueCards(SrsHomeStats stats, SrsDeckListData data) =>
-    <Widget>[
-      if (stats.showsForecast)
-        _SrsForecastCard(
-          key: const ValueKey<String>('srs-home-forecast'),
-          stats: stats,
-        ),
-      if (stats.rwkvNow case final SrsRwkvNow now)
-        _SrsRwkvNowCard(
-          key: const ValueKey<String>('srs-home-rwkv-now'),
-          stats: stats,
-          now: now,
-          queued: srsHomeRwkvQueued(
-            reviewCount: data.todayReview,
-            hasDueDateCards: stats.hasDueDateCards,
-            rwkvPending: data.rwkvPending,
-          ),
-        ),
-    ];
+///
+/// [apple]：外观用哪一套（条件、key 与重画判据两套同）。
+List<Widget> _srsHomeDueCards(
+  SrsHomeStats stats,
+  SrsDeckListData data, {
+  required bool apple,
+}) => <Widget>[
+  if (stats.showsForecast)
+    FushiInputMemo(
+      key: const ValueKey<String>('srs-home-forecast-memo'),
+      inputs: <Object?>[stats.dueFigures],
+      builder: (BuildContext context) {
+        const ValueKey<String> key = ValueKey<String>('srs-home-forecast');
+        return apple
+            ? _AppleSrsForecastCard(key: key, stats: stats)
+            : _SrsForecastCard(key: key, stats: stats);
+      },
+    ),
+  if (stats.rwkvNow case final SrsRwkvNow now)
+    FushiInputMemo(
+      key: const ValueKey<String>('srs-home-rwkv-now-memo'),
+      inputs: <Object?>[stats.dueFigures, data.todayReview, data.rwkvPending],
+      builder: (BuildContext context) {
+        const ValueKey<String> key = ValueKey<String>('srs-home-rwkv-now');
+        final int? queued = srsHomeRwkvQueued(
+          reviewCount: data.todayReview,
+          hasDueDateCards: stats.hasDueDateCards,
+          rwkvPending: data.rwkvPending,
+        );
+        return apple
+            ? _AppleSrsRwkvNowCard(
+                key: key,
+                stats: stats,
+                now: now,
+                queued: queued,
+              )
+            : _SrsRwkvNowCard(key: key, stats: stats, now: now, queued: queued);
+      },
+    ),
+];

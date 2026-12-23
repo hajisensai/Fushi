@@ -27,6 +27,17 @@ class SrsNewCardBudget {
 
   /// 没调整 = null；其余见 [SrsNewCardBudgetReason]。界面据此显示一行小字。
   final SrsNewCardBudgetReason? reason;
+
+  @override
+  bool operator ==(Object other) =>
+      other is SrsNewCardBudget &&
+      other.limit == limit &&
+      other.allowed == allowed &&
+      other.reviewBudget == reviewBudget &&
+      other.reason == reason;
+
+  @override
+  int get hashCode => Object.hash(limit, allowed, reviewBudget, reason);
 }
 
 /// 名字就是内核结果里的原因串（`SrsNewCardBudgetReason.values.byName`），改名要两边一起改。

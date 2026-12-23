@@ -15,7 +15,6 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/srs/donation/srs_donation_eligibility.dart';
 import 'package:fushi/src/srs/donation/srs_donation_page.dart';
 import 'package:fushi/src/srs/donation/srs_donation_providers.dart';
-import 'package:fushi/src/srs/srs_home_stats.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
@@ -27,15 +26,20 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
 class SrsDonationBanner extends ConsumerWidget {
-  const SrsDonationBanner({super.key, required this.kind});
+  const SrsDonationBanner({
+    super.key,
+    required this.kind,
+    required this.totalReviews,
+  });
 
   final SrsDonationPromptKind kind;
+
+  /// 本机累计复习数（[SrsHomeStats.totalReviews]），由首页订阅后传进来。
+  final int totalReviews;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final SrsHomeStats? stats = ref.watch(srsHomeStatsProvider).valueOrNull;
-    final int total = stats?.totalReviews ?? 0;
     // 「更新捐赠」只在服务端有捐赠记录时出现（srsDonationPromptOf），新增数以服务端记的条数为基线。
     final SrsDonationRecord? last = ref
         .watch(srsDonationStatusProvider)
@@ -48,8 +52,8 @@ class SrsDonationBanner extends ConsumerWidget {
         : content
         ? t.srs_donation_content_prompt_body
         : kind == SrsDonationPromptKind.update && last != null
-        ? t.srs_donation_banner_update_body(n: total - last.reviews)
-        : t.srs_donation_banner_body(n: total);
+        ? t.srs_donation_banner_update_body(n: totalReviews - last.reviews)
+        : t.srs_donation_banner_body(n: totalReviews);
     return FushiCard(
       key: const ValueKey<String>('srs-donation-banner'),
       tone: FushiCardTone.primary,

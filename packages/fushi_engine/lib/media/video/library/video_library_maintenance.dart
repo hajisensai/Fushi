@@ -71,7 +71,9 @@ final class VideoLibraryMaintenance {
     _started = true;
     // 只要订阅之后的变化：启动这一轮整库已覆盖当前状态。读缓存加载失败由它自己记，
     // 这里不收错误事件。
-    _rows = VideoLibraryProjection.of(_db).changes().listen(_onRows);
+    _rows = VideoLibraryProjection.of(
+      _db,
+    ).changes(differs: _coverPointerChanged).listen(_onRows);
     _schedule(full: true);
   }
 
@@ -85,7 +87,6 @@ final class VideoLibraryMaintenance {
         snapshot.byUid[uid],
       ),
     );
-    if (touched.isEmpty) return;
     _pendingUids.addAll(touched);
     _schedule(full: false);
   }

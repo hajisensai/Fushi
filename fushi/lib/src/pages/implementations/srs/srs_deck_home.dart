@@ -92,6 +92,24 @@ SrsDeckSummary _srsRootOf(
   return d;
 }
 
+/// 今日计划（两套设计系统同）画到的牌组数据：顶层牌组的名字与今日计数（[FushiInputMemo] 的输入）。
+List<Object?> _srsTodayInputs(SrsDeckListData data) => <Object?>[
+  for (final SrsDeckSummary d in data.decks)
+    if (d.depth == 0)
+      <Object?>[
+        d.deck.id,
+        d.fullName,
+        d.newCount,
+        d.learnCount,
+        d.reviewCount,
+        d.totalCards > 0,
+        d.reviewMinutesLeft,
+        d.reviewEligible,
+        d.rwkvPending,
+        d.rwkvScheduled,
+      ],
+];
+
 /// 日期格式化：按当前语言，没有该语言的日期数据时退回英文（[srsHomeStatsProvider] 已备好数据）。
 String _srsHomeDate(int day, DateFormat Function(String locale) pattern) {
   final DateTime d = srsDayToDate(day);
@@ -139,6 +157,67 @@ double srsHomeListBottomPadding(BuildContext context) =>
     bottomSafeInsetOf(context) +
     _kSrsHomeFabClearance;
 
+/// 宽屏默认显示哪个牌组的详情（两套设计系统同）：有效的选中 → 第一个有活的顶层牌组 → 第一个顶层牌组。
+SrsDeckSummary? _srsHomeSelection(
+  SrsDeckListData data,
+  Map<String, SrsDeckSummary> byId,
+  String? selectedId,
+) =>
+    (selectedId == null ? null : byId[selectedId]) ??
+    data.firstRootWithWork ??
+    data.decks.where((SrsDeckSummary d) => d.parentId == null).firstOrNull;
+
+/// 牌组详情块画到的、牌组计数之外的数据。
+typedef _SrsDetailFacts = ({
+  SrsHomeDeckDetail? detail,
+  int? today,
+  bool isDefault,
+  bool canMoveUp,
+  bool canMoveDown,
+});
+
+/// 牌组详情块（两套设计系统同）：详情统计由内核按这个牌组子树出一份（按牌组记住，切回来不再要），没到之前图表处
+/// 留位；换了快照重取期间留着上一份，取回来数没变就不重画。[builder] 另用到的数据放 [extra]。
+Widget _srsDeckDetailBlock({
+  required SrsDeckListData data,
+  required SrsHomeStats? stats,
+  required SrsDeckSummary deck,
+  required Widget Function(_SrsDetailFacts facts) builder,
+  Object? extra,
+}) {
+  final List<SrsDeckSummary> level = _siblingsOf(data.decks, deck);
+  final int i = level.indexWhere(
+    (SrsDeckSummary d) => d.deck.id == deck.deck.id,
+  );
+  return FutureBuilder<SrsHomeDeckDetail>(
+    future: stats?.detailFor(
+      deck.deck.id,
+      srsDeckSubtreeIds(data.decks, deck.deck.id),
+    ),
+    builder: (BuildContext context, AsyncSnapshot<SrsHomeDeckDetail> s) {
+      final _SrsDetailFacts facts = (
+        detail: s.data,
+        today: stats?.today,
+        isDefault: deck.deck.id == data.store.defaultDeckId,
+        canMoveUp: i > 0,
+        canMoveDown: i >= 0 && i < level.length - 1,
+      );
+      return FushiInputMemo(
+        inputs: <Object?>[
+          deck,
+          facts.detail?.figures,
+          facts.today,
+          facts.isDefault,
+          facts.canMoveUp,
+          facts.canMoveDown,
+          extra,
+        ],
+        builder: (BuildContext context) => builder(facts),
+      );
+    },
+  );
+}
+
 /// 复习首页：根层（今日计划 + 牌组树 + 热力图 / 预测），宽屏右栏是选中牌组详情；手机上 [focus]
 /// 非 null 时是该牌组的详情页。
 class _SrsHomeView extends StatelessWidget {
@@ -185,18 +264,6 @@ class _SrsHomeView extends StatelessWidget {
   onSetCollapsed;
   final _DeckPlace onPlace;
 
-  /// 宽屏右栏默认显示的牌组：有效的选中 → 第一个有活的顶层牌组 → 第一个顶层牌组。
-  SrsDeckSummary? _selection(Map<String, SrsDeckSummary> byId) {
-    final SrsDeckSummary? picked = selectedId == null ? null : byId[selectedId];
-    if (picked != null) return picked;
-    final SrsDeckSummary? work = data.firstRootWithWork;
-    if (work != null) return work;
-    for (final SrsDeckSummary d in data.decks) {
-      if (d.parentId == null) return d;
-    }
-    return null;
-  }
-
   Widget _tree({
     required String? rootId,
     required List<Widget> header,
@@ -222,44 +289,55 @@ class _SrsHomeView extends StatelessWidget {
   );
 
   Widget _detail(SrsDeckSummary deck, Map<String, SrsDeckSummary> byId) {
-    final List<SrsDeckSummary> level = _siblingsOf(data.decks, deck);
-    final int i = level.indexWhere(
-      (SrsDeckSummary d) => d.deck.id == deck.deck.id,
+    final RoundedPolygon shape = _srsDeckBadgeShape(
+      _srsRootIndexOf(data.decks, _srsRootOf(deck, byId)),
     );
-    final SrsDeckSummary root = _srsRootOf(deck, byId);
-    // 详情统计由内核按这个牌组子树出一份（按牌组记住，切回来不再要）；没到之前图表处留位。
-    return FutureBuilder<SrsHomeDeckDetail>(
-      future: stats?.detailFor(
-        deck.deck.id,
-        srsDeckSubtreeIds(data.decks, deck.deck.id),
+    return _srsDeckDetailBlock(
+      data: data,
+      stats: stats,
+      deck: deck,
+      extra: shape,
+      builder: (_SrsDetailFacts f) => _SrsDeckDetail(
+        key: ValueKey<String>('srs-home-detail-${deck.deck.id}'),
+        deck: deck,
+        detail: f.detail,
+        today: f.today,
+        shape: shape,
+        isDefault: f.isDefault,
+        canMoveUp: f.canMoveUp,
+        canMoveDown: f.canMoveDown,
+        onReview: onReview,
+        onAction: onAction,
       ),
-      builder: (BuildContext context, AsyncSnapshot<SrsHomeDeckDetail> s) =>
-          _SrsDeckDetail(
-            key: ValueKey<String>('srs-home-detail-${deck.deck.id}'),
-            deck: deck,
-            detail: s.data,
-            today: stats?.today,
-            shape: _srsDeckBadgeShape(_srsRootIndexOf(data.decks, root)),
-            isDefault: deck.deck.id == data.store.defaultDeckId,
-            canMoveUp: i > 0,
-            canMoveDown: i >= 0 && i < level.length - 1,
-            onReview: onReview,
-            onAction: onAction,
-          ),
     );
   }
+
+  Widget _todayPlan({required bool horizontal}) => FushiInputMemo(
+    key: const ValueKey<String>('srs-home-today-memo'),
+    inputs: <Object?>[_srsTodayInputs(data), stats?.reviewFigures, horizontal],
+    builder: (BuildContext context) => _SrsTodayPlan(
+      key: const ValueKey<String>('srs-home-today'),
+      data: data,
+      stats: stats,
+      horizontal: horizontal,
+      onReview: onReview,
+    ),
+  );
+
+  Widget _heatmap(SrsHomeStats s, {bool totals = false}) => FushiInputMemo(
+    key: const ValueKey<String>('srs-home-heatmap-memo'),
+    inputs: <Object?>[s.reviewFigures, totals],
+    builder: (BuildContext context) => _SrsHeatmapCard(
+      key: const ValueKey<String>('srs-home-heatmap'),
+      stats: s,
+      totals: totals,
+    ),
+  );
 
   /// 根层树上方的部分：横幅 + 今日计划 + 「牌组 · N 张」。
   List<Widget> _rootHeader({required bool horizontal}) => <Widget>[
     ...banners,
-    if (data.totalCards > 0)
-      _SrsTodayPlan(
-        key: const ValueKey<String>('srs-home-today'),
-        data: data,
-        stats: stats,
-        horizontal: horizontal,
-        onReview: onReview,
-      ),
+    if (data.totalCards > 0) _todayPlan(horizontal: horizontal),
     if (data.decks.isNotEmpty)
       _SrsHomeSectionHeader(
         key: const ValueKey<String>('srs-home-decks-header'),
@@ -297,7 +375,7 @@ class _SrsHomeView extends StatelessWidget {
     double top,
   ) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final SrsDeckSummary? selected = _selection(byId);
+    final SrsDeckSummary? selected = _srsHomeSelection(data, byId, selectedId);
     final SrsHomeStats? s = stats;
     final Widget? detail = selected == null
         ? null
@@ -317,21 +395,9 @@ class _SrsHomeView extends StatelessWidget {
             ),
           );
     final List<Widget> band = <Widget>[
-      if (data.totalCards > 0)
-        _SrsTodayPlan(
-          key: const ValueKey<String>('srs-home-today'),
-          data: data,
-          stats: s,
-          horizontal: true,
-          onReview: onReview,
-        ),
+      if (data.totalCards > 0) _todayPlan(horizontal: true),
       ?detail,
-      if (s != null)
-        _SrsHeatmapCard(
-          key: const ValueKey<String>('srs-home-heatmap'),
-          stats: s,
-          totals: true,
-        ),
+      if (s != null) _heatmap(s, totals: true),
     ];
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
@@ -387,7 +453,11 @@ class _SrsHomeView extends StatelessWidget {
     }
 
     if (wide) {
-      final SrsDeckSummary? selected = _selection(byId);
+      final SrsDeckSummary? selected = _srsHomeSelection(
+        data,
+        byId,
+        selectedId,
+      );
       return LayoutBuilder(
         builder: (BuildContext context, BoxConstraints constraints) {
           final double content = math.min(
@@ -407,11 +477,8 @@ class _SrsHomeView extends StatelessWidget {
           final bool three = content >= _kSrsHomeThreeColumnMin;
           final List<Widget> statCards = <Widget>[
             if (s != null) ...<Widget>[
-              _SrsHeatmapCard(
-                key: const ValueKey<String>('srs-home-heatmap'),
-                stats: s,
-              ),
-              ..._srsHomeDueCards(s, data),
+              _heatmap(s),
+              ..._srsHomeDueCards(s, data, apple: false),
             ],
           ];
           // 两栏时热力图（宽）跟在树下面，未来 7 天 / RWKV 此刻（窄）跟在详情下面，两栏高度大致平衡；
@@ -495,10 +562,19 @@ class _SrsHomeView extends StatelessWidget {
         footer: <Widget>[
           ..._pairedSection(),
           if (s != null)
-            _SrsHomeStatsPair(
-              key: const ValueKey<String>('srs-home-stats'),
-              stats: s,
-              data: data,
+            FushiInputMemo(
+              key: const ValueKey<String>('srs-home-stats-memo'),
+              inputs: <Object?>[
+                s.reviewFigures,
+                s.dueFigures,
+                data.todayReview,
+                data.rwkvPending,
+              ],
+              builder: (BuildContext context) => _SrsHomeStatsPair(
+                key: const ValueKey<String>('srs-home-stats'),
+                stats: s,
+                data: data,
+              ),
             ),
         ],
         padding: padding,
@@ -2190,7 +2266,7 @@ class _SrsHomeStatsPair extends StatelessWidget {
           key: const ValueKey<String>('srs-home-heatmap'),
           stats: stats,
         ),
-        ..._srsHomeDueCards(stats, data),
+        ..._srsHomeDueCards(stats, data, apple: false),
       ],
     );
   }

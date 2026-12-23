@@ -46,6 +46,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart'
     show ShelfSelectionCheck;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
+import 'package:fushi/src/utils/components/fushi_row_selector.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_column.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -1224,9 +1225,9 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList>
         .read(musicHostProvider)
         .musicSession
         .engine;
-    return MusicNowPlayingMatch(
-      listenable: engine,
-      isCurrent: () => engine.current?.trackUid == uid,
+    return FushiRowSelector<bool>(
+      changes: engine,
+      select: () => engine.current?.trackUid == uid,
       builder: (BuildContext context, bool playing) => row(playing),
     );
   }
@@ -1411,7 +1412,7 @@ class MusicTrackListPage extends StatelessWidget {
 }
 
 /// 按播放项身份（[trackUid]，与排进引擎队列的 `MusicPlayItem.trackUid` 同一口径）
-/// 认「正在播放」：从 [appProvider] 取音乐引擎交给 [MusicNowPlayingMatch]。
+/// 认「正在播放」：从 [appProvider] 取音乐引擎交给 [FushiRowSelector]。
 /// 放在这里而不是行外观文件（`music_track_row_surface.dart`）：外观层不接
 /// AppModel，否则它会被拉进 import 大环（`import_cycle_guard_test`）。
 /// [trackUid] 为 null（认不出身份的行）恒为 false，不挂监听。
@@ -1433,9 +1434,9 @@ class MusicNowPlayingTrack extends ConsumerWidget {
         .read(musicHostProvider)
         .musicSession
         .engine;
-    return MusicNowPlayingMatch(
-      listenable: engine,
-      isCurrent: () => engine.current?.trackUid == uid,
+    return FushiRowSelector<bool>(
+      changes: engine,
+      select: () => engine.current?.trackUid == uid,
       builder: builder,
     );
   }

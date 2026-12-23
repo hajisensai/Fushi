@@ -197,8 +197,7 @@ import 'package:fushi/src/platform/widget_snapshot.dart'
         computeStudyGoals,
         studyGoalDailySeries,
         studyGoalDailyShare;
-import 'package:fushi/src/srs/srs_home_stats.dart'
-    show SrsHomeStats, srsHomeStatsProvider;
+import 'package:fushi/src/srs/srs_home_stats.dart' show SrsHomeStats;
 import 'package:fushi/src/stats/study_goal_record.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_engine/media/collections/book_series_key.dart';
@@ -4335,7 +4334,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
         input.goals.any((StudyGoal g) => g.metric == StudyGoalId.reviews) &&
         ref.watch(miningDestinationProvider).reviewsInFushi;
     if (!wantsReviews) return null;
-    final SrsHomeStats? stats = ref.watch(srsHomeStatsProvider).value;
+    final SrsHomeStats? stats = ref.watch(homeSrsStatsProvider).value;
     return stats == null
         ? <String, int>{}
         : studyReviewsByDateKey(

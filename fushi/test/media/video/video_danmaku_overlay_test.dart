@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_danmaku_model.dart';
@@ -112,13 +113,8 @@ void main() {
     );
   });
 
-  double scrollLeft(WidgetTester tester, String text) => tester
-      .widget<Positioned>(
-        find
-            .ancestor(of: find.text(text), matching: find.byType(Positioned))
-            .first,
-      )
-      .left!;
+  double scrollLeft(WidgetTester tester, String text) =>
+      tester.getTopLeft(find.text(text)).dx;
 
   testWidgets(
     'scroll danmaku interpolates between low-frequency position samples',
@@ -309,11 +305,21 @@ void main() {
   testWidgets('scroll danmaku stays fully opaque all the way out', (
     WidgetTester tester,
   ) async {
-    Future<double> opacityAt(int positionMs) async {
+    Future<double> opacityAt(
+      int positionMs, {
+      VideoDanmakuMode mode = VideoDanmakuMode.scroll,
+    }) async {
       await _pump(
         tester,
         VideoDanmakuOverlay(
-          items: <VideoDanmakuItem>[_item(0, 'コメント')],
+          items: <VideoDanmakuItem>[
+            VideoDanmakuItem(
+              startMs: 0,
+              text: 'コメント',
+              mode: mode,
+              colorArgb: 0xFFFFFFFF,
+            ),
+          ],
           enabled: true,
           maxActive: 20,
           positionMs: () => positionMs,
@@ -321,15 +327,28 @@ void main() {
           speed: () => 1.0,
         ),
       );
-      return tester
-          .widget<Opacity>(
+      expect(find.text('コメント'), findsOneWidget);
+      // 画面上真正生效的透明度 = 弹幕文本所在图层往上的 OpacityLayer。
+      Layer? layer = tester
+          .renderObject(
             find
-                .ancestor(of: find.text('コメント'), matching: find.byType(Opacity))
+                .ancestor(
+                  of: find.text('コメント'),
+                  matching: find.byType(RepaintBoundary),
+                )
                 .first,
           )
-          .opacity;
+          .debugLayer;
+      double opacity = 1;
+      while (layer != null) {
+        if (layer is OpacityLayer) opacity *= (layer.alpha ?? 255) / 255;
+        layer = layer.parent;
+      }
+      return opacity;
     }
 
+    // 对照：固定弹幕末段确实在淡出，证明这里量得到透明度。
+    expect(await opacityAt(3900, mode: VideoDanmakuMode.top), lessThan(0.9));
     expect(await opacityAt(4000), 1.0);
     expect(await opacityAt(7600), 1.0, reason: '旧实现在此处已开始渐隐（progress>0.88）');
     expect(await opacityAt(8000), 1.0, reason: '退场靠位移，不靠渐隐');
@@ -362,7 +381,7 @@ void main() {
     WidgetTester tester,
   ) async {
     // BUG-1607 的真实渲染层守卫：逐帧推进播放，记录每条弹幕**第一次渲染时**的
-    // Positioned.top，之后任何一帧都不许变。旧实现每帧按当前活动集重排行号，第一条
+    // 纵坐标，之后任何一帧都不许变。旧实现每帧按当前活动集重排行号，第一条
     // 一过期，后面每条的 top 就整体上移一格。
     int clock = 0;
     await tester.pumpWidget(
@@ -388,13 +407,7 @@ void main() {
     );
     await tester.pump();
 
-    double topOf(String text) => tester
-        .widget<Positioned>(
-          find
-              .ancestor(of: find.text(text), matching: find.byType(Positioned))
-              .first,
-        )
-        .top!;
+    double topOf(String text) => tester.getTopLeft(find.text(text)).dy;
 
     final Map<String, double> firstTop = <String, double>{};
     final Set<String> retired = <String>{};

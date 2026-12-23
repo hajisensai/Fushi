@@ -3547,8 +3547,7 @@ class _HomePageState extends BasePageState<HomePage>
         // 读缓存加载失败由它自己记日志、下次写入再试，这里只收变化。
         subscriptions.add(
           VideoLibraryProjection.of(appModelNoUpdate.database)
-              .changes()
-              .where((VideoLibrarySnapshot s) => s.uidSetChanged)
+              .changes(differs: videoBookMembershipDiffers)
               .listen((_) => unawaited(emit())),
         );
         _videoLibraryRefreshSignal.addListener(onLibraryRefresh);
