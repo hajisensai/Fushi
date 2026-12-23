@@ -34,7 +34,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/music/server/music_server.dart';
 import 'package:fushi_engine/media/music/server/subsonic_server_config.dart';
-import 'package:fushi_music/fushi_music.dart' show MusicPluginManager;
+import 'package:fushi_music/fushi_music.dart'
+    show MusicPluginManager, MusicPluginRelay, MusicPluginRelayedPlugin;
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -119,7 +120,23 @@ class _FakeBrowser implements MusicServerBrowser {
   void close() {}
 }
 
-MusicPluginManager _noPlugins() => MusicPluginManager(
+/// 中继目录：[gate] 非空时 list 卡住，模拟配对设备应答慢。
+class _FakeRelay extends Fake implements MusicPluginRelay {
+  final StreamController<void> controller = StreamController<void>.broadcast();
+  Completer<void>? gate;
+
+  @override
+  Stream<void> get changes => controller.stream;
+
+  @override
+  Future<List<MusicPluginRelayedPlugin>> list() async {
+    await gate?.future;
+    return const <MusicPluginRelayedPlugin>[];
+  }
+}
+
+MusicPluginManager _noPlugins({MusicPluginRelay? relay}) => MusicPluginManager(
+  relay: relay,
   ensureWritable: (String _) {},
   rootDir: Directory(
     '${Directory.systemTemp.path}/fushi-music-sources-test-no-plugins',
@@ -144,7 +161,11 @@ class _GatedPrefs extends PreferencesRepository {
 }
 
 /// 真 IO / 数据库在 testWidgets 的假时钟里不会完成：环境搭建与偏好写入一律走 runAsync。
-Future<_Env> _env(WidgetTester tester, {bool gatedPrefs = false}) async {
+Future<_Env> _env(
+  WidgetTester tester, {
+  bool gatedPrefs = false,
+  MusicPluginRelay? relay,
+}) async {
   final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
   addTearDown(db.close);
   final PreferencesRepository prefs = gatedPrefs
@@ -156,7 +177,7 @@ Future<_Env> _env(WidgetTester tester, {bool gatedPrefs = false}) async {
   final AppModel app = AppModel(testPlatformServices())
     ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: dir)
     ..wireDatabaseForTesting(db)
-    ..musicHost.wireMusicPluginManagerForTesting(_noPlugins());
+    ..musicHost.wireMusicPluginManagerForTesting(_noPlugins(relay: relay));
   return (app: app, prefs: prefs);
 }
 
@@ -316,6 +337,31 @@ void main() {
     }))!;
     expect(back.first.source.key, 'server:subsonic-b');
     expect(back.first.enabled, isFalse);
+    await _teardown(tester);
+  });
+
+  testWidgets('来源页：中继目录变化时旧列表留到新列表读完，不清成加载态', (WidgetTester tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 1600);
+    addTearDown(tester.view.reset);
+    final _FakeRelay relay = _FakeRelay();
+    final _Env env = await _env(tester, relay: relay);
+    await tester.pumpWidget(_host(env.app, const MusicOnlineSourcesView()));
+    await _settle(tester);
+    final Finder row = find.byKey(
+      const ValueKey<String>('music-source-$kAppleMusicSourceKey'),
+    );
+    expect(row, findsOneWidget);
+
+    relay.gate = Completer<void>();
+    relay.controller.add(null);
+    for (int i = 0; i < 5; i++) {
+      await tester.pump();
+      expect(row, findsOneWidget);
+    }
+    relay.gate!.complete();
+    await _settle(tester);
+    expect(row, findsOneWidget);
     await _teardown(tester);
   });
 
