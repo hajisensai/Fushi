@@ -107,19 +107,27 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
   /// [applyAggregateBody]，并回执哪些行没收（client 带了要回执的头才走这里）。
   /// [heldEtag] 给了就把落库之后的正文也算出来（顺手进 [HostManifestBodyCaches.aggregate]，
   /// 下一次 GET 不必再算），回执附上相对它的增量。
+  ///
+  /// 库连接与它的缓存在第一个 await 之前一起取定：中途库换代，算出来的仍是旧库的正文，
+  /// 只许进旧库那份缓存。
   @override
   Future<AggregatePushReceipt?> applyAggregateBodyWithReceipt(
     Uint8List body, {
     String? heldEtag,
-  }) async => _aggregateInbound().applyWireBodyWithReceipt(
-    body,
-    stats: true,
-    favorites: true,
-    webHistory: await readWebHistorySyncEnabled(_db),
-    copyFor: heldEtag == null
+  }) async {
+    final AggregateSyncService inbound = _aggregateInbound();
+    final ({String etag, HostManifestBodyCache bodies})? copyFor =
+        heldEtag == null
         ? null
-        : (etag: heldEtag, bodies: _manifestBodyCaches.value.aggregate),
-  );
+        : (etag: heldEtag, bodies: _manifestBodyCaches.value.aggregate);
+    return inbound.applyWireBodyWithReceipt(
+      body,
+      stats: true,
+      favorites: true,
+      webHistory: await readWebHistorySyncEnabled(_db),
+      copyFor: copyFor,
+    );
+  }
 
   AggregateSyncService _aggregateInbound() =>
       AggregateSyncService(_db, localApplyLock: _runSyncStateExclusive);

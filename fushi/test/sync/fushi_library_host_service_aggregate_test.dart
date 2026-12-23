@@ -1,8 +1,10 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/sync/aggregate_snapshot.dart';
+import 'package:fushi_engine/sync/aggregate_sync_service.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -172,5 +174,49 @@ void main() {
           .toSet();
       expect(got, <String>{'wHost', 'wPeer'});
     });
+  });
+
+  // 切档案 / 恢复备份正好落在 PUT 开头：这次请求算出的是旧库的正文，进了新库的缓存就会
+  // 一直发给所有对端，直到新库下一次写入。
+  test('推送途中库换代：旧库的正文不进新库的缓存', () async {
+    final FushiDatabase next = FushiDatabase.forTesting(
+      NativeDatabase.memory(),
+    );
+    addTearDown(next.close);
+    for (final (FushiDatabase lib, String word) in <(FushiDatabase, String)>[
+      (db, 'old-library'),
+      (next, 'new-library'),
+    ]) {
+      await lib.addFavoriteWord(
+        expression: word,
+        reading: 'r',
+        glossary: 'g',
+        sourceType: 'book',
+        dateKey: '2026-06-01',
+      );
+    }
+    FushiDatabase current = db;
+    final LocalLibraryHostService svc = partialLibraryHost(
+      database: () => current,
+      dictionaryResourceRoot: Directory.systemTemp,
+      refreshDictionaryCache: () async {},
+      runExclusive: (Future<void> Function() body) => body(),
+    );
+    final Future<Object?> put = svc.syncState.applyAggregateBodyWithReceipt(
+      utf8.encode('{}'),
+      heldEtag: 'W/"held"',
+    );
+    current = next;
+    expect(await put, isNotNull);
+    expect(
+      utf8.decode((await svc.syncState.getAggregateManifestBody()).bytes),
+      utf8.decode(
+        (await AggregateSyncService(next).encodeLocalWireBody(
+          stats: true,
+          favorites: true,
+          webHistory: false,
+        )).bytes,
+      ),
+    );
   });
 }
