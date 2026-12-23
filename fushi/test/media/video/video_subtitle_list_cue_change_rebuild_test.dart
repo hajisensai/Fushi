@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart' show ByteData, FontLoader;
-import 'package:flutter/widgets.dart' show debugOnRebuildDirtyWidget;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_jump_panel.dart';
@@ -244,7 +243,7 @@ void main() {
           of: find.byKey(const ValueKey<int>(500)),
           matching: find.byType(SubtitleTranscriptAction),
         );
-        tester.widget<SubtitleTranscriptAction>(action.last).onPressed!();
+        tester.widget<SubtitleTranscriptAction>(action.last).onPressed();
         await tester.pumpAndSettle();
         expect(_starredRows(tester), contains(500));
       });

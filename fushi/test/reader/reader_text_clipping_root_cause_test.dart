@@ -6,6 +6,7 @@ import 'package:fushi/src/reader/reader_chrome_floating.dart';
 import 'package:fushi/src/reader/reader_content_styles.dart';
 import 'package:fushi/src/reader/reader_desktop_chrome.dart';
 import 'package:fushi/src/reader/reader_engine_config.dart';
+import 'package:fushi/src/reader/reader_layout_geometry.dart';
 import 'package:fushi/src/reader/reader_page_spread.dart';
 import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
@@ -270,16 +271,18 @@ void main() {
         initialCharOffset: -1,
         initialCharOffsetEnd: -1,
         initialFragment: null,
-        chromeTopInset: 48,
-        chromeBottomInset: 34,
-        chromeLeftInset: 44,
-        chromeRightInset: 12,
-        dartPageWidth: 393.8,
-        dartPageHeight: 852.9,
-        marginTop: 2,
-        marginBottom: 2,
-        marginLeft: 3,
-        marginRight: 3,
+        layout: ReaderLayoutGeometry(
+          chromeTopInset: 48,
+          chromeBottomInset: 34,
+          chromeLeftInset: 44,
+          chromeRightInset: 12,
+          pageWidth: 393.8,
+          pageHeight: 852.9,
+          marginTop: 2,
+          marginBottom: 2,
+          marginLeft: 3,
+          marginRight: 3,
+        ),
         blurImages: false,
         revealedKeys: <String>[],
         perfTraceEnabled: false,

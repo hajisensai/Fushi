@@ -756,7 +756,7 @@ class StudyGoalSettingsProgress extends ChangeNotifier {
     _awaitingReviews = true;
     try {
       await container.read(srsHomeStatsProvider.future);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('settings.study_goals.reviews', e, stack);
     } finally {
       _awaitingReviews = false;

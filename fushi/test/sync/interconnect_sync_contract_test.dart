@@ -39,7 +39,6 @@ import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:fushi_engine/sync/video_metadata_pull_ledger.dart';
 import 'package:fushi_engine/sync/video_metadata_work_target.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
-import 'package:fushi_engine/sync/sync_channel_scope.dart';
 import 'package:fushi_engine/sync/sync_manifest_codec.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as raw;

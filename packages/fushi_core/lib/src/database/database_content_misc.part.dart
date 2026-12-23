@@ -2104,7 +2104,7 @@ mixin _FushiDbContentMisc
                   epubBooks.format,
                   epubBooks.sourceMetadata,
                 ])
-                ..where(epubBooks.uid.isInKeys(uids)))
+                ..where(epubBooks.uid.isInIndexedKeys(uids)))
               .get())
         if (BookProgressShape.of(
               format: row.read(epubBooks.format)!,

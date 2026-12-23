@@ -18,6 +18,10 @@
 /// 全部入口只在 assert 里调用，profile / release 下没有任何开销。
 library;
 
+// 包一层 provider 才拦得到「谁在什么时候订了哪几项」，riverpod 2 没有给这件事的公开扩展点；
+// 只转发给被包的那个，不改它的行为。升级 riverpod 时要连同这个文件一起核对。
+// ignore_for_file: invalid_use_of_internal_member, subtype_of_sealed_class
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
