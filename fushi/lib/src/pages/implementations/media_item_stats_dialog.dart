@@ -1,7 +1,7 @@
 /// 库页条目「查看统计」：从书 / 漫画 / 视频 / 游戏的右键或长按菜单反查这一项的
 /// 学习统计（2026-09-28 用户要求）。
 ///
-/// 只从统一事实面 [loadStatFacts] 切片（统计域 v92 读取纪律），不自己读表：
+/// 只从统一事实面 [loadVisibleStatFacts] 切片（统计域 v92 读取纪律），不自己读表：
 ///  * 事实按 `mediaKind` + 稳定身份 `mediaKey` 归属（书 / 漫画 = bookKey，
 ///    有声书 / 字幕书可能记在 SRT uid 下，所以身份是**一组**；视频 = bookUid；
 ///    游戏 = galgames.id）。legacy 无身份行按标题回退，与 [statFactBelongsToBook]
@@ -13,6 +13,7 @@ library;
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
@@ -261,7 +262,7 @@ class _MediaItemStatsDialogState extends State<MediaItemStatsDialog> {
 
   Future<void> _load() async {
     try {
-      final StatFacts facts = await loadStatFacts(
+      final StatFacts facts = await loadVisibleStatFacts(
         widget.database,
         activityLimit: 0,
         includeCounters: true,

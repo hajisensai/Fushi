@@ -257,16 +257,36 @@ final class MediaVisibility {
 
   /// 统计事实面去掉上锁作品（[StatFacts.withoutWorks]，每一面与合计都不含它们）。
   /// 没有要藏的时原样返回。总量随之不含上锁作品——解锁前它们在这台设备上就像不存在。
-  StatFacts visibleStatFacts(StatFacts facts) => !hidesAnything
-      ? facts
-      : facts.withoutWorks(
-          hidesWork: hidesWork,
-          hidesFavorite: (FavoriteSentenceStatRow s) => hidesFavorite(
-            source: s.source,
-            bookKey: s.bookKey,
-            title: s.bookTitle,
-          ),
-        );
+  ///
+  /// 同一份 [facts] × 内容相同的口径返回同一个对象（只记最近一种口径，随 [facts]
+  /// 回收）：共享事实面没换时重复读不重算，按身份记忆的派生（首页）也不会白算。
+  StatFacts visibleStatFacts(StatFacts facts) {
+    if (!hidesAnything) return facts;
+    final ({MediaVisibility by, StatFacts visible})? last = _visibleOf[facts];
+    if (last != null && last.by._hidesSameAs(this)) return last.visible;
+    final StatFacts visible = facts.withoutWorks(
+      hidesWork: hidesWork,
+      hidesFavorite: (FavoriteSentenceStatRow s) => hidesFavorite(
+        source: s.source,
+        bookKey: s.bookKey,
+        title: s.bookTitle,
+      ),
+    );
+    _visibleOf[facts] = (by: this, visible: visible);
+    return visible;
+  }
+
+  static final Expando<({MediaVisibility by, StatFacts visible})> _visibleOf =
+      Expando<({MediaVisibility by, StatFacts visible})>('visibleStatFacts');
+
+  /// 与 [other] 藏的本机作品相同（快照按内容比，不按实例）。
+  bool _hidesSameAs(MediaVisibility other) {
+    if (identical(this, other)) return true;
+    if (_pending != other._pending) return false;
+    final MediaLockSnapshot? a = _snapshot;
+    final MediaLockSnapshot? b = other._snapshot;
+    return a == null || b == null ? a == b : a.sameAs(b);
+  }
 
   /// 现读一份口径（没有 BuildContext 的异步 loader 用）：已解锁 = [all]。
   static Future<MediaVisibility> load(FushiDatabase db) async {

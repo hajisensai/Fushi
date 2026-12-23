@@ -7,6 +7,7 @@ import 'dart:ui' as ui show Image;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
+import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/lookup/latin_word_lookup.dart';
 import 'package:fushi/src/lookup/lookup_match_measure.dart';

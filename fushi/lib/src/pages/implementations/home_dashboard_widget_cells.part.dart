@@ -1411,14 +1411,15 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
   }) {
     final AppModel appModel = ref.read(appProvider);
     // 经典外观只在「没有目标 / 一条全部语言的每日字数目标」时出现（[_todayClassic]），
-    // 分子就是今日学习字数（全部语言）。
+    // 环的分子是今日学习字数（全部语言）。
     final StudyGoal? classicGoal = _classicCharsGoal;
     final int goal = classicGoal?.target ?? 0;
     final StudyGoalUnit unit = classicGoal == null
         ? StudyGoalUnit.chars
         : studyGoalUnitOf(classicGoal, appModel.prefsRepo.readingGoalTextUnit);
     final (chars: int todayChars, ms: int todayMs) = _todayTotals;
-    final int goalChars = todayChars;
+    // 环是目标进度，按全量算；大字与时长不含上锁作品。
+    final int goalChars = _todayGoalChars;
     final bool hasGoal = goal > 0;
     final String todayTime = formatStatTime(todayMs);
     // 副行只写目标（设计稿 11-20 #12）：大字已经是今日字数，副行再写一遍

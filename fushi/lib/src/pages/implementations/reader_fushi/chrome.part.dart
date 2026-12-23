@@ -3724,8 +3724,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
     final StatCalendar calendar = ref.read(activeStatCalendarProvider);
     // includeCounters：今天的查词 / 制卡数从 per-book 计数面切（`lookup_mining_counters`）。
     // 只读本书（m5：全量读在大库上每开一次侧栏都要几百毫秒）。
-    final StatFacts facts = await loadStatFacts(
+    final StatFacts facts = await loadRawStatFacts(
       appModel.database,
+      use: StatRawUse.openedWork,
       activityLimit: 0,
       includeCounters: true,
       scope: StatFactsScope.media(

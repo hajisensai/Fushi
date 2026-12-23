@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/media/privacy/media_visibility_providers.dart';
+import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:fushi_dictionary/fushi_dictionary.dart' show JapaneseLanguage;
@@ -115,7 +117,7 @@ const int _kCoverProbeLimit = kWidgetShelfLimit;
 ///     对应 tab（与首页远端卡一致）。
 ///   - 用户自配服务器条目：与「接下来」同一份 [ServerContinueFeed] 缓存、同一道
 ///     opt-in 门控，点卡走 `fushi://widget/server`。
-/// - 今日 / 近 7 天 / 35 天 / 16 周热力图：[loadStatFacts] 的完整日面（阅读 + 视频 +
+/// - 今日 / 近 7 天 / 35 天 / 16 周热力图：去掉上锁作品的统计日面（阅读 + 视频 +
 ///   游戏，与首页「今日」卡同一批行），窗口 [StatWindow]；下一个统计日边界给快照的
 ///   `rollover`（小组件零点自己换日）。
 /// - 复习到期预排：内置 SRS 时按学习步 `dueAt` 与次日到期复习卡排出 `srs.timeline`
@@ -158,6 +160,7 @@ class WidgetSnapshotSource {
   bool _nowPlayingRunning = false;
   bool _nowPlayingRerun = false;
   ProviderSubscription<int>? _srsSubscription;
+  ProviderSubscription<MediaVisibility>? _lockSubscription;
   Timer? _debounceTimer;
 
   // ---- Downloads widget: light republish loop (see [_scheduleDownloadsTick]) ----
@@ -188,6 +191,12 @@ class WidgetSnapshotSource {
     _srsSubscription = _ref.listenManual<int>(
       srsRevisionProvider,
       (int? _, int __) => requestRefresh(),
+    );
+    // 锁定 / 解锁：小组件在 app 外面，不等去抖，当场重出快照。首次读完上锁快照也要重出：
+    // 上一份采集之后才上的锁可能就混在这第一次里。内容没变时发布端自己去重。
+    _lockSubscription = _ref.listenManual<MediaVisibility>(
+      mediaVisibilityProvider,
+      (MediaVisibility? _, MediaVisibility _) => unawaited(refreshNow()),
     );
     appModel.musicHost.musicSession.addListener(_onPlaybackChanged);
     appModel.audiobookHost.audiobookSession.addListener(_onPlaybackChanged);
@@ -246,6 +255,8 @@ class WidgetSnapshotSource {
     _dataSubscription = null;
     _srsSubscription?.close();
     _srsSubscription = null;
+    _lockSubscription?.close();
+    _lockSubscription = null;
     _cancelLibraryWatches();
     _started = false;
   }
@@ -336,7 +347,11 @@ class WidgetSnapshotSource {
       _ref.read(activeStatCalendarProvider),
     );
 
-    final StatFacts facts = await loadStatFacts(db, activityLimit: 0);
+    // 目标分子按全量算（[StatRawUse.studyGoals]）；其余各块用下面滤掉上锁作品的 [facts]。
+    final StatFacts goalFacts = await loadRawStatFacts(
+      db,
+      use: StatRawUse.studyGoals,
+    );
     final List<StudyGoal> goals = appModel.prefsRepo.studyGoals;
     final Map<String, String> goalMediaLanguages =
         await loadStudyGoalMediaLanguagesFor(db, goals);
@@ -344,6 +359,7 @@ class WidgetSnapshotSource {
     // 桌面 / 锁屏小组件在 app 外面，更不能露出上锁（未解锁）的作品
     // （[MediaVisibility]，唯一的上锁过滤入口）。
     final MediaVisibility lockVisibility = await MediaVisibility.load(db);
+    final StatFacts facts = lockVisibility.visibleStatFacts(goalFacts);
     final List<WidgetMediaInput> media = <WidgetMediaInput>[
       for (final WidgetMediaInput m in <WidgetMediaInput>[
         if (modules.isEnabled(ModuleId.books) ||
@@ -401,7 +417,7 @@ class WidgetSnapshotSource {
             db: db,
             profile: profile,
             modules: modules,
-            facts: facts,
+            goalFacts: goalFacts,
             now: now,
             srsFor: srsFor,
           )
@@ -416,12 +432,15 @@ class WidgetSnapshotSource {
       nowPlaying: await _collectNowPlaying(appModel),
       media: await _withCovers(media, appModel),
       immersion: immersion,
+      goalImmersion: identical(facts, goalFacts)
+          ? immersion
+          : buildStudyImmersionInput(goalFacts.daily, window),
       // 目标：与首页「目标」格同一份装配（study_goals.dart）。
       goals: buildStudyGoalsInput(
         prefs: appModel.prefsRepo,
         goals: goals,
         mediaLanguages: goalMediaLanguages,
-        daily: facts.daily,
+        daily: goalFacts.daily,
         window: window,
         minedByDay: minedByDay,
       ),
@@ -463,7 +482,7 @@ class WidgetSnapshotSource {
 
   /// 非激活配置的小组件输入（目标 + 复习去向），读 [ProfileRepository.loadSettingsView]
   /// 的只读视图——与浏览器扩展「按别的配置查词 / 制卡」同一套合成规则，不切配置、不碰
-  /// live 状态。目标进度的日面原料（[facts]）是同一个库，与激活配置共用；制卡日表按这份配置的窗口裁。
+  /// live 状态。目标进度的日面原料（[goalFacts]）是同一个库，与激活配置共用；制卡日表按这份配置的窗口裁。
   ///
   /// 配置行已不存在（视图为 null）的配置直接缺席：选了它的小组件由原生侧退回激活配置。
   ///
@@ -474,7 +493,7 @@ class WidgetSnapshotSource {
     required FushiDatabase db,
     required ProfileUiState profile,
     required ModuleVisibility modules,
-    required StatFacts facts,
+    required StatFacts goalFacts,
     required DateTime now,
     required Future<WidgetSrsInput> Function(
       WidgetSrsProvider provider, {
@@ -495,7 +514,7 @@ class WidgetSnapshotSource {
         prefs: prefs,
         goals: goals,
         mediaLanguages: await loadStudyGoalMediaLanguagesFor(db, goals),
-        daily: facts.daily,
+        daily: goalFacts.daily,
         window: window,
         minedByDay: await loadStudyMinedByDay(db, window),
       );
@@ -599,15 +618,16 @@ class WidgetSnapshotSource {
     try {
       do {
         _nowPlayingRerun = false;
-        final Map<String, Object?>? base = _lastSnapshot;
-        if (base == null) {
+        if (_lastSnapshot == null) {
           await refreshNow();
           return;
         }
         if (!_isActive()) return;
         final AppModel appModel = _ref.read(appProvider);
         final WidgetNowPlayingInput? input = await _collectNowPlaying(appModel);
-        if (!_isActive()) return;
+        // 等完才取底稿：等待期间可能刚因锁定重出过，拿旧底稿会把上锁作品又发回去。
+        final Map<String, Object?>? base = _lastSnapshot;
+        if (base == null || !_isActive()) return;
         final Map<String, Object?> next = <String, Object?>{
           ...base,
           'generatedAt': DateTime.now().millisecondsSinceEpoch,
@@ -1119,8 +1139,7 @@ class WidgetSnapshotSource {
   /// vocab / SRS re-collection) and republishes it.
   Future<void> _downloadsTick() async {
     if (!enabled || !_started || !_isActive()) return;
-    final Map<String, Object?>? base = _lastSnapshot;
-    if (base == null) {
+    if (_lastSnapshot == null) {
       unawaited(refreshNow());
       return;
     }
@@ -1130,7 +1149,10 @@ class WidgetSnapshotSource {
       final WidgetDownloadsInput input = await _collectDownloads(
         _ref.read(appProvider),
       );
-      if (!_isActive()) return;
+      // Read after the await, like [_publishNowPlaying]: a refresh for a lock
+      // change may have replaced the snapshot meanwhile.
+      final Map<String, Object?>? base = _lastSnapshot;
+      if (base == null || !_isActive()) return;
       final Map<String, Object?> next = <String, Object?>{
         ...base,
         'generatedAt': DateTime.now().millisecondsSinceEpoch,

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart' show sha256;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
@@ -59,7 +60,7 @@ export 'package:fushi/src/ops/settings_index.dart'
 ///   `setModuleOrder`）；
 /// - `/api/admin/profiles`：Profile 管理与媒体类型 / 语言绑定（`ProfileViewModel`，
 ///   与配置管理页同一组方法）；
-/// - `/api/admin/stats`：学习统计（只经 `loadStatFacts` + `StatWindow`）；
+/// - `/api/admin/stats`：学习统计（只经 `loadVisibleStatFacts` + `StatWindow`）；
 /// - `/api/admin/shortcuts`：快捷键绑定读写（`AppModel.shortcutRegistry` +
 ///   `saveShortcutRegistry`，与快捷键设置页同一条写穿路径）；
 /// - `/api/admin/ai/*`、`/api/admin/models/*`、`/api/admin/voices/*`：见
@@ -1166,11 +1167,8 @@ Future<Object?> _statsSummary(OpContext context, CtlCall call) async {
     bool Function(String) contains,
   })
   window = _statWindowOf(call.optString('window'), calendar);
-  // 当前 Profile 的统一事实面；只用日面（daily），与统计页同一口径。
-  final StatFacts facts = await loadStatFacts(
-    context.appModel.database,
-    activityLimit: 0,
-  );
+  // 当前 Profile 的统一事实面；只用日面（daily），与统计页同一口径（含不露上锁作品）。
+  final StatFacts facts = await loadVisibleStatFacts(context.appModel.database);
   return <String, Object?>{
     'window': window.name,
     'fromKey': window.fromKey,
@@ -1197,10 +1195,7 @@ Future<Object?> _statsSessions(OpContext context, CtlCall call) async {
   window = _statWindowOf(call.optString('window'), calendar);
   final int limit = call.optInt('limit') ?? 20;
   if (limit <= 0) throw const CtlFailure.badRequest('limit 必须是正整数');
-  final StatFacts facts = await loadStatFacts(
-    context.appModel.database,
-    activityLimit: 0,
-  );
+  final StatFacts facts = await loadVisibleStatFacts(context.appModel.database);
   final List<StudySession> sessions = <StudySession>[
     for (final StudySession session in facts.sessions)
       if ((mediaKind == null || session.mediaKind == mediaKind) &&

@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:async';
 
+import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
 import 'package:fushi/src/sync/interconnect_role.dart'
     show authenticatedInterconnectClient;
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -712,16 +713,13 @@ class _HomeDashboardSnapshot {
     required this.videos,
     required this.games,
     required this.tracking,
-    required this.readingRows,
-    required this.watchRows,
-    required this.gameRows,
+    required this.facts,
     required this.collectionNamesById,
     required this.primaryCollectionByEntry,
     required this.collectionCoverById,
     required this.epubUidByBookKey,
     required this.epubLocalAddedAtByKey,
     required this.memberSortIndex,
-    required this.videoWatchAtByUid,
     required this.videoDurationMsByPath,
     required this.goalMediaLanguages,
     required this.minedByDay,
@@ -737,16 +735,15 @@ class _HomeDashboardSnapshot {
   final List<VideoBookRow> videos;
   final List<GalgameEntry> games;
   final MediaTrackingHomeSnapshot tracking;
-  final List<StatFact> readingRows;
-  final List<StatFact> watchRows;
-  final List<StatFact> gameRows;
+
+  /// 未过滤的统计事实面：目标分子按全量算，其余各处经 [_HomeDashboardPageState._visibleFacts]。
+  final StatFacts facts;
   final Map<int, String> collectionNamesById;
   final Map<String, int> primaryCollectionByEntry;
   final Map<int, List<String>> collectionCoverById;
   final Map<String, String> epubUidByBookKey;
   final Map<String, int> epubLocalAddedAtByKey;
   final Map<String, int> memberSortIndex;
-  final Map<String, int> videoWatchAtByUid;
   final Map<String, int> videoDurationMsByPath;
 
   /// 媒体身份 → 内容语言（限定了语言的目标按它过滤分子）。
@@ -761,6 +758,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 上锁口径变了：远端「继续」按新口径重算（本地卡片在 build 里现算）。
   @override
   void onMediaVisibilityChanged() {
+    // 统计行由 [_statFacts] 按口径现算（[_visibleFacts]），随本次依赖变化的重建换新。
     _appliedRemoteBooks = null;
     _appliedRemoteVideos = null;
     if (_remoteGateAtLastLoad) unawaited(_loadRemoteDashboardData());
@@ -871,6 +869,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 日面（[_dayDeps]）换新时重算。
   final HomeDashboardMemo<({int chars, int ms})> _todayTotalsMemo =
       HomeDashboardMemo<({int chars, int ms})>();
+  final HomeDashboardMemo<Map<String, int>> _videoWatchAtMemo =
+      HomeDashboardMemo<Map<String, int>>();
+  final HomeDashboardMemo<int> _todayGoalCharsMemo = HomeDashboardMemo<int>();
   final HomeDashboardMemo<WidgetImmersionInput> _immersionMemo =
       HomeDashboardMemo<WidgetImmersionInput>();
   final Map<String, HomeDashboardMemo<WidgetImmersionInput>>
@@ -909,24 +910,41 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// `_remoteGateAtLastLoad`），用于在 prefsRepo 的高频通知里只识别门控翻转。
   bool _remoteGateAtLastLoad = true;
 
-  /// 已加载的统一事实面日行（v92：[StatFacts.daily] 按 mediaKind 分三份；今日
-  /// 目标分子 / 今日时长 / 近 7 日日均都对它求和，免重查）。
-  List<StatFact> _readingRows = const <StatFact>[];
-  List<StatFact> _watchRows = const <StatFact>[];
-  List<StatFact> _gameRows = const <StatFact>[];
+  /// 已加载的统一事实面（未按上锁过滤）。直接用它的只有目标分子（[_goalDailyRows]）。
+  StatFacts _statFacts = StatFacts.empty;
 
-  /// 完整日面（阅读 + 观看 + 游戏），今日目标 / 今日时长 / 近 7 日日均的数据源
-  /// （BUG-1993：目标口径 = 学习域）。派生 getter，不另存状态。
-  Iterable<StatFact> get _dailyRows =>
-      _readingRows.followedBy(_watchRows).followedBy(_gameRows);
+  /// [_statFacts] 去掉上锁作品（本次会话未解锁）。口径没变时恒为同一个对象，
+  /// 按身份记忆的派生不重算；口径一变，下一次 build 当场换成新的一份。
+  StatFacts get _visibleFacts => mediaVisibility.visibleStatFacts(_statFacts);
 
-  /// 按日派生的记忆依赖：日面三份行集 + 统计窗口（换日 / 改日界 / 改周起始日都换新）。
-  List<Object?> get _dayDeps => <Object?>[
-    _readingRows,
-    _watchRows,
-    _gameRows,
-    _statWindow,
+  /// 完整日面（阅读 + 观看 + 游戏），今日字数 / 今日时长 / 近 7 天柱条的数据源，
+  /// 不含上锁作品。
+  List<StatFact> get _dailyRows => _dailyRowsMemo.get(<Object?>[
+    _visibleFacts,
+  ], () => _studyRowsOf(_visibleFacts));
+
+  /// 目标分子的完整日面（BUG-1993：目标口径 = 学习域）。目标不列作品，按全量算
+  /// （[StatRawUse.studyGoals]），与阅读统计页的目标环同源。
+  List<StatFact> get _goalDailyRows => _goalDailyRowsMemo.get(<Object?>[
+    _statFacts,
+  ], () => _studyRowsOf(_statFacts));
+
+  final HomeDashboardMemo<List<StatFact>> _dailyRowsMemo =
+      HomeDashboardMemo<List<StatFact>>();
+  final HomeDashboardMemo<List<StatFact>> _goalDailyRowsMemo =
+      HomeDashboardMemo<List<StatFact>>();
+
+  static List<StatFact> _studyRowsOf(StatFacts facts) => <StatFact>[
+    ...facts.dailyBooks,
+    ...facts.dailyVideos,
+    ...facts.dailyGames,
   ];
+
+  /// 按日派生的记忆依赖：日面 + 统计窗口（换日 / 改日界 / 改周起始日都换新）。
+  List<Object?> get _dayDeps => <Object?>[_dailyRows, _statWindow];
+
+  /// 同 [_dayDeps]，目标分子用。
+  List<Object?> get _goalDayDeps => <Object?>[_goalDailyRows, _statWindow];
 
   /// 目标分子用的媒体语言表与制卡日表（随快照加载，改目标后 [_reloadGoalData] 重载）。
   Map<String, String> _goalMediaLanguages = const <String, String>{};
@@ -959,7 +977,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   Map<String, int> _memberSortIndex = const <String, int>{};
 
   /// 每个视频 bookUid 的最近观看时刻（epoch 毫秒），继续观看排序用。
-  Map<String, int> _videoWatchAtByUid = const <String, int>{};
+  Map<String, int> get _videoWatchAtByUid => _videoWatchAtMemo.get(<Object?>[
+    _visibleFacts,
+  ], () => statRecencyOf(_visibleFacts.dailyVideos).byKey);
 
   /// Tracking as the home page shows it: every site's state, the links and
   /// the local items no site is linked to
@@ -1362,7 +1382,12 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     // v92：学习统计只经统一事实面读取（study_segments + 冻结的 legacy 投影表，
     // 游戏时长来自 galgame_sessions、游戏 hook 字数来自 legacy game 行 + 段），
     // 首页不再自己读六张表各自累加——与阅读/视频/游戏统计页同一份事实。
-    final Future<StatFacts> factsF = loadStatFacts(db, profileId: profileId);
+    // 读全量（目标分子要）；上屏的行在 [_visibleFacts] 按此刻的上锁口径过滤。
+    final Future<StatFacts> factsF = loadRawStatFacts(
+      db,
+      use: StatRawUse.studyGoals,
+      profileId: profileId,
+    );
     // 目标记录可能在别处（设置页）改出限定语言的目标：媒体语言表总是加载（三条
     // 只取两列的查询），不随此刻的目标列表决定。
     final Future<Map<String, String>> goalMediaF = loadStudyGoalMediaLanguages(
@@ -1410,9 +1435,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     ]);
     final List<VideoBookRow> videos = await videosF;
     final StatFacts facts = await factsF;
-    final List<StatFact> reading = facts.dailyBooks.toList(growable: false);
-    final List<StatFact> watch = facts.dailyVideos.toList(growable: false);
-    final List<StatFact> game = facts.dailyGames.toList(growable: false);
     final List<GalgameEntry> games = await gamesF;
     // 合集归属映射（统计页/书架同源）：显示名规则「非合集上下文拼合集名」用。
     final List<MediaCollectionRow> collections = await collectionsF;
@@ -1454,9 +1476,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
         if (r.localAddedAt != null) r.bookKey: r.localAddedAt!,
     };
 
-    // 每个视频的最近观看时刻（首页速览用同一份派生）。
-    final Map<String, int> watchAt = statRecencyOf(watch).byKey;
-
     final MediaTrackingHomeSnapshot tracking = await trackingF;
 
     // 在看视频的总时长（「继续」卡进度条 / 百分比角标）：只查有断点的本地文件，
@@ -1482,16 +1501,13 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       videos: videos,
       games: games,
       tracking: tracking,
-      readingRows: reading,
-      watchRows: watch,
-      gameRows: game,
+      facts: facts,
       collectionNamesById: collectionNamesById,
       primaryCollectionByEntry: primaryByEntry,
       collectionCoverById: collectionCoverById,
       epubUidByBookKey: epubUidByBookKey,
       epubLocalAddedAtByKey: epubLocalAddedAtByKey,
       memberSortIndex: memberSortIndex,
-      videoWatchAtByUid: watchAt,
       videoDurationMsByPath: durationByPath,
       goalMediaLanguages: await goalMediaF,
       minedByDay: await minedByDayF,
@@ -1511,16 +1527,13 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     _allVideos = s.videos;
     _allGames = s.games;
     _allTracking = s.tracking;
-    _readingRows = s.readingRows;
-    _watchRows = s.watchRows;
-    _gameRows = s.gameRows;
+    _statFacts = s.facts;
     _collectionNamesById = s.collectionNamesById;
     _primaryCollectionByEntry = s.primaryCollectionByEntry;
     _collectionCoverById = s.collectionCoverById;
     _epubUidByBookKey = s.epubUidByBookKey;
     _epubLocalAddedAtByKey = s.epubLocalAddedAtByKey;
     _memberSortIndex = s.memberSortIndex;
-    _videoWatchAtByUid = s.videoWatchAtByUid;
     _videoDurationMsByPath = s.videoDurationMsByPath;
     _goalMediaLanguages = s.goalMediaLanguages;
     _minedByDay = s.minedByDay;
@@ -4274,7 +4287,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       prefs: appModel.prefsRepo,
       goals: appModel.prefsRepo.studyGoals,
       mediaLanguages: _goalMediaLanguages,
-      daily: _dailyRows,
+      daily: _goalDailyRows,
       window: _statWindow,
       minedByDay: _minedByDay,
       rememberImmersion:
@@ -4285,7 +4298,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
               (_languageImmersionMemos[scope.language ?? ''] ??=
                       HomeDashboardMemo<WidgetImmersionInput>())
                   .get(<Object?>[
-                    ..._dayDeps,
+                    ..._goalDayDeps,
                     scope.mediaLanguages,
                     scope.fallbackLanguage,
                     scope.onlyLanguage,
@@ -4293,13 +4306,19 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     );
   }
 
-  /// 全部语言的每日沉浸量（目标分子与柱条共用）。
+  /// 全部语言的每日沉浸量（目标分子与目标柱条共用，按全量算）。
   WidgetImmersionInput get _studyImmersion => _immersionMemo.get(
-    _dayDeps,
-    () => buildStudyImmersionInput(_dailyRows, _statWindow),
+    _goalDayDeps,
+    () => buildStudyImmersionInput(_goalDailyRows, _statWindow),
   );
 
-  /// 今日学习字数 / 时长（全部语言）。
+  /// 今日学习字数（全部语言）的目标分子。
+  int get _todayGoalChars => _todayGoalCharsMemo.get(
+    _goalDayDeps,
+    () => studyGoalCharsForDay(_goalDailyRows, _statWindow.todayKey),
+  );
+
+  /// 今日学习字数 / 时长（全部语言），不含上锁作品。
   ({int chars, int ms}) get _todayTotals => _todayTotalsMemo.get(_dayDeps, () {
     final String todayKey = _statWindow.todayKey;
     int ms = 0;

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart'
     show isLocalMangaVolume;
 import 'package:fushi/src/media/manga/audio/manga_audio_workbench_entry.dart';
@@ -135,8 +136,7 @@ import 'package:fushi_engine/media/collections/shelf_sort.dart'
     show shelfReadFraction;
 import 'package:fushi_engine/media/video/m3u8_playlist.dart'
     show playlistEpisodeCount;
-import 'package:fushi_engine/stats/stat_facts.dart'
-    show StatRecency, loadStatRecency;
+import 'package:fushi_engine/stats/stat_facts.dart' show StatRecency;
 import 'package:material_ui/material_ui.dart';
 import 'package:transparent_image/transparent_image.dart';
 import 'package:fushi/src/media/media_source.dart';
@@ -1337,7 +1337,7 @@ Future<AdaptiveNavPeekData> _loadHome({
       : appModel.galgameRepo.load();
   // 视频的最近观看时刻（与首页同一份观看域事实；视频模块关着时视频卡本就出局）。
   final Future<Map<String, int>> watchAtF = videoOn
-      ? loadStatRecency(
+      ? loadVisibleStatRecency(
           db,
           kActivityMediaVideo,
         ).then((StatRecency recency) => recency.byKey)

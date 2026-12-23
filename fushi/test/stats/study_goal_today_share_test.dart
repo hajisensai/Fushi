@@ -381,6 +381,9 @@ void main() {
       immersion: const WidgetImmersionInput(
         charsByDay: <String, int>{'2026-11-17': 10, wed: 5},
       ),
+      goalImmersion: const WidgetImmersionInput(
+        charsByDay: <String, int>{'2026-11-17': 10, wed: 5},
+      ),
       goals: WidgetGoalsInput(
         goals: <StudyGoal>[goal(100)],
         compactOf: (StudyGoalProgress g) => text(g),

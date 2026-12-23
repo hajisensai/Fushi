@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
     show fushiAppleBarButtonExtent;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -297,13 +298,17 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage>
         if (_shows(g, hideNsfw: hideNsfw)) g,
     ];
     // 指标卡与时间线共用同一次事实面加载（共享缓存条目）。
-    final StatFacts facts = await loadStatFacts(
+    // 上锁的游戏不进时间线，也不进今日 / 近 7 天。
+    final MediaVisibility visibility = _visibility;
+    final StatFacts facts = await loadVisibleStatFacts(
       _db,
+      visibility: () => visibility,
       activityLimit: _kTimelineActivityLimit,
     );
     final _GameKpis kpis = _computeKpis(visible, facts);
     final List<ActivityEventRow> rows = _gameTimelineRows(games, facts);
-    if (!mounted) return;
+    // 读取期间口径变了：[didChangeDependencies] 已按新口径另起一轮，这轮作废。
+    if (!mounted || !identical(visibility, _visibility)) return;
     setState(() {
       _games = games;
       _hideNsfw = hideNsfw;

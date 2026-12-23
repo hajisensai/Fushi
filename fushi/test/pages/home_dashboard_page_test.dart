@@ -85,6 +85,8 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/sync/sync_activity.dart' show SyncActivityKind;
 import 'package:fushi/src/sync/sync_task_board.dart'
     show SyncTaskHandle, beginSyncTask, resetSyncTasksForTest;
+import 'package:fushi/src/media/privacy/media_visibility.dart';
+import 'package:fushi_engine/privacy/media_lock.dart';
 import '../helpers/pump_real_until.dart';
 
 import '../helpers/fake_anki_repository.dart';
@@ -3241,6 +3243,73 @@ void main() {
     );
     expect(sectionTitle(studyCardKey, formatStatChars(800)), findsOneWidget);
     expect(find.text(t.stat_goal_set), findsOneWidget);
+  });
+
+  testWidgets('BUG-6381 · 「今日」不含上锁作品、目标环按全量；解锁当场恢复', (
+    WidgetTester tester,
+  ) async {
+    useSize(tester, const Size(1280, 900));
+    final DateTime now = DateTime.now();
+    for (final (String key, int chars, int ms) in <(String, int, int)>[
+      ('bk-open', 200, 120000),
+      ('bk-locked', 600, 360000),
+    ]) {
+      await db.upsertStudySegment(
+        StudySegmentsCompanion.insert(
+          uid: 'seg-$key',
+          deviceId: 'd',
+          mediaKind: kActivityMediaBook,
+          mediaKey: key,
+          title: key,
+          startAt: now.millisecondsSinceEpoch - ms,
+          endAt: now.millisecondsSinceEpoch,
+          dateKey: await db.resolveActiveStatDateKey(now),
+          hour: now.hour,
+          durationMs: Value<int>(ms),
+          chars: Value<int>(chars),
+          updatedAt: 1,
+          profileId: Value<int>(await db.resolveActiveProfileId()),
+        ),
+      );
+    }
+    await db.setMediaLocked(TagHostKind.epub, 'bk-locked', true);
+    final MediaVisibility locked = MediaVisibility.fromSnapshot(
+      await MediaLockSnapshot.load(db),
+    );
+    await appModel.prefsRepo.setStudyGoals(<StudyGoal>[
+      StudyGoal(
+        id: 'c',
+        metric: StudyGoalId.chars,
+        period: StudyGoalPeriod.daily,
+        target: 1000,
+      ),
+    ]);
+    double? ring() =>
+        tester.widget<HomeGoalRing>(find.byType(HomeGoalRing)).fraction;
+
+    final Widget app = buildApp();
+    await tester.pumpWidget(
+      mediaVisibilityScopeForTest(visibility: locked, child: app),
+    );
+    await pumpDashboard(tester);
+    expect(semanticsLabeled(formatStatChars(200)), findsOneWidget);
+    expect(find.text(formatStatTime(120000)), findsOneWidget);
+    expect(semanticsLabeled(formatStatChars(800)), findsNothing);
+    expect(ring(), closeTo(0.8, 1e-9));
+
+    // 只换口径、只走一帧：不等重新读库。
+    await tester.pumpWidget(
+      mediaVisibilityScopeForTest(visibility: MediaVisibility.all, child: app),
+    );
+    expect(semanticsLabeled(formatStatChars(800)), findsOneWidget);
+    expect(find.text(formatStatTime(480000)), findsOneWidget);
+
+    await tester.pumpWidget(
+      mediaVisibilityScopeForTest(visibility: locked, child: app),
+    );
+    expect(semanticsLabeled(formatStatChars(200)), findsOneWidget);
+    expect(ring(), closeTo(0.8, 1e-9));
+    await pumpDashboard(tester);
   });
 
   testWidgets('今日目标：删光目标只显示设定入口；目标面板设 1000 后副行写目标、环 = 800/1000', (

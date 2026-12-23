@@ -10,7 +10,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/focus/fushi_focus_target.dart';
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi_engine/privacy/media_lock.dart';
 import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/mining/galgame_library_query.dart';
 import 'package:fushi/src/mining/metadata/galgame_metadata_merge.dart';
@@ -62,34 +64,38 @@ void main() {
     AppModel appModel, {
     ShellContentLayout? layout,
     bool glass = false,
+    MediaVisibility visibility = MediaVisibility.all,
   }) async {
     final GlobalKey<NavigatorState> navKey = GlobalKey<NavigatorState>();
     FushiToast.navigatorKey = navKey;
     await tester.pumpWidget(
       ProviderScope(
         overrides: <Override>[appProvider.overrideWith((ref) => appModel)],
-        child: TranslationProvider(
-          child: MaterialApp(
-            navigatorKey: navKey,
-            theme: layout == null && !glass
-                ? null
-                : ThemeData(
-                    extensions: <ThemeExtension<dynamic>>[
-                      if (layout != null)
-                        FushiShellTheme(contentLayout: layout),
-                      if (glass)
-                        const FushiGlassTheme(
-                          FushiGlassMaterial.off,
-                          glassDesign: true,
-                        ),
-                    ],
+        child: mediaVisibilityScopeForTest(
+          visibility: visibility,
+          child: TranslationProvider(
+            child: MaterialApp(
+              navigatorKey: navKey,
+              theme: layout == null && !glass
+                  ? null
+                  : ThemeData(
+                      extensions: <ThemeExtension<dynamic>>[
+                        if (layout != null)
+                          FushiShellTheme(contentLayout: layout),
+                        if (glass)
+                          const FushiGlassTheme(
+                            FushiGlassMaterial.off,
+                            glassDesign: true,
+                          ),
+                      ],
+                    ),
+              home: Scaffold(
+                body: FushiFocusRoot(
+                  child: GalgameHomePage(
+                    onShowLibrary: () {},
+                    onShowMonitor: () {},
+                    onShowDiagnostics: () {},
                   ),
-            home: Scaffold(
-              body: FushiFocusRoot(
-                child: GalgameHomePage(
-                  onShowLibrary: () {},
-                  onShowMonitor: () {},
-                  onShowDiagnostics: () {},
                 ),
               ),
             ),
@@ -289,6 +295,35 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('BUG-6381: a locked game that left the library stays off the '
+      'timeline', (WidgetTester tester) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final AppModel appModel = await buildAppModel(tester);
+    final FushiDatabase db = appModel.database;
+    await appModel.setGalgames(<GalgameEntry>[game('safe', 'Safe Game')]);
+    await addSession(appModel, 'safe', const Duration(hours: 2));
+    await db.addActivityEvent(
+      eventType: kActivityAdded,
+      mediaType: kActivityMediaGame,
+      title: 'Gone Game',
+      mediaKey: 'gone',
+      timestampMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    await db.setMediaLocked(TagHostKind.game, 'gone', true);
+
+    await pumpHome(tester, appModel);
+    expect(find.textContaining('Gone Game'), findsWidgets);
+    await pumpHome(
+      tester,
+      appModel,
+      visibility: MediaVisibility.fromSnapshot(
+        await MediaLockSnapshot.load(db),
+      ),
+    );
+    expect(find.textContaining('Gone Game'), findsNothing);
   });
 
   testWidgets('collage: hideNsfw keeps adult titles off the home page', (

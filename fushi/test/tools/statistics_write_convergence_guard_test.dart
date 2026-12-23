@@ -204,7 +204,7 @@ void main() {
     expect(containsIdentifier(clock, 'database.upsertStudySegment'), isTrue);
   });
 
-  test('③ 统计页经 loadStatFacts 取数', () {
+  test('③ 统计页经统一事实面取数', () {
     // 「不直读统计表」由 analyzer 规则 fushi_stat_fact_reads_via_service 按表报
     // （packages/fushi_lints：统计读取方法 + 直接碰表；账本里是同步 / 导入 / 整库
     // 备份 / 游戏库仓储的存量豁免）；这里只钉正面：
@@ -215,9 +215,12 @@ void main() {
       'lib/src/pages/implementations/home_dashboard_page.dart',
     ]) {
       expect(
-        containsIdentifierCall(read(path), 'loadStatFacts'),
+        containsIdentifierCall(read(path), 'loadVisibleStatFacts') ||
+            containsIdentifierCall(read(path), 'loadRawStatFacts'),
         isTrue,
-        reason: '$path 必须经 loadStatFacts 取数',
+        reason:
+            '$path 必须经 loadVisibleStatFacts / loadRawStatFacts 取数'
+            '（app 侧入口，直接调引擎由 visible_stat_facts_guard_test 判红）',
       );
     }
   });
@@ -472,16 +475,21 @@ void main() {
     const String stats =
         'lib/src/pages/implementations/reading_statistics_page.dart';
     final Map<String, String> pins = <String, String>{
-      // 首页「今日」格的今日字数：完整日面 _dailyRows（书 ∪ 视频 ∪ 游戏）。
+      // 首页「今日」格的今日字数：完整日面 _dailyRows（书 ∪ 视频 ∪ 游戏，不含上锁
+      // 作品）；目标分子是同三域的 _goalDailyRows（目标不列作品，按全量算，BUG-6381）。
       // 「今日」格画在首页的 part 文件里，吃按日面身份记住的合计。
       '$home#today': 'chars:studyGoalCharsForDay(_dailyRows,todayKey)',
       '$homeCells#today': '(chars:inttodayChars,ms:inttodayMs)=_todayTotals',
       // 目标分子与柱条共用按日面身份记住的那一份（_studyImmersion）。
       '$home#immersion':
-          'WidgetImmersionInputget_studyImmersion=>_immersionMemo.get(_dayDeps,'
-          '()=>buildStudyImmersionInput(_dailyRows,_statWindow),)',
+          'WidgetImmersionInputget_studyImmersion=>_immersionMemo.get(_goalDayDeps,'
+          '()=>buildStudyImmersionInput(_goalDailyRows,_statWindow),)',
       '$home#goals': 'goals:input,immersion:_studyImmersion,day:',
-      '$home#languages': 'daily:_dailyRows,',
+      '$home#languages': 'daily:_goalDailyRows,',
+      '$home#rows':
+          '_studyRowsOf(StatFactsfacts)=><StatFact>[...facts.dailyBooks,'
+          '...facts.dailyVideos,...facts.dailyGames,]',
+      '$home#ring': 'studyGoalCharsForDay(_goalDailyRows,_statWindow.todayKey)',
       // 统计页目标分子同样是完整日面 _dailyFacts，与首页同口径。
       stats: '_todayStudyChars=studyGoalCharsForDay(_dailyFacts,w.todayKey)',
       '$stats#immersion': 'immersion:buildStudyImmersionInput(_dailyFacts,w)',

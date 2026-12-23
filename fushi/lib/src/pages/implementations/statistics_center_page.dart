@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/media/privacy/visible_stat_facts.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/media_item.dart';
@@ -190,7 +191,7 @@ Future<SrsStorage?> statsOverviewSrsStorage(
 }
 
 /// 总览 tab：跨域（书 + 视频 + 游戏）的学习日历（含「过去一周」）+ 范围区块 +
-/// 最近沉浸。数据一次 [loadStatFacts] 取完整日面。
+/// 最近沉浸。数据一次 [loadVisibleStatFacts] 取完整日面。
 ///
 /// 2026-10-09 统计中心精简：删掉了媒体类型筛选 chip（与页签「阅读 / 观看 / 游戏」
 /// 重复）、目标卡与今日时长 / 今日字数 / 本周时长三张指标卡（首页已有）、
@@ -307,15 +308,14 @@ class _StatsOverviewTabState extends ConsumerState<_StatsOverviewTab>
             )
           : null;
       // 上锁作品（本次会话未解锁）的行不进任何数字与列表（唯一过滤入口）。
-      final StatFacts facts = mediaVisibility.visibleStatFacts(
-        await loadStatFacts(
-          db,
-          activityLimit: 0,
-          includeCounters: true,
-          reviewsFrom: srs == null
-              ? null
-              : StatReviewSource(srs: srs.core, calendar: window.calendar),
-        ),
+      final StatFacts facts = await loadVisibleStatFacts(
+        db,
+        visibility: () => mediaVisibility,
+        activityLimit: 0,
+        includeCounters: true,
+        reviewsFrom: srs == null
+            ? null
+            : StatReviewSource(srs: srs.core, calendar: window.calendar),
       );
       // 按日合计 / 阅读域按日合计 / 会话流都是加载时在后台 isolate 里由 Rust 一并
       // 派生好的（BUG-4960），这里只换引用，不在 UI isolate 上遍历全域日面。

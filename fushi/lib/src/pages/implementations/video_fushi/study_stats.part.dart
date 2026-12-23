@@ -43,8 +43,9 @@ extension _VideoStudyStats on _VideoFushiPageState {
     // 窗口按激活配置的历法；await 之前取（页面关掉后 ref 不再可读）。
     final StatCalendar calendar = ref.read(activeStatCalendarProvider);
     final String key = _studyStatsIdentity.bookKey;
-    final StatFacts facts = await loadStatFacts(
+    final StatFacts facts = await loadRawStatFacts(
       appModel.database,
+      use: StatRawUse.openedWork,
       activityLimit: 0,
       includeCounters: true,
       scope: StatFactsScope.media(
