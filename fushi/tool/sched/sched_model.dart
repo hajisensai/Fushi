@@ -95,6 +95,21 @@ enum SchedPriority {
 /// Cross-generation delegates retain their existing normal scheduling.
 const String kSchedAssistPurpose = 'dist_assist';
 
+/// Ends the hello purpose of a client whose jobs may go to a cloud machine
+/// ([SchedNode.cloud]). A cloud session is not allowed to say what CI goes
+/// by, so what it finds must not become a commit status in a roundabout way
+/// either: tool/local_gate.dart, which posts its results, sets
+/// [kSchedNoCloudEnv] for everything it runs. A client that says nothing --
+/// an older checkout's gate -- gets no cloud machine.
+const String kSchedCloudPurposeSuffix = ' +cloud';
+const String kSchedNoCloudEnv = 'FUSHI_SCHED_NO_CLOUD';
+
+String schedPurpose(String purpose, Map<String, String> environment) =>
+    (environment[kSchedNoCloudEnv] ?? '').isEmpty &&
+        purpose != kSchedAssistPurpose
+    ? '$purpose$kSchedCloudPurposeSuffix'
+    : purpose;
+
 /// Assistance may use spare capacity but never outrank foreground work.
 int schedServiceRank(SchedPriority priority, bool assist) =>
     assist ? -1 : priority.index;
@@ -167,9 +182,14 @@ class SchedNode {
     this.measuredMb = const <String, int>{},
     this.trialOnly = false,
     this.standby = false,
+    this.cloud = false,
   });
 
   final String name;
+
+  /// A cloud machine (sched_remote_cloud.dart): takes only jobs that say so
+  /// ([SchedJob.cloudOk]).
+  final bool cloud;
   bool get local => name == kSchedLocalNode;
 
   /// A remote node its owner keeps in reserve (workers.local.json
@@ -671,7 +691,12 @@ class SchedJob {
     this.memShortCongested = const <String>{},
     this.priority = SchedPriority.normal,
     this.assistHosted = false,
+    this.cloudOk = false,
   });
+
+  /// Its results stay on this machine, so a cloud machine may find them
+  /// ([kSchedCloudPurposeSuffix]).
+  final bool cloudOk;
 
   final String id;
 

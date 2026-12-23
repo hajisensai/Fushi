@@ -138,7 +138,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'sched/sched_model.dart'
-    show SchedPriority, kSchedPriorityEnv, localGatePriority;
+    show kSchedNoCloudEnv, SchedPriority, kSchedPriorityEnv, localGatePriority;
 import 'sched/sched_suites.dart' show schedDiscoverSuites;
 import 'test_flow/gh.dart' show kLocalGateDefaultRepo;
 import 'test_flow/git_bash.dart';
@@ -1307,6 +1307,12 @@ Future<_Ran> _runDistTest(
   },
 );
 
+/// The environment of everything a gate runs: what comes of it may be posted
+/// as a commit status, so none of it goes to a cloud machine
+/// (sched_model.dart kSchedCloudPurposeSuffix).
+Map<String, String> gateChildEnvironment(Map<String, String>? own) =>
+    <String, String>{...?own, kSchedNoCloudEnv: '1'};
+
 /// Runs [exe] in [cwd], output to [log] and returned (stdout + stderr).
 ///
 /// A plain `Process.start`, not a StepProcesses job: the commands here are
@@ -1332,7 +1338,7 @@ Future<_Ran> _run(
       exe,
       args,
       workingDirectory: cwd,
-      environment: environment,
+      environment: gateChildEnvironment(environment),
     );
   } on ProcessException catch (e) {
     sink.writeln('could not start: $e');

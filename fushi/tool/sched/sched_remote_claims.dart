@@ -92,6 +92,25 @@ class SchedRemoteClaims {
     required String host,
     required String checkout,
   }) => SchedRemoteSlotClaim._(this, schedRemoteSlotKey(node, host, checkout));
+
+  /// Drops the record of a checkout that is gone for good with its machine
+  /// (a cloud machine's, sched_remote_cloud.dart).
+  void forget({
+    required String node,
+    required String host,
+    required String checkout,
+  }) {
+    final String key = schedRemoteSlotKey(node, host, checkout);
+    if (!dir.existsSync()) return;
+    for (final File f in dir.listSync().whereType<File>()) {
+      if (!f.uri.pathSegments.last.startsWith('$key.')) continue;
+      try {
+        f.deleteSync();
+      } on FileSystemException {
+        // Still open here or elsewhere: a few bytes stay.
+      }
+    }
+  }
 }
 
 /// The file name stem of a remote checkout's record: the node's name for

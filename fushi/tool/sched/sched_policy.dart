@@ -591,6 +591,20 @@ String? _nodeBar(SchedJob job, SchedNode node, {required bool now}) {
   return null;
 }
 
+/// The tests of [jobs] waiting that [node] could take if it were there, as
+/// their weight: what a node that has to be asked for is asked for by
+/// (sched_remote_cloud.dart SchedWakeable).
+Duration schedWaitingFor(SchedNode node, Iterable<SchedJob> jobs) {
+  int ms = 0;
+  for (final SchedJob j in jobs) {
+    if (_nodeBar(j, node, now: false) != null) continue;
+    for (final SchedUnit u in j.pending) {
+      if (_unitBar(j, u, node) == null) ms += u.weightMs;
+    }
+  }
+  return Duration(milliseconds: ms);
+}
+
 /// Why [job] leaves [node] out by its own scope (its nodes, local / remote
 /// allowed).
 String? _scopeBar(SchedJob job, SchedNode node) {
@@ -599,6 +613,9 @@ String? _scopeBar(SchedJob job, SchedNode node) {
   if (node.local && !job.localAllowed) return 'local not allowed';
   if (!node.local && !job.remoteAllowed) {
     return job.remoteWhy ?? 'remote not allowed';
+  }
+  if (node.cloud && !job.cloudOk) {
+    return 'a cloud machine, and a commit status may come of this job';
   }
   return null;
 }
@@ -1349,6 +1366,7 @@ SchedJob _jobWith(
   memShortCongested: j.memShortCongested,
   priority: j.priority,
   assistHosted: j.assistHosted,
+  cloudOk: j.cloudOk,
 );
 
 SchedJob _jobStarted(SchedJob j, SchedPlacement p) {

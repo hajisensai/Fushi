@@ -86,6 +86,8 @@ import 'sched_batch_logs.dart' show SchedBatchLogs, kSchedBatchLogsDir;
 import 'sched_remote.dart';
 import 'sched_remote_claims.dart' show SchedRemoteClaims, kSchedRemoteSlotsDir;
 import 'sched_remote_nodes.dart';
+import 'sched_remote_cloud.dart'
+    show SchedWakeable, createCloudRemotes, schedCloudConfigPath;
 import 'sched_remote_ssh.dart' show createSchedRemotes;
 import 'sched_worker_config.dart' show DistMemShort;
 import 'sched_stats.dart'
@@ -242,6 +244,7 @@ class _Session {
   final SchedWire wire;
   final int pid;
   final String purpose;
+  bool get cloudOk => purpose.endsWith(kSchedCloudPurposeSuffix);
 
   /// The client's kSchedGeneration (its hello).
   final int generation;
@@ -403,6 +406,7 @@ class _Job {
       !isLease &&
       kind == SchedJobKind.test &&
       session.purpose == kSchedAssistPurpose;
+  bool get cloudOk => session.cloudOk;
   int get serviceRank => schedServiceRank(priority, assistHosted);
 
   /// Place in line (inherited from a superseded run of the same key).
@@ -904,18 +908,29 @@ class SchedDaemon {
         'are injected',
       );
     }
+    // Every scheduler of this machine keeps them in one place, like the slot
+    // records.
+    final SchedBatchLogs batchLogs = SchedBatchLogs(
+      Directory('${heavyDir.path}/$kSchedBatchLogsDir'),
+    );
     return (SchedWorkerFilesBox box, SchedRemoteClaims claims) =>
-        (String path) => createSchedRemotes(
-          path,
-          slotScript: resources.slotScript,
-          workerFiles: () => box.read(),
-          claims: claims,
-          // Every scheduler of this machine keeps them in one place, like
-          // the slot records.
-          batchLogs: SchedBatchLogs(
-            Directory('${heavyDir.path}/$kSchedBatchLogsDir'),
+        (String path) => <SchedRemote>[
+          ...createSchedRemotes(
+            path,
+            slotScript: resources.slotScript,
+            workerFiles: () => box.read(),
+            claims: claims,
+            batchLogs: batchLogs,
           ),
-        );
+          ...createCloudRemotes(
+            path,
+            stateDir: heavyDir,
+            slotScript: resources.slotScript,
+            workerFiles: () => box.read(),
+            claims: claims,
+            batchLogs: batchLogs,
+          ),
+        ];
   }
 
   /// Hold slot-N.lock for local grants and count other holders (the
@@ -1085,7 +1100,7 @@ class SchedDaemon {
 
   /// The config file changed: its `"autoGate"` is to be read again.
   bool _autoGateStale = false;
-  DateTime? _configStamp;
+  String? _configStamp;
   bool _reloadPending = false;
   final Map<String, Map<SchedJobKind, DistSpeed>> _speeds =
       <String, Map<SchedJobKind, DistSpeed>>{};
@@ -1626,6 +1641,7 @@ class SchedDaemon {
         capMb: ask.capMb,
         memScope: _memScopeOf(work),
         flutterVersion: ask.flutterVersion,
+        cloudOk: ask.session.cloudOk,
       );
 
   /// A request that could not be handled gets a definite end.
@@ -1791,6 +1807,10 @@ class SchedDaemon {
       priority: r.priority,
     );
     _admit(s, j);
+    // With all of it still waiting: this machine may start on it in the
+    // round that follows, long before a machine that has to be asked for is
+    // there.
+    _wantNodes();
     final SchedSnapshot? snap = j.snapshot;
     if (snap != null) {
       // Ahead of placement, only to the nodes the policy would give this
@@ -1807,6 +1827,27 @@ class SchedDaemon {
               .prefetch(snap, log: (String l) => _log('${n.name} prefetch: $l'))
               .catchError((Object e) => _log('${n.name} prefetch: $e')),
         );
+      }
+    }
+  }
+
+  /// Tells the nodes that have to be asked for ([SchedWakeable]) what work
+  /// waits that they could take.
+  void _wantNodes() {
+    if (!drivesRemotes ||
+        !_remotes.values.any((_RemoteNode n) => n.remote is SchedWakeable)) {
+      return;
+    }
+    final List<SchedJob> jobs = <SchedJob>[
+      for (final _Job j in _jobs.values)
+        if (j.pending.isNotEmpty && j.remoteAllowed) _jobView(j),
+    ];
+    if (jobs.isEmpty) return;
+    for (final SchedNode node in _nodes(_nowUs)) {
+      if (_remotes[node.name]?.remote case final SchedWakeable w) {
+        final Duration waiting = schedWaitingFor(node, jobs);
+        if (waiting == Duration.zero) continue;
+        w.wanted(waiting, log: (String l) => _log('${node.name}: $l'));
       }
     }
   }
@@ -2288,6 +2329,7 @@ class SchedDaemon {
           memRoomMb: n.memRoomMbAt(now),
           measuredMb: _measuredOn(n.name),
           standby: n.remote.standby,
+          cloud: n.remote is SchedWakeable,
           speed: _liveSpeed(n.name, now),
           healthy: n.healthy,
           unhealthyWhy: n.healthy ? null : n.unhealthyWhy,
@@ -2456,6 +2498,7 @@ class SchedDaemon {
       blockedSinceUs: j.blockedSinceUs,
       priority: j.priority,
       assistHosted: j.assistHosted,
+      cloudOk: j.cloudOk,
       memShortWhy: <String, String>{
         ...room.why,
         for (final MapEntry<String, _MemShort> e in j.memShort.entries)
@@ -3943,7 +3986,7 @@ class SchedDaemon {
     }
     _remotes.clear();
     try {
-      _configStamp = File(path).statSync().modified;
+      _configStamp = _stampOf(path);
       final Object? decoded = jsonDecode(File(path).readAsStringSync());
       final Set<String> caps = <String>{};
       if (decoded is Map && decoded['workers'] is List) {
@@ -4002,6 +4045,7 @@ class SchedDaemon {
   void _probeAll({bool force = false}) {
     if (!drivesRemotes) return;
     _checkOfficialScripts();
+    _wantNodes();
     final int now = _nowUs;
     for (final _RemoteNode n in _remotes.values) {
       if (n.probing) continue;
@@ -4198,6 +4242,11 @@ class SchedDaemon {
     });
   }
 
+  /// The workers config and the cloud nodes' beside it, as last changed.
+  static String _stampOf(String path) =>
+      '${File(path).statSync().modified} '
+      '${File(schedCloudConfigPath(path)).statSync().modified}';
+
   void _onTick() {
     if (_stopped) return;
     final int now = _nowUs;
@@ -4206,7 +4255,7 @@ class SchedDaemon {
     final String? path = _configPath;
     if (path != null) {
       try {
-        final DateTime m = File(path).statSync().modified;
+        final String m = _stampOf(path);
         if (_configStamp != null && m != _configStamp) {
           _log('workers config changed');
           _reloadPending = true;

@@ -14,6 +14,7 @@ import 'sched/sched_model.dart'
         kSchedLocalNode,
         kSchedPriorityEnv;
 import 'sched/sched_work.dart';
+import 'sched/sched_remote_cloud.dart' show CloudSchedRemote, SchedCloudConfig;
 import 'sched/sched_worker_config.dart';
 import 'test_flow/dist_plan.dart';
 import 'test_flow/heavy_budget.dart';
@@ -339,11 +340,17 @@ Set<String>? _nodesOf(Set<String>? workers, String repoRoot) {
   final Map<String, DistWorkerConfig> byName = <String, DistWorkerConfig>{
     for (final DistWorkerConfig w in config) w.name: w,
   };
+  final int clouds = path == null
+      ? 0
+      : SchedCloudConfig.beside(path)?.machines ?? 0;
+  final Set<String> cloud = <String>{
+    for (int k = 1; k <= clouds; k++) CloudSchedRemote.nodeName(k),
+  };
   return <String>{
     for (final String w in workers)
       if (w == kSchedLocalNode || byName[w]?.kind == DistWorkerKind.local)
         kSchedLocalNode
-      else if (byName.containsKey(w))
+      else if (byName.containsKey(w) || cloud.contains(w))
         w
       else
         throw FormatException(
