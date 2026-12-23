@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// TODO-867 P3b/P3c — guards isolating the app-OUTSIDE nested-stack host
@@ -25,6 +26,18 @@ import '../helpers/source_guard.dart';
 ///     contentWindow injection and blocks the document-created adapter).
 void main() {
   String read(String p) => File(p).readAsStringSync().replaceAll('\r\n', '\n');
+
+  String blockAt(
+    String src,
+    String signature, {
+    SourceLexicon lexicon = SourceLexicon.js,
+  }) {
+    final int at = src.indexOf(signature);
+    expect(at, greaterThanOrEqualTo(0), reason: '必须存在：$signature');
+    return balancedBlockFrom(src, at, lexicon: lexicon, what: signature);
+  }
+
+  String dartBody(DartSource src, String name) => src.code(src.body(name));
 
   group('in-app popup zero pollution', () {
     late String popupJs;
@@ -342,22 +355,11 @@ void main() {
       );
       // The handler body must reach the forward branch (else-of inside_window),
       // i.e. it is no longer "outside -> Hide" with nothing else.
-      final int hookAt = cpp.indexOf(
+      final String hookBody = blockAt(
+        cpp,
         'void GlobalLookupWindow::HandleGlobalClick',
+        lexicon: SourceLexicon.dart,
       );
-      expect(
-        hookAt,
-        greaterThan(-1),
-        reason:
-            'the window-thread click handler must exist (BUG-1048 moved '
-            'the raw hook to a dedicated thread)',
-      );
-      final int hookEnd = cpp.indexOf(
-        'GlobalLookupWindow::GlobalLookupWindow',
-        hookAt,
-      );
-      expect(hookEnd, greaterThan(hookAt));
-      final String hookBody = cpp.substring(hookAt, hookEnd);
       expect(
         hookBody.contains('ForwardGlobalClickToHost'),
         isTrue,
@@ -468,14 +470,13 @@ void main() {
     test(
       'BUG-1833: close/back uses id-only retainStack, never full survivor payload',
       () {
-        final int builderAt = render.indexOf('String buildRetainStackScript(');
-        final int builderEnd = render.indexOf(
-          'String buildHighlightFrameScript(',
-          builderAt,
+        final DartSource renderAst = DartSource.file(
+          'lib/src/lookup/global_lookup_render.dart',
         );
-        expect(builderAt, greaterThanOrEqualTo(0));
-        expect(builderEnd, greaterThan(builderAt));
-        final String builder = render.substring(builderAt, builderEnd);
+        final DartSource controllerAst = DartSource.file(
+          'lib/src/lookup/global_lookup_controller.dart',
+        );
+        final String builder = dartBody(renderAst, 'buildRetainStackScript');
         expect(builder, contains('__globalLookupHost.retainStack('));
         for (final String forbidden in <String>[
           'entriesJs',
@@ -490,16 +491,7 @@ void main() {
           );
         }
 
-        final int helperAt = controller.indexOf(
-          'Future<void> _retainRenderedStack()',
-        );
-        final int helperEnd = controller.indexOf(
-          'int? _firstIntArg(',
-          helperAt,
-        );
-        expect(helperAt, greaterThanOrEqualTo(0));
-        expect(helperEnd, greaterThan(helperAt));
-        final String helper = controller.substring(helperAt, helperEnd);
+        final String helper = dartBody(controllerAst, '_retainRenderedStack');
         expect(helper, contains('buildRetainStackScript('));
         expect(helper, isNot(contains('_renderStack(')));
         expect(
@@ -510,34 +502,20 @@ void main() {
               '嵌套无结果截栈都必须走轻量路径',
         );
 
-        final int retainAt = hostJs.indexOf('function retainStack(');
-        final int retainEnd = hostJs.indexOf(
-          'function resetGeometryTransaction(',
-          retainAt,
-        );
-        expect(retainAt, greaterThanOrEqualTo(0));
-        expect(retainEnd, greaterThan(retainAt));
-        final String retain = hostJs.substring(retainAt, retainEnd);
+        final String retain = blockAt(hostJs, 'function retainStack(');
         expect(retain, contains('removeMissing(keepIds)'));
         expect(retain, contains('scheduleMeasure(activeRoute, true)'));
         expect(retain, isNot(contains('renderPayload(')));
         expect(retain, isNot(contains('injectContent(')));
         expect(retain, isNot(contains('renderStack(')));
 
-        final int destroyAt = hostJs.indexOf('function destroyRecord(');
-        final int destroyEnd = hostJs.indexOf(
-          'function primeStandbyRecord(',
-          destroyAt,
-        );
-        final String destroy = hostJs.substring(destroyAt, destroyEnd);
+        final String destroy = blockAt(hostJs, 'function destroyRecord(');
         expect(
           destroy,
           isNot(contains('resetParkedRealm(record)')),
           reason: '永久 iframe 销毁不得先执行昂贵的“复用 reset”',
         );
-        final int removeAt = hostJs.indexOf('function removeMissing(');
-        final int removeEnd = hostJs.indexOf('function retainStack(', removeAt);
-        final String remove = hostJs.substring(removeAt, removeEnd);
+        final String remove = blockAt(hostJs, 'function removeMissing(');
         expect(remove, contains('parkCandidate'));
         expect(
           RegExp(r'parkRecord\(parkCandidate\)').allMatches(remove).length,
@@ -550,14 +528,10 @@ void main() {
     test(
       'BUG-1833: ancestor replacement skips the prefix-only intermediate render',
       () {
-        final int lookupAt = controller.indexOf('Future<void> _lookupNested(');
-        final int lookupEnd = controller.indexOf(
-          'void _resetStackRoot(',
-          lookupAt,
+        final String body = dartBody(
+          DartSource.file('lib/src/lookup/global_lookup_controller.dart'),
+          '_lookupNested',
         );
-        expect(lookupAt, greaterThanOrEqualTo(0));
-        expect(lookupEnd, greaterThan(lookupAt));
-        final String body = controller.substring(lookupAt, lookupEnd);
         expect(
           body,
           isNot(contains('Future.wait<void>')),
@@ -598,21 +572,14 @@ void main() {
         1,
         reason: 'applyLayerOffset is the single writer of the layer origin',
       );
-      final int aAt = hostJs.indexOf('function applyLayerOffset(');
-      expect(aAt, greaterThan(-1));
-      final int aEnd = hostJs.indexOf('function commitLayerShift(', aAt);
-      expect(aEnd, greaterThan(aAt));
-      final String applyBody = hostJs.substring(aAt, aEnd);
+      final String applyBody = blockAt(hostJs, 'function applyLayerOffset(');
       expect(
         applyBody.contains('layerEl.style.left') &&
             applyBody.contains('layerOffsetLeft = l'),
         isTrue,
         reason: 'applyLayerOffset writes the DOM translate and the offset pair',
       );
-      final int mAt = hostJs.indexOf('function measureAndReport(');
-      final int mEnd = hostJs.indexOf('function measureContentHeight(', mAt);
-      expect(mAt >= 0 && mEnd > mAt, isTrue);
-      final String measureBody = hostJs.substring(mAt, mEnd);
+      final String measureBody = blockAt(hostJs, 'function measureAndReport(');
       expect(
         measureBody.contains('layerEl.style.left'),
         isFalse,
@@ -640,19 +607,13 @@ void main() {
       // 它把窗口放在**光标处、单卡尺寸**——图层不复位，根卡就被推到窗口之外，用户看到
       // 一个空白弹窗（TODO-1079 那条老症状）。复位必须在 native 的 Reveal 里，因为
       // Dart 侧两个调用点都不知道自己会走哪条 C++ 路径。
-      final int revealAt = cpp.indexOf(
+      final String revealBody = blockAt(
+        cpp,
         'void GlobalLookupWindow::Reveal(int width, int height,',
+        lexicon: SourceLexicon.dart,
       );
-      expect(revealAt, greaterThan(-1), reason: 'legacy Reveal 不见了，守卫锚点要更新');
-      final int revealEnd = cpp.indexOf(
-        'void GlobalLookupWindow::RevealStack(',
-        revealAt,
-      );
-      expect(revealEnd, greaterThan(revealAt));
       expect(
-        cpp
-            .substring(revealAt, revealEnd)
-            .contains('resetLayerOffsetForLegacyReveal'),
+        revealBody.contains('resetLayerOffsetForLegacyReveal'),
         isTrue,
         reason: 'legacy Reveal 必须把图层复位，否则首帧预落位会让这条路径显示空白卡',
       );
@@ -665,11 +626,11 @@ void main() {
       );
 
       // C++ RevealStack triggers the commit AFTER SetWindowPos.
-      final int rsAt = cpp.indexOf('void GlobalLookupWindow::RevealStack(');
-      expect(rsAt, greaterThan(-1));
-      final int rsEnd = cpp.indexOf('void GlobalLookupWindow::ResizeTo(', rsAt);
-      expect(rsEnd, greaterThan(rsAt));
-      final String rsBody = cpp.substring(rsAt, rsEnd);
+      final String rsBody = blockAt(
+        cpp,
+        'void GlobalLookupWindow::RevealStack(',
+        lexicon: SourceLexicon.dart,
+      );
       expect(
         rsBody.contains('commitLayerShift'),
         isTrue,
@@ -707,11 +668,7 @@ void main() {
       // before the fresh render ("第一个弹窗出现时闪"). It must now only re-gate
       // content-ready=false + tear down the stale observer/timer; the fresh
       // content-ready comes from the FOLLOWING renderStack, never here.
-      final int bAt = hostJs.indexOf('function beginLookup(');
-      expect(bAt, greaterThan(-1), reason: 'beginLookup must exist');
-      final int bEnd = hostJs.indexOf('function renderStack(', bAt);
-      expect(bEnd, greaterThan(bAt));
-      final String beginBody = hostJs.substring(bAt, bEnd);
+      final String beginBody = blockAt(hostJs, 'function beginLookup(');
       expect(
         beginBody.contains('observeContent('),
         isFalse,
@@ -728,11 +685,7 @@ void main() {
       // renderPayload re-marks content-ready for an UNCHANGED body that already
       // rendered, so a same-word re-lookup is not left waiting for a popupRendered
       // that never comes now that beginLookup no longer re-observes.
-      final int rAt = hostJs.indexOf('function renderPayload(');
-      expect(rAt, greaterThan(-1));
-      final int rEnd = hostJs.indexOf('function removeMissing(', rAt);
-      expect(rEnd, greaterThan(rAt));
-      final String renderBody = hostJs.substring(rAt, rEnd);
+      final String renderBody = blockAt(hostJs, 'function renderPayload(');
       expect(
         renderBody.contains('} else if (hasContent(record)) {'),
         isTrue,
@@ -761,11 +714,10 @@ void main() {
         isTrue,
         reason: '_applyOverlayBox must route the bbox through the ratchet',
       );
-      final int aAt = controller.indexOf('void _applyOverlayBox(');
-      expect(aAt, greaterThan(-1));
-      final int aEnd = controller.indexOf('void _applyOverlayScalar(', aAt);
-      expect(aEnd, greaterThan(aAt));
-      final String applyBody = controller.substring(aAt, aEnd);
+      final String applyBody = dartBody(
+        DartSource.file('lib/src/lookup/global_lookup_controller.dart'),
+        '_applyOverlayBox',
+      );
       expect(
         applyBody.contains('ratchetOverlayOrigin('),
         isTrue,
@@ -800,11 +752,7 @@ void main() {
       // parent) still includes EVERY placed shell so the window pre-grows to cover
       // the hidden child. A bootstrap fallback (no shell content-ready yet) keeps
       // the first reveal byte-identical.
-      final int mAt = hostJs.indexOf('function measureAndReport(');
-      expect(mAt, greaterThan(-1));
-      final int mEnd = hostJs.indexOf('function measureContentHeight(', mAt);
-      expect(mEnd, greaterThan(mAt));
-      final String measureBody = hostJs.substring(mAt, mEnd);
+      final String measureBody = blockAt(hostJs, 'function measureAndReport(');
       // The MIN-corner assignment must be gated on the shell being content-ready.
       expect(
         measureBody.contains('if (record.contentReady) {'),
@@ -850,11 +798,7 @@ void main() {
       );
       // renderPayload must route reveal-ready through the gate, NOT flip it
       // unconditionally (the old setGateFlag(..., ATTR_REVEAL_READY, ...) call).
-      final int rAt = hostJs.indexOf('function renderPayload(');
-      expect(rAt, greaterThan(-1));
-      final int rEnd = hostJs.indexOf('function removeMissing(', rAt);
-      expect(rEnd, greaterThan(rAt));
-      final String renderBody = hostJs.substring(rAt, rEnd);
+      final String renderBody = blockAt(hostJs, 'function renderPayload(');
       // 带上 record.route：同一个 host 现在同时服务桌面与游戏内两条路由，
       // 不带路由地翻 reveal-ready 会让另一条路由的壳跟着亮。
       expect(
@@ -871,11 +815,7 @@ void main() {
       );
       // commitLayerShift re-checks held shells so a child covered by the new
       // origin reveals coincident with the window/layer settling.
-      final int cAt = hostJs.indexOf('function commitLayerShift(');
-      expect(cAt, greaterThan(-1));
-      final int cEnd = hostJs.indexOf('function dismissRootWithSlide(', cAt);
-      expect(cEnd, greaterThan(cAt));
-      final String commitBody = hostJs.substring(cAt, cEnd);
+      final String commitBody = blockAt(hostJs, 'function commitLayerShift(');
       expect(
         commitBody.contains('maybeFlipRevealReady(record)'),
         isTrue,
@@ -896,11 +836,7 @@ void main() {
       );
       // beginLookup resets the committed origin so a stale negative origin from a
       // previous up/left cascade cannot falsely mark the next child as covered.
-      final int bAt = hostJs.indexOf('function beginLookup(');
-      expect(bAt, greaterThan(-1));
-      final int bEnd = hostJs.indexOf('function renderStack(', bAt);
-      expect(bEnd, greaterThan(bAt));
-      final String beginBody = hostJs.substring(bAt, bEnd);
+      final String beginBody = blockAt(hostJs, 'function beginLookup(');
       expect(
         beginBody.contains('applyLayerOffset(0, 0)') &&
             beginBody.contains('resetGeometryTransaction()'),
@@ -951,9 +887,7 @@ void main() {
         isTrue,
         reason: 'the host reads the reserved floor from the render payload',
       );
-      final int mAt = hostJs.indexOf('function measureAndReport(');
-      final int mEnd = hostJs.indexOf('function measureContentHeight(', mAt);
-      final String measureBody = hostJs.substring(mAt, mEnd);
+      final String measureBody = blockAt(hostJs, 'function measureAndReport(');
       expect(
         measureBody.contains('if (originFloorLeft < minLeft)') &&
             measureBody.contains('if (originFloorTop < minTop)'),
@@ -964,9 +898,7 @@ void main() {
             'child within the floor)',
       );
       // beginLookup drops the previous lookup\'s floor so it cannot leak.
-      final int bAt = hostJs.indexOf('function beginLookup(');
-      final int bEnd = hostJs.indexOf('function renderStack(', bAt);
-      final String beginBody = hostJs.substring(bAt, bEnd);
+      final String beginBody = blockAt(hostJs, 'function beginLookup(');
       expect(
         beginBody.contains('originFloorLeft = 0') &&
             beginBody.contains('originFloorTop = 0'),
