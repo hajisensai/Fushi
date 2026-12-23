@@ -5595,6 +5595,27 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
       var width = Math.ceil(document.documentElement.scrollWidth);
       if (width !== lastWidth) { lastWidth = width; post({ type: 'width', value: width }); }
     };
+    // 词典自己的样式常把竖排正文限成一段高（物書堂转换版：min(40em, 80vh)），那是给几条叠着看
+    // 准备的。整条阅读一次只有这一条，最外层的竖排块撑满整屏；里面的版式不动。
+    var fillHeight = function () {
+      if (articleMode !== 'vertical' || !document.body) return;
+      var fill = function (el, depth) {
+        var style = getComputedStyle(el);
+        if (style.display === 'contents') {
+          if (depth < 6) for (var c = el.firstElementChild; c; c = c.nextElementSibling) fill(c, depth + 1);
+          return;
+        }
+        if (style.display !== 'block' && style.display !== 'flow-root') return;
+        if (style.position === 'absolute' || style.position === 'fixed' || style.float !== 'none') return;
+        if ((style.writingMode || '').indexOf('vertical') !== 0) return;
+        var margin = (parseFloat(style.marginTop) || 0) + (parseFloat(style.marginBottom) || 0);
+        if (el.offsetHeight + margin >= window.innerHeight - 1 || !/\\S/.test(visibleText(el))) return;
+        el.style.setProperty('box-sizing', 'border-box', 'important');
+        el.style.setProperty('height', 'calc(100vh - ' + margin + 'px)', 'important');
+        el.style.setProperty('max-height', 'none', 'important');
+      };
+      for (var c = document.body.firstElementChild; c; c = c.nextElementSibling) fill(c, 0);
+    };
     // 父页面 → 本文档的锚点请求只走这里交出去的专用 port：本文档是不透明源，父页面若用
     // window.postMessage 只能对 '*' 广播；port 由本文档自己建、随 articleReady 交给父页面，
     // 父页面认 frame 的口径与其它沙箱消息相同（origin 'null' + 在册 frame 的 contentWindow）。
@@ -5626,6 +5647,7 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
       }, { passive: true, capture: true });
     });
     document.addEventListener('DOMContentLoaded', function () {
+      fillHeight();
       reportWidth();
       var reflowed = function () { reportWidth(); reportAnchor(); };
       try {

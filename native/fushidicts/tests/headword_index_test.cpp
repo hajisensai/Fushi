@@ -1039,6 +1039,8 @@ void test_search_scopes(const std::string& out_dir) {
        {"go", stub("query=\"go\"")},
        {"go well[exclamation]", "<b>go well</b>"},
        {"X:1:File:a", "<b>page</b>"},
+       {"XYZ:7:Contents", "<b>contents</b>"},
+       {"chart", "@@@LINK=XYZ:7:Contents"},
        {":appendix-A", "@@@LINK=X:1:File:a"},
        {"X:1:File:a.html", "@@@LINK=X:1:File:a"},
        {"go[verb]",
@@ -1110,7 +1112,10 @@ void test_search_scopes(const std::string& out_dir) {
     expect(special.size() == 1 && special[0].name == "appendix-A", "the search page is not an appendix");
     size_t rows = 0;
     for (const auto& section : browser.sections(r.title)) rows += section.count;
-    expect(rows == 5, "only the entries are listed: not aliases, not an appendix page's internal id");
+    const auto chart = browser.locate(r.title, "chart", {}, {});
+    expect(records("chart") == std::vector<std::string>({"<b>contents</b>"}) && chart.has_value(),
+           "a word that leads to an internal page still opens");
+    expect(rows == 6, "only the entries are listed: not aliases, not an appendix page's internal id");
   }
 
   const std::string yomi = import_yomitan(

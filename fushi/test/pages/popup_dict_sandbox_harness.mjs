@@ -88,6 +88,8 @@ const SHEET = '.btn{display:inline-block;width:20px;height:20px;border-radius:50
   '.not-in-this-entry, table .nor-this{font-family:Elsewhere}\n' +
   ".big{font-family:DictF;background-image:url('big.png')}\n";
 const MEDIA_FIXTURE = {
+  // 取得到、但这条用不上的字体：不许内联。
+  'image://?dictionary=D&path=css%2Ffonts%2Felsewhere.woff': { mime: 'font/woff', data: FONT_STUB },
   'image://?dictionary=D&path=img%2Fa.png': { mime: 'image/png', data: PNG_RED },
   'image://?dictionary=D&path=img%2Fbg.png': { mime: 'image/png', data: PNG_BLUE },
   'image://?dictionary=D&path=css%2Ffonts%2Ff.woff': { mime: 'font/woff', data: FONT_STUB },
@@ -1226,9 +1228,12 @@ try {
   // 28. 翻阅的竖排整条阅读，界面缩小（<html> zoom 0.8）时：正文仍占满视口高度；跳到锚点后目标列
   //     贴在右沿，前面的内容晚到（字体、图片）把它推走也跟着归位；用户动手滚过就不再拉回。
   {
-    const content = '<div style="writing-mode:vertical-rl;font-size:16px;line-height:2">' +
+    const content = '<style>.capped{height:min(40em,80vh);max-height:80vh;margin:4px 0}</style>' +
+      '<div style="display:contents"><div class="capped" style="writing-mode:vertical-rl;font-size:16px;line-height:2">' +
       '<div id="late"></div>' + '前の語釈。'.repeat(900) + '<p id="t9" style="margin:0">目標</p>' +
-      '後の語釈。'.repeat(1200) + '</div><script>setTimeout(function () {' +
+      '後の語釈。'.repeat(1200) + '</div></div><script>setTimeout(function () { parent.postMessage({ __fushiDictSandbox: 1, type: "error",' +
+      'message: "body:" + document.querySelector(".capped").offsetHeight + ":" + innerHeight }, "*"); }, 600);' +
+      'setTimeout(function () {' +
       'document.getElementById("late").textContent = new Array(400).join("遅れて来た。"); }, 1200);</script>';
     const r = await driver.evalOnPage(page(LOCKED), `(async () => {
       const wait = (ms) => new Promise((f) => setTimeout(f, ms));
@@ -1263,7 +1268,8 @@ try {
       await wait(300);
       const moved = box.scrollLeft;
       const landed = await off();
-      const out = { height: Math.round(frame().getBoundingClientRect().height), view: innerHeight,
+      const out = { body: window.__calls.filter((c) => c.name === 'reportJsError').map((c) => JSON.stringify(c.args)).join(),
+        height: Math.round(frame().getBoundingClientRect().height), view: innerHeight,
         before, moved, grown: frame().offsetWidth > width, landed, after: box.scrollLeft };
       document.documentElement.style.zoom = '';
       window.__fushiSetArticle(null);
@@ -1271,6 +1277,9 @@ try {
     })()`);
     assert.ok(r.height > r.view * 0.94 && r.height <= r.view,
       `the vertical frame fills the viewport whatever the interface zoom (${JSON.stringify(r)})`);
+    const capped = /body:(\d+):(\d+)/.exec(r.body);
+    assert.ok(capped && Math.abs(capped[1] - capped[2]) <= 10,
+      `a height cap in the dictionary's own stylesheet does not shorten the columns (${JSON.stringify(r)})`);
     assert.ok(r.grown && r.moved < r.before - 100, `late content moves the held anchor along (${JSON.stringify(r)})`);
     assert.ok(Math.abs(r.moved - r.after) <= 2 && Math.abs(r.landed) <= 40,
       `the anchor sits at the right edge (${JSON.stringify(r)})`);

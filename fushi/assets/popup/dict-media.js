@@ -547,7 +547,6 @@ const __dictFontFaceRe = /@font-face\s*\{[^}]*\}/gi;
 // 什么，整份样式表都算。
 function __dictFontUsage(root, html, cssTexts) {
     const css = cssTexts.join('\n').replace(__dictFontFaceRe, '').replace(/\/\*[\s\S]*?\*\//g, '');
-    const scripted = /<script\b/i.test(html);
     const chars = new Set();
     const addText = (text) => {
         for (const ch of text) chars.add(ch.codePointAt(0));
@@ -555,14 +554,15 @@ function __dictFontUsage(root, html, cssTexts) {
         for (const match of text.matchAll(/\\([0-9a-f]{1,6})/gi)) chars.add(parseInt(match[1], 16));
     };
     addText(root.textContent);
-    if (scripted) addText(html);
+    // 词典脚本可能再写进来的字：脚本里写着的也算。
+    if (/<script\b/i.test(html)) addText(html);
     const names = [html];
     for (const rule of css.matchAll(/([^{};]*)\{([^{}]*)\}/g)) {
         const body = rule[2];
         const styled = /font|--/i.test(body);
         const generated = /content\s*:/i.test(body);
         if (!styled && !generated) continue;
-        if (!scripted && !__dictSelectorMatches(root, rule[1].trim())) continue;
+        if (!__dictSelectorMatches(root, rule[1].trim())) continue;
         if (styled) names.push(body);
         if (generated) for (const content of body.matchAll(/content\s*:([^;]*)/gi)) addText(content[1]);
     }

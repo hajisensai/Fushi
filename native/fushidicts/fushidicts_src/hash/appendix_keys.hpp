@@ -42,6 +42,17 @@ inline bool is_internal_id(std::string_view key) {
          key.find_first_of(" \t") == std::string_view::npos;
 }
 
+// `XYZ:99:…`：开头就是「大写代号:数字:」的内部编号。没有附录指过去的页（目录、单独的图表）也
+// 是这种键，不靠链接就能认出来。
+inline bool is_book_id(std::string_view key) {
+  const size_t name = key.find(':');
+  if (name == std::string_view::npos || name < 3) return false;
+  const size_t number = key.find(':', name + 1);
+  if (number == std::string_view::npos || number == name + 1) return false;
+  return key.substr(0, name).find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ") == std::string_view::npos &&
+         key.substr(name + 1, number - name - 1).find_first_not_of("0123456789") == std::string_view::npos;
+}
+
 enum class kind : uint8_t {
   none,
   // 只可能是附录：`:` 开头（仅 MDX 等简单词典），或名字带「（付録）」「（目次）」标记。不进词条列表。

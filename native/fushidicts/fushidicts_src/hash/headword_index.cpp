@@ -399,7 +399,7 @@ headword_index::build_result headword_index::build_keys(const dict_index& index,
       term_head head;
       if (!read_term_head(blobs, first[k], head)) return build_result::failed;
       const appendix::kind kind = appendix::classify(head.key, true);
-      if (kind == appendix::kind::marked || internal[k]) flags[k] |= kSpecial;
+      if (kind == appendix::kind::marked || internal[k] || appendix::is_book_id(head.key)) flags[k] |= kSpecial;
       // 光秃秃的附录名：自己有内容（不是指向词条的别名）、且够一页长才算。
       if (kind == appendix::kind::marked ||
           (kind == appendix::kind::bare && (flags[k] & kOwns) && head.glossary_size >= bare_min)) {
