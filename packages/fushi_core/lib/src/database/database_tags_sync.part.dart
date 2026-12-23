@@ -1288,9 +1288,8 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
     Map<String, Object?> overrides,
   ) => transaction(() async {
     if (bookUid.isEmpty ||
-        await (select(
-              epubBooks,
-            )..where((t) => t.uid.equals(bookUid))).getSingleOrNull() ==
+        await (select(epubBooks)..where((t) => t.uid.equalsIndexedKey(bookUid)))
+                .getSingleOrNull() ==
             null) {
       throw ArgumentError.value(bookUid, 'bookUid', 'Unknown book');
     }
@@ -1330,9 +1329,8 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
       ..removeWhere((String key, Object? value) => value == null);
     if (bookUid.isEmpty ||
         updatedAt < 0 ||
-        await (select(
-              epubBooks,
-            )..where((t) => t.uid.equals(bookUid))).getSingleOrNull() ==
+        await (select(epubBooks)..where((t) => t.uid.equalsIndexedKey(bookUid)))
+                .getSingleOrNull() ==
             null) {
       return false;
     }

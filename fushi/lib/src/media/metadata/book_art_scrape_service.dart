@@ -318,28 +318,7 @@ class BookArtRerun {
 Future<List<String>> collectionMemberBookKeys(
   FushiDatabase db,
   int collectionId,
-) async => epubMemberBookKeys(db, await db.getCollectionItems(collectionId));
-
-/// 合集成员行 [rows] 里本地书的 bookKey（按成员顺序、去重）。成员行 entryKey 是
-/// 书行 uid（v83；旧行是 bookKey），刮削层按 bookKey 记，经
-/// [FushiDatabase.resolveEpubBookKeysForMembers] 换算；不在本机库的成员跳过。
-Future<List<String>> epubMemberBookKeys(
-  FushiDatabase db,
-  Iterable<MediaCollectionItemRow> rows,
-) async {
-  final List<String> entryKeys = <String>[
-    for (final MediaCollectionItemRow r in rows)
-      if (r.mediaType == 'epub') r.entryKey,
-  ];
-  if (entryKeys.isEmpty) return const <String>[];
-  final Map<String, String> bookKeyOf = await db.resolveEpubBookKeysForMembers(
-    entryKeys,
-  );
-  return <String>{
-    for (final String k in entryKeys)
-      if (bookKeyOf[k] case final String bookKey) bookKey,
-  }.toList();
-}
+) async => db.epubMemberBookKeys(await db.getCollectionItems(collectionId));
 
 /// 编排服务。注入 [client] 时不负责关闭它（测试用 MockClient 路由三个 host）。
 class BookArtScrapeService {

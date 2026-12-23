@@ -283,7 +283,10 @@ mixin _FushiDbContentMisc
   /// [matchingBookKey]：只取与这本书「同名判定」相关的行——它自己、与它库内标题
   /// 同名的书、以及标题等于 [orTitle] 的书。统计事实面按书读时靠这一小撮行判
   /// 「标题在库里是否唯一」（legacy 无身份行按标题反查身份），结果与整库判定一致。
+  ///
+  /// [uids]：只取这些 uid 的书（合集成员按 uid 整批取卡片信息用）。
   Future<List<EpubBookMeta>> getEpubBookMetas({
+    Iterable<String>? uids,
     String? matchingBookKey,
     String? orTitle,
   }) async {
@@ -300,6 +303,7 @@ mixin _FushiDbContentMisc
             epubBooks.completedAt,
           ])
           ..orderBy(<OrderingTerm>[OrderingTerm.desc(epubBooks.importedAt)]);
+    if (uids != null) query.where(epubBooks.uid.isInIndexedKeys(uids));
     if (matchingBookKey != null) {
       final Expression<bool> sameTitleAsBook = epubBooks.title.isInQuery(
         selectOnly(epubBooks)
@@ -751,8 +755,9 @@ mixin _FushiDbContentMisc
   }
 
   /// 按本机稳定 uid 取书（v81；身份与展示解耦的读取口）。
-  Future<EpubBookRow?> getEpubBookByUid(String uid) =>
-      (select(epubBooks)..where((t) => t.uid.equals(uid))).getSingleOrNull();
+  Future<EpubBookRow?> getEpubBookByUid(String uid) => (select(
+    epubBooks,
+  )..where((t) => t.uid.equalsIndexedKey(uid))).getSingleOrNull();
 
   /// bookKey → 本机稳定 uid 换算口（v82；wire/备份/旧偏好等 bookKey 面貌
   /// 冻结的通道在落 uid 键子表前经此换算）。书不在库返回 null——调用方沿用
@@ -1983,7 +1988,7 @@ mixin _FushiDbContentMisc
                 epubBooks.format,
                 epubBooks.sourceMetadata,
               ])
-              ..where(epubBooks.uid.equals(bookUid))
+              ..where(epubBooks.uid.equalsIndexedKey(bookUid))
               ..limit(1))
             .getSingleOrNull();
     if (row == null) return const TextBookProgress();

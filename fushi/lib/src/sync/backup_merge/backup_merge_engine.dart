@@ -1316,7 +1316,7 @@ class BackupMergeEngine extends BackupMergePreviewer {
           if (c == '"source_id"') return _mappedSourceIdSql;
           if (c != '"uid"') return 's.$c';
           return "CASE WHEN s.uid != '' AND EXISTS "
-              '(SELECT 1 FROM epub_books AS e WHERE e.uid = s.uid) '
+              "(SELECT 1 FROM epub_books AS e WHERE e.uid = s.uid AND e.uid != '') "
               "THEN 'book_' || s.rowid || '_' || strftime('%s','now') || '_m' "
               'ELSE s.uid END';
         })
@@ -2477,7 +2477,8 @@ class BackupMergeEngine extends BackupMergePreviewer {
       'INSERT INTO bookmarks ($colList) '
       'SELECT $selList FROM $_srcAlias.bookmarks AS s '
       'WHERE EXISTS '
-      '(SELECT 1 FROM epub_books AS b WHERE b.uid = $_srcBookUidRekey) '
+      '(SELECT 1 FROM epub_books AS b '
+      "WHERE b.uid = $_srcBookUidRekey AND b.uid != '') "
       'AND NOT EXISTS (SELECT 1 FROM bookmarks AS t '
       'WHERE t.book_uid = $_srcBookUidRekey '
       'AND t.section_index = s.section_index '
@@ -2695,7 +2696,8 @@ class BackupMergeEngine extends BackupMergePreviewer {
       'SELECT $_srcBookUidRekey, s.relative_path, s.content, s.deleted, '
       '${_landedStamp('s.updated_at')} FROM $_srcAlias.book_custom_css AS s '
       'WHERE EXISTS '
-      '(SELECT 1 FROM epub_books AS b WHERE b.uid = $_srcBookUidRekey) '
+      '(SELECT 1 FROM epub_books AS b '
+      "WHERE b.uid = $_srcBookUidRekey AND b.uid != '') "
       'AND NOT EXISTS (SELECT 1 FROM book_custom_css AS t '
       'WHERE t.book_uid = $_srcBookUidRekey '
       'AND t.relative_path = s.relative_path)',
@@ -2731,7 +2733,8 @@ class BackupMergeEngine extends BackupMergePreviewer {
       'SELECT $_srcBookUidRekey, s.overrides_json, '
       '${_landedStamp('s.updated_at')}, s.deleted '
       'FROM $_srcAlias.manga_reader_overrides AS s '
-      'WHERE EXISTS (SELECT 1 FROM epub_books AS b WHERE b.uid = $_srcBookUidRekey) '
+      'WHERE EXISTS (SELECT 1 FROM epub_books AS b '
+      "WHERE b.uid = $_srcBookUidRekey AND b.uid != '') "
       'AND NOT EXISTS (SELECT 1 FROM manga_reader_overrides AS t '
       'WHERE t.book_uid = $_srcBookUidRekey)',
     );
@@ -2763,7 +2766,8 @@ class BackupMergeEngine extends BackupMergePreviewer {
       'SELECT $_srcBookUidRekey, s.image_key, s.revealed_at '
       'FROM $_srcAlias.revealed_images AS s '
       'WHERE EXISTS '
-      '(SELECT 1 FROM epub_books AS b WHERE b.uid = $_srcBookUidRekey) '
+      '(SELECT 1 FROM epub_books AS b '
+      "WHERE b.uid = $_srcBookUidRekey AND b.uid != '') "
       'AND NOT EXISTS (SELECT 1 FROM revealed_images AS t '
       'WHERE t.book_uid = $_srcBookUidRekey AND t.image_key = s.image_key)',
     );

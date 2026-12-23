@@ -111,7 +111,7 @@ Future<SrsProfileMergeFinish> srsResumeProfileMerge(
   if (current == oldUid) {
     final QueryRow? taken = await db
         .customSelect(
-          'SELECT id FROM profiles WHERE uid = ? AND id != ?',
+          "SELECT id FROM profiles WHERE uid = ? AND uid != '' AND id != ?",
           variables: <Variable<Object>>[
             Variable<String>(newUid),
             Variable<int>(profileId),

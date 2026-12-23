@@ -1137,7 +1137,8 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   static String _localMemberSqlOf(MediaKind kind) => switch (kind) {
     // uid，或下载落地后尚未收敛成 uid 的透传 bookKey。
     MediaKind.epub =>
-      'EXISTS (SELECT 1 FROM epub_books b WHERE b.uid = i.entry_key) '
+      'EXISTS (SELECT 1 FROM epub_books b '
+          "WHERE b.uid = i.entry_key AND b.uid != '') "
           'OR EXISTS (SELECT 1 FROM epub_books b WHERE b.book_key = i.entry_key)',
     MediaKind.srt =>
       'EXISTS (SELECT 1 FROM srt_books s WHERE s.uid = i.entry_key)',
@@ -1558,14 +1559,22 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
     );
     if (!private && !locked) return;
     final int now = DateTime.now().millisecondsSinceEpoch;
-    for (final (:String mediaType, :String entryKey) in leaving) {
+    final List<({String mediaType, String entryKey})> members = leaving.toList(
+      growable: false,
+    );
+    // EPUB 成员键 v83 起是 uid，私密 / 上锁标记键是 bookKey：一次换算完。
+    final Map<String, String> bookKeyOf =
+        await resolveEpubBookKeysForMembers(<String>[
+          for (final (:String mediaType, :String entryKey) in members)
+            if (mediaType == MediaKind.epub.dbValue) entryKey,
+        ]);
+    for (final (:String mediaType, :String entryKey) in members) {
       final MediaKind? kind = MediaKind.tryParse(mediaType);
       // 对端未知种类：本机没有对应宿主、也没有出站路径，无从落标记。
       if (kind == null) continue;
-      // EPUB 成员键 v83 起是 uid，私密 / 上锁标记键是 bookKey；反查不上 = 透传行
-      // （原值本就是 bookKey），照抄。
+      // 反查不上 = 透传行（原值本就是 bookKey），照抄。
       final String hostKey = kind == MediaKind.epub
-          ? (await resolveEpubBookKeyByUid(entryKey) ?? entryKey)
+          ? (bookKeyOf[entryKey] ?? entryKey)
           : entryKey;
       final TagHostKind host = tagHostKindOfMediaKind(kind);
       if (private && !await isMediaPrivate(host, hostKey)) {
@@ -1971,7 +1980,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
       "  WHERE (media_type = 'video' "
       '         AND entry_key IN (SELECT book_uid FROM video_books)) '
       "     OR (media_type = 'epub' "
-      '         AND (entry_key IN (SELECT uid FROM epub_books) '
+      "         AND (entry_key IN (SELECT uid FROM epub_books WHERE uid != '') "
       '              OR entry_key IN (SELECT book_key FROM epub_books))) '
       "     OR (media_type = 'srt' "
       '         AND entry_key IN (SELECT uid FROM srt_books)) '
@@ -2011,40 +2020,40 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   }
 
   /// 持久化合集专用书键映射。首次有效绑定是 canonical，不抢占其它存量书。
-  Future<void> setCollectionBookAlias(
-    String localUid,
-    String remoteKey,
-  ) => transaction(() async {
-    if (localUid.isEmpty || remoteKey.isEmpty) return;
-    final EpubBookRow? book = await (select(
-      epubBooks,
-    )..where((t) => t.uid.equals(localUid))).getSingleOrNull();
-    if (book == null) return;
-    await customUpdate(
-      'DELETE FROM collection_book_aliases WHERE NOT EXISTS '
-      '(SELECT 1 FROM epub_books WHERE epub_books.uid = collection_book_aliases.local_uid)',
-      updates: {collectionBookAliases},
-    );
-    await into(collectionBookAliases).insert(
-      CollectionBookAliasesCompanion.insert(
-        localUid: localUid,
-        remoteKey: remoteKey,
-      ),
-      mode: InsertMode.insertOrIgnore,
-    );
-    final CollectionBookAliasRow? bound =
-        await (select(collectionBookAliases)..where(
-              (t) =>
-                  t.localUid.equals(localUid) & t.remoteKey.equals(remoteKey),
-            ))
-            .getSingleOrNull();
-    if (bound != null && remoteKey != localUid) {
-      await _promoteEpubCollectionPassthroughInTx(
-        uid: localUid,
-        wireKeys: <String>{remoteKey},
-      );
-    }
-  });
+  Future<void> setCollectionBookAlias(String localUid, String remoteKey) =>
+      transaction(() async {
+        if (localUid.isEmpty || remoteKey.isEmpty) return;
+        final EpubBookRow? book = await (select(
+          epubBooks,
+        )..where((t) => t.uid.equalsIndexedKey(localUid))).getSingleOrNull();
+        if (book == null) return;
+        await customUpdate(
+          'DELETE FROM collection_book_aliases WHERE NOT EXISTS '
+          '(SELECT 1 FROM epub_books b '
+          "WHERE b.uid = collection_book_aliases.local_uid AND b.uid != '')",
+          updates: {collectionBookAliases},
+        );
+        await into(collectionBookAliases).insert(
+          CollectionBookAliasesCompanion.insert(
+            localUid: localUid,
+            remoteKey: remoteKey,
+          ),
+          mode: InsertMode.insertOrIgnore,
+        );
+        final CollectionBookAliasRow? bound =
+            await (select(collectionBookAliases)..where(
+                  (t) =>
+                      t.localUid.equals(localUid) &
+                      t.remoteKey.equals(remoteKey),
+                ))
+                .getSingleOrNull();
+        if (bound != null && remoteKey != localUid) {
+          await _promoteEpubCollectionPassthroughInTx(
+            uid: localUid,
+            wireKeys: <String>{remoteKey},
+          );
+        }
+      });
 
   /// 单本 EPUB 入库或建立别名后，把合集成员表与自定义封面来源中同一本书的 wire 透传键
   /// 升格成本机 `uid`；若同一合集已同时存在 `uid` 行则合并 `pinnedByUser` 并删冗余行。
@@ -2363,10 +2372,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
           for (final String u
               in await (selectOnly(epubBooks)
                     ..addColumns([epubBooks.uid])
-                    ..where(
-                      epubBooks.uid.isInKeys(chunk) &
-                          epubBooks.uid.equals('').not(),
-                    ))
+                    ..where(epubBooks.uid.isInIndexedKeys(chunk)))
                   .map((r) => r.read(epubBooks.uid)!)
                   .get()) {
             validUids.add(u);
@@ -2375,7 +2381,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
             'SELECT cba.remote_key, eb.uid '
             'FROM collection_book_aliases cba '
             'JOIN epub_books eb ON eb.uid = cba.local_uid '
-            "WHERE eb.uid <> '' "
+            "WHERE eb.uid != '' "
             '  AND cba.remote_key IN (SELECT value FROM json_each(?1))',
             variables: <Variable<Object>>[Variable<String>(jsonEncode(chunk))],
             readsFrom: <ResultSetImplementation<dynamic, dynamic>>{
@@ -2390,7 +2396,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
                     ..addColumns([epubBooks.bookKey, epubBooks.uid])
                     ..where(
                       epubBooks.bookKey.isInKeys(chunk) &
-                          epubBooks.uid.equals('').not(),
+                          epubBooks.uid.isNonEmptyKey,
                     ))
                   .get()) {
             uidByBookKey[r.read(epubBooks.bookKey)!] = r.read(epubBooks.uid)!;
@@ -2419,7 +2425,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   Future<Map<String, String>> getCollectionBookAliases() async {
     final List<QueryRow> rows = await customSelect(
       'SELECT a.remote_key, a.local_uid FROM collection_book_aliases a '
-      'INNER JOIN epub_books b ON b.uid = a.local_uid',
+      "INNER JOIN epub_books b ON b.uid = a.local_uid AND b.uid != ''",
       readsFrom: {collectionBookAliases, epubBooks},
     ).get();
     return <String, String>{
@@ -2435,7 +2441,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   Future<String> syncDeletionBookKeyOf(String bookKey) async {
     final QueryRow? row = await customSelect(
       'SELECT a.remote_key FROM collection_book_aliases a '
-      'INNER JOIN epub_books b ON b.uid = a.local_uid '
+      "INNER JOIN epub_books b ON b.uid = a.local_uid AND b.uid != '' "
       'WHERE b.book_key = ? LIMIT 1',
       variables: [Variable<String>(bookKey)],
       readsFrom: {collectionBookAliases, epubBooks},
@@ -2449,7 +2455,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   Future<Map<String, String>> getPeerToLocalBookKeys() async {
     final List<QueryRow> rows = await customSelect(
       'SELECT a.remote_key, b.book_key FROM collection_book_aliases a '
-      'INNER JOIN epub_books b ON b.uid = a.local_uid',
+      "INNER JOIN epub_books b ON b.uid = a.local_uid AND b.uid != ''",
       readsFrom: {collectionBookAliases, epubBooks},
     ).get();
     return <String, String>{
@@ -2619,9 +2625,10 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
       // Older EPUB removals used the actual local bookKey before a remote
       // alias was known. Keep respecting that domain as well.
       if (mediaType == MediaKind.epub) {
-        final EpubBookRow? book = await (select(
-          epubBooks,
-        )..where((t) => t.uid.equals(localEntryKey))).getSingleOrNull();
+        final EpubBookRow? book =
+            await (select(epubBooks)
+                  ..where((t) => t.uid.equalsIndexedKey(localEntryKey)))
+                .getSingleOrNull();
         if (book != null) keys.add(book.bookKey);
       }
     }
@@ -2898,7 +2905,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
       if (mediaType == MediaKind.epub.dbValue && entryKey.isNotEmpty) {
         final EpubBookRow? book = await (select(
           epubBooks,
-        )..where((t) => t.uid.equals(entryKey))).getSingleOrNull();
+        )..where((t) => t.uid.equalsIndexedKey(entryKey))).getSingleOrNull();
         if (book != null) {
           final List<CollectionBookAliasRow> aliases = await (select(
             collectionBookAliases,
@@ -3132,7 +3139,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
     final String? bookKey =
         await (selectOnly(epubBooks)
               ..addColumns([epubBooks.bookKey])
-              ..where(epubBooks.uid.equals(uid)))
+              ..where(epubBooks.uid.equalsIndexedKey(uid)))
             .map((r) => r.read(epubBooks.bookKey))
             .getSingleOrNull();
     return bookKey;
@@ -3165,18 +3172,34 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
                   epubBooks.uid,
                 ])
                 ..where(
-                  epubBooks.uid.isInKeys(part) |
+                  epubBooks.uid.isInIndexedKeys(part) |
                       epubBooks.bookKey.isInKeys(part),
                 ))
               .get();
       for (final TypedResult r in rows) {
         final String bookKey = r.read(epubBooks.bookKey)!;
-        final String? uid = r.read(epubBooks.uid);
-        if (uid != null && wanted.contains(uid)) out[uid] = bookKey;
-        if (wanted.contains(bookKey)) out[bookKey] = bookKey;
+        final String uid = r.read(epubBooks.uid)!;
+        if (wanted.contains(uid)) out[uid] = bookKey;
+        // 一个键既是某本书的 uid 又是另一本的 bookKey 时按 uid 认（成员键的本义）。
+        if (wanted.contains(bookKey)) out.putIfAbsent(bookKey, () => bookKey);
       }
     }
     return out;
+  }
+
+  /// 合集成员行 [rows] 里本机书的 bookKey（按成员顺序、去重），经
+  /// [resolveEpubBookKeysForMembers] 换算；不在本机库的成员跳过。
+  Future<List<String>> epubMemberBookKeys(
+    Iterable<MediaCollectionItemRow> rows,
+  ) async {
+    final List<String> entryKeys = <String>[
+      for (final MediaCollectionItemRow r in rows)
+        if (r.mediaType == MediaKind.epub.dbValue) r.entryKey,
+    ];
+    final Map<String, String> bookKeyOf = await resolveEpubBookKeysForMembers(
+      entryKeys,
+    );
+    return <String>{for (final String k in entryKeys) ?bookKeyOf[k]}.toList();
   }
 
   /// 成员墓碑键域归一（v83）：墓碑冻结在 **bookKey 域**（= wire 域）——它是
@@ -3258,7 +3281,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
     if (mediaType != MediaKind.epub.dbValue) return entryKey;
     final EpubBookRow? book = await (select(
       epubBooks,
-    )..where((t) => t.uid.equals(entryKey))).getSingleOrNull();
+    )..where((t) => t.uid.equalsIndexedKey(entryKey))).getSingleOrNull();
     if (book == null) return entryKey;
     final CollectionBookAliasRow? alias = await (select(
       collectionBookAliases,
@@ -3777,6 +3800,27 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
             ]))
           .get();
 
+  /// [bookKeys] 里名下有 cue 的命名空间（[chapterHref] 非空时只看那一章）；只探
+  /// `idx_audio_cues_book_chapter_sentence`，不读 cue 行。
+  Future<Set<String>> bookKeysWithCues(
+    Iterable<String> bookKeys, {
+    String? chapterHref,
+  }) async {
+    final List<String> keys = bookKeys.toSet().toList(growable: false);
+    if (keys.isEmpty) return const <String>{};
+    final List<QueryRow> rows = await customSelect(
+      'SELECT k.value AS book_key FROM ($sqlKeyRows) AS k '
+      'WHERE EXISTS (SELECT 1 FROM audio_cues c WHERE c.book_key = k.value'
+      '${chapterHref == null ? '' : ' AND c.chapter_href = ?'})',
+      variables: <Variable<Object>>[
+        sqlKeyParameter(keys),
+        if (chapterHref != null) Variable<String>(chapterHref),
+      ],
+      readsFrom: <ResultSetImplementation<dynamic, dynamic>>{audioCues},
+    ).get();
+    return <String>{for (final QueryRow r in rows) r.read<String>('book_key')};
+  }
+
   Future<AudioCueRow?> findCue(
     String bookKey,
     String chapterHref,
@@ -4000,7 +4044,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
     final String? format =
         await (selectOnly(epubBooks)
               ..addColumns(<Expression<Object>>[epubBooks.format])
-              ..where(epubBooks.uid.equals(bookUid))
+              ..where(epubBooks.uid.equalsIndexedKey(bookUid))
               ..limit(1))
             .map((TypedResult r) => r.read(epubBooks.format))
             .getSingleOrNull();

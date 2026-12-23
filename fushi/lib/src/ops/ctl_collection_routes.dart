@@ -25,7 +25,7 @@ import 'package:fushi/src/ops/op_context.dart';
 /// 页排序偏好切成 manual，与页面行为一致。
 ///
 /// 成员键与 `collection get` / `add` / `remove` 同一形状（[LibraryCtlKey]：
-/// `book:` / `srt:` / `video:` / `game:`），由 [LibraryCtlShelf.keyForCollectionMember]
+/// `book:` / `srt:` / `video:` / `game:`），由 [LibraryCtlShelf.memberWireKeys]
 /// 从成员行换算，不另立一套键。
 List<CtlRoute> buildCollectionCtlRoutes(OpContext context) {
   return buildCollectionCtlRoutesFor(
@@ -97,17 +97,18 @@ List<CtlRoute> buildCollectionCtlRoutesFor({
               '「合集排序」没有指派 AI 提供商（设置 › 模型 › LLM），未发请求',
             );
           }
+          final List<CollectionMemberKey> ordered = <CollectionMemberKey>[
+            for (final CollectionAiOrderEntry e in outcome.order)
+              (mediaType: e.mediaType, entryKey: e.entryKey),
+          ];
+          final List<String> wireKeys = await s.memberWireKeys(ordered);
           return collectionAiOutcomeJson(
             collection.id,
             outcome,
             dryRun: dryRun,
             keys: <String, String>{
-              for (final CollectionAiOrderEntry e in outcome.order)
-                _rawKey(e.mediaType, e.entryKey): await _wireKey(
-                  s,
-                  e.mediaType,
-                  e.entryKey,
-                ),
+              for (final (int i, CollectionMemberKey m) in ordered.indexed)
+                _rawKey(m.mediaType, m.entryKey): wireKeys[i],
             },
           );
       }
@@ -132,23 +133,18 @@ Future<MediaCollectionRow> _collection(FushiDatabase db, CtlCall call) async {
 
 String _rawKey(String mediaType, String entryKey) => '$mediaType|$entryKey';
 
-/// 成员行在 CLI 上的键（[LibraryCtlKey.wire]）；未知种类的透传行没有条目键，
-/// 退回 `<mediaType>|<entryKey>` 原值。
-Future<String> _wireKey(
-  LibraryCtlShelf shelf,
-  String mediaType,
-  String entryKey,
-) async =>
-    (await shelf.keyForCollectionMemberRef(mediaType, entryKey))?.wire ??
-    _rawKey(mediaType, entryKey);
-
 Future<List<({MediaCollectionItemRow row, String key})>> _keyedRows(
   LibraryCtlShelf shelf,
   List<MediaCollectionItemRow> rows,
-) async => <({MediaCollectionItemRow row, String key})>[
-  for (final MediaCollectionItemRow r in rows)
-    (row: r, key: await _wireKey(shelf, r.mediaType, r.entryKey)),
-];
+) async {
+  final List<String> keys = await shelf.memberWireKeys(
+    LibraryCtlShelf.memberKeysOf(rows),
+  );
+  return <({MediaCollectionItemRow row, String key})>[
+    for (final (int i, MediaCollectionItemRow r) in rows.indexed)
+      (row: r, key: keys[i]),
+  ];
+}
 
 /// 把 CLI 给的键解析成本合集里的成员：认条目键（`collection get` 列出的
 /// `book:` / `srt:` / `video:` / `game:` 形状），以及在本合集内唯一的裸 id。认不出、
@@ -219,6 +215,8 @@ Future<Map<String, Object?>> _sortByRule(
   }
   final Map<String, ({String title, int importedAt})> meta =
       await loadCollectionMemberMeta(db);
+  final List<({MediaCollectionItemRow row, String key})> keyed =
+      await _keyedRows(shelf, next);
   return <String, Object?>{
     'id': collection.id,
     'status': 'sorted',
@@ -226,9 +224,9 @@ Future<Map<String, Object?>> _sortByRule(
     'persisted': !dryRun && rows.length > 1,
     'dryRun': dryRun,
     'order': <Map<String, Object?>>[
-      for (final MediaCollectionItemRow r in next)
+      for (final (row: MediaCollectionItemRow r, key: String key) in keyed)
         <String, Object?>{
-          'key': await _wireKey(shelf, r.mediaType, r.entryKey),
+          'key': key,
           'title': meta[_rawKey(r.mediaType, r.entryKey)]?.title ?? r.entryKey,
           'ambiguous': false,
         },

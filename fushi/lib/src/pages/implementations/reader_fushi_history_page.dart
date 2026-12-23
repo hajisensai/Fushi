@@ -3901,14 +3901,10 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
         if (_parseBookKey(item.mediaIdentifier) case final String key)
           key: item,
     };
-    for (final MediaCollectionItemRow member
-        in await appModel.database.getCollectionItems(collection.id)) {
-      if (MediaKind.tryParse(member.mediaType) != MediaKind.epub) continue;
-      // v83：本地成员行 entryKey = uid，按 bookKey 反查（与
-      // [_deleteCollectionMembersMedia] 同一纪律；反查不上的按旧行 bookKey 认）。
-      final String bookKey =
-          await appModel.database.resolveEpubBookKeyByUid(member.entryKey) ??
-          member.entryKey;
+    // 成员键（uid / 旧行 bookKey）→ 本机 bookKey；不在本机库的成员 byKey 里也没有。
+    for (final String bookKey in await appModel.database.epubMemberBookKeys(
+      await appModel.database.getCollectionItems(collection.id),
+    )) {
       final MediaItem? item = byKey[bookKey];
       if (item == null || (item.imageUrl?.isEmpty ?? true)) continue;
       return mediaSource.getDisplayThumbnailFromMediaItem(
@@ -4201,13 +4197,16 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     bool completed,
   ) async {
     final FushiDatabase db = appModel.database;
+    final Map<String, String> bookKeyOf = await db
+        .resolveEpubBookKeysForMembers(<String>[
+          for (final MediaCollectionItemRow m in members)
+            if (m.mediaType == MediaKind.epub.dbValue) m.entryKey,
+        ]);
     final Set<String> bookKeys = <String>{};
     for (final MediaCollectionItemRow m in members) {
       switch (MediaKind.tryParse(m.mediaType)) {
         case MediaKind.epub:
-          bookKeys.add(
-            await db.resolveEpubBookKeyByUid(m.entryKey) ?? m.entryKey,
-          );
+          bookKeys.add(bookKeyOf[m.entryKey] ?? m.entryKey);
         case MediaKind.srt:
           final SrtBook? book = await SrtBookRepository(
             db,

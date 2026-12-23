@@ -417,14 +417,13 @@ Future<bool> _restoreOrder(
   List<String> expected,
   List<String> previous,
 ) async {
+  final List<MediaCollectionItemRow> items = await db.getCollectionItems(id);
+  final List<String> keys = await shelf.memberWireKeys(
+    LibraryCtlShelf.memberKeysOf(items),
+  );
   final List<({MediaCollectionItemRow row, String key})> rows = [
-    for (final MediaCollectionItemRow row in await db.getCollectionItems(id))
-      (
-        row: row,
-        key:
-            (await shelf.keyForCollectionMember(row))?.wire ??
-            '${row.mediaType}|${row.entryKey}',
-      ),
+    for (final (int i, MediaCollectionItemRow row) in items.indexed)
+      (row: row, key: keys[i]),
   ];
   if (!OpDescribeKit.sameJson(<String>[
         for (final r in rows) r.key,
@@ -829,13 +828,9 @@ List<OpDescription> _describeCollectionOps(
         final List<String> remaining = order
             .where((String key) => !removed.contains(key))
             .toList();
-        final List<String> current = <String>[
-          for (final MediaCollectionItemRow row in await db.getCollectionItems(
-            id,
-          ))
-            (await shelf.keyForCollectionMember(row))?.wire ??
-                '${row.mediaType}|${row.entryKey}',
-        ];
+        final List<String> current = await shelf.memberWireKeys(
+          LibraryCtlShelf.memberKeysOf(await db.getCollectionItems(id)),
+        );
         if (removed.any(current.contains)) {
           return const OpUndoOutcome.superseded();
         }
