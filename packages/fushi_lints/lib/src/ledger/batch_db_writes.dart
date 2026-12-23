@@ -57,6 +57,13 @@ abstract final class BatchDbWrites {
             '批量写口是「一个合集加一批成员」，用不上',
       ),
       Allowance(
+        'packages/fushi_engine/lib/media/source_library/book_library_prune.dart',
+        'deleteEpubBook',
+        2,
+        '逐本删行再收它的正文副本，一本失败只记错并跳过，其余照删；'
+            '整批一个事务会让一本坏书挡住全部',
+      ),
+      Allowance(
         'fushi/lib/src/media/media_source.dart',
         'setPrefIfNewer',
         1,

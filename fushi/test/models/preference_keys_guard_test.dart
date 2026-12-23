@@ -1119,8 +1119,8 @@ const Map<String, int> _kUnresolvedKeySites = <String, int>{
   '../packages/fushi_engine/lib/sync/collection_sync_baseline.dart|readCollectionsSyncBaselineMs|scope.key(kCollectionsSyncBaselineMsKey)':
       1,
   '../packages/fushi_engine/lib/sync/interconnect_service_config.dart|InterconnectServiceConfigSnapshot.applyTo|entry.key':
-      2,
-  '../packages/fushi_engine/lib/sync/interconnect_service_config.dart|InterconnectServiceConfigSnapshot.applyTo|key':
+      1,
+  '../packages/fushi_engine/lib/sync/interconnect_service_config.dart|InterconnectServiceConfigSnapshot.applyTo|writes':
       1,
   '../packages/fushi_engine/lib/tts/tts_pronunciation.dart|TtsTextRulesStore.load|kind.prefKey':
       1,
