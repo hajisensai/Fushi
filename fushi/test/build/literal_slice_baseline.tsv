@@ -102,7 +102,6 @@ test/dictionary/popup_instant_scroll_guard_test.dart	1
 test/dictionary/popup_instant_scroll_step_guard_test.dart	5
 test/dictionary/popup_native_title_tooltip_guard_test.dart	2
 test/dictionary/popup_render_signal_guard_test.dart	3
-test/dictionary/popup_touch_instant_scroll_guard_test.dart	9
 test/dictionary/remote_dictionary_order_axis_test.dart	1
 test/epub/epub_book_utils_test.dart	1
 test/epub/import_residue_startup_sweep_test.dart	1
@@ -692,7 +691,6 @@ test/reader/reader_progress_snapshot_generation_guard_test.dart	3
 test/reader/reader_read_ledger_wiring_guard_static_test.dart	2
 test/reader/reader_reanchor_hidden_fallback_test.dart	2
 test/reader/reader_selection_action_bar_nonmodal_guard_test.dart	1
-test/reader/reader_selection_drag_hit_guard_test.dart	21
 test/reader/reader_selection_favorite_menu_guard_test.dart	1
 test/reader/reader_selection_handles_guard_test.dart	2
 test/reader/reader_selection_overlay_lifecycle_guard_test.dart	5
