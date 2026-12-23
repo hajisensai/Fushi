@@ -423,7 +423,6 @@ mixin _AuditedSubscriptions<T> on AlwaysAliveProviderBase<T> {
 }
 
 /// 应用模型的 provider（`appProvider`）。
-// ignore: subtype_of_sealed_class
 final class AuditedAppProvider<T extends ChangeNotifier>
     extends ChangeNotifierProvider<T>
     with _AuditedSubscriptions<T> {
@@ -443,7 +442,6 @@ final class AuditedAppProvider<T extends ChangeNotifier>
 
 /// 一个域服务的 provider（`app_model.dart` 顶部那一组）。跟着服务自己的通知重建；服务替别人
 /// 读的偏好变了它不一定通知，所以经服务读到的偏好键照样要订。
-// ignore: subtype_of_sealed_class
 final class AuditedServiceProvider<T> extends Provider<T>
     with _AuditedSubscriptions<T> {
   /// 同 [Provider]；[carries] = 哪些键一变它必定通知（偏好仓库自己：任何偏好）。
