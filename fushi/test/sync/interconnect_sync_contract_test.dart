@@ -731,12 +731,12 @@ void main() {
   group('聚合内容变了只下变化的行', () {
     late _Peer a;
 
-    /// 够多的行，整份远大于增量。
-    Future<void> fill(FushiDatabase db) async {
+    /// 够多的行，整份远大于增量。一个事务：磁盘库逐条提交要等 200 次落盘，机器忙时光准备就要十几秒。
+    Future<void> fill(FushiDatabase db) => db.transaction(() async {
       for (int i = 0; i < 200; i++) {
         await _reading(db, 'book-$i', 10);
       }
-    }
+    });
 
     Future<_Peer> peer(String name) async {
       final FushiDatabase db = _memDb();
