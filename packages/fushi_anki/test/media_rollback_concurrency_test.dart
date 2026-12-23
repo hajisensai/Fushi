@@ -4,7 +4,10 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_core/fushi_core.dart' show NativeLibraryUnavailableError;
 import 'package:http/http.dart' as http;
+
+import 'support/per_item_multi.dart';
 
 AnkiSettings _settings({String? audioMapping}) => AnkiSettings(
   selectedDeckId: 1,
@@ -68,60 +71,59 @@ class _AddNotePhaseClient extends http.BaseClient {
       jsonDecode(rawBody) as Map,
     );
     final String action = body['action'].toString();
-    final Map<String, dynamic> params = body['params'] is Map
-        ? Map<String, dynamic>.from(body['params'] as Map)
-        : <String, dynamic>{};
 
-    Object? result;
-    switch (action) {
-      case 'getMediaFilesNames':
-        result = media.toList();
-      case 'storeMediaFile':
-        final String filename = params['filename'].toString();
-        stored.add(filename);
-        media.add(filename);
-        result = filename;
-      case 'deleteMediaFile':
-        final String filename = params['filename'].toString();
-        deleted.add(filename);
-        media.remove(filename);
-        result = filename;
-      case 'addNote':
-        addRequests += 1;
-        if (responsePhaseSocketTimeout) {
-          if (!requestDelivered) {
-            await request.finalize().drain<void>();
-          }
-          throw _ResponsePhaseSocketTimeoutException();
+    if (action == 'addNote') {
+      addRequests += 1;
+      if (responsePhaseSocketTimeout) {
+        if (!requestDelivered) {
+          await request.finalize().drain<void>();
         }
-        if (responsePhaseBareSocketTimeout ||
-            (taggedSecondFailure != null && addRequests == 2)) {
-          if (!requestDelivered) {
-            await request.finalize().drain<void>();
-          }
-          if (taggedSecondFailure != null) {
-            throw taggedSecondFailure!;
-          }
-          throw const SocketException(
-            'Connection timed out',
-            osError: OSError('Connection timed out', 10060),
-          );
+        throw _ResponsePhaseSocketTimeoutException();
+      }
+      if (responsePhaseBareSocketTimeout ||
+          (taggedSecondFailure != null && addRequests == 2)) {
+        if (!requestDelivered) {
+          await request.finalize().drain<void>();
         }
-        throw AnkiConnectPreDeliveryException(
-          'connection failed before request delivery',
-          request.url,
-          TimeoutException('connect deadline exceeded'),
+        if (taggedSecondFailure != null) {
+          throw taggedSecondFailure!;
+        }
+        throw const SocketException(
+          'Connection timed out',
+          osError: OSError('Connection timed out', 10060),
         );
-      default:
-        result = null;
+      }
+      throw AnkiConnectPreDeliveryException(
+        'connection failed before request delivery',
+        request.url,
+        TimeoutException('connect deadline exceeded'),
+      );
     }
+    final Map<String, Object?> reply = answerAnkiRequest(body, (
+      String action,
+      Map<String, dynamic> params,
+    ) {
+      switch (action) {
+        case 'getMediaFilesNames':
+          return media.toList();
+        case 'storeMediaFile':
+          final String filename = params['filename'].toString();
+          stored.add(filename);
+          media.add(filename);
+          return filename;
+        case 'deleteMediaFile':
+          final String filename = params['filename'].toString();
+          deleted.add(filename);
+          media.remove(filename);
+          return filename;
+      }
+      return null;
+    });
 
     if (!requestDelivered) {
       await request.finalize().drain<void>();
     }
-    final List<int> responseBytes = utf8.encode(
-      jsonEncode(<String, Object?>{'result': result, 'error': null}),
-    );
+    final List<int> responseBytes = utf8.encode(jsonEncode(reply));
     return http.StreamedResponse(
       Stream<List<int>>.value(responseBytes),
       200,
@@ -144,7 +146,7 @@ class _ResponsePhaseSocketTimeoutException
   final int? port = null;
 }
 
-class _ConcurrentSameHashService extends AnkiConnectService {
+class _ConcurrentSameHashService extends AnkiConnectService with PerItemMulti {
   /// 拍板台 pr5240a：制卡 / 按句柄操作前问当前 profile；不覆写就打真 localhost:8765。
   @override
   Future<String> activeProfile() async => 'User 1';
@@ -197,7 +199,8 @@ class _ConcurrentSameHashService extends AnkiConnectService {
   }
 }
 
-class _RemoteAudioCleanupRetryService extends AnkiConnectService {
+class _RemoteAudioCleanupRetryService extends AnkiConnectService
+    with PerItemMulti {
   /// 拍板台 pr5240a：制卡 / 按句柄操作前问当前 profile；不覆写就打真 localhost:8765。
   @override
   Future<String> activeProfile() async => 'User 1';
@@ -242,9 +245,24 @@ class _RemoteAudioCleanupRetryService extends AnkiConnectService {
   }
 }
 
+/// 两个文件都写进了 Anki，然后本机的原生库加载不了。
+class _NativeLibraryMissingService extends _TerminalAddNoteService {
+  _NativeLibraryMissingService() : super(result: _AddNoteResult.knownFailure);
+
+  @override
+  Future<void> storeMediaFile({
+    required String filename,
+    String? data,
+    String? path,
+  }) async {
+    await super.storeMediaFile(filename: filename, data: data, path: path);
+    throw NativeLibraryUnavailableError('fushi_compute', 'not found');
+  }
+}
+
 enum _AddNoteResult { duplicate, knownFailure, commitUnknown }
 
-class _TerminalAddNoteService extends AnkiConnectService {
+class _TerminalAddNoteService extends AnkiConnectService with PerItemMulti {
   /// 拍板台 pr5240a：制卡 / 按句柄操作前问当前 profile；不覆写就打真 localhost:8765。
   @override
   Future<String> activeProfile() async => 'User 1';
@@ -301,7 +319,7 @@ class _TerminalAddNoteService extends AnkiConnectService {
   }
 }
 
-class _PeerCommitDuplicateService extends AnkiConnectService {
+class _PeerCommitDuplicateService extends AnkiConnectService with PerItemMulti {
   /// 拍板台 pr5240a：制卡 / 按句柄操作前问当前 profile；不覆写就打真 localhost:8765。
   @override
   Future<String> activeProfile() async => 'User 1';
@@ -475,6 +493,29 @@ void main() {
     },
   );
 
+  // 单词音频的失败本来只降级成提示；加载失败不是某个文件的事，必须传出去，
+  // 同一批里的每个文件都撤掉，也不留没人接的异步错误（留了这条用例就红）。
+  test('原生库加载失败不当成某个文件上传失败：制卡抛出，已写的都撤掉', () async {
+    final _NativeLibraryMissingService service = _NativeLibraryMissingService();
+    final _Repository repository = _Repository(
+      _settings(audioMapping: '{audio}'),
+      service,
+    );
+
+    await expectLater(
+      repository.mineEntry(
+        rawPayloadJson: '{"expression":"audio","audio":"${audio.uri}"}',
+        context: AnkiMiningContext(sentence: '', coverPath: cover.path),
+      ),
+      throwsA(isA<NativeLibraryUnavailableError>()),
+    );
+
+    expect(service.addAttempts, 0);
+    expect(service.stored, hasLength(2));
+    expect(service.deleted, unorderedEquals(service.stored));
+    expect(service.media, isEmpty);
+  });
+
   test('known addNote rejection rolls back newly uploaded media', () async {
     final _TerminalAddNoteService service = _TerminalAddNoteService(
       result: _AddNoteResult.knownFailure,
@@ -586,9 +627,6 @@ void main() {
           jsonDecode(rawBody) as Map,
         );
         final String action = body['action'].toString();
-        final Map<String, dynamic> params = body['params'] is Map
-            ? Map<String, dynamic>.from(body['params'] as Map)
-            : <String, dynamic>{};
 
         if (action == 'addNote') {
           // The server consumed and parsed the complete request. Holding the
@@ -598,26 +636,27 @@ void main() {
           return;
         }
 
-        Object? result;
-        switch (action) {
-          case 'getMediaFilesNames':
-            result = <String>[];
-          case 'storeMediaFile':
-            final String filename = params['filename'].toString();
-            media.add(filename);
-            result = filename;
-          case 'deleteMediaFile':
-            final String filename = params['filename'].toString();
-            deleted.add(filename);
-            media.remove(filename);
-            result = filename;
-          default:
-            result = null;
-        }
+        final Map<String, Object?> reply = answerAnkiRequest(body, (
+          String action,
+          Map<String, dynamic> params,
+        ) {
+          switch (action) {
+            case 'getMediaFilesNames':
+              return <String>[];
+            case 'storeMediaFile':
+              final String filename = params['filename'].toString();
+              media.add(filename);
+              return filename;
+            case 'deleteMediaFile':
+              final String filename = params['filename'].toString();
+              deleted.add(filename);
+              media.remove(filename);
+              return filename;
+          }
+          return null;
+        });
         request.response.headers.contentType = ContentType.json;
-        request.response.write(
-          jsonEncode(<String, Object?>{'result': result, 'error': null}),
-        );
+        request.response.write(jsonEncode(reply));
         await request.response.close();
       });
 

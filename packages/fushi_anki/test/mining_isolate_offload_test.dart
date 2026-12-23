@@ -134,11 +134,11 @@ void main() {
       );
       expect(
         src,
-        contains('path: file.absolute.path'),
+        contains('path: media.file.absolute.path'),
         reason: '本机 Anki 应直接读取临时媒体路径，避免巨大 JSON',
       );
       expect(
-        // 本机 path / 远端 base64 已收进唯一的 _uploadLocalFile，一处即可。
+        // 本机 path / 远端 base64 已收进唯一的 _payload，一处即可。
         RegExp(r'fushiAnkiBase64EncodeAsync\(').allMatches(src).length,
         greaterThanOrEqualTo(1),
         reason: '远端 AnkiConnect 仍须保留后台 base64 回退',

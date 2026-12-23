@@ -150,6 +150,19 @@ void main() {
       },
     );
 
+    test('listSources scans the whole table in runIsolateWithRoots only', () {
+      // 整表 DISTINCT 扫描：唯一入口自己下放，桌面分支与导入命名都直接用它。
+      expect(
+        _slice(
+          dbSrc,
+          'static Future<List<String>> listSources(String dbPath) async {',
+          '_indexSpecs',
+        ),
+        contains('runIsolateWithRoots<List<String>>('),
+      );
+      expect('SELECT DISTINCT source'.allMatches(dbSrc).length, 2);
+    });
+
     test('desktop queryLocalAudio waits out the binding-time index build', () {
       final String body = _slice(
         ttsSrc,

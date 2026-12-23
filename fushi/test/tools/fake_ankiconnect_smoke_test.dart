@@ -218,15 +218,18 @@ void main() {
     );
     expect(await service.modelStyling(LapisNoteType.modelName), isNotEmpty);
 
-    // 查重探针（isDuplicateForAdd → canAddNotesWithErrorDetail）：加卡前 false。
+    // 查重探针（duplicatesForAdd → canAddNotesWithErrorDetail）：加卡前 false。
     expect(
-      await service.isDuplicateForAdd(
-        deckName: 'FushiItest',
-        modelName: LapisNoteType.modelName,
-        firstFieldName: 'Expression',
-        firstFieldValue: '猫',
-      ),
-      isFalse,
+      await service.duplicatesForAdd(<AnkiDuplicateProbe>[
+        (
+          deckName: 'FushiItest',
+          modelName: LapisNoteType.modelName,
+          firstFieldName: 'Expression',
+          firstFieldValue: '猫',
+          scope: AnkiDuplicateScope.deck,
+        ),
+      ]),
+      <bool?>[false],
     );
 
     // 媒体：storeMediaFile(data) → getMediaFilesNames → getMediaDirPath。
@@ -258,13 +261,16 @@ void main() {
 
     // 加卡后：查重探针 true；addNote 再来一次抛 AnkiConnectDuplicateException。
     expect(
-      await service.isDuplicateForAdd(
-        deckName: 'FushiItest',
-        modelName: LapisNoteType.modelName,
-        firstFieldName: 'Expression',
-        firstFieldValue: '猫',
-      ),
-      isTrue,
+      await service.duplicatesForAdd(<AnkiDuplicateProbe>[
+        (
+          deckName: 'FushiItest',
+          modelName: LapisNoteType.modelName,
+          firstFieldName: 'Expression',
+          firstFieldValue: '猫',
+          scope: AnkiDuplicateScope.deck,
+        ),
+      ]),
+      <bool?>[true],
     );
     await expectLater(
       service.addNote(

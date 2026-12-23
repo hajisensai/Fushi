@@ -31,13 +31,8 @@ class _FailingService extends AnkiConnectService {
   final Object toThrow;
 
   @override
-  Future<bool> isDuplicateForAdd({
-    required String deckName,
-    required String modelName,
-    required String firstFieldName,
-    required String firstFieldValue,
-    AnkiDuplicateScope scope = AnkiDuplicateScope.deck,
-  }) async => throw toThrow;
+  Future<List<bool?>> duplicatesForAdd(List<AnkiDuplicateProbe> probes) async =>
+      throw toThrow;
 
   @override
   Future<int?> addNote({

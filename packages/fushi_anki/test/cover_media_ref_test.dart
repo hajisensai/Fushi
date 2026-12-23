@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_platform/fushi_channels.dart';
 import 'support/ankidroid_channel_fakes.dart';
+import 'support/per_item_multi.dart';
 
 /// 视频片段封面：mp4 的封面引用必须渲染成 `[sound:]`（Anki 桌面用 mpv 播、AnkiDroid
 /// 用内置 VideoView 播；webm 走卡片内 `<video>`，见 inline_video_cover_test），图片仍是
@@ -244,7 +245,8 @@ void main() {
   });
 }
 
-class _RecordingAnkiConnectService extends AnkiConnectService {
+class _RecordingAnkiConnectService extends AnkiConnectService
+    with PerItemMulti {
   /// 拍板台 pr5240a：制卡 / 按句柄操作前问当前 profile；不覆写就打真 localhost:8765。
   @override
   Future<String> activeProfile() async => 'User 1';

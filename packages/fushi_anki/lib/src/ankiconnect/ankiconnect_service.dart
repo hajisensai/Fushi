@@ -13,6 +13,19 @@ import '../lapis_note_type.dart';
 /// 一张 note 的现有字段（`name → value`）与所属笔记类型名（AnkiConnect 没给时为 null）。
 typedef AnkiConnectNoteInfo = ({String? modelName, Map<String, String> fields});
 
+/// 一个要存进 Anki 媒体目录的文件：本机 Anki 给 [path]，远端给 base64 [data]。
+typedef AnkiMediaUpload = ({String filename, String? data, String? path});
+
+/// 问 Anki「这张卡加不加得进去」所需的全部参数（见
+/// [AnkiConnectService.duplicatesForAdd]）。Anki 的判重只看第一字段。
+typedef AnkiDuplicateProbe = ({
+  String deckName,
+  String modelName,
+  String firstFieldName,
+  String firstFieldValue,
+  AnkiDuplicateScope scope,
+});
+
 class AnkiConnectService {
   final String host;
   final int port;
@@ -367,18 +380,62 @@ class AnkiConnectService {
   /// 看版本、`format_exception_reply` 不看），同一个结果数组里两种形状混着无法
   /// 可靠区分——裸值自己就可能是带 `error` 键的 map。带上 version 后形状统一。
   ///
-  /// 不做「老版本 AnkiConnect 没有 multi」的回退：`multi` 自 2017 年就在且从无
-  /// 版本门槛，而本仓库的去重链路依赖的 `getMediaDirPath` 是 2023 年才加的——
-  /// 能走到这里的 AnkiConnect 必然支持 `multi`。
+  /// 外部限制下的兼容：`multi` 自 2017 年就在官方插件里，但照着协议另写的精简
+  /// 端点不一定有。刷新配置与制卡也走这里，那类端点原本逐条请求是能用的，所以
+  /// 对 `multi` 本身回 `unsupported action` 时退回逐条发，结果形状不变。影响范围：
+  /// 只有这类端点，往返数等于条数。清理条件：不再支持没有 `multi` 的端点。
   Future<List<AnkiConnectBatchResult>> requestMulti(
     List<AnkiConnectAction> actions,
   ) async {
     if (actions.isEmpty) return const <AnkiConnectBatchResult>[];
+    if (_multiUnsupported) return _requestEach(actions);
+    final dynamic result;
+    try {
+      result = await _postMulti(actions);
+    } on AnkiConnectException catch (e) {
+      if (!isAnkiConnectUnsupportedAction(e.message)) rethrow;
+      _multiUnsupported = true;
+      return _requestEach(actions);
+    }
+    if (result is! List || result.length != actions.length) {
+      throw AnkiConnectException(
+        'Unexpected AnkiConnect response for multi (expected '
+        '${actions.length} results, got '
+        '${result is List ? '${result.length}' : result.runtimeType})',
+      );
+    }
+    return <AnkiConnectBatchResult>[
+      for (final dynamic item in result) _decodeMultiItem(item),
+    ];
+  }
+
+  /// 对端已经说过不认识 `multi`：同一条连接上不再重试（见 [requestMulti]）。
+  bool _multiUnsupported = false;
+
+  Future<List<AnkiConnectBatchResult>> _requestEach(
+    List<AnkiConnectAction> actions,
+  ) async => <AnkiConnectBatchResult>[
+    for (final AnkiConnectAction a in actions)
+      await _asBatchResult(() => _request(a.action, a.params)),
+  ];
+
+  /// 把一次单独请求折成批量结果：业务错误进 `error`，传输层异常照抛。
+  static Future<AnkiConnectBatchResult> _asBatchResult(
+    Future<Object?> Function() request,
+  ) async {
+    try {
+      return AnkiConnectBatchResult(result: await request());
+    } on AnkiConnectException catch (e) {
+      return AnkiConnectBatchResult(error: e.message);
+    }
+  }
+
+  Future<dynamic> _postMulti(List<AnkiConnectAction> actions) {
     // 批次的可重试性由内容决定：只要有一条不可盲重发，整批就按不可盲重发处理。
     final bool idempotent = actions.every(
       (AnkiConnectAction a) => !_nonIdempotentActions.contains(a.action),
     );
-    final dynamic result = await _request('multi', <String, dynamic>{
+    return _request('multi', <String, dynamic>{
       'actions': <Map<String, dynamic>>[
         for (final AnkiConnectAction a in actions)
           <String, dynamic>{
@@ -393,16 +450,6 @@ class AnkiConnectService {
           },
       ],
     }, idempotent);
-    if (result is! List || result.length != actions.length) {
-      throw AnkiConnectException(
-        'Unexpected AnkiConnect response for multi (expected '
-        '${actions.length} results, got '
-        '${result is List ? '${result.length}' : result.runtimeType})',
-      );
-    }
-    return <AnkiConnectBatchResult>[
-      for (final dynamic item in result) _decodeMultiItem(item),
-    ];
   }
 
   static AnkiConnectBatchResult _decodeMultiItem(dynamic item) {
@@ -531,6 +578,32 @@ class AnkiConnectService {
     );
   }
 
+  /// 一次读齐多个笔记类型的字段名，与 [modelNames] 同序。往返数 =
+  /// `ceil(modelNames.length / kMultiBatchSize)`，不是笔记类型个数。
+  ///
+  /// 任何一个读不到就按它的错误抛（与逐个读时停在第一个失败处同一结果）：少一个
+  /// 笔记类型的清单会让用户选中的那个凭空消失。
+  Future<List<List<String>>> getModelFieldsMany(List<String> modelNames) async {
+    if (modelNames.length == 1) {
+      return <List<String>>[await getModelFields(modelNames.single)];
+    }
+    final List<AnkiConnectBatchResult> results = await _requestMultiChunked(
+      <AnkiConnectAction>[
+        for (final String name in modelNames)
+          AnkiConnectAction('modelFieldNames', <String, dynamic>{
+            'modelName': name,
+          }),
+      ],
+    );
+    return <List<String>>[
+      for (final AnkiConnectBatchResult r in results)
+        if (r.isError)
+          throw AnkiConnectException(r.error!)
+        else
+          _asStringList(r.result, 'modelFieldNames'),
+    ];
+  }
+
   Future<int?> addNote({
     required String deckName,
     required String modelName,
@@ -586,54 +659,82 @@ class AnkiConnectService {
   /// 只传第一字段：Anki 的判重只看第一字段，其余字段留空不影响判定，也省掉在查词
   /// 渲染路径上构造整张卡的开销。
   ///
-  /// 已知边界（无法在查词时消除）：探测传的第一字段值是词条本身（[firstFieldValue]），
+  /// 已知边界（无法在查词时消除）：探测传的第一字段值是词条本身（[AnkiDuplicateProbe.firstFieldValue]），
   /// 而制卡时那一格是 `fieldMappings` 渲染的结果。第一字段映射成 `{expression}`
   /// （Lapis 出厂默认）时两者逐字节相同；映射成依赖句子/媒体的模板时，查词阶段根本
   /// 拿不到那些数据，任何实现都无法预知制卡时的第一字段。此时探测退化为「按词查」，
   /// 与旧行为一致，不比现状差。
-  Future<bool> isDuplicateForAdd({
-    required String deckName,
-    required String modelName,
-    required String firstFieldName,
-    required String firstFieldValue,
-    AnkiDuplicateScope scope = AnkiDuplicateScope.deck,
-  }) async {
-    final Map<String, Object?> note = <String, Object?>{
-      'deckName': deckName,
-      'modelName': modelName,
-      'fields': <String, String>{firstFieldName: firstFieldValue},
-      // 探测问的是「Anki 认不认为这是重复」，与用户的「允许重复」偏好无关：
-      // 恒传 allowDuplicate:false。若跟随 settings.allowDupes，开了允许重复的
-      // 用户就永远等不到 canAdd:false，✓ 再也画不出来。
-      'options': _addNoteDuplicateOptions(
-        deckName: deckName,
-        allowDuplicate: false,
-        scope: scope,
-      ),
-    };
+  ///
+  /// 一次问一批（调用方保证不超过 [kMultiBatchSize] 条），返回与 [probes] 同序：
+  /// Anki 对每条笔记各自判定，一条的卡组 / 笔记类型不对不影响其余。某一条的应答
+  /// 形状不对时该位置是 `null`（没问到），不冒充「不重复」。
+  Future<List<bool?>> duplicatesForAdd(List<AnkiDuplicateProbe> probes) async {
+    if (probes.isEmpty) return const <bool?>[];
     final dynamic result = await _request(
       'canAddNotesWithErrorDetail',
       <String, dynamic>{
-        'notes': <Object?>[note],
+        'notes': <Object?>[
+          for (final AnkiDuplicateProbe p in probes)
+            <String, Object?>{
+              'deckName': p.deckName,
+              'modelName': p.modelName,
+              'fields': <String, String>{p.firstFieldName: p.firstFieldValue},
+              // 探测问的是「Anki 认不认为这是重复」，与用户的「允许重复」偏好无关：
+              // 恒传 allowDuplicate:false。若跟随 settings.allowDupes，开了允许重复的
+              // 用户就永远等不到 canAdd:false，✓ 再也画不出来。
+              'options': _addNoteDuplicateOptions(
+                deckName: p.deckName,
+                allowDuplicate: false,
+                scope: p.scope,
+              ),
+            },
+        ],
       },
     );
-    if (result is! List || result.isEmpty) {
+    if (result is! List || result.length != probes.length) {
       throw AnkiConnectException(
         'Unexpected AnkiConnect response for canAddNotesWithErrorDetail '
-        '(expected a non-empty list)',
+        '(expected ${probes.length} results, got '
+        '${result is List ? '${result.length}' : result.runtimeType})',
       );
     }
-    final dynamic first = result.first;
-    if (first is! Map) {
-      throw AnkiConnectException(
-        'Unexpected AnkiConnect response for canAddNotesWithErrorDetail '
-        '(expected an object per note)',
+    return <bool?>[
+      for (final dynamic item in result)
+        if (item is! Map)
+          null
+        else
+          // canAdd:false 有多种原因（卡组/笔记类型不存在、第一字段为空……）。只有
+          // Anki 明说是重复才算重复——把「配置过期」当成「已制卡」会让每个词都画上 ✓。
+          item['canAdd'] != true &&
+              item['error']?.toString() == kAnkiConnectDuplicateError,
+    ];
+  }
+
+  /// [duplicatesForAdd] 在没有 `canAddNotesWithErrorDetail` 的老版 AnkiConnect 上的
+  /// 旧判据：按字段名搜。返回同序，某条查询失败的位置是 `null`。
+  Future<List<bool?>> duplicatesByFieldSearch(
+    List<AnkiDuplicateProbe> probes,
+  ) async {
+    if (probes.length == 1) {
+      final AnkiDuplicateProbe p = probes.single;
+      final List<int> ids = await findNotesByField(
+        deckName: p.deckName,
+        fieldName: p.firstFieldName,
+        fieldValue: p.firstFieldValue,
+        scope: p.scope,
       );
+      return <bool?>[ids.isNotEmpty];
     }
-    if (first['canAdd'] == true) return false;
-    // canAdd:false 有多种原因（卡组/笔记类型不存在、第一字段为空……）。只有 Anki
-    // 明说是重复才算重复——把「配置过期」当成「已制卡」会让每个词都画上 ✓。
-    return first['error']?.toString() == kAnkiConnectDuplicateError;
+    final List<List<int>?> found = await findNotesByQueries(<String>[
+      for (final AnkiDuplicateProbe p in probes)
+        _fieldValueQuery(
+          deckName: p.deckName,
+          fieldName: p.firstFieldName,
+          fieldValue: p.firstFieldValue,
+          scope: p.scope,
+        ),
+    ]);
+    return <bool?>[for (final List<int>? ids in found) ids?.isNotEmpty];
   }
 
   Future<List<int>> findNotesByField({
@@ -680,7 +781,13 @@ class AnkiConnectService {
   /// attempt. The exact-name check also prevents glob results from being
   /// mistaken for the requested file.
   Future<bool> mediaFileExists(String filename) async {
-    final result = await _request('getMediaFilesNames', {'pattern': filename});
+    return _asMediaExists(
+      await _request('getMediaFilesNames', {'pattern': filename}),
+      filename,
+    );
+  }
+
+  static bool _asMediaExists(Object? result, String filename) {
     if (result is! List) {
       throw AnkiConnectException(
         'Unexpected AnkiConnect response for getMediaFilesNames '
@@ -688,6 +795,62 @@ class AnkiConnectService {
       );
     }
     return result.any((dynamic value) => value.toString() == filename);
+  }
+
+  /// [mediaFileExists] 的批量版，与 [filenames] 同序；成功项的
+  /// [AnkiConnectBatchResult.result] 是 bool，单条失败不影响其余。
+  Future<List<AnkiConnectBatchResult>> mediaFilesExist(
+    List<String> filenames,
+  ) async {
+    if (filenames.length == 1) {
+      return <AnkiConnectBatchResult>[
+        await _asBatchResult(() => mediaFileExists(filenames.single)),
+      ];
+    }
+    final List<AnkiConnectBatchResult> found = await _requestMultiChunked(
+      <AnkiConnectAction>[
+        for (final String f in filenames)
+          AnkiConnectAction('getMediaFilesNames', <String, dynamic>{
+            'pattern': f,
+          }),
+      ],
+    );
+    return <AnkiConnectBatchResult>[
+      for (int i = 0; i < found.length; i++)
+        found[i].isError
+            ? found[i]
+            : await _asBatchResult(
+                () async => _asMediaExists(found[i].result, filenames[i]),
+              ),
+    ];
+  }
+
+  /// [storeMediaFile] 的批量版，与 [files] 同序，单条失败不影响其余。按条数分块；
+  /// 带 base64 的批次由调用方先按字节切好，免得一次把所有文件都编码进内存。
+  Future<List<AnkiConnectBatchResult>> storeMediaFiles(
+    List<AnkiMediaUpload> files,
+  ) async {
+    if (files.length == 1) {
+      final AnkiMediaUpload f = files.single;
+      return <AnkiConnectBatchResult>[
+        await _asBatchResult(() async {
+          await storeMediaFile(
+            filename: f.filename,
+            data: f.data,
+            path: f.path,
+          );
+          return f.filename;
+        }),
+      ];
+    }
+    return _requestMultiChunked(<AnkiConnectAction>[
+      for (final AnkiMediaUpload f in files)
+        AnkiConnectAction('storeMediaFile', <String, dynamic>{
+          'filename': f.filename,
+          if (f.data != null) 'data': f.data,
+          if (f.path != null) 'path': f.path,
+        }),
+    ]);
   }
 
   // ── 媒体维护（字节级去重）────────────────────────────────────────────
@@ -914,7 +1077,7 @@ class AnkiConnectService {
       final Object? result = await _request('getActiveProfile');
       return result is String ? result : '';
     } on AnkiConnectException catch (e) {
-      if (e.message.toLowerCase().contains('unsupported action')) return '';
+      if (isAnkiConnectUnsupportedAction(e.message)) return '';
       rethrow;
     }
   }
@@ -1287,6 +1450,11 @@ class AnkiConnectService {
 const String kAnkiConnectDuplicateError =
     'cannot create note because it is a duplicate';
 
+/// AnkiConnect 对不认识的 action 固定回 `unsupported action`。用它把「这台
+/// AnkiConnect 太老 / 太精简」与真正的业务、传输错误区分开——只有前者才该退回旧做法。
+bool isAnkiConnectUnsupportedAction(String message) =>
+    message.toLowerCase().contains('unsupported action');
+
 /// 插件配置了 `apiKey`、请求却没带或带错 `key` 时，AnkiConnect 回的固定文案。
 const String kAnkiConnectApiKeyError = 'valid api key must be provided';
 
@@ -1394,7 +1562,7 @@ bool ankiConnectHostIsLoopback(String host) {
 /// 字段正文（释义 HTML 动辄几 KB），不能把整库塞进一次响应。
 const int kAnkiMinedFirstFieldsBatchSize = 100;
 
-/// 反馈 JAEwvc6Lmr：列出「查重作用域」内全部笔记的搜索式——与 `isDuplicateForAdd`
+/// 反馈 JAEwvc6Lmr：列出「查重作用域」内全部笔记的搜索式——与 `duplicatesForAdd`
 /// 同一组参数：笔记类型（Anki 判重本就只在同一笔记类型内比第一字段）+
 /// [ankiDuplicateDeckFilter] 给出的卡组过滤。
 String ankiMinedFirstFieldsQuery({
@@ -1487,7 +1655,7 @@ Map<String, Object> _addNoteDuplicateOptions({
   };
 }
 
-/// BUG-2051：与 [AnkiConnectService.isDuplicateForAdd]（= `addNote` 内建判重）
+/// BUG-2051：与 [AnkiConnectService.duplicatesForAdd]（= `addNote` 内建判重）
 /// **同源**的搜索串——「Anki 认为这个词已经有卡」的那批卡，用搜索语法表达一遍。
 ///
 /// 根因回顾：画 ✓ 的判据是 Anki 内建的**第一字段 checksum**（跨全部笔记类型，不看
