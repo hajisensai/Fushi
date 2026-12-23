@@ -14,6 +14,7 @@ import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart' show AudiobookRow, rootRegistry;
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_ledger.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_page_update.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_renderer.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
@@ -156,11 +157,15 @@ const String kMangaAudioDramaFailure = 'manga_audio_drama';
 /// 要改的那份清单：同 [mangaAudioEditTarget]，但登记的是广播剧 / 动画音轨时抛
 /// [TtsRenderFailure]（[kMangaAudioDramaFailure]）——广播剧的段不是按演出稿逐句出的，
 /// 改合成清单再写库会把登记悄悄换回合成成品（BUG-5340），要先整卷生成换成合成成品
-/// （拍板 pr4255b）。app 内入口与 ctl 共用这一个判据。
+/// （拍板 pr4255b）。页号还没对完的卷同样抛（[kMangaAudioPagesUpdating]）：行身份还是旧
+/// 页号的，改下去会改到别的句子上。app 内入口与 ctl 共用这一个判据。
 Future<MangaAudioEditTarget> mangaLineEditTarget(
   AudioProductionHost appModel,
   String bookKey,
 ) async {
+  if (MangaAudioPageUpdates.isBlocked(bookKey)) {
+    throw const TtsRenderFailure(kMangaAudioPagesUpdating);
+  }
   final MangaAudioEditTarget target = await mangaAudioEditTarget(
     appModel,
     bookKey,

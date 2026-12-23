@@ -37,6 +37,7 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_render_plan.dart'
     show MangaRenderItem;
 import 'package:fushi_engine/tts/manga_audio/manga_audio_renderer.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_retired.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart'
     show resolveMangaLineText;
 import 'package:fushi_engine/tts/render/tts_cast.dart';
@@ -497,6 +498,24 @@ Map<String, Object?> ttsMangaScriptSummary(
     'needsReviewLines': script.lines.where(mangaLineNeedsReview).length,
     'needsReannotation': stale,
     'unscriptedPages': ttsMangaUnscriptedPagesJson(volume),
+    if (script.retired.isNotEmpty)
+      'retiredPages': <Object?>[
+        for (final MangaRetiredPage r in script.retired)
+          <String, Object?>{
+            if (r.toPage != null) 'page': r.toPage! + 1,
+            'wasPage': r.fromPage + 1,
+            'state': script.retiredStateOf(r).name,
+            'userEditedLines': r.userEditedLines,
+            'lines': <Object?>[
+              for (final MangaRetiredLine l in r.lines)
+                <String, Object?>{
+                  'speaker': l.line.speaker,
+                  'text': l.text,
+                  'edited': l.line.source == TtsCastSource.user,
+                },
+            ],
+          },
+      ],
     'defaultSeed': script.defaultSeed,
     'sourcePolicy': script.sourcePolicy.wire,
     if (volume.seriesKey != null) 'series': volume.seriesKey,

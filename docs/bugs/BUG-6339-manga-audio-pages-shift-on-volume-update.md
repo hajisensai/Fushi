@@ -1,6 +1,6 @@
 ## BUG-6339 · 漫画卷就地更新后有声漫画的演出稿与成品仍按旧页号对页
 - **报告**：2026-12-22（审查 BUG-6329 就地更新时盘点同类发现，尚无用户报告）
 - **真实性**：✅ 真 bug（读代码确认，未在设备上复现）。演出稿 `<sha1>.manga-script.json`、标注失败账本、成品清单 `manga_audio/<sha1>/manifest.json` 都用「页下标 + 该页文字块下标」定位（`packages/fushi_engine/lib/tts/manga_audio/manga_audio_script.dart` 的 `MangaScriptLine.page` / `lineId`）；`relocateMangaPageAnchors`（`packages/fushi_engine/lib/media/manga/manga_volume_update.dart`）只迁进度、书签、收藏句。来源中间插一页后，后面每页的台词和声音都错开一页。「OCR 换过要重标」的判据 `mangaOcrSignature` 有引擎签名时只看签名（`manga_audio_validate.dart`），就地更新会沿用旧签名，所以也不会提示。
-- **[ ] ① 未修复** — 建议：就地更新算出的 `MangaPageRelocation` 区分「内容相同」与「只是同名」两种对应，前者按新页号改写演出稿 / 账本 / 成品清单的行（`lineId` 与音频文件名随之变），后者与删掉的页连同手工改过的行怎么处理需要取舍；三份文件的目录由 app 装配（`manga_audio_stores.dart`），引擎要经宿主口拿到，并与正在跑的标注 / 生成任务互斥（`manga_audio_volume_busy.dart`）。
-- **[ ] ② 未加自动化测试** —
-- **备注**：跨引擎与 app、涉及用户手改内容的去留，不随 BUG-6329 的补修一起改。
+- **[x] ① 已修复** — 页的对应分四种（`MangaPageMatch`：内容相同 / 图同但文字框换过一套 / 同名换图 / 没有了），就地更新（`manga_importer.dart` `_rebuildInPlace`，app 与服务端的来源扫描共用）时有声内容跟着换：内容相同的页，演出稿、标注失败账本、未配音账本、成品清单（合成与广播剧两份、外部登记的那份）、音频文件名、库里的 cue 与续听位置一起改到新页号（`manga_audio_page_relocation.dart`）；其余的页，旧台词（含手工改过的）与声音整页移到演出稿 / 清单的可选键 `retired` 与 `_stale/` 目录（`manga_audio_retired.dart`），不在 `lines` 里所以不播、不生成、不导出。换页先写日志再逐步落盘，断在哪一步都由下次启动 / 扫描 / 打开接着做完（`manga_audio_page_update.dart`）；经宿主口 `MangaAudioVolumeGate` 问忙不忙，标注 / 生成 / 导入导出 / 广播剧匹配在跑时这一卷等下一次扫描，换页期间这些任务也不许开始，换页前读出来的旧稿子存不回去。演出稿页新增「换过图或被删掉的页」一节（看旧台词、只重标换过图的页、明确点删除才删），工作台、书卡副行与 `tts manga` 摘要都报待重标页数。
+- **[x] ② 已加自动化测试** — `packages/fushi_engine/test/tts/manga_audio/manga_audio_page_update_test.dart`（走真的来源扫描：中间插页、删页、同名换图、手改行保留、每一步断电后重入、忙时互斥、旧格式照读、外部清单离线后补做）、`packages/fushi_engine/test/media/library_scan/manga_source_volume_update_test.dart`（页对应的分类）、`fushi/test/media/manga/audio/manga_audio_retired_test.dart`（app 占用口、待重标的界面与删除、全卷待重标不起空会话）。
+- **备注**：维护者拍板方案 a（内容相同的页自动对上新页号；换过图 / 删掉的页旧内容留着、标成待重标、暂不播放）。重新标注后不会自动把旧的手工改动套到新台词上，要对照旧台词手工改。

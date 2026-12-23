@@ -356,7 +356,7 @@ abstract final class MangaAudioPageUpdates {
   // ── 照日志做 ──
 
   static Future<void> _settle(FushiDatabase db, String bookKey) async {
-    _Journal? journal = _pending[bookKey];
+    _Journal? journal = _pending[bookKey] ?? await _adopt(bookKey);
     if (journal == null) return;
     await _step('settling');
     final EpubBookRow? row = await db.getEpubBook(bookKey);
@@ -426,6 +426,12 @@ abstract final class MangaAudioPageUpdates {
       p.join(rootRegistry.localPathOrEmpty(row.extractDir), _markerName),
     );
     if (await marker.exists()) await marker.delete();
+  }
+
+  /// 盘上有日志、本进程还不知道（[settleAll] 还没扫到）：认下来，免得新的一次换页把它盖掉。
+  static Future<_Journal?> _adopt(String bookKey) async {
+    final Object? raw = await _readJson(await _workDir(bookKey), _journalName);
+    return raw == null ? null : _pending[bookKey] = _Journal.fromJson(raw);
   }
 
   /// 按旧产物算出新产物，全部写进日志目录；只读旧产物，中途死了重算一遍即可。

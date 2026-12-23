@@ -41,7 +41,9 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_provider_displa
 import 'package:fushi/src/media/video/metadata/video_metadata_provider_label.dart';
 import 'package:fushi/src/utils/net/ffmpeg_relay_route.dart';
 import 'package:fushi_engine/ocr/ocr_inference.dart' show OcrSessionFactory;
+import 'package:fushi/src/media/manga/audio/manga_audio_page_update_gate.dart';
 import 'package:fushi/src/media/manga/manga_panel_model_service.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_volume_gate.dart';
 import 'package:fushi/src/pdf/pdf_engine.dart';
 import 'package:fushi_engine/pdf/pdfium_runtime.dart' show PdfiumInitializer;
 import 'package:fushi_net_trust/fushi_net_trust.dart' show ensureAppTlsTrust;

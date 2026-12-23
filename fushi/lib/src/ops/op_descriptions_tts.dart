@@ -143,7 +143,9 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
           'lines, which a render leaves silent, how many generated lines are '
           'silent placeholders and why (voice + failure code), and OCR text '
           'blocks on annotated pages that no line covers (never read aloud; '
-          'speech-like count and pages).',
+          'speech-like count and pages). retiredPages: pages whose image was '
+          'replaced or deleted in the source after annotation; their old '
+          'lines and audio are kept but not played until re-annotated.',
       params: const <OpParam>[_keyParam],
     ),
     OpDescription(

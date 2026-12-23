@@ -142,6 +142,7 @@ class MangaAudioWorkbenchSnapshot {
     this.blockCount = 0,
     this.annotatedPages = 0,
     this.unscriptedPages = 0,
+    this.pagesAwaitingReannotation = 0,
     this.lineCount = 0,
     this.scriptStale = false,
     this.speakerCount = 0,
@@ -170,6 +171,9 @@ class MangaAudioWorkbenchSnapshot {
 
   /// 有字却没进演出稿的页数（生成时静音，`mangaUnscriptedPages`）；演出稿过期时为 0。
   final int unscriptedPages;
+
+  /// 卷更新后图换过、还没重新标注的页数：旧台词留着，这些页暂不出声（BUG-6339）。
+  final int pagesAwaitingReannotation;
 
   /// 要念的台词句数（[MangaAudioScript.audibleLines]）。
   final int lineCount;
@@ -202,7 +206,9 @@ class MangaAudioWorkbenchSnapshot {
   /// 一进来停在哪一步：第一个还没做完的。
   MangaAudioWorkbenchStep get suggestedStep {
     if (ocrPages == 0) return MangaAudioWorkbenchStep.recognize;
-    if (lineCount == 0 || scriptStale) return MangaAudioWorkbenchStep.script;
+    if (lineCount == 0 || scriptStale || pagesAwaitingReannotation > 0) {
+      return MangaAudioWorkbenchStep.script;
+    }
     if (!hasAudio && renderedLines == 0) return MangaAudioWorkbenchStep.voices;
     return MangaAudioWorkbenchStep.render;
   }
@@ -307,6 +313,7 @@ MangaAudioWorkbenchSnapshot mangaAudioWorkbenchSnapshotOf(
     blockCount: blocks,
     annotatedPages: script.annotatedPages.length,
     unscriptedPages: unscripted,
+    pagesAwaitingReannotation: script.pagesAwaitingReannotation.length,
     lineCount: audible.length,
     scriptStale: stale,
     speakerCount: speakers.length,
@@ -367,11 +374,15 @@ String? mangaAudioWorkbenchStatusText(
   return null;
 }
 
-/// 有字却没进演出稿的页（生成时静音）接在状态后面，生成前就看得到。
+/// 有字却没进演出稿的页（生成时静音）、图换过待重标的页接在状态后面，生成前就看得到。
 String _withUnscripted(MangaAudioWorkbenchSnapshot s, String status) =>
-    s.unscriptedPages > 0 && s.lineCount > 0
-    ? '$status · ${t.manga_audio_unscripted_count(n: s.unscriptedPages)}'
-    : status;
+    <String>[
+      status,
+      if (s.unscriptedPages > 0 && s.lineCount > 0)
+        t.manga_audio_unscripted_count(n: s.unscriptedPages),
+      if (s.pagesAwaitingReannotation > 0)
+        t.manga_audio_retired_count(n: s.pagesAwaitingReannotation),
+    ].join(' · ');
 
 String _scriptProgress(MangaAudioWorkbenchSnapshot s) =>
     t.manga_audio_workbench_script_progress(
@@ -769,7 +780,9 @@ class MangaAudioWorkbenchView extends StatelessWidget {
 
   bool _attention(MangaAudioWorkbenchStep step) => switch (step) {
     MangaAudioWorkbenchStep.script =>
-      snapshot.scriptStale || snapshot.coverage.speechBlocks > 0,
+      snapshot.scriptStale ||
+          snapshot.pagesAwaitingReannotation > 0 ||
+          snapshot.coverage.speechBlocks > 0,
     MangaAudioWorkbenchStep.render =>
       job?.status == TtsRenderJobStatus.failed ||
           snapshot.silentLines > 0 ||
@@ -1123,6 +1136,12 @@ class MangaAudioWorkbenchView extends StatelessWidget {
     final MangaAudioWorkbenchSnapshot s = snapshot;
     final TtsRenderJob? last = job;
     return <Widget>[
+      if (s.pagesAwaitingReannotation > 0)
+        FushiInlineNotice(
+          key: const ValueKey<String>('$keyPrefix-notice-retired'),
+          severity: FushiNoticeSeverity.warning,
+          message: t.manga_audio_retired_pages(n: s.pagesAwaitingReannotation),
+        ),
       if (s.unscriptedPages > 0)
         FushiInlineNotice(
           key: const ValueKey<String>('$keyPrefix-notice-render'),

@@ -150,7 +150,9 @@ Future<bool> updateMangaAudioLines(
   }
   final List<AudioCue> nextCues = <AudioCue>[
     for (int i = 0; i < stored.length; i++)
-      indexes.contains(i) ? mangaAudioCue(bookKey, manifest.lines[i], i) : stored[i],
+      indexes.contains(i)
+          ? mangaAudioCue(bookKey, manifest.lines[i], i)
+          : stored[i],
   ];
   // 句子结构没变、只换了这几句的音频：cue、音频列表与续听位置一起改，断点仍在同一句
   // （落在被换的句子里就从它开头接着听），不按「换了一套音频」归零。
@@ -180,7 +182,8 @@ Future<MangaAudioRegistration?> loadMangaAudio(
   final MangaRenderManifest? manifest = await MangaRenderManifest.load(
     manifestFile,
   );
-  if (manifest == null) return null;
+  // 一句都没有 = 换页后全卷都待重标：没有可播放的，不起一个空会话。
+  if (manifest == null || manifest.lines.isEmpty) return null;
   return MangaAudioRegistration(
     bookKey: bookKey,
     manifestFile: manifestFile,
@@ -309,6 +312,10 @@ Future<MangaAudioImportResult> importMangaAudioManifest(
   required String bookKey,
   required File manifestFile,
 }) => mangaAudioWriteGate.run(bookKey, () async {
+  // 上一份登记的页号还没对完就换登记，补做时会按旧的那份写回来。
+  if (MangaAudioPageUpdates.isBlocked(bookKey)) {
+    throw MangaAudioVolumeBusyException(bookKey, kMangaAudioPagesUpdating);
+  }
   final MangaAudioManifestCheck check = await checkMangaAudioManifest(
     db,
     bookKey: bookKey,

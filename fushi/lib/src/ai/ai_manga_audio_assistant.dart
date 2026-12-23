@@ -32,6 +32,7 @@ import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_ledger.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_runner.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_page_update.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_unscripted.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart';
@@ -53,7 +54,7 @@ const int _kAnnotateMaxTokens = 8192;
 const int _kAnnotateJpegQuality = 85;
 
 /// 标注没法开始（[code]：`no_ai_provider` / `not_found` / `online_unsupported` /
-/// `no_ocr` / `unreadable`）。
+/// `no_ocr` / `unreadable` / [kMangaAudioPagesUpdating]）。
 class MangaAudioAnnotateError implements Exception {
   const MangaAudioAnnotateError(this.code);
   final String code;
@@ -267,6 +268,10 @@ class MangaAudioAnnotateSession {
     AudioProductionHost appModel,
     String bookKey,
   ) async {
+    // 上次卷更新没把页号对完的先补完：拿旧页号的演出稿来看、来改都会错位。
+    if (!await MangaAudioPageUpdates.settle(appModel.database, bookKey)) {
+      throw const MangaAudioAnnotateError(kMangaAudioPagesUpdating);
+    }
     final MangaAnnotateVolume volume = await loadMangaAnnotateVolume(
       appModel,
       bookKey,

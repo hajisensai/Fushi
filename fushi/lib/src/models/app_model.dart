@@ -163,6 +163,7 @@ import 'package:fushi/src/utils/misc/tts_channel.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
 import 'package:fushi/src/utils/misc/word_audio_resolver.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_page_update.dart';
 import 'package:fushi/src/media/collections/library_organize_runner.dart'
     show LibraryOrganizeAutoHost, installLibraryOrganizeAutomatic;
 import 'package:fushi/src/media/library_curate/library_curate_auto.dart'
@@ -4215,6 +4216,13 @@ class AppModel
     // 上一个进程硬退出留下的 `running` 刮削 run 收成中断：本进程的刮削批次都在
     // initialise 之后才起，这里先于它们（F8：不再挂在开库的 beforeOpen 里）。
     await session.database.interruptStaleVideoSourceScrapeRuns();
+    // 上次就地更新漫画卷时断在半路的有声内容接着换到新页号：在任何标注 / 生成 / 播放 /
+    // 来源扫描之前认下（BUG-6339；没有没做完的时只列一次目录）。
+    if (!isAuxiliaryProcess) {
+      await session.whileOpen(
+        MangaAudioPageUpdates.settleAll(session.database),
+      );
+    }
     // 只有 audioRoot 的旧目录模式有声书行：把目录里的音频清单落进文件列表，之后播放 /
     // 同步 / 批量制卡只认存下来的顺序（幂等；要探目录，外接盘 / 网络盘可能慢，所以
     // 不挡启动。书架探断链 [SrtBookRepository.probeMissingAudioUids] 也会跑一次兜住

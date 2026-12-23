@@ -254,11 +254,11 @@ class _TtsHandlers {
     } on MangaAnnotateBusy {
       throw const CtlFailure.conflict('这一卷正在标注');
     } on MangaVolumeBusyException catch (e) {
-      throw CtlFailure.conflict(
-        e.busy == MangaVolumeBusy.exporting
-            ? '这一卷正在导出有声漫画包，等它结束（tts package-task）'
-            : '这一卷正在导入有声漫画包，等它结束（tts package-task）',
-      );
+      throw CtlFailure.conflict(switch (e.busy) {
+        MangaVolumeBusy.exporting => '这一卷正在导出有声漫画包，等它结束（tts package-task）',
+        MangaVolumeBusy.updatingPages => '来源里的页变了，正在把有声内容对到新页号，稍后再试',
+        _ => '这一卷正在导入有声漫画包，等它结束（tts package-task）',
+      });
     }
     return <String, Object?>{
       ...ttsAnnotateTaskJson(task),

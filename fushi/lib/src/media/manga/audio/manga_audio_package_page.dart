@@ -84,10 +84,7 @@ MangaPackageBusyCheck mangaAudioPackageBusyCheck(
     except: except,
   )) {
     null => null,
-    MangaVolumeBusy.importing => t.manga_audio_package_error_importing,
-    MangaVolumeBusy.exporting => t.manga_audio_package_error_export_running,
-    MangaVolumeBusy.annotating ||
-    MangaVolumeBusy.rendering => t.manga_audio_package_error_busy,
+    final MangaVolumeBusy busy => mangaVolumeBusyText(busy),
   };
 }
 

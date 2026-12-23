@@ -51,6 +51,7 @@ String? ttsMangaBusyReason(
   MangaVolumeBusy.rendering => '正在生成，等它结束或先取消（tts render-cancel）',
   MangaVolumeBusy.importing => '正在导入有声漫画包，等它结束（tts package-task）',
   MangaVolumeBusy.exporting => '正在导出有声漫画包，等它结束（tts package-task）',
+  MangaVolumeBusy.updatingPages => '来源里的页变了，正在把有声内容对到新页号，稍后再试',
 };
 
 /// 导出 / 导入的业务错误 → 控制通道错误（码 `manga_package_<code>`）。

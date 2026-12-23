@@ -17,6 +17,7 @@ import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_ledger.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_runner.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_retired.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_unscripted.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
@@ -31,9 +32,15 @@ import 'package:fushi/src/media/manga/audio/manga_audio_annotate_flow.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_annotate_tasks.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_hand_fill.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_line_editor.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_retired_section.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_retired_service.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_review_page.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_volume_busy.dart'
-    show MangaVolumeBusy, MangaVolumeBusyException;
+    show
+        MangaVolumeBusy,
+        MangaVolumeBusyException,
+        mangaVolumeBusyFor,
+        mangaVolumeBusyText;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -194,9 +201,12 @@ class _MangaAudioScriptPageState extends State<MangaAudioScriptPage>
   int _reviewCount(MangaAudioAnnotateSession s, int page) =>
       s.script.linesOnPage(page).where(mangaLineNeedsReview).length;
 
-  /// 页的排列：有失败 / 待复核的在前（页序），其余按页序。
+  /// 页的排列：有失败 / 待重标 / 待复核的在前（页序），其余按页序。
   List<int> _orderedPages(MangaAudioAnnotateSession s) {
-    final Set<int> failed = s.ledger.failedPages.toSet();
+    final Set<int> failed = <int>{
+      ...s.ledger.failedPages,
+      ...s.script.pagesAwaitingReannotation,
+    };
     final List<int> first = <int>[];
     final List<int> rest = <int>[];
     for (int p = 0; p < s.pageCount; p++) {
@@ -311,22 +321,25 @@ class _MangaAudioScriptPageState extends State<MangaAudioScriptPage>
     } on MangaAnnotateBusy {
       _toast(t.manga_audio_annotate_busy);
     } on MangaVolumeBusyException catch (e) {
-      _toast(
-        e.busy == MangaVolumeBusy.exporting
-            ? t.manga_audio_package_error_export_running
-            : t.manga_audio_package_error_importing,
-      );
+      _toast(mangaVolumeBusyText(e.busy));
     }
   }
 
-  Future<void> _annotate({required bool wholeVolume}) async {
+  /// [only] 非空 = 只标这些页（卷更新后待重标的）；演出稿整份过期时照样整卷重来。
+  Future<void> _annotate({
+    required bool wholeVolume,
+    Set<int> only = const <int>{},
+  }) async {
     final MangaAudioAnnotateSession? s = _session;
     if (s == null || _locked) return;
     final AiProviderConfig? provider = _provider();
     if (provider == null || !await ensureMangaAudioUploadConsent(context)) {
       return;
     }
-    final List<int> pages = s.pagesToAnnotate(skipAnnotated: !wholeVolume);
+    final List<int> pages = s.pagesToAnnotate(
+      only: s.isStale ? const <int>{} : only,
+      skipAnnotated: !wholeVolume,
+    );
     final bool withRoster =
         wholeVolume || s.script.annotatedPages.isEmpty || s.isStale;
     if (!mounted ||
@@ -345,6 +358,29 @@ class _MangaAudioScriptPageState extends State<MangaAudioScriptPage>
         withRoster: withRoster,
       ),
     );
+  }
+
+  /// 看卷更新时退下来的一页旧台词；用户点了删除才连声音一起删。
+  Future<void> _openRetired(MangaRetiredPage page) async {
+    final MangaAudioAnnotateSession? s = _session;
+    if (s == null) return;
+    final bool discard = await showMangaRetiredPageDialog(
+      context,
+      script: s.script,
+      page: page,
+      speakerLabel: _speakerLabel,
+    );
+    if (!discard || !mounted) return;
+    final MangaVolumeBusy? busy = mangaVolumeBusyFor(_app, widget.bookKey);
+    if (busy != null) {
+      _toast(mangaVolumeBusyText(busy), severity: ToastSeverity.warning);
+      return;
+    }
+    // 删完这份会话就不是最新的了：先锁住编辑，重读后再放开。
+    final int load = _gate.beginLoad();
+    setState(() {});
+    await discardMangaRetiredPage(_app, widget.bookKey, page);
+    if (mounted) await _load(load, keepPage: true);
   }
 
   /// 按系列跑（与制作台同一个 [TtsSeriesRun]，只标注）：逐卷只标还没标过的页，每卷
@@ -554,6 +590,9 @@ class _MangaAudioScriptPageState extends State<MangaAudioScriptPage>
       final MangaAnnotateAttempt? last = f.last;
       return last == null ? '' : mangaAnnotateFailureText(last);
     }
+    if (s.script.pagesAwaitingReannotation.contains(page)) {
+      return t.manga_audio_retired_awaiting;
+    }
     if (!s.script.annotatedPages.contains(page)) {
       return t.manga_audio_page_not_annotated;
     }
@@ -718,6 +757,19 @@ class _MangaAudioScriptPageState extends State<MangaAudioScriptPage>
                 onTap: _locked ? null : () => unawaited(_onFailure(f)),
               ),
           ],
+        ),
+      if (s.script.retired.isNotEmpty)
+        MangaAudioRetiredSection(
+          script: s.script,
+          onReannotate: _locked
+              ? null
+              : () => unawaited(
+                  _annotate(
+                    wholeVolume: false,
+                    only: s.script.pagesAwaitingReannotation.toSet(),
+                  ),
+                ),
+          onOpen: (MangaRetiredPage page) => unawaited(_openRetired(page)),
         ),
       AdaptiveSettingsSection(
         key: ValueKey<String>('manga-audio-page-$_page'),

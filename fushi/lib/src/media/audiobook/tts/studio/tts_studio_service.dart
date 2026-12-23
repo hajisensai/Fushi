@@ -83,7 +83,9 @@ Directory ttsRenderWorkRoot(AudioProductionHost appModel) => Directory(
 
 /// 每本书的选角表（多声优配音）：`<db>/tts_cast/`。
 TtsCastStore ttsCastStoreFor(AudioProductionHost appModel) => TtsCastStore(
-  Directory(EngineStorageArea.ttsCast.pathUnder(appModel.databaseDirectory.path)),
+  Directory(
+    EngineStorageArea.ttsCast.pathUnder(appModel.databaseDirectory.path),
+  ),
 );
 
 /// 书架行 → EPUB（只认 epub 格式且解包目录还在）。
