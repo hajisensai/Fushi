@@ -75,12 +75,12 @@ void main() {
     expect(loadStart, greaterThanOrEqualTo(0), reason: '统一 cue 加载器必须存在');
     final String loadBody = readerSrc.substring(loadStart, loadStart + 600);
     expect(
-      loadBody.contains('SrtBookRepository'),
+      loadBody.contains('AudiobookCueOwner.srtBook('),
       isTrue,
       reason: 'SRT 书 cue 源',
     );
     expect(
-      loadBody.contains('AudiobookRepository'),
+      loadBody.contains('AudiobookCueOwner.book('),
       isTrue,
       reason: '普通有声书 cue 源',
     );

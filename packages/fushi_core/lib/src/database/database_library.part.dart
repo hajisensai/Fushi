@@ -3719,6 +3719,46 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
             ]))
           .get();
 
+  /// [bookKey]（给了 [chapterHref] 就只算那一章）这组 cue 的版本：条数 + 最大行号。只走
+  /// 索引，不读 cue 正文。cue 只会整组删掉重插（[replaceCuesForBook] / 删书 / 备份合并的
+  /// 整行插入），行号是 AUTOINCREMENT、删了也不复用，所以换过一组就一定变——哪条连接、
+  /// 裸 SQL 还是 DAO 写的都一样。没有原地改 cue 的写口（守卫
+  /// `audiobook_cue_store_guard_test`）：加了就得一并改这里的判据。
+  Future<({int count, int maxId})> audioCueVersion(
+    String bookKey, {
+    String? chapterHref,
+  }) async {
+    final QueryRow row = await customSelect(
+      'SELECT COUNT(*) AS n, COALESCE(MAX(id), 0) AS m FROM audio_cues '
+      'WHERE book_key = ?${chapterHref == null ? '' : ' AND chapter_href = ?'}',
+      variables: <Variable<Object>>[
+        Variable<String>(bookKey),
+        if (chapterHref != null) Variable<String>(chapterHref),
+      ],
+      readsFrom: <ResultSetImplementation<dynamic, dynamic>>{audioCues},
+    ).getSingle();
+    return (count: row.read<int>('n'), maxId: row.read<int>('m'));
+  }
+
+  /// 这组 cue 里每个音频文件下标的最大 `end_ms`（范围同 [audioCueVersion]）。全书毫秒的
+  /// 换算只需要这个，不必把整本 cue 读回来。
+  Future<Map<int, int>> audioCueMaxEndByFile(
+    String bookKey, {
+    String? chapterHref,
+  }) async => <int, int>{
+    for (final QueryRow row in await customSelect(
+      'SELECT audio_file_index AS f, MAX(end_ms) AS e FROM audio_cues '
+      'WHERE book_key = ?${chapterHref == null ? '' : ' AND chapter_href = ?'} '
+      'GROUP BY audio_file_index',
+      variables: <Variable<Object>>[
+        Variable<String>(bookKey),
+        if (chapterHref != null) Variable<String>(chapterHref),
+      ],
+      readsFrom: <ResultSetImplementation<dynamic, dynamic>>{audioCues},
+    ).get())
+      row.read<int>('f'): row.read<int>('e'),
+  };
+
   Future<AudioCueRow?> findCue(
     String bookKey,
     String chapterHref,

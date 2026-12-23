@@ -496,8 +496,9 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
 
     final String? srtUid = _audioCues.srtBookUid;
     if (srtUid != null) {
-      final SrtBookRepository repo = SrtBookRepository(appModel.database);
-      final List<AudioCue> cues = await repo.cuesFor(srtUid);
+      final List<AudioCue> cues = await AudiobookCueStore.of(
+        appModel.database,
+      ).cuesOf(AudiobookCueOwner.srtBook(srtUid));
       controller.setChapterCues(cues);
       controller.setAllBookCues(cues);
       // BUG-395：SRT 书可被 matcher 匹配进真 EPUB（cue 为 sasayaki://），逐句音频判据
@@ -510,8 +511,9 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     final String? bookKey = _audioCues.audiobookBookKey;
     if (bookKey == null || _session.book == null) return;
 
-    final AudiobookRepository repo = AudiobookRepository(appModel.database);
-    final List<AudioCue> allCues = await repo.cuesForBook(bookKey);
+    final List<AudioCue> allCues = await AudiobookCueStore.of(
+      appModel.database,
+    ).cuesOf(AudiobookCueOwner.book(bookKey));
     controller.setAllBookCues(allCues);
     _audioCues.adoptAllCues(allCues);
 
@@ -531,10 +533,9 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       return;
     }
     final String chapterHref = _session.book!.chapters[_currentChapter].href;
-    final List<AudioCue> chapterCues = await repo.cuesForChapter(
-      bookKey: bookKey,
-      chapterHref: chapterHref,
-    );
+    final List<AudioCue> chapterCues = await AudiobookRepository(
+      appModel.database,
+    ).cuesForChapter(bookKey: bookKey, chapterHref: chapterHref);
     controller.setChapterCues(chapterCues);
   }
 

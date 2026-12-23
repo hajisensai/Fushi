@@ -102,9 +102,10 @@ final class ReaderAudioCueSet {
     final List<AudioCue>? tts = _ttsCues;
     if (tts != null) return tts;
     final String? srtUid = _srtBookUid;
-    if (srtUid != null) return SrtBookRepository(db).cuesFor(srtUid);
+    final AudiobookCueStore store = AudiobookCueStore.of(db);
+    if (srtUid != null) return store.cuesOf(AudiobookCueOwner.srtBook(srtUid));
     final String? bookKey = _audiobookBookKey;
-    if (bookKey != null) return AudiobookRepository(db).cuesForBook(bookKey);
+    if (bookKey != null) return store.cuesOf(AudiobookCueOwner.book(bookKey));
     return null;
   }
 

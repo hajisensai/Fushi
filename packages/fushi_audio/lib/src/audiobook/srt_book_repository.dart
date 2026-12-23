@@ -257,8 +257,8 @@ class SrtBookRepository {
       globalMs: await AudiobookRepository(
         _db,
       ).readPositionMs(await stateKeyOf(uid)),
-      durationsMs: audiobookPositionDurationsMs(
-        await cuesFor(uid),
+      durationsMs: audiobookPositionDurationsOf(
+        await _fileDurationsOf(uid),
         remoteTrackDurationsMs: <int>[
           for (final RemoteAudioTrack t
               in binding?.tracks ?? const <RemoteAudioTrack>[])
@@ -673,16 +673,21 @@ class SrtBookRepository {
   Future<List<AudioCue>> cuesFor(String uid) async {
     final String key = await stateKeyOf(uid);
     if (key != uid) return AudiobookRepository(_db).cuesForBook(key);
-    final rows =
-        await ((_db.select(_db.audioCues))
-              ..where(
-                (t) =>
-                    t.bookKey.equals(uid) &
-                    t.chapterHref.equals(SrtParser.defaultChapter),
-              )
-              ..orderBy([(t) => OrderingTerm.asc(t.sentenceIndex)]))
-            .get();
-    return rows.map(AudioCue.fromRow).toList();
+    return AudiobookRepository(
+      _db,
+    ).cuesForChapter(bookKey: uid, chapterHref: SrtParser.defaultChapter);
+  }
+
+  /// [cuesFor] 那组 cue 推出的各文件时长（在库里聚合，不读回 cue）。
+  Future<List<int>> _fileDurationsOf(String uid) async {
+    final String key = await stateKeyOf(uid);
+    if (key != uid) return AudiobookRepository(_db).fileDurationsOf(key);
+    return audiobookFileDurationsFromMaxEnds(
+      await _db.audioCueMaxEndByFile(
+        uid,
+        chapterHref: SrtParser.defaultChapter,
+      ),
+    );
   }
 
   /// 整组替换字幕书 [uid] 的 cue（命名空间 [stateKeyOf]）；`audiobook_progress` 里那一行
@@ -713,7 +718,7 @@ class SrtBookRepository {
       await AudiobookRepository(_db).saveCues(bookKey: key, cues: cues);
       return;
     }
-    final List<AudioCue> before = await cuesFor(uid);
+    final List<int> before = await _fileDurationsOf(uid);
     await _db.replaceCuesForBook(uid, cues.map(AudioCue.toCompanion).toList());
     // 流式书没挂字幕时，控制器按服务器音轨时长编码进度（同一条规则
     // [audiobookPositionDurationsMs]）；这里不按同一条换算，补字幕那一下就挪位。
@@ -727,7 +732,7 @@ class SrtBookRepository {
     ];
     await AudiobookRepository(_db).rebaseStoredPositionForCueChange(
       positionKey: uid,
-      oldDurationsMs: audiobookPositionDurationsMs(
+      oldDurationsMs: audiobookPositionDurationsOf(
         before,
         remoteTrackDurationsMs: remoteDurations,
       ),
