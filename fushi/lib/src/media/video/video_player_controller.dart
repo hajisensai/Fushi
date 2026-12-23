@@ -2620,7 +2620,7 @@ class VideoPlayerController extends ChangeNotifier
     if (decoded == null) return;
     // 用户手改过的句子回流时同样换成改后副本（暂定时长的收尾见 [closeProvisionalCueEnd]）。
     final AudioCue cue = applySubtitleCueOverride(decoded, _cueOverrides);
-    if (endMs == null || endMs <= cue.startMs) {
+    if (endMs == null || endMs <= decoded.startMs) {
       _playerDecodedProvisionalCue = cue;
     }
     final ({List<AudioCue> cues, int index, bool inserted}) merged =
@@ -2995,21 +2995,36 @@ class VideoPlayerController extends ChangeNotifier
     if (_cues.isNotEmpty) onCuesReplaced?.call(_cues);
   }
 
-  /// 换一份主字幕手改覆盖（用户改过的单条字幕文本 / 终点，见
-  /// `subtitle_text_override.dart`），并就地套到当前 [cues] 上。不动起点：列表顺序与
-  /// 下标不变，下标类状态（当前句 / 单句停 / 循环）全部仍指向同一句，不复位播放态；
-  /// 终点会变，所以套完立刻按当前位置重算当前句与活动集（暂停着改也当场生效，不等
+  /// 换一份主字幕手改覆盖（用户改过的单条字幕文本 / 起止，见
+  /// `subtitle_text_override.dart`），并就地套到当前 [cues] 上。改起点可能重排列表，下标类状态（当前句 / 单句停 / 循环）全部仍指向同一句，不复位播放态；
+  /// 起止会变，所以套完立刻按当前位置重算当前句与活动集（暂停着改也当场生效，不等
   /// tick）。之后 [setCues] 装进来的新列表与 libmpv 回流的句子也都按它套。
   void setCueOverrides(SubtitleCueOverrides overrides) {
     _cueOverrides = overrides;
     final List<AudioCue> next = applySubtitleCueOverrides(_cues, overrides);
     if (identical(next, _cues)) return;
+    // 改起点会重排：下标类状态按字幕源那条的身份搬到新位置，仍指向同一句。
+    final Map<AudioCue, int> moved = Map<AudioCue, int>.identity();
+    for (int i = 0; i < next.length; i++) {
+      moved[next[i].uneditedCue ?? next[i]] = i;
+    }
+    int? follow(int? index) => index == null || index < 0
+        ? index
+        : index >= _cues.length
+        ? null
+        : moved[_cues[index].uneditedCue ?? _cues[index]];
+    _currentCueIndex = follow(_currentCueIndex) ?? -1;
+    _oneShotHoldCueIndex = follow(_oneShotHoldCueIndex);
+    _lastSubtitleEndPauseCueIndex = follow(_lastSubtitleEndPauseCueIndex);
+    _seekTargetCueIndex = follow(_seekTargetCueIndex);
+    _loopArmedCueIndex = follow(_loopArmedCueIndex);
+    _activeCueIndices = <int>[
+      for (final int index in _activeCueIndices) ?follow(index),
+    ]..sort();
     final AudioCue? provisional = _playerDecodedProvisionalCue;
     if (provisional != null) {
-      final int at = _cues.indexWhere(
-        (AudioCue c) => identical(c, provisional),
-      );
-      _playerDecodedProvisionalCue = at >= 0 ? next[at] : provisional;
+      final int? at = moved[provisional.uneditedCue ?? provisional];
+      _playerDecodedProvisionalCue = at == null ? provisional : next[at];
     }
     _cues = next;
     if (_currentCueIndex >= 0 && _currentCueIndex < _cues.length) {

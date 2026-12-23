@@ -31,6 +31,9 @@ List<CtlRoute> buildVideoSubtitleCtlRoutes(OpContext context) {
       await appModel().prefsRepo.setVideoSubtitleAiFramesConsented(true);
     },
     defaultFrames: () => appModel().prefsRepo.videoSubtitleAiFrames,
+    defaultOtherSubtitles: () =>
+        appModel().prefsRepo.videoSubtitleAiOtherSubtitles,
+    defaultGlossary: () => appModel().prefsRepo.videoSubtitleAiGlossary,
     framesConsented: () => appModel().prefsRepo.videoSubtitleAiFramesConsented,
     defaultSegmenter: () => appModel().prefsRepo.videoSubtitleSegmenter,
     defaultMossBackend: () => appModel().prefsRepo.videoSubtitleMossBackend,
@@ -66,6 +69,8 @@ class CtlVideoSubtitleHandlers {
     required this.consented,
     required this.acceptConsent,
     this.defaultFrames,
+    this.defaultOtherSubtitles,
+    this.defaultGlossary,
     this.framesConsented,
     required this.defaultSegmenter,
     required this.defaultMossBackend,
@@ -78,6 +83,10 @@ class CtlVideoSubtitleHandlers {
 
   /// 「参考画面」偏好（缺省开）与「看过写明会发画面的说明」；不注入 = 不带画面。
   final bool Function()? defaultFrames;
+
+  /// 「其它语言字幕」/「专名表」偏好（`otherSubtitles` / `glossary` 缺省时取它）。
+  final bool Function()? defaultOtherSubtitles;
+  final bool Function()? defaultGlossary;
   final bool Function()? framesConsented;
   final VideoSubtitleSegmenterMode Function() defaultSegmenter;
   final MossBackendPreference Function() defaultMossBackend;
@@ -181,6 +190,11 @@ class CtlVideoSubtitleHandlers {
       regenerateGlossary: call.optBool('regenerateGlossary') ?? false,
       language: language,
       frames: frames,
+      otherSubtitles:
+          call.optBool('otherSubtitles') ??
+          defaultOtherSubtitles?.call() ??
+          true,
+      useGlossary: call.optBool('glossary') ?? defaultGlossary?.call() ?? true,
     );
     final AppVideoSubtitleJob job;
     try {

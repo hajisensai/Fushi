@@ -320,6 +320,7 @@ void main() {
       AiTextCompleter ai, {
       SubtitleFrameSource? frames,
       SubtitleEvidenceSource? evidence,
+      bool otherSubtitles = true,
     }) => VideoSubtitlePipeline(
       recognizer: _FakeRecognizer(drafts),
       jobsRoot: jobs,
@@ -329,6 +330,7 @@ void main() {
         completer: ai,
         glossaryStore: store,
         frames: frames,
+        otherSubtitles: otherSubtitles,
       ),
       probeDurationMs: (String path) async => 1440000,
     );
@@ -449,6 +451,34 @@ void main() {
         'ep01.zh.srt',
         'player-secondary',
       ]);
+    });
+
+    test('关掉「其它语言字幕」：自动找到的与指定的都不进提示词；再打开会重跑校对', () async {
+      const SubtitleEvidenceTrack zh = SubtitleEvidenceTrack(
+        label: 'player-secondary',
+        kind: SubtitleEvidenceKind.text,
+        language: 'zh',
+        cues: <SubtitleEvidenceCue>[
+          SubtitleEvidenceCue(startMs: 1000, endMs: 3000, text: '唯来了'),
+        ],
+      );
+      Future<List<String>> proofreadPrompts({required bool others}) async {
+        final FakeAiCompleter ai = FakeAiCompleter(_pipelineAnswer);
+        await pipeline(
+          ai,
+          otherSubtitles: others,
+          evidence: _FixedEvidence(<SubtitleEvidenceTrack>[zh]),
+        ).run(videoPaths: <String>[video], work: work);
+        return ai.prompts
+            .where((String s) => s.startsWith('あなたは日本語アニメ字幕の校正者'))
+            .toList();
+      }
+
+      final List<String> off = await proofreadPrompts(others: false);
+      expect(off, isNotEmpty);
+      expect(off.join(), isNot(contains('唯来了')));
+      final List<String> on = await proofreadPrompts(others: true);
+      expect(on.join(), contains('唯来了'));
     });
   });
 

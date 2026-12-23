@@ -1991,8 +1991,22 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   Future<void> _openSubtitleStudio() async {
     final MusicPlayItem? item = _engine.current;
     if (item == null) return;
+    Future<void> seekLine(AudioCue cue) => _engine.seek(
+      Duration(milliseconds: math.max(0, cue.startMs - _offsetMs)),
+    );
     await openVideoSubtitleStudioPage(
       context: _themedContext,
+      playback: VideoSubtitleStudioPlayback(
+        isPlaying: () => _engine.isPlaying,
+        togglePlay: _engine.togglePlayPause,
+        positionMs: () => _engine.position.inMilliseconds,
+        durationMs: () => _engine.duration?.inMilliseconds ?? 0,
+        seek: (int ms) => _engine.seek(Duration(milliseconds: ms)),
+        replayCue: (AudioCue cue) async {
+          await seekLine(cue);
+          await _engine.play();
+        },
+      ),
       reference: VideoSubtitleStudioReference(
         listenable: _engine,
         exportSourcePath: () {
@@ -2018,11 +2032,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
           _refreshStudioCues();
           return _studioLanguage;
         },
-        jumpToCue: (AudioCue cue) => unawaited(
-          _engine.seek(
-            Duration(milliseconds: math.max(0, cue.startMs - _offsetMs)),
-          ),
-        ),
+        jumpToCue: (AudioCue cue) => unawaited(seekLine(cue)),
       ),
       actions: VideoSubtitleStudioActions(
         toolset: VideoSubtitleStudioToolset.music,

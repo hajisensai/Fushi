@@ -218,6 +218,8 @@ class VideoSubtitleAiConfig {
     this.regenerateGlossary = false,
     this.settings,
     this.frames,
+    this.otherSubtitles = true,
+    this.useGlossary = true,
   });
 
   final AiTextCompleter completer;
@@ -229,6 +231,13 @@ class VideoSubtitleAiConfig {
   /// （`subtitle_frame_reference.dart`）。**装配方只在提供商能收图
   /// （`AiProviderConfig.acceptsImages`）且用户开了画面参考时才给**；null = 纯文字校对。
   final SubtitleFrameSource? frames;
+
+  /// 视频已有的其它语言字幕（旁边的文件、内嵌轨、播放器里对照着的）交不交给 AI 对照。
+  /// 关着只留与识别语言相同的证据（补漏行用）。
+  final bool otherSubtitles;
+
+  /// 用不用本作专名表：关着不生成、不读，校对与写法统一都按空表跑。
+  final bool useGlossary;
 
   /// S3 同时在途的批数（提供商 rpm 由 `AiChatClient` 限频器把关）。
   final int proofreadConcurrency;
@@ -689,7 +698,7 @@ class VideoSubtitlePipeline {
         videoPath: video,
         index: i,
       );
-      final List<SubtitleEvidenceTrack> tracks = await _loadEvidence(
+      final List<SubtitleEvidenceTrack> found = await _loadEvidence(
         video: video,
         dir: dir,
         drafts: drafts,
@@ -703,6 +712,13 @@ class VideoSubtitlePipeline {
           index: i,
         ),
       );
+      // 收集结果照样整份缓存，用不用其它语言的在这里筛：开关来回切不用重收。
+      final List<SubtitleEvidenceTrack> tracks = ai?.otherSubtitles ?? true
+          ? found
+          : <SubtitleEvidenceTrack>[
+              for (final SubtitleEvidenceTrack t in found)
+                if (sameSubtitleLanguage(t.language, _targetLanguage)) t,
+            ];
       final String fingerprint = subtitleEvidenceFingerprint(tracks);
       if ((state.evidenceFingerprint ?? '') != fingerprint) {
         await resetVideoSubtitleJobFrom(dir, VideoSubtitleStage.proofread);
@@ -718,6 +734,20 @@ class VideoSubtitlePipeline {
         await resetVideoSubtitleJobFrom(dir, VideoSubtitleStage.proofread);
         state.frames = aiForFrames.frames != null;
         state.settingKey = settingKey;
+        await state.save(dir);
+      }
+      if (aiForFrames != null &&
+          (state.otherSubtitles ?? true) != aiForFrames.otherSubtitles) {
+        state.otherSubtitles = aiForFrames.otherSubtitles;
+        await state.save(dir);
+      }
+      // 专名表开关同理：批缓存里是照着表改出来的写法。只重跑写法统一时不动校对结果
+      // （改过的表只用在写法统一上），记录也不改，下次完整跑再按开关判。
+      if (aiForFrames != null &&
+          !keepRecordedAudio &&
+          (state.useGlossary ?? true) != aiForFrames.useGlossary) {
+        await resetVideoSubtitleJobFrom(dir, VideoSubtitleStage.proofread);
+        state.useGlossary = aiForFrames.useGlossary;
         await state.save(dir);
       }
       final SubtitleEvidenceIndex index = SubtitleEvidenceIndex(
@@ -771,6 +801,7 @@ class VideoSubtitlePipeline {
         evidence: e.state.evidenceFingerprint ?? '',
         lyrics: _lyricsEnabled,
         frames: aiConfig?.frames != null,
+        glossary: aiConfig?.useGlossary ?? true,
       );
       if (done == null) {
         pending.add(e);
@@ -789,7 +820,9 @@ class VideoSubtitlePipeline {
     }
 
     // 2. S0 专名表（每作品一次；ASR 文本只作身份确认，先长后短取样）。
-    if (aiConfig != null && pending.isNotEmpty) {
+    if (aiConfig != null && !aiConfig.useGlossary) {
+      glossary = SubtitleGlossary.empty;
+    } else if (aiConfig != null && pending.isNotEmpty) {
       throwIfSubtitleCancelled(cancel);
       report(VideoSubtitleStage.glossary, 0, 'building glossary');
       final List<_Episode> ordered = <_Episode>[
@@ -1037,6 +1070,7 @@ class VideoSubtitlePipeline {
             'lyrics': _lyricsEnabled,
             // 校对时有没有看画面：开关变了，旧 final 不算完成。
             if (aiConfig?.frames != null) 'frames': true,
+            if (!(aiConfig?.useGlossary ?? true)) 'glossary': false,
           }),
         );
         usage.addTally(e.usage);
@@ -1352,6 +1386,7 @@ class VideoSubtitlePipeline {
     required String evidence,
     required bool lyrics,
     required bool frames,
+    required bool glossary,
   }) {
     if (!f.existsSync()) return null;
     try {
@@ -1363,7 +1398,8 @@ class VideoSubtitlePipeline {
           decoded['proofread'] != proofread ||
           (decoded['evidence'] ?? '') != evidence ||
           (decoded['lyrics'] ?? false) != lyrics ||
-          (decoded['frames'] ?? false) != frames) {
+          (decoded['frames'] ?? false) != frames ||
+          (decoded['glossary'] ?? true) != glossary) {
         return null;
       }
       final Object? u = decoded['usage'];
@@ -1449,7 +1485,9 @@ class _JobState {
         ..evidenceFingerprint = decoded['evidence'] as String?
         ..audioStream = (decoded['audioStream'] as num?)?.round()
         ..frames = decoded['frames'] as bool?
-        ..settingKey = decoded['settingKey'] as String? ?? '';
+        ..settingKey = decoded['settingKey'] as String? ?? ''
+        ..otherSubtitles = decoded['otherSubtitles'] as bool?
+        ..useGlossary = decoded['glossary'] as bool?;
       final Object? exports = decoded['exports'];
       if (exports is Map) {
         exports.forEach((Object? k, Object? v) {
@@ -1475,6 +1513,13 @@ class _JobState {
   /// 上一次 S3 有没有带画面参考（null = 改版前的任务 / 没开过 AI，按没带认）。
   bool? frames;
   String settingKey = '';
+
+  /// 上一次有没有对照其它语言字幕（null = 加开关之前的任务，那时恒用）。只供「只重跑写法
+  /// 统一」沿用；校对缓存作不作废由 [evidenceFingerprint] 判。
+  bool? otherSubtitles;
+
+  /// 上一次 S3 有没有用专名表（null = 加开关之前的任务，那时恒用）。
+  bool? useGlossary;
   final Map<String, String> exports = <String, String>{};
 
   /// [path] 现在的内容是不是本管线上次写进去的那份。
@@ -1496,6 +1541,8 @@ class _JobState {
       if (evidenceFingerprint != null) 'evidence': evidenceFingerprint,
       if (frames != null) 'frames': frames,
       if (settingKey.isNotEmpty) 'settingKey': settingKey,
+      if (otherSubtitles != null) 'otherSubtitles': otherSubtitles,
+      if (useGlossary != null) 'glossary': useGlossary,
       'exports': exports,
     }),
   );

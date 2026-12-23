@@ -3,10 +3,11 @@ part of '../video_fushi_page.dart';
 /// 一层手改字幕的存储键（视频 + 字幕源）。
 typedef _SubtitleTextOverrideKeys = ({String videoKey, String sourceKey});
 
-/// 手改单条字幕（反馈 gleDreKAvo / dpAsMkUjKT 改文本，N1s4veFrjT 改终点）。
+/// 手改单条字幕（反馈 gleDreKAvo / dpAsMkUjKT 改文本，N1s4veFrjT 改终点；
+/// 字幕工作台「逐句改」打轴，三样都能改：[_editStudioCue]）。
 ///
-/// 数据流：字幕列表行菜单「编辑字幕」/「把终点设到播放头」、字幕工作台逐句表格的
-/// 「把这一句的终点设到播放头」→ [_saveCueOverride] 写 Drift 表
+/// 数据流：字幕列表行菜单「编辑字幕」/「把终点设到播放头」、字幕工作台的
+/// 「逐句改」→ [_saveCueOverride] 写 Drift 表
 /// `video_subtitle_text_overrides`（键 = 视频 + 字幕源 + 起点 + 原文）→
 /// [_reloadSubtitleCueOverrides] 读回这一层覆盖交给
 /// [VideoPlayerController.setCueOverrides]，控制器把命中的 cue 换成改后副本——
@@ -157,17 +158,65 @@ extension _VideoSubtitleTextEdit on _VideoFushiPageState {
     );
   }
 
-  /// 把 [cue] 的手改存成「文本 = [text]、终点 = [endMs]」（两样都与字幕源相同时删掉
-  /// 这一行），再重读整层交给控制器。一行同时装着文本与终点两样手改，所以每次都按
-  /// 两样的目标值整行写，不会改一样丢一样。
+  /// 字幕工作台「逐句改」：改 [cue] 的文本 / 起点 / 终点，没给的那几样保持此刻的值。
+  ///
+  /// 打轴时一秒能来好几次（按键打点、紧接着文字框失焦保存），而一行同时装着三样手改、
+  /// 每次整行写：按提交顺序排队，轮到时再取这一句的现值，后一次不会用旧值盖掉前一次。
+  /// 键在排队之前取，理由同 [_editCueText]。成功不弹提示——结果就在眼前。
+  Future<void> _editStudioCue(
+    AudioCue cue, {
+    String? text,
+    int? startMs,
+    int? endMs,
+  }) {
+    final _SubtitleTextOverrideKeys keys = _subtitleTextOverrideKeys;
+    final AudioCue source = cue.uneditedCue ?? cue;
+    return _studioCueEdits = _studioCueEdits.then((_) async {
+      if (!mounted) return;
+      final AudioCue now =
+          _controller?.cues
+              .where((AudioCue c) => identical(c.uneditedCue ?? c, source))
+              .firstOrNull ??
+          cue;
+      await _saveCueOverride(
+        now,
+        text: text ?? now.text,
+        startMs: startMs ?? now.startMs,
+        endMs: endMs ?? now.endMs,
+        keys: keys,
+        notice: null,
+      );
+    });
+  }
+
+  /// 字幕工作台「还原」：[cue] 的文本与起止手改一并删掉。
+  Future<void> _restoreCue(AudioCue cue) async {
+    if (cue.uneditedCue == null) return;
+    await _saveCueOverride(
+      cue,
+      text: cue.sourceText,
+      startMs: cue.sourceStartMs,
+      endMs: cue.sourceEndMs,
+      keys: _subtitleTextOverrideKeys,
+      notice: cue.isTextEdited
+          ? _CueOverrideNotice.textRestored
+          : _CueOverrideNotice.endRestored,
+    );
+  }
+
+  /// 把 [cue] 的手改存成「文本 = [text]、起点 = [startMs]（不给 = 保持现在的起点）、
+  /// 终点 = [endMs]」（全都与字幕源相同时删掉这一行），再重读整层交给控制器。一行同时
+  /// 装着三样手改，所以每次都按目标值整行写，不会改一样丢一样。[notice] 为 null 时
+  /// 成功不提示。
   /// [keys] 是 [cue] 所属的那一层（调用方在弹输入框之前取）；写完时当前层已经不是它
   /// （期间换了字幕源 / 换了集）就不重读——当前层没有变化。
   Future<void> _saveCueOverride(
     AudioCue cue, {
     required String text,
+    int? startMs,
     required int endMs,
     required _SubtitleTextOverrideKeys keys,
-    required _CueOverrideNotice notice,
+    required _CueOverrideNotice? notice,
   }) async {
     final VideoEpisodeSession session = _episodeSlot.current;
     final String videoKey = keys.videoKey;
@@ -176,6 +225,7 @@ extension _VideoSubtitleTextEdit on _VideoFushiPageState {
     final SubtitleCueOverride? edit = SubtitleCueOverride.resolved(
       source: source,
       text: text,
+      startMs: startMs ?? cue.startMs,
       endMs: endMs,
     );
     try {
@@ -195,6 +245,7 @@ extension _VideoSubtitleTextEdit on _VideoFushiPageState {
             originalText: source.text,
             editedText: edit.text ?? source.text,
             editedEndMs: Value<int?>(edit.endMs),
+            editedStartMs: Value<int?>(edit.startMs),
             updatedAt: DateTime.now().millisecondsSinceEpoch,
           ),
         );
@@ -212,6 +263,7 @@ extension _VideoSubtitleTextEdit on _VideoFushiPageState {
       await _reloadSubtitleCueOverrides();
       if (!mounted) return;
     }
+    if (notice == null) return;
     _showOsd(
       switch (notice) {
         _CueOverrideNotice.textSaved => t.video_subtitle_list_edit_saved,

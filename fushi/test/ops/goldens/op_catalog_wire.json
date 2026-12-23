@@ -21441,6 +21441,16 @@
             "description": "Send still frames of the video with each proofreading batch (default: the \"Reference video frames\" setting; only when the provider accepts images)."
           },
           {
+            "name": "otherSubtitles",
+            "type": "boolean",
+            "description": "Let proofreading compare with subtitles in other languages (default: the \"Other subtitles\" setting, on)."
+          },
+          {
+            "name": "glossary",
+            "type": "boolean",
+            "description": "Let proofreading use the name glossary (default: the glossary setting, on)."
+          },
+          {
             "name": "wait",
             "type": "boolean",
             "description": "Wait until it finishes before returning."
@@ -21502,6 +21512,14 @@
           "frames": {
             "type": "boolean",
             "description": "Send still frames of the video with each proofreading batch (default: the \"Reference video frames\" setting; only when the provider accepts images)."
+          },
+          "otherSubtitles": {
+            "type": "boolean",
+            "description": "Let proofreading compare with subtitles in other languages (default: the \"Other subtitles\" setting, on)."
+          },
+          "glossary": {
+            "type": "boolean",
+            "description": "Let proofreading use the name glossary (default: the glossary setting, on)."
           },
           "wait": {
             "type": "boolean",

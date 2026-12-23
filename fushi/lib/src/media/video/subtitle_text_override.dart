@@ -3,10 +3,10 @@
 /// `video_subtitle_text_overrides`，字幕每次装进播放器（换源 / 重载 / libmpv 回流）都按
 /// `(startMs, 原文)` 重新套一遍。
 ///
-/// 一句能改两样：文本、终点（「话还没说完字幕就结束了」时把终点拖到播放头）。起点是
-/// 命中键与排序键，不在这一层改。只换 cue 的副本，不碰字幕文件 / 内封轨 / 在线轨本身；
+/// 一句能改三样：文本、起点、终点（字幕工作台打轴）。命中键始终是**字幕源里的**起点，
+/// 改起点不换键，但会改列表顺序（[applySubtitleCueOverrides]）。只换 cue 的副本，不碰字幕文件 / 内封轨 / 在线轨本身；
 /// 改后副本把原 cue 挂在 [AudioCue.uneditedCue] 上，还原 = 换回原 cue（样式 markup、
-/// 原终点原样回来）。
+/// 原起止原样回来）。
 library;
 
 import 'package:fushi_audio/fushi_audio.dart';
@@ -16,37 +16,54 @@ import 'package:fushi/src/media/video/player_decoded_subtitle_cues.dart';
 
 export 'package:fushi_engine/media/video/subtitle_text_override_keys.dart';
 
-/// 一句字幕的手改：改后文本、改后终点，各自可缺（null = 这一样没改）。
+/// 一句字幕的手改：改后文本、改后起点、改后终点，各自可缺（null = 这一样没改）。
 class SubtitleCueOverride {
-  const SubtitleCueOverride({this.text, this.endMs});
+  const SubtitleCueOverride({this.text, this.startMs, this.endMs});
 
-  /// [cue]（改后副本或原 cue）此刻带着的手改；两样都没改时返回 null。
+  /// [cue]（改后副本或原 cue）此刻带着的手改；都没改时返回 null。
   static SubtitleCueOverride? of(AudioCue cue) => SubtitleCueOverride.resolved(
     source: cue.uneditedCue ?? cue,
     text: cue.text,
+    startMs: cue.startMs,
     endMs: cue.endMs,
   );
 
-  /// 把「想要的文本 / 终点」对着原 cue [source] 化简：与原 cue 相同的那一样记 null，
-  /// 两样都相同返回 null（= 没有手改，对应的行该删掉）。
+  /// 把「想要的文本 / 起点 / 终点」对着原 cue [source] 化简：与原 cue 相同的那一样记
+  /// null，全都相同返回 null（= 没有手改，对应的行该删掉）。[startMs] 不给 = 起点不改；
+  /// 起点不早于终点（这句没有时长）时起点的手改不算。
   static SubtitleCueOverride? resolved({
     required AudioCue source,
     required String text,
     required int endMs,
+    int? startMs,
   }) {
     final String? editedText = text == source.text ? null : text;
-    final int? editedEndMs = isValidEditedEndMs(source, endMs) ? endMs : null;
-    if (editedText == null && editedEndMs == null) return null;
-    return SubtitleCueOverride(text: editedText, endMs: editedEndMs);
+    final int? editedStartMs =
+        startMs != null &&
+            startMs >= 0 &&
+            startMs != source.startMs &&
+            startMs < endMs
+        ? startMs
+        : null;
+    final int? editedEndMs =
+        endMs != source.endMs && endMs > (editedStartMs ?? source.startMs)
+        ? endMs
+        : null;
+    if (editedText == null && editedStartMs == null && editedEndMs == null) {
+      return null;
+    }
+    return SubtitleCueOverride(
+      text: editedText,
+      startMs: editedStartMs,
+      endMs: editedEndMs,
+    );
   }
-
-  /// [endMs] 能不能当 [source] 的改后终点：必须晚于起点（否则这句没有时长），且与
-  /// 原终点不同（相同 = 没改）。
-  static bool isValidEditedEndMs(AudioCue source, int endMs) =>
-      endMs > source.startMs && endMs != source.endMs;
 
   /// 改后文本；null = 文本没改。
   final String? text;
+
+  /// 改后起点（字幕时间轴毫秒）；null = 起点没改。
+  final int? startMs;
 
   /// 改后终点（字幕时间轴毫秒）；null = 终点没改。
   final int? endMs;
@@ -55,13 +72,15 @@ class SubtitleCueOverride {
   bool operator ==(Object other) =>
       other is SubtitleCueOverride &&
       other.text == text &&
+      other.startMs == startMs &&
       other.endMs == endMs;
 
   @override
-  int get hashCode => Object.hash(text, endMs);
+  int get hashCode => Object.hash(text, startMs, endMs);
 
   @override
-  String toString() => 'SubtitleCueOverride(text: $text, endMs: $endMs)';
+  String toString() =>
+      'SubtitleCueOverride(text: $text, startMs: $startMs, endMs: $endMs)';
 }
 
 /// 一个「视频 + 字幕源」下的全部手改：`(startMs, 原文) → 手改`。
@@ -77,13 +96,14 @@ class SubtitleCueOverrides {
           Map<(int, String), SubtitleCueOverride>.unmodifiable(edited),
         );
 
-  /// 由数据库行构造。只改了终点的行文本列存的是原文（见表文档）。
+  /// 由数据库行构造。只改了时间的行文本列存的是原文（见表文档）。
   factory SubtitleCueOverrides.fromRows(
     Iterable<VideoSubtitleTextOverrideRow> rows,
   ) => SubtitleCueOverrides(<(int, String), SubtitleCueOverride>{
     for (final VideoSubtitleTextOverrideRow row in rows)
       (row.startMs, row.originalText): SubtitleCueOverride(
         text: row.editedText == row.originalText ? null : row.editedText,
+        startMs: row.editedStartMs,
         endMs: row.editedEndMs,
       ),
   });
@@ -118,6 +138,7 @@ AudioCue applySubtitleCueOverride(
   final SubtitleCueOverride? wanted = SubtitleCueOverride.resolved(
     source: unedited,
     text: hit.text ?? unedited.text,
+    startMs: hit.startMs,
     endMs: hit.endMs ?? unedited.endMs,
   );
   if (wanted == null) return unedited;
@@ -128,7 +149,8 @@ AudioCue applySubtitleCueOverride(
 }
 
 /// 把 [overrides] 套到整份 cue 列表上；一条都没变时返回 [cues] 本身（调用方据此
-/// 判断要不要通知重绘）。不动起点，列表顺序与下标不变。
+/// 判断要不要通知重绘）。改后起点越过邻句时按新起点重排，
+/// 下标随之变化——同一句按 `uneditedCue ?? cue` 的身份认。
 List<AudioCue> applySubtitleCueOverrides(
   List<AudioCue> cues,
   SubtitleCueOverrides overrides,
@@ -140,7 +162,12 @@ List<AudioCue> applySubtitleCueOverrides(
     out ??= List<AudioCue>.of(cues);
     out[i] = next;
   }
-  return out ?? cues;
+  if (out == null) return cues;
+  // 播放器按起点升序找当前句：改过起点的可能越过邻句，重排（稳定，同起点保持原序）。
+  for (int i = 1; i < out.length; i++) {
+    if (out[i].startMs < out[i - 1].startMs) return _sortedByStart(out);
+  }
+  return out;
 }
 
 /// libmpv 回流的暂定时长句（mpv 没给 `sub-end`）按真实位置 [atMs] 收尾
@@ -156,6 +183,15 @@ bool closeProvisionalCueEnd(AudioCue cue, int atMs) {
   return true;
 }
 
+List<AudioCue> _sortedByStart(List<AudioCue> cues) {
+  final List<int> order = List<int>.generate(cues.length, (int i) => i)
+    ..sort((int a, int b) {
+      final int byStart = cues[a].startMs.compareTo(cues[b].startMs);
+      return byStart != 0 ? byStart : a.compareTo(b);
+    });
+  return <AudioCue>[for (final int i in order) cues[i]];
+}
+
 AudioCue _editedCopy(AudioCue unedited, SubtitleCueOverride edit) {
   final String? text = edit.text;
   final AudioCue copy = AudioCue()
@@ -165,7 +201,7 @@ AudioCue _editedCopy(AudioCue unedited, SubtitleCueOverride edit) {
     ..sentenceIndex = unedited.sentenceIndex
     ..textFragmentId = unedited.textFragmentId
     ..text = text ?? unedited.text
-    ..startMs = unedited.startMs
+    ..startMs = edit.startMs ?? unedited.startMs
     ..endMs = edit.endMs ?? unedited.endMs
     ..audioFileIndex = unedited.audioFileIndex
     // 文本没改：行内样式与逐 token 时间都还成立，原样沿用。
@@ -173,7 +209,10 @@ AudioCue _editedCopy(AudioCue unedited, SubtitleCueOverride edit) {
         ? unedited.markup
         : _markupForEditedText(unedited.markup, text)
     // 逐 token 时间是原文 token 的，对改后文本不成立。
-    ..tokenTiming = text == null ? unedited.tokenTiming : null
+    // 起点改了，相对原起点的偏移同样不成立。
+    ..tokenTiming = text == null && edit.startMs == null
+        ? unedited.tokenTiming
+        : null
     ..uneditedCue = unedited;
   return copy;
 }

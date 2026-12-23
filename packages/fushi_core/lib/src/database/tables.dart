@@ -4447,6 +4447,8 @@ class VideoSubtitleGlossaries extends Table {
 /// - [editedText]：改后文本；只改了终点、没改字的行存原文（= [originalText]）。
 /// - [editedEndMs]（v187 段 11，拍板台 N1s4veFrjT）：用户把这一句的终点改到的时刻
 ///   （字幕时间轴毫秒）；NULL = 终点没改，用字幕源里的。
+/// - [editedStartMs]（v187 段 14）：字幕工作台打轴时把起点改到的时刻；NULL = 起点没改。
+///   命中键仍是源里的 [startMs]，改起点不换键。
 ///
 /// 设备本地数据：随备份「视频」类别出境，不进 live-sync。逻辑外键：删视频不级联
 /// （同 video_subtitle_glossaries：用户手编内容不因一次删库重导就丢）。
@@ -4458,6 +4460,7 @@ class VideoSubtitleTextOverrides extends Table {
   TextColumn get originalText => text()();
   TextColumn get editedText => text()();
   IntColumn get editedEndMs => integer().nullable()();
+  IntColumn get editedStartMs => integer().nullable()();
   IntColumn get updatedAt => integer()();
 
   @override

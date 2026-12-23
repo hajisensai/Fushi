@@ -208,13 +208,17 @@ import 'package:fushi/src/media/video/subtitle/subtitle_generate_link.dart'
     show VideoSubtitleGenerateLaunch;
 import 'package:fushi/src/media/video/subtitle/video_stream_subtitle_audio_panel.dart'
     show VideoStreamSubtitleAudioPanel;
+import 'package:fushi/src/media/video/subtitle/subtitle_edit_export.dart'
+    show saveSubtitleSrt, subtitleTimelineToSrt;
 import 'package:fushi/src/media/video/subtitle/video_subtitle_studio_page.dart'
     show
         VideoSubtitleStudioActions,
         VideoSubtitleStudioAiReference,
         VideoSubtitleStudioFramesProblem,
         VideoSubtitleStudioNotice,
+        VideoSubtitleStudioPlayback,
         VideoSubtitleStudioReference,
+        VideoSubtitleStudioTask,
         openVideoSubtitleStudioPage,
         videoSubtitleStudioEvidenceTrack;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_evidence.dart'
@@ -2845,6 +2849,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 页面不再各记一个「是不是我停的」布尔量。
   late final _VideoPlaybackHoldTarget _playbackHoldTarget =
       _VideoPlaybackHoldTarget(this);
+
+  /// 字幕工作台逐句改动的提交队列（[_editStudioCue]）。
+  Future<void> _studioCueEdits = Future<void>.value();
+
   late final PlaybackHoldSet _playbackHolds = PlaybackHoldSet(
     _playbackHoldTarget,
     stopBorrowed: _playbackHoldTarget.stopPreview,
