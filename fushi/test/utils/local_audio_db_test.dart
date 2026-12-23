@@ -80,15 +80,27 @@ void main() {
     );
   });
 
-  test('listSources returns the distinct sources in the db', () {
+  test('listSources returns the distinct sources in the db', () async {
     final Database db = sqlite3.open(dbPath);
     db.execute("INSERT INTO entries VALUES ('猫','ねこ','c.mp3','nhk16')");
     db.execute("INSERT INTO entries VALUES ('猫','ねこ','d.mp3','forvo')");
     db.dispose();
 
-    final List<String> sources = LocalAudioDb.listSources(dbPath);
+    final List<String> sources = await LocalAudioDb.listSources(dbPath);
     expect(sources.toSet(), <String>{'src1', 'nhk16', 'forvo'});
   });
+
+  test(
+    'listSources reports a missing or unreadable library as empty',
+    () async {
+      final String junk = '${dir.path}/junk.db';
+      File(junk).writeAsStringSync('not a database at all, just some text');
+
+      expect(await LocalAudioDb.listSources(''), isEmpty);
+      expect(await LocalAudioDb.listSources('${dir.path}/gone.db'), isEmpty);
+      expect(await LocalAudioDb.listSources(junk), isEmpty);
+    },
+  );
 
   test('queryMeta honors the source priority order', () {
     final Database db = sqlite3.open(dbPath);
