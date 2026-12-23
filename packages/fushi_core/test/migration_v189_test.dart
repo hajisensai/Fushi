@@ -75,7 +75,10 @@ void main() {
     await db.close();
 
     final raw.Database now = raw.sqlite3.open(path);
-    expect(now.select('PRAGMA user_version').single.values.single, 189);
+    expect(
+      now.select('PRAGMA user_version').single.values.single,
+      kFushiDbSchemaVersion,
+    );
     expect(
       columnsOf(now, 'media_collections'),
       containsAll(<String>['content_language', 'content_language_updated_at']),

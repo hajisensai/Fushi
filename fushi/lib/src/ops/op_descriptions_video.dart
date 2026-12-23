@@ -984,6 +984,18 @@ List<OpDescription> _describeSubtitleOps(OpDescribeKit kit) => <OpDescription>[
             '(default: the "Reference video frames" setting; only when the '
             'provider accepts images).',
       ),
+      OpParam.boolean(
+        'otherSubtitles',
+        description:
+            'Let proofreading compare with subtitles in other languages '
+            '(default: the "Other subtitles" setting, on).',
+      ),
+      OpParam.boolean(
+        'glossary',
+        description:
+            'Let proofreading use the name glossary (default: the glossary '
+            'setting, on).',
+      ),
       _waitParam,
       OpParam.userGate(
         'consentAi',
