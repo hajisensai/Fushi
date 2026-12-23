@@ -23,6 +23,7 @@
 #include "../util/parallel_batch.hpp"
 #include "../util/redirect_glossary.hpp"
 #include "appendix_keys.hpp"
+#include "search_scopes.hpp"
 
 namespace hash {
 namespace {
@@ -418,8 +419,7 @@ headword_index::build_result headword_index::build_keys(const dict_index& index,
         bool fell_back = false;
         if (!(flags[base + i] & kSpecial)) {
           const uint32_t from = i == 0 ? 0 : batch_ends[i - 1];
-          out.folds += text_processor::headword_fold(std::string_view(batch_keys).substr(from, batch_ends[i] - from),
-                                                     &fell_back);
+          out.folds += index_fold(std::string_view(batch_keys).substr(from, batch_ends[i] - from), &fell_back);
         }
         out.ends.push_back(static_cast<uint32_t>(out.folds.size()));
         out.fell_back.push_back(fell_back ? 1 : 0);
@@ -574,8 +574,8 @@ headword_index::build_result headword_index::build_readings(const dict_index& in
     std::string folds[2];
     if (term_head head; !entries[i].special && read_term_head(blobs, entries[i].first, head)) {
       bool fallback[2] = {false, false};
-      folds[0] = text_processor::headword_fold(head.reading, &fallback[0]);
-      if (head.reading != head.key) folds[1] = text_processor::headword_fold(head.key, &fallback[1]);
+      folds[0] = index_fold(head.reading, &fallback[0]);
+      if (head.reading != head.key) folds[1] = index_fold(head.key, &fallback[1]);
       if (folds[1] == folds[0]) folds[1].clear();
       for (uint32_t side = 0; side < 2; side++) {
         fell_back[i * 2 + side] = fallback[side] ? 1 : 0;

@@ -11,6 +11,7 @@ namespace hash {
 
 // 有序词头表 headwords.index：一本释义词典按折叠键（text_processor::headword_fold）排好序
 // 的键表 + 付録（特殊键）表。两类词典同一种文件：
+//   折叠键是 index_fold（search_scopes.hpp）：带编号的键按去掉编号后的词头排。
 //   · 「简单词典」（MDX / StarDict / DSL，记录形态见 importer.cpp SimpleEntryAccumulator，
 //     不带读音）：每个不同的键一行，按键排；
 //   · 带读音的词典（Yomitan）：每个（表记, 读音）一行，按读音排；表记与读音折叠后不同时，
@@ -48,7 +49,7 @@ inline constexpr std::string_view kHeadwordIndexFile = "headwords.index";
 
 class headword_index {
  public:
-  static constexpr uint32_t kFormatVersion = 2;
+  static constexpr uint32_t kFormatVersion = 3;
   static constexpr uint32_t kBlockRows = 32;
   static constexpr size_t kHeaderBytes = 64;
   static constexpr size_t kBlockEntryBytes = 16;

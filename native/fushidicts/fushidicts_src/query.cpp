@@ -27,6 +27,7 @@
 
 #include "hash/dict_index.hpp"
 #include "hash/headword_index.hpp"
+#include "hash/search_scopes.hpp"
 #include "hash/hash.hpp"
 #include "hash/union_filter.hpp"
 #include "json/meta_record.hpp"
@@ -826,7 +827,7 @@ std::vector<TermResult> DictionaryQuery::query_raw(const std::string& expression
 std::vector<TermResult> DictionaryQuery::query_stripped(const std::string& text, const QueryScope& scope) const {
   std::vector<TermResult> out;
   if (strip_key_dicts_ == 0) return out;
-  const std::string fold = text_processor::headword_fold(text);
+  const std::string fold = hash::index_fold(text);
   if (fold.empty()) return out;
   TermMap term_map;
   std::vector<std::shared_ptr<const void>> pins;

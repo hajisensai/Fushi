@@ -186,7 +186,10 @@ class DictBrowseSearchBar extends StatelessWidget {
       child: Padding(
         key: const ValueKey<String>('dict_browse_search_bar'),
         padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
-        child: Row(
+        // 范围条跟在匹配方式后面；窄栏放不下时整条换到下一行，不截断。
+        child: Wrap(
+          spacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: <Widget>[
             FushiTextButton(
               key: const ValueKey<String>('dict_browse_match_button'),
@@ -199,19 +202,15 @@ class DictBrowseSearchBar extends StatelessWidget {
                 ],
               ),
             ),
-            const SizedBox(width: 4),
-            Expanded(
-              child: scopes.length < 2
-                  ? const SizedBox.shrink()
-                  : DictBrowseScrollingSegments<HeadwordScope>(
-                      key: const ValueKey<String>('dict_browse_scopes'),
-                      values: scopes,
-                      selected: controller.scope,
-                      labelOf: dictBrowseScopeLabel,
-                      keyOf: (HeadwordScope s) => 'dict_browse_scope_${s.name}',
-                      onSelected: controller.setScope,
-                    ),
-            ),
+            if (scopes.length > 1)
+              DictBrowseScrollingSegments<HeadwordScope>(
+                key: const ValueKey<String>('dict_browse_scopes'),
+                values: scopes,
+                selected: controller.scope,
+                labelOf: dictBrowseScopeLabel,
+                keyOf: (HeadwordScope s) => 'dict_browse_scope_${s.name}',
+                onSelected: controller.setScope,
+              ),
             if (keyboard)
               FushiIconButton(
                 key: const ValueKey<String>('dict_browse_hide_keyboard'),

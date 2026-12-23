@@ -102,4 +102,11 @@ class search_scopes {
   bool native_ = false;  // 有 kTitleKind 表
 };
 
+// headwords.index 里一个键的折叠形（排序、分组、按键定位都用它）。物書堂转换的 MDX 有的键带编号
+// （`／2／水／`、`<H>abandon</H> (1103)`），按去掉编号后的词头折叠，不然整本都挤在「0-9」或「H」
+// 一组里；其余的键就是 text_processor::headword_fold。
+std::string index_fold(std::string_view key, bool* fell_back = nullptr);
+// 以 [key] 开头的原始键，其 index_fold 不一定以 [key] 的折叠形开头。
+bool index_fold_drops_prefix(std::string_view key);
+
 }  // namespace hash

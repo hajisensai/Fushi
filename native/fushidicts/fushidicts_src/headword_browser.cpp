@@ -457,7 +457,8 @@ std::shared_ptr<const HeadwordBrowser::HiddenSet> HeadwordBrowser::Loaded::build
     const std::string_view trimmed = trim_incomplete_utf8_tail(p);
     const std::string bound =
         trimmed.empty() ? std::string() : drop_last_codepoint(text_processor::headword_fold(trimmed, &fell_back));
-    const bool whole = trimmed.empty() || fell_back || bound.empty();
+    // 带编号写法的键按去掉编号的词头排，前缀界不住它们。
+    const bool whole = trimmed.empty() || fell_back || bound.empty() || hash::index_fold_drops_prefix(p);
     headword_index::cursor c = t.seek(whole ? 0 : t.lower_bound(bound));
     headword_index::row r;
     while (c.next(r)) {
@@ -897,7 +898,7 @@ std::optional<uint32_t> HeadwordBrowser::locate(const std::string& dict, std::st
   const std::shared_ptr<const Loaded> l = load(dict);
   if (!l || key.empty()) return std::nullopt;
   const headword_index& t = l->table;
-  const std::string folded = text_processor::headword_fold(reading.empty() ? key : reading);
+  const std::string folded = hash::index_fold(reading.empty() ? key : reading);
   headword_index::cursor c = t.seek(t.lower_bound(folded));
   headword_index::row r;
   while (c.next(r) && r.fold == folded) {

@@ -1041,6 +1041,8 @@ void test_search_scopes(const std::string& out_dir) {
        {"X:1:File:a", "<b>page</b>"},
        {"XYZ:7:Contents", "<b>contents</b>"},
        {"chart", "@@@LINK=XYZ:7:Contents"},
+       {"／2／水／", "<b>water</b>"},
+       {"<H>quay</H> (1103)", "<b>quay</b>"},
        {"XYZ3.J: Contents", "@@@LINK=XYZ:7:Contents"},
        {":appendix-A", "@@@LINK=X:1:File:a"},
        {"X:1:File:a.html", "@@@LINK=X:1:File:a"},
@@ -1116,7 +1118,17 @@ void test_search_scopes(const std::string& out_dir) {
     const auto chart = browser.locate(r.title, "chart", {}, {});
     expect(records("chart") == std::vector<std::string>({"<b>contents</b>"}) && chart.has_value(),
            "a word that leads to an internal page still opens");
-    expect(rows == 6, "only the entries are listed: not aliases, not an appendix page's internal id");
+    for (const char* key : {"／2／水／", "<H>quay</H> (1103)"}) {
+      expect(browser.locate(r.title, key, {}, {}).has_value(), "a numbered key is located by its raw form");
+    }
+    const std::vector<std::string> numbered = {"／2／"};
+    uint32_t visible = 0;
+    for (const auto& section : browser.sections(r.title, numbered)) visible += section.count;
+    expect(visible == rows - 1, "a prefix still hides numbered keys");
+    for (const auto& section : browser.sections(r.title)) {
+      expect(section.bucket != "0-9" && section.bucket != "h", "numbered keys are grouped by their headword");
+    }
+    expect(rows == 8, "only the entries are listed: not aliases, not an appendix page's internal id");
   }
 
   const std::string yomi = import_yomitan(

@@ -369,6 +369,17 @@ std::string search_scopes::title_of(std::string_view key) const {
   return strip_numbering(key);
 }
 
+std::string index_fold(std::string_view key, bool* fell_back) {
+  if (key.starts_with("／") || key.starts_with("<H>")) {
+    if (const std::string title = strip_numbering(key); !title.empty()) {
+      return text_processor::headword_fold(title, fell_back);
+    }
+  }
+  return text_processor::headword_fold(key, fell_back);
+}
+
+bool index_fold_drops_prefix(std::string_view key) { return key.starts_with("／") || key.starts_with('<'); }
+
 bool search_scopes::read(scope_kind kind, uint32_t row, scope_source::row& out) const {
   const table* t = find(kind);
   const uint8_t* p = nullptr;
