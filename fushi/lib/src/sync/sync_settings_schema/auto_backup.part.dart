@@ -1061,87 +1061,103 @@ class _AutoBackupStatusRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final AppModel app = settingsContext.appModel;
     return AnimatedBuilder(
-      animation: Listenable.merge(<Listenable>[app, app.autoBackup.status]),
-      builder: (BuildContext context, Widget? _) {
-        final AutoBackupStatus status = app.autoBackup.status.value;
-        final AutoBackupSettings settings = app.autoBackup.settings;
-        final bool busy = app.backupExportActive;
-        final DateTime now = DateTime.now();
-        final bool failed = status.lastRunFailed;
-        final bool overdue = isAutoBackupOverdue(
-          settings: settings,
-          now: now,
-          lastSatisfied: status.lastSatisfied,
-        );
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            AdaptiveSettingsRow(
-              title: t.auto_backup_now,
-              subtitle: autoBackupStatusLine(
-                status: status,
-                keptCount: app.autoBackup.scheduledPoints(settings).length,
-                now: now,
-              ),
-              icon: FushiIcons.backup,
-              showIcon: true,
-              subtitleMaxLines: 2,
-              onTap: busy ? null : () => unawaited(_backUpNow(app)),
-              trailing: _BackupBusySwitcher(
-                busy: busy,
-                child: busy
-                    ? ValueListenableBuilder<double?>(
-                        valueListenable: app.backupExportProgress,
-                        builder:
-                            (
-                              BuildContext context,
-                              double? progress,
-                              Widget? _,
-                            ) => SizedBox.square(
-                              dimension: 20,
-                              child: adaptiveIndicator(
-                                context: context,
-                                strokeWidth: 2,
-                                value: progress,
-                              ),
-                            ),
-                      )
-                    : FushiPressScale(
-                        child: FushiFilledButton.tonalIcon(
-                          key: const ValueKey<String>('auto-backup-now'),
-                          onPressed: () => unawaited(_backUpNow(app)),
-                          icon: const FushiIcon(FushiIcons.backup, size: 18),
-                          label: Text(t.auto_backup_now),
+      animation: app,
+      builder: (BuildContext context, Widget? _) =>
+          ValueListenableBuilder<AutoBackupStatus>(
+            valueListenable: app.autoBackup.status,
+            builder:
+                (BuildContext context, AutoBackupStatus status, Widget? _) {
+                  final AutoBackupSettings settings = app.autoBackup.settings;
+                  final bool busy = app.backupExportActive;
+                  final DateTime now = DateTime.now();
+                  final bool failed = status.lastRunFailed;
+                  final bool overdue = isAutoBackupOverdue(
+                    settings: settings,
+                    now: now,
+                    lastSatisfied: status.lastSatisfied,
+                  );
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      AdaptiveSettingsRow(
+                        title: t.auto_backup_now,
+                        subtitle: autoBackupStatusLine(
+                          status: status,
+                          keptCount: app.autoBackup
+                              .scheduledPoints(settings)
+                              .length,
+                          now: now,
+                        ),
+                        icon: FushiIcons.backup,
+                        showIcon: true,
+                        subtitleMaxLines: 2,
+                        onTap: busy ? null : () => unawaited(_backUpNow(app)),
+                        trailing: _BackupBusySwitcher(
+                          busy: busy,
+                          child: busy
+                              ? ValueListenableBuilder<double?>(
+                                  valueListenable: app.backupExportProgress,
+                                  builder:
+                                      (
+                                        BuildContext context,
+                                        double? progress,
+                                        Widget? _,
+                                      ) => SizedBox.square(
+                                        dimension: 20,
+                                        child: adaptiveIndicator(
+                                          context: context,
+                                          strokeWidth: 2,
+                                          value: progress,
+                                        ),
+                                      ),
+                                )
+                              : FushiPressScale(
+                                  child: FushiFilledButton.tonalIcon(
+                                    key: const ValueKey<String>(
+                                      'auto-backup-now',
+                                    ),
+                                    onPressed: () => unawaited(_backUpNow(app)),
+                                    icon: const FushiIcon(
+                                      FushiIcons.backup,
+                                      size: 18,
+                                    ),
+                                    label: Text(t.auto_backup_now),
+                                  ),
+                                ),
                         ),
                       ),
-              ),
-            ),
-            if (failed || overdue)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                child: FushiInlineNotice(
-                  key: const ValueKey<String>('auto-backup-warning'),
-                  severity: FushiNoticeSeverity.warning,
-                  message: failed
-                      ? t.auto_backup_failed_notice(
-                          reason: autoBackupErrorText(status.lastError),
-                        )
-                      : t.auto_backup_overdue_warning,
-                ),
-              ),
-            if (!failed && status.missingData.contains(BackupCategory.srs.name))
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                child: FushiInlineNotice(
-                  key: const ValueKey<String>('auto-backup-srs-missing'),
-                  severity: FushiNoticeSeverity.info,
-                  message: t.auto_backup_status_srs_missing,
-                ),
-              ),
-          ],
-        );
-      },
+                      if (failed || overdue)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                          child: FushiInlineNotice(
+                            key: const ValueKey<String>('auto-backup-warning'),
+                            severity: FushiNoticeSeverity.warning,
+                            message: failed
+                                ? t.auto_backup_failed_notice(
+                                    reason: autoBackupErrorText(
+                                      status.lastError,
+                                    ),
+                                  )
+                                : t.auto_backup_overdue_warning,
+                          ),
+                        ),
+                      if (!failed &&
+                          status.missingData.contains(BackupCategory.srs.name))
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                          child: FushiInlineNotice(
+                            key: const ValueKey<String>(
+                              'auto-backup-srs-missing',
+                            ),
+                            severity: FushiNoticeSeverity.info,
+                            message: t.auto_backup_status_srs_missing,
+                          ),
+                        ),
+                    ],
+                  );
+                },
+          ),
     );
   }
 }

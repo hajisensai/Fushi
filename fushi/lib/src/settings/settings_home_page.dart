@@ -58,7 +58,7 @@ class SettingsHomePage extends BasePage {
 class _SettingsHomePageState extends BasePageState<SettingsHomePage>
     with SettingsContextHost<SettingsHomePage> {
   @override
-  AppModelScope get appModelScope => AppModelScope.handleOnly;
+  AppModelScope get appModelScope => AppModelScope.anyPref;
 
   // 默认选中 schema 首个可见分类（当前为「外观与交互」），与宽屏导航列表的
   // 视觉首项一致：不再硬编码某个 id——分类顺序的唯一真相源是 buildSettingsSchema
@@ -166,6 +166,7 @@ class _SettingsHomePageState extends BasePageState<SettingsHomePage>
 
   @override
   Widget build(BuildContext context) {
+    watchAppModelScope();
     final SettingsContext settingsContext = createSettingsContext(ref: ref);
     final List<SettingsDestination> destinations =
         buildSettingsSchema(settingsContext)

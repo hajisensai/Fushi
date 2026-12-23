@@ -13,10 +13,14 @@
 /// 多项状态时用 `AppModelScope.select`（`pages/base_page.dart`），全局广播是它的触发源。
 library;
 
+import 'dart:async';
+
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/app_state_read_audit.dart';
 import 'package:fushi/src/models/prefs_core_access.dart';
 
 /// 本进程的偏好缓存。偏好只在 `AppModel` 初始化完成后读：没装载就读抛（与
@@ -41,6 +45,40 @@ final ProviderFamily<String?, String> prefRawProvider =
 @throwsUntilLoaded
 ProviderListenable<T> prefProvider<T>(PrefKey<T> key) =>
     prefRawProvider(key.name).select(key.decode);
+
+/// 偏好缓存，[keys] 认下的键里任何一个的**生效值**变了就通知依赖方。写口经不经
+/// `PreferencesRepository`、发不发广播都一样（媒体源的偏好、刻意不广播的高频设置）。
+AuditedServiceProvider<PrefsCore> prefChangesProvider(
+  bool Function(String key) keys,
+) => AuditedServiceProvider<PrefsCore>((Ref<PrefsCore> ref) {
+  final PrefsCore core = ref.watch(prefsCoreProvider);
+  bool disposed = false;
+  void notify() {
+    if (!disposed) ref.notifyListeners();
+  }
+
+  void onChanged(Set<String> changed) {
+    if (!changed.any(keys)) return;
+    // 读取期迁移（旧显示名键就地改写）会在 build 里写偏好：那时不能标脏，隔一个微任务。
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      scheduleMicrotask(notify);
+    } else {
+      notify();
+    }
+  }
+
+  core.addChangeListener(onChanged);
+  ref.onDispose(() {
+    disposed = true;
+    core.removeChangeListener(onChanged);
+  });
+  return core;
+}, carries: keys);
+
+/// 任何偏好变了就通知。只给画面就是偏好本身的页面（设置）。
+final AuditedServiceProvider<PrefsCore> anyPrefChangeProvider =
+    prefChangesProvider(DeclaredReads.anyPref);
 
 /// 来源为某个 [PrefsSnapshotCause] 的「偏好快照替换」在本进程发生过几次。
 ///

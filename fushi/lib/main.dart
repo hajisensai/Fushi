@@ -39,6 +39,7 @@ import 'package:window_manager/window_manager.dart';
 import 'package:hotkey_manager/hotkey_manager.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/app_state_read_audit.dart';
 import 'package:fushi/src/prefs/pref_providers.dart';
 import 'package:fushi/src/startup/root_app_view.dart';
 import 'package:fushi/src/prefs/app_pref_keys.dart'
@@ -463,6 +464,8 @@ void main([List<String> args = const <String>[]]) {
       /// starting the application. 用本类而非裸 WidgetsFlutterBinding：内存采样的要帧归因
       /// （`req= fcb= fvis=`，BUG-4075）只能在 binding 的要帧入口上记。
       final binding = FushiWidgetsFlutterBinding.ensureInitialized();
+      // 只在 debug 下生效：build 里读了没订阅的状态就报错。
+      AppStateReadAudit.install();
       // BUG-4072 方案 C：无界面拉起（Android audio_service 的 MediaBrowserService 被媒体
       // 续播 / 媒体键 / 车机绑、iOS 后台拉起）的引擎停在精简入口，界面接上来（第一个
       // resumed / inactive）之前不往下跑：不 runApp、不读写会话标记、不判闪退 / 不提示 /

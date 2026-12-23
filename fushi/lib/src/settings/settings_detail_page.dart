@@ -54,7 +54,7 @@ class SettingsDetailPage extends BasePage {
 class _SettingsDetailPageState extends BasePageState<SettingsDetailPage>
     with SettingsContextHost<SettingsDetailPage> {
   @override
-  AppModelScope get appModelScope => AppModelScope.handleOnly;
+  AppModelScope get appModelScope => AppModelScope.anyPref;
 
   // 错误 / 调试日志、游戏内查词准入（hook 异步上报）、推荐包下载阶段（BUG-2097）
   // 这些不经 settingsContext.refresh 的外部事件源，由读它们的分组自己订阅
@@ -84,6 +84,7 @@ class _SettingsDetailPageState extends BasePageState<SettingsDetailPage>
 
   @override
   Widget build(BuildContext context) {
+    watchAppModelScope();
     final SettingsContext settingsContext = createSettingsContext(ref: ref);
     final SettingsDestination destination = _freshDestination(settingsContext);
     if (!destination.isVisible(settingsContext)) {

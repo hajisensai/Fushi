@@ -389,6 +389,9 @@ final AppModelScope _shelfScope = AppModelScope.select(
     model.moduleVisibility,
     prefs.showRemoteEntries,
     prefs.getPref(kLibraryGridColumnsPrefKey),
+    prefs.shelfSortModeName,
+    prefs.libraryManualOrder('book'),
+    prefs.libraryManualOrder('manga'),
   ),
 );
 
@@ -542,11 +545,31 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// 排序交互重设计层次 A：当前排序方式（偏好 `shelf_sort_mode` 持久化，默认
   /// 最近阅读=历史序，现状零变化）。旧 `ShelfEntries.sortOrder` 手动权重已废弃；
   /// 「手动」的顺序存在偏好 `library_manual_order::book` / `::manga`。
+  ///
+  /// 两项都现读偏好、不在页面里另存一份：书架与漫画库是两个同时活着的页面、共用
+  /// 排序方式，另存的话在一边改了、或切了配置，另一边停在旧排序。
+  ShelfSortMode get _sortMode =>
+      ShelfSortMode.fromName(appModel.prefsRepo.shelfSortModeName);
   Future<void>? _shelfMapsFuture;
-  ShelfSortMode _sortMode = ShelfSortMode.recent;
 
   /// 「手动」排序的名次表（单元 tieKey → 下标），见 [compareShelfSortKeys]。
-  Map<String, int> _manualRanks = <String, int>{};
+  Map<String, int> get _manualRanks {
+    final String encoded = appModel.prefsRepo.libraryManualOrder(
+      _manualOrderLibrary,
+    );
+    if (encoded != _manualRanksMemo.encoded) {
+      _manualRanksMemo = (
+        encoded: encoded,
+        ranks: decodeShelfManualOrder(encoded),
+      );
+    }
+    return _manualRanksMemo.ranks;
+  }
+
+  ({String encoded, Map<String, int> ranks}) _manualRanksMemo = (
+    encoded: '',
+    ranks: const <String, int>{},
+  );
 
   /// 排序模式（条目菜单「排序」进入，[LibraryReorderHost]）：主网格换成拖排网格，
   /// 触屏按住即拖，底部「完成」退出。
@@ -809,8 +832,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   void _adoptManualSort() {
     if (_sortMode == ShelfSortMode.manual) return;
     _setManualOrder(_sortedUnitKeys);
-    setState(() => _sortMode = ShelfSortMode.manual);
-    unawaited(appModel.prefsRepo.setShelfSortModeName(_sortMode.name));
+    _writeSortMode(ShelfSortMode.manual);
   }
 
   /// 桌面常态网格的直拖重排（[LibraryDragReorderScope]）：任何排序下都可拖，拖一次
@@ -823,10 +845,11 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   void _endReorder() => setState(() => _reordering = false);
 
   void _setManualOrder(List<String> order) {
-    final String encoded = encodeShelfManualOrder(order);
-    _manualRanks = decodeShelfManualOrder(encoded);
     unawaited(
-      appModel.prefsRepo.setLibraryManualOrder(_manualOrderLibrary, encoded),
+      appModel.prefsRepo.setLibraryManualOrder(
+        _manualOrderLibrary,
+        encodeShelfManualOrder(order),
+      ),
     );
   }
 
@@ -1218,6 +1241,8 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
       if (mounted) _rebuild(() => _completedBookKeys = keys);
       _bumpMemberInfoRevision();
     });
+    // 卡片标题按书键现查显示名。
+    ref.watch(displayTitleEditsProvider);
     final AsyncValue<List<MediaItem>> books = ref.watch(
       fushiBooksProvider(JapaneseLanguage.instance),
     );
@@ -1850,12 +1875,8 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   }
 
   /// 一次性预取书架排序/分组所需映射：合集字典、折叠归属、组内 sortIndex、
-  /// epub 导入时间，外加偏好里的排序方式。
+  /// epub 导入时间。
   Future<void> _loadShelfMaps() async {
-    _sortMode = ShelfSortMode.fromName(appModel.prefsRepo.shelfSortModeName);
-    _manualRanks = decodeShelfManualOrder(
-      appModel.prefsRepo.libraryManualOrder(_manualOrderLibrary),
-    );
     // 书架 / 漫画库：本地分卷按系列自动收进合集（「志乃と恋」1–4 卷叠成一张卡）。
     // 每次导入 / 合集变化都会重载到这里，所以这一处覆盖全部导入入口；归组幂等，
     // 已在合集里的卷与用户删过 / 移出过的不动。
@@ -2062,8 +2083,13 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// 用户切换排序方式：立即重排 + 偏好持久化（跨启动记住）。
   void _setSortMode(ShelfSortMode mode) {
     if (mode == _sortMode) return;
-    setState(() => _sortMode = mode);
+    _writeSortMode(mode);
+  }
+
+  void _writeSortMode(ShelfSortMode mode) {
+    // 写入调用返回时偏好缓存已是新值，下面的重建直接画新排序。
     unawaited(appModel.prefsRepo.setShelfSortModeName(mode.name));
+    setState(() {});
   }
 
   String _sortModeLabel(ShelfSortMode mode) => switch (mode) {

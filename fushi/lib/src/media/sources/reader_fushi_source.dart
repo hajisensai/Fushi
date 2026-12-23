@@ -68,6 +68,9 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_engine/media/media_pref_keys.dart' as pref_keys;
 import 'package:fushi/src/media/sources/book_media_identifier.dart';
 import 'package:fushi/src/lookup/hover_lookup_modifier.dart';
+import 'package:fushi/src/models/app_state_read_audit.dart'
+    show AuditedServiceProvider;
+import 'package:fushi/src/prefs/pref_providers.dart' show prefChangesProvider;
 import 'package:fushi/src/reader/reader_view_mode.dart';
 export 'package:fushi_engine/media/media_pref_keys.dart'
     show kReaderSourcePersistedKey;
@@ -85,6 +88,11 @@ StaleSignal _displayTitleEdits(FushiDatabase db) => (void Function() onStale) {
   prefs.addChangeListener(onKeys);
   return () => prefs.removeChangeListener(onKeys);
 };
+
+/// 「自定义显示名」改动的订阅口：画面上直接按书键现查显示名（`displayTitleForBook` 一类）、
+/// 又不经 [fushiBooksProvider] 换新书单的页面 watch 它。
+final AuditedServiceProvider<PrefsCore> displayTitleEditsProvider =
+    prefChangesProvider((String key) => key.contains(kOverrideTitleKeyMarker));
 
 /// 书架书单。失效源：
 /// - 书行（BUG-793：任意导入 / 删除路径；改名、换封面、就地恢复正文同理）：先比书架投影

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/video/video_online_services_preferences.dart';
+import 'package:fushi/src/models/app_state_read_audit.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -69,7 +70,10 @@ class _VideoOnlineServicesBannerState extends State<VideoOnlineServicesBanner>
 
   @override
   Widget build(BuildContext context) {
-    _shown = shouldShowVideoOnlineServicesReminder(widget.preferences);
+    _shown = readWithoutSubscribing(
+      '自己听偏好：_preferencesChanged 重算同一个判据，变了就重建',
+      () => shouldShowVideoOnlineServicesReminder(widget.preferences),
+    );
     if (!_shown) {
       return const SizedBox.shrink();
     }

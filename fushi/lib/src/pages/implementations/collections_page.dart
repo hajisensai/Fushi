@@ -1702,6 +1702,8 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
 
   @override
   Widget build(BuildContext context) {
+    // 收藏句的书名按书键现查显示名。
+    ref.watch(displayTitleEditsProvider);
     return FushiPageScaffold(
       masthead: true,
       title: t.collections,

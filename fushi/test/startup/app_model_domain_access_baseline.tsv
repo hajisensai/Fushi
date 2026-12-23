@@ -227,7 +227,7 @@ lib/src/pages/implementations/reader_fushi/lyrics.part.dart	9
 lib/src/pages/implementations/reader_fushi/mining.part.dart	1
 lib/src/pages/implementations/reader_fushi/tts.part.dart	4
 lib/src/pages/implementations/reader_fushi/webview.part.dart	3
-lib/src/pages/implementations/reader_fushi_history_page.dart	19
+lib/src/pages/implementations/reader_fushi_history_page.dart	18
 lib/src/pages/implementations/reader_fushi_page.dart	24
 lib/src/pages/implementations/reader_history/books.part.dart	8
 lib/src/pages/implementations/reader_history/remote.part.dart	4

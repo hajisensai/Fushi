@@ -34,6 +34,7 @@ import 'package:fushi/src/updates/whats_new.dart';
 import 'package:fushi/src/utils/misc/build_version.dart'
     show resolveCurrentAppVersion;
 import 'package:fushi/src/updates/app_update_check.dart';
+import 'package:fushi/src/models/app_state_read_audit.dart';
 import 'package:fushi/src/models/app_updates_host.dart';
 import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi/src/models/discovery_host.dart';
@@ -238,6 +239,8 @@ import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
 import 'package:fushi_engine/models/dictionary_directory.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/media_history_repository.dart';
+import 'package:fushi/src/models/prefs_core_access.dart'
+    show StateKeyListenable, kAppModelStateKeyPrefix;
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/media/manga/library/manga_tracking_progress.dart';
 import 'package:fushi/src/media/tracking/book_link_hints.dart';
@@ -480,7 +483,7 @@ final Map<String, Field> fieldsByKey = Map.unmodifiable(
 // LocalAudioDbEntry moved to local_audio_manager.dart, re-exported above.
 
 /// A global [Provider] for app-wide configuration and state management.
-final appProvider = ChangeNotifierProvider<AppModel>((ref) {
+final appProvider = AuditedAppProvider<AppModel>((ref) {
   return AppModel(ref.read(platformServicesProvider));
 });
 
@@ -527,11 +530,12 @@ final Provider<FushiDatabase> fushiDatabaseProvider = Provider<FushiDatabase>(
 /// 本代已装载的偏好仓库（没装载就读抛，与 `AppModel.prefsRepo` 同一判据）。按键粒度的
 /// 订阅用 `prefProvider(key)`；这里给要调仓库方法、读多项偏好的调用方。
 final Provider<PreferencesRepository> preferencesRepositoryProvider =
-    Provider<PreferencesRepository>(
+    AuditedServiceProvider<PreferencesRepository>(
       (Ref<PreferencesRepository> ref) => _followService(
         ref,
         ref.watch(appProvider.select((AppModel m) => m.prefsRepo)),
       ),
+      carries: DeclaredReads.anyPref,
     );
 
 /// 本代的互联网络检测服务（配对列表仓库 + 偏好仓库，随库会话换代）。打开检测页、弹
@@ -548,12 +552,13 @@ interconnectNetworkCheckServicesProvider =
     );
 
 /// 本代的主题（配色、界面缩放、自定义主题、纸张）。
-final Provider<ThemeNotifier> themeProvider = Provider<ThemeNotifier>(
-  (Ref<ThemeNotifier> ref) => _followService(
-    ref,
-    ref.watch(appProvider.select((AppModel m) => m.themeNotifier)),
-  ),
-);
+final Provider<ThemeNotifier> themeProvider =
+    AuditedServiceProvider<ThemeNotifier>(
+      (Ref<ThemeNotifier> ref) => _followService(
+        ref,
+        ref.watch(appProvider.select((AppModel m) => m.themeNotifier)),
+      ),
+    );
 
 /// 把台词文字套上 [FontTarget.gameLookup] 字体（[AppModel.applyGameTextFont]）。字体清单
 /// 重读（[AppModel.refreshAppFont]）时换一个新函数，依赖方随之重建。
@@ -569,7 +574,7 @@ final Provider<TextStyle? Function(TextStyle? base)> gameTextFontProvider =
 
 /// 本代的媒体 / 搜索历史仓库。
 final Provider<MediaHistoryRepository> mediaHistoryProvider =
-    Provider<MediaHistoryRepository>(
+    AuditedServiceProvider<MediaHistoryRepository>(
       (Ref<MediaHistoryRepository> ref) => _followService(
         ref,
         ref.watch(appProvider.select((AppModel m) => m.mediaHistoryRepo)),
@@ -578,7 +583,7 @@ final Provider<MediaHistoryRepository> mediaHistoryProvider =
 
 /// 本代的词典仓库（没有开着的库会话就读抛，与 `AppModel.dictRepo` 同一判据）。只在换代时变。
 final Provider<DictionaryRepository> dictionaryRepositoryProvider =
-    Provider<DictionaryRepository>(
+    AuditedServiceProvider<DictionaryRepository>(
       (Ref<DictionaryRepository> ref) =>
           ref.watch(appProvider.select((AppModel m) => m.dictRepo)),
     );
@@ -586,14 +591,14 @@ final Provider<DictionaryRepository> dictionaryRepositoryProvider =
 /// 进程级的查词服务（[DictionaryLookupService]）。实例不换代（依赖现取），只随 [appProvider]
 /// 换模型时变。
 final Provider<DictionaryLookupService> dictionaryLookupProvider =
-    Provider<DictionaryLookupService>(
+    AuditedServiceProvider<DictionaryLookupService>(
       (Ref<DictionaryLookupService> ref) =>
           ref.watch(appProvider.select((AppModel m) => m.dictionaryLookup)),
     );
 
 /// 进程级的词典维护服务（[DictionaryMaintenanceService]）。
 final Provider<DictionaryMaintenanceService> dictionaryMaintenanceProvider =
-    Provider<DictionaryMaintenanceService>(
+    AuditedServiceProvider<DictionaryMaintenanceService>(
       (Ref<DictionaryMaintenanceService> ref) => ref.watch(
         appProvider.select((AppModel m) => m.dictionaryMaintenance),
       ),
@@ -601,15 +606,16 @@ final Provider<DictionaryMaintenanceService> dictionaryMaintenanceProvider =
 
 /// 进程级的更新提醒域（[AppUpdatesHost]）。更新中心投递服务随库会话换代，经
 /// [AppUpdatesHost.feed] 现取。
-final Provider<AppUpdatesHost> appUpdatesProvider = Provider<AppUpdatesHost>(
-  (Ref<AppUpdatesHost> ref) =>
-      ref.watch(appProvider.select((AppModel m) => m.appUpdates)),
-);
+final Provider<AppUpdatesHost> appUpdatesProvider =
+    AuditedServiceProvider<AppUpdatesHost>(
+      (Ref<AppUpdatesHost> ref) =>
+          ref.watch(appProvider.select((AppModel m) => m.appUpdates)),
+    );
 
 /// 进程级的下载中心（[DownloadCenterHost]）：下载根、下载流水线运行时、内置引擎。依赖方跟着
 /// 它的通知重建（下载根换了、运行时起来 / 重建了、下载中心启动完成）。
 final Provider<DownloadCenterHost> downloadCenterProvider =
-    Provider<DownloadCenterHost>(
+    AuditedServiceProvider<DownloadCenterHost>(
       (Ref<DownloadCenterHost> ref) => _followService(
         ref,
         ref.watch(appProvider.select((AppModel m) => m.downloadCenter)),
@@ -618,17 +624,18 @@ final Provider<DownloadCenterHost> downloadCenterProvider =
 
 /// 进程级的发现域（[DiscoveryHost]）：发现源注册表、BT 站、停用清单、发现下载队列。依赖方
 /// 跟着它的通知重建（源注册表重建了、BT 站 / 停用清单改了）。
-final Provider<DiscoveryHost> discoveryHostProvider = Provider<DiscoveryHost>(
-  (Ref<DiscoveryHost> ref) => _followService(
-    ref,
-    ref.watch(appProvider.select((AppModel m) => m.discoveryHost)),
-  ),
-);
+final Provider<DiscoveryHost> discoveryHostProvider =
+    AuditedServiceProvider<DiscoveryHost>(
+      (Ref<DiscoveryHost> ref) => _followService(
+        ref,
+        ref.watch(appProvider.select((AppModel m) => m.discoveryHost)),
+      ),
+    );
 
 /// 进程级的浏览器扩展域（[BrowserExtensionHost]）：Fushi API server、扩展端点核心、扩展
 /// 弹窗外观。它的可观察状态各有 [ValueNotifier]，本 provider 不跟随通知重建。
 final Provider<BrowserExtensionHost> browserExtensionHostProvider =
-    Provider<BrowserExtensionHost>(
+    AuditedServiceProvider<BrowserExtensionHost>(
       (Ref<BrowserExtensionHost> ref) =>
           ref.watch(appProvider.select((AppModel m) => m.browserExtensionHost)),
     );
@@ -636,7 +643,7 @@ final Provider<BrowserExtensionHost> browserExtensionHostProvider =
 /// 进程级的在线源域（[OnlineSourcesHost]）：Mihon / LNReader 扩展宿主、在线漫画书架服务、扩展
 /// 后台更新检查。原实现从不广播，本 provider 只在换模型时变。
 final Provider<OnlineSourcesHost> onlineSourcesHostProvider =
-    Provider<OnlineSourcesHost>(
+    AuditedServiceProvider<OnlineSourcesHost>(
       (Ref<OnlineSourcesHost> ref) =>
           ref.watch(appProvider.select((AppModel m) => m.onlineSourcesHost)),
     );
@@ -644,7 +651,7 @@ final Provider<OnlineSourcesHost> onlineSourcesHostProvider =
 /// 进程级的有声书会话域（[AudiobookSessionHost]）：常驻有声书会话、后台听书、悬浮字幕开关。依赖方
 /// 跟着它的通知重建（后台听书起停、悬浮字幕开关翻转）。
 final Provider<AudiobookSessionHost> audiobookHostProvider =
-    Provider<AudiobookSessionHost>(
+    AuditedServiceProvider<AudiobookSessionHost>(
       (Ref<AudiobookSessionHost> ref) => _followService(
         ref,
         ref.watch(appProvider.select((AppModel m) => m.audiobookHost)),
@@ -653,7 +660,7 @@ final Provider<AudiobookSessionHost> audiobookHostProvider =
 
 /// 进程级的音乐域（[MusicHost]）：音乐会话、插件、歌词、音效 / 输出偏好。依赖方跟着它的通知重建
 /// （续播模式、单曲音质覆盖改了）。
-final Provider<MusicHost> musicHostProvider = Provider<MusicHost>(
+final Provider<MusicHost> musicHostProvider = AuditedServiceProvider<MusicHost>(
   (Ref<MusicHost> ref) => _followService(
     ref,
     ref.watch(appProvider.select((AppModel m) => m.musicHost)),
@@ -664,7 +671,7 @@ final Provider<MusicHost> musicHostProvider = Provider<MusicHost>(
 /// `AppModel.prefsRepo` 同一判据）；登记本身存在偏好里，要跟登记变化重建的界面同时订阅
 /// [preferencesRepositoryProvider]。
 final Provider<LocalAudioManager> localAudioProvider =
-    Provider<LocalAudioManager>(
+    AuditedServiceProvider<LocalAudioManager>(
       (Ref<LocalAudioManager> ref) =>
           ref.watch(appProvider.select((AppModel m) => m.localAudioManager)),
     );
@@ -672,7 +679,7 @@ final Provider<LocalAudioManager> localAudioProvider =
 /// 弹窗 / 悬浮词典入口（`:popup` 进程热复用对账、弹窗写回偏好重读、「在弹窗里查」、弹窗外观
 /// 与词典 CSS 输入）。进程级。
 final Provider<PopupDictionaryEntry> popupDictionaryEntryProvider =
-    Provider<PopupDictionaryEntry>(
+    AuditedServiceProvider<PopupDictionaryEntry>(
       (Ref<PopupDictionaryEntry> ref) =>
           ref.watch(appProvider.select((AppModel m) => m.popupDictionary)),
     );
@@ -680,16 +687,17 @@ final Provider<PopupDictionaryEntry> popupDictionaryEntryProvider =
 /// 进程级的互联域（[SyncHostAssembly]）：LAN 互联服务端装配、远程查词 / 挖词 / 历史、互联「保存到」、
 /// 游戏串流制卡、同步冲突 / 删除确认弹窗与同步后刷新、浏览器扩展按配置视图处理请求。依赖方跟着它的
 /// 通知重建（同步落库后的刷新、删除传播应用完、对端删了本地音频库）。
-final Provider<SyncHostAssembly> syncHostProvider = Provider<SyncHostAssembly>(
-  (Ref<SyncHostAssembly> ref) => _followService(
-    ref,
-    ref.watch(appProvider.select((AppModel m) => m.syncHost)),
-  ),
-);
+final Provider<SyncHostAssembly> syncHostProvider =
+    AuditedServiceProvider<SyncHostAssembly>(
+      (Ref<SyncHostAssembly> ref) => _followService(
+        ref,
+        ref.watch(appProvider.select((AppModel m) => m.syncHost)),
+      ),
+    );
 
 /// 进程级的音频控制（播放流、音频 handler）。
 final Provider<AudioController> audioControllerProvider =
-    Provider<AudioController>(
+    AuditedServiceProvider<AudioController>(
       (Ref<AudioController> ref) =>
           ref.watch(appProvider.select((AppModel m) => m.audioCtrl)),
     );
@@ -900,12 +908,25 @@ class AppModel
         SyncHostContext,
         RestorePointActionsHost,
         MiningDestinationHost,
-        ManualSyncPreflightHost {
+        ManualSyncPreflightHost,
+        StateKeyListenable {
   /// Platform-specific service implementations, injected at construction.
   @override
   final PlatformServices platformServices;
 
   AppModel(this.platformServices);
+
+  /// 转发偏好、主题与自己每一处状态的变化。
+  @override
+  bool listensTo(String key) => true;
+
+  /// 不在偏好表里、变了由本模型广播的状态，读口都经这里：画面读到却没订会报错
+  /// （`app_state_read_audit.dart`）。启动阶段的状态（初始化、开库失败）不经这里：页面只在
+  /// 初始化完成后存在，它们换掉的是整个根界面。
+  T _observed<T>(String name, T value) {
+    assert(AppStateReadAudit.reportRead('$kAppModelStateKeyPrefix$name'));
+    return value;
+  }
 
   /// Test-only seam: wires the preferences + local-audio sub-managers directly,
   /// bypassing the heavy [initialise] platform-channel path, so unit tests can
@@ -2679,25 +2700,28 @@ class AppModel
   /// loading 分支（近黑底 + 转圈，搬大库数秒~数分钟被误判死机）。该标志让根 widget 在
   /// loading 分支**之前**改显一个带「正在迁移数据，请勿关闭」文案 + 进度条的迁移遮罩。
   bool _dataRootMigrationActive = false;
-  bool get dataRootMigrationActive => _dataRootMigrationActive;
+  bool get dataRootMigrationActive =>
+      _observed('dataRootMigrationActive', _dataRootMigrationActive);
 
   /// 迁移进度（跨盘复制时 (已复制文件数, 总文件数)）。同盘 rename 瞬时完成不产生进度，
   /// 此时保持 null → UI 显示不确定进度条。
   ({int copied, int total})? _dataRootMigrationProgress;
   ({int copied, int total})? get dataRootMigrationProgress =>
-      _dataRootMigrationProgress;
+      _observed('dataRootMigrationProgress', _dataRootMigrationProgress);
 
   /// TODO-1182：迁移失败原因文案。非 null 时根 widget 在迁移遮罩上改显「失败」态
   /// （原因 + 建议 + 重启按钮），而不是像旧实现那样立刻重启导致用户永远看不到失败。
   /// closeResources 已在搬移前关闭 DB（`_isInitialised=false`），本进程无法原地恢复，
   /// 故失败态不撤遮罩（撤了会落到裸 loading）；由用户在失败视图点「重启」回到干净旧根。
   String? _dataRootMigrationFailure;
-  String? get dataRootMigrationFailure => _dataRootMigrationFailure;
+  String? get dataRootMigrationFailure =>
+      _observed('dataRootMigrationFailure', _dataRootMigrationFailure);
 
   /// 失败态原因下面的建议（null = 不显示）。只有对这次失败真有用时才给：迁移已成功只是
   /// 重启失败、Android 固定目标、撞名这几种，通用的「换个空文件夹」建议是错的。
   String? _dataRootMigrationFailureHint;
-  String? get dataRootMigrationFailureHint => _dataRootMigrationFailureHint;
+  String? get dataRootMigrationFailureHint =>
+      _observed('dataRootMigrationFailureHint', _dataRootMigrationFailureHint);
 
   /// 迁移 / 恢复正写着数据的那一段在 [UninterruptibleTaskRegistry] 里的登记；停在结果或
   /// 失败页上就撤掉，那时退出不损失什么。
@@ -2753,8 +2777,10 @@ class AppModel
   /// 迁移的做法：进入导入态时把根 widget 切到明确的「正在导入备份，请勿关闭」遮罩，
   /// 完成后切到「导入完成 → 立即重启」确认视图，由用户点按（或后续可加倒计时）再退出。
   BackupImportPhase? _backupImportPhase;
-  BackupImportPhase? get backupImportPhase => _backupImportPhase;
-  bool get backupImportActive => _backupImportPhase != null;
+  BackupImportPhase? get backupImportPhase =>
+      _observed('backupImportPhase', _backupImportPhase);
+  bool get backupImportActive =>
+      _observed('backupImportActive', _backupImportPhase != null);
 
   /// BUG-2106：备份导入遮罩是否要**独占 app 根**（换根、卸载整棵子树含 Navigator）。
   ///
@@ -2773,7 +2799,8 @@ class AppModel
 
   /// 导入完成/失败后展示在确认视图里的文案（成功提示或失败原因）。
   String? _backupImportMessage;
-  String? get backupImportMessage => _backupImportMessage;
+  String? get backupImportMessage =>
+      _observed('backupImportMessage', _backupImportMessage);
 
   /// TODO-1183：备份导入的确定进度（0..1）。用 [ValueNotifier] 让**只有进度条**随每
   /// 4MB 落盘重建，而非每个 chunk 都 [notifyListeners] 触发整棵根 widget 重绘。
@@ -2798,7 +2825,8 @@ class AppModel
   /// 只放自己的那把。
   final BackupActivityGate _backupActivity = BackupActivityGate();
   @override
-  bool get backupExportActive => _backupActivity.exportActive;
+  bool get backupExportActive =>
+      _observed('backupExportActive', _backupActivity.exportActive);
 
   /// 打包阶段的确定进度（0..1）；null = 尚未进入打包。准备阶段（VACUUM INTO、按
   /// 分类裁剪行、枚举待打包文件）没有可分的量，UI 此时走不确定动画。与导入侧同理用
@@ -3316,7 +3344,8 @@ class AppModel
   /// engine by [refreshAppFont] from the [FontTarget.videoSubtitle] target
   /// (TODO-864), independent of the app-wide UI font.
   String? _subtitleFontFamily;
-  String? get subtitleFontFamily => _subtitleFontFamily;
+  String? get subtitleFontFamily =>
+      _observed('subtitleFontFamily', _subtitleFontFamily);
 
   /// [FontTarget.gameLookup] 在 **Flutter 侧**解析出的字体链（texthooker 页面等
   /// 游戏文本面用），由 [refreshAppFont] 注册进引擎。
@@ -3327,7 +3356,8 @@ class AppModel
   List<String> _gameLookupFontFamilies = const <String>[];
 
   /// 游戏文本字体链；空 = 用户没设，调用方退回主题默认（appUi 链）。
-  List<String> get gameLookupFontFamilies => _gameLookupFontFamilies;
+  List<String> get gameLookupFontFamilies =>
+      _observed('gameLookupFontFamilies', _gameLookupFontFamilies);
 
   /// 把游戏文本字体链套到 [base] 上（texthooker 台词等）。
   ///
@@ -3349,14 +3379,18 @@ class AppModel
   /// 复习卡片字体列表的不可变拷贝。
   List<Map<String, dynamic>> get srsCardFonts =>
       List<Map<String, dynamic>>.unmodifiable(<Map<String, dynamic>>[
-        for (final Map<String, dynamic> row in _srsCardFonts)
+        for (final Map<String, dynamic> row in _observed(
+          'srsCardFonts',
+          _srsCardFonts,
+        ))
           Map<String, dynamic>.unmodifiable(row),
       ]);
 
   /// [FontTarget.srsCard] 整链解析并注册进引擎后的 family 名（供原生渲染）。
   List<String> _srsCardFontFamilies = const <String>[];
-  List<String> get srsCardFontFamilies =>
-      List<String>.unmodifiable(_srsCardFontFamilies);
+  List<String> get srsCardFontFamilies => List<String>.unmodifiable(
+    _observed('srsCardFontFamilies', _srsCardFontFamilies),
+  );
 
   /// Loads **all** enabled entries of the `appUiFonts` target as the app-wide UI
   /// font chain (registering each file with the Flutter engine via
@@ -5389,7 +5423,10 @@ class AppModel
   /// Defaults to system locale if supported, otherwise en-US.
   @override
   Locale get appLocale {
-    String? saved = prefsRepo.prefOrNull<String>('app_locale');
+    final String? saved = readWithoutSubscribing(
+      '切界面语言会重挂整棵树（见 setAppLocale），每个页面都从头建',
+      () => prefsRepo.prefOrNull<String>('app_locale'),
+    );
     if (saved != null && saved.isNotEmpty && locales.containsKey(saved)) {
       return locales[saved]!;
     }
@@ -7606,7 +7643,7 @@ class AppModel
   /// 「本版新内容」（首页卡片 / 顶栏入口 / 新内容页）的状态。要知道本机跑的版本
   /// 才能判，所以在主进程 [initialise] 读完 [packageInfo] 后才建；之前（以及没走
   /// 初始化的测试夹具）是 null——不知道版本就不提示。
-  WhatsNewController? get whatsNew => _whatsNew;
+  WhatsNewController? get whatsNew => _observed('whatsNew', _whatsNew);
   WhatsNewController? _whatsNew;
   Future<void> setUpdateCustomProxy(String value) async {
     await prefsRepo.setUpdateCustomProxy(value);

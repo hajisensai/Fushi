@@ -293,6 +293,7 @@ void main() {
         ),
       ),
       '默认内容语言': () => prefs.setDefaultContentLanguage('en'),
+      '每日起点': () => prefs.setStatDayResetHour(prefs.statDayResetHour + 1),
       '服务器继续': () => prefs.setAudiobookshelfShowInHome(true),
       '切换配置': replaceSnapshot,
     });
@@ -334,6 +335,8 @@ void main() {
         5,
       ),
       '功能模块': () => appModel.setModuleEnabled(ModuleId.ai, false),
+      '排序方式': () => prefs.setShelfSortModeName('title'),
+      '手动顺序': () => prefs.setLibraryManualOrder('book', '["x"]'),
       '切换配置': replaceSnapshot,
     });
     await unmount(tester);

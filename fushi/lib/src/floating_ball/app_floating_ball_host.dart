@@ -23,6 +23,7 @@ import 'package:fushi_anki/fushi_anki_core.dart' show MiningRequestOverrides;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/models/app_state_read_audit.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/floating_ball/camera_ocr_photo.dart';
 import 'package:fushi/src/floating_ball/desktop_system_ball_assets.dart';
@@ -2099,12 +2100,14 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
         (AppModel m) => m.moduleVisibility.isEnabled(ModuleId.ai),
       ),
     );
-    _syncSystemBallAppearance(
-      Theme.of(context).colorScheme,
-      eink: isEinkTheme(context) || einkMode,
-      animate: !einkMode && fushiMotionEnabled(context),
-    );
-    _attachPrefs(prefs);
+    readWithoutSubscribing('系统球的偏好由 _onPrefsChanged 跟着推给原生侧，这里只补主题变化与首次接线', () {
+      _syncSystemBallAppearance(
+        Theme.of(context).colorScheme,
+        eink: isEinkTheme(context) || einkMode,
+        animate: !einkMode && fushiMotionEnabled(context),
+      );
+      _attachPrefs(prefs);
+    });
     _flushExternalLookup();
     _flushOpenLookupPage(appModel);
     _flushCameraOcr();

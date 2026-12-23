@@ -18,6 +18,7 @@ import 'package:fushi/src/media/kavita/kavita_book_service.dart';
 import 'package:fushi/src/media/kavita/kavita_connect_probe.dart';
 import 'package:fushi/src/media/kavita/kavita_server_config.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/app_state_read_audit.dart';
 import 'package:fushi/src/pages/implementations/settings_server_expandable_row.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/pages/implementations/source_toggle_section.dart';
@@ -121,8 +122,10 @@ class _KavitaServerSettingsSectionState
     if (!_loaded) {
       _loaded = true;
       _drafts = <KavitaDraft>[
-        for (final KavitaServerConfig config
-            in appModel.prefsRepo.kavitaServers)
+        for (final KavitaServerConfig config in readWithoutSubscribing(
+          '载入编辑草稿：跟着偏好重建会冲掉正在输入的内容',
+          () => appModel.prefsRepo.kavitaServers,
+        ))
           KavitaDraft.fromConfig(config),
       ];
       unawaited(_countCachedBooks(appModel));

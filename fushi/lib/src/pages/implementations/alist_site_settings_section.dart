@@ -17,6 +17,7 @@ import 'package:fushi/src/media/discovery/alist_site_config.dart';
 import 'package:fushi/src/media/discovery/discovery_labels.dart';
 import 'package:fushi/src/media/discovery/discovery_server_probes.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/app_state_read_audit.dart';
 import 'package:fushi/src/pages/implementations/source_toggle_section.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -65,8 +66,10 @@ class _AListSiteSettingsSectionState
     if (!_loaded) {
       _loaded = true;
       _drafts = <_AListDraft>[
-        for (final AListSiteConfig config
-            in appModel.prefsRepo.discoveryAListSites)
+        for (final AListSiteConfig config in readWithoutSubscribing(
+          '载入编辑草稿：跟着偏好重建会冲掉正在输入的内容',
+          () => appModel.prefsRepo.discoveryAListSites,
+        ))
           _AListDraft.fromConfig(config),
       ];
     }

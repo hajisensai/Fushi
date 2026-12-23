@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fushi/src/engine_bindings.dart';
 import 'package:fushi/src/models/app_model.dart'
     show debugLibraryEnrichmentWorkerEnabled, debugManagedFileKeeperEnabled;
+import 'package:fushi/src/models/app_state_read_audit.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/mining/gal_hook_session_controller.dart';
 import 'package:fushi_platform/fushi_channels.dart'
@@ -83,6 +84,8 @@ import 'helpers/fake_video_specs_probe.dart';
 /// 15. Clears the process-wide SRS operation ledger before every test, so a
 ///    kernel round trip parked in a finished test's FakeAsync zone is not
 ///    counted as in flight forever. See [installPerTestSrsOpLedger].
+/// 16. Turns on the undeclared-read audit: a page or component whose `build` reads
+///    app state it did not subscribe to fails the test. See [AppStateReadAudit].
 Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   // 引擎（fushi_engine）的日志 / 数据根 / ffmpeg 平台后端装配点：与 main() 同一份，
   // 让测试里的引擎代码拿到与从前逐字节一致的行为（AppPaths 路径、ErrorLogService）。
@@ -107,6 +110,7 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   installPerTestSrsOpLedger();
   installEmptyStorageRoots();
   installReaderEngineAssetsFromDisk();
+  AppStateReadAudit.install();
   await testMain();
 }
 

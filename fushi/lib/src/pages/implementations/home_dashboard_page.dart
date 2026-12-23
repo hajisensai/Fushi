@@ -777,6 +777,8 @@ final AppModelScope _homeDashboardScope = AppModelScope.select((
     swipeGoals: prefs.homeTodaySwipeGoals,
     todayLayout: prefs.homeTodayLayout,
     textUnit: prefs.readingGoalTextUnit,
+    // 「今日」从几点开始、一周从星期几开始：目标进度的窗口按它算。
+    calendar: prefs.statCalendar,
     // 限定语言的目标把没标语言的作品算进默认内容语言（[studyGoalScopeFor]）。
     contentLanguage: prefs.defaultContentLanguage,
     serverContinue: serverContinueGates(
@@ -1894,6 +1896,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final AppModel appModel = this.appModel;
+    // 「继续」与收藏格按书键现查显示名。
+    ref.watch(displayTitleEditsProvider);
     // 上锁（未解锁）的书 / 视频 / 游戏不进首页任何卡片（[MediaVisibility]，唯一的
     // 上锁过滤入口）；「继续」的 FAB 续读也只从可见条目里挑。
     final MediaVisibility lockVisibility = MediaVisibility.of(context);

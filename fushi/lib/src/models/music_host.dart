@@ -13,6 +13,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/models/app_state_read_audit.dart';
 import 'package:fushi/src/sync/interconnect_role.dart'
     show kInterconnectClientApplicability, loadSyncApplicabilityInputs;
 import 'package:fushi/src/storage/app_storage_areas.dart';
@@ -195,7 +196,10 @@ class MusicHost extends ChangeNotifier
   /// 进程级音乐会话（音乐模块，docs/specs/2026-10-23-music-module-design.md §7）：独立
   /// libmpv 实例（首次播放才建）、队列 / 无缝 / ReplayGain 编排，与有声书互斥持有
   /// 媒体会话。
-  late final MusicSession musicSession = _createMusicSession();
+  late final MusicSession musicSession = readWithoutSubscribing(
+    '首次取用时建会话：会话自己听它读的偏好',
+    _createMusicSession,
+  );
 
   MusicLyricsLive? _musicLyricsLive;
 

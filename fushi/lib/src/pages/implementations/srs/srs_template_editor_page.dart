@@ -1014,7 +1014,9 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage>
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final bool native = srsTemplateIsNative(_front.text);
     final AnkiRenderedCard? shown = _shown;
-    final String language = ref.read(appProvider).defaultContentLanguage;
+    final String language = ref.watch(
+      appProvider.select((AppModel m) => m.defaultContentLanguage),
+    );
     final List<String>? reasons = !native || shown == null
         ? null
         : srsForcedNativeHtmlCard(
@@ -1135,7 +1137,9 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage>
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final AnkiRenderedCard? card = _preview.card;
     final AnkiRenderedCard? shown = _shown;
-    final String language = ref.read(appProvider).defaultContentLanguage;
+    final String language = ref.watch(
+      appProvider.select((AppModel m) => m.defaultContentLanguage),
+    );
     final SrsNoteView? sample = _sample;
     final String sampleLabel = sample == null
         ? t.srs_note_types_preview_placeholder

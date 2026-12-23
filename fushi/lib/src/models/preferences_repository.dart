@@ -359,7 +359,8 @@ class PreferencesRepository extends ChangeNotifier
         AiSettingsSource,
         GalgameSourceCredentials,
         AiSavedPromptStore,
-        AiSrsFieldActionStore {
+        AiSrsFieldActionStore,
+        StateKeyListenable {
   PreferencesRepository(this._db)
     : _readOnly = false,
       _core = appPrefsCore(_db) {
@@ -450,6 +451,9 @@ class PreferencesRepository extends ChangeNotifier
   /// 偏好缓存本身：按键订阅（[PrefsCore.addKeyListener]）、类型化读写、快照替换事件、
   /// [PrefMirror] 登记都在它上面。
   PrefsCore get core => _core;
+
+  @override
+  bool listensTo(String key) => !key.startsWith(kAppModelStateKeyPrefix);
 
   /// 类型化读（[PrefKey] 自带类型、默认值与编解码）。
   T get<T>(PrefKey<T> key) => _core.get(key);
@@ -1040,8 +1044,10 @@ class PreferencesRepository extends ChangeNotifier
   String libraryManualOrder(String library) =>
       prefOf<String>('$kLibraryManualOrderPrefKeyPrefix$library', '');
 
-  Future<void> setLibraryManualOrder(String library, String encoded) =>
-      setPref('$kLibraryManualOrderPrefKeyPrefix$library', encoded);
+  Future<void> setLibraryManualOrder(String library, String encoded) async {
+    await setPref('$kLibraryManualOrderPrefKeyPrefix$library', encoded);
+    notifyListeners();
+  }
 
   /// 书架搜索栏「阅读状态」筛选的 [ShelfReadStatus] `.name`（unread/reading/
   /// finished）；空串 = 全部。跨重启保留（与游戏库页游玩状态筛选同一决定）。
