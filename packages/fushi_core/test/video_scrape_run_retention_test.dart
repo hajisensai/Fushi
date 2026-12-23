@@ -31,7 +31,8 @@ final class _StatementLog extends QueryInterceptor {
   }
 }
 
-/// 视频刮削运行记录的保留上限：每个来源只留最近 50 条全部成功的自动巡检，其余一律不删。
+/// 视频刮削运行记录的保留上限：每个来源的自动巡检，全部成功的与失败的各留最近 50 条，
+/// 其余一律不删。
 void main() {
   const int kept = 50;
   late FushiDatabase db;
@@ -115,39 +116,69 @@ void main() {
     );
   });
 
-  test('失败 / 待确认 / 中断 / 取消 / 正在跑 / 手动发起的都不删，回看窗口原样', () async {
+  test('待确认 / 没有失败项的中断与取消 / 正在跑 / 手动发起的都不删', () async {
     final List<int> protected = <int>[
       for (int i = 0; i < 60; i++) ...<int>[
-        await run(sourceA, failed: 1),
         await run(sourceA, pending: 1),
-        await run(sourceA, status: 'failed'),
+        await run(sourceA, failed: 1, pending: 1),
         await run(sourceA, status: 'interrupted'),
         await run(sourceA, status: 'cancelled'),
-        await run(sourceA, scope: 'work'),
-        await run(sourceA, scope: 'source'),
+        await run(sourceA, scope: 'work', failed: 1),
+        await run(sourceA, scope: 'source', failed: 1),
+        await run(sourceA, status: 'running', failed: 1),
       ],
-      await run(sourceA, status: 'running'),
     ];
     for (int i = 0; i < 60; i++) {
       await run(sourceA);
     }
-    Future<List<int>> unresolved() async => <int>[
-      for (final VideoSourceScrapeRunRow r
-          in await db.getUnresolvedVideoSourceScrapeRuns(
-            sourceId: sourceA,
-            limit: 1000,
-          ))
-        r.id,
-    ];
-    final List<int> before = await unresolved();
 
     await finish(sourceA);
 
     expect(await ids(sourceId: sourceA), containsAll(protected));
     expect(await db.countVideoSourceScrapeRuns(), protected.length + kept);
-    expect(before, hasLength(120));
-    expect(await unresolved(), before);
     expect(await db.hasRunningVideoSourceScrapeRun(), isTrue);
+  });
+
+  test('失败的巡检每个来源也留最近 50 条，与成功的分开计数，回看窗口原样', () async {
+    final List<int> a = <int>[
+      for (int i = 0; i < 25; i++) ...<int>[
+        await run(sourceA, failed: 1),
+        await run(sourceA, status: 'failed'),
+        await run(sourceA, status: 'interrupted', failed: 1),
+        await run(sourceA, status: 'cancelled', failed: 1),
+      ],
+    ];
+    final List<int> b = <int>[
+      for (int i = 0; i < 53; i++) await run(sourceB, failed: 1),
+    ];
+    final List<int> none = <int>[
+      for (int i = 0; i < 51; i++) await run(null, failed: 1),
+    ];
+    final List<int> succeeded = <int>[
+      for (int i = 0; i < 60; i++) await run(sourceA),
+    ];
+    Future<List<int>> window(int? sourceId) async => <int>[
+      for (final VideoSourceScrapeRunRow r
+          in await db.getUnresolvedVideoSourceScrapeRuns(sourceId: sourceId))
+        r.id,
+    ];
+    final List<List<int>> before = <List<int>>[
+      for (final int? s in <int?>[sourceA, sourceB, null]) await window(s),
+    ];
+
+    final int finished = await finish(sourceA);
+
+    expect(await ids(sourceId: sourceA), <int>[
+      finished,
+      ...succeeded.reversed.take(kept - 1),
+      ...a.reversed.take(kept),
+    ], reason: '更新的成功巡检再多也不挤掉失败记录');
+    expect(await ids(sourceId: sourceB), b.reversed.take(kept));
+    expect((await ids()).where(none.contains), none.reversed.take(kept));
+    expect(before, everyElement(hasLength(20)));
+    expect(<List<int>>[
+      for (final int? s in <int?>[sourceA, sourceB, null]) await window(s),
+    ], before);
   });
 
   test('被裁运行名下的 sidecar 所有权记录保留，只断开 run_id', () async {
