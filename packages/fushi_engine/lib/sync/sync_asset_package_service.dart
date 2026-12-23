@@ -444,7 +444,7 @@ class SyncAssetPackageService {
   /// stable across devices, but the override lets the caller bind the package to
   /// the exact local book it resolved.
   ///
-  /// 整套切换（BUG-6282）：包先完整解到本书目录下一个全新的版本目录（[_StagedAudiobook]），
+  /// 整套切换（BUG-6374）：包先完整解到本书目录下一个全新的版本目录（[_StagedAudiobook]），
   /// 逐个文件核对就绪后，才在一个库事务里把行与 cue 一次换过去；在那之前任何一步失败
   /// （断流、坏包、磁盘满、转码失败、进程被杀），库与旧文件都原样不动，不会新旧混用。
   /// 旧文件在提交之后才回收。
@@ -1074,7 +1074,7 @@ class SyncAssetPackageService {
     }
   }
 
-  /// 新一版写库**之后**，把行不再指着的旧文件交给回收（BUG-6282）。
+  /// 新一版写库**之后**，把行不再指着的旧文件交给回收（BUG-6374）。
   ///
   /// [previous] 是写库前读出的旧行文件、[current] 是写库后行登记的全部文件（都是
   /// [_registeredBookFiles]）。处理两类，都**严格落在本书目录 [bookDir] 里**：

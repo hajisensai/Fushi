@@ -1,4 +1,4 @@
-// BUG-6282：两端都有的有声书该推、该拉还是不动——唯一判定处
+// BUG-6374：两端都有的有声书该推、该拉还是不动——唯一判定处
 // [decideRemoteAudiobookUpdate] 的真值表，以及对齐记录（带本机版本）的编解码。
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/remote_audiobook_revision.dart';

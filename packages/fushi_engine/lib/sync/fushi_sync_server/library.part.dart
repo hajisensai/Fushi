@@ -133,7 +133,7 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
           } catch (_) {
             // best-effort
           }
-          // 拒绝安装、原来那份没动（BUG-6282）：给推送方可判别的状态码，不当成导入失败。
+          // 拒绝安装、原来那份没动（BUG-6374）：给推送方可判别的状态码，不当成导入失败。
           return switch (e) {
             AudiobookInUseException() => shelf.Response(423, body: '$e'),
             AudiobookChangedException() => shelf.Response(412, body: '$e'),

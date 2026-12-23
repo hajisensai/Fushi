@@ -46,10 +46,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5611 条。点号进各自文件。
+> 共 5612 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6374](bugs/BUG-6374-audiobook-update-never-resynced.md) | ✅ | ✅ | Changed audiobook (added chapters, new subtitles) never reaches the interconnect peer |
 | [BUG-6369](bugs/BUG-6369-settings-jump-bar-lazy-loop.md) | ✅ | ✅ | 设置页分组跳转条与懒加载列表互相推，停着也无休止重排 |
 | [BUG-6368](bugs/BUG-6368-manga-audio-uncovered-ocr-blocks-unreported.md) | ✅ | ✅ | manga-audio-uncovered-ocr-blocks-unreported |
 | [BUG-6367](bugs/BUG-6367-manga-audio-silent-render-passes-done.md) | ✅ | ✅ | manga-audio-silent-render-passes-done |
@@ -70,7 +71,7 @@
 | [BUG-6352](bugs/BUG-6352-reader-content-language-not-effective.md) | ✅ | ✅ | reader-content-language-not-effective |
 | [BUG-6343](bugs/BUG-6343-home-collage-continue-block-in-widget-cell.md) | ✅ | ✅ | 首页「继续」在拼贴布局下错位、留白、条目重复 |
 | [BUG-6341](bugs/BUG-6341-remote-dictionary-empty-unreachable.md) | ✅ | ✅ | 查词服务器全部断连且本机无结果时误报未找到词条 |
-| [BUG-6340](bugs/BUG-6340-windows-long-path-recursive-listing.md) | 🚧 | 🚧 | windows-long-path-recursive-listing |
+| [BUG-6340](bugs/BUG-6340-windows-long-path-recursive-listing.md) | ✅ | ✅ | windows-long-path-recursive-listing |
 | [BUG-6339](bugs/BUG-6339-manga-audio-pages-shift-on-volume-update.md) | 🚧 | 🚧 | 漫画卷就地更新后有声漫画的演出稿与成品仍按旧页号对页 |
 | [BUG-6338](bugs/BUG-6338-video-archive-unattributed-root-android.md) | ✅ | ✅ | 没有来源归属的视频在安卓上原件已删也不采用同步来的归档标记 |
 | [BUG-6337](bugs/BUG-6337-video-archive-settle-sync-probe-under-lock.md) | ✅ | ✅ | 视频归档标记落地时在主 isolate、同步状态锁内同步探测原件，网络盘卡住就连界面和互联 host 一起冻结 |
@@ -79,7 +80,7 @@
 | [BUG-6334](bugs/BUG-6334-music-backup-filename-portability.md) | ✅ | ✅ | 含特殊文件名或链接的曲库做不了加密音乐备份，换系统恢复不出来 |
 | [BUG-6333](bugs/BUG-6333-cli-irreversible-delete-no-yes.md) | ✅ | ✅ | 命令行里部分不可恢复的删除不要求 --yes |
 | [BUG-6332](bugs/BUG-6332-srs-source-series-not-from-library.md) | ✅ | ✅ | 复习出处的系列只看卡上存的名字，旧卡与散开的视频仍按集分组 |
-| [BUG-6331](bugs/BUG-6331-ai-library-review-skips-truncated-segment.md) | 🚧 | 🚧 | AI 自动整理书库：回复没动手就被截断，这一段仍算做完 |
+| [BUG-6331](bugs/BUG-6331-ai-library-review-skips-truncated-segment.md) | ✅ | ✅ | AI 自动整理书库：回复没动手就被截断，这一段仍算做完 |
 | [BUG-6330](bugs/BUG-6330-browser-extension-update-published-before-disk.md) | ✅ | ✅ | 浏览器扩展自动更新在磁盘副本就绪前就公布新指纹并耗掉唯一一次重载 |
 | [BUG-6329](bugs/BUG-6329-manga-source-volume-changes-ignored.md) | ✅ | ✅ | 已入库的漫画卷在来源里加页 / 换图后重扫不更新 |
 | [BUG-6328](bugs/BUG-6328-manga-audio-uncovered-kind-ignores-language.md) | ✅ | ✅ | 英文等非中日韩漫画漏念的台词被当成杂讯 |
@@ -1511,7 +1512,7 @@
 | [BUG-4797](bugs/BUG-4797-feedback-files-share-video-ip-quota.md) | ✅ | ✅ | 样本文件与录屏共用每 IP 每天 200 MiB 额度，满额样本文件仍会被 429 挤掉 |
 | [BUG-4796](bugs/BUG-4796-disc-back-double-press-repeat-topmenu.md) | ✅ | ✅ | 原盘正片快速连按两次返回会重复发 topMenu，第二次失败会整盘退出 |
 | [BUG-4795](bugs/BUG-4795-disc-back-to-menu-transient-error-exits.md) | ✅ | ✅ | 原盘正片按返回回盘菜单时，任何暂时性错误都会让整个原盘会话退出 |
-| [BUG-4794](bugs/BUG-4794-subtitle-panel-favorites-filter-width-wasted.md) | 🚧 | 🚧 | 经典版式字幕列表收藏档的筛选分段被截到剩余宽度一半，收藏计数用不满的宽度空着 |
+| [BUG-4794](bugs/BUG-4794-subtitle-panel-favorites-filter-width-wasted.md) | ✅ | ✅ | 经典版式字幕列表收藏档的筛选分段被截到剩余宽度一半，收藏计数用不满的宽度空着 |
 | [BUG-4793](bugs/BUG-4793-server-admin-update-config-mutates-before-save.md) | ✅ | ✅ | 服务端 AdminContext.updateConfig 写盘前就换了内存配置：config.yaml 写失败时内存与文件分家，BUG-4763 的档位回滚也因此不触发 |
 | [BUG-4792](bugs/BUG-4792-cross-app-audio-consent-destroy-busy.md) | ✅ | ✅ | 跨应用语音授权页被系统以非 finishing 方式销毁后，start 永远挂着，之后每次开启都回 busy |
 | [BUG-4791](bugs/BUG-4791-cross-app-audio-provider-rpc-main-thread.md) | ✅ | ✅ | 应用外查词取跨应用语音快照时，跨进程 RPC 与约 2.9MB 写盘压在查词窗平台主线程上 |

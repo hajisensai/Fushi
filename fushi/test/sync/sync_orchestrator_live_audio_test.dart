@@ -198,7 +198,7 @@ SyncOrchestrator _audioOrchestrator({
   onLocalAudioImported: onLocalAudioImported,
 );
 
-/// 假的有声书会话：[playing] 里的书算「正装在播放器里」（BUG-6282）。
+/// 假的有声书会话：[playing] 里的书算「正装在播放器里」（BUG-6374）。
 class _FakePlayback implements SyncAudiobookPlayback {
   final Set<String> playing = <String>{};
   final List<String> released = <String>[];
@@ -214,7 +214,7 @@ class _FakePlayback implements SyncAudiobookPlayback {
   }
 }
 
-/// 只跑有声书文件这一种（BUG-6282 的多轮用例共用）。
+/// 只跑有声书文件这一种（BUG-6374 的多轮用例共用）。
 Future<SyncRunReport> _runAudiobookFiles(SyncOrchestrator orch) async {
   final SyncRunReport report = SyncRunReport();
   await orch.runKinds(report, const <SyncKindId>{SyncKindId.audiobookFiles});
@@ -1179,7 +1179,7 @@ void main() {
         1,
         reason: 'LocalAudioBook 有声书应被推送到 host',
       );
-      // 推完 host 那份就是本机这份：记录换成推送后 host 报的版本（BUG-6282 起记一对
+      // 推完 host 那份就是本机这份：记录换成推送后 host 报的版本（BUG-6374 起记一对
       // 版本，不再只是作废），书架不能把本机自己的推送报成「对端有更新」。
       final String? hostRevision = await _hostRevision(
         backend,
@@ -1201,9 +1201,9 @@ void main() {
       );
     });
 
-    // ── BUG-6282：两端都有的有声书按内容版本跟进 ──────────────────────────────
+    // ── BUG-6374：两端都有的有声书按内容版本跟进 ──────────────────────────────
 
-    test('BUG-6282 push：本机补了章节（多一个音频文件）→ 下一轮把新的一版推给 host，'
+    test('BUG-6374 push：本机补了章节（多一个音频文件）→ 下一轮把新的一版推给 host，'
         '再下一轮不动', () async {
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
@@ -1264,7 +1264,7 @@ void main() {
       expect(third.audiobooksImported, 0, reason: '不能把刚推上去的再拉回来');
     });
 
-    test('BUG-6282 pull：host 换了字幕、本机没改 → 下一轮拉回新的一版，再下一轮不动', () async {
+    test('BUG-6374 pull：host 换了字幕、本机没改 → 下一轮拉回新的一版，再下一轮不动', () async {
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
       await _insertLocalEpub(localDb, work, 'HostAudioBook');
@@ -1321,7 +1321,7 @@ void main() {
       expect(third.audiobooksExported, 0, reason: '不能把刚拉下来的再推回去');
     });
 
-    test('BUG-6282 conflict：两端都改过 → 都不动，报告里说明', () async {
+    test('BUG-6374 conflict：两端都改过 → 都不动，报告里说明', () async {
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
       await _insertLocalEpub(localDb, work, 'HostAudioBook');
@@ -1409,7 +1409,7 @@ void main() {
       expect(fifth.audiobooksExported + fifth.audiobooksImported, 0);
     });
 
-    test('BUG-6282 adopt：两端都有、从没记过对齐点 → 第一轮只记下不传输；'
+    test('BUG-6374 adopt：两端都有、从没记过对齐点 → 第一轮只记下不传输；'
         '之后本机改了 → 推', () async {
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
@@ -1462,7 +1462,7 @@ void main() {
       expect(second.audiobooksExported, 1, reason: '对齐之后只有本机改过 → 推');
     });
 
-    test('BUG-6282 早已分叉、本机多一章：两端都有、从没记过对齐点 → '
+    test('BUG-6374 早已分叉、本机多一章：两端都有、从没记过对齐点 → '
         '报冲突由用户选，不按章节多少自动判谁赢', () async {
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
@@ -1508,7 +1508,7 @@ void main() {
       expect(onHost!.audioPathsJson, hasLength(1), reason: 'host 那份原样');
     });
 
-    test('BUG-6282 早已分叉、谁也不是谁的扩充：报冲突不传输；'
+    test('BUG-6374 早已分叉、谁也不是谁的扩充：报冲突不传输；'
         '书架选「保留本机这份」→ 推', () async {
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
@@ -1606,7 +1606,7 @@ void main() {
         ),
     ]);
 
-    test('BUG-6282 重新匹配字幕（只改库里的 cue）：host 没变 → 推；host 又变 → 冲突', () async {
+    test('BUG-6374 重新匹配字幕（只改库里的 cue）：host 没变 → 推；host 又变 → 冲突', () async {
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
       await _insertLocalEpub(localDb, work, 'HostAudioBook');
@@ -1647,7 +1647,7 @@ void main() {
       );
     });
 
-    test('BUG-6282 文件被重新拷贝（路径 / 修改时刻变、内容没变）：不重传，之后照常跟进', () async {
+    test('BUG-6374 文件被重新拷贝（路径 / 修改时刻变、内容没变）：不重传，之后照常跟进', () async {
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
       await _insertLocalEpub(localDb, work, 'HostAudioBook');
@@ -1690,7 +1690,7 @@ void main() {
       expect(after.audiobooksImported, 1, reason: '重新记过对齐点，host 真改了就拉');
     });
 
-    test('BUG-6282 两端 cue 编码不同时不互传全书毫秒，对齐之后再同步', () async {
+    test('BUG-6374 两端 cue 编码不同时不互传全书毫秒，对齐之后再同步', () async {
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
       final Directory root = Directory(p.join(work.path, 'pos_root'))
@@ -1735,7 +1735,7 @@ void main() {
       expect(await hostPositionAfterSweep(), 11000, reason: '对齐之后照常同步');
     });
 
-    test('BUG-6282 正在播的书：host 改了也这一轮不拉，停了之后下一轮再拉', () async {
+    test('BUG-6374 正在播的书：host 改了也这一轮不拉，停了之后下一轮再拉', () async {
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
       await _insertLocalEpub(localDb, work, 'HostAudioBook');
@@ -1770,7 +1770,7 @@ void main() {
       expect(third.audiobooksImported, 1, reason: '不在播了：照常拉');
     });
 
-    test('BUG-6282 对端正在播的书：推送被对端拒收，它那份原样、不报错；停了之后下一轮再推', () async {
+    test('BUG-6374 对端正在播的书：推送被对端拒收，它那份原样、不报错；停了之后下一轮再推', () async {
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
       await _insertLocalEpub(localDb, work, 'HostAudioBook');
@@ -1841,7 +1841,7 @@ void main() {
       );
     });
 
-    test('BUG-6282 判定之后 host 又被别的设备改过：推送被拒，不盖掉那次改动', () async {
+    test('BUG-6374 判定之后 host 又被别的设备改过：推送被拒，不盖掉那次改动', () async {
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
       final Directory root = Directory(p.join(work.path, 'stale_root'))
@@ -1883,7 +1883,7 @@ void main() {
       expect(hostSrt.readAsStringSync(), contains('other device'));
     });
 
-    test('BUG-6282 轮流连两台 host：各记各的对齐点，跟甲同步不丢跟乙的', () async {
+    test('BUG-6374 轮流连两台 host：各记各的对齐点，跟甲同步不丢跟乙的', () async {
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
       await _insertLocalEpub(localDb, work, 'HostAudioBook');
@@ -1979,7 +1979,7 @@ void main() {
       );
     });
 
-    test('BUG-6282 推到这本书 URL 上的却是另一本字幕书：host 拒收（400），自己那份不动', () async {
+    test('BUG-6374 推到这本书 URL 上的却是另一本字幕书：host 拒收（400），自己那份不动', () async {
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
       final File srt = File(p.join(work.path, 'solo.srt'))
@@ -2012,7 +2012,7 @@ void main() {
       expect(await hostDb.getSrtBookByUid('solo-uid'), isNull);
     });
 
-    test('BUG-6282 推送应答带 host 导入后的内容版本，与清单同值', () async {
+    test('BUG-6374 推送应答带 host 导入后的内容版本，与清单同值', () async {
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
       final Directory root = Directory(p.join(work.path, 'reply_root'))

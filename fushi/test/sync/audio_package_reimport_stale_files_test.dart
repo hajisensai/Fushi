@@ -11,7 +11,7 @@ import 'package:path/path.dart' as p;
 import '../helpers/engine_storage_sandbox.dart';
 import '../helpers/managed_file_reclaim.dart';
 
-/// BUG-6282：本机已有的有声书再收到**新一版**包（互联 host 收到更新推送、client 重新
+/// BUG-6374：本机已有的有声书再收到**新一版**包（互联 host 收到更新推送、client 重新
 /// 下载 / 拉更新）时，[SyncAssetPackageService.importAudioDatabasePackage] 是原位解压，
 /// 上一版里新一版不再引用的文件（改名 / 删掉的章节音频、换了名字的字幕与它的 token
 /// sidecar、换掉的封面）以前永远留在本书目录里。写库后要把它们交给回收；本书目录之外的

@@ -237,7 +237,7 @@ Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-de
   differs, the shelf card shows "Update on peer" and the dialog offers "Download update
   from peer". A subtitles-only refetch does not touch the record, so the flag stays until
   the user downloads the full package.
-- The record is a pair (BUG-6282): the host's revision and this device's own revision
+- The record is a pair (BUG-6374): the host's revision and this device's own revision
   (`audiobookContentState` on local paths) at the moment the two copies matched. It is
   written after a full package download and after each package the sync sweep pushes. The
   host recomputes the revision on its own paths, so it returns it on the `PUT` reply
@@ -256,7 +256,7 @@ Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-de
   extension and byte size (`lossless` for AIFF / FLAC, which the receiver may convert), its
   cues, and the alignment, subtitle and token file sizes. No paths or mtimes, so two devices
   holding the same content compute the same value. It is used only where the revisions cannot
-  decide: with no aligned pair, with a pre-BUG-6282 record, and when both sides changed. Same
+  decide: with no aligned pair, with a pre-BUG-6374 record, and when both sides changed. Same
   fingerprint → record the pair. Different → conflict; the side with more chapters does not
   win automatically. No fingerprint to compare (old host) → nothing is done or recorded.
 - A conflict is stored in the same record (`conflictRevision`, the host revision at the

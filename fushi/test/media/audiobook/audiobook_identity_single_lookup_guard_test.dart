@@ -152,7 +152,7 @@ void main() {
       'packages/fushi_engine/lib/sync/local_library_host_service/audiobooks.part.dart':
           '互联 host 的内容版本按两表的行原样算（audiobookContentState）',
       'fushi/lib/src/sync/remote_audiobook_revision_store.dart':
-          '本机这份的内容版本 / 指纹按两表的行原样算，与 host 同一算法（BUG-6282）',
+          '本机这份的内容版本 / 指纹按两表的行原样算，与 host 同一算法（BUG-6374）',
       'fushi/lib/src/media/sources/reader_fushi_source.dart':
           '删书前快照 audiobooks 行登记的原件路径、判有没有原件（两表的行逐一看）',
     };
