@@ -46,13 +46,15 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5616 条。点号进各自文件。
+> 共 5618 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
 | [BUG-6376](bugs/BUG-6376-step-pipe-read-cancelled-on-thread-exit.md) | ✅ | ✅ | step-pipe-read-cancelled-on-thread-exit |
 | [BUG-6375](bugs/BUG-6375-managed-file-release-time-truncated-1ms-early.md) | 🚧 | 🚧 | managed-file-release-time-truncated-1ms-early |
 | [BUG-6374](bugs/BUG-6374-audiobook-update-never-resynced.md) | ✅ | ✅ | Changed audiobook (added chapters, new subtitles) never reaches the interconnect peer |
+| [BUG-6373](bugs/BUG-6373-data-root-move-back-to-default-refused.md) | ✅ | ✅ | 数据根搬到自定义位置后再也迁不回默认位置 |
+| [BUG-6372](bugs/BUG-6372-data-root-move-drags-platform-fixed.md) | ✅ | ✅ | 数据根搬走后浏览器扩展、扩展签名私钥、快捷方式图标等平台固定内容失效 |
 | [BUG-6371](bugs/BUG-6371-data-root-move-no-durable-journal.md) | 🚧 | 🚧 | 数据根同盘搬移到一半被强杀或断电：下次启动按旧根开出空库，看起来像全新安装，数据分散在两处 |
 | [BUG-6370](bugs/BUG-6370-video-lookup-user-takeover-resume.md) | ✅ | ✅ | 查词中途用户自己播放又暂停，收起查词仍被续播 |
 | [BUG-6369](bugs/BUG-6369-settings-jump-bar-lazy-loop.md) | ✅ | ✅ | 设置页分组跳转条与懒加载列表互相推，停着也无休止重排 |
