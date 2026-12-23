@@ -674,10 +674,13 @@ class LibraryCtlShelf {
         if (count != null) 'count': count,
       };
 
-  Future<List<Map<String, Object?>>> listTags() async => <Map<String, Object?>>[
-    for (final BookTagRow tag in await _db.getAllTags())
-      _tagJson(tag, count: await _db.countBooksForTag(tag.id)),
-  ];
+  Future<List<Map<String, Object?>>> listTags() async {
+    final Map<int, int> counts = await _db.countBooksPerTag();
+    return <Map<String, Object?>>[
+      for (final BookTagRow tag in await _db.getAllTags())
+        _tagJson(tag, count: counts[tag.id] ?? 0),
+    ];
+  }
 
   Future<BookTagRow> _requireTag(int id) async {
     for (final BookTagRow tag in await _db.getAllTags()) {

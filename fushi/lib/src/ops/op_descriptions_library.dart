@@ -470,7 +470,7 @@ OpUndo _collectionOrderUndo(
   newValue: newOrder,
 );
 
-/// 展示用的 countBooksForTag 刻意不统计合集，撤销删除必须覆盖全部宿主。
+/// 展示用的 countBooksPerTag 刻意不统计合集，撤销删除必须覆盖全部宿主。
 Future<bool> _tagUsed(FushiDatabase db, int id) async =>
     await (db.select(db.tagAssignments)
           ..where((t) => t.tagId.equals(id))
