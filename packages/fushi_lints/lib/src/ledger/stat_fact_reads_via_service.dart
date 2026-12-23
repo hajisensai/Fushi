@@ -299,7 +299,7 @@ abstract final class StatFactReads {
     Allowance(
       'packages/fushi_engine/lib/sync/aggregate_sync_service.dart',
       'getAllReadingHourlyLogs',
-      2,
+      1,
       _syncWire,
     ),
     Allowance(
