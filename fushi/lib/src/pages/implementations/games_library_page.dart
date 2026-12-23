@@ -35,7 +35,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/pages/implementations/collection_management_page.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/prefs/decoded_pref.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preference_keys.dart';
+import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/shortcuts/gamepad_forwarding_action.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
@@ -223,10 +226,13 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   /// 本页持有的**全量**游戏列表（渲染前经 [_view] 过滤排序）。
   late List<GalgameEntry> _games = _repo.games;
 
-  /// 搜索 / 排序 / 筛选视图状态（除搜索词外持久化）。
-  late GalgameLibraryView _view = GalgameLibraryView.decode(
-    _appModel.prefsRepo.galgameLibraryView,
-  );
+  /// 搜索 / 排序 / 筛选视图状态：搜索词是本页的，其余现读偏好（切配置当场跟上）。
+  GalgameLibraryView get _view => _viewPref
+      .of(_appModel.prefsRepo.galgameLibraryView)
+      .copyWith(search: _search);
+  final DecodedPref<GalgameLibraryView> _viewPref =
+      DecodedPref<GalgameLibraryView>(GalgameLibraryView.decode);
+  String _search = '';
 
   final TextEditingController _searchController = TextEditingController();
 
@@ -237,8 +243,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
         textController: _searchController,
         buttonFocusId: const FushiFocusId('games-library-search'),
         hintText: t.game_search,
-        onQueryChanged: (String value) =>
-            setState(() => _view = _view.copyWith(search: value)),
+        onQueryChanged: (String value) => setState(() => _search = value),
       );
 
   /// 页头「排序」按钮打开的菜单（常驻锚点见 [_buildSortMenuAnchor]）。
@@ -279,18 +284,24 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
 
   /// 网格 / 列表布局（偏好 `games_library_layout`）。页头切换钮
   /// （[GamesLibraryLayoutToggle]）写偏好，本页监听偏好仓储跟着换。
-  late bool _listLayout = _appModel.prefsRepo.gamesLibraryListLayout;
+  bool get _listLayout => _appModel.prefsRepo.gamesLibraryListLayout;
 
-  void _onPrefsChanged() {
-    final bool list = _appModel.prefsRepo.gamesLibraryListLayout;
-    if (!mounted || list == _listLayout) return;
-    setState(() => _listLayout = list);
+  /// 布局、视图（排序 / 筛选）与手动序换了值：build 里现读。
+  void _onViewPrefsChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void initState() {
     super.initState();
-    listenTo(_appModel.prefsRepo, _onPrefsChanged);
+    listenTo(
+      PrefKeysListenable(_appModel.prefsRepo.core, const <String>{
+        'games_library_layout',
+        'galgame_library_view',
+        '$kLibraryManualOrderPrefKeyPrefix$_manualOrderLibrary',
+      }),
+      _onViewPrefsChanged,
+    );
     // 仓储是 ChangeNotifier：监听它，游戏从任何入口落库（「导入」视图快速导入、
     // 详情页编辑等）本页都能自动刷新，不再依赖「写操作都发生在本页」的隐含假设。
     listenTo(_repo, _refresh);
@@ -497,9 +508,11 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
 
   /// 「手动」排序的名次表（单元 tieKey → 下标；合集 `c<id>`、游戏 id），存在偏好
   /// `library_manual_order::game`。
-  late Map<String, int> _manualRanks = decodeShelfManualOrder(
+  Map<String, int> get _manualRanks => _manualRanksPref.of(
     _appModel.prefsRepo.libraryManualOrder(_manualOrderLibrary),
   );
+  final DecodedPref<Map<String, int>> _manualRanksPref =
+      DecodedPref<Map<String, int>>(decodeShelfManualOrder);
 
   static const String _manualOrderLibrary = 'game';
 
@@ -539,10 +552,11 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   void _endReorder() => setState(() => _reordering = false);
 
   void _setManualOrder(List<String> order) {
-    final String encoded = encodeShelfManualOrder(order);
-    _manualRanks = decodeShelfManualOrder(encoded);
     unawaited(
-      _appModel.prefsRepo.setLibraryManualOrder(_manualOrderLibrary, encoded),
+      _appModel.prefsRepo.setLibraryManualOrder(
+        _manualOrderLibrary,
+        encodeShelfManualOrder(order),
+      ),
     );
   }
 
@@ -590,8 +604,8 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
 
   /// 改视图状态并持久化（搜索词不落库，见 [GalgameLibraryView]）。
   void _setView(GalgameLibraryView next) {
-    setState(() => _view = next);
     unawaited(_appModel.prefsRepo.setGalgameLibraryView(next.encode()));
+    setState(() => _search = next.search);
   }
 
   /// 当前要渲染的列表（筛选 + 搜索 + 排序，纯函数）。上锁（未解锁）的游戏先拿掉
@@ -1256,11 +1270,10 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
         controller: _searchController,
         hintText: t.game_search,
         // 搜索词只影响本次会话，不落库（见 GalgameLibraryView 注释）。
-        onChanged: (String value) =>
-            setState(() => _view = _view.copyWith(search: value)),
+        onChanged: (String value) => setState(() => _search = value),
         onClear: () {
           _searchController.clear();
-          setState(() => _view = _view.copyWith(search: ''));
+          setState(() => _search = '');
         },
       ),
       filters: <Widget>[

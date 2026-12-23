@@ -24,6 +24,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
 import 'package:fushi/src/utils/fushi_icons.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/memory_prefs.dart';
 import '../helpers/shell_layout.dart';
 
 /// 游戏库页工具条守卫（契约 §4.1）：搜索命中、排序切换、状态筛选三条真实用户路径。
@@ -316,5 +317,53 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('页面开着时切配置：排序 / 筛选 / 手动序换成新配置的，搜索词不动', (
+    WidgetTester tester,
+  ) async {
+    final AppModel appModel = await buildModel();
+    await pumpPage(tester, appModel);
+    await tester.enterText(find.byType(TextField), 'a');
+    await tester.pumpAndSettle();
+    expect(cardTitle('alpha'), findsOneWidget);
+    expect(cardTitle('贝塔物语'), findsOneWidget, reason: '原名 beta 也含 a');
+
+    Future<void> switchTo(GalgameLibraryView view, String order) async {
+      await switchProfilePrefs(
+        appModel.prefsRepo,
+        appModel.database,
+        <String, Object>{
+          'galgame_library_view': view.encode(),
+          'library_manual_order::game': order,
+        },
+      );
+      await tester.pumpAndSettle();
+    }
+
+    const GalgameLibraryView manual = GalgameLibraryView(
+      sortField: GalgameSortField.manual,
+    );
+    await switchTo(manual, 'g1\ng2');
+    expect(
+      tester.getTopLeft(cardTitle('alpha')).dx,
+      lessThan(tester.getTopLeft(cardTitle('贝塔物语')).dx),
+    );
+    await switchTo(manual, 'g2\ng1');
+    expect(
+      tester.getTopLeft(cardTitle('alpha')).dx,
+      greaterThan(tester.getTopLeft(cardTitle('贝塔物语')).dx),
+    );
+
+    await switchTo(
+      const GalgameLibraryView(status: GalgamePlayStatus.playing),
+      '',
+    );
+    expect(cardTitle('alpha'), findsOneWidget);
+    expect(cardTitle('贝塔物语'), findsNothing);
+
+    await tester.enterText(find.byType(TextField), 'beta');
+    await tester.pumpAndSettle();
+    expect(cardTitle('alpha'), findsNothing, reason: '搜索词仍与新筛选叠加');
   });
 }

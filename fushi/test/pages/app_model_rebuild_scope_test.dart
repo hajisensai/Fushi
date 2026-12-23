@@ -313,6 +313,9 @@ void main() {
         5,
       ),
       '功能模块': () => appModel.setModuleEnabled(ModuleId.services, false),
+      '排序方式': () => prefs.setVideoSortModeName('title'),
+      '手动顺序': () => prefs.setLibraryManualOrder('video', '["x"]'),
+      '系列归属筛选': () => prefs.setVideoAllSeriesFilterName('all'),
       '切换配置': replaceSnapshot,
     });
     await unmount(tester);
@@ -337,6 +340,7 @@ void main() {
       '功能模块': () => appModel.setModuleEnabled(ModuleId.ai, false),
       '排序方式': () => prefs.setShelfSortModeName('title'),
       '手动顺序': () => prefs.setLibraryManualOrder('book', '["x"]'),
+      '阅读状态筛选': () => prefs.setShelfReadStatusFilterName('reading'),
       '切换配置': replaceSnapshot,
     });
     await unmount(tester);

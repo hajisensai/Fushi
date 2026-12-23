@@ -1056,6 +1056,7 @@ class PreferencesRepository extends ChangeNotifier
 
   Future<void> setShelfReadStatusFilterName(String name) async {
     await setPref('shelf_read_status_filter', name);
+    notifyListeners();
   }
 
   /// 视频库排序方式 `.name`。默认 recent（最近观看，用户拍板；一键可切回导入时间）。

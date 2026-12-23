@@ -118,6 +118,7 @@ import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
 import 'package:fushi_core/fushi_core.dart';
 // 远程书架下载回写书行（EpubBooksCompanion）需要 drift 的 Value（fushi_core 未再导出它）。
 import 'package:drift/drift.dart' show Value;
+import 'package:fushi/src/prefs/decoded_pref.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/audiobook_session_host.dart'
     show
@@ -390,6 +391,7 @@ final AppModelScope _shelfScope = AppModelScope.select(
     prefs.showRemoteEntries,
     prefs.getPref(kLibraryGridColumnsPrefKey),
     prefs.shelfSortModeName,
+    prefs.shelfReadStatusFilterName,
     prefs.libraryManualOrder('book'),
     prefs.libraryManualOrder('manga'),
   ),
@@ -553,23 +555,11 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   Future<void>? _shelfMapsFuture;
 
   /// 「手动」排序的名次表（单元 tieKey → 下标），见 [compareShelfSortKeys]。
-  Map<String, int> get _manualRanks {
-    final String encoded = appModel.prefsRepo.libraryManualOrder(
-      _manualOrderLibrary,
-    );
-    if (encoded != _manualRanksMemo.encoded) {
-      _manualRanksMemo = (
-        encoded: encoded,
-        ranks: decodeShelfManualOrder(encoded),
-      );
-    }
-    return _manualRanksMemo.ranks;
-  }
-
-  ({String encoded, Map<String, int> ranks}) _manualRanksMemo = (
-    encoded: '',
-    ranks: const <String, int>{},
+  Map<String, int> get _manualRanks => _manualRanksPref.of(
+    appModel.prefsRepo.libraryManualOrder(_manualOrderLibrary),
   );
+  final DecodedPref<Map<String, int>> _manualRanksPref =
+      DecodedPref<Map<String, int>>(decodeShelfManualOrder);
 
   /// 排序模式（条目菜单「排序」进入，[LibraryReorderHost]）：主网格换成拖排网格，
   /// 触屏按住即拖，底部「完成」退出。
@@ -612,14 +602,15 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
 
   /// 搜索栏「阅读状态」下拉（null = 全部）。与搜索词不同，**持久化**到偏好
   /// `shelf_read_status_filter`：这是用户刻意选的视图（同排序方式、游戏库页游玩
-  /// 状态筛选），重启就丢等于每次打开都要重选（用户实报）。initState 读回。
-  ShelfReadStatus? _readStatusFilter;
+  /// 状态筛选），重启就丢等于每次打开都要重选（用户实报）。现读偏好，切配置当场跟上。
+  ShelfReadStatus? get _readStatusFilter => ShelfReadStatus.values
+      .asNameMap()[appModel.prefsRepo.shelfReadStatusFilterName];
 
   void _setReadStatusFilter(ShelfReadStatus? value) {
-    setState(() => _readStatusFilter = value);
     unawaited(
       appModel.prefsRepo.setShelfReadStatusFilterName(value?.name ?? ''),
     );
+    setState(() {});
   }
 
   /// 本地书（EPUB / 漫画 / SRT 有声书的配对 bookKey）的阅读状态，本页唯一的读完
@@ -1004,8 +995,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     // 「initState 完成前依赖 InheritedWidget」断言。
     listenTo(appModelNoUpdate.prefsRepo, _onPrefsChangedForRemoteGate);
     _hiddenRemoteBooksAtLastLoad = _hiddenRemoteBooksSignature();
-    _readStatusFilter = ShelfReadStatus.values
-        .asNameMap()[appModelNoUpdate.prefsRepo.shelfReadStatusFilterName];
   }
 
   /// prefsRepo 变更回调：只关心「显示远端条目」门控是否翻转（BUG-1182）。其余偏好

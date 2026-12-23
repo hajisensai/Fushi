@@ -159,6 +159,7 @@ import 'package:fushi/src/media/video/video_shader_downloader.dart';
 import 'package:fushi/src/media/video/video_shader_manager.dart';
 import 'package:fushi/src/media/video/video_shader_tier.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/prefs/decoded_pref.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/collections/library_organize_runner.dart';
 import 'package:fushi/src/models/module_registry.dart' show isAiModuleEnabled;
@@ -537,12 +538,15 @@ class HomeVideoPage extends BaseModuleTabPage {
   BaseModuleTabPageState<HomeVideoPage> createState() => _HomeVideoPageState();
 }
 
-/// 排序 / 筛选 / 手动序是页面自己的状态；远端条目的重取由偏好监听触发。
+/// 年份 / 看完状态这类不落库的筛选是页面自己的状态；远端条目的重取由偏好监听触发。
 final AppModelScope _homeVideoScope = AppModelScope.select(
   (AppModel model, PreferencesRepository prefs) => (
     model.moduleVisibility,
     prefs.showRemoteEntries,
     prefs.getPref(kLibraryGridColumnsPrefKey),
+    prefs.videoSortModeName,
+    prefs.libraryManualOrder('video'),
+    prefs.videoAllSeriesFilterName,
   ),
 );
 
@@ -889,10 +893,17 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 最近观看，用户拍板）。旧 `ShelfEntries.sortOrder` 手动权重已废弃不再读取；
   /// 「手动」的顺序存在偏好 `library_manual_order::video`（系列墙与「全部视频」
   /// 共用一份名次表：合集是 `c<id>`、视频是 bookUid）。
-  ShelfSortMode _sortMode = ShelfSortMode.recent;
+  /// 排序方式、手动序与系列归属筛选都现读偏好，不在页面里另存一份：另存的话切配置后
+  /// 停在旧值，要等下一次整库重载。
+  ShelfSortMode get _sortMode =>
+      ShelfSortMode.fromName(appModelNoUpdate.prefsRepo.videoSortModeName);
 
   /// 「手动」排序的名次表（单元 tieKey → 下标），见 [compareShelfSortKeys]。
-  Map<String, int> _manualRanks = <String, int>{};
+  Map<String, int> get _manualRanks => _manualRanksPref.of(
+    appModelNoUpdate.prefsRepo.libraryManualOrder(_manualOrderLibrary),
+  );
+  final DecodedPref<Map<String, int>> _manualRanksPref =
+      DecodedPref<Map<String, int>>(decodeShelfManualOrder);
 
   /// 排序模式（条目菜单「排序」进入，[LibraryReorderHost]）：系列墙 / 「全部视频」
   /// 网格换成拖排网格，触屏按住即拖，底部「完成」退出。
@@ -1013,7 +1024,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// `video_all_series_filter`）——合集成员已在系列页折成卡，平铺视图默认再铺一遍
   /// 只会把散片淹掉。与年份 / 看完状态「不持久化」的理由不冲突：那两个的默认是
   /// 「全部」，挂着上次的值会让人以为库空了；这一档本身就是常驻默认。
-  VideoSeriesFilter _seriesFilter = kDefaultVideoSeriesFilter;
+  VideoSeriesFilter get _seriesFilter => videoSeriesFilterFromName(
+    appModelNoUpdate.prefsRepo.videoAllSeriesFilterName,
+  );
 
   /// BUG-2835：「全部视频」的媒体类型 / 正片特典 / 来源筛选（本地即筛，与年份 /
   /// 看完状态同样不持久化）。来源 null = 不限。
@@ -1093,9 +1106,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   void initState() {
     super.initState();
     _continueShare = ref.read(videoContinueShareProvider);
-    _seriesFilter = videoSeriesFilterFromName(
-      appModelNoUpdate.prefsRepo.videoAllSeriesFilterName,
-    );
     // 以下外部订阅 / 监听一律经 StateResourceScope 登记：dispose 与「initState
     // 半途抛错」两条退场路径共用这份撤销清单（BUG-5604）。随 widget 换的几项
     // （didUpdateWidget 里换挂）同槽位重挂，撤销落在挂上时的那个对象上。
@@ -1977,14 +1987,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     final int requestSequence = ++_libraryMapsRequestSequence;
     final AppModel appModel = ref.read(appProvider);
     final FushiDatabase db = appModel.database;
-    final ShelfSortMode sortMode = ShelfSortMode.fromName(
-      appModel.prefsRepo.videoSortModeName,
-    );
-    final Map<String, int> manualRanks = _rehomeMaterializedSeriesRanks(
-      decodeShelfManualOrder(
-        appModel.prefsRepo.libraryManualOrder(_manualOrderLibrary),
-      ),
-    );
+    _rehomeMaterializedSeriesRanks();
     // 刮削展示日志游标先于全表查询取：下面读到的快照至少包含它之前的全部刮削
     // 写入，之后的由落地前的补齐覆盖（[_catchUpScrapeMaps]）。
     final VideoScrapeJournalCursor scrapeCursor = await db
@@ -2048,8 +2051,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     if (requestSequence < _libraryMapsAppliedSequence) return;
     setState(() {
       _libraryMapsAppliedSequence = requestSequence;
-      _sortMode = sortMode;
-      _manualRanks = manualRanks;
       _memberSortIndex = memberSortIndex;
       _collectionsById = <int, MediaCollectionRow>{
         for (final MediaCollectionRow c in collections) c.id: c,
@@ -2220,10 +2221,15 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 用户切换排序方式：立即重排 + 偏好持久化（跨启动记住）。
   void _setSortMode(ShelfSortMode mode) {
     if (mode == _sortMode) return;
-    setState(() => _sortMode = mode);
+    _writeSortMode(mode);
+  }
+
+  void _writeSortMode(ShelfSortMode mode) {
+    // 写入调用返回时偏好缓存已是新值，下面的重建直接画新排序。
     unawaited(
       ref.read(preferencesRepositoryProvider).setVideoSortModeName(mode.name),
     );
+    setState(() {});
   }
 
   /// 当前可用的远端视频来源（TODO-2119 / 反馈 k5Ey2AglAf：互联、Jellyfin 媒体服务器、
@@ -2712,12 +2718,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   void _adoptManualSort() {
     if (_sortMode == ShelfSortMode.manual) return;
     _setManualOrder(_sortedUnitKeys);
-    setState(() => _sortMode = ShelfSortMode.manual);
-    unawaited(
-      ref
-          .read(preferencesRepositoryProvider)
-          .setVideoSortModeName(_sortMode.name),
-    );
+    _writeSortMode(ShelfSortMode.manual);
   }
 
   /// 桌面常态网格能否直拖重排（[LibraryDragReorderScope]）：与合集详情页
@@ -2734,12 +2735,13 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   void _endReorder() => setState(() => _reordering = false);
 
   void _setManualOrder(List<String> order) {
-    final String encoded = encodeShelfManualOrder(order);
-    _manualRanks = decodeShelfManualOrder(encoded);
     unawaited(
       ref
           .read(preferencesRepositoryProvider)
-          .setLibraryManualOrder(_manualOrderLibrary, encoded),
+          .setLibraryManualOrder(
+            _manualOrderLibrary,
+            encodeShelfManualOrder(order),
+          ),
     );
   }
 
@@ -9220,14 +9222,15 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 偏好（BUG-5601）。只靠 [_collectionUnitKey] 拿真合集的**当前**名去查 `s:` 键，
   /// 经改名物化（改名本身就是物化入口）后名字对不上，拖出来的位置就丢了。真合集已有
   /// 自己的名次时以它为准，`s:` 键直接撤掉。
-  Map<String, int> _rehomeMaterializedSeriesRanks(Map<String, int> ranks) {
-    if (ranks.isEmpty) return ranks;
+  void _rehomeMaterializedSeriesRanks() {
+    final Map<String, int> ranks = _manualRanks;
+    if (ranks.isEmpty) return;
     final Map<String, String> rehome = <String, String>{
       for (final ({String name, String collectionType, int realId}) s
           in VirtualCollectionRegistry.instance.materializedSeries)
         _seriesUnitKey(s.collectionType, s.name): 'c${s.realId}',
     };
-    if (rehome.isEmpty) return ranks;
+    if (rehome.isEmpty) return;
     bool changed = false;
     final List<String> order = <String>[];
     for (final String key in ranks.keys) {
@@ -9239,15 +9242,13 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       changed = true;
       if (!ranks.containsKey(target)) order.add(target);
     }
-    if (!changed) return ranks;
-    final String encoded = encodeShelfManualOrder(order);
+    if (!changed) return;
     unawaited(
       appModelNoUpdate.prefsRepo.setLibraryManualOrder(
         _manualOrderLibrary,
-        encoded,
+        encodeShelfManualOrder(order),
       ),
     );
-    return decodeShelfManualOrder(encoded);
   }
 
   /// 合集单元在手动序里的键。真合集 `c<id>`；媒体服务器剧名临时分组（虚拟行，负 id，
@@ -10405,13 +10406,13 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       _isAllVideosSection && _seriesFilter != kDefaultVideoSeriesFilter;
 
   void _setSeriesFilter(VideoSeriesFilter value) {
-    setState(() => _seriesFilter = value);
     // BUG-2835：记住上次选择（用户拍板）。
     unawaited(
       ref
           .read(preferencesRepositoryProvider)
           .setVideoAllSeriesFilterName(value.name),
     );
+    setState(() {});
   }
 
   /// 页头下方 chip 行行首：每个偏离分区默认值的筛选条件一枚带 ✕ 的 chip，点 ✕

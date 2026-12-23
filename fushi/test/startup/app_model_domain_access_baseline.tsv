@@ -66,7 +66,7 @@ lib/src/media/manga/audio/manga_audio_studio_page.dart	2
 lib/src/media/manga/audio/manga_drama_track_service.dart	2
 lib/src/media/manga/interconnect/interconnect_manga_browse_page.dart	1
 lib/src/media/manga/library/manga_book_ocr.dart	2
-lib/src/media/manga/library/manga_series_page.dart	13
+lib/src/media/manga/library/manga_series_page.dart	11
 lib/src/media/manga/manga_library_page.dart	1
 lib/src/media/manga/manga_ocr_provider.dart	3
 lib/src/media/manga/manga_ocr_wizard_engines_assembly.dart	12
@@ -168,7 +168,7 @@ lib/src/pages/implementations/download_notice.dart	4
 lib/src/pages/implementations/fushi_web_browser_page.dart	17
 lib/src/pages/implementations/galgame_home_page.dart	7
 lib/src/pages/implementations/game_stream_library_page.dart	2
-lib/src/pages/implementations/games_library_page.dart	16
+lib/src/pages/implementations/games_library_page.dart	15
 lib/src/pages/implementations/history_reader_page.dart	2
 lib/src/pages/implementations/home_dashboard_page.dart	24
 lib/src/pages/implementations/home_dashboard_widget_cells.part.dart	3
@@ -250,7 +250,7 @@ lib/src/pages/implementations/stat_day_reset_hour_dialog.dart	2
 lib/src/pages/implementations/study_goal_edit_sheet.dart	7
 lib/src/pages/implementations/study_goal_visuals.dart	3
 lib/src/pages/implementations/subtitle_workbench_page.dart	6
-lib/src/pages/implementations/texthooker_page.dart	9
+lib/src/pages/implementations/texthooker_page.dart	7
 lib/src/pages/implementations/torrent_settings_section.dart	8
 lib/src/pages/implementations/updates_center_open.dart	2
 lib/src/pages/implementations/video_download_subscriptions_panel.dart	2

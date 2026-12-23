@@ -384,6 +384,26 @@ void main() {
     });
   });
 
+  testWidgets('页面开着时切配置：「新句自动查词」开关当场换成新配置的', (WidgetTester tester) async {
+    await tester.pumpWidget(
+      _wrapPage(const Scaffold(body: TexthookerPage(embedded: true))),
+    );
+    TexthookerService.instance.appendLine('第一行');
+    await tester.pump();
+    bool on() => tester
+        .widget<FushiSelectableChip>(
+          find.byKey(const ValueKey<String>('game-auto-lookup')),
+        )
+        .selected;
+    expect(on(), isFalse, reason: '前提：默认关');
+
+    await switchProfilePrefs(_testHost.prefs, _testHost.db, <String, Object>{
+      'texthooker_auto_lookup_new_lines': true,
+    }, tester: tester);
+    await tester.pump();
+    expect(on(), isTrue);
+  });
+
   testWidgets('renders incoming lines reactively', (WidgetTester tester) async {
     await tester.pumpWidget(_wrapPage(const TexthookerPage()));
     await tester.pump();

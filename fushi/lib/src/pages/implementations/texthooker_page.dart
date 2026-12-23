@@ -15,6 +15,7 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/utils/misc/ruby_markup.dart' show rubySpansForQuery;
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
@@ -253,8 +254,9 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
   String? _lastObservedLineId;
 
   /// 「新句自动查词」开关（反馈 q9Jcu_Zr2_，偏好 `texthooker_auto_lookup_new_lines`，
-  /// 默认关）。本页是唯一读写方：进页从偏好取一次，chip 切换时写回。
-  bool _autoLookupNewLines = false;
+  /// 默认关）。现读偏好，chip 切换与切配置都当场生效。
+  bool get _autoLookupNewLines =>
+      ref.read(preferencesRepositoryProvider).texthookerAutoLookupNewLines;
 
   /// 待自动查词的那句与起查字（整行 UTF-16 下标）。build 时据此把
   /// [_autoLookupAnchorKey] 挂到该字的命中区上，帧后按它的真实矩形弹卡。
@@ -673,7 +675,13 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     final List<TexthookerLineEntry> initialLines =
         TexthookerService.instance.entries;
     _lastObservedLineId = initialLines.isEmpty ? null : initialLines.last.id;
-    _autoLookupNewLines = _appModel.prefsRepo.texthookerAutoLookupNewLines;
+    listenTo(
+      PrefKeysListenable(
+        ref.read(preferencesRepositoryProvider).core,
+        const <String>{'texthooker_auto_lookup_new_lines'},
+      ),
+      _onAutoLookupPrefChanged,
+    );
     listenTo(TexthookerService.instance, _onLines);
     listenTo(_session, _onSessionChanged);
     listenTo(
@@ -1816,12 +1824,18 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     _lookupFromChar(line, target.charIndex, rect, autoRead: false);
   }
 
-  void _setAutoLookupNewLines(bool value) {
+  void _setAutoLookupNewLines(bool value) => unawaited(
+    ref
+        .read(preferencesRepositoryProvider)
+        .setTexthookerAutoLookupNewLines(value),
+  );
+
+  /// 本页开关与切配置都走这里。
+  void _onAutoLookupPrefChanged() {
+    if (!mounted) return;
     setState(() {
-      _autoLookupNewLines = value;
-      if (!value) _autoLookupTarget = null;
+      if (!_autoLookupNewLines) _autoLookupTarget = null;
     });
-    unawaited(_appModel.prefsRepo.setTexthookerAutoLookupNewLines(value));
   }
 
   void _maybeScheduleCaptureSetupDialog() {
