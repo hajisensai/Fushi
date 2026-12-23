@@ -54,6 +54,23 @@ void main() {
       expect(scaffold.backgroundColor, isNot(equals(Colors.black)));
     });
 
+    testWidgets('启动恢复：标题与说明是「正在恢复」，不给重启 / 重试按钮', (WidgetTester tester) async {
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: MaterialApp(
+            theme: ThemeData(useMaterial3: true),
+            home: const DataRootMigrationView(recovering: true),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.text(t.data_storage_recovery_title), findsOneWidget);
+      expect(find.text(t.data_storage_recovery_warning), findsOneWidget);
+      expect(find.text(t.data_storage_migrate_overlay_title), findsNothing);
+      expect(find.text(t.data_storage_migrate_failed_restart), findsNothing);
+      expect(find.byType(FushiLinearProgressIndicator), findsOneWidget);
+    });
+
     testWidgets('有进度时显示确定进度条 + 文件计数文案', (WidgetTester tester) async {
       await tester.pumpWidget(
         TranslationProvider(

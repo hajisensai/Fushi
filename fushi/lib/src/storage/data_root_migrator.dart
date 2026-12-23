@@ -380,7 +380,8 @@ class DataRootMigratorTestHooks {
   final int rollbackPasses;
 
   /// BUG-6371 测试注入：每次账本事件落盘刷盘后调用（参数是事件类型名，如 `unit` / `copied` /
-  /// `resume` / `phase:committing` / `phase:committed`）。返回 true 模拟进程在该刻突然消失
+  /// `resume` / `phase:committing` / `phase:committed`）；`copied_done` 例外，它在文件复制完、
+  /// 完成记录还没落盘时调用。返回 true 模拟进程在该刻突然消失
   /// ——直接中止且**不跑**进程内回滚、**不删**账本，把磁盘冻结在崩溃那一刻。
   final bool Function(String event)? crashAfterJournalWrite;
 }
@@ -851,11 +852,34 @@ class DataRootMigrator {
   /// 账本不存在返回 null。账本损坏、读不了、或未提交且回滚后仍有唯一一份滞留新位置时抛
   /// [DataRootMigrationRecoveryException]（保留账本，绝不新建空库）。
   /// 复用进程内的同一份 [_rollbackMoves] / [_clearOldLocation] / [_discardLinkAsides] 代码。
+  ///
+  /// 同一份账本同一时刻只恢复一次：已有一次在跑时，后来的调用等它的结果（两个恢复同时搬
+  /// 同一批文件，会把对方搬到一半的当成冲突）。跑完就不再共享，下次调用重新读账本。
   static Future<DataRootMoveRecoveryReport?> recoverFromJournal({
     required File journalFile,
     required Future<bool> Function(DataRootMoveTargetSnapshot target)
     isTargetCommitted,
     DataRootMigrator migrator = const DataRootMigrator(),
+  }) {
+    final String key = p.canonicalize(journalFile.path);
+    return _recoveriesInFlight[key] ??=
+        _recoverFromJournal(
+          journalFile: journalFile,
+          isTargetCommitted: isTargetCommitted,
+          migrator: migrator,
+        ).whenComplete(() {
+          _recoveriesInFlight.remove(key);
+        });
+  }
+
+  static final Map<String, Future<DataRootMoveRecoveryReport?>>
+  _recoveriesInFlight = <String, Future<DataRootMoveRecoveryReport?>>{};
+
+  static Future<DataRootMoveRecoveryReport?> _recoverFromJournal({
+    required File journalFile,
+    required Future<bool> Function(DataRootMoveTargetSnapshot target)
+    isTargetCommitted,
+    required DataRootMigrator migrator,
   }) async {
     if (!await journalFile.exists()) return null;
     final _ParsedMoveJournal journal;
@@ -1698,7 +1722,7 @@ class DataRootMigrator {
     }
     if (ledger != null) {
       entry.stamp = await _stampOf(dst.path);
-      await journal?.recordCopiedFileDone(
+      journal?.recordCopiedFileDone(
         planIndex,
         unitIndex,
         entryIndex,
@@ -2597,6 +2621,14 @@ class _MoveJournalWriter {
   final bool Function(String event)? crashHook;
   RandomAccessFile? _handle;
 
+  /// 已校验完、还没落盘的「这个文件复制完了」。不单独写一行、单独刷一次盘，而是并进下一条
+  /// 记录的同一行（跨盘复制几万个小文件时少一半刷盘）。
+  ///
+  /// 崩溃时丢掉它是安全的：没有完成记录的副本按「没写完、必是本次写的」删掉，源仍在旧根；
+  /// 进入 `committing` 之前必有一条刷盘的记录把它带下去。之所以并进同一行而不是先写后不刷：
+  /// 没刷盘的尾巴因此始终只有一行，断电时损坏的也只会是末行（[_readMoveJournal] 只容忍它）。
+  final List<Map<String, Object?>> _pendingDone = <Map<String, Object?>>[];
+
   Future<void> writeHeader({
     required String oldDocumentsRoot,
     required String oldSupportRoot,
@@ -2650,14 +2682,21 @@ class _MoveJournalWriter {
     final RandomAccessFile handle = _handle ??= await file.open(
       mode: FileMode.append,
     );
-    final Uint8List bytes = utf8.encode('${jsonEncode(payload)}\n');
+    final Uint8List bytes = utf8.encode(
+      '${jsonEncode(<String, Object?>{
+        ...payload, //
+        if (_pendingDone.isNotEmpty) 'done': _pendingDone,
+      })}\n',
+    );
     await handle.writeFrom(bytes);
     await handle.flush();
+    _pendingDone.clear();
     _checkCrash(event);
   }
 
   void _checkCrash(String event) {
     if (crashHook?.call(event) ?? false) {
+      _pendingDone.clear(); // 断电时内存里的东西就没了，[close] 不能替它补写。
       throw _SimulatedPowerLoss(event);
     }
   }
@@ -2723,21 +2762,22 @@ class _MoveJournalWriter {
       'srcMtimeUs': sourceStamp.modified.microsecondsSinceEpoch,
   });
 
-  Future<void> recordCopiedFileDone(
+  /// 记下一个文件复制并校验完；何时落盘见 [_pendingDone]。
+  void recordCopiedFileDone(
     int planIndex,
     int unitIndex,
     int entryIndex,
     _Stamp? stamp,
   ) {
-    if (stamp == null) return Future<void>.value();
-    return _append('copied_done', <String, Object?>{
-      't': 'copied_done',
+    if (stamp == null) return;
+    _pendingDone.add(<String, Object?>{
       'p': planIndex,
       'u': unitIndex,
       'e': entryIndex,
       'size': stamp.size,
       'mtimeUs': stamp.modified.microsecondsSinceEpoch,
     });
+    _checkCrash('copied_done');
   }
 
   Future<void> recordCopiedLink(
@@ -2785,28 +2825,52 @@ class _MoveJournalWriter {
     <String, Object?>{'t': 'phase', 'phase': phase.name},
   );
 
+  /// 关掉账本文件并留着它给下次启动恢复用；还没落盘的完成记录先写下去。
   Future<void> close() async {
+    if (_pendingDone.isNotEmpty) {
+      try {
+        await _append('copied_done', <String, Object?>{'t': 'copied_done'});
+      } on FileSystemException catch (e) {
+        debugPrint('DataRootMigrator: 补写复制完成记录失败: $e');
+      }
+    }
+    await _closeHandle();
+  }
+
+  Future<void> _closeHandle() async {
     final RandomAccessFile? handle = _handle;
     _handle = null;
     await handle?.close();
   }
 
   Future<void> delete() async {
-    await close();
+    _pendingDone.clear();
+    await _closeHandle();
     await DataRootMigrator._deleteQuietly(file);
   }
 }
 
+/// 按换行字节切出账本的非空行，不解码。整个文件一次解码会让末行那半个被断电截断的多字节
+/// 字符（中日文路径）把前面完好的记录一起变成「读不了」；UTF-8 多字节序列里不会出现
+/// `0x0A`，按字节切行是安全的。
+List<Uint8List> _splitJournalLines(Uint8List bytes) {
+  final List<Uint8List> lines = <Uint8List>[];
+  int start = 0;
+  while (start < bytes.length) {
+    final int newline = bytes.indexOf(0x0A, start);
+    final int end = newline < 0 ? bytes.length : newline;
+    if (end > start) lines.add(Uint8List.sublistView(bytes, start, end));
+    start = end + 1;
+  }
+  return lines;
+}
+
 Future<_ParsedMoveJournal> _readMoveJournal(File file) async {
-  final String content = await file.readAsString();
-  final List<String> lines = content
-      .split('\n')
-      .where((String l) => l.trim().isNotEmpty)
-      .toList(growable: false);
+  final List<Uint8List> lines = _splitJournalLines(await file.readAsBytes());
   if (lines.isEmpty) {
     throw const FormatException('empty data root move journal');
   }
-  final Object? rawHeader = jsonDecode(lines.first);
+  final Object? rawHeader = jsonDecode(utf8.decode(lines.first));
   if (rawHeader is! Map<String, Object?> ||
       rawHeader['t'] != 'init' ||
       rawHeader['v'] != 1) {
@@ -2849,17 +2913,31 @@ Future<_ParsedMoveJournal> _readMoveJournal(File file) async {
   for (int i = 1; i < lines.length; i++) {
     final Map<String, Object?> rec;
     try {
-      final Object? decoded = jsonDecode(lines[i]);
+      final Object? decoded = jsonDecode(utf8.decode(lines[i]));
       if (decoded is! Map<String, Object?>) {
         throw const FormatException('journal line is not an object');
       }
       rec = decoded;
     } on FormatException {
-      // 仅容忍末尾被断电截断的那一行（对应操作尚未开始执行）；中间行损坏视为账本损坏。
+      // 仅容忍末尾被断电截断的那一行（对应操作尚未开始执行），截在多字节字符中间也算；
+      // 中间行损坏视为账本损坏。
       if (i == lines.length - 1) break;
       rethrow;
     }
+    for (final Object? raw
+        in rec['done'] as List<Object?>? ?? const <Object?>[]) {
+      final Map<String, Object?> done = raw! as Map<String, Object?>;
+      moves[done['p']! as int]
+          .units[done['u']! as int]
+          .copied[done['e']! as int]
+          .stamp = (
+        size: done['size']! as int,
+        modified: DateTime.fromMicrosecondsSinceEpoch(done['mtimeUs']! as int),
+      );
+    }
     switch (rec['t']) {
+      case 'copied_done':
+        break; // 内容全在上面的 done 里。
       case 'plan_created_dst':
         moves[rec['p']! as int].createdDestination = true;
       case 'empty_dir':
@@ -2909,18 +2987,6 @@ Future<_ParsedMoveJournal> _readMoveJournal(File file) async {
           unit.copied[eIdx] = entry;
         } else {
           unit.copied.add(entry);
-        }
-      case 'copied_done':
-        final _MovePlan plan = moves[rec['p']! as int];
-        final _MoveUnit unit = plan.units[rec['u']! as int];
-        final int eIdx = rec['e']! as int;
-        if (eIdx >= 0 && eIdx < unit.copied.length) {
-          unit.copied[eIdx].stamp = (
-            size: rec['size']! as int,
-            modified: DateTime.fromMicrosecondsSinceEpoch(
-              rec['mtimeUs']! as int,
-            ),
-          );
         }
       case 'link_rw':
         final _MovePlan plan = moves[rec['p']! as int];

@@ -2,6 +2,7 @@
 @Timeout(Duration(minutes: 3))
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -1103,6 +1104,145 @@ void main() {
         ),
       );
       expect(journal.existsSync(), isTrue);
+    });
+
+    /// 跑一次迁移，在 [event] 那条账本落盘后「断电」，返回留下的账本。
+    Future<File> crashAt(
+      _World world,
+      String event, {
+      bool copy = false,
+    }) async {
+      final File journal = File(p.join(world.tmp.path, 'data_root_move.json'));
+      try {
+        await DataRootMigrator(
+          testHooks: DataRootMigratorTestHooks(
+            forceCopyFallback: copy,
+            crashAfterJournalWrite: (String e) => e == event,
+          ),
+        ).migrate(
+          DataRootMigrationRequest(
+            oldDocumentsRoot: world.oldDocs,
+            oldSupportRoot: world.oldSupport,
+            target: world.target,
+            journalFile: journal,
+            documentsTopLevelIncludeNames: null,
+            commitLocation: (DataRootMigrationTarget _) async {},
+          ),
+        );
+        fail('应在 $event 断电');
+      } catch (e) {
+        expect(isSimulatedPowerLossForTesting(e), isTrue, reason: '$e');
+      }
+      return journal;
+    }
+
+    test('末行截在多字节字符的每一个字节上都能恢复；坏字节在中间行仍算损坏', () async {
+      final List<int> line = utf8.encode('{"t":"unit","p":0,"u":1,"src":"D:/書');
+      for (int cut = 1; cut <= 3; cut++) {
+        final _World world = _World(_Shape.wholeTree);
+        final File journal = await crashAt(world, 'unit');
+        await journal.writeAsBytes(
+          line.sublist(0, line.length - cut),
+          mode: FileMode.append,
+        );
+        final DataRootMoveRecoveryReport? report =
+            await DataRootMigrator.recoverFromJournal(
+              journalFile: journal,
+              isTargetCommitted: (_) async => false,
+            );
+        expect(
+          report?.outcome,
+          DataRootMoveRecoveryOutcome.rolledBack,
+          reason: 'cut=$cut',
+        );
+        for (final MapEntry<String, Uint8List> e in world.source.entries) {
+          expect(listEquals(File(e.key).readAsBytesSync(), e.value), isTrue);
+        }
+        world.dispose();
+      }
+
+      final _World world = _World(_Shape.wholeTree);
+      addTearDown(world.dispose);
+      final File journal = await crashAt(world, 'unit');
+      await journal.writeAsBytes(<int>[
+        ...line.sublist(0, line.length - 1),
+        ...utf8.encode('\n{"t":"phase","phase":"rebasing"}\n'),
+      ], mode: FileMode.append);
+      await expectLater(
+        DataRootMigrator.recoverFromJournal(
+          journalFile: journal,
+          isTargetCommitted: (_) async => false,
+        ),
+        throwsA(isA<DataRootMigrationRecoveryException>()),
+      );
+      expect(journal.existsSync(), isTrue);
+    });
+
+    test('同一份账本并发恢复只跑一次，两边拿到同一个结果；跑完后再调重新读账本', () async {
+      final _World world = _World(_Shape.wholeTree);
+      addTearDown(world.dispose);
+      final File journal = await crashAt(world, 'phase:committing', copy: true);
+      final Completer<bool> gate = Completer<bool>();
+      int asked = 0;
+      Future<DataRootMoveRecoveryReport?> recover() =>
+          DataRootMigrator.recoverFromJournal(
+            journalFile: File(journal.path),
+            isTargetCommitted: (_) {
+              asked++;
+              return gate.future;
+            },
+          );
+      final Future<DataRootMoveRecoveryReport?> first = recover();
+      while (asked == 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 1));
+      }
+      final Future<DataRootMoveRecoveryReport?> second = recover();
+      gate.complete(false);
+      expect(identical(await first, await second), isTrue);
+      expect((await first)!.outcome, DataRootMoveRecoveryOutcome.rolledBack);
+      expect(asked, 1);
+      expect(await recover(), isNull);
+    });
+
+    test('复制完成不单独占一行（不单独刷盘），提交前全部落盘：新位置被别的程序改过的副本不删', () async {
+      final _World world = _World(_Shape.wholeTree);
+      addTearDown(world.dispose);
+      final File journal = await crashAt(world, 'phase:committing', copy: true);
+      final List<Map<String, Object?>> records = <Map<String, Object?>>[
+        for (final String l in journal.readAsLinesSync())
+          jsonDecode(l) as Map<String, Object?>,
+      ];
+      expect(
+        records.where((Map<String, Object?> r) => r['t'] == 'copied_done'),
+        isEmpty,
+      );
+      final int files = records
+          .where(
+            (Map<String, Object?> r) => r['kind'] == 'file' && r['src'] != null,
+          )
+          .length;
+      expect(files, greaterThan(1));
+      expect(
+        records.expand(
+          (Map<String, Object?> r) =>
+              r['done'] as List<Object?>? ?? const <Object?>[],
+        ),
+        hasLength(files),
+      );
+
+      final File edited = File(
+        world.movedPath(
+          p.join(world.oldDocs.path, 'fushi_books', 'B', 'a.html'),
+        ),
+      )..writeAsStringSync('edited by someone else');
+      await DataRootMigrator.recoverFromJournal(
+        journalFile: journal,
+        isTargetCommitted: (_) async => false,
+      );
+      expect(edited.readAsStringSync(), 'edited by someone else');
+      for (final MapEntry<String, Uint8List> e in world.source.entries) {
+        expect(listEquals(File(e.key).readAsBytesSync(), e.value), isTrue);
+      }
     });
 
     test('恢复时旧位置被新文件占住：抛恢复失败异常、写明数据位置并保留账本，不建空库', () async {

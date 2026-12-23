@@ -40,7 +40,7 @@ final Provider<Object> rootAppViewProvider = Provider<Object>(
 );
 
 /// 根组件画的是不是正常界面（首页那棵树）。与根 build 里那串提前返回逐条对应：降级 /
-/// 库太老、库打不开、数据根不可用、初始化出错、数据根迁移中、备份导入接管了数据根、还没
+/// 库太老、库打不开、数据根不可用、初始化出错、数据根迁移中 / 恢复中、备份导入接管了数据根、还没
 /// 初始化完——任何一条成立，根组件画的都是对应的专屏。改根 build 的分支时同步改这里
 /// （`root_app_view_test.dart` 逐条钉住）。
 bool rootShowsAppShell(AppModel model) =>
@@ -50,6 +50,7 @@ bool rootShowsAppShell(AppModel model) =>
     model.dataRootUnavailable == null &&
     model.initError == null &&
     !model.dataRootMigrationActive &&
+    !model.dataRootRecoveryActive &&
     !model.backupImportOwnsAppRoot &&
     model.isInitialised;
 
