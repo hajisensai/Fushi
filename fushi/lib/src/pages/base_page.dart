@@ -35,7 +35,8 @@ final class AppModelScope {
   /// 只跟着 [read] 的结果重建：每次 AppModel 通知时重算，按 `==` 比较（返回记录 / 标量 /
   /// 有值相等的类型；列表、Map 编码成字符串）。
   ///
-  /// 偏好整表被换掉（切配置、导入设置、恢复备份、别的进程改过）时恒重建，不靠逐项比较。
+  /// 偏好整表被换掉（切配置、导入设置、恢复备份、别的进程改过）、或换了一代库（重新开库
+  /// = 新的偏好仓库）时恒重建，不靠逐项比较。
   ///
   /// 每个页面建成**一个**顶层 / 静态 final，不要在 getter 里现建：同一个实例才是同一个订阅。
   ///
@@ -56,6 +57,7 @@ final class AppModelScope {
           return ref.watch(
             appProvider.select(
               (AppModel model) => (
+                prefs,
                 _prefsReplacedCount(),
                 declared.record(() => read(model, prefs)),
               ),

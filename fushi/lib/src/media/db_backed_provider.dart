@@ -24,8 +24,9 @@ typedef StaleSignal = void Function() Function(void Function() onStale);
 ///
 /// - [tables]：读过的表 → 可选的内容戳。戳为 null 时该表任何写入都重载；给了戳就先比戳
 ///   （便宜的投影），用于高频写入里只有少数会改变结果的表。
-/// - [idleTables]：高频写入（翻页写位置）且挂着的页面自己按节流失效的表——有人订阅时
-///   只记账，没人订阅了才失效，下次读到的不会是旧缓存。
+/// - [idleUpdates]：高频写入（翻页写位置）且挂着的页面自己按节流失效的数据，用数据层的
+///   具名信号（如 `watchBookPositionsChanged`）——有人订阅时只记账，没人订阅了才失效，
+///   下次读到的不会是旧缓存。
 /// - [signals]：库表之外的失效源，触发即重载。
 ///
 /// **装载途中绝不失效**：没有订阅者的 provider 在 loading 时被失效，已经拿着
@@ -36,8 +37,7 @@ Future<T> loadFromDatabase<T>(
   required FushiDatabase db,
   required Map<ResultSetImplementation<dynamic, dynamic>, DbStamp?> tables,
   required Future<T> Function() load,
-  List<ResultSetImplementation<dynamic, dynamic>> idleTables =
-      const <ResultSetImplementation<dynamic, dynamic>>[],
+  Stream<void>? idleUpdates,
   List<StaleSignal> signals = const <StaleSignal>[],
 }) async {
   final _TableInvalidator<T> invalidator = _TableInvalidator<T>(
@@ -47,27 +47,20 @@ Future<T> loadFromDatabase<T>(
           in tables.entries)
         e.key.entityName: e.value,
     },
-    idle: <String>{
-      for (final ResultSetImplementation<dynamic, dynamic> t in idleTables)
-        t.entityName,
-    },
   );
   final StreamSubscription<Set<TableUpdate>> subscription = db
-      .tableUpdates(
-        TableUpdateQuery.onAllTables(
-          <ResultSetImplementation<dynamic, dynamic>>[
-            ...tables.keys,
-            ...idleTables,
-          ],
-        ),
-      )
+      .tableUpdates(TableUpdateQuery.onAllTables(tables.keys.toList()))
       .listen(invalidator.onTableUpdates);
+  final StreamSubscription<void>? idleSubscription = idleUpdates?.listen(
+    (_) => invalidator.onIdleUpdate(),
+  );
   final List<void Function()> cancelSignals = <void Function()>[
     for (final StaleSignal signal in signals) signal(invalidator.onSignal),
   ];
   ref.onDispose(() {
     invalidator.disposed = true;
     unawaited(subscription.cancel());
+    unawaited(idleSubscription?.cancel());
     for (final void Function() cancel in cancelSignals) {
       cancel();
     }
@@ -78,7 +71,7 @@ Future<T> loadFromDatabase<T>(
 }
 
 class _TableInvalidator<T> {
-  _TableInvalidator(this._ref, {required this.stamps, required this.idle}) {
+  _TableInvalidator(this._ref, {required this.stamps}) {
     _ref
       ..listenSelf((AsyncValue<T>? _, AsyncValue<T> next) {
         if (next.isLoading) return;
@@ -92,7 +85,6 @@ class _TableInvalidator<T> {
 
   final Ref<AsyncValue<T>> _ref;
   final Map<String, DbStamp?> stamps;
-  final Set<String> idle;
 
   static const DeepCollectionEquality _equality = DeepCollectionEquality();
 
@@ -119,10 +111,14 @@ class _TableInvalidator<T> {
     unawaited(_settle());
   }
 
+  void onIdleUpdate() {
+    _idleDirty = true;
+    unawaited(_settle());
+  }
+
   void onTableUpdates(Set<TableUpdate> updates) {
     for (final TableUpdate update in updates) {
       if (stamps.containsKey(update.table)) _dirty.add(update.table);
-      if (idle.contains(update.table)) _idleDirty = true;
     }
     unawaited(_settle());
   }
