@@ -12,6 +12,16 @@
 namespace flutter_inappwebview_plugin {
 
 namespace {
+// Fushi (BUG-6370): the keyboard modifier state a pointer call carries (WPE
+// bits, see InAppWebView::SetCursorPos). Dart always sends it; a missing or
+// non-int value reads as "no modifier held".
+uint32_t ReadKeyboardModifiers(FlValue* value) {
+  if (value == nullptr || fl_value_get_type(value) != FL_VALUE_TYPE_INT) {
+    return 0;
+  }
+  return static_cast<uint32_t>(fl_value_get_int(value));
+}
+
 #ifndef HAVE_WPE_PLATFORM
 // Check if GL textures should be used (enabled by default, can be disabled)
 // Disable with FLUTTER_INAPPWEBVIEW_LINUX_DISABLE_GL=1 to force software rendering.
@@ -297,9 +307,9 @@ void CustomPlatformView::HandleMethodCallImpl(FlMethodCall* method_call) {
     return;
   }
 
-  // setCursorPos: [double x, double y]
+  // setCursorPos: [double x, double y, int keyboardModifiers]
   if (strcmp(method, "setCursorPos") == 0) {
-    if (fl_value_get_type(args) == FL_VALUE_TYPE_LIST && fl_value_get_length(args) >= 2) {
+    if (fl_value_get_type(args) == FL_VALUE_TYPE_LIST && fl_value_get_length(args) >= 3) {
       FlValue* x_value = fl_value_get_list_value(args, 0);
       FlValue* y_value = fl_value_get_list_value(args, 1);
       double x = 0, y = 0;
@@ -317,14 +327,14 @@ void CustomPlatformView::HandleMethodCallImpl(FlMethodCall* method_call) {
       }
 
       if (webview_) {
-        webview_->SetCursorPos(x, y);
+        webview_->SetCursorPos(x, y, ReadKeyboardModifiers(fl_value_get_list_value(args, 2)));
       }
     }
     fl_method_call_respond_success(method_call, nullptr, nullptr);
     return;
   }
 
-  // setPointerButton: {"kind": int, "button": int, "clickCount": int}
+  // setPointerButton: {"kind": int, "button": int, "clickCount": int, "modifiers": int}
   if (strcmp(method, "setPointerButton") == 0) {
     if (fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
       FlValue* kind_value = fl_value_lookup_string(args, "kind");
@@ -346,7 +356,9 @@ void CustomPlatformView::HandleMethodCallImpl(FlMethodCall* method_call) {
         }
 
         if (webview_) {
-          webview_->SetPointerButton(kind, button, clickCount);
+          webview_->SetPointerButton(
+              kind, button, clickCount,
+              ReadKeyboardModifiers(fl_value_lookup_string(args, "modifiers")));
         }
       }
     }
@@ -354,9 +366,9 @@ void CustomPlatformView::HandleMethodCallImpl(FlMethodCall* method_call) {
     return;
   }
 
-  // setScrollDelta: [double dx, double dy]
+  // setScrollDelta: [double dx, double dy, int keyboardModifiers]
   if (strcmp(method, "setScrollDelta") == 0) {
-    if (fl_value_get_type(args) == FL_VALUE_TYPE_LIST && fl_value_get_length(args) >= 2) {
+    if (fl_value_get_type(args) == FL_VALUE_TYPE_LIST && fl_value_get_length(args) >= 3) {
       FlValue* dx_value = fl_value_get_list_value(args, 0);
       FlValue* dy_value = fl_value_get_list_value(args, 1);
       double dx = 0, dy = 0;
@@ -374,7 +386,7 @@ void CustomPlatformView::HandleMethodCallImpl(FlMethodCall* method_call) {
       }
 
       if (webview_) {
-        webview_->SetScrollDelta(dx, dy);
+        webview_->SetScrollDelta(dx, dy, ReadKeyboardModifiers(fl_value_get_list_value(args, 2)));
       }
     }
     fl_method_call_respond_success(method_call, nullptr, nullptr);
