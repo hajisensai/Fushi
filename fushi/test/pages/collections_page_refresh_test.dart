@@ -44,7 +44,7 @@ class _SelectRecorder extends QueryInterceptor {
     if (fail != null && statement.contains('"mined_sentences"')) {
       failNextMinedRead = null;
       await fail.future;
-      throw StateError('injected read failure');
+      throw const FileSystemException('injected read failure');
     }
     return super.runSelect(executor, statement, args);
   }
@@ -339,7 +339,7 @@ void main() {
       visibility.value = locked;
       await pumpFrames(tester);
     }, (Object error, StackTrace _) => thrown.add(error));
-    expect(thrown.single, isStateError);
+    expect(thrown.single, isA<FileSystemException>());
     expect(find.text(t.collection_loading_hint), findsNothing);
     expect(find.text(t.error_load_failed), findsOneWidget);
     expect(find.text('秘密の文。'), findsNothing);
