@@ -1312,11 +1312,8 @@ mixin _FushiDbPrefsMedia
   Future<Map<String, VideoBookRow>> videoBooksByUids(
     Iterable<String> bookUids,
   ) async => <String, VideoBookRow>{
-    if (bookUids.isNotEmpty)
-      for (final VideoBookRow row in await (select(
-        videoBookEntries,
-      )..where((t) => t.bookUid.isInKeys(bookUids))).get())
-        row.bookUid: row,
+    for (final VideoBookRow row in await getVideoBooksByBookUids(bookUids))
+      row.bookUid: row,
   };
 
   /// `video_path` 恰是 [paths] 之一的视频行（含进度投影），按 rowid 序（同一路径多行时
