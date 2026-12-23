@@ -1,5 +1,6 @@
 // 导入分批落库（BUG-6382）：批数、叫停后重导与一次导完相同、前一批失败后一批不落、两批之间放行别处的写入。断言次数与内容，
 // 不断言耗时。内核一侧「整批写与逐条写相同」在 native/fushi_fsrs/src/store/gen4/cmd/import_run_tests.rs。
+import 'dart:convert' show JsonUnsupportedObjectError;
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
@@ -146,6 +147,34 @@ void main() {
     final SrsImportReport again = await _import(stopped, bytes);
     expect(again.notesAdded, _notes - landed);
     expect(await _content(stopped), await _content(whole));
+  });
+
+  test('这一批编码失败：等前一批落完后原样抛出，这一批不落', () async {
+    final SrsDbStore s = await _store();
+    const String a = '0193a1b2-0000-7000-8000-00000000b001';
+    const String b = '0193a1b2-0000-7000-8000-00000000b002';
+    final SrsEventDraft unencodable = SrsEditDraft(
+      SrsEntityKind.deck,
+      b,
+      'name',
+      Object(),
+    );
+    final Future<void> first = s.importDrafts(<SrsEventDraft>[_deck(a)]);
+    await expectLater(
+      s.importDrafts(<SrsEventDraft>[_deck(b), unencodable], after: first),
+      throwsA(isA<JsonUnsupportedObjectError>()),
+    );
+    final Set<String> decks = (await s.entityIds(SrsEntityKind.deck)).toSet();
+    expect(decks, contains(a));
+    expect(decks, isNot(contains(b)));
+
+    // 两边都失败：只抛一个，另一个不成为没人接的异步错误（那会让本用例失败）。
+    await expectLater(
+      s.importDrafts(<SrsEventDraft>[
+        unencodable,
+      ], after: Future<void>.error(StateError('earlier batch'))),
+      throwsA(anyOf(isStateError, isA<JsonUnsupportedObjectError>())),
+    );
   });
 
   test('前一批失败，后一批不落；两批之间放行别处的写入', () async {

@@ -22,6 +22,7 @@ import 'package:fushi_engine/srs/srs_stats.dart' show SrsStatsReport;
 import 'package:fushi_srs/fushi_srs.dart' show SrsDayContext;
 import 'package:fushi_engine/srs/srs_stats_loader.dart'
     show SrsStatsLoad, loadSrsStats;
+import 'package:fushi_engine/srs/srs_store_change.dart' show SrsStoreChange;
 import 'package:fushi_engine/mining/mining_destination.dart'
     show resolveMiningDestination;
 import 'package:fushi_engine/stats/stat_facts.dart';
