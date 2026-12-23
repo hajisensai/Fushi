@@ -63,8 +63,10 @@ abstract final class LibraryArchiveOps {
         'stay. A disc image (.iso) is deleted as a whole. Titles of one disc '
         'share its streams, so a disc is archived only when every entry on it '
         'that is not archived yet is given (extras too, which are not in the '
-        'disc collection) and no music track was imported from it; otherwise '
-        'nothing on it is touched and `discsInUse` lists what else uses it. '
+        'disc collection). Entries the music library still uses (tracks '
+        'imported from the disc, or a file or episode bound as a music video) '
+        'are not touched either. `inUse` lists every entry left alone this way '
+        'and what uses it. '
         'Remote streams cannot be archived. The files cannot be restored.',
     risk: OpRisk.irreversible,
     deletes: true,

@@ -425,6 +425,30 @@ Set<String> referencedLocalSubtitlePaths(
           platformPathKey(local.trim()),
 };
 
+/// 某一刻整个视频库对本机文件的引用：[library] 是全部行，[settings] 是它们的播放设置。
+/// 行与护栏出自同一次读库，不会一个新一个旧。
+class VideoLibraryFileReferences {
+  const VideoLibraryFileReferences(this.library, this.settings);
+
+  final List<VideoBookRow> library;
+  final Map<String, VideoPlaybackSettingsRow> settings;
+
+  /// 不许删的文件（[platformPathKey]）。删行后所有幸存行都受保护；归档不删行，因此要排除
+  /// 本批目标 [archiving] 以及早已归档的条目。
+  Set<String> protectedLocalPaths({Set<String>? archiving}) {
+    final List<VideoBookRow> survivors = <VideoBookRow>[
+      for (final VideoBookRow row in library)
+        if (archiving == null ||
+            (row.archivedAt == null && !archiving.contains(row.bookUid)))
+          row,
+    ];
+    return <String>{
+      ...referencedLocalVideoPaths(survivors),
+      ...referencedLocalSubtitlePaths(survivors, settings),
+    };
+  }
+}
+
 /// 把选择器交回的视频路径变成**可长期落库**的路径（反馈 HfXM-ECaE8）。
 ///
 /// [isRealPath] = true（桌面 / 安卓 SAF 解析到原始位置 / 拖入）原样返回，不复制。

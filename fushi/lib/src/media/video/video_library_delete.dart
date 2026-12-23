@@ -279,7 +279,7 @@ LocalVideoFileDeleteHooks _localFileDeleteHooks({
 /// 删任务，不删它带来的其余文件（CD、扫图、字幕……），归档只删视频。
 ///
 /// 原盘以整张盘为单位（见 [archiveVideoBooks]）：[bookUids] 只含盘上一部分标题时不动这张
-/// 盘、报 [VideoArchiveResult.discsInUse]。界面先用 `planVideoArchive` 把同盘的条目补齐、
+/// 盘、报 [VideoArchiveResult.inUse]。界面先用 `planVideoArchive` 把同盘的条目补齐、
 /// 向用户说明后再调这里。
 ///
 /// [syncMark] = 用户选了把「已归档」标记同步到其他设备（默认只在本机）：只同步标记，其他
@@ -325,7 +325,7 @@ Future<int> unarchiveVideoBooks({
   return changed;
 }
 
-/// 把一次归档的结果告诉用户：成功几部；没删干净而没归档的、盘还被别的条目 / 音乐用着的、
+/// 把一次归档的结果告诉用户：成功几部；没删干净而没归档的、还被同盘的条目 / 音乐库用着的、
 /// 本机原件删除失败的如实提示。
 void reportVideoArchiveResult(
   VideoArchiveResult result, {
@@ -343,9 +343,9 @@ void reportVideoArchiveResult(
       severity: ToastSeverity.warning,
     );
   }
-  if (result.discsInUse.isNotEmpty) {
+  if (result.inUse.isNotEmpty) {
     FushiToast.show(
-      msg: t.video_archive_disc_in_use(n: result.discsInUse.length),
+      msg: t.video_archive_in_use(n: result.inUse.length),
       severity: ToastSeverity.warning,
     );
   }

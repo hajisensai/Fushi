@@ -9,15 +9,15 @@
 /// 本机原件仍不在盘上的条目（期间文件回来了、被重新导入的，标记不该再盖回去）。
 library;
 
-import 'dart:io';
-
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
     show VideoDownloadPipelineService;
 import 'package:fushi_engine/media/video/video_archive.dart'
-    show VideoArchiveDiscUse, VideoArchiveResult, videoBookFilesOnDisk;
+    show VideoArchiveResult, VideoArchiveUse;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/video_originals.dart'
+    show videoBookFilesOnDisk;
 
 import 'package:fushi/src/media/video/video_library_delete.dart';
 import 'package:fushi/src/models/app_model.dart' show downloadCenterProvider;
@@ -38,7 +38,6 @@ List<FushiOp> buildLibraryArchiveOpsFor({
   required FushiDatabase Function() database,
   required VideoDownloadPipelineService? Function() pipeline,
   required OpGates gates,
-  bool Function(String path) fileExists = _fileExistsSync,
 }) => <FushiOp>[
   LibraryArchiveOps.archive.bind(
     handler: (OpArgs args) async {
@@ -110,12 +109,7 @@ List<FushiOp> buildLibraryArchiveOpsFor({
       },
       restore: ConditionalRestore(
         (Map<String, Object?> payload, Set<String> ownedFields) =>
-            _revertUnarchive(
-              database(),
-              payload,
-              ownedFields: ownedFields,
-              fileExists: fileExists,
-            ),
+            _revertUnarchive(database(), payload, ownedFields: ownedFields),
       ),
     ),
   ),
@@ -170,10 +164,9 @@ Map<String, Object?> _archiveJson(VideoArchiveResult r) => <String, Object?>{
     ],
   if (r.filesRemain.isNotEmpty)
     'filesRemain': <String>[for (final String uid in r.filesRemain) _wire(uid)],
-  if (r.discsInUse.isNotEmpty)
-    'discsInUse': <Map<String, Object?>>[
-      for (final MapEntry<String, VideoArchiveDiscUse> e
-          in r.discsInUse.entries)
+  if (r.inUse.isNotEmpty)
+    'inUse': <Map<String, Object?>>[
+      for (final MapEntry<String, VideoArchiveUse> e in r.inUse.entries)
         <String, Object?>{
           'entry': _wire(e.key),
           if (e.value.otherEntries.isNotEmpty)
@@ -194,7 +187,6 @@ Future<OpUndoOutcome> _revertUnarchive(
   FushiDatabase db,
   Map<String, Object?> payload, {
   required Set<String> ownedFields,
-  required bool Function(String path) fileExists,
 }) async {
   if (!ownedFields.contains('archivedAt')) {
     return const OpUndoOutcome.superseded('凭据未覆盖 archivedAt 字段');
@@ -230,7 +222,7 @@ Future<OpUndoOutcome> _revertUnarchive(
         if (row.archivedAt != at) skipped.add(e.key);
         continue;
       }
-      if (await videoBookFilesOnDisk(row, fileExists: fileExists)) {
+      if (await videoBookFilesOnDisk(row)) {
         skipped.add(e.key);
         continue;
       }
@@ -257,5 +249,3 @@ Future<OpUndoOutcome> _revertUnarchive(
   if (restored > 0) db.notifyVideoLibraryChanged();
   return outcome;
 }
-
-bool _fileExistsSync(String path) => File(path).existsSync();

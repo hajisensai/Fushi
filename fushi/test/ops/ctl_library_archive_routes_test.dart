@@ -341,7 +341,7 @@ void main() {
     expect(await archivedAt(a), isNull);
   });
 
-  test('原盘：只给一部分标题 → discsInUse 说清是谁；整张盘 → 只删码流，撤销取消归档放得回', () async {
+  test('原盘：只给一部分标题 → inUse 说清是谁；整张盘 → 只删码流，撤销取消归档放得回', () async {
     final String root = p.join(temp.path, 'Disc');
     File at(String rel) => File(p.join(root, rel))
       ..createSync(recursive: true)
@@ -368,7 +368,7 @@ void main() {
             )
             as Map<Object?, Object?>;
     expect(partial['archived'], isEmpty);
-    expect(partial['discsInUse'], <Map<String, Object?>>[
+    expect(partial['inUse'], <Map<String, Object?>>[
       <String, Object?>{
         'entry': 'video:video/00001',
         'otherEntries': <String>['video:video/00002'],

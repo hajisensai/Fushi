@@ -6134,35 +6134,15 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     if (mounted) _refresh();
   }
 
-  /// 归档说明里最多列出几条同盘的条目名。
-  static const int _archiveSameDiscTitles = 8;
-
-  /// 归档 [plan] 会动到原盘时的补充说明：只删码流、按整张盘处理，以及一起归档的同盘条目；
-  /// 没有原盘返回 null。
-  String? _archiveDiscNote(VideoArchivePlan plan) {
-    if (!plan.hasDiscs) return null;
-    final List<VideoBookRow> sameDisc = plan.sameDisc;
-    return <String>[
-      t.video_archive_disc_desc,
-      if (sameDisc.isNotEmpty)
-        <String>[
-          t.video_archive_disc_companions(n: sameDisc.length),
-          for (final VideoBookRow row in sameDisc.take(_archiveSameDiscTitles))
-            '· ${row.title}',
-          if (sameDisc.length > _archiveSameDiscTitles) '…',
-        ].join('\n'),
-    ].join('\n\n');
-  }
-
   /// 删除确认框里「只删文件，保留记录与封面」那一档的文案（单条 / 批量共用）。
   DeleteArchiveOption _archiveOptionFor(VideoArchivePlan plan) =>
       DeleteArchiveOption(
         deleteLabel: t.video_archive_mode_delete,
         archiveLabel: t.video_archive_mode_archive,
-        description: <String>[
-          if (plan.hasFiles) t.video_archive_mode_desc,
-          ?_archiveDiscNote(plan),
-        ].join('\n\n'),
+        description: videoArchivePlanDescription(
+          plan,
+          visibility: MediaVisibility.of(context),
+        ),
         confirmLabel: t.video_archive_confirm_action,
         syncLabel: t.video_archive_sync_option,
         syncDescription: t.video_archive_sync_option_desc,
@@ -6237,10 +6217,11 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     final bool? syncMark = await showVideoArchiveConfirm(
       context,
       database: ref.read(appProvider).database,
-      message: <String>[
-        t.video_archive_confirm_message(title: collection.name),
-        ?_archiveDiscNote(plan),
-      ].join('\n\n'),
+      message: videoArchiveCollectionMessage(
+        plan,
+        collectionName: collection.name,
+        visibility: MediaVisibility.of(context),
+      ),
     );
     if (syncMark == null || !mounted) return;
     await _archiveVideos(plan.bookUids, syncMark: syncMark);

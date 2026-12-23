@@ -7,13 +7,17 @@
 // - 标记以盘上实况为准：有一个码流没删掉就都不标；
 // - 归档后重新导入、认领没有来源的旧行都不清标记；码流回来才清；
 // - 归档后特典仍是特典；
-// - 普通视频归档时，同目录的 CD 音频、cue、扫图不删。
+// - 普通视频归档时，同目录的 CD 音频、cue、扫图不删；
+// - 音乐库把码流 / 视频文件 / 视频库的一集绑成 MV 时也不删，确认前就看得到；
+// - 盘外的特典视频不会被顺带删掉；
+// - 真正删之前再核一次引用：等挂钩期间新出现的引用照样挡住。
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
+import 'package:fushi_engine/media/music/metadata/music_video_match.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_disc_extras.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_library_title.dart';
 import 'package:fushi_engine/media/video/disc/disc_library_import.dart';
@@ -23,6 +27,7 @@ import 'package:fushi_engine/media/video/video_archive.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart';
+import 'package:fushi_engine/media/video/video_originals.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -136,10 +141,8 @@ void main() {
       bookUids: <String>[main.bookUid],
     );
     expect(result.archived, isEmpty);
-    expect(result.discsInUse.keys, <String>[main.bookUid]);
-    expect(result.discsInUse[main.bookUid]!.otherEntries, <String>[
-      extra.bookUid,
-    ]);
+    expect(result.inUse.keys, <String>[main.bookUid]);
+    expect(result.inUse[main.bookUid]!.otherEntries, <String>[extra.bookUid]);
     expect(filesUnder(release), before);
     expect(await db.videoBooksArchivedAt(await allUids()), isEmpty);
 
@@ -179,7 +182,7 @@ void main() {
       database: db,
       bookUids: titles,
     );
-    expect(blocked.discsInUse.keys.toSet(), titles.toSet());
+    expect(blocked.inUse.keys.toSet(), titles.toSet());
     final VideoArchiveResult loose = await archiveVideoBooks(
       database: db,
       bookUids: <String>['video/00011'],
@@ -215,8 +218,8 @@ void main() {
       bookUids: uids,
     );
     expect(result.archived, isEmpty);
-    expect(result.discsInUse.keys.toSet(), uids.toSet());
-    expect(result.discsInUse.values.first.musicTracks, 1);
+    expect(result.inUse.keys.toSet(), uids.toSet());
+    expect(result.inUse.values.first.musicTracks, 1);
     expect(
       File(p.join(disc, 'BDMV', 'STREAM', '00011.m2ts')).existsSync(),
       isTrue,
@@ -339,7 +342,254 @@ void main() {
       database: db,
       bookUids: <String>['video/mixed'],
     );
-    expect(result.discsInUse.keys, <String>['video/mixed']);
+    expect(result.inUse.keys, <String>['video/mixed']);
     expect(File(video).existsSync(), isTrue);
+  });
+
+  String stream(String id) => p.join(disc, 'BDMV', 'STREAM', '$id.m2ts');
+
+  Future<void> addTrack(String uid, {int? hiddenAt}) async {
+    await db
+        .into(db.musicTracks)
+        .insert(
+          MusicTracksCompanion.insert(
+            trackUid: uid,
+            path: rootRegistry.toStored(p.join(release, 'CD', '$uid.flac')),
+            title: uid,
+            fileMtimeAt: 1,
+            fileSize: 1,
+            addedAt: 1,
+            hiddenAt: Value<int?>(hiddenAt),
+            deletedAt: Value<int?>(hiddenAt),
+          ),
+        );
+  }
+
+  Future<void> bindMv(String track, String kind, String ref) =>
+      db.upsertMusicVideo(
+        MusicVideosCompanion.insert(
+          trackUid: track,
+          kind: kind,
+          ref: ref,
+          updatedAt: 1,
+        ),
+      );
+
+  Future<String> addVideo(String path) async {
+    touch(path);
+    return (await VideoLibraryIntake(db).admitLocalFiles(
+      <LocalVideoFileAdmission>[
+        LocalVideoFileAdmission(
+          path: path,
+          prepare: videoRowDraft(
+            VideoRowDraft(title: p.basenameWithoutExtension(path)),
+          ),
+        ),
+      ],
+    )).single.admittedOrThrow.bookUid;
+  }
+
+  group('音乐库的 MV 在用', () {
+    test('盘里的码流绑成了某首歌的 MV：整张盘不删、不标，确认前就看得到；移除那首歌后可归档', () async {
+      await addTrack('t1');
+      await bindMv('t1', MusicVideoKind.local, stream('00012'));
+      final List<String> uids = await allUids();
+      final Set<String> before = filesUnder(release);
+
+      final VideoArchivePlan plan = await planVideoArchive(
+        database: db,
+        bookUids: uids,
+      );
+      expect(
+        plan.musicInUse.map((VideoBookRow r) => r.bookUid).toSet(),
+        uids.toSet(),
+      );
+      expect((plan.hasDiscs, plan.hasFiles), (false, false));
+
+      final VideoArchiveResult result = await archiveVideoBooks(
+        database: db,
+        bookUids: uids,
+      );
+      expect(result.archived, isEmpty);
+      expect(result.inUse.keys.toSet(), uids.toSet());
+      expect(result.inUse.values.first.musicTracks, 1);
+      expect(filesUnder(release), before);
+      expect(await db.videoBooksArchivedAt(uids), isEmpty);
+
+      // 用户把这首歌从音乐库移除了：不再挡着。
+      await (db.update(db.musicTracks)).write(
+        const MusicTracksCompanion(
+          hiddenAt: Value<int?>(2),
+          deletedAt: Value<int?>(2),
+        ),
+      );
+      expect(
+        (await archiveVideoBooks(
+          database: db,
+          bookUids: uids,
+        )).archived.toSet(),
+        uids.toSet(),
+      );
+    });
+
+    test('库里存成逻辑路径文本的绑定同样认得', () async {
+      await addTrack('t1');
+      await bindMv(
+        't1',
+        MusicVideoKind.local,
+        rootRegistry.toStored(stream('00011')).encode(),
+      );
+      final VideoArchiveResult result = await archiveVideoBooks(
+        database: db,
+        bookUids: await allUids(),
+      );
+      expect(result.archived, isEmpty);
+      expect(File(stream('00011')).existsSync(), isTrue);
+    });
+
+    test('普通视频文件 / 视频库的一集绑成 MV：那一行不删，别的照常归档', () async {
+      final String file = p.join(temp.path, 'lib', 'mv.mkv');
+      final String episode = p.join(temp.path, 'lib', 'op.mkv');
+      final String free = p.join(temp.path, 'lib', 'free.mkv');
+      final String fileUid = await addVideo(file);
+      final String episodeUid = await addVideo(episode);
+      final String freeUid = await addVideo(free);
+      await addTrack('t1');
+      await addTrack('t2');
+      await bindMv('t1', MusicVideoKind.local, file);
+      await bindMv(
+        't2',
+        MusicVideoKind.animeEpisode,
+        animeEpisodeMusicVideoRef(episodeUid, 0),
+      );
+      final VideoArchiveResult result = await archiveVideoBooks(
+        database: db,
+        bookUids: <String>[fileUid, episodeUid, freeUid],
+      );
+      expect(result.archived, <String>[freeUid]);
+      expect(result.inUse.keys.toSet(), <String>{fileUid, episodeUid});
+      expect(File(file).existsSync(), isTrue);
+      expect(File(episode).existsSync(), isTrue);
+      expect(File(free).existsSync(), isFalse);
+    });
+  });
+
+  test('盘外的特典视频：不进归档计划、不删；自己选上时计划如实报有普通文件', () async {
+    final VideoBookRow main = await rowAt(member('00001'));
+    final VideoBookRow onDisc = await rowAt(member('00002'));
+    final String extraPath = p.join(release, 'Extras', 'NCOP.mkv');
+    final String extraUid = await addVideo(extraPath);
+    final int workId = await db
+        .into(db.videoMetadataWorks)
+        .insert(
+          VideoMetadataWorksCompanion.insert(
+            bookUid: Value<String?>(main.bookUid),
+            mediaType: 'movie',
+            title: 'Movie',
+            updatedAt: 1,
+          ),
+        );
+    await db
+        .into(db.videoMetadataExtras)
+        .insert(
+          VideoMetadataExtrasCompanion.insert(
+            extraKey: 'local:ncop',
+            workId: workId,
+            bookUid: Value<String?>(extraUid),
+            kind: 'extra',
+            sourceKind: 'local',
+            title: 'NCOP',
+            updatedAt: 1,
+          ),
+        );
+    final VideoArchivePlan plan = await planVideoArchive(
+      database: db,
+      bookUids: <String>[main.bookUid],
+    );
+    expect(plan.bookUids.toSet(), <String>{main.bookUid, onDisc.bookUid});
+    expect((plan.hasDiscs, plan.hasFiles), (true, false));
+
+    final VideoArchivePlan both = await planVideoArchive(
+      database: db,
+      bookUids: <String>[main.bookUid, extraUid],
+    );
+    expect((both.hasDiscs, both.hasFiles), (true, true));
+
+    await archiveVideoBooks(database: db, bookUids: plan.bookUids);
+    expect(File(stream('00011')).existsSync(), isFalse);
+    expect(File(extraPath).existsSync(), isTrue);
+    expect(await db.videoBooksArchivedAt(<String>[extraUid]), isEmpty);
+  });
+
+  group('删之前再核一次引用', () {
+    test('等挂钩期间音乐库绑上了 MV：一个文件都不删、不标，报谁在用', () async {
+      final String video = p.join(temp.path, 'lib', 'x.mkv');
+      final String videoUid = await addVideo(video);
+      final List<String> uids = await allUids();
+      final Set<String> before = filesUnder(temp.path);
+      await addTrack('t1');
+      await addTrack('t2');
+      LocalFileDeleteReport? after;
+      final VideoArchiveResult result = await archiveVideoBooks(
+        database: db,
+        bookUids: uids,
+        localFileHooks: LocalVideoFileDeleteHooks(
+          beforeDelete: (_) async {
+            await bindMv('t1', MusicVideoKind.local, stream('00011'));
+            await bindMv('t2', MusicVideoKind.local, video);
+          },
+          afterDelete: (LocalFileDeleteReport r) async => after = r,
+        ),
+      );
+      expect(result.archived, isEmpty);
+      expect(result.inUse.keys.toSet(), <String>{...uids, videoUid});
+      expect(after!.removed, isEmpty);
+      expect(filesUnder(temp.path), before);
+      expect(await db.videoBooksArchivedAt(uids), isEmpty);
+    });
+
+    test('等挂钩期间又入库了用同一张盘 / 同一个文件的条目：不删', () async {
+      final String video = p.join(temp.path, 'lib', 'x.mkv');
+      final String videoUid = await addVideo(video);
+      final List<String> uids = await allUids();
+      final VideoArchiveResult result = await archiveVideoBooks(
+        database: db,
+        bookUids: uids,
+        localFileHooks: LocalVideoFileDeleteHooks(
+          beforeDelete: (_) async {
+            for (final (String uid, String path) in <(String, String)>[
+              ('video/late-disc', member('00001')),
+              ('video/late-file', video),
+            ]) {
+              await db.upsertVideoBook(
+                VideoBooksCompanion.insert(
+                  bookUid: uid,
+                  title: uid,
+                  videoPath: rootRegistry.toStored(path),
+                ),
+              );
+            }
+          },
+        ),
+      );
+      expect(result.archived, isEmpty);
+      expect(result.filesRemain, <String>[videoUid]);
+      expect(result.inUse, hasLength(2));
+      expect(File(stream('00011')).existsSync(), isTrue);
+      expect(File(video).existsSync(), isTrue);
+    });
+
+    test('等挂钩期间才冒出来的码流没通知过引用方：不删，这张盘不标', () async {
+      final List<String> uids = await allUids();
+      final VideoArchiveResult result = await archiveVideoBooks(
+        database: db,
+        bookUids: uids,
+        localFileHooks: LocalVideoFileDeleteHooks(
+          beforeDelete: (_) async => touch(stream('00099')),
+        ),
+      );
+      expect(result.filesRemain.toSet(), uids.toSet());
+      expect(File(stream('00099')).existsSync(), isTrue);
+    });
   });
 }

@@ -1,5 +1,6 @@
 /// 归档 / 取消归档确认框的「同步到其他设备」勾选（拍板台 design-video-archive-sync-ask1，选 a，
 /// `video_archive_prompt.dart`）：默认不勾；没有同步通道、标记没同步过时不问。
+/// 确认框照实写会删什么（原盘 / 普通文件 / 同盘带进来的 / 音乐库在用不删的）。
 /// 重新导入后问「同时取消其他设备上的归档标记？」（拍板台 design-video-archive-reimport，选 a）。
 library;
 
@@ -14,6 +15,8 @@ import 'package:fushi/src/media/video/video_archive_prompt.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/video_archive.dart'
+    show VideoArchivePlan;
 import 'package:fushi_engine/privacy/media_lock.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -68,6 +71,96 @@ void main() {
     await tester.pumpAndSettle();
     return () => got;
   }
+
+  group('确认框写明会删什么', () {
+    const MediaVisibility all = MediaVisibility.all;
+
+    Future<List<VideoBookRow>> rows(int n, {String prefix = 'e'}) async {
+      for (int i = 0; i < n; i++) {
+        await db.upsertVideoBook(
+          VideoBooksCompanion(
+            bookUid: Value('video/$prefix$i'),
+            title: Value('$prefix title $i'),
+            videoPath: Value(StoredPath.external('https://x/$prefix$i.mkv')),
+            importedAt: const Value(1),
+          ),
+        );
+      }
+      return db.getVideoBooksByBookUids(<String>[
+        for (int i = 0; i < n; i++) 'video/$prefix$i',
+      ]);
+    }
+
+    VideoArchivePlan plan({
+      bool discs = false,
+      bool files = false,
+      List<VideoBookRow> sameDisc = const <VideoBookRow>[],
+      List<VideoBookRow> music = const <VideoBookRow>[],
+    }) => VideoArchivePlan(
+      bookUids: const <String>[],
+      sameDisc: sameDisc,
+      hasDiscs: discs,
+      hasFiles: files,
+      musicInUse: music,
+    );
+
+    test('原盘与普通文件混着：两样都写，合集入口也一样', () {
+      final VideoArchivePlan both = plan(discs: true, files: true);
+      for (final String text in <String>[
+        videoArchivePlanDescription(both, visibility: all),
+        videoArchiveCollectionMessage(
+          both,
+          collectionName: 'C',
+          visibility: all,
+        ),
+      ]) {
+        expect(text, contains(t.video_archive_mode_desc));
+        expect(text, contains(t.video_archive_disc_desc));
+      }
+      expect(
+        videoArchivePlanDescription(plan(discs: true), visibility: all),
+        t.video_archive_disc_desc,
+      );
+      expect(
+        videoArchiveCollectionMessage(
+          plan(files: true),
+          collectionName: 'C',
+          visibility: all,
+        ),
+        t.video_archive_confirm_message(title: 'C'),
+      );
+    });
+
+    test('同盘带进来的一条不漏地列名；音乐库在用、不删的也列', () async {
+      final List<VideoBookRow> same = await rows(12);
+      final List<VideoBookRow> music = await rows(1, prefix: 'mv');
+      final String text = videoArchiveCollectionMessage(
+        plan(discs: true, sameDisc: same, music: music),
+        collectionName: 'C',
+        visibility: all,
+      );
+      for (final VideoBookRow row in <VideoBookRow>[...same, ...music]) {
+        expect(text, contains('· ${row.title}'));
+      }
+      expect(text, contains(t.video_archive_disc_companions(n: 12)));
+      expect(text, contains(t.video_archive_music_in_use(n: 1)));
+    });
+
+    test('上锁未解锁的同盘条目只报条数，不写片名', () async {
+      final List<VideoBookRow> same = await rows(2);
+      await db.setMediaLocked(TagHostKind.video, 'video/e1', true);
+      final String text = videoArchivePlanDescription(
+        plan(discs: true, sameDisc: same),
+        visibility: MediaVisibility.fromSnapshot(
+          await MediaLockSnapshot.load(db),
+        ),
+      );
+      expect(text, contains('· e title 0'));
+      expect(text, isNot(contains('e title 1')));
+      expect(text, contains(t.video_archive_locked_entries(n: 1)));
+      expect(text, contains(t.video_archive_disc_companions(n: 2)));
+    });
+  });
 
   testWidgets('归档确认：默认不勾 → false；勾了 → true；取消 → null', (
     WidgetTester tester,

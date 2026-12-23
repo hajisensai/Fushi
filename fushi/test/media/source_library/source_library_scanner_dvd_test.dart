@@ -286,7 +286,7 @@ void main() {
         bookUids: <String>[main.bookUid],
       );
       expect(partial.archived, isEmpty);
-      expect(partial.discsInUse[main.bookUid]!.otherEntries, <String>[
+      expect(partial.inUse[main.bookUid]!.otherEntries, <String>[
         extra.bookUid,
       ]);
 
@@ -365,7 +365,7 @@ void main() {
         database: db,
         bookUids: uids.skip(1),
       );
-      expect(partial.discsInUse.keys.toSet(), uids.skip(1).toSet());
+      expect(partial.inUse.keys.toSet(), uids.skip(1).toSet());
       expect(File(iso).existsSync(), isTrue);
 
       final VideoArchiveResult result = await archiveVideoBooks(
