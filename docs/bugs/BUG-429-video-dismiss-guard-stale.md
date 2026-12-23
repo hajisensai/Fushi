@@ -1,8 +1,8 @@
 ## BUG-429 · video _onDismissBarrierTap 守卫期望 _topVisiblePopupIndex 但 TODO-834 已改回 _popNestedPopupAt(0)
 - **报告**：2026-06-26（用户：）
 - **真实性**：（沿真实代码路径验真伪后填：✅ 真 bug / ❌ 未复现，附根因 `file:line`）
-- **[ ] ① 未修复** —
-- **[ ] ② 未加自动化测试** —
+- **[x] ① 已修复**（已核实合入 `develop @ d0668e7b`：`fushi/test/media/video/video_player_keyboard_static_test.dart:681`、`695` 已改匹配 `_popNestedPopupAt(0)`，正文「修复」节已勾 `[x]`） —
+- **[x] ② 已加自动化测试**（已核实合入：`fushi/test/media/video/video_player_keyboard_static_test.dart:681-695`，正文「测试」节已勾 `[x]`） —
 - **备注**：
 
 
