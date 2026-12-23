@@ -2560,14 +2560,11 @@ class VideoSourceScrapeCoordinator
       // 刮削按 AniDB 作品拆分是自动整理，不是用户拒绝这个分组（不记整理分组键）。
       await database.deleteMediaCollection(collection.id, userIntent: false);
     } else {
-      for (final String uid in splitUids) {
-        await database.removeFromCollection(
-          collection.id,
-          MediaKind.video,
-          uid,
-          userIntent: false,
-        );
-      }
+      await database
+          .removeAllFromCollection(collection.id, <CollectionMemberKey>[
+            for (final String uid in splitUids)
+              (mediaType: MediaKind.video.dbValue, entryKey: uid),
+          ], userIntent: false);
       await _store.removeCollectionOwnedWork(collection.id);
       await database.deleteCollectionScrapeMeta(collection.id);
     }
@@ -2863,14 +2860,10 @@ class VideoSourceScrapeCoordinator
       name,
       collectionType: 'playlist',
     );
-    for (final VideoBookRow member in group.members) {
-      await database.addToCollection(
-        newId,
-        MediaKind.video,
-        member.bookUid,
-        userIntent: false,
-      );
-    }
+    await database.addAllToCollection(newId, <CollectionMemberAddition>[
+      for (final VideoBookRow member in group.members)
+        CollectionMemberAddition.of(MediaKind.video, member.bookUid),
+    ], userIntent: false);
     final MediaCollectionRow row = (await database.getMediaCollectionById(
       newId,
     ))!;

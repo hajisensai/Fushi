@@ -1171,13 +1171,13 @@ class DiscLibraryImporter {
     );
     if (collection == null) return;
     if (CollectionOrigin.parse(collection.origin).isOrganizerManaged) {
-      for (final String uid in uids) {
-        await _db.removeFromCollectionAutomatically(
-          collectionId,
-          MediaKind.video.dbValue,
-          uid,
-        );
-      }
+      await _db.removeAllFromCollectionAutomatically(
+        collectionId,
+        <CollectionMemberKey>[
+          for (final String uid in uids)
+            (mediaType: MediaKind.video.dbValue, entryKey: uid),
+        ],
+      );
       return;
     }
     for (final String uid in uids) {
@@ -1369,17 +1369,13 @@ class DiscLibraryImporter {
                 ),
               ),
           ], sourceId: sourceId);
-      for (final VideoAdmissionOutcome outcome in admitted) {
-        final String uid = outcome.admittedOrThrow.bookUid;
-        if (members.add(uid)) {
-          await _db.addToCollection(
-            collectionId,
-            MediaKind.video,
-            uid,
-            userIntent: false,
-          );
-        }
-      }
+      final List<CollectionMemberAddition> joining = <CollectionMemberAddition>[
+        for (final VideoAdmissionOutcome outcome in admitted)
+          if (outcome.admittedOrThrow.bookUid case final String uid
+              when members.add(uid))
+            CollectionMemberAddition.of(MediaKind.video, uid),
+      ];
+      await _db.addAllToCollection(collectionId, joining, userIntent: false);
       for (final String uid in members) {
         final VideoBookRow? row = byUid[uid];
         if (row == null) continue;

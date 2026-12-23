@@ -776,23 +776,32 @@ Future<Map<String, Object?>?> _importSeries(
   }
   entry['seriesKey'] = seriesKey;
   final int? collection = seriesCollectionId(seriesKey);
+  final Map<String, String> joining = <String, String>{};
   for (final _VolumeOutcome o in members) {
     final String bookKey = o.bookKey!;
     if (await resolveSeriesKey(host, bookKey) != null) continue;
     if (collection != null) {
       final EpubBookRow? row = await db.getEpubBook(bookKey);
       if (row == null) continue;
-      final String entryKey = row.uid.isNotEmpty ? row.uid : bookKey;
-      await db.addToCollection(collection, MediaKind.epub, entryKey);
-      collectionAdds.add(<String, Object?>{
-        'collection': collection,
-        'entryKey': entryKey,
-        'bookKey': bookKey,
-      });
+      joining[bookKey] = row.uid.isNotEmpty ? row.uid : bookKey;
     } else {
       await store.link(bookKey, seriesKey);
       linksAdded.add(bookKey);
     }
+  }
+  if (collection != null) {
+    await db.addAllToCollection(collection, <CollectionMemberAddition>[
+      for (final String entryKey in joining.values)
+        CollectionMemberAddition.of(MediaKind.epub, entryKey),
+    ]);
+    collectionAdds.addAll(<Map<String, Object?>>[
+      for (final MapEntry<String, String> e in joining.entries)
+        <String, Object?>{
+          'collection': collection,
+          'entryKey': e.value,
+          'bookKey': e.key,
+        },
+    ]);
   }
   final SeriesCastProfile after = await store.update(seriesKey, (
     SeriesCastProfile profile,
@@ -972,16 +981,23 @@ Future<MangaPackageUndoResult> revertMangaAudioPackageImport(
             }
           });
         }
+        final Map<int, List<CollectionMemberKey>> leaving =
+            <int, List<CollectionMemberKey>>{};
         for (final Object? add
             in (s['collectionAdds'] as List<Object?>?) ?? const <Object?>[]) {
           if (add is! Map || keptVolumes.contains('${add['bookKey']}')) {
             continue;
           }
-          await db.removeFromCollection(
-            (add['collection']! as num).toInt(),
-            MediaKind.epub,
-            '${add['entryKey']}',
-          );
+          (leaving[(add['collection']! as num).toInt()] ??=
+                  <CollectionMemberKey>[])
+              .add((
+                mediaType: MediaKind.epub.dbValue,
+                entryKey: '${add['entryKey']}',
+              ));
+        }
+        for (final MapEntry<int, List<CollectionMemberKey>> e
+            in leaving.entries) {
+          await db.removeAllFromCollection(e.key, e.value);
         }
         for (final Object? k
             in (s['linksAdded'] as List<Object?>?) ?? const <Object?>[]) {

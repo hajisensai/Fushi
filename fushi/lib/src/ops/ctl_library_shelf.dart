@@ -467,23 +467,31 @@ class LibraryCtlShelf {
   ) async {
     await _requireCollection(id);
     final List<Map<String, Object?>> results = <Map<String, Object?>>[];
-    for (final LibraryCtlKey key in keys) {
-      final MediaRef ref = await collectionRefFor(key);
-      final List<MediaCollectionItemRow> items = await _db.getCollectionItems(
-        id,
-      );
-      final bool already = items.any(
-        (MediaCollectionItemRow it) =>
-            it.mediaType == ref.dbMediaType && it.entryKey == ref.entryKey,
-      );
-      if (already) {
-        results.add(<String, Object?>{'key': key.wire, 'status': 'already'});
-        continue;
-      }
-      if (items.isNotEmpty) {
-        final List<MediaCollectionRow> sameDomain = await _db
-            .getMediaCollectionsForEntryDomain(ref.kind, ref.entryKey);
-        if (!sameDomain.any((MediaCollectionRow c) => c.id == id)) {
+    final CollectionShelfDomain Function(MediaKind, String) domainOf = await _db
+        .collectionShelfDomainResolver();
+    final Set<CollectionMemberKey> present = <CollectionMemberKey>{
+      for (final MediaCollectionItemRow it in await _db.getCollectionItems(id))
+        (mediaType: it.mediaType, entryKey: it.entryKey),
+    };
+    final Set<CollectionShelfDomain> domains = <CollectionShelfDomain>{
+      for (final CollectionMemberKey m in present)
+        if (MediaKind.tryParse(m.mediaType) case final MediaKind kind)
+          domainOf(kind, m.entryKey),
+    };
+    final List<CollectionMemberAddition> joining = <CollectionMemberAddition>[];
+    try {
+      for (final LibraryCtlKey key in keys) {
+        final MediaRef ref = await collectionRefFor(key);
+        final CollectionMemberAddition member = CollectionMemberAddition.of(
+          ref.kind,
+          ref.entryKey,
+        );
+        if (present.contains(member.key)) {
+          results.add(<String, Object?>{'key': key.wire, 'status': 'already'});
+          continue;
+        }
+        final CollectionShelfDomain domain = domainOf(ref.kind, ref.entryKey);
+        if (present.isNotEmpty && !domains.contains(domain)) {
           results.add(<String, Object?>{
             'key': key.wire,
             'status': 'rejected',
@@ -491,9 +499,14 @@ class LibraryCtlShelf {
           });
           continue;
         }
+        present.add(member.key);
+        domains.add(domain);
+        joining.add(member);
+        results.add(<String, Object?>{'key': key.wire, 'status': 'added'});
       }
-      await _db.addToCollection(id, ref.kind, ref.entryKey);
-      results.add(<String, Object?>{'key': key.wire, 'status': 'added'});
+    } finally {
+      // 中途有键认不出条目时照样先把它前面的加进去，再把失败交给调用方。
+      await _db.addAllToCollection(id, joining);
     }
     return <String, Object?>{
       if (results.any((Map<String, Object?> r) => r['status'] == 'rejected'))
@@ -534,22 +547,25 @@ class LibraryCtlShelf {
   ) async {
     await _requireCollection(id);
     final List<Map<String, Object?>> results = <Map<String, Object?>>[];
+    final Set<CollectionMemberKey> present = <CollectionMemberKey>{
+      for (final MediaCollectionItemRow it in await _db.getCollectionItems(id))
+        (mediaType: it.mediaType, entryKey: it.entryKey),
+    };
+    final List<CollectionMemberKey> leaving = <CollectionMemberKey>[];
     for (final LibraryCtlKey key in keys) {
       final MediaRef ref = await memberRefFor(key);
-      final List<MediaCollectionItemRow> items = await _db.getCollectionItems(
-        id,
+      final CollectionMemberKey member = (
+        mediaType: ref.dbMediaType,
+        entryKey: ref.entryKey,
       );
-      final bool present = items.any(
-        (MediaCollectionItemRow it) =>
-            it.mediaType == ref.dbMediaType && it.entryKey == ref.entryKey,
-      );
-      if (!present) {
-        results.add(<String, Object?>{'key': key.wire, 'status': 'absent'});
-        continue;
-      }
-      await _db.removeFromCollection(id, ref.kind, ref.entryKey);
-      results.add(<String, Object?>{'key': key.wire, 'status': 'removed'});
+      final bool removes = present.remove(member);
+      if (removes) leaving.add(member);
+      results.add(<String, Object?>{
+        'key': key.wire,
+        'status': removes ? 'removed' : 'absent',
+      });
     }
+    await _db.removeAllFromCollection(id, leaving);
     return <String, Object?>{
       'id': id,
       'collectionDeleted': await _db.getMediaCollectionById(id) == null,
@@ -620,20 +636,23 @@ class LibraryCtlShelf {
     if (revived == null) return CollectionRevival.unreadable;
     if (revived != id) return CollectionRevival.superseded;
     if (withMembers) {
+      final List<CollectionMemberAddition> additions =
+          <CollectionMemberAddition>[];
       for (final Object? member in members) {
         if (member is! Map ||
             member['t'] is! String ||
             member['k'] is! String) {
           return CollectionRevival.unreadable;
         }
-        await _db.addToCollectionRaw(
-          id,
-          member['t'] as String,
-          member['k'] as String,
-          userIntent: false,
-          pinnedByUser: member['pinned'] == true,
+        additions.add(
+          CollectionMemberAddition(
+            member['t'] as String,
+            member['k'] as String,
+            pinnedByUser: member['pinned'] == true,
+          ),
         );
       }
+      await _db.addAllToCollection(id, additions, userIntent: false);
     }
     final MediaCollectionRow before = (await _db.getMediaCollectionById(id))!;
     final int imagesBefore = (await _db.getMediaImagesForCollection(id)).length;

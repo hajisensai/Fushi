@@ -429,14 +429,10 @@ class VideoLibraryIntake {
           origin: origin,
           organizeKey: organizeKey,
         );
-        for (final String uid in episodeUids) {
-          await _db.addToCollection(
-            collectionId,
-            MediaKind.video,
-            uid,
-            userIntent: false,
-          );
-        }
+        await _db.addAllToCollection(collectionId, <CollectionMemberAddition>[
+          for (final String uid in episodeUids)
+            CollectionMemberAddition.of(MediaKind.video, uid),
+        ], userIntent: false);
       },
     );
     return (
@@ -531,27 +527,26 @@ class VideoLibraryIntake {
             }
           }
         }
+        final List<CollectionMemberAddition> joining =
+            <CollectionMemberAddition>[];
         for (final VideoAdmissionOutcome outcome in outcomes) {
           final String uid = outcome.admittedOrThrow.bookUid;
           if (!retained.add(uid) || members.containsKey(uid)) continue;
-          await _db.addToCollection(
-            collectionId,
-            MediaKind.video,
-            uid,
-            userIntent: false,
-          );
-          added++;
+          joining.add(CollectionMemberAddition.of(MediaKind.video, uid));
         }
-        for (final String uid in members.keys) {
-          if (retained.contains(uid)) continue;
-          await _db.removeFromCollection(
-            collectionId,
-            MediaKind.video,
-            uid,
-            userIntent: false,
-          );
-          removed++;
-        }
+        await _db.addAllToCollection(collectionId, joining, userIntent: false);
+        added = joining.length;
+        final List<CollectionMemberKey> leaving = <CollectionMemberKey>[
+          for (final String uid in members.keys)
+            if (!retained.contains(uid))
+              (mediaType: MediaKind.video.dbValue, entryKey: uid),
+        ];
+        await _db.removeAllFromCollection(
+          collectionId,
+          leaving,
+          userIntent: false,
+        );
+        removed = leaving.length;
       },
     );
     return (added: added, removed: removed);

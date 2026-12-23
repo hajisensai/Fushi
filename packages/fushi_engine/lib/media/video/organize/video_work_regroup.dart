@@ -252,14 +252,6 @@ Future<VideoRegroupResult> regroupVideoFiles(
         for (final VideoMetadataEpisodeRow e in bound) _episodeSnapshot(e),
       ],
     });
-    if (from != null) {
-      await db.removeFromCollectionRaw(
-        from,
-        MediaKind.video.dbValue,
-        uid,
-        userIntent: false,
-      );
-    }
     for (final VideoMetadataEpisodeRow e in bound) {
       await (db.update(
         db.videoMetadataEpisodes,
@@ -274,14 +266,25 @@ Future<VideoRegroupResult> regroupVideoFiles(
       );
     }
     if (pin != null) await db.clearVideoEpisodeBindingOverride(uid);
-    if (targetId != null) {
-      await db.addToCollection(
-        targetId,
-        MediaKind.video,
-        uid,
-        userIntent: false,
-      );
-    }
+  }
+  final Map<int, List<CollectionMemberKey>> leavingMembers =
+      <int, List<CollectionMemberKey>>{};
+  for (final (String uid, int? from, MediaCollectionItemRow? _) in plan) {
+    if (from == null) continue;
+    (leavingMembers[from] ??= <CollectionMemberKey>[]).add((
+      mediaType: MediaKind.video.dbValue,
+      entryKey: uid,
+    ));
+  }
+  for (final MapEntry<int, List<CollectionMemberKey>> e
+      in leavingMembers.entries) {
+    await db.removeAllFromCollection(e.key, e.value, userIntent: false);
+  }
+  if (targetId != null) {
+    await db.addAllToCollection(targetId, <CollectionMemberAddition>[
+      for (final (String uid, int? _, MediaCollectionItemRow? _) in plan)
+        CollectionMemberAddition.of(MediaKind.video, uid),
+    ], userIntent: false);
   }
 
   final Map<String, int> after = await primaryVideoWorkCollections(db);
@@ -327,11 +330,17 @@ Future<VideoRegroupRevert> revertVideoRegroup(
       ? await primaryVideoWorkCollections(db)
       : const <String, int>{};
 
-  Future<bool> isMember(int collectionId, String uid) async =>
-      (await db.getCollectionItems(collectionId)).any(
-        (MediaCollectionItemRow item) =>
-            item.mediaType == MediaKind.video.dbValue && item.entryKey == uid,
-      );
+  // 成员的搬动攒到逐条判完再一次写，所以这一轮里各合集的成员只读一次。
+  final Map<int, Set<String>> videosIn = <int, Set<String>>{};
+  Future<Set<String>> videosOf(int collectionId) async =>
+      videosIn[collectionId] ??= <String>{
+        for (final MediaCollectionItemRow item in await db.getCollectionItems(
+          collectionId,
+        ))
+          if (item.mediaType == MediaKind.video.dbValue) item.entryKey,
+      };
+  final Set<String> leavingTarget = <String>{};
+  final Map<int, Map<String, int?>> returning = <int, Map<String, int?>>{};
 
   for (final Object? raw in payload['items'] as List) {
     if (raw is! Map || raw['uid'] is! String) {
@@ -344,10 +353,12 @@ Future<VideoRegroupRevert> revertVideoRegroup(
       superseded++;
       continue;
     }
-    final bool backAlready = from != null && await isMember(from, uid);
+    final bool backAlready =
+        from != null && (await videosOf(from)).contains(uid);
     final bool stillAtTarget = target == null
         ? !backAlready && !primaryNow.containsKey(uid)
-        : await isMember(target, uid);
+        : (await videosOf(target)).contains(uid) &&
+              !leavingTarget.contains(uid);
     if (!stillAtTarget) {
       superseded++;
       continue;
@@ -356,32 +367,10 @@ Future<VideoRegroupRevert> revertVideoRegroup(
       failed++;
       continue;
     }
-    if (target != null) {
-      await db.removeFromCollectionRaw(
-        target,
-        MediaKind.video.dbValue,
-        uid,
-        userIntent: false,
-      );
-    }
+    if (target != null) leavingTarget.add(uid);
     if (from != null && !backAlready) {
-      await db.addToCollectionRaw(
-        from,
-        MediaKind.video.dbValue,
-        uid,
-        userIntent: false,
-        pinnedByUser: false,
-      );
-      final int? sortIndex = (raw['sortIndex'] as num?)?.toInt();
-      if (sortIndex != null) {
-        await (db.update(db.mediaCollectionItems)..where(
-              (tbl) =>
-                  tbl.collectionId.equals(from) &
-                  tbl.mediaType.equals(MediaKind.video.dbValue) &
-                  tbl.entryKey.equals(uid),
-            ))
-            .write(MediaCollectionItemsCompanion(sortIndex: Value(sortIndex)));
-      }
+      (returning[from] ??= <String, int?>{})[uid] = (raw['sortIndex'] as num?)
+          ?.toInt();
     }
     final Object? episodes = raw['episodes'];
     if (episodes is List) {
@@ -422,6 +411,29 @@ Future<VideoRegroupRevert> revertVideoRegroup(
       );
     }
     reverted++;
+  }
+  if (target != null) {
+    await db.removeAllFromCollection(target, <CollectionMemberKey>[
+      for (final String uid in leavingTarget)
+        (mediaType: MediaKind.video.dbValue, entryKey: uid),
+    ], userIntent: false);
+  }
+  for (final MapEntry<int, Map<String, int?>> back in returning.entries) {
+    await db.addAllToCollection(back.key, <CollectionMemberAddition>[
+      for (final String uid in back.value.keys)
+        CollectionMemberAddition.of(MediaKind.video, uid, pinnedByUser: false),
+    ], userIntent: false);
+    for (final MapEntry<String, int?> member in back.value.entries) {
+      final int? sortIndex = member.value;
+      if (sortIndex == null) continue;
+      await (db.update(db.mediaCollectionItems)..where(
+            (tbl) =>
+                tbl.collectionId.equals(back.key) &
+                tbl.mediaType.equals(MediaKind.video.dbValue) &
+                tbl.entryKey.equals(member.key),
+          ))
+          .write(MediaCollectionItemsCompanion(sortIndex: Value(sortIndex)));
+    }
   }
   if (reverted > 0) db.notifyVideoLibraryChanged();
   return (reverted: reverted, superseded: superseded, failed: failed);

@@ -279,6 +279,7 @@ Future<List<VideoBookRow>> ensureBlurayDiscTitlesInLibrary(
             ),
         ], sourceId: owner);
     final List<String> uids = <String>[];
+    final List<CollectionMemberAddition> joining = <CollectionMemberAddition>[];
     for (int i = 0; i < paths.length; i++) {
       final String path = paths[i];
       final String playlistId = p.basenameWithoutExtension(path);
@@ -303,13 +304,11 @@ Future<List<VideoBookRow>> ensureBlurayDiscTitlesInLibrary(
         );
       }
       if (collectionId != null) {
-        await db.addToCollection(
-          collectionId,
-          MediaKind.video,
-          uid,
-          userIntent: false,
-        );
+        joining.add(CollectionMemberAddition.of(MediaKind.video, uid));
       }
+    }
+    if (collectionId != null) {
+      await db.addAllToCollection(collectionId, joining, userIntent: false);
     }
     return <VideoBookRow>[
       for (final String uid in uids) (await repo.getByBookUid(uid))!,

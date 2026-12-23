@@ -2101,14 +2101,15 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     final int collectionId = await appModel.database.createMediaCollection(
       name,
     );
-    for (final ShelfEntryRef ref in refs) {
-      // v83：epub 落库键 = uid（[_collectionEntryKeyFor]，剪枝时已刷新换算表）。
-      await appModel.database.addToCollection(
-        collectionId,
-        ref.mediaType,
-        _collectionEntryKeyFor(ref),
-      );
-    }
+    // v83：epub 落库键 = uid（[_collectionEntryKeyFor]，剪枝时已刷新换算表）。
+    await appModel.database
+        .addAllToCollection(collectionId, <CollectionMemberAddition>[
+          for (final ShelfEntryRef ref in refs)
+            CollectionMemberAddition.of(
+              ref.mediaType,
+              _collectionEntryKeyFor(ref),
+            ),
+        ]);
     if (!mounted) return;
     _exitSelectionMode();
     _shelfMapsFuture = _loadShelfMaps();
@@ -2121,14 +2122,15 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     int collectionId,
     List<ShelfEntryRef> refs,
   ) async {
-    for (final ShelfEntryRef ref in refs) {
-      // v83：epub 落库键 = uid（[_collectionEntryKeyFor]，剪枝时已刷新换算表）。
-      await appModel.database.addToCollection(
-        collectionId,
-        ref.mediaType,
-        _collectionEntryKeyFor(ref),
-      );
-    }
+    // v83：epub 落库键 = uid（[_collectionEntryKeyFor]，剪枝时已刷新换算表）。
+    await appModel.database
+        .addAllToCollection(collectionId, <CollectionMemberAddition>[
+          for (final ShelfEntryRef ref in refs)
+            CollectionMemberAddition.of(
+              ref.mediaType,
+              _collectionEntryKeyFor(ref),
+            ),
+        ]);
     if (!mounted) return;
     _exitSelectionMode();
     _shelfMapsFuture = _loadShelfMaps();
@@ -2176,14 +2178,11 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       targetId: targetId,
       sourceIds: collectionIds,
     );
-    for (final ShelfEntryRef ref in refs) {
-      // v83：epub 落库键 = uid（[_collectionEntryKeyFor]，剪枝时已刷新换算表）。
-      await db.addToCollection(
-        targetId,
-        ref.mediaType,
-        _collectionEntryKeyFor(ref),
-      );
-    }
+    // v83：epub 落库键 = uid（[_collectionEntryKeyFor]，剪枝时已刷新换算表）。
+    await db.addAllToCollection(targetId, <CollectionMemberAddition>[
+      for (final ShelfEntryRef ref in refs)
+        CollectionMemberAddition.of(ref.mediaType, _collectionEntryKeyFor(ref)),
+    ]);
     await db.renameMediaCollection(targetId, name);
     if (!mounted) return;
     _exitSelectionMode();

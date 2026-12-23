@@ -421,25 +421,20 @@ Future<void> rehomeDissolvedOrganizerCollections(
       target = await db.getMediaCollectionById(id);
     }
     if (target == null) continue;
-    final Set<String> tombstoned = await db.collectionMemberTombstoneKeysFor(
-      target.name,
-      target.collectionType,
+    await db.addAllToCollection(
+      target.id,
+      <CollectionMemberAddition>[
+        for (final MediaCollectionItemRow m in d.members)
+          CollectionMemberAddition(
+            m.mediaType,
+            m.entryKey,
+            // 成员搬家：「用户亲手放进来」跟着走（v159）。
+            pinnedByUser: m.pinnedByUser,
+          ),
+      ],
+      userIntent: false,
+      skipTombstoned: true,
     );
-    for (final MediaCollectionItemRow m in d.members) {
-      if (tombstoned.contains(
-        await db.collectionMemberTombstoneKeyOf(m.mediaType, m.entryKey),
-      )) {
-        continue;
-      }
-      await db.addToCollectionRaw(
-        target.id,
-        m.mediaType,
-        m.entryKey,
-        userIntent: false,
-        // 成员搬家：「用户亲手放进来」跟着走（v159）。
-        pinnedByUser: m.pinnedByUser,
-      );
-    }
     await db.absorbOrganizeIdentity(targetId: target.id, source: d.row);
   }
 }

@@ -1109,15 +1109,15 @@ Future<void> reconcileVideoDownloadJobsAfterLocalDelete({
         }
       } else {
         final int now = DateTime.now().millisecondsSinceEpoch;
-        for (final VideoDownloadJobFileRow file in hit) {
-          await database.updateVideoDownloadJobFile(
-            file.id,
-            VideoDownloadJobFilesCompanion(
-              status: const Value<String>(VideoDownloadJobFileStatus.skipped),
-              updatedAt: Value<int>(now),
-            ),
-          );
-        }
+        await database.writeVideoDownloadJobFiles(
+          updates: <int, VideoDownloadJobFilesCompanion>{
+            for (final VideoDownloadJobFileRow file in hit)
+              file.id: VideoDownloadJobFilesCompanion(
+                status: const Value<String>(VideoDownloadJobFileStatus.skipped),
+                updatedAt: Value<int>(now),
+              ),
+          },
+        );
       }
     } on VideoDownloadJobDeleteIncomplete {
       // 任务已删、遗留（被占用的文件 / 没摘掉的种子）已由
@@ -1977,27 +1977,27 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         ),
       );
       if (selectedFileIndexes != null) {
-        for (final InspectedTorrentFile file in metainfo!.files) {
-          final bool selected = selectedFileIndexes.contains(file.index);
-          await database.upsertVideoDownloadJobFile(
-            VideoDownloadJobFilesCompanion(
-              jobId: Value<String>(jobId),
-              backendFileIndex: Value<int?>(file.index),
-              originalRelativePath: Value<String>(file.path),
-              currentRelativePath: Value<String>(file.path),
-              kind: const Value<String>('other'),
-              sizeBytes: Value<int?>(file.length),
-              selected: Value<bool>(selected),
-              status: Value<String>(
-                selected
-                    ? VideoDownloadJobFileStatus.pending
-                    : VideoDownloadJobFileStatus.skipped,
+        await database.writeVideoDownloadJobFiles(
+          upserts: <VideoDownloadJobFilesCompanion>[
+            for (final InspectedTorrentFile file in metainfo!.files)
+              VideoDownloadJobFilesCompanion(
+                jobId: Value<String>(jobId),
+                backendFileIndex: Value<int?>(file.index),
+                originalRelativePath: Value<String>(file.path),
+                currentRelativePath: Value<String>(file.path),
+                kind: const Value<String>('other'),
+                sizeBytes: Value<int?>(file.length),
+                selected: Value<bool>(selectedFileIndexes.contains(file.index)),
+                status: Value<String>(
+                  selectedFileIndexes.contains(file.index)
+                      ? VideoDownloadJobFileStatus.pending
+                      : VideoDownloadJobFileStatus.skipped,
+                ),
+                createdAt: Value<int>(now),
+                updatedAt: Value<int>(now),
               ),
-              createdAt: Value<int>(now),
-              updatedAt: Value<int>(now),
-            ),
-          );
-        }
+          ],
+        );
       }
     });
     wake();
@@ -3578,26 +3578,24 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
       (VideoDownloadJobFileRow row) => !row.selected,
     );
     final int now = _now().millisecondsSinceEpoch;
+    final Map<int, VideoDownloadJobFilesCompanion> updates =
+        <int, VideoDownloadJobFilesCompanion>{};
+    final List<VideoDownloadJobFilesCompanion> added =
+        <VideoDownloadJobFilesCompanion>[];
     for (final TorrentFileEntry file in files) {
-      _ensureLeaseHeld();
       final VideoDownloadJobFileRow? row = byIndex[file.index];
       if (row != null) {
-        await database.updateVideoDownloadJobFile(
-          row.id,
-          VideoDownloadJobFilesCompanion(
-            currentRelativePath: Value<String>(file.name),
-            sizeBytes: Value<int?>(file.size),
-            status: Value<String>(
-              row.selected
-                  ? selectedStatus
-                  : VideoDownloadJobFileStatus.skipped,
-            ),
-            updatedAt: Value<int>(now),
+        updates[row.id] = VideoDownloadJobFilesCompanion(
+          currentRelativePath: Value<String>(file.name),
+          sizeBytes: Value<int?>(file.size),
+          status: Value<String>(
+            row.selected ? selectedStatus : VideoDownloadJobFileStatus.skipped,
           ),
+          updatedAt: Value<int>(now),
         );
         continue;
       }
-      await database.upsertVideoDownloadJobFile(
+      added.add(
         VideoDownloadJobFilesCompanion(
           jobId: Value<String>(job.jobId),
           backendFileIndex: Value<int?>(file.index),
@@ -3614,6 +3612,28 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         ),
       );
     }
+    _ensureLeaseHeld();
+    await database.writeVideoDownloadJobFiles(updates: updates, upserts: added);
+  }
+
+  /// 逐个核对任务文件、核对通过才算数的阶段：[verify] 每核对完一个就往 `verified` 里记一笔，
+  /// 全部核对完一次写齐。核对出问题要用户处理时（[VideoDownloadPipelineActionRequired]）
+  /// 已核对过的照样落库——删任务连文件时按 `finalAbsolutePath` 认文件，不能丢。
+  Future<void> _writeVerifiedFileRows(
+    Future<void> Function(Map<int, VideoDownloadJobFilesCompanion> verified)
+    verify,
+  ) async {
+    final Map<int, VideoDownloadJobFilesCompanion> verified =
+        <int, VideoDownloadJobFilesCompanion>{};
+    try {
+      await verify(verified);
+    } on VideoDownloadPipelineActionRequired {
+      _ensureLeaseHeld();
+      await database.writeVideoDownloadJobFiles(updates: verified);
+      rethrow;
+    }
+    _ensureLeaseHeld();
+    await database.writeVideoDownloadJobFiles(updates: verified);
   }
 
   /// 存量修复：已整理过的任务里，随视频发布、却还留在原发布目录的外挂字幕 / 外挂

@@ -458,17 +458,51 @@ mixin _FushiDbContentMisc
   ///
   /// 值没变（取消一本本来就没读完的书）也盖戳：这是用户此刻的意图，同步时它要压过别的
   /// 设备更早写下的标记（与视频「标记未看」同一语义）。
-  Future<int> setEpubBookCompleted(String bookKey, DateTime? at, {int? nowMs}) {
+  Future<int> setEpubBookCompleted(
+    String bookKey,
+    DateTime? at, {
+    int? nowMs,
+  }) => setEpubBooksCompleted(<String>[bookKey], at, nowMs: nowMs);
+
+  /// [setEpubBookCompleted] 的批量版（单本就是一个元素的批量）：一个事务，戳一次读齐，
+  /// 盖同一个新戳的书一条语句写。多本不在循环里逐本调（lint `fushi_batch_db_writes`）。
+  Future<int> setEpubBooksCompleted(
+    Iterable<String> bookKeys,
+    DateTime? at, {
+    int? nowMs,
+  }) async {
+    final Set<String> keys = bookKeys.toSet();
+    if (keys.isEmpty) return 0;
     final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     return transaction(() async {
-      final int? stored = await _epubBookCompletedStamp(bookKey);
-      if (stored == null) return 0;
-      return (update(epubBooks)..where((t) => t.bookKey.equals(bookKey))).write(
-        EpubBooksCompanion(
-          completedAt: Value<DateTime?>(at),
-          completedStampAt: Value<int>(localSyncStampAfter(stored, nowMs: now)),
-        ),
-      );
+      final Map<int, List<String>> byStamp = <int, List<String>>{};
+      for (final TypedResult row
+          in await (selectOnly(epubBooks)
+                ..addColumns(<Expression<Object>>[
+                  epubBooks.bookKey,
+                  epubBooks.completedStampAt,
+                ])
+                ..where(epubBooks.bookKey.isInKeys(keys)))
+              .get()) {
+        final int stamp = localSyncStampAfter(
+          row.read(epubBooks.completedStampAt)!,
+          nowMs: now,
+        );
+        (byStamp[stamp] ??= <String>[]).add(row.read(epubBooks.bookKey)!);
+      }
+      int written = 0;
+      for (final MapEntry<int, List<String>> e in byStamp.entries) {
+        written +=
+            await (update(
+              epubBooks,
+            )..where((t) => t.bookKey.isInKeys(e.value))).write(
+              EpubBooksCompanion(
+                completedAt: Value<DateTime?>(at),
+                completedStampAt: Value<int>(e.key),
+              ),
+            );
+      }
+      return written;
     });
   }
 
