@@ -1,0 +1,570 @@
+#include "scope_sources.hpp"
+
+#include "fushidicts/platform.hpp"
+
+#include <algorithm>
+#include <charconv>
+#include <cstring>
+#include <exception>
+#include <optional>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include "../hash/search_scopes.hpp"
+#include "../memory/memory.hpp"
+
+namespace fushi::scope_sources {
+namespace {
+
+using hash::scope_kind;
+using hash::scope_source;
+
+// 顺着读的 JSON：数据量大（几十 MB）、形状固定，不建树。出错后 [ok] 为假，其后各步都不再动。
+class json_reader {
+ public:
+  explicit json_reader(std::string_view text) : p_(text.data()), end_(text.data() + text.size()) {}
+
+  bool ok() const { return ok_; }
+  char peek() {
+    while (p_ < end_ && (*p_ == ' ' || *p_ == '\n' || *p_ == '\r' || *p_ == '\t')) p_++;
+    return p_ < end_ ? *p_ : '\0';
+  }
+  bool accept(char c) {
+    if (!ok_ || peek() != c) return false;
+    p_++;
+    return true;
+  }
+  void expect(char c) {
+    if (!accept(c)) ok_ = false;
+  }
+
+  std::string string() {
+    std::string out;
+    expect('"');
+    while (ok_) {
+      if (p_ >= end_) {
+        ok_ = false;
+        break;
+      }
+      const char c = *p_++;
+      if (c == '"') break;
+      if (c != '\\') {
+        out.push_back(c);
+        continue;
+      }
+      if (p_ >= end_) {
+        ok_ = false;
+        break;
+      }
+      switch (const char e = *p_++; e) {
+        case 'n': out.push_back('\n'); break;
+        case 't': out.push_back('\t'); break;
+        case 'r': out.push_back('\r'); break;
+        case 'b': out.push_back('\b'); break;
+        case 'f': out.push_back('\f'); break;
+        case 'u': {
+          uint32_t cp = hex4();
+          if (cp >= 0xD800 && cp < 0xDC00 && end_ - p_ >= 6 && p_[0] == '\\' && p_[1] == 'u') {
+            p_ += 2;
+            cp = 0x10000 + ((cp - 0xD800) << 10) + (hex4() - 0xDC00);
+          }
+          append_utf8(out, cp);
+          break;
+        }
+        default: out.push_back(e);
+      }
+    }
+    return out;
+  }
+
+  uint64_t number() {
+    peek();
+    uint64_t v = 0;
+    const auto [end, ec] = std::from_chars(p_, end_, v);
+    if (ec != std::errc{}) ok_ = false;
+    p_ = end;
+    return v;
+  }
+
+  // 数组 / 对象的每一项各调一次；[item] 必须恰好读掉一个值。
+  template <typename Item>
+  void array(const Item& item) {
+    expect('[');
+    if (accept(']')) return;
+    while (ok_) {
+      item();
+      if (!accept(',')) {
+        expect(']');
+        return;
+      }
+    }
+  }
+  template <typename Member>
+  void object(const Member& member) {
+    expect('{');
+    if (accept('}')) return;
+    while (ok_) {
+      const std::string name = string();
+      expect(':');
+      if (ok_) member(name);
+      if (!accept(',')) {
+        expect('}');
+        return;
+      }
+    }
+  }
+
+  void skip(int depth = 0) {
+    if (depth > 64) ok_ = false;
+    if (!ok_) return;
+    switch (peek()) {
+      case '"': string(); return;
+      case '[': array([&] { skip(depth + 1); }); return;
+      case '{': object([&](const std::string&) { skip(depth + 1); }); return;
+      case '\0': ok_ = false; return;
+      default:
+        while (p_ < end_ && !std::strchr(",]} \n\r\t", *p_)) p_++;
+    }
+  }
+
+  static void append_utf8(std::string& out, uint32_t cp) {
+    if (cp >= 0x110000 || (cp >= 0xD800 && cp < 0xE000)) cp = 0xFFFD;
+    if (cp < 0x80) {
+      out.push_back(static_cast<char>(cp));
+    } else if (cp < 0x800) {
+      out.push_back(static_cast<char>(0xC0 | cp >> 6));
+      out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else if (cp < 0x10000) {
+      out.push_back(static_cast<char>(0xE0 | cp >> 12));
+      out.push_back(static_cast<char>(0x80 | (cp >> 6 & 0x3F)));
+      out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else {
+      out.push_back(static_cast<char>(0xF0 | cp >> 18));
+      out.push_back(static_cast<char>(0x80 | (cp >> 12 & 0x3F)));
+      out.push_back(static_cast<char>(0x80 | (cp >> 6 & 0x3F)));
+      out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    }
+  }
+
+ private:
+  uint32_t hex4() {
+    uint32_t v = 0;
+    if (end_ - p_ < 4) {
+      ok_ = false;
+      return 0;
+    }
+    const auto [end, ec] = std::from_chars(p_, p_ + 4, v, 16);
+    if (ec != std::errc{} || end != p_ + 4) ok_ = false;
+    p_ += 4;
+    return v;
+  }
+
+  const char* p_;
+  const char* end_;
+  bool ok_ = true;
+};
+
+// 行里显示的那句：去标签、解实体、去零宽空格。
+std::string plain_text(std::string_view html) {
+  std::string out;
+  for (size_t i = 0; i < html.size();) {
+    if (html[i] == '<') {
+      const size_t close = html.find('>', i);
+      if (close != std::string_view::npos) {
+        i = close + 1;
+        continue;
+      }
+    }
+    if (html[i] == '&') {
+      const size_t semi = html.find(';', i);
+      if (semi != std::string_view::npos && semi - i <= 8) {
+        const std::string_view name = html.substr(i + 1, semi - i - 1);
+        uint32_t cp = 0;
+        if (name == "amp") cp = '&';
+        else if (name == "lt") cp = '<';
+        else if (name == "gt") cp = '>';
+        else if (name == "quot") cp = '"';
+        else if (name == "apos") cp = '\'';
+        else if (name == "nbsp") cp = ' ';
+        else if (name.starts_with("#x") || name.starts_with("#X"))
+          std::from_chars(name.data() + 2, name.data() + name.size(), cp, 16);
+        else if (name.starts_with('#')) std::from_chars(name.data() + 1, name.data() + name.size(), cp);
+        if (cp != 0) {
+          json_reader::append_utf8(out, cp);
+          i = semi + 1;
+          continue;
+        }
+      }
+    }
+    if (html.substr(i).starts_with("\xE2\x80\x8B")) {
+      i += 3;
+      continue;
+    }
+    out.push_back(html[i++]);
+  }
+  return out;
+}
+
+// 词典目录里的媒体库（media.idx + media.bin，格式见 importer.cpp append_media_record）。
+class media_store {
+ public:
+  explicit media_store(const std::string& dir)
+      : index_(memory::map_rd_shared(dir + "/media.idx")), media_(dir + "/media.bin") {
+    if (!index_ || !*index_ || index_->size < 4 || !media_) return;
+    std::memcpy(&count_, index_->data, 4);
+    if (4 + static_cast<uint64_t>(count_) * 8 > index_->size) count_ = 0;
+  }
+
+  // [prefix] 开头的全部文件名，按路径序。
+  std::vector<std::string> list(std::string_view prefix) const {
+    std::vector<std::string> out;
+    std::string path;
+    for (uint32_t i = lower_bound(prefix); i < count_ && path_at(i, path) && path.starts_with(prefix); i++) {
+      out.push_back(path);
+    }
+    return out;
+  }
+
+  std::string read(std::string_view name) const {
+    const uint32_t i = lower_bound(name);
+    std::string path;
+    if (i >= count_ || !path_at(i, path) || path != name) return {};
+    const uint64_t at = offset(i) + 2 + path.size();
+    uint32_t size = 0;
+    if (!media_.read_at(at, &size, 4) || size > media_.size()) return {};
+    std::string out(size, '\0');
+    return media_.read_at(at + 4, out.data(), size) ? out : std::string();
+  }
+
+ private:
+  uint64_t offset(uint32_t i) const {
+    uint64_t v;
+    std::memcpy(&v, index_->data + 4 + static_cast<size_t>(i) * 8, 8);
+    return v;
+  }
+  bool path_at(uint32_t i, std::string& out) const {
+    uint16_t n = 0;
+    if (!media_.read_at(offset(i), &n, 2)) return false;
+    out.resize(n);
+    return n == 0 || media_.read_at(offset(i) + 2, out.data(), n);
+  }
+  uint32_t lower_bound(std::string_view name) const {
+    uint32_t lo = 0;
+    uint32_t hi = count_;
+    std::string path;
+    while (lo < hi) {
+      const uint32_t mid = lo + (hi - lo) / 2;
+      if (!path_at(mid, path)) return count_;
+      if (path < name) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo;
+  }
+
+  memory::shared_mapping index_;
+  memory::file_reader media_;
+  uint32_t count_ = 0;
+};
+
+constexpr std::string_view kMonokakido = "monokakido-search/";
+
+// 见出し由 headwords.index 管，不在这里。
+std::optional<scope_kind> kind_of_tab(std::string_view tab) {
+  static constexpr std::pair<std::string_view, scope_kind> kTabs[] = {
+      {"Idiom", scope_kind::idiom},       {"Phrase", scope_kind::idiom},
+      {"Phrasal Verb", scope_kind::idiom}, {"Example", scope_kind::example},
+      {"Kanji", scope_kind::kanji},       {"Collocation", scope_kind::collocation},
+      {"Meanings", scope_kind::meaning},  {"Group", scope_kind::category},
+      {"Full-Text", scope_kind::fulltext}, {"Compound Noun", scope_kind::compound},
+  };
+  for (const auto& [name, kind] : kTabs) {
+    if (name == tab) return kind;
+  }
+  return std::nullopt;
+}
+
+// `monokakidoSearch.put(<JSON>);` 里的 JSON。
+std::string_view js_payload(std::string_view js) {
+  const size_t open = js.find('(');
+  const size_t close = js.rfind(')');
+  if (open == std::string_view::npos || close == std::string_view::npos || close <= open) return {};
+  return js.substr(open + 1, close - open - 1);
+}
+
+struct tab_info {
+  std::string name;
+  bool split = false;
+  std::string lemmas;
+  std::vector<std::string> shards;
+};
+
+bool read_monokakido(const media_store& media, std::string_view manifest, std::vector<scope_source>& out) {
+  std::vector<tab_info> tabs;
+  uint64_t row_size = 0;
+  json_reader m(js_payload(manifest));
+  m.object([&](const std::string& name) {
+    if (name == "rowSize") {
+      row_size = m.number();
+    } else if (name == "tabs") {
+      // [名字, 匹配方式, 旧式分片, …, 出版社索引的选项]
+      m.array([&] {
+        tab_info tab;
+        size_t at = 0;
+        m.array([&] {
+          if (at++ == 0) {
+            tab.name = m.string();
+          } else if (at == 6 && m.peek() == '{') {
+            m.object([&](const std::string& option) {
+              if (option == "split") {
+                tab.split = m.peek() == 't';
+                m.skip();
+              } else if (option == "lemmaShard" && m.peek() == '"') {
+                tab.lemmas = m.string();
+              } else if (option == "ranges") {
+                m.array([&] {  // [首键, 尾键, 分片名]
+                  size_t field = 0;
+                  m.array([&] {
+                    if (field++ == 2) {
+                      tab.shards.push_back(m.string());
+                    } else {
+                      m.skip();
+                    }
+                  });
+                });
+              } else {
+                m.skip();
+              }
+            });
+          } else {
+            m.skip();
+          }
+        });
+        tabs.push_back(std::move(tab));
+      });
+    } else {
+      m.skip();
+    }
+  });
+  if (!m.ok() || row_size == 0 || row_size > 1 << 20) return false;
+
+  struct target {
+    size_t source;
+    uint32_t row;
+  };
+  std::unordered_multimap<uint32_t, target> wanted;  // 词典的行号 → 要填的行
+  for (const tab_info& tab : tabs) {
+    const std::optional<scope_kind> kind = kind_of_tab(tab.name);
+    if (!kind || tab.shards.empty()) continue;
+    auto it = std::find_if(out.begin(), out.end(), [&](const scope_source& s) { return s.kind == *kind; });
+    if (it == out.end()) {
+      it = out.insert(out.end(), scope_source{});
+      it->kind = *kind;
+      it->split = tab.split;
+    }
+    scope_source& source = *it;
+    const auto source_at = static_cast<size_t>(it - out.begin());
+
+    // 倒排项是三元组（先后, 行号, 匹配方式位）。位：1 前方、2 后方、4 完全、8 部分、16 通配、
+    // 32 字谜、64 只在检索词与整个写法相同时算。只有通配 / 字谜位的是另一套用途，不收。
+    struct raw {
+      std::string term;
+      uint32_t row;
+      bool exact_only;
+    };
+    std::vector<raw> postings;
+    std::unordered_map<uint32_t, uint64_t> first_sort;
+    std::unordered_map<std::string, std::string> lemma_of;
+    if (!tab.lemmas.empty()) {
+      const std::string js = media.read(std::string(kMonokakido) + tab.lemmas + ".js");
+      json_reader r(js_payload(js));
+      r.object([&](const std::string& form) { lemma_of[form] = r.string(); });
+      if (!r.ok()) lemma_of.clear();
+    }
+    for (const std::string& shard : tab.shards) {
+      const std::string js = media.read(std::string(kMonokakido) + shard + ".js");
+      json_reader r(js_payload(js));
+      r.array([&] {
+        size_t field = 0;
+        std::string term;
+        r.array([&] {
+          if (field++ == 0) {
+            term = r.string();
+          } else if (field == 2) {
+            uint64_t triple[3];
+            size_t n = 0;
+            r.array([&] {
+              triple[n++] = r.number();
+              if (n < 3) return;
+              n = 0;
+              if (!(triple[2] & 0xF)) return;
+              const auto row = static_cast<uint32_t>(triple[1]);
+              postings.push_back({term, row, (triple[2] & 64) != 0});
+              const auto [slot, fresh] = first_sort.try_emplace(row, triple[0]);
+              if (!fresh) slot->second = std::min(slot->second, triple[0]);
+            });
+          } else {
+            r.skip();
+          }
+        });
+      });
+      if (!r.ok()) return false;
+    }
+
+    std::vector<std::pair<uint64_t, uint32_t>> order;
+    order.reserve(first_sort.size());
+    for (const auto& [row, sort] : first_sort) order.emplace_back(sort, row);
+    std::sort(order.begin(), order.end());
+    std::unordered_map<uint32_t, uint32_t> number;
+    number.reserve(order.size());
+    const auto base = static_cast<uint32_t>(source.rows.size());
+    source.rows.resize(base + order.size());
+    for (uint32_t i = 0; i < order.size(); i++) {
+      number.emplace(order[i].second, base + i);
+      wanted.emplace(order[i].second, target{source_at, base + i});
+    }
+    // 变化形（went）查得到原形（go）的行。
+    std::unordered_multimap<std::string_view, std::string_view> forms;
+    for (const auto& [form, lemma] : lemma_of) {
+      if (form != lemma) forms.emplace(lemma, form);
+    }
+    source.postings.reserve(source.postings.size() + postings.size());
+    for (raw& p : postings) {
+      const uint32_t row = number.at(p.row);
+      const auto [from, to] = forms.equal_range(p.term);
+      for (auto f = from; f != to; ++f) source.postings.push_back({std::string(f->second), row, true});
+      source.postings.push_back({std::move(p.term), row, p.exact_only});
+    }
+  }
+  if (out.empty()) return true;
+
+  // rows-<n>.js：[词条键, 锚点, 显示用 HTML, 附注, 词条锚点]
+  std::string shard_js;
+  for (const std::string& path : media.list(std::string(kMonokakido) + "rows-")) {
+    const std::string_view digits = std::string_view(path).substr(kMonokakido.size() + 5);
+    uint32_t shard = 0;
+    if (std::from_chars(digits.data(), digits.data() + digits.size(), shard).ec != std::errc{}) continue;
+    shard_js = media.read(path);
+    json_reader r(js_payload(shard_js));
+    uint64_t row = shard * row_size;
+    r.array([&] {
+      const auto [from, to] = wanted.equal_range(static_cast<uint32_t>(row++));
+      if (from == to) {
+        r.skip();
+        return;
+      }
+      scope_source::row value;
+      size_t field = 0;
+      r.array([&] {
+        field++;
+        if (field > 3 || r.peek() != '"') {
+          r.skip();
+        } else if (field == 1) {
+          value.key = r.string();
+        } else if (field == 2) {
+          value.anchor = r.string();
+        } else {
+          value.text = plain_text(r.string());
+        }
+      });
+      for (auto it = from; it != to; ++it) out[it->second.source].rows[it->second.row] = value;
+    });
+    if (!r.ok()) return false;
+  }
+  return true;
+}
+
+// {"scopes":[{"kind":"idiom","split":true,"rows":[[表记,读音,锚点,显示文字],…],"terms":[["检索词",行号,…],…]}]}
+bool parse_neutral(std::string_view json, std::vector<scope_source>& out) {
+  static constexpr std::pair<std::string_view, scope_kind> kKinds[] = {
+      {"idiom", scope_kind::idiom},     {"example", scope_kind::example},   {"kanji", scope_kind::kanji},
+      {"collocation", scope_kind::collocation}, {"meaning", scope_kind::meaning}, {"category", scope_kind::category},
+      {"fulltext", scope_kind::fulltext}, {"compound", scope_kind::compound},
+  };
+  json_reader r(json);
+  r.object([&](const std::string& top) {
+    if (top != "scopes") {
+      r.skip();
+      return;
+    }
+    r.array([&] {
+      scope_source source;
+      bool known = false;
+      r.object([&](const std::string& name) {
+        if (name == "kind") {
+          const std::string kind = r.string();
+          for (const auto& [text, value] : kKinds) {
+            if (text == kind) {
+              source.kind = value;
+              known = true;
+            }
+          }
+        } else if (name == "split") {
+          source.split = r.peek() == 't';
+          r.skip();
+        } else if (name == "rows") {
+          r.array([&] {
+            scope_source::row row;
+            std::string* fields[] = {&row.key, &row.reading, &row.anchor, &row.text};
+            size_t at = 0;
+            r.array([&] {
+              if (at < 4) {
+                *fields[at++] = r.string();
+              } else {
+                r.skip();
+              }
+            });
+            source.rows.push_back(std::move(row));
+          });
+        } else if (name == "terms") {
+          r.array([&] {
+            std::string term;
+            size_t at = 0;
+            r.array([&] {
+              if (at++ == 0) {
+                term = r.string();
+              } else {
+                source.postings.push_back({term, static_cast<uint32_t>(r.number()), false});
+              }
+            });
+          });
+        } else {
+          r.skip();
+        }
+      });
+      if (known) out.push_back(std::move(source));
+    });
+  });
+  return r.ok();
+}
+
+}  // namespace
+
+int ensure(const std::string& dir, std::string_view neutral_json) {
+  try {
+    hash::search_scopes existing;
+    if (hash::search_scopes::open(dir, existing)) return 0;
+    std::vector<scope_source> sources;
+    if (!neutral_json.empty()) {
+      if (!parse_neutral(neutral_json, sources)) return -1;
+    } else {
+      const media_store media(dir);
+      const std::string manifest = media.read(std::string(kMonokakido) + "manifest.js");
+      if (manifest.empty()) return 0;
+      if (!read_monokakido(media, manifest, sources)) {
+        FUSHI_LOGW("search scopes: unreadable index in %s", dir.c_str());
+        return -1;
+      }
+    }
+    if (sources.empty()) return 0;
+    return hash::search_scopes::build(std::move(sources), dir + "/" + std::string(hash::kSearchScopesFile)) ? 1 : -1;
+  } catch (const std::exception& e) {
+    FUSHI_LOGW("search scopes: %s", e.what());
+    return -1;
+  }
+}
+
+}  // namespace fushi::scope_sources

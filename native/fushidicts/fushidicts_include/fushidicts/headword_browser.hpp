@@ -34,6 +34,9 @@ struct HeadwordRow {
   uint16_t record_count = 0;
   uint8_t flags = 0;  // bit0 别名，bit1 fold 退回（键全是标点）
   std::string via_alias;  // 检索结果经别名命中时：命中的那个别名键（「← 聞く」）
+  // 见出し以外的检索范围（慣用句、用例……）：列表里显示的那句，与它在词条里的锚点。
+  std::string text;
+  std::string anchor;
 };
 
 struct HeadwordGroup {
@@ -108,6 +111,17 @@ class HeadwordBrowser {
                                     uint32_t rows_per_dict, std::span<const std::vector<std::string>> hidden = {},
                                     const HeadwordCancelToken* cancel = nullptr, bool* cancelled = nullptr) const;
 
+  // 在见出し以外的范围里检索。[scope] = hash::scope_kind 的数值；没有这个范围的词典不出组。
+  // 结果不受隐藏前缀影响，计数不封顶。
+  std::vector<HeadwordGroup> search_scope(std::string_view query, HeadwordMatch match, uint32_t scope,
+                                          std::span<const std::string> dicts, uint32_t rows_per_dict,
+                                          const HeadwordCancelToken* cancel = nullptr,
+                                          bool* cancelled = nullptr) const;
+
+  // 这本词典带着哪些检索范围（第 n 位 = hash::scope_kind n）、是否竖排（kTraitVertical）。
+  static constexpr uint32_t kTraitVertical = 1u << 31;
+  uint32_t traits(const std::string& dict) const;
+
   // 以 [center_rank] 为中心的可见行（非别名、未隐藏，或顶替被隐藏规范行的代表别名）：
   // center 本身取 rank >= center_rank 的第一个可见行，其前 [before] 行、其后 [after] 行，
   // 按 rank 升序。
@@ -149,6 +163,9 @@ class HeadwordBrowser {
   struct Cache;
   std::unique_ptr<Cache> cache_;
 };
+
+// 词典声明正文竖排（词典目录里，存在即是）。
+inline constexpr std::string_view kVerticalFlagFile = "vertical_text.flag";
 
 // 「关于」文件名（词典目录里，HTML）。
 inline constexpr std::string_view kDescriptionFile = "description.html";

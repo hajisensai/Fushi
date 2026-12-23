@@ -17,11 +17,13 @@
 #include "hash/appendix_keys.hpp"
 #include "hash/dict_index.hpp"
 #include "hash/headword_index.hpp"
+#include "hash/search_scopes.hpp"
 #include "memory/memory.hpp"
 #include "text_processor/text_processor.hpp"
 #include "util/fs_utf8.hpp"
 #include "util/parallel_batch.hpp"
 #include "util/redirect_glossary.hpp"
+#include "util/scope_sources.hpp"
 
 namespace {
 
@@ -366,6 +368,8 @@ struct HeadwordBrowser::Loaded {
   const ZSTD_DDict_s* zstd_dict = nullptr;
   memory::shared_mapping mapping;
   headword_index table;
+  hash::search_scopes scopes;
+  bool vertical = false;
 
   // 最近用过的几份隐藏集（通常一本词典只有一份配置）。
   static constexpr size_t kHiddenCacheSlots = 4;
@@ -658,8 +662,71 @@ std::shared_ptr<const HeadwordBrowser::Loaded> HeadwordBrowser::load(const std::
   loaded->index = ref.index;
   loaded->zstd_dict = ref.zstd_dict;
   if (!headword_index::open(*ref.path, *ref.index, loaded->mapping, loaded->table)) return nullptr;
+  hash::search_scopes::open(*ref.path, loaded->scopes);
+  std::error_code ec;
+  loaded->vertical = std::filesystem::exists(fushi::fs_path(*ref.path + "/" + std::string(kVerticalFlagFile)), ec);
   cache_->loaded.emplace(ref.index, loaded);
   return loaded;
+}
+
+uint32_t HeadwordBrowser::traits(const std::string& dict) const {
+  const std::shared_ptr<const Loaded> l = load(dict);
+  return l ? l->scopes.kinds() | (l->vertical ? kTraitVertical : 0) : 0;
+}
+
+std::vector<HeadwordGroup> HeadwordBrowser::search_scope(std::string_view query, HeadwordMatch match, uint32_t scope,
+                                                         std::span<const std::string> dicts, uint32_t rows_per_dict,
+                                                         const HeadwordCancelToken* cancel, bool* cancelled) const {
+  using hash::search_scopes;
+  std::vector<HeadwordGroup> groups;
+  if (cancelled) *cancelled = false;
+  if (scope == 0 || scope > hash::kMaxScopeKind) return groups;
+  const auto kind = static_cast<hash::scope_kind>(scope);
+  // 倒排表的检索词是整句里各处起头的片段，通配在这里没有另外的意思：按去掉 `*` `?` 的字面走部分一致。
+  std::string literal(query);
+  search_scopes::match how = search_scopes::match::prefix;
+  const bool wildcard = query.find('*') != std::string_view::npos || query.find("＊") != std::string_view::npos;
+  if (match == HeadwordMatch::Pattern || wildcard) {
+    for (const std::string_view mark : {"*", "?", "＊", "？"}) {
+      for (size_t at = 0; (at = literal.find(mark, at)) != std::string::npos;) literal.replace(at, mark.size(), " ");
+    }
+    how = search_scopes::match::contains;
+  } else if (match != HeadwordMatch::Prefix) {
+    how = match == HeadwordMatch::Exact    ? search_scopes::match::exact
+          : match == HeadwordMatch::Suffix ? search_scopes::match::suffix
+                                           : search_scopes::match::contains;
+  }
+  std::atomic<bool> stopped{false};
+  std::vector<std::optional<HeadwordGroup>> found(dicts.size());
+  fushi::parallel_batch::run(dicts.size(), fushi::parallel_batch::workers(), [&](unsigned, size_t d) {
+    if (cancel && cancel->cancelled()) stopped = true;
+    if (stopped) return;
+    const std::shared_ptr<const Loaded> l = load(dicts[d]);
+    if (!l) return;
+    const std::vector<uint32_t> rows = l->scopes.search(kind, literal, how);
+    if (rows.empty()) return;
+    HeadwordGroup group;
+    group.dict_name = dicts[d];
+    group.total = static_cast<uint32_t>(rows.size());
+    for (size_t i = 0; i < rows.size() && group.rows.size() < rows_per_dict; i++) {
+      hash::scope_source::row source;
+      if (!l->scopes.read(kind, rows[i], source)) continue;
+      HeadwordRow row;
+      row.rank = locate(dicts[d], source.key, {}, source.reading).value_or(headword_index::kNoRank);
+      row.record_count = 1;
+      row.key = std::move(source.key);
+      row.reading = std::move(source.reading);
+      row.text = std::move(source.text);
+      row.anchor = std::move(source.anchor);
+      group.rows.push_back(std::move(row));
+    }
+    found[d] = std::move(group);
+  });
+  if (cancelled) *cancelled = stopped;
+  for (std::optional<HeadwordGroup>& group : found) {
+    if (group) groups.push_back(std::move(*group));
+  }
+  return groups;
 }
 
 HeadwordIndexState HeadwordBrowser::state(const std::string& dict) const {
@@ -981,7 +1048,9 @@ int ensure_headword_index(const std::string& dir) {
   // 同一轮存量维护顺带补记 MDX 键比较规则（StripKey 查词要用 headwords.index，两者同属「简单
   // 词典」、同一时机补）。sidecar 已有时只读一个小文件就返回。
   const auto ensure_key_rules = [&] {
-    if (layout == headword_index::layout::keys) ensure_mdx_key_rules(dir);
+    if (layout != headword_index::layout::keys) return;
+    ensure_mdx_key_rules(dir);
+    (void)fushi::scope_sources::ensure(dir);
   };
   {
     memory::shared_mapping mapping;

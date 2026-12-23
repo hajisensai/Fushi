@@ -30,6 +30,7 @@ struct IndexAbout {
   std::string attribution;
   std::string url;
   std::string revision;
+  std::string writingMode;  // "vertical-rl"：正文按竖排排版
 };
 
 struct Term {

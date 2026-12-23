@@ -1,4 +1,5 @@
 #include "headword_index.hpp"
+#include "atomic_file.hpp"
 
 #include <xxh3.h>
 
@@ -67,48 +68,6 @@ struct rec_ref {
   uint64_t record() const { return (static_cast<uint64_t>(w[3]) << 32) | w[2]; }
   uint32_t key() const { return w[4]; }
 };
-
-std::string tmp_path_for(const std::string& final_path) {
-  const auto stamp = static_cast<unsigned long long>(std::chrono::steady_clock::now().time_since_epoch().count());
-  const auto tid = static_cast<unsigned long long>(std::hash<std::thread::id>{}(std::this_thread::get_id()));
-  char suffix[64];
-  std::snprintf(suffix, sizeof(suffix), ".%llx-%llx.tmp", stamp, tid);
-  return final_path + suffix;
-}
-
-// 写 [bytes] 到 [path]：同目录唯一临时文件 → 落盘 → 改名提交。目标被别的引擎映射着
-// （Windows 上改名覆盖会失败）时先摘掉旧名字再改名（memory::remove_file 是 POSIX 语义，
-// 已有映射照常可读）。
-bool commit_file(const std::string& path, const std::vector<uint8_t>& bytes) {
-  const std::string tmp = tmp_path_for(path);
-  {
-    std::ofstream out(fushi::fs_path(tmp), std::ios::binary | std::ios::trunc);
-    if (!out) return false;
-    out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    out.flush();
-    if (!out) {
-      out.close();
-      (void)memory::remove_file(tmp);
-      return false;
-    }
-  }
-  std::error_code ec;
-  if (!memory::sync_file(tmp)) {
-    (void)memory::remove_file(tmp);
-    return false;
-  }
-  std::filesystem::rename(fushi::fs_path(tmp), fushi::fs_path(path), ec);
-  if (ec) {
-    (void)memory::remove_file(path);
-    ec.clear();
-    std::filesystem::rename(fushi::fs_path(tmp), fushi::fs_path(path), ec);
-  }
-  if (ec) {
-    (void)memory::remove_file(tmp);
-    return false;
-  }
-  return true;
-}
 
 // [items] 按 less 稳定排序：找出已有的升序段，两两归并。键按文件顺序进来，而词典文件本身
 // 就按（近似的）折叠序写成，段又少又长，归并是几条顺序流；std::sort 在几百万个带长公共前缀

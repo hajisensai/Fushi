@@ -46,6 +46,7 @@
 #include "util/fs_utf8.hpp"
 #include "util/import_breadcrumb.hpp"
 #include "util/redirect_glossary.hpp"
+#include "util/scope_sources.hpp"
 #include "util/term_rules_flag.hpp"
 #include "zip/zip.hpp"
 
@@ -134,7 +135,7 @@ Files get_files(const Zip& zip) {
       files.meta_banks.push_back(i);
     } else if (name.starts_with("tag_bank_")) {
       files.tag_banks.push_back(i);
-    } else if (!(name == "styles.css" || name == "index.json")) {
+    } else if (!(name == "styles.css" || name == "index.json" || name == fushi::scope_sources::kNeutralFile)) {
       files.media_files.push_back(i);
     }
   }
@@ -1029,6 +1030,24 @@ void write_description(const std::string& path, const std::string& description) 
     (void)memory::remove_file(file);
     FUSHI_LOGW("description.html: write failed, skipped");
   }
+}
+
+// 词典自己声明正文按竖排排版的（HeadwordBrowser::traits）。
+void write_vertical_flag(const std::string& path) {
+  std::ofstream(fushi::fs_path(path + "/" + std::string(kVerticalFlagFile)), std::ios::binary) << '1';
+}
+
+// MDX 旁边的 settings.ini 里 `direction = vertical`。
+bool declares_vertical(const std::string& settings_ini) {
+  std::istringstream lines(settings_ini);
+  for (std::string line; std::getline(lines, line);) {
+    std::string bare;
+    for (const char c : line) {
+      if (c != ' ' && c != '\t' && c != '\r') bare.push_back(c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c);
+    }
+    if (bare == "direction=vertical") return true;
+  }
+  return false;
 }
 
 // 纯文本 → HTML：简介与署名里的换行是排版，保留。
@@ -2003,6 +2022,9 @@ ImportResult import_mdx(const std::string& mdx_path, const std::string& output_d
         result.errors.emplace_back(std::string("media skipped: ") + e.what());
       }
     }
+    const std::string dict_dir = output_dir + "/" + result.title;
+    if (declares_vertical(read_file_text(dir / "settings.ini"))) write_vertical_flag(dict_dir);
+    (void)fushi::scope_sources::ensure(dict_dir);
   }
 
   return result;
@@ -2433,6 +2455,14 @@ ImportResult import_yomitan(Zip& zip, const std::string& output_dir, bool low_ra
     blobs.close();
     write_headword_index(path);
     write_description(path, about_html(index_content));
+    if (IndexAbout about;
+        !glz::read<glz::opts{.error_on_unknown_keys = false, .error_on_missing_keys = false}>(about, index_content) &&
+        about.writingMode.starts_with("vertical")) {
+      write_vertical_flag(path);
+    }
+    if (const int at = zip.find(std::string(fushi::scope_sources::kNeutralFile)); at >= 0) {
+      (void)fushi::scope_sources::ensure(path, zip.read(at));
+    }
   } catch (const std::exception& e) {
     result.success = false;
     result.errors.emplace_back(e.what());

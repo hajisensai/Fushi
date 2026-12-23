@@ -48,6 +48,8 @@ struct FfiHeadwordRow {
   uint32_t canonical_rank;
   int32_t record_count;
   int32_t flags;
+  char* text;
+  char* anchor;
 };
 struct FfiHeadwordRows {
   FfiHeadwordRow* rows;
@@ -99,7 +101,7 @@ void fushidicts_destroy(void* handle);
 void fushidicts_add_term_dict(void* handle, const char* path);
 int32_t fushidicts_ensure_headword_index(const char* dir);
 int64_t fushidicts_headword_cancel(int32_t channel);
-FfiHeadwordGroups fushidicts_headword_search(void* handle, const char* query, int32_t match, const char** dicts,
+FfiHeadwordGroups fushidicts_headword_search(void* handle, const char* query, int32_t scope, int32_t match, const char** dicts,
                                              int32_t dict_count, const char** hidden_prefixes,
                                              const int32_t* hidden_counts, int32_t rows_per_dict, int32_t channel,
                                              int64_t ticket);
@@ -121,6 +123,7 @@ FfiHeadwordRecords fushidicts_headword_records(void* handle, const char* dict, c
                                                const char* reading);
 void fushidicts_free_headword_records(FfiHeadwordRecords* r);
 int32_t fushidicts_headword_state(void* handle, const char* dict);
+uint32_t fushidicts_headword_traits(void* handle, const char* dict);
 }
 
 namespace {
@@ -645,12 +648,12 @@ void test_ffi(const std::string& dir) {
   expect(fushidicts_headword_state(h, "Nope") == 2, "ffi state Unsupported");
 
   const char* dicts[] = {"Browse"};
-  FfiHeadwordGroups g = fushidicts_headword_search(h, "聞", 0, dicts, 1, nullptr, nullptr, 10, -1, 0);
+  FfiHeadwordGroups g = fushidicts_headword_search(h, "聞", 0, 0, dicts, 1, nullptr, nullptr, 10, -1, 0);
   expect(g.count == 1 && g.groups[0].count == 1 && std::string(g.groups[0].rows[0].key) == "きく【聞く・聴く】" &&
              std::string(g.groups[0].rows[0].via_alias) == "聞く" && g.groups[0].total == 1,
          "ffi search 聞");
   fushidicts_free_headword_groups(&g);
-  FfiHeadwordGroups none = fushidicts_headword_search(h, "x", 7, dicts, 1, nullptr, nullptr, 10, -1, 0);
+  FfiHeadwordGroups none = fushidicts_headword_search(h, "x", 0, 7, dicts, 1, nullptr, nullptr, 10, -1, 0);
   expect(none.count == 0, "ffi search with a bad match mode");
   fushidicts_free_headword_groups(&none);
 
@@ -871,13 +874,13 @@ void test_ffi_batch2(const std::string& hide_dir) {
   const int32_t counts[] = {2};
 
   const int64_t ticket = fushidicts_headword_cancel(3);
-  FfiHeadwordGroups g = fushidicts_headword_search(h, "mono", 0, dicts, 1, hide, counts, 10, 3, ticket);
+  FfiHeadwordGroups g = fushidicts_headword_search(h, "mono", 0, 0, dicts, 1, hide, counts, 10, 3, ticket);
   expect(g.count == 1 && g.cancelled == 0 && g.groups[0].total == 2 && g.groups[0].count == 2 &&
              std::string(g.groups[0].rows[0].key) == "mono",
          "ffi hidden search");
   fushidicts_free_headword_groups(&g);
   (void)fushidicts_headword_cancel(3);
-  FfiHeadwordGroups stale = fushidicts_headword_search(h, "mono", 0, dicts, 1, hide, counts, 10, 3, ticket);
+  FfiHeadwordGroups stale = fushidicts_headword_search(h, "mono", 0, 0, dicts, 1, hide, counts, 10, 3, ticket);
   expect(stale.count == 0 && stale.cancelled == 1, "ffi search with a voided ticket");
   fushidicts_free_headword_groups(&stale);
 
@@ -995,6 +998,115 @@ void test_symbol_fold(const std::string& out_dir) {
   }
 }
 
+std::string scope_rows(const std::vector<HeadwordGroup>& groups) {
+  std::string out;
+  for (const HeadwordGroup& g : groups) {
+    out += g.dict_name + "(" + std::to_string(g.total) + ")";
+    for (const HeadwordRow& r : g.rows) {
+      out += " " + r.text + "<" + r.key + (r.reading.empty() ? "" : "/" + r.reading) + "#" + r.anchor + ">";
+      if (r.rank == 0xFFFFFFFFu) out += "!";
+    }
+  }
+  return out;
+}
+
+// 见出し以外的检索范围：MDX 媒体库里的 monokakido-search/ 与 Yomitan zip 里的 search_scopes.json
+// 归成同一份 search_scopes.index；竖排声明。
+void test_search_scopes(const std::string& out_dir) {
+  const std::string src = fresh_dir("Scoped_src");
+  const std::vector<uint8_t> mdx = mdx_fixture::build_mdx_with_header(
+      "Scoped", {{"ぬすびと【盗人】", "<b>thief</b>"}, {"go[verb]", "<b>go</b>"}}, "");
+  write_all(src + "/Scoped.mdx", std::string(mdx.begin(), mdx.end()));
+  write_all(src + "/settings.ini", "[Writing]\r\ndirection = vertical\r\n");
+  const std::vector<std::pair<std::string, std::string>> media = {
+      {"\\monokakido-search\\manifest.js",
+       R"J(monokakidoSearch.put({"version":1,"tabs":[
+         ["Word",["starts"],[],true,null,{"split":false,"ranges":[["a","z","native-0-0"]]}],
+         ["Idiom",["starts"],[],false,null,{"split":true,"lemmaShard":"native-1-lemmas","ranges":[["a","z","native-1-0"],["あ","ん","native-1-1"]]}],
+         ["Unknown",["starts"],[],false,null,{"ranges":[["a","z","native-9-0"]]}]
+       ],"rowSize":2});)J"},
+      // 排在前面的行给了更大的先后号；48 = 只供通配，不收；64 = 只在完全一致时算。
+      {"\\monokakido-search\\native-1-0.js",
+       R"J(monokakidoSearch.put([["go",[900,1,7,100,2,7]],["go away",[100,2,7]],["goal",[950,3,7]],["gone",[960,0,48]],["away",[100,2,71]]]);)J"},
+      {"\\monokakido-search\\native-1-1.js",
+       R"J(monokakidoSearch.put([["三分の理",[2000,4,7]],["ぬすびとにも",[2000,4,7],"ヌスビトにも"]]);)J"},
+      {"\\monokakido-search\\native-1-lemmas.js", R"J(monokakidoSearch.put({"went":"go"});)J"},
+      {"\\monokakido-search\\rows-0.js",
+       R"J(monokakidoSearch.put([["x","","x","","x"],["go[verb]","a1","<i>go</i> &amp; come","","a"]]);)J"},
+      {"\\monokakido-search\\rows-1.js",
+       R"J(monokakidoSearch.put([["go[verb]","a2","go\u200b away","","a"],["go[verb]","a3","a goal","","a"]]);)J"},
+      {"\\monokakido-search\\rows-2.js",
+       R"J(monokakidoSearch.put([["ぬすびと【盗人】","b1","盗人にも三分の理","","b"]]);)J"},
+  };
+  const std::vector<uint8_t> mdd = mdx_fixture::build_mdd_plain("Scoped", media);
+  write_all(src + "/Scoped.mdd", std::string(mdd.begin(), mdd.end()));
+  const ImportResult r = dictionary_importer::import(src + "/Scoped.mdx", out_dir);
+  if (!r.success) return fail("import Scoped");
+  const std::string dir = out_dir + "/" + r.title;
+  const std::string scopes_file = dir + "/search_scopes.index";
+  const std::string built = read_all(scopes_file);
+  expect(!built.empty(), "importing writes search_scopes.index");
+
+  const std::string yomi = import_yomitan(
+      "headword_scoped_yomi",
+      {{"index.json", R"({"title":"YScoped","format":3,"revision":"1","writingMode":"vertical-rl"})"},
+       {"search_scopes.json",
+        R"J({"scopes":[{"kind":"example","split":true,"rows":[["食べる","たべる","","ご飯を食べる"]],"terms":[["ご飯を食べる",0],["食べる",0]]}]})J"},
+       {"term_bank_1.json", R"J([["食べる","たべる","","v1",0,["to eat"],3,""]])J"}},
+      out_dir);
+  if (yomi.empty()) return;
+
+  DictionaryQuery q;
+  q.add_term_dict(dir);
+  q.add_term_dict(yomi);
+  const HeadwordBrowser b(q);
+  const std::vector<std::string> both = {"Scoped", "YScoped"};
+  const auto idiom = [&](const std::string& query, HeadwordMatch match) {
+    return scope_rows(b.search_scope(query, match, 1, both, 10));
+  };
+  const auto same = [&](const std::string& got, const std::string& want, const std::string& what) {
+    expect(got == want, what + ": [" + got + "]");
+  };
+  same(idiom("go", HeadwordMatch::Prefix), "Scoped(3) go away<go[verb]#a2> go & come<go[verb]#a1> a goal<go[verb]#a3>",
+       "scope prefix: whole-word hits first, dictionary order inside");
+  same(idiom("go", HeadwordMatch::Exact), "Scoped(2) go away<go[verb]#a2> go & come<go[verb]#a1>", "scope exact");
+  same(idiom("went", HeadwordMatch::Prefix), "Scoped(2) go away<go[verb]#a2> go & come<go[verb]#a1>",
+       "scope: an inflected form finds its base form");
+  same(idiom("go away", HeadwordMatch::Prefix), "Scoped(1) go away<go[verb]#a2>", "scope: words are intersected");
+  same(idiom("awa", HeadwordMatch::Prefix), "", "scope: whole-spelling-only posting needs the whole spelling");
+  same(idiom("gone", HeadwordMatch::Prefix), "", "scope: pattern-only postings are not indexed");
+  same(idiom("*goal*", HeadwordMatch::Prefix), "Scoped(1) a goal<go[verb]#a3>", "scope: wildcard");
+  same(idiom("ヌスビト", HeadwordMatch::Prefix), "Scoped(1) 盗人にも三分の理<ぬすびと【盗人】#b1>", "scope: folded kana");
+  same(scope_rows(b.search_scope("食べ", HeadwordMatch::Prefix, 2, both, 10)), "YScoped(1) ご飯を食べる<食べる/たべる#>",
+       "scope from search_scopes.json");
+  same(scope_rows(b.search_scope("go", HeadwordMatch::Prefix, 2, std::vector<std::string>{"Scoped"}, 10)), "",
+       "a scope the dictionary lacks gives no group");
+  expect(b.traits("Scoped") == (HeadwordBrowser::kTraitVertical | 1u << 1), "traits: idiom + vertical");
+  expect(b.traits("YScoped") == (HeadwordBrowser::kTraitVertical | 1u << 2), "yomitan traits: example + vertical");
+  expect(b.traits("none") == 0, "traits of an unknown dictionary");
+
+  // 存量词典（导入时还没有这份索引）由启动期补建补上，产物相同；坏文件重建。
+  for (const std::string& bad : {std::string(), built.substr(0, built.size() / 2)}) {
+    const std::string copy = fresh_dir("Scoped_copy") + "/Scoped";
+    fs::copy(fs::u8path(dir), fs::u8path(copy), fs::copy_options::recursive);
+    fs::remove(fs::u8path(copy + "/search_scopes.index"));
+    if (!bad.empty()) write_all(copy + "/search_scopes.index", bad);
+    expect(ensure_headword_index(copy) == 0 && read_all(copy + "/search_scopes.index") == built,
+           "ensure rebuilds search_scopes.index");
+  }
+
+  void* h = fushidicts_create();
+  fushidicts_add_term_dict(h, dir.c_str());
+  const char* dicts[] = {"Scoped"};
+  FfiHeadwordGroups g = fushidicts_headword_search(h, "goal", 1, 0, dicts, 1, nullptr, nullptr, 10, -1, 0);
+  expect(g.count == 1 && g.groups[0].count == 1 && std::string(g.groups[0].rows[0].text) == "a goal" &&
+             std::string(g.groups[0].rows[0].anchor) == "a3",
+         "ffi scope row carries text + anchor");
+  fushidicts_free_headword_groups(&g);
+  expect(fushidicts_headword_traits(h, "Scoped") == (0x80000000u | 2u), "ffi traits");
+  fushidicts_destroy(h);
+}
+
 int main() {
   const std::string out_a = fresh_dir("out_a");
   const std::string out_b = fresh_dir("out_b");
@@ -1030,6 +1142,7 @@ int main() {
   test_description(dir_a, dir_h);
   test_ffi_batch2(dir_h);
   test_symbol_fold(fresh_dir("out_sym"));
+  test_search_scopes(fresh_dir("out_scopes"));
 
   if (g_fail) {
     std::fprintf(stderr, "headword_index_test: %d failure(s)\n", g_fail);
