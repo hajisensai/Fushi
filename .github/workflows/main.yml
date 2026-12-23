@@ -46,9 +46,9 @@ jobs:
   #     跑全量」，结果挂在同一个 head commit 上，PR 页看得到；
   #   * 目标分支不是 develop（进 main 的 PR）、fork PR（选测工具来自 PR 自己的代码，不可信）；
   #   * PR 带 `full-ci` 标签（push 时读标签；先打标签再推，或打完后手动 dispatch）；
-  #   * 改了选测看不见影响面的东西：原生 / Android / 插件集合 / pubspec / 测试基础设施 /
-  #     workflow 自身（下面的 pattern；它必须是 R8 门 pattern 的超集，守卫
-  #     fushi/test/build/pr_tiered_gate_guard_test.dart）；
+  #   * 改了选测看不见影响面的东西：原生 / 插件集合 / pubspec / 测试基础设施 /
+  #     workflow 自身（下面的 pattern；它加上只编 APK 的 apk_only 必须盖住 R8 门 pattern，
+  #     守卫 fushi/test/build/pr_tiered_gate_guard_test.dart）；
   #   * 改动清单取不到或被截断（fail safe）。
   # 快门不是完备的：只经传递依赖受影响的测试它选不到（回放最近 80 个已合并 PR，按传递
   # import 闭包选会选中 1400～3000 个测试文件，等于全量，所以不做）。这类回归由合并后
@@ -125,6 +125,8 @@ jobs:
           # 统一 FFmpeg 配方（版本 / 补丁 / 能力清单）：播放器与制卡共用，守卫在 fushi/test。
           tool/ffmpeg-unified/**
           tool/release_sequence.sh
+          # 仓库级 cargo 配置：Android job 与主机测试库的 Rust 编译都读它。
+          .cargo/config.toml
           .github/workflows/main.yml
           .github/workflows/_build-android.yml
           .github/actions/provide-baked-secrets/**
@@ -223,11 +225,27 @@ jobs:
         [ "$(wc -l <<< "$changed")" -lt 3000 ] || full "changed-file list may be truncated"
         # Standalone native test sources are not linked into the app.
         # Keep this PCRE compatible with local_gate.dart's RegExp.
-        pattern='^(fushi/android/|native/(?![^/]+/tests/.*[.](rs|cpp)$)|rust-toolchain\.toml$|fushi/\.fvmrc$|third_party/|ci/|packages/[^/]+/android/|packages/[^/]+/pubspec\.yaml$|fushi/pubspec\.yaml$|pubspec\.yaml$|pubspec\.lock$|tool/native_crates\.py$|tool/vendored_binaries\.(json|py)$|\.github/workflows/(main|_build-android)\.yml$|\.github/actions/(?!host-test-libs/|jammy-gcc14/)|\.github/actions/(host-test-libs|jammy-gcc14)/|tool/|fushi/tool/|fushi/dart_test\.yaml$|fushi/analysis_options\.yaml$|fushi/test/flutter_test_config\.dart$|docs/agent/fast-workflow\.md$)'
+        # What can change the outcome of app tests the selection cannot name:
+        # native libraries, plugins, pubspecs, the test runner itself. Everything
+        # else reaches app tests only as text they read, and is left to
+        # affected-tests: root tool/ (also ci-config-gate.yml), device scripts in
+        # ci/, the LAN cluster's fushi/tool/dist_test/, the timing table, Markdown.
+        # That the selection finds every test naming such a file is asserted by
+        # fushi/test/build/fast_gate_selection_premise_guard_test.dart; do not
+        # take a path out of this pattern for which that test is not green.
+        pattern='^(native/(?![^/]+/tests/.*[.](rs|cpp)$|.*[.]md$)|rust-toolchain\.toml$|\.cargo/config\.toml$|fushi/\.fvmrc$|third_party/|ci/(?!ios_sdk(_test)?[.]py$|(comprehensive-test|emulator-test|integration-test|anki-integration-test)[.](sh|ps1)$|lib/provision-ankidroid[.]sh$)|packages/[^/]+/pubspec\.yaml$|fushi/pubspec\.yaml$|pubspec\.yaml$|pubspec\.lock$|tool/native_crates\.py$|tool/vendored_binaries\.(json|py)$|\.github/workflows/(main|_build-android)\.yml$|\.github/actions/(?!host-test-libs/|jammy-gcc14/)|\.github/actions/(host-test-libs|jammy-gcc14)/|fushi/tool/(?!dist_test/|test_flow/suite_timings[.]json$)|fushi/dart_test\.yaml$|fushi/analysis_options\.yaml$|fushi/test/flutter_test_config\.dart$)'
+        # Android sources never enter flutter_tester: the Android job (R8 + JVM
+        # tests) and the guards reading them (same premise test) cover the change,
+        # not nine shards.
+        apk_only='^(fushi/android/|packages/[^/]+/android/)'
+        if grep -qP "$apk_only" <<< "$changed"; then
+          # Scheduling hint only, like the one below.
+          echo "split_android=true" >> "$GITHUB_OUTPUT"
+        fi
         if hit="$(grep -m1 -P "$pattern" <<< "$changed")"; then
           # Scheduling hint only. The Android job still decides from git diff.
           echo "split_android=true" >> "$GITHUB_OUTPUT"
-          full "changed $hit (native / Android / plugin set / test infrastructure)"
+          full "changed $hit (native / plugin set / test infrastructure)"
         elif [ "$?" -ne 1 ]; then
           full "could not match full-suite inputs"
         fi
@@ -235,7 +253,13 @@ jobs:
         [ "$IS_FORK" != "true" ] || full "fork PR"
         [ "$HAS_FULL_LABEL" != "true" ] || full "full-ci label"
         echo "full=false" >> "$GITHUB_OUTPUT"
-        if grep -qE '^packages/' <<< "$changed"; then
+        # Package tests read these trees (AnkiDroid channel sources, native build
+        # scripts): every package is tested, so no changed_packages. local_gate.dart
+        # reads this line too (parseAllPackagesPattern).
+        all_packages='^(fushi/android/|tool/|ci/)'
+        if grep -qE "$all_packages" <<< "$changed"; then
+          echo "packages=true" >> "$GITHUB_OUTPUT"
+        elif grep -qE '^packages/' <<< "$changed"; then
           echo "packages=true" >> "$GITHUB_OUTPUT"
           # Only pass simple directory names to the next job. An empty
           # selection (including full mode) always means test everything.
