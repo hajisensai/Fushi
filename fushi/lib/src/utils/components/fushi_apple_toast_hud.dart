@@ -2,9 +2,9 @@ import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
-import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/fushi_glass_surface.dart'
     show fushiDialogGlassSettings;
@@ -220,19 +220,30 @@ class FushiAppleNotice extends StatelessWidget {
                 ),
                 if (action != null) ...<Widget>[
                   const SizedBox(width: 12),
-                  CupertinoButton(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 6,
-                    ),
-                    minimumSize: const Size(32, 32),
-                    focusColor: apple.accent,
+                  FushiPlainButton(
+                    borderRadius: BorderRadius.circular(8),
                     onPressed: action.onPressed,
-                    child: Text(
-                      action.label,
-                      style: _messageStyle.copyWith(
-                        color: apple.accent,
-                        fontWeight: FontWeight.w600,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minWidth: 32,
+                        minHeight: 32,
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        child: Center(
+                          widthFactor: 1,
+                          heightFactor: 1,
+                          child: Text(
+                            action.label,
+                            style: _messageStyle.copyWith(
+                              color: apple.accent,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ),

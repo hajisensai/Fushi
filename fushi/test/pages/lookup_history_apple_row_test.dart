@@ -154,7 +154,7 @@ void main() {
           .first,
     );
     final LiquidVerticalRoundedSuperellipse shape =
-        surface.shape! as LiquidVerticalRoundedSuperellipse;
+        surface.shape as LiquidVerticalRoundedSuperellipse;
     expect(shape.topRadius, token.x);
     expect(shape.bottomRadius, 0);
 

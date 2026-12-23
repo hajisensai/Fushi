@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart' show BuildContext, Icons;
+import 'package:material_ui/material_ui.dart' show BuildContext;
 
 import 'package:fushi/src/asr_host/asr_host.dart';
 import 'package:fushi/src/creator/mining_tts_fallback.dart';

@@ -19,11 +19,7 @@ import 'package:fushi/src/media/detail/media_detail_kit.dart';
 import 'package:fushi/src/media/detail/media_poster_detail.dart';
 import 'package:fushi/src/media/nsfw/media_nsfw_cover.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
-    show
-        ShellClip,
-        ShellContentLayout,
-        shellContentLayoutOf,
-        shellRedesignActive;
+    show ShellContentLayout, shellContentLayoutOf, shellRedesignActive;
 import 'package:fushi/src/utils/components/fushi_series_cover_block.dart';
 import 'package:fushi/src/utils/cover_image.dart' show resizedFileImage;
 import 'package:fushi/src/utils/components/fushi_cover_block.dart'

@@ -762,18 +762,18 @@ class _ItemPrimaryButton extends StatelessWidget {
     return FushiTooltip(
       message: label,
       child: FushiSkinSwitch(
-        apple: (BuildContext context) => CupertinoButton(
+        apple: (BuildContext context) => FushiPlainButton(
           onPressed: onPressed,
-          focusColor: appleColorsOf(context).accent,
-          color: background,
-          minimumSize: Size.zero,
+          fill: background,
           borderRadius: style.radius,
-          padding: const EdgeInsets.symmetric(horizontal: 4),
           child: Semantics(
             selected: selected,
             label: label,
             excludeSemantics: true,
-            child: content,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Center(widthFactor: 1, heightFactor: 1, child: content),
+            ),
           ),
         ),
         material: (BuildContext context) => FushiPressScale(

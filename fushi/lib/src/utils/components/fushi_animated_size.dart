@@ -1,5 +1,4 @@
 import 'package:flutter/rendering.dart' show PipelineOwner, RenderAnimatedSize;
-import 'package:flutter/scheduler.dart' show TickerProvider;
 import 'package:flutter/widgets.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 

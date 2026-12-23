@@ -13,9 +13,10 @@ import 'package:fushi/src/pages/implementations/video_external_provider_settings
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/settings/settings_search.dart';
-import '../helpers/glass_unwrap.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart'
     show AdaptiveSettingsSwitchRow;
+
+import '../helpers/glass_unwrap.dart';
 
 class _FakeStore implements VideoExternalSettingsStore {
   _FakeStore(this.snapshot);

@@ -54,7 +54,7 @@ void main() {
       }
     }
 
-    visit(tester.binding.renderViews.first.debugLayer! as ContainerLayer);
+    visit(tester.binding.renderViews.first.debugLayer!);
     return found;
   }
 

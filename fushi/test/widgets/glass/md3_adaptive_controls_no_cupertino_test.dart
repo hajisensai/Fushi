@@ -8,8 +8,6 @@ import 'package:fushi/src/utils/components/fushi_expressive_progress.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
-    show GlassSwitch;
 
 // BUG-3309：`auto` 下五平台统一 MD3（M3E）。Fushi 包装层曾有直通 SDK `X.adaptive`
 // 的 `.adaptive` 构造器，后者按 ThemeData.platform 选外观——iOS 上于是出绿色

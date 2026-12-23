@@ -17,7 +17,6 @@ import 'package:fushi/src/pages/implementations/home_pending_cards_panel.dart';
 import 'package:fushi/src/pages/implementations/home_srs_panel.dart';
 import 'package:fushi/src/pages/implementations/home_tracking_feed.dart';
 import 'package:fushi/src/pages/implementations/home_tracking_panel.dart';
-import 'package:fushi/src/srs/srs_due_eta.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';

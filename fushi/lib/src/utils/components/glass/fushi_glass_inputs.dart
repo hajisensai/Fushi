@@ -1511,9 +1511,7 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
                                   overflow: TextOverflow.ellipsis,
                                   textAlign: textAlign ?? _c.textAlign,
                                   strutStyle: _c.strutStyle,
-                                  style: (style ?? const TextStyle()).merge(
-                                    hintStyle,
-                                  ),
+                                  style: style.merge(hintStyle),
                                 )
                               : const SizedBox.shrink(),
                     ),

@@ -51,7 +51,6 @@ import 'package:fushi/src/utils/components/fushi_floating_page_chrome.dart'
     show FushiScrollAwayChrome;
 import 'package:fushi/src/utils/components/fushi_static_masthead.dart'
     show FushiStaticMasthead;
-import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_poster_block.dart'
     show fushiPosterColors, fushiPosterHue;
 import 'package:fushi/src/srs/srs_home_stats.dart';

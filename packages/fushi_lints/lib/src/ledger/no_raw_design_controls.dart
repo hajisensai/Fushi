@@ -87,8 +87,8 @@ abstract final class DesignControls {
     <String>[],
   );
   static const DesignControl _picker = DesignControl(
-    'use showFushiDatePicker / showFushiTimePicker (CupertinoDatePicker sheet '
-    'under the Apple theme).',
+    'use showFushiDatePicker / showFushiDateRangePicker / showFushiTimePicker '
+    '(CupertinoDatePicker sheet under the Apple theme).',
     <String>[],
   );
 
@@ -294,10 +294,10 @@ abstract final class DesignControls {
       'showFushiTimePicker 的 M3E 分支本体（Apple 分支是 CupertinoDatePicker）',
     ),
     Allowance(
-      'fushi/lib/src/pages/implementations/stat_range_bar.dart',
+      'fushi/lib/src/utils/components/fushi_date_time_picker.dart',
       'showDateRangePicker',
       1,
-      '区间选择暂无 Apple 版（待补），存量',
+      'showFushiDateRangePicker 的 M3E 分支本体（Apple 分支是日历弹层）',
     ),
     Allowance(
       'fushi/lib/src/utils/components/fushi_thumbnail_play_badge.dart',

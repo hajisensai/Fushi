@@ -1274,7 +1274,7 @@ List<Widget> _appleControlButtons(
           icon: CupertinoIcons.chat_bubble_2,
           diameter: diameter,
           iconSize: iconSize,
-          color: color,
+          secondary: header,
           tooltip: t.music_visualizer_open,
           onPressed: onVisualizer,
         );

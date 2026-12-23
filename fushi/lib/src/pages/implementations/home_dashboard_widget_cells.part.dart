@@ -1095,30 +1095,23 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
   Widget _todayDetails() => Consumer(
     builder: (BuildContext context, WidgetRef ref, Widget? _) {
       final String today = _statWindow.todayKey;
-      int ms(List<StatFact> rows) => rows.fold<int>(
-        0,
-        (int sum, StatFact f) => f.dateKey == today ? sum + f.ms : sum,
-      );
+      final (
+        readMs: int readMs,
+        watchMs: int watchMs,
+        gameMs: int gameMs,
+        streak: int streak,
+      ) = _todayDetailFigures;
       final int mined = _minedByDay[today] ?? 0;
       final int reviewed = _srsWidgetAvailable
           ? ref.watch(homeSrsTodayReviewsProvider).valueOrNull?.count ?? 0
           : 0;
-      final int streak = computeReadingStreak(<String>{
-        for (final StatFact f in _dailyRows)
-          if (f.ms > 0 || f.chars > 0) f.dateKey,
-      }, today);
-      ({int n, String value, String label}) time(
-        List<StatFact> rows,
-        String label,
-      ) {
-        final int n = ms(rows);
-        return (n: n, value: formatStatTime(n), label: label);
-      }
+      ({int n, String value, String label}) time(int ms, String label) =>
+          (n: ms, value: formatStatTime(ms), label: label);
 
       final List<({int n, String value, String label})> all =
           <({int n, String value, String label})>[
-            time(_readingRows, t.home_filter_read),
-            time(_watchRows, t.home_filter_watch),
+            time(readMs, t.home_filter_read),
+            time(watchMs, t.home_filter_watch),
             (n: mined, value: '$mined', label: t.stat_mined),
             if (_srsWidgetAvailable)
               (n: reviewed, value: '$reviewed', label: t.nav_srs),
@@ -1127,7 +1120,7 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
               value: t.stat_format_days(n: streak),
               label: t.stat_streak,
             ),
-            time(_gameRows, t.home_filter_game),
+            time(gameMs, t.home_filter_game),
           ];
       return HomeWidgetStatGrid(
         key: const ValueKey<String>('home-today-details'),

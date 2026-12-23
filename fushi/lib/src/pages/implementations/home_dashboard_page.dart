@@ -922,6 +922,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 日面（[_dayDeps]）换新时重算。
   final HomeDashboardMemo<({int chars, int ms})> _todayTotalsMemo =
       HomeDashboardMemo<({int chars, int ms})>();
+  final HomeDashboardMemo<({int readMs, int watchMs, int gameMs, int streak})>
+  _todayDetailsMemo =
+      HomeDashboardMemo<({int readMs, int watchMs, int gameMs, int streak})>();
   final HomeDashboardMemo<Map<String, int>> _videoWatchAtMemo =
       HomeDashboardMemo<Map<String, int>>();
   final HomeDashboardMemo<int> _todayGoalCharsMemo = HomeDashboardMemo<int>();
@@ -4429,6 +4432,29 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     }
     return (chars: studyGoalCharsForDay(_dailyRows, todayKey), ms: ms);
   });
+
+  /// 「今日」格当天明细里的阅读 / 观看 / 游戏时长与连续天数，不含上锁作品。
+  ({int readMs, int watchMs, int gameMs, int streak}) get _todayDetailFigures =>
+      _todayDetailsMemo.get(_dayDeps, () {
+        final String today = _statWindow.todayKey;
+        int readMs = 0;
+        int watchMs = 0;
+        int gameMs = 0;
+        final Set<String> activeDays = <String>{};
+        for (final StatFact f in _dailyRows) {
+          if (f.ms > 0 || f.chars > 0) activeDays.add(f.dateKey);
+          if (f.dateKey != today) continue;
+          if (f.isBook) readMs += f.ms;
+          if (f.isVideo) watchMs += f.ms;
+          if (f.isGame) gameMs += f.ms;
+        }
+        return (
+          readMs: readMs,
+          watchMs: watchMs,
+          gameMs: gameMs,
+          streak: computeReadingStreak(activeDays, today),
+        );
+      });
 
   /// 复习日表（统计日 → 复习数）：只在有复习目标且走内置 SRS 时读（与复习首页共用
   /// 一份统计）；null = 复习数不可得（复习目标不出现）。

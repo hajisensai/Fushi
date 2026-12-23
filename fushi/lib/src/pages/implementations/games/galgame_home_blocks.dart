@@ -813,10 +813,6 @@ class GalgameHomeHeroBlock extends StatelessWidget {
               hasAverage: average != null,
             );
             final double height = c.maxHeight.isFinite ? c.maxHeight : m.height;
-            final double radius = fushiCoverBlockRadius(
-              FushiCoverBlockSize.hero,
-              height,
-            );
             // 整块（卡 + 卡上的兄弟按钮）是详情放大的起点。
             return FushiZoomSource(
               id: 'galgame-hero-${game.id}',
@@ -1154,10 +1150,6 @@ class GalgameHomeGameBlock extends StatelessWidget {
             final double height = c.maxHeight.isFinite
                 ? c.maxHeight
                 : kGalgameHomeBlockHeight;
-            final double radius = fushiCoverBlockRadius(
-              FushiCoverBlockSize.regular,
-              height,
-            );
             return _BlockPose(
               builder:
                   (BuildContext context, bool active, Animation<double> pose) {
