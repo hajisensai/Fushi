@@ -42,13 +42,14 @@ import 'package:fushi_engine/leaderboard/leaderboard_identity.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_models.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_sync.dart';
 import 'package:fushi_engine/leaderboard/local_shelf.dart';
+import 'package:fushi_engine/media/image_kernels.dart'
+    show fitImageLongEdgeAsJpeg;
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/leaderboard_store.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:http/http.dart' as http;
-import 'package:image/image.dart' as img;
 
 /// 排行榜服务默认地址（与 app `kLeaderboardDefaultBaseUrl` 同值）。
 const String kLeaderboardDefaultBaseUrl = 'https://rank.fushi.moe';
@@ -188,22 +189,11 @@ Future<String?> serverLeaderboardCoverHash(Uint8List thumb) =>
 
 /// 纯函数：任意图片字节 → 长边 ≤300 的 JPEG（quality 80）；解不开返回 null。
 Uint8List? encodeLeaderboardCoverThumb(Uint8List bytes) {
-  img.Image? decoded;
   try {
-    decoded = img.decodeImage(bytes);
+    return fitImageLongEdgeAsJpeg(bytes, maxLongEdge: 300, quality: 80);
   } on Object {
-    decoded = null;
+    return null;
   }
-  if (decoded == null) return null;
-  const int maxEdge = 300;
-  final img.Image scaled = decoded.width >= decoded.height
-      ? (decoded.width > maxEdge
-            ? img.copyResize(decoded, width: maxEdge)
-            : decoded)
-      : (decoded.height > maxEdge
-            ? img.copyResize(decoded, height: maxEdge)
-            : decoded);
-  return img.encodeJpg(scaled, quality: 80);
 }
 
 String get _usage => tr(

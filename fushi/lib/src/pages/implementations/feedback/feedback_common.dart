@@ -4,6 +4,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:fushi_engine/media/image_kernels.dart'
+    show fitImageLongEdgeAsJpeg, probeImageNative;
 import 'package:fushi_engine/updates/release_model.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -41,7 +43,6 @@ import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_engine/feedback/feedback_models.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_client.dart';
-import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show FushiVerticalDivider;
@@ -927,36 +928,39 @@ Uint8List prepareFeedbackImageBytes(Uint8List bytes) {
       feedbackImageDimensionsAcceptable(bytes)) {
     return bytes;
   }
-  img.Image? decoded;
-  try {
-    decoded = img.decodeImage(bytes);
-  } on Object {
-    decoded = null;
-  }
-  if (decoded == null) throw const FormatException('not a decodable image');
-  final int longest = math.max(decoded.width, decoded.height);
-  img.Image out = decoded;
-  if (longest > kFeedbackScreenshotMaxSide) {
-    out = decoded.width >= decoded.height
-        ? img.copyResize(decoded, width: kFeedbackScreenshotMaxSide)
-        : img.copyResize(decoded, height: kFeedbackScreenshotMaxSide);
-  }
   int quality = 85;
-  Uint8List jpg = img.encodeJpg(out, quality: quality);
-  while (jpg.length > FeedbackLimits.screenshotMaxBytes && quality > 40) {
-    quality -= 15;
-    jpg = img.encodeJpg(out, quality: quality);
+  Uint8List? jpg;
+  try {
+    jpg = fitImageLongEdgeAsJpeg(
+      bytes,
+      maxLongEdge: kFeedbackScreenshotMaxSide,
+      quality: quality,
+    );
+  } on Object {
+    jpg = null;
   }
-  return jpg;
+  if (jpg == null) throw const FormatException('not a decodable image');
+  Uint8List out = jpg;
+  while (out.length > FeedbackLimits.screenshotMaxBytes && quality > 40) {
+    quality -= 15;
+    final Uint8List? smaller = fitImageLongEdgeAsJpeg(
+      bytes,
+      maxLongEdge: kFeedbackScreenshotMaxSide,
+      quality: quality,
+    );
+    if (smaller == null) break;
+    out = smaller;
+  }
+  return out;
 }
 
 /// 只读文件头（不解码像素）判断宽高是否在服务端可接受范围内：单边不超过
 /// [FeedbackLimits.screenshotMaxSide]、总像素不超过 [FeedbackLimits.screenshotMaxPixels]、
 /// 宽高都大于 0。读不出宽高按不可接受处理（服务端同样拒收），交给解码重编码那条路。
 bool feedbackImageDimensionsAcceptable(Uint8List bytes) {
-  final img.DecodeInfo? info;
+  final ({int width, int height, Object format})? info;
   try {
-    info = img.findDecoderForData(bytes)?.startDecode(bytes);
+    info = probeImageNative(bytes, orient: false);
   } on Object {
     return false;
   }
