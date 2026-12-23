@@ -63,7 +63,7 @@ const page = '<!doctype html><html><head><meta charset="utf-8">' +
   '  claimBoundaryTurn: function() { return false; },' +
   '  chapterTurnEpoch: function() { return 0; }' +
   '};' +
-  'window.__fushiReaderParts = {};' + scripts.seamless +
+  scripts.core + scripts.seamless +
   'window.__install = function(C) { window.__fushiReaderParts.seamlessChapters(C); };' +
   '</script></head><body class="ch0"><p>chapter 0 text</p></body></html>';
 

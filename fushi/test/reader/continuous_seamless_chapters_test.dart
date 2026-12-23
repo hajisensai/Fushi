@@ -233,12 +233,18 @@ void main() {
       final String source = ReaderEngineBundle.source(
         ReaderViewMode.continuous,
       );
+      final ReaderEngineScript script = ReaderEngineBundle.script(
+        ReaderViewMode.continuous,
+      );
+      final String assembled = ReaderEngineBundle.assemble(
+        ReaderViewMode.continuous,
+        file: ReaderEngineAssets.script,
+      );
+      expect(source.startsWith(assembled), isTrue);
+      // 装配产物之外只多一句就位标记。
       expect(
-        source,
-        ReaderEngineBundle.assemble(
-          ReaderViewMode.continuous,
-          file: ReaderEngineAssets.script,
-        ),
+        source.substring(assembled.length).trim(),
+        'window.__fushiEngineId = "${script.id}";',
       );
       expect(source, contains('onSeamlessChapterActivated'));
     });

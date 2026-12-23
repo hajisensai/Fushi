@@ -865,6 +865,7 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
       <String, _Use>{
         '_ReaderWebView._readerResourcePayload': _Use(<String>[
           r"startsWith('/fonts/')",
+          r'startsWith(ReaderEngineScript.urlPrefix)',
         ], _httpRoute),
       },
   'lib/src/pages/implementations/reader_history/books.part.dart':
@@ -906,6 +907,9 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
       r'replaceAll(_commentOrBlankLine)',
       r'replaceAll(_indent)',
     ], _textRewrite),
+    'ReaderEngineBundle.scriptForUrlPath': _Use(<String>[
+      r'startsWith(ReaderEngineScript.urlPrefix)',
+    ], _httpRoute),
   },
   'lib/src/reader/reader_gallery_page.dart': <String, _Use>{
     '_ReaderGalleryPageState._ensureCardVisible': _Use(<String>[

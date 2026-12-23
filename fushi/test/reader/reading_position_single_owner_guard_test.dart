@@ -132,8 +132,8 @@ void main() {
       compactCode(install),
       contains(
         compactCode(
-          'return readerEngineInstallOutcomeOf(injected, '
-          'submitted: segments.keys); }, '
+          'return outcome; }, '
+          'revealDocument: () => _revealBodyDocument(controller), '
           'sideSteps: <ReaderChapterSideStep>[',
         ),
       ),
@@ -142,14 +142,13 @@ void main() {
           '流水线归因；之后的都是旁路',
     );
     expect(
-      compactCode(install),
-      contains(
-        compactCode(
-          'final ReaderInjectionResult injected = ReaderInjectionResult.parse( '
-          'await controller.evaluateJavascript(source: setupScript), );',
-        ),
-      ),
-      reason: '装章只有这一次 evaluate，成败表即归因依据',
+      containsIdentifierCall(install, 'injectReaderChapterEngine'),
+      isTrue,
+    );
+    expect(
+      'evaluateJavascript('.allMatches(compactCode(install)).length,
+      1,
+      reason: '装章只经 injectReaderChapterEngine 发注入批，成败表即归因依据',
     );
   });
 
