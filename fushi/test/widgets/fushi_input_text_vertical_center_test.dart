@@ -190,16 +190,7 @@ Rect _shell(WidgetTester tester, _Mode mode, _Case c) {
     return tester.getRect(find.byType(AnimatedContainer).first);
   }
   if (c.name == 'FushiCompactSearchRow') {
-    return tester.getRect(
-      find
-          .ancestor(
-            of: find.byType(CupertinoTextField),
-            matching: find.byWidgetPredicate(
-              (Widget w) => w is SizedBox && w.height == 44,
-            ),
-          )
-          .first,
-    );
+    return tester.getRect(find.byType(FushiCompactSearchRow));
   }
   return tester.getRect(find.byType(CupertinoTextField).first);
 }

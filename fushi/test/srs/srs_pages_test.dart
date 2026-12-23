@@ -347,6 +347,14 @@ Future<void> _settle(WidgetTester tester, {int rounds = 12}) async {
   await srsSettle(tester, minRounds: rounds);
 }
 
+/// 弹出按钮变形成菜单、菜单收回按钮：形变走完之前菜单项不在最终位置，收回之前遮罩
+/// 还挡着页面。菜单选中项靠 ticker 推进，按帧走完假时钟即可。
+Future<void> _pumpMenuMorph(WidgetTester tester) async {
+  for (int i = 0; i < 12; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
 /// 复习首页的牌组树是懒构建的 ListView，树下的统计卡（热力图、未来 7 天 / RWKV 此刻）
 /// 各占一项：Apple 窄屏它们是分开的几张卡，在首屏缓存区以外时还没构建，先滚到 [target]
 /// （[delta] 取负数往回滚）。
@@ -3198,10 +3206,22 @@ void main() {
             matching: find.byType(GlassSettingsPopUpButton),
           ),
         );
-        await _settle(tester);
+        await _pumpMenuMorph(tester);
       }
+      // 段太宽时分段条横向滚动，这一段可能在条外：先滚进来（纵向仍居中，见上）。
+      await Scrollable.ensureVisible(
+        tester.element(find.text(t.srs_settings_new_order_position).last),
+        alignment: 0.5,
+      );
+      await _pumpMenuMorph(tester);
       await tester.tap(find.text(t.srs_settings_new_order_position).last);
-      await _settle(tester);
+      await _pumpMenuMorph(tester);
+      expect(
+        tester
+            .widget<AdaptiveSettingsSegmentedRow<SrsNewCardOrder>>(order)
+            .selected,
+        SrsNewCardOrder.position,
+      );
       await srsUntilWritten(
         tester,
         () => tester.tap(

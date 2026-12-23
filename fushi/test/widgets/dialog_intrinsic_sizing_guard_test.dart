@@ -365,7 +365,7 @@ final List<_Control> _controls = <_Control>[
 enum _Design {
   fushi('Fushi', glassDesign: false, glass: FushiGlassMaterial.off),
   // 默认外观的控件改走自绘实色件（2026-12-24 拍板）后，M3E 分支只剩墨水屏。
-  eink(
+  m3e(
     'M3E e-ink',
     glassDesign: false,
     glass: FushiGlassMaterial.off,

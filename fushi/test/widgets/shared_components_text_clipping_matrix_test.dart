@@ -1,5 +1,5 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
-import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/rendering.dart' show RenderEditable, RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -542,37 +542,56 @@ void main() {
     }
   });
 
-  testWidgets('A4: dense labelled filled field keeps M3 insets on both sides '
-      'under compact density', (WidgetTester tester) async {
-    final TextEditingController controller = TextEditingController(
-      text: 'gypjqy $_kVietnameseSample',
-    );
-    addTearDown(controller.dispose);
-    // M3 填充框只剩墨水屏（2026-12-24 拍板：默认外观用自绘实色件）。
-    await _pumpMatrix(
-      tester,
-      apple: false,
-      eink: true,
-      platform: TargetPlatform.windows,
-      visualDensity: VisualDensity.compact,
-      child: SizedBox(
-        width: 340,
-        child: FushiTextFormFieldControl(
-          controller: controller,
-          decoration: const InputDecoration(
-            isDense: true,
-            labelText: 'Jimaku API 密钥',
+  // M3 填充框已不在产品里出现（2026-12-24 拍板：默认外观用自绘实色件，墨水屏是描边框），
+  // 标题与正文的上下留白分别按这两种画法钉。
+  for (final bool eink in <bool>[false, true]) {
+    testWidgets('A4: dense labelled ${eink ? 'e-ink' : 'Fushi'} field keeps '
+        'label and text clear of its edges under compact density', (
+      WidgetTester tester,
+    ) async {
+      final TextEditingController controller = TextEditingController(
+        text: 'gypjqy $_kVietnameseSample',
+      );
+      addTearDown(controller.dispose);
+      await _pumpMatrix(
+        tester,
+        apple: false,
+        eink: eink,
+        platform: TargetPlatform.windows,
+        visualDensity: VisualDensity.compact,
+        child: SizedBox(
+          width: 340,
+          child: FushiTextFormFieldControl(
+            controller: controller,
+            decoration: const InputDecoration(
+              isDense: true,
+              labelText: 'Jimaku API 密钥',
+            ),
           ),
         ),
-      ),
-    );
-    expect(tester.takeException(), isNull);
-    final Rect fill = tester.getRect(find.byType(InputDecorator).first);
-    final Rect label = tester.getRect(find.text('Jimaku API 密钥').first);
-    final Rect text = tester.getRect(find.byType(EditableText));
-    expect(label.top - fill.top, greaterThanOrEqualTo(3.95));
-    expect(fill.bottom - text.bottom, greaterThanOrEqualTo(3.95));
-  });
+      );
+      expect(tester.takeException(), isNull);
+      final Rect box = tester.getRect(
+        eink
+            ? find.byType(InputDecorator).first
+            : find.byType(CupertinoTextField),
+      );
+      final Rect label = tester.getRect(find.text('Jimaku API 密钥').first);
+      final Rect text = tester.getRect(find.byType(EditableText));
+      // M3 紧凑密度上下各留 4；实色框在桌面是 macOS 字段的 22 高，各留 3 点多。
+      final double inset = eink ? 3.95 : 3;
+      expect(text.top - box.top, greaterThanOrEqualTo(inset));
+      expect(box.bottom - text.bottom, greaterThanOrEqualTo(inset));
+      expect(label.bottom, lessThanOrEqualTo(text.top), reason: '标题不压正文');
+      if (!eink) {
+        final Rect whole = tester.getRect(
+          find.byType(FushiTextFormFieldControl),
+        );
+        expect(label.top, greaterThanOrEqualTo(whole.top));
+        expect(label.bottom, lessThanOrEqualTo(box.top), reason: '标题在框外上方');
+      }
+    });
+  }
 
   group('A2: GamepadMenuDropdown(inline: true) at 1.5x / 2.0x', () {
     for (final ({String name, bool apple, TargetPlatform platform}) mode
