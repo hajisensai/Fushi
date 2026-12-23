@@ -18,8 +18,6 @@ database_statistics.part.dart.
 from __future__ import annotations
 
 import argparse
-import hashlib
-import os
 import platform
 import shutil
 import sqlite3
@@ -160,7 +158,7 @@ def generate_synthetic_db(path: Path, segments: int, sessions: int) -> None:
         date_key = f"{2025 + day // 365:04d}-{(day % 365) // 30 + 1:02d}-{day % 28 + 1:02d}"
         kind = kinds[i % 3]
         key = f"{kind}_{i % 450}"
-        uid = hashlib.md5(f"seg:{i}".encode()).hexdigest()
+        uid = f"seg_{i:032x}"
         lookups = (i % 7) if (i % 3 != 2) else 0
         start_at = base_ms + i * 60_000
         batch.append(
