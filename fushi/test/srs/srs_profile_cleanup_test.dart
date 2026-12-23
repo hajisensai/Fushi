@@ -407,7 +407,7 @@ void main() {
           noteTypeId: current.lapisNoteTypeId,
           fieldsById: const <String, String>{},
         ),
-        throwsStateError,
+        throwsA(isA<SrsStoreRetiredException>()),
       );
     },
   );
