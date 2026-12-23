@@ -696,6 +696,31 @@ fn note_content_equals_the_projection_of_the_edit_rows() {
     });
 }
 
+/// 装字段原文 / 最后改动时刻 / 出处（首次全文检索、按修改时间排、`edited:`、统计的出处）直接读判好的胜者：没有跨成员
+/// 寄存器的笔记一次修改行都不拼（`derive.rs` `edit_lines_as`，拼行 + 行 JSON 来回解析曾占首次全文检索的八成以上）。
+/// 换回拼行再过寄存器内核的写法，值照样对、这里红。
+#[test]
+fn reading_note_contents_builds_no_edit_lines() {
+    use crate::store::gen4::derive::cost;
+    with(|t, col| {
+        land(t, col);
+        write(t, col, 0xd1, 1, 1000, &many_notes(6, 1));
+        let ids: Vec<String> = (0..6).map(|i| many_id(i).text()).collect();
+        for keys in [vec![], vec!["source".to_owned()]] {
+            let before = cost::get(&cost::NOTE_LINE_BUILDS);
+            let mut seen = Vec::new();
+            G4::new(t, col)
+                .contents(Some(&ids), &keys, &mut |id, c| {
+                    assert_eq!(c.values.is_empty(), !keys.is_empty(), "{id}");
+                    seen.push(id.to_owned());
+                })
+                .unwrap();
+            assert_eq!(seen, ids);
+            assert_eq!(cost::get(&cost::NOTE_LINE_BUILDS) - before, 0, "{keys:?}");
+        }
+    });
+}
+
 /// 文本排序键按会话里的笔记各算一次（`browse_stats` 的 `sortKeys`）：同一列重查、反向、换搜索都不再算；改一条笔记只补
 /// 算那一条，新的顺序与新会话相同（不会停在旧键上）；换列重算。
 #[test]
