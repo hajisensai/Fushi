@@ -39,18 +39,33 @@ extension _AppleSrsHome on _SrsDeckListPageState {
         final SrsDeckSummary? focus = wide ? null : _deckById(list, _focusId);
         final bool nested = focus != null;
         final String title = focus?.deck.name ?? t.nav_srs;
+        // 页头「开始复习」只在宽屏根层出；有活的顶层牌组不止一个时旁边加 ⌄。
+        final int startable = wide ? _startableRoots(list).length : 0;
+        final bool start = startable > 0;
+        final bool pick = startable > 1;
         return SectionPopScope(
           intercepting: nested,
-          onIntercept: () => _back(list),
+          onIntercept: _back,
           child: FushiPageScaffold(
             title: title,
-            header: _appleMasthead(
-              context,
-              conflicts,
-              list,
-              title: title,
-              focus: focus,
-              wide: wide,
+            header: _masthead.of(
+              <Object?>[
+                Theme.of(context),
+                fushiRouteImpliesBack(context),
+                title,
+                nested,
+                conflicts,
+                start,
+                pick,
+              ],
+              () => _appleMasthead(
+                context,
+                conflicts,
+                title: title,
+                nested: nested,
+                start: start,
+                pick: pick,
+              ),
             ),
             body: Builder(
               builder: (BuildContext context) => AnimatedSwitcher(
@@ -182,33 +197,23 @@ extension _AppleSrsHome on _SrsDeckListPageState {
     ];
   }
 
-  Widget _appleMasthead(
+  FushiStaticMasthead _appleMasthead(
     BuildContext context,
-    int conflicts,
-    SrsDeckListData? list, {
+    int conflicts, {
     required String title,
-    required SrsDeckSummary? focus,
-    required bool wide,
+    required bool nested,
+    required bool start,
+    required bool pick,
   }) {
-    final SrsDeckSummary? nested = focus;
-    final SrsDeckSummary? go = nested != null || !wide
-        ? null
-        : list?.firstRootWithWork;
-    final List<SrsDeckSummary> roots = <SrsDeckSummary>[
-      if (list != null)
-        for (final SrsDeckSummary d in list.decks)
-          if (d.parentId == null && _srsDeckHasWork(d)) d,
-    ];
     Widget? trailing;
-    if (go != null) {
+    if (start) {
       final Widget cta = FushiMastheadCtaButton(
         buttonKey: const ValueKey<String>('srs-masthead-start'),
         icon: FushiIcons.play,
         label: t.srs_home_start,
-        onPressed: () =>
-            srsRunLogged('SrsDeckList.review', () => _openReview(go)),
+        onPressed: _startReview,
       );
-      trailing = roots.length <= 1
+      trailing = !pick
           ? cta
           : Row(
               mainAxisSize: MainAxisSize.min,
@@ -220,7 +225,7 @@ extension _AppleSrsHome on _SrsDeckListPageState {
                     key: const ValueKey<String>('srs-masthead-start-pick'),
                     icon: FushiIcons.expandMore,
                     tooltip: t.srs_home_start_pick,
-                    onTap: () => unawaited(_pickStartDeck(anchor, roots)),
+                    onTap: () => unawaited(_pickStartDeck(anchor)),
                   ),
                 ),
               ],
@@ -229,10 +234,10 @@ extension _AppleSrsHome on _SrsDeckListPageState {
     return FushiStaticMasthead(
       key: const ValueKey<String>('srs_home_masthead'),
       title: title,
-      leading: nested != null
+      leading: nested
           ? FushiRouteBackButton(
               key: const ValueKey<String>('srs_home_back'),
-              onPressed: () => _back(list),
+              onPressed: _back,
             )
           : fushiRouteImpliesBack(context)
           ? const FushiRouteBackButton()
@@ -242,17 +247,22 @@ extension _AppleSrsHome on _SrsDeckListPageState {
     );
   }
 
+  /// 今天有活的顶层牌组（按列表顺序）。
+  List<SrsDeckSummary> _startableRoots(SrsDeckListData? list) =>
+      <SrsDeckSummary>[
+        if (list != null)
+          for (final SrsDeckSummary d in list.decks)
+            if (d.parentId == null && _srsDeckHasWork(d)) d,
+      ];
+
   /// 「开始复习 ⌄」：选从哪个有活的顶层牌组开始（Apple 菜单，牌组图标 + 名字 + 剩余张数）。
-  Future<void> _pickStartDeck(
-    BuildContext anchor,
-    List<SrsDeckSummary> roots,
-  ) async {
+  Future<void> _pickStartDeck(BuildContext anchor) async {
     final SrsDeckSummary? picked = await showFushiMenu<SrsDeckSummary>(
       context: anchor,
       positionBuilder: fushiMenuAnchorPosition(anchor),
       semanticLabel: t.srs_home_start_pick,
       items: <PopupMenuEntry<SrsDeckSummary>>[
-        for (final SrsDeckSummary d in roots)
+        for (final SrsDeckSummary d in _startableRoots(_shownList))
           FushiPopupMenuItem<SrsDeckSummary>(
             key: ValueKey<String>('srs-masthead-start-${d.deck.id}'),
             value: d,
@@ -326,36 +336,41 @@ extension _AppleSrsHome on _SrsDeckListPageState {
           gapBelow: _appleSrsBlockGap(context),
         ),
         ?_donationBanner(inputs),
-        ..._appleSrsDeckBanners(
+        ..._memoBanners(
           context,
-          data: list,
-          showImportTasks: ref
-              .read(srsImportControllerProvider)
-              .tasks
-              .isNotEmpty,
-          lapisPending: inputs.lapisPending,
-          joinProvisional: inputs.joinProvisional,
-          onMigrateLapis: () => srsRunLogged(
-            'SrsDeckList.lapisMigration',
-            () => openSrsLegacyLapisMigrationPage(context),
-          ),
-          onDismissLapisReminder: () => srsRunLogged(
-            'SrsDeckList.lapisReminderDismiss',
-            () => dismissSrsLapisMigrationReminder(ref),
-          ),
-          onStarterPacks: () => srsRunLogged(
-            'SrsDeckList.starterPacks',
-            () => openSrsStarterPacks(context, ref),
-          ),
-          onAddFirst: () => srsRunLogged('SrsDeckList.addFirst', _addNote),
-          legacyLimitUnitDecks: inputs.legacyLimitUnitDecks,
-          onKeepLegacyLimitCards: () => srsRunLogged(
-            'SrsDeckList.limitUnitKeepCards',
-            () => _settleLegacyLimitUnit(list.store, SrsLimitUnit.cards),
-          ),
-          onAcceptLimitAnswers: () => srsRunLogged(
-            'SrsDeckList.limitUnitAcceptAnswers',
-            () => _settleLegacyLimitUnit(list.store, SrsLimitUnit.reviews),
+          inputs,
+          list,
+          _appleSrsDeckBanners(
+            context,
+            data: list,
+            showImportTasks: ref
+                .read(srsImportControllerProvider)
+                .tasks
+                .isNotEmpty,
+            lapisPending: inputs.lapisPending,
+            joinProvisional: inputs.joinProvisional,
+            onMigrateLapis: () => srsRunLogged(
+              'SrsDeckList.lapisMigration',
+              () => openSrsLegacyLapisMigrationPage(context),
+            ),
+            onDismissLapisReminder: () => srsRunLogged(
+              'SrsDeckList.lapisReminderDismiss',
+              () => dismissSrsLapisMigrationReminder(ref),
+            ),
+            onStarterPacks: () => srsRunLogged(
+              'SrsDeckList.starterPacks',
+              () => openSrsStarterPacks(context, ref),
+            ),
+            onAddFirst: () => srsRunLogged('SrsDeckList.addFirst', _addNote),
+            legacyLimitUnitDecks: inputs.legacyLimitUnitDecks,
+            onKeepLegacyLimitCards: () => srsRunLogged(
+              'SrsDeckList.limitUnitKeepCards',
+              () => _settleLegacyLimitUnit(list.store, SrsLimitUnit.cards),
+            ),
+            onAcceptLimitAnswers: () => srsRunLogged(
+              'SrsDeckList.limitUnitAcceptAnswers',
+              () => _settleLegacyLimitUnit(list.store, SrsLimitUnit.reviews),
+            ),
           ),
         ),
       ],
@@ -409,18 +424,6 @@ class _AppleSrsHomeView extends StatelessWidget {
   onSetCollapsed;
   final _DeckPlace onPlace;
 
-  /// 宽屏中间卡默认显示的牌组（同 M3E：有效选中 → 第一个有活的顶层 → 第一个顶层）。
-  SrsDeckSummary? _selection(Map<String, SrsDeckSummary> byId) {
-    final SrsDeckSummary? picked = selectedId == null ? null : byId[selectedId];
-    if (picked != null) return picked;
-    final SrsDeckSummary? work = data.firstRootWithWork;
-    if (work != null) return work;
-    for (final SrsDeckSummary d in data.decks) {
-      if (d.parentId == null) return d;
-    }
-    return null;
-  }
-
   Widget _tree({
     required String? rootId,
     required List<Widget> header,
@@ -445,31 +448,44 @@ class _AppleSrsHomeView extends StatelessWidget {
     onPlace: onPlace,
   );
 
-  /// 牌组卡（详情统计按牌组子树由内核出一份，没到之前图表处留位）。
-  Widget _deckCard(SrsDeckSummary deck) {
-    final List<SrsDeckSummary> level = _siblingsOf(data.decks, deck);
-    final int i = level.indexWhere(
-      (SrsDeckSummary d) => d.deck.id == deck.deck.id,
-    );
-    return FutureBuilder<SrsHomeDeckDetail>(
-      future: stats?.detailFor(
-        deck.deck.id,
-        srsDeckSubtreeIds(data.decks, deck.deck.id),
-      ),
-      builder: (BuildContext context, AsyncSnapshot<SrsHomeDeckDetail> s) =>
-          _AppleSrsDeckCard(
-            key: ValueKey<String>('srs-home-detail-${deck.deck.id}'),
-            deck: deck,
-            detail: s.data,
-            today: stats?.today,
-            isDefault: deck.deck.id == data.store.defaultDeckId,
-            canMoveUp: i > 0,
-            canMoveDown: i >= 0 && i < level.length - 1,
-            onReview: onReview,
-            onAction: onAction,
-          ),
-    );
-  }
+  Widget _deckCard(SrsDeckSummary deck) => _srsDeckDetailBlock(
+    data: data,
+    stats: stats,
+    deck: deck,
+    builder: (_SrsDetailFacts f) => _AppleSrsDeckCard(
+      key: ValueKey<String>('srs-home-detail-${deck.deck.id}'),
+      deck: deck,
+      detail: f.detail,
+      today: f.today,
+      isDefault: f.isDefault,
+      canMoveUp: f.canMoveUp,
+      canMoveDown: f.canMoveDown,
+      onReview: onReview,
+      onAction: onAction,
+    ),
+  );
+
+  Widget _todayCard({required bool showStart}) => FushiInputMemo(
+    key: const ValueKey<String>('srs-home-today-memo'),
+    inputs: <Object?>[_srsTodayInputs(data), stats?.reviewFigures, showStart],
+    builder: (BuildContext context) => _AppleSrsTodayCard(
+      key: const ValueKey<String>('srs-home-today'),
+      data: data,
+      stats: stats,
+      showStart: showStart,
+      onReview: onReview,
+    ),
+  );
+
+  Widget _streakCard(SrsHomeStats s, {required int weeks}) => FushiInputMemo(
+    key: const ValueKey<String>('srs-home-heatmap-memo'),
+    inputs: <Object?>[s.reviewFigures, weeks],
+    builder: (BuildContext context) => _AppleSrsStreakCard(
+      key: const ValueKey<String>('srs-home-heatmap'),
+      stats: s,
+      weeks: weeks,
+    ),
+  );
 
   Widget? _decksHeader() => data.decks.isEmpty
       ? null
@@ -503,16 +519,13 @@ class _AppleSrsHomeView extends StatelessWidget {
     final Widget? decksHeader = _decksHeader();
 
     if (wide) {
-      final SrsDeckSummary? selected = _selection(byId);
+      final SrsDeckSummary? selected = _srsHomeSelection(
+        data,
+        byId,
+        selectedId,
+      );
       final List<Widget> cards = <Widget>[
-        if (data.totalCards > 0)
-          _AppleSrsTodayCard(
-            key: const ValueKey<String>('srs-home-today'),
-            data: data,
-            stats: s,
-            showStart: false,
-            onReview: onReview,
-          ),
+        if (data.totalCards > 0) _todayCard(showStart: false),
         if (selected != null)
           AnimatedSwitcher(
             duration: fushiMotionDuration(context, FushiMotion.medium),
@@ -529,12 +542,7 @@ class _AppleSrsHomeView extends StatelessWidget {
               child: _deckCard(selected),
             ),
           ),
-        if (s != null)
-          _AppleSrsStreakCard(
-            key: const ValueKey<String>('srs-home-heatmap'),
-            stats: s,
-            weeks: _kAppleSrsHeatmapWeeksWide,
-          ),
+        if (s != null) _streakCard(s, weeks: _kAppleSrsHeatmapWeeksWide),
       ];
       return LayoutBuilder(
         builder: (BuildContext context, BoxConstraints constraints) {
@@ -589,25 +597,14 @@ class _AppleSrsHomeView extends StatelessWidget {
         rootId: null,
         header: <Widget>[
           ...banners,
-          if (data.totalCards > 0)
-            _AppleSrsTodayCard(
-              key: const ValueKey<String>('srs-home-today'),
-              data: data,
-              stats: s,
-              showStart: true,
-              onReview: onReview,
-            ),
+          if (data.totalCards > 0) _todayCard(showStart: true),
           ?decksHeader,
         ],
         footer: <Widget>[
           ..._pairedSection(),
           if (s != null) ...<Widget>[
-            _AppleSrsStreakCard(
-              key: const ValueKey<String>('srs-home-heatmap'),
-              stats: s,
-              weeks: _kAppleSrsHeatmapWeeksNarrow,
-            ),
-            ..._appleSrsHomeDueCards(s, data),
+            _streakCard(s, weeks: _kAppleSrsHeatmapWeeksNarrow),
+            ..._srsHomeDueCards(s, data, apple: true),
           ],
         ],
         padding: padding,

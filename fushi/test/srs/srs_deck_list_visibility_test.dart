@@ -10,10 +10,13 @@ import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/components/fushi_static_masthead.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_op_ledger.dart';
+import 'package:fushi_srs/fushi_srs.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/memory_prefs.dart';
@@ -24,7 +27,7 @@ const Set<String> _homeOnlyReads = <String>{
   'core:read:deck_tree',
   'core:stats_report',
   'core:read:note_type_counts',
-  'core:read:conflict_edits',
+  'core:read:attention',
   'core:scrub_state',
   'core:binding_get',
 };
@@ -210,6 +213,96 @@ void main() {
       expect(_homeReads(), _homeOnlyReads, reason: '对照：在屏上时这些都重读');
       // 只有牌组列表与统计两份数据换了；修前每个来源开始重读 / 读完各重建一次（十几次）。
       expect(builds, inInclusiveRange(1, 2));
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('[$ds] 在屏上时记一条笔记：只重建它的牌组与祖先，每种内核读取最多一遍', (
+      WidgetTester tester,
+    ) async {
+      final home = await pumpHome(tester);
+      final SrsDbStore store = home.store;
+      Future<void> addNote(String deckId, String word) => store.createNote(
+        noteTypeId: store.lapisNoteTypeId,
+        deckId: deckId,
+        fieldsById: <String, String>{
+          srsLapisFieldId(store.profileUid, 'Expression'): word,
+        },
+      );
+      late final String parent;
+      late final String child;
+      late final String other;
+      await tester.runAsync(() async {
+        parent = await store.createDeck('Parent');
+        child = await store.createDeck('Child', parentId: parent);
+        other = await store.createDeck('Other');
+        await addNote(child, '猫');
+        await addNote(other, '犬');
+      });
+      await srsSettle(tester);
+
+      final Map<String, int> rows = <String, int>{};
+      int heatmaps = 0;
+      int mastheads = 0;
+      Future<void> count(Future<void> Function() act) async {
+        rows.clear();
+        heatmaps = 0;
+        mastheads = 0;
+        debugOnRebuildDirtyWidget = (Element element, bool _) {
+          final Widget w = element.widget;
+          switch ('${w.runtimeType}') {
+            case '_DeckRow':
+              // 行是首页库里的私有组件，只能按名字认、动态取它的牌组。
+              final SrsDeckSummary deck =
+                  // ignore: avoid_dynamic_calls
+                  (w as dynamic).deck as SrsDeckSummary;
+              rows.update(deck.deck.id, (int n) => n + 1, ifAbsent: () => 1);
+            case '_SrsHeatmapCard' || '_AppleSrsStreakCard':
+              heatmaps++;
+          }
+          if (w is FushiStaticMasthead) mastheads++;
+        };
+        try {
+          await tester.runAsync(act);
+          await srsSettle(tester);
+        } finally {
+          debugOnRebuildDirtyWidget = null;
+        }
+      }
+
+      SrsOpLedger.reset();
+      await count(() => addNote(child, '鳥'));
+      expect(rows, <String, int>{parent: 1, child: 1});
+      expect(heatmaps, 0, reason: '新笔记不改逐日复习数');
+      expect(mastheads, 0);
+      // 统计按范围各一条：全库一条、详情里的牌组一条。
+      final Iterable<String> twice = SrsOpLedger.debugWindow().keys.where(
+        (String op) =>
+            op.startsWith('core:read:') &&
+            SrsOpLedger.debugWindow()[op]!.count > 1,
+      );
+      expect(twice, isEmpty);
+      expect(SrsOpLedger.debugWindow()['core:stats_report']!.count, 2);
+      expect(find.textContaining('3 '), findsWidgets, reason: '张数合计跟着变');
+
+      // 沿用的行不许旧：设置（名字）、作答、收起各自照常反映出来。
+      await count(
+        () => store.editField(
+          SrsEntityKind.deck,
+          other,
+          SrsFieldKeys.name,
+          'Other 2',
+        ),
+      );
+      expect(find.text('Other 2'), findsWidgets);
+      expect(rows.keys, <String>[other]);
+
+      final String card = (await tester.runAsync(
+        () => store.cardIdsInDecks(<String>{other}),
+      ))!.single;
+      await count(() => store.answer(card, 3));
+      // 学完后默认选中的牌组换成下一个有活的顶层牌组，那一行的高亮跟着变。
+      expect(rows.keys.toSet(), <String>{other, parent});
+      expect(heatmaps, greaterThan(0), reason: '复习一次，热力图要变');
       await tester.pumpWidget(const SizedBox());
     });
   }

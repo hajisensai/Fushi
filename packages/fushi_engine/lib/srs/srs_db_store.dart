@@ -14,6 +14,7 @@ import 'dart:isolate' show TransferableTypedData;
 import 'dart:typed_data' show TypedData, Uint8List;
 import 'dart:math';
 
+import 'package:collection/collection.dart' show DeepCollectionEquality;
 import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:fushi_core/fushi_core.dart';
@@ -183,6 +184,36 @@ class SrsDeckSummary {
   /// 今天结束时的回忆率挑（降到目标保留率以下的就是今天到期；今天已答过的卡按此刻的回忆率，[_instantInput]），
   /// 已算进 [reviewCount]。
   final bool rwkvScheduled;
+
+  /// 按值比较：牌组列表每次写入后整份重算，界面据此只重画真变了的行。[deck] 按对象比——设置没变的牌组在
+  /// [SrsDbStore.deckTree] 里沿用同一个对象。
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SrsDeckSummary &&
+          identical(other.deck, deck) &&
+          other.fullName == fullName &&
+          other.depth == depth &&
+          other.parentId == parentId &&
+          other.newCount == newCount &&
+          other.learnCount == learnCount &&
+          other.reviewCount == reviewCount &&
+          other.newBudget == newBudget &&
+          other.totalCards == totalCards &&
+          other.reviewMinutesLeft == reviewMinutesLeft &&
+          other.reviewEligible == reviewEligible &&
+          other.rwkvPending == rwkvPending &&
+          other.rwkvScheduled == rwkvScheduled;
+
+  @override
+  int get hashCode => Object.hash(
+    identityHashCode(deck),
+    fullName,
+    newCount,
+    learnCount,
+    reviewCount,
+    totalCards,
+  );
 }
 
 /// 学习 / 重学卡的提前窗口：`dueAt` 不晚于「此刻 + 这么久」的学习卡就算进牌组计数的学习数（[SrsDeckSummary.learnCount]）
@@ -1050,6 +1081,8 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     _kernelIds = null;
     _invalidateDerivedCaches();
     _noteTypeCache = null;
+    _noteTypeRead.forget();
+    _noteTypesRead.forget();
     _rwkvCandidateCache = null;
     _bindingChangeCount++;
     // 副本作废（[retire]）时控制器已关：作废之后还在途的读命令回包不再广播（订阅方也已随 provider 释放）。
@@ -1606,20 +1639,34 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
 
   /// [deckTree] 与 profile 修改记录的缓存（作答一次以前要物化牌组树 / 日界 8–10 次）。键是
   /// [_structureKey]（[SrsRefreshKeys.structure]）：复习日志不让它变，作答之间一直命中。
-  ({String key, SrsDeckTree tree})? _deckTreeCache;
+  _DeckTreeCache? _deckTreeCache;
   ({String key, SrsEntityEdits edits})? _profileEditsCache;
+
+  /// 上面几份缓存还没填上时，同一个键的几处并发读合成一趟（一次写入会同时叫醒牌组列表、统计、角标……）。
+  final _SharedRead<SrsDeckTree> _deckTreeRead = _SharedRead<SrsDeckTree>();
+  final _SharedRead<SrsEntityEdits> _profileEditsRead =
+      _SharedRead<SrsEntityEdits>();
+  final _SharedRead<SrsNoteTypeView?> _noteTypeRead =
+      _SharedRead<SrsNoteTypeView?>();
+  final _SharedRead<({List<SrsNoteTypeView> live, List<SrsNoteTypeView> every})>
+  _noteTypesRead =
+      _SharedRead<
+        ({List<SrsNoteTypeView> live, List<SrsNoteTypeView> every})
+      >();
   String get _structureKey => _refreshKeys?.structure ?? _closedKey;
 
   Future<SrsEntityEdits> _profileEdits() async {
     final String key = _structureKey;
     final ({String key, SrsEntityEdits edits})? cached = _profileEditsCache;
     if (cached != null && cached.key == key) return cached.edits;
-    final SrsEntityEdits p = await _entityEdits(
-      SrsEntityKind.profile,
-      profileUid,
-    );
-    if (_structureKey == key) _profileEditsCache = (key: key, edits: p);
-    return p;
+    return _profileEditsRead.join(key, () async {
+      final SrsEntityEdits p = await _entityEdits(
+        SrsEntityKind.profile,
+        profileUid,
+      );
+      if (_structureKey == key) _profileEditsCache = (key: key, edits: p);
+      return p;
+    });
   }
 
   /// 「今天」的口径。
@@ -3311,12 +3358,14 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     final String key = contentFingerprint;
     final _NoteTypeCache cache = _noteTypeCacheAt(key);
     if (cache.byId.containsKey(id)) return cache.byId[id];
-    final SrsNoteTypeView? v = (await _noteTypeViews(<String>[id]))[id];
-    if (contentFingerprint == key) {
-      cache.byId[id] = v;
-      _noteTypeCache = cache;
-    }
-    return v;
+    return _noteTypeRead.join('$key|$id', () async {
+      final SrsNoteTypeView? v = (await _noteTypeViews(<String>[id]))[id];
+      if (contentFingerprint == key) {
+        // 读的途中别的读可能已经换上同键的一份：填进那一份，不整份顶掉它。
+        _noteTypeCache = _noteTypeCacheAt(key)..byId[id] = v;
+      }
+      return v;
+    });
   }
 
   /// 一组配置类实体的物化（内核 `read deck_tree` / `read note_type_views`，
@@ -3384,26 +3433,47 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   @override
   Future<List<SrsNoteTypeView>> noteTypes() async {
     final String key = contentFingerprint;
-    final _NoteTypeCache cache = _noteTypeCacheAt(key);
-    final List<SrsNoteTypeView>? cached = cache.all;
+    final List<SrsNoteTypeView>? cached = _noteTypeCacheAt(key).all;
     if (cached != null) return List<SrsNoteTypeView>.of(cached);
+    return List<SrsNoteTypeView>.of(
+      (await _noteTypesRead.join(key, () => _readNoteTypes(key))).live,
+    );
+  }
+
+  /// 全部笔记类型，**含已删除的**，按 ID 排。与 [noteTypes] 同一次读、同一份缓存。
+  Future<List<SrsNoteTypeView>> noteTypesWithDeleted() async {
+    final String key = contentFingerprint;
+    final List<SrsNoteTypeView>? cached = _noteTypeCacheAt(key).every;
+    if (cached != null) return List<SrsNoteTypeView>.of(cached);
+    return List<SrsNoteTypeView>.of(
+      (await _noteTypesRead.join(key, () => _readNoteTypes(key))).every,
+    );
+  }
+
+  Future<({List<SrsNoteTypeView> live, List<SrsNoteTypeView> every})>
+  _readNoteTypes(String key) async {
     final Map<String, SrsNoteTypeView?> byId = await _noteTypeViews(null);
+    final List<SrsNoteTypeView> every = <SrsNoteTypeView>[
+      for (final SrsNoteTypeView? v in byId.values) ?v,
+    ];
     final List<SrsNoteTypeView> out = <SrsNoteTypeView>[
-      for (final SrsNoteTypeView? v in byId.values)
-        if (v != null && v.deletedAt == null) v,
+      for (final SrsNoteTypeView v in every)
+        if (v.deletedAt == null) v,
     ];
     out.sort(
       (SrsNoteTypeView a, SrsNoteTypeView b) => a.name.compareTo(b.name),
     );
     if (contentFingerprint == key) {
+      final _NoteTypeCache cache = _noteTypeCacheAt(key);
       // 同一个键下物化结果相同：已缓存的单个视图保留原对象（调用方可按 identical 判没变）。
       for (final MapEntry<String, SrsNoteTypeView?> e in byId.entries) {
         cache.byId.putIfAbsent(e.key, () => e.value);
       }
       cache.all = List<SrsNoteTypeView>.unmodifiable(out);
+      cache.every = List<SrsNoteTypeView>.unmodifiable(every);
       _noteTypeCache = cache;
     }
-    return out;
+    return (live: out, every: every);
   }
 
   /// 一组笔记类型（含已删除的；不存在的 ID 映射到 null），按 ID 分块，每块一条内核读命令。
@@ -3684,18 +3754,26 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   /// 牌组树：内核 `read deck_tree` 一条命令、一个读快照里把全部牌组物化好（[_configViews]）。以前是身份记录一次读、
   /// 全部牌组的修改记录分块预读、再整块送回内核物化（BUG-3543 之后的两跳）。按 [_structureKey] 记一份不可变快照：
   /// 键由内核持有并推进（[SrsRefreshKeys.structure]），这里不自己判失效。
+  ///
+  /// 键换了但某个牌组的原料没变（记一条笔记也推进这个键）时沿用上一份里的那个视图对象，全都没变就沿用整棵树：
+  /// 视图只由原料算出，对象不变 = 值不变（[SrsDeckSummary] 据此按值比较）。
   @override
   Future<SrsDeckTree> deckTree() async {
     final String key = _structureKey;
-    final ({String key, SrsDeckTree tree})? cached = _deckTreeCache;
+    final _DeckTreeCache? cached = _deckTreeCache;
     if (cached != null && cached.key == key) return cached.tree;
-    final SrsDeckTree tree = SrsDeckTree(<SrsDeckView>[
-      for (final SrsKernelView c in await kernelDeckViews()) c.deck,
-    ]);
-    // 读的途中又落了事件：这份可能是旧的，不缓存（落库在事务里，修订号在事务内推进，之后发出的
-    // 读要等事务提交，所以「键没变」= 读到的就是这个键对应的数据）。
-    if (_structureKey == key) _deckTreeCache = (key: key, tree: tree);
-    return tree;
+    return _deckTreeRead.join(key, () async {
+      final List<SrsKernelView> raw = await kernelDeckViews();
+      final _DeckTreeCache fresh = _DeckTreeCache.of(
+        key,
+        raw,
+        last: _deckTreeCache,
+      );
+      // 读的途中又落了事件：这份可能是旧的，不缓存（落库在事务里，修订号在事务内推进，之后发出的
+      // 读要等事务提交，所以「键没变」= 读到的就是这个键对应的数据）。
+      if (_structureKey == key) _deckTreeCache = fresh;
+      return fresh.tree;
+    });
   }
 
   /// 一组实体各自的修改记录（[_entityEdits] 的成批版本：按 ID 分块预读，每块两三次往返）。
@@ -4002,6 +4080,8 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     _resetCacheJournal();
     _deckTreeCache = null;
     _profileEditsCache = null;
+    _deckTreeRead.forget();
+    _profileEditsRead.forget();
   }
 
   /// 删除时刻不晚于 [deletedBeforeMs] 的已删笔记引用的媒体（过了保留期、可以回收的候选；是否真删由调用方
@@ -7856,14 +7936,95 @@ Future<SrsSync2Result> _coreSync2(
   lane: lane,
 );
 
+/// [SrsDbStore._deckTreeCache] 的一份：[tree] 与它的原料（内核视图，含已删除的牌组）。
+final class _DeckTreeCache {
+  _DeckTreeCache._(this.key, this.tree, this._views);
+
+  /// 原料与 [last] 相同的牌组沿用 [last] 里的对象，全都相同就沿用整棵树。
+  factory _DeckTreeCache.of(
+    String key,
+    List<SrsKernelView> raw, {
+    required _DeckTreeCache? last,
+  }) {
+    final List<(SrsKernelView, SrsDeckView)> before =
+        last?._views ?? const <(SrsKernelView, SrsDeckView)>[];
+    final Map<String, (SrsKernelView, SrsDeckView)> byId =
+        <String, (SrsKernelView, SrsDeckView)>{
+          for (final (SrsKernelView, SrsDeckView) v in before) v.$1.id: v,
+        };
+    bool allSame = last != null && raw.length == before.length;
+    final List<(SrsKernelView, SrsDeckView)> views =
+        <(SrsKernelView, SrsDeckView)>[];
+    for (final SrsKernelView c in raw) {
+      final (SrsKernelView, SrsDeckView)? old = byId[c.id];
+      if (old != null && _sameKernelView(old.$1, c)) {
+        views.add(old);
+      } else {
+        allSame = false;
+        views.add((c, c.deck));
+      }
+    }
+    return _DeckTreeCache._(
+      key,
+      allSame
+          ? last!.tree
+          : SrsDeckTree(<SrsDeckView>[
+              for (final (SrsKernelView, SrsDeckView) v in views) v.$2,
+            ]),
+      views,
+    );
+  }
+
+  final String key;
+  final SrsDeckTree tree;
+  final List<(SrsKernelView, SrsDeckView)> _views;
+
+  static bool _sameKernelView(SrsKernelView a, SrsKernelView b) {
+    if (a.id != b.id || a.edits.length != b.edits.length) return false;
+    const DeepCollectionEquality deep = DeepCollectionEquality();
+    for (int i = 0; i < a.edits.length; i++) {
+      if (a.edits[i].serverTime != b.edits[i].serverTime ||
+          !deep.equals(a.edits[i].json, b.edits[i].json)) {
+        return false;
+      }
+    }
+    return deep.equals(a.view, b.view);
+  }
+}
+
+/// 同一个键下正在跑的一次读：晚到的调用搭同一趟，不各发一条命令。读完就忘（结果归各自的按键缓存）；失败由搭车的
+/// 一起收到，下次重读。
+final class _SharedRead<T> {
+  String? _key;
+  Future<T>? _running;
+
+  Future<T> join(String key, Future<T> Function() read) {
+    final Future<T>? running = _running;
+    if (running != null && _key == key) return running;
+    late final Future<T> started;
+    started = read().whenComplete(() {
+      if (identical(_running, started)) forget();
+    });
+    _key = key;
+    return _running = started;
+  }
+
+  /// 正在跑的那趟读的是已作废的数据：之后的调用另起一趟。
+  void forget() {
+    _key = null;
+    _running = null;
+  }
+}
+
 /// [SrsDbStore._noteTypeCache] 的一份：[key] 下物化过的笔记类型（含已删除的；不存在的 ID 记 null）与
-/// [SrsDbStore.noteTypes] 的整份列表（没算过 = null）。
+/// [SrsDbStore.noteTypes] / [SrsDbStore.noteTypesWithDeleted] 的整份列表（没算过 = null，两份同时填）。
 final class _NoteTypeCache {
   _NoteTypeCache(this.key);
 
   final String key;
   final Map<String, SrsNoteTypeView?> byId = <String, SrsNoteTypeView?>{};
   List<SrsNoteTypeView>? all;
+  List<SrsNoteTypeView>? every;
 }
 
 /// [SrsDbStore.ankiNotesInfo] 的一项：一条未删除笔记的 AnkiConnect `notesInfo` 原料。

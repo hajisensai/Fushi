@@ -905,27 +905,6 @@ class _AppleSrsRwkvNowCard extends StatelessWidget {
   );
 }
 
-/// [_srsHomeDueCards] 的 Apple 版（同条件、同 key）。
-List<Widget> _appleSrsHomeDueCards(SrsHomeStats stats, SrsDeckListData data) =>
-    <Widget>[
-      if (stats.showsForecast)
-        _AppleSrsForecastCard(
-          key: const ValueKey<String>('srs-home-forecast'),
-          stats: stats,
-        ),
-      if (stats.rwkvNow case final SrsRwkvNow now)
-        _AppleSrsRwkvNowCard(
-          key: const ValueKey<String>('srs-home-rwkv-now'),
-          stats: stats,
-          now: now,
-          queued: srsHomeRwkvQueued(
-            reviewCount: data.todayReview,
-            hasDueDateCards: stats.hasDueDateCards,
-            rwkvPending: data.rwkvPending,
-          ),
-        ),
-    ];
-
 /// 分组标题（iOS：20 号粗体 label，像「提醒事项」「我的列表」；macOS：13 号 semibold
 /// secondaryLabel），右侧附注张数。
 class _AppleSrsSectionHeader extends StatelessWidget {

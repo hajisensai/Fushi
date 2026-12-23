@@ -126,6 +126,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show GlassSurfaceStyle, GlassTip, GlassTipAction;
 import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
+import 'package:fushi/src/utils/components/fushi_input_memo.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive, shellShape;
 import 'package:fushi/src/utils/components/fushi_cover_block.dart'
@@ -745,11 +746,38 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
     final SrsDonationPromptKind? kind = inputs.donation;
     return kind == null
         ? null
-        : SrsDonationBanner(
-            kind: kind,
-            totalReviews: inputs.stats?.totalReviews ?? 0,
+        : FushiInputMemo(
+            key: const ValueKey<String>('srs-donation-memo'),
+            inputs: <Object?>[kind, inputs.stats?.totalReviews ?? 0],
+            builder: (BuildContext context) => SrsDonationBanner(
+              kind: kind,
+              totalReviews: inputs.stats?.totalReviews ?? 0,
+            ),
           );
   }
+
+  /// 横幅列表 [banners]（两套设计系统各自建好的）只在它们画到的数据或主题变了时换；每次写库都重算的计数没变就
+  /// 不重画。
+  List<Widget> _memoBanners(
+    BuildContext context,
+    _SrsHomeInputs inputs,
+    SrsDeckListData list,
+    List<Widget> banners,
+  ) => <Widget>[
+    for (final Widget banner in banners)
+      FushiInputMemo(
+        key: ValueKey<Key?>(banner.key),
+        inputs: <Object?>[
+          Theme.of(context),
+          list.store,
+          list.totalCards == 0,
+          inputs.lapisPending,
+          inputs.joinProvisional,
+          inputs.legacyLimitUnitDecks,
+        ],
+        builder: (BuildContext _) => banner,
+      ),
+  ];
 
   /// 手机：当前打开的牌组详情页（逐层进入，面包屑 / 返回键回上一层）；null = 首页根层。
   String? _focusId;
@@ -776,8 +804,8 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
   }
 
   /// 返回键 / 顶栏返回：详情页回上一层；在根层时交给路由。
-  void _back(SrsDeckListData? data) {
-    final SrsDeckSummary? focus = _deckById(data, _focusId);
+  void _back() {
+    final SrsDeckSummary? focus = _deckById(_shownList, _focusId);
     if (focus != null) _setFocus(focus.parentId);
   }
 
@@ -843,6 +871,21 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
   Widget? _onScreenHome;
   _SrsHomeInputs? _onScreenInputs;
 
+  /// 画面上的那份牌组列表。各块按输入沿用上次的子树（[FushiInputMemo]），动作要数据时从这里取，不捕获建块时那份。
+  SrsDeckListData? get _shownList => _onScreenInputs?.data.valueOrNull;
+
+  /// 页头大字（两套设计系统同一格）：画到的东西没变就是同一个实例。
+  final FushiWidgetMemo<FushiStaticMasthead> _masthead =
+      FushiWidgetMemo<FushiStaticMasthead>();
+
+  /// 页头「开始复习」：第一个还有活的顶层牌组。
+  void _startReview() {
+    final SrsDeckSummary? go = _shownList?.firstRootWithWork;
+    if (go != null) {
+      srsRunLogged('SrsDeckList.review', () => _openReview(go));
+    }
+  }
+
   /// 页面自己的状态（选中 / 焦点 / 已配对主机）变过，[_onScreenHome] 要重建。
   bool _homeDirty = true;
 
@@ -857,6 +900,7 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
 
   @override
   void reassemble() {
+    _masthead.clear();
     _homeDirty = true;
     super.reassemble();
   }
@@ -909,27 +953,36 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
         final String title = focus?.deck.name ?? t.nav_srs;
         // 重设计外壳（墨水屏除外，两套设计系统都换）：页头换成页头大字。
         final bool masthead = shellRedesignActive(context);
+        final bool start = !nested && list?.firstRootWithWork != null;
         // 保活 tab 藏着时不拦系统返回、也不在背后退层（[SectionPopScope]）。
         return SectionPopScope(
           intercepting: nested,
-          onIntercept: () => _back(list),
+          onIntercept: _back,
           child: FushiPageScaffold(
             title: title,
             header: masthead
-                ? _buildMasthead(
-                    context,
-                    conflicts,
-                    list,
-                    title: title,
-                    nested: nested,
-                    onBack: () => _back(list),
+                ? _masthead.of(
+                    <Object?>[
+                      Theme.of(context),
+                      fushiRouteImpliesBack(context),
+                      title,
+                      nested,
+                      conflicts,
+                      start,
+                    ],
+                    () => _buildMasthead(
+                      context,
+                      conflicts,
+                      title: title,
+                      nested: nested,
+                      start: start,
+                    ),
                   )
                 : _buildTopBar(
                     context,
                     conflicts,
                     title: title,
                     nested: nested,
-                    onBack: () => _back(list),
                   ),
             body: Builder(
               builder: (BuildContext context) => AnimatedSwitcher(
@@ -1006,7 +1059,6 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
     int conflicts, {
     required String title,
     required bool nested,
-    required VoidCallback onBack,
   }) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     return Padding(
@@ -1023,7 +1075,7 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
             fushiBackToolbarItem(
               context,
               key: const ValueKey<String>('srs_home_back'),
-              onPressed: onBack,
+              onPressed: _back,
             )
           else
             ...fushiRouteBackLeading(context),
@@ -1039,36 +1091,33 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
   /// 「⋯」）；主按钮 =「开始复习」，与今日计划条的按钮同一口径（第一个还有活的
   /// 顶层牌组，[SrsDeckListData.firstRootWithWork]），今天没活时不出。进了牌组
   /// 详情（手机）/ 被单独推出来时前导是返回键。
-  Widget _buildMasthead(
+  FushiStaticMasthead _buildMasthead(
     BuildContext context,
-    int conflicts,
-    SrsDeckListData? list, {
+    int conflicts, {
     required String title,
     required bool nested,
-    required VoidCallback onBack,
+    required bool start,
   }) {
-    final SrsDeckSummary? go = nested ? null : list?.firstRootWithWork;
     return FushiStaticMasthead(
       key: const ValueKey<String>('srs_home_masthead'),
       title: title,
       leading: nested
           ? FushiRouteBackButton(
               key: const ValueKey<String>('srs_home_back'),
-              onPressed: onBack,
+              onPressed: _back,
             )
           : fushiRouteImpliesBack(context)
           ? const FushiRouteBackButton()
           : null,
       actions: _buildAppleActions(conflicts),
-      trailing: go == null
-          ? null
-          : FushiMastheadCtaButton(
+      trailing: start
+          ? FushiMastheadCtaButton(
               buttonKey: const ValueKey<String>('srs-masthead-start'),
               icon: FushiIcons.play,
               label: t.srs_home_start,
-              onPressed: () =>
-                  srsRunLogged('SrsDeckList.review', () => _openReview(go)),
-            ),
+              onPressed: _startReview,
+            )
+          : null,
     );
   }
 
@@ -1161,36 +1210,41 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
         ),
         // 复习历史捐赠（资格够、没被「以后再说 / 不再提示」压住时）。
         ?_donationBanner(inputs),
-        ..._srsDeckBanners(
+        ..._memoBanners(
           context,
-          data: list,
-          showImportTasks: ref
-              .read(srsImportControllerProvider)
-              .tasks
-              .isNotEmpty,
-          lapisPending: inputs.lapisPending,
-          joinProvisional: inputs.joinProvisional,
-          onMigrateLapis: () => srsRunLogged(
-            'SrsDeckList.lapisMigration',
-            () => openSrsLegacyLapisMigrationPage(context),
-          ),
-          onDismissLapisReminder: () => srsRunLogged(
-            'SrsDeckList.lapisReminderDismiss',
-            () => dismissSrsLapisMigrationReminder(ref),
-          ),
-          onStarterPacks: () => srsRunLogged(
-            'SrsDeckList.starterPacks',
-            () => openSrsStarterPacks(context, ref),
-          ),
-          onAddFirst: () => srsRunLogged('SrsDeckList.addFirst', _addNote),
-          legacyLimitUnitDecks: inputs.legacyLimitUnitDecks,
-          onKeepLegacyLimitCards: () => srsRunLogged(
-            'SrsDeckList.limitUnitKeepCards',
-            () => _settleLegacyLimitUnit(list.store, SrsLimitUnit.cards),
-          ),
-          onAcceptLimitAnswers: () => srsRunLogged(
-            'SrsDeckList.limitUnitAcceptAnswers',
-            () => _settleLegacyLimitUnit(list.store, SrsLimitUnit.reviews),
+          inputs,
+          list,
+          _srsDeckBanners(
+            context,
+            data: list,
+            showImportTasks: ref
+                .read(srsImportControllerProvider)
+                .tasks
+                .isNotEmpty,
+            lapisPending: inputs.lapisPending,
+            joinProvisional: inputs.joinProvisional,
+            onMigrateLapis: () => srsRunLogged(
+              'SrsDeckList.lapisMigration',
+              () => openSrsLegacyLapisMigrationPage(context),
+            ),
+            onDismissLapisReminder: () => srsRunLogged(
+              'SrsDeckList.lapisReminderDismiss',
+              () => dismissSrsLapisMigrationReminder(ref),
+            ),
+            onStarterPacks: () => srsRunLogged(
+              'SrsDeckList.starterPacks',
+              () => openSrsStarterPacks(context, ref),
+            ),
+            onAddFirst: () => srsRunLogged('SrsDeckList.addFirst', _addNote),
+            legacyLimitUnitDecks: inputs.legacyLimitUnitDecks,
+            onKeepLegacyLimitCards: () => srsRunLogged(
+              'SrsDeckList.limitUnitKeepCards',
+              () => _settleLegacyLimitUnit(list.store, SrsLimitUnit.cards),
+            ),
+            onAcceptLimitAnswers: () => srsRunLogged(
+              'SrsDeckList.limitUnitAcceptAnswers',
+              () => _settleLegacyLimitUnit(list.store, SrsLimitUnit.reviews),
+            ),
           ),
         ),
       ],
@@ -1310,6 +1364,15 @@ class _DeckListState extends State<_DeckList> {
 
   /// 正在拖的牌组（拖着子牌组时列表顶上出现「移到顶层」落点）。
   SrsDeckSummary? _dragging;
+
+  // 牌组行按输入沿用上次的子树，回调与同级表经这里取当前的，不捕获建行时那份。
+  List<SrsDeckSummary> _allDecks() => widget.data.decks;
+  void _open(SrsDeckSummary deck) => widget.onOpen(deck);
+  void _review(SrsDeckSummary deck) => widget.onReview(deck);
+  void _action(SrsDeckSummary deck, _DeckAction action) =>
+      widget.onAction(deck, action);
+  void _place(SrsDeckSummary deck, String? parentId, String? beforeId) =>
+      widget.onPlace(deck, parentId, beforeId);
 
   void _setDragging(SrsDeckSummary? deck) {
     if (!mounted || identical(_dragging, deck)) return;
@@ -1450,39 +1513,75 @@ class _DeckListState extends State<_DeckList> {
     final bool bands = skin.arrangement(context) == _DeckTreeArrangement.bands;
     Widget rowAt(int i, {required int index, _DeckBand? band}) {
       final SrsDeckSummary d = decks[i];
-      final int? rootAt = rootIndex[d.deck.id];
-      return FushiTreeReveal(
-        key: ValueKey<String>('srs-deck-${d.deck.id}'),
-        visible: visible[i],
-        child: _DeckDragShell(
-          key: ValueKey<String>('srs-drag-${d.deck.id}'),
-          deck: d,
-          decks: all,
-          enabled: deletingOf(d) == null,
-          onDragStarted: () => _setDragging(d),
-          onDragEnded: () => _setDragging(null),
-          onPlace: widget.onPlace,
-          nextSiblingId: next[d.deck.id],
-          child: _DeckRow(
+      final String id = d.deck.id;
+      final int? rootAt = rootIndex[id];
+      final bool shown = visible[i];
+      final int depth = d.depth - baseDepth;
+      final RoundedPolygon? badge = rootAt == null
+          ? null
+          : _srsDeckBadgeShape(rootAt);
+      final int? done = stats == null ? null : doneToday[id] ?? 0;
+      final bool selected = id == widget.selectedId;
+      final ValueListenable<double?>? deleting = deletingOf(d);
+      final bool isDefault = id == widget.data.store.defaultDeckId;
+      final bool hasTree = parents.isNotEmpty;
+      final bool hasChildren = parents.contains(id);
+      final bool collapsed = _collapsed(d);
+      final bool canMoveUp = hasPrev.contains(id);
+      final String? nextSibling = next[id];
+      return FushiInputMemo(
+        key: ValueKey<String>('srs-row-$id'),
+        inputs: <Object?>[
+          d,
+          index,
+          visibleCount,
+          shown,
+          depth,
+          badge,
+          done,
+          selected,
+          deleting,
+          isDefault,
+          hasTree,
+          hasChildren,
+          collapsed,
+          canMoveUp,
+          nextSibling,
+          band?.inputs,
+        ],
+        builder: (BuildContext context) => FushiTreeReveal(
+          key: ValueKey<String>('srs-deck-$id'),
+          visible: shown,
+          child: _DeckDragShell(
+            key: ValueKey<String>('srs-drag-$id'),
             deck: d,
-            depth: d.depth - baseDepth,
-            badge: rootAt == null ? null : _srsDeckBadgeShape(rootAt),
-            doneToday: stats == null ? null : doneToday[d.deck.id] ?? 0,
-            selected: d.deck.id == widget.selectedId,
-            deleting: deletingOf(d),
-            index: index,
-            count: visibleCount,
-            isDefault: d.deck.id == widget.data.store.defaultDeckId,
-            hasTree: parents.isNotEmpty,
-            hasChildren: parents.contains(d.deck.id),
-            collapsed: _collapsed(d),
-            onSetCollapsed: (bool c) => _setCollapsed(d, c),
-            onOpen: widget.onOpen,
-            onReview: widget.onReview,
-            onAction: widget.onAction,
-            canMoveUp: hasPrev.contains(d.deck.id),
-            canMoveDown: next.containsKey(d.deck.id),
-            band: band,
+            decks: _allDecks,
+            enabled: deleting == null,
+            onDragStarted: () => _setDragging(d),
+            onDragEnded: () => _setDragging(null),
+            onPlace: _place,
+            nextSiblingId: nextSibling,
+            child: _DeckRow(
+              deck: d,
+              depth: depth,
+              badge: badge,
+              doneToday: done,
+              selected: selected,
+              deleting: deleting,
+              index: index,
+              count: visibleCount,
+              isDefault: isDefault,
+              hasTree: hasTree,
+              hasChildren: hasChildren,
+              collapsed: collapsed,
+              onSetCollapsed: (bool c) => _setCollapsed(d, c),
+              onOpen: _open,
+              onReview: _review,
+              onAction: _action,
+              canMoveUp: canMoveUp,
+              canMoveDown: nextSibling != null,
+              band: band,
+            ),
           ),
         ),
       );
@@ -2203,7 +2302,9 @@ class _DeckDragShell extends StatefulWidget {
   });
 
   final SrsDeckSummary deck;
-  final List<SrsDeckSummary> decks;
+
+  /// 当前全部牌组（落点判据用）。
+  final List<SrsDeckSummary> Function() decks;
 
   /// 同级里排在本行后面的那个（「排到本行后面」= 排到它前面；null = 本行是同级最后）。
   final String? nextSiblingId;
@@ -2224,7 +2325,7 @@ class _DeckDragShellState extends State<_DeckDragShell> {
   bool _accepts(SrsDeckSummary dragged) =>
       widget.enabled &&
       !srsDeckSubtreeIds(
-        widget.decks,
+        widget.decks(),
         dragged.deck.id,
       ).contains(widget.deck.deck.id);
 
