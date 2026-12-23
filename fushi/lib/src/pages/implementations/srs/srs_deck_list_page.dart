@@ -205,6 +205,20 @@ Set<String> srsDeckSubtreeIds(List<SrsDeckSummary> decks, String rootId) {
 void debugResetSrsFirstSyncAsked() =>
     _SrsDeckListPageState._askedFirstSync = false;
 
+/// 复习首页要的全部数据。M3E / Apple 两套布局都只读这一份，由
+/// [_SrsDeckListPageState._watchInputs] 在页面 build 顶部一次订齐；布局回调里不再订阅。
+typedef _SrsHomeInputs = ({
+  AsyncValue<SrsDeckListData?> data,
+  int conflicts,
+  SrsLibraries? libraries,
+  SrsHomeStats? stats,
+  SrsDonationPromptKind? donation,
+  String? scrubError,
+  int lapisPending,
+  bool joinProvisional,
+  int legacyLimitUnitDecks,
+});
+
 class SrsDeckListPage extends ConsumerStatefulWidget {
   const SrsDeckListPage({super.key});
 
@@ -727,9 +741,14 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
   ];
 
   /// 首页捐赠横幅；不该出时为 null（不占横幅列表的位置与间距）。
-  Widget? _donationBanner() {
-    final SrsDonationPromptKind? kind = ref.watch(srsDonationPromptProvider);
-    return kind == null ? null : SrsDonationBanner(kind: kind);
+  Widget? _donationBanner(_SrsHomeInputs inputs) {
+    final SrsDonationPromptKind? kind = inputs.donation;
+    return kind == null
+        ? null
+        : SrsDonationBanner(
+            kind: kind,
+            totalReviews: inputs.stats?.totalReviews ?? 0,
+          );
   }
 
   /// 手机：当前打开的牌组详情页（逐层进入，面包屑 / 返回键回上一层）；null = 首页根层。
@@ -764,43 +783,122 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
 
   /// 牌组列表刷新后，丢掉已不存在牌组的 id（被删 / 被合并），
   /// 让焦点与选中态和数据同步，而不是留着悬空 id 靠 [_deckById] 兜底。
+  ///
+  /// 在 build 里按当次数据判断，不靠「列表变了」的通知：页面藏着时不订阅，期间的变化没有通知。
   void _dropStaleIds(SrsDeckListData? data) {
     if (data == null) return;
-    final bool focusGone =
-        _focusId != null && _deckById(data, _focusId) == null;
-    final bool selectedGone =
-        _selectedId != null && _deckById(data, _selectedId) == null;
-    if (!focusGone && !selectedGone) return;
-    setState(() {
-      if (focusGone) _focusId = null;
-      if (selectedGone) _selectedId = null;
-    });
+    if (_focusId != null && _deckById(data, _focusId) == null) _focusId = null;
+    if (_selectedId != null && _deckById(data, _selectedId) == null) {
+      _selectedId = null;
+    }
+  }
+
+  /// 每个来源只在自己的**结果**变了时才叫醒页面：复习库每写一次，下面各项都重读一遍，不挑结果
+  /// 的话每项「开始重读 / 读完」各重建一次整页（记一条笔记十几次），多数项的结果根本没变。
+  _SrsHomeInputs _watchInputs() => (
+    data: ref.watch(
+      srsDeckListProvider.select(
+        // 重读期间照旧显示上一份，「正在重读」不算变化。
+        (AsyncValue<SrsDeckListData?> v) => v.hasValue && !v.hasError
+            ? AsyncData<SrsDeckListData?>(v.valueOrNull)
+            : v,
+      ),
+    ),
+    conflicts: ref.watch(
+      srsConflictCountProvider.select(
+        (AsyncValue<int> v) => v.valueOrNull ?? 0,
+      ),
+    ),
+    libraries: ref.watch(
+      srsLibrariesProvider.select(
+        (AsyncValue<SrsLibraries?> v) => v.valueOrNull,
+      ),
+    ),
+    stats: ref.watch(
+      srsHomeStatsProvider.select(
+        (AsyncValue<SrsHomeStats?> v) => v.valueOrNull,
+      ),
+    ),
+    donation: ref.watch(srsDonationPromptProvider),
+    scrubError: ref.watch(srsScrubStateProvider.select(srsScrubErrorOf)),
+    lapisPending: ref.watch(
+      srsLegacyLapisPendingProvider.select(
+        (AsyncValue<int> v) => v.valueOrNull ?? 0,
+      ),
+    ),
+    joinProvisional: ref.watch(
+      srsCollectionBindingProvider.select(
+        (AsyncValue<SrsCollectionBinding?> v) =>
+            v.valueOrNull?.state == SrsCollectionBindingState.provisional,
+      ),
+    ),
+    legacyLimitUnitDecks: ref.watch(
+      srsLimitUnitLegacyCountProvider.select(
+        (AsyncValue<int> v) => v.valueOrNull ?? 0,
+      ),
+    ),
+  );
+
+  /// 最近一次在屏上时构建的首页，与它用的数据。
+  Widget? _onScreenHome;
+  _SrsHomeInputs? _onScreenInputs;
+
+  /// 页面自己的状态（选中 / 焦点 / 已配对主机）变过，[_onScreenHome] 要重建。
+  bool _homeDirty = true;
+
+  /// 本页在不在屏上（[TickerMode]）。
+  bool _onScreen = true;
+
+  @override
+  void setState(VoidCallback fn) {
+    _homeDirty = true;
+    super.setState(fn);
   }
 
   @override
+  void reassemble() {
+    _homeDirty = true;
+    super.reassemble();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final bool onScreen = TickerMode.valuesOf(context).enabled;
+    // 不是显隐变了，就是别的依赖（主题等）变了。
+    if (onScreen == _onScreen) _homeDirty = true;
+    _onScreen = onScreen;
+  }
+
+  /// 看不见时（保活 tab 藏着、上面盖着复习页等整页路由；都会关掉 [TickerMode]）原样留着上次的
+  /// 画面、不订阅任何数据：Riverpod 在 build 后退订没再 watch 的来源，之后每次写库都不再替它重读
+  /// 十几条查询、重建整页。回到屏上时 [TickerMode] 变化触发 build，重新订阅，期间变过的来源重读一次。
+  /// 数据与状态都没变过就还是原来那份画面，切走切回不重建。弹窗、菜单不关下层的 [TickerMode]，
+  /// 照常刷新。
+  @override
   Widget build(BuildContext context) {
-    ref.listen<AsyncValue<SrsDeckListData?>>(
-      srsDeckListProvider,
-      (AsyncValue<SrsDeckListData?>? _, AsyncValue<SrsDeckListData?> next) =>
-          _dropStaleIds(next.valueOrNull),
-    );
-    final AsyncValue<SrsDeckListData?> data = ref.watch(srsDeckListProvider);
-    final int conflicts = ref.watch(srsConflictCountProvider).valueOrNull ?? 0;
+    final Widget? last = _onScreenHome;
+    if (last != null && !_onScreen) return last;
+    final _SrsHomeInputs inputs = _watchInputs();
+    if (last != null && !_homeDirty && inputs == _onScreenInputs) return last;
+    _homeDirty = false;
+    _onScreenInputs = inputs;
+    return _onScreenHome = _buildHome(context, inputs);
+  }
+
+  Widget _buildHome(BuildContext context, _SrsHomeInputs inputs) {
+    _dropStaleIds(inputs.data.valueOrNull);
     // 设计系统先分派（2026-11-24 用户拍板 Cupertino 方案 A）：Apple 走 srs/apple/ 的独立
     // 布局，业务动作仍是本 State 这一份（[_AppleSrsHome] 直接调）。
     return FushiSkinSwitch(
-      apple: (BuildContext context) =>
-          _buildAppleHome(context, data, conflicts),
-      material: (BuildContext context) =>
-          _buildMaterialHome(context, data, conflicts),
+      apple: (BuildContext context) => _buildAppleHome(context, inputs),
+      material: (BuildContext context) => _buildMaterialHome(context, inputs),
     );
   }
 
-  Widget _buildMaterialHome(
-    BuildContext context,
-    AsyncValue<SrsDeckListData?> data,
-    int conflicts,
-  ) {
+  Widget _buildMaterialHome(BuildContext context, _SrsHomeInputs inputs) {
+    final AsyncValue<SrsDeckListData?> data = inputs.data;
+    final int conflicts = inputs.conflicts;
     final SrsDeckListData? list = data.valueOrNull;
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
@@ -850,11 +948,11 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
                   // 开始 / 结束时重建。
                   child: ListenableBuilder(
                     listenable: Listenable.merge(<Listenable>[
-                      ref.watch(srsImportControllerProvider),
-                      ref.watch(srsDeckDeleteControllerProvider),
+                      ref.read(srsImportControllerProvider),
+                      ref.read(srsDeckDeleteControllerProvider),
                     ]),
                     builder: (BuildContext context, Widget? _) =>
-                        _buildBody(context, data, wide: wide, focus: focus),
+                        _buildBody(context, inputs, wide: wide, focus: focus),
                   ),
                 ),
               ),
@@ -992,10 +1090,11 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
 
   Widget _buildBody(
     BuildContext context,
-    AsyncValue<SrsDeckListData?> data, {
+    _SrsHomeInputs inputs, {
     required bool wide,
     required SrsDeckSummary? focus,
   }) {
+    final AsyncValue<SrsDeckListData?> data = inputs.data;
     if (data.hasError && !data.hasValue) {
       return SrsLoadErrorView(
         error: data.error,
@@ -1035,14 +1134,14 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
     deleter.pruneDeleted(<String>[
       for (final SrsDeckSummary d in list.decks) d.deck.id,
     ]);
-    final SrsLibraries? libraries = ref.watch(srsLibrariesProvider).valueOrNull;
+    final SrsLibraries? libraries = inputs.libraries;
     return _SrsHomeView(
       data: list,
       paired: _hasPaired ? _paired : null,
       wide: wide,
       focus: focus,
       selectedId: _selectedId ?? _focusId,
-      stats: ref.watch(srsHomeStatsProvider).valueOrNull,
+      stats: inputs.stats,
       deleting: deleter.deleting,
       banners: <Widget>[
         // 有独立复习库时顶部多一个库切换（组合阶段 4，设计 §4.1）；只有共享库时不出现、不占位。
@@ -1057,10 +1156,11 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
         // 后面不插间距，见 [_DeckList] 的 separatorBuilder）：没出错时零高度、不占一条空白，出现 / 消失连同间距
         // 一起展开 / 收起。
         SrsScrubErrorNotice(
+          error: inputs.scrubError,
           gapBelow: FushiDesignTokens.of(context).spacing.gap * 1.5,
         ),
         // 复习历史捐赠（资格够、没被「以后再说 / 不再提示」压住时）。
-        ?_donationBanner(),
+        ?_donationBanner(inputs),
         ..._srsDeckBanners(
           context,
           data: list,
@@ -1068,11 +1168,8 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
               .read(srsImportControllerProvider)
               .tasks
               .isNotEmpty,
-          lapisPending:
-              ref.watch(srsLegacyLapisPendingProvider).valueOrNull ?? 0,
-          joinProvisional:
-              ref.watch(srsCollectionBindingProvider).valueOrNull?.state ==
-              SrsCollectionBindingState.provisional,
+          lapisPending: inputs.lapisPending,
+          joinProvisional: inputs.joinProvisional,
           onMigrateLapis: () => srsRunLogged(
             'SrsDeckList.lapisMigration',
             () => openSrsLegacyLapisMigrationPage(context),
@@ -1086,8 +1183,7 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
             () => openSrsStarterPacks(context, ref),
           ),
           onAddFirst: () => srsRunLogged('SrsDeckList.addFirst', _addNote),
-          legacyLimitUnitDecks:
-              ref.watch(srsLimitUnitLegacyCountProvider).valueOrNull ?? 0,
+          legacyLimitUnitDecks: inputs.legacyLimitUnitDecks,
           onKeepLegacyLimitCards: () => srsRunLogged(
             'SrsDeckList.limitUnitKeepCards',
             () => _settleLegacyLimitUnit(list.store, SrsLimitUnit.cards),

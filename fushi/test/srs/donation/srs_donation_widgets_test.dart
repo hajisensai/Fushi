@@ -93,7 +93,6 @@ void main() {
           _app(
             apple: apple,
             overrides: <Override>[
-              srsHomeStatsProvider.overrideWith((Ref ref) async => stats),
               srsDonationPrefsProvider.overrideWithValue(
                 const SrsDonationPrefsState(),
               ),
@@ -110,7 +109,12 @@ void main() {
                 ),
               ),
             ],
-            home: FushiPageHost(child: SrsDonationBanner(kind: kind)),
+            home: FushiPageHost(
+              child: SrsDonationBanner(
+                kind: kind,
+                totalReviews: stats.totalReviews,
+              ),
+            ),
           ),
         );
         await tester.pumpAndSettle();

@@ -29,11 +29,9 @@ const int _kAppleSrsHeatmapWeeksNarrow = 16;
 const double _kAppleSrsCardMinWidth = 300;
 
 extension _AppleSrsHome on _SrsDeckListPageState {
-  Widget _buildAppleHome(
-    BuildContext context,
-    AsyncValue<SrsDeckListData?> data,
-    int conflicts,
-  ) {
+  Widget _buildAppleHome(BuildContext context, _SrsHomeInputs inputs) {
+    final AsyncValue<SrsDeckListData?> data = inputs.data;
+    final int conflicts = inputs.conflicts;
     final SrsDeckListData? list = data.valueOrNull;
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
@@ -69,11 +67,11 @@ extension _AppleSrsHome on _SrsDeckListPageState {
                   ),
                   child: ListenableBuilder(
                     listenable: Listenable.merge(<Listenable>[
-                      ref.watch(srsImportControllerProvider),
-                      ref.watch(srsDeckDeleteControllerProvider),
+                      ref.read(srsImportControllerProvider),
+                      ref.read(srsDeckDeleteControllerProvider),
                     ]),
                     builder: (BuildContext context, Widget? _) =>
-                        _appleBody(context, data, wide: wide, focus: focus),
+                        _appleBody(context, inputs, wide: wide, focus: focus),
                   ),
                 ),
               ),
@@ -269,10 +267,11 @@ extension _AppleSrsHome on _SrsDeckListPageState {
 
   Widget _appleBody(
     BuildContext context,
-    AsyncValue<SrsDeckListData?> data, {
+    _SrsHomeInputs inputs, {
     required bool wide,
     required SrsDeckSummary? focus,
   }) {
+    final AsyncValue<SrsDeckListData?> data = inputs.data;
     if (data.hasError && !data.hasValue) {
       return SrsLoadErrorView(
         error: data.error,
@@ -319,11 +318,14 @@ extension _AppleSrsHome on _SrsDeckListPageState {
       wide: wide,
       focus: focus,
       selectedId: _selectedId ?? _focusId,
-      stats: ref.watch(srsHomeStatsProvider).valueOrNull,
+      stats: inputs.stats,
       deleting: deleter.deleting,
       banners: <Widget>[
-        SrsScrubErrorNotice(gapBelow: _appleSrsBlockGap(context)),
-        ?_donationBanner(),
+        SrsScrubErrorNotice(
+          error: inputs.scrubError,
+          gapBelow: _appleSrsBlockGap(context),
+        ),
+        ?_donationBanner(inputs),
         ..._appleSrsDeckBanners(
           context,
           data: list,
@@ -331,11 +333,8 @@ extension _AppleSrsHome on _SrsDeckListPageState {
               .read(srsImportControllerProvider)
               .tasks
               .isNotEmpty,
-          lapisPending:
-              ref.watch(srsLegacyLapisPendingProvider).valueOrNull ?? 0,
-          joinProvisional:
-              ref.watch(srsCollectionBindingProvider).valueOrNull?.state ==
-              SrsCollectionBindingState.provisional,
+          lapisPending: inputs.lapisPending,
+          joinProvisional: inputs.joinProvisional,
           onMigrateLapis: () => srsRunLogged(
             'SrsDeckList.lapisMigration',
             () => openSrsLegacyLapisMigrationPage(context),
@@ -349,8 +348,7 @@ extension _AppleSrsHome on _SrsDeckListPageState {
             () => openSrsStarterPacks(context, ref),
           ),
           onAddFirst: () => srsRunLogged('SrsDeckList.addFirst', _addNote),
-          legacyLimitUnitDecks:
-              ref.watch(srsLimitUnitLegacyCountProvider).valueOrNull ?? 0,
+          legacyLimitUnitDecks: inputs.legacyLimitUnitDecks,
           onKeepLegacyLimitCards: () => srsRunLogged(
             'SrsDeckList.limitUnitKeepCards',
             () => _settleLegacyLimitUnit(list.store, SrsLimitUnit.cards),

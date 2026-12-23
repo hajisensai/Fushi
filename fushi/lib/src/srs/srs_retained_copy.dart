@@ -196,24 +196,34 @@ final FutureProvider<SrsScrubState?> srsScrubStateProvider =
       return store.scrubState();
     });
 
-/// 收尾出错的原因（[srsScrubStateProvider] 的 `error`）；没出错 / 还没读到 = null。
-final Provider<String?> srsScrubErrorProvider = Provider<String?>(
-  (Ref ref) => ref.watch(srsScrubStateProvider).valueOrNull?.error,
-);
+/// 收尾出错的原因（[srsScrubStateProvider] 的 `error`）；没出错 / 还没读到 = null。页面用
+/// `ref.watch(srsScrubStateProvider.select(srsScrubErrorOf))` 订阅。
+///
+/// 不做成派生 provider：没人看的派生 provider 在 Riverpod 里仍算上游的听众，每次写库都会让
+/// 上游继续重读。
+String? srsScrubErrorOf(AsyncValue<SrsScrubState?> state) =>
+    state.valueOrNull?.error;
 
 /// 收尾出错时的提示：「清除的内容在磁盘上还没抹干净：<原因>」。没出错时零高度。出现 / 消失时高度与淡入淡出一起做。
 ///
 /// [gapBelow]：放进带间距的列表（牌组列表横幅是 `ListView.separated`）时由提示**自己**带下方间距、列表在它后面不再
 /// 插间距——零高度的一项照样占一条间距，会把下面的内容整体往下推一截（第六波 ①）；间距放进提示里，就随提示一起
 /// 展开 / 收起。不带间距的列表（同步与历史页）用默认 0。
-class SrsScrubErrorNotice extends ConsumerWidget {
-  const SrsScrubErrorNotice({super.key, this.gapBelow = 0});
+class SrsScrubErrorNotice extends StatelessWidget {
+  const SrsScrubErrorNotice({
+    super.key,
+    required this.error,
+    this.gapBelow = 0,
+  });
+
+  /// [srsScrubErrorOf] 的结果，由页面订阅后传进来（页面藏着时不订阅，提示自己就不能另订一份）。
+  final String? error;
 
   final double gapBelow;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final String? error = ref.watch(srsScrubErrorProvider);
+  Widget build(BuildContext context) {
+    final String? error = this.error;
     final Duration duration = fushiMotionDuration(context, FushiMotion.short);
     return FushiAnimatedSize(
       duration: duration,
