@@ -467,6 +467,12 @@ void test_yomitan_unsupported(const std::string& out_dir) {
   expect(!fs::exists(fs::u8path(index_path(dir))), "yomitan import writes no headwords.index");
   expect(ensure_headword_index(dir) == 2, "ensure on a yomitan dict: not applicable");
   expect(!fs::exists(fs::u8path(index_path(dir))), "ensure wrote nothing for yomitan");
+  {
+    DictionaryQuery q;
+    q.add_term_dict(dir);
+    expect(HeadwordBrowser(q).state(r.title) == HeadwordIndexState::Unsupported,
+           "loaded yomitan dict without index -> Unsupported, not Missing");
+  }
   expect(ensure_headword_index(out_dir + "/does-not-exist") == -1, "ensure on a missing dir: -1");
 }
 
