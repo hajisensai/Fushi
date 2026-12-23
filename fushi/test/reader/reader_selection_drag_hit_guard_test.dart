@@ -313,7 +313,15 @@ void main() {
         );
         expect(points, contains('node.isConnected'));
         expect(points, contains('document.body.contains(node)'));
-        expect(points, contains('segment.end - 1'));
+        // 选区末端按「最后一个字」查，不是区间右端。
+        expect(
+          methodBody(
+            js,
+            'selectionEndpoints: function',
+            lexicon: SourceLexicon.js,
+          ),
+          contains('this.liveSelectionPoint(segment.node, segment.end - 1)'),
+        );
       },
     );
 
