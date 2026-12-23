@@ -563,7 +563,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
 
   /// 读到没有新请求为止。某次失败时已有更新的请求，那次的错误只记日志、接着读（请求方等的
   /// 是后面这份）；没有才抛给调用方。退出循环与清掉 [_loadRun] 在同一拍，中间来的请求不会
-  /// 挂到已经结束的这份上。
+  /// 挂到已经结束的这份上。编程错误（偏好没装载就读等 `Error`）不当成读取失败画，直接抛出。
   Future<void> _runLoads() async {
     try {
       while (_loadRequested && mounted) {
@@ -571,7 +571,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
         _stale = false;
         try {
           await _loadOnce();
-        } on Object catch (error, stack) {
+        } on Exception catch (error, stack) {
           if (!mounted || !_loadRequested) {
             _onLoadFailed(error);
             rethrow;
