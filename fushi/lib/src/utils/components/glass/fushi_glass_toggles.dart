@@ -20,6 +20,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show FushiAppleMetrics, fushiAppleMacScale, fushiControlsUseMacMetrics;
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart'
     show HorizontalDragScrollable;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
@@ -3550,7 +3551,8 @@ class _SegmentRevealer extends StatefulWidget {
   State<_SegmentRevealer> createState() => _SegmentRevealerState();
 }
 
-class _SegmentRevealerState extends State<_SegmentRevealer> {
+class _SegmentRevealerState extends State<_SegmentRevealer>
+    with StateResourceScope<_SegmentRevealer> {
   @override
   void initState() {
     super.initState();
@@ -3564,7 +3566,7 @@ class _SegmentRevealerState extends State<_SegmentRevealer> {
   }
 
   void _reveal({required bool animate}) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (!mounted || !widget.controller.hasClients) return;
       final ScrollPosition position = widget.controller.position;
       double start = FushiSolidSegments.inset;

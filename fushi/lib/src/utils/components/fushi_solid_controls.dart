@@ -17,6 +17,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:liquid_glass_widgets/widgets/shared/glass_focus_region.dart'
     show GlassFocusRegion;
 import 'package:material_ui/material_ui.dart';
@@ -66,7 +67,7 @@ class FushiSolidSwitch extends StatefulWidget {
 }
 
 class _FushiSolidSwitchState extends State<FushiSolidSwitch>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, StateResourceScope<FushiSolidSwitch> {
   static const double _thumb = 24;
   static const Size _midThumb = Size(34, 22);
   static const double _heldThumb = 40;
@@ -82,7 +83,9 @@ class _FushiSolidSwitchState extends State<FushiSolidSwitch>
     reverseCurve: FushiMotion.release.flipped,
   );
   late final AnimationController _press = AnimationController(vsync: this);
-  Timer? _tapLift;
+
+  /// 点按浮起后自动落回的计时器。
+  final Object _tapLiftSlot = Object();
   bool _dragging = false;
 
   /// 从起拖到这一程走完：位移与手指一比一，不经弹簧曲线。
@@ -107,7 +110,7 @@ class _FushiSolidSwitchState extends State<FushiSolidSwitch>
 
   @override
   void dispose() {
-    _tapLift?.cancel();
+    releaseResources();
     _position.dispose();
     _press.dispose();
     _toggle.dispose();
@@ -119,15 +122,15 @@ class _FushiSolidSwitchState extends State<FushiSolidSwitch>
   void _flip() => widget.onChanged(!widget.value);
 
   void _lift() {
-    _tapLift?.cancel();
+    releaseSlot(_tapLiftSlot);
     _press.forward();
   }
 
   void _liftAcross() {
     _lift();
-    _tapLift = Timer(
-      fushiMotionDuration(context, FushiMotion.short),
-      _press.reverse,
+    ownTimer(
+      Timer(fushiMotionDuration(context, FushiMotion.short), _press.reverse),
+      slot: _tapLiftSlot,
     );
   }
 

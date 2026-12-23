@@ -38,6 +38,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart'
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/i18n/strings.g.dart';
 
 /// AI 助手组件此刻可不可用（纯函数，判据的唯一实现）：只看 AI 模块门。
@@ -348,7 +349,8 @@ class HomeAiAgentInput extends StatefulWidget {
   State<HomeAiAgentInput> createState() => _HomeAiAgentInputState();
 }
 
-class _HomeAiAgentInputState extends State<HomeAiAgentInput> {
+class _HomeAiAgentInputState extends State<HomeAiAgentInput>
+    with StateResourceScope<HomeAiAgentInput> {
   late final TextEditingController _controller =
       widget.controller ?? TextEditingController();
   late final FocusNode _focus =
@@ -358,12 +360,12 @@ class _HomeAiAgentInputState extends State<HomeAiAgentInput> {
   @override
   void initState() {
     super.initState();
-    _controller.addListener(_onTextChanged);
+    listenTo(_controller, _onTextChanged);
   }
 
   @override
   void dispose() {
-    _controller.removeListener(_onTextChanged);
+    releaseResources();
     if (widget.controller == null) _controller.dispose();
     if (widget.focusNode == null) _focus.dispose();
     super.dispose();

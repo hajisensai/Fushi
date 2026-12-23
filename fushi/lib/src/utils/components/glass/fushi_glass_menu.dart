@@ -957,7 +957,10 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
     final FushiGlassMenuRouteMixin<Object?>? route = widget.route;
     if (route == null) return;
     route._closeMorph = close;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    onTeardown(() {
+      if (route._closeMorph == close) route._closeMorph = null;
+    });
+    schedulePostFrame((_) {
       if (!mounted || route.glassClosing.value) return;
       open(focusFirst: widget.focusFirst);
     });
@@ -1289,7 +1292,6 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
 
   @override
   void dispose() {
-    widget.route?._closeMorph = null;
     _host?.release();
     _trigger.dispose();
     _scope.dispose();
@@ -1434,7 +1436,8 @@ class FushiGlassPopover extends StatefulWidget {
   State<FushiGlassPopover> createState() => _FushiGlassPopoverState();
 }
 
-class _FushiGlassPopoverState extends State<FushiGlassPopover> {
+class _FushiGlassPopoverState extends State<FushiGlassPopover>
+    with StateResourceScope<FushiGlassPopover> {
   final GlassPopoverController _internal = GlassPopoverController();
 
   GlassPopoverController get _controller => widget.controller ?? _internal;
@@ -1444,12 +1447,17 @@ class _FushiGlassPopoverState extends State<FushiGlassPopover> {
     super.initState();
     final FushiGlassMenuRouteMixin<Object?>? route = widget.route;
     if (route == null) return;
-    route._closeMorph = () {
-      if (mounted) _controller.close();
-    };
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    route._closeMorph = _closeMorph;
+    onTeardown(() {
+      if (route._closeMorph == _closeMorph) route._closeMorph = null;
+    });
+    schedulePostFrame((_) {
       if (mounted && !route.glassClosing.value) _controller.open();
     });
+  }
+
+  void _closeMorph() {
+    if (mounted) _controller.close();
   }
 
   @override

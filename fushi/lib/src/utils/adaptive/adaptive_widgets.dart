@@ -5,6 +5,7 @@ import 'package:fushi/src/stats/study_cover_tracker.dart'
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/fushi_zoom_route.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_popup_origin.dart';
 import 'package:fushi/src/utils/components/fushi_glass_surface.dart';
@@ -500,7 +501,8 @@ class _AppleSheetContent extends StatefulWidget {
   State<_AppleSheetContent> createState() => _AppleSheetContentState();
 }
 
-class _AppleSheetContentState extends State<_AppleSheetContent> {
+class _AppleSheetContentState extends State<_AppleSheetContent>
+    with StateResourceScope<_AppleSheetContent> {
   /// 库拖动条占的高度：上边距 5 + 条 5，下面再留出与内容的间隔。
   static const double _dragHandleExtent = 22;
 
@@ -515,7 +517,7 @@ class _AppleSheetContentState extends State<_AppleSheetContent> {
     final GlassModalSheetController? detents = widget.detents;
     if (!shown || detents == null) return;
     // 半屏档减去软键盘就没多少地方了：与 UIKit 一样升到全高档。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (!mounted || detents.currentState != GlassSheetState.half) return;
       detents.snapToState(
         GlassSheetState.full,

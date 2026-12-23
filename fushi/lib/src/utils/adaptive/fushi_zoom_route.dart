@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 一张能当放大起点的卡片的把手：卡片自己持有，点按 / 长按 / 右键时 [activate]。
 ///
@@ -147,7 +148,8 @@ class FushiZoomSource extends StatefulWidget {
   State<FushiZoomSource> createState() => _FushiZoomSourceState();
 }
 
-class _FushiZoomSourceState extends State<FushiZoomSource> {
+class _FushiZoomSourceState extends State<FushiZoomSource>
+    with StateResourceScope<FushiZoomSource> {
   static final Set<_FushiZoomSourceState> _mounted = <_FushiZoomSourceState>{};
 
   /// 卡里登记的封面（[FushiZoomArea]）。恰好一块时从封面放大、书名留在原位；
@@ -168,23 +170,25 @@ class _FushiZoomSourceState extends State<FushiZoomSource> {
   void initState() {
     super.initState();
     _mounted.add(this);
-    _handle._state = this;
+    onTeardown(() => _mounted.remove(this));
+    _attachHandle();
+  }
+
+  final Object _handleSlot = Object();
+
+  /// 把本卡挂到当前把手上；换把手时旧的由同一槽位先摘掉。
+  void _attachHandle() {
+    final FushiZoomHandle handle = _handle;
+    handle._state = this;
+    onTeardown(() {
+      if (handle._state == this) handle._state = null;
+    }, slot: _handleSlot);
   }
 
   @override
   void didUpdateWidget(FushiZoomSource oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.handle != widget.handle) {
-      oldWidget.handle?._state = null;
-      _handle._state = this;
-    }
-  }
-
-  @override
-  void dispose() {
-    _mounted.remove(this);
-    if (_handle._state == this) _handle._state = null;
-    super.dispose();
+    if (oldWidget.handle != widget.handle) _attachHandle();
   }
 
   _RenderZoomSource? get _render {
@@ -643,8 +647,8 @@ class FushiZoomLanding extends StatefulWidget {
   State<FushiZoomLanding> createState() => _FushiZoomLandingState();
 }
 
-class _FushiZoomLandingState extends State<FushiZoomLanding> {
-  FushiZoomPageRoute<Object?>? _route;
+class _FushiZoomLandingState extends State<FushiZoomLanding>
+    with StateResourceScope<FushiZoomLanding> {
   Element? _page;
 
   @override
@@ -652,19 +656,14 @@ class _FushiZoomLandingState extends State<FushiZoomLanding> {
     super.initState();
     _page = context
         .getElementForInheritedWidgetOfExactType<_ZoomArrivalScope>();
-    _route = (_page?.widget as _ZoomArrivalScope?)?.route;
-    final FushiZoomPageRoute<Object?>? route = _route;
+    final FushiZoomPageRoute<Object?>? route =
+        (_page?.widget as _ZoomArrivalScope?)?.route;
     if (route == null) return;
     route._landings.add(this);
-    SchedulerBinding.instance.addPostFrameCallback((Duration _) {
+    onTeardown(() => route._landings.remove(this));
+    schedulePostFrame((Duration _) {
       if (mounted) route._landingArrived();
     });
-  }
-
-  @override
-  void dispose() {
-    _route?._landings.remove(this);
-    super.dispose();
   }
 
   ({_RenderZoomSource box, Rect rect})? _measure() {
