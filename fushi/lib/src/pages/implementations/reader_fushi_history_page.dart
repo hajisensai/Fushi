@@ -5349,10 +5349,11 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     Navigator.pop(context);
     final EpubBookRow? row = await appModel.database.getEpubBook(bookKey);
     if (row == null || !mounted) return;
-    final BookConvertVerdict verdict = BookFormatRebuild.resolveVerdict(
+    final BookConvertVerdict verdict = await BookFormatRebuild.resolveVerdict(
       row: row,
       target: target,
     );
+    if (!mounted) return;
     final BookConvertBlocker? blocker = verdict.blocker;
     if (blocker != null) {
       FushiToast.show(
