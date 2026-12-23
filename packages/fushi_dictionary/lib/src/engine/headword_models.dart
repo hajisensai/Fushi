@@ -4,12 +4,15 @@
 /// Dart 不持镜像，按窗口 / 检索向引擎取。
 library;
 
-/// 键表检索的匹配方式（原生 `HeadwordMatch`）。后方 / 部分一致属第 3 批，现在原生返回空。
+/// 键表检索的匹配方式（原生 `HeadwordMatch`）。查询词里带 `*` 时，哪种方式都按 [pattern] 走。
 enum HeadwordMatch {
   prefix(0),
   exact(1),
   suffix(2),
-  contains(3);
+  contains(3),
+
+  /// `*` = 任意多个字，`?` = 一个字（全角同义），从头到尾匹配。
+  pattern(4);
 
   const HeadwordMatch(this.code);
 
@@ -26,8 +29,7 @@ enum HeadwordIndexState {
   /// 不必重载引擎）。翻阅里显示「正在建立索引」。
   missing(1),
 
-  /// 不能翻阅：引擎里没有这本释义词典（未装载 / 不是释义词典），或它不是简单词典
-  /// （Yomitan 等，本来就不建索引）。
+  /// 不能翻阅：引擎里没有这本释义词典（未装载 / 不是释义词典），或它没有词条记录。
   unsupported(2);
 
   const HeadwordIndexState(this.code);
@@ -46,6 +48,7 @@ enum HeadwordIndexState {
 class HeadwordRow {
   const HeadwordRow({
     required this.key,
+    this.reading,
     required this.rank,
     required this.canonicalRank,
     required this.recordCount,
@@ -54,8 +57,11 @@ class HeadwordRow {
     required this.viaAlias,
   });
 
-  /// 显示键 = 原始键。取内容用 `headwordRecords(词典, key)`。
+  /// 原始键（带读音的词典 = 表记）。取内容用 `headwordRecords(词典, key, reading: reading)`。
   final String key;
+
+  /// 带读音的词典（Yomitan）里与 [key] 不同的读音，否则 null。同一表记的几个读音是几行。
+  final String? reading;
   final int rank;
 
   /// 别名行指向的规范行；null = 本行不是别名。
@@ -71,10 +77,19 @@ class HeadwordRow {
   /// 检索结果经别名命中时，命中的那个别名键（「← 聞く」）；否则 null。
   final String? viaAlias;
 
+  /// 列表里显示的字。键表按读音排，所以读音在前：`なま【生】`，与 MDX 辞书的键同形。
+  String get label => headwordLabel(key, reading);
+
   @override
   String toString() =>
       'HeadwordRow($key#$rank${viaAlias == null ? '' : ' <- $viaAlias'})';
 }
+
+/// 表记 + 读音的显示形（见 [HeadwordRow.label]）。
+String headwordLabel(String key, String? reading) =>
+    reading == null || reading.isEmpty || reading == key
+    ? key
+    : '$reading【$key】';
 
 /// 检索结果里一本词典的那一组。
 class HeadwordGroup {
@@ -133,7 +148,7 @@ class HeadwordSection {
   final int count;
 }
 
-/// 付録（`:` 开头的特殊键）的一页。
+/// 付録的一页（哪些键算付録由原生判，见 `hash/appendix_keys.hpp`）。
 class SpecialKeyPage {
   const SpecialKeyPage({
     required this.key,
@@ -142,7 +157,7 @@ class SpecialKeyPage {
     required this.recordCount,
   });
 
-  /// 原始键（含开头的 `:`），取内容用 `headwordRecords`。
+  /// 原始键，取内容用 `headwordRecords`。
   final String key;
 
   /// 键尾 ` (n/m)` 的 n / m；没有该后缀时都是 0。
@@ -153,13 +168,20 @@ class SpecialKeyPage {
 
 /// 付録的一组（键去掉开头 `:` 与末尾 ` (n/m)` 相同的那些）。
 class SpecialKeyGroup {
-  const SpecialKeyGroup({required this.name, required this.pages});
+  const SpecialKeyGroup({
+    required this.name,
+    required this.pages,
+    this.isContents = false,
+  });
 
   /// 组名，原样（`appendix-kigo-01` 这类 slug 不猜标题，spec 待决 D3）。
   final String name;
 
   /// 按页号升序。翻阅某组时上一页 / 下一页在这里走。
   final List<SpecialKeyPage> pages;
+
+  /// 列着其余付録的目录页（「付録（目次）」）；引擎把它排在最前。
+  final bool isContents;
 }
 
 /// 已知的检索取消通道（`FushiDicts.headwordSearch` 的 `channel`）。同一通道上新检索作废
@@ -184,7 +206,7 @@ enum HeadwordIndexOutcome {
   /// 1：这次建好了（同一引擎下一次调用即可用）。
   built(1),
 
-  /// 2：不是简单词典（MDX / StarDict / DSL 以外），不建。
+  /// 2：没有词条记录（频率 / 音高 / 汉字词典），不建。
   unsupported(2);
 
   const HeadwordIndexOutcome(this.code);

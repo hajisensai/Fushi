@@ -146,6 +146,7 @@ class DictBrowseReaderState extends State<DictBrowseReader>
           DictionaryEntry(
             dictionaryName: article.dictionary,
             word: word,
+            reading: article.location.reading ?? '',
             meaning: html,
           ),
       ],

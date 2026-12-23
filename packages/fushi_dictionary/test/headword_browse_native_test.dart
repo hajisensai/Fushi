@@ -241,13 +241,20 @@ void main() {
       expect(kiku.key, 'きく');
       expect(kiku.viaAlias, '聞く');
 
-      // 后方 / 部分一致属第 3 批：现在空。
       final HeadwordSearchResult suffix = await FushiDicts.headwordSearch(
         'le',
         dictionaries: <String>[_title],
         match: HeadwordMatch.suffix,
       );
-      expect(suffix.groups, isEmpty);
+      expect(suffix.groups.single.rows.map((HeadwordRow r) => r.key), <String>[
+        'apple',
+      ]);
+      final HeadwordSearchResult wildcard = await FushiDicts.headwordSearch(
+        'a?p*e',
+        dictionaries: <String>[_title],
+        match: HeadwordMatch.pattern,
+      );
+      expect(wildcard.groups.single.rows.single.key, 'apple');
     });
 
     test('窗口 / 定位 / 分段 / 释义 / 付録 / 关于', () async {

@@ -733,8 +733,8 @@ abstract final class FushiDicts {
   // 配置；spec 待决 D17）——检索 / 窗口 / 分段 / 付録都排除，[headwordRecords] 与查词不
   // 受影响。只是查询参数，不改索引、不触发重建；同一份配置在原生侧按（词典, 前缀表）缓存。
 
-  /// 按 [dictionaries] 的顺序逐本检索键表（前方 / 完全一致；后方 / 部分一致属第 3 批，
-  /// 现在返回空），每本一组，每组最多 [rowsPerDictionary] 行。只含索引就绪且有命中的
+  /// 按 [dictionaries] 的顺序逐本检索键表（前方 / 完全 / 后方 / 部分一致、通配），
+  /// 每本一组，每组最多 [rowsPerDictionary] 行。只含索引就绪且有命中的
   /// 词典——要提示「正在建立索引」另调 [headwordStates]。
   ///
   /// [channel]（见 [HeadwordSearchChannel]）：给了就是「同通道新请求取代旧请求」——发出
@@ -806,13 +806,19 @@ abstract final class FushiDicts {
 
   /// 原始键 [key] 在 [dictionary] 键表里的 rank（别名给规范行；规范行被隐藏时给顶替它的
   /// 代表别名；[key] 自己被隐藏时仍给它的 rank，从它开窗口落到其后第一个可见行）。
-  /// null = 没有这个键 / 不可翻阅。桥、书签、历史、`entry://` 用它定位。
+  /// 给了 [reading] 就只认那个读音的条目。null = 没有这个键（含付録键）/ 不可翻阅。桥、书签、历史、`entry://` 用它定位。
   static Future<int?> headwordLocate(
     String dictionary,
     String key, {
+    String? reading,
     List<String> hiddenKeyPrefixes = const <String>[],
   }) => _content<int?>(
-    _CmdHeadwordLocate(dictionary, key, List<String>.of(hiddenKeyPrefixes)),
+    _CmdHeadwordLocate(
+      dictionary,
+      key,
+      reading,
+      List<String>.of(hiddenKeyPrefixes),
+    ),
   );
 
   /// 按首字分段（只含有可见行的桶，计数只数可见行）。
@@ -823,7 +829,7 @@ abstract final class FushiDicts {
     _CmdHeadwordSections(dictionary, List<String>.of(hiddenKeyPrefixes)),
   );
 
-  /// 付録：`:` 开头的特殊键按组分好（组间按组名字节序，组内按页号）。
+  /// 付録按组分好（目录页在前，其余按词典文件里的先后；组内按页号）。
   static Future<List<SpecialKeyGroup>> headwordSpecialKeys(
     String dictionary, {
     List<String> hiddenKeyPrefixes = const <String>[],
@@ -831,11 +837,15 @@ abstract final class FushiDicts {
     _CmdHeadwordSpecialKeys(dictionary, List<String>.of(hiddenKeyPrefixes)),
   );
 
-  /// [key] 的全部记录的释义（解压后的 HTML），按记录偏移序；别名键给目标内容。经
+  /// [key]（给了 [reading] 时只取那个读音）的全部记录的释义，按记录偏移序；别名键给目标
+  /// 内容。简单词典是 HTML，带读音的词典是 structured-content JSON（与查词的释义同形）。经
   /// `key.index` 精确定位，不需要 `headwords.index`、不受隐藏前缀影响——但词典要在
   /// 引擎里、索引就绪（[headwordStates] 为 ready）。
-  static Future<List<String>> headwordRecords(String dictionary, String key) =>
-      _content<List<String>>(_CmdHeadwordRecords(dictionary, key));
+  static Future<List<String>> headwordRecords(
+    String dictionary,
+    String key, {
+    String? reading,
+  }) => _content<List<String>>(_CmdHeadwordRecords(dictionary, key, reading));
 
   /// 「关于」：导入时从 MDX 头部 Description 写出的 `description.html`（HTML）。存量
   /// 词典、非 MDX、头部没有 Description 时为 null（spec §3.8：存量的要重新导入才有）。
@@ -851,7 +861,7 @@ abstract final class FushiDicts {
 
   /// 给已导入的词典补建 `headwords.index`（原生 `fushidicts_ensure_headword_index`；新导入
   /// 的由导入端写好，这里只处理存量 / 失效的）。建好后同一引擎下一次翻阅调用即可用，
-  /// 不重载引擎。不是简单词典（Yomitan 等）的报 [HeadwordIndexOutcome.unsupported]、
+  /// 不重载引擎。没有词条记录的（频率 / 音高等）报 [HeadwordIndexOutcome.unsupported]、
   /// 只看第一条记录就返回。
   ///
   /// 逐本在引擎 isolate 起的维护 isolate 里跑（大辞林约 10 s、峰值私有内存约 185 MiB）；

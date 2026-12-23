@@ -6231,25 +6231,17 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 记住上次的匹配方式：前方一致（默认）/ 完全一致。按枚举名落盘（`prefix` / `exact`）；
-  /// 后方 / 部分一致属第 3 批，现在不记，认不出的值按前方一致。
+  /// 记住上次的匹配方式（默认前方一致）。按枚举名落盘，认不出的值按前方一致。
   HeadwordMatch get dictBrowseMatchMode {
     final String raw = prefOf<String>(
       'dict_browse_match_mode',
       HeadwordMatch.prefix.name,
     );
-    return raw == HeadwordMatch.exact.name
-        ? HeadwordMatch.exact
-        : HeadwordMatch.prefix;
+    return HeadwordMatch.values.asNameMap()[raw] ?? HeadwordMatch.prefix;
   }
 
   Future<void> setDictBrowseMatchMode(HeadwordMatch mode) async {
-    await setPref(
-      'dict_browse_match_mode',
-      mode == HeadwordMatch.exact
-          ? HeadwordMatch.exact.name
-          : HeadwordMatch.prefix.name,
-    );
+    await setPref('dict_browse_match_mode', mode.name);
   }
 
   /// 阅读区字号倍数（工具栏「Aa」，独立于查词弹窗字号），0.7–2.0。

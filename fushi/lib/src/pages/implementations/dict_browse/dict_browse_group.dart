@@ -10,7 +10,7 @@ import 'package:fushi/src/utils/components/content_language_picker.dart';
 /// 语言默认取顺序里第一本可见词典的词头语言；页脚的「日语 · 9 本 ▾」可在已装词典的语言
 /// 之间换（会话内记住，不落偏好）。词典是否可翻阅由引擎的 `headwordStates` 判：不能
 /// 按 `formatKey` 认 MDX——本机导入（MDX / DSL / Yomitan 一律走 native 导入器）都以
-/// `formatKey: 'yomichan'` 落库。引擎对 Yomitan 这类非简单词典回 `unsupported`，
+/// `formatKey: 'yomichan'` 落库。引擎对没有词条记录的词典回 `unsupported`，
 /// [resolve] 把这些名字排除，组里就只剩可翻阅 / 建索引中的。
 class DictBrowseGroups {
   DictBrowseGroups({required this.dictionaries, required this.selection});

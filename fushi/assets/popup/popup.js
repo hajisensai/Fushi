@@ -6736,12 +6736,13 @@ function renderStructuredContent(parent, node, language = null, dictName = null,
                     ? new URLSearchParams(node.href.substring(node.href.indexOf('?'))).get('query') || linkVisibleBaseText(element)
                     : linkVisibleBaseText(element);
                 const rect = element.getBoundingClientRect();
-                __fushiPopupBridge.callHandler('onLinkClick', query, {
-                    x: rect.left,
-                    y: rect.top,
-                    width: rect.width,
-                    height: rect.height
-                });
+                const box = { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
+                // 词典翻阅：交原始 href 给宿主按键路由，查询词作退路（与 handleGlossaryAnchorClick 同一口径）。
+                if (__fushiArticleState()) {
+                    __fushiPopupBridge.callHandler('onEntryLink', node.href, query, box);
+                    return;
+                }
+                __fushiPopupBridge.callHandler('onLinkClick', query, box);
             }
         };
     }

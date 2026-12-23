@@ -45,14 +45,14 @@ enum DictBrowseArticleKind {
   /// 主键表里的词条（有 rank，上一条 / 下一条走键表窗口）。
   headword,
 
-  /// 付録（`:` 开头的特殊键），上一页 / 下一页在付録列表里走。
+  /// 付録（凡例、索引……），上一页 / 下一页在付録列表里走。
   special,
 
   /// 「关于」（MDX 头部 Description）。
   about,
 }
 
-/// 阅读区的一个位置：书签 / 历史 / `entry://` 只认「词典名 + 键」，不存 rank（索引重建
+/// 阅读区的一个位置：书签 / 历史 / `entry://` 只认「词典名 + 键（+ 读音）」，不存 rank（索引重建
 /// 后会变，打开时现取）。
 @immutable
 class DictBrowseLocation {
@@ -60,11 +60,15 @@ class DictBrowseLocation {
     required this.dictionary,
     required this.key,
     required this.kind,
+    this.reading,
     this.anchor,
   });
 
   final String dictionary;
   final String key;
+
+  /// 带读音的词典（Yomitan）里词条的读音；null = 不限（该表记的全部读音）。
+  final String? reading;
   final DictBrowseArticleKind kind;
   final String? anchor;
 
@@ -73,11 +77,12 @@ class DictBrowseLocation {
       other is DictBrowseLocation &&
       other.dictionary == dictionary &&
       other.key == key &&
+      other.reading == reading &&
       other.kind == kind &&
       other.anchor == anchor;
 
   @override
-  int get hashCode => Object.hash(dictionary, key, kind, anchor);
+  int get hashCode => Object.hash(dictionary, key, reading, kind, anchor);
 
   @override
   String toString() => 'DictBrowseLocation($dictionary, $key, $kind)';
@@ -506,9 +511,9 @@ class DictBrowseController extends ChangeNotifier {
     unawaited(future);
   }
 
-  /// 检索框回车：等**这个词**的检索落定再给第一条（词典, 键）；没有结果 / 出错 / 期间又
+  /// 检索框回车：等**这个词**的检索落定再给第一条（词典, 行）；没有结果 / 出错 / 期间又
   /// 换了词返回 null。不拿上一次检索的结果顶替。
-  Future<(String, String)?> submitQuery(String query) async {
+  Future<(String, HeadwordRow)?> submitQuery(String query) async {
     setQuery(query);
     Future<void>? awaited;
     while (!_disposed && !identical(awaited, _searchFuture)) {
@@ -519,7 +524,7 @@ class DictBrowseController extends ChangeNotifier {
       return null;
     }
     for (final HeadwordGroup g in _groups) {
-      if (g.rows.isNotEmpty) return (g.dictionaryName, g.rows.first.key);
+      if (g.rows.isNotEmpty) return (g.dictionaryName, g.rows.first);
     }
     return null;
   }
@@ -743,6 +748,7 @@ class DictBrowseController extends ChangeNotifier {
           await engine.locate(
             article.dictionary,
             article.location.key,
+            reading: article.location.reading,
             hiddenKeyPrefixes: hidden,
           ),
         );
@@ -903,24 +909,29 @@ class DictBrowseController extends ChangeNotifier {
     return anchor;
   }
 
-  /// 打开 [dictionary] 里的键 [key]。[pushHistory]：当前位置压入后退栈（上一条 /
+  /// 打开 [dictionary] 里的键 [key]（[reading]：带读音的词典里限定读音）。它其实是付録的
+  /// 一页时（正文里的链接、存下来的位置）落定后按付録处理。[pushHistory]：当前位置压入后退栈（上一条 /
   /// 下一条、后退本身不压）。
   Future<void> openHeadword(
     String dictionary,
     String key, {
+    String? reading,
     String? anchor,
     bool pushHistory = true,
   }) => _open(
     DictBrowseLocation(
       dictionary: dictionary,
       key: key,
-      kind: key.startsWith(':')
-          ? DictBrowseArticleKind.special
-          : DictBrowseArticleKind.headword,
+      reading: reading,
+      kind: DictBrowseArticleKind.headword,
       anchor: anchor,
     ),
     history: pushHistory ? _History.push : _History.none,
   );
+
+  /// 打开列表 / 检索结果里的一行。
+  Future<void> openRow(String dictionary, HeadwordRow row) =>
+      openHeadword(dictionary, row.key, reading: row.reading);
 
   /// 打开付録的一页。
   Future<void> openSpecial(String dictionary, SpecialKeyPage page) => _open(
@@ -973,13 +984,14 @@ class DictBrowseController extends ChangeNotifier {
   }
 
   Future<void> _open(
-    DictBrowseLocation location, {
+    DictBrowseLocation requested, {
     required _History history,
   }) async {
     final int serial = ++_articleSerial;
     _articleLoading = true;
     _articleFailed = false;
     _notify();
+    DictBrowseLocation location = requested;
     final String dictionary = location.dictionary;
     final List<String> hidden = hiddenPrefixesOf(dictionary);
     final List<String> records;
@@ -989,21 +1001,46 @@ class DictBrowseController extends ChangeNotifier {
         DictBrowseArticleKind.about => <String>[
           if (await engine.description(dictionary) case final String html) html,
         ],
-        _ => await engine.records(dictionary, location.key),
+        _ => await engine.records(
+          dictionary,
+          location.key,
+          reading: location.reading,
+        ),
       };
       rank = location.kind == DictBrowseArticleKind.headword
           ? await engine.locate(
               dictionary,
               location.key,
+              reading: location.reading,
               hiddenKeyPrefixes: hidden,
             )
           : null;
+      // 有内容却不在键表里：付録的一页。哪些键算付録由引擎判，这里不看键名。
+      if (location.kind == DictBrowseArticleKind.headword &&
+          rank == null &&
+          records.isNotEmpty) {
+        final List<SpecialKeyGroup> groups = await _specialKeysOf(
+          dictionary,
+          hidden,
+        );
+        if (groups.any(
+          (SpecialKeyGroup g) =>
+              g.pages.any((SpecialKeyPage p) => p.key == requested.key),
+        )) {
+          location = DictBrowseLocation(
+            dictionary: dictionary,
+            key: requested.key,
+            kind: DictBrowseArticleKind.special,
+            anchor: requested.anchor,
+          );
+        }
+      }
     } on Object catch (e, stack) {
       if (_disposed || serial != _articleSerial) return;
       _report('open', e, stack);
       _articleLoading = false;
       _articleFailed = true;
-      _failedOpen = (location: location, history: history);
+      _failedOpen = (location: requested, history: history);
       _notify();
       return;
     }
@@ -1020,7 +1057,7 @@ class DictBrowseController extends ChangeNotifier {
           _backStack.add(from);
         }
       case _History.back:
-        if (_backStack.isNotEmpty && _backStack.last == location) {
+        if (_backStack.isNotEmpty && _backStack.last == requested) {
           _backStack.removeLast();
         }
       case _History.none:
@@ -1060,8 +1097,19 @@ class DictBrowseController extends ChangeNotifier {
   String _titleOf(DictBrowseLocation location) => switch (location.kind) {
     DictBrowseArticleKind.about => '',
     DictBrowseArticleKind.special => _specialTitle(location.key),
-    DictBrowseArticleKind.headword => location.key,
+    DictBrowseArticleKind.headword => headwordLabel(
+      location.key,
+      location.reading,
+    ),
   };
+
+  /// [dictionary] 的付録：索引栏正看着这本就用它那份，否则现取。
+  Future<List<SpecialKeyGroup>> _specialKeysOf(
+    String dictionary,
+    List<String> hidden,
+  ) async => _indexDictionary == dictionary && _specialKeys.isNotEmpty
+      ? _specialKeys
+      : await engine.specialKeys(dictionary, hiddenKeyPrefixes: hidden);
 
   /// 付録页的标题：组名（D3：原样用键名），多页时带「（n）」。
   String _specialTitle(String key) {
@@ -1092,13 +1140,10 @@ class DictBrowseController extends ChangeNotifier {
       case DictBrowseArticleKind.about:
         return (null, null, null);
       case DictBrowseArticleKind.special:
-        List<SpecialKeyGroup> groups = _specialKeys;
-        if (_indexDictionary != dictionary || groups.isEmpty) {
-          groups = await engine.specialKeys(
-            dictionary,
-            hiddenKeyPrefixes: hidden,
-          );
-        }
+        final List<SpecialKeyGroup> groups = await _specialKeysOf(
+          dictionary,
+          hidden,
+        );
         final List<(SpecialKeyGroup, SpecialKeyPage)> pages =
             <(SpecialKeyGroup, SpecialKeyPage)>[
               for (final SpecialKeyGroup g in groups)
@@ -1144,11 +1189,12 @@ class DictBrowseController extends ChangeNotifier {
                 location: DictBrowseLocation(
                   dictionary: dictionary,
                   key: row.key,
+                  reading: row.reading,
                   kind: DictBrowseArticleKind.headword,
                 ),
-                label: row.key,
+                label: row.label,
               );
-        return (neighbor(before), neighbor(after), center?.key);
+        return (neighbor(before), neighbor(after), center?.label);
     }
   }
 
@@ -1211,8 +1257,23 @@ class DictBrowseController extends ChangeNotifier {
             for (final HeadwordRow r in g.rows) (g.dictionaryName, r),
         ];
         if (hits.isEmpty) return const DictBrowseLinkUnresolved();
-        if (hits.length == 1) {
-          await openHeadword(hits.first.$1, hits.first.$2.key, anchor: anchor);
+        // 本词典里折叠后恰好一条（链接写的是读音、大小写或异体），就是它。
+        final List<(String, HeadwordRow)> here = <(String, HeadwordRow)>[
+          for (final (String, HeadwordRow) hit in hits)
+            if (hit.$1 == dictionary) hit,
+        ];
+        final (String, HeadwordRow)? only = here.length == 1
+            ? here.first
+            : hits.length == 1
+            ? hits.first
+            : null;
+        if (only != null) {
+          await openHeadword(
+            only.$1,
+            only.$2.key,
+            reading: only.$2.reading,
+            anchor: anchor,
+          );
           return const DictBrowseLinkOpened();
         }
         _panel = DictBrowsePanel.search;
@@ -1252,5 +1313,10 @@ enum _History { push, back, none }
 extension on DictBrowseLocation {
   DictBrowseLocation get copyWithoutAnchor => anchor == null
       ? this
-      : DictBrowseLocation(dictionary: dictionary, key: key, kind: kind);
+      : DictBrowseLocation(
+          dictionary: dictionary,
+          key: key,
+          reading: reading,
+          kind: kind,
+        );
 }

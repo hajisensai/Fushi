@@ -112,9 +112,13 @@ class FakeDictBrowseEngine implements DictBrowseEngine {
       final List<HeadwordRow> hits = <HeadwordRow>[
         for (int i = 0; i < table.length; i++)
           if (!_hidden(table[i], hidden) &&
-              (match == HeadwordMatch.exact
-                  ? table[i] == query
-                  : table[i].startsWith(query)))
+              switch (match) {
+                HeadwordMatch.exact => table[i] == query,
+                HeadwordMatch.suffix => table[i].endsWith(query),
+                HeadwordMatch.contains => table[i].contains(query),
+                HeadwordMatch.prefix ||
+                HeadwordMatch.pattern => table[i].startsWith(query),
+              })
             _row(i, table[i]),
       ];
       if (hits.isEmpty) continue;
@@ -163,6 +167,7 @@ class FakeDictBrowseEngine implements DictBrowseEngine {
   Future<int?> locate(
     String dictionary,
     String key, {
+    String? reading,
     required List<String> hiddenKeyPrefixes,
   }) async {
     await _enter('locate:$dictionary:$key');
@@ -199,7 +204,11 @@ class FakeDictBrowseEngine implements DictBrowseEngine {
   }
 
   @override
-  Future<List<String>> records(String dictionary, String key) async {
+  Future<List<String>> records(
+    String dictionary,
+    String key, {
+    String? reading,
+  }) async {
     log.add('records:$dictionary:$key');
     final Completer<void>? gate = _holds['records:$dictionary:$key'];
     if (gate != null) await gate.future;

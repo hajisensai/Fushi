@@ -370,16 +370,16 @@ class _DictBrowseWideViewState extends State<DictBrowseWideView>
                               'dict_browse_pane_search',
                             ),
                             controller: c,
-                            onOpen: (String d, String k) =>
-                                unawaited(c.openHeadword(d, k)),
+                            onOpen: (String d, HeadwordRow k) =>
+                                unawaited(c.openRow(d, k)),
                           )
                         : DictBrowseIndexPane(
                             key: const ValueKey<String>(
                               'dict_browse_pane_index',
                             ),
                             controller: c,
-                            onOpenHeadword: (String d, String k) =>
-                                unawaited(c.openHeadword(d, k)),
+                            onOpenHeadword: (String d, HeadwordRow k) =>
+                                unawaited(c.openRow(d, k)),
                             onOpenSpecial: (String d, SpecialKeyPage p) =>
                                 unawaited(c.openSpecial(d, p)),
                             onOpenAbout: (String d) =>
@@ -608,14 +608,14 @@ class _DictBrowseCompactListPageState extends State<DictBrowseCompactListPage>
                     ? DictBrowseSearchPane(
                         key: const ValueKey<String>('dict_browse_pane_search'),
                         controller: c,
-                        onOpen: (String d, String k) =>
-                            _open(() => c.openHeadword(d, k)),
+                        onOpen: (String d, HeadwordRow k) =>
+                            _open(() => c.openRow(d, k)),
                       )
                     : DictBrowseIndexPane(
                         key: const ValueKey<String>('dict_browse_pane_index'),
                         controller: c,
-                        onOpenHeadword: (String d, String k) =>
-                            _open(() => c.openHeadword(d, k)),
+                        onOpenHeadword: (String d, HeadwordRow k) =>
+                            _open(() => c.openRow(d, k)),
                         onOpenSpecial: (String d, SpecialKeyPage p) =>
                             _open(() => c.openSpecial(d, p)),
                         onOpenAbout: (String d) => _open(() => c.openAbout(d)),
@@ -725,11 +725,13 @@ Future<Map<String, Object?>> fetchDictBrowseBridgeCandidates({
         for (final HeadwordRow r in g.rows)
           if (r.key != expression) r.key,
       ];
-      final int shown = keys.length > rows ? rows : keys.length;
-      final int remaining = g.total - (g.rows.length - keys.length) - shown;
+      // 同一表记的几个读音是几行，卡片上只列表记。
+      final List<String> distinct = <String>{...keys}.toList();
+      final int shown = distinct.length > rows ? rows : distinct.length;
+      final int remaining = g.total - (g.rows.length - distinct.length) - shown;
       if (keys.isEmpty) continue;
       out['$expression\u0000${g.dictionaryName}'] = <String, Object?>{
-        'rows': keys.take(rows).toList(),
+        'rows': distinct.take(rows).toList(),
         'more': remaining > 0 ? remaining : 0,
       };
     }

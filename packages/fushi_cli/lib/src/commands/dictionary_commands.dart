@@ -270,8 +270,8 @@ void _configureDictHeadwords(ArgParser parser) {
     ..addOption(
       'match',
       abbr: 'm',
-      allowed: <String>['prefix', 'exact', 'suffix', 'contains'],
-      help: '匹配方式（缺省 prefix；suffix / contains 尚未支持，返回空）',
+      allowed: <String>['prefix', 'exact', 'suffix', 'contains', 'pattern'],
+      help: '匹配方式（缺省 prefix；pattern 认 * 任意多个字、? 一个字）',
     )
     ..addMultiOption(
       'dict',
@@ -328,7 +328,8 @@ String _renderDictHeadwords(Object? data) {
       final Object? records = h['records'];
       final String via = h['via'] is String ? '  ← ${h['via']}' : '';
       final String multi = records is int && records > 1 ? '  ×$records' : '';
-      out.writeln('  ${h['headword']}$multi$via');
+      final String reading = h['reading'] is String ? '  ${h['reading']}' : '';
+      out.writeln('  ${h['headword']}$reading$multi$via');
     }
   }
   if (notReady.isNotEmpty) {
@@ -344,7 +345,8 @@ void _configureDictArticle(ArgParser parser) {
       help:
           '纯文本最多多少字（全部记录合计；缺省 ${DictionaryOps.defaultMaxChars}，最多 ${DictionaryOps.maxMaxChars}）',
     )
-    ..addFlag('html', negatable: false, help: '同时给出每条记录的原始 HTML（不截断）');
+    ..addOption('reading', help: '同一表记有几个读音时只取这个读音的词条')
+    ..addFlag('html', negatable: false, help: '同时给出每条记录的原始内容（不截断）');
 }
 
 CtlOpCall _callDictArticle(CtlCommandContext c) {
@@ -354,6 +356,8 @@ CtlOpCall _callDictArticle(CtlCommandContext c) {
     args: <String, Object?>{
       DictionaryOps.articleDictionary.name: dictionary,
       DictionaryOps.articleHeadword.name: headword,
+      if (c.option('reading') case final String reading)
+        DictionaryOps.articleReading.name: reading,
       DictionaryOps.articleMaxChars.name: c.intOptionFor(
         'max-chars',
         DictionaryOps.articleMaxChars,

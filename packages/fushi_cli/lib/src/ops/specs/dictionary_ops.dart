@@ -39,9 +39,11 @@ abstract final class DictionaryOps {
     'match',
     description:
         'prefix (default): headwords starting with the query; exact: '
-        'headwords equal to it. suffix / contains are reserved and currently '
-        'return no rows.',
-    enumValues: <String>['prefix', 'exact', 'suffix', 'contains'],
+        'headwords equal to it; suffix: ending with it; contains: containing '
+        'it; pattern: the whole headword matches, where * is any run of '
+        'characters and ? is one character. A query containing * is always '
+        'matched as a pattern.',
+    enumValues: <String>['prefix', 'exact', 'suffix', 'contains', 'pattern'],
   );
 
   static const OpParam searchDictionaries = OpParam.stringList(
@@ -88,6 +90,13 @@ abstract final class DictionaryOps {
     required: true,
   );
 
+  static const OpParam articleReading = OpParam.string(
+    'reading',
+    description:
+        'Reading returned with the headword, to pick one of several entries '
+        'spelled the same. Omit for all of them.',
+  );
+
   static const OpParam articleMaxChars = OpParam.integer(
     'maxChars',
     description:
@@ -98,7 +107,9 @@ abstract final class DictionaryOps {
 
   static const OpParam articleHtml = OpParam.boolean(
     'html',
-    description: 'Also return each record\'s raw HTML (not truncated).',
+    description:
+        'Also return each record\'s raw content, HTML or structured-content '
+        'JSON (not truncated).',
   );
 
   static const OpSpec articleGet = OpSpec(
@@ -128,6 +139,7 @@ abstract final class DictionaryOps {
   static const List<OpParam> articleParams = <OpParam>[
     articleDictionary,
     articleHeadword,
+    articleReading,
     articleMaxChars,
     articleHtml,
   ];

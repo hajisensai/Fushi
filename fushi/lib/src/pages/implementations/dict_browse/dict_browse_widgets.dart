@@ -19,6 +19,8 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/misc/platform_utils.dart'
+    show HorizontalDragScrollable;
 import 'package:fushi/src/utils/state_resource_scope.dart';
 
 // ── 词典标识 ────────────────────────────────────────────────────────────
@@ -196,7 +198,7 @@ class DictBrowseNeighborBar extends StatelessWidget {
 
 // ── 检索栏（中栏 / 窄屏候选页） ─────────────────────────────────────────
 
-/// 检索：搜索框 + 匹配方式（前方一致 / 完全一致）+ 按词典分组的候选（设计稿 ②）。
+/// 检索：搜索框 + 匹配方式（前方 / 后方 / 部分 / 完全一致、通配）+ 按词典分组的候选（设计稿 ②）。
 class DictBrowseSearchPane extends StatefulWidget {
   const DictBrowseSearchPane({
     required this.controller,
@@ -207,8 +209,8 @@ class DictBrowseSearchPane extends StatefulWidget {
 
   final DictBrowseController controller;
 
-  /// 点了候选：（词典真名, 键）。
-  final void Function(String dictionary, String key) onOpen;
+  /// 点了候选：（词典真名, 行）。
+  final void Function(String dictionary, HeadwordRow row) onOpen;
   final bool autofocus;
 
   @override
@@ -262,7 +264,9 @@ class _DictBrowseSearchPaneState extends State<DictBrowseSearchPane>
   /// 回车：等这个词的检索落定再开第一条（不拿上一次检索的结果，L1）；期间又输了别的
   /// 就作罢。
   Future<void> _submit(String value) async {
-    final (String, String)? first = await widget.controller.submitQuery(value);
+    final (String, HeadwordRow)? first = await widget.controller.submitQuery(
+      value,
+    );
     if (!mounted || first == null || _text.text != value) return;
     widget.onOpen(first.$1, first.$2);
   }
@@ -281,7 +285,9 @@ class _DictBrowseSearchPaneState extends State<DictBrowseSearchPane>
             fieldKey: const ValueKey<String>('dict_browse_search_field'),
             controller: _text,
             focusNode: _focus,
-            hintText: t.dict_browse_search_hint,
+            hintText: c.match == HeadwordMatch.pattern
+                ? t.dict_browse_match_pattern_hint
+                : t.dict_browse_search_hint,
             autofocus: widget.autofocus,
             onChanged: c.setQuery,
             onSubmitted: (String value) => unawaited(_submit(value)),
@@ -290,30 +296,36 @@ class _DictBrowseSearchPaneState extends State<DictBrowseSearchPane>
         ),
         Padding(
           padding: EdgeInsets.fromLTRB(pad, 0, pad, pad / 2),
-          child: Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: adaptiveSegmentedButton<HeadwordMatch>(
-              context: context,
-              segments: <ButtonSegment<HeadwordMatch>>[
-                ButtonSegment<HeadwordMatch>(
-                  value: HeadwordMatch.prefix,
-                  label: Text(
-                    t.dict_browse_match_prefix,
-                    key: const ValueKey<String>('dict_browse_match_prefix'),
-                  ),
-                ),
-                ButtonSegment<HeadwordMatch>(
-                  value: HeadwordMatch.exact,
-                  label: Text(
-                    t.dict_browse_match_exact,
-                    key: const ValueKey<String>('dict_browse_match_exact'),
-                  ),
-                ),
-              ],
-              selected: <HeadwordMatch>{c.match},
-              onSelectionChanged: (Set<HeadwordMatch> v) {
-                if (v.isNotEmpty) c.setMatch(v.first);
-              },
+          // 五档在窄栏 / 小屏放不下时横向滚动，不换行占高度。
+          child: HorizontalDragScrollable(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: adaptiveSegmentedButton<HeadwordMatch>(
+                context: context,
+                segments: <ButtonSegment<HeadwordMatch>>[
+                  for (final (HeadwordMatch match, String label)
+                      in <(HeadwordMatch, String)>[
+                        (HeadwordMatch.prefix, t.dict_browse_match_prefix),
+                        (HeadwordMatch.exact, t.dict_browse_match_exact),
+                        (HeadwordMatch.suffix, t.dict_browse_match_suffix),
+                        (HeadwordMatch.contains, t.dict_browse_match_contains),
+                        (HeadwordMatch.pattern, t.dict_browse_match_pattern),
+                      ])
+                    ButtonSegment<HeadwordMatch>(
+                      value: match,
+                      label: Text(
+                        label,
+                        key: ValueKey<String>(
+                          'dict_browse_match_${match.name}',
+                        ),
+                      ),
+                    ),
+                ],
+                selected: <HeadwordMatch>{c.match},
+                onSelectionChanged: (Set<HeadwordMatch> v) {
+                  if (v.isNotEmpty) c.setMatch(v.first);
+                },
+              ),
             ),
           ),
         ),
@@ -393,15 +405,16 @@ class _DictBrowseSearchPaneState extends State<DictBrowseSearchPane>
         final bool selected =
             current != null &&
             current.dictionary == g.dictionaryName &&
-            current.key == row.key;
+            current.key == row.key &&
+            (current.reading == null || current.reading == row.reading);
         items.add(
           (BuildContext context) => DictBrowseRowTile(
             key: ValueKey<String>(
-              'dict_browse_row:${g.dictionaryName}:${row.key}',
+              'dict_browse_row:${g.dictionaryName}:${row.label}',
             ),
-            label: row.key,
+            label: row.label,
             selected: selected,
-            onTap: () => widget.onOpen(g.dictionaryName, row.key),
+            onTap: () => widget.onOpen(g.dictionaryName, row),
           ),
         );
       }
@@ -580,7 +593,7 @@ class DictBrowseIndexPane extends StatefulWidget {
   });
 
   final DictBrowseController controller;
-  final void Function(String dictionary, String key) onOpenHeadword;
+  final void Function(String dictionary, HeadwordRow row) onOpenHeadword;
   final void Function(String dictionary, SpecialKeyPage page) onOpenSpecial;
   final void Function(String dictionary) onOpenAbout;
 
@@ -597,6 +610,27 @@ class _DictBrowseIndexPaneState extends State<DictBrowseIndexPane>
   // 做键会在它的 Stack 里出现两次。身份对象只在本 State 里比较，不出进程、不拼字符串。
   String _view = '';
   Object _viewIdentity = Object();
+
+  /// 付録超过这么多组就先折叠：有的书一页「難読語一覧」就有上千个入口键。
+  static const int _appendixPreview = 8;
+
+  /// 展开了全部付録的那本词典。
+  String? _appendixExpanded;
+
+  /// 折叠时露出的付録：有目录页就只给目录页（其余从目录里点），没有就给前几组。
+  List<SpecialKeyGroup> _visibleAppendix(
+    String dict,
+    List<SpecialKeyGroup> groups,
+  ) {
+    if (groups.length <= _appendixPreview || _appendixExpanded == dict) {
+      return groups;
+    }
+    final List<SpecialKeyGroup> contents = <SpecialKeyGroup>[
+      for (final SpecialKeyGroup g in groups)
+        if (g.isContents) g,
+    ];
+    return contents.isEmpty ? groups.take(_appendixPreview).toList() : contents;
+  }
 
   Key _viewKey(String view) {
     if (view != _view) {
@@ -767,21 +801,38 @@ class _DictBrowseIndexPaneState extends State<DictBrowseIndexPane>
       title(t.dict_browse_sections_other);
       grid(layout.others, cell: 72);
     }
-    if (c.specialKeys.isNotEmpty) {
-      title(t.dict_browse_appendix_title);
-      for (final SpecialKeyGroup g in c.specialKeys) {
-        children.add(
-          DictBrowseRowTile(
-            key: ValueKey<String>('dict_browse_appendix:${g.name}'),
-            label: g.name,
-            subtitle: g.pages.length > 1
-                ? t.dict_browse_appendix_pages(count: g.pages.length)
-                : null,
-            onTap: () => widget.onOpenSpecial(dict, g.pages.first),
+    final List<SpecialKeyGroup> appendix = _visibleAppendix(
+      dict,
+      c.specialKeys,
+    );
+    if (appendix.isNotEmpty) title(t.dict_browse_appendix_title);
+    // 付録逐行懒建（展开后可能上千行）：插在 [children] 的这个位置。
+    final int appendixAt = children.length;
+    if (appendix.length < c.specialKeys.length) {
+      children.add(
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: Padding(
+            padding: const EdgeInsetsDirectional.only(start: 8),
+            child: FushiTextButton(
+              key: const ValueKey<String>('dict_browse_appendix_all'),
+              onPressed: () => setState(() => _appendixExpanded = dict),
+              child: Text(
+                t.dict_browse_appendix_show_all(count: c.specialKeys.length),
+              ),
+            ),
           ),
-        );
-      }
+        ),
+      );
     }
+    Widget appendixTile(SpecialKeyGroup g) => DictBrowseRowTile(
+      key: ValueKey<String>('dict_browse_appendix:${g.name}'),
+      label: g.name,
+      subtitle: g.pages.length > 1
+          ? t.dict_browse_appendix_pages(count: g.pages.length)
+          : null,
+      onTap: () => widget.onOpenSpecial(dict, g.pages.first),
+    );
     children.add(const SizedBox(height: 8));
     children.add(
       DictBrowseRowTile(
@@ -797,10 +848,17 @@ class _DictBrowseIndexPaneState extends State<DictBrowseIndexPane>
         FushiEntranceScope(
           replayKey: dict,
           child: ListView.builder(
-            itemCount: children.length,
-            itemBuilder: fushiStaggeredItemBuilder(
-              (BuildContext context, int i) => children[i],
-            ),
+            itemCount: children.length + appendix.length,
+            itemBuilder: fushiStaggeredItemBuilder((
+              BuildContext context,
+              int i,
+            ) {
+              if (i < appendixAt) return children[i];
+              final int page = i - appendixAt;
+              return page < appendix.length
+                  ? appendixTile(appendix[page])
+                  : children[i - appendix.length];
+            }),
           ),
         ),
         Positioned.fill(child: FushiDeferredLoading(active: c.indexLoading)),
@@ -872,13 +930,17 @@ class _DictBrowseIndexPaneState extends State<DictBrowseIndexPane>
                   }
                   final HeadwordRow row = rows[i];
                   return DictBrowseRowTile(
-                    key: ValueKey<String>('dict_browse_section_row:${row.key}'),
-                    label: row.key,
+                    key: ValueKey<String>(
+                      'dict_browse_section_row:${row.label}',
+                    ),
+                    label: row.label,
                     selected:
                         current != null &&
                         current.dictionary == dict &&
-                        current.key == row.key,
-                    onTap: () => widget.onOpenHeadword(dict, row.key),
+                        current.key == row.key &&
+                        (current.reading == null ||
+                            current.reading == row.reading),
+                    onTap: () => widget.onOpenHeadword(dict, row),
                   );
                 }),
               ),

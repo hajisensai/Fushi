@@ -180,6 +180,7 @@ Future<Object?> _headwordsSearch(
             for (final HeadwordRow r in g.rows)
               <String, Object?>{
                 'headword': r.key,
+                if (r.reading case final String reading) 'reading': reading,
                 'records': r.recordCount,
                 if (r.isAlias) 'alias': true,
                 if (r.viaAlias case final String via) 'via': via,
@@ -205,6 +206,7 @@ Future<Object?> _articleGet(
     args.requiredText(DictionaryOps.articleDictionary),
   );
   final String headword = args.requiredText(DictionaryOps.articleHeadword);
+  final String? reading = args.text(DictionaryOps.articleReading);
   final int maxChars = math.min(
     args.integer(DictionaryOps.articleMaxChars) ??
         DictionaryOps.defaultMaxChars,
@@ -223,6 +225,7 @@ Future<Object?> _articleGet(
   final List<String> records = await FushiDicts.headwordRecords(
     dictionary.name,
     headword,
+    reading: reading,
   );
   if (records.isEmpty) {
     throw CtlFailure.notFound(
@@ -234,7 +237,10 @@ Future<Object?> _articleGet(
   bool truncated = false;
   final List<Map<String, Object?>> out = <Map<String, Object?>>[];
   for (final String html in records) {
-    String text = webKnowledgeHtmlToText(html);
+    // 简单词典的记录是 HTML，带读音的词典是 structured-content 的 JSON 数组。
+    String text = html.startsWith('[')
+        ? DictionaryEntry.meaningToPlainText(html)
+        : webKnowledgeHtmlToText(html);
     if (text.length > budget) {
       text = text.substring(0, budget);
       truncated = true;

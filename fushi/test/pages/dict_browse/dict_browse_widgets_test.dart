@@ -126,7 +126,7 @@ void main() {
       _app(
         DictBrowseSearchPane(
           controller: c,
-          onOpen: (String d, String k) => opened = '$d/$k',
+          onOpen: (String d, HeadwordRow k) => opened = '$d/${k.key}',
         ),
       ),
     );
@@ -715,7 +715,7 @@ void main() {
       _app(
         DictBrowseSearchPane(
           controller: c,
-          onOpen: (String d, String k) => opened.add('$d/$k'),
+          onOpen: (String d, HeadwordRow r) => opened.add('$d/${r.key}'),
         ),
       ),
     );
@@ -927,13 +927,13 @@ void main() {
             Expanded(
               child: DictBrowseSearchPane(
                 controller: c,
-                onOpen: (String d, String k) {},
+                onOpen: (String d, HeadwordRow r) {},
               ),
             ),
             Expanded(
               child: DictBrowseIndexPane(
                 controller: c,
-                onOpenHeadword: (String d, String k) {},
+                onOpenHeadword: (String d, HeadwordRow r) {},
                 onOpenSpecial: (String d, SpecialKeyPage p) {},
                 onOpenAbout: (String d) {},
               ),
@@ -997,5 +997,116 @@ void main() {
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pumpAndSettle();
     expect(c.article!.location.key, 'きく【菊】');
+  });
+
+  testWidgets('检索栏：五种匹配方式都在，窄栏放得下（横向滚动）；通配时输入框提示换成用法', (
+    WidgetTester tester,
+  ) async {
+    final DictBrowseController c = DictBrowseController(
+      engine: _engine(),
+      groupOf: (_) => _group,
+      hiddenPrefixesOf: (_) => const <String>[],
+    );
+    addTearDown(c.dispose);
+    await c.refreshGroup();
+    await tester.pumpWidget(
+      _app(
+        Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: 300,
+            child: DictBrowseSearchPane(
+              controller: c,
+              onOpen: (String d, HeadwordRow r) {},
+            ),
+          ),
+        ),
+        size: const Size(360, 780),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    for (final HeadwordMatch m in HeadwordMatch.values) {
+      expect(
+        find.byKey(ValueKey<String>('dict_browse_match_${m.name}')),
+        findsOneWidget,
+        reason: m.name,
+      );
+    }
+    expect(find.text(t.dict_browse_match_pattern_hint), findsNothing);
+    c.setQuery('く');
+    c.setMatch(HeadwordMatch.suffix);
+    await tester.pumpAndSettle();
+    expect(find.text('きく'), findsNWidgets(2));
+    c
+      ..setQuery('')
+      ..setMatch(HeadwordMatch.pattern);
+    await tester.pumpAndSettle();
+    expect(find.text(t.dict_browse_match_pattern_hint), findsOneWidget);
+  });
+
+  testWidgets('附录很多时先折叠：只露目录页，点「显示全部」才列出其余', (WidgetTester tester) async {
+    final DictBrowseController c = DictBrowseController(
+      engine: FakeDictBrowseEngine(
+        <String, List<String>>{
+          'DAIJIRIN': <String>['きか'],
+        },
+        specials: <String, List<SpecialKeyGroup>>{
+          'DAIJIRIN': <SpecialKeyGroup>[
+            for (int i = 0; i < 40; i++)
+              SpecialKeyGroup(
+                name: i == 0 ? '付録（目次）' : '表$i',
+                isContents: i == 0,
+                pages: <SpecialKeyPage>[
+                  SpecialKeyPage(
+                    key: i == 0 ? '付録（目次）' : '表$i（付録）',
+                    page: 0,
+                    pageCount: 0,
+                    recordCount: 1,
+                  ),
+                ],
+              ),
+          ],
+        },
+      ),
+      groupOf: (_) => _group,
+      hiddenPrefixesOf: (_) => const <String>[],
+    );
+    addTearDown(c.dispose);
+    await c.refreshGroup();
+    String? opened;
+    await tester.pumpWidget(
+      _app(
+        DictBrowseIndexPane(
+          controller: c,
+          onOpenHeadword: (String d, HeadwordRow r) {},
+          onOpenSpecial: (String d, SpecialKeyPage p) => opened = p.key,
+          onOpenAbout: (_) {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('付録（目次）'), findsOneWidget);
+    expect(find.text('表1'), findsNothing);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('dict_browse_appendix_all')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('dict_browse_appendix_all')),
+      findsNothing,
+    );
+    await tester.tap(find.text('表1'));
+    expect(opened, '表1（付録）');
+    await tester.scrollUntilVisible(find.text('表39'), 300);
+    expect(find.text('表39'), findsOneWidget);
+  });
+
+  testWidgets('记住上次的匹配方式：每一档都存得住', (WidgetTester tester) async {
+    final PreferencesRepository prefs = await openMemoryPrefs(tester: tester);
+    expect(prefs.dictBrowseMatchMode, HeadwordMatch.prefix);
+    for (final HeadwordMatch m in HeadwordMatch.values) {
+      await tester.runAsync(() => prefs.setDictBrowseMatchMode(m));
+      expect(prefs.dictBrowseMatchMode, m);
+    }
   });
 }
