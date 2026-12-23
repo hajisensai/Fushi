@@ -763,6 +763,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   // 的结果（[DerivationMemo]）。页面状态里的映射一律整张替换、从不原地改，按身份
   // 比较是可靠的。build 方法只读这些结果。
 
+  /// 去掉上锁条目后的本地行（[_unlockedRows]），下面各级派生的共同上游。
+  final DerivationMemo<List<VideoBookRow>> _unlockedRowsMemo =
+      DerivationMemo<List<VideoBookRow>>();
+
   /// 标签过滤 → 搜索 → 本地下拉筛选后的本地可见列表（[_buildVideoLibraryBody]）。
   final DerivationMemo<List<VideoBookRow>> _orderedMemo =
       DerivationMemo<List<VideoBookRow>>();
@@ -6388,6 +6392,27 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     return collectionId != null && visibility.hidesCollection(collectionId);
   }
 
+  /// 去掉上锁条目后的本地行。下游派生全按这份列表的**身份**记忆化，所以没有要藏的
+  /// 就原样返回，有要藏的也只在行 / 口径 / 合集归属换代时重筛——每次 build 都新建一份
+  /// 会让整页的记忆化全部落空。
+  List<VideoBookRow> _unlockedRows(
+    List<VideoBookRow> rows,
+    MediaVisibility visibility,
+  ) => !visibility.hidesAnything
+      ? rows
+      : _unlockedRowsMemo.of(
+          <Object?>[rows, visibility, _primaryCollectionByEntry],
+          () {
+            final List<VideoBookRow> visible = <VideoBookRow>[
+              for (final VideoBookRow b in rows)
+                if (!visibility.hidesVideo(b.bookUid) &&
+                    !_hidesVideoByCollection(visibility, b))
+                  b,
+            ];
+            return visible.length == rows.length ? rows : visible;
+          },
+        );
+
   Widget _buildVideoLibraryBody() {
     return Builder(
       builder: (BuildContext context) {
@@ -6401,12 +6426,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         // 上锁（未解锁）的视频与上锁合集里的视频先拿掉：之后的标签 / 搜索 / 筛选、
         // 合集折叠、继续观看都只见到可见的条目。
         final MediaVisibility visibility = MediaVisibility.of(context);
-        final List<VideoBookRow> all = <VideoBookRow>[
-          for (final VideoBookRow b in loaded ?? const <VideoBookRow>[])
-            if (!visibility.hidesVideo(b.bookUid) &&
-                !_hidesVideoByCollection(visibility, b))
-              b,
-        ];
+        final List<VideoBookRow> all = _unlockedRows(
+          loaded ?? const <VideoBookRow>[],
+          visibility,
+        );
         final Set<String>? filter = ref
             .watch(filteredVideoBookUidsProvider)
             .valueOrNull;
@@ -6554,6 +6577,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
                 remoteLists = _remoteListsMemo.of(
                   <Object?>[
                     all,
+                    // 对端上锁条目的显隐（[_visibleRemoteVideos]）。
+                    visibility,
                     remoteState,
                     remoteState?.videos,
                     remoteState?.failed,
