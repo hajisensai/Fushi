@@ -1,12 +1,41 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-23T22:08:51Z",
+ "generatedAt": "2026-12-23T23:12:46Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "29b8feae916500b97c2b384219d3ec75535455c1",
   "seq": 39143
  },
  "builds": [
+  {
+   "seq": 39143,
+   "version": "3.4.2",
+   "sha": "29b8feae916500b97c2b384219d3ec75535455c1",
+   "unknown": false,
+   "publishedAt": "2026-12-23T23:12:25Z",
+   "testflight": true,
+   "baseSeq": 39135,
+   "prs": [
+    5528
+   ],
+   "direct": [],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51448931616"
+    },
+    "windows": {
+     "state": "ok"
+    },
+    "macos": {
+     "state": "ok"
+    },
+    "ios": {
+     "state": "ok"
+    }
+   }
+  },
   {
    "seq": 39135,
    "version": "3.4.2",
@@ -105,77 +134,9 @@
      "state": "ok"
     }
    }
-  },
-  {
-   "seq": 39049,
-   "version": "3.4.2",
-   "sha": "5cdd868ddd409f4e7fe5397a3b59bd5c400f7aa1",
-   "unknown": false,
-   "publishedAt": "2026-12-23T06:18:42Z",
-   "testflight": true,
-   "baseSeq": 38977,
-   "prs": [
-    5506
-   ],
-   "direct": [
-    {
-     "sha": "0ae7143cb5e9182a7575ede3f749b22c325172f5",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "b84103c33e147e7ccc0e3a902d53aaab7abe943a",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "13d5c28f2795450533f314a9530d4c590adce9f1",
-     "subject": "chore(bugs): settle BUG numbers and rebuild index on 4f58131cd [skip ci]"
-    }
-   ],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51255157569"
-    },
-    "windows": {
-     "state": "ok"
-    },
-    "macos": {
-     "state": "ok"
-    },
-    "ios": {
-     "state": "ok"
-    }
-   }
   }
  ],
- "pending": {
-  "headSha": "29b8feae916500b97c2b384219d3ec75535455c1",
-  "headSeq": 39143,
-  "prs": [
-   5528
-  ],
-  "direct": [],
-  "truncated": false,
-  "platforms": {
-   "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51448931616"
-   },
-   "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51448931593"
-   },
-   "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51448931593"
-   },
-   "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51448931593"
-   }
-  }
- },
+ "pending": null,
  "prs": {
   "5498": {
    "number": 5498,
@@ -184,15 +145,6 @@
    "mergedAt": "2026-12-23T06:20:19Z",
    "additions": 4924,
    "deletions": 245,
-   "labels": []
-  },
-  "5506": {
-   "number": 5506,
-   "title": "第三批：复习库安全重建、手机视频查词手势、新卡「词频 + 等待」顺序",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-23T05:19:47Z",
-   "additions": 23359,
-   "deletions": 1306,
    "labels": []
   },
   "5514": {
