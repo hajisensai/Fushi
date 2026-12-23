@@ -340,6 +340,7 @@ mixin _FushiDbPrefsMedia
   /// 还是丢弃由 [transaction] 定。每帧只交出一次——其余读取（不在事务里、或事务里换回了库的
   /// 常规执行器的）拿到的仍是这条连接真正的流存储。
   @override
+  // ignore: invalid_use_of_internal_member
   StreamQueryStore get streamQueries {
     final _PrefTxFrame? frame = _openPrefTxFrame();
     if (frame != null && frame.tableUpdates == null) {
@@ -1514,18 +1515,21 @@ mixin _FushiDbPrefsMedia
     return rows;
   }
 
-  /// 仅在视频尚未归属来源时回填 [sourceId]。
+  /// [bookUids] 里尚未归属来源的回填 [sourceId]，一条语句写完。
   ///
   /// 来源重扫复用手动导入的同路径视频时使用。只写 `source_id`，避免以整行 upsert
   /// 意外覆盖观看进度、字幕、封面或用户资料；已属于其它来源的行保持原归属。
-  Future<int> assignVideoBookSourceIfNull(String bookUid, int sourceId) =>
+  Future<int> assignVideoBooksSourceIfNull(
+    Iterable<String> bookUids,
+    int sourceId,
+  ) =>
       (update(videoBooks)..where(
             ($VideoBooksTable t) =>
-                t.bookUid.equals(bookUid) & t.sourceId.isNull(),
+                t.bookUid.isInKeys(bookUids) & t.sourceId.isNull(),
           ))
           .write(VideoBooksCompanion(sourceId: Value<int?>(sourceId)));
 
-  /// 无条件把视频改归属到 [sourceId]（只写 `source_id`，不动其它列）。
+  /// 无条件把 [bookUids] 改归属到 [sourceId]（只写 `source_id`，不动其它列），一条语句写完。
   ///
   /// 下载管线把文件放进托管来源根目录后用它收口归属：文件物理上就在这个来源
   /// 里，哪怕扫描器抢先按别的（重叠的）来源建了行，也该归托管来源，否则按
@@ -1534,6 +1538,15 @@ mixin _FushiDbPrefsMedia
       (update(videoBooks)
             ..where(($VideoBooksTable t) => t.bookUid.isInKeys(bookUids)))
           .write(VideoBooksCompanion(sourceId: Value<int?>(sourceId)));
+
+  /// 把 [bookUids] 的入库分组方式记成 [mode]，一条语句写完。
+  Future<int> setVideoBooksGroupingMode(
+    Iterable<String> bookUids,
+    String mode,
+  ) =>
+      (update(videoBooks)
+            ..where(($VideoBooksTable t) => t.bookUid.isInKeys(bookUids)))
+          .write(VideoBooksCompanion(videoGroupingMode: Value<String>(mode)));
 }
 
 /// [PrefsCore] 在一条连接上的持久层：就是这条连接自己的偏好读写入口。
@@ -1560,6 +1573,7 @@ final class _PrefTxFrame {
 
 /// 一层事务的表更新缓冲（见 [_FushiDbPrefsMedia.streamQueries]）。drift 在这一层结束时
 /// （提交与回滚都会）调一次 [handleTableUpdates]，这里只记下，不广播。
+// ignore: invalid_use_of_internal_member
 final class _FrameTableUpdates extends StreamQueryStore {
   final Set<TableUpdate> updates = <TableUpdate>{};
 

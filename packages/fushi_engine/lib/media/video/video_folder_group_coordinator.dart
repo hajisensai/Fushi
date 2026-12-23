@@ -74,6 +74,8 @@ class VideoFolderGroupCoordinator {
     };
     final List<String> createdVideoUids = <String>[];
     final List<String> reusedVideoUids = <String>[];
+    final List<String> unowned = <String>[];
+    final List<String> regrouped = <String>[];
     for (final String path in paths) {
       final VideoBookRow? row = booksByPath[normalizeVideoPath(path)];
       if (row == null) continue;
@@ -83,15 +85,17 @@ class VideoFolderGroupCoordinator {
         reusedVideoUids.add(row.bookUid);
       }
       if (sourceId != null && row.sourceId == null) {
-        await _repository.assignSourceIfNull(row.bookUid, sourceId);
+        unowned.add(row.bookUid);
       }
       // 一次性导入随后会删除临时来源，组织选择不能随 sourceId 一起丢失。
       if (row.videoGroupingMode != groupingMode) {
-        await (_database.update(_database.videoBooks)
-              ..where((tbl) => tbl.bookUid.equals(row.bookUid)))
-            .write(VideoBooksCompanion(videoGroupingMode: Value(groupingMode)));
+        regrouped.add(row.bookUid);
       }
     }
+    if (sourceId != null) {
+      await _repository.assignSourcesIfNull(unowned, sourceId);
+    }
+    await _database.setVideoBooksGroupingMode(regrouped, groupingMode);
 
     // 来源回填后重读，让候选合集的来源判定与数据库一致。
     books = await _repository.listAll();
@@ -479,8 +483,9 @@ class VideoFolderGroupCoordinator {
           joining,
           userIntent: false,
         );
-        if (!created && joining.isNotEmpty)
+        if (!created && joining.isNotEmpty) {
           updatedCollectionIds.add(collection.id);
+        }
       });
     }
   }

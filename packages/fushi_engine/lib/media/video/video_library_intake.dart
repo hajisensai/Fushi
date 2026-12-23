@@ -521,11 +521,10 @@ class VideoLibraryIntake {
       playlistMoveCandidates: moveCandidates,
       alongside: (List<VideoAdmissionOutcome> outcomes) async {
         if (sourceId != null) {
-          for (final String uid in retained) {
-            if (members[uid]!.sourceId == null) {
-              await _repo.assignSourceIfNull(uid, sourceId);
-            }
-          }
+          await _repo.assignSourcesIfNull(<String>[
+            for (final String uid in retained)
+              if (members[uid]!.sourceId == null) uid,
+          ], sourceId);
         }
         final List<CollectionMemberAddition> joining =
             <CollectionMemberAddition>[];
@@ -1074,12 +1073,11 @@ class VideoLibraryIntake {
       await _repo.applyMediaFileMoves(moved: MovedMediaFiles(s.moves));
     }
     if (sourceId != null) {
-      for (final String uid in <String>{...s.movedUids, ...s.reownUids}) {
-        await _repo.assignSource(uid, sourceId);
-      }
-      for (final String uid in s.unownedClaims) {
-        await _repo.assignSourceIfNull(uid, sourceId);
-      }
+      await _repo.assignSources(<String>{
+        ...s.movedUids,
+        ...s.reownUids,
+      }, sourceId);
+      await _repo.assignSourcesIfNull(s.unownedClaims, sourceId);
     }
     for (final ({VideoBookRow stale, String liveUid}) merge in s.merges) {
       await _mergeMovedDuplicate(stale: merge.stale, liveUid: merge.liveUid);

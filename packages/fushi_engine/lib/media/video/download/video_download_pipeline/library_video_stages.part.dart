@@ -849,11 +849,14 @@ final class _LibraryVideoStages extends _VideoDownloadFormStages {
       ),
     );
     _pipeline._ensureLeaseHeld();
-    final Map<int, int> rowIds = <int, int>{
-      for (final VideoDownloadJobFileRow row
-          in await _pipeline.database.getVideoDownloadJobFiles(job.jobId))
-        if (row.backendFileIndex != null) row.backendFileIndex!: row.id,
-    };
+    // 同一个后端下标有几行时认第一行，与 [_jobFileByIndex] 同一口径。
+    final Map<int, int> rowIds = <int, int>{};
+    for (final VideoDownloadJobFileRow row
+        in await _pipeline.database.getVideoDownloadJobFiles(job.jobId)) {
+      if (row.backendFileIndex case final int index) {
+        rowIds.putIfAbsent(index, () => row.id);
+      }
+    }
     _pipeline._ensureLeaseHeld();
     await _pipeline.database.writeVideoDownloadJobFiles(
       updates: <int, VideoDownloadJobFilesCompanion>{

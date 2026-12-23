@@ -3617,8 +3617,8 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   }
 
   /// 逐个核对任务文件、核对通过才算数的阶段：[verify] 每核对完一个就往 `verified` 里记一笔，
-  /// 全部核对完一次写齐。核对出问题要用户处理时（[VideoDownloadPipelineActionRequired]）
-  /// 已核对过的照样落库——删任务连文件时按 `finalAbsolutePath` 认文件，不能丢。
+  /// 全部核对完一次写齐。中途抛出（要用户处理、或读盘出错）时已核对过的照样落库——删任务
+  /// 连文件时按 `finalAbsolutePath` 认文件，不能丢；租约已失的不写，由接手方重新核对。
   Future<void> _writeVerifiedFileRows(
     Future<void> Function(Map<int, VideoDownloadJobFilesCompanion> verified)
     verify,
@@ -3627,7 +3627,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         <int, VideoDownloadJobFilesCompanion>{};
     try {
       await verify(verified);
-    } on VideoDownloadPipelineActionRequired {
+    } catch (_) {
       _ensureLeaseHeld();
       await database.writeVideoDownloadJobFiles(updates: verified);
       rethrow;

@@ -370,6 +370,54 @@ void main() {
     await db.close();
   });
 
+  test('视频行归属来源 / 分组方式：一批一条语句、监听者只收到一次，已有归属的不动', () async {
+    final _Statements statements = _Statements();
+    final FushiDatabase db = _open(statements);
+    final List<int> sources = <int>[
+      for (final String name in <String>['one', 'two'])
+        await db.insertMediaSource(
+          MediaSourcesCompanion.insert(
+            mediaKind: 'video',
+            label: name,
+            rootPath: 'C:/$name',
+            createdAt: 1,
+          ),
+        ),
+    ];
+    for (int i = 0; i < 30; i++) {
+      await db
+          .into(db.videoBooks)
+          .insert(
+            VideoBooksCompanion.insert(
+              bookUid: 'v$i',
+              title: 'v$i',
+              videoPath: rootRegistry.toStored('C:/one/v$i.mkv'),
+              sourceId: Value<int?>(i == 0 ? sources[1] : null),
+            ),
+          );
+    }
+    final List<String> uids = <String>[for (int i = 0; i < 30; i++) 'v$i'];
+    int signals = 0;
+    final StreamSubscription<Set<TableUpdate>> sub = db
+        .tableUpdates(TableUpdateQuery.onTable(db.videoBooks))
+        .listen((_) => signals++);
+    for (final (Future<int> Function() write, int rows)
+        in <(Future<int> Function(), int)>[
+          (() => db.assignVideoBooksSourceIfNull(uids, sources[0]), 29),
+          (() => db.assignVideoBooksSource(uids, sources[0]), 30),
+          (() => db.setVideoBooksGroupingMode(uids, 'folder'), 30),
+        ]) {
+      statements.log.clear();
+      signals = 0;
+      expect(await write(), rows);
+      await _settle();
+      expect(statements.count, 1);
+      expect(signals, 1);
+    }
+    await sub.cancel();
+    await db.close();
+  });
+
   test('writeVideoDownloadJobFiles：只写变了的行，没变不惊动监听者', () async {
     final _Statements statements = _Statements();
     final FushiDatabase db = _open(statements);

@@ -13,10 +13,10 @@ import 'package:drift/isolate.dart' show DriftIsolate, ComputeWithDriftIsolate;
 // ignore: experimental_member_use
 import 'package:drift/remote.dart' show DriftRemoteException;
 // 事务帧要按「提交 / 丢弃」扣住 drift 的表更新（[FushiDatabase.transaction]），drift 没有公开
-// 这个类型；drift 版本在 pubspec 里钉死在一个小版本内，升级时编译与守卫测试会先红。
-// ignore: implementation_imports, invalid_use_of_internal_member
-import 'package:drift/src/runtime/executor/stream_queries.dart'
-    show StreamQueryStore;
+// 这个类型（StreamQueryStore，用到处各自 ignore）；drift 版本在 pubspec 里钉死在
+// 一个小版本内，升级时编译与守卫测试会先红。
+// ignore: implementation_imports
+import 'package:drift/src/runtime/executor/stream_queries.dart';
 import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 import 'package:meta/meta.dart' show nonVirtual, visibleForTesting;
 import 'package:path/path.dart' as p;
