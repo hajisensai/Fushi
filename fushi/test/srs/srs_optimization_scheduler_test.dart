@@ -1,12 +1,15 @@
 // 自动优化调度（计划 PR6）：空闲判据、6 小时节流、门槛判定、写回参数组、取消
 // （进入复习页 / app 进后台），以及排程内核不可用时什么都不做。用假计算任务，不跑 FFI。
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/srs/srs_optimization_scheduler.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
+import 'package:fushi_engine/srs/srs_core_workers.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:fushi_engine/srs/srs_op_ledger.dart';
 import 'package:fushi_engine/srs/srs_optimizer.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 
@@ -64,6 +67,9 @@ class _RevEngine extends SrsTestEngine {
       other == rev || superseded.contains(other);
 }
 
+/// 占住一个内核 worker（顶层函数：发进 worker 的闭包不能捕获测试对象）。
+void _holdWorker(SrsCore _) => sleep(const Duration(milliseconds: 1500));
+
 void main() {
   late FushiDatabase db;
   late SrsDbStore store;
@@ -116,6 +122,7 @@ void main() {
     );
     expect(input, isNotNull);
     expect(input!.reviewCount, greaterThan(0));
+    input.dispose();
   });
 
   test('不空闲（在复习页 / 后台）：不跑、不建任务', () async {
@@ -188,6 +195,84 @@ void main() {
     expect(r.applied, isEmpty);
     expect(await paramSet(), isNull);
     expect(s.isRunning, isFalse);
+  });
+
+  int trainingSets() =>
+      SrsOpLedger.debugWindow()['core:training_set']?.count ?? 0;
+
+  test('自动优化关着：检查了牌组，但不去选训练集；「立即优化」照常', () async {
+    await store.editFields(
+      SrsEntityKind.deck,
+      store.defaultDeckId,
+      <String, Object?>{SrsFieldKeys.deckAutoOptimize: false},
+    );
+    final _InlineJob job = _InlineJob();
+    final SrsOptimizationScheduler s = make(job: () => job);
+    addTearDown(s.dispose);
+    SrsOpLedger.reset();
+    final SrsOptimizationRound? r = await s.maybeRun();
+    expect(r!.checkedDecks, contains(store.defaultDeckId));
+    expect(trainingSets(), 0);
+    await s.runNow(onlyDeckId: store.defaultDeckId, force: true);
+    expect(job.runs, 1);
+    // 一轮一个牌组只选一次；交回主 isolate 的只有句柄。
+    expect(trainingSets(), 1);
+    expect(SrsOpLedger.debugWindow()['core:training_set']!.bytes, 0);
+  });
+
+  test('选训练集期间取消：停在内核里，不建任务、不写参数，下一轮照常', () async {
+    int jobs = 0;
+    late final SrsOptimizationScheduler s;
+    bool cancelNow = true;
+    s = make(
+      job: () {
+        jobs++;
+        return _InlineJob();
+      },
+      // 这里返回之后紧接着就是选训练集。
+      canRun: () {
+        if (s.isRunning && cancelNow) s.cancel();
+        return true;
+      },
+    );
+    addTearDown(s.dispose);
+    final SrsOptimizationRound? r = await s.runNow(
+      onlyDeckId: store.defaultDeckId,
+    );
+    expect(r!.cancelled, isTrue);
+    expect(r.checkedDecks, isEmpty);
+    expect(jobs, 0);
+    expect(await paramSet(), isNull);
+    cancelNow = false;
+    final SrsOptimizationRound? next = await s.runNow(
+      onlyDeckId: store.defaultDeckId,
+      force: true,
+    );
+    expect(next!.applied, hasLength(1));
+  });
+
+  test('选训练集的命令已经发出去之后取消：取消标志送到内核，不当成选完了', () async {
+    final _InlineJob job = _InlineJob();
+    final SrsOptimizationScheduler s = make(job: () => job);
+    addTearDown(s.dispose);
+    // 占满这条道，选训练集的命令发出去之后排着队，取消必定落在它在途的时候。
+    final SrsCoreWorkers workers = SrsCoreWorkers.of(store.core.libraryPath);
+    final List<Future<void>> held = <Future<void>>[
+      for (int i = 0; i < SrsCoreWorkers.maxWorkers; i++)
+        workers.run<void>(store.core.address, _holdWorker),
+    ];
+    final Future<SrsOptimizationRound?> running = s.runNow(
+      onlyDeckId: store.defaultDeckId,
+      force: true,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    s.cancel();
+    final SrsOptimizationRound? r = await running;
+    await Future.wait(held);
+    expect(r!.cancelled, isTrue);
+    expect(r.checkedDecks, isEmpty, reason: '内核没有交回训练集');
+    expect(job.runs, 0);
+    expect(await paramSet(), isNull);
   });
 
   test('升级 fsrs-rs 后：旧 rev 的参数组照常优化，写回新 rev', () async {

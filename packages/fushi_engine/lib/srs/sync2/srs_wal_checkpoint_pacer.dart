@@ -5,7 +5,7 @@
 /// 片数涨到几百 MB（每读一页都要逐段查 wal-index，越读越慢）。
 ///
 /// 这里按实测的增长定节奏：每次并回时内核回报 WAL 里的帧数（`log`），除以距上次并回投了几片，得到每片写多少页，
-/// 下一次就攒到约 [targetPages] 页再并。目标取写连接自动 checkpoint 阈值（大批写入期间 16384 页）的一半，
+/// 下一次就攒到约 [targetPages] 页再并。目标远小于写连接的自动 checkpoint 阈值（大批写入期间 49152 页），
 /// 并回在写锁外完成，写连接自己不会在提交时并。第一片之后先并一次，用来量出每片的量。
 class SrsWalCheckpointPacer {
   SrsWalCheckpointPacer({this.targetPages = 8192, this.maxEvery = 64});

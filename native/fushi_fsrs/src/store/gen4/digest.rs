@@ -24,10 +24,13 @@
 //! 摘要串：`<根>@7:<版本向量哈希>`，本机扣着不可信设备的删除 / 清除时再接 `~<扣住集合的指纹>`（协议 3
 //! `trust.rs::digest_vv_tag` 同义：只有 `@` 之后逐字相同的两台设备才比根）。
 
+use std::collections::BTreeSet;
+
 use rusqlite::{Connection, params};
 
 use super::derive::{Index, R_LIVE, Ref};
 use super::schema::sql;
+use super::truth::Truth;
 use crate::sync2::id::Key;
 use crate::sync2::op::EntKind;
 
@@ -78,6 +81,22 @@ fn trigger_sql(on: bool) -> String {
 /// 装上 / 摘掉标脏的触发器（建库时装；[Index::rebuild_all] 期间摘掉）。
 pub(super) fn set_triggers(conn: &Connection, on: bool) -> Result<(), String> {
     conn.execute_batch(&trigger_sql(on)).map_err(sql)
+}
+
+/// 触发器停着时（[Truth::quiet]）整批写下的行该标脏的 (ekind, ent)：与 [TRIGGERS] 逐行记下的是同一批行，去了重。
+pub(super) fn mark_dirty(
+    t: &Truth<'_>,
+    col: i64,
+    dirty: &BTreeSet<(i64, &Ref)>,
+) -> Result<(), String> {
+    let mut st = t
+        .conn()
+        .prepare_cached("INSERT OR IGNORE INTO dg_dirty (col, ekind, ent) VALUES (?1, ?2, ?3)")
+        .map_err(sql)?;
+    for (ekind, ent) in dirty {
+        st.execute(params![col, ekind, ent]).map_err(sql)?;
+    }
+    Ok(())
 }
 
 fn ref_bytes(r: &Ref) -> Vec<u8> {

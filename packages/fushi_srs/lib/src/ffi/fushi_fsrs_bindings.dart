@@ -16,32 +16,56 @@ typedef _CallC = ffi.Pointer<ffi.Char> Function(ffi.Pointer<ffi.Char>);
 typedef _FitC =
     ffi.Pointer<ffi.Char> Function(
       ffi.Pointer<ffi.Char>,
-      ffi.Pointer<ffi.Uint8>,
-      ffi.Pointer<ffi.Float>,
-      ffi.Size,
-      ffi.Pointer<ffi.Uint32>,
-      ffi.Pointer<ffi.Int64>,
-      ffi.Size,
-      ffi.Pointer<ffi.Uint32>,
-      ffi.Pointer<ffi.Uint32>,
-      ffi.Size,
+      ffi.Pointer<ffi.Void>,
       ffi.Pointer<ffi.Int32>,
       ffi.Pointer<ffi.Int64>,
     );
 typedef _FitDart =
     ffi.Pointer<ffi.Char> Function(
       ffi.Pointer<ffi.Char>,
-      ffi.Pointer<ffi.Uint8>,
-      ffi.Pointer<ffi.Float>,
-      int,
-      ffi.Pointer<ffi.Uint32>,
-      ffi.Pointer<ffi.Int64>,
-      int,
-      ffi.Pointer<ffi.Uint32>,
-      ffi.Pointer<ffi.Uint32>,
-      int,
+      ffi.Pointer<ffi.Void>,
       ffi.Pointer<ffi.Int32>,
       ffi.Pointer<ffi.Int64>,
+    );
+typedef _TrainingSetNewC =
+    ffi.Pointer<ffi.Void> Function(
+      ffi.Pointer<ffi.Uint8>,
+      ffi.Pointer<ffi.Float>,
+      ffi.Size,
+      ffi.Pointer<ffi.Uint32>,
+      ffi.Pointer<ffi.Int64>,
+      ffi.Size,
+      ffi.Pointer<ffi.Uint32>,
+      ffi.Pointer<ffi.Uint32>,
+      ffi.Size,
+      ffi.Pointer<ffi.Pointer<ffi.Char>>,
+    );
+typedef _TrainingSetNewDart =
+    ffi.Pointer<ffi.Void> Function(
+      ffi.Pointer<ffi.Uint8> ratings,
+      ffi.Pointer<ffi.Float> deltaDays,
+      int reviewCount,
+      ffi.Pointer<ffi.Uint32> cardOffsets,
+      ffi.Pointer<ffi.Int64> cardIds,
+      int cardCount,
+      ffi.Pointer<ffi.Uint32> itemCards,
+      ffi.Pointer<ffi.Uint32> itemLengths,
+      int itemCount,
+      ffi.Pointer<ffi.Pointer<ffi.Char>> errorOut,
+    );
+typedef _TrainingSetFreeC = ffi.Void Function(ffi.Pointer<ffi.Void>);
+typedef _TrainingSetFreeDart = void Function(ffi.Pointer<ffi.Void>);
+typedef _TrainingSetViewC =
+    ffi.Void Function(
+      ffi.Pointer<ffi.Void>,
+      ffi.Pointer<ffi.Size>,
+      ffi.Pointer<ffi.Size>,
+    );
+typedef _TrainingSetViewDart =
+    void Function(
+      ffi.Pointer<ffi.Void>,
+      ffi.Pointer<ffi.Size>,
+      ffi.Pointer<ffi.Size>,
     );
 typedef _BatchC =
     ffi.Pointer<ffi.Char> Function(
@@ -253,15 +277,7 @@ typedef _MaterializeDart =
 typedef _PredictTssC =
     ffi.Pointer<ffi.Char> Function(
       ffi.Pointer<ffi.Char>,
-      ffi.Pointer<ffi.Uint8>,
-      ffi.Pointer<ffi.Float>,
-      ffi.Size,
-      ffi.Pointer<ffi.Uint32>,
-      ffi.Pointer<ffi.Int64>,
-      ffi.Size,
-      ffi.Pointer<ffi.Uint32>,
-      ffi.Pointer<ffi.Uint32>,
-      ffi.Size,
+      ffi.Pointer<ffi.Void>,
       ffi.Pointer<ffi.Float>,
       ffi.Pointer<ffi.Int32>,
       ffi.Pointer<ffi.Int64>,
@@ -269,15 +285,7 @@ typedef _PredictTssC =
 typedef _PredictTssDart =
     ffi.Pointer<ffi.Char> Function(
       ffi.Pointer<ffi.Char>,
-      ffi.Pointer<ffi.Uint8>,
-      ffi.Pointer<ffi.Float>,
-      int,
-      ffi.Pointer<ffi.Uint32>,
-      ffi.Pointer<ffi.Int64>,
-      int,
-      ffi.Pointer<ffi.Uint32>,
-      ffi.Pointer<ffi.Uint32>,
-      int,
+      ffi.Pointer<ffi.Void>,
       ffi.Pointer<ffi.Float>,
       ffi.Pointer<ffi.Int32>,
       ffi.Pointer<ffi.Int64>,
@@ -336,6 +344,21 @@ class FushiFsrsBindings {
       ffsrs_fit = NativeFn(
         'ffsrs_fit',
         (String s) => lib.lookupFunction<_FitC, _FitDart>(s),
+      ),
+      ffsrs_training_set_new = NativeFn(
+        'ffsrs_training_set_new',
+        (String s) =>
+            lib.lookupFunction<_TrainingSetNewC, _TrainingSetNewDart>(s),
+      ),
+      ffsrs_training_set_free = NativeFn(
+        'ffsrs_training_set_free',
+        (String s) =>
+            lib.lookupFunction<_TrainingSetFreeC, _TrainingSetFreeDart>(s),
+      ),
+      ffsrs_training_set_view = NativeFn(
+        'ffsrs_training_set_view',
+        (String s) =>
+            lib.lookupFunction<_TrainingSetViewC, _TrainingSetViewDart>(s),
       ),
       ffsrs_retrievability_batch = NativeFn(
         'ffsrs_retrievability_batch',
@@ -423,27 +446,26 @@ class FushiFsrsBindings {
   final NativeFn<ffi.Pointer<ffi.Char> Function(ffi.Pointer<ffi.Char> request)>
   ffsrs_call;
 
-  /// 参数优化 / 评估，阻塞到结束。[request] 是 `{"op","algorithm","params"?}` JSON，训练集是打包形态
-  /// （每张卡一份完整历史 + 按时刻排序的 `(卡序号, 前缀长度)`，见 lib.rs 的 `TrainingSet`）；
-  /// [cardIds] 可为 nullptr。[cancel] 是 int32 取消标志，[progress] 是 int64[2] `[已处理, 总数]`，
+  /// 参数优化 / 评估，阻塞到结束。[request] 是 `{"op","algorithm","params"?}` JSON，[set] 是训练集句柄
+  /// （training_set.rs）。[cancel] 是 int32 取消标志，[progress] 是 int64[2] `[已处理, 总数]`，
   /// 两者都可为 nullptr，只对参数优化生效。
   final NativeFn<
     ffi.Pointer<ffi.Char> Function(
       ffi.Pointer<ffi.Char> request,
-      ffi.Pointer<ffi.Uint8> ratings,
-      ffi.Pointer<ffi.Float> deltaDays,
-      int reviewCount,
-      ffi.Pointer<ffi.Uint32> cardOffsets,
-      ffi.Pointer<ffi.Int64> cardIds,
-      int cardCount,
-      ffi.Pointer<ffi.Uint32> itemCards,
-      ffi.Pointer<ffi.Uint32> itemLengths,
-      int itemCount,
+      ffi.Pointer<ffi.Void> set,
       ffi.Pointer<ffi.Int32> cancel,
       ffi.Pointer<ffi.Int64> progress,
     )
   >
   ffsrs_fit;
+
+  /// 用现成的列建一份训练集（拷贝并校验；`cardIds` 可为 nullptr）。列不合法 = nullptr + 错误文本
+  /// （[ffsrs_free_string] 释放）；句柄由 [ffsrs_training_set_free] 释放。
+  final NativeFn<_TrainingSetNewDart> ffsrs_training_set_new;
+  final NativeFn<_TrainingSetFreeDart> ffsrs_training_set_free;
+
+  /// 借出条数（`counts[4]`）与各列指针（`columns[11]`，可为 nullptr），次序见 training_set.rs。
+  final NativeFn<_TrainingSetViewDart> ffsrs_training_set_view;
 
   /// 同一组参数下批量算可提取度：[model] 是 `{"algorithm","params"}` JSON，
   /// [s] / [d] / [elapsed] / [out] 长度均为 [n]，[sf] 可为 nullptr（取 [s]）。
@@ -461,20 +483,12 @@ class FushiFsrsBindings {
   >
   ffsrs_retrievability_batch;
 
-  /// 时间序列切分的留出预测（校准图）：训练集同 [ffsrs_fit]，[out] 长 itemCount（没预测的写 NaN）。
+  /// 时间序列切分的留出预测（校准图）：训练集同 [ffsrs_fit]，[out] 长 = 条目数（没预测的写 NaN）。
   /// 返回 `{"ok":{"folds","predicted"}}` / `{"error":"…"}`，由 [ffsrs_free_string] 释放。
   final NativeFn<
     ffi.Pointer<ffi.Char> Function(
       ffi.Pointer<ffi.Char> request,
-      ffi.Pointer<ffi.Uint8> ratings,
-      ffi.Pointer<ffi.Float> deltaDays,
-      int reviewCount,
-      ffi.Pointer<ffi.Uint32> cardOffsets,
-      ffi.Pointer<ffi.Int64> cardIds,
-      int cardCount,
-      ffi.Pointer<ffi.Uint32> itemCards,
-      ffi.Pointer<ffi.Uint32> itemLengths,
-      int itemCount,
+      ffi.Pointer<ffi.Void> set,
       ffi.Pointer<ffi.Float> out,
       ffi.Pointer<ffi.Int32> cancel,
       ffi.Pointer<ffi.Int64> progress,

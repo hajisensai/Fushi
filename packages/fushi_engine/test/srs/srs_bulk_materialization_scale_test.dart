@@ -307,22 +307,38 @@ void main() {
     expect(n, (kNotes + 1) ~/ 2);
   });
 
-  test('按词频重排的取卡、Anki 包导出、捐赠预览：按块读视图', () async {
+  test('按词频重排的取卡只读点名的字段；Anki 包导出、捐赠预览按块读视图', () async {
     final String deckName = (await s.deckTree()).fullName(s.defaultDeckId);
     late List<SrsNewCardEntry> entries;
     expect(
       await maxRead(
         () async => entries = await s.newCardsInDeck(
           deckName,
-          fieldsOf: (SrsNoteView n, SrsNoteTypeView t) => <String, String>{
-            'Expression': n.field(expression),
+          fieldsOf: (SrsNoteTypeView t) => <String, String?>{
+            'Expression': expression,
+            'Meaning': meaning,
+            'None': null,
           },
         ),
       ),
-      lessThanOrEqualTo(kSrsNoteViewsMax),
+      0,
     );
     expect(entries.map((SrsNewCardEntry e) => e.noteId).toSet(), ids.toSet());
     expect(entries.first.fields['Expression'], startsWith('語'));
+    // 与物化视图逐条同值；没写过的字段、没有对应字段的角色都是空串。
+    final Map<String, Map<String, String>> fieldsByNote =
+        <String, Map<String, String>>{
+          for (final SrsNewCardEntry e in entries) e.noteId: e.fields,
+        };
+    await s.forEachNoteViews(ids, (Map<String, SrsNoteView?> chunk) {
+      for (final MapEntry<String, SrsNoteView?> e in chunk.entries) {
+        expect(fieldsByNote[e.key], <String, String>{
+          'Expression': e.value!.field(expression),
+          'Meaning': e.value!.field(meaning),
+          'None': '',
+        });
+      }
+    });
 
     expect(
       await maxRead(

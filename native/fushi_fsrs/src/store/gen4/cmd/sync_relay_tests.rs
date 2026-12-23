@@ -567,7 +567,7 @@ fn ingest_like_dart(d: &Dev, mut pending: Vec<Vec<u8>>, budget: u64, now: i64) -
 }
 
 /// c 认位置、读 head，回各设备要拉的段（按 `plan` 的 fetch，设备 → 段的字节）。
-fn fetch_of(c: &Dev, loc: &Loc, now: i64) -> Vec<(String, Vec<Vec<u8>>)> {
+pub(super) fn fetch_of(c: &Dev, loc: &Loc, now: i64) -> Vec<(String, Vec<Vec<u8>>)> {
     let mut blobs = Vec::new();
     blobs.extend(loc.get("v4/meta.json").cloned());
     let locs: Vec<String> = loc

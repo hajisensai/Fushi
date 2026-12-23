@@ -270,7 +270,12 @@ struct EvBuild {
 pub(crate) struct PassMemo {
     pub(super) canon: HashMap<[u8; 16], [u8; 16]>,
     pub(super) aliases: HashMap<[u8; 16], Vec<Ref>>,
+    /// 整张表里 `canon != id` 的行都在上面两项里了（[Index::alias_memo]）：查不到的就是它自己、没有别的成员。
+    pub(super) whole: bool,
 }
+
+/// 要问的 ID 不少于这么多，才值得先看一眼整张别名表有没有几行改名（[Index::alias_memo]）。
+const ALIAS_WHOLE_MIN: usize = 256;
 
 impl EvBuild {
     fn new() -> Self {
@@ -672,12 +677,12 @@ impl Index<'_, '_> {
                 return Ok(false);
             }
         }
-        if self.log_observed(&Ref::Uuid(id))? {
+        let salts = self.t.salts(self.col)?;
+        if salts.is_empty() || self.log_observed(&Ref::Uuid(id))? {
             return Ok(true);
         }
         let text = Id(id).text();
-        let salts = self.salts()?;
-        for s in &salts {
+        for s in salts.iter() {
             if *s == text {
                 return Ok(false);
             }
@@ -733,11 +738,61 @@ impl Index<'_, '_> {
     }
 
     pub(super) fn salts(&self) -> Result<Vec<String>, String> {
-        Ok(self
-            .t
-            .binding(self.col)?
-            .map(|b| b.salts.into_iter().collect())
-            .unwrap_or_default())
+        Ok(self.t.salts(self.col)?.to_vec())
+    }
+
+    /// 笔记 [id]（身份记录的数据 [data]）是不是这个集合里全新的一条，而且用不着收尾就能断定：ID 是它 `guid` 的规范 ID，
+    /// 能归到它的 ID——每个盐下的值、它们与它自己在每个盐下的兜底值——在这个集合里连同它自己都没有过身份记录、修改、
+    /// 标签。是 = 这几个 ID（含它自己），否则 None（该收尾后再查）。
+    ///
+    /// 规范笔记 ID 是根规则直接验上的（`gen4_ids::alias` `root_notes`）：别的证据改变不了它的规范 ID，归得到它的又只有
+    /// 上面这些；更深一层的兜底要先有上面某一个出现过。所以在这几个 ID 有行之前，它的定义与标签就是「没有」，与这条命令
+    /// 前面还有多少写入没收尾无关。写命令「先写后读」用它省掉逐条笔记的收尾（`cmd/writes.rs` `apply_in`）。
+    pub(super) fn brand_new_note(&self, id: &Ref, data: &str) -> Result<Option<Vec<Ref>>, String> {
+        // 盐集合这一批还会变：能归到它的 ID 列不全。
+        if self.salts_dirty {
+            return Ok(None);
+        }
+        let Ref::Uuid(b) = id else {
+            return Ok(None);
+        };
+        let own = Id(*b);
+        let guid = serde_json::from_str::<Value>(data)
+            .ok()
+            .and_then(|d| d["guid"].as_str().map(str::to_owned));
+        let Some(guid) = guid.filter(|g| rules::note(rules::CANONICAL, g) == own) else {
+            return Ok(None);
+        };
+        let salts = self.t.salts(self.col)?;
+        let mut ids = vec![own];
+        ids.extend(salts.iter().map(|s| rules::note(Some(s.as_str()), &guid)));
+        for x in ids.clone() {
+            ids.extend(salts.iter().map(|s| rules::merge_fallback(s, &x.text())));
+        }
+        let refs: Vec<Ref> = ids.into_iter().map(|x| Ref::Uuid(x.0)).collect();
+        for r in &refs {
+            if self.entity_observed(NOTE, r)? {
+                return Ok(None);
+            }
+        }
+        Ok((!self.any_tag_ops(&refs)?).then_some(refs))
+    }
+
+    /// 这几个（原值）笔记 ID 里有没有哪个有过标签操作。
+    pub(super) fn any_tag_ops(&self, notes: &[Ref]) -> Result<bool, String> {
+        for n in notes {
+            let any: bool = self
+                .t
+                .conn()
+                .prepare_cached("SELECT EXISTS(SELECT 1 FROM tag_ix WHERE col = ?1 AND note = ?2)")
+                .map_err(sql)?
+                .query_row(params![self.col, n], |r| r.get(0))
+                .map_err(sql)?;
+            if any {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// [Index::entity_observed]，答「是」的记进 [Index::observed]：一批里同一个实体的修改（换笔记类型一条笔记二十几个
@@ -769,8 +824,8 @@ impl Index<'_, '_> {
             .map_err(sql)
     }
 
-    fn card_observed(&self, card: &Ref) -> Result<bool, String> {
-        if self.entity_observed(CARD, card)? {
+    fn card_observed(&mut self, card: &Ref) -> Result<bool, String> {
+        if self.run_seen.cards.contains(card) || self.entity_seen_before(CARD, card.clone())? {
             return Ok(true);
         }
         self.t
@@ -784,6 +839,9 @@ impl Index<'_, '_> {
     }
 
     fn log_observed(&self, id: &Ref) -> Result<bool, String> {
+        if self.run_seen.logs.contains(id) {
+            return Ok(true);
+        }
         self.t
             .conn()
             .prepare_cached(
@@ -1441,27 +1499,29 @@ impl Index<'_, '_> {
 
         // 6. 写这一批自己的行。
         let mut n = 0;
+        let mut del = conn
+            .prepare_cached("DELETE FROM alias_ix WHERE col = ?1 AND id = ?2")
+            .map_err(sql)?;
+        let mut put = conn
+            .prepare_cached("INSERT INTO alias_ix (col, id, canon, how) VALUES (?1, ?2, ?3, ?4)")
+            .map_err(sql)?;
         for x in &own {
             // 缓存层要重看变了规范 ID 的（与 [Index::alias_diff] 同一个记法）。
-            let before = self.stored_canon(x)?.unwrap_or(*x);
+            let stored = self.stored_canon(x)?;
+            let before = stored.unwrap_or(*x);
             let after = aliases.canonical(x);
             if before != after {
                 self.alias_moves.insert(Ref::Uuid(x.0));
                 self.alias_moves.insert(Ref::Uuid(before.0));
                 self.alias_moves.insert(Ref::Uuid(after.0));
             }
-            conn.prepare_cached("DELETE FROM alias_ix WHERE col = ?1 AND id = ?2")
-                .map_err(sql)?
-                .execute(params![col, x.0.as_slice()])
-                .map_err(sql)?;
+            if stored.is_some() {
+                del.execute(params![col, x.0.as_slice()]).map_err(sql)?;
+            }
             let canon = aliases.canonical(x);
             if let Some(code) = alias_row(x, &canon, aliases.how(x), &seen) {
-                conn.prepare_cached(
-                    "INSERT INTO alias_ix (col, id, canon, how) VALUES (?1, ?2, ?3, ?4)",
-                )
-                .map_err(sql)?
-                .execute(params![col, x.0.as_slice(), canon.0.as_slice(), code])
-                .map_err(sql)?;
+                put.execute(params![col, x.0.as_slice(), canon.0.as_slice(), code])
+                    .map_err(sql)?;
                 n += 1;
             }
         }
@@ -1546,8 +1606,12 @@ impl Index<'_, '_> {
             return Ok(r.clone());
         };
         if let Some(m) = &self.pass_memo {
-            if let Some(c) = m.borrow().canon.get(b) {
+            let m = m.borrow();
+            if let Some(c) = m.canon.get(b) {
                 return Ok(Ref::Uuid(*c));
+            }
+            if m.whole {
+                return Ok(r.clone());
             }
         }
         let canon: Option<[u8; 16]> = self
@@ -1562,6 +1626,38 @@ impl Index<'_, '_> {
             m.borrow_mut().canon.insert(*b, canon.unwrap_or(*b));
         }
         Ok(canon.map_or_else(|| r.clone(), Ref::Uuid))
+    }
+
+    /// 一趟里别名表不变时用的记忆（[Index::pass_memo]），这一趟要问大约 [asks] 个 ID：真改了名的行不多于这么多就一次
+    /// 读齐，之后一次都不查库（没有带盐存量的库里这种行本来就几乎没有）；多于这么多就照旧问到谁查谁。
+    pub(super) fn alias_memo(&self, asks: usize) -> Result<PassMemo, String> {
+        let mut m = PassMemo::default();
+        if asks < ALIAS_WHOLE_MIN {
+            return Ok(m);
+        }
+        let mut stmt = self
+            .t
+            .conn()
+            .prepare_cached(
+                "SELECT id, canon FROM alias_ix WHERE col = ?1 AND canon != id ORDER BY canon, id LIMIT ?2",
+            )
+            .map_err(sql)?;
+        let mut rows = stmt
+            .query(params![self.col, asks as i64 + 1])
+            .map_err(sql)?;
+        let mut n = 0;
+        while let Some(r) = rows.next().map_err(sql)? {
+            n += 1;
+            if n > asks {
+                return Ok(PassMemo::default());
+            }
+            let (id, canon): ([u8; 16], [u8; 16]) =
+                (r.get(0).map_err(sql)?, r.get(1).map_err(sql)?);
+            m.canon.insert(id, canon);
+            m.aliases.entry(canon).or_default().push(Ref::Uuid(id));
+        }
+        m.whole = true;
+        Ok(m)
     }
 
     /// [r] 所在的别名类：规范 ID 与出现过的、归到它的全部 ID，升序。
@@ -1580,8 +1676,12 @@ impl Index<'_, '_> {
             return Ok(Vec::new());
         };
         if let Some(m) = &self.pass_memo {
-            if let Some(a) = m.borrow().aliases.get(b) {
+            let m = m.borrow();
+            if let Some(a) = m.aliases.get(b) {
                 return Ok(a.clone());
+            }
+            if m.whole {
+                return Ok(Vec::new());
             }
         }
         let mut stmt = self

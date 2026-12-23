@@ -38,7 +38,7 @@
 use rusqlite::params;
 
 use super::*;
-use crate::store::gen4::derive::Index;
+use crate::store::gen4::derive::{Index, applied_op};
 
 /// [Truth::rotate_identity_report] 的结果。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -312,6 +312,7 @@ impl<'c> Truth<'c> {
         }
         let applied = self.applied(col)?;
         let mut moved: Vec<(OpId, OpId)> = Vec::with_capacity(moved_ops.len());
+        let mut reissued: Vec<Op4> = Vec::with_capacity(moved_ops.len());
         for (i, op) in moved_ops.iter().enumerate() {
             // 依赖：旧身份的分量隐含为 seq - 1，压到冻结点（之后的前驱已重签发成新身份更早的 seq，由新身份的隐含分量
             // 覆盖）；其它设备照旧，但不超过本机已应用的（与协议 3 的 `rotate` 同口径）。
@@ -334,13 +335,11 @@ impl<'c> Truth<'c> {
                 fmt: op.fmt,
                 payload: op.payload.clone(),
             };
-            self.append_native(col, &re)?;
-            let e = self
-                .entry(col, &re.id)?
-                .ok_or("gen4 store: re-issued op is not in the log")?;
-            idx.add(&e)?;
             moved.push((op.id, re.id));
+            reissued.push(re);
         }
+        self.append_native_run(col, &reissued)?;
+        idx.queue_run(&reissued, reissued.iter().map(applied_op).collect())?;
         // 4. 本机状态里按操作号记的行改键；丢掉的空洞上的行删除。
         for table in ["held", "checkpoints"] {
             for (from, to) in &moved {

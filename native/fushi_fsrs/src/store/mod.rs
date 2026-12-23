@@ -211,9 +211,15 @@ impl<'a> Conn<'a> {
     }
 }
 
-/// 大批量写入期间写连接的 WAL 自动 checkpoint 阈值（页，缺省页大小 4 KB 下约 64 MB）：远大于一个导入批次的写入量
-/// （同一批热页不每批并回一次），又把 WAL 限在 4 个 wal-index 哈希段以内（[SrsCore::bulk_begin]）。
-pub(crate) const BULK_WAL_AUTOCHECKPOINT_PAGES: i64 = 16384;
+/// 大批量写入期间写连接的 WAL 自动 checkpoint 阈值（页，缺省页大小 4 KB 下约 192 MB）：远大于一个导入批次的写入量
+/// （同一批热页不每批并回一次），又把 WAL 限在 12 个 wal-index 哈希段以内（[SrsCore::bulk_begin]）。
+///
+/// 一次并回要两次落盘、把攒下的热页拷回主库，全压在导入的写线程上。ID 是散的，每一批都把索引的大部分页改一遍：4000 条
+/// 笔记的包写 4.2 万帧（170 MB），而库只有 48 MB——阈值 64 MB 时中途要多并一次。
+pub(crate) const BULK_WAL_AUTOCHECKPOINT_PAGES: i64 = 49152;
+
+/// 批量写入过后 WAL 文件留在盘上的上限（`journal_size_limit`）：并回之后的第一笔写入从头用这个文件，那时超出的截掉。
+pub(crate) const BULK_WAL_KEEP_BYTES: i64 = 64 << 20;
 
 /// [SrsCore] `bulk`：批量写入的嵌套深度与最外层开始时写连接的 `wal_autocheckpoint`。
 #[cfg(test)]

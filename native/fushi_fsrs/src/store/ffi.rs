@@ -19,13 +19,15 @@ use std::collections::BTreeMap;
 use std::ffi::{CString, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::CLOSED;
+use super::gen4::cmd::training::TrainingScope;
 use super::gen4::dispatch as gen4_dispatch;
 use super::gen4::files::{OpenError, OpenMode};
 use super::gen4::kernel::G4Core;
+use crate::training_set::TrainingSet;
 
 pub const STORE_OK: i32 = 0;
 pub const STORE_ERROR: i32 = -1;
@@ -682,99 +684,69 @@ fn group_count(args: &[i64]) -> Result<usize, String> {
     usize::try_from(arg(args, 0)?).map_err(|_| "negative group count".to_string())
 }
 
-/// 只读训练集命令的公共壳（`ffsrs_store_optimizer_items` / `ffsrs_store_calibration_items`）：
-/// 解析 `args = [n_groups, alg, utcOffsetMin, rolloverHour, 卡数字 id × n_groups]` 与 lineage 页，
-/// 把 `body` 产出的训练集字节串打包返回。
-#[allow(clippy::too_many_arguments)]
-fn lineage_command(
-    core: *const SrsCoreHandle,
-    page: *const u8,
-    page_len: usize,
-    args: *const i64,
-    n_args: usize,
-    out: *mut *mut u8,
-    out_len: *mut usize,
-    error_out: *mut *mut c_char,
-    body: impl FnOnce(
-        &G4Core,
-        Option<&str>,
-        Vec<Vec<String>>,
-        &[i64],
-        crate::projection::Alg,
-        crate::projection::Day,
-    ) -> Result<Vec<u8>, String>,
-) -> i32 {
-    command(
-        core,
-        page,
-        page_len,
-        args,
-        n_args,
-        out,
-        out_len,
-        error_out,
-        |c, page, args| {
-            let n = group_count(args)?;
-            let (lineages, profile) = lineage_page(page, n)?;
-            let alg = crate::projection::Alg::from_code(arg(args, 1)?)?;
-            let ids = args.get(4..4 + n).ok_or("missing card ids")?;
-            body(c, profile.as_deref(), lineages, ids, alg, day_of(args, 2)?)
-        },
-    )
+/// [ffsrs_store_training_set] 的请求。
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TrainingRequest {
+    profile: String,
+    decks: Option<Vec<String>>,
+    cards: Option<Vec<String>>,
+    algorithm: String,
+    utc_offset_min: i64,
+    rollover_hour: i64,
+    #[serde(default)]
+    samples: bool,
 }
 
-/// 优化器训练集（`SrsCore::optimizer_items`）。`args = [n_groups, alg, utcOffsetMin, rolloverHour, 卡数字 id × n_groups]`。
+/// 从库里选出一份 FSRS 训练集，留在内核里、给出句柄（training_set.rs；用完 `ffsrs_training_set_free`）。只在选取期间占着
+/// 库的一条读连接，句柄与库无关。
+///
+/// `request`（UTF-8 JSON）：`{"profile", "decks":[牌组 id] | "cards":[卡 id], "algorithm", "utcOffsetMin", "rolloverHour",
+/// "samples"?}`。`decks` = 这些牌组里的可见卡（子牌组由调用方展开）；`samples` = 连校准图的条目列一起给。没有合格的卡也给
+/// 句柄（0 条）。
+///
+/// `cancel`：调用方持有的 int32（可空），任意线程写非 0 即在下一个批次边界停下，报 `cancelled`。
 #[no_mangle]
-pub extern "C" fn ffsrs_store_optimizer_items(
+pub extern "C" fn ffsrs_store_training_set(
     core: *const SrsCoreHandle,
-    page: *const u8,
-    page_len: usize,
-    args: *const i64,
-    n_args: usize,
-    out: *mut *mut u8,
-    out_len: *mut usize,
+    request: *const u8,
+    request_len: usize,
+    cancel: *const AtomicI32,
+    out: *mut *mut TrainingSet,
     error_out: *mut *mut c_char,
 ) -> i32 {
-    lineage_command(
-        core,
-        page,
-        page_len,
-        args,
-        n_args,
-        out,
-        out_len,
-        error_out,
-        |c, profile, lineages, ids, alg, day| {
-            gen4_dispatch::optimizer_items(c, profile, &lineages, ids, alg, &day)
-        },
-    )
-}
-
-/// 复习统计页校准图的训练集与条目元数据（`SrsCore::calibration_items`）。参数同 [ffsrs_store_optimizer_items]。
-#[no_mangle]
-pub extern "C" fn ffsrs_store_calibration_items(
-    core: *const SrsCoreHandle,
-    page: *const u8,
-    page_len: usize,
-    args: *const i64,
-    n_args: usize,
-    out: *mut *mut u8,
-    out_len: *mut usize,
-    error_out: *mut *mut c_char,
-) -> i32 {
-    lineage_command(
-        core,
-        page,
-        page_len,
-        args,
-        n_args,
-        out,
-        out_len,
-        error_out,
-        |c, profile, lineages, ids, alg, day| {
-            gen4_dispatch::calibration_items(c, profile, &lineages, ids, alg, &day)
-        },
-    )
+    run_core(core, error_out, |c| {
+        if out.is_null() {
+            return Err("null output".into());
+        }
+        let r: TrainingRequest = serde_json::from_str(utf8(request, request_len)?)
+            .map_err(|e| format!("bad training set request: {e}"))?;
+        let scope = match (r.decks, r.cards) {
+            (Some(d), None) => TrainingScope::Decks(d),
+            (None, Some(c)) => TrainingScope::Cards(c),
+            _ => return Err("training set request needs decks or cards".into()),
+        };
+        let alg = match crate::Algorithm::parse(&r.algorithm)? {
+            crate::Algorithm::Fsrs6 => crate::projection::Alg::Fsrs6,
+            crate::Algorithm::Fsrs7 => crate::projection::Alg::Fsrs7,
+        };
+        let day = crate::projection::Day {
+            utc_offset_min: r.utc_offset_min,
+            rollover_hour: r.rollover_hour,
+        };
+        let check = || {
+            if !cancel.is_null() && unsafe { &*cancel }.load(Ordering::SeqCst) != 0 {
+                return Err("cancelled".to_owned());
+            }
+            if c.is_cancelled() {
+                return Err(CLOSED.to_owned());
+            }
+            Ok(())
+        };
+        let set = gen4_dispatch::training_set(c, &r.profile, &scope, alg, &day, r.samples, &check)?;
+        unsafe { *out = Box::into_raw(Box::new(set)) };
+        Ok(())
+    })
 }
 
 /// RWKV 回放行。mode 0 = 逐卡（`SrsCore::rwkv_cards`）：`args = [n_groups, 0, utcOffsetMin, rolloverHour, 0,
@@ -1196,8 +1168,10 @@ mod tests {
                 Box::new(|e| ffsrs_store_stat_projection(h, null(), 0, 0, o, ol, e)),
             ),
             (
-                "optimizer_items",
-                Box::new(|e| ffsrs_store_optimizer_items(h, null(), 0, a, 4, o, ol, e)),
+                "training_set",
+                Box::new(|e| {
+                    ffsrs_store_training_set(h, req.as_ptr(), req.len(), null(), null_mut(), e)
+                }),
             ),
             (
                 "rwkv_rows",

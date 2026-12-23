@@ -614,7 +614,7 @@ mod tests {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/.cargo/config.toml");
         let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
         assert!(
-            text.contains("LIBSQLITE3_FLAGS = { value = \"-USQLITE_TEMP_STORE -DSQLITE_TEMP_STORE=1\", force = true }"),
+            text.contains("LIBSQLITE3_FLAGS = { value = \"-USQLITE_TEMP_STORE -DSQLITE_TEMP_STORE=1 -DSQLITE_STMTJRNL_SPILL=262144\", force = true }"),
             "{path} 缺 LIBSQLITE3_FLAGS 覆盖"
         );
     }
