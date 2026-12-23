@@ -16,7 +16,7 @@ void main() {
     final String function = source.substring(start, end);
 
     final int bottomInsetWrite = function.indexOf(
-      "window.__fushiReaderGeometry.chromeInsets(topPx, bottomPx, leftPx, rightPx);",
+      'window.__fushiReaderGeometry.chromeInsets(topPx, bottomPx, leftPx, rightPx);',
     );
     final int invalidate = function.indexOf('this.paginationMetrics = null;');
     final int inFlightReturn = function.indexOf('if (inFlight) return;');
@@ -64,7 +64,7 @@ void main() {
         final int end = source.indexOf('\n  },\n', start);
         final String function = source.substring(start, end);
         final int bottomInsetWrite = function.indexOf(
-          "window.__fushiReaderGeometry.chromeInsets(topPx, bottomPx, leftPx, rightPx);",
+          'window.__fushiReaderGeometry.chromeInsets(topPx, bottomPx, leftPx, rightPx);',
         );
         final int reset = function.indexOf('this._resetImageMaxVars();');
         final int inFlightReturn = function.indexOf(

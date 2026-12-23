@@ -276,7 +276,7 @@ void main() {
   });
 
   group('FushiSimpleDialog / FushiDialog', () {
-    for (final bool glass in <bool>[true, false])
+    for (final bool glass in <bool>[true, false]) {
       testWidgets('${glass ? 'glass' : 'Fushi'} SimpleDialog option is an iOS '
           'row and fires', (WidgetTester tester) async {
         int picked = 0;
@@ -303,6 +303,7 @@ void main() {
         await tester.pump();
         expect(picked, 1);
       });
+    }
 
     testWidgets('glass Dialog has no Material Dialog and reopens after Esc', (
       WidgetTester tester,

@@ -218,7 +218,7 @@ void main() {
           '<body>B</body></html>',
       'mixed case': '<HtMl STYLE=\'$css\'><BoDy>B</BoDy></HtMl>',
       '> in double quotes': '<html title="a>b" style="$css"><body>B</body>',
-      "> in single quotes": "<html title='<head>' style='$css'><body>B</body>",
+      '> in single quotes': "<html title='<head>' style='$css'><body>B</body>",
       'header element':
           '<html style="$css"><body><header>h</header>B</body></html>',
       'text before html': '\u{feff}\u{feff}<html style="$css"><body>B</body>',

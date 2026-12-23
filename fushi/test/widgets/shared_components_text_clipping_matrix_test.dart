@@ -489,7 +489,7 @@ void main() {
         );
 
         // 默认外观与 Apple 共用搜索胶囊，M3E 填充行只剩墨水屏（2026-12-24 拍板）。
-        for (final bool eink in <bool>[false, if (!apple) true])
+        for (final bool eink in <bool>[false, if (!apple) true]) {
           testWidgets('${apple ? 'Apple' : (eink ? 'M3E e-ink' : 'Fushi')} '
               'FushiCompactSearchRow at ${scale}x: grows cleanly', (
             WidgetTester tester,
@@ -538,6 +538,7 @@ void main() {
             expect(text.top, greaterThanOrEqualTo(rowRect.top));
             expect(text.bottom, lessThanOrEqualTo(rowRect.bottom));
           });
+        }
       }
     }
   });

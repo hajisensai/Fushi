@@ -255,7 +255,7 @@ void main() {
         initialCharOffset: -1,
         initialCharOffsetEnd: -1,
         initialFragment: null,
-        layout: const ReaderLayoutGeometry(
+        layout: ReaderLayoutGeometry(
           chromeTopInset: 0,
           chromeBottomInset: 0,
           pageWidth: 100,

@@ -864,7 +864,7 @@ void main() {
     test('落库半途失败：副本已经是新的，数据下一轮照样折进来', () async {
       await _reading(host, 'book-3', 60);
       await a.db.customStatement(
-        "CREATE TRIGGER boom BEFORE UPDATE ON reading_statistics "
+        'CREATE TRIGGER boom BEFORE UPDATE ON reading_statistics '
         "BEGIN SELECT RAISE(ABORT, 'boom'); END",
       );
       await expectLater(a.sync(backend), throwsA(anything));

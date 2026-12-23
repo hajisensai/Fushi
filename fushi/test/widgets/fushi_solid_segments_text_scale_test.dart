@@ -95,7 +95,9 @@ void main() {
         tester.getSize(find.byType(FushiAppleSegmentedControl)).height,
         greaterThan(one + 6),
       );
-      labels.forEach((String l) => _expectWhole(tester, l));
+      for (var l in labels) {
+        _expectWhole(tester, l);
+      }
     });
 
     testWidgets('$skin：两行也放不下（要拆词）时单行横向滚动，不省略', (WidgetTester tester) async {
@@ -103,7 +105,9 @@ void main() {
       await _pump(tester, apple: apple, scale: 2, width: 280, labels: labels);
       expect(tester.takeException(), isNull);
       expect(find.byType(Scrollable), findsWidgets);
-      labels.forEach((String l) => _expectWhole(tester, l));
+      for (var l in labels) {
+        _expectWhole(tester, l);
+      }
     });
 
     testWidgets('$skin 竖排：长标签折两行，每段一起长高', (WidgetTester tester) async {
@@ -117,7 +121,9 @@ void main() {
         direction: Axis.vertical,
       );
       expect(tester.takeException(), isNull);
-      labels.forEach((String l) => _expectWhole(tester, l));
+      for (var l in labels) {
+        _expectWhole(tester, l);
+      }
     });
   }
 }
