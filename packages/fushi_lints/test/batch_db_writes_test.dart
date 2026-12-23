@@ -96,17 +96,14 @@ Future<void> f(FushiDatabase db, List<int> collections) async {
   }
 }
 ''';
-        final String path = BatchDbWrites.ledger.allowances
-            .firstWhere((a) => a.kind == 'addAllToCollection' && a.count == 1)
-            .path
-            .substring('packages/fushi_engine/'.length);
+        final String path = _twoKindPath();
         // 这个文件在账上有两种单条写口，各用掉自己的名额。
         await t.assertNoDiagnosticsInFile(
           t.writePackageFile(path, '''
 $once
-Future<void> g(FushiDatabase db, List<int> tags) async {
-  for (final int tag in tags) {
-    await db.addTagToVideoBook('v', tag);
+Future<void> g(FushiDatabase db, List<String> names) async {
+  for (final String name in names) {
+    await db.createMediaCollection(name);
   }
 }
 '''),
@@ -117,10 +114,7 @@ Future<void> g(FushiDatabase db, List<int> tags) async {
         ]);
       },
       'allowance_unused_isStale': (BatchDbWritesInEngineTest t) async {
-        final String path = BatchDbWrites.ledger.allowances
-            .firstWhere((a) => a.kind == 'addAllToCollection' && a.count == 1)
-            .path
-            .substring('packages/fushi_engine/'.length);
+        final String path = _twoKindPath();
         await t.assertDiagnosticsInFile(
           t.writePackageFile(path, 'void f() {}\n'),
           <ExpectedDiagnostic>[t.staleAllowance(), t.staleAllowance()],
@@ -128,6 +122,23 @@ Future<void> g(FushiDatabase db, List<int> tags) async {
       },
     },
   );
+}
+
+/// 账上恰好登记了 addAllToCollection 与 createMediaCollection 各一处的文件（相对引擎包）。
+String _twoKindPath() {
+  final Map<String, Set<String>> single = <String, Set<String>>{};
+  for (final a in BatchDbWrites.ledger.allowances) {
+    if (a.count == 1) (single[a.path] ??= <String>{}).add(a.kind);
+  }
+  return single.entries
+      .firstWhere(
+        (e) => e.value.containsAll(const <String>{
+          'addAllToCollection',
+          'createMediaCollection',
+        }),
+      )
+      .key
+      .substring('packages/fushi_engine/'.length);
 }
 
 const String _fushiCore = '''
@@ -138,6 +149,7 @@ class FushiDatabase {
   Future<void> removeFromCollection(int id, String key) async {}
   Future<List<String>> setEpubBookCompleted(String key) async => <String>[];
   Future<void> addTagToVideoBook(String uid, int tagId) async {}
+  Future<int> createMediaCollection(String name) async => 0;
   Future<T> transaction<T>(Future<T> Function() action) => action();
 }
 ''';
