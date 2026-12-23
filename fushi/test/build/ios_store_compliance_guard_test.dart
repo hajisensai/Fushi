@@ -1144,15 +1144,23 @@ void main() {
       final String data = compactCode(
         read('lib/src/media/music/music_library_data.dart'),
       );
-      // 快照先过门取远程条目，再按隐私可见性筛掉隐藏的，remoteTracks 只从过了门的那份来。
+      // 快照先过门取远程条目（行读缓存里的原始行），再按隐私可见性筛掉隐藏的，remoteTracks
+      // 只从过了门的那份来。
       expect(
         data,
         contains(
-          'finalList<MusicRemoteEntry>remote=awaitmusicRemoteEntriesOf(awaitdb.listMusicRemoteLibraryTracks(),'
+          'finalList<MusicRemoteEntry>remote=awaitmusicRemoteEntriesOf(rows.remoteTracks,'
           'online:remoteAvailable??musicRemoteTracksAvailable,',
         ),
       );
-      expect(data, contains('remoteTracks:remote.where('));
+      expect(
+        data,
+        contains(
+          'remoteTracks:<MusicRemoteEntry>[for(finalMusicRemoteEntryrinremote)',
+        ),
+      );
+      // 读缓存里没过门的原始行只许在上面那一处用，不直接拿去列。
+      expect('rows.remoteTracks'.allMatches(data), hasLength(1));
       expect(
         data,
         contains(

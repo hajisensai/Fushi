@@ -692,11 +692,10 @@ class MusicHost extends ChangeNotifier
 
   /// 曲库页的行不为测响度重建，手上的可能是测完之前的：入队时从行读缓存补。
   MusicPlayItem _withLatestLoudness(MusicPlayItem item) {
-    final MusicTrackRow? row = _context.isDatabaseReady
-        ? MusicLibraryProjection.of(
-            _context.database,
-          ).latest?.trackByUid[item.trackUid]
-        : null;
+    final FushiDatabase? db = _activeMusicDb;
+    final MusicTrackRow? row = db == null
+        ? null
+        : MusicLibraryProjection.of(db).latest?.trackByUid[item.trackUid];
     return row == null ? item : item.withLibraryLoudness(row);
   }
 
