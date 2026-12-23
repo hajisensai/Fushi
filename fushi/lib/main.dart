@@ -3301,6 +3301,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     if (appModel.isInitialised ||
         appModel.initError != null ||
         appModel.dataRootUnavailable != null ||
+        appModel.dataRootRecoveryActive ||
         _loadingTimedOut ||
         crashPrompt != null) {
       // Release the held first frame after the home page or error UI is built.
@@ -3311,6 +3312,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     if (appModel.isInitialised ||
         appModel.initError != null ||
         appModel.dataRootMigrationActive ||
+        appModel.dataRootRecoveryActive ||
         appModel.backupImportActive) {
       _cancelLoadingWatchdog();
     }
@@ -3710,6 +3712,23 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
             failureHint: appModel.dataRootMigrationFailureHint,
             notice: appModel.dataRootMigrationNotice,
             onRestart: () => dataRootMigrationRestart(appModel),
+          ),
+        ),
+      );
+    }
+    // 启动时恢复上次中断的搬移：同一块遮罩换标题与说明。文件多时要跑很久，这里没有超时、
+    // 也不给「重试」（重试只会等同一次恢复）。
+    if (appModel.dataRootRecoveryActive) {
+      final brightness =
+          WidgetsBinding.instance.platformDispatcher.platformBrightness;
+      final ThemeData fallbackTheme = buildFushiFallbackTheme(brightness);
+      return TranslationProvider(
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: fallbackTheme,
+          home: DataRootMigrationView(
+            recovering: true,
+            background: _savedSplashColor,
           ),
         ),
       );

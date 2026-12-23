@@ -23,6 +23,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 class DataRootMigrationView extends StatelessWidget {
   const DataRootMigrationView({
     super.key,
+    this.recovering = false,
     this.progress,
     this.background,
     this.failure,
@@ -30,6 +31,9 @@ class DataRootMigrationView extends StatelessWidget {
     this.notice,
     this.onRestart,
   });
+
+  /// 启动时正在恢复上次中断的搬移（BUG-6371）：同一块遮罩，标题与说明换成恢复的。
+  final bool recovering;
 
   /// 跨盘复制进度 (已复制文件数, 总文件数)；同盘 rename 瞬时完成不产生进度 → null →
   /// 显示不确定进度条。
@@ -107,7 +111,9 @@ class DataRootMigrationView extends StatelessWidget {
                   FushiStaggeredEntrance(
                     index: 1,
                     child: Text(
-                      t.data_storage_migrate_overlay_title,
+                      recovering
+                          ? t.data_storage_recovery_title
+                          : t.data_storage_migrate_overlay_title,
                       style: type.headlineSmallEmphasized.copyWith(
                         color: cs.onSurface,
                       ),
@@ -155,7 +161,9 @@ class DataRootMigrationView extends StatelessWidget {
                     index: 3,
                     child: FushiInlineNotice(
                       severity: FushiNoticeSeverity.warning,
-                      message: t.data_storage_migrate_overlay_warning,
+                      message: recovering
+                          ? t.data_storage_recovery_warning
+                          : t.data_storage_migrate_overlay_warning,
                     ),
                   ),
                 ],

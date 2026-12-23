@@ -1599,6 +1599,7 @@ class AppModel
 
   /// [initialiseForSrsWriteHost] 的装载步骤；失败由 [_runInitialisation] 交给初始化总出口。
   Future<void> _initialiseSrsWriteHostSteps() async {
+    await _refuseWhileDataRootMoveUnfinished();
     await _prepareRuntimeDirectories();
     await _openDatabaseSession(
       FushiDatabase.open(
@@ -2682,6 +2683,10 @@ class AppModel
   /// loading 分支**之前**改显一个带「正在迁移数据，请勿关闭」文案 + 进度条的迁移遮罩。
   bool _dataRootMigrationActive = false;
   bool get dataRootMigrationActive => _dataRootMigrationActive;
+
+  /// 启动时正在恢复上次中断的数据搬移（BUG-6371）：根组件显示「正在恢复」，不走加载看门狗。
+  bool _dataRootRecoveryActive = false;
+  bool get dataRootRecoveryActive => _dataRootRecoveryActive;
 
   /// 迁移进度（跨盘复制时 (已复制文件数, 总文件数)）。同盘 rename 瞬时完成不产生进度，
   /// 此时保持 null → UI 显示不确定进度条。
@@ -4040,6 +4045,74 @@ class AppModel
     ),
   );
 
+  /// BUG-6371：搬到一半被打断的数据根账本所在的文件；没有要恢复的搬移时为 null。
+  Future<File?> _pendingDataRootMoveJournal() async {
+    final Directory platformSupport =
+        await AppPaths.platformSupportRootDirectory();
+    final File journalFile = File(
+      AppStorageArea.dataRootMoveJournal.pathUnder(platformSupport.path),
+    );
+    return await journalFile.exists() ? journalFile : null;
+  }
+
+  /// 恢复上次中断的数据根搬移（BUG-6371），只由主进程做，且必须先于
+  /// [_prepareRuntimeDirectories]：安装向导的引导文件与数据根解析都要看旧根里有没有库，
+  /// 库还滞留在新位置时会把旧用户认成全新安装。
+  ///
+  /// **不**套 [_guardInitIo]：要搬回 / 清理的文件可能很多，超时抛掉的只是等待，恢复本身
+  /// 停不下来，错误屏的「重试」会和它同时动同一批文件。进行中由 [dataRootRecoveryActive]
+  /// 让根组件显示「正在恢复」。恢复不了时抛 [DataRootMigrationRecoveryException]，进失败页
+  /// 写明数据在哪，绝不往下走去新建空库。
+  Future<void> _recoverInterruptedDataRootMove() async {
+    final File? journalFile = await _guardInitIo(
+      'locate-data-root-move-journal',
+      _pendingDataRootMoveJournal(),
+    );
+    if (journalFile == null) return;
+    ErrorLogService.instance.markInitStep('recover-data-root-move（恢复中断的数据搬移）');
+    _dataRootMigrationTask.begin();
+    _dataRootRecoveryActive = true;
+    notifyListeners();
+    final DataRootMoveRecoveryReport? recovery;
+    try {
+      recovery = await DataRootMigrator.recoverFromJournal(
+        journalFile: journalFile,
+        isTargetCommitted: (DataRootMoveTargetSnapshot target) =>
+            AppPaths.isDataRootMoveTargetCommitted(
+              dataRootPrefValue: target.dataRootPrefValue,
+              androidDocumentsLocation: target.androidDocumentsLocation,
+              isDefaultLocation: target.isDefaultLocation,
+            ),
+      );
+    } finally {
+      _dataRootMigrationTask.end();
+      _dataRootRecoveryActive = false;
+      notifyListeners();
+    }
+    if (recovery == null) return;
+    ErrorLogService.instance.logDataLocation(
+      'DataRootMigration.recovered',
+      'outcome=${recovery.outcome.name} '
+          'oldDocs=${recovery.oldDocumentsRoot} '
+          'newDocs=${recovery.newDocumentsRoot} '
+          'oldSupport=${recovery.oldSupportRoot} '
+          'newSupport=${recovery.newSupportRoot} '
+          'leftovers=${recovery.leftoverPaths.length}',
+    );
+  }
+
+  /// 辅助进程 / 引擎（`:popup`、无界面复习写入宿主）在有未恢复的搬移时拒绝初始化：它们和
+  /// 主界面不在同一个 isolate，自己去恢复会与主界面的恢复同时动文件；不恢复就往下走，则会
+  /// 按旧根新建空库，还会挡住之后的恢复。
+  Future<void> _refuseWhileDataRootMoveUnfinished() async {
+    final File? journalFile = await _pendingDataRootMoveJournal();
+    if (journalFile == null) return;
+    throw DataRootMigrationRecoveryException(
+      t.data_storage_recovery_open_main_app,
+      journalPath: journalFile.path,
+    );
+  }
+
   /// Prepare application data and state to be ready of use upon starting up
   /// the application. [AppModel] is initialised in the main function before
   /// [runApp] is executed.
@@ -4047,36 +4120,6 @@ class AppModel
     // Windows 安装向导里选的「数据存储位置」经一次性引导文件送达，必须在 resolve
     // 读 data_root pref 之前消费（全新安装才生效，见该函数契约）。
     await consumeInstallerDataRootBootstrap();
-    // BUG-6371：在解析数据根和打开数据库之前，先恢复上次中断的数据根搬移账本。
-    // 恢复不了会抛 DataRootMigrationRecoveryException，直接进入失败页展示数据位置，绝不新建空库。
-    if (!popupDictionary.isDictionaryPopupProcess) {
-      final Directory platformSupport =
-          await AppPaths.platformSupportRootDirectory();
-      final File journalFile = File(
-        AppStorageArea.dataRootMoveJournal.pathUnder(platformSupport.path),
-      );
-      final DataRootMoveRecoveryReport? recovery =
-          await DataRootMigrator.recoverFromJournal(
-            journalFile: journalFile,
-            isTargetCommitted: (DataRootMoveTargetSnapshot target) =>
-                AppPaths.isDataRootMoveTargetCommitted(
-                  dataRootPrefValue: target.dataRootPrefValue,
-                  androidDocumentsLocation: target.androidDocumentsLocation,
-                  isDefaultLocation: target.isDefaultLocation,
-                ),
-          );
-      if (recovery != null) {
-        ErrorLogService.instance.logDataLocation(
-          'DataRootMigration.recovered',
-          'outcome=${recovery.outcome.name} '
-              'oldDocs=${recovery.oldDocumentsRoot} '
-              'newDocs=${recovery.newDocumentsRoot} '
-              'oldSupport=${recovery.oldSupportRoot} '
-              'newSupport=${recovery.newSupportRoot} '
-              'leftovers=${recovery.leftoverPaths.length}',
-        );
-      }
-    }
     // TODO-935 E0：三个数据根经唯一入口 [AppPaths] 解析（内部已honor测试分支
     // [fushiTestDirectory]，故行为与旧的 test/production 双分支逐字节等价）。
     _appPaths = await AppPaths.resolve();
@@ -4176,6 +4219,8 @@ class AppModel
     );
 
     StartupTimeline.mark('package+device-info');
+    await _recoverInterruptedDataRootMove();
+    StartupTimeline.mark('data-root-move-recovered');
     debugPrint('[Fushi] init: directories (early, needed for DB)');
     // TODO-1260：这一步内部解析数据根（含对自定义数据根盘的 stat）。盘掉线时最易 hang，
     // 故写启动面包屑 + 叠超时（超时→错误屏 Retry，不再无限加载）。
@@ -5179,6 +5224,7 @@ class AppModel
     _mediaTrackingAppVersion = _packageInfo.version;
 
     debugPrint('[Fushi-popup] init: directories');
+    await _refuseWhileDataRootMoveUnfinished();
     await _prepareRuntimeDirectories();
 
     debugPrint('[Fushi-popup] init: Drift database');

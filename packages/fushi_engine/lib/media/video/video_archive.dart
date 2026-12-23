@@ -23,7 +23,14 @@
 ///
 /// 从读库到真正删，中间要等播放器放句柄、下载后端标 skip，期间后台可能刚好又绑了一条 MV、
 /// 导入了同一张盘。等完之后重新读一遍引用（[_resolveArchive]），只删两次都判定可删的文件；
-/// 宁可不删。
+/// 宁可不删。没变过、又与要删的无关的路径不重新问盘（[RealPathResolver.recheck]）。
+///
+/// ## 同一个文件的两条路径
+///
+/// 映射盘、网络共享、符号链接能让同一个文件以两条路径入库，所以引用比的是文本路径与真实
+/// 位置两样（BUG-6384）。在库引用的真实位置此刻解析不了（`Z:` 断开、而 `\\nas\share` 还通）
+/// 时说不清它是不是要删的那份：末级名与要删的相同就按「还在用」处理（盘比根目录名与类型，
+/// [mediaFileNameKey] / [discUnitNameKey]）；名字对不上的不挡，库里有失效引用不影响归档别的。
 ///
 /// ## 原盘
 ///
@@ -56,6 +63,7 @@ import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart';
 import 'package:fushi_engine/media/video/video_music_uses.dart';
 import 'package:fushi_engine/media/video/video_originals.dart';
+import 'package:fushi_engine/storage/real_path_resolver.dart';
 
 /// 一条没归档，因为它的原件（或所在的盘）还被别的东西用着。
 class VideoArchiveUse {
@@ -160,8 +168,10 @@ Future<VideoArchivePlan> planVideoArchive({
   required FushiDatabase database,
   required Iterable<String> bookUids,
 }) async {
+  final RealPathResolver resolver = RealPathResolver();
   final _LibraryView library = _LibraryView(
     await VideoLibraryProjection.of(database).rows(),
+    resolver,
   );
   await library.resolveRealDiscKeys();
   final Set<String> uids = bookUids.toSet();
@@ -195,7 +205,7 @@ Future<VideoArchivePlan> planVideoArchive({
   final Map<String, VideoArchiveUse> inUse = _withholdInUse(
     targets,
     library,
-    await MusicLibraryVideoUses.load(database),
+    await MusicLibraryVideoUses.load(database, resolver),
   );
   return VideoArchivePlan(
     bookUids: uids.toList(growable: false),
@@ -216,74 +226,103 @@ Future<VideoArchivePlan> planVideoArchive({
   );
 }
 
-/// 一次读出来的视频库全部行，各行的原件与真实物理盘键只算一次（BUG-6384）。
+/// 一次读出来的视频库全部行，各行的原件与真实物理位置只算一次（BUG-6384）。
 class _LibraryView {
-  _LibraryView(this.rows);
+  _LibraryView(this.rows, this.resolver);
 
   final List<VideoBookRow> rows;
+  final RealPathResolver resolver;
   final Expando<VideoOriginals> _originals = Expando<VideoOriginals>();
-  final Map<String, ResolvedPathIdentity> _discRealIdentities =
-      <String, ResolvedPathIdentity>{};
-  final Map<String, ResolvedPathIdentity> _fileRealIdentities =
-      <String, ResolvedPathIdentity>{};
 
   VideoOriginals originalsOf(VideoBookRow row) =>
       _originals[row] ??= VideoOriginals.of(row);
 
-  Future<void> resolveRealDiscKeys() async {
-    final Map<String, DiscUnit> uniqueDiscs = <String, DiscUnit>{};
-    for (final VideoBookRow row in rows) {
-      if (row.archivedAt != null) continue;
-      final VideoOriginals originals = originalsOf(row);
-      uniqueDiscs.addAll(originals.titleDiscs);
-      uniqueDiscs.addAll(originals.streamDiscs);
-    }
-    for (final MapEntry<String, DiscUnit> entry in uniqueDiscs.entries) {
-      _discRealIdentities[entry.key] = await resolveDiscUnitRealKey(
-        entry.value,
-      );
-    }
-  }
+  /// 解析没归档的各行用着的全部盘。
+  Future<void> resolveRealDiscKeys() => resolver.resolveAll(<String>[
+    for (final VideoBookRow row in rows)
+      if (row.archivedAt == null)
+        for (final DiscUnit disc in _discsOf(row)) disc.rootPath,
+  ]);
 
-  Future<void> resolveRealFileKeys(Iterable<VideoBookRow> targetRows) async {
-    for (final VideoBookRow row in targetRows) {
-      for (final String path in originalsOf(row).files) {
-        final String key = platformPathKey(path);
-        if (_fileRealIdentities.containsKey(key)) continue;
-        _fileRealIdentities[key] = await resolveRealPathIdentity(path);
-      }
-    }
-  }
+  Future<void> resolveRealFileKeys(Iterable<VideoBookRow> targetRows) =>
+      resolver.resolveAll(<String>[
+        for (final VideoBookRow row in targetRows) ...originalsOf(row).files,
+      ]);
 
-  ResolvedPathIdentity? realDiscIdentity(String textKey) =>
-      _discRealIdentities[textKey];
-
-  ResolvedPathIdentity? realFileIdentity(String textKey) =>
-      _fileRealIdentities[textKey];
+  /// 盘的真实位置解析不了。
+  bool discUnresolvable(DiscUnit disc) =>
+      resolver.identityOf(disc.rootPath)?.kind == PathIdentityKind.unresolvable;
 
   /// 标题盘的匹配键：文本键 ∪ 已解析出的真实物理路径键。
-  Set<String> titleDiscMatchKeysOf(VideoBookRow row) => <String>{
-    for (final String textKey in originalsOf(row).titleDiscs.keys) ...<String>[
-      textKey,
-      if (_discRealIdentities[textKey]?.key case final String realKey) realKey,
-    ],
-  };
+  Set<String> titleDiscMatchKeysOf(VideoBookRow row) =>
+      _discKeys(originalsOf(row).titleDiscs.values);
 
   /// 行引用到的全部盘（含旧码流行）的匹配键：文本键 ∪ 已解析出的真实物理路径键。
-  Set<String> discMatchKeysOf(VideoBookRow row) => <String>{
-    for (final String textKey in originalsOf(row).discKeys) ...<String>[
-      textKey,
-      if (_discRealIdentities[textKey]?.key case final String realKey) realKey,
+  Set<String> discMatchKeysOf(VideoBookRow row) => _discKeys(_discsOf(row));
+
+  /// 这一行用着、但真实位置解析不了的盘的名字键（[titlesOnly] 时只看标题盘）。
+  Set<String> unresolvableDiscNamesOf(
+    VideoBookRow row, {
+    bool titlesOnly = false,
+  }) => <String>{
+    for (final DiscUnit disc
+        in titlesOnly ? originalsOf(row).titleDiscs.values : _discsOf(row))
+      if (discUnresolvable(disc)) discUnitNameKey(disc),
+  };
+
+  /// 要归档的 [row] 的全部比较键；它的文件与盘须已解析过。
+  VideoOriginalKeys keysOf(VideoBookRow row) {
+    final VideoOriginals originals = originalsOf(row);
+    return (
+      files: <String>{
+        for (final String path in originals.files) ...<String>[
+          platformPathKey(path),
+          if (resolver.identityOf(path)?.key case final String real) real,
+        ],
+      },
+      fileNames: <String>{
+        for (final String path in originals.files) ...fileNameKeys(path),
+      },
+      titleDiscs: titleDiscMatchKeysOf(row),
+      titleDiscNames: _discNames(originals.titleDiscs.values),
+      discs: discMatchKeysOf(row),
+      discNames: _discNames(_discsOf(row)),
+    );
+  }
+
+  /// [path] 的名字键：路径上写的名字，和（末级是链接时）真实文件的名字。
+  Set<String> fileNameKeys(String path) => <String>{
+    mediaFileNameKey(path),
+    if (resolver.identityOf(path)?.key case final String real)
+      mediaFileNameKey(real),
+  };
+
+  /// [disc] 的名字键，口径同 [fileNameKeys]。
+  Set<String> discNameKeys(DiscUnit disc) => _discNames(<DiscUnit>[disc]);
+
+  Iterable<DiscUnit> _discsOf(VideoBookRow row) => <DiscUnit>[
+    ...originalsOf(row).titleDiscs.values,
+    ...originalsOf(row).streamDiscs.values,
+  ];
+
+  Set<String> _discKeys(Iterable<DiscUnit> discs) => <String>{
+    for (final DiscUnit disc in discs) ...<String>[
+      discUnitKey(disc),
+      if (_realDisc(disc) case final DiscUnit real) discUnitKey(real),
     ],
   };
 
-  /// 普通文件的已解析真实物理路径键。
-  Set<String> realFileKeysOf(VideoBookRow row) => <String>{
-    for (final String path in originalsOf(row).files)
-      if (_fileRealIdentities[platformPathKey(path)]?.key
-          case final String realKey)
-        realKey,
+  Set<String> _discNames(Iterable<DiscUnit> discs) => <String>{
+    for (final DiscUnit disc in discs) ...<String>[
+      discUnitNameKey(disc),
+      if (_realDisc(disc) case final DiscUnit real) discUnitNameKey(real),
+    ],
   };
+
+  DiscUnit? _realDisc(DiscUnit disc) {
+    final String? real = resolver.identityOf(disc.rootPath)?.key;
+    return real == null ? null : (rootPath: real, isDvd: disc.isDvd);
+  }
 }
 
 /// 从 [targets] 里拿掉原件还被别人用着的行，返回它们各自被谁用着。拿掉的行自己又成了
@@ -301,27 +340,24 @@ Map<String, VideoArchiveUse> _withholdInUse(
       for (final VideoBookRow row in targets) row.bookUid,
     };
     final Map<String, List<String>> usedBy = <String, List<String>>{};
+    // 解析不了的盘按名字记（库文档「同一个文件的两条路径」）。
+    final Map<String, List<String>> usedByName = <String, List<String>>{};
     for (final VideoBookRow row in library.rows) {
       if (row.archivedAt != null || targetUids.contains(row.bookUid)) continue;
       for (final String discKey in library.discMatchKeysOf(row)) {
         (usedBy[discKey] ??= <String>[]).add(row.bookUid);
       }
+      for (final String name in library.unresolvableDiscNamesOf(row)) {
+        (usedByName[name] ??= <String>[]).add(row.bookUid);
+      }
     }
     targets.removeWhere((VideoBookRow row) {
-      final VideoOriginals originals = library.originalsOf(row);
-      final Set<String> titleDiscKeys = library.titleDiscMatchKeysOf(row);
+      final VideoOriginalKeys keys = library.keysOf(row);
       final Set<String> others = <String>{
-        for (final String discKey in titleDiscKeys) ...?usedBy[discKey],
+        for (final String discKey in keys.titleDiscs) ...?usedBy[discKey],
+        for (final String name in keys.titleDiscNames) ...?usedByName[name],
       };
-      final int tracks = music
-          .tracksUsing(
-            row.bookUid,
-            originals,
-            titleDiscKeys: titleDiscKeys,
-            discKeys: library.discMatchKeysOf(row),
-            fileKeys: library.realFileKeysOf(row),
-          )
-          .length;
+      final int tracks = music.tracksUsing(row.bookUid, keys: keys).length;
       if (others.isEmpty && tracks == 0) return false;
       withheld[row.bookUid] = VideoArchiveUse(
         otherEntries: others.toList(growable: false),
@@ -336,6 +372,7 @@ Map<String, VideoArchiveUse> _withholdInUse(
 /// 按此刻的库与盘算出来的一次归档：哪些行可以删、删哪些文件。
 class _ArchiveWork {
   const _ArchiveWork({
+    required this.resolver,
     this.targets = const <VideoBookRow>[],
     this.already = const <String>[],
     this.notArchivable = const <String>[],
@@ -345,6 +382,9 @@ class _ArchiveWork {
     this.stillReferenced = const <String>{},
     this.unresolvableUids = const <String>{},
   });
+
+  /// 这一次用过的真实位置，给删之前那次复核沿用。
+  final RealPathResolver resolver;
 
   final List<VideoBookRow> targets;
   final List<String> already;
@@ -367,11 +407,12 @@ class _ArchiveWork {
 Future<_ArchiveWork> _resolveArchive(
   FushiDatabase database,
   Iterable<String> bookUids,
+  RealPathResolver resolver,
 ) async {
   final VideoLibraryFileReferences references = await VideoBookRepository(
     database,
   ).readFileReferences();
-  final _LibraryView library = _LibraryView(references.library);
+  final _LibraryView library = _LibraryView(references.library, resolver);
   await library.resolveRealDiscKeys();
   final Map<String, VideoBookRow> rows = <String, VideoBookRow>{
     for (final VideoBookRow row in library.rows) row.bookUid: row,
@@ -397,10 +438,11 @@ Future<_ArchiveWork> _resolveArchive(
       : _withholdInUse(
           targets,
           library,
-          await MusicLibraryVideoUses.load(database),
+          await MusicLibraryVideoUses.load(database, resolver),
         );
   if (targets.isEmpty) {
     return _ArchiveWork(
+      resolver: resolver,
       already: already,
       notArchivable: notArchivable,
       inUse: inUse,
@@ -415,6 +457,11 @@ Future<_ArchiveWork> _resolveArchive(
       if (row.archivedAt == null && !targetUids.contains(row.bookUid))
         ...library.titleDiscMatchKeysOf(row),
   };
+  final Set<String> keptDiscNames = <String>{
+    for (final VideoBookRow row in library.rows)
+      if (row.archivedAt == null && !targetUids.contains(row.bookUid))
+        ...library.unresolvableDiscNamesOf(row, titlesOnly: true),
+  };
   final List<String> ownFiles = <String>[
     for (final VideoBookRow row in targets) ...library.originalsOf(row).files,
   ];
@@ -424,46 +471,41 @@ Future<_ArchiveWork> _resolveArchive(
   // BUG-6384：除了路径文本相等，再解析真实物理路径（符号链接 / 目录链接 / 映射盘 / UNC）
   // 比一次；任一幸存引用与候选指向同一物理文件就护住不删。
   final Set<String> protectedRealKeys = <String>{};
+  final Set<String> protectedNames = <String>{};
+  await resolver.resolveAll(textProtected);
   for (final String refPath in textProtected) {
-    final ResolvedPathIdentity id = await resolveRealPathIdentity(refPath);
-    if (id.kind == PathIdentityKind.resolved && id.key != null) {
-      protectedRealKeys.add(id.key!);
+    final ResolvedPathIdentity id = await resolver.resolve(refPath);
+    switch (id.kind) {
+      case PathIdentityKind.resolved:
+        protectedRealKeys.add(id.key!);
+      case PathIdentityKind.unresolvable:
+        protectedNames.add(mediaFileNameKey(refPath));
+      case PathIdentityKind.missing:
+        break;
     }
   }
-  final Map<String, ResolvedPathIdentity> realCache =
-      <String, ResolvedPathIdentity>{};
   final Set<String> unresolvableUids = <String>{};
-  Future<ResolvedPathIdentity> resolveCached(String path) async {
-    final String textKey = platformPathKey(path);
-    return realCache[textKey] ??=
-        library.realFileIdentity(textKey) ??
-        await resolveRealPathIdentity(path);
-  }
 
   Future<bool> isProtected(String path) async {
-    final String textKey = platformPathKey(path);
-    if (textProtected.contains(textKey)) return true;
-    final ResolvedPathIdentity id = await resolveCached(path);
-    if (id.kind == PathIdentityKind.unresolvable) return true;
-    if (id.kind == PathIdentityKind.resolved &&
-        protectedRealKeys.contains(id.key)) {
-      return true;
-    }
-    return false;
+    if (textProtected.contains(platformPathKey(path))) return true;
+    final ResolvedPathIdentity id = await resolver.resolve(path);
+    return id.kind == PathIdentityKind.unresolvable ||
+        protectedRealKeys.contains(id.key) ||
+        library.fileNameKeys(path).any(protectedNames.contains);
   }
 
   for (final VideoBookRow row in targets) {
     final VideoOriginals originals = library.originalsOf(row);
-    final bool badDisc = originals.titleDiscs.keys.any(
-      (String k) =>
-          library.realDiscIdentity(k)?.kind == PathIdentityKind.unresolvable,
+    final bool badDisc = originals.titleDiscs.values.any(
+      library.discUnresolvable,
     );
     if (badDisc) {
       unresolvableUids.add(row.bookUid);
       continue;
     }
     for (final String path in originals.files) {
-      if ((await resolveCached(path)).kind == PathIdentityKind.unresolvable) {
+      if ((await resolver.resolve(path)).kind ==
+          PathIdentityKind.unresolvable) {
         unresolvableUids.add(row.bookUid);
         break;
       }
@@ -477,10 +519,14 @@ Future<_ArchiveWork> _resolveArchive(
       continue;
     }
     if (discUnitForStreamFilePath(path) case final DiscUnit disc) {
-      final ResolvedPathIdentity discId = await resolveDiscUnitRealKey(disc);
+      final ResolvedPathIdentity discId = await resolveDiscUnitRealKey(
+        disc,
+        resolver,
+      );
       if (keptDiscs.contains(discUnitKey(disc)) ||
           discId.kind == PathIdentityKind.unresolvable ||
-          (discId.key != null && keptDiscs.contains(discId.key))) {
+          (discId.key != null && keptDiscs.contains(discId.key)) ||
+          library.discNameKeys(disc).any(keptDiscNames.contains)) {
         stillReferenced.add(platformPathKey(path));
       }
     }
@@ -498,19 +544,18 @@ Future<_ArchiveWork> _resolveArchive(
   final Set<String> streamKeys = <String>{};
   final Set<String> streamRealKeys = <String>{};
   final List<String> discStreams = <String>[];
-  for (final MapEntry<String, DiscUnit> entry in discs.entries) {
-    final ResolvedPathIdentity? discId = library.realDiscIdentity(entry.key);
-    if (discId?.kind == PathIdentityKind.unresolvable) {
-      continue;
-    }
-    for (final String path
-        in await listDiscStreamFiles(entry.value) ?? const <String>[]) {
+  for (final DiscUnit disc in discs.values) {
+    if (library.discUnresolvable(disc)) continue;
+    final List<String> streams =
+        await listDiscStreamFiles(disc) ?? const <String>[];
+    await resolver.resolveAll(streams);
+    for (final String path in streams) {
       final String textKey = platformPathKey(path);
       if (await isProtected(path)) {
         stillReferenced.add(textKey);
         continue;
       }
-      final String? realKey = realCache[textKey]?.key;
+      final String? realKey = resolver.identityOf(path)?.key;
       if (streamKeys.add(textKey) &&
           (realKey == null || streamRealKeys.add(realKey))) {
         discStreams.add(path);
@@ -520,12 +565,14 @@ Future<_ArchiveWork> _resolveArchive(
   final List<String> files = <String>[
     for (final String path in videoFiles)
       if (!streamKeys.contains(platformPathKey(path)) &&
-          !streamRealKeys.contains(realCache[platformPathKey(path)]?.key))
+          !streamRealKeys.contains(resolver.identityOf(path)?.key))
         path,
   ];
-  for (final String path in await localVideoSidecarSubtitleCandidates(
+  final List<String> subtitles = await localVideoSidecarSubtitleCandidates(
     videoFiles,
-  )) {
+  );
+  await resolver.resolveAll(subtitles);
+  for (final String path in subtitles) {
     if (await isProtected(path)) {
       stillReferenced.add(platformPathKey(path));
     } else {
@@ -533,6 +580,7 @@ Future<_ArchiveWork> _resolveArchive(
     }
   }
   return _ArchiveWork(
+    resolver: resolver,
     targets: targets,
     already: already,
     notArchivable: notArchivable,
@@ -554,7 +602,11 @@ Future<VideoArchiveResult> archiveVideoBooks({
   DateTime Function() now = DateTime.now,
   bool shareMark = false,
 }) async {
-  final _ArchiveWork first = await _resolveArchive(database, bookUids);
+  final _ArchiveWork first = await _resolveArchive(
+    database,
+    bookUids,
+    RealPathResolver(),
+  );
   _ArchiveWork work = first;
   LocalFileDeleteReport report = const LocalFileDeleteReport();
   final List<String> announced = <String>[...first.files, ...first.discStreams];
@@ -567,6 +619,14 @@ Future<VideoArchiveResult> archiveVideoBooks({
     work = await _resolveArchive(
       database,
       first.targets.map((VideoBookRow row) => row.bookUid),
+      first.resolver.recheck(<String>[
+        ...announced,
+        for (final VideoBookRow row in first.targets) ...<String>[
+          ...VideoOriginals.of(row).files,
+          for (final DiscUnit disc in VideoOriginals.of(row).titleDiscs.values)
+            disc.rootPath,
+        ],
+      ]),
     );
     final Set<String> announcedKeys = announced.map(platformPathKey).toSet();
     bool stillAgreed(String path) =>

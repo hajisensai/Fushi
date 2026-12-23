@@ -170,15 +170,42 @@ void main() {
       expect(id.key, isNull);
     });
 
-    test('断链、父目录缺失、空串与相对路径返回 unresolvable', () async {
+    test('父目录也不在：Windows 本地固定盘上往上找得到就是 missing，POSIX 保守', () async {
+      final ResolvedPathIdentity id = await resolveRealPathIdentity(
+        p.join(tmp.path, 'no_such_dir', 'deeper', 'file.mkv'),
+      );
+      expect(
+        id.kind,
+        Platform.isWindows
+            ? PathIdentityKind.missing
+            : PathIdentityKind.unresolvable,
+      );
+      expect(id.key, isNull);
+    });
+
+    test('整个盘符 / 网络共享不在、祖先是断开的目录链接：unresolvable', () async {
+      final Directory target = Directory(p.join(tmp.path, 'volume'))
+        ..createSync();
+      final Link mount = Link(p.join(tmp.path, 'mount'))
+        ..createSync(target.path);
+      target.deleteSync();
+      for (final String bad in <String>[
+        p.join(mount.path, 'a.mkv'),
+        p.join(mount.path, 'dir', 'a.mkv'),
+        if (Platform.isWindows) ...<String>[
+          '${_freeDriveLetter()}:\\Movies\\a.mkv',
+          r'\\localhost\fushi-no-such-share\Movies\a.mkv',
+        ],
+      ]) {
+        final ResolvedPathIdentity id = await resolveRealPathIdentity(bad);
+        expect(id.kind, PathIdentityKind.unresolvable, reason: bad);
+      }
+    });
+
+    test('断链、空串与相对路径返回 unresolvable', () async {
       final Link broken = Link(p.join(tmp.path, 'broken.mkv'))
         ..createSync(p.join(tmp.path, 'gone.mkv'));
-      for (final String bad in <String>[
-        broken.path,
-        p.join(tmp.path, 'no_such_dir', 'file.mkv'),
-        '',
-        'relative/path.mkv',
-      ]) {
+      for (final String bad in <String>[broken.path, '', 'relative/path.mkv']) {
         final ResolvedPathIdentity id = await resolveRealPathIdentity(bad);
         expect(id.kind, PathIdentityKind.unresolvable, reason: bad);
         expect(id.key, isNull);
@@ -186,3 +213,7 @@ void main() {
     });
   });
 }
+
+String _freeDriveLetter() => 'ZYXWVUTSRQPONMLKJIHG'
+    .split('')
+    .firstWhere((String letter) => !Directory('$letter:\\').existsSync());
