@@ -36,7 +36,8 @@ void main() {
       NativeDatabase.memory().interceptWith(counter),
     );
     temp = await Directory.systemTemp.createTemp('fushi-video-prefetch-');
-    intake = VideoLibraryIntake(db);
+    // 只按块大小落库，计数与机器快慢无关。
+    intake = VideoLibraryIntake(db, commitInterval: const Duration(hours: 1));
     source = await db.insertMediaSource(
       MediaSourcesCompanion.insert(
         label: 'v',
@@ -248,6 +249,39 @@ void main() {
     final three = await firstScan(files(600, dir: 'three'));
     expect(three.selects, lessThanOrEqualTo(3 * one.selects));
     expect(three.transactions, lessThanOrEqualTo(3 * one.transactions));
+  });
+
+  test('解析途中到点落库：剩下的条目重新预取，不退回逐条查', () async {
+    final List<String> paths = files(120);
+    counter.reset();
+    final Future<List<VideoAdmissionOutcome>> running =
+        VideoLibraryIntake(
+          db,
+          commitInterval: const Duration(milliseconds: 300),
+        ).admitLocalFiles(<LocalVideoFileAdmission>[
+          for (int i = 0; i < paths.length; i++)
+            LocalVideoFileAdmission(
+              path: paths[i],
+              prepare: (String uid, VideoBookRow? _) async {
+                // 第 11 个文件卡住，直到前面 10 条已经落库。
+                if (i == 10) {
+                  await db
+                      .select(db.videoContentFingerprints)
+                      .watch()
+                      .firstWhere(
+                        (List<VideoContentFingerprintRow> rows) =>
+                            rows.length == 10,
+                      );
+                }
+                return VideoRowDraft(title: p.basename(paths[i]));
+              },
+            ),
+        ], sourceId: source);
+    expect(
+      (await running).map((o) => o.admittedOrThrow.bookUid).toSet(),
+      hasLength(120),
+    );
+    expect(counter.selects.length, lessThan(100));
   });
 
   test('带字幕的新行：cue 整块一次写', () async {

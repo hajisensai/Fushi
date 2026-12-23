@@ -135,10 +135,14 @@ void main() {
     }
   }
 
-  test('文件数翻几倍，提交与查询条数不变', () async {
+  test('提交与查询条数按块计，不随文件数涨', () async {
     final small = await firstScan(2);
     final large = await firstScan(12);
-    expect(large, small);
-    expect(large.commits, lessThan(10));
+    expect(large.works, small.works);
+    expect(large.projections, small.projections);
+    // 入库满 1 秒也落一次库：机器忙时多出几块，仍远小于 144 个文件各来一次。
+    expect(large.commits, lessThan(20));
+    expect(large.books, lessThan(72));
+    expect(large.writes, lessThan(40));
   });
 }

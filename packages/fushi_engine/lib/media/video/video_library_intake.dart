@@ -700,6 +700,8 @@ class VideoLibraryIntake {
     int pendingCues = 0;
     // 撞上别的写手、被放掉的 uid：边解析边落库时，正在解析的那条可能刚认到它头上。
     final Set<String> releasedUids = <String>{};
+    // 自己落库作废了预取：下一条之前重新取齐，剩下的不退回逐条查。
+    bool prefetchStale = false;
 
     Future<void> commitBlock() async {
       if (pending.isEmpty) return;
@@ -727,7 +729,10 @@ class VideoLibraryIntake {
                     ),
           );
       // 在外层事务里跑时，表更新通知要等外层提交才发：自己写过的不靠通知认。
-      if (block.any((e) => e.plan.writes)) batch.dropPrefetched();
+      if (block.any((e) => e.plan.writes)) {
+        batch.dropPrefetched();
+        prefetchStale = true;
+      }
       batch.pendingUids.removeAll(<String>[
         for (final e in block) e.plan.bookUid,
       ]);
@@ -770,7 +775,10 @@ class VideoLibraryIntake {
     int blockStart = 0;
     for (int i = 0; i < items.length; i++) {
       final VideoAdmission item = items[i];
-      if (i == blockStart) await batch.prefetchBlock(items, i);
+      if (i == blockStart || prefetchStale) {
+        prefetchStale = false;
+        await batch.prefetchBlock(items, i);
+      }
       onItem?.call(item.path);
       try {
         final Future<_Plan> resolving = _resolve(item, batch, sourceId, claim);
@@ -813,8 +821,7 @@ class VideoLibraryIntake {
       if (i + 1 - blockStart >= _AdmissionBatch.blockSize ||
           pendingCues >= _maxPendingCues ||
           waiting.elapsed >= commitInterval ||
-          // 临时副本已经挪进持久目录：行不等别的条目，免得中途退出留下没人认的文件。
-          (item is LocalVideoFileAdmission && item.transientCopy != null)) {
+          _AdmissionBatch.commitsAtOnce(item)) {
         await commitPending();
         blockStart = i + 1;
       }
@@ -1598,8 +1605,18 @@ final class _AdmissionBatch {
   }
 
   /// 预取 [items] 从第 [start] 条起的一块。
-  Future<void> prefetchBlock(List<VideoAdmission> items, int start) =>
-      _prefetch(items.sublist(start, min(start + blockSize, items.length)));
+  Future<void> prefetchBlock(List<VideoAdmission> items, int start) {
+    int end = start;
+    while (end < min(start + blockSize, items.length)) {
+      // 带临时副本的那条当场落库（[commitsAtOnce]），预取到它为止就作废了。
+      if (commitsAtOnce(items[end++])) break;
+    }
+    return _prefetch(items.sublist(start, end));
+  }
+
+  /// 临时副本已经挪进持久目录：行不等别的条目，免得中途退出留下没人认的文件。
+  static bool commitsAtOnce(VideoAdmission item) =>
+      item is LocalVideoFileAdmission && item.transientCopy != null;
 
   /// 本批占用的 uid [uid] 没能落库、要重新解析：放掉它和它认领的路径。
   void release(String uid) {
