@@ -1064,10 +1064,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'video_metadata_people.person_key',
   '../packages/fushi_engine/lib/media/video/metadata/video_metadata_transport.dart#VideoMetadataHttpClient._cache':
       'HTTP request cache key (url)',
-  '../packages/fushi_engine/lib/media/video/metadata/video_metadata_work_loader.dart#_WorkAssembler._characters':
-      'persisted character key from the metadata credit rows',
-  '../packages/fushi_engine/lib/media/video/metadata/video_metadata_work_loader.dart#_WorkAssembler._people':
-      'persisted person key from the metadata credit rows',
   '../packages/fushi_engine/lib/media/video/metadata/video_sidecar_artifact_store.dart#DatabaseSidecarArtifactStore._contexts':
       'video file path',
   '../packages/fushi_engine/lib/media/video/metadata/video_source_scrape_coordinator.dart#VideoSourceScrapeCoordinator._aiIdentityCache':
