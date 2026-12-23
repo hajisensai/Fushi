@@ -7,7 +7,6 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
-import 'package:path/path.dart' as p;
 
 import '../helpers/product_source_roots.dart';
 import '../helpers/scan_scale.dart';

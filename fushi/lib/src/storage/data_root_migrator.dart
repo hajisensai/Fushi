@@ -13,7 +13,6 @@ import 'package:fushi/src/storage/data_root_provenance.dart';
 import 'package:fushi/src/storage/platform_fixed_restore.dart';
 import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart';
 import 'package:fushi/src/sync/backup_path_rebase.dart' show rebasePath;
-import 'package:fushi_engine/storage/long_path_tree.dart';
 
 /// TODO-935 E1：把应用「数据存储位置」整目录迁到新 dataRoot 的引擎（仅桌面）。
 ///
