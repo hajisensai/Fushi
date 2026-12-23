@@ -194,4 +194,184 @@ void main() {
       expect(DictionaryDownloader.wtyPairAvailable('en', 'xx'), isFalse);
     });
   });
+
+  group('印地语（hi）WTY 目录与语言对矩阵', () {
+    const Set<String> publishedHindiTargets = <String>{
+      'de',
+      'el',
+      'en',
+      'es',
+      'fr',
+      'it',
+      'ja',
+      'ko',
+      'ms',
+      'nl',
+      'pl',
+      'pt',
+      'ru',
+      'th',
+      'tr',
+      'vi',
+      'zh',
+    };
+    const Set<String> unpublishedHindiTargets = <String>{
+      'hi',
+      'hu',
+      'sl',
+      'sv',
+      'id',
+      'mn',
+      'cs',
+    };
+
+    test('availableLanguages 含 hi 自称', () {
+      expect(DictionaryDownloader.availableLanguages['hi'], 'हिन्दी');
+    });
+
+    test('hi 源仅开放已发布的 17 个主目标包（无 hi-hi 单语，无未发布目标）', () {
+      for (final String tgt in publishedHindiTargets) {
+        expect(
+          DictionaryDownloader.wtyPairAvailable('hi', tgt),
+          isTrue,
+          reason: 'hi->$tgt 应可用',
+        );
+        final RecommendedDictionary dict = DictionaryDownloader.wtyPairDict(
+          srcLang: 'hi',
+          tgtLang: tgt,
+        )!;
+        expect(dict.matchPrefix, 'wty-hi-$tgt');
+        expect(
+          dict.url,
+          'https://huggingface.co/datasets/daxida/wty-release/resolve/main/latest/dict/hi/$tgt/wty-hi-$tgt.zip',
+        );
+        expect(
+          dict.indexUrl,
+          'https://huggingface.co/datasets/daxida/wty-release/resolve/main/latest/index/wty-hi-$tgt-index.json?download=true',
+        );
+        expect(dict.isCatalogUpdatable, isTrue);
+      }
+
+      for (final String tgt in unpublishedHindiTargets) {
+        expect(
+          DictionaryDownloader.wtyPairAvailable('hi', tgt),
+          isFalse,
+          reason: 'hi->$tgt 上游未发布，绝不能产出 404 条目',
+        );
+        expect(
+          DictionaryDownloader.wtyPairDict(srcLang: 'hi', tgtLang: tgt),
+          isNull,
+        );
+      }
+    });
+
+    test('学印地语目录与默认勾选：常见释义、未发布释义、同语释义都不含 404', () {
+      final List<RecommendedDictionary> hiZh =
+          DictionaryDownloader.catalogForLearningLang(
+            learningLang: 'hi',
+            glossLang: 'zh',
+          );
+      expect(hiZh.map((d) => d.matchPrefix), ['wty-hi-zh', 'wty-hi-en']);
+      expect(
+        DictionaryDownloader.defaultSelectionForLearningLang(
+          learningLang: 'hi',
+          glossLang: 'zh',
+          workingCatalog: hiZh,
+        ),
+        {0},
+      );
+
+      final List<RecommendedDictionary> hiEn =
+          DictionaryDownloader.catalogForLearningLang(
+            learningLang: 'hi',
+            glossLang: 'en',
+          );
+      expect(hiEn.map((d) => d.matchPrefix), ['wty-hi-en']);
+
+      for (final String fallbackGloss in <String>['hi', 'hu', 'cs', 'id']) {
+        final List<RecommendedDictionary> cat =
+            DictionaryDownloader.catalogForLearningLang(
+              learningLang: 'hi',
+              glossLang: fallbackGloss,
+            );
+        expect(cat.map((d) => d.matchPrefix), [
+          'wty-hi-en',
+        ], reason: 'gloss=$fallbackGloss 应回落到唯一有效的 wty-hi-en');
+        expect(
+          DictionaryDownloader.defaultSelectionForLearningLang(
+            learningLang: 'hi',
+            glossLang: fallbackGloss,
+            workingCatalog: cat,
+          ),
+          {0},
+        );
+      }
+    });
+
+    test('反向对（其他语言→hi）走上游真实发布的 -gloss.zip 与 -gloss-index.json', () {
+      for (final String src in <String>['en', 'ja', 'zh', 'ko', 'de']) {
+        expect(DictionaryDownloader.wtyPairAvailable(src, 'hi'), isTrue);
+        final RecommendedDictionary d = DictionaryDownloader.wtyPairDict(
+          srcLang: src,
+          tgtLang: 'hi',
+        )!;
+        expect(d.matchPrefix, 'wty-$src-hi-gloss');
+        expect(
+          d.url,
+          'https://huggingface.co/datasets/daxida/wty-release/resolve/main/latest/dict/$src/hi/wty-$src-hi-gloss.zip',
+        );
+        expect(
+          d.indexUrl,
+          'https://huggingface.co/datasets/daxida/wty-release/resolve/main/latest/index/wty-$src-hi-gloss-index.json?download=true',
+        );
+        expect(d.isCatalogUpdatable, isTrue);
+      }
+
+      for (final String limited in <String>['hu', 'sl', 'sv', 'id', 'mn']) {
+        expect(
+          DictionaryDownloader.wtyPairAvailable(limited, 'hi'),
+          isFalse,
+          reason: '$limited->hi 上游为 404',
+        );
+      }
+
+      // 日语目录 + hi 释义：带动态 wty-ja-hi-gloss 并默认勾选。
+      final List<RecommendedDictionary> jaHi =
+          DictionaryDownloader.catalogForLang('hi');
+      final int idx = jaHi.indexWhere(
+        (d) => d.matchPrefix == 'wty-ja-hi-gloss',
+      );
+      expect(idx, isNonNegative);
+      expect(
+        jaHi[idx].url,
+        'https://huggingface.co/datasets/daxida/wty-release/resolve/main/latest/dict/ja/hi/wty-ja-hi-gloss.zip',
+      );
+      expect(
+        jaHi[idx].indexUrl,
+        'https://huggingface.co/datasets/daxida/wty-release/resolve/main/latest/index/wty-ja-hi-gloss-index.json?download=true',
+      );
+      expect(
+        DictionaryDownloader.defaultSelectionForLang('hi', jaHi),
+        contains(idx),
+      );
+    });
+
+    test('所有仅发布 -gloss.zip 的目标语言（hu/sl/sv/mn/hi）统一派生 -gloss URL 与 indexUrl', () {
+      for (final String tgt in <String>['hu', 'sl', 'sv', 'mn', 'hi']) {
+        final RecommendedDictionary d = DictionaryDownloader.wtyPairDict(
+          srcLang: 'en',
+          tgtLang: tgt,
+        )!;
+        expect(d.matchPrefix, 'wty-en-$tgt-gloss');
+        expect(
+          d.url,
+          'https://huggingface.co/datasets/daxida/wty-release/resolve/main/latest/dict/en/$tgt/wty-en-$tgt-gloss.zip',
+        );
+        expect(
+          d.indexUrl,
+          'https://huggingface.co/datasets/daxida/wty-release/resolve/main/latest/index/wty-en-$tgt-gloss-index.json?download=true',
+        );
+      }
+    });
+  });
 }

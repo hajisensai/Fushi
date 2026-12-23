@@ -31,11 +31,12 @@ const List<({String? tag, String label})> kContentLanguageOptions =
       (tag: 'zh-Hant', label: '繁體中文 (zh-Hant)'),
       (tag: 'ko', label: '한국어 (ko)'),
       (tag: 'en', label: 'English (en)'),
+      (tag: 'hi', label: 'हिन्दी (hi)'),
     ];
 
 /// BCP-47 标签 -> 显示名：「语言自称 (完整标签)」。
 ///
-/// 选择器里的五项原样返回它们的标签；其它标签（host 报的 `ko-KR`、用户手动写的
+/// 选择器里的候选原样返回它们的标签；其它标签（host 报的 `ko-KR`、用户手动写的
 /// `fr` 等）按主语言子标签查自称表——App 界面语言表（[FushiLocalisations.localeNames]）
 /// 加上它没有单列的主语言（`en` / `zh` / `pt` 在那张表里只以带地区的形式出现）——
 /// 再接上完整标签，如 `한국어 (ko-KR)`。`zh` 带文字子标签时用简体 / 繁體的自称。
@@ -57,10 +58,11 @@ String contentLanguageLabelOf(String tag) {
   return native == null ? tag : '$native ($tag)';
 }
 
-/// [FushiLocalisations.localeNames] 只以带地区形式列出的主语言的自称。
+/// [FushiLocalisations.localeNames] 未以裸主语言形式列出的常用语言的自称。
 const Map<String, String> _kBaseLanguageNativeNames = <String, String>{
   'en': 'English',
   'pt': 'Português',
+  'hi': 'हिन्दी',
 };
 
 /// `zh-*` 的自称：带 `Hans` / `Hant` 文字子标签时用简体 / 繁體，否则「中文」

@@ -117,6 +117,7 @@ void main() {
       'zh-Hant',
       'ko',
       'en',
+      'hi',
     ]) {
       expect(adminWebUiHtml, contains("['$code',T("), reason: code);
     }
@@ -234,6 +235,7 @@ void main() {
       '词典包',
       '默认启用',
       '词典语言',
+      '印地语 (hi)',
       '修改显示名',
       '显示名',
       '回车保存，Esc 取消，留空恢复原名',

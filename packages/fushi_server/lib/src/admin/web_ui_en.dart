@@ -736,6 +736,7 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '繁体中文 (zh-Hant)': 'Traditional Chinese (zh-Hant)',
   '韩语 (ko)': 'Korean (ko)',
   '英语 (en)': 'English (en)',
+  '印地语 (hi)': 'Hindi (hi)',
   '自动（包内声明：{0}）': 'Auto (package declares {0})',
   '自动（包内未声明）': 'Auto (package declares none)',
   '词典语言': 'Dictionary language',

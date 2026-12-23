@@ -73,8 +73,9 @@ class ReaderLyricsCaretScripts {
   // [ReaderCaretScripts]（window.fushiCaret）各自内联一份——两者注入**不同文档**（本文件=有声书
   // 歌词模式 LyricsModeHtml，reader_caret=分页 reader 页 / 词典弹窗），运行时无共享对象，且两侧
   // source() 都是不可插值的 r"""...""" 原始串，无法经 Dart 常量收敛。下列辅助与 reader_caret 对应
-  // 方法**逐字节相同**，改任一侧必须同步另一侧：_charLen / _charRect / _applyRingStyle / _rectJson
-  // / _prevIndex / _hideRing。故意分叉（各自特化，勿强行同步）：_isStop（本文件仅剥空白，无弹窗
+  // 方法**逐字节相同**，改任一侧必须同步另一侧：_segmentsOf / _isDevaConsonant /
+  // _isCombiningMark / _devaLinkBefore / _fallbackClusterStart / _clusterStart / _charLen /
+  // _prevIndex / _charRect / _applyRingStyle / _rectJson / _hideRing。故意分叉（各自特化，勿强行同步）：_isStop（本文件仅剥空白，无弹窗
   // 标点/scope 门控）、_ensureRing（ring id fushi-lyrics-caret-ring vs fushi-caret-ring）、
   // _drawRing（本文件不做视口 clamp）、_walker（本文件按 cue 子树取 root 参数）。
   static String source() =>
@@ -88,6 +89,9 @@ window.fushiLyricsCaret = {
   insetTop: 0,
   insetBottom: 0,
   _ring: null,
+  _graphemeSegmenter: undefined,
+  _segText: null,
+  _segs: null,
 
   init: function(opts) {
     opts = opts || {};
@@ -109,18 +113,108 @@ window.fushiLyricsCaret = {
     }
     return document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
   },
+  _segmentsOf: function(text) {
+    if (this._graphemeSegmenter === undefined) {
+      this._graphemeSegmenter =
+        (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function')
+          ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+          : null;
+    }
+    if (!this._graphemeSegmenter) return null;
+    if (this._segText !== text) {
+      this._segText = text;
+      this._segs = this._graphemeSegmenter.segment(text);
+    }
+    return this._segs;
+  },
+  _isDevaConsonant: function(cp) {
+    return (cp >= 0x0915 && cp <= 0x0939) || (cp >= 0x0958 && cp <= 0x095F);
+  },
+  _isCombiningMark: function(text, i, step) {
+    return /^\p{M}$/u.test(text.slice(i, i + step));
+  },
+  // UAX #29 GB9c Devanagari conjunct linker immediately before [pos]: returns
+  // 1 for halant (U+094D), 2 for halant + ZWJ (U+200D, e.g. र्‍य), or 0.
+  // ZWNJ (U+200C) is deliberately excluded so explicit-halant sequences
+  // (e.g. क्‌ष) break before the following consonant, matching Intl.Segmenter.
+  _devaLinkBefore: function(text, pos) {
+    if (pos <= 0) return 0;
+    var prev = text.charCodeAt(pos - 1);
+    if (prev === 0x094D) return 1;
+    if (prev === 0x200D && pos >= 2 && text.charCodeAt(pos - 2) === 0x094D) {
+      return 2;
+    }
+    return 0;
+  },
+  _fallbackClusterStart: function(text, i) {
+    if (i <= 0) return 0;
+    if (i >= text.length) return text.length;
+    var j = i;
+    if (j > 0) {
+      var low = text.charCodeAt(j);
+      if (low >= 0xDC00 && low <= 0xDFFF) j -= 1;
+    }
+    while (j > 0) {
+      var cp = text.codePointAt(j);
+      var step = (cp !== undefined && cp > 0xFFFF) ? 2 : 1;
+      if (cp === 0x0A && text.charCodeAt(j - 1) === 0x0D) { j -= 1; continue; }
+      if (cp === 0x200C || cp === 0x200D || this._isCombiningMark(text, j, step)) {
+        j -= 1;
+        if (j > 0) {
+          var pc = text.charCodeAt(j);
+          if (pc >= 0xDC00 && pc <= 0xDFFF) j -= 1;
+        }
+        continue;
+      }
+      if (this._isDevaConsonant(cp)) {
+        var link = this._devaLinkBefore(text, j);
+        if (link > 0) { j -= link; continue; }
+      }
+      break;
+    }
+    return j;
+  },
+  _clusterStart: function(text, i) {
+    if (i <= 0) return 0;
+    if (i >= text.length) return text.length;
+    var segs = this._segmentsOf(text);
+    if (segs) {
+      var hit = segs.containing(i);
+      if (hit) return hit.index;
+    }
+    return this._fallbackClusterStart(text, i);
+  },
   _charLen: function(text, i) {
-    var cp = text.codePointAt(i);
-    return (cp !== undefined && cp > 0xFFFF) ? 2 : 1;
+    if (i < 0 || i >= text.length) return 0;
+    var segs = this._segmentsOf(text);
+    if (segs) {
+      var hit = segs.containing(i);
+      if (hit) return hit.index + hit.segment.length - i;
+    }
+    var cp0 = text.codePointAt(i);
+    var end = i + ((cp0 !== undefined && cp0 > 0xFFFF) ? 2 : 1);
+    if (cp0 === 0x0D && end < text.length && text.charCodeAt(end) === 0x0A) {
+      return 2;
+    }
+    while (end < text.length) {
+      var cp = text.codePointAt(end);
+      var step = (cp !== undefined && cp > 0xFFFF) ? 2 : 1;
+      if (cp === 0x200C || cp === 0x200D || this._isCombiningMark(text, end, step)) {
+        end += step;
+        continue;
+      }
+      if (this._isDevaConsonant(cp) && this._devaLinkBefore(text, end) > 0) {
+        end += step;
+        continue;
+      }
+      break;
+    }
+    return end - i;
   },
   _prevIndex: function(text, i) {
     if (i <= 0) return -1;
-    var j = i - 1;
-    if (j > 0) {
-      var c = text.charCodeAt(j);
-      if (c >= 0xDC00 && c <= 0xDFFF) j -= 1; // step over a low surrogate
-    }
-    return j;
+    var probe = Math.min(i, text.length) - 1;
+    return this._clusterStart(text, probe);
   },
   _isStop: function(node, offset) {
     var text = node.textContent;
@@ -257,7 +351,7 @@ window.fushiLyricsCaret = {
     return { ok: true, rect: this._rectJson(rect) };
   },
 
-  exit: function() { this.active = false; this._hideRing(); return true; },
+  exit: function() { this.active = false; this._segText = null; this._segs = null; this._hideRing(); return true; },
   suspend: function() { this._hideRing(); return true; },
   resume: function() {
     if (!this.active) return { ok: false };

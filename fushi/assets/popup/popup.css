@@ -219,6 +219,17 @@ body {
         "Microsoft JhengHei", "Noto Sans CJK TC", "Noto Sans TC", sans-serif !important;
 }
 
+:lang(hi) {
+    font-family: "Kohinoor Devanagari", "Devanagari Sangam MN", "Devanagari MT",
+        "Nirmala UI", "Kokila", "Aparajita", "Noto Sans Devanagari",
+        "Noto Serif Devanagari", sans-serif !important;
+    letter-spacing: normal !important;
+}
+
+.expression:lang(hi) {
+    line-height: 1.6 !important;
+}
+
 /* TODO-893 v2 (symptom 2) — app-external global lookup ONLY: the visible card
    body is `body` (it draws the 1px border + 10px radius + padding). The `<html>`
    documentElement otherwise fills the square iframe with the opaque
