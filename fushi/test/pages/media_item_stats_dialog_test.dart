@@ -35,8 +35,6 @@ StatFacts _facts(
 }) => StatFacts(
   daily: daily,
   hourly: const <StatFact>[],
-  segments: const <StudySegmentRow>[],
-  legacyActivity: const <ActivityEventRow>[],
   epubRows: const <EpubBookMeta>[],
   counters: StatCounterFacts(lookupCounters: counters),
 );
