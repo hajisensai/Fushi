@@ -436,6 +436,24 @@ void main() {
     expect(out.length, lessThanOrEqualTo(FeedbackLimits.screenshotMaxBytes));
   });
 
+  const int tallSide = FeedbackLimits.screenshotMaxSide + 808;
+  final img.Image tallRgba = img.Image(
+    width: 8,
+    height: tallSide,
+    numChannels: 4,
+  );
+  img.fill(tallRgba, color: img.ColorRgba8(120, 60, 200, 128));
+  for (final MapEntry<String, Uint8List> e in <String, Uint8List>{
+    'RGBA PNG': img.encodePng(tallRgba),
+    'GIF': img.encodeGif(img.Image(width: 8, height: tallSide)),
+  }.entries) {
+    test('选图：${e.key} 也能缩成 JPEG，不报「不是图片」', () {
+      final Uint8List out = prepareFeedbackImageBytes(e.value);
+      expect(img.decodeJpg(out)!.height, kFeedbackScreenshotMaxSide);
+      expect(feedbackImageDimensionsAcceptable(out), isTrue);
+    });
+  }
+
   test('选图：宽高与字节数都在上限内的 PNG 原样放行', () {
     final Uint8List small = Uint8List.fromList(
       img.encodePng(img.Image(width: 1080, height: 2400)),

@@ -10,8 +10,9 @@ import 'dart:ui';
 
 import 'package:characters/characters.dart';
 import 'package:fushi_engine/ocr/manga_ocr_text_join.dart';
-import 'package:fushi_compute/fushi_compute.dart'
-    show FfcImageFormat, FushiComputeImage;
+import 'package:fushi_compute/fushi_compute.dart' show FushiComputeImage;
+import 'package:fushi_engine/media/image_kernels.dart'
+    show FittedJpeg, fitImageLongEdgeAsJpeg;
 import 'package:fushi_engine/ocr/ocr_types.dart' show OcrRgbaImage;
 
 const int kGoogleLensMaximumImageDimension = 1500;
@@ -230,34 +231,20 @@ class GoogleLensProtocol {
     Uint8List source, {
     int maximumDimension = kGoogleLensMaximumImageDimension,
   }) {
-    final ({int width, int height, FfcImageFormat format})? info =
-        FushiComputeImage.instance.probe(source, orient: true);
-    if (info == null || info.width <= 0 || info.height <= 0) {
-      throw const GoogleLensProtocolException('image could not be decoded');
-    }
-    final int longest = math.max(info.width, info.height);
-    int width = info.width;
-    int height = info.height;
-    if (longest > maximumDimension) {
-      final double scale = maximumDimension / longest;
-      width = math.max(1, (info.width * scale).round());
-      height = math.max(1, (info.height * scale).round());
-    }
-    final Uint8List? jpeg = FushiComputeImage.instance.fitJpeg(
+    final FittedJpeg? fitted = fitImageLongEdgeAsJpeg(
       source,
-      width: width,
-      height: height,
-      quality: 92,
+      maxLongEdge: maximumDimension,
+      qualities: const <int>[92],
     );
-    if (jpeg == null) {
+    if (fitted == null) {
       throw const GoogleLensProtocolException('image could not be decoded');
     }
     return GoogleLensPreparedImage(
-      data: jpeg,
-      width: width,
-      height: height,
-      originalWidth: info.width,
-      originalHeight: info.height,
+      data: fitted.bytes,
+      width: fitted.width,
+      height: fitted.height,
+      originalWidth: fitted.sourceWidth,
+      originalHeight: fitted.sourceHeight,
     );
   }
 

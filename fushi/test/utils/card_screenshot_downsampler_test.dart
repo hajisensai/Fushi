@@ -87,6 +87,20 @@ void main() {
       expect(hf.width, greaterThan(compressed.width));
     });
 
+    final img.Image rgba = img.Image(width: 2400, height: 1350, numChannels: 4);
+    img.fill(rgba, color: img.ColorRgba8(120, 60, 200, 128));
+    for (final MapEntry<String, Uint8List> e in <String, Uint8List>{
+      'RGBA PNG': img.encodePng(rgba),
+      'GIF': img.encodeGif(img.Image(width: 2400, height: 1350)),
+    }.entries) {
+      test('${e.key} 大图照样缩到长边 1000 并转成 JPEG，不原样返回', () {
+        final Uint8List out = downsampleCardScreenshot(e.value);
+        expect(cardScreenshotEncodingOf(out), CardScreenshotEncoding.jpeg);
+        final img.Image decoded = img.decodeJpg(out)!;
+        expect((decoded.width, decoded.height), (1000, 563));
+      });
+    }
+
     test('leaves a small screenshot untouched (returns the same bytes)', () {
       final Uint8List small = jpegOf(800, 450);
       final Uint8List out = downsampleCardScreenshot(small);

@@ -1,7 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:fushi_compute/fushi_compute.dart'
-    show FfcImageFormat, FushiComputeImage;
+import 'package:fushi_compute/fushi_compute.dart' show FfcImageFormat;
 import 'package:fushi_core/fushi_core.dart'
     show NativeLibraryUnavailableError, runIsolateWithRoots;
 import 'package:fushi_engine/media/image_kernels.dart';
@@ -98,14 +97,11 @@ Uint8List downsampleCardScreenshot(
       return bytes;
     }
     if (encoding == CardScreenshotEncoding.jpeg) {
-      return (target == null
-              ? encodeImageAsJpeg(bytes, quality: quality)
-              : FushiComputeImage.instance.fitJpeg(
-                  bytes,
-                  width: target.width,
-                  height: target.height,
-                  quality: quality,
-                )) ??
+      return fitImageLongEdgeAsJpeg(
+            bytes,
+            maxLongEdge: maxLongEdge,
+            qualities: <int>[quality],
+          )?.bytes ??
           bytes;
     }
     if (target == null) {

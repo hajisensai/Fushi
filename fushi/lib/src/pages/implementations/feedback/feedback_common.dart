@@ -5,7 +5,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:fushi_engine/media/image_kernels.dart'
-    show fitImageLongEdgeAsJpeg, probeImageNative;
+    show FittedJpeg, fitImageLongEdgeAsJpeg, probeImageNative;
 import 'package:fushi_engine/updates/release_model.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -928,30 +928,19 @@ Uint8List prepareFeedbackImageBytes(Uint8List bytes) {
       feedbackImageDimensionsAcceptable(bytes)) {
     return bytes;
   }
-  int quality = 85;
-  Uint8List? jpg;
+  FittedJpeg? fitted;
   try {
-    jpg = fitImageLongEdgeAsJpeg(
+    fitted = fitImageLongEdgeAsJpeg(
       bytes,
       maxLongEdge: kFeedbackScreenshotMaxSide,
-      quality: quality,
+      qualities: const <int>[85, 70, 55, 40],
+      maxBytes: FeedbackLimits.screenshotMaxBytes,
     );
   } on Object {
-    jpg = null;
+    fitted = null;
   }
-  if (jpg == null) throw const FormatException('not a decodable image');
-  Uint8List out = jpg;
-  while (out.length > FeedbackLimits.screenshotMaxBytes && quality > 40) {
-    quality -= 15;
-    final Uint8List? smaller = fitImageLongEdgeAsJpeg(
-      bytes,
-      maxLongEdge: kFeedbackScreenshotMaxSide,
-      quality: quality,
-    );
-    if (smaller == null) break;
-    out = smaller;
-  }
-  return out;
+  if (fitted == null) throw const FormatException('not a decodable image');
+  return fitted.bytes;
 }
 
 /// 只读文件头（不解码像素）判断宽高是否在服务端可接受范围内：单边不超过

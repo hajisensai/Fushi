@@ -1302,6 +1302,7 @@ class FushiComputeImage {
     }
   }
 
+  /// 按显示尺寸降采样成 JPEG：解码（转正）→ 面积平均缩到 [width] × [height] → JPEG
   /// （[quality] 1..100，4:4:4；灰度源编单通道）。只缩不放。解不开、带 alpha、或目标
   /// 尺寸大于源图时返回 null——调用方原样交出源字节。
   Uint8List? fitJpeg(

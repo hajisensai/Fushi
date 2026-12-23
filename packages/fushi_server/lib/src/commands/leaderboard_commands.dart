@@ -190,7 +190,11 @@ Future<String?> serverLeaderboardCoverHash(Uint8List thumb) =>
 /// 纯函数：任意图片字节 → 长边 ≤300 的 JPEG（quality 80）；解不开返回 null。
 Uint8List? encodeLeaderboardCoverThumb(Uint8List bytes) {
   try {
-    return fitImageLongEdgeAsJpeg(bytes, maxLongEdge: 300, quality: 80);
+    return fitImageLongEdgeAsJpeg(
+      bytes,
+      maxLongEdge: 300,
+      qualities: const <int>[80],
+    )?.bytes;
   } on Object {
     return null;
   }

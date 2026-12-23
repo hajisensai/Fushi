@@ -941,7 +941,8 @@ class _TtsStudioPageState extends State<TtsStudioPage>
 
   /// 管理 [speaker] 的头像：做完一个动作回到列表，直到用户关掉。
   Future<void> _manageCastAvatars(String speaker) async {
-    while (mounted && !_castLocked) {
+    while (true) {
+      if (!mounted || _castLocked) return;
       final List<CastAvatar> own =
           _cast.avatars[speaker] ?? const <CastAvatar>[];
       final TtsCastAvatarChoice? choice =
