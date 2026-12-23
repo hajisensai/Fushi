@@ -376,6 +376,7 @@ class Badge extends Widget {
 }
 class Tooltip extends Widget { const Tooltip(); }
 Future<void> showDatePicker() async {}
+Future<void> showDateRangePicker() async {}
 Future<void> showTimePicker() async {}
 ''');
     newPackage('fancy').addFile('lib/fancy.dart', '''

@@ -61,7 +61,7 @@ void main() {
       'lib/src/pages/implementations/home_dashboard_widget_cells.part.dart',
     ).readAsStringSync();
     expect(src, contains('final String todayKey = _statWindow.todayKey;'));
-    expect(cells, contains('= _todayTotals;'));
+    expect(cells, contains('= _todayTotals.chars;'));
     expect(cells, isNot(contains('StatWindow.now(')));
     // 午夜 Timer 经 StateResourceScope 的槽位登记（BUG-5604）：重排即取消上一个。
     expect(

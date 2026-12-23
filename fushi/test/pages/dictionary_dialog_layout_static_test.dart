@@ -519,9 +519,11 @@ void main() {
     expect(detail, contains('Icons.delete_outline'));
     expect(detail, contains('t.options_delete'));
     expect(detail, contains('onPressed: onDelete'));
-    // 排序按钮（无障碍 / 手柄路径）也在详情里。
-    expect(detail, contains('FushiIcons.expandLess'));
-    expect(detail, contains('FushiIcons.expandMore'));
+    // 排序按钮（无障碍 / 手柄路径）也在详情里：本机与服务器词典共用同一段。
+    expect(detail, contains('DictionaryOrderSection('));
+    final String order = panelsAst.typeCode('DictionaryOrderSection');
+    expect(order, contains('FushiIcons.expandLess'));
+    expect(order, contains('FushiIcons.expandMore'));
 
     expect(source, contains('showDictionaryDeleteDialog(dictionary)'));
     expect(source, contains('unawaited(showDictionaryDeleteDialog(current))'));

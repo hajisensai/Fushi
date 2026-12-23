@@ -82,10 +82,17 @@ void main() {
     // 批量菜单（不再是单卡菜单），不参与勾选的卡右键让位；长按在多选态仍置 null
     // 让位祖先 SelectionDragArea 扫选。
     final String text = readReaderHistorySource();
+    // 长按与右键共用的那一个回调：先记住从哪张卡放大，再调 onLongPress。
+    expect(
+      text,
+      contains(
+        'final VoidCallback longPress = FushiZoomSource.opener(card, onLongPress);',
+      ),
+    );
     expect(
       RegExp(
         r'onInvoke: contextMenuInvoker\(\s*_selectionMode\s*\?\s*'
-        r'\(slot == null \? null : _showBatchMenu\)\s*:\s*onLongPress,?\s*\)',
+        r'\(slot == null \? null : _showBatchMenu\)\s*:\s*longPress,?\s*\)',
       ).hasMatch(text),
       isTrue,
       reason: '_bookCardShell 必须把右键映射到与长按相同的上下文菜单回调，否则桌面右键回归无效',

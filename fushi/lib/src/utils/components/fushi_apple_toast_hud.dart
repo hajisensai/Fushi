@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
+import 'package:fushi/src/utils/components/apple/apple_radii.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
@@ -221,7 +222,7 @@ class FushiAppleNotice extends StatelessWidget {
                 if (action != null) ...<Widget>[
                   const SizedBox(width: 12),
                   FushiPlainButton(
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: FushiAppleRadii.of(context).highlightRadius,
                     onPressed: action.onPressed,
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(

@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:analyzer/dart/ast/ast.dart' show Expression;
+import 'package:analyzer/dart/ast/ast.dart' show Expression, StringLiteral;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
@@ -262,7 +262,8 @@ void main() {
             Expression call,
           ) {
             final Expression? id = namedArgumentOf(call, 'id');
-            return id != null &&
+            // 声明模板（`_videoMpvSwitchItem` 一类）里的 id 是形参，不是这里要找的。
+            return id is StringLiteral &&
                 stringValue(id) == 'video.playback.background_play';
           }).toList();
       expect(matches, hasLength(1));
