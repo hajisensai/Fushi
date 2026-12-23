@@ -1,9 +1,11 @@
 // 重扫的入库查询按块预取：查询条数与文件数无关、没有要写的就不开事务；预取只是快照，
 // 途中任何写入都要当场看得见。
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show ApplyInterceptor, Value;
 import 'package:drift/native.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_content_fingerprint.dart';
 import 'package:fushi_engine/media/video/video_library_intake.dart';
@@ -227,5 +229,28 @@ void main() {
 
     File(paths[7]).writeAsBytesSync(List<int>.filled(99, 1));
     expect(await recheckVideoContentFingerprints(db, uids), 1);
+  });
+
+  test('入库在假时钟里也能走完：不等退订的 future', () {
+    FakeAsync().run((FakeAsync async) {
+      final FushiDatabase memory = FushiDatabase.forTesting(
+        NativeDatabase.memory(),
+      );
+      List<VideoAdmissionOutcome>? outcomes;
+      unawaited(() async {
+        outcomes = await VideoLibraryIntake(memory)
+            .admitRemoteReferences(<RemoteVideoReferenceAdmission>[
+              RemoteVideoReferenceAdmission(
+                path: 'https://example.com/v.mp4',
+                identity: const VideoUidIdentity('video/fake-clock'),
+                prepare: videoRowDraft(const VideoRowDraft(title: 'v')),
+              ),
+            ]);
+      }());
+      async.elapse(const Duration(seconds: 1));
+      expect(outcomes?.single.admittedOrThrow.kind, VideoAdmissionKind.created);
+      unawaited(memory.close());
+      async.elapse(const Duration(seconds: 1));
+    });
   });
 }
