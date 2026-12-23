@@ -23,6 +23,7 @@ import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/components/fushi_row_selector.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_appearance.dart';
@@ -186,6 +187,9 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
   List<double> _tops = const <double>[];
   Object? _layoutKey;
   int _current = -1;
+
+  /// 换行：各行自己比对样子（[_RowLook]），离得远、浓淡已经封顶的行不重建。
+  final FushiRowSignal _rowSignal = FushiRowSignal();
   int? _preview;
   bool _holdAutoScroll = false;
   double _viewportHeight = 0;
@@ -333,11 +337,8 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
     if (_position.value != pos) _position.value = pos;
     final int cur = _computeCurrent();
     if (cur != _current) {
-      if (fromBuild) {
-        _current = cur;
-      } else {
-        setState(() => _current = cur);
-      }
+      _current = cur;
+      if (!fromBuild) _rowSignal.notify();
       _scheduleAutoScroll();
     }
   }
@@ -599,6 +600,7 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
     _ticker.dispose();
     _scroll.dispose();
     _position.dispose();
+    _rowSignal.dispose();
     for (final _RowLayout l in _layouts) {
       l.dispose();
     }
@@ -621,16 +623,14 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
             : 600;
         _ensureLayouts(width, style);
         final bool synced = widget.timeline.isSynced;
-        final int focus = _preview ?? _cursorRow ?? _current;
         final List<Widget> children = <Widget>[
           for (int i = 0; i < _layouts.length; i++)
-            _buildRow(
-              i,
-              focus: focus,
-              synced: synced,
-              blur: blur,
-              fade: fade,
-              style: style,
+            FushiRowSelector<_RowLook>(
+              key: ValueKey<int>(i),
+              changes: _rowSignal,
+              select: () => _rowLook(i, synced: synced, blur: blur),
+              builder: (BuildContext context, _RowLook look) =>
+                  _buildRow(context, i, look, synced: synced, fade: fade),
             ),
         ];
         return Stack(
@@ -689,16 +689,9 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
     );
   }
 
-  Widget _buildRow(
-    int i, {
-    required int focus,
-    required bool synced,
-    required bool blur,
-    required Duration fade,
-    required KaraokeResolvedStyle style,
-  }) {
-    final _RowLayout layout = _layouts[i];
-    final bool isCurrent = synced && i == _current;
+  /// 第 [i] 行此刻的样子。
+  _RowLook _rowLook(int i, {required bool synced, required bool blur}) {
+    final int focus = _preview ?? _cursorRow ?? _current;
     final bool isFocus = !synced || i == focus;
     final int distance = focus < 0 ? i + 1 : (i - focus).abs();
     // 离当前行越远越糊、越淡（参考图：相邻行还看得清，往下逐行沉进背景）。
@@ -713,6 +706,24 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
             0.12,
             1.0,
           );
+    return (
+      current: synced && i == _current,
+      sigma: sigma,
+      opacity: fadeOpacity.toDouble(),
+    );
+  }
+
+  Widget _buildRow(
+    BuildContext context,
+    int i,
+    _RowLook look, {
+    required bool synced,
+    required Duration fade,
+  }) {
+    final _RowLayout layout = _layouts[i];
+    final bool isCurrent = look.current;
+    final double sigma = look.sigma;
+    final double fadeOpacity = look.opacity;
     Widget row = Builder(
       builder: (BuildContext rowContext) => Listener(
         onPointerDown: (PointerDownEvent e) => _onRowPointerDown(i, e),
@@ -755,7 +766,6 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
       child: RepaintBoundary(child: row),
     );
     return AnimatedOpacity(
-      key: ValueKey<int>(i),
       opacity: fadeOpacity,
       duration: fushiMotionDuration(context, fade),
       // 「隐藏非当前行」时看不见的行也不接点按（点空白处不该跳到一句看不见的歌词）；
@@ -764,6 +774,9 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
     );
   }
 }
+
+/// 一行此刻的样子：是不是当前行、糊多少、多淡。
+typedef _RowLook = ({bool current, double sigma, double opacity});
 
 class _KaraokeRowPainter extends CustomPainter {
   _KaraokeRowPainter({

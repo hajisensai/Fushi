@@ -953,9 +953,9 @@ class _AppleMusicSongRow extends ConsumerWidget {
       opacity: track.playable ? 1 : 0.45,
       child: musicWithContextMenu(
         menu,
-        MusicNowPlayingMatch(
-          listenable: engine,
-          isCurrent: () => engine.current?.trackUid == uid,
+        FushiRowSelector<bool>(
+          changes: engine,
+          select: () => engine.current?.trackUid == uid,
           builder: (BuildContext context, bool playing) => AppleMusicSongRow(
             title: track.title,
             subtitle: subtitle,
