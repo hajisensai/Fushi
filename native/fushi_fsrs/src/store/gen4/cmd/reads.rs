@@ -322,6 +322,7 @@ pub fn run(t: &Truth<'_>, col: i64, req: &Value, files: &mut Files) -> Result<Va
                 v
             }
             "note_views" => r.read_pass(|r| r.note_views(req, files))?,
+            "note_fields" => single(files, r.read_pass(|r| r.note_fields(req))?),
             "deck_tree" => r.read_pass(|r| r.config_views(EntKind::Deck, None, files))?,
             "note_type_views" => {
                 let ids = list(req, "ids")?;
@@ -749,6 +750,28 @@ impl<'t, 'c> Reads<'t, 'c> {
             }
         }
         Ok((out.encode(), canon, key_canon))
+    }
+
+    /// `note_fields {ids, fields}`：一组笔记里 [fields] 这几个字段的生效原文，列 `id`（规范笔记 ID）、`k`（规范字段 ID）、
+    /// `s`（原文，与 `note_views` 表 `f` 同值）。没写过的字段不出行。只读这几个键的胜者（[super::note_content]）：成批只要
+    /// 几个短字段的调用方（按词频重排新卡、数一个字段有没有内容）不为它们读回整条笔记的正文与修改记录。
+    fn note_fields(&mut self, req: &Value) -> Result<Vec<u8>, String> {
+        let mut keys: HashSet<String> = HashSet::new();
+        for f in need_list(req, "fields")?
+            .as_array()
+            .ok_or("note_fields: fields must be an array")?
+        {
+            let f = f.as_str().ok_or("note_fields: fields must be strings")?;
+            keys.insert(self.ix.canonical_key(&format!("f/{f}"))?);
+        }
+        let want = |k: &str| keys.contains(k);
+        let mut out = Table::new(&[("id", KIND_STR), ("k", KIND_STR), ("s", KIND_STR)]);
+        for c in canon_ids(&self.ix, need_list(req, "ids")?)? {
+            for (k, s) in super::note_content(self.t, &mut self.ix, &c, Some(&want))?.values {
+                out.push(vec![Cell::S(c.text()), Cell::S(k), Cell::S(s)])?;
+            }
+        }
+        Ok(out.encode())
     }
 
     /// `note_views {ids}`：一组笔记（每个别名类一份，按 ID 的 SQLite 序）的物化，寄存器与视图在内核里就地算好——读出来的
