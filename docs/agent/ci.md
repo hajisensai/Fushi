@@ -137,7 +137,7 @@ Linux 静态 torrent bridge。规则：
 - 守卫：`fushi/test/build/pr_tiered_gate_guard_test.dart`（两层互斥、判不出来一律全量、全量 pattern 加 `apk_only` 盖住 R8 门、合并后的全量兜底还在）。
 - **2026-12-22 收窄全量触发面**：近 32 小时 9 片单测占全仓 runner 分钟的 29%，45 次 PR 运行有 33 次判全量，其中 7 次只因为 `ci/ios_sdk.py`、`tool/feedback_link.mjs`、Kotlin 源码、耗时表这类进不了 `flutter_tester` 的文件。现在 Android 源码（`apk_only`）只拆出 Android job；根 `tool/`、`ci/` 的设备脚本、`fushi/tool/dist_test/`、`suite_timings.json`、原生目录的 `.md` 走快门。
   - **前提**：这些文件只会被应用测试当文本读，而选测能选中每一个点名它们的测试。`fushi/test/build/fast_gate_selection_premise_guard_test.dart` 对仓库里每个不判全量的文件核对这一点，漏一个就红；要再把别的路径移出全量，先让它绿。选测规则在 `fushi/tool/test_flow/app_test_selector.dart`：只写目录常量、文件名另外拼的守卫（`'$_dir/$name.java'`）按文件名命中，重名文件再要求引用了它的上级目录。
-  - **仍有的缺口**：脚本 A 调用脚本 B、测试只点名 A 时，改 B 选不到这个测试（根 `tool/` 由 `ci-config-gate.yml` 整批兜住，其余等合并后）。
+  - **仍有的缺口**：脚本 A 调用脚本 B、测试只点名 A 时，改 B 选不到这个测试（根 `tool/` 的改动由 `ci-config-gate.yml` 整批跑到，但它不是必过检查，只显示红、不拦合并；其余等合并后）。
   - 包测试会读 `fushi/android/`、`tool/`、`ci/`，这些路径改动时跑全部包测试；这条 `all_packages` 判据由本机门从同一行读取，托管判全量时本机门也跑全部包。
 - **同日 `native-fsrs-gate.yml`**：编译只占 2～4 分钟，慢的是跑测试。CI 上 `tool/rust_test.sh` 用满核（原来 4 核只开 3 个进程）；linux-x86_64 只跑 `id_audit` 构建（独立 job），默认构建由另外三格覆盖；Windows 的临时目录换到工作盘；Android 只编 armeabi-v7a / x86_64，arm64 由 `main.yml`（合并后 `release.yml`）编，三处都监听 `.cargo/config.toml`。
 - **iOS 发布的两次出包没有合并**：签名那次会按描述文件删 entitlement，缺小组件描述文件时还会摘掉小组件扩展，拿它的归档改成侧载包会改变侧载用户拿到的功能。

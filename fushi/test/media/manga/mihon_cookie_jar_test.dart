@@ -221,6 +221,24 @@ void main() {
       await reopened.ensureLoaded();
       expect(reopened.userAgentFor(site, chosen: 'Plugin/1'), 'Plugin/1');
     });
+
+    test('登出把同站子域上的直接放行一并清掉，别的站不动', () async {
+      final MihonCookieJar store = jar();
+      for (final String host in <String>[
+        'viewer.bookwalker.jp',
+        'other.example',
+      ]) {
+        await store.recordBrowserVerification(
+          Uri.parse('https://$host/'),
+          userAgent: 'WebKit/1',
+          cookies: const <MangaCookie>[],
+        );
+      }
+      expect(store.passesForSite('bookwalker.jp'), hasLength(1));
+      expect(await store.clearForHost('bookwalker.jp'), isTrue);
+      expect(store.passesForSite('bookwalker.jp'), isEmpty);
+      expect(store.passesForSite('other.example'), hasLength(1));
+    });
   });
 
   group('持久化与域匹配', () {

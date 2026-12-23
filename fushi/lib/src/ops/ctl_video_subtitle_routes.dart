@@ -8,7 +8,9 @@ import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service.dart';
 import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service_entry.dart'
     show appVideoSubtitleService;
 import 'package:fushi/src/media/video/video_playback_remote.dart';
-import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/app_model.dart'
+    show preferencesRepositoryProvider;
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ops/ctl_video_player_support.dart'
     show ctlVideoJobJson;
 import 'package:fushi/src/ops/op_context.dart';
@@ -21,22 +23,22 @@ import 'package:fushi/src/ops/op_context.dart';
 /// 用现有的 `video job <id> [--wait]` / `video job-cancel <id>`（任务登记在
 /// [videoRemoteJobs]，种类 `subtitleGenerate`）。
 List<CtlRoute> buildVideoSubtitleCtlRoutes(OpContext context) {
-  AppModel appModel() => context.appModel;
+  PreferencesRepository prefs() =>
+      context.ref.read(preferencesRepositoryProvider);
   final CtlVideoSubtitleHandlers handlers = CtlVideoSubtitleHandlers(
-    service: () => appVideoSubtitleService(appModel()),
-    consented: () => appModel().prefsRepo.videoSubtitleAiConsented,
+    service: () => appVideoSubtitleService(context.appModel),
+    consented: () => prefs().videoSubtitleAiConsented,
     acceptConsent: () async {
-      await appModel().prefsRepo.setVideoSubtitleAiConsented(true);
+      await prefs().setVideoSubtitleAiConsented(true);
       // 同意说明里写明了画面：画面的知情一并记下。
-      await appModel().prefsRepo.setVideoSubtitleAiFramesConsented(true);
+      await prefs().setVideoSubtitleAiFramesConsented(true);
     },
-    defaultFrames: () => appModel().prefsRepo.videoSubtitleAiFrames,
-    defaultOtherSubtitles: () =>
-        appModel().prefsRepo.videoSubtitleAiOtherSubtitles,
-    defaultGlossary: () => appModel().prefsRepo.videoSubtitleAiGlossary,
-    framesConsented: () => appModel().prefsRepo.videoSubtitleAiFramesConsented,
-    defaultSegmenter: () => appModel().prefsRepo.videoSubtitleSegmenter,
-    defaultMossBackend: () => appModel().prefsRepo.videoSubtitleMossBackend,
+    defaultFrames: () => prefs().videoSubtitleAiFrames,
+    defaultOtherSubtitles: () => prefs().videoSubtitleAiOtherSubtitles,
+    defaultGlossary: () => prefs().videoSubtitleAiGlossary,
+    framesConsented: () => prefs().videoSubtitleAiFramesConsented,
+    defaultSegmenter: () => prefs().videoSubtitleSegmenter,
+    defaultMossBackend: () => prefs().videoSubtitleMossBackend,
   );
   final OpGate video = context.gates.video;
   return <CtlRoute>[

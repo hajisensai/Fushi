@@ -353,32 +353,36 @@ Future<_ArchiveWork> _resolveArchive(
     for (final String path in ownFiles)
       if (!stillReferenced.contains(platformPathKey(path))) path,
   ];
+  final Map<String, DiscUnit> discs = <String, DiscUnit>{
+    for (final VideoBookRow row in targets)
+      ...library.originalsOf(row).titleDiscs,
+  };
+  // 码流按它自己是什么归组，不按哪种条目指着它：同一个码流既在标题的盘里、又有直接指着它的
+  // 旧条目时也走码流那次删除（从光盘拷来的常带只读属性，只有那次会先去掉）。
+  final Set<String> streamKeys = <String>{};
+  final List<String> discStreams = <String>[
+    for (final DiscUnit disc in discs.values)
+      for (final String path
+          in await listDiscStreamFiles(disc) ?? const <String>[])
+        if (!stillReferenced.contains(platformPathKey(path)) &&
+            streamKeys.add(platformPathKey(path)))
+          path,
+  ];
   final List<String> files = <String>[
-    ...videoFiles,
+    for (final String path in videoFiles)
+      if (!streamKeys.contains(platformPathKey(path))) path,
     for (final String path in await localVideoSidecarSubtitleCandidates(
       videoFiles,
     ))
       if (!stillReferenced.contains(platformPathKey(path))) path,
   ];
-  final Map<String, DiscUnit> discs = <String, DiscUnit>{
-    for (final VideoBookRow row in targets)
-      ...library.originalsOf(row).titleDiscs,
-  };
-  final Set<String> fileKeys = files.map(platformPathKey).toSet();
   return _ArchiveWork(
     targets: targets,
     already: already,
     notArchivable: notArchivable,
     inUse: inUse,
     files: files,
-    discStreams: <String>[
-      for (final DiscUnit disc in discs.values)
-        for (final String path
-            in await listDiscStreamFiles(disc) ?? const <String>[])
-          if (!stillReferenced.contains(platformPathKey(path)) &&
-              fileKeys.add(platformPathKey(path)))
-            path,
-    ],
+    discStreams: discStreams,
     stillReferenced: stillReferenced,
   );
 }

@@ -1753,8 +1753,8 @@ class AppVideoSubtitleService {
       if (job.consistencyOnly) {
         final List<String> rerun = <String>[];
         String? recognizerId;
-        // 只重跑写法统一：沿用上次校对时的画面参考开关——换了开关管线会把 S3 的
-        // 批缓存整个作废重做（看过画面与没看过的结果不混用）。
+        // 只重跑写法统一：带不带画面由管线逐集沿用上次校对时的开关；这里只看有没有哪一集
+        // 用得着画面来源（缺了的校对批要按原来的条件补）。
         wantFrames = false;
         for (final String video in videoPaths) {
           final Directory dir = Directory(

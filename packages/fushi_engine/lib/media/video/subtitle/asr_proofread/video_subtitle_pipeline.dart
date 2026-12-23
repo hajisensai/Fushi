@@ -367,6 +367,10 @@ abstract final class VideoSubtitleJobFiles {
   /// 证据轨缓存（按来源身份 + 识别器作废）。
   static const String evidence = 'evidence.json';
 
+  /// 上一次 AI 校对实际用的那份证据。与 [evidence] 分开存：后者每次运行按来源重收，关 AI
+  /// 跑一遍也会换掉它，「只重跑写法统一」要认的却是付过费的校对当时那份。
+  static const String proofreadEvidence = 'evidence.proofread.json';
+
   /// 歌词补齐的逐段结果。
   static const String lyrics = 'lyrics.json';
 
@@ -733,8 +737,11 @@ class VideoSubtitlePipeline {
       // state 里；任一样变了就从 S3 起作废。只在开着 AI 时比、也只在开着 AI 时记：关 AI
       // 跑一遍既不看这些开关，也不碰花钱换来的批缓存（不校对的成品自己记着证据指纹，见
       // [_readFinal]）。
+      // 画面参考同样逐集沿用：一季里各集开没开过画面可以不同。
+      final bool frames =
+          aiConfig != null &&
+          (consistencyOnly ? state.frames ?? false : aiConfig.frames != null);
       if (aiConfig != null) {
-        final bool frames = aiConfig.frames != null;
         // 只重跑写法统一时改过的表只用在写法统一上，校对结果不动，记录也不改，下次完整
         // 跑再按开关判。
         final bool useGlossary = consistencyOnly
@@ -753,6 +760,7 @@ class VideoSubtitlePipeline {
           ..useGlossary = useGlossary
           ..settingKey = settingKey;
         await state.save(dir);
+        await _saveProofreadEvidence(dir, found);
       }
       final SubtitleEvidenceIndex index = SubtitleEvidenceIndex(
         tracks,
@@ -783,6 +791,7 @@ class VideoSubtitlePipeline {
           state: state,
           evidence: tracks,
           evidenceFingerprint: fingerprint,
+          frames: frames,
           evidenceIndex: index,
           gapFilledCount: filled.length - drafts.length,
         ),
@@ -805,7 +814,7 @@ class VideoSubtitlePipeline {
         proofread: aiConfig != null,
         evidence: e.evidenceFingerprint,
         lyrics: _lyricsEnabled,
-        frames: aiConfig?.frames != null,
+        frames: e.frames,
         glossary: aiConfig?.useGlossary ?? true,
       );
       if (done == null) {
@@ -925,11 +934,9 @@ class VideoSubtitlePipeline {
             ),
             evidence: e.evidenceIndex,
             frames: switch (aiConfig.frames) {
-              null => null,
-              final SubtitleFrameSource source => SubtitleProofreadFrames(
-                videoPath: e.video,
-                source: source,
-              ),
+              final SubtitleFrameSource source when e.frames =>
+                SubtitleProofreadFrames(videoPath: e.video, source: source),
+              _ => null,
             },
             cancel: cancel,
             onProgress: (int done, int total) => report(
@@ -1074,7 +1081,7 @@ class VideoSubtitlePipeline {
             'evidence': e.evidenceFingerprint,
             'lyrics': _lyricsEnabled,
             // 校对时有没有看画面：开关变了，旧 final 不算完成。
-            if (aiConfig?.frames != null) 'frames': true,
+            if (e.frames) 'frames': true,
             if (!(aiConfig?.useGlossary ?? true)) 'glossary': false,
           }),
         );
@@ -1219,8 +1226,9 @@ class VideoSubtitlePipeline {
   /// 收集失败（含宿主 OCR 抛错）只记日志、当没有证据——证据只能让字幕更好；不完整
   /// （[SubtitleEvidenceIncomplete]）时用收到的部分、不落盘。
   ///
-  /// [reuseCollected]：只重跑写法统一——有上次收好的那份就用它，不看来源变没变。发起方是
-  /// 专名表页，给不出播放器里对照着的字幕，按来源判会当成证据变了、把付过费的校对作废。
+  /// [reuseCollected]：只重跑写法统一——用上次校对时的那份（[_saveProofreadEvidence]；加这份
+  /// 记录之前的任务退回上次收好的），不看来源变没变。发起方是专名表页，给不出播放器里对照着的
+  /// 字幕，按来源判会当成证据变了、把付过费的校对作废。
   Future<List<SubtitleEvidenceTrack>> _loadEvidence({
     required String video,
     required Directory dir,
@@ -1235,6 +1243,21 @@ class VideoSubtitlePipeline {
     bool own(String path) => _isOwnOutput(video, state, path);
     final File cache = File(p.join(dir.path, VideoSubtitleJobFiles.evidence));
     try {
+      if (reuseCollected) {
+        final File used = File(
+          p.join(dir.path, VideoSubtitleJobFiles.proofreadEvidence),
+        );
+        if (used.existsSync()) {
+          try {
+            final Object? decoded = jsonDecode(used.readAsStringSync());
+            if (decoded is Map) {
+              return decodeSubtitleEvidenceTracks(decoded['tracks']);
+            }
+          } on FormatException {
+            // 半截文件：退回上次收好的那份。
+          }
+        }
+      }
       final String key = sha1
           .convert(
             utf8.encode(
@@ -1291,6 +1314,17 @@ class VideoSubtitlePipeline {
       return const <SubtitleEvidenceTrack>[];
     }
   }
+
+  /// 记下这次 AI 校对用的证据（没按语言筛过的整份），供「只重跑写法统一」沿用。
+  Future<void> _saveProofreadEvidence(
+    Directory dir,
+    List<SubtitleEvidenceTrack> tracks,
+  ) => writeSubtitleJobFileAtomic(
+    File(p.join(dir.path, VideoSubtitleJobFiles.proofreadEvidence)),
+    jsonEncode(<String, Object?>{
+      'tracks': encodeSubtitleEvidenceTracks(tracks),
+    }),
+  );
 
   /// 删掉本管线以前写过、这一轮不再导出的 ASS（[keep] 是本轮导出的那份，没出为
   /// null）：参考没了 / ASS 阶段失败时旧 `.ass` 和新 SRT 内容对不上，留着播放器
@@ -1441,6 +1475,7 @@ class _Episode {
     required this.state,
     required this.evidence,
     required this.evidenceFingerprint,
+    required this.frames,
     this.evidenceIndex,
     this.gapFilledCount = 0,
   });
@@ -1459,6 +1494,9 @@ class _Episode {
 
   /// [evidence] 的指纹（[subtitleEvidenceFingerprint]）：这一次运行实际用的那份。
   final String evidenceFingerprint;
+
+  /// 本集校对带不带画面参考。
+  final bool frames;
   final int gapFilledCount;
 
   /// S3/S4 之后、拆分之前。

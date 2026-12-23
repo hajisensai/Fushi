@@ -129,7 +129,6 @@ lib/src/ops/ctl_video_organize_routes.dart	1
 lib/src/ops/ctl_video_player_routes.dart	1
 lib/src/ops/ctl_video_routes.dart	1
 lib/src/ops/ctl_video_subtitle_fetch_routes.dart	2
-lib/src/ops/ctl_video_subtitle_routes.dart	7
 lib/src/ops/ctl_web_routes.dart	1
 lib/src/ops/ctl_web_search_routes.dart	3
 lib/src/ops/op_descriptions_video_organize.dart	1

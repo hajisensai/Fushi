@@ -15,6 +15,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/control_dependence_scan.dart';
 import '../helpers/dart_decl_ast.dart' show namedArgumentNodes;
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 const String _editorPath = 'lib/src/media/video/subtitle_cue_editor.dart';
@@ -28,14 +29,10 @@ String _read(String path) =>
 void main() {
   test('lib 里写覆盖层的只有 SubtitleCueEditor', () {
     final List<String> writers = <String>[
-      for (final FileSystemEntity f in Directory(
-        'lib',
-      ).listSync(recursive: true))
-        if (f is File && f.path.endsWith('.dart'))
-          if (maskComments(_read(f.path)) case final String code
-              when code.contains('upsertVideoSubtitleTextOverride(') ||
-                  code.contains('deleteVideoSubtitleTextOverride('))
-            f.path.replaceAll('\\', '/'),
+      for (final SourceFile f in dartSourcesUnder('lib'))
+        if (f.masked.contains('upsertVideoSubtitleTextOverride(') ||
+            f.masked.contains('deleteVideoSubtitleTextOverride('))
+          f.path,
     ];
     expect(writers, <String>[_editorPath]);
   });

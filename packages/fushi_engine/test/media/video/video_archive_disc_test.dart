@@ -190,6 +190,10 @@ void main() {
     expect(loose.filesRemain, <String>['video/00011']);
     expect(File(stream).existsSync(), isTrue);
 
+    // 与标题一起归档：带只读属性的码流照样删得掉。
+    if (Platform.isWindows) {
+      await Process.run('attrib', <String>['+R', stream]);
+    }
     expect(
       (await archiveVideoBooks(
         database: db,

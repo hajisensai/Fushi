@@ -11,4 +11,4 @@
 - **[x] ② 自动化测试** — `fushi/test/build/fast_gate_selection_premise_guard_test.dart`：对真实仓库里每个
   不判全量的文件，用独立的字面量规则找出点名它的测试，漏选一个就红。规则本身的边界在
   `fushi/test/tools/app_test_selector_test.dart`。
-- **备注**：脚本 A 调脚本 B、测试只点名 A 时，改 B 仍选不到。根 `tool/` 由 `ci-config-gate.yml` 整批兜住。
+- **备注**：脚本 A 调脚本 B、测试只点名 A 时，改 B 仍选不到。根 `tool/` 的改动由 `ci-config-gate.yml` 整批跑到，但它不是必过检查，只显示红、不拦合并。

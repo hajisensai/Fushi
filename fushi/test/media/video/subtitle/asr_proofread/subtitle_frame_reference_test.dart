@@ -611,6 +611,56 @@ void main() {
         'player-secondary',
       ]);
     });
+
+    test('只重跑写法统一：中间关 AI 跑过一遍换了证据，仍用校对当时那份', () async {
+      await pipeline(
+        FakeAiCompleter(_pipelineAnswer),
+        evidence: SubtitleEvidenceWithPinnedTracks(
+          inner: _FixedEvidence(const <SubtitleEvidenceTrack>[]),
+          pinned: <String, List<SubtitleEvidenceTrack>>{
+            video: <SubtitleEvidenceTrack>[zhTrack],
+          },
+        ),
+      ).run(videoPaths: <String>[video], work: work);
+      await VideoSubtitlePipeline(
+        recognizer: _FakeRecognizer(drafts),
+        jobsRoot: jobs,
+        styleReference: null,
+        evidence: _FixedEvidence(const <SubtitleEvidenceTrack>[]),
+        probeDurationMs: (String path) async => 1440000,
+      ).run(videoPaths: <String>[video], work: work);
+      await resetVideoSubtitleJobFrom(
+        pipeline(ExplodingAiCompleter()).jobDirFor(video),
+        VideoSubtitleStage.consistency,
+      );
+      final FakeAiCompleter rerun = FakeAiCompleter(_pipelineAnswer);
+      await pipeline(
+        rerun,
+        evidence: _FixedEvidence(const <SubtitleEvidenceTrack>[]),
+      ).run(videoPaths: <String>[video], work: work, consistencyOnly: true);
+      expect(rerun.prompts.where(isS3), isEmpty);
+    });
+
+    for (final bool proofreadWithFrames in <bool>[false, true]) {
+      test('只重跑写法统一：上次${proofreadWithFrames ? '带' : '没带'}画面的集，'
+          '发起方开关相反也不重新校对', () async {
+        Future<Uint8List?> source(String videoPath, int atMs) async => _jpeg(1);
+        await pipeline(
+          FakeAiCompleter(_pipelineAnswer),
+          frames: proofreadWithFrames ? source : null,
+        ).run(videoPaths: <String>[video], work: work);
+        await resetVideoSubtitleJobFrom(
+          pipeline(ExplodingAiCompleter()).jobDirFor(video),
+          VideoSubtitleStage.consistency,
+        );
+        final FakeAiCompleter rerun = FakeAiCompleter(_pipelineAnswer);
+        await pipeline(
+          rerun,
+          frames: proofreadWithFrames ? null : source,
+        ).run(videoPaths: <String>[video], work: work, consistencyOnly: true);
+        expect(rerun.prompts.where(isS3), isEmpty);
+      });
+    }
   });
 
   group('SubtitleEvidenceWithPinnedTracks', () {

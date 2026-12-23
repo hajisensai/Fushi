@@ -535,7 +535,7 @@ class MangaCookieJar {
         .toList(growable: false);
     final String canonical = MangaCookie.canonicalizeDomain(host);
     final List<MangaBrowserPass> keptPasses = _passes
-        .where((MangaBrowserPass pass) => pass.host != canonical)
+        .where((MangaBrowserPass pass) => !_sameSite(canonical, pass.host))
         .toList(growable: false);
     if (kept.length == _cookies.length && keptPasses.length == _passes.length) {
       // 清除动作以落盘为准。并发清除时等先前写入完成；若上次写失败，
