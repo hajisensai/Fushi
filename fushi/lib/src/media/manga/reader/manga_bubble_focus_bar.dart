@@ -1,3 +1,8 @@
+import 'package:fushi/src/media/manga/reader/manga_reader_chrome.dart'
+    show MangaChromeSurface;
+import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart'
+    show FushiAppleDarkTier;
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
@@ -35,8 +40,35 @@ class MangaBubbleFocusBar extends StatelessWidget {
 
   final VoidCallback onExit;
 
+  /// 按钮边长，也是整条的高度。
+  static const double _kButtonExtent = 48;
+
+  static const ValueKey<String> _barKey = ValueKey<String>(
+    'manga_bubble_focus_bar',
+  );
+
+  /// M3E：浮层面色 + elevation 3 的实色胶囊；Apple：与漫画其它 chrome 同一块深色档
+  /// 玻璃胶囊（[MangaChromeSurface]）。
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    material: (BuildContext context) => Material(
+      key: _barKey,
+      // 浮在页图之上的控件层：取共享令牌的浮层面色。
+      color: FushiDesignTokens.of(context).surfaces.overlay,
+      elevation: 3,
+      shape: const StadiumBorder(),
+      child: _buildContent(context),
+    ),
+    apple: (_) => FushiAppleDarkTier(
+      child: MangaChromeSurface(
+        key: _barKey,
+        radius: _kButtonExtent / 2,
+        child: Builder(builder: _buildContent),
+      ),
+    ),
+  );
+
+  Widget _buildContent(BuildContext context) {
     final int leftStep = rtl ? 1 : -1;
     Widget button({
       required Key key,
@@ -50,7 +82,10 @@ class MangaBubbleFocusBar extends StatelessWidget {
         icon: FushiIcon(icon),
         tooltip: label,
         onPressed: onPressed,
-        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+        constraints: const BoxConstraints(
+          minWidth: _kButtonExtent,
+          minHeight: _kButtonExtent,
+        ),
       ),
     );
     String labelFor(int step) =>
@@ -58,47 +93,40 @@ class MangaBubbleFocusBar extends StatelessWidget {
     // 跨页由脚本自动翻：两端的按钮也保持可点（到头就翻到相邻跨页）。
     VoidCallback stepper(int step) =>
         () => onStep(step);
-    return Material(
-      key: const ValueKey<String>('manga_bubble_focus_bar'),
-      // 浮在页图之上的控件层：取共享令牌的浮层面色（MD3 / Apple / 玻璃各自解析）。
-      color: FushiDesignTokens.of(context).surfaces.overlay,
-      elevation: 3,
-      shape: const StadiumBorder(),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            button(
-              key: const ValueKey<String>('manga_bubble_focus_left'),
-              icon: FushiIcons.chevronLeft,
-              label: labelFor(leftStep),
-              onPressed: stepper(leftStep),
-            ),
-            Semantics(
-              liveRegion: true,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: Text(
-                  total > 0 && index >= 0 ? '${index + 1} / $total' : '–',
-                  style: Theme.of(context).textTheme.labelLarge,
-                ),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          button(
+            key: const ValueKey<String>('manga_bubble_focus_left'),
+            icon: FushiIcons.chevronLeft,
+            label: labelFor(leftStep),
+            onPressed: stepper(leftStep),
+          ),
+          Semantics(
+            liveRegion: true,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Text(
+                total > 0 && index >= 0 ? '${index + 1} / $total' : '–',
+                style: Theme.of(context).textTheme.labelLarge,
               ),
             ),
-            button(
-              key: const ValueKey<String>('manga_bubble_focus_right'),
-              icon: FushiIcons.chevronRight,
-              label: labelFor(-leftStep),
-              onPressed: stepper(-leftStep),
-            ),
-            button(
-              key: const ValueKey<String>('manga_bubble_focus_exit'),
-              icon: FushiIcons.close,
-              label: t.manga_bubble_focus_exit,
-              onPressed: onExit,
-            ),
-          ],
-        ),
+          ),
+          button(
+            key: const ValueKey<String>('manga_bubble_focus_right'),
+            icon: FushiIcons.chevronRight,
+            label: labelFor(-leftStep),
+            onPressed: stepper(-leftStep),
+          ),
+          button(
+            key: const ValueKey<String>('manga_bubble_focus_exit'),
+            icon: FushiIcons.close,
+            label: t.manga_bubble_focus_exit,
+            onPressed: onExit,
+          ),
+        ],
       ),
     );
   }

@@ -12,6 +12,7 @@ import 'package:fushi_engine/srs/srs_builtin.dart' show kSrsBuiltinFushiCardKey;
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/pages/implementations/srs/srs_color_swatch_button.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_field_editors.dart'
     show kSrsFieldColorPalette;
 import 'package:fushi/src/pages/implementations/srs/srs_field_label.dart';
@@ -459,12 +460,7 @@ class _SrsVisualTemplatePanelState extends State<SrsVisualTemplatePanel> {
             alignment: Alignment.topCenter,
             child: open && hasProps
                 ? Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      tokens.spacing.card,
-                      0,
-                      tokens.spacing.card,
-                      tokens.spacing.card,
-                    ),
+                    padding: EdgeInsets.only(bottom: tokens.spacing.gap),
                     child: _props(context, b),
                   )
                 : const SizedBox(width: double.infinity),
@@ -475,14 +471,13 @@ class _SrsVisualTemplatePanelState extends State<SrsVisualTemplatePanel> {
   }
 
   Widget _props(BuildContext context, SrsVisualBlock b) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final bool textual =
         b.kind == SrsVisualBlockKind.field || b.kind == SrsVisualBlockKind.text;
     final SrsFieldDef? field = widget.type.fieldById(b.fieldId ?? '');
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: tokens.spacing.gap,
-      children: <Widget>[
+    // 属性行接在区块标题行下面：行自带内边距与分隔线，外层不再缩进。
+    return SettingsGroupRows.fields(
+      leadingDivider: true,
+      fields: <Widget>[
         if (b.kind == SrsVisualBlockKind.field)
           AdaptiveSettingsNavigationRow(
             key: ValueKey<String>('srs-visual-field-${b.id}'),
@@ -665,7 +660,6 @@ class _SrsVisualTemplatePanelState extends State<SrsVisualTemplatePanel> {
   /// 自定义颜色：一排色板（第一格 = 不用自定义颜色，按上面的「颜色」走）。
   Widget _colorRow(BuildContext context, SrsVisualBlock b) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final ColorScheme scheme = Theme.of(context).colorScheme;
     Widget swatch(int? argb) {
       final String? css = argb == null ? null : srsCssColor(argb);
       final bool selected = b.color == css;
@@ -675,37 +669,15 @@ class _SrsVisualTemplatePanelState extends State<SrsVisualTemplatePanel> {
           button: true,
           selected: selected,
           label: css ?? t.srs_note_format_color_default,
-          child: FushiPressScale(
-            child: GestureDetector(
-              key: ValueKey<String>(
-                'srs-visual-color-${b.id}-${css ?? 'none'}',
-              ),
-              onTap: () => _replace(
-                css == null
-                    ? b.copyWith(clearColor: true)
-                    : b.copyWith(color: css),
-              ),
-              child: AnimatedContainer(
-                duration: fushiMotionDuration(context, FushiMotion.short),
-                curve: FushiMotion.standard,
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(
-                  color: argb == null ? tokens.surfaces.page : Color(argb),
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    color: selected ? scheme.primary : scheme.outlineVariant,
-                    width: selected ? 3 : 1,
-                  ),
-                ),
-                child: argb == null
-                    ? FushiIcon(
-                        FushiIcons.block,
-                        size: 18,
-                        color: scheme.onSurfaceVariant,
-                      )
-                    : null,
-              ),
+          child: SrsColorSwatchButton(
+            key: ValueKey<String>('srs-visual-color-${b.id}-${css ?? 'none'}'),
+            argb: argb,
+            selected: selected,
+            focusable: true,
+            onTap: () => _replace(
+              css == null
+                  ? b.copyWith(clearColor: true)
+                  : b.copyWith(color: css),
             ),
           ),
         ),

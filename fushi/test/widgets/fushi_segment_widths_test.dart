@@ -121,6 +121,8 @@ void main() {
           textTheme: Typography.material2021().black,
           glass: FushiGlassMaterial.off,
           glassDesign: glass,
+          // 胶囊分段本体只剩墨水屏在用（Fushi 走 Cupertino 分段）。
+          eink: !glass,
         ),
         home: FushiGlassScope(
           child: Scaffold(
@@ -148,7 +150,7 @@ void main() {
     ];
   }
 
-  testWidgets('MD3 胶囊分段：放不下等宽时按内容分宽，「播完本曲」完整单行', (WidgetTester tester) async {
+  testWidgets('墨水屏胶囊分段：放不下等宽时按内容分宽，「播完本曲」完整单行', (WidgetTester tester) async {
     await pumpStrip(tester, width: 400, glass: false);
     final Finder root = find.byType(FushiPillSegmentedButton<int>);
     expect(root, findsOneWidget);
@@ -164,7 +166,7 @@ void main() {
     expect(tester.getSize(root).width, lessThanOrEqualTo(400));
   });
 
-  testWidgets('MD3 胶囊分段：极窄时最长段折成两行而不是省略号', (WidgetTester tester) async {
+  testWidgets('墨水屏胶囊分段：极窄时最长段折成两行而不是省略号', (WidgetTester tester) async {
     await pumpStrip(tester, width: 300, glass: false);
     final Finder root = find.byType(FushiPillSegmentedButton<int>);
     for (final RenderParagraph p in labelParagraphs(tester, root)) {
@@ -178,7 +180,7 @@ void main() {
     expect(tester.getSize(root).width, lessThanOrEqualTo(300));
   });
 
-  testWidgets('MD3 胶囊分段：放得下时仍等宽（选中胶囊切换不跳宽）', (WidgetTester tester) async {
+  testWidgets('墨水屏胶囊分段：放得下时仍等宽（选中胶囊切换不跳宽）', (WidgetTester tester) async {
     await pumpStrip(tester, width: 800, glass: false, loose: true);
     final List<double> widths = <double>[
       for (final String label in sleepLabels)
@@ -196,7 +198,7 @@ void main() {
     expect(widths.toSet(), hasLength(1));
   });
 
-  testWidgets('MD3 胶囊分段：紧约束宿主下等分撑满（与旧行为一致）', (WidgetTester tester) async {
+  testWidgets('墨水屏胶囊分段：紧约束宿主下等分撑满（与旧行为一致）', (WidgetTester tester) async {
     await pumpStrip(tester, width: 800, glass: false);
     final List<double> widths = <double>[
       for (final String label in sleepLabels)

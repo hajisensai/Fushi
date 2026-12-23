@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassSwipeAction, GlassSwipeActions;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart'
     show HardwareKeyboard, KeyDownEvent, KeyEvent, KeyRepeatEvent;
@@ -128,6 +130,8 @@ import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/content_text_direction.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:fushi_engine/srs/srs_lookup_events.dart';
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show SettingsFieldGroup;
 
 // Cupertino（iOS 27 / macOS 27）捕获工作台：外观独立成 part，业务状态与动作
 // 仍只在 [_TexthookerPageState] 一处（两套外观摆放同一份数据与回调）。
@@ -6107,6 +6111,8 @@ class _HookCodePasteDialogState extends State<_HookCodePasteDialog> {
   Widget build(BuildContext context) {
     return FushiDialogFrame(
       maxWidth: 480,
+      // 只滚正文，保存按钮始终在视野里。
+      scrollable: false,
       child: FushiModalSheetFrame(
         title: t.game_hook_code_paste_title,
         scrollable: true,
@@ -6118,24 +6124,28 @@ class _HookCodePasteDialogState extends State<_HookCodePasteDialog> {
             children: <Widget>[
               Text(t.game_hook_code_paste_body),
               const SizedBox(height: 12),
-              FushiTextFieldControl(
-                controller: _codeController,
-                autofocus: true,
-                maxLines: 2,
-                minLines: 1,
-                decoration: InputDecoration(
-                  labelText: 'Hook Code',
-                  hintText: t.game_hook_code_paste_hint,
-                  border: const OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              FushiTextFieldControl(
-                controller: _labelController,
-                decoration: InputDecoration(
-                  labelText: t.game_hook_code_label,
-                  border: const OutlineInputBorder(),
-                ),
+              SettingsFieldGroup(
+                bottomSpacing: 0,
+                fields: <Widget>[
+                  FushiTextFieldControl(
+                    controller: _codeController,
+                    autofocus: true,
+                    maxLines: 2,
+                    minLines: 1,
+                    decoration: InputDecoration(
+                      labelText: 'Hook Code',
+                      hintText: t.game_hook_code_paste_hint,
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                  FushiTextFieldControl(
+                    controller: _labelController,
+                    decoration: InputDecoration(
+                      labelText: t.game_hook_code_label,
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),

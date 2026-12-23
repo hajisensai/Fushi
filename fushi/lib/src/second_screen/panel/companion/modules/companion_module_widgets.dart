@@ -1,8 +1,10 @@
 import 'dart:io';
 
+import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/rendering.dart' show RenderParagraph;
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/components/apple/apple_radii.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
     show FushiM3eShape;
@@ -11,6 +13,9 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
+    show FushiAppleRow;
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_color_roles.dart';
 import 'package:material_ui/material_ui.dart';
@@ -337,6 +342,75 @@ int? companionTextIndexAt(GlobalKey textKey, String text, Offset global) {
   return index.clamp(0, text.length - 1);
 }
 
+/// 可点文字行（字幕 / 歌词 / OCR 行）的 Apple 行面：系统填充底 + 按下高亮，没有
+/// 水波纹。点按 / 长按带上按下处的全局坐标（调用方据此定位字）；键盘 / 手柄 /
+/// 读屏激活时没有坐标，给 null。只给 [FushiSkinSwitch] 的 `apple:` 用。
+class CompanionAppleLineSurface extends StatefulWidget {
+  const CompanionAppleLineSurface({
+    required this.child,
+    required this.onTap,
+    this.onLongPress,
+    this.selected = false,
+    this.semanticsHint,
+    super.key,
+  });
+
+  final Widget child;
+  final void Function(Offset? position)? onTap;
+  final void Function(Offset? position)? onLongPress;
+  final bool selected;
+  final String? semanticsHint;
+
+  @override
+  State<CompanionAppleLineSurface> createState() =>
+      _CompanionAppleLineSurfaceState();
+}
+
+class _CompanionAppleLineSurfaceState extends State<CompanionAppleLineSurface> {
+  Offset? _down;
+
+  /// 取走这次按下的坐标：用完即清，下一次键盘激活不会拿到旧位置。
+  Offset? _takeDown() {
+    final Offset? position = _down;
+    _down = null;
+    return position;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final FushiRoleColors roles = FushiRoleColors.of(context);
+    final void Function(Offset? position)? onTap = widget.onTap;
+    final void Function(Offset? position)? onLongPress = widget.onLongPress;
+    return Semantics(
+      hint: widget.semanticsHint,
+      child: FushiPressScale(
+        // 只旁观指针，不进手势竞技场；移出点按容差（滚动）就作废。
+        child: Listener(
+          onPointerDown: (PointerDownEvent e) => _down = e.position,
+          onPointerMove: (PointerMoveEvent e) {
+            final Offset? down = _down;
+            if (down != null && (e.position - down).distance > kTouchSlop) {
+              _down = null;
+            }
+          },
+          onPointerCancel: (_) => _down = null,
+          child: FushiAppleRow(
+            selected: widget.selected,
+            background: roles.badgeFill,
+            selectedBackground: roles.highlightTint,
+            borderRadius: FushiAppleRadii.of(context).selectionRadius,
+            onTap: onTap == null ? null : () => onTap(_takeDown()),
+            onLongPress: onLongPress == null
+                ? null
+                : () => onLongPress(_takeDown()),
+            child: widget.child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// A tappable line (bookmark, transcript / subtitle line, OCR line): >= 48 dp
 /// tall, optional trailing text, [selected] highlights the current one.
 ///
@@ -391,67 +465,80 @@ class _CompanionLineTileState extends State<CompanionLineTile> {
     final TextStyle? meta = theme.textTheme.labelSmall?.copyWith(
       color: colors.onSurfaceVariant,
     );
-    return Semantics(
-      button: widget.onTap != null,
-      selected: selected,
-      hint: widget.semanticsHint,
-      child: FushiPressScale(
-        child: Material(
-          color: selected
-              ? colors.secondaryContainer
-              : colors.containerOf(FushiTone.neutral),
-          shape: const RoundedRectangleBorder(
-            borderRadius: FushiM3eShape.smallRadius,
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: widget.onTap,
-            // The down position decides the pressed character; InkWell's
-            // long press carries no position.
-            onTapDown: longPress
-                ? (TapDownDetails d) => _pressedIndex = companionTextIndexAt(
-                    _textKey,
-                    widget.text,
-                    d.globalPosition,
-                  )
-                : null,
-            onLongPress: longPress ? _onLongPress : null,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 48),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                child: Row(
-                  children: <Widget>[
-                    if (lead != null) ...<Widget>[
-                      Text(lead, style: meta),
-                      const SizedBox(width: 10),
-                    ],
-                    Expanded(
-                      child: Text(
-                        widget.text,
-                        key: _textKey,
-                        maxLines: widget.maxLines,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: selected
-                              ? colors.onSecondaryContainer
-                              : colors.onSurface,
-                        ),
-                      ),
-                    ),
-                    if (end != null) ...<Widget>[
-                      const SizedBox(width: 10),
-                      Text(end, style: meta),
-                    ],
-                  ],
+    final Widget content = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 48),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Row(
+          children: <Widget>[
+            if (lead != null) ...<Widget>[
+              Text(lead, style: meta),
+              const SizedBox(width: 10),
+            ],
+            Expanded(
+              child: Text(
+                widget.text,
+                key: _textKey,
+                maxLines: widget.maxLines,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: selected
+                      ? colors.onSecondaryContainer
+                      : colors.onSurface,
                 ),
               ),
             ),
+            if (end != null) ...<Widget>[
+              const SizedBox(width: 10),
+              Text(end, style: meta),
+            ],
+          ],
+        ),
+      ),
+    );
+    return FushiSkinSwitch(
+      material: (BuildContext context) => Semantics(
+        button: widget.onTap != null,
+        selected: selected,
+        hint: widget.semanticsHint,
+        child: FushiPressScale(
+          child: Material(
+            color: selected
+                ? colors.secondaryContainer
+                : colors.containerOf(FushiTone.neutral),
+            shape: const RoundedRectangleBorder(
+              borderRadius: FushiM3eShape.smallRadius,
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: widget.onTap,
+              // The down position decides the pressed character; InkWell's
+              // long press carries no position.
+              onTapDown: longPress
+                  ? (TapDownDetails d) => _pressedIndex = companionTextIndexAt(
+                      _textKey,
+                      widget.text,
+                      d.globalPosition,
+                    )
+                  : null,
+              onLongPress: longPress ? _onLongPress : null,
+              child: content,
+            ),
           ),
         ),
+      ),
+      apple: (BuildContext context) => CompanionAppleLineSurface(
+        selected: selected,
+        semanticsHint: widget.semanticsHint,
+        onTap: widget.onTap == null ? null : (Offset? _) => widget.onTap!(),
+        onLongPress: longPress
+            ? (Offset? p) => widget.onLongPressChar!(
+                p == null
+                    ? -1
+                    : companionTextIndexAt(_textKey, widget.text, p) ?? -1,
+              )
+            : null,
+        child: content,
       ),
     );
   }

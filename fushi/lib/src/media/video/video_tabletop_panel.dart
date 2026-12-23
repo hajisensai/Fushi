@@ -2,17 +2,17 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/video/video_apple_seek_glyph.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_player.dart';
-import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
-    show FushiIconButtonControl;
+    show FushiIconButtonControl, fushiAppleSolidButton;
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiTooltip;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' show LiquidOval;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 
@@ -424,23 +424,15 @@ class _AppleRoundButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return FushiTooltip(
       message: tooltip,
-      child: Semantics(
-        button: true,
-        label: tooltip,
-        child: FushiPressScale(
-          child: Material(
-            color: background,
-            shape: const CircleBorder(),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              onTap: onPressed,
-              child: SizedBox.square(
-                dimension: diameter,
-                child: Center(child: glyph),
-              ),
-            ),
-          ),
-        ),
+      excludeFromSemantics: true,
+      child: fushiAppleSolidButton(
+        context,
+        onPressed: onPressed,
+        shape: const LiquidOval(),
+        fill: background,
+        extent: diameter,
+        semanticLabel: tooltip,
+        child: glyph,
       ),
     );
   }

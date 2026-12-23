@@ -1,6 +1,9 @@
 {
   "home_activity": "النشاط",
   "home_activity_empty": "لا يوجد نشاط بعد",
+  "home_ai_agent_example_cards": "أنشئ بطاقات من الجمل التي حفظتها اليوم",
+  "home_ai_agent_example_next": "اختر من مكتبتي ما أقرؤه تاليًا",
+  "home_ai_agent_example_week": "ماذا درست هذا الأسبوع؟",
   "home_continue": "متابعة",
   "home_continue_empty": "لا يوجد ما يمكن متابعته بعد",
   "home_continue_episode": "الحلقة $n",
@@ -118,6 +121,8 @@
   "home_widget_resize": "تغيير الحجم",
   "home_widget_restore_default": "استعادة الافتراضي",
   "home_widget_search_hint": "البحث عن أدوات",
+  "home_widget_size_auto": "ملاءمة المساحة",
+  "home_widget_size_auto_active": "يتلاءم مع المساحة",
   "home_widget_size_range": "قابل للتعديل $min – $max",
   "home_yesterday": "أمس"
 }

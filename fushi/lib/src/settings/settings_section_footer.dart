@@ -9,7 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/settings_text_roles.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
-    show FushiAppleMetrics;
+    show FushiAppleMetrics, settingsAppleRowInset;
 
 /// section footer 文字样式解析器（默认组件层的 [settingsFootnoteStyle]），渲染器要别的
 /// 口径时作参数注入。
@@ -42,6 +42,13 @@ class SettingsSectionFooter extends StatelessWidget {
       );
     }
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    // Apple：与卡内行文字、分组标题同一起点；下方留一个分组间距，不贴着下一组标题。
+    if (settingsAppleRowInset(context) case final double inset) {
+      return Padding(
+        padding: EdgeInsets.fromLTRB(inset, 0, inset, tokens.spacing.card),
+        child: Text(text, style: (style ?? settingsFootnoteStyle)(context)),
+      );
+    }
     return Padding(
       padding: EdgeInsets.fromLTRB(
         tokens.spacing.gap + tokens.spacing.gap / 2,

@@ -1,6 +1,7 @@
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/utils/components/fushi_swipe_action_row.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
@@ -317,11 +318,14 @@ class _TagManagementPageState extends ConsumerState<TagManagementPage> {
         index: index,
         count: count,
         // Apple 分隔线从名称起点开始（跳过色点列）。
-        separatorIndent:
-            metrics.rowHorizontal + leadingWidth + metrics.leadingGap,
-        child: Dismissible(
-          key: ValueKey(tag.id),
-          direction: DismissDirection.endToStart,
+        separatorIndent: metrics.textInset(leadingWidth),
+        child: FushiSwipeActionRow(
+          rowKey: ValueKey<int>(tag.id),
+          icon: FushiIcons.delete,
+          label: t.dialog_delete,
+          // [_deleteTag] 自带确认框，删掉后整表重载；滑完先弹回。
+          removesRow: false,
+          onAction: () => _deleteTag(tag),
           background: Container(
             alignment: Alignment.centerRight,
             padding: EdgeInsets.only(right: tokens.spacing.card),
@@ -332,10 +336,6 @@ class _TagManagementPageState extends ConsumerState<TagManagementPage> {
               color: theme.colorScheme.onError,
             ),
           ),
-          confirmDismiss: (_) async {
-            await _deleteTag(tag);
-            return false;
-          },
           child: Actions(
             actions: <Type, Action<Intent>>{
               // Gamepad: X = delete (the swipe-delete equivalent);

@@ -650,7 +650,7 @@ import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
     show adaptivePageRoute;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart'
-    show FushiSkinStyle, fushiStyleBySkin;
+    show FushiSkinStyle, FushiSkinSwitch, fushiStyleBySkin;
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
@@ -1834,6 +1834,21 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   // 暴露成下面的实例 getter，让顶/底栏图标、按钮条高度、播放键与查词弹窗同一口径
   // 随界面缩放一起放大缩小（TODO-067）。
   static const double _videoButtonBarHeightBase = 56;
+
+  /// Apple 桌面底部：玻璃胶囊一行、进度条一行，以及两行合计高。
+  static const double _videoAppleCapsuleHeightBase = 48;
+  static const double _videoAppleSeekLaneHeightBase = 36;
+  static const double _videoAppleBarGapBase = 8;
+  static const double _videoAppleDesktopBarHeightBase =
+      _videoAppleCapsuleHeightBase +
+      _videoAppleBarGapBase +
+      _videoAppleSeekLaneHeightBase;
+
+  /// Apple 胶囊里一颗按钮的命中区边长：字形 + 16，触屏不小于 48。
+  double _appleButtonExtent(double glyph, {required bool desktop}) => math.max(
+    glyph + 16 * _videoUiScale,
+    desktop ? 0 : kMinInteractiveDimension,
+  );
   static const double _videoControlIconSizeBase = 32;
   static const double _videoPlayPauseIconSizeBase = 36;
   static const double _videoControlTitleFontSizeBase = 16;
@@ -1841,7 +1856,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 按钮条触摸高度，随界面大小缩放（TODO-067）。基线按设计系统取
   /// （[_VideoChromeSkin.buttonBarHeightBase]）。
   double get _videoButtonBarHeight =>
-      _chromeSkin.buttonBarHeightBase * _videoUiScale;
+      _chromeSkin.buttonBarHeightBase(this) * _videoUiScale;
 
   /// M3E 底栏 / 顶栏胶囊高（2026-10-06 遮挡最小化重做）：40 按钮 + 上下各 4 = 48。
   static const double _videoM3eButtonBarHeightBase = 48;
@@ -9352,7 +9367,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
                 return FushiIconButton(
                   key: const Key('video_popup_copy_sentence_button'),
                   tooltip: copied ? t.copied : t.copy,
-                  icon: copied ? Icons.check : Icons.content_copy_outlined,
+                  icon: copied ? FushiIcons.check : Icons.content_copy_outlined,
                   size: kDictionaryPopupTopActionIconSize,
                   constraints: actionBox,
                   padding: EdgeInsets.zero,
@@ -12130,8 +12145,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   }
 
   /// Apple：播放 / 暂停换成 SF 的 play.fill / pause.fill 实心字形（AVKit 不做
-  /// Material 那种 play↔pause 形变动画）。仍是 media_kit 的按钮壳（同尺寸、同颜色
-  /// 来源 `buttonBarButtonColor`、同焦点链路），只换叶子；状态随 [controller] 重建。
+  /// Material 那种 play↔pause 形变动画），按钮是库的玻璃按钮
+  /// （[VideoAppleBarButton]）；状态随 [controller] 重建。
   /// 移动端与 MD3 分支一样在按下时续命控制条（TODO-1059）。
   Widget _applePlayPauseButton(
     VideoPlayerController controller, {
@@ -12153,17 +12168,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           unawaited(controller.playOrPause());
         }
 
-        return desktop
-            ? MaterialDesktopCustomButton(
-                icon: icon,
-                iconSize: size,
-                onPressed: onPressed,
-              )
-            : MaterialCustomButton(
-                icon: icon,
-                iconSize: size,
-                onPressed: onPressed,
-              );
+        return VideoAppleBarButton(
+          onPressed: onPressed,
+          extent: _appleButtonExtent(size, desktop: desktop),
+          child: icon,
+        );
       },
     );
   }
@@ -12563,9 +12572,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       case VideoControlItem.longSeekForward:
         return videoControlItemIcon(item);
       case VideoControlItem.frameBackward:
-        return Icons.arrow_left;
+        return FushiIcons.stepBackward;
       case VideoControlItem.frameForward:
-        return Icons.arrow_right;
+        return FushiIcons.stepForward;
       case VideoControlItem.previousCue:
         return Icons.skip_previous;
       case VideoControlItem.nextCue:
@@ -13186,18 +13195,18 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // SF 没有对应数字字形的秒数由 [VideoAppleSeekGlyph] 在无数字圆箭头里叠数字。
     return FushiTooltip(
       message: tooltip,
-      child: InkWell(
-        onTap: onTap,
-        customBorder: const CircleBorder(),
-        child: Padding(
-          padding: EdgeInsets.all(8 * _videoUiScale),
-          child: VideoAppleSeekGlyph(
-            forward: forward,
-            seconds: seconds,
-            size: _videoControlIconSize,
-            color: color,
-            semanticLabel: label,
-          ),
+      child: VideoAppleBarButton(
+        onPressed: onTap,
+        extent: _appleButtonExtent(
+          _videoControlIconSize,
+          desktop: _isDesktopVideoControls,
+        ),
+        child: VideoAppleSeekGlyph(
+          forward: forward,
+          seconds: seconds,
+          size: _videoControlIconSize,
+          color: color,
+          semanticLabel: label,
         ),
       ),
     );
@@ -13250,7 +13259,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     VideoPlayerController controller, {
     required bool forward,
   }) {
-    final IconData icon = forward ? Icons.arrow_right : Icons.arrow_left;
+    final IconData icon = forward
+        ? FushiIcons.stepForward
+        : FushiIcons.stepBackward;
     final String tooltip = forward
         ? t.shortcut_action_video_next_frame
         : t.shortcut_action_video_previous_frame;
@@ -13263,18 +13274,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       onTrigger: trigger,
       child: FushiTooltip(
         message: tooltip,
-        child: InkWell(
+        child: _chromeSkin.frameStepShell(
+          this,
           onTap: trigger,
-          customBorder: const CircleBorder(),
-          child: Padding(
-            padding: EdgeInsets.all(4 * _videoUiScale),
-            child: FushiIcon(
-              icon,
-              size: _videoControlIconSize * 0.9,
-              color: _videoChromeButtonForeground(
-                Theme.of(context).colorScheme,
-              ),
-            ),
+          child: FushiIcon(
+            icon,
+            size: _videoControlIconSize * 0.9,
+            color: _videoChromeButtonForeground(Theme.of(context).colorScheme),
           ),
         ),
       ),
@@ -14252,7 +14258,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         return FushiListTileControl(
           dense: true,
           title: Text('${speed}x'),
-          trailing: selected ? FushiIcon(Icons.check, color: cs.primary) : null,
+          trailing: selected
+              ? FushiIcon(FushiIcons.check, color: cs.primary)
+              : null,
           onTap: () => unawaited(_setSpeed(speed)),
         );
       },

@@ -10,6 +10,9 @@ import 'package:fushi/src/srs/srs_rich_format.dart' show kSrsHighlightDefault;
 import 'package:fushi/src/srs/srs_review_edit.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -253,27 +256,49 @@ class _EditKey extends StatelessWidget {
         enabled: enabled,
         label: tooltip,
         excludeSemantics: true,
-        child: FushiPressScale(
-          enabled: enabled,
-          child: Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              onTap: enabled ? onTap : null,
-              canRequestFocus: false,
-              borderRadius: tokens.radii.controlRadius,
-              child: Container(
-                width: 48,
-                height: 48,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: tokens.surfaces.search,
-                  borderRadius: tokens.radii.controlRadius,
+        child: FushiSkinSwitch(
+          // Apple：透明玻璃圆钮（未选中态的 `.filled`），浮在卡面 / 底栏上方。
+          apple: (BuildContext context) {
+            final FushiAppleColors apple = appleColorsOf(context);
+            final Color fg = enabled ? apple.label : apple.tertiaryLabel;
+            return ExcludeFocus(
+              child: FushiIconButtonControl.filled(
+                onPressed: enabled ? onTap : null,
+                isSelected: false,
+                color: fg,
+                constraints: const BoxConstraints.tightFor(
+                  width: 48,
+                  height: 48,
                 ),
-                child: IconTheme.merge(
-                  data: IconThemeData(color: fg),
-                  child: DefaultTextStyle.merge(
-                    style: context.fushiType.titleMedium.copyWith(color: fg),
-                    child: child,
+                icon: DefaultTextStyle.merge(
+                  style: context.fushiType.titleMedium.copyWith(color: fg),
+                  child: child,
+                ),
+              ),
+            );
+          },
+          material: (BuildContext context) => FushiPressScale(
+            enabled: enabled,
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                onTap: enabled ? onTap : null,
+                canRequestFocus: false,
+                borderRadius: tokens.radii.controlRadius,
+                child: Container(
+                  width: 48,
+                  height: 48,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: tokens.surfaces.search,
+                    borderRadius: tokens.radii.controlRadius,
+                  ),
+                  child: IconTheme.merge(
+                    data: IconThemeData(color: fg),
+                    child: DefaultTextStyle.merge(
+                      style: context.fushiType.titleMedium.copyWith(color: fg),
+                      child: child,
+                    ),
                   ),
                 ),
               ),

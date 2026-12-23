@@ -9,6 +9,42 @@ import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show FushiAppleMetrics, fushiAppleMacScale;
 
+/// 下拉 / 选择行的当前值换字时旧值淡出、新值淡入（做法来自 chen08209/prism_ui 的
+/// `PopupSelect`）。[value] 变了才过渡。与设计系统无关，两套共用。
+class FushiValueSwitcher extends StatelessWidget {
+  const FushiValueSwitcher({
+    required this.value,
+    required this.child,
+    super.key,
+  });
+
+  final String value;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => AnimatedSwitcher(
+    duration: fushiMotionDuration(context, FushiMotion.short),
+    switchInCurve: FushiMotion.standard,
+    switchOutCurve: FushiMotion.standard,
+    layoutBuilder: (Widget? current, List<Widget> previous) => Stack(
+      alignment: AlignmentDirectional.centerStart,
+      children: <Widget>[
+        // 旧值只淡出，不占版面：按钮宽度立刻跟新值走。
+        for (final Widget old in previous)
+          Positioned.fill(
+            child: OverflowBox(
+              alignment: AlignmentDirectional.centerStart,
+              maxWidth: double.infinity,
+              child: old,
+            ),
+          ),
+        if (current != null) current,
+      ],
+    ),
+    child: KeyedSubtree(key: ValueKey<String>(value), child: child),
+  );
+}
+
 /// Apple 设计系统的 pop-up 按钮外观（iOS 27 / macOS 27），筛选胶囊、行内下拉、
 /// 表单下拉的 Apple 分支共用这一份。
 ///
@@ -146,12 +182,15 @@ class FushiApplePopUpButtonFace extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             child: labelWidget!,
           )
-        : Text(
-            label!,
-            maxLines: labelMaxLines,
-            softWrap: labelMaxLines > 1,
-            overflow: TextOverflow.ellipsis,
-            style: textStyle,
+        : FushiValueSwitcher(
+            value: label!,
+            child: Text(
+              label!,
+              maxLines: labelMaxLines,
+              softWrap: labelMaxLines > 1,
+              overflow: TextOverflow.ellipsis,
+              style: textStyle,
+            ),
           );
     if (expand) {
       text = Expanded(

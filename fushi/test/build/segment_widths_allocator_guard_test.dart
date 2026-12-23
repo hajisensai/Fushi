@@ -91,9 +91,10 @@ void main() {
           'FushiSegmentRow(',
       'lib/src/utils/components/glass/fushi_glass_toggles.dart':
           'FushiSegmentRow(',
-      // Apple 分段式页签（_FushiGlassTabBar）的铺满档。
+      // Apple 分段式页签（_FushiGlassTabBar）：控件本体是库的
+      // GlassSegmentedControl，段宽由共用分宽定好后交给它。
       'lib/src/utils/components/glass/fushi_glass_bars.dart':
-          'FushiSegmentRow(',
+          'fushiSegmentWidths(',
     };
     for (final MapEntry<String, String> e in wired.entries) {
       expect(

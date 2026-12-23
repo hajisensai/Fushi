@@ -124,12 +124,18 @@ class FushiAppleColors extends ThemeExtension<FushiAppleColors> {
   final Color warning;
 
   @override
-  FushiAppleColors copyWith({Color? accent}) => FushiAppleColors(
+  FushiAppleColors copyWith({
+    Color? accent,
+    Color? secondaryGroupedBackground,
+    Color? tertiaryGroupedBackground,
+  }) => FushiAppleColors(
     accent: accent ?? this.accent,
     onAccent: accent == null ? onAccent : appleOnAccent(accent),
     groupedBackground: groupedBackground,
-    secondaryGroupedBackground: secondaryGroupedBackground,
-    tertiaryGroupedBackground: tertiaryGroupedBackground,
+    secondaryGroupedBackground:
+        secondaryGroupedBackground ?? this.secondaryGroupedBackground,
+    tertiaryGroupedBackground:
+        tertiaryGroupedBackground ?? this.tertiaryGroupedBackground,
     label: label,
     secondaryLabel: secondaryLabel,
     tertiaryLabel: tertiaryLabel,
@@ -189,6 +195,34 @@ FushiAppleColors appleColorsOfTheme(ThemeData theme) =>
     // 在这里取 Fushi 的色调面（[FushiAppleColors.fromScheme]）。
     FushiAppleColors.fromScheme(theme.colorScheme);
 
+/// 浮起面（iOS 的 `UIUserInterfaceLevel.elevated`）：[child] 摆在比页面底亮的
+/// 面板上（玻璃侧栏）时，深色的分组底整体抬一级，否则分组比面板还暗、分不出组。
+/// 浅色的分组底本来就比面板亮，不变；没挂 Apple 色板的主题不变。
+class FushiAppleElevatedScope extends StatelessWidget {
+  const FushiAppleElevatedScope({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final FushiAppleColors? base = theme.extension<FushiAppleColors>();
+    if (base == null || theme.brightness != Brightness.dark) return child;
+    return Theme(
+      data: theme.copyWith(
+        // 同类型的后一份替换前一份。
+        extensions: theme.extensions.values.followedBy(<FushiAppleColors>[
+          base.copyWith(
+            secondaryGroupedBackground: base.tertiaryGroupedBackground,
+            tertiaryGroupedBackground: const Color(0xFF3A3A3C),
+          ),
+        ]),
+      ),
+      child: child,
+    );
+  }
+}
+
 /// 「恒深色」的 Apple 系统色：漫画阅读器 chrome、视频控件、页图上的空状态这类
 /// 永远压在黑底 / 画面上的控件层，不随 app 亮暗换色——浅色 app 里照样要深色档
 /// （白字、深色填充）。强调色跟随 app：单色强调色（浅黑 / 深白）在深色档一律取
@@ -205,10 +239,42 @@ FushiAppleColors appleDarkColorsOf(BuildContext context) {
   );
 }
 
+/// iOS 默认强调色（浅色档 systemBlue）。
+const Color kAppleSystemBlue = Color(0xFF007AFF);
+
+/// 系统强调色原样使用；只有在页面底上看不清（对比度 < 3:1，如浅色下的亮黄、深色下的
+/// 近黑）时，保留色相与饱和度，把明度移到刚好看得清。灰色系统色保持灰色。
+Color appleReadableAccent(Color accent, Brightness brightness) {
+  final bool dark = brightness == Brightness.dark;
+  final double background = dark
+      ? const Color(0xFF1C1C1E).computeLuminance()
+      : 1;
+  bool readable(Color c) {
+    final double l = c.computeLuminance();
+    return (math.max(l, background) + 0.05) /
+            (math.min(l, background) + 0.05) >=
+        3;
+  }
+
+  if (readable(accent)) return accent;
+  final Hct hct = Hct.fromInt(accent.toARGB32());
+  double tone = hct.tone;
+  Color candidate = accent;
+  while (!readable(candidate) && (dark ? tone < 100 : tone > 0)) {
+    tone = (tone + (dark ? 1 : -1)).clamp(0, 100).toDouble();
+    candidate = Color(Hct.from(hct.hue, hct.chroma, tone).toInt());
+  }
+  return candidate;
+}
+
 /// [appleDarkColorsOf] 的强调色换算（导出给需要单独换算强调色的调用点）。
 Color appleDarkTierAccent(Color accent) {
   final int argb = accent.toARGB32();
   if (argb == 0xFF000000 || argb == 0xFFFFFFFF) return Colors.white;
+  // 灰色只可能是系统强调色原值（主题派生的强调色恒有彩），不回落成蓝。
+  if (Hct.fromInt(argb).chroma < 8) {
+    return appleReadableAccent(accent, Brightness.dark);
+  }
   return appleAccentFrom(accent, Brightness.dark);
 }
 
@@ -232,10 +298,6 @@ Color appleOnAccent(Color accent) =>
     ? Colors.white
     : Colors.black;
 
-/// 默认主题的单色强调色：浅色黑、深色白（iOS 单色界面，白底黑字 / 黑底白字）。
-Color appleMonochromeAccent(Brightness brightness) =>
-    brightness == Brightness.dark ? Colors.white : Colors.black;
-
 /// 不透明地叠色（把半透明系统色压平到底色上，给只收不透明色的 MD3 槽位用）。
 Color _over(Color fg, Color bg) => Color.alphaBlend(fg, bg);
 
@@ -243,38 +305,39 @@ Color _over(Color fg, Color bg) => Color.alphaBlend(fg, bg);
 /// 文字 / 描边槽位换成 Apple 系统色。MD3 组件主题读这些槽位，因此仍走 Material
 /// 渲染的少数表面也自动是 Apple 观感。
 ///
-/// [monochrome]（默认主题）：强调色取单色（浅色黑 / 深色白），不从主题色派生。
-ColorScheme appleColorScheme(ColorScheme base, {bool monochrome = false}) {
+/// [accent]：系统强调色原值（「跟随系统取色」）；null = 从 [base] 的主题色派生。
+ColorScheme appleColorScheme(ColorScheme base, {Color? accent}) {
   final Brightness b = base.brightness;
   final bool dark = b == Brightness.dark;
-  final Color accent = monochrome
-      ? appleMonochromeAccent(b)
-      : appleAccentFrom(base.primary, b);
-  final Color onAccent = appleOnAccent(accent);
-  final FushiAppleColors a = FushiAppleColors.of(b, accent);
+  final Color resolvedAccent = accent == null
+      ? appleAccentFrom(base.primary, b)
+      : appleReadableAccent(accent, b);
+  final Color onAccent = appleOnAccent(resolvedAccent);
+  final FushiAppleColors a = FushiAppleColors.of(b, resolvedAccent);
   final Color bg = a.groupedBackground;
   final Color card = a.secondaryGroupedBackground;
   final Color raised = dark ? const Color(0xFF2C2C2E) : const Color(0xFFE5E5EA);
   final Color raisedHigh = dark
       ? const Color(0xFF3A3A3C)
       : const Color(0xFFD1D1D6);
-  final Color tintedAccent = monochrome
-      ? _over(a.fill, card)
-      : _over(accent.withValues(alpha: dark ? 0.26 : 0.14), card);
+  final Color tintedAccent = _over(
+    resolvedAccent.withValues(alpha: dark ? 0.26 : 0.14),
+    card,
+  );
   final Color fillOpaque = _over(a.fill, card);
   return base.copyWith(
-    primary: accent,
+    primary: resolvedAccent,
     onPrimary: onAccent,
     primaryContainer: tintedAccent,
-    onPrimaryContainer: accent,
+    onPrimaryContainer: resolvedAccent,
     primaryFixed: tintedAccent,
     primaryFixedDim: tintedAccent,
-    onPrimaryFixed: accent,
-    onPrimaryFixedVariant: accent,
-    inversePrimary: accent,
+    onPrimaryFixed: resolvedAccent,
+    onPrimaryFixedVariant: resolvedAccent,
+    inversePrimary: resolvedAccent,
     // 选中态底（导航选中行、选中 chip、分段选中）：Apple 用中性灰填充 +
     // 强调色图标 / 文字，不是 MD3 的 tonal 彩色容器。
-    secondary: accent,
+    secondary: resolvedAccent,
     onSecondary: onAccent,
     secondaryContainer: fillOpaque,
     onSecondaryContainer: a.label,

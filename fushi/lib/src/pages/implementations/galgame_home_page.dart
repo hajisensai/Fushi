@@ -37,7 +37,6 @@ import 'package:fushi/src/pages/implementations/game_shared.dart';
 import 'package:fushi/src/pages/implementations/games/apple/apple_galgame_home.dart';
 import 'package:fushi/src/pages/implementations/games/apple/apple_galgame_home_widgets.dart'
     show AppleGalgameHomeSkeleton;
-import 'package:fushi/src/pages/implementations/games/galgame_detail_route.dart';
 import 'package:fushi/src/pages/implementations/games/galgame_home_blocks.dart';
 import 'package:fushi/src/pages/implementations/games/galgame_home_cover_art.dart';
 import 'package:fushi/src/pages/implementations/games/galgame_home_model.dart';
@@ -82,6 +81,8 @@ import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/cover_image.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
+    show adaptivePageRoute;
 import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 游戏模块的默认首屏（游戏首页 / 仪表盘），布局对齐 ReinaManager `HomePage`
@@ -110,7 +111,7 @@ import 'package:fushi/src/utils/state_resource_scope.dart';
 /// 2026-11-24 Apple（Cupertino，`isGlassDesign`）方案 A「货架式」：Apple 档只有
 /// 一种版面 [AppleGalgameHome]（不跟随拼贴 / 封面网格偏好），State 把「画什么」收成
 /// [GalgameHomeViewData]、把动作收成 [GalgameHomeActions] 交出去，业务仍只在这里；
-/// 详情走推入 + 封面共享元素（[pushGalgameDetail]）；Windows 串流开关在 Apple 档
+/// 详情从卡片原位放大；Windows 串流开关在 Apple 档
 /// 登记成工具栏玻璃胶囊（同文案、同回调）。墨水屏仍走经典版式。
 class GalgameHomePage extends ConsumerStatefulWidget {
   const GalgameHomePage({
@@ -563,69 +564,33 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage>
     }
   }
 
-  /// 打开详情页（按设计系统分派的推入，[pushGalgameDetail]）；返回后重载（把
-  /// 详情页的编辑 / 刮削同步回首屏）。[coverHeroTag] 非 null = 发起处的封面挂着
-  /// 同 tag 的 Hero（Apple 首卡 / 货架），详情封面作为共享元素接住。
-  Future<void> _openDetail(GalgameEntry game, {String? coverHeroTag}) async {
-    await pushGalgameDetail<void>(
-      context: context,
-      builder: (BuildContext ctx) => GalgameDetailPage(
-        gameId: game.id,
-        coverHeroTag: coverHeroTag,
-        onLaunch: () {
-          final GalgameEntry? latest = _repo.byId(game.id);
-          if (latest != null) unawaited(_launchGame(latest));
-        },
+  /// 打开详情页：从最近点过的那张卡 / 那个块原位放大（没有就普通推入）；返回后
+  /// 重载，把详情页的编辑 / 刮削同步回首屏。两版首页共用。
+  Future<void> _openDetail(GalgameEntry game) async {
+    await Navigator.of(context).push<void>(
+      adaptivePageRoute<void>(
+        context: context,
+        zoomFromCard: true,
+        builder: (BuildContext ctx) => GalgameDetailPage(
+          gameId: game.id,
+          onLaunch: () {
+            final GalgameEntry? latest = _repo.byId(game.id);
+            if (latest != null) unawaited(_launchGame(latest));
+          },
+        ),
       ),
     );
     await _reload();
   }
 
-  /// 拼贴版的「详情」：从被点块的原位放大（[pushGalgameDetailFromOrigin]，减弱
-  /// 动效时淡入淡出）；返回后重载。
-  Future<void> _openDetailFrom(
-    GalgameEntry game,
-    GalgameBlockOrigin origin,
-  ) async {
-    await pushGalgameDetailFromOrigin<void>(
-      context: context,
-      originContext: origin.context,
-      containerColor: origin.containerColor,
-      originRadius: origin.radius,
-      builder: (BuildContext ctx) => GalgameDetailPage(
-        gameId: game.id,
-        // 首块发起时封面作为共享元素飞过去（-7° → 0°，GA24）。
-        coverHeroTag: origin.coverHeroTag,
-        onLaunch: () {
-          final GalgameEntry? latest = _repo.byId(game.id);
-          if (latest != null) unawaited(_launchGame(latest));
-        },
-      ),
-    );
-    await _reload();
-  }
-
-  /// 长按 / 右键：与游戏库同一份上下文菜单，「详情」项走原位放大。
-  Future<void> _showItemMenu(GalgameEntry game, GalgameBlockOrigin origin) =>
-      showGalgameItemMenu(
-        context: context,
-        ref: ref,
-        game: game,
-        onDetail: () => unawaited(_openDetailFrom(game, origin)),
-        onLaunch: () => unawaited(_launchGame(game)),
-      );
-
-  /// Apple 版面的长按 / 右键 / 「⋯」：与游戏库同一份上下文菜单，「详情」项走
-  /// 推入（带发起处封面的 Hero tag）。
-  Future<void> _showAppleItemMenu(GalgameEntry game, {String? coverHeroTag}) =>
-      showGalgameItemMenu(
-        context: context,
-        ref: ref,
-        game: game,
-        onDetail: () =>
-            unawaited(_openDetail(game, coverHeroTag: coverHeroTag)),
-        onLaunch: () => unawaited(_launchGame(game)),
-      );
+  /// 长按 / 右键 / 「⋯」：与游戏库同一份上下文菜单。两版首页共用。
+  Future<void> _showItemMenu(GalgameEntry game) => showGalgameItemMenu(
+    context: context,
+    ref: ref,
+    game: game,
+    onDetail: () => unawaited(_openDetail(game)),
+    onLaunch: () => unawaited(_launchGame(game)),
+  );
 
   /// Apple 版面要画的数据（与拼贴版同一批 getter：可见游戏、继续首块、随机、
   /// 时间线过滤与聚合）。
@@ -711,10 +676,8 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage>
   /// Apple 版面的动作：全部是本 State 的同一份实现。
   GalgameHomeActions get _appleActions => GalgameHomeActions(
     launch: (GalgameEntry g) => unawaited(_launchGame(g)),
-    openDetail: (GalgameEntry g, {String? coverHeroTag}) =>
-        unawaited(_openDetail(g, coverHeroTag: coverHeroTag)),
-    showMenu: (GalgameEntry g, {String? coverHeroTag}) =>
-        unawaited(_showAppleItemMenu(g, coverHeroTag: coverHeroTag)),
+    openDetail: (GalgameEntry g) => unawaited(_openDetail(g)),
+    showMenu: (GalgameEntry g) => unawaited(_showItemMenu(g)),
     reroll: _reroll,
     openLibraryWith: (GalgameLibraryViewRequest r) =>
         unawaited(_openLibraryWith(r)),
@@ -1232,8 +1195,8 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage>
                 '${_relativeTime(game.lastPlayedMs, DateTime.now())}'
           : null,
       onLaunch: () => unawaited(_launchGame(game)),
-      onDetail: (GalgameBlockOrigin o) => unawaited(_openDetailFrom(game, o)),
-      onMenu: (GalgameBlockOrigin o) => unawaited(_showItemMenu(game, o)),
+      onDetail: () => unawaited(_openDetail(game)),
+      onMenu: () => unawaited(_showItemMenu(game)),
       onWorkbench: sessionActive ? widget.onShowMonitor : null,
     );
   }
@@ -1250,9 +1213,8 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage>
           _relativeTime(game.lastPlayedMs, DateTime.now()),
       ]),
       onTap: () => unawaited(_launchGame(game)),
-      onLongPress: (GalgameBlockOrigin o) => unawaited(_showItemMenu(game, o)),
-      onSecondaryTap: (GalgameBlockOrigin o) =>
-          unawaited(_showItemMenu(game, o)),
+      onLongPress: () => unawaited(_showItemMenu(game)),
+      onSecondaryTap: () => unawaited(_showItemMenu(game)),
     );
   }
 
@@ -1286,10 +1248,8 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage>
           game.developer,
         ]),
         onTap: () => unawaited(_launchGame(game)),
-        onLongPress: (GalgameBlockOrigin o) =>
-            unawaited(_openDetailFrom(game, o)),
-        onSecondaryTap: (GalgameBlockOrigin o) =>
-            unawaited(_openDetailFrom(game, o)),
+        onLongPress: () => unawaited(_openDetail(game)),
+        onSecondaryTap: () => unawaited(_openDetail(game)),
         topEndAction: (FushiCoverBlockColors colors) => GalgameBlockButton(
           label: t.game_random_reroll,
           icon: FushiIcons.refresh,
@@ -1649,6 +1609,7 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage>
     );
     return FushiCard(
       tone: FushiCardTone.secondary,
+      zoomSource: true,
       padding: const EdgeInsets.all(12),
       focusId: FushiFocusId('game-dashboard-random-${game.id}'),
       onTap: () => unawaited(_launchGame(game)),

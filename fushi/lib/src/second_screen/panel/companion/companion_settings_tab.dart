@@ -9,6 +9,7 @@ import 'package:fushi/src/second_screen/panel/companion/companion_panel_session.
 import 'package:fushi/src/second_screen/panel/companion/companion_settings_controller.dart';
 import 'package:fushi/src/second_screen/panel/companion/modules/companion_module_widgets.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
+import 'package:fushi/src/utils/components/apple/apple_radii.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
     show FushiM3eShape;
@@ -24,7 +25,8 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
-    show FushiDividerControl;
+    show FushiAppleRow, FushiDividerControl;
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 /// The companion's Settings tab (S4): a search field, the settings of what
 /// the top screen shows ("For this screen · Reader"), then every category.
@@ -1085,47 +1087,65 @@ class _ChoiceLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
+    final Widget content = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 52),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: Text(
+              row.title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodyLarge,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              row.display,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelLarge?.copyWith(
+                color: theme.colorScheme.primary,
+              ),
+            ),
+          ),
+          FushiIcon(
+            FushiIcons.chevronRight,
+            size: 20,
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ],
+      ),
+    );
     return FushiPressScale(
       enabled: onTap != null,
-      child: Semantics(
-        button: true,
-        label: row.title,
-        value: row.display,
-        excludeSemantics: true,
-        child: InkWell(
-          key: ValueKey<String>('companion-setting-${row.key}-pick'),
+      child: FushiSkinSwitch(
+        material: (BuildContext context) => Semantics(
+          button: true,
+          label: row.title,
+          value: row.display,
+          excludeSemantics: true,
+          child: InkWell(
+            key: ValueKey<String>('companion-setting-${row.key}-pick'),
+            onTap: onTap,
+            borderRadius: FushiM3eShape.smallRadius,
+            child: content,
+          ),
+        ),
+        apple: (BuildContext context) => Semantics(
+          button: true,
+          enabled: onTap != null,
+          label: row.title,
+          value: row.display,
           onTap: onTap,
-          borderRadius: FushiM3eShape.smallRadius,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 52),
-            child: Row(
-              children: <Widget>[
-                Expanded(
-                  child: Text(
-                    row.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyLarge,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Text(
-                    row.display,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelLarge?.copyWith(
-                      color: theme.colorScheme.primary,
-                    ),
-                  ),
-                ),
-                FushiIcon(
-                  FushiIcons.chevronRight,
-                  size: 20,
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ],
-            ),
+          excludeSemantics: true,
+          child: FushiAppleRow(
+            key: ValueKey<String>('companion-setting-${row.key}-pick'),
+            enabled: onTap != null,
+            onTap: onTap,
+            borderRadius: FushiAppleRadii.of(context).selectionRadius,
+            child: content,
           ),
         ),
       ),

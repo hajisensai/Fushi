@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/physics.dart';
+import 'package:fushi/src/utils/components/fushi_elastic_press.dart';
 import 'package:fushi/src/media/video/video_chrome_colors.dart';
 import 'package:fushi/src/media/video/video_control_bar.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -357,7 +358,7 @@ String videoM3eFormatTime(Duration value, {Duration? reference}) {
 /// MD3 Expressive 的播放器图标钮。
 ///
 /// [tonal] = 常驻 tonal 圆底（顶栏右侧按钮组）；false = 透明底，悬停 / 聚焦才出
-/// 状态层（底栏）。按下弹簧形变到圆角方形（[FushiPressMorph]）。本体仍是 Material
+/// 状态层（底栏）。按下整体鼓起再弹回（[FushiButtonMorph]）。本体仍是 Material
 /// [IconButton]：Tab 聚焦、Enter / 手柄 A 触发、语义、tooltip 链路与 media_kit 的
 /// 按钮完全相同，只换外观。
 class VideoM3eIconButton extends StatelessWidget {
@@ -439,7 +440,7 @@ class VideoM3eIconButton extends StatelessWidget {
           ? const BorderSide(color: Colors.white, width: 1.5)
           : null,
     );
-    return FushiPressMorph(
+    return FushiButtonMorph(
       enabled: onPressed != null,
       style: eink
           ? style.copyWith(
@@ -448,11 +449,9 @@ class VideoM3eIconButton extends StatelessWidget {
               ),
             )
           : style,
-      trackPointer: true,
-      pressedRadius: extent * 0.24,
       selected: toned || selected,
       selectedRadius: extent * 0.3,
-      builder: (BuildContext context, ButtonStyle? s, _) => IconButton(
+      builder: (BuildContext context, ButtonStyle? s) => IconButton(
         onPressed: onPressed,
         style: s,
         iconSize: iconSize ?? extent * 0.5,
@@ -473,7 +472,7 @@ enum VideoM3ePlayButtonStyle {
 
 /// MD3 Expressive 播放 / 暂停键：外形是统一的主播放键多边形
 /// （[fushiPlayButtonBorder]），播放态转半瓣（[fushiPlayButtonRotation]），按下
-/// 整体收紧；字形是 Material 的 play↔pause 形变图标，与外形同一根弹簧。
+/// 整体鼓起再弹回；字形是 Material 的 play↔pause 形变图标，与外形同一根弹簧。
 class VideoM3ePlayPauseButton extends StatefulWidget {
   const VideoM3ePlayPauseButton({
     super.key,
@@ -509,13 +508,11 @@ class _VideoM3ePlayPauseButtonState extends State<VideoM3ePlayPauseButton>
     initial: widget.playing ? 1 : 0,
     spring: fushiExpressiveDefaultSpatial,
   );
-  late final FushiSpring _press = FushiSpring(vsync: this);
 
   @override
   void initState() {
     super.initState();
     _shape;
-    _press;
   }
 
   @override
@@ -532,12 +529,7 @@ class _VideoM3ePlayPauseButtonState extends State<VideoM3ePlayPauseButton>
   @override
   void dispose() {
     _shape.dispose();
-    _press.dispose();
     super.dispose();
-  }
-
-  void _setPressed(bool value) {
-    _press.animateTo(value ? 1 : 0, animate: fushiMotionEnabled(context));
   }
 
   @override
@@ -565,13 +557,9 @@ class _VideoM3ePlayPauseButtonState extends State<VideoM3ePlayPauseButton>
           : BorderSide.none,
     );
     final Widget body = AnimatedBuilder(
-      animation: Listenable.merge(<Listenable>[
-        _shape.animation,
-        _press.animation,
-      ]),
+      animation: _shape.animation,
       builder: (BuildContext context, Widget? icon) {
         final double s = _shape.value;
-        final double p = _press.value.clamp(0.0, 1.0);
         final double angle = fushiPlayButtonRotation(s);
         Widget surface = DecoratedBox(
           decoration: ShapeDecoration(color: bg, shape: shape),
@@ -592,10 +580,7 @@ class _VideoM3ePlayPauseButtonState extends State<VideoM3ePlayPauseButton>
             ),
           );
         }
-        return Transform.scale(
-          scale: 1 - 0.04 * p,
-          child: Transform.rotate(angle: angle, child: surface),
-        );
+        return Transform.rotate(angle: angle, child: surface);
       },
       child: Center(
         child: AnimatedIcon(
@@ -613,10 +598,7 @@ class _VideoM3ePlayPauseButtonState extends State<VideoM3ePlayPauseButton>
     return SizedBox(
       width: w,
       height: h,
-      child: Listener(
-        onPointerDown: (_) => _setPressed(true),
-        onPointerUp: (_) => _setPressed(false),
-        onPointerCancel: (_) => _setPressed(false),
+      child: FushiElasticPress(
         child: Semantics(
           button: true,
           label: widget.semanticLabel,

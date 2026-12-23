@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:fushi_anki/fushi_anki_core.dart' show AnkiNoteHandle;
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_swipe_action_row.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/dictionary/dictionary_file_health.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
@@ -1800,10 +1801,6 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
         .toList(growable: false);
   }
 
-  /// 正在被左滑的那条最近搜索（Apple）：滑动时给它垫上分组底色，让滑开露出的
-  /// 删除红底只在行尾，不透过透明的行内容铺满整行。
-  String? _swipingRecentSearch;
-
   void _searchRecent(String term) {
     // 建议面板随即收起（框里有字了），先把焦点交回输入框，手柄 / Tab 不落空。
     if (!_searchFocusNode.hasFocus && _searchFocusNode.canRequestFocus) {
@@ -1820,9 +1817,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
         searchTerm: term,
       ),
     );
-    setState(() {
-      if (_swipingRecentSearch == term) _swipingRecentSearch = null;
-    });
+    setState(() {});
   }
 
   void _clearRecentSearches() {
@@ -1940,40 +1935,26 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                 // 分隔线从文字起点开始（行首 18 号时钟 + 12 间距之后）。
                 separatorIndent: metrics.rowHorizontal + 30,
                 onTap: () => _searchRecent(rows[i]),
-                child: Dismissible(
-                  key: ValueKey<String>(
+                child: FushiSwipeActionRow(
+                  rowKey: ValueKey<String>(
                     'home_dictionary_recent_swipe_${rows[i]}',
                   ),
-                  direction: DismissDirection.endToStart,
-                  onUpdate: (DismissUpdateDetails details) {
-                    final String? swiping = details.progress > 0
-                        ? rows[i]
-                        : null;
-                    if (swiping == _swipingRecentSearch) return;
-                    setState(() => _swipingRecentSearch = swiping);
-                  },
-                  onDismissed: (_) => _removeRecentSearch(rows[i]),
-                  // 统一滑动操作底（Apple 系统红 / MD3 errorContainer）；外层分段
-                  // 卡已按组内位置裁圆角，这里不再另给圆角。
+                  icon: CupertinoIcons.delete,
+                  label: t.dialog_delete,
+                  onAction: () => _removeRecentSearch(rows[i]),
                   background: const FushiSwipeActionBackground(
                     icon: CupertinoIcons.delete,
                     destructive: true,
                     borderRadius: BorderRadius.zero,
                   ),
-                  // 结构恒定：底色层一直在，只在被左滑时才不透明。
-                  child: ColoredBox(
-                    color: _swipingRecentSearch == rows[i]
-                        ? apple.secondaryGroupedBackground
-                        : Colors.transparent,
-                    child: FushiListItem(
-                      minHeight: 44,
-                      leading: FushiIcon(
-                        CupertinoIcons.clock,
-                        size: 18,
-                        color: apple.secondaryLabel,
-                      ),
-                      title: Text(rows[i].replaceAll('\n', ' ')),
+                  child: FushiListItem(
+                    minHeight: 44,
+                    leading: FushiIcon(
+                      CupertinoIcons.clock,
+                      size: 18,
+                      color: apple.secondaryLabel,
                     ),
+                    title: Text(rows[i].replaceAll('\n', ' ')),
                   ),
                 ),
               ),

@@ -316,6 +316,7 @@ import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
 import 'package:fushi/src/utils/system_transparency.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/utils/components/fushi_text_selection.dart';
+import 'package:fushi/src/utils/components/fushi_theme_cross_fade.dart';
 
 Color? _savedSplashColor;
 
@@ -3947,12 +3948,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
           // 桌面端自动滚动条：外观不变，按偏一点也能抓住拇指拖、点轨道不再
           // 整页乱跳（见 FushiScrollBehavior）。
           scrollBehavior: const FushiScrollBehavior(),
-          // 启动首帧从 fallback 主题切到持久化主题时不做过渡；首帧呈现后恢复
-          // 正常的主题交叉过渡。墨水屏下始终关闭（中间灰帧每帧一次局部刷新）。
-          themeAnimationStyle:
-              (!_initialThemePresented || appModel.themeNotifier.einkMode)
-              ? AnimationStyle.noAnimation
-              : fushiThemeAnimationStyle,
+          // 换主题的过渡由下面 builder 里的 [FushiThemeCrossFade] 画（旧画面整屏
+          // 淡出）；框架自带的逐帧插值会让整棵树重建几十次，关掉。
+          themeAnimationStyle: AnimationStyle.noAnimation,
           // This is responsible for the initialising the global spacing across
           // the entire project, making use of the [spaces] package.
           builder: (context, child) {
@@ -4201,7 +4199,13 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
             // 第二块屏：新副屏出现时在主屏问一次「要用这块屏幕吗」（auto 策略）。
             return SecondScreenApprovalHost(
               openLink: _openCompanionLink,
-              child: SmoothWheelScrollScope(child: gated),
+              // 启动首帧从 fallback 主题切到持久化主题时不淡变；墨水屏下始终关闭
+              // （中间灰帧每帧一次局部刷新）。
+              child: FushiThemeCrossFade(
+                enabled:
+                    _initialThemePresented && !appModel.themeNotifier.einkMode,
+                child: SmoothWheelScrollScope(child: gated),
+              ),
             );
           },
         ),

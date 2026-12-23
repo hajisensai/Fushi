@@ -1,15 +1,23 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/shortcuts/gamepad_service.dart'
+    show dispatchGamepadButtonIntent;
+import 'package:fushi/src/shortcuts/input_binding.dart' show GamepadButton;
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_apple_toast_hud.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
+import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_bar_cluster.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_menu.dart'
+    show FushiAppleMenuSectionHeader, kFushiGlassSubmenuHoverDelay;
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
@@ -39,6 +47,20 @@ void main() {
     for (int i = 0; i < 8; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
+  }
+
+  /// 键盘焦点正落在 [label] 那一行上。
+  void expectFocusOn(String label) {
+    final FocusNode? focus = FocusManager.instance.primaryFocus;
+    expect(focus, isNot(isA<FocusScopeNode>()));
+    expect(
+      find.descendant(
+        of: find.byElementPredicate((Element e) => e == focus!.context),
+        matching: find.text(label),
+      ),
+      findsOneWidget,
+      reason: '焦点应在 $label，实际 $focus',
+    );
   }
 
   Future<void> pumpOpener(
@@ -82,7 +104,7 @@ void main() {
 
     // iOS 27 UIAlertController 的 preferredAction：与其余按钮同一枚中性洗色
     // 平填充胶囊，只把字加粗（label 色），不着强调色、无玻璃高光边
-    // （079ce4b49fd，用户 2026-11-24 选定）。
+    // （079ce4b49fd，用户 2026-11-24 选定）。面板与按钮是库的 GlassDialog。
     testWidgets('glass alert: primary is a flat wash capsule with bold label', (
       WidgetTester tester,
     ) async {
@@ -94,21 +116,51 @@ void main() {
           builder: (_) => dialog(onOk: () {}),
         ),
       );
-      final Finder okButton = find.ancestor(
-        of: find.text('OK'),
-        matching: find.byType(FushiPlainButton),
-      );
-      final BuildContext ctx = tester.element(okButton);
-      expect(
-        tester.widget<FushiPlainButton>(okButton).fill,
-        fushiAppleActionWash(ctx),
-      );
-      final TextStyle ok = DefaultTextStyle.of(
-        tester.element(find.text('OK')),
-      ).style;
+      final Finder alert = find.byType(GlassDialog);
+      final BuildContext ctx = tester.element(alert);
+      final GlassDialogAction primary = tester
+          .widget<GlassDialog>(alert)
+          .actions
+          .singleWhere((GlassDialogAction a) => a.isPrimary);
+      expect(primary.label, 'OK');
+      expect(primary.tintColor, fushiAppleActionWash(ctx));
+      final TextStyle ok = tester.widget<Text>(find.text('OK')).style!;
       expect(ok.color, appleColorsOf(ctx).label);
       expect(ok.fontWeight, FontWeight.w600);
       expect(find.byType(GlassButton), findsNothing);
+    });
+
+    testWidgets('alert 按钮保留调用方的 key（包装层的 key 兜底）', (WidgetTester tester) async {
+      int saved = 0;
+      await pumpOpener(
+        tester,
+        glass: true,
+        onOpen: (BuildContext c) => showDialog<void>(
+          context: c,
+          builder: (_) => FushiAlertDialog(
+            title: const Text('T'),
+            actions: <Widget>[
+              KeyedSubtree(
+                key: const ValueKey<String>('wrapped-cancel'),
+                child: FushiDialogAction(label: 'No', onPressed: () {}),
+              ),
+              FushiDialogAction(
+                key: const ValueKey<String>('save'),
+                label: 'Yes',
+                kind: FushiDialogActionKind.primary,
+                onPressed: () => saved++,
+              ),
+            ],
+          ),
+        ),
+      );
+      expect(find.byType(GlassDialog), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey<String>('wrapped-cancel')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey<String>('save')));
+      expect(saved, 1);
     });
 
     test('glass button rest settings drop the highlight rim', () {
@@ -134,7 +186,7 @@ void main() {
       expect(half.rimLight, LiquidGlassSettings.ios27Dark.rimLight * 0.5);
     });
 
-    testWidgets('MD3 renders the Material AlertDialog', (
+    testWidgets('Fushi 与 Apple 同一种 iOS alert，面板不透明', (
       WidgetTester tester,
     ) async {
       await pumpOpener(
@@ -143,8 +195,8 @@ void main() {
         onOpen: (BuildContext c) =>
             showDialog<void>(context: c, builder: (_) => dialog()),
       );
-      expect(find.byType(AlertDialog), findsOneWidget);
-      expect(find.byType(GlassContainer), findsNothing);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(GlassDialog), findsOneWidget);
     });
 
     testWidgets('glass renders a glass card, no Material dialog surface', (
@@ -162,44 +214,38 @@ void main() {
       expect(find.byType(Dialog), findsNothing);
       expect(find.byType(FilledButton), findsNothing);
       expect(find.byType(TextButton), findsNothing);
-      // Apple 对话框面板（FushiAppleDialogPanel：近实色面板 + 发丝描边 +
-      // 柔和阴影，背后整屏模糊），不是 Material Dialog 表面。
+      // 纯文字 alert 是库的 GlassDialog，不是 Material Dialog 表面。
       expect(
         find.ancestor(
           of: find.text('Body'),
-          matching: find.byType(FushiAppleDialogPanel),
+          matching: find.byType(GlassDialog),
         ),
         findsOneWidget,
       );
       expect(find.text('Title'), findsOneWidget);
       // iOS 26 alert：两个动作并排、等宽、48 高胶囊；是 UIAlertController
-      // 的平填充胶囊（不是玻璃、静止无高光边）：取消是中性洗色底（主操作在
-      // 这里 onPressed 为空，是禁用的同色灰胶囊）。
-      // 测试字体每字一个 em，用短文案保证两边都放得下（放不下时按设计改竖排）。
-      final Finder cancelButton = find.ancestor(
-        of: find.text('No'),
-        matching: find.byType(FushiPlainButton),
+      // 的平填充胶囊，不是玻璃按钮。
+      Rect capsule(String label) => tester.getRect(
+        find
+            .ancestor(
+              of: find.text(label),
+              matching: find.byType(GestureDetector),
+            )
+            .first,
       );
-      final Finder okButton = find.ancestor(
-        of: find.text('OK'),
-        matching: find.byType(FushiPlainButton),
-      );
-      final Rect cancel = tester.getRect(cancelButton);
-      final Rect ok = tester.getRect(okButton);
+      final Rect cancel = capsule('No');
+      final Rect ok = capsule('OK');
       expect(cancel.top, ok.top);
       expect(cancel.width, moreOrLessEquals(ok.width, epsilon: 0.5));
       expect(ok.height, 48);
       expect(find.byType(GlassButton), findsNothing);
-      final Color wash = fushiAppleActionWash(tester.element(cancelButton));
-      expect(tester.widget<FushiPlainButton>(cancelButton).fill, wash);
-      expect(tester.widget<FushiPlainButton>(okButton).fill, wash);
       // 纯文字 alert 宽度收在 iOS 的 270–320。
       final double width = tester
           .getSize(
             find
                 .ancestor(
                   of: find.text('Body'),
-                  matching: find.byType(FushiAppleDialogPanel),
+                  matching: find.byType(GlassContainer),
                 )
                 .first,
           )
@@ -230,53 +276,33 @@ void main() {
   });
 
   group('FushiSimpleDialog / FushiDialog', () {
-    testWidgets('MD3 keeps SimpleDialog and Dialog', (
-      WidgetTester tester,
-    ) async {
-      await pumpOpener(
-        tester,
-        glass: false,
-        onOpen: (BuildContext c) => showDialog<void>(
-          context: c,
-          builder: (_) => FushiSimpleDialog(
-            title: const Text('Pick'),
-            children: <Widget>[
-              FushiSimpleDialogOption(onPressed: () {}, child: const Text('A')),
-            ],
+    for (final bool glass in <bool>[true, false])
+      testWidgets('${glass ? 'glass' : 'Fushi'} SimpleDialog option is an iOS '
+          'row and fires', (WidgetTester tester) async {
+        int picked = 0;
+        await pumpOpener(
+          tester,
+          glass: glass,
+          onOpen: (BuildContext c) => showDialog<void>(
+            context: c,
+            builder: (_) => FushiSimpleDialog(
+              title: const Text('Pick'),
+              children: <Widget>[
+                FushiSimpleDialogOption(
+                  onPressed: () => picked++,
+                  child: const Text('A'),
+                ),
+              ],
+            ),
           ),
-        ),
-      );
-      expect(find.byType(SimpleDialog), findsOneWidget);
-      expect(find.byType(SimpleDialogOption), findsOneWidget);
-    });
-
-    testWidgets('glass SimpleDialog option is an iOS row and fires', (
-      WidgetTester tester,
-    ) async {
-      int picked = 0;
-      await pumpOpener(
-        tester,
-        glass: true,
-        onOpen: (BuildContext c) => showDialog<void>(
-          context: c,
-          builder: (_) => FushiSimpleDialog(
-            title: const Text('Pick'),
-            children: <Widget>[
-              FushiSimpleDialogOption(
-                onPressed: () => picked++,
-                child: const Text('A'),
-              ),
-            ],
-          ),
-        ),
-      );
-      expect(find.byType(SimpleDialog), findsNothing);
-      expect(find.byType(SimpleDialogOption), findsNothing);
-      expect(find.byType(GlassButton), findsNothing);
-      await tester.tap(find.text('A'));
-      await tester.pump();
-      expect(picked, 1);
-    });
+        );
+        expect(find.byType(SimpleDialog), findsNothing);
+        expect(find.byType(SimpleDialogOption), findsNothing);
+        expect(find.byType(GlassButton), findsNothing);
+        await tester.tap(find.text('A'));
+        await tester.pump();
+        expect(picked, 1);
+      });
 
     testWidgets('glass Dialog has no Material Dialog and reopens after Esc', (
       WidgetTester tester,
@@ -296,18 +322,6 @@ void main() {
 
       await tester.tap(find.text('open'));
       await settle(tester);
-    });
-
-    testWidgets('MD3 Dialog.fullscreen forwards', (WidgetTester tester) async {
-      await pumpOpener(
-        tester,
-        glass: false,
-        onOpen: (BuildContext c) => showDialog<void>(
-          context: c,
-          builder: (_) => const FushiDialog.fullscreen(child: Text('full')),
-        ),
-      );
-      expect(find.byType(Dialog), findsOneWidget);
     });
 
     testWidgets('glass Dialog.fullscreen is glass', (
@@ -429,24 +443,47 @@ void main() {
         await tester.pump();
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await settle(tester);
-        final FocusNode? initial = FocusManager.instance.primaryFocus;
-        expect(initial, isNotNull);
-        expect(initial, isNot(isA<FocusScopeNode>()));
-        expect(
-          find.descendant(
-            of: find.byElementPredicate((Element e) => e == initial!.context),
-            matching: find.text('two'),
-          ),
-          findsOneWidget,
-        );
+        expectFocusOn('two');
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await tester.pump();
+        expectFocusOn('one');
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
         await tester.pump();
+        expectFocusOn('three');
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await settle(tester);
         expect(selected, 3);
         expect(find.text('three'), findsNothing);
       },
     );
+
+    testWidgets('glass: keyboard open, Esc returns focus to the trigger', (
+      WidgetTester tester,
+    ) async {
+      int? selected;
+      await tester.pumpWidget(
+        app(
+          glass: true,
+          home: Scaffold(
+            body: Center(
+              child: menuButton(onSelected: (int v) => selected = v),
+            ),
+          ),
+        ),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      final FocusNode trigger = FocusManager.instance.primaryFocus!;
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settle(tester);
+      expectFocusOn('two');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle(tester);
+      expect(find.text('two'), findsNothing);
+      expect(selected, isNull);
+      expect(FocusManager.instance.primaryFocus, same(trigger));
+    });
 
     testWidgets('glass: Esc closes without selecting', (
       WidgetTester tester,
@@ -605,6 +642,343 @@ void main() {
       expect(picks, 1);
     });
 
+    testWidgets('glass keyboard: first item, submenu in / out, Esc back', (
+      WidgetTester tester,
+    ) async {
+      final List<String> picked = <String>[];
+      final MenuController menu = MenuController();
+      await tester.pumpWidget(
+        app(
+          glass: true,
+          home: Scaffold(
+            body: Center(
+              child: FushiMenuAnchor(
+                controller: menu,
+                menuChildren: <Widget>[
+                  MenuItemButton(
+                    onPressed: () => picked.add('alpha'),
+                    child: const Text('alpha'),
+                  ),
+                  SubmenuButton(
+                    menuChildren: <Widget>[
+                      for (final String s in <String>['sub 0', 'sub 1'])
+                        MenuItemButton(
+                          onPressed: () => picked.add(s),
+                          child: Text(s),
+                        ),
+                    ],
+                    child: const Text('more'),
+                  ),
+                ],
+                child: FushiPlainButton(
+                  onPressed: menu.open,
+                  borderRadius: BorderRadius.circular(8),
+                  child: const Text('trigger'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      Future<void> press(LogicalKeyboardKey key) async {
+        await tester.sendKeyEvent(key);
+        await settle(tester);
+      }
+
+      await press(LogicalKeyboardKey.tab);
+      final FocusNode trigger = FocusManager.instance.primaryFocus!;
+      await press(LogicalKeyboardKey.enter);
+      expectFocusOn('alpha');
+      await press(LogicalKeyboardKey.arrowDown);
+      expectFocusOn('more');
+      // 进子菜单落到它自己的首项（跳过库加的标题行）。
+      await press(LogicalKeyboardKey.enter);
+      expectFocusOn('sub 0');
+      // 第一下 Esc 只退子菜单，焦点回到父项。
+      await press(LogicalKeyboardKey.escape);
+      expect(find.text('sub 0'), findsNothing);
+      expect(menu.isOpen, isTrue);
+      expectFocusOn('more');
+      // 第二下关掉整个菜单，焦点回到触发按钮。
+      await press(LogicalKeyboardKey.escape);
+      expect(menu.isOpen, isFalse);
+      expect(find.text('alpha'), findsNothing);
+      expect(picked, isEmpty);
+      expect(FocusManager.instance.primaryFocus, same(trigger));
+
+      await press(LogicalKeyboardKey.enter);
+      await press(LogicalKeyboardKey.arrowDown);
+      await press(LogicalKeyboardKey.enter);
+      await press(LogicalKeyboardKey.arrowDown);
+      expectFocusOn('sub 1');
+      await press(LogicalKeyboardKey.enter);
+      expect(picked, <String>['sub 1']);
+      expect(menu.isOpen, isFalse);
+    });
+
+    // 菜单活得比按钮久：按钮外壳销毁后菜单照常展开、收回，不再去碰它。
+    for (final bool route in <bool>[false, true]) {
+      for (final bool beforeMorph in <bool>[false, true]) {
+        testWidgets('glass: trigger replaced '
+            '${beforeMorph ? 'right after' : 'while'} opening, then unmounted '
+            '(${route ? 'route' : 'anchor'})', (WidgetTester tester) async {
+          final MenuController menu = MenuController();
+          int generation = 0;
+          late StateSetter rebuild;
+          Widget page() => app(
+            glass: true,
+            home: Scaffold(
+              body: Center(
+                child: StatefulBuilder(
+                  builder: (BuildContext context, StateSetter setState) {
+                    rebuild = setState;
+                    Widget trigger(VoidCallback? onPressed) => FushiPlainButton(
+                      key: ValueKey<int>(generation),
+                      onPressed: onPressed,
+                      borderRadius: BorderRadius.circular(8),
+                      child: const Text('trigger'),
+                    );
+                    if (route) {
+                      return Builder(
+                        builder: (BuildContext anchor) => trigger(() {
+                          final RenderBox box =
+                              anchor.findRenderObject()! as RenderBox;
+                          showFushiMenu<int>(
+                            context: anchor,
+                            positionBuilder: fushiMenuBoxPosition(box),
+                            items: const <PopupMenuEntry<int>>[
+                              PopupMenuItem<int>(
+                                value: 1,
+                                child: Text('alpha'),
+                              ),
+                            ],
+                          );
+                        }),
+                      );
+                    }
+                    return FushiMenuAnchor(
+                      controller: menu,
+                      menuChildren: <Widget>[
+                        MenuItemButton(
+                          onPressed: () {},
+                          child: const Text('alpha'),
+                        ),
+                      ],
+                      builder:
+                          (
+                            BuildContext context,
+                            MenuController controller,
+                            Widget? _,
+                          ) => trigger(controller.open),
+                    );
+                  },
+                ),
+              ),
+            ),
+          );
+          await tester.pumpWidget(page());
+          await tester.tap(find.text('trigger'));
+          if (beforeMorph) {
+            // 菜单已经认下按钮、形变还没开始的那一帧。
+            rebuild(() => generation++);
+            await settle(tester);
+          } else {
+            await settle(tester);
+            rebuild(() => generation++);
+            await tester.pump();
+          }
+          expect(find.text('alpha'), findsOneWidget);
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await settle(tester);
+          expect(find.text('alpha'), findsNothing);
+          expect(find.text('trigger'), findsOneWidget);
+
+          // 再开一次，开着的时候整页卸载。
+          await tester.tap(find.text('trigger'));
+          await settle(tester);
+          expect(find.text('alpha'), findsOneWidget);
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump();
+          expect(tester.takeException(), isNull);
+        });
+      }
+    }
+
+    for (final TextDirection dir in TextDirection.values) {
+      testWidgets(
+        'glass section header (${dir.name}): start edge, units kept',
+        (WidgetTester tester) async {
+          final MenuController menu = MenuController();
+          await tester.pumpWidget(
+            app(
+              glass: true,
+              home: Directionality(
+                textDirection: dir,
+                child: Scaffold(
+                  body: Center(
+                    child: FushiMenuAnchor(
+                      controller: menu,
+                      menuChildren: <Widget>[
+                        const FushiAppleMenuSectionHeader('sync'),
+                        const FushiAppleMenuSectionHeader(
+                          'Offset 200 ms',
+                          verbatim: true,
+                        ),
+                        MenuItemButton(
+                          onPressed: () {},
+                          child: const Text('alpha'),
+                        ),
+                      ],
+                      child: FushiPlainButton(
+                        onPressed: menu.open,
+                        borderRadius: BorderRadius.circular(8),
+                        child: const Text('trigger'),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.tap(find.text('trigger'));
+          await settle(tester);
+          expect(find.text('Offset 200 ms'), findsOneWidget);
+          final Rect header = tester.getRect(find.text('SYNC'));
+          final Rect menuRow = tester.getRect(find.byType(GlassMenuItem));
+          expect(
+            header.center.dx < menuRow.center.dx,
+            dir == TextDirection.ltr,
+          );
+        },
+      );
+
+      testWidgets('glass submenu (${dir.name}): hover, tap, arrows, gamepad', (
+        WidgetTester tester,
+      ) async {
+        final MenuController menu = MenuController();
+        await tester.pumpWidget(
+          app(
+            glass: true,
+            home: Directionality(
+              textDirection: dir,
+              child: Scaffold(
+                body: Center(
+                  child: FushiMenuAnchor(
+                    controller: menu,
+                    menuChildren: <Widget>[
+                      MenuItemButton(
+                        onPressed: () {},
+                        child: const Text('alpha'),
+                      ),
+                      SubmenuButton(
+                        menuChildren: <Widget>[
+                          for (final String s in <String>['sub 0', 'sub 1'])
+                            MenuItemButton(onPressed: () {}, child: Text(s)),
+                        ],
+                        child: const Text('more'),
+                      ),
+                    ],
+                    child: FushiPlainButton(
+                      onPressed: menu.open,
+                      borderRadius: BorderRadius.circular(8),
+                      child: const Text('trigger'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        Future<void> press(LogicalKeyboardKey key) async {
+          await tester.sendKeyEvent(key);
+          await settle(tester);
+        }
+
+        Future<void> pad(GamepadButton button) async {
+          expect(
+            dispatchGamepadButtonIntent(
+              FocusManager.instance.primaryFocus!.context!,
+              button,
+            ),
+            isTrue,
+          );
+          await settle(tester);
+        }
+
+        final bool ltr = dir == TextDirection.ltr;
+        final LogicalKeyboardKey into = ltr
+            ? LogicalKeyboardKey.arrowRight
+            : LogicalKeyboardKey.arrowLeft;
+        final LogicalKeyboardKey back = ltr
+            ? LogicalKeyboardKey.arrowLeft
+            : LogicalKeyboardKey.arrowRight;
+
+        // 键盘：前进键进子菜单首项，后退键回父项。
+        await press(LogicalKeyboardKey.tab);
+        await press(LogicalKeyboardKey.enter);
+        await press(LogicalKeyboardKey.arrowDown);
+        await press(into);
+        expectFocusOn('sub 0');
+        await press(back);
+        expect(find.text('sub 0'), findsNothing);
+        expect(menu.isOpen, isTrue);
+        expectFocusOn('more');
+
+        // 手柄：十字键同义；B 先退子菜单，再按才关菜单。
+        await pad(ltr ? GamepadButton.dpadRight : GamepadButton.dpadLeft);
+        expectFocusOn('sub 0');
+        await pad(GamepadButton.b);
+        expect(find.text('sub 0'), findsNothing);
+        expect(menu.isOpen, isTrue);
+        expectFocusOn('more');
+        await pad(GamepadButton.b);
+        expect(menu.isOpen, isFalse);
+        expect(find.text('alpha'), findsNothing);
+
+        // 触屏点按展开；点开的卡片不因悬停规则收起。
+        await tester.tap(find.text('trigger'));
+        await settle(tester);
+        await tester.tap(find.text('more'));
+        await settle(tester);
+        expect(find.text('sub 0'), findsOneWidget);
+        await press(LogicalKeyboardKey.escape);
+        await press(LogicalKeyboardKey.escape);
+        expect(menu.isOpen, isFalse);
+
+        // 鼠标：停住才展开，移出卡片退回；普通行不展开。
+        await tester.tap(find.text('trigger'));
+        await settle(tester);
+        final TestGesture mouse = await tester.createGesture(
+          kind: PointerDeviceKind.mouse,
+        );
+        addTearDown(mouse.removePointer);
+        await mouse.addPointer(location: Offset.zero);
+        // 划过不展开：停留不满就移开。
+        await mouse.moveTo(tester.getCenter(find.text('more')));
+        await tester.pump(
+          kFushiGlassSubmenuHoverDelay - const Duration(milliseconds: 50),
+        );
+        await mouse.moveTo(tester.getCenter(find.text('alpha')));
+        await settle(tester);
+        expect(find.text('sub 0'), findsNothing);
+        await mouse.moveTo(tester.getCenter(find.text('more')));
+        await tester.pump();
+        expect(find.text('sub 0'), findsNothing);
+        await settle(tester);
+        expect(find.text('sub 0'), findsOneWidget);
+        await mouse.moveTo(tester.getCenter(find.text('sub 1')));
+        await settle(tester);
+        expect(find.text('sub 1'), findsOneWidget);
+        await mouse.moveTo(Offset.zero);
+        await settle(tester);
+        expect(find.text('sub 1'), findsNothing);
+        expect(menu.isOpen, isTrue);
+        await mouse.moveTo(tester.getCenter(find.text('more')));
+        await settle(tester);
+        expect(find.text('sub 0'), findsOneWidget);
+      });
+    }
+
     testWidgets('MD3 has no glass panel', (WidgetTester tester) async {
       await tester.pumpWidget(
         app(
@@ -641,11 +1015,30 @@ void main() {
       ),
     );
 
-    testWidgets('MD3 is the Material DropdownButton', (
+    // Fushi 设计与 Apple 共用流体菜单，面是不透明实色（2026-12-22 用户要求）。
+    void expectOpaqueFluidMenu(WidgetTester tester) {
+      final GlassMenu menu = tester.widget<GlassMenu>(
+        find.byType(GlassMenu).last,
+      );
+      expect(menu.opaqueColor, isNotNull);
+      expect(menu.opaqueColor!.a, 1);
+      expect(menu.opaqueShadows, isNotEmpty);
+    }
+
+    testWidgets('Fushi DropdownButton opens the opaque fluid menu', (
       WidgetTester tester,
     ) async {
-      await tester.pumpWidget(dropdown(glass: false, onChanged: (_) {}));
-      expect(find.byType(DropdownButton<int>), findsOneWidget);
+      int? changed;
+      await tester.pumpWidget(
+        dropdown(glass: false, onChanged: (int? v) => changed = v),
+      );
+      expect(find.byType(DropdownButton<int>), findsNothing);
+      await tester.tap(find.text('first'));
+      await settle(tester);
+      expectOpaqueFluidMenu(tester);
+      await tester.tap(find.text('second'));
+      await settle(tester);
+      expect(changed, 2);
     });
 
     testWidgets('glass field opens a glass menu and reports the pick', (
@@ -689,11 +1082,20 @@ void main() {
       ),
     );
 
-    testWidgets('MD3 is the Material DropdownMenu', (
+    testWidgets('Fushi DropdownMenu opens the opaque fluid menu', (
       WidgetTester tester,
     ) async {
-      await tester.pumpWidget(dropdownMenu(glass: false, onSelected: (_) {}));
-      expect(find.byType(DropdownMenu<String>), findsOneWidget);
+      String? picked;
+      await tester.pumpWidget(
+        dropdownMenu(glass: false, onSelected: (String? v) => picked = v),
+      );
+      expect(find.byType(DropdownMenu<String>), findsNothing);
+      await tester.tap(find.text('Alpha'));
+      await settle(tester);
+      expectOpaqueFluidMenu(tester);
+      await tester.tap(find.text('Beta').last);
+      await settle(tester);
+      expect(picked, 'b');
     });
 
     testWidgets('glass DropdownMenu selects through the glass menu', (
@@ -748,7 +1150,7 @@ void main() {
       expect(find.byType(GlassContainer), findsNothing);
     });
 
-    testWidgets('glass shows a glass capsule with a glass action', (
+    testWidgets('glass with an action is the Apple notice, action in accent', (
       WidgetTester tester,
     ) async {
       int undone = 0;
@@ -758,9 +1160,13 @@ void main() {
       expect(
         find.ancestor(
           of: find.text('saved'),
-          matching: find.byType(GlassContainer),
+          matching: find.byType(FushiAppleNotice),
         ),
         findsOneWidget,
+      );
+      expect(
+        tester.widget<Text>(find.text('undo')).style!.color,
+        appleColorsOf(tester.element(find.text('undo'))).accent,
       );
       await tester.tap(find.text('undo'));
       await settle(tester);
@@ -780,10 +1186,7 @@ void main() {
         );
         expect(close, findsOneWidget);
         if (glass) {
-          expect(
-            find.ancestor(of: close, matching: find.byType(GlassContainer)),
-            findsOneWidget,
-          );
+          expect(tester.widget(close), isA<GlassButton>());
         }
         await tester.tap(close);
         await settle(tester);

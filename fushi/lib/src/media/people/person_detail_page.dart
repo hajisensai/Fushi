@@ -58,6 +58,7 @@ Future<void> openPersonPage(
   return navigator.push<void>(
     adaptivePageRoute<void>(
       context: context,
+      zoomFromCard: true,
       builder: (_) =>
           PersonDetailPage(seedNode: seedNode, initialName: initialName),
     ),

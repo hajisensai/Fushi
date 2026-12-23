@@ -2890,106 +2890,121 @@ class _VideoSourceScrapeSettingsDialogState
         width: 480,
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            AdaptiveSettingsPickerRow<String>(
-              title: t.video_source_grouping_mode,
-              selected: _groupingMode,
-              options: <AdaptiveSettingsPickerOption<String>>[
-                AdaptiveSettingsPickerOption<String>(
-                  value: 'series',
-                  label: t.video_source_grouping_series,
-                ),
-                AdaptiveSettingsPickerOption<String>(
-                  value: 'folder',
-                  label: t.video_source_grouping_folder,
+            SettingsFieldGroup(
+              bottomSpacing: _groupingMode == 'folder' ? 0 : null,
+              footnote: <String>[
+                _groupingMode == 'folder'
+                    ? t.video_source_grouping_folder_hint
+                    : t.video_source_grouping_series_hint,
+                t.video_source_grouping_change_rescan_hint,
+              ].join('\n'),
+              fields: <Widget>[
+                AdaptiveSettingsPickerRow<String>(
+                  title: t.video_source_grouping_mode,
+                  selected: _groupingMode,
+                  options: <AdaptiveSettingsPickerOption<String>>[
+                    AdaptiveSettingsPickerOption<String>(
+                      value: 'series',
+                      label: t.video_source_grouping_series,
+                    ),
+                    AdaptiveSettingsPickerOption<String>(
+                      value: 'folder',
+                      label: t.video_source_grouping_folder,
+                    ),
+                  ],
+                  onChanged: (String value) =>
+                      setState(() => _groupingMode = value),
+                  controlBelow: true,
                 ),
               ],
-              onChanged: (String value) =>
-                  setState(() => _groupingMode = value),
-              controlBelow: true,
             ),
-            Text(
-              _groupingMode == 'folder'
-                  ? t.video_source_grouping_folder_hint
-                  : t.video_source_grouping_series_hint,
-            ),
-            Text(t.video_source_grouping_change_rescan_hint),
             if (_groupingMode != 'folder') ...<Widget>[
-              AdaptiveSettingsPickerRow<String>(
-                title: t.video_metadata_primary_provider,
-                selected: _providerOverride,
-                options: <AdaptiveSettingsPickerOption<String>>[
-                  AdaptiveSettingsPickerOption<String>(
-                    value: '',
-                    label: t.video_source_scrape_provider_follow_global,
+              SettingsFieldGroup(
+                footnote: t.video_metadata_primary_provider_hint,
+                fields: <Widget>[
+                  AdaptiveSettingsPickerRow<String>(
+                    title: t.video_metadata_primary_provider,
+                    selected: _providerOverride,
+                    options: <AdaptiveSettingsPickerOption<String>>[
+                      AdaptiveSettingsPickerOption<String>(
+                        value: '',
+                        label: t.video_source_scrape_provider_follow_global,
+                      ),
+                      for (final VideoMetadataProviderKind kind
+                          in kSelectableVideoMetadataProviders)
+                        AdaptiveSettingsPickerOption<String>(
+                          value: kind.name,
+                          label: videoMetadataProviderLabel(kind),
+                        ),
+                    ],
+                    onChanged: (String value) =>
+                        setState(() => _providerOverride = value),
+                    controlBelow: true,
                   ),
-                  for (final VideoMetadataProviderKind kind
-                      in kSelectableVideoMetadataProviders)
-                    AdaptiveSettingsPickerOption<String>(
-                      value: kind.name,
-                      label: videoMetadataProviderLabel(kind),
-                    ),
                 ],
-                onChanged: (String value) =>
-                    setState(() => _providerOverride = value),
-                controlBelow: true,
               ),
-              Text(t.video_metadata_primary_provider_hint),
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: FushiTextFieldControl(
-                  controller: _metadataLocale,
-                  decoration: InputDecoration(
-                    labelText: t.video_source_scrape_metadata_locale,
-                    helperText: t.video_source_scrape_metadata_locale_hint,
-                    helperMaxLines: 3,
+              SettingsFieldGroup(
+                bottomSpacing: 0,
+                fields: <Widget>[
+                  FushiTextFieldControl(
+                    controller: _metadataLocale,
+                    decoration: InputDecoration(
+                      labelText: t.video_source_scrape_metadata_locale,
+                      helperText: t.video_source_scrape_metadata_locale_hint,
+                      helperMaxLines: 3,
+                    ),
                   ),
-                ),
-              ),
-              AdaptiveSettingsSwitchRow(
-                title: t.video_source_scrape_enabled_toggle,
-                subtitle: t.video_source_scrape_enabled_toggle_hint,
-                value: _enabled,
-                onChanged: (bool value) => setState(() => _enabled = value),
-              ),
-              AdaptiveSettingsSwitchRow(
-                title: t.video_source_scrape_auto_after_scan,
-                subtitle: t.video_source_scrape_auto_after_scan_hint,
-                value: _autoAfterScan,
-                onChanged: (bool value) =>
-                    setState(() => _autoAfterScan = value),
-              ),
-              AdaptiveSettingsSwitchRow(
-                title: t.video_source_scrape_write_nfo,
-                value: _writeNfo,
-                onChanged: (bool value) => setState(() => _writeNfo = value),
-              ),
-              AdaptiveSettingsSwitchRow(
-                title: t.video_source_scrape_write_images,
-                value: _writeImages,
-                onChanged: (bool value) => setState(() => _writeImages = value),
-              ),
-              AdaptiveSettingsPickerRow<String>(
-                title: t.video_source_scrape_nfo_policy,
-                selected: _nfoPolicy,
-                options: _policyOptions(),
-                onChanged: (String value) => setState(() => _nfoPolicy = value),
-                controlBelow: true,
-              ),
-              AdaptiveSettingsPickerRow<String>(
-                title: t.video_source_scrape_image_policy,
-                selected: _imagePolicy,
-                options: _policyOptions(),
-                onChanged: (String value) =>
-                    setState(() => _imagePolicy = value),
-                controlBelow: true,
-              ),
-              AdaptiveSettingsSwitchRow(
-                title: t.video_source_scrape_external_overwrite,
-                subtitle: t.video_source_scrape_external_overwrite_hint,
-                value: _allowExternalOverwrite,
-                onChanged: (bool value) =>
-                    setState(() => _allowExternalOverwrite = value),
+                  AdaptiveSettingsSwitchRow(
+                    title: t.video_source_scrape_enabled_toggle,
+                    subtitle: t.video_source_scrape_enabled_toggle_hint,
+                    value: _enabled,
+                    onChanged: (bool value) => setState(() => _enabled = value),
+                  ),
+                  AdaptiveSettingsSwitchRow(
+                    title: t.video_source_scrape_auto_after_scan,
+                    subtitle: t.video_source_scrape_auto_after_scan_hint,
+                    value: _autoAfterScan,
+                    onChanged: (bool value) =>
+                        setState(() => _autoAfterScan = value),
+                  ),
+                  AdaptiveSettingsSwitchRow(
+                    title: t.video_source_scrape_write_nfo,
+                    value: _writeNfo,
+                    onChanged: (bool value) =>
+                        setState(() => _writeNfo = value),
+                  ),
+                  AdaptiveSettingsSwitchRow(
+                    title: t.video_source_scrape_write_images,
+                    value: _writeImages,
+                    onChanged: (bool value) =>
+                        setState(() => _writeImages = value),
+                  ),
+                  AdaptiveSettingsPickerRow<String>(
+                    title: t.video_source_scrape_nfo_policy,
+                    selected: _nfoPolicy,
+                    options: _policyOptions(),
+                    onChanged: (String value) =>
+                        setState(() => _nfoPolicy = value),
+                    controlBelow: true,
+                  ),
+                  AdaptiveSettingsPickerRow<String>(
+                    title: t.video_source_scrape_image_policy,
+                    selected: _imagePolicy,
+                    options: _policyOptions(),
+                    onChanged: (String value) =>
+                        setState(() => _imagePolicy = value),
+                    controlBelow: true,
+                  ),
+                  AdaptiveSettingsSwitchRow(
+                    title: t.video_source_scrape_external_overwrite,
+                    subtitle: t.video_source_scrape_external_overwrite_hint,
+                    value: _allowExternalOverwrite,
+                    onChanged: (bool value) =>
+                        setState(() => _allowExternalOverwrite = value),
+                  ),
+                ],
               ),
             ],
           ],
@@ -3443,27 +3458,12 @@ class _NetworkSourceFormDialogState extends State<_NetworkSourceFormDialog> {
                       labelText: t.media_source_network_label_optional,
                     ),
                     if (widget.manga)
-                      Row(
-                        children: <Widget>[
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: <Widget>[
-                                Text(t.media_source_manga_index),
-                                Text(
-                                  t.media_source_manga_index_hint,
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                ),
-                              ],
-                            ),
-                          ),
-                          adaptiveSwitch(
-                            context: context,
-                            value: _indexOnly,
-                            onChanged: (bool next) =>
-                                setState(() => _indexOnly = next),
-                          ),
-                        ],
+                      AdaptiveSettingsSwitchRow(
+                        title: t.media_source_manga_index,
+                        subtitle: t.media_source_manga_index_hint,
+                        value: _indexOnly,
+                        onChanged: (bool next) =>
+                            setState(() => _indexOnly = next),
                       ),
                   ],
                 ),
@@ -3506,9 +3506,8 @@ class _NetworkSourceFormDialogState extends State<_NetworkSourceFormDialog> {
   }
 
   /// 「连接」组：WebDAV 只填集合 URL（含 scheme / host / 端口 / 路径）；AList
-  /// 填站点根（账号可空 = 游客）；SFTP / FTP 是主机 + 端口同一行，FTP 另有 TLS。
+  /// 填站点根（账号可空 = 游客）；SFTP / FTP 是主机、端口各一行，FTP 另有 TLS。
   List<Widget> _connectionFields() {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     if (_isWebDav) {
       return <Widget>[
         FushiTextField(
@@ -3533,41 +3532,26 @@ class _NetworkSourceFormDialogState extends State<_NetworkSourceFormDialog> {
       ];
     }
     return <Widget>[
-      Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Expanded(
-            child: FushiTextField(
-              controller: _hostController,
-              labelText: t.sync_host,
-              hintText: _isSftp ? 'ssh.example.com' : 'ftp.example.com',
-              keyboardType: TextInputType.url,
-              autocorrect: false,
-            ),
-          ),
-          SizedBox(width: tokens.spacing.gap * 1.5),
-          SizedBox(
-            width: 112,
-            child: FushiTextField(
-              controller: _portController,
-              labelText: t.sync_port,
-              keyboardType: TextInputType.number,
-              // 几位数字的窄框：输入辅助钮会占走一半宽度。
-              showInputAssist: false,
-              onChanged: (_) => _portTouched = true,
-            ),
-          ),
-        ],
+      FushiTextField(
+        controller: _hostController,
+        labelText: t.sync_host,
+        hintText: _isSftp ? 'ssh.example.com' : 'ftp.example.com',
+        keyboardType: TextInputType.url,
+        autocorrect: false,
+      ),
+      FushiTextField(
+        controller: _portController,
+        labelText: t.sync_port,
+        keyboardType: TextInputType.number,
+        // 只装几位数字，不需要输入辅助钮。
+        showInputAssist: false,
+        onChanged: (_) => _portTouched = true,
       ),
       if (!_isSftp)
-        AdaptiveSettingsSection(
-          children: <Widget>[
-            AdaptiveSettingsSwitchRow(
-              title: t.sync_use_tls,
-              value: _useTls,
-              onChanged: (bool v) => setState(() => _useTls = v),
-            ),
-          ],
+        AdaptiveSettingsSwitchRow(
+          title: t.sync_use_tls,
+          value: _useTls,
+          onChanged: (bool v) => setState(() => _useTls = v),
         ),
     ];
   }

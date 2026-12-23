@@ -28,7 +28,6 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/media/kavita/kavita_api.dart';
@@ -224,52 +223,54 @@ class _KavitaServerSettingsSectionState
         if (!_expanded.remove(draft.id)) _expanded.add(draft.id);
       }),
       panel: <Widget>[
-        FushiSwitchListTile(
-          key: ValueKey<String>('kavita-server-$index-enabled'),
-          contentPadding: EdgeInsets.zero,
-          dense: true,
-          title: Text(t.kavita_server_enabled),
-          value: draft.enabled,
-          onChanged: (bool value) =>
-              _update(index, draft.copyWith(enabled: value)),
+        SettingsGroupRows.fields(
+          leadingDivider: true,
+          fields: <Widget>[
+            AdaptiveSettingsSwitchRow(
+              key: ValueKey<String>('kavita-server-$index-enabled'),
+              title: t.kavita_server_enabled,
+              value: draft.enabled,
+              onChanged: (bool value) =>
+                  _update(index, draft.copyWith(enabled: value)),
+            ),
+            SettingsFormField(
+              key: ValueKey<String>('kavita-server-$index-name'),
+              label: t.kavita_name_label,
+              initialValue: draft.name,
+              hintText: t.kavita_name_hint,
+              onChanged: (String value) =>
+                  _update(index, draft.copyWith(name: value)),
+            ),
+            SettingsFormField(
+              key: ValueKey<String>('kavita-server-$index-url'),
+              label: t.kavita_url_label,
+              initialValue: draft.url,
+              helperText: t.kavita_url_hint,
+              keyboardType: TextInputType.url,
+              errorText: draft.urlError,
+              onChanged: (String value) =>
+                  _update(index, draft.copyWith(url: value)),
+            ),
+            AdaptiveSettingsSwitchRow(
+              key: ValueKey<String>('kavita-server-$index-allow-http'),
+              title: t.kavita_http_allow,
+              subtitle: t.kavita_http_allow_hint,
+              value: draft.allowInsecureHttp,
+              onChanged: (bool value) =>
+                  _update(index, draft.copyWith(allowInsecureHttp: value)),
+            ),
+            SettingsFormField(
+              key: ValueKey<String>('kavita-server-$index-api-key'),
+              label: t.kavita_api_key_label,
+              initialValue: draft.apiKey,
+              helperText: t.kavita_api_key_hint,
+              obscureText: true,
+              onChanged: (String value) =>
+                  _update(index, draft.copyWith(apiKey: value)),
+            ),
+          ],
         ),
-        SettingsFormField(
-          key: ValueKey<String>('kavita-server-$index-name'),
-          label: t.kavita_name_label,
-          initialValue: draft.name,
-          hintText: t.kavita_name_hint,
-          onChanged: (String value) =>
-              _update(index, draft.copyWith(name: value)),
-        ),
-        SettingsFormField(
-          key: ValueKey<String>('kavita-server-$index-url'),
-          label: t.kavita_url_label,
-          initialValue: draft.url,
-          helperText: t.kavita_url_hint,
-          keyboardType: TextInputType.url,
-          errorText: draft.urlError,
-          onChanged: (String value) =>
-              _update(index, draft.copyWith(url: value)),
-        ),
-        FushiSwitchListTile(
-          key: ValueKey<String>('kavita-server-$index-allow-http'),
-          contentPadding: EdgeInsets.zero,
-          dense: true,
-          title: Text(t.kavita_http_allow),
-          subtitle: Text(t.kavita_http_allow_hint),
-          value: draft.allowInsecureHttp,
-          onChanged: (bool value) =>
-              _update(index, draft.copyWith(allowInsecureHttp: value)),
-        ),
-        SettingsFormField(
-          key: ValueKey<String>('kavita-server-$index-api-key'),
-          label: t.kavita_api_key_label,
-          initialValue: draft.apiKey,
-          helperText: t.kavita_api_key_hint,
-          obscureText: true,
-          onChanged: (String value) =>
-              _update(index, draft.copyWith(apiKey: value)),
-        ),
+        const SizedBox(height: 8),
         Align(
           alignment: Alignment.centerLeft,
           child: FushiOutlinedButton.icon(

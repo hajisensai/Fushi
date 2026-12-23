@@ -1,6 +1,9 @@
 {
   "home_activity": "กิจกรรม",
   "home_activity_empty": "ยังไม่มีกิจกรรม",
+  "home_ai_agent_example_cards": "สร้างการ์ดจากประโยคที่บันทึกวันนี้",
+  "home_ai_agent_example_next": "เลือกเรื่องจากคลังให้อ่านต่อ",
+  "home_ai_agent_example_week": "สัปดาห์นี้ฉันเรียนอะไรไปบ้าง",
   "home_continue": "ดำเนินการต่อ",
   "home_continue_empty": "ยังไม่มีรายการให้ทำต่อ",
   "home_continue_episode": "ตอนที่ $n",
@@ -118,6 +121,8 @@
   "home_widget_resize": "เปลี่ยนขนาด",
   "home_widget_restore_default": "คืนค่าเริ่มต้น",
   "home_widget_search_hint": "ค้นหาวิดเจ็ต",
+  "home_widget_size_auto": "ปรับตามพื้นที่",
+  "home_widget_size_auto_active": "กำลังปรับตามพื้นที่",
   "home_widget_size_range": "ปรับได้ $min – $max",
   "home_yesterday": "เมื่อวาน"
 }

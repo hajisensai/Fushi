@@ -1,3 +1,5 @@
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/links/work_graph_store.dart';
 import 'package:fushi/src/media/links/work_plans.dart';
@@ -141,30 +143,43 @@ class WorkKindsBadge extends StatelessWidget {
     final String label = t.media_link_badge_also(
       kinds: groups.map(workMediaGroupLabel).join(' · '),
     );
+    const ValueKey<String> badgeKey = ValueKey<String>('work-kinds-badge');
+    Widget glyph(Color color) => Padding(
+      padding: const EdgeInsets.all(6),
+      child: FushiIcon(FushiIcons.hub, size: 16, color: color),
+    );
     return FushiTooltip(
       message: label,
       child: Semantics(
         button: true,
         label: label,
         excludeSemantics: true,
-        child: Material(
-          key: const ValueKey<String>('work-kinds-badge'),
-          color: scheme.secondaryContainer,
-          shape: const CircleBorder(),
-          elevation: 1,
-          child: InkWell(
-            customBorder: const CircleBorder(),
-            canRequestFocus: false,
-            onTap: onPressed,
-            child: Padding(
-              padding: const EdgeInsets.all(6),
-              child: FushiIcon(
-                FushiIcons.hub,
-                size: 16,
-                color: scheme.onSecondaryContainer,
-              ),
+        child: FushiSkinSwitch(
+          material: (BuildContext context) => Material(
+            key: badgeKey,
+            color: scheme.secondaryContainer,
+            shape: const CircleBorder(),
+            elevation: 1,
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              canRequestFocus: false,
+              onTap: onPressed,
+              child: glyph(scheme.onSecondaryContainer),
             ),
           ),
+          // Apple：封面上的系统底色圆钮（与集号胶囊同底），按下变淡、无投影。
+          apple: (BuildContext context) {
+            final FushiRoleColors roles = FushiRoleColors.of(context);
+            return ExcludeFocus(
+              key: badgeKey,
+              child: FushiPlainButton(
+                onPressed: onPressed,
+                fill: roles.imageBadgeFill,
+                borderRadius: const BorderRadius.all(Radius.circular(999)),
+                child: glyph(roles.onBadge),
+              ),
+            );
+          },
         ),
       ),
     );

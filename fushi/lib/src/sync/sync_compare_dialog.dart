@@ -2961,9 +2961,19 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
       ),
       child: !selectable
           ? content
-          : Material(
-              type: MaterialType.transparency,
-              child: InkWell(
+          : FushiSkinSwitch(
+              material: (BuildContext context) => Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  key: ValueKey<String>(
+                    'sync-choice-${isLocal ? 'local' : 'remote'}-${e.title}',
+                  ),
+                  borderRadius: radius,
+                  onTap: onSelected,
+                  child: Padding(padding: padding, child: content),
+                ),
+              ),
+              apple: (BuildContext context) => FushiAppleRow(
                 key: ValueKey<String>(
                   'sync-choice-${isLocal ? 'local' : 'remote'}-${e.title}',
                 ),
@@ -2974,11 +2984,16 @@ class _SyncCompareDialogState extends State<SyncCompareDialog> {
             ),
     );
     if (!selectable) return card;
-    return Semantics(
+    final Widget choice = Semantics(
       button: true,
       selected: highlighted,
       label: isLocal ? t.sync_compare_use_local : t.sync_compare_use_remote,
       child: FushiPressScale(child: card),
+    );
+    // Apple 行自带按钮语义：并成一个节点，名称 / 选中 / 点按不拆成两处。
+    return FushiSkinSwitch(
+      material: (_) => choice,
+      apple: (_) => MergeSemantics(child: choice),
     );
   }
 

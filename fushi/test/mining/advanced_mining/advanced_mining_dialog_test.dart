@@ -22,6 +22,8 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_engine/mining/immersion_mining_request.dart'
     show VideoMiningImageMode;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassModalSheet;
 import 'package:material_ui/material_ui.dart';
 
 import '../../helpers/glass_unwrap.dart';
@@ -454,13 +456,13 @@ void main() {
 
     testWidgets('手机宽度走底部面板，主按钮通栏', (WidgetTester tester) async {
       await open(tester, host.videoPage(), size: const Size(390, 844));
-      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(find.byType(GlassModalSheet), findsOneWidget);
       expect(chevrons(), findsNWidgets(3));
       final double button = tester.getSize(find.text(confirmLabel())).width;
       expect(button, greaterThan(0));
       await tester.tap(find.text(t.popup_ctx_cancel));
       await tester.pumpAndSettle();
-      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.byType(GlassModalSheet), findsNothing);
       expect(host.closedCalls, 1);
     });
 
@@ -793,7 +795,15 @@ void main() {
         expect(size.width, greaterThanOrEqualTo(48));
         expect(size.height, greaterThanOrEqualTo(48));
         final SemanticsHandle semantics = tester.ensureSemantics();
-        final SemanticsNode node = tester.getSemantics(remove.at(1));
+        // 按压缩放的外壳自己没有语义节点，读按钮本体的。
+        final SemanticsNode node = tester.getSemantics(
+          glass
+              ? remove.at(1)
+              : find.descendant(
+                  of: remove.at(1),
+                  matching: find.byType(IconButton),
+                ),
+        );
         expect(
           node.label == t.popup_ctx_sentence_remove ||
               node.tooltip == t.popup_ctx_sentence_remove,

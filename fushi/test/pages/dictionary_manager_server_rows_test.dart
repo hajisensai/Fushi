@@ -18,6 +18,8 @@ import 'package:fushi/src/utils/components/content_language_picker.dart'
 import 'package:fushi/src/utils/components/fushi_tag.dart';
 import 'package:fushi/src/utils/components/fushi_masthead_scaffold.dart'
     show FushiMastheadHeader;
+import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
+    show FushiAlertDialog;
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiTooltip;
 import 'package:fushi/src/models/theme_notifier.dart';
@@ -780,7 +782,10 @@ void main() {
     expect(model.forgotten, isEmpty);
     await _focusInside(
       tester,
-      find.descendant(of: find.byType(Dialog), matching: find.text('Forget')),
+      find.descendant(
+        of: find.byType(FushiAlertDialog),
+        matching: find.text('Forget'),
+      ),
     );
     await _pressEnter(tester);
     expect(model.forgotten, <(String, String)>[('h1', 'Gone Dict')]);

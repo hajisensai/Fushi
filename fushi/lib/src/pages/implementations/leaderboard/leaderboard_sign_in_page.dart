@@ -22,6 +22,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show SettingsFieldGroup;
 
 /// 验证码重发冷却（服务端另有按 IP / 邮箱的限流）。
 const int kLeaderboardCodeCooldownSeconds = 60;
@@ -302,23 +304,26 @@ class _LeaderboardSignInPageState extends ConsumerState<LeaderboardSignInPage>
               ),
             ],
             SizedBox(height: tokens.spacing.card),
-            FushiTextField(
-              key: const ValueKey<String>('leaderboard-signin-code'),
-              controller: _code,
-              readOnly: !_codeSent,
-              keyboardType: TextInputType.number,
-              labelText: t.leaderboard_signin_code,
-              errorText: _codeError,
+            SettingsFieldGroup(
+              bottomSpacing: 0,
+              fields: <Widget>[
+                FushiTextField(
+                  key: const ValueKey<String>('leaderboard-signin-code'),
+                  controller: _code,
+                  readOnly: !_codeSent,
+                  keyboardType: TextInputType.number,
+                  labelText: t.leaderboard_signin_code,
+                  errorText: _codeError,
+                ),
+                if (_register)
+                  FushiTextField(
+                    key: const ValueKey<String>('leaderboard-signin-nickname'),
+                    controller: _nickname,
+                    labelText: t.leaderboard_signin_nickname,
+                    hintText: t.leaderboard_signin_nickname_hint,
+                  ),
+              ],
             ),
-            if (_register) ...<Widget>[
-              SizedBox(height: tokens.spacing.gap),
-              FushiTextField(
-                key: const ValueKey<String>('leaderboard-signin-nickname'),
-                controller: _nickname,
-                labelText: t.leaderboard_signin_nickname,
-                hintText: t.leaderboard_signin_nickname_hint,
-              ),
-            ],
             SizedBox(height: tokens.spacing.card),
             const LeaderboardPublicDataList(),
             LeaderboardConsentTile(

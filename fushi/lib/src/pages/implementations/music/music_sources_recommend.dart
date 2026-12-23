@@ -438,7 +438,11 @@ class _ServerShelfState extends State<_ServerShelf> {
   /// 混排的服务器专辑同一张卡 [MusicServerAlbumBlockCard]）；加载 / 出错占一块的高。
   Widget _buildSliver(BuildContext context) {
     Widget placeholder(Widget child) => SliverToBoxAdapter(
-      child: SizedBox(height: kFushiCoverBlockHeight, child: child),
+      // 占一块的高；失败提示（图标 + 说明 + 重试）比一块高时往下撑，不切掉按钮。
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: kFushiCoverBlockHeight),
+        child: child,
+      ),
     );
     return SliverMainAxisGroup(
       slivers: <Widget>[
@@ -510,8 +514,8 @@ class _ServerShelfState extends State<_ServerShelf> {
                     AsyncSnapshot<MusicServerPage<MusicServerAlbum>> snap,
                   ) {
                     if (snap.hasError) {
-                      return SizedBox(
-                        height: height,
+                      return ConstrainedBox(
+                        constraints: BoxConstraints(minHeight: height),
                         child: musicBrowseErrorView(
                           context,
                           snap.error!,
@@ -603,8 +607,8 @@ class _ServerShelfState extends State<_ServerShelf> {
                 AsyncSnapshot<MusicServerPage<MusicServerAlbum>> snap,
               ) {
                 if (snap.hasError) {
-                  return SizedBox(
-                    height: height,
+                  return ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: height),
                     child: musicBrowseErrorView(context, snap.error!, _retry),
                   );
                 }

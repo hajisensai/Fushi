@@ -432,15 +432,14 @@ class FushiMastheadHeader extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
+          // 顶对齐：页名盒顶自带补白、徽标按 [anchor] 居中，两者与返回键同一条
+          // 中线。按底边对齐时比页名盒高的徽标会把页名整个往下推。
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             Flexible(child: titleBox),
             if (badge != null) ...<Widget>[
               const SizedBox(width: 12),
-              Padding(
-                padding: EdgeInsets.only(bottom: compact ? 2 : 6),
-                child: badge(context, compact, p),
-              ),
+              _centerOnLine(anchor, badge(context, compact, p)),
             ],
           ],
         ),
@@ -717,6 +716,7 @@ class _FushiMastheadFrameState extends State<FushiMastheadFrame>
     final ValueListenable<double>? offset = widget.titleRevealOffset;
     if (offset != null) {
       listenTo(offset, _syncReveal, slot: #reveal);
+      _syncReveal();
     } else {
       onTeardown(() {}, slot: #reveal);
     }

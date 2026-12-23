@@ -21,7 +21,11 @@ library;
 import 'dart:async';
 
 import 'package:flutter/gestures.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassPageControl;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart'
+    show fushiGlassQuality;
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiTooltip;
@@ -572,7 +576,27 @@ class _HeroPageIndicator extends StatelessWidget {
   static const double hitExtent = kMinInteractiveDimension;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      FushiSkinSwitch(material: _buildDots, apple: _buildApple);
+
+  /// 库的玻璃胶囊页码（iOS 天气 / 主屏同款），点按翻到下一页。
+  Widget _buildApple(BuildContext context) => Center(
+    child: GlassPageControl(
+      key: const ValueKey<String>('discovery-hero-page-control'),
+      count: count,
+      currentPage: current,
+      onPageChanged: onSelect,
+      height: 28,
+      useOwnLayer: true,
+      quality: fushiGlassQuality(context),
+      semanticLabel: t.discovery_hero_page_indicator(
+        index: current + 1,
+        count: count,
+      ),
+    ),
+  );
+
+  Widget _buildDots(BuildContext context) {
     final Duration duration = fushiMotionDuration(context, FushiMotion.short);
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final bool eink = isEinkTheme(context);

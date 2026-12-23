@@ -54,6 +54,7 @@ import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
     show fushiFloatingPillDecoration;
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
+import 'package:fushi/src/utils/components/apple/apple_radii.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -2041,41 +2042,51 @@ class _AgentChoiceOptionTile extends StatelessWidget {
     final Color foreground = colors.onNeutralFill;
     final String? detail = option.detail;
     const BorderRadius radius = FushiM3eShape.cardRadius;
-    return FushiPressScale(
-      child: Material(
-        color: fill,
-        shape: RoundedRectangleBorder(
-          borderRadius: radius,
-          side: eink ? BorderSide(color: scheme.outline) : BorderSide.none,
-        ),
-        child: InkWell(
-          borderRadius: radius,
-          onTap: onPressed,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              minHeight: 48,
-              minWidth: double.infinity,
+    final Widget content = ConstrainedBox(
+      constraints: const BoxConstraints(
+        minHeight: 48,
+        minWidth: double.infinity,
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text(
+              option.label,
+              style: text.bodyMedium?.copyWith(color: foreground),
             ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Text(
-                    option.label,
-                    style: text.bodyMedium?.copyWith(color: foreground),
-                  ),
-                  if (detail != null && detail.isNotEmpty)
-                    Text(
-                      detail,
-                      style: text.labelSmall?.copyWith(
-                        color: FushiRoleColors.of(context).secondaryLabel,
-                      ),
-                    ),
-                ],
+            if (detail != null && detail.isNotEmpty)
+              Text(
+                detail,
+                style: text.labelSmall?.copyWith(
+                  color: FushiRoleColors.of(context).secondaryLabel,
+                ),
               ),
-            ),
+          ],
+        ),
+      ),
+    );
+    return FushiSkinSwitch(
+      // Apple：实色圆角按钮，按下变淡、悬停加深（对话内容层，不套玻璃）。
+      apple: (BuildContext context) => FushiPlainButton(
+        onPressed: onPressed,
+        borderRadius: FushiAppleRadii.of(context).popoverRadius,
+        fill: fill,
+        child: content,
+      ),
+      material: (BuildContext context) => FushiPressScale(
+        child: Material(
+          color: fill,
+          shape: RoundedRectangleBorder(
+            borderRadius: radius,
+            side: eink ? BorderSide(color: scheme.outline) : BorderSide.none,
+          ),
+          child: InkWell(
+            borderRadius: radius,
+            onTap: onPressed,
+            child: content,
           ),
         ),
       ),

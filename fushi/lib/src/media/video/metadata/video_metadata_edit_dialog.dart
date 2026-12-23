@@ -25,6 +25,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_locked_fields.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_manual_edit.dart';
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show SettingsFieldGroup;
 
 /// 读当前值 → 弹编辑框 → 用户保存后落库。返回是否真的写了。
 Future<bool> editVideoWorkManualMetadata({
@@ -124,19 +126,16 @@ class _VideoWorkManualEditDialogState extends State<VideoWorkManualEditDialog> {
     String? helperText,
     TextInputType keyboardType = TextInputType.text,
     List<TextInputFormatter>? inputFormatters,
-  }) => Padding(
-    padding: const EdgeInsets.only(top: 12),
-    child: FushiTextField(
-      key: ValueKey<String>('video-work-edit-${field.name}'),
-      controller: controller,
-      labelText: videoMetadataLockableFieldLabel(field),
-      helperText: helperText,
-      maxLines: maxLines,
-      minLines: minLines,
-      keyboardType: keyboardType,
-      inputFormatters: inputFormatters,
-      clearable: true,
-    ),
+  }) => FushiTextField(
+    key: ValueKey<String>('video-work-edit-${field.name}'),
+    controller: controller,
+    labelText: videoMetadataLockableFieldLabel(field),
+    helperText: helperText,
+    maxLines: maxLines,
+    minLines: minLines,
+    keyboardType: keyboardType,
+    inputFormatters: inputFormatters,
+    clearable: true,
   );
 
   @override
@@ -157,40 +156,49 @@ class _VideoWorkManualEditDialogState extends State<VideoWorkManualEditDialog> {
                 color: cs.onSurfaceVariant,
               ),
             ),
-            _field(field: VideoMetadataLockableField.title, controller: _title),
-            _field(
-              field: VideoMetadataLockableField.originalTitle,
-              controller: _originalTitle,
-            ),
-            _field(
-              field: VideoMetadataLockableField.year,
-              controller: _year,
-              keyboardType: TextInputType.number,
-              inputFormatters: <TextInputFormatter>[
-                FilteringTextInputFormatter.digitsOnly,
-                LengthLimitingTextInputFormatter(4),
+            const SizedBox(height: 12),
+            SettingsFieldGroup(
+              bottomSpacing: 0,
+              fields: <Widget>[
+                _field(
+                  field: VideoMetadataLockableField.title,
+                  controller: _title,
+                ),
+                _field(
+                  field: VideoMetadataLockableField.originalTitle,
+                  controller: _originalTitle,
+                ),
+                _field(
+                  field: VideoMetadataLockableField.year,
+                  controller: _year,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: <TextInputFormatter>[
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(4),
+                  ],
+                ),
+                _field(
+                  field: VideoMetadataLockableField.overview,
+                  controller: _overview,
+                  maxLines: 8,
+                  minLines: 3,
+                  keyboardType: TextInputType.multiline,
+                ),
+                _field(
+                  field: VideoMetadataLockableField.tagline,
+                  controller: _tagline,
+                ),
+                _field(
+                  field: VideoMetadataLockableField.genres,
+                  controller: _genres,
+                  helperText: t.video_work_edit_terms_hint,
+                ),
+                _field(
+                  field: VideoMetadataLockableField.studios,
+                  controller: _studios,
+                  helperText: t.video_work_edit_terms_hint,
+                ),
               ],
-            ),
-            _field(
-              field: VideoMetadataLockableField.overview,
-              controller: _overview,
-              maxLines: 8,
-              minLines: 3,
-              keyboardType: TextInputType.multiline,
-            ),
-            _field(
-              field: VideoMetadataLockableField.tagline,
-              controller: _tagline,
-            ),
-            _field(
-              field: VideoMetadataLockableField.genres,
-              controller: _genres,
-              helperText: t.video_work_edit_terms_hint,
-            ),
-            _field(
-              field: VideoMetadataLockableField.studios,
-              controller: _studios,
-              helperText: t.video_work_edit_terms_hint,
             ),
           ],
         ),

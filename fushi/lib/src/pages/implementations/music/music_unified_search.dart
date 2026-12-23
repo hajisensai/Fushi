@@ -391,9 +391,14 @@ void _playSongs(
   openMusicPlayerIfPreferred(ref.context);
 }
 
-Future<void> _pushPage(BuildContext context, Widget page) => Navigator.of(
-  context,
-).push<void>(adaptivePageRoute<void>(context: context, builder: (_) => page));
+Future<void> _pushPage(BuildContext context, Widget page) =>
+    Navigator.of(context).push<void>(
+      adaptivePageRoute<void>(
+        context: context,
+        zoomFromCard: true,
+        builder: (_) => page,
+      ),
+    );
 
 /// 打开插件专辑 / 歌单 / 艺人的详情页。
 void _openPluginItem(

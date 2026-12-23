@@ -18,6 +18,9 @@ import 'package:flutter/gestures.dart'
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/components/fushi_swipe_action_row.dart';
+import 'package:fushi/src/utils/components/fushi_apple_toast_hud.dart'
+    show FushiAppleNotice;
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -538,11 +541,12 @@ class _MusicQueuePanelState extends State<MusicQueuePanel> {
         return row;
       },
     );
-    return Dismissible(
-      key: ValueKey<String>('music_queue_dismiss_$id'),
-      direction: DismissDirection.endToStart,
+    return FushiSwipeActionRow(
+      rowKey: ValueKey<String>('music_queue_dismiss_$id'),
+      icon: FushiIcons.delete,
+      label: t.music_queue_remove,
       background: const _DismissBackground(),
-      onDismissed: (_) => unawaited(_remove(i)),
+      onAction: () => unawaited(_remove(i)),
       child: target,
     );
   }
@@ -950,37 +954,58 @@ class _UndoBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
-    return Material(
-      key: const ValueKey<String>('music_queue_undo_bar'),
-      color: cs.inverseSurface,
-      elevation: 3,
-      shape: const StadiumBorder(),
-      child: Padding(
-        padding: const EdgeInsetsDirectional.fromSTEB(18, 4, 6, 4),
-        child: Row(
+    return FushiSkinSwitch(
+      material: (BuildContext context) => Material(
+        key: const ValueKey<String>('music_queue_undo_bar'),
+        color: cs.inverseSurface,
+        elevation: 3,
+        shape: const StadiumBorder(),
+        child: Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(18, 4, 6, 4),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  t.music_queue_removed(title: title),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.fushiType.bodyMedium.copyWith(
+                    color: cs.onInverseSurface,
+                  ),
+                ),
+              ),
+              FushiPressScale(
+                child: FushiTextButton(
+                  key: const ValueKey<String>('music_queue_undo'),
+                  onPressed: onUndo,
+                  child: Text(
+                    t.undo,
+                    style: TextStyle(
+                      color: cs.inversePrimary,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      apple: (BuildContext context) => FushiAppleNotice(
+        key: const ValueKey<String>('music_queue_undo_bar'),
+        content: Row(
           children: <Widget>[
             Expanded(
               child: Text(
                 t.music_queue_removed(title: title),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: context.fushiType.bodyMedium.copyWith(
-                  color: cs.onInverseSurface,
-                ),
               ),
             ),
-            FushiPressScale(
-              child: FushiTextButton(
-                key: const ValueKey<String>('music_queue_undo'),
-                onPressed: onUndo,
-                child: Text(
-                  t.undo,
-                  style: TextStyle(
-                    color: cs.inversePrimary,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
+            FushiTextButton(
+              key: const ValueKey<String>('music_queue_undo'),
+              onPressed: onUndo,
+              child: Text(t.undo),
             ),
           ],
         ),

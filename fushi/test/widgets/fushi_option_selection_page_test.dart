@@ -1,15 +1,18 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_option_selection_page.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 
 Widget _harness(Widget child) {
   return MaterialApp(
-    theme: ThemeData(
-      useMaterial3: true,
-      platform: TargetPlatform.android,
-      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF386A58)),
-    ),
+    theme: buildFushiThemeData(
+      scheme: ColorScheme.fromSeed(seedColor: const Color(0xFF386A58)),
+      textTheme: Typography.material2021().black,
+      glass: FushiGlassMaterial.off,
+    ).copyWith(platform: TargetPlatform.android),
     home: child,
   );
 }
@@ -52,7 +55,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // The selected entry (日本語) renders a trailing check.
-    expect(find.byIcon(Icons.check), findsOneWidget);
+    expect(find.byType(FushiAppleCheckmark), findsOneWidget);
 
     await tester.tap(find.text('English'));
     await tester.pumpAndSettle();

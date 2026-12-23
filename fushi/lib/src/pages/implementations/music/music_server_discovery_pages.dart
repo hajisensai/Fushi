@@ -8,9 +8,13 @@ part of 'music_server_pages.dart';
 const int kMusicServerHomeShelfLimit = 30;
 
 void _push(BuildContext context, Widget page) => unawaited(
-  Navigator.of(
-    context,
-  ).push<void>(adaptivePageRoute<void>(context: context, builder: (_) => page)),
+  Navigator.of(context).push<void>(
+    adaptivePageRoute<void>(
+      context: context,
+      zoomFromCard: true,
+      builder: (_) => page,
+    ),
+  ),
 );
 
 /// 两套设计系统各自的一列分段：同一份数据，个别段两套排法不同（艺人在 Apple 是一条

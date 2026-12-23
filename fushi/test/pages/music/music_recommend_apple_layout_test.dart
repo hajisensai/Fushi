@@ -34,6 +34,8 @@ import 'package:fushi/src/utils/components/fushi_continue_card_row.dart'
     show FushiCoverTint;
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart'
     show FushiRefreshIndicator;
+import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
+    show FushiAppleRow;
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_music/fushi_music.dart';
@@ -478,7 +480,17 @@ void main() {
         glass: true,
         size: const Size(2400, 2400),
       );
-      Focus.of(tester.element(find.text('Track s1'))).requestFocus();
+      // 行的焦点停靠点是 FushiFocusable，里面的 FushiAppleRow 只铺底色。
+      Focus.of(
+        tester.element(
+          find
+              .ancestor(
+                of: find.text('Track s1'),
+                matching: find.byType(FushiAppleRow),
+              )
+              .first,
+        ),
+      ).requestFocus();
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();

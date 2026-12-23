@@ -613,7 +613,7 @@ class _AppleMacBarState extends State<_AppleMacBar> {
 
 /// macOS 档底边细进度线（读 [FushiPlaybackClock]，与 M3E 封面圆环同一刷新规则：
 /// 播放中按 [kFushiNowPlayingProgressTick] 刷新，暂停 / [TickerMode] 关时不计时）。
-/// 纯装饰：不进语义、不参与命中。
+/// 画法是库的 [GlassProgressIndicator]。纯装饰：不进语义、不参与命中。
 class _AppleProgressLine extends StatefulWidget {
   const _AppleProgressLine({required this.bar});
 
@@ -676,19 +676,12 @@ class _AppleProgressLineState extends State<_AppleProgressLine>
     final FushiAppleColors apple = appleColorsOf(context);
     return IgnorePointer(
       child: ExcludeSemantics(
-        child: ClipRRect(
-          borderRadius: FushiAppleRadii.of(context).markRadius,
-          child: ColoredBox(
-            color: apple.label.withValues(alpha: 0.10),
-            child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: FractionallySizedBox(
-                widthFactor: _progress(),
-                heightFactor: 1,
-                child: ColoredBox(color: apple.secondaryLabel),
-              ),
-            ),
-          ),
+        child: GlassProgressIndicator.linear(
+          value: _progress(),
+          height: 2,
+          minWidth: 0,
+          color: apple.secondaryLabel,
+          backgroundColor: apple.label.withValues(alpha: 0.10),
         ),
       ),
     );

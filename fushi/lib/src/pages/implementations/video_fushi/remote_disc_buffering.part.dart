@@ -66,6 +66,14 @@ extension _VideoRemoteDiscBuffering on _VideoFushiPageState {
             builder: (BuildContext _, bool visible, __) {
               return AnimatedSwitcher(
                 duration: fushiMotionDuration(context, FushiMotion.short),
+                // 提示条在 Apple 下是玻璃，不能被 Opacity 包住。
+                transitionBuilder:
+                    (Widget child, Animation<double> animation) =>
+                        FushiChromeFadeTransition(
+                          key: ValueKey<Key?>(child.key),
+                          opacity: animation,
+                          child: child,
+                        ),
                 child: !visible
                     ? const SizedBox.shrink()
                     : Align(
@@ -75,9 +83,9 @@ extension _VideoRemoteDiscBuffering on _VideoFushiPageState {
                         alignment: Alignment.topCenter,
                         child: ConstrainedBox(
                           constraints: const BoxConstraints(maxWidth: 560),
-                          child: Material(
+                          child: _chromeSkin.noticePanel(
                             color: cs.surfaceContainer,
-                            borderRadius: FushiM3eShape.cardRadius,
+                            radius: FushiM3eShape.cardRadius,
                             clipBehavior: Clip.antiAlias,
                             elevation: kFushiFloatingElevation,
                             child: Padding(

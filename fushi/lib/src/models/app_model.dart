@@ -2713,7 +2713,8 @@ class AppModel
 
   /// 启动时正在恢复上次中断的数据搬移（BUG-6371）：根组件显示「正在恢复」，不走加载看门狗。
   bool _dataRootRecoveryActive = false;
-  bool get dataRootRecoveryActive => _dataRootRecoveryActive;
+  bool get dataRootRecoveryActive =>
+      _observed('dataRootRecoveryActive', _dataRootRecoveryActive);
 
   /// 迁移进度（跨盘复制时 (已复制文件数, 总文件数)）。同盘 rename 瞬时完成不产生进度，
   /// 此时保持 null → UI 显示不确定进度条。

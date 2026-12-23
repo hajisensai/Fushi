@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart'
     show PointerDeviceKind, PointerEnterEvent;
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/adaptive/fushi_zoom_route.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/mining/galgame_library.dart';
@@ -12,8 +13,6 @@ import 'package:fushi/src/pages/implementations/games/galgame_home_cover_art.dar
     show GalgameBlockPalette, galgameHomeCoverImage;
 import 'package:fushi/src/pages/implementations/games/galgame_home_model.dart';
 import 'package:fushi/src/pages/implementations/games/galgame_play_status_style.dart';
-import 'package:fushi/src/pages/implementations/games/galgame_detail_route.dart'
-    show galgameCoverFlightShuttle, galgameCoverHeroTag;
 import 'package:fushi/src/pages/implementations/games_library_page.dart'
     show galgamePlayTimeFigure;
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
@@ -53,17 +52,6 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 // 块本身只管视觉与命中：点按 / 长按 / 右键 / 焦点由 [shelfCoverCard] 负责，块内
 // 的独立按钮（详情、捕获工作台、换一个）是块的兄弟层，不嵌进卡片的焦点节点。
 // =============================================================================
-
-/// 被点块的原位信息（详情「从原位放大」的起点）。
-///
-/// [coverHeroTag] 非 null = 这块的封面挂着同 tag 的 [Hero]（只有首块），详情页
-/// 带上它就能把封面当共享元素飞过去。
-typedef GalgameBlockOrigin = ({
-  BuildContext context,
-  Color containerColor,
-  double radius,
-  String? coverHeroTag,
-});
 
 /// 块之间的间距。
 const double kGalgameHomeGap = 14;
@@ -774,8 +762,8 @@ class GalgameHomeHeroBlock extends StatelessWidget {
   /// 「最后游玩 …」整行（null = 从未游玩，不画）。
   final String? lastPlayedLabel;
   final VoidCallback onLaunch;
-  final ValueChanged<GalgameBlockOrigin> onDetail;
-  final ValueChanged<GalgameBlockOrigin> onMenu;
+  final VoidCallback onDetail;
+  final VoidCallback onMenu;
   final VoidCallback? onWorkbench;
 
   /// 块在宽 [width] 下需要的高度。
@@ -829,100 +817,101 @@ class GalgameHomeHeroBlock extends StatelessWidget {
               FushiCoverBlockSize.hero,
               height,
             );
-            return Builder(
-              builder: (BuildContext originContext) {
-                GalgameBlockOrigin origin() => (
-                  context: originContext,
-                  containerColor: colors.container,
-                  radius: radius,
-                  coverHeroTag: galgameCoverHeroTag(game.id),
-                );
-                return _BlockPose(
-                  builder:
-                      (
-                        BuildContext context,
-                        bool active,
-                        Animation<double> pose,
-                      ) {
-                        final Widget card = _blockCard(
-                          context: context,
-                          size: FushiCoverBlockSize.hero,
-                          height: height,
-                          colors: colors,
-                          focusId: FushiFocusId(
-                            'game-dashboard-hero-${game.id}',
-                          ),
-                          onTap: onLaunch,
-                          onLongPress: () => onMenu(origin()),
-                          onSecondaryTap: () => onMenu(origin()),
-                          semanticLabel: _semanticLabel(figure),
-                          child: _heroBody(
-                            context,
-                            colors,
-                            m,
-                            pose,
-                            image,
-                            figure,
-                            average,
-                            developer,
-                          ),
-                        );
-                        return Stack(
-                          children: <Widget>[
-                            Positioned.fill(child: card),
-                            PositionedDirectional(
-                              start: m.buttonStartFor(height),
-                              end: 18,
-                              bottom: _kHeroPadBottom,
-                              height: kMinInteractiveDimension,
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                alignment: AlignmentDirectional.centerStart,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: <Widget>[
-                                    GalgameBlockButton(
-                                      primary: true,
-                                      icon: FushiIcons.play,
-                                      label: running
-                                          ? t.game_focus_continue
-                                          : t.game_launch,
-                                      colors: colors,
-                                      focusId: FushiFocusId(
-                                        'game-dashboard-hero-launch-${game.id}',
+            // 整块（卡 + 卡上的兄弟按钮）是详情放大的起点。
+            return FushiZoomSource(
+              id: 'galgame-hero-${game.id}',
+              child: Builder(
+                builder: (BuildContext blockContext) {
+                  return _BlockPose(
+                    builder:
+                        (
+                          BuildContext context,
+                          bool active,
+                          Animation<double> pose,
+                        ) {
+                          final Widget card = _blockCard(
+                            context: context,
+                            size: FushiCoverBlockSize.hero,
+                            height: height,
+                            colors: colors,
+                            focusId: FushiFocusId(
+                              'game-dashboard-hero-${game.id}',
+                            ),
+                            onTap: onLaunch,
+                            onLongPress: onMenu,
+                            onSecondaryTap: onMenu,
+                            semanticLabel: _semanticLabel(figure),
+                            child: _heroBody(
+                              context,
+                              colors,
+                              m,
+                              pose,
+                              image,
+                              figure,
+                              average,
+                              developer,
+                            ),
+                          );
+                          return Stack(
+                            children: <Widget>[
+                              Positioned.fill(child: card),
+                              PositionedDirectional(
+                                start: m.buttonStartFor(height),
+                                end: 18,
+                                bottom: _kHeroPadBottom,
+                                height: kMinInteractiveDimension,
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: AlignmentDirectional.centerStart,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: <Widget>[
+                                      GalgameBlockButton(
+                                        primary: true,
+                                        icon: FushiIcons.play,
+                                        label: running
+                                            ? t.game_focus_continue
+                                            : t.game_launch,
+                                        colors: colors,
+                                        focusId: FushiFocusId(
+                                          'game-dashboard-hero-launch-${game.id}',
+                                        ),
+                                        onPressed: onLaunch,
                                       ),
-                                      onPressed: onLaunch,
-                                    ),
-                                    const SizedBox(width: 8),
-                                    GalgameBlockButton(
-                                      label: t.game_view_detail,
-                                      colors: colors,
-                                      focusId: FushiFocusId(
-                                        'game-dashboard-hero-detail-${game.id}',
-                                      ),
-                                      onPressed: () => onDetail(origin()),
-                                    ),
-                                    if (onWorkbench != null) ...<Widget>[
                                       const SizedBox(width: 8),
                                       GalgameBlockButton(
-                                        label: t.game_capture_workbench,
-                                        trailingIcon: FushiIcons.chevronRight,
+                                        label: t.game_view_detail,
                                         colors: colors,
-                                        focusId: const FushiFocusId(
-                                          'game-dashboard-hero-workbench',
+                                        focusId: FushiFocusId(
+                                          'game-dashboard-hero-detail-${game.id}',
                                         ),
-                                        onPressed: onWorkbench!,
+                                        onPressed: FushiZoomSource.opener(
+                                          blockContext,
+                                          onDetail,
+                                        ),
                                       ),
+                                      if (onWorkbench != null) ...<Widget>[
+                                        const SizedBox(width: 8),
+                                        GalgameBlockButton(
+                                          label: t.game_capture_workbench,
+                                          trailingIcon: FushiIcons.chevronRight,
+                                          colors: colors,
+                                          focusId: const FushiFocusId(
+                                            'game-dashboard-hero-workbench',
+                                          ),
+                                          onPressed: onWorkbench!,
+                                        ),
+                                      ],
                                     ],
-                                  ],
+                                  ),
                                 ),
                               ),
-                            ),
-                          ],
-                        );
-                      },
-                );
-              },
+                            ],
+                          );
+                        },
+                  );
+                },
+              ),
             );
           },
         );
@@ -972,16 +961,10 @@ class GalgameHomeHeroBlock extends StatelessWidget {
           top: _kHeroArtTop,
           width: m.artWidth,
           height: m.artHeight,
-          // 封面是首块 → 详情的共享元素（GA24）：Hero 包在斜放姿态外层，飞行
-          // 起点是封面未旋转的布局框，角度由替身从 -7° 插值到 0°。
-          child: Hero(
-            tag: galgameCoverHeroTag(game.id),
-            flightShuttleBuilder: galgameCoverFlightShuttle,
-            child: _TiltedArt(
-              pose: pose,
-              radius: 14,
-              child: GalgameHomeCover(game: game),
-            ),
+          child: _TiltedArt(
+            pose: pose,
+            radius: 14,
+            child: GalgameHomeCover(game: game),
           ),
         ),
         PositionedDirectional(
@@ -1114,8 +1097,8 @@ class GalgameHomeGameBlock extends StatelessWidget {
   final FushiFocusId focusId;
   final String? eyebrow;
   final VoidCallback onTap;
-  final ValueChanged<GalgameBlockOrigin> onLongPress;
-  final ValueChanged<GalgameBlockOrigin> onSecondaryTap;
+  final VoidCallback onLongPress;
+  final VoidCallback onSecondaryTap;
   final bool showHours;
   final Widget Function(FushiCoverBlockColors colors)? topEndAction;
 
@@ -1175,55 +1158,41 @@ class GalgameHomeGameBlock extends StatelessWidget {
               FushiCoverBlockSize.regular,
               height,
             );
-            return Builder(
-              builder: (BuildContext originContext) {
-                GalgameBlockOrigin origin() => (
-                  context: originContext,
-                  containerColor: colors.container,
-                  radius: radius,
-                  coverHeroTag: null,
-                );
-                return _BlockPose(
-                  builder:
-                      (
-                        BuildContext context,
-                        bool active,
-                        Animation<double> pose,
-                      ) {
-                        final Widget card = _blockCard(
-                          context: context,
-                          size: FushiCoverBlockSize.regular,
-                          height: height,
-                          colors: colors,
-                          focusId: focusId,
-                          onTap: onTap,
-                          onLongPress: () => onLongPress(origin()),
-                          onSecondaryTap: () => onSecondaryTap(origin()),
-                          semanticLabel: semanticLabel,
-                          child: _body(
-                            context,
-                            colors,
-                            image,
-                            figure,
-                            active,
-                            pose,
-                          ),
-                        );
-                        final Widget? action = topEndAction?.call(colors);
-                        if (action == null) return card;
-                        return Stack(
-                          children: <Widget>[
-                            Positioned.fill(child: card),
-                            PositionedDirectional(
-                              end: _kStackPad - 4,
-                              top: figure == null ? 36 : 86,
-                              child: action,
-                            ),
-                          ],
-                        );
-                      },
-                );
-              },
+            return _BlockPose(
+              builder:
+                  (BuildContext context, bool active, Animation<double> pose) {
+                    final Widget card = _blockCard(
+                      context: context,
+                      size: FushiCoverBlockSize.regular,
+                      height: height,
+                      colors: colors,
+                      focusId: focusId,
+                      onTap: onTap,
+                      onLongPress: onLongPress,
+                      onSecondaryTap: onSecondaryTap,
+                      semanticLabel: semanticLabel,
+                      child: _body(
+                        context,
+                        colors,
+                        image,
+                        figure,
+                        active,
+                        pose,
+                      ),
+                    );
+                    final Widget? action = topEndAction?.call(colors);
+                    if (action == null) return card;
+                    return Stack(
+                      children: <Widget>[
+                        Positioned.fill(child: card),
+                        PositionedDirectional(
+                          end: _kStackPad - 4,
+                          top: figure == null ? 36 : 86,
+                          child: action,
+                        ),
+                      ],
+                    );
+                  },
             );
           },
         );

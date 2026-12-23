@@ -525,37 +525,42 @@ class _AddSubsonicDialogState extends State<_AddSubsonicDialog> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: tokens.spacing.gap,
         children: <Widget>[
-          FushiTextField(
-            controller: _url,
-            labelText: t.music_server_field_url,
-            hintText: 'https://music.example.com',
-            keyboardType: TextInputType.url,
-            autofocus: true,
-          ),
-          FushiTextField(
-            controller: _name,
-            labelText: t.music_server_field_name,
-          ),
-          FushiTextField(
-            controller: _user,
-            labelText: t.music_server_field_user,
-          ),
-          FushiTextField(
-            controller: _password,
-            labelText: t.music_server_field_password,
-            obscureText: true,
-          ),
-          FushiTextField(
-            controller: _apiKey,
-            labelText: t.music_server_field_api_key,
-            helperText: t.music_server_field_api_key_hint,
-            obscureText: true,
-          ),
-          AdaptiveSettingsSwitchRow(
-            title: t.music_server_allow_http,
-            subtitle: t.music_server_allow_http_hint,
-            value: _allowHttp,
-            onChanged: (bool v) => setState(() => _allowHttp = v),
+          SettingsFieldGroup(
+            bottomSpacing: 0,
+            fields: <Widget>[
+              FushiTextField(
+                controller: _url,
+                labelText: t.music_server_field_url,
+                hintText: 'https://music.example.com',
+                keyboardType: TextInputType.url,
+                autofocus: true,
+              ),
+              FushiTextField(
+                controller: _name,
+                labelText: t.music_server_field_name,
+              ),
+              FushiTextField(
+                controller: _user,
+                labelText: t.music_server_field_user,
+              ),
+              FushiTextField(
+                controller: _password,
+                labelText: t.music_server_field_password,
+                obscureText: true,
+              ),
+              FushiTextField(
+                controller: _apiKey,
+                labelText: t.music_server_field_api_key,
+                helperText: t.music_server_field_api_key_hint,
+                obscureText: true,
+              ),
+              AdaptiveSettingsSwitchRow(
+                title: t.music_server_allow_http,
+                subtitle: t.music_server_allow_http_hint,
+                value: _allowHttp,
+                onChanged: (bool v) => setState(() => _allowHttp = v),
+              ),
+            ],
           ),
           if (_busy) const FushiLinearProgressIndicator(),
           if (_error != null)

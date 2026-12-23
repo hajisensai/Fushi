@@ -14,6 +14,8 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/home_widget_layout.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
+    show FushiFilledButton;
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
     show FushiAlertDialog;
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
@@ -22,15 +24,31 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 ValueKey<String> homeWidgetSizeCellKey(HomeWidgetSize size) =>
     ValueKey<String>('home-widget-size-cell/${size.cols}x${size.rows}');
 
+/// 尺寸面板的结果：固定尺寸，或「自动」（按空间伸缩）。
+sealed class HomeWidgetSizeChoice {
+  const HomeWidgetSizeChoice();
+}
+
+class HomeWidgetAutoSize extends HomeWidgetSizeChoice {
+  const HomeWidgetAutoSize();
+}
+
+class HomeWidgetFixedSize extends HomeWidgetSizeChoice {
+  const HomeWidgetFixedSize(this.size);
+
+  final HomeWidgetSize size;
+}
+
 /// 弹出 [kind] 在 [grid] 里的尺寸选择网格；选定返回尺寸（已钳进范围），取消返回
-/// null。
-Future<HomeWidgetSize?> showHomeWidgetSizePicker(
+/// null。[automatic] 非空时多一颗「自动」按钮，true = 此刻就是自动。
+Future<HomeWidgetSizeChoice?> showHomeWidgetSizePicker(
   BuildContext context, {
   required HomeWidgetKind kind,
   required HomeGridKind grid,
   required HomeWidgetSize current,
   required String label,
-}) => showAppDialog<HomeWidgetSize>(
+  bool? automatic,
+}) => showAppDialog<HomeWidgetSizeChoice>(
   context: context,
   builder: (BuildContext dialogContext) => FushiAlertDialog(
     title: Text(label),
@@ -38,9 +56,29 @@ Future<HomeWidgetSize?> showHomeWidgetSizePicker(
       kind: kind,
       grid: grid,
       current: current,
-      onSelected: (HomeWidgetSize size) =>
-          popAppDialog<HomeWidgetSize>(dialogContext, size),
+      onSelected: (HomeWidgetSize size) => popAppDialog<HomeWidgetSizeChoice>(
+        dialogContext,
+        HomeWidgetFixedSize(size),
+      ),
     ),
+    actions: automatic == null
+        ? null
+        : <Widget>[
+            FushiFilledButton.tonal(
+              key: const ValueKey<String>('home-widget-size-auto'),
+              onPressed: automatic
+                  ? null
+                  : () => popAppDialog<HomeWidgetSizeChoice>(
+                      dialogContext,
+                      const HomeWidgetAutoSize(),
+                    ),
+              child: Text(
+                automatic
+                    ? t.home_widget_size_auto_active
+                    : t.home_widget_size_auto,
+              ),
+            ),
+          ],
   ),
 );
 

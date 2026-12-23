@@ -40,6 +40,7 @@ import 'package:fushi_srs/fushi_srs.dart';
 
 import 'package:fushi/src/sync/auto_backup/auto_backup_settings.dart'
     show autoBackupSupportsCustomFolder;
+import 'package:fushi/src/utils/components/fushi_swipe_action_row.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/prefs/pref_providers.dart'

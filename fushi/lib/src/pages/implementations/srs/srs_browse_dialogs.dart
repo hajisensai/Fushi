@@ -19,12 +19,16 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_tag.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/srs/srs_action_error_text.dart';
 import 'package:fushi/src/utils/components/fushi_text_selection.dart';
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show
+        AdaptiveSettingsNavigationRow,
+        AdaptiveSettingsSwitchRow,
+        SettingsFieldGroup;
 
 /// 批量菜单项。
 enum SrsBrowseBatchAction {
@@ -512,50 +516,52 @@ class _SrsFindReplaceDialogState<T extends Object>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: tokens.spacing.gap,
           children: <Widget>[
-            FushiTextField(
-              key: const ValueKey<String>('srs-browse-find-replace-find'),
-              controller: _find,
-              autofocus: true,
-              labelText: t.srs_browse_find_replace_find,
-              errorText: _error,
-              onSubmitted: (_) => _submit(),
-            ),
-            FushiTextField(
-              key: const ValueKey<String>(
-                'srs-browse-find-replace-replacement',
-              ),
-              controller: _replace,
-              labelText: t.srs_browse_find_replace_replacement,
-              helperText: _regex
-                  ? t.srs_browse_find_replace_regex_hint(syntax: r'$1, ${name}')
-                  : null,
-              onSubmitted: (_) => _submit(),
-            ),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: FushiActionChip(
-                key: const ValueKey<String>('srs-browse-find-replace-field'),
-                icon: FushiIcons.filterList,
-                label: _field ?? t.srs_browse_find_replace_field_all,
-                onPressed: () => _pickField(),
-              ),
-            ),
-            FushiSwitchListTile(
-              key: const ValueKey<String>('srs-browse-find-replace-regex'),
-              contentPadding: EdgeInsets.zero,
-              title: Text(t.srs_browse_find_replace_regex),
-              value: _regex,
-              onChanged: (bool v) => setState(() {
-                _regex = v;
-                _error = null;
-              }),
-            ),
-            FushiSwitchListTile(
-              key: const ValueKey<String>('srs-browse-find-replace-case'),
-              contentPadding: EdgeInsets.zero,
-              title: Text(t.srs_browse_find_replace_case_sensitive),
-              value: _caseSensitive,
-              onChanged: (bool v) => setState(() => _caseSensitive = v),
+            SettingsFieldGroup(
+              bottomSpacing: 0,
+              fields: <Widget>[
+                FushiTextField(
+                  key: const ValueKey<String>('srs-browse-find-replace-find'),
+                  controller: _find,
+                  autofocus: true,
+                  labelText: t.srs_browse_find_replace_find,
+                  errorText: _error,
+                  onSubmitted: (_) => _submit(),
+                ),
+                FushiTextField(
+                  key: const ValueKey<String>(
+                    'srs-browse-find-replace-replacement',
+                  ),
+                  controller: _replace,
+                  labelText: t.srs_browse_find_replace_replacement,
+                  helperText: _regex
+                      ? t.srs_browse_find_replace_regex_hint(
+                          syntax: r'$1, ${name}',
+                        )
+                      : null,
+                  onSubmitted: (_) => _submit(),
+                ),
+                AdaptiveSettingsNavigationRow(
+                  key: const ValueKey<String>('srs-browse-find-replace-field'),
+                  icon: FushiIcons.filterList,
+                  title: _field ?? t.srs_browse_find_replace_field_all,
+                  onTap: () => _pickField(),
+                ),
+                AdaptiveSettingsSwitchRow(
+                  key: const ValueKey<String>('srs-browse-find-replace-regex'),
+                  title: t.srs_browse_find_replace_regex,
+                  value: _regex,
+                  onChanged: (bool v) => setState(() {
+                    _regex = v;
+                    _error = null;
+                  }),
+                ),
+                AdaptiveSettingsSwitchRow(
+                  key: const ValueKey<String>('srs-browse-find-replace-case'),
+                  title: t.srs_browse_find_replace_case_sensitive,
+                  value: _caseSensitive,
+                  onChanged: (bool v) => setState(() => _caseSensitive = v),
+                ),
+              ],
             ),
           ],
         ),

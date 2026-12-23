@@ -20,7 +20,7 @@ import 'package:fushi/src/utils/components/fushi_reorderable_column.dart'
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_list_layout.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart'
-    show AdaptiveSettingsSection;
+    show AdaptiveSettingsSection, SettingsFieldGroup;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:fushi/src/pages/implementations/music/music_apple_music_pages.dart';
 import 'package:fushi/src/pages/implementations/music/music_server_pages.dart';
@@ -249,6 +249,26 @@ void main() {
     expect(page.subPageBuilder, equals(buildMusicServersDestination));
     expect(find.byType(MusicServerSettingsBody), findsOneWidget);
     expect(find.text(t.music_server_bitrate_title), findsOneWidget);
+
+    // 添加服务器弹窗：地址 / 名称 / 账号 / 口令 / 密钥与明文开关是同一张分组卡。
+    await tester.tap(
+      find.byKey(const ValueKey<String>('music_server_add_subsonic')),
+    );
+    await _settle(tester);
+    expect(tester.takeException(), isNull);
+    final Finder group = find.byType(SettingsFieldGroup);
+    expect(group, findsOneWidget);
+    expect(
+      find.descendant(of: group, matching: find.byType(EditableText)),
+      findsNWidgets(5),
+    );
+    expect(
+      find.descendant(
+        of: group,
+        matching: find.text(t.music_server_field_api_key_hint),
+      ),
+      findsOneWidget,
+    );
     await _teardown(tester);
   });
 

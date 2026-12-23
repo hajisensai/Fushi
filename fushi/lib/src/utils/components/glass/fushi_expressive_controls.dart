@@ -3,6 +3,7 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_elastic_press.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:flutter/services.dart';
@@ -12,6 +13,7 @@ import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_trigger_host.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -69,7 +71,7 @@ ButtonShapeVariant fushiButtonShapeVariant(FushiButtonShape shape) =>
 /// 官方够不到的地方：① 主题里的默认尺寸档几何（用户 2026-10-04 拍板的偏离）
 /// 按解析顺序会盖掉官方的分档默认值，带尺寸档的按钮要在组件层把几何给回去
 /// （[fushiButtonSizeStyle]）；墨水屏不开 M3E 变体、官方分档不生效，同样靠它；
-/// ② M3E 弹簧形变的目标圆角（[FushiPressMorph]，官方形变是定时补间）；③ 官方
+/// ② 选中形变的目标圆角（[FushiButtonMorph]，官方形变是定时补间）；③ 官方
 /// 没有的 split button 与布局估算。官方导出 token 后删掉本表。
 @immutable
 class FushiButtonMetrics {
@@ -79,7 +81,6 @@ class FushiButtonMetrics {
     required this.iconSize,
     required this.iconGap,
     required this.squareRadius,
-    required this.pressedRadius,
     required this.outlineWidth,
   });
 
@@ -98,9 +99,6 @@ class FushiButtonMetrics {
   /// 方形按钮（及圆形 toggle 选中态）的圆角。
   final double squareRadius;
 
-  /// 按下时收缩到的圆角。
-  final double pressedRadius;
-
   /// 描边按钮的描边宽度。
   final double outlineWidth;
 
@@ -110,7 +108,6 @@ class FushiButtonMetrics {
     iconSize: 20,
     iconGap: 8,
     squareRadius: 12,
-    pressedRadius: 8,
     outlineWidth: 1,
   );
   static const FushiButtonMetrics _s = FushiButtonMetrics._(
@@ -119,7 +116,6 @@ class FushiButtonMetrics {
     iconSize: 20,
     iconGap: 8,
     squareRadius: 12,
-    pressedRadius: 8,
     outlineWidth: 1,
   );
   static const FushiButtonMetrics _m = FushiButtonMetrics._(
@@ -128,7 +124,6 @@ class FushiButtonMetrics {
     iconSize: 24,
     iconGap: 8,
     squareRadius: 16,
-    pressedRadius: 12,
     outlineWidth: 1,
   );
   static const FushiButtonMetrics _l = FushiButtonMetrics._(
@@ -137,7 +132,6 @@ class FushiButtonMetrics {
     iconSize: 32,
     iconGap: 12,
     squareRadius: 28,
-    pressedRadius: 16,
     outlineWidth: 2,
   );
   static const FushiButtonMetrics _xl = FushiButtonMetrics._(
@@ -146,7 +140,6 @@ class FushiButtonMetrics {
     iconSize: 40,
     iconGap: 16,
     squareRadius: 28,
-    pressedRadius: 16,
     outlineWidth: 3,
   );
 
@@ -174,7 +167,7 @@ class FushiButtonMetrics {
 
 /// 尺寸档对应的 ButtonStyle 片段（高度 / 留白 / 图标 / 字阶 / 描边宽），合并在
 /// 调用方 style **之下**（调用方显式给的字段优先）。不含 shape：形状由
-/// [FushiPressMorph] 逐帧给出（见 [fushiButtonMorphSpec]）。
+/// [FushiButtonMorph] 逐帧给出（见 [fushiButtonMorphSpec]）。
 ButtonStyle fushiButtonSizeStyle(
   BuildContext context,
   FushiButtonSize size, {
@@ -220,14 +213,13 @@ ButtonStyle fushiButtonSizeStyle(
   );
 }
 
-/// [FushiPressMorph] 的形变参数：(按下圆角, 是否常驻方形, 方形圆角)。
+/// [FushiButtonMorph] 的形变参数：(是否常驻方形, 方形圆角)。
 ///
-/// - 圆形：静止全胶囊，按下弹到 [FushiButtonMetrics.pressedRadius]；
-/// - 方形：常驻 [FushiButtonMetrics.squareRadius]，按下再收到 pressedRadius；
+/// - 圆形：全胶囊；
+/// - 方形：常驻 [FushiButtonMetrics.squareRadius]；
 /// - toggle（[selected] 非 null）：圆形按钮选中变方，方形按钮选中变圆
 ///   （Compose `ToggleButtonDefaults.shapes` 的 checkedShape）。
-({double pressedRadius, bool squared, double squareRadius})
-fushiButtonMorphSpec(
+({bool squared, double squareRadius}) fushiButtonMorphSpec(
   FushiButtonSize size,
   FushiButtonShape shape, {
   bool? selected,
@@ -237,14 +229,10 @@ fushiButtonMorphSpec(
   final bool squared = selected == null
       ? square
       : (square ? !selected : selected);
-  return (
-    pressedRadius: m.pressedRadius,
-    squared: squared,
-    squareRadius: m.squareRadius,
-  );
+  return (squared: squared, squareRadius: m.squareRadius);
 }
 
-/// 不做动效（墨水屏 / 减少动画）时 [FushiPressMorph] 原样透传 style：方形与
+/// 不做动效（墨水屏 / 减少动画）时 [FushiButtonMorph] 原样透传 style：方形与
 /// toggle 选中态仍要静态圆角矩形。调用方 style 显式给了 shape 的不动。
 ButtonStyle? fushiStaticSquareShape(
   ButtonStyle? style, {
@@ -268,13 +256,13 @@ enum FushiToggleButtonVariant { filled, tonal, outlined, elevated }
 
 /// M3 Expressive toggle 按钮：选中态由按钮本身表达——颜色切换 + **形状变形**
 /// （圆形按钮选中弹成方圆角，方形选中弹成胶囊，default spatial 弹簧），按下
-/// 再收圆角（fast spatial）。
+/// 整体鼓起再弹回。
 ///
 /// MD3 本体是官方 M3E toggle 按钮（Filled / Filled.tonal / Outlined / Elevated
 /// + `isSelected`，material_ui 1.13 / 1.14）：配色（filled 未选 surfaceContainer、
 /// 选中 primary；tonal 选中 secondary；outlined 选中 inverseSurface 且去描边；
 /// elevated 选中 primary）与目标形状都由官方给；弹簧形变在官方按钮上补齐
-/// （[FushiPressMorph]）。主题里用户拍板的未选配色（描边按钮 onSurface 字、
+/// （[FushiButtonMorph]）。主题里用户拍板的未选配色（描边按钮 onSurface 字、
 /// elevated surfaceContainerHigh 底）叠在官方之上，选中态让位给官方。
 ///
 /// 读屏：`toggled` 语义；键盘 / 手柄：Enter 切换（App 把裸空格中和了）。
@@ -318,14 +306,6 @@ class FushiToggleButton extends StatefulWidget {
 }
 
 class _FushiToggleButtonState extends State<FushiToggleButton> {
-  final WidgetStatesController _states = WidgetStatesController();
-
-  @override
-  void dispose() {
-    _states.dispose();
-    super.dispose();
-  }
-
   /// 官方 M3E toggle 按钮（material_ui 1.13 / 1.14：`isSelected` 非 null 即
   /// toggle，未选 / 选中配色、选中描边按钮去描边都由官方默认样式给，与
   /// Compose `ToggleButtonDefaults` 同值）。这里只叠尺寸档几何（主题的默认档
@@ -333,7 +313,6 @@ class _FushiToggleButtonState extends State<FushiToggleButton> {
   Widget _official(
     BuildContext context,
     ButtonStyle? style,
-    WidgetStatesController? controller,
     VoidCallback? onPressed,
     Widget? icon,
   ) {
@@ -347,7 +326,6 @@ class _FushiToggleButtonState extends State<FushiToggleButton> {
         FushiToggleButtonVariant.filled => FilledButton(
           onPressed: onPressed,
           style: style,
-          statesController: controller,
           focusNode: widget.focusNode,
           autofocus: widget.autofocus,
           isSelected: selected,
@@ -356,7 +334,6 @@ class _FushiToggleButtonState extends State<FushiToggleButton> {
         FushiToggleButtonVariant.tonal => FilledButton.tonal(
           onPressed: onPressed,
           style: style,
-          statesController: controller,
           focusNode: widget.focusNode,
           autofocus: widget.autofocus,
           isSelected: selected,
@@ -365,7 +342,6 @@ class _FushiToggleButtonState extends State<FushiToggleButton> {
         FushiToggleButtonVariant.outlined => OutlinedButton(
           onPressed: onPressed,
           style: style,
-          statesController: controller,
           focusNode: widget.focusNode,
           autofocus: widget.autofocus,
           isSelected: selected,
@@ -374,7 +350,6 @@ class _FushiToggleButtonState extends State<FushiToggleButton> {
         FushiToggleButtonVariant.elevated => ElevatedButton(
           onPressed: onPressed,
           style: style,
-          statesController: controller,
           focusNode: widget.focusNode,
           autofocus: widget.autofocus,
           isSelected: selected,
@@ -386,7 +361,6 @@ class _FushiToggleButtonState extends State<FushiToggleButton> {
       FushiToggleButtonVariant.filled => FilledButton.icon(
         onPressed: onPressed,
         style: style,
-        statesController: controller,
         focusNode: widget.focusNode,
         autofocus: widget.autofocus,
         isSelected: selected,
@@ -396,7 +370,6 @@ class _FushiToggleButtonState extends State<FushiToggleButton> {
       FushiToggleButtonVariant.tonal => FilledButton.tonalIcon(
         onPressed: onPressed,
         style: style,
-        statesController: controller,
         focusNode: widget.focusNode,
         autofocus: widget.autofocus,
         isSelected: selected,
@@ -406,7 +379,6 @@ class _FushiToggleButtonState extends State<FushiToggleButton> {
       FushiToggleButtonVariant.outlined => OutlinedButton.icon(
         onPressed: onPressed,
         style: style,
-        statesController: controller,
         focusNode: widget.focusNode,
         autofocus: widget.autofocus,
         isSelected: selected,
@@ -416,7 +388,6 @@ class _FushiToggleButtonState extends State<FushiToggleButton> {
       FushiToggleButtonVariant.elevated => ElevatedButton.icon(
         onPressed: onPressed,
         style: style,
-        statesController: controller,
         focusNode: widget.focusNode,
         autofocus: widget.autofocus,
         isSelected: selected,
@@ -463,17 +434,15 @@ class _FushiToggleButtonState extends State<FushiToggleButton> {
     }
     VoidCallback? onPressed;
     if (enabled) onPressed = () => widget.onChanged!(!widget.selected);
-    final ({double pressedRadius, bool squared, double squareRadius}) spec =
-        fushiButtonMorphSpec(
-          widget.size,
-          widget.shape,
-          selected: widget.selected,
-        );
-    // 官方 M3E toggle 的选中形变（圆 ↔ 方）与按压收角是 200 ms 定时补间，
-    // 没有 M3E 弹簧：[FushiPressMorph] 在官方按钮上按官方同一组目标圆角用
-    // 弹簧逐帧给出 shape（default spatial 选中、fast spatial 按压），官方带
-    // 弹簧后删掉这层。
-    Widget result = FushiPressMorph(
+    final ({bool squared, double squareRadius}) spec = fushiButtonMorphSpec(
+      widget.size,
+      widget.shape,
+      selected: widget.selected,
+    );
+    // 官方 M3E toggle 的选中形变（圆 ↔ 方）是 200 ms 定时补间，没有 M3E 弹簧：
+    // [FushiButtonMorph] 在官方按钮上按官方同一组目标圆角用弹簧逐帧给出 shape，
+    // 官方带弹簧后可去掉那一段。
+    Widget result = FushiButtonMorph(
       enabled: enabled,
       style: isEinkTheme(context)
           ? null
@@ -483,26 +452,18 @@ class _FushiToggleButtonState extends State<FushiToggleButton> {
               outlined: widget.variant == FushiToggleButtonVariant.outlined,
               shape: widget.shape,
             ),
-      statesController: _states,
-      pressedRadius: spec.pressedRadius,
       selected: spec.squared,
       selectedRadius: spec.squareRadius,
-      builder:
-          (
-            BuildContext context,
-            ButtonStyle? style,
-            WidgetStatesController? controller,
-          ) => _official(
-            context,
-            fushiStaticSquareShape(
-              style,
-              squared: spec.squared && !fushiMotionEnabled(context),
-              radius: spec.squareRadius,
-            ),
-            controller,
-            onPressed,
-            icon,
-          ),
+      builder: (BuildContext context, ButtonStyle? style) => _official(
+        context,
+        fushiStaticSquareShape(
+          style,
+          squared: spec.squared && !fushiMotionEnabled(context),
+          radius: spec.squareRadius,
+        ),
+        onPressed,
+        icon,
+      ),
     );
     result = Semantics(toggled: widget.selected, child: result);
     final String? tip = widget.tooltip;
@@ -887,10 +848,15 @@ class _FushiSplitButtonState extends State<FushiSplitButton>
       },
     );
 
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      spacing: 2,
-      children: <Widget>[lead, trail],
+    // 两半是同一枚按钮：按哪半都整枚鼓起。
+    return FushiElasticPress(
+      group: true,
+      enabled: widget.onPressed != null || hasMenu,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 2,
+        children: <Widget>[lead, trail],
+      ),
     );
   }
 }
@@ -913,27 +879,13 @@ enum FushiFabColor {
   tertiary,
 }
 
-/// FAB 几何：(边长, 圆角, 图标尺寸, 按下圆角)。
-({double extent, double radius, double iconSize, double pressedRadius})
-fushiFabMetrics(FushiFabSize size) => switch (size) {
-  FushiFabSize.regular => (
-    extent: 56,
-    radius: 16,
-    iconSize: 24,
-    pressedRadius: 12,
-  ),
-  FushiFabSize.medium => (
-    extent: 80,
-    radius: 20,
-    iconSize: 28,
-    pressedRadius: 16,
-  ),
-  FushiFabSize.large => (
-    extent: 96,
-    radius: 28,
-    iconSize: 36,
-    pressedRadius: 20,
-  ),
+/// FAB 几何：(边长, 圆角, 图标尺寸)。
+({double extent, double radius, double iconSize}) fushiFabMetrics(
+  FushiFabSize size,
+) => switch (size) {
+  FushiFabSize.regular => (extent: 56, radius: 16, iconSize: 24),
+  FushiFabSize.medium => (extent: 80, radius: 20, iconSize: 28),
+  FushiFabSize.large => (extent: 96, radius: 28, iconSize: 36),
 };
 
 /// FAB 配色（container, onContainer）。
@@ -959,8 +911,8 @@ fushiFabMetrics(FushiFabSize size) => switch (size) {
 /// M3 Expressive 悬浮按钮：三尺寸、六配色、可带文字（扩展 FAB）。
 ///
 /// MD3：本体是 [FloatingActionButton]（语义 / 焦点 / heroTag / Scaffold 定位
-/// 全照旧），玻璃材质下补底；按压时圆角朝 pressedRadius 收缩（fast spatial
-/// 弹簧）。
+/// 全照旧），玻璃材质下补底；按下整体鼓起再弹回
+/// （[FushiElasticPress]）。
 ///
 /// Apple 设计系统：iOS 没有 FAB，画成强调色着色的玻璃圆钮（移动 50 / 桌面
 /// 44，`.glassProminent`，onAccent 图标）；扩展态是同高的强调色玻璃胶囊 +
@@ -1053,29 +1005,7 @@ class _FushiFabExtendedContent extends StatelessWidget {
   }
 }
 
-class _FushiFabState extends State<FushiFab> with TickerProviderStateMixin {
-  late final FushiSpring _press = FushiSpring(vsync: this);
-
-  @override
-  void initState() {
-    super.initState();
-    _press;
-  }
-
-  @override
-  void dispose() {
-    _press.dispose();
-    super.dispose();
-  }
-
-  void _setPressed(bool pressed) {
-    if (!mounted) return;
-    _press.animateTo(
-      pressed && widget.onPressed != null ? 1 : 0,
-      animate: fushiMotionEnabled(context),
-    );
-  }
-
+class _FushiFabState extends State<FushiFab> {
   Widget _buildApple(BuildContext context) {
     final FushiAppleColors apple = appleColorsOf(context);
     final bool compact = fushiAppleCompact(context);
@@ -1134,13 +1064,9 @@ class _FushiFabState extends State<FushiFab> with TickerProviderStateMixin {
     final ThemeData theme = Theme.of(context);
     final ColorScheme cs = theme.colorScheme;
     final bool eink = isEinkTheme(context);
-    final ({
-      double extent,
-      double radius,
-      double iconSize,
-      double pressedRadius,
-    })
-    m = fushiFabMetrics(widget.size);
+    final ({double extent, double radius, double iconSize}) m = fushiFabMetrics(
+      widget.size,
+    );
     final FloatingActionButtonThemeData base = theme.floatingActionButtonTheme;
     final bool themedTransparent = base.backgroundColor == Colors.transparent;
     final (Color bg, Color fg) = eink
@@ -1184,62 +1110,45 @@ class _FushiFabState extends State<FushiFab> with TickerProviderStateMixin {
       highlightElevation: 0,
     );
 
-    Widget fab = AnimatedBuilder(
-      animation: _press.animation,
-      builder: (BuildContext context, Widget? _) {
-        final double radius = lerpDouble(
-          m.radius,
-          m.pressedRadius,
-          _press.value,
-        )!;
-        final ShapeBorder shape = RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(radius),
-          side: eink ? BorderSide(color: cs.outline) : BorderSide.none,
-        );
-        final Widget? label = widget.label;
-        return label == null
-            ? FloatingActionButton(
-                onPressed: widget.onPressed,
-                tooltip: widget.tooltip,
-                heroTag: widget.heroTag,
-                focusNode: widget.focusNode,
-                autofocus: widget.autofocus,
-                shape: shape,
-                child: widget.icon,
-              )
-            : LayoutBuilder(
-                builder: (BuildContext context, BoxConstraints constraints) =>
-                    FloatingActionButton.extended(
-                      onPressed: widget.onPressed,
-                      tooltip: widget.tooltip,
-                      heroTag: widget.heroTag,
-                      focusNode: widget.focusNode,
-                      autofocus: widget.autofocus,
-                      shape: shape,
-                      label: _FushiFabExtendedContent(
-                        icon: widget.icon,
-                        label: label,
-                        iconSize: m.iconSize,
-                        spacing: iconLabelSpacing,
-                        maxWidth: constraints.hasBoundedWidth
-                            ? math.max(
-                                0,
-                                constraints.maxWidth -
-                                    extendedPadding.horizontal,
-                              )
-                            : double.infinity,
-                      ),
-                    ),
-              );
-      },
+    final ShapeBorder shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(m.radius),
+      side: eink ? BorderSide(color: cs.outline) : BorderSide.none,
     );
+    final Widget? label = widget.label;
+    Widget fab = label == null
+        ? FloatingActionButton(
+            onPressed: widget.onPressed,
+            tooltip: widget.tooltip,
+            heroTag: widget.heroTag,
+            focusNode: widget.focusNode,
+            autofocus: widget.autofocus,
+            shape: shape,
+            child: widget.icon,
+          )
+        : LayoutBuilder(
+            builder: (BuildContext context, BoxConstraints constraints) =>
+                FloatingActionButton.extended(
+                  onPressed: widget.onPressed,
+                  tooltip: widget.tooltip,
+                  heroTag: widget.heroTag,
+                  focusNode: widget.focusNode,
+                  autofocus: widget.autofocus,
+                  shape: shape,
+                  label: _FushiFabExtendedContent(
+                    icon: widget.icon,
+                    label: label,
+                    iconSize: m.iconSize,
+                    spacing: iconLabelSpacing,
+                    maxWidth: constraints.hasBoundedWidth
+                        ? math.max(
+                            0,
+                            constraints.maxWidth - extendedPadding.horizontal,
+                          )
+                        : double.infinity,
+                  ),
+                ),
+          );
     fab = FloatingActionButtonTheme(data: sized, child: fab);
-    fab = Listener(
-      onPointerDown: (_) => _setPressed(true),
-      onPointerUp: (_) => _setPressed(false),
-      onPointerCancel: (_) => _setPressed(false),
-      child: fab,
-    );
     if (themedTransparent) {
       // 玻璃材质下给 FAB 补底（与 [FushiGlassFab] 同一判据，但按 FAB 尺寸给
       // 圆角与配色）。
@@ -1249,7 +1158,7 @@ class _FushiFabState extends State<FushiFab> with TickerProviderStateMixin {
         child: fab,
       );
     }
-    return fab;
+    return FushiElasticPress(enabled: widget.onPressed != null, child: fab);
   }
 }
 
@@ -1274,34 +1183,35 @@ Widget fushiAppleProminentGlassButton(
           .dependOnInheritedWidgetOfExactType<InheritedLiquidGlass>()
           ?.avoidsRefraction ??
       false;
-  return GlassButton.custom(
-    onTap: onPressed ?? () {},
-    enabled: enabled,
-    style: enabled ? GlassButtonStyle.prominent : GlassButtonStyle.filled,
-    settings: enabled
-        ? fushiGlassSettings(context, tint: apple.accent)
-        : fushiClearGlassSettings(context),
-    quality: fushiGlassQuality(context),
-    useOwnLayer: !nested,
-    persistPressOnDrag: true,
-    ambientBaseLight:
-        Theme.of(context).colorScheme.brightness == Brightness.dark
-        ? 0.0
-        : 0.25,
-    shape: capsule
-        ? LiquidRoundedSuperellipse(borderRadius: extent / 2)
-        : const LiquidOval(),
-    width: capsule ? null : extent,
-    height: extent,
-    focusNode: focusNode,
-    autofocus: autofocus,
-    label: semanticLabel ?? '',
-    child: capsule
-        ? ConstrainedBox(
-            constraints: BoxConstraints(minWidth: extent, minHeight: extent),
-            child: Center(widthFactor: 1, heightFactor: 1, child: child),
-          )
-        : child,
+  return FushiMenuTriggerHost(
+    child: GlassButton.custom(
+      onTap: onPressed ?? () {},
+      enabled: enabled,
+      settings: enabled
+          ? fushiButtonGlassSettings(context, tint: apple.accent)
+          : fushiClearGlassSettings(context),
+      quality: fushiGlassQuality(context),
+      useOwnLayer: !nested,
+      persistPressOnDrag: true,
+      ambientBaseLight:
+          Theme.of(context).colorScheme.brightness == Brightness.dark
+          ? 0.0
+          : 0.25,
+      shape: capsule
+          ? LiquidRoundedSuperellipse(borderRadius: extent / 2)
+          : const LiquidOval(),
+      width: capsule ? null : extent,
+      height: extent,
+      focusNode: focusNode,
+      autofocus: autofocus,
+      label: semanticLabel ?? '',
+      child: capsule
+          ? ConstrainedBox(
+              constraints: BoxConstraints(minWidth: extent, minHeight: extent),
+              child: Center(widthFactor: 1, heightFactor: 1, child: child),
+            )
+          : child,
+    ),
   );
 }
 
@@ -1550,13 +1460,9 @@ class FushiFabMenuState extends State<FushiFabMenu>
       );
     }
 
-    final ({
-      double extent,
-      double radius,
-      double iconSize,
-      double pressedRadius,
-    })
-    m = fushiFabMetrics(widget.size);
+    final ({double extent, double radius, double iconSize}) m = fushiFabMetrics(
+      widget.size,
+    );
     final Widget toggle = AnimatedBuilder(
       animation: _openSpring.animation,
       builder: (BuildContext context, Widget? _) {

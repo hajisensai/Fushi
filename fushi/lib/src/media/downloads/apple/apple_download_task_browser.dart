@@ -381,29 +381,15 @@ extension _AppleDownloadTaskBrowser on _DownloadTaskBrowserState {
 
   // ───────────── 行 ─────────────
 
-  /// 编辑模式行首的圆形勾选（iOS 编辑模式）。
-  Widget _appleCheckCircle(bool selected) {
-    final FushiAppleColors apple = appleColorsOf(context);
-    final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
-    final double size = (metrics.desktop ? 18 : 22) * metrics.scale;
-    return AnimatedContainer(
-      duration: fushiMotionDuration(context, FushiMotion.short),
-      curve: FushiMotion.standard,
-      width: size,
-      height: size,
-      decoration: ShapeDecoration(
-        color: selected ? apple.accent : const Color(0x00000000),
-        shape: CircleBorder(
-          side: selected
-              ? BorderSide.none
-              : BorderSide(color: apple.tertiaryLabel, width: 1.5),
-        ),
+  /// 编辑模式行首的勾选（公共 [FushiCheckbox]，iOS 圆形 / macOS 方框）：纯展示，
+  /// 点按 / 焦点 / 语义都由整行承担。
+  Widget _appleCheckCircle(bool selected) => ExcludeSemantics(
+    child: ExcludeFocus(
+      child: IgnorePointer(
+        child: FushiCheckbox(value: selected, onChanged: (bool? _) {}),
       ),
-      child: selected
-          ? FushiIcon(FushiIcons.check, size: size * 0.7, color: apple.onAccent)
-          : null,
-    );
-  }
+    ),
+  );
 
   /// 编辑模式的一行：圆形勾选 + 原行（行内按钮让位，整行点按翻转选中）。
   Widget _appleSelectableRow(DownloadTaskEntry task) {
@@ -417,7 +403,13 @@ extension _AppleDownloadTaskBrowser on _DownloadTaskBrowserState {
         child: Row(
           children: <Widget>[
             Padding(
-              padding: EdgeInsetsDirectional.only(start: metrics.rowHorizontal),
+              // 勾选自带命中边（iOS 44 / macOS 四周 4），起始缩进里扣掉。
+              padding: EdgeInsetsDirectional.only(
+                start: math.max(
+                  0,
+                  metrics.rowHorizontal - (metrics.desktop ? 4 : 11),
+                ),
+              ),
               child: _appleCheckCircle(selected),
             ),
             Expanded(

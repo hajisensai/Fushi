@@ -303,6 +303,7 @@ Future<List<VideoAcquisitionSearchTarget>> mihonAnimeAcquisitionTargets(
                     Navigator.of(buildContext).push<void>(
                       adaptivePageRoute<void>(
                         context: buildContext,
+                        zoomFromCard: true,
                         builder: (_) => AnimeSourceDetailPage(
                           manager: manager,
                           sourceContext: context,

@@ -8,29 +8,23 @@ import 'package:fushi/src/utils/misc/smooth_wheel_scroll.dart'
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show
         GlassBarMinimizeBehavior,
-        GlassTabBarMinimizeController,
-        ProgressiveBlur,
-        ProgressiveBlurDirection;
+        GlassScrollEdgeEffect,
+        GlassScrollEdgeStyle,
+        GlassTabBarMinimizeController;
 
 // Apple 设计系统（iOS 26 / macOS 26）随滚动变化的导航层行为：
 // - scroll edge effect：内容滚到顶栏 / 底部标签栏下面时，边缘是一段柔和的
 //   渐隐 + 渐进模糊（UIKit `.scrollEdgeEffectStyle(.soft)`），不是一刀硬切；
 // - 底部标签栏随下滑最小化（`.tabBarMinimizeBehavior(.onScrollDown)`）。
-// 渐隐曲线照抄 liquid_glass_widgets 的 GlassScrollEdgeEffect（soft 档）；
-// 那个组件本身要求「内容在栏下面」的整页布局（GlassPage / extendBody），
-// Fushi 的页面是 Scaffold 把正文排在顶栏之下，所以这里只取它的曲线与
-// ProgressiveBlur，贴在栏的边缘自己画。
+// 边缘带是库的 [GlassScrollEdgeEffect]，状态机是库的
+// [GlassTabBarMinimizeController]。
 
 /// 边缘带贴在哪条边上：[top] = 顶栏下沿（上实下透），[bottom] = 底栏
 /// （下实上透）。
 enum FushiScrollEdgeSide { top, bottom }
 
-/// soft 档渐隐曲线（GlassScrollEdgeEffect `_kFadeCurves[soft]`）：边缘处
-/// 不透明，先缓后急地消失，留一段很长的低 alpha 尾巴，避免出现接缝。
-const List<double> _kSoftAlphas = <double>[1.0, 0.70, 0.30, 0.04, 0.0];
-const List<double> _kSoftStops = <double>[0.0, 0.15, 0.45, 0.75, 0.92];
-
-/// 一条 scroll edge 带：页面底色的 soft 渐隐，液态 / 磨砂材质下再叠一层
+/// 一条 scroll edge 带（库的 [GlassScrollEdgeEffect]，铺满父级给的盒子）：页面
+/// 底色的 soft 渐隐，液态 / 磨砂材质下再叠一层
 /// 从边缘往内减弱的渐进模糊。[visible] 为 false（内容没滚到栏下面）时淡出、
 /// 不画任何东西（AnimatedOpacity 在 0 时跳过子树绘制，模糊层不占 GPU）。
 ///
@@ -45,7 +39,6 @@ class FushiAppleScrollEdge extends StatelessWidget {
     this.blur = true,
     this.maxSigma = 8,
     this.maxAlpha = 1,
-    this.bandExtent,
   });
 
   final FushiScrollEdgeSide side;
@@ -64,15 +57,6 @@ class FushiAppleScrollEdge extends StatelessWidget {
   /// 小值：玻璃胶囊要透出并折射后面的内容，底色铺满就只剩一块平板。
   final double maxAlpha;
 
-  /// 非 null：本组件的盒子比渐隐带高——只有最靠内的 [bandExtent] 是 soft 渐隐，
-  /// 靠边的其余部分是实色底（与渐隐带最靠边处同色同不透明度，无接缝）。
-  ///
-  /// 顶栏用它把整段栏区连同栏下沿的渐隐带一起盖住：页面把正文铺到透明顶栏
-  /// 下面（`extendBodyBehindAppBar`，详情页 hero）时，若只在栏下沿画一条
-  /// 「上实下透」的带，带的上沿（实色）与上方透明栏区里露出的内容之间就是一条
-  /// 硬线（2026-10-09 用户 iOS 截图「往下拉露出一条线」）。
-  final double? bandExtent;
-
   @override
   Widget build(BuildContext context) {
     final Color base = (color ?? fushiAppleScrollEdgeColor(context)).withValues(
@@ -80,52 +64,43 @@ class FushiAppleScrollEdge extends StatelessWidget {
     );
     final bool top = side == FushiScrollEdgeSide.top;
     final bool solid = glassMaterialOf(context) == FushiGlassMaterial.off;
-    Widget band = Stack(
-      fit: StackFit.expand,
-      children: <Widget>[
-        if (blur && !solid)
-          ProgressiveBlur(
-            maxSigma: maxSigma,
-            // 与 GlassScrollEdgeEffect 同一个 2.0：前四成几乎不糊，
-            // 内容进到栏里才化开。
-            falloff: 2.0,
-            direction: top
-                ? ProgressiveBlurDirection.topToBottom
-                : ProgressiveBlurDirection.bottomToTop,
-          ),
-        DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: top ? Alignment.topCenter : Alignment.bottomCenter,
-              end: top ? Alignment.bottomCenter : Alignment.topCenter,
-              colors: <Color>[
-                for (final double a in _kSoftAlphas)
-                  base.withValues(alpha: a * maxAlpha),
-              ],
-              stops: _kSoftStops,
-            ),
-          ),
-        ),
-      ],
+    Widget edge(
+      double height, {
+      required GlassScrollEdgeStyle style,
+      required Widget child,
+    }) => GlassScrollEdgeEffect(
+      style: style,
+      topFadeHeight: height,
+      bottomFadeHeight: height,
+      fadeTop: top,
+      fadeBottom: !top,
+      maxSigma: maxSigma,
+      fadeColor: base.withValues(alpha: maxAlpha),
+      child: child,
     );
-    final double? lead = bandExtent;
-    if (lead != null) {
-      final Widget fill = ColoredBox(color: base.withValues(alpha: maxAlpha));
-      band = Column(
-        verticalDirection: top ? VerticalDirection.down : VerticalDirection.up,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Expanded(child: fill),
-          SizedBox(height: lead, child: band),
-        ],
-      );
-    }
     return IgnorePointer(
       child: AnimatedOpacity(
         opacity: visible ? 1 : 0,
         duration: fushiMotionDuration(context, FushiMotion.short),
         curve: FushiMotion.standard,
-        child: band,
+        // 库的一层只有一种样式：模糊层垫在下面，soft 渐隐叠在上面。
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            final double height = constraints.maxHeight;
+            const Widget content = SizedBox.expand();
+            return edge(
+              height,
+              style: GlassScrollEdgeStyle.soft,
+              child: blur && !solid
+                  ? edge(
+                      height,
+                      style: GlassScrollEdgeStyle.blur,
+                      child: content,
+                    )
+                  : content,
+            );
+          },
+        ),
       ),
     );
   }

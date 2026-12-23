@@ -1,6 +1,9 @@
 {
   "home_activity": "Aktivitas",
   "home_activity_empty": "Belum ada aktivitas",
+  "home_ai_agent_example_cards": "Buat kartu dari kalimat yang kusimpan hari ini",
+  "home_ai_agent_example_next": "Pilih bacaan berikutnya dari pustakaku",
+  "home_ai_agent_example_week": "Apa yang kupelajari minggu ini?",
   "home_continue": "Lanjutkan",
   "home_continue_empty": "Belum ada yang bisa dilanjutkan",
   "home_continue_episode": "Ep. $n",
@@ -118,6 +121,8 @@
   "home_widget_resize": "Ubah ukuran",
   "home_widget_restore_default": "Pulihkan bawaan",
   "home_widget_search_hint": "Cari widget",
+  "home_widget_size_auto": "Sesuaikan dengan ruang",
+  "home_widget_size_auto_active": "Menyesuaikan dengan ruang",
   "home_widget_size_range": "Dapat diatur $min – $max",
   "home_yesterday": "Kemarin"
 }

@@ -3,8 +3,9 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show AdaptiveSettingsSwitchRow, SettingsFieldGroup;
 
 /// 「上传/做种」首用提示对话框。首次下载时弹一次：提醒上传默认关闭、询问是否
 /// 开启，并允许当场配置上传限速 / 做种时长 / 分享率上限。
@@ -95,54 +96,52 @@ class _TorrentUploadConsentDialogState
         children: <Widget>[
           Text(t.torrent_upload_intro_body),
           const SizedBox(height: 12),
-          Row(
-            children: <Widget>[
-              Expanded(child: Text(t.torrent_upload_intro_enable)),
-              adaptiveSwitch(
-                context: context,
+          SettingsFieldGroup(
+            bottomSpacing: 0,
+            fields: <Widget>[
+              AdaptiveSettingsSwitchRow(
+                title: t.torrent_upload_intro_enable,
                 value: _uploadEnabled,
                 onChanged: _applying
                     ? null
                     : (bool v) => setState(() => _uploadEnabled = v),
               ),
+              if (_uploadEnabled) ...<Widget>[
+                FushiTextFieldControl(
+                  controller: _uploadLimitCtrl,
+                  enabled: !_applying,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    labelText: t.video_setting_torrent_upload_limit,
+                    hintText: t.video_setting_torrent_limit_hint,
+                  ),
+                ),
+                FushiTextFieldControl(
+                  controller: _seedTimeCtrl,
+                  enabled: !_applying,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    labelText: t.video_setting_torrent_seed_time_limit,
+                    hintText: t.video_setting_torrent_seed_time_hint,
+                  ),
+                ),
+                FushiTextFieldControl(
+                  controller: _seedRatioCtrl,
+                  enabled: !_applying,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: InputDecoration(
+                    labelText: t.video_setting_torrent_seed_ratio_limit,
+                    // 文案较长（写明含下载过程中的上传），放 helper 允许换行。
+                    helperText:
+                        t.video_setting_torrent_seed_ratio_lifetime_hint,
+                    helperMaxLines: 4,
+                  ),
+                ),
+              ],
             ],
           ),
-          if (_uploadEnabled) ...<Widget>[
-            const SizedBox(height: 4),
-            FushiTextFieldControl(
-              controller: _uploadLimitCtrl,
-              enabled: !_applying,
-              keyboardType: TextInputType.number,
-              decoration: InputDecoration(
-                labelText: t.video_setting_torrent_upload_limit,
-                hintText: t.video_setting_torrent_limit_hint,
-              ),
-            ),
-            const SizedBox(height: 8),
-            FushiTextFieldControl(
-              controller: _seedTimeCtrl,
-              enabled: !_applying,
-              keyboardType: TextInputType.number,
-              decoration: InputDecoration(
-                labelText: t.video_setting_torrent_seed_time_limit,
-                hintText: t.video_setting_torrent_seed_time_hint,
-              ),
-            ),
-            const SizedBox(height: 8),
-            FushiTextFieldControl(
-              controller: _seedRatioCtrl,
-              enabled: !_applying,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              decoration: InputDecoration(
-                labelText: t.video_setting_torrent_seed_ratio_limit,
-                // 文案较长（写明含下载过程中的上传），放 helper 允许换行。
-                helperText: t.video_setting_torrent_seed_ratio_lifetime_hint,
-                helperMaxLines: 4,
-              ),
-            ),
-          ],
         ],
       ),
       actions: <Widget>[

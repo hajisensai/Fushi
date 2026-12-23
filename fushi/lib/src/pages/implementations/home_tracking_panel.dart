@@ -15,11 +15,18 @@
 /// leads there.
 library;
 
+import 'dart:math' as math;
+
 import 'package:fushi_core/fushi_core.dart' show MediaTrackingMappingRow;
 import 'package:fushi_engine/media/tracking/media_tracking_repository.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart';
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/pages/implementations/home_widget_rows.dart';
+import 'package:fushi/src/pages/implementations/home_tracking_feed.dart'
+    show homeTrackingKindIcon;
+import 'package:fushi/src/utils/components/fushi_design_tokens.dart'
+    show FushiBorderRadius;
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
@@ -221,6 +228,80 @@ FushiContinueMark? homeTrackingMark({
   return null;
 }
 
+/// One thing the Tracking widget lists when its cell is tall enough: a site to
+/// sign in to again, an update that keeps failing, or a title to link.
+/// [mediaKey] is '' for a site.
+typedef HomeTrackingTodo = ({
+  String title,
+  String detail,
+  IconData icon,
+  bool problem,
+  String mediaType,
+  String mediaKey,
+});
+
+/// The cover of a tracked title, or null when the library has none.
+typedef HomeTrackingTodoCover = Widget? Function(HomeTrackingTodo todo);
+
+/// What needs the user, most blocking first (same order as the status text).
+/// With no site connected: the sites that can be connected.
+List<HomeTrackingTodo> homeTrackingTodos(MediaTrackingHomeSnapshot snapshot) {
+  final List<MediaTrackingProviderStatus> connected =
+      <MediaTrackingProviderStatus>[
+        for (final MediaTrackingProviderStatus s in snapshot.sites)
+          if (s.enabled && s.configured) s,
+      ];
+  String nameOf(String id) => snapshot.siteNames[id] ?? id;
+  HomeTrackingTodo site(String id, String detail, {required bool problem}) => (
+    title: nameOf(id),
+    detail: detail,
+    icon: problem ? FushiIcons.syncProblem : FushiIcons.sync,
+    problem: problem,
+    mediaType: '',
+    mediaKey: '',
+  );
+  if (connected.isEmpty) {
+    return <HomeTrackingTodo>[
+      for (final MediaTrackingProviderStatus s in snapshot.sites)
+        site(s.providerId, '', problem: false),
+    ];
+  }
+  final Map<int, MediaTrackingMappingRow> links =
+      <int, MediaTrackingMappingRow>{
+        for (final MediaTrackingMappingRow m in snapshot.mappings) m.id: m,
+      };
+  // One title can be linked by several entries (volume, chapter): list it once
+  // per site.
+  final Set<String> listed = <String>{};
+  return <HomeTrackingTodo>[
+    for (final MediaTrackingProviderStatus s in connected)
+      if (s.unauthorized)
+        site(s.providerId, t.home_tracking_panel_sign_in, problem: true),
+    for (final MediaTrackingProviderStatus s in connected)
+      for (final MediaTrackingFailure f in s.failures)
+        if (listed.add('${s.providerId}|${f.mediaTitle}|${f.subjectName}'))
+          (
+            title: f.mediaTitle.isEmpty ? f.subjectName : f.mediaTitle,
+            detail: t.home_tracking_mark_failed(site: nameOf(s.providerId)),
+            icon: homeTrackingKindIcon(links[f.mappingId]?.kind ?? ''),
+            problem: true,
+            mediaType: links[f.mappingId]?.mediaType ?? '',
+            mediaKey: links[f.mappingId]?.mediaKey ?? '',
+          ),
+    for (final MediaTrackingUnlinkedItem i in snapshot.unlinked)
+      (
+        title: i.mediaTitle,
+        detail: i.hasSuggestions
+            ? t.media_tracking_reason_suggestions
+            : t.media_tracking_manual_required,
+        icon: homeTrackingKindIcon(i.kind.value),
+        problem: false,
+        mediaType: i.mediaType.value,
+        mediaKey: i.mediaKey,
+      ),
+  ];
+}
+
 /// The home Tracking widget ([HomeWidgetKind.tracking], 2×1). Whether it is
 /// mounted is the dashboard's call (the Media tracking module); once on the
 /// home page it stays, and with nothing to do it shrinks to one line ("All
@@ -230,14 +311,19 @@ class HomeTrackingPanel extends StatelessWidget {
     super.key,
     required this.summary,
     required this.onOpen,
+    this.todos = const <HomeTrackingTodo>[],
+    this.coverOf,
   });
 
   final HomeTrackingSummary summary;
 
+  /// Listed under the status line when the cell is tall enough
+  /// ([homeTrackingTodos]).
+  final List<HomeTrackingTodo> todos;
+  final HomeTrackingTodoCover? coverOf;
+
   /// Opens the Tracking page (widget and button alike).
   final VoidCallback onOpen;
-
-  /// Poster block look instead of the section card.
 
   @override
   Widget build(BuildContext context) {
@@ -276,14 +362,37 @@ class HomeTrackingPanel extends StatelessWidget {
                     skin.textColor(context, attention: attention) ??
                     style.foreground,
               );
+              // A tall cell keeps the status as a head line and lists what is
+              // behind it, instead of one sentence in the middle of nothing.
+              // Wide enough for the whole sentence: one line is all it needs.
+              final double rowMin = MediaQuery.textScalerOf(
+                context,
+              ).scale(kHomeWidgetRowMin);
+              // One line as well when two would push the second title out.
+              final bool roomy =
+                  narrow ||
+                  box.maxWidth >= _kOneLineHeadWidth ||
+                  box.maxHeight <
+                      math.max(
+                            36,
+                            homeWidgetLineHeight(context, textStyle) * 2,
+                          ) +
+                          _kHeadGap +
+                          rowMin * 2;
+              final double headHeight = roomy
+                  ? math.max(28, homeWidgetLineHeight(context, textStyle))
+                  : math.max(36, homeWidgetLineHeight(context, textStyle) * 2);
+              final bool list =
+                  todos.isNotEmpty &&
+                  box.maxHeight >= headHeight + _kHeadGap + rowMin;
               final int lines = dense
                   ? 1
                   : homeWidgetLinesFor(
-                      box.maxHeight,
+                      list ? headHeight : box.maxHeight,
                       homeWidgetLineHeight(context, textStyle),
                       max: 6,
                     );
-              return AnimatedSwitcher(
+              final Widget head = AnimatedSwitcher(
                 duration: fushiMotionDuration(context, FushiMotion.short),
                 switchInCurve: FushiMotion.enter,
                 switchOutCurve: FushiMotion.exit,
@@ -338,13 +447,126 @@ class HomeTrackingPanel extends StatelessWidget {
                   ],
                 ),
               );
+              final Widget rows = HomeWidgetRowList(
+                key: const ValueKey<String>('home-tracking-panel-list'),
+                count: todos.length,
+                rowBuilder: (BuildContext context, int i, double height) =>
+                    _todoRow(context, todos[i], height),
+              );
+              if (!list &&
+                  todos.isNotEmpty &&
+                  box.maxWidth >= _kSideListMinWidth &&
+                  box.maxHeight >= rowMin) {
+                return Row(
+                  spacing: 28,
+                  children: <Widget>[
+                    SizedBox(width: _kSideHeadWidth, child: head),
+                    Expanded(child: Align(child: rows)),
+                  ],
+                );
+              }
+              if (!list) {
+                // A tall cell with nothing to list: icon, status and button
+                // stacked in the middle, not one line lost in an empty card.
+                final bool stacked =
+                    box.maxHeight >=
+                    MediaQuery.textScalerOf(context).scale(_kStackedMinHeight);
+                if (!stacked) return head;
+                return Center(
+                  key: const ValueKey<String>('home-tracking-panel-stacked'),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 10,
+                    children: <Widget>[
+                      FushiIcon(
+                        attention
+                            ? FushiIcons.syncProblem
+                            : action
+                            ? FushiIcons.sync
+                            : FushiIcons.check,
+                        size: 32,
+                        color: action ? style.muted : style.accent,
+                      ),
+                      Flexible(
+                        child: Text(
+                          text,
+                          key: const ValueKey<String>(
+                            'home-tracking-panel-text',
+                          ),
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: textStyle,
+                        ),
+                      ),
+                      if (action)
+                        HomeCapsuleButton(
+                          key: const ValueKey<String>(
+                            'home-tracking-panel-action',
+                          ),
+                          prominent: false,
+                          onPressed: onOpen,
+                          label: actionLabel,
+                        ),
+                    ],
+                  ),
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  SizedBox(height: headHeight, child: head),
+                  const SizedBox(height: _kHeadGap),
+                  Expanded(child: rows),
+                ],
+              );
             },
           ),
         );
       },
     );
   }
+
+  Widget _todoRow(BuildContext context, HomeTrackingTodo todo, double height) {
+    final HomeWidgetStyle style = HomeWidgetStyle.of(context);
+    final Color error = Theme.of(context).colorScheme.error;
+    final Widget? cover = todo.mediaKey.isEmpty ? null : coverOf?.call(todo);
+    return HomeWidgetRow(
+      title: todo.title,
+      subtitle: todo.detail.isEmpty ? null : todo.detail,
+      subtitleColor: todo.problem ? error : null,
+      leading: cover == null
+          ? HomeWidgetRowIcon(
+              todo.icon,
+              color: todo.problem ? error : style.muted,
+            )
+          : ExcludeSemantics(
+              child: ClipRRect(
+                borderRadius: FushiBorderRadius.chip,
+                child: SizedBox(
+                  width: 24,
+                  height: math.min(36, height - 4),
+                  child: cover,
+                ),
+              ),
+            ),
+    );
+  }
 }
+
+/// Between the status line and the list.
+const double _kHeadGap = 6;
+
+/// From this height on a cell without a list stacks its content in the middle.
+const double _kStackedMinHeight = 110;
+
+/// A one-row cell this wide lists the first titles beside the status, which
+/// then keeps [_kSideHeadWidth].
+const double _kSideListMinWidth = 520;
+const double _kSideHeadWidth = 320;
+
+/// From this width on the status sentence fits on one line.
+const double _kOneLineHeadWidth = 480;
 
 /// The big figure of the collage block: the titles waiting to be linked while
 /// there are any, otherwise the linked titles.

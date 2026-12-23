@@ -1,6 +1,9 @@
 {
   "home_activity": "アクティビティ",
   "home_activity_empty": "まだアクティビティがありません",
+  "home_ai_agent_example_cards": "今日保存した文からカードを作って",
+  "home_ai_agent_example_next": "ライブラリから次に読む本を選んで",
+  "home_ai_agent_example_week": "今週は何を学んだ？",
   "home_continue": "続きから",
   "home_continue_empty": "続きから再開できる作品はまだありません",
   "home_continue_episode": "第$n話",
@@ -118,6 +121,8 @@
   "home_widget_resize": "サイズを変更",
   "home_widget_restore_default": "デフォルトに戻す",
   "home_widget_search_hint": "ウィジェットを検索",
+  "home_widget_size_auto": "空きに合わせる",
+  "home_widget_size_auto_active": "空きに合わせて調整中",
   "home_widget_size_range": "調整範囲 $min – $max",
   "home_yesterday": "昨日"
 }

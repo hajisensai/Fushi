@@ -369,10 +369,9 @@ class _AddSiteDialogState extends State<_AddSiteDialog> {
           tokens.spacing.card,
           tokens.spacing.card,
         ),
-        body: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
+        body: SettingsFieldGroup(
+          bottomSpacing: 0,
+          fields: <Widget>[
             SettingsFormField(
               key: const ValueKey<String>('ai-web-knowledge-custom-name'),
               label: t.ai_web_knowledge_custom_name,

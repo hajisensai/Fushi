@@ -13,6 +13,7 @@ import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
     show FushiM3eShape;
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
@@ -358,45 +359,48 @@ class _TapWordLineState extends State<_TapWordLine> {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme colors = theme.colorScheme;
-    return Semantics(
-      button: true,
-      hint: t.second_screen_manga_line_hint,
-      child: FushiPressScale(
-        child: Material(
-          color: colors.containerOf(FushiTone.neutral),
-          shape: const RoundedRectangleBorder(
-            borderRadius: FushiM3eShape.smallRadius,
+    final Widget content = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 48),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: Text(
+            widget.text,
+            key: _textKey,
+            style: theme.textTheme.bodyLarge?.copyWith(color: colors.onSurface),
           ),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTapUp: (TapUpDetails details) =>
-                _tapped = _indexAt(details.globalPosition),
-            onTap: () {
-              final int index = _tapped ?? 0;
-              _tapped = null;
-              widget.onLookUp(index);
-            },
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 48),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 10,
-                ),
-                child: Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: Text(
-                    widget.text,
-                    key: _textKey,
-                    style: theme.textTheme.bodyLarge?.copyWith(
-                      color: colors.onSurface,
-                    ),
-                  ),
-                ),
-              ),
+        ),
+      ),
+    );
+    return FushiSkinSwitch(
+      material: (BuildContext context) => Semantics(
+        button: true,
+        hint: t.second_screen_manga_line_hint,
+        child: FushiPressScale(
+          child: Material(
+            color: colors.containerOf(FushiTone.neutral),
+            shape: const RoundedRectangleBorder(
+              borderRadius: FushiM3eShape.smallRadius,
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTapUp: (TapUpDetails details) =>
+                  _tapped = _indexAt(details.globalPosition),
+              onTap: () {
+                final int index = _tapped ?? 0;
+                _tapped = null;
+                widget.onLookUp(index);
+              },
+              child: content,
             ),
           ),
         ),
+      ),
+      apple: (BuildContext context) => CompanionAppleLineSurface(
+        semanticsHint: t.second_screen_manga_line_hint,
+        onTap: (Offset? p) => widget.onLookUp(p == null ? 0 : _indexAt(p) ?? 0),
+        child: content,
       ),
     );
   }

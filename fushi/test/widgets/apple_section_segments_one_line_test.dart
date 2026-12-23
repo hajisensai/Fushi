@@ -16,7 +16,7 @@ import 'package:fushi/src/utils/components/library_section_tab.dart';
 /// （fushiSegmentWidths），没被用上。
 ///
 /// 同一天的第二条：Apple 表单行里的数值设置（词典字号）是一整行宽的输入框、
-/// 单位写在框里，不像系统设置；改成左标题 + 右侧窄框右对齐、单位在框外。
+/// 单位写在框里，不像系统设置；改成左标题 + 右侧右对齐、无框、单位在后。
 void main() {
   ThemeData theme() => buildFushiThemeData(
     scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
@@ -86,7 +86,7 @@ void main() {
     expect(find.byIcon(CupertinoIcons.chevron_down), findsOneWidget);
   });
 
-  testWidgets('Apple 表单行的数值字段：窄框右对齐、单位在框外', (WidgetTester tester) async {
+  testWidgets('Apple 表单行的数值字段：右对齐、无框、单位在后', (WidgetTester tester) async {
     await tester.binding.setSurfaceSize(const Size(1200, 800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final TextEditingController controller = TextEditingController(
@@ -124,7 +124,7 @@ void main() {
     final EditableText widget = tester.widget<EditableText>(editable);
     expect(widget.textAlign, TextAlign.end);
     final Rect field = tester.getRect(editable);
-    expect(field.width, lessThanOrEqualTo(100), reason: '数值框不应撑满整行');
+    expect(field.width, lessThanOrEqualTo(200), reason: '数值不应撑满整行');
 
     final Rect unit = tester.getRect(find.text('像素'));
     expect(unit.left, greaterThanOrEqualTo(field.right), reason: '单位应在框外右侧');

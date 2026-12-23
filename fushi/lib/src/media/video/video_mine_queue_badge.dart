@@ -1,6 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/media/video/video_apple_chrome.dart';
+import 'package:fushi/src/media/video/video_chrome_colors.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
+    show FushiPlainButton;
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -11,8 +16,8 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 /// （1 = 显示，0 = 收起），收起后不画、不拦指针、读屏也摸不到。还排着多少张由首页「视频」入口
 /// 的角标提醒。正在制卡的进度是短暂状态、不是按钮，控制栏收起时照样留着（只画进度、不可点）。
 ///
-/// 两套设计系统下同一形态：与播放器其它画面浮层（OSD、[VideoLoopCueBadge]）同一底色 /
-/// 文字色，由调用方给。
+/// Fushi / 墨水屏是与播放器其它画面浮层（OSD、[VideoLoopCueBadge]）同一底色 / 文字色的
+/// 胶囊，颜色由调用方给；Apple 外观是与播放器 OSD 同一块玻璃 [VideoGlassHud]。
 class VideoMineQueueBadge extends StatelessWidget {
   const VideoMineQueueBadge({
     super.key,
@@ -62,32 +67,49 @@ class VideoMineQueueBadge extends StatelessWidget {
     final String label = button || inFlight == 0
         ? stagedLabel
         : inProgressLabel;
-    final Widget pill = Material(
+    Widget content(Color color) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          if (inFlight > 0)
+            SizedBox.square(
+              dimension: 14,
+              child: FushiCircularProgressIndicator(
+                strokeWidth: 2,
+                color: color,
+              ),
+            )
+          else
+            FushiIcon(FushiIcons.checklist, size: 16, color: color),
+          const SizedBox(width: 6),
+          Text(label, style: TextStyle(color: color)),
+        ],
+      ),
+    );
+    final Widget pill = KeyedSubtree(
       key: const ValueKey<String>('video-mine-queue-badge'),
-      color: surfaceColor,
-      shape: const StadiumBorder(),
-      child: InkWell(
-        customBorder: const StadiumBorder(),
-        canRequestFocus: false,
-        onTap: button ? onOpen : null,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              if (inFlight > 0)
-                SizedBox.square(
-                  dimension: 14,
-                  child: FushiCircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: textColor,
+      child: FushiSkinSwitch(
+        apple: (BuildContext context) => VideoGlassHud(
+          padding: EdgeInsets.zero,
+          child: button
+              ? ExcludeFocus(
+                  child: FushiPlainButton(
+                    onPressed: onOpen,
+                    borderRadius: const BorderRadius.all(Radius.circular(999)),
+                    child: content(videoChromeNeutralForeground),
                   ),
                 )
-              else
-                FushiIcon(FushiIcons.checklist, size: 16, color: textColor),
-              const SizedBox(width: 6),
-              Text(label, style: TextStyle(color: textColor)),
-            ],
+              : content(videoChromeNeutralForeground),
+        ),
+        material: (BuildContext context) => Material(
+          color: surfaceColor,
+          shape: const StadiumBorder(),
+          child: InkWell(
+            customBorder: const StadiumBorder(),
+            canRequestFocus: false,
+            onTap: button ? onOpen : null,
+            child: content(textColor),
           ),
         ),
       ),

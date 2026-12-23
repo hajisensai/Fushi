@@ -16,10 +16,17 @@ import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_floating_page_chrome.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
+    show
+        FushiAppleScrollEdgeBackdrop,
+        FushiAppleSoftScrollEdge,
+        kFushiAppleScrollEdgeTail;
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/pages/shared/library_section_tabs.dart';
 import 'package:fushi/src/utils/components/library_section_tab.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassScrollEdgeEffect, GlassScrollEdgeStyle;
 
 /// 2026-10-09 用户「按钮的悬停 / 按下反馈与可点范围要和可见形状完全一致，全 app
 /// 统一，可以选满」：反馈页刷新键、词典管理返回键悬停只亮中间一枚更小的圆 /
@@ -374,7 +381,57 @@ void main() {
     });
   });
 
-  testWidgets('Apple 顶栏 scroll edge：带 bandExtent 时栏区实色、只有内沿是渐隐带', (
+  testWidgets('Apple 顶栏 scroll edge：实色档整段栏区实色、只有内沿外是渐隐带', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.topCenter,
+            child: SizedBox(
+              width: 300,
+              height: 100,
+              child: FushiAppleSoftScrollEdge(visible: true, fill: true),
+            ),
+          ),
+        ),
+      ),
+    );
+    final Finder edge = find.byType(FushiAppleScrollEdgeBackdrop);
+    expect(edge, findsOneWidget);
+    final Rect bar = tester.getRect(edge);
+    final Finder fill = find
+        .descendant(of: edge, matching: find.byType(ColoredBox))
+        .first;
+    // 实色区铺满整段栏区，不透明。
+    expect(tester.getRect(fill), bar);
+    expect(bar.size, const Size(300, 100));
+    final Color color = tester.widget<ColoredBox>(fill).color;
+    expect(color.a, 1);
+    // 渐隐带贴在栏下沿外、与实色区同色，末端全透明。
+    final Finder tail = find.descendant(
+      of: edge,
+      matching: find.byWidgetPredicate(
+        (Widget w) =>
+            w is DecoratedBox &&
+            w.decoration is BoxDecoration &&
+            (w.decoration as BoxDecoration).gradient is LinearGradient,
+      ),
+    );
+    expect(
+      tester.getRect(tail),
+      Rect.fromLTWH(bar.left, bar.bottom, 300, kFushiAppleScrollEdgeTail),
+    );
+    final LinearGradient gradient =
+        (tester.widget<DecoratedBox>(tail).decoration as BoxDecoration)
+                .gradient!
+            as LinearGradient;
+    expect(gradient.colors.first.withValues(alpha: 1), color);
+    expect(gradient.colors.last.a, 0);
+  });
+
+  testWidgets('Apple 底栏 scroll edge：库的边缘带铺满整盒、只渐隐靠底那一侧', (
     WidgetTester tester,
   ) async {
     await tester.pumpWidget(
@@ -386,28 +443,26 @@ void main() {
               width: 300,
               height: 120,
               child: FushiAppleScrollEdge(
-                side: FushiScrollEdgeSide.top,
+                side: FushiScrollEdgeSide.bottom,
                 visible: true,
                 blur: false,
-                bandExtent: 20,
               ),
             ),
           ),
         ),
       ),
     );
-    final Finder fill = find.descendant(
-      of: find.byType(FushiAppleScrollEdge),
-      matching: find.byType(ColoredBox),
+    final Finder band = find.byType(GlassScrollEdgeEffect);
+    expect(band, findsOneWidget);
+    expect(tester.getSize(band), const Size(300, 120));
+    final GlassScrollEdgeEffect effect = tester.widget<GlassScrollEdgeEffect>(
+      band,
     );
-    expect(fill, findsOneWidget);
-    expect(tester.getSize(fill), const Size(300, 100));
-    expect(
-      tester.getTopLeft(fill).dy,
-      tester.getTopLeft(find.byType(FushiAppleScrollEdge)).dy,
-    );
-    // 实色区与渐隐带最靠边处同色同不透明度：无接缝。
-    expect(tester.widget<ColoredBox>(fill).color.a, 1);
+    expect(effect.style, GlassScrollEdgeStyle.soft);
+    expect(effect.fadeBottom, isTrue);
+    expect(effect.fadeTop, isFalse);
+    expect(effect.bottomFadeHeight, 120);
+    expect(effect.fadeColor!.a, 1);
   });
 
   test('Apple 顶栏把 scroll edge 铺满整段栏区（不再只贴在栏下沿）', () {

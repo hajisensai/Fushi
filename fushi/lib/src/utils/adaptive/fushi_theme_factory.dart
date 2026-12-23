@@ -99,8 +99,8 @@ ThemeData buildFushiThemeData({
   bool eink = false,
   FushiGlassMaterial glass = FushiGlassMaterial.off,
   bool glassDesign = false,
-  bool monochromeAccent = false,
   FushiShellTheme shell = const FushiShellTheme(),
+  Color? appleAccent,
 }) {
   // 玻璃设计系统 = Apple 26 设计语言：表面 / 文字 / 描边换成 Apple 系统色，
   // 强调色取主题色相按 iOS 系统色重建（见 fushi_apple_palette.dart）。MD3 不受影响。
@@ -119,7 +119,7 @@ ThemeData buildFushiThemeData({
         )
       : RoundedRectangleBorder(borderRadius: radius, side: side);
   final ColorScheme cs = appleDesign
-      ? appleColorScheme(scheme, monochrome: monochromeAccent)
+      ? appleColorScheme(scheme, accent: appleAccent)
       : scheme;
   // 字阶先解析到与 Theme.of(context).textTheme 同一基底（Typography 2021 颜色档
   // + 几何档，inherit: false）：下面组件主题里的文字样式与框架默认样式、以及切换
@@ -375,7 +375,7 @@ ThemeData buildFushiThemeData({
     switchTheme: SwitchThemeData(
       thumbIcon: WidgetStateProperty.resolveWith((states) {
         return states.contains(WidgetState.selected)
-            ? Icon(Icons.check, size: 14, color: cs.primary)
+            ? Icon(FushiIcons.check, size: 14, color: cs.primary)
             : null;
       }),
       trackOutlineColor: WidgetStateColor.resolveWith((states) {
@@ -595,7 +595,7 @@ ThemeData buildFushiThemeData({
     // 2026-10 进度统一：Fushi*ProgressIndicator 包装在 MD3 下画 Material 3
     // Expressive 的波浪进度（自绘，见 fushi_expressive_progress.dart），尺寸 /
     // 线宽 / 缝 / 配色都从这里读；绕过包装的原生控件吃 2024 版（圆头、缝、
-    // 停止点）。两者同一套参数：线宽 4、缝 4、轨道 secondaryContainer、已填段
+    // 停止点）。两者同一套参数：线宽 4、缝 4、轨道 primary 22%、已填段
     // primary。墨水屏保留 2023 版（缝与停止点在低分辨率面板上会糊成灰点，包装
     // 在墨水屏下也退回原控件）。
     progressIndicatorTheme: ProgressIndicatorThemeData(
@@ -603,7 +603,9 @@ ThemeData buildFushiThemeData({
       // 正是官方给的启用方式。
       // ignore: deprecated_member_use
       year2023: eink,
-      linearTrackColor: eink ? null : cs.secondaryContainer,
+      // 轨道从已填段自己的颜色淡出来。secondaryContainer 可能是另一个色相
+      // （封面取色 / 只钉了主色的自定义主题）：橄榄色进度条配淡紫轨道。
+      linearTrackColor: eink ? null : cs.primary.withValues(alpha: 0.22),
       linearMinHeight: eink ? null : 4,
       trackGap: eink ? null : 4,
       borderRadius: const BorderRadius.all(Radius.circular(4)),
@@ -854,18 +856,11 @@ ThemeData buildFushiThemeData({
           ),
     ),
     // Apple 文本选区（用户 2026-10-04：黑白主题下选中文字被黑色选区盖住）：
-    // 单色强调色不能直接当选区色；改用 macOS 默认的蓝灰选区，彩色强调色取淡色。
     textSelectionTheme: appleDesign
         ? TextSelectionThemeData(
             cursorColor: cs.primary,
-            selectionColor: monochromeAccent
-                ? (cs.brightness == Brightness.dark
-                      ? const Color(0xFF3F638B)
-                      : const Color(0xFFB4D5FE))
-                : cs.primary.withValues(alpha: 0.28),
-            selectionHandleColor: monochromeAccent
-                ? const Color(0xFF0A84FF)
-                : cs.primary,
+            selectionColor: cs.primary.withValues(alpha: 0.28),
+            selectionHandleColor: cs.primary,
           )
         : null,
     dividerTheme: DividerThemeData(
@@ -888,7 +883,6 @@ ThemeData buildFushiThemeData({
 /// `const FushiShellTheme()`，它产出的同类扩展在合并时排在后面、会盖掉 [base]
 /// 上用户的那份——重新取色的子树（色块取色、歌词、视频面板、遥控页）里圆角
 /// 平滑、侧栏样式、库页布局、色块摆放全被打回默认；平滑圆角还烤进了组件形状。
-/// 单色强调色（`monochromeAccent`）不沿用：重新取色就是要换成新的强调色。
 ///
 /// 为什么不能 `base.copyWith(colorScheme: scheme)`：工厂把 scheme 颜色**烤进**了
 /// 各组件主题（popupMenuTheme.color = surfaceContainer 等），只换 colorScheme
@@ -1017,7 +1011,7 @@ final class FushiThemeDataInputs {
     required this.glass,
     required this.glassDesign,
     required this.shell,
-    required this.monochromeAccent,
+    this.appleAccent,
   }) : platform = defaultTargetPlatform;
 
   final ColorScheme scheme;
@@ -1026,7 +1020,9 @@ final class FushiThemeDataInputs {
   final FushiGlassMaterial glass;
   final bool glassDesign;
   final FushiShellTheme shell;
-  final bool monochromeAccent;
+
+  /// Apple 设计系统直接采用的强调色（系统强调色原值）；null = 从 [scheme] 派生。
+  final Color? appleAccent;
   final TargetPlatform platform;
 
   /// 按这份输入走一遍 [buildFushiThemeData]。
@@ -1037,7 +1033,7 @@ final class FushiThemeDataInputs {
     glass: glass,
     glassDesign: glassDesign,
     shell: shell,
-    monochromeAccent: monochromeAccent,
+    appleAccent: appleAccent,
   );
 
   @override
@@ -1049,7 +1045,7 @@ final class FushiThemeDataInputs {
       other.glass == glass &&
       other.glassDesign == glassDesign &&
       other.shell == shell &&
-      other.monochromeAccent == monochromeAccent &&
+      other.appleAccent == appleAccent &&
       other.platform == platform;
 
   @override
@@ -1060,7 +1056,7 @@ final class FushiThemeDataInputs {
     glass,
     glassDesign,
     shell,
-    monochromeAccent,
+    appleAccent,
     platform,
   );
 }

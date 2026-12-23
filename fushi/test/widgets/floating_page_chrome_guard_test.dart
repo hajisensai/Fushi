@@ -9,7 +9,7 @@ import '../helpers/source_guard.dart';
 
 /// 2026-10-05 用户「都一起改，全部用浮动工具栏统一」：全应用顶 / 底栏统一为
 /// M3 Expressive 浮动工具栏。普通页面的页头全部走共享包装（FushiAppBar /
-/// FushiSliverAppBar / FushiTabBar / FushiPageHeader / FushiPageScaffold /
+/// FushiTabBar / FushiPageHeader / FushiPageScaffold /
 /// FushiToolScaffold / FushiShellLargeTitleBar），这些包装的 Material 分支画成
 /// 悬浮胶囊；页面里再直接 new 一条框架实体栏（AppBar / SliverAppBar /
 /// BottomAppBar），就绕开了悬浮形态。本守卫钉死两件事：

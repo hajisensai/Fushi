@@ -209,6 +209,7 @@ class _KavitaBooksViewState extends ConsumerState<KavitaBooksView> {
     Navigator.of(context).push(
       adaptivePageRoute<void>(
         context: context,
+        zoomFromCard: true,
         builder: (BuildContext context) => KavitaBookSeriesPage(
           server: server,
           series: series,

@@ -25,9 +25,17 @@ import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
+import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart'
+    show FushiButtonSize;
+import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
+    show FushiAppleBarCircle, fushiAppleBarButtonExtent;
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
+    show FushiIconButtonControl, FushiTextButton, fushiAppleBorderedButton;
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiCircularProgressIndicator;
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_presence.dart'
+    show fushiChromeFade;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart'
     show HorizontalDragScrollable;
@@ -118,65 +126,39 @@ class AppleDiscoveryShelfHeader extends StatelessWidget {
   }
 }
 
-/// 货架头行尾的「查看全部 ›」：强调色文字，自成焦点停靠点（Enter 激活）。
-class AppleShelfViewAllButton extends StatelessWidget {
+/// 货架头行尾的「查看全部 ›」：公共 plain 文字钮，自成焦点停靠点（Enter 激活）。
+class AppleShelfViewAllButton extends StatefulWidget {
   const AppleShelfViewAllButton({required this.onPressed, super.key});
 
   final VoidCallback onPressed;
 
   @override
-  Widget build(BuildContext context) {
-    final FushiAppleColors colors = appleColorsOf(context);
-    final bool mac = fushiAppleUsesMacMetrics(context);
-    final double size = mac ? 13 * fushiAppleMacScale(context) : 15;
-    return Actions(
-      actions: <Type, Action<Intent>>{
-        ActivateIntent: CallbackAction<ActivateIntent>(
-          onInvoke: (ActivateIntent _) {
-            onPressed();
-            return null;
-          },
-        ),
-      },
-      child: FushiFocusTarget(
-        id: FushiFocusId('apple-shelf-view-all-${identityHashCode(key)}'),
-        child: Semantics(
-          button: true,
-          child: FushiPressScale(
-            child: MouseRegion(
-              cursor: SystemMouseCursors.click,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: onPressed,
-                child: Padding(
-                  padding: const EdgeInsetsDirectional.only(
-                    start: 12,
-                    top: 8,
-                    bottom: 2,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Text(
-                        t.manga_discovery_view_all,
-                        style: TextStyle(fontSize: size, color: colors.accent),
-                      ),
-                      const SizedBox(width: 2),
-                      FushiIcon(
-                        CupertinoIcons.chevron_forward,
-                        size: size * 0.85,
-                        color: colors.accent,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
+  State<AppleShelfViewAllButton> createState() =>
+      _AppleShelfViewAllButtonState();
+}
+
+class _AppleShelfViewAllButtonState extends State<AppleShelfViewAllButton> {
+  final FocusNode _focusNode = FocusNode(debugLabel: 'apple-shelf-view-all');
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
   }
+
+  @override
+  Widget build(BuildContext context) => FushiFocusRegistration(
+    id: FushiFocusId('apple-shelf-view-all-${identityHashCode(this)}'),
+    focusNode: _focusNode,
+    child: FushiTextButton.icon(
+      size: FushiButtonSize.s,
+      focusNode: _focusNode,
+      onPressed: widget.onPressed,
+      iconAlignment: IconAlignment.end,
+      icon: const FushiIcon(CupertinoIcons.chevron_forward, size: 13),
+      label: Text(t.manga_discovery_view_all),
+    ),
+  );
 }
 
 /// 给横滑条加悬停两端箭头（macOS 档 / 桌面指针）。子树里第一个横向
@@ -271,6 +253,7 @@ class _AppleShelfHoverArrowsState extends State<AppleShelfHoverArrows> {
             child: _ShelfArrow(
               visible: _hovering && canBack,
               icon: CupertinoIcons.chevron_back,
+              tooltip: MaterialLocalizations.of(context).previousPageTooltip,
               onTap: () => _page(-1),
             ),
           ),
@@ -281,6 +264,7 @@ class _AppleShelfHoverArrowsState extends State<AppleShelfHoverArrows> {
             child: _ShelfArrow(
               visible: _hovering && canForward && (m?.maxScrollExtent ?? 1) > 0,
               icon: CupertinoIcons.chevron_forward,
+              tooltip: MaterialLocalizations.of(context).nextPageTooltip,
               onTap: () => _page(1),
             ),
           ),
@@ -290,65 +274,49 @@ class _AppleShelfHoverArrowsState extends State<AppleShelfHoverArrows> {
   }
 }
 
+/// 一枚翻页箭头：公共玻璃圆钮（[FushiAppleBarCircle] + [FushiIconButtonControl]）。
+/// 玻璃上面不能压 Opacity，显隐走 [fushiChromeFade]；完全隐去时不建玻璃。
 class _ShelfArrow extends StatelessWidget {
   const _ShelfArrow({
     required this.visible,
     required this.icon,
+    required this.tooltip,
     required this.onTap,
   });
 
   final bool visible;
   final IconData icon;
+  final String tooltip;
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) {
-    final FushiAppleColors colors = appleColorsOf(context);
-    final double size = 32 * fushiAppleMacScale(context);
-    return Center(
-      child: IgnorePointer(
-        ignoring: !visible,
-        child: AnimatedOpacity(
-          opacity: visible ? 1 : 0,
+  Widget build(BuildContext context) => Center(
+    child: IgnorePointer(
+      ignoring: !visible,
+      child: ExcludeFocus(
+        child: TweenAnimationBuilder<double>(
+          tween: Tween<double>(begin: 0, end: visible ? 1 : 0),
           duration: fushiMotionDuration(context, FushiMotion.short),
           curve: FushiMotion.standard,
-          child: ExcludeFocus(
-            child: FushiPressScale(
-              child: MouseRegion(
-                cursor: SystemMouseCursors.click,
-                child: GestureDetector(
-                  onTap: onTap,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: colors.secondaryGroupedBackground,
-                      shape: BoxShape.circle,
-                      boxShadow: const <BoxShadow>[
-                        BoxShadow(
-                          color: Color(0x33000000),
-                          blurRadius: 10,
-                          offset: Offset(0, 3),
-                        ),
-                      ],
-                    ),
-                    child: SizedBox.square(
-                      dimension: size,
-                      child: Center(
-                        child: FushiIcon(
-                          icon,
-                          size: size * 0.45,
-                          color: colors.label,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
+          builder: (BuildContext context, double value, Widget? child) =>
+              value <= 0
+              ? const SizedBox.shrink()
+              : fushiChromeFade(context, value, child!),
+          child: FushiAppleBarCircle(
+            child: FushiIconButtonControl(
+              tooltip: tooltip,
+              constraints: BoxConstraints.tight(
+                Size.square(fushiAppleBarButtonExtent(context)),
               ),
+              iconSize: 15,
+              icon: FushiIcon(icon),
+              onPressed: onTap,
             ),
           ),
         ),
       ),
-    );
-  }
+    ),
+  );
 }
 
 /// lockup 卡宽：iOS 260 / macOS 280 × 缩放。
@@ -441,23 +409,16 @@ class AppleDiscoveryLockup extends StatelessWidget {
                     ),
                   ),
                   SizedBox(width: 8 * scale),
+                  // 视觉提示：点按 / 焦点 / 语义都由整卡承担。
                   ExcludeSemantics(
-                    child: Container(
-                      height: 28 * scale,
-                      constraints: BoxConstraints(minWidth: 56 * scale),
-                      padding: EdgeInsets.symmetric(horizontal: 12 * scale),
-                      alignment: Alignment.center,
-                      decoration: ShapeDecoration(
-                        color: colors.fill,
-                        shape: const StadiumBorder(),
-                      ),
-                      child: Text(
-                        actionLabel,
-                        maxLines: 1,
-                        style: TextStyle(
-                          fontSize: (mac ? 12.5 : 14) * scale,
-                          fontWeight: FontWeight.w700,
-                          color: colors.accent,
+                    child: ExcludeFocus(
+                      child: IgnorePointer(
+                        child: fushiAppleBorderedButton(
+                          context,
+                          prominent: false,
+                          size: FushiButtonSize.s,
+                          onPressed: onTap,
+                          label: Text(actionLabel),
                         ),
                       ),
                     ),

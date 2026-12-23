@@ -5,8 +5,10 @@ import 'package:fushi/src/shortcuts/gamepad_service.dart'
     show GamepadLongPressIntent;
 import 'package:fushi/src/shortcuts/input_binding.dart' show GamepadButton;
 import 'package:fushi/src/utils/components/galgame_poster_card.dart';
+import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import '../helpers/shortcut_scope.dart';
 
 Widget _host(Widget child) => withShortcutScope(
@@ -156,7 +158,12 @@ void main() {
         ),
       ),
     );
-    expect(find.byIcon(Icons.check), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (Widget w) => w is FushiIcon && w.icon == FushiIcons.check,
+      ),
+      findsOneWidget,
+    );
   });
 
   // 手柄重设计 P4：焦点根下长按 A（GamepadLongPressIntent）= onLongPress

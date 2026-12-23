@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/pages/implementations/home_widget_rows.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
     show isEinkTheme;
 import 'package:fushi/src/utils/components/fushi_skin.dart';
@@ -107,14 +108,16 @@ class HomeAiAgentPanel extends StatelessWidget {
   final HomeAiAgentOpener opener;
 
   /// 输入框最少要这么宽才放（再窄退回提示行）。
-  static const double _kInputMinWidth = 160;
+  static const double _kInputMinWidth = 130;
 
   /// 块内的真输入框：一条浅底胶囊，桌面上空着时尾部挂「呼出 AI 助手」的快捷键。
   Widget _buildInput(
     BuildContext context,
     HomeWidgetStyle style,
-    TextStyle base,
-  ) {
+    TextStyle base, {
+    TextEditingController? controller,
+    FocusNode? focusNode,
+  }) {
     return Consumer(
       builder: (BuildContext context, WidgetRef ref, Widget? _) {
         final String? shortcut = ref.watch(homeAiAgentShortcutLabelProvider);
@@ -143,6 +146,8 @@ class HomeAiAgentPanel extends StatelessWidget {
                   .on(base)
                   .copyWith(color: style.muted),
               opener: opener,
+              controller: controller,
+              focusNode: focusNode,
             ),
           ),
         );
@@ -172,6 +177,25 @@ class HomeAiAgentPanel extends StatelessWidget {
               if (!dense &&
                   box.maxWidth >= _kInputMinWidth &&
                   box.maxHeight >= inputHeight) {
+                final double row = MediaQuery.textScalerOf(
+                  context,
+                ).scale(kHomeWidgetRowMin);
+                if (box.maxHeight >= inputHeight + 8 + row) {
+                  return _AgentExamples(
+                    builder:
+                        (
+                          BuildContext context,
+                          TextEditingController controller,
+                          FocusNode focusNode,
+                        ) => _buildInput(
+                          context,
+                          style,
+                          base,
+                          controller: controller,
+                          focusNode: focusNode,
+                        ),
+                  );
+                }
                 return Align(
                   alignment: AlignmentDirectional.bottomStart,
                   child: _buildInput(context, style, base),
@@ -215,6 +239,70 @@ class HomeAiAgentPanel extends StatelessWidget {
   }
 }
 
+/// 高格：上面几条示例，下面输入框。点示例只把话填进输入框（不直接发，免得误点就
+/// 花掉一次请求），回车才发。
+class _AgentExamples extends StatefulWidget {
+  const _AgentExamples({required this.builder});
+
+  final Widget Function(
+    BuildContext context,
+    TextEditingController controller,
+    FocusNode focusNode,
+  )
+  builder;
+
+  @override
+  State<_AgentExamples> createState() => _AgentExamplesState();
+}
+
+class _AgentExamplesState extends State<_AgentExamples> {
+  final TextEditingController _controller = TextEditingController();
+  final FocusNode _focus = FocusNode(debugLabel: 'home-ai-agent-input');
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _fill(String text) {
+    _controller.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    _focus.requestFocus();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<(IconData, String)> examples = <(IconData, String)>[
+      (FushiIcons.barChart, t.home_ai_agent_example_week),
+      (FushiIcons.books, t.home_ai_agent_example_next),
+      (FushiIcons.repeat, t.home_ai_agent_example_cards),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Expanded(
+          child: HomeWidgetRowList(
+            key: const ValueKey<String>('home-ai-agent-panel-examples'),
+            count: examples.length,
+            rowBuilder: (BuildContext context, int i, double height) =>
+                HomeWidgetRow(
+                  leading: HomeWidgetRowIcon(examples[i].$1),
+                  title: examples[i].$2,
+                  onTap: () => _fill(examples[i].$2),
+                ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        widget.builder(context, _controller, _focus),
+      ],
+    );
+  }
+}
+
 /// 打开 AI 浮层：[initialPrompt] 非空时浮层就绪后把它当第一句话直接发出
 /// （[openAiAgent] 的签名子集，测试注入替身）。返回浮层是否真的开过：false =
 /// 没开（没指派提供商只引导去设置），那句话没发出去。
@@ -237,6 +325,8 @@ class HomeAiAgentInput extends StatefulWidget {
     this.shortcutLabel,
     this.shortcutStyle,
     this.opener = openAiAgent,
+    this.controller,
+    this.focusNode,
     super.key,
   });
 
@@ -250,13 +340,19 @@ class HomeAiAgentInput extends StatefulWidget {
 
   final HomeAiAgentOpener opener;
 
+  /// 由外面持有时（点示例把话填进框里）；null = 自己建。
+  final TextEditingController? controller;
+  final FocusNode? focusNode;
+
   @override
   State<HomeAiAgentInput> createState() => _HomeAiAgentInputState();
 }
 
 class _HomeAiAgentInputState extends State<HomeAiAgentInput> {
-  final TextEditingController _controller = TextEditingController();
-  final FocusNode _focus = FocusNode(debugLabel: 'home-ai-agent-input');
+  late final TextEditingController _controller =
+      widget.controller ?? TextEditingController();
+  late final FocusNode _focus =
+      widget.focusNode ?? FocusNode(debugLabel: 'home-ai-agent-input');
   bool _hasText = false;
 
   @override
@@ -268,8 +364,8 @@ class _HomeAiAgentInputState extends State<HomeAiAgentInput> {
   @override
   void dispose() {
     _controller.removeListener(_onTextChanged);
-    _controller.dispose();
-    _focus.dispose();
+    if (widget.controller == null) _controller.dispose();
+    if (widget.focusNode == null) _focus.dispose();
     super.dispose();
   }
 
@@ -313,8 +409,41 @@ class _HomeAiAgentInputState extends State<HomeAiAgentInput> {
     return KeyEventResult.handled;
   }
 
+  double _textWidth(BuildContext context, String text, TextStyle style) {
+    final TextPainter painter = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: DefaultTextStyle.of(context).style.merge(style),
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    final double width = painter.width;
+    painter.dispose();
+    return width;
+  }
+
+  /// 提示语与快捷键并排放得下才画快捷键：提示语说明这一格是做什么的，先保它完整。
+  bool _shortcutFits(BuildContext context, String shortcut, double maxWidth) {
+    final TextStyle shortcutStyle = widget.shortcutStyle ?? widget.textStyle;
+    return _textWidth(context, t.ai_agent_input_hint, widget.textStyle) +
+            _textWidth(context, shortcut, shortcutStyle) +
+            _kShortcutGap * 2 +
+            // 输入框给光标留的宽。
+            4 <=
+        maxWidth;
+  }
+
+  static const double _kShortcutGap = 10;
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (BuildContext context, BoxConstraints box) =>
+        _buildRow(context, box.maxWidth),
+  );
+
+  Widget _buildRow(BuildContext context, double maxWidth) {
     final String? shortcut = widget.shortcutLabel;
     final Widget trailing;
     if (_hasText) {
@@ -334,10 +463,10 @@ class _HomeAiAgentInputState extends State<HomeAiAgentInput> {
           ),
         ),
       );
-    } else if (shortcut != null) {
+    } else if (shortcut != null && _shortcutFits(context, shortcut, maxWidth)) {
       trailing = Padding(
         key: const ValueKey<String>('home-ai-agent-panel-shortcut-slot'),
-        padding: const EdgeInsetsDirectional.only(start: 10, end: 10),
+        padding: const EdgeInsets.symmetric(horizontal: _kShortcutGap),
         child: Text(
           shortcut,
           key: const ValueKey<String>('home-ai-agent-panel-shortcut'),

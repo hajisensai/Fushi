@@ -30,10 +30,11 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show AdaptiveSettingsSegmentedRow, SettingsFieldGroup;
 
 /// 打开「手动指定模型」弹层。返回认好的包；取消返回 null。
 ///
@@ -289,48 +290,32 @@ class _AsrLocalModelDialogState extends State<AsrLocalModelDialog> {
   Widget _advancedFields(BuildContext context, FushiDesignTokens tokens) {
     return Padding(
       padding: EdgeInsets.only(top: tokens.spacing.rowVertical),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
+      child: SettingsFieldGroup(
+        bottomSpacing: 0,
+        fields: <Widget>[
           FushiTextField(
             controller: _blank,
             labelText: t.audiobook_transcribe_model_custom_blank,
+            helperText: t.audiobook_transcribe_model_custom_blank_hint,
             onChanged: (String _) => _rescan(),
           ),
-          SizedBox(height: tokens.spacing.gap),
-          Text(
-            t.audiobook_transcribe_model_custom_blank_hint,
-            style: tokens.type.metadata,
-          ),
-          SizedBox(height: tokens.spacing.rowVertical),
-          Text(
-            t.audiobook_transcribe_model_custom_context,
-            style: context.fushiType.titleSmallEmphasized,
-          ),
-          SizedBox(height: tokens.spacing.gap),
-          FushiSegmentedButton<int>(
+          AdaptiveSettingsSegmentedRow<int>(
+            title: t.audiobook_transcribe_model_custom_context,
             segments: const <ButtonSegment<int>>[
               ButtonSegment<int>(value: 1, label: Text('1')),
               ButtonSegment<int>(value: 2, label: Text('2')),
             ],
-            selected: <int>{_contextSize},
-            showSelectedIcon: false,
+            selected: _contextSize,
             // 自己 setState：_rescan() 在还没选目录时会提前 return，光靠它
             // 重绘的话，「先展开高级改参数、再选文件夹」这个很自然的顺序下
             // 分段按钮看上去点不动。
-            onSelectionChanged: (Set<int> s) {
-              setState(() => _contextSize = s.first);
+            onChanged: (int v) {
+              setState(() => _contextSize = v);
               _rescan();
             },
           ),
-          SizedBox(height: tokens.spacing.rowVertical),
-          Text(
-            t.audiobook_transcribe_model_custom_index,
-            style: context.fushiType.titleSmallEmphasized,
-          ),
-          SizedBox(height: tokens.spacing.gap),
-          FushiSegmentedButton<AsrIndexType>(
+          AdaptiveSettingsSegmentedRow<AsrIndexType>(
+            title: t.audiobook_transcribe_model_custom_index,
             segments: const <ButtonSegment<AsrIndexType>>[
               ButtonSegment<AsrIndexType>(
                 value: AsrIndexType.int64,
@@ -341,10 +326,9 @@ class _AsrLocalModelDialogState extends State<AsrLocalModelDialog> {
                 label: Text('int32'),
               ),
             ],
-            selected: <AsrIndexType>{_indexType},
-            showSelectedIcon: false,
-            onSelectionChanged: (Set<AsrIndexType> s) {
-              setState(() => _indexType = s.first);
+            selected: _indexType,
+            onChanged: (AsrIndexType v) {
+              setState(() => _indexType = v);
               _rescan();
             },
           ),

@@ -183,6 +183,7 @@ class _MihonCatalog extends OnlineSourceCatalog<MihonCatalogueEntry> {
     Navigator.of(context).push(
       adaptivePageRoute<void>(
         context: context,
+        zoomFromCard: true,
         builder: (BuildContext context) => switch (entry) {
           MihonManga() => MihonMangaDetailPage(
             manager: manager,

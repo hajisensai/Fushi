@@ -201,6 +201,7 @@ SYMBOLS: list[tuple[str, str, str | None, str | None, str]] = [
     ("aiAssistant", "smart_toy", "smart_toy_outlined", "smart_toy", "AI 助手 / AI 设置"),
     ("floatingBall", "blur_circular", "blur_circular_outlined", "blur_circular", "悬浮球"),
     ("modelTraining", "model_training", "model_training_outlined", "model_training", "模型 / 训练"),
+    ("chip", "memory", "memory_outlined", "memory", "芯片 / 本机算力（SF 风格没有对应字形，两套外观都画它）"),
     ("profiles", "manage_accounts", "manage_accounts_outlined", "manage_accounts", "档案管理"),
     ("sdStorage", "sd_storage", "sd_storage_outlined", "sd_storage", "存储位置"),
     ("system", "settings_suggest", "settings_suggest_outlined", "settings_suggest", "系统 / 通用"),
@@ -452,6 +453,11 @@ APPLE_OVERRIDES: dict[str, tuple[str, str]] = {
     "upgrade": ("arrow_up_circle", "arrow_up_circle_fill"),
     "splitscreen": ("rectangle_grid_1x2", "rectangle_grid_1x2_fill"),
     "screenRotation": ("rotate_right", "rotate_right_fill"),
+    # iOS「自动」外观是半实心圆；旧映射给的是太阳，和「浅色」同一个字形，分不出来。
+    "brightnessAuto": ("circle_lefthalf_fill", "circle_lefthalf_fill"),
+    # 逐帧用细尖角：实心三角和播放键同形，摆在传输键旁边分不清。
+    "stepBackward": ("chevron_left", "chevron_left"),
+    "stepForward": ("chevron_right", "chevron_right"),
 }
 
 

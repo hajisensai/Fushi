@@ -22,6 +22,7 @@ import 'package:fushi_engine/media/music/music_cover_source.dart'
     show MusicCoverSource;
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/cover_image.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
@@ -265,7 +266,7 @@ class _PendoloStageState extends State<_PendoloStage>
     if (cover == _cover.source) return;
     final ImageProvider? provider = lyricVisualizerCoverProvider(cover);
     _cover.loadProvider(
-      provider == null ? null : ResizeImage(provider, width: 512),
+      provider == null ? null : redecodedImage(provider, width: 512),
       key: cover,
     );
   }

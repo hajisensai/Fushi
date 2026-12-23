@@ -2372,7 +2372,7 @@ class _RecommendedFontsPageState extends State<RecommendedFontsPage> {
               icon: Icons.font_download_outlined,
               onTap: added ? null : () => _toggle(font),
               trailing: added
-                  ? FushiIcon(Icons.check, color: scheme.outline)
+                  ? FushiIcon(FushiIcons.check, color: scheme.outline)
                   : FushiCheckbox(
                       value: selected,
                       onChanged: (_) => _toggle(font),

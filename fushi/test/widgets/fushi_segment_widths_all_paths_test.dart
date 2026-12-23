@@ -16,8 +16,8 @@ import 'package:material_ui/material_ui.dart';
 /// 反馈 GaI5uPQEbF（BUG-4205）：PR #2694 只把 MD3 胶囊分段与 Apple 分段接到
 /// `fushiSegmentWidths`，其余分段路径仍是「等宽取最宽段，放不下整体等比缩窄」，
 /// 最长段先被截断 / 折行，短段里却空着：
-/// - MD3 `FushiSegmentedButton` = `FushiConnectedButtonGroup`；
-/// - 墨水屏 `FushiSegmentedButton`（原生 `SegmentedButton`）；
+/// - 墨水屏 `FushiSegmentedButton` = `FushiConnectedButtonGroup`（Fushi 与 Apple
+///   同走 [FushiAppleSegmentedControl]）；
 /// - Apple 退回形态（多选 / 允许空选 / 竖排 / 富文本段）；
 /// - 玻璃偏好被墨水屏压回 MD3（Apple 设计不生效）时的 `adaptiveSegmentedButton`
 ///   （胶囊分段）。
@@ -88,24 +88,6 @@ void main() {
   }
 
   for (final double width in <double>[620, 400]) {
-    testWidgets('MD3 FushiSegmentedButton（连接式按钮组）$width 宽下五段完整单行', (
-      WidgetTester tester,
-    ) async {
-      await pump(
-        tester,
-        width: width,
-        builder: (BuildContext context) => FushiSegmentedButton<int>(
-          segments: segments(),
-          selected: const <int>{1},
-          onSelectionChanged: (_) {},
-        ),
-      );
-      final Finder root = find.byType(FushiConnectedButtonGroup<int>);
-      expect(root, findsOneWidget);
-      expectLabelsWhole(tester, root);
-      expect(tester.getSize(root).width, lessThanOrEqualTo(width));
-    });
-
     testWidgets('墨水屏 FushiSegmentedButton $width 宽下五段完整单行', (
       WidgetTester tester,
     ) async {
@@ -126,10 +108,11 @@ void main() {
     });
   }
 
-  testWidgets('MD3 连接式按钮组：放得下时仍等宽（选中切换不跳宽）', (WidgetTester tester) async {
+  testWidgets('墨水屏 连接式按钮组：放得下时仍等宽（选中切换不跳宽）', (WidgetTester tester) async {
     await pump(
       tester,
       width: 780,
+      eink: true,
       builder: (BuildContext context) => Align(
         child: FushiSegmentedButton<int>(
           segments: segments(),
@@ -154,10 +137,11 @@ void main() {
     expect(widths, hasLength(1));
   });
 
-  testWidgets('MD3 连接式按钮组：expandedInsets 撑满时等分整行', (WidgetTester tester) async {
+  testWidgets('墨水屏 连接式按钮组：expandedInsets 撑满时等分整行', (WidgetTester tester) async {
     await pump(
       tester,
       width: 700,
+      eink: true,
       builder: (BuildContext context) => FushiSegmentedButton<int>(
         segments: segments(),
         selected: const <int>{1},

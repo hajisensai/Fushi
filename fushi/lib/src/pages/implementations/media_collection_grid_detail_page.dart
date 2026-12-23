@@ -65,6 +65,7 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
+import 'package:fushi/src/utils/adaptive/fushi_zoom_route.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_destructive_confirm_dialog.dart';
 import 'package:fushi/src/utils/components/fushi_divider.dart';
@@ -80,6 +81,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/pages/implementations/library_view_options.dart'
     show libraryGridSizeClassOf;
@@ -376,17 +378,6 @@ class _MediaCollectionGridDetailPageState
     );
     final Map<String, ({String title, int importedAt})> meta =
         await loadCollectionMemberMeta(db);
-    final Map<String, Set<int>> tagIds = <String, Set<int>>{};
-    for (final (int i, MediaRef? ref) in (await tagRefsForMembers(
-      db,
-      rows,
-    )).indexed) {
-      if (ref == null) continue;
-      final MediaCollectionItemRow row = rows[i];
-      tagIds['${row.mediaType}|${row.entryKey}'] = <int>{
-        for (final BookTagRow tag in await tagsForMediaRef(db, ref)) tag.id,
-      };
-    }
     final List<BookTagRow> allTags = await db.getAllTags();
     final List<BookTagRow> collectionTags = await db.getTagsForCollection(
       widget.collection.id,
@@ -427,7 +418,6 @@ class _MediaCollectionGridDetailPageState
       }
       _rows = rows;
       _meta = meta;
-      _memberTagIds = tagIds;
       _allTags = allTags;
       _collectionTags = collectionTags;
       _scrapeMeta = scrapeMeta;
@@ -440,6 +430,22 @@ class _MediaCollectionGridDetailPageState
         ),
       );
     });
+    // 成员标签只供筛选用，逐个成员要查一次库：放在内容上屏之后，大合集不必等它。
+    final Map<String, Set<int>> tagIds = <String, Set<int>>{};
+    for (final (int i, MediaRef? ref) in (await tagRefsForMembers(
+      db,
+      rows,
+    )).indexed) {
+      if (ref == null) continue;
+      final MediaCollectionItemRow row = rows[i];
+      tagIds['${row.mediaType}|${row.entryKey}'] = <int>{
+        for (final BookTagRow tag in await tagsForMediaRef(db, ref)) tag.id,
+      };
+    }
+    // 期间又重读过一次：成员已经换了，让那一次来写。
+    if (mounted && identical(_rows, rows)) {
+      setState(() => _memberTagIds = tagIds);
+    }
   }
 
   /// [images] 里 [kind] 种类、文件还在的第一张（用户选的优先，再按 position）的
@@ -924,8 +930,13 @@ class _MediaCollectionGridDetailPageState
       false;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      FushiZoomArrivalHold(ready: !_loading, child: _buildPage(context));
+
+  Widget _buildPage(BuildContext context) {
     final Map<String, Widget> cards = <String, Widget>{};
+    final Map<String, Widget Function()> landings =
+        <String, Widget Function()>{};
     final List<CollectionMemberEntry> entries = <CollectionMemberEntry>[];
     // 上锁（未解锁）的成员不画（[MediaVisibility]，唯一的上锁过滤入口）。
     final MediaVisibility lockVisibility = MediaVisibility.of(context);
@@ -933,19 +944,25 @@ class _MediaCollectionGridDetailPageState
       if (lockVisibility.hidesCollectionMember(r.mediaType, r.entryKey)) {
         continue;
       }
-      final Widget? card = widget.memberCardBuilder(
+      final Widget? built = widget.memberCardBuilder(
         r.mediaType,
         r.entryKey,
         onRemoveFromCollection: () => _removeMember(r),
       );
-      if (card == null) continue;
+      if (built == null) continue;
       final String key = '${r.mediaType}|${r.entryKey}';
       final ({String title, int importedAt})? meta = _meta[key];
       // 详情页成员卡与库页同一套条目材质（2026-10-25 库页定版）。
       final ShelfCoverMaterial? material = _coverMaterialFor(r.mediaType);
-      cards[key] = material == null
-          ? card
-          : ShelfCoverMaterialScope(material: material, child: card);
+      Widget wrap(Widget child) {
+        final Widget card = KeyedSubtree(key: _memberCardKey(r), child: child);
+        return material == null
+            ? card
+            : ShelfCoverMaterialScope(material: material, child: card);
+      }
+
+      cards[key] = wrap(built);
+      landings[key] = () => wrap(FushiZoomLanding(child: built));
       entries.add(
         CollectionMemberEntry(
           row: r,
@@ -956,6 +973,10 @@ class _MediaCollectionGridDetailPageState
         ),
       );
     }
+    // 库页合集卡最前面那本（正在读的，没有就第一本）打开时飞到这里自己的位置。
+    final CollectionMemberEntry? front =
+        pickContinueMember(entries) ?? entries.firstOrNull;
+    if (front != null) cards[front.key] = landings[front.key]!();
     final List<CollectionMemberEntry> arranged = arrangeCollectionMembers(
       entries,
       sort: _sort,
@@ -1002,32 +1023,45 @@ class _MediaCollectionGridDetailPageState
       // 裸图标页头（桌面画进窗口标题行）。正文铺到窗口底，多选 / 排序浮动栏
       // 单独让开底部安全区。墨水屏走下面的原版式。
       // 色块风格（库页布局为拼贴 / 规整色块）：页面保持 app 底色，与库页色块墙
-      // 同一观感——封面色只在左栏合集块与各成员色块上；封面网格布局整页取色。
+      // 同一观感——封面色只在各成员色块上；封面网格布局整页取色。
       final bool blockStyle = _blockStyleFor(entries);
-      final Widget chrome = MediaPosterDetailChrome(
-        actions: _headerActions(arranged),
-        child: placeholder != null
-            ? Builder(
-                builder: (BuildContext context) => ColoredBox(
-                  color: Theme.of(context).colorScheme.surface,
-                  child: SafeArea(child: placeholder),
-                ),
-              )
-            : withPopScope(
-                Stack(
-                  children: <Widget>[
-                    Positioned.fill(
-                      child: _buildScroll(entries, arranged, cards, filtered),
-                    ),
-                    Positioned.fill(
-                      child: SafeArea(
-                        top: false,
-                        child: Stack(children: overlays()),
+      // 宽屏、没有横版背景图：合集名直接写在页头那一行，正文不再另起一行大标题。
+      final Widget chrome = LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints c) =>
+            MediaPosterDetailChrome(
+              title: _name,
+              titlePinned:
+                  MediaPosterDetailLayout.isWide(context, c.maxWidth) &&
+                  _collectionSeries()?.meta.backdrop == null,
+              actions: _headerActions(arranged),
+              child: placeholder != null
+                  ? Builder(
+                      builder: (BuildContext context) => ColoredBox(
+                        color: Theme.of(context).colorScheme.surface,
+                        child: SafeArea(child: placeholder),
+                      ),
+                    )
+                  : withPopScope(
+                      Stack(
+                        children: <Widget>[
+                          Positioned.fill(
+                            child: _buildScroll(
+                              entries,
+                              arranged,
+                              cards,
+                              filtered,
+                            ),
+                          ),
+                          Positioned.fill(
+                            child: SafeArea(
+                              top: false,
+                              child: Stack(children: overlays()),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  ],
-                ),
-              ),
+            ),
       );
       return Scaffold(
         body: blockStyle
@@ -1234,14 +1268,13 @@ class _MediaCollectionGridDetailPageState
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final bool wide = constraints.maxWidth >= 840;
-        // 重设计外壳宽屏：左右两栏——左栏是合集信息（大封面 / 名称 / 统计 /
-        // 标签，紧凑海报 hero，[_buildPosterHero]），右栏是工具条 + 成员网格，两栏
-        // 顶端对齐、整页一起滚。窄屏（与海报面板同一宽窄判据）仍是头部在上。
-        final bool twoPane =
+        // 重设计外壳一律单栏平铺（用户 2026-12-23「左边那个直接移除、全部平铺」）：
+        // 头部一条（[_buildHeader]）、工具条、成员铺满整行，宽窄同一套。
+        final bool wideTiles =
             redesign &&
             MediaPosterDetailLayout.isWide(context, constraints.maxWidth);
-        // 库页布局为拼贴 / 规整色块时整页换色块语言：左栏是封面取色的合集块，
-        // 成员排库页同款单本色块（[_buildBlockGrid]）；封面网格布局保持两栏 +
+        // 库页布局为拼贴 / 规整色块时成员换色块语言，
+        // 排库页同款单本色块（[_buildBlockGrid]）；封面网格布局保持
         // 封面网格（2026-11-13 用户：「和封面网格要做区分」）。
         final bool blockStyle = redesign && _blockStyleFor(entries);
         // 色块成员墙只在网格视图、非排序模式（排序模式仍是拖排封面网格）。
@@ -1251,14 +1284,8 @@ class _MediaCollectionGridDetailPageState
             !_reordering;
         // 海报面板：左右页边与 hero / 漫画作品页的区块同一条竖线。
         final double hPad = redesign
-            ? (twoPane ? tokens.spacing.section : tokens.spacing.page)
+            ? (wideTiles ? tokens.spacing.section : tokens.spacing.page)
             : (wide ? tokens.spacing.card * 1.5 : 12);
-        final double sideWidth = twoPane
-            ? (constraints.maxWidth * 0.24).clamp(300.0, 380.0)
-            : 0;
-        final double gutter = twoPane ? tokens.spacing.section * 1.5 : 0;
-        // 成员区（工具条 / 网格 / 列表）自己的左右页边：两栏时由外层统一留。
-        final double sPad = twoPane ? 0 : hPad;
         final ({int finished, int counted, double? progress}) summary =
             summarizeCollectionMembers(entries);
         // 封面前排 = 正在读的那本（看到第五本就显示第五本），其余按合集序垫在
@@ -1308,23 +1335,35 @@ class _MediaCollectionGridDetailPageState
             ? heroCard
             : ShelfCoverMaterialScope(material: heroMaterial, child: heroCard);
 
-        final double available =
-            constraints.maxWidth - hPad * 2 - sideWidth - gutter;
+        // 书卡自带内边距：网格外扩这一圈，封面边缘才与头部 / 搜索框对齐。
+        final double coverPad = redesign && !_isGameDomain()
+            ? math.max(0, hPad - tokens.spacing.rowVertical)
+            : hPad;
+        final double available = constraints.maxWidth - coverPad * 2;
         const double spacing = 12;
-        // 重设计外壳：宽屏右栏目标列宽 200（180～220 间按栏宽两端对齐铺满），
-        // 窄屏排两到三列；墨水屏照旧跟书架网格同一档。
+        // 重设计外壳：宽屏目标列宽 200，窄屏排三列；墨水屏照旧跟书架网格同一档。
         final double targetWidth = !redesign
             ? readerShelfGridExtentForLayout(
                 mediaWidth: MediaQuery.sizeOf(context).width,
                 contentWidth: available,
               )
-            : twoPane
+            : wideTiles
             ? 200
-            : math.max(110.0, (available - spacing * 2) / 3);
+            : math.max(100.0, (available - spacing * 2) / 3);
         final ({int columns, double cardWidth}) layout = unifiedShelfCardLayout(
           availableWidth: available > 0 ? available : targetWidth,
           targetWidth: targetWidth,
           spacing: spacing,
+          // 成员少到一行排不满时放大封面把整行铺满（列宽封顶 [_kMaxCoverWidth]）；
+          // 按全部成员数算，筛选时格子大小不跳。
+          fixedColumns: redesign && available > 0
+              ? _coverColumns(
+                  available: available,
+                  target: targetWidth,
+                  spacing: spacing,
+                  count: entries.length,
+                )
+              : null,
         );
         // 游戏合集：卡盒竖长 1:1.6 + 封面下文字块，按真实行高算格子比例（书卡
         // 比例装不下，卡片会溢出格子）。书 / 漫画：与书架网格同一公式
@@ -1342,6 +1381,14 @@ class _MediaCollectionGridDetailPageState
                 footerHeight: ShelfCardMeta.heightFor(context),
               );
 
+        final ({Widget search, Widget actions}) toolbar = _toolbarParts(
+          arranged,
+          entries,
+          compact: constraints.maxWidth - hPad * 2 < _kToolbarRowWidth,
+        );
+        // 宽屏平铺头部把工具条并进自己那一行，这里不再另占一行。
+        final bool toolbarInHeader =
+            wideTiles && _collectionSeries()?.meta.backdrop == null;
         final List<Widget> slivers = <Widget>[
           if (!redesign)
             SliverPadding(
@@ -1352,21 +1399,22 @@ class _MediaCollectionGridDetailPageState
             ),
           SliverPadding(
             padding: EdgeInsets.fromLTRB(
-              sPad,
-              // 两栏时工具条顶端与左栏封面顶端对齐；头部在上时隔一档卡片间距。
-              twoPane ? 0 : tokens.spacing.card,
-              sPad,
+              hPad,
+              tokens.spacing.card,
+              hPad,
               tokens.spacing.gap,
             ),
             sliver: SliverToBoxAdapter(
               child: FushiStaggeredEntrance(
                 index: 1,
-                child: _buildToolbar(arranged, entries),
+                child: toolbarInHeader
+                    ? const SizedBox.shrink()
+                    : _buildToolbar(toolbar),
               ),
             ),
           ),
           SliverPadding(
-            padding: EdgeInsets.symmetric(horizontal: sPad),
+            padding: EdgeInsets.symmetric(horizontal: hPad),
             sliver: SliverToBoxAdapter(child: _buildFilterPanel(entries)),
           ),
         ];
@@ -1403,7 +1451,7 @@ class _MediaCollectionGridDetailPageState
           if (rich.isNotEmpty) {
             slivers.add(
               _buildBlockGrid(
-                hPad: sPad,
+                hPad: hPad,
                 bleed: hPad,
                 arranged: rich,
                 cards: cards,
@@ -1421,7 +1469,7 @@ class _MediaCollectionGridDetailPageState
           if (rest.isNotEmpty) {
             slivers.add(
               _buildPlainGrid(
-                hPad: sPad,
+                hPad: coverPad,
                 arranged: rest,
                 cards: cards,
                 columns: layout.columns,
@@ -1433,7 +1481,7 @@ class _MediaCollectionGridDetailPageState
         } else if (blockGrid) {
           slivers.add(
             _buildBlockGrid(
-              hPad: sPad,
+              hPad: hPad,
               bleed: hPad,
               arranged: arranged,
               cards: cards,
@@ -1443,25 +1491,14 @@ class _MediaCollectionGridDetailPageState
         } else if (_viewMode == CollectionMemberViewMode.list && !canReorder) {
           slivers.add(
             SliverPadding(
-              padding: EdgeInsets.symmetric(horizontal: sPad),
-              sliver: SliverList.builder(
-                itemCount: arranged.length,
-                itemBuilder: (BuildContext context, int i) =>
-                    FushiStaggeredEntrance(
-                      index: i,
-                      child: _MemberListRow(
-                        key: ValueKey<String>('member-row-${arranged[i].key}'),
-                        entry: arranged[i],
-                        selecting: _selecting,
-                        selected: _selected.contains(arranged[i].key),
-                        showStatus: widget.memberInfoOf != null,
-                        onTap: () => _activate(arranged[i]),
-                        onLongPress: () => _toggleSelected(arranged[i]),
-                        longPressOpensMenu: !_selecting,
-                        onMenu: (Offset p) =>
-                            _showMemberMenu(arranged[i].row, p),
-                      ),
-                    ),
+              padding: EdgeInsets.symmetric(horizontal: hPad),
+              sliver: _buildMemberList(
+                arranged,
+                // 整行铺满后一行太长（名称在头、进度在尾），够宽就并排几列。
+                columns: wideTiles
+                    ? (available / _kListColumnWidth).floor().clamp(1, 3)
+                    : 1,
+                spacing: spacing,
               ),
             ),
           );
@@ -1471,7 +1508,7 @@ class _MediaCollectionGridDetailPageState
           // 其内部 InkWell 的 long-press 与网格触摸手势争用竞技场。
           slivers.add(
             SliverPadding(
-              padding: EdgeInsets.symmetric(horizontal: sPad),
+              padding: EdgeInsets.symmetric(horizontal: coverPad),
               sliver: SliverToBoxAdapter(
                 child: FushiReorderableGrid(
                   itemCount: arranged.length,
@@ -1486,10 +1523,7 @@ class _MediaCollectionGridDetailPageState
                       _onReorder(arranged, from, to),
                   onActivateItem: widget.onOpenMember == null
                       ? null
-                      : (int i) => widget.onOpenMember!(
-                          arranged[i].row.mediaType,
-                          arranged[i].row.entryKey,
-                        ),
+                      : (int i) => _openMember(arranged[i].row),
                   onContextMenu: (int i, Offset globalPosition) =>
                       _showMemberMenu(arranged[i].row, globalPosition),
                   itemBuilder: (BuildContext context, int i) =>
@@ -1506,7 +1540,7 @@ class _MediaCollectionGridDetailPageState
         } else {
           slivers.add(
             _buildPlainGrid(
-              hPad: sPad,
+              hPad: coverPad,
               arranged: arranged,
               cards: cards,
               columns: layout.columns,
@@ -1519,9 +1553,9 @@ class _MediaCollectionGridDetailPageState
           slivers.add(
             SliverPadding(
               padding: EdgeInsets.fromLTRB(
-                sPad,
+                hPad,
                 tokens.spacing.section,
-                sPad,
+                hPad,
                 0,
               ),
               sliver: SliverToBoxAdapter(child: section),
@@ -1532,58 +1566,16 @@ class _MediaCollectionGridDetailPageState
         final double bottomGap = _selecting || _reordering
             ? 120
             : tokens.spacing.card * 2;
-        if (twoPane) {
-          final double top =
-              MediaQuery.paddingOf(context).top + tokens.spacing.gap;
-          // 2026-10 动效：左栏各块与工具条 / 成员错峰进场。
-          return FushiEntranceScope(
-            child: MediaPosterDetailLayout(
-              controller: _scroll,
-              bottomPadding: bottomGap,
-              slivers: <Widget>[
-                SliverPadding(
-                  padding: EdgeInsetsDirectional.fromSTEB(hPad, top, hPad, 0),
-                  sliver: SliverCrossAxisGroup(
-                    slivers: <Widget>[
-                      SliverConstrainedCrossAxis(
-                        maxExtent: sideWidth,
-                        sliver: SliverToBoxAdapter(
-                          // 左栏充当 hero：滚出页头下沿后页头才淡入合集名。
-                          child: MediaPosterHeroExtent(
-                            leading: top,
-                            child: _buildPosterHero(
-                              entries: entries,
-                              summary: summary,
-                              side: true,
-                            ),
-                          ),
-                        ),
-                      ),
-                      SliverConstrainedCrossAxis(
-                        maxExtent: gutter,
-                        sliver: const SliverToBoxAdapter(),
-                      ),
-                      SliverCrossAxisExpanded(
-                        flex: 1,
-                        sliver: SliverMainAxisGroup(slivers: slivers),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          );
-        }
         if (redesign) {
           // 2026-10 动效：头部 / 工具条 / 成员错峰进场（头部内部各块自带错峰）。
           return FushiEntranceScope(
             child: MediaPosterDetailLayout(
               controller: _scroll,
               bottomPadding: bottomGap,
-              header: _buildPosterHero(
+              header: _buildHeader(
                 entries: entries,
                 summary: summary,
-                side: false,
+                toolbar: toolbarInHeader ? toolbar : null,
               ),
               slivers: slivers,
             ),
@@ -1598,33 +1590,115 @@ class _MediaCollectionGridDetailPageState
     );
   }
 
-  /// 合集 hero（重设计外壳）：与漫画作品页 / 书详情 / 视频系列同一个海报 hero
-  /// （[MediaPosterDetailHero]，2026-11-16 所有者「合集样式都改成这种」）——背景带
-  /// 在上（合集自己 / 借最前那卷的横版海报，没有就封面重模糊垫底）、封面斜放压过
-  /// 背景带下沿、艺术字；「合集」小标签、合集名、「共 N 项 · 已读完 x/y」，再下是
-  /// 类型 / 评分 / 年份胶囊、可展开简介，动作行是同尺寸图标钮（「编辑标签」，放
-  /// 不下收进「⋯」），已挂标签 chip 在页脚。封面是「正在读」那本（没有就合集序
-  /// 第一本有封面的）；游戏套卡盒材质。卷数已在统计行里，不重复成胶囊；改名 /
-  /// 下载 / 删除留在页头裸图标。宽屏左栏（[side]）走紧凑版式
-  /// （[MediaPosterDetailHero.compact]）并按栏裁圆角。不放继续入口（2026-11-12
-  /// 用户「合集右上角那些去掉」）。
+  /// 合集头部（重设计外壳）。有真正的横版背景图时是整宽海报 hero
+  /// （[_buildPosterHero]）；没有就是一条平铺的资料：合集名、统计、进度、标签直接
+  /// 排在页面底上——封面就在下面，不在头部重复，也不拿封面糊一块色底。
+  /// [toolbar] 非 null = 宽屏：搜索与视图动作排在资料同一行右侧。
+  Widget _buildHeader({
+    required List<CollectionMemberEntry> entries,
+    required ({int finished, int counted, double? progress}) summary,
+    required ({Widget search, Widget actions})? toolbar,
+  }) {
+    final ({FushiSeriesMeta meta, String? summary})? series =
+        _collectionSeries();
+    return KeyedSubtree(
+      key: const ValueKey<String>('collection_detail_poster_hero'),
+      child: series?.meta.backdrop == null
+          ? _CollectionFlatHeader(
+              name: _name,
+              stats: _statsLine(entries, summary.finished),
+              progress: summary.progress,
+              pills: _seriesPills(series?.meta),
+              summary: series?.summary,
+              tags: _collectionTags,
+              onEditTags: _editCollectionTags,
+              toolbar: toolbar,
+            )
+          : _buildPosterHero(
+              entries: entries,
+              summary: summary,
+              series: series!,
+            ),
+    );
+  }
+
+  String _statsLine(List<CollectionMemberEntry> entries, int finished) =>
+      <String>[
+        t.collection_detail_member_count(n: entries.length),
+        if (widget.memberInfoOf != null)
+          t.collection_detail_finished_count(
+            done: finished,
+            total: entries.length,
+          ),
+      ].join(' · ');
+
+  List<MediaDetailChip> _seriesPills(FushiSeriesMeta? meta) =>
+      <MediaDetailChip>[
+        if (meta?.rating case final double rating)
+          MediaDetailChip(
+            '★ ${rating.toStringAsFixed(1)}',
+            tone: MediaDetailChipTone.primary,
+            key: const ValueKey<String>('collection_detail_series_rating'),
+          ),
+        if (meta?.year case final int year)
+          MediaDetailChip('$year', icon: FushiIcons.calendar),
+        for (final String genre in meta?.genres ?? const <String>[])
+          MediaDetailChip(genre),
+      ];
+
+  /// 列表视图：[columns] 列并排，行高由内容定。
+  Widget _buildMemberList(
+    List<CollectionMemberEntry> arranged, {
+    required int columns,
+    required double spacing,
+  }) {
+    Widget row(int i) => FushiStaggeredEntrance(
+      index: i,
+      child: _MemberListRow(
+        key: ValueKey<String>('member-row-${arranged[i].key}'),
+        entry: arranged[i],
+        selecting: _selecting,
+        selected: _selected.contains(arranged[i].key),
+        showStatus: widget.memberInfoOf != null,
+        onTap: () => _activate(arranged[i]),
+        onLongPress: () => _toggleSelected(arranged[i]),
+        longPressOpensMenu: !_selecting,
+        onMenu: (Offset p) => _showMemberMenu(arranged[i].row, p),
+      ),
+    );
+    if (columns <= 1) {
+      return SliverList.builder(
+        itemCount: arranged.length,
+        itemBuilder: (BuildContext context, int i) => row(i),
+      );
+    }
+    return SliverList.builder(
+      itemCount: (arranged.length / columns).ceil(),
+      itemBuilder: (BuildContext context, int r) => Row(
+        spacing: spacing,
+        children: <Widget>[
+          for (int c = 0; c < columns; c++)
+            Expanded(
+              child: r * columns + c < arranged.length
+                  ? row(r * columns + c)
+                  : const SizedBox.shrink(),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// 有横版背景图的合集头部：与漫画作品页 / 书详情 / 视频系列同一个海报 hero
+  /// （[MediaPosterDetailHero]），整宽铺在成员上面。封面是「正在读」那本（没有就
+  /// 合集序第一本有封面的）；游戏套卡盒材质。不放继续入口（2026-11-12 用户
+  /// 「合集右上角那些去掉」）。
   Widget _buildPosterHero({
     required List<CollectionMemberEntry> entries,
     required ({int finished, int counted, double? progress}) summary,
-    required bool side,
+    required ({FushiSeriesMeta meta, String? summary}) series,
   }) {
     final Widget? cover = _heroCover(entries);
-    final String stats = <String>[
-      t.collection_detail_member_count(n: entries.length),
-      if (widget.memberInfoOf != null)
-        t.collection_detail_finished_count(
-          done: summary.finished,
-          total: entries.length,
-        ),
-    ].join(' · ');
-    final ({FushiSeriesMeta meta, String? summary})? series =
-        _collectionSeries();
-    final FushiSeriesMeta? meta = series?.meta;
+    final FushiSeriesMeta meta = series.meta;
     final bool gameCase = _isGameDomain();
     // 游戏卡盒不按封面图比例量（卡盒比例固定），其余按封面真实比例显示全。
     final ImageProvider? coverImage = cover == null
@@ -1634,14 +1708,11 @@ class _MediaCollectionGridDetailPageState
     final Widget posterContent =
         _heroDisplayCover(entries) ??
         const MediaDetailCoverPlaceholder(icon: FushiIcons.collection);
-    final double? rating = meta?.rating;
-    final int? year = meta?.year;
-    final Widget hero = MediaPosterDetailHero(
+    return MediaPosterDetailHero(
       key: const ValueKey<String>('collection_detail_series_hero'),
-      compact: side,
       kicker: t.collection_detail_kicker,
       title: _name,
-      originalTitle: stats,
+      originalTitle: _statsLine(entries, summary.finished),
       originalTitleKey: const ValueKey<String>('collection_detail_hero_meta'),
       poster: SizedBox.expand(
         key: const ValueKey<String>('collection_detail_header_cover'),
@@ -1653,49 +1724,29 @@ class _MediaCollectionGridDetailPageState
             : posterContent,
       ),
       posterImage: gameCase ? null : coverImage,
-      backdrop: meta?.backdrop,
+      backdrop: meta.backdrop,
       backdropFallback: coverImage,
-      logo: meta?.logo,
+      logo: meta.logo,
       logoSemanticsName: _name,
-      pills: <MediaDetailChip>[
-        if (rating != null)
-          MediaDetailChip(
-            '★ ${rating.toStringAsFixed(1)}',
-            tone: MediaDetailChipTone.primary,
-            key: const ValueKey<String>('collection_detail_series_rating'),
-          ),
-        if (year != null) MediaDetailChip('$year', icon: FushiIcons.calendar),
-        for (final String genre in meta?.genres ?? const <String>[])
-          MediaDetailChip(genre),
-      ],
-      summary: series?.summary,
+      pills: _seriesPills(meta),
+      summary: series.summary,
       summaryKey: const ValueKey<String>('collection_detail_scrape_summary'),
       selectableSummary: false,
-      more: MediaDetailMoreButton(
-        buttonKey: const ValueKey<String>('collection_detail_more'),
-        items: <MediaDetailMenuItem>[
-          MediaDetailMenuItem(
-            key: const ValueKey<String>('collection_detail_edit_tags'),
-            icon: FushiIcons.tag,
-            label: t.collection_detail_edit_tags,
-            onSelected: _editCollectionTags,
+      footer: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          if (summary.progress case final double progress) ...<Widget>[
+            CollectionDetailHeroProgress(value: progress, compact: true),
+            const SizedBox(height: 16),
+          ],
+          CollectionTagRow(
+            key: const ValueKey<String>('collection_detail_tag_row'),
+            tags: _collectionTags,
+            onEditTags: _editCollectionTags,
           ),
         ],
       ),
-      footer: _collectionTags.isEmpty
-          ? null
-          : CollectionTagRow(
-              key: const ValueKey<String>('collection_detail_tag_row'),
-              tags: _collectionTags,
-              onEditTags: _editCollectionTags,
-              showEditButton: false,
-            ),
-    );
-    return KeyedSubtree(
-      key: const ValueKey<String>('collection_detail_poster_hero'),
-      child: side
-          ? ShellClip(radius: FushiM3eShape.containerLargeRadius, child: hero)
-          : hero,
     );
   }
 
@@ -1830,7 +1881,16 @@ class _MediaCollectionGridDetailPageState
       _toggleSelected(entry);
       return;
     }
-    widget.onOpenMember?.call(entry.row.mediaType, entry.row.entryKey);
+    _openMember(entry.row);
+  }
+
+  static Key _memberCardKey(MediaCollectionItemRow row) =>
+      ValueKey<String>('member-card-${row.mediaType}|${row.entryKey}');
+
+  /// 打开成员：点击由格子接走，成员卡自己收不到，在这里替它登记放大的起点。
+  void _openMember(MediaCollectionItemRow row) {
+    FushiZoomSource.activateWithin(context, _memberCardKey(row));
+    widget.onOpenMember?.call(row.mediaType, row.entryKey);
   }
 
   void _clearFilters() {
@@ -1842,11 +1902,12 @@ class _MediaCollectionGridDetailPageState
   }
 
   /// 成员区工具条：搜索 · 筛选 · 排序 · 网格 / 列表 · 多选。
-  Widget _buildToolbar(
+  /// [compact]（手机宽）：网格 / 列表收成一枚切换键，搜索与动作才排得进一行。
+  ({Widget search, Widget actions}) _toolbarParts(
     List<CollectionMemberEntry> arranged,
-    List<CollectionMemberEntry> entries,
-  ) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    List<CollectionMemberEntry> entries, {
+    required bool compact,
+  }) {
     final int activeFilters =
         _tagFilter.length + (_statusFilter == null ? 0 : 1);
     final bool hasFilterDims =
@@ -1878,6 +1939,7 @@ class _MediaCollectionGridDetailPageState
           ),
         _buildSortMenu(arranged),
         _ViewModeToggle(
+          compact: compact,
           mode: _viewMode,
           onChanged: (CollectionMemberViewMode m) =>
               setState(() => _viewMode = m),
@@ -1893,9 +1955,15 @@ class _MediaCollectionGridDetailPageState
         ),
       ],
     );
+    return (search: search, actions: actions);
+  }
+
+  Widget _buildToolbar(({Widget search, Widget actions}) parts) {
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    final (:Widget search, :Widget actions) = parts;
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints c) {
-        if (c.maxWidth >= 640) {
+        if (c.maxWidth >= _kToolbarRowWidth) {
           return Row(
             children: <Widget>[
               SizedBox(
@@ -1903,6 +1971,15 @@ class _MediaCollectionGridDetailPageState
                 child: search,
               ),
               const Spacer(),
+              actions,
+            ],
+          );
+        }
+        if (c.maxWidth >= _kToolbarCompactRowWidth) {
+          return Row(
+            spacing: tokens.spacing.gap / 2,
+            children: <Widget>[
+              Expanded(child: search),
               actions,
             ],
           );
@@ -2272,14 +2349,42 @@ ShelfCoverMaterial? _dominantCoverMaterial(List<MediaCollectionItemRow> rows) {
   return best;
 }
 
-class _ViewModeToggle extends StatelessWidget {
-  const _ViewModeToggle({required this.mode, required this.onChanged});
+/// 工具条宽到这个值，搜索取固定宽、动作靠右；更窄时搜索占满余下的宽。
+const double _kToolbarRowWidth = 640;
 
+/// 比这还窄时搜索与动作各占一行。
+const double _kToolbarCompactRowWidth = 320;
+
+class _ViewModeToggle extends StatelessWidget {
+  const _ViewModeToggle({
+    required this.compact,
+    required this.mode,
+    required this.onChanged,
+  });
+
+  /// 一枚按钮，画的是点了会切到的那种视图。
+  final bool compact;
   final CollectionMemberViewMode mode;
   final ValueChanged<CollectionMemberViewMode> onChanged;
 
   @override
   Widget build(BuildContext context) {
+    if (compact) {
+      return switch (mode) {
+        CollectionMemberViewMode.grid => FushiIconButton(
+          key: const ValueKey<String>('collection_detail_view_list'),
+          icon: FushiIcons.viewAgenda,
+          tooltip: t.collection_detail_view_list,
+          onTap: () => onChanged(CollectionMemberViewMode.list),
+        ),
+        CollectionMemberViewMode.list => FushiIconButton(
+          key: const ValueKey<String>('collection_detail_view_grid'),
+          icon: FushiIcons.gridView,
+          tooltip: t.collection_detail_view_grid,
+          onTap: () => onChanged(CollectionMemberViewMode.grid),
+        ),
+      };
+    }
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: adaptiveSegmentedButton<CollectionMemberViewMode>(
@@ -2334,6 +2439,183 @@ VoidCallback _memberLongPressHandler(
           : Offset.zero,
     );
   };
+}
+
+/// 成员封面放大到铺满一行时的最大列宽。
+const double _kMaxCoverWidth = 260;
+
+/// 列表视图多列时每列的目标宽度。
+const double _kListColumnWidth = 560;
+
+/// 封面网格的列数：成员够多按 [target] 排满；一行就放得下全部时按成员数分列、
+/// 放大封面铺满整行，列宽不超过 [_kMaxCoverWidth]。
+int _coverColumns({
+  required double available,
+  required double target,
+  required double spacing,
+  required int count,
+}) {
+  // [target] 本身由列数反推（窄屏三等分）时商正好是整数，浮点误差会让它少一列。
+  final int natural = ((available + spacing) / (target + spacing) + 1e-6)
+      .floor()
+      .clamp(1, 1 << 10);
+  if (count >= natural) return natural;
+  final int least = ((available + spacing) / (_kMaxCoverWidth + spacing))
+      .ceil()
+      .clamp(1, natural);
+  return count.clamp(least, natural);
+}
+
+/// 没有横版背景图的合集头部：资料直接排在页面底上，无卡片、无色底（内容层，与
+/// 设计系统无关；按钮 / 标签 / 进度条走公共组件）。宽屏连同搜索 / 视图动作排成一行、合集名
+/// 在页头；窄屏是合集名、统计一行、标签依次往下。
+class _CollectionFlatHeader extends StatelessWidget {
+  const _CollectionFlatHeader({
+    required this.name,
+    required this.stats,
+    required this.progress,
+    required this.pills,
+    required this.summary,
+    required this.tags,
+    required this.onEditTags,
+    this.toolbar,
+  });
+
+  final String name;
+  final String stats;
+  final double? progress;
+  final List<MediaDetailChip> pills;
+  final String? summary;
+  final List<BookTagRow> tags;
+  final VoidCallback onEditTags;
+
+  /// 宽屏并进资料行右侧的搜索 / 视图动作；此时合集名写在页头里，这里不重复。
+  final ({Widget search, Widget actions})? toolbar;
+
+  @override
+  Widget build(BuildContext context) {
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final ({bool wide, double topInset}) metrics =
+        MediaPosterDetailLayout.metricsOf(context);
+    final bool wide = metrics.wide;
+    final double hPad = wide ? tokens.spacing.section : tokens.spacing.page;
+    final Widget statsText = Text(
+      stats,
+      key: const ValueKey<String>('collection_detail_hero_meta'),
+      style: context.fushiType.bodyMedium.copyWith(
+        color: scheme.onSurfaceVariant,
+        fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+      ),
+    );
+    final Widget tagRow = CollectionTagRow(
+      key: const ValueKey<String>('collection_detail_tag_row'),
+      tags: tags,
+      onEditTags: onEditTags,
+    );
+    Widget bar(double value) => ClipRRect(
+      borderRadius: FushiBorderRadius.chip,
+      child: FushiLinearProgressIndicator(value: value, minHeight: 6),
+    );
+    return Padding(
+      padding: EdgeInsetsDirectional.fromSTEB(
+        hPad,
+        metrics.topInset + tokens.spacing.gap,
+        hPad,
+        0,
+      ),
+      child: FushiStaggeredEntrance(
+        index: 0,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            if (toolbar case (:final Widget search, :final Widget actions))
+              LayoutBuilder(
+                builder: (BuildContext context, BoxConstraints c) {
+                  final Widget facts = Wrap(
+                    spacing: tokens.spacing.card,
+                    runSpacing: tokens.spacing.gap,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: <Widget>[
+                      statsText,
+                      if (progress case final double value)
+                        SizedBox(width: 160, child: bar(value)),
+                      if (pills.isNotEmpty) MediaDetailChipRow(chips: pills),
+                      tagRow,
+                    ],
+                  );
+                  // 一行排不下（窗口刚过宽屏线）时搜索与动作落到下一行。
+                  final bool oneRow = c.maxWidth >= 960;
+                  final Widget tools = Row(
+                    spacing: tokens.spacing.card,
+                    children: <Widget>[
+                      if (oneRow) Expanded(child: facts),
+                      SizedBox(
+                        width: (c.maxWidth * 0.26).clamp(240.0, 420.0),
+                        child: search,
+                      ),
+                      if (!oneRow) const Spacer(),
+                      actions,
+                    ],
+                  );
+                  return oneRow
+                      ? tools
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          spacing: tokens.spacing.gap,
+                          children: <Widget>[facts, tools],
+                        );
+                },
+              )
+            else ...<Widget>[
+              Text(
+                name,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: context.fushiType.headlineMedium.copyWith(
+                  color: scheme.onSurface,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              SizedBox(height: tokens.spacing.gap),
+              // 统计、进度、「编辑标签」一行；挂了标签才另起一行排标签。
+              Row(
+                spacing: tokens.spacing.gap * 1.5,
+                children: <Widget>[
+                  Flexible(child: statsText),
+                  if (progress case final double value)
+                    Expanded(child: bar(value)),
+                  if (tags.isEmpty) tagRow,
+                ],
+              ),
+              if (pills.isNotEmpty) ...<Widget>[
+                SizedBox(height: tokens.spacing.gap),
+                MediaDetailChipRow(chips: pills),
+              ],
+              if (tags.isNotEmpty) ...<Widget>[
+                SizedBox(height: tokens.spacing.gap),
+                tagRow,
+              ],
+            ],
+            if (summary case final String text) ...<Widget>[
+              SizedBox(height: tokens.spacing.gap * 1.5),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 880),
+                child: MediaDetailSynopsis(
+                  key: const ValueKey<String>(
+                    'collection_detail_scrape_summary',
+                  ),
+                  text: text,
+                  collapsedLines: 3,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 /// 非拖排网格里的一格：轻点打开（多选态切换勾选）、长按弹卡片菜单（多选态切换

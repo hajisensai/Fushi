@@ -41,7 +41,7 @@ Future<void> _pump(
 
 void main() {
   group('FushiTextFieldControl', () {
-    testWidgets('MD3 builds the original TextField', (
+    testWidgets('Fushi builds the Cupertino field', (
       WidgetTester tester,
     ) async {
       await _pump(
@@ -51,18 +51,19 @@ void main() {
         ),
         glass: false,
       );
-      expect(find.byType(TextField), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
       expect(find.byType(GlassContainer), findsNothing);
-      expect(find.byType(CupertinoTextField), findsNothing);
+      expect(find.byType(CupertinoTextField), findsOneWidget);
     });
 
-    // BUG-3038：设置页 MD3 胶囊搜索栏给放大镜包了一层 Padding（自配留白），
-    // 搜索判据只认裸 Icon，把调用方写好的胶囊边框压成 12 圆角方框。
-    for (final bool wrapped in <bool>[false, true]) {
-      testWidgets(
-        'MD3 search field stays a capsule (prefix wrapped in Padding: $wrapped)',
-        (WidgetTester tester) async {
-          const Widget icon = Icon(Icons.search);
+    // BUG-3038：设置页搜索栏给放大镜包了一层 Padding（自配留白），搜索判据只认
+    // 裸 Icon 时两种写法画出不同的框形。
+    testWidgets(
+      'Fushi search field: a padded prefix icon keeps the same shape',
+      (WidgetTester tester) async {
+        const Widget icon = Icon(Icons.search);
+        final List<BoxDecoration?> shells = <BoxDecoration?>[];
+        for (final bool wrapped in <bool>[false, true]) {
           await _pump(
             tester,
             FushiTextFieldControl(
@@ -82,23 +83,17 @@ void main() {
             ),
             glass: false,
           );
-          final TextField field = tester.widget<TextField>(
-            find.byType(TextField),
+          shells.add(
+            tester
+                .widget<CupertinoTextField>(find.byType(CupertinoTextField))
+                .decoration,
           );
-          for (final InputBorder? border in <InputBorder?>[
-            field.decoration!.border,
-            field.decoration!.enabledBorder,
-            field.decoration!.focusedBorder,
-          ]) {
-            expect(border, isA<OutlineInputBorder>());
-            expect(
-              (border! as OutlineInputBorder).borderRadius,
-              BorderRadius.circular(999),
-            );
-          }
-        },
-      );
-    }
+        }
+        expect(shells.first, isNotNull);
+        expect(shells.last!.borderRadius, shells.first!.borderRadius);
+        expect(shells.last!.border, shells.first!.border);
+      },
+    );
 
     testWidgets(
       'glass builds an iOS search capsule as a solid tertiaryFill shell',
@@ -121,7 +116,8 @@ void main() {
         // iOS 27 / macOS 27 搜索框（UISearchTextField / NSSearchField）：
         // tertiarySystemFill 实色胶囊，不画玻璃 bezel（d895134b830）。
         expect(find.byType(GlassContainer), findsNothing);
-        expect(find.byType(CupertinoTextField), findsOneWidget);
+        final Finder shell = find.byType(CupertinoTextField);
+        expect(shell, findsOneWidget);
         expect(find.text('Name'), findsOneWidget);
         expect(find.text('Type here'), findsOneWidget);
         expect(find.text('Helper line'), findsOneWidget);
@@ -130,23 +126,13 @@ void main() {
         expect(find.byIcon(Icons.search), findsNothing);
         expect(find.byIcon(CupertinoIcons.search), findsOneWidget);
         expect(find.byIcon(Icons.clear), findsOneWidget);
-        final Finder shell = find.ancestor(
-          of: find.byType(CupertinoTextField),
-          matching: find.byWidgetPredicate(
-            (Widget w) =>
-                w is AnimatedContainer &&
-                w.decoration is BoxDecoration &&
-                (w.decoration! as BoxDecoration).borderRadius ==
-                    BorderRadius.circular(18),
-          ),
-        );
-        expect(shell, findsOneWidget);
+        // 底框由输入框自己的 decoration 画。
+        final BoxDecoration deco = tester
+            .widget<CupertinoTextField>(shell)
+            .decoration!;
+        expect(deco.borderRadius, BorderRadius.circular(18));
+        expect(deco.color, appleColorsOf(tester.element(shell)).tertiaryFill);
         expect(tester.getSize(shell).height, 36);
-        expect(
-          (tester.widget<AnimatedContainer>(shell).decoration! as BoxDecoration)
-              .color,
-          appleColorsOf(tester.element(shell)).tertiaryFill,
-        );
       },
     );
 
@@ -161,15 +147,9 @@ void main() {
         glass: true,
       );
       final BuildContext ctx = tester.element(find.byType(CupertinoTextField));
-      final AnimatedContainer shell = tester.widget<AnimatedContainer>(
-        find
-            .ancestor(
-              of: find.byType(CupertinoTextField),
-              matching: find.byType(AnimatedContainer),
-            )
-            .first,
-      );
-      final BoxDecoration deco = shell.decoration! as BoxDecoration;
+      final BoxDecoration deco = tester
+          .widget<CupertinoTextField>(find.byType(CupertinoTextField))
+          .decoration!;
       expect(deco.color, appleColorsOf(ctx).tertiaryFill);
       expect(deco.borderRadius, BorderRadius.circular(10));
       expect(deco.border, isNull);
@@ -292,7 +272,7 @@ void main() {
   });
 
   group('FushiTextFormFieldControl', () {
-    testWidgets('MD3 builds the original TextFormField', (
+    testWidgets('Fushi builds the Cupertino form field', (
       WidgetTester tester,
     ) async {
       await _pump(
@@ -300,7 +280,7 @@ void main() {
         FushiTextFormFieldControl(initialValue: 'x'),
         glass: false,
       );
-      expect(find.byType(TextFormField), findsOneWidget);
+      expect(find.byType(CupertinoTextField), findsOneWidget);
       expect(find.byType(GlassContainer), findsNothing);
     });
 
