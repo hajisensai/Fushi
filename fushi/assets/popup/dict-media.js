@@ -539,93 +539,26 @@ function __dictCssRefUrl(ref, basePath, dictName) {
 
 const __dictFontFaceRe = /@font-face\s*\{[^}]*\}/gi;
 
-// 一份正文连同它的样式表用到了哪些字、提到了哪些字体名。[cssTexts] 里的 @font-face 是声明，
-// 不算提到；content 里的转义（\25b6）与正文实体都按解码后的字算。
-//
-// 物書堂的样式表是全书一份，几千条规则里每种字体都有人提到，但一条词条只用得上几条：所以按
-// 规则的选择器在正文里有没有命中来算。带脚本的正文会自己增删节点与 class，选择器说明不了
-// 什么，整份样式表都算。
-function __dictFontUsage(root, html, cssTexts) {
-    const css = cssTexts.join('\n').replace(__dictFontFaceRe, '').replace(/\/\*[\s\S]*?\*\//g, '');
-    const chars = new Set();
-    const addText = (text) => {
-        for (const ch of text) chars.add(ch.codePointAt(0));
-        // CSS 转义（\2315）与 HTML 里没解码的写法都按码点补上。
-        for (const match of text.matchAll(/\\([0-9a-f]{1,6})/gi)) chars.add(parseInt(match[1], 16));
-    };
-    addText(root.textContent);
-    // 词典脚本可能再写进来的字：脚本里写着的也算。
-    if (/<script\b/i.test(html)) addText(html);
-    const names = [html];
-    for (const rule of css.matchAll(/([^{};]*)\{([^{}]*)\}/g)) {
-        const body = rule[2];
-        const styled = /font|--/i.test(body);
-        const generated = /content\s*:/i.test(body);
-        if (!styled && !generated) continue;
-        if (!__dictSelectorMatches(root, rule[1].trim())) continue;
-        if (styled) names.push(body);
-        if (generated) for (const content of body.matchAll(/content\s*:([^;]*)/gi)) addText(content[1]);
-    }
-    return { chars: [...chars], names: names.join('\n').toLowerCase() };
-}
-
-// 选择器在正文里有没有命中。伪元素 / 交互状态去掉再问（问的是「可能用到」）；指到 html / body
-// 的、解析不了的一律当命中。
-function __dictSelectorMatches(root, selector) {
-    if (!selector || /(^|[^\w-])(html|body|:root|:host)(?![\w-])/i.test(selector)) return true;
-    const plain = selector
-        .replace(/::[\w-]+(\([^)]*\))?/g, '')
-        .replace(/:(before|after|first-letter|first-line|hover|focus|focus-visible|focus-within|active|visited|link|any-link|target|checked)(?![\w-])/gi, '')
-        .replace(/\s*([,)])/g, '$1')
-        .replace(/(^|[,>+~(])\s*(?=$|[,)])/g, '$1*');
-    try {
-        return root.querySelector(plain) !== null;
-    } catch (_) {
-        return true;
-    }
-}
-
-// 这条 @font-face 会不会被用到：字体名有人提到，且 unicode-range（没写 = 全部）里有用到的字。
-// 物書堂的 MDX 把字体按字切成几百个文件，一条词条只用得上其中几个；全内联进去，每个词条框
-// 要多背几 MB，还会把预算吃光，轮不到真正要用的那几个。
-function __dictFontFaceUsed(face, usage) {
-    const family = /font-family\s*:\s*(?:"([^"]*)"|'([^']*)'|([^;}]*))/i.exec(face);
-    const name = family ? (family[1] ?? family[2] ?? family[3]).trim().toLowerCase() : '';
-    if (name && !usage.names.includes(name)) return false;
-    const range = /unicode-range\s*:\s*([^;}]*)/i.exec(face);
-    if (!range) return true;
-    const spans = [];
-    for (const part of range[1].split(',')) {
-        const span = /^\s*u\+([0-9a-f?]+)(?:-([0-9a-f]+))?\s*$/i.exec(part);
-        if (!span) return true;
-        spans.push([parseInt(span[1].replace(/\?/g, '0'), 16),
-            parseInt(span[2] ?? span[1].replace(/\?/g, 'f'), 16)]);
-    }
-    return usage.chars.some((ch) => spans.some(([from, to]) => ch >= from && ch <= to));
-}
-
 // 把一段 CSS 文本里的词典内 url()（字体、背景图）取回、内联成 data:。超预算 / 取不到的换成
 // 能解析的 image:// 绝对 URL（相对路径在 srcdoc 里无处可解）。
-// [usage]（__dictFontUsage）给了的话，用不到的 @font-face 也只换成绝对 URL、不取回。
-async function __dictInlineCssText(css, basePath, dictName, budget, usage = null) {
+// @font-face 里的一律只换成绝对 URL、不取回：物書堂的 MDX 把字体按字切成几百片，一条词条用得上
+// 哪几片只有排版的浏览器说得准。沙箱辅助脚本等浏览器真去加载某一片时才向父页面要（popup.js
+// 的 __dictSandboxServeFont）。
+async function __dictInlineCssText(css, basePath, dictName, budget) {
     const refs = new Map();
-    const unused = [];
-    if (usage) {
-        for (const match of `${css}`.matchAll(__dictFontFaceRe)) {
-            if (!__dictFontFaceUsed(match[0], usage)) unused.push([match.index, match.index + match[0].length]);
-        }
-    }
+    const fonts = [...`${css}`.matchAll(__dictFontFaceRe)]
+        .map((match) => [match.index, match.index + match[0].length]);
     // 两份区间都按出现顺序，一起往前走。
     let at = 0;
-    const isUnused = (index) => {
-        while (at < unused.length && unused[at][1] <= index) at += 1;
-        return at < unused.length && unused[at][0] <= index;
+    const isFont = (index) => {
+        while (at < fonts.length && fonts[at][1] <= index) at += 1;
+        return at < fonts.length && fonts[at][0] <= index;
     };
     const wanted = new Set();
     for (const match of `${css}`.matchAll(__dictCssUrlRe)) {
         if (!refs.has(match[2])) refs.set(match[2], __dictCssRefUrl(match[2], basePath, dictName));
         const url = refs.get(match[2]);
-        if (url !== null && !isUnused(match.index)) wanted.add(url);
+        if (url !== null && !isFont(match.index)) wanted.add(url);
     }
     if (!refs.size) return `${css}`;
     const urls = [...wanted];
@@ -634,7 +567,7 @@ async function __dictInlineCssText(css, basePath, dictName, budget, usage = null
     return `${css}`.replace(__dictCssUrlRe, (match, quote, ref, index) => {
         const url = refs.get(ref);
         if (!url) return match;
-        if (isUnused(index)) return `url("${url}")`;
+        if (isFont(index)) return `url("${url}")`;
         const result = fetched.get(url);
         return `url("${__dictInlineTake(budget, result) ? __dictInlineDataUrl(result) : url}")`;
     });
@@ -647,21 +580,11 @@ function __dictInlineStyleText(css) {
 
 // 词典 styles.css（popup.js 的 __dictSandboxDocument 注入沙箱 head）里的 url() 同样内联：
 // 沙箱以词典资源根为 <base href>，相对引用会变成启动期的 image:// 请求，Windows 上收不到。
-// [html] 是它要配的正文：样式表全书共用，只取回这条正文用得上的字体（__dictFontUsage）。
-function fushiDictSandboxInlineCss(css, dictName, budget, html = '') {
-    let usage = null;
-    if (/@font-face/i.test(css)) {
-        const template = document.createElement('template');
-        template.innerHTML = `${html}`;
-        const root = template.content;
-        usage = __dictFontUsage(root, `${html}`,
-            [css, ...[...root.querySelectorAll('style')].map((style) => style.textContent)]);
-    }
-    return __dictInlineCssText(css, '', dictName, budget, usage);
+function fushiDictSandboxInlineCss(css, dictName, budget) {
+    return __dictInlineCssText(css, '', dictName, budget);
 }
 
-// [dictCss]：同一个沙箱里的词典 styles.css，它的规则也可能用到这里定义的字体。
-async function fushiDictSandboxInlineMedia(html, dictName, budget = fushiDictInlineBudget(), dictCss = '') {
+async function fushiDictSandboxInlineMedia(html, dictName, budget = fushiDictInlineBudget()) {
     const source = `${html}`;
     if (!/(?:image|dictmedia):\/\/|url\(/i.test(source)) return source;
     const template = document.createElement('template');
@@ -697,17 +620,15 @@ async function fushiDictSandboxInlineMedia(html, dictName, budget = fushiDictInl
         const result = imageFetched[index];
         if (take(result)) img.setAttribute('src', __dictInlineDataUrl(result));
     });
-    const usage = __dictFontUsage(root, source,
-        [dictCss, ...sheets.map((sheet) => sheet.css), ...styles.map((style) => style.textContent)]);
     for (const sheet of sheets) {
-        const css = await __dictInlineCssText(sheet.css, sheet.stylesheetPath, dictName, budget, usage);
+        const css = await __dictInlineCssText(sheet.css, sheet.stylesheetPath, dictName, budget);
         const style = template.ownerDocument.createElement('style');
         style.textContent = __dictInlineStyleText(css);
         sheet.link.replaceWith(style);
     }
     for (const style of styles) {
         style.textContent = __dictInlineStyleText(
-            await __dictInlineCssText(style.textContent, '', dictName, budget, usage));
+            await __dictInlineCssText(style.textContent, '', dictName, budget));
     }
     for (const element of styled) {
         element.setAttribute('style',

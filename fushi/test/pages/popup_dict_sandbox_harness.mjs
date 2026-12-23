@@ -76,10 +76,12 @@ async function evalOnServedPage(html, expr) {
 const PNG_RED = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
 const PNG_BLUE = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPj/HwADBwIAMCbHYQAAAABJRU5ErkJggg==';
 const FONT_STUB = 'd09GRgABAAA=';
+// 真字体，只有一个字形：x，宽 3em。
+const FONT_X = 'd09GRgABAAAAAAIUAAoAAAAAAkAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAABPUy8yAAABYAAAACMAAABgQW9GkmNtYXAAAAGMAAAAKQAAADQADADLZ2x5ZgAAAcAAAAAYAAAAGCaLRchoZWFkAAAA9AAAADYAAAA2OXH68mhoZWEAAAEsAAAAHAAAACQO2grzaG10eAAAAYQAAAAIAAAACA2sAABsb2NhAAABuAAAAAYAAAAGAAwAAG1heHAAAAFIAAAAFgAAACAABAAGbmFtZQAAAdgAAAAtAAAAPACZXMhwb3N0AAACCAAAAAwAAAAgAAMAAAABAAAAAQAAKEK9f18PPPUAAwPoAAAAAOdR26sAAAAA51HbqwAAAAALuAK8AAAAAwACAAAAAAAAeJxjYGRgYFb4b8HAwL2DgQFMMjKgAiYASm4C5XicY2BkYGBgYmBhANEgFhoAAAESAAsAAHicY2Bmu8Y4gYGVgYWBMGBE5tgDAZCqAEJcQIGBAQDItQOHAAH0AAALuAAAeJxjYGBgYmBgYAZiESDJCKZZGBSANAsQgvgV//9DyP+dYD4DAFcaBtQAAAAAAAAAAAwAAAABAAAAAAu4ArwAAwAAMREhEQu4Arz9RHicY2BgYGEwY2BkAAFGMA1hM4F5zAyMLJxAmgkIIWwQiyUkiCGEIQgAFi8BvgAAAHicY2BmwAsAAH0ABA==';
 const SHEET = '.btn{display:inline-block;width:20px;height:20px;border-radius:50%;' +
   'background:url("../img/bg.png")}\n' +
   '@font-face{font-family:DictF;src:url(fonts/f.woff?#iefix) format("woff")}\n' +
-  // 用不到的字体不取回：字不在这一条里的 unicode-range 分片、没人提到的字体名。
+  // 用不到的字体不取回：字不在这一条里的 unicode-range 分片（脚本后来写进来才取）、没人提到的字体名。
   '@font-face{font-family:DictF;src:url(fonts/kanji.woff);unicode-range:U+4E00-4E0F, U+3???}\n' +
   '@font-face{font-family:DictF;src:url(fonts/x.woff);unicode-range:U+0070-007A}\n' +
   '@font-face{font-family:Nobody;src:url(fonts/nobody.woff)}\n' +
@@ -89,12 +91,12 @@ const SHEET = '.btn{display:inline-block;width:20px;height:20px;border-radius:50
   ".big{font-family:DictF;background-image:url('big.png')}\n";
 const MEDIA_FIXTURE = {
   'image://?dictionary=D&path=css%2Ffonts%2Fused.woff': { mime: 'font/woff', data: FONT_STUB },
-  // 取得到、但这条用不上的字体：不许内联。
+  // 取得到、但这条用不上的字体：不许取回。
   'image://?dictionary=D&path=css%2Ffonts%2Felsewhere.woff': { mime: 'font/woff', data: FONT_STUB },
   'image://?dictionary=D&path=img%2Fa.png': { mime: 'image/png', data: PNG_RED },
   'image://?dictionary=D&path=img%2Fbg.png': { mime: 'image/png', data: PNG_BLUE },
   'image://?dictionary=D&path=css%2Ffonts%2Ff.woff': { mime: 'font/woff', data: FONT_STUB },
-  'image://?dictionary=D&path=css%2Ffonts%2Fx.woff': { mime: 'font/woff', data: `${FONT_STUB}AAAA` },
+  'image://?dictionary=D&path=css%2Ffonts%2Fx.woff': { mime: 'font/woff', data: FONT_X },
   'image://?dictionary=D&path=css%2Fbig.png': { tooLarge: true, size: 9 * 1024 * 1024 },
   'dictmedia://css%2Fs.css?dictionary=D': { mime: 'text/css', data: Buffer.from(SHEET).toString('base64') },
 };
@@ -194,6 +196,7 @@ function renderExpr(content, { until, observeMs } = {}) {
         height: f.style.height, srcdoc: f.getAttribute('srcdoc') || '' })),
       documentCsp: (document.querySelector('meta[data-fushi-popup-csp]') || {}).content || null,
       calls: window.__calls.map((c) => c.name),
+      assetUrls: window.__calls.filter((c) => c.name === 'getDictAsset').map((c) => c.args[0].url || ''),
       lookups: window.__calls.filter((c) => c.name === 'onLinkClick').map((c) => c.args[0]),
       storageCalls: window.__calls.filter((c) => c.name === 'dictStorage').map((c) => c.args[0]),
       reports: window.__calls.filter((c) => c.name === 'reportJsError')
@@ -919,13 +922,18 @@ try {
   //     沙箱里样式真的生效、图真的画出来（这个 Chrome 不认 image://，不内联就是裂图、没样式）。
   {
     const content = '<link rel="stylesheet" href="css/s.css"><img id="a" src="img/a.png">' +
-      '<span class="btn" id="b">\u2315</span><span class="big">x</span>' +
+      '<span class="btn" id="b">\u2315</span><span class="big" id="x">x</span>' +
       '<script>(function () {' +
       'var img = document.getElementById("a");' +
       'function done() { var cs = getComputedStyle(document.getElementById("b"));' +
       'parent.postMessage({ __fushiDictSandbox: 1, type: "error", message: "media:" + img.naturalWidth + ":" +' +
       ' cs.borderTopLeftRadius + ":" + (cs.backgroundImage.indexOf("data:image/png") >= 0 ? "bg" : cs.backgroundImage) }, "*");' +
-      `parent.postMessage({ __fushiDictSandbox: 1, type: "error", message: "${SANDBOX_DONE}" }, "*"); }` +
+      'var x = document.getElementById("x"), em = parseFloat(getComputedStyle(x).fontSize), tries = 0;' +
+      '(function wait() { var wide = Math.round(x.getBoundingClientRect().width / em);' +
+      ' if (wide !== 3 && tries++ < 150) { setTimeout(wait, 20); return; }' +
+      ' parent.postMessage({ __fushiDictSandbox: 1, type: "error", message: "font:" + wide }, "*");' +
+      ' x.append("\u4e00"); setTimeout(function () {' +
+      ` parent.postMessage({ __fushiDictSandbox: 1, type: "error", message: "${SANDBOX_DONE}" }, "*"); }, 400); })(); }` +
       'if (img.complete) done(); else { img.onload = done; img.onerror = done; }' +
       '})();</script>';
     const r = await driver.evalOnPage(page(LOCKED), renderExpr(content, { until: sandboxDone }));
@@ -937,20 +945,24 @@ try {
     const custom = [...srcdoc.matchAll(/image:\/\/[^"')\s]*/gi)].map((m) => m[0])
       .filter((u) => u !== 'image://dict/' && u !== `image://dict/${encodeURIComponent('D')}/`);
     assert.deepEqual(custom, [
+      'image://?dictionary=D&path=css%2Ffonts%2Ff.woff',
       'image://?dictionary=D&path=css%2Ffonts%2Fkanji.woff',
+      'image://?dictionary=D&path=css%2Ffonts%2Fx.woff',
       'image://?dictionary=D&path=css%2Ffonts%2Fnobody.woff',
       'image://?dictionary=D&path=css%2Ffonts%2Felsewhere.woff',
       'image://?dictionary=D&path=css%2Fbig.png',
-    ], `only unused fonts and the over-limit file keep a (resolved) image:// URL (${custom})`);
-    assert.ok(srcdoc.includes(`data:font/woff;base64,${FONT_STUB}AAAA`),
-      'a unicode-range slice covering a character of the entry is inlined');
+    ], `only fonts and the over-limit file keep a (resolved) image:// URL (${custom})`);
+    // 字体不随 srcdoc 走，浏览器排版真要用哪一片才取哪一片；脚本后来写进来的字也算。
+    const fonts = r.assetUrls.filter((u) => u.endsWith('.woff')).map((u) => u.slice(u.lastIndexOf('%2F') + 3));
+    assert.deepEqual([...fonts].sort(), ['f.woff', 'kanji.woff', 'x.woff'],
+      `only the slices layout reaches for are fetched, once each (${fonts})`);
+    assert.ok(fonts.indexOf('kanji.woff') === 2, `the kanji slice waits for its character (${fonts})`);
+    assert.ok(r.reports.some((m) => m.includes('font:3')), `the fetched font really renders (${r.reports})`);
     assert.ok(!/<link\b/i.test(srcdoc), 'stylesheet <link> replaced by an inline <style>');
     assert.ok(srcdoc.includes(`src="data:image/png;base64,${PNG_RED}"`), 'img inlined as a data: URL');
     assert.ok(srcdoc.includes(`url(&quot;data:image/png;base64,${PNG_BLUE}&quot;)`) ||
       srcdoc.includes(`url("data:image/png;base64,${PNG_BLUE}")`),
       'stylesheet ../img/bg.png resolved against css/ and inlined');
-    assert.ok(srcdoc.includes(`data:font/woff;base64,${FONT_STUB}`),
-      'stylesheet font resolved against css/ (query and fragment dropped) and inlined');
     assert.equal(r.frames[0].sandbox, 'allow-scripts', 'sandbox stays without allow-same-origin');
     assert.ok(!/https?:/i.test(r.frames[0].csp), 'sandbox CSP stays without network sources');
     const probe = r.reports.find((m) => m.includes('media:'));
@@ -1079,7 +1091,7 @@ try {
   //     image://）。父侧要把三处都内联成 data:，沙箱里的脚本一开始就读到 data: 背景。
   {
     const content = '<style>.s{width:20px;height:20px;background:url(img/a.png)}</style>' +
-      '<div class="s" id="s"></div>' +
+      '<div class="s" id="s">s</div>' +
       '<div id="p" style="width:20px;height:20px;background-image:url(\'img/bg.png\')"></div>' +
       '<div class="d" id="d"></div>' +
       '<script>(function () {' +
@@ -1098,8 +1110,10 @@ try {
     const srcdoc = r.frames[0].srcdoc;
     const custom = [...srcdoc.matchAll(/image:\/\/[^"')\s]*/gi)].map((m) => m[0])
       .filter((u) => u !== 'image://dict/' && u !== `image://dict/${encodeURIComponent('D')}/`);
-    assert.deepEqual(custom, ['image://?dictionary=D&path=css%2Ffonts%2Felsewhere.woff'],
-      `only the font no element uses keeps an image:// reference (${custom})`);
+    assert.deepEqual(custom.map((u) => u.slice(u.lastIndexOf('%2F') + 3)), ['used.woff', 'elsewhere.woff'],
+      `only fonts keep an image:// reference (${custom})`);
+    assert.deepEqual(r.assetUrls.filter((u) => u.endsWith('.woff')), ['image://?dictionary=D&path=css%2Ffonts%2Fused.woff'],
+      'only the font an element uses is fetched');
     const probe = r.reports.find((m) => m.includes('css:'));
     assert.ok(probe && probe.includes('css:data|data|data'),
       `<style>, style attribute and dictionary styles.css url() are data: at startup (${r.reports})`);

@@ -5103,6 +5103,99 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     delete assetWaiters[data.id];
     waiter(typeof data.text === 'string' ? data.text : null);
   });
+  // 词典字体按需取（@font-face 的地址由父页面换成词典媒体的绝对 URL，不随 srcdoc 带来）。把这些声明
+  // 换成同样描述符、但必然加载失败的 FontFace：浏览器排版时要用哪一片就会去加载哪一片，失败即
+  // 说明用得上，这时才向父页面要字节。脚本后来加的字同样走这条路。同一个文件只取一次；一批都
+  // 到齐了再换上，只重排一次。
+  var fontFiles = {};
+  var fontReady = [];
+  var pendingFonts = 0;
+  var fontSeq = 0;
+  var fontWaiters = {};
+  function settleFonts() {
+    if (pendingFonts > 0) return;
+    var ready = fontReady;
+    fontReady = [];
+    ready.forEach(function (item) {
+      try {
+        document.fonts.add(new FontFace(item.family, item.bytes, item.descriptors));
+        document.fonts.delete(item.face);
+      } catch (e) {}
+    });
+  }
+  function fontFile(url) {
+    if (!fontFiles[url]) {
+      fontFiles[url] = new Promise(function (resolve) {
+        fontSeq += 1;
+        fontWaiters[fontSeq] = resolve;
+        post({ type: 'font', id: fontSeq, url: url });
+      });
+    }
+    return fontFiles[url];
+  }
+  function fontWanted(face, family, descriptors, url) {
+    pendingFonts += 1;
+    fontFile(url).then(function (bytes) {
+      pendingFonts -= 1;
+      if (bytes) fontReady.push({ face: face, family: family, descriptors: descriptors, bytes: bytes });
+      settleFonts();
+    });
+  }
+  window.addEventListener('message', function (event) {
+    var data = event.data;
+    if (event.source !== parent || !data || data.__fushiDictHost !== 1 || data.type !== 'font') return;
+    var waiter = fontWaiters[data.id];
+    if (!waiter) return;
+    delete fontWaiters[data.id];
+    var bytes = null;
+    try {
+      if (typeof data.data === 'string') {
+        var binary = atob(data.data);
+        bytes = new Uint8Array(binary.length);
+        for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      }
+    } catch (e) { bytes = null; }
+    waiter(bytes);
+  });
+  function claimFonts(sheet) {
+    var rules = null;
+    try { rules = sheet.cssRules; } catch (e) { return; }
+    if (!rules) return;
+    var claimed = [];
+    for (var i = 0; i < rules.length; i++) {
+      var rule = rules[i];
+      if (rule.type !== 5) {
+        var media = rule.media && rule.media.mediaText;
+        if (rule.cssRules && rule.type !== 1 && (!media || matchMedia(media).matches)) claimFonts(rule);
+        continue;
+      }
+      var style = rule.style;
+      var src = style.getPropertyValue('src');
+      var own = new RegExp('url\\\\(\\\\s*["\\x27]?(image:[^"\\x27)]*)["\\x27]?\\\\s*\\\\)', 'i').exec(src);
+      if (!own) continue;
+      var descriptors = {};
+      [['style', 'font-style'], ['weight', 'font-weight'], ['stretch', 'font-stretch'],
+        ['unicodeRange', 'unicode-range'], ['featureSettings', 'font-feature-settings'],
+        ['display', 'font-display']].forEach(function (pair) {
+        var value = style.getPropertyValue(pair[1]);
+        if (value) descriptors[pair[0]] = value;
+      });
+      var family = style.getPropertyValue('font-family').trim().replace(new RegExp('^(["\\x27])(.*)\\\\1$'), '$2');
+      try {
+        var face = new FontFace(family, src.replace(own[0], 'url("data:font/woff,")'), descriptors);
+        face.loaded.then(null, fontWanted.bind(null, face, family, descriptors, own[1]));
+        document.fonts.add(face);
+        claimed.push(i);
+      } catch (e) {}
+    }
+    for (var j = claimed.length - 1; j >= 0; j--) sheet.deleteRule(claimed[j]);
+  }
+  function claimAllFonts() {
+    if (typeof FontFace !== 'function' || !document.fonts) return;
+    for (var i = 0; i < document.styleSheets.length; i++) claimFonts(document.styleSheets[i]);
+  }
+  claimAllFonts();
+  document.addEventListener('DOMContentLoaded', claimAllFonts);
   function fire(target, type) {
     try { target.dispatchEvent(new Event(type)); } catch (e) {}
   }
@@ -6076,6 +6169,10 @@ function __dictSandboxHandleMessage(frame, data, ports) {
         void __dictSandboxServeAsset(frame, data, dictName);
         return;
     }
+    if (data.type === 'font') {
+        void __dictSandboxServeFont(frame, data, dictName);
+        return;
+    }
     if (data.type === 'swipe') {
         // 不查用户激活：成了滑动 / 滚动手势的触摸在 Chromium 里不授予激活（Android 真机
         // 实测，沙箱里的左右滑因此全被丢掉）。改由 __fushiArticleFrameMessage 节流——最坏
@@ -6187,6 +6284,33 @@ async function __dictSandboxServeAsset(frame, data, dictName) {
     } finally {
         const target = frame.isConnected ? frame.contentWindow : null;
         if (target) target.postMessage({ __fushiDictHost: 1, type: 'asset', id, text }, '*');
+    }
+}
+
+// 沙箱排版时真正用到的词典字体（见 DICT_SANDBOX_HELPER_JS 的 claimFonts）：只回这个 frame 所属
+// 词典里的字体文件，一个 frame 要的总量封顶。与 asset 一样，id 合法就必回一条。
+const __dictSandboxFontMaxBytes = 16 * 1024 * 1024;
+const __dictSandboxFontBytes = new WeakMap();
+
+async function __dictSandboxServeFont(frame, data, dictName) {
+    const id = Number(data.id);
+    if (!Number.isSafeInteger(id) || id <= 0) return;
+    let bytes = null;
+    try {
+        const url = `${data.url || ''}`.slice(0, 2048);
+        const prefix = `image://?dictionary=${encodeURIComponent(dictName)}&path=`;
+        const own = url.startsWith(prefix) && !url.slice(prefix.length).includes('&');
+        const result = own && typeof fetchDictMediaInline === 'function' ? await fetchDictMediaInline(url) : null;
+        const used = __dictSandboxFontBytes.get(frame) || 0;
+        const font = result && !result.tooLarge &&
+            (/^(?:font|application)\//i.test(result.mime) || /\.(?:woff2?|otf|ttf|ttc)$/i.test(url));
+        if (font && used + result.size <= __dictSandboxFontMaxBytes) {
+            __dictSandboxFontBytes.set(frame, used + result.size);
+            bytes = result.data;
+        }
+    } finally {
+        const target = frame.isConnected ? frame.contentWindow : null;
+        if (target) target.postMessage({ __fushiDictHost: 1, type: 'font', id, data: bytes }, '*');
     }
 }
 
@@ -6607,9 +6731,8 @@ function mountDictScriptSandbox(wrapper, html, dictName) {
         // 词典 styles.css 与正文里的 <style> / style 属性中的 url() 同理（沙箱 <base> 是词典资源根，
         // 相对引用就是启动期请求）。一份预算，按文档序：head 里的 styles.css 先记账。
         const budget = fushiDictInlineBudget();
-        const dictStyles = __dictSandboxDictCss(dictName);
-        const dictCss = await fushiDictSandboxInlineCss(dictStyles, dictName, budget, body);
-        body = await fushiDictSandboxInlineMedia(body, dictName, budget, dictStyles);
+        const dictCss = await fushiDictSandboxInlineCss(__dictSandboxDictCss(dictName), dictName, budget);
+        body = await fushiDictSandboxInlineMedia(body, dictName, budget);
         const storage = await __dictStorageLoad(dictName);
         if (!wrapper.isConnected) return;
         const frame = document.createElement('iframe');
