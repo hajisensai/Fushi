@@ -16,6 +16,43 @@ import 'package:fushi/src/media/video/player_decoded_subtitle_cues.dart';
 
 export 'package:fushi_engine/media/video/subtitle_text_override_keys.dart';
 
+/// 一层手改字幕的存储键（视频 + 字幕源）。
+typedef SubtitleOverrideKeys = ({String videoKey, String sourceKey});
+
+/// 装进播放器的一份主字幕：这份里的每一句都属于同一层覆盖（同一对
+/// [SubtitleOverrideKeys]）。句子从播放器换下去之后归属仍在（[of]），所以迟到的改动——换源
+/// 前没提交的文字、排着队的打点——照样写回它原来的字幕源名下。
+///
+/// 播放器只管「哪些句子是一份」（换源开一份新的，补全 / 回流的句子加进当前这份）；键由
+/// 页面在写字幕源指针时 [bind]：指针常在 cue 换上之后才写，所以同一程里后写的算数。
+class SubtitleCueLayer {
+  static final Expando<SubtitleCueLayer> _layerOf = Expando<SubtitleCueLayer>(
+    'subtitle-cue-layer',
+  );
+
+  /// [cue]（改后副本或原 cue）所属的那一份；没装进过播放器为 null。
+  static SubtitleCueLayer? of(AudioCue cue) => _layerOf[cue.uneditedCue ?? cue];
+
+  /// 这一份的存储键；还没绑过为 null。
+  SubtitleOverrideKeys? get keys => _keys;
+  SubtitleOverrideKeys? _keys;
+  Object? _session;
+
+  /// 绑上存储键。[session] 是播放器的哪一程（换集 / 重载算新的一程）：换集时新一集的指针
+  /// 先写、旧字幕还没换下去，不能把旧字幕改挂到新一集名下。
+  void bind(SubtitleOverrideKeys keys, {required Object session}) {
+    if (_session != null && !identical(_session, session)) return;
+    _session = session;
+    _keys = keys;
+  }
+
+  void adopt(Iterable<AudioCue> cues) {
+    for (final AudioCue cue in cues) {
+      _layerOf[cue.uneditedCue ?? cue] = this;
+    }
+  }
+}
+
 /// 一句字幕的手改：改后文本、改后起点、改后终点，各自可缺（null = 这一样没改）。
 class SubtitleCueOverride {
   const SubtitleCueOverride({this.text, this.startMs, this.endMs});

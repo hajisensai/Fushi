@@ -267,7 +267,8 @@ class VideoSubtitleStudioActions {
   /// 「这一句就在现在说」：整条平移，让这一句的起点落在播放头。null = 不列。
   final Future<void> Function(AudioCue cue)? alignToCue;
 
-  /// 改这一句的文字 / 起点 / 终点（字幕时间），没给的保持不变；播放立即生效并记住。
+  /// 改这一句的文字 / 起点 / 终点（字幕时间），没给的保持不变；播放立即生效并记住。[cue]
+  /// 可能已经不在播放器里（打字期间换了字幕）：实现按句子认归属，写回它原来的字幕。
   /// null = 这条轨不能就地改，「逐句改」没有时间轴与文字框。
   final Future<void> Function(
     AudioCue cue, {
@@ -575,6 +576,9 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
   final FocusNode _textFocus = FocusNode(
     debugLabel: 'video-subtitle-studio-text',
   );
+
+  final GlobalKey<_CueTextFieldState> _textField =
+      GlobalKey<_CueTextFieldState>();
 
   /// 时间轴缩放按钮：加一放大一档、减一缩小一档。
   final ValueNotifier<int> _stripZoom = ValueNotifier<int>(0);
@@ -1332,6 +1336,7 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
         children: <Widget>[
           _lineTime(context, focus, cue),
           _CueTextField(
+            key: _textField,
             cue: cue,
             focusNode: _textFocus,
             onEditing: () {
@@ -1382,7 +1387,10 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
                     'restore',
                     FushiIcons.undo,
                     t.video_subtitle_studio_line_restore,
-                    () => unawaited(_run('restore', () => restore(cue))),
+                    () {
+                      _textField.currentState?.showSource();
+                      unawaited(_run('restore', () => restore(cue)));
+                    },
                   ),
                 if (zoomable) ...<Widget>[
                   button(
@@ -2321,6 +2329,7 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
 /// 并回到打轴按键；失焦、换句、关页面时也保存。清空不算改动（删句子不在这里做）。
 class _CueTextField extends StatefulWidget {
   const _CueTextField({
+    super.key,
     required this.cue,
     required this.focusNode,
     required this.onEditing,
@@ -2379,6 +2388,10 @@ class _CueTextFieldState extends State<_CueTextField> {
     _text.dispose();
     super.dispose();
   }
+
+  /// 要还原这一句：框里换回字幕源的原文，没提交的输入作废——晚到的失焦保存不能把它又
+  /// 写回来。
+  void showSource() => _text.text = _saved = widget.cue.sourceText;
 
   void _onFocus() {
     if (widget.focusNode.hasFocus) {

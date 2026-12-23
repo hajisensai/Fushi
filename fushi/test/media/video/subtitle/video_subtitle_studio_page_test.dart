@@ -896,6 +896,62 @@ void main() {
       expect(find.byType(VideoSubtitleStudioPage), findsOneWidget);
     });
 
+    testWidgets('unsaved text goes with its own line when the subtitle is '
+        'swapped or the page closes', (WidgetTester tester) async {
+      List<AudioCue> shown = _primary;
+      final ValueNotifier<int> pos = ValueNotifier<int>(6500);
+      final List<String> calls = await pump(
+        tester,
+        language: SubtitleContentLanguage.japanese,
+        task: VideoSubtitleStudioTask.text,
+        position: pos,
+        primaryNow: () => shown,
+      );
+      await tester.enterText(byKey('video-subtitle-studio-line-text'), '打到一半');
+      expect(calls.where((String c) => c.startsWith('edit')), isEmpty);
+      // 生成完成，播放器自动换上新字幕（同样有一句从 6000 开始）。
+      shown = <AudioCue>[
+        for (int i = 0; i < 8; i++)
+          _cue(i * 2000, i * 2000 + 1500, 'generated $i'),
+      ];
+      pos.value = 6600;
+      await tester.pumpAndSettle();
+      expect(calls.where((String c) => c.startsWith('edit')), <String>[
+        'edit 日本語3 text=打到一半',
+      ]);
+      // 新的一句里是新字幕自己的文字；没提交就关页面也不丢。
+      await tester.enterText(byKey('video-subtitle-studio-line-text'), '又一半');
+      Navigator.of(
+        tester.element(byKey('video-subtitle-studio-line-text')),
+      ).pop();
+      await tester.pumpAndSettle();
+      expect(
+        calls.where((String c) => c.startsWith('edit')).last,
+        'edit generated 3 text=又一半',
+      );
+    });
+
+    testWidgets('restore drops text that was never committed', (
+      WidgetTester tester,
+    ) async {
+      final AudioCue source = _cue(6000, 7500, '原文');
+      final AudioCue edited = _cue(5800, 7500, '原文')..uneditedCue = source;
+      final List<String> calls = await pump(
+        tester,
+        language: SubtitleContentLanguage.japanese,
+        task: VideoSubtitleStudioTask.text,
+        primary: <AudioCue>[edited],
+      );
+      await tester.enterText(byKey('video-subtitle-studio-line-text'), '打到一半');
+      await tester.tap(byKey('video-subtitle-studio-restore'));
+      await tester.pumpAndSettle();
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      expect(calls.where((String c) => !c.startsWith('jump')), <String>[
+        'restore 原文',
+      ]);
+    });
+
     testWidgets('dragging an edge of the line on the timeline retimes it', (
       WidgetTester tester,
     ) async {

@@ -1591,10 +1591,7 @@ class _VideoSubtitleGenerateSheetState extends State<VideoSubtitleGenerateSheet>
                           key: const ValueKey<String>(
                             'video-subtitle-ai-glossary-select',
                           ),
-                          icon: const FushiIcon(
-                            FushiIcons.checklist,
-                            size: 18,
-                          ),
+                          icon: const FushiIcon(FushiIcons.checklist, size: 18),
                           label: Text(t.video_subtitle_glossary_select),
                           onPressed: () => unawaited(_selectGlossary()),
                         ),

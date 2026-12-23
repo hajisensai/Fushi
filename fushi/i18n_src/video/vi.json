@@ -1695,6 +1695,7 @@
   "video_subtitle_studio_line_edited": "Edited",
   "video_subtitle_studio_line_end_next": "End here, go to next line",
   "video_subtitle_studio_line_restore": "Restore",
+  "video_subtitle_studio_line_restored": "Line restored",
   "video_subtitle_studio_line_start_here": "Start here",
   "video_subtitle_studio_needs_audio": "Không đọc được track âm thanh của video này trên thiết bị này",
   "video_subtitle_studio_needs_local_file": "Cần tệp video cục bộ",

@@ -1695,6 +1695,7 @@
   "video_subtitle_studio_line_edited": "Edited",
   "video_subtitle_studio_line_end_next": "End here, go to next line",
   "video_subtitle_studio_line_restore": "Restore",
+  "video_subtitle_studio_line_restored": "Line restored",
   "video_subtitle_studio_line_start_here": "Start here",
   "video_subtitle_studio_needs_audio": "이 기기에서 이 비디오의 오디오 트랙을 읽을 수 없습니다",
   "video_subtitle_studio_needs_local_file": "로컬 비디오 파일이 필요합니다",

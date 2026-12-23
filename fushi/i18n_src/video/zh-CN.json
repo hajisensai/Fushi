@@ -1695,6 +1695,7 @@
   "video_subtitle_studio_line_edited": "已修改",
   "video_subtitle_studio_line_end_next": "终点设到这里，到下一句",
   "video_subtitle_studio_line_restore": "还原",
+  "video_subtitle_studio_line_restored": "已还原这一句",
   "video_subtitle_studio_line_start_here": "起点设到这里",
   "video_subtitle_studio_needs_audio": "这个视频在本机拿不到音轨",
   "video_subtitle_studio_needs_local_file": "需要本机视频文件",

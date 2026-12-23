@@ -1695,6 +1695,7 @@
   "video_subtitle_studio_line_edited": "Edited",
   "video_subtitle_studio_line_end_next": "End here, go to next line",
   "video_subtitle_studio_line_restore": "Restore",
+  "video_subtitle_studio_line_restored": "已還原這一句",
   "video_subtitle_studio_line_start_here": "Start here",
   "video_subtitle_studio_needs_audio": "這個影片在本機拿不到音軌",
   "video_subtitle_studio_needs_local_file": "需要本機影片檔案",

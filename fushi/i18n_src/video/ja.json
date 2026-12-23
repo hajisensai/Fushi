@@ -1695,6 +1695,7 @@
   "video_subtitle_studio_line_edited": "編集済み",
   "video_subtitle_studio_line_end_next": "ここを終了にして次の行へ",
   "video_subtitle_studio_line_restore": "元に戻す",
+  "video_subtitle_studio_line_restored": "この行を元に戻しました",
   "video_subtitle_studio_line_start_here": "ここを開始に",
   "video_subtitle_studio_needs_audio": "この動画の音声トラックはこのデバイスで読み取れません",
   "video_subtitle_studio_needs_local_file": "ローカルの動画ファイルが必要です",

@@ -3872,19 +3872,13 @@ extension _VideoSubtitle on _VideoFushiPageState {
         ),
         alignToCue: (AudioCue cue) =>
             guarded(() => _alignSubtitleCueToPlayhead(cue)),
-        editCue: (AudioCue cue, {String? text, int? startMs, int? endMs}) =>
-            guarded(
-              () => _editStudioCue(
-                cue,
-                text: text,
-                startMs: startMs,
-                endMs: endMs,
-              ),
-            ),
+        // 不看 [live]：改动认的是句子自己的字幕源，换了集 / 换了控制器也要写回去。成功不
+        // 弹提示——结果就在眼前。
+        editCue: _cueEditor.edit,
         loadWaveform: _canResolveSubtitleAlignAudio
             ? _loadSubtitleWaveformSegment
             : null,
-        restoreCue: (AudioCue cue) => guarded(() => _restoreCue(cue)),
+        restoreCue: _restoreCue,
         exportCopy: (BuildContext context) =>
             guarded(() => _exportStudioSubtitle(context, controller)),
         generate: canGenerate

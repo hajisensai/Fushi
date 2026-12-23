@@ -1695,6 +1695,7 @@
   "video_subtitle_studio_line_edited": "Edited",
   "video_subtitle_studio_line_end_next": "End here, go to next line",
   "video_subtitle_studio_line_restore": "Restore",
+  "video_subtitle_studio_line_restored": "Line restored",
   "video_subtitle_studio_line_start_here": "Start here",
   "video_subtitle_studio_needs_audio": "Die Audiospur dieses Videos kann auf diesem Gerät nicht gelesen werden",
   "video_subtitle_studio_needs_local_file": "Benötigt eine lokale Videodatei",
