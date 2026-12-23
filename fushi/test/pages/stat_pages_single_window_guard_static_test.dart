@@ -55,11 +55,13 @@ void main() {
     final String src = File(
       'lib/src/pages/implementations/home_dashboard_page.dart',
     ).readAsStringSync();
-    // 目标卡（画在 part 文件里）的今日键从字段窗口取，不现算 StatWindow.now。
+    // 今日合计（_todayTotals，目标卡在 part 文件里取用）的今日键从字段窗口取，
+    // 不现算 StatWindow.now。
     final String cells = File(
       'lib/src/pages/implementations/home_dashboard_widget_cells.part.dart',
     ).readAsStringSync();
-    expect(cells, contains('final String todayKey = _statWindow.todayKey;'));
+    expect(src, contains('final String todayKey = _statWindow.todayKey;'));
+    expect(cells, contains('= _todayTotals;'));
     expect(cells, isNot(contains('StatWindow.now(')));
     // 午夜 Timer 经 StateResourceScope 的槽位登记（BUG-5604）：重排即取消上一个。
     expect(
