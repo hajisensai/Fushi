@@ -130,7 +130,12 @@ class _MusicReadCounter extends QueryInterceptor {
     QueryExecutor executor,
     BatchedStatements statements,
   ) {
-    batches++;
+    // 扫描收尾还会写一条偏好（解析修订号），那也是一次批提交，不算曲库的。
+    if (statements.statements.any(
+      (String s) => s.contains('"music_') || s.contains('"source_entries"'),
+    )) {
+      batches++;
+    }
     return executor.runBatched(statements);
   }
 
