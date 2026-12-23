@@ -1,5 +1,7 @@
 import 'package:flutter/widgets.dart';
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
+
 /// [listenable] 通知时重取 [select]，**值变了**才重建 [builder] 的子树。
 ///
 /// 高频通知源（正文滚动时的字数进度）里只有很少几次会改变某块 chrome 的内容（同一
@@ -21,27 +23,21 @@ class ListenableSelector<T> extends StatefulWidget {
   State<ListenableSelector<T>> createState() => _ListenableSelectorState<T>();
 }
 
-class _ListenableSelectorState<T> extends State<ListenableSelector<T>> {
+class _ListenableSelectorState<T> extends State<ListenableSelector<T>>
+    with StateResourceScope<ListenableSelector<T>> {
   late T _built;
 
   @override
   void initState() {
     super.initState();
-    widget.listenable.addListener(_onChanged);
+    listenTo(widget.listenable, _onChanged, slot: #listenable);
   }
 
   @override
   void didUpdateWidget(ListenableSelector<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (identical(oldWidget.listenable, widget.listenable)) return;
-    oldWidget.listenable.removeListener(_onChanged);
-    widget.listenable.addListener(_onChanged);
-  }
-
-  @override
-  void dispose() {
-    widget.listenable.removeListener(_onChanged);
-    super.dispose();
+    listenTo(widget.listenable, _onChanged, slot: #listenable);
   }
 
   void _onChanged() {

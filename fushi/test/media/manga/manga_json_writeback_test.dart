@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/src/media/manga/**
 /// manga.json 写侧：字号估算 + 并发写串行化 + 原子落盘 + 锁覆盖守卫。
 library;
 
