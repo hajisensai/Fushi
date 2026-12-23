@@ -16,8 +16,6 @@ import 'package:fushi/src/media/sources/manga_fushi_source.dart';
 import 'package:fushi/src/media/sources/reader_media_source.dart';
 import 'package:fushi/src/media/sources/reader_pdf_source.dart';
 import 'package:fushi_engine/media/media_pref_keys.dart';
-import 'package:fushi_engine/media/override_title_key.dart'
-    show kOverrideTitleKeyMarker;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/prefs_core_access.dart' show appPrefsCore;
@@ -107,10 +105,7 @@ final fushiBooksProvider = FutureProvider.family<List<MediaItem>, Language>((
       db.epubBooks: db.getEpubBookShelfStamp,
       db.mangaChapterStates: db.getMangaChapterReadKeys,
     },
-    idleTables: <ResultSetImplementation<dynamic, dynamic>>[
-      db.readerPositions,
-      db.mangaChapterStates,
-    ],
+    idleUpdates: db.watchBookPositionsChanged(),
     signals: <StaleSignal>[_displayTitleEdits(db)],
     load: () => ReaderFushiSource.instance.getBooksFromDb(appModel: appModel),
   );
@@ -183,10 +178,7 @@ final bookLastReadAtProvider = FutureProvider<Map<String, int>>((ref) {
     tables: <ResultSetImplementation<dynamic, dynamic>, DbStamp?>{
       db.mangaChapterStates: db.getMangaChapterReadKeys,
     },
-    idleTables: <ResultSetImplementation<dynamic, dynamic>>[
-      db.readerPositions,
-      db.mangaChapterStates,
-    ],
+    idleUpdates: db.watchBookPositionsChanged(),
     load: db.getBookLastReadAt,
   );
 });

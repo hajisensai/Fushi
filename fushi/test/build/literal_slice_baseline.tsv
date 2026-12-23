@@ -828,7 +828,6 @@ test/tools/gal_hook_overlay_buttons_guard_test.dart	2
 test/tools/gal_overlay_passthrough_dual_window_guard_test.dart	4
 test/tools/git_entry_env_test.dart	1
 test/tools/heavy_i18n_test.dart	1
-test/tools/import_load_fat_read_guard_test.dart	3
 test/tools/load_paths_perf_guard_test.dart	4
 test/tools/macos_trafficlight_inset_guard_test.dart	1
 test/tools/onnxruntime_apple_gate_guard_test.dart	1
