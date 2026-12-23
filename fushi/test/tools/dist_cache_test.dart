@@ -398,6 +398,131 @@ void main() {
     );
   });
 
+  // BUG-6402.
+  group('sweep', () {
+    String hash(int i) => i.toRadixString(16).padLeft(32, '0');
+    String key(int i) => i.toRadixString(16).padLeft(40, '0');
+    late String homeDir;
+    late String clones;
+
+    setUp(() {
+      homeDir = home.path.replaceAll(r'\', '/');
+      clones = '$homeDir/clones';
+    });
+
+    /// A file at [path], it and the directories above it up to [entry] last
+    /// written [days] ago.
+    void aged(String path, String entry, int days) {
+      File(path)
+        ..createSync(recursive: true)
+        ..writeAsStringSync('x');
+      ok(
+        Process.runSync(bash, <String>[
+          '-c',
+          r'find "$1" -exec touch -d "@$(( $(date +%s) - $2 * 86400 ))" {} + 2>/dev/null ||'
+              r' find "$1" -exec touch -t "$(date -v-"$2"d +%Y%m%d%H%M)" {} +',
+          'aged',
+          entry,
+          '$days',
+        ]),
+      );
+    }
+
+    void sweep() => ok(
+      Process.runSync(
+        bash,
+        <String>[script, 'sweep', checkout],
+        environment: <String, String>{
+          'HOME': homeDir,
+          'DIST_CHROME_CLONES': clones,
+        },
+      ),
+    );
+
+    test('goes: what nothing used for two days; stays: the most recently '
+        'used entry of each cache, and what was used since', () {
+      final String fb = '$checkout/fushi/.dart_tool/flutter_build';
+      final String tc = '$checkout/fushi/build/test_cache/build';
+      final String native = '$checkout/$state/native';
+      for (final (int i, int days) in <(int, int)>[(1, 9), (2, 3), (3, 1)]) {
+        aged('$fb/${hash(i)}/app.dill', '$fb/${hash(i)}', days);
+        aged(
+          '$native/crate_a/${key(i)}/lib',
+          '$native/crate_a/${key(i)}',
+          days,
+        );
+        final String k = '$tc/${hash(i)}.cache.dill.track.dill';
+        aged(k, k, days);
+      }
+      // A cache nothing used for long keeps its newest entry.
+      for (final (int i, int days) in <(int, int)>[(1, 30), (2, 20)]) {
+        aged(
+          '$native/crate_b/${key(i)}/lib',
+          '$native/crate_b/${key(i)}',
+          days,
+        );
+        aged(
+          '$checkout/$state/pub-warm/${key(i)}',
+          '$checkout/$state/pub-warm/${key(i)}',
+          days,
+        );
+      }
+      aged('$checkout/native/old/target/x', '$checkout/native/old/target', 5);
+      aged('$checkout/native/new/target/a', '$checkout/native/new/target', 5);
+      File('$checkout/native/new/target/b').writeAsStringSync('x');
+      aged('$checkout/native/old/src/lib.rs', '$checkout/native/old/src', 90);
+      aged('$clones/code_sign_clone.old/x', '$clones/code_sign_clone.old', 3);
+      aged('$clones/code_sign_clone.new/x', '$clones/code_sign_clone.new', 1);
+      aged('$clones/other/x', '$clones/other', 30);
+
+      sweep();
+      List<String> names(String dir) => <String>[
+        for (final FileSystemEntity e in Directory(dir).listSync())
+          e.path.replaceAll(r'\', '/').split('/').last,
+      ]..sort();
+      expect(names(fb), <String>[hash(3)]);
+      expect(names(tc), <String>['${hash(3)}.cache.dill.track.dill']);
+      expect(names('$native/crate_a'), <String>[key(3)]);
+      expect(names('$native/crate_b'), <String>[key(2)]);
+      expect(names('$checkout/$state/pub-warm'), <String>[key(2)]);
+      expect(names('$checkout/native/old'), <String>['src']);
+      expect(names('$checkout/native/new/target'), <String>['a', 'b']);
+      expect(names(clones), <String>['code_sign_clone.new', 'other']);
+      expect(
+        Directory('$homeDir/.fushi-dist-sweep.lock').existsSync(),
+        isFalse,
+      );
+    });
+
+    test('a checkout something works on is left alone', () {
+      final String old = '$checkout/native/old/target';
+      aged('$old/x', old, 5);
+      final File holder = File('$checkout/$state/holder');
+      // The sweep's own shell: a pid that is alive while it looks.
+      ok(
+        Process.runSync(
+          bash,
+          <String>[
+            '-c',
+            r'echo "$$ 0 run" > "$1"; bash "$2" sweep "$3"',
+            'live',
+            holder.path.replaceAll(r'\', '/'),
+            script,
+            checkout,
+          ],
+          environment: <String, String>{
+            'HOME': homeDir,
+            'DIST_CHROME_CLONES': clones,
+          },
+        ),
+      );
+      expect(Directory(old).existsSync(), isTrue);
+      holder.deleteSync();
+      sweep();
+      expect(Directory(old).existsSync(), isFalse);
+    });
+  });
+
   test('keys and names are checked before anything is touched', () {
     for (final List<String> args in <List<String>>[
       <String>['native', state, _crate, '../x', _plat, '', 'true'],

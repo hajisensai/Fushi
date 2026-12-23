@@ -112,29 +112,44 @@ void main() {
       if (e.path.contains('lock.aside')) e.path,
   ];
 
+  /// `exes` with a home of its own: it starts the cache sweep there, not in
+  /// the account the tests run under.
+  ProcessResult exes(List<String> specs) => Process.runSync(
+    bash,
+    <String>[_slot, 'exes', ...specs],
+    environment: slotEnv(<String, String>{
+      'HOME': home.path.replaceAll(r'\', '/'),
+    }),
+  );
+
   test('exes: a capability counts when one of its programs is on PATH; '
       'arguments are checked', () {
-    final ProcessResult r = Process.runSync(bash, <String>[
-      _slot,
-      'exes',
+    final ProcessResult r = exes(<String>[
       'shell=no-such-program-x,bash',
       'gone=no-such-program-y',
       'tool=git',
     ]);
     expect(r.exitCode, 0, reason: '${r.stderr}');
     expect('${r.stdout}'.trim(), 'exes=shell,tool');
-    final ProcessResult none = Process.runSync(bash, <String>[
-      _slot,
-      'exes',
-      'gone=no-such-program-y',
-    ]);
+    final ProcessResult none = exes(<String>['gone=no-such-program-y']);
     expect('${none.stdout}'.trim(), 'exes=');
-    final ProcessResult bad = Process.runSync(bash, <String>[
-      _slot,
-      'exes',
-      r'x=$(touch y)',
-    ]);
-    expect(bad.exitCode, 2);
+    expect(exes(<String>[r'x=$(touch y)']).exitCode, 2);
+  });
+
+  // 2026-12-24 (BUG-6402): the caches were only cleaned by a prepare, which a
+  // worker short of disk never gets.
+  test('exes starts the cache sweep, and does not wait for it', () async {
+    final File ran = File('${home.path}/swept');
+    File('$scripts/worker_cache.sh').writeAsStringSync(
+      'sleep 2; echo "\$*" > "${ran.path.replaceAll(r'\', '/')}"\n',
+    );
+    expect('${exes(<String>['tool=git']).stdout}'.trim(), 'exes=tool');
+    expect(ran.existsSync(), isFalse, reason: '探测不等清理');
+    for (int i = 0; i < 200 && !ran.existsSync(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(ran.readAsStringSync().trim(), 'sweep');
   });
 
   test('a free checkout is taken at once; no queue is kept', () {

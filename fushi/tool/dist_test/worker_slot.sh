@@ -33,7 +33,10 @@
 #       The run is over here: its ref and its lock (if it has it) go.
 #   exes <capability>=<program>,... ...
 #       Which host executables this machine has (the scheduler's probe;
-#       below, before any checkout is looked at).
+#       below, before any checkout is looked at). Starts the sweep of what
+#       this machine's caches no longer use (worker_cache.sh `sweep`) in the
+#       background: the probe is what also reaches a worker that is short of
+#       disk and so gets no work.
 #
 # State, all under <checkout>/.git/fushi-dist/:
 #   lock/handover    present: the owner consented to hand the lock over
@@ -115,6 +118,7 @@ headless_chrome() {
     [ -x "$c" ] || continue
     dir=$(mktemp -d 2>/dev/null) || return 1
     "$c" --headless=new --disable-gpu --no-sandbox \
+      --disable-features=MacAppCodeSignClone \
       --user-data-dir="$dir" --dump-dom about:blank \
       > "$dir/out" 2>/dev/null &
     pid=$!
@@ -132,6 +136,22 @@ headless_chrome() {
     [ "$ok" = 0 ] && return 0
   done
   return 1
+}
+
+# The installed worker_cache.sh: beside this file, or on a trusted machine
+# (this file on stdin) the scheduler's newest install there.
+start_sweep() {
+  local cache="$SCRIPTS/worker_cache.sh"
+  [ -f "$cache" ] ||
+    cache=$(ls -1t "$HOME"/.fushi-dist/scripts/*/worker_cache.sh 2>/dev/null | sed -n 1p)
+  [ -n "$cache" ] || return 0
+  # Every shell in between lets go of the probe's output first, or the ssh
+  # session waits for the sweep.
+  (
+    exec < /dev/null > /dev/null 2>&1
+    cd "$HOME" || exit 0
+    nohup bash "$cache" sweep &
+  )
 }
 
 #   exes <capability>=<program>[,<program>...] | <capability>=:chrome ...
@@ -160,6 +180,7 @@ if [ "${1:-}" = exes ]; then
     done
   done
   (IFS=,; echo "exes=${found[*]+"${found[*]}"}")
+  start_sweep
   exit 0
 fi
 

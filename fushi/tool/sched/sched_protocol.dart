@@ -490,7 +490,11 @@ const int kSchedProtocol = 1;
 /// 58: a unit run in a hosted shard's place may go to them too (hello
 /// purpose `dist_assist +cloud`), and what they can run leaves this machine
 /// alone. Wire unchanged.
-const int kSchedGeneration = 58;
+///
+/// 59: the `exes` probe starts the sweep of a worker's unused caches
+/// (worker_cache.sh, BUG-6402), and a probed Chrome leaves no copy of
+/// itself on macOS. Wire unchanged.
+const int kSchedGeneration = 59;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and
