@@ -341,6 +341,9 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
     final BookProgressSweepSnapshot snapshot = await sync.loadSweepSnapshot();
     final List<Future<RemoteBookProgressRead>> remotes;
     remotes = await sync.readRemoteForSweep(localBooks);
+    // 两端已一致、只差基线的书，循环结束后一次补齐。
+    final Map<EpubBookRow, RemoteBookProgress> agreed =
+        <EpubBookRow, RemoteBookProgress>{};
     for (int i = 0; i < localBooks.length; i++) {
       // 安全检查点：上一项已完整落地，这一项还没开始。
       _checkpoint();
@@ -354,8 +357,10 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
         lockGeneration: lockGenerations[localBooks[i].bookKey],
         listed: remotes[i],
         snapshot: snapshot,
+        agreed: agreed,
       );
     }
+    await sync.backfillBaselines(agreed);
   }
 
   /// [_syncBookProgressLive] 里的一本书。会话换了 host 时
@@ -375,6 +380,7 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
     required int? lockGeneration,
     required Future<RemoteBookProgressRead> listed,
     required BookProgressSweepSnapshot snapshot,
+    required Map<EpubBookRow, RemoteBookProgress> agreed,
   }) async {
     _emit(
       SyncPhase.readingData,
@@ -404,17 +410,29 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
         }
         // 两端已收敛的书在内存里判定后跳过（快照只用来跳过，从不用来写）；被单本同步
         // 动过的书不信快照。
-        if (!touched &&
-            sync.isSettled(
-              book,
-              local: InterconnectBookProgressSync.localProgressFromSnapshot(
+        if (!touched) {
+          final RemoteBookProgress local =
+              InterconnectBookProgressSync.localProgressFromSnapshot(
                 book,
                 snapshot,
-              ),
-              remote: remote,
-              snapshot: snapshot.registers,
-            )) {
-          return;
+              );
+          if (sync.isSettled(
+            book,
+            local: local,
+            remote: remote,
+            snapshot: snapshot.registers,
+          )) {
+            return;
+          }
+          if (sync.lacksOnlyBaseline(
+            book,
+            local: local,
+            remote: remote,
+            snapshot: snapshot.registers,
+          )) {
+            agreed[book] = remote;
+            return;
+          }
         }
         final RegisterSyncStep<RemoteBookProgress> step = await sync.syncOne(
           book,
@@ -627,9 +645,14 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
   /// 条目一律在锁里经 [InterconnectPlaybackPositionSync.remotePosition]（钉住本轮
   /// 绑定的 host）重读再判定（BUG-4434）；跳过是安全的，判定只用重读的值。会话中途
   /// 换了 host 时本阶段就此结束、报一条。
+  ///
+  /// 例外是「两端已一致、只差基线」的条目（首次配对时几乎全部都是）：它们攒到最后一次
+  /// 补齐，不逐条重读。这要写基线，所以清单必须出自本轮绑定的 host——[listedPin] 是取
+  /// 清单之前会话所连的 host，与绑定的不是同一次连接时整轮退回逐条重读。
   Future<void> _syncPositionsLive(
     SyncRunReport report, {
     required InterconnectPlaybackPositionSync sync,
+    required InterconnectHostPin listedPin,
     required String errorLabel,
     required Set<String> localKeys,
     required Set<String> hostKeys,
@@ -644,6 +667,9 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
     // 用来写）。基线落本轮绑定的 host 的作用域（BUG-4434）。
     final RegisterBaselineSnapshot baselines = await sync
         .loadBaselineSnapshot();
+    final Map<String, PlaybackPosition>? agreed = sync.pin == listedPin
+        ? <String, PlaybackPosition>{}
+        : null;
     final List<String> keys = <String>[
       for (final String key in localKeys)
         if (hostKeys.contains(key)) key, // host 无此条目：跳过。
@@ -667,8 +693,10 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
         titleOf: titleOf,
         localFromSnapshot: localFromSnapshot,
         baselines: baselines,
+        agreed: agreed,
       );
     }
+    if (agreed != null) await sync.backfillBaselines(agreed);
   }
 
   /// [_syncPositionsLive] 里的一条。会话换了 host 时
@@ -685,6 +713,7 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
     required String Function(String key) titleOf,
     required PlaybackPosition Function(String key) localFromSnapshot,
     required RegisterBaselineSnapshot baselines,
+    required Map<String, PlaybackPosition>? agreed,
   }) async {
     // 任务面板要能说出「在同步哪个视频 / 哪本有声书」（反馈 kM-Gb_Xnu-）。
     _emit(
@@ -696,12 +725,23 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
     );
     try {
       final PlaybackPosition listed = await readHost(key);
+      final PlaybackPosition local = localFromSnapshot(key);
       if (sync.isSettled(
         key,
-        local: localFromSnapshot(key),
+        local: local,
         remote: listed,
         snapshot: baselines,
       )) {
+        return;
+      }
+      if (agreed != null &&
+          sync.lacksOnlyBaseline(
+            key,
+            local: local,
+            remote: listed,
+            snapshot: baselines,
+          )) {
+        agreed[key] = listed;
         return;
       }
       final String lockKey = syncPlaybackPositionResource(sync.kind, key);

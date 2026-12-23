@@ -328,6 +328,12 @@ class RemoteAudiobookInfo {
   final int positionMs;
   final int positionUpdatedAtMs;
 
+  /// 清单里的断点可信（含「host 没有进度」），不必再逐本 `GET /position`。
+  ///
+  /// 没有进度时两个断点键都不下发，与旧 host 不带这两个键无从区分；但 [hasAudio] 是在
+  /// 断点内联之后才加的字段，下发了它的 host 必然也内联断点。
+  bool get inlinesPosition => positionUpdatedAtMs > 0 || hasAudio != null;
+
   /// host 端调轴（`audiobook_playback_settings.delay_ms`，毫秒可负）+ 最后更新时刻
   /// （LWW；与视频 BUG-1620 同范式。旧 host / 从未带戳调过 → 0）。
   final int delayMs;
@@ -4031,6 +4037,16 @@ abstract interface class VideoMetadataOrderingHost {
     required VideoMetadataWorkKey key,
     required String? groupId,
   });
+}
+
+/// host 端「全部视频的本地文件」的**可选**能力：后台指纹预热一次要全库的路径，逐条
+/// [FushiLibraryHostService.resolveVideoFile] 就是每条视频一次查库。没装 → 不预热，
+/// `/fingerprint` 首次被问到时现算。不对应端点，也不出现在能力表里。
+abstract interface class VideoLocalFilesHost {
+  /// 对端能经 host 播放的每条视频的每一集在本机的文件路径，集与路径的判据同
+  /// [FushiLibraryHostService.listVideos] 与 [FushiLibraryHostService.resolveVideoFile]；
+  /// 文件不在的不列。
+  Future<List<String>> localVideoFilePaths();
 }
 
 /// host 端「弹幕匹配指纹」的**可选**能力（BUG-3614）。
