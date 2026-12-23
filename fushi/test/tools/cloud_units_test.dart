@@ -1,0 +1,146 @@
+// tests-for-changes: .github/workflows/main.yml
+// tests-for-changes: tool/cloud_units/*
+//
+// Full-suite shards on Claude cloud machines (tool/cloud_units.dart): which
+// units each machine runs, whose code it runs, and that it runs what the
+// hosted shard runs.
+
+import 'dart:io';
+
+import 'package:test/test.dart';
+
+import '../../tool/cloud_units.dart';
+import '../../tool/test_flow/ci_workflows.dart';
+
+void main() {
+  CloudUnitsOptions parse(String args) =>
+      CloudUnitsOptions.parse(args.split(' '));
+
+  test('the lanes of one start cover the suite exactly once', () {
+    for (int machines = 1; machines <= 12; machines++) {
+      final List<int> all = <int>[
+        for (int k = 0; k < machines; k++)
+          ...parse('--pr=1 --lane=$k/$machines').unitsOf(9),
+      ]..sort();
+      expect(all, <int>[0, 1, 2, 3, 4, 5, 6, 7, 8], reason: '$machines');
+    }
+  });
+
+  test('named units, each once, and only ones there are', () {
+    expect(parse('--ref=develop --units=5,3,5').unitsOf(9), <int>[5, 3]);
+    expect(
+      () => parse('--ref=develop --units=9').unitsOf(9),
+      throwsFormatException,
+    );
+  });
+
+  test('the command line takes only what it knows', () {
+    final CloudUnitsOptions o = parse('--ref=integ/batch4-1223 --lane=1/3');
+    expect(
+      (o.pr, o.ref, o.lane),
+      (null, 'integ/batch4-1223', (index: 1, total: 3)),
+    );
+    for (final String bad in <String>[
+      '',
+      '--pr=1',
+      '--lane=0/1',
+      '--pr=0 --lane=0/1',
+      '--pr=1;id --lane=0/1',
+      '--pr=1 --pr=2 --lane=0/1',
+      '--pr=1 --ref=develop --lane=0/1',
+      '--pr=1 --lane=3/3',
+      '--pr=1 --lane=0/1 --units=3',
+      '--pr=1 --units=3,',
+      r'--ref=$(id) --lane=0/1',
+      '--ref=--upload-pack=x --lane=0/1',
+      '--pr=1 --lane=0/1 --push',
+    ]) {
+      expect(() => parse(bad), throwsFormatException, reason: bad);
+    }
+  });
+
+  group('whose code runs', () {
+    Map<String, dynamic> pull({
+      String head = 'hajisensai/fushi',
+      String base = 'develop',
+      String state = 'open',
+      String author = 'hajisensai',
+      List<String> labels = const <String>[],
+    }) => <String, dynamic>{
+      'state': state,
+      'user': <String, dynamic>{'login': author},
+      'labels': <dynamic>[
+        for (final String l in labels) <String, dynamic>{'name': l},
+      ],
+      'head': <String, dynamic>{
+        'repo': <String, dynamic>{'full_name': head},
+      },
+      'base': <String, dynamic>{'ref': base},
+    };
+    String? refusal(Map<String, dynamic> p) => cloudUnitsRefusal(
+      p,
+      repo: 'hajisensai/Fushi',
+      allowlist: <String>['hajisensai', 'W1ght'],
+    );
+
+    test('an allowed author\'s branch in this repository', () {
+      expect(refusal(pull()), isNull);
+      expect(
+        refusal(pull(author: 'x', labels: <String>['merge-approved'])),
+        isNull,
+      );
+      expect(refusal(pull(author: 'x')), isNotNull);
+      expect(refusal(pull(state: 'closed')), isNotNull);
+      expect(refusal(pull(base: 'main')), isNotNull);
+    });
+
+    test('never a fork, whatever else is true of it', () {
+      for (final String author in <String>['hajisensai', 'W1ght', 'x']) {
+        expect(
+          refusal(
+            pull(
+              head: 'x/fushi',
+              author: author,
+              labels: <String>['merge-approved'],
+            ),
+          ),
+          contains('head branch'),
+        );
+      }
+      // A deleted fork has no head repository.
+      final Map<String, dynamic> gone = pull();
+      (gone['head'] as Map<String, dynamic>)['repo'] = null;
+      expect(refusal(gone), contains('head branch'));
+    });
+  });
+
+  test('a cloud machine runs the very command of the hosted shard', () {
+    final CiJob job = parseCiWorkflow(
+      'main.yml',
+      File('../.github/workflows/main.yml').readAsStringSync(),
+    ).jobs.singleWhere((CiJob j) => j.id == 'unit-tests');
+    final String line = job.sequence
+        .singleWhere((CiStep s) => s.id == 'tests')
+        .script
+        .singleWhere((String l) => l.contains('flutter_test_failures.dart'))
+        .trim();
+    final String here = cloudUnitCommand(index: 1, total: 9)
+        .join(' ')
+        .replaceFirst(
+          '--file-shard=1/9',
+          r'--file-shard=${{ matrix.shard }}/${{ strategy.job-total }}',
+        )
+        .replaceFirst(
+          '--max-suites-per-run=$kCloudSuitesPerRun',
+          '--max-suites-per-run=400',
+        );
+    // The hosted run balances by the newest measured table, a cloud machine
+    // by the checked-in one, and a cloud machine takes smaller batches: which
+    // files a unit holds differs, how they run does not.
+    expect(
+      line,
+      'dart $here '
+      r'--suite-timings="$RUNNER_TEMP/suite-timings/suite_timings.json"',
+    );
+  });
+}

@@ -449,6 +449,12 @@ final List<Reviewed> reviewedLines = <Reviewed>[
     },
   ),
   ...reviewedIn(
+    'tool/cloud_units/setup.sh',
+    ReviewedKind.newDirectory,
+    r'Claude 云端一次性机器的环境脚本：$base 固定是 /opt/fushi-cloud，只在「$base/seed/.git 不存在」的分支里克隆进新目录 seed',
+    <String, int>{r'git clone --quiet -¦-depth 1 "$repo" "$base/seed"': 1},
+  ),
+  ...reviewedIn(
     'native/fushi_anki_sync/build.sh',
     ReviewedKind.newDirectory,
     r'克隆进本 crate 下不入库的 .anki-src（$SRC，:22），只在「.anki-src/.git 不存在」的分支里',
@@ -649,7 +655,7 @@ final List<Reviewed> reviewedLines = <Reviewed>[
 /// 就减掉。它不是配额，也不拦新增——用处是让登记的每一次增减在 diff 里多出一处
 /// 显眼的数字（登记本身可能埋在几百行的表中间），评审据此看到「这条 PR 新开 /
 /// 收掉了几处例外」。
-const int reviewedTotal = 51;
+const int reviewedTotal = 52;
 
 /// 守卫红了之后作者该做什么。失败输出与文件头只有这一份说法。
 const String howToResolve =
