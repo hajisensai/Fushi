@@ -195,7 +195,7 @@ Uint8List? encodeLeaderboardCoverThumb(Uint8List bytes) {
       maxLongEdge: 300,
       qualities: const <int>[80],
     )?.bytes;
-  } on Object {
+  } on Exception {
     return null;
   }
 }

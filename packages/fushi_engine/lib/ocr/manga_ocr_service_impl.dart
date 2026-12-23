@@ -736,83 +736,82 @@ Future<void> _volumeJobIsolateMain(_JobIsolateArgs args) async {
   });
   args.events.send(_JobControlPortMessage(control.sendPort));
 
-  Object? outcome;
-  (Object, StackTrace)? failure;
+  final Object outcome;
   try {
-    await _openIsolateOcrEngine(
-      engine,
-      factoryBuilder: args.factoryBuilder,
-      bootstrap: args.bootstrap,
-      bootstrapArg: args.bootstrapArg,
-      modelPaths: args.modelPaths,
-      onAcceleration: (MangaOcrAcceleration acceleration) =>
-          args.events.send(_JobAccelerationMessage(acceleration)),
-    );
-
-    // 缓存目录带上本机已安装模型的内容指纹：上游换模型后旧页缓存自然失效，
-    // 不会与新模型的结果混进同一卷（BUG-1173）。指纹按 (size, mtime) 记忆化，
-    // 常态只做几次 stat。
-    // 签名跟着路径里实际在读的那份块识别器权重走：是哪个模型的、是不是上一代
-    // 的文件（当前一代还没下齐），都按权重落盘名反查（逐列 CTC 的 rec / charspot
-    // 的 model.onnx，各模型各代落盘名互不相同）。查不到（注入了自定义清单的测试）
-    // 时按默认模型的当前一代算。
-    final String recName = p.basename(args.modelPaths.blockRecognizerPath);
-    if (args.engineSignature == null && recName == kCustomMangaOcrRecFileName) {
-      // The custom slot's signature comes from its import metadata, which only
-      // the service reads; guessing here would file its pages under another
-      // model's cache folder.
-      throw StateError(
-        'custom OCR model job started without a cache signature',
+    try {
+      await _openIsolateOcrEngine(
+        engine,
+        factoryBuilder: args.factoryBuilder,
+        bootstrap: args.bootstrap,
+        bootstrapArg: args.bootstrapArg,
+        modelPaths: args.modelPaths,
+        onAcceleration: (MangaOcrAcceleration acceleration) =>
+            args.events.send(_JobAccelerationMessage(acceleration)),
       );
-    }
-    final MangaOcrModelGeneration jobGeneration =
-        mangaOcrGenerationForRecFile(recName) ??
-        kDefaultMangaOcrLocalModel.generation;
-    final String engineSignature =
-        args.engineSignature ??
-        mangaOcrEngineSignatureFor(
-          await model_fp.resolveLocalMangaOcrEngineSignature(
-            Directory(p.dirname(args.modelPaths.detectorPath)),
-            manifest: jobGeneration.manifest,
-            baseSignature: jobGeneration.cacheSignature,
-          ),
-          ignoreFurigana: args.modelPaths.ignoreFurigana,
+
+      // 缓存目录带上本机已安装模型的内容指纹：上游换模型后旧页缓存自然失效，
+      // 不会与新模型的结果混进同一卷（BUG-1173）。指纹按 (size, mtime) 记忆化，
+      // 常态只做几次 stat。
+      // 签名跟着路径里实际在读的那份块识别器权重走：是哪个模型的、是不是上一代
+      // 的文件（当前一代还没下齐），都按权重落盘名反查（逐列 CTC 的 rec / charspot
+      // 的 model.onnx，各模型各代落盘名互不相同）。查不到（注入了自定义清单的测试）
+      // 时按默认模型的当前一代算。
+      final String recName = p.basename(args.modelPaths.blockRecognizerPath);
+      if (args.engineSignature == null &&
+          recName == kCustomMangaOcrRecFileName) {
+        // The custom slot's signature comes from its import metadata, which only
+        // the service reads; guessing here would file its pages under another
+        // model's cache folder.
+        throw StateError(
+          'custom OCR model job started without a cache signature',
         );
-    final String mangaJsonPath = await runMangaOcrFolderJob(
-      imageDirPath: args.imageDirPath,
-      detector: engine.detector!,
-      recognizer: engine.recognizer!,
-      sweeper: engine.sweeper,
-      engineSignature: engineSignature,
-      startPage: args.startPage,
-      cancelToken: cancelToken,
-      onProgress: (int done, int total, int pageIndex) {
-        args.events.send(_JobProgressMessage(done, total, pageIndex));
-      },
-      takeFocus: () {
-        final String? focus = pendingFocus;
-        pendingFocus = null;
-        return focus;
-      },
-    );
-    outcome = _JobDoneMessage(mangaJsonPath);
-  } on OcrCancelledException {
-    outcome = const _JobCancelledMessage();
-  } catch (e, stack) {
-    if (cancelToken.isCancelled) {
-      outcome = const _JobCancelledMessage();
-    } else {
-      // 共享回信信封：失败以原错误对象回到主 isolate（缺 ORT / 原生库仍是它的加载错误）。
-      outcome = null;
-      failure = (e, stack);
+      }
+      final MangaOcrModelGeneration jobGeneration =
+          mangaOcrGenerationForRecFile(recName) ??
+          kDefaultMangaOcrLocalModel.generation;
+      final String engineSignature =
+          args.engineSignature ??
+          mangaOcrEngineSignatureFor(
+            await model_fp.resolveLocalMangaOcrEngineSignature(
+              Directory(p.dirname(args.modelPaths.detectorPath)),
+              manifest: jobGeneration.manifest,
+              baseSignature: jobGeneration.cacheSignature,
+            ),
+            ignoreFurigana: args.modelPaths.ignoreFurigana,
+          );
+      final String mangaJsonPath = await runMangaOcrFolderJob(
+        imageDirPath: args.imageDirPath,
+        detector: engine.detector!,
+        recognizer: engine.recognizer!,
+        sweeper: engine.sweeper,
+        engineSignature: engineSignature,
+        startPage: args.startPage,
+        cancelToken: cancelToken,
+        onProgress: (int done, int total, int pageIndex) {
+          args.events.send(_JobProgressMessage(done, total, pageIndex));
+        },
+        takeFocus: () {
+          final String? focus = pendingFocus;
+          pendingFocus = null;
+          return focus;
+        },
+      );
+      outcome = _JobDoneMessage(mangaJsonPath);
+    } finally {
+      control.close();
+      await engine.close();
     }
-  } finally {
-    control.close();
-    await engine.close();
-  }
-  final (Object, StackTrace)? failed = failure;
-  if (failed != null) {
-    IsolateFailure.send(args.events, failed.$1, failed.$2);
+  } on OcrCancelledException {
+    Isolate.exit(args.events, const _JobCancelledMessage());
+  } on Exception catch (e, stack) {
+    if (cancelToken.isCancelled) {
+      Isolate.exit(args.events, const _JobCancelledMessage());
+    }
+    IsolateFailure.send(args.events, e, stack);
+    Isolate.exit();
+  } on Error catch (e, stack) {
+    // 原生库加载失败（硬依赖）与程序错误：取消与否都以原错误对象回到主 isolate。
+    IsolateFailure.send(args.events, e, stack);
     Isolate.exit();
   }
   Isolate.exit(args.events, outcome);
@@ -1871,14 +1870,11 @@ class MangaOcrServiceImpl
         } on OcrCancelledException {
           // 取消订阅即请求中止：静默收流，不当错误。
         } catch (e, stack) {
-          if (!controller.isClosed) {
-            controller.addError(e, stack);
-          }
+          // 流只在下面的 finally 里关：走到这里它还开着，失败（含原生库加载失败）一律经流交出去。
+          controller.addError(e, stack);
         } finally {
           focus?.removeListener(forwardFocus);
-          if (!controller.isClosed) {
-            await controller.close();
-          }
+          await controller.close();
         }
       }());
     };

@@ -165,7 +165,7 @@ List<OcrRect> planSystemOcrTiles(Uint8List bytes) {
   final ({int width, int height, FfcImageFormat format})? info;
   try {
     info = probeImageNative(bytes, orient: false);
-  } on Object {
+  } on Exception {
     return const <OcrRect>[];
   }
   if (info == null || info.width <= 0 || info.height <= 0) {

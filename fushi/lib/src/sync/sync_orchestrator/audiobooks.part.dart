@@ -412,7 +412,7 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
               );
             }
         }
-      } catch (e) {
+      } on Exception catch (e) {
         _noteDimensionError(report, 'live push audiobook "$key"', e);
       } finally {
         _safeDelete(tmp);
@@ -632,7 +632,7 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
               'yours.',
             );
         }
-      } catch (e) {
+      } on Exception catch (e) {
         _noteDimensionError(report, 'live audiobook update "$bookKey"', e);
       }
     }

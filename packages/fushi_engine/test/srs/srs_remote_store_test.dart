@@ -888,6 +888,27 @@ void main() {
     expect((status, body['error']), (409, SrsRemoteStoreError.failed));
   });
 
+  test(
+    '执行途中副本被换掉（SrsStoreRetiredException）：409 failed，不落成 500 internal',
+    () async {
+      final (SrsDbStore store, SrsRemoteStoreService service, String deck) =
+          await _setUp();
+      final String cardId = (await store.studyState(deck))!.next!;
+      // 作废只拦写：读仍是换掉之前那份副本的内容。
+      await store.retire(() async {});
+      final (int status, Map<String, Object?> body) = await _route(
+        service,
+        <String, Object?>{
+          'profile': _uid,
+          'op': 'setFlag',
+          'request': 'r-retired',
+          'args': <String, Object?>{'card': cardId, 'flag': 2},
+        },
+      );
+      expect((status, body['error']), (409, SrsRemoteStoreError.failed));
+    },
+  );
+
   test('错误码：配置变了、不认识的操作、参数不对、模块关着', () async {
     final (_, SrsRemoteStoreService service, _) = await _setUp();
     Future<(int, Object?)> err(Map<String, Object?> body) async {

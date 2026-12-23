@@ -434,34 +434,30 @@ class SegmentedDownloader {
 
   Future<void> _runWorkers(List<DownloadPart> pending) async {
     final Queue<DownloadPart> queue = Queue<DownloadPart>.of(pending);
-    Object? failure;
-    StackTrace? failureStack;
+    bool failed = false;
 
     Future<void> worker() async {
       while (queue.isNotEmpty) {
-        if (failure != null) return;
+        if (failed) return;
         _throwIfCancelled();
         final DownloadPart part = queue.removeFirst();
         try {
           await _fetchPart(part);
-        } catch (e, st) {
-          // 先到的错误胜出；其余 worker 看到 failure 后收工（快速失败：一片彻底
-          // 拿不到，整包就不可能完成，没必要让别的片继续烧流量）。
-          failure ??= e;
-          failureStack ??= st;
+        } catch (_) {
+          // 其余 worker 看到 failed 后收工（快速失败：一片彻底拿不到，整包就不可能
+          // 完成，没必要让别的片继续烧流量）。
+          failed = true;
           queue.clear();
-          return;
+          rethrow;
         }
       }
     }
 
     final int workerCount = math.min(concurrency, pending.length);
+    // 不 eagerError：等全部 worker 停下（之后要关文件）才以先到的那个错误结束。
     await Future.wait<void>(
       List<Future<void>>.generate(workerCount, (_) => worker()),
     );
-    if (failure != null) {
-      Error.throwWithStackTrace(failure!, failureStack!);
-    }
   }
 
   /// 各来源的实测吞吐账本，也是选源的唯一依据（见 [SourceSpeedLedger]）。
@@ -526,7 +522,7 @@ class SegmentedDownloader {
         rethrow;
       } on SegmentedDownloadResourceChangedException {
         rethrow;
-      } catch (e, st) {
+      } on Exception catch (e, st) {
         lastError = e;
         lastStack = st;
         // 账本是**跨片**的：这家挂了，别的片也别再撞上去。上层的 backoff 只管本片。

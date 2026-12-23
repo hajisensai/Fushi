@@ -268,7 +268,7 @@ _Rgba? _decodeRgba(Uint8List bytes) {
       return null;
     }
     decoded = FushiComputeImage.instance.decode(bytes, orient: false);
-  } on Object {
+  } on Exception {
     return null;
   }
   if (decoded == null) return null;

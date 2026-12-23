@@ -406,7 +406,8 @@ void srsWriteHostMain() {
   srs_write_host_entrypoint.srsWriteHostMain();
 }
 
-/// 冷启动恢复 Windows 窗口 / 任务栏图标的在途操作；显窗前等它落定。永不以错误结束。
+/// 冷启动恢复 Windows 窗口 / 任务栏图标的在途操作；显窗前等它落定。运行期失败它自己收住，
+/// 程序错误上抛时显窗走兜底（[_FushiReaderAppState._releaseStartupFrame] 的 catch）。
 Future<void>? _startupWindowIconRestore;
 
 /// Application execution starts here.

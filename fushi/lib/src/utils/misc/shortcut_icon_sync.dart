@@ -175,7 +175,8 @@ const FushiContractChannel<FushiWindowMethod> _windowChannel =
 /// 走文件读字节）。流程：确保多尺寸 .ico 已落盘（按源图哈希复用）→ 经 channel
 /// 让原生改 .lnk（原生侧 IconLocation 已是目标时不重写、不通知 shell）。
 ///
-/// 任一步失败只 debugPrint 降级，不抛错（与现有「换图标」体感一致，不弹错误 toast）。
+/// 任一步运行期失败只 debugPrint 降级（与现有「换图标」体感一致，不弹错误 toast）；
+/// 原生库加载失败（硬依赖，是 [Error]）原样上抛。
 Future<void> syncWindowsShortcutIcons(Uint8List sourceBytes) async {
   if (!FushiWindowMethods.setShortcutIcon.isSupported) {
     return;
@@ -193,7 +194,7 @@ Future<void> syncWindowsShortcutIcons(Uint8List sourceBytes) async {
     );
   } on PlatformException catch (e) {
     debugPrint('syncWindowsShortcutIcons: 原生改 .lnk 失败：$e');
-  } catch (e) {
+  } on Exception catch (e) {
     debugPrint('syncWindowsShortcutIcons: 同步快捷方式图标异常：$e');
   }
 }

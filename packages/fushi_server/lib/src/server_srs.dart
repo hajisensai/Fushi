@@ -684,9 +684,13 @@ class ServerSrsProfile {
         if (r.uploaded > 0 || r.relayed > 0) _owner._onPublished();
         if (r.changed || r.applied > 0 || r.fork) _owner._onChanged(uid);
       }
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       lastError = '$e';
       engineLog.log('ServerSrs.sync', e, stack);
+    } on Error catch (e) {
+      // 程序错误 / 原生库加载失败（硬依赖）原样上抛，状态里照样看得到这一轮没成。
+      lastError = '$e';
+      rethrow;
     }
   }
 
@@ -766,7 +770,7 @@ class ServerSrsProfile {
         );
       }
       if (media.downloaded > 0) _owner._onChanged(uid);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       engineLog.log('ServerSrs.media', e, stack);
     }
   }

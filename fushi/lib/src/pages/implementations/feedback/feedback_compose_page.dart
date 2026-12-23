@@ -622,7 +622,7 @@ class _FeedbackComposePageState extends ConsumerState<FeedbackComposePage>
       final Uint8List bytes = await prepareFeedbackImage(raw);
       if (!mounted || _room <= 0) return;
       setState(() => _shots.add(bytes));
-    } on Object catch (e, st) {
+    } on Exception catch (e, st) {
       ErrorLogService.instance.log('feedback.prepare_image', e, st);
     }
   }
@@ -727,7 +727,7 @@ class _FeedbackComposePageState extends ConsumerState<FeedbackComposePage>
           _shots.add(image);
         }
       });
-    } on Object catch (e, st) {
+    } on Exception catch (e, st) {
       ErrorLogService.instance.log('feedback.paste_image', e, st);
       if (explicit) _notice(t.feedback_compose_paste_failed);
     } finally {

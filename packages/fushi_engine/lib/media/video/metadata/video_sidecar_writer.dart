@@ -196,7 +196,7 @@ class VideoSidecarWriter {
       final String currentHash;
       try {
         currentHash = await _sha256File(targetFile);
-      } on Object catch (error) {
+      } on Exception catch (error) {
         return SidecarWriteResult(
           targetPath: target,
           status: SidecarWriteStatus.failed,

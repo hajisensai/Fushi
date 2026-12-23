@@ -522,8 +522,12 @@ class OcrCommands extends CliModule {
         if (mode != 'text') {
           reports.addAll(await _screenPageMode(service, images, repeat));
         }
+      } on NativeLibraryUnavailableError {
+        // 原生库加载失败（硬依赖）归 CLI 总出口报（退出码 69），不说成「OCR 失败」。
+        rethrow;
       } on Object catch (e, stack) {
-        // 任务边界：OCR 管线 / ORT 的任何失败都如实报出并记日志，退出码 1。
+        // 任务边界：OCR 管线 / ORT 的任何失败都如实报出并记日志，退出码 1。识别管线的运行期
+        // 失败（模型没下、解不开页图、模型输出不对）还以 StateError 回到这里，先不收窄（BUG-5816）。
         rt.log.log('cli.ocr.screen', e, stack);
         return io.fail(kExitFailure, tr('OCR 失败: $e', 'OCR failed: $e'));
       }
