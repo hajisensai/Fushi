@@ -236,7 +236,7 @@ void main() {
               home: Scaffold(
                 body: DictBrowseIndexPane(
                   controller: controller,
-                  onOpenHeadword: (String _, String _) {},
+                  onOpenHeadword: (String _, HeadwordRow _) {},
                   onOpenSpecial: (String _, SpecialKeyPage _) {},
                   onOpenAbout: (String _) {},
                 ),
