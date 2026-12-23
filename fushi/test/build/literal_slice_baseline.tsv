@@ -532,7 +532,6 @@ test/pages/video_double_click_button_gate_guard_test.dart	1
 test/pages/video_double_tap_seek_guard_test.dart	4
 test/pages/video_embedded_text_extract_cancel_guard_test.dart	2
 test/pages/video_embedded_text_full_load_guard_test.dart	1
-test/pages/video_episode_list_push_aside_guard_test.dart	11
 test/pages/video_episode_panel_entries_memo_guard_test.dart	2
 test/pages/video_episode_switch_pause_guard_test.dart	2
 test/pages/video_episode_switch_reentry_guard_test.dart	1
@@ -598,7 +597,6 @@ test/pages/video_subtitle_delete_guard_test.dart	1
 test/pages/video_subtitle_fixes_guard_test.dart	1
 test/pages/video_subtitle_imported_list_guard_test.dart	4
 test/pages/video_subtitle_jump_list_guard_test.dart	2
-test/pages/video_subtitle_list_cursor_reveal_guard_test.dart	9
 test/pages/video_subtitle_list_hover_popover_guard_test.dart	3
 test/pages/video_subtitle_list_panel_guards_test.dart	3
 test/pages/video_subtitle_list_push_aside_guard_test.dart	6
