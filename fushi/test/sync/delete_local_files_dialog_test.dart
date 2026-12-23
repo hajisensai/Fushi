@@ -4,6 +4,8 @@
 /// 区，而「会保留」那条同时收窄成「书籍与字幕原件」。
 library;
 
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:drift/native.dart';
@@ -94,6 +96,42 @@ void main() {
       expect(find.text('archive-desc'), findsOneWidget);
       expect(find.text(t.delete_local_files), findsNothing);
       expect(find.text(t.dialog_delete), findsNothing);
+      await tester.tap(find.text('Delete files'));
+      await tester.pumpAndSettle();
+      expect(got, isA<ArchiveFilesChoice>());
+    });
+
+    testWidgets('归档说明还没算出来：框照样弹、删除条目可用，归档那一档等算完才能确认', (
+      WidgetTester tester,
+    ) async {
+      final Completer<String> description = Completer<String>();
+      DeleteConfirmChoice? got;
+      await open(
+        tester,
+        (DeleteConfirmChoice? c) => got = c,
+        option: DeleteArchiveOption(
+          deleteLabel: 'Delete entry',
+          archiveLabel: 'Files only',
+          description: description.future,
+          confirmLabel: 'Delete files',
+        ),
+      );
+      expect(find.text(t.dialog_delete), findsOneWidget);
+      await tester.tap(find.text('Files only'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(
+        find.byKey(const ValueKey<String>('delete-confirm-archive-loading')),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Delete files'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(got, isNull);
+      expect(find.text('Delete files'), findsOneWidget, reason: '框还开着');
+
+      description.complete('archive-desc');
+      await tester.pumpAndSettle();
+      expect(find.text('archive-desc'), findsOneWidget);
       await tester.tap(find.text('Delete files'));
       await tester.pumpAndSettle();
       expect(got, isA<ArchiveFilesChoice>());
