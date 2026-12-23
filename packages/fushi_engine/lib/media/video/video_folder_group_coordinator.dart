@@ -58,11 +58,10 @@ class VideoFolderGroupCoordinator {
     for (final String path in videoPaths) {
       uniquePaths.putIfAbsent(normalizeVideoPath(path), () => path);
     }
-    final List<String> paths = uniquePaths.values.toList()
-      ..sort(
-        (String a, String b) =>
-            normalizeVideoPath(a).compareTo(normalizeVideoPath(b)),
-      );
+    final List<String> paths = <String>[
+      for (final String key in uniquePaths.keys.toList()..sort())
+        uniquePaths[key]!,
+    ];
     if (paths.isEmpty) return _emptySummary;
 
     final Set<String> createdPathKeys = createdVideoPaths
@@ -204,6 +203,7 @@ class VideoFolderGroupCoordinator {
       collections: collections,
       itemsByCollection: itemsByCollection,
       booksByUid: booksByUid,
+      joining: loose.expand((item) => item.rows),
     );
     // 单片没有合集可进、本批也不会新建同系列的合集：没有要写的，不为它开事务。
     final Set<String> creatable = <String>{
@@ -538,6 +538,7 @@ class _PlaylistSeriesIndex {
     required List<MediaCollectionRow> collections,
     required Map<int, List<MediaCollectionItemRow>> itemsByCollection,
     required Map<String, VideoBookRow> booksByUid,
+    required Iterable<VideoBookRow> joining,
   }) : _booksByUid = booksByUid {
     final Map<int, List<MediaCollectionItemRow>> members =
         <int, List<MediaCollectionItemRow>>{};
@@ -547,7 +548,16 @@ class _PlaylistSeriesIndex {
       members[collection.id] =
           itemsByCollection[collection.id] ?? const <MediaCollectionItemRow>[];
     }
-    _parse(members.values.expand((List<MediaCollectionItemRow> e) => e));
+    // 待归组的散行进了合集也要按名字比：与已有成员一起整批解析。
+    _parse(<String>{
+      for (final MediaCollectionItemRow item in members.values.expand(
+        (List<MediaCollectionItemRow> e) => e,
+      ))
+        if (item.mediaType == MediaKind.video.dbValue)
+          if (_booksByUid[item.entryKey] case final VideoBookRow row)
+            _fileNameOf(row),
+      ...joining.map(_fileNameOf),
+    });
     members.forEach(replaceMembers);
   }
 
@@ -569,13 +579,7 @@ class _PlaylistSeriesIndex {
   VideoNameInfo nameOf(VideoBookRow row) =>
       _infoByName[_fileNameOf(row)] ??= parseVideoFilename(_fileNameOf(row));
 
-  void _parse(Iterable<MediaCollectionItemRow> items) {
-    final Set<String> names = <String>{
-      for (final MediaCollectionItemRow item in items)
-        if (item.mediaType == MediaKind.video.dbValue)
-          if (_booksByUid[item.entryKey] case final VideoBookRow row)
-            _fileNameOf(row),
-    };
+  void _parse(Set<String> names) {
     if (names.isEmpty) return;
     final List<String> ordered = names.toList(growable: false);
     final List<VideoNameInfo> infos = parseVideoFilenames(ordered);

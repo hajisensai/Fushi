@@ -23,8 +23,11 @@ class VideoNfoReader {
     final String root = p.normalize(p.absolute(sourceRoot));
     XmlDocument? workDocument;
     String? workPath;
+    // 同目录的各集共用 `tvshow.nfo` / `movie.nfo` 候选：看过一次就不再探。
+    final Set<String> tried = <String>{};
     for (final String videoPath in videoPaths) {
       for (final String candidate in _workNfoCandidates(root, videoPath)) {
+        if (!tried.add(candidate)) continue;
         final XmlDocument? document = await _readExternal(candidate);
         if (document == null) continue;
         final String rootName = document.rootElement.name.local.toLowerCase();
