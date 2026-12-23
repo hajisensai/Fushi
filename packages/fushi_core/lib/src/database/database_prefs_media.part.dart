@@ -377,10 +377,19 @@ mixin _FushiDbPrefsMedia
       return Future<void>.value();
     }
     // 与别的监听者走同一条流、排在它们后面：自己收到了，它们都已收到。库正在关时流直接
-    // 结束，同样完成。
-    final Future<void> delivered = tableUpdates().isEmpty;
+    // 结束，同样完成。只等送达、不等退订：退订的 future 由创建流的 zone 完成，
+    // widget 测试的假时钟里等不到。
+    final Completer<void> delivered = Completer<void>();
+    final StreamSubscription<Set<TableUpdate>> probe = tableUpdates().listen(
+      (Set<TableUpdate> _) {
+        if (!delivered.isCompleted) delivered.complete();
+      },
+      onDone: () {
+        if (!delivered.isCompleted) delivered.complete();
+      },
+    );
     connection.streamQueries.handleTableUpdates(updates);
-    return delivered;
+    return delivered.future.then((_) => unawaited(probe.cancel()));
   }
 
   /// [updates] 里有没有来源表的增删。kind 为 null（自定义语句没声明种类）按「可能增删」算。
