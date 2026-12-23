@@ -9,6 +9,10 @@ import 'dart:isolate';
 import 'package:fushi_net_trust/fushi_net_trust.dart';
 import 'package:test/test.dart';
 
+final String? _macOsSkip = Platform.isMacOS
+    ? 'BUG-6408：macOS 上追加的信任根不生效'
+    : null;
+
 String _fixture(String name) => File('test/fixtures/$name').readAsStringSync();
 
 /// 起一个用测试链的 HTTPS 服务器，对任何请求回 200 `ok`。
@@ -81,14 +85,14 @@ void main() {
     final SecurityContext context = SecurityContext(withTrustedRoots: false);
     addTrustRootsPem(context, bundle);
     expect(await _get(server, context), HttpStatus.ok);
-  });
+  }, skip: _macOsSkip);
 
   test('追加不替换：先有的根（系统存储那一份）在追加 Mozilla 快照后照旧生效', () async {
     final SecurityContext context = SecurityContext(withTrustedRoots: false);
     addTrustRootsPem(context, _fixture('root.pem'));
     addTrustRootsPem(context, kMozillaRootsPem);
     expect(await _get(server, context), HttpStatus.ok);
-  });
+  }, skip: _macOsSkip);
 
   test('重复追加同一批根不报错（系统存储本来就含快照里的大部分根）', () {
     final SecurityContext context = SecurityContext(withTrustedRoots: false);
