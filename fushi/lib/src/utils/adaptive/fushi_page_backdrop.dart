@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 
 import 'package:fushi/src/models/home_tab.dart';
-import 'package:fushi/src/utils/adaptive/fushi_drag_back.dart';
+import 'package:fushi/src/utils/adaptive/fushi_zoom_layer.dart';
 import 'package:fushi/src/utils/adaptive/fushi_zoom_route.dart';
 import 'package:fushi/src/utils/adaptive/page_backdrop_style.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -383,7 +383,7 @@ ThemeData withoutFushiPageBackdrop(ThemeData theme) {
 /// 同时给这一页装 [FushiCoveredPageSnapshot]：被新页盖住 / 重新露出的转场途中
 /// 画快照，不逐帧实时重画整页。
 ///
-/// 「任意处拖动返回」与「卡片放大进详情」也装在这里（[FushiDragBackLayer]）：每条走
+/// 「卡片放大进详情」也装在这里（[FushiZoomLayer]）：每条走
 /// 主题转场的路由都经过这层，两套设计系统、新增页面都不用各自接。
 class FushiBackdropPageTransitionsBuilder extends PageTransitionsBuilder {
   const FushiBackdropPageTransitionsBuilder(this.inner);
@@ -410,16 +410,15 @@ class FushiBackdropPageTransitionsBuilder extends PageTransitionsBuilder {
     Widget child,
   ) {
     final ({Animation<double> primary, Animation<double> secondary}) themed =
-        dragBackAnimations(route, context, animation, secondaryAnimation);
+        zoomThemedAnimations(route, context, animation, secondaryAnimation);
     return inner.buildTransitions<T>(
       route,
       context,
       themed.primary,
       themed.secondary,
-      FushiDragBackLayer(
+      FushiZoomLayer(
         route: route,
         animation: animation,
-        secondaryAnimation: secondaryAnimation,
         child: FushiCoveredPageSnapshot(
           secondaryAnimation: secondaryAnimation,
           // 被放大页盖住时本页原地不动、只有原卡要当帧隐去，快照会把它冻在画面里。

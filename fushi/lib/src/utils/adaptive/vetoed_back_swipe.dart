@@ -1,10 +1,8 @@
 import 'dart:math' as math;
 
-import 'package:flutter/gestures.dart'
-    show DragGestureRecognizer, HorizontalDragGestureRecognizer;
+import 'package:flutter/gestures.dart' show HorizontalDragGestureRecognizer;
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fushi/src/utils/adaptive/fushi_drag_back_gesture.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 
 /// 边缘热区宽度：与 Cupertino 原生返回手势（`_kBackGestureWidth`）一致。
@@ -50,23 +48,8 @@ bool isBackSwipeVetoed(PageRoute<dynamic> route) {
 /// 只在 [isBackSwipeVetoed] 为真时参与手势竞技场；其余时候原生返回手势照常
 /// 接管，两者不会同时认领同一个指针。子树结构恒定（位移层恒在），状态切换不重挂
 /// 页面。
-///
-/// [VetoedBackSwipe.anywhere] 是「任意处拖动返回」的同一条否决路径：热区换成整页、
-/// 只认触摸、让开页面自己的横滑，拖动手感与提交判据完全相同。
 class VetoedBackSwipe extends StatefulWidget {
-  const VetoedBackSwipe({required this.route, required this.child, super.key})
-    : probe = null;
-
-  /// 整页热区；[probe] 判断落点处的内容要不要让。
-  const VetoedBackSwipe.anywhere({
-    required this.route,
-    required DragBackProbe Function(Offset position) this.probe,
-    required this.child,
-    super.key,
-  });
-
-  /// 非 null = 整页热区。同一处用法恒定，不会在两种形态间切换。
-  final DragBackProbe Function(Offset position)? probe;
+  const VetoedBackSwipe({required this.route, required this.child, super.key});
 
   /// 承载本页的路由。
   final PageRoute<dynamic> route;
@@ -80,7 +63,7 @@ class VetoedBackSwipe extends StatefulWidget {
 
 class _VetoedBackSwipeState extends State<VetoedBackSwipe>
     with SingleTickerProviderStateMixin {
-  late final DragGestureRecognizer _recognizer;
+  late final HorizontalDragGestureRecognizer _recognizer;
 
   /// 阻尼位移（逻辑像素，恒 ≥ 0，方向由 [Directionality] 决定）。
   late final AnimationController _offset;
@@ -96,15 +79,11 @@ class _VetoedBackSwipeState extends State<VetoedBackSwipe>
       lowerBound: 0,
       upperBound: _kMaxRubberBand,
     );
-    final DragBackProbe Function(Offset position)? probe = widget.probe;
-    _recognizer =
-        (probe == null
-              ? HorizontalDragGestureRecognizer(debugOwner: this)
-              : FushiDragBackRecognizer(probe: probe, debugOwner: this))
-          ..onStart = _handleDragStart
-          ..onUpdate = _handleDragUpdate
-          ..onEnd = _handleDragEnd
-          ..onCancel = _handleDragCancel;
+    _recognizer = HorizontalDragGestureRecognizer(debugOwner: this)
+      ..onStart = _handleDragStart
+      ..onUpdate = _handleDragUpdate
+      ..onEnd = _handleDragEnd
+      ..onCancel = _handleDragCancel;
   }
 
   @override
@@ -120,14 +99,7 @@ class _VetoedBackSwipeState extends State<VetoedBackSwipe>
   };
 
   void _handlePointerDown(PointerDownEvent event) {
-    if (!isBackSwipeVetoed(widget.route)) return;
-    final DragGestureRecognizer recognizer = _recognizer;
-    if (recognizer is FushiDragBackRecognizer) {
-      // 减弱动态效果下没有「任意处拖动」，只留边缘侧滑。
-      if (!fushiMotionEnabled(context)) return;
-      recognizer.towardEnd = _toLogical(1);
-    }
-    recognizer.addPointer(event);
+    if (isBackSwipeVetoed(widget.route)) _recognizer.addPointer(event);
   }
 
   void _handleDragStart(DragStartDetails details) {
@@ -136,7 +108,7 @@ class _VetoedBackSwipeState extends State<VetoedBackSwipe>
   }
 
   void _handleDragUpdate(DragUpdateDetails details) {
-    _drag = math.max(0, _drag + _toLogical(details.delta.dx));
+    _drag = math.max(0, _drag + _toLogical(details.primaryDelta ?? 0));
     if (!fushiMotionEnabled(context)) return;
     // 渐近阻尼：位移 = max · d / (d + max)，越拖越沉，永远到不了 max。
     _offset.value = _kMaxRubberBand * _drag / (_drag + _kMaxRubberBand);
@@ -168,21 +140,6 @@ class _VetoedBackSwipeState extends State<VetoedBackSwipe>
 
   @override
   Widget build(BuildContext context) {
-    final Widget page = AnimatedBuilder(
-      animation: _offset,
-      child: widget.child,
-      builder: (BuildContext context, Widget? child) => Transform.translate(
-        offset: Offset(_toLogical(_offset.value), 0),
-        child: child,
-      ),
-    );
-    if (widget.probe != null) {
-      return Listener(
-        onPointerDown: _handlePointerDown,
-        behavior: HitTestBehavior.translucent,
-        child: page,
-      );
-    }
     final double edge = math.max(_kEdgeWidth, switch (Directionality.of(
       context,
     )) {
@@ -192,7 +149,14 @@ class _VetoedBackSwipeState extends State<VetoedBackSwipe>
     return Stack(
       fit: StackFit.passthrough,
       children: <Widget>[
-        page,
+        AnimatedBuilder(
+          animation: _offset,
+          child: widget.child,
+          builder: (BuildContext context, Widget? child) => Transform.translate(
+            offset: Offset(_toLogical(_offset.value), 0),
+            child: child,
+          ),
+        ),
         PositionedDirectional(
           start: 0,
           width: edge,

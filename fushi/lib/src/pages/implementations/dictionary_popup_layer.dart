@@ -7,7 +7,6 @@ import 'package:fushi_anki/fushi_anki.dart'
     show AnkiNoteHandle, AnkiOpenWordOutcome, MiningRequestOverrides;
 import 'package:flutter/services.dart' show KeyDownEvent, KeyEvent;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'package:fushi/src/utils/adaptive/fushi_drag_back_gesture.dart';
 import 'package:fushi/src/dictionary/dictionary_file_health.dart';
 import 'package:fushi/src/media/video/underlay_composition.dart'
     show UnderlayInputRegion;
@@ -2811,8 +2810,7 @@ class DictionaryPopupLayer extends StatelessWidget {
 /// 用户 2026-11-06：拖动期间弹窗**一动不动**，不再跟手平移 / 淡出 / 补间滑出。Android
 /// 混合合成下那段跟手平移只挪了原生 WebView，Flutter 画的顶栏和卡框原地不动，看起来是
 /// 「正文在框里横着滚」（录屏），让人以为弹窗能左右滚动。见 [SwipeDismissWrapper]。
-class _BodySwipeDismissDetector extends StatefulWidget
-    implements FushiOwnsHorizontalDrag {
+class _BodySwipeDismissDetector extends StatefulWidget {
   const _BodySwipeDismissDetector({
     required this.enableSwipeToClose,
     required this.onDismiss,

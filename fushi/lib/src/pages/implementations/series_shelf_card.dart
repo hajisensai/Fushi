@@ -87,7 +87,6 @@ class SeriesShelfCard extends StatelessWidget {
     // 合集页从封面放大打开、返回时缩回封面（`zoomFromCard: true`）。
     final Widget card = FushiZoomSource(
       id: focusId ?? key,
-      borderRadius: shelfCoverRadius(context),
       child: Builder(builder: _buildCard),
     );
     // 悬停抬升 + 按压下沉（与散书卡同一个壳；多选态关掉，卡片此时是勾选目标）。

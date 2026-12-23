@@ -1,7 +1,6 @@
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fushi/src/utils/adaptive/fushi_drag_back_gesture.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart'
     show ShortcutBindingScope;
 import 'package:fushi/src/shortcuts/input_binding.dart'
@@ -50,8 +49,7 @@ import 'package:fushi/src/utils/misc/swipe_dismiss_threshold.dart'
 /// 可单测、可解释，而不是隐含在竞技场的 accept/reject 时序里。tap 留在
 /// [GestureDetector]（[TapGestureRecognizer] 超出 touch slop 会主动 reject，与滑关
 /// 天然互斥）。
-class LookupDismissBarrier extends StatefulWidget
-    implements FushiOwnsHorizontalDrag {
+class LookupDismissBarrier extends StatefulWidget {
   const LookupDismissBarrier({
     required this.onTapDismiss,
     required this.onSwipeDismiss,

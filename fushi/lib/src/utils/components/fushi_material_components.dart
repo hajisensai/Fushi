@@ -393,7 +393,6 @@ class _FushiCardState extends State<FushiCard>
         ? FushiZoomSource(
             handle: _zoom,
             id: widget.focusId ?? widget.key,
-            borderRadius: baseRadius,
             child: surface,
           )
         : surface;

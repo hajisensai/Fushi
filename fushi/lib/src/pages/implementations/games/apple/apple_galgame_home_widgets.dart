@@ -344,7 +344,6 @@ class AppleGalgameHeroCard extends StatelessWidget {
             return AppleGalgameLift(
               builder: (BuildContext context, bool hovering) => FushiZoomSource(
                 id: 'apple-galgame-hero-${game.id}',
-                borderRadius: radius,
                 child: Builder(
                   builder: (BuildContext blockContext) => SizedBox(
                     height: height,

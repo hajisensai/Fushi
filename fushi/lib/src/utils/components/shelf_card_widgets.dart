@@ -395,10 +395,7 @@ class ShelfCoverFrame extends StatelessWidget {
     if (flat || density == ShelfCoverDensity.compact) {
       return _buildFrame(context);
     }
-    return FushiZoomArea(
-      borderRadius: shelfCoverRadius(context),
-      child: _buildFrame(context),
-    );
+    return FushiZoomArea(child: _buildFrame(context));
   }
 
   Widget _buildFrame(BuildContext context) {

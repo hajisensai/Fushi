@@ -3,7 +3,6 @@ import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/gestures.dart' show VelocityTracker;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi/src/utils/adaptive/fushi_drag_back_gesture.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/video/video_m3e_panel_theme.dart';
 import 'package:fushi/src/reader/reader_desktop_chrome.dart'
@@ -670,8 +669,7 @@ class _VideoBottomSheetFrameState extends State<_VideoBottomSheetFrame> {
 /// 面板内容自带左右分页（设置面板的分类 [TabBarView]）时，分页在竞技场里赢下横拖，
 /// 外层手势收不到松手。分页已在首页再往右甩、已在末页再往左甩时它翻不动，这一甩
 /// 交还给外层切面板（[edgeHandoffTarget]）；中间页的横甩仍只翻分页。
-class VideoPanelSwipeSwitch extends StatefulWidget
-    implements FushiOwnsHorizontalDrag {
+class VideoPanelSwipeSwitch extends StatefulWidget {
   const VideoPanelSwipeSwitch({
     required this.switcher,
     required this.child,

@@ -820,7 +820,6 @@ class GalgameHomeHeroBlock extends StatelessWidget {
             // 整块（卡 + 卡上的兄弟按钮）是详情放大的起点。
             return FushiZoomSource(
               id: 'galgame-hero-${game.id}',
-              borderRadius: BorderRadius.circular(radius),
               child: Builder(
                 builder: (BuildContext blockContext) {
                   return _BlockPose(

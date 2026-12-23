@@ -100,13 +100,7 @@ class FushiZoomHandle {
 ///
 /// 只记位置、画面与隐藏状态，不画任何控件外观，与设计系统无关。
 class FushiZoomSource extends StatefulWidget {
-  const FushiZoomSource({
-    required this.child,
-    this.handle,
-    this.id,
-    this.borderRadius = const BorderRadius.all(Radius.circular(12)),
-    super.key,
-  });
+  const FushiZoomSource({required this.child, this.handle, this.id, super.key});
 
   final Widget child;
 
@@ -115,9 +109,6 @@ class FushiZoomSource extends StatefulWidget {
 
   /// 这张卡代表谁。返回时列表可能已经重排，按它找回同一项，不会缩进别人的卡。
   final Object? id;
-
-  /// 卡片的圆角：放大时从它收到 0。
-  final BorderRadius borderRadius;
 
   /// 激活 [context] 最近的 [FushiZoomSource]（卡内的「详情」按钮用）。
   static void activate(BuildContext context) => context
@@ -163,8 +154,6 @@ class _FushiZoomSourceState extends State<FushiZoomSource> {
   /// 没有或不止一块（整块大卡）时整张卡一起放大。
   final Set<_FushiZoomAreaState> _areas = <_FushiZoomAreaState>{};
   _FushiZoomAreaState? get _area => _areas.length == 1 ? _areas.single : null;
-
-  BorderRadius get _radius => _area?.widget.borderRadius ?? widget.borderRadius;
 
   final FushiZoomHandle _own = FushiZoomHandle();
   FushiZoomHandle get _handle => widget.handle ?? _own;
@@ -263,13 +252,8 @@ class _FushiZoomSourceState extends State<FushiZoomSource> {
 ///
 /// 只登记位置，不画控件外观，与设计系统无关；不在放大起点里时直接就是 [child]。
 class FushiZoomArea extends StatefulWidget {
-  const FushiZoomArea({
-    required this.borderRadius,
-    required this.child,
-    super.key,
-  });
+  const FushiZoomArea({required this.child, super.key});
 
-  final BorderRadius borderRadius;
   final Widget child;
 
   @override
@@ -358,7 +342,7 @@ class _RenderZoomSource extends RenderProxyBox {
 /// 同时淡入；返回时原路飞回。全程只移动和等比缩放，不裁切。经 `adaptivePageRoute(zoomFromCard: true)` 创建。
 ///
 /// 只多带「从哪张卡来、落到哪里」的状态：起止矩形、卡片画面、飞行期间把原卡藏起来。画面由
-/// 主题转场外壳 `FushiBackdropPageTransitionsBuilder` 里的拖动返回层画，所以两套
+/// 主题转场外壳 `FushiBackdropPageTransitionsBuilder` 里的 [FushiZoomLayer] 画，所以两套
 /// 设计系统、iOS 边缘侧滑、Android 预测返回、页面背景全部照旧经过主题；墨水屏的
 /// 主题没有这层外壳，自然不放大。
 class FushiZoomPageRoute<T> extends MaterialPageRoute<T> {
@@ -417,7 +401,7 @@ class FushiZoomPageRoute<T> extends MaterialPageRoute<T> {
     if (_flightProgress <= _kLateLanding) _measureLanding();
   }
 
-  /// 与画面同一条曲线下的进度（[FushiDragBackLayer] 画的就是它）。
+  /// 与画面同一条曲线下的进度（`FushiZoomLayer` 画的就是它）。
   double get _flightProgress => FushiMotionScheme.of(
     navigator!.context,
   ).spatialSlow.curve.transform(controller!.value.clamp(0.0, 1.0));
@@ -443,9 +427,6 @@ class FushiZoomPageRoute<T> extends MaterialPageRoute<T> {
     box.hidden = hide;
     return true;
   }
-
-  BorderRadius get originRadius => _originRadius;
-  BorderRadius _originRadius = BorderRadius.zero;
 
   /// 此刻是否按放大画：系统「减弱动态效果」下不放大，退回主题转场。
   bool zoomsIn(BuildContext context) =>
@@ -551,7 +532,6 @@ class FushiZoomPageRoute<T> extends MaterialPageRoute<T> {
     _sourceId = source.widget.id;
     _sourceRoute = source._route;
     _originRect = rect;
-    _originRadius = source._radius;
     _tileSize = source._render!.size;
     _tileBleed = source._render!.bleed;
     _tile = source._render!.capture(View.of(source.context).devicePixelRatio);
@@ -573,7 +553,7 @@ class FushiZoomPageRoute<T> extends MaterialPageRoute<T> {
       if (_captured) _measureLanding();
       // 开始往回走：下面那页这一帧才重新布局，画完再量卡片现在在哪。
       SchedulerBinding.instance.addPostFrameCallback((Duration _) {
-        // 看状态不看 controller.isAnimating：手指按着时没有 ticker 在跑。
+        // 看状态不看 controller.isAnimating：边缘侧滑按着时没有 ticker 在跑。
         if (navigator != null && controller!.status.isAnimating) _remeasure();
       });
     }
@@ -783,7 +763,6 @@ class _FushiZoomArrivalHoldState extends State<FushiZoomArrivalHold> {
 class FushiZoomFrame {
   const FushiZoomFrame({
     required this.rect,
-    required this.radius,
     Rect? contentRect,
     this.tileRect,
     this.page = 1,
@@ -792,21 +771,21 @@ class FushiZoomFrame {
     this.scrim = 1,
   }) : contentRect = contentRect ?? rect;
 
-  /// 封面还在书架上（[t] = 0）与整页（[t] = 1，样子是 [open]）之间。卡片找不到了
+  /// 封面还在书架上（[t] = 0）与整页（[t] = 1）之间。卡片找不到了
   /// 就没有封面在飞，只剩整页淡入 / 淡出。
   factory FushiZoomFrame.between(
     FushiZoomPageRoute<Object?> route,
-    FushiZoomFrame open,
     double t,
     Size size,
   ) {
+    final Rect full = Offset.zero & size;
     final double unit = t.clamp(0.0, 1.0);
     // 页面底不缩（缩了会在四周露出一圈旧页），只有内容微微放大到位。
     final double grow = _kClosedScale + (1 - _kClosedScale) * unit;
     final Rect contentRect = Rect.fromCenter(
-      center: open.rect.center,
-      width: open.rect.width * grow,
-      height: open.rect.height * grow,
+      center: full.center,
+      width: full.width * grow,
+      height: full.height * grow,
     );
     // 先由页面底盖住旧页、再浮出内容：两页的内容从不同时半透明地叠在一起。
     final double page = math.min(1, unit / _kPageCovered);
@@ -817,12 +796,11 @@ class FushiZoomFrame {
     final Rect? origin = route.originRect;
     if (origin == null) {
       return FushiZoomFrame(
-        rect: open.rect,
-        radius: open.radius,
+        rect: full,
         contentRect: contentRect,
         page: page,
         content: content,
-        scrim: open.scrim * unit,
+        scrim: unit,
       );
     }
     final Rect? landing = route.landingRect;
@@ -830,7 +808,7 @@ class FushiZoomFrame {
     final double tile;
     if (landing == null) {
       end = Rect.fromCenter(
-        center: Offset.lerp(origin.center, open.rect.center, _kLiftLean)!,
+        center: Offset.lerp(origin.center, full.center, _kLiftLean)!,
         width: origin.width * _kLiftScale,
         height: origin.height * _kLiftScale,
       );
@@ -851,14 +829,13 @@ class FushiZoomFrame {
           : math.min(1, (1 - unit) / (1 - _kLanded));
     }
     return FushiZoomFrame(
-      rect: open.rect,
-      radius: open.radius,
+      rect: full,
       contentRect: contentRect,
       tileRect: Rect.lerp(origin, end, t),
       page: page,
       content: content,
       tile: tile,
-      scrim: open.scrim * unit,
+      scrim: unit,
     );
   }
 
@@ -871,8 +848,8 @@ class FushiZoomFrame {
   static const double _kLiftScale = 1.12;
   static const double _kLiftFade = 0.55;
 
+  /// 页面底：恒为整页。
   final Rect rect;
-  final BorderRadius radius;
 
   /// 整页内容（按全屏布局）缩放到的矩形。
   final Rect contentRect;
@@ -915,12 +892,7 @@ class FushiZoomTransition extends StatelessWidget {
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final bool flying = frame != null;
     final FushiZoomFrame f =
-        frame ??
-        FushiZoomFrame(
-          rect: Offset.zero & size,
-          radius: BorderRadius.zero,
-          scrim: 0,
-        );
+        frame ?? FushiZoomFrame(rect: Offset.zero & size, scrim: 0);
     final double scale = size.width <= 0 ? 1 : f.contentRect.width / size.width;
     final double tileScale = f.tileRect == null || route.tileSize.width <= 0
         ? 0
@@ -935,50 +907,20 @@ class FushiZoomTransition extends StatelessWidget {
             color: scheme.scrim.withValues(alpha: 0.15 * f.scrim),
           ),
         ),
-        Positioned.fromRect(
-          rect: f.rect,
-          child: IgnorePointer(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: f.radius,
-                boxShadow: <BoxShadow>[
-                  if (flying)
-                    BoxShadow(
-                      color: scheme.shadow.withValues(
-                        alpha: 0.3 * f.scrim * f.page,
-                      ),
-                      blurRadius: 32,
-                      // 只画在外面：玻璃主题的页面底色半透明，画在里面会透出来。
-                      blurStyle: BlurStyle.outer,
-                    ),
-                ],
-              ),
-            ),
+        IgnorePointer(
+          child: ColoredBox(
+            color: flying
+                ? fill.withValues(alpha: fill.a * f.page)
+                : Colors.transparent,
           ),
         ),
-        ClipRRect(
-          clipBehavior: flying ? Clip.antiAlias : Clip.none,
-          clipper: _FrameClipper(f.radius.toRRect(f.rect)),
-          child: Stack(
-            fit: StackFit.expand,
-            children: <Widget>[
-              IgnorePointer(
-                child: ColoredBox(
-                  color: flying
-                      ? fill.withValues(alpha: fill.a * f.page)
-                      : Colors.transparent,
-                ),
-              ),
-              Transform(
-                transform: Matrix4.translationValues(
-                  f.contentRect.left,
-                  f.contentRect.top,
-                  0,
-                )..scaleByDouble(scale, scale, 1, 1),
-                child: Opacity(opacity: f.content, child: child),
-              ),
-            ],
-          ),
+        Transform(
+          transform: Matrix4.translationValues(
+            f.contentRect.left,
+            f.contentRect.top,
+            0,
+          )..scaleByDouble(scale, scale, 1, 1),
+          child: Opacity(opacity: f.content, child: child),
         ),
         Positioned.fromRect(
           rect: tileBox,
@@ -996,16 +938,4 @@ class FushiZoomTransition extends StatelessWidget {
       ],
     );
   }
-}
-
-class _FrameClipper extends CustomClipper<RRect> {
-  const _FrameClipper(this.rect);
-
-  final RRect rect;
-
-  @override
-  RRect getClip(Size size) => rect;
-
-  @override
-  bool shouldReclip(_FrameClipper oldClipper) => oldClipper.rect != rect;
 }

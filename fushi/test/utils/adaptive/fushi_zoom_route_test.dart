@@ -1,4 +1,4 @@
-// 「卡片放大进详情」：起止矩形、返回时重新找卡、拖动缩回、退化。
+// 「卡片放大进详情」：起止矩形、返回时重新找卡、退化。
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
@@ -178,20 +178,6 @@ Future<FushiZoomFrame> _lastFrame(WidgetTester tester) async {
   return last!;
 }
 
-Future<TestGesture> _dragHeld(
-  WidgetTester tester,
-  Offset from,
-  Offset by,
-) async {
-  final TestGesture gesture = await tester.startGesture(from);
-  for (int i = 0; i < 10; i++) {
-    await gesture.moveBy(by / 10);
-    await tester.pump(const Duration(milliseconds: 40));
-  }
-  await tester.pump(const Duration(milliseconds: 300));
-  return gesture;
-}
-
 void main() {
   for (final MapEntry<String, PageTransitionsTheme> theme
       in <String, PageTransitionsTheme>{
@@ -274,96 +260,25 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('向下拖缩回卡片', (WidgetTester tester) async {
-    await _pumpShelf(tester);
-    final Rect card = _cell(tester, 'b');
-    await tester.tap(find.text('b'));
-    await tester.pumpAndSettle();
-    final TestGesture gesture = await _dragHeld(
-      tester,
-      const Offset(400, 200),
-      const Offset(0, 200),
-    );
-    expect(_frame(tester)!.rect.width, lessThan(700));
-    expect(_navKey.currentState!.userGestureInProgress, isTrue);
-    await gesture.up();
-    await tester.pump();
-    _expectNear((await _lastFrame(tester)).tileRect!, card, 12);
-    await tester.pumpAndSettle();
-    expect(find.byKey(_pageKey), findsNothing);
-    expect(_navKey.currentState!.userGestureInProgress, isFalse);
-  });
-
-  testWidgets('横向拖缩回卡片', (WidgetTester tester) async {
+  // 维护者 2026-12-24 拍板：只做封面放大，不做横拖 / 下拉返回。
+  testWidgets('页面中间横拖、下拉都不返回也不缩小', (WidgetTester tester) async {
     await _pumpShelf(tester);
     await tester.tap(find.text('b'));
     await tester.pumpAndSettle();
-    final TestGesture gesture = await _dragHeld(
-      tester,
-      const Offset(300, 200),
-      const Offset(250, 0),
-    );
-    expect(_frame(tester)!.rect.width, lessThan(700));
-    await gesture.up();
-    await tester.pumpAndSettle();
-    expect(find.byKey(_pageKey), findsNothing);
-    expect(_navKey.currentState!.userGestureInProgress, isFalse);
-  });
-
-  testWidgets('没拖够弹回整页', (WidgetTester tester) async {
-    await _pumpShelf(tester);
-    await tester.tap(find.text('b'));
-    await tester.pumpAndSettle();
-    final TestGesture gesture = await _dragHeld(
-      tester,
-      const Offset(400, 200),
-      const Offset(0, 100),
-    );
-    expect(_frame(tester), isNotNull);
-    await gesture.up();
-    await tester.pumpAndSettle();
-    expect(_frame(tester), isNull);
-    expect(_pageRect(tester), Offset.zero & _screen);
-    expect(_navKey.currentState!.userGestureInProgress, isFalse);
-  });
-
-  testWidgets('列表不在顶端时向下拖是滚动', (WidgetTester tester) async {
-    await _pumpShelf(tester);
-    await tester.tap(find.text('b'));
-    await tester.pumpAndSettle();
-    await tester.dragFrom(const Offset(400, 500), const Offset(0, -400));
-    await tester.pumpAndSettle();
-    final TestGesture gesture = await _dragHeld(
-      tester,
-      const Offset(400, 200),
-      const Offset(0, 250),
-    );
-    await gesture.up();
-    await tester.pumpAndSettle();
-    expect(find.byKey(_pageKey), findsOneWidget);
-    expect(_frame(tester), isNull);
-  });
-
-  testWidgets('拖着的时候程序化 pop：从当前位置缩回，计数配平', (WidgetTester tester) async {
-    await _pumpShelf(tester);
-    final Rect card = _cell(tester, 'b');
-    await tester.tap(find.text('b'));
-    await tester.pumpAndSettle();
-    final TestGesture gesture = await _dragHeld(
-      tester,
-      const Offset(400, 200),
-      const Offset(0, 100),
-    );
-    final Rect held = _frame(tester)!.rect;
-    _navKey.currentState!.pop();
-    await tester.pump();
-    _expectNear(_frame(tester)!.rect, held, 12);
-    expect(_navKey.currentState!.userGestureInProgress, isFalse);
-    _expectNear((await _lastFrame(tester)).tileRect!, card, 12);
-    await gesture.up();
-    await tester.pumpAndSettle();
-    expect(find.byKey(_pageKey), findsNothing);
-    expect(tester.takeException(), isNull);
+    for (final Offset by in const <Offset>[Offset(350, 0), Offset(0, 300)]) {
+      final TestGesture gesture = await tester.startGesture(
+        const Offset(300, 200),
+      );
+      for (int i = 0; i < 10; i++) {
+        await gesture.moveBy(by / 10);
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(_frame(tester), isNull);
+      expect(_navKey.currentState!.userGestureInProgress, isFalse);
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(find.byKey(_pageKey), findsOneWidget);
+    }
   });
 
   testWidgets('长按菜单里点详情：仍从那张卡放大', (WidgetTester tester) async {
