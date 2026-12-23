@@ -174,7 +174,6 @@ test/lookup/overlay_touch_side_swipe_close_test.dart	1
 test/lookup/pre_mine_sentence_edit_test.dart	1
 test/media/audiobook/audio_image_mask_reveal_test.dart	4
 test/media/audiobook/audio_reference_import_guard_test.dart	1
-test/media/audiobook/audiobook_background_resync_test.dart	8
 test/media/audiobook/audiobook_clip_dynamic_divergence_guard_test.dart	2
 test/media/audiobook/audiobook_clip_export_logging_guard_test.dart	2
 test/media/audiobook/audiobook_clip_export_too_long_bug1320_test.dart	1
@@ -285,7 +284,6 @@ test/media/video/video_import_cover_gate_guard_test.dart	1
 test/media/video/video_import_entry_gated_test.dart	1
 test/media/video/video_jump_history_test.dart	2
 test/media/video/video_lifecycle_static_test.dart	2
-test/media/video/video_lua_script_wiring_guard_test.dart	8
 test/media/video/video_mpv_config_test.dart	3
 test/media/video/video_mpv_ui_thread_native_calls_guard_test.dart	5
 test/media/video/video_playable_end_test.dart	1
@@ -870,4 +868,3 @@ test/widgets/wgc_pump_interval_guard_test.dart	1
 test/widgets/wgc_pump_tick_agile_guard_test.dart	1
 test/widgets/window_backdrop_decoupling_test.dart	1
 test/windows/location_capability_guard_test.dart	1
-test/windows/runner_cold_start_black_window_guard_test.dart	9
