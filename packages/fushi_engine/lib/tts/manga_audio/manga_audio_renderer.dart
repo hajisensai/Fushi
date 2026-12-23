@@ -1189,10 +1189,29 @@ final RegExp _localCopyName = RegExp(r'^[0-9a-f]{16}\.[a-z0-9]{1,8}$');
 
 /// 后缀：`m4a` / `wav`（一句的正式文件，停顿句是 wav）、`ph.wav`（占位）、
 /// `s<种子>.<ext>`（换种子）、`f<摘要>.<ext>`（换本地音频）；暂存（`.stage`）与发布时的
-/// 备份（`.prev`）插在扩展名前。
+/// 备份（`.prev`）插在扩展名前。卷换过页号之后，想要的名字被占着时在它们前面再加一段
+/// `m<数>`（[mangaFreeFileName]）。
 final RegExp _rendererSuffix = RegExp(
-  r'^(?:(?:s\d+|f[0-9a-f]{16})\.)?(?:stage\.|prev\.)?(?:m4a|wav)$|^ph\.(?:stage\.|prev\.)?wav$',
+  r'^(?:(?:s\d+|f[0-9a-f]{16})\.)?(?:m\d+\.)?(?:stage\.|prev\.)?(?:m4a|wav)$'
+  r'|^ph\.(?:m\d+\.)?(?:stage\.|prev\.)?wav$',
 );
+
+final RegExp _freeSuffix = RegExp(r'\.m\d+$');
+
+/// [wanted]（相对路径）没被 [taken] 占用就是它自己，占用了换一个本类仍认得的名字
+/// （`p6b0.m4a` → `p6b0.m1.m4a`）。选中的名字记进 [taken]。名字不分大小写比（Windows /
+/// macOS 上只有大小写不同的两个名字是同一个文件）。
+String mangaFreeFileName(String wanted, Set<String> taken) {
+  if (taken.add(wanted.toLowerCase())) return wanted;
+  final String ext = p.posix.extension(wanted);
+  final String stem = p.posix
+      .withoutExtension(wanted)
+      .replaceFirst(_freeSuffix, '');
+  for (int n = 1; ; n++) {
+    final String name = '$stem.m$n$ext';
+    if (taken.add(name.toLowerCase())) return name;
+  }
+}
 
 /// [name] 是不是 [MangaAudioRenderer] 按句命名规则给 [lineIds] 里某一句写出的文件
 /// （[mangaLineFileName]、[mangaPlaceholderFileName]、[mangaCandidateFileName]、

@@ -25,6 +25,7 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_render_plan.dart'
         mangaStagedFileName;
 import 'package:fushi_engine/tts/manga_audio/manga_audio_renderer.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_retired.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
@@ -723,6 +724,13 @@ void main() {
     expect(page0.first.textFixes, <int, String>{1: '元気?'});
     expect(page0.first.source, TtsCastSource.user);
     expect(script.roster.keys, contains('花子'));
+
+    // 改完之后卷换过页号：同一个行身份可能已经是另一句，不撤。
+    final MangaRetiredStore moved = mangaRetiredStoreFor(model);
+    await moved.save(bookKey, const MangaRetiredContent(epoch: 'u9'));
+    expect((await undo()).status, OpUndoStatus.superseded);
+    expect((await readScript()).linesOnPage(0).first.speaker, '花子');
+    await moved.fileFor(bookKey).delete();
 
     expect((await undo()).status, OpUndoStatus.done);
     script = await readScript();

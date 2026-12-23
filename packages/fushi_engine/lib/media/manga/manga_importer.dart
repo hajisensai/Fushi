@@ -23,6 +23,7 @@ import 'package:fushi_engine/media/manga/manga_json_background.dart';
 import 'package:fushi_engine/media/manga/manga_json_document.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_page_update.dart';
 import 'package:fushi_engine/media/media_extensions.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/storage/long_path_tree.dart';
@@ -877,7 +878,8 @@ class MangaImporter {
   ///
   /// [MangaRebuildTarget.kind] 是「来源变了」时，换上去之前先把旧版本的 OCR 结果与附属
   /// 文件并进新版本（[carryMangaVolumeState]），换完把按页号记的位置迁到新页号
-  /// （[relocateMangaPageAnchors]）。
+  /// （[relocateMangaPageAnchors]），有声漫画的演出稿与成品同样换到新页号
+  /// （[MangaAudioPageUpdates]）。
   static Future<String> _rebuildInPlace({
     required FushiDatabase db,
     required Directory srcDir,
@@ -915,22 +917,45 @@ class MangaImporter {
         await place();
       } else {
         // 读旧 manga.json → 并进新版本 → 换目录整段持它的写锁：中间落盘的整卷 OCR
-        // 结果不能被旧的一份盖掉。
+        // 结果不能被旧的一份盖掉。外面再占住这一卷的有声产物：演出稿与成品按旧页号
+        // 做的，要跟着页表一起换（正在标注 / 生成就抛忙，这一卷留到下一轮扫描）。
         final String oldDir = target.extractDir;
-        relocation = await runExclusiveOnMangaJson(
-          p.join(oldDir, MangaStorage.kMangaJsonFileName),
+        relocation = await MangaAudioPageUpdates.guarded(
+          db,
+          target.bookKey,
           () async {
-            final MangaPageRelocation pages =
-                await carryMangaVolumeStateInBackground(
-                  oldDir: oldDir,
-                  stagedDir: staged,
-                );
-            if (pages.related ||
-                target.kind != MangaRebuildKind.sourceChangedUnrecorded) {
-              await place();
-              return pages;
+            final MangaPageRelocation? pages;
+            final Map<String, MangaArchivedPage> returnable =
+                await MangaAudioPageUpdates.returnablePages(target.bookKey);
+            try {
+              pages = await runExclusiveOnMangaJson(
+                p.join(oldDir, MangaStorage.kMangaJsonFileName),
+                () async {
+                  final MangaVolumeCarry carry =
+                      await carryMangaVolumeStateInBackground(
+                        oldDir: oldDir,
+                        stagedDir: staged,
+                        archived: returnable,
+                      );
+                  if (!carry.pages.related &&
+                      target.kind == MangaRebuildKind.sourceChangedUnrecorded) {
+                    return null;
+                  }
+                  await MangaAudioPageUpdates.begin(
+                    db,
+                    bookKey: target.bookKey,
+                    stagedDir: staged,
+                    carry: carry,
+                  );
+                  await place();
+                  return carry.pages;
+                },
+              );
+            } finally {
+              // 换成了就照日志做完，没换成日志在这里作废。
+              await MangaAudioPageUpdates.finish(db, target.bookKey);
             }
-            return null;
+            return pages;
           },
         );
         if (relocation == null) {

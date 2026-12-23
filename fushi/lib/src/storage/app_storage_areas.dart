@@ -389,15 +389,6 @@ enum AppStorageArea implements StorageArea {
     deletabilityOverride: StorageEntryDeletability.no,
   ),
 
-  /// 有声书 / 漫画有声的选角与台本 `<support>/tts_cast`（用户做的）。
-  ttsCast(
-    id: 'tts_cast',
-    root: StorageRootId.support,
-    relativePath: 'tts_cast',
-    category: StorageCategoryId.database,
-    lifecycle: StorageLifecycle.userData,
-  ),
-
   /// 有声书制作台的渲染工作目录 `<support>/tts_render`（排队 / 做了一半的成品）。
   ttsRender(
     id: 'tts_render',
@@ -452,24 +443,6 @@ enum AppStorageArea implements StorageArea {
     id: 'tts_reference_audio',
     root: StorageRootId.support,
     relativePath: 'tts_reference_audio',
-    category: StorageCategoryId.database,
-    lifecycle: StorageLifecycle.userData,
-  ),
-
-  /// 漫画有声成品 `<support>/manga_audio/<书>`。
-  mangaAudio(
-    id: 'manga_audio',
-    root: StorageRootId.support,
-    relativePath: 'manga_audio',
-    category: StorageCategoryId.database,
-    lifecycle: StorageLifecycle.userData,
-  ),
-
-  /// 漫画广播剧轨 `<support>/manga_drama/<书>`。
-  mangaDrama(
-    id: 'manga_drama',
-    root: StorageRootId.support,
-    relativePath: 'manga_drama',
     category: StorageCategoryId.database,
     lifecycle: StorageLifecycle.userData,
   ),

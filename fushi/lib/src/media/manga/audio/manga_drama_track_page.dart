@@ -28,6 +28,7 @@ import 'package:fushi/src/media/manga/audio/manga_drama_track_service.dart';
 import 'package:fushi/src/media/manga/audio/manga_drama_track_tasks.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
+import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -295,6 +296,12 @@ class _MangaDramaTrackPanelState extends State<MangaDramaTrackPanel>
       );
     } on MangaDramaTaskBusy catch (busy) {
       task = busy.running;
+    } on MangaDramaVolumeBlocked {
+      FushiToast.show(
+        msg: t.manga_audio_pages_updating,
+        severity: ToastSeverity.warning,
+      );
+      return;
     }
     setState(() => _attach(task));
   }

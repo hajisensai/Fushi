@@ -528,9 +528,9 @@ class _MangaAudioStudioPageState extends State<MangaAudioStudioPage>
         presetId: base,
         kind: TtsRenderJobKind.manga,
       );
-    } on TtsRenderRejected {
+    } on TtsRenderRejected catch (e) {
       FushiToast.show(
-        msg: t.manga_audio_package_error_importing,
+        msg: ttsRenderFailureText(e.reason),
         severity: ToastSeverity.error,
       );
       return;
@@ -794,9 +794,9 @@ class _MangaAudioStudioPageState extends State<MangaAudioStudioPage>
         kind: TtsRenderJobKind.manga,
         lineRequests: requests,
       );
-    } on TtsRenderRejected {
+    } on TtsRenderRejected catch (e) {
       FushiToast.show(
-        msg: t.manga_audio_package_error_importing,
+        msg: ttsRenderFailureText(e.reason),
         severity: ToastSeverity.error,
       );
       return;

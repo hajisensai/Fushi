@@ -25,10 +25,15 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/manga/manga_json_background.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart'
     show MokuroPayload;
+import 'package:fushi_engine/tts/manga_audio/manga_audio_page_update.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_registration.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart'
     show mangaPayloadOcrSignature;
 import 'package:path/path.dart' as p;
+
+export 'package:fushi_engine/tts/manga_audio/manga_audio_registration.dart'
+    show mangaAudioCues, mangaAudioLinePath;
 
 /// 一本漫画已登记的有声成品。
 class MangaAudioRegistration {
@@ -49,44 +54,29 @@ class MangaAudioRegistration {
       mangaAudioLinePath(manifestFile, line);
 }
 
-/// 清单里一句音频（相对清单目录）的绝对路径。
-String mangaAudioLinePath(File manifestFile, MangaRenderedLine line) =>
-    p.normalize(p.join(manifestFile.parent.path, line.file));
-
-/// 库里每句一条 cue（与清单行一一对应）。
-List<AudioCue> mangaAudioCues(String bookKey, MangaRenderManifest manifest) =>
-    <AudioCue>[
-      for (int i = 0; i < manifest.lines.length; i++)
-        _cueFor(bookKey, manifest.lines[i], i),
-    ];
-
-AudioCue _cueFor(String bookKey, MangaRenderedLine line, int index) =>
-    AudioCue()
-      ..bookKey = bookKey
-      ..chapterHref = mangaPageHref(line.page)
-      ..sentenceIndex = index
-      ..textFragmentId = mangaBlocksFragment(line.blocks)
-      ..text = line.text
-      ..startMs = 0
-      ..endMs = line.durationMs
-      ..audioFileIndex = index;
-
 /// 登记（或整份替换）[bookKey] 的漫画有声成品。幂等：同一份清单重复登记得到同样的
 /// 行；换了清单则音频列表、对齐与 cue 整组换掉。进度按仓库层既有规则处理：音频列表
 /// 真变了且断点所在文件之前变了才归零，cue 时长变了按旧 / 新 cue 换算
 /// （`AudiobookRepository.replaceAudio` / `saveCues`）。
+///
+/// 清单还是没跟上换页的旧内容（[MangaAudioPageUpdates.isOutdatedExternal]）时抛
+/// [StateError]、什么都不写：入口先用 [checkMangaAudioManifest] 校验，给用户说明原因。
 Future<void> registerMangaAudio(
   FushiDatabase db, {
   required String bookKey,
   required File manifestFile,
   required MangaRenderManifest manifest,
 }) => db.transaction(() async {
+  final StoredPath stored = rootRegistry.toStored(manifestFile.absolute.path);
+  if (MangaAudioPageUpdates.isOutdatedExternal(bookKey, stored, manifest)) {
+    throw StateError(kMangaAudioExternalOwed);
+  }
   final AudiobookRepository repo = AudiobookRepository(db);
   await repo.ensureAudiobook(bookKey);
   await repo.replaceAlignment(
     bookKey: bookKey,
     format: kMangaAlignmentFormat,
-    path: rootRegistry.toStored(manifestFile.absolute.path),
+    path: stored,
   );
   await repo.replaceAudio(
     bookKey: bookKey,
@@ -99,7 +89,19 @@ Future<void> registerMangaAudio(
     bookKey: bookKey,
     cues: mangaAudioCues(bookKey, manifest),
   );
+  await MangaAudioPageUpdates.externalRegistered(bookKey, stored);
 });
+
+/// 登记着的外部清单还没跟上卷的页号（它所在的盘没接上、或目录写不进去，BUG-6339）：里面的
+/// 页号都是旧版本的，不能播、不能按句改、不能导出。接回来补上、重新导入或重新生成之后恢复。
+Future<bool> mangaExternalAudioOwed(FushiDatabase db, String bookKey) async =>
+    MangaAudioPageUpdates.owesExternal(
+      bookKey,
+      (await db.getAudiobookByBookKey(bookKey))?.alignmentPath,
+    );
+
+/// [mangaExternalAudioOwed] 时的失败码。
+const String kMangaAudioExternalOwed = 'manga_external_pages';
 
 /// 单句补回之后更新库：生成端已用 [MangaRenderManifest.replaceLine] 换好这一句并
 /// 存回清单，这里只把这一句的音频路径、时长与文本写进库，其余句子原样不动。
@@ -168,7 +170,9 @@ Future<bool> updateMangaAudioLines(
   }
   final List<AudioCue> nextCues = <AudioCue>[
     for (int i = 0; i < stored.length; i++)
-      indexes.contains(i) ? _cueFor(bookKey, manifest.lines[i], i) : stored[i],
+      indexes.contains(i)
+          ? mangaAudioCue(bookKey, manifest.lines[i], i)
+          : stored[i],
   ];
   // 句子结构没变、只换了这几句的音频：cue、音频列表与续听位置一起改，断点仍在同一句
   // （落在被换的句子里就从它开头接着听），不按「换了一套音频」归零。
@@ -182,20 +186,27 @@ Future<bool> updateMangaAudioLines(
   return true;
 }
 
-/// [bookKey] 登记过的漫画有声成品；没有、不是漫画格式、清单读不出来都返回 null。
+/// [bookKey] 登记过的漫画有声成品；没有、不是漫画格式、清单读不出来都返回 null。卷就地
+/// 更新后清单还没换到新页号（上次中断、外部清单所在的盘刚接回来）时先补做完；补不上也是
+/// null——旧页号的清单不能拿来播（BUG-6339）。
 Future<MangaAudioRegistration?> loadMangaAudio(
   FushiDatabase db,
   String bookKey,
 ) async {
   final AudiobookRow? row = await db.getAudiobookByBookKey(bookKey);
   if (row == null || row.alignmentFormat != kMangaAlignmentFormat) return null;
+  if (!await MangaAudioPageUpdates.settle(db, bookKey) ||
+      MangaAudioPageUpdates.owesExternal(bookKey, row.alignmentPath)) {
+    return null;
+  }
   final File manifestFile = File(
     rootRegistry.localPathOrEmpty(row.alignmentPath),
   );
   final MangaRenderManifest? manifest = await MangaRenderManifest.load(
     manifestFile,
   );
-  if (manifest == null) return null;
+  // 一句都没有 = 换页后全卷都待重标：没有可播放的，不起一个空会话。
+  if (manifest == null || manifest.lines.isEmpty) return null;
   return MangaAudioRegistration(
     bookKey: bookKey,
     manifestFile: manifestFile,
@@ -218,6 +229,9 @@ enum MangaAudioImportResult {
 
   /// 清单记的 OCR 签名与本卷当前 OCR 不符（OCR 重跑过：块下标对不上，高亮会错位）。
   ocrMismatch,
+
+  /// 清单还是卷换页之前的旧内容，页号对不上现在的卷，又没法就地改（BUG-6339）。
+  pagesOutdated,
 }
 
 /// 清单是不是这一卷当前 OCR 的成品：页数不符 → [MangaAudioImportResult.pageMismatch]；
@@ -275,6 +289,16 @@ Future<MangaAudioManifestCheck> checkMangaAudioManifest(
       failure: MangaAudioImportResult.invalid,
     );
   }
+  if (MangaAudioPageUpdates.isOutdatedExternal(
+    bookKey,
+    rootRegistry.toStored(manifestFile.absolute.path),
+    manifest,
+  )) {
+    return MangaAudioManifestCheck._(
+      failure: MangaAudioImportResult.pagesOutdated,
+      manifest: manifest,
+    );
+  }
   int? volumePages;
   final EpubBookRow? row = await db.getEpubBook(bookKey);
   if (row != null) {
@@ -323,7 +347,39 @@ Future<MangaAudioImportResult> importMangaAudioManifest(
   FushiDatabase db, {
   required String bookKey,
   required File manifestFile,
-}) => mangaAudioWriteGate.run(bookKey, () async {
+}) async {
+  await settleMangaAudioImport(
+    db,
+    bookKey: bookKey,
+    manifestFile: manifestFile,
+  );
+  return mangaAudioWriteGate.run(
+    bookKey,
+    () => _importMangaAudioManifest(db, bookKey, manifestFile),
+  );
+}
+
+/// 校验 [manifestFile] 之前：它欠着的换页先就地补上（[MangaAudioPageUpdates.settleForImport]）。
+/// 导入入口（界面与控制通道）都先走这里，在拿这一卷的读写闸之前。
+Future<void> settleMangaAudioImport(
+  FushiDatabase db, {
+  required String bookKey,
+  required File manifestFile,
+}) => MangaAudioPageUpdates.settleForImport(
+  db,
+  bookKey,
+  rootRegistry.toStored(manifestFile.absolute.path),
+);
+
+Future<MangaAudioImportResult> _importMangaAudioManifest(
+  FushiDatabase db,
+  String bookKey,
+  File manifestFile,
+) async {
+  // 上一份登记的页号还没对完就换登记，补做时会按旧的那份写回来。
+  if (MangaAudioPageUpdates.isBlocked(bookKey)) {
+    throw MangaAudioVolumeBusyException(bookKey, kMangaAudioPagesUpdating);
+  }
   final MangaAudioManifestCheck check = await checkMangaAudioManifest(
     db,
     bookKey: bookKey,
@@ -337,7 +393,7 @@ Future<MangaAudioImportResult> importMangaAudioManifest(
     manifest: check.manifest!,
   );
   return MangaAudioImportResult.imported;
-});
+}
 
 /// [row] 是不是一份真的登记（`ensureAudiobookRow` 建出的空行不算）。
 bool audiobookRowHasRegistration(AudiobookRow row) =>

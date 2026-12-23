@@ -477,6 +477,32 @@ class AudiobookRepository {
     );
   });
 
+  /// 同一份逐句成品换了句子的排布（漫画卷就地更新：页号变了、有的句子退下来了）：整组
+  /// cue、音频列表与断点在一个事务里一起换。断点由调用方按「还是哪一句、句内哪里」算好
+  /// 给出——句子的下标变了，这里从新旧时长推不出来。与别的换算一样不盖位置时间戳。
+  /// 幂等：同一组参数重放得到同样的行。
+  Future<void> relocateCues({
+    required String bookKey,
+    required List<AudioCue> cues,
+    required List<String> audioPaths,
+    required int positionMs,
+  }) => _db.transaction(() async {
+    await _db.replaceCuesForBook(
+      bookKey,
+      cues.map(AudioCue.toCompanion).toList(),
+    );
+    await _db.patchAudiobook(
+      bookKey,
+      AudiobooksCompanion(
+        audioPathsJson: Value<List<StoredPathElement>?>(<StoredPathElement>[
+          for (final String path in audioPaths) rootRegistry.toStored(path),
+        ]),
+        audioRoot: const Value<StoredPath?>(null),
+      ),
+    );
+    await _state.rebasePosition(bookKey, (int _) => positionMs);
+  });
+
   /// 换对齐字幕（唯一写 alignment 两列的入口）。[path] 是逻辑路径：调用方在自己的边界
   /// 把本机路径换成 [StoredPath]（`rootRegistry.toStored`），仓库不收字符串路径。
   Future<void> replaceAlignment({

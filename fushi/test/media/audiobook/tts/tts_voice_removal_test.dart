@@ -266,7 +266,7 @@ void main() {
       await store.setActivePresetId('b', selected: true);
       await tester.runAsync(() async {
         final Directory cast = await enginePaths.areaDirectory(
-          AppStorageArea.ttsCast,
+          EngineStorageArea.ttsCast,
         );
         await cast.create(recursive: true);
         await File(p.join(cast.path, 'x.json')).writeAsString('{"voice":"b"}');

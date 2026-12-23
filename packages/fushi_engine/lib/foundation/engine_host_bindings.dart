@@ -31,6 +31,7 @@ import 'package:fushi_engine/ocr/ocr_host_bindings.dart'
     show OcrIsolateBootstrap;
 import 'package:fushi_engine/ocr/ocr_inference.dart' show OcrSessionFactory;
 import 'package:fushi_engine/pdf/pdfium_runtime.dart' show PdfiumInitializer;
+import 'package:fushi_engine/tts/manga_audio/manga_audio_volume_gate.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
     show FfmpegRemoteInputRoute;
 import 'package:meta/meta.dart';
@@ -85,6 +86,7 @@ final class EngineHostBindings {
     required this.ocrSessionFactory,
     required this.ocrIsolateBootstrap,
     required this.platformSystemProxyReader,
+    required this.mangaAudioVolumeGate,
   });
 
   /// 引擎自己起的常驻 worker isolate（内置 BT 引擎）：只把日志转回主 isolate，别的钩子它用不到，
@@ -115,7 +117,8 @@ final class EngineHostBindings {
       ocrIsolateBootstrap = const HostNotApplicable('worker isolate 不跑 OCR'),
       platformSystemProxyReader = const HostNotApplicable(
         'worker isolate 不发要解析系统代理的出站请求',
-      );
+      ),
+      mangaAudioVolumeGate = const HostNotApplicable('worker isolate 不扫书库');
 
   /// 结构化日志（`engineLog`）。
   final EngineLogSink log;
@@ -167,6 +170,10 @@ final class EngineHostBindings {
   /// 平台通道读；桌面三平台引擎自己有原生读取，不用它。
   final HostSlot<PlatformSystemProxyReader> platformSystemProxyReader;
 
+  /// 一卷漫画的有声产物现在谁在用（`mangaAudioVolumeGate`）：来源扫描就地换页表时与标注 / 生成 /
+  /// 导入导出互斥；不适用 = 宿主没有这些任务，没有人会忙。
+  final HostSlot<MangaAudioVolumeGate> mangaAudioVolumeGate;
+
   /// 钩子表（`docs/agent/server-parity-gaps.md` 的生成段读它）。
   List<HostSlotEntry> get slots => <HostSlotEntry>[
     HostSlotEntry(
@@ -190,6 +197,7 @@ final class EngineHostBindings {
     HostSlotEntry('ocrSessionFactory', ocrSessionFactory),
     HostSlotEntry('ocrIsolateBootstrap', ocrIsolateBootstrap),
     HostSlotEntry('platformSystemProxyReader', platformSystemProxyReader),
+    HostSlotEntry('mangaAudioVolumeGate', mangaAudioVolumeGate),
   ];
 }
 
@@ -214,6 +222,7 @@ final EngineHostBindings _uninstalled = EngineHostBindings(
   ocrSessionFactory: const HostNotApplicable(_kUninstalled),
   ocrIsolateBootstrap: const HostNotApplicable(_kUninstalled),
   platformSystemProxyReader: const HostNotApplicable(_kUninstalled),
+  mangaAudioVolumeGate: const HostNotApplicable(_kUninstalled),
 );
 
 EngineHostBindings _current = _uninstalled;
@@ -279,6 +288,7 @@ void _patch({
   HostSlot<OcrSessionFactory Function()>? ocrSessionFactory,
   HostSlot<OcrIsolateBootstrapBinding>? ocrIsolateBootstrap,
   HostSlot<PlatformSystemProxyReader>? platformSystemProxyReader,
+  HostSlot<MangaAudioVolumeGate>? mangaAudioVolumeGate,
 }) {
   final EngineHostBindings b = _current;
   _current = EngineHostBindings(
@@ -302,6 +312,7 @@ void _patch({
     ocrIsolateBootstrap: ocrIsolateBootstrap ?? b.ocrIsolateBootstrap,
     platformSystemProxyReader:
         platformSystemProxyReader ?? b.platformSystemProxyReader,
+    mangaAudioVolumeGate: mangaAudioVolumeGate ?? b.mangaAudioVolumeGate,
   );
 }
 
@@ -408,6 +419,17 @@ bool get aacsDecryptionAvailable => _current.aacsDecryptionAvailable;
 @visibleForTesting
 set aacsDecryptionAvailable(bool available) =>
     _patch(aacsDecryptionAvailable: available);
+
+final MangaAudioVolumeGate _soleMangaAudioVolumeGate =
+    SoleMangaAudioVolumeGate();
+
+/// 一卷漫画有声产物的占用口（宿主没有制作任务时只排队，不会忙）。
+MangaAudioVolumeGate get mangaAudioVolumeGate =>
+    _current.mangaAudioVolumeGate.valueOrNull ?? _soleMangaAudioVolumeGate;
+
+@visibleForTesting
+set mangaAudioVolumeGate(MangaAudioVolumeGate gate) =>
+    _patch(mangaAudioVolumeGate: HostProvided<MangaAudioVolumeGate>(gate));
 
 /// 宿主的 PDFium 初始化；null = 宿主没有 PDFium。读它的是 `ensurePdfium`。
 PdfiumInitializer? get pdfiumInitializer => _current.pdfium.valueOrNull;

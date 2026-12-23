@@ -41,7 +41,9 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_provider_displa
 import 'package:fushi/src/media/video/metadata/video_metadata_provider_label.dart';
 import 'package:fushi/src/utils/net/ffmpeg_relay_route.dart';
 import 'package:fushi_engine/ocr/ocr_inference.dart' show OcrSessionFactory;
+import 'package:fushi/src/media/manga/audio/manga_audio_page_update_gate.dart';
 import 'package:fushi/src/media/manga/manga_panel_model_service.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_volume_gate.dart';
 import 'package:fushi/src/pdf/pdf_engine.dart';
 import 'package:fushi_engine/pdf/pdfium_runtime.dart' show PdfiumInitializer;
 import 'package:fushi_net_trust/fushi_net_trust.dart' show ensureAppTlsTrust;
@@ -169,6 +171,11 @@ EngineHostBindings appEngineHostBindings() => EngineHostBindings(
       : const HostNotApplicable<PlatformSystemProxyReader>(
           '桌面三平台引擎自己有原生读取；iOS 没有读取通道',
         ),
+  // 漫画卷就地换页表时与标注 / 生成 / 导入导出 / 广播剧任务互斥（BUG-6339）。任务表挂在
+  // AppModel 上，建好后由它绑进来；没绑的 isolate（弹窗 / 副屏）里没有这些任务。
+  mangaAudioVolumeGate: const HostProvided<MangaAudioVolumeGate>(
+    AppMangaAudioVolumeGate(),
+  ),
 );
 
 /// 装本 isolate 的引擎装配（[installEngine]，一个 isolate 只能装一次）与别的包的装配点。

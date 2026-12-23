@@ -14,19 +14,24 @@ import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart' show AudiobookRow, rootRegistry;
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_ledger.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_page_update.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_renderer.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_retired.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart'
     show TtsRenderFailure;
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
-    show audiobookRowHasRegistration;
+    show
+        audiobookRowHasRegistration,
+        kMangaAudioExternalOwed,
+        mangaExternalAudioOwed;
 import 'package:fushi/src/storage/app_storage_areas.dart';
 
 Directory _castDir(AudioProductionHost appModel) => Directory(
-  AppStorageArea.ttsCast.pathUnder(appModel.databaseDirectory.path),
+  EngineStorageArea.ttsCast.pathUnder(appModel.databaseDirectory.path),
 );
 
 /// 每卷演出稿：`<db>/tts_cast/<sha1>.manga-script.json`。
@@ -38,9 +43,17 @@ MangaAnnotationLedgerStore mangaAnnotationLedgerStoreFor(
   AudioProductionHost appModel,
 ) => MangaAnnotationLedgerStore(_castDir(appModel));
 
+/// 卷就地更新时退下来的旧台词与声音（BUG-6339）：`<db>/tts_cast/<sha1>.manga-pages.json`
+/// 与 `<db>/manga_audio/<sha1>.retired/`。
+MangaRetiredStore mangaRetiredStoreFor(AudioProductionHost appModel) =>
+    MangaRetiredStore(
+      root: _castDir(appModel),
+      audioRoot: mangaAudioRoot(appModel),
+    );
+
 /// 成品根目录。
 Directory mangaAudioRoot(AudioProductionHost appModel) => Directory(
-  AppStorageArea.mangaAudio.pathUnder(appModel.databaseDirectory.path),
+  EngineStorageArea.mangaAudio.pathUnder(appModel.databaseDirectory.path),
 );
 
 /// 一卷的成品清单文件。
@@ -49,7 +62,7 @@ File mangaRenderManifestFile(AudioProductionHost appModel, String bookKey) =>
 
 /// 广播剧 / 动画音轨成品根目录。
 Directory mangaDramaRoot(AudioProductionHost appModel) => Directory(
-  AppStorageArea.mangaDrama.pathUnder(appModel.databaseDirectory.path),
+  EngineStorageArea.mangaDrama.pathUnder(appModel.databaseDirectory.path),
 );
 
 /// 一卷的广播剧成品清单文件。
@@ -156,17 +169,26 @@ const String kMangaAudioDramaFailure = 'manga_audio_drama';
 /// 要改的那份清单：同 [mangaAudioEditTarget]，但登记的是广播剧 / 动画音轨时抛
 /// [TtsRenderFailure]（[kMangaAudioDramaFailure]）——广播剧的段不是按演出稿逐句出的，
 /// 改合成清单再写库会把登记悄悄换回合成成品（BUG-5340），要先整卷生成换成合成成品
-/// （拍板 pr4255b）。app 内入口与 ctl 共用这一个判据。
+/// （拍板 pr4255b）。页号还没对完的卷同样抛（[kMangaAudioPagesUpdating]）：行身份还是旧
+/// 页号的，改下去会改到别的句子上；外部清单还欠着换页时也一样
+/// （[kMangaAudioExternalOwed]）。app 内入口与 ctl 共用这一个判据。
 Future<MangaAudioEditTarget> mangaLineEditTarget(
   AudioProductionHost appModel,
   String bookKey,
 ) async {
+  if (MangaAudioPageUpdates.isBlocked(bookKey)) {
+    throw const TtsRenderFailure(kMangaAudioPagesUpdating);
+  }
   final MangaAudioEditTarget target = await mangaAudioEditTarget(
     appModel,
     bookKey,
   );
   if (target.kind == MangaAudioProductKind.drama) {
     throw const TtsRenderFailure(kMangaAudioDramaFailure);
+  }
+  if (target.kind == MangaAudioProductKind.external &&
+      await mangaExternalAudioOwed(appModel.database, bookKey)) {
+    throw const TtsRenderFailure(kMangaAudioExternalOwed);
   }
   return target;
 }

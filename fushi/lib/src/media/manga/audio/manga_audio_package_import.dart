@@ -589,7 +589,10 @@ Future<void> _importVolume(
         o.bookKey = bookKey;
         journal
           ..['bookKey'] = bookKey
-          ..['created'] = o.created;
+          ..['created'] = o.created
+          ..['pageEpoch'] = (await mangaRetiredStoreFor(
+            host,
+          ).load(bookKey)).epoch;
 
         // 演出稿：经店写入（同一卷的读写串行、打开着的会话能察觉被别处存过）。
         final String? scriptRel = volume.script;
@@ -898,6 +901,14 @@ Future<MangaPackageUndoResult> revertMangaAudioPackageImport(
         final Object? revision = v['revision'];
         if (revision != null &&
             await audiobookRegistrationRevision(db, bookKey) != revision) {
+          kept.add(bookKey);
+          keptVolumes.add(bookKey);
+          continue;
+        }
+        // 导入之后卷换过页号：备份里的演出稿 / 成品 / 登记都是旧页号的。
+        if (v['created'] != true &&
+            v['pageEpoch'] !=
+                (await mangaRetiredStoreFor(host).load(bookKey)).epoch) {
           kept.add(bookKey);
           keptVolumes.add(bookKey);
           continue;

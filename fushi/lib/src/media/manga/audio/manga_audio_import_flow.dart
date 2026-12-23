@@ -6,6 +6,8 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_page_update.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_volume_gate.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
@@ -32,6 +34,10 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
     msg: t.manga_audio_import_ocr_mismatch,
     severity: ToastSeverity.warning,
   ),
+  MangaAudioImportResult.pagesOutdated => (
+    msg: t.manga_audio_import_pages_outdated,
+    severity: ToastSeverity.warning,
+  ),
 };
 
 Future<void> pickAndImportMangaAudio(FushiDatabase db, String bookKey) async {
@@ -43,11 +49,20 @@ Future<void> pickAndImportMangaAudio(FushiDatabase db, String bookKey) async {
   );
   final String? path = picked?.files.single.path;
   if (path == null) return;
-  final MangaAudioImportResult result = await importMangaAudioManifest(
-    db,
-    bookKey: bookKey,
-    manifestFile: File(path),
-  );
+  final MangaAudioImportResult result;
+  try {
+    result = await importMangaAudioManifest(
+      db,
+      bookKey: bookKey,
+      manifestFile: File(path),
+    );
+  } on MangaAudioVolumeBusyException {
+    FushiToast.show(
+      msg: t.manga_audio_pages_updating,
+      severity: ToastSeverity.warning,
+    );
+    return;
+  }
   final ({String msg, ToastSeverity severity}) feedback =
       mangaAudioImportFeedback(result);
   FushiToast.show(msg: feedback.msg, severity: feedback.severity);

@@ -100,6 +100,8 @@ void main() {
           '窄写入口改行前读本行（ensureAudiobook 之后，行必在）',
       'packages/fushi_engine/lib/sync/sync_asset_package_service.dart':
           '同步包按行原样序列化 audiobooks 段',
+      'packages/fushi_engine/lib/tts/manga_audio/manga_audio_page_update.dart':
+          '漫画卷换页号时读清单登记行（alignmentFormat = manga）认外部清单',
       'fushi/lib/src/media/manga/audio/manga_audio_library.dart':
           '漫画有声成品的清单登记行（alignmentFormat = manga）与它的快照 / 指纹',
       'fushi/lib/src/media/manga/audio/manga_audio_package_export.dart':

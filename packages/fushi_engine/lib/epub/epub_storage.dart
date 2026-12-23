@@ -113,6 +113,10 @@ class EpubStorage {
       <String, Future<void>>{};
   static final Set<String> _sweptRoots = <String>{};
 
+  /// 像刚启动一样，下一次 [ensureImportResidueSwept] 重新真跑。
+  @visibleForTesting
+  static void debugForgetSwept() => _sweptRoots.clear();
+
   /// 每个进程（每个书库根）只跑一次的导入残留清扫（BUG-4841）。导入入口在建自己的
   /// 暂存目录之前 await 它；并发的导入等的是同一个 Future。本进程自己建的暂存目录
   /// 清扫认得出、不碰（见 [sweepImportResidue]）。

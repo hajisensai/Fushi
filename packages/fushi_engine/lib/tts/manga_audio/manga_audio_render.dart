@@ -160,6 +160,29 @@ class MangaRenderedLine {
     placeholder: placeholder,
   );
 
+  /// 同一句、同一段声音换了页号（卷就地更新）：身份、页与文件名跟着换，别的不动。
+  MangaRenderedLine relocated({
+    required String lineId,
+    required int page,
+    required String file,
+  }) => MangaRenderedLine(
+    lineId: lineId,
+    page: page,
+    blocks: blocks,
+    speaker: speaker,
+    kind: kind,
+    beatMs: beatMs,
+    file: file,
+    durationMs: durationMs,
+    text: text,
+    spoken: spoken,
+    placeholder: placeholder,
+    voice: voice,
+    seed: seed,
+    shape: shape,
+    direction: direction,
+  );
+
   MangaRenderedLine replaced({
     required String file,
     required int durationMs,
@@ -400,6 +423,23 @@ class MangaRenderManifest {
         '${e.key}': _withExtras(e.value.toJson(), pageExtras[e.key]),
     },
   }, extras);
+
+  /// 同一份清单，顶层多一个 app 不认识的键 [key]（随 [extras] 原样写回）。
+  MangaRenderManifest withExtra(String key, Object value) =>
+      MangaRenderManifest(
+        pageCount: pageCount,
+        lines: lines,
+        pages: pages,
+        engineSignature: engineSignature,
+        continuous: continuous,
+        extras: <String, Object?>{...extras, key: value},
+        lineExtras: lineExtras,
+        pageExtras: pageExtras,
+      );
+
+  /// 第 [index] 句在清单文件里的完整一行（含 app 不认识的字段）。
+  Map<String, Object?> rowJson(int index) =>
+      _withExtras(lines[index].toJson(), lineExtras[lines[index].lineId]);
 
   /// [own] 后面补上 [extra] 里 [own] 没有的键（app 自己的键优先）。
   static Map<String, Object?> _withExtras(

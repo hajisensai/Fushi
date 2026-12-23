@@ -38,7 +38,7 @@ import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_annotate_tasks.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
-    show MangaAudioRegistration, loadMangaAudio;
+    show MangaAudioRegistration, kMangaAudioExternalOwed, loadMangaAudio;
 import 'package:fushi/src/media/manga/audio/manga_audio_package_export.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_package_import.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_package_io.dart';
@@ -84,10 +84,7 @@ MangaPackageBusyCheck mangaAudioPackageBusyCheck(
     except: except,
   )) {
     null => null,
-    MangaVolumeBusy.importing => t.manga_audio_package_error_importing,
-    MangaVolumeBusy.exporting => t.manga_audio_package_error_export_running,
-    MangaVolumeBusy.annotating ||
-    MangaVolumeBusy.rendering => t.manga_audio_package_error_busy,
+    final MangaVolumeBusy busy => mangaVolumeBusyText(busy),
   };
 }
 
@@ -106,6 +103,7 @@ String mangaAudioPackageErrorText(String? code) => switch (code) {
   'export_running' => t.manga_audio_package_error_export_running,
   'import_running' => t.manga_audio_package_error_importing,
   'plan_stale' => t.manga_audio_package_error_plan_stale,
+  kMangaAudioExternalOwed => t.manga_audio_external_owed,
   'conflict' => t.manga_audio_package_result_skipped,
   _ => t.manga_audio_package_error_generic(code: code ?? 'internal'),
 };

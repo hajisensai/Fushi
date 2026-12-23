@@ -37,6 +37,8 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_render_plan.dart'
     show MangaRenderItem;
 import 'package:fushi_engine/tts/manga_audio/manga_audio_renderer.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_page_update.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_retired.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart'
     show resolveMangaLineText;
 import 'package:fushi_engine/tts/render/tts_cast.dart';
@@ -66,7 +68,7 @@ import 'package:fushi/src/media/manga/audio/manga_audio_annotate_flow.dart'
         mangaLineNeedsReview;
 import 'package:fushi/src/media/manga/audio/manga_audio_annotate_tasks.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
-    show updateMangaAudioLine;
+    show kMangaAudioExternalOwed, updateMangaAudioLine;
 import 'package:fushi/src/media/manga/audio/manga_audio_package_tasks.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_stores.dart';
@@ -98,6 +100,34 @@ typedef MangaLineRegenerator =
 final class TtsMutationResult extends MapView<String, Object?> {
   TtsMutationResult(super.map, this.undoPayload);
   final Map<String, Object?> undoPayload;
+}
+
+/// 漫画有声撤销凭据里「执行时这一卷的页号是哪一版」的键
+/// （[mangaPageEpochOf]；没换过页、以及这个键出现之前的凭据为 null）。
+const String kTtsMangaPageEpochKey = 'pageEpoch';
+
+Future<String?> mangaPageEpochOf(TtsCtlDeps deps, String bookKey) async =>
+    (await mangaRetiredStoreFor(deps.appModel).load(bookKey)).epoch;
+
+/// 在这一卷的读写闸里撤销。凭据按页号认句子（`p5b0`）、存着整份旧演出稿 / 旧清单，只在页号
+/// 没变过时算数：执行之后卷就地更新过，同一个行身份已经是另一句话，照着写会改到别人头上
+/// （BUG-6339）。漫画有声的撤销都从这里走，别直接拿 [mangaAudioWriteGate]。
+Future<OpUndoOutcome> runMangaUndo(
+  TtsCtlDeps deps,
+  Map<String, Object?> payload,
+  Future<OpUndoOutcome> Function() body,
+) {
+  final String bookKey = '${payload['bookKey']}';
+  return mangaAudioWriteGate.run(bookKey, () async {
+    if (MangaAudioPageUpdates.isBlocked(bookKey)) {
+      return const OpUndoOutcome.failed('这一卷正在把有声内容对到新页号，稍后再撤销');
+    }
+    if (payload[kTtsMangaPageEpochKey] !=
+        await mangaPageEpochOf(deps, bookKey)) {
+      return const OpUndoOutcome.superseded('这一卷之后换过页号，没有覆盖');
+    }
+    return body();
+  });
 }
 
 /// 路由与撤销共用的依赖。测试经 [debugOverrideTtsCtlDeps] 换假实现。
@@ -355,6 +385,17 @@ Future<MangaAudioEditTarget> requireLineEditableAudio(
   try {
     return await mangaLineEditTarget(deps.appModel, bookKey);
   } on TtsRenderFailure catch (e) {
+    if (e.code == kMangaAudioPagesUpdating) {
+      throw CtlFailure(409, e.code, '来源里的页变了，正在把有声内容对到新页号，稍后再试');
+    }
+    if (e.code == kMangaAudioExternalOwed) {
+      throw CtlFailure(
+        409,
+        e.code,
+        '这一卷的页变了，登记的外部清单还没跟上（读不到或写不进）：接回它所在的盘，'
+        '或重新导入（tts import）、整卷生成（tts render）',
+      );
+    }
     if (e.code != kMangaAudioDramaFailure) rethrow;
     throw const CtlFailure(
       409,
@@ -497,6 +538,24 @@ Map<String, Object?> ttsMangaScriptSummary(
     'needsReviewLines': script.lines.where(mangaLineNeedsReview).length,
     'needsReannotation': stale,
     'unscriptedPages': ttsMangaUnscriptedPagesJson(volume),
+    if (volume.retired.pages.isNotEmpty)
+      'retiredPages': <Object?>[
+        for (final MangaRetiredPage r in volume.retired.pages)
+          <String, Object?>{
+            if (r.toPage != null) 'page': r.toPage! + 1,
+            'wasPage': r.fromPage + 1,
+            'state': MangaRetiredContent.stateOf(r, script.annotatedPages).name,
+            'userEditedLines': r.userEditedLines,
+            'lines': <Object?>[
+              for (final MangaRetiredLine l in r.lines)
+                <String, Object?>{
+                  'speaker': l.line.speaker,
+                  'text': l.text,
+                  'edited': l.line.source == TtsCastSource.user,
+                },
+            ],
+          },
+      ],
     'defaultSeed': script.defaultSeed,
     'sourcePolicy': script.sourcePolicy.wire,
     if (volume.seriesKey != null) 'series': volume.seriesKey,
@@ -1330,7 +1389,7 @@ Future<OpUndoOutcome> revertMangaAnnotate(
     tasks.cancel(bookKey);
     await running.finished;
   }
-  return mangaAudioWriteGate.run(bookKey, () async {
+  return runMangaUndo(deps, payload, () async {
     final MangaAnnotateTask? task = tasks.taskFor(bookKey);
     if (task == null || ttsAnnotateRunId(task) != runId) {
       return const OpUndoOutcome.superseded('标注任务已被替换或应用已重启');

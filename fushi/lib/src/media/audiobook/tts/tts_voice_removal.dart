@@ -306,7 +306,7 @@ extension TtsVoiceRemovalServices on TtsServices {
   Future<TtsVoiceUsage> voiceUsage(Set<String> ids) async => findTtsVoiceUsage(
     prefs,
     ids,
-    castDir: await enginePaths.areaDirectory(AppStorageArea.ttsCast),
+    castDir: await enginePaths.areaDirectory(EngineStorageArea.ttsCast),
   );
 
   /// 删 [ids] 之前给用户看的后果。

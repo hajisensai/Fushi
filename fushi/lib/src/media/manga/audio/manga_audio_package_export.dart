@@ -33,7 +33,11 @@ import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
-    show audiobookRowHasRegistration, mangaManifestVolumeMismatch;
+    show
+        audiobookRowHasRegistration,
+        kMangaAudioExternalOwed,
+        mangaExternalAudioOwed,
+        mangaManifestVolumeMismatch;
 import 'package:fushi/src/media/manga/audio/manga_audio_package_io.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_package_tasks.dart'
     show mangaPackageBookClaim;
@@ -330,6 +334,12 @@ Future<MangaPackageExportVolume> _planVolume(
       throw MangaAudioPackageException(
         'no_audio',
         '「${row.title}」还没有登记好的有声成品（可只导出演出稿）',
+      );
+    }
+    if (await mangaExternalAudioOwed(db, bookKey)) {
+      throw MangaAudioPackageException(
+        kMangaAudioExternalOwed,
+        '「${row.title}」的外部有声清单还没跟上换过的页：接回它所在的盘，或重新导入、重新生成后再导出',
       );
     }
     final String active = p.normalize(

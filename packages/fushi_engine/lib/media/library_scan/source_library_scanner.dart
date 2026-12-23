@@ -127,6 +127,7 @@ import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_library_prune.dart'
     show pruneMissingVideoRows, syncVideoSourceMembers;
 import 'package:fushi_engine/storage/long_path_tree.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_page_update.dart';
 
 export 'package:fushi_engine/media/library_scan/library_scan_host.dart'
     show SourceScanBlock;
@@ -427,14 +428,17 @@ class _MangaVolumeTally {
   final List<String> repairedFromChangedPaths = <String>[];
 
   /// 跑一卷：[body] 返回 true 计一卷入库，false 是「已在库 / 不是漫画」的正常
-  /// 跳过；[DuplicateImportCancelledException] 同样是正常跳过；其它异常记为该卷
-  /// 失败。
+  /// 跳过；[DuplicateImportCancelledException] 同样是正常跳过；有声内容正在标注 / 生成的卷
+  /// （[MangaAudioVolumeBusyException]）这一轮不动、也不记新签名，下一轮扫描自然再来；
+  /// 其它异常记为该卷失败。
   Future<void> attempt(String path, Future<bool> Function() body) async {
     onAttempt?.call(path);
     try {
       if (await body()) imported++;
     } on DuplicateImportCancelledException catch (e) {
       _log('SourceLibraryScanner skip duplicate manga ${e.title} ($path)');
+    } on MangaAudioVolumeBusyException catch (e) {
+      _log('SourceLibraryScanner manga update waits for the next scan: $e');
     } catch (e, stack) {
       // BUG-5387：库要关（换库）了，整次扫描停下，不当成单个文件失败接着扫。
       if (e is DatabaseWorkCancelledException) rethrow;

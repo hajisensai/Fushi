@@ -20,6 +20,7 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_languag
 import 'package:fushi_engine/media/video/video_duration_probe.dart'
     show probeVideoDurationMs;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_volume_gate.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_ffi_view/native_library.dart';
@@ -74,6 +75,9 @@ EngineHostBindings serverEngineHostBindings({
         const HostNotApplicable<PlatformSystemProxyReader>(
           '服务端只跑在桌面三平台，引擎自己有原生的系统代理读取',
         ),
+    mangaAudioVolumeGate: const HostNotApplicable<MangaAudioVolumeGate>(
+      '服务端没有漫画有声的标注 / 生成 / 导入任务：没有人会占着一卷，就地更新时只按卷排队',
+    ),
   );
 }
 
