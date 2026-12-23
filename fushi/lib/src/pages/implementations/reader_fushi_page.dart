@@ -188,6 +188,7 @@ import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_book_session.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_audiobook_binding.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_chapter_content_cache.dart';
+import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_chapter_text_maps.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_lyrics_controller.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_mining_controller.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_page_turn_controller.dart';
@@ -3000,7 +3001,8 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // back to a saved position, which would show unrelated text for this card.
     final CardSourceLink? sourceLink = _mining.review?.link;
     if (sourceLink != null) {
-      validateReaderSourceLocator(_session.book!, sourceLink);
+      await validateReaderSourceLocatorOffUi(_session.book!, sourceLink);
+      if (!mounted) return;
     }
 
     final List<int>? charsFromDb = opened.storedCharCounts;
@@ -3132,7 +3134,10 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
         );
         restored = true;
       }
-      if (!restored) restored = _restoreFromCurrentAudioCue();
+      if (!restored) {
+        restored = await _restoreFromCurrentAudioCue();
+        if (!mounted) return;
+      }
     }
     _openTrace.mark('position');
 
@@ -4645,10 +4650,8 @@ $liveConfigJs
   void onBeforeAudioJump(int fromGlobalMs, JumpSource source) =>
       _recordAudioJumpDeparture(fromGlobalMs, source);
 
-  /// 还没下发过的章节的坐标映射表（按章 LRU，见 [_chapterTextMapFor]）。已下发的章直接用
-  /// [_chapterContent] 里随 HTML 一起建的那份。
-  final LinkedHashMap<int, ({String html, ChapterTextMap? map})>
-  _chapterTextMaps = LinkedHashMap<int, ({String html, ChapterTextMap? map})>();
+  /// 还没下发过的章节的坐标映射表，见 [_chapterTextMapFor]。
+  final ReaderChapterTextMaps _chapterTextMaps = ReaderChapterTextMaps();
 
   /// 收藏 / 制卡写入与「是否已收藏」判定统一取的 section 来源：优先用选区时刻快照的
   /// [ReaderSelectionController.sectionIndex]（BUG-492：绑定到选中句所在真实章），无快照

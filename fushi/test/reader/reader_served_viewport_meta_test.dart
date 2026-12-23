@@ -76,11 +76,11 @@ void main() {
     final String src = maskCommentsAndScriptLines(readReaderPageSource());
     final String body = methodBody(
       src,
-      'SanitizedChapterHtml _buildSanitizedChapterHtml(',
+      'Future<BuiltChapterHtml> _buildSanitizedChapterHtml(',
     );
     expect(
       body,
-      contains('ReaderResourceSanitizer.buildChapterHtml('),
+      contains('ReaderResourceSanitizer.buildChapterFileOffUi('),
       reason: 'head injection must go through the unit-tested helper',
     );
     expect(

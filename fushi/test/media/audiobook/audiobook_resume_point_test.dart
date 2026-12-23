@@ -154,7 +154,7 @@ void main() {
         );
         final int restoreSaved = block.indexOf('if (saved != null) {');
         final int restoreAudio = block.indexOf(
-          'if (!restored) restored = _restoreFromCurrentAudioCue();',
+          'restored = await _restoreFromCurrentAudioCue();',
         );
         expect(restoreSaved, isNonNegative);
         expect(

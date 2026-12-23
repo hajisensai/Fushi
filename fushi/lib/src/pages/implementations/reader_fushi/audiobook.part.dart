@@ -573,26 +573,41 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   /// 某章的坐标映射表。调用方保证 [section] 在范围内。
   ///
   /// 已下发给 WebView 的章直接取 [_chapterContent] 里随 HTML 一起建的那份（与运行时
-  /// DOM 同源）；还没下发的章（有声书跨章、开书前按 cue 定起点）经
-  /// [ReaderResourceSanitizer.chapterTextMap] 走同一条清洗链建，按章 LRU 缓存 3 章——当前章
-  /// 与相邻章就够，长有声书一路播下去不该攒下整本书的逐字表。
+  /// DOM 同源）；还没下发的章（有声书跨章、开书前按 cue 定起点）由 [_chapterTextMaps]
+  /// 走同一条清洗链建，用到之前经 [_warmChapterTextMap] 在后台备好。
   ChapterTextMap? _chapterTextMapFor(int section) {
-    final EpubResolvedPath? filePath = _chapterFilePath(section);
-    final SanitizedChapterHtml? served = filePath == null
-        ? null
-        : _chapterContent.servedHtml(filePath);
+    final SanitizedChapterHtml? served = _servedChapterHtml(section);
     if (served != null) return served.textMap;
-    final String html = _session.book!.chapters[section].html;
-    final ({String html, ChapterTextMap? map})? cached = _chapterTextMaps
-        .remove(section);
-    final ChapterTextMap? map = cached != null && identical(cached.html, html)
-        ? cached.map
-        : ReaderResourceSanitizer.chapterTextMap(html);
-    _chapterTextMaps[section] = (html: html, map: map);
-    while (_chapterTextMaps.length > 3) {
-      _chapterTextMaps.remove(_chapterTextMaps.keys.first);
+    return _chapterTextMaps.of(_session.book!.chapters[section]);
+  }
+
+  SanitizedChapterHtml? _servedChapterHtml(int section) {
+    final EpubResolvedPath? filePath = _chapterFilePath(section);
+    return filePath == null ? null : _chapterContent.servedHtml(filePath);
+  }
+
+  /// 后台备好 [section] 的坐标映射表（已下发 / 已备好 / 越界时什么都不做）。
+  Future<void> _warmChapterTextMap(int section) {
+    final EpubBook? book = _session.book;
+    if (book == null ||
+        section < 0 ||
+        section >= book.chapters.length ||
+        _servedChapterHtml(section) != null) {
+      return Future<void>.value();
     }
-    return map;
+    return _chapterTextMaps.warm(book.chapters[section]);
+  }
+
+  /// 播放推进到 [cue]：把它所在章与下一章的坐标映射表备好，听到章界时不在 UI isolate
+  /// 上现扫整章（正文不跟随 / 歌词模式下这两章都没有下发过）。
+  void _warmTextMapsAhead(AudioCue? cue) {
+    if (cue == null) return;
+    final int? section = SubtitleRematchCodec.tryDecode(
+      cue.textFragmentId,
+    )?.sectionIndex;
+    if (section == null) return;
+    unawaited(_warmChapterTextMap(section));
+    unawaited(_warmChapterTextMap(section + 1));
   }
 
   /// 以播放器**当前位置**对应的 cue 作开书起点。返回 false = 算不出（无控制器 /
@@ -606,13 +621,17 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   /// BUG-2333 起 fragment 那条路还经 [_studyRangeForAudioFragment] 把**音频 UTF-16
   /// 坐标**映射成学习单位偏移，因此它能给出精确字符锚（charOffset）；无 fragment 的正文兜底也必须
   /// 唯一匹配正文来取得字符锚，SRT 切章表仍使用章内分数。
-  bool _restoreFromCurrentAudioCue() {
+  Future<bool> _restoreFromCurrentAudioCue() async {
     final AudioCue? cue = _audiobook.controller?.cueAtCurrentPositionInBook();
     if (cue == null || _session.book == null) return false;
 
     final SubtitleRematchFragment? frag = SubtitleRematchCodec.tryDecode(
       cue.textFragmentId,
     );
+    if (frag != null) {
+      await _warmChapterTextMap(frag.sectionIndex);
+      if (!mounted || _session.book == null) return false;
+    }
     if (frag != null &&
         frag.sectionIndex >= 0 &&
         frag.sectionIndex < _session.book!.chapters.length) {
@@ -748,6 +767,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     // 态对齐回判据——后台听书时它是唯一能豁免生命周期停表的输入，而暂停之后没有新的
     // cue 会再来叫醒这里。
     _studyClock.noteAudiobookPlaying(controller.isPlaying);
+    _warmTextMapsAhead(controller.currentCue);
 
     // 这一次通知要不要把当前句滚进视口：状态机随通知给出唯一答案。显式跳句落定的
     // 那一次（反馈 yk2XDOGh-H，暂停中也 reveal）与强制对齐只随它发出的那一次通知生效，

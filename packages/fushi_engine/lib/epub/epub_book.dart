@@ -864,9 +864,7 @@ class EpubChapter {
   /// lazy 章节的意义。
   EpubChapterImageFacts scanImageFacts() {
     final EpubChapterScan scan = EpubChapterScanner.instance.scan(
-      normalizeSelfClosingRawTextTags(
-        _eagerHtml ?? _lazyHtml ?? _readChapterFile(_filePath),
-      ),
+      normalizeSelfClosingRawTextTags(transientHtml),
       EpubScanRequest.text | EpubScanRequest.imageRefs,
     );
     final List<String> refs = scan.imageRefs!;
@@ -899,6 +897,11 @@ class EpubChapter {
     if (eager != null) return eager;
     return _lazyHtml ??= _readChapterFile(_filePath);
   }
+
+  /// 与 [html] 逐字相同，但不把 lazy 章节的正文留在内存里：只看一眼的后台 / 派生计算
+  /// 用它。
+  String get transientHtml =>
+      _eagerHtml ?? _lazyHtml ?? _readChapterFile(_filePath);
 
   /// 章节文件在盘上被换掉后（在线小说按需取章：占位页 → 正文）丢掉已读入的
   /// 正文，下次访问 [html] 重新读盘。eager 章节没有盘上文件，不受影响。

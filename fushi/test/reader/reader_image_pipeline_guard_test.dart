@@ -34,9 +34,12 @@ void main() {
 
     final String body = methodBody(
       webviewSrc(),
-      'SanitizedChapterHtml _buildSanitizedChapterHtml(',
+      'Future<BuiltChapterHtml> _buildSanitizedChapterHtml(',
     );
-    expect(body.contains('ReaderResourceSanitizer.buildChapterHtml('), isTrue);
+    expect(
+      body.contains('ReaderResourceSanitizer.buildChapterFileOffUi('),
+      isTrue,
+    );
     expect(
       webviewSrc().contains('loading="eager"'),
       isFalse,
