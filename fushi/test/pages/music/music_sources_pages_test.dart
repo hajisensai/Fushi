@@ -35,11 +35,13 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/music/server/music_server.dart';
 import 'package:fushi_engine/media/music/server/subsonic_server_config.dart';
 import 'package:fushi_music/fushi_music.dart'
-    show MusicPluginManager, MusicPluginRelay, MusicPluginRelayedPlugin;
+    show MusicPluginManager, MusicPluginRelay;
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../helpers/cover_block_title_finder.dart';
+import '../../helpers/fake_music_plugin_relay.dart';
+import '../../helpers/pump_real_until.dart';
 import '../../helpers/test_platform_services.dart';
 import '../../helpers/shortcut_scope.dart';
 
@@ -118,21 +120,6 @@ class _FakeBrowser implements MusicServerBrowser {
 
   @override
   void close() {}
-}
-
-/// 中继目录：[gate] 非空时 list 卡住，模拟配对设备应答慢。
-class _FakeRelay extends Fake implements MusicPluginRelay {
-  final StreamController<void> controller = StreamController<void>.broadcast();
-  Completer<void>? gate;
-
-  @override
-  Stream<void> get changes => controller.stream;
-
-  @override
-  Future<List<MusicPluginRelayedPlugin>> list() async {
-    await gate?.future;
-    return const <MusicPluginRelayedPlugin>[];
-  }
 }
 
 MusicPluginManager _noPlugins({MusicPluginRelay? relay}) => MusicPluginManager(
@@ -344,14 +331,17 @@ void main() {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1200, 1600);
     addTearDown(tester.view.reset);
-    final _FakeRelay relay = _FakeRelay();
+    final FakeMusicPluginRelay relay = FakeMusicPluginRelay();
     final _Env env = await _env(tester, relay: relay);
     await tester.pumpWidget(_host(env.app, const MusicOnlineSourcesView()));
-    await _settle(tester);
     final Finder row = find.byKey(
       const ValueKey<String>('music-source-$kAppleMusicSourceKey'),
     );
-    expect(row, findsOneWidget);
+    await pumpRealUntil(
+      tester,
+      () => row.evaluate().isNotEmpty,
+      what: '来源列表读完',
+    );
 
     relay.gate = Completer<void>();
     relay.controller.add(null);
@@ -359,8 +349,17 @@ void main() {
       await tester.pump();
       expect(row, findsOneWidget);
     }
+    // 新列表多了一个插件：等它出现才算读完换上，旧行仍在原处。
+    relay.plugins.add(fakeRelayedMusicPlugin('demo'));
     relay.gate!.complete();
-    await _settle(tester);
+    await pumpRealUntil(
+      tester,
+      () => find
+          .byKey(const ValueKey<String>('music-source-plugin:demo'))
+          .evaluate()
+          .isNotEmpty,
+      what: '新列表换上',
+    );
     expect(row, findsOneWidget);
     await _teardown(tester);
   });

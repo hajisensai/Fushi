@@ -30,8 +30,6 @@ import 'package:fushi/src/media/music/music_online_sources.dart';
 import 'package:fushi/src/media/music/plugin/music_plugin_gate.dart';
 import 'package:fushi/src/media/music/server/music_servers.dart';
 import 'package:fushi/src/media/music/server/youtube_music_gate.dart';
-import 'package:fushi/src/media/privacy/media_visibility.dart'
-    show MediaLockSession;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_providers.dart';
 import 'package:fushi/src/pages/implementations/music/music_plugin_settings.dart'
@@ -91,6 +89,24 @@ Future<List<MusicOrderedSource>> loadOrderedMusicOnlineSources(
   );
 }
 
+/// [rows] 去掉此刻藏着的插件音源（上了锁、会话没解锁）。
+///
+/// 已经画在界面上的来源列表（曲库页的推荐 / 搜索、来源页）在锁会话或插件目录变化时
+/// 都同步过一遍它：新列表要等插件校验与配对设备目录，等的那几秒里旧行不能还挂着。
+/// 只看此刻的锁状态，不记「上次藏了哪些」——锁会话与插件目录两个通知谁先到都一样。
+List<MusicOrderedSource> visibleMusicOnlineSources(
+  List<MusicOrderedSource> rows,
+  bool Function(String pluginId) isHidden,
+) => <MusicOrderedSource>[
+  for (final MusicOrderedSource r in rows)
+    if (r.source case MusicPluginOnlineSource(
+      :final MusicPluginManifest manifest,
+    ) when isHidden(manifest.id))
+      ...const <MusicOrderedSource>[]
+    else
+      r,
+];
+
 /// 「来源」页里 Apple Music 关着时的占位行：关着就没有浏览器实例，但这一行的开关正是
 /// 打开它的地方，所以必须有一行可点。顺序的保留不靠它（写回走
 /// [applyMusicOnlineSourceEdits]，不在场的来源一律原样保留）。
@@ -145,27 +161,22 @@ class _MusicOnlineSourcesViewState extends ConsumerState<MusicOnlineSourcesView>
 
   /// initState 里取一次：await 之后页面可能已 dispose，不再经过 ref。
   late final AppModel _app = ref.read(appProvider);
+  late final MusicPluginManager _plugins = ref
+      .read(musicHostProvider)
+      .musicPluginManager;
 
   @override
   void initState() {
     super.initState();
     // 插件装 / 卸 / 启停都会改变「来源」列表：本页的拖放落点装上的插件要立刻出现。
     ownSubscription(
-      _app.musicHost.musicPluginManager.changes.listen((_) {
-        // 刚上锁的来源立刻拿掉；其余行留到新列表读完再换——清成加载态会让列表
+      _plugins.changes.listen((_) {
+        // 藏起来的来源立刻拿掉；其余行留到新列表读完再换——清成加载态会让列表
         // 重挂、滚动位置弹回顶部。
         final List<MusicOrderedSource>? rows = _rows;
-        if (mounted && rows != null && !MediaLockSession.instance.isUnlocked) {
-          final MusicPluginManager manager = _app.musicHost.musicPluginManager;
+        if (mounted && rows != null) {
           setState(
-            () => _rows = <MusicOrderedSource>[
-              for (final MusicOrderedSource r in rows)
-                if (r.source case final MusicPluginOnlineSource p
-                    when manager.isLocked(p.manifest.id))
-                  ...<MusicOrderedSource>[]
-                else
-                  r,
-            ],
+            () => _rows = visibleMusicOnlineSources(rows, _plugins.isHidden),
           );
         }
         unawaited(_load());
@@ -194,7 +205,8 @@ class _MusicOnlineSourcesViewState extends ConsumerState<MusicOnlineSourcesView>
       parseLyricsProviders(_app.prefsRepo.musicOnlineSourcesRaw),
     );
     if (!mounted || revision != _loadRevision) return;
-    setState(() => _rows = rows);
+    // 读的过程里可能又上了锁 / 收回了解锁：落地前按此刻的状态再过一遍。
+    setState(() => _rows = visibleMusicOnlineSources(rows, _plugins.isHidden));
   }
 
   /// 可见行的新顺序与开关合并回已存的完整列表：这次没加载到的来源（插件 / 服务器被停用）
@@ -540,10 +552,7 @@ class _MusicOnlineSourcesViewState extends ConsumerState<MusicOnlineSourcesView>
       ),
     );
     if (!isMusicPluginSourcesAvailable) return body;
-    return MusicPluginDropTarget(
-      manager: _app.musicHost.musicPluginManager,
-      child: body,
-    );
+    return MusicPluginDropTarget(manager: _plugins, child: body);
   }
 }
 
@@ -567,7 +576,7 @@ class MusicPluginsView extends ConsumerWidget {
       ),
     );
     return MusicPluginDropTarget(
-      manager: app.musicHost.musicPluginManager,
+      manager: ref.read(musicHostProvider).musicPluginManager,
       child: FushiSkinSwitch(
         // Apple：排在大字页头下面，页头已给顶部间距，列表不再叠一份（与歌单 / 来源
         // 同一处 [appleMusicListPagePadding]）。M3E 照旧。
