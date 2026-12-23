@@ -360,8 +360,12 @@ extension _VideoLookupFavorite on _VideoFushiPageState {
       _showOsd(t.no_sentence_selected);
       return;
     }
-    await controller.replayCue(cue);
+    await _replayCueOnce(controller, cue);
   }
+
+  /// 用户点的「重播这一句」（查词浮层 / 字幕工作台）：句首起播、句尾自动暂停。
+  Future<void> _replayCueOnce(VideoPlayerController controller, AudioCue cue) =>
+      controller.replayCue(cue);
 
   /// 查词浮层顶栏「跳到此句」：把播放位置移到当前查词那句的句首，**不改播放状态**
   /// （查词时通常已暂停，跳完仍停在句首）。与字幕跳转列表行的 ▶ / 点行同一入口

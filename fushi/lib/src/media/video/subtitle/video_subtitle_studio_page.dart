@@ -29,10 +29,8 @@ library;
 
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter/services.dart';
 import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_evidence.dart';
@@ -136,7 +134,8 @@ class VideoSubtitleStudioPlayback {
   final bool Function() isPlaying;
   final Future<void> Function() togglePlay;
 
-  /// 播放器时间轴上的位置与总长（未扣调轴；进度条用）。
+  /// 播放器时间轴上的位置与总长（未扣调轴；进度条用）。跳转在途时位置报目标，不报跳转
+  /// 前的旧值。
   final int Function() positionMs;
   final int Function() durationMs;
   final Future<void> Function(int positionMs) seek;
@@ -580,13 +579,12 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
   final GlobalKey<_CueTextFieldState> _textField =
       GlobalKey<_CueTextFieldState>();
 
-  /// 时间轴缩放按钮：加一放大一档、减一缩小一档。
-  final ValueNotifier<int> _stripZoom = ValueNotifier<int>(0);
+  /// 时间轴缩放按钮。
+  final SubtitleTimingZoom _stripZoom = SubtitleTimingZoom();
 
-  /// 只听一小段（[_playSpan]）：播到这里停（媒体时间）。[_stopArmed] = 已经看到播放头
-  /// 落进这一段；跳转刚发出时位置还是旧的，不能拿它判「播过头了」。
+  /// 只听一小段（[_playSpan]）：播到这里停（媒体时间）。跳转发出之后才设——宿主报的
+  /// 位置在途时就是目标，不会拿跳转前的旧位置判成「播过头了」。
   int? _stopAtMs;
-  bool _stopArmed = false;
 
   // 逐句表格按「cue 列表 + 两轨相对偏移」缓存：播放位置每次推送都要读它，不能每一帧
   // 重算重叠配对。
@@ -903,7 +901,6 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
     _stopAtMs = null;
     await playback.seek(math.max(0, startMs + delay));
     if (!mounted) return;
-    _stopArmed = false;
     _stopAtMs = endMs + delay;
     if (!playback.isPlaying()) await playback.togglePlay();
   }
@@ -912,12 +909,7 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
     final int? stopAt = _stopAtMs;
     final VideoSubtitleStudioPlayback? playback = widget.playback;
     if (stopAt == null || playback == null) return;
-    final int position = playback.positionMs();
-    if (position < stopAt) {
-      _stopArmed = _stopArmed || position >= stopAt - 1000;
-      return;
-    }
-    if (!_stopArmed) return;
+    if (playback.positionMs() < stopAt) return;
     _stopAtMs = null;
     if (playback.isPlaying()) unawaited(playback.togglePlay());
   }
@@ -1397,14 +1389,14 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
                     'zoom-out',
                     FushiIcons.zoomOut,
                     t.video_subtitle_waveform_zoom_out,
-                    () => _stripZoom.value--,
+                    _stripZoom.zoomOut,
                     iconOnly: true,
                   ),
                   button(
                     'zoom-in',
                     FushiIcons.zoomIn,
                     t.video_subtitle_waveform_zoom_in,
-                    () => _stripZoom.value++,
+                    _stripZoom.zoomIn,
                     iconOnly: true,
                   ),
                 ],

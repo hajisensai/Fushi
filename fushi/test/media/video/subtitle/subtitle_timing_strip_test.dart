@@ -56,5 +56,18 @@ void main() {
       startMs: 1480,
       endMs: 3480,
     ));
+    // 两侧都够近取更近的那个；正好压在上面不动。
+    expect(
+      drag(
+        SubtitleTimingHandle.end,
+        500,
+        snapMs: <int>[3460, 3510, 9000],
+      ).endMs,
+      3510,
+    );
+    expect(
+      drag(SubtitleTimingHandle.end, 500, snapMs: <int>[3500, 3510]).endMs,
+      3500,
+    );
   });
 }

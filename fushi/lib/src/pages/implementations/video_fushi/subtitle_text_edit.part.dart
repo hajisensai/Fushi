@@ -68,11 +68,13 @@ extension _VideoSubtitleTextEdit on _VideoFushiPageState {
   /// 把「视频 + 字幕源」绑给播放器里现在这份主字幕（[SubtitleCueLayer]）：之后改其中任何
   /// 一句都写到这一层，哪怕那时字幕已经换掉。字幕源指针每次写入、播放器每次换上新 cue
   /// 都绑一次。
-  void _bindSubtitleCueLayer([VideoPlayerController? controller]) =>
-      (controller ?? _controller)?.cueLayer.bind(
-        _subtitleTextOverrideKeys,
-        session: _episodeSlot.current,
-      );
+  void _bindSubtitleCueLayer([VideoPlayerController? controller]) {
+    final VideoEpisodeSession session = _episodeSlot.current;
+    (controller ?? _controller)?.cueLayer.bind(
+      _subtitleTextOverrideKeys,
+      session: session,
+    );
+  }
 
   /// [_cueEditor] 写完 [keys] 那一层：播放器用的还是它才重读——期间换了字幕源 / 换了集，
   /// 当前层没有变化。

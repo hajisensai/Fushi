@@ -194,7 +194,7 @@ abstract final class SeekTargetUnwrap {
       Allowance(
         'fushi/lib/src/pages/implementations/video_fushi/subtitle.part.dart',
         bestKnownSink,
-        3,
+        1,
         '字幕面板 / 波形对齐面板按字幕时钟定位',
       ),
       Allowance(

@@ -3626,6 +3626,8 @@ extension _VideoSubtitle on _VideoFushiPageState {
     // 原盘多角度 title 是带当前角度的抽取路径（[_localPipelineMediaPath]）。
     final String? videoPath = _localPipelineMediaPath;
     if (videoPath == null) return null;
+    // 面板给这一集开：await 之前取，期间换了集也不认成下一集。
+    final VideoEpisodeSession session = _episodeSlot.current;
     final AppVideoSubtitleService service = appVideoSubtitleService(appModel);
     final AppVideoSubtitleTarget target;
     try {
@@ -3642,7 +3644,6 @@ extension _VideoSubtitle on _VideoFushiPageState {
     }
     // 播放器里正对照着的其它语言字幕交给 AI 校对当参考：点「开始」时现取，工作台里换过
     // 的字幕、调过的时间都算进去。连播换了集就不再是这一集的字幕，不给。
-    final VideoEpisodeSession session = _episodeSlot.current;
     Map<String, List<SubtitleEvidenceTrack>> pinnedEvidence() =>
         session.isCurrent && identical(_controller, controller)
         ? _playerSubtitleEvidence(controller, videoPath)
@@ -3720,10 +3721,28 @@ extension _VideoSubtitle on _VideoFushiPageState {
     );
   }
 
+  /// 字幕工作台「调时间」里的整条偏移控件：与快捷设置同一个宿主，画的时候现取。
+  WidgetBuilder _subtitleStudioTimingPanel() =>
+      (BuildContext context) => VideoSubtitleSyncRow(
+        host: _buildVideoQuickSettingsHost(),
+        offerFloatBar: false,
+      );
+
+  /// 字幕工具（工作台 / 波形对轴弹窗）定位用的字幕时钟：交给它们显示与对齐。
+  int? _subtitleClockSinkMs(VideoPlayerController controller) =>
+      controller.subtitleClockMs?.sinkMs;
+
+  /// 字幕工具（工作台 / 波形对轴弹窗）里用户按的播放 / 暂停。
+  Future<void> _togglePlayFromSubtitleTool(VideoPlayerController controller) =>
+      controller.togglePlayPause();
+
   /// 字幕工作台「这一句就在现在说」：整条平移，让 [cue] 的起点落在播放头（与
   /// [_snapSubtitleDelayToCue] 同一算式，只是由用户指名哪一句）。
   Future<void> _alignSubtitleCueToPlayhead(AudioCue cue) async {
-    final int? positionMs = _controller?.subtitleClockMs?.sinkMs;
+    final VideoPlayerController? controller = _controller;
+    final int? positionMs = controller == null
+        ? null
+        : _subtitleClockSinkMs(controller);
     if (positionMs == null) return;
     await _setDelayMs(positionMs - cue.startMs);
   }
@@ -3784,6 +3803,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
           ].join('\n'),
         );
     SubtitleContentLanguage language = detect(languageCues);
+    final WidgetBuilder timingPanel = _subtitleStudioTimingPanel();
     final bool canGenerate =
         _canTranscribeVideoSpeechOf(session) || _canRunSubtitlePipeline;
     final VideoSubtitleStudioAiReference? aiReference =
@@ -3795,7 +3815,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     );
     if (!context.mounted || !identical(_controller, controller)) return;
     int studioPositionMs(int delayMs) => effectiveSubtitlePositionMs(
-      controller.subtitleClockMs?.sinkMs ?? 0,
+      _subtitleClockSinkMs(controller) ?? 0,
       delayMs,
     );
     final WidgetBuilder? picture = _subtitleStudioPicture(controller);
@@ -3811,11 +3831,13 @@ extension _VideoSubtitle on _VideoFushiPageState {
       playback: VideoSubtitleStudioPlayback(
         picture: picture,
         isPlaying: () => controller.isPlaying,
-        togglePlay: () => guarded(controller.togglePlayPause),
-        positionMs: () => controller.subtitleClockMs?.sinkMs ?? 0,
+        togglePlay: () =>
+            guarded(() => _togglePlayFromSubtitleTool(controller)),
+        positionMs: () => _subtitleClockSinkMs(controller) ?? 0,
         durationMs: () => controller.durationMs ?? 0,
         seek: (int ms) => guarded(() => controller.seekMs(ms)),
-        replayCue: (AudioCue cue) => guarded(() => controller.replayCue(cue)),
+        replayCue: (AudioCue cue) =>
+            guarded(() => _replayCueOnce(controller, cue)),
       ),
       reference: VideoSubtitleStudioReference(
         // BUG-6126：跳句前导期的真实落点常在上一句。表格高亮、跟随和两轨对照
@@ -3866,16 +3888,13 @@ extension _VideoSubtitle on _VideoFushiPageState {
             : () => guarded(
                 () => _driver.subtitleRoute.pickAndImportPrimary(controller),
               ),
-        timingPanel: (BuildContext context) => VideoSubtitleSyncRow(
-          host: _buildVideoQuickSettingsHost(),
-          offerFloatBar: false,
-        ),
+        timingPanel: timingPanel,
         alignToCue: (AudioCue cue) =>
             guarded(() => _alignSubtitleCueToPlayhead(cue)),
         // 不看 [live]：改动认的是句子自己的字幕源，换了集 / 换了控制器也要写回去。成功不
         // 弹提示——结果就在眼前。
         editCue: _cueEditor.edit,
-        loadWaveform: _canResolveSubtitleAlignAudio
+        loadWaveform: _canResolveSubtitleAlignAudioOf(session)
             ? _loadSubtitleWaveformSegment
             : null,
         restoreCue: _restoreCue,
@@ -5881,7 +5900,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
     if (controller == null) return null;
     final int? newDelayMs = VideoPlayerController.snapSubtitleDelayMs(
       cues: controller.cues,
-      positionMs: controller.subtitleClockMs?.sinkMs,
+      positionMs: _subtitleClockSinkMs(controller),
       currentDelayMs: _delayMs,
       next: next,
     );
@@ -6046,7 +6065,11 @@ extension _VideoSubtitle on _VideoFushiPageState {
   /// 或可读的流。ASR 转录 / 重定时要整集，在线流为它们把整集拉到本机
   /// （[_canResolveSubtitleTimingAudio]）。
   bool get _canResolveSubtitleAlignAudio =>
-      _hasLocalOrHostTimingAudio || _streamAlignAudio != null;
+      _canResolveSubtitleAlignAudioOf(_episodeSlot.current);
+
+  /// [session] 这一程的 [_canResolveSubtitleAlignAudio]（异步路径 await 之后用）。
+  bool _canResolveSubtitleAlignAudioOf(VideoEpisodeSession session) =>
+      _hasLocalOrHostTimingAudioOf(session) || _streamAlignAudio != null;
 
   /// 本次**自动对轴**的探测上界：整集音源（本地文件 / 互联 host）读
   /// [kSubtitleAutoAlignProbeLimitMs]；只能读流时只拉前 [kStreamSubtitleAlignProbeLimitMs]，
@@ -6378,7 +6401,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
       loadSegment: _loadSubtitleWaveformSegment,
     );
     // 波形首段加载和面板播放头取同一字幕时钟。
-    int? waveformPositionMs() => controller.subtitleClockMs?.sinkMs;
+    int? waveformPositionMs() => _subtitleClockSinkMs(controller);
     final int anchorMs = waveformPositionMs() ?? 0;
     final bool ready = await segments.ensureSegmentAt(anchorMs);
     if (!mounted || !ready) {
@@ -6418,9 +6441,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
               await controller.play();
             },
             isPlaying: () => controller.isPlaying,
-            onTogglePlayPause: () async {
-              await controller.togglePlayPause();
-            },
+            onTogglePlayPause: () => _togglePlayFromSubtitleTool(controller),
             // 弹窗内复用视频页 registry 驱动的整表（尊重重映射）；排除会破坏弹窗自身的动作
             // （Escape 关弹窗 / 全屏 / 打开字幕列表 / 沉浸锁 / 再次打开对轴弹窗——避免递归叠栈）。
             keyboardShortcuts: buildVideoPlayerShortcutsFromRegistry(

@@ -131,8 +131,13 @@ void main() {
         '\n  }',
       );
       expect(
-        body.contains('controller.replayCue('),
+        body.contains('_replayCueOnce(controller, cue)'),
         isTrue,
+        reason: '重播走与字幕工作台共用的入口',
+      );
+      expect(
+        region(partSrc, 'Future<void> _replayCueOnce(', ';'),
+        contains('controller.replayCue(cue)'),
         reason: '重播必须走 replayCue —— 句尾暂停的时序在播放器层',
       );
     });

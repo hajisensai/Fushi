@@ -13,7 +13,6 @@ library;
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart' show HardwareKeyboard;
 import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
@@ -41,23 +40,30 @@ enum SubtitleTimingHandle { start, end, body }
 ///
 /// 起点不早于 0、终点不晚于 [maxMs]（<=0 = 不知道片长，不限），时长不短于
 /// [kSubtitleTimingMinDurationMs]；整句平移保持时长。离 [snapMs] 里某一时刻不超过
-/// [snapWithinMs] 时吸过去（整句平移时两端都试，取更近的）。
+/// [snapWithinMs] 时吸过去（一样近取靠前的；整句平移时两端都试，取更近的）。
 SubtitleTimingSpan dragSubtitleTiming({
   required SubtitleTimingSpan origin,
   required SubtitleTimingHandle handle,
   required int deltaMs,
   required int maxMs,
-  Iterable<int> snapMs = const <int>[],
-  int snapWithinMs = 0,
+  required Iterable<int> snapMs,
+  required int snapWithinMs,
 }) {
+  // 能吸到的只有左右两侧各自最近的那一个。
   int? snapOffset(int at) {
-    int? best;
+    int? before;
+    int? after;
     for (final int target in snapMs) {
-      final int offset = target - at;
-      if (offset.abs() > snapWithinMs) continue;
-      if (best == null || offset.abs() < best.abs()) best = offset;
+      if (target <= at) {
+        before = math.max(before ?? target, target);
+      } else {
+        after = math.min(after ?? target, target);
+      }
     }
-    return best;
+    final int back = before == null ? snapWithinMs + 1 : at - before;
+    final int ahead = after == null ? snapWithinMs + 1 : after - at;
+    if (math.min(back, ahead) > snapWithinMs) return null;
+    return back <= ahead ? -back : ahead;
   }
 
   final int limit = maxMs > 0 ? maxMs : 1 << 40;
@@ -94,6 +100,20 @@ SubtitleTimingSpan dragSubtitleTiming({
           : b;
       final int start = (raw + snap).clamp(0, math.max(0, limit - length));
       return (startMs: start, endMs: start + length);
+  }
+}
+
+/// 视图外的缩放按钮 → 时间轴：每按一次通知一次，[zoomedIn] 是这一次的方向。
+class SubtitleTimingZoom extends ChangeNotifier {
+  bool _zoomedIn = true;
+  bool get zoomedIn => _zoomedIn;
+
+  void zoomIn() => _press(zoomedIn: true);
+  void zoomOut() => _press(zoomedIn: false);
+
+  void _press({required bool zoomedIn}) {
+    _zoomedIn = zoomedIn;
+    notifyListeners();
   }
 }
 
@@ -144,8 +164,8 @@ class SubtitleTimingStrip extends StatefulWidget {
   /// 抽一段波形；null = 拿不到音频，只画字幕块。
   final SubtitleWaveformSegmentLoader? loadWaveform;
 
-  /// 视图外的放大 / 缩小按钮：值每变一次，按正负缩放一档。
-  final ValueListenable<int>? zoom;
+  /// 视图外的放大 / 缩小按钮：每按一次缩放一档。
+  final SubtitleTimingZoom? zoom;
 
   @override
   State<SubtitleTimingStrip> createState() => _SubtitleTimingStripState();
@@ -168,7 +188,6 @@ class _SubtitleTimingStripState extends State<SubtitleTimingStrip>
   /// 上一次推送时播放头在不在视图里：在里面走出去才翻页，用户自己拖开看别处时不拽回来。
   bool _headInside = false;
   AudioCue? _lastFocus;
-  int _zoomSeen = 0;
 
   SubtitleWaveformSegments? _segments;
   List<double>? _levelSource;
@@ -189,8 +208,7 @@ class _SubtitleTimingStripState extends State<SubtitleTimingStrip>
   void initState() {
     super.initState();
     listenTo(widget.listenable, _onTick, slot: #position);
-    if (widget.zoom case final ValueListenable<int> zoom) {
-      _zoomSeen = zoom.value;
+    if (widget.zoom case final SubtitleTimingZoom zoom) {
       listenTo(zoom, _onZoomButton, slot: #zoom);
     }
     _ensureSegments();
@@ -300,10 +318,8 @@ class _SubtitleTimingStripState extends State<SubtitleTimingStrip>
   }
 
   void _onZoomButton() {
-    final int value = widget.zoom?.value ?? _zoomSeen;
-    final int delta = value - _zoomSeen;
-    _zoomSeen = value;
-    if (delta == 0 || !mounted) return;
+    final SubtitleTimingZoom? zoom = widget.zoom;
+    if (zoom == null || !mounted) return;
     // 按钮缩放以正在改的那一句为中心。
     final AudioCue? cue = _focusCue();
     final double x = cue == null
@@ -311,7 +327,7 @@ class _SubtitleTimingStripState extends State<SubtitleTimingStrip>
         : _xOf(
             (cue.startMs + cue.endMs) / 2 + widget.delayMs(),
           ).clamp(0, _width);
-    _zoomBy(delta > 0 ? _zoomStep : 1 / _zoomStep, x);
+    _zoomBy(zoom.zoomedIn ? _zoomStep : 1 / _zoomStep, x);
   }
 
   void _onSignal(PointerSignalEvent event) {

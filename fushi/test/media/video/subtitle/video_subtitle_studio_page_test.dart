@@ -825,6 +825,49 @@ void main() {
       replayCue: (AudioCue c) async => calls.add('replay ${c.text}'),
     );
 
+    testWidgets('hearing one edge stops at the end of that half second', (
+      WidgetTester tester,
+    ) async {
+      final ValueNotifier<int> pos = ValueNotifier<int>(6300);
+      bool playing = false;
+      final List<String> calls = await pump(
+        tester,
+        language: SubtitleContentLanguage.japanese,
+        task: VideoSubtitleStudioTask.text,
+        position: pos,
+        playback: (List<String> calls) => VideoSubtitleStudioPlayback(
+          isPlaying: () => playing,
+          togglePlay: () async {
+            playing = !playing;
+            calls.add(playing ? 'play' : 'pause');
+          },
+          positionMs: () => pos.value,
+          durationMs: () => 20000,
+          // 宿主的位置在跳转发出那一刻就报目标。
+          seek: (int ms) async {
+            pos.value = ms;
+            calls.add('seek');
+          },
+          replayCue: (AudioCue c) async {},
+        ),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyE);
+      await tester.pump();
+      expect(calls, <String>['seek', 'play']);
+      final int from = pos.value;
+      pos.value = from + 499;
+      await tester.pump();
+      expect(playing, isTrue);
+      pos.value = from + 500;
+      await tester.pump();
+      expect(calls, <String>['seek', 'play', 'pause']);
+      // 停过就结束：之后往下放不再被它按停。
+      playing = true;
+      pos.value = from + 900;
+      await tester.pump();
+      expect(playing, isTrue);
+    });
+
     testWidgets('keys time the line: start, end and on to the next, replay', (
       WidgetTester tester,
     ) async {

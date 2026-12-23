@@ -692,7 +692,7 @@ abstract final class PlaybackPlaySites {
       Allowance(
         'fushi/lib/src/pages/implementations/music/music_lyrics_page.dart',
         musicToggle,
-        3,
+        1,
         _toggle,
       ),
       Allowance(
