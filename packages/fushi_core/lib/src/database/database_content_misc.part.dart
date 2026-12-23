@@ -2086,6 +2086,52 @@ mixin _FushiDbContentMisc
     return _bookPositionFor(bookUid, await bookProgressShapeOf(bookUid));
   }
 
+  /// [bookUids] 这些书的书级进度（没有记录 / 章节式漫画的不在内），与逐本
+  /// [getBookPosition] 同口径，形态、位置行、单章漫画的章状态各一次批读。
+  Future<Map<String, BookPosition>> getBookPositionsFor(
+    Iterable<String> bookUids,
+  ) async {
+    final Set<String> uids = <String>{
+      for (final String uid in bookUids)
+        if (uid.isNotEmpty) uid,
+    };
+    if (uids.isEmpty) return const <String, BookPosition>{};
+    final Map<String, BookProgressShape> manga = <String, BookProgressShape>{
+      for (final TypedResult row
+          in await (selectOnly(epubBooks)
+                ..addColumns(<Expression<Object>>[
+                  epubBooks.uid,
+                  epubBooks.format,
+                  epubBooks.sourceMetadata,
+                ])
+                ..where(epubBooks.uid.isInKeys(uids)))
+              .get())
+        if (BookProgressShape.of(
+              format: row.read(epubBooks.format)!,
+              sourceMetadata: row.read(epubBooks.sourceMetadata),
+            )
+            case final BookProgressShape shape when shape is! TextBookProgress)
+          row.read(epubBooks.uid)!: shape,
+    };
+    final Map<String, BookPosition> out = <String, BookPosition>{
+      for (final ReaderPositionRow row in (await getReaderPositionsFor(
+        uids.difference(manga.keys.toSet()),
+      )).values)
+        row.bookUid: _bookPositionOfRow(row),
+    };
+    if (manga.isEmpty) return out;
+    for (final MangaChapterStateRow state in await (select(
+      mangaChapterStates,
+    )..where((t) => t.bookUid.isInKeys(manga.keys))).get()) {
+      if (manga[state.bookUid] case MangaVolumeProgress(
+        :final String chapterKey,
+      ) when chapterKey == state.chapterKey) {
+        out[state.bookUid] = _bookPositionOfState(state);
+      }
+    }
+    return out;
+  }
+
   /// 全部书的书级进度（书 uid → 进度），书架 / 继续阅读 / 同步 sweep 一次读齐：
   /// `reader_positions` 一趟、漫画书一趟、单章漫画的章状态按块各一趟，无逐书查询。
   Future<Map<String, BookPosition>> getAllBookPositions() async {
@@ -2438,42 +2484,52 @@ mixin _FushiDbContentMisc
   /// resurrects this book from an old backup (TODO-1195 part B). Internal
   /// deletes that are NOT user intent (e.g. an import-rollback, or stripping a
   /// book from an export copy) pass the default false so no tombstone leaks.
-  Future<int> deleteEpubBook(
-    String bookKey, {
+  Future<int> deleteEpubBook(String bookKey, {bool tombstone = false}) =>
+      deleteEpubBooks(<String>[bookKey], tombstone: tombstone);
+
+  /// [deleteEpubBook] 的整批版：每张依赖表一条 DELETE，一次提交，语句数与书数无关。
+  /// 返回删掉的书行数。
+  Future<int> deleteEpubBooks(
+    Iterable<String> bookKeys, {
     bool tombstone = false,
   }) => transaction(() async {
+    final List<String> keys = bookKeys.toSet().toList(growable: false);
+    if (keys.isEmpty) return 0;
     // v82：uid 键子表（reader_positions/bookmarks/book_custom_css/
     // revealed_images）按书行 uid 显式清理——这些表刻意无 SQL FK（uid 唯一
     // 性是 partial 索引，FK 会 mismatch），本函数即全量级联的唯一真相源，
     // 与 runtime foreign_keys pragma 状态无关。
-    final String? bookUid =
-        await (selectOnly(epubBooks)
-              ..addColumns([epubBooks.uid])
-              ..where(epubBooks.bookKey.equals(bookKey)))
-            .map((r) => r.read(epubBooks.uid))
-            .getSingleOrNull();
-    if (bookUid != null && bookUid.isNotEmpty) {
+    final List<String> uids = <String>[
+      for (final TypedResult row
+          in await (selectOnly(epubBooks)
+                ..addColumns(<Expression<Object>>[epubBooks.uid])
+                ..where(epubBooks.bookKey.isInKeys(keys)))
+              .get())
+        if (row.read(epubBooks.uid) case final String uid when uid.isNotEmpty)
+          uid,
+    ];
+    if (uids.isNotEmpty) {
       await (delete(
         collectionBookAliases,
-      )..where((t) => t.localUid.equals(bookUid))).go();
+      )..where((t) => t.localUid.isInKeys(uids))).go();
       await (delete(
         readerPositions,
-      )..where((t) => t.bookUid.equals(bookUid))).go();
-      await (delete(bookmarks)..where((t) => t.bookUid.equals(bookUid))).go();
+      )..where((t) => t.bookUid.isInKeys(uids))).go();
+      await (delete(bookmarks)..where((t) => t.bookUid.isInKeys(uids))).go();
       await (delete(
         bookCustomCss,
-      )..where((t) => t.bookUid.equals(bookUid))).go();
+      )..where((t) => t.bookUid.isInKeys(uids))).go();
       await (delete(
         mangaReaderOverrides,
-      )..where((t) => t.bookUid.equals(bookUid))).go();
+      )..where((t) => t.bookUid.isInKeys(uids))).go();
       await (delete(
         revealedImages,
-      )..where((t) => t.bookUid.equals(bookUid))).go();
+      )..where((t) => t.bookUid.isInKeys(uids))).go();
       // v89：每章状态同族（uid 键、刻意无 FK），随书一起清，否则重装同一部
       // 在线漫画会捡到上一次的已读标记。
       await (delete(
         mangaChapterStates,
-      )..where((t) => t.bookUid.equals(bookUid))).go();
+      )..where((t) => t.bookUid.isInKeys(uids))).go();
     }
     // v103：章节下载任务按 bookKey 记（device-local、刻意无 FK），随书清掉，
     // 否则删书后任务行僵在下载中心、worker 还会去续一本已不存在的书。
@@ -2481,49 +2537,67 @@ mixin _FushiDbContentMisc
     // 排在本 mixin 之后，`on` 不到。）
     await (delete(
       mangaDownloadJobs,
-    )..where((t) => t.bookKey.equals(bookKey))).go();
+    )..where((t) => t.bookKey.isInKeys(keys))).go();
     // SRT books linked to this epub key their cues on srt_books.uid, NOT
     // the epub bookKey, so delete those cues before dropping the srt rows.
     // (HBK-AUDIT-041 follow-up: deleteEpubBook owns the full cascade; the
     // reader source no longer deletes these rows itself.)
     final List<String> srtUids =
         await (selectOnly(srtBooks)
-              ..addColumns([srtBooks.uid])
-              ..where(srtBooks.bookKey.equals(bookKey)))
-            .map((r) => r.read(srtBooks.uid)!)
+              ..addColumns(<Expression<Object>>[srtBooks.uid])
+              ..where(srtBooks.bookKey.isInKeys(keys)))
+            .map((TypedResult r) => r.read(srtBooks.uid)!)
             .get();
-    for (final String uid in srtUids) {
-      await (delete(audioCues)..where((t) => t.bookKey.equals(uid))).go();
-      // v77：标签映射是逻辑外键，随宿主显式清理（附属 SRT 行也一并清）。
-      await deleteTagAssignmentsForHost(TagHostKind.srt, uid);
-    }
+    // Audiobook + its cues are keyed directly by bookKey now.
+    await (delete(
+      audioCues,
+    )..where((t) => t.bookKey.isInKeys(<String>[...srtUids, ...keys]))).go();
     // v155：单本刮削资料 / 附加图是逻辑外键，随宿主同事务清（附属 SRT 行一并清；
     // 图片文件由删除路径之后的 ItemImageStore 回收扫）。
     await _purgeItemScrapeRows(this, MediaKind.srt, srtUids);
-    await (delete(srtBooks)..where((t) => t.bookKey.equals(bookKey))).go();
-    await deleteTagAssignmentsForHost(TagHostKind.epub, bookKey);
-    // Audiobook + its cues are keyed directly by bookKey now.
-    await (delete(audioCues)..where((t) => t.bookKey.equals(bookKey))).go();
-    await (delete(audiobooks)..where((t) => t.bookKey.equals(bookKey))).go();
+    await (delete(srtBooks)..where((t) => t.bookKey.isInKeys(keys))).go();
+    // v77：标签映射是逻辑外键，随宿主显式清理（附属 SRT 行也一并清）。
+    for (final (TagHostKind kind, List<String> hosts)
+        in <(TagHostKind, List<String>)>[
+          (TagHostKind.srt, srtUids),
+          (TagHostKind.epub, keys),
+        ]) {
+      if (hosts.isEmpty) continue;
+      await (delete(tagAssignments)..where(
+            (t) =>
+                t.mediaKind.equals(kind.dbValue) & t.entryKey.isInKeys(hosts),
+          ))
+          .go();
+    }
+    await (delete(audiobooks)..where((t) => t.bookKey.isInKeys(keys))).go();
     // TODO-616：同事务清 shelf_entry。v83 起 epub 域 entryKey = uid。
     // 若该书还登记过 'srt' 行（EPUB 附属有声书），deleteAudiobookByBookKey 已
     // 幂等清，此处只清 'epub' 行。
-    if (bookUid != null && bookUid.isNotEmpty) {
-      await deleteShelfEntry(MediaKind.epub, bookUid);
+    if (uids.isNotEmpty) {
+      await (delete(shelfEntries)..where(
+            (t) =>
+                t.mediaType.equals(MediaKind.epub.dbValue) &
+                t.entryKey.isInKeys(uids),
+          ))
+          .go();
       // v83 顺手修的历史缺口：epub 删除此前不清合集成员行 → 计数虚高、
       // 移空自删失效、孤儿被 sync 原样发布。与 video/game 删除路径对齐。
-      await removeEntryFromAllCollections(MediaKind.epub, bookUid);
-      await _purgeItemScrapeRows(this, MediaKind.epub, <String>[bookUid]);
+      await removeEntriesFromAllCollections(MediaKind.epub, uids);
+      await _purgeItemScrapeRows(this, MediaKind.epub, uids);
     }
     if (tombstone) {
-      await into(bookTombstones).insertOnConflictUpdate(
-        BookTombstonesCompanion.insert(
-          bookKey: bookKey,
-          deletedAt: DateTime.now().millisecondsSinceEpoch,
+      final int now = DateTime.now().millisecondsSinceEpoch;
+      await batch(
+        (Batch b) => b.insertAllOnConflictUpdate(
+          bookTombstones,
+          <BookTombstonesCompanion>[
+            for (final String key in keys)
+              BookTombstonesCompanion.insert(bookKey: key, deletedAt: now),
+          ],
         ),
       );
     }
-    return (delete(epubBooks)..where((t) => t.bookKey.equals(bookKey))).go();
+    return (delete(epubBooks)..where((t) => t.bookKey.isInKeys(keys))).go();
   });
 }
 

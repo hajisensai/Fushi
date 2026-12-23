@@ -25,7 +25,6 @@ import 'package:fushi_engine/media/collections/library_organize/organize_converg
         ConvergencePlan,
         loadConvergenceCollections,
         planOrganizeConvergenceWithProposals;
-import 'package:fushi_engine/stats/stat_facts.dart' show StatFactsChangeStamp;
 import 'package:fushi_engine/sync/aggregate_push_receipt.dart';
 import 'package:fushi_engine/sync/aggregate_sync_owner.dart';
 import 'package:fushi_engine/sync/body_delta.dart';
@@ -476,7 +475,7 @@ final class HostManifestBodyCaches {
   }
 }
 
-/// [kind] 清单此刻的戳：库的变更戳（[StatFactsChangeStamp]，任何连接 / 进程的任何写法
+/// [kind] 清单此刻的戳：库的变更戳（[DatabaseChangeStamp]，任何连接 / 进程的任何写法
 /// 都会让它变）+ 清单读到的库外输入（[HostedManifestKind.ambientStamp]）。
 ///
 /// 不用表级通知：标签与作品图谱的 loader 各读十几张表，其中不少有不声明 `updates:` 的
@@ -486,14 +485,14 @@ Future<String> hostManifestStamp(
   FushiDatabase db,
   HostedManifestKind<CanonicalJsonManifest> kind,
 ) async =>
-    '${await StatFactsChangeStamp.read(db)}|'
+    '${await db.readChangeStamp()}|'
     '${kind.ambientStamp(db, nowMs: DateTime.now().millisecondsSinceEpoch)}';
 
 /// 聚合快照报文体此刻的戳：库的变更戳 + 快照里唯一的库外输入（上锁的音乐插件不外发
 /// 曲目段）。不用表级通知的理由同 [hostManifestStamp]，这里更甚：统计事实面读的表最多、
 /// 写它们的进程也最多（查词弹窗、阅读 Hook）。
 Future<String> aggregateBodyStamp(FushiDatabase db) async =>
-    '${await StatFactsChangeStamp.read(db)}|${musicPluginLockStamp(db)}';
+    '${await db.readChangeStamp()}|${musicPluginLockStamp(db)}';
 
 /// [db] 里合集清单数据源表（[collectionManifestSourceTables]）的写入流。
 Stream<Object?> collectionManifestInvalidations(FushiDatabase db) =>

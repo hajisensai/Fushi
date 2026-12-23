@@ -855,7 +855,7 @@ final class StatFactsService {
     int activityLimit = 0,
     bool includeCounters = false,
   }) => <String>{
-    'study_segments',
+    kStatFactTables.segments,
     for (final _StatSource source in _StatSource.neededBy(
       scope: scope,
       activityLimit: activityLimit,

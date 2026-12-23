@@ -16,6 +16,7 @@
 import 'package:collection/collection.dart';
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/privacy/media_collection_membership.dart';
 import 'package:fushi_engine/privacy/music_plugin_privacy.dart';
 
 //// 一次性读出的上锁标记快照（几次批查）。只读，读完不随库变化——app 端按表变更
@@ -345,40 +346,9 @@ Future<List<MediaCollectionRow>> lockedCollectionsContaining(
   FushiDatabase db,
   TagHostKind kind,
   String entryKey,
-) async {
-  final String? mediaType = switch (kind) {
-    TagHostKind.epub => MediaKind.epub.dbValue,
-    TagHostKind.srt => MediaKind.srt.dbValue,
-    TagHostKind.video => MediaKind.video.dbValue,
-    TagHostKind.game => MediaKind.game.dbValue,
-    TagHostKind.collection || TagHostKind.musicAlbum => null,
-  };
-  if (mediaType == null) return const <MediaCollectionRow>[];
-  final Set<String> lockedIds = await db.lockedEntryKeys(
-    TagHostKind.collection,
-  );
-  if (lockedIds.isEmpty) return const <MediaCollectionRow>[];
-  final String? uid = kind == TagHostKind.epub
-      ? await db.resolveEpubBookUid(entryKey)
-      : null;
-  final Set<String> memberKeys = <String>{entryKey, ?uid};
-  final List<MediaCollectionItemRow> items =
-      await (db.select(db.mediaCollectionItems)..where(
-            (t) => t.mediaType.equals(mediaType) & t.entryKey.isIn(memberKeys),
-          ))
-          .get();
-  final List<MediaCollectionRow> result = <MediaCollectionRow>[];
-  final Set<int> seen = <int>{};
-  for (final MediaCollectionItemRow item in items) {
-    if (!seen.add(item.collectionId)) continue;
-    if (!lockedIds.contains(collectionTagEntryKey(item.collectionId))) continue;
-    final MediaCollectionRow? row = await db.getMediaCollectionById(
-      item.collectionId,
-    );
-    if (row != null) result.add(row);
-  }
-  result.sort(
-    (MediaCollectionRow a, MediaCollectionRow b) => a.name.compareTo(b.name),
-  );
-  return result;
-}
+) async => collectionsContaining(
+  db,
+  kind,
+  entryKey,
+  among: await db.lockedEntryKeys(TagHostKind.collection),
+);

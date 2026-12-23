@@ -106,15 +106,6 @@ class MediaLinkCandidate {
   );
 }
 
-/// 一对端点的无序键（不分关系与方向）：候选去重、「已有系列关系」集合共用。
-String mediaLinkPairKey(MediaLinkEndpoint a, MediaLinkEndpoint b) {
-  final List<String> pair = <String>[
-    '${a.kind.dbValue}\u0000${a.key}',
-    '${b.kind.dbValue}\u0000${b.key}',
-  ]..sort();
-  return pair.join('\u0001');
-}
-
 /// 标题比较口径：与库页搜索同一归一化（[foldMediaTitle]），丢掉空串。
 Set<String> _foldedTitles(Iterable<String> titles) => <String>{
   for (final String t in titles)
@@ -568,11 +559,17 @@ Future<MediaLinkInferenceOutcome> applyMediaLinkCandidates({
       unique[slot] = c;
     }
   }
-  final List<MediaLinkCandidate> fresh = <MediaLinkCandidate>[];
-  for (final MediaLinkCandidate c in unique) {
-    if (await db.mediaLinkPairExists(c.from.endpoint, c.to.endpoint)) continue;
-    fresh.add(c);
-  }
+  final Set<String> known = <String>{
+    for (final MediaLinkRow row in await db.mediaLinksOfPairs(<MediaLinkId>[
+      for (final MediaLinkCandidate c in unique)
+        mediaLinkIdFor(c.relation, c.from.endpoint, c.to.endpoint),
+    ]))
+      mediaLinkPairKeyOf(mediaLinkIdOf(row)),
+  };
+  final List<MediaLinkCandidate> fresh = <MediaLinkCandidate>[
+    for (final MediaLinkCandidate c in unique)
+      if (!known.contains(mediaLinkPairKey(c.from.endpoint, c.to.endpoint))) c,
+  ];
   if (fresh.isEmpty) {
     return const MediaLinkInferenceOutcome(
       applied: 0,
@@ -623,77 +620,96 @@ Future<MediaLinkInferenceOutcome> applyMediaLinkCandidates({
   final List<MediaLinkAiWrite> writes = <MediaLinkAiWrite>[];
   final List<MediaLinkId> suggestedIds = <MediaLinkId>[];
   int discarded = 0;
-  for (int i = 0; i < fresh.length; i++) {
-    final MediaLinkCandidate original = fresh[i];
-    MediaLinkCandidate c = original;
-    final MediaLinkVerdict? v = verdicts[i];
-    // 只有 AI 能定的候选没拿到结论（请求失败 / 这一条没判出来）：不写。
-    if (original.aiOnly && v == null) {
-      discarded++;
-      continue;
-    }
-    MediaLinkDisposition disposition = mediaLinkDispositionOf(
-      original: original,
-      verdict: v,
-      trigger: trigger,
-    );
-    if (disposition == MediaLinkDisposition.discard) {
-      discarded++;
-      continue;
-    }
-    // 关系 / 方向拿不准、不该不经用户就生效的结论。
-    bool needsReview = false;
-    if (v != null) {
-      final bool series = workSeriesRelations.contains(v.relation);
-      bool? fromIsOriginal = v.fromIsOriginal;
-      if (series) {
-        final bool? byYear = _earlierByYear(c.from, c.to);
-        if (fromIsOriginal == null) {
-          // AI 说不清谁在前：两端年份不同就按年份定，否则沿用候选原方向但只作建议
-          // （续作 / 外传两端是不同作品，退成 same_work 会把它们并成一部）。
-          fromIsOriginal = byYear;
-          needsReview = byYear == null;
-        } else if (v.relation == MediaLinkRelation.sequel &&
-            byYear != null &&
-            byYear != fromIsOriginal) {
-          // AI 说的「前作」比「续作」晚出：方向与年份矛盾，交用户看。
-          needsReview = true;
-        }
+  // 裁决（联网）已经拿到，下面只读写库：一轮推断一次提交、发一次表更新。逐条那次
+  // 「这一对有没有行」留着——裁决期间用户可能动过。
+  await db.transaction(() async {
+    for (int i = 0; i < fresh.length; i++) {
+      final MediaLinkCandidate original = fresh[i];
+      MediaLinkCandidate c = original;
+      final MediaLinkVerdict? v = verdicts[i];
+      // 只有 AI 能定的候选没拿到结论（请求失败 / 这一条没判出来）：不写。
+      if (original.aiOnly && v == null) {
+        discarded++;
+        continue;
       }
-      // 同类候选（视频 ↔ 视频 / 游戏 ↔ 游戏）被判成同一作品 / 改编 = 要把两个条目
-      // 并成一部作品，多半是重复入库或版本差异，不自动并。
-      if (original.aiOnly && !series) needsReview = true;
-      final bool swap = v.relation.directed && fromIsOriginal == false;
-      c = c.copyWith(
-        from: swap ? c.to : c.from,
-        to: swap ? c.from : c.to,
-        // 方向不明的改编退成 same_work。
-        relation: v.relation.directed && fromIsOriginal == null && !series
-            ? MediaLinkRelation.sameWork
-            : v.relation,
-        source: MediaLinkSource.ai,
-        confidence: v.confidence,
-        reason: '${v.reason}\n— ${c.reason}',
+      MediaLinkDisposition disposition = mediaLinkDispositionOf(
+        original: original,
+        verdict: v,
+        trigger: trigger,
       );
-    }
-    if (needsReview && disposition == MediaLinkDisposition.apply) {
-      disposition = MediaLinkDisposition.suggest;
-    }
-    ({Object id, int size})? wa;
-    ({Object id, int size})? wb;
-    if (disposition == MediaLinkDisposition.apply) {
-      if (mediaLinkExternalIdsConflict(c)) {
+      if (disposition == MediaLinkDisposition.discard) {
+        discarded++;
+        continue;
+      }
+      // 关系 / 方向拿不准、不该不经用户就生效的结论。
+      bool needsReview = false;
+      if (v != null) {
+        final bool series = workSeriesRelations.contains(v.relation);
+        bool? fromIsOriginal = v.fromIsOriginal;
+        if (series) {
+          final bool? byYear = _earlierByYear(c.from, c.to);
+          if (fromIsOriginal == null) {
+            // AI 说不清谁在前：两端年份不同就按年份定，否则沿用候选原方向但只作建议
+            // （续作 / 外传两端是不同作品，退成 same_work 会把它们并成一部）。
+            fromIsOriginal = byYear;
+            needsReview = byYear == null;
+          } else if (v.relation == MediaLinkRelation.sequel &&
+              byYear != null &&
+              byYear != fromIsOriginal) {
+            // AI 说的「前作」比「续作」晚出：方向与年份矛盾，交用户看。
+            needsReview = true;
+          }
+        }
+        // 同类候选（视频 ↔ 视频 / 游戏 ↔ 游戏）被判成同一作品 / 改编 = 要把两个条目
+        // 并成一部作品，多半是重复入库或版本差异，不自动并。
+        if (original.aiOnly && !series) needsReview = true;
+        final bool swap = v.relation.directed && fromIsOriginal == false;
+        c = c.copyWith(
+          from: swap ? c.to : c.from,
+          to: swap ? c.from : c.to,
+          // 方向不明的改编退成 same_work。
+          relation: v.relation.directed && fromIsOriginal == null && !series
+              ? MediaLinkRelation.sameWork
+              : v.relation,
+          source: MediaLinkSource.ai,
+          confidence: v.confidence,
+          reason: '${v.reason}\n— ${c.reason}',
+        );
+      }
+      if (needsReview && disposition == MediaLinkDisposition.apply) {
         disposition = MediaLinkDisposition.suggest;
-      } else if (trigger == MediaLinkInferenceTrigger.automatic) {
-        wa = work(c.from.endpoint);
-        wb = work(c.to.endpoint);
-        if (wa != null && wb != null && mediaLinkFusesWorks(wa, wb)) {
+      }
+      ({Object id, int size})? wa;
+      ({Object id, int size})? wb;
+      if (disposition == MediaLinkDisposition.apply) {
+        if (mediaLinkExternalIdsConflict(c)) {
           disposition = MediaLinkDisposition.suggest;
+        } else if (trigger == MediaLinkInferenceTrigger.automatic) {
+          wa = work(c.from.endpoint);
+          wb = work(c.to.endpoint);
+          if (wa != null && wb != null && mediaLinkFusesWorks(wa, wb)) {
+            disposition = MediaLinkDisposition.suggest;
+          }
         }
       }
-    }
-    if (disposition == MediaLinkDisposition.apply) {
-      final MediaLinkAiWrite? w = await db.applyAiMediaLink(
+      if (disposition == MediaLinkDisposition.apply) {
+        final MediaLinkAiWrite? w = await db.applyAiMediaLink(
+          relation: c.relation,
+          from: c.from.endpoint,
+          to: c.to.endpoint,
+          source: c.source,
+          confidence: c.confidence,
+          reason: c.reason,
+        );
+        if (w == null) continue;
+        writes.add(w);
+        if (wa != null && wb != null && wa.id != wb.id) {
+          parent[wb.id] = wa.id;
+          sizeOf[wa.id] = wa.size + wb.size;
+        }
+        continue;
+      }
+      final bool wrote = await db.proposeMediaLink(
         relation: c.relation,
         from: c.from.endpoint,
         to: c.to.endpoint,
@@ -701,28 +717,13 @@ Future<MediaLinkInferenceOutcome> applyMediaLinkCandidates({
         confidence: c.confidence,
         reason: c.reason,
       );
-      if (w == null) continue;
-      writes.add(w);
-      if (wa != null && wb != null && wa.id != wb.id) {
-        parent[wb.id] = wa.id;
-        sizeOf[wa.id] = wa.size + wb.size;
+      if (wrote) {
+        suggestedIds.add(
+          mediaLinkIdFor(c.relation, c.from.endpoint, c.to.endpoint),
+        );
       }
-      continue;
     }
-    final bool wrote = await db.proposeMediaLink(
-      relation: c.relation,
-      from: c.from.endpoint,
-      to: c.to.endpoint,
-      source: c.source,
-      confidence: c.confidence,
-      reason: c.reason,
-    );
-    if (wrote) {
-      suggestedIds.add(
-        mediaLinkIdFor(c.relation, c.from.endpoint, c.to.endpoint),
-      );
-    }
-  }
+  });
   return MediaLinkInferenceOutcome(
     applied: writes.length,
     suggested: suggestedIds.length,

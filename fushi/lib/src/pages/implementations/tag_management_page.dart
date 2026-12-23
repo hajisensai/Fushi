@@ -84,10 +84,7 @@ class _TagManagementPageState extends ConsumerState<TagManagementPage> {
   Future<void> _reload() async {
     final db = ref.read(appProvider).database;
     final tags = await db.getAllTags();
-    final Map<int, int> counts = {};
-    for (final tag in tags) {
-      counts[tag.id] = await db.countBooksForTag(tag.id);
-    }
+    final Map<int, int> counts = await db.countBooksPerTag();
     if (mounted) {
       setState(() {
         _tags = tags;
@@ -225,7 +222,7 @@ class _TagManagementPageState extends ConsumerState<TagManagementPage> {
           ),
         );
     if (confirmed == null || !mounted) return;
-    await mergeTagInto(_db, sourceId: source.id, targetId: target.id);
+    await _db.mergeTag(sourceId: source.id, targetId: target.id);
     final Set<int> current = Set<int>.from(ref.read(selectedTagIdsProvider));
     if (current.remove(source.id)) {
       current.add(target.id);
@@ -571,43 +568,6 @@ class _MergeTargetSheet extends StatelessWidget {
       ),
     );
   }
-}
-
-/// 把 [sourceId] 标签合并进 [targetId]：五种宿主（epub / srt / video / game /
-/// collection）下凡挂了源标签的，都改挂目标标签（已挂的幂等），最后删除源标签。
-/// 走各域 typed 方法（墓碑 / 同步时钟语义留在各自方法里），不改数据层。
-Future<void> mergeTagInto(
-  FushiDatabase db, {
-  required int sourceId,
-  required int targetId,
-}) async {
-  if (sourceId == targetId) return;
-  for (final TagHostKind kind in TagHostKind.values) {
-    for (final TagAssignmentRow row in await db.getTagAssignmentsForKind(
-      kind,
-    )) {
-      if (row.tagId != sourceId) continue;
-      switch (kind) {
-        case TagHostKind.epub:
-          await db.addTagToBook(row.entryKey, targetId);
-        case TagHostKind.srt:
-          await db.addTagToSrtBook(row.entryKey, targetId);
-        case TagHostKind.video:
-          await db.addTagToVideoBook(row.entryKey, targetId);
-        case TagHostKind.game:
-          await db.addTagToGame(row.entryKey, targetId);
-        case TagHostKind.collection:
-          final int? collectionId = collectionIdOfTagEntryKey(row.entryKey);
-          if (collectionId != null) {
-            await db.addTagToCollection(collectionId, targetId);
-          }
-        case TagHostKind.musicAlbum:
-          // 音乐专辑只当 NSFW 宿主、不挂标签，不会有映射行。
-          break;
-      }
-    }
-  }
-  await db.deleteTag(sourceId);
 }
 
 /// 标签行首徽记：M3E 是 40 的彩色圆角方（饱和标签色 + 首字），Apple / 墨水屏是

@@ -181,7 +181,7 @@ void main() {
           for (final String w in titleById.values) 'work $w',
           for (final String s in seasonById.values) 'season $s',
           for (final VideoMetadataEpisodeRow e
-              in await db.getAllVideoMetadataEpisodes())
+              in await db.select(db.videoMetadataEpisodes).get())
             'episode ${seasonById[e.seasonId]} E${e.episodeNumber} '
                 '${e.bookUid} ${e.title}',
           for (final VideoScrapeMetaRow m in await db.getAllVideoScrapeMeta())

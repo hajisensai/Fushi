@@ -85,9 +85,7 @@ Future<void> _adoptOne(
 
 Future<void> _dropSyncBaselineRows(FushiDatabase db, String source) async {
   final Map<String, int> legacy = await db.getSyncBaselinesForDimension(source);
-  for (final String assetKey in legacy.keys) {
-    await db.deleteSyncBaseline(assetKey, source);
-  }
+  await db.deleteSyncBaselines(source, legacy.keys);
 }
 
 // ── 文件箱进度基线的远端作用域（BUG-4434 步骤 8）────────────────────────────

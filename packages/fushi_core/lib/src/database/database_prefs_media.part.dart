@@ -869,16 +869,19 @@ mixin _FushiDbPrefsMedia
       // write that changes the value stamps `now`; one that rewrites the same
       // value keeps the old stamp ([_keepStampIfUnchanged]).
       final int now = DateTime.now().millisecondsSinceEpoch;
-      for (final MapEntry<String, String> entry in entries.entries) {
-        await into(preferences).insert(
-          PreferencesCompanion.insert(
-            key: entry.key,
-            value: entry.value,
-            updatedAt: Value<int>(now),
-          ),
-          onConflict: _keepStampIfUnchanged,
-        );
-      }
+      await batch((Batch b) {
+        for (final MapEntry<String, String> entry in entries.entries) {
+          b.insert(
+            preferences,
+            PreferencesCompanion.insert(
+              key: entry.key,
+              value: entry.value,
+              updatedAt: Value<int>(now),
+            ),
+            onConflict: _keepStampIfUnchanged,
+          );
+        }
+      });
       // Bump the cross-process change signal at most once for the whole group
       // (it is a change *signal*, not a per-key counter), and only when some
       // key's class asks for it (F5 step 1: [_signalsOtherProcesses] — app
@@ -1048,26 +1051,57 @@ mixin _FushiDbPrefsMedia
     required int updatedAt,
     int? nowMs,
   }) async {
-    final String value = _storedPathPref(key, rawValue);
+    final Set<String> wrote = await setPrefsIfNewer(
+      <String, ({String value, int updatedAt})>{
+        key: (value: rawValue, updatedAt: updatedAt),
+      },
+      nowMs: nowMs,
+    );
+    return wrote.isNotEmpty;
+  }
+
+  /// [setPrefIfNewer] for a whole batch (settings sync adopting a peer's
+  /// snapshot): the same per-key LWW rules, decided against ONE read of the
+  /// current rows and landed by one batch write, one version bump and one
+  /// commit. Returns the keys that were written.
+  @rawPrefAccess
+  Future<Set<String>> setPrefsIfNewer(
+    Map<String, ({String value, int updatedAt})> rawEntries, {
+    int? nowMs,
+  }) async {
+    if (rawEntries.isEmpty) return const <String>{};
     final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     return transaction(() async {
-      final PreferenceRow? existing = await (select(
-        preferences,
-      )..where((t) => t.key.equals(key))).getSingleOrNull();
-      if (existing != null &&
-          !syncStampNewer(updatedAt, existing.updatedAt, nowMs: now)) {
-        return false;
+      final Map<String, int> storedStamps = <String, int>{
+        for (final PreferenceRow row in await (select(
+          preferences,
+        )..where((t) => t.key.isInKeys(rawEntries.keys))).get())
+          row.key: row.updatedAt,
+      };
+      final Map<String, String> landed = <String, String>{};
+      final List<PreferencesCompanion> rows = <PreferencesCompanion>[];
+      for (final MapEntry<String, ({String value, int updatedAt})> entry
+          in rawEntries.entries) {
+        final int? stored = storedStamps[entry.key];
+        final int stamp = entry.value.updatedAt;
+        if (stored != null && !syncStampNewer(stamp, stored, nowMs: now)) {
+          continue;
+        }
+        final String value = _storedPathPref(entry.key, entry.value.value);
+        landed[entry.key] = value;
+        rows.add(
+          PreferencesCompanion.insert(
+            key: entry.key,
+            value: value,
+            updatedAt: Value<int>(capFutureSyncStamp(stamp, nowMs: now)),
+          ),
+        );
       }
-      await into(preferences).insertOnConflictUpdate(
-        PreferencesCompanion.insert(
-          key: key,
-          value: value,
-          updatedAt: Value<int>(capFutureSyncStamp(updatedAt, nowMs: now)),
-        ),
-      );
-      if (_signalsOtherProcesses(<String>[key])) await _bumpPrefsVersion();
-      _recordPrefWrite(<String, String?>{key: value});
-      return true;
+      if (rows.isEmpty) return const <String>{};
+      await batch((Batch b) => b.insertAllOnConflictUpdate(preferences, rows));
+      if (_signalsOtherProcesses(landed.keys)) await _bumpPrefsVersion();
+      _recordPrefWrite(landed);
+      return landed.keys.toSet();
     });
   }
 

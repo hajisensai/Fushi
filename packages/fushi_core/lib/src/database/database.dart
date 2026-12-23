@@ -18,7 +18,7 @@ import 'package:drift/remote.dart' show DriftRemoteException;
 // ignore: implementation_imports
 import 'package:drift/src/runtime/executor/stream_queries.dart';
 import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
-import 'package:meta/meta.dart' show nonVirtual, visibleForTesting;
+import 'package:meta/meta.dart' show immutable, nonVirtual, visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/common.dart' show CommonDatabase;
 import 'package:sqlite3/sqlite3.dart' as sqlite3;

@@ -4,7 +4,6 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show Value;
-import 'package:fushi_engine/stats/stat_facts.dart' show StatFactsChangeStamp;
 import 'package:fushi_engine/sync/aggregate_merge_service.dart';
 import 'package:fushi_engine/sync/aggregate_peer_snapshot_cache.dart';
 import 'package:fushi_engine/sync/aggregate_push_receipt.dart';
@@ -863,7 +862,7 @@ class AggregateSyncService {
     required bool webHistory,
   }) => (AggregateOwnerContext context) async {
     final _OwnerRound round = _round(context);
-    round.localStamp = await StatFactsChangeStamp.read(context.db);
+    round.localStamp = await context.db.readChangeStamp();
     round.local = (await round.service.materializeLocalSnapshot()).select(
       stats: stats,
       favorites: favorites,
@@ -927,8 +926,7 @@ class AggregateSyncService {
     ({bool stats, bool favorites, bool webHistory}) shares,
   ) =>
       (AggregateOwnerContext context) async =>
-          await StatFactsChangeStamp.read(context.db) ==
-              _round(context).localStamp
+          await context.db.readChangeStamp() == _round(context).localStamp
           ? await _settledDigestCommand(etag, acceptance, shares)(context)
           : null;
 
@@ -2763,7 +2761,7 @@ final class _OwnerRound {
   AggregateSnapshot local = const AggregateSnapshot();
 
   /// 开始组装 [local] 之前本机库的变更戳。
-  StatFactsChangeStamp? localStamp;
+  DatabaseChangeStamp? localStamp;
 
   /// 本地与对端折叠后的结果。
   AggregateSnapshot? merged;

@@ -177,22 +177,22 @@ void main() {
     });
   });
 
-  group('标签管理页统计（countBooksForTag）', () {
+  group('标签管理页统计（countBooksPerTag）', () {
     test('游戏计入总数，与 EPUB / 视频相加不重不漏', () async {
       final FushiDatabase db = await _openDb();
       final int tagId = await db.createTag('神作', 0xFF000000);
 
-      expect(await db.countBooksForTag(tagId), 0);
+      expect((await db.countBooksPerTag())[tagId] ?? 0, 0);
 
       await db.addTagToGame(await _insertGame(db, 'g1'), tagId);
       expect(
-        await db.countBooksForTag(tagId),
+        (await db.countBooksPerTag())[tagId] ?? 0,
         1,
         reason: 'BUG-1113：只给游戏打的标签在管理页不能恒显示 0',
       );
 
       await db.addTagToGame(await _insertGame(db, 'g2'), tagId);
-      expect(await db.countBooksForTag(tagId), 2);
+      expect((await db.countBooksPerTag())[tagId] ?? 0, 2);
 
       await db.insertEpubBook(
         EpubBooksCompanion.insert(
@@ -206,7 +206,11 @@ void main() {
         ),
       );
       await db.addTagToBook('book-1', tagId);
-      expect(await db.countBooksForTag(tagId), 3, reason: '四种媒体互不重叠，直接相加');
+      expect(
+        (await db.countBooksPerTag())[tagId] ?? 0,
+        3,
+        reason: '四种媒体互不重叠，直接相加',
+      );
     });
   });
 }

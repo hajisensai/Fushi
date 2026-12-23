@@ -3218,9 +3218,7 @@ class BackupRestoreService {
       hostContext: AppDatabaseHostContexts.live,
     );
     try {
-      for (final entry in prefs.entries) {
-        await db.setPref(entry.key, entry.value);
-      }
+      await db.setPrefs(prefs);
       // The imported DB carries the BACKUP's folder cache (title → source
       // account folder ids), which is wrong for the preserved local backend.
       // BUG-1576：清**所有**通道那几格（含解耦前的旧全局键）。导入库里带的是备份

@@ -125,7 +125,7 @@ void main() {
       expect(rows.map((VideoBookRow r) => r.sourceId).toSet(), <int>{id});
       expect(await db.getAllVideoMetadataWorks(), hasLength(shows));
       expect(
-        (await db.getAllVideoMetadataEpisodes())
+        (await db.select(db.videoMetadataEpisodes).get())
             .map((VideoMetadataEpisodeRow e) => e.bookUid)
             .nonNulls
             .toSet(),

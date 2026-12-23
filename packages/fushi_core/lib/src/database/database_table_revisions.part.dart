@@ -73,11 +73,70 @@ const Map<String, String> _kRowJournalKeys = <String, String>{
   'study_segments': 'uid',
 };
 
+/// 统计事实面各来源所在的表：给 [_FushiDbTableRevisions.readTableRevisions] /
+/// [_FushiDbTableRevisions.readRowChanges] 点名比修订号用。读行照旧走各自的库方法。
+const ({
+  String segments,
+  String reading,
+  String readingHourly,
+  String watch,
+  String videoHourly,
+  String gamePlay,
+  String activity,
+  String mining,
+  String lookup,
+  String favoriteSentences,
+})
+kStatFactTables = (
+  segments: 'study_segments',
+  reading: 'reading_statistics',
+  readingHourly: 'reading_hourly_logs',
+  watch: 'video_watch_statistics',
+  videoHourly: 'video_hourly_logs',
+  gamePlay: 'galgame_sessions',
+  activity: 'activity_events',
+  mining: 'mining_statistics',
+  lookup: 'lookup_mining_counters',
+  favoriteSentences: 'favorite_sentences',
+);
+
+/// 一个库「有没有变过」的戳：本连接累计改动行数（`total_changes()`，同进程所有 isolate 的
+/// 读写都经 drift 后台 isolate 的同一条连接）+ `PRAGMA data_version`（别的连接 / 进程提交过
+/// 就变）。两者都不变 = 库内容没变。任何写法都逃不掉，代价是不相干的表也让它变；只关心几张
+/// 表的缓存用 [_FushiDbTableRevisions.readTableRevisions]。
+@immutable
+class DatabaseChangeStamp {
+  const DatabaseChangeStamp(this.totalChanges, this.dataVersion);
+
+  final int totalChanges;
+  final int dataVersion;
+
+  @override
+  bool operator ==(Object other) =>
+      other is DatabaseChangeStamp &&
+      other.totalChanges == totalChanges &&
+      other.dataVersion == dataVersion;
+
+  @override
+  int get hashCode => Object.hash(totalChanges, dataVersion);
+
+  @override
+  String toString() => 'DatabaseChangeStamp($totalChanges, $dataVersion)';
+}
+
 const String _kTableRevisionsTable = 'fushi_table_revisions';
 const String _kTableRevisionTriggerPrefix = 'fushi_rev_';
 const List<String> _kTableRevisionOps = <String>['insert', 'update', 'delete'];
 
 mixin _FushiDbTableRevisions on _$FushiDatabase {
+  /// 此刻的 [DatabaseChangeStamp]。
+  Future<DatabaseChangeStamp> readChangeStamp() async {
+    final QueryRow row = await customSelect(
+      'SELECT total_changes() AS c, data_version AS v FROM pragma_data_version()',
+    ).getSingle();
+    return DatabaseChangeStamp(row.read<int>('c'), row.read<int>('v'));
+  }
+
   /// [tables] 此刻的修订号；还没跟踪的表先装上触发器（装上之前的变化不可知，按变过算）。
   ///
   /// 消费方在**发起读取之前**取：读取期间的写入会让下一次比对不等，不会漏。
@@ -212,12 +271,6 @@ mixin _FushiDbTableRevisions on _$FushiDatabase {
       <Object>[installed],
     );
     for (final String table in tables) {
-      assert(
-        allTables.any(
-          (TableInfo<Table, Object?> t) => t.actualTableName == table,
-        ),
-        'unknown table $table',
-      );
       if (await _tableRevisionsTracked(<String>{table})) continue;
       // 触发器体引用日志表，先建它。
       await _resetRowJournal(table, installed);

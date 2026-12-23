@@ -91,18 +91,6 @@ abstract final class LoopDbReads {
         '封面写锁内重读当前指针，用快照会盖掉用户刚手选的封面',
       ),
       Allowance(
-        'packages/fushi_engine/lib/media/video/metadata/video_source_metadata_indexer.dart',
-        'getVideoMetadataWorkByBook',
-        1,
-        '逐作品索引期间别的写手（在线刮削、别端同步）会改作品行，判「还没建档」要读现值',
-      ),
-      Allowance(
-        'packages/fushi_engine/lib/media/video/metadata/video_source_metadata_indexer.dart',
-        'getVideoMetadataWorkByCollection',
-        1,
-        '同上',
-      ),
-      Allowance(
         'packages/fushi_engine/lib/media/video/subtitle/download_subtitle_retry.dart',
         'getVideoBookByBookUid',
         1,
@@ -113,18 +101,6 @@ abstract final class LoopDbReads {
         'getVideoBookByBookUid',
         1,
         '撤销逐项在事务里重读：用户改过字幕选择的不动',
-      ),
-      Allowance(
-        'packages/fushi_engine/lib/media/video/video_content_fingerprint.dart',
-        'getVideoBookByBookUid',
-        2,
-        '存量：来源重扫按 uid 逐个取，待改 videoBooksByUids',
-      ),
-      Allowance(
-        'packages/fushi_engine/lib/media/video/video_library_intake.dart',
-        'getVideoBookByBookUid',
-        1,
-        '存量：入库逐条认领，待改 videoBooksByUids',
       ),
       // ALLOWANCES-END
     ],

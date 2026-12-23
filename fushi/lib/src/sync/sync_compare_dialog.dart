@@ -369,7 +369,7 @@ Future<List<SyncCompareEntry>> _fetchCompareData(
   for (final title in allTitles) {
     final sanitized = sanitizeTtuFilename(title);
     final remote = remoteByTitle[title] ?? remoteByTitle[sanitized];
-    if (remote != null && !remoteJobs.any((e) => e.key == title)) {
+    if (remote != null) {
       remoteJobs.add(MapEntry(title, remote.id));
     }
   }
@@ -462,6 +462,15 @@ Future<List<SyncCompareEntry>> _fetchCompareData(
     fileBoxBaseDimension = null;
   }
 
+  final Map<String, int> fileBoxBases = fileBoxBaseDimension == null
+      ? const <String, int>{}
+      : await db.getSyncBaselinesForDimension(fileBoxBaseDimension);
+  final Map<String, BookPosition> localPositions = await db.getBookPositionsFor(
+    localBooks.map((EpubBookRow b) => b.uid),
+  );
+  final Map<String, AudiobookPosition> localAudioPositions =
+      await AudiobookStateStore(db).allPositions();
+
   final entries = <SyncCompareEntry>[];
 
   for (final title in allTitles) {
@@ -476,7 +485,7 @@ Future<List<SyncCompareEntry>> _fetchCompareData(
 
     if (local != null) {
       try {
-        final BookPosition? pos = await db.getBookPosition(local.uid);
+        final BookPosition? pos = localPositions[local.uid];
         if (pos != null) {
           if (isPagedSyncBook(local)) {
             // 漫画 / PDF：sectionIndex 是页码，字符表为空（按字符折算恒 0%）。
@@ -509,9 +518,7 @@ Future<List<SyncCompareEntry>> _fetchCompareData(
           ).localValue(liveAudioKey);
           localAudioMs = liveLocalAudio.positionMs;
         } else {
-          localAudioMs = (await AudiobookStateStore(
-            db,
-          ).position(local.bookKey)).positionMs;
+          localAudioMs = localAudioPositions[local.bookKey]?.positionMs ?? 0;
         }
         if (localAudioMs == 0) localAudioMs = null;
       } catch (e) {
@@ -549,12 +556,9 @@ Future<List<SyncCompareEntry>> _fetchCompareData(
     // 跨设备资产身份与 SyncManager 一致：sanitizeTtuFilename(title)。读共同祖先
     // 基线，让「时间戳不等」收紧为「真分叉」冲突判定。基线行按通道分槽
     // 并挂在远端名下（见上方 fileBoxBaseDimension），与 SyncManager 读写的是同一行。
-    final int? base = fileBoxBaseDimension == null
-        ? null
-        : await fileBoxProgressBaselines(
-            db,
-            fileBoxBaseDimension,
-          ).read(sanitizeTtuFilename(title));
+    final int? base = kFileBoxProgressStampRegister.baselineFromStored(
+      fileBoxBases[sanitizeTtuFilename(title)],
+    );
 
     // 互联 live 行：远端进度 / 时间戳换成 host DB 的（BUG-2506）；host 无记录时
     // 远端显示「无数据」而不是文件箱里 client 自己上次导出的旧值。

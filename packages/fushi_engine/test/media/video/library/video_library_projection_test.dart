@@ -102,7 +102,9 @@ void main() {
           ],
         ).listen((_) => order.add('touched'));
     final StreamSubscription<VideoLibrarySnapshot> changes =
-        VideoLibraryProjection.of(db).changes().listen((_) {
+        VideoLibraryProjection.of(
+          db,
+        ).changes(differs: videoBookMembershipDiffers).listen((_) {
           order.add('changes');
           reread.complete();
         });

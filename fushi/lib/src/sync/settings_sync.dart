@@ -309,17 +309,12 @@ Future<int> applyAdoptedSettings(
   Map<String, PortableSettingValue> adopt, {
   required int nowMs,
 }) async {
-  int changed = 0;
-  for (final MapEntry<String, PortableSettingValue> e in adopt.entries) {
-    final bool wrote = await db.setPrefIfNewer(
-      e.key,
-      e.value.value,
-      updatedAt: e.value.updatedAt,
-      nowMs: nowMs,
-    );
-    if (wrote) changed++;
-  }
-  return changed;
+  final Set<String> wrote = await db
+      .setPrefsIfNewer(<String, ({String value, int updatedAt})>{
+        for (final MapEntry<String, PortableSettingValue> e in adopt.entries)
+          e.key: (value: e.value.value, updatedAt: e.value.updatedAt),
+      }, nowMs: nowMs);
+  return wrote.length;
 }
 
 /// 本机状态字段（`state_sync.dart`）按快照键排好；本机快照的 `state` 段。

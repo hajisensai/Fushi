@@ -1451,16 +1451,12 @@ class ThemeNotifier extends ChangeNotifier {
         await _set(kPageBackdropModuleImagesPrefKey, modules);
       }
       final Map<String, String> all = await _db.getAllPrefs();
-      for (final MapEntry<String, String> pref in all.entries) {
-        final String? healed = _healParkedPageBackdropImagePref(
-          pref.key,
-          pref.value,
-          names,
-        );
-        if (healed != null) {
-          await _db.setPref(pref.key, PrefCodec.encode(healed));
-        }
-      }
+      await _db.setPrefs(<String, String>{
+        for (final MapEntry<String, String> pref in all.entries)
+          if (_healParkedPageBackdropImagePref(pref.key, pref.value, names)
+              case final String healed)
+            pref.key: PrefCodec.encode(healed),
+      });
     }
     if (_pageBackdropDisposed) return;
     _publishPageBackdrop();

@@ -347,20 +347,19 @@ class VideoDownloadSubscriptionService {
   Future<void> wakeBtSiteMissingSubscriptions() async {
     if (_disposed) return;
     final int nowAt = _now().millisecondsSinceEpoch;
-    bool woke = false;
-    for (final VideoDownloadSubscriptionRow subscription
-        in await database.getVideoDownloadSubscriptions()) {
-      if (!subscription.enabled ||
-          !isVideoSubscriptionBtSiteMissingError(subscription.lastError)) {
-        continue;
-      }
-      await database.updateVideoDownloadSubscription(
-        subscription.subscriptionId,
-        VideoDownloadSubscriptionsCompanion(nextCheckAt: Value<int?>(nowAt)),
-      );
-      woke = true;
-    }
-    if (woke && !_stopped) await checkNow();
+    final List<String> waiting = <String>[
+      for (final VideoDownloadSubscriptionRow subscription
+          in await database.getVideoDownloadSubscriptions())
+        if (subscription.enabled &&
+            isVideoSubscriptionBtSiteMissingError(subscription.lastError))
+          subscription.subscriptionId,
+    ];
+    if (waiting.isEmpty) return;
+    await database.updateVideoDownloadSubscriptions(
+      waiting,
+      VideoDownloadSubscriptionsCompanion(nextCheckAt: Value<int?>(nowAt)),
+    );
+    if (!_stopped) await checkNow();
   }
 
   Future<void> stop() async {

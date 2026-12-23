@@ -100,7 +100,17 @@ Future<void> f(FushiDatabase db, List<int> collections) async {
             .firstWhere((a) => a.kind == 'addAllToCollection' && a.count == 1)
             .path
             .substring('packages/fushi_engine/'.length);
-        await t.assertNoDiagnosticsInFile(t.writePackageFile(path, once));
+        // 这个文件在账上有两种单条写口，各用掉自己的名额。
+        await t.assertNoDiagnosticsInFile(
+          t.writePackageFile(path, '''
+$once
+Future<void> g(FushiDatabase db, List<int> tags) async {
+  for (final int tag in tags) {
+    await db.addTagToVideoBook('v', tag);
+  }
+}
+'''),
+        );
         final String other = t.writePackageFile('lib/media/other.dart', once);
         await t.assertDiagnosticsInFile(other, <ExpectedDiagnostic>[
           t.lintAt(once, 'addAllToCollection'),
@@ -113,7 +123,7 @@ Future<void> f(FushiDatabase db, List<int> collections) async {
             .substring('packages/fushi_engine/'.length);
         await t.assertDiagnosticsInFile(
           t.writePackageFile(path, 'void f() {}\n'),
-          <ExpectedDiagnostic>[t.staleAllowance()],
+          <ExpectedDiagnostic>[t.staleAllowance(), t.staleAllowance()],
         );
       },
     },
@@ -127,6 +137,7 @@ class FushiDatabase {
   Future<void> addAllToCollection(int id, List<String> keys) async {}
   Future<void> removeFromCollection(int id, String key) async {}
   Future<List<String>> setEpubBookCompleted(String key) async => <String>[];
+  Future<void> addTagToVideoBook(String uid, int tagId) async {}
   Future<T> transaction<T>(Future<T> Function() action) => action();
 }
 ''';

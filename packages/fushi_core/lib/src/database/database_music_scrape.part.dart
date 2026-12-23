@@ -118,6 +118,23 @@ mixin _FushiDbMusicScrape on _$FushiDatabase {
           ))
           .getSingleOrNull();
 
+  /// [externalIds] 这些条目的原始响应（externalId → 行，没有的不在内），一次读完。
+  Future<Map<String, MusicMetadataRawSnapshotRow>> getMusicRawSnapshots({
+    required String provider,
+    required String snapshotKind,
+    required Iterable<String> externalIds,
+  }) async => <String, MusicMetadataRawSnapshotRow>{
+    for (final MusicMetadataRawSnapshotRow row
+        in await (select(musicMetadataRawSnapshots)..where(
+              ($MusicMetadataRawSnapshotsTable t) =>
+                  t.provider.equals(provider) &
+                  t.snapshotKind.equals(snapshotKind) &
+                  t.externalId.isInKeys(externalIds),
+            ))
+            .get())
+      row.externalId: row,
+  };
+
   /// 在库曲目里还没有识别结论（或结论早于 [olderThanVersion] 版刮削器）的，按专辑 / 曲序。
   Future<List<MusicTrackRow>> listMusicTracksNeedingScrape({
     required int olderThanVersion,

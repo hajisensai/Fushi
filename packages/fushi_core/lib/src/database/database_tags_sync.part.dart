@@ -14,6 +14,9 @@ typedef RemoteHostMarks = ({
   MediaLockClock? locked,
 });
 
+/// 标签的一个宿主（墓碑域由 [tagTombstoneDomainOf] 从 kind 推导）。
+typedef _TagHost = ({TagHostKind kind, String entryKey});
+
 mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   Set<String> lockedMusicPluginIds();
 
@@ -243,18 +246,103 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
         );
         if (name == null || oldName == null || oldName == name) return;
         final int now = DateTime.now().millisecondsSinceEpoch;
-        final List<TagAssignmentRow> rows = await (select(
-          tagAssignments,
-        )..where((t) => t.tagId.equals(id))).get();
-        for (final TagAssignmentRow r in rows) {
-          final TagHostKind? kind = _tagHostKindOf(r.mediaKind);
-          if (kind == null) continue;
-          final String domain = tagTombstoneDomainOf(kind);
-          await _upsertTagTombstone(r.entryKey, domain, oldName, now);
-          await _clearTagTombstone(r.entryKey, domain, name);
-          await _upsertAssignmentWithTime(kind, r.entryKey, id, now);
-        }
+        final List<_TagHost> hosts = await _hostsOfTag(id);
+        await batch((Batch b) {
+          _batchTagRemoved(b, hosts, oldName, now);
+          _batchTagAdded(b, hosts, (id: id, name: name), now);
+        });
       });
+
+  /// 把标签 [sourceId] 并进 [targetId]：挂了源标签的宿主都改挂目标标签（add 时钟 = now、
+  /// 清目标名墓碑，与本机用户逐个加标签同一语义），再删源标签（各宿主写源名移除墓碑）。
+  /// 一次读、一次批写、一次提交。音乐专辑只当 NSFW 宿主、不挂标签，不改挂。
+  Future<void> mergeTag({required int sourceId, required int targetId}) =>
+      transaction(() async {
+        if (sourceId == targetId) return;
+        final int now = DateTime.now().millisecondsSinceEpoch;
+        final List<_TagHost> hosts = <_TagHost>[
+          for (final _TagHost h in await _hostsOfTag(sourceId))
+            if (h.kind != TagHostKind.musicAlbum &&
+                (h.kind != TagHostKind.collection ||
+                    collectionIdOfTagEntryKey(h.entryKey) != null))
+              h,
+        ];
+        final String? targetName = await _tagNameById(targetId);
+        if (hosts.isNotEmpty) {
+          await batch(
+            (Batch b) =>
+                _batchTagAdded(b, hosts, (id: targetId, name: targetName), now),
+          );
+        }
+        await deleteTag(sourceId);
+      });
+
+  /// 挂着标签 [tagId] 的全部宿主（认不出的宿主种类不在内）。
+  Future<List<_TagHost>> _hostsOfTag(int tagId) async {
+    final List<TagAssignmentRow> rows = await (select(
+      tagAssignments,
+    )..where((t) => t.tagId.equals(tagId))).get();
+    return <_TagHost>[
+      for (final TagAssignmentRow r in rows)
+        if (_tagHostKindOf(r.mediaKind) case final TagHostKind kind)
+          (kind: kind, entryKey: r.entryKey),
+    ];
+  }
+
+  /// [_upsertTagTombstone] 的批写形：给 [hosts] 各写一条 [name] 的移除墓碑。
+  void _batchTagRemoved(
+    Batch b,
+    List<_TagHost> hosts,
+    String name,
+    int deletedAt,
+  ) => b.insertAllOnConflictUpdate(
+    bookTagMembershipTombstones,
+    <BookTagMembershipTombstonesCompanion>[
+      for (final _TagHost h in hosts)
+        BookTagMembershipTombstonesCompanion.insert(
+          itemKey: h.entryKey,
+          mediaType: tagTombstoneDomainOf(h.kind),
+          tagName: name,
+          deletedAt: deletedAt,
+        ),
+    ],
+  );
+
+  /// [_addTagClocked] 的批写形：[hosts] 都挂上 [tag]（add 时钟 = [addedAt]）并清同名墓碑
+  /// （每个墓碑域一条 DELETE）。
+  void _batchTagAdded(
+    Batch b,
+    List<_TagHost> hosts,
+    ({int id, String? name}) tag,
+    int addedAt,
+  ) {
+    b.insertAllOnConflictUpdate(tagAssignments, <TagAssignmentsCompanion>[
+      for (final _TagHost h in hosts)
+        TagAssignmentsCompanion.insert(
+          mediaKind: h.kind.dbValue,
+          entryKey: h.entryKey,
+          tagId: tag.id,
+          addedAt: Value<int>(addedAt),
+        ),
+    ]);
+    final String? name = tag.name;
+    if (name == null) return;
+    final Map<String, List<String>> keysByDomain = <String, List<String>>{};
+    for (final _TagHost h in hosts) {
+      (keysByDomain[tagTombstoneDomainOf(h.kind)] ??= <String>[]).add(
+        h.entryKey,
+      );
+    }
+    for (final MapEntry<String, List<String>> d in keysByDomain.entries) {
+      b.deleteWhere(
+        bookTagMembershipTombstones,
+        ($BookTagMembershipTombstonesTable t) =>
+            t.tagName.equals(name) &
+            t.mediaType.equals(d.key) &
+            t.itemKey.isInKeys(d.value),
+      );
+    }
+  }
 
   /// 删标签（映射随 FK cascade 消失）。
   ///
@@ -264,18 +352,9 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
     final String? name = await _tagNameById(id);
     if (name != null) {
       final int now = DateTime.now().millisecondsSinceEpoch;
-      final List<TagAssignmentRow> rows = await (select(
-        tagAssignments,
-      )..where((t) => t.tagId.equals(id))).get();
-      for (final TagAssignmentRow r in rows) {
-        final TagHostKind? kind = _tagHostKindOf(r.mediaKind);
-        if (kind == null) continue;
-        await _upsertTagTombstone(
-          r.entryKey,
-          tagTombstoneDomainOf(kind),
-          name,
-          now,
-        );
+      final List<_TagHost> hosts = await _hostsOfTag(id);
+      if (hosts.isNotEmpty) {
+        await batch((Batch b) => _batchTagRemoved(b, hosts, name, now));
       }
     }
     return (delete(bookTags)..where((t) => t.id.equals(id))).go();
@@ -376,22 +455,26 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
     }
   });
 
-  /// 某标签下的条目数量 = EPUB + 有声书(SRT) + 视频 + 游戏命中该 tagId 的映射
-  /// 行数（合集刻意不计：合集是容器而非条目）。v77 合表后一条 COUNT 搞定——
-  /// 旧实现逐表 COUNT 漏表的 bug 形状（BUG-1113）在结构上不可能再犯。
-  Future<int> countBooksForTag(int tagId) async {
-    final cnt = countAll();
-    final row =
+  /// 每个标签下的条目数量（标签 id → 数量，没有条目的标签不在内）= EPUB + 有声书(SRT)
+  /// + 视频 + 游戏命中该 tagId 的映射行数（合集刻意不计：合集是容器而非条目）。v77 合表
+  /// 后一条 GROUP BY 搞定——旧实现逐表 COUNT 漏表的 bug 形状（BUG-1113）在结构上不可能
+  /// 再犯，标签列表也不必逐个标签各查一次。
+  Future<Map<int, int>> countBooksPerTag() async {
+    final Expression<int> count = countAll();
+    final List<TypedResult> rows =
         await (selectOnly(tagAssignments)
               ..where(
-                tagAssignments.tagId.equals(tagId) &
-                    tagAssignments.mediaKind
-                        .equals(TagHostKind.collection.dbValue)
-                        .not(),
+                tagAssignments.mediaKind
+                    .equals(TagHostKind.collection.dbValue)
+                    .not(),
               )
-              ..addColumns([cnt]))
-            .getSingle();
-    return row.read(cnt) ?? 0;
+              ..addColumns(<Expression<Object>>[tagAssignments.tagId, count])
+              ..groupBy(<Expression<Object>>[tagAssignments.tagId]))
+            .get();
+    return <int, int>{
+      for (final TypedResult row in rows)
+        row.read(tagAssignments.tagId)!: row.read(count)!,
+    };
   }
 
   // ── srt book tags ───────────────────────────────────────────────
@@ -419,6 +502,46 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
 
   Future<void> removeTagFromVideoBook(String videoBookUid, int tagId) =>
       _removeTagClocked(TagHostKind.video, videoBookUid, tagId);
+
+  /// [addTagToVideoBook] 的整批版（一个标签、一批视频）：一次批写、一次提交。
+  Future<void> addTagToVideoBooks(Iterable<String> videoBookUids, int tagId) =>
+      transaction(() async {
+        final List<_TagHost> hosts = _videoTagHosts(videoBookUids);
+        if (hosts.isEmpty) return;
+        final int now = DateTime.now().millisecondsSinceEpoch;
+        final String? name = await _tagNameById(tagId);
+        await batch(
+          (Batch b) => _batchTagAdded(b, hosts, (id: tagId, name: name), now),
+        );
+      });
+
+  /// [removeTagFromVideoBook] 的整批版（一个标签、一批视频）：一次批写、一次提交。
+  Future<void> removeTagFromVideoBooks(
+    Iterable<String> videoBookUids,
+    int tagId,
+  ) => transaction(() async {
+    final List<_TagHost> hosts = _videoTagHosts(videoBookUids);
+    if (hosts.isEmpty) return;
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    final String? name = await _tagNameById(tagId);
+    await batch((Batch b) {
+      b.deleteWhere(
+        tagAssignments,
+        ($TagAssignmentsTable t) =>
+            t.mediaKind.equals(TagHostKind.video.dbValue) &
+            t.tagId.equals(tagId) &
+            t.entryKey.isInKeys(<String>[
+              for (final _TagHost h in hosts) h.entryKey,
+            ]),
+      );
+      if (name != null) _batchTagRemoved(b, hosts, name, now);
+    });
+  });
+
+  static List<_TagHost> _videoTagHosts(Iterable<String> uids) => <_TagHost>[
+    for (final String uid in uids.toSet())
+      (kind: TagHostKind.video, entryKey: uid),
+  ];
 
   // ── 合集标签（复用 BookTags 池）──────────────────────────────────────
   // 互联标签同步（tag_sync_engine）起合集标签与书/视频同一套 LWW 时钟 + 移除墓碑；
@@ -503,24 +626,7 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
       _removeTagClocked(TagHostKind.game, gameId, tagId);
 
   Future<void> setTagsForGame(String gameId, Set<int> tagIds) =>
-      transaction(() async {
-        final existing =
-            await (select(tagAssignments)..where(
-                  (t) =>
-                      t.mediaKind.equals(TagHostKind.game.dbValue) &
-                      t.entryKey.equals(gameId),
-                ))
-                .get();
-        final Set<int> existingTagIds = existing
-            .map((TagAssignmentRow e) => e.tagId)
-            .toSet();
-        for (final int tagId in existingTagIds.difference(tagIds)) {
-          await removeTagFromGame(gameId, tagId);
-        }
-        for (final int tagId in tagIds.difference(existingTagIds)) {
-          await addTagToGame(gameId, tagId);
-        }
-      });
+      _setTagsWithTombstones(TagHostKind.game, gameId, tagIds);
 
   Future<Set<String>> getGameIdsForAllTags(Set<int> tagIds) =>
       _entryKeysForAllTags(TagHostKind.game, tagIds);

@@ -1392,11 +1392,9 @@ class _Executor {
     final int keptUser = candidates.length - targets.length;
     if (!dry) {
       // AI 判定「这一对不是这种关系」= 否决墓碑（建议 = 拒绝；AI 生效 = 撤掉）。
-      // removeMediaLink 会按否决不变量顺带收掉同一对上别的 AI 生效行：前后对比把
+      // removeMediaLinks 会按否决不变量顺带收掉同一对上别的 AI 生效行：前后对比把
       // 所有变了的行都记进回执，撤销时逐行还原。
-      for (final MediaLinkRow r in targets) {
-        await db.removeMediaLink(mediaLinkIdOf(r));
-      }
+      await db.removeMediaLinks(targets.map(mediaLinkIdOf));
       final Map<MediaLinkId, MediaLinkRow> prior = <MediaLinkId, MediaLinkRow>{
         for (final MediaLinkRow r in before) mediaLinkIdOf(r): r,
       };
@@ -1575,42 +1573,45 @@ Future<int> undoLibraryChangeset(
   if (rawLinks is! List) throw const FormatException('links must be an array');
   int undone = 0;
   if (rawRun is int) undone += await undoLibraryOrganizeRun(db, rawRun);
-  for (final Object? receipt in rawLinks.reversed) {
-    if (receipt is! Map) throw const FormatException('bad link receipt');
-    switch (receipt['kind']) {
-      case 'set':
-        final Object? sup = receipt['superseded'] ?? const <Object?>[];
-        if (sup is! List) throw const FormatException('bad superseded');
-        final bool ok = await db.revertAiMediaLinkRelation((
-          id: _idFromJson(receipt['id']),
-          previous: receipt['previous'] == null
-              ? null
-              : _rowFromJson(receipt['previous']),
-          superseded: <MediaLinkRow>[
-            for (final Object? r in sup) _rowFromJson(r),
-          ],
-        ));
-        if (ok) undone++;
-      case 'unlink':
-        final Object? rows = receipt['rows'];
-        if (rows is! List) throw const FormatException('bad unlink rows');
-        bool any = false;
-        for (final Object? r in rows.reversed) {
-          if (r is! Map || r['writtenAt'] is! int) {
-            throw const FormatException('bad unlink row');
+  // 整份回执一次提交：形状不对抛出时一条都不退，不留退了一半的关系。
+  await db.transaction(() async {
+    for (final Object? receipt in rawLinks.reversed) {
+      if (receipt is! Map) throw const FormatException('bad link receipt');
+      switch (receipt['kind']) {
+        case 'set':
+          final Object? sup = receipt['superseded'] ?? const <Object?>[];
+          if (sup is! List) throw const FormatException('bad superseded');
+          final bool ok = await db.revertAiMediaLinkRelation((
+            id: _idFromJson(receipt['id']),
+            previous: receipt['previous'] == null
+                ? null
+                : _rowFromJson(receipt['previous']),
+            superseded: <MediaLinkRow>[
+              for (final Object? r in sup) _rowFromJson(r),
+            ],
+          ));
+          if (ok) undone++;
+        case 'unlink':
+          final Object? rows = receipt['rows'];
+          if (rows is! List) throw const FormatException('bad unlink rows');
+          bool any = false;
+          for (final Object? r in rows.reversed) {
+            if (r is! Map || r['writtenAt'] is! int) {
+              throw const FormatException('bad unlink row');
+            }
+            if (await db.restoreMediaLinkSnapshot(
+              _idFromJson(r['id']),
+              writtenAt: r['writtenAt']! as int,
+              previous: _rowFromJson(r['previous']),
+            )) {
+              any = true;
+            }
           }
-          if (await db.restoreMediaLinkSnapshot(
-            _idFromJson(r['id']),
-            writtenAt: r['writtenAt']! as int,
-            previous: _rowFromJson(r['previous']),
-          )) {
-            any = true;
-          }
-        }
-        if (any) undone++;
-      default:
-        throw const FormatException('unknown link receipt kind');
+          if (any) undone++;
+        default:
+          throw const FormatException('unknown link receipt kind');
+      }
     }
-  }
+  });
   return undone;
 }

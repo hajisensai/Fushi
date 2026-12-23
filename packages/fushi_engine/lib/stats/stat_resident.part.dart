@@ -5,27 +5,39 @@ part of 'stat_facts.dart';
 
 /// 事实面的一个数据来源：读一张表里的一类行。段（`study_segments`）不在其中——它按行增量。
 enum _StatSource {
-  epubs('epub_books'),
-  reading('reading_statistics'),
-  watch('video_watch_statistics'),
-  readingHourly('reading_hourly_logs'),
-  videoHourly('video_hourly_logs'),
-  gamePlay('galgame_sessions'),
-  gameNames('galgames'),
+  epubs,
+  reading,
+  watch,
+  readingHourly,
+  videoHourly,
+  gamePlay,
+  gameNames,
 
   /// v92 前的游戏 hook 字数行。
-  gameActivity('activity_events'),
+  gameActivity,
 
   /// 活动流里的 legacy 行（最近 N 条，N 随请求）。
-  activityRows('activity_events'),
-  mining('mining_statistics'),
-  lookupCounters('lookup_mining_counters'),
-  favoriteWords('favorite_words'),
-  favoriteSentences('favorite_sentences');
+  activityRows,
+  mining,
+  lookupCounters,
+  favoriteWords,
+  favoriteSentences;
 
-  const _StatSource(this.table);
-
-  final String table;
+  /// 所在的表（只拿来比修订号）。
+  String get table => switch (this) {
+    epubs => 'epub_books',
+    reading => kStatFactTables.reading,
+    watch => kStatFactTables.watch,
+    readingHourly => kStatFactTables.readingHourly,
+    videoHourly => kStatFactTables.videoHourly,
+    gamePlay => kStatFactTables.gamePlay,
+    gameNames => 'galgames',
+    gameActivity || activityRows => kStatFactTables.activity,
+    mining => kStatFactTables.mining,
+    lookupCounters => kStatFactTables.lookup,
+    favoriteWords => 'favorite_words',
+    favoriteSentences => kStatFactTables.favoriteSentences,
+  };
 
   /// 这样一次请求要读哪些来源。[_readStatSources] 只读列在这里的，条目的失效依赖
   /// （[StatFactsService.tablesReadBy]）由它推出，两边对不上在结构上不会发生。
@@ -513,9 +525,6 @@ final class _ResidentStats {
   /// 来源表、或从零重建，都去后台 isolate。
   static const int _inlineSegments = 64;
 
-  /// 行日志与段修订号所在的表。
-  static const String _segmentsTable = 'study_segments';
-
   final StatFactsService _service;
   FushiDatabase get _db => _service._db;
 
@@ -576,12 +585,12 @@ final class _ResidentStats {
       _reset();
     }
     // 先问日志再读行：读取期间的写入下一次还会被点名，重读一遍同样的行无害。
-    final int segmentsRevision = revisions.byTable[_segmentsTable]!;
+    final int segmentsRevision = revisions.byTable[kStatFactTables.segments]!;
     RowJournalMark? mark = _segmentsMark;
     Set<String> changed = const <String>{};
     if (mark == null || segmentsRevision != _segmentsRevision) {
       final RowChanges changes = await _db.readRowChanges(
-        _segmentsTable,
+        kStatFactTables.segments,
         since: mark,
       );
       final Set<String>? keys = changes.keys;
