@@ -874,6 +874,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'static lookup table keyed by the normalized Lapis field name',
   '../packages/fushi_anki/lib/src/ankiconnect/ankiconnect_repository.dart#_MediaUploadCoordinator._states':
       'media file name',
+  '../packages/fushi_anki/lib/src/ankiconnect/ankiconnect_repository.dart#_DuplicateProbeQueue._active':
+      'AnkiConnect endpoint (host, port, scheme, key) or the injected service',
   '../packages/fushi_anki/lib/src/fushi_card_blocks.dart#_layoutMemo':
       'card template content hash',
   // MCP 会话：键是 `Mcp-Session-Id`（安全随机），随连接存亡。

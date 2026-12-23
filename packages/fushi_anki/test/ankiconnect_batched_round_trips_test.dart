@@ -39,6 +39,9 @@ class _FakeAnki {
   /// 下一条请求处理完、应答之前等它（模拟在途）。
   Completer<void>? holdNextReply;
 
+  /// 同上，只压 `addNote` 的应答。
+  Completer<void>? holdAddNote;
+
   List<String> get actions => <String>[for (final r in requests) r.action];
 
   late final http.Client client = MockClient((http.Request request) async {
@@ -49,7 +52,9 @@ class _FakeAnki {
     final Map<String, Object?> reply = unsupported.contains(body['action'])
         ? <String, Object?>{'result': null, 'error': 'unsupported action'}
         : answerAnkiRequest(body, _answer);
-    final Completer<void>? hold = holdNextReply;
+    final Completer<void>? hold = body['action'] == 'addNote'
+        ? holdAddNote
+        : holdNextReply;
     holdNextReply = null;
     await hold?.future;
     return http.Response.bytes(
@@ -456,6 +461,60 @@ void main() {
         everyElement(MineResult.duplicate),
       );
       expect(anki.media, isEmpty);
+    });
+
+    test('两张并发的卡各有一个不同的共用媒体没存进去：都报错收场，不互相等死', () async {
+      cacheDictionaryMedia(2);
+      final Map<String, int> attempts = <String, int>{};
+      final _FakeAnki anki = _FakeAnki();
+      // 先到的那张卡存不进 1 号，后到的那张存不进 0 号；各自存成的正是对方要撤的。
+      anki.rejectStore = (String name) {
+        final int attempt = attempts[name] = (attempts[name] ?? 0) + 1;
+        return attempt == (name == cacheName(1) ? 1 : 2);
+      };
+      final AnkiConnectRepository repo = _repo(anki);
+
+      final List<MineOutcome> outcomes = await Future.wait(
+        <Future<MineOutcome>>[
+          for (int i = 0; i < 2; i++)
+            repo.mineEntry(
+              rawPayloadJson: payload(<int>[0, 1]),
+              context: const AnkiMiningContext(sentence: 's'),
+            ),
+        ],
+      ).timeout(const Duration(seconds: 10));
+
+      expect(
+        outcomes.map((MineOutcome o) => o.result),
+        everyElement(MineResult.error),
+      );
+      expect(anki.media, isEmpty);
+    });
+
+    test('查到的「已存在」其实是另一张未落定的卡刚传的：那张撤销时不删', () async {
+      cacheDictionaryMedia(2);
+      final Completer<void> firstReply = Completer<void>();
+      final _FakeAnki anki = _FakeAnki()
+        ..addNoteIsDuplicate = true
+        ..holdAddNote = firstReply;
+      final AnkiConnectRepository repo = _repo(anki);
+      Future<MineOutcome> mine() => repo.mineEntry(
+        rawPayloadJson: payload(<int>[0, 1]),
+        context: const AnkiMiningContext(sentence: 's'),
+      );
+
+      final Future<MineOutcome> first = mine();
+      while (!anki.actions.contains('addNote')) {
+        await Future<void>.delayed(const Duration(milliseconds: 1));
+      }
+      anki
+        ..addNoteIsDuplicate = false
+        ..holdAddNote = null;
+      expect((await mine()).result, MineResult.success);
+      firstReply.complete();
+
+      expect((await first).result, MineResult.duplicate);
+      expect(anki.media.keys, <String>[cacheName(0), cacheName(1)]);
     });
   });
 

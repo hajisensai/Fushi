@@ -45,26 +45,20 @@ class _MediaUploadLeaseState {
   final Set<_MediaUploadTransaction> participants =
       Set<_MediaUploadTransaction>.identity();
   bool committed = false;
-  Completer<void> changed = Completer<void>();
   Future<bool>? cleanupAttempt;
-
-  void notifyChanged() {
-    if (!changed.isCompleted) {
-      changed.complete();
-    }
-    changed = Completer<void>();
-  }
 }
 
 /// Coordinates compensation for the same media filename across concurrent note
 /// transactions that share one AnkiConnect connection.
 ///
 /// An existence check can race: two notes may both observe "absent" and upload
-/// the same content-addressed filename. A failed transaction therefore releases
-/// its lease and waits for every peer lease to settle before deleting. Once any
-/// peer commits, the filename remains protected for the lifetime of this
-/// connector so a stale negative existence result can never delete media
-/// referenced by the peer's note.
+/// the same content-addressed filename, or one may find the other's not yet
+/// committed upload. A failed transaction therefore only deletes a file nobody
+/// else leases; otherwise the last lease holder to fail does. Nobody waits for a
+/// peer's note, so notes sharing media can never block each other. Once any peer
+/// commits, the filename remains protected for the lifetime of this connector so
+/// a stale negative existence result can never delete media referenced by the
+/// peer's note.
 class _MediaUploadCoordinator {
   _MediaUploadCoordinator(this.service);
 
@@ -84,56 +78,36 @@ class _MediaUploadCoordinator {
       await state.cleanupAttempt;
       state = _states.putIfAbsent(filename, _MediaUploadLeaseState.new);
     }
-    if (state.participants.add(transaction)) {
-      state.notifyChanged();
-    }
+    state.participants.add(transaction);
   }
+
+  /// Whether [filename] is in Anki only because of a note whose outcome is still
+  /// open: it may be deleted again, so it does not count as preexisting.
+  bool isProvisional(String filename) => _states[filename]?.committed == false;
 
   void commit(_MediaUploadTransaction transaction, String filename) {
     final _MediaUploadLeaseState? state = _states[filename];
     if (state == null) return;
     state.committed = true;
     state.participants.remove(transaction);
-    state.notifyChanged();
   }
 
   /// Releases [transaction]'s leases on [filenames] and deletes the files no
-  /// peer note needs. Returns the names that are settled (deleted, or protected
-  /// by a committed peer); a name missing from the result is still in Anki
-  /// uncleaned and may be retried.
-  ///
-  /// Every lease is released before waiting on any peer, so two failing notes
-  /// holding the same files in different order cannot wait on each other.
+  /// other note leases. Returns the names this transaction is done with (deleted,
+  /// protected by a committed peer, or left to a peer that still leases them); a
+  /// name missing from the result is still in Anki uncleaned and may be retried.
   Future<Set<String>> rollback(
     _MediaUploadTransaction transaction,
     Iterable<String> filenames,
   ) async {
     final Set<String> names = filenames.toSet();
-    for (final String filename in names) {
-      final _MediaUploadLeaseState? state = _states[filename];
-      if (state != null && state.participants.remove(transaction)) {
-        state.notifyChanged();
-      }
-    }
-
-    // States are re-read after every wait: while one file waits for its peers,
-    // another may be claimed again or cleaned up by someone else.
-    bool isHeld(String filename) {
-      final _MediaUploadLeaseState? state = _states[filename];
-      return state != null && !state.committed && state.participants.isNotEmpty;
-    }
-
-    while (true) {
-      final String? held = names.firstWhereOrNull(isHeld);
-      if (held == null) break;
-      await _states[held]!.changed.future;
-    }
-
     final Map<String, Completer<bool>> own = <String, Completer<bool>>{};
     final Map<String, Future<bool>> pending = <String, Future<bool>>{};
     for (final String filename in names) {
       final _MediaUploadLeaseState? state = _states[filename];
-      if (state == null || state.committed) continue;
+      if (state == null) continue;
+      state.participants.remove(transaction);
+      if (state.committed || state.participants.isNotEmpty) continue;
       final Future<bool>? attempt = state.cleanupAttempt;
       if (attempt != null) {
         pending[filename] = attempt;
@@ -258,7 +232,10 @@ class _MediaUploadTransaction {
         if (!failures.containsKey(media.filename)) media,
     ];
     for (final _MediaFile media in writable) {
-      if (existing.contains(media.filename)) continue;
+      if (existing.contains(media.filename) &&
+          !coordinator.isProvisional(media.filename)) {
+        continue;
+      }
       // Register before the write: a lost storeMediaFile response may still
       // mean Anki committed the file, so the failure path must try to remove it.
       _newFiles.add(media.filename);
