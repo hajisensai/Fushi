@@ -527,6 +527,83 @@ class AudiobookPlayerController extends ChangeNotifier {
       (targetGlobalMs - fromGlobalMs).abs() >=
       normalizeAudiobookJumpThresholdSec(thresholdSec) * 1000;
 
+  /// 「往回跳时用原速重听」开关的读取口（设置项 `listening.relisten_normal_speed`）。
+  /// 与 [audioJumpThresholdSec] 同一形态：会话注入现读偏好的闭包。缺省 = 关（不经会话
+  /// 装配的控制器）。
+  bool Function() relistenAtNormalSpeed = _defaultRelistenAtNormalSpeed;
+
+  static bool _defaultRelistenAtNormalSpeed() => false;
+
+  /// 进行中的「没听清、跳回去重听」：听回 [_Relisten.fileIndex] / [_Relisten.positionMs]
+  /// （跳走之前的位置）为止按 1× 播，之后恢复 [_Relisten.speed]。null = 不在重听。
+  ///
+  /// 重听只换播放器此刻的速度，用户选的倍速不变、也不落库：中途退出再开书仍是原倍速。
+  _Relisten? _relisten;
+
+  /// 用户选定的倍速（重听期间播放器实际按 1× 播，[speed] 报的是实际值）。
+  double get _chosenSpeed => _relisten?.speed ?? _player.speed;
+
+  /// 用户从 [from] 跳到第 [fileIndex] 个文件的 [positionMs]：决定这次是不是「跳回去
+  /// 重听」。只由 [_seekTo] 在登记这次 seek **之后**调——换倍速会让 just_audio 立刻多报
+  /// 一次位置，那时位置还在出发点，seek 没登记在途就会被当成「已经听回来了」。
+  ///
+  /// - 往回、且离开始重听的位置不到 [audioJumpThresholdSec]：重听。连着往回跳，终点
+  ///   仍是第一次跳走的位置。
+  /// - 往回更远：那是换地方听（与进回退历史的「跳转」同一判据），按用户的倍速播。
+  /// - 往前越过终点：重听结束；还没到终点（重听中快进一点）：继续重听。
+  void _trackRelisten(BestKnownPositionMs from, int fileIndex, int positionMs) {
+    final _Relisten? active = _relisten;
+    // 汇点：重听终点（出发点）与倍速切换（发给播放器的命令）。
+    final int fromMs = from.sinkMs;
+    final int endGlobalMs =
+        active?.globalMs ?? _globalBaseOfFile(from.fileIndex) + fromMs;
+    final int targetGlobalMs = _globalBaseOfFile(fileIndex) + positionMs;
+    final bool relisten =
+        targetGlobalMs < endGlobalMs &&
+        !isAudioJump(
+          fromGlobalMs: endGlobalMs,
+          targetGlobalMs: targetGlobalMs,
+          thresholdSec: audioJumpThresholdSec(),
+        );
+    if (!relisten) {
+      _endRelisten();
+      return;
+    }
+    // 已在重听；或本来就不快于原速（调慢是为了听清，不能反而提速）。
+    if (active != null || _player.speed <= 1.001) return;
+    if (!relistenAtNormalSpeed()) return;
+    _relisten = _Relisten(
+      fileIndex: from.fileIndex,
+      positionMs: fromMs,
+      globalMs: endGlobalMs,
+      speed: _player.speed,
+    );
+    unawaited(_player.setSpeed(1));
+    notifyListeners();
+  }
+
+  /// 播放 tick：听回跳走之前的位置就恢复倍速。seek 在途时位置是目标、单句试听时位置
+  /// 是借走的，都不算听到。
+  void _endRelistenIfCaughtUp() {
+    final _Relisten? active = _relisten;
+    if (active == null || _pendingSeek != null) return;
+    if (_coord.cueOncePreview != null) return;
+    final BestKnownPositionMs at = _effectiveFilePosition;
+    // 汇点：是否听回终点（倍速切换命令）。
+    final bool caughtUp =
+        at.fileIndex > active.fileIndex ||
+        (at.fileIndex == active.fileIndex && at.sinkMs >= active.positionMs);
+    if (caughtUp) _endRelisten();
+  }
+
+  void _endRelisten() {
+    final _Relisten? active = _relisten;
+    if (active == null) return;
+    _relisten = null;
+    unawaited(_player.setSpeed(active.speed));
+    notifyListeners();
+  }
+
   void _reportAudioJump(int targetGlobalMs, JumpSource source) {
     final void Function(int, JumpSource)? listener = onBeforeAudioJump;
     if (listener == null) return;
@@ -834,7 +911,12 @@ class AudiobookPlayerController extends ChangeNotifier {
       return;
     }
     _coord.onManualSeek();
-    await _seekTo(SeekKind.plain, target.fileIndex, target.offsetMs);
+    await _seekTo(
+      SeekKind.plain,
+      target.fileIndex,
+      target.offsetMs,
+      userJump: true,
+    );
     notifyListeners();
   }
 
@@ -962,6 +1044,7 @@ class AudiobookPlayerController extends ChangeNotifier {
       _coord.resetForLoad();
       // 换书：上一本书的在途 seek（含首次激活的恢复点）作废。
       _seekTracker.clear();
+      _relisten = null;
 
       await _player.stop();
       _positionSub?.cancel();
@@ -1420,6 +1503,7 @@ class AudiobookPlayerController extends ChangeNotifier {
       _player.currentIndex ?? 0,
       clampedMs,
       sameFile: true,
+      userJump: true,
     );
     notifyListeners();
   }
@@ -1464,6 +1548,8 @@ class AudiobookPlayerController extends ChangeNotifier {
     }
     // BUG-3798：不清跨章守卫——它属于 reader 侧在飞的导航（见 [skipToCue]）。
     _coord.onSourceRepositioned();
+    // 恢复存下来的位置不是「跳回去重听」，原来的终点也不再有意义。
+    _endRelisten();
     await _seekTo(SeekKind.plain, fileIndex, positionMs);
     notifyListeners();
   }
@@ -1537,13 +1623,18 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// just_audio 在 `loading` 期把 seek 直接丢弃、立即返回（`AudioPlayer.seek` 的
   /// loading 分支）——那个返回不是落地。所以平台还在载入（首次激活 / 换源后的载入）
   /// 时先等它离开 `loading` 再下发；等的期间被更新的意图顶替就不再下发。
+  ///
+  /// [userJump]：用户挪动收听位置（拖进度 / 快进快退 / 跳句），往回跳时按原速重听（见
+  /// [_trackRelisten]）。恢复位置、单句试听、状态机自己发的 seek 不传。
   Future<bool> _seekTo(
     SeekKind kind,
     int fileIndex,
     int positionMs, {
     AudioCue? cue,
     bool sameFile = false,
+    bool userJump = false,
   }) async {
+    final BestKnownPositionMs from = _effectiveFilePosition;
     _coord.onSeekIssued();
     final SeekRequest request = _beginSeek(
       kind,
@@ -1551,6 +1642,7 @@ class AudiobookPlayerController extends ChangeNotifier {
       positionMs,
       cue: cue,
     );
+    if (userJump) _trackRelisten(from, fileIndex, positionMs);
     Future<void> send() async {
       if (_player.processingState == ProcessingState.loading) {
         // 播放器被释放时流关闭：按「不再载入」继续，下面的身份检查随即放手。
@@ -1631,6 +1723,7 @@ class AudiobookPlayerController extends ChangeNotifier {
       mappedPosition.audioFileIndex,
       positionMs,
       cue: cue,
+      userJump: true,
     );
     // 被更新的意图顶替：当前句、跨章、揭示都归新意图，这次什么都不写。
     if (!landed) return;
@@ -1779,8 +1872,11 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// 设置播放速度（例如 0.75 / 1.0 / 1.25 / 1.5）。
   /// 新值落 [onSpeedPersist]；相同值（容差 0.001）跳过写库但仍 setSpeed
   /// 一次以处理 just_audio 内部偶发丢速场景。
+  ///
+  /// 重听期间调用 = 用户自己定了倍速：重听到此为止，听回原处不再改动它。
   Future<void> setSpeed(double speed) async {
-    final double prev = _player.speed;
+    final double prev = _chosenSpeed;
+    _relisten = null;
     await _player.setSpeed(speed);
     notifyListeners();
     if ((speed - prev).abs() < 0.001) return;
@@ -1830,6 +1926,7 @@ class AudiobookPlayerController extends ChangeNotifier {
         )
         .listen((pos) {
           _coord.tick(pos.inMilliseconds);
+          _endRelistenIfCaughtUp();
         });
     // 订阅播放状态流：just_audio 内部状态翻转（包括焦点丢失、播完自动暂停）
     // 都会在这里得到通知，UI 即时刷新播放/暂停图标。
@@ -2534,4 +2631,23 @@ typedef _PendingSeek = ({SeekRequest request, AudioSeekInFlight target});
 /// notify 是 protected，包一层只露一个 [fire]）。
 class _DisplayCueSignal extends ChangeNotifier {
   void fire() => notifyListeners();
+}
+
+/// 一次「跳回去重听」：终点（跳走之前的位置）与听回终点后要恢复的倍速。
+class _Relisten {
+  const _Relisten({
+    required this.fileIndex,
+    required this.positionMs,
+    required this.globalMs,
+    required this.speed,
+  });
+
+  /// 终点所在文件与文件内毫秒：判断「听回来了」用它，不受前序文件时长估算影响。
+  final int fileIndex;
+  final int positionMs;
+
+  /// 终点的全书毫秒：判断后续跳转离终点多远用它。
+  final int globalMs;
+
+  final double speed;
 }

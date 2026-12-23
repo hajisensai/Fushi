@@ -140,6 +140,19 @@ SettingsDestination buildListeningDestination() {
               settingsContext.refresh();
             },
           ),
+          SettingsSwitchItem(
+            id: 'listening.relisten_normal_speed',
+            title: t.audiobook_relisten_normal_speed,
+            subtitle: t.audiobook_relisten_normal_speed_hint,
+            icon: FushiIcons.replay,
+            value: (SettingsContext settingsContext) =>
+                settingsContext.appModel.prefsRepo.audiobookRelistenNormalSpeed,
+            onChanged: (SettingsContext settingsContext, bool value) async {
+              await settingsContext.appModel.prefsRepo
+                  .setAudiobookRelistenNormalSpeed(value: value);
+              settingsContext.refresh();
+            },
+          ),
           buildInvertAudiobookSkipDirectionItem(),
           buildAudiobookImagePauseItem(),
           // 「跟随音频」遇到跨页句子 / 连续滚动时怎么跟（反馈 tUJsiLpL9d，所有者拍板

@@ -91,6 +91,8 @@
   "audiobook_play_from_selection_no_cue": "ไม่มีเสียงสำหรับประโยคนี้",
   "audiobook_reference_original": "อ้างอิงไฟล์ต้นฉบับ",
   "audiobook_reference_original_desc": "เก็บเสียงไว้ที่เดิมและเล่นจากเส้นทางต้นฉบับ; หนังสือจะเสียหายหากไฟล์ถูกย้ายหรือลบ",
+  "audiobook_relisten_normal_speed": "Normal speed when jumping back",
+  "audiobook_relisten_normal_speed_hint": "When playing faster than 1×, jumping back a short way plays at 1× until you reach where you were, then your speed returns",
   "audiobook_relocate": "ย้ายไฟล์",
   "audiobook_relocate_count_changed_message": "หนังสือเล่มนี้มีไฟล์เสียง ${expected} ไฟล์ แต่เลือกมา ${picked} ไฟล์ คำบรรยายเรียงต่อกันตามไฟล์ จะตรงกันก็ต่อเมื่อความยาวรวมหลังรวมหรือแยกไฟล์เท่าเดิม",
   "audiobook_relocate_count_changed_title": "ใช้ไฟล์จำนวนต่างจากเดิมหรือไม่",
