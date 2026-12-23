@@ -3270,7 +3270,8 @@ void InAppWebView::SetTextureOffset(double x, double y) {
   texture_offset_y_ = y;
 }
 
-void InAppWebView::SetCursorPos(double x, double y) {
+void InAppWebView::SetCursorPos(double x, double y, uint32_t keyboardModifiers) {
+  current_modifiers_ = keyboardModifiers & kKeyboardModifierMask;
   // Store logical coordinates
   cursor_x_ = x;
   cursor_y_ = y;
@@ -3310,7 +3311,9 @@ void InAppWebView::SetCursorPos(double x, double y) {
 #endif
 }
 
-void InAppWebView::SetPointerButton(int kind, int button, int clickCount) {
+void InAppWebView::SetPointerButton(int kind, int button, int clickCount,
+                                    uint32_t keyboardModifiers) {
+  current_modifiers_ = keyboardModifiers & kKeyboardModifierMask;
   // Hide all popups on any button DOWN (kind=1 is Down per WpePointerEventKind enum)
   if (kind == static_cast<int>(WpePointerEventKind::Down)) {
     HideAllPopups();
@@ -3482,7 +3485,8 @@ void InAppWebView::SetPointerButton(int kind, int button, int clickCount) {
 #endif
 }
 
-void InAppWebView::SetScrollDelta(double dx, double dy) {
+void InAppWebView::SetScrollDelta(double dx, double dy, uint32_t keyboardModifiers) {
+  current_modifiers_ = keyboardModifiers & kKeyboardModifierMask;
   // Hide all popups when scrolling
   HideAllPopups();
 
@@ -3588,7 +3592,7 @@ void InAppWebView::SendKeyEvent(int type, int64_t keyCode, int scanCode, int mod
     }
   }
 
-  current_modifiers_ = static_cast<uint32_t>(modifiers);
+  current_modifiers_ = static_cast<uint32_t>(modifiers) & kKeyboardModifierMask;
 
 #ifdef HAVE_WPE_PLATFORM
   if (wpe_view_ == nullptr)
