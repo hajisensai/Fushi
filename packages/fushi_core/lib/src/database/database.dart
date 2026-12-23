@@ -44,6 +44,8 @@ import 'media_kind.dart';
 import 'media_kind_mappings.dart';
 import 'media_image_kind.dart';
 import 'media_link_kind.dart';
+import 'mined_sentence_meta.dart';
+import 'partial_index_keys.dart';
 import 'migrations/v183/i1_audiobook_identity_sql.dart'
     show audiobookIdForBook, bookKeyOfAudiobookId, kEpubBackedSrtUidPrefix;
 import 'migrations/v183/ledger.dart' show kBatch3SchemaVersion;

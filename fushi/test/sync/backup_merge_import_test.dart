@@ -853,6 +853,17 @@ void main() {
         expression: '別',
         reading: 'べつ',
       );
+      // Older than everything the device has: merged in with the newest ids.
+      await src
+          .into(src.minedSentences)
+          .insert(
+            MinedSentencesCompanion.insert(
+              source: 'book',
+              dateKey: '2020-01-01',
+              expression: const Value('昔'),
+              createdAt: 1577836800000,
+            ),
+          );
       final zipDir = await _tempDir('mg_zip_');
       addTearDown(() => cleanupTempDir(zipDir));
       final zip = p.join(zipDir.path, 'b.zip');
@@ -867,7 +878,25 @@ void main() {
       final after = FushiDatabase(curDir.path);
       addTearDown(after.close);
       final rows = await after.getAllMinedSentences();
-      expect(rows, hasLength(2)); // dup dropped, distinct one added
+      expect(rows, hasLength(3)); // dup dropped, distinct ones added
+      // Merged rows take fresh ids, so "recent" must follow created_at, not id.
+      final int maxId = rows
+          .map((MinedSentenceRow r) => r.id)
+          .reduce((int a, int b) => a > b ? a : b);
+      expect(rows.last.expression, '昔');
+      expect(rows.last.id, maxId);
+      expect(
+        (await after.getRecentMinedSentences(
+          2,
+        )).map((MinedSentenceRow r) => r.expression),
+        isNot(contains('昔')),
+      );
+      expect(
+        (await after.getMinedSentenceMetas()).map(
+          (MinedSentenceMeta r) => r.id,
+        ),
+        rows.map((MinedSentenceRow r) => r.id),
+      );
     },
   );
 

@@ -300,7 +300,7 @@ Future<List<CardSourceRelocationItem>> loadMinedSentenceRelocationItems(
 }) async {
   final Map<String, String?> dirs = <String, String?>{};
   final List<CardSourceRelocationItem> out = <CardSourceRelocationItem>[];
-  for (final MinedSentenceRow row in await db.getAllMinedSentences()) {
+  for (final MinedSentenceMeta row in await db.getMinedSentenceMetas()) {
     final String? bookKey = row.bookKey;
     final int? section = row.sectionIndex;
     final int? offset = row.normCharOffset;

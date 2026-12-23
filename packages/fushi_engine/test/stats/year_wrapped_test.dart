@@ -50,18 +50,17 @@ StudySession _session(
   segmentUids: const <String>[],
 );
 
-MinedSentenceRow _mined(
+MinedSentenceMeta _mined(
   int id,
   String date,
   String expr, {
   String title = '吾輩は猫である',
   String? bookKey = 'k1',
   String source = 'book',
-}) => MinedSentenceRow(
+}) => MinedSentenceMeta(
   id: id,
   expression: expr,
   reading: 'よみ',
-  glossary: '',
   sentence: '',
   source: source,
   documentTitle: title,
@@ -92,7 +91,7 @@ const int _min = 60000;
 Map<String, Object?> _build(
   StatFacts facts, {
   Set<String> privateKeys = const <String>{},
-  List<MinedSentenceRow> mined = const <MinedSentenceRow>[],
+  List<MinedSentenceMeta> mined = const <MinedSentenceMeta>[],
   List<FavoriteSentenceRow> favorites = const <FavoriteSentenceRow>[],
   YearWrappedReviews? reviews,
   YearWrappedLeaderboard? leaderboard,
@@ -213,7 +212,7 @@ void main() {
     final Map<String, Object?> p = _build(
       facts,
       privateKeys: <String>{'secret'},
-      mined: <MinedSentenceRow>[
+      mined: <MinedSentenceMeta>[
         _mined(1, '2026-02-01', '内緒', title: '秘密の本', bookKey: 'secret'),
         _mined(2, '2026-02-02', '猫'),
       ],
@@ -253,7 +252,7 @@ void main() {
       final Map<String, Object?> p = _build(
         facts,
         privateKeys: <String>{'secret'},
-        mined: <MinedSentenceRow>[
+        mined: <MinedSentenceMeta>[
           _mined(
             1,
             '2026-03-01',

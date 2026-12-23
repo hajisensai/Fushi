@@ -2111,10 +2111,74 @@ mixin _FushiDbStatistics
     });
   }
 
-  /// 取全部制卡历史，按 createdAt 倒序（最近在前），供收藏夹页展示。
+  /// 全部制卡历史**连同释义全文**，按 createdAt 倒序。释义每条约 86 KB：只给真的要释义
+  /// 的导出用，其余一律 [getMinedSentenceMetas]。
   Future<List<MinedSentenceRow>> getAllMinedSentences() => (select(
     minedSentences,
   )..orderBy([(t) => OrderingTerm.desc(t.createdAt)])).get();
+
+  /// 全部制卡历史的瘦投影（不含释义），按 createdAt 倒序（最近在前）。收藏夹页、年度
+  /// 总结、出处迁移用。
+  Future<List<MinedSentenceMeta>> getMinedSentenceMetas() async {
+    final $MinedSentencesTable t = minedSentences;
+    final List<TypedResult> rows =
+        await (selectOnly(t)
+              ..addColumns(<Expression<Object>>[
+                t.id,
+                t.expression,
+                t.reading,
+                t.sentence,
+                t.source,
+                t.documentTitle,
+                t.chapterLabel,
+                t.bookKey,
+                t.sectionIndex,
+                t.normCharOffset,
+                t.normCharLength,
+                t.positionMs,
+                t.durationMs,
+                t.pageIndex,
+                t.noteId,
+                t.ankiCollection,
+                t.dateKey,
+                t.createdAt,
+              ])
+              ..orderBy(<OrderingTerm>[OrderingTerm.desc(t.createdAt)]))
+            .get();
+    return <MinedSentenceMeta>[
+      for (final TypedResult r in rows)
+        MinedSentenceMeta(
+          id: r.read(t.id)!,
+          expression: r.read(t.expression)!,
+          reading: r.read(t.reading)!,
+          sentence: r.read(t.sentence)!,
+          source: r.read(t.source)!,
+          documentTitle: r.read(t.documentTitle),
+          chapterLabel: r.read(t.chapterLabel),
+          bookKey: r.read(t.bookKey),
+          sectionIndex: r.read(t.sectionIndex),
+          normCharOffset: r.read(t.normCharOffset),
+          normCharLength: r.read(t.normCharLength),
+          positionMs: r.read(t.positionMs),
+          durationMs: r.read(t.durationMs),
+          pageIndex: r.read(t.pageIndex),
+          noteId: r.read(t.noteId),
+          ankiCollection: r.read(t.ankiCollection),
+          dateKey: r.read(t.dateKey)!,
+          createdAt: r.read(t.createdAt)!,
+        ),
+    ];
+  }
+
+  /// 收藏夹列的三张表（收藏句 / 收藏词 / 制卡历史）任一有写入就发一次；不带数据，订阅方
+  /// 自己重读。
+  Stream<void> watchSavedEntriesChanged() => tableUpdates(
+    TableUpdateQuery.onAllTables(<ResultSetImplementation<dynamic, dynamic>>[
+      favoriteSentences,
+      favoriteWords,
+      minedSentences,
+    ]),
+  );
 
   /// 原句（去首尾空白）落在 [sentences] 里的制卡历史的「原句 + 出处」（原句已去首尾
   /// 空白）。首页「收藏句子」小组件判几句收藏有没有制过卡用：只查这几句，不读整张
@@ -2140,15 +2204,32 @@ mixin _FushiDbStatistics
     ];
   }
 
-  /// 最近 [limit] 条制卡历史（createdAt 倒序）。桌面小组件用，见 [getRecentFavoriteWords]。
-  Future<List<MinedSentenceRow>> getRecentMinedSentences(int limit) =>
-      (select(minedSentences)
-            ..orderBy([
-              (t) => OrderingTerm.desc(t.createdAt),
-              (t) => OrderingTerm.desc(t.id),
-            ])
-            ..limit(limit))
-          .get();
+  /// 最近 [limit] 条制卡历史（createdAt 倒序，连同释义）。桌面小组件用，见
+  /// [getRecentFavoriteWords]。
+  ///
+  /// 先只按时间挑出 [limit] 个 id，再按主键取这几行：直接对整行排序会把沿途每一条的释义
+  /// 全文读进排序器。不能省掉排序改按 id 取头部——备份合并进来的旧行拿的是新 id
+  /// （`INSERT … SELECT` 不带 id），id 序不等于时间序。
+  Future<List<MinedSentenceRow>> getRecentMinedSentences(int limit) {
+    final $MinedSentencesTable newest = alias(minedSentences, 'newest');
+    return (select(minedSentences)
+          ..where(
+            (t) => t.id.isInQuery(
+              selectOnly(newest)
+                ..addColumns(<Expression<Object>>[newest.id])
+                ..orderBy(<OrderingTerm>[
+                  OrderingTerm.desc(newest.createdAt),
+                  OrderingTerm.desc(newest.id),
+                ])
+                ..limit(limit),
+            ),
+          )
+          ..orderBy([
+            (t) => OrderingTerm.desc(t.createdAt),
+            (t) => OrderingTerm.desc(t.id),
+          ]))
+        .get();
+  }
 
   /// 改写一条制卡历史的章内锚点（拍板 hSZjfrcejt：存量小说出处坐标迁移）。只在锚点仍是
   /// [expectedOffset] / [expectedLength] 时改——读到之后被别的写入动过就不覆盖。返回改到的
@@ -2189,13 +2270,16 @@ mixin _FushiDbStatistics
     final int total = await minedSentences.count().getSingle();
     final int excess = total - FushiDatabase.kMinedSentenceHistoryLimit;
     if (excess <= 0) return;
-    final List<MinedSentenceRow> oldest =
-        await (select(minedSentences)
-              ..orderBy([(t) => OrderingTerm.asc(t.id)])
-              ..limit(excess))
-            .get();
-    final List<int> ids = oldest.map((r) => r.id).toList(growable: false);
-    if (ids.isEmpty) return;
-    await (delete(minedSentences)..where((t) => t.id.isInKeys(ids))).go();
+    // 只在主键上挑行、一条语句删完：不把待删行的释义全文读回来。
+    final $MinedSentencesTable oldest = alias(minedSentences, 'oldest');
+    await (delete(minedSentences)..where(
+          (t) => t.id.isInQuery(
+            selectOnly(oldest)
+              ..addColumns(<Expression<Object>>[oldest.id])
+              ..orderBy(<OrderingTerm>[OrderingTerm.asc(oldest.id)])
+              ..limit(excess),
+          ),
+        ))
+        .go();
   }
 }
