@@ -1,6 +1,5 @@
 {
   "migration_batch_core_label": "Paramètres, progression et statistiques",
-  "migration_batch_done": "$batch exporté",
   "migration_batch_running": "Exportation de $batch…",
   "migration_download_fushi": "Obtenir Fushi",
   "migration_export_done": "Exportation terminée. Ouvrez Fushi pour importer et vérifier.",
@@ -31,6 +30,5 @@
   "migration_start": "Démarrer la migration",
   "migration_target_missing": "Fushi n'est pas encore installé. Installez d'abord Fushi, puis revenez ici.",
   "migration_uninstall_button": "Désinstaller Hibiki",
-  "migration_uninstall_prompt": "Migration terminée. Désinstaller l'ancienne application Hibiki ?",
-  "migration_uninstall_still_installed": "Hibiki est toujours installé. Vous pouvez le désinstaller à tout moment."
+  "migration_uninstall_prompt": "Migration terminée. Désinstaller l'ancienne application Hibiki ?"
 }

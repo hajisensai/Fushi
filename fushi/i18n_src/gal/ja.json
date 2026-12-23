@@ -183,6 +183,5 @@
   "gal_mining_image_mode": "ゲームカード画像",
   "gal_mining_image_mode_screenshot": "スクリーンショット",
   "gal_mining_image_mode_video_clip": "動画クリップ",
-  "gal_mining_image_mode_video_clip_hint": "台詞が表示されてからカードを作成するまでのゲーム画面を録画し、文の音声をミックスします。録画が始まっていない、または 2 フレーム未満の場合は、アニメーション画像またはスクリーンショットに切り替えます。",
   "gal_mining_still_format": "ゲームカードスクリーンショット形式"
 }

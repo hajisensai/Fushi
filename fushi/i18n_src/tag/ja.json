@@ -16,7 +16,6 @@
   "tag_manage_merge_action": "統合先…",
   "tag_manage_merge_confirm": "「$from」のタグが付いたものはすべて「$to」のタグに置き換わり、その後「$from」は削除されます。",
   "tag_manage_merge_done": "「$name」に統合しました",
-  "tag_manage_merge_selected": "選択項目を統合",
   "tag_manage_merge_title": "「$name」の統合先",
   "tag_manage_rename": "名前と色を変更",
   "tag_manage_reorder_hint": "ハンドルをドラッグして並べ替え",

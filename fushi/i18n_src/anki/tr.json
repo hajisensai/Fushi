@@ -150,7 +150,6 @@
   "anki_lapis_backup_done": "Şablon yedeklendi: $path",
   "anki_lapis_backup_done_pruned": "$path konumuna yedeklendi ($count eski yedek 90 gün / 10 adet tutma politikasıyla temizlendi)",
   "anki_lapis_backup_failed": "Yedekleme başarısız: $error",
-  "anki_lapis_custom_css": "Özel CSS",
   "anki_lapis_custom_css_hint": "Lapis stil sayfasına korumalı kullanıcı bölümünde eklenir.",
   "anki_lapis_font_scale": "Kart yazı ölçeği",
   "anki_lapis_font_scale_hint": "Tüm Lapis yazı boyutlarını ölçekler; \"Stili Anki'ye uygula\" ile etkinleşir.",

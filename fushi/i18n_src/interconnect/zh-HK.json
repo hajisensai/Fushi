@@ -195,7 +195,6 @@
   "interconnect_profile_reason_https": "設定傳輸需要與對端走 HTTPS 連線。請重新配對對端，讓連線改走 HTTPS。",
   "interconnect_profile_reason_pairing": "對端只接受已配對裝置的設定傳輸。請重新配對對端後再試。",
   "interconnect_profile_reason_unavailable": "對端還沒有可下載的設定。請先從某部裝置上傳一份設定到對端。",
-  "interconnect_profile_section": "配置檔案",
   "interconnect_profile_unsupported": "對端不提供配置傳輸（需要 HTTPS 且對端版本較新）。",
   "interconnect_profile_upload": "上傳配置到對端",
   "interconnect_profile_upload_desc": "把本機當前配置發給已配對的對端，在那邊落成一份新配置。",

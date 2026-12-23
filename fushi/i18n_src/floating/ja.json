@@ -54,7 +54,6 @@
   "floating_ball_tap_action_expand": "ボタンを開く",
   "floating_ball_tap_action_hint": "アプリの外では、折りたたまれたボールをタップすると選んだ動作をすぐに実行します。長押しするとボタンが開きます",
   "floating_dict_close": "閉じる",
-  "floating_dict_title": "辞書",
   "floating_lyric_appearance_section": "フローティング字幕の外観",
   "floating_lyric_bg_opacity": "フローティング字幕の背景の不透明度",
   "floating_lyric_button_bg_opacity": "フローティング字幕ボタンの背景の不透明度",

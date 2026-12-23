@@ -195,7 +195,6 @@
   "interconnect_profile_reason_https": "Transfer konfigurasi memerlukan koneksi HTTPS ke host. Pasangkan ulang dengan host agar koneksi menggunakan HTTPS.",
   "interconnect_profile_reason_pairing": "Host hanya menerima transfer konfigurasi dari perangkat berpasangan. Pasangkan ulang perangkat ini dengan host, lalu coba lagi.",
   "interconnect_profile_reason_unavailable": "Host belum memiliki konfigurasi untuk dibagikan. Unggah dulu dari sebuah perangkat.",
-  "interconnect_profile_section": "File konfigurasi",
   "interconnect_profile_unsupported": "Host terpasang tidak menawarkan transfer konfigurasi (memerlukan HTTPS dan versi lebih baru).",
   "interconnect_profile_upload": "Unggah konfigurasi ke host",
   "interconnect_profile_upload_desc": "Kirim konfigurasi aktif perangkat ini ke host terpasang, tempat konfigurasi tersebut menjadi konfigurasi baru.",

@@ -64,7 +64,6 @@
   "discovery_download_challenge_required": "網站要求人機驗證",
   "discovery_download_queued": "已加入下載",
   "discovery_empty": "無結果",
-  "discovery_enter_query_hint": "輸入關鍵詞搜索",
   "discovery_filter_hide_suspected_manga": "隱藏疑似漫畫",
   "discovery_filter_hide_zero_seeders": "隱藏無人做種",
   "discovery_game_type_all": "全部",
@@ -127,8 +126,6 @@
   "discovery_source_add_hint_no_host": "No extension host on this platform: use built-in sources or connect a server",
   "discovery_source_add_hint_server": "連接伺服器",
   "discovery_source_add_title": "新增來源",
-  "discovery_source_capability_browsable": "可瀏覽目錄或搜尋",
-  "discovery_source_capability_search_only": "僅支援關鍵字搜尋",
   "discovery_source_chip_browsable": "可瀏覽",
   "discovery_source_chip_pinned": "已置頂",
   "discovery_source_chip_preset": "內置",
@@ -144,7 +141,5 @@
   "discovery_sources_order_caption": "置頂在前，其餘按現有順序",
   "discovery_sources_settings_hint": "哪些內置來源參與發現頁「全部源」聚合搜索。在源下拉裡顯式單選某個源不受此處影響。",
   "discovery_sources_settings_title": "發現來源",
-  "discovery_sources_unavailable": "全部來源都不可用",
-  "discovery_torrent_failed": "種子任務添加失敗",
-  "discovery_torrent_pushed": "種子任務已添加"
+  "discovery_sources_unavailable": "全部來源都不可用"
 }

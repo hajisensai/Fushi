@@ -9,7 +9,6 @@
   "delete_disclosure_audio_source_files": "De originele audiobestanden die je importeerde",
   "delete_disclosure_audiobook_book_kept": "Het boek zelf en de leesvoortgang",
   "delete_disclosure_audiobook_files": "De audio en uitgelijnde ondertitels die Fushi in zijn eigen opslag heeft gekopieerd",
-  "delete_disclosure_audiobook_source_kept": "De originele audiobestanden die je importeerde",
   "delete_disclosure_book_audiobook": "De audio en uitgelijnde ondertitels van het bijgevoegde luisterboek, indien aanwezig",
   "delete_disclosure_book_extracted": "De boekbestanden die Fushi in zijn eigen opslag heeft uitgepakt",
   "delete_disclosure_book_records": "Leesvoortgang, bladwijzers, tags en ondertitelgegevens",

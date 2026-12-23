@@ -183,6 +183,5 @@
   "gal_mining_image_mode": "Gamekaartafbeelding",
   "gal_mining_image_mode_screenshot": "Schermafbeelding",
   "gal_mining_image_mode_video_clip": "Videofragment",
-  "gal_mining_image_mode_video_clip_hint": "Neemt het spelvenster op vanaf het moment dat de regel verschijnt tot je de kaart maakt, gemixt met de zinsaudio. Valt terug op een geanimeerde afbeelding of screenshot als de opname niet is gestart of er minder dan 2 frames zijn vastgelegd.",
   "gal_mining_still_format": "Gamekaart-schermafbeeldingformaat"
 }

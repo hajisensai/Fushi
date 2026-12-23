@@ -2,8 +2,6 @@
   "updates_center_empty": "Aún no hay actualizaciones",
   "updates_center_empty_hint": "Aquí aparecen los animes suscritos, los capítulos de manga y las versiones de extensiones y de la app.",
   "updates_center_title": "Actualizaciones",
-  "updates_check_now": "Buscar actualizaciones ahora",
-  "updates_checking": "Comprobando...",
   "updates_extension_auto_update": "Actualizar extensiones automáticamente en segundo plano",
   "updates_extension_auto_update_failed": "Requiere actualización manual: $reason",
   "updates_extension_auto_update_hint": "On launch, install newer versions of manga and video extensions whose signature hasn't changed. If online sources were already opened, it waits until the next launch.",

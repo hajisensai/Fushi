@@ -366,7 +366,9 @@ I18nApplyResult applyI18nOps({
   required List<I18nOp> ops,
   required String locale,
 }) {
-  final bool isZhCn = locale == kI18nZhCnLocale;
+  // 与 [missingKeyFillValue] 保持一致：zh-*（含 zh-HK）新键回落中文而非英文，
+  // 其余非中文语言填英文。
+  final bool isZhLocale = locale.startsWith('zh');
   final Map<String, dynamic> current = Map<String, dynamic>.of(json);
   final List<String> log = <String>[];
   final List<int> hitsPerOp = List<int>.filled(ops.length, 0);
@@ -383,7 +385,7 @@ I18nApplyResult applyI18nOps({
           log.add('  skip $locale (key "$key" already exists)');
           continue;
         }
-        final String value = isZhCn ? zhValue : enValue;
+        final String value = isZhLocale ? zhValue : enValue;
         current[key] = value;
         hitsPerOp[i] = 1;
         log.add('  add "$key": "$value" -> $locale');

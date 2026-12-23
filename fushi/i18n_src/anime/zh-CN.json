@@ -35,7 +35,7 @@
   "anime_download_subs_deferred": "字幕将在下载完成后按包内实际文件配对",
   "anime_download_subs_episodes_unverified": "集号未与该整季包核对，字幕可能来自别的季。",
   "anime_download_subs_failed": "字幕搜索失败，请点重试",
-  "anime_download_subs_need_key": "在上方填写 Jimaku API key 后可搜字幕",
+  "anime_download_subs_need_key": "在上方填写 Jimaku API 密钥 后可搜字幕",
   "anime_download_subs_season_mismatch": "没有字幕条目对得上该种子的第 $season 季，已不自动选中。要用的话请手动选一条。",
   "anime_download_title": "番剧下载",
   "anime_download_trusted": "可信",

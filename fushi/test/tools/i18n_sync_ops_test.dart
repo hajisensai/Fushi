@@ -88,6 +88,27 @@ void main() {
         isZhCn: true,
       );
       expect(zh.json, <String, dynamic>{'one': '一', 'two': '二'});
+
+      final I18nCommand addCmd = parseI18nCommand(<String>[
+        '--add',
+        'one',
+        'One',
+        '一',
+      ]);
+      final I18nApplyResult zhHk = applyI18nOps(
+        json: <String, dynamic>{},
+        ops: addCmd.ops,
+        locale: 'zh-HK',
+      );
+      expect(zhHk.json, <String, dynamic>{
+        'one': '一',
+      }, reason: 'zh-HK 新增 key 应与 missingKeyFillValue 一致回落中文，不再灌入英文');
+      final I18nApplyResult ja = applyI18nOps(
+        json: <String, dynamic>{},
+        ops: addCmd.ops,
+        locale: 'ja',
+      );
+      expect(ja.json, <String, dynamic>{'one': 'One'});
     });
 
     test('不同 flag 混用按给出的顺序执行', () {

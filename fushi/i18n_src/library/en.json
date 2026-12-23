@@ -84,7 +84,6 @@
   "library_organize_history_undo_run": "Undo this run",
   "library_organize_no_provider": "Assign an AI provider to Library organize in Settings › AI first",
   "library_organize_nothing": "Nothing to organize",
-  "library_organize_over_budget": "Today's automatic organize requests are used up; it continues tomorrow",
   "library_organize_progress": "Analyzing… batch $done/$total",
   "library_organize_proposal_accept": "Accept",
   "library_organize_proposal_applied": "Done",

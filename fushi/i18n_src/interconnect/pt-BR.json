@@ -195,7 +195,6 @@
   "interconnect_profile_reason_https": "A transferência de configuração precisa de uma conexão HTTPS com o host. Pareie com o host novamente para que a conexão use HTTPS.",
   "interconnect_profile_reason_pairing": "O host só aceita transferência de configuração de um dispositivo pareado. Pareie este dispositivo com o host novamente e tente de novo.",
   "interconnect_profile_reason_unavailable": "O host ainda não tem configuração para compartilhar. Envie uma para ele a partir de um dispositivo primeiro.",
-  "interconnect_profile_section": "Arquivo de configuração",
   "interconnect_profile_unsupported": "O host pareado não oferece transferência de configuração (requer HTTPS e uma versão mais recente).",
   "interconnect_profile_upload": "Enviar configuração ao host",
   "interconnect_profile_upload_desc": "Envia a configuração ativa deste dispositivo ao host pareado, onde ela entra como uma nova configuração.",

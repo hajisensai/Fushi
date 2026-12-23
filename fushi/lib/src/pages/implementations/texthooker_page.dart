@@ -1416,7 +1416,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
           await LunaHookCodeProfileStore.openDefault();
       await store.replaceFrom(File(path));
       FushiToast.show(
-        msg: 'Hook Code · ${t.dialog_import}',
+        msg: '${t.game_workbench_hook_code} · ${t.dialog_import}',
         severity: ToastSeverity.success,
       );
     } on FormatException {
@@ -1444,7 +1444,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
           await LunaHookCodeProfileStore.openDefault();
       await store.exportTo(File(path));
       FushiToast.show(
-        msg: 'Hook Code · ${t.dialog_export}',
+        msg: '${t.game_workbench_hook_code} · ${t.dialog_export}',
         severity: ToastSeverity.success,
       );
     } catch (_) {
@@ -1553,7 +1553,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
         ),
       );
       FushiToast.show(
-        msg: 'Hook Code · ${t.dialog_save}',
+        msg: '${t.game_workbench_hook_code} · ${t.dialog_save}',
         severity: ToastSeverity.success,
       );
     } catch (_) {
@@ -6118,7 +6118,7 @@ class _HookCodePasteDialogState extends State<_HookCodePasteDialog> {
                 maxLines: 2,
                 minLines: 1,
                 decoration: InputDecoration(
-                  labelText: 'Hook Code',
+                  labelText: t.game_workbench_hook_code,
                   hintText: t.game_hook_code_paste_hint,
                   border: const OutlineInputBorder(),
                 ),

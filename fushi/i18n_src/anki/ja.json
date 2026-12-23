@@ -150,7 +150,6 @@
   "anki_lapis_backup_done": "テンプレートをバックアップしました: $path",
   "anki_lapis_backup_done_pruned": "$pathにバックアップしました（$count件の古いバックアップが90日/10件保持ポリシーにより削除されました）",
   "anki_lapis_backup_failed": "バックアップに失敗しました: $error",
-  "anki_lapis_custom_css": "カスタムCSS",
   "anki_lapis_custom_css_hint": "Lapisスタイルシートの保護されたユーザーセクションに追加されます。",
   "anki_lapis_font_scale": "カードフォント倍率",
   "anki_lapis_font_scale_hint": "Lapisのすべてのフォントサイズを拡大縮小します。「スタイルをAnkiに適用」で反映されます。",

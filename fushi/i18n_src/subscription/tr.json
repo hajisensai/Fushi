@@ -12,13 +12,6 @@
   "subscription_edit_title": "Aboneliği düzenle",
   "subscription_edit_title_exclude": "Başlık şunu içermemeli",
   "subscription_edit_title_include": "Başlık şunu içermeli",
-  "subscription_error_backend_missing": "Bu aboneliğe bağlı bir indirme arka ucu yok. İndirme ayarlarını kontrol edin.",
-  "subscription_error_config_invalid": "Bu aboneliğin ayarları geçersiz. Silip yeniden abone olun.",
-  "subscription_error_generic": "Son kontrol başarısız oldu",
-  "subscription_error_provider_failed": "Kaynak sitesine ulaşılamadı. Bir sonraki kontrolde yeniden denenecek.",
-  "subscription_error_provider_missing": "Bu aboneliğin kaynak sitesi bu cihazda ayarlanmamış",
-  "subscription_error_rules_invalid": "Sürüm kuralları eksik. Doldurmak için aboneliği düzenleyin.",
-  "subscription_error_target_source_missing": "Bu aboneliğin kaydettiği kitaplık artık yok. Birini seçmek için aboneliği düzenleyin.",
   "subscription_fulfilled_chip": "İndirildi, kapatıldı",
   "subscription_history_title": "Eşleşme geçmişi",
   "subscription_item_status_discovered": "Beklemede",
@@ -47,9 +40,5 @@
   "subscription_sort_created": "Eklenme tarihi",
   "subscription_sort_last_checked": "Son kontrol",
   "subscription_sort_last_matched": "Son eşleşme",
-  "subscription_stale_chip": "$period boyunca güncelleme yok",
-  "subscription_time_in_days": "$n gün içinde",
-  "subscription_time_in_hours": "$n sa içinde",
-  "subscription_time_in_minutes": "$n dk içinde",
-  "subscription_time_soon": "yakında"
+  "subscription_stale_chip": "$period boyunca güncelleme yok"
 }

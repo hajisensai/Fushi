@@ -9,7 +9,6 @@
   "delete_disclosure_audio_source_files": "ไฟล์เสียงต้นฉบับที่คุณนำเข้า",
   "delete_disclosure_audiobook_book_kept": "ตัวหนังสือและความคืบหน้าการอ่าน",
   "delete_disclosure_audiobook_files": "ไฟล์เสียงและคำบรรยายที่จับคู่ที่ Fushi คัดลอกไว้ในที่จัดเก็บของตัวเอง",
-  "delete_disclosure_audiobook_source_kept": "ไฟล์เสียงต้นฉบับที่คุณนำเข้า",
   "delete_disclosure_book_audiobook": "ไฟล์เสียงและคำบรรยายที่จับคู่ของหนังสือเสียงที่แนบมา (ถ้ามี)",
   "delete_disclosure_book_extracted": "ไฟล์หนังสือที่ Fushi แยกไว้ในที่จัดเก็บของตัวเอง",
   "delete_disclosure_book_records": "ความคืบหน้าการอ่าน บุ๊กมาร์ก แท็ก และข้อมูลคำบรรยาย",

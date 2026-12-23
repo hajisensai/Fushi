@@ -461,7 +461,7 @@ class DataRootMigrator {
       await _rollbackAndThrow(
         moves,
         _isFileInUseError(e)
-            ? '有文件被占用，无法迁移数据（请关闭正在使用书库/音频的功能后重试）'
+            ? '有文件被占用，无法迁移数据（请关闭正在使用媒体库/音频的功能后重试）'
             : e is DataRootMigrationException
             ? '搬动数据目录失败（${e.message}）'
             : '搬动数据目录失败',

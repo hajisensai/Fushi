@@ -9,7 +9,6 @@
   "delete_disclosure_audio_source_files": "가져온 원본 오디오 파일",
   "delete_disclosure_audiobook_book_kept": "도서 자체 및 읽기 진행률",
   "delete_disclosure_audiobook_files": "Fushi가 자체 저장소에 복사한 오디오 및 정렬된 자막",
-  "delete_disclosure_audiobook_source_kept": "가져온 원본 오디오 파일",
   "delete_disclosure_book_audiobook": "첨부된 오디오북의 오디오 및 정렬된 자막 (있는 경우)",
   "delete_disclosure_book_extracted": "Fushi가 자체 저장소에 추출한 도서 파일",
   "delete_disclosure_book_records": "읽기 진행률, 북마크, 태그 및 자막 데이터",

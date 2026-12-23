@@ -48,7 +48,7 @@
   "backup_format_newer": "This backup was made by a newer version of the app (backup format $version). Please update first.",
   "backup_import": "Import backup",
   "backup_import_confirm": "This will replace all current data with the backup from $date.\\n\\n$bookCount books, $statsCount statistics records.\\n\\nThe app will restart after restore.",
-  "backup_import_confirm_title": "Restore Backup?",
+  "backup_import_confirm_title": "Restore backup?",
   "backup_import_contents_hint": "Untick an item to skip it.",
   "backup_import_contents_title": "This backup contains",
   "backup_import_export_running": "A backup is being created. Try again when it finishes.",

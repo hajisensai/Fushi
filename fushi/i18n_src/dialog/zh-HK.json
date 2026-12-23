@@ -34,5 +34,5 @@
   "dialog_stash": "暫存",
   "dialog_stop": "停止",
   "dialog_title_dictionary_clear": "清除所有辭典？",
-  "dialog_title_dictionary_delete": "刪除『$name』？"
+  "dialog_title_dictionary_delete": "刪除「$name」？"
 }

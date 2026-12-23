@@ -195,7 +195,6 @@
   "interconnect_profile_reason_https": "Configuration transfer needs an HTTPS connection to the host. Pair with the host again so the connection uses HTTPS.",
   "interconnect_profile_reason_pairing": "The host only accepts configuration transfer from a paired device. Pair this device with the host again, then try again.",
   "interconnect_profile_reason_unavailable": "The host has no configuration to share yet. Upload one to it from a device first.",
-  "interconnect_profile_section": "Configuration file",
   "interconnect_profile_unsupported": "The paired host does not offer configuration transfer (needs HTTPS and a newer version).",
   "interconnect_profile_upload": "Upload configuration to host",
   "interconnect_profile_upload_desc": "Send this device's active configuration to the paired host, where it lands as a new configuration.",

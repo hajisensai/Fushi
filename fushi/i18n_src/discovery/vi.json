@@ -64,7 +64,6 @@
   "discovery_download_challenge_required": "Trang yêu cầu xác minh người dùng",
   "discovery_download_queued": "Đã thêm vào danh sách tải xuống",
   "discovery_empty": "Không có kết quả",
-  "discovery_enter_query_hint": "Nhập từ khóa để tìm kiếm",
   "discovery_filter_hide_suspected_manga": "Ẩn nghi là manga",
   "discovery_filter_hide_zero_seeders": "Ẩn mục không có seeder",
   "discovery_game_type_all": "Tất cả",
@@ -127,8 +126,6 @@
   "discovery_source_add_hint_no_host": "No extension host on this platform: use built-in sources or connect a server",
   "discovery_source_add_hint_server": "Kết nối máy chủ",
   "discovery_source_add_title": "Thêm nguồn",
-  "discovery_source_capability_browsable": "Duyệt thư mục hoặc tìm kiếm",
-  "discovery_source_capability_search_only": "Chỉ tìm kiếm",
   "discovery_source_chip_browsable": "Duyệt được",
   "discovery_source_chip_pinned": "Đã ghim",
   "discovery_source_chip_preset": "Tích hợp sẵn",
@@ -144,7 +141,5 @@
   "discovery_sources_order_caption": "Nguồn được ghim trước, sau đó theo thứ tự của bạn",
   "discovery_sources_settings_hint": "Các nguồn tích hợp tham gia tìm kiếm Tất cả nguồn trên trang Khám phá. Chọn một nguồn duy nhất trong menu nguồn luôn hoạt động, ngay cả khi nó bị tắt ở đây.",
   "discovery_sources_settings_title": "Nguồn khám phá",
-  "discovery_sources_unavailable": "Tất cả nguồn đều không khả dụng",
-  "discovery_torrent_failed": "Không thể thêm tác vụ torrent",
-  "discovery_torrent_pushed": "Đã thêm tác vụ torrent"
+  "discovery_sources_unavailable": "Tất cả nguồn đều không khả dụng"
 }

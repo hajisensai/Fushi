@@ -8,7 +8,6 @@
   "tts_substitutions_add": "置換を追加",
   "tts_substitutions_add_name": "人名の読みを追加",
   "tts_substitutions_delete": "削除",
-  "tts_substitutions_edit": "編集",
   "tts_substitutions_empty": "置換はまだありません",
   "tts_substitutions_enabled": "有効",
   "tts_substitutions_evidence_official": "公式情報 ${host}",

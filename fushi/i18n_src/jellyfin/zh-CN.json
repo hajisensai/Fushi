@@ -14,7 +14,7 @@
   "jellyfin_route_switched": "已切换到 $url",
   "jellyfin_route_url": "线路地址",
   "jellyfin_route_verify_failed": "$url 上的服务器不接受当前登录，可能不是同一台服务器，或登录已过期：$reason",
-  "jellyfin_routes_hint": "为这台服务器添加其它访问地址（局域网 / 公网 / 反代），随时切换；登录状态在每条线路上通用。",
+  "jellyfin_routes_hint": "为这台服务器添加其他访问地址（局域网 / 公网 / 反代），随时切换；登录状态在每条线路上通用。",
   "jellyfin_routes_title": "线路",
   "jellyfin_server_rejected_client": "服务器 $url 拒绝了本应用的访问（HTTP $code）。该服务器可能只允许特定客户端，请联系服务器管理员。服务器说明：$reason",
   "jellyfin_server_unreachable": "无法连接服务器 $url：$reason",

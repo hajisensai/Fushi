@@ -64,7 +64,6 @@
   "discovery_download_challenge_required": "Site insan doğrulaması istiyor",
   "discovery_download_queued": "İndirmelere eklendi",
   "discovery_empty": "Sonuç bulunamadı",
-  "discovery_enter_query_hint": "Aramak için bir anahtar kelime girin",
   "discovery_filter_hide_suspected_manga": "Şüpheli mangaları gizle",
   "discovery_filter_hide_zero_seeders": "Tohumsuzları gizle",
   "discovery_game_type_all": "Tümü",
@@ -127,8 +126,6 @@
   "discovery_source_add_hint_no_host": "No extension host on this platform: use built-in sources or connect a server",
   "discovery_source_add_hint_server": "Bir sunucu bağla",
   "discovery_source_add_title": "Kaynak ekle",
-  "discovery_source_capability_browsable": "Klasörlere göz at veya ara",
-  "discovery_source_capability_search_only": "Yalnızca arama",
   "discovery_source_chip_browsable": "Göz atılabilir",
   "discovery_source_chip_pinned": "Sabitlendi",
   "discovery_source_chip_preset": "Yerleşik",
@@ -144,7 +141,5 @@
   "discovery_sources_order_caption": "Önce sabitlenenler, ardından sizin sıranız",
   "discovery_sources_settings_hint": "Keşfet sayfasının Tüm kaynaklar aramasına hangi yerleşik kaynakların katılacağı. Kaynak açılır menüsünde tek bir kaynak seçmek, burada kapalı olsa bile her zaman çalışır.",
   "discovery_sources_settings_title": "Keşif kaynakları",
-  "discovery_sources_unavailable": "Tüm kaynaklar kullanılamıyor",
-  "discovery_torrent_failed": "Torrent görevi eklenemedi",
-  "discovery_torrent_pushed": "Torrent görevi eklendi"
+  "discovery_sources_unavailable": "Tüm kaynaklar kullanılamıyor"
 }

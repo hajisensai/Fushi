@@ -12,13 +12,6 @@
   "subscription_edit_title": "Editar assinatura",
   "subscription_edit_title_exclude": "O título não pode conter",
   "subscription_edit_title_include": "O título deve conter",
-  "subscription_error_backend_missing": "Nenhum backend de download está vinculado a esta assinatura. Verifique as configurações de download.",
-  "subscription_error_config_invalid": "As configurações desta assinatura são inválidas. Exclua-a e assine novamente.",
-  "subscription_error_generic": "A última verificação falhou",
-  "subscription_error_provider_failed": "Não foi possível acessar o site de recursos. Será tentado de novo na próxima verificação.",
-  "subscription_error_provider_missing": "O site de recursos desta assinatura não está configurado neste dispositivo",
-  "subscription_error_rules_invalid": "As regras de versão estão incompletas. Edite a assinatura para preenchê-las.",
-  "subscription_error_target_source_missing": "A biblioteca em que esta assinatura salva não existe mais. Edite a assinatura para escolher uma.",
   "subscription_fulfilled_chip": "Baixado, desligado",
   "subscription_history_title": "Histórico de correspondências",
   "subscription_item_status_discovered": "Pendente",
@@ -47,9 +40,5 @@
   "subscription_sort_created": "Data de adição",
   "subscription_sort_last_checked": "Última verificação",
   "subscription_sort_last_matched": "Última correspondência",
-  "subscription_stale_chip": "Sem atualizações há $period",
-  "subscription_time_in_days": "em $n dias",
-  "subscription_time_in_hours": "em $n h",
-  "subscription_time_in_minutes": "em $n min",
-  "subscription_time_soon": "em breve"
+  "subscription_stale_chip": "Sem atualizações há $period"
 }

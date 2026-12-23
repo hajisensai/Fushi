@@ -10,7 +10,7 @@
   "import_destination_source": "常驻来源",
   "import_drop_release_hint": "文件会打开对应的导入窗口，文件夹会登记为常驻来源。",
   "import_drop_release_title": "松手导入",
-  "import_duplicate": "名为『$name』的词典已导入。",
+  "import_duplicate": "名为「$name」的词典已导入。",
   "import_extract": "正在解压文件…",
   "import_failed": "词典导入失败。",
   "import_folder_copy_failed": "无法把文件夹复制进应用：$error",
@@ -74,7 +74,7 @@
   "import_method_video_cd_note": "音频 CD 会抓到音乐库",
   "import_method_video_desc": "本地文件或串流 URL（Referer / UA / 字幕 URL）",
   "import_method_video_network_desc": "${transports}，原地串流",
-  "import_name": "正在导入『$name』…",
+  "import_name": "正在导入「$name」…",
   "import_section_add_to": "添加到$library",
   "import_section_network": "网络与服务器",
   "import_sidecar_audio": "已自动挂载 $count 个音频",
@@ -92,12 +92,11 @@
   "import_step_reading": "读取文件…",
   "import_step_reading_idb": "读取书籍信息…",
   "import_step_saving": "保存记录…",
-  "import_subtitle_source_local": "本地文件",
   "import_subtitle_source_transcribe": "转录",
   "import_supported_formats": "支持格式",
   "import_theme": "导入主题",
   "import_theme_hint": "粘贴主题代码",
   "import_theme_invalid": "无效的主题代码",
   "import_theme_success": "主题已导入",
-  "import_unsupported_file_format": "不支持的文件格式: $ext"
+  "import_unsupported_file_format": "不支持的文件格式：$ext"
 }

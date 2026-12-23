@@ -2,8 +2,6 @@
   "updates_center_empty": "Nog geen updates",
   "updates_center_empty_hint": "Geabonneerde anime, manga-hoofdstukken, extensies en app-releases verschijnen hier.",
   "updates_center_title": "Updates",
-  "updates_check_now": "Nu op updates controleren",
-  "updates_checking": "Controleren...",
   "updates_extension_auto_update": "Extensies automatisch op de achtergrond bijwerken",
   "updates_extension_auto_update_failed": "Handmatige update nodig: $reason",
   "updates_extension_auto_update_hint": "On launch, install newer versions of manga and video extensions whose signature hasn't changed. If online sources were already opened, it waits until the next launch.",

@@ -150,7 +150,6 @@
   "anki_lapis_backup_done": "Plantilla respaldada: $path",
   "anki_lapis_backup_done_pruned": "Respaldado en $path ($count respaldos antiguos eliminados por la política de 90 días / mantener 10)",
   "anki_lapis_backup_failed": "El respaldo falló: $error",
-  "anki_lapis_custom_css": "CSS personalizado",
   "anki_lapis_custom_css_hint": "Se añade a la hoja de estilos de Lapis en una sección de usuario protegida.",
   "anki_lapis_font_scale": "Escala de fuente de tarjeta",
   "anki_lapis_font_scale_hint": "Escala cada tamaño de fuente de Lapis; se aplica vía \"Aplicar estilo a Anki\".",

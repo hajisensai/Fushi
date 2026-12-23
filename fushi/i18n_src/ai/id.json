@@ -230,7 +230,6 @@
   "ai_mcp_token_issued_title": "Token pemasangan baru",
   "ai_media_acquire_ai_failed": "AI tidak tersedia saat ini; hasil berasal dari teks asli Anda, diurutkan menurut seeder.",
   "ai_media_acquire_download": "Unduh",
-  "ai_media_acquire_entry": "Unduhan AI",
   "ai_media_acquire_hint": "Beri tahu AI apa yang diunduh, mis. judul plus versi yang Anda inginkan",
   "ai_media_acquire_no_results": "Tidak ditemukan. Coba judul lain, atau periksa bahwa sumber diaktifkan.",
   "ai_media_acquire_others": "Hasil lainnya",

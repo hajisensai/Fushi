@@ -2,8 +2,6 @@
   "updates_center_empty": "アップデートはまだありません",
   "updates_center_empty_hint": "購読中のアニメの新エピソード、マンガの新章、拡張機能やアプリの新バージョンがここに表示されます。",
   "updates_center_title": "アップデート",
-  "updates_check_now": "今すぐアップデートを確認",
-  "updates_checking": "確認中…",
   "updates_extension_auto_update": "拡張機能をバックグラウンドで自動更新",
   "updates_extension_auto_update_failed": "手動更新が必要: $reason",
   "updates_extension_auto_update_hint": "On launch, install newer versions of manga and video extensions whose signature hasn't changed. If online sources were already opened, it waits until the next launch.",
