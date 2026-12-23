@@ -476,6 +476,8 @@ struct State {
     snap_body: HashMap<u64, String>,
     deps_ix: HashMap<Vec<u8>, i64>,
     deps_vv: HashMap<i64, Arc<Vv>>,
+    /// 集合 → 盐集合（[Truth::salts]）：别名闸每条日志都要问，不每次重读、重解 `collections` 那一行。
+    salts: HashMap<i64, Arc<Vec<String>>>,
 }
 
 /// 新代库上的一个读写会话。
@@ -966,8 +968,23 @@ impl<'c> Truth<'c> {
                 .map_err(sql)?
                 .execute(params![col, text])
                 .map_err(sql)?;
+            self.st.borrow_mut().salts.remove(&col);
             Ok(true)
         })
+    }
+
+    /// 集合 [col] 的盐集合（[Binding::salts]，升序；没有这个集合 = 空）。只经 [Truth::set_salts] 变，那里作废。
+    pub(super) fn salts(&self, col: i64) -> Result<Arc<Vec<String>>, String> {
+        if let Some(s) = self.st.borrow().salts.get(&col) {
+            return Ok(Arc::clone(s));
+        }
+        self.ensure_snapshot()?;
+        let Some(b) = self.binding(col)? else {
+            return Ok(Arc::default());
+        };
+        let salts = Arc::new(b.salts.into_iter().collect::<Vec<_>>());
+        self.st.borrow_mut().salts.insert(col, Arc::clone(&salts));
+        Ok(salts)
     }
 
     /// 集合 [col] 的绑定状态（没写过 = None）。`state` 列里认不出的值当作没有记录（协议 3 `binding.rs` 的 `parse`

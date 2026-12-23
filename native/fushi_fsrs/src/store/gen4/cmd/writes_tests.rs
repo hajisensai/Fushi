@@ -477,8 +477,17 @@ fn importing_a_batch_builds_each_note_cache_row_once() {
             deck["note"] = json!(x);
             items.push(deck);
         }
+        use crate::store::gen4::derive::cost;
+        let settles = cost::get(&cost::DERIVED_SETTLES);
         let v =
             writes::import_drafts(&w.t(), w.p.col, &W::req(T1 + batch, json!({})), &items).unwrap();
+        // 全新的笔记（规范 ID、哪个成员都没出现过）不为「在不在」「此刻有哪些标签」收尾：一批只在命令末尾
+        // （`Session::finish`）收尾，次数不随笔记数长；以前每条笔记另有两次（`alias.rs` [Index::brand_new_note]）。
+        assert_eq!(
+            cost::get(&cost::DERIVED_SETTLES) - settles,
+            2,
+            "batch {batch}: derived settles do not grow with the notes"
+        );
         assert_eq!(
             v["settled"]["cacheNotes"],
             json!(NOTES),
@@ -495,6 +504,82 @@ fn importing_a_batch_builds_each_note_cache_row_once() {
         // 批内的读照样看见批内先写的：标签按批内写的展开（每条笔记两个标签）。
         let tag_writes = v["tagWrites"].as_array().unwrap();
         assert_eq!(tag_writes.len() as i64, NOTES, "{v}");
+    }
+    assert_rebuild_is_identity(&w.t(), w.p.col);
+}
+
+/// 不收尾就断定「全新」的捷径（`alias.rs` [Index::brand_new_note]）与收尾后再读同答：同一批里身份记录重发、先有带盐成员
+/// 或兜底 ID 的笔记、标签写两遍、先于身份记录写的标签——「已有没有」与标签的增删都照实。
+#[test]
+fn a_new_note_shortcut_sees_everything_written_before_it() {
+    let lib = library();
+    let w = W::new(&lib);
+    const SALT: &str = "brand-new-salt";
+    w.t()
+        .tx(|t| {
+            super::identity::declare_salts(t, w.p.col, &[SALT.to_owned()].into(), T1).map(|_| ())
+        })
+        .unwrap();
+    let ent = |id: &str, guid: &str| {
+        json!({"e": {"t": "entity", "x": {"id": id, "p": P, "k": "note",
+            "d": {"createdAt": 1, "guid": guid, "noteTypeId": "NT"}}}, "note": null})
+    };
+    let run = |at: i64, items: &[Value]| {
+        writes::import_drafts(&w.t(), w.p.col, &W::req(at, json!({})), items).unwrap()
+    };
+    let tags = |note: &str| -> Vec<String> {
+        w.t()
+            .tx(|t| {
+                let mut ix = crate::store::gen4::derive::Index::new(t, w.p.col);
+                ix.settle()?;
+                let c = ix.canon_text(note)?;
+                ix.class_tags(&super::ref_of(&c))
+            })
+            .unwrap()
+    };
+    let plain = rules::note(CANONICAL, "bn-plain").text();
+    let v = run(
+        T1,
+        &[
+            ent(&plain, "bn-plain"),
+            draft("note", &plain, "tags", json!(["a", "b"])),
+            ent(&plain, "bn-plain"),
+            draft("note", &plain, "tags", json!(["b", "c"])),
+        ],
+    );
+    let landed = v["landed"].as_array().unwrap();
+    assert_eq!(
+        (&landed[0], &landed[2]),
+        (&json!(true), &json!(false)),
+        "{v}"
+    );
+    assert_eq!(tags(&plain), ["b", "c"]);
+    // 带盐的成员先在、已有标签：规范 ID 的身份记录不是新的，整列表标签按类里此刻的展开。
+    for salted in [true, false] {
+        for same_batch in [true, false] {
+            let guid = format!("bn-{salted}-{same_batch}");
+            let own = rules::note(CANONICAL, &guid).text();
+            let member = if salted {
+                rules::note(Some(SALT), &guid).text()
+            } else {
+                rules::merge_fallback(SALT, &own).text()
+            };
+            let mut items = vec![
+                ent(&member, &guid),
+                draft("note", &member, "tags", json!(["old", "keep"])),
+            ];
+            if !same_batch {
+                run(T1 + 1, &items);
+                items.clear();
+            }
+            let at = items.len();
+            items.push(ent(&own, &guid));
+            items.push(draft("note", &own, "tags", json!(["keep", "new"])));
+            let v = run(T1 + 2, &items);
+            // 兜底成员要等规范 ID 出现才归得过来：写身份记录那一刻还查不到定义；带盐成员由 `guid` 直接验得上，算已有。
+            assert_eq!(v["landed"][at], json!(!salted), "{guid}: {v}");
+            assert_eq!(tags(&own), ["keep", "new"], "{guid}");
+        }
     }
     assert_rebuild_is_identity(&w.t(), w.p.col);
 }

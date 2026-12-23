@@ -988,6 +988,8 @@ pub(super) fn apply_in(
         }
     }
     let mut foreign: Vec<usize> = Vec::new();
+    // 这一批新建的、不收尾就能断定全新的笔记 → 能归到它的 ID（[Index::brand_new_note]）。
+    let mut fresh: HashMap<String, Vec<Ref>> = HashMap::new();
     // 标签：这一批要碰的笔记此刻的标签（批内写过的按批内的算，见 [expand_tags]）。
     let mut tags_now: HashMap<String, Vec<String>> = HashMap::new();
     let mut landed = vec![false; parsed.len()];
@@ -1012,8 +1014,19 @@ pub(super) fn apply_in(
         s.at = opts.origin.of(at);
         // 已有的实体再发一遍身份记录：照样追加（同协议 3），但不算「落了」——协议 3 的 `landed` 是「投影里有东西
         // 变了」，身份记录只在实体第一次出现时投影（`Marks::entity`）。批内前面刚建的同一个实体也算已有。
-        if let Body::Entity { id, .. } = &item.body {
-            let existed = s.settled_derived()?.definition(&Ref::of(id))?.is_some();
+        if let Body::Entity { kind, id, data } = &item.body {
+            let r = Ref::of(id);
+            let new = match kind {
+                EntKind::Note => s.ix.brand_new_note(&r, data)?,
+                _ => None,
+            };
+            let existed = match new {
+                Some(class) => {
+                    fresh.insert(id.text(), class);
+                    false
+                }
+                None => s.settled_derived()?.definition(&r)?.is_some(),
+            };
             s.land(item.body, now)?;
             landed[at] = !existed;
             continue;
@@ -1030,7 +1043,7 @@ pub(super) fn apply_in(
         };
         let bodies = match item.body {
             Body::Edit(e) if e.kind == EntKind::Note && e.key == "tags" => {
-                expand_tags(s, &mut tags_now, e)?
+                expand_tags(s, &mut tags_now, &fresh, e)?
             }
             Body::Log(mut l) => {
                 s.stamp_config(&mut l)?;
@@ -1146,19 +1159,21 @@ fn tags_unchanged(s: &mut Session<'_, '_>, note: &str, value: &Value) -> Result<
     Ok(registers::same_value(&now, value))
 }
 
-/// 整列表 `tags` → OR-Set 操作（协议 3 `expand_tags` 同一份拼法）。[tags_now] 记这一批里每条笔记写到哪了。
+/// 整列表 `tags` → OR-Set 操作（协议 3 `expand_tags` 同一份拼法）。[tags_now] 记这一批里每条笔记写到哪了；[fresh] 是这一
+/// 批新建的笔记（[apply_in]）：还没有过标签操作的就是没有标签，不必为问一句先收尾。
 fn expand_tags(
     s: &mut Session<'_, '_>,
     tags_now: &mut HashMap<String, Vec<String>>,
+    fresh: &HashMap<String, Vec<Ref>>,
     e: EditBody,
 ) -> Result<Vec<Body>, String> {
     let note = e.entity.text();
     let cur = match tags_now.get(&note) {
         Some(t) => t.clone(),
-        None => {
-            let ix = s.settled_derived()?;
-            ix.class_tags(&ref_of(&note))?
-        }
+        None => match fresh.get(&note) {
+            Some(class) if !s.ix.any_tag_ops(class)? => Vec::new(),
+            _ => s.settled_derived()?.class_tags(&ref_of(&note))?,
+        },
     };
     let want: Vec<String> = match serde_json::from_str::<Value>(&e.value) {
         Ok(Value::Array(xs)) => xs

@@ -665,12 +665,12 @@ impl Index<'_, '_> {
                 return Ok(false);
             }
         }
-        if self.log_observed(&Ref::Uuid(id))? {
+        let salts = self.t.salts(self.col)?;
+        if salts.is_empty() || self.log_observed(&Ref::Uuid(id))? {
             return Ok(true);
         }
         let text = Id(id).text();
-        let salts = self.salts()?;
-        for s in &salts {
+        for s in salts.iter() {
             if *s == text {
                 return Ok(false);
             }
@@ -726,11 +726,61 @@ impl Index<'_, '_> {
     }
 
     pub(super) fn salts(&self) -> Result<Vec<String>, String> {
-        Ok(self
-            .t
-            .binding(self.col)?
-            .map(|b| b.salts.into_iter().collect())
-            .unwrap_or_default())
+        Ok(self.t.salts(self.col)?.to_vec())
+    }
+
+    /// 笔记 [id]（身份记录的数据 [data]）是不是这个集合里全新的一条，而且用不着收尾就能断定：ID 是它 `guid` 的规范 ID，
+    /// 能归到它的 ID——每个盐下的值、它们与它自己在每个盐下的兜底值——在这个集合里连同它自己都没有过身份记录、修改、
+    /// 标签。是 = 这几个 ID（含它自己），否则 None（该收尾后再查）。
+    ///
+    /// 规范笔记 ID 是根规则直接验上的（`gen4_ids::alias` `root_notes`）：别的证据改变不了它的规范 ID，归得到它的又只有
+    /// 上面这些；更深一层的兜底要先有上面某一个出现过。所以在这几个 ID 有行之前，它的定义与标签就是「没有」，与这条命令
+    /// 前面还有多少写入没收尾无关。写命令「先写后读」用它省掉逐条笔记的收尾（`cmd/writes.rs` `apply_in`）。
+    pub(super) fn brand_new_note(&self, id: &Ref, data: &str) -> Result<Option<Vec<Ref>>, String> {
+        // 盐集合这一批还会变：能归到它的 ID 列不全。
+        if self.salts_dirty {
+            return Ok(None);
+        }
+        let Ref::Uuid(b) = id else {
+            return Ok(None);
+        };
+        let own = Id(*b);
+        let guid = serde_json::from_str::<Value>(data)
+            .ok()
+            .and_then(|d| d["guid"].as_str().map(str::to_owned));
+        let Some(guid) = guid.filter(|g| rules::note(rules::CANONICAL, g) == own) else {
+            return Ok(None);
+        };
+        let salts = self.t.salts(self.col)?;
+        let mut ids = vec![own];
+        ids.extend(salts.iter().map(|s| rules::note(Some(s.as_str()), &guid)));
+        for x in ids.clone() {
+            ids.extend(salts.iter().map(|s| rules::merge_fallback(s, &x.text())));
+        }
+        let refs: Vec<Ref> = ids.into_iter().map(|x| Ref::Uuid(x.0)).collect();
+        for r in &refs {
+            if self.entity_observed(NOTE, r)? {
+                return Ok(None);
+            }
+        }
+        Ok((!self.any_tag_ops(&refs)?).then_some(refs))
+    }
+
+    /// 这几个（原值）笔记 ID 里有没有哪个有过标签操作。
+    pub(super) fn any_tag_ops(&self, notes: &[Ref]) -> Result<bool, String> {
+        for n in notes {
+            let any: bool = self
+                .t
+                .conn()
+                .prepare_cached("SELECT EXISTS(SELECT 1 FROM tag_ix WHERE col = ?1 AND note = ?2)")
+                .map_err(sql)?
+                .query_row(params![self.col, n], |r| r.get(0))
+                .map_err(sql)?;
+            if any {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// [Index::entity_observed]，答「是」的记进 [Index::observed]：一批里同一个实体的修改（换笔记类型一条笔记二十几个
@@ -762,8 +812,8 @@ impl Index<'_, '_> {
             .map_err(sql)
     }
 
-    fn card_observed(&self, card: &Ref) -> Result<bool, String> {
-        if self.entity_observed(CARD, card)? {
+    fn card_observed(&mut self, card: &Ref) -> Result<bool, String> {
+        if self.entity_seen_before(CARD, card.clone())? {
             return Ok(true);
         }
         self.t
