@@ -93,27 +93,31 @@ void main() {
     await db.close();
   });
 
-  /// 库里的写入、比戳与重载全部落定。
-  Future<void> settle() async {
-    for (int i = 0; i < 5; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-      await pumpEventQueue();
-    }
-  }
+  /// 内存库在本 isolate 里同步执行，写入通知与比戳都只隔事件队列：冲刷完还没重载 = 不会
+  /// 重载。只用在「某事没发生」之前；等结果出来用 [until]。
+  Future<void> settle() => pumpEventQueue(times: 100);
+
+  Future<void> until(bool Function() test, String what) =>
+      untilReal(test, what: what, interval: const Duration(milliseconds: 5));
+
+  Future<void> untilLoaded(List<ProviderListenable<Object?>> all) => until(
+    () => all.every(
+      (ProviderListenable<Object?> p) =>
+          (container.read(p)! as AsyncValue<Object?>).hasValue,
+    ),
+    '首次装载完成',
+  );
 
   Future<void> listenAndLoad(List<ProviderListenable<Object?>> all) async {
     for (final ProviderListenable<Object?> p in all) {
       container.listen<Object?>(p, (_, _) {});
     }
-    await settle();
+    await untilLoaded(all);
     counter.statements.clear();
   }
 
   T value<T>(ProviderBase<AsyncValue<T>> provider) =>
       container.read(provider).requireValue;
-
-  Future<void> until(bool Function() test, String what) =>
-      untilReal(test, what: what, interval: const Duration(milliseconds: 5));
 
   test('AppModel 通知（改偏好 / 主题 / 同步状态）不触发任何书架或标签查询', () async {
     await db.insertEpubBook(_book('a'));
@@ -237,7 +241,10 @@ void main() {
         bookLastReadAtProvider,
         (_, _) {},
       );
-      await settle();
+      await untilLoaded(<ProviderListenable<Object?>>[
+        books,
+        bookLastReadAtProvider,
+      ]);
       expect(value(books).single.position, 10);
       counter.statements.clear();
 
