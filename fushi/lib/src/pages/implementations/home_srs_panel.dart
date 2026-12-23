@@ -320,9 +320,9 @@ class _HomeSrsBody extends StatelessWidget {
           builder: (BuildContext context, BoxConstraints c) {
             final bool fits = c.maxHeight >= buttonHeight * 2;
             // 「做完还要多久」排在按钮之后：按钮之外还剩一行说明文字的高度才挂。
-            final double etaHeight = MediaQuery.textScalerOf(
-              context,
-            ).scale((caption.fontSize ?? 12) * (caption.height ?? 1.34));
+            final double etaHeight =
+                MediaQuery.textScalerOf(context).scale(caption.fontSize ?? 12) *
+                (caption.height ?? 1.34);
             final bool etaFits =
                 c.maxHeight >=
                 buttonHeight * (start == null ? 1 : 2) + etaHeight;
@@ -384,47 +384,70 @@ class _HomeSrsBody extends StatelessWidget {
       }
     }
     final SrsTodayReviewSummary? s = today;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Expanded(
-          child: AnimatedSwitcher(
-            duration: swap,
-            switchInCurve: FushiMotion.enter,
-            switchOutCurve: FushiMotion.exit,
-            layoutBuilder: (Widget? current, List<Widget> previous) => Stack(
-              alignment: AlignmentDirectional.centerStart,
-              children: <Widget>[...previous, ?current],
-            ),
-            child: content,
-          ),
-        ),
-        if (wide && !dense)
-          SizedBox(
-            // 固定两行高：骨架与加载完、有没有正确率都同一高度，不跳布局。
-            height: MediaQuery.textScalerOf(
-              context,
-            ).scale((caption.fontSize ?? 12) * (caption.height ?? 1.34) * 2),
-            child: s == null
-                ? const FushiSkeletonShimmer(
-                    key: ValueKey<String>('home-srs-today-skeleton'),
-                    child: Align(
+    // 先按单行字号走 textScaler.scale，再乘行高与行数（避免非线性 TextScaler 对
+    // 乘积整体缩放偏小）；同时按可用高度阶梯门控底部汇总（2 行 → 1 行 → 隐藏），
+    // 保证 1.0x 2×1 格照常显示两行，矮格大字号下主数字与「开始复习」按钮不被挤没。
+    final double oneLineHeight =
+        (MediaQuery.textScalerOf(context).scale(caption.fontSize ?? 12) *
+                (caption.height ?? 1.34))
+            .ceilToDouble();
+    final double twoLineHeight = oneLineHeight * 2;
+    const double minPrimaryHeight = 20;
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints box) {
+        final int summaryLines;
+        if (!wide || dense) {
+          summaryLines = 0;
+        } else if (!box.maxHeight.isFinite ||
+            box.maxHeight >= minPrimaryHeight + twoLineHeight) {
+          summaryLines = 2;
+        } else if (box.maxHeight >= minPrimaryHeight + oneLineHeight) {
+          summaryLines = 1;
+        } else {
+          summaryLines = 0;
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Expanded(
+              child: AnimatedSwitcher(
+                duration: swap,
+                switchInCurve: FushiMotion.enter,
+                switchOutCurve: FushiMotion.exit,
+                layoutBuilder: (Widget? current, List<Widget> previous) =>
+                    Stack(
                       alignment: AlignmentDirectional.centerStart,
-                      child: FushiSkeleton(width: 140, height: 10),
+                      children: <Widget>[...previous, ?current],
                     ),
-                  )
-                : Align(
-                    alignment: AlignmentDirectional.bottomStart,
-                    child: Text(
-                      homeSrsTodayLine(s),
-                      key: const ValueKey<String>('home-srs-panel-today'),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: caption,
-                    ),
-                  ),
-          ),
-      ],
+                child: content,
+              ),
+            ),
+            if (summaryLines > 0)
+              SizedBox(
+                // 固定行高：骨架与加载完、有没有正确率都同一高度，不跳布局。
+                height: summaryLines == 2 ? twoLineHeight : oneLineHeight,
+                child: s == null
+                    ? const FushiSkeletonShimmer(
+                        key: ValueKey<String>('home-srs-today-skeleton'),
+                        child: Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: FushiSkeleton(width: 140, height: 10),
+                        ),
+                      )
+                    : Align(
+                        alignment: AlignmentDirectional.bottomStart,
+                        child: Text(
+                          homeSrsTodayLine(s),
+                          key: const ValueKey<String>('home-srs-panel-today'),
+                          maxLines: summaryLines,
+                          overflow: TextOverflow.ellipsis,
+                          style: caption,
+                        ),
+                      ),
+              ),
+          ],
+        );
+      },
     );
   }
 }

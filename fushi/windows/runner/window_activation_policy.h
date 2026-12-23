@@ -52,4 +52,27 @@ inline bool ShouldVetoOverlayActivation(bool is_lookup_overlay,
          !overlay_is_foreground && !self_activation_allowed;
 }
 
+// Card text input (decision 7kbmnugTRi-window): while the user edits the
+// sentence inside the lookup card, the card IS the foreground window and owns
+// the keyboard. These two rules keep IME and dismissal correct in that state.
+
+// Whether a global click may dismiss the card / be hit-tested by the host.
+// During text input it may not: an IME candidate window is a separate
+// top-level window that never takes activation, so picking a candidate looks
+// exactly like "clicked outside the card" to the low-level mouse hook. A real
+// click elsewhere deactivates the card and is handled by IsTextInputFocusLoss
+// instead.
+inline bool ShouldHandleGlobalCardClick(bool showing, bool context_menu_active,
+                                        bool pinned, bool text_input_active) {
+  return showing && !context_menu_active && !pinned && !text_input_active;
+}
+
+// WM_ACTIVATE on the card: does this mean the user moved on while editing?
+// |text_input_active| is cleared before the card gives the foreground back
+// itself, so a self-initiated hand-back never counts.
+inline bool IsTextInputFocusLoss(WPARAM activation_wparam,
+                                 bool text_input_active) {
+  return text_input_active && LOWORD(activation_wparam) == WA_INACTIVE;
+}
+
 #endif  // RUNNER_WINDOW_ACTIVATION_POLICY_H_

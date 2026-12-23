@@ -32,6 +32,9 @@ function loadKeyListener(bindings) {
   const slice = src.slice(start, end);
   // 真的切到了监听体，而不是切出一段空壳。
   assert.ok(slice.includes('__fushiPopupKeyListener'), '切片里没有键盘监听函数');
+  // 监听体读的「改句子面板开没开」是同一文件顶层的变量，声明在切片之前，一并带上。
+  const panelDecl = src.match(/^let __fushiCrossAppPanelClose = [^\n]*;$/m);
+  assert.ok(panelDecl, '找不到 __fushiCrossAppPanelClose 的顶层声明');
 
   const mineCalls = [];
   const moveCalls = [];
@@ -46,8 +49,12 @@ function loadKeyListener(bindings) {
   const ctx = { window: win, document: { addEventListener() {} } };
   ctx.globalThis = ctx;
   vm.createContext(ctx);
-  vm.runInContext(slice, ctx);
-  return { win, mineCalls, moveCalls, audioCalls };
+  vm.runInContext(`${panelDecl[0]}\n${slice}`, ctx);
+  const setPanelClose = (close) => {
+    ctx.__close = close;
+    vm.runInContext('__fushiCrossAppPanelClose = __close;', ctx);
+  };
+  return { win, mineCalls, moveCalls, audioCalls, setPanelClose };
 }
 
 function ev(over) {
@@ -71,6 +78,18 @@ test('Ctrl+Enter 触发制卡（内置默认，浏览器扩展没有注入通道
   const { win, mineCalls } = loadKeyListener(undefined);
   await win.__fushiPopupKeyListener(ev());
   assert.strictEqual(mineCalls.length, 1, 'Ctrl+Enter 应该点到加号');
+});
+
+test('「改句子 / 调句子音频」面板开着时快捷键不制卡，收起后恢复', async () => {
+  const { win, mineCalls, setPanelClose } = loadKeyListener(undefined);
+  setPanelClose(() => {});
+  const blocked = ev();
+  await win.__fushiPopupKeyListener(blocked);
+  assert.strictEqual(mineCalls.length, 0, '面板开着时制卡只走面板里的按钮');
+  assert.strictEqual(blocked._prevented, false);
+  setPanelClose(null);
+  await win.__fushiPopupKeyListener(ev());
+  assert.strictEqual(mineCalls.length, 1);
 });
 
 test('IME 组字中绝不制卡（日语输入法的 Enter 是确认候选词，抢了就把输入法打坏）', async () => {

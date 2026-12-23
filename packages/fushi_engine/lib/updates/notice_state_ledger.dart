@@ -5,10 +5,13 @@
 /// 对端可能**还没发现**这条（它的下一轮检查才投递），状态要先记着，等条目出现时再用上。
 ///
 /// 每个标识两只只增不减的戳（看过、清掉），合并就是各取较新的——与顺序无关、重放幂等。
-/// 本机做的与对端送来的分两个维度存，因为两者对「以后再投递同一条」的意义不同：
-/// - 对端看过 / 清掉的：本机投递时直接按已读落库 / 不再投递（[verdictFor]）；
-/// - 本机自己清掉的：沿用一直以来的语义——清的是记录不是事实，仍然成立的事（还没装的新版）
-///   下一轮检查照旧投递回来。
+/// 本机做的与对端送来的分两个维度存。投递时的裁决（[NoticeStateLedger.verdictFor]）：
+/// - 清掉的不分在哪台设备上清的，同一条都不再投递；更新的版本 / 新的一集是另一个标识，照常
+///   提醒（拍板 `design-notice-clear-local-repeat`）；
+/// - 看过的只认对端那只：本机看过的那条还在表里，插入本来就幂等。
+///
+/// 只属于本机的通知（`noticeLedgerKeys` 给的本机键）也在这里记「清掉了」，但不进同步清单，
+/// 条数上限与同步的那批分开算。
 ///
 /// 落在 `sync_baselines`（键 × 维度 → 整数）：设备本地、不进备份，与它所描述的
 /// `update_feed_entries` 同去向。
@@ -89,9 +92,9 @@ final class NoticeSeenElsewhere extends NoticeVerdict {
   final int seenAt;
 }
 
-/// 别的设备上已经清掉：不投递。
-final class NoticeClearedElsewhere extends NoticeVerdict {
-  const NoticeClearedElsewhere();
+/// 已经清掉（本机或配对设备上）：不再投递。
+final class NoticeCleared extends NoticeVerdict {
+  const NoticeCleared();
 }
 
 /// 账本。方法都不自己开事务：调用方要把记账与改条目放进同一个事务。
@@ -134,26 +137,52 @@ final class NoticeStateLedger {
       stamp < nowMs - kNoticeStateRetention.inMilliseconds;
 
   /// 本机看过 [rows]。
-  Future<void> recordSeenHere(Iterable<UpdateFeedEntryRow> rows) =>
-      _recordHere(rows, kNoticeSeenHereDimension, (NoticeStamps s) => s.seen);
+  Future<void> recordSeenHere(Iterable<UpdateFeedEntryRow> rows) => _recordHere(
+    <String>{
+      for (final UpdateFeedEntryRow r in rows) ...noticeSyncKeysOfRow(r),
+    },
+    kNoticeSeenHereDimension,
+    (NoticeStamps s) => s.seen,
+  );
 
   /// 本机清掉了 [rows]。
   Future<void> recordClearedHere(Iterable<UpdateFeedEntryRow> rows) =>
-      _recordHere(
-        rows,
-        kNoticeClearedHereDimension,
-        (NoticeStamps s) => s.cleared,
-      );
+      _recordClearedKeys(<String>{
+        for (final UpdateFeedEntryRow r in rows) ...noticeLedgerKeysOfRow(r),
+      });
+
+  /// 一条清掉过的通知又被检查出来（那件事仍然成立）：戳过了保留期一半就续上，不然
+  /// 到期那天它会自己冒回来。
+  Future<void> keepCleared({
+    required UpdateFeedKind kind,
+    required String targetKey,
+    String? detailJson,
+  }) => _recordClearedKeys(<String>{
+    for (final String key in noticeLedgerKeys(
+      kind: kind,
+      targetKey: targetKey,
+      detailJson: detailJson,
+    ))
+      if (this[key].cleared case final int at
+          when at > 0 &&
+              at < _nowMs - kNoticeStateRetention.inMilliseconds ~/ 2)
+        key,
+  });
+
+  Future<void> _recordClearedKeys(Iterable<String> keys) => _recordHere(
+    keys,
+    kNoticeClearedHereDimension,
+    (NoticeStamps s) => s.cleared,
+  );
 
   Future<void> _recordHere(
-    Iterable<UpdateFeedEntryRow> rows,
+    Iterable<String> keys,
     String dimension,
     int Function(NoticeStamps) current,
   ) async {
     final Map<String, int> writes = <String, int>{
-      for (final UpdateFeedEntryRow row in rows)
-        for (final String key in noticeSyncKeysOfRow(row))
-          key: localSyncStampAfter(current(this[key]), nowMs: _nowMs),
+      for (final String key in keys)
+        key: localSyncStampAfter(current(this[key]), nowMs: _nowMs),
     };
     await _put(dimension, writes);
   }
@@ -197,7 +226,8 @@ final class NoticeStateLedger {
     await _trim();
   }
 
-  /// 过期的、超出 [kNoticeStateMaxKeys] 的删掉。
+  /// 过期的、超出 [kNoticeStateMaxKeys] 的删掉。只属于本机的键另算一份上限：混在一起会让
+  /// 各设备留下的同步键不再是同一批。
   Future<void> _trim() async {
     final List<MapEntry<String, NoticeStamps>> ordered =
         _stamps.entries.toList()..sort((
@@ -207,9 +237,12 @@ final class NoticeStateLedger {
           final int byTime = b.value.latest.compareTo(a.value.latest);
           return byTime != 0 ? byTime : a.key.compareTo(b.key);
         });
+    int shared = 0;
+    int local = 0;
     final List<String> dropped = <String>[
-      for (final (int i, MapEntry<String, NoticeStamps> e) in ordered.indexed)
-        if (i >= kNoticeStateMaxKeys ||
+      for (final MapEntry<String, NoticeStamps> e in ordered)
+        if ((isNoticeSyncKey(e.key) ? shared++ : local++) >=
+                kNoticeStateMaxKeys ||
             isExpired(e.value.latest, nowMs: _nowMs))
           e.key,
     ];
@@ -221,24 +254,23 @@ final class NoticeStateLedger {
   }
 
   /// 正要投递的一条通知该怎么落（[kind] / [targetKey] / [detailJson] 同
-  /// [noticeSyncKeys]）。只有**对端**的状态起作用，且本机后来自己又动过的以本机为准。
+  /// [noticeLedgerKeys]）。清掉的不分本机对端；看过的只有**对端**的起作用，且本机后来自己
+  /// 又动过的以本机为准。
   NoticeVerdict verdictFor({
     required UpdateFeedKind kind,
     required String targetKey,
     String? detailJson,
   }) {
     int seenAt = 0;
-    for (final String key in noticeSyncKeys(
+    for (final String key in noticeLedgerKeys(
       kind: kind,
       targetKey: targetKey,
       detailJson: detailJson,
     )) {
       final NoticeStamps s = this[key];
       if (isExpired(s.latest, nowMs: _nowMs)) continue;
-      if (s.clearedPeer > s.clearedHere) return const NoticeClearedElsewhere();
-      if (s.seenPeer > s.seenHere &&
-          s.seenPeer > s.cleared &&
-          s.seenPeer > seenAt) {
+      if (s.cleared > 0) return const NoticeCleared();
+      if (s.seenPeer > s.seenHere && s.seenPeer > seenAt) {
         seenAt = s.seenPeer;
       }
     }

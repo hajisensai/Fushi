@@ -31,7 +31,7 @@ void main() {
       src = readReaderPageSource();
       action = _member(
         src,
-        '  ReaderHeaderAction _readerControlAction(ReaderControlItem item) {',
+        '  ReaderHeaderAction _readerControlAction(',
         '  List<ReaderHeaderAction> _readerControlActionsIn(',
       );
       render = _member(
@@ -185,17 +185,32 @@ void main() {
         '  Widget? _buildAudiobookBarTrailing() {',
         '  /// 小说页的窗口全屏切换',
       );
-      // 底栏槽位按钮仍由布局槽位驱动并进播放条右端；与播放条自带传输键重复的
-      // 那几颗被滤掉（6213bc5a59：同一行不出两份上一句 / 播放 / 下一句）。
-      expect(trailing, contains('_renderableControlsIn(slot)'));
-      expect(
-        trailing,
-        contains('!_isDuplicatedByAudiobookPlayBar(item)'),
-        reason: '与播放条传输键重复的槽位按钮不得再并进来',
+      expect(trailing, contains('_bottomSlotBarButtons('));
+      final String slots = _member(
+        src,
+        '  List<Widget> _bottomSlotBarButtons(',
+        '  Set<AudiobookBarKey> _audiobookKeysInBottomSlots() =>',
       );
+      expect(slots, contains('_renderableControlsIn(slot)'));
+      expect(slots, contains('_readerControlAction(item, inBottomBar: true)'));
+      // 用户单独摆的上一句 / 播放 / 下一句 / 跟随按用户的位置画，播放条不再画自己那颗
+      // （拍板 CfPoi106am-layout；此前反过来把用户摆的滤掉）。
+      expect(bar, contains('omitKeys: _audiobookKeysInBottomSlots(),'));
+      expect(bar, contains('leading: _bottomSlotBarButtons('));
+      expect(bar, contains('center: _bottomSlotBarButtons('));
+      expect(src, isNot(contains('_isDuplicatedByAudiobookPlayBar')));
+      final String floating = _member(
+        src,
+        '  Widget _buildFloatingBottomChrome() {',
+        '  void _openReadingStatistics() {',
+      );
+      expect(floating, contains('omitKeys: _audiobookKeysInBottomSlots(),'));
       expect(
-        trailing,
-        contains('_readerControlButton(_readerControlAction(item))'),
+        floating,
+        contains(
+          '_groupedToolbarItems(_renderableControlsIn(slot), inBottomBar: true)',
+        ),
+        reason: '悬浮工具栏：槽里有什么就画什么，不因播放条在场而滤掉',
       );
       // 状态读数单独走 trailingStatus（不进按钮的横向滚动容器，拿真实宽度）。
       expect(

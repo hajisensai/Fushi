@@ -20,6 +20,7 @@ import 'package:fushi/src/utils/misc/update_transfer.dart';
 import 'package:fushi_engine/platform/desktop/windows_process_query.dart';
 import 'package:fushi_engine/utils/misc/helper_process_registry.dart';
 import 'package:fushi_core/sha256_digest.dart';
+import 'package:fushi_engine/storage/long_path_tree.dart';
 
 /// 本平台的包 = Inno 安装包；轨道判据在 release 模型的 [assetMatchesChannel]。
 bool _windowsAssetMatchesChannel(String name, UpdateChannel channel) =>
@@ -1420,10 +1421,7 @@ Future<List<WindowsProcessInfo>> queryWindowsGalHookModuleHolders(
     );
     if (!root.existsSync()) return const <WindowsProcessInfo>[];
     final List<String> binaries = <String>[
-      for (final FileSystemEntity entity in root.listSync(
-        recursive: true,
-        followLinks: false,
-      ))
+      for (final FileSystemEntity entity in listTreeSync(root.path))
         if (entity is File &&
             (entity.path.toLowerCase().endsWith('.dll') ||
                 entity.path.toLowerCase().endsWith('.exe')))

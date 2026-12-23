@@ -425,10 +425,11 @@ class FushiTypeSpec {
 
   TextStyle _apply(TextStyle base, FontWeight w) {
     final bool cjk = fushiTypeIsCjk(base);
+    final bool tall = cjk || fushiTypeNeedsTallLineHeight(base);
     return base.copyWith(
       fontSize: size,
       fontWeight: fushiPlatformFontWeight(w),
-      height: cjk && height < kFushiCjkMinLineHeight && size <= 22
+      height: tall && height < kFushiCjkMinLineHeight && size <= 22
           ? kFushiCjkMinLineHeight
           : height,
       letterSpacing: cjk ? 0 : (letterSpacing ?? 0),
@@ -436,10 +437,12 @@ class FushiTypeSpec {
   }
 }
 
-/// CJK UI 正文 / 标签 / 标题的最小行高倍数。M3 的 12/16（1.33）等行高按拉丁字
-/// 母设计；汉字与假名是满框字形，M3 对「tall scripts」的指引就是加大行高。
-/// 1.4 是旧 editorial 阶梯在 CJK 下验证过的下限。只作用于 ≤22 的字号，大字号
-/// 标题 / 数字的紧行高保持规范值。
+/// CJK / 高音标语种 UI 正文 / 标签 / 标题的最小行高倍数。M3 的 12/16（1.33）等
+/// 行高按拉丁字母设计；汉字、假名以及带多层上下音标 / 竖向延展字形的文字（泰 /
+/// 越 / 缅 / 老挝 / 高棉 / 印地 / 阿拉伯 / 波斯 / 乌尔都 / 希伯来 / 泰米尔 /
+/// 泰卢固 / 孟加拉），M3 对「tall scripts」的指引就是加大行高。1.4 是旧
+/// editorial 阶梯验证过的下限。只作用于 ≤22 的字号，大字号标题 / 数字的紧行高
+/// 保持规范值。
 const double kFushiCjkMinLineHeight = 1.4;
 
 /// [base] 是否是 CJK UI 文本（`AppModel.textStyle` 对 ja/zh/ko 显示语言注入
@@ -450,6 +453,35 @@ bool fushiTypeIsCjk(TextStyle base) {
     case 'ja':
     case 'zh':
     case 'ko':
+      return true;
+    default:
+      return false;
+  }
+}
+
+/// [base] 是否需要抬高行高下限（[kFushiCjkMinLineHeight]）：含 CJK
+/// （[fushiTypeIsCjk]）以及带多层音标 / 高上下伸部的语种
+/// （[fushiTypeHasStackedMarks]）。
+bool fushiTypeNeedsTallLineHeight(TextStyle base) =>
+    fushiTypeIsCjk(base) || fushiTypeHasStackedMarks(base);
+
+/// [base] 的语种是否在基字上下叠音标 / 元音符（泰、越、阿拉伯、印地……）：这些
+/// 字形会画到 em 框之外，行高低于 1 时相邻两行互相压住、截断成省略号时被行盒裁掉。
+bool fushiTypeHasStackedMarks(TextStyle base) {
+  switch (base.locale?.languageCode) {
+    case 'th':
+    case 'vi':
+    case 'my':
+    case 'lo':
+    case 'km':
+    case 'hi':
+    case 'ar':
+    case 'fa':
+    case 'ur':
+    case 'he':
+    case 'ta':
+    case 'te':
+    case 'bn':
       return true;
     default:
       return false;

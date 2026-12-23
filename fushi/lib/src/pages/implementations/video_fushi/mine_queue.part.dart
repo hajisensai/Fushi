@@ -149,10 +149,6 @@ extension _VideoMineQueuePart on _VideoFushiPageState {
     );
   }
 
-  /// 右上角角标：后台制卡在途时转圈 +「正在制卡 N」，有待制卡时显示「待制卡 N」、
-  /// 点开列表。两者都没有时零尺寸。只有角标本身吃点击（外层 [Align] 不命中空白处），
-  /// 且不抢键盘焦点——播放页的快捷键焦点归属不因它变化。窗口与全屏共用（监听 notifier，
-  /// 与 OSD 同源）。
   /// 「循环当前句」常驻标记（Ix4j5SKUth）：右上角、与制卡队列角标同一锚点，角标在时
   /// 让到它下面一格。点它关闭循环。
   Widget _buildLoopCueBadgeOverlay(VideoPlayerController controller) {
@@ -165,17 +161,23 @@ extension _VideoMineQueuePart on _VideoFushiPageState {
             _stagedMineCount,
           ]),
           builder: (BuildContext context, _) {
-            final bool mineBadgeShown =
-                _minesInFlight.value > 0 || _stagedMineCount.value > 0;
             final ColorScheme cs = _videoChromeColorScheme(context);
             // 跟着顶栏显隐上下（[_followTopChrome]）；制卡队列角标在时让到它下面一格。
             return _followTopChrome(
-              (BuildContext context, double top) => Align(
+              (BuildContext context, double top, double presence) => Align(
                 alignment: Alignment.topRight,
                 child: Padding(
                   padding: EdgeInsets.only(
                     right: 16,
-                    top: top + (mineBadgeShown ? 40 * _videoUiScale : 0),
+                    top:
+                        top +
+                        40 *
+                            _videoUiScale *
+                            VideoMineQueueBadge.occupancy(
+                              chromePresence: presence,
+                              inFlight: _minesInFlight.value,
+                              staged: _stagedMineCount.value,
+                            ),
                   ),
                   child: VideoLoopCueBadge(
                     active: controller.loopCurrentCue,
@@ -194,6 +196,11 @@ extension _VideoMineQueuePart on _VideoFushiPageState {
     );
   }
 
+  /// 右上角角标（[VideoMineQueueBadge]）：后台制卡在途时转圈 +「正在制卡 N」；有排队卡片时
+  /// 是「制作 N 张排队卡片」按钮、点开列表，随控制栏一起隐藏（拍板台 xkMf63Vd5C 选 b，还排着
+  /// 多少张由首页「视频」入口的角标提醒）。两者都没有时零尺寸。只有角标本身吃点击（外层
+  /// [Align] 不命中空白处），且不抢键盘焦点——播放页的快捷键焦点归属不因它变化。窗口与
+  /// 全屏共用（监听 notifier，与 OSD 同源）。
   Widget _buildMineQueueBadgeOverlay() {
     return Positioned.fill(
       child: SafeArea(
@@ -207,58 +214,23 @@ extension _VideoMineQueuePart on _VideoFushiPageState {
             final int staged = _stagedMineCount.value;
             if (inFlight == 0 && staged == 0) return const SizedBox.shrink();
             final ColorScheme cs = _videoChromeColorScheme(context);
-            final Color textColor = _osdTextColor(cs);
-            // 网页档的角标是重放队列：点一下逐句重放落卡。「画质优先」档的帧截不到，重放要换到
-            // 可截图的「制卡优先」——就是这里的提示（拍板 cbKi3PN0G7-r2）。
-            final String label = staged == 0
-                ? t.video_mine_in_progress(count: inFlight)
-                : _driver.stagedMineBadge(staged);
             return _followTopChrome(
-              (BuildContext context, double top) => Align(
+              (BuildContext context, double top, double presence) => Align(
                 alignment: Alignment.topRight,
                 child: Padding(
                   padding: EdgeInsets.only(right: 16, top: top),
-                  child: Material(
-                    key: const ValueKey<String>('video-mine-queue-badge'),
-                    color: _osdSurfaceColor(cs),
-                    shape: const StadiumBorder(),
-                    child: InkWell(
-                      customBorder: const StadiumBorder(),
-                      canRequestFocus: false,
-                      onTap: staged > 0
-                          ? () => unawaited(
-                              // 网页档：切到可捕获的内置档逐句重放落卡。
-                              _driver.openStagedMines(),
-                            )
-                          : null,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 6,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            if (inFlight > 0)
-                              SizedBox.square(
-                                dimension: 14,
-                                child: FushiCircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: textColor,
-                                ),
-                              )
-                            else
-                              FushiIcon(
-                                Icons.playlist_add_check,
-                                size: 16,
-                                color: textColor,
-                              ),
-                            const SizedBox(width: 6),
-                            Text(label, style: TextStyle(color: textColor)),
-                          ],
-                        ),
-                      ),
-                    ),
+                  child: VideoMineQueueBadge(
+                    chromePresence: presence,
+                    inFlight: inFlight,
+                    staged: staged,
+                    inProgressLabel: t.video_mine_in_progress(count: inFlight),
+                    // 网页档的角标是重放队列：点一下逐句重放落卡。「画质优先」档的帧截不到，
+                    // 重放要换到可截图的「制卡优先」——就是这里的提示（拍板 cbKi3PN0G7-r2）。
+                    stagedLabel: _driver.stagedMineBadge(staged),
+                    // 网页档：切到可捕获的内置档逐句重放落卡。
+                    onOpen: () => unawaited(_driver.openStagedMines()),
+                    surfaceColor: _osdSurfaceColor(cs),
+                    textColor: _osdTextColor(cs),
                   ),
                 ),
               ),

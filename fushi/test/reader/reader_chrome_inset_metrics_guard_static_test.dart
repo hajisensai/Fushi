@@ -8,7 +8,7 @@ void main() {
       engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
     );
     final int start = source.indexOf(
-      '  setChromeInsets: function(topPx, bottomPx) {',
+      '  setChromeInsets: function(topPx, bottomPx, leftPx, rightPx) {',
     );
     final int end = source.indexOf('\n  },\n', start);
     expect(start, greaterThanOrEqualTo(0));
@@ -45,7 +45,8 @@ void main() {
         dart: const <String>['lib/src/reader/reader_pagination_scripts.dart'],
         engine: const <String>['core', 'mode_paginated', 'mode_continuous'],
       );
-      const String marker = '  setChromeInsets: function(topPx, bottomPx) {';
+      const String marker =
+          '  setChromeInsets: function(topPx, bottomPx, leftPx, rightPx) {';
       final List<int> starts = <int>[];
       int from = 0;
       while (true) {

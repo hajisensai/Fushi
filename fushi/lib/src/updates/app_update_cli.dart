@@ -16,6 +16,7 @@ import 'dart:io';
 
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/settings/settings_cli_tasks.dart';
+import 'package:fushi/src/startup/user_exit_gate.dart';
 import 'package:fushi/src/updates/app_update_check.dart';
 import 'package:fushi/src/utils/misc/build_version.dart';
 import 'package:fushi/src/utils/misc/platform_updater.dart';
@@ -291,6 +292,7 @@ SettingsCliTask installAppUpdateForCli(
   if (HeadlessUpdateFlow.isActive(done.version)) {
     throw StateError('${done.version} 的更新流程已在进行（app 里的对话框或下载）');
   }
+  UserExitGate.refuseUnattended();
   final bool restarts = backend.updater.restartsAfterInstall;
   return tasks.start(
     kind: kAppUpdateInstallTaskKind,

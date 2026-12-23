@@ -3,9 +3,10 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:crop_image/crop_image.dart';
+import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
+import 'package:path/path.dart' as p;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
-import 'package:intl/intl.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -15,8 +16,6 @@ import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
-import 'package:fushi/src/storage/app_storage_areas.dart';
-import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// The content of the dialog when using the crop image enhancement.
@@ -182,16 +181,6 @@ class _CropImageDialogPageState extends State<CropImageDialogPage>
 
   void executeCrop() async {
     final navigator = Navigator.of(context);
-    Directory appDirDoc = await AppPaths.platformSupportRootDirectory();
-    String cropImagePath = AppStorageArea.creatorCrop.pathUnder(appDirDoc.path);
-    Directory cropImageDir = Directory(cropImagePath);
-    if (cropImageDir.existsSync()) {
-      cropImageDir.deleteSync(recursive: true);
-    }
-    cropImageDir.createSync(recursive: true);
-
-    String timestamp = DateFormat('yyyyMMddTkkmmss').format(DateTime.now());
-    Directory imageDir = Directory('$cropImagePath/$timestamp');
     ui.Image croppedImage = await _controller.croppedBitmap(
       maxSize: widget.maxDimension?.toDouble(),
     );
@@ -200,10 +189,7 @@ class _CropImageDialogPageState extends State<CropImageDialogPage>
     );
     Uint8List bytes = data!.buffer.asUint8List();
 
-    String imagePath = '${imageDir.path}/cropped';
-    File imageFile = File(imagePath);
-    imageFile.createSync(recursive: true);
-    imageFile.writeAsBytesSync(bytes);
+    final File imageFile = _newCropFile()..writeAsBytesSync(bytes);
 
     widget.onCrop(imageFile);
     navigator.pop();
@@ -224,7 +210,31 @@ ImageProvider<Object> cropSourceImageProvider(File file, {int? maxDimension}) {
   );
 }
 
+int _cropSerial = 0;
+
+/// 这次裁剪自己的在途文件（进程会话临时目录里，名字不重复）。
+///
+/// 每次一份、互不覆盖：上一次裁好的可能还被制卡编辑器拿着（到导出才读），别处再裁一张不能
+/// 把它删掉。
+File _newCropFile() => File(
+  p.join(
+    scratchSessionDirectory().path,
+    'fushi_crop_${DateTime.now().microsecondsSinceEpoch}_${_cropSerial++}',
+  ),
+);
+
+/// 裁好的文件用完了：删掉。删不掉的不算失败，进程退出后随会话临时目录回收。
+Future<void> discardCroppedImage(File cropped) async {
+  try {
+    await cropped.delete();
+  } on FileSystemException catch (e) {
+    ErrorLogService.instance.logDiagnostic('CropImageDialogPage.discard', '$e');
+  }
+}
+
 /// 弹出裁剪对话框，返回裁好的文件；用户取消返回 null。
+///
+/// 返回的文件归调用方：每次都是新的一份，用完由调用方 [discardCroppedImage]。
 ///
 /// [CropImageDialogPage] 本身是回调式的（`onCrop` + 自己 pop），三个调用点各写一遍
 /// 「用局部变量接住回调结果」很容易漏掉取消分支。这里收敛成一个 Future 接口。

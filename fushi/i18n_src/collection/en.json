@@ -23,6 +23,7 @@
   "collection_clear_confirm": "Permanently delete the selected collections? This can't be undone.",
   "collection_clear_scope": "Clear scope",
   "collection_collapse": "Collapse",
+  "collection_content_language_description": "Default language for the whole work. Items without their own language inherit it; items you set individually keep theirs. Automatic clears the default.",
   "collection_continue_progress": "Continue · EP $n",
   "collection_cover_failed": "Couldn't set the cover",
   "collection_cover_reset": "Reset to default cover",

@@ -7,7 +7,8 @@
 /// * 系列字幕语言：视频所在合集的 `MediaCollections.subtitleLanguage`（「为整个合集配
 ///   字幕」面板里设的，列注释写明「非 NULL 时覆盖合集内每一集的字幕语言选择」）；
 ///   打开时所在的合集（`preferredCollectionId`）优先，其余按主合集（id 小）在前。
-/// * 本视频语言：`VideoBooks.language`（用户手动指定）。
+/// * 本视频语言：`VideoBooks.language`（用户手动指定），没有则继承所在作品的默认内容
+///   语言（[WorkContentLanguages]）。
 /// * 刮削原语言：本视频自己的作品行，没有再找所在合集的作品行。
 ///
 /// 证据一次批量读成 [VideoSubtitleLanguageEvidence]：`media_collection_items` 没有
@@ -26,7 +27,11 @@ final class VideoSubtitleLanguageEvidence {
     this._seriesLanguages,
     this._bookOriginalLanguages,
     this._collectionOriginalLanguages,
+    this._workLanguages,
   );
+
+  /// 作品默认内容语言（`MediaCollections.contentLanguage`）。
+  final WorkContentLanguages _workLanguages;
 
   /// bookUid → 它所在、且设了系列字幕语言的合集（按合集 id 升序）。
   final Map<String, List<({int collectionId, String language})>>
@@ -81,6 +86,11 @@ final class VideoSubtitleLanguageEvidence {
           variables: args,
         )
         .get();
+    final WorkContentLanguages workLanguages = await WorkContentLanguages.load(
+      db,
+      MediaKind.video,
+      entryKey: bookUid,
+    );
     final Map<String, List<({int collectionId, String language})>> byBook =
         <String, List<({int collectionId, String language})>>{};
     for (final QueryRow r in series) {
@@ -102,10 +112,15 @@ final class VideoSubtitleLanguageEvidence {
             language: r.read<String>('original_language'),
           ));
     }
-    return VideoSubtitleLanguageEvidence._(byBook, <String, String>{
-      for (final QueryRow r in bookWorks)
-        r.read<String>('book_uid'): r.read<String>('original_language'),
-    }, collectionOriginal);
+    return VideoSubtitleLanguageEvidence._(
+      byBook,
+      <String, String>{
+        for (final QueryRow r in bookWorks)
+          r.read<String>('book_uid'): r.read<String>('original_language'),
+      },
+      collectionOriginal,
+      workLanguages,
+    );
   }
 
   /// [row] 的字幕目标语言；链上全空返回 null（不猜）。
@@ -131,7 +146,11 @@ final class VideoSubtitleLanguageEvidence {
     return resolveSubtitleLanguageTarget(
       explicitSubtitlePreference:
           pick(_seriesLanguages[row.bookUid]) ?? explicitSubtitlePreference,
-      videoContentLanguage: row.language,
+      videoContentLanguage: _workLanguages.declaredFor(
+        row.bookUid,
+        own: row.language,
+        preferredCollectionId: preferredCollectionId,
+      ),
       contentMetadataLanguage:
           _bookOriginalLanguages[row.bookUid] ??
           pick(_collectionOriginalLanguages[row.bookUid]),

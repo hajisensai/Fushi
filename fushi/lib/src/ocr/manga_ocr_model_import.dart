@@ -28,6 +28,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
 import 'package:fushi_engine/ocr/manga_ocr_model_manifest.dart';
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
+import 'package:fushi_engine/storage/long_path_tree.dart';
 
 /// 一个来源被拒绝的原因。
 enum MangaOcrModelImportRejectReason {
@@ -219,9 +220,7 @@ class MangaOcrModelImporter {
           visitFile(File(path));
         case FileSystemEntityType.directory:
           try {
-            await for (final FileSystemEntity entity in Directory(
-              path,
-            ).list(recursive: true, followLinks: false)) {
+            await for (final FileSystemEntity entity in listTree(path)) {
               if (entity is! File) continue;
               final String name = p.basename(entity.path);
               final bool isZip = p.extension(name).toLowerCase() == '.zip';

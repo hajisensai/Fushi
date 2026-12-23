@@ -728,7 +728,7 @@ class FushiAppleLargeTitle extends StatelessWidget {
           Expanded(
             child: Text(
               title,
-              maxLines: 1,
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: _glassLargeTitleStyle(context),
             ),
@@ -2669,8 +2669,20 @@ class _FushiM3eSegmentedTabs extends StatelessWidget {
     final ThemeData theme = Theme.of(context);
     final ColorScheme cs = theme.colorScheme;
     final bool eink = theme.extension<FushiEinkTheme>()?.einkMode ?? false;
-    return SizedBox(
-      height: bar.preferredSize.height,
+    final TextStyle tabStyle =
+        bar.labelStyle ?? theme.textTheme.titleSmall ?? const TextStyle();
+    final TextScaler effectiveScaler =
+        bar.textScaler ?? MediaQuery.textScalerOf(context);
+    final double scaledLine =
+        effectiveScaler.scale(tabStyle.fontSize ?? 14.0) *
+        (tabStyle.height ?? 1.4);
+    final double minHeight = math.max(
+      bar.preferredSize.height,
+      // 装在 AppBar 里时栏高固定是 preferredSize：只要一行字放得下就不往上长。
+      scaledLine + 8.0,
+    );
+    return ConstrainedBox(
+      constraints: BoxConstraints(minHeight: minHeight),
       child: Padding(
         padding: EdgeInsets.symmetric(
           horizontal: bar.trackInset ?? kFushiM3eTabTrackInset - 4,
@@ -2815,7 +2827,21 @@ class _FushiGlassTabBarState extends State<_FushiGlassTabBar>
       ];
     }
     const double outerVertical = 0;
-    final double height = _bar.preferredSize.height;
+    final TextStyle sampleStyle =
+        _bar.labelStyle ?? theme.textTheme.titleSmall ?? const TextStyle();
+    final double sampleFontSize = (sampleStyle.fontSize ?? 14.0).clamp(
+      12.0,
+      15.0,
+    );
+    final TextScaler effectiveScaler =
+        _bar.textScaler ?? MediaQuery.textScalerOf(context);
+    final double scaledLine =
+        effectiveScaler.scale(sampleFontSize) * (sampleStyle.height ?? 1.4);
+    final double height = math.max(
+      _bar.preferredSize.height,
+      // 装在 AppBar 里时栏高固定是 preferredSize：只要一行字放得下就不往上长。
+      scaledLine + 4.0,
+    );
     final int selected = _shown.clamp(0, tabs.length - 1);
     // 选中下划线：调用方的 indicatorColor 优先，否则强调色（默认单色主题即
     // 黑 / 白）。圆角短条，宽度跟随文字。
@@ -2968,8 +2994,8 @@ class _FushiGlassTabBarState extends State<_FushiGlassTabBar>
         ? Alignment.center
         : AlignmentDirectional.centerStart;
     return FocusTraversalGroup(
-      child: SizedBox(
-        height: height,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: height),
         child: Padding(
           padding: (_bar.padding ?? const EdgeInsets.symmetric(horizontal: 8))
               .resolve(Directionality.of(context))
@@ -3036,8 +3062,8 @@ class _FushiAppleTabState extends State<_FushiAppleTab> {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: widget.onTap,
-          child: SizedBox(
-            height: widget.height,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: widget.height),
             child: Padding(
               padding: widget.padding,
               child: Stack(
@@ -3066,6 +3092,7 @@ class _FushiAppleTabState extends State<_FushiAppleTab> {
                     ),
                     child: Center(
                       widthFactor: 1,
+                      heightFactor: 1,
                       child: KeyedSubtree(
                         key: widget.contentKey,
                         child: widget.child,

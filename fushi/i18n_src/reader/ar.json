@@ -241,6 +241,7 @@
   "reader_stats_last_7_days": "آخر 7 أيام",
   "reader_stats_lookups": "عمليات البحث $n",
   "reader_stats_pages_per_hour": "$n صفحة/س",
+  "reader_stats_paused_hint": "إحصاءات القراءة متوقفة مؤقتًا. اضغط للاستئناف",
   "reader_stats_position": "موضع القراءة",
   "reader_stats_position_book": "الكتاب",
   "reader_stats_position_chapter": "الفصل",

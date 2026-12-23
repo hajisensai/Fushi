@@ -1102,7 +1102,7 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
       webVideoPreferredSubtitleLanguage(
         subtitleWorkbenchLanguage:
             _state.appModel.prefsRepo.jimakuDefaultLanguage,
-        bookLanguage: _state._bookRow?.language,
+        bookLanguage: _state._declaredContentLanguage,
         defaultContentLanguage: _state.appModel.defaultContentLanguage,
       );
 
@@ -1250,7 +1250,7 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
     _webAudioAutoVideoKey = state.videoKey;
     final WebVideoSiteTrack? preferred = pickWebVideoSiteTrackForLanguage(
       state.siteAudioTracks,
-      _state._bookRow?.language ?? _state.appModel.defaultContentLanguage,
+      _state._declaredContentLanguage ?? _state.appModel.defaultContentLanguage,
     );
     final VideoPlayerController? controller = _state._controller;
     if (preferred == null || preferred.id == current || controller == null) {
@@ -1756,7 +1756,7 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
       episode: id,
       pageUrl: _webSubtitlePageUrl(session),
       audio: audio,
-      contentLanguage: _state._bookRow?.language,
+      contentLanguage: _state._declaredContentLanguage,
     );
   }
 

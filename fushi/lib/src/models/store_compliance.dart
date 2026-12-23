@@ -23,6 +23,11 @@
 /// 到点强制关，只把本机自己的错误日志 / 诊断（出本机前脱敏）给用户自己已配对的设备看；不下载、
 /// 不执行任何代码，也没有写本机状态的远程端点——不属于上面任何一类审核指南不允许的形态，
 /// iOS 照常装配（`fushi/lib/src/sync/remote_debug_service.dart`）。
+///
+/// **图片搜索也不在这条边界里**（反馈 GmRP58c-0v，`fushi/lib/src/visual_search/`）：不下载媒体、
+/// 不执行第三方代码，只把用户自己裁好的一张图交给通用搜索引擎，结果在系统浏览器里打开。审核指南
+/// 5.1.2(i) 要求把数据发给第三方前写明接收方并取得明确同意，由每次必过的预览确认框
+/// （`VisualSearchDialog`）满足；那个框因此不能加「不再提示」。
 library;
 
 import 'package:fushi/src/platform/host_platform.dart';

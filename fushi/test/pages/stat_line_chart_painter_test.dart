@@ -12,6 +12,7 @@ StatLineChartPainter _painter({
   Color labelColor = const Color(0xFF000000),
   int labelEvery = 5,
 }) => StatLineChartPainter(
+  textScaler: TextScaler.noScaling,
   series:
       series ??
       <StatLineSeries>[
@@ -114,6 +115,7 @@ void main() {
 
     test('empty series', () {
       final StatLineChartPainter p = StatLineChartPainter(
+        textScaler: TextScaler.noScaling,
         series: const <StatLineSeries>[],
         xLabels: const <String>[],
         anomalies: const <bool>[],

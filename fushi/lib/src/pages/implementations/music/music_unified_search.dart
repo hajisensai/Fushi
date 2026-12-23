@@ -53,7 +53,6 @@ import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/media/music/plugin/music_plugins.dart';
 import 'package:fushi/src/media/music/server/music_server_play_item.dart';
 import 'package:fushi/src/media/music/server/music_server_shared.dart';
-import 'package:fushi/src/media/music/server/music_servers.dart';
 import 'package:fushi/src/media/music/server/interconnect_music_client.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/music/music_apple_music_pages.dart'
@@ -65,6 +64,10 @@ import 'package:fushi/src/pages/implementations/music/music_preview_badge.dart';
 import 'package:fushi/src/pages/implementations/music/music_plugin_pages.dart';
 import 'package:fushi/src/pages/implementations/music/music_plugin_settings.dart';
 import 'package:fushi/src/pages/implementations/music/music_server_pages.dart';
+import 'package:fushi/src/media/music/server/music_device_library.dart';
+import 'package:fushi/src/pages/implementations/music/music_device_badge.dart';
+import 'package:fushi/src/pages/implementations/music/music_now_playing_bar.dart'
+    show openMusicPlayerIfPreferred;
 import 'package:fushi/src/pages/implementations/music/music_track_list.dart';
 import 'package:fushi/src/reader/reader_panel_chrome_kit.dart'
     show ReaderQuoteCard;
@@ -106,6 +109,14 @@ const int kMusicSearchOverviewPageSize = 10;
 /// 再对每台服务器（含 Apple Music catalog API）重发。失败的请求不留（重试会重新发）。
 /// 由搜索页持有，随搜索页一起丢弃；只留最近 [_capacity] 个（服务器, 搜索词）的结果。
 class MusicServerSearchCache {
+  MusicServerSearchCache({bool Function(String serverId)? playlistsOnly})
+    : _playlistsOnly = playlistsOnly ?? _never;
+
+  static bool _never(String _) => false;
+
+  /// 只要这台服务器搜到的歌单（它的曲目 / 专辑 / 艺人已经并进曲库、由曲库结果列出）。
+  final bool Function(String serverId) _playlistsOnly;
+
   static const int _capacity = 32;
 
   final Map<String, Future<MusicServerSearchResult>> _entries =
@@ -122,9 +133,16 @@ class MusicServerSearchCache {
       _entries[key] = hit; // 重新插入 = 挪到最近
       return hit;
     }
-    final Future<MusicServerSearchResult> f = server is InterconnectMusicBrowser
+    final Future<MusicServerSearchResult> raw =
+        server is InterconnectMusicBrowser
         ? server.publicSearch(query, limit: kMusicSearchPageSize)
         : server.search(query, limit: kMusicSearchPageSize);
+    final Future<MusicServerSearchResult> f = _playlistsOnly(server.serverId)
+        ? raw.then(
+            (MusicServerSearchResult r) =>
+                MusicServerSearchResult(playlists: r.playlists),
+          )
+        : raw;
     _entries[key] = f;
     if (_entries.length > _capacity) _entries.remove(_entries.keys.first);
     f.then<void>(
@@ -144,17 +162,24 @@ const int kMusicSearchOverviewSongCount = 5;
 class MusicSearchLocalItems {
   const MusicSearchLocalItems({
     this.tracks = const <MusicTrackRow>[],
+    this.deviceTracks = const <MusicRemoteEntry>[],
     this.albums = const <MusicAlbumRow>[],
     this.serverAlbums = const <MusicServerAlbumRef>[],
     this.artists = const <MusicArtistRow>[],
     this.playlists = const <MusicPlaylistRow>[],
     this.albumByUid = const <String, MusicAlbumRow>{},
+    this.artistDevices = const <String, MusicArtistDevices>{},
   });
 
   static const MusicSearchLocalItems none = MusicSearchLocalItems();
 
   final List<MusicTrackRow> tracks;
+
+  /// 并进曲库的已配对设备上的曲目，排在本机曲目之后。
+  final List<MusicRemoteEntry> deviceTracks;
   final List<MusicAlbumRow> albums;
+
+  /// 已配对设备与混排服务器的专辑。
   final List<MusicServerAlbumRef> serverAlbums;
   final List<MusicArtistRow> artists;
   final List<MusicPlaylistRow> playlists;
@@ -162,9 +187,12 @@ class MusicSearchLocalItems {
   /// 曲目 → 所属专辑（播放项要带专辑名 / 封面）。
   final Map<String, MusicAlbumRow> albumByUid;
 
-  /// [type] 对应的本地条目（专辑含混排服务器专辑，排在本地专辑之后）。
+  /// 艺人 uid → TA 在哪些已配对设备上（艺人卡的设备图标与头像）。
+  final Map<String, MusicArtistDevices> artistDevices;
+
+  /// [type] 对应的本地条目（歌曲含设备曲目，专辑含混排服务器专辑，排在本地专辑之后）。
   List<Object> of(MusicPluginSearchType type) => switch (type) {
-    MusicPluginSearchType.song => tracks,
+    MusicPluginSearchType.song => <Object>[...tracks, ...deviceTracks],
     MusicPluginSearchType.album => <Object>[...albums, ...serverAlbums],
     MusicPluginSearchType.artist => artists,
     MusicPluginSearchType.playlist => playlists,
@@ -266,8 +294,8 @@ class MusicSearchSourceChips extends StatelessWidget {
 // 共用件：曲目行、封面卡、艺人卡、播放与跳转。
 // ---------------------------------------------------------------------------
 
-/// 一首搜索结果：[plugin] 为空时 [track] 是本地曲目（[MusicTrackRow]）或服务器曲目
-/// （[_ServerHit] 包 [MusicServerTrack]），否则 [MusicPluginTrack]。
+/// 一首搜索结果：[plugin] 为空时 [track] 是本地曲目（[MusicTrackRow]）、已配对设备的曲目
+/// （[MusicRemoteEntry]）或服务器曲目（[_ServerHit] 包 [MusicServerTrack]），否则 [MusicPluginTrack]。
 typedef _Song = ({MusicPluginManifest? plugin, Object track});
 
 /// 一条服务器搜索结果：[item] 是 [MusicServerTrack] / [MusicServerAlbum] /
@@ -294,9 +322,10 @@ List<_ServerHit> _serverHitsOf(
     _ServerHit(browser, o),
 ];
 
-/// 一首歌的来源名：服务器名 / 插件名 / 「本地」。
+/// 一首歌的来源名：服务器名 / 设备名 / 插件名 / 「本地」。
 String _songSourceLabel(_Song song) => switch (song.track) {
   _ServerHit h => h.browser.displayName,
+  MusicRemoteEntry e => musicRemoteSourceLabel(e),
   _ => song.plugin?.name ?? t.music_search_source_local,
 };
 
@@ -307,6 +336,13 @@ void _playSongs(
   Map<String, MusicAlbumRow> albums,
   int start,
 ) {
+  if (songs[start].track case MusicRemoteEntry(
+    :final MusicDeviceSource device,
+    deviceOffline: true,
+  )) {
+    musicDeviceOfflineTapped(device);
+    return;
+  }
   final AppModel app = ref.read(appProvider);
   // 服务器曲目按设置的码率上限请转码。
   final int? serverBitrate = musicServerBitrateLimit(
@@ -328,6 +364,8 @@ void _playSongs(
         album: r.albumUid == null ? null : albums[r.albumUid!],
         trackPathOf: trackPathOf,
       ),
+      // 离线设备上的回 null，不进队列。
+      MusicRemoteEntry e => e.playItem(albums),
       MusicPluginTrack p when p.playable && s.plugin != null =>
         musicPluginPlayItem(s.plugin!.id, p),
       _ServerHit(
@@ -350,6 +388,7 @@ void _playSongs(
       context: MusicQueueContext.mixed,
     ),
   );
+  openMusicPlayerIfPreferred(ref.context);
 }
 
 Future<void> _pushPage(BuildContext context, Widget page) => Navigator.of(
@@ -427,6 +466,9 @@ class _SongTile extends ConsumerWidget {
     // 加入歌单 / 从音乐库移除也只有这一个入口（与本地曲目列表一致）。
     // 只能放试听片段的来源（未接整曲的 Apple Music）：行尾挂「试听」角标。
     bool preview = false;
+    // 已配对设备上的曲目：行尾挂设备图标；离线时减淡，点了提示。
+    MusicDeviceSource? device;
+    bool dimmed = false;
     switch (track) {
       case MusicTrackRow r:
         id = 'local-${r.trackUid}';
@@ -440,6 +482,23 @@ class _SongTile extends ConsumerWidget {
         leading = const FushiListLeadingIcon(FushiIcons.music);
         onLongPress = () => openMusicTrackDetail(context, r.trackUid);
         menu = musicLocalTrackMenu(context, r, onPlay: onTap);
+      case MusicRemoteEntry e:
+        id = 'device-${e.track.sourceKey}-${e.trackUid}';
+        title = e.title;
+        subtitle = <String>[
+          e.artist ?? t.music_artist_unknown,
+          ?e.track.album,
+        ].join(' · ');
+        durationMs = e.durationMs;
+        playable = e.available || e.deviceOffline;
+        dimmed = e.deviceOffline;
+        device = e.device;
+        leading = musicMaterialCover(
+          MusicCover(coverPath: e.coverUrl, size: 48),
+          size: 48,
+          compact: true,
+        );
+        menu = musicRemoteEntryMenu(context, e, onPlay: onTap);
       case MusicPluginTrack p:
         id = '${song.plugin?.id}-${p.id}';
         title = p.title;
@@ -494,8 +553,8 @@ class _SongTile extends ConsumerWidget {
         return const SizedBox.shrink();
     }
     final String? source = sourceLabel;
-    return Opacity(
-      opacity: playable ? 1 : 0.5,
+    return MusicDeviceDim(
+      online: playable && !dimmed,
       child: musicWithContextMenu(
         menu,
         FushiPressScale(
@@ -519,6 +578,8 @@ class _SongTile extends ConsumerWidget {
                 mainAxisSize: MainAxisSize.min,
                 spacing: FushiDesignTokens.of(context).spacing.gap,
                 children: <Widget>[
+                  if (device case final MusicDeviceSource d)
+                    MusicDeviceBadge(devices: <MusicDeviceSource>[d]),
                   if (source != null) _SourceTag(label: source),
                   if (preview) const MusicPreviewBadge(),
                   Text(
@@ -608,7 +669,11 @@ class _ArtistCard extends StatelessWidget {
     required this.name,
     required this.onTap,
     this.coverUrl,
+    this.devices = const <MusicDeviceSource>[],
   });
+
+  /// TA 在哪些已配对设备上（名字下面一枚设备图标）；空 = 不画。
+  final List<MusicDeviceSource> devices;
 
   final String name;
   final String? coverUrl;
@@ -648,10 +713,13 @@ class _ArtistCard extends StatelessWidget {
             Text(
               name,
               textAlign: TextAlign.center,
-              maxLines: 2,
+              // 有设备图标时少一行名字：卡片高度由网格 / 横滑列定死。
+              maxLines: devices.isEmpty ? 2 : 1,
               overflow: TextOverflow.ellipsis,
               style: context.fushiType.bodySmall,
             ),
+            if (devices.isNotEmpty)
+              Center(child: MusicDeviceBadge(devices: devices)),
           ],
         ),
       ),
@@ -665,8 +733,10 @@ Widget _entityCard(
   WidgetRef ref,
   MusicPluginManifest? plugin,
   Object item,
-  MusicSearchLocalActions local,
-) {
+  MusicSearchLocalActions local, {
+  Map<String, MusicArtistDevices> artistDevices =
+      const <String, MusicArtistDevices>{},
+}) {
   switch (item) {
     case MusicAlbumRow a:
       return KeyedSubtree(
@@ -680,11 +750,15 @@ Widget _entityCard(
         ),
         browser: s.browser,
         album: s.album,
+        device: s.device,
       );
     case MusicArtistRow a:
+      final MusicArtistDevices? remote = artistDevices[a.artistUid];
       return _ArtistCard(
         key: ValueKey<String>('music-search-local-artist-${a.artistUid}'),
         name: a.name,
+        coverUrl: remote?.coverUrl,
+        devices: remote?.devices ?? const <MusicDeviceSource>[],
         onTap: () => local.openArtist(a),
       );
     case MusicPlaylistRow p:
@@ -1090,7 +1164,8 @@ class _MusicSearchResultsViewState extends ConsumerState<MusicSearchResultsView>
 
   /// 当前已加载的全部歌曲（本地在前，按显示顺序）。
   List<_Song> _songs() => <_Song>[
-    for (final MusicTrackRow r in widget.local.tracks) (plugin: null, track: r),
+    for (final Object r in widget.local.of(MusicPluginSearchType.song))
+      (plugin: null, track: r),
     for (final MusicPluginManifest m in widget.sources)
       for (final Object o in _feedOf(m.id).items)
         if (o is MusicPluginTrack) (plugin: m, track: o),
@@ -1226,6 +1301,7 @@ class _MusicSearchResultsViewState extends ConsumerState<MusicSearchResultsView>
                           plugin,
                           items[c],
                           widget.localActions,
+                          artistDevices: widget.local.artistDevices,
                         )
                       : const SizedBox.shrink(),
                 ),
@@ -1410,6 +1486,8 @@ String _bestTitleOf(Object item) => switch (item) {
   MusicArtistRow a => a.name,
   MusicAlbumRow a => a.title,
   MusicTrackRow r => r.title,
+  MusicRemoteEntry e => e.title,
+  MusicServerAlbumRef a => a.album.title,
   MusicPluginArtist a => a.name,
   MusicPluginAlbum a => a.title,
   MusicPluginTrack p => p.title,
@@ -1781,7 +1859,7 @@ class _MusicSearchOverviewState extends ConsumerState<MusicSearchOverview>
     ],
     localArtists: widget.local.artists,
     albums: <_Best>[
-      for (final MusicAlbumRow a in widget.local.albums)
+      for (final Object a in widget.local.of(MusicPluginSearchType.album))
         (plugin: null, item: a),
       for (final (MusicPluginManifest m, Object o) in _online(
         MusicPluginSearchType.album,
@@ -1856,6 +1934,7 @@ class _MusicSearchOverviewState extends ConsumerState<MusicSearchOverview>
                   items[i].plugin,
                   items[i].item,
                   widget.localActions,
+                  artistDevices: widget.local.artistDevices,
                 ),
               ),
             ),
@@ -1869,9 +1948,15 @@ class _MusicSearchOverviewState extends ConsumerState<MusicSearchOverview>
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final Object item = best.item;
     final MusicPluginManifest? plugin = best.plugin;
-    final String source = item is _ServerHit
-        ? item.browser.displayName
-        : plugin?.name ?? t.music_search_source_local;
+    final String source = switch (item) {
+      _ServerHit h => h.browser.displayName,
+      MusicRemoteEntry e => musicRemoteSourceLabel(e),
+      MusicServerAlbumRef a => switch (a.device) {
+        final MusicDeviceSource d => musicDeviceLabel(d),
+        null => a.browser.displayName,
+      },
+      _ => plugin?.name ?? t.music_search_source_local,
+    };
     const double size = 112;
     final bool round =
         item is MusicArtistRow ||
@@ -1896,6 +1981,9 @@ class _MusicSearchOverviewState extends ConsumerState<MusicSearchOverview>
       MusicPluginPlaylist p => p.coverUrl,
       MusicPluginAlbum a => a.coverUrl,
       MusicPluginTrack p => p.coverUrl,
+      MusicRemoteEntry e => e.coverUrl,
+      MusicServerAlbumRef a => a.browser.coverUri(a.album.coverRef)?.toString(),
+      MusicArtistRow a => widget.local.artistDevices[a.artistUid]?.coverUrl,
       MusicAlbumRow a => rootRegistry.tryResolveNullable(a.coverPath),
       MusicTrackRow r =>
         r.albumUid == null
@@ -1910,6 +1998,7 @@ class _MusicSearchOverviewState extends ConsumerState<MusicSearchOverview>
       MusicPluginArtist() ||
       _ServerHit(item: MusicServerArtist()) => t.music_section_artists,
       MusicAlbumRow() ||
+      MusicServerAlbumRef() ||
       MusicPluginAlbum() ||
       _ServerHit(item: MusicServerAlbum()) => t.music_section_albums,
       MusicPluginPlaylist() ||
@@ -1933,6 +2022,8 @@ class _MusicSearchOverviewState extends ConsumerState<MusicSearchOverview>
       MusicPluginAlbum a => a.artistText,
       MusicTrackRow r => r.artistCredit ?? '',
       MusicPluginTrack p => p.artistText,
+      MusicRemoteEntry e => e.artist ?? '',
+      MusicServerAlbumRef a => a.album.artist ?? '',
       _ServerHit(item: MusicServerTrack s) => s.artist ?? '',
       _ServerHit(item: MusicServerAlbum a) => a.artist ?? '',
       _ServerHit(item: MusicServerPlaylist p) => <String>[
@@ -1950,7 +2041,10 @@ class _MusicSearchOverviewState extends ConsumerState<MusicSearchOverview>
           widget.localActions.openArtist(a);
         case MusicAlbumRow a:
           widget.localActions.openAlbum(a);
+        case MusicServerAlbumRef a:
+          openMusicServerAlbumRef(context, a);
         case MusicTrackRow() ||
+            MusicRemoteEntry() ||
             MusicPluginTrack() ||
             _ServerHit(item: MusicServerTrack()):
           if (songIndex >= 0) {
@@ -2029,7 +2123,7 @@ class _MusicSearchOverviewState extends ConsumerState<MusicSearchOverview>
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final List<_Song> songs = <_Song>[
-      for (final MusicTrackRow r in widget.local.tracks)
+      for (final Object r in widget.local.of(MusicPluginSearchType.song))
         (plugin: null, track: r),
       for (final (MusicPluginManifest m, Object o) in _online(
         MusicPluginSearchType.song,

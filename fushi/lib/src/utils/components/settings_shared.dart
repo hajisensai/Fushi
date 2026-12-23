@@ -2060,12 +2060,15 @@ class AdaptiveSettingsSegmentedRow<T extends Object> extends StatelessWidget {
     ];
     final List<bool> hasIcon = segmentedStripIconFlags<T>(segments);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final double fontSize = tokens.type.controlLabel.fontSize ?? 14.0;
+    final double fontSize = apple
+        ? _appleSegmentLabelStyle(context).fontSize!
+        : (tokens.type.controlLabel.fontSize ?? 14.0);
     final double textScale = MediaQuery.textScalerOf(context).scale(1);
     // 行内形态的估宽与绘制同源：Apple 行内是 [AppleSettingsSegmentedControl]
-    // （等宽段），MD3 行内是胶囊分段（SegmentedStripMetrics.of，等宽段）。
+    // （等宽段，按真实字样与字体缩放实测），MD3 行内是胶囊分段
+    // （SegmentedStripMetrics.of，等宽段）。
     final double inlineWidth = apple
-        ? appleSegmentedControlWidth(fitLabels)
+        ? appleSegmentedControlWidth(context, fitLabels)
         : estimateSegmentedStripWidth(
             segmentLabels: <String?>[
               for (final String l in fitLabels) l.isEmpty ? null : l,
@@ -2361,16 +2364,41 @@ bool settingsChoiceUsesSegments({
   return controlWidth <= rowWidth * 0.55;
 }
 
-/// [AppleSettingsSegmentedControl] 的估宽（纯函数，供判据在布局前用）。与
+/// iOS 27 分段控件的段文字字样（选中态 w600 最宽，估宽按它量）：与
+/// [FushiSegmentedButton] 的 Apple 分支同一组数字（iOS 15、macOS 13 × 缩放）。
+TextStyle _appleSegmentLabelStyle(BuildContext context) {
+  final double fontSize = FushiAppleMetrics.of(context).desktop
+      ? 13.0 * fushiAppleMacScale(context)
+      : 15.0;
+  return (Theme.of(context).textTheme.labelLarge ?? const TextStyle()).copyWith(
+    fontSize: fontSize,
+    fontWeight: FontWeight.w600,
+    letterSpacing: -0.1,
+  );
+}
+
+/// [AppleSettingsSegmentedControl] 的宽度（供判据在布局前用）。与
 /// [FushiSegmentedButton] 的 Apple 分支同一口径：等宽段，每段 = 最宽文字 + 28，
-/// 两侧轨道内边距共 4；纯图标段按 20 宽计。
-double appleSegmentedControlWidth(List<String> labels) {
+/// 两侧轨道内边距共 4；纯图标段按 20 宽计。文字按真实字样与系统字体缩放量，不按
+/// 字数估——估窄了行会把控件压到比文字还窄，段文字就截成省略号。
+double appleSegmentedControlWidth(BuildContext context, List<String> labels) {
+  final TextStyle style = _appleSegmentLabelStyle(context);
+  final TextScaler textScaler = MediaQuery.textScalerOf(context);
+  final TextDirection textDirection = Directionality.of(context);
   double widest = 0;
   for (final String label in labels) {
-    final double w = label.isEmpty
-        ? 20
-        : settingsChoiceLabelWeight(label) * 7.0;
-    if (w > widest) widest = w;
+    double width = 20;
+    if (label.isNotEmpty) {
+      final TextPainter painter = TextPainter(
+        text: TextSpan(text: label, style: style),
+        textDirection: textDirection,
+        textScaler: textScaler,
+        maxLines: 1,
+      )..layout();
+      width = painter.width;
+      painter.dispose();
+    }
+    widest = math.max(widest, width);
   }
   return labels.length * (widest + 28) + 4;
 }
@@ -3176,6 +3204,7 @@ class AdaptiveSettingsPickerRow<T> extends StatelessWidget {
       for (final AdaptiveSettingsPickerOption<T> option in options)
         option.label,
     ];
+    final double segmentsWidth = appleSegmentedControlWidth(context, labels);
     void pick(int index) => onChanged(options[index].value);
     return settingsRowIntrinsicSize(
       // 外层按行宽挑分段 / 弹出按钮，结果总是一行 [AdaptiveSettingsRow]：固有
@@ -3192,7 +3221,7 @@ class AdaptiveSettingsPickerRow<T> extends StatelessWidget {
         builder: (BuildContext context, BoxConstraints constraints) {
           final bool useSegments = settingsChoiceUsesSegments(
             labels: labels,
-            controlWidth: appleSegmentedControlWidth(labels),
+            controlWidth: segmentsWidth,
             rowWidth: constraints.maxWidth,
           );
           return AdaptiveSettingsRow(
@@ -3200,6 +3229,7 @@ class AdaptiveSettingsPickerRow<T> extends StatelessWidget {
             subtitle: subtitle,
             icon: icon,
             showIcon: showIcon,
+            trailingWidth: useSegments ? segmentsWidth : null,
             trailing: useSegments
                 ? AppleSettingsSegmentedControl(
                     semanticLabel: title,

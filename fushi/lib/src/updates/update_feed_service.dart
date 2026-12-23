@@ -200,8 +200,8 @@ class UpdateFeedService implements UpdateFeedPublisher {
   /// 关掉的域在这里就被整批丢弃——不投递、不出红点、不通知。「投递了但不提醒」
   /// 会让更新页里堆满用户明确说过不关心的东西。
   ///
-  /// 在配对设备上已经看过的按已读落库、不提醒；已经清掉的不再投递（反馈 Zb7o3jYFLb）——
-  /// 同一条通知不必在每台设备上各处理一遍。
+  /// 在配对设备上已经看过的按已读落库、不提醒；已经清掉的（不分在哪台设备上清的）不再
+  /// 投递（反馈 Zb7o3jYFLb）——同一条通知处理过一次就够了。
   @override
   Future<UpdateFeedPublishResult> publishBatch(
     UpdateFeedKind kind,
@@ -267,7 +267,14 @@ class UpdateFeedService implements UpdateFeedPublisher {
         targetKey: draft.targetKey,
         detailJson: draft.detailJson,
       );
-      if (verdict is NoticeClearedElsewhere) continue;
+      if (verdict is NoticeCleared) {
+        await ledger.keepCleared(
+          kind: kind,
+          targetKey: draft.targetKey,
+          detailJson: draft.detailJson,
+        );
+        continue;
+      }
       final bool inserted = await _db.insertUpdateFeedEntry(
         UpdateFeedEntriesCompanion.insert(
           entryId: draft.entryId,
@@ -413,11 +420,9 @@ class UpdateFeedService implements UpdateFeedPublisher {
   /// 清空更新记录（含未读）；[kind] 非空时只清该域，并撤掉该域挂着的系统通知
   /// ——条目都没了，通知栏那条点进去也落不到任何东西。
   ///
-  /// 删掉的只是「记录」：仍然成立的事件（例如还没装的最新 app 版本）会在该域
-  /// 下一轮检查时重新投递，这是对的——它确实还在等用户处理。返回删除条数。
-  ///
-  /// 配对设备上的同一条也会一起清掉，而且那边不再投递它（不因为在这里清了一次，就让
-  /// 别的设备再提醒一遍）。
+  /// 清掉的同一条不再投递，哪怕那件事仍然成立（例如还没装的那个 app 版本）；出了更新的
+  /// 版本、新的一集是另一条，照常提醒。配对设备上的同一条也一起清掉，规则相同
+  /// （[NoticeStateLedger.verdictFor]）。返回删除条数。
   Future<int> clear({UpdateFeedKind? kind}) async {
     final int removed = await _db.transaction(() async {
       final List<UpdateFeedEntryRow> rows = await _db.updateFeedEntriesWhere(

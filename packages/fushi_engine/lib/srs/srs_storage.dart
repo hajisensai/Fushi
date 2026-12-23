@@ -17,7 +17,10 @@ import 'package:fushi_engine/srs/srs_core_workers.dart';
 // 两个库文件的名字定义在登记表旁边（`EngineStorageArea.srsDatabase` /
 // `srsLegacyDatabase` 的落点就是它们），这里转出给既有的引用方。
 export 'package:fushi_engine/foundation/storage_area.dart'
-    show kSrsDatabaseFileName, kSrsGen4DatabaseFileName;
+    show
+        kSrsDatabaseFileName,
+        kSrsGen4DatabaseFileName,
+        kSrsGen4RollbackCopyPrefix;
 
 /// 主库 `fushi.db` 里还留着协议 1 的 SRS 表（`srs_entities` 等）且有用户数据，库目录里却从没有过 SRS 库：这份数据还没
 /// 搬进复习库。存储不打开（不建空库把它藏起来），由迁移页给「开始升级」：先 [srsImportLegacyMainDatabase]（导成协议 3

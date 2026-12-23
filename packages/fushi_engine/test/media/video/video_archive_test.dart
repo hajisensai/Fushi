@@ -7,7 +7,9 @@
 // - 原件仍被别的在库条目引用 → 不删、不标，如实报 filesRemain；远端流 / 不在库 → notArchivable；
 //   已归档 → alreadyArchived；
 // - 重扫对账不回收归档条目（文件不在是用户的本意），同来源真缺失的条目照删；
-// - 文件回到盘上、经入库单一入口认回 → 自动取消归档；别的文件入库不碰归档行。
+// - 文件回到盘上、经入库单一入口认回 → 自动取消归档；别的文件入库不碰归档行；
+// - 归档时把标记同步出去过的，认回时记一笔「待问要不要取消其他设备上的标记」，不自动取消
+//   （拍板台 design-video-archive-reimport，选 a）。
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
@@ -68,6 +70,98 @@ void main() {
       ], sourceId: sourceId)).single.admittedOrThrow.bookUid;
 
   Future<VideoBookRow> row(String uid) async => (await repo.getByBookUid(uid))!;
+
+  group('重新导入：其他设备上的归档标记', () {
+    Future<String> archivedThenReimported({required bool share}) async {
+      final String path = p.join(temp.path, 'lib', 'Movie.mkv');
+      _touch(path);
+      final String uid = await admit(path);
+      await archiveVideoBooks(
+        database: db,
+        bookUids: <String>[uid],
+        shareMark: share,
+      );
+      expect((await row(uid)).archivedAt, isNotNull);
+      expect(await db.videoArchiveRecallPending(), isEmpty, reason: '还没导入');
+      _touch(path);
+      expect(await admit(path), uid);
+      expect((await row(uid)).archivedAt, isNull);
+      return uid;
+    }
+
+    test('同步过标记：清本机、记待问，同步标记原样不动', () async {
+      final String uid = await archivedThenReimported(share: true);
+      expect(
+        (await db.videoArchiveRecallPending()).map((e) => e.bookUid),
+        <String>[uid],
+      );
+      final VideoArchiveMark mark = (await db.videoArchiveMarks())[uid]!;
+      expect(mark.isSharedArchived, isTrue, reason: '不自动取消');
+      // 再扫一遍不重复记账，也不丢掉待问。
+      await admit(p.join(temp.path, 'lib', 'Movie.mkv'));
+      expect(await db.videoArchiveRecallPending(), hasLength(1));
+    });
+
+    test('答「一起取消」：同步标记改成取消归档，不再问', () async {
+      final String uid = await archivedThenReimported(share: true);
+      await db.clearVideoBooksArchived(<String>[uid], share: true);
+      expect(await db.videoArchiveRecallPending(), isEmpty);
+      final VideoArchiveMark mark = (await db.videoArchiveMarks())[uid]!;
+      expect(mark.isShared, isTrue);
+      expect(mark.isSharedArchived, isFalse);
+    });
+
+    test('答「保留」：同步标记不动，不再问；再次归档并导入才会再问', () async {
+      final String uid = await archivedThenReimported(share: true);
+      final VideoArchiveMark before = (await db.videoArchiveMarks())[uid]!;
+      await db.dismissVideoArchiveRecall(<String>[uid]);
+      expect(await db.videoArchiveRecallPending(), isEmpty);
+      final VideoArchiveMark after = (await db.videoArchiveMarks())[uid]!;
+      expect(after.sharedAt, before.sharedAt);
+      expect(after.isSharedArchived, isTrue);
+      await archivedThenReimported(share: true);
+      expect(await db.videoArchiveRecallPending(), hasLength(1));
+    });
+
+    test('只在本机归档过：不问', () async {
+      await archivedThenReimported(share: false);
+      expect(await db.videoArchiveRecallPending(), isEmpty);
+    });
+
+    test('标记是别的设备归档带来的：这台设备导入时不问', () async {
+      final String path = p.join(temp.path, 'lib', 'Movie.mkv');
+      _touch(path);
+      final String uid = await admit(path);
+      File(path).deleteSync();
+      final int now = DateTime.now().millisecondsSinceEpoch;
+      await db.mergeSharedVideoArchiveMarks(
+        <String, ({int? archivedAtMs, int stampAt})>{
+          uid: (archivedAtMs: now, stampAt: now),
+        },
+      );
+      await db.landVideoBooksArchivedAt(<String, int?>{
+        uid: now,
+      }, basis: await db.videoArchiveMarks());
+      expect((await row(uid)).archivedAt, isNotNull);
+      _touch(path);
+      await admit(path);
+      expect((await row(uid)).archivedAt, isNull);
+      expect(await db.videoArchiveRecallPending(), isEmpty);
+    });
+
+    test('手动取消归档（用户已答过同步与否）、之后收到别的设备更新的标记：都不问', () async {
+      final String uid = await archivedThenReimported(share: true);
+      final int later = (await db.videoArchiveMarks())[uid]!.localAt + 1;
+      await db.mergeSharedVideoArchiveMarks(
+        <String, ({int? archivedAtMs, int stampAt})>{
+          uid: (archivedAtMs: later, stampAt: later),
+        },
+      );
+      expect(await db.videoArchiveRecallPending(), isEmpty);
+      await db.clearVideoBooksArchived(<String>[uid]);
+      expect(await db.videoArchiveRecallPending(), isEmpty);
+    });
+  });
 
   test('删原件与 sidecar 字幕；行、封面、进度、刮削资料、合集成员都留下，标已归档', () async {
     final String video = _touch(p.join(temp.path, 'lib', 'Movie.mkv')).path;

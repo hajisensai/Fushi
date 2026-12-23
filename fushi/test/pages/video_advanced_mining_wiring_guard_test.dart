@@ -1,7 +1,7 @@
 // 视频车道「高级制卡」接线守卫。
 //
 // 对话框以 `releaseWhenPayloadConsumed: true` 回点弹窗「+」：宿主在**首个 await 之前**
-// 同步读完制卡上下文，桥就允许对话框关窗，onClosed 随即把播放头放回查词位置、释放
+// 同步读完制卡上下文，桥就允许对话框关窗，onClosed 随即归还试听借走的播放头、释放
 // 锁帧 / 缓冲副本。所以覆盖项与锁帧必须在同步前缀里读——放到任何 await 之后，读到的
 // 就是关窗后的状态（覆盖项丢失、截到试听挪过去的画面）。media_kit 在 headless 测试里
 // 起不来，这条时序只能在源码层咬住。
@@ -206,7 +206,7 @@ void main() {
     );
     expect(preview, contains('_videoMiningAudioWindow('));
     // 交回区间播放的句柄：对话框的试听按钮在播完 / 被打断时据此复位（FDN66-xurt）。
-    expect(preview, contains('return controller.playRangeMs('));
+    expect(preview, contains('return controller.previewRangeMs('));
     // 旧「调整上下文」试听也改走同一个最终区间（BUG-3350：曾按 cue 边界放、缺首尾留白）。
     expect(
       maskComments(
@@ -234,14 +234,28 @@ void main() {
     expect(code, contains('stopAudio:controller.stopPlayRange,'));
   });
 
-  test('对话框关闭：停试听、放回查词位置、释放会话', () {
+  test('对话框关闭：释放会话，还回试听前的位置与播放状态（拍板台 1svmxWOCYT）', () {
     final String body = maskComments(
       methodBody(src, 'Future<void> _closeAdvancedMiningSession('),
     );
     expect(body, contains('session.release();'));
-    expect(body, contains('controller.stopPlayRange()'));
-    expect(body, contains('controller.seekMs(lookupMs)'));
-    // 查词那一刻记下位置。
+    // 位置归控制器记（用户手动定位过就保留），不再一律跳回查词位置、停在那里。
+    expect(body, contains('controller.endRangePreview()'));
+    expect(body, isNot(contains('seekMs(')));
+    // 播放状态归播放占用记：试听前按住，关闭时放手。
+    expect(
+      compactCode(body),
+      contains('_playbackHolds.release(PlaybackHoldReason.dialog,'),
+    );
+    expect(
+      compactCode(
+        maskComments(
+          methodBody(src, 'Future<RangePlayback?> _previewVideoMiningAudio('),
+        ),
+      ),
+      contains('_playbackHolds.acquire(PlaybackHoldReason.dialog,pause:true);'),
+    );
+    // 「查词时画面」取查词那一刻的位置。
     expect(
       maskComments(methodBody(src, 'Future<int> _lookupAt(')),
       contains('_lastLookupPositionMs = controller.positionMs;'),

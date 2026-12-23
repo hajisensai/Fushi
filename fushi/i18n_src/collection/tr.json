@@ -23,6 +23,7 @@
   "collection_clear_confirm": "Seçili koleksiyonlar kalıcı olarak silinsin mi? Bu işlem geri alınamaz.",
   "collection_clear_scope": "Kapsam temizle",
   "collection_collapse": "Daralt",
+  "collection_content_language_description": "Default language for the whole work. Items without their own language inherit it; items you set individually keep theirs. Automatic clears the default.",
   "collection_continue_progress": "Devam · BL $n",
   "collection_cover_failed": "Kapak ayarlanamadı",
   "collection_cover_reset": "Varsayılan kapağa sıfırla",

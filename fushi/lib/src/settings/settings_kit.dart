@@ -88,9 +88,12 @@ class SettingsHighlightedText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final TextOverflow? overflow = maxLines == null
+        ? null
+        : TextOverflow.ellipsis;
     final List<TextRange> ranges = settingsSearchMatchRanges(text, query);
     if (ranges.isEmpty) {
-      return Text(text, style: style, maxLines: maxLines);
+      return Text(text, style: style, maxLines: maxLines, overflow: overflow);
     }
     final TextStyle highlight = SettingsKitStyle.of(
       context,
@@ -114,6 +117,7 @@ class SettingsHighlightedText extends StatelessWidget {
       TextSpan(children: spans),
       style: style,
       maxLines: maxLines,
+      overflow: overflow,
     );
   }
 }

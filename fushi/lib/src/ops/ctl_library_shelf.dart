@@ -45,6 +45,7 @@ import 'package:fushi/src/pages/implementations/games_library_page.dart'
 import 'package:fushi/src/pages/implementations/tag_management_page.dart'
     show kTagPresetColors;
 import 'package:fushi/src/ops/ctl_library_entries.dart';
+import 'package:fushi/src/ops/ctl_write_outcome.dart';
 import 'package:fushi/src/utils/misc/collection_exporter.dart';
 
 /// 新建合集的类型（`MediaCollections.collectionType`）。
@@ -495,12 +496,14 @@ class LibraryCtlShelf {
       await _db.addToCollection(id, ref.kind, ref.entryKey);
       results.add(<String, Object?>{'key': key.wire, 'status': 'added'});
     }
-    return <String, Object?>{
-      if (results.any((Map<String, Object?> r) => r['status'] == 'rejected'))
-        'ok': false,
-      'id': id,
-      'results': results,
-    };
+    final int failed = results
+        .where((Map<String, Object?> r) => r['status'] == 'rejected')
+        .length;
+    return ctlBatchOutcome(
+      <String, Object?>{'id': id, 'results': results},
+      done: results.length - failed,
+      failed: failed,
+    );
   }
 
   /// 合集成员行的身份，**不要求条目还在库里**：移出成员只认成员行本身。
@@ -784,12 +787,17 @@ class LibraryCtlShelf {
         'status': 'added',
       });
     }
-    return <String, Object?>{
-      if (results.any((Map<String, Object?> r) => r['status'] == 'missing'))
-        'ok': false,
-      'target': key?.wire ?? 'collection:$collectionId',
-      'results': results,
-    };
+    final int failed = results
+        .where((Map<String, Object?> r) => r['status'] == 'missing')
+        .length;
+    return ctlBatchOutcome(
+      <String, Object?>{
+        'target': key?.wire ?? 'collection:$collectionId',
+        'results': results,
+      },
+      done: results.length - failed,
+      failed: failed,
+    );
   }
 
   /// 摘标签（写移除墓碑的语义在各域方法里）。

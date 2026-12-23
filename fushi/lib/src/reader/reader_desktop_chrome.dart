@@ -17,6 +17,8 @@
 /// `readerStatusFooterEnabled`）。
 library;
 
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/physics.dart' show SpringSimulation;
@@ -39,6 +41,14 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 /// 顶部工具栏视觉高度 == 挤压态预留高（chrome 铁律：同一真相源，见
 /// reader_chrome_floating.dart 文件头）。
 const double kReaderDesktopHeaderHeight = 48;
+
+/// 桌面顶栏在当前 [textScaler] 下的实渲 / 预留高度：1.0x 严格返回
+/// [kReaderDesktopHeaderHeight]，系统大字号下随标题行盒扩容防止截断。
+double readerScaledDesktopHeaderHeight(TextScaler textScaler) {
+  final double scaledLine =
+      textScaler.scale(kReaderDesktopHeaderTitleFontSize) * 1.2;
+  return math.max(kReaderDesktopHeaderHeight, (scaledLine + 16).ceilToDouble());
+}
 
 /// 工具栏书名字号（逻辑 px）。阅读器 chrome 的排版活在**阅读面自己的尺度**上，
 /// 不跟随 app 全局 MD3 排版令牌——它要和顶部进度胶囊
@@ -321,11 +331,17 @@ class ReaderDesktopHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final TextScaler textScaler =
+        MediaQuery.maybeTextScalerOf(context) ?? TextScaler.noScaling;
+    final double effectiveHeight = math.max(
+      height,
+      readerScaledDesktopHeaderHeight(textScaler),
+    );
     final TextStyle titleStyle = TextStyle(
       fontSize: kReaderDesktopHeaderTitleFontSize,
       fontWeight: FontWeight.w600,
       color: textColor.withValues(alpha: 0.85),
-      height: 1.0,
+      height: 1.2,
     );
     // 章名是书名的附属信息：同字号、更淡、不加粗，让「哪本书」仍是第一眼读到的。
     final TextStyle chapterStyle = titleStyle.copyWith(
@@ -336,7 +352,7 @@ class ReaderDesktopHeader extends StatelessWidget {
       child: ColoredBox(
         color: backgroundColor,
         child: SizedBox(
-          height: height,
+          height: effectiveHeight,
           child: LayoutBuilder(
             builder: (BuildContext context, BoxConstraints constraints) {
               final bool compact = readerHeaderCompactForActions(

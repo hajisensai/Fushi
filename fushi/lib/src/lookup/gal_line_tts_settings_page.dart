@@ -18,6 +18,8 @@ import 'package:fushi/src/lookup/gal_line_tts_player.dart';
 import 'package:fushi/src/lookup/global_lookup_log.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_voice_choice.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_voice_preview.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_quick_switch.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart';
@@ -70,9 +72,17 @@ Future<({String? presetId})?> showGalLineTtsVoicePicker(
 }) async {
   await services.seedBuiltinVoiceIfUnset();
   if (!context.mounted) return null;
+  final List<TtsVoicePreset> presets = services.store.loadPresets();
+  final TtsVoicePreview preview = TtsVoicePreview();
   final String? picked = await showFushiChoiceDialog<String>(
     context: context,
+    trailingBuilder: ttsPresetPreviewBuilder(preview, (
+      services: services,
+      presets: presets,
+    )),
     title: t.gal_line_tts_voice,
+    search: ttsVoiceChoiceSearch(),
+    groups: ttsVoiceChoiceGroups(),
     icon: FushiIcons.voice,
     selected: current ?? _kFollowActiveVoice,
     options: <FushiChoiceOption<String>>[
@@ -81,15 +91,16 @@ Future<({String? presetId})?> showGalLineTtsVoicePicker(
         label: nullLabel ?? t.gal_line_tts_voice_follow,
         subtitle: nullHint ?? t.gal_line_tts_voice_follow_language_hint,
         icon: FushiIcons.volumeUp,
+        pinned: true,
       ),
       for (final TtsVoiceSwitchEntry e in ttsVoiceSwitchEntries(
-        presets: services.store.loadPresets(),
+        presets: presets,
         activePresetId: null,
         descriptorOf: (String id) => services.registry[id],
       ))
-        FushiChoiceOption<String>(
+        ttsVoiceChoiceOption<String>(
+          e.preset,
           value: e.preset.id,
-          label: e.label,
           subtitle: switch (e.block) {
             TtsVoiceSwitchBlock.unavailable =>
               t.audiobook_tts_failure_unsupported,
@@ -105,9 +116,10 @@ Future<({String? presetId})?> showGalLineTtsVoicePicker(
         label: t.audiobook_tts_voice_settings,
         subtitle: t.audiobook_tts_voice_settings_hint,
         icon: FushiIcons.settings,
+        pinned: true,
       ),
     ],
-  );
+  ).whenComplete(preview.dispose);
   if (picked == null) return null;
   if (picked == _kManageVoices) {
     if (context.mounted) await openTtsVoiceSettingsPage(context, services);

@@ -48,14 +48,25 @@ class AppleLyricsPlayerDesign extends LyricsPlayerDesign {
 
   @override
   Rect lyricsRect(BuildContext context, Size size, EdgeInsets padding) {
+    final TextScaler scaler = MediaQuery.textScalerOf(context);
+    final TextDirection direction = Directionality.of(context);
     if (lyricsPlayerIsWide(size)) {
       return LyricsShellAppleWideLayout(
         size,
         padding,
+        styles: kLyricsPlayerAppleTextStyles,
         mirror: mirrorProgress,
+        textScaler: scaler,
+        textDirection: direction,
       ).lyricsRect;
     }
-    return LyricsShellAppleNarrowLayout(size, padding).lyricsRect;
+    return LyricsShellAppleNarrowLayout(
+      size,
+      padding,
+      styles: kLyricsPlayerAppleTextStyles,
+      textScaler: scaler,
+      textDirection: direction,
+    ).lyricsRect;
   }
 
   @override
@@ -77,6 +88,8 @@ class AppleLyricsPlayerDesign extends LyricsPlayerDesign {
   }) {
     // 歌词页恒是深底（模糊封面 + 压暗渐变），即使 app 是浅色也要用深色档的
     // 白字 / 深色玻璃 / 悬停底，否则浅色档的黑字与玻璃压在黑底上直接看不见。
+    final TextScaler scaler = MediaQuery.textScalerOf(context);
+    final TextDirection direction = Directionality.of(context);
     return FushiAppleDarkTier(
       child: lyricsPlayerIsWide(size)
           ? _WideChrome(
@@ -85,14 +98,23 @@ class AppleLyricsPlayerDesign extends LyricsPlayerDesign {
               layout: LyricsShellAppleWideLayout(
                 size,
                 padding,
+                styles: kLyricsPlayerAppleTextStyles,
                 mirror: mirrorProgress,
+                textScaler: scaler,
+                textDirection: direction,
               ),
               padding: padding,
             )
           : _NarrowChrome(
               data: data,
               callbacks: callbacks,
-              layout: LyricsShellAppleNarrowLayout(size, padding),
+              layout: LyricsShellAppleNarrowLayout(
+                size,
+                padding,
+                styles: kLyricsPlayerAppleTextStyles,
+                textScaler: scaler,
+                textDirection: direction,
+              ),
               padding: padding,
             ),
     );
@@ -253,7 +275,7 @@ class _PlayerPanel extends StatelessWidget {
         ),
         gap,
         SizedBox(
-          height: kLyricsShellAppleScrubberHeight,
+          height: layout.scrubberHeight,
           child: _LyricsScrubber(
             clock: data.clock,
             onSeek: callbacks.onSeek,
@@ -453,6 +475,29 @@ const TextStyle _kMetricStyle = TextStyle(
   fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
 );
 
+const TextStyle _kTitleStyle = TextStyle(
+  fontSize: 15,
+  fontWeight: FontWeight.w700,
+  height: 1.25,
+  color: Color(0xF0FFFFFF), // 白 0.94
+);
+
+const TextStyle _kTimeStyle = TextStyle(
+  fontSize: 11,
+  fontWeight: FontWeight.w600,
+  height: 1.2,
+  color: Color(0x85FFFFFF), // 白 0.52
+  fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+);
+
+/// 外壳几何按这几行实际用的字形量高（见 [LyricsShellAppleTextStyles]）。
+const LyricsShellAppleTextStyles kLyricsPlayerAppleTextStyles =
+    LyricsShellAppleTextStyles(
+      title: _kTitleStyle,
+      metric: _kMetricStyle,
+      time: _kTimeStyle,
+    );
+
 /// 书名 + 读数（Niratan `lyricsPlayerMetadata`）。
 class _WideMetadata extends StatelessWidget {
   const _WideMetadata({required this.title, required this.clock});
@@ -470,12 +515,7 @@ class _WideMetadata extends StatelessWidget {
           title,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: 15,
-            fontWeight: FontWeight.w700,
-            height: 1.25,
-            color: Colors.white.withValues(alpha: 0.94),
-          ),
+          style: _kTitleStyle,
         ),
         const SizedBox(height: 6),
         // 读数每秒变一次：只重建这一小块，不经整个覆盖层。
@@ -626,8 +666,7 @@ class _NarrowChrome extends StatelessWidget {
     );
     // 标题下方的插图卡框：与宽屏封面位同一套弹出逻辑，贴标题行左缘往下展开，
     // 底边不压到播放卡（各留 12），高不超过 320。
-    final double popupTop =
-        layout.headerTop + kLyricsShellAppleNarrowHeaderHeight + 12;
+    final double popupTop = layout.headerTop + layout.headerHeight + 12;
     final double popupHeight = math.max(
       0,
       math.min(320, bar.top - 12 - popupTop),
@@ -658,7 +697,7 @@ class _NarrowChrome extends StatelessWidget {
           left: padding.left + 18,
           right: padding.right + 10,
           top: layout.headerTop,
-          height: kLyricsShellAppleNarrowHeaderHeight,
+          height: layout.headerHeight,
           child: _NarrowHeaderRow(data: data, callbacks: callbacks),
         ),
         Positioned.fromRect(
@@ -669,7 +708,7 @@ class _NarrowChrome extends StatelessWidget {
               child: Column(
                 children: <Widget>[
                   SizedBox(
-                    height: kLyricsShellAppleScrubberHeight,
+                    height: layout.scrubberHeight,
                     child: _LyricsScrubber(
                       clock: data.clock,
                       onSeek: callbacks.onSeek,
@@ -899,12 +938,7 @@ class _NarrowHeader extends StatelessWidget {
           title,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: 15,
-            fontWeight: FontWeight.w700,
-            height: 1.25,
-            color: Colors.white.withValues(alpha: 0.94),
-          ),
+          style: _kTitleStyle,
         ),
         const SizedBox(height: 2),
         _PeriodicRebuild(
@@ -1543,13 +1577,6 @@ class _LyricsScrubberState extends State<_LyricsScrubber>
         : 0;
     final bool active = _hovered || _focused || _dragFraction != null;
     final Color focusColor = appleColorsOf(context).accent;
-    final TextStyle timeStyle = TextStyle(
-      fontSize: 11,
-      fontWeight: FontWeight.w600,
-      height: 1.2,
-      color: Colors.white.withValues(alpha: 0.52),
-      fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-    );
     final Duration remaining = duration - shown;
     return Semantics(
       slider: true,
@@ -1643,11 +1670,11 @@ class _LyricsScrubberState extends State<_LyricsScrubber>
             const SizedBox(height: 5),
             Row(
               children: <Widget>[
-                Text(formatLyricsPlayerTime(shown), style: timeStyle),
+                Text(formatLyricsPlayerTime(shown), style: _kTimeStyle),
                 const Spacer(),
                 Text(
                   '-${formatLyricsPlayerTime(remaining.isNegative ? Duration.zero : remaining)}',
-                  style: timeStyle,
+                  style: _kTimeStyle,
                 ),
               ],
             ),

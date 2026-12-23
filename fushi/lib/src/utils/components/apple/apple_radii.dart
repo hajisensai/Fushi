@@ -70,6 +70,9 @@ class FushiAppleRadii {
   /// 分组 / 卡片容器：即 [FushiAppleMetrics.groupRadius]（iOS 26 / macOS 10）。
   double get group => _metrics.groupRadius;
 
+  /// 胶囊：高度随字号 / 折行长高的控件用，画的时候会夹到半高，两端恒是半圆。
+  double get capsule => 999;
+
   BorderRadius get markRadius => BorderRadius.circular(mark);
   BorderRadius get badgeRadius => BorderRadius.circular(badge);
   BorderRadius get thumbnailRadius => BorderRadius.circular(thumbnail);
@@ -81,4 +84,5 @@ class FushiAppleRadii {
   BorderRadius get artworkRadius => BorderRadius.circular(artwork);
   BorderRadius get popoverRadius => BorderRadius.circular(popover);
   BorderRadius get groupRadius => BorderRadius.circular(group);
+  BorderRadius get capsuleRadius => BorderRadius.circular(capsule);
 }

@@ -525,11 +525,28 @@ bool FloatingLyricWindow::Show(HWND owner) {
                            ? std::clamp(static_cast<float>(style_.window_width),
                                         MinStripWidthDip(), kMaxStripWidthDip)
                            : kStripWidthDip;
+    // hook 模式默认初始高度至少容纳 2 行正文 + 工具条 + 内边距与描边余量，避免
+    // 默认 96dip 直接把第二行拦腰截断；有声书条沿用历史 96dip。
+    const float default_height_dip = [&]() -> float {
+      if (!hook_text_mode_) return kStripHeightDip;
+      const float controls_dip = kHookTextButtonSizeDip + kControlsTopDip;
+      const float pad_dip =
+          std::clamp(static_cast<float>(style_.text_padding), 0.0f, 120.0f);
+      const float bleed_dip = static_cast<float>(
+          std::clamp(style_.outline_width, 0.0, 8.0) + kLyricShadowOffsetDip);
+      const float line_mult =
+          static_cast<float>(std::clamp(style_.line_height, 1.0, 2.0));
+      const float two_lines_dip =
+          static_cast<float>(style_.font_size) * 1.35f * line_mult * 2.0f;
+      return std::clamp(
+          controls_dip + two_lines_dip + pad_dip * 0.5f + bleed_dip * 2.0f,
+          kStripHeightDip, kMaxStripHeightDip);
+    }();
     strip_height_dip_ = style_.window_height > 0.0
                             ? std::clamp(
                                   static_cast<float>(style_.window_height),
                                   kMinStripHeightDip, kMaxStripHeightDip)
-                            : kStripHeightDip;
+                            : default_height_dip;
     const int width = static_cast<int>(ScaleForDpi(strip_width_dip_));
     const int height = static_cast<int>(ScaleForDpi(strip_height_dip_));
     const int work_w = mi.rcWork.right - mi.rcWork.left;
@@ -2173,14 +2190,40 @@ void FloatingLyricWindow::Render() {
   const float controls_h =
       ScaleForDpi(hook_text_mode_ ? kHookTextButtonSizeDip : kButtonSizeDip) +
       ScaleForDpi(kControlsTopDip) +
-      (ToolbarLabelsActive(static_cast<float>(width)) ? ScaleForDpi(kToolbarLabelHeightDip) : 0.0f);
+      (ToolbarLabelsActive(static_cast<float>(width))
+           ? ScaleForDpi(kToolbarLabelHeightDip)
+           : 0.0f);
+  // 描边与投影的外扩像素：正文排版盒内缩 bleed_px，绘制裁剪框按 bleed_px 外扩并
+  // 夹在客户区与 controls_h 之内，避免四边描边 / 投影被裁剪框切平，同时保留
+  // BUG-1070 不侵入工具条带的不变式。
+  const float outline_r_px =
+      hook_text_mode_
+          ? std::round(ScaleForDpi(static_cast<float>(
+                std::clamp(style_.outline_width, 0.0, 8.0))))
+          : 0.0f;
+  const bool draw_shadow =
+      hook_text_mode_ &&
+      ((body_bg >> 24) & 0xFF) < kLyricShadowMaxBodyAlpha;
+  const float shadow_off_px =
+      draw_shadow
+          ? std::max(1.0f, std::round(ScaleForDpi(kLyricShadowOffsetDip)))
+          : 0.0f;
+  const float shadow_dx_px =
+      draw_shadow ? std::max(1.0f, std::round(shadow_off_px * 0.5f)) : 0.0f;
+  const float bleed_px =
+      std::ceil(outline_r_px + std::max(shadow_dx_px, shadow_off_px));
+  const float horiz_inset =
+      std::min(pad + bleed_px, std::max(0.0f, width * 0.5f - 1.0f));
+  const float top_inset = std::min(
+      controls_h + bleed_px, std::max(0.0f, static_cast<float>(height) - 1.0f));
+  const float bottom_pad = std::max(pad * 0.5f, bleed_px);
   // Both modes reserve controls_h at the top: the lyric strip for its transport
   // row, the hook text window for its thin Luna-style hover toolbar
   // (the text sits below the strip so the toolbar never overlaps it).
-  text_rect_.left = pad;
-  text_rect_.top = controls_h;
-  text_rect_.width = std::max(1.0f, width - pad * 2);
-  text_rect_.height = std::max(1.0f, height - controls_h - pad * 0.5f);
+  text_rect_.left = horiz_inset;
+  text_rect_.top = top_inset;
+  text_rect_.width = std::max(1.0f, width - horiz_inset * 2.0f);
+  text_rect_.height = std::max(1.0f, height - top_inset - bottom_pad);
 
   // BUG-1095 (第二阶段) — 可滚行程每帧从零重算：文本 / 字号 / 窗高任何一项变了都
   // 在下面的排版分支里重新量出来。没有文本 = 没有行程（分支根本不执行）；非 hook
@@ -2238,15 +2281,21 @@ void FloatingLyricWindow::Render() {
             (char_px + letter_spacing_px);
         indented_positions_ = fushi::lyric_continuation_indent::Apply(
             text_layout_.Get(), static_cast<UINT32>(text_.size()), indent_px,
-            letter_spacing_px);
+            letter_spacing_px, text_.c_str(),
+            vertical_active_ ? text_rect_.height : text_rect_.width, char_px);
       }
       // 有注音就把每行的行盒整体加高、基线整体下压 ruby_gap_px：多出来的空间
       // 正好落在每行字的**正上方**（竖排：每列字的**右侧**），注音画进去既不遮
       // 基准字，也不会压到上一行。只加行进方向、不改阅读方向的长度，所以自动折行
-      // 的断点与没有注音时完全一致。
+      // 的断点与没有注音时完全一致。行高取全部行里最高的那行：只看第一行时，后面
+      // 混进更高字形（回退字体、表情）的行会被压扁、与上一行叠在一起。
       if (text_layout_ != nullptr &&
           (has_ruby ||
            (hook_text_mode_ && std::abs(style_.line_height - 1.0) > 0.001))) {
+        const float line_height = hook_text_mode_
+                                      ? static_cast<float>(std::clamp(
+                                            style_.line_height, 0.8, 2.0))
+                                      : 1.0f;
         // 先问行数再按数分配：缓冲区不足时 DirectWrite 只回填 actualLineCount，
         // 并不写入 metrics，拿一个未初始化的行高去设行距会直接把排版搞乱。
         UINT32 line_count = 0;
@@ -2256,15 +2305,17 @@ void FloatingLyricWindow::Render() {
           if (SUCCEEDED(text_layout_->GetLineMetrics(lines.data(), line_count,
                                                      &line_count)) &&
               line_count > 0) {
-            const float line_height = hook_text_mode_
-                                          ? static_cast<float>(std::clamp(
-                                                style_.line_height, 0.8, 2.0))
-                                          : 1.0f;
-            const float extra = lines[0].height * (line_height - 1.0f);
+            float line_h = lines[0].height;
+            float baseline = lines[0].baseline;
+            for (UINT32 li = 1; li < line_count; ++li) {
+              line_h = std::max(line_h, lines[li].height);
+              baseline = std::max(baseline, lines[li].baseline);
+            }
+            const float extra = line_h * (line_height - 1.0f);
             text_layout_->SetLineSpacing(
                 DWRITE_LINE_SPACING_METHOD_UNIFORM,
-                lines[0].height + extra + (has_ruby ? ruby_gap_px : 0.0f),
-                std::max(0.0f, lines[0].baseline + extra * 0.5f +
+                line_h + extra + (has_ruby ? ruby_gap_px : 0.0f),
+                std::max(0.0f, baseline + extra * 0.5f +
                                    (has_ruby ? ruby_gap_px : 0.0f)));
           }
         }
@@ -2418,8 +2469,12 @@ void FloatingLyricWindow::Render() {
       // extra DIP→px conversion is needed. A short single line stays vertically
       // centred well inside text_rect_ and is therefore never clipped.
       const D2D1_RECT_F text_clip = D2D1::RectF(
-          text_rect_.left, text_rect_.top, text_rect_.left + text_rect_.width,
-          text_rect_.top + text_rect_.height);
+          std::max(0.0f, text_rect_.left - bleed_px),
+          std::max(controls_h, text_rect_.top - bleed_px),
+          std::min(static_cast<float>(width),
+                   text_rect_.left + text_rect_.width + bleed_px),
+          std::min(static_cast<float>(height),
+                   text_rect_.top + text_rect_.height + bleed_px));
       render_target_->PushAxisAlignedClip(text_clip,
                                           D2D1_ANTIALIAS_MODE_ALIASED);
       // BUG-1853 — 穿透态的碰撞箱改成「文字行矩形并集」。
@@ -2715,8 +2770,30 @@ void FloatingLyricWindow::Render() {
           // 注音落在续行首字上时，居中的基准是字本身，不含缩进那一截。
           fushi::lyric_continuation_indent::TrimLeading(indented_positions_,
                                                         vertical_active_, &box);
-          const D2D1_RECT_F lane = fushi::lyric_vertical_text::RubyLane(
+          // 注音比它底下的字长时会向两侧探出；落在行首 / 行尾就整条往回挪，不让探出去
+          // 的那几个假名被裁掉。
+          D2D1_RECT_F lane = fushi::lyric_vertical_text::RubyLane(
               box, vertical_active_, ruby_gap_px);
+          Microsoft::WRL::ComPtr<IDWriteTextLayout> ruby_probe;
+          DWRITE_TEXT_METRICS ruby_metrics = {};
+          if (SUCCEEDED(dwrite_factory_->CreateTextLayout(
+                  span.ruby.c_str(), static_cast<UINT32>(span.ruby.size()),
+                  ruby_format_.Get(),
+                  vertical_active_ ? ruby_gap_px : 100000.0f,
+                  vertical_active_ ? 100000.0f : ruby_gap_px,
+                  ruby_probe.GetAddressOf())) &&
+              SUCCEEDED(ruby_probe->GetMetrics(&ruby_metrics))) {
+            const float origin =
+                vertical_active_ ? text_origin_y : text_origin_x;
+            const float begin =
+                vertical_active_ ? text_rect_.top : text_rect_.left;
+            const float extent =
+                vertical_active_ ? text_rect_.height : text_rect_.width;
+            lane = fushi::lyric_vertical_text::FitRubyLane(
+                lane, vertical_active_,
+                vertical_active_ ? ruby_metrics.height : ruby_metrics.width,
+                begin - origin, begin + extent - origin);
+          }
           const D2D1_RECT_F ruby_rect = D2D1::RectF(
               text_origin_x + lane.left, text_origin_y + lane.top,
               text_origin_x + lane.right, text_origin_y + lane.bottom);

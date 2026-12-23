@@ -682,6 +682,71 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
     return true;
   }
 
+  /// 拍板 b3m0LAqu-p：换主释义。读写都按字段名、走复习自己的写入口（[_writer]：换代 /
+  /// 转发由它处理），不经里层的 Anki。
+  @override
+  bool get canSwapMainDefinition => true;
+
+  @override
+  Future<MainDefinitionSwap> swapMainDefinition({
+    required AnkiNoteHandle note,
+    required String rawPayloadJson,
+    required String dictionary,
+    required void Function(MainDefinitionSwap pending) onWriting,
+  }) async {
+    final SrsMiner miner = await _requireMiner();
+    final AnkiSettings settings = await inner.loadSettings();
+    return runMainDefinitionSwap(
+      onWriting: onWriting,
+      note: note,
+      request: MainDefinitionRequest.parse(rawPayloadJson, dictionary),
+      render: (MainDefinitionRequest request) async =>
+          miner.renderMainDefinition(
+            noteId: await _requireNoteId(miner, note),
+            settings: settings,
+            request: request,
+          ),
+      read: (AnkiNoteHandle n) => _reviewFields(miner, n),
+      write: (AnkiNoteHandle n, Map<String, String> fields) =>
+          _writeReviewFields(miner, n, fields),
+    );
+  }
+
+  @override
+  Future<void> undoMainDefinitionSwap(MainDefinitionSwap swap) async {
+    final SrsMiner miner = await _requireMiner();
+    return runMainDefinitionUndo(
+      swap: swap,
+      read: (AnkiNoteHandle n) => _reviewFields(miner, n),
+      write: (AnkiNoteHandle n, Map<String, String> fields) =>
+          _writeReviewFields(miner, n, fields),
+    );
+  }
+
+  Future<String> _requireNoteId(SrsMiner miner, AnkiNoteHandle note) async =>
+      await _noteIdOf(miner, note) ??
+      (throw const MainDefinitionSwapException(
+        MainDefinitionSwapFailure.noteGone,
+      ));
+
+  Future<Map<String, String>?> _reviewFields(
+    SrsMiner miner,
+    AnkiNoteHandle note,
+  ) async {
+    final String? id = await _noteIdOf(miner, note);
+    return id == null ? null : miner.fieldsByName(id);
+  }
+
+  Future<void> _writeReviewFields(
+    SrsMiner miner,
+    AnkiNoteHandle note,
+    Map<String, String> fields,
+  ) async => _writer.writeFieldsByName(
+    miner,
+    await _requireNoteId(miner, note),
+    fields,
+  );
+
   /// 只返回明确已不在复习里的句柄（复习不可用时返回空集：不知道 ≠ 已删；不是复习发的
   /// 句柄不复核）。
   @override

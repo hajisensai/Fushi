@@ -542,6 +542,9 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
             bookKey,
             subtitlesOnly: false,
           ),
+          keepLocal: _remoteAudiobookInConflict(bookKey)
+              ? () => _keepLocalAudiobookVersion(bookKey)
+              : null,
         );
       case BookMenuAction.rename:
         // 三库页对称：视频卡 / 游戏卡的菜单里「重命名」都排在列表项首位。落的是显示名
@@ -979,12 +982,19 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     SrtBook book,
   ) async {
     Navigator.pop(dialogContext);
+    final String? inherited = await declaredContentLanguage(
+      appModel.database,
+      MediaKind.srt,
+      book.uid,
+      own: null,
+    );
+    if (!mounted) return;
     await showContentLanguagePicker(
       context: context,
       title: t.book_language_action,
       description: t.book_language_description,
       current: book.language,
-      autoDetected: '',
+      autoDetected: inheritedContentLanguageLabel(inherited),
       onSelected: (String? tag) =>
           appModel.database.updateSrtBookLanguage(book.uid, tag),
     );
@@ -1381,6 +1391,13 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
           label: t.manga_library_ocr_action,
         ),
       BatchAction(
+        key: 'reader_shelf_batch_language',
+        enabled: hasLocalSelection,
+        onPressed: () => unawaited(_batchPickContentLanguage()),
+        icon: Icons.translate,
+        label: t.book_language_action,
+      ),
+      BatchAction(
         // 只作用于散卡书（合集不是一本书，没有进度可重置），与打标签同一可用态。
         key: 'reader_shelf_batch_reset_progress',
         enabled: localKeys.isNotEmpty,
@@ -1476,6 +1493,47 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       registry: ref.read(mangaOcrJobRegistryProvider),
       bookKeys: bookKeys,
       pickVolumes: pickVolumes,
+    );
+  }
+
+  /// 批量设内容语言：散卡写条目自己的语言，合集写作品级默认语言。
+  Future<void> _batchPickContentLanguage() async {
+    if (!await _pruneStaleSelection() || !mounted) return;
+    final FushiDatabase db = appModel.database;
+    final List<BatchContentLanguageItem> items = <BatchContentLanguageItem>[];
+    void addBook(String bookKey) => items.add((
+      read: () async => (await db.getEpubBook(bookKey))?.language,
+      write: (String? tag) => db.updateEpubBookLanguage(bookKey, tag),
+    ));
+    for (final String key in _selectedLocalKeys) {
+      if (!key.startsWith('srt_')) {
+        final String? bookKey = _parseBookKey(key);
+        if (bookKey != null) addBook(bookKey);
+        continue;
+      }
+      final String uid = key.substring(4);
+      final SrtBook? book = await SrtBookRepository(db).findByUid(uid);
+      if (book == null) continue;
+      // 与卡菜单同一判据：配对有声书的正文是那本书，语言写在书行上。
+      if (!srtBookCanAttachEpub(book) &&
+          await db.getEpubBook(book.bookKey) != null) {
+        addBook(book.bookKey);
+        continue;
+      }
+      items.add((
+        read: () async => (await db.getSrtBookByUid(uid))?.language,
+        write: (String? tag) => db.updateSrtBookLanguage(uid, tag),
+      ));
+    }
+    if (!mounted) return;
+    await showBatchContentLanguagePicker(
+      context: context,
+      db: db,
+      collectionIds: _selectedCollectionIds,
+      items: items,
+      onDone: () {
+        if (mounted) _exitSelectionMode();
+      },
     );
   }
 
@@ -2648,6 +2706,12 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     Navigator.pop(context);
     final FushiDatabase db = appModel.database;
     final EpubBookRow? row = await db.getEpubBook(bookKey);
+    final String? inherited = await declaredContentLanguage(
+      db,
+      MediaKind.epub,
+      bookKey,
+      own: null,
+    );
     if (!mounted) return;
     final String? current = row?.language;
     await showContentLanguagePicker(
@@ -2656,8 +2720,9 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       description: t.book_language_description,
       current: current,
       // 书没有「自动值」可显示：dc:language 在导入时就直接写进了同一列，读回来
-      // 分不清是自动回填的还是用户手动指定的。留空 = 只显示「自动」这一项本身。
-      autoDetected: '',
+      // 分不清是自动回填的还是用户手动指定的。选「自动」后会继承所在合集的默认语言，
+      // 有的话显示它；没有留空 = 只显示「自动」这一项本身。
+      autoDetected: inheritedContentLanguageLabel(inherited),
       // 写完不刷新书架：语言不出现在卡片上，重建一遍纯属浪费。生效点在阅读器
       // 开书时读这一列建字体链。
       onSelected: (String? tag) => db.updateEpubBookLanguage(bookKey, tag),

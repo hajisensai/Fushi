@@ -1100,6 +1100,7 @@ class UpdateChecker {
         onSourceNotice: session.onSourceNotice,
       );
 
+      if (!await session.confirmHandoff()) return;
       session.beginInstall();
 
       // BUG-427/TODO-852: on Android API 26+ without install permission the
@@ -1171,6 +1172,7 @@ class UpdateChecker {
         overlay: Overlay.of(context),
         onProgress: (_) {},
       );
+      if (!await session.confirmHandoff()) return;
       session.beginInstall();
       await updater.restartIntoStagedUpdate(version);
     } on UpdateDownloadCancelledException {

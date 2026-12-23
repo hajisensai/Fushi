@@ -26,6 +26,7 @@ import 'dart:typed_data';
 import 'package:archive/archive_io.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
+import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:path/path.dart' as p;
 
 /// 读 / 写的分块大小：每块的堆峰值。
@@ -456,8 +457,8 @@ void addDirectoryNativeDeflate(
   bool followLinks = true,
 }) {
   final String dirName = p.basename(dir.path);
-  final List<FileSystemEntity> entities = dir.listSync(
-    recursive: true,
+  final List<FileSystemEntity> entities = listTreeSync(
+    dir.path,
     followLinks: followLinks,
   );
   for (final FileSystemEntity entity in entities) {

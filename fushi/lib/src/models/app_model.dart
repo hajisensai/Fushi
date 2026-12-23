@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:ui';
 
 import 'package:fushi/src/startup/uninterruptible_tasks.dart';
+import 'package:fushi/src/startup/user_exit_gate.dart';
 import 'package:fushi/src/sync/interconnect_network_check.dart'
     show InterconnectNetworkCheckServices;
 import 'package:fushi/src/sync/sync_host_assembly.dart';
@@ -5442,7 +5443,9 @@ class AppModel
       notifyListeners();
       return;
     }
-    if (platformServices.lifecycle.supportsRestart) {
+    // 语言已经换好；有任务在跑而用户不想中断时不重启，已经画出来的页面下次打开再变。
+    if (platformServices.lifecycle.supportsRestart &&
+        await UserExitGate.confirmExit()) {
       await platformServices.lifecycle.restartApp();
     } else {
       notifyListeners();
@@ -6230,7 +6233,7 @@ class AppModel
     mediaSource.mediaType.refreshTab();
     DictionaryMediaType.instance.refreshTab();
 
-    if (_shouldKillMediaOnPop) {
+    if (_shouldKillMediaOnPop && await UserExitGate.confirmExit()) {
       shutdown();
     }
   }

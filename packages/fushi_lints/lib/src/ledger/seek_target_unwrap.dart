@@ -86,8 +86,8 @@ abstract final class SeekTargetUnwrap {
       Allowance(
         'fushi/lib/src/media/video/video_player_controller.dart',
         bestKnownSink,
-        15,
-        '视频控制器内部汇点：tick 调和后的位置交给播放区间终点 / A-B 回绕 / 字幕活动集 / 进度落库，字幕时钟按跳句快照与调轴取样后再报成最佳已知位置（3），渲染活动集重算、调轴后重算活动集，图形字幕按位置取句，重播当前句取句，A-B 端点（2），相对 seek 的目标，上 / 下一句取句（4）',
+        14,
+        '视频控制器内部汇点：tick 调和后的位置交给播放区间终点 / A-B 回绕 / 字幕活动集 / 进度落库，字幕时钟按跳句快照与调轴取样后再报成最佳已知位置（3），渲染活动集重算、调轴后重算活动集，图形字幕按位置取句，重播当前句取句，记下此刻位置（A-B 端点与制卡试听归位点共用一个读口），相对 seek 的目标，上 / 下一句取句（4）',
       ),
       Allowance(
         'fushi/lib/src/media/video/video_subtitle_jump_panel.dart',

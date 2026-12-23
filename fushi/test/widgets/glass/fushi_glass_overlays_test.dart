@@ -66,18 +66,19 @@ void main() {
   }
 
   group('FushiAlertDialog', () {
-    Widget dialog({VoidCallback? onOk}) => FushiAlertDialog(
-      title: const Text('Title'),
-      content: const Text('Body'),
-      actions: <Widget>[
-        FushiTextButton(onPressed: () {}, child: const Text('Cancel')),
-        FushiFilledButton(
-          autofocus: true,
-          onPressed: onOk,
-          child: const Text('OK'),
-        ),
-      ],
-    );
+    Widget dialog({VoidCallback? onOk, String cancel = 'Cancel'}) =>
+        FushiAlertDialog(
+          title: const Text('Title'),
+          content: const Text('Body'),
+          actions: <Widget>[
+            FushiTextButton(onPressed: () {}, child: Text(cancel)),
+            FushiFilledButton(
+              autofocus: true,
+              onPressed: onOk,
+              child: const Text('OK'),
+            ),
+          ],
+        );
 
     // iOS 27 UIAlertController 的 preferredAction：与其余按钮同一枚中性洗色
     // 平填充胶囊，只把字加粗（label 色），不着强调色、无玻璃高光边
@@ -152,8 +153,10 @@ void main() {
       await pumpOpener(
         tester,
         glass: true,
-        onOpen: (BuildContext c) =>
-            showDialog<void>(context: c, builder: (_) => dialog()),
+        onOpen: (BuildContext c) => showDialog<void>(
+          context: c,
+          builder: (_) => dialog(cancel: 'No'),
+        ),
       );
       expect(find.byType(AlertDialog), findsNothing);
       expect(find.byType(Dialog), findsNothing);
@@ -172,8 +175,9 @@ void main() {
       // iOS 26 alert：两个动作并排、等宽、48 高胶囊；是 UIAlertController
       // 的平填充胶囊（不是玻璃、静止无高光边）：取消是中性洗色底（主操作在
       // 这里 onPressed 为空，是禁用的同色灰胶囊）。
+      // 测试字体每字一个 em，用短文案保证两边都放得下（放不下时按设计改竖排）。
       final Finder cancelButton = find.ancestor(
-        of: find.text('Cancel'),
+        of: find.text('No'),
         matching: find.byType(FushiPlainButton),
       );
       final Finder okButton = find.ancestor(

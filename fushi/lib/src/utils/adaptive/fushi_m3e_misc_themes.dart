@@ -107,7 +107,8 @@ BadgeThemeData fushiM3eBadgeTheme({
     padding: const EdgeInsets.symmetric(horizontal: 4),
     textStyle: (tt.labelSmall ?? const TextStyle()).copyWith(
       fontWeight: FontWeight.w700,
-      height: 1,
+      height: 1.2,
+      leadingDistribution: TextLeadingDistribution.even,
     ),
   );
 }

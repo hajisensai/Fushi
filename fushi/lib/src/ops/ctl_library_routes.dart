@@ -986,16 +986,19 @@ class _LibraryCtlHandlers {
       kind: kind,
     );
     _refreshShelf();
-    final bool anyFailure = results.any(
-      (LibraryCtlImportResult r) => r.status.isFailure,
+    final int failed = results
+        .where((LibraryCtlImportResult r) => r.status.isFailure)
+        .length;
+    return ctlBatchOutcome(
+      <String, Object?>{
+        if (createdJobs.isNotEmpty) 'createdJobs': createdJobs,
+        'results': <Object?>[
+          for (final LibraryCtlImportResult result in results) result.toJson(),
+        ],
+      },
+      done: results.length - failed,
+      failed: failed,
     );
-    return <String, Object?>{
-      if (anyFailure) 'ok': false,
-      if (createdJobs.isNotEmpty) 'createdJobs': createdJobs,
-      'results': <Object?>[
-        for (final LibraryCtlImportResult result in results) result.toJson(),
-      ],
-    };
   }
 
   // ── history ──────────────────────────────────────────────────────────
@@ -1140,10 +1143,13 @@ class _LibraryCtlHandlers {
       });
     }
     _refreshShelf();
-    return <String, Object?>{
-      if (results.any((Map<String, Object?> r) => r['ok'] == false))
-        'ok': false,
-      'results': results,
-    };
+    final int failed = results
+        .where((Map<String, Object?> r) => r['ok'] == false)
+        .length;
+    return ctlBatchOutcome(
+      <String, Object?>{'results': results},
+      done: results.length - failed,
+      failed: failed,
+    );
   }
 }

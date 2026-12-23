@@ -26,6 +26,7 @@ import 'package:fushi/src/pages/implementations/stat_dashboard.dart';
 import 'package:fushi/src/pages/implementations/stat_delete_confirm_dialog.dart';
 import 'package:fushi/src/pages/implementations/stat_period_detail_sheet.dart';
 import 'package:fushi/src/pages/implementations/stat_session_list.dart';
+import 'package:fushi/src/pages/implementations/stat_manual_entry_dialog.dart';
 import 'package:fushi/src/pages/implementations/stat_shared.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsStoreOpenBlocked;
@@ -370,8 +371,21 @@ class _StatsOverviewTabState extends ConsumerState<_StatsOverviewTab>
 
   /// 统计设置（范围条行尾 / 空数据态顶部）。本 tab 是跨域视图，所以「清空」=
   /// 三个域一起清（[_confirmAndClearAll]）。
-  StatTabSettings get _statSettings =>
-      StatTabSettings(onClearAll: _confirmAndClearAll, enabled: !_loading);
+  StatTabSettings get _statSettings => StatTabSettings(
+    onAddEntry: () => unawaited(_addManualEntry()),
+    onClearAll: _confirmAndClearAll,
+    enabled: !_loading,
+  );
+
+  Future<void> _addManualEntry() => addManualStudyEntry(
+    context,
+    db: ref.read(appProvider).database,
+    visibility: mediaVisibility,
+    mediaKind: kActivityMediaBook,
+    onChanged: () async {
+      if (mounted) await _load();
+    },
+  );
 
   @override
   Widget build(BuildContext context) {

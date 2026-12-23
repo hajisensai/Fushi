@@ -1452,9 +1452,9 @@ class _SettingsSectionJumpBarState extends State<SettingsSectionJumpBar>
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     // 分组只有寥寥几个：一次全部建出（Row），而不是懒建的 ListView——离屏胶囊
-    // 也要有几何，当前分组滚到屏外时才定位得到它。
-    return SizedBox(
-      height: 44,
+    // 也要有几何，当前分组滚到屏外时才定位得到它。最小高 44，大字号随内容长高。
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 44),
       child: HorizontalDragScrollable(
         child: SingleChildScrollView(
           key: const ValueKey<String>('settings-jump-bar-scroll'),
@@ -1463,22 +1463,24 @@ class _SettingsSectionJumpBarState extends State<SettingsSectionJumpBar>
           padding:
               widget.padding ??
               EdgeInsets.symmetric(horizontal: tokens.spacing.page),
-          child: Row(
-            children: <Widget>[
-              for (final (int index, (String id, String title))
-                  in widget.sections.indexed) ...<Widget>[
-                if (index > 0) const SizedBox(width: 6),
-                Center(
-                  child: _JumpChip(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: <Widget>[
+                for (final (int index, (String id, String title))
+                    in widget.sections.indexed) ...<Widget>[
+                  if (index > 0) const SizedBox(width: 6),
+                  _JumpChip(
                     key: _keyFor(id),
                     valueKey: ValueKey<String>('settings-jump.$id'),
                     label: title,
                     selected: id == widget.activeId,
                     onTap: () => widget.onSelected(id),
                   ),
-                ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),
@@ -1540,7 +1542,10 @@ class _JumpChip extends StatelessWidget {
                     maxLines: 1,
                     style: TextStyle(
                       fontSize: desktop ? 13 * macScale : 15,
-                      height: 1.25,
+                      height: math.max(
+                        1.25,
+                        Theme.of(context).textTheme.bodyMedium?.height ?? 1.25,
+                      ),
                       color: colors.label,
                       fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
                     ),

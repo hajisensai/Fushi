@@ -128,6 +128,12 @@ void main() {
       'a': VideoArchiveMark(localAt: 3),
       'b': VideoArchiveMark(localAt: 4, sharedAt: 4, sharedArchivedAt: 2),
       'c': VideoArchiveMark(sharedAt: 9),
+      'd': VideoArchiveMark(
+        localAt: 6,
+        sharedAt: 5,
+        sharedArchivedAt: 5,
+        recallPending: true,
+      ),
     };
     expect(decodeVideoArchiveMarks(encodeVideoArchiveMarks(marks)), marks);
     expect(decodeVideoArchiveMarks('{bad'), isEmpty);

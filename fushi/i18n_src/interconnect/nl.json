@@ -239,7 +239,7 @@
   "interconnect_unpair_forget_dictionaries": "Ook de woordenboekinstellingen vergeten",
   "interconnect_unpair_forget_dictionaries_desc": "Verwijdert de volgorde en aan/uit-instellingen van de woordenboeken van $name van dit apparaat. Bewaar ze om alles te herstellen als je opnieuw koppelt.",
   "interconnect_upload_audiobook_files": "Luisterboekbestanden uploaden",
-  "interconnect_upload_audiobook_files_hint": "Synchroniseer de luisterboek-audio en ondertitelpakketten van dit apparaat naar de interconnectpeer (groot).",
+  "interconnect_upload_audiobook_files_hint": "Luisterboekaudio en -ondertitels in beide richtingen synchroniseren met de interconnectpeer: nieuwe of gewijzigde luisterboeken van dit apparaat verzenden en wijzigingen downloaden voor boeken die je al hebt (groot). Zet dit op elk apparaat aan.",
   "interconnect_upload_content": "Boekbestanden uploaden",
   "interconnect_upload_content_hint": "Synchroniseer de boeken en leesinhoud van dit apparaat naar de interconnectpeer.",
   "interconnect_upload_manga_content": "Mangabestanden uploaden",

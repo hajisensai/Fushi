@@ -717,7 +717,7 @@ extension on FushiToolbarButton {
           child: AnimatedContainer(
             duration: fushiMotionDuration(context, FushiMotion.short),
             curve: FushiMotion.standard,
-            height: _kInlineItemHeight,
+            constraints: const BoxConstraints(minHeight: _kInlineItemHeight),
             decoration: ShapeDecoration(
               color: item.selected
                   ? selectedContainer
@@ -735,6 +735,7 @@ extension on FushiToolbarButton {
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: _kInlineItemPadding,
+                    vertical: 4,
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -745,11 +746,14 @@ extension on FushiToolbarButton {
                         size: _kInlineItemIconSize,
                       ),
                       const SizedBox(width: _kInlineItemIconGap),
-                      Text(
-                        item.label,
-                        style: style,
-                        maxLines: 1,
-                        softWrap: false,
+                      Flexible(
+                        child: Text(
+                          item.label,
+                          style: style,
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ],
                   ),

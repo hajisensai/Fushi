@@ -23,6 +23,7 @@
   "collection_clear_confirm": "¿Eliminar permanentemente las colecciones seleccionadas? Esto no se puede deshacer.",
   "collection_clear_scope": "Ámbito de limpieza",
   "collection_collapse": "Contraer",
+  "collection_content_language_description": "Default language for the whole work. Items without their own language inherit it; items you set individually keep theirs. Automatic clears the default.",
   "collection_continue_progress": "Continuar · EP $n",
   "collection_cover_failed": "No se pudo establecer la portada",
   "collection_cover_reset": "Restablecer la portada predeterminada",

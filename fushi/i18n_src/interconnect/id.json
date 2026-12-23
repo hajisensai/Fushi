@@ -239,7 +239,7 @@
   "interconnect_unpair_forget_dictionaries": "Lupakan juga pengaturan kamusnya",
   "interconnect_unpair_forget_dictionaries_desc": "Menghapus urutan dan pengaturan aktif/nonaktif kamus $name dari perangkat ini. Simpan agar semuanya pulih jika Anda memasangkan ulang.",
   "interconnect_upload_audiobook_files": "Unggah file buku audio",
-  "interconnect_upload_audiobook_files_hint": "Sinkronkan audio dan paket subtitle buku audio perangkat ini ke peer interconnect (besar).",
+  "interconnect_upload_audiobook_files_hint": "Sinkronkan audio dan subtitle buku audio dua arah dengan peer interconnect: kirim buku audio baru atau yang diubah di perangkat ini dan unduh perubahan untuk buku yang sudah ada (besar). Aktifkan di setiap perangkat.",
   "interconnect_upload_content": "Unggah file buku",
   "interconnect_upload_content_hint": "Sinkronkan buku dan konten bacaan perangkat ini ke peer interconnect.",
   "interconnect_upload_manga_content": "Unggah file manga",

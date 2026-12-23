@@ -137,6 +137,61 @@ void main() {
     );
   });
 
+  testWidgets('按语言选例句声音：声音能搜、按组折叠，「使用通用设置」不进分组', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(480, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final TtsServices services = TtsServices.of(_MemoryPrefs());
+    await services.store.savePresets(<TtsVoicePreset>[
+      for (int i = 0; i < 9; i++)
+        TtsVoicePreset(
+          id: 'v$i',
+          providerId: EdgeTtsDescriptor.providerId,
+          name: 'Voice $i',
+          group: i == 8 ? 'Horimiya' : '',
+          params: const <String, String>{
+            EdgeTtsDescriptor.voiceKey: EdgeTtsDescriptor.defaultVoice,
+          },
+        ),
+    ]);
+    late BuildContext host;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (BuildContext context) {
+              host = context;
+              return const SizedBox.expand();
+            },
+          ),
+        ),
+      ),
+    );
+    final Future<MiningTtsFallbackVoice?> result =
+        showMiningTtsFallbackVoicePicker(
+          host,
+          services,
+          use: TtsVoiceUse.sentence,
+          languageLabel: 'Japanese',
+          current: const MiningTtsFallbackVoice.preset('v8'),
+          onInherit: () async {},
+        );
+    await tester.pumpAndSettle();
+    expect(find.text('Japanese'), findsOneWidget);
+    // 当前声音所在的组展开，另一组折叠；固定项始终在。
+    expect(find.text('Voice 8'), findsOneWidget);
+    expect(find.text('Voice 0'), findsNothing);
+    expect(find.text(t.models_tts_fallback_inherit), findsOneWidget);
+    expect(find.text(t.models_tts_sentence_off), findsOneWidget);
+
+    await tester.enterText(find.byType(EditableText), 'voice 3');
+    await tester.pumpAndSettle();
+    expect(find.text('Voice 8'), findsNothing);
+    await tester.tap(find.text('Voice 3'));
+    await tester.pumpAndSettle();
+    expect(await result, const MiningTtsFallbackVoice.preset('v3'));
+  });
+
   test('设置页副标题显示生效值：没设过时英语只显示系统语音，其它语言补一行查词不兜底', () {
     final _MemoryPrefs prefs = _MemoryPrefs();
     String summary(String? lookupLanguage) => ttsFallbackVoiceSettingSummary(

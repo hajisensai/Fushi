@@ -36,6 +36,8 @@ const List<String> _routers = <String>[
 
 /// 豁免：名字带 TitleStyle、但不是页面标题的字样（`文件:函数名` → 理由）。
 const Map<String, String> _exempt = <String, String>{
+  'utils/components/fushi_field_well.dart:fushiFieldTitleStyle':
+      '编辑笔记时每个字段的名字（表单里的字段名），不是页面标题',
   'utils/components/fushi_fit_title.dart:fushiFitTitleStyle':
       '主页块 / 卡片里的自适应大字（内容），不是页头',
   'utils/components/fushi_page_title_metrics.dart:titleStyle':

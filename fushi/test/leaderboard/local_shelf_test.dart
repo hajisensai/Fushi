@@ -30,10 +30,11 @@ void main() {
     int ms = 0,
     int profileId = profile,
     String format = '',
+    String deviceId = 'd',
   }) => db.upsertStudySegment(
     StudySegmentsCompanion.insert(
       uid: 'seg${seq++}',
-      deviceId: 'd',
+      deviceId: deviceId,
       mediaKind: kind,
       mediaKey: key,
       format: Value<String>(format),
@@ -986,6 +987,56 @@ void main() {
       expect(m.keys, unorderedEquals(<String>['book:Mine', 'book:NoFacts']));
       expect(m['book:Mine']!.lastActiveAt, isNotNull);
       expect(m['book:NoFacts']!.lastActiveAt, isNull);
+    });
+
+    test('手动补记不上报数量，但算归属（反馈 9NDvo0LHas）', () async {
+      await profiles(2);
+      final DateTime done = DateTime(2026, 9, 1, 12);
+      const String manual = '${kManualStudyDevicePrefix}e1';
+      await book('Mixed');
+      await book('ManualOnly');
+      await book('ManualDone', completedAt: done);
+      await book('TheirsManual', completedAt: done);
+      await segment('book', 'Mixed', date: '2026-09-01', chars: 5, ms: 60000);
+      for (final String key in <String>['Mixed', 'ManualOnly', 'ManualDone']) {
+        await segment(
+          'book',
+          key,
+          date: '2026-09-02',
+          chars: 700,
+          ms: 900000,
+          deviceId: manual,
+        );
+      }
+      await segment(
+        'book',
+        'TheirsManual',
+        date: '2026-09-02',
+        chars: 700,
+        profileId: 2,
+        deviceId: manual,
+      );
+      final LocalShelf shelf = await buildLocalShelf(db, profileId: profile);
+      final Map<String, LocalShelfEntry> m = byKey(shelf);
+      // ManualOnly 没读完、又只有补记：没有可上报的活动。TheirsManual 是别的 Profile 补记的
+      // 书，归它。ManualDone 自己标了读完，照常在架，数量是 0。
+      expect(
+        m.keys,
+        unorderedEquals(<String>['book:Mixed', 'book:ManualDone']),
+      );
+      expect(
+        (m['book:Mixed']!.upload.chars, m['book:Mixed']!.upload.ms),
+        (5, 60000),
+      );
+      expect(
+        (m['book:ManualDone']!.upload.chars, m['book:ManualDone']!.upload.ms),
+        (0, 0),
+      );
+      expect(m['book:ManualDone']!.lastActiveAt, isNull);
+      expect(
+        shelf.daily.map((DailyCharsUpload d) => (d.date, d.chars)),
+        <(String, int)>[('2026-09-01', 5)],
+      );
     });
 
     test('谁都没记录的作品只由同机代表 Profile 计入读者数（BUG-2870）', () async {

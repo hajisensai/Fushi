@@ -308,6 +308,12 @@ StatDerived _decode(
     // ≥0：与日面那一行是同一条事实（段 / 复习两面各一份，同一个对象）。
     return shared >= 0 ? daily[shared] : fact();
   }, growable: false);
+  // 手动补记的游玩会话：骨架行自己带来源，Rust 只从吸收的字数段取 deviceId（没有字数段
+  // 时是空串），以行上的为准。
+  final Map<int, String> gameOrigins = <int, String>{
+    for (final GalgameSessionRow g in gameSessions)
+      if (g.deviceId.isNotEmpty) g.id: g.deviceId,
+  };
   final int nSessions = v[i++];
   final List<StudySession> sessions = List<StudySession>.generate(nSessions, (
     _,
@@ -336,7 +342,7 @@ StatDerived _decode(
       mediaKey: key,
       title: title,
       format: format,
-      deviceId: deviceId,
+      deviceId: gameOrigins[gameSessionId] ?? deviceId,
       startAt: startAt,
       endAt: endAt,
       durationMs: durationMs,
@@ -360,13 +366,15 @@ StatDerived _decode(
         0 => legacyActivity[index],
         1 => _segmentActivityRow(segments[index]),
         2 => _gameActivityRow(gameSessions[index], gameNames),
-        _ => throw StateError('ffc_stats_derive: bad activity source $source'),
+        _ => throw InvariantError(
+          'ffc_stats_derive: bad activity source $source',
+        ),
       };
     },
     growable: false,
   );
   if (i != v.length) {
-    throw StateError('ffc_stats_derive: trailing snapshot data');
+    throw InvariantError('ffc_stats_derive: trailing snapshot data');
   }
   return StatDerived(
     daily: daily,

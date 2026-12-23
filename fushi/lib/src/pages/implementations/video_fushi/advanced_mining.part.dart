@@ -40,7 +40,8 @@ class _VideoAdvancedMiningSession {
   /// 查词时的播放位置（播放器轴）。
   final int? lookupPositionMs;
 
-  /// 对话框里试听过（挪动过播放头）：关闭时要把播放头放回 [lookupPositionMs]。
+  /// 对话框里试听过（借走了播放头、按住了播放）：关闭时归还，见
+  /// [_VideoAdvancedMining._closeAdvancedMiningSession]。
   bool previewed = false;
 
   /// 对话框已关闭：锁帧 / 副本 / 缩略图都不再交出去。
@@ -164,7 +165,10 @@ extension _VideoAdvancedMining on _VideoFushiPageState {
             return null;
           },
         );
-    _advancedMiningSession?.release();
+    // 上一个会话还没关（正常不会）：连同它借走的播放头 / 按住的播放一起还掉。
+    if (_advancedMiningSession case final _VideoAdvancedMiningSession stale) {
+      unawaited(_closeAdvancedMiningSession(stale));
+    }
     final _VideoAdvancedMiningSession session = _VideoAdvancedMiningSession(
       controller: controller,
       lookupFrame: lookupFrame,
@@ -360,8 +364,10 @@ extension _VideoAdvancedMining on _VideoFushiPageState {
     }
   }
 
-  /// 对话框关闭（确认或取消）：释放会话；试听挪过播放头的，停试听并把播放头放回
-  /// 查词位置（保持暂停）——用户回到的仍是查词时那一帧。
+  /// 对话框关闭（导出或取消）：释放会话；试听过的停下试听，回到试听前的位置与播放 / 暂停
+  /// 状态（拍板台 1svmxWOCYT）。位置由控制器记（[VideoPlayerController.endRangePreview]，
+  /// 期间用户自己定位过的保留手动定位）；要不要续播由 [_playbackHolds] 判：查词浮层还开着就
+  /// 等它关时再续，试听前本来停着的不替用户播起来。
   Future<void> _closeAdvancedMiningSession(
     _VideoAdvancedMiningSession session,
   ) async {
@@ -372,10 +378,15 @@ extension _VideoAdvancedMining on _VideoFushiPageState {
       _advancedMiningSession = null;
     }
     final VideoPlayerController controller = session.controller;
-    if (!previewed || !mounted || !identical(_controller, controller)) return;
-    await controller.stopPlayRange();
-    final int? lookupMs = session.lookupPositionMs;
-    if (lookupMs != null) await controller.seekMs(lookupMs);
+    if (!previewed || !mounted) return;
+    // 换过集：借的是旧播放器的播放头，不碰新的；按住的那一份照样放手，不替用户续播。
+    final bool current = identical(_controller, controller);
+    if (current) await controller.endRangePreview();
+    if (!mounted) return;
+    _playbackHolds.release(
+      PlaybackHoldReason.dialog,
+      resume: current && identical(_controller, controller),
+    );
   }
 
   /// 退页：丢掉还开着的会话（副本删掉），不碰播放器。

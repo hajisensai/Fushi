@@ -269,6 +269,54 @@ void main() {
     expect(note.deckId, store.defaultDeckId);
   });
 
+  test('换主释义（拍板 b3m0LAqu-p）：只改复习卡自己的主释义字段，手改过的其他字段不动，可撤销', () async {
+    final _FakeAnki inner = _FakeAnki();
+    final SrsMiningAnkiRepository repo = repoFor(inner);
+    final MineOutcome mined = await repo.mineEntry(
+      rawPayloadJson: _payload('雪', 'ゆき'),
+      context: bookContext(),
+    );
+    final AnkiNoteHandle handle = mined.note!;
+    final String id = (await noteOf('雪', 'ゆき')).id;
+    await store.updateNote(
+      id,
+      fieldsById: <String, String>{
+        fid('Sentence'): '手で直した文',
+        fid('MainDefinition'): '手で書いた語釈',
+      },
+    );
+    final Map<String, String> before = (await noteOf('雪', 'ゆき')).fields;
+    final String payload = jsonEncode(<String, Object?>{
+      'expression': '雪',
+      'reading': 'ゆき',
+      'glossary': '<b>甲</b><b>乙</b>',
+      'glossaryFirst': '<b>甲</b>',
+      'singleGlossaries': <String, String>{
+        '甲辞典': '<b>甲</b>',
+        '乙辞典': '<b>乙</b>',
+      },
+    });
+
+    expect(repo.canSwapMainDefinition, isTrue);
+    final MainDefinitionSwap swap = await repo.swapMainDefinition(
+      note: handle,
+      rawPayloadJson: payload,
+      dictionary: '乙辞典',
+      onWriting: (_) {},
+    );
+    final SrsNoteView after = await noteOf('雪', 'ゆき');
+    expect(after.field(fid('MainDefinition')), contains('乙'));
+    expect(after.field(fid('MainDefinition')), isNot(contains('甲')));
+    expect(
+      <String, String>{...after.fields}..remove(fid('MainDefinition')),
+      <String, String>{...before}..remove(fid('MainDefinition')),
+    );
+
+    await repo.undoMainDefinitionSwap(swap);
+    expect((await noteOf('雪', 'ゆき')).fields, before);
+    expect(inner.ankiCalls, 0);
+  });
+
   test('判重：同词同读重复；同形异读不算重复；allowDuplicate 跳过判重', () async {
     final SrsMiningAnkiRepository repo = repoFor(_FakeAnki());
     const AnkiMiningContext ctx = AnkiMiningContext(sentence: '');

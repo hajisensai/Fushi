@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart' show fushiTestRootPath;
+import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_engine/utils/process/system_command.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -255,10 +256,7 @@ void _deleteQuietly(Directory dir) {
 
 void _copyTreeSync(Directory from, Directory to) {
   to.createSync(recursive: true);
-  for (final FileSystemEntity entity in from.listSync(
-    recursive: true,
-    followLinks: false,
-  )) {
+  for (final FileSystemEntity entity in listTreeSync(from.path)) {
     final String rel = p.relative(entity.path, from: from.path);
     final String dest = p.join(to.path, rel);
     if (entity is Directory) {

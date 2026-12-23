@@ -189,14 +189,15 @@ ButtonStyle fushiButtonSizeStyle(
   );
   return ButtonStyle(
     minimumSize: WidgetStatePropertyAll<Size>(Size(m.height, m.height)),
-    maximumSize: WidgetStatePropertyAll<Size>(Size(double.infinity, m.height)),
     padding: WidgetStatePropertyAll<EdgeInsetsGeometry>(
-      EdgeInsets.symmetric(horizontal: m.horizontalPadding),
+      EdgeInsets.symmetric(horizontal: m.horizontalPadding, vertical: 4),
     ),
     iconSize: WidgetStatePropertyAll<double>(m.iconSize),
     textStyle: label == null ? null : WidgetStatePropertyAll<TextStyle>(label),
-    // 尺寸档自己定高，不再让密度 / 48dp 点击区补白二次改高度（XS 例外：
-    // 32 高的按钮仍按 M3 规则补到 48 的点击区，见调用方 tapTargetSize）。
+    // 尺寸档自己定最小高，不再锁死 vertical maximumSize：1.0x 单行保持精确档高，
+    // 大字号（textScaler > 1.0）或 i18n 折行时可自然长高不裁字；不再让密度 /
+    // 48dp 点击区补白二次改高度（XS 例外：32 高的按钮仍按 M3 规则补到 48 的
+    // 点击区，见调用方 tapTargetSize）。
     visualDensity: VisualDensity.standard,
     // 官方 M3E 默认样式按这两项取分档配色 / 描边宽 / 形状（M3 原件忽略）。
     sizeVariant: fushiButtonSizeVariant(size),
@@ -1502,8 +1503,7 @@ class FushiFabMenuState extends State<FushiFabMenu>
           foregroundColor: onContainer,
           iconColor: onContainer,
           minimumSize: const Size(56, 56),
-          maximumSize: const Size(double.infinity, 56),
-          padding: const EdgeInsets.symmetric(horizontal: 24),
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
           iconSize: 24,
           textStyle: theme.textTheme.titleMedium?.copyWith(
             fontWeight: FontWeight.w600,

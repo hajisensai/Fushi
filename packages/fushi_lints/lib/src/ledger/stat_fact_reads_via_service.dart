@@ -99,6 +99,9 @@ abstract final class StatFactReads {
     'addUnattributedHourlyReadingTime': _write,
     'recordMiningEvent': _write,
     'insertGalgameSession': _write,
+    'insertManualStudyEntry': _write,
+    'getStudyRecordsOverlapping': '手动补记写入前的查重：某个时段已有哪些记录，不汇总、不出统计数',
+    'findManualStudyMediaKey': '手动补记沿用同名作品的身份键，不取任何统计数值',
     'upsertStudySegment': _write,
     'upsertStudySegmentsIfNewer': _syncWrite,
     'applyStudySegmentTombstone': _syncWrite,
@@ -155,6 +158,8 @@ abstract final class StatFactReads {
     // v187 台阶（段 7–9 加列 / 建表，#5049 / #5062 / #5063）：按名字的传递闭包经建表 / 表存在性探测
     // 连到统计表，本身不读统计行。
     'runV187Upgrade': 'schema 迁移：v187 台阶（加列 / 建表，不读统计行）',
+    'runV188Upgrade': 'schema 迁移：v188 台阶（加列，不读统计行）',
+    'runV189Upgrade': 'schema 迁移：v189 台阶（加列，不读统计行）',
     // 库体检 / 修复（database_check.dart）：设置页「检查数据库」的完整性检查与乱码
     // 书名修复，按行改写统计表（写）。
     'runDatabaseCheck': '库体检入口：完整性检查并调起统计行修复（写）',

@@ -213,15 +213,19 @@ void main() {
       isNot(contains(updateNotificationId(UpdateFeedKind.videoEpisode, null))),
     );
 
-    // 还没装的最新版下一轮检查仍会投递回来——清的是记录，不是事实。
-    final UpdateFeedPublishResult again = await service.publish(
-      const UpdateFeedDraft(
-        kind: UpdateFeedKind.appRelease,
-        targetKey: '2.8.0-debug.15535',
-        title: '2.8.0-debug.15535',
-      ),
-    );
-    expect(again.hasNew, isTrue);
+    // 清过的同一版不再提醒（哪怕还没装）；出了更新的版本才再提醒。
+    Future<bool> republish(String v) async => (await service.publish(
+      UpdateFeedDraft(kind: UpdateFeedKind.appRelease, targetKey: v, title: v),
+    )).hasNew;
+    final int notified = notifier.sent.length;
+    expect(await republish('2.8.0-debug.15535'), isFalse);
+    expect(notifier.sent, hasLength(notified));
+    // 仍然成立的那条每轮都会被查出来：跨过保留期也不自己冒回来。
+    for (int i = 0; i < 3; i++) {
+      clock = clock.add(const Duration(days: 60));
+      expect(await republish('2.8.0-debug.15535'), isFalse);
+    }
+    expect(await republish('2.8.0-debug.15600'), isTrue);
 
     expect(await service.clear(), 2, reason: 'kind 为空 = 全部域');
     expect(await service.entries(), isEmpty);
@@ -530,7 +534,7 @@ void main() {
       expect((await service.entries()).single.seenAt, isNotNull);
     });
 
-    test('别处清掉：这边删掉、之后也不再投递；自己清掉的照旧投递回来', () async {
+    test('别处清掉与自己清掉同一判据：都不再投递', () async {
       final UpdateFeedService service = await makeService();
       await service.publish(here);
       await land(await peerAfter((UpdateFeedService p) => p.clear()));
@@ -545,7 +549,30 @@ void main() {
       );
       await service.publish(other);
       await service.clear();
-      expect((await service.publish(other)).hasNew, isTrue);
+      expect((await service.publish(other)).hasNew, isFalse);
+    });
+
+    test('只属于本机的通知清掉后也不再投递，且不进同步清单', () async {
+      final UpdateFeedService service = await makeService();
+      final UpdateFeedDraft failed = UpdateFeedDraft(
+        kind: UpdateFeedKind.mangaExtension,
+        targetKey: extensionAutoUpdateTargetKey(
+          extensionId: 'pkg',
+          versionKey: '9',
+          outcome: ExtensionAutoUpdateOutcome.failed,
+        ),
+        title: 'pkg',
+      );
+      await service.publish(failed);
+      await service.clear();
+      expect((await service.publish(failed)).hasNew, isFalse);
+      expect(
+        (await loadLocalNoticeStateManifest(
+          db,
+          nowMs: clock.millisecondsSinceEpoch,
+        )).states,
+        isEmpty,
+      );
     });
 
     test('被本机结果取代的条目只在本机标已读，不传给别的设备', () async {

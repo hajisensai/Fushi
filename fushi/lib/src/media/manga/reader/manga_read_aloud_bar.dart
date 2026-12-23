@@ -970,13 +970,14 @@ class _VolumeRow extends StatelessWidget {
             onChanged: onChanged,
           ),
         ),
-        SizedBox(
-          width: 48,
+        ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 48),
           child: Text(
             AudiobookVolumeSlider.format(volume),
             key: const ValueKey<String>('manga_audio_volume_readout'),
             textAlign: TextAlign.end,
             maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: colors.secondaryForeground,
               fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],

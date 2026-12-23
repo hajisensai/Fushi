@@ -16516,6 +16516,11 @@
             "description": "Preset name."
           },
           {
+            "name": "group",
+            "type": "string",
+            "description": "Group shown in voice lists, e.g. a series title."
+          },
+          {
             "name": "params",
             "type": "object",
             "description": "Non-secret engine parameters by key (from settings.voice.engine.list)."
@@ -16537,6 +16542,10 @@
           "name": {
             "type": "string",
             "description": "Preset name."
+          },
+          "group": {
+            "type": "string",
+            "description": "Group shown in voice lists, e.g. a series title."
           },
           "params": {
             "type": "object",
@@ -16656,7 +16665,7 @@
     "settings.voice.update": {
       "describe": {
         "id": "settings.voice.update",
-        "summary": "Change a voice preset's name or non-secret parameters (empty value removes a parameter). Undo restores the previous name and parameters.",
+        "summary": "Change a voice preset's name, group or non-secret parameters (empty value removes a parameter). Undo restores the previous values.",
         "method": "PUT",
         "path": "/api/admin/voices/:id",
         "risk": "write",
@@ -16673,6 +16682,11 @@
             "name": "name",
             "type": "string",
             "description": "New name."
+          },
+          {
+            "name": "group",
+            "type": "string",
+            "description": "New group; an empty string removes it from its group."
           },
           {
             "name": "params",
@@ -16696,6 +16710,10 @@
           "name": {
             "type": "string",
             "description": "New name."
+          },
+          "group": {
+            "type": "string",
+            "description": "New group; an empty string removes it from its group."
           },
           "params": {
             "type": "object",

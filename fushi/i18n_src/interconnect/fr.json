@@ -239,7 +239,7 @@
   "interconnect_unpair_forget_dictionaries": "Oublier aussi ses paramètres de dictionnaires",
   "interconnect_unpair_forget_dictionaries_desc": "Supprime de cet appareil l'ordre et l'état activé/désactivé des dictionnaires de $name. Conservez-les pour tout restaurer si vous l'appariez à nouveau.",
   "interconnect_upload_audiobook_files": "Envoyer les fichiers de livres audio",
-  "interconnect_upload_audiobook_files_hint": "Synchroniser les paquets audio et sous-titres des livres audio de cet appareil vers le pair d'interconnexion (volumineux).",
+  "interconnect_upload_audiobook_files_hint": "Synchroniser dans les deux sens l'audio et les sous-titres des livres audio avec le pair d'interconnexion : envoie les livres audio nouveaux ou modifiés de cet appareil et télécharge les modifications des livres déjà présents (volumineux). À activer sur chaque appareil.",
   "interconnect_upload_content": "Envoyer les fichiers de livres",
   "interconnect_upload_content_hint": "Synchroniser les livres et le contenu de lecture de cet appareil vers le pair d'interconnexion.",
   "interconnect_upload_manga_content": "Envoyer les fichiers de manga",

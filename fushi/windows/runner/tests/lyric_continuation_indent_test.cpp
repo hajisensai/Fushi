@@ -256,6 +256,46 @@ int main() {
     ++cases;
   }
 
+  // 窄窗下大缩进会被钳制到 max(0, max_extent - min_remaining_px)，不把续行推出右缘。
+  {
+    const float narrow = one_char * 4.5f;
+    auto layout = MakeLayout(factory.Get(), text, narrow);
+    const auto applied = indent::Apply(
+        layout.Get(), static_cast<UINT32>(text.size()),
+        /*indent_px=*/narrow * 2.0f, 0.0f, text.c_str(), narrow, one_char * 2.0f);
+    assert(!applied.empty());
+    const float expected_max = narrow - one_char * 2.0f;
+    for (const indent::IndentedPosition& entry : applied) {
+      assert(entry.leading <= expected_max + kEps);
+    }
+    ++cases;
+  }
+
+  // UTF-16 代理对（CJK 扩展 B / Emoji）位于续行首时不拆半码点。
+  {
+    std::wstring surrogate_text(10, L'あ');
+    surrogate_text.push_back(static_cast<wchar_t>(0xD840));
+    surrogate_text.push_back(static_cast<wchar_t>(0xDC0B));
+    surrogate_text += std::wstring(6, L'あ');
+    auto layout = MakeLayout(factory.Get(), surrogate_text, width);
+    const auto applied = indent::Apply(
+        layout.Get(), static_cast<UINT32>(surrogate_text.size()), one_char,
+        0.0f, surrogate_text.c_str());
+    assert(!applied.empty());
+    assert(applied[0].position == 10);
+    // 验证缩进落在代理对整体（低代理下标 11 与高代理下标 10 拥有同一前导字距）。
+    ComPtr<IDWriteTextLayout1> layout1;
+    assert(SUCCEEDED(layout.As(&layout1)));
+    float leading_hi = 0.0f, trailing_hi = 0.0f, min_hi = 0.0f;
+    float leading_lo = 0.0f, trailing_lo = 0.0f, min_lo = 0.0f;
+    assert(SUCCEEDED(
+        layout1->GetCharacterSpacing(10, &leading_hi, &trailing_hi, &min_hi)));
+    assert(SUCCEEDED(
+        layout1->GetCharacterSpacing(11, &leading_lo, &trailing_lo, &min_lo)));
+    assert(Near(leading_hi, one_char) && Near(leading_lo, one_char));
+    ++cases;
+  }
+
   std::cout << "lyric_continuation_indent_test: " << cases << " cases passed\n";
   return 0;
 }

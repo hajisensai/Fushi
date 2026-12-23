@@ -680,6 +680,7 @@ class _AppleModernNarrowGeometry extends LyricsModernCardGeometry {
     final LyricsShellAppleNarrowLayout layout = LyricsShellAppleNarrowLayout(
       size,
       padding,
+      styles: kLyricsPlayerAppleTextStyles,
     );
     final TextScaler scaler = MediaQuery.textScalerOf(context);
     final TextDirection dir = Directionality.of(context);

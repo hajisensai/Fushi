@@ -63,8 +63,10 @@ Map<String, Object?>? _snapshot({
   int positionMs = 4500,
   LyricTimeline? timeline,
   bool userSource = false,
+  String? cover,
 }) => buildMusicCompanionSnapshot(
   item: item,
+  cover: cover ?? item?.coverPath,
   playing: true,
   positionMs: positionMs,
   durationMs: 261000,

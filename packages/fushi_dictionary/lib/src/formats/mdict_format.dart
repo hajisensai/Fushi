@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_archive/flutter_archive.dart';
+import 'package:fushi_core/storage/long_path_tree.dart';
 import 'package:path/path.dart' as path;
 
 import '../models/dictionary_operations_params.dart';
@@ -33,7 +34,7 @@ class MdictFormat extends DictionaryFormat {
 /// 在 Windows 与 Linux 上导出的名字必须一样。固定取路径字典序最小的那个。
 File? _findFileByExtension(Directory dir, String ext) {
   File? best;
-  for (final entity in dir.listSync(recursive: true)) {
+  for (final entity in listTreeSync(dir.path, followLinks: true)) {
     if (entity is File && entity.path.toLowerCase().endsWith(ext)) {
       if (best == null || entity.path.compareTo(best.path) < 0) {
         best = entity;

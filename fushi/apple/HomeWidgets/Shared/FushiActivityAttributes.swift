@@ -32,13 +32,14 @@ struct FushiPlaybackContent: Codable, Hashable {
   /// true：时间文字也按起止时刻自走（音乐）；false：只有进度条自走，文字用 Dart 的标签
   /// （有声书：进度条走本章、文字是整本，且倍速下墙钟 ≠ 音频时间）。
   var realtimeLabels: Bool?
+  /// App Group 里的封面相对路径（`covers/…`）；没有 App Group 时退化成符号图标。放在内容里
+  /// 而不是属性里：换曲、内嵌封面提取好（迟到）都要能更新。
+  var cover: String?
 }
 
 struct FushiPlaybackInfo: Codable, Hashable {
   /// `audiobook` / `music`
   var kind: String
-  /// App Group 里的封面相对路径（`covers/…`）；没有 App Group 时退化成符号图标。
-  var cover: String?
   var accessibilityPlay: String
   var accessibilityPause: String
   var accessibilityPrevious: String
@@ -68,7 +69,6 @@ struct FushiTaskInfo: Codable, Hashable {
     typealias ContentState = FushiPlaybackContent
 
     var kind: String
-    var cover: String?
     var accessibilityPlay: String
     var accessibilityPause: String
     var accessibilityPrevious: String
@@ -77,7 +77,6 @@ struct FushiTaskInfo: Codable, Hashable {
 
     init(_ info: FushiPlaybackInfo) {
       kind = info.kind
-      cover = info.cover
       accessibilityPlay = info.accessibilityPlay
       accessibilityPause = info.accessibilityPause
       accessibilityPrevious = info.accessibilityPrevious

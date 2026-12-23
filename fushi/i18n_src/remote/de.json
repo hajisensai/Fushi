@@ -2,6 +2,7 @@
   "remote_audio_source": "Remote-Audio",
   "remote_book_audiobook_download": "Hörbuch vom Peer herunterladen",
   "remote_book_audiobook_download_failed": "Hörbuch für dieses Buch konnte nicht heruntergeladen werden",
+  "remote_book_audiobook_keep_local": "Version dieses Geräts behalten",
   "remote_book_audiobook_redownload": "Hörbuch erneut vom Partnergerät herunterladen",
   "remote_book_audiobook_redownloaded": "Hörbuch erneut vom Partnergerät heruntergeladen",
   "remote_book_audiobook_update_available": "Update auf dem Partnergerät",

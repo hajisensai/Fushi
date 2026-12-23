@@ -670,6 +670,9 @@ void ApplyRoundedShellUnionAlphaMask(
 // （同 beginWindowResize 必须 PostMessage 的道理）。
 constexpr int kCopySelectionHotkeyId = 0xA1C0;
 constexpr UINT kShowContextMenuMessage = WM_APP + 0x70;
+// 卡内改句子时失去前台：在 WM_ACTIVATE 里直接藏窗会与系统正在进行的激活切换重入，
+// 投递出来再判。
+constexpr UINT kTextInputFocusLostMessage = WM_APP + 0x71;
 constexpr UINT kContextMenuCopyCommand = 1;
 constexpr UINT kContextMenuSelectAllCommand = 2;
 
@@ -860,12 +863,13 @@ void GlobalLookupWindow::HandleGlobalClick(POINT screen_pt,
              " winVisible=" +
              std::to_string(hwnd_ != nullptr && IsWindowVisible(hwnd_) ? 1 : 0) +
              " armed=" + std::to_string(mouse_hook_armed_ ? 1 : 0));
-  if (!IsShowing()) return;
   // BUG-2651 — 自绘右键菜单的模态循环里，点菜单项那一下常落在卡片 rect 之外；
   // 菜单自己负责「点菜单外即收起」，这里不能把它当成点卡外去关卡（那会在菜单
-  // 命令生效前就把宿主窗口藏掉）。
-  if (context_menu_active_) return;
-  if (lookup_pinned_) return;
+  // 命令生效前就把宿主窗口藏掉）。卡内改句子时同理：点输入法候选窗不是点卡外。
+  if (!ShouldHandleGlobalCardClick(IsShowing(), context_menu_active_,
+                                   lookup_pinned_, text_input_active_)) {
+    return;
+  }
   // TODO-867 P3c C4/E2 — the window is now the whole nested-stack bounding
   // box (E1): the transparent area BETWEEN cards is inside the HWND rect, so
   // a coarse "PtInRect -> Hide" would wrongly close on a click in that gap.
@@ -1236,6 +1240,8 @@ void GlobalLookupWindow::ForgetDeadWindow() {
   ReleaseDismissHooks();
   // HWND 已死，定时器随它一起没了；清掉 id 免得下次 Start 以为还开着（BUG-1479）。
   topmost_guard_timer_ = 0;
+  text_input_active_ = false;
+  text_input_return_foreground_ = nullptr;
   // BUG-2651 — 热键挂在死 HWND 上，随它一起失效；重建的新窗口从「未注册」起步。
   UnregisterHotKey(hwnd_, kCopySelectionHotkeyId);
   copy_hotkey_registered_ = false;
@@ -1938,6 +1944,10 @@ void GlobalLookupWindow::ReassertTopmost() {
   if (hwnd_ == nullptr || !IsShowing()) {
     return;
   }
+  // 打字时不重申：同置顶带里会反复盖住输入法候选窗。
+  if (text_input_active_) {
+    return;
+  }
   SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
 }
@@ -1983,6 +1993,8 @@ void GlobalLookupWindow::ApplyBlockCapture() {
 
 void GlobalLookupWindow::Hide(bool notify) {
   lookup_pinned_ = false;
+  // 正在卡里打字就关窗：前台先交还原程序再藏，否则系统会从 Z 序里另挑一个窗口激活。
+  EndTextInput();
   // Capture BEFORE clearing: the HiddenCallback must only fire on a transition
   // FROM on-screen (was_showing) so a double dismiss (mouse hook then foreground
   // hook, both fire on one click-outside) does not double-notify Dart.
@@ -3490,6 +3502,7 @@ void GlobalLookupWindow::ConfigureWebView() {
                   body.find("\"retryQueuedMine\"") != std::string::npos ||
                   body.find("\"findMinedMatches\"") != std::string::npos ||
                   body.find("\"openMinedNote\"") != std::string::npos ||
+                  body.find("\"swapMainDefinition\"") != std::string::npos ||
                   body.find("\"openInAnki\"") != std::string::npos ||
                   // Cross-app audio cache: the "adjust sentence audio" panel is
                   // drawn by popup.js inside THIS card (no foreground steal from
@@ -3497,6 +3510,10 @@ void GlobalLookupWindow::ConfigureWebView() {
                   // captured any audio and ships the waveform + preview WAV.
                   body.find("\"crossAppAudioAvailable\"") != std::string::npos ||
                   body.find("\"crossAppAudioPreview\"") != std::string::npos ||
+                  // Editing the sentence inside the card: Dart lends this
+                  // window the keyboard (setCardTextInput) and replies with
+                  // the sentence the card would mine.
+                  body.find("\"cardTextInput\"") != std::string::npos ||
                   // Fushi review (SRS) word status + open-card badge: the main
                   // Dart engine answers from the SRS store (or null / false
                   // while the review module is off).
@@ -4133,6 +4150,84 @@ void GlobalLookupWindow::ForwardGlobalClickToHost(int screen_x, int screen_y) {
   webview_->ExecuteScript(script.c_str(), nullptr);
 }
 
+// 拍板 7kbmnugTRi-window — 卡内改句子：键盘的借与还。
+bool GlobalLookupWindow::SetTextInputActive(bool active) {
+  if (!active) {
+    EndTextInput();
+    return false;
+  }
+  if (!IsShowing() || !revealed_ || direct_process_client_active_ ||
+      controller_ == nullptr) {
+    return false;
+  }
+  const HWND previous_foreground = GetForegroundWindow();
+  const bool self_activation_was_allowed = self_activation_allowed_;
+  self_activation_allowed_ = true;
+  if (previous_foreground != hwnd_ && !SetForegroundWindow(hwnd_)) {
+    // 点卡片的那一下由 WebView2 的浏览器进程收走，系统可能不认本进程「刚收到输入」
+    // 而拒绝。借当前前台线程的输入状态再试一次。
+    const DWORD foreground_thread =
+        previous_foreground != nullptr
+            ? GetWindowThreadProcessId(previous_foreground, nullptr)
+            : 0;
+    const DWORD self_thread = GetCurrentThreadId();
+    if (foreground_thread != 0 && foreground_thread != self_thread &&
+        AttachThreadInput(self_thread, foreground_thread, TRUE)) {
+      SetForegroundWindow(hwnd_);
+      AttachThreadInput(self_thread, foreground_thread, FALSE);
+    }
+  }
+  const bool focused =
+      GetForegroundWindow() == hwnd_ &&
+      SUCCEEDED(controller_->MoveFocus(
+          COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC));
+  self_activation_allowed_ = self_activation_was_allowed;
+  if (previous_foreground != hwnd_) {
+    text_input_return_foreground_ = previous_foreground;
+  }
+  if (GetForegroundWindow() == hwnd_) {
+    text_input_active_ = true;
+    UpdateCopyHotkey();
+  }
+  NativeGlog("lookup text input begin focused=" +
+             std::to_string(focused ? 1 : 0) +
+             " active=" + std::to_string(text_input_active_ ? 1 : 0));
+  return focused;
+}
+
+void GlobalLookupWindow::EndTextInput() {
+  const HWND return_foreground = text_input_return_foreground_;
+  text_input_return_foreground_ = nullptr;
+  if (!text_input_active_) {
+    return;
+  }
+  // 先清标志再交还：随后的 WM_ACTIVATE/WA_INACTIVE 是本进程主动交还，不算失焦。
+  text_input_active_ = false;
+  UpdateCopyHotkey();
+  if (GetForegroundWindow() != hwnd_ || return_foreground == nullptr ||
+      !IsWindow(return_foreground)) {
+    return;
+  }
+  // 前台钩子也会看到这次交还（BUG-2651 同款放行）。
+  expected_foreground_return_ = return_foreground;
+  if (!SetForegroundWindow(return_foreground)) {
+    expected_foreground_return_ = nullptr;
+  }
+}
+
+void GlobalLookupWindow::HandleTextInputFocusLoss() {
+  if (!text_input_active_ || GetForegroundWindow() == hwnd_) {
+    return;
+  }
+  // 用户自己切走了：前台已经是别人的，不交还；没钉住的卡照常关。
+  text_input_active_ = false;
+  text_input_return_foreground_ = nullptr;
+  UpdateCopyHotkey();
+  if (!lookup_pinned_ && IsShowing()) {
+    Hide();
+  }
+}
+
 // BUG-2651 (issue #1581) — 卡片内选区复制。
 void GlobalLookupWindow::OnOverlaySelectionChanged(bool has_selection) {
   selection_present_ = has_selection;
@@ -4143,7 +4238,8 @@ void GlobalLookupWindow::UpdateCopyHotkey() {
   // 「卡片在屏 && 卡片里有非空选区」是接管 Ctrl+C 的唯一条件：卡片一离屏
   // （Hide 的所有来路：点卡外、前台切走、程序化重置）立刻交还，用户在别的应用
   // 里的 Ctrl+C 永远不会被截走。
-  const bool wanted = selection_present_ && IsShowing();
+  // 卡内改句子时键盘已经归卡片，输入框自己处理 Ctrl+C，不能再用热键截走。
+  const bool wanted = selection_present_ && IsShowing() && !text_input_active_;
   if (wanted == copy_hotkey_registered_) {
     return;
   }
@@ -4394,6 +4490,14 @@ LRESULT GlobalLookupWindow::HandleMessage(UINT message, WPARAM wparam,
       return 0;
     case kShowContextMenuMessage:
       ShowPendingContextMenu();
+      return 0;
+    case WM_ACTIVATE:
+      if (IsTextInputFocusLoss(wparam, text_input_active_)) {
+        PostMessage(hwnd_, kTextInputFocusLostMessage, 0, 0);
+      }
+      return DefWindowProc(hwnd_, message, wparam, lparam);
+    case kTextInputFocusLostMessage:
+      HandleTextInputFocusLoss();
       return 0;
     case fushi::kLowLevelMouseClickMessage:
       // BUG-1048 — 钩子线程投递的全局点击（wparam 打包屏幕物理坐标，lparam=是否

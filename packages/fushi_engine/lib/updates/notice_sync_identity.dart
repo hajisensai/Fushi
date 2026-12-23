@@ -85,6 +85,35 @@ List<String> noticeSyncKeysOfRow(UpdateFeedEntryRow row) {
         );
 }
 
+/// 一条通知在本机账本里的键：能同步的就是 [noticeSyncKeys]；只属于本机的给一个本机键
+/// （带前缀，[isNoticeSyncKey] 不认，所以进不了同步清单）。
+List<String> noticeLedgerKeys({
+  required UpdateFeedKind kind,
+  required String targetKey,
+  String? detailJson,
+}) {
+  final List<String> shared = noticeSyncKeys(
+    kind: kind,
+    targetKey: targetKey,
+    detailJson: detailJson,
+  );
+  return shared.isNotEmpty
+      ? shared
+      : <String>['local:${_digest('${kind.dbValue}|$targetKey')}'];
+}
+
+/// 一行条目在本机账本里的键（认不出的域 = 空）。
+List<String> noticeLedgerKeysOfRow(UpdateFeedEntryRow row) {
+  final UpdateFeedKind? kind = UpdateFeedKind.fromDbValue(row.kind);
+  return kind == null
+      ? const <String>[]
+      : noticeLedgerKeys(
+          kind: kind,
+          targetKey: row.targetKey,
+          detailJson: row.detailJson,
+        );
+}
+
 /// [value] 的形状是不是一个标识（对端送来的键先过它）。
 bool isNoticeSyncKey(String value) => _keyPattern.hasMatch(value);
 

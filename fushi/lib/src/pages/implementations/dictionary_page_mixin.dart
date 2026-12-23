@@ -1149,6 +1149,7 @@ mixin DictionaryPageMixin {
       runHidden: runWithLookupPopupHidden,
       openChooser: openChooser,
       overrides: MiningRequestOverrides.readFrom(fields),
+      popupFields: fields,
     );
     if (minedNew?.queued ?? false) return minedNew!;
     if (!r.ankiConnect && failed != null) return failed!;

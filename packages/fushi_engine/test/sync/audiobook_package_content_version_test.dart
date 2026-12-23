@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/sync/sync_audiobook_playback.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:path/path.dart' as p;
@@ -25,6 +26,13 @@ class _AudiobookHost
 
   /// 第 N 代导出的字节：每个字节都是导出代数，拼错一眼可见。
   List<int> bytesOf(int generation) => List<int>.filled(size, generation);
+
+  @override
+  Future<void> importAudiobookIfUnchanged(
+    File packageFile, {
+    required String bookKeyOverride,
+    required AudiobookExpectedContent expected,
+  }) => throw UnimplementedError();
 
   @override
   Future<String?> audiobookContentRevision(String identity) async =>

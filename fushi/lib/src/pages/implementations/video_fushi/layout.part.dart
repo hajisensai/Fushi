@@ -1,7 +1,7 @@
 // GENERATED-NOTE: extracted from video_fushi_page.dart (TODO-590 batch16).
 part of '../video_fushi_page.dart';
 
-/// 字幕的内容语言：用户对本视频手动指定（VideoBooks.language）> 当前字幕轨声明的
+/// 字幕的内容语言：用户对本视频手动指定（VideoBooks.language）> 所在作品的默认语言 > 当前字幕轨声明的
 /// language > 全局默认内容语言。三档全空 → null，字幕层退回历史兜底链（逐像素不变）。
 ///
 /// 顺便登记为**查词来源语言**：在视频里查词时，词头是字幕里的那个词，语言由字幕
@@ -11,7 +11,7 @@ part of '../video_fushi_page.dart';
 extension _VideoSubtitleLanguage on _VideoFushiPageState {
   String? _resolveSubtitleLanguage(VideoPlayerController controller) {
     final String? resolved = resolveContentLanguage(
-      explicit: _bookRow?.language,
+      explicit: _declaredContentLanguage,
       metadata: controller.currentSubtitleLanguage,
       globalDefault: appModel.prefsRepo.defaultContentLanguage,
     );

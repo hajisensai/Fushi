@@ -17,6 +17,7 @@
 /// | `PUT playlists/<uid>/entries/<entryId>/position {index}` | 挪条目 |
 /// | `PUT playlists/<uid> {name}`、`DELETE playlists/<uid>` | 改名 / 删除 |
 /// | `GET search?q&limit` | 搜索 |
+/// | `GET tracks?offset&limit` | 整库曲目页（每页上限 [kRemoteMusicTrackPageLimit]，带署名艺人 id） |
 /// | `GET tracks/<uid>` | 单曲 |
 /// | `GET tracks/<uid>/lyrics`（204 = 没有）、`PUT tracks/<uid>/lyrics {format, raw, offsetMs}` | 歌词 / 换来源 |
 /// | `PUT tracks/<uid>/lyrics/offset {source, offsetMs, updatedAt}` | 整首偏移 |
@@ -459,6 +460,14 @@ class MusicLibraryHostModule extends InterconnectHostModule {
             q['q'] ?? '',
             limit: int.tryParse(q['limit'] ?? '') ?? 30,
           )).toJson(),
+        );
+      case <String>['tracks']:
+        if (method != 'GET') return shelf.Response(405);
+        return _json(
+          (await h.listTracks(
+            offset: offset,
+            limit: limit,
+          )).toJson((RemoteMusicTrack t) => t.toJson()),
         );
       case <String>['tracks', final String uid]:
         if (method != 'GET') return shelf.Response(405);

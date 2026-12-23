@@ -1,0 +1,13 @@
+{
+  "visual_search_action": "用图片搜索",
+  "visual_search_browser_failed": "结果已就绪，但没能打开浏览器。请设好默认浏览器后再试。",
+  "visual_search_confirm_body": "只会把上面这张裁切图上传到 ${service}（${host}），确认前不发送任何内容。结果在浏览器里打开。",
+  "visual_search_confirm_title": "把这张图发给图片搜索服务？",
+  "visual_search_confirm_upload": "上传并搜索",
+  "visual_search_no_results": "图片已发出，但 ${service} 没有返回结果页。请重试，或换一个服务。",
+  "visual_search_ocr_offer": "可以把没认出来的文字裁出来，用图片搜索服务认字。发送前会先给你看裁切图和服务名称。",
+  "visual_search_ocr_offer_confirm": "裁切图片",
+  "visual_search_preview_label": "将上传的裁切图",
+  "visual_search_upload_failed": "没能上传到 ${service}。请检查网络，或换一个服务。",
+  "visual_search_uploading": "正在上传到 ${service}…"
+}

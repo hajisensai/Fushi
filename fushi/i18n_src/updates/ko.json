@@ -11,7 +11,7 @@
   "updates_extension_auto_updated": "자동으로 업데이트됨",
   "updates_history_clear": "기록 지우기",
   "updates_history_clear_confirm_action": "지우기",
-  "updates_history_clear_confirm_body": "\"$scope\"의 모든 항목을 삭제하시겠습니까? 아직 설치하지 않은 새 앱 버전처럼 보류 중인 업데이트는 다음 확인 때 다시 표시됩니다.",
+  "updates_history_clear_confirm_body": "\"$scope\"의 모든 기록을 삭제할까요? 지운 알림은 다시 표시되지 않으며, 더 새로운 내용(예: 더 새로운 버전)이 나오면 다시 알려 드립니다.",
   "updates_history_clear_confirm_title": "업데이트 기록을 지우시겠습니까?",
   "updates_history_cleared": "항목 $count개를 지웠습니다",
   "updates_kind_anime_extension": "비디오 확장 프로그램",

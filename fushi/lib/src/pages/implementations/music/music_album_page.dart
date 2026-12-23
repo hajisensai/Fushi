@@ -45,6 +45,8 @@ import 'package:fushi/src/pages/implementations/music/music_track_actions.dart'
 import 'package:fushi/src/pages/implementations/music/music_track_list.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_row_surface.dart';
 import 'package:fushi/src/pages/implementations/music/music_collection_view.dart';
+import 'package:fushi/src/pages/implementations/music/music_now_playing_bar.dart'
+    show openMusicPlayerIfPreferred;
 import 'package:fushi/src/utils/components/fushi_cover_block.dart'
     show FushiCoverBlockSize;
 import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
@@ -700,8 +702,13 @@ class _AlbumDiscListState extends ConsumerState<_AlbumDiscList>
         ),
       ),
     );
+    void playFrom(int i) {
+      play(i);
+      openMusicPlayerIfPreferred(context);
+    }
+
     final _AlbumTrackSelection sel = widget.selection;
-    void tap(int i) => sel.tap(tracks[i].trackUid, () => play(i));
+    void tap(int i) => sel.tap(tracks[i].trackUid, () => playFrom(i));
     void longPress(int i) => sel.longPress(tracks[i].trackUid);
     Widget check(int i) => MusicSelectionCheck(
       key: ValueKey<String>('music-album-track-check-${tracks[i].trackUid}'),
@@ -714,7 +721,7 @@ class _AlbumDiscListState extends ConsumerState<_AlbumDiscList>
       tracks[i],
       album: album,
       trackPathOf: trackPathOf,
-      onPlay: () => play(i),
+      onPlay: () => playFrom(i),
       extra: <MusicMenuAction>[
         MusicMenuAction(
           id: 'select',

@@ -94,7 +94,7 @@ extension _VideoLookupFavorite on _VideoFushiPageState {
       );
     }
     if (!mounted) return 0;
-    // 「高级制卡」的「查词时画面」就是这一刻；对话框试听挪走播放头后也据此放回。
+    // 「高级制卡」的「查词时画面」就是这一刻。
     _lastLookupPositionMs = controller.positionMs;
     _pauseForLookup(PlaybackHoldReason.lookup);
     _lastLookupSentence = sentence;

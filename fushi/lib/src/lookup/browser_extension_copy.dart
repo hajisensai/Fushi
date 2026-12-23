@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:collection/collection.dart' show ListEquality;
+import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
     show replaceFileAtomically;
 import 'package:path/path.dart' as p;
@@ -148,10 +149,7 @@ Future<List<String>> _obsoleteFiles(
       Platform.isWindows || Platform.isMacOS ? rel.toLowerCase() : rel;
   final Set<String> keep = wanted.map(key).toSet();
   final List<String> obsolete = <String>[];
-  await for (final FileSystemEntity entity in dest.list(
-    recursive: true,
-    followLinks: false,
-  )) {
+  await for (final FileSystemEntity entity in listTree(dest.path)) {
     if (entity is Directory) continue;
     final List<String> parts = p.split(
       p.relative(entity.path, from: dest.path),
@@ -166,10 +164,7 @@ Future<List<String>> _obsoleteFiles(
 /// 删掉 [dest] 下的空目录（由深到浅；不含暂存子目录与 [dest] 自己）。
 Future<void> _deleteEmptyDirectories(Directory dest) async {
   final List<Directory> directories = <Directory>[
-    await for (final FileSystemEntity entity in dest.list(
-      recursive: true,
-      followLinks: false,
-    ))
+    await for (final FileSystemEntity entity in listTree(dest.path))
       if (entity is Directory &&
           p.split(p.relative(entity.path, from: dest.path)).first !=
               kBrowserExtensionStagingDirName)

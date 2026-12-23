@@ -10,6 +10,7 @@ class _FakeChannel extends HomeWidgetChannel {
   _FakeChannel();
 
   final List<String> calls = <String>[];
+  final List<Object?> updateCovers = <Object?>[];
   final List<Map<String, Object?>?> endFinalStates = <Map<String, Object?>?>[];
   final List<double?> endLingers = <double?>[];
   bool enabled = true;
@@ -40,6 +41,7 @@ class _FakeChannel extends HomeWidgetChannel {
 
   @override
   Future<void> updatePlayback(String id, Map<String, Object?> state) async {
+    updateCovers.add(state['cover']);
     calls.add('updatePlayback:$id:${state['isPlaying']}:${state['line']}');
   }
 
@@ -73,6 +75,7 @@ PlaybackActivitySample _playback({
   bool playing = true,
   String line = 'a',
   String kind = 'audiobook',
+  String? cover,
 }) => PlaybackActivitySample(
   kind: kind,
   attributes: <String, Object?>{'kind': kind},
@@ -84,6 +87,7 @@ PlaybackActivitySample _playback({
     progress: 0.1,
     elapsedLabel: '0:01',
     remainingLabel: '-9:59',
+    cover: cover,
   ),
 );
 
@@ -137,6 +141,21 @@ void main() {
         'updatePlayback:Playback0:true:b',
       ]);
     });
+
+    test(
+      'a cover that arrives late or changes is pushed to the activity',
+      () async {
+        final LiveActivityController c = controller();
+        playback = _playback();
+        await c.syncPlayback();
+        playback = _playback(cover: '/c/embedded.jpg');
+        await c.syncPlayback();
+        await c.syncPlayback();
+        playback = _playback();
+        await c.syncPlayback();
+        expect(channel.updateCovers, <Object?>['/c/embedded.jpg', null]);
+      },
+    );
 
     test('a paused session never starts an activity', () async {
       final LiveActivityController c = controller();

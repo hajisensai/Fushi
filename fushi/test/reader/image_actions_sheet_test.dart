@@ -54,6 +54,7 @@ void main() {
         expect(imageActionsFor(platform), <ImageAction>[
           ImageAction.save,
           ImageAction.share,
+          ImageAction.search,
         ], reason: '$platform');
       }
     });
@@ -62,12 +63,14 @@ void main() {
       expect(imageActionsFor(TargetPlatform.windows), <ImageAction>[
         ImageAction.save,
         ImageAction.copy,
+        ImageAction.search,
       ]);
     });
 
-    test('Linux：只有保存（share_plus 无 Linux 注册）', () {
+    test('Linux：没有分享与复制（share_plus 无 Linux 注册）', () {
       expect(imageActionsFor(TargetPlatform.linux), <ImageAction>[
         ImageAction.save,
+        ImageAction.search,
       ]);
     });
   });

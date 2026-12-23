@@ -3833,7 +3833,12 @@ function fushiApplyTheme(c, theme, applyBox) {
     // 只是镜像，不参与任何决策——真相源仍是 app。
     fushiMirrorPopupSize(box.width, box.maxHeight);
     fushiHost.style.width = box.width + 'px';
-    fushiHost.style.maxWidth = 'calc(100vw - 16px)';
+    const boxZoom = (box.zoom > 0 && isFinite(box.zoom)) ? box.zoom : 1;
+    // CSS zoom multiplies max-width too; divide viewport budget by zoom so
+    // zoomed extension popups never overflow narrow viewports.
+    fushiHost.style.maxWidth = window.innerWidth > 0
+      ? Math.max(120, (window.innerWidth - 16) / boxZoom) + 'px'
+      : 'calc(100vw - 16px)';
     // BUG-1726：记住原始 maxHeight（CSS 串 + px 数）。落点/复算写 maxHeight 时把
     // 「所选一侧可用空间」与它取 min 写回——夹取只缩不放，不放大用户配置的弹窗上限。
     fushiHostBaseMaxHeight = 'min(' + box.maxHeight + 'px, 80vh)';
@@ -4000,10 +4005,13 @@ function fushiApplyPlacement() {
   const c = fushiContainer;
   if (!fushiHost || !c) return;
   const wordRect = fushiPlaceAnchor;
+  // BUG-688：host 带 zoom，fixed 坐标/夹高/maxWidth 写入前除以 zoom；zoom 缺省 1 时零影响。
+  const zoom = parseFloat(fushiHost.style.zoom) || 1;
+  if (window.innerWidth > 0) {
+    fushiHost.style.maxWidth = Math.max(120, (window.innerWidth - 16) / zoom) + 'px';
+  }
   // BUG-688：量 host 的 rect（被 max-height 夹住=可见尺寸）作宽度与首选高度。
   const hostRect = fushiHost.getBoundingClientRect();
-  // BUG-688：host 带 zoom，fixed 坐标/夹高写入前除以 zoom；zoom 缺省 1 时零影响。
-  const zoom = parseFloat(fushiHost.style.zoom) || 1;
   // BUG-1726：高度取「容器内容自然高度」与 host 可见高的较大者——host 被 maxHeight 夹住后
   // rect 不再长高，容器（overflow:visible）仍如实反映内容还想要多高（否则上一轮夹高会把复算
   // 卡死在旧高度）；再按 theme 上限封顶，不让超长内容按一个永远渲染不出的高度去翻边。

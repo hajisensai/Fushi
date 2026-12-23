@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/controls/drag_auto_scroll_region.dart';
@@ -130,7 +129,7 @@ class _DragSelectRegionState extends State<DragSelectRegion>
   bool _onScroll(ScrollNotification _) {
     if (_pointer != null && !_resyncScheduled) {
       _resyncScheduled = true;
-      SchedulerBinding.instance.addPostFrameCallback((_) {
+      schedulePostFrame((_) {
         _resyncScheduled = false;
         if (mounted) _sync();
       });

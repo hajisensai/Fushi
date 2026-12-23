@@ -81,7 +81,7 @@ void _expectLensOver(WidgetTester tester, String label) {
   expect(lens.left, lessThanOrEqualTo(text.left));
   expect(lens.left + lens.width, greaterThanOrEqualTo(text.right));
   expect(lens.top, lessThanOrEqualTo(text.top));
-  expect(lens.top + lens.height, greaterThanOrEqualTo(text.bottom));
+  expect(lens.top + lens.height!, greaterThanOrEqualTo(text.bottom));
 }
 
 void main() {

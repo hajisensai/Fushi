@@ -8,6 +8,7 @@ import 'package:fushi/src/reader/font_file_health.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_compute/fushi_compute.dart' show FfcArchiveFormat;
 import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
+import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_engine/utils/archive/archive_unpacker.dart';
 import 'package:fushi_engine/utils/misc/safe_file_name.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
@@ -350,10 +351,7 @@ class FontDownloadService {
       // 按包内相对路径排序：落地顺序（批量结果、同名家族的先后）不随文件系统枚举顺序变。
       final List<File> fontFiles = <File>[
         if (await unpacked.exists())
-          await for (final FileSystemEntity entity in unpacked.list(
-            recursive: true,
-            followLinks: false,
-          ))
+          await for (final FileSystemEntity entity in listTree(unpacked.path))
             if (entity is File && isFontFileName(entity.path)) entity,
       ];
       fontFiles.sort(

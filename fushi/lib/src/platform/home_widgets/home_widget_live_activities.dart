@@ -14,6 +14,7 @@ import 'package:fushi/src/media/audiobook/audiobook_transcribe_tasks_section.dar
 import 'package:fushi/src/media/music/lyrics/music_lyrics_live.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
+import 'package:fushi/src/media/music/music_session.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/platform/home_widgets/home_widget_channel.dart';
 import 'package:fushi/src/platform/home_widgets/live_activity_controller.dart';
@@ -41,7 +42,8 @@ class HomeWidgetLiveActivities {
 
   AudiobookSession? _session;
   AudiobookPlayerController? _controller;
-  MusicPlayerEngine? _music;
+  MusicSession? _musicSession;
+  MusicPlayerEngine? get _music => _musicSession?.engine;
   MusicLyricsLive? _lyrics;
   AudiobookTranscribeImportQueue? _queue;
   bool _backgrounded = false;
@@ -61,7 +63,8 @@ class HomeWidgetLiveActivities {
     if (_disposed) return;
     _session = appModel.audiobookHost.audiobookSession
       ..addListener(_onAudiobookSession);
-    _music = appModel.musicHost.musicSession.engine
+    // 听会话而不是引擎：封面提取好、NSFW / 上锁判定变化也从会话通知。
+    _musicSession = appModel.musicHost.musicSession
       ..addListener(_schedulePlayback);
     _lyrics = appModel.musicHost.musicLyricsLive
       ..addListener(_schedulePlayback)
@@ -78,7 +81,7 @@ class HomeWidgetLiveActivities {
     _disposed = true;
     _session?.removeListener(_onAudiobookSession);
     _controller?.removeListener(_schedulePlayback);
-    _music?.removeListener(_schedulePlayback);
+    _musicSession?.removeListener(_schedulePlayback);
     _lyrics
       ?..removeListener(_schedulePlayback)
       ..setLiveActivityWanted(false);
@@ -220,11 +223,10 @@ class HomeWidgetLiveActivities {
     return File(local).existsSync() ? local : null;
   }
 
-  Map<String, Object?> _attributes(String kind, String? cover) {
+  Map<String, Object?> _attributes(String kind) {
     final bool music = kind == 'music';
     return <String, Object?>{
       'kind': kind,
-      'cover': _localCover(cover),
       'accessibilityPlay': t.widget_label_play,
       'accessibilityPause': t.widget_label_pause,
       'accessibilityPrevious': music
@@ -245,6 +247,9 @@ class HomeWidgetLiveActivities {
         music != null && music.current != null && music.isPlaying;
     if (musicActive || (c == null && music?.current != null)) {
       final MusicPlayItem item = music!.current!;
+      final MusicSession session = _musicSession!;
+      // 上锁 / 临时授权的曲目不露在锁屏 / 灵动岛上（与系统媒体卡同一判定）。
+      if (session.hiddenFromSurfaces(item)) return null;
       final Duration duration = Duration(milliseconds: item.durationMs ?? 0);
       final Duration position = music.position;
       final ({double startedAt, double endsAt})? clock = music.isPlaying
@@ -258,7 +263,7 @@ class HomeWidgetLiveActivities {
       final String line = _lyrics?.currentLineText ?? '';
       return PlaybackActivitySample(
         kind: 'music',
-        attributes: _attributes('music', item.coverPath),
+        attributes: _attributes('music'),
         state: PlaybackActivityState(
           title: item.title,
           subtitle: item.artist ?? '',
@@ -273,10 +278,14 @@ class HomeWidgetLiveActivities {
           elapsedLabel: formatPlaybackClock(position),
           remainingLabel: '-${formatPlaybackClock(duration - position)}',
           realtimeLabels: true,
+          cover: _localCover(session.surfaceCover(item)),
         ),
       );
     }
     if (c == null || book == null) return null;
+    // 上锁的有声书同样不露在锁屏 / 灵动岛上（与系统媒体卡、桌面小组件同一判定；判定变化时
+    // 会话会通知，活动随之收掉 / 重新出现）。
+    if (_session!.hiddenFromSurfaces) return null;
     final String line = c.displayCueForFloatingLyric?.text.trim() ?? '';
     if (line != _favoriteCheckedFor) {
       _favoriteCheckedFor = line;
@@ -302,7 +311,7 @@ class HomeWidgetLiveActivities {
     final Duration remaining = total > global ? total - global : Duration.zero;
     return PlaybackActivitySample(
       kind: 'audiobook',
-      attributes: _attributes('audiobook', book.coverPath),
+      attributes: _attributes('audiobook'),
       state: PlaybackActivityState(
         title: book.title,
         subtitle: book.author ?? '',
@@ -320,6 +329,7 @@ class HomeWidgetLiveActivities {
             : null,
         canFavorite: line.isNotEmpty,
         favorited: _currentFavorited,
+        cover: _localCover(_session!.surfaceCover),
       ),
     );
   }
