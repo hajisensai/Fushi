@@ -846,6 +846,9 @@ class SrsStoreChangeFeed extends Notifier<SrsChangeTicks> {
   int _loud = 0;
   int _noPush = 0;
   final Set<SrsDataKind> _owed = <SrsDataKind>{};
+
+  /// 上一次叫醒计数类（[SrsDataKind.stats]）时库的「此刻」：到期数、今日已学按 SRS 日算，过了翻日就不再是今天的。
+  int? _countsAt;
   bool _disposed = false;
 
   @override
@@ -869,6 +872,7 @@ class SrsStoreChangeFeed extends Notifier<SrsChangeTicks> {
     unawaited(_sub?.cancel());
     _store = store;
     _sub = store?.changes.listen(_onChange);
+    _countsAt = store?.now().$1;
     // 换了一份库（切配置 / 关模块再开）：订阅方手里的都是旧库的数据。第一次挂上不算（还没人读过）。
     if (replaced) _bump(SrsDataKind.values.toSet());
   }
@@ -879,6 +883,7 @@ class SrsStoreChangeFeed extends Notifier<SrsChangeTicks> {
     bool live = true,
     bool localWrite = false,
   }) {
+    if (kinds.contains(SrsDataKind.stats)) _countsAt = _store?.now().$1;
     state = SrsChangeTicks(
       kinds: <SrsDataKind, int>{
         ...state.kinds,
@@ -918,6 +923,25 @@ class SrsStoreChangeFeed extends Notifier<SrsChangeTicks> {
       live: data && !(hold && _noPush > 0),
       localWrite: local && _noPush == 0,
     );
+    if (!hold && !kinds.contains(SrsDataKind.stats)) {
+      unawaited(_wakeCountsOnNewDay());
+    }
+  }
+
+  /// 计数类上次被叫醒之后翻过了 SRS 日就补叫一次：这条事件（查词、收起牌组）没改复习数据，但到期数、今日已学已经是
+  /// 昨天的（app 开着过夜，第二天先查词、还没复习）。
+  Future<void> _wakeCountsOnNewDay() async {
+    final SrsCollection? store = _store;
+    if (store == null) return;
+    try {
+      final SrsDayContext day = await store.dayContext();
+      final int? since = _countsAt;
+      if (_disposed || since == null || !identical(store, _store)) return;
+      if (day.dayIndexOf(since) == day.dayIndexOf(store.now().$1)) return;
+      _bump(const <SrsDataKind>{SrsDataKind.stats});
+    } catch (e, stack) {
+      ErrorLogService.instance.log('SrsStoreChangeFeed.newDay', e, stack);
+    }
   }
 
   /// 跑 [body]；期间落下的本机写入只记互联推送，不让列表重读（欠一次，[settle] 时补）。见类注释。

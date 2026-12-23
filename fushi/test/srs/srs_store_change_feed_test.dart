@@ -19,7 +19,8 @@ import 'package:fushi_core/fushi_core.dart' show FushiDatabase, SrsCardCacheRow;
 import 'package:fushi_engine/srs/srs_builtin.dart' show srsLapisFieldId;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_folder_location.dart';
-import 'package:fushi_srs/fushi_srs.dart' show SrsEntityKind, SrsFieldKeys;
+import 'package:fushi_srs/fushi_srs.dart'
+    show SrsDayContext, SrsEntityKind, SrsFieldKeys, SrsTimeSource;
 
 import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
@@ -35,6 +36,15 @@ class _EventStore implements SrsDbStore {
 
   @override
   Stream<SrsStoreChange> get changes => controller.stream;
+
+  int nowMs = DateTime.utc(2026, 10, 1, 12).millisecondsSinceEpoch;
+
+  @override
+  (int, SrsTimeSource) now() => (nowMs, SrsTimeSource.wall);
+
+  @override
+  Future<SrsDayContext> dayContext() async =>
+      const SrsDayContext(utcOffsetMin: 0, rolloverHour: 4);
 
   @override
   void checkForChanges({
@@ -273,6 +283,26 @@ void main() {
         'any',
         'push',
       });
+    });
+
+    test('开着过夜：翻日后第一次查词把计数类补叫一次，同一天里不再叫', () async {
+      Future<Set<String>> lookup() => woke(() async {
+        store.controller.add(local());
+        await Future<void>.delayed(Duration.zero);
+      });
+      expect(await lookup(), <String>{'any', 'push'});
+      // 次日 03:59 仍是同一个 SRS 日（4 点翻日）。
+      store.nowMs = DateTime.utc(2026, 10, 2, 3, 59).millisecondsSinceEpoch;
+      expect(await lookup(), <String>{'any', 'push'});
+      store.nowMs = DateTime.utc(2026, 10, 2, 4).millisecondsSinceEpoch;
+      expect(await lookup(), <String>{
+        'stats',
+        'counts',
+        'any',
+        'live',
+        'push',
+      });
+      expect(await lookup(), <String>{'any', 'push'});
     });
 
     test('评分只叫醒统计与计数；收起牌组只叫醒牌组树与计数；改内容全部叫醒；RWKV 重查叫醒统计与计数', () async {
