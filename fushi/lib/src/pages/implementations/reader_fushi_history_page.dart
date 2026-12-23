@@ -3,6 +3,7 @@ import 'dart:convert' show jsonEncode;
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show listEquals;
+import 'package:fushi/src/media/async_file_existence_cache.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -897,6 +898,8 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     // 重跑（本 State 存活、future 非 null）。这里显式监听刷新信号重载映射，使后台
     // 合集同步落库后书架立即成组（否则合集不渲染，直到重启 app）。
     listenTo(mediaType.tabRefreshNotifier, _reloadShelfMapsOnTabRefresh);
+    // 合集自设封面 / 远端书封面的文件缺失是后台探到的：探到后换成回退封面。
+    listenTo(LocalCoverPresence.instance, () => _rebuild(() {}));
     // BUG-1699：refreshTab 信号只覆盖「谁写库谁记得通知」登记过的路径（全量同步
     // 收尾的 refreshAfterSyncRun）；防抖轻量合集同步（runCollectionsOnly）与其它
     // 写入者没有登记，落库后书架照旧散卡。直接订阅合集两张表的数据层信号，任何
@@ -3703,13 +3706,13 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     final Widget front;
     final MediaCollectionRow? collection = group.collection;
     final String? own = rootRegistry.tryResolveNullable(collection?.coverPath);
-    if (own != null && own.isNotEmpty && File(own).existsSync()) {
+    if (LocalCoverPresence.instance.mayExist(own)) {
       frontIndex = null;
       front = MediaNsfwCover(
         target: collection == null
             ? null
             : MediaNsfwTarget.collection(collection.id),
-        child: _buildFileCover(own, Icons.collections_bookmark_outlined),
+        child: _buildFileCover(own!, Icons.collections_bookmark_outlined),
       );
     } else {
       frontIndex = _collectionContinueIndex(group) ?? 0;
@@ -3889,9 +3892,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     MediaCollectionRow collection,
   ) async {
     final String? own = rootRegistry.tryResolveNullable(collection.coverPath);
-    if (own != null && own.isNotEmpty && File(own).existsSync()) {
-      return resizedFileImage(File(own));
-    }
+    if (presentCoverImage(own) case final ImageProvider image) return image;
     final List<MediaItem> books =
         ref.read(fushiBooksProvider(JapaneseLanguage.instance)).valueOrNull ??
         const <MediaItem>[];

@@ -11,9 +11,9 @@
 library;
 
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/media/async_file_existence_cache.dart';
 import 'package:fushi/src/media/links/media_link_entries.dart';
 import 'package:fushi/src/media/links/media_link_opener.dart';
 import 'package:fushi/src/media/links/media_links_section.dart'
@@ -25,6 +25,7 @@ import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
+import 'package:fushi/src/utils/cover_image.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/net/app_http_image.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -110,7 +111,19 @@ class _PersonDetailPageState extends ConsumerState<PersonDetailPage> {
   @override
   void initState() {
     super.initState();
+    LocalCoverPresence.instance.addListener(_onCoverPresence);
     _data = _load();
+  }
+
+  @override
+  void dispose() {
+    LocalCoverPresence.instance.removeListener(_onCoverPresence);
+    super.dispose();
+  }
+
+  /// 本地图缺失是后台探到的：探到后落到远程图 / 占位。
+  void _onCoverPresence() {
+    if (mounted) setState(() {});
   }
 
   Future<PersonPageData?> _load() async {
@@ -303,9 +316,7 @@ class _PersonDetailPageState extends ConsumerState<PersonDetailPage> {
 
 /// 卡片 / 头像的图：本地文件优先，其次 URL；都没有 null。
 ImageProvider? personImageOf(String? path, String? url) {
-  if (path != null && path.isNotEmpty && File(path).existsSync()) {
-    return FileImage(File(path));
-  }
+  if (presentCoverImage(path) case final ImageProvider image) return image;
   if (url != null && url.isNotEmpty) return AppCachedHttpImage(url);
   return null;
 }

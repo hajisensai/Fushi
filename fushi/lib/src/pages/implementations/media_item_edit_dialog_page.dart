@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi/src/utils/cover_image.dart';
 import 'package:fushi_core/fushi_core.dart' show ItemScrapeMetaRow;
 import 'package:fushi_engine/media/item_scrape/item_scrape_store.dart';
 import 'package:material_ui/material_ui.dart';
@@ -231,7 +232,7 @@ class _MediaItemEditDialogPageState
                         ))?.cover;
                     if (scraped != null) {
                       _newFile = scraped;
-                      _coverImageProvider = FileImage(scraped);
+                      _coverImageProvider = resizedFileImage(scraped);
                       _clearOverrideImage = false;
                       setState(() {});
                     }
@@ -244,7 +245,7 @@ class _MediaItemEditDialogPageState
               final File? pickedFile = await MediaCoverService.pickCoverImage();
               if (pickedFile != null) {
                 _newFile = pickedFile;
-                _coverImageProvider = FileImage(pickedFile);
+                _coverImageProvider = resizedFileImage(pickedFile);
                 _clearOverrideImage = false;
               }
 
@@ -354,13 +355,9 @@ class _MediaItemEditDialogPageState
         );
       }
 
-      // BUG-1018 (A2): the shelf's reactive source (_epubBookKeysProvider)
-      // dedupes by key set, so a pure column update like the author write above
-      // never re-fires it — refreshTab() alone re-renders stale cached
-      // MediaItems and the edit looks like it "did not save". Invalidate the
-      // book providers so the shelf re-reads the DB rows.
-      // 覆盖全部书族源（EPUB / 漫画 / PDF 都 extends ReaderMediaSource）：漫画作者编辑
-      // （MangaFushiSource，非 ReaderFushiSource）此前落在此条件外，改完书架不刷新。
+      // BUG-1018 (A2)：作者 / 显示名写进库后书单自己会刷新（`loadFromDatabase`），但
+      // 自设封面只动磁盘文件，没有任何表级信号——这里仍显式失效。
+      // 覆盖全部书族源（EPUB / 漫画 / PDF 都 extends ReaderMediaSource）。
       if (mediaSource is ReaderMediaSource) {
         ref.invalidate(fushiBooksProvider);
         ref.invalidate(srtBooksProvider);

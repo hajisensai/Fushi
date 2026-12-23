@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi/src/media/async_file_existence_cache.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -95,8 +96,8 @@ class _NowListeningMiniBarState extends ConsumerState<NowListeningMiniBar> {
     final AudioCue? cue = controller.displayCueForFloatingLyric;
     final String cueText = cue?.text.trim() ?? '';
     final String? coverPath = book.coverPath;
-    final File? coverFile = coverPath != null && File(coverPath).existsSync()
-        ? File(coverPath)
+    final File? coverFile = LocalCoverPresence.instance.mayExist(coverPath)
+        ? File(coverPath!)
         : null;
 
     // 外壳与音乐迷你条共用 [FushiNowPlayingBar]（封面取色色块 + 出血书名大字 +
@@ -205,14 +206,11 @@ class _NowListeningMiniBarState extends ConsumerState<NowListeningMiniBar> {
       ),
     );
     if (coverFile == null) return fallback;
-    return Image.file(
-      coverFile,
-      fit: BoxFit.cover,
+    return Image(
       // BUG-959: 迷你条封面按物理像素上限解码（约 44 逻辑像素，144 物理已足够），
-      // 大幅省解码内存。保留 existsSync 短路（缺失走 fallback），避免对不存在
-      // 文件发起无谓异步解码。
-      cacheWidth: kMiniCoverDecodePixelWidth,
-      cacheHeight: kMiniCoverDecodePixelWidth,
+      // 大幅省解码内存；与取色 [tintImage] 同一个图源，只解一次。
+      image: resizedFileImage(coverFile, width: kMiniCoverDecodePixelWidth),
+      fit: BoxFit.cover,
       errorBuilder: (_, __, ___) => fallback,
     );
   }

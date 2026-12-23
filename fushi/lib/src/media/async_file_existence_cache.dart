@@ -35,11 +35,16 @@ class AsyncFileExistenceCache {
   AsyncFileExistenceCache({
     required void Function() onChanged,
     int maxConcurrent = kAsyncFileExistenceMaxConcurrent,
+    bool? unknownDrawnAs,
   }) : _onChanged = onChanged,
+       _unknownDrawnAs = unknownDrawnAs,
        _maxConcurrent = maxConcurrent;
 
   final void Function() _onChanged;
   final int _maxConcurrent;
+
+  /// 调用方把「还不知道」画成哪种结果；探到的与它相同就不通知（画面本来就对）。
+  final bool? _unknownDrawnAs;
 
   final Map<String, bool> _known = <String, bool>{};
   final Set<String> _queued = <String>{};
@@ -108,7 +113,7 @@ class AsyncFileExistenceCache {
       _queued.remove(path);
     }
     if (_disposed) return;
-    final bool? before = _known[path];
+    final bool? before = _known[path] ?? _unknownDrawnAs;
     _known[path] = exists;
     if (before != exists) _scheduleNotify();
     _pump();
@@ -157,3 +162,26 @@ class PendingCoverImage extends ImageProvider<PendingCoverImage> {
 
 /// 永不出帧的图流：Image 停在加载态。
 class _PendingImageStreamCompleter extends ImageStreamCompleter {}
+
+/// 全 App 共用的「本地封面文件不在了」登记：给没有自己 [AsyncFileExistenceCache] 的库页 /
+/// 卡片在 build 里问，零同步 IO。
+///
+/// 还不知道时一律按「在」画（图片加载失败由各处的占位兜底），所以只有探到**缺失**、或
+/// 缺失的又回来了才通知；页面订阅它重建即可换成无封面版式。按路径记忆、进程级共用，
+/// 同一张封面在几个页面上只探一次。
+class LocalCoverPresence extends ChangeNotifier {
+  LocalCoverPresence._();
+
+  static final LocalCoverPresence instance = LocalCoverPresence._();
+
+  late final AsyncFileExistenceCache _files = AsyncFileExistenceCache(
+    onChanged: notifyListeners,
+    unknownDrawnAs: true,
+  );
+
+  /// 有这条路径、且没探到它缺失。
+  bool mayExist(String? path) => _files.lookupOptional(path) != false;
+
+  /// 重新探测已知缺失的路径（库数据重载、换封面写完文件之后）。
+  void recheckMissing() => _files.revalidateMissing();
+}
