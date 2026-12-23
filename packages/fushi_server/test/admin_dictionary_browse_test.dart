@@ -321,7 +321,7 @@ void main() {
     expect(jsonEncode(article.json), contains('canine'));
   });
 
-  test('启动期补写：重启后补回 redirect 标记；翻阅关着时不补建键表（与 app 同一个开关）', () async {
+  test('启动期补写：重启后补回 redirect 标记与翻阅键表；键表缺着时如实回未就绪', () async {
     final (:AdminApi api, :HeadlessHost host) = await build();
     await importDsl(api, 'OldDict', <String, String>{'犬': 'dog'});
     await host.dictionaries!.backfillsDone;
@@ -342,7 +342,9 @@ void main() {
     addTearDown(restarted.stop);
     await restarted.dictionaries!.backfillsDone;
     expect(flag.existsSync(), isTrue, reason: '启动期补写了 redirect 标记');
-    expect(index.existsSync(), isFalse, reason: '翻阅功能关着：不在启动期补建键表');
+    expect(index.existsSync(), isTrue, reason: '启动期补建了翻阅键表');
+    // 补建还没轮到这本时的样子：检索列进 notReady，取词条回 409。
+    index.deleteSync();
     final ({int status, Map<String, dynamic> json}) search = await call(
       again,
       'GET',
