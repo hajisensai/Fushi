@@ -25,14 +25,14 @@
       "dbSchemaVersion": 189
     },
     {
-      "name": "fushi-3.4.2-debug.39070-windows-setup.exe",
-      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.39070-windows-setup.exe",
-      "releaseSequence": 39070,
-      "tag": "v3.4.2-debug.39070+c07a997",
-      "version": "3.4.2-debug.39070",
-      "size": 314794240,
-      "sha256": "d2d6f8f47946f72e0201b3377ba0257007480d7a84cce985dc8d06a8f176854f",
-      "dbSchemaVersion": 189
+      "name": "fushi-3.4.2-debug.39131-windows-setup.exe",
+      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.39131-windows-setup.exe",
+      "releaseSequence": 39131,
+      "tag": "v3.4.2-debug.39131+436e17e",
+      "version": "3.4.2-debug.39131",
+      "size": 314860880,
+      "sha256": "f5b0b0a9528d7fbf77712b6ee32428bf82588284c2d8db5367d8dc8176387bdc",
+      "dbSchemaVersion": 190
     },
     {
       "name": "hibiki-1.3.3-debug.10192-ec51ef7-debug.apk",
