@@ -226,18 +226,15 @@ void main() {
       ('vi', 'Tuyển tập nhạc phim đầy đủ phiên bản đặc biệt kỷ niệm mười năm'),
     ]) {
       testWidgets('半高块长标题在 $language 下也有水印', (WidgetTester tester) async {
-        for (final (Size size, FushiCoverBlockSize blockSize)
-            in <(Size, FushiCoverBlockSize)>[
-              (const Size(330, 125), FushiCoverBlockSize.half),
-              (const Size(240, 100), FushiCoverBlockSize.half),
-              (const Size(480, 204), FushiCoverBlockSize.regular),
-            ]) {
+        // 逐档压矮：标题上方由放得下一行一直缩到只剩保底高度。
+        for (double height = 140; height >= 72; height -= 4) {
+          final Size size = Size(330, height);
           await pumpBlock(
             tester,
             FushiCoverBlock(
               title: title,
               subtitle: 'Artist',
-              size: blockSize,
+              size: FushiCoverBlockSize.half,
               art: FushiCoverBlockArt.square,
               covers: const <Widget>[ColoredBox(color: Colors.teal)],
             ),
