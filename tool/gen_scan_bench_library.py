@@ -18,10 +18,10 @@ content). Naming patterns mirror ``source_library_scanner.dart``:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
-import random
 import sys
 import time
 from typing import Any
@@ -57,12 +57,44 @@ SERIES_ADJS = (
 )
 
 
-def _series_name(rng: random.Random, index: int) -> str:
+class _DeterministicGen:
+    """Hash-counter deterministic generator (no PRNG module needed for fixtures)."""
+
+    def __init__(self, seed: int) -> None:
+        self._seed = str(seed).encode("utf-8")
+        self._counter = 0
+
+    def next_int(self, bound: int) -> int:
+        self._counter += 1
+        digest = hashlib.sha256(self._seed + b":" + str(self._counter).encode("ascii")).digest()
+        return int.from_bytes(digest[:8], "big") % bound
+
+    def shuffle(self, items: list[str]) -> None:
+        for i in range(len(items) - 1, 0, -1):
+            j = self.next_int(i + 1)
+            items[i], items[j] = items[j], items[i]
+
+
+def _resolve_root(root: Path) -> Path:
+    resolved = root.resolve()
+    if resolved == Path(resolved.anchor):
+        raise ValueError(f"Refusing to operate on filesystem root: {resolved}")
+    return resolved
+
+
+def _safe_child(root_resolved: Path, rel: str) -> Path:
+    candidate = (root_resolved / rel).resolve()
+    if not candidate.is_relative_to(root_resolved):
+        raise ValueError(f"Path escapes library root: {rel}")
+    return candidate
+
+
+def _series_name(rng: _DeterministicGen, index: int) -> str:
     adj = SERIES_ADJS[index % len(SERIES_ADJS)]
     noun = SERIES_NOUNS[(index // len(SERIES_ADJS)) % len(SERIES_NOUNS)]
     # Use a realistic 4-digit year rather than a random 3-digit tag so the Rust
     # filename parser doesn't mistake the salt for an episode number.
-    year = 2005 + rng.randint(0, 20)
+    year = 2005 + rng.next_int(21)
     return f"{adj} {noun} {index:03d} ({year})"
 
 
@@ -78,8 +110,8 @@ def _stub_bytes(tag: str, size: int) -> bytes:
     return head + (b"\0" * (size - len(head)))
 
 
-def _crc_tag(rng: random.Random) -> str:
-    return f"{rng.randint(0, 0xFFFFFFFF):08X}"
+def _crc_tag(rng: _DeterministicGen) -> str:
+    return f"{rng.next_int(0x100000000):08X}"
 
 
 def generate_library(
@@ -98,19 +130,20 @@ def generate_library(
     book_bytes: int = 64,
 ) -> dict[str, Any]:
     """Create a deterministic synthetic library under ``root`` and return its manifest."""
+    root = _resolve_root(root)
     if root.exists():
         if clean:
             for dirpath, dirnames, filenames in os.walk(root, topdown=False):
                 dp = Path(dirpath)
                 for fn in filenames:
-                    (dp / fn).unlink()
+                    _safe_child(root, str((dp / fn).relative_to(root))).unlink()
                 for dn in dirnames:
-                    (dp / dn).rmdir()
+                    _safe_child(root, str((dp / dn).relative_to(root))).rmdir()
         elif any(root.iterdir()):
             raise FileExistsError(f"Target directory is not empty: {root} (pass --clean to reset)")
     root.mkdir(parents=True, exist_ok=True)
 
-    rng = random.Random(seed)
+    rng = _DeterministicGen(seed)
     t0 = time.perf_counter()
     counts = {
         "video_episodes": 0,
@@ -216,7 +249,9 @@ def generate_library(
         "totalFiles": len(files),
         "files": files,
     }
-    (root / MANIFEST_NAME).write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    _safe_child(root, MANIFEST_NAME).write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
     return manifest
 
 
@@ -239,7 +274,8 @@ def snapshot_tree(root: Path) -> dict[str, dict[str, int]]:
 
 def verify_noop(root: Path) -> dict[str, Any]:
     """Compare current tree against ``bench_manifest.json`` and measure walk time."""
-    manifest_path = root / MANIFEST_NAME
+    root = _resolve_root(root)
+    manifest_path = _safe_child(root, MANIFEST_NAME)
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     expected: dict[str, dict[str, int]] = manifest["files"]
     t0 = time.perf_counter()
@@ -273,9 +309,11 @@ def mutate_library(
     seed: int = 5559,
 ) -> dict[str, Any]:
     """Apply a deterministic small add/modify/remove mutation for incremental rescan tests."""
-    if not (root / MANIFEST_NAME).exists():
+    root = _resolve_root(root)
+    manifest_path = _safe_child(root, MANIFEST_NAME)
+    if not manifest_path.exists():
         raise FileNotFoundError(f"Missing {MANIFEST_NAME} in {root}; run 'init' first")
-    rng = random.Random(seed)
+    rng = _DeterministicGen(seed)
     current = snapshot_tree(root)
     candidates = sorted(
         rel for rel in current if rel.endswith((".mkv", ".mp4", ".epub", ".pdf", ".cbz"))
@@ -284,21 +322,21 @@ def mutate_library(
 
     removed: list[str] = []
     for rel in candidates[:remove_files]:
-        target = root / rel
+        target = _safe_child(root, rel)
         if target.exists():
             target.unlink()
             removed.append(rel)
 
     modified: list[str] = []
     for rel in candidates[remove_files : remove_files + modify_files]:
-        target = root / rel
+        target = _safe_child(root, rel)
         if target.exists():
             data = target.read_bytes() + b"\nMUTATED\n"
             target.write_bytes(data)
             modified.append(rel)
 
     added: list[str] = []
-    inc_dir = root / "videos" / "Incremental_New_Series" / "Season 01"
+    inc_dir = _safe_child(root, "videos/Incremental_New_Series/Season 01")
     for i in range(1, add_episodes + 1):
         stem = f"[FushiRaw] Incremental_New_Series S01E{i:02d} [1080p][{_crc_tag(rng)}]"
         vid_rel = f"videos/Incremental_New_Series/Season 01/{stem}.mkv"
@@ -316,7 +354,9 @@ def mutate_library(
         "modified": sorted(modified),
         "removed": sorted(removed),
     }
-    (root / MUTATION_NAME).write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    _safe_child(root, MUTATION_NAME).write_text(
+        json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
     return record
 
 
