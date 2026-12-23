@@ -12,6 +12,8 @@
   "data_storage_change_button": "更改位置",
   "data_storage_change_confirm_body": "Fushi 会把所有数据迁移到新文件夹，然后自动重启。迁移过程中请勿关闭应用。",
   "data_storage_change_confirm_title": "更改数据存储位置？",
+  "data_storage_installer_root_failed_body": "数据暂时存放在默认位置，可以在设置里重新更改。\n${path}",
+  "data_storage_installer_root_failed_title": "安装时选的数据目录没能用上",
   "data_storage_library_content_missing_body": "书库里 ${total} 项中有 ${missing} 项的文件不见了（书、漫画、有声书或字幕）。Fushi 没有删除任何东西：它们还在书库列表里，阅读进度、书签和笔记都还在。如果它们来自来源文件夹，重新扫描来源就能恢复；否则请从同步恢复或重新导入文件。也请把日志发给我们，好查清是什么删掉了它们。",
   "data_storage_library_content_missing_feedback_body": "Fushi 发现书库里有些条目还在数据库里，文件却不见了。最近有没有清理过手机存储、用文件管理器或电脑动过文件，或者恢复过备份？现场：",
   "data_storage_library_content_missing_feedback_title": "书库文件部分缺失",
@@ -26,11 +28,13 @@
   "data_storage_location_default": "默认位置",
   "data_storage_location_hint": "Fushi 存放媒体库、有声书和数据库的位置（仅桌面）。",
   "data_storage_location_title": "数据存储位置",
+  "data_storage_migrate_broken_links": "数据已迁移到新位置，但下列链接没能更新，可能还指向旧位置。需要的请重新建立：\n${items}",
   "data_storage_migrate_done_title": "数据迁移完成",
   "data_storage_migrate_failed": "数据迁移失败：$message",
   "data_storage_migrate_failed_restart": "重启",
   "data_storage_migrate_failed_suggestions": "请改选一个空目录后重试。不要选择应用安装目录，并确保目标位置没有文件正在被占用。",
   "data_storage_migrate_failed_title": "数据迁移失败",
+  "data_storage_migrate_fixed_left": "数据目录里的下列内容不会从那里读取，没有导入，也没有删除。如果发现少了什么可以到这里找：\n${items}",
   "data_storage_migrate_kept_old": "数据已迁移到新位置。搬移期间旧位置又写入了下列文件，它们不在新位置，也没有删除，请自行核对：\n${items}",
   "data_storage_migrate_leftovers": "旧位置的数据是完整的。下列多余副本没能删掉，可以手动删除：\n${items}",
   "data_storage_migrate_more_items": "……共 ${total} 项",
@@ -45,5 +49,7 @@
   "data_storage_migrate_target_has_library": "目标位置 ${path} 里有当前书库没有的文件（如 ${file}），它可能才是真正的书库，所以没有清空，也没有搬移任何数据。",
   "data_storage_migrating": "正在迁移数据…",
   "data_storage_reject_install_dir": "所选目录是应用的安装位置，不能用来存放数据。请另选一个空目录。",
-  "data_storage_restart_failed": "数据已迁移，但自动重启失败，请手动重新打开 Fushi。"
+  "data_storage_restart_failed": "数据已迁移，但自动重启失败，请手动重新打开 Fushi。",
+  "data_storage_secrets_unmerged_body": "可能存有压缩包密码的旧文件没能自动恢复（例如它属于另一个 Windows 账户），原样留在这里：\n${items}\n其中的密码在用到时需要重新输入。",
+  "data_storage_secrets_unmerged_title": "有一份已保存的密码没能恢复"
 }

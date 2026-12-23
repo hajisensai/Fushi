@@ -12,6 +12,8 @@
   "data_storage_change_button": "تغيير الموقع",
   "data_storage_change_confirm_body": "سينقل Fushi جميع بياناتك إلى المجلد الجديد ثم يُعيد التشغيل. لا تغلق التطبيق أثناء النقل.",
   "data_storage_change_confirm_title": "تغيير موقع تخزين البيانات؟",
+  "data_storage_installer_root_failed_body": "Your data is stored in the default location instead. You can change it in Settings.\n${path}",
+  "data_storage_installer_root_failed_title": "The data folder chosen during setup could not be used",
   "data_storage_library_content_missing_body": "اختفت ملفات ${missing} من أصل ${total} عنصر في مكتبتك (كتب أو مانغا أو كتب صوتية أو ترجمات). لم يحذف Fushi أي شيء: لا تزال موجودة في قائمة مكتبتك، ويُحتفظ بتقدم قراءتك وإشاراتك المرجعية وملاحظاتك. إن كانت من مجلد مصدر، فأعد فحصه لاستعادتها؛ وإلا فاستعدها من المزامنة أو استورد الملفات مرة أخرى. يُرجى أيضًا إرسال سجلاتك إلينا لنعرف ما الذي أزالها.",
   "data_storage_library_content_missing_feedback_body": "عثر Fushi على عناصر في المكتبة اختفت ملفاتها بينما لا تزال موجودة في قاعدة البيانات. هل نظّفت التخزين، أو استخدمت مدير ملفات أو كمبيوتر، أو استعدت نسخة احتياطية مؤخرًا؟ التفاصيل:",
   "data_storage_library_content_missing_feedback_title": "ملفات المكتبة مفقودة جزئيًا",
@@ -26,11 +28,13 @@
   "data_storage_location_default": "الموقع الافتراضي",
   "data_storage_location_hint": "أين يحفظ Fushi مكتبتك والكتب الصوتية وقاعدة البيانات. لسطح المكتب فقط.",
   "data_storage_location_title": "موقع تخزين البيانات",
+  "data_storage_migrate_broken_links": "Your data has been moved to the new location, but these links could not be updated and may still point to the old location. Recreate the ones you need:\n${items}",
   "data_storage_migrate_done_title": "تم نقل البيانات",
   "data_storage_migrate_failed": "تعذر نقل البيانات: $message",
   "data_storage_migrate_failed_restart": "إعادة التشغيل",
   "data_storage_migrate_failed_suggestions": "يرجى المحاولة مجدداً باختيار مجلد فارغ مختلف. لا تختر مجلد تثبيت التطبيق، وتأكد من عدم استخدام أي ملفات في ذلك الموقع.",
   "data_storage_migrate_failed_title": "فشل نقل البيانات",
+  "data_storage_migrate_fixed_left": "These items in the data folder are not used from there. They were neither imported nor deleted; if something is missing, look here:\n${items}",
   "data_storage_migrate_kept_old": "بياناتك الآن في الموقع الجديد. أثناء النقل كُتبت هذه الملفات في الموقع القديم. وهي غير موجودة في الموقع الجديد ولم تُحذف، فيرجى التحقق منها:\n${items}",
   "data_storage_migrate_leftovers": "بياناتك في الموقع القديم كاملة. تعذّر حذف هذه النسخ الزائدة، ويمكنك حذفها بنفسك:\n${items}",
   "data_storage_migrate_more_items": "… الإجمالي ${total}",
@@ -45,5 +49,7 @@
   "data_storage_migrate_target_has_library": "تحتوي الوجهة ${path} بالفعل على ملفات غير موجودة في مكتبتك الحالية (مثل ${file}). قد تكون مكتبتك الحقيقية، لذا لم تُمسح ولم يُنقل أي شيء.",
   "data_storage_migrating": "جارٍ نقل البيانات…",
   "data_storage_reject_install_dir": "هذا المجلد هو موقع تثبيت التطبيق ولا يمكنه تخزين بياناتك. يرجى اختيار مجلد فارغ مختلف.",
-  "data_storage_restart_failed": "تم نقل البيانات، لكن إعادة التشغيل التلقائية فشلت. يرجى إعادة فتح Fushi يدوياً."
+  "data_storage_restart_failed": "تم نقل البيانات، لكن إعادة التشغيل التلقائية فشلت. يرجى إعادة فتح Fushi يدوياً.",
+  "data_storage_secrets_unmerged_body": "A file that may hold your saved archive passwords could not be restored automatically, for example because it belongs to another Windows account. It was left unchanged here:\n${items}\nPasswords stored in it will be asked for again when needed.",
+  "data_storage_secrets_unmerged_title": "Saved passwords could not be restored"
 }

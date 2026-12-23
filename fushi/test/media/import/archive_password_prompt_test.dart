@@ -1,9 +1,13 @@
 // 加密归档口令来源（app 侧）：对话框交互、错口令提示、「记住密码」与安全存储的键。
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/import/archive_password_prompt.dart';
 import 'package:fushi_engine/utils/archive/archive_passwords.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 final class _MemoryVault implements ArchivePasswordVault {
   final Map<String, String> values = <String, String>{};
@@ -37,6 +41,24 @@ const String _fp =
     '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
 void main() {
+  // 清除时还会找没合并回来的旧密码文件；指到空目录。
+  setUp(() {
+    final Directory platform = Directory.systemTemp.createTempSync(
+      'fushi_archive_pw_',
+    );
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    const MethodChannel channel = MethodChannel(
+      'plugins.flutter.io/path_provider',
+    );
+    final TestDefaultBinaryMessenger messenger =
+        TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (_) async => platform.path);
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+      platform.deleteSync(recursive: true);
+    });
+  });
+
   Future<BuildContext> pumpHost(WidgetTester tester) async {
     tester.view.physicalSize = const Size(420, 900);
     tester.view.devicePixelRatio = 1;
@@ -151,10 +173,10 @@ void main() {
     await provider.remember(_fp, 'a');
     await provider.remember(other, 'b');
     vault.values['media_lock_passcode'] = 'keep';
-    expect(await forgetAllArchivePasswords(vault: vault), 2);
+    expect((await forgetAllArchivePasswords(vault: vault)).cleared, 2);
     expect(vault.values, <String, String>{'media_lock_passcode': 'keep'});
     expect(await provider.remembered(_fp), isNull);
-    expect(await forgetAllArchivePasswords(vault: vault), 0);
+    expect((await forgetAllArchivePasswords(vault: vault)).cleared, 0);
   });
 
   test('安全存储实现拒绝空前缀（否则会删掉同一存储里别的功能的键）', () async {

@@ -46,6 +46,8 @@
   "archive_password_cleared_toast": "ล้างรหัสผ่านไฟล์บีบอัดที่จำไว้แล้ว (${count})",
   "archive_password_hide": "ซ่อนรหัสผ่าน",
   "archive_password_label": "รหัสผ่าน",
+  "archive_password_leftover_body": "These files may still hold saved archive passwords, but they could not be opened or are on a drive that is not connected. Delete them yourself if you no longer need them:\n${items}",
+  "archive_password_leftover_title": "Some old password files remain",
   "archive_password_message": "“${name}” ถูกเข้ารหัส ป้อนรหัสผ่านเพื่อนำเข้า",
   "archive_password_none_remembered": "ไม่มีรหัสผ่านไฟล์บีบอัดที่จำไว้",
   "archive_password_remember": "จำรหัสผ่าน",

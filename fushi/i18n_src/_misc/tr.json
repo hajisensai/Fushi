@@ -46,6 +46,8 @@
   "archive_password_cleared_toast": "Hatırlanan arşiv parolaları temizlendi (${count})",
   "archive_password_hide": "Parolayı gizle",
   "archive_password_label": "Parola",
+  "archive_password_leftover_body": "These files may still hold saved archive passwords, but they could not be opened or are on a drive that is not connected. Delete them yourself if you no longer need them:\n${items}",
+  "archive_password_leftover_title": "Some old password files remain",
   "archive_password_message": "\"${name}\" şifreli. İçe aktarmak için parolasını girin.",
   "archive_password_none_remembered": "Hatırlanan arşiv parolası yok",
   "archive_password_remember": "Parolayı hatırla",

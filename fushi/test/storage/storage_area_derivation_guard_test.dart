@@ -1,6 +1,5 @@
 // tests-for-changes: fushi/lib/**
-// tests-for-changes: packages/fushi_audio/lib/**
-// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/*/lib/**
 
 import 'dart:io';
 
@@ -9,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 
+import '../helpers/product_source_roots.dart';
 import '../helpers/scan_scale.dart';
 import '../helpers/source_corpus.dart';
 import '../helpers/storage_derivation_scan.dart';
@@ -37,11 +37,11 @@ import '../helpers/storage_derivation_scan.dart';
 /// 别的文件转一手再拼的写法它认不出，那要靠取根函数的返回类型封堵（另一条流）；这类
 /// 已知落点逐个登记在登记表里。
 void main() {
-  const List<String> scanRoots = <String>[
-    'lib',
-    '../packages/fushi_engine/lib',
-    '../packages/fushi_audio/lib',
-  ];
+  // app 加仓内全部包（新包自动纳入）；服务端有自己的一份（`packages/fushi_server/test`
+  // 同名守卫，判据相同、登记表不同）。
+  final List<String> scanRoots = productSourceRoots()
+      .where((String root) => root != '../packages/fushi_server/lib')
+      .toList();
 
   late final List<SourceFile> sources = <SourceFile>[
     for (final String corpusRoot in scanRoots) ...dartSourcesUnder(corpusRoot),
@@ -54,7 +54,7 @@ void main() {
   test('扫描规模哨兵（cwd = fushi/）', () {
     expectScanScale(
       sources.length,
-      what: 'fushi/lib + fushi_engine/lib + fushi_audio/lib 下的 .dart',
+      what: 'fushi/lib + packages/*/lib（除 fushi_server）下的 .dart',
       atLeast: 3600,
       measured: 4500,
     );
@@ -1149,12 +1149,68 @@ DerivationCounts _knownRootDerivations() =>
       _platformPublicDirectories,
       _systemTempFixedNames,
       _temporaryWorkFiles,
+      _databaseFamilyLayout,
+      _packageScratch,
     ]);
+
+/// fushi_core 里主库一家的布局：主库 / 复习库文件名、开库锁与还原待决标记、还原点目录
+/// （都在 support 根下，登记在 `AppStorageArea` 的主库、还原点等区域；核心包在最底层，
+/// 反过来引用不到登记表，名字常量由登记表引用它）。
+const DerivationCounts _databaseFamilyLayout = <String, Map<String, int>>{
+  '../packages/fushi_core/lib/src/database/database.dart': <String, int>{
+    'fushiDatabasePathIn（表达式）': 1,
+    '_rejectPreRenameDatabase（表达式）': 1,
+    'FushiDatabase._bindsDefinedRootsOnOpen（表达式）': 1,
+  },
+  '../packages/fushi_core/lib/src/database/database_swap.dart': <String, int>{
+    'databaseOpenLockPath（表达式）': 1,
+    'DatabaseOpenLock.acquireShared（表达式）': 1,
+  },
+  '../packages/fushi_core/lib/src/database/restore_points.dart': <String, int>{
+    'RestorePointStore.root（表达式）': 1,
+    'RestorePointStore._missingProbedDatabases（表达式）': 1,
+    'RestorePointStore.companionSrsPoint（表达式）': 1,
+    'RestorePointStore.settleBeforeOpen（表达式）': 1,
+    'RestorePointStore._cleanResidue（表达式）': 1,
+    'RestorePointStore.createPreOperationPoint（表达式）': 1,
+    'RestorePointStore.rollback（表达式）': 1,
+    'RestorePointStore._rollbackLocked（表达式）': 1,
+    'RestorePointStore._livePathOf（表达式）': 1,
+  },
+};
+
+/// 其余包里落在专属临时根的：临时根自身的布局、交给 Anki 的媒体暂存（目录已登记）、词典
+/// 下载的临时文件。`SrsIds._cardName` 是误命中：拼的是 UUID 的名字，不是路径。
+const DerivationCounts _packageScratch = <String, Map<String, int>>{
+  '../packages/fushi_core/lib/src/utils/scratch_root.dart': <String, int>{
+    'linuxScratchRootPath（固定名 fushi_scratch）': 1,
+    'scratchRootPath（表达式）': 1,
+    'scratchSessionsRootPath（表达式）': 1,
+  },
+  '../packages/fushi_anki/lib/src/anki_local_media.dart': <String, int>{
+    'writeAnkiMediaStagingFile（拼名）': 1,
+    '_landStagingFile（拼名 .…）': 1,
+  },
+  '../packages/fushi_anki/lib/src/anki_models.dart': <String, int>{
+    'ankiDictionaryMediaCacheDirPath（拼名）': 1,
+  },
+  '../packages/fushi_anki/lib/src/ankidroid/anki_repository.dart':
+      <String, int>{'AnkiRepository._addDictionaryMedia（拼名）': 1},
+  '../packages/fushi_dictionary/lib/src/formats/dictionary_downloader.dart':
+      <String, int>{'DictionaryDownloader.download（表达式）': 1},
+  '../packages/fushi_srs/lib/src/ids.dart': <String, int>{
+    'SrsIds._cardName（拼名）': 1,
+  },
+};
 
 /// 根自己的布局，不是根下面的区域：`AppPaths` 从平台目录 / 数据根解析出 documents 根与
 /// support 根（容器目录 `Fushi` / 旧名 `Hibiki`、数据根下的 `documents` / `support` 两半、
 /// 老安装扁平布局的存量搬迁）。这些段决定「根在哪」，登记表登记的是根下面有什么。
+/// `platformFixedLeftovers` 拿磁盘上列出来、登记表认得的名字去另一个根里找同名项。
 const DerivationCounts _rootLayout = <String, Map<String, int>>{
+  'lib/src/storage/platform_fixed_restore.dart': <String, int>{
+    'platformFixedLeftovers（表达式）': 1,
+  },
   'lib/src/storage/app_paths.dart': <String, int>{
     'AppPaths.androidInternalLibraryCandidates（表达式）': 1,
     'AppPaths.androidInternalDocumentsRoot（表达式）': 1,
@@ -1173,10 +1229,6 @@ const DerivationCounts _rootLayout = <String, Map<String, int>>{
 /// - `local_audio_library_store.dart`：`local_audio_<时间戳>.db`（本地音频库，文件名带导入
 ///   时间戳；落 `<support>/local_audio`，库里存成 `fushi-root://`，不再按文件名找回；app 的
 ///   `LocalAudioManager` 同样落库目录，v182 的顶层副本由 `d2/layout_app` 收进来）。
-/// - `shortcut_icon_sync.dart`：`<平台 support>/shortcut_icon_<内容哈希>.ico`（快捷方式
-///   图标，按源图内容哈希命名，旧哈希的文件写新文件前清掉）。
-/// - `audio_recorder_enhancement.dart`：`<平台 support>/<字段 key>/audioRecorder[Temp]`
-///   （制卡录音的工作目录，第一段是字段的 key）。
 /// - `database_check_action.dart`：`<support>/<主库名>.check-bak-<毫秒戳>.db`（数据库检查
 ///   修复前的备份快照，存储页的「数据库备份快照」所有者按名字形状认领）。
 /// - `backup_service/srs_restore.part.dart`：覆盖还原把本机复习库改名成回退副本
@@ -1187,18 +1239,12 @@ const DerivationCounts _pendingLayoutMigration = <String, Map<String, int>>{
       <String, int>{
         'LocalAudioLibraryStore.importPackage（拼名 local_audio_…）': 2,
       },
-  'lib/src/creator/enhancements/audio_recorder_enhancement.dart': <String, int>{
-    'AudioRecorderEnhancement.enhanceCreatorParams（拼名）': 2,
-  },
   'lib/src/settings/database_check_action.dart': <String, int>{
     'runAppDatabaseCheck（表达式）': 1,
   },
   'lib/src/sync/backup_service/srs_restore.part.dart': <String, int>{
     '_swapInStagedSrsLibrary（表达式）': 1,
     '_swapInStagedSrsLibrary（拼名）': 1,
-  },
-  'lib/src/utils/misc/shortcut_icon_sync.dart': <String, int>{
-    'ensureShortcutIcoFile（拼名）': 1,
   },
 };
 
@@ -1301,9 +1347,6 @@ const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
       <String, int>{'SrsAssetLocationStore._tmp（拼名 fushi_srs2_…）': 1},
   'lib/src/anki/ankimobile_repository.dart': <String, int>{
     '_AnkiMobileMediaServer.addFile（拼名）': 1,
-  },
-  'lib/src/creator/enhancements/local_audio_enhancement.dart': <String, int>{
-    'materializeWordAudioRef（拼名 word_audio_remote.…）': 1,
   },
   'lib/src/media/manga/mihon/online_manga_reader_session.dart': <String, int>{
     'OnlineMangaReaderSession.open（表达式）': 1,

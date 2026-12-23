@@ -12,6 +12,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/storage/secure_storage_file.dart';
+import 'package:fushi/src/storage/secure_storage_leftovers.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
@@ -80,11 +82,20 @@ final class SecureArchivePasswordVault implements ArchivePasswordVault {
 }
 
 /// 设置 › 通用 › 作品隐私「清除已记住的压缩包密码」：删掉导入加密包时勾「记住
-/// 密码」存下的全部口令，返回删了几个。安全存储读不了时抛出（见
+/// 密码」存下的全部口令，连同没能合并回来的旧文件里的（[forgetArchivePasswordsInLeftovers]）。返回
+/// 删了几个，以及清不掉、要告诉用户的旧文件。安全存储读不了时抛出（见
 /// [ArchivePasswordVault.deleteWithPrefix]）。
-Future<int> forgetAllArchivePasswords({
+Future<({int cleared, List<String> kept})> forgetAllArchivePasswords({
   ArchivePasswordVault vault = const SecureArchivePasswordVault(),
-}) => vault.deleteWithPrefix(AppArchivePasswordProvider.storageKeyPrefix);
+}) async {
+  await recordArchivePasswordsForgotten();
+  final int cleared = await vault.deleteWithPrefix(
+    AppArchivePasswordProvider.storageKeyPrefix,
+  );
+  final ({int cleared, List<String> kept}) leftovers =
+      await forgetArchivePasswordsInLeftovers();
+  return (cleared: cleared + leftovers.cleared, kept: leftovers.kept);
+}
 
 /// 弹口令对话框（测试注入）。
 typedef ArchivePasswordAsker =
@@ -119,7 +130,7 @@ final class AppArchivePasswordProvider implements ArchivePasswordProvider {
   Future<void> _promptChain = Future<void>.value();
 
   /// 记住的口令在安全存储里的键前缀：清除全部时按它挑键，别的功能的键不受影响。
-  static const String storageKeyPrefix = 'archive_password_v1_';
+  static const String storageKeyPrefix = archivePasswordKeyPrefix;
 
   /// 安全存储里的键（指纹是 64 位十六进制，不含特殊字符）。
   static String storageKey(String fingerprint) =>

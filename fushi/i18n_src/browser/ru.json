@@ -42,6 +42,7 @@
   "browser_extension_reinstall_button": "Переподготовить / обновить файлы",
   "browser_extension_server_off": "Сервер поиска выключен",
   "browser_extension_server_on": "Сервер поиска включён",
+  "browser_extension_signing_key_pending": "The extension's signing key could not be moved back yet. Restart Fushi and try again.",
   "browser_extension_status_connected": "Расширение подключено",
   "browser_extension_status_lost": "Расширение отключено",
   "browser_extension_status_never": "Расширение ещё не обнаружено",

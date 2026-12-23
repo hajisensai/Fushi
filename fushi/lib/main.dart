@@ -307,6 +307,7 @@ import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart' show LaunchMode, launchUrl;
 import 'package:fushi/src/utils/misc/fushi_share.dart';
 import 'package:fushi/src/storage/legacy_support_dir_migration.dart';
+import 'package:fushi/src/storage/platform_fixed_restore.dart';
 import 'package:fushi/src/engine_bindings.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_cloudflare_challenge.dart';
 import 'package:fushi/src/media/discovery/download_gateway_challenge_page.dart';
@@ -497,6 +498,10 @@ void main([List<String> args = const <String>[]]) {
       // app-support 根里。bundle id 从 com.example.hibiki 改成 app.fushi.reader
       // 后旧域整份不可见，其中就有用户自选的数据根路径——只捞回那几个锚点键。
       await recoverLegacyMacosPrefsFromSharedPreferences();
+      // BUG-6372：旧版数据根迁移把浏览器扩展、签名私钥、图标、日志这些只在平台目录里找的
+      // 东西一起搬走了。必须在下面读窗口图标、错误日志就绪、扩展刷新之前移回；要读
+      // data_root，所以在偏好就绪之后。
+      await restorePlatformFixedEntriesAtStartup();
       // 引擎包与 ASR 包（fushi_asr_core）的数据根 / 出站 HTTP / 日志等装配点由宿主
       // 装上。放在入口而不是 `AppModel.initialise()`：装的全是同步工厂，没有时序前置
       // 条件，而 `initialise()` 有别的 entry point 绕开它。副 engine 的入口不跑
@@ -820,6 +825,13 @@ Future<void> _initialiseMain(
     ..add(() async {
       /// Initialise error log service.
       await ErrorLogService.instance.init();
+      final String? fixedRestore = takePlatformFixedRestoreStartupReport();
+      if (fixedRestore != null) {
+        ErrorLogService.instance.logDataLocationIfChanged(
+          'PlatformFixedRestore',
+          fixedRestore,
+        );
+      }
       // 错误钩子在错误日志就绪后立刻装，早于首帧构建与 AppModel 初始化：首帧（根组件
       // initState）与初始化途中的框架 / 平台异常都要落盘（BUG-6040：以前装在 main 末尾，
       // 首帧构建抛错时日志里一个字都没有，用户只看到白屏）。

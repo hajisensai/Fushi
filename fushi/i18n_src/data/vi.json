@@ -12,6 +12,8 @@
   "data_storage_change_button": "Thay đổi vị trí",
   "data_storage_change_confirm_body": "Fushi sẽ di chuyển toàn bộ dữ liệu sang thư mục mới và khởi động lại. Không đóng ứng dụng trong khi di chuyển.",
   "data_storage_change_confirm_title": "Thay đổi vị trí lưu trữ dữ liệu?",
+  "data_storage_installer_root_failed_body": "Your data is stored in the default location instead. You can change it in Settings.\n${path}",
+  "data_storage_installer_root_failed_title": "The data folder chosen during setup could not be used",
   "data_storage_library_content_missing_body": "Tệp của ${missing} trong ${total} mục trong thư viện đã biến mất (sách, manga, sách nói hoặc phụ đề). Fushi không xóa gì cả: chúng vẫn nằm trong danh sách thư viện, tiến độ đọc, dấu trang và ghi chú vẫn được giữ. Nếu chúng đến từ một thư mục nguồn, hãy quét lại để khôi phục; nếu không, hãy khôi phục từ đồng bộ hoặc nhập lại tệp. Vui lòng gửi nhật ký cho chúng tôi để tìm ra nguyên nhân khiến chúng bị xóa.",
   "data_storage_library_content_missing_feedback_body": "Fushi phát hiện một số mục thư viện mất tệp dù vẫn còn trong cơ sở dữ liệu. Gần đây bạn có dọn dẹp bộ nhớ, dùng trình quản lý tệp hoặc máy tính, hay khôi phục bản sao lưu không? Chi tiết:",
   "data_storage_library_content_missing_feedback_title": "Thư viện bị thiếu một phần tệp",
@@ -26,11 +28,13 @@
   "data_storage_location_default": "Vị trí mặc định",
   "data_storage_location_hint": "Nơi Fushi lưu trữ thư viện, sách nói và cơ sở dữ liệu. Chỉ trên máy tính.",
   "data_storage_location_title": "Vị trí lưu trữ dữ liệu",
+  "data_storage_migrate_broken_links": "Your data has been moved to the new location, but these links could not be updated and may still point to the old location. Recreate the ones you need:\n${items}",
   "data_storage_migrate_done_title": "Đã di chuyển dữ liệu",
   "data_storage_migrate_failed": "Không thể di chuyển dữ liệu: $message",
   "data_storage_migrate_failed_restart": "Khởi động lại",
   "data_storage_migrate_failed_suggestions": "Vui lòng thử lại với thư mục khác trống. Không chọn thư mục cài đặt ứng dụng, và đảm bảo không có tệp nào trong vị trí đó đang được sử dụng.",
   "data_storage_migrate_failed_title": "Di chuyển dữ liệu thất bại",
+  "data_storage_migrate_fixed_left": "These items in the data folder are not used from there. They were neither imported nor deleted; if something is missing, look here:\n${items}",
   "data_storage_migrate_kept_old": "Dữ liệu của bạn đã ở vị trí mới. Trong lúc di chuyển, các tệp sau đã được ghi vào vị trí cũ. Chúng không có ở vị trí mới và chưa bị xóa, vui lòng kiểm tra:\n${items}",
   "data_storage_migrate_leftovers": "Dữ liệu ở vị trí cũ vẫn đầy đủ. Không thể xóa các bản sao thừa sau; bạn có thể tự xóa:\n${items}",
   "data_storage_migrate_more_items": "… tổng cộng ${total}",
@@ -45,5 +49,7 @@
   "data_storage_migrate_target_has_library": "Thư mục đích ${path} đã chứa các tệp mà thư viện hiện tại không có (ví dụ ${file}). Đó có thể là thư viện thật của bạn, nên nó không bị xóa và chưa có gì bị di chuyển.",
   "data_storage_migrating": "Đang di chuyển dữ liệu…",
   "data_storage_reject_install_dir": "Thư mục đó là vị trí cài đặt ứng dụng và không thể lưu trữ dữ liệu. Vui lòng chọn thư mục khác trống.",
-  "data_storage_restart_failed": "Đã di chuyển dữ liệu, nhưng khởi động lại tự động thất bại. Vui lòng mở lại Fushi thủ công."
+  "data_storage_restart_failed": "Đã di chuyển dữ liệu, nhưng khởi động lại tự động thất bại. Vui lòng mở lại Fushi thủ công.",
+  "data_storage_secrets_unmerged_body": "A file that may hold your saved archive passwords could not be restored automatically, for example because it belongs to another Windows account. It was left unchanged here:\n${items}\nPasswords stored in it will be asked for again when needed.",
+  "data_storage_secrets_unmerged_title": "Saved passwords could not be restored"
 }

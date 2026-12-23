@@ -12,6 +12,8 @@
   "data_storage_change_button": "Locatie wijzigen",
   "data_storage_change_confirm_body": "Fushi verplaatst al je gegevens naar de nieuwe map en herstart dan. Sluit de app niet tijdens het verplaatsen.",
   "data_storage_change_confirm_title": "Dataopslaglocatie wijzigen?",
+  "data_storage_installer_root_failed_body": "Your data is stored in the default location instead. You can change it in Settings.\n${path}",
+  "data_storage_installer_root_failed_title": "The data folder chosen during setup could not be used",
   "data_storage_library_content_missing_body": "De bestanden van ${missing} van de ${total} items in je bibliotheek zijn verdwenen (boeken, manga, luisterboeken of ondertitels). Fushi heeft niets verwijderd: ze staan nog in je bibliotheeklijst en je leesvoortgang, bladwijzers en notities blijven behouden. Als ze uit een bronmap kwamen, scan die dan opnieuw om ze te herstellen; herstel ze anders via synchronisatie of importeer de bestanden opnieuw. Stuur ons ook je logs, zodat we kunnen uitzoeken wat ze heeft verwijderd.",
   "data_storage_library_content_missing_feedback_body": "Fushi heeft bibliotheekitems gevonden waarvan de bestanden verdwenen zijn terwijl ze nog in de database staan. Heb je onlangs opslag opgeschoond, een bestandsbeheerder of computer gebruikt of een back-up teruggezet? Details:",
   "data_storage_library_content_missing_feedback_title": "Bibliotheekbestanden deels verdwenen",
@@ -26,11 +28,13 @@
   "data_storage_location_default": "Standaardlocatie",
   "data_storage_location_hint": "Waar Fushi je bibliotheek, luisterboeken en database bewaart. Alleen desktop.",
   "data_storage_location_title": "Dataopslaglocatie",
+  "data_storage_migrate_broken_links": "Your data has been moved to the new location, but these links could not be updated and may still point to the old location. Recreate the ones you need:\n${items}",
   "data_storage_migrate_done_title": "Gegevens verplaatst",
   "data_storage_migrate_failed": "Kan gegevens niet verplaatsen: $message",
   "data_storage_migrate_failed_restart": "Herstarten",
   "data_storage_migrate_failed_suggestions": "Probeer het opnieuw met een andere, lege map. Kies niet de installatiemap van de app en zorg dat geen bestanden op die locatie in gebruik zijn.",
   "data_storage_migrate_failed_title": "Datamigratie mislukt",
+  "data_storage_migrate_fixed_left": "These items in the data folder are not used from there. They were neither imported nor deleted; if something is missing, look here:\n${items}",
   "data_storage_migrate_kept_old": "Je gegevens staan nu op de nieuwe locatie. Tijdens het verplaatsen zijn deze bestanden naar de oude locatie geschreven. Ze staan niet op de nieuwe locatie en zijn niet verwijderd, controleer ze dus:\n${items}",
   "data_storage_migrate_leftovers": "Je gegevens op de oude locatie zijn compleet. Deze overtollige kopieën konden niet worden verwijderd; je kunt ze zelf verwijderen:\n${items}",
   "data_storage_migrate_more_items": "… ${total} in totaal",
@@ -45,5 +49,7 @@
   "data_storage_migrate_target_has_library": "Het doel ${path} bevat al bestanden die je huidige bibliotheek niet heeft (bijv. ${file}). Het kan je echte bibliotheek zijn, dus het is niet leeggemaakt en er is niets verplaatst.",
   "data_storage_migrating": "Gegevens verplaatsen…",
   "data_storage_reject_install_dir": "Die map is de installatielocatie van de app en kan je gegevens niet opslaan. Kies een andere, lege map.",
-  "data_storage_restart_failed": "Gegevens verplaatst, maar automatisch herstarten mislukt. Open Fushi handmatig opnieuw."
+  "data_storage_restart_failed": "Gegevens verplaatst, maar automatisch herstarten mislukt. Open Fushi handmatig opnieuw.",
+  "data_storage_secrets_unmerged_body": "A file that may hold your saved archive passwords could not be restored automatically, for example because it belongs to another Windows account. It was left unchanged here:\n${items}\nPasswords stored in it will be asked for again when needed.",
+  "data_storage_secrets_unmerged_title": "Saved passwords could not be restored"
 }

@@ -38,7 +38,8 @@ const Map<String, String> _windows = <String, String>{
   'fushi/lib/src/storage/data_root_migrator.dart':
       '数据根跨盘搬移照原样重建用户自己放在书库里的链接（不重建就是报成功却少内容）。'
       '`Link.create` 建的是符号链接、不是 junction；开始复制前先在目标盘上试建，建不了就'
-      '拒绝迁移。搬回时重建同一条',
+      '拒绝迁移。搬回时重建同一条。同盘改名后，指向书库内部的绝对链接也照此改写；建不了就'
+      '保留原链接、在完成页列出',
 };
 
 /// 只在 macOS / Linux 上跑的位置：那里没有 RedirectionGuard。

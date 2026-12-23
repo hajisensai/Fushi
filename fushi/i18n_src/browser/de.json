@@ -42,6 +42,7 @@
   "browser_extension_reinstall_button": "Erneut vorbereiten / aktualisieren",
   "browser_extension_server_off": "Nachschlage-Server aus",
   "browser_extension_server_on": "Nachschlage-Server an",
+  "browser_extension_signing_key_pending": "The extension's signing key could not be moved back yet. Restart Fushi and try again.",
   "browser_extension_status_connected": "Erweiterung verbunden",
   "browser_extension_status_lost": "Erweiterung getrennt",
   "browser_extension_status_never": "Erweiterung noch nicht erkannt",

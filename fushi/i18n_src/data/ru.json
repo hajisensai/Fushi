@@ -12,6 +12,8 @@
   "data_storage_change_button": "Изменить расположение",
   "data_storage_change_confirm_body": "Fushi переместит все ваши данные в новую папку и перезапустится. Не закрывайте приложение во время переноса.",
   "data_storage_change_confirm_title": "Изменить расположение хранилища данных?",
+  "data_storage_installer_root_failed_body": "Your data is stored in the default location instead. You can change it in Settings.\n${path}",
+  "data_storage_installer_root_failed_title": "The data folder chosen during setup could not be used",
   "data_storage_library_content_missing_body": "Файлы ${missing} из ${total} элементов вашей библиотеки пропали (книги, манга, аудиокниги или субтитры). Fushi ничего не удалял: они по-прежнему есть в списке библиотеки, а прогресс чтения, закладки и заметки сохранены. Если они были из папки-источника, пересканируйте её для восстановления; иначе восстановите их через синхронизацию или импортируйте файлы заново. Пожалуйста, также отправьте нам логи, чтобы мы выяснили, что их удалило.",
   "data_storage_library_content_missing_feedback_body": "Fushi обнаружил элементы библиотеки, файлы которых пропали, хотя они всё ещё есть в базе данных. Вы недавно очищали хранилище, пользовались файловым менеджером или компьютером либо восстанавливали резервную копию? Подробности:",
   "data_storage_library_content_missing_feedback_title": "Часть файлов библиотеки отсутствует",
@@ -26,11 +28,13 @@
   "data_storage_location_default": "Расположение по умолчанию",
   "data_storage_location_hint": "Где Fushi хранит библиотеку, аудиокниги и базу данных. Только для десктопа.",
   "data_storage_location_title": "Расположение хранилища данных",
+  "data_storage_migrate_broken_links": "Your data has been moved to the new location, but these links could not be updated and may still point to the old location. Recreate the ones you need:\n${items}",
   "data_storage_migrate_done_title": "Данные перенесены",
   "data_storage_migrate_failed": "Не удалось переместить данные: $message",
   "data_storage_migrate_failed_restart": "Перезапустить",
   "data_storage_migrate_failed_suggestions": "Попробуйте другую пустую папку. Не выбирайте папку установки приложения и убедитесь, что файлы в этом расположении не используются.",
   "data_storage_migrate_failed_title": "Перенос данных не удался",
+  "data_storage_migrate_fixed_left": "These items in the data folder are not used from there. They were neither imported nor deleted; if something is missing, look here:\n${items}",
   "data_storage_migrate_kept_old": "Данные теперь в новом расположении. Во время переноса в прежнее расположение были записаны эти файлы. В новом расположении их нет, и они не были удалены, проверьте их:\n${items}",
   "data_storage_migrate_leftovers": "Данные в прежнем расположении полные. Эти лишние копии не удалось удалить, их можно удалить вручную:\n${items}",
   "data_storage_migrate_more_items": "… всего: ${total}",
@@ -45,5 +49,7 @@
   "data_storage_migrate_target_has_library": "В папке назначения ${path} уже есть файлы, которых нет в вашей текущей библиотеке (например, ${file}). Возможно, это ваша настоящая библиотека, поэтому папка не была очищена и ничего не перемещено.",
   "data_storage_migrating": "Перенос данных…",
   "data_storage_reject_install_dir": "Эта папка является местом установки приложения и не может использоваться для хранения данных. Выберите другую пустую папку.",
-  "data_storage_restart_failed": "Данные перенесены, но автоматический перезапуск не удался. Пожалуйста, откройте Fushi вручную."
+  "data_storage_restart_failed": "Данные перенесены, но автоматический перезапуск не удался. Пожалуйста, откройте Fushi вручную.",
+  "data_storage_secrets_unmerged_body": "A file that may hold your saved archive passwords could not be restored automatically, for example because it belongs to another Windows account. It was left unchanged here:\n${items}\nPasswords stored in it will be asked for again when needed.",
+  "data_storage_secrets_unmerged_title": "Saved passwords could not be restored"
 }

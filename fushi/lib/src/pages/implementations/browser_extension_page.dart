@@ -191,6 +191,8 @@ class _BrowserExtensionPageState extends ConsumerState<BrowserExtensionPage>
       _snack(t.copied);
     } on BrowserExtensionStoragePermissionDenied {
       _snack(t.browser_extension_android_storage_denied);
+    } on BrowserExtensionSigningKeyPending {
+      _snack(t.browser_extension_signing_key_pending);
     } finally {
       if (mounted) setState(() => _preparing = false);
     }

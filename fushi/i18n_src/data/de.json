@@ -12,6 +12,8 @@
   "data_storage_change_button": "Speicherort ändern",
   "data_storage_change_confirm_body": "Fushi verschiebt alle deine Daten in den neuen Ordner und startet dann neu. Schließe die App nicht während des Verschiebens.",
   "data_storage_change_confirm_title": "Datenspeicherort ändern?",
+  "data_storage_installer_root_failed_body": "Your data is stored in the default location instead. You can change it in Settings.\n${path}",
+  "data_storage_installer_root_failed_title": "The data folder chosen during setup could not be used",
   "data_storage_library_content_missing_body": "Die Dateien von ${missing} der ${total} Einträge in deiner Bibliothek sind verschwunden (Bücher, Manga, Hörbücher oder Untertitel). Fushi hat nichts gelöscht: Sie stehen weiterhin in deiner Bibliotheksliste, und Lesefortschritt, Lesezeichen und Notizen bleiben erhalten. Stammen sie aus einem Quellordner, scanne ihn erneut, um sie wiederherzustellen; andernfalls stelle sie per Synchronisierung wieder her oder importiere die Dateien erneut. Bitte sende uns auch deine Protokolle, damit wir herausfinden können, was sie entfernt hat.",
   "data_storage_library_content_missing_feedback_body": "Fushi hat Bibliothekseinträge gefunden, deren Dateien fehlen, obwohl sie noch in der Datenbank stehen. Hast du kürzlich den Speicher bereinigt, einen Dateimanager oder Computer verwendet oder ein Backup wiederhergestellt? Details:",
   "data_storage_library_content_missing_feedback_title": "Bibliotheksdateien teilweise verschwunden",
@@ -26,11 +28,13 @@
   "data_storage_location_default": "Standardspeicherort",
   "data_storage_location_hint": "Wo Fushi deine Bibliothek, Hörbücher und Datenbank speichert. Nur Desktop.",
   "data_storage_location_title": "Datenspeicherort",
+  "data_storage_migrate_broken_links": "Your data has been moved to the new location, but these links could not be updated and may still point to the old location. Recreate the ones you need:\n${items}",
   "data_storage_migrate_done_title": "Daten verschoben",
   "data_storage_migrate_failed": "Daten konnten nicht verschoben werden: $message",
   "data_storage_migrate_failed_restart": "Neu starten",
   "data_storage_migrate_failed_suggestions": "Bitte versuche es mit einem anderen, leeren Ordner erneut. Wähle nicht den Installationsordner der App und stelle sicher, dass keine Dateien an diesem Speicherort in Verwendung sind.",
   "data_storage_migrate_failed_title": "Datenmigration fehlgeschlagen",
+  "data_storage_migrate_fixed_left": "These items in the data folder are not used from there. They were neither imported nor deleted; if something is missing, look here:\n${items}",
   "data_storage_migrate_kept_old": "Deine Daten befinden sich jetzt am neuen Speicherort. Während des Verschiebens wurden diese Dateien am alten Speicherort geschrieben. Sie sind nicht am neuen Speicherort und wurden nicht gelöscht, bitte prüfe sie:\n${items}",
   "data_storage_migrate_leftovers": "Deine Daten am alten Speicherort sind vollständig. Diese überzähligen Kopien konnten nicht gelöscht werden; du kannst sie selbst löschen:\n${items}",
   "data_storage_migrate_more_items": "… insgesamt ${total}",
@@ -45,5 +49,7 @@
   "data_storage_migrate_target_has_library": "Das Ziel ${path} enthält bereits Dateien, die deine aktuelle Bibliothek nicht hat (z. B. ${file}). Es könnte deine eigentliche Bibliothek sein, daher wurde es nicht geleert und nichts verschoben.",
   "data_storage_migrating": "Daten werden verschoben…",
   "data_storage_reject_install_dir": "Dieser Ordner ist der Installationsort der App und kann deine Daten nicht speichern. Bitte wähle einen anderen, leeren Ordner.",
-  "data_storage_restart_failed": "Daten verschoben, aber automatischer Neustart fehlgeschlagen. Bitte öffne Fushi manuell erneut."
+  "data_storage_restart_failed": "Daten verschoben, aber automatischer Neustart fehlgeschlagen. Bitte öffne Fushi manuell erneut.",
+  "data_storage_secrets_unmerged_body": "A file that may hold your saved archive passwords could not be restored automatically, for example because it belongs to another Windows account. It was left unchanged here:\n${items}\nPasswords stored in it will be asked for again when needed.",
+  "data_storage_secrets_unmerged_title": "Saved passwords could not be restored"
 }

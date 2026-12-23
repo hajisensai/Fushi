@@ -69,7 +69,9 @@ Uint8List _resume(String savePath) {
 }
 
 class _World {
-  _World(this.shape) {
+  /// [platformFixed]：两边的 support 根里都放上平台固定项（BUG-6372 / BUG-6373）。它们不归
+  /// [source]，所以核对时按「不许动的原有内容」算，搬走、覆盖、删掉都会红。
+  _World(this.shape, {bool platformFixed = false}) {
     tmp = Directory.systemTemp.createTempSync('fushi_rollback_');
     oldDocs = Directory(p.join(tmp.path, 'old', 'documents'));
     oldSupport = Directory(p.join(tmp.path, 'old', 'support'));
@@ -105,6 +107,22 @@ class _World {
       _write(Directory(root), 'mine.txt', utf8.encode('user picked dir'));
     }
     source = _snapshot(Directory(p.join(tmp.path, 'old')));
+    if (platformFixed) {
+      for (final Directory support in <Directory>[
+        oldSupport,
+        if (shape == _Shape.mergeSupport) target.supportRoot,
+      ]) {
+        for (final String rel in const <String>[
+          'browser_extension_crx.key',
+          'fushi-browser-extension/manifest.json',
+          'logs/error_log.txt',
+          'shortcut_icon_0123456789abcdef.ico',
+          'flutter_secure_storage.dat',
+        ]) {
+          _write(support, rel, utf8.encode('${support.path} $rel'));
+        }
+      }
+    }
     targetBefore = <String, Uint8List>{
       for (final MapEntry<String, Uint8List> e in _snapshot(tmp).entries)
         if (!source.containsKey(e.key)) e.key: e.value,
@@ -238,7 +256,7 @@ Future<bool> _run({
   final String reason =
       '${shape.name}/${mode.name} late=${late.name} move=$move '
       'rollback=$rollback passes=$passes';
-  final _World world = _World(shape);
+  final _World world = _World(shape, platformFixed: true);
   final Map<DataRootMigrationStep, int> counts = <DataRootMigrationStep, int>{};
   final Set<_Fault> fired = <_Fault>{};
   final List<_Fault> faults = <_Fault>[?move, ...rollback];
