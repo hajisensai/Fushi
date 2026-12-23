@@ -13,6 +13,7 @@ library;
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/async_file_existence_cache.dart';
 import 'package:fushi/src/media/links/media_link_entries.dart';
 import 'package:fushi/src/media/links/media_link_opener.dart';
@@ -101,7 +102,8 @@ class PersonDetailPage extends ConsumerStatefulWidget {
 
 enum _BridgeState { idle, checking, failed }
 
-class _PersonDetailPageState extends ConsumerState<PersonDetailPage> {
+class _PersonDetailPageState extends ConsumerState<PersonDetailPage>
+    with StateResourceScope<PersonDetailPage> {
   late Future<PersonPageData?> _data;
   _BridgeState _bridge = _BridgeState.idle;
   bool _bridgeTried = false;
@@ -111,14 +113,8 @@ class _PersonDetailPageState extends ConsumerState<PersonDetailPage> {
   @override
   void initState() {
     super.initState();
-    LocalCoverPresence.instance.addListener(_onCoverPresence);
+    listenTo(LocalCoverPresence.instance, _onCoverPresence);
     _data = _load();
-  }
-
-  @override
-  void dispose() {
-    LocalCoverPresence.instance.removeListener(_onCoverPresence);
-    super.dispose();
   }
 
   /// 本地图缺失是后台探到的：探到后落到远程图 / 占位。

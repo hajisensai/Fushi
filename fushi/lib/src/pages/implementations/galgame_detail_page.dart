@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
 import 'package:fushi/src/media/async_file_existence_cache.dart';
@@ -137,7 +138,8 @@ class GalgameDetailPage extends ConsumerStatefulWidget {
 class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
     with
         SingleTickerProviderStateMixin,
-        FushiPagePlaceholders<GalgameDetailPage> {
+        FushiPagePlaceholders<GalgameDetailPage>,
+        StateResourceScope<GalgameDetailPage> {
   late final AppModel _appModel = ref.read(appProvider);
   late final GalgameRepository _repo = _appModel.galgameRepo;
   late final TabController _tabs = TabController(
@@ -184,13 +186,12 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
   @override
   void initState() {
     super.initState();
-    LocalCoverPresence.instance.addListener(_onCoverPresence);
+    listenTo(LocalCoverPresence.instance, _onCoverPresence);
     unawaited(_load());
   }
 
   @override
   void dispose() {
-    LocalCoverPresence.instance.removeListener(_onCoverPresence);
     _tabs.dispose();
     super.dispose();
   }
