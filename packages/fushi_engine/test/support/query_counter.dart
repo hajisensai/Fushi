@@ -9,11 +9,18 @@ final class QueryCounter extends QueryInterceptor {
   int rows = 0;
   int transactions = 0;
 
+  /// 成批写的次数：一批无论多少行都是一次往返。
+  int batches = 0;
+
+  /// 语句往返总数。
+  int get trips => selects.length + writes.length + batches;
+
   void reset() {
     selects.clear();
     writes.clear();
     rows = 0;
     transactions = 0;
+    batches = 0;
   }
 
   /// 命中 [pattern] 的查询条数。
@@ -70,5 +77,14 @@ final class QueryCounter extends QueryInterceptor {
   ) {
     writes.add(statement);
     return super.runDelete(executor, statement, args);
+  }
+
+  @override
+  Future<void> runBatched(
+    QueryExecutor executor,
+    BatchedStatements statements,
+  ) {
+    batches++;
+    return super.runBatched(executor, statements);
   }
 }

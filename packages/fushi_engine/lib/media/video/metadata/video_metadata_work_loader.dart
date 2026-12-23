@@ -37,7 +37,7 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart';
 ///    所以原本 null 的 roleName 读回变成角色名；按 (person, kind, roleName) 去重。
 ///    `VideoMetadataPerson.id` / `VideoMetadataCharacter.id` 没列，读回 null
 ///    （`VideoMetadataCharacter.originalName` 自 v119 有列，照读）。人物 / 角色的 ids
-///    是跨作品累积合并的（`_mergeEntityIdentities`），可能比当初这一部作品给
+///    是跨作品累积合并的（`_mergeCastIdentities`），可能比当初这一部作品给
 ///    的多。
 /// 6. images：`likes` / `seasonNumber` / `episodeNumber` 没列，读回 null；
 ///    `rating` ← `voteAverage`。DB 按 (kind, position) 排序，所以跨图种的原始

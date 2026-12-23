@@ -872,8 +872,67 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
     bool confirmerKnown = true,
     int? nowMs,
   }) => transaction(() async {
+    final MediaLinkRow? merged = _mergedMediaLink(
+      await mediaLinkById(mediaLinkIdOf(remote)),
+      remote,
+      confirmerKnown: confirmerKnown,
+      nowMs: nowMs ?? DateTime.now().millisecondsSinceEpoch,
+    );
+    if (merged == null) return false;
+    await into(mediaLinks).insertOnConflictUpdate(merged.toCompanion(false));
+    return true;
+  });
+
+  /// [mergeRemoteMediaLink] 的整份版：本机全部连接读一次、逐条按同一判据裁决、只把真正
+  /// 变了的行一次写完，同一事务里再收一遍否决不变量（[enforceMediaLinkVetoes]：对端带来
+  /// 的否决可能落在同一对的另一种关系 / 方向上，逐 id 的 LWW 管不到）。返回改动行数。
+  Future<int> mergeRemoteMediaLinks(
+    List<({MediaLinkRow row, bool confirmerKnown})> remote, {
+    int? nowMs,
+  }) => transaction(() async {
     final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
-    final MediaLinkRow? local = await mediaLinkById(mediaLinkIdOf(remote));
+    final Map<MediaLinkId, MediaLinkRow> local = <MediaLinkId, MediaLinkRow>{
+      for (final MediaLinkRow row in await allMediaLinks())
+        mediaLinkIdOf(row): row,
+    };
+    int accepted = 0;
+    final Map<MediaLinkId, MediaLinkRow> changed =
+        <MediaLinkId, MediaLinkRow>{};
+    for (final (:MediaLinkRow row, :bool confirmerKnown) in remote) {
+      final MediaLinkId id = mediaLinkIdOf(row);
+      final MediaLinkRow? merged = _mergedMediaLink(
+        local[id],
+        row,
+        confirmerKnown: confirmerKnown,
+        nowMs: now,
+      );
+      if (merged == null) continue;
+      local[id] = changed[id] = merged;
+      accepted++;
+    }
+    if (changed.isNotEmpty) {
+      await batch(
+        (Batch batch) =>
+            batch.insertAllOnConflictUpdate(mediaLinks, <MediaLinksCompanion>[
+              for (final MediaLinkRow row in changed.values)
+                row.toCompanion(false),
+            ]),
+      );
+    }
+    return accepted + await enforceMediaLinkVetoes();
+  });
+
+  /// [remote] 并入本机同一条（[local]，没有为 null）后要落库的行；本机不变为 null。
+  ///
+  /// 落库一律用 `toCompanion(false)`：null 列（deletedAt / role / reason …）必须显式写成
+  /// NULL。直接传数据类时 drift 按 nullToAbsent 省略 null 列，冲突更新就保留本机旧值——
+  /// 对端复活一条连接时墓碑会原地不动。
+  static MediaLinkRow? _mergedMediaLink(
+    MediaLinkRow? local,
+    MediaLinkRow remote, {
+    required bool confirmerKnown,
+    required int nowMs,
+  }) {
     MediaLinkRow incoming = _normalizedConfirmer(remote);
     if (!confirmerKnown &&
         local != null &&
@@ -886,18 +945,13 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
         isUserConfirmed: false,
       );
     }
-    if (local != null && !mediaLinkRemoteWins(local, incoming, nowMs: now)) {
-      return false;
+    if (local != null && !mediaLinkRemoteWins(local, incoming, nowMs: nowMs)) {
+      return null;
     }
-    incoming = incoming.copyWith(
-      updatedAt: capFutureSyncStamp(incoming.updatedAt, nowMs: now),
+    return incoming.copyWith(
+      updatedAt: capFutureSyncStamp(incoming.updatedAt, nowMs: nowMs),
     );
-    // toCompanion(false)：null 列（deletedAt / role / reason …）必须显式写成
-    // NULL。直接传数据类时 drift 按 nullToAbsent 省略 null 列，冲突更新就保留
-    // 本机旧值——对端复活一条连接时墓碑会原地不动。
-    await into(mediaLinks).insertOnConflictUpdate(incoming.toCompanion(false));
-    return true;
-  });
+  }
 
   Expression<bool> _mediaLinkTouches(
     $MediaLinksTable t,

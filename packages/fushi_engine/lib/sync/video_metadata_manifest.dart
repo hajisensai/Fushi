@@ -129,6 +129,23 @@ class VideoMetadataWorkEntry {
   }
 }
 
+/// `{"works": [...]}`（全量 / 增量 / 按键三种读口同形）→ 条目；单条坏数据跳过，不让整份
+/// 清单失效。
+@remoteJsonParser
+List<VideoMetadataWorkEntry> decodeVideoMetadataWorks(Object? json) {
+  final List<VideoMetadataWorkEntry> out = <VideoMetadataWorkEntry>[];
+  if (json is Map && json['works'] is List) {
+    for (final Object? raw in json['works'] as List<Object?>) {
+      try {
+        out.add(VideoMetadataWorkEntry.fromJson(raw));
+      } on FormatException {
+        continue;
+      }
+    }
+  }
+  return out;
+}
+
 /// 远程候选（7a）：host 跑 `searchManualCandidates` 的一条结果。
 class VideoMetadataCandidateEntry {
   const VideoMetadataCandidateEntry({required this.lookup, required this.work});

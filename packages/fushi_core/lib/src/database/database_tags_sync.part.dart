@@ -3,6 +3,17 @@
 // （extension 方案在此翻车过）；私有 mixin 不进公共 API 面。
 part of 'database.dart';
 
+/// 对端清单里一个宿主（已换算成本机键）带来的全部标记
+/// （[_FushiDbTagsSync.mergeRemoteHostMarks]）。
+typedef RemoteHostMarks = ({
+  TagHostKind kind,
+  String entryKey,
+  TagClockSet tags,
+  MediaPrivacyClock? privacy,
+  MediaNsfwClock? nsfw,
+  MediaLockClock? locked,
+});
+
 mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   Set<String> lockedMusicPluginIds();
 
@@ -411,7 +422,7 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
 
   // ── 合集标签（复用 BookTags 池）──────────────────────────────────────
   // 互联标签同步（tag_sync_engine）起合集标签与书/视频同一套 LWW 时钟 + 移除墓碑；
-  // 合集清单里无时钟的 tagNames 只经 [mergeRemoteCollectionTagNames] 弱并入。
+  // 合集清单里无时钟的 tagNames 只经 [mergeRemoteHostMarks] 弱并入。
 
   /// 合集当前挂的标签（按 createdAt 升序，与 getTagsForBook 一致）。
   Future<List<BookTagRow>> getTagsForCollection(int collectionId) =>
@@ -466,21 +477,6 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
           tagId,
         ),
       );
-
-  /// 合集清单（`CollectionManifestEntry.tagNames`）带来的标签名弱并入：清单只有
-  /// 名字没有时钟，按 addedAt=1（最古 add）合并——本机移除过（有墓碑）的名字不
-  /// 复活，真实时钟到了（互联标签同步）自然压过它。返回是否改了库。
-  Future<bool> mergeRemoteCollectionTagNames(
-    int collectionId,
-    Iterable<String> names,
-  ) => mergeRemoteTagClocks(
-    TagHostKind.collection,
-    collectionTagEntryKey(collectionId),
-    remoteAddedAt: <String, int>{
-      for (final String n in names)
-        if (n.isNotEmpty) n: 1,
-    },
-  );
 
   /// 含【全部】选中标签的合集 id（AND 语义，仿 getBookKeysForAllTags）。空集返回空。
   Future<Set<int>> getCollectionIdsForAllTags(Set<int> tagIds) async {
@@ -701,46 +697,169 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
     Map<String, int> newTagColors = const <String, int>{},
     int? nowMs,
   }) => transaction(() async {
-    final String tombstoneKind = tagTombstoneDomainOf(kind);
-    final Map<String, int> localAdded = await _tagAddedAtByName(kind, entryKey);
-    final Map<String, int> localTomb = await _tagTombstonesByDomain(
+    return _landTagClocks(
+      kind,
       entryKey,
-      tombstoneKind,
-    );
-    final _MergedTagState merged = _mergeTagClocks(
-      localAdded,
-      remoteAddedAt,
-      localTomb,
-      remoteTombstones,
+      await _tagClocksOf(kind, entryKey),
+      (addedAt: remoteAddedAt, tombstones: remoteTombstones),
+      tagIds: await _tagIdsByName(),
+      newTagColors: newTagColors,
       nowMs: nowMs ?? DateTime.now().millisecondsSinceEpoch,
+    );
+  });
+
+  Future<TagClockSet> _tagClocksOf(TagHostKind kind, String entryKey) async => (
+    addedAt: await _tagAddedAtByName(kind, entryKey),
+    tombstones: await _tagTombstonesByDomain(
+      entryKey,
+      tagTombstoneDomainOf(kind),
+    ),
+  );
+
+  /// [mergeRemoteTagClocks] 的裁决与写入：[local] 是宿主此刻的标签时钟，[tagIds] 是
+  /// 本机全部标签（新建的补进去）。调用方须在事务里。
+  Future<bool> _landTagClocks(
+    TagHostKind kind,
+    String entryKey,
+    TagClockSet local,
+    TagClockSet remote, {
+    required Map<String, int> tagIds,
+    required Map<String, int> newTagColors,
+    required int nowMs,
+  }) async {
+    final String tombstoneKind = tagTombstoneDomainOf(kind);
+    final _MergedTagState merged = _mergeTagClocks(
+      local.addedAt,
+      remote.addedAt,
+      local.tombstones,
+      remote.tombstones,
+      nowMs: nowMs,
     );
     bool changed = false;
     for (final MapEntry<String, int> e in merged.present.entries) {
-      if (localAdded[e.key] != e.value) {
-        int? tagId = await _tagIdByName(e.key);
+      if (local.addedAt[e.key] != e.value) {
+        int? tagId = tagIds[e.key];
         if (tagId == null) {
           final int? color = newTagColors[e.key];
-          tagId = color == null
+          tagIds[e.key] = tagId = color == null
               ? await getOrCreateTagByName(e.key)
               : await createTag(e.key, color);
         }
         await _upsertAssignmentWithTime(kind, entryKey, tagId, e.value);
         changed = true;
       }
-      if (localTomb.containsKey(e.key)) {
+      if (local.tombstones.containsKey(e.key)) {
         await _clearTagTombstone(entryKey, tombstoneKind, e.key);
         changed = true;
       }
     }
     for (final MapEntry<String, int> e in merged.tombstones.entries) {
-      if (localAdded.containsKey(e.key)) {
-        final int? tagId = await _tagIdByName(e.key);
+      if (local.addedAt.containsKey(e.key)) {
+        final int? tagId = tagIds[e.key];
         if (tagId != null) await _deleteAssignment(kind, entryKey, tagId);
         changed = true;
       }
-      if (localTomb[e.key] != e.value) {
+      if (local.tombstones[e.key] != e.value) {
         await _upsertTagTombstone(entryKey, tombstoneKind, e.key, e.value);
         changed = true;
+      }
+    }
+    return changed;
+  }
+
+  Future<Map<String, int>> _tagIdsByName() async => <String, int>{
+    for (final BookTagRow tag in await getAllTags()) tag.name: tag.id,
+  };
+
+  /// 一份清单里的宿主标记（标签时钟 + 私密 / NSFW / 上锁）整批并入，一个事务，返回真正
+  /// 改了的宿主数。本机的时钟按宿主种类整表各读一次，读的条数与宿主数无关；只对合并
+  /// 结果与本机不同的宿主写库。各项语义同 [mergeRemoteTagClocks] /
+  /// [mergeRemotePrivacyClock] / [mergeRemoteNsfwClock] / [mergeRemoteLockClock]。
+  Future<int> mergeRemoteHostMarks(
+    List<RemoteHostMarks> hosts, {
+    Map<String, int> newTagColors = const <String, int>{},
+    int? nowMs,
+  }) => transaction(() async {
+    final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    int changed = 0;
+    final Map<String, int> tagIds = await _tagIdsByName();
+    for (final TagHostKind kind in TagHostKind.values) {
+      final List<RemoteHostMarks> mine = <RemoteHostMarks>[
+        for (final RemoteHostMarks host in hosts)
+          if (host.kind == kind) host,
+      ];
+      if (mine.isEmpty) continue;
+      final Map<String, TagClockSet> tags = await allTagClocksForKind(kind);
+      final Map<String, MediaPrivacyClock> privacy =
+          mine.any((RemoteHostMarks h) => h.privacy != null)
+          ? await allPrivacyClocksForKind(kind)
+          : const <String, MediaPrivacyClock>{};
+      final Map<String, MediaNsfwClock> nsfw =
+          mine.any((RemoteHostMarks h) => h.nsfw != null)
+          ? await allNsfwClocksForKind(kind)
+          : const <String, MediaNsfwClock>{};
+      final Map<String, MediaLockClock> locks =
+          mine.any((RemoteHostMarks h) => h.locked != null)
+          ? await allLockClocksForKind(kind)
+          : const <String, MediaLockClock>{};
+      final Set<String> inheritedLocks = kind == TagHostKind.musicAlbum
+          ? await lockedMusicSourceAlbumUids()
+          : const <String>{};
+      final Set<String> landed = <String>{};
+      for (final RemoteHostMarks host in mine) {
+        final String key = host.entryKey;
+        // 对端两条落到本机同一个宿主（游戏别名）：上面读的已经不是它此刻的时钟。
+        final bool fresh = landed.add(key);
+        bool touched = await _landTagClocks(
+          kind,
+          key,
+          fresh
+              ? tags[key] ??
+                    (
+                      addedAt: const <String, int>{},
+                      tombstones: const <String, int>{},
+                    )
+              : await _tagClocksOf(kind, key),
+          host.tags,
+          tagIds: tagIds,
+          newTagColors: newTagColors,
+          nowMs: now,
+        );
+        final bool inherited = inheritedLocks.contains(key);
+        if (host.privacy case final MediaPrivacyClock p when !inherited) {
+          touched |= await _landPrivacyClock(
+            kind,
+            key,
+            fresh
+                ? privacy[key] ?? (privateAt: null, clearedAt: null)
+                : await mediaPrivacyClock(kind, key),
+            p,
+            nowMs: now,
+          );
+        }
+        if (host.nsfw case final MediaNsfwClock n) {
+          touched |= await _landNsfwClock(
+            kind,
+            key,
+            fresh
+                ? nsfw[key] ?? (nsfwAt: null, clearedAt: null)
+                : await mediaNsfwClock(kind, key),
+            n,
+            nowMs: now,
+          );
+        }
+        if (host.locked case final MediaLockClock l when !inherited) {
+          touched |= await _landLockClock(
+            kind,
+            key,
+            fresh
+                ? locks[key] ?? (lockedAt: null, clearedAt: null)
+                : await mediaLockClock(kind, key),
+            l,
+            nowMs: now,
+          );
+        }
+        if (touched) changed++;
       }
     }
     return changed;
@@ -857,13 +976,29 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
     String entryKey,
     MediaPrivacyClock remote, {
     int? nowMs,
-  }) => transaction(() async {
-    if (await _inheritsMusicSourceLock(kind, entryKey)) return false;
-    final MediaPrivacyClock local = await mediaPrivacyClock(kind, entryKey);
+  }) => transaction(
+    () async =>
+        !await _inheritsMusicSourceLock(kind, entryKey) &&
+        await _landPrivacyClock(
+          kind,
+          entryKey,
+          await mediaPrivacyClock(kind, entryKey),
+          remote,
+          nowMs: nowMs ?? DateTime.now().millisecondsSinceEpoch,
+        ),
+  );
+
+  Future<bool> _landPrivacyClock(
+    TagHostKind kind,
+    String entryKey,
+    MediaPrivacyClock local,
+    MediaPrivacyClock remote, {
+    required int nowMs,
+  }) async {
     final MediaPrivacyClock merged = mergePrivacyClocks(
       local,
       remote,
-      nowMs: nowMs ?? DateTime.now().millisecondsSinceEpoch,
+      nowMs: nowMs,
     );
     if (merged == local) return false;
     await into(mediaPrivacyFlags).insertOnConflictUpdate(
@@ -875,7 +1010,7 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
       ),
     );
     return true;
-  });
+  }
 
   // ── media_nsfw_flags（v156 作品级 NSFW 标记）─────────────────────────
 
@@ -989,13 +1124,24 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
     String entryKey,
     MediaNsfwClock remote, {
     int? nowMs,
-  }) => transaction(() async {
-    final MediaNsfwClock local = await mediaNsfwClock(kind, entryKey);
-    final MediaNsfwClock merged = mergeNsfwClocks(
-      local,
+  }) => transaction(
+    () async => await _landNsfwClock(
+      kind,
+      entryKey,
+      await mediaNsfwClock(kind, entryKey),
       remote,
       nowMs: nowMs ?? DateTime.now().millisecondsSinceEpoch,
-    );
+    ),
+  );
+
+  Future<bool> _landNsfwClock(
+    TagHostKind kind,
+    String entryKey,
+    MediaNsfwClock local,
+    MediaNsfwClock remote, {
+    required int nowMs,
+  }) async {
+    final MediaNsfwClock merged = mergeNsfwClocks(local, remote, nowMs: nowMs);
     if (merged == local) return false;
     await into(mediaNsfwFlags).insertOnConflictUpdate(
       MediaNsfwFlagsCompanion.insert(
@@ -1006,7 +1152,7 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
       ),
     );
     return true;
-  });
+  }
 
   // ── media_locked_flags（v171 作品级上锁标记）─────────────────────────
 
@@ -1101,14 +1247,26 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
     String entryKey,
     MediaLockClock remote, {
     int? nowMs,
-  }) => transaction(() async {
-    if (await _inheritsMusicSourceLock(kind, entryKey)) return false;
-    final MediaLockClock local = await mediaLockClock(kind, entryKey);
-    final MediaLockClock merged = mergeLockClocks(
-      local,
-      remote,
-      nowMs: nowMs ?? DateTime.now().millisecondsSinceEpoch,
-    );
+  }) => transaction(
+    () async =>
+        !await _inheritsMusicSourceLock(kind, entryKey) &&
+        await _landLockClock(
+          kind,
+          entryKey,
+          await mediaLockClock(kind, entryKey),
+          remote,
+          nowMs: nowMs ?? DateTime.now().millisecondsSinceEpoch,
+        ),
+  );
+
+  Future<bool> _landLockClock(
+    TagHostKind kind,
+    String entryKey,
+    MediaLockClock local,
+    MediaLockClock remote, {
+    required int nowMs,
+  }) async {
+    final MediaLockClock merged = mergeLockClocks(local, remote, nowMs: nowMs);
     if (merged == local) return false;
     await into(mediaLockedFlags).insertOnConflictUpdate(
       MediaLockedFlagsCompanion.insert(
@@ -1119,7 +1277,7 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
       ),
     );
     return true;
-  });
+  }
 
   // ── media_lock_credentials（v171 解锁口令摘要，随上锁标记同步）──────────
 
@@ -1232,15 +1390,6 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
     );
     return true;
   });
-
-  Future<int?> _tagIdByName(String name) async {
-    final BookTagRow? row =
-        await (select(bookTags)
-              ..where((t) => t.name.equals(name))
-              ..limit(1))
-            .getSingleOrNull();
-    return row?.id;
-  }
 
   /// Sparse per-book reader preferences, including reset tombstones for sync.
   Future<MangaReaderOverrideRow?> getMangaReaderOverride(String bookUid) =>

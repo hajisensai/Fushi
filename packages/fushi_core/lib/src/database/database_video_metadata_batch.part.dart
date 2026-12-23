@@ -60,9 +60,6 @@ typedef VideoMetadataSeasonEpisodes = ({
   List<VideoMetadataEpisodeRow> episodes,
 });
 
-/// 合集的跨端自然键（合集名 + `media_collections.collection_type`）。
-typedef MediaCollectionNaturalKey = ({String name, String type});
-
 /// 视频资料表的**批量读口**：按一个键集合一条语句取齐，结果按键分组，组内排序与
 /// 对应的单条读口（`getVideoMetadata*` / `getMediaImagesForBook` / …）相同。
 ///
@@ -95,35 +92,6 @@ mixin _FushiDbVideoMetadataBatch
       )..where(($MediaCollectionsTable t) => t.id.isInKeys(ids))).get())
         row.id: row,
   };
-
-  /// [keys] 这些自然键各自的合集行；没有的不在表里。重名取 id 最小的一行
-  /// （同 `getMediaCollectionByNaturalKey`）。
-  Future<Map<MediaCollectionNaturalKey, MediaCollectionRow>>
-  getMediaCollectionsByNaturalKeys(
-    Iterable<MediaCollectionNaturalKey> keys,
-  ) async {
-    final Set<MediaCollectionNaturalKey> wanted = keys.toSet();
-    final Map<MediaCollectionNaturalKey, MediaCollectionRow> out =
-        <MediaCollectionNaturalKey, MediaCollectionRow>{};
-    if (wanted.isEmpty) return out;
-    for (final MediaCollectionRow row
-        in await (select(mediaCollections)
-              ..where(
-                ($MediaCollectionsTable t) =>
-                    t.name.isInKeys(<String>{for (final k in wanted) k.name}),
-              )
-              ..orderBy(<OrderingTerm Function($MediaCollectionsTable)>[
-                ($MediaCollectionsTable t) => OrderingTerm(expression: t.id),
-              ]))
-            .get()) {
-      final MediaCollectionNaturalKey key = (
-        name: row.name,
-        type: row.collectionType,
-      );
-      if (wanted.contains(key)) out.putIfAbsent(key, () => row);
-    }
-    return out;
-  }
 
   /// [uids] 这些书行，按 `uid` 索引；没有的不在表里。
   Future<Map<String, EpubBookRow>> getEpubBooksByUids(
@@ -228,6 +196,15 @@ mixin _FushiDbVideoMetadataBatch
     (VideoMetadataImageRow row) => row.workId,
   );
 
+  /// [seasonIds] 各自的季图，组内排序同 [getVideoMetadataImagesOfWorks]。
+  Future<Map<int, List<VideoMetadataImageRow>>> getVideoMetadataImagesOfSeasons(
+    Iterable<int> seasonIds,
+  ) => _metadataImagesByOwner(
+    seasonIds,
+    videoMetadataImages.seasonId,
+    (VideoMetadataImageRow row) => row.seasonId,
+  );
+
   /// [episodeIds] 各自的分集图，组内排序同 [getVideoMetadataImagesOfWorks]。
   Future<Map<int, List<VideoMetadataImageRow>>>
   getVideoMetadataImagesOfEpisodes(Iterable<int> episodeIds) =>
@@ -265,6 +242,24 @@ mixin _FushiDbVideoMetadataBatch
             row.characterKey: row,
       };
 
+  /// [personKeys] 各自的 provider 身份。
+  Future<Map<String, List<VideoMetadataProviderIdentityRow>>>
+  getVideoMetadataIdentitiesOfPeople(Iterable<String> personKeys) =>
+      _identitiesByOwner<String>(
+        personKeys,
+        videoMetadataProviderIdentities.personKey.isInKeys,
+        (VideoMetadataProviderIdentityRow row) => row.personKey,
+      );
+
+  /// [characterKeys] 各自的 provider 身份。
+  Future<Map<String, List<VideoMetadataProviderIdentityRow>>>
+  getVideoMetadataIdentitiesOfCharacters(Iterable<String> characterKeys) =>
+      _identitiesByOwner<String>(
+        characterKeys,
+        videoMetadataProviderIdentities.characterKey.isInKeys,
+        (VideoMetadataProviderIdentityRow row) => row.characterKey,
+      );
+
   /// [credits] 引用到的全部人物与角色，连同各自的 provider 身份。
   Future<VideoMetadataCastRows> getVideoMetadataCastRows(
     Iterable<VideoMetadataCreditRow> credits,
@@ -283,16 +278,8 @@ mixin _FushiDbVideoMetadataBatch
     ) = await (
       getVideoMetadataPeopleByKeys(personKeys),
       getVideoMetadataCharactersByKeys(characterKeys),
-      _identitiesByOwner<String>(
-        personKeys,
-        videoMetadataProviderIdentities.personKey.isInKeys,
-        (VideoMetadataProviderIdentityRow row) => row.personKey,
-      ),
-      _identitiesByOwner<String>(
-        characterKeys,
-        videoMetadataProviderIdentities.characterKey.isInKeys,
-        (VideoMetadataProviderIdentityRow row) => row.characterKey,
-      ),
+      getVideoMetadataIdentitiesOfPeople(personKeys),
+      getVideoMetadataIdentitiesOfCharacters(characterKeys),
     ).wait;
     return VideoMetadataCastRows(
       people: people,
@@ -340,11 +327,7 @@ mixin _FushiDbVideoMetadataBatch
         (VideoMetadataProviderIdentityRow row) => row.episodeId,
       ),
       getVideoMetadataImagesOfWorks(works),
-      _metadataImagesByOwner(
-        seasonIds,
-        videoMetadataImages.seasonId,
-        (VideoMetadataImageRow row) => row.seasonId,
-      ),
+      getVideoMetadataImagesOfSeasons(seasonIds),
       getVideoMetadataImagesOfEpisodes(episodeIds),
     ).wait;
     final (

@@ -91,12 +91,6 @@ abstract final class LoopDbReads {
         '封面写锁内重读当前指针，用快照会盖掉用户刚手选的封面',
       ),
       Allowance(
-        'packages/fushi_engine/lib/media/video/metadata/video_metadata_database_store.dart',
-        'getVideoMetadataEpisodes',
-        2,
-        '落库逐季写分集、写完取回新行 id，下一季的写依赖上一季已落库',
-      ),
-      Allowance(
         'packages/fushi_engine/lib/media/video/metadata/video_source_metadata_indexer.dart',
         'getVideoMetadataWorkByBook',
         1,
@@ -131,18 +125,6 @@ abstract final class LoopDbReads {
         'getVideoBookByBookUid',
         1,
         '存量：入库逐条认领，待改 videoBooksByUids',
-      ),
-      Allowance(
-        'packages/fushi_engine/lib/sync/video_metadata_work_target.dart',
-        'getVideoMetadataWorkByBook',
-        1,
-        '逐条落库前比新旧，前一条的 apply 可能连带改别的作品行',
-      ),
-      Allowance(
-        'packages/fushi_engine/lib/sync/video_metadata_work_target.dart',
-        'getVideoMetadataWorkByCollection',
-        1,
-        '同上',
       ),
       // ALLOWANCES-END
     ],

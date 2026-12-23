@@ -274,12 +274,11 @@ class MediaLinkManifestEntry {
 
 /// 本机端点 ↔ 跨端身份的双向换算（一次同步内复用同一份索引）。
 class _MediaLinkIdentities {
-  _MediaLinkIdentities._(
-    this._books,
-    this._collectionWireById,
-    this._db,
-    this._gameIds,
-  );
+  _MediaLinkIdentities._(this._books, this._collectionWireById, this._gameIds)
+    : _collectionIdByWire = <String, String>{
+        for (final MapEntry<String, String> e in _collectionWireById.entries)
+          e.value: e.key,
+      };
 
   static Future<_MediaLinkIdentities> load(FushiDatabase db) async {
     final Map<String, String> collectionWireById = <String, String>{};
@@ -298,14 +297,13 @@ class _MediaLinkIdentities {
     return _MediaLinkIdentities._(
       await CollectionBookIdentityIndex.load(db),
       collectionWireById,
-      db,
       <String>{for (final GalgameRow g in await db.getAllGalgames()) g.id},
     );
   }
 
   final CollectionBookIdentityIndex _books;
   final Map<String, String> _collectionWireById;
-  final FushiDatabase _db;
+  final Map<String, String> _collectionIdByWire;
   final Set<String> _gameIds;
 
   /// 本机端点 → 跨端身份；无法换算（本机没有该合集 / 游戏）返回 null。
@@ -341,7 +339,7 @@ class _MediaLinkIdentities {
   }
 
   /// 跨端身份 → 本机端点；本机无法落地返回 null（见 [MediaLinkManifest] 类注释）。
-  Future<MediaLinkEndpoint?> local(MediaLinkWireEndpoint e) async {
+  MediaLinkEndpoint? local(MediaLinkWireEndpoint e) {
     final MediaLinkKind? kind = MediaLinkKind.tryParse(e.kind);
     switch (kind) {
       case MediaLinkKind.book:
@@ -356,14 +354,8 @@ class _MediaLinkIdentities {
       case MediaLinkKind.musicTrack:
         return (kind: kind!, key: e.key);
       case MediaLinkKind.videoCollection:
-        final ({String collectionType, String name})? nk =
-            parseCollectionTagWireKey(e.key);
-        if (nk == null) return null;
-        final MediaCollectionRow? row = await _db
-            .getMediaCollectionByNaturalKey(nk.name, nk.collectionType);
-        return row == null
-            ? null
-            : (kind: kind!, key: collectionTagEntryKey(row.id));
+        final String? localKey = _collectionIdByWire[e.key];
+        return localKey == null ? null : (kind: kind!, key: localKey);
       case MediaLinkKind.game:
         final String? id = _books.games.resolve(e.allKeys).matchedId;
         return id == null ? null : (kind: kind!, key: id);
@@ -411,9 +403,11 @@ Future<MediaLinkManifest> loadLocalMediaLinkManifest(FushiDatabase db) async {
   return MediaLinkManifest(links: links);
 }
 
-/// 把对端清单并入本机 DB，返回实际改动的行数。无法落地的条目跳过。
+/// 把对端清单并入本机 DB，返回实际改动的行数。无法落地的条目跳过。整份一个事务、
+/// 读库条数与清单大小无关；已被本机包含的条目不写库。
 ///
-/// 跨设备时间戳纪律（BUG-3367）由落地原语 [FushiDatabase.mergeRemoteMediaLink] 持有；
+/// 跨设备时间戳纪律（BUG-3367）与「否决管一整对」由落地原语
+/// [FushiDatabase.mergeRemoteMediaLinks] 持有；
 /// [nowMs] 是它的「现在」，缺省取当前时刻。
 Future<int> applyMediaLinkManifest(
   FushiDatabase db,
@@ -421,21 +415,21 @@ Future<int> applyMediaLinkManifest(
   int? nowMs,
 }) async {
   if (remote.links.isEmpty) return 0;
-  final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
   final _MediaLinkIdentities ids = await _MediaLinkIdentities.load(db);
-  int changed = 0;
+  final List<({MediaLinkRow row, bool confirmerKnown})> landing =
+      <({MediaLinkRow row, bool confirmerKnown})>[];
   for (final MediaLinkManifestEntry e in remote.links) {
     final MediaLinkRelation? relation = MediaLinkRelation.tryParse(e.relation);
     if (relation == null) continue;
-    final MediaLinkEndpoint? from = await ids.local(e.from);
-    final MediaLinkEndpoint? to = await ids.local(e.to);
+    final MediaLinkEndpoint? from = ids.local(e.from);
+    final MediaLinkEndpoint? to = ids.local(e.to);
     if (from == null || to == null) continue;
     if (from.kind == to.kind && from.key == to.key) continue;
     // 两端在本机换算后重新规范化：无方向关系在对端按对端本地键排的序，到本机
     // 可能要换个方向才落到同一行。
     final MediaLinkId id = mediaLinkIdFor(relation, from, to);
-    final bool didChange = await db.mergeRemoteMediaLink(
-      MediaLinkRow(
+    landing.add((
+      row: MediaLinkRow(
         fromKind: id.fromKind,
         fromKey: id.fromKey,
         relation: id.relation,
@@ -453,15 +447,9 @@ Future<int> applyMediaLinkManifest(
         deletedAt: e.deletedAt,
       ),
       confirmerKnown: e.confirmerKnown,
-      nowMs: now,
-    );
-    if (didChange) changed++;
+    ));
   }
-  // 否决管一整对：对端带来的否决（或本机的 AI 生效遇上对端的否决）可能落在同一对
-  // 的另一种关系 / 方向上，逐 id 的 LWW 管不到——合并完按不变量把这一对上的 AI 生效
-  // 写成墓碑（FushiDatabase.enforceMediaLinkVetoes）。
-  changed += await db.enforceMediaLinkVetoes();
-  return changed;
+  return db.mergeRemoteMediaLinks(landing, nowMs: nowMs);
 }
 
 /// [remote] 是否已包含 [local] 的全部连接知识（每条本机连接在远端都有对应行，
