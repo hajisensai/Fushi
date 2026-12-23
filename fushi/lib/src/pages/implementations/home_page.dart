@@ -585,8 +585,11 @@ class _HomePageState extends BasePageState<HomePage>
     final WebMineBackgroundRunner runner = WebMineBackgroundRunner(
       pendingBookUids: () async {
         final List<String> eligible = <String>[];
-        for (final String uid in await store.pendingBookUids()) {
-          final VideoBookRow? row = await repo.getByBookUid(uid);
+        final Iterable<String> pending = await store.pendingBookUids();
+        final Map<String, VideoBookRow> rows = await appModelNoUpdate.database
+            .videoBooksByUids(pending);
+        for (final String uid in pending) {
+          final VideoBookRow? row = rows[uid];
           if (row != null &&
               shouldOpenInWebVideoPlayer(
                 rootRegistry.localPathOrEmpty(row.videoPath),
@@ -3685,22 +3688,26 @@ class _HomePageState extends BasePageState<HomePage>
   Future<VideoMetadataWorkRow?> _findLocalVideoDiscoveryWork(
     VideoMediaReference reference,
   ) async {
-    final List<VideoMetadataWorkRow> works = await appModelNoUpdate.database
-        .getAllVideoMetadataWorks();
+    final FushiDatabase db = appModelNoUpdate.database;
+    final List<VideoMetadataWorkRow> works = <VideoMetadataWorkRow>[
+      for (final VideoMetadataWorkRow work
+          in await db.getAllVideoMetadataWorks())
+        if (work.mediaType == reference.mediaKind.name) work,
+    ];
+    final Map<int, List<VideoMetadataProviderIdentityRow>> identities = await db
+        .getVideoMetadataIdentitiesOfWorks(<int>[
+          for (final VideoMetadataWorkRow work in works) work.id,
+        ]);
     for (final VideoMetadataWorkRow work in works) {
-      if (work.mediaType != reference.mediaKind.name) continue;
-      final List<VideoMetadataProviderIdentityRow> identities =
-          await appModelNoUpdate.database.getVideoMetadataProviderIdentities(
-            workId: work.id,
-          );
-      if (identities.any(
-        (VideoMetadataProviderIdentityRow identity) =>
-            _discoveryIdentityMatches(
-              reference,
-              identity.provider,
-              identity.externalId,
-            ),
-      )) {
+      if ((identities[work.id] ?? const <VideoMetadataProviderIdentityRow>[])
+          .any(
+            (VideoMetadataProviderIdentityRow identity) =>
+                _discoveryIdentityMatches(
+                  reference,
+                  identity.provider,
+                  identity.externalId,
+                ),
+          )) {
         return work;
       }
     }
@@ -3729,15 +3736,8 @@ class _HomePageState extends BasePageState<HomePage>
     }
     final int? collectionId = target.collectionId;
     if (collectionId == null) return;
-    final List<MediaCollectionItemRow> items = await appModelNoUpdate.database
-        .getCollectionItems(collectionId);
-    final List<VideoBookRow> members = <VideoBookRow>[];
-    for (final MediaCollectionItemRow entry in items) {
-      if (MediaKind.tryParse(entry.mediaType) != MediaKind.video) continue;
-      final VideoBookRow? book = await appModelNoUpdate.database
-          .getVideoBookByBookUid(entry.entryKey);
-      if (book != null) members.add(book);
-    }
+    final List<VideoBookRow> members = await appModelNoUpdate.database
+        .getCollectionVideoBooks(collectionId);
     if (members.isEmpty || !context.mounted) return;
     final int index = continueMemberIndex(
       members

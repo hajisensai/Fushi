@@ -1628,14 +1628,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
       final MediaCollectionRow? collection = await widget.repo
           .getMediaCollectionById(collectionId);
       if (collection == null) return null;
-      final List<MediaCollectionItemRow> items = await widget.repo
-          .getCollectionItems(collectionId);
-      final List<VideoBookRow> members = <VideoBookRow>[];
-      for (final MediaCollectionItemRow item in items) {
-        if (item.mediaType != MediaKind.video.dbValue) continue;
-        final VideoBookRow? row = await widget.repo.getByBookUid(item.entryKey);
-        if (row != null) members.add(row);
-      }
+      final List<VideoBookRow> members = await widget.repo.getCollectionVideos(
+        collectionId,
+      );
       if (members.isEmpty) return null;
       // 「当前季」= 正在播的这一集在面板分季里的季，与合集详情页季 tab 同口径；
       // 不用 [_jimakuSeasonNumber]：它只认文件名里的显式季号，`Season 2/01.mkv`
