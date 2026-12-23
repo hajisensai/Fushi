@@ -316,7 +316,32 @@ void main() {
     // Android appSmoke 仍只在人手动 dispatch 时跑，夜间整轮与 PR 都不带它。
     expect(
       jobs['android']!.caller['if'],
-      "github.event_name == 'workflow_dispatch'",
+      "github.event_name == 'workflow_dispatch' && "
+      "(github.event.inputs.platform == 'all' || "
+      "github.event.inputs.platform == 'android')",
+    );
+  });
+
+  test('手动触发可以只编一个平台；默认、push、夜间与 PR 不受影响', () {
+    final YamlMap input =
+        (on['workflow_dispatch'] as YamlMap)['inputs']['platform'] as YamlMap;
+    expect(input['default'], 'all');
+    expect(
+      (input['options'] as YamlList).toSet(),
+      <String>{'all', 'android', ...gatedJobs.keys},
+      reason: '每个平台都能单独挑，挑得到的都有 job',
+    );
+    final YamlMap classify = changes.steps.singleWhere(
+      (YamlMap step) => step['id'] == 'classify',
+    );
+    expect(
+      classify['env']['ONLY'],
+      r'${{ github.event.inputs.platform }}',
+      reason: '别的触发方式没有 inputs，这里为空 = 不挑',
+    );
+    expect(
+      changesJob,
+      contains(r"""case "$ONLY" in ''|all|"$key") ;; *) on=false ;; esac"""),
     );
   });
 
