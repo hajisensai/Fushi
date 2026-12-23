@@ -76,12 +76,19 @@ Future<ReaderVolumeContext?> loadReaderVolumeContext(
     collectionId,
   );
   if (collection == null) return null;
+  final List<String> memberUids = <String>[
+    for (final MediaCollectionItemRow item in await db.getCollectionItems(
+      collectionId,
+    ))
+      if (item.mediaType == MediaKind.epub.dbValue) item.entryKey,
+  ];
+  final Map<String, EpubBookMeta> byUid = <String, EpubBookMeta>{
+    for (final EpubBookMeta b in await db.getEpubBookMetas(uids: memberUids))
+      b.uid: b,
+  };
   final List<ReaderVolume> volumes = <ReaderVolume>[];
-  for (final MediaCollectionItemRow item in await db.getCollectionItems(
-    collectionId,
-  )) {
-    if (item.mediaType != MediaKind.epub.dbValue) continue;
-    final EpubBookRow? row = await db.getEpubBookByUid(item.entryKey);
+  for (final String uid in memberUids) {
+    final EpubBookMeta? row = byUid[uid];
     if (row == null) continue; // 孤儿成员（书已删）→ 读取期过滤。
     volumes.add(
       ReaderVolume(

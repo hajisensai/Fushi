@@ -12,6 +12,7 @@ import 'no_legacy_design_import.dart';
 import 'ops_gate_reads.dart';
 import 'no_raw_design_controls.dart';
 import 'no_state_error_receiver.dart';
+import 'partial_index_lookup.dart';
 import 'platform_dirs_via_app_paths.dart';
 import 'playback_play_sites.dart';
 import 'popup_projection_via_selection.dart';
@@ -42,6 +43,7 @@ List<RuleLedger> fushiLedgers() => <RuleLedger>[
   LegacyDesignImports.ledger,
   DesignControls.ledger,
   StateErrorReceivers.ledger,
+  PartialIndexLookups.ledger,
   PlatformDirs.ledger,
   PopupProjection.ledger,
   PreferencesViaPrefsCore.ledger,

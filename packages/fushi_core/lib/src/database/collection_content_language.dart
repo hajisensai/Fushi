@@ -46,7 +46,7 @@ final class WorkContentLanguages {
           'SELECT $key AS k, c.id AS cid, c.content_language AS lang '
           'FROM media_collections c '
           'CROSS JOIN media_collection_items i ON i.collection_id = c.id '
-          "${book ? 'LEFT JOIN epub_books b ON b.uid = i.entry_key ' : ''}"
+          "${book ? "LEFT JOIN epub_books b ON b.uid = i.entry_key AND b.uid != '' " : ''}"
           "WHERE c.content_language IS NOT NULL AND c.content_language <> '' "
           'AND i.media_type = ? '
           "${entryKey == null ? '' : 'AND $key = ? '}"

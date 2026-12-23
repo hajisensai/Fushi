@@ -82,7 +82,10 @@ void main() {
     await again.close();
 
     final raw.Database now = raw.sqlite3.open(path);
-    expect(now.select('PRAGMA user_version').single.values.single, 190);
+    expect(
+      now.select('PRAGMA user_version').single.values.single,
+      kFushiDbSchemaVersion,
+    );
     expect(columns(now), contains('edited_start_ms'));
     now.close();
   });

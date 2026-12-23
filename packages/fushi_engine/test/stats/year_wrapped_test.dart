@@ -61,7 +61,6 @@ MinedSentenceRow _mined(
   id: id,
   expression: expr,
   reading: 'よみ',
-  glossary: '',
   sentence: '',
   source: source,
   documentTitle: title,

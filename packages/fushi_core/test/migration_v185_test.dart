@@ -281,9 +281,9 @@ void main() {
     await video('v4', 'fushi-ext:E:/v/own2.mp4');
     // 按视频路径记账的别的列跟着改写。
     await seed.customStatement(
-      'INSERT INTO music_video_match_checks (track_uid, video_path, '
-      "file_size_bytes, file_modified_at, checked_at) VALUES ('t', "
-      "'fushi-root://scratch/Inbox/a.mp4', 1, 1, 1)",
+      'INSERT INTO music_video_match_files (path, file_size_bytes, '
+      'file_modified_at) VALUES '
+      "('fushi-root://scratch/Inbox/a.mp4', 1, 1)",
     );
     await _downgradeTo184(seed);
     await seed.close();
@@ -344,9 +344,9 @@ void main() {
     expect(File(p.join(scratch, 'Inbox', 'a.mp4')).existsSync(), isFalse);
     expect(
       (await db
-              .customSelect('SELECT video_path FROM music_video_match_checks')
+              .customSelect('SELECT path FROM music_video_match_files')
               .getSingle())
-          .read<String>('video_path'),
+          .read<String>('path'),
       aTarget,
     );
     // 账本：四份副本都归各自的视频行；用户原件、坏路径不登记。

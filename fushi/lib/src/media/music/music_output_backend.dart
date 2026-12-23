@@ -6,6 +6,7 @@ library;
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi_core/fushi_core.dart' show MusicTrackRow;
 import 'package:fushi_engine/media/music/music_cover_source.dart'
     show MusicCoverSource, musicCoverSourceOrNull;
 import 'package:fushi_engine/media/music/server/music_server.dart'
@@ -118,6 +119,41 @@ class MusicPlayItem {
   final double? rgTrackPeak;
   final double? rgAlbumGain;
   final double? rgAlbumPeak;
+
+  /// 自己没带的响度用曲库行此刻的补上（行 → 播放项之后才测出来的）；没有可补的原样返回。
+  MusicPlayItem withLibraryLoudness(MusicTrackRow row) {
+    final bool track = rgTrackGain == null && row.rgTrackGain != null;
+    final bool album = rgAlbumGain == null && row.rgAlbumGain != null;
+    if (!track && !album) return this;
+    return MusicPlayItem(
+      trackUid: trackUid,
+      path: path,
+      title: title,
+      startMs: startMs,
+      endMs: endMs,
+      artist: artist,
+      album: this.album,
+      albumUid: albumUid,
+      discNo: discNo,
+      trackNo: trackNo,
+      durationMs: durationMs,
+      coverPath: coverPath,
+      embeddedCoverPath: embeddedCoverPath,
+      codec: codec,
+      sampleRate: sampleRate,
+      bitDepth: bitDepth,
+      channels: channels,
+      rgTrackGain: track ? row.rgTrackGain : rgTrackGain,
+      rgTrackPeak: track ? row.rgTrackPeak : rgTrackPeak,
+      rgAlbumGain: album ? row.rgAlbumGain : rgAlbumGain,
+      rgAlbumPeak: album ? row.rgAlbumPeak : rgAlbumPeak,
+      artistRefs: artistRefs,
+      sourceAlbumId: sourceAlbumId,
+      sourceId: sourceId,
+      serverTrack: serverTrack,
+      isPreview: isPreview,
+    );
+  }
 
   bool get isDsd => codec == 'dsd';
 

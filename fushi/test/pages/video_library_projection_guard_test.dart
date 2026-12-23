@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../helpers/source_corpus.dart';
+import '../helpers/table_update_calls.dart';
 
 /// 架构重构 H5（审计 video-library-projection）的类守卫：视频库行只有一个读缓存。
 ///
@@ -46,19 +47,7 @@ void main() {
   bool watchesVideoBooks(String source) {
     final RegExp table = RegExp(r'\bvideoBooks\b|\bvideo_books\b');
     final RegExp watch = RegExp(r'\.watch(?:Single(?:OrNull)?)?\(\)');
-    for (final RegExpMatch call in RegExp(
-      r'(?:\btableUpdates|TableUpdateQuery\.(?:onTable|onAllTables|onTableName))\(',
-    ).allMatches(source)) {
-      int depth = 1;
-      int i = call.end;
-      while (i < source.length && depth > 0) {
-        final String c = source[i];
-        if (c == '(') depth++;
-        if (c == ')') depth--;
-        i++;
-      }
-      if (table.hasMatch(source.substring(call.end, i))) return true;
-    }
+    if (tableUpdateCallArguments(source).any(table.hasMatch)) return true;
     for (final String statement in source.split(';')) {
       if (watch.hasMatch(statement) && table.hasMatch(statement)) return true;
     }

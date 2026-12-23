@@ -101,15 +101,9 @@ Future<List<String>> seriesMemberBooksIn(
   final List<String> ordered = <String>[];
   final int? collection = seriesCollectionId(seriesKey);
   if (collection != null) {
-    for (final MediaCollectionItemRow item in await db.getCollectionItems(
-      collection,
-    )) {
-      if (item.mediaType != 'epub') continue;
-      final EpubBookRow? row =
-          await db.getEpubBookByUid(item.entryKey) ??
-          await db.getEpubBook(item.entryKey);
-      if (row != null) ordered.add(row.bookKey);
-    }
+    ordered.addAll(
+      await db.epubMemberBookKeys(await db.getCollectionItems(collection)),
+    );
   }
   final SeriesCastProfile profile = await store.load(seriesKey);
   final List<String> out = <String>[];

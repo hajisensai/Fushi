@@ -868,9 +868,11 @@ class MediaTrackingRepository {
     // Members are keyed by the book's uid (v82); older rows by its book key.
     final Map<String, EpubBookRow> byEntry = <String, EpubBookRow>{};
     for (final List<String> chunk in _chunks(entryKeys)) {
-      for (final EpubBookRow book in await (_db.select(
-        _db.epubBooks,
-      )..where((t) => t.uid.isIn(chunk) | t.bookKey.isIn(chunk))).get()) {
+      for (final EpubBookRow book
+          in await (_db.select(_db.epubBooks)..where(
+                (t) => t.uid.isInIndexedKeys(chunk) | t.bookKey.isIn(chunk),
+              ))
+              .get()) {
         byEntry[book.bookKey] = book;
         if (book.uid.isNotEmpty) byEntry[book.uid] = book;
       }

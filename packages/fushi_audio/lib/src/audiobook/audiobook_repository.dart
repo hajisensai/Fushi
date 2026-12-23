@@ -8,6 +8,7 @@ import 'audiobook_local_files.dart';
 import 'audiobook_playback_files.dart';
 import 'audiobook_position_rebase.dart';
 import 'audiobook_storage.dart';
+import '../parsers/srt_parser.dart';
 import 'srt_book_model.dart';
 import 'srt_book_repository.dart';
 
@@ -74,15 +75,68 @@ class AudiobookRepository {
     ))?.playbackAudiobook;
   }
 
-  /// 正文书 [bookKey]（阅读器 / 书架拿到的那个）对应的有声书身份；没有有声书时 null。
-  Future<String?> audiobookIdForReaderBook(String bookKey) =>
-      audiobookIdForReaderBookKey(_db, bookKey);
+  /// 正文书 [bookKey] 的有声书；没有时 null。同一正文名下有多份时取
+  /// [loadAudiobookIdentityRowsForBody] 的第一份（EPUB / 漫画有声书优先，否则指向它的独立
+  /// 字幕书）。阅读器、书架、库操作「这本书有没有有声书 / 字幕书、是哪种」一律经它。
+  Future<AudiobookSessionRecord?> resolveReaderBook(String bookKey) async =>
+      (await resolveReaderBooks(<String>[bookKey]))[bookKey];
 
-  /// 正文书 [bookKey] 的有声书（[audiobookIdForReaderBook] 换算后 [resolveSession]）；没有
-  /// 时 null。阅读器、书架、库操作「这本书有没有有声书 / 字幕书、是哪种」一律经它。
-  Future<AudiobookSessionRecord?> resolveReaderBook(String bookKey) async {
-    final String? id = await audiobookIdForReaderBook(bookKey);
-    return id == null ? null : resolveSession(id);
+  /// [resolveReaderBook] 的批量版：语句数与 [bookKeys] 多少无关。没有有声书的 bookKey 不
+  /// 出现在结果里。
+  Future<Map<String, AudiobookSessionRecord>> resolveReaderBooks(
+    Iterable<String> bookKeys,
+  ) async {
+    final Map<String, List<AudiobookIdentityRows>> rows =
+        await loadAudiobookIdentityRowsForBodies(_db, bookKeys);
+    return <String, AudiobookSessionRecord>{
+      for (final MapEntry<String, List<AudiobookIdentityRows>> e
+          in rows.entries)
+        if (_recordOf(e.value.first) case final AudiobookSessionRecord record)
+          e.key: record,
+    };
+  }
+
+  /// [bookKeys] 里本机此刻播得出句子的那些：判据与 [playbackMaterial] 非 null 完全相同
+  /// （有播放登记、有 cue、至少一个登记文件在盘上），但不读 cue 内容。列表只要「出不出
+  /// 播放按钮」时用它；真要播的那一刻再取 [playbackMaterial]。
+  Future<Set<String>> locallyPlayableReaderBooks(
+    Iterable<String> bookKeys,
+  ) async {
+    final Map<String, AudiobookSessionRecord> bookBound =
+        <String, AudiobookSessionRecord>{};
+    final Map<String, AudiobookSessionRecord> standalone =
+        <String, AudiobookSessionRecord>{};
+    for (final MapEntry<String, AudiobookSessionRecord> e
+        in (await resolveReaderBooks(bookKeys)).entries) {
+      switch (e.value.identity.binding) {
+        case BookTextBinding():
+          bookBound[e.key] = e.value;
+        case StandaloneSrtTextBinding():
+          standalone[e.key] = e.value;
+      }
+    }
+    final Set<String> out = <String>{};
+    Future<void> keepPlayable(
+      Map<String, AudiobookSessionRecord> records, {
+      String? chapterHref,
+    }) async {
+      final Set<String> withCues = await _db.bookKeysWithCues(<String>[
+        for (final AudiobookSessionRecord r in records.values) r.stateKey,
+      ], chapterHref: chapterHref);
+      for (final MapEntry<String, AudiobookSessionRecord> e
+          in records.entries) {
+        if (withCues.contains(e.value.stateKey) &&
+            await hasLocalPlaybackAudio(
+              e.value.playbackAudiobook?.audioPaths,
+            )) {
+          out.add(e.key);
+        }
+      }
+    }
+
+    await keepPlayable(bookBound);
+    await keepPlayable(standalone, chapterHref: SrtParser.defaultChapter);
+    return out;
   }
 
   /// 正文书 [bookKey] 若是独立字幕书由 cue 生成的正文（BUG-4197），返回那本字幕书；否则
@@ -115,19 +169,16 @@ class AudiobookRepository {
     final List<AudiobookIdentityRows> all =
         await loadAudiobookIdentityRowsForBody(_db, bookKey);
     return <AudiobookSessionRecord>[
-      for (final AudiobookIdentityRows rows in all)
-        if (rows.audiobooksRow != null || rows.srtBook != null)
-          AudiobookSessionRecord(
-            identity: rows.identity,
-            audiobooksRow: rows.audiobooksRow == null
-                ? null
-                : _rowToAudiobook(rows.audiobooksRow!),
-            srtBook: rows.srtBook == null
-                ? null
-                : SrtBookRepository.rowToModel(rows.srtBook!),
-          ),
+      for (final AudiobookIdentityRows rows in all) ?_recordOf(rows),
     ];
   }
+
+  AudiobookSessionRecord? _recordOf(AudiobookIdentityRows rows) =>
+      audiobookSessionRecordOf(
+        rows,
+        audiobookFromRow: _rowToAudiobook,
+        srtBookFromRow: SrtBookRepository.rowToModel,
+      );
 
   /// 字幕书卡 / 导出拿到的 `srt_books.uid` 所属的有声书；查无时 null。
   Future<AudiobookSessionRecord?> resolveSrtBook(String uid) async {
@@ -469,7 +520,7 @@ class AudiobookRepository {
   /// 删一本有声书（v183 I1，设计 §3.7：删除路径先换算成 `audiobook_id`）。app 的删除弹窗、
   /// 消费远端 `audiobook` 墓碑、互联 host 的 DELETE 端点都调这一个实现，同一条墓碑在
   /// app 与 host 上落成同一个终态。调用方手里是正文 bookKey 的先经
-  /// [audiobookIdForReaderBook]，是 wire 身份的先经 `loadAudiobookIdentityRowsByWireIdentity`。
+  /// [resolveReaderBook]，是 wire 身份的先经 `loadAudiobookIdentityRowsByWireIdentity`。
   ///
   /// 删的是身份名下的**全部**行：正文书绑定删 `audiobooks` 行、名下全部 `srt_books` 行
   /// （配对行，含旧版误落的多条）与命名空间 `progress_key`（= 正文 bookKey）下的 cue；
@@ -581,9 +632,9 @@ class AudiobookRepository {
     final AudiobookIdentity identity = AudiobookIdentity.fromRow(identityRow);
     final AudiobookRow? audiobookRow = identity.bookKey == null
         ? null
-        : await (_db.select(
-            _db.audiobooks,
-          )..where((t) => t.audiobookId.equals(audiobookId))).getSingleOrNull();
+        : await (_db.select(_db.audiobooks)
+                ..where((t) => t.audiobookId.equalsIndexedKey(audiobookId)))
+              .getSingleOrNull();
     final List<SrtBookRow> srtRows = await (_db.select(
       _db.srtBooks,
     )..where((t) => t.audiobookId.equals(audiobookId))).get();

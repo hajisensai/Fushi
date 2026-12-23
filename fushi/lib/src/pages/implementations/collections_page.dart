@@ -5,6 +5,7 @@ import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
 import 'package:fushi_engine/foundation/engine_paths.dart' show appScratchPath;
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -427,6 +428,9 @@ class CollectionsPage extends BasePage {
 class _CollectionsPageState extends BasePageState<CollectionsPage>
     with MediaVisibilityDependent<CollectionsPage> {
   bool _loading = true;
+
+  /// 最近一次带进度的重读失败了、页面没有列表可显示：错误占位的内容。
+  Object? _loadError;
   List<_CollectionItem> _items = [];
 
   /// 分类筛选（null = 全部）。收藏夹同时装着收藏词 / 收藏句 / 制卡句三类、书 / 视频 /
@@ -442,11 +446,13 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
       ? _items
       : _items.where((_CollectionItem i) => i.type == _typeFilter).toList();
   Map<String, String> _bookTitleMap = {};
-  Map<String, List<AudioCue>> _cueMap = {};
-  Map<String, AudiobookPlaybackFiles> _audioFileMap = {};
+
+  /// 本机此刻播得出句子的书（[AudiobookRepository.locallyPlayableReaderBooks]）：只决定行
+  /// 上出不出播放按钮。cue 与音频文件在点播放那一刻才按书取（[_playItemAudio]）。
+  Set<String> _playableBookKeys = const <String>{};
 
   /// 视频来源收藏句的 [VideoBookRow]（按 bookUid 索引），由 [_load] 填充。视频句的
-  /// 播放音频不走 [_cueMap]/[_audioFileMap]——收藏句字段自带 cue 时间窗，配上这里的
+  /// 播放音频不走书的 cue——收藏句字段自带 cue 时间窗，配上这里的
   /// row 即可定位「该集视频文件 + 时间段」，按需 ffmpeg 抽音（见
   /// [resolveVideoFavoriteAudioClip] / [_playVideoFavoriteAudio]）。
   Map<String, VideoBookRow> _videoRowMap = {};
@@ -486,6 +492,42 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
   void initState() {
     super.initState();
     schedulePostFrame((_) => _load());
+    // 开着本页时同步落库、在压在上面的阅读器里又制了卡、别处取消收藏：表有写入就重读。
+    ownSubscription(
+      appModelNoUpdate.database.watchSavedEntriesChanged().listen(
+        (_) => _onSavedEntriesChanged(),
+      ),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 订阅 notifier 而不是 `TickerMode.valuesOf(context)`：切走 / 切回不必整页重建。
+    final ValueListenable<TickerModeData> values = TickerMode.getValuesNotifier(
+      context,
+    );
+    if (identical(values, _tickerValues)) return;
+    listenTo(values, _reloadIfStale, slot: #tickerValues);
+    _tickerValues = values;
+  }
+
+  /// 本页此刻是否真被看着：被别的整页路由盖住时 Flutter 会关掉这里的 TickerMode。
+  ValueListenable<TickerModeData>? _tickerValues;
+
+  /// 库里的收藏 / 制卡变过、列表还没跟上。
+  bool _stale = false;
+
+  /// 被盖住时只记下来，回到本页再重读一次——在阅读器里连制十张卡不必每张都把整个收藏夹
+  /// 读一遍。
+  void _onSavedEntriesChanged() {
+    _stale = true;
+    _reloadIfStale();
+  }
+
+  void _reloadIfStale() {
+    if (!_stale || !(_tickerValues?.value.enabled ?? true)) return;
+    unawaited(_load(showProgress: false));
   }
 
   /// 解锁 / 重新上锁 / 上锁标记变了：重读（上锁作品的收藏 / 制卡不列、不导出）。
@@ -506,8 +548,56 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
     source: source,
   );
 
-  Future<void> _load() async {
-    setState(() => _loading = true);
+  /// 还有没被满足的重读请求 / 正在跑的重读。
+  bool _loadRequested = false;
+  Future<void>? _loadRun;
+
+  /// 重读列表。读到一半又来请求（写入、上锁变化）时不并发再开一份，跑完当前这份接着再读
+  /// 一次——并发的两份谁后到谁覆盖，可能是旧的那份。[showProgress] 为 false 时留着现有
+  /// 列表（滚动位置不丢），读完就地替换。
+  Future<void> _load({bool showProgress = true}) {
+    if (showProgress) setState(() => _loading = true);
+    _loadRequested = true;
+    return _loadRun ??= _runLoads();
+  }
+
+  /// 读到没有新请求为止。某次失败时已有更新的请求，那次的错误只记日志、接着读（请求方等的
+  /// 是后面这份）；没有才抛给调用方。退出循环与清掉 [_loadRun] 在同一拍，中间来的请求不会
+  /// 挂到已经结束的这份上。编程错误（偏好没装载就读等 `Error`）不当成读取失败画，直接抛出。
+  Future<void> _runLoads() async {
+    try {
+      while (_loadRequested && mounted) {
+        _loadRequested = false;
+        _stale = false;
+        try {
+          await _loadOnce();
+        } on Exception catch (error, stack) {
+          if (!mounted || !_loadRequested) {
+            _onLoadFailed(error);
+            rethrow;
+          }
+          ErrorLogService.instance.log('Collections.load', error, stack);
+        }
+      }
+    } finally {
+      _loadRun = null;
+    }
+  }
+
+  /// 就地刷新失败留着现有列表，下次回到本页再读；带进度的失败换成错误占位，旧列表不再
+  /// 亮出来——它可能是按改变之前的上锁口径筛的。
+  void _onLoadFailed(Object error) {
+    _stale = true;
+    if (!mounted || !_loading) return;
+    setState(() {
+      _items = <_CollectionItem>[];
+      _loadError = error;
+      _loading = false;
+    });
+  }
+
+  Future<void> _loadOnce() async {
+    final MediaVisibility visibility = mediaVisibility;
 
     // 本地化日期格式（[_formatCreatedAt]）需要 intl 的 date symbols；纯内存表
     // 初始化（date_symbol_data_local，无 IO），在首次渲染行之前完成。
@@ -677,42 +767,32 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
         videoBookUids.add(w.bookKey!);
       }
     }
-    final videoRepo = VideoBookRepository(db);
-    final videoRowMap = <String, VideoBookRow>{};
-    for (final bookUid in videoBookUids) {
-      final VideoBookRow? row = await videoRepo.getByBookUid(bookUid);
-      if (row != null) videoRowMap[bookUid] = row;
-    }
+    final videoRowMap = <String, VideoBookRow>{
+      for (final VideoBookRow row in await VideoBookRepository(
+        db,
+      ).getByBookUids(videoBookUids))
+        row.bookUid: row,
+    };
 
-    final cueMap = <String, List<AudioCue>>{};
-    final audioFileMap = <String, AudiobookPlaybackFiles>{};
+    // 每本书的有声书按单一身份取（v183 I1）；判据与点播放时取的
+    // [AudiobookRepository.playbackMaterial] 是同一条。
+    final Set<String> playableBookKeys = await abRepo
+        .locallyPlayableReaderBooks(allBookKeys);
 
-    // 每本书的有声书按单一身份取（v183 I1），cue 与音频文件与会话启动器同一条口径
-    // （[AudiobookRepository.playbackMaterial]）。
-    for (final bookKey in allBookKeys) {
-      final AudiobookSessionRecord? record = await abRepo.resolveReaderBook(
-        bookKey,
-      );
-      if (record == null) continue;
-      final AudiobookPlaybackMaterial? material = await abRepo.playbackMaterial(
-        record,
-      );
-      if (material == null) continue;
-      cueMap[bookKey] = material.cues;
-      audioFileMap[bookKey] = material.audioFiles;
-    }
-
-    if (mounted) {
+    // 就地刷新读到一半又有写入（例如刚删掉一条）：这份已经旧了，等排上的那次。
+    if (_loadRequested && !_loading) return;
+    // 读的途中上锁口径变了：这份是按旧口径筛的，不能亮出来（重读同样已排上）。
+    if (mounted && identical(visibility, mediaVisibility)) {
       setState(() {
         _items = items;
         _bookTitleMap = bookTitleMap;
-        _cueMap = cueMap;
-        _audioFileMap = audioFileMap;
+        _playableBookKeys = playableBookKeys;
         _videoRowMap = videoRowMap;
         _primaryCollectionByEntry = primaryCollectionByEntry;
         _collectionNamesById = collectionNamesById;
         _epubUidByBookKey = epubUidByBookKey;
         _srtUidByBookKey = srtUidByBookKey;
+        _loadError = null;
         _loading = false;
       });
     }
@@ -819,26 +899,30 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
       return;
     }
 
-    final AudiobookPlaybackFiles? audioFiles = _audioFileMap[bookKey];
-    if (audioFiles == null || audioFiles.isEmpty) {
+    // 先占住「正在播」再去取 cue：取的途中点了别的行，本行就不再播。
+    final String itemKey = _itemKey(item);
+    setState(() => _playingItemKey = itemKey);
+    final AudiobookPlaybackMaterial? material;
+    bool stillWanted = false;
+    try {
+      material = await _playbackMaterialOf(bookKey);
+    } finally {
+      stillWanted = mounted && _playingItemKey == itemKey;
+      if (stillWanted) setState(() => _playingItemKey = null);
+    }
+    // 已离开本页，或换成播别的行了。
+    if (!stillWanted) return;
+    if (material == null) {
       FushiToast.show(
         msg: t.srt_audio_unresolved,
         severity: ToastSeverity.error,
       );
       return;
     }
-
-    final List<AudioCue>? cues = _cueMap[bookKey];
-    if (cues == null || cues.isEmpty) {
-      FushiToast.show(
-        msg: t.srt_audio_unresolved,
-        severity: ToastSeverity.error,
-      );
-      return;
-    }
+    final AudiobookPlaybackFiles audioFiles = material.audioFiles;
 
     final AudioPlaybackRange? range = CollectionAudioMatcher.findPlaybackRange(
-      cues: cues,
+      cues: material.cues,
       sectionIndex: item.sectionIndex,
       normCharOffset: item.normCharOffset,
       normCharLength: item.normCharLength,
@@ -869,11 +953,20 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
     }
 
     await _extractAndPlay(
-      itemKey: _itemKey(item),
+      itemKey: itemKey,
       inputPath: inputFile.path,
       startMs: range.startMs,
       endMs: range.endMs,
     );
+  }
+
+  /// 正文书 [bookKey] 此刻的 cue 与音频文件（点播放时现取，不留存：最大的一本近万条）。
+  Future<AudiobookPlaybackMaterial?> _playbackMaterialOf(String bookKey) async {
+    final AudiobookRepository repo = AudiobookRepository(appModel.database);
+    final AudiobookSessionRecord? record = await repo.resolveReaderBook(
+      bookKey,
+    );
+    return record == null ? null : repo.playbackMaterial(record);
   }
 
   /// 视频来源收藏句的音频播放：用 [resolveVideoFavoriteAudioClip] 从该集视频文件 +
@@ -1015,7 +1108,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
   }
 
   /// 按勾选的类型批量清空 DB，再本地移除对应项刷新列表（与单条 [_deleteItem] 同样走
-  /// 本地 setState，不重跑昂贵的 [_load] 音频解析）。每类只删自己那张表/偏好键，互不牵连。
+  /// 本地 setState；删库触发的重读随后就地对齐）。每类只删自己那张表/偏好键，互不牵连。
   Future<void> _clearScopes(Set<_CollectionType> scopes) async {
     final db = appModel.database;
     if (scopes.contains(_CollectionType.sentence)) {
@@ -1164,23 +1257,34 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
   Future<List<ExportMinedSentence>> _loadMinedForExport({
     Set<String> bookKeys = const <String>{},
   }) async {
-    final List<MinedSentenceRow> rows = <MinedSentenceRow>[
-      for (final MinedSentenceRow r
-          in await appModel.database.getAllMinedSentences())
-        if (!_hiddenByLock(
-          bookKey: r.bookKey,
-          title: r.documentTitle,
-          source: r.source,
-        ))
-          r,
-    ];
-    final List<ExportMinedSentence> mapped = rows
+    // BUG-1906：制卡句段此前**恒是 DB 全量**，来源选择只作用于收藏句——用户选了
+    // 一部作品却导出了全库制卡句，这个不对称没有任何理由。现在两段同一范围。
+    final FushiDatabase db = appModel.database;
+    // 历史行与释义要是同一时刻的：中间删掉一条会把它导成空释义。
+    final (List<MinedSentenceRow> rows, Map<int, String> glossaries) = await db
+        .transaction(() async {
+          final List<MinedSentenceRow> rows = <MinedSentenceRow>[
+            for (final MinedSentenceRow r in await db.getAllMinedSentences())
+              if ((bookKeys.isEmpty || bookKeys.contains(r.bookKey)) &&
+                  !_hiddenByLock(
+                    bookKey: r.bookKey,
+                    title: r.documentTitle,
+                    source: r.source,
+                  ))
+                r,
+          ];
+          return (
+            rows,
+            await db.minedGlossariesOf(rows.map((MinedSentenceRow r) => r.id)),
+          );
+        });
+    return rows
         .map(
           (r) => ExportMinedSentence(
             sentence: r.sentence,
             expression: r.expression,
             reading: r.reading,
-            glossary: r.glossary,
+            glossary: glossaries[r.id] ?? '',
             bookTitle:
                 _displayBookTitleFor(
                   bookKey: r.bookKey,
@@ -1193,12 +1297,6 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
             bookKey: r.bookKey,
           ),
         )
-        .toList();
-    // BUG-1906：制卡句段此前**恒是 DB 全量**，来源选择只作用于收藏句——用户选了
-    // 一部作品却导出了全库制卡句，这个不对称没有任何理由。现在两段同一范围。
-    if (bookKeys.isEmpty) return mapped;
-    return mapped
-        .where((ExportMinedSentence m) => bookKeys.contains(m.bookKey))
         .toList();
   }
 
@@ -1437,7 +1535,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
   bool _hasAudio(_CollectionItem item) {
     // 无锚点的收藏词没有「原句」可播。
     if (item.isWord && !item.hasWordAnchor) return false;
-    // 视频来源句：有该视频的 row 且收藏自带可用 cue 时间窗即可抽音（不进 _cueMap）。
+    // 视频来源句：有该视频的 row 且收藏自带可用 cue 时间窗即可抽音（不看书的 cue）。
     if (item.source == kFavoriteSentenceSourceVideo) {
       final VideoBookRow? row = _videoRowMap[item.bookKey];
       if (row == null) return false;
@@ -1449,8 +1547,7 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
           ) !=
           null;
     }
-    return _cueMap.containsKey(item.bookKey) &&
-        _audioFileMap.containsKey(item.bookKey);
+    return _playableBookKeys.contains(item.bookKey);
   }
 
   /// 跳回原文按钮 / 菜单项的图标（对话框与右键菜单同一份）。
@@ -1749,6 +1846,14 @@ class _CollectionsPageState extends BasePageState<CollectionsPage>
                       ),
                     ],
                   ),
+                ),
+              )
+            : _loadError != null
+            ? SafeArea(
+                bottom: false,
+                child: buildError(
+                  error: _loadError,
+                  refresh: () => unawaited(_load()),
                 ),
               )
             : _items.isEmpty || _visibleItems.isEmpty

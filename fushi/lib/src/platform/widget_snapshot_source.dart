@@ -1081,6 +1081,10 @@ class WidgetSnapshotSource {
     final List<MinedSentenceRow> mined = await db.getRecentMinedSentences(
       kWidgetVocabLimit,
     );
+    // 小组件只显示释义文字（[widgetPlainText] 丢掉整个 `<style>`），不取样式。
+    final Map<int, String> glossaries = await db.minedGlossaryMarkupsOf(
+      mined.map((MinedSentenceRow m) => m.id),
+    );
     final List<FavoriteWordRow> favorites = await db.getRecentFavoriteWords(
       kWidgetVocabLimit,
     );
@@ -1089,7 +1093,7 @@ class WidgetSnapshotSource {
         WidgetVocabInput(
           term: m.expression,
           reading: m.reading,
-          definition: m.glossary,
+          definition: glossaries[m.id] ?? '',
           sentence: m.sentence,
           source: m.documentTitle ?? '',
           origin: 'mined',

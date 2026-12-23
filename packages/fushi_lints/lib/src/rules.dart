@@ -12,6 +12,7 @@ import 'rules/no_legacy_design_import.dart';
 import 'rules/no_raw_design_controls.dart';
 import 'rules/no_state_error_receiver.dart';
 import 'rules/ops_gate_reads.dart';
+import 'rules/partial_index_lookup.dart';
 import 'rules/platform_dirs_via_app_paths.dart';
 import 'rules/playback_play_sites.dart';
 import 'rules/popup_projection_via_selection.dart';
@@ -41,6 +42,7 @@ List<RatchetedRule> fushiRules() => <RatchetedRule>[
   NoLegacyDesignImport(),
   NoRawDesignControls(),
   NoStateErrorReceiver(),
+  PartialIndexLookupRule(),
   PlatformDirsViaAppPaths(),
   PopupProjectionViaSelection(),
   PreferencesViaPrefsCoreRule(),

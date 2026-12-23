@@ -158,6 +158,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'store directory path',
   'lib/src/media/metadata/book_art_store.dart#BookArtStore._records':
       'persistent book key',
+  'lib/src/media/music/metadata/music_video_auto_match.dart#MusicVideoAutoMatcher._finished':
+      'track directory path',
   'lib/src/media/music/music_library_data.dart#MusicLibrarySnapshot._deviceTracksByArtist':
       'artist uid derived from the artist name (same on every device)',
   'lib/src/media/music/music_library_data.dart#MusicLibrarySnapshot._trackByUid':
@@ -593,10 +595,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'server draft id (persisted setting)',
   'lib/src/pages/implementations/book_css_editor_page.dart#_BookCssEditorPageState._textControllers':
       'row index of the editor',
-  'lib/src/pages/implementations/collections_page.dart#_CollectionsPageState._audioFileMap':
-      'persistent book key',
-  'lib/src/pages/implementations/collections_page.dart#_CollectionsPageState._cueMap':
-      'persistent book key',
   'lib/src/pages/implementations/collections_page.dart#_CollectionsPageState._videoRowMap':
       'persistent book uid',
   'lib/src/pages/implementations/dictionary_dialog_page.dart#_DictionaryDialogPageState._rowFocusNodes':

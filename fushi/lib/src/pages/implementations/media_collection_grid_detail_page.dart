@@ -377,9 +377,12 @@ class _MediaCollectionGridDetailPageState
     final Map<String, ({String title, int importedAt})> meta =
         await loadCollectionMemberMeta(db);
     final Map<String, Set<int>> tagIds = <String, Set<int>>{};
-    for (final MediaCollectionItemRow row in rows) {
-      final MediaRef? ref = await tagRefForCollectionMember(db, row);
+    for (final (int i, MediaRef? ref) in (await tagRefsForMembers(
+      db,
+      rows,
+    )).indexed) {
       if (ref == null) continue;
+      final MediaCollectionItemRow row = rows[i];
       tagIds['${row.mediaType}|${row.entryKey}'] = <int>{
         for (final BookTagRow tag in await tagsForMediaRef(db, ref)) tag.id,
       };
@@ -765,14 +768,10 @@ class _MediaCollectionGridDetailPageState
   }
 
   Future<void> _batchTag() async {
-    final List<MediaRef> refs = <MediaRef>[];
-    for (final MediaCollectionItemRow row in _selectedRows) {
-      final MediaRef? ref = await tagRefForCollectionMember(
-        widget.database,
-        row,
-      );
-      if (ref != null) refs.add(ref);
-    }
+    final List<MediaRef> refs = (await tagRefsForMembers(
+      widget.database,
+      _selectedRows.toList(growable: false),
+    )).nonNulls.toList();
     if (refs.isEmpty || !mounted) return;
     final bool changed = await showTagPicker(
       context,

@@ -1,6 +1,7 @@
 import 'dart:io';
 
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart'
+    show ApplyInterceptor, QueryExecutor, QueryInterceptor, Value;
 import 'package:drift/native.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -8,6 +9,20 @@ import 'package:fushi_engine/media/audiobook/subtitle_body_anchor_remap.dart';
 import 'package:test/test.dart';
 
 import '../../helpers/epub_zip_reader.dart';
+
+class _SelectRecorder extends QueryInterceptor {
+  final List<String> selects = <String>[];
+
+  @override
+  Future<List<Map<String, Object?>>> runSelect(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    selects.add(statement);
+    return super.runSelect(executor, statement, args);
+  }
+}
 
 /// 字幕书正文按 cue 重建后，书内锚点按句子身份迁到新正文
 /// （拍板台 design-srtbook-body-rebuild-anchor-remap）。正文用真实生成器
@@ -165,7 +180,13 @@ void main() {
 
   group('remapSubtitleBodyAnchors', () {
     late FushiDatabase db;
-    setUp(() => db = FushiDatabase.forTesting(NativeDatabase.memory()));
+    late _SelectRecorder recorder;
+    setUp(() {
+      recorder = _SelectRecorder();
+      db = FushiDatabase.forTesting(
+        NativeDatabase.memory().interceptWith(recorder),
+      );
+    });
     tearDown(() async => db.close());
 
     test('阅读位置、书签、收藏句、收藏词、制卡历史一起按句子迁移', () async {
@@ -258,6 +279,7 @@ void main() {
         normCharLength: _byId(before, 6).studyLength,
       );
 
+      recorder.selects.clear();
       final SubtitleBodyAnchorRemapReport report =
           await remapSubtitleBodyAnchors(
             db: db,
@@ -267,6 +289,15 @@ void main() {
           );
       expect(report.moved.values.fold<int>(0, (int a, int b) => a + b), 5);
       expect(report.fellBack, isEmpty);
+      final Iterable<String> minedReads = recorder.selects.where(
+        (String s) => s.contains('mined_sentences'),
+      );
+      expect(minedReads, hasLength(1));
+      expect(
+        minedReads.single,
+        allOf(isNot(contains('*')), isNot(contains('glossary'))),
+        reason: '迁锚点不读释义全文',
+      );
 
       final BodyCue n7 = _byId(after, 7);
       final ReaderPosition pos = (await store.findByBookUid(uid))!;

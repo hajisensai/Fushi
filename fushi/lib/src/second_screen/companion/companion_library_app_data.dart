@@ -428,10 +428,8 @@ class AppCompanionLibraryData implements CompanionLibraryData {
   }
 
   /// 曲库快照去掉上锁（未解锁）的专辑与其曲目。
-  Future<MusicLibrarySnapshot> _musicSnapshot() async =>
-      (await MusicLibrarySnapshot.load(
-        _db,
-      )).withoutAlbums((await MediaVisibility.load(_db)).hidesMusicAlbum);
+  Future<MusicLibrarySnapshot> _musicSnapshot() =>
+      MusicLibrarySnapshot.load(_db);
 
   @override
   Future<List<CompanionLibraryRecord>> videos() async {

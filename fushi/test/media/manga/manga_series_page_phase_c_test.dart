@@ -402,7 +402,9 @@ void main() {
       await _settle(tester);
     });
 
-    List<MangaDownloadJobRow> jobs = await db.listMangaDownloadJobs();
+    List<MangaDownloadJobRow> jobs = (await tester.runAsync(
+      db.listMangaDownloadJobs,
+    ))!;
     expect(jobs, hasLength(2), reason: '三章里已下载的那章不入队');
     expect(jobs.map((MangaDownloadJobRow j) => j.chapterKey).toSet(), <String>{
       '/chapter/2',
@@ -423,7 +425,7 @@ void main() {
       );
       await _settle(tester);
     });
-    jobs = await db.listMangaDownloadJobs();
+    jobs = (await tester.runAsync(db.listMangaDownloadJobs))!;
     expect(jobs, hasLength(2), reason: '已排队的章不重复入队');
   });
 
@@ -451,7 +453,9 @@ void main() {
     });
 
     expect(appModel.prefsRepo.mangaDownloadAutoOcr, isTrue);
-    final String? raw = await db.getPref('manga_download_auto_ocr');
+    final String? raw = await tester.runAsync<String?>(
+      () => db.getPref('manga_download_auto_ocr'),
+    );
     expect(raw, isNotNull, reason: '偏好必须写穿到 preferences 表，不是只改内存');
     expect(PrefCodec.decode(raw!, false), isTrue);
 
@@ -463,11 +467,14 @@ void main() {
       await tester.tap(find.text(t.manga_chapter_download_action));
       await _settle(tester);
     });
-    final MangaDownloadJobRow? job = await db.findMangaDownloadJob(
-      kind: MangaDownloadJobKind.chapter,
-      bookKey: bookKey,
-      chapterKey: '/chapter/1',
-    );
+    final MangaDownloadJobRow? job = await tester
+        .runAsync<MangaDownloadJobRow?>(
+          () => db.findMangaDownloadJob(
+            kind: MangaDownloadJobKind.chapter,
+            bookKey: bookKey,
+            chapterKey: '/chapter/1',
+          ),
+        );
     expect(job, isNotNull);
     expect(job!.autoOcr, isTrue, reason: '单章入队读 chip 的持久值');
   });
@@ -641,7 +648,10 @@ void main() {
 
     late String bookKey;
     Future<OnlineMangaLibraryEntry> persisted() async {
-      final EpubBookRow row = (await db.getEpubBook(bookKey))!;
+      // 真实数据库读必须在 runAsync 里等：假时钟下没人推进还没落地的写，会一直等到超时。
+      final EpubBookRow row = (await tester.runAsync<EpubBookRow?>(
+        () => db.getEpubBook(bookKey),
+      ))!;
       return OnlineMangaLibraryEntry.tryParse(row.sourceMetadata)!;
     }
 
@@ -966,7 +976,9 @@ void main() {
       );
       await _settle(tester);
     });
-    final List<MangaDownloadJobRow> jobs = await db.listMangaDownloadJobs();
+    final List<MangaDownloadJobRow> jobs = (await tester.runAsync(
+      db.listMangaDownloadJobs,
+    ))!;
     expect(jobs.map((MangaDownloadJobRow j) => j.chapterKey).toList(), <String>[
       '/chapter/2',
       '/chapter/3',
@@ -1067,7 +1079,9 @@ void main() {
     final BrowseNavigationRequest? request = externalBrowseRequest.value;
     expect(request?.tab, BrowseTab.downloads);
     final DownloadTaskWorkFocus focus = request!.downloadsWorkFocus!;
-    final List<MangaDownloadJobRow> current = await db.listMangaDownloadJobs();
+    final List<MangaDownloadJobRow> current = (await tester.runAsync(
+      db.listMangaDownloadJobs,
+    ))!;
     expect(
       focus.matches(
         mangaDownloadTaskEntry(current.first, appModel.mangaDownloadService),

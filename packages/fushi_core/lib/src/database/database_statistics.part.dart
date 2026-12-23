@@ -2085,13 +2085,12 @@ mixin _FushiDbStatistics
       'not character offsets',
     );
     return transaction(() async {
-      await into(minedSentences).insert(
+      final int id = await into(minedSentences).insert(
         MinedSentencesCompanion.insert(
           source: source,
           dateKey: dateKey,
           expression: Value(expression),
           reading: Value(reading),
-          glossary: Value(glossary),
           sentence: Value(sentence),
           documentTitle: Value(documentTitle),
           chapterLabel: Value(chapterLabel),
@@ -2107,14 +2106,48 @@ mixin _FushiDbStatistics
           createdAt: DateTime.now().millisecondsSinceEpoch,
         ),
       );
+      await insertMinedGlossaries(this as FushiDatabase, <int, String>{
+        id: glossary,
+      });
       await _trimMinedSentences();
     });
   }
 
-  /// 取全部制卡历史，按 createdAt 倒序（最近在前），供收藏夹页展示。
+  /// 全部制卡历史（不含释义），按 createdAt 倒序（最近在前）。
   Future<List<MinedSentenceRow>> getAllMinedSentences() => (select(
     minedSentences,
   )..orderBy([(t) => OrderingTerm.desc(t.createdAt)])).get();
+
+  /// 制卡历史 [ids] 里还在的那些。
+  Future<Set<int>> existingMinedSentenceIds(Iterable<int> ids) async {
+    final $MinedSentencesTable t = minedSentences;
+    return (await (selectOnly(t)
+              ..addColumns(<Expression<Object>>[t.id])
+              ..where(t.id.isInKeys(ids)))
+            .map((TypedResult r) => r.read(t.id)!)
+            .get())
+        .toSet();
+  }
+
+  /// 制卡历史 [ids] 的释义原文，按 id；没有释义的不在里面。一条约 86 KB：只给导出、导入
+  /// Fushi 复习这类真要释义的地方用，几百条以上分批取。
+  Future<Map<int, String>> minedGlossariesOf(Iterable<int> ids) =>
+      loadMinedGlossaries(this as FushiDatabase, ids, withStyles: true);
+
+  /// [minedGlossariesOf] 的不带样式版：长 `<style>` 的正文留空，其余一样。只要释义文字的
+  /// 地方（桌面小组件）用。
+  Future<Map<int, String>> minedGlossaryMarkupsOf(Iterable<int> ids) =>
+      loadMinedGlossaries(this as FushiDatabase, ids, withStyles: false);
+
+  /// 收藏夹列的三张表（收藏句 / 收藏词 / 制卡历史）任一有写入就发一次；不带数据，订阅方
+  /// 自己重读。
+  Stream<void> watchSavedEntriesChanged() => tableUpdates(
+    TableUpdateQuery.onAllTables(<ResultSetImplementation<dynamic, dynamic>>[
+      favoriteSentences,
+      favoriteWords,
+      minedSentences,
+    ]),
+  );
 
   /// 原句（去首尾空白）落在 [sentences] 里的制卡历史的「原句 + 出处」（原句已去首尾
   /// 空白）。首页「收藏句子」小组件判几句收藏有没有制过卡用：只查这几句，不读整张
@@ -2140,7 +2173,9 @@ mixin _FushiDbStatistics
     ];
   }
 
-  /// 最近 [limit] 条制卡历史（createdAt 倒序）。桌面小组件用，见 [getRecentFavoriteWords]。
+  /// 最近 [limit] 条制卡历史（createdAt 倒序，不含释义）。桌面小组件用，见
+  /// [getRecentFavoriteWords]。不能省掉排序改按 id 取头部——备份合并进来的旧行拿的是新 id，
+  /// id 序不等于时间序。
   Future<List<MinedSentenceRow>> getRecentMinedSentences(int limit) =>
       (select(minedSentences)
             ..orderBy([
@@ -2189,13 +2224,16 @@ mixin _FushiDbStatistics
     final int total = await minedSentences.count().getSingle();
     final int excess = total - FushiDatabase.kMinedSentenceHistoryLimit;
     if (excess <= 0) return;
-    final List<MinedSentenceRow> oldest =
-        await (select(minedSentences)
-              ..orderBy([(t) => OrderingTerm.asc(t.id)])
-              ..limit(excess))
-            .get();
-    final List<int> ids = oldest.map((r) => r.id).toList(growable: false);
-    if (ids.isEmpty) return;
-    await (delete(minedSentences)..where((t) => t.id.isInKeys(ids))).go();
+    // 只在主键上挑行、一条语句删完；释义随行级联删掉。
+    final $MinedSentencesTable oldest = alias(minedSentences, 'oldest');
+    await (delete(minedSentences)..where(
+          (t) => t.id.isInQuery(
+            selectOnly(oldest)
+              ..addColumns(<Expression<Object>>[oldest.id])
+              ..orderBy(<OrderingTerm>[OrderingTerm.asc(oldest.id)])
+              ..limit(excess),
+          ),
+        ))
+        .go();
   }
 }

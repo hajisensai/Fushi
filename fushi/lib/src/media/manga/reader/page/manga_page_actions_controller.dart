@@ -418,7 +418,7 @@ class MangaPageActionsController {
         )
         .replaceAll('\\', '/');
     await (_database.update(_database.epubBooks)
-          ..where((t) => t.uid.equals(row.uid)))
+          ..where((t) => t.uid.equalsIndexedKey(row.uid)))
         .write(EpubBooksCompanion(coverPath: Value<String?>(relative)));
     if (_host.pageActionsHostAlive) {
       FushiToast.show(msg: t.manga_page_set_cover);

@@ -176,31 +176,47 @@ class LibraryCtlShelf {
     }
   }
 
-  /// 合集成员行 → 条目键（epub 的 uid 反查回 bookKey；反查不上沿用原值）。未知种类
-  /// （对端新种类透传行）返回 null。
-  Future<LibraryCtlKey?> keyForCollectionMember(MediaCollectionItemRow row) =>
-      keyForCollectionMemberRef(row.mediaType, row.entryKey);
+  /// 合集成员行 → [keysForMembers] / [memberWireKeys] 收的成员原值。
+  static List<CollectionMemberKey> memberKeysOf(
+    Iterable<MediaCollectionItemRow> rows,
+  ) => <CollectionMemberKey>[
+    for (final MediaCollectionItemRow r in rows)
+      (mediaType: r.mediaType, entryKey: r.entryKey),
+  ];
 
-  /// [keyForCollectionMember] 的原值版：成员表的 `media_type` / `entry_key` →
-  /// 条目键（AI 排序结论只带这两个值）。
-  Future<LibraryCtlKey?> keyForCollectionMemberRef(
-    String mediaType,
-    String entryKey,
+  /// 成员在控制通道上的键（[LibraryCtlKey.wire]），与 [members] 一一对应；未知种类的透传
+  /// 行没有条目键，退回 `<mediaType>|<entryKey>` 原值。
+  Future<List<String>> memberWireKeys(List<CollectionMemberKey> members) async {
+    final List<LibraryCtlKey?> keys = await keysForMembers(members);
+    return <String>[
+      for (final (int i, CollectionMemberKey m) in members.indexed)
+        keys[i]?.wire ?? '${m.mediaType}|${m.entryKey}',
+    ];
+  }
+
+  /// 成员（成员表的 `media_type` / `entry_key`）→ 条目键，与 [refs] 一一对应：epub 的 uid
+  /// 整批反查回 bookKey，反查不上沿用原值；未知种类（对端新种类透传行）是 null。
+  Future<List<LibraryCtlKey?>> keysForMembers(
+    List<CollectionMemberKey> refs,
   ) async {
-    switch (MediaKind.tryParse(mediaType)) {
-      case MediaKind.epub:
-        final String bookKey =
-            await _db.resolveEpubBookKeyByUid(entryKey) ?? entryKey;
-        return LibraryCtlKey(LibraryCtlStore.book, bookKey);
-      case MediaKind.srt:
-        return LibraryCtlKey(LibraryCtlStore.srt, entryKey);
-      case MediaKind.video:
-        return LibraryCtlKey(LibraryCtlStore.video, entryKey);
-      case MediaKind.game:
-        return LibraryCtlKey(LibraryCtlStore.game, entryKey);
-      case null:
-        return null;
-    }
+    final Map<String, String> bookKeyOf = await _db
+        .resolveEpubBookKeysForMembers(<String>[
+          for (final (:String mediaType, :String entryKey) in refs)
+            if (mediaType == MediaKind.epub.dbValue) entryKey,
+        ]);
+    return <LibraryCtlKey?>[
+      for (final (:String mediaType, :String entryKey) in refs)
+        switch (MediaKind.tryParse(mediaType)) {
+          MediaKind.epub => LibraryCtlKey(
+            LibraryCtlStore.book,
+            bookKeyOf[entryKey] ?? entryKey,
+          ),
+          MediaKind.srt => LibraryCtlKey(LibraryCtlStore.srt, entryKey),
+          MediaKind.video => LibraryCtlKey(LibraryCtlStore.video, entryKey),
+          MediaKind.game => LibraryCtlKey(LibraryCtlStore.game, entryKey),
+          null => null,
+        },
+    ];
   }
 
   /// 合集成员在库页上是否画得出来——与「加入合集」弹窗 / 合集详情页同一口径
@@ -335,10 +351,11 @@ class LibraryCtlShelf {
         await collectionMemberVisibility();
     final MediaVisibility lock = await MediaVisibility.load(_db);
     final List<Map<String, Object?>> members = <Map<String, Object?>>[];
-    for (final MediaCollectionItemRow item in items) {
+    final List<LibraryCtlKey?> keys = await keysForMembers(memberKeysOf(items));
+    for (final (int i, MediaCollectionItemRow item) in items.indexed) {
       // 上锁成员连行都不列（标题 / 键都会泄露它的存在）。
       if (lock.hidesCollectionMember(item.mediaType, item.entryKey)) continue;
-      final LibraryCtlKey? key = await keyForCollectionMember(item);
+      final LibraryCtlKey? key = keys[i];
       members.add(<String, Object?>{
         'key': key?.wire,
         'mediaType': item.mediaType,
