@@ -1105,7 +1105,9 @@ try {
     const dictStyles = { D: '.d{width:20px;height:20px;background:url("img/bg.png")}' +
       '@font-face{font-family:Used;src:url("css/fonts/used.woff")}.s{font-family:Used}' +
       '@font-face{font-family:Elsewhere;src:url("css/fonts/elsewhere.woff")}.nowhere{font-family:Elsewhere}' };
-    const r = await driver.evalOnPage(page(LOCKED, dictStyles), renderExpr(content, { until: sandboxDone }));
+    const fontAsked = "window.__calls.some((c) => c.name === 'getDictAsset' && String(c.args[0].url).endsWith('.woff'))";
+    const r = await driver.evalOnPage(page(LOCKED, dictStyles),
+      renderExpr(content, { until: `${sandboxDone} && ${fontAsked}`, observeMs: 100 }));
     assert.equal(r.frames.length, 1, 'scripted block mounted into one iframe');
     const srcdoc = r.frames[0].srcdoc;
     const custom = [...srcdoc.matchAll(/image:\/\/[^"')\s]*/gi)].map((m) => m[0])

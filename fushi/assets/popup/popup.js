@@ -5109,6 +5109,7 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
   // 到齐了再换上，只重排一次。
   var fontFiles = {};
   var fontReady = [];
+  var fontFaces = [];
   var pendingFonts = 0;
   var fontSeq = 0;
   var fontWaiters = {};
@@ -5116,12 +5117,19 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     if (pendingFonts > 0) return;
     var ready = fontReady;
     fontReady = [];
+    var swapped = false;
     ready.forEach(function (item) {
       try {
-        document.fonts.add(new FontFace(item.family, item.bytes, item.descriptors));
+        var at = fontFaces.indexOf(item.face);
         document.fonts.delete(item.face);
+        fontFaces[at] = new FontFace(item.family, item.bytes, item.descriptors);
+        swapped = true;
       } catch (e) {}
     });
+    if (!swapped) return;
+    // 同名字体的 unicode-range 重叠时后声明的优先：按原来的顺序整组重新登记。
+    fontFaces.forEach(function (face) { document.fonts.delete(face); });
+    fontFaces.forEach(function (face) { document.fonts.add(face); });
   }
   function fontFile(url) {
     if (!fontFiles[url]) {
@@ -5181,10 +5189,12 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
         if (value) descriptors[pair[0]] = value;
       });
       var family = style.getPropertyValue('font-family').trim().replace(new RegExp('^(["\\x27])(.*)\\\\1$'), '$2');
+      // 占位地址各不相同：WebKit 记住同一地址的失败，之后的同址字体不再派发失败。
       try {
-        var face = new FontFace(family, src.replace(own[0], 'url("data:font/woff,")'), descriptors);
+        var face = new FontFace(family, src.replace(own[0], 'url("data:font/woff,' + fontFaces.length + '")'), descriptors);
         face.loaded.then(null, fontWanted.bind(null, face, family, descriptors, own[1]));
         document.fonts.add(face);
+        fontFaces.push(face);
         claimed.push(i);
       } catch (e) {}
     }
@@ -5194,8 +5204,39 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     if (typeof FontFace !== 'function' || !document.fonts) return;
     for (var i = 0; i < document.styleSheets.length; i++) claimFonts(document.styleSheets[i]);
   }
+  // 脚本后来写进来（或才显示出来）的字：WebKit 不会为它去加载脚本登记的字体，要明说一声
+  // （document.fonts.load）。每种字体的每个字只说一次。
+  var fontAsked = {};
+  var fontScanTimer = 0;
+  function askLateFonts() {
+    fontScanTimer = 0;
+    var wanted = {};
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (var node = walker.nextNode(); node; node = walker.nextNode()) {
+      var host = node.parentElement;
+      if (!host || !host.getClientRects().length) continue;
+      var style = getComputedStyle(host);
+      var font = style.fontStyle + ' ' + style.fontWeight + ' ' + style.fontSize + ' ' + style.fontFamily;
+      var asked = fontAsked[font] || (fontAsked[font] = new Set());
+      Array.from(node.data).forEach(function (ch) {
+        if (asked.has(ch)) return;
+        asked.add(ch);
+        wanted[font] = (wanted[font] || '') + ch;
+      });
+    }
+    Object.keys(wanted).forEach(function (font) {
+      try { document.fonts.load(font, wanted[font]).then(null, function () {}); } catch (e) {}
+    });
+  }
   claimAllFonts();
-  document.addEventListener('DOMContentLoaded', claimAllFonts);
+  document.addEventListener('DOMContentLoaded', function () {
+    claimAllFonts();
+    if (!fontFaces.length || !document.body) return;
+    new MutationObserver(function () {
+      if (!fontScanTimer) fontScanTimer = setTimeout(askLateFonts, 50);
+    }).observe(document.body, { childList: true, characterData: true, subtree: true,
+      attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open'] });
+  });
   function fire(target, type) {
     try { target.dispatchEvent(new Event(type)); } catch (e) {}
   }
@@ -5690,6 +5731,16 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     };
     // 词典自己的样式常把竖排正文限成一段高（物書堂转换版：min(40em, 80vh)），那是给几条叠着看
     // 准备的。整条阅读一次只有这一条，最外层的竖排块撑满整屏；里面的版式不动。
+    var filled = [];
+    // 用 innerHeight 的像素，不用 100vh / 100%：宿主 <html> 有 zoom 时，WebKit 的 frame 里这两个
+    // 都少算了缩放，正文只占八成高。
+    var setFilled = function () {
+      if (articleMode !== 'vertical') return;
+      document.documentElement.style.height = window.innerHeight + 'px';
+      filled.forEach(function (item) {
+        item.el.style.setProperty('height', (window.innerHeight - item.margin) + 'px', 'important');
+      });
+    };
     var fillHeight = function () {
       if (articleMode !== 'vertical' || !document.body) return;
       var fill = function (el, depth) {
@@ -5704,10 +5755,11 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
         var margin = (parseFloat(style.marginTop) || 0) + (parseFloat(style.marginBottom) || 0);
         if (el.offsetHeight + margin >= window.innerHeight - 1 || !/\\S/.test(visibleText(el))) return;
         el.style.setProperty('box-sizing', 'border-box', 'important');
-        el.style.setProperty('height', 'calc(100vh - ' + margin + 'px)', 'important');
+        filled.push({ el: el, margin: margin });
         el.style.setProperty('max-height', 'none', 'important');
       };
       for (var c = document.body.firstElementChild; c; c = c.nextElementSibling) fill(c, 0);
+      setFilled();
     };
     // 父页面 → 本文档的锚点请求只走这里交出去的专用 port：本文档是不透明源，父页面若用
     // window.postMessage 只能对 '*' 广播；port 由本文档自己建、随 articleReady 交给父页面，
@@ -5748,6 +5800,8 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
         articleSize.observe(document.documentElement);
         if (document.body) articleSize.observe(document.body);
       } catch (e) { setInterval(reflowed, 500); }
+      // 父页面按报出的宽度改了 frame：锚点到右沿的距离要按新尺寸重量。
+      window.addEventListener('resize', function () { setFilled(); reflowed(); });
       if (document.fonts && document.fonts.addEventListener) {
         document.fonts.addEventListener('loadingdone', reflowed);
       }
