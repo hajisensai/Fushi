@@ -65,3 +65,25 @@ bool _isNonAsciiWhitespace(int rune) {
 /// 不同调用方的要求不一样（有的允许裸 host 后面补 `https://`，有的必须 https），
 /// 那些策略留给调用方，这里只负责「把用户那串东西正确地变成 Uri」这一件事。
 Uri? tryParseUserUrl(String raw) => Uri.tryParse(normalizeUrlInput(raw));
+
+/// 归一化用户输入的媒体服务器根地址（Jellyfin / Kavita / Plex 共用）：
+/// 折全角、补 scheme（缺省 `http://`）、scheme 转小写、去尾斜杠。
+/// 空输入原样返回空串。
+String normalizeServerUrl(String raw) {
+  String url = normalizeUrlInput(raw);
+  if (url.isEmpty) return url;
+  // scheme 不分大小写（手机输入法 / 粘贴常给 `HTTP://`）：此前大小写敏感，
+  // `HTTP://nas:8096` 会被再套一层成 `http://HTTP://nas:8096`，连接必失败。
+  final RegExpMatch? scheme = _httpSchemePrefix.firstMatch(url);
+  if (scheme == null) {
+    url = 'http://$url';
+  } else if (scheme.group(1) != scheme.group(1)!.toLowerCase()) {
+    url = '${scheme.group(1)!.toLowerCase()}://${url.substring(scheme.end)}';
+  }
+  while (url.endsWith('/')) {
+    url = url.substring(0, url.length - 1);
+  }
+  return url;
+}
+
+final RegExp _httpSchemePrefix = RegExp(r'^(https?)://', caseSensitive: false);
