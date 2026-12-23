@@ -23,14 +23,14 @@ class SrsIngestPace {
   int get items => _items;
 
   /// 一片做了 [spent] 项、用了 [took]。没做满又没超时的片说明不了什么（批到头了）；其余按实测的速率折算到 [target]，
-  /// 一次最多放大到四倍（开头几片的速率受预热与收尾的影响，不一步到顶）。
+  /// 一次最多翻倍：片越大每项越贵（派生层收尾看的实体更多），按小片的速率一步放大会超出 [target] 几倍。
   void record({required int spent, required Duration took}) {
     if (spent <= 0) return;
     final bool over = took > target;
     if (spent < _items && !over) return;
     final int us = took.inMicroseconds < 1 ? 1 : took.inMicroseconds;
     final int fit = spent * target.inMicroseconds ~/ us;
-    final int cap = _items * 4;
+    final int cap = _items * 2;
     _items = (fit < cap ? fit : cap).clamp(min, max);
   }
 }
