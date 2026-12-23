@@ -3,7 +3,7 @@
 有声书 / 有声漫画制作里「声音从哪来」这一段：把一个角色的干净台词训练成 Irodori-TTS v4-Large 上的 LoRA，再作为**声音包**加进 app。拿声音做成书的部分见 [TTS 管线](../specs/2026-10-11-tts-pipeline.md)与[漫画有声模式](../specs/2026-11-17-manga-audio-mode-design.md)。
 
 - 训练**全部在 app 外**完成，app 没有训练功能，也不附带任何声音；app 只读训练产物（adapter 目录 + 参考音频）。
-- 工具、权重和数据都在所有者本机的 `D:\APP\irodori`，**不在本仓库、也没有版本管理**。本文记的是做法、参数和判据，换机器可照此重建；脚本本身需另行备份。路线 B 和单次评测的脚本在 `prep/scripts/`；路线 A 的整理、批量队列和初筛打分是 12 月另写的一次性脚本，还没有收进去，本文只记它们的规则。
+- 工具、权重和数据都在所有者本机的 `D:\APP\irodori`，**不在本仓库**。脚本、配置和 `train.py` 补丁由该目录自己的本地 git 仓库管理（没有远端，权重和数据不进库，都要另行备份），重建步骤见它的 `README.md`。路线 B 和单次评测的脚本在 `prep/scripts/`；路线 A 的整理、批量队列和初筛打分在 `prep/batch_20261219/`，是写死了路径的一次性脚本原样存档，当参考用，规则以本文为准。
 - 只用有权使用的录音，来源的署名、发布和使用条款随声库一起存。素材、权重、试听都不进本仓库。
 - 数字来自 2026-11-16～12-21 在一块 RTX 5090（32 GB）上的几轮训练，写明「经验值」的没有做过对照实验。
 
@@ -31,14 +31,14 @@ Irodori 是零样本克隆模型，不训练、只给参考音频就能用。训
 | 底模 [Aratako/Irodori-TTS-v4-Large](https://huggingface.co/Aratako/Irodori-TTS-v4-Large)（约 13 GB，连 `tokenizer/` 一起下） | `models/v4-large/` |
 | 数据处理环境（torch、audio-separator、silero-vad、speechbrain、transformers、scikit-learn、pysubs2） | `prep/.venv` |
 | 数据处理与评测脚本 | `prep/scripts/` |
-| 训练配置 | `configs/`，以 `shukura_lora_full.yaml` 为模板 |
+| 训练配置 | `configs/`，模板是 `batch_lora.yaml`（正常）和 `small_sample_lora.yaml`（小样本） |
 
 两套环境分开：编码、训练、合成用 `repo/.venv`；分离、切句、识别、声纹用 `prep/.venv`。
 
-`train.py` 的两处本地补丁，重新拉上游后要补回：
+`train.py` 的两处本地补丁（`patches/train.patch`），重新拉上游后要补回：
 
 1. **用底模自带的 tokenizer 和文本编码器配置**：上游会去下载需要授权的 `google/t5gemma-2-1b-1b`；补丁让带 `--init-checkpoint` 的训练改读底模目录里的那份。
-2. **低内存加载**（环境变量 `IRODORI_LOW_HOST_MEM=1`）：上游加载时同时占着文件映射、CPU 权重和 CPU 模型（26 GB 以上提交内存），Windows 内存紧张时报「页面文件太小」（os error 1455）或直接段错误。补丁逐张量读、直接在显卡上建模型。12 月批量训练用的版本进一步把冻结的底模放成 bf16、只让 LoRA 参数保持 fp32，这份改动**还没有合回 `repo/train.py`**。
+2. **低内存加载**（环境变量 `IRODORI_LOW_HOST_MEM=1`）：上游加载时同时占着文件映射、CPU 权重和 CPU 模型（26 GB 以上提交内存），Windows 内存紧张时报「页面文件太小」（os error 1455）或直接段错误。补丁用内存映射直读权重、直接在显卡上建模型，并把冻结的底模放成 bf16，只有 LoRA 参数保持 fp32。
 
 ## 2. 准备素材
 
@@ -108,7 +108,7 @@ cd /d/APP/irodori/repo
 
 ## 4. 训练
 
-复制模板配置，改 `manifest_path` 和 `output_dir`。**每个角色单独从底模训练一个 LoRA。**
+复制对应的模板配置，改 `manifest_path` 和 `output_dir`。**每个角色单独从底模训练一个 LoRA。**
 
 | 参数 | 正常 | 小样本（2～3 分钟） |
 |---|---|---|
