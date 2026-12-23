@@ -1,5 +1,6 @@
 import 'package:drift/drift.dart'
     show Value, OrderingTerm, BooleanExpressionOperators;
+import 'package:fushi_engine/foundation/isolating_commit.dart';
 import 'package:fushi_engine/media/media_extensions.dart'
     show isAudioOnlyMediaPath;
 import 'package:fushi_engine/media/video/external_video.dart'
@@ -185,24 +186,40 @@ class VideoFolderGroupCoordinator {
                   const <MediaCollectionItemRow>[])
             if (item.mediaType == MediaKind.video.dbValue) item.entryKey,
     };
-    _PlaylistSeriesIndex? lazyIndex;
-    for (final VideoGroup group in groupVideosIntoPlaylists(visualPaths)) {
-      final List<VideoBookRow> groupRows = <VideoBookRow>[];
-      for (final VideoEpisode episode in group.episodes) {
-        final VideoBookRow? row = booksByPath[normalizeVideoPath(episode.path)];
-        if (row != null && !alreadyInPlaylist.contains(row.bookUid)) {
-          groupRows.add(row);
-        }
-      }
-      if (groupRows.isEmpty) continue;
-
+    final List<({VideoGroup group, List<VideoBookRow> rows})> loose =
+        <({VideoGroup group, List<VideoBookRow> rows})>[
+          for (final VideoGroup group in groupVideosIntoPlaylists(visualPaths))
+            if (<VideoBookRow>[
+                  for (final VideoEpisode episode in group.episodes)
+                    if (booksByPath[normalizeVideoPath(episode.path)]
+                        case final VideoBookRow row
+                        when !alreadyInPlaylist.contains(row.bookUid))
+                      row,
+                ]
+                case final List<VideoBookRow> rows when rows.isNotEmpty)
+              (group: group, rows: rows),
+        ];
+    // 只在真有散行要归组时才解析已有成员：重扫一个全部归好组的来源不付这笔钱。
+    late final _PlaylistSeriesIndex index = _PlaylistSeriesIndex(
+      collections: collections,
+      itemsByCollection: itemsByCollection,
+      booksByUid: booksByUid,
+    );
+    // 单片没有合集可进、本批也不会新建同系列的合集：没有要写的，不为它开事务。
+    final Set<String> creatable = <String>{
+      for (final (:group, rows: _) in loose)
+        if (group.isPlaylist) _seriesKey(group.series),
+    };
+    loose.removeWhere((({VideoGroup group, List<VideoBookRow> rows}) e) {
+      final String key = _seriesKey(e.group.series);
+      return !creatable.contains(key) &&
+          index.collectionsFor(key, includeExactName: sourceId != null).isEmpty;
+    });
+    Future<void> groupOne(
+      ({VideoGroup group, List<VideoBookRow> rows}) item,
+    ) async {
+      final (:VideoGroup group, rows: List<VideoBookRow> groupRows) = item;
       final String seriesKey = _seriesKey(group.series);
-      // 只在真有散行要归组时才解析已有成员：重扫一个全部归好组的来源不付这笔钱。
-      final _PlaylistSeriesIndex index = lazyIndex ??= _PlaylistSeriesIndex(
-        collections: collections,
-        itemsByCollection: itemsByCollection,
-        booksByUid: booksByUid,
-      );
       // 不看「组内条目已在这个合集里」：组行已排除躺在任何播放列表里的（上面的
       // alreadyInPlaylist），各组之间按路径分桶也不相交。
       final List<_CollectionCandidate> candidates = <_CollectionCandidate>[
@@ -229,7 +246,7 @@ class VideoFolderGroupCoordinator {
       MediaCollectionRow? collection = candidates.isEmpty
           ? null
           : candidates.first.collection;
-      if (collection == null && !group.isPlaylist) continue;
+      if (collection == null && !group.isPlaylist) return;
       bool createdCollection = false;
       if (collection == null) {
         final MediaCollectionRow? natural = await _database
@@ -246,7 +263,7 @@ class VideoFolderGroupCoordinator {
                 group.series,
                 'playlist',
               )) {
-            continue;
+            return;
           }
           // 成员全被用户移出过（合集已移空自删，只剩成员墓碑）就不建：先建行再逐个
           // 跳过会留下一行空的规则合集（BUG-5715 复审，与书系列归组器同一判据）。
@@ -258,7 +275,7 @@ class VideoFolderGroupCoordinator {
             if (groupRows.every(
               (VideoBookRow row) => removed.contains(row.bookUid),
             )) {
-              continue;
+              return;
             }
           }
           final int id = await _database.createMediaCollection(
@@ -347,6 +364,8 @@ class VideoFolderGroupCoordinator {
       }
     }
 
+    await writeInBlocks(_database, loose, groupOne);
+
     return (
       createdVideoUids: List<String>.unmodifiable(createdVideoUids),
       reusedVideoUids: List<String>.unmodifiable(reusedVideoUids),
@@ -372,9 +391,10 @@ class VideoFolderGroupCoordinator {
     required List<int> updatedCollectionIds,
     required bool restoreDissolvedGroups,
   }) async {
-    for (final MapEntry<String, List<VideoBookRow>> entry
-        in folders.members.entries) {
-      await _database.transaction(() async {
+    await writeInBlocks(
+      _database,
+      folders.members.entries.toList(growable: false),
+      (MapEntry<String, List<VideoBookRow>> entry) async {
         MediaCollectionRow? collection =
             await (_database.select(_database.mediaCollections)
                   ..where(
@@ -472,8 +492,8 @@ class VideoFolderGroupCoordinator {
           changed = true;
         }
         if (!created && changed) updatedCollectionIds.add(collection.id);
-      });
-    }
+      },
+    );
   }
 
   Future<Set<String>> _removedFolderMembers(String name, String type) async =>

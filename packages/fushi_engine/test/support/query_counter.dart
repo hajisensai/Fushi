@@ -9,11 +9,15 @@ final class QueryCounter extends QueryInterceptor {
   int rows = 0;
   int transactions = 0;
 
+  /// 其中不套在别的事务里的（真正提交到库的次数）。
+  int commits = 0;
+
   void reset() {
     selects.clear();
     writes.clear();
     rows = 0;
     transactions = 0;
+    commits = 0;
   }
 
   /// 命中 [pattern] 的查询条数。
@@ -23,6 +27,7 @@ final class QueryCounter extends QueryInterceptor {
   @override
   TransactionExecutor beginTransaction(QueryExecutor parent) {
     transactions++;
+    if (parent is! TransactionExecutor) commits++;
     return super.beginTransaction(parent);
   }
 

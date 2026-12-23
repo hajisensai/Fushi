@@ -81,6 +81,29 @@ class PersistedVideoMetadata {
   final Map<String, VideoMetadataEpisode> episodesByBookUid;
 }
 
+/// [VideoMetadataDatabaseStore.applyPlaceholders] 批量新建的一部。
+class _NewPlaceholder {
+  _NewPlaceholder({
+    required this.index,
+    required this.work,
+    required this.metadata,
+    required this.bookByEpisode,
+  });
+
+  final int index;
+  final VideoSourceScrapeWork work;
+  final VideoMetadataWork metadata;
+  final Map<(int, int), VideoBookRow> bookByEpisode;
+  late final int workId;
+
+  /// 单视频作品的归属；合集作品为 null。
+  String? get bookUid =>
+      work.collection == null ? work.members.single.bookUid : null;
+
+  VideoBookRow? bookOf(VideoMetadataEpisode episode) =>
+      bookByEpisode[(episode.seasonNumber, episode.episodeNumber)];
+}
+
 class VideoMetadataDatabaseStore {
   const VideoMetadataDatabaseStore(this.database);
 
@@ -473,9 +496,7 @@ class VideoMetadataDatabaseStore {
       if (seasonEpisodesAuthoritative) {
         await database.replaceVideoMetadataSeasons(workId, seasonRows);
       } else {
-        for (final VideoMetadataSeasonsCompanion season in seasonRows) {
-          await database.upsertVideoMetadataSeason(season);
-        }
+        await database.upsertVideoMetadataSeasons(seasonRows);
       }
       for (final VideoMetadataSeasonRow row
           in await database.getVideoMetadataSeasons(workId)) {
@@ -613,19 +634,31 @@ class VideoMetadataDatabaseStore {
         if (seasonEpisodesAuthoritative) {
           await database.replaceVideoMetadataEpisodes(seasonId, episodeRows);
         } else {
-          for (final VideoMetadataEpisodesCompanion episode in episodeRows) {
-            await database.upsertVideoMetadataEpisode(episode);
-          }
+          await database.upsertVideoMetadataEpisodes(episodeRows);
         }
         for (final VideoMetadataEpisodeRow row
             in await database.getVideoMetadataEpisodes(seasonId)) {
           episodeIds[(season.seasonNumber, row.episodeNumber)] = row.id;
         }
+        if (seasonEpisodesAuthoritative) {
+          // 这一轮没带身份 / 演职员 / 图的分集：旧行整季一次清掉，下面只逐集写有内容的。
+          Set<int> without(bool Function(VideoMetadataEpisode) isEmpty) =>
+              <int>{
+                for (final VideoMetadataEpisode episode in season.episodes)
+                  if (isEmpty(episode))
+                    ?episodeIds[(season.seasonNumber, episode.episodeNumber)],
+              };
+          await database.clearVideoMetadataOfEpisodes(
+            identities: without((e) => e.ids.isEmpty),
+            credits: without((e) => e.credits.isEmpty),
+            images: without((e) => e.images.isEmpty),
+          );
+        }
         for (final VideoMetadataEpisode episode in season.episodes) {
           final int? episodeId =
               episodeIds[(season.seasonNumber, episode.episodeNumber)];
           if (episodeId == null) continue;
-          if (seasonEpisodesAuthoritative || episode.ids.isNotEmpty) {
+          if (episode.ids.isNotEmpty) {
             await _replaceIdentities(
               episodeId: episodeId,
               ids: episode.ids,
@@ -633,14 +666,14 @@ class VideoMetadataDatabaseStore {
               now: now,
             );
           }
-          if (seasonEpisodesAuthoritative || episode.credits.isNotEmpty) {
+          if (episode.credits.isNotEmpty) {
             await _replaceCredits(
               episodeId: episodeId,
               credits: episode.credits,
               now: now,
             );
           }
-          if (seasonEpisodesAuthoritative || episode.images.isNotEmpty) {
+          if (episode.images.isNotEmpty) {
             await _replaceImages(
               episodeId: episodeId,
               images: episode.images,
@@ -676,6 +709,217 @@ class VideoMetadataDatabaseStore {
         episodesByBookUid,
       ),
     );
+  }
+
+  /// 给 [works] 各建一部占位作品（只有文件名推出的标题与季集），返回同序的作品行 id。结果与逐部调
+  /// `apply(preserveExistingLegacyProjection: true)` 相同，查询与写入是整批一次，不随
+  /// 部数、集数涨——来源首扫有多少部作品就要建多少部占位。
+  ///
+  /// 只有「归属与成员此刻都没有作品行」的才走批量；要升格 / 清理成员作品的、同一集有几个
+  /// 文件的、与本批别的作品共用成员的，照走 [apply]。
+  Future<List<int>> applyPlaceholders(
+    List<({VideoSourceScrapeWork work, VideoMetadataWork metadata})> works,
+  ) => database.transaction(() async {
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    final Set<int> collectionIds = <int>{
+      for (final (:work, metadata: _) in works) ?work.collection?.id,
+    };
+    // 合集成员以库里为准：计划只含本来源的那些。
+    final Map<int, Set<String>> membersOf = <int, Set<String>>{};
+    for (final MediaCollectionItemRow item
+        in await database.getCollectionItemsOfVideos(<String>[
+          for (final (:work, metadata: _) in works)
+            if (work.collection != null)
+              for (final VideoBookRow book in work.members) book.bookUid,
+        ])) {
+      if (item.mediaType != MediaKind.video.dbValue) continue;
+      if (!collectionIds.contains(item.collectionId)) continue;
+      (membersOf[item.collectionId] ??= <String>{}).add(item.entryKey);
+    }
+    Set<String> booksOf(VideoSourceScrapeWork work) => <String>{
+      for (final VideoBookRow book in work.members) book.bookUid,
+      ...?membersOf[work.collection?.id],
+    };
+    final Set<int> establishedCollections = <int>{};
+    final Set<String> establishedBooks = <String>{};
+    for (final VideoMetadataWorkRow row
+        in await database.getVideoMetadataWorksFor(
+          collectionIds: collectionIds,
+          bookUids: <String>{
+            for (final (:work, metadata: _) in works) ...booksOf(work),
+          },
+        )) {
+      if (row.collectionId case final int id) establishedCollections.add(id);
+      if (row.bookUid case final String uid) establishedBooks.add(uid);
+    }
+
+    final List<_NewPlaceholder> fresh = <_NewPlaceholder>[];
+    final List<int> others = <int>[];
+    final Set<String> claimed = <String>{};
+    for (int i = 0; i < works.length; i++) {
+      final (:VideoSourceScrapeWork work, :VideoMetadataWork metadata) =
+          works[i];
+      final Set<String> books = booksOf(work);
+      final List<VideoMetadataEpisode> episodes = <VideoMetadataEpisode>[
+        for (final VideoMetadataSeason season in metadata.seasons)
+          ...season.episodes,
+      ];
+      final bool onePerEpisode =
+          <(int, int)>{
+            for (final VideoMetadataEpisode e in episodes)
+              (e.seasonNumber, e.episodeNumber),
+          }.length ==
+          episodes.length;
+      if (!onePerEpisode ||
+          establishedCollections.contains(work.collection?.id) ||
+          books.any(establishedBooks.contains) ||
+          books.any(claimed.contains)) {
+        others.add(i);
+        continue;
+      }
+      claimed.addAll(books);
+      fresh.add(
+        _NewPlaceholder(
+          index: i,
+          work: work,
+          metadata: metadata,
+          bookByEpisode: _localEpisodeBooks(
+            work.members,
+            const <String, (int, int)>{},
+            const <String, Map<(int, int), AnidbEpisodeXref>>{},
+          ),
+        ),
+      );
+    }
+
+    final List<int> ids = List<int>.filled(works.length, 0);
+    if (fresh.isNotEmpty) {
+      await _insertPlaceholders(fresh, membersOf, now);
+      for (final _NewPlaceholder placeholder in fresh) {
+        ids[placeholder.index] = placeholder.workId;
+      }
+    }
+    for (final int i in others) {
+      ids[i] = (await apply(
+        works[i].work,
+        works[i].metadata,
+        preserveExistingLegacyProjection: true,
+        seasonEpisodesAuthoritative: works[i].metadata.seasons.isNotEmpty,
+      )).workId;
+    }
+    return ids;
+  });
+
+  Future<void> _insertPlaceholders(
+    List<_NewPlaceholder> placeholders,
+    Map<int, Set<String>> membersOf,
+    int now,
+  ) async {
+    // 成员从前那部作品（散装电影）刮来的系列关系随改归合集作废，与 [apply] 同。
+    await database.deleteVideoBookRelations(<String>{
+      for (final _NewPlaceholder p in placeholders)
+        ...?membersOf[p.work.collection?.id],
+    });
+    await database.insertVideoMetadataWorks(<VideoMetadataWorksCompanion>[
+      for (final _NewPlaceholder p in placeholders)
+        VideoMetadataWorksCompanion.insert(
+          collectionId: Value<int?>(p.work.collection?.id),
+          bookUid: Value<String?>(p.bookUid),
+          mediaType: p.metadata.kind.name,
+          title: p.metadata.title,
+          updatedAt: now,
+        ),
+    ]);
+    final Map<int, int> idByCollection = <int, int>{};
+    final Map<String, int> idByBook = <String, int>{};
+    for (final VideoMetadataWorkRow row
+        in await database.getVideoMetadataWorksFor(
+          collectionIds: <int>[
+            for (final _NewPlaceholder p in placeholders)
+              ?p.work.collection?.id,
+          ],
+          bookUids: <String>[
+            for (final _NewPlaceholder p in placeholders) ?p.bookUid,
+          ],
+        )) {
+      if (row.collectionId case final int id) idByCollection[id] = row.id;
+      if (row.bookUid case final String uid) idByBook[uid] = row.id;
+    }
+    for (final _NewPlaceholder p in placeholders) {
+      p.workId = p.work.collection == null
+          ? idByBook[p.bookUid]!
+          : idByCollection[p.work.collection!.id]!;
+    }
+
+    await database.upsertVideoMetadataSeasons(<VideoMetadataSeasonsCompanion>[
+      for (final _NewPlaceholder p in placeholders)
+        for (final VideoMetadataSeason season in p.metadata.seasons)
+          VideoMetadataSeasonsCompanion.insert(
+            workId: p.workId,
+            seasonNumber: season.seasonNumber,
+            title: Value<String?>(season.title),
+            episodeCount: Value<int?>(season.episodeCount),
+            updatedAt: now,
+          ),
+    ]);
+    final Map<(int, int), int> seasonIds = <(int, int), int>{
+      for (final VideoMetadataSeasonRow row
+          in await database.getVideoMetadataSeasonsOfWorks(<int>[
+            for (final _NewPlaceholder p in placeholders) p.workId,
+          ]))
+        (row.workId, row.seasonNumber): row.id,
+    };
+    // 这些文件从前绑在别的作品的分集上：先解绑，再绑到占位作品。
+    await database.unbindVideoMetadataEpisodes(<String>{
+      for (final _NewPlaceholder p in placeholders)
+        for (final VideoBookRow book in p.bookByEpisode.values) book.bookUid,
+    });
+    await database.upsertVideoMetadataEpisodes(<VideoMetadataEpisodesCompanion>[
+      for (final _NewPlaceholder p in placeholders)
+        for (final VideoMetadataSeason season in p.metadata.seasons)
+          for (final VideoMetadataEpisode episode in season.episodes)
+            VideoMetadataEpisodesCompanion.insert(
+              seasonId: seasonIds[(p.workId, season.seasonNumber)]!,
+              bookUid: Value<String?>(p.bookOf(episode)?.bookUid),
+              episodeNumber: episode.episodeNumber,
+              title: Value<String?>(episode.title),
+              updatedAt: now,
+            ),
+    ]);
+
+    // 旧投影只补空位（与 [apply] 的 `preserveExistingLegacyProjection` 同）。
+    final DateTime scrapedAt = DateTime.now();
+    final Set<int> projectedCollections = await database
+        .collectionIdsWithScrapeMeta(idByCollection.keys);
+    await database.upsertCollectionScrapeMetas(<CollectionScrapeMetaCompanion>[
+      for (final _NewPlaceholder p in placeholders)
+        if (p.work.collection case final MediaCollectionRow collection)
+          if (!projectedCollections.contains(collection.id))
+            _collectionProjection(collection.id, p.metadata, scrapedAt),
+    ]);
+    final Map<String, VideoScrapeMetaCompanion> projections =
+        <String, VideoScrapeMetaCompanion>{
+          for (final _NewPlaceholder p in placeholders)
+            if (p.bookUid case final String uid)
+              uid: _bookProjection(uid, p.metadata, scrapedAt)
+            else
+              for (final VideoMetadataSeason season in p.metadata.seasons)
+                for (final VideoMetadataEpisode episode in season.episodes)
+                  if (p.bookOf(episode) case final VideoBookRow book)
+                    book.bookUid: _episodeProjection(
+                      book.bookUid,
+                      episode,
+                      p.metadata,
+                      scrapedAt,
+                    ),
+        };
+    final Map<String, VideoScrapeMetaRow> projected = await database
+        .getVideoScrapeMetaForBooks(projections.keys);
+    await database.upsertVideoScrapeMetas(<VideoScrapeMetaCompanion>[
+      for (final MapEntry<String, VideoScrapeMetaCompanion> e
+          in projections.entries)
+        if (!projected.containsKey(e.key)) e.value,
+    ]);
   }
 
   /// 删掉合集自己拥有的作品行（成员按 AniDB 作品拆成各自的电影作品后，合集级
@@ -742,13 +986,9 @@ class VideoMetadataDatabaseStore {
             .map((MediaCollectionItemRow row) => row.entryKey)
             .toSet();
     if (memberBookUids.isEmpty) return;
-    await (database.delete(
-      database.videoMetadataWorks,
-    )..where((table) => table.bookUid.isIn(memberBookUids))).go();
+    await database.deleteVideoMetadataWorksOfBooks(memberBookUids);
     // 成员自己那部作品（散装电影）刮来的系列关系随作品一起作废（v162 单视频起点）。
-    await (database.delete(
-      database.collectionRelations,
-    )..where((table) => table.bookUid.isIn(memberBookUids))).go();
+    await database.deleteVideoBookRelations(memberBookUids);
   }
 
   Future<void> _clearReassignedEpisodeBooks({
@@ -763,11 +1003,7 @@ class VideoMetadataDatabaseStore {
             book.bookUid,
     };
     if (reassignedBookUids.isEmpty) return;
-    await (database.update(
-      database.videoMetadataEpisodes,
-    )..where((table) => table.bookUid.isIn(reassignedBookUids))).write(
-      const VideoMetadataEpisodesCompanion(bookUid: Value<String?>(null)),
-    );
+    await database.unbindVideoMetadataEpisodes(reassignedBookUids);
   }
 
   Future<void> updateCanonicalImagePaths({
@@ -1419,108 +1655,134 @@ class VideoMetadataDatabaseStore {
     Map<String, VideoMetadataEpisode> episodeByBook, {
     required bool preserveExisting,
   }) async {
-    final String subjectId = _primaryId(metadata)?.value ?? metadata.title;
-    final String source = metadata.provider.name;
-    final String? tags = metadata.genres.isEmpty && metadata.keywords.isEmpty
-        ? null
-        : jsonEncode(<Map<String, Object?>>[
-            for (final String value in <String>{
-              ...metadata.genres,
-              ...metadata.keywords,
-            })
-              <String, Object?>{'name': value},
-          ]);
-    final String? infobox = _legacyInfobox(metadata);
     final DateTime scrapedAt = DateTime.now();
-    if (localWork.collection case final MediaCollectionRow collection) {
-      final bool keepCollectionRow =
-          preserveExisting &&
-          await database.getCollectionScrapeMeta(collection.id) != null;
-      if (!keepCollectionRow) {
-        await database.upsertCollectionScrapeMeta(
-          CollectionScrapeMetaCompanion.insert(
-            collectionId: Value<int>(collection.id),
-            source: source,
-            subjectId: subjectId,
-            title: metadata.title,
-            originalTitle: Value<String?>(metadata.originalTitle),
-            summary: Value<String?>(metadata.plot),
-            airDate: Value<String?>(metadata.premiered),
-            rating: Value<double?>(metadata.rating),
-            ratingCount: Value<int?>(metadata.ratingVotes),
-            episodeCount: Value<int?>(metadata.episodeCount),
-            tagsJson: Value<String?>(tags),
-            infoboxJson: Value<String?>(infobox),
-            backdropPath: const Value<StoredPath?>(null),
-            detailUrl: Value<String?>(_detailUrl(metadata)),
-            scrapedAt: scrapedAt,
-          ),
-        );
-      }
-      for (final VideoBookRow book in localWork.members) {
-        final VideoMetadataEpisode? episode = episodeByBook[book.bookUid];
-        if (episode == null) continue;
-        final VideoScrapeMetaRow? previous = await database.getVideoScrapeMeta(
-          book.bookUid,
-        );
-        if (preserveExisting && previous != null) continue;
-        await database.upsertVideoScrapeMeta(
-          VideoScrapeMetaCompanion.insert(
-            bookUid: book.bookUid,
-            source: source,
-            subjectId:
-                _primaryIdFrom(
-                  episode.ids,
-                  preferred: metadata.provider.name,
-                )?.value ??
-                subjectId,
-            title: episode.title,
-            summary: Value<String?>(episode.plot),
-            airDate: Value<String?>(episode.airDate),
-            rating: Value<double?>(episode.rating),
-            episodeNumber: Value<int?>(episode.episodeNumber),
-            detailUrl: Value<String?>(_detailUrl(metadata)),
-            scrapedAt: scrapedAt,
-          ),
-        );
-        final String episodeTitle = episode.title.trim();
-        if (episodeTitle.isNotEmpty &&
-            episodeTitle != metadata.title &&
-            (_isImportedFilenameTitle(book) ||
-                (previous?.episodeNumber != null &&
-                    previous!.title.trim() == book.title.trim()))) {
-          // MoviePilot 会整理磁盘文件名；Fushi 明确不移动用户媒体，所以只把
-          // provider 的真实分集名投影到 VideoBook 展示标题。用户手动改过的标题
-          // 不满足“原始文件 stem/上一版刮削标题”判据，永远保留。
-          await database.updateVideoBookTitle(book.bookUid, episodeTitle);
-        }
-      }
-    } else {
+    final MediaCollectionRow? collection = localWork.collection;
+    if (collection == null) {
       final String bookUid = localWork.members.single.bookUid;
       if (preserveExisting &&
           await database.getVideoScrapeMeta(bookUid) != null) {
         return;
       }
       await database.upsertVideoScrapeMeta(
-        VideoScrapeMetaCompanion.insert(
-          bookUid: bookUid,
-          source: source,
-          subjectId: subjectId,
-          title: metadata.title,
-          originalTitle: Value<String?>(metadata.originalTitle),
-          summary: Value<String?>(metadata.plot),
-          airDate: Value<String?>(metadata.premiered),
-          rating: Value<double?>(metadata.rating),
-          ratingCount: Value<int?>(metadata.ratingVotes),
-          episodeCount: Value<int?>(metadata.episodeCount),
-          tagsJson: Value<String?>(tags),
-          infoboxJson: Value<String?>(infobox),
-          detailUrl: Value<String?>(_detailUrl(metadata)),
-          scrapedAt: scrapedAt,
-        ),
+        _bookProjection(bookUid, metadata, scrapedAt),
+      );
+      return;
+    }
+    final bool keepCollectionRow =
+        preserveExisting &&
+        await database.getCollectionScrapeMeta(collection.id) != null;
+    if (!keepCollectionRow) {
+      await database.upsertCollectionScrapeMeta(
+        _collectionProjection(collection.id, metadata, scrapedAt),
       );
     }
+    final List<VideoBookRow> bound = <VideoBookRow>[
+      for (final VideoBookRow book in localWork.members)
+        if (episodeByBook.containsKey(book.bookUid)) book,
+    ];
+    if (bound.isEmpty) return;
+    final Map<String, VideoScrapeMetaRow> previousByBook = await database
+        .getVideoScrapeMetaForBooks(
+          bound.map((VideoBookRow book) => book.bookUid),
+        );
+    final List<VideoScrapeMetaCompanion> rows = <VideoScrapeMetaCompanion>[];
+    for (final VideoBookRow book in bound) {
+      final VideoMetadataEpisode episode = episodeByBook[book.bookUid]!;
+      final VideoScrapeMetaRow? previous = previousByBook[book.bookUid];
+      if (preserveExisting && previous != null) continue;
+      rows.add(_episodeProjection(book.bookUid, episode, metadata, scrapedAt));
+      final String episodeTitle = episode.title.trim();
+      if (episodeTitle.isNotEmpty &&
+          episodeTitle != book.title &&
+          episodeTitle != metadata.title &&
+          (_isImportedFilenameTitle(book) ||
+              (previous?.episodeNumber != null &&
+                  previous!.title.trim() == book.title.trim()))) {
+        // MoviePilot 会整理磁盘文件名；Fushi 明确不移动用户媒体，所以只把
+        // provider 的真实分集名投影到 VideoBook 展示标题。用户手动改过的标题
+        // 不满足“原始文件 stem/上一版刮削标题”判据，永远保留。
+        await database.updateVideoBookTitle(book.bookUid, episodeTitle);
+      }
+    }
+    await database.upsertVideoScrapeMetas(rows);
   }
+
+  static CollectionScrapeMetaCompanion _collectionProjection(
+    int collectionId,
+    VideoMetadataWork metadata,
+    DateTime scrapedAt,
+  ) => CollectionScrapeMetaCompanion.insert(
+    collectionId: Value<int>(collectionId),
+    source: metadata.provider.name,
+    subjectId: _projectedSubjectId(metadata),
+    title: metadata.title,
+    originalTitle: Value<String?>(metadata.originalTitle),
+    summary: Value<String?>(metadata.plot),
+    airDate: Value<String?>(metadata.premiered),
+    rating: Value<double?>(metadata.rating),
+    ratingCount: Value<int?>(metadata.ratingVotes),
+    episodeCount: Value<int?>(metadata.episodeCount),
+    tagsJson: Value<String?>(_projectedTags(metadata)),
+    infoboxJson: Value<String?>(_legacyInfobox(metadata)),
+    backdropPath: const Value<StoredPath?>(null),
+    detailUrl: Value<String?>(_detailUrl(metadata)),
+    scrapedAt: scrapedAt,
+  );
+
+  static VideoScrapeMetaCompanion _episodeProjection(
+    String bookUid,
+    VideoMetadataEpisode episode,
+    VideoMetadataWork metadata,
+    DateTime scrapedAt,
+  ) => VideoScrapeMetaCompanion.insert(
+    bookUid: bookUid,
+    source: metadata.provider.name,
+    subjectId:
+        _primaryIdFrom(episode.ids, preferred: metadata.provider.name)?.value ??
+        _projectedSubjectId(metadata),
+    title: episode.title,
+    summary: Value<String?>(episode.plot),
+    airDate: Value<String?>(episode.airDate),
+    rating: Value<double?>(episode.rating),
+    episodeNumber: Value<int?>(episode.episodeNumber),
+    detailUrl: Value<String?>(_detailUrl(metadata)),
+    scrapedAt: scrapedAt,
+  );
+
+  static VideoScrapeMetaCompanion _bookProjection(
+    String bookUid,
+    VideoMetadataWork metadata,
+    DateTime scrapedAt,
+  ) => VideoScrapeMetaCompanion.insert(
+    bookUid: bookUid,
+    source: metadata.provider.name,
+    subjectId: _projectedSubjectId(metadata),
+    title: metadata.title,
+    originalTitle: Value<String?>(metadata.originalTitle),
+    summary: Value<String?>(metadata.plot),
+    airDate: Value<String?>(metadata.premiered),
+    rating: Value<double?>(metadata.rating),
+    ratingCount: Value<int?>(metadata.ratingVotes),
+    episodeCount: Value<int?>(metadata.episodeCount),
+    tagsJson: Value<String?>(_projectedTags(metadata)),
+    infoboxJson: Value<String?>(_legacyInfobox(metadata)),
+    detailUrl: Value<String?>(_detailUrl(metadata)),
+    scrapedAt: scrapedAt,
+  );
+
+  static String _projectedSubjectId(VideoMetadataWork metadata) =>
+      _primaryId(metadata)?.value ?? metadata.title;
+
+  static String? _projectedTags(VideoMetadataWork metadata) =>
+      metadata.genres.isEmpty && metadata.keywords.isEmpty
+      ? null
+      : jsonEncode(<Map<String, Object?>>[
+          for (final String value in <String>{
+            ...metadata.genres,
+            ...metadata.keywords,
+          })
+            <String, Object?>{'name': value},
+        ]);
 
   /// 卡片 (季, 集) → 成员文件。优先级：用户钉死（UserVerified，[userVerifiedBooks]）
   /// > 显式指定的季集号（[episodeOverrides]，如媒体服务器当前有效分集 / 外部绑定）
