@@ -103,7 +103,7 @@ void main() {
         ..importedAt = 1
         ..bookKey = body,
     );
-    if (cueCount > 0)
+    if (cueCount > 0) {
       await srt.saveCues(
         uid: uid,
         cues: <AudioCue>[
@@ -113,6 +113,7 @@ void main() {
               ..chapterHref = SrtParser.defaultChapter,
         ],
       );
+    }
   }
 
   test('与 playbackMaterial 逐本一致；语句数固定，不读 cue 行', () async {

@@ -18,6 +18,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/privacy/media_lock.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/pump_real_until.dart';
 import '../helpers/shortcut_scope.dart';
 import '../helpers/test_platform_services.dart';
 
@@ -128,15 +129,12 @@ void main() {
   }
 
   /// 有声书的在盘检查是真 IO，假时钟里推不动。
-  Future<void> settleWithIo(WidgetTester tester, Finder until) async {
-    for (int i = 0; i < 200 && until.evaluate().isEmpty; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 5)),
-      );
-      await tester.pump(const Duration(milliseconds: 50));
-    }
-    expect(until, findsWidgets);
-  }
+  Future<void> settleWithIo(WidgetTester tester, Finder until) => pumpRealUntil(
+    tester,
+    () => until.evaluate().isNotEmpty,
+    what: '$until',
+    pumpStep: const Duration(milliseconds: 50),
+  );
 
   testWidgets('打开列表不读释义，视频行一条语句取齐', (WidgetTester tester) async {
     await mine('本の文。');

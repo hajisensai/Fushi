@@ -37,6 +37,12 @@ List<String> partialIndexOffenders(String source, _Key key) {
   ).allMatches(source)) {
     add('drift', m.group(0)!);
   }
+  // 列写在比较的右边（`x.entryKey.equalsExp(epubBooks.uid)`）。
+  for (final Match m in RegExp(
+    '\\.equalsExp\\(\\s*(?:\\w+\\.)*$table\\.$column\\b',
+  ).allMatches(source)) {
+    add('drift', m.group(0)!);
+  }
   final RegExp closureCompare = RegExp('\\b([a-z]\\w*)\\.$column$compare');
   for (final Match m in RegExp(
     '\\b(?:select|selectOnly|update|delete)\\(\\s*(?:\\w+\\.)*$table,?\\s*\\)',
@@ -140,6 +146,7 @@ void main() {
     const _Key uid = (table: 'epub_books', column: 'uid');
     for (final String bad in <String>[
       'x..where(epubBooks.uid.equals(uid));',
+      'innerJoin(epubBooks, a.localUid.equalsExp(db.epubBooks.uid));',
       '(select(epubBooks)..where((t) => t.uid.equals(uid))).get();',
       '(_db.update(\n  _db.epubBooks,\n)..where((t) => t.uid.isInKeys(k))).go();',
       r'(select(epubBooks)..where(($EpubBooksTable b) => b.uid.equals(u))).get();',
