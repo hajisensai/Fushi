@@ -643,6 +643,7 @@ mixin _FushiDbVideoDomain
     };
   }
 
+  /// 归属在 [collectionIds] 任一合集或 [bookUids] 任一视频上的作品行，一次取齐。
   Future<List<VideoMetadataWorkRow>> getVideoMetadataWorksFor({
     required Iterable<int> collectionIds,
     required Iterable<String> bookUids,
