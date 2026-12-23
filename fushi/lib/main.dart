@@ -464,8 +464,6 @@ void main([List<String> args = const <String>[]]) {
       /// starting the application. 用本类而非裸 WidgetsFlutterBinding：内存采样的要帧归因
       /// （`req= fcb= fvis=`，BUG-4075）只能在 binding 的要帧入口上记。
       final binding = FushiWidgetsFlutterBinding.ensureInitialized();
-      // 只在 debug 下生效：build 里读了没订阅的状态就报错。
-      AppStateReadAudit.install();
       // BUG-4072 方案 C：无界面拉起（Android audio_service 的 MediaBrowserService 被媒体
       // 续播 / 媒体键 / 车机绑、iOS 后台拉起）的引擎停在精简入口，界面接上来（第一个
       // resumed / inactive）之前不往下跑：不 runApp、不读写会话标记、不判闪退 / 不提示 /
@@ -473,6 +471,8 @@ void main([List<String> args = const <String>[]]) {
       // 第一步（守卫 test/startup/headless_launch_entry_guard_test.dart）。
       await holdHeadlessLaunchUntilUi(binding: binding);
       StartupTimeline.mark('binding+headless-gate');
+      // 只在 debug 下生效：build 里读了没订阅的状态就报错。
+      AppStateReadAudit.install();
       final bool hiddenTestMode =
           Platform.environment['FUSHI_TEST_HIDDEN']?.isNotEmpty == true ||
           Platform.environment.containsKey('HIBIKI_TEST_HIDDEN');
