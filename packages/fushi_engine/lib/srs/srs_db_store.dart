@@ -1770,52 +1770,6 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     return out;
   }
 
-  /// 一组笔记里字段键以 [prefix] 开头（如「不是重复」的 `notDup/`）的那些键的生效值：
-  /// `笔记 ID → (键 → 值)`。与 [noteFieldKeyValues] 同理，只读这些键的修改记录、只把它们交给字段寄存器内核，
-  /// 不读笔记字段正文。没有这类键的笔记不出现在结果里。
-  ///
-  /// 条件是 `profile_uid = ? AND entity_kind = ? AND entity_id IN (…) AND field_key` 的前缀区间，正好落在
-  /// `idx_srs_field_edits_profile_register (profile_uid, entity_kind, entity_id, field_key)` 上：逐 ID 定位到
-  /// 这段键，读回的行数只等于真有的这类记录数，与笔记有多少字段、字段多长无关（BUG-4187）。
-  Future<Map<String, Map<String, Object?>>> noteFieldKeyPrefixValues(
-    Iterable<String> ids,
-    String prefix,
-  ) async {
-    if (prefix.isEmpty) {
-      throw ArgumentError.value(prefix, 'prefix', 'must not be empty');
-    }
-    final Map<String, Map<String, Object?>> out =
-        <String, Map<String, Object?>>{};
-    final String kind = SrsEntityKind.note.wire;
-    int rowsRead = 0;
-    for (final List<String> chunk in _chunks(ids.toSet())) {
-      final Map<String, List<SrsEditItem>> byId = await _editItemsById(
-        <String, Object?>{'kind': kind, 'ids': chunk, 'prefix': prefix},
-      );
-      for (final List<SrsEditItem> items in byId.values) {
-        rowsRead += items.length;
-      }
-      if (byId.isEmpty) continue;
-      final List<String> order = byId.keys.toList();
-      final List<SrsEntityEdits> edits = srsEntityEditsOf(<List<SrsEditItem>>[
-        for (final String id in order) byId[id]!,
-      ]);
-      for (int i = 0; i < order.length; i++) {
-        final SrsEntityEdits e = edits[i];
-        out[order[i]] = <String, Object?>{
-          for (final String key in e.keys)
-            if (key.startsWith(prefix)) key: e.value(key),
-        };
-      }
-    }
-    debugKeyPrefixRowsRead = rowsRead;
-    return out;
-  }
-
-  /// 最近一次 [noteFieldKeyPrefixValues] 从库里读回的修改记录条数（测试核对没把字段正文读回来）。
-  @visibleForTesting
-  int debugKeyPrefixRowsRead = 0;
-
   /// 修改记录原文 + 服务器时刻按**请求里的**实体 ID 分组（`read` 的 `edits`，参数见 store/reads.rs `edits`）。没有
   /// 记录的 ID 不出现。
   ///
@@ -5921,8 +5875,9 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   @override
   Future<List<SrsDeckSummary>> deckSummaries() => _deckSummaries(null);
 
-  /// 假如在 [atMs]（epoch 毫秒，不早于此刻）打开牌组列表会看到的计数：与 [deckSummaries] 同一条排队命令，只是
-  /// 「此刻」换成 [atMs]。内核据此按那一天算每日上限与子树截断（那天还没学过：新卡额度重新放出，复习上限从头算）、
+  /// 假如在 [atMs]（epoch 毫秒，不早于此刻）打开牌组列表会看到的计数：与 [deckSummaries] 同一条排队命令，[atMs] 作为
+  /// 它的 `then` 交给内核——同一份常驻会话按那一刻的日界重新计数，不把会话换到另一天（以前直接把「此刻」换成 [atMs]，
+  /// 与 [deckSummaries] 交替时两边互相挤掉会话，每次都整份重建）。内核据此按那一天算每日上限与子树截断（那天还没学过：新卡额度重新放出，复习上限从头算）、
   /// 到期复习（含今天没做完、那天仍到期的积压）与学习卡（`dueAt` 不晚于 [atMs] + [kSrsLearnAhead]）；RWKV 牌组的
   /// 回忆率也按那一天取（[_instantInput]）。给桌面小组件预排「明天开始时」的待复习数用（复习统计一类，不过线：
   /// 远程复习库没有这个能力）。
@@ -5940,10 +5895,24 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     );
     final Set<String> pending = _rwkvPendingDecks(request);
     final Set<String> rwkvDecks = _rwkvDecks(request);
-    final Map<String, Object?> studied = await _sync2(
-      SrsKernelOp.study,
-      request,
-    );
+    final Map<String, Object?> studied;
+    if (atMs == null) {
+      studied = await _sync2(SrsKernelOp.study, request);
+    } else {
+      // 会话停在今天：外层只给今天的日界（它的计数不用，不为它等 RWKV 打分）。
+      final Map<String, Object?> reply =
+          await _sync2(SrsKernelOp.study, <String, Object?>{
+            'now': now().$1,
+            'utcOff': request['utcOff'],
+            'rollover': request['rollover'],
+            'then': request,
+          });
+      studied = parseContract(
+        'sync2 study then',
+        reply,
+        (Map<String, Object?> r) => (r['then']! as Map).cast<String, Object?>(),
+      );
+    }
     final Map<Object?, Object?> counts = parseContract(
       'sync2 study',
       studied,
@@ -6018,7 +5987,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   /// 子树算），升级后缺省改按作答次数计，牌组页据此提醒一次。
   ///
   /// - 判据按本机的升级时刻、不按缺省改动合入的时刻：合入之后、升级之前一直用旧版复习的牌组同样算；
-  /// - 从 Anki 导入的复习不算（内核 `reviewed_decks` 按日志 ID 排除，native/fushi_fsrs/src/store/reads.rs
+  /// - 从 Anki 导入的复习不算（内核 `limit_unit_legacy` 按日志 ID 排除，native/fushi_fsrs/src/store/reads.rs
   ///   `native_log_sql`）：它们从没受过 Fushi 的上限，新导入 Anki 历史不该收到「以前按卡片数」的提醒；
   /// - 新装时内置默认牌组没写过单位，但本机之前没有复习，不算；别的设备同步来的、早于本机升级的复习算（那台设备上
   ///   这个牌组可能一直按卡片数计），回应一次写下的单位随同步到所有设备。
@@ -6026,23 +5995,12 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   Future<Set<String>> limitUnitLegacyDecks() async {
     final int? since = _limitUnitSince;
     if (since == null) return const <String>{};
-    final SrsDeckTree tree = await deckTree();
-    final List<SrsDeckView> unset = <SrsDeckView>[
-      for (final SrsDeckView d in tree.decks)
-        if (!d.limitUnitSet) d,
-    ];
-    if (unset.isEmpty) return const <String>{};
     final Map<String, Object?> row = (await _read(
-      'reviewed_decks',
+      'limit_unit_legacy',
       <String, Object?>{'before': since},
     )).json;
-    final Set<String> reviewed = <String>{
-      for (final Object? d in row['decks']! as List<Object?>) d! as String,
-    };
-    if (reviewed.isEmpty) return const <String>{};
     return <String>{
-      for (final SrsDeckView d in unset)
-        if (tree.subtree(d.id).any(reviewed.contains)) d.id,
+      for (final Object? d in row['decks']! as List<Object?>) d! as String,
     };
   }
 
@@ -7004,7 +6962,24 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         'notes': <String>[noteId],
       });
 
-  /// 待裁决笔记数（冲突角标；走 v125 的部分索引 idx_srs_notes_cache_pending，不读回行）。
+  /// 牌组列表顶栏冲突角标的各部分（内核读命令 `attention`，一条命令、只回数）：与冲突页列出的分区一一对应——
+  /// [syncConflicts]、[sync2Conflicts]、待确认的设备（`SrsDeviceView.needsTrust`）、重复建议
+  /// （`duplicateNoteGroups`）、[notesPendingDecision]。以前角标把这五份清单各读一遍只为取长度。
+  Future<SrsAttentionCounts> attentionCounts() async {
+    final Map<String, Object?> row = (await _read(
+      'attention',
+      <String, Object?>{'rules': srsFieldClassRules(_kSyncConflictClasses)},
+    )).json;
+    return SrsAttentionCounts(
+      conflicts: row['conflicts']! as int,
+      held: row['held']! as int,
+      devices: row['devices']! as int,
+      duplicates: row['duplicates']! as int,
+      pending: row['pending']! as int,
+    );
+  }
+
+  /// 待裁决笔记数（走 v125 的部分索引 idx_srs_notes_cache_pending，不读回行）。
   Future<int> pendingDecisionCount() async =>
       (await _read('pending_notes')).json['n']! as int;
 
@@ -8204,6 +8179,34 @@ List<SrsWrittenItem?> srsWrittenByInput(
     ));
   }
   return out;
+}
+
+/// [SrsDbStore.attentionCounts] 的结果：等用户处理的几类各有几件。
+class SrsAttentionCounts {
+  const SrsAttentionCounts({
+    required this.conflicts,
+    required this.held,
+    required this.devices,
+    required this.duplicates,
+    required this.pending,
+  });
+
+  /// 标志类 / 设置类的同步冲突（有被覆盖候选的字段）。
+  final int conflicts;
+
+  /// 被并发改动扣住的删除。
+  final int held;
+
+  /// 待本机确认信任的设备。
+  final int devices;
+
+  /// 可能重复的笔记组。
+  final int duplicates;
+
+  /// 待裁决的笔记。
+  final int pending;
+
+  int get total => conflicts + held + devices + duplicates + pending;
 }
 
 /// [SrsDbStore.scrubState] 的结果。

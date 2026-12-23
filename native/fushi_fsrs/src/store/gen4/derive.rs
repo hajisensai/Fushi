@@ -2359,9 +2359,9 @@ pub(crate) mod tests {
     }
 
     /// 检查点之前建的库（真库迁移时还没有检查点）：Primary 打开时在一个写事务里补上缺 `at` 的闭包行，同一份重算
-    /// （[Index::settle] 的闭包那段），整份闭包不变——派生表逐行回到「按检查点建」的样子，写入代数不动；Secondary 不写。
+    /// （[Index::settle] 的闭包那段），整份闭包不变——派生表逐行回到「按检查点建」的样子；Secondary 不写。
     #[test]
-    fn a_primary_open_backfills_closure_checkpoints_without_counting_a_write() {
+    fn a_primary_open_backfills_closure_checkpoints() {
         use crate::store::gen4::files::OpenMode;
         use crate::store::gen4::kernel::G4Core;
         use crate::store::sync2::tests::tempdir;
@@ -2399,7 +2399,6 @@ pub(crate) mod tests {
         let c = G4Core::open(&dir.0, OpenMode::Primary).unwrap();
         assert!(!missing(&c));
         assert_eq!(c.read(|t| Ok(dump(t.conn(), col))).unwrap(), built);
-        assert_eq!(c.writes.load(std::sync::atomic::Ordering::SeqCst), 0);
         c.close();
     }
 

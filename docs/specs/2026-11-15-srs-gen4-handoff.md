@@ -248,8 +248,8 @@ S1 没有加表或索引，本机状态行与缓存配置都放现有的 `srs_me
 | 写连接 | `Mutex<Option<Connection>>` | 只有 Primary 有。写命令 `G4Core::write` = `BEGIN IMMEDIATE` 一个事务；命令 panic 后下一个拿锁的先回滚残留事务（不毒化）。Secondary 上一律报 `READ_ONLY` |
 | 读连接池 | `Mutex<Pool>` + `Condvar` | 上限 `read_pool::read_concurrency()`；还回来时还在事务里的连接直接丢掉；`close` 等借出的都还回来 |
 | 浏览会话 | `Mutex<Browse>`（每库一把） | `cmd/browse.rs` 的会话原样常驻；集合号在锁外先换算（浏览自己开快照，要分清是不是在写事务里读） |
-| 统计原料缓存 | `Mutex<Option<StatsEntry>>` | 一份：键 = (集合, 请求的 `key`, 写入代数, 缓存层代号 `cache_gen (gen, floor)`)，未命中调 `cmd/stats.rs:snapshot_of`；`stats_release` 丢掉。写入代数管本进程的写（含不碰缓存层的写，如 `local_anchor`），缓存层代号管别的进程（Primary 写、Secondary 读）的写：两个条件各有一条测试卡住 |
-| 写入代数 | `AtomicU64` | 本进程每次写命令**提交成功**后 +1 |
+| 统计原料 | `Mutex<Option<StatsEntry>>` | 常驻最近一份（一个集合）。写连接触发器只记它读的四张缓存表（`cards` / `notes` / `note_languages` / `stats`）动过的行，下次读之前就地换（`cmd/stats.rs:refresh`）；换集合、攒满才整份读（`snapshot_of`）；Secondary 按刷新键印记整份重读；`stats_release` 丢掉 |
+| 牌组树 | `StudyHub.decks`（`deck_trees.rs`） | 每个集合常驻一棵，由牌组类写入（触发器）作废；只给 Primary |
 | 大批写入开关 | `Mutex<Bulk>` | `bulk_cache` 保留：嵌套深度；开着时放宽 WAL 自动检查点（`BULK_WAL_AUTOCHECKPOINT_PAGES`），关到 0 时恢复。新代没有「暂缓缓存刷新」——派生层随写入维护 |
 
 - profile → 集合号：每条命令在自己的快照 / 事务里用 `Truth::binding_of(profile)` 换算；没绑定 = 明确报错（绑定由迁移或
@@ -280,7 +280,7 @@ S1 没有加表或索引，本机状态行与缓存配置都放现有的 `srs_me
 - `cache_config_set {caches}`：先按协议 3 同一份 `CacheConfig::parse` 核对（坏的不写），与 `derive_cfg` 里存的按 JSON 值
   比；相同回 `{changed: false}`，变了写下并 `Settle::Rebuild` 整层重建，同一个事务，回 `{changed: true, settled}`。
   协议 3 的 `{from, to, current, cache}`（推导口径版本）新代没有。`refresh_caches` / `rebuild_caches` 回 `{settled}`。
-- 失效：浏览会话按缓存层代号自己对上（写入经派生层收尾记账）；统计原料缓存的键里有写入代数与缓存层代号（后者兜住
+- 失效：浏览会话按缓存层代号自己对上（写入经派生层收尾记账）；统计原料与牌组树由写连接触发器逐行记账（Secondary 按刷新键印记，兜住
   别的进程的写入）；出卡现读，没有要失效的。
 
 ### 8.4 未接线 / 已删的臂
@@ -304,7 +304,7 @@ S1 没有加表或索引，本机状态行与缓存配置都放现有的 `srs_me
 ### 8.5 测试
 
 `store/gen4/cmd/dispatch_tests.rs`，一律经 C ABI：`tests.rs` 的协议 3 库复制一份、经 `gen4_migrate_run` 迁移，与迁移前的
-原件（协议 3 分发器）逐类对拍读 / 出卡 / 浏览 / 统计 / 冲突中心，两侧各发同一次写之后再比；写后统计缓存按写入代数重读、
+原件（协议 3 分发器）逐类对拍读 / 出卡 / 浏览 / 统计 / 冲突中心，两侧各发同一次写之后再比；写后统计原料就地换、
 浏览按代号看见改动、`stats_release`；修订号推进与 `stale`；`cache_config_set`；各代际状态的打开（未迁移、迁移中、
 墓碑、只剩封存旧库、旁边另有协议 3 库、Secondary 只读、没有绑定）；迁移的全局命令（含提前取消）；未接线 / 已删的报错；
 别名类成员经分发器按类回答；命令层新语句的查询计划。ID 按迁移出来的那份库归一（迁移给集合换了标识，默认牌组等内置
@@ -319,7 +319,7 @@ S1 没有加表或索引，本机状态行与缓存配置都放现有的 `srs_me
   关键键并在每条之后比两侧身份记录表；`dedup` / `digest_heal` 断言新代语义的回包。变异实测：把 `binding_get` 接成
   `profile_footprint`、`anki_resolve` 接成 `anki_notes_info`、`dedup` 接成 `digest_heal`、`purge` 接成 `checkpoint`、
   `device_info` 接成 `device_hint`，各自都红。
-- 统计缓存两个失效条件各一条（去掉键里的写入代数 / 缓存层代号各自变红）；Secondary 上 `wal_checkpoint` 报只读；
+- 统计原料：不碰那四张表的写不重读、Secondary 看得见 Primary 的写（各一条）；随机操作序列与整份重算逐项相同（`resident_tests.rs`）；Secondary 上 `wal_checkpoint` 报只读；
   迁移中途 panic 之后登记摘掉、提前取消清掉。查询计划测试用实现执行的同一份语句常量（`CACHE_MARK_SQL` / `STORED_SQL`）。
 
 ### 8.6 S1b 收尾接线（2026-11-17，分支 `pr/srs-gen4-s1b-wire-tail`）
@@ -354,7 +354,7 @@ S1b 把 G7-4f（评分预览、逐卡重放 / 训练集）与媒体回收接上�
   - 查询：并候选的笔记按 `notes` 主键点查；「过期的已删笔记」「存活笔记」两条按 `col` 圈出这个集合（规划器在主键与
     `notes_dupe` 之间二选一，都是这个集合的一段；回收本来就要读这个集合的全部存活笔记，不为前者另建索引）；笔记类型走
     `ent_kind` 部分索引。`dispatch_tests.rs` `s1b_statements_use_their_keys` 钉住。
-  - `queue` / `collect` 走 `G4Core::write_local`（同一把写锁、同一种事务，**不推进写入代数**）：它们只改本机状态行，
+  - `queue` / `collect` 走 `G4Core::write_local`（同一把写锁、同一种事务）：它们只改本机状态行，
     不是统计原料；走 `write` 的话后台按游标分批回收每批都让统计原料缓存失效、下一次统计整份重算。`write_local` 的 `f`
     不得动真相与派生层。`media_gc_writes_keep_the_write_generation` 钉住（改回 `write` 就红）。
 - **按类取日志代表只有一份**：`cache.rs` `Index::log_class_rep`（类里每个成员 `win = 1` 那份里操作号最小的），缓存层

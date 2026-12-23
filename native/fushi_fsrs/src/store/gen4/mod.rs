@@ -27,7 +27,7 @@
 //! - [compact]：本机原生段的小段合并（分层合并的计划与重新切段、签名；不改表）。
 //! - `compare`：协议 3 的投影与新代派生层逐类对拍（干跑与测试装置共用）。
 //! - [cmd]：读写命令的新代实现（`read` / `read_lib` 的各个查询、`entity_views`、修改历史、写命令）。
-//! - [kernel]：命令层的库句柄（C ABI 句柄表里放的就是它）：连接、常驻会话、写入代数；迁移的全局命令（S1）。
+//! - [kernel]：命令层的库句柄（C ABI 句柄表里放的就是它）：连接、常驻会话；迁移的全局命令（S1）。
 //! - [cancel]：库句柄上在途命令的协作式取消（关库时置位；语句进度回调 + 批次边界 + 提交前检查）。
 //! - [dispatch]：新代分发器——`ffsrs_store_sync2` 的每条命令接到 [cmd]，未接线 / 已删的给明确的错误（S1）。
 //! - [local]：新代库里的本机状态行（修订号、纪元、校时状态；`srs_meta` 键，S1）。
@@ -47,6 +47,7 @@ pub mod class;
 pub mod cmd;
 pub mod compact;
 pub(crate) mod compare;
+pub mod deck_trees;
 pub mod derive;
 pub(crate) mod diag;
 pub mod digest;

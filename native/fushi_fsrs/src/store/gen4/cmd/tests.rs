@@ -538,10 +538,11 @@ fn logs_stats_and_server_times_match_protocol_3() {
     assert!(g.iter().all(|r| pr.contains(r)), "{g:?} ⊄ {pr:?}");
 }
 
-/// `reviewed_decks`（每日上限单位的存量牌组判据）：两侧相同；从 Anki 导入的复习（日志 ID 是 UUIDv5）不算，本机作答
+/// `limit_unit_legacy`（每日上限单位的存量牌组）：与协议 3 的 `reviewed_decks` 再按牌组树推出来的相同（没写过单位、
+/// 自己或子树里有卡在那之前评过分）；从 Anki 导入的复习（日志 ID 是 UUIDv5）不算，本机作答
 /// （UUIDv7）算——新导入的 Anki 历史不该让牌组收到「以前按卡片数计」的提醒（拍板台 left3551）。
 #[test]
-fn reviewed_decks_skip_anki_imports_and_match_protocol_3() {
+fn limit_unit_legacy_skips_anki_imports_and_matches_protocol_3() {
     let deck = default_deck_id(P);
     let d = fresh("g4rd");
     d.apply(
@@ -567,14 +568,144 @@ fn reviewed_decks_skip_anki_imports_and_match_protocol_3() {
         T0 + 10,
         vec![review(native_log, &card(N1, "t1"), T0 + 10, 3, "learn")],
     );
-    let p = Pair::new(&d);
-    let decks = |before: i64| {
-        let req = json!({"q": "reviewed_decks", "before": before});
-        p.same(req.clone(), &[]);
-        p.g4(req).0["decks"].clone()
+    const TOP: &str = "DTOP";
+    const SUB: &str = "DSUB";
+    const SET: &str = "DSET";
+    let child = |id: &str| -> Value {
+        json!({"t": "entity", "x": {"id": id, "p": P, "k": "deck", "d": {"createdAt": 2}}})
     };
-    assert_eq!(decks(T0), json!([]), "只有 Anki 导入的复习在这之前");
-    assert_eq!(decks(T0 + DAY), json!([p.canon(&deck)]), "本机作答算");
+    d.apply(
+        T0 + 20,
+        vec![
+            child(TOP),
+            child(SUB),
+            edit("deck", SUB, "parent", json!(TOP)),
+            child(SET),
+            edit("deck", SET, "parent", json!(TOP)),
+        ],
+    );
+    let want = |p: &Pair<'_>, before: i64| -> Vec<String> {
+        let old = p.p3(json!({"q": "reviewed_decks", "before": before})).0;
+        let reviewed: Vec<String> = old["decks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| p.canon(d.as_str().unwrap()))
+            .collect();
+        p.ix(|ix| {
+            let default = super::default_deck(ix.t, ix, ix.col).unwrap();
+            let tree = super::build_deck_tree(ix, default).unwrap();
+            let mut out: Vec<String> = tree
+                .decks
+                .iter()
+                .filter(|(id, d)| {
+                    d.view["lu"].is_null() && tree.subtree(id).iter().any(|s| reviewed.contains(s))
+                })
+                .map(|(id, _)| id.clone())
+                .collect();
+            out.sort();
+            out
+        })
+    };
+    let ask = |d: &Device, before: i64| -> Vec<String> {
+        let p = Pair::new(d);
+        let got = p.g4(json!({"q": "limit_unit_legacy", "before": before})).0;
+        let got: Vec<String> = serde_json::from_value(got["decks"].clone()).unwrap();
+        assert_eq!(got, want(&p, before));
+        got
+    };
+    let ids = |d: &Device, list: &[&str]| -> Vec<String> {
+        let p = Pair::new(d);
+        let mut out: Vec<String> = list.iter().map(|x| p.canon(x)).collect();
+        out.sort();
+        out
+    };
+    assert!(ask(&d, T0).is_empty(), "只有 Anki 导入的复习在这之前");
+    assert_eq!(ask(&d, T0 + DAY), ids(&d, &[&deck]), "本机作答算");
+    // 复习过的卡在子牌组里：没写过单位的祖先也算，写过的不算；写过单位的子牌组不挡住祖先。
+    d.apply(T0 + 30, vec![edit("note", N1, "deck", json!(SUB))]);
+    assert_eq!(ask(&d, T0 + DAY), ids(&d, &[TOP, SUB]));
+    d.apply(T0 + 40, vec![edit("note", N1, "deck", json!(SET))]);
+    d.apply(
+        T0 + 41,
+        vec![edit("deck", SET, "limitUnit", json!("reviews"))],
+    );
+    assert_eq!(ask(&d, T0 + DAY), ids(&d, &[TOP]));
+    d.apply(
+        T0 + 42,
+        vec![edit("deck", TOP, "limitUnit", json!("cards"))],
+    );
+    assert!(ask(&d, T0 + DAY).is_empty());
+    // 逐牌组「有没有」：两张表都走现成的索引，不从统计行开头扫。
+    let p = Pair::new(&d);
+    let plan: Vec<String> =
+        p.g4.prepare(&format!(
+            "EXPLAIN QUERY PLAN {}",
+            super::reads::reviewed_before_sql()
+        ))
+        .unwrap()
+        .query_map(rusqlite::params![1, "d", 0], |r| r.get::<_, String>(3))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let touches: Vec<&String> = plan
+        .iter()
+        .filter(|l| {
+            l.starts_with("SEARCH") || (l.starts_with("SCAN") && !l.contains("CONSTANT ROW"))
+        })
+        .collect();
+    assert_eq!(touches.len(), 2, "{plan:?}");
+    assert!(
+        touches[0].contains("cards_deck (col=? AND deck_id=?)")
+            && touches[1].contains("stats_card (col=? AND card=?"),
+        "{plan:?}"
+    );
+}
+
+/// 标过「不是重复」的对不再建议（按每条笔记自己的标记算）；`attention` 一条命令给的各个数与逐份清单的长度相同。
+#[test]
+fn attention_counts_what_the_lists_show_and_dismissed_pairs_are_gone() {
+    const A: &str = "0193a1b2-0000-7000-8000-0000000000c1";
+    const B: &str = "0193a1b2-0000-7000-8000-0000000000c2";
+    let (a, b, mut bucket) = library_pair();
+    let word =
+        |id: &str, at: i64| vec![note(id, "NT", at), edit("note", id, "f/fa", json!("ただ"))];
+    let t = T0 + 2 * DAY;
+    a.apply(t, word(A, t));
+    b.apply(t + 1, word(B, t + 1));
+    let mut both = |a: &Device, b: &Device, at: i64| {
+        for _ in 0..2 {
+            a.sync(&mut bucket, "loc", at);
+            b.sync(&mut bucket, "loc", at);
+        }
+    };
+    both(&a, &b, t + 10);
+    let rules = json!([{"kind": "note", "drop": []}]);
+    let ask = |d: &Device| -> (usize, Value) {
+        let p = Pair::new(d);
+        let (_, f) = p.g4(json!({"q": "dup_groups"}));
+        let v = p.g4(json!({"q": "attention", "rules": rules})).0;
+        let (_, cf) = p.g4(json!({"q": "conflict_edits", "rules": rules}));
+        let regs: BTreeSet<(String, String)> = decode(&cf[0].1)
+            .1
+            .into_iter()
+            .map(|r| (r[1].clone(), r[2].clone()))
+            .collect();
+        assert_eq!(v["conflicts"], json!(regs.len()), "{v}");
+        assert_eq!(v["pending"], p.g4(json!({"q": "pending_notes"})).0["n"]);
+        (decode(&f[0].1).1.len(), v["duplicates"].clone())
+    };
+    assert_eq!(ask(&a), (2, json!(1)));
+    a.apply(
+        t + 20,
+        vec![edit("note", A, &format!("notDup/{B}"), json!(true))],
+    );
+    assert_eq!(ask(&a), (0, json!(0)), "A 标了，剩 B 一条不成组");
+    a.apply(
+        t + 21,
+        vec![edit("note", A, &format!("notDup/{B}"), json!(false))],
+    );
+    assert_eq!(ask(&a), (2, json!(1)), "标记撤掉又是一组");
 }
 
 #[test]

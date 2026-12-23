@@ -25,7 +25,8 @@
 //!   这一次排队漏读（集成审查【中低】）。
 //! - **整份重建**：会话的日界（今天的日序号、翻日时刻、UTC 偏移）与请求不同（跨日：到期 / 埋卡 / 最近 30 天
 //!   都随日变）；或一个 profile 攒的待重读 id 超过 [DIRTY_CAP]（导入、整体重建缓存、大同步收段），不再逐个记。
-//! - 牌组树（含每日上限、父子关系、新卡顺序）每次排队照读（只与牌组数有关），改上限立即生效；新卡出卡仍走
+//! - 牌组树（含每日上限、父子关系、新卡顺序）不在会话里：协议 3 每次排队照读，新代取常驻的一份
+//!   （`store/gen4/deck_trees.rs`，牌组一变就作废），改上限立即生效；新卡出卡仍走
 //!   部分索引的 `LIMIT 1`（按新卡顺序命中第一张即停）。
 //!
 //! 到期复习候选按「此刻的可提取度」R = 1/(1 + t/(9S)) 排序，随此刻变化，排不成固定序。每个牌组把候选按稳定度
@@ -66,7 +67,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 // ------------------------------------------------------------------ 待重读
 
 /// 触发器记下的行种类（`srs_study_touch` 的第一个参数）。
-const TOUCH_CARD: i64 = 0;
+pub(crate) const TOUCH_CARD: i64 = 0;
 const TOUCH_LOG: i64 = 1;
 /// 笔记：笔记缓存行、笔记的修改记录、修改记录的服务器时刻（浏览会话 store/browse.rs 用）。
 const TOUCH_NOTE: i64 = 2;
@@ -80,6 +81,8 @@ pub(crate) struct Dirty {
     pub(crate) cards: HashSet<String>,
     pub(crate) logs: HashSet<String>,
     pub(crate) notes: HashSet<String>,
+    /// 有增删改的统计行的发生时刻（毫秒；新代缓存层 `stats` 的主键打头列）。
+    pub(crate) stats_at: HashSet<i64>,
     /// 攒满了 [DIRTY_CAP]：不再逐个记，下次整份重建。
     pub(crate) overflow: bool,
 }
@@ -90,10 +93,7 @@ impl Dirty {
             return;
         }
         if kind == TOUCH_ALL {
-            self.overflow = true;
-            self.cards = HashSet::new();
-            self.logs = HashSet::new();
-            self.notes = HashSet::new();
+            self.overflow();
             return;
         }
         match kind {
@@ -102,20 +102,42 @@ impl Dirty {
             _ => &mut self.cards,
         }
         .insert(id);
-        if self.cards.len() + self.logs.len() + self.notes.len() > DIRTY_CAP {
-            self.overflow = true;
-            self.cards = HashSet::new();
-            self.logs = HashSet::new();
-            self.notes = HashSet::new();
+        self.cap();
+    }
+
+    /// 什么都没记下（攒满的不算空）。
+    pub(crate) fn is_empty(&self) -> bool {
+        !self.overflow
+            && self.cards.is_empty()
+            && self.logs.is_empty()
+            && self.notes.is_empty()
+            && self.stats_at.is_empty()
+    }
+
+    fn add_stats_at(&mut self, at: i64) {
+        if !self.overflow {
+            self.stats_at.insert(at);
+            self.cap();
         }
+    }
+
+    fn cap(&mut self) {
+        if self.cards.len() + self.logs.len() + self.notes.len() + self.stats_at.len() > DIRTY_CAP {
+            self.overflow();
+        }
+    }
+
+    /// 记成攒满：不再逐个记，下次整份重建。
+    fn overflow(&mut self) {
+        *self = Dirty {
+            overflow: true,
+            ..Dirty::default()
+        };
     }
 
     fn merge(&mut self, o: Dirty) {
         if o.overflow {
-            self.overflow = true;
-            self.cards = HashSet::new();
-            self.logs = HashSet::new();
-            self.notes = HashSet::new();
+            self.overflow();
             return;
         }
         for id in o.cards {
@@ -126,6 +148,9 @@ impl Dirty {
         }
         for id in o.notes {
             self.add(TOUCH_NOTE, id);
+        }
+        for at in o.stats_at {
+            self.add_stats_at(at);
         }
     }
 }
@@ -164,6 +189,8 @@ struct Touched {
     study: Consumer,
     /// 浏览会话（store/browse.rs）：卡与笔记。
     browse: Consumer,
+    /// 统计原料（store/stats.rs，新代的 `dispatch.rs` `stats`）：卡、笔记与统计行。
+    stats: Consumer,
     /// 复习队列按「净变化」判整份重建的行（[StudyHub::touch_study_net]）：会话键 → 行 → 写连接上还没结束的事务里
     /// 插入次数减删除次数。
     study_net: HashMap<String, HashMap<String, i64>>,
@@ -181,6 +208,8 @@ pub(crate) struct StudyHub {
     /// 统计原料的缓存与写入代数（store/stats.rs）：同一组触发器每记一次就推进代数。
     pub(crate) stats: crate::store::stats::StatsCache,
     sessions: Mutex<HashMap<String, Session>>,
+    /// 新代的常驻牌组树（`store/gen4/deck_trees.rs`）：同一组写连接触发器记账、同一个事务边界（[StudyHub::settle]）。
+    pub(crate) decks: Arc<crate::store::gen4::deck_trees::DeckTrees>,
     /// 测试：整份重建过几次。
     #[cfg(test)]
     pub(crate) builds: std::sync::atomic::AtomicUsize,
@@ -273,6 +302,49 @@ impl StudyHub {
             .add(kind, id);
     }
 
+    /// 给统计原料记一张待重读的卡 / 一条笔记（[note] = 笔记），未提交一侧；口径同 [StudyHub::touch_study]。
+    pub(crate) fn touch_stats(&self, note: bool, key: String, id: String) {
+        lock(&self.touched)
+            .stats
+            .pending
+            .entry(key)
+            .or_default()
+            .add(if note { TOUCH_NOTE } else { TOUCH_CARD }, id);
+    }
+
+    /// 给统计原料记一行有增删改的统计行（发生时刻 [at]）。
+    pub(crate) fn touch_stats_row(&self, key: String, at: i64) {
+        lock(&self.touched)
+            .stats
+            .pending
+            .entry(key)
+            .or_default()
+            .add_stats_at(at);
+    }
+
+    /// 解不出触发器那一行的 ID：统计原料下次整份重读。
+    pub(crate) fn touch_stats_all(&self, key: String) {
+        lock(&self.touched)
+            .stats
+            .pending
+            .entry(key)
+            .or_default()
+            .overflow();
+    }
+
+    /// 取走 [key] 给统计原料记下的待重读，并上未提交的（只读不清，口径同 [StudyHub::with_feed]）。必须在这次读事务的
+    /// 第一条读之前、拿着原料缓存的锁调。
+    pub(crate) fn take_stats(&self, key: &str) -> Dirty {
+        lock(&self.touched).stats.take(key, true)
+    }
+
+    /// 测试：统计原料此刻有没有记下待重读（两侧都算）。
+    #[cfg(test)]
+    pub(crate) fn stats_touched(&self) -> bool {
+        let t = lock(&self.touched);
+        !(t.stats.pending.is_empty() && t.stats.committed.is_empty())
+    }
+
     /// 一行「整份都可能变了」的表（新代的别名表）的插入（[delta] = 1）/ 删除（-1），[row] = 这一行的值。同一个事务里删了
     /// 又插回同一行（整表重算把没变的行原样写回）互相抵消；事务结束（[StudyHub::settle]）时还有净变化的会话键记成攒满、
     /// 下次整份重建；排队时并上未提交的一侧（有净变化就整份重建，只读不清）。被回滚的事务也按净变化算（多重建一次，
@@ -300,7 +372,9 @@ impl StudyHub {
         }
         t.study.settle();
         t.browse.settle();
+        t.stats.settle();
         drop(t);
+        self.decks.settle();
         self.stats.settle();
     }
 
@@ -635,6 +709,36 @@ impl LogState {
         (day_start(&day, today - 29), day_start(&day, today))
     }
 
+    /// 同一批日志按另一个日界（[day] / [today]）重新折算：每条的归属日按发生时刻重算，今天的作答只会变少——窗口往后
+    /// 挪，要的日志都在 [Self::folded] 里、「复习 / 引入」在它们落进会话的今天时已经判过。[from] / [from_today] = 这份
+    /// 上下文自己的日界；新窗口早于它就判不出（日志与分类都没读过），报错。
+    fn ahead(&self, from: Day, from_today: i64, day: Day, today: i64) -> Result<LogState, String> {
+        let (was_from, was_start) = LogState::window(from, from_today);
+        let (new_from, today_start) = LogState::window(day, today);
+        if new_from < was_from || today_start < was_start {
+            return Err("study: the projected day is before the session's day".into());
+        }
+        let mut out = LogState::empty();
+        for (id, f) in &self.folded {
+            if f.at < new_from {
+                continue;
+            }
+            let slot = day.index(f.at) - (today - 29);
+            let today_log = f.at >= today_start;
+            out.apply(
+                id.clone(),
+                Fold {
+                    slot: (0..30).contains(&slot).then_some(slot as usize),
+                    today: today_log,
+                    reviewed: today_log && f.reviewed,
+                    introduced: today_log && f.introduced,
+                    ..f.clone()
+                },
+            );
+        }
+        Ok(out)
+    }
+
     /// 记一条 `kind = 'review'` 的日志（[LOGS_SQL] 的一行，列一一对应）：[review_type] / [learn_json] 只在今天的日志上
     /// 读（[learn_json] = 今天的学习步日志的行 JSON，看 `res.reps` 是不是 1；别的日志给 None）。新代读命令
     /// （`store/gen4/cmd/study.rs`）从操作里拼出同样的几列再调这里，计数规则只有这一份。[today_start] =
@@ -825,6 +929,19 @@ impl Row {
     fn live(&self, today: i64) -> bool {
         !self.hidden && !self.suspended && self.fushi && self.buried.is_none_or(|b| b <= today)
     }
+
+    /// 这张卡在 [today] 算进哪一类。会话的增量（[Session::place]）与按另一天计数（[Session::ahead]）同一份规则。
+    fn part(&self, today: i64) -> Part {
+        if !self.live(today) {
+            return Part::None;
+        }
+        match self.queue {
+            Queue::Learning => Part::Learning(self.due_at.unwrap_or(0)),
+            Queue::Review if self.due_day.unwrap_or(0) <= today => Part::Due,
+            Queue::Review => Part::None,
+            Queue::Other => Part::New,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -840,6 +957,26 @@ fn row_columns(tb: &dyn Tables) -> String {
         tb.id_sel("deck_id"),
         tb.cards_via(CardIx::Rows)
     )
+}
+
+/// 一张卡在某一天算进哪一类（[Row::part]）。
+enum Part {
+    /// 不可出，或复习卡那天还没到期。
+    None,
+    /// 可出的学习 / 重学卡：COALESCE(due_at, 0)。
+    Learning(i64),
+    /// 到期复习候选。
+    Due,
+    /// 新卡可用。
+    New,
+}
+
+/// 一份会话按另一个（不早于它的）日界算出的计数原料（[Session::ahead]）。只够算计数，不出卡。
+pub(crate) struct DayAhead {
+    pub(crate) now: i64,
+    pub(crate) logs: LogState,
+    /// 只有带 hidden = 0 的卡的牌组（同 [Session::tallies]）。
+    pub(crate) raw: HashMap<String, DeckRaw>,
 }
 
 /// 一个牌组自己（不含子牌组）的计数原料。
@@ -996,12 +1133,10 @@ impl Session {
         if !row.hidden {
             dq.total += sign;
         }
-        if !row.live(today) {
-            return false;
-        }
-        match row.queue {
-            Queue::Learning => {
-                let k = (row.due_at.unwrap_or(0), id);
+        match row.part(today) {
+            Part::None => false,
+            Part::Learning(due) => {
+                let k = (due, id);
                 if sign > 0 {
                     dq.learning.insert(k);
                 } else {
@@ -1009,12 +1144,41 @@ impl Session {
                 }
                 false
             }
-            Queue::Review => row.due_day.unwrap_or(0) <= today,
-            Queue::Other => {
+            Part::Due => true,
+            Part::New => {
                 dq.new_avail += sign;
                 false
             }
         }
+    }
+
+    /// 同一份卡行与日志按另一个日界重新计数（[DayAhead]）：桌面小组件要的「明天开始时」的到期数。会话自己不变。
+    /// [today] 不得早于会话的今天（[LogState::ahead]）。
+    pub(crate) fn ahead(&self, day: Day, today: i64, now: i64) -> Result<DayAhead, String> {
+        let limit = now + LEARN_AHEAD_MS;
+        let mut raw = vec![DeckRaw::default(); self.deck_names.len()];
+        for row in self.rows.iter().flatten() {
+            let d = &mut raw[row.deck as usize];
+            if !row.hidden {
+                d.total += 1;
+            }
+            match row.part(today) {
+                Part::Learning(due) if due <= limit => d.learn += 1,
+                Part::Due => d.due += 1,
+                Part::New => d.new_avail += 1,
+                Part::Learning(_) | Part::None => {}
+            }
+        }
+        Ok(DayAhead {
+            now,
+            logs: self.logs.ahead(self.day, self.today, day, today)?,
+            raw: raw
+                .into_iter()
+                .zip(&self.deck_names)
+                .filter(|(r, _)| r.total > 0)
+                .map(|(r, name)| (name.to_string(), r))
+                .collect(),
+        })
     }
 
     /// 按 id 重读写过的卡与日志（见文件头）。

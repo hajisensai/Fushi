@@ -37,8 +37,8 @@
 //!   整层重建、改身份 / 别名 / 绑定的写、`local_state {reload}` 整份作废。
 //!
 //! - 浏览会话：按缓存层代号 `cache_gen` 自己对上（`cmd/browse.rs`），写入经派生层收尾记账，这里不用做什么。
-//! - 统计原料缓存：键是 (集合, 统计指纹, 写入代数, 缓存层代号)；本进程每条写命令提交之后写入代数 +1，别的进程的写入
-//!   由缓存层代号兜住。`stats_release` 丢掉。
+//! - 统计原料：常驻一份，同样靠写连接上的触发器逐行记账（只记它读的四张缓存表），下次读之前就地换（[stats_snapshot]）；
+//!   Secondary 按刷新键印记整份重读。`stats_release` 丢掉。
 //! - 出卡：常驻会话（`cmd/study.rs`，会话本体 `store/queue.rs`）靠 Primary 写连接上的临时触发器逐行记账（卡缓存行、日志
 //!   索引、卡的修改、别名表的净变化），写锁放下时挪成已提交（`kernel.rs` `Writer` 的 `Drop`）；不经 `Session` 的写一样被
 //!   触发器看见，这里不用做什么。Secondary 按刷新键印记整份重建（[run] 的 `study` 臂）。
@@ -50,7 +50,6 @@
 //! （[direct_col]：页里带 profile 行就按它，否则按卡认集合）后调 `cmd/training.rs`，集合号与命令本体同一个读快照；
 //! 输出布局与协议 3 逐字节相同（`cmd/dispatch_tests.rs` 经 C ABI 对拍）。
 
-use rusqlite::OptionalExtension;
 use serde_json::{Value, json};
 
 use super::cache::{CACHE_RULES, CFG_KEY, InPlaceStep, RULES_KEY, RWKV_FILL_KEY, in_place_path};
@@ -121,6 +120,14 @@ fn col_of(t: &Truth<'_>, profile: &str) -> Result<i64, String> {
             )
         })?
         .col)
+}
+
+/// 没有写连接触发器可依的读者（Secondary）给常驻状态记的「库变没变」印记（`refresh.rs` Secondary 的键）；Primary = None。
+fn secondary_stamp(c: &G4Core, t: &Truth<'_>, profile: &str) -> Result<Option<String>, String> {
+    match c.mode() {
+        OpenMode::Primary => Ok(None),
+        OpenMode::Secondary => super::refresh::secondary_key(t, "", profile).map(Some),
+    }
 }
 
 /// 读命令：集合号与命令本体同一个读快照。
@@ -327,7 +334,7 @@ fn run(
         "profile_uids" => return c.read(cmd::profile_data::profile_uids),
         "profile_of_dir" => return c.read(|t| cmd::identity::profile_of_dir(t, req)),
         "location_rename" => return c.write_local(|t| cmd::sync::rename::run(t, req)),
-        // 只删本机状态行与写完成标记：不碰真相与派生层，不推进写入代数。
+        // 只删本机状态行与写完成标记：不碰真相与派生层。
         "orphan_sweep_done" => {
             return c.write_local(|t| cmd::profile_data::orphan_sweep_done(t, req));
         }
@@ -339,7 +346,7 @@ fn run(
             };
         }
         // 独立复习库并进共享复习库（`cmd/collection_merge.rs`）：`from` 的集合整个并进 `into`，两边按刷新键记的缓存
-        // 整份作废。预览与墓碑读是读快照；删墓碑只碰 `srs_meta`、不推进写入代数。
+        // 整份作废。预览与墓碑读是读快照；删墓碑只碰 `srs_meta`。
         "collection_merge_preview" => {
             return c.read(|t| cmd::collection_merge::collection_merge_preview(t, req));
         }
@@ -429,10 +436,7 @@ fn run(
         // 没有写连接的触发器，会话按刷新键印记判库变没变（`refresh.rs` Secondary 的键）。
         "study" => c.read(|t| {
             let col = col_of(t, profile)?;
-            let stamp = match c.mode() {
-                OpenMode::Primary => None,
-                OpenMode::Secondary => Some(super::refresh::secondary_key(t, "", profile)?),
-            };
+            let stamp = secondary_stamp(c, t, profile)?;
             cmd::study::study(t, &c.study, col, req, stamp.as_deref())
         })?,
         "local_state" => {
@@ -456,7 +460,7 @@ fn run(
             })?
         }
         // ------------------------------------------------------------ 媒体回收（本机状态 + 读缓存层，不推进修订号）
-        // 只写本机状态行，不推进写入代数（`G4Core::write_local`）：后台按游标分批回收，每批都推进会让统计原料缓存白白失效。
+        // 只写本机状态行，不碰真相与派生层（`G4Core::write_local`）：后台按游标分批回收。
         "media_gc_queue" => c.write_local(|t| cmd::media_gc::queue(t, profile, req))?,
         "media_gc_collect" => c.write_local(|t| cmd::media_gc::collect(t, profile, req))?,
         "media_live_refs" => {
@@ -942,60 +946,60 @@ pub(crate) fn cache_config_set(t: &Truth<'_>, col: i64, caches: &Value) -> Resul
     Ok(json!({"changed": true, "settled": settled_json(&st)}))
 }
 
-/// [cache_mark] 执行的语句（查询计划测试用同一份）。
+/// 缓存层代号（`cache_gen` 的 `(gen, floor)`，没有行 = (0, 0)；`refresh.rs` 与查询计划测试用同一份）。
 pub(crate) const CACHE_MARK_SQL: &str = "SELECT gen, floor FROM cache_gen WHERE col = ?1";
 
-/// 缓存层代号（`cache_gen` 的 `(gen, floor)`，没有行 = (0, 0)）。
-fn cache_mark(t: &Truth<'_>, col: i64) -> Result<(i64, i64), String> {
-    Ok(t.conn()
-        .prepare_cached(CACHE_MARK_SQL)
-        .map_err(sql)?
-        .query_row([col], |r| Ok((r.get(0)?, r.get(1)?)))
-        .optional()
-        .map_err(sql)?
-        .unwrap_or((0, 0)))
+/// 集合 [col] 此刻的统计原料：常驻着最近一份（`kernel.rs` `G4Core` 的 `stats`），写连接触发器记下的行换进来就是现在的
+/// （`cmd/stats.rs` [cmd::stats::refresh]）；没有、换了集合、攒满了、Secondary 上库变了（[stamp]）才整份读。调用方必须
+/// 正要开始这次读事务（第一条读还没跑）：先取走待重读的行、再由第一条读定下快照，与出卡会话同一个口径（`store/queue.rs`
+/// 文件头「事务边界」）。取走到换完一直拿着原料的锁：两条并发的统计命令不会各换一半；中途出错或 panic 就丢掉这份，下次
+/// 整份读。
+fn stats_snapshot(
+    c: &G4Core,
+    t: &Truth<'_>,
+    col: i64,
+    stamp: Option<String>,
+) -> Result<std::sync::Arc<crate::store::stats::Snapshot>, String> {
+    let mut slot = c.stats.lock().unwrap_or_else(|e| e.into_inner());
+    let dirty = c.study.take_stats(&col.to_string());
+    let kept = slot
+        .take()
+        .filter(|e| e.col == col && e.stamp == stamp && !dirty.overflow);
+    let snap = match kept {
+        Some(mut e) => {
+            if !dirty.is_empty() {
+                cmd::stats::refresh(t, col, std::sync::Arc::make_mut(&mut e.snap), &dirty)?;
+            }
+            e.snap
+        }
+        None => {
+            #[cfg(test)]
+            c.stats_loads
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            std::sync::Arc::new(cmd::stats::snapshot_of(t, col)?)
+        }
+    };
+    *slot = Some(StatsEntry {
+        col,
+        stamp,
+        snap: std::sync::Arc::clone(&snap),
+    });
+    Ok(snap)
 }
 
-/// `stats_report` / `stats_recall` / `stats_rows`：原料按 (集合, 统计指纹, 写入代数, 缓存层代号) 缓存在命令层（模块文件头），
-/// 换范围 / 牌组只重算聚合。原料、请求里 ID 的归一、代号都在同一个读快照里。
+/// `stats_report` / `stats_recall` / `stats_rows`：原料常驻在命令层（[stats_snapshot]），换范围 / 牌组只重算聚合。原料与
+/// 请求里 ID 的归一在同一个读快照里；集合号（与 Secondary 的印记）在快照之外先读，同 `study`。
 fn stats(c: &G4Core, profile: &str, op: &str, req: &Value) -> Result<Value, String> {
-    let key = req
-        .get("key")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
     let series = match series_for(&c.series, req)? {
         SeriesFor::Use(s) => s.filter(|s| op != "stats_recall" && !s.is_empty()),
         SeriesFor::Missing => return Ok(need_series()),
     };
-    // 写入代数在开快照之前取：读的途中有写入提交，下次一定重读。
-    let writes = c.writes.load(std::sync::atomic::Ordering::SeqCst);
     c.read(|t| {
+        let col = col_of(t, profile)?;
+        let stamp = secondary_stamp(c, t, profile)?;
         snapshot(t, |t| {
-            let col = col_of(t, profile)?;
+            let snap = stats_snapshot(c, t, col, stamp)?;
             let canon = cmd::stats::canon_req(&Index::new(t, col), req)?;
-            let mark = cache_mark(t, col)?;
-            let hit = c
-                .stats
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .as_ref()
-                .filter(|e| e.col == col && e.key == key && e.writes == writes && e.mark == mark)
-                .map(|e| std::sync::Arc::clone(&e.snap));
-            let snap = match hit {
-                Some(s) => s,
-                None => {
-                    let s = std::sync::Arc::new(cmd::stats::snapshot_of(t, col)?);
-                    *c.stats.lock().unwrap_or_else(|e| e.into_inner()) = Some(StatsEntry {
-                        col,
-                        key: key.clone(),
-                        writes,
-                        mark,
-                        snap: std::sync::Arc::clone(&s),
-                    });
-                    s
-                }
-            };
             let titles = match &series {
                 Some(s) => {
                     let mut memo = c.stats_media.lock().unwrap_or_else(|e| e.into_inner());
@@ -1219,14 +1223,27 @@ pub fn rwkv_log_tail(
     })
 }
 
-/// 测试用：统计原料缓存此刻有没有一份、是哪个写入代数读的。
+/// 测试用：统计原料缓存此刻有一份时，到现在为止整份读过几次。
 #[cfg(test)]
-pub(crate) fn stats_cached(c: &G4Core) -> Option<u64> {
+pub(crate) fn stats_cached(c: &G4Core) -> Option<usize> {
     c.stats
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
-        .map(|e| e.writes)
+        .map(|_| c.stats_loads.load(std::sync::atomic::Ordering::SeqCst))
+}
+
+/// 测试用：常驻原料此刻（换进待重读的行之后）与同一个读快照里整份重读的逐项相同。
+#[cfg(test)]
+pub(crate) fn assert_stats_fresh(c: &G4Core, col: i64, tag: &str) {
+    c.read(|t| {
+        snapshot(t, |t| {
+            let kept = stats_snapshot(c, t, col, None)?;
+            kept.assert_same(&cmd::stats::snapshot_of(t, col)?, tag);
+            Ok(())
+        })
+    })
+    .unwrap();
 }
 
 #[cfg(test)]

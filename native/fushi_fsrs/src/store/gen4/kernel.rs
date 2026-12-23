@@ -9,10 +9,8 @@
 //!   8 MB 的页还掉（`trim_idle_cache`，批量写入期间写连接留着）。`schema::open` 的保守值只留给迁移用的连接（设计 §6.5）。
 //! - **常驻会话**：浏览会话表 [Browse]（一个打开的库文件一份，在它自己的锁里；会话按缓存层代号自己失效，`cmd/browse.rs`
 //!   文件头）、出卡会话 [G4Core::study]（`store/queue.rs` 的 `StudyHub`，一个打开的库文件一份、按集合号分；Primary 的写连接
-//!   上装着给它记账的临时触发器，`cmd/study.rs` 文件头）、统计原料缓存（[StatsEntry]，按集合 + 统计指纹 + 写入代数 + 缓存层代号命中，未命中调
-//!   `cmd/stats.rs` `snapshot_of`）。
-//! - **写入代数** [G4Core::writes]：每条写命令提交之后 +1。统计原料缓存按它判「本进程的写连接上改没改过原料」；别的进程
-//!   （只有 Primary 写）的写入由缓存层代号 `cache_gen` 兜住。
+//!   上装着给它记账的临时触发器，`cmd/study.rs` 文件头）、统计原料（[StatsEntry]，随写入逐行换，`cmd/stats.rs`
+//!   文件头「原料缓存」）、牌组树（`deck_trees.rs`）。
 //! - **刷新计数**（[G4Core::refresh]，`refresh.rs`）：按 profile、按类别的进程内计数，Dart 的刷新键（牌组树、角标、统计、
 //!   RWKV 分数表）据此判「这类缓存还能不能用」；写命令提交之后由分发器推进。
 //! - **批量写入深度**（`bulk_cache`）：最外层调高写连接的 `wal_autocheckpoint`、结束时另开连接并回 WAL（协议 3
@@ -32,7 +30,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use rusqlite::types::Value as Sv;
@@ -239,12 +237,11 @@ impl Deref for Writer<'_> {
 
 // ---------------------------------------------------------------------- 统计原料缓存 / 批量写入
 
-/// 统计原料缓存的一份：哪个集合、统计指纹（请求的 `key`，Dart `statsFingerprint`）、读它时的写入代数与缓存层代号。
+/// 统计原料缓存的一份：哪个集合、Secondary 读它时的库印记（`refresh.rs` `secondary_key`；Primary = None，由写连接
+/// 触发器记下的待重读清单维护，`dispatch.rs` `stats`）。
 pub(super) struct StatsEntry {
     pub(super) col: i64,
-    pub(super) key: String,
-    pub(super) writes: u64,
-    pub(super) mark: (i64, i64),
+    pub(super) stamp: Option<String>,
     pub(super) snap: Arc<Snapshot>,
 }
 
@@ -270,12 +267,13 @@ pub struct G4Core {
     pub(super) study: Arc<crate::store::queue::StudyHub>,
     /// 统计原料缓存（最近一份）。
     pub(super) stats: Mutex<Option<StatsEntry>>,
+    /// 测试：统计原料整份读过几次。
+    #[cfg(test)]
+    pub(super) stats_loads: AtomicUsize,
     /// 宿主给的系列表（`store/series.rs`），浏览会话与统计共用；一个打开的库文件只有一个宿主。
     pub(super) series: Mutex<Option<Arc<SeriesIndex>>>,
     /// 统计按系列计时读过的出处身份（`cmd/stats.rs` `series_titles`），`stats_release` 丢掉。
     pub(super) stats_media: Mutex<super::cmd::stats::MediaMemo>,
-    /// 写入代数：每条写命令提交之后 +1（模块文件头）。
-    pub(super) writes: AtomicU64,
     bulk: Mutex<Bulk>,
     /// 进程内刷新计数（`refresh.rs`，S1c）：按 profile、按类别，写命令提交之后推进，`refresh_keys` 只读它。
     pub(super) refresh: Mutex<super::refresh::Refresh>,
@@ -369,8 +367,8 @@ impl G4Core {
                 // 用户的卡片无关，因它打不开库才是让用户出问题；下一次 Primary 打开或迁移再删。
                 let _ = super::migrate::remove_leftover_rehearsal(dir);
                 // 检查点之前建的旧闭包行（`derive.rs` `CLOSURE_STEP`：检查点上线前迁移的库）补上检查点，否则在第一次写命令
-                // 的收尾补建之前，每次排队都要把承袭设备的旧戳从头解一遍（真库 1.7 s）。只补闭包行、整份闭包不变：不推进
-                // 写入代数、不碰缓存层，装学习会话触发器之前做（它只记卡 / 日志 / 卡的寄存器，本来也看不见）。补不成（出错、
+                // 的收尾补建之前，每次排队都要把承袭设备的旧戳从头解一遍（真库 1.7 s）。只补闭包行、整份闭包不变，
+                // 不碰缓存层，装学习会话触发器之前做（它只记卡 / 日志 / 卡的寄存器，本来也看不见）。补不成（出错、
                 // 整份闭包与日志对不上）整笔回滚、不挡开库：下一次写命令的收尾照样补建；没补成的原因记进
                 // [CLOSURE_BACKFILL_ERROR_KEY]（与 `scrub` / `retained` 同一做法，记不下 = 库写不了，报回去），补成了删掉。
                 match backfill_closure_steps(&opened.conn, &cfg_memo) {
@@ -416,7 +414,8 @@ impl G4Core {
             stats: Mutex::new(None),
             series: Mutex::new(None),
             stats_media: Mutex::default(),
-            writes: AtomicU64::new(0),
+            #[cfg(test)]
+            stats_loads: AtomicUsize::new(0),
             bulk: Mutex::new(Bulk::default()),
             refresh: Mutex::new(super::refresh::Refresh::new()),
             scrub_pending: AtomicBool::new(scrub_due),
@@ -467,7 +466,11 @@ impl G4Core {
 
     /// [conn] 上一条命令的 [Truth]：带上本库的缓存配置记忆（[G4Core] `cfg_memo`）。命令层开 [Truth] 一律经它。
     pub(super) fn truth<'c>(&self, conn: &'c Connection) -> Truth<'c> {
-        Truth::with_cfg_memo(conn, self.cfg_memo.clone()).with_cancel(self.cancel.clone())
+        let t = Truth::with_cfg_memo(conn, self.cfg_memo.clone()).with_cancel(self.cancel.clone());
+        match self.mode {
+            OpenMode::Primary => t.with_decks(self.study.decks.clone()),
+            OpenMode::Secondary => t,
+        }
     }
 
     /// 借一条读连接。
@@ -485,27 +488,31 @@ impl G4Core {
         f(&t)
     }
 
-    /// 一条写命令：写锁里、一个一开始就拿写锁的事务（`Truth::tx_immediate`）里跑 [f]，提交之后写入代数 +1。[f] 报错
-    /// 整笔回滚。
+    /// 一条写命令：写锁里、一个一开始就拿写锁的事务（`Truth::tx_immediate`）里跑 [f]，报错整笔回滚。
     pub(super) fn write<T>(
         &self,
         f: impl FnOnce(&Truth<'_>) -> Result<T, String>,
     ) -> Result<T, String> {
-        let out = self.write_tx(f);
-        if out.is_ok() {
-            self.writes.fetch_add(1, Ordering::SeqCst);
-        }
-        out
+        self.write_tx(f)
     }
 
-    /// 只改本机状态行的写命令（媒体回收的待回收集合）：与 [G4Core::write] 同一把写锁、同一种事务，但**不推进写入代数**。
-    /// 写入代数是统计原料缓存判「原料改没改」的键（模块文件头），本机状态行不是原料，推进它只会让下一次统计白白重算一遍
-    /// （后台回收按游标分批循环，每批都会推进）。[f] 不得动真相与派生层：动了，统计会命中旧原料。
+    /// 只改本机状态行的写命令（媒体回收的待回收集合、同步位置的记账……）：与 [G4Core::write] 同一把写锁、同一种事务，
+    /// 只多一条约定：[f] 不动缓存层，常驻的读侧状态（统计原料、出卡会话）不因它重读。测试构建里当场核对。
     pub(super) fn write_local<T>(
         &self,
         f: impl FnOnce(&Truth<'_>) -> Result<T, String>,
     ) -> Result<T, String> {
-        self.write_tx(f)
+        self.write_tx(|t| {
+            #[cfg(test)]
+            let before = self.study.stats_touched();
+            let v = f(t)?;
+            #[cfg(test)]
+            assert!(
+                before || !self.study.stats_touched(),
+                "write_local touched the cache layer"
+            );
+            Ok(v)
+        })
     }
 
     /// [G4Core::write] / [G4Core::write_local] 共用：写锁里、一开始就拿写锁的事务里跑 [f]，报错整笔回滚。
@@ -600,7 +607,6 @@ impl G4Core {
                 "srs: raw exec must not leave a transaction open on the write connection: {sql_text}"
             ));
         }
-        self.writes.fetch_add(1, Ordering::SeqCst);
         // 审计版：这条语句与它写下的东西（不是 SELECT 时扫 ID 列）有没有拿 UUID 文本当 ID（`id_audit.rs`）。
         #[cfg(feature = "id_audit")]
         super::id_audit::take((!select).then_some(&*w))?;
@@ -626,7 +632,6 @@ impl G4Core {
             }
             Ok(())
         })?;
-        self.writes.fetch_add(1, Ordering::SeqCst);
         #[cfg(feature = "id_audit")]
         super::id_audit::take(Some(&*w))?;
         Ok(())

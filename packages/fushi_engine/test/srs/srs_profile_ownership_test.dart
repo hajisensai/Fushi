@@ -396,7 +396,6 @@ void main() {
         await a.noteFieldKeyValues(<String>[b.note], SrsFieldKeys.noteDeck),
         isEmpty,
       );
-      expect(await a.noteFieldKeyPrefixValues(<String>[b.note], 'f/'), isEmpty);
     });
 
     test('笔记类型', () async {

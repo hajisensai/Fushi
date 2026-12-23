@@ -55,6 +55,7 @@ use crate::sync2::codec::Writer;
 use crate::sync2::id::Key;
 use crate::sync2::op::EntKind;
 use crate::sync2::vv::OpId;
+use std::sync::Arc;
 
 pub mod backup;
 pub mod browse;
@@ -115,6 +116,8 @@ mod purge_scrub_tests;
 #[cfg(test)]
 mod refresh_tests;
 #[cfg(test)]
+mod resident_tests;
+#[cfg(test)]
 mod study_bench_tests;
 #[cfg(test)]
 mod study_realdb_bench_tests;
@@ -164,6 +167,7 @@ pub fn snapshot<'c, T>(
         return f(t);
     }
     t.reset();
+    t.mark_decks();
     conn.execute_batch("BEGIN").map_err(sql)?;
     match f(t) {
         Ok(v) => match conn.execute_batch("COMMIT") {
@@ -240,8 +244,27 @@ pub(super) fn default_deck(t: &Truth<'_>, ix: &Index<'_, '_>, col: i64) -> Resul
 }
 
 /// 此刻的牌组树（未删除的牌组，ID 是规范 ID）：每个规范牌组的定义 + 按类判定活着的写入拼视图，再走协议 3 同一份
-/// 拼树规则（`DeckTree::of_views`）。写命令（[writes]）与出卡读命令（[study]）共用。
-pub(super) fn deck_tree(ix: &mut Index<'_, '_>, default: String) -> Result<DeckTree, String> {
+/// 拼树规则（`DeckTree::of_views`）。写命令（[writes]）与出卡读命令（[study]）共用。库句柄常驻着一份（`deck_trees.rs`）：
+/// 这个事务里的牌组与它是同一代就直接用，否则现拼。
+pub(super) fn deck_tree(ix: &mut Index<'_, '_>, default: String) -> Result<Arc<DeckTree>, String> {
+    let t = ix.t;
+    let at = t.decks_at()?;
+    if let Some(tree) = at.and_then(|(decks, gen)| decks.get(ix.col, gen, &default)) {
+        return Ok(tree);
+    }
+    let tree = Arc::new(build_deck_tree(ix, default)?);
+    if let Some((decks, gen)) = at {
+        #[cfg(test)]
+        decks
+            .builds
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        decks.put(ix.col, gen, &tree);
+    }
+    Ok(tree)
+}
+
+/// 现拼一棵牌组树（[deck_tree]）。
+pub(super) fn build_deck_tree(ix: &mut Index<'_, '_>, default: String) -> Result<DeckTree, String> {
     let ids: Vec<Ref> = {
         let mut stmt =
             ix.t.conn()
