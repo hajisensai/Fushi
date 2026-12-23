@@ -1945,7 +1945,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     Set<String>? existed,
     Set<String>? foreignNotes,
     Map<String, String> cardNotes = const <String, String>{},
-    Future<List<Uint8List>>? encoded,
+    List<Uint8List>? encoded,
     Map<String, Object?>? study,
     void Function(Map<String, Object?> study)? onStudy,
     void Function(List<String?> entities)? onEntities,
@@ -1983,14 +1983,15 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     final int recvNow = now().$1;
     final (int tickNow, SrsTimeSource source) = now();
     final List<Uint8List> input =
-        await (encoded ??
-            _encodeInput(
-              drafts,
-              receive: receive,
-              initials: existed != null,
-              source: source,
-              cardNotes: cardNotes,
-            ));
+        encoded ??
+        await _encodeInput(
+          drafts,
+          receive: receive,
+          initials: existed != null,
+          source: source,
+          cardNotes: cardNotes,
+          blockSize: existed != null ? _importBlock : null,
+        );
     late _Applied applied;
     await _commandOrReload(() async {
       // 同步 v2：操作落进 ops 就是「已备份、待发布」，没有单独的发件箱（发件按段，见 store/sync2/transport.rs）。
@@ -3253,8 +3254,8 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   /// 实体归属闸：笔记被拒时它的日志、它的卡片修改（新卡位置、牌组、暂停）一并不落，不留下指向不存在的卡、却照样进统计
   /// 的悬空复习，也不留下没有缓存行的悬空卡片修改（BUG-5005 复核；内核 `writes_owner.rs` 文件头「卡片修改带笔记」）。
   ///
-  /// [after]：前一批。编码马上开始，等它落完才去排写队列——别处这期间排上的写入插在两批之间，不用连等两批；它失败这一批
-  /// 就不落（同一个错误抛出）。
+  /// [after]：前一批。编码马上开始，等编完、前一批也落完才去排写队列——别处这期间排上的写入插在两批之间，不用连等两批；
+  /// 前一批或这一批的编码失败，这一批就不落，错误原样抛出。
   Future<SrsImportDraftsResult> importDrafts(
     List<SrsEventDraft> drafts, {
     Map<String, String> cardNotes = const <String, String>{},
@@ -3263,15 +3264,21 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     if (drafts.isEmpty) {
       return const SrsImportDraftsResult(<String>{}, <String>{});
     }
-    final Future<List<Uint8List>> encoded = _encodeInput(
-      drafts,
-      receive: true,
-      initials: true,
-      source: now().$2,
-      cardNotes: cardNotes,
-      blockSize: _importBlock,
-    )..ignore();
-    if (after != null) await after;
+    // 没有前一批：直接排写队列，编码由 [_emit] 在轮到时做。
+    List<Uint8List>? encoded;
+    if (after != null) {
+      final Future<List<Uint8List>> encoding = _encodeInput(
+        drafts,
+        receive: true,
+        initials: true,
+        source: now().$2,
+        cardNotes: cardNotes,
+        blockSize: _importBlock,
+      );
+      // 两件一起等：哪件失败都从这里抛（都失败抛先到的），不会剩一个没人接的。
+      await Future.wait<void>(<Future<void>>[after, encoding]);
+      encoded = await encoding;
+    }
     return runExclusive(() async {
       final Set<String> existed = <String>{};
       final Set<String> foreign = <String>{};
