@@ -8329,6 +8329,58 @@ function createFavoriteButton(expression, reading, entryIndex) {
 // (one span deeper) so ruby lookup selection (BUG-110/123/125/129) keeps
 // working. Idempotent like postProcessRuby itself (BUG-1098): text already
 // inside a .kanji-inline is rejected by the walker filter.
+// Contiguous Devanagari runs (excluding danda punctuation U+0964/U+0965) stay
+// inside a single `.expr-char` span so CoreText / HarfBuzz / DirectWrite shape
+// virama conjuncts and matras natively and keep the shirorekha bar unbroken;
+// splitting code points into individual spans turns matras/halants into dotted
+// circles (◌).
+const _EXPR_DEVA_RUN_RE =
+    /[\u0900-\u0963\u0966-\u097F\uA8E0-\uA8FF\u1CD0-\u1CFF][\u0900-\u0963\u0966-\u097F\uA8E0-\uA8FF\u1CD0-\u1CFF\u200C\u200D]*/g;
+const _EXPR_COMBINING_RE = /[\u0300-\u036F\u200C\u200D\uFE00-\uFE0F]/;
+let _exprGraphemeSegmenter;
+
+function _pushNonDevaExpressionUnits(chunk, out) {
+    if (!chunk) return;
+    if (_exprGraphemeSegmenter === undefined) {
+        _exprGraphemeSegmenter =
+            typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
+                ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+                : null;
+    }
+    if (_exprGraphemeSegmenter) {
+        for (const seg of _exprGraphemeSegmenter.segment(chunk)) {
+            out.push(seg.segment);
+        }
+        return;
+    }
+    for (const ch of chunk) {
+        if (out.length > 0 && _EXPR_COMBINING_RE.test(ch)) {
+            out[out.length - 1] += ch;
+        } else {
+            out.push(ch);
+        }
+    }
+}
+
+function _segmentExpressionUnits(text) {
+    const out = [];
+    if (!text) return out;
+    _EXPR_DEVA_RUN_RE.lastIndex = 0;
+    let last = 0;
+    let match;
+    while ((match = _EXPR_DEVA_RUN_RE.exec(text)) !== null) {
+        if (match.index > last) {
+            _pushNonDevaExpressionUnits(text.slice(last, match.index), out);
+        }
+        out.push(match[0]);
+        last = match.index + match[0].length;
+    }
+    if (last < text.length) {
+        _pushNonDevaExpressionUnits(text.slice(last), out);
+    }
+    return out;
+}
+
 function wrapExpressionInlineKanji(container) {
     const roots = container.classList?.contains('expression')
         ? [container]
@@ -8353,7 +8405,7 @@ function wrapExpressionInlineKanji(container) {
         let offset = 0;
         for (const node of textNodes) {
             const frag = document.createDocumentFragment();
-            for (const ch of node.textContent) {
+            for (const ch of _segmentExpressionUnits(node.textContent)) {
                 const span = document.createElement('span');
                 span.className = KANJI_PATTERN.test(ch)
                     ? 'expr-char kanji-inline'
