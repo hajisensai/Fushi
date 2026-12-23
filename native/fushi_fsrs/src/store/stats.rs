@@ -328,7 +328,7 @@ impl Snapshot {
     }
 
     /// 把 [change] 点名的卡与统计行按库里现在的样子换进来，结果与 [Snapshot::load_with] 整份重读逐项相同（性质测试
-    /// `gen4/cmd/stats_resident_tests.rs`）。[q] 的查询列与 [Snapshot::load_with] 的两条一一对应；[order] = 卡行的顺序
+    /// `gen4/cmd/resident_tests.rs`）。[q] 的查询列与 [Snapshot::load_with] 的两条一一对应；[order] = 卡行的顺序
     /// （整份读 `ORDER BY` 的同一个：卡片上的浮点和按行序累加，差一个位置末位就不同）。
     ///
     /// 代价随改动的行数：一次作答只换一张卡、插一条统计行。增删了卡才把统计行里的卡下标重排一遍（一趟整数加减）。
