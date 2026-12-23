@@ -35,6 +35,7 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_manual_edit.dar
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/pump_real_until.dart';
 import '../helpers/test_platform_services.dart';
 
 Future<void> _pump(WidgetTester tester, Widget body, {AppModel? app}) async {
@@ -233,14 +234,12 @@ void main() {
         ),
       ),
     );
-    await tester.runAsync(() async {
-      await tester.tap(find.text('打开'));
-      for (int i = 0; i < 40; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 25));
-        await tester.pump();
-        if (find.byType(SettingsFieldGroup).evaluate().isNotEmpty) break;
-      }
-    });
+    await tester.tap(find.text('打开'));
+    await pumpRealUntil(
+      tester,
+      () => find.byType(SettingsFieldGroup).evaluate().isNotEmpty,
+      what: '设置作品口令的对话框打开',
+    );
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     final Finder fields = _fieldsIn(find.byType(SettingsFieldGroup));

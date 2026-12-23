@@ -433,15 +433,20 @@ class FushiZoomPageRoute<T> extends MaterialPageRoute<T> {
       _captured && fushiMotionEnabled(context);
 
   @override
-  Duration get transitionDuration => fushiRouteMotionDuration(
+  Duration get transitionDuration => _enterDuration;
+
+  @override
+  Duration get reverseTransitionDuration => _exitDuration;
+
+  /// 控制器与两个公开 getter 共用的时长（已按墨水屏 / 减弱动态效果归零）。
+  Duration get _enterDuration => fushiRouteMotionDuration(
     this,
     _captured
         ? FushiMotionScheme.of(navigator!.context).spatialSlow.duration
         : super.transitionDuration,
   );
 
-  @override
-  Duration get reverseTransitionDuration => fushiRouteMotionDuration(
+  Duration get _exitDuration => fushiRouteMotionDuration(
     this,
     _captured
         ? FushiMotionScheme.of(navigator!.context).spatialDefault.duration
@@ -463,8 +468,8 @@ class FushiZoomPageRoute<T> extends MaterialPageRoute<T> {
 
   @override
   AnimationController createAnimationController() => AnimationController(
-    duration: transitionDuration,
-    reverseDuration: reverseTransitionDuration,
+    duration: _enterDuration,
+    reverseDuration: _exitDuration,
     debugLabel: debugLabel,
     vsync: _vsync = _TickerCapture(navigator!),
   );

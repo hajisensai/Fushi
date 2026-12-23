@@ -109,7 +109,7 @@ void main() {
   /// 编辑 tab 的字段定位：按 key 而不是按标签文案（文案随 17 语言翻译漂移）。
   Finder editField(String fieldKey) => find.descendant(
     of: find.byKey(ValueKey<String>('galgame-edit-$fieldKey')),
-    matching: find.byType(TextField),
+    matching: find.byType(EditableText),
   );
 
   /// 重设计外壳下页签内容接在 hero 下面、与 hero 同一条滚动（海报面板版式，

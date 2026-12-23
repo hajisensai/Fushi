@@ -22,9 +22,15 @@ import 'package:material_ui/material_ui.dart';
 final SpringDescription kFushiElasticPressSpring =
     SpringDescription.withDampingRatio(mass: 1, stiffness: 311, ratio: 0.593);
 
+/// [_trackSpring] 的感知时长（prism_ui 原值）。
+const Duration _kTrackSpringDuration = Duration(milliseconds: 120);
+
+/// 悬停底色淡入淡出弹簧的感知时长。
+const Duration _kHoverFadeSpringDuration = Duration(milliseconds: 380);
+
 /// 跟手拉伸（prism_ui `_trackSpring`）。
 final SpringDescription _trackSpring = SpringDescription.withDurationAndBounce(
-  duration: const Duration(milliseconds: 120),
+  duration: _kTrackSpringDuration,
 );
 
 void _springTo(
@@ -337,7 +343,7 @@ class FushiHoverMarkGroupState extends State<FushiHoverMarkGroup>
   );
   static final SpringDescription _fade =
       SpringDescription.withDurationAndBounce(
-        duration: const Duration(milliseconds: 380),
+        duration: _kHoverFadeSpringDuration,
       );
 
   final GlobalKey _area = GlobalKey();
