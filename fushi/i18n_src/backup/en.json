@@ -78,7 +78,7 @@
   "backup_overwrite_snapshot_notice_title": "Previous library kept as a snapshot",
   "backup_restore_recovery_pending": "The previous import still has to be finished when the app starts. Restart Fushi, then import again. Nothing was changed.",
   "backup_schema_newer": "This backup requires a newer version of the app (schema $version). Please update first.",
-  "backup_srs_merge_confirm": "This backup's review data comes from another review library, or brings old profile IDs or devices this library does not know yet. Merging joins them into this library, and every device syncs the merged library from then on. Only continue if the backup is yours.",
+  "backup_srs_merge_confirm": "This backup's review data comes from another review library, or brings old profiles or devices this library does not know yet. Merging joins them into this library, and every device syncs the merged library from then on. Only continue if the backup is yours.",
   "backup_srs_merge_confirm_ok": "Merge review data too",
   "backup_srs_merge_confirm_skip": "Merge everything else only",
   "backup_srs_merge_confirm_title": "Merge review data?",

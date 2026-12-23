@@ -1598,7 +1598,7 @@
   "video_subtitle_list_edit_restored": "Original subtitle restored",
   "video_subtitle_list_edit_saved": "Subtitle edited",
   "video_subtitle_list_empty": "No subtitles loaded",
-  "video_subtitle_list_end_before_start": "The playhead is not after this line's start",
+  "video_subtitle_list_end_before_start": "Can't set the end here: the playhead must be after this line's start",
   "video_subtitle_list_end_restore": "Restore end time",
   "video_subtitle_list_end_restored": "End time restored",
   "video_subtitle_list_end_saved": "Subtitle end time updated",

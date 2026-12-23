@@ -80,7 +80,7 @@
   "onboarding_features_setup_title": "次に設定するもの",
   "onboarding_features_title": "何に使いますか？",
   "onboarding_finish_body": "このガイドは設定 → システムからいつでも開き直せます。",
-  "onboarding_finish_feedback_desc": "ホームのツールバーの「フィードバック」、または「設定 → システム → 情報 → フィードバック」から、問題の報告や機能の提案ができます。スクリーンショット・画面録画・ログを添付でき、開発者が返信すると通知が届きます。",
+  "onboarding_finish_feedback_desc": "ホームのツールバーの「フィードバック」、または「設定 › システム › 情報 › フィードバック」から、問題の報告や機能の提案ができます。スクリーンショット・画面録画・ログを添付でき、開発者が返信すると通知が届きます。",
   "onboarding_finish_feedback_title": "問題や要望があれば教えてください",
   "onboarding_finish_import_desc": "「復習」ページの上部バーで「インポート」をタップし、Anki から書き出した .apkg または .colpkg ファイルを選んでください。",
   "onboarding_finish_import_title": "Anki のデッキを取り込む",

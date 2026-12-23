@@ -188,11 +188,13 @@ void main() {
   // #5110 与 #5133（互联角色并存）合流后窄屏再超 10 px，4300 → 4400。
   // 「上传有声书文件」的说明改成双向同步后变长、多折几行，宽屏超 56 px、窄屏超 88 px：
   // 2500 → 2600、4400 → 4500。
+  // #5375 / #5417 补齐互联启用说明里的实际设置路径，宽 / 窄屏各再增一行：宽屏仍装得下，
+  // 窄屏超 4 px，4500 → 4600。
   for (final ({String name, double width, double height, double syncHeight})
       size
       in <({String name, double width, double height, double syncHeight})>[
         (name: 'wide', width: 900, height: 2600, syncHeight: 4700),
-        (name: 'narrow', width: 400, height: 4500, syncHeight: 7800),
+        (name: 'narrow', width: 400, height: 4600, syncHeight: 7800),
       ]) {
     testWidgets('sync & backup page · ${size.name}', (
       WidgetTester tester,
