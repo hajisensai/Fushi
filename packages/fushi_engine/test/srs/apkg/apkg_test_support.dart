@@ -426,16 +426,6 @@ Future<Uint8List?> pythonZstd(List<int> data) async {
   }
 }
 
-/// 本仓 prebuilt 的 fushi_fsrs 原生库路径（相对 packages/fushi_engine）。
-String fushiFsrsPrebuiltPath() {
-  final String? env = Platform.environment[kFushiFsrsLibEnv];
-  if (env != null && env.isNotEmpty) return env;
-  final String sep = Platform.pathSeparator;
-  final String root = '..$sep..${sep}native${sep}fushi_fsrs${sep}prebuilt';
-  final String rel = Platform.isWindows
-      ? '$root${sep}windows-x64${sep}fushi_fsrs.dll'
-      : Platform.isMacOS
-      ? '$root${sep}macos${sep}libfushi_fsrs.dylib'
-      : '$root${sep}linux-x64${sep}libfushi_fsrs.so';
-  return File(rel).absolute.path;
-}
+/// 本测试进程加载的 fushi_fsrs 原生库路径，交给后台 isolate 取回同一份（[FushiFsrs.load]）。由加载器定位，不按当前目录拼：从
+/// `fushi/` 起跑本包的测试时当前目录不是 packages/fushi_engine。
+String fushiFsrsPrebuiltPath() => FushiFsrs.instance.libraryPath!;

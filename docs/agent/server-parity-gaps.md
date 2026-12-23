@@ -375,7 +375,7 @@ off while browse is being reworked.
   admin drops there) are not counted — only registered `hostData` areas are.
 
 - **SRS follow-ups**:
-  - Review content (decks, note search, one note, stats, the Conflict Center, duplicate
+  - Review content (decks, card order settings of a deck, note search, one note, stats, the Conflict Center, duplicate
     merge, batch note edits) is reachable on the server through the same engine routes the
     app's `fushi_cli srs …` uses (`packages/fushi_engine/lib/srs/srs_ctl_routes.dart` /
     `srs_ctl_ops.dart`): admin endpoints under `/api/admin/srs/…` (`admin_srs_ctl.dart`),

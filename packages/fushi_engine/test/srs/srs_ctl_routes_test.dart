@@ -736,10 +736,19 @@ void main() {
         <String>[for (final FushiOp op in catalog.ops) op.id],
         <String>[
           'server.srs.conflict.pending.resolve',
+          'server.srs.deck.order',
+          'server.srs.deck.order.update',
           'server.srs.model.templates',
           'server.srs.model.styling',
           'server.srs.model.templates.update',
           'server.srs.model.styling.update',
+          'server.srs.rebuild.status',
+          'server.srs.rebuild.start',
+          'server.srs.rebuild.follow',
+          'server.srs.rebuild.cancel',
+          'server.srs.rebuild.revert',
+          'server.srs.rebuild.clear',
+          'server.srs.rebuild.discard',
           'server.srs.retained.status',
           'server.srs.retained.delete',
           'server.srs.decks.list',
@@ -774,6 +783,12 @@ void main() {
             expect(<String>{
               'server.srs.conflict.held.keep',
               'server.srs.retained.delete',
+              'server.srs.rebuild.start',
+              'server.srs.rebuild.follow',
+              'server.srs.rebuild.cancel',
+              'server.srs.rebuild.revert',
+              'server.srs.rebuild.clear',
+              'server.srs.rebuild.discard',
             }, contains(op.id));
             expect(op.spec.gateParams.map((OpParam p) => p.name), <String>[
               'confirm',

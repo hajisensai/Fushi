@@ -123,7 +123,12 @@ void main() {
     await deletedNote('wp10-trash.png');
     late SrsPurgeReport report;
     costs['purgeNotesNow'] = await _cost(s, () async {
-      report = await srsPurgeNotesNow(s, <String>[goneA], mediaRoot: media);
+      report = await srsPurgeNotesNow(
+        s,
+        <String>[goneA],
+        mediaRoot: media,
+        kept: SrsPurgeKept.leave,
+      );
     });
     expect(report.notes, 1);
     expect(report.mediaFiles, 1);

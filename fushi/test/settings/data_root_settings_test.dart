@@ -265,8 +265,9 @@ void main() {
         final String src = readSource(
           'lib/src/storage/data_root_migrator.dart',
         ).readAsStringSync();
-        // 回滚只删自建子树，绝不删用户选定的整个 newRoot。
-        expect(src.contains('_cleanupCreatedSubtrees('), isTrue);
+        // 回滚按账本逐项撤销，绝不删用户选定的整个 newRoot（逐步故障矩阵见
+        // test/storage/data_root_migrator_rollback_fault_test.dart）。
+        expect(src.contains('_rollbackAndThrow('), isTrue);
         expect(
           src.contains('_deleteIfPresent(newRoot)'),
           isFalse,

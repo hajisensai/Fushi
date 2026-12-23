@@ -345,11 +345,12 @@ pub fn run_lib(t: &Truth<'_>, req: &Value, files: &mut Files) -> Result<Value, S
 
 // ------------------------------------------------------------------ 不针对单个集合
 
-/// 全部集合的规范笔记数（协议 3 数全部 profile 的笔记身份记录；这里一个别名类算一条）。
+/// 全部 profile 的集合的规范笔记数（协议 3 数全部 profile 的笔记身份记录；这里一个别名类算一条）。复习库重建的暂存 / 保留集合
+/// 是同一份笔记的另一份副本，不算。
 fn user_note_count(t: &Truth<'_>) -> Result<i64, String> {
     let cols: Vec<i64> = t
         .conn()
-        .prepare("SELECT col FROM collections ORDER BY col")
+        .prepare("SELECT col FROM collections WHERE substr(profile_uid, 1, 8) != 'rebuild-' ORDER BY col")
         .map_err(sql)?
         .query_map([], |r| r.get(0))
         .map_err(sql)?
@@ -377,7 +378,7 @@ fn user_note_count(t: &Truth<'_>) -> Result<i64, String> {
 fn entity_owners(t: &Truth<'_>) -> Result<Vec<u8>, String> {
     let mut q = Sel::of(0);
     q.push(
-        "SELECT profile_uid FROM collections c WHERE ?1 = ?1 \
+        "SELECT profile_uid FROM collections c WHERE ?1 = ?1 AND substr(profile_uid, 1, 8) != 'rebuild-' \
          AND EXISTS (SELECT 1 FROM ent_ix e WHERE e.col = c.col) ORDER BY profile_uid",
     );
     q.table(t, &[("uid", KIND_STR)])
@@ -1620,10 +1621,7 @@ impl<'t, 'c> Reads<'t, 'c> {
                 if reps.get(&c).is_some_and(|(o, _)| *o <= op) {
                     continue;
                 }
-                let st = match self.t.entry_by_key(k)?.as_ref().and_then(body_of) {
-                    Some(Body4::Log(l)) => l.server_time,
-                    _ => None,
-                };
+                let st = self.ix.log_at(k)?.server_time;
                 reps.insert(c, (op, st));
             }
         }

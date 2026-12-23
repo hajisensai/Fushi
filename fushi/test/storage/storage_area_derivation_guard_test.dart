@@ -1293,6 +1293,10 @@ const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
         'extractEmbeddedSubtitleTrackFiles（拼名 sub_…）': 1,
         '_extractAllEmbeddedSubtitles（拼名 sub_…）': 1,
       },
+  // 形参是 _scratch 在会话临时目录下按任务建的目录，用完整个删掉。
+  '../packages/fushi_engine/lib/srs/srs_library_rebuild.dart': <String, int>{
+    'SrsLibraryRebuild._file（拼名）': 1,
+  },
   '../packages/fushi_engine/lib/srs/sync2/srs_location_store.dart':
       <String, int>{'SrsAssetLocationStore._tmp（拼名 fushi_srs2_…）': 1},
   'lib/src/anki/ankimobile_repository.dart': <String, int>{

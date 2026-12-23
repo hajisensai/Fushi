@@ -3203,6 +3203,56 @@ void main() {
       await _unmount(tester);
     });
 
+    testWidgets('牌组设置页：新卡顺序改成「词频 + 等待」写进牌组，说明写清比例，重开读回', (
+      WidgetTester tester,
+    ) async {
+      final SrsDbStore store = await _openStore(tester);
+      final Finder order = find.byKey(
+        const ValueKey<String>('srs-settings-new-order'),
+      );
+      AdaptiveSettingsSegmentedRow<SrsNewCardOrder> row() =>
+          tester.widget<AdaptiveSettingsSegmentedRow<SrsNewCardOrder>>(order);
+      Future<void> openPage() async {
+        await _pumpPage(
+          tester,
+          store: store,
+          apple: false,
+          page: SrsDeckSettingsPage(deckId: store.defaultDeckId),
+        );
+        await tester.scrollUntilVisible(
+          order,
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+      }
+
+      await openPage();
+      expect(row().selected, SrsNewCardOrder.frequency, reason: '默认不变');
+      expect(<SrsNewCardOrder>[
+        for (final ButtonSegment<SrsNewCardOrder> s in row().segments) s.value,
+      ], unorderedEquals(SrsNewCardOrder.values));
+      // 选项控件随宽度变（分段 / 菜单），直接走行的回调，钉的是保存时写进寄存器的值。
+      row().onChanged(SrsNewCardOrder.frequencyWaiting);
+      await tester.pump();
+      expect(row().subtitle, t.srs_settings_new_order_frequency_waiting_hint);
+      expect(row().subtitle, contains('4'));
+      await srsUntilWritten(
+        tester,
+        () => tester.tap(
+          find.byKey(const ValueKey<String>('srs_settings_save')).first,
+        ),
+      );
+      final SrsDeckTree tree = (await tester.runAsync(store.deckTree))!;
+      expect(
+        tree[store.defaultDeckId]!.edits[SrsFieldKeys.deckNewOrder]!.value,
+        'frequencyWaiting',
+      );
+      await _unmount(tester);
+      await openPage();
+      expect(row().selected, SrsNewCardOrder.frequencyWaiting);
+      await _unmount(tester);
+    });
+
     testWidgets('牌组设置页：出卡顺序（新卡与复习 / 复习顺序）写进牌组，子牌组随继承；RWKV 下复习顺序只读', (
       WidgetTester tester,
     ) async {

@@ -478,7 +478,11 @@ const int kSchedProtocol = 1;
 ///
 /// 55: dedicatedMemory per remote worker, consistent OS reserve when
 /// placing jobs and admitting them on the worker. No wire field changes.
-const int kSchedGeneration = 55;
+///
+/// 56: a local step's pipes no longer depend on the thread that issued the
+/// read (step_processes_windows.dart, BUG-6374): an older daemon loses the
+/// output of a batch that was silent for minutes. Wire unchanged.
+const int kSchedGeneration = 56;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

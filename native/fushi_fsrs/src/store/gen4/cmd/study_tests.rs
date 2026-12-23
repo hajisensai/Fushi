@@ -69,6 +69,7 @@ pub(super) fn study_extras(d: &Device) {
             edit("deck", NEW1, "name", json!("New1")),
             edit("deck", NEW1, "parent", json!(deck)),
             edit("deck", NEW1, "paramsMode", json!("own")),
+            edit("deck", NEW1, "newOrder", json!("frequencyWaiting")),
             edit("deck", NEW1, "limits", json!({"new": 2, "review": 50})),
             note(N5, "NT", 50),
             edit("note", N5, "f/fa", json!("魚")),

@@ -12,6 +12,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/srs/srs_ctl_routes.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:fushi_engine/srs/srs_rebuild_service.dart';
 import 'package:fushi_engine/srs/srs_storage.dart'
     show SrsLegacyMainDatabasePending;
 import 'package:fushi_srs/fushi_srs.dart'
@@ -24,6 +25,7 @@ import 'package:fushi_srs/fushi_srs.dart'
 
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/op_context.dart';
+import 'package:fushi/src/srs/srs_app_runtime.dart' show srsAppRuntimeProvider;
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/srs/srs_retained_copy.dart' show srsLibraryDirOf;
 
@@ -31,7 +33,12 @@ export 'package:fushi_engine/srs/srs_ctl_routes.dart' show kSrsCtlRoot;
 
 /// 路由与撤销共用的依赖：store、模块门。测试注入假实现。写后不用通知界面——库自己发变更事件。
 class SrsCtlDeps {
-  const SrsCtlDeps({required this.store, required this.gates, this.libraryDir});
+  const SrsCtlDeps({
+    required this.store,
+    required this.gates,
+    this.libraryDir,
+    this.rebuild,
+  });
 
   /// 与页面同一个 store（`srsStoreProvider`）。null = 复习库没就绪。
   final Future<SrsDbStore?> Function() store;
@@ -45,10 +52,15 @@ class SrsCtlDeps {
   /// 复习库所在目录（旧版本保留副本的路由按它）；主库没开好 = null。
   final String? Function()? libraryDir;
 
+  /// 这份库的安全重建（复习运行时没装好 = null）。
+  final SrsRebuildService? Function(SrsDbStore store)? rebuild;
+
   factory SrsCtlDeps.of(OpContext context) => SrsCtlDeps(
     store: () => readSrsStore(context.ref),
     gates: context.gates,
     libraryDir: () => srsLibraryDirOf(context.appModel),
+    rebuild: (SrsDbStore store) =>
+        context.ref.read(srsAppRuntimeProvider)?.rebuild.serviceFor(store),
   );
 
   /// engine 路由 / 撤销要的宿主：app 只有当前 profile 这一份库，点名的 profile 参数不看。保留副本的路由不经 [open]
@@ -57,6 +69,7 @@ class SrsCtlDeps {
     open: (String? profile) async =>
         SrsCtlTarget(await requireSrsCtlStore(this)),
     libraryDir: libraryDir,
+    rebuild: (SrsCtlTarget target) => rebuild?.call(target.store),
   );
 }
 

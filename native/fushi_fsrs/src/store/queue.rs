@@ -38,6 +38,10 @@
 //! （[order_key]：到期日 / 难度 / 间隔 / 当天哈希），每个牌组另建一份按键有序的 `BTreeSet`。按需懒建
 //! （[Session::ensure_order]：第一次有人按这个顺序出卡时遍历到期候选建一次），之后随增量重读同步增删；会话
 //! 跨日整份重建，当天哈希里的「今天」随之换。
+//!
+//! 牌组设置「新卡顺序」选了「词频 + 等待」（store/study.rs [crate::store::study::NewOrder]）时，「等待时长」那一路
+//! 要按笔记创建时刻取最早的新卡：同样按需懒建一份有序集合（[Session::ensure_waiting]），随增量重读同步增删。库里
+//! 没有按创建时刻的部分索引（加它要动 schema 与规划统计），而卡行本来就都在会话里，不必落库。
 
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet};
@@ -797,7 +801,9 @@ enum Queue {
     /// learning / relearning。
     Learning,
     Review,
-    /// 其余（new 等）：计数里算「新卡可用」。
+    /// 新卡（`queue = 'new'`，出新卡的 SQL 也只认它）：计数里算「新卡可用」。
+    New,
+    /// 其余不认识的值：计数里也算「新卡可用」，但不会被当新卡取出。
     Other,
 }
 
@@ -816,6 +822,8 @@ struct Row {
     stab: Option<f64>,
     /// `scheduled_days`（复习顺序「间隔从短到长」的键）。
     ivl: i32,
+    /// `note_created_at`（新卡「等待时长」一路的键，[Session::first_waiting]）。
+    created: i64,
     /// `difficulty`（复习顺序「难度从高到低」的键）。
     difficulty: Option<f32>,
 }
@@ -829,13 +837,13 @@ impl Row {
 
 #[cfg(test)]
 pub(crate) const ROW_COLUMNS: &str = "SELECT srs_idt(id) AS id, srs_idt(deck_id) AS deck_id, hidden, suspended, scheduler = 'fushi', buried_until_day, queue, due_day, due_at, \
-     last_reviewed_at, stability, scheduled_days, difficulty FROM srs_cards_cache";
+     last_reviewed_at, stability, scheduled_days, note_created_at, difficulty FROM srs_cards_cache";
 
 /// 会话读卡行的列（[tb] 的表名与 ID 列写法）；协议 3 就是 [ROW_COLUMNS]。
 fn row_columns(tb: &dyn Tables) -> String {
     format!(
         "SELECT {} AS id, {} AS deck_id, hidden, suspended, scheduler = 'fushi', buried_until_day, queue, due_day, due_at, \
-         last_reviewed_at, stability, scheduled_days, difficulty FROM {}",
+         last_reviewed_at, stability, scheduled_days, note_created_at, difficulty FROM {}",
         tb.id_sel("id"),
         tb.id_sel("deck_id"),
         tb.cards_via(CardIx::Rows)
@@ -858,6 +866,8 @@ struct DeckQueue {
     new_avail: i64,
     /// 可出的学习 / 重学卡：(COALESCE(due_at, 0), 卡)。
     learning: BTreeSet<(i64, Arc<str>)>,
+    /// 可出的新卡：(笔记创建时刻, 卡)。只在 [Session::ensure_waiting] 建过之后有内容。
+    waiting: BTreeSet<(i64, Arc<str>)>,
     due: DueIndex,
     /// 到期复习候选按 R 以外的复习顺序排好的索引（只给 [Session] 里建过的顺序）：(键, 卡)。
     ordered: HashMap<ReviewOrder, BTreeSet<(OrdKey, u32)>>,
@@ -878,6 +888,8 @@ pub(crate) struct Session {
     logs: LogState,
     /// 已建过顺序索引（`DeckQueue::ordered`）的复习顺序。
     orders: Vec<ReviewOrder>,
+    /// 建过「等待时长」索引（`DeckQueue::waiting`）。
+    waiting: bool,
 }
 
 /// 一张到期复习候选：(卡, 上次作答, 稳定度)。
@@ -929,6 +941,7 @@ impl Session {
                 queue: match queue.as_str() {
                     "learning" | "relearning" => Queue::Learning,
                     "review" => Queue::Review,
+                    "new" => Queue::New,
                     _ => Queue::Other,
                 },
                 due_day: r.get(7).map_err(sql)?,
@@ -936,7 +949,8 @@ impl Session {
                 last: r.get(9).map_err(sql)?,
                 stab: r.get(10).map_err(sql)?,
                 ivl: r.get(11).map_err(sql)?,
-                difficulty: r.get::<_, Option<f64>>(12).map_err(sql)?.map(|d| d as f32),
+                created: r.get(12).map_err(sql)?,
+                difficulty: r.get::<_, Option<f64>>(13).map_err(sql)?.map(|d| d as f32),
             },
         ))
     }
@@ -962,6 +976,7 @@ impl Session {
             decks: Vec::new(),
             logs,
             orders: Vec::new(),
+            waiting: false,
         };
         // 协议 3 是 `+profile_uid`（[Tables::scope_by_id]）：整表顺扫比按 profile 前缀索引逐行回表快（一个 profile
         // 通常就是全表）；新代是主键 `(col, id)` 的前缀扫。
@@ -990,7 +1005,7 @@ impl Session {
 
     /// 加（[sign] = 1）/ 减（-1）一张卡对所在牌组的贡献；到期复习候选不在这里动，返回它是不是候选。
     fn place(&mut self, card: u32, row: &Row, sign: i64) -> bool {
-        let today = self.today;
+        let (today, waiting) = (self.today, self.waiting);
         let id = Arc::clone(&self.ids[card as usize]);
         let dq = &mut self.decks[row.deck as usize];
         if !row.hidden {
@@ -1010,8 +1025,16 @@ impl Session {
                 false
             }
             Queue::Review => row.due_day.unwrap_or(0) <= today,
-            Queue::Other => {
+            Queue::New | Queue::Other => {
                 dq.new_avail += sign;
+                if waiting && row.queue == Queue::New {
+                    let k = (row.created, id);
+                    if sign > 0 {
+                        dq.waiting.insert(k);
+                    } else {
+                        dq.waiting.remove(&k);
+                    }
+                }
                 false
             }
         }
@@ -1105,6 +1128,58 @@ impl Session {
                 .collect();
             dq.ordered.insert(order, set);
         }
+    }
+
+    /// 按需建新卡的「等待时长」索引：已建过直接返回，否则遍历全部卡行建一份，之后由 [Session::place] 随增量重读
+    /// 维护（跨日 / 攒满整份重建会话时一起丢掉，下次再建）。
+    pub(crate) fn ensure_waiting(&mut self) {
+        if self.waiting {
+            return;
+        }
+        self.waiting = true;
+        for (row, id) in self.rows.iter().zip(&self.ids) {
+            if let Some(r) = row.filter(|r| r.queue == Queue::New && r.live(self.today)) {
+                self.decks[r.deck as usize]
+                    .waiting
+                    .insert((r.created, Arc::clone(id)));
+            }
+        }
+    }
+
+    /// 几个牌组的可出新卡里等得最久的一张（排除 [exclude]）：笔记创建时刻最早，同一时刻按卡 ID。要先
+    /// [Session::ensure_waiting]。
+    pub(crate) fn first_waiting(
+        &self,
+        decks: &[&str],
+        exclude: &[&str],
+    ) -> Result<Option<String>, String> {
+        if !self.waiting {
+            return Err("study: waiting new cards not indexed".into());
+        }
+        Ok(self
+            .earliest(decks, |dq| &dq.waiting, i64::MAX, exclude)
+            .map(|(_, id)| id.to_string()))
+    }
+
+    /// 几个牌组的 [set]（按 (时刻, 卡) 有序）里时刻不晚于 [limit]、不在 [exclude] 里的最早一项。
+    fn earliest(
+        &self,
+        decks: &[&str],
+        set: impl Fn(&DeckQueue) -> &BTreeSet<(i64, Arc<str>)>,
+        limit: i64,
+        exclude: &[&str],
+    ) -> Option<&(i64, Arc<str>)> {
+        let ex = self.excluded(exclude);
+        decks
+            .iter()
+            .filter_map(|d| self.deck_index.get(*d))
+            .filter_map(|di| {
+                set(&self.decks[*di as usize])
+                    .iter()
+                    .take_while(|(at, _)| *at <= limit)
+                    .find(|(_, id)| !self.index.get(id).is_some_and(|i| ex.contains(i)))
+            })
+            .min()
     }
 
     /// 几个牌组的到期复习卡里按 [order] 排第一的一张（排除 [exclude]）：R 顺序走 [Session::lowest_due]，其余
@@ -1217,27 +1292,11 @@ impl Session {
         limit: i64,
         exclude: &[&str],
     ) -> Option<(String, Option<i64>)> {
-        let ex = self.excluded(exclude);
-        let mut best: Option<&(i64, Arc<str>)> = None;
-        for d in decks {
-            let Some(di) = self.deck_index.get(*d) else {
-                continue;
-            };
-            let hit = self.decks[*di as usize]
-                .learning
-                .iter()
-                .take_while(|(due, _)| *due <= limit)
-                .find(|(_, id)| !self.index.get(id).is_some_and(|i| ex.contains(i)));
-            if let Some(h) = hit {
-                if best.is_none_or(|b| h < b) {
-                    best = Some(h);
-                }
-            }
-        }
-        best.map(|(_, id)| {
-            let row = self.rows[self.index[id] as usize].expect("learning cards have rows");
-            (id.to_string(), row.due_at)
-        })
+        self.earliest(decks, |dq| &dq.learning, limit, exclude)
+            .map(|(_, id)| {
+                let row = self.rows[self.index[id] as usize].expect("learning cards have rows");
+                (id.to_string(), row.due_at)
+            })
     }
 
     /// 几个牌组的到期复习卡里此刻可提取度最低的一张（R 相等按 id；排除 [exclude]）。

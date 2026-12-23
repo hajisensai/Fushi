@@ -107,6 +107,10 @@ void main() {
   });
 
   group('端到端迁移（真 DataRootMigrator，跨挂载点 = 逐文件复制）', () {
+    // 内部 app_flutter → 外部 Android/data 跨挂载点，rename 必然 EXDEV。
+    const DataRootMigrator migrator = DataRootMigrator(
+      testHooks: DataRootMigratorTestHooks(forceCopyFallback: true),
+    );
     late Directory tmp;
     late Directory appFlutter;
     late Directory support;
@@ -120,13 +124,10 @@ void main() {
         ..createSync(recursive: true);
       externalFiles = Directory(p.join(tmp.path, 'sdcard', 'files'))
         ..createSync(recursive: true);
-      // 内部 app_flutter → 外部 Android/data 跨挂载点，rename 必然 EXDEV。
-      DataRootMigrator.debugForceCopyFallback = true;
     });
 
     tearDown(() {
       restoreEmptyTestStorageRoots();
-      DataRootMigrator.debugForceCopyFallback = false;
       if (tmp.existsSync()) tmp.deleteSync(recursive: true);
     });
 
@@ -186,10 +187,7 @@ void main() {
         p.join(externalFiles.path, AppPaths.androidExternalDocumentsChild),
       );
       DataRootMigrationTarget? committed;
-      final (
-        Directory docs,
-        Directory sup,
-      ) = await const DataRootMigrator().migrate(
+      final (Directory docs, Directory sup) = await migrator.migrate(
         DataRootMigrationRequest(
           oldDocumentsRoot: appFlutter,
           oldSupportRoot: support,
@@ -251,7 +249,7 @@ void main() {
         p.join(appFlutter.path, 'Fushi', 'data'),
       );
       DataRootMigrationTarget? committed;
-      await const DataRootMigrator().migrate(
+      await migrator.migrate(
         DataRootMigrationRequest(
           oldDocumentsRoot: extDocs,
           oldSupportRoot: support,
@@ -290,7 +288,7 @@ void main() {
       );
 
       await expectLater(
-        const DataRootMigrator().migrate(
+        migrator.migrate(
           DataRootMigrationRequest(
             oldDocumentsRoot: appFlutter,
             oldSupportRoot: support,

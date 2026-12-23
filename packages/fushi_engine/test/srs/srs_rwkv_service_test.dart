@@ -1995,7 +1995,7 @@ void main() {
       await f.store.deleteNote(noteId);
       final SrsPurgeReport r = await srsPurgeNotesNow(f.store, <String>[
         noteId,
-      ]);
+      ], kept: SrsPurgeKept.leave);
       expect(r.notes, 1);
       await _idle(service);
       expect(backend.removed, <int>[goneId]);

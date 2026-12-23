@@ -349,6 +349,7 @@ fn run(
         }
         "collection_merge" => {
             let v = write_binding(c, |t| cmd::collection_merge::collection_merge(t, req))?;
+            cmd::collection_rebuild::sweep(c)?;
             for k in ["from", "into"] {
                 if let Some(p) = req.get(k).and_then(Value::as_str) {
                     c.refresh_invalidate(p);
@@ -359,6 +360,7 @@ fn run(
         // 半截并入的收尾：`from` 的集合并进 `to`（可能改绑 `to`），两边按刷新键记的缓存整份作废。
         "profile_merge_commit" => {
             let v = write_binding(c, |t| cmd::profile_data::profile_merge_commit(t, req))?;
+            cmd::collection_rebuild::sweep(c)?;
             for k in ["from", "to"] {
                 if let Some(p) = req.get(k).and_then(Value::as_str) {
                     c.refresh_invalidate(p);
@@ -542,7 +544,12 @@ fn run(
             cmd::writes_intent::deck_delete(t, col, req)
         })?,
         "resolve" => local_write(c, profile, req, |t, col| cmd::writes::resolve(t, col, req))?,
-        "purge" => local_write(c, profile, req, |t, col| cmd::writes::purge(t, col, req))?,
+        "purge" => local_write(c, profile, req, |t, col| {
+            let before = cmd::collection_rebuild::before_purge(t, col)?;
+            let mut v = cmd::writes::purge(t, col, req)?;
+            cmd::collection_rebuild::purge_kept(t, profile, req, before, &mut v)?;
+            Ok(v)
+        })?,
         "checkpoint" => local_write(c, profile, req, |t, col| {
             cmd::writes::checkpoint(t, col, req)
         })?,
@@ -564,7 +571,11 @@ fn run(
         // 改身份 / 别名 / 绑定的写：提交之后按刷新键记的缓存整份作废（`refresh.rs` 文件头「谁推进」）。`identity` 只在
         // 这次真的建了绑定时作废（已在 = 一次读，每轮同步都走）。
         "identity" => {
-            let v = identity(c, profile, req)?;
+            let mut v = identity(c, profile, req)?;
+            // 上次删到一半的集合：请宿主接着删（`cmd/collection_rebuild.rs`「丢掉一份集合」）。
+            if c.read(cmd::collection_rebuild::leftover)? {
+                v["leftover"] = json!(true);
+            }
             if v.get("bindingChanged").is_some() {
                 c.refresh_invalidate(profile);
             }
@@ -595,11 +606,63 @@ fn run(
             c.refresh_invalidate(profile);
             v
         }
+        // ------------------------------------------------------------ 复习库重建（cmd/collection_rebuild.rs）
+        // 切换之前不碰 profile 的集合，不作废它的缓存；切换 / 换回整份作废。
+        // 建与核对不在写锁里（那边的文件头「不挡作答」）。
+        "collection_rebuild_begin" => cmd::collection_rebuild::begin(c, profile, req)?,
+        "collection_rebuild_check" => cmd::collection_rebuild::check(c, profile, req)?,
+        "collection_rebuild_receive" => {
+            let v = c.write(|t| cmd::collection_rebuild::receive(t, profile, req))?;
+            cmd::collection_rebuild::sweep(c)?;
+            v
+        }
+        "collection_rebuild_sign" => c.read(|t| cmd::collection_rebuild::sign(t, profile, req))?,
+        "collection_rebuild_offer" => {
+            c.read(|t| cmd::collection_rebuild::offer(t, profile, req))?
+        }
+        "collection_rebuild_probe" => {
+            c.write(|t| cmd::collection_rebuild::probe(t, profile, req))?
+        }
+        "collection_rebuild_state" => c.read(|t| cmd::collection_rebuild::state(t, profile))?,
+        "collection_content" => read_col(c, profile, |t, col| {
+            cmd::collection_rebuild::content(t, col, req)
+        })?,
+        "collection_rebuild_abort" => {
+            let v = c.write(|t| cmd::collection_rebuild::abort(t, profile))?;
+            cmd::collection_rebuild::sweep(c)?;
+            v
+        }
+        "collection_rebuild_clear" => {
+            c.write(|t| cmd::collection_rebuild::clear_pending(t, profile, req))?
+        }
+        "collection_rebuild_discard" => {
+            let v = c.write(|t| cmd::collection_rebuild::discard(t, profile, req))?;
+            cmd::collection_rebuild::sweep(c)?;
+            v
+        }
+        "collection_rebuild_sweep" => {
+            cmd::collection_rebuild::sweep(c)?;
+            json!({})
+        }
+        "collection_rebuild_switch" | "collection_rebuild_revert" => {
+            let mut v = write_binding(c, |t| {
+                if op == "collection_rebuild_switch" {
+                    cmd::collection_rebuild::switch(t, profile, req)
+                } else {
+                    cmd::collection_rebuild::revert(t, profile, req)
+                }
+            })?;
+            let tally = Tally::take(&mut v);
+            // 换下来的那份分批删由宿主接着调 `collection_rebuild_sweep`：这两条占着宿主的写锁，不能在这里删。
+            c.refresh_note(profile, tally, true);
+            v
+        }
         // ------------------------------------------------------------ profile 数据（cmd/profile_data.rs）
         // 删 profile 时清它的集合（可带 `collection` 核对确认的就是它）与本机状态行。
         "profile_purge" => {
             let v = c.write(|t| cmd::profile_data::profile_purge(t, profile, req))?;
             c.refresh_invalidate(profile);
+            cmd::collection_rebuild::sweep(c)?;
             v
         }
         // ------------------------------------------------------------ 导入 / 导出（cmd/fushisrs.rs）
@@ -1022,8 +1085,9 @@ fn stats(c: &G4Core, profile: &str, op: &str, req: &Value) -> Result<Value, Stri
 /// 里没有它的行——在它上面算出的结果就是「这些卡都不存在」的形状（与协议 3 不存在的卡同形）。
 const NO_COLLECTION: i64 = 0;
 
-/// [direct_col] 列出这个文件里的全部集合（`collections` 只有绑定数那么几行）。
-pub(crate) const COLLECTIONS_SQL: &str = "SELECT col FROM collections ORDER BY col";
+/// [direct_col] 列出这个文件里的全部 profile 集合（不含复习库重建的暂存 / 保留集合：它们与原集合装着同样的卡，按卡认会撞；`collections` 只有绑定数那么几行）。
+pub(crate) const COLLECTIONS_SQL: &str = "SELECT col FROM collections \
+     WHERE substr(profile_uid, 1, 8) != 'rebuild-' ORDER BY col";
 
 /// [direct_col] 判「集合 ?1 里请求的卡（?2：`cmd::Sel::ids` 同一种 JSON 列表，原值 ID）有没有哪张有历史」，一个集合
 /// 一条语句：每个 ID 先按这个集合的别名表归一（`alias_ix` 主键，同 `Index::canonical`），再展开成别名类（规范 ID 与

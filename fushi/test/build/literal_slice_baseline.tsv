@@ -308,7 +308,6 @@ test/media/video/video_subtitle_persist_guard_test.dart	1
 test/media/video/video_subtitle_pos_dodge_test.dart	2
 test/media/video/video_subtitle_restore_plan_test.dart	1
 test/media/video/video_subtitle_sidecar_autoload_guard_test.dart	1
-test/media/video/video_subtitle_tap_hit_area_guard_test.dart	1
 test/media/video/video_volume_persist_static_test.dart	2
 test/media/video/video_youtube_subtitle_track_guard_test.dart	4
 test/media/video/web_mine_return_state_test.dart	1

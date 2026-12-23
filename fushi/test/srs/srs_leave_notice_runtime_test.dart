@@ -102,6 +102,7 @@ void main() {
     final _RuntimeAppModel app = _RuntimeAppModel(db);
     final SrsAppRuntime runtime = SrsAppRuntime(
       app: app,
+      prefs: () => app.prefsRepo,
       readStore: () async => null,
       readMedia: () async => null,
       engine: () => const SrsTestEngine(),

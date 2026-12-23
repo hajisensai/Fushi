@@ -14,6 +14,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/media/video/graphic_subtitle_ocr.dart';
+import 'package:fushi/src/media/video/subtitle_touch_lookup.dart';
 import 'package:fushi/src/media/video/video_pause_ocr_scope.dart';
 import 'package:fushi/src/media/video/video_graphic_subtitle_ocr_progress.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
@@ -130,6 +131,7 @@ class VideoGraphicSubtitleOcrOverlay extends StatefulWidget {
     required this.fit,
     required this.prepare,
     required this.onCharTap,
+    this.touchLookup = SubtitleTouchLookup.tapOnly,
     this.scope = VideoPauseOcrScope.graphicSubtitles,
     this.manualRequestSerial = 0,
     this.onEnableRequested,
@@ -166,6 +168,9 @@ class VideoGraphicSubtitleOcrOverlay extends StatefulWidget {
   /// 点中一个字：整句、句内字素下标、字在**全局**坐标系下的矩形。
   final void Function(String sentence, int graphemeIndex, Rect globalRect)
   onCharTap;
+
+  /// 触摸指针的查词手势，与文本字幕层同一份（[SubtitleTouchLookup]）。
+  final SubtitleTouchLookup touchLookup;
 
   /// 引擎不可用（自动识别每个会话只报一次，且只在图形字幕帧上报——普通视频的暂停
   /// 识别是顺带的，没配 OCR 的用户不该每看一部片都被提示一次）。手动识别
@@ -551,6 +556,15 @@ class _VideoGraphicSubtitleOcrOverlayState
 
   @override
   Widget build(BuildContext context) {
+    // 查词手势整层一份，在逐帧换掉的字框之外（[SubtitleLookupGestureLayer]）。
+    return SubtitleLookupGestureLayer(
+      touch: widget.touchLookup,
+      lookupAt: _lookupActionAt,
+      child: _buildContent(context),
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
     final Widget pill = Positioned(
       top: widget.statusTopInset,
       left: 16,
@@ -603,14 +617,16 @@ class _VideoGraphicSubtitleOcrOverlayState
           displaySize: displaySize,
         );
         // 每个字框只管「这一击归不归本层」与鼠标手形；点中哪个字由整层几何裁决
-        // （[_handleCharTap]），不看框的叠放顺序。
+        // （[_lookupActionAt]），不看框的叠放顺序。
         return Stack(
           key: _charLayerKey,
           children: <Widget>[
             for (final Rect rect in rects)
               Positioned.fromRect(
                 rect: rect,
-                child: _CharHitBox(onTapUp: _handleCharTap),
+                child: const SubtitleGlyphHitArea(
+                  child: MouseRegion(cursor: SystemMouseCursors.click),
+                ),
               ),
             pill,
           ],
@@ -619,39 +635,39 @@ class _VideoGraphicSubtitleOcrOverlayState
     );
   }
 
-  void _handleCharTap(Offset globalPosition) {
+  /// 查词手势按下时定下是哪个字、它在全局的矩形：手势成立时这一帧的字框可能已经撤掉。
+  VoidCallback? _lookupActionAt(Offset globalPosition) {
     final _CharLayout? layout = _charLayout;
     final RenderBox? layer =
         _charLayerKey.currentContext?.findRenderObject() as RenderBox?;
-    if (layout == null || layer == null || !layer.hasSize) return;
+    if (layout == null || layer == null || !layer.hasSize) return null;
     final Offset point = layer.globalToLocal(globalPosition);
     final int? hit = graphicSubtitleOcrHitTest(
       charRects: layout.rects,
       point: point,
     );
-    if (hit == null) return;
-    ErrorLogService.instance.logDiagnostic(
-      'video.pause_ocr_tap',
-      graphicSubtitleOcrTapDiagnostic(
-        frame: layout.frame,
-        viewRects: layout.rects,
-        point: point,
-        hit: hit,
-        viewSize: layout.viewSize,
-        displaySize: layout.displaySize,
-        fit: widget.fit,
-      ),
-    );
+    if (hit == null) return null;
     final GraphicSubtitleOcrChar char = layout.frame.chars[hit];
     final Rect local = layout.rects[hit];
-    widget.onCharTap(
-      char.sentence,
-      char.graphemeIndex,
-      Rect.fromPoints(
-        layer.localToGlobal(local.topLeft),
-        layer.localToGlobal(local.bottomRight),
-      ),
+    final Rect charRect = Rect.fromPoints(
+      layer.localToGlobal(local.topLeft),
+      layer.localToGlobal(local.bottomRight),
     );
+    return () {
+      ErrorLogService.instance.logDiagnostic(
+        'video.pause_ocr_tap',
+        graphicSubtitleOcrTapDiagnostic(
+          frame: layout.frame,
+          viewRects: layout.rects,
+          point: point,
+          hit: hit,
+          viewSize: layout.viewSize,
+          displaySize: layout.displaySize,
+          fit: widget.fit,
+        ),
+      );
+      widget.onCharTap(char.sentence, char.graphemeIndex, charRect);
+    };
   }
 }
 
@@ -662,21 +678,3 @@ typedef _CharLayout = ({
   Size viewSize,
   Size displaySize,
 });
-
-class _CharHitBox extends StatelessWidget {
-  const _CharHitBox({required this.onTapUp});
-
-  /// 点在这个字框里（全局坐标）；命中哪个字由覆盖层整层裁决。
-  final void Function(Offset globalPosition) onTapUp;
-
-  @override
-  Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTapUp: (TapUpDetails details) => onTapUp(details.globalPosition),
-      ),
-    );
-  }
-}

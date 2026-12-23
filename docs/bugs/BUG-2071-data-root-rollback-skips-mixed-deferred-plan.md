@@ -28,11 +28,7 @@ for (final _MovePlan m in done.reversed) {
   这个前提对**整目录**搬移成立，对**逐项**搬移的选择性 plan 不成立。判据的粒度（plan 级 bool）
   比事实的粒度（顶层项级）粗一层，这是根因。
 
-- **[ ] ① 未修复** — 不在 PR #1180 范围内（独立改动，需单独 PR + 单独回归测试）。方向：把 `deferredCopy`
-  从 plan 级 bool 降到顶层项级（例如让 `_rollbackSelective` 只搬回 `movedTopLevelNames`、
-  而 `deferredCopy` 只用来决定「这些项的源要不要删」），让回滚判据与搬移判据同粒度；
-  别用「选择性 plan 就不许混合」之类的特例分支绕过。
-- **[ ] ② 未加自动化测试** — 需要一个「白名单里 A 项 rename 成功、B 项 rename 抛 EPERM 走 copy、
-  随后 commit 阶段抛错」的用例，断言 A 项回到旧根、新根子树被清、零数据丢失。
-  `DataRootMigrator.debugForceCopyFallback` 是全局开关（全部项都走 copy），造不出混合态，需要更细的注入点。
+- **[x] ① 已修复** — 外部 PR #5421（作者 hoangmaituan882-hue）的提交先补上逐项回滚；审查时发现它搬不回时仍会接着递归删掉新子树，另起提交重写回滚：搬移与回滚只认一份逐项账本 `_MovePlan.units`（没动 / 已改名 / 已复制），动手之前先记账，计划级的 `deferredCopy`、`done`、`createdSubtrees` 整棵递归删除全部去掉；改名搬不回就逐个子项搬、再退到复制校验，旧位置已有的内容不覆盖不删；仍搬不回的留在新位置，失败提示逐条写明从哪移回哪（`DataRootMigrationException.retained`，删不掉的副本另列 `leftoverPaths`）。复制的账本细到每个文件，回滚与提交后清旧根都只删账本上的，别的程序放进来的内容不删。占用目标位置前先确认是空位，迁移前就在的同名内容不会被覆盖或当成副本删掉。
+- **[x] ② 已加自动化测试** — `fushi/test/storage/data_root_migrator_rollback_fault_test.dart`：整树 / 白名单 / 合并三种计划 × 改名 / 复制 / 混合三种搬法，在第 k 次改名、第 k 次复制、续传改写、提交、第 k 次搬回分别注入失败，跑完逐文件核对「每个文件在旧根或告知用户的新位置至少有一份完整的、目标原有内容不动」；同一份用例在修复前的 develop 实现上会红。`data_root_migrator_test.dart` 另有「一项改名、一项 EPERM 走复制、随后提交失败」的定向用例（原 PR 所写）。
 - **备注**：与 BUG-2072 是同一形状（回滚的账本粒度比搬移粗）的两个不同触发面，应一起修。
+- **残留**：同盘改名搬到一半时进程被强杀（断电 / 任务管理器结束）不经过回滚，已改名的项会留在新位置、没有记录可续；本条只覆盖进程内的失败。已登记为 BUG-6371（账本落盘、启动时先读账本再开库）。

@@ -106,7 +106,8 @@ pub(crate) const MERGED_MARKS_SQL: &str = "SELECT key, value FROM srs_meta \
 /// 受信与否在 [collection_merges] 里按 [Index::joined] 现判（同盐集合的口径）。
 pub(crate) const JOINED_ELSEWHERE_SQL: &str = "SELECT a.profile_uid, a.collection, b.profile_uid, b.col \
      FROM join_ix j JOIN collections a ON a.collection = j.src JOIN collections b ON b.col = j.col \
-     WHERE a.col != b.col ORDER BY a.profile_uid, b.profile_uid";
+     WHERE a.col != b.col AND substr(a.profile_uid, 1, 8) != 'rebuild-' \
+     AND substr(b.profile_uid, 1, 8) != 'rebuild-' ORDER BY a.profile_uid, b.profile_uid";
 
 /// 两个集合都有的笔记（缓存层）：?1 = `from`，?2 = `into`。
 pub(crate) const SHARED_NOTES_SQL: &str = "SELECT a.id, a.guid, a.note_type_id, a.deleted_at, a.sort_field, a.updated_at, \
@@ -534,6 +535,7 @@ pub fn collection_merge(t: &Truth<'_>, req: &Value) -> Result<Emitting, String> 
     // 丢之前切好本机在 `from` 里写过的段（私钥随集合一起丢），导入之后存进 `into` 的转发缓存（BUG-5908，
     // `cmd/sync_absorb.rs`）。手动合并与跟随合并都走这里：跟随的设备补发它自己在 `from` 里写的。
     let absorbed = super::sync_absorb::collect(t, src.col, Some(dst.col), now)?;
+    super::collection_rebuild::rehome(t, from, into)?;
     discard_collection(t, src.col)?;
     let foreign = Foreign {
         collection: src.collection,

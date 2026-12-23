@@ -54,7 +54,7 @@ class _VideoPagePlaybackRemote
   }
 
   @override
-  Future<void> pause() async => _controller?.pause();
+  Future<void> pause() async => _state._pauseByUser();
 
   @override
   Future<void> toggle() async {

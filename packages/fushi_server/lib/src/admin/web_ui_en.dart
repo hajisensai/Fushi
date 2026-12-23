@@ -503,6 +503,72 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '删除前一直保留（不会自动到期）': 'Kept until you delete it (never expires on its own)',
   '自动删除没做成': 'Automatic deletion did not happen',
   '删除保留副本': 'Delete retained copy',
+  '检查同步位置': 'Checking sync locations',
+  '另建一份': 'Building the copy',
+  '读回来核对': 'Reading back to verify',
+  '核对媒体文件': 'Verifying media files',
+  '切换': 'Switching',
+  '已切换到重建好的库': 'Switched to the rebuilt library',
+  '同步位置还没准备好，没有切换': 'A sync location is not ready; nothing was switched',
+  '等你确认': 'Waiting for your confirmation',
+  '别的设备已经重建过这份库，切换过去即可':
+      'Another device already rebuilt this library; switch to it instead',
+  '没来得及做完，再试一次会接着做': 'Not finished; try again to continue',
+  '笔记 {0}、修改 {1}、复习 {2}、查词 {3}、与它不同 {4}':
+      'notes {0}, edits {1}, reviews {2}, lookups {3}, different {4}',
+  '安全重建': 'Safe rebuild',
+  '进行中': 'In progress',
+  '从现在生效的内容另建一份干净的复习库，上传并读回来核对之后才切换过去，旧库保留在本机。期间远程复习与制卡照常。':
+      'Builds a clean review library from the current content, uploads it and reads it back to verify, and only then switches. The old library is kept here. Remote review and card creation keep working meanwhile.',
+  '上次结果': 'Last result',
+  '原本就缺、没有带过去的媒体文件':
+      'Media files that were already missing and were not carried over',
+  '别的设备重建好的库': 'Rebuilt on another device',
+  '{0} · {1} 条笔记': '{0} · {1} notes',
+  '这里有它没有的内容': 'Content it does not have',
+  '这里拿掉过、切换后会回来的 {0}': 'Removed here, back after switching: {0}',
+  '彻底清除后又写过、会换成清除那一边内容的 {0}':
+      'Purged and written again, taken from the side that purged: {0}',
+  '切换过去': 'Switch to it',
+  '接着重建': 'Continue rebuild',
+  '开始重建': 'Start rebuild',
+  '丢掉做到一半的': 'Drop the unfinished one',
+  '保留的旧库': 'Kept old library',
+  '{0} 条笔记 · 约 {1}': '{0} notes · about {1}',
+  '换回': 'Go back to it',
+  '开始安全重建？核对通过之前什么都不会换；换过去之后其它设备会各自询问是否跟过去。':
+      'Start a safe rebuild? Nothing is switched until everything is verified. After the switch, each of your other devices asks whether to follow.',
+  '切换到别的设备重建好的库？旧库保留在本机。':
+      'Switch to the library rebuilt on another device? The old library is kept here.',
+  '没见过': 'never seen',
+  '没有名字的设备': 'unnamed device',
+  '里面有不信任的设备写的内容': 'Written in it by devices not trusted here',
+  '来自不信任的设备': 'From a device not trusted here',
+  '不会自动切换。确认是你自己的设备重建的再切换。':
+      'It is not followed automatically. Switch only if one of your own devices rebuilt it.',
+  '切换前请确认': 'Check before switching',
+  '这里独有的内容切换之后只留在保留的旧库里；不信任的设备在新库里仍待确认，它的删除不会生效。仍要切换？':
+      'Content that exists only here stays in the kept old library after switching. Untrusted devices remain unconfirmed in the new library and their deletions do not take effect. Switch anyway?',
+  '换回这份旧库？切换之后的复习留在被换下的那份里，它会反过来保留。':
+      'Go back to this old library? Reviews made since the switch stay in the one being left, which is kept in turn.',
+  '这份旧库里有 {0} 条待处理：现在的库里已经彻底清除，这里有更新的内容，没有自动清。':
+      '{0} pending in this old library: permanently purged in the current library, but there is newer content here, so nothing was cleared automatically.',
+  '待处理': 'Pending',
+  '{0} 条在换下去的那份库里彻底清除过，这里有更新的内容，没有自动清。':
+      '{0} items were purged in the library you came back from, but have newer contents here, so nothing was cleared automatically.',
+  '同步后清掉待处理的': 'Sync, then clear pending',
+  '留着，不再提醒': 'Keep them, stop asking',
+  '留下了 {0} 条': 'Kept {0} items',
+  '内容又变了，请重新看一遍': 'The contents changed again, please check once more',
+  '换回不会清掉它们：换过去先同步一轮，再按最新的内容请你决定。':
+      ' Going back does not clear them: after switching, the library is synced and you decide based on the latest contents.',
+  '已同步。{0} 条在换下去的那份库里彻底清除过，这里有更新的内容。清掉会同步到使用这份库的其它设备，在那里也会消失，不能恢复。现在清掉？':
+      'Synced. {0} items were purged in the library you came back from, but have newer contents here. Clearing them also removes them on the other devices using this library and cannot be undone. Clear them now?',
+  '其中 {0} 条已和仍然有效的笔记认成同一条，清掉也会改到那条笔记：分不开的内容换成清除那份库里的版本，那里没有的就会消失。':
+      '{0} of them are now the same note as one that is still valid. Clearing changes that note too: contents that cannot be told apart are replaced by the version of the library that purged them, or removed if it has none.',
+  '已清掉 {0} 条': 'Cleared {0} items',
+  '永久删除这份保留的旧库？删除后不能再换回去，只在旧库里的内容随之消失。如果它是换回旧库时放弃的重建库，本机以后再也不能换到它，即使别的设备还在用。':
+      'Permanently delete this kept old library? You can no longer go back to it, and content that exists only there is lost. If it is a rebuilt library you went back from, this server can never switch to it again, even while other devices keep using it.',
   '已损坏（不是可读的 SQLite 文件），不能再用它退回旧版本；当前复习库不受影响':
       'Damaged (not a readable SQLite file): it can no longer be used to go back to the old version. The current review library is not affected.',
   '立即删除旧版本保留副本？不可撤销：删除后不能再退回旧版本，彻底清除过的内容在旧库里的原文也随之消失。删除前会先核对新库完好，核对不过不删。':

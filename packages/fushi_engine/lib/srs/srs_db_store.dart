@@ -18,7 +18,7 @@ import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_srs/fushi_srs.dart';
-import 'package:meta/meta.dart' show visibleForTesting;
+import 'package:meta/meta.dart' show useResult, visibleForTesting;
 
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_card_tts.dart';
@@ -493,6 +493,18 @@ class SrsRetypePlan {
   };
 }
 
+/// 彻底清除时，安全重建之后保留着的旧库（另一份副本，srs_library_rebuild.dart）怎么办。每个清除入口都要表态。
+enum SrsPurgeKept {
+  /// 同一个事务里也从那里清掉。
+  clear,
+
+  /// 不动它们；回包报出还有几份，界面要告诉用户。
+  leave,
+}
+
+/// 清除查词记录的结果：清掉的事件数，与还有几份保留着的旧库没清（里面仍有这些记录）。
+typedef SrsLookupPurge = ({int cleared, int keptLibraries});
+
 /// 内核缓存刷新的配置（内核命令的 `caches`；[SrsDbStore] 打开时注册一次，`cache_config_set`）：内置默认牌组与各内置
 /// 笔记类型（代码默认值——模板、CSS、字段 / 模板 ID——加读音字段，readingKey 的来源）。
 ///
@@ -888,6 +900,15 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       info,
       (reply) => (reply['salts']! as List<Object?>).cast<String>().toList(),
     )..sort();
+    // 上次删到一半的集合（内核 `cmd/collection_rebuild.rs`「丢掉一份集合」；里面可能有彻底清除过的原文）：在后台接着删，不等它。
+    // 出错（正在关库）不要紧，下次打开还会看到。
+    if (id['leftover'] == true && core.mode == SrsOpenMode.primary) {
+      unawaited(
+        sync2Command(
+          SrsKernelOp.collectionRebuildSweep,
+        ).then<void>((_) {}, onError: (Object _) {}),
+      );
+    }
     _sync2Device = device;
     _sync2Collection = collection;
     _sync2Dir = dir;
@@ -1497,7 +1518,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   /// 批量写入开始 / 结束（`bulk_cache`）：不针对 profile、不进 Dart 写锁。
   Future<void> _bulkCache(bool on) async {
     debugCoreCommands++;
-    await _coreSync2(
+    await srsCoreSync2(
       core.address,
       core.libraryPath,
       SrsKernelOp.bulkCache,
@@ -2526,42 +2547,67 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     String? keyHex,
     String? location,
   }) async {
-    final Map<String, Object?> merged = <String, Object?>{};
+    late Map<String, Object?> merged;
     await bulkWrites(() async {
-      List<Uint8List> rest = segments;
-      while (true) {
-        final Map<String, Object?> r =
-            await _sync2IngestStep(SrsKernelOp.ingest, <String, Object?>{
-              'key': keyHex,
-              'maxItems': kSrsSync2IngestSliceItems,
-              'location': ?location,
-            }, rest);
-        _mergeIngestSlice(merged, r);
-        final int done = (r['rest'] as int?) ?? rest.length;
-        final int spent = (r['spent'] as int?) ?? 0;
-        final List<Uint8List> back = srsIngestRequeued(rest, r['requeue']);
-        if (done >= rest.length && back.isNotEmpty) {
-          // 内核只在截断时交回；整片交完还交回 = 契约坏了，不原地打转。
-          throw InvariantError('sync2 ingest requeued without truncating: $r');
-        }
-        if (done >= rest.length) {
-          // 段都交完了，但收尾投等待缓冲时这一片的预算用完、还有接得上的（`drainMore`）：不带段再收一片接着投。
-          // 投递片必有进展（内核只在确有一项接得上却没投时才报 drainMore）；没有就是契约坏了。
-          if (r['drainMore'] != true) break;
-          if (rest.isEmpty && spent == 0) {
-            throw InvariantError('sync2 ingest drain made no progress: $r');
-          }
-          rest = const <Uint8List>[];
-          continue;
-        }
-        if (done == 0 && spent == 0) {
-          // 进展只认内核报的 `spent`（落库 + 新进等待缓冲的项）：依赖方的段排在前面时一片可能全停进等待缓冲、
-          // `landed` 为 0，那也是进展。交完的段与新工作都是 0 = 契约坏了，不原地打转。
-          throw InvariantError('sync2 ingest slice made no progress: $r');
-        }
-        rest = <Uint8List>[...rest.sublist(done), ...back];
-      }
+      merged = await srsIngestSliced(
+        _sync2IngestStep,
+        segments,
+        keyHex: keyHex,
+        location: location,
+      );
     });
+    return merged;
+  }
+
+  /// [sync2IngestBatch] 的切片循环：[step] 收一片（暂存集合的收段同一份，srs_library_rebuild.dart）。
+  static Future<Map<String, Object?>> srsIngestSliced(
+    Future<Map<String, Object?>> Function(
+      SrsKernelOp op,
+      Map<String, Object?> args,
+      List<Uint8List> segments,
+    )
+    step,
+    List<Uint8List> segments, {
+    String? keyHex,
+    String? location,
+  }) async {
+    final Map<String, Object?> merged = <String, Object?>{};
+    List<Uint8List> rest = segments;
+    while (true) {
+      final Map<String, Object?> r = await step(
+        SrsKernelOp.ingest,
+        <String, Object?>{
+          'key': keyHex,
+          'maxItems': kSrsSync2IngestSliceItems,
+          'location': ?location,
+        },
+        rest,
+      );
+      _mergeIngestSlice(merged, r);
+      final int done = (r['rest'] as int?) ?? rest.length;
+      final int spent = (r['spent'] as int?) ?? 0;
+      final List<Uint8List> back = srsIngestRequeued(rest, r['requeue']);
+      if (done >= rest.length && back.isNotEmpty) {
+        // 内核只在截断时交回；整片交完还交回 = 契约坏了，不原地打转。
+        throw InvariantError('sync2 ingest requeued without truncating: $r');
+      }
+      if (done >= rest.length) {
+        // 段都交完了，但收尾投等待缓冲时这一片的预算用完、还有接得上的（`drainMore`）：不带段再收一片接着投。
+        // 投递片必有进展（内核只在确有一项接得上却没投时才报 drainMore）；没有就是契约坏了。
+        if (r['drainMore'] != true) break;
+        if (rest.isEmpty && spent == 0) {
+          throw InvariantError('sync2 ingest drain made no progress: $r');
+        }
+        rest = const <Uint8List>[];
+        continue;
+      }
+      if (done == 0 && spent == 0) {
+        // 进展只认内核报的 `spent`（落库 + 新进等待缓冲的项）：依赖方的段排在前面时一片可能全停进等待缓冲、
+        // `landed` 为 0，那也是进展。交完的段与新工作都是 0 = 契约坏了，不原地打转。
+        throw InvariantError('sync2 ingest slice made no progress: $r');
+      }
+      rest = <Uint8List>[...rest.sublist(done), ...back];
+    }
     return merged;
   }
 
@@ -2724,15 +2770,25 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
 
   /// 彻底清除一批同类实体（设计 §10.5；界面已二次确认）：内核的一条命令、一笔——每个实体仍是「删除 + 清除」
   /// 两条操作，按 [entityIds] 的顺序。空的一批不发命令。一笔的大小由调用方定（[srsPurgeNotesNow] 分块）。
-  Future<void> sync2PurgeMany(
+  ///
+  /// 安全重建之后保留着的旧库（srs_library_rebuild.dart）是另一份副本：[kept] 必须由调用方表态。返回还有几份旧库没清、
+  /// 里面仍有原文（[SrsPurgeKept.clear] 时恒 0），调用方要告诉用户。
+  @useResult
+  Future<int> sync2PurgeMany(
     SrsEntityKind kind,
-    List<String> entityIds,
-  ) async {
-    if (entityIds.isEmpty) return;
-    await _sync2Write(SrsKernelOp.purge, <String, Object?>{
-      'kind': kind.wire,
-      'entities': entityIds,
-    });
+    List<String> entityIds, {
+    required SrsPurgeKept kept,
+  }) async {
+    if (entityIds.isEmpty) return 0;
+    final Map<String, Object?> r = await _sync2Write(
+      SrsKernelOp.purge,
+      <String, Object?>{
+        'kind': kind.wire,
+        'entities': entityIds,
+        'kept': kept == SrsPurgeKept.clear,
+      },
+    );
+    return _keptOf(r);
   }
 
   /// 打一个还原点（设计 §10.2：批量删除 / 导入 / 改笔记类型 / 重训参数之前自动打）。[reason] 是稳定短码：
@@ -2941,40 +2997,65 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
 
   /// 彻底清除这次写事务已看到的查词（含候选中命中词头的整条事件）。
   /// 清全库与按条件清除分开，防止用户取消输入或漏传筛选条件时扩大清除范围。
-  Future<int> purgeLookupWord(String headword) {
+  /// [kept]：安全重建之后保留着的旧库里的清不清（[sync2PurgeMany]）。
+  @useResult
+  Future<SrsLookupPurge> purgeLookupWord(
+    String headword, {
+    required SrsPurgeKept kept,
+  }) {
     if (headword.trim().isEmpty) {
       throw ArgumentError.value(headword, 'headword');
     }
     return _purgeLookups(<String, Object?>{
       'scope': 'word',
       'headword': headword,
-    });
+    }, kept);
   }
 
   /// 按查词开始时刻清除，左闭右开。
-  Future<int> purgeLookupWindow({required int fromMs, required int toMs}) {
+  @useResult
+  Future<SrsLookupPurge> purgeLookupWindow({
+    required int fromMs,
+    required int toMs,
+    required SrsPurgeKept kept,
+  }) {
     if (fromMs >= toMs) throw ArgumentError.value(toMs, 'toMs');
     return _purgeLookups(<String, Object?>{
       'scope': 'window',
       'from': fromMs,
       'to': toMs,
-    });
+    }, kept);
   }
 
-  Future<int> purgeAllLookups() =>
-      _purgeLookups(const <String, Object?>{'scope': 'all'});
+  @useResult
+  Future<SrsLookupPurge> purgeAllLookups({required SrsPurgeKept kept}) =>
+      _purgeLookups(<String, Object?>{'scope': 'all'}, kept);
 
-  Future<int> _purgeLookups(Map<String, Object?> query) async {
+  Future<SrsLookupPurge> _purgeLookups(
+    Map<String, Object?> query,
+    SrsPurgeKept kept,
+  ) async {
     final Map<String, Object?> reply = await _sync2Write(
       SrsKernelOp.purge,
-      <String, Object?>{'kind': 'lookup', ...query},
+      <String, Object?>{
+        'kind': 'lookup',
+        ...query,
+        'kept': kept == SrsPurgeKept.clear,
+      },
     );
-    return parseContract(
-      'srs purge lookup',
-      reply['clearedLookups'],
-      (Object? v) => v! as int,
+    return (
+      cleared: parseContract(
+        'srs purge lookup',
+        reply['clearedLookups'],
+        (Object? v) => v! as int,
+      ),
+      keptLibraries: _keptOf(reply),
     );
   }
+
+  /// `purge` 回包的 `kept`：还有几份保留着的旧库没清。
+  static int _keptOf(Map<String, Object?> reply) =>
+      parseContract('srs purge', reply['kept'], (Object? v) => v! as int);
 
   /// 时刻在 [fromMs, toMs) 里的查词，按 (时刻, 事件 ID) 升序（各设备同一个顺序）；不给的一侧不设界。
   Future<List<SrsLookupEvent>> lookupEventsBetween({int? fromMs, int? toMs}) =>
@@ -3115,7 +3196,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     final SrsKernelOpPolicy policy = op.policy;
     final SrsSync2Result r = await SrsOpLedger.track(
       'core:${op.wire}',
-      () => _coreSync2(
+      () => srsCoreSync2(
         core.address,
         core.libraryPath,
         op,
@@ -6767,7 +6848,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
 
   /// 下一张要复习的卡：到期的学习卡 → 到期复习卡（可提取度从低到高；RWKV 牌组按 R）→ 新卡（所点牌组的
   /// 「新卡顺序」：按词频 = 有名次的在前按名次升序，其余按 [compareNewCardOrder]；按位置 = [compareNewCardOrder]
-  /// 的同序）→ 20 分钟内到期的学习卡。与计数同一次排队命令（[studyState]）。
+  /// 的同序；另有「按牌组」「词频 + 等待」，见 [SrsNewCardOrder]）→ 20 分钟内到期的学习卡。与计数同一次排队命令（[studyState]）。
   @override
   Future<String?> nextCard(
     String deckId, {
@@ -7868,7 +7949,8 @@ Future<(Object?, Map<String, TransferableTypedData>)> _coreColumns(
       );
     });
 
-Future<SrsSync2Result> _coreSync2(
+/// 顶层函数：闭包只带请求本身，能发进 worker（带上调用方对象就发不过去）。
+Future<SrsSync2Result> srsCoreSync2(
   int address,
   String? libraryPath,
   SrsKernelOp op,

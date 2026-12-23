@@ -1,4 +1,5 @@
 import 'package:test/test.dart';
+import 'package:fushi/src/media/video/subtitle_touch_lookup.dart';
 import 'package:fushi/src/media/video/video_asbplayer_config.dart';
 import 'package:fushi/src/media/video/video_horizontal_seek_gesture.dart';
 
@@ -151,6 +152,7 @@ void main() {
       brightnessSwipeGesture: false,
       volumeSwipeGesture: false,
       holdSeekForwardSpeed: false,
+      subtitleLookupTrigger: VideoSubtitleLookupTrigger.longPress,
     );
 
     final VideoAsbplayerConfig decoded = VideoAsbplayerConfig.decode(
@@ -168,6 +170,21 @@ void main() {
     expect(decoded.brightnessSwipeGesture, isFalse);
     expect(decoded.volumeSwipeGesture, isFalse);
     expect(decoded.holdSeekForwardSpeed, isFalse);
+    expect(decoded.subtitleLookupTrigger, VideoSubtitleLookupTrigger.longPress);
+  });
+
+  test('触摸查词手势：旧档与不认识的值都是单击', () {
+    for (final String json in <String>[
+      '{"seekSeconds":5}',
+      '{"subtitleLookupTrigger":"swipe"}',
+      '{"subtitleLookupTrigger":2}',
+    ]) {
+      expect(
+        VideoAsbplayerConfig.decode(json).subtitleLookupTrigger,
+        VideoSubtitleLookupTrigger.tap,
+        reason: json,
+      );
+    }
   });
 
   test('已删除的「字幕暂停播放模式」：旧档里的键被忽略，encode 不再写出', () {
