@@ -1309,12 +1309,15 @@ mixin _FushiDbPrefsMedia
   /// 扫描 / 下载管线 / 互联登记的每条路径都一样；存量行由 v172 迁移清过一次。用户
   /// 改名走 [updateVideoBookTitle]，原样写、不清洗。
   Future<void> upsertVideoBook(VideoBooksCompanion input) =>
-      upsertVideoBooks(<VideoBooksCompanion>[input]);
+      _writeVideoBooks(<VideoBooksCompanion>[input]);
 
   /// [upsertVideoBook] 的批量版，规则只有这一份（单条就是一个元素的批量）：按给定顺序
   /// 写进同一个事务，删除墓碑一句清完；同一 `bookUid` 出现多次时后一条盖前一条。来源
   /// 首扫按块落库用它，不在循环里逐条调单条版。
-  Future<void> upsertVideoBooks(List<VideoBooksCompanion> inputs) {
+  Future<void> upsertVideoBooks(List<VideoBooksCompanion> inputs) =>
+      _writeVideoBooks(inputs);
+
+  Future<void> _writeVideoBooks(List<VideoBooksCompanion> inputs) {
     if (inputs.isEmpty) return Future<void>.value();
     final Set<String> uids = <String>{
       for (final VideoBooksCompanion input in inputs)
