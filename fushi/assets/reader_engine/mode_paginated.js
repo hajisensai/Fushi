@@ -905,19 +905,17 @@ window.fushiReader = Object.assign({
     var lastContentEdge = 0;
     var firstContentEdge = null;
     var progressStops = [];
-    var exploredChars = 0;
-    var totalChars = 0;
+    // 章内字数与节点序列取自文本索引，这里只量几何：每个有字的节点一次 getClientRects，
+    // 全程复用一个 Range（每节点新建会在回收前留下上千个 live Range，拖慢其后的 DOM 变动）。
+    var index = this._textIndex();
+    var nodes = index.nodes;
+    var totalChars = index.total;
+    var range = document.createRange();
     // 竖排对开（xr 轴）的坐标要减 body 右缘；整个度量循环不滚动、不改样式，右缘不变，
     // 循环外读一次（turnSpan 每次调用都读一遍，全章逐矩形就是上万次重复读）。
     var bodyRight = context.axis === 'xr' ? document.body.getBoundingClientRect().right : 0;
-    var walker = this.createWalker();
-    var node;
-    while (node = walker.nextNode()) {
-      var nodeLen = this.countChars(node.textContent);
-      totalChars += nodeLen;
-      if (nodeLen <= 0) continue;
-      var range = document.createRange();
-      range.selectNodeContents(node);
+    for (var n = 0; n < nodes.length; n++) {
+      range.selectNodeContents(nodes[n]);
       // 每节点只量一次矩形：首矩形就是 getRect(range) 的结果（同一个 getClientRects()[0]，
       // 没有矩形才退回包围盒），不再让 getRect 重量一遍。
       var rects = range.getClientRects();
@@ -935,9 +933,8 @@ window.fushiReader = Object.assign({
         lastContentEdge = Math.max(lastContentEdge, endEdge);
       }
       if (nodeStartEdge !== null) {
-        progressStops.push({ scroll: nodeStartEdge, exploredChars: exploredChars + nodeLen });
+        progressStops.push({ scroll: nodeStartEdge, exploredChars: n + 1 < nodes.length ? index.starts[n + 1] : totalChars });
       }
-      exploredChars += nodeLen;
     }
     var media = document.querySelectorAll('img, svg, image, video, canvas');
     for (var j = 0; j < media.length; j++) {

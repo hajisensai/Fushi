@@ -570,18 +570,10 @@ window.fushiReader = Object.assign({
   // charOffset 个单元结束之后（即句子最后一个单元之后、句末「。」之前），而不是下一句的
   // 首字——后者可能已换到下一行。省略时（句首锚）塌缩到目标单元首码点（BUG-3651）。
   collapsedRangeAtCharOffset: function(charOffset, afterPreviousUnit) {
-    if (charOffset < 0) return null;
-    var walker = this.createWalker();
-    var node;
-    var runningOffset = 0;
-    var targetNode = null;
-    while (node = walker.nextNode()) {
-      var nodeChars = this.countChars(node.textContent);
-      if (runningOffset + nodeChars > charOffset) { targetNode = node; break; }
-      runningOffset += nodeChars;
-    }
-    if (!targetNode) return null;
-    var remaining = charOffset - runningOffset;
+    var located = this.textNodeAtCharOffset(charOffset);
+    if (!located) return null;
+    var targetNode = located.node;
+    var remaining = located.remaining;
     var text = targetNode.textContent;
     var textOffset;
     if (afterPreviousUnit) {

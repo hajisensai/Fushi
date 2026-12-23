@@ -311,6 +311,8 @@ var P = window.__fushiReaderParts;
       this.walkTextNodes(this.root, (function(node) {
         this.sourceTextOffsets.set(node, count);
         this.sourceTextRawOffsets.set(node, rawCount);
+        // 遍历是 VN 自己的（要单独对账），逐节点计数与装章对账共用（R.measureTextNode）。
+        var measured = R.measureTextNode(node);
         var entry = {
           node: node,
           order: this.sourceOrderForTextNode(node),
@@ -319,11 +321,11 @@ var P = window.__fushiReaderParts;
           startChar: count,
           startRaw: rawCount,
           startMatchable: matchableCount,
-          text: node.textContent || ''
+          text: measured.text
         };
-        count += countChars(entry.text);
+        count += measured.studyUnits;
         rawCount += countRawChars(entry.text);
-        matchableCount += normalizeText(entry.text).length;
+        matchableCount += measured.matchableLength;
         entry.endChar = count;
         entry.endRaw = rawCount;
         this.textEntries.push(entry);

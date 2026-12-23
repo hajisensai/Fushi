@@ -46,7 +46,9 @@ install: function(C) {
   M.sentence_audio_relocation(C, K);
   M.core(C, K);
   // 在任何 mode / 部件改动 DOM 之前对账（见 R.reconcileTextMap）。
-  window.__fushiReaderCore.reconcileTextMap(C, 'document', window.__fushiReaderCore.countDocumentText());
+  if (C.textMap) {
+    window.__fushiReaderCore.reconcileTextMap(C, 'document', window.__fushiReaderCore.countDocumentText());
+  }
   M.part_ruby_gap(C, K);
   window.__fushiEngineModeModules.forEach(function(run) { run(C, K); });
   window.__fushiInstallShell(C);

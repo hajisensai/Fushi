@@ -676,7 +676,6 @@ window.__fushiReaderParts.seamlessChapters = function(C) {
   }
   function rebuildEngineIndex() {
     var r = reader();
-    r._textIndexCache = null;
     if (r.paginationMetrics !== undefined) r.paginationMetrics = null;
     r.buildNodeOffsets();
     if (window.__fushiLanes && typeof window.__fushiLanes.repaint === 'function') window.__fushiLanes.repaint();
