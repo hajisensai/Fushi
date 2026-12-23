@@ -5951,7 +5951,7 @@ class VideoSourceScrapeCoordinator
     String? lastError,
   }) {
     final int now = DateTime.now().millisecondsSinceEpoch;
-    return database.updateVideoSourceScrapeRun(
+    return database.finishVideoSourceScrapeRun(
       runId,
       VideoSourceScrapeRunsCompanion(
         status: Value<String>(status),

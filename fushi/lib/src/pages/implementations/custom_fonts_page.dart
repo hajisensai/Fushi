@@ -357,6 +357,7 @@ Future<bool> deleteCustomFontFileIfUnreferenced({
   }
   final File file = File(filePath);
   if (!await file.exists()) return false;
+  await database.flushCommitsToDisk();
   await file.delete();
   return true;
 }

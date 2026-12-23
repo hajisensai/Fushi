@@ -89,8 +89,16 @@ final class DictionaryInstall {
 
   /// 已恢复的目录没有对应的 old-i，重放不会再碰它。未完成的复制也
   /// 整体挪走，不在原路径做递归删除，保证回滚中断时可继续。
-  Future<void> finish({required bool committed}) async {
-    if (!committed) {
+  ///
+  /// 提交成立时先经 [flushCommits] 让元数据落盘，再摘日志、删旧本：断电后库退回旧词典而
+  /// 日志与旧本已经没了，就无从恢复。落盘失败抛出，日志与旧本原样留给下次恢复。
+  Future<void> finish({
+    required bool committed,
+    required Future<void> Function() flushCommits,
+  }) async {
+    if (committed) {
+      await flushCommits();
+    } else {
       if ((!hadDestination || await _backup(0).exists()) &&
           await destination.exists()) {
         await destination.rename(path.join(holding.path, 'discard'));
@@ -111,8 +119,9 @@ final class DictionaryInstall {
 
   static Future<void> recover(
     Directory root,
-    String? Function(String name) installedStamp,
-  ) async {
+    String? Function(String name) installedStamp, {
+    required Future<void> Function() flushCommits,
+  }) async {
     final File journal = _manifest(root);
     if (!await journal.exists()) return;
     // 日志是本机写的，但可能被截断 / 改坏：任何形状不对都按 FormatException 报，
@@ -149,7 +158,10 @@ final class DictionaryInstall {
       names,
       hadDestination,
     );
-    await plan.finish(committed: installedStamp(names.first) == stamp);
+    await plan.finish(
+      committed: installedStamp(names.first) == stamp,
+      flushCommits: flushCommits,
+    );
   }
 }
 

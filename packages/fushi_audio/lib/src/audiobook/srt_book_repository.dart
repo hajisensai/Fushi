@@ -653,6 +653,7 @@ class SrtBookRepository {
     if (!deleteLocalFiles || before == null) {
       return SrtBookDeleteResult(deleted: deleted);
     }
+    await _db.flushCommitsToDisk();
     return SrtBookDeleteResult(
       deleted: deleted,
       localFiles: await deleteAudiobookLocalFiles(

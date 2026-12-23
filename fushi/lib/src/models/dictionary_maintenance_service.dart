@@ -508,6 +508,7 @@ class DictionaryMaintenanceService {
       // 逐个条目删而不是删掉资源根本身：隔离区（删不掉时的落脚点）建在被删目录的
       // 父级，只有这样它才落在资源根下、被启动清理扫到。根目录保留，省掉 recreate。
       if (_resourceDirectory.existsSync()) {
+        await _host.database.flushCommitsToDisk();
         for (final FileSystemEntity entity in _resourceDirectory.listSync()) {
           if (entity is Directory) {
             await deleteDictionaryDirectory(
@@ -575,6 +576,7 @@ class DictionaryMaintenanceService {
         <({String name, int order, bool hidden})>[released],
       );
 
+      await _host.database.flushCommitsToDisk();
       await deleteDictionaryDirectory(
         Directory(path.join(_resourceDirectory.path, dictionary.name)),
         // 删完把剩下的词典装回引擎（释放映射时整个引擎被清空了）。

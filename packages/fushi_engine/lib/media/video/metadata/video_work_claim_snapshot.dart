@@ -617,6 +617,7 @@ Future<VideoWorkClaimRevertResult> revertVideoWorkClaim(
       '恢复失败，状态未变：$error',
     );
   }
+  await db.flushCommitsToDisk();
   await journal.commit();
   await discardVideoWorkClaimBackups(snapshot);
   db.notifyUpdates(<TableUpdate>{

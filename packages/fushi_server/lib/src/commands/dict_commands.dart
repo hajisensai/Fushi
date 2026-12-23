@@ -495,6 +495,7 @@ Dictionaries (offline; changes reach the engine after serve restarts):
       );
     }
     await rt.db.deleteDictionaryMeta(name);
+    await rt.db.flushCommitsToDisk();
     final DictDirDeleteOutcome outcome = await deleteDictionaryDirectory(
       Directory(p.join(rt.paths.dictionaryResources.path, name)),
       reloadEngine: () {},

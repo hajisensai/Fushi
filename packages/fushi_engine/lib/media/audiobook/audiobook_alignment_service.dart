@@ -767,6 +767,7 @@ Future<void> discardPersistedSubtitleCopy({
     final File old = File(oldPath);
     if (!old.existsSync()) return;
     if (await discardIntoManagedReclaim(db, oldPath, isDir: false)) return;
+    await db.flushCommitsToDisk();
     await old.delete();
   } catch (e, stack) {
     engineLog.log('AudiobookAlignmentService.discardOldSubtitle', e, stack);

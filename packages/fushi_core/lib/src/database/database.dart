@@ -24,6 +24,7 @@ import 'package:sqlite3/common.dart' show CommonDatabase;
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 import 'package:fushi_failures/fushi_failures.dart' show ContractError;
 
+import '../utils/flush_file.dart';
 import '../utils/fushi_debug_print.dart';
 import '../utils/owned_isolate.dart';
 import '../utils/ttu_sanitize.dart';
@@ -694,6 +695,13 @@ void _applyOpenPragmas(CommonDatabase db) {
   // profiler 的 SIGPROF 打断每次睡眠，5s 实际只剩几十毫秒；改装按墙钟计时的 handler。
   installWallClockBusyTimeout(db);
   db.execute('PRAGMA journal_mode=WAL');
+  // WAL + NORMAL：提交只追加 `-wal`、不等落盘，检查点才 fsync；默认的 FULL 每次提交都
+  // fsync 一次，逐条提交的写入（下载进度、偏好、合集成员）时间几乎全花在等盘上。
+  // 断电语义：app 崩溃 / 被杀不丢任何已提交的事务（内容已在系统缓存里）；断电或系统崩溃
+  // 可能丢掉最近若干次提交，库回到更早的一个一致状态，不会损坏、也不会只剩半个事务。
+  // 提交之后要做库外不可重做的事（删文件等）的地方，先调
+  // [FushiDatabase.flushCommitsToDisk]。产品代码里只有这一处设 synchronous。
+  db.execute('PRAGMA synchronous=NORMAL');
   db.execute('PRAGMA foreign_keys = ON');
   // 「检查数据库」修乱码行用的自定义函数（见 sql_functions.dart）。连接开在开库
   // isolate 里、drift 服务端也在那里，函数体在那个 isolate 执行。
