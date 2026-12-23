@@ -445,14 +445,10 @@ class VideoLibraryIntake {
           origin: origin,
           organizeKey: organizeKey,
         );
-        for (final String uid in episodeUids) {
-          await _db.addToCollection(
-            collectionId,
-            MediaKind.video,
-            uid,
-            userIntent: false,
-          );
-        }
+        await _db.addAllToCollection(collectionId, <CollectionMemberAddition>[
+          for (final String uid in episodeUids)
+            CollectionMemberAddition.of(MediaKind.video, uid),
+        ], userIntent: false);
       },
     );
     return (
@@ -546,33 +542,31 @@ class VideoLibraryIntake {
       playlistMoveCandidates: moveCandidates,
       alongside: (List<VideoAdmissionOutcome> outcomes) async {
         if (sourceId != null) {
-          for (final String uid in retained) {
-            if (members[uid]!.sourceId == null) {
-              await _repo.assignSourceIfNull(uid, sourceId);
-            }
-          }
+          await _repo.assignSourcesIfNull(<String>[
+            for (final String uid in retained)
+              if (members[uid]!.sourceId == null) uid,
+          ], sourceId);
         }
+        final List<CollectionMemberAddition> joining =
+            <CollectionMemberAddition>[];
         for (final VideoAdmissionOutcome outcome in outcomes) {
           final String uid = outcome.admittedOrThrow.bookUid;
           if (!retained.add(uid) || members.containsKey(uid)) continue;
-          await _db.addToCollection(
-            collectionId,
-            MediaKind.video,
-            uid,
-            userIntent: false,
-          );
-          added++;
+          joining.add(CollectionMemberAddition.of(MediaKind.video, uid));
         }
-        for (final String uid in members.keys) {
-          if (retained.contains(uid)) continue;
-          await _db.removeFromCollection(
-            collectionId,
-            MediaKind.video,
-            uid,
-            userIntent: false,
-          );
-          removed++;
-        }
+        await _db.addAllToCollection(collectionId, joining, userIntent: false);
+        added = joining.length;
+        final List<CollectionMemberKey> leaving = <CollectionMemberKey>[
+          for (final String uid in members.keys)
+            if (!retained.contains(uid))
+              (mediaType: MediaKind.video.dbValue, entryKey: uid),
+        ];
+        await _db.removeAllFromCollection(
+          collectionId,
+          leaving,
+          userIntent: false,
+        );
+        removed = leaving.length;
       },
     );
     return (added: added, removed: removed);
@@ -1343,12 +1337,11 @@ class VideoLibraryIntake {
       await _repo.applyMediaFileMoves(moved: MovedMediaFiles(s.moves));
     }
     if (sourceId != null) {
-      for (final String uid in <String>{...s.movedUids, ...s.reownUids}) {
-        await _repo.assignSource(uid, sourceId);
-      }
-      for (final String uid in s.unownedClaims) {
-        await _repo.assignSourceIfNull(uid, sourceId);
-      }
+      await _repo.assignSources(<String>{
+        ...s.movedUids,
+        ...s.reownUids,
+      }, sourceId);
+      await _repo.assignSourcesIfNull(s.unownedClaims, sourceId);
     }
     for (final ({VideoBookRow stale, String liveUid}) merge in s.merges) {
       await _mergeMovedDuplicate(stale: merge.stale, liveUid: merge.liveUid);

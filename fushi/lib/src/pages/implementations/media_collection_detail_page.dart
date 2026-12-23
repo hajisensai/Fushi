@@ -2107,9 +2107,10 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
           group.name,
           collectionType: 'playlist',
         );
-        for (final String uid in group.memberIds) {
-          await widget.database.addToCollection(id, MediaKind.video, uid);
-        }
+        await widget.database.addAllToCollection(id, <CollectionMemberAddition>[
+          for (final String uid in group.memberIds)
+            CollectionMemberAddition.of(MediaKind.video, uid),
+        ]);
         newIds.add(id);
       }
       // 前传/续作链：只连真实季（extras 组无先后语义，不入链）。source 用

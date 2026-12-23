@@ -162,18 +162,18 @@ Future<LegacyDiscStreamMigrationReport> migrateLegacyDiscStreamRows(
         ))
           if (item.mediaType == MediaKind.video.dbValue) item.entryKey,
       };
-      for (final String uid in titleUids) {
-        if (existing.contains(uid)) continue;
-        await db.addToCollectionRaw(
-          collectionId,
-          MediaKind.video.dbValue,
-          uid,
-          // 迁移是自动路径，不接手合集所有权；但成员是用户当初放进来的，钉住。
-          userIntent: false,
-          pinnedByUser: true,
-        );
-        carried++;
-      }
+      // 迁移是自动路径，不接手合集所有权；但成员是用户当初放进来的，钉住。
+      final List<CollectionMemberAddition> joining = <CollectionMemberAddition>[
+        for (final String uid in titleUids)
+          if (!existing.contains(uid))
+            CollectionMemberAddition.of(
+              MediaKind.video,
+              uid,
+              pinnedByUser: true,
+            ),
+      ];
+      await db.addAllToCollection(collectionId, joining, userIntent: false);
+      carried += joining.length;
     }
     stale.addAll(rows.map((VideoBookRow row) => row.bookUid));
   }

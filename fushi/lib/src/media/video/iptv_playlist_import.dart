@@ -476,29 +476,25 @@ Future<IptvPlaylistImportResult> importIptvChannels({
         for (final MediaCollectionItemRow item in current)
           if (item.mediaType == videoType) item.entryKey,
       };
-      int added = 0;
-      for (final String uid in desired) {
-        if (currentKeys.contains(uid)) continue;
-        await db.addToCollection(
-          collectionId,
-          MediaKind.video,
-          uid,
-          userIntent: false,
-        );
-        added++;
-      }
-      for (final MediaCollectionItemRow item in current) {
-        if (!ownsMember(item) || desiredSet.contains(item.entryKey)) continue;
-        await db.removeFromCollection(
-          collectionId,
-          MediaKind.video,
-          item.entryKey,
-          userIntent: false,
-        );
-        removed++;
-      }
+      final List<CollectionMemberAddition> joining = <CollectionMemberAddition>[
+        for (final String uid in desired)
+          if (!currentKeys.contains(uid))
+            CollectionMemberAddition.of(MediaKind.video, uid),
+      ];
+      await db.addAllToCollection(collectionId, joining, userIntent: false);
+      final List<CollectionMemberKey> leaving = <CollectionMemberKey>[
+        for (final MediaCollectionItemRow item in current)
+          if (ownsMember(item) && !desiredSet.contains(item.entryKey))
+            (mediaType: item.mediaType, entryKey: item.entryKey),
+      ];
+      await db.removeAllFromCollection(
+        collectionId,
+        leaving,
+        userIntent: false,
+      );
+      removed += leaving.length;
       // 有新频道加入时按列表顺序排本来源的成员（其余成员的相对位置不动）。
-      if (added > 0 && !created) {
+      if (joining.isNotEmpty && !created) {
         await db.reorderCollectionItemsAutomatically(
           collectionId,
           <CollectionMemberKey>[
@@ -512,17 +508,14 @@ Future<IptvPlaylistImportResult> importIptvChannels({
 
     // 清单里已没有对应分组的本来源合集：移出本来源的频道（移空即随之删除）。
     for (final MediaCollectionRow c in unmatched) {
-      for (final MediaCollectionItemRow item
-          in itemsByCollection[c.id] ?? const <MediaCollectionItemRow>[]) {
-        if (!ownsMember(item)) continue;
-        await db.removeFromCollection(
-          c.id,
-          MediaKind.video,
-          item.entryKey,
-          userIntent: false,
-        );
-        removed++;
-      }
+      final List<CollectionMemberKey> leaving = <CollectionMemberKey>[
+        for (final MediaCollectionItemRow item
+            in itemsByCollection[c.id] ?? const <MediaCollectionItemRow>[])
+          if (ownsMember(item))
+            (mediaType: item.mediaType, entryKey: item.entryKey),
+      ];
+      await db.removeAllFromCollection(c.id, leaving, userIntent: false);
+      removed += leaving.length;
     }
     staleUids = existingOwnUids.difference(desiredAll);
   });

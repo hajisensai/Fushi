@@ -3034,20 +3034,83 @@ mixin _FushiDbVideoDomain
 
   Future<void> upsertVideoDownloadJobFile(
     VideoDownloadJobFilesCompanion file,
-  ) async {
-    if (!file.jobId.present || !file.originalRelativePath.present) {
-      throw ArgumentError('download job file requires jobId and original path');
+  ) => writeVideoDownloadJobFiles(
+    upserts: <VideoDownloadJobFilesCompanion>[file],
+  );
+
+  /// 一批任务文件行一次写齐（一个事务、监听者收到一次变更），返回真正写了的行数。
+  /// 多行不在循环里逐行调单行写口（lint `fushi_batch_db_writes`）。
+  ///
+  /// [updates]（行 id → 改动）只写内容真变了的行：除 `updatedAt` 外每一列都与库里相同的
+  /// 跳过、不推进 `updatedAt`；已不在库里的 id 跳过。[upserts] 按 `(jobId, 种子内路径)`
+  /// 新建或覆盖。
+  Future<int> writeVideoDownloadJobFiles({
+    Map<int, VideoDownloadJobFilesCompanion> updates =
+        const <int, VideoDownloadJobFilesCompanion>{},
+    List<VideoDownloadJobFilesCompanion> upserts =
+        const <VideoDownloadJobFilesCompanion>[],
+  }) async {
+    for (final VideoDownloadJobFilesCompanion file in upserts) {
+      if (!file.jobId.present || !file.originalRelativePath.present) {
+        throw ArgumentError(
+          'download job file requires jobId and original path',
+        );
+      }
     }
-    await into(videoDownloadJobFiles).insert(
-      file,
-      onConflict: DoUpdate(
-        (_) => file,
-        target: <Column<Object>>[
-          videoDownloadJobFiles.jobId,
-          videoDownloadJobFiles.originalRelativePath,
-        ],
-      ),
-    );
+    if (updates.isEmpty && upserts.isEmpty) return 0;
+    return transaction(() async {
+      final Map<int, VideoDownloadJobFilesCompanion> changed =
+          <int, VideoDownloadJobFilesCompanion>{
+            if (updates.isNotEmpty)
+              for (final VideoDownloadJobFileRow row in await (select(
+                videoDownloadJobFiles,
+              )..where((t) => t.id.isInKeys(updates.keys))).get())
+                if (_changesJobFile(row, updates[row.id]!))
+                  row.id: updates[row.id]!,
+          };
+      if (changed.isEmpty && upserts.isEmpty) return 0;
+      await batch((Batch b) {
+        for (final MapEntry<int, VideoDownloadJobFilesCompanion> e
+            in changed.entries) {
+          b.update(
+            videoDownloadJobFiles,
+            e.value,
+            where: ($VideoDownloadJobFilesTable t) => t.id.equals(e.key),
+          );
+        }
+        for (final VideoDownloadJobFilesCompanion file in upserts) {
+          b.insert(
+            videoDownloadJobFiles,
+            file,
+            onConflict: DoUpdate(
+              (_) => file,
+              target: <Column<Object>>[
+                videoDownloadJobFiles.jobId,
+                videoDownloadJobFiles.originalRelativePath,
+              ],
+            ),
+          );
+        }
+      });
+      return changed.length + upserts.length;
+    });
+  }
+
+  /// [patch] 会不会改动 [row]（`updatedAt` 自己不算改动）。按落库形态逐列比。
+  bool _changesJobFile(
+    VideoDownloadJobFileRow row,
+    VideoDownloadJobFilesCompanion patch,
+  ) {
+    final Map<String, Expression<Object>> stored = row.toColumns(false);
+    return patch
+        .toColumns(false)
+        .entries
+        .any(
+          (MapEntry<String, Expression<Object>> e) =>
+              e.key != videoDownloadJobFiles.updatedAt.name &&
+              (e.value as Variable<Object>).value !=
+                  (stored[e.key]! as Variable<Object>).value,
+        );
   }
 
   /// 所有任务里已经落进库的视频文件（`kind = video` 且有最终路径）。「这部作品
@@ -3152,11 +3215,14 @@ mixin _FushiDbVideoDomain
     await (delete(
       videoDownloadJobFiles,
     )..where(($VideoDownloadJobFilesTable t) => t.jobId.equals(jobId))).go();
-    for (final VideoDownloadJobFilesCompanion file in files) {
-      await into(
-        videoDownloadJobFiles,
-      ).insert(file.copyWith(jobId: Value<String>(jobId)));
-    }
+    if (files.isEmpty) return;
+    await batch(
+      (Batch b) =>
+          b.insertAll(videoDownloadJobFiles, <VideoDownloadJobFilesCompanion>[
+            for (final VideoDownloadJobFilesCompanion file in files)
+              file.copyWith(jobId: Value<String>(jobId)),
+          ]),
+    );
   });
 
   Future<void> upsertVideoDownloadJobSubtitle(

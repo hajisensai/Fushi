@@ -74,7 +74,8 @@ class VideoFolderGroupCoordinator {
     };
     final List<String> createdVideoUids = <String>[];
     final List<String> reusedVideoUids = <String>[];
-    bool backfilled = false;
+    final List<String> unowned = <String>[];
+    final List<String> regrouped = <String>[];
     for (final String path in paths) {
       final VideoBookRow? row = booksByPath[normalizeVideoPath(path)];
       if (row == null) continue;
@@ -84,21 +85,21 @@ class VideoFolderGroupCoordinator {
         reusedVideoUids.add(row.bookUid);
       }
       if (sourceId != null && row.sourceId == null) {
-        await _repository.assignSourceIfNull(row.bookUid, sourceId);
-        backfilled = true;
+        unowned.add(row.bookUid);
       }
       // 一次性导入随后会删除临时来源，组织选择不能随 sourceId 一起丢失。
       if (row.videoGroupingMode != groupingMode) {
-        await (_database.update(_database.videoBooks)
-              ..where((tbl) => tbl.bookUid.equals(row.bookUid)))
-            .write(VideoBooksCompanion(videoGroupingMode: Value(groupingMode)));
-        backfilled = true;
+        regrouped.add(row.bookUid);
       }
     }
+    if (sourceId != null) {
+      await _repository.assignSourcesIfNull(unowned, sourceId);
+    }
+    await _database.setVideoBooksGroupingMode(regrouped, groupingMode);
 
     // 真回填了来源 / 组织方式才重读，让候选合集的来源判定与数据库一致；没写库时
     // 上面那份就是当前内容，不再整表读第二遍。
-    if (backfilled) {
+    if (unowned.isNotEmpty || regrouped.isNotEmpty) {
       books = await _repository.listAll();
       booksByPath = <String, VideoBookRow>{
         for (final VideoBookRow row in books)
@@ -299,7 +300,6 @@ class VideoFolderGroupCoordinator {
         );
       }
 
-      bool changed = false;
       List<MediaCollectionItemRow> current =
           itemsByCollection[collection.id] ?? <MediaCollectionItemRow>[];
       final Set<String> currentVideoUids = current
@@ -320,18 +320,18 @@ class VideoFolderGroupCoordinator {
               collection.name,
               collection.collectionType,
             );
-      for (final VideoBookRow row in groupRows) {
-        if (removedMembers.contains(row.bookUid)) continue;
-        if (currentVideoUids.add(row.bookUid)) {
-          await _database.addToCollection(
-            collection.id,
-            MediaKind.video,
-            row.bookUid,
-            userIntent: false,
-          );
-          changed = true;
-        }
-      }
+      final List<CollectionMemberAddition> joining = <CollectionMemberAddition>[
+        for (final VideoBookRow row in groupRows)
+          if (!removedMembers.contains(row.bookUid) &&
+              currentVideoUids.add(row.bookUid))
+            CollectionMemberAddition.of(MediaKind.video, row.bookUid),
+      ];
+      await _database.addAllToCollection(
+        collection.id,
+        joining,
+        userIntent: false,
+      );
+      bool changed = joining.isNotEmpty;
 
       current = await _database.getCollectionItems(collection.id);
       index.replaceMembers(collection.id, current);
@@ -465,7 +465,6 @@ class VideoFolderGroupCoordinator {
                 )
                 .map((MediaCollectionItemRow item) => item.entryKey)
                 .toSet();
-        bool changed = false;
         // 恢复自动分组新建的目录合集与上面建前检查同一口径越过成员墓碑：只在建前
         // 越过、这里仍按墓碑跳过，会建出缺集甚至空的合集（BUG-3654）。已存在的
         // 合集不是被解散的，用户从里面移出的集照旧尊重。
@@ -480,18 +479,21 @@ class VideoFolderGroupCoordinator {
               .localPathOrEmpty(a.videoPath)
               .compareTo(rootRegistry.localPathOrEmpty(b.videoPath)),
         );
-        for (final VideoBookRow row in entry.value) {
-          if (removedMembers.contains(row.bookUid)) continue;
-          if (!members.add(row.bookUid)) continue;
-          await _database.addToCollection(
-            collection.id,
-            MediaKind.video,
-            row.bookUid,
-            userIntent: false,
-          );
-          changed = true;
+        final List<CollectionMemberAddition> joining =
+            <CollectionMemberAddition>[
+              for (final VideoBookRow row in entry.value)
+                if (!removedMembers.contains(row.bookUid) &&
+                    members.add(row.bookUid))
+                  CollectionMemberAddition.of(MediaKind.video, row.bookUid),
+            ];
+        await _database.addAllToCollection(
+          collection.id,
+          joining,
+          userIntent: false,
+        );
+        if (!created && joining.isNotEmpty) {
+          updatedCollectionIds.add(collection.id);
         }
-        if (!created && changed) updatedCollectionIds.add(collection.id);
       },
     );
   }

@@ -1,0 +1,51 @@
+import 'ledger.dart';
+
+/// `fushi_batch_db_writes` 的账。规则说明见 `lib/src/rules/batch_db_writes.dart`。
+///
+/// 一批条目一次写完：有批量写口的 `FushiDatabase` 单条写口不许出现在循环里。
+/// kind = 单条写口的方法名。
+abstract final class BatchDbWrites {
+  static const String ruleName = 'fushi_batch_db_writes';
+
+  /// 单条写口 → 该用的批量写口。新增一对「单条 + 批量」就在这里登记。
+  static const Map<String, String> batchOf = <String, String>{
+    'addToCollection': 'addAllToCollection',
+    'addToCollectionRaw': 'addAllToCollection',
+    'removeFromCollection': 'removeAllFromCollection',
+    'removeFromCollectionRaw': 'removeAllFromCollection',
+    'removeFromCollectionAutomatically': 'removeAllFromCollectionAutomatically',
+    'removeEntryFromAllCollections': 'removeEntriesFromAllCollections',
+    'adoptRemoteCollectionMember': 'adoptRemoteCollectionMembers',
+    'setEpubBookCompleted': 'setEpubBooksCompleted',
+    'updateVideoDownloadJobFile': 'writeVideoDownloadJobFiles',
+    'upsertVideoDownloadJobFile': 'writeVideoDownloadJobFiles',
+  };
+
+  static final RuleLedger ledger = RuleLedger(
+    name: ruleName,
+    scope: const <String>[
+      'fushi/lib/',
+      'packages/fushi_core/lib/',
+      'packages/fushi_engine/lib/',
+      'packages/fushi_server/lib/',
+    ],
+    kinds: batchOf.keys.toSet(),
+    allowances: const <Allowance>[
+      Allowance(
+        'packages/fushi_engine/lib/media/video/download/video_download_pipeline/'
+            'library_video_stages.part.dart',
+        'updateVideoDownloadJobFile',
+        1,
+        '伴随件逐个在磁盘上改名，改完一个就得把新位置落库：攒到最后写，中途被杀掉时'
+            '已搬走的文件在库里还指着旧位置',
+      ),
+      Allowance(
+        'packages/fushi_engine/lib/media/video/video_library_intake.dart',
+        'addToCollection',
+        1,
+        '同一个条目加进若干个不同的合集（循环的是合集，每个合集只加一条），'
+            '批量写口是「一个合集加一批成员」，用不上',
+      ),
+    ],
+  );
+}

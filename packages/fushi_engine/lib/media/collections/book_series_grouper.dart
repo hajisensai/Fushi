@@ -359,14 +359,14 @@ class BookSeriesGrouper {
       collection = (await _database.getMediaCollectionById(id))!;
       playlistByName[name] = collection;
     }
-    for (final _Member m in toAdd) {
-      await _database.addToCollection(
-        collection.id,
-        m.kind,
-        m.uid,
-        userIntent: false,
-      );
-    }
+    await _database.addAllToCollection(
+      collection.id,
+      <CollectionMemberAddition>[
+        for (final _Member m in toAdd)
+          CollectionMemberAddition.of(m.kind, m.uid),
+      ],
+      userIntent: false,
+    );
     if (collection.orderUpdatedAt == 0) {
       await _sortMembers(collection.id, groupKey, byMember);
     }

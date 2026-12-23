@@ -3854,9 +3854,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     );
     if (name == null || !mounted) return;
     final int collectionId = await db.createMediaCollection(name);
-    for (final ShelfEntryRef ref in refs) {
-      await db.addToCollection(collectionId, ref.mediaType, ref.entryKey);
-    }
+    await db.addAllToCollection(collectionId, <CollectionMemberAddition>[
+      for (final ShelfEntryRef ref in refs)
+        CollectionMemberAddition.of(ref.mediaType, ref.entryKey),
+    ]);
     if (!mounted) return;
     _exitSelectionMode();
     await _loadLibraryMaps();
@@ -3869,9 +3870,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     int collectionId,
     List<ShelfEntryRef> refs,
   ) async {
-    for (final ShelfEntryRef ref in refs) {
-      await db.addToCollection(collectionId, ref.mediaType, ref.entryKey);
-    }
+    await db.addAllToCollection(collectionId, <CollectionMemberAddition>[
+      for (final ShelfEntryRef ref in refs)
+        CollectionMemberAddition.of(ref.mediaType, ref.entryKey),
+    ]);
     if (!mounted) return;
     _exitSelectionMode();
     await _loadLibraryMaps();
@@ -3918,9 +3920,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       targetId: targetId,
       sourceIds: collectionIds,
     );
-    for (final ShelfEntryRef ref in refs) {
-      await db.addToCollection(targetId, ref.mediaType, ref.entryKey);
-    }
+    await db.addAllToCollection(targetId, <CollectionMemberAddition>[
+      for (final ShelfEntryRef ref in refs)
+        CollectionMemberAddition.of(ref.mediaType, ref.entryKey),
+    ]);
     await db.renameMediaCollection(targetId, name);
     if (!mounted) return;
     _exitSelectionMode();

@@ -749,6 +749,72 @@ void main() {
     },
   );
 
+  test(
+    'legacy reconcile keeps the files it verified before a missing one stops '
+    'it',
+    () async {
+      final _FakeTorrentBackend backend = _FakeTorrentBackend(
+        files: <TorrentFileEntry>[
+          for (int i = 0; i < 3; i++)
+            TorrentFileEntry(
+              name: 'Show.S01E0${i + 1}.mkv',
+              size: 4,
+              progress: 1,
+              index: i,
+            ),
+        ],
+      );
+      late _PipelineEnvironment environment;
+      late Directory downloadDirectory;
+      environment = await _PipelineEnvironment.create(
+        backend: backend,
+        backendResolver: (_) async => VideoDownloadBackendBinding(
+          backend: backend,
+          identity: _expectedIdentity,
+          pathMappings: <VideoDownloadPathMapping>[
+            VideoDownloadPathMapping(
+              remoteRoot: '/downloads',
+              localRoot: downloadDirectory.path,
+            ),
+          ],
+        ),
+      );
+      addTearDown(environment.close);
+      downloadDirectory = Directory(p.join(environment.root.path, 'legacy'));
+      await downloadDirectory.create(recursive: true);
+      final File first = File(
+        p.join(downloadDirectory.path, 'Show.S01E01.mkv'),
+      );
+      await first.writeAsBytes(<int>[1, 2, 3, 4]);
+      const String jobId = 'legacy-partial-job';
+      await environment.insertJob(
+        jobId: jobId,
+        stage: VideoDownloadJobStage.organize,
+        organizationPolicy: 'legacy',
+        observedSavePath: '/downloads',
+        withoutTargetSource: true,
+      );
+      environment.service.wake();
+      final VideoDownloadJobRow job = await _waitForJob(
+        environment.database,
+        jobId,
+        (VideoDownloadJobRow row) =>
+            row.lifecycle == VideoDownloadJobLifecycle.needsAttention,
+      );
+      expect(job.lastError, contains('not accessible'));
+      final List<VideoDownloadJobFileRow> files = await environment.database
+          .getVideoDownloadJobFiles(jobId);
+      expect(
+        <String?>[
+          for (final VideoDownloadJobFileRow row in files)
+            rootRegistry.resolveNullable(row.finalAbsolutePath),
+        ],
+        <String?>[first.path, null, null],
+      );
+      expect(files.first.status, VideoDownloadJobFileStatus.organized);
+    },
+  );
+
   test('legacy subtitle never overwrites an existing sidecar', () async {
     final _FakeTorrentBackend backend = _FakeTorrentBackend(
       files: const <TorrentFileEntry>[

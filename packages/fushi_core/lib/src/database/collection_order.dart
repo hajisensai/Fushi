@@ -11,12 +11,40 @@
 /// 展示序，两侧同一份实现不会漂开。
 library;
 
+import 'media_kind.dart';
+
 /// 合集成员的身份键：`(mediaType, entryKey)` 记录。
 ///
 /// **值相等的 record，不是拼分隔符的字符串**：entryKey 是用户数据（epub=bookKey /
 /// srt=uid / video=bookUid / game=galgames.id，其中不乏路径与用户命名），任何分隔符
 /// 都可能出现在数据里造成歧义碰撞。record 的相等性按字段逐个比，无此风险。
 typedef CollectionMemberKey = ({String mediaType, String entryKey});
+
+/// 要加进合集的一个成员（[FushiDatabase.addAllToCollection]）。
+///
+/// [mediaType] 是裸串：合并 / 转移把现有成员行原样搬家时，行值可能是对端未来新增的未知
+/// 种类。本机条目用 [CollectionMemberAddition.of]。
+///
+/// [pinnedByUser] 为 null 时跟随那次写入的 `userIntent`（v159「用户亲手放进来」）。
+final class CollectionMemberAddition {
+  const CollectionMemberAddition(
+    this.mediaType,
+    this.entryKey, {
+    this.pinnedByUser,
+  });
+
+  CollectionMemberAddition.of(
+    MediaKind kind,
+    this.entryKey, {
+    this.pinnedByUser,
+  }) : mediaType = kind.dbValue;
+
+  final String mediaType;
+  final String entryKey;
+  final bool? pinnedByUser;
+
+  CollectionMemberKey get key => (mediaType: mediaType, entryKey: entryKey);
+}
 
 /// 保序合并：把「一部分成员的新相对顺序」合并回全表顺序。
 ///

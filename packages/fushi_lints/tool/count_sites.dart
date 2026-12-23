@@ -28,6 +28,7 @@ import 'package:analyzer/file_system/physical_file_system.dart';
 import 'package:analyzer/workspace/workspace.dart';
 import 'package:fushi_lints/src/ratchet.dart';
 import 'package:fushi_lints/src/rules/backup_merge_database_handle.dart';
+import 'package:fushi_lints/src/rules/batch_db_writes.dart';
 import 'package:fushi_lints/src/rules/episode_session_threading.dart';
 import 'package:fushi_lints/src/rules/no_dynamic_calls.dart';
 import 'package:fushi_lints/src/rules/playback_play_sites.dart';
@@ -46,6 +47,7 @@ Map<String, RatchetedRule Function()> _rules =
       BackupMergeDatabaseHandleRule.ruleName: BackupMergeDatabaseHandleRule.new,
       StatFactReadsViaService.ruleName: StatFactReadsViaService.new,
       VideoRowsViaIntakeRule.ruleName: VideoRowsViaIntakeRule.new,
+      BatchDbWritesRule.ruleName: BatchDbWritesRule.new,
     };
 
 Future<void> main(List<String> args) async {

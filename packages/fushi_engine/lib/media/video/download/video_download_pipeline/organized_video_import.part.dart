@@ -89,18 +89,18 @@ final class _OrganizedVideoImport {
     final _DiscImportOutcome discOutcome = await _importDiscs(discs, source);
     _pipeline._ensureLeaseHeld();
     final int now = _pipeline._now().millisecondsSinceEpoch;
-    for (final int fileId in <int>{
-      for (final VideoDownloadJobFileRow file in files) file.id,
-      for (final VideoDownloadJobDisc disc in discs) ...disc.fileIds,
-    }) {
-      await _pipeline.database.updateVideoDownloadJobFile(
-        fileId,
-        VideoDownloadJobFilesCompanion(
-          status: const Value<String>(VideoDownloadJobFileStatus.imported),
-          updatedAt: Value<int>(now),
-        ),
-      );
-    }
+    await _pipeline.database.writeVideoDownloadJobFiles(
+      updates: <int, VideoDownloadJobFilesCompanion>{
+        for (final int fileId in <int>{
+          for (final VideoDownloadJobFileRow file in files) file.id,
+          for (final VideoDownloadJobDisc disc in discs) ...disc.fileIds,
+        })
+          fileId: VideoDownloadJobFilesCompanion(
+            status: const Value<String>(VideoDownloadJobFileStatus.imported),
+            updatedAt: Value<int>(now),
+          ),
+      },
+    );
     if (discOutcome.failed.isNotEmpty) {
       // IFO 两份都坏的 DVD：盘已原样落位，但读不出标题、进不了库。显式报出来，
       // 不当成完成（其余盘与散装视频已入库，重放时幂等）。

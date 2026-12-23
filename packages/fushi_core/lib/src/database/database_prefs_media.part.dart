@@ -277,6 +277,11 @@ mixin _FushiDbPrefsMedia
   /// * 这一层抛出（保存点 / 整个事务回滚）：这一层的记录全部丢弃，其中乐观写的凭据交给
   ///   [PrefsCore.abandonWrites]，缓存退回库里的真值。
   ///
+  /// 表更新跟着同一帧走（[streamQueries] 把 drift 的广播截进帧里）：内层成功只交给外层
+  /// 事务（外层里自己监听的流随即重查），最外层提交成功后合成一次广播，这一层抛出则丢弃
+  /// ——没落库的写不惊动任何监听者。drift 自己对嵌套事务是「一结束就发给根」，外层包 N 次
+  /// 单条写口就惊动监听者 N 次，而且发生在提交之前、回滚也照发。
+  ///
   /// 序号在事务体里取而不是在调用时取：有事务开着时，后发起的事务内写会先于早发起、还在
   /// 等锁的事务外写执行，缓存必须跟库里的执行顺序走。
   ///
@@ -309,6 +314,7 @@ mixin _FushiDbPrefsMedia
         }
         rethrow;
       }
+      _dispatchFrameTableUpdates(frame, parent);
       frame.closed = true;
       if (frame.definedRootsChanged) {
         if (parent != null && !parent.closed) {
@@ -329,6 +335,41 @@ mixin _FushiDbPrefsMedia
       return result;
     }, zoneValues: <Object?, Object?>{_prefTxZoneKey: frame});
   }
+
+  /// drift 建一层事务时从这里取「事务结束后把表更新交给谁」：交出这一层帧自己的缓冲，提交
+  /// 还是丢弃由 [transaction] 定。每帧只交出一次——其余读取（不在事务里、或事务里换回了库的
+  /// 常规执行器的）拿到的仍是这条连接真正的流存储。
+  @override
+  // ignore: invalid_use_of_internal_member
+  StreamQueryStore get streamQueries {
+    final _PrefTxFrame? frame = _openPrefTxFrame();
+    if (frame != null && frame.tableUpdates == null) {
+      return frame.tableUpdates = _FrameTableUpdates();
+    }
+    return connection.streamQueries;
+  }
+
+  /// 把成功结束的一层事务攒下的表更新往外交一层。外层还在跑：交给它的事务（drift 的
+  /// 事务流存储随即重查事务里的流，并继续往外攒）；没有外层、或外层已经结算完（没被 await
+  /// 的内层晚于外层结束）：直接广播。更新规则在写的那一刻已经套过，再套一次结果不变。
+  void _dispatchFrameTableUpdates(_PrefTxFrame frame, _PrefTxFrame? parent) {
+    final Set<TableUpdate> updates =
+        frame.tableUpdates?.updates ?? const <TableUpdate>{};
+    if (updates.isEmpty) return;
+    // 来源表的增删绕过写入口直接写的，在这里记到帧上：写库方自己重读根（见 [transaction]）。
+    if (_addsOrRemovesSources(updates)) frame.definedRootsChanged = true;
+    if (parent == null || (parent.tableUpdates?.settled ?? false)) {
+      connection.streamQueries.handleTableUpdates(updates);
+    } else {
+      notifyUpdates(updates);
+    }
+  }
+
+  /// [updates] 里有没有来源表的增删。kind 为 null（自定义语句没声明种类）按「可能增删」算。
+  bool _addsOrRemovesSources(Set<TableUpdate> updates) => updates.any(
+    (TableUpdate u) =>
+        u.table == mediaSources.actualTableName && u.kind != UpdateKind.update,
+  );
 
   /// 登记一次已经执行的偏好行写入（[entries] 值为 null = 删除这一行）。必须在本连接的
   /// [transaction] 体里、语句执行**之后**调：事务外没有帧可记，直接抛。
@@ -585,13 +626,14 @@ mixin _FushiDbPrefsMedia
   /// 剩下的按写库方分：
   ///
   /// - 在本连接的 [transaction] 里：偏好写一律经 [_recordPrefWrite]，下载根变了自动记在
-  ///   事务帧上；来源表的增删即便绕过写入口直接写，也在这里记到帧上。最外层事务结束后由
-  ///   写入口自己重读（写库方 await 得到，见 [transaction]），这里不发——不另起一份与写库方
-  ///   脱钩的重读。
+  ///   事务帧上；来源表的增删即便绕过写入口直接写，也在提交时记到帧上
+  ///   （[_dispatchFrameTableUpdates]）。最外层事务结束后由写入口自己重读（写库方 await
+  ///   得到，见 [transaction]），这里不发——不另起一份与写库方脱钩的重读。
   /// - 不在本连接事务里（别的 isolate 经共享连接写来的、直接对表增删来源 / 写偏好的）：发。
   ///
-  /// 判断在派发表更新的那一刻、派发方的 Zone 里做（drift 的表更新流是同步广播，事务的更新
-  /// 在提交时、仍在事务帧里派发）：订阅方必须让回调留在派发方的 Zone 里跑，且不能暂停订阅
+  /// 判断在派发方的 Zone 里做：事务的更新在它那一帧的 Zone 里广播，投递比广播晚一个
+  /// microtask（[tableUpdates]），那时帧多半已经关了，所以认的是「这批更新就是那一帧广播
+  /// 的」，不是「帧还开着」。订阅方必须让回调留在派发方的 Zone 里跑，且不能暂停订阅
   /// （暂停后积压的更新改由恢复方的 Zone 投递，看到的就不是写库方的事务帧了）。
   Stream<void> watchDefinedRootsChangedUnhandled() =>
       tableUpdates(
@@ -603,18 +645,12 @@ mixin _FushiDbPrefsMedia
             ),
           )
           .where((Set<TableUpdate> updates) {
-            // kind 为 null（自定义语句没声明种类）按「可能增删」算。
-            final bool sourcesAddedOrRemoved = updates.any(
-              (TableUpdate u) =>
-                  u.table == mediaSources.actualTableName &&
-                  u.kind != UpdateKind.update,
-            );
-            final _PrefTxFrame? frame = _openPrefTxFrame();
-            if (frame != null) {
-              if (sourcesAddedOrRemoved) frame.definedRootsChanged = true;
+            final Object? writer = Zone.current[_prefTxZoneKey];
+            if (writer is _PrefTxFrame &&
+                (writer.tableUpdates?.updates.containsAll(updates) ?? false)) {
               return false;
             }
-            return sourcesAddedOrRemoved ||
+            return _addsOrRemovesSources(updates) ||
                 updates.any(
                   (TableUpdate u) => u.table == preferences.actualTableName,
                 );
@@ -1569,26 +1605,38 @@ mixin _FushiDbPrefsMedia
     return rows;
   }
 
-  /// 仅在视频尚未归属来源时回填 [sourceId]。
+  /// [bookUids] 里尚未归属来源的回填 [sourceId]，一条语句写完。
   ///
   /// 来源重扫复用手动导入的同路径视频时使用。只写 `source_id`，避免以整行 upsert
   /// 意外覆盖观看进度、字幕、封面或用户资料；已属于其它来源的行保持原归属。
-  Future<int> assignVideoBookSourceIfNull(String bookUid, int sourceId) =>
+  Future<int> assignVideoBooksSourceIfNull(
+    Iterable<String> bookUids,
+    int sourceId,
+  ) =>
       (update(videoBooks)..where(
             ($VideoBooksTable t) =>
-                t.bookUid.equals(bookUid) & t.sourceId.isNull(),
+                t.bookUid.isInKeys(bookUids) & t.sourceId.isNull(),
           ))
           .write(VideoBooksCompanion(sourceId: Value<int?>(sourceId)));
 
-  /// 无条件把视频改归属到 [sourceId]（只写 `source_id`，不动其它列）。
+  /// 无条件把 [bookUids] 改归属到 [sourceId]（只写 `source_id`，不动其它列），一条语句写完。
   ///
   /// 下载管线把文件放进托管来源根目录后用它收口归属：文件物理上就在这个来源
   /// 里，哪怕扫描器抢先按别的（重叠的）来源建了行，也该归托管来源，否则按
   /// `source_id` 过滤的刮削计划看不到刚导入的文件。
-  Future<int> assignVideoBookSource(String bookUid, int sourceId) =>
+  Future<int> assignVideoBooksSource(Iterable<String> bookUids, int sourceId) =>
       (update(videoBooks)
-            ..where(($VideoBooksTable t) => t.bookUid.equals(bookUid)))
+            ..where(($VideoBooksTable t) => t.bookUid.isInKeys(bookUids)))
           .write(VideoBooksCompanion(sourceId: Value<int?>(sourceId)));
+
+  /// 把 [bookUids] 的入库分组方式记成 [mode]，一条语句写完。
+  Future<int> setVideoBooksGroupingMode(
+    Iterable<String> bookUids,
+    String mode,
+  ) =>
+      (update(videoBooks)
+            ..where(($VideoBooksTable t) => t.bookUid.isInKeys(bookUids)))
+          .write(VideoBooksCompanion(videoGroupingMode: Value<String>(mode)));
 }
 
 /// [PrefsCore] 在一条连接上的持久层：就是这条连接自己的偏好读写入口。
@@ -1605,9 +1653,28 @@ final class _PrefTxFrame {
   /// 这一层（含并进来的内层）改过库里定义的根（来源表 / 下载根偏好）。
   bool definedRootsChanged = false;
 
+  /// 这一层攒下的表更新；drift 还没建起这一层事务时为 null。
+  _FrameTableUpdates? tableUpdates;
+
   List<PrefWriteTicket> get tickets => <PrefWriteTicket>[
     for (final PrefRowsWrite write in writes) ?write.ticket,
   ];
+}
+
+/// 一层事务的表更新缓冲（见 [_FushiDbPrefsMedia.streamQueries]）。drift 在这一层结束时
+/// （提交与回滚都会）调一次 [handleTableUpdates]，这里只记下，不广播。
+// ignore: invalid_use_of_internal_member
+final class _FrameTableUpdates extends StreamQueryStore {
+  final Set<TableUpdate> updates = <TableUpdate>{};
+
+  /// drift 已经结束这一层：此后再交给它的更新没有人会发出去。
+  bool settled = false;
+
+  @override
+  void handleTableUpdates(Set<TableUpdate> updates) {
+    settled = true;
+    this.updates.addAll(updates);
+  }
 }
 
 final class _DatabasePrefsBacking implements PrefsBacking {
