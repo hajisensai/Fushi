@@ -50,7 +50,7 @@ class DictionaryLanguageEntry {
 ///
 /// `:lang(zh)` 按 BCP-47 前缀匹配，会一并命中 `zh-Hant` / `zh-CN`，所以繁体规则
 /// 必须**写在简体之后**（同特异性，后写胜出），否则繁体子树会被简体规则接管。
-const List<String> _kLangRules = <String>['ja', 'ko', 'zh', 'zh-Hant'];
+const List<String> _kLangRules = <String>['ja', 'ko', 'zh', 'zh-Hant', 'hi'];
 
 /// 生成注入查词弹窗的字体 CSS。
 ///
@@ -120,9 +120,15 @@ String dictionaryLanguageFontCss({
   for (final DictionaryLanguageEntry entry in dictionaries) {
     final String language = entry.glossaryLanguage?.trim() ?? '';
     if (language.isEmpty || entry.name.isEmpty) continue;
-    if (cjkScriptForLanguageTag(language) == null) continue;
+    if (cjkScriptForLanguageTag(language) == null &&
+        !isDevanagariLanguageTag(language)) {
+      continue;
+    }
     byLanguage.putIfAbsent(language, () => <String>[]).add(entry.name);
   }
+  String scriptExtraCss(String tag) =>
+      isDevanagariLanguageTag(tag) ? ' letter-spacing: normal !important;' : '';
+
   for (final MapEntry<String, List<String>> group in byLanguage.entries) {
     final String chain = contentFontFamilyCss(
       languageTag: group.key,
@@ -133,7 +139,9 @@ String dictionaryLanguageFontCss({
     final String selector = group.value
         .map((String name) => '[data-dictionary="${_escapeCssString(name)}"]')
         .join(', ');
-    out.writeln('$selector { font-family: $chain !important; }');
+    out.writeln(
+      '$selector { font-family: $chain !important;${scriptExtraCss(group.key)} }',
+    );
   }
 
   // 第 3 层：节点级作者标注，覆盖前两层。
@@ -144,7 +152,15 @@ String dictionaryLanguageFontCss({
       customFamilies: familiesFor(tag),
     );
     if (chain.isEmpty) continue;
-    out.writeln(':lang($tag) { font-family: $chain !important; }');
+    out.writeln(
+      ':lang($tag) { font-family: $chain !important;${scriptExtraCss(tag)} }',
+    );
+    if (isDevanagariLanguageTag(tag)) {
+      // 天城文元音附标（ी/ै/र्/ँ 等）上伸超出 M3E/Apple 词头 1.2 的行盒，在
+      // .expression-scroll 的 overflow-y:hidden 下顶部会被切掉；提到 1.6 保住
+      // 完整字形（CJK/西文词头不受影响）。
+      out.writeln('.expression:lang($tag) { line-height: 1.6 !important; }');
+    }
   }
 
   return out.toString();

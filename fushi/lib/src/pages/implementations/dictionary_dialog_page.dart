@@ -24,6 +24,8 @@ import 'package:fushi/src/models/dictionary_lookup_service.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:path/path.dart' as path;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/models/content_language.dart'
+    show contentLanguageKey;
 import 'package:fushi/src/media/types/dictionary_media_type.dart';
 import 'package:fushi/src/pages/base_page.dart';
 import 'package:fushi/src/models/dictionary_page_mode.dart'
@@ -132,6 +134,19 @@ void enterDictionaryImportStage({
   job?.markImportPhase();
   downloadProgress.value = 0;
   progressNotifier.value = t.import_name(name: name);
+}
+
+/// 推荐词典下载弹窗的学习语言初值：若全局默认内容语言的主语言子标签（如 `hi`、
+/// `hi-IN` → `hi`，`zh-Hans` → `zh`）在 [DictionaryDownloader.availableLanguages]
+/// 中则预选它，否则回落 `'ja'`。
+@visibleForTesting
+String initialDictionaryLearningLanguage(String defaultContentLanguage) {
+  final String primary = contentLanguageKey(defaultContentLanguage);
+  if (primary.isNotEmpty &&
+      DictionaryDownloader.availableLanguages.containsKey(primary)) {
+    return primary;
+  }
+  return 'ja';
 }
 
 /// Page used for managing installed dictionaries.
@@ -1750,7 +1765,9 @@ class _DictionaryDialogPageState extends BasePageState {
     if (!DictionaryDownloader.availableLanguages.containsKey(selectedLang)) {
       selectedLang = 'en';
     }
-    var selectedLearningLang = 'ja';
+    var selectedLearningLang = initialDictionaryLearningLanguage(
+      appModel.defaultContentLanguage,
+    );
     var workingCatalog = DictionaryDownloader.catalogForLearningLang(
       learningLang: selectedLearningLang,
       glossLang: selectedLang,

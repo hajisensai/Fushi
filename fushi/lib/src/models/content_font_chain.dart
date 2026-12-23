@@ -121,16 +121,27 @@ List<String> contentFontFamilies({
 
   final Map<CjkScript, List<String>> fonts = cjkFontsFor(platform, style);
   final CjkScript? script = cjkScriptForLanguageTag(languageTag);
+  final bool isDevanagari =
+      script == null && isDevanagariLanguageTag(languageTag);
 
   final List<String> latin =
-      latinFaceForNonCjk && isKnownNonCjkLanguage(languageTag)
+      latinFaceForNonCjk && !isDevanagari && isKnownNonCjkLanguage(languageTag)
       ? latinContentFontFamilies(platform, style)
       : const <String>[];
 
   if (script != null) {
     chain.addAll(fonts[script]!);
+  } else if (isDevanagari) {
+    chain.addAll(devanagariFontsFor(platform, style));
+    // 正文 / 歌词 / 节点级 :lang(hi)（fallbackWhenUnknown == false）不追加 CJK 兜底：
+    // Noto Sans/Serif Devanagari 不含拉丁字母，后面若紧跟 Noto Sans CJK 会把混排西文
+    // 拽进 CJK 字体；让西文自然落到平台 generic family。弹窗根兜底（fallbackWhenUnknown
+    // == true）仍续接 CJK 兜底，保证 hi-ja / hi-zh 混排词典的 CJK 字形受控。
+    if (!fallbackWhenUnknown) {
+      return List<String>.unmodifiable(chain);
+    }
   } else if (!fallbackWhenUnknown && chain.isEmpty) {
-    // 用户没指定字体、语言又不是 CJK：不放 CJK face（见 library 注释）。语言已知时
+    // 用户没指定字体、语言又不是 CJK / 天城文：不放 CJK face（见 library 注释）。语言已知时
     // 只钉拉丁 face（多数平台为空 = 保持调用方原样），未知时什么都不写。
     return List<String>.unmodifiable(latin);
   }

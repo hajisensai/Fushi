@@ -1,4 +1,5 @@
-/// CJK 系统字体家族名的**唯一真值**：平台 × 书写系统 × 字形风格 → 家族名列表。
+/// 平台书写系统字体家族名的**唯一真值**：平台 × 书写系统 × 字形风格 → 家族名列表
+/// （CJK 表 [cjkFontsFor] + 天城文表 [devanagariFontsFor]）。
 ///
 /// 这里只有数据，没有策略。两条链共用它：
 ///
@@ -176,4 +177,82 @@ CjkScript _chineseScriptFromSubtags(
   return defaultTraditional
       ? CjkScript.traditionalChinese
       : CjkScript.simplifiedChinese;
+}
+
+// ── 天城文（Devanagari / Hindi）─────────────────────────────────────
+// 与 CJK 表同源、但不并入 [CjkScript]：天城文不是 CJK 书写系统，不参与
+// 汉字繁简统一回退，也不该改变仅面向 CJK 的调用方（如界面链 / 竖排标点判定）。
+
+const List<String> _kWindowsDevanagariSans = <String>[
+  'Nirmala UI',
+  'Kokila',
+  'Aparajita',
+];
+
+const List<String> _kWindowsDevanagariSerif = <String>[
+  'Kokila',
+  'Aparajita',
+  'Nirmala UI',
+];
+
+const List<String> _kAppleDevanagariSans = <String>[
+  'Kohinoor Devanagari',
+  'Devanagari Sangam MN',
+  'Devanagari MT',
+];
+
+const List<String> _kAppleDevanagariSerif = <String>[
+  'Devanagari MT',
+  'Kohinoor Devanagari',
+  'Devanagari Sangam MN',
+];
+
+const List<String> _kNotoDevanagariSans = <String>[
+  'Noto Sans Devanagari',
+  'Noto Serif Devanagari',
+];
+
+const List<String> _kNotoDevanagariSerif = <String>[
+  'Noto Serif Devanagari',
+  'Noto Sans Devanagari',
+];
+
+/// 平台 + 字形风格 → 天城文（印地语）系统字体家族名链。
+List<String> devanagariFontsFor(TargetPlatform platform, CjkFontStyle style) {
+  switch (platform) {
+    case TargetPlatform.windows:
+      return style == CjkFontStyle.serif
+          ? _kWindowsDevanagariSerif
+          : _kWindowsDevanagariSans;
+    case TargetPlatform.macOS:
+    case TargetPlatform.iOS:
+      return style == CjkFontStyle.serif
+          ? _kAppleDevanagariSerif
+          : _kAppleDevanagariSans;
+    case TargetPlatform.android:
+    case TargetPlatform.linux:
+    case TargetPlatform.fuchsia:
+      return style == CjkFontStyle.serif
+          ? _kNotoDevanagariSerif
+          : _kNotoDevanagariSans;
+  }
+}
+
+/// BCP-47 语言标签是否使用天城文（印地语 `hi` / `hin`，或显式 `Deva` 文字子标签，
+/// 如 `hi-IN` / `hi-Deva` / `sa-Deva`）。显式指定非天城文文字子标签（如 `hi-Latn`）
+/// 返回 false。
+bool isDevanagariLanguageTag(String? tag) {
+  if (tag == null) return false;
+  final String normalized = tag.trim().toLowerCase().replaceAll('_', '-');
+  if (normalized.isEmpty) return false;
+
+  final List<String> parts = normalized.split('-');
+  final String base = parts.first;
+  for (final String subtag in parts.skip(1)) {
+    if (subtag == 'deva') return true;
+    if (subtag.length == 4 && RegExp(r'^[a-z]{4}$').hasMatch(subtag)) {
+      return false;
+    }
+  }
+  return base == 'hi' || base == 'hin';
 }

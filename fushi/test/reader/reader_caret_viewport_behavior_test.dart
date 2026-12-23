@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/reader/reader_lyrics_caret_scripts.dart';
 
 import '../helpers/reader_engine_sources.dart';
 
@@ -32,6 +33,41 @@ void main() {
         0,
         reason:
             'caret viewport behavior failed:\n'
+            'stdout=${result.stdout}\nstderr=${result.stderr}',
+      );
+      expect(result.stdout.toString().trim(), 'OK');
+    },
+  );
+
+  test(
+    'Devanagari grapheme-cluster stepping works with Intl.Segmenter and fallback',
+    () {
+      final Directory temp = Directory.systemTemp.createTempSync(
+        'fushi-caret-grapheme-',
+      );
+      final File payload = File('${temp.path}/caret.json')
+        ..writeAsStringSync(
+          jsonEncode(<String, String>{
+            'caret': readerEngineFile('caret'),
+            'lyrics': ReaderLyricsCaretScripts.source(),
+          }),
+        );
+      late final ProcessResult result;
+      try {
+        result = Process.runSync(
+          'node',
+          <String>['-e', _graphemeRunner, payload.path],
+          stdoutEncoding: utf8,
+          stderrEncoding: utf8,
+        );
+      } finally {
+        temp.deleteSync(recursive: true);
+      }
+      expect(
+        result.exitCode,
+        0,
+        reason:
+            'caret Devanagari grapheme behavior failed:\n'
             'stdout=${result.stdout}\nstderr=${result.stderr}',
       );
       expect(result.stdout.toString().trim(), 'OK');
@@ -102,6 +138,169 @@ const pagedVertical = instantiate({
 const pageGlyph = {left: -350, top: 100, right: -330, bottom: 120, width: 20, height: 20};
 assert(pagedVertical._inViewport(pageGlyph),
   'paged vertical body frame must keep its negative horizontal anchor');
+
+process.stdout.write('OK');
+''';
+
+const String _graphemeRunner = r'''
+const fs = require('fs');
+const data = JSON.parse(fs.readFileSync(process.argv[1], 'utf8'));
+function assert(value, message) { if (!value) throw new Error(message); }
+function assertEq(a, b, message) {
+  const ja = JSON.stringify(a), jb = JSON.stringify(b);
+  if (ja !== jb) throw new Error(`${message}: got ${ja}, want ${jb}`);
+}
+
+function extractLiteral(src, marker) {
+  const start = src.indexOf(marker);
+  const brace = src.indexOf('{', start);
+  const end = src.indexOf('\n};', brace);
+  assert(start >= 0 && end > brace, `${marker} missing`);
+  return src.slice(brace, end + 2);
+}
+
+const caretLiteral = extractLiteral(data.caret, 'window.fushiCaret = {');
+const lyricsLiteral = extractLiteral(data.lyrics, 'window.fushiLyricsCaret = {');
+
+// Verify byte-for-byte parity of shared grapheme helpers between caret.js and
+// reader_lyrics_caret_scripts.dart.
+for (const name of [
+  '_segmentsOf:', '_isDevaConsonant:', '_isCombiningMark:',
+  '_devaLinkBefore:', '_fallbackClusterStart:', '_clusterStart:',
+  '_charLen:', '_prevIndex:',
+]) {
+  const a0 = caretLiteral.indexOf(name);
+  const b0 = lyricsLiteral.indexOf(name);
+  assert(a0 >= 0 && b0 >= 0, `shared helper ${name} missing`);
+}
+const caretBlock = caretLiteral.slice(
+  caretLiteral.indexOf('_segmentsOf:'),
+  caretLiteral.indexOf('_isStop:'),
+);
+const lyricsBlock = lyricsLiteral.slice(
+  lyricsLiteral.indexOf('_segmentsOf:'),
+  lyricsLiteral.indexOf('_isStop:'),
+);
+assertEq(caretBlock, lyricsBlock, 'shared grapheme helpers diverged between caret.js and lyrics caret');
+
+function makeCaret(useSegmenter) {
+  const ranges = [];
+  const document = {
+    body: {},
+    documentElement: {},
+    createRange: () => ({
+      setStart(n, o) { this.s = o; },
+      setEnd(n, o) { this.e = o; ranges.push([this.s, this.e]); },
+      getClientRects() { return [{ left: 0, top: 0, right: 10, bottom: 20, width: 10, height: 20 }]; },
+      getBoundingClientRect() { return { left: 0, top: 0, right: 10, bottom: 20, width: 10, height: 20 }; },
+    }),
+    createTreeWalker: (root) => ({
+      currentNode: null,
+      nextNode() { return null; },
+      previousNode() { return null; },
+    }),
+  };
+  const window = { fushiReader: {} };
+  const intlShim = useSegmenter ? Intl : {};
+  const nodeFilter = { SHOW_TEXT: 4 };
+  const factory = new Function(
+    'window', 'document', 'Intl', 'NodeFilter',
+    'window.fushiCaret = ' + caretLiteral + '; return window.fushiCaret;'
+  );
+  const caret = factory(window, document, intlShim, nodeFilter);
+  return { caret, ranges };
+}
+
+const cases = [
+  ['की', ['की']],
+  ['क्ष', ['क्ष']],
+  ['स्त्रीं', ['स्त्रीं']],
+  ['क़ी', ['क़ी']],
+  ['हिन्दी', ['हि', 'न्दी']],
+  ['नमस्ते', ['न', 'म', 'स्ते']],
+  ['क्योंकि', ['क्यों', 'कि']],
+  ['द्वारा', ['द्वा', 'रा']],
+  ['र्‍य', ['र्‍य']],
+  ['क्\u200Cष', ['क्\u200C', 'ष']],
+  ['a𠀋b', ['a', '𠀋', 'b']],
+  ['a\r\nb', ['a', '\r\n', 'b']],
+];
+
+for (const useSegmenter of [true, false]) {
+  const mode = useSegmenter ? 'Intl.Segmenter' : 'fallback';
+  const { caret, ranges } = makeCaret(useSegmenter);
+
+  for (const [text, wantClusters] of cases) {
+    // Forward cluster scan via _charLen
+    const fwd = [];
+    const starts = [];
+    for (let i = 0; i < text.length;) {
+      const len = caret._charLen(text, i);
+      assert(len > 0, `${mode} zero length on ${text}@${i}`);
+      starts.push(i);
+      fwd.push(text.slice(i, i + len));
+      i += len;
+    }
+    assertEq(fwd, wantClusters, `${mode} forward clusters for "${text}"`);
+
+    // Backward cluster scan via _prevIndex
+    const bwdStarts = [];
+    for (let i = caret._prevIndex(text, text.length); i >= 0; i = caret._prevIndex(text, i)) {
+      bwdStarts.push(i);
+    }
+    bwdStarts.reverse();
+    assertEq(bwdStarts, starts, `${mode} backward starts for "${text}"`);
+
+    // _clusterStart snaps every interior UTF-16 offset to its cluster start
+    for (let c = 0; c < starts.length; c++) {
+      const cStart = starts[c];
+      const cEnd = c + 1 < starts.length ? starts[c + 1] : text.length;
+      for (let off = cStart; off < cEnd; off++) {
+        assertEq(
+          caret._clusterStart(text, off),
+          cStart,
+          `${mode} _clusterStart("${text}", ${off})`,
+        );
+      }
+    }
+  }
+
+  // _nextStop / _prevStop step whole aksharas and skip spaces; _charRect frames the full cluster.
+  const phrase = 'हिन्दी नमस्ते क्ष स्त्रीं';
+  const node = { textContent: phrase };
+  const stopOffsets = [0];
+  let cur = { node, offset: 0 };
+  while ((cur = caret._nextStop(cur.node, cur.offset))) {
+    stopOffsets.push(cur.offset);
+  }
+  const gotStops = stopOffsets.map((o) => phrase.slice(o, o + caret._charLen(phrase, o)));
+  assertEq(
+    gotStops,
+    ['हि', 'न्दी', 'न', 'म', 'स्ते', 'क्ष', 'स्त्रीं'],
+    `${mode} _nextStop Devanagari phrase`,
+  );
+
+  const backOffsets = [stopOffsets[stopOffsets.length - 1]];
+  cur = { node, offset: backOffsets[0] };
+  while ((cur = caret._prevStop(cur.node, cur.offset))) {
+    backOffsets.push(cur.offset);
+  }
+  backOffsets.reverse();
+  assertEq(backOffsets, stopOffsets, `${mode} _prevStop mirrors _nextStop`);
+
+  ranges.length = 0;
+  caret._charRect(node, stopOffsets[stopOffsets.length - 1]);
+  assertEq(
+    ranges[0],
+    [phrase.indexOf('स्त्रीं'), phrase.length],
+    `${mode} _charRect selects full Devanagari conjunct cluster`,
+  );
+
+  // exit() clears the single-slot text cache.
+  caret.exit();
+  assertEq(caret._segText, null, `${mode} exit clears _segText`);
+  assertEq(caret._segs, null, `${mode} exit clears _segs`);
+}
 
 process.stdout.write('OK');
 ''';

@@ -638,4 +638,23 @@ void main() {
       expect(current, <int>{1}, reason: '已安装的 2 号既不在原选中集也不该被反选带出来');
     });
   });
+
+  group('推荐词典弹窗默认学习语言（initialDictionaryLearningLanguage）', () {
+    test('默认内容语言在 WTY 目录支持表中时直接作为初始学习语言', () {
+      expect(initialDictionaryLearningLanguage('hi'), 'hi');
+      expect(initialDictionaryLearningLanguage('hi-IN'), 'hi');
+      expect(initialDictionaryLearningLanguage('zh-Hans'), 'zh');
+      expect(initialDictionaryLearningLanguage('zh-Hant'), 'zh');
+      expect(initialDictionaryLearningLanguage('en-US'), 'en');
+      expect(initialDictionaryLearningLanguage('ko'), 'ko');
+      expect(initialDictionaryLearningLanguage('ja'), 'ja');
+    });
+
+    test('未设置或不在目录表中的标签回落到 ja', () {
+      expect(initialDictionaryLearningLanguage(''), 'ja');
+      expect(initialDictionaryLearningLanguage('   '), 'ja');
+      expect(initialDictionaryLearningLanguage('und'), 'ja');
+      expect(initialDictionaryLearningLanguage('tlh'), 'ja');
+    });
+  });
 }

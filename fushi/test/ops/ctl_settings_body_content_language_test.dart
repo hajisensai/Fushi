@@ -88,8 +88,9 @@ void main() {
     expect(parseCtlContentLanguage(''), '');
     expect(parseCtlContentLanguage('NONE'), '');
     expect(parseCtlContentLanguage('zh-hans'), 'zh-Hans');
+    expect(parseCtlContentLanguage('HI'), 'hi');
     expect(() => parseCtlContentLanguage('xx'), throwsArgumentError);
-    expect(ctlContentLanguageOptions(), contains('ja'));
+    expect(ctlContentLanguageOptions(), containsAll(<String>['ja', 'hi']));
     expect(ctlContentLanguageOptions().first, kCtlContentLanguageUnset);
   });
 
