@@ -106,7 +106,8 @@ function loadSelectionScript(src, paragraph, callHandler) {
     elementFromPoint: () => null,
   };
   const window = {
-    getComputedStyle: () => ({ display: 'inline', content: 'none' }),
+    // 节点上的 computed（测试自己挂）盖过缺省的行内样式。
+    getComputedStyle: (node) => ({ display: 'inline', content: 'none', ...(node && node.computed) }),
     getSelection: () => ({ removeAllRanges() {} }),
     flutter_inappwebview: { callHandler: callHandler || (() => {}) },
   };
