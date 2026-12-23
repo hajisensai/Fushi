@@ -174,6 +174,148 @@ void main() {
     await db.close();
   });
 
+  test('跨合集建合集 / 加成员 / 重排：语句数与合集数无关，监听者各只收到一次', () async {
+    final _Statements statements = _Statements();
+    final FushiDatabase db = _open(statements);
+    int signals = 0;
+    final StreamSubscription<void> sub = db
+        .watchCollectionTablesChanged()
+        .listen((_) => signals++);
+    Future<List<int>> run(int n) async {
+      final List<int> costs = <int>[];
+      Future<T> step<T>(Future<T> Function() body) async {
+        await _settle();
+        signals = 0;
+        statements.log.clear();
+        final T result = await body();
+        costs.add(statements.count);
+        await _settle();
+        expect(signals, 1);
+        return result;
+      }
+
+      final List<int> ids = await step(
+        () => db.createMediaCollections(<MediaCollectionDraft>[
+          for (int i = 0; i < n; i++)
+            MediaCollectionDraft('$n-$i', collectionType: 'playlist'),
+        ]),
+      );
+      await step(
+        () => db.addAllToCollections(<int, Iterable<CollectionMemberAddition>>{
+          for (final int id in ids)
+            id: <CollectionMemberAddition>[
+              for (int e = 0; e < 3; e++)
+                CollectionMemberAddition.of(MediaKind.video, '$id/$e'),
+            ],
+        }, userIntent: false),
+      );
+      await step(
+        () =>
+            db.reorderCollectionsAutomatically(<int, List<CollectionMemberKey>>{
+              for (final int id in ids)
+                id: <CollectionMemberKey>[
+                  for (int e = 2; e >= 0; e--)
+                    (mediaType: MediaKind.video.dbValue, entryKey: '$id/$e'),
+                ],
+            }),
+      );
+      final Map<int, List<MediaCollectionItemRow>> items = await db
+          .getItemsOfCollections(ids);
+      for (final int id in ids) {
+        expect(
+          items[id]!.map((MediaCollectionItemRow i) => i.entryKey),
+          <String>['$id/2', '$id/1', '$id/0'],
+        );
+      }
+      return costs;
+    }
+
+    expect(await run(100), await run(1));
+    await sub.cancel();
+    await db.close();
+  });
+
+  test('跨合集批量与逐个合集做结果相同（重名、已有、合集墓碑、成员墓碑、目录）', () async {
+    Future<List<String>> run({required bool batched}) async {
+      final FushiDatabase db = _open();
+      final int old = await db.createMediaCollection(
+        'old',
+        collectionType: 'playlist',
+      );
+      final int dead = await db.createMediaCollection(
+        'dead',
+        collectionType: 'playlist',
+      );
+      await db.deleteMediaCollection(dead);
+      final int other = await db.createMediaCollection('other');
+      // old 移出过 a、other 移出过 b：各自的墓碑只该被各自的加入清掉。
+      for (final (int id, String key) in <(int, String)>[
+        (old, 'a'),
+        (old, 'b'),
+        (other, 'a'),
+        (other, 'b'),
+      ]) {
+        await db.addToCollection(id, MediaKind.video, key);
+        await db.addToCollection(id, MediaKind.video, 'keep');
+        await db.removeFromCollection(id, MediaKind.video, key);
+      }
+      final List<MediaCollectionDraft> drafts = <MediaCollectionDraft>[
+        const MediaCollectionDraft('old', collectionType: 'playlist'),
+        const MediaCollectionDraft(
+          'dead',
+          collectionType: 'playlist',
+          origin: CollectionOrigin.rule,
+          organizeKey: 'k',
+        ),
+        MediaCollectionDraft(
+          'folder',
+          origin: CollectionOrigin.folder,
+          sourceFolderPath: rootRegistry.toStored('/x/folder'),
+        ),
+        const MediaCollectionDraft('folder'),
+      ];
+      final List<int> ids = batched
+          ? await db.createMediaCollections(drafts)
+          : <int>[
+              for (final MediaCollectionDraft d in drafts)
+                ...await db.createMediaCollections(<MediaCollectionDraft>[d]),
+            ];
+      expect(ids[0], old);
+      expect(ids[3], ids[2]);
+      CollectionMemberAddition v(String key) =>
+          CollectionMemberAddition.of(MediaKind.video, key);
+      final Map<int, List<CollectionMemberAddition>> joining =
+          <int, List<CollectionMemberAddition>>{
+            old: <CollectionMemberAddition>[v('b'), v('keep'), v('n')],
+            other: <CollectionMemberAddition>[v('a')],
+            ids[1]: <CollectionMemberAddition>[v('b'), v('a')],
+            ids[2]: const <CollectionMemberAddition>[],
+          };
+      if (batched) {
+        await db.addAllToCollections(joining, userIntent: false);
+      } else {
+        for (final MapEntry<int, List<CollectionMemberAddition>> e
+            in joining.entries) {
+          await db.addAllToCollection(e.key, e.value, userIntent: false);
+        }
+      }
+      final List<String> state = <String>[
+        ...await _collectionState(db),
+        for (final MediaCollectionRow c in await db.getAllMediaCollections())
+          'row ${c.name} ${c.sortOrder} ${c.organizeKey} ${c.sourceFolderPath}',
+      ];
+      await db.close();
+      return state;
+    }
+
+    final List<String> state = await run(batched: true);
+    expect(state, await run(batched: false));
+    expect(state, contains('tombstone old video a'));
+    expect(state, contains('tombstone other video b'));
+    expect(state, isNot(contains('tombstone old video b')));
+    expect(state, isNot(contains('tombstone other video a')));
+  });
+
   test('批量加入 / 移出与逐个做结果相同（随机混合种类、旧键、墓碑、钉住）', () async {
     for (int seed = 0; seed < 40; seed++) {
       final List<FushiDatabase> dbs = <FushiDatabase>[_open(), _open()];
@@ -367,6 +509,27 @@ void main() {
     expect(marks['b1']!.stampAt, 4000);
     expect(marks['b0']!.completedAtMs, 4000);
     await sub.cancel();
+    await db.close();
+  });
+
+  test('批量写口拿到空名单：不碰库', () async {
+    final _Statements statements = _Statements();
+    final FushiDatabase db = _open(statements);
+    await db.getAllMediaCollections();
+    statements.log.clear();
+    await db.assignVideoBooksSourceIfNull(const <String>[], 1);
+    await db.assignVideoBooksSource(const <String>[], 1);
+    await db.setVideoBooksGroupingMode(const <String>[], 'folder');
+    await db.createMediaCollections(const <MediaCollectionDraft>[]);
+    await db.addAllToCollections(
+      const <int, Iterable<CollectionMemberAddition>>{
+        1: <CollectionMemberAddition>[],
+      },
+    );
+    await db.reorderCollectionsAutomatically(
+      const <int, List<CollectionMemberKey>>{},
+    );
+    expect(statements.log, isEmpty);
     await db.close();
   });
 

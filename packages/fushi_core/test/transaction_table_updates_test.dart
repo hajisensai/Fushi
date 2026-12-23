@@ -58,6 +58,13 @@ void main() {
         );
       });
 
+      test('事务返回时监听者已经收到：按写入代次判缓存的读取方写完就读不会读到旧的', () async {
+        for (int i = 0; i < 5; i++) {
+          await db.transaction(() => db.transaction(() => write(i)));
+          expect(updates, hasLength(i + 1));
+        }
+      });
+
       test('外面的 watch 只重查一次，拿到的是提交后的值', () async {
         final List<int> counts = <int>[];
         final StreamSubscription<int> watch = db

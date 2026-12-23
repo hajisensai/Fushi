@@ -20,7 +20,14 @@ import 'media_kind.dart';
 /// 都可能出现在数据里造成歧义碰撞。record 的相等性按字段逐个比，无此风险。
 typedef CollectionMemberKey = ({String mediaType, String entryKey});
 
-/// 要加进合集的一个成员（[FushiDatabase.addAllToCollection]）。
+/// 一个合集自然键名下的墓碑（[FushiDatabase.getCollectionTombstonesOf]）：整个合集被删过
+/// 没有、哪些成员被移出过（键在墓碑域，epub 是 bookKey）。
+typedef CollectionTombstones = ({
+  bool deleted,
+  Set<CollectionMemberKey> removed,
+});
+
+/// 要加进合集的一个成员（[FushiDatabase.addAllToCollections]）。
 ///
 /// [mediaType] 是裸串：合并 / 转移把现有成员行原样搬家时，行值可能是对端未来新增的未知
 /// 种类。本机条目用 [CollectionMemberAddition.of]。

@@ -282,6 +282,10 @@ mixin _FushiDbPrefsMedia
   /// ——没落库的写不惊动任何监听者。drift 自己对嵌套事务是「一结束就发给根」，外层包 N 次
   /// 单条写口就惊动监听者 N 次，而且发生在提交之前、回滚也照发。
   ///
+  /// 本方法返回时，这次提交的广播已经送到每个 [tableUpdates] 监听者手里：按写入代次判缓存
+  /// 还作不作数的读取方（系列归组、视频系列索引、互联清单缓存）写完紧接着读，不会拿到
+  /// 作废前的内容。
+  ///
   /// 序号在事务体里取而不是在调用时取：有事务开着时，后发起的事务内写会先于早发起、还在
   /// 等锁的事务外写执行，缓存必须跟库里的执行顺序走。
   ///
@@ -314,8 +318,7 @@ mixin _FushiDbPrefsMedia
         }
         rethrow;
       }
-      _dispatchFrameTableUpdates(frame, parent);
-      frame.closed = true;
+      await _dispatchFrameTableUpdates(frame, parent);
       if (frame.definedRootsChanged) {
         if (parent != null && !parent.closed) {
           parent.definedRootsChanged = true;
@@ -352,17 +355,32 @@ mixin _FushiDbPrefsMedia
   /// 把成功结束的一层事务攒下的表更新往外交一层。外层还在跑：交给它的事务（drift 的
   /// 事务流存储随即重查事务里的流，并继续往外攒）；没有外层、或外层已经结算完（没被 await
   /// 的内层晚于外层结束）：直接广播。更新规则在写的那一刻已经套过，再套一次结果不变。
-  void _dispatchFrameTableUpdates(_PrefTxFrame frame, _PrefTxFrame? parent) {
+  ///
+  /// [frame] 在这里同步结束。返回的 future 在广播送达 [tableUpdates] 的监听者之后完成：drift
+  /// 把那条流做成异步的，广播完马上返回的话，等这个事务的人会先于监听者往下跑。
+  Future<void> _dispatchFrameTableUpdates(
+    _PrefTxFrame frame,
+    _PrefTxFrame? parent,
+  ) {
+    frame.closed = true;
     final Set<TableUpdate> updates =
         frame.tableUpdates?.updates ?? const <TableUpdate>{};
-    if (updates.isEmpty) return;
+    if (updates.isEmpty) return Future<void>.value();
     // 来源表的增删绕过写入口直接写的，在这里记到帧上：写库方自己重读根（见 [transaction]）。
     if (_addsOrRemovesSources(updates)) frame.definedRootsChanged = true;
-    if (parent == null || (parent.tableUpdates?.settled ?? false)) {
-      connection.streamQueries.handleTableUpdates(updates);
-    } else {
-      notifyUpdates(updates);
+    if (parent != null) {
+      if (parent.tableUpdates?.settled ?? false) {
+        connection.streamQueries.handleTableUpdates(updates);
+      } else {
+        notifyUpdates(updates);
+      }
+      return Future<void>.value();
     }
+    // 与别的监听者走同一条流、排在它们后面：自己收到了，它们都已收到。库正在关时流直接
+    // 结束，同样完成。
+    final Future<void> delivered = tableUpdates().isEmpty;
+    connection.streamQueries.handleTableUpdates(updates);
+    return delivered;
   }
 
   /// [updates] 里有没有来源表的增删。kind 为 null（自定义语句没声明种类）按「可能增删」算。
@@ -1612,12 +1630,11 @@ mixin _FushiDbPrefsMedia
   Future<int> assignVideoBooksSourceIfNull(
     Iterable<String> bookUids,
     int sourceId,
-  ) =>
-      (update(videoBooks)..where(
-            ($VideoBooksTable t) =>
-                t.bookUid.isInKeys(bookUids) & t.sourceId.isNull(),
-          ))
-          .write(VideoBooksCompanion(sourceId: Value<int?>(sourceId)));
+  ) => _updateVideoBooks(
+    bookUids,
+    VideoBooksCompanion(sourceId: Value<int?>(sourceId)),
+    also: ($VideoBooksTable t) => t.sourceId.isNull(),
+  );
 
   /// 无条件把 [bookUids] 改归属到 [sourceId]（只写 `source_id`，不动其它列），一条语句写完。
   ///
@@ -1625,18 +1642,33 @@ mixin _FushiDbPrefsMedia
   /// 里，哪怕扫描器抢先按别的（重叠的）来源建了行，也该归托管来源，否则按
   /// `source_id` 过滤的刮削计划看不到刚导入的文件。
   Future<int> assignVideoBooksSource(Iterable<String> bookUids, int sourceId) =>
-      (update(videoBooks)
-            ..where(($VideoBooksTable t) => t.bookUid.isInKeys(bookUids)))
-          .write(VideoBooksCompanion(sourceId: Value<int?>(sourceId)));
+      _updateVideoBooks(
+        bookUids,
+        VideoBooksCompanion(sourceId: Value<int?>(sourceId)),
+      );
 
   /// 把 [bookUids] 的入库分组方式记成 [mode]，一条语句写完。
   Future<int> setVideoBooksGroupingMode(
     Iterable<String> bookUids,
     String mode,
-  ) =>
-      (update(videoBooks)
-            ..where(($VideoBooksTable t) => t.bookUid.isInKeys(bookUids)))
-          .write(VideoBooksCompanion(videoGroupingMode: Value<String>(mode)));
+  ) => _updateVideoBooks(
+    bookUids,
+    VideoBooksCompanion(videoGroupingMode: Value<String>(mode)),
+  );
+
+  /// 一条语句把 [change] 写到 [bookUids] 里（还满足 [also] 的）各行；一行都不点名就不碰库。
+  Future<int> _updateVideoBooks(
+    Iterable<String> bookUids,
+    VideoBooksCompanion change, {
+    Expression<bool> Function($VideoBooksTable t)? also,
+  }) async {
+    if (bookUids.isEmpty) return 0;
+    return (update(videoBooks)..where(($VideoBooksTable t) {
+          final Expression<bool> named = t.bookUid.isInKeys(bookUids);
+          return also == null ? named : named & also(t);
+        }))
+        .write(change);
+  }
 }
 
 /// [PrefsCore] 在一条连接上的持久层：就是这条连接自己的偏好读写入口。
