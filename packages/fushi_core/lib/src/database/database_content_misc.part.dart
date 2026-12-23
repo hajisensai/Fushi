@@ -416,19 +416,41 @@ mixin _FushiDbContentMisc
         .toList(growable: false);
   }
 
-  /// 监听 EPUB 书 bookKey 集合，供书架在任意导入路径落库后自动刷新（BUG-793）。消费方按集合 `.distinct` 去重，改作者/封面等
-  /// 纯列更新（集合不变）不触发重算。
+  /// 书架书单的内容戳：[getEpubBookShelfRows] 会读到的列每本书拼成一条（同序）。书行被写
+  /// 之后与装载时那份相等 = 书单不用重载（BUG-793：任意导入 / 删除 / 改列路径都覆盖，
+  /// 读完标记这类与书单无关的列不算变化）。
   ///
-  /// 只投影 bookKey 列：这条流在 `epub_books` 每次写入时都重跑，之前是全列
-  /// `select` 把整库 `chaptersJson` 拉出来只为取 key（批量导入 N 本 = N 次全库大列读）。
-  Stream<List<String>> watchEpubBookKeys() =>
-      (selectOnly(
-        epubBooks,
-      )..addColumns(<Expression<Object>>[epubBooks.bookKey])).watch().map(
-        (List<TypedResult> rows) => rows
-            .map((TypedResult row) => row.read(epubBooks.bookKey)!)
-            .toList(growable: false),
-      );
+  /// 大列只取长度，不出库、不跑 `json_each`：`chapters_json` 只随正文整份重写，配上
+  /// 章数、解包目录与导入时刻足以认出换了内容。
+  Future<List<String>> getEpubBookShelfStamp() async {
+    final List<QueryRow> rows = await customSelect(
+      'SELECT book_key || char(31) || uid || char(31) || title || char(31) || '
+      "IFNULL(author, char(30)) || char(31) || IFNULL(cover_path, char(30)) || "
+      'char(31) || extract_dir || char(31) || chapter_count || char(31) || '
+      'format || char(31) || imported_at || char(31) || length(chapters_json) '
+      "|| char(31) || IFNULL(source_metadata, char(30)) AS stamp "
+      'FROM epub_books ORDER BY imported_at DESC',
+      readsFrom: <ResultSetImplementation<dynamic, dynamic>>{epubBooks},
+    ).get();
+    return rows
+        .map((QueryRow row) => row.read<String>('stamp'))
+        .toList(growable: false);
+  }
+
+  /// `book_key` → 本机稳定 uid；空 uid 行不进表（查不到 = 无阅读记录）。
+  Future<Map<String, String>> getEpubBookUidsByKey() async {
+    final List<TypedResult> rows =
+        await (selectOnly(epubBooks)..addColumns(<Expression<Object>>[
+              epubBooks.bookKey,
+              epubBooks.uid,
+            ]))
+            .get();
+    return <String, String>{
+      for (final TypedResult row in rows)
+        if (row.read(epubBooks.uid)! case final String uid when uid.isNotEmpty)
+          row.read(epubBooks.bookKey)!: uid,
+    };
+  }
 
   Future<EpubBookRow?> getEpubBook(String bookKey) => (select(
     epubBooks,
@@ -723,7 +745,7 @@ mixin _FushiDbContentMisc
         (withLocalAddedAt.uid.present && withLocalAddedAt.uid.value.isNotEmpty)
         ? withLocalAddedAt
         : withLocalAddedAt.copyWith(uid: Value(generateEpubBookUid()));
-    // 三条语句一个事务：一次 fsync 而非三次，且 `watchEpubBookKeys` 之类的表级
+    // 三条语句一个事务：一次 fsync 而非三次，且书架那类表级
     // 监听只在提交时收到一次失效，而不是每条语句各触发一次书架重算。
     await transaction(() async {
       await into(epubBooks).insert(withUid);
@@ -1786,39 +1808,35 @@ mixin _FushiDbContentMisc
     return byBook;
   }
 
-  /// 「哪些章已读」集合的响应式来源（`bookUid` + U+0000 + `chapterKey`，按
-  /// 书 uid、章 key 排序）。
+  /// 「哪些章已读」集合（`bookUid` + U+0000 + `chapterKey`，按书 uid、章 key 排序）。
   ///
   /// 书架在线漫画进度由章 `readAt` 决定（BUG-4356），作品页「标记已读 / 未读」、
-  /// Kavita 对齐、阅读器读到章末都只写这张表、不碰书行；书架订阅这条流才能在
-  /// 任一写入点之后即时重算，而不靠每个写入点各自记得 invalidate。只投影两列、
-  /// 只取已读行：翻页写 lastPage 也会让表级 watch 重跑，结果集不变由消费端
-  /// `.distinct` 吞掉。
+  /// Kavita 对齐、阅读器读到章末都只写这张表、不碰书行；书架在本表被写后拿它当内容戳，
+  /// 翻页写 lastPage 时集合不变、不重载。只投影两列、只取已读行。
   ///
   /// 两列分别取回、在 Dart 侧拼键：不在 SQL 里 `||` 拼 `Constant('\u0000')`——
   /// drift 的 [Constant] 会把字符串**内联**进 SQL 文本，SQLite 分词器遇 NUL 即
   /// 截断字面量，语句直接报 unrecognized token。
-  Stream<List<String>> watchMangaChapterReadKeys() {
-    return (selectOnly(mangaChapterStates)
-          ..addColumns(<Expression<Object>>[
-            mangaChapterStates.bookUid,
-            mangaChapterStates.chapterKey,
-          ])
-          ..where(mangaChapterStates.readAt.isNotNull())
-          ..orderBy(<OrderingTerm>[
-            OrderingTerm.asc(mangaChapterStates.bookUid),
-            OrderingTerm.asc(mangaChapterStates.chapterKey),
-          ]))
-        .watch()
+  Future<List<String>> getMangaChapterReadKeys() async {
+    final List<TypedResult> rows =
+        await (selectOnly(mangaChapterStates)
+              ..addColumns(<Expression<Object>>[
+                mangaChapterStates.bookUid,
+                mangaChapterStates.chapterKey,
+              ])
+              ..where(mangaChapterStates.readAt.isNotNull())
+              ..orderBy(<OrderingTerm>[
+                OrderingTerm.asc(mangaChapterStates.bookUid),
+                OrderingTerm.asc(mangaChapterStates.chapterKey),
+              ]))
+            .get();
+    return rows
         .map(
-          (List<TypedResult> rows) => rows
-              .map(
-                (TypedResult row) =>
-                    '${row.read(mangaChapterStates.bookUid)!}\u0000'
-                    '${row.read(mangaChapterStates.chapterKey)!}',
-              )
-              .toList(growable: false),
-        );
+          (TypedResult row) =>
+              '${row.read(mangaChapterStates.bookUid)!}\u0000'
+              '${row.read(mangaChapterStates.chapterKey)!}',
+        )
+        .toList(growable: false);
   }
 
   Future<MangaChapterStateRow?> getMangaChapterState({

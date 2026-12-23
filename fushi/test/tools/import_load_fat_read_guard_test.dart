@@ -10,7 +10,7 @@ import '../helpers/source_guard.dart';
 /// 而 `getAllEpubBooks()` 把整库全列拉出来。只要 title / uid / importedAt 的调用方
 /// （三个导入器的重复检查、书架映射、统计事实面、远端去重、来源库扫描）此前全走它，
 /// 每导入一本书就把整个库的章节 JSON 从 SQLite 读一遍再丢掉。这些调用方必须走瘦
-/// 投影 `getEpubBookMetas()`；`watchEpubBookKeys` 只投影 key 列。
+/// 投影 `getEpubBookMetas()`；`getEpubBookShelfStamp` 不把大列读出库。
 ///
 /// 书架列书曾对每本各查一次阅读位置（`findByBookUid`，Drift 单连接串行，
 /// `Future.wait` 重叠不了 SQL），现在一次 `findAllByBookUid()` 取完；有声书健康度
@@ -84,7 +84,7 @@ void main() {
         reason: '书架与单本重建都走 getEpubBookShelfRows',
       );
       expect(src.contains('getEpubBookShelfRows('), isTrue);
-      expect(src.contains('getEpubBookMetas()'), isTrue);
+      expect(src.contains('getEpubBookUidsByKey'), isTrue);
     });
 
     test('book_series_grouper reads the series projection', () {
@@ -96,24 +96,23 @@ void main() {
     });
   });
 
-  group('watchEpubBookKeys projects only the key column', () {
-    test('no full-row select behind the key stream', () {
+  group('getEpubBookShelfStamp keeps the big columns inside SQLite', () {
+    test('chapters_json only contributes its length', () {
       final String src = read(
         '../packages/fushi_core/lib/src/database/database_content_misc.part.dart',
       );
-      final int start = src.indexOf('Stream<List<String>> watchEpubBookKeys()');
+      final int start = src.indexOf(
+        'Future<List<String>> getEpubBookShelfStamp()',
+      );
       expect(start, greaterThan(0));
-      // 折叠空白（并掩注释）后匹配：dart format 可能把 `selectOnly(epubBooks)`
-      // 拆成多行并补尾逗号，守卫钉语义而不是排版。
-      final String body = compactCode(
-        src.substring(start, src.indexOf(';', start)),
-      );
+      final String body = src.substring(start, src.indexOf('.get()', start));
       expect(
-        RegExp(r'selectOnly\(epubBooks,?\)').hasMatch(body),
-        isTrue,
-        reason: '流在每次写入时重跑，全列 select 会把整库大列读一遍只为取 key',
+        body.replaceAll('length(chapters_json)', '').contains('chapters_json'),
+        isFalse,
+        reason: '戳在 epub_books 每次写入后都重算，不能把整库大列读出来',
       );
-      expect(RegExp(r'\bselect\(epubBooks,?\)').hasMatch(body), isFalse);
+      expect(body.contains('SELECT *'), isFalse);
+      expect(body.contains('toc_json'), isFalse);
     });
   });
 

@@ -1202,7 +1202,11 @@ PendingMineStore pendingMineStoreFor(AppModel appModel) =>
 final StreamProvider<int> pendingMineCountProvider = StreamProvider<int>((
   Ref ref,
 ) async* {
-  final PendingMineStore store = pendingMineStoreFor(ref.watch(appProvider));
+  // 换库要重订队列表的变更流；其余 AppModel 通知与队列无关。
+  ref.watch(fushiDatabaseProvider);
+  final PendingMineStore store = pendingMineStoreFor(
+    ref.watch(appProvider.notifier),
+  );
   yield await store.count();
   await for (final void _ in store.changes()) {
     yield await store.count();

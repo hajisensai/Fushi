@@ -164,7 +164,8 @@ Future<String?> showSrsRemoteProfileChoice(
 final Provider<SrsRemoteHostConnector> srsRemoteHostConnectorProvider =
     Provider<SrsRemoteHostConnector>(
       (Ref ref) => SrsRemoteHostConnector(
-        ref.watch(appProvider),
+        // 只要模型本身（连接时现读偏好与配对），不随它的通知重建连接器。
+        ref.watch(appProvider.notifier),
         ref.watch(srsEngineProvider),
       ),
     );

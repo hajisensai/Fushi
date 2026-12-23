@@ -22,6 +22,8 @@ import 'package:fushi/src/pages/implementations/ai_agent_page.dart';
 import 'package:fushi/src/pages/implementations/home_widget_frame.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart' show InputBinding;
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
+import 'package:fushi/src/shortcuts/shortcut_registry.dart'
+    show FushiShortcutRegistry;
 import 'package:fushi/src/utils/misc/platform_utils.dart'
     show isDesktopPlatform;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
@@ -44,13 +46,20 @@ import 'package:fushi/i18n/strings.g.dart';
 bool resolveHomeAiAgentWidgetAvailable({required bool moduleEnabled}) =>
     moduleEnabled;
 
+final Provider<bool> _aiModuleEnabledProvider = Provider<bool>(
+  (Ref ref) => ref.watch(
+    appProvider.select(
+      (AppModel m) => m.moduleVisibility.isEnabled(ModuleId.ai),
+    ),
+  ),
+);
+
 /// [resolveHomeAiAgentWidgetAvailable] 的 Riverpod 装配。
 final Provider<bool> homeAiAgentWidgetAvailableProvider = Provider<bool>((
   Ref ref,
 ) {
-  final AppModel app = ref.watch(appProvider);
   return resolveHomeAiAgentWidgetAvailable(
-    moduleEnabled: app.moduleVisibility.isEnabled(ModuleId.ai),
+    moduleEnabled: ref.watch(_aiModuleEnabledProvider),
   );
 });
 
@@ -64,10 +73,11 @@ bool resolveHomeAiAgentAutoDefault({
 
 /// [resolveHomeAiAgentAutoDefault] 的 Riverpod 装配。
 final Provider<bool> homeAiAgentAutoDefaultProvider = Provider<bool>((Ref ref) {
-  final AppModel app = ref.watch(appProvider);
   return resolveHomeAiAgentAutoDefault(
-    moduleEnabled: app.moduleVisibility.isEnabled(ModuleId.ai),
-    hasProvider: resolveAiAgentProvider(app.prefsRepo) != null,
+    moduleEnabled: ref.watch(_aiModuleEnabledProvider),
+    hasProvider:
+        resolveAiAgentProvider(ref.watch(preferencesRepositoryProvider)) !=
+        null,
   );
 });
 
@@ -75,8 +85,14 @@ final Provider<bool> homeAiAgentAutoDefaultProvider = Provider<bool>((Ref ref) {
 final Provider<String?> homeAiAgentShortcutLabelProvider = Provider<String?>((
   Ref ref,
 ) {
-  final AppModel app = ref.watch(appProvider);
-  final List<InputBinding> keys = app.shortcutRegistry
+  // 直接跟绑定表的通知：改键、重置、切 Profile 重放都由它自己发。
+  final FushiShortcutRegistry registry = ref
+      .watch(appProvider.notifier)
+      .shortcutRegistry;
+  void onBindingsChanged() => ref.invalidateSelf();
+  registry.addListener(onBindingsChanged);
+  ref.onDispose(() => registry.removeListener(onBindingsChanged));
+  final List<InputBinding> keys = registry
       .bindingsFor(ShortcutAction.globalOpenAiAssistant)
       .keyboardBindings;
   return isDesktopPlatform && keys.isNotEmpty ? keys.first.displayLabel : null;

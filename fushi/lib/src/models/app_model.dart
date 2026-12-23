@@ -514,6 +514,16 @@ T _followService<T extends Listenable>(Ref<T> ref, T service) {
   return service;
 }
 
+/// 本代的数据库句柄，只在换库（恢复 / 切数据根）时变。
+///
+/// 只要数据库的 provider 一律订它，不要 `watch(appProvider)`：AppModel 转发偏好、主题、
+/// 同步宿主等几十处通知，订整个模型等于每改一次设置就重跑一遍查询。数据变了怎么刷新见
+/// `media/db_backed_provider.dart`（`provider_app_model_scope_guard_test` 钉住这两条）。
+final Provider<FushiDatabase> fushiDatabaseProvider = Provider<FushiDatabase>(
+  (Ref<FushiDatabase> ref) =>
+      ref.watch(appProvider.select((AppModel m) => m.database)),
+);
+
 /// 本代已装载的偏好仓库（没装载就读抛，与 `AppModel.prefsRepo` 同一判据）。按键粒度的
 /// 订阅用 `prefProvider(key)`；这里给要调仓库方法、读多项偏好的调用方。
 final Provider<PreferencesRepository> preferencesRepositoryProvider =
@@ -532,9 +542,7 @@ interconnectNetworkCheckServicesProvider =
     Provider<InterconnectNetworkCheckServices>(
       (Ref<InterconnectNetworkCheckServices> ref) =>
           InterconnectNetworkCheckServices(
-            repo: SyncRepository(
-              ref.watch(appProvider.select((AppModel m) => m.database)),
-            ),
+            repo: SyncRepository(ref.watch(fushiDatabaseProvider)),
             prefs: ref.watch(appProvider.select((AppModel m) => m.prefsRepo)),
           ),
     );
@@ -707,26 +715,6 @@ secondScreenControllerProvider = ChangeNotifierProvider<SecondScreenController>(
     return controller;
   },
 );
-
-/// Provides color for all quick actions.
-final quickActionColorProvider = FutureProvider.autoDispose
-    .family<Map<String, Color?>, DictionaryEntry>((ref, entry) async {
-      AppModel appModel = ref.watch(appProvider);
-      // Key each color to its action's uniqueKey in a single pass; a positional
-      // colors[i] join would silently mismap if iteration order ever diverged.
-      List<Future<MapEntry<String, Color?>>> futures = appModel
-          .quickActions
-          .values
-          .map((e) async {
-            return MapEntry(
-              e.uniqueKey,
-              await e.getIconColor(appModel: appModel, entry: entry),
-            );
-          })
-          .toList();
-
-      return Map<String, Color?>.fromEntries(await Future.wait(futures));
-    });
 
 /// A global [Provider] for maintaining visible once state.
 final visibleOnceProvider = StateProvider.autoDispose

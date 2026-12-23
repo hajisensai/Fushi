@@ -19,7 +19,7 @@ lib/src/anki/advanced_mining_deck_section.dart	2
 lib/src/anki/anki_settings_actions.dart	1
 lib/src/anki/anki_view_model.dart	3
 lib/src/anki/card_source_router.dart	2
-lib/src/creator/actions/add_to_stash_action.dart	5
+lib/src/creator/actions/add_to_stash_action.dart	1
 lib/src/creator/enhancements/local_audio_enhancement.dart	1
 lib/src/creator/enhancements/pop_from_stash_enhancement.dart	1
 lib/src/creator/enhancements/save_tags_enhancement.dart	1
@@ -173,7 +173,6 @@ lib/src/pages/implementations/galgame_home_page.dart	7
 lib/src/pages/implementations/game_stream_library_page.dart	2
 lib/src/pages/implementations/games_library_page.dart	16
 lib/src/pages/implementations/history_reader_page.dart	2
-lib/src/pages/implementations/home_ai_agent_panel.dart	1
 lib/src/pages/implementations/home_dashboard_page.dart	24
 lib/src/pages/implementations/home_dashboard_widget_cells.part.dart	3
 lib/src/pages/implementations/home_dictionary_page.dart	20

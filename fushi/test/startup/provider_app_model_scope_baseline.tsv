@@ -1,0 +1,37 @@
+# provider_app_model_scope_guard_test 的基线：lib 里每个文件（页面 / 组件）整体
+# `ref.watch(appProvider)` 的次数。只减不增；provider 里恒为 0，不进本表。
+lib/popup_main.dart	1
+lib/src/floating_ball/app_floating_ball_host.dart	1
+lib/src/media/audiobook/now_listening_mini_bar.dart	1
+lib/src/media/manga/discovery/manga_discovery_page.dart	1
+lib/src/media/manga/online/mokuro_moe_catalog_page.dart	1
+lib/src/media/manga/online/mokuro_moe_source_row.dart	1
+lib/src/onboarding/recommended_pack_download_mini_bar.dart	1
+lib/src/pages/base_page.dart	1
+lib/src/pages/implementations/ai_provider_settings_section.dart	1
+lib/src/pages/implementations/ai_web_knowledge_sites_section.dart	1
+lib/src/pages/implementations/alist_site_settings_section.dart	1
+lib/src/pages/implementations/anki_settings_page.dart	1
+lib/src/pages/implementations/audiobookshelf_server_settings_section.dart	1
+lib/src/pages/implementations/browse/apple/apple_browse_layout.part.dart	1
+lib/src/pages/implementations/browse_page.dart	4
+lib/src/pages/implementations/browser_extension_page.dart	1
+lib/src/pages/implementations/discovery_source_settings_section.dart	1
+lib/src/pages/implementations/download_location_section.dart	1
+lib/src/pages/implementations/galgame_detail_page.dart	1
+lib/src/pages/implementations/games/apple/apple_workbench_lines.part.dart	1
+lib/src/pages/implementations/home_dashboard_page.dart	1
+lib/src/pages/implementations/home_video_page.dart	1
+lib/src/pages/implementations/kavita/kavita_server_settings_section.dart	1
+lib/src/pages/implementations/music/apple/apple_music_recommend_layout.part.dart	1
+lib/src/pages/implementations/music/music_now_playing_bar.dart	1
+lib/src/pages/implementations/music/music_plugin_pages.dart	1
+lib/src/pages/implementations/opds_server_settings_section.dart	1
+lib/src/pages/implementations/srs/srs_field_info_page.dart	1
+lib/src/pages/implementations/srs/srs_history_page.dart	1
+lib/src/pages/implementations/srs/srs_template_editor_page.dart	2
+lib/src/pages/implementations/texthooker_page.dart	3
+lib/src/pages/implementations/torrent_settings_section.dart	1
+lib/src/second_screen/panel/companion/companion_lookup_tab.dart	1
+lib/src/second_screen/panel/companion_panel_app.dart	1
+lib/src/second_screen/panel/game_stream_panel_app.dart	1

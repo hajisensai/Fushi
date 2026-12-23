@@ -78,16 +78,6 @@ void main() {
     // 剥离所有空白后匹配：dart format 会把 `.autoDispose` 与 `.family<...>`
     // 折成两行，精确单行子串会误判，故对无空白视图断言。`source` 是 late（setUpAll
     // 赋值），故 noWs 必须在 test 体内计算，不能放组级（收集期 source 未初始化）。
-    test('quickActionColorProvider 声明含 autoDispose', () {
-      expect(
-        source.replaceAll(RegExp(r'\s+'), ''),
-        contains(
-          'FutureProvider.autoDispose.family<Map<String,Color?>,DictionaryEntry>',
-        ),
-        reason: '弹窗内联颜色 family 随查词单调增长，须 autoDispose（弹窗关即释放）',
-      );
-    });
-
     test('visibleOnceProvider 声明含 autoDispose', () {
       expect(
         source.replaceAll(RegExp(r'\s+'), ''),

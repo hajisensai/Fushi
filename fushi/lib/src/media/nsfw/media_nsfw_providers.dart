@@ -15,9 +15,7 @@ import 'package:material_ui/material_ui.dart';
 /// 消费端按 [MediaNsfwSnapshot.none] 处理（[watchIsMediaNsfw]）。
 final StreamProvider<MediaNsfwSnapshot> mediaNsfwSnapshotProvider =
     StreamProvider<MediaNsfwSnapshot>((Ref ref) {
-      final FushiDatabase db = ref.watch(
-        appProvider.select((AppModel m) => m.database),
-      );
+      final FushiDatabase db = ref.watch(fushiDatabaseProvider);
       return watchMediaNsfwSnapshot(db);
     });
 
