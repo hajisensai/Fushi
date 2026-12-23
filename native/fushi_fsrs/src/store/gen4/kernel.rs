@@ -681,8 +681,9 @@ impl G4Core {
                     .query_row("PRAGMA wal_autocheckpoint", [], |r| r.get(0))
                     .map_err(sql)?;
                 w.execute_batch(&format!(
-                    "PRAGMA wal_autocheckpoint = {}",
-                    crate::store::BULK_WAL_AUTOCHECKPOINT_PAGES
+                    "PRAGMA wal_autocheckpoint = {}; PRAGMA journal_size_limit = {};",
+                    crate::store::BULK_WAL_AUTOCHECKPOINT_PAGES,
+                    crate::store::BULK_WAL_KEEP_BYTES
                 ))
                 .map_err(sql)?;
                 b.restore = restore;

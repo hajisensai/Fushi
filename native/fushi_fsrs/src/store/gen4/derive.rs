@@ -488,6 +488,10 @@ pub struct Index<'t, 'c> {
     /// 这一趟里解过的日志操作（操作主键 → 内容）：刚落库的（[Index::queue_run]）与缓存层找同刻复习时读过的。缓存层
     /// 物化完清掉（`cache.rs` [Index::cache_pass]）；有行被拿走也清掉。
     pub(super) log_memo: RefCell<HashMap<i64, Arc<LogSrc>>>,
+    /// 上一次缓存层物化之后才第一次有行的日志 ID（[Index::pick_log]）：缓存层里不可能有它们的统计行（`cache.rs`
+    /// [Index::old_partners] 不用查）。这期间拿走过行就不记（[Index::rows_gone]）：删了又添的也只有一行。
+    pub(super) fresh_logs: HashSet<Ref>,
+    pub(super) rows_gone: bool,
     /// 带盐的操作进出过，或信任状态变了：盐集合要重算。
     pub(super) salts_dirty: bool,
     /// 这一批里缓存层要重看的（`cache.rs`）。
@@ -546,6 +550,8 @@ impl<'t, 'c> Index<'t, 'c> {
             queued: Rows::default(),
             run_seen: RunSeen::default(),
             log_memo: RefCell::default(),
+            fresh_logs: HashSet::new(),
+            rows_gone: false,
             salts_dirty: false,
             dirt: Dirt::default(),
             alias_moves: BTreeSet::new(),
@@ -603,6 +609,8 @@ impl<'t, 'c> Index<'t, 'c> {
             // 拿走行：「已出现过」可能不再成立（[Index::observed]）。
             self.observed.clear();
             self.log_memo.borrow_mut().clear();
+            self.fresh_logs.clear();
+            self.rows_gone = true;
         }
         let Some(body) = self.applied_of(e, add)? else {
             return Ok(());
@@ -1861,38 +1869,44 @@ impl<'t, 'c> Index<'t, 'c> {
         Ok(())
     }
 
-    /// 重选一个日志 ID 的代表：操作号最小的。
-    fn pick_log(&mut self, id: &Ref) -> Result<(), String> {
+    /// 重选 [ids] 各自的代表：操作号最小的。
+    fn pick_logs(&mut self, ids: BTreeSet<Ref>) -> Result<(), String> {
         let conn = self.t.conn();
-        let rows: Vec<(i64, Ref, i64, i64)> = conn
+        let mut copies = conn
             .prepare_cached("SELECT k, card, at, win FROM log_ix WHERE col = ?1 AND id = ?2")
-            .map_err(sql)?
-            .query_map(params![self.col, id], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-            })
-            .map_err(sql)?
-            .collect::<Result<_, _>>()
             .map_err(sql)?;
-        // 只有一份、已经当选（新日志都是这样）：没有可选的。
-        if let [(.., 1)] = rows[..] {
-            return Ok(());
-        }
-        let mut best: Option<(OpId, i64)> = None;
-        for (k, ..) in &rows {
-            let op = self.t.id_of_key(*k)?;
-            if best.is_none_or(|(b, _)| op < b) {
-                best = Some((op, *k));
-            }
-        }
-        for (k, card, at, win) in &rows {
-            let want = i64::from(best.is_some_and(|(_, b)| b == *k));
-            if *win != want {
-                conn.prepare_cached(
-                    "UPDATE log_ix SET win = ?5 WHERE col = ?1 AND card = ?2 AND at = ?3 AND k = ?4",
-                )
+        for id in ids {
+            let rows: Vec<(i64, Ref, i64, i64)> = copies
+                .query_map(params![self.col, id], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                })
                 .map_err(sql)?
-                .execute(params![self.col, card, at, k, want])
+                .collect::<Result<_, _>>()
                 .map_err(sql)?;
+            // 只有一份、已经当选（新日志都是这样）：没有可选的。
+            if let [(.., 1)] = rows[..] {
+                if !self.rows_gone && self.bulk.is_none() {
+                    self.fresh_logs.insert(id);
+                }
+                continue;
+            }
+            let mut best: Option<(OpId, i64)> = None;
+            for (k, ..) in &rows {
+                let op = self.t.id_of_key(*k)?;
+                if best.is_none_or(|(b, _)| op < b) {
+                    best = Some((op, *k));
+                }
+            }
+            for (k, card, at, win) in &rows {
+                let want = i64::from(best.is_some_and(|(_, b)| b == *k));
+                if *win != want {
+                    conn.prepare_cached(
+                        "UPDATE log_ix SET win = ?5 WHERE col = ?1 AND card = ?2 AND at = ?3 AND k = ?4",
+                    )
+                    .map_err(sql)?
+                    .execute(params![self.col, card, at, k, want])
+                    .map_err(sql)?;
+                }
             }
         }
         Ok(())
@@ -1935,7 +1949,17 @@ impl<'t, 'c> Index<'t, 'c> {
         out.aliases = rows;
         out.aliases_proven = u64::from(proven);
         out.aliases_rebuilt = u64::from(rebuilt);
-        self.weigh_rest(false, trust, &mut out)?;
+        // 别名表到这一趟收尾结束不再变。
+        self.pass_memo = Some(RefCell::new(self.alias_memo(self.touched.len())?));
+        let rest = self.settle_judged(trust, &mut out);
+        self.pass_memo = None;
+        rest?;
+        Ok(out)
+    }
+
+    /// [Index::settle_derived] 里别名表定了之后的部分。
+    fn settle_judged(&mut self, trust: bool, out: &mut Settled) -> Result<(), String> {
+        self.weigh_rest(false, trust, out)?;
         let mut regs = std::mem::take(&mut self.regs);
         self.dirt.registers(&regs)?;
         self.dirt.ids.extend(self.ents.iter().cloned());
@@ -1954,13 +1978,12 @@ impl<'t, 'c> Index<'t, 'c> {
             out.entities += 1;
             self.pick_entity(&id)?;
         }
-        for id in std::mem::take(&mut self.logs) {
-            out.logs += 1;
-            self.pick_log(&id)?;
-        }
+        let logs = std::mem::take(&mut self.logs);
+        out.logs += logs.len() as u64;
+        self.pick_logs(logs)?;
         self.heads.clear();
         out.digests = self.digest_flush()?;
-        Ok(out)
+        Ok(())
     }
 
     /// 只重算缓存层：之前 [Index::settle_derived] 攒下的（见那里）。派生索引必须已经判完（调用方保证：两者之间没有
@@ -2041,10 +2064,9 @@ impl<'t, 'c> Index<'t, 'c> {
             self.pick_entity(&id)?;
         }
         stages.lap("entities");
-        for id in self.multi_ids("log_ix")? {
-            out.logs += 1;
-            self.pick_log(&id)?;
-        }
+        let logs = self.multi_ids("log_ix")?;
+        out.logs += logs.len() as u64;
+        self.pick_logs(logs.into_iter().collect())?;
         stages.lap("logs");
         self.heads.clear();
         super::digest::set_triggers(conn, true)?;

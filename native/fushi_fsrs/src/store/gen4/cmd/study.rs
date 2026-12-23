@@ -423,6 +423,21 @@ pub(in crate::store::gen4) fn touch_index_rows(h: &StudyHub, col: i64, rows: &Ro
     }
 }
 
+/// 整批写下的卡行与统计行（[at] = 发生时刻）按 `cards` / `stats` 的插入触发器同一口径记（同 [touch_index_rows]）。
+pub(in crate::store::gen4) fn touch_cache_rows(
+    h: &StudyHub,
+    col: i64,
+    cards: &[Ref],
+    at: &BTreeSet<i64>,
+) {
+    for c in cards {
+        touch_row(h, TOUCH_CARD, col, c.text());
+    }
+    for at in at {
+        h.touch_stats_row(col.to_string(), *at);
+    }
+}
+
 /// 整批写期间摘掉的那几个**插入**触发器（[Truth::quiet]）。
 fn insert_touch() -> impl Iterator<Item = String> {
     touch_triggers()

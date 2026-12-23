@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 
 use super::dispatch_tests::{T1, g4req};
 use super::import_run_tests::{
-    NOTE_TYPE, assert_same, draft, everything, note_id, note_type, notes_items, one_by_one,
+    NOTE_TYPE, assert_same, count_row_triggers, draft, everything, note_id, note_type, notes_items,
+    one_by_one, row_triggers,
 };
 use super::sync_relay_tests::fetch_of;
 use super::sync_tests::{Dev, Loc, Opts, cmd, raw, round};
@@ -306,4 +307,26 @@ fn a_failed_slice_changes_nothing_and_the_rest_resumes() {
     assert_same(&tables(&broken), &tables(&clean), "after the retry");
     let (mut broken, mut clean) = (broken, clean);
     assert_eq!(broken.derived(), clean.derived());
+}
+
+/// 收段也不逐行触发：整批落的索引行、缓存层的卡行与统计行一次都不跑库里的触发器；对照侧逐条落，每行都跑。
+#[test]
+fn a_segment_never_falls_back_to_a_trigger_per_row() {
+    let (_a, _b, loc) = world(1 << 20);
+    let (mut base, segs) = receiver(&loc);
+    let hits = |d: Dev| {
+        let core = core_of(d.h).unwrap();
+        count_row_triggers(&core.writer().unwrap());
+        feed(&d, segs.concat(), None, T1 + 40, &|_| {});
+        let n = row_triggers(&core.writer().unwrap());
+        n
+    };
+    let run = hits(base.copy("run-h"));
+    let single = one_by_one(|| hits(base.copy("run-i")));
+    for ((table, n, rows), (_, each, same)) in run.into_iter().zip(single) {
+        assert_eq!(rows, same, "{table}");
+        assert!(rows >= NOTES, "{table}: {rows} rows");
+        assert!(n < 16, "{table}: {n} row triggers fired for {rows} rows");
+        assert!(each >= NOTES, "{table}: the counter counts ({each})");
+    }
 }

@@ -270,7 +270,12 @@ struct EvBuild {
 pub(crate) struct PassMemo {
     pub(super) canon: HashMap<[u8; 16], [u8; 16]>,
     pub(super) aliases: HashMap<[u8; 16], Vec<Ref>>,
+    /// 整张表里 `canon != id` 的行都在上面两项里了（[Index::alias_memo]）：查不到的就是它自己、没有别的成员。
+    pub(super) whole: bool,
 }
+
+/// 要问的 ID 不少于这么多，才值得先看一眼整张别名表有没有几行改名（[Index::alias_memo]）。
+const ALIAS_WHOLE_MIN: usize = 256;
 
 impl EvBuild {
     fn new() -> Self {
@@ -1487,27 +1492,29 @@ impl Index<'_, '_> {
 
         // 6. 写这一批自己的行。
         let mut n = 0;
+        let mut del = conn
+            .prepare_cached("DELETE FROM alias_ix WHERE col = ?1 AND id = ?2")
+            .map_err(sql)?;
+        let mut put = conn
+            .prepare_cached("INSERT INTO alias_ix (col, id, canon, how) VALUES (?1, ?2, ?3, ?4)")
+            .map_err(sql)?;
         for x in &own {
             // 缓存层要重看变了规范 ID 的（与 [Index::alias_diff] 同一个记法）。
-            let before = self.stored_canon(x)?.unwrap_or(*x);
+            let stored = self.stored_canon(x)?;
+            let before = stored.unwrap_or(*x);
             let after = aliases.canonical(x);
             if before != after {
                 self.alias_moves.insert(Ref::Uuid(x.0));
                 self.alias_moves.insert(Ref::Uuid(before.0));
                 self.alias_moves.insert(Ref::Uuid(after.0));
             }
-            conn.prepare_cached("DELETE FROM alias_ix WHERE col = ?1 AND id = ?2")
-                .map_err(sql)?
-                .execute(params![col, x.0.as_slice()])
-                .map_err(sql)?;
+            if stored.is_some() {
+                del.execute(params![col, x.0.as_slice()]).map_err(sql)?;
+            }
             let canon = aliases.canonical(x);
             if let Some(code) = alias_row(x, &canon, aliases.how(x), &seen) {
-                conn.prepare_cached(
-                    "INSERT INTO alias_ix (col, id, canon, how) VALUES (?1, ?2, ?3, ?4)",
-                )
-                .map_err(sql)?
-                .execute(params![col, x.0.as_slice(), canon.0.as_slice(), code])
-                .map_err(sql)?;
+                put.execute(params![col, x.0.as_slice(), canon.0.as_slice(), code])
+                    .map_err(sql)?;
                 n += 1;
             }
         }
@@ -1592,8 +1599,12 @@ impl Index<'_, '_> {
             return Ok(r.clone());
         };
         if let Some(m) = &self.pass_memo {
-            if let Some(c) = m.borrow().canon.get(b) {
+            let m = m.borrow();
+            if let Some(c) = m.canon.get(b) {
                 return Ok(Ref::Uuid(*c));
+            }
+            if m.whole {
+                return Ok(r.clone());
             }
         }
         let canon: Option<[u8; 16]> = self
@@ -1608,6 +1619,38 @@ impl Index<'_, '_> {
             m.borrow_mut().canon.insert(*b, canon.unwrap_or(*b));
         }
         Ok(canon.map_or_else(|| r.clone(), Ref::Uuid))
+    }
+
+    /// 一趟里别名表不变时用的记忆（[Index::pass_memo]），这一趟要问大约 [asks] 个 ID：真改了名的行不多于这么多就一次
+    /// 读齐，之后一次都不查库（没有带盐存量的库里这种行本来就几乎没有）；多于这么多就照旧问到谁查谁。
+    pub(super) fn alias_memo(&self, asks: usize) -> Result<PassMemo, String> {
+        let mut m = PassMemo::default();
+        if asks < ALIAS_WHOLE_MIN {
+            return Ok(m);
+        }
+        let mut stmt = self
+            .t
+            .conn()
+            .prepare_cached(
+                "SELECT id, canon FROM alias_ix WHERE col = ?1 AND canon != id ORDER BY canon, id LIMIT ?2",
+            )
+            .map_err(sql)?;
+        let mut rows = stmt
+            .query(params![self.col, asks as i64 + 1])
+            .map_err(sql)?;
+        let mut n = 0;
+        while let Some(r) = rows.next().map_err(sql)? {
+            n += 1;
+            if n > asks {
+                return Ok(PassMemo::default());
+            }
+            let (id, canon): ([u8; 16], [u8; 16]) =
+                (r.get(0).map_err(sql)?, r.get(1).map_err(sql)?);
+            m.canon.insert(id, canon);
+            m.aliases.entry(canon).or_default().push(Ref::Uuid(id));
+        }
+        m.whole = true;
+        Ok(m)
     }
 
     /// [r] 所在的别名类：规范 ID 与出现过的、归到它的全部 ID，升序。
@@ -1626,8 +1669,12 @@ impl Index<'_, '_> {
             return Ok(Vec::new());
         };
         if let Some(m) = &self.pass_memo {
-            if let Some(a) = m.borrow().aliases.get(b) {
+            let m = m.borrow();
+            if let Some(a) = m.aliases.get(b) {
                 return Ok(a.clone());
+            }
+            if m.whole {
+                return Ok(Vec::new());
             }
         }
         let mut stmt = self

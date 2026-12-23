@@ -1,4 +1,4 @@
-//! 整批导入（`writes.rs` [super::writes::Session] 的攒批、`native.rs` `write_run`、`derive.rs` `add_run`）与逐条写逐条维护的
+//! 整批导入（`writes.rs` [super::writes::Session] 的攒批、`native.rs` `write_run`、`derive.rs` `queue_run`）与逐条写逐条维护的
 //! 等价性：同一个库、同一批输入，一侧按产品路径整批落，一侧关掉攒批（[super::writes::ONE_BY_ONE]：每条操作当场落库、
 //! 当场进索引、由触发器标脏），之后**整个库文件的每一张表**逐行相同——操作日志、派生表、缓存层、摘要、落库序、本机时钟都在内；
 //! 导出的操作流（同步产出由它决定）与回包也逐字相同。
@@ -399,7 +399,7 @@ fn a_run_marks_what_the_triggers_would() {
         let hub = Arc::new(StudyHub::default());
         study::install_touch(&hub, &p.g4).unwrap();
         let t = Truth::new(&p.g4).with_study(Arc::clone(&hub));
-        let items = parsed(&notes_items(0..90, 2, 12), 1);
+        let items = parsed(&notes_items(0..NOTES, 2, 12), 1);
         let go = || writes::import_drafts(&t, p.col, &json!({"now": T1 + 10}), items).unwrap();
         if serial {
             one_by_one(go)
@@ -422,7 +422,7 @@ fn a_run_marks_what_the_triggers_would() {
     };
     let (run, single) = (marks(false), marks(true));
     assert!(
-        run.0.0.len() >= 180 && run.0.1.len() >= 180 * 2 - 24,
+        run.0.0.len() as i64 >= NOTES * 2 && run.0.1.len() as i64 >= (NOTES * 2 - 24) * 2,
         "{}",
         run.0.1.len()
     );
@@ -453,6 +453,85 @@ fn a_batch_pays_its_fixed_costs_once() {
         assert_eq!(v["settled"]["aliasRebuilds"], json!(0), "{}", v["settled"]);
         assert_eq!(v["settled"]["cacheNotes"], json!(notes), "{}", v["settled"]);
     }
+}
+
+/// 整批写最多的那几张表：操作的索引行与缓存层的卡行 / 统计行。
+const BULK_TABLES: [&str; 6] = ["log_ix", "reg_ix", "tag_ix", "ent_ix", "cards", "stats"];
+
+/// 在库里（不是临时）给 [BULK_TABLES] 各装一个数插入的触发器：逐行触发时每行记一次，停着触发器整批写时一次不记
+/// （[crate::store::gen4::truth::Truth::quiet]）。
+pub(super) fn count_row_triggers(c: &Connection) {
+    let mut q = "CREATE TABLE trigger_hits (tbl TEXT NOT NULL);".to_owned();
+    for t in BULK_TABLES {
+        q.push_str(&format!(
+            "CREATE TRIGGER hit_{t} AFTER INSERT ON {t} BEGIN INSERT INTO trigger_hits VALUES ('{t}'); END;"
+        ));
+    }
+    c.execute_batch(&q).unwrap();
+}
+
+/// 每张表（逐行触发了几次、现在几行）。
+pub(super) fn row_triggers(c: &Connection) -> Vec<(&'static str, i64, i64)> {
+    let count = |q: String| -> i64 { c.query_row(&q, [], |r| r.get(0)).unwrap() };
+    BULK_TABLES
+        .into_iter()
+        .map(|t| {
+            (
+                t,
+                count(format!(
+                    "SELECT COUNT(*) FROM trigger_hits WHERE tbl = '{t}'"
+                )),
+                count(format!("SELECT COUNT(*) FROM {t}")),
+            )
+        })
+        .collect()
+}
+
+/// 整批导入不逐行触发：几千行索引行、卡行、统计行一次都不跑库里的触发器；对照侧逐条写，每行都跑（这条测试数得到）。
+#[test]
+fn a_batch_never_falls_back_to_a_trigger_per_row() {
+    let lib = library();
+    let hits = |serial: bool| {
+        let p = opened(&lib);
+        import(&p, T1, &note_type(), 1).unwrap();
+        count_row_triggers(&p.g4);
+        let items = notes_items(0..NOTES, 3, 0);
+        let go = || import(&p, T1 + 10, &items, 2).unwrap();
+        if serial {
+            one_by_one(go)
+        } else {
+            go()
+        };
+        row_triggers(&p.g4)
+    };
+    let (run, single) = (hits(false), hits(true));
+    for ((table, n, rows), (_, each, same)) in run.into_iter().zip(single) {
+        assert_eq!(rows, same, "{table}");
+        assert!(rows >= NOTES, "{table}: {rows} rows");
+        assert_eq!(n, 0, "{table}: row triggers fired during a batch");
+        assert!(each >= NOTES, "{table}: the counter counts ({each})");
+    }
+}
+
+/// 批量写入期间 WAL 放得更大，但过后留在盘上的有上限；阈值在最外层结束时恢复。
+#[test]
+fn the_wal_a_bulk_write_leaves_behind_is_bounded() {
+    let m = migrated();
+    let core = crate::store::ffi::core_of(m.h).unwrap();
+    let pragma = |name: &str| -> i64 {
+        core.writer()
+            .unwrap()
+            .query_row(&format!("PRAGMA {name}"), [], |r| r.get(0))
+            .unwrap()
+    };
+    let had = pragma("wal_autocheckpoint");
+    assert_eq!(core.bulk(true), Ok(1));
+    let during = pragma("wal_autocheckpoint");
+    assert_eq!(during, crate::store::BULK_WAL_AUTOCHECKPOINT_PAGES);
+    assert_eq!(core.bulk(false), Ok(0));
+    assert_eq!(pragma("wal_autocheckpoint"), had);
+    let kept = pragma("journal_size_limit");
+    assert_eq!(kept, crate::store::BULK_WAL_KEEP_BYTES);
 }
 
 /// 经 C ABI 导入一大批（新牌组、新笔记、日志）之后，常驻的出卡会话、统计原料、牌组树都看得见它，与整份重算相同。
