@@ -713,6 +713,20 @@ enum AppStorageArea implements StorageArea {
     deletabilityOverride: StorageEntryDeletability.no,
   ),
 
+  /// 制卡录音的工作目录 `<平台 support>/audio_recorder/<字段 key>`。旧版每个音频字段在
+  /// 平台目录顶层各占一个目录（`audio` / `audio_sentence`），远程发音也散在顶层
+  /// （`word_audio_remote.*`）。
+  creatorAudioRecorder(
+    id: 'creator_audio_recorder',
+    root: StorageRootId.platformSupport,
+    relativePath: 'audio_recorder',
+    legacyNames: <String>['audio', 'audio_sentence'],
+    looseNamePatterns: <String>['word_audio_remote.*'],
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
   /// 歌词可视化素材 `<平台 support>/visualizer_assets`。
   visualizerAssets(
     id: 'visualizer_assets',
@@ -1047,6 +1061,16 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.control,
   ),
 
+  /// 自定义数据根的身份标记 `<数据根>/support/data_root_identity`：一个随机 ID，与平台偏好里
+  /// 登记的对上才算本机用过（`data_root_provenance.dart`）。不随数据根搬、不进备份。
+  dataRootMarker(
+    id: 'data_root_identity',
+    root: StorageRootId.support,
+    relativePath: 'data_root_identity',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
   /// 主库旁的开库 / 换库锁 `<support>/fushi.db.open.lock`（fushi_core `database_swap.dart`：
   /// 每条活连接持共享锁、换库流程持排他锁，主进程与 `:popup` / `:second_screen` 共用）。
   databaseOpenLock(
@@ -1177,6 +1201,8 @@ enum AppStorageArea implements StorageArea {
     id: 'browser_extension_crx_key',
     root: StorageRootId.platformSupport,
     relativePath: 'browser_extension_crx.key',
+    // 迁移误搬后与现用钥匙不同的那把，改名留在旁边（`platform_fixed_restore.dart`）。
+    looseNamePatterns: <String>['browser_extension_crx.key.*'],
     category: StorageCategoryId.database,
     lifecycle: StorageLifecycle.control,
   ),
@@ -1209,6 +1235,8 @@ enum AppStorageArea implements StorageArea {
     id: 'shared_preferences',
     root: StorageRootId.platformSupport,
     relativePath: 'shared_preferences.json',
+    // 备份 / 隔离的坏文件 / 写到一半的临时文件，和插件可能派生的旁文件。
+    looseNamePatterns: <String>['shared_preferences*'],
     category: StorageCategoryId.database,
     lifecycle: StorageLifecycle.userData,
   ),
@@ -1219,6 +1247,7 @@ enum AppStorageArea implements StorageArea {
     id: 'ankimobile_imported_expressions',
     root: StorageRootId.platformSupport,
     relativePath: 'ankimobile_imported_expressions.json',
+    looseNamePatterns: <String>['ankimobile_imported_expressions.json.*'],
     category: StorageCategoryId.database,
     lifecycle: StorageLifecycle.userData,
   ),
@@ -1231,8 +1260,58 @@ enum AppStorageArea implements StorageArea {
     id: 'window_icons',
     root: StorageRootId.platformSupport,
     relativePath: 'window_icons',
+    looseNamePatterns: <String>['window_icon_*.png'],
     category: StorageCategoryId.database,
     lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// Windows 快捷方式图标 `<平台 support>/shortcut_icons/shortcut_icon_<内容哈希>.ico`
+  /// （`shortcut_icon_sync.dart`）。桌面 / 开始菜单的 .lnk 按绝对路径指着它，不放开删除。
+  /// 旧版直接放在平台目录顶层；已经指着旧落点的继续用，换图标时才改到目录里。
+  shortcutIcons(
+    id: 'shortcut_icons',
+    root: StorageRootId.platformSupport,
+    relativePath: 'shortcut_icons',
+    looseNamePatterns: <String>['shortcut_icon_*.ico'],
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 系统加密存储在 Windows 上的落盘文件 `<平台 support>/flutter_secure_storage.dat`
+  /// （`flutter_secure_storage_windows` 自己取平台目录，旧版一个键一个 `.secure`）：记住的
+  /// 压缩包密码、隐私锁输错口令的冷却记录。丢了找不回。误搬后换下来的
+  /// 解不开的那份改名留在旁边（`platform_fixed_restore.dart`）。
+  secureStorage(
+    id: 'secure_storage',
+    root: StorageRootId.platformSupport,
+    relativePath: 'flutter_secure_storage.dat',
+    looseNamePatterns: <String>['*.secure', 'flutter_secure_storage.dat.*'],
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 网络图片缓存的索引（`flutter_cache_manager` 自己取平台目录；图片本身在缓存根）：
+  /// Windows / Linux 是 `libCachedImageData.json`，macOS / iOS 是同名 `.db`。
+  cachedImageIndex(
+    id: 'cached_image_index',
+    root: StorageRootId.platformSupport,
+    relativePath: 'libCachedImageData.json',
+    looseNamePatterns: <String>['libCachedImageData.db*'],
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 跨盘把误搬走的平台固定项复制回来时的半成品 `<平台 support>/platform_fixed_restore`
+  /// （`platform_fixed_restore.dart`）：复制完才改名就位，中断留下的下次开头清掉。
+  platformFixedRestore(
+    id: 'platform_fixed_restore',
+    root: StorageRootId.platformSupport,
+    relativePath: 'platform_fixed_restore',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+    deletabilityOverride: StorageEntryDeletability.no,
   ),
 
   /// 内置浏览器下载的私有落点 `<导出基目录>/Download`（Android 公共 Download 写不进去时
@@ -1302,7 +1381,7 @@ enum AppStorageArea implements StorageArea {
   // ── 临时根下固定名字的目录（名字是运行时拼出来的一次性文件放
   //    专属临时根 `StorageRootId.scratch`）。──────────────────────────────────────────
 
-  /// 制卡的朗读合成产物 `<临时根>/fushi_mining_tts`。
+  /// 制卡的朗读合成产物与取回的远程发音 `<临时根>/fushi_mining_tts`。
   miningTtsTemp(
     id: 'mining_tts_temp',
     root: StorageRootId.temp,
@@ -1680,6 +1759,7 @@ enum AppStorageArea implements StorageArea {
     this.deletabilityOverride,
     this.countsAsLibraryEvidence = true,
     this.staysBehindOnDataRootMove = false,
+    this.looseNamePatterns = const <String>[],
   });
 
   @override
@@ -1700,7 +1780,40 @@ enum AppStorageArea implements StorageArea {
   final bool countsAsLibraryEvidence;
   @override
   final bool staysBehindOnDataRootMove;
+
+  /// 属于本区域、但散在根顶层的文件名（一个 `*` 通配）：旧版的落点、和文件本身并排的
+  /// 备份 / 临时文件。只对直接挂在平台 support 根下的区域有意义。
+  final List<String> looseNamePatterns;
+
+  bool _claimsTopLevel(String name) =>
+      topLevelNames.contains(name) ||
+      looseNamePatterns.any((String pattern) {
+        final int star = pattern.indexOf('*');
+        final String head = pattern.substring(0, star);
+        final String tail = pattern.substring(star + 1);
+        return name.length >= head.length + tail.length &&
+            name.startsWith(head) &&
+            name.endsWith(tail);
+      });
 }
+
+/// 平台 support 目录顶层的 [name] 归哪个平台固定区域；不是平台固定的（主库、模型……随
+/// 数据根走的）为 null。
+///
+/// 「平台固定项」只有这一份定义：挂在 [StorageRootId.platformSupport] 下的区域。读写方按
+/// 平台目录找它们，默认位置下那个目录又恰好就是 support 根，所以数据根迁移、目标校验、
+/// 误搬恢复（`platform_fixed_restore.dart`）都必须问这里，不另列名单（BUG-6372）。
+AppStorageArea? platformFixedAreaOf(String name) {
+  for (final AppStorageArea area in _platformFixedAreas) {
+    if (area._claimsTopLevel(name)) return area;
+  }
+  return null;
+}
+
+final List<AppStorageArea> _platformFixedAreas = <AppStorageArea>[
+  for (final AppStorageArea area in AppStorageArea.values)
+    if (area.root == StorageRootId.platformSupport) area,
+];
 
 /// 备份恢复整树覆盖导入的目标区域（`BackupRestoreService.restoreBackup` 把归档里的
 /// 对应目录树换进去）。每个目标旁边会出现 [TreeImportStaging] 的两个同级暂存目录，

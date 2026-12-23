@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart' show PointerEnterEvent, PointerExitEvent;
+import 'package:flutter/rendering.dart' show SliverLayoutDimensions;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/utils/adaptive/shell_style.dart';
@@ -710,22 +711,55 @@ class SliverFushiCoverBlocks extends StatelessWidget {
         final List<FushiCoverBlockRow> rows = cap == null
             ? plan
             : fushiCoverBlockRowsCapped(plan, cap);
-        return SliverList.builder(
-          itemCount: rows.length,
-          itemBuilder: (BuildContext context, int r) => _blockRow(
-            context,
-            rows,
-            r,
-            arrangement: arrangement,
-            rowWidth: width,
-            spacing: spacing,
-            itemBuilder: itemBuilder,
-            staggerEntrance: true,
+        // 行高在排布里已经定死：滚动几何直接用它，不让 [SliverList] 按已建行的
+        // 平均高推算总长——首行（加大块）进出缓存区时推算值会变，滚动条拇指跟着
+        // 跳；宽度变了重排后已建行的旧偏移也不会再触发滚动位置修正。
+        double extentOf(int r) =>
+            rows[r].height + (r == rows.length - 1 ? 0 : spacing);
+        double total = 0;
+        for (int r = 0; r < rows.length; r++) {
+          total += extentOf(r);
+        }
+        return SliverVariedExtentList(
+          itemExtentBuilder: (int r, SliverLayoutDimensions _) =>
+              r < rows.length ? extentOf(r) : null,
+          delegate: _BlockRowsDelegate(
+            (BuildContext context, int r) => _blockRow(
+              context,
+              rows,
+              r,
+              arrangement: arrangement,
+              rowWidth: width,
+              spacing: spacing,
+              itemBuilder: itemBuilder,
+              staggerEntrance: true,
+            ),
+            childCount: rows.length,
+            totalExtent: total,
           ),
         );
       },
     );
   }
+}
+
+/// 总长已知的行委托：滚动总长恒为 [totalExtent]，不随此刻建了哪几行变。
+class _BlockRowsDelegate extends SliverChildBuilderDelegate {
+  const _BlockRowsDelegate(
+    super.builder, {
+    required super.childCount,
+    required this.totalExtent,
+  });
+
+  final double totalExtent;
+
+  @override
+  double? estimateMaxScrollOffset(
+    int firstIndex,
+    int lastIndex,
+    double leadingScrollOffset,
+    double trailingScrollOffset,
+  ) => totalExtent;
 }
 
 /// 色块布局的一行（[SliverFushiCoverBlocks] 与 [FushiCoverBlocks] 共用）：行高

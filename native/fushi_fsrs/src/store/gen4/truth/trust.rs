@@ -31,6 +31,9 @@
 //!    （含 `since`）原样带到新身份上，新身份没自报名字时把旧名字也带上。不重新弹确认：换代迁移给每台设备换新身份
 //!    （设计 §5 第 4 步），漏了这一步，升级后所有老设备会整批变成待确认。**必须核公钥**：只凭 `prev` 指向谁就继承，
 //!    任何人写一份 `prev` 指向可信设备的 head 就能冒充它。公钥不同 = 不继承，按下面的规则当新设备判。
+//!    **安全重建的新旧两份库**之间同理（`cmd/collection_rebuild.rs`）：每台设备在新库里换了设备 ID、沿用旧库的钥匙，所以按公钥在
+//!    这份库的前身（[kin_cols]）里找，找到就带上那里的状态。正在收的暂存库里找不到的一律**待确认**，不走下面的首次信任——暂存库
+//!    虽然是空的，它马上要顶替的那份不是；不这样的话，任何能写同步位置的人放一份「重建好的库」就绕过了信任。
 //! 2. **本机库还是空的**（[Truth::library_fresh]）：首次信任。新装的设备第一次同步时谁都不认识，库里也没有可丢的东西。
 //! 3. 否则：**待确认**（[TRUST_PENDING]，`since` = 它那份 head 的写出时刻）。它的普通操作照常生效，删除与彻底清除照收
 //!    进日志但扣住（`weigh.rs` 不受信作者），用户确认后整批放行。
@@ -49,6 +52,8 @@ use serde_json::Value;
 
 use super::*;
 use crate::gen4::op::{KIND_CHECKPOINT, KIND_ENTITY};
+use crate::store::gen4::cmd::collection_rebuild::kin_cols;
+use crate::sync2::keys::DeviceKey;
 
 /// [Truth::note_new_peer] 的结论。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,6 +148,44 @@ impl Truth<'_> {
         })
     }
 
+    /// 公钥 [public] 在集合 [cols] 里是谁、本机信不信它（None = 可信）；哪里都没见过 = None。本机自己的钥匙可信；同一把钥匙有
+    /// 几个身份时取最不信任的那个。
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn known_author(
+        &self,
+        cols: &[i64],
+        public: &[u8; 32],
+    ) -> Result<Option<(Id, Option<(i64, i64)>)>, String> {
+        let mut out: Option<(Id, Option<(i64, i64)>)> = None;
+        for col in cols {
+            if let Some(me) = self.self_identity(*col)? {
+                if DeviceKey::from_seed(&me.sk).public() == *public {
+                    return Ok(Some((me.device, None)));
+                }
+            }
+            let ids: Vec<[u8; 16]> = self
+                .conn
+                .prepare_cached(
+                    "SELECT device FROM peers WHERE col = ?1 AND public = ?2 ORDER BY device",
+                )
+                .map_err(sql)?
+                .query_map(params![col, &public[..]], |r| r.get(0))
+                .map_err(sql)?
+                .collect::<Result<_, _>>()
+                .map_err(sql)?;
+            for id in ids.into_iter().map(Id) {
+                let entry = self.trust_entry(*col, &id)?;
+                let worse = out
+                    .as_ref()
+                    .is_none_or(|(_, have)| entry.map_or(0, |e| e.0) > have.map_or(0, |e| e.0));
+                if worse {
+                    out = Some((id, entry));
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// 一台设备刚被 [Truth::set_peer] 第一次登记（[PeerPut::Inserted]）：按模块文件头的顺序判它的信任状态并写下。
     /// [public] 是它这份 head 的公钥，[prev] 是 head 自报的前一个身份（协议 3 head 没有），[seen_at] 是 head 的写出时刻。
     /// 在调用方的写事务里。
@@ -191,7 +234,17 @@ impl Truth<'_> {
                     });
                 }
             }
-            if round_fresh || self.library_fresh(col)? {
+            let (kin, staging) = kin_cols(self, col)?;
+            if let Some((from, entry)) = self.known_author(&kin, public)? {
+                if let Some((state, since)) = entry {
+                    self.set_trust(col, device, Some(state), since)?;
+                }
+                return Ok(FirstSeen::Inherited {
+                    from,
+                    state: entry.map(|(s, _)| s),
+                });
+            }
+            if !staging && (round_fresh || self.library_fresh(col)?) {
                 return Ok(FirstSeen::Fresh);
             }
             self.set_trust(col, device, Some(TRUST_PENDING), seen_at)?;

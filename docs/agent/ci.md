@@ -122,8 +122,8 @@ Linux 静态 torrent bridge。规则：
 
 | 层 | 跑什么 | 什么时候 |
 |---|---|---|
-| 快门 | `build`：analyze + JS 测试（`packages/` 有改动时加包测试）；`affected-tests`：目录枚举守卫整批 + 路径字面量点名的守卫 + 直接 import 改动库的测试 + 改动的测试文件 | 进 `develop` 的 PR，每次 push |
-| 全量 | `unit-tests` 9 片 + 独立包测试 + 按路径运行 R8 / JVM 校验 | 改了原生 / Android / 插件集合 / pubspec / `fushi/tool/` / workflow 自身；进 `main` 的 PR；fork PR；带 `full-ci` 标签；手动 dispatch；改动清单取不到 |
+| 快门 | `build`：analyze + JS 测试（`packages/` 有改动时加包测试）；`affected-tests`：目录枚举守卫整批 + 点名改动文件的守卫（整条路径，或目录常量拼文件名）+ 直接 import 改动库的测试 + 改动的测试文件 | 进 `develop` 的 PR，每次 push |
+| 全量 | `unit-tests` 9 片 + 独立包测试 + 按路径运行 R8 / JVM 校验 | 改了原生 / 插件集合 / pubspec / `fushi/tool/` / workflow 自身；进 `main` 的 PR；fork PR；带 `full-ci` 标签；手动 dispatch；改动清单取不到 |
 | 合并后 | `release.yml` 的 9 片单测 + analyze + 包测试 | `develop` / `main` 每次 push（PR 上已在同一内容跑绿的部分除外） |
 
 - **合并后不重跑 PR 已跑绿的内容（2026-12-22）**：`release.yml` 的 `suite-timings-pick` 跑 `tool/ci_reuse_pr_results.py`。
@@ -134,7 +134,13 @@ Linux 静态 torrent bridge。规则：
 - **快门不是完备的**：只经传递依赖受影响的测试它选不到。回放最近 80 个已合并 PR，按传递 import 闭包选会选中 1400～3000 个测试文件（import 图里有大环），等于全量，所以不做。这类回归在合并后的 `develop` 上由 `release.yml` 暴露，红了按根因修——这正是「批量合并不逐条等 PR CI，合完看 `develop` 尖端」那条规则本来的做法。
 - 选测与本地预检 `fushi/tool/pre_push_check.dart` 是同一份实现：从选测里删一条规则，等于从 PR 门里删。CI 上放开了 hub 上限（本地默认跳过「被 40 个以上测试 import 的库」）。
 - 回放最近 80 个已合并 PR：72 个会触发主门，其中 50 个走快门、22 个走全量。
-- 守卫：`fushi/test/build/pr_tiered_gate_guard_test.dart`（两层互斥、判不出来一律全量、全量 pattern 是 R8 门的超集、合并后的全量兜底还在）。
+- 守卫：`fushi/test/build/pr_tiered_gate_guard_test.dart`（两层互斥、判不出来一律全量、全量 pattern 加 `apk_only` 盖住 R8 门、合并后的全量兜底还在）。
+- **2026-12-22 收窄全量触发面**：近 32 小时 9 片单测占全仓 runner 分钟的 29%，45 次 PR 运行有 33 次判全量，其中 7 次只因为 `ci/ios_sdk.py`、`tool/feedback_link.mjs`、Kotlin 源码、耗时表这类进不了 `flutter_tester` 的文件。现在 Android 源码（`apk_only`）只拆出 Android job；根 `tool/`、`ci/` 的设备脚本、`fushi/tool/dist_test/`、`suite_timings.json`、原生目录的 `.md` 走快门。
+  - **前提**：这些文件只会被应用测试当文本读，而选测能选中每一个点名它们的测试。`fushi/test/build/fast_gate_selection_premise_guard_test.dart` 对仓库里每个不判全量的文件核对这一点，漏一个就红；要再把别的路径移出全量，先让它绿。选测规则在 `fushi/tool/test_flow/app_test_selector.dart`：只写目录常量、文件名另外拼的守卫（`'$_dir/$name.java'`）按文件名命中，重名文件再要求引用了它的上级目录。
+  - **仍有的缺口**：脚本 A 调用脚本 B、测试只点名 A 时，改 B 选不到这个测试（根 `tool/` 的改动由 `ci-config-gate.yml` 整批跑到，但它不是必过检查，只显示红、不拦合并；其余等合并后）。
+  - 包测试会读 `fushi/android/`、`tool/`、`ci/`，这些路径改动时跑全部包测试；这条 `all_packages` 判据由本机门从同一行读取，托管判全量时本机门也跑全部包。
+- **同日 `native-fsrs-gate.yml`**：编译只占 2～4 分钟，慢的是跑测试。CI 上 `tool/rust_test.sh` 用满核（原来 4 核只开 3 个进程）；linux-x86_64 只跑 `id_audit` 构建（独立 job），默认构建由另外三格覆盖；Windows 的临时目录换到工作盘；Android 只编 armeabi-v7a / x86_64，arm64 由 `main.yml`（合并后 `release.yml`）编，三处都监听 `.cargo/config.toml`。
+- **iOS 发布的两次出包没有合并**：签名那次会按描述文件删 entitlement，缺小组件描述文件时还会摘掉小组件扩展，拿它的归档改成侧载包会改变侧载用户拿到的功能。
 - **全量单测与本机门分摊（2026-12-09）**：全量的第 i 片是一个工作单元，做完记成 PR 头提交上的 commit status `unit-tests/<i>-of-<n>`=success（描述带整个分区的 digest，换表 / 片数 / 测试树不混算）。`plan` 只读选一次耗时表（优先沿用最早的 `unit-tests/table`），各片按同一快照分区。第 0 片通过后若仍无记录才写入，和本机门并发时只共享同一 digest 的结果；分片开跑前查自己的单元，已绿（本机门跑过）就跳过准备与测试，自己跑绿了写 success。全量时 `unit-tests` 检出 PR 头提交（不是合并引用：status 挂在头提交上，本机门测的也是它），fork PR 照旧。全量时 `ci-required` 内的 `units-green` 步骤（无检出，只读状态，分片总数来自矩阵）按 status 核「每个单元对同一 digest 都是 success」，它红 `gate-status` 就不写 `gate`。两边都只写 success，红了归跑的一方。实现与纯函数：`fushi/tool/test_flow/unit_status.dart`、`fushi/tool/unit_status_ci.dart`；本机门一侧见 [rules-detail.md](rules-detail.md#合并走集成-prdevelop-有必过检查)。
 
 ## 一个检查红了不吞别的检查，红了绝不发布（2026-12-02）

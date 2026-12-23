@@ -307,7 +307,7 @@ void main() {
       for (final Trigger trigger in audiobookIdentityTriggers())
         trigger.entityName,
       kVideoBookProgressRowTriggerName,
-      // v190：释义样式与 MV 匹配视频行的回收。
+      // v191：释义样式与 MV 匹配视频行的回收。
       'trg_mined_glossary_style_gc',
       'trg_music_video_match_file_gc',
     });

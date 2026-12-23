@@ -693,6 +693,92 @@ FushiOp srsPendingResolveOp(
   ),
 );
 
+/// 牌组「出卡顺序」三项设置的寄存器键 → 操作参数。读、写、撤销的字段范围都从这里来。
+const Map<String, OpParam> kSrsDeckOrderFields = <String, OpParam>{
+  SrsFieldKeys.deckNewOrder: SrsDeckOps.newOrder,
+  SrsFieldKeys.deckNewMix: SrsDeckOps.newMix,
+  SrsFieldKeys.deckReviewOrder: SrsDeckOps.reviewOrder,
+};
+
+/// 牌组「出卡顺序」（新卡顺序 / 新卡与复习 / 复习顺序）的读写，与牌组设置页写同一组寄存器。随参数继承：读给实际
+/// 生效的值与它来自哪个牌组；跟随上级的牌组写了也不生效，直接拒绝并说明该改哪个（设置页上这三项同样不给改）。
+Iterable<FushiOp> srsDeckOrderOps(
+  SrsCtlHost host, {
+  required String idPrefix,
+  required List<OpParam> scopeParams,
+  OpAvailability Function()? availability,
+}) sync* {
+  Map<String, Object?> json(SrsDeckTree tree, String deck) {
+    final SrsDeckView owner = tree.paramsOwner(deck);
+    return <String, Object?>{
+      'deck': deck,
+      'name': tree.fullName(deck),
+      if (owner.id != deck)
+        'inheritedFrom': <String, Object?>{
+          'deck': owner.id,
+          'name': tree.fullName(owner.id),
+        },
+      SrsDeckOps.newOrder.name: owner.newCardOrder.wire,
+      SrsDeckOps.newMix.name: owner.newCardMix.wire,
+      SrsDeckOps.reviewOrder.name: owner.reviewCardOrder.wire,
+    };
+  }
+
+  yield srsScopedSpec(SrsDeckOps.order, idPrefix, scopeParams).bind(
+    availability: availability,
+    handler: (OpArgs args) async {
+      final SrsDbStore store = (await srsCtlOpen(host, args)).store;
+      final SrsDeckTree tree = await store.deckTree();
+      return json(
+        tree,
+        srsCtlResolveDeck(tree, args.requiredText(SrsDeckOps.deck)),
+      );
+    },
+  );
+  yield srsScopedSpec(SrsDeckOps.updateOrder, idPrefix, scopeParams).bind(
+    availability: availability,
+    handler: (OpArgs args) async {
+      final Map<String, String> values = <String, String>{
+        for (final MapEntry<String, OpParam> f in kSrsDeckOrderFields.entries)
+          f.key: ?args.text(f.value),
+      };
+      if (values.isEmpty) {
+        throw CtlFailure.badRequest(
+          '至少给一项：${<String>[for (final OpParam p in kSrsDeckOrderFields.values) p.name].join(' / ')}',
+        );
+      }
+      final SrsDbStore store = (await srsCtlOpen(host, args)).store;
+      // 判断继承与写入在同一把写锁里：中途不会被别处改成跟随上级。
+      return store.runExclusive(() async {
+        final SrsDeckTree tree = await store.deckTree();
+        final String deck = srsCtlResolveDeck(
+          tree,
+          args.requiredText(SrsDeckOps.deck),
+        );
+        final SrsDeckView owner = tree.paramsOwner(deck);
+        if (owner.id != deck) {
+          throw CtlFailure.badRequest(
+            '「${tree.fullName(deck)}」的设置跟随「${tree.fullName(owner.id)}」，请改那个牌组',
+          );
+        }
+        srsCtlUndo[args] = await store.editFieldsUndoable(<SrsFieldChange>[
+          for (final MapEntry<String, String> v in values.entries)
+            SrsFieldChange(SrsEntityKind.deck, deck, v.key, v.value),
+        ]);
+        return json(await store.deckTree(), deck);
+      });
+    },
+    undo: _editUndo(
+      host,
+      ownedFields: <String>{
+        for (final String key in kSrsDeckOrderFields.keys) 'deck.$key',
+      },
+      show: (CtlCall call, Object? result) => _map(result),
+      describe: (Map<String, Object?> p) => '改了牌组「${p['name']}」的出卡顺序',
+    ),
+  );
+}
+
 /// 与 AnkiConnect 共用字段转换和事务，按控制通道当前库记入既有撤销账本。
 Iterable<FushiOp> srsModelOps(
   SrsCtlHost host, {

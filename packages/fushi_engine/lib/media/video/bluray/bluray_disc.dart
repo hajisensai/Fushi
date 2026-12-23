@@ -289,7 +289,13 @@ bool isInsideBlurayDisc(String filePath, Set<String> discRoots) {
 }
 
 /// 读入 [rootPath] 这张盘。不是盘、或一条标题都选不出来时返回 null。
-Future<BlurayDisc?> readBlurayDisc(String rootPath) async {
+///
+/// [requireClips] 为 false 时不按「片段在不在盘上」筛标题：只要盘的结构，不要求能播
+/// （已归档的盘只剩结构，导入器仍要知道它是谁的正片）。
+Future<BlurayDisc?> readBlurayDisc(
+  String rootPath, {
+  bool requireClips = true,
+}) async {
   final String? root = await blurayDiscRootForDirectory(rootPath);
   if (root == null) return null;
 
@@ -329,6 +335,7 @@ Future<BlurayDisc?> readBlurayDisc(String rootPath) async {
     // 标题都引用着不存在的片段，照筛——否则整盘进库、一播就失败。
     presentClips = null;
   }
+  if (!requireClips) presentClips = null;
 
   final String name = await readBlurayDiscName(root);
   final List<BlurayTitle> titles = selectBlurayTitles(

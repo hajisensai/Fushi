@@ -1,0 +1,6 @@
+## BUG-6376 · step-pipe-read-cancelled-on-thread-exit
+- **报告**：2026-12-23（集成会话：原生库重编之后第一次跑 `heavy.dart` 总是退出 69，`tool/native_libs.ps1` 退出 1、没有一句原因，再跑一次就好；同一天 5 份日志都停在同一处）
+- **真实性**：✅ 真 bug。`fushi/tool/test_flow/step_processes_windows.dart` 的 `_Pipe._issue` 用「事件 + `NtReadFile`」读子进程的输出。Windows 在发起线程退出时取消它名下还没完成的 I/O（只有绑到完成端口、且不带事件的请求例外），而 Dart isolate 跑在 VM 线程池上，闲几秒的线程会退出。子进程安静几分钟（Rust release 链接）时，挂着的那次读随线程一起被取消，回来的 `STATUS_CANCELLED` 又被 `_endOfStream` 当成「流正常结束」：我们这端关掉管道，cargo 下一次写 stderr 失败、退出非零，`build_windows_dll.ps1` 抛错时 stderr 也已断开，于是退出 1、没有任何说明。编译本身已经完成，所以第二次 cargo 直接 Fresh、通过。带状态码与线程号的复现：读在 64716 号线程发起，139 秒后在 61792 号线程收到 `c0000120`，随后子进程 `exit 1`。同一段代码也读调度器本机批次的输出，长时间安静的批次同样可能丢输出 / 假失败。
+- **[x] ① 已修复** — 管道改绑线程池的完成端口（`BindIoCompletionCallback`），读写请求不带事件、完成包按 I/O 块认，不再依附发起线程；`STATUS_CANCELLED` 只在我们自己关管道时算流结束，其余一律报错，不再静默截断。守护进程也用这段代码，`kSchedGeneration` 升到 56。
+- **[x] ② 已加自动化测试** — `fushi/test/tools/step_processes_test.dart`「a silent child keeps its pipes while the threads of the VM come and go」：独立 VM（`--worker-timeout-millis=1`）里让线程轮换，子进程安静 3 秒后再写；改之前两条流都是空的。
+- **备注**：同一轮里 `srs_apkg_import_test` 的「⑦ 新格式」找不到 `fushi_fsrs.dll` 与此无关：测试自己按当前目录拼 `../../native/…`，从 `fushi/` 起跑时多退了一级；已改成取加载器实际加载的那份（`apkg_test_support.dart` `fushiFsrsPrebuiltPath`）。

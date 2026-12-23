@@ -322,6 +322,8 @@ class RemoteVideoSubtitleOptions {
     this.segmenter = VideoSubtitleSegmenterMode.auto,
     this.mossBackend = MossBackendPreference.auto,
     this.frames = false,
+    this.otherSubtitles = true,
+    this.useGlossary = true,
     this.language = VideoSubtitleLanguage.japanese,
   });
 
@@ -334,6 +336,10 @@ class RemoteVideoSubtitleOptions {
   /// 画面参考：host 的 AI 校对每批附上它那边这个视频的画面（host 的提供商能收图时
   /// 才生效；老 host 不认这个参数，照常纯文字校对）。
   final bool frames;
+
+  /// host 的 AI 校对对照它那边已有的其它语言字幕 / 用本作专名表（老 host 恒用）。
+  final bool otherSubtitles;
+  final bool useGlossary;
   final VideoSubtitleSegmenterMode segmenter;
   final MossBackendPreference mossBackend;
 }
@@ -732,6 +738,11 @@ class RemoteVideoSubtitleService {
         'segmenter': job.options.segmenter.name,
         'mossBackend': job.options.mossBackend.name,
         if (job.options.proofread && job.options.frames) 'frames': true,
+        // 缺省就是用：关掉时才带（老 host 不认，面板也不给它显示这两个开关）。
+        if (job.options.proofread && !job.options.otherSubtitles)
+          'otherSubtitles': false,
+        if (job.options.proofread && !job.options.useGlossary)
+          'glossary': false,
         // 整季：本机只能按列表的 `subtitleFileName` 预先跳过，而它只报 host 学习语言
         // 那一条（`pickSidecar`），别的语言已有的字幕看不到——交给 host 再按所选语言的
         // `<视频名>.<后缀>.srt` 判一次（老 host 不认，照常生成）。

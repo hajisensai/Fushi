@@ -161,6 +161,7 @@ abstract final class StatFactReads {
     'runV187Upgrade': 'schema 迁移：v187 台阶（加列 / 建表，不读统计行）',
     'runV188Upgrade': 'schema 迁移：v188 台阶（加列，不读统计行）',
     'runV189Upgrade': 'schema 迁移：v189 台阶（加列，不读统计行）',
+    'runV190Upgrade': 'schema 迁移：v190 台阶（加列，不读统计行）',
     // 库体检 / 修复（database_check.dart）：设置页「检查数据库」的完整性检查与乱码
     // 书名修复，按行改写统计表（写）。
     'runDatabaseCheck': '库体检入口：完整性检查并调起统计行修复（写）',

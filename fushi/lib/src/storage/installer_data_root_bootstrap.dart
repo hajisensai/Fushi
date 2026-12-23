@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/data_root_provenance.dart';
 import 'package:fushi/src/storage/data_root_migrator.dart'
     show DataRootMigrationTarget, resolveDataRootMigrationTarget;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -149,6 +150,16 @@ String? _readPickedPath(String raw) {
   return null;
 }
 
+String? _pickedRootFailure;
+
+/// 安装时选的目录没能用上（建不出来、记不下来），数据落在了默认位置；取走即清。首页首帧据此
+/// 告诉用户（`installer_data_root_notice.dart`）。
+String? takeInstallerDataRootFailure() {
+  final String? picked = _pickedRootFailure;
+  _pickedRootFailure = null;
+  return picked;
+}
+
 Future<void> _applyPickedDataRoot({
   required String picked,
   required SharedPreferences prefs,
@@ -203,6 +214,7 @@ Future<void> _applyPickedDataRoot({
       dataRoot,
     ).create(recursive: true).timeout(_pickedRootIoTimeout);
   } catch (e) {
+    _pickedRootFailure = picked;
     // release 的 GUI 进程里 debugPrint 落不到任何地方；这两条是真失败（用户选的目录
     // 被静默丢弃），必须进错误日志。ErrorLogService.init() 在 main.dart 里早于
     // AppModel.initialise()，此处一定已就绪。
@@ -212,9 +224,21 @@ Future<void> _applyPickedDataRoot({
     );
     return;
   }
+  // 先登记成未核实，再写 data_root：反过来的话，中间被杀，下次启动它就是个没登记的数据根。
+  try {
+    await DataRootProvenance(prefs).adopt(target.supportRoot.path);
+  } on FileSystemException catch (e) {
+    _pickedRootFailure = picked;
+    ErrorLogService.instance.log(
+      'InstallerDataRootBootstrap',
+      '登记数据根失败，退回默认根: $dataRoot: $e',
+    );
+    return;
+  }
   // shared_preferences_windows 写盘失败是返回 false 而非抛错；设置页的提交同样看这个
   // 布尔值（data_root.part.dart）。
   if (!await prefs.setString(AppPaths.dataRootPrefKey, dataRoot)) {
+    _pickedRootFailure = picked;
     ErrorLogService.instance.log(
       'InstallerDataRootBootstrap',
       '写 data_root 偏好失败，退回默认根: $dataRoot',

@@ -155,6 +155,7 @@ String srsProfileCandidateSubtitle(SrsRemoteProfile c) {
       t.srs_sync_profile_conflict_devices(devices: c.devices.join(', ')),
     if (notes != null) t.srs_sync_profile_conflict_notes(count: notes),
     if (when != null) t.srs_sync_profile_conflict_updated(date: when),
+    if (c.rebuild != null) t.srs_sync_profile_conflict_rebuilt,
     c.uid.length > 8 ? c.uid.substring(0, 8) : c.uid,
   ].join(' · ');
 }

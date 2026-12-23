@@ -11,6 +11,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/novel/web/web_novel_library.dart';
 import 'package:fushi/src/media/novel/web/web_novel_page_fetcher.dart';
+import 'package:fushi/src/media/manga/cookie/manga_web_view_environment.dart'
+    show readWebViewUserAgent;
 import 'package:fushi/src/media/sources/reader_fushi_source.dart'
     show fushiBooksProvider;
 import 'package:fushi/src/models/app_model.dart';
@@ -176,6 +178,7 @@ Future<bool> readWebNovelPageInFushi({
   final AppModel appModel = ref.read(appProvider);
   final WebNovelLibrary library = WebNovelLibrary(database: appModel.database);
   final Uint8List html = pageHtml ?? await webNovelPageHtml(controller);
+  final String? userAgent = await readWebViewUserAgent(controller);
   final String? workKey = WebArticleExtractor.workKeyForUrl(pageUrl);
   final EpubBookRow? existing = workKey == null
       ? null
@@ -222,11 +225,14 @@ Future<bool> readWebNovelPageInFushi({
     );
     if (!confirmed || !context.mounted) return false;
 
-    final WebNovelChapterContent content = await library.materialize(article);
+    final WebNovelChapterContent content = await library.materialize(
+      article,
+      userAgent: userAgent,
+    );
     // 提交时在按书的锁里以最新书行为准重新并章（预览期间阅读器可能已追了新章，
     // HBK-AUDIT-034），这一章的序号以返回的为准。
     final ({String bookKey, int chapterIndex}) saved = await library.save(
-      page: (html: html, url: pageUrl),
+      page: (html: html, url: pageUrl, userAgent: userAgent),
       snapshot: snapshot,
       chapterIndex: ingest.index!,
       content: content,

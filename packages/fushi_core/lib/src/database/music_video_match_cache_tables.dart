@@ -10,11 +10,11 @@ import '../storage/stored_path.dart';
 // - `music_video_prints`（v173）：视频音轨的声纹（Chromaprint 原始 u32 序列，小端字节），键是
 //   本机路径；文件大小 / 修改时刻变了即失效重算（与 `video_content_fingerprints` 同一组
 //   判据）。专辑十首歌对同一张盘时，盘里每条流只解码一次。
-// - `music_video_match_files`（v190）：对过的视频**版本**，一行一个（路径 + 大小 + 修改时刻）。
+// - `music_video_match_files`（v191）：对过的视频**版本**，一行一个（路径 + 大小 + 修改时刻）。
 //   同一路径的文件换了就换新 id（[MusicVideoMatchFiles.id] 不复用），旧版本的配对随行级联
 //   删掉——配对不会错挂到后来占了这个路径的别的视频上；整库换根 / 搬目录按路径清单改写这一
 //   行的路径，id 不变，配对跟着走。
-// - `music_video_match_checks`（v173，v190 起只存编号）：某首歌已经和某个视频版本对齐过——没
+// - `music_video_match_checks`（v173，v191 起只存编号）：某首歌已经和某个视频版本对齐过——没
 //   对上也记，文件不变就不再对。手动「找本地 MV」不看这张表（强制重对）。没有配对的视频行由
 //   触发器回收（[kMusicVideoMatchFileGcTrigger]）；视频文件已不在的由后台匹配回收
 //   （`pruneMusicVideoMatchFiles`）。
@@ -87,7 +87,7 @@ const String kMusicVideoMatchFileGcTrigger =
     'WHERE video_id = OLD.video_id) '
     'BEGIN DELETE FROM music_video_match_files WHERE id = OLD.video_id; END';
 
-/// 建 MV 匹配缓存的触发器（新装库与 v190 共用；重跑幂等）。
+/// 建 MV 匹配缓存的触发器（新装库与 v191 共用；重跑幂等）。
 Future<void> createMusicVideoMatchTriggers(Migrator m) async {
   await m.database.customStatement(
     'DROP TRIGGER IF EXISTS $kMusicVideoMatchFileGcTriggerName',

@@ -10,16 +10,13 @@ library;
 import 'dart:typed_data';
 
 import 'package:fushi_core/fushi_core.dart' show InvariantError;
+import 'package:fushi_engine/srs/sync2/srs_kernel_reply.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp, SrsSync2Result;
 
-List<String> _strings(Object? list) => <String>[
-  for (final Object? p in (list as List?) ?? const <Object?>[]) p! as String,
-];
-
 void _addErrors(SrsSync2Report report, Object? errors, [String prefix = '']) {
-  for (final Object? e in (errors as List?) ?? const <Object?>[]) {
+  for (final Object? e in srsReplyList('errors', errors)) {
     report.errors.add('$prefix$e');
   }
 }
@@ -75,33 +72,33 @@ Future<void> srsSync4TakeOldRoot({
     for (final SrsLocationEntry d in await oldRoot.list('devices'))
       if (d.isFolder) 'devices/${d.name}',
   ];
-  final List<Map<String, Object?>> listing = <Map<String, Object?>>[
-    for (final (String dir, List<SrsLocationEntry> files) in await srsRunPooled(
-      dirs,
-      kSrsSync2Concurrency,
-      (String dir) async => (dir, await oldRoot.list(dir)),
-    ))
-      for (final SrsLocationEntry f in files)
-        if (!f.isFolder)
-          <String, Object?>{
-            'path': '$dir/${f.name}',
-            'size': f.size ?? 0,
-            'modified': f.modifiedAt,
-          },
-  ];
+  final Map<String, int> sizeOf = <String, int>{};
+  final List<Map<String, Object?>> listing = <Map<String, Object?>>[];
+  for (final (String dir, List<SrsLocationEntry> files) in await srsRunPooled(
+    dirs,
+    kSrsSync2Concurrency,
+    (String dir) async => (dir, await oldRoot.list(dir)),
+  )) {
+    for (final SrsLocationEntry f in files) {
+      if (f.isFolder) continue;
+      final String path = '$dir/${f.name}';
+      sizeOf[path] = f.size ?? 0;
+      listing.add(<String, Object?>{
+        'path': path,
+        'size': f.size ?? 0,
+        'modified': f.modifiedAt,
+      });
+    }
+  }
   final Map<String, Object?> first = (await host.sync2Command(
     SrsKernelOp.oldrootScan,
     <String, Object?>{'location': locationId, 'listing': listing},
   )).map;
   if (first['changed'] != true) return;
   final Object? fp = first['fp'];
-  final Map<String, int> sizeOf = <String, int>{
-    for (final Map<String, Object?> e in listing)
-      e['path']! as String: (e['size'] as int?) ?? 0,
-  };
   final List<Uint8List> heads = <Uint8List>[
     for (final Uint8List? b in await srsRunPooled(
-      _strings(first['heads']),
+      srsReplyStrings('oldroot_scan.heads', first['heads']),
       kSrsSync2Concurrency,
       oldRoot.get,
     ))
@@ -130,7 +127,8 @@ Future<void> srsSync4TakeOldRoot({
       },
       <Uint8List>[...heads, ...blobs],
     )).map;
-    final int applied = (r['applied'] as int?) ?? 0;
+    final int applied =
+        srsReply<int?>('oldroot_ingest.applied', r['applied']) ?? 0;
     report.applied += applied;
     report.changed = report.changed || applied > 0;
     _addErrors(report, r['errors'], 'old root: ');
@@ -164,8 +162,9 @@ Future<void> srsSync4TakeOldRoot({
         settle: settle,
       );
       h = const <Uint8List>[];
-      final int done = (r['rest'] as int?) ?? rest.length;
-      final int spent = (r['spent'] as int?) ?? 0;
+      final int done =
+          srsReply<int?>('oldroot_ingest.rest', r['rest']) ?? rest.length;
+      final int spent = srsReply<int?>('oldroot_ingest.spent', r['spent']) ?? 0;
       if (done >= rest.length) {
         if (r['drainMore'] != true) return;
         // 收尾投递按片：投递片必有进展，否则契约坏了，不原地打转。
@@ -185,7 +184,7 @@ Future<void> srsSync4TakeOldRoot({
   }
 
   final List<List<String>> chunks = srsChunkBySize(
-    _strings(first['fetch']),
+    srsReplyStrings('oldroot_scan.fetch', first['fetch']),
     sizeOf,
     budgetBytes,
   );
@@ -242,11 +241,17 @@ Future<void> srsSync4UploadHeritage({
     },
   )).map;
   // 两种回包都带：指纹没变（`skip`）时本机照样可能还扣着待确认作者的承袭日志，提示不能因此消失。
-  report.heritageUnvouched = _strings(plan['unvouched']);
-  report.heritagePending = _strings(plan['pending']);
+  report.heritageUnvouched = srsReplyStrings(
+    'heritage_plan.unvouched',
+    plan['unvouched'],
+  );
+  report.heritagePending = srsReplyStrings(
+    'heritage_plan.pending',
+    plan['pending'],
+  );
   if (plan['skip'] == true) return;
   onStep?.call('heritage');
-  final List<String> read = _strings(plan['read']);
+  final List<String> read = srsReplyStrings('heritage_plan.read', plan['read']);
   final List<Uint8List?> got = await srsRunPooled(
     read,
     kSrsSync2Concurrency,
@@ -271,8 +276,14 @@ Future<void> srsSync4UploadHeritage({
     report.uploaded++;
   });
   _addErrors(report, out.map['errors'], 'heritage: ');
-  final List<Object?> blocked = (out.map['blocked'] as List?) ?? const [];
-  final List<Object?> forked = (out.map['keptForked'] as List?) ?? const [];
+  final List<Object?> blocked = srsReplyList(
+    'heritage_outbox.blocked',
+    out.map['blocked'],
+  );
+  final List<Object?> forked = srsReplyList(
+    'heritage_outbox.keptForked',
+    out.map['keptForked'],
+  );
   for (final Object? b in blocked) {
     report.errors.add('heritage: no cut point to upload $b');
   }
@@ -296,7 +307,8 @@ Future<void> srsSync4MediaManifestsIn({
   required SrsSync2Report report,
   required int Function() nowMs,
 }) async {
-  final List<String> fetch = _strings(
+  final List<String> fetch = srsReplyStrings(
+    'media_manifests.fetch',
     (await host.sync2Command(SrsKernelOp.mediaManifests, <String, Object?>{
       'location': locationId,
       'listing': srsDeviceListing(listed),
@@ -383,7 +395,7 @@ Future<void> srsSync4Relay({
         'paths': <String>[for (final (String, Uint8List) f in out.files) f.$1],
       },
     )).map;
-    delete = _strings(ack['delete']);
+    delete = srsReplyStrings('media_manifest_ack.delete', ack['delete']);
     if (out.map['more'] != true || out.files.isEmpty) break;
     if (shouldStop?.call() ?? false) return;
   }
@@ -434,8 +446,9 @@ Future<void> srsSync4SweepFormer({
   required bool archive,
   required SrsSync2Report report,
 }) async {
-  for (final String device in _strings(former)) {
-    final List<String> delete = _strings(
+  for (final String device in srsReplyStrings('obsolete.former', former)) {
+    final List<String> delete = srsReplyStrings(
+      'obsolete_former.delete',
       (await host.sync2Command(SrsKernelOp.obsoleteFormer, <String, Object?>{
         'device': device,
         'present': listed['devices/$device'] ?? const <String>[],

@@ -5,9 +5,11 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:flutter/foundation.dart' show Uint8List, debugPrint;
 import 'package:flutter/services.dart' show PlatformException;
+import 'package:path/path.dart' as p;
 import 'package:fushi_platform/fushi_channels.dart';
 import 'package:image/image.dart' as img;
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// TODO-901：Windows 桌面换图标后，把桌面 / 开始菜单的快捷方式（.lnk）图标同步成
@@ -106,45 +108,57 @@ String shortcutIcoFileName(Uint8List sourceBytes) {
   return 'shortcut_icon_${digest.substring(0, 16)}.ico';
 }
 
-/// 确保 app support 目录下有 [sourceBytes] 对应的多尺寸 .ico，返回绝对路径；
+/// 确保平台 support 目录下有 [sourceBytes] 对应的多尺寸 .ico，返回绝对路径；
 /// 源图解码失败返回 null。
 ///
-/// 文件已在就直接复用（见 [shortcutIcoFileName]），否则在后台 isolate 编码后写入，
-/// 写新文件前清理目录里其它 `shortcut_icon_*.ico` 旧版（哈希命名会留旧文件，避免
-/// app support 目录膨胀）。
+/// 落点是登记区域 [AppStorageArea.shortcutIcons]。文件已在就直接复用（见
+/// [shortcutIcoFileName]）——包括旧版放在平台目录顶层的那份：快捷方式正指着它，不为挪
+/// 地方重写。否则在后台 isolate 编码后写入，写之前清掉两处其它旧哈希的文件（哈希命名会
+/// 留旧文件，避免目录膨胀）。
 Future<String?> ensureShortcutIcoFile(Uint8List sourceBytes) async {
-  final Directory dir = await AppPaths.platformSupportRootDirectory();
+  final Directory dir = await AppPaths.areaDirectory(
+    AppStorageArea.shortcutIcons,
+  );
   final String name = shortcutIcoFileName(sourceBytes);
-  final File dest = File('${dir.path}${Platform.pathSeparator}$name');
-  if (await dest.exists() && await dest.length() > 0) return dest.path;
+  final List<File> existing = <File>[
+    ...await _shortcutIcoFilesIn(dir),
+    ...await _shortcutIcoFilesIn(await AppPaths.platformSupportRootDirectory()),
+  ];
+  for (final File file in existing) {
+    if (p.basename(file.path) == name && await file.length() > 0) {
+      return file.path;
+    }
+  }
   final Uint8List? icoBytes = await runIsolateWithRoots(
     () => buildMultiSizeIco(sourceBytes),
   );
   if (icoBytes == null) return null;
-  // 清理旧 shortcut_icon_*.ico（保留当前要写的这个）。
-  try {
-    await for (final FileSystemEntity entity in dir.list()) {
-      if (entity is! File) {
-        continue;
-      }
-      final String base = entity.uri.pathSegments.isNotEmpty
-          ? entity.uri.pathSegments.last
-          : '';
-      if (base.startsWith('shortcut_icon_') &&
-          base.endsWith('.ico') &&
-          base != name) {
-        try {
-          await entity.delete();
-        } on FileSystemException {
-          // 被占用 / 已删，忽略。
-        }
-      }
+  for (final File file in existing) {
+    try {
+      await file.delete();
+    } on FileSystemException {
+      // 被占用 / 已删，忽略。
     }
-  } on FileSystemException {
-    // 目录列举失败不阻断写入。
   }
+  await dir.create(recursive: true);
+  final File dest = File(p.join(dir.path, name));
   await dest.writeAsBytes(icoBytes, flush: true);
   return dest.path;
+}
+
+final RegExp _shortcutIcoName = RegExp(r'^shortcut_icon_.*\.ico$');
+
+/// [dir] 顶层的 `shortcut_icon_*.ico`；目录不存在 / 列不了为空（不阻断写入）。
+Future<List<File>> _shortcutIcoFilesIn(Directory dir) async {
+  try {
+    if (!await dir.exists()) return const <File>[];
+    return <File>[
+      await for (final FileSystemEntity e in dir.list(followLinks: false))
+        if (e is File && _shortcutIcoName.hasMatch(p.basename(e.path))) e,
+    ];
+  } on FileSystemException {
+    return const <File>[];
+  }
 }
 
 const FushiContractChannel<FushiWindowMethod> _windowChannel =

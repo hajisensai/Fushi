@@ -20,6 +20,18 @@ class _Prefs implements VideoSubtitleGeneratePrefs {
   bool consented = true;
 
   @override
+  bool otherSubtitles = true;
+
+  @override
+  bool useGlossary = true;
+
+  @override
+  Future<void> setOtherSubtitles(bool value) async => otherSubtitles = value;
+
+  @override
+  Future<void> setUseGlossary(bool value) async => useGlossary = value;
+
+  @override
   bool frames = false;
 
   @override
@@ -246,7 +258,7 @@ void main() {
       expect(host.runs.single.containsKey('frames'), isFalse);
     });
 
-    testWidgets('host 能收图、开关开着且看过说明：提交带 frames=true；没开 AI 校对时不显示也不带', (
+    testWidgets('host 能收图、开关开着且看过说明：提交带 frames=true；没开 AI 校对时开关照样看得见但不带', (
       WidgetTester tester,
     ) async {
       final _Host host = hostWith(framesAvailable: true);
@@ -271,7 +283,7 @@ void main() {
           ..frames = true
           ..framesConsented = true,
       );
-      expect(toggle, findsNothing);
+      expect(toggle, findsOneWidget);
       await start(tester);
       expect(plain.runs.single.containsKey('frames'), isFalse);
     });

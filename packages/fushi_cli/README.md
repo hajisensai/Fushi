@@ -54,7 +54,7 @@ fushi_cli mcp               # MCP server（stdio）：让外部 AI 客户端调�
 | `tts` | 漫画有声：演出稿查看与改句 / 改角色、AI 看图标注、单句重生成、按角色批量重生成（`tts regenerate-character <key> <角色> [--kind] [--dry-run]`，排进制作队列）、按句换上本地音频（`tts replace <key> <行 id>=<音频路径>…` 或 `--map <映射 JSON>`，全有或全无，`--dry-run` 只预检；只改本机生成的成品）、整卷生成与取消、导入外部做好的成品清单（`tts import <key> <manifest.json>`，已有成品加 `--yes` 才替换） |
 | `game`（仅 Windows） | 游戏库管理与刮削、启动 / 附着 / 停止、文本线程与当前台词、音轨与补录、分阶段能力状态、制卡、内嵌查词模式与截图校准、Hook Code 配置列出 / 导出 / 导入（`game hook-codes` / `hook-codes-export <路径> [--overwrite]` / `hook-codes-import <路径>`，导入可撤销） |
 | `music` | 音乐库读取、刮削、来源、播放遥控；导入音频文件（`music import <路径>…`）、碟片（`disc-add` / `disc-rm --yes` / `disc-titles` / `disc-chapters --title …`）、歌词 / 元数据插件（`plugins` / `plugin-inspect` / `plugin-install --yes [--digest]` / `plugin-enable` / `plugin-disable` / `plugin-rm --yes`）、歌词导出到音频旁（`lyrics-export <uid> [--format ttml\|lrc] [--overwrite]`）、音频 CD 抓轨导入（`audio-cd [目录]` / `audio-cd-status` / `audio-cd-cancel`） |
-| `srs` | 复习库读写；制卡历史一键导入复习库（`srs import-mined --yes`，已导入的跳过） |
+| `srs` | 复习库读写；制卡历史一键导入复习库（`srs import-mined --yes`，已导入的跳过）；看 / 改牌组的出卡顺序（`srs deck-order <牌组>`、`srs set-deck-order <牌组> --new-order frequencyWaiting`，可撤销） |
 | `leaderboard` | 排行榜状态；恢复码导入（`leaderboard recovery-import --from-env <变量> [--consent]`，不带 `--from-env` 时从 stdin 读；AI 助手 / MCP 调用一律拒绝） |
 | `debug` | 限时远程调试：本机窗口 `status` / `open --hours N` / `close`（只由用户本人开关，AI 调用一律拒绝；到点自动关）；看所连主机的日志 `host-status` / `host-logs [-f]`；本机当互联主机时看各设备推来的日志 `peers` / `peer-logs <id> [-f]` |
 

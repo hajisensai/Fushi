@@ -50,7 +50,7 @@ pub(crate) const ORPHAN_SWEEP_KEY: &str = "profile_orphan_sweep_v3";
 /// （`BINDING_PREFIX`），新代库（`srs4.db`）的本机状态行 `local_state/<uid>`（gen4/local.rs；协议 3 的库里没有这种键，
 /// 登记在这里是为了守卫与新代 profile 清除（G9-5）按同一张表认它）。
 #[cfg(test)]
-const META_PROFILE_LAST: [&str; 12] = [
+const META_PROFILE_LAST: [&str; 13] = [
     "sync2_self_info/",
     "sync2_fork_at/",
     "sync2_digest/",
@@ -63,6 +63,7 @@ const META_PROFILE_LAST: [&str; 12] = [
     "sync2_min_reader/",
     "srs_collection_bound/",
     "local_state/",
+    "collection_rebuild/",
 ];
 
 /// 同上，profile uid 是前缀之后**第一段**的（`<前缀><uid>/<设备或位置>`；devices.rs `ext_prefix` /
@@ -1238,7 +1239,7 @@ mod tests {
                 let open = src[..at].rfind('{').unwrap();
                 let name = &src[open + 1..at];
                 assert!(
-                    name == "MIGRATING_KEY" || name == "BINDING_PREFIX",
+                    name == "MIGRATING_KEY" || name == "BINDING_PREFIX" || name == "REBUILD_PREFIX",
                     "{}: {name}",
                     f.display()
                 );
@@ -1265,6 +1266,10 @@ mod tests {
         assert!(META_PROFILE_LAST.contains(&"sync2_migrating/"));
         assert!(META_PROFILE_LAST.contains(&crate::store::binding::BINDING_PREFIX));
         assert!(META_PROFILE_LAST.contains(&crate::store::gen4::local::KEY_PREFIX));
+        assert!(
+            META_PROFILE_LAST
+                .contains(&crate::store::gen4::cmd::collection_rebuild::REBUILD_PREFIX)
+        );
         assert!(seen.contains(crate::store::gen4::local::KEY_PREFIX));
     }
 

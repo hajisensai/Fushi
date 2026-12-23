@@ -47,6 +47,45 @@ void main() {
       expect(b.text, '間違った字幕', reason: '原 cue（可能在缓存里）不被就地改');
     });
 
+    test('改起点：越过邻句时按新起点重排，还原后回到原顺序与原 cue', () {
+      final AudioCue a = _cue(0, 0, '一');
+      final AudioCue b = _cue(1, 1000, '二');
+      final AudioCue c = _cue(2, 2000, '三');
+      final List<AudioCue> out = applySubtitleCueOverrides(
+        <AudioCue>[a, b, c],
+        SubtitleCueOverrides(<(int, String), SubtitleCueOverride>{
+          (1000, '二'): const SubtitleCueOverride(startMs: 2500, endMs: 3400),
+        }),
+      );
+      expect(out.map((AudioCue e) => e.text), <String>['一', '三', '二']);
+      expect(out.last.isStartEdited, isTrue);
+      expect(out.last.sourceStartMs, 1000);
+      final List<AudioCue> back = applySubtitleCueOverrides(
+        out,
+        SubtitleCueOverrides.empty,
+      );
+      expect(identical(back[1], b), isTrue);
+      expect(identical(back[2], c), isTrue);
+    });
+
+    test('resolved：与源相同的起点记 null，不早于终点的起点不算', () {
+      final AudioCue b = _cue(1, 1000, '二');
+      SubtitleCueOverride? at(int start, int end) =>
+          SubtitleCueOverride.resolved(
+            source: b,
+            text: b.text,
+            startMs: start,
+            endMs: end,
+          );
+      expect(at(1000, 1900), isNull);
+      expect(at(1900, 1900), isNull);
+      expect(at(800, 1900), const SubtitleCueOverride(startMs: 800));
+      expect(
+        at(2000, 2900),
+        const SubtitleCueOverride(startMs: 2000, endMs: 2900),
+      );
+    });
+
     test('一条都没命中时返回原列表本身', () {
       final List<AudioCue> cues = <AudioCue>[_cue(0, 0, '一行目')];
       expect(

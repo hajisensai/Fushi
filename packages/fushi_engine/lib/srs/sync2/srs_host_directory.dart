@@ -9,15 +9,27 @@
 library;
 
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart'
-    show kSrsSync2Namespace;
+    show kSrsNamespaces;
 import 'package:fushi_engine/sync/sync_root_folder.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsCore, SrsKernelOp;
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// host 的同步数据根（`<sync-data>`）下、复习同步命名空间里的路径：
-/// `fushi-data/fushi-srs/...`（`FushiSyncServer.onClientWrite` 给的相对路径）。
+/// `fushi-data/fushi-srs/...`，或重建出来的集合的那个命名空间（[kSrsNamespaces]；`FushiSyncServer.onClientWrite`
+/// 给的相对路径）。
 bool srsIsHostSrsPath(String relativePath) =>
-    relativePath.startsWith('$kSyncRootFolderName/$kSrsSync2Namespace/');
+    _srsHostPathRest(relativePath) != null;
+
+/// [relativePath] 去掉 `fushi-data/<复习命名空间>/` 之后的部分；不是复习路径为 null。
+String? _srsHostPathRest(String relativePath) {
+  for (final String ns in kSrsNamespaces) {
+    final String prefix = '$kSyncRootFolderName/$ns/';
+    if (relativePath.startsWith(prefix)) {
+      return relativePath.substring(prefix.length);
+    }
+  }
+  return null;
+}
 
 /// host 收到的一次复习同步写入是不是某台设备**自己的**段（`.../devices/<设备>/seg-….bin`），是就返回设备 ID。
 /// 转发件（`rly-…`）是别的设备代传的、head 谁都可能原样转写，都不算：只有作者自己写段，写段的已配对对端就是
@@ -35,10 +47,8 @@ final RegExp _kOwnSegmentPath = RegExp(
 /// host 收到的复习同步写入落在哪个位置目录（`fushi-data/fushi-srs/<dir>/...`）；不是复习路径、或目录段是空 /
 /// `.` / `..` 时 null。**目录名不是 profile uid**：属于哪份 profile 用 [srsHostProfilesOfDir] 问内核。
 String? srsHostPathDir(String relativePath) {
-  if (!srsIsHostSrsPath(relativePath)) return null;
-  final String rest = relativePath.substring(
-    '$kSyncRootFolderName/$kSrsSync2Namespace/'.length,
-  );
+  final String? rest = _srsHostPathRest(relativePath);
+  if (rest == null) return null;
   final int slash = rest.indexOf('/');
   final String dir = slash < 0 ? rest : rest.substring(0, slash);
   return dir.isEmpty || dir == '.' || dir == '..' ? null : dir;

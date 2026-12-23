@@ -14,11 +14,13 @@ import 'dart:async';
 import 'package:fushi/src/media/privacy/media_backup_dialog.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 
+import 'package:flutter/widgets.dart' show BuildContext, visibleForTesting;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/import/archive_password_prompt.dart';
 import 'package:fushi/src/media/privacy/media_lock_dialogs.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/source_library/add_local_folder_source.dart';
+import 'package:fushi/src/pages/implementations/secure_storage_unmerged_notice.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
@@ -128,8 +130,14 @@ SettingsSection buildMediaPrivacySection() => SettingsSection(
       icon: FushiIcons.key,
       cli: SettingsCliAction(
         confirm: true,
-        run: (SettingsContext _, Map<String, String> _) async =>
-            <String, Object?>{'cleared': await forgetAllArchivePasswords()},
+        run: (SettingsContext _, Map<String, String> _) async {
+          final ({int cleared, List<String> kept}) result =
+              await forgetAllArchivePasswords();
+          return <String, Object?>{
+            'cleared': result.cleared,
+            if (result.kept.isNotEmpty) 'not_cleared_files': result.kept,
+          };
+        },
       ),
       onTap: (SettingsContext settingsContext) =>
           unawaited(_clearArchivePasswords(settingsContext)),
@@ -173,9 +181,9 @@ Future<void> _clearArchivePasswords(SettingsContext settingsContext) async {
     destructive: true,
   );
   if (!confirmed) return;
-  final int cleared;
+  final ({int cleared, List<String> kept}) result;
   try {
-    cleared = await forgetAllArchivePasswords();
+    result = await forgetAllArchivePasswords();
   } catch (e) {
     FushiToast.show(
       msg: t.archive_password_clear_failed(reason: e),
@@ -183,10 +191,31 @@ Future<void> _clearArchivePasswords(SettingsContext settingsContext) async {
     );
     return;
   }
-  FushiToast.show(
-    msg: cleared == 0
-        ? t.archive_password_none_remembered
-        : t.archive_password_cleared_toast(count: cleared),
-    severity: cleared == 0 ? ToastSeverity.neutral : ToastSeverity.success,
+  if (!settingsContext.context.mounted) return;
+  await showArchivePasswordsClearResult(settingsContext.context, result);
+}
+
+/// 有清不掉的旧文件时，不能说「没有记住的密码」：先前清了几个照说，那些文件单独列出来。
+@visibleForTesting
+Future<void> showArchivePasswordsClearResult(
+  BuildContext context,
+  ({int cleared, List<String> kept}) result,
+) async {
+  if (result.cleared > 0) {
+    FushiToast.show(
+      msg: t.archive_password_cleared_toast(count: result.cleared),
+      severity: ToastSeverity.success,
+    );
+  } else if (result.kept.isEmpty) {
+    FushiToast.show(
+      msg: t.archive_password_none_remembered,
+      severity: ToastSeverity.neutral,
+    );
+  }
+  if (result.kept.isEmpty) return;
+  await showStoragePathsDialog(
+    context: context,
+    title: t.archive_password_leftover_title,
+    body: t.archive_password_leftover_body(items: result.kept.join('\n')),
   );
 }

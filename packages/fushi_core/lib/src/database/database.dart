@@ -61,6 +61,7 @@ import 'migrations/v187/runner.dart';
 import 'migrations/v188/runner.dart';
 import 'migrations/v189/runner.dart';
 import 'migrations/v190/runner.dart';
+import 'migrations/v191/runner.dart';
 import 'stat_calendar.dart';
 import 'media_source_util.dart'
     show
@@ -2051,7 +2052,7 @@ base class FushiDatabase extends _$FushiDatabase
           to: to,
         );
       }
-      // v190 段 3：MV 匹配记录换成「视频表 + 编号」。放在整条阶梯最前面——后面按路径清单
+      // v191 段 3：MV 匹配记录换成「视频表 + 编号」。放在整条阶梯最前面——后面按路径清单
       // 逐列改写的台阶（v183 / v185 / v187）认的是当前形状。旧列不在时是空操作。
       await reshapeMusicVideoMatchChecks(this, m, columnExists: _columnExists);
       // v84（BUG-1502）：给 preferences 一列 updated_at，让「是内容的偏好行」
@@ -4381,9 +4382,18 @@ base class FushiDatabase extends _$FushiDatabase
         );
       }
       if (due(190)) {
-        // v190：制卡释义拆表、样式去重，合集成员反查索引换掉重复的字幕索引，MV 匹配记录
-        // 改存编号（用户 2026-12-23 拍板）。见 migrations/v190/runner.dart；各段可重跑。
+        // v190：手改字幕覆盖层的起点列（字幕工作台打轴）。v189 已被滚动构建跑过，新列
+        // 另开台阶，已在 v189 的库才补得上。见 migrations/v190/runner.dart；各段可重跑。
         await runV190Upgrade(
+          db: this,
+          migrator: m,
+          columnExists: _columnExists,
+        );
+      }
+      if (due(191)) {
+        // v191：制卡释义拆表、样式去重，合集成员反查索引换掉重复的字幕索引，MV 匹配记录
+        // 改存编号（用户 2026-12-23 拍板）。见 migrations/v191/runner.dart；各段可重跑。
+        await runV191Upgrade(
           db: this,
           migrator: m,
           columnExists: _columnExists,

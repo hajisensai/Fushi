@@ -1,7 +1,8 @@
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/srs/apkg/srs_anki_package.dart'
     show SrsImportException;
-import 'package:fushi_srs/fushi_srs.dart' show SrsOpTooLargeException;
+import 'package:fushi_srs/fushi_srs.dart'
+    show SrsOpTooLargeException, SrsReplacedLibraryException;
 
 // 复习库写入 / 导入失败 → 给人看的一句话。错误按**类型**认（FFI 边界的 `SrsCoreException.of` 已把内核报错类型化，
 // 后台 isolate 原样转交），不在界面里匹配内核的英文原话；调用方把拿到的错误对象原样交进来。
@@ -16,10 +17,11 @@ String srsActionFailedText(Object error) => error is SrsOpTooLargeException
     : t.srs_action_failed;
 
 /// 时间线页导入 `.fushisrs`（`srsImportFushiSrs`）失败的提示：一条改动超过载荷上限（[SrsOpTooLargeException]，文件
-/// 没坏、什么都没导入）、另一个复习库的文件、坏文件（`srsFushiSrsKernelError` 换成的 [FormatException]），其余笼统的
+/// 没坏、什么都没导入）、安全重建之前的那份库（[SrsReplacedLibraryException]）、另一个复习库的文件、坏文件（`srsFushiSrsKernelError` 换成的 [FormatException]），其余笼统的
 /// 「导入失败」。
 String srsFushiSrsImportFailureText(Object error) => switch (error) {
   SrsOpTooLargeException() => t.srs_timeline_import_op_too_large,
+  SrsReplacedLibraryException() => t.srs_timeline_import_replaced,
   FormatException(:final String message)
       when message.contains('another profile') =>
     t.srs_timeline_import_other_profile,

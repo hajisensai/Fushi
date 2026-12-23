@@ -1412,6 +1412,7 @@ class _Importer {
     SrsFieldKeys.deckFsrs6Params,
     SrsFieldKeys.deckFsrs7Params,
     SrsFieldKeys.deckRetention,
+    SrsFieldKeys.deckAutoOptimize,
   };
 
   /// 身份记录已存在、却不在牌组树里 = 先前导入过、后来被删。

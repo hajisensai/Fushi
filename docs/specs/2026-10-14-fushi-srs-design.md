@@ -994,6 +994,11 @@ PR4：复习页
 - 【修8】新卡出卡顺序是确定性的（A-5）：按 (笔记 createdAt, cardId) 升序，多台设备看到同一顺序。
   导入笔记的 createdAt 取来源笔记 id（Anki 笔记 id 就是创建毫秒时刻），同样只由来源决定。
   到期复习的顺序沿用「可提取度从低到高」（见「第一期补充」）。
+- 新卡顺序「词频 + 等待」（反馈 CqwolcBrHi，2026-12-23）：`newOrder` 的新取值 `frequencyWaiting`，老版本不认识、按
+  `frequency` 出卡。每 4 张新卡里 1 张取等得最久的（按笔记 createdAt、同值按 cardId，有没有名次都算），其余同
+  `frequency`；只决定取哪些，每日上限、卡片位置都不变。轮到哪一路 = (当天起点 + 子树今天已出的新卡数) mod 4，当天起点 =
+  日序号过 SplitMix64 混合后 mod 4（常数写死，不许改）。全部由同步的数据推出，不记本机状态。起点不直接用日序号：
+  隔天学、每天 1 张新卡的人日序号全是偶数，会永远轮不到等待。
 - 出卡顺序设置（反馈 fUcwKOAw0X，2026-11-07）：牌组寄存器加两个键，与 `newOrder` 一样随参数继承取所点牌组的
   own 祖先（Rust 视图短键 `ro` / `mx`；规则只在 native/fushi_fsrs store/study.rs，Dart 只读写值）：
   · `reviewOrder`（复习顺序）：`retrievability`（缺省 / 不认识的值：此刻 R 升序，同 R 按 id）、`dueDate`

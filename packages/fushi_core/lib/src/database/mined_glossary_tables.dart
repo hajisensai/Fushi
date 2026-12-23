@@ -2,7 +2,7 @@ import 'package:drift/drift.dart';
 
 import 'tables.dart';
 
-// ── 制卡历史的释义（schema v190）──────────────────────────────────────
+// ── 制卡历史的释义（schema v191）──────────────────────────────────────
 //
 // 一条制卡释义平均 86 KB，其中约八成是词典 `<style>` 正文，而不同的样式全库只有几份。
 // 原来整份内嵌在 `mined_sentences.glossary`：读这张表的任何一列都要翻过它的溢出页。
@@ -74,7 +74,7 @@ const String kMinedGlossaryStyleGcTrigger =
     'WHERE style_id = OLD.style_id) '
     'BEGIN DELETE FROM mined_glossary_styles WHERE id = OLD.style_id; END';
 
-/// 建释义表的触发器（新装库与 v190 共用；重跑幂等）。
+/// 建释义表的触发器（新装库与 v191 共用；重跑幂等）。
 Future<void> createMinedGlossaryTriggers(Migrator m) async {
   await m.database.customStatement(
     'DROP TRIGGER IF EXISTS $kMinedGlossaryStyleGcTriggerName',

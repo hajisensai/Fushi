@@ -2693,17 +2693,23 @@ class AppModel
   ({int copied, int total})? get dataRootMigrationProgress =>
       _dataRootMigrationProgress;
 
-  /// TODO-1182：迁移失败原因文案。非 null 时根 widget 在迁移遮罩上改显「失败」态
-  /// （原因 + 建议 + 重启按钮），而不是像旧实现那样立刻重启导致用户永远看不到失败。
-  /// closeResources 已在搬移前关闭 DB（`_isInitialised=false`），本进程无法原地恢复，
-  /// 故失败态不撤遮罩（撤了会落到裸 loading）；由用户在失败视图点「重启」回到干净旧根。
-  String? _dataRootMigrationFailure;
-  String? get dataRootMigrationFailure => _dataRootMigrationFailure;
-
-  /// 失败态原因下面的建议（null = 不显示）。只有对这次失败真有用时才给：迁移已成功只是
-  /// 重启失败、Android 固定目标、撞名这几种，通用的「换个空文件夹」建议是错的。
-  String? _dataRootMigrationFailureHint;
-  String? get dataRootMigrationFailureHint => _dataRootMigrationFailureHint;
+  /// 迁移停在结果页时显示什么（null = 还在搬 / 没有迁移）：失败（TODO-1182），或成功但有要
+  /// 用户看的事（旧位置还留着新写入的文件）。根 widget 在迁移遮罩上改显结果 + 重启按钮，不
+  /// 立刻重启把内容冲掉。closeResources 已在搬移前关闭 DB（`_isInitialised=false`），本进程
+  /// 无法原地恢复，故不撤遮罩（撤了会落到裸 loading）；由用户点「重启」。
+  ///
+  /// `hint` 是失败原因下面的建议，只有对这次失败真有用时才给：迁移已成功只是重启失败、
+  /// Android 固定目标、撞名这几种，通用的「换个空文件夹」建议是错的。
+  ({bool failed, String message, String? hint})? _dataRootMigrationResult;
+  String? get dataRootMigrationFailure =>
+      (_dataRootMigrationResult?.failed ?? false)
+      ? _dataRootMigrationResult!.message
+      : null;
+  String? get dataRootMigrationFailureHint => _dataRootMigrationResult?.hint;
+  String? get dataRootMigrationNotice =>
+      (_dataRootMigrationResult?.failed ?? true)
+      ? null
+      : _dataRootMigrationResult!.message;
 
   /// 迁移 / 恢复正写着数据的那一段在 [UninterruptibleTaskRegistry] 里的登记；停在结果或
   /// 失败页上就撤掉，那时退出不损失什么。
@@ -2719,8 +2725,7 @@ class AppModel
     _dataRootMigrationTask.begin();
     _dataRootMigrationActive = true;
     _dataRootMigrationProgress = null;
-    _dataRootMigrationFailure = null;
-    _dataRootMigrationFailureHint = null;
+    _dataRootMigrationResult = null;
     notifyListeners();
   }
 
@@ -2736,8 +2741,16 @@ class AppModel
     _dataRootMigrationTask.end();
     _dataRootMigrationActive = true;
     _dataRootMigrationProgress = null;
-    _dataRootMigrationFailure = message;
-    _dataRootMigrationFailureHint = hint;
+    _dataRootMigrationResult = (failed: true, message: message, hint: hint);
+    notifyListeners();
+  }
+
+  /// 迁移成功、有 [notice] 要用户看：遮罩停在完成态，等用户点重启。
+  void completeDataRootMigrationWithNotice(String notice) {
+    _dataRootMigrationTask.end();
+    _dataRootMigrationActive = true;
+    _dataRootMigrationProgress = null;
+    _dataRootMigrationResult = (failed: false, message: notice, hint: null);
     notifyListeners();
   }
 
@@ -2747,8 +2760,7 @@ class AppModel
     _dataRootMigrationTask.end();
     _dataRootMigrationActive = false;
     _dataRootMigrationProgress = null;
-    _dataRootMigrationFailure = null;
-    _dataRootMigrationFailureHint = null;
+    _dataRootMigrationResult = null;
     notifyListeners();
   }
 

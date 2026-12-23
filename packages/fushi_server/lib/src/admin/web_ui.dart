@@ -377,6 +377,7 @@ main{grid-column:1;padding:4px 16px 48px}
 <div id="srs-retained"></div>
 <div id="srs-profiles" style="margin-top:12px"></div>
 </div>
+<div id="srs-rebuild"></div>
 <h3 class="kit-section-title">待确认的设备</h3>
 <div class="card">
 <p class="kit-supporting">本机开始提供某份配置文件之后才第一次同步过来的设备，它的普通修改照常生效，删除与彻底清除先扣在本机，确认是你自己的设备后再生效。拒绝 = 继续扣着，之后仍可改为信任。</p>
@@ -1213,6 +1214,83 @@ function renderSrsRetained(r){
     loadSrs();
   });
 }
+// 复习库安全重建（拍板 pr5320-ask2，engine srs_rebuild_ctl.dart）：每份提供中的配置文件一块。别的设备重建好的库：这里没有独有内容时服务端
+// 自动跟过去，有就停在 found.missing、报条数，由管理员在这里确认。旧库一律保留，删除一定先确认、带 confirm: true 才发。
+const SRS_REBUILD_STEP = {check:T('检查同步位置'), build:T('另建一份'), upload:T('上传'), verify:T('读回来核对'), media:T('核对媒体文件'), switching:T('切换')};
+const SRS_REBUILD_END = {switched:T('已切换到重建好的库'), waiting:T('同步位置还没准备好，没有切换'), needsConfirmation:T('等你确认'), alreadyRebuilt:T('别的设备已经重建过这份库，切换过去即可'), busy:T('没来得及做完，再试一次会接着做'), cancelled:T('已取消'), failed:T('出错')};
+const SRS_TRUST = {pending:T('待确认'), rejected:T('已拒绝'), unknown:T('没见过')};
+const srsRebuildUntrusted = (l)=>l.map(a=>`${a.name||T('没有名字的设备')} (${SRS_TRUST[a.trust]||a.trust})`).join(', ');
+const srsRebuildReview = (f)=>[['notes','edits','reviews','lookups','changed'].some(k=>f.missing[k]>0) ? T('这里有它没有的内容') + T('：') + srsRebuildMissing(f.missing) : '', f.missing.returning ? T('这里拿掉过、切换后会回来的 {0}', f.missing.returning) : '', f.missing.rewritten ? T('彻底清除后又写过、会换成清除那一边内容的 {0}', f.missing.rewritten) : '', f.untrusted.length ? T('里面有不信任的设备写的内容') + T('：') + srsRebuildUntrusted(f.untrusted) : ''].filter(Boolean).join('; ');
+const srsRebuildMissing = (m)=>T('笔记 {0}、修改 {1}、复习 {2}、查词 {3}、与它不同 {4}', m.notes, m.edits, m.reviews, m.lookups, m.changed);
+// 现在这份库里待处理的：服务端先同步一轮，回最新的条数与确认码；看过、确认之后才清。同步不成什么都不清。
+const srsSharedNote = (n)=>n ? '\n' + T('其中 {0} 条已和仍然有效的笔记认成同一条，清掉也会改到那条笔记：分不开的内容换成清除那份库里的版本，那里没有的就会消失。', n) : '';
+async function srsClearPending(uid, collection){
+  const body = {profile: uid, collection, confirm: true};
+  try {
+    let r = await post('srs/rebuild/clear', body);
+    while (r.review) {
+      if (!await ask(T('已同步。{0} 条在换下去的那份库里彻底清除过，这里有更新的内容。清掉会同步到使用这份库的其它设备，在那里也会消失，不能恢复。现在清掉？', r.pending) + srsSharedNote(r.shared), true)) return;
+      r = await post('srs/rebuild/clear', {...body, review: r.review});
+    }
+    toast(T('已清掉 {0} 条', r.cleared));
+  } finally { loadSrs(); }
+}
+function renderSrsRebuild(rows){
+  const box = $('#srs-rebuild');
+  if (!rows.length) { box.innerHTML=''; return; }
+  const btn = (act, uid, label, cls='text-button', id='')=>`<button class="${cls}" data-srs-rebuild="${act}" data-uid="${esc(uid)}" data-id="${esc(id)}">${esc(label)}</button>`;
+  box.innerHTML = `<h3 class="kit-section-title">${esc(T('安全重建'))}</h3><div class="card"><p class="kit-supporting">${esc(T('从现在生效的内容另建一份干净的复习库，上传并读回来核对之后才切换过去，旧库保留在本机。期间远程复习与制卡照常。'))}</p>${rows.map(([p, r])=>{
+    const kv = [], acts = [], f = r.found, res = r.result || {};
+    if (r.running) { kv.push([T('进行中'), (SRS_REBUILD_STEP[r.step]||'…') + (r.total ? ` ${r.done}/${r.total}` : '')]); acts.push(btn('cancel', p.uid, T('取消'))); }
+    else {
+      if (res.state) kv.push([T('上次结果'), (SRS_REBUILD_END[res.state]||res.state) + (res.error ? T('：') + res.error : '')]);
+      (res.blocked||[]).forEach(b=>kv.push([b.location, b.detail || b.reason]));
+      if (res.missingMedia && res.missingMedia.count) kv.push([T('原本就缺、没有带过去的媒体文件'), res.missingMedia.count + T('：') + res.missingMedia.names.join(', ')]);
+      if (f) {
+        kv.push([T('别的设备重建好的库'), T('{0} · {1} 条笔记', f.device||'?', f.notes) + ' · ' + fmtTime(f.at)]);
+        if (!f.trusted) kv.push([T('来自不信任的设备'), T('不会自动切换。确认是你自己的设备重建的再切换。')]);
+        if (f.review) kv.push([T('切换前请确认'), srsRebuildReview(f)]);
+        acts.push(btn(f.review ? 'follow-review' : 'follow', p.uid, T('切换过去'), 'primary-button'));
+      } else acts.push(btn('start', p.uid, r.unfinished ? T('接着重建') : T('开始重建')));
+      if (r.unfinished) acts.push(btn('cancel', p.uid, T('丢掉做到一半的')));
+      if (r.pending) {
+        kv.push([T('待处理'), T('{0} 条在换下去的那份库里彻底清除过，这里有更新的内容，没有自动清。', r.pending) + srsSharedNote(r.shared)]);
+        acts.push(btn('clear', p.uid, T('同步后清掉待处理的')), btn('keep', p.uid, T('留着，不再提醒')));
+      }
+    }
+    const kept = (r.retained||[]).map(k=>`<div class="setting-row"><div class="setting-copy"><strong>${esc(T('保留的旧库'))}</strong><small>${esc(T('{0} 条笔记 · 约 {1}', k.notes, fmtBytes(k.bytes)))}</small>${k.pending ? `<small>${esc(T('这份旧库里有 {0} 条待处理：现在的库里已经彻底清除，这里有更新的内容，没有自动清。', k.pending))}</small>` : ''}</div><div class="setting-trail">${r.running ? '' : (k.revertable ? btn('revert', p.uid, T('换回'), 'text-button', k.collection) : '') + btn('discard', p.uid, T('删除'), 'plain-button danger-button', k.collection)}</div></div>`).join('');
+    return `<strong>${esc(p.name||p.uid)}</strong><div class="kv-grid">${kvHtml(kv)}</div><div class="action-row">${acts.join('')}</div>${kept ? `<div class="setting-list">${kept}</div>` : ''}`;
+  }).join('')}</div>`;
+  const by = Object.fromEntries(rows.map(([p, r])=>[p.uid, r]));
+  const ASK = {
+    start: ()=>T('开始安全重建？核对通过之前什么都不会换；换过去之后其它设备会各自询问是否跟过去。'),
+    follow: ()=>T('切换到别的设备重建好的库？旧库保留在本机。'),
+    'follow-review': (r)=>srsRebuildReview(r.found) + '\n' + T('这里独有的内容切换之后只留在保留的旧库里；不信任的设备在新库里仍待确认，它的删除不会生效。仍要切换？'),
+    revert: (r, k)=>T('换回这份旧库？切换之后的复习留在被换下的那份里，它会反过来保留。') + (k.pending ? '\n' + T('这份旧库里有 {0} 条待处理：现在的库里已经彻底清除，这里有更新的内容，没有自动清。', k.pending) + T('换回不会清掉它们：换过去先同步一轮，再按最新的内容请你决定。') : ''),
+    discard: ()=>T('永久删除这份保留的旧库？删除后不能再换回去，只在旧库里的内容随之消失。如果它是换回旧库时放弃的重建库，本机以后再也不能换到它，即使别的设备还在用。'),
+  };
+  box.querySelectorAll('[data-srs-rebuild]').forEach(el=>el.onclick = guard(async()=>{
+    const act = el.dataset.srsRebuild, body = {profile: el.dataset.uid};
+    const kept = (by[el.dataset.uid].retained||[]).find(k=>k.collection === el.dataset.id) || {};
+    if (ASK[act] && !await ask(ASK[act](by[el.dataset.uid], kept), act==='discard' || act==='follow-review')) return;
+    if (el.dataset.id) body.collection = el.dataset.id;
+    if (act === 'revert' && kept.review) body.review = kept.review;
+    if (act === 'discard') body.confirm = true;
+    if (act === 'clear') return srsClearPending(el.dataset.uid, by[el.dataset.uid].collection);
+    if (act === 'keep') {
+      const mine = by[el.dataset.uid];
+      const r = await post('srs/rebuild/clear', {profile: el.dataset.uid, collection: mine.collection, review: mine.review, keep: true, confirm: true});
+      toast(r.review ? T('内容又变了，请重新看一遍') : T('留下了 {0} 条', r.kept), !!r.review);
+      return loadSrs();
+    }
+    const seen = by[el.dataset.uid].found;
+    if (act.startsWith('follow')) body.collection = seen.collection;
+    if (act === 'follow-review') body.review = seen.review;
+    await post('srs/rebuild/' + (act === 'follow-review' ? 'follow' : act), body);
+    if (act === 'revert' && kept.pending) return srsClearPending(el.dataset.uid, el.dataset.id);
+    loadSrs();
+  }));
+}
 let srsFormKey = null;
 // 待确认 / 已拒绝的设备（服务端开库后第一次同步过来的；删除与彻底清除在本机扣着，engine srs_devices.dart）。
 function renderSrsDevices(devs){
@@ -1314,6 +1392,7 @@ async function loadSrs(){
   renderSrsMigration(st.generation);
   renderSrsDevices(devs);
   renderSrsRetained(retained);
+  renderSrsRebuild((await Promise.all((st.profiles||[]).filter(p=>p.state==='ready').map(p=>api('srs/rebuild?profile='+encodeURIComponent(p.uid)).then(r=>[p, r]).catch(()=>null)))).filter(Boolean));
   const served = {}; (st.profiles||[]).forEach(p=>served[p.uid]=p);
   const list = found.profiles || [];
   const key = JSON.stringify([list.map(p=>[p.uid,p.name,p.served,p.missing]), st.config, ac.enabled, ac.bind, ac.port, ac.apiKeySet, ac.profileKeysSet]);

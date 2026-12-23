@@ -4,6 +4,7 @@ import 'dart:typed_data' show BytesBuilder, Uint8List;
 
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:external_path/external_path.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart' show AssetManifest, ByteData, rootBundle;
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/lookup/browser_extension_copy.dart';
@@ -11,6 +12,8 @@ import 'package:fushi/src/lookup/browser_extension_crx.dart';
 import 'package:fushi/src/startup/test_environment.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/storage/platform_fixed_restore.dart'
+    show extensionSigningKeyPending;
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
     show
         readAtomicallyWrittenTextFile,
@@ -185,13 +188,30 @@ Future<void> _writeCrx(Directory extensionDir) async {
     keyFile: File(
       AppStorageArea.browserExtensionCrxKey.pathUnder(support.path),
     ),
+    mayCreateKey: !extensionSigningKeyPending,
   );
 }
 
 /// 目录内容刚变过：旁边有 `.crx` 就跟着重打，没有就不新建（用户没准备过新版扩展）。
+/// 旧签名钥匙还没找回来时先不动它，下次启动由 [_crxIsStale] 认出来补打。
 Future<void> _refreshCrxIfPresent(Directory extensionDir) async {
   if (!File(browserExtensionCrxPath(extensionDir.path)).existsSync()) return;
-  await _writeCrx(extensionDir);
+  try {
+    await _writeCrx(extensionDir);
+  } on BrowserExtensionSigningKeyPending catch (e) {
+    debugPrint('$e');
+  }
+}
+
+/// [dir] 旁边的 `.crx` 没跟上目录里的内容（上次没打成，或还只是占位）。目录最后落盘的是
+/// `fushi-defaults.js`，`.crx` 总在它之后打，比它旧就是没跟上。
+bool _crxIsStale(Directory dir) {
+  final FileStat crx = FileStat.statSync(browserExtensionCrxPath(dir.path));
+  if (crx.type == FileSystemEntityType.notFound) return false;
+  return crx.size == 0 ||
+      crx.modified.isBefore(
+        FileStat.statSync(p.join(dir.path, _kDefaultsFileName)).modified,
+      );
 }
 
 /// 把 [dest] 更新成内置扩展 [assets]，要么整份换新、要么保持旧副本不动
@@ -381,6 +401,8 @@ Future<bool> refreshBundledBrowserExtensionIfStale({
         File(p.join(dir.path, _kDefaultsFileName)),
         serverConfig,
       )) {
+        await _refreshCrxIfPresent(dir);
+      } else if (_crxIsStale(dir)) {
         await _refreshCrxIfPresent(dir);
       }
       continue;

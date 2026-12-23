@@ -154,6 +154,7 @@ class AudiobookSessionHost extends ChangeNotifier {
           floatingLyricVisibleLines: () => _prefsRepo.floatingLyricVisibleLines,
           audioJumpThresholdSec: () => _prefsRepo.audiobookJumpThresholdSec,
           imagePauseSec: () => _prefsRepo.audiobookImagePauseSec,
+          relistenAtNormalSpeed: () => _prefsRepo.audiobookRelistenNormalSpeed,
           floatingLyricClickLookup: () => _prefsRepo.floatingLyricClickLookup,
           // app 级（无 reader attach）桌面悬浮窗点词：Windows 优先弹 867 app 外全局
           // 查词覆盖窗（TODO-872，主窗最小化/被遮挡也看得见）；覆盖窗不可用才回落
@@ -211,7 +212,7 @@ class AudiobookSessionHost extends ChangeNotifier {
         ..onToggleFloatingLyricFromNotification =
             toggleFloatingLyricFromControls
         .._listenLookupEnds(_context)
-        // 同步 sweep 覆盖有声书文件前问它这本书在不在播（BUG-6374）。
+        // 同步 sweep 覆盖有声书文件前问它这本书在不在播（BUG-6389）。
         ..registerAsSyncPlayback();
 
   /// app 级（无 reader）悬浮窗样式：M3E 配色取当前 app 明暗下的配色方案。reader

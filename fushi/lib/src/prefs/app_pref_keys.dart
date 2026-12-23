@@ -66,6 +66,14 @@ const PrefKey<bool> kReviewAppBadgePref = PrefKey<bool>(
   kind: PrefKind.setting,
 );
 
+/// 已经弹窗问过的重建库（集合标识，逗号分隔；srs_rebuild_app.dart）：这台设备问没问过，不同步、不随 Profile。
+const PrefKey<String> kSrsRebuildAskedPref = PrefKey<String>(
+  'srs_sync2_rebuild_asked',
+  defaultValue: '',
+  policy: PrefPolicy.unscoped,
+  kind: PrefKind.state,
+);
+
 /// iOS：播放单词发音 / 复习卡音频时压低其他 app 的声音（`learning_audio_ducking.dart`）。
 /// 只有 iOS 起作用，是这台设备与别的 app 怎么共用声音的事，不同步、不随 Profile。
 const PrefKey<bool> kLearningAudioDuckOthersPref = PrefKey<bool>(
@@ -143,6 +151,15 @@ const PrefKey<int> kMiningUntimedAudioWindowMsPref = PrefKey<int>(
 const PrefKey<int> kAudiobookImagePauseSecPref = PrefKey<int>(
   'audiobook_pause_on_image_sec',
   defaultValue: kAudiobookImagePauseSecDefault,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
+/// 有声书「往回跳时用原速重听」：倍速高于 1× 时往回跳一小段（不到「返回原位置的跳转
+/// 距离」）先按 1× 播，听回跳走之前的位置后恢复倍速。随 Profile、可同步。
+const PrefKey<bool> kAudiobookRelistenNormalSpeedPref = PrefKey<bool>(
+  'audiobook_relisten_normal_speed',
+  defaultValue: true,
   policy: PrefPolicy.profile,
   kind: PrefKind.setting,
 );
@@ -313,6 +330,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   for (final LibraryLanding landing in LibraryLanding.values) landing.key,
   kDesktopCloseToTrayPref,
   kLearningAudioDuckOthersPref,
+  kSrsRebuildAskedPref,
   kYoutubeSubscriptionsPref,
   kIptvUnavailableChannelsPref,
   kFloatingBallSizePref,
@@ -329,6 +347,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kMusicDeviceLibraryHiddenPref,
   kMusicLyricsBackdropBlurPref,
   kAudiobookImagePauseSecPref,
+  kAudiobookRelistenNormalSpeedPref,
   kPopupHeaderButtonsPref,
   // ── 路径类键（第 3 批 D2）：值在库里存逻辑路径文本，形态见 pref_path_shapes.dart ──
   // 策略 / 类别与登记前的生效值相同（未登记键 = 随 Profile 的设置，名字命中「不可移植」

@@ -228,11 +228,9 @@ class LocalAudioEnhancement extends AudioEnhancement {
         ttsFallback: false,
       );
       if (ref != null && ref.isNotEmpty) {
-        final Directory remoteDir =
-            await AppPaths.platformSupportRootDirectory();
         final File? materialized = await materializeWordAudioRef(
           ref,
-          dir: remoteDir,
+          dir: await AppPaths.areaDirectory(AppStorageArea.miningTtsTemp),
         );
         if (materialized != null) return materialized;
       }

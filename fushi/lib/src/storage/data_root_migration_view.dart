@@ -8,6 +8,7 @@ import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -26,6 +27,7 @@ class DataRootMigrationView extends StatelessWidget {
     this.background,
     this.failure,
     this.failureHint,
+    this.notice,
     this.onRestart,
   });
 
@@ -45,13 +47,37 @@ class DataRootMigrationView extends StatelessWidget {
   /// 见 `dataRootMigrationFailureHint`）。
   final String? failureHint;
 
-  /// 用户在失败态点「重启」时触发；由 `main.dart` 注入真正的重启逻辑，测试注入 no-op。
+  /// 迁移成功但有要用户看的事：非 null → 完成态（这段文字 + 重启按钮）。[failure] 优先。
+  final String? notice;
+
+  /// 用户在失败态 / 完成态点「重启」时触发；由 `main.dart` 注入真正的重启逻辑，测试注入 no-op。
   final VoidCallback? onRestart;
 
   @override
   Widget build(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
-    if (failure != null) return _buildFailure(context, cs, failure!);
+    if (failure case final String reason) {
+      return _buildResult(
+        context,
+        cs,
+        icon: FushiIcons.error,
+        heroTone: FushiHeroTone.destructive,
+        title: t.data_storage_migrate_failed_title,
+        cardTone: FushiCardTone.error,
+        message: reason,
+      );
+    }
+    if (notice case final String text) {
+      return _buildResult(
+        context,
+        cs,
+        icon: FushiIcons.success,
+        heroTone: FushiHeroTone.primary,
+        title: t.data_storage_migrate_done_title,
+        cardTone: FushiCardTone.neutral,
+        message: text,
+      );
+    }
     final ({int copied, int total})? p = progress;
     final double? fraction = p != null && p.total > 0
         ? p.copied / p.total
@@ -141,9 +167,17 @@ class DataRootMigrationView extends StatelessWidget {
     );
   }
 
-  /// TODO-1182：失败态全屏视图：错误 hero + 标题 + 具体原因（error 色块）+ 可执行
-  /// 建议 + 重启按钮。
-  Widget _buildFailure(BuildContext context, ColorScheme cs, String reason) {
+  /// 结果态全屏视图（TODO-1182 失败态、成功但有提示的完成态共用）：hero + 标题 + 具体内容
+  /// 色块 + 可执行建议 + 重启按钮。路径可能很长，内容可选中复制。
+  Widget _buildResult(
+    BuildContext context,
+    ColorScheme cs, {
+    required IconData icon,
+    required FushiHeroTone heroTone,
+    required String title,
+    required FushiCardTone cardTone,
+    required String message,
+  }) {
     final FushiTypography type = context.fushiType;
     return Scaffold(
       backgroundColor: background ?? cs.surface,
@@ -157,12 +191,12 @@ class DataRootMigrationView extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  const FushiStaggeredEntrance(
+                  FushiStaggeredEntrance(
                     index: 0,
                     child: Center(
                       child: FushiDialogHeroIcon(
-                        icon: FushiIcons.error,
-                        tone: FushiHeroTone.destructive,
+                        icon: icon,
+                        tone: heroTone,
                         size: 96,
                       ),
                     ),
@@ -171,7 +205,7 @@ class DataRootMigrationView extends StatelessWidget {
                   FushiStaggeredEntrance(
                     index: 1,
                     child: Text(
-                      t.data_storage_migrate_failed_title,
+                      title,
                       style: type.headlineSmallEmphasized.copyWith(
                         color: cs.onSurface,
                       ),
@@ -182,18 +216,20 @@ class DataRootMigrationView extends StatelessWidget {
                   FushiStaggeredEntrance(
                     index: 2,
                     child: FushiCard(
-                      tone: FushiCardTone.error,
-                      child: Text(
-                        reason,
+                      tone: cardTone,
+                      child: FushiSelectableText(
+                        message,
                         // 跟卡片实际配对前景（Apple 淡染底时是系统红，
                         // 不是 onErrorContainer）；墨水屏无配对色回落原值。
                         style: type.bodyMedium.copyWith(
                           color:
                               fushiCardToneColors(
                                 context,
-                                FushiCardTone.error,
+                                cardTone,
                               )?.onContainer ??
-                              cs.onErrorContainer,
+                              (cardTone == FushiCardTone.error
+                                  ? cs.onErrorContainer
+                                  : cs.onSurface),
                         ),
                       ),
                     ),
@@ -202,7 +238,7 @@ class DataRootMigrationView extends StatelessWidget {
                     const SizedBox(height: 16),
                     FushiStaggeredEntrance(
                       index: 3,
-                      child: Text(
+                      child: FushiSelectableText(
                         hint,
                         style: type.bodyMedium.copyWith(
                           color: cs.onSurfaceVariant,

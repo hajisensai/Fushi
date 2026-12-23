@@ -46,11 +46,28 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5612 条。点号进各自文件。
+> 共 5632 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6390](bugs/BUG-6390-cloudflare-verify-overwrites-login-session.md) | ✅ | ✅ | 过一次 Cloudflare 站点验证，已登录的漫画 / 小说源会掉登录 |
+| [BUG-6389](bugs/BUG-6389-extension-card-busy-overflow.md) | ✅ | ✅ | 扩展目录多列时安装进度条把卡片撑溢出 18px |
+| [BUG-6388](bugs/BUG-6388-sidecar-android-graphics-gaps.md) | ✅ | ✅ | 桌面端 Mihon 漫画源：解密 / 拼图页图打不开（AndroidCompat 缺 android.graphics 成员） |
+| [BUG-6387](bugs/BUG-6387-linux-webview-http-error-not-reported.md) | ✅ | ✅ | Linux 内嵌网页不上报 HTTP 错误（4xx / 5xx） |
+| [BUG-6386](bugs/BUG-6386-cloudflare-clearance-browser-user-agent.md) | ✅ | ✅ | Linux 上「站点验证」过了仍然被 Cloudflare 拦（WebView 冒充 Chrome 解题） |
+| [BUG-6385](bugs/BUG-6385-linux-webview-hover-key-lookup-dead.md) | ✅ | ✅ | Linux：小说 / 漫画按住 Shift 悬停查词无效（只能点击查词，视频字幕正常） |
+| [BUG-6384](bugs/BUG-6384-same-disc-via-two-paths-archive.md) | 🚧 | 🚧 | 同一张盘经两条路径入库时，归档其中一套会连带删掉另一套还在用的码流，事先不提示 |
+| [BUG-6383](bugs/BUG-6383-cross-domain-clearance-not-sent.md) | 🚧 | 🚧 | 漫画源的接口在另一个域名上被 Cloudflare 拦时，验证通过了仍一直要求验证 |
+| [BUG-6380](bugs/BUG-6380-consistency-rerun-drops-pinned-evidence.md) | ✅ | ✅ | 改完专名表「只重跑写法统一」，会把付过费的 AI 校对整个作废重来 |
+| [BUG-6379](bugs/BUG-6379-fast-gate-selection-misses-dir-const-guards.md) | ✅ | ✅ | 快门选测漏选：守卫只写目录常量、文件名另外拼时，改被读文件选不中它 |
+| [BUG-6378](bugs/BUG-6378-srs-web-face-frozen-builtin-css.md) | 🚧 | 🚧 | 复习网页卡面沿用冻住的旧版内置样式，内置样式的修复到不了改过模板的用户 |
+| [BUG-6376](bugs/BUG-6376-step-pipe-read-cancelled-on-thread-exit.md) | ✅ | ✅ | step-pipe-read-cancelled-on-thread-exit |
+| [BUG-6375](bugs/BUG-6375-managed-file-release-time-truncated-1ms-early.md) | 🚧 | 🚧 | managed-file-release-time-truncated-1ms-early |
 | [BUG-6374](bugs/BUG-6374-audiobook-update-never-resynced.md) | ✅ | ✅ | Changed audiobook (added chapters, new subtitles) never reaches the interconnect peer |
+| [BUG-6373](bugs/BUG-6373-data-root-move-back-to-default-refused.md) | ✅ | ✅ | 数据根搬到自定义位置后再也迁不回默认位置 |
+| [BUG-6372](bugs/BUG-6372-data-root-move-drags-platform-fixed.md) | ✅ | ✅ | 数据根搬走后浏览器扩展、扩展签名私钥、快捷方式图标等平台固定内容失效 |
+| [BUG-6371](bugs/BUG-6371-data-root-move-no-durable-journal.md) | 🚧 | 🚧 | 数据根同盘搬移到一半被强杀或断电：下次启动按旧根开出空库，看起来像全新安装，数据分散在两处 |
+| [BUG-6370](bugs/BUG-6370-video-lookup-user-takeover-resume.md) | ✅ | ✅ | 查词中途用户自己播放又暂停，收起查词仍被续播 |
 | [BUG-6369](bugs/BUG-6369-settings-jump-bar-lazy-loop.md) | ✅ | ✅ | 设置页分组跳转条与懒加载列表互相推，停着也无休止重排 |
 | [BUG-6368](bugs/BUG-6368-manga-audio-uncovered-ocr-blocks-unreported.md) | ✅ | ✅ | manga-audio-uncovered-ocr-blocks-unreported |
 | [BUG-6367](bugs/BUG-6367-manga-audio-silent-render-passes-done.md) | ✅ | ✅ | manga-audio-silent-render-passes-done |
@@ -69,7 +86,10 @@
 | [BUG-6354](bugs/BUG-6354-generated-book-language-hardcoded-ja.md) | ✅ | ✅ | generated-book-language-hardcoded-ja |
 | [BUG-6353](bugs/BUG-6353-vertical-baseline-font-patch-all-platforms.md) | ✅ | ✅ | vertical-baseline-font-patch-all-platforms |
 | [BUG-6352](bugs/BUG-6352-reader-content-language-not-effective.md) | ✅ | ✅ | reader-content-language-not-effective |
+| [BUG-6351](bugs/BUG-6351-cover-block-watermark-missing-long-title.md) | ✅ | ✅ | 封面色块标题背后的大字水印：长标题不画、短标题与前景标题叠字 |
+| [BUG-6350](bugs/BUG-6350-music-home-scroll-reset-on-plugin-change.md) | ✅ | ✅ | 音乐首页往下滚会弹回顶部：插件变更事件把整页换成加载态 |
 | [BUG-6343](bugs/BUG-6343-home-collage-continue-block-in-widget-cell.md) | ✅ | ✅ | 首页「继续」在拼贴布局下错位、留白、条目重复 |
+| [BUG-6342](bugs/BUG-6342-srs-folded-hint-collapsed-width.md) | ✅ | ✅ | srs-folded-hint-collapsed-width |
 | [BUG-6341](bugs/BUG-6341-remote-dictionary-empty-unreachable.md) | ✅ | ✅ | 查词服务器全部断连且本机无结果时误报未找到词条 |
 | [BUG-6340](bugs/BUG-6340-windows-long-path-recursive-listing.md) | ✅ | ✅ | windows-long-path-recursive-listing |
 | [BUG-6339](bugs/BUG-6339-manga-audio-pages-shift-on-volume-update.md) | 🚧 | 🚧 | 漫画卷就地更新后有声漫画的演出稿与成品仍按旧页号对页 |
@@ -3715,8 +3735,8 @@
 | [BUG-2075](bugs/BUG-2075-macos-data-root-channel-unregistered.md) | ✅ | ✅ | macOS 更改数据位置失败：data_root_access 通道未注册 |
 | [BUG-2074](bugs/BUG-2074-leaf-identity-latched-unmeasured-exe.md) | ✅ | ✅ | 白2 一次瞬时的 exe 摘要测量失败被钉成永久身份拒绝，整场语音降级 Loopback |
 | [BUG-2073](bugs/BUG-2073-macos-icloud-data-root-rename-timeout.md) | ✅ | ✅ | macOS iCloud Documents 迁移到本地目录时 rename 超时并回滚 |
-| [BUG-2072](bugs/BUG-2072-data-root-rollback-misses-inflight-plan.md) | 🚧 | 🚧 | 数据根迁移回滚：搬移途中抛错的 plan 从未进 done，已 rename 的顶层项随新根被删 |
-| [BUG-2071](bugs/BUG-2071-data-root-rollback-skips-mixed-deferred-plan.md) | 🚧 | 🚧 | 数据根迁移回滚：混合 rename+copy 的选择性 plan 被整条跳过，已 rename 的顶层项随新根被删 |
+| [BUG-2072](bugs/BUG-2072-data-root-rollback-misses-inflight-plan.md) | ✅ | ✅ | 数据根迁移回滚：搬移途中抛错的 plan 从未进 done，已 rename 的顶层项随新根被删 |
+| [BUG-2071](bugs/BUG-2071-data-root-rollback-skips-mixed-deferred-plan.md) | ✅ | ✅ | 数据根迁移回滚：混合 rename+copy 的选择性 plan 被整条跳过，已 rename 的顶层项随新根被删 |
 | [BUG-2070](bugs/BUG-2070-kirikiri-wuopus-voice-degrades-to-loopback.md) | 🚧 | 🚧 | KiriKiri Z + wuopus 语音（ATRI）整句音频恒降级为系统混音 |
 | [BUG-2069](bugs/BUG-2069-gal-mining-animation-shorter-than-sentence.md) | ✅ | ✅ | galgame 制卡动图固定 1.25 秒不覆盖整句语音 |
 | [BUG-2068](bugs/BUG-2068-gal-engine-exact-thread-manual-select.md) | ✅ | ✅ | 引擎精确文本线程首次启动需手动选择 |

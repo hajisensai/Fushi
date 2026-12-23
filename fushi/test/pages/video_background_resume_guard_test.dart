@@ -13,6 +13,7 @@ import 'video_fushi_page_source_corpus.dart';
 const Map<String, String> kVideoConstructionSites = <String, String>{
   'lib/src/pages/implementations/video_fushi/layout.part.dart': '窗口模式',
   'lib/src/pages/implementations/video_fushi/fullscreen.part.dart': '全屏路由',
+  'lib/src/pages/implementations/video_fushi/subtitle.part.dart': '字幕工作台活画面',
   // 歌词页 MV 背景：控制器自己按 App 生命周期停画面、回前台按音频位置重新对齐。
   'lib/src/pages/implementations/music/music_lyrics_mv_backdrop.dart':
       '歌词页 MV 背景',

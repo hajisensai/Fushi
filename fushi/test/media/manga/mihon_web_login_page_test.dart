@@ -46,6 +46,7 @@ void main() {
     bool browserImportAvailable = true,
     Future<void> Function(Uri url)? openExternal,
     Future<bool> Function(BrowserSiteCookie cookie)? cookieWriter,
+    Future<String?> Function()? userAgentReader,
   }) async {
     bool? popped;
     await tester.pumpWidget(
@@ -63,6 +64,7 @@ void main() {
                     environmentFactory: () async => null,
                     openExternal: openExternal,
                     cookieWriter: cookieWriter,
+                    userAgentReader: userAgentReader,
                     browserImportAvailable: browserImportAvailable,
                     webViewBuilder: (_) =>
                         const SizedBox(key: ValueKey<String>('stub-webview')),
@@ -207,6 +209,20 @@ void main() {
     expect(saved.map((MangaCookie c) => '${c.name}=${c.value}'), <String>[
       'ses=signed-in',
     ]);
+  });
+
+  testWidgets('导出的 cookie 带着登录浏览器的 UA，之后的请求照它发（BUG-6386）', (
+    WidgetTester tester,
+  ) async {
+    final MihonCookieJar store = jar();
+    await pumpLogin(
+      tester,
+      store: store,
+      cookieReader: (WebUri url) async => <Cookie>[browserCookie('session')],
+      userAgentReader: () async => 'WebKit/1',
+    );
+    await tapDone(tester);
+    expect(store.userAgentFor(Uri.parse('https://bookwalker.jp/')), 'WebKit/1');
   });
 
   testWidgets('子域 cookie 保留真实域，并随整站一起交给运行时', (WidgetTester tester) async {
@@ -487,7 +503,7 @@ void main() {
                     _browserCookie('member', 'member.bookwalker.jp'),
                     _browserCookie('_ga', '.google-analytics.com'),
                   ]
-                  .map(BrowserSiteCookie.fromJson)
+                  .map((Object? json) => BrowserSiteCookie.fromJson(json))
                   .whereType<BrowserSiteCookie>()
                   .toList(),
         );

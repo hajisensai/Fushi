@@ -137,6 +137,10 @@ import 'package:fushi/src/profile/profile_view_model.dart'
     show profileRepositoryProvider;
 import 'package:fushi/src/pages/implementations/overwrite_snapshot_notice.dart'
     show maybeShowOverwriteSnapshotNotice;
+import 'package:fushi/src/pages/implementations/installer_data_root_notice.dart'
+    show maybeShowInstallerDataRootNotice;
+import 'package:fushi/src/pages/implementations/secure_storage_unmerged_notice.dart'
+    show maybeShowSecureStorageUnmergedNotice;
 import 'package:fushi/src/pages/implementations/android_storage_move_prompt.dart'
     show maybeShowAndroidStorageMoveBackPrompt, maybeShowLibraryVanishedAlert;
 import 'package:fushi/src/pages/implementations/feedback/feedback_common.dart'
@@ -789,6 +793,12 @@ class _HomePageState extends BasePageState<HomePage>
           appModel: appModelNoUpdate,
         );
       }
+
+      // 安装时选的数据目录没能用上：趁还没存进多少数据就告诉用户。
+      if (mounted) await maybeShowInstallerDataRootNotice(context: context);
+
+      // BUG-6372：旧版迁移误搬走的加密存储解不开、合并不回来，告诉用户文件在哪。
+      if (mounted) await maybeShowSecureStorageUnmergedNotice(context: context);
 
       // BUG-5586：启动期哨兵发现书库文件被清空（外部目录被文件管理器 / 清理工具删掉
       // 之类），请用户带日志反馈。排在移回提示之前：先让用户知道丢了什么。

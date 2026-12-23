@@ -19,6 +19,7 @@ import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/prefs/app_pref_keys.dart'
     show
         kAudiobookImagePauseSecPref,
+        kAudiobookRelistenNormalSpeedPref,
         kDesktopCloseToTrayPref,
         kFloatingBallIdleOpacityPref,
         kFloatingBallSizePref,
@@ -845,6 +846,16 @@ class PreferencesRepository extends ChangeNotifier
       'audiobook_jump_threshold_sec',
       normalizeAudiobookJumpThresholdSec(value),
     );
+    notifyListeners();
+  }
+
+  /// 有声书「往回跳时用原速重听」：倍速高于 1× 时往回跳一小段先按 1× 播，听回跳走
+  /// 之前的位置后恢复倍速。默认开。
+  bool get audiobookRelistenNormalSpeed =>
+      get(kAudiobookRelistenNormalSpeedPref);
+
+  Future<void> setAudiobookRelistenNormalSpeed({required bool value}) async {
+    await set(kAudiobookRelistenNormalSpeedPref, value);
     notifyListeners();
   }
 
@@ -4318,15 +4329,33 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// AI 校对时是否附上视频画面（画面参考，spec
-  /// `2026-11-11-video-subtitle-ai-reference`）。**默认开**（所有者 2026-11-11 拍板）；
+  /// `2026-11-11-video-subtitle-ai-reference`）。**默认关**（所有者 2026-12-23 改）；
   /// 设备本地：开着就是「把视频画面发给所选提供商」，这种选择只对点它的那台设备成立。
   /// 真的发图还要两个条件：指派的提供商开了图片输入，且用户看过写明「会发画面」的
   /// 说明（[videoSubtitleAiFramesConsented]）。
   bool get videoSubtitleAiFrames =>
-      prefOf<bool>('video_subtitle_ai_frames', true);
+      prefOf<bool>('video_subtitle_ai_frames', false);
 
   Future<void> setVideoSubtitleAiFrames(bool enabled) async {
     await setPref('video_subtitle_ai_frames', enabled);
+    notifyListeners();
+  }
+
+  /// AI 校对时对照视频已有的其它语言字幕 / 使用本作专名表。都**默认开**（所有者
+  /// 2026-12-23）；与上一条一样设备本地。
+  bool get videoSubtitleAiOtherSubtitles =>
+      prefOf<bool>('video_subtitle_ai_other_subtitles', true);
+
+  Future<void> setVideoSubtitleAiOtherSubtitles(bool enabled) async {
+    await setPref('video_subtitle_ai_other_subtitles', enabled);
+    notifyListeners();
+  }
+
+  bool get videoSubtitleAiGlossary =>
+      prefOf<bool>('video_subtitle_ai_glossary', true);
+
+  Future<void> setVideoSubtitleAiGlossary(bool enabled) async {
+    await setPref('video_subtitle_ai_glossary', enabled);
     notifyListeners();
   }
 

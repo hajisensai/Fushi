@@ -360,24 +360,16 @@ class VideoBookRepository {
 
   Future<List<VideoBookRow>> listAll() => _db.allVideoBooks();
 
-  /// 删除和归档共用同一份原件 / 手动挂载字幕护栏。删行后所有幸存行都受保护；
-  /// 归档不删行，因此要排除本批目标以及早已归档的条目。文件删除前直接读库，
-  /// 避免展示缓存尚未反映新引用时误删文件。
-  Future<Set<String>> protectedLocalFilePaths({Set<String>? archiving}) async {
-    final List<VideoBookRow> survivors = <VideoBookRow>[
-      for (final VideoBookRow row in await listAll())
-        if (archiving == null ||
-            (row.archivedAt == null && !archiving.contains(row.bookUid)))
-          row,
-    ];
-    final Map<String, VideoPlaybackSettingsRow> settings =
-        await _playbackSettings.rows(<String>[
-          for (final VideoBookRow row in survivors) row.bookUid,
-        ]);
-    return <String>{
-      ...referencedLocalVideoPaths(survivors),
-      ...referencedLocalSubtitlePaths(survivors, settings),
-    };
+  /// 删除和归档共用同一份原件 / 手动挂载字幕护栏（[VideoLibraryFileReferences]）。文件删除前
+  /// 直接读库，避免展示缓存尚未反映新引用时误删文件。
+  Future<VideoLibraryFileReferences> readFileReferences() async {
+    final List<VideoBookRow> library = await listAll();
+    return VideoLibraryFileReferences(
+      library,
+      await _playbackSettings.rows(<String>[
+        for (final VideoBookRow row in library) row.bookUid,
+      ]),
+    );
   }
 
   /// 本库的视频进度写口（[VideoProgressStore.of]）。
@@ -1242,7 +1234,8 @@ class VideoBookRepository {
         );
       }
       if (deletesLocalFiles) {
-        final Set<String> stillReferenced = await protectedLocalFilePaths();
+        final Set<String> stillReferenced = (await readFileReferences())
+            .protectedLocalPaths();
         final List<String> videoCandidates = <String>[
           for (final snapshot in deleted)
             for (final String path in localVideoFileCandidates(

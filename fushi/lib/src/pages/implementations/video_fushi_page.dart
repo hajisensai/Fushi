@@ -208,13 +208,17 @@ import 'package:fushi/src/media/video/subtitle/subtitle_generate_link.dart'
     show VideoSubtitleGenerateLaunch;
 import 'package:fushi/src/media/video/subtitle/video_stream_subtitle_audio_panel.dart'
     show VideoStreamSubtitleAudioPanel;
+import 'package:fushi/src/media/video/subtitle/subtitle_edit_export.dart'
+    show saveSubtitleSrt, subtitleTimelineToSrt;
 import 'package:fushi/src/media/video/subtitle/video_subtitle_studio_page.dart'
     show
         VideoSubtitleStudioActions,
         VideoSubtitleStudioAiReference,
         VideoSubtitleStudioFramesProblem,
         VideoSubtitleStudioNotice,
+        VideoSubtitleStudioPlayback,
         VideoSubtitleStudioReference,
+        VideoSubtitleStudioTask,
         openVideoSubtitleStudioPage,
         videoSubtitleStudioEvidenceTrack;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_evidence.dart'
@@ -257,6 +261,7 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_p
     show VideoSubtitleEpisodeResult;
 import 'package:fushi/src/media/audiobook/audiobook_auto_transcribe.dart'
     show AppAudiobookTranscriber;
+import 'package:fushi/src/media/video/subtitle_cue_editor.dart';
 import 'package:fushi/src/media/video/subtitle_embedded_fonts.dart';
 import 'package:fushi/src/media/video/subtitle_retiming_service.dart';
 import 'package:fushi/src/media/video/video_display_claim.dart';
@@ -544,6 +549,7 @@ import 'package:fushi/src/media/video/video_top_float_bar_layer.dart';
 import 'package:fushi_engine/media/video/video_sidecar.dart';
 import 'package:fushi/src/media/video/video_subtitle_jump_panel.dart';
 import 'package:fushi/src/media/video/subtitle_text_override.dart';
+import 'package:fushi/src/media/video/subtitle_touch_lookup.dart';
 import 'package:fushi/src/media/video/video_jump_history.dart';
 import 'package:fushi/src/utils/components/fushi_jump_history_controls.dart';
 import 'package:fushi/src/utils/misc/jump_history.dart';
@@ -1517,6 +1523,12 @@ class VideoFushiPage extends ConsumerStatefulWidget {
 /// 隐藏 Timer，续命一个 `controlsHoverDuration`。是 [ChangeNotifier] 的极薄包装：
 /// [poke] 仅 `notifyListeners()`，不携带状态，纯边沿触发。
 class _RestartHideTimerSignal extends ChangeNotifier {
+  void poke() => notifyListeners();
+}
+
+/// 把落在字幕字上、但不归查词的触摸单击交还给 media_kit 控制条（两端 theme 的
+/// `surfaceTapSignal`）。
+class _VideoSurfaceTapSignal extends ChangeNotifier {
   void poke() => notifyListeners();
 }
 
@@ -2845,6 +2857,15 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 页面不再各记一个「是不是我停的」布尔量。
   late final _VideoPlaybackHoldTarget _playbackHoldTarget =
       _VideoPlaybackHoldTarget(this);
+
+  /// 手改单条字幕的唯一写入口（字幕列表行菜单与字幕工作台共用一条队列）。
+  late final SubtitleCueEditor _cueEditor = SubtitleCueEditor(
+    database: _appModel.database,
+    currentKeys: () => _subtitleTextOverrideKeys,
+    onWritten: _onSubtitleCueWritten,
+    onFailed: _onSubtitleCueWriteFailed,
+  );
+
   late final PlaybackHoldSet _playbackHolds = PlaybackHoldSet(
     _playbackHoldTarget,
     stopBorrowed: _playbackHoldTarget.stopPreview,
@@ -3243,6 +3264,53 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 与 [_nonPrimaryVideoPointers] 同一套按下记账、抬起取走：落点是按下那一刻的渲染树
   /// 说了算（与手势竞技场同一时刻），抬起前控件淡出或挪位都不改变这次点击的归属。
   final Set<int> _chromeVideoPointers = <int>{};
+
+  /// 归字幕查词的触摸指针（设成双击触发时落在字上的每一击、已触发查词的长按），由
+  /// 字幕层在按下 / 触发时登记。宿主的双击判定走旁路 Listener、不进手势竞技场，不登记
+  /// 就会在查词的同时再快进 / 暂停一次。
+  final Set<int> _subtitleLookupPointers = <int>{};
+
+  /// 按在字上、但单击不查词的触摸指针（长按 / 双击触发）：它若是单击，稍后由
+  /// [_forwardSubtitleTapToControls] 按「单击画面」处理，抬起时不先处理一遍。
+  final Set<int> _subtitleTapPointers = <int>{};
+
+  final _VideoSurfaceTapSignal _videoSurfaceTapSignal =
+      _VideoSurfaceTapSignal();
+
+  /// 画面字幕（文本层、图形字幕 OCR 层、浮层 barrier 上换词）共用的触摸手势归属。
+  late final SubtitleTouchLookup _subtitleTouchLookup = SubtitleTouchLookup(
+    trigger: () => _asbConfig.subtitleLookupTrigger,
+    onTap: _forwardSubtitleTapToControls,
+    onTapPointer: _subtitleTapPointers.add,
+    onLookupPointer: _subtitleLookupPointers.add,
+  );
+
+  /// 浮层 barrier 上同一触发方式；不接管单击——那一下照旧是点击关窗。
+  late final SubtitleTouchLookup _barrierTouchLookup = SubtitleTouchLookup(
+    trigger: () => _asbConfig.subtitleLookupTrigger,
+  );
+
+  /// 最近一次按在查词浮层 barrier 上的指针类型（[_onDismissBarrierTap] 只拿得到坐标）。
+  PointerDeviceKind _barrierPointerKind = PointerDeviceKind.touch;
+
+  /// media_kit 控制条此刻收不收画面上的指针（沉浸锁 / 侧栏 / 选集列表 / 编辑态拦截）。
+  bool get _videoControlsIgnorePointers =>
+      _immersiveLocked.value ||
+      _videoSidePanel.value != null ||
+      _episodeListVisible.value ||
+      _videoControlEditMode.value;
+
+  void _forwardSubtitleTapToControls() {
+    if (_discLearningBlocked ||
+        _episodeListVisible.value ||
+        _videoSidePanel.value != null) {
+      return;
+    }
+    _toggleImmersiveSubtitleReveal();
+    if (_videoControlsIgnorePointers) return;
+    _videoSurfaceTapSignal.poke();
+  }
+
   bool _videoFullscreenTransitioning = false;
 
   /// 全屏路由当前是否在栈上：进全屏置位、全屏路由 future 完成（任意退出路径：
@@ -4082,6 +4150,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _currentSubtitleSourceValue = value;
     unawaited(_refreshPrimarySubtitleAlignment(value));
     // 手改字幕的覆盖层按「视频 + 字幕源」存：源一变就换成那一份（同上，挂在写入点）。
+    _bindSubtitleCueLayer();
     unawaited(_reloadSubtitleCueOverrides());
   }
 
@@ -7693,6 +7762,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       return;
     }
     controller.setOnCompleted(_handlePlaybackCompleted);
+    // 按住期间用户自己起播 = 接管播放：之后再暂停就是他自己停的，收起查词不续播。
+    controller.onUserPlaybackStart = _playbackHolds.surrender;
     // TODO-1119 / BUG-545：Windows 高显卡占用黑屏闪烁运行时提示。仅 Windows 挂回调
     // （其它平台 null＝控制器完全不采样，零开销）；判定持续迟帧后弹一次可关闭提示条。
     controller.onSuspectedBlackFlicker = Platform.isWindows
@@ -7707,6 +7778,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     controller.onCuesReplaced = (List<AudioCue> cues) {
       // 换上了一份新字幕（换集 / 重载 / 换源）：按此刻的「视频 + 字幕源」重读手改
       // 覆盖。字幕源指针常在 setCues 之后才写，那次写入会再触发一次，序号只认最后一次。
+      _bindSubtitleCueLayer(controller);
       unawaited(_reloadSubtitleCueOverrides());
     };
     controller.onEmbeddedSubtitleAutoLoadPending =
@@ -8907,6 +8979,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _controller?.removeListener(_syncRemotePlaybackPausedState);
     _detachControllerChapterListener();
     _controller?.setOnCompleted(null);
+    _controller?.onUserPlaybackStart = null;
     unawaited(_clearWindowAspectRatioLock());
     // TODO-057: 退出播放器还原屏幕亮度——把进页快照写回（iOS 系统级亮度），未
     // 取过快照时 Android 侧设回「跟随系统」(-1)。防止把用户系统亮度永久留在拖动后值。
@@ -8992,6 +9065,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _remoteDiscBufferingNoticeNotifier.dispose();
     _mediaKitControlsVisible.dispose();
     _restartHideTimerSignal.dispose();
+    _videoSurfaceTapSignal.dispose();
     _controlsHeld.dispose();
     _videoControlsVisible.dispose();
     _videoJumpAutoHideOrNull?.dispose();
@@ -9621,6 +9695,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 根因 2（TODO-758 / BUG-410）：嵌套查词时底部字幕仍清晰渲染、字符矩形持续绑定，点第
   /// 2+ 个窗外面常落在字幕文字上 → 无条件反查会 `replaceStack` 把整栈替换掉（顶层窗没关而是
   /// 被换成新词）。故反查仅在 [_topVisiblePopupIndex] <= 0（非嵌套）时生效。
+  ///
+  /// 触摸长按 / 双击触发的换词走 [_barrierTouchLookupAt]，命中与嵌套门控同一口径。
   void _onDismissBarrierTap(Offset globalPos) {
     // TODO-758 / BUG-410: 「点字幕换词」仅在非嵌套（只有顶层可见 / 仅剩隐藏热槽）时保留——
     // 单层查词点同句另一个字符切换查词是合理交互。嵌套态（存在父层）下底部字幕仍清晰渲染、
@@ -9637,10 +9713,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       globalPos,
       exactOnly: true,
     );
-    if (VideoFushiPage.shouldSwitchWordOnBarrierTap(
-      topVisibleIndex: _topVisiblePopupIndex,
-      hitSubtitle: hit != null,
-    )) {
+    // 触摸设成长按 / 双击触发时，单击字幕与单击空白同义（关浮层）；换词用所选手势，
+    // 见 [_barrierTouchLookupAt]。
+    if (_subtitleTouchLookup.tapLooksUp(_barrierPointerKind) &&
+        VideoFushiPage.shouldSwitchWordOnBarrierTap(
+          topVisibleIndex: _topVisiblePopupIndex,
+          hitSubtitle: hit != null,
+        )) {
       unawaited(
         _handleSubtitleLookupTap(
           hit!.sentence,
@@ -9672,6 +9751,30 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 汇聚点触发会话收尾：恢复播放 / 清草稿 / 收回焦点）。落在字幕文字上的反查门控
     // [shouldSwitchWordOnBarrierTap]（TODO-758 / BUG-410）保持不变，已在上方先判。
     _popNestedPopupAt(0);
+  }
+
+  /// 浮层打开时，触摸长按 / 双击字幕上的另一个字 = 换词（与 [_onDismissBarrierTap] 的
+  /// 单击换词同一条命中口径与嵌套门控）。不可换词时返回 null，手势退回普通的点击关窗。
+  VoidCallback? _barrierTouchLookupAt(Offset globalPos) {
+    final SubtitleCharHit? hit = _subtitleHitTester.hitTest(
+      globalPos,
+      exactOnly: true,
+    );
+    if (hit == null ||
+        !VideoFushiPage.shouldSwitchWordOnBarrierTap(
+          topVisibleIndex: _topVisiblePopupIndex,
+          hitSubtitle: true,
+        )) {
+      return null;
+    }
+    return () => unawaited(
+      _handleSubtitleLookupTap(
+        hit.sentence,
+        hit.graphemeIndex,
+        hit.charRect,
+        hit.cue,
+      ),
+    );
   }
 
   /// BUG-1592：[cue] 是被点字符**所属的那条 cue**，直接当查词/制卡锚点透传
@@ -9760,6 +9863,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       manualRequestSerial: manualSerial,
       onEnableRequested: () => unawaited(_enablePauseOcrForGraphicSubtitles()),
       prepare: _prepareGraphicSubtitleOcr,
+      touchLookup: _subtitleTouchLookup,
       onCharTap: (String sentence, int graphemeIndex, Rect globalRect) =>
           unawaited(
             _handleGraphicSubtitleOcrLookupTap(
@@ -10153,27 +10257,39 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
                           opaque: false,
                           onExit: (PointerExitEvent _) =>
                               _handlePointerLeftLookupSurface(),
-                          child: LookupDismissBarrier(
-                            // onTapDismiss 带坐标：点到同句另一个字幕字符时切换查词并
-                            // 保持暂停，点其它区域才 dismiss + 恢复（见 _onDismissBarrierTap）。
-                            onTapDismiss: _onDismissBarrierTap,
-                            // TODO-1052：水平拖过阈关一层（_popNestedPopupAt，逐层关）。
-                            onSwipeDismiss: _dismissTopNestedPopup,
-                            swipeEnabled:
-                                ReaderFushiSource.instance.enableSwipeToClose,
-                            // BUG-2770：触摸半边未设置时所有平台默认开。
-                            touchSwipeEnabled: ReaderFushiSource
-                                .instance
-                                .enableTouchSwipeToClose,
-                            sensitivity: ReaderFushiSource
-                                .instance
-                                .dismissSwipeSensitivity,
-                            shortcutSurface: dictionaryPopupInputSurface,
-                            onPointerHover: _onDismissBarrierHover,
-                            // BUG-1995：指针在**浮窗之外**按侧键时唯一还能接到事件的
-                            // 地方（barrier 命中行为 opaque，页面根 Listener 收不到）。
-                            onNonPrimaryButtonDown:
-                                onDismissBarrierNonPrimaryButton,
+                          child: Listener(
+                            onPointerDown: (PointerDownEvent event) =>
+                                _barrierPointerKind = event.kind,
+                            // 触摸长按 / 双击字幕换词（设成单击触发时不收指针）。
+                            child: RawGestureDetector(
+                              gestures: subtitleTouchLookupGestures(
+                                touch: _barrierTouchLookup,
+                                lookupAt: _barrierTouchLookupAt,
+                              ),
+                              child: LookupDismissBarrier(
+                                // onTapDismiss 带坐标：点到同句另一个字幕字符时切换查词并
+                                // 保持暂停，点其它区域才 dismiss + 恢复（见 _onDismissBarrierTap）。
+                                onTapDismiss: _onDismissBarrierTap,
+                                // TODO-1052：水平拖过阈关一层（_popNestedPopupAt，逐层关）。
+                                onSwipeDismiss: _dismissTopNestedPopup,
+                                swipeEnabled: ReaderFushiSource
+                                    .instance
+                                    .enableSwipeToClose,
+                                // BUG-2770：触摸半边未设置时所有平台默认开。
+                                touchSwipeEnabled: ReaderFushiSource
+                                    .instance
+                                    .enableTouchSwipeToClose,
+                                sensitivity: ReaderFushiSource
+                                    .instance
+                                    .dismissSwipeSensitivity,
+                                shortcutSurface: dictionaryPopupInputSurface,
+                                onPointerHover: _onDismissBarrierHover,
+                                // BUG-1995：指针在**浮窗之外**按侧键时唯一还能接到事件的
+                                // 地方（barrier 命中行为 opaque，页面根 Listener 收不到）。
+                                onNonPrimaryButtonDown:
+                                    onDismissBarrierNonPrimaryButton,
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -10220,6 +10336,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 默认「关闭并续播」。
   @override
   void dropLookupPauseMark() => _playbackHolds.surrender();
+
+  /// 用户明确要「暂停」（暂停键 / 控制通道的 pause，不是播放暂停切换）：查词等正按着
+  /// 播放时播放器已经停着，这一下只表达「别再替我播起来」。
+  void _pauseByUser() {
+    _playbackHolds.surrender();
+    unawaited(_controller?.pause() ?? Future<void>.value());
+  }
 
   /// mixin 的纯字段制卡 / 覆盖（不带视频媒体）。网页档没有锚点 cue 时的退路：extension
   /// 里调不到 `super`，经这两个转发器。
@@ -10537,8 +10660,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       ),
       play: () =>
           _runWhenImmersiveAllowsShortcuts(() => unawaited(controller.play())),
-      pause: () =>
-          _runWhenImmersiveAllowsShortcuts(() => unawaited(controller.pause())),
+      pause: () => _runWhenImmersiveAllowsShortcuts(_pauseByUser),
       // Ctrl+←/→ = 上/下一句字幕（TODO-090）：有 cue 时恒跳到相邻上 / 下一句开头（不论
       // 离得多远，反馈 yNNhNgXm_M），无 cue 时当回退 / 前进 seekSeconds 秒。
       // 键盘 / 手柄跳句只**续命**控制条、不唤起（BUG-2030）：控制条本就在显示时连按跳句
@@ -14998,6 +15120,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   void _forgetVideoPointerButton(PointerCancelEvent event) {
     _nonPrimaryVideoPointers.remove(event.pointer);
     _chromeVideoPointers.remove(event.pointer);
+    _subtitleLookupPointers.remove(event.pointer);
+    _subtitleTapPointers.remove(event.pointer);
   }
 
   void _handleVideoPointerUp(PointerUpEvent event) {
@@ -15009,6 +15133,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       event.pointer,
     );
     final bool chromePointer = _chromeVideoPointers.remove(event.pointer);
+    final bool lookupPointer = _subtitleLookupPointers.remove(event.pointer);
+    final bool subtitleTapPointer = _subtitleTapPointers.remove(event.pointer);
     // 点视频区任意位置 = 用户把交互意图交还播放器：顺手收回键盘焦点（TODO-040 ①
     // 「点了外面/焦点丢失后」的恢复路径——与原生播放器一致，点一下画面即恢复键盘）。
     // 查词浮层打开时点击被根 Overlay barrier 拦截、到不了这里，guard 仅兜底；点
@@ -15058,9 +15184,21 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       return;
     }
 
+    // 归字幕查词的触摸（[_subtitleLookupPointers]）不参与双击画面判定，也清掉追踪：
+    // 字外一击接字上一击同样不算双击画面。
+    if (lookupPointer) {
+      _lastVideoPointerUpAt = null;
+      _lastVideoPointerUpPosition = null;
+      return;
+    }
+
     // 沉浸锁定 + 字幕遮蔽：点画面任意处显示 / 遮回当前句（不等双击窗口，立即生效；
     // full 档的双击 seek 照常往下走，首击顺带显形无害）。
-    _maybeToggleImmersiveSubtitleReveal(event.position);
+    // 按在字上而单击不查词的触摸除外：等手势定下是单击再处理
+    // （[_forwardSubtitleTapToControls]）。
+    if (!subtitleTapPointer) {
+      _maybeToggleImmersiveSubtitleReveal(event.position);
+    }
 
     // 移动端点画面（非控制条按钮）的控制条显隐 toggle 不再在 Fushi 侧另做镜像
     // （TODO-364）：本外层 [Listener] 是 translucent，同一次点击会继续命中下方 media_kit
@@ -15124,15 +15262,19 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// [videoImmersiveTapRevealsSubtitle]）。点在**已显形的字幕字符**上不算——那一下是
   /// 查词（字幕 overlay 的字符命中），再顺手把这句遮回去就成了「点字查词字幕消失」。
   void _maybeToggleImmersiveSubtitleReveal(Offset globalPosition) {
+    if (_subtitleHitTester.hitTest(globalPosition, exactOnly: true) != null) {
+      return;
+    }
+    _toggleImmersiveSubtitleReveal();
+  }
+
+  void _toggleImmersiveSubtitleReveal() {
     if (!videoImmersiveTapRevealsSubtitle(
       immersiveLocked: _immersiveLocked.value,
       tapRevealEnabled: appModel.prefsRepo.videoImmersiveTapReveal,
       obscureMode: appModel.prefsRepo.videoSubtitleObscureMode,
       revealOnInteraction: appModel.prefsRepo.videoSubtitleObscureReveal,
     )) {
-      return;
-    }
-    if (_subtitleHitTester.hitTest(globalPosition, exactOnly: true) != null) {
       return;
     }
     _subtitleRevealHandle.toggleMainReveal();

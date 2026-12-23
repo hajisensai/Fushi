@@ -4,7 +4,7 @@ import 'dart:io';
 
 import 'package:clipboard/clipboard.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show MethodChannel, PlatformException;
@@ -37,6 +37,8 @@ import 'package:fushi/src/startup/user_exit_gate.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/data_root_migrator.dart';
+import 'package:fushi/src/storage/data_root_provenance.dart';
+import 'package:fushi_engine/storage/long_path_tree.dart' show listTreeSync;
 import 'package:fushi/src/storage/macos_data_root_access.dart';
 import 'package:fushi/src/sync/backup_merge/backup_merge_engine.dart'
     show BackupMergePreview;

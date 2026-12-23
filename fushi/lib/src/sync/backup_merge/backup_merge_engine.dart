@@ -1936,7 +1936,7 @@ class BackupMergeEngine extends BackupMergePreviewer {
   /// dedupe. Dedupe by content fingerprint {source, date_key, expression,
   /// reading, created_at} via NOT EXISTS (select-then-insert at SQL scope).
   ///
-  /// v190 起释义在另外三张表里、按历史行 id 挂着，所以先给要搬的行定好新 id（接着本机用过
+  /// v191 起释义在另外三张表里、按历史行 id 挂着，所以先给要搬的行定好新 id（接着本机用过
   /// 的最大 id 往后发，与 AUTOINCREMENT 同一结果），历史行、释义、样式引用照这张对照表搬。
   /// 样式按内容哈希对齐：本机已有同一份的不再插。
   Future<void> _mergeMinedSentences() async {

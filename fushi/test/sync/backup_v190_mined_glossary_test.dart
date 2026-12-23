@@ -11,26 +11,34 @@ import 'package:sqlite3/sqlite3.dart' as sqlite;
 
 import 'temp_dir_cleanup.dart';
 
-/// 释义还在 `mined_sentences.glossary` 里的旧版（v189）备份：覆盖恢复与合并导入都要先把
-/// 释义拆进新表，拼回来逐字节相同。
+/// 释义还在 `mined_sentences.glossary` 里的旧版（v189 / v190）备份：覆盖恢复与合并导入都要
+/// 先把释义拆进新表，拼回来逐字节相同；v190 备份里手改过的字幕起点跟着回来。
 void main() {
+  for (final int version in <int>[189, 190]) {
+    group('v$version 备份', () => _tests(version));
+  }
+}
+
+void _tests(int version) {
   late Directory tmp;
   late String dbDirectory;
   late String zipPath;
   final String css = '.旧𝄞>b{color:red}' * 40;
   final String glossary = '<style>$css</style>雪𠮟<style>$css</style>';
 
-  Uint8List v189DbBytes() {
-    final String path = p.join(tmp.path, 'v189.db');
+  Uint8List oldDbBytes() {
+    final String path = p.join(tmp.path, 'old.db');
     final Map<String, Object?> snapshot =
         jsonDecode(
               File(
-                '../packages/fushi_core/drift_schemas/drift_schema_v189.json',
+                '../packages/fushi_core/drift_schemas/drift_schema_v$version.json',
               ).readAsStringSync(),
             )
             as Map<String, Object?>;
     final sqlite.Database raw = sqlite.sqlite3.open(path);
     try {
+      // 整份建表语句一个事务：逐条自动提交要落盘几百次。
+      raw.execute('BEGIN');
       for (final Object? entry in snapshot['fixed_sql']! as List<Object?>) {
         for (final Object? sql
             in (entry! as Map<String, Object?>)['sql']! as List<Object?>) {
@@ -44,7 +52,15 @@ void main() {
           "date_key, created_at) VALUES ('旧', ?, 'book', '2026-12-01', 1)",
           <Object?>[glossary],
         )
-        ..execute('PRAGMA user_version = 189');
+        ..execute('PRAGMA user_version = $version');
+      if (version >= 190) {
+        raw.execute(
+          'INSERT INTO video_subtitle_text_overrides (video_key, source_key, '
+          'start_ms, original_text, edited_text, edited_start_ms, updated_at) '
+          "VALUES ('v', 'file:a.srt', 5000, '原文', '改后', 4800, 1)",
+        );
+      }
+      raw.execute('COMMIT');
     } finally {
       raw.close();
     }
@@ -52,7 +68,7 @@ void main() {
   }
 
   setUp(() async {
-    tmp = await Directory.systemTemp.createTemp('fushi_backup_v189_');
+    tmp = await Directory.systemTemp.createTemp('fushi_backup_v${version}_');
     dbDirectory = p.join(tmp.path, 'support');
     Directory(dbDirectory).createSync();
     final FushiDatabase live = FushiDatabase(dbDirectory);
@@ -64,19 +80,19 @@ void main() {
     );
     await live.close();
 
-    final Uint8List db = v189DbBytes();
+    final Uint8List db = oldDbBytes();
     final List<int> meta = utf8.encode(
       jsonEncode(
         BackupMeta(
           appVersion: '2.0.0',
-          schemaVersion: 189,
+          schemaVersion: version,
           createdAt: DateTime(2026, 12, 1),
           bookCount: 0,
           statsCount: 1,
         ).toJson(),
       ),
     );
-    zipPath = p.join(tmp.path, 'v189.zip');
+    zipPath = p.join(tmp.path, 'old.zip');
     File(zipPath).writeAsBytesSync(
       ZipEncoder().encode(
         Archive()
@@ -94,6 +110,15 @@ void main() {
       final List<MinedSentenceRow> rows = await db.getAllMinedSentences();
       final Map<int, String> glossaries = await db.minedGlossariesOf(
         rows.map((MinedSentenceRow r) => r.id),
+      );
+      final List<VideoSubtitleTextOverrideRow> edits = await db
+          .getVideoSubtitleTextOverrides(
+            videoKey: 'v',
+            sourceKey: 'file:a.srt',
+          );
+      expect(
+        edits.map((VideoSubtitleTextOverrideRow r) => r.editedStartMs),
+        version >= 190 ? <int>[4800] : isEmpty,
       );
       return (
         <String, String?>{

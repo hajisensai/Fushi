@@ -325,7 +325,7 @@ const Map<String, BackupTableRule> backupTableRules = <String, BackupTableRule>{
   'mined_sentences': BackupTableRule.follows(<BackupCategory>{
     BackupCategory.statistics,
   }),
-  // v190：制卡释义（拆自 mined_sentences.glossary）与去重后的样式。历史行裁掉时级联删掉，
+  // v191：制卡释义（拆自 mined_sentences.glossary）与去重后的样式。历史行裁掉时级联删掉，
   // 引用删光的样式由触发器回收；不单独计数，「统计」的行数口径不变。
   'mined_glossaries': BackupTableRule.rowLevel('随 mined_sentences FK cascade'),
   'mined_glossary_style_refs': BackupTableRule.rowLevel(

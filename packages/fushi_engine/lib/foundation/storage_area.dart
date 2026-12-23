@@ -317,10 +317,13 @@ class StorageAreaRegistry {
       if (a.category == category) a,
   ];
 
-  /// 顶层名的名字空间：桌面 app 上临时根与专属临时根是同一个目录，两个根下的顶层项
-  /// 不能重名。
-  static StorageRootId _nameSpaceOf(StorageRootId root) =>
-      root == StorageRootId.scratch ? StorageRootId.temp : root;
+  /// 顶层名的名字空间：桌面 app 上临时根与专属临时根是同一个目录，默认数据根下 support
+  /// 根与平台 support 根也是同一个目录，这样的两个根下的顶层项不能重名。
+  static StorageRootId _nameSpaceOf(StorageRootId root) => switch (root) {
+    StorageRootId.scratch => StorageRootId.temp,
+    StorageRootId.platformSupport => StorageRootId.support,
+    _ => root,
+  };
 
   static void _validate(List<StorageArea> areas) {
     final Set<String> ids = <String>{};

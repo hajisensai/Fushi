@@ -287,13 +287,20 @@ class InAppWebView {
 
   // Input handling
   void SetTextureOffset(double x, double y);
-  void SetCursorPos(double x, double y);
-  void SetPointerButton(int kind, int button, int clickCount = 1);
-  void SetScrollDelta(double dx, double dy);
+  // Fushi (BUG-6385): every pointer event, mouse or touch, carries the keyboard modifier state
+  // it happened under (WPE bits: Control=1, Shift=2, Alt=4, Meta=8), as GDK /
+  // X11 pointer events carry `state`. WebKit fills MouseEvent.shiftKey & co.
+  // from the event's own modifiers; with the state taken only from key events,
+  // a WebView without keyboard focus (Fushi keeps the keyboard in Flutter)
+  // saw shiftKey=false on every hover, which killed Shift-hover lookup.
+  void SetCursorPos(double x, double y, uint32_t keyboardModifiers);
+  void SetPointerButton(int kind, int button, int clickCount, uint32_t keyboardModifiers);
+  void SetScrollDelta(double dx, double dy, uint32_t keyboardModifiers);
   void SendKeyEvent(int type, int64_t keyCode, int scanCode, int modifiers,
                     const std::string& characters);
   void SendTouchEvent(int type, int id, double x, double y,
-                      const std::vector<std::tuple<int, double, double, int>>& touchPoints);
+                      const std::vector<std::tuple<int, double, double, int>>& touchPoints,
+                      uint32_t keyboardModifiers);
 
   // Texture pixel buffer access (called by texture classes)
   size_t GetPixelBufferSize(uint32_t* out_width, uint32_t* out_height) const;
@@ -620,7 +627,10 @@ class InAppWebView {
   double cursor_x_ = 0;
   double cursor_y_ = 0;
   uint32_t button_state_ = 0;
-  uint32_t current_modifiers_ = 0;  // Current keyboard modifiers (shift, ctrl, alt, meta)
+  // Latest keyboard modifiers (shift, ctrl, alt, meta), from the last key or
+  // pointer event; only the keyboard bits ([kKeyboardModifierMask]).
+  uint32_t current_modifiers_ = 0;
+  static constexpr uint32_t kKeyboardModifierMask = 0xF;
 
   // Scroll multiplier
   double scroll_multiplier_ = 1.0;

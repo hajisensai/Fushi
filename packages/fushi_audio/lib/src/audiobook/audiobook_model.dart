@@ -167,6 +167,12 @@ class AudioCue {
   /// 字幕源里的终点：被手改过时取 [uneditedCue] 的终点，否则就是 [endMs]。
   int get sourceEndMs => uneditedCue?.endMs ?? endMs;
 
+  /// 字幕源里的起点：被手改过时取 [uneditedCue] 的起点，否则就是 [startMs]。
+  int get sourceStartMs => uneditedCue?.startMs ?? startMs;
+
+  /// 这句的起点被用户改过。
+  bool get isStartEdited => startMs != sourceStartMs;
+
   /// 这句的文本被用户改过。
   bool get isTextEdited => text != sourceText;
 
@@ -212,9 +218,9 @@ class AudioCue {
         chapterHref: c.chapterHref,
         sentenceIndex: c.sentenceIndex,
         textFragmentId: c.textFragmentId,
-        // 落库的永远是字幕源的原文与终点：手改是另一层覆盖，不写进 cue 表。
+        // 落库的永远是字幕源的原文与起止：手改是另一层覆盖，不写进 cue 表。
         cueText: c.sourceText,
-        startMs: c.startMs,
+        startMs: c.sourceStartMs,
         endMs: c.sourceEndMs,
         audioFileIndex: c.audioFileIndex,
         tokenTimingJson: Value(_tokenTimingJsonFor(c)),

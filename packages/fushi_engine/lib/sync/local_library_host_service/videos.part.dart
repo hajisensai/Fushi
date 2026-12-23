@@ -454,11 +454,14 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
   }
 
   /// 远端原盘（[VideoDiscShareHost]）：视频行的成员路径是原盘标题时反推盘根。只认
-  /// `videoPath`（当前集）——一张盘的每条标题各是一行，不经播放列表下标。
+  /// `videoPath`（当前集）——一张盘的每条标题各是一行，不经播放列表下标。已归档的盘只剩
+  /// 结构文件，没有可播的东西，不给。
   @override
   Future<String?> resolveVideoDiscRoot(String id) async {
     final VideoBookRow? row = await _db.getVideoBookByBookUid(id);
-    if (row == null || rootRegistry.localPathOrEmpty(row.videoPath).isEmpty) {
+    if (row == null ||
+        row.archivedAt != null ||
+        rootRegistry.localPathOrEmpty(row.videoPath).isEmpty) {
       return null;
     }
     final String? root = discRootForMemberPath(

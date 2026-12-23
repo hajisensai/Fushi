@@ -409,6 +409,30 @@ pub(super) fn purge(t: &Truth<'_>, col: i64, req: &Value, now: i64) -> Result<Va
     })
 }
 
+/// 清掉事件 ID 在 [ids] 里的查词（`cmd/collection_rebuild_carry.rs`：同一条查词在另一个集合里的那一份）。
+pub(super) fn purge_ids(t: &Truth<'_>, col: i64, ids: &[Ref], now: i64) -> Result<(), String> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    write(t, col, |s| {
+        let mut keys = BTreeSet::new();
+        let mut stmt = t
+            .conn()
+            .prepare_cached("SELECT k FROM lookup_ix WHERE col = ?1 AND id = ?2")
+            .map_err(sql)?;
+        for id in ids {
+            let rows = stmt
+                .query_map(params![col, id], |r| r.get(0))
+                .map_err(sql)?;
+            for k in rows {
+                keys.insert(k.map_err(sql)?);
+            }
+        }
+        Ok(json!({"clearedLookups": clear(s, keys, now)?}))
+    })?;
+    Ok(())
+}
+
 /// 清卡与清笔记同一写事务，在卡片缓存被删前读出关联。把当时命中的操作号带到其它副本，
 /// 对端无需依赖自己的卡片缓存或别名表。即使同词也不连带删除未关联的查词。
 pub(super) fn purge_linked(

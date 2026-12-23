@@ -134,13 +134,12 @@ void main() {
       );
     });
 
-    test('resolver 收到被拦 URL、UA 和运行时自己的 jar；用户关页算取消', () async {
+    test('resolver 收到被拦 URL 和运行时自己的 jar；用户关页算取消', () async {
       final List<Object?> seen = <Object?>[];
-      MihonCloudflareGate.resolver =
-          (Uri url, String userAgent, MangaCookieJar target) async {
-            seen.addAll(<Object?>[url, userAgent, target]);
-            return false;
-          };
+      MihonCloudflareGate.resolver = (Uri url, MangaCookieJar target) async {
+        seen.addAll(<Object?>[url, target]);
+        return false;
+      };
       await expectLater(
         runtime.solveCloudflare(
           Uri.parse('https://hachiraw.invalid/manga/'),
@@ -156,15 +155,14 @@ void main() {
       );
       expect(seen, <Object?>[
         Uri.parse('https://hachiraw.invalid/manga/'),
-        'Mozilla/5.0 fixture',
         // 必须是同一个实例：解题页写进别的 jar，下一次注入 sidecar 的仍是旧 cookie。
         same(jar),
       ]);
     });
 
     test('resolver 解成功则正常返回', () async {
-      MihonCloudflareGate.resolver =
-          (Uri url, String userAgent, MangaCookieJar target) async => true;
+      MihonCloudflareGate.resolver = (Uri url, MangaCookieJar target) async =>
+          true;
       await runtime.solveCloudflare(Uri.parse('https://hachiraw.invalid/'));
     });
   });
@@ -174,7 +172,7 @@ void main() {
 
     final Uri challengeUrl = Uri.parse('https://hachiraw.invalid/manga/');
 
-    Widget stubPage(Uri url, String userAgent, MangaCookieJar jar) =>
+    Widget stubPage(Uri url, MangaCookieJar jar) =>
         const Scaffold(body: Center(child: Text('stub-challenge')));
 
     testWidgets('navigator 未就绪的同步早退不会把这个 host 永久毒死', (
@@ -188,20 +186,20 @@ void main() {
       int pushes = 0;
       installMihonCloudflareResolver(
         navigatorKey,
-        pageBuilder: (Uri url, String userAgent, MangaCookieJar target) {
+        pageBuilder: (Uri url, MangaCookieJar target) {
           pushes++;
-          return stubPage(url, userAgent, target);
+          return stubPage(url, target);
         },
       );
       final MihonCloudflareResolver resolve = MihonCloudflareGate.resolver!;
 
-      expect(await resolve(challengeUrl, 'ua', jar), isFalse);
+      expect(await resolve(challengeUrl, jar), isFalse);
       expect(pushes, 0);
 
       await tester.pumpWidget(
         MaterialApp(navigatorKey: navigatorKey, home: const SizedBox.shrink()),
       );
-      final Future<bool> solving = resolve(challengeUrl, 'ua', jar);
+      final Future<bool> solving = resolve(challengeUrl, jar);
       await tester.pumpAndSettle();
       expect(pushes, 1);
       expect(find.text('stub-challenge'), findsOneWidget);
@@ -220,9 +218,9 @@ void main() {
       int pushes = 0;
       installMihonCloudflareResolver(
         navigatorKey,
-        pageBuilder: (Uri url, String userAgent, MangaCookieJar target) {
+        pageBuilder: (Uri url, MangaCookieJar target) {
           pushes++;
-          return stubPage(url, userAgent, target);
+          return stubPage(url, target);
         },
       );
       final MihonCloudflareResolver resolve = MihonCloudflareGate.resolver!;
@@ -230,8 +228,8 @@ void main() {
         MaterialApp(navigatorKey: navigatorKey, home: const SizedBox.shrink()),
       );
 
-      final Future<bool> first = resolve(challengeUrl, 'ua', jar);
-      final Future<bool> second = resolve(challengeUrl, 'ua', jar);
+      final Future<bool> first = resolve(challengeUrl, jar);
+      final Future<bool> second = resolve(challengeUrl, jar);
       await tester.pumpAndSettle();
       expect(pushes, 1);
 
@@ -240,7 +238,7 @@ void main() {
       expect(await first, isTrue);
       expect(await second, isTrue);
 
-      final Future<bool> third = resolve(challengeUrl, 'ua', jar);
+      final Future<bool> third = resolve(challengeUrl, jar);
       await tester.pumpAndSettle();
       expect(pushes, 2);
       navigatorKey.currentState!.pop(false);

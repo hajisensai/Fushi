@@ -49,7 +49,6 @@ class LnReaderCloudflareAction extends StatelessWidget {
               pageBuilder?.call(challenge) ??
               CloudflareChallengePage(
                 challengeUrl: challenge.url,
-                userAgent: challenge.userAgent,
                 jar: state.jar,
               ),
         ),

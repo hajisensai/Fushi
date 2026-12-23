@@ -82,7 +82,7 @@ String joinMinedGlossary(
 }
 
 /// 写制卡历史 [glossaries]（id → 释义）的释义。每条历史只写一次（历史行插入的同一事务里、
-/// 或 v190 搬存量时）；空释义不占行。[styleIds] 是同一事务里多次调用共用的「正文 → 样式 id」。
+/// 或 v191 搬存量时）；空释义不占行。[styleIds] 是同一事务里多次调用共用的「正文 → 样式 id」。
 Future<void> insertMinedGlossaries(
   FushiDatabase db,
   Map<int, String> glossaries, {

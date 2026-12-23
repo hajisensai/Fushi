@@ -277,6 +277,17 @@ kFushiCardTemplateHistory = <FushiCardTemplateVersion>[
       '025560cecaa6c27e350a0b3384ae146b4b2e6326968cf40c5cd144657e014c55',
     ),
   ),
+  FushiCardTemplateVersion(
+    commit: 'worktree',
+    cssSha256:
+        'ed5baf4fc1f632419b814f0fe5aad13bf0fa6c505832507a399b66fb440ecd35',
+    front: FushiCardSideSpec.markers(
+      '59dcba9477ad33fd3e682cd3e66d3c24164799e24112cef9aa9d0f1e149ec2f2',
+    ),
+    back: FushiCardSideSpec.markers(
+      '025560cecaa6c27e350a0b3384ae146b4b2e6326968cf40c5cd144657e014c55',
+    ),
+  ),
 ];
 
 /// 各版内置模板（带区块标记的）里内置区块的原文（旧的在前，只追加）：认冻住的旧区块用，

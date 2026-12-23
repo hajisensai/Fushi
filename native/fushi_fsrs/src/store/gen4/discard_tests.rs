@@ -61,6 +61,10 @@ fn discard_statements_use_an_index() {
     );
     for (name, addr) in &all {
         assert_indexed(&c, &delete_sql(name, *addr));
+        assert_indexed(
+            &c,
+            &delete_some_sql(name, *addr, &key_columns(&t, name).unwrap()),
+        );
     }
     for q in [CACHE_GEN_BUMP_SQL, META_DELETE_SQL] {
         assert_indexed(&c, q);

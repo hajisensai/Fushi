@@ -9,7 +9,7 @@ import 'package:test/test.dart';
 import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
 
 /// v173：本地 MV 自动匹配的两张缓存 `music_video_prints` / `music_video_match_checks`。
-/// 纯建表、幂等（配对表 v190 起按编号指着 `music_video_match_files`）；声纹按文件版本（大小 + 修改时刻）失效。
+/// 纯建表、幂等（配对表 v191 起按编号指着 `music_video_match_files`）；声纹按文件版本（大小 + 修改时刻）失效。
 void main() {
   late Directory tmp;
 

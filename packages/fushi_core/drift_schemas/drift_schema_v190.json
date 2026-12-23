@@ -5909,6 +5909,16 @@
             "dsl_features": []
           },
           {
+            "name": "glossary",
+            "getter_name": "glossary",
+            "moor_type": "string",
+            "nullable": false,
+            "customConstraints": null,
+            "default_dart": "const CustomExpression('\\'\\'')",
+            "default_client_dart": null,
+            "dsl_features": []
+          },
+          {
             "name": "sentence",
             "getter_name": "sentence",
             "moor_type": "string",
@@ -16168,6 +16178,16 @@
             "dsl_features": []
           },
           {
+            "name": "edited_start_ms",
+            "getter_name": "editedStartMs",
+            "moor_type": "int",
+            "nullable": true,
+            "customConstraints": null,
+            "default_dart": null,
+            "default_client_dart": null,
+            "dsl_features": []
+          },
+          {
             "name": "updated_at",
             "getter_name": "updatedAt",
             "moor_type": "int",
@@ -18066,6 +18086,25 @@
     {
       "id": 153,
       "references": [
+        35
+      ],
+      "type": "index",
+      "data": {
+        "on": 35,
+        "name": "idx_audio_cues_book_key",
+        "sql": null,
+        "unique": false,
+        "columns": [
+          {
+            "column": "book_key",
+            "order_by": null
+          }
+        ]
+      }
+    },
+    {
+      "id": 154,
+      "references": [
         36
       ],
       "type": "index",
@@ -18083,7 +18122,7 @@
       }
     },
     {
-      "id": 154,
+      "id": 155,
       "references": [
         36
       ],
@@ -18102,7 +18141,7 @@
       }
     },
     {
-      "id": 155,
+      "id": 156,
       "references": [
         38
       ],
@@ -18116,7 +18155,7 @@
       }
     },
     {
-      "id": 156,
+      "id": 157,
       "references": [
         54
       ],
@@ -18135,7 +18174,7 @@
       }
     },
     {
-      "id": 157,
+      "id": 158,
       "references": [
         75
       ],
@@ -18149,7 +18188,7 @@
       }
     },
     {
-      "id": 158,
+      "id": 159,
       "references": [
         45
       ],
@@ -18168,7 +18207,7 @@
       }
     },
     {
-      "id": 159,
+      "id": 160,
       "references": [
         45
       ],
@@ -18182,7 +18221,7 @@
       }
     },
     {
-      "id": 160,
+      "id": 161,
       "references": [
         47
       ],
@@ -18201,7 +18240,7 @@
       }
     },
     {
-      "id": 161,
+      "id": 162,
       "references": [
         48
       ],
@@ -18215,7 +18254,7 @@
       }
     },
     {
-      "id": 162,
+      "id": 163,
       "references": [
         49
       ],
@@ -18234,7 +18273,7 @@
       }
     },
     {
-      "id": 163,
+      "id": 164,
       "references": [
         50
       ],
@@ -18253,7 +18292,7 @@
       }
     },
     {
-      "id": 164,
+      "id": 165,
       "references": [
         51
       ],
@@ -18272,7 +18311,7 @@
       }
     },
     {
-      "id": 165,
+      "id": 166,
       "references": [
         52
       ],
@@ -18291,7 +18330,7 @@
       }
     },
     {
-      "id": 166,
+      "id": 167,
       "references": [
         1
       ],
@@ -18310,7 +18349,7 @@
       }
     },
     {
-      "id": 167,
+      "id": 168,
       "references": [
         56
       ],
@@ -18329,7 +18368,7 @@
       }
     },
     {
-      "id": 168,
+      "id": 169,
       "references": [
         68
       ],
@@ -18346,29 +18385,6 @@
           },
           {
             "column": "title",
-            "order_by": null
-          }
-        ]
-      }
-    },
-    {
-      "id": 169,
-      "references": [
-        63
-      ],
-      "type": "index",
-      "data": {
-        "on": 63,
-        "name": "idx_media_collection_items_entry",
-        "sql": null,
-        "unique": false,
-        "columns": [
-          {
-            "column": "entry_key",
-            "order_by": null
-          },
-          {
-            "column": "media_type",
             "order_by": null
           }
         ]
@@ -19022,200 +19038,6 @@
     },
     {
       "id": 201,
-      "references": [
-        59
-      ],
-      "type": "table",
-      "data": {
-        "name": "mined_glossaries",
-        "was_declared_in_moor": false,
-        "columns": [
-          {
-            "name": "mined_sentence_id",
-            "getter_name": "minedSentenceId",
-            "moor_type": "int",
-            "nullable": false,
-            "customConstraints": null,
-            "defaultConstraints": "REFERENCES mined_sentences (id) ON DELETE CASCADE",
-            "dialectAwareDefaultConstraints": {
-              "sqlite": "REFERENCES mined_sentences (id) ON DELETE CASCADE"
-            },
-            "default_dart": null,
-            "default_client_dart": null,
-            "dsl_features": [
-              {
-                "foreign_key": {
-                  "to": {
-                    "table": "mined_sentences",
-                    "column": "id"
-                  },
-                  "initially_deferred": false,
-                  "on_update": null,
-                  "on_delete": "cascade"
-                }
-              }
-            ]
-          },
-          {
-            "name": "markup",
-            "getter_name": "markup",
-            "moor_type": "string",
-            "nullable": false,
-            "customConstraints": null,
-            "default_dart": null,
-            "default_client_dart": null,
-            "dsl_features": []
-          }
-        ],
-        "is_virtual": false,
-        "without_rowid": false,
-        "constraints": [],
-        "explicit_pk": [
-          "mined_sentence_id"
-        ]
-      }
-    },
-    {
-      "id": 202,
-      "references": [],
-      "type": "table",
-      "data": {
-        "name": "mined_glossary_styles",
-        "was_declared_in_moor": false,
-        "columns": [
-          {
-            "name": "id",
-            "getter_name": "id",
-            "moor_type": "int",
-            "nullable": false,
-            "customConstraints": null,
-            "defaultConstraints": "PRIMARY KEY AUTOINCREMENT",
-            "dialectAwareDefaultConstraints": {
-              "sqlite": "PRIMARY KEY AUTOINCREMENT"
-            },
-            "default_dart": null,
-            "default_client_dart": null,
-            "dsl_features": [
-              "auto-increment"
-            ]
-          },
-          {
-            "name": "content_hash",
-            "getter_name": "contentHash",
-            "moor_type": "string",
-            "nullable": false,
-            "customConstraints": null,
-            "defaultConstraints": "UNIQUE",
-            "dialectAwareDefaultConstraints": {
-              "sqlite": "UNIQUE"
-            },
-            "default_dart": null,
-            "default_client_dart": null,
-            "dsl_features": [
-              "unique"
-            ]
-          },
-          {
-            "name": "css",
-            "getter_name": "css",
-            "moor_type": "string",
-            "nullable": false,
-            "customConstraints": null,
-            "default_dart": null,
-            "default_client_dart": null,
-            "dsl_features": []
-          }
-        ],
-        "is_virtual": false,
-        "without_rowid": false,
-        "constraints": []
-      }
-    },
-    {
-      "id": 203,
-      "references": [
-        201,
-        202
-      ],
-      "type": "table",
-      "data": {
-        "name": "mined_glossary_style_refs",
-        "was_declared_in_moor": false,
-        "columns": [
-          {
-            "name": "mined_sentence_id",
-            "getter_name": "minedSentenceId",
-            "moor_type": "int",
-            "nullable": false,
-            "customConstraints": null,
-            "defaultConstraints": "REFERENCES mined_glossaries (mined_sentence_id) ON DELETE CASCADE",
-            "dialectAwareDefaultConstraints": {
-              "sqlite": "REFERENCES mined_glossaries (mined_sentence_id) ON DELETE CASCADE"
-            },
-            "default_dart": null,
-            "default_client_dart": null,
-            "dsl_features": [
-              {
-                "foreign_key": {
-                  "to": {
-                    "table": "mined_glossaries",
-                    "column": "mined_sentence_id"
-                  },
-                  "initially_deferred": false,
-                  "on_update": null,
-                  "on_delete": "cascade"
-                }
-              }
-            ]
-          },
-          {
-            "name": "position",
-            "getter_name": "position",
-            "moor_type": "int",
-            "nullable": false,
-            "customConstraints": null,
-            "default_dart": null,
-            "default_client_dart": null,
-            "dsl_features": []
-          },
-          {
-            "name": "style_id",
-            "getter_name": "styleId",
-            "moor_type": "int",
-            "nullable": false,
-            "customConstraints": null,
-            "defaultConstraints": "REFERENCES mined_glossary_styles (id)",
-            "dialectAwareDefaultConstraints": {
-              "sqlite": "REFERENCES mined_glossary_styles (id)"
-            },
-            "default_dart": null,
-            "default_client_dart": null,
-            "dsl_features": [
-              {
-                "foreign_key": {
-                  "to": {
-                    "table": "mined_glossary_styles",
-                    "column": "id"
-                  },
-                  "initially_deferred": false,
-                  "on_update": null,
-                  "on_delete": null
-                }
-              }
-            ]
-          }
-        ],
-        "is_virtual": false,
-        "without_rowid": true,
-        "constraints": [],
-        "explicit_pk": [
-          "mined_sentence_id",
-          "position"
-        ]
-      }
-    },
-    {
-      "id": 204,
       "references": [],
       "type": "table",
       "data": {
@@ -19604,7 +19426,7 @@
       }
     },
     {
-      "id": 205,
+      "id": 202,
       "references": [],
       "type": "table",
       "data": {
@@ -19651,7 +19473,7 @@
       }
     },
     {
-      "id": 206,
+      "id": 203,
       "references": [],
       "type": "table",
       "data": {
@@ -19812,7 +19634,7 @@
       }
     },
     {
-      "id": 207,
+      "id": 204,
       "references": [],
       "type": "table",
       "data": {
@@ -19889,7 +19711,7 @@
       }
     },
     {
-      "id": 208,
+      "id": 205,
       "references": [],
       "type": "table",
       "data": {
@@ -19958,7 +19780,7 @@
       }
     },
     {
-      "id": 209,
+      "id": 206,
       "references": [],
       "type": "table",
       "data": {
@@ -20080,7 +19902,7 @@
       }
     },
     {
-      "id": 210,
+      "id": 207,
       "references": [],
       "type": "table",
       "data": {
@@ -20191,7 +20013,7 @@
       }
     },
     {
-      "id": 211,
+      "id": 208,
       "references": [],
       "type": "table",
       "data": {
@@ -20286,7 +20108,7 @@
       }
     },
     {
-      "id": 212,
+      "id": 209,
       "references": [],
       "type": "table",
       "data": {
@@ -20363,9 +20185,9 @@
       }
     },
     {
-      "id": 213,
+      "id": 210,
       "references": [
-        212
+        209
       ],
       "type": "table",
       "data": {
@@ -20451,7 +20273,7 @@
       }
     },
     {
-      "id": 214,
+      "id": 211,
       "references": [],
       "type": "table",
       "data": {
@@ -20531,7 +20353,7 @@
       }
     },
     {
-      "id": 215,
+      "id": 212,
       "references": [],
       "type": "table",
       "data": {
@@ -20698,7 +20520,7 @@
       }
     },
     {
-      "id": 216,
+      "id": 213,
       "references": [],
       "type": "table",
       "data": {
@@ -20813,7 +20635,7 @@
       }
     },
     {
-      "id": 217,
+      "id": 214,
       "references": [],
       "type": "table",
       "data": {
@@ -20944,7 +20766,7 @@
       }
     },
     {
-      "id": 218,
+      "id": 215,
       "references": [],
       "type": "table",
       "data": {
@@ -21065,7 +20887,7 @@
       }
     },
     {
-      "id": 219,
+      "id": 216,
       "references": [],
       "type": "table",
       "data": {
@@ -21281,7 +21103,7 @@
       }
     },
     {
-      "id": 220,
+      "id": 217,
       "references": [],
       "type": "table",
       "data": {
@@ -21338,7 +21160,7 @@
       }
     },
     {
-      "id": 221,
+      "id": 218,
       "references": [],
       "type": "table",
       "data": {
@@ -21460,7 +21282,7 @@
       }
     },
     {
-      "id": 222,
+      "id": 219,
       "references": [],
       "type": "table",
       "data": {
@@ -21527,7 +21349,7 @@
       }
     },
     {
-      "id": 223,
+      "id": 220,
       "references": [],
       "type": "table",
       "data": {
@@ -21598,44 +21420,32 @@
       }
     },
     {
-      "id": 224,
+      "id": 221,
       "references": [],
       "type": "table",
       "data": {
-        "name": "music_video_match_files",
+        "name": "music_video_match_checks",
         "was_declared_in_moor": false,
         "columns": [
           {
-            "name": "id",
-            "getter_name": "id",
-            "moor_type": "int",
-            "nullable": false,
-            "customConstraints": null,
-            "defaultConstraints": "PRIMARY KEY AUTOINCREMENT",
-            "dialectAwareDefaultConstraints": {
-              "sqlite": "PRIMARY KEY AUTOINCREMENT"
-            },
-            "default_dart": null,
-            "default_client_dart": null,
-            "dsl_features": [
-              "auto-increment"
-            ]
-          },
-          {
-            "name": "path",
-            "getter_name": "path",
+            "name": "track_uid",
+            "getter_name": "trackUid",
             "moor_type": "string",
             "nullable": false,
             "customConstraints": null,
-            "defaultConstraints": "UNIQUE",
-            "dialectAwareDefaultConstraints": {
-              "sqlite": "UNIQUE"
-            },
             "default_dart": null,
             "default_client_dart": null,
-            "dsl_features": [
-              "unique"
-            ],
+            "dsl_features": []
+          },
+          {
+            "name": "video_path",
+            "getter_name": "videoPath",
+            "moor_type": "string",
+            "nullable": false,
+            "customConstraints": null,
+            "default_dart": null,
+            "default_client_dart": null,
+            "dsl_features": [],
             "type_converter": {
               "dart_expr": "const StoredPathConverter()",
               "dart_type_name": "StoredPath"
@@ -21660,53 +21470,11 @@
             "default_dart": null,
             "default_client_dart": null,
             "dsl_features": []
-          }
-        ],
-        "is_virtual": false,
-        "without_rowid": false,
-        "constraints": []
-      }
-    },
-    {
-      "id": 225,
-      "references": [
-        224
-      ],
-      "type": "table",
-      "data": {
-        "name": "music_video_match_checks",
-        "was_declared_in_moor": false,
-        "columns": [
-          {
-            "name": "video_id",
-            "getter_name": "videoId",
-            "moor_type": "int",
-            "nullable": false,
-            "customConstraints": null,
-            "defaultConstraints": "REFERENCES music_video_match_files (id) ON DELETE CASCADE",
-            "dialectAwareDefaultConstraints": {
-              "sqlite": "REFERENCES music_video_match_files (id) ON DELETE CASCADE"
-            },
-            "default_dart": null,
-            "default_client_dart": null,
-            "dsl_features": [
-              {
-                "foreign_key": {
-                  "to": {
-                    "table": "music_video_match_files",
-                    "column": "id"
-                  },
-                  "initially_deferred": false,
-                  "on_update": null,
-                  "on_delete": "cascade"
-                }
-              }
-            ]
           },
           {
-            "name": "track_uid",
-            "getter_name": "trackUid",
-            "moor_type": "string",
+            "name": "checked_at",
+            "getter_name": "checkedAt",
+            "moor_type": "int",
             "nullable": false,
             "customConstraints": null,
             "default_dart": null,
@@ -21715,16 +21483,16 @@
           }
         ],
         "is_virtual": false,
-        "without_rowid": true,
+        "without_rowid": false,
         "constraints": [],
         "explicit_pk": [
-          "video_id",
-          "track_uid"
+          "track_uid",
+          "video_path"
         ]
       }
     },
     {
-      "id": 226,
+      "id": 222,
       "references": [],
       "type": "table",
       "data": {
@@ -21862,7 +21630,7 @@
       }
     },
     {
-      "id": 227,
+      "id": 223,
       "references": [],
       "type": "table",
       "data": {
@@ -22193,7 +21961,7 @@
       }
     },
     {
-      "id": 228,
+      "id": 224,
       "references": [],
       "type": "table",
       "data": {
@@ -22280,7 +22048,7 @@
       }
     },
     {
-      "id": 229,
+      "id": 225,
       "references": [],
       "type": "table",
       "data": {
@@ -22339,7 +22107,7 @@
       }
     },
     {
-      "id": 230,
+      "id": 226,
       "references": [],
       "type": "table",
       "data": {
@@ -22396,7 +22164,7 @@
       }
     },
     {
-      "id": 231,
+      "id": 227,
       "references": [],
       "type": "table",
       "data": {
@@ -22465,7 +22233,7 @@
       }
     },
     {
-      "id": 232,
+      "id": 228,
       "references": [],
       "type": "table",
       "data": {
@@ -22569,32 +22337,13 @@
       }
     },
     {
-      "id": 233,
+      "id": 229,
       "references": [
-        203
+        201
       ],
       "type": "index",
       "data": {
-        "on": 203,
-        "name": "idx_mined_glossary_style_refs_style",
-        "sql": null,
-        "unique": false,
-        "columns": [
-          {
-            "column": "style_id",
-            "order_by": null
-          }
-        ]
-      }
-    },
-    {
-      "id": 234,
-      "references": [
-        204
-      ],
-      "type": "index",
-      "data": {
-        "on": 204,
+        "on": 201,
         "name": "idx_music_tracks_album",
         "sql": null,
         "unique": false,
@@ -22615,13 +22364,13 @@
       }
     },
     {
-      "id": 235,
+      "id": 230,
       "references": [
-        204
+        201
       ],
       "type": "index",
       "data": {
-        "on": 204,
+        "on": 201,
         "name": "idx_music_tracks_path",
         "sql": null,
         "unique": false,
@@ -22634,13 +22383,13 @@
       }
     },
     {
-      "id": 236,
+      "id": 231,
       "references": [
-        204
+        201
       ],
       "type": "index",
       "data": {
-        "on": 204,
+        "on": 201,
         "name": "idx_music_tracks_path_key",
         "sql": null,
         "unique": false,
@@ -22653,13 +22402,13 @@
       }
     },
     {
-      "id": 237,
+      "id": 232,
       "references": [
-        204
+        201
       ],
       "type": "index",
       "data": {
-        "on": 204,
+        "on": 201,
         "name": "idx_music_tracks_source",
         "sql": null,
         "unique": false,
@@ -22672,13 +22421,13 @@
       }
     },
     {
-      "id": 238,
+      "id": 233,
       "references": [
-        208
+        205
       ],
       "type": "index",
       "data": {
-        "on": 208,
+        "on": 205,
         "name": "idx_music_track_credits_artist",
         "sql": null,
         "unique": false,
@@ -22695,13 +22444,13 @@
       }
     },
     {
-      "id": 239,
+      "id": 234,
       "references": [
-        213
+        210
       ],
       "type": "index",
       "data": {
-        "on": 213,
+        "on": 210,
         "name": "idx_music_playlist_entries_playlist",
         "sql": null,
         "unique": false,
@@ -22718,13 +22467,13 @@
       }
     },
     {
-      "id": 240,
+      "id": 235,
       "references": [
-        219
+        216
       ],
       "type": "index",
       "data": {
-        "on": 219,
+        "on": 216,
         "name": "idx_music_play_events_started",
         "sql": null,
         "unique": false,
@@ -22737,13 +22486,13 @@
       }
     },
     {
-      "id": 241,
+      "id": 236,
       "references": [
-        219
+        216
       ],
       "type": "index",
       "data": {
-        "on": 219,
+        "on": 216,
         "name": "idx_music_play_events_track",
         "sql": null,
         "unique": false,
@@ -23297,7 +23046,7 @@
       "sql": [
         {
           "dialect": "sqlite",
-          "sql": "CREATE TABLE IF NOT EXISTS \"mined_sentences\" (\"id\" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, \"expression\" TEXT NOT NULL DEFAULT '', \"reading\" TEXT NOT NULL DEFAULT '', \"sentence\" TEXT NOT NULL DEFAULT '', \"source\" TEXT NOT NULL, \"document_title\" TEXT NULL, \"chapter_label\" TEXT NULL, \"book_key\" TEXT NULL, \"section_index\" INTEGER NULL, \"norm_char_offset\" INTEGER NULL, \"norm_char_length\" INTEGER NULL, \"position_ms\" INTEGER NULL, \"duration_ms\" INTEGER NULL, \"page_index\" INTEGER NULL, \"note_id\" INTEGER NULL, \"anki_collection\" TEXT NULL, \"date_key\" TEXT NOT NULL, \"created_at\" INTEGER NOT NULL);"
+          "sql": "CREATE TABLE IF NOT EXISTS \"mined_sentences\" (\"id\" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, \"expression\" TEXT NOT NULL DEFAULT '', \"reading\" TEXT NOT NULL DEFAULT '', \"glossary\" TEXT NOT NULL DEFAULT '', \"sentence\" TEXT NOT NULL DEFAULT '', \"source\" TEXT NOT NULL, \"document_title\" TEXT NULL, \"chapter_label\" TEXT NULL, \"book_key\" TEXT NULL, \"section_index\" INTEGER NULL, \"norm_char_offset\" INTEGER NULL, \"norm_char_length\" INTEGER NULL, \"position_ms\" INTEGER NULL, \"duration_ms\" INTEGER NULL, \"page_index\" INTEGER NULL, \"note_id\" INTEGER NULL, \"anki_collection\" TEXT NULL, \"date_key\" TEXT NOT NULL, \"created_at\" INTEGER NOT NULL);"
         }
       ]
     },
@@ -23927,7 +23676,7 @@
       "sql": [
         {
           "dialect": "sqlite",
-          "sql": "CREATE TABLE IF NOT EXISTS \"video_subtitle_text_overrides\" (\"video_key\" TEXT NOT NULL, \"source_key\" TEXT NOT NULL, \"start_ms\" INTEGER NOT NULL, \"original_text\" TEXT NOT NULL, \"edited_text\" TEXT NOT NULL, \"edited_end_ms\" INTEGER NULL, \"updated_at\" INTEGER NOT NULL, PRIMARY KEY (\"video_key\", \"source_key\", \"start_ms\", \"original_text\"));"
+          "sql": "CREATE TABLE IF NOT EXISTS \"video_subtitle_text_overrides\" (\"video_key\" TEXT NOT NULL, \"source_key\" TEXT NOT NULL, \"start_ms\" INTEGER NOT NULL, \"original_text\" TEXT NOT NULL, \"edited_text\" TEXT NOT NULL, \"edited_end_ms\" INTEGER NULL, \"edited_start_ms\" INTEGER NULL, \"updated_at\" INTEGER NOT NULL, PRIMARY KEY (\"video_key\", \"source_key\", \"start_ms\", \"original_text\"));"
         }
       ]
     },
@@ -24139,6 +23888,15 @@
       ]
     },
     {
+      "name": "idx_audio_cues_book_key",
+      "sql": [
+        {
+          "dialect": "sqlite",
+          "sql": "CREATE INDEX idx_audio_cues_book_key ON audio_cues (book_key)"
+        }
+      ]
+    },
+    {
       "name": "idx_srt_books_audiobook_id",
       "sql": [
         {
@@ -24279,15 +24037,6 @@
         {
           "dialect": "sqlite",
           "sql": "CREATE INDEX idx_lookup_mining_counters_book_title ON lookup_mining_counters (book_key, title)"
-        }
-      ]
-    },
-    {
-      "name": "idx_media_collection_items_entry",
-      "sql": [
-        {
-          "dialect": "sqlite",
-          "sql": "CREATE INDEX idx_media_collection_items_entry ON media_collection_items (entry_key, media_type)"
         }
       ]
     },
@@ -24571,33 +24320,6 @@
       ]
     },
     {
-      "name": "mined_glossaries",
-      "sql": [
-        {
-          "dialect": "sqlite",
-          "sql": "CREATE TABLE IF NOT EXISTS \"mined_glossaries\" (\"mined_sentence_id\" INTEGER NOT NULL REFERENCES mined_sentences (id) ON DELETE CASCADE, \"markup\" TEXT NOT NULL, PRIMARY KEY (\"mined_sentence_id\"));"
-        }
-      ]
-    },
-    {
-      "name": "mined_glossary_styles",
-      "sql": [
-        {
-          "dialect": "sqlite",
-          "sql": "CREATE TABLE IF NOT EXISTS \"mined_glossary_styles\" (\"id\" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, \"content_hash\" TEXT NOT NULL UNIQUE, \"css\" TEXT NOT NULL);"
-        }
-      ]
-    },
-    {
-      "name": "mined_glossary_style_refs",
-      "sql": [
-        {
-          "dialect": "sqlite",
-          "sql": "CREATE TABLE IF NOT EXISTS \"mined_glossary_style_refs\" (\"mined_sentence_id\" INTEGER NOT NULL REFERENCES mined_glossaries (mined_sentence_id) ON DELETE CASCADE, \"position\" INTEGER NOT NULL, \"style_id\" INTEGER NOT NULL REFERENCES mined_glossary_styles (id), PRIMARY KEY (\"mined_sentence_id\", \"position\")) WITHOUT ROWID;"
-        }
-      ]
-    },
-    {
       "name": "music_tracks",
       "sql": [
         {
@@ -24778,20 +24500,11 @@
       ]
     },
     {
-      "name": "music_video_match_files",
-      "sql": [
-        {
-          "dialect": "sqlite",
-          "sql": "CREATE TABLE IF NOT EXISTS \"music_video_match_files\" (\"id\" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, \"path\" TEXT NOT NULL UNIQUE, \"file_size_bytes\" INTEGER NOT NULL, \"file_modified_at\" INTEGER NOT NULL);"
-        }
-      ]
-    },
-    {
       "name": "music_video_match_checks",
       "sql": [
         {
           "dialect": "sqlite",
-          "sql": "CREATE TABLE IF NOT EXISTS \"music_video_match_checks\" (\"video_id\" INTEGER NOT NULL REFERENCES music_video_match_files (id) ON DELETE CASCADE, \"track_uid\" TEXT NOT NULL, PRIMARY KEY (\"video_id\", \"track_uid\")) WITHOUT ROWID;"
+          "sql": "CREATE TABLE IF NOT EXISTS \"music_video_match_checks\" (\"track_uid\" TEXT NOT NULL, \"video_path\" TEXT NOT NULL, \"file_size_bytes\" INTEGER NOT NULL, \"file_modified_at\" INTEGER NOT NULL, \"checked_at\" INTEGER NOT NULL, PRIMARY KEY (\"track_uid\", \"video_path\"));"
         }
       ]
     },
@@ -24855,15 +24568,6 @@
         {
           "dialect": "sqlite",
           "sql": "CREATE TABLE IF NOT EXISTS \"adaptation_progress_anchors\" (\"source_kind\" TEXT NOT NULL, \"source_key\" TEXT NOT NULL, \"adaptation_kind\" TEXT NOT NULL, \"adaptation_key\" TEXT NOT NULL, \"episode_number\" INTEGER NOT NULL, \"source_unit\" TEXT NOT NULL, \"source_number\" INTEGER NOT NULL, \"updated_at\" INTEGER NOT NULL, PRIMARY KEY (\"source_kind\", \"source_key\", \"adaptation_kind\", \"adaptation_key\", \"episode_number\"), CHECK (episode_number >= 1), CHECK (source_number >= 1));"
-        }
-      ]
-    },
-    {
-      "name": "idx_mined_glossary_style_refs_style",
-      "sql": [
-        {
-          "dialect": "sqlite",
-          "sql": "CREATE INDEX idx_mined_glossary_style_refs_style ON mined_glossary_style_refs (style_id)"
         }
       ]
     },

@@ -6,6 +6,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/startup/media_handle_registry.dart';
 import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
+import 'package:fushi_engine/media/video/disc/disc_format.dart'
+    show discRootForMemberPath;
 import 'package:fushi_engine/media/video/media_path_probe.dart'
     show whenMediaVolumeRecovered;
 import 'package:fushi_engine/media/video/video_member_file.dart'
@@ -396,7 +398,8 @@ class OffscreenVideoFrameGrabber {
     _onRemoteVolume.then((bool remote) => _remoteVolume = remote);
     _mediaHandleRegistration = MediaHandleRegistry.instance.register(
       _releaseMediaHandles,
-      mediaPath: () => videoPath,
+      // 原盘成员握着的是盘里的码流，登记盘根（与播放器同一口径）。
+      mediaPath: () => discRootForMemberPath(videoPath) ?? videoPath,
     );
   }
 

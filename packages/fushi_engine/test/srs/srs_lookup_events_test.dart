@@ -122,16 +122,26 @@ void main() {
     await s.recordLookup(_event(1, 1000));
     await s.recordLookup(_event(2, 2000, headword: '猫', reading: 'ねこ'));
     await s.recordLookup(_event(3, 3000, headword: '犬', reading: 'いぬ'));
-    expect(() => s.purgeLookupWord('  '), throwsArgumentError);
     expect(
-      () => s.purgeLookupWindow(fromMs: 10, toMs: 10),
+      () => s.purgeLookupWord('  ', kept: SrsPurgeKept.leave),
       throwsArgumentError,
     );
-    expect(await s.purgeLookupWord('鯨'), 1);
-    expect(await s.purgeLookupWindow(fromMs: 2000, toMs: 3000), 1);
+    expect(
+      () => s.purgeLookupWindow(fromMs: 10, toMs: 10, kept: SrsPurgeKept.leave),
+      throwsArgumentError,
+    );
+    expect((await s.purgeLookupWord('鯨', kept: SrsPurgeKept.leave)).cleared, 1);
+    expect(
+      (await s.purgeLookupWindow(
+        fromMs: 2000,
+        toMs: 3000,
+        kept: SrsPurgeKept.leave,
+      )).cleared,
+      1,
+    );
     expect((await s.lookupEventsAll().toList()).single.headword, '犬');
-    expect(await s.purgeAllLookups(), 1);
-    expect(await s.purgeAllLookups(), 0);
+    expect((await s.purgeAllLookups(kept: SrsPurgeKept.leave)).cleared, 1);
+    expect((await s.purgeAllLookups(kept: SrsPurgeKept.leave)).cleared, 0);
     expect(await (await _open(storage)).lookupEventsBetween(), isEmpty);
   });
 

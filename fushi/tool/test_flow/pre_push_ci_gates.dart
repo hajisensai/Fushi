@@ -162,6 +162,9 @@ const String _releaseRustTests =
     'full `cargo test --release` (7-15 min per crate): by the repo rule the '
     'local loop is `cargo test --profile quick`, the release suite is this '
     'gate\'s';
+const String _rustTestVariant =
+    'a second full build of the library: by the repo rule a local run '
+    'does the default build or a feature variant, not both';
 
 /// Jobs with at least one step a local run reproduces: `<workflow>/<job>` ->
 /// `run:` step name -> coverage. Every `run:` step of the job is listed.
@@ -408,15 +411,21 @@ class NativeGateJobShape {
           ));
 }
 
-/// The CI-only job shapes of [kNativeGateWorkflow]. A job with a quick
-/// profile test step ([nativeGateStepCoverage]) is never one of these: it
-/// has a local gate.
+/// The CI-only job shapes of [kNativeGateWorkflow]. A job that tests the
+/// library's default build with the quick profile ([nativeGateStepCoverage])
+/// is never one of these: it has a local gate, and [coverageOfJob] looks there
+/// first. A job that only tests a feature variant is.
 const List<NativeGateJobShape> kNativeGateJobShapes = <NativeGateJobShape>[
   NativeGateJobShape(r'^android(-|$)', _androidToolchain),
   NativeGateJobShape(
     r'^(rust|windows)-tests$',
     _releaseRustTests,
     evidence: 'cargo test --release',
+  ),
+  NativeGateJobShape(
+    r'^rust-tests-[a-z0-9-]+$',
+    _rustTestVariant,
+    evidence: ' --features ',
   ),
   NativeGateJobShape(
     r'^ctest-',
@@ -448,10 +457,7 @@ GateCoverage? nativeGateStepCoverage(CiStep step) {
     return const GateCoverage.local(LocalGate.nativeQuickRustTests);
   }
   if (_quickRustTestVariant.hasMatch(command)) {
-    return const GateCoverage.ciOnly(
-      'a second full build of the library: by the repo rule a local run '
-      'does the default build or a feature variant, not both',
-    );
+    return const GateCoverage.ciOnly(_rustTestVariant);
   }
   return null;
 }

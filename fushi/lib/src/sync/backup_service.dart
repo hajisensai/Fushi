@@ -846,7 +846,7 @@ const List<String> _deviceLocalTables = <String>[
   // book_uid 可能是另一份片源，设备本地。无外键，删除 / 回灌顺序无约束。
   'video_content_fingerprints',
   // v172：本地 MV 自动匹配的视频声纹 / 已对齐记录。纯缓存、由本机文件算出，键是本机
-  // 路径与 track_uid，设备本地。v190 起配对外键指着视频表，子表在前。
+  // 路径与 track_uid，设备本地。v191 起配对外键指着视频表，子表在前。
   'music_video_prints',
   'music_video_match_checks',
   'music_video_match_files',

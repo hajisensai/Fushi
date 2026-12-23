@@ -21,6 +21,7 @@ import 'package:fushi_engine/media/video/disc/disc_library_import.dart';
 import 'package:fushi_engine/media/video/disc/disc_release_set.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_coordinator.dart'
     show videoScrapeTitleCandidates;
+import 'package:fushi_engine/media/video/video_archive.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -214,6 +215,40 @@ void main() {
       expect((await import([main, bonus])).imported, 0);
       disc(bonus, '映画「けいおん！」続編', 8000);
       expect(await discMemberExtras([extraPath, parentPath]), isEmpty);
+    });
+
+    test('正片盘归档后重扫：特典盘不另建合集，仍挂在正片下；归档标记不动', () async {
+      final String main = p.join(temp.path, _movie, 'EIGA_K_ON');
+      final String bonus = p.join(temp.path, _movie, 'EIGA_K_ON_BONUS');
+      disc(main, '映画「けいおん！」', 6800);
+      disc(bonus, '映画「けいおん！」特典映像ディスク', 680);
+      await import([bonus, main]);
+      final String extraPath = p.join(bonus, 'BDMV', 'PLAYLIST', '00001.mpls');
+      final String parentPath = p.join(main, 'BDMV', 'PLAYLIST', '00001.mpls');
+      final VideoBookRow mainRow = (await db.allVideoBooks()).singleWhere(
+        (VideoBookRow r) =>
+            rootRegistry.localPathOrEmpty(r.videoPath) == parentPath,
+      );
+      expect(
+        (await archiveVideoBooks(
+          database: db,
+          bookUids: <String>[mainRow.bookUid],
+        )).archived,
+        <String>[mainRow.bookUid],
+      );
+
+      final DiscLibraryImportReport again = await import([main, bonus]);
+      expect(again.imported, 0);
+      expect(again.unreadable, <String>[main]);
+      expect(await db.getAllMediaCollections(), hasLength(1));
+      expect(await db.allVideoBooks(), hasLength(2));
+      expect(
+        (await db.getVideoBookByBookUid(mainRow.bookUid))!.archivedAt,
+        isNotNull,
+      );
+      expect(await discMemberExtras([extraPath, parentPath]), {
+        normalizeVideoPath(extraPath): parentPath,
+      });
     });
 
     test('K-ON!! 的 K_ON2_1 … K_ON2_10 并成一组，按盘序（自然序）排', () async {

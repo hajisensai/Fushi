@@ -1263,7 +1263,7 @@ class LookupMiningCounters extends Table {
 /// 后端没回句柄时都为 null。书内/视频制卡才有定位锚点；独立查词页 / 首页词典制卡无书无章，定位列存 null（展示为
 /// 不可跳转条目，与收藏夹现有非视频纯查词条目一致）。
 ///
-/// 释义不在本表（v190，见 mined_glossary_tables.dart）：一条约 86 KB，读它要明说
+/// 释义不在本表（v191，见 mined_glossary_tables.dart）：一条约 86 KB，读它要明说
 /// （`FushiDatabase.minedGlossariesOf`）。
 @DataClassName('MinedSentenceRow')
 class MinedSentences extends Table {
@@ -1613,7 +1613,7 @@ class MediaCollections extends Table {
 // 合集**；删合集 cascade 只删本表引用行。entryKey 是逻辑外键（epub=bookKey / srt=uid /
 // video=bookUid / game=galgames.id），不加本地媒体表 DB FK——与 [ShelfEntries].entryKey
 // 同理由（远端条目无本地行，写 FK 会违反约束）。孤儿由删除路径主动清理 + 读取期过滤兜底。
-/// 主键以合集打头，按条目反查它在哪些合集走 `idx_media_collection_items_entry`（v190）。
+/// 主键以合集打头，按条目反查它在哪些合集走 `idx_media_collection_items_entry`（v191）。
 @DataClassName('MediaCollectionItemRow')
 @TableIndex(
   name: 'idx_media_collection_items_entry',
@@ -4453,6 +4453,8 @@ class VideoSubtitleGlossaries extends Table {
 /// - [editedText]：改后文本；只改了终点、没改字的行存原文（= [originalText]）。
 /// - [editedEndMs]（v187 段 11，拍板台 N1s4veFrjT）：用户把这一句的终点改到的时刻
 ///   （字幕时间轴毫秒）；NULL = 终点没改，用字幕源里的。
+/// - [editedStartMs]（v190）：字幕工作台打轴时把起点改到的时刻；NULL = 起点没改。
+///   命中键仍是源里的 [startMs]，改起点不换键。
 ///
 /// 设备本地数据：随备份「视频」类别出境，不进 live-sync。逻辑外键：删视频不级联
 /// （同 video_subtitle_glossaries：用户手编内容不因一次删库重导就丢）。
@@ -4464,6 +4466,7 @@ class VideoSubtitleTextOverrides extends Table {
   TextColumn get originalText => text()();
   TextColumn get editedText => text()();
   IntColumn get editedEndMs => integer().nullable()();
+  IntColumn get editedStartMs => integer().nullable()();
   IntColumn get updatedAt => integer()();
 
   @override

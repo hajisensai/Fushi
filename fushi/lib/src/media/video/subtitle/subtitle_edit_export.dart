@@ -4,6 +4,7 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -43,6 +44,7 @@ typedef SubtitleSavePicker =
     });
 
 /// 桌面走保存框，移动端沿用系统分享。传入源地址只预填，不能代替用户的确认。
+/// [refuseTarget] 对选定的路径返回非 null = 不能写到那里，返回值就是给用户的原因。
 Future<bool> saveSubtitleSrt({
   required String srt,
   required String fileName,
@@ -50,6 +52,7 @@ Future<bool> saveSubtitleSrt({
   BuildContext? context,
   SubtitleSavePicker? saveFilePicker,
   bool? desktop,
+  String? Function(String path)? refuseTarget,
 }) async {
   if (desktop ?? isDesktopPlatform) {
     final String? path = await (saveFilePicker == null
@@ -70,6 +73,11 @@ Future<bool> saveSubtitleSrt({
         msg: t.video_subtitle_studio_bad_extension,
         severity: ToastSeverity.error,
       );
+      return false;
+    }
+    final String? refused = refuseTarget?.call(target.path);
+    if (refused != null) {
+      FushiToast.show(msg: refused, severity: ToastSeverity.error);
       return false;
     }
     final bool saved = await writeSubtitleExport(
@@ -101,6 +109,27 @@ Future<bool> saveSubtitleSrt({
   ], subject: fileName);
   return true;
 }
+
+/// SRT 空行是块分隔符：正文去掉空行、保留其余换行。
+String _srtBody(String text) => text
+    .split(RegExp(r'\r\n?|\n'))
+    .where((String line) => line.trim().isNotEmpty)
+    .join('\n');
+
+/// **纯函数**：播放器里这条字幕此刻的样子（含手改）整体平移 [shiftMs] 后的 SRT。平移后
+/// 整句落在 0 之前的不写出（SRT 没有负时间轴），跨 0 的从 0 起。
+String subtitleTimelineToSrt(
+  Iterable<AudioCue> timeline, {
+  required int shiftMs,
+}) => writeSrtBlocks(<SrtBlock>[
+  for (final AudioCue cue in timeline)
+    if (!cue.isRenderOnly && cue.endMs + shiftMs > 0)
+      (
+        startMs: math.max(0, cue.startMs + shiftMs),
+        endMs: cue.endMs + shiftMs,
+        text: _srtBody(cue.text),
+      ),
+]);
 
 Future<bool> openSubtitleExportEditor({
   required BuildContext context,
@@ -191,19 +220,10 @@ class _SubtitleExportEditorState extends State<SubtitleExportEditor> {
     if (_saving) return;
     setState(() => _saving = true);
     try {
-      // SRT 空行是块分隔符，正文保留非空行及原换行。过滤框只影响显示。整句清空 = 删除这一句
-      // （空块由 writeSrtBlocks 在写出边界统一剔除）。
-      final RegExp lineBreak = RegExp(r'\r\n?|\n');
+      // 过滤框只影响显示。整句清空 = 删除这一句（空块由 writeSrtBlocks 在写出边界统一剔除）。
       final String srt = writeSrtBlocks(<SrtBlock>[
         for (final (int i, SrtBlock cue) in widget.lines.indexed)
-          (
-            startMs: cue.startMs,
-            endMs: cue.endMs,
-            text: _text(i)
-                .split(lineBreak)
-                .where((String line) => line.trim().isNotEmpty)
-                .join('\n'),
-          ),
+          (startMs: cue.startMs, endMs: cue.endMs, text: _srtBody(_text(i))),
       ]);
       final bool saved = await widget.save(context, srt);
       if (saved && mounted) Navigator.of(context).pop(true);

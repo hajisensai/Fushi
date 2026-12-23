@@ -274,6 +274,10 @@ void main() {
         StorageCategoryId.database,
         StorageEntryDeletability.no,
       ),
+      'data_root_identity': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
       // 删 Profile 的离开通知记账（发件箱 + 已读集合），删了就丢提醒。
       'srs_departures.json': (
         StorageCategoryId.database,
@@ -594,6 +598,25 @@ void main() {
         StorageEntryDeletability.no,
       ),
       'window_icons': (StorageCategoryId.database, StorageEntryDeletability.no),
+      // 桌面 / 开始菜单的 .lnk 按绝对路径指着它。
+      'shortcut_icons': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'audio_recorder': (StorageCategoryId.cache, StorageEntryDeletability.no),
+      // 插件直接写在平台目录里的：加密存储与图片缓存索引。
+      'flutter_secure_storage.dat': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'libCachedImageData.json': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'platform_fixed_restore': (
+        StorageCategoryId.cache,
+        StorageEntryDeletability.no,
+      ),
       // 下载到一半的安装包：安装交接时还要用，不进一键清缓存。
       'updates': (StorageCategoryId.cache, StorageEntryDeletability.no),
     });

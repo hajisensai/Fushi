@@ -19,7 +19,11 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_corpus/fushi_corpus.dart'
     show CorpusHit, CorpusSourceKind;
 import 'package:fushi_music/fushi_music.dart'
-    show MusicPluginCapability, MusicPluginManifest, MusicPluginSearchType;
+    show
+        MusicPluginCapability,
+        MusicPluginManager,
+        MusicPluginManifest,
+        MusicPluginSearchType;
 
 import 'package:fushi/src/corpus/library_corpus_service.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
@@ -33,7 +37,10 @@ import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/privacy/media_lock_dialogs.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart'
     show MusicPlayItem;
+import 'package:fushi/src/utils/components/fushi_continue_blocks.dart'
+    show FushiBlockSectionTitle, FushiContinueBlocks;
 import 'package:fushi/src/utils/components/fushi_continue_hero.dart';
+import 'package:fushi/src/utils/components/fushi_section_title.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart';
 import 'package:fushi/src/utils/components/fushi_cover_block.dart';
 import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
@@ -628,6 +635,11 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
 
   AppModel get _app => ref.read(appProvider);
 
+  /// 插件管理器；只在能用插件音源的平台（[isMusicPluginSourcesUsable]）取。
+  late final MusicPluginManager _plugins = ref
+      .read(musicHostProvider)
+      .musicPluginManager;
+
   /// Dual-screen companion (Library tab, Main mode): see
   /// `music_library_companion.part.dart`.
   late final LibraryCompanionHook _companion = _createMusicCompanion();
@@ -674,14 +686,19 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     // 「在线 › 插件」/ 来源页拖放装上、卸掉、启停的插件：推荐页签与搜索来源跟着变。
     if (widget.snapshotLoader == null && isMusicPluginSourcesUsable) {
       ownSubscription(
-        _app.musicHost.musicPluginManager.changes.listen((_) {
+        _plugins.changes.listen((_) {
           if (!mounted) return;
-          setState(() {
-            _onlineSources = const <MusicOrderedSource>[];
-            _pluginSources = const <MusicPluginManifest>[];
-          });
-          _publishSearchInputs();
-          _onLockSessionChanged();
+          // 上锁的内容一帧都不多留：来源里藏起来的立刻撤下；曲库快照是按更早的锁读的
+          // （此刻藏着的插件里有它没滤掉的）才清空重读。装卸 / 启停 / 中继目录变化照旧
+          // 显示着旧内容等新内容换上——清空会把整页换成加载态，滚动视图重挂、位置弹回
+          // 顶部。
+          _setOnlineSources(_onlineSources);
+          if (_plugins.hiddenIds.any(
+            (String id) => !_visibility.hidesMusicPlugin(id),
+          )) {
+            _clearLibrary();
+          }
+          _reloadVisibility();
           unawaited(_reloadOnlineSources());
         }),
       );
@@ -712,14 +729,10 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
   }
 
   void _onLockSessionChanged() {
-    if (!MediaLockSession.instance.isUnlocked) {
-      setState(() {
-        _snapshot = null;
-        _localSnapshot = null;
-        _recentTracks = const <MusicTrackRow>[];
-      });
-      _publishSearchInputs();
-    }
+    // 重新隐藏：来源与曲库内容都同步撤下，不等重读（来源的重读由插件管理器随后发的
+    // changes 触发）。
+    _setOnlineSources(_onlineSources);
+    if (!MediaLockSession.instance.isUnlocked) _clearLibrary();
     _reloadVisibility();
   }
 
@@ -727,6 +740,16 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
   void _reloadVisibility() {
     _visibilityEpoch++;
     unawaited(_reload());
+  }
+
+  /// 撤下按旧的锁状态读出来的曲库内容（换成加载态，等 [_reload]）。
+  void _clearLibrary() {
+    setState(() {
+      _snapshot = null;
+      _localSnapshot = null;
+      _recentTracks = const <MusicTrackRow>[];
+    });
+    _publishSearchInputs();
   }
 
   @override
@@ -1831,6 +1854,16 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     final List<MusicOrderedSource> ordered =
         await loadOrderedMusicOnlineSources(_app);
     if (!mounted || revision != _onlineRevision) return;
+    _setOnlineSources(ordered);
+  }
+
+  /// 换上在线来源：唯一的写入口，此刻藏着的插件一律先滤掉
+  /// （[visibleMusicOnlineSources]），推荐 / 搜索 / 账号歌单读到的都是滤过的。
+  void _setOnlineSources(List<MusicOrderedSource> sources) {
+    final List<MusicOrderedSource> ordered = visibleMusicOnlineSources(
+      sources,
+      (String id) => _plugins.isHidden(id),
+    );
     setState(() {
       _onlineSources = ordered;
       // 账号歌单等不受「来源」页显示开关影响：列全部插件音源。
@@ -2002,12 +2035,16 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   ?leading,
+                  // 与上面「继续收听」同一种区块标题：色块版式都用
+                  // [FushiBlockSectionTitle]，其余版式用通用区块标题。
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: Text(
-                      t.music_server_recently_added,
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
+                    child: FushiContinueBlocks.active(context)
+                        ? FushiBlockSectionTitle(t.music_server_recently_added)
+                        : FushiSectionTitle(
+                            t.music_server_recently_added,
+                            padding: EdgeInsets.zero,
+                          ),
                   ),
                 ],
               )

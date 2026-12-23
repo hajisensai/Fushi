@@ -4,9 +4,21 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/data_root_provenance.dart';
 import 'package:fushi/src/storage/installer_data_root_bootstrap.dart';
+
+/// 写不进数据根登记表的偏好存储。
+class _NoRegistryStore extends InMemorySharedPreferencesStore {
+  _NoRegistryStore() : super.empty();
+
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) async =>
+      !key.endsWith(DataRootProvenance.registryPrefKey) &&
+      await super.setValue(valueType, key, value);
+}
 
 /// Windows 安装向导「数据存储位置」页 → `{app}\data_root.bootstrap` → 首启消费成
 /// `data_root` 偏好。这里断言消费函数的契约（一次性、只对全新安装生效、路径校验、
@@ -263,6 +275,25 @@ void main() {
 
     expect(await storedDataRoot(), picked);
     expect(bootstrap.existsSync(), isFalse);
+  });
+
+  test('写 data_root 之前先登记成未核实，登记不了就中止并告诉用户', () async {
+    final String picked = p.join(tmp.path, 'Data');
+    await writeBootstrap(picked);
+    await consume();
+    expect(await storedDataRoot(), picked);
+    expect((await DataRootProvenance.load()).knownSupportRoots, <String>[
+      p.join(picked, 'support'),
+    ]);
+    expect(takeInstallerDataRootFailure(), isNull);
+
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    SharedPreferencesStorePlatform.instance = _NoRegistryStore();
+    await writeBootstrap(picked);
+    await consume();
+    expect(await storedDataRoot(), isNull);
+    expect(takeInstallerDataRootFailure(), picked);
+    expect(takeInstallerDataRootFailure(), isNull);
   });
 
   test('relative path is rejected', () async {

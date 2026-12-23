@@ -46,6 +46,8 @@
   "archive_password_cleared_toast": "已清除 ${count} 个记住的压缩包密码",
   "archive_password_hide": "隐藏密码",
   "archive_password_label": "密码",
+  "archive_password_leftover_body": "下列文件里可能还有记住的压缩包密码，但打不开，或所在的磁盘没有连接，所以没有清除。不再需要的话请自行删除：\n${items}",
+  "archive_password_leftover_title": "还有旧的密码文件没清除",
   "archive_password_message": "「${name}」已加密，输入密码后导入。",
   "archive_password_none_remembered": "没有记住的压缩包密码",
   "archive_password_remember": "记住密码",

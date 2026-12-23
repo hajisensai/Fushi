@@ -15,6 +15,9 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/dvd/dvd_disc.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
+import 'package:fushi_engine/media/video/metadata/video_source_metadata_indexer.dart';
+import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
+import 'package:fushi_engine/media/video/video_archive.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
@@ -255,6 +258,172 @@ void main() {
         ],
       });
       expect(await VideoBookRepository(db).listAll(), hasLength(4));
+    });
+
+    test('归档 DVD：只删 VOB；重扫不认回、不清标记、不回收；VOB 回来才取消归档', () async {
+      final FushiDatabase db = _memDb();
+      addTearDown(db.close);
+      final String disc = p.join(tmp.path, 'Movie');
+      writeMovieWithExtrasDvdFixture(disc);
+      final SourceLibraryRow source = await _videoSource(db, tmp.path);
+      final SourceLibraryScanner scanner = SourceLibraryScanner(
+        db,
+        transcribeAudiobook: null,
+      );
+      expect((await scanner.scan(source)).succeeded, isTrue);
+      final VideoBookRepository repo = VideoBookRepository(db);
+      final Map<String, List<String>> members = await membersByCollection(db);
+      final VideoBookRow main = (await repo.findByVideoPath(
+        dvdTitlePath(disc, 1),
+      ))!;
+      final VideoBookRow extra = (await repo.findByVideoPath(
+        dvdTitlePath(disc, 2),
+      ))!;
+
+      // 只给正片：特典还在用这张盘。
+      final VideoArchiveResult partial = await archiveVideoBooks(
+        database: db,
+        bookUids: <String>[main.bookUid],
+      );
+      expect(partial.archived, isEmpty);
+      expect(partial.inUse[main.bookUid]!.otherEntries, <String>[
+        extra.bookUid,
+      ]);
+
+      final Set<String> before = <String>{
+        for (final FileSystemEntity e in Directory(
+          disc,
+        ).listSync(recursive: true))
+          e.path,
+      };
+      final VideoArchivePlan plan = await planVideoArchive(
+        database: db,
+        bookUids: <String>[main.bookUid],
+      );
+      expect(plan.sameDisc.map((VideoBookRow r) => r.bookUid), <String>[
+        extra.bookUid,
+      ]);
+      final VideoArchiveResult result = await archiveVideoBooks(
+        database: db,
+        bookUids: plan.bookUids,
+      );
+      expect(result.archived.toSet(), <String>{main.bookUid, extra.bookUid});
+      final Set<String> after = <String>{
+        for (final FileSystemEntity e in Directory(
+          disc,
+        ).listSync(recursive: true))
+          e.path,
+      };
+      expect(before.difference(after).map(p.basename).toSet(), <String>{
+        'VIDEO_TS.VOB',
+        'VTS_01_1.VOB',
+        'VTS_02_1.VOB',
+        'VTS_03_1.VOB',
+      });
+
+      final SourceScanSummary rescan = await scanner.scan(source);
+      expect(rescan.succeeded, isTrue, reason: rescan.error ?? '');
+      expect(await repo.listAll(), hasLength(2));
+      expect(await membersByCollection(db), members);
+      for (final VideoBookRow row in await repo.listAll()) {
+        expect(row.archivedAt, isNotNull);
+      }
+
+      writeMovieWithExtrasDvdFixture(disc);
+      expect((await scanner.scan(source)).succeeded, isTrue);
+      for (final VideoBookRow row in await repo.listAll()) {
+        expect(row.archivedAt, isNull);
+      }
+      expect(await repo.listAll(), hasLength(2));
+    });
+
+    test('归档 .iso 镜像：整个文件删掉，旁边的文件不动；镜像回来重扫取消归档', () async {
+      final FushiDatabase db = _memDb();
+      addTearDown(db.close);
+      final Directory staging = Directory.systemTemp.createTempSync(
+        'dvd_iso_src_',
+      );
+      addTearDown(() => staging.deleteSync(recursive: true));
+      writeTvDvdFixture(p.join(staging.path, 'Show'));
+      final String iso = p.join(tmp.path, 'Show.iso');
+      writeIsoFromFolderDisc(p.join(staging.path, 'Show'), iso);
+      final File cd = File(p.join(tmp.path, 'Show.flac'))
+        ..writeAsStringSync('x');
+      final SourceLibraryRow source = await _videoSource(db, tmp.path);
+      final SourceLibraryScanner scanner = SourceLibraryScanner(
+        db,
+        transcribeAudiobook: null,
+      );
+      expect((await scanner.scan(source)).succeeded, isTrue);
+      final List<String> uids = <String>[
+        for (final VideoBookRow r in await VideoBookRepository(db).listAll())
+          r.bookUid,
+      ];
+      expect(uids, hasLength(4));
+
+      final VideoArchiveResult partial = await archiveVideoBooks(
+        database: db,
+        bookUids: uids.skip(1),
+      );
+      expect(partial.inUse.keys.toSet(), uids.skip(1).toSet());
+      expect(File(iso).existsSync(), isTrue);
+
+      final VideoArchiveResult result = await archiveVideoBooks(
+        database: db,
+        bookUids: uids,
+      );
+      expect(result.archived.toSet(), uids.toSet());
+      expect(File(iso).existsSync(), isFalse);
+      expect(cd.existsSync(), isTrue);
+
+      expect((await scanner.scan(source)).succeeded, isTrue);
+      expect(await db.videoBooksArchivedAt(uids), hasLength(4));
+
+      writeIsoFromFolderDisc(p.join(staging.path, 'Show'), iso);
+      expect((await scanner.scan(source)).succeeded, isTrue);
+      expect(await db.videoBooksArchivedAt(uids), isEmpty);
+      expect(await VideoBookRepository(db).listAll(), hasLength(4));
+    });
+
+    test('归档带特典的 .iso：镜像没了读不出划分，特典仍不各自成一部作品', () async {
+      final FushiDatabase db = _memDb();
+      addTearDown(db.close);
+      final Directory staging = Directory.systemTemp.createTempSync(
+        'dvd_iso_src_',
+      );
+      addTearDown(() => staging.deleteSync(recursive: true));
+      writeMovieWithExtrasDvdFixture(p.join(staging.path, 'Movie'));
+      final String iso = p.join(tmp.path, 'Movie.iso');
+      writeIsoFromFolderDisc(p.join(staging.path, 'Movie'), iso);
+      final SourceLibraryRow source = await _videoSource(db, tmp.path);
+      expect(
+        (await SourceLibraryScanner(
+          db,
+          transcribeAudiobook: null,
+        ).scan(source)).succeeded,
+        isTrue,
+      );
+      await VideoSourceMetadataIndexer(db).index(source);
+      Future<List<String>> worksNow() async => <String>[
+        for (final VideoSourceScrapeWork work in await VideoSourceWorkPlanner(
+          db,
+        ).plan(source))
+          for (final VideoBookRow row in work.members) row.bookUid,
+      ];
+      final List<String> before = await worksNow();
+      expect(before, hasLength(1));
+
+      final List<String> uids = <String>[
+        for (final VideoBookRow r in await VideoBookRepository(db).listAll())
+          r.bookUid,
+      ];
+      expect(uids, hasLength(2));
+      expect(
+        (await archiveVideoBooks(database: db, bookUids: uids)).archived,
+        hasLength(2),
+      );
+      expect(File(iso).existsSync(), isFalse);
+      expect(await worksNow(), before);
     });
 
     test('特典入库、带来源、不进盘合集；单独删掉后重扫不复活', () async {

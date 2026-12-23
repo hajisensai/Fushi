@@ -13,7 +13,7 @@ use rusqlite::Connection;
 use serde_json::Value;
 
 use crate::registers::{card_lineage_flags, deck_view_of, register_value};
-use crate::store::study::{NewMix, ReviewOrder};
+use crate::store::study::{NewMix, NewOrder, ReviewOrder};
 use crate::sync2::id::Id;
 use crate::sync2::sched::{Config, MemAlg};
 
@@ -289,6 +289,14 @@ impl DeckTree {
             Some(owner) => ReviewOrder::from_wire(owner.view["ro"].as_str()),
             None => ReviewOrder::default(),
         }
+    }
+
+    /// 从 [root] 出卡时的新卡顺序（牌组寄存器 `newOrder`，视图键 `no`），随参数继承取 own 祖先的值。
+    pub(crate) fn new_order(&self, root: &str) -> NewOrder {
+        NewOrder::from_wire(
+            self.params_owner(root)
+                .and_then(|owner| owner.view["no"].as_str()),
+        )
     }
 
     /// 从 [root] 出卡时新卡与复习怎么排（牌组寄存器 `newMix`，视图键 `mx`），随参数继承取 own 祖先的值。

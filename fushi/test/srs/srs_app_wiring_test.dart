@@ -517,6 +517,7 @@ void main() {
       int bumps = 0;
       final SrsAppRuntime runtime = SrsAppRuntime(
         app: app,
+        prefs: () => app.prefsRepo,
         readStore: () async => store,
         readMedia: () async => null,
         engine: () => const SrsTestEngine(),

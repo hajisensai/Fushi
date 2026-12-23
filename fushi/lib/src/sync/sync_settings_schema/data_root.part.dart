@@ -21,7 +21,7 @@ enum DataRootTargetRejection {
 
 /// 纯函数：在不触碰文件系统搬移的前提下判断 [target] 是否可作为迁移目标。
 /// [existsAndHasFiles] 注入目录是否存在且含文件的判定（生产传真实 FS 探测，测试传
-/// 桩），保持本函数无 IO 依赖、可纯测。
+/// 桩）。support 根另问 [supportHasData]：那里的平台固定项不算数据。
 ///
 /// BUG-1115：[sharedDocumentsRoot] 为真表示 [oldDocumentsRoot] 是**共享**的平台
 /// `Documents`（老安装的扁平布局）。此时迁移是白名单选择性搬移，把新根设在它下面的一个
@@ -32,6 +32,7 @@ DataRootTargetRejection? validateDataRootTarget({
   required String oldDocumentsRoot,
   required String oldSupportRoot,
   required bool Function(String absolutePath) existsAndHasFiles,
+  bool Function(String absolutePath) supportHasData = dataRootSupportHasData,
   String? executablePath,
   bool sharedDocumentsRoot = false,
 }) {
@@ -60,14 +61,32 @@ DataRootTargetRejection? validateDataRootTarget({
   if (existsAndHasFiles(target.documentsRoot.path)) {
     return DataRootTargetRejection.targetNotEmpty;
   }
-  // BUG-1188：默认位置的 support 根就是平台固定落点——里面必然躺着
-  // `shared_preferences.json`（它刻意不参与搬移），甚至就是当前 support 根本身。这里这个
-  // 粗粒度预检不认识 prefs 文件族，一检必误报，故交给引擎的 prefs-aware 校验
-  // （`DataRootMigrator._validateTarget`，会忽略顶层 prefs、但仍拒绝任何别的残留）。
-  if (!target.isDefaultLocation && existsAndHasFiles(target.supportRoot.path)) {
+  // BUG-1188：默认位置的 support 根可能就是当前 support 根本身（里面当然有数据），交给引擎
+  // 的 `DataRootMigrator._validateTarget` 判。
+  if (!target.isDefaultLocation && supportHasData(target.supportRoot.path)) {
     return DataRootTargetRejection.targetNotEmpty;
   }
   return null;
+}
+
+/// [path] 作为目标 support 根时，里面有没有真正的数据。与引擎校验同一判据：只剩平台固定项
+/// （以前用过的位置里，旧版误搬后没移走的日志、安装包……）不算，那样的目录可以再迁回去
+/// （BUG-6373）。
+bool dataRootSupportHasData(String path) {
+  final Directory dir = Directory(path);
+  if (!dir.existsSync()) return false;
+  // followLinks: false：用户挑的目录可能含 ACL 全拒的 junction（TODO-1226）。
+  return dir
+      .listSync(followLinks: false)
+      .where(
+        (FileSystemEntity e) =>
+            !DataRootMigrator.staysInSupportRoot(p.basename(e.path)),
+      )
+      .any(
+        (FileSystemEntity e) =>
+            e is File ||
+            (e is Directory && listTreeSync(e.path).any((e) => e is File)),
+      );
 }
 
 /// TODO-1182：迁移失败视图「重启」按钮触发的重启。桌面 `supportsRestart==true` → 拉新进程
@@ -134,6 +153,10 @@ enum DataRootMigrationRunOutcome {
 
   /// 迁移成功，但没能自动重启：遮罩停在终态提示用户手动重开。
   restartFailed,
+
+  /// 迁移成功，但有要用户看的事（旧位置还留着文件、有链接没改成）：遮罩停在完成态列出它们，
+  /// 等用户看完点重启。
+  awaitingRestart,
 
   /// 迁移失败：数据已由引擎回滚，遮罩切到失败态（重启回到旧根）。
   failed,
@@ -242,7 +265,13 @@ Future<DataRootMigrationRunOutcome> runDataRootMigration({
   // 是裸 loading 近黑屏。顺序铁律：beginDataRootMigration（遮罩上屏）→ 停句柄 → 关库 +
   // 换库锁 → migrate 搬文件。
   appModel.beginDataRootMigration();
+  final List<String> kept = <String>[];
+  final List<String> brokenLinks = <String>[];
+  final List<String> fixedLeft = <String>[];
   try {
+    final Directory platformSupport =
+        await AppPaths.platformSupportRootDirectory();
+    final DataRootProvenance provenance = await DataRootProvenance.load();
     // 先停压在数据根上的运行时句柄（音频停下时还要往库里写进度，所以在关库之前），再经换库的
     // 唯一入口关库、让别的进程交出库并持换库锁搬（拍板 design-db-swap-handover）。
     await _DataRootWidgetState._releaseRuntimeHandles(appModel);
@@ -251,6 +280,8 @@ Future<DataRootMigrationRunOutcome> runDataRootMigration({
           oldDocumentsRoot: Directory(plan.oldDocumentsRoot),
           oldSupportRoot: Directory(plan.oldSupportRoot),
           target: target,
+          platformSupportRoot: platformSupport,
+          provenance: provenance,
           swapLease: lease,
           commitLocation: (DataRootMigrationTarget t) async {
             final SharedPreferences sp = await SharedPreferences.getInstance();
@@ -284,6 +315,28 @@ Future<DataRootMigrationRunOutcome> runDataRootMigration({
               summary,
             );
             await ErrorLogService.instance.flush();
+          },
+          // 搬走之后旧位置又冒出来的文件：引擎没删，记下来，成功后给用户看。
+          onKeptInOldLocation: (List<String> paths) async {
+            kept.addAll(paths);
+            ErrorLogService.instance.logDataLocation(
+              'DataRootMigration.keptInOldLocation',
+              paths.join('\n'),
+            );
+          },
+          onPlatformFixedLeft: (List<String> paths) async {
+            fixedLeft.addAll(paths);
+            ErrorLogService.instance.logDataLocation(
+              'DataRootMigration.platformFixedLeft',
+              paths.join('\n'),
+            );
+          },
+          onBrokenLinks: (List<String> links) async {
+            brokenLinks.addAll(links);
+            ErrorLogService.instance.logDataLocation(
+              'DataRootMigration.brokenLinks',
+              links.join('\n'),
+            );
           },
           // TODO-1182：引擎据此二次拒绝安装目录/exe 目录，回滚也绝不删含运行 exe 的根。
           resolvedExecutablePath: Platform.resolvedExecutable,
@@ -322,6 +375,19 @@ Future<DataRootMigrationRunOutcome> runDataRootMigration({
     return DataRootMigrationRunOutcome.failed;
   }
 
+  if (kept.isNotEmpty || brokenLinks.isNotEmpty || fixedLeft.isNotEmpty) {
+    // 自动重启会把提示冲掉：停在完成态，用户看完自己点重启。
+    appModel.completeDataRootMigrationWithNotice(
+      <String>[
+        if (kept.isNotEmpty) dataRootMigrationKeptMessage(kept),
+        if (brokenLinks.isNotEmpty)
+          dataRootMigrationBrokenLinksMessage(brokenLinks),
+        if (fixedLeft.isNotEmpty) dataRootMigrationFixedLeftMessage(fixedLeft),
+      ].join('\n\n'),
+    );
+    return DataRootMigrationRunOutcome.awaitingRestart;
+  }
+
   // 迁移成功，自动重启（仅桌面，supportsRestart=true）。重启会拉新进程并退出本
   // 进程，下面的代码通常不会执行到；restartApp 抛错（Process.start 失败）才落到
   // 降级提示。
@@ -355,13 +421,67 @@ String dataRootMigrationFailureMessage(DataRootMigrationException e) {
   return t.data_storage_migrate_failed(message: e.message);
 }
 
-/// 失败遮罩原因下面那行灰字建议。「换一个空文件夹、别选安装目录、别让文件被占用」只对
+/// 仅供单测：直接驱动自定义数据根的提交。
+@visibleForTesting
+Future<void> commitCustomDataRootForTesting(
+  SharedPreferences sp,
+  String newRoot,
+) => _DataRootWidgetState._commitCustomRoot(sp, newRoot, null);
+
+/// 失败 / 完成提示里最多逐条列出的路径数。
+const int _kMigrationPathsShown = 8;
+
+String _migrationPathList(List<String> items) => <String>[
+  ...items.take(_kMigrationPathsShown),
+  if (items.length > _kMigrationPathsShown)
+    t.data_storage_migrate_more_items(total: items.length),
+].join('\n');
+
+/// 迁移成功、旧位置又有新文件没删时的提示。
+String dataRootMigrationKeptMessage(List<String> paths) =>
+    t.data_storage_migrate_kept_old(items: _migrationPathList(paths));
+
+/// 迁移成功、但有链接没能改指到新位置时的提示。
+String dataRootMigrationBrokenLinksMessage(List<String> links) =>
+    t.data_storage_migrate_broken_links(items: _migrationPathList(links));
+
+/// 迁移成功、但旧版误搬过来的内容还有留在原处的：没有删，说清楚在哪。
+String dataRootMigrationFixedLeftMessage(List<String> paths) =>
+    t.data_storage_migrate_fixed_left(items: _migrationPathList(paths));
+
+/// 失败遮罩原因下面那段建议。
+///
+/// 回滚没还原干净时必须说具体位置：有唯一一份留在新位置的，写清从哪移回哪、不要删；只是副本
+/// 没删掉的，写清旧位置完整、哪些可以删。这时绝不能给「换个空文件夹重试」——照做会把数据
+/// 分到第三处。
+///「换一个空文件夹、别选安装目录、别让文件被占用」只对
 /// 用户自己挑了目标文件夹的迁移有意义：Android 内部 / 外部互迁的目标是固定的，用户没
 /// 文件夹可换；撞名的原因文案已经说清该改哪两个文件，再配这句只会把人往错的方向带。
 String? dataRootMigrationFailureHint(
   Object error,
   DataRootMigrationTarget target,
 ) {
+  if (error is DataRootMigrationException) {
+    if (error.retained.isNotEmpty) {
+      // 太多就归到搬移单位（整个目录 / 顶层项），仍是完整的对应关系。
+      final List<DataRootRetainedMove> moves =
+          error.retained.length > _kMigrationPathsShown &&
+              error.retainedRoots.isNotEmpty
+          ? error.retainedRoots
+          : error.retained;
+      return t.data_storage_migrate_retained(
+        items: _migrationPathList(<String>[
+          for (final DataRootRetainedMove m in moves)
+            t.data_storage_migrate_retained_item(from: m.from, to: m.to),
+        ]),
+      );
+    }
+    if (error.leftoverPaths.isNotEmpty) {
+      return t.data_storage_migrate_leftovers(
+        items: _migrationPathList(error.leftoverPaths),
+      );
+    }
+  }
   if (error is DataRootNameCollisionException) return null;
   if (target.androidDocumentsLocation != null) return null;
   return t.data_storage_migrate_failed_suggestions;
@@ -662,14 +782,15 @@ class _DataRootWidgetState extends State<_DataRootWidget> {
     final String? previousBookmark = sp.getString(
       MacOSDataRootAccess.dataRootBookmarkPrefKey,
     );
-    final bool bookmarkStored = await MacOSDataRootAccess.storeBookmark(
-      sp,
-      macOSBookmark,
-    );
-    if (!bookmarkStored) {
-      throw const DataRootMigrationException('写入 macOS 数据根授权失败');
-    }
+    final String? previousRoot = sp.getString(AppPaths.dataRootPrefKey);
     try {
+      final bool bookmarkStored = await MacOSDataRootAccess.storeBookmark(
+        sp,
+        macOSBookmark,
+      );
+      if (!bookmarkStored) {
+        throw const DataRootMigrationException('写入 macOS 数据根授权失败');
+      }
       final bool rootStored = await sp.setString(
         AppPaths.dataRootPrefKey,
         newRoot,
@@ -678,6 +799,9 @@ class _DataRootWidgetState extends State<_DataRootWidget> {
         throw const DataRootMigrationException('写入新数据根设置失败');
       }
     } catch (e) {
+      // `setString` 返回 false 时新值已经进了内存缓存，之后任何一次成功的偏好写入都会把它
+      // 带进磁盘：下次启动就指向已经回滚、空着的新根。必须把旧值写回去。
+      await _restorePrefString(sp, AppPaths.dataRootPrefKey, previousRoot);
       final bool bookmarkRestored = await MacOSDataRootAccess.restoreBookmark(
         sp,
         previousBookmark,
@@ -685,6 +809,7 @@ class _DataRootWidgetState extends State<_DataRootWidget> {
       if (!bookmarkRestored) {
         throw DataRootMigrationException('写入新数据根设置失败，且恢复旧授权失败', cause: e);
       }
+      if (e is DataRootMigrationException) rethrow;
       throw DataRootMigrationException('写入新数据根设置失败', cause: e);
     }
   }
