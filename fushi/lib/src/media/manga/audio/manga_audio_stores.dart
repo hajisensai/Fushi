@@ -26,7 +26,7 @@ import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
 import 'package:fushi/src/storage/app_storage_areas.dart';
 
 Directory _castDir(AudioProductionHost appModel) => Directory(
-  AppStorageArea.ttsCast.pathUnder(appModel.databaseDirectory.path),
+  EngineStorageArea.ttsCast.pathUnder(appModel.databaseDirectory.path),
 );
 
 /// 每卷演出稿：`<db>/tts_cast/<sha1>.manga-script.json`。
@@ -40,7 +40,7 @@ MangaAnnotationLedgerStore mangaAnnotationLedgerStoreFor(
 
 /// 成品根目录。
 Directory mangaAudioRoot(AudioProductionHost appModel) => Directory(
-  AppStorageArea.mangaAudio.pathUnder(appModel.databaseDirectory.path),
+  EngineStorageArea.mangaAudio.pathUnder(appModel.databaseDirectory.path),
 );
 
 /// 一卷的成品清单文件。
@@ -49,7 +49,7 @@ File mangaRenderManifestFile(AudioProductionHost appModel, String bookKey) =>
 
 /// 广播剧 / 动画音轨成品根目录。
 Directory mangaDramaRoot(AudioProductionHost appModel) => Directory(
-  AppStorageArea.mangaDrama.pathUnder(appModel.databaseDirectory.path),
+  EngineStorageArea.mangaDrama.pathUnder(appModel.databaseDirectory.path),
 );
 
 /// 一卷的广播剧成品清单文件。

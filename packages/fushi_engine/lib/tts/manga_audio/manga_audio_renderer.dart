@@ -38,6 +38,7 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_batch.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_narrator.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render_plan.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_retired.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:fushi_engine/tts/render/tts_unvoiced.dart';
@@ -454,6 +455,7 @@ class MangaAudioRenderer {
         extras: previous?.extras,
         lineExtras: previous?.liveLineExtras,
         pageExtras: previous?.pageExtras,
+        retired: previous?.retired,
       );
       await batch.publishAndCommit(() => manifest.save(manifestFile));
       resolved.forEach(ledger.resolve);
@@ -1139,6 +1141,7 @@ class MangaAudioRenderer {
       p.basename(manifestFile.path),
       '${p.basename(manifestFile.path)}.tmp',
       for (final MangaRenderedLine l in manifest.lines) l.file,
+      for (final MangaRetiredAudio r in manifest.retired) r.file,
     };
     final Set<String> lineIds = <String>{
       for (final MangaRenderedLine l in manifest.lines) l.lineId,
@@ -1156,7 +1159,8 @@ class MangaAudioRenderer {
         engineLog.log('MangaAudioRenderer.sweep', err, stack);
       }
     }
-    // 本地音频的保留副本：清单里没有哪句还标着它（换回合成 / 换了另一段）就删。
+    // 本地音频的保留副本：清单里没有哪句还标着它（换回合成 / 换了另一段）就删。退下来的
+    // 句子也算标着：那是用户自己的音频，跟着旧台词一起留到用户丢弃为止。
     final Directory local = Directory(
       p.join(directory.path, kMangaLocalAudioDirName),
     );
@@ -1164,6 +1168,10 @@ class MangaAudioRenderer {
     final Set<String> sigs = <String>{
       for (final MangaRenderedLine l in manifest.lines)
         if (l.voice case final String v
+            when v.startsWith(kMangaLocalVoicePrefix))
+          v.substring(kMangaLocalVoicePrefix.length),
+      for (final MangaRetiredAudio r in manifest.retired)
+        if (r.row['voice'] case final String v
             when v.startsWith(kMangaLocalVoicePrefix))
           v.substring(kMangaLocalVoicePrefix.length),
     };

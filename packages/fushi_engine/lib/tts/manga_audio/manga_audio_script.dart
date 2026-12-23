@@ -25,6 +25,8 @@ import 'package:fushi_engine/tts/cast/cast_name_referents.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/cast/cast_voice_assignment.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_page_update.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_retired.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 
 export 'package:fushi_engine/tts/cast/cast_line_direction.dart'
@@ -352,7 +354,56 @@ class MangaScriptLine {
     tone: tone,
   );
 
+  /// 同一句换到第 [page] 页（卷就地更新后页号变了、内容没变）。
+  MangaScriptLine onPage(int page) =>
+      page == this.page ? this : _copy(page: page);
+
   MangaScriptLine copyWith({
+    List<int>? blocks,
+    String? speaker,
+    CastLineKind? kind,
+    int? beatMs,
+    CastEmotion? emotion,
+    int? intensity,
+    int? seed,
+    String? tone,
+    Map<int, String>? textFixes,
+    TtsCastSource? source,
+    MangaLineAudioSource? audio,
+    String? voice,
+    String? say,
+    CastNameReferents? nameRefs,
+    bool clearEmotion = false,
+    bool clearIntensity = false,
+    bool clearVoice = false,
+    bool clearSay = false,
+    bool clearSeed = false,
+    bool clearTone = false,
+  }) => _copy(
+    blocks: blocks,
+    speaker: speaker,
+    kind: kind,
+    beatMs: beatMs,
+    emotion: emotion,
+    intensity: intensity,
+    seed: seed,
+    tone: tone,
+    textFixes: textFixes,
+    source: source,
+    audio: audio,
+    voice: voice,
+    say: say,
+    nameRefs: nameRefs,
+    clearEmotion: clearEmotion,
+    clearIntensity: clearIntensity,
+    clearVoice: clearVoice,
+    clearSay: clearSay,
+    clearSeed: clearSeed,
+    clearTone: clearTone,
+  );
+
+  MangaScriptLine _copy({
+    int? page,
     List<int>? blocks,
     String? speaker,
     CastLineKind? kind,
@@ -379,7 +430,7 @@ class MangaScriptLine {
         ? null
         : emotion ?? this.emotion;
     return MangaScriptLine(
-      page: page,
+      page: page ?? this.page,
       blocks: blocks ?? this.blocks,
       speaker: speaker ?? this.speaker,
       kind: kind ?? this.kind,
@@ -587,12 +638,14 @@ class MangaAudioScript {
     Map<int, MangaPageDirective>? pages,
     Set<int>? annotatedPages,
     List<String>? audiobookSources,
+    List<MangaRetiredPage>? retired,
   }) : voices = voices ?? CastVoiceAssignment(),
        roster = roster ?? <String, TtsCastCharacter>{},
        lines = lines ?? <MangaScriptLine>[],
        pages = pages ?? <int, MangaPageDirective>{},
        annotatedPages = annotatedPages ?? <int>{},
-       audiobookSources = audiobookSources ?? <String>[];
+       audiobookSources = audiobookSources ?? <String>[],
+       retired = retired ?? <MangaRetiredPage>[];
 
   static const int schemaVersion = 1;
 
@@ -624,6 +677,24 @@ class MangaAudioScript {
   /// 键 = 没关联）；「整个系列一起关联」由应用层把同一份列表写进系列里每一卷的演出稿，
   /// 不另立 sidecar。
   final List<String> audiobookSources;
+
+  /// 卷就地更新时退下来的页（图换过 / 被删掉）：旧台词原样留着待重标，不参与播放与生成
+  /// （见 `manga_audio_retired.dart`）。整卷重新标注、重置都不动它，只有用户明确丢弃才删。
+  final List<MangaRetiredPage> retired;
+
+  MangaRetiredState retiredStateOf(MangaRetiredPage page) =>
+      switch (page.toPage) {
+        null => MangaRetiredState.pageDeleted,
+        final int now when annotatedPages.contains(now) =>
+          MangaRetiredState.reannotated,
+        _ => MangaRetiredState.awaitingAnnotation,
+      };
+
+  /// 图换过、还没重新标注的页（现在的页号，升序）。
+  List<int> get pagesAwaitingReannotation => <int>{
+    for (final MangaRetiredPage r in retired)
+      if (retiredStateOf(r) == MangaRetiredState.awaitingAnnotation) r.toPage!,
+  }.toList()..sort();
 
   /// 一句最终怎么出声：用户亲手定的音源（[MangaLineAudioSource.byUser]）优先，不受
   /// 策略约束；否则按 [sourcePolicy]——只合成时忽略匹配写下的片段，「只用有声书」时
@@ -870,6 +941,10 @@ class MangaAudioScript {
     },
     'annotated': annotatedPages.toList()..sort(),
     if (audiobookSources.isNotEmpty) 'books': audiobookSources,
+    if (retired.isNotEmpty)
+      'retired': <Object?>[
+        for (final MangaRetiredPage r in retired) r.toJson(),
+      ],
   };
 
   static MangaAudioScript fromJson(Object? raw) {
@@ -881,6 +956,7 @@ class MangaAudioScript {
     final Object? seed = raw['seed'];
     final Object? signature = raw['ocr'];
     final Object? books = raw['books'];
+    final Object? retired = raw['retired'];
     final List<MangaScriptLine> parsed = <MangaScriptLine>[
       if (lines is List)
         for (final Object? l in lines)
@@ -920,6 +996,12 @@ class MangaAudioScript {
           for (final Object? b in books)
             if (b is String && b.isNotEmpty) b,
       }.toList(),
+      retired: <MangaRetiredPage>[
+        if (retired is List)
+          for (final Object? r in retired)
+            if (MangaRetiredPage.fromJson(r) case final MangaRetiredPage page)
+              page,
+      ],
     );
   }
 }
@@ -935,6 +1017,19 @@ List<MangaScriptLine> _stableSortByPage(List<MangaScriptLine> lines) {
   return <MangaScriptLine>[
     for (final (int, MangaScriptLine) e in indexed) e.$2,
   ];
+}
+
+/// 拿着换页之前读出来的演出稿来存盘：页号已经对不上现在的卷，写下去就把每一页的台词挂到
+/// 别的页上（BUG-6339）。调用方要重读最新稿再改。
+class MangaAudioScriptRelocatedException implements Exception {
+  const MangaAudioScriptRelocatedException(this.bookKey);
+
+  final String bookKey;
+
+  @override
+  String toString() =>
+      'MangaAudioScriptRelocatedException($bookKey): the script was loaded '
+      'before the volume pages moved';
 }
 
 /// 每卷一份演出稿：`<root>/<sha1(bookKey)>.manga-script.json`。后缀与小说选角表
@@ -995,10 +1090,28 @@ class MangaAudioScriptStore {
 
   /// 原子写：先写同目录临时文件并 flush，再 rename 覆盖。无条件覆盖盘上的稿子
   /// （标注任务、ctl 这类自己持有最新稿的写入方用）。界面上的会话（制作台、逐句复核）
-  /// 读盘后可能被这些写入方抢先，一律走 [saveIfCurrent]。
+  /// 读盘后可能被这些写入方抢先，一律走 [saveIfCurrent]。读盘之后卷换过页号、或页号还没
+  /// 换完的，谁都不能写回：抛 [MangaAudioScriptRelocatedException]。
   Future<void> save(String bookKey, MangaAudioScript script) {
     final File f = fileFor(bookKey);
-    return _serialized(f, (_ScriptFileState state) => _write(f, state, script));
+    return _serialized(f, (_ScriptFileState state) {
+      final int? loaded = script.storeRevision;
+      if (MangaAudioPageUpdates.holdsScript(bookKey) ||
+          (loaded != null && loaded < state.relocatedAt)) {
+        throw MangaAudioScriptRelocatedException(bookKey);
+      }
+      return _write(f, state, script);
+    });
+  }
+
+  /// 卷换了页号：放上已经按新页号改好的 [relocated]。之前读出去的稿子从此都存不回来
+  /// （见 [save]）。
+  Future<void> replaceRelocated(String bookKey, MangaAudioScript relocated) {
+    final File f = fileFor(bookKey);
+    return _serialized(f, (_ScriptFileState state) async {
+      await _write(f, state, relocated);
+      state.relocatedAt = state.revision;
+    });
   }
 
   /// 导入回滚或撤销：保留备份的原始字节，包括当前版本不认识的字段。
@@ -1023,7 +1136,8 @@ class MangaAudioScriptStore {
   Future<bool> saveIfCurrent(String bookKey, MangaAudioScript script) {
     final File f = fileFor(bookKey);
     return _serialized(f, (_ScriptFileState state) async {
-      if (script.storeRevision == null ||
+      if (MangaAudioPageUpdates.holdsScript(bookKey) ||
+          script.storeRevision == null ||
           script.storeRevision != state.revision) {
         return false;
       }
@@ -1051,4 +1165,7 @@ class _ScriptFileState {
 
   /// 本进程里这份文件被写过几次。
   int revision = 0;
+
+  /// 最近一次换页号写下的修订：比它早读出来的稿子页号都是旧的。
+  int relocatedAt = 0;
 }

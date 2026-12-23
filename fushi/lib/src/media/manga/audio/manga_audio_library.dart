@@ -24,10 +24,15 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart'
     show MokuroPayload, parseMangaJson;
+import 'package:fushi_engine/tts/manga_audio/manga_audio_page_update.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_registration.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart'
     show mangaPayloadOcrSignature;
 import 'package:path/path.dart' as p;
+
+export 'package:fushi_engine/tts/manga_audio/manga_audio_registration.dart'
+    show mangaAudioCues, mangaAudioLinePath;
 
 /// 一本漫画已登记的有声成品。
 class MangaAudioRegistration {
@@ -47,28 +52,6 @@ class MangaAudioRegistration {
   String linePath(MangaRenderedLine line) =>
       mangaAudioLinePath(manifestFile, line);
 }
-
-/// 清单里一句音频（相对清单目录）的绝对路径。
-String mangaAudioLinePath(File manifestFile, MangaRenderedLine line) =>
-    p.normalize(p.join(manifestFile.parent.path, line.file));
-
-/// 库里每句一条 cue（与清单行一一对应）。
-List<AudioCue> mangaAudioCues(String bookKey, MangaRenderManifest manifest) =>
-    <AudioCue>[
-      for (int i = 0; i < manifest.lines.length; i++)
-        _cueFor(bookKey, manifest.lines[i], i),
-    ];
-
-AudioCue _cueFor(String bookKey, MangaRenderedLine line, int index) =>
-    AudioCue()
-      ..bookKey = bookKey
-      ..chapterHref = mangaPageHref(line.page)
-      ..sentenceIndex = index
-      ..textFragmentId = mangaBlocksFragment(line.blocks)
-      ..text = line.text
-      ..startMs = 0
-      ..endMs = line.durationMs
-      ..audioFileIndex = index;
 
 /// 登记（或整份替换）[bookKey] 的漫画有声成品。幂等：同一份清单重复登记得到同样的
 /// 行；换了清单则音频列表、对齐与 cue 整组换掉。进度按仓库层既有规则处理：音频列表
@@ -167,7 +150,7 @@ Future<bool> updateMangaAudioLines(
   }
   final List<AudioCue> nextCues = <AudioCue>[
     for (int i = 0; i < stored.length; i++)
-      indexes.contains(i) ? _cueFor(bookKey, manifest.lines[i], i) : stored[i],
+      indexes.contains(i) ? mangaAudioCue(bookKey, manifest.lines[i], i) : stored[i],
   ];
   // 句子结构没变、只换了这几句的音频：cue、音频列表与续听位置一起改，断点仍在同一句
   // （落在被换的句子里就从它开头接着听），不按「换了一套音频」归零。
@@ -181,13 +164,16 @@ Future<bool> updateMangaAudioLines(
   return true;
 }
 
-/// [bookKey] 登记过的漫画有声成品；没有、不是漫画格式、清单读不出来都返回 null。
+/// [bookKey] 登记过的漫画有声成品；没有、不是漫画格式、清单读不出来都返回 null。卷就地
+/// 更新后清单还没换到新页号（上次中断、外部清单所在的盘刚接回来）时先补做完；补不完也是
+/// null——旧页号的清单不能拿来播（BUG-6339）。
 Future<MangaAudioRegistration?> loadMangaAudio(
   FushiDatabase db,
   String bookKey,
 ) async {
   final AudiobookRow? row = await db.getAudiobookByBookKey(bookKey);
   if (row == null || row.alignmentFormat != kMangaAlignmentFormat) return null;
+  if (!await MangaAudioPageUpdates.settle(db, bookKey)) return null;
   final File manifestFile = File(
     rootRegistry.localPathOrEmpty(row.alignmentPath),
   );

@@ -81,6 +81,13 @@ class CastVoicingEntry {
 
   final String lineId;
 
+  /// 同一条记录换了行身份（漫画卷就地更新后页号变了）。
+  CastVoicingEntry withLineId(String lineId) => CastVoicingEntry(
+    lineId: lineId,
+    placeholderMs: placeholderMs,
+    attempts: attempts,
+  );
+
   /// 成品里占了多长的静音。
   int placeholderMs;
 

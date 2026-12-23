@@ -532,7 +532,8 @@ List<int> mangaPagesToAnnotate(
 ];
 
 /// OCR 重跑过（签名不一致）时整卷重新标注：块下标已不可信，所有行（含用户手改的）、
-/// 页指令、已标页与失败账本一起清掉；角色表与声音指派保留。返回是否清过。
+/// 页指令、已标页与失败账本一起清掉；角色表与声音指派保留，卷更新时退下来的旧台词
+/// （[MangaAudioScript.retired]）也不动。返回是否清过。
 bool resetStaleMangaScript(
   MangaAudioScript script,
   MangaAnnotationLedger ledger,

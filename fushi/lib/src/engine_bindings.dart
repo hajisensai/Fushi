@@ -169,6 +169,11 @@ EngineHostBindings appEngineHostBindings() => EngineHostBindings(
       : const HostNotApplicable<PlatformSystemProxyReader>(
           '桌面三平台引擎自己有原生读取；iOS 没有读取通道',
         ),
+  // 漫画卷就地换页表时与标注 / 生成 / 导入导出 / 广播剧任务互斥（BUG-6339）。任务表挂在
+  // AppModel 上，建好后由它绑进来；没绑的 isolate（弹窗 / 副屏）里没有这些任务。
+  mangaAudioVolumeGate: const HostProvided<MangaAudioVolumeGate>(
+    AppMangaAudioVolumeGate(),
+  ),
 );
 
 /// 装本 isolate 的引擎装配（[installEngine]，一个 isolate 只能装一次）与别的包的装配点。

@@ -27,7 +27,7 @@ const String kSeriesKeyStandalone = 'standalone:';
 SeriesCastStore seriesCastStoreFor(AudioProductionHost appModel) =>
     SeriesCastStore(
       Directory(
-        AppStorageArea.ttsCast.pathUnder(appModel.databaseDirectory.path),
+        EngineStorageArea.ttsCast.pathUnder(appModel.databaseDirectory.path),
       ),
     );
 

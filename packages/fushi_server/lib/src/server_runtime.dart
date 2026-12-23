@@ -17,6 +17,7 @@ import 'package:fushi_engine/media/library_enrichment/library_enrichment.dart';
 import 'package:fushi_engine/media/torrent/bt_site_legacy_migration.dart';
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_page_update.dart';
 import 'package:fushi_engine/utils/net/app_proxy.dart';
 import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/config/server_config.dart';
@@ -268,6 +269,9 @@ Future<ExitCode> _withInstalledRuntime(
   // 只有 audioRoot 的旧目录模式有声书行落成文件列表（与 app 启动对偶；幂等）。
   // 要在来源根绑定之后（落表要把目录解析成本机路径）。服务端没有界面可挡，等它做完再起服务：host 清单 / 内容版本只认存下来的列表。
   await materializeLegacyAudioRoots(db);
+  // 上次就地更新漫画卷时断在半路的有声内容接着换到新页号（与 app 启动对偶，BUG-6339）；
+  // 要在来源根绑定之后、任何扫描之前。
+  await MangaAudioPageUpdates.settleAll(db);
   final ServerPrefs prefs = await ServerPrefs.open(db);
   await settleServerLegacyBuiltinBtSites(db, prefs);
   final ServerIdentity identity = await ServerIdentity.loadOrCreate(prefs);
