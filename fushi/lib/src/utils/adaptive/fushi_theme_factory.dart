@@ -595,7 +595,7 @@ ThemeData buildFushiThemeData({
     // 2026-10 进度统一：Fushi*ProgressIndicator 包装在 MD3 下画 Material 3
     // Expressive 的波浪进度（自绘，见 fushi_expressive_progress.dart），尺寸 /
     // 线宽 / 缝 / 配色都从这里读；绕过包装的原生控件吃 2024 版（圆头、缝、
-    // 停止点）。两者同一套参数：线宽 4、缝 4、轨道 secondaryContainer、已填段
+    // 停止点）。两者同一套参数：线宽 4、缝 4、轨道 primary 22%、已填段
     // primary。墨水屏保留 2023 版（缝与停止点在低分辨率面板上会糊成灰点，包装
     // 在墨水屏下也退回原控件）。
     progressIndicatorTheme: ProgressIndicatorThemeData(
@@ -603,7 +603,9 @@ ThemeData buildFushiThemeData({
       // 正是官方给的启用方式。
       // ignore: deprecated_member_use
       year2023: eink,
-      linearTrackColor: eink ? null : cs.secondaryContainer,
+      // 轨道从已填段自己的颜色淡出来。secondaryContainer 可能是另一个色相
+      // （封面取色 / 只钉了主色的自定义主题）：橄榄色进度条配淡紫轨道。
+      linearTrackColor: eink ? null : cs.primary.withValues(alpha: 0.22),
       linearMinHeight: eink ? null : 4,
       trackGap: eink ? null : 4,
       borderRadius: const BorderRadius.all(Radius.circular(4)),

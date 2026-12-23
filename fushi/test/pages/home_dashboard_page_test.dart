@@ -28,6 +28,7 @@ import 'package:fushi_engine/stats/study_goal_language.dart'
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/pages/implementations/collections_page.dart';
+import 'package:fushi/src/pages/implementations/home_widget_rows.dart';
 import 'package:fushi/src/pages/implementations/home_dashboard_page.dart';
 import 'package:fushi/src/pages/implementations/home_dashboard_widgets.dart';
 import 'package:fushi/src/models/home_widget_layout.dart';
@@ -1215,7 +1216,7 @@ void main() {
     final String time = formatStatTime(600000);
     // 「过去一周」大格里也写时长，只看「今日」格。
     final Finder todayTime = find.descendant(
-      of: find.byKey(studyCardKey),
+      of: find.byKey(const ValueKey<String>('home-today-time')),
       matching: find.text(time),
     );
     expect(todayTime, findsOneWidget);
@@ -1235,7 +1236,9 @@ void main() {
     semantics.dispose();
   });
 
-  testWidgets('宽网格 · 两行高的「过去一周」写日均与时长，「今日」柱条占满整宽', (WidgetTester tester) async {
+  testWidgets('宽网格 · 两行高的「过去一周」写日均与时长，「今日」不重复周图、改列当天明细', (
+    WidgetTester tester,
+  ) async {
     useSize(tester, const Size(1400, 1000));
     await storeHomeLayout(
       wide: const <HomeWidgetItem>[
@@ -1270,10 +1273,48 @@ void main() {
       findsOneWidget,
     );
     final Rect card = tester.getRect(find.byKey(studyCardKey));
+    // 两张卡不画同一份近 7 天柱条；空出来的地方铺满当天的数。
+    expect(find.byKey(const ValueKey<String>('home-today-week')), findsNothing);
+    final Finder details = find.byKey(
+      const ValueKey<String>('home-today-details'),
+    );
+    expect(tester.getSize(details).width, greaterThan(card.width * 0.8));
+    expect(
+      find.descendant(of: details, matching: find.text(t.home_filter_read)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: details, matching: find.byType(HomeWidgetStat)),
+      findsAtLeastNWidgets(5),
+    );
+  });
+
+  testWidgets('宽网格 · 首页没有「过去一周」时，「今日」照旧带柱条', (WidgetTester tester) async {
+    useSize(tester, const Size(1400, 1000));
+    await storeHomeLayout(
+      wide: const <HomeWidgetItem>[
+        HomeWidgetItem(HomeWidgetKind.today, HomeWidgetSize(3, 2)),
+      ],
+    );
+    await seedLegacyReading(
+      title: '书',
+      dateKey: FushiTimeFormat.dayKey(DateTime.now()),
+      charsRead: 7000,
+      timeMs: 50 * 60000,
+    );
+    await tester.pumpWidget(buildApp());
+    await pumpDashboard(tester);
     final Rect bars = tester.getRect(
       find.byKey(const ValueKey<String>('home-today-week')),
     );
-    expect(bars.width, greaterThan(card.width * 0.8));
+    expect(
+      bars.width,
+      greaterThan(tester.getSize(find.byKey(studyCardKey)).width * 0.8),
+    );
+    expect(
+      find.byKey(const ValueKey<String>('home-today-details')),
+      findsNothing,
+    );
   });
 
   for (final double width in <double>[320, 360, 420]) {
@@ -4904,6 +4945,36 @@ void main() {
     );
     expect(enter, findsOneWidget);
     expect(appModel.prefsRepo.homeWidgetLayout.wide, _pinned(custom));
+  });
+
+  testWidgets('编辑首页：不带卡底的「最近添加」标题给删除角标让位', (WidgetTester tester) async {
+    useSize(tester, const Size(1280, 900));
+    await db.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: const Value('recent-only'),
+        title: const Value('刚导入的视频'),
+        videoPath: Value(rootRegistry.toStored('/abs/recent-only.mp4')),
+        importedAt: Value(DateTime.now().millisecondsSinceEpoch),
+      ),
+    );
+    await storeHomeLayout(
+      wide: const <HomeWidgetItem>[
+        HomeWidgetItem(HomeWidgetKind.recentlyAdded, HomeWidgetSize(4, 2)),
+      ],
+    );
+    await tester.pumpWidget(buildApp());
+    await pumpDashboard(tester);
+    double inset() =>
+        tester
+            .getTopLeft(sectionTitle(recentCardKey, t.home_recently_added))
+            .dx -
+        tester.getTopLeft(find.byKey(recentCardKey)).dx;
+    expect(inset(), closeTo(0, 0.5));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('home-toolbar-edit-home')),
+    );
+    await pumpDashboard(tester);
+    expect(inset(), greaterThanOrEqualTo(18));
   });
 
   testWidgets('焦点可遍历：Tab 能落到主角卡（整卡是唯一停靠点）与横滑行封面卡', (WidgetTester tester) async {

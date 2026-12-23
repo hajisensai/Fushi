@@ -64,8 +64,8 @@ class FushiOptionSelectionPage<T> extends StatelessWidget {
     // other entry is a plain tappable row. No navigation chevron — tapping an
     // option pops this page with its value, it does not drill into a subpage,
     // so a `chevron_right` would falsely imply a deeper level.
-    // Apple 选择列表：行尾是强调色细对勾（iOS 设置的单选口径）。
-    final bool apple = isGlassDesign(context);
+    // Apple / Fushi 选择列表：行尾是强调色细对勾（iOS 设置的单选口径）。
+    final bool apple = usesAppleContentLayer(context);
     final List<Widget> rows = options.map((FushiOptionSelectionOption<T> o) {
       final bool isSelected = o.value == selected;
       return AdaptiveSettingsRow(

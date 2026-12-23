@@ -37,6 +37,8 @@ import 'package:fushi/src/media/video/cover_ui/cover_aspect_probe.dart'
     show CoverAspectProbe;
 import 'package:fushi/src/sync/remote_download_progress_badge.dart'
     show RemoteDownloadProgressBadge;
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart'
+    show rethemeFushiWithScheme;
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show ShellClip, shellShape;
 import 'package:fushi/src/utils/app_ui_scale.dart';
@@ -94,15 +96,17 @@ ThemeData mediaPosterDetailTheme(ThemeData base, FushiCoverBlockColors colors) {
     base,
     colors,
   );
-  return base.copyWith(
-    colorScheme: scheme,
+  // 组件主题（进度条轨道、菜单、分段……）把 scheme 烘进了自己的字段，只换
+  // colorScheme 会留下全局主题的颜色：整套按面板配色重建。
+  final ThemeData themed = rethemeFushiWithScheme(base, scheme);
+  return themed.copyWith(
     scaffoldBackgroundColor: bg,
     canvasColor: bg,
     cardColor: mix(0.06),
     dividerColor: mix(0.18),
     textTheme: base.textTheme.apply(bodyColor: on, displayColor: on),
     iconTheme: base.iconTheme.copyWith(color: on),
-    extensions: base.extensions.values.followedBy(panelApple),
+    extensions: themed.extensions.values.followedBy(panelApple),
   );
 }
 
@@ -132,6 +136,26 @@ class _MediaPosterDetailThemeState extends State<MediaPosterDetailTheme> {
   ColorScheme? _scheme;
   ImageProvider? _resolvedFor;
   Brightness? _resolvedBrightness;
+
+  ThemeData? _themedBase;
+  FushiCoverBlockColors? _themedColors;
+  ThemeData? _themed;
+
+  /// 建一整套主题不便宜，配色没变就用上一份（页面每次重建都会走到 build）。
+  ThemeData _themeFor(ThemeData base, FushiCoverBlockColors colors) {
+    final FushiCoverBlockColors? last = _themedColors;
+    if (_themed != null &&
+        identical(_themedBase, base) &&
+        last != null &&
+        last.container == colors.container &&
+        last.onContainer == colors.onContainer &&
+        last.accent == colors.accent) {
+      return _themed!;
+    }
+    _themedBase = base;
+    _themedColors = colors;
+    return _themed = mediaPosterDetailTheme(base, colors);
+  }
 
   ImageProvider? get _image {
     final ImageProvider? image = widget.image;
@@ -180,7 +204,7 @@ class _MediaPosterDetailThemeState extends State<MediaPosterDetailTheme> {
         ? fushiPosterColors(context, fushiPosterHue(widget.fallbackKey))
         : FushiCoverBlockColors.resolve(base, _scheme);
     return AnimatedTheme(
-      data: mediaPosterDetailTheme(base, colors),
+      data: _themeFor(base, colors),
       duration: fushiMotionDuration(context, FushiMotion.medium),
       curve: FushiMotion.standard,
       child: widget.child,
@@ -249,9 +273,7 @@ class MediaPosterDetailLayout extends StatelessWidget {
     super.key,
   });
 
-  /// 面板顶部（通常是 [MediaPosterDetailHero]）。null = 没有整宽 hero，正文
-  /// 自己在 [slivers] 里排版（合集详情宽屏两栏）：页名淡入的时机由 slivers 里
-  /// 的 [MediaPosterHeroExtent] 登记。
+  /// 面板顶部（通常是 [MediaPosterDetailHero]）。
   final Widget? header;
 
   /// hero 以下的区块（调用页原有的 sliver，原样排进面板）。
@@ -353,35 +375,6 @@ const double kMediaPosterDetailChromeRowHeight = kFushiMastheadBareRowExtent;
 
 /// [MediaPosterDetailChrome] 交给正文的 hero 高度登记口：[MediaPosterDetailLayout]
 /// 把 hero 的实测高度写进来，页头据此在 hero 滚出页头下沿后才淡入作品名。
-/// 没有整宽 header 的海报面板（[MediaPosterDetailLayout.header] 为 null）里充当
-/// hero 的那块：把它的下沿（自身高度 + [leading]，即它在面板里的起点）登记给
-/// [MediaPosterDetailChrome]，页头在它滚出页头下沿后才淡入页名。不在页头下时
-/// 原样返回 [child]。
-class MediaPosterHeroExtent extends StatelessWidget {
-  const MediaPosterHeroExtent({
-    required this.child,
-    this.leading = 0,
-    super.key,
-  });
-
-  final Widget child;
-
-  /// 这块在面板里的上沿偏移（通常是页头让位高度 + 间距）。
-  final double leading;
-
-  @override
-  Widget build(BuildContext context) {
-    final ValueNotifier<double>? extent = _MediaPosterHeroExtentScope.maybeOf(
-      context,
-    );
-    if (extent == null) return child;
-    return FushiHeightReporter(
-      onHeight: (double h) => extent.value = h + leading,
-      child: child,
-    );
-  }
-}
-
 class _MediaPosterHeroExtentScope extends InheritedWidget {
   const _MediaPosterHeroExtentScope({
     required this.extent,
@@ -413,6 +406,7 @@ class MediaPosterDetailChrome extends StatefulWidget {
   const MediaPosterDetailChrome({
     required this.child,
     this.title = '',
+    this.titlePinned = false,
     this.actions = const <Widget>[],
     this.ownPrimaryScroll = false,
     super.key,
@@ -422,6 +416,9 @@ class MediaPosterDetailChrome extends StatefulWidget {
 
   /// 作品名：滚过 hero 后在页头淡入；空 = 页头不写页名。
   final String title;
+
+  /// true = 正文没有自己的大标题，[title] 从一开始就写在页头里（合集宽屏平铺）。
+  final bool titlePinned;
 
   /// 页头右侧的动作（图标按钮原样排，key / tooltip 由调用页给；放不下才收「⋯」）。
   final List<Widget> actions;
@@ -443,6 +440,10 @@ class _MediaPosterDetailChromeState extends State<MediaPosterDetailChrome> {
   /// 作品名开始淡入的主滚动偏移：hero 下沿到达页头下沿时。
   final ValueNotifier<double> _revealStart = ValueNotifier<double>(
     double.infinity,
+  );
+
+  static const Animation<double> _pinned = AlwaysStoppedAnimation<double>(
+    double.negativeInfinity,
   );
 
   /// 页头下沿（状态栏 / 标题行折算后 + 一行），build 时更新。
@@ -492,7 +493,7 @@ class _MediaPosterDetailChromeState extends State<MediaPosterDetailChrome> {
       child: FushiMastheadFrame(
         title: widget.title,
         titleInBody: true,
-        titleRevealOffset: _revealStart,
+        titleRevealOffset: widget.titlePinned ? _pinned : _revealStart,
         actions: widget.actions,
         ownPrimaryScroll: widget.ownPrimaryScroll,
         backKey: const ValueKey<String>('media-poster-detail-back'),
@@ -552,16 +553,10 @@ class MediaPosterDetailHero extends StatelessWidget {
     this.actionsKey,
     this.footer,
     this.aside,
-    this.compact = false,
     super.key,
   });
 
   final String title;
-
-  /// true = 不论面板宽窄一律走窄式版式、顶部不给页头让位：hero 放在一条窄栏
-  /// 里（合集详情宽屏左栏，栏宽约 300～380）时用，背景带 / 斜放封面 / 标题按栏宽
-  /// 排，不按整页的宽式排出溢出。
-  final bool compact;
 
   /// 尾侧附栏（视频合集详情的「接着看」卡 + 作品资料）：宽式且宽度够
   /// （≥ [kMediaPosterDetailAsideMinWidth]）时与标题块顶端对齐、单独占右列，
@@ -635,8 +630,8 @@ class MediaPosterDetailHero extends StatelessWidget {
     final _MediaPosterDetailScope? scope = _MediaPosterDetailScope.maybeOf(
       context,
     );
-    final bool wide = !compact && (scope?.wide ?? true);
-    final double topInset = compact ? 0 : scope?.topInset ?? 0;
+    final bool wide = scope?.wide ?? true;
+    final double topInset = scope?.topInset ?? 0;
     final double radius = scope?.radius ?? 0;
     Widget layout(_HeroPosterFit fit, double? backdropAspect) => LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {

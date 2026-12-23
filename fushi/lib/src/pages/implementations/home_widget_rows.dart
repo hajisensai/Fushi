@@ -313,3 +313,55 @@ class HomeWidgetStat extends StatelessWidget {
     );
   }
 }
+
+/// 小统计铺满给定区域：按宽高决定几列几行，列数取刚好放完的最少列（不留半空的末行），
+/// 放不下的从末尾省掉。
+class HomeWidgetStatGrid extends StatelessWidget {
+  const HomeWidgetStatGrid({super.key, required this.stats});
+
+  final List<({String value, String label})> stats;
+
+  static const double _columnMin = 72;
+  static const double _gap = 12;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (BuildContext context, BoxConstraints box) {
+      final double scale = MediaQuery.textScalerOf(context).scale(1);
+      final int fitRows = (box.maxHeight / (HomeWidgetStat.extent * scale))
+          .floor();
+      if (stats.isEmpty || fitRows < 1) return const SizedBox.shrink();
+      final int fitColumns = math.max(
+        1,
+        ((box.maxWidth + _gap) / (_columnMin * scale + _gap)).floor(),
+      );
+      final int count = math.min(stats.length, fitRows * fitColumns);
+      final int columns = (count / fitRows).ceil();
+      final int rows = (count / columns).ceil();
+      return Column(
+        children: <Widget>[
+          for (int row = 0; row < rows; row++)
+            Expanded(
+              child: Row(
+                spacing: _gap,
+                children: <Widget>[
+                  for (int column = 0; column < columns; column++)
+                    Expanded(
+                      child: row * columns + column >= count
+                          ? const SizedBox.shrink()
+                          : FushiStaggeredEntrance(
+                              index: row * columns + column,
+                              child: HomeWidgetStat(
+                                value: stats[row * columns + column].value,
+                                label: stats[row * columns + column].label,
+                              ),
+                            ),
+                    ),
+                ],
+              ),
+            ),
+        ],
+      );
+    },
+  );
+}

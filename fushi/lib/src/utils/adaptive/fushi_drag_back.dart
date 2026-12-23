@@ -463,6 +463,8 @@ class _FushiDragBackLayerState extends State<FushiDragBackLayer>
     builder: (BuildContext context, BoxConstraints constraints) {
       final Size size = constraints.biggest;
       final FushiZoomFrame? frame = _zoomFrame(route, size);
+      // 落点那一本藏起 / 恢复后，旧快照里的画面就不对了。
+      if (route.syncLanding(frame)) _snapshot.clear();
       // 往回缩的每一帧只变位置：画快照，不整页重画。放大时页面还在加载，实时画。
       _snapshot.allowSnapshotting =
           route.allowSnapshotting &&

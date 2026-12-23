@@ -124,6 +124,8 @@ void main() {
       tester,
       ListView(
         children: <Widget>[
+          // 滚动量之内按钮一直在屏上。
+          const SizedBox(height: 300),
           button(onPressed: () {}),
           const SizedBox(height: 3000),
         ],

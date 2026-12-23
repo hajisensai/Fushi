@@ -81,6 +81,8 @@ import 'package:fushi/src/pages/implementations/home_panorama_panel.dart';
 import 'package:fushi/src/media/panorama/panorama_library.dart'
     show PanoramaWork, PanoramaWorkKind;
 import 'package:fushi/src/pages/implementations/home_srs_panel.dart';
+import 'package:fushi/src/pages/implementations/stat_summary.dart'
+    show computeReadingStreak;
 import 'package:fushi/src/pages/implementations/home_favorites_panel.dart';
 import 'package:fushi/src/anki/anki_view_model.dart'
     show pendingMineCountProvider, pendingMineRecentProvider;
@@ -812,6 +814,12 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// （build 写入，编辑操作 / 添加面板读）。
   HomeGridKind _widgetGrid = HomeGridKind.compact;
   List<HomeWidgetItem> _widgetItemsShown = const <HomeWidgetItem>[];
+
+  /// 首页此刻真的画着「过去一周」：「今日」就不再画同一份近 7 天柱条。
+  bool _weekWidgetShown = false;
+
+  /// 复习组件可用（模块开着）：「今日」明细才列「复习」。
+  bool _srsWidgetAvailable = false;
   Set<HomeWidgetKind> _widgetAvailableKinds = const <HomeWidgetKind>{};
 
   /// 刚添加 / 刚改配置的组件（[HomeWidgetItem.slot]）：网格下一帧把它滚进视野并聚焦。
@@ -1959,6 +1967,10 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
           ];
         }
         _widgetItemsShown = items;
+        _weekWidgetShown = visible.any(
+          (HomeWidgetItem e) => e.kind == HomeWidgetKind.week,
+        );
+        _srsWidgetAvailable = availableKinds.contains(HomeWidgetKind.srsReview);
         // 新手引导卡（用户 2026-10-21：跳过了引导 / 还没导入任何东西时，首页常驻
         // 一个回到引导的入口）。排在网格上面、最先进场。
         final Widget? onboardingCard =

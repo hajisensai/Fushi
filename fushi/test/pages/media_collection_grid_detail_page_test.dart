@@ -915,8 +915,9 @@ void main() {
       await tester.pumpWidget(seriesPage(await seedSeries()));
       await tester.pumpAndSettle();
 
-      // 「编辑标签」只有一个：hero 动作行里的图标钮（tooltip 即它），顶栏没有。
-      expect(find.byTooltip(t.collection_detail_edit_tags), findsOneWidget);
+      // 「编辑标签」只有一个：头部带文字的按钮，顶栏没有。
+      expect(find.text(t.collection_detail_edit_tags), findsOneWidget);
+      expect(find.byTooltip(t.collection_detail_edit_tags), findsNothing);
       expect(
         find.descendant(
           of: find.byKey(

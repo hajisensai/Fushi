@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:fushi/src/utils/adaptive/fushi_zoom_route.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
@@ -390,6 +391,17 @@ class ShelfCoverFrame extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 平贴在色块里 / 缩略图：放大的起点是整块，不是里面这张小封面。
+    if (flat || density == ShelfCoverDensity.compact) {
+      return _buildFrame(context);
+    }
+    return FushiZoomArea(
+      borderRadius: shelfCoverRadius(context),
+      child: _buildFrame(context),
+    );
+  }
+
+  Widget _buildFrame(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final bool compact = density == ShelfCoverDensity.compact;
     final ColorScheme cs = Theme.of(context).colorScheme;

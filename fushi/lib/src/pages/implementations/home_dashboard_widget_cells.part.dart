@@ -981,19 +981,66 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
                         );
                       },
                     );
+                    // 首页已经有「过去一周」时不再画同一份近 7 天柱条，空位换成
+                    // 当天的明细（用户 2026-12-23）；周 / 月目标的本周进度条是另一份
+                    // 数据，照画。
+                    final bool details =
+                        _weekWidgetShown && !(shown?.splitsPeriod ?? false);
                     // 够高时一律上下排：柱条占满整宽，不缩在角上留一片空。
                     if (box.maxWidth >= _kTodayBarsSideWidth &&
                         box.maxHeight < _kTodayStackMinHeight) {
+                      if (details) {
+                        return Row(
+                          spacing: 16,
+                          children: <Widget>[
+                            Expanded(
+                              // 明细里已经逐项写了时长，这半边只写目标。
+                              child: classic
+                                  ? _todayFigure(
+                                      tokens,
+                                      wide: wide,
+                                      dense: dense,
+                                      showTime: false,
+                                    )
+                                  : main,
+                            ),
+                            SizedBox(
+                              width: math.min(
+                                box.maxWidth - _kTodayMainMinWidth - 16,
+                                box.maxWidth * 0.58,
+                              ),
+                              height: math.min(
+                                box.maxHeight,
+                                _kTodayDetailsMaxHeight,
+                              ),
+                              child: _todayDetails(),
+                            ),
+                          ],
+                        );
+                      }
                       // 细柱（设计稿 11-20 #12「宁可把柱状图变小」）：柱状图只占卡宽
                       // 约 20%、最多 7 根 12px 细柱的宽，省出的宽度给左边的大字与
                       // 副行，卡片尺寸不变。
+                      // 再窄也先保证副行（目标 · 时长）写得全，剩下的才给柱条。
                       final double barsWidth = math.min(
-                        math.max(
-                          _kTodayBarsMinWidth,
-                          box.maxWidth * _kTodayBarsWidthShare,
+                        math.min(
+                          math.max(
+                            _kTodayBarsMinWidth,
+                            box.maxWidth * _kTodayBarsWidthShare,
+                          ),
+                          _kTodayBarsMaxWidth,
                         ),
-                        _kTodayBarsMaxWidth,
+                        box.maxWidth -
+                            12 -
+                            (classic
+                                ? _todayFigureMinWidth(
+                                    context,
+                                    tokens,
+                                    dense: dense,
+                                  )
+                                : _kTodayMainMinWidth),
                       );
+                      if (barsWidth < _kTodayBarsLeastWidth) return main;
                       return Row(
                         children: <Widget>[
                           Expanded(child: main),
@@ -1021,11 +1068,16 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
                           SizedBox(height: mainHeight, child: main),
                           const SizedBox(height: gap),
                           Expanded(
-                            child: HomeWidgetOverflowClip(
-                              child: bars(
-                                math.max(16, box.maxHeight - mainHeight - gap),
-                              ),
-                            ),
+                            child: details
+                                ? _todayDetails()
+                                : HomeWidgetOverflowClip(
+                                    child: bars(
+                                      math.max(
+                                        16,
+                                        box.maxHeight - mainHeight - gap,
+                                      ),
+                                    ),
+                                  ),
                           ),
                         ],
                       );
@@ -1037,6 +1089,56 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
       },
     );
   }
+
+  /// 「今日」格的当天明细：阅读 / 观看 / 游戏时长、制卡、已复习、连续天数。有数的排前面，
+  /// 放不下时先省掉还是 0 的。
+  Widget _todayDetails() => Consumer(
+    builder: (BuildContext context, WidgetRef ref, Widget? _) {
+      final String today = _statWindow.todayKey;
+      int ms(List<StatFact> rows) => rows.fold<int>(
+        0,
+        (int sum, StatFact f) => f.dateKey == today ? sum + f.ms : sum,
+      );
+      final int mined = _minedByDay[today] ?? 0;
+      final int reviewed = _srsWidgetAvailable
+          ? ref.watch(homeSrsTodayReviewsProvider).valueOrNull?.count ?? 0
+          : 0;
+      final int streak = computeReadingStreak(<String>{
+        for (final StatFact f in _dailyRows)
+          if (f.ms > 0 || f.chars > 0) f.dateKey,
+      }, today);
+      ({int n, String value, String label}) time(
+        List<StatFact> rows,
+        String label,
+      ) {
+        final int n = ms(rows);
+        return (n: n, value: formatStatTime(n), label: label);
+      }
+
+      final List<({int n, String value, String label})> all =
+          <({int n, String value, String label})>[
+            time(_readingRows, t.home_filter_read),
+            time(_watchRows, t.home_filter_watch),
+            (n: mined, value: '$mined', label: t.stat_mined),
+            if (_srsWidgetAvailable)
+              (n: reviewed, value: '$reviewed', label: t.nav_srs),
+            (
+              n: streak,
+              value: t.stat_format_days(n: streak),
+              label: t.stat_streak,
+            ),
+            time(_gameRows, t.home_filter_game),
+          ];
+      return HomeWidgetStatGrid(
+        key: const ValueKey<String>('home-today-details'),
+        stats: <({String value, String label})>[
+          for (final bool some in <bool>[true, false])
+            for (final ({int n, String value, String label}) e in all)
+              if ((e.n > 0) == some) (value: e.value, label: e.label),
+        ],
+      );
+    },
+  );
 
   /// 「今日」格追踪了非字数目标时：每个目标一页（从主目标那页开始），页上是环 +
   /// 大字 + 「已完成 / 目标」；格子够高时下面再列其余目标的进度行。滑到哪页就把它
@@ -1484,6 +1586,54 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
     );
   }
 
+  /// 宽格 [_todayFigure] 副行的目标半边。副行只写目标（设计稿 11-20 #12）：大字已经是
+  /// 今日字数，副行再写一遍「800 / 1000 字」只会把时长挤成省略号；读到多少由起始侧的
+  /// 目标环给。经典外观只承载一条每日字数目标，所以只有「目标 N」一种写法。
+  String _todayGoalLine() {
+    final int goal = _classicCharsGoal?.target ?? 0;
+    return goal > 0
+        ? t.home_today_goal_target(goal: formatStatCharsAxis(goal))
+        : t.stat_goal_set;
+  }
+
+  String _todayTimeText() {
+    final String todayKey = _statWindow.todayKey;
+    return formatStatTime(
+      _dailyRows.fold<int>(
+        0,
+        (int sum, StatFact f) => f.dateKey == todayKey ? sum + f.ms : sum,
+      ),
+    );
+  }
+
+  static double _todayRingSize({required bool dense}) => dense ? 40 : 56;
+
+  /// 宽格 [_todayFigure] 副行一个字不省要多宽（目标环 + 「目标 N · 时长」）。
+  double _todayFigureMinWidth(
+    BuildContext context,
+    FushiDesignTokens tokens, {
+    required bool dense,
+  }) {
+    final TextPainter painter = TextPainter(
+      text: TextSpan(
+        text: '${_todayGoalLine()} · ${_todayTimeText()}',
+        style: DefaultTextStyle.of(context).style.merge(tokens.type.metadata),
+      ),
+      maxLines: 1,
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      locale: Localizations.maybeLocaleOf(context),
+    )..layout();
+    final double line = painter.width;
+    painter.dispose();
+    return _todayRingSize(dense: dense) +
+        _kTodayRingGap +
+        line +
+        _kTodayTimeIconExtent +
+        // 三段文字各自取整，最多多出几个像素。
+        4;
+  }
+
   /// 「今日」的大字版：今日字数；内容区放得下时下面一行是目标进度（没设目标时是时长，
   /// [HomeWidgetFigureWithLine]）；
   /// [wide] 时起始侧再挂目标环。
@@ -1491,6 +1641,7 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
     FushiDesignTokens tokens, {
     required bool wide,
     required bool dense,
+    bool showTime = true,
   }) {
     final AppModel appModel = ref.read(appProvider);
     // 经典外观只在「没有目标 / 一条全部语言的每日字数目标」时出现（[_todayClassic]），
@@ -1503,18 +1654,9 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
     final String todayKey = _statWindow.todayKey;
     final int todayChars = studyGoalCharsForDay(_dailyRows, todayKey);
     final int goalChars = todayChars;
-    int todayMs = 0;
-    for (final StatFact f in _dailyRows) {
-      if (f.dateKey == todayKey) todayMs += f.ms;
-    }
     final bool hasGoal = goal > 0;
-    final String todayTime = formatStatTime(todayMs);
-    // 副行只写目标（设计稿 11-20 #12）：大字已经是今日字数，副行再写一遍
-    // 「800 / 1000 字」只会把时长挤成省略号；读到多少由起始侧的目标环给。经典外观
-    // 只承载一条每日字数目标（周 / 月目标走目标翻页），所以只有「目标 N」一种写法。
-    final String goalLine = !hasGoal
-        ? t.stat_goal_set
-        : t.home_today_goal_target(goal: formatStatCharsAxis(goal));
+    final String todayTime = _todayTimeText();
+    final String goalLine = _todayGoalLine();
     return Builder(
       builder: (BuildContext context) {
         final HomeWidgetStyle? style = HomeWidgetStyle.maybeOf(context);
@@ -1538,7 +1680,7 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
               FushiIcon(FushiIcons.schedule, size: 13, color: muted),
-              const SizedBox(width: 4),
+              const SizedBox(width: _kTodayTimeIconExtent - 13),
               Text(todayTime, maxLines: 1, style: caption),
             ],
           ),
@@ -1556,8 +1698,10 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
                       style: caption,
                     ),
                   ),
-                  Text(' · ', maxLines: 1, style: caption),
-                  time,
+                  if (showTime) ...<Widget>[
+                    Text(' · ', maxLines: 1, style: caption),
+                    time,
+                  ],
                 ],
               )
             : time;
@@ -1578,10 +1722,10 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
             ExcludeSemantics(
               child: HomeGoalRing(
                 fraction: hasGoal ? (goalChars / goal).clamp(0.0, 1.0) : null,
-                size: dense ? 40 : 56,
+                size: _todayRingSize(dense: dense),
               ),
             ),
-            const SizedBox(width: 14),
+            const SizedBox(width: _kTodayRingGap),
             Expanded(child: column),
           ],
         );
@@ -2203,6 +2347,7 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
           icon: FushiIcons.schedule,
           dense: false,
           bare: shelf,
+          titleInset: shelf && _editingWidgets ? 20 : 0,
           child: list.isEmpty
               ? _widgetEmptyLine(
                   FushiIcons.schedule,
@@ -2537,6 +2682,10 @@ const double _kTodayBarsBelowHeight = 130;
 
 /// 「今日」宽格从这么高起也改成上下排（两行高的格子）。
 const double _kTodayStackMinHeight = 160;
+
+/// 当天明细摆在大字旁边时：大字至少留这么宽，明细至多这么高。
+const double _kTodayMainMinWidth = 170;
+const double _kTodayDetailsMaxHeight = 104;
 const double _kTodayMainMaxHeight = 72;
 
 /// 「今日」目标翻页：主体要多高（柱条挂下面时）、主目标头部约占多高、其余目标每行多高。
@@ -2572,6 +2721,13 @@ const double _kLanguageGoalsCompactMinWidth = 170;
 /// 「今日」结束侧近 7 天柱条占内容宽的比例，与上限（7 根 12px 细柱 + 6 道 5px 间隔）。
 const double _kTodayBarsWidthShare = 0.2;
 const double _kTodayBarsMinWidth = 88;
+
+/// 让位后还剩不到这么宽就不画柱条（7 根柱挤成线看不出高低）。
+const double _kTodayBarsLeastWidth = 48;
+
+/// 「今日」目标环与文字的间距；副行时长前的时钟图标连同间距占多宽。
+const double _kTodayRingGap = 14;
+const double _kTodayTimeIconExtent = 17;
 const double _kTodayBarsMaxWidth = 7 * 12 + 6 * 5;
 
 /// 「继续」主角怎么分：只放主卡 / 其余条目挂在主卡旁 / 挂在主卡下。

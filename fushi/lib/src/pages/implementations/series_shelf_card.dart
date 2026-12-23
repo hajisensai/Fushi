@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/focus/fushi_focus_target.dart';
+import 'package:fushi/src/utils/adaptive/fushi_zoom_route.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -83,15 +84,35 @@ class SeriesShelfCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 合集页从封面放大打开、返回时缩回封面（`zoomFromCard: true`）。
+    final Widget card = FushiZoomSource(
+      id: focusId ?? key,
+      borderRadius: shelfCoverRadius(context),
+      child: Builder(builder: _buildCard),
+    );
+    // 悬停抬升 + 按压下沉（与散书卡同一个壳；多选态关掉，卡片此时是勾选目标）。
+    // 扇形在材质下读 [FushiHoverLift.liftedOf] 展开。
+    return FushiHoverLift(
+      enabled: !selectionMode,
+      builder: (BuildContext _, bool __) => card,
+    );
+  }
+
+  /// [context] 在 [FushiZoomSource] 之下：打开前要从它激活起点。
+  Widget _buildCard(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    VoidCallback? opener(VoidCallback? action) =>
+        action == null ? null : FushiZoomSource.opener(context, action);
     final VoidCallback effectiveTap = selectionMode && onSelectionToggle != null
         ? onSelectionToggle!
-        : onTap;
+        : opener(onTap)!;
     final Widget? front = covers.isEmpty ? null : covers.first;
     final double? progressValue = progress?.clamp(0.0, 1.0);
 
     final Widget card = ContextMenuTrigger(
-      onInvoke: contextMenuInvoker(selectionMode ? null : onSecondaryTap),
+      onInvoke: contextMenuInvoker(
+        selectionMode ? null : opener(onSecondaryTap),
+      ),
       child: Padding(
         padding: EdgeInsets.all(
           ShelfGridCellInset.of(context, tokens.spacing.rowVertical),
@@ -108,7 +129,7 @@ class SeriesShelfCard extends StatelessWidget {
             ),
             splashFactory: NoSplash.splashFactory,
             onTap: effectiveTap,
-            onLongPress: selectionMode ? null : onLongPress,
+            onLongPress: selectionMode ? null : opener(onLongPress),
             child: AspectRatio(
               aspectRatio: slotAspectRatio,
               child: ShelfCoverSelection(
@@ -172,13 +193,7 @@ class SeriesShelfCard extends StatelessWidget {
         child: FushiFocusTarget(id: focusId!, child: card),
       );
     }
-    // 悬停抬升 + 按压下沉（与散书卡同一个壳；多选态关掉，卡片此时是勾选目标）。
-    // 扇形在材质下读 [FushiHoverLift.liftedOf] 展开。
-    final Widget lifted = result;
-    return FushiHoverLift(
-      enabled: !selectionMode,
-      builder: (BuildContext _, bool __) => lifted,
-    );
+    return result;
   }
 }
 

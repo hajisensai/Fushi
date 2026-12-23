@@ -5,6 +5,8 @@ import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_transitions_themes.dart';
 import 'package:fushi/src/utils/adaptive/fushi_zoom_route.dart';
+import 'package:fushi/src/pages/implementations/series_shelf_card.dart';
+import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -106,6 +108,48 @@ Future<ValueNotifier<List<String>>> _pumpShelf(
   return order;
 }
 
+/// 书架封面网格里的一张合集卡，点按打开 [detail]。
+Future<void> _pumpCollection(
+  WidgetTester tester, {
+  required Widget detail,
+  Key? coverKey,
+}) => tester.pumpWidget(
+  MaterialApp(
+    navigatorKey: _navKey,
+    theme: ThemeData(pageTransitionsTheme: fushiMaterialPageTransitionsTheme),
+    home: ShortcutBindingScope(
+      registry: FushiShortcutRegistry()..loadDefaults(TargetPlatform.android),
+      child: Scaffold(
+        body: Align(
+          alignment: Alignment.topLeft,
+          child: SizedBox(
+            width: 180,
+            child: Builder(
+              builder: (BuildContext context) => SeriesShelfCard(
+                key: coverKey,
+                name: '合集名',
+                itemCount: 2,
+                slotAspectRatio: 0.55,
+                covers: const <Widget>[
+                  ColoredBox(color: Colors.red),
+                  ColoredBox(color: Colors.blue),
+                ],
+                onTap: () => Navigator.of(context).push<void>(
+                  adaptivePageRoute<void>(
+                    context: context,
+                    zoomFromCard: true,
+                    builder: (_) => detail,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  ),
+);
+
 /// 整页此刻画在屏幕上的矩形宽与左上角（页面按宽等比缩放）。
 Rect _pageRect(WidgetTester tester) => tester.getRect(find.byKey(_pageKey));
 
@@ -168,7 +212,7 @@ void main() {
         await tester.pump();
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 1));
-        _expectNear(_frame(tester)!.rect, card, 12);
+        _expectNear(_frame(tester)!.tileRect!, card, 12);
 
         await tester.pumpAndSettle();
         expect(_frame(tester), isNull);
@@ -176,7 +220,7 @@ void main() {
 
         _navKey.currentState!.pop();
         await tester.pump();
-        _expectNear((await _lastFrame(tester)).rect, card, 12);
+        _expectNear((await _lastFrame(tester)).tileRect!, card, 12);
         await tester.pumpAndSettle();
         expect(find.byKey(_pageKey), findsNothing);
         expect(tester.takeException(), isNull);
@@ -210,8 +254,8 @@ void main() {
     _navKey.currentState!.pop();
     await tester.pump();
     final FushiZoomFrame last = await _lastFrame(tester);
-    _expectNear(last.rect, _cell(tester, 'a'), 12);
-    expect(last.rect.left, greaterThan(150));
+    _expectNear(last.tileRect!, _cell(tester, 'a'), 12);
+    expect(last.tileRect!.left, greaterThan(150));
   });
 
   testWidgets('返回时那张卡已经没了：原地缩小淡出，不缩进别人的卡', (WidgetTester tester) async {
@@ -244,7 +288,7 @@ void main() {
     expect(_navKey.currentState!.userGestureInProgress, isTrue);
     await gesture.up();
     await tester.pump();
-    _expectNear((await _lastFrame(tester)).rect, card, 12);
+    _expectNear((await _lastFrame(tester)).tileRect!, card, 12);
     await tester.pumpAndSettle();
     expect(find.byKey(_pageKey), findsNothing);
     expect(_navKey.currentState!.userGestureInProgress, isFalse);
@@ -315,7 +359,7 @@ void main() {
     await tester.pump();
     _expectNear(_frame(tester)!.rect, held, 12);
     expect(_navKey.currentState!.userGestureInProgress, isFalse);
-    _expectNear((await _lastFrame(tester)).rect, card, 12);
+    _expectNear((await _lastFrame(tester)).tileRect!, card, 12);
     await gesture.up();
     await tester.pumpAndSettle();
     expect(find.byKey(_pageKey), findsNothing);
@@ -342,6 +386,162 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(_pageKey), findsOneWidget);
     expect(find.byType(FushiZoomTransition), findsNothing);
+  });
+
+  testWidgets('封面网格的合集卡：从封面长出、缩回封面，书名留在原位', (WidgetTester tester) async {
+    await _pumpCollection(tester, detail: const SizedBox.expand(key: _pageKey));
+    final Rect cover = tester.getRect(find.byType(ShelfCoverFrame));
+    await tester.tap(find.byType(SeriesShelfCard));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1));
+    _expectNear(_frame(tester)!.tileRect!, cover, 8);
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(find.text('合集名'), findsOneWidget);
+    expect(find.text('合集名'), paints..paragraph());
+    await tester.pumpAndSettle();
+    _navKey.currentState!.pop();
+    await tester.pump();
+    _expectNear((await _lastFrame(tester)).tileRect!, cover, 12);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('放大进来的页不再错峰淡入，内容一开始就在', (WidgetTester tester) async {
+    await _pumpCollection(
+      tester,
+      detail: const FushiEntranceScope(
+        child: FushiStaggeredEntrance(index: 6, child: Text('row')),
+      ),
+    );
+    await tester.tap(find.byType(SeriesShelfCard));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 40));
+    final Opacity fade = tester.widget<Opacity>(
+      find
+          .descendant(
+            of: find.byType(FushiStaggeredEntrance),
+            matching: find.byType(Opacity),
+          )
+          .first,
+    );
+    expect(fade.opacity, 1);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('数据没到先等着、到了再起跑；一直不到也会在上限后起跑', (WidgetTester tester) async {
+    for (final bool arrives in <bool>[true, false]) {
+      final ValueNotifier<bool> ready = ValueNotifier<bool>(false);
+      addTearDown(ready.dispose);
+      await _pumpCollection(
+        tester,
+        detail: ValueListenableBuilder<bool>(
+          valueListenable: ready,
+          builder: (_, bool value, _) => FushiZoomArrivalHold(
+            ready: value,
+            child: const SizedBox.expand(key: _pageKey),
+          ),
+        ),
+      );
+      final Rect cover = tester.getRect(find.byType(ShelfCoverFrame));
+      await tester.tap(find.byType(SeriesShelfCard));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+      _expectNear(_frame(tester)!.tileRect!, cover, 1);
+      expect(_frame(tester)!.page, 0);
+      if (arrives) {
+        ready.value = true;
+      } else {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(_frame(tester)!.page, greaterThan(0));
+      await tester.pumpAndSettle();
+      expect(_frame(tester), isNull);
+      _navKey.currentState!.pop();
+      await tester.pumpAndSettle();
+    }
+  });
+
+  testWidgets('飞行途中原来那张封面被换掉：收尾与返回都不碰已销毁的对象', (WidgetTester tester) async {
+    await _pumpCollection(tester, detail: const SizedBox.expand(key: _pageKey));
+    await tester.tap(find.byType(SeriesShelfCard));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    // 同一张卡、封面子树整个重建（材质作用域换了 key）。
+    await _pumpCollection(
+      tester,
+      detail: const SizedBox.expand(key: _pageKey),
+      coverKey: const ValueKey<String>('swapped'),
+    );
+    await tester.pumpAndSettle();
+    _navKey.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('封面整本飞到页里自己的位置：全程等比、整页不裁成卡片形状，返回原路飞回', (
+    WidgetTester tester,
+  ) async {
+    const Key landing = ValueKey<String>('landing');
+    await _pumpCollection(
+      tester,
+      detail: const Scaffold(
+        key: _pageKey,
+        body: Align(
+          alignment: Alignment.bottomRight,
+          child: SizedBox(
+            width: 220,
+            height: 320,
+            child: FushiZoomLanding(
+              child: FushiZoomSource(
+                child: ShelfCoverFrame(
+                  key: landing,
+                  child: ColoredBox(color: Colors.red),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final Rect cover = tester.getRect(find.byType(ShelfCoverFrame));
+    final double aspect = cover.width / cover.height;
+    await tester.tap(find.byType(SeriesShelfCard));
+    await tester.pump();
+    await tester.pump();
+    FushiZoomFrame? last;
+    double previous = 0;
+    for (int i = 0; i < 200 && _frame(tester) != null; i++) {
+      last = _frame(tester);
+      expect(
+        last!.tileRect!.width / last.tileRect!.height,
+        closeTo(aspect, 0.01),
+      );
+      // 页面底始终铺满、不裁成卡片形状；旧页没盖住之前内容不出现。
+      expect(last.rect, Offset.zero & _screen);
+      expect(last.contentRect.width, greaterThan(800 * 0.9));
+      if (last.content > 0.4) expect(last.page, 1);
+      expect(last.tileRect!.left, greaterThanOrEqualTo(previous - 12));
+      previous = last.tileRect!.left;
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    final Rect home = tester.getRect(find.byKey(landing));
+    expect(last!.tileRect!.left, closeTo(home.left, 6));
+    expect(last.tileRect!.top, closeTo(home.top, 6));
+    // 落定后页里那一本照常画着。
+    expect(find.byKey(landing), paints..rect());
+
+    _navKey.currentState!.pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(_frame(tester)!.tile, 1);
+    expect(_frame(tester)!.tileRect!.left, closeTo(home.left, 30));
+    _expectNear((await _lastFrame(tester)).tileRect!, cover, 12);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('减弱动态效果：不放大', (WidgetTester tester) async {

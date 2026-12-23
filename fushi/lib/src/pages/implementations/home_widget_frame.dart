@@ -143,6 +143,7 @@ class HomeWidgetFrame extends StatelessWidget {
     this.attention = false,
     this.semanticLabel,
     this.bare = false,
+    this.titleInset = 0,
   });
 
   final String title;
@@ -165,6 +166,9 @@ class HomeWidgetFrame extends StatelessWidget {
   /// true = 不画外框，只留分区标题 + 内容直接摆在页面底上、四周不留内边距。内容
   /// 本身就是一排封面时用（「最近添加」）：封面自己就是卡，外面不再套一层底。
   final bool bare;
+
+  /// 小标题起始侧再让开多少：[bare] 时标题顶着格子角，编辑首页时要给角标让位。
+  final double titleInset;
 
   @override
   Widget build(BuildContext context) {
@@ -194,6 +198,11 @@ class HomeWidgetFrame extends StatelessWidget {
                   : kHomeWidgetHeaderHeight,
               child: Row(
                 children: <Widget>[
+                  AnimatedContainer(
+                    duration: fushiMotionDuration(context, FushiMotion.short),
+                    curve: FushiMotion.standard,
+                    width: titleInset,
+                  ),
                   // 封面架的分区标题不带图标（与封面左缘对齐）。
                   if (!bare) ...<Widget>[
                     FushiIcon(
@@ -787,10 +796,10 @@ class HomeCapsuleButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Widget text = Text(
-      label,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
+    // 最窄的格子放不下时等比缩小，不出省略号（首页大字 / 计数同一规则）。
+    final Widget text = FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Text(label, maxLines: 1, softWrap: false),
     );
     return FushiContentSkinSwitch(
       apple: (BuildContext context) => fushiAppleBorderedButton(

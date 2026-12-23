@@ -235,6 +235,7 @@ import 'package:fushi/src/utils/components/section_deferred_build.dart';
 import 'package:fushi/src/utils/components/section_visibility.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
+import 'package:fushi/src/utils/adaptive/fushi_zoom_route.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/content_language_picker.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -3854,7 +3855,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
         appModel: appModel,
         item: item,
       ),
-      alignment: Alignment.topCenter,
       fit: _bookCardCoverFit,
     );
   }
@@ -4615,7 +4615,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
           appModel: appModel,
           item: item,
         ),
-        alignment: Alignment.topCenter,
         fit: _bookCardCoverFit,
       ),
       // 普通书 / 漫画副行只写阅读状态（不标类型）；有声书写「🎧 有声书 · 46%」，

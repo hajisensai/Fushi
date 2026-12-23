@@ -795,7 +795,15 @@ void main() {
         expect(size.width, greaterThanOrEqualTo(48));
         expect(size.height, greaterThanOrEqualTo(48));
         final SemanticsHandle semantics = tester.ensureSemantics();
-        final SemanticsNode node = tester.getSemantics(remove.at(1));
+        // 按压缩放的外壳自己没有语义节点，读按钮本体的。
+        final SemanticsNode node = tester.getSemantics(
+          glass
+              ? remove.at(1)
+              : find.descendant(
+                  of: remove.at(1),
+                  matching: find.byType(IconButton),
+                ),
+        );
         expect(
           node.label == t.popup_ctx_sentence_remove ||
               node.tooltip == t.popup_ctx_sentence_remove,

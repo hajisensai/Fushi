@@ -1026,7 +1026,6 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
         placeholder: MemoryImage(kTransparentImage),
         // BUG-959: 降采样解码，已下载书封面同样避免整帧撑爆 ImageCache。
         image: resizedFileImage(File(coverPath)),
-        alignment: Alignment.topCenter,
         fit: _bookCardCoverFit,
       );
     }
@@ -1035,7 +1034,6 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
       return Image(
         image: image,
         key: ValueKey<String>('remote_book_cover_$safeKey'),
-        alignment: Alignment.topCenter,
         fit: _bookCardCoverFit,
         errorBuilder: (_, __, ___) =>
             _coverPlaceholderIcon(Icons.menu_book_outlined),

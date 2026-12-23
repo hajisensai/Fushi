@@ -715,6 +715,7 @@ class _FushiMastheadFrameState extends State<FushiMastheadFrame>
     final ValueListenable<double>? offset = widget.titleRevealOffset;
     if (offset != null) {
       listenTo(offset, _syncReveal, slot: #reveal);
+      _syncReveal();
     } else {
       onTeardown(() {}, slot: #reveal);
     }
