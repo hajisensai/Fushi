@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use rusqlite::Connection;
 use serde_json::Value;
 
+use crate::ordering::cmp_utf16;
 use crate::registers::{card_lineage_flags, deck_view_of, register_value};
 use crate::store::study::{NewMix, ReviewOrder};
 use crate::sync2::id::Id;
@@ -226,11 +227,10 @@ impl DeckTree {
                         .partial_cmp(&pos(bv))
                         .unwrap()
                         .then_with(|| {
-                            av["nm"]
-                                .as_str()
-                                .unwrap_or("Default")
-                                .encode_utf16()
-                                .cmp(bv["nm"].as_str().unwrap_or("Default").encode_utf16())
+                            cmp_utf16(
+                                av["nm"].as_str().unwrap_or("Default"),
+                                bv["nm"].as_str().unwrap_or("Default"),
+                            )
                         })
                         .then_with(|| a.cmp(b))
                 });

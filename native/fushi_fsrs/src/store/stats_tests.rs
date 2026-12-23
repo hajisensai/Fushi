@@ -553,7 +553,7 @@ fn dart_string_rules() {
     assert_eq!(dart_trim("\u{FEFF} 本 A \u{3000}"), "本 A");
     // U+FF5E（BMP 私用区之后）在 UTF-16 里大于代理对开头的 U+1F600，UTF-8 字节序相反。
     assert_eq!(
-        dart_cmp("\u{FF5E}", "\u{1F600}"),
+        cmp_utf16("\u{FF5E}", "\u{1F600}"),
         std::cmp::Ordering::Greater
     );
     assert!("\u{FF5E}" < "\u{1F600}");

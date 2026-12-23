@@ -104,7 +104,7 @@ fn run(
     let on_note =
         |key: &str, v: Value| json!({"e": edit("note", note_id, key, v), "note": note_id});
     let on_deck = |key: &str, v: Value| json!({"e": edit("deck", deck, key, v), "note": N1});
-    match kind % 12 {
+    match kind % 13 {
         0 | 1 => {
             let c = card(note_id, tmpl);
             let id = format!("pa{i}");
@@ -199,6 +199,22 @@ fn run(
             );
             "a remote review".into()
         }
+        11 => {
+            // 只写卡的标志：卡行就地改几列，不重写统计行；统计原料照样换到新的牌组 / 暂停。
+            let c = card(note_id, tmpl);
+            let (key, value) = match v % 5 {
+                0 => ("deck", json!(deck)),
+                1 => ("suspended", json!(v % 2 == 1)),
+                2 => ("buried", json!(at / DAY)),
+                3 => ("flag", json!(v % 8)),
+                _ => ("newPos", json!(v)),
+            };
+            apply(
+                json!({}),
+                vec![json!({"e": edit("card", &c, key, value), "note": note_id})],
+            );
+            format!("card {key}")
+        }
         _ => {
             g4(
                 h,
@@ -219,7 +235,7 @@ fn resident_state_equals_a_full_rebuild_after_any_sequence_of_writes() {
         failure_persistence: None,
         ..Config::default()
     });
-    let steps = prop::collection::vec((0u8..12, 0usize..6, 0usize..6, 0i64..40), 24);
+    let steps = prop::collection::vec((0u8..13, 0usize..6, 0usize..6, 0i64..40), 24);
     runner
         .run(&steps, |steps| {
             let m = migrated_prepared(false, &study_extras);

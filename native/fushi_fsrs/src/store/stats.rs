@@ -22,6 +22,7 @@ use rusqlite::Connection;
 use rusqlite::types::ValueRef;
 use serde_json::{Map, Value, json};
 
+use crate::ordering::cmp_utf16;
 use crate::projection::{DAY_MS, Day};
 use crate::store::SrsCore;
 use crate::store::sync2::sql;
@@ -1277,11 +1278,6 @@ fn dart_trim(s: &str) -> &str {
     s.trim_matches(|c: char| c.is_whitespace() || c == '\u{FEFF}')
 }
 
-/// Dart `String.compareTo`：按 UTF-16 码元比较。
-fn dart_cmp(a: &str, b: &str) -> std::cmp::Ordering {
-    a.encode_utf16().cmp(b.encode_utf16())
-}
-
 /// 制卡来源（按笔记计）：同种类同标题（标题去两侧空白）归一组，按笔记数倒序、种类、标题。带系列的出处按系列名计
 /// （「系列 → 集」的上一级，反馈 MCJLSBR5Wg）：系列名在缓存刷新时已写进笔记缓存行的 `source_title`（caches.rs
 /// `NoteInfo::of`，与出处分组键 `source_key` 同一个判据 store/browse.rs `source_series`），这里读到的标题就是它，
@@ -1317,8 +1313,8 @@ fn sources_json(s: &Snapshot, v: &View, series: &HashMap<String, String>) -> Val
         .collect();
     out.sort_by(|a, b| {
         b.2.cmp(&a.2)
-            .then_with(|| dart_cmp(&a.0, &b.0))
-            .then_with(|| dart_cmp(&a.1, &b.1))
+            .then_with(|| cmp_utf16(&a.0, &b.0))
+            .then_with(|| cmp_utf16(&a.1, &b.1))
     });
     Value::Array(out.into_iter().map(|(k, t, n)| json!([k, t, n])).collect())
 }

@@ -47,6 +47,7 @@ use super::schema::sql;
 use super::truth::Truth;
 use crate::gen4::name::write_edit_key;
 use crate::gen4::op::{Body4, Log4};
+use crate::registers::NoteContent;
 use crate::store::bulk::{self, Col};
 use crate::store::gen4::weigh::S_PURGED;
 use crate::store::sync2::canonical;
@@ -581,6 +582,25 @@ fn tags_row(
     c: &Ref,
     profile: &str,
 ) -> Result<Option<Value>, String> {
+    let Some((wall, logical, device)) = last_tag_op(t, ix, c)? else {
+        return Ok(None);
+    };
+    let note = c.text();
+    let writer = format!("sync2:tags:{note}");
+    let row = serde_json::json!({
+        "id": crate::registers::edit_id(&writer, 1), "p": profile, "k": "note", "e": note, "f": "tags",
+        "w": writer, "s": 1, "ctx": {"vv": {}}, "v": ix.class_tags(c)?,
+        "hlc": format!("{wall}:{logical}:{}", crate::sync2::id::Id(device).text()), "ts": "wall",
+    });
+    Ok(Some(row))
+}
+
+/// 笔记类 [c]（规范 ID）没被清除的最后一条标签操作的 HLC（物理时刻, 计数, 设备）；没碰过标签 = None。
+fn last_tag_op(
+    t: &Truth<'_>,
+    ix: &Index<'_, '_>,
+    c: &Ref,
+) -> Result<Option<(i64, i64, [u8; 16])>, String> {
     let tags_key = {
         let mut w = Writer::new();
         write_edit_key(&mut w, "tags");
@@ -615,17 +635,37 @@ fn tags_row(
             }
         }
     }
-    let Some((wall, logical, device)) = last else {
-        return Ok(None);
-    };
-    let note = c.text();
-    let writer = format!("sync2:tags:{note}");
-    let row = serde_json::json!({
-        "id": crate::registers::edit_id(&writer, 1), "p": profile, "k": "note", "e": note, "f": "tags",
-        "w": writer, "s": 1, "ctx": {"vv": {}}, "v": ix.class_tags(c)?,
-        "hlc": format!("{wall}:{logical}:{}", crate::sync2::id::Id(device).text()), "ts": "wall",
-    });
-    Ok(Some(row))
+    Ok(last)
+}
+
+/// 笔记类 [c] 的内容投影（[NoteContent]）；[keys] 给了 = 只要这些规范键。碰过标签的笔记，最后一条标签操作也算一次改动
+/// （标签是 OR-Set、不进寄存器；[edit_rows] 里它是那一行合成的 `tags`）。
+///
+/// = `NoteContent::of_edits(edit_rows(c))`，但直接读索引里判好的胜者（[Index::class_winning_values]），不拼修改行。
+pub(super) fn note_content(
+    t: &Truth<'_>,
+    ix: &mut Index<'_, '_>,
+    c: &Ref,
+    keys: Option<&dyn Fn(&str) -> bool>,
+) -> Result<NoteContent, String> {
+    let mut out = NoteContent::default();
+    ix.class_winning_values(
+        EntKind::Note,
+        c,
+        keys,
+        &NoteContent::wants_value,
+        &mut |key, physical, value| {
+            if key != "tags" {
+                out.add(key, physical, value);
+            }
+        },
+    )?;
+    if keys.is_none_or(|k| k("tags")) {
+        if let Some((wall, ..)) = last_tag_op(t, ix, c)? {
+            out.add("tags", wall, &Value::Null);
+        }
+    }
+    Ok(out)
 }
 
 /// 一张列式表的构造器：列名与类型（`bulk::KIND_*`）先定，逐行往里推。

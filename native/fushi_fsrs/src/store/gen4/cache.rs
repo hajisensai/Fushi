@@ -132,8 +132,8 @@ use crate::gen4_ids::rules;
 use crate::history::{self, StoredLog};
 use crate::registers::{self, StoredEdit};
 use crate::store::caches::{
-    self, AnkiStatKey, CacheConfig, CacheSignature, Material, NoteInfo, TypeInfo, add_descendants,
-    anki_duplicate_log_ids, card_row, note_row, sorted_ids, stat_groups,
+    self, AnkiStatKey, CARD_FLAG_KEYS, CacheConfig, CacheSignature, CardFlags, Material, NoteInfo,
+    TypeInfo, add_descendants, anki_duplicate_log_ids, card_row, note_row, sorted_ids, stat_groups,
 };
 use crate::store::projections::LogsByCard;
 use crate::store::schema::anki_numeric_id;
@@ -624,6 +624,9 @@ pub(crate) const LOG_REP_SQL: &str = "SELECT k, at, card FROM log_ix WHERE col =
 pub(crate) struct Dirt {
     /// (实体种类, 实体)：内容操作、寄存器状态、标签、日志碰过的。
     pub(super) entities: BTreeSet<(i64, Ref)>,
+    /// 只写了标志键（[CARD_FLAG_KEYS]）的卡：排程、统计、归属组都不变，只重算卡行里那几列
+    /// （[Index::refresh_card_flags]），不重放日志。同一张卡也在 [Dirt::entities] 里时按那边整张重算。
+    card_flags: BTreeSet<Ref>,
     /// 身份记录进出过的 ID（种类到用时再查）。
     pub(super) ids: BTreeSet<Ref>,
     /// 本批改过的定义键和所属类型，包括已从索引移除的（BUG-6153）。
@@ -637,9 +640,9 @@ impl Dirt {
         self.entities.insert((ekind, ent.clone()));
     }
 
-    /// 一个寄存器（写入落库、状态重判变了）要不要让缓存层重看它的实体：笔记类型只看影响缓存行的键（协议 3
-    /// `note_type_key_affects_caches` 同一条规则：名字、CSS、字段说明只在渲染 / 编辑时读，不进笔记 / 卡行），别的
-    /// 种类一律要。笔记类型脏了就要把这一类的全部笔记重算（[Index::refresh_caches]），所以这几个键不能记脏（H5 读放大）。
+    /// 一个寄存器（写入落库、状态重判变了）要让缓存层重看什么：笔记类型只看影响缓存行的键（协议 3
+    /// `note_type_key_affects_caches` 同一条规则：名字、CSS、字段说明只在渲染 / 编辑时读，不进笔记 / 卡行）；卡的标志键
+    /// 只重算标志列（[Dirt::card_flags]）；别的一律重看整个实体。笔记类型脏了就要把这一类的全部笔记重算（[Index::refresh_caches]），所以这几个键不能记脏（H5 读放大）。
     pub(super) fn register(&mut self, r: &Reg) -> Result<(), String> {
         if r.ekind == EntKind::NoteType as i64 {
             let key = read_edit_key(&mut Reader::new(&r.key))
@@ -648,6 +651,14 @@ impl Dirt {
                 self.definitions.insert((r.ent.clone(), r.key.clone()));
             }
             if !note_type_key_affects_caches(&key) {
+                return Ok(());
+            }
+        }
+        if r.ekind == EntKind::Card as i64 {
+            let key = read_edit_key(&mut Reader::new(&r.key))
+                .map_err(|e| format!("gen4 cache: register key: {e}"))?;
+            if CARD_FLAG_KEYS.contains(&key.as_str()) {
+                self.card_flags.insert(r.ent.clone());
                 return Ok(());
             }
         }
@@ -662,11 +673,12 @@ impl Dirt {
         Ok(())
     }
 
-    /// 收尾时一批碰过的实体（`Index::touched`，扣住 / 清除按它重看）：笔记类型不从这里记脏——它被碰过只因为写入
-    /// （由 [Dirt::register] 按键判）、清除（`derive.rs` 落 `Purge` 时直接记）或重判（同 [Dirt::register]），各自已记。
+    /// 收尾时一批碰过的实体（`Index::touched`，扣住 / 清除按它重看）：笔记类型与卡不从这里记脏——它们被碰过只因为写入
+    /// （由 [Dirt::register] 按键判）、日志与清除（`derive.rs` 落 `Log` / `Purge` 时直接记）或重判（同
+    /// [Dirt::register]），各自已记；从这里再记一遍就分不出「只写了标志键」。
     pub(super) fn touched(&mut self, ents: &BTreeSet<(i64, Ref)>) {
         for (ekind, ent) in ents {
-            if *ekind != EntKind::NoteType as i64 {
+            if *ekind != EntKind::NoteType as i64 && *ekind != EntKind::Card as i64 {
                 self.entity(*ekind, ent);
             }
         }
@@ -746,6 +758,29 @@ struct Lineage {
 struct Links {
     succ: HashMap<Ref, Vec<Ref>>,
     pred: HashMap<Ref, Vec<Ref>>,
+}
+
+/// [Index::link_closure] 沿哪一边走。
+#[derive(Clone, Copy, PartialEq)]
+enum Way {
+    Succ,
+    Pred,
+    Both,
+}
+
+/// 各卡活着的修改行 → `registers::card_lineage_flags` 的输入。
+fn stored_edits<'a>(
+    lines: impl IntoIterator<Item = (&'a String, &'a Vec<(String, Option<i64>)>)>,
+) -> Vec<(String, Vec<StoredEdit<'a>>)> {
+    lines
+        .into_iter()
+        .map(|(c, ls)| {
+            (
+                c.clone(),
+                ls.iter().map(|(j, s)| (j.as_str(), *s, None)).collect(),
+            )
+        })
+        .collect()
 }
 
 fn key_bytes(key: &str) -> Vec<u8> {
@@ -1091,8 +1126,17 @@ impl<'t, 'c> Index<'t, 'c> {
             self.refresh_note_keys(&cfg, &key_types, &notes, out)?;
         }
         // 只当笔记类型看的 ID：不是笔记就从笔记集合里拿掉（没有定义、也没有缓存行的会在笔记那一步自然跳过）。
+        let mut flagged: BTreeSet<Ref> = BTreeSet::new();
+        for c in &dirt.card_flags {
+            flagged.insert(self.canon(c)?);
+        }
         if !(notes.is_empty() && cards.is_empty()) {
-            self.cache_pass(&cfg, notes, cards, false, out)?;
+            for c in self.cache_pass(&cfg, notes, cards, false, out)? {
+                flagged.remove(&c);
+            }
+        }
+        if !flagged.is_empty() {
+            self.in_read_pass(|ix| ix.refresh_card_flags(&cfg, &flagged, out))?;
         }
         self.cache_touched.extend(raw);
         self.cache_log_flush(false)
@@ -1486,11 +1530,23 @@ impl<'t, 'c> Index<'t, 'c> {
         links: &mut Links,
         seeds: &BTreeSet<Ref>,
     ) -> Result<BTreeSet<Ref>, String> {
+        self.link_closure(links, seeds, Way::Both)
+    }
+
+    /// 从 [seeds] 沿 [way] 走到底的全部卡，含 [seeds]。
+    fn link_closure(
+        &self,
+        links: &mut Links,
+        seeds: &BTreeSet<Ref>,
+        way: Way,
+    ) -> Result<BTreeSet<Ref>, String> {
         let mut family = seeds.clone();
         let mut frontier: Vec<Ref> = seeds.iter().cloned().collect();
         while let Some(c) = frontier.pop() {
             self.load_links(links, &c)?;
-            for n in links.succ[&c].iter().chain(&links.pred[&c]) {
+            let succ = links.succ[&c].iter().filter(|_| way != Way::Pred);
+            let pred = links.pred[&c].iter().filter(|_| way != Way::Succ);
+            for n in succ.chain(pred) {
                 if family.insert(n.clone()) {
                     frontier.push(n.clone());
                 }
@@ -2199,8 +2255,106 @@ impl<'t, 'c> Index<'t, 'c> {
         Ok(())
     }
 
+    /// 只重算卡行里由标志寄存器定的列（[CardFlags]：牌组、暂停、搁置、旗标、新卡位置），[seeds]（规范卡 ID）只写过标志
+    /// 键。标志沿血统继承，所以连同全部后继一起看；取值与整张重算（[Index::cache_lineage]）是同一个
+    /// `registers::card_lineage_flags`。只写变了的行、把它们的笔记记进这一趟的变更记录。日志、统计行、`rwkv_last` 不读
+    /// 不写——它们不是标志的函数。还没有卡行的不管（同整张重算：行由笔记那边建）。
+    fn refresh_card_flags(
+        &mut self,
+        cfg: &CacheConfig,
+        seeds: &BTreeSet<Ref>,
+        out: &mut Settled,
+    ) -> Result<(), String> {
+        let mut links = Links::default();
+        let targets: Vec<Ref> = self
+            .link_closure(&mut links, seeds, Way::Succ)?
+            .into_iter()
+            .collect();
+        for batch in targets.chunks(BATCH) {
+            let own: BTreeSet<Ref> = batch.iter().cloned().collect();
+            let mut lines: Vec<(String, Vec<(String, Option<i64>)>)> = Vec::new();
+            for c in self.link_closure(&mut links, &own, Way::Pred)? {
+                let (ls, _) = self.live_lines(EntKind::Card, &c)?;
+                if !ls.is_empty() {
+                    lines.push((c.text(), ls));
+                }
+            }
+            let edits = stored_edits(lines.iter().map(|(c, ls)| (c, ls)));
+            type Now = (String, bool, Option<i64>, i64, Option<i64>);
+            let mut rows: Vec<(&Ref, Ref, Now)> = Vec::new();
+            let mut want: Vec<(String, Option<String>, String)> = Vec::new();
+            for c in batch {
+                let row: Option<(Ref, Option<Ref>, Ref, bool, Option<i64>, i64, Option<i64>)> = self
+                    .t
+                    .conn()
+                    .prepare_cached(
+                        "SELECT c.note_id, n.deck_id, c.deck_id, c.suspended, c.buried_until_day, c.flag, c.new_position \
+                         FROM cards c LEFT JOIN notes n ON n.col = c.col AND n.id = c.note_id \
+                         WHERE c.col = ?1 AND c.id = ?2",
+                    )
+                    .map_err(sql)?
+                    .query_row(params![self.col, c], |r| {
+                        Ok((
+                            r.get(0)?,
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get(3)?,
+                            r.get(4)?,
+                            r.get(5)?,
+                            r.get(6)?,
+                        ))
+                    })
+                    .optional()
+                    .map_err(sql)?;
+                let Some((note, note_deck, deck, su, bu, fl, np)) = row else {
+                    continue;
+                };
+                rows.push((c, note, (deck.text(), su, bu, fl, np)));
+                want.push((
+                    c.text(),
+                    note_deck.map(|d| d.text()),
+                    cfg.default_deck().to_owned(),
+                ));
+            }
+            let flags = registers::card_lineage_flags(&edits, &want)?;
+            for ((card, note, now), (_, f)) in rows.into_iter().zip(&flags) {
+                let f = CardFlags::of(f)?;
+                let same = CardFlags {
+                    deck: &now.0,
+                    suspended: now.1,
+                    buried_until_day: now.2,
+                    flag: now.3,
+                    new_position: now.4,
+                };
+                if f == same {
+                    continue;
+                }
+                self.t
+                    .conn()
+                    .prepare_cached(
+                        "UPDATE cards SET deck_id = ?3, suspended = ?4, buried_until_day = ?5, flag = ?6, new_position = ?7 \
+                         WHERE col = ?1 AND id = ?2",
+                    )
+                    .map_err(sql)?
+                    .execute(params![
+                        self.col,
+                        card,
+                        ref_of(f.deck),
+                        f.suspended,
+                        f.buried_until_day,
+                        f.flag,
+                        f.new_position,
+                    ])
+                    .map_err(sql)?;
+                out.cache_cards += 1;
+                self.cache_touched.insert(note);
+            }
+        }
+        Ok(())
+    }
+
     /// 重算 [notes] 这些笔记的行与它们应有的卡、[cards] 这些卡所在的连通分量的卡行、重放与统计行。[all] = 全量（表
-    /// 已空，不读旧行）。
+    /// 已空，不读旧行）。返回整张重算过的卡（全量时不记）。
     fn cache_pass(
         &mut self,
         cfg: &CacheConfig,
@@ -2208,7 +2362,7 @@ impl<'t, 'c> Index<'t, 'c> {
         cards: BTreeSet<Ref>,
         all: bool,
         out: &mut Settled,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<Ref>, String> {
         // 归回的写入者表在这一趟里不变：按类拼行（`class.rs` [Index::class_lines]）每个实体都要它，读一次。
         self.pass_writers = Some(std::rc::Rc::new(self.writer_aliases()?));
         self.pass_rules_begin()?;
@@ -2225,7 +2379,7 @@ impl<'t, 'c> Index<'t, 'c> {
         mut cards: BTreeSet<Ref>,
         all: bool,
         out: &mut Settled,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<Ref>, String> {
         let mut plans: HashMap<Ref, Plan> = HashMap::new();
         let mut types: HashMap<Ref, Option<TypeInfo>> = HashMap::new();
         // 模板的别名类（[Index::member_numbers]）：同一种笔记类型的笔记共用，一趟里只查一次。
@@ -2343,6 +2497,11 @@ impl<'t, 'c> Index<'t, 'c> {
         } else {
             self.dirty_components(&cards)?
         };
+        let done: Vec<Ref> = if all {
+            Vec::new()
+        } else {
+            comps.iter().flatten().cloned().collect()
+        };
         let mut acc = StatAcc::default();
         let mut batch: Vec<Ref> = Vec::new();
         for comp in comps {
@@ -2365,7 +2524,7 @@ impl<'t, 'c> Index<'t, 'c> {
                 .execute(params![self.col, at, ref_of(&log)])
                 .map_err(sql)?;
         }
-        Ok(())
+        Ok(done)
     }
 
     /// 一批卡（若干个完整的连通分量）：重放、卡行、统计行。
@@ -2533,15 +2692,7 @@ impl<'t, 'c> Index<'t, 'c> {
             }
             s
         };
-        let card_edits: Vec<(String, Vec<StoredEdit<'_>>)> = lines
-            .iter()
-            .map(|(c, ls)| {
-                (
-                    c.clone(),
-                    ls.iter().map(|(j, s)| (j.as_str(), *s, None)).collect(),
-                )
-            })
-            .collect();
+        let card_edits = stored_edits(&lines);
         // 有行的卡：这一批笔记算好的，或（增量时）已有行、笔记没动的——那些列沿用行里的（协议 3 `flush_cards` 同）。
         struct Target {
             card: Ref,
@@ -2656,10 +2807,10 @@ impl<'t, 'c> Index<'t, 'c> {
                     t.note,
                     t.template,
                     t.ord,
-                    ref_of(r.deck),
-                    r.suspended,
-                    r.buried_until_day,
-                    r.flag,
+                    ref_of(r.flags.deck),
+                    r.flags.suspended,
+                    r.flags.buried_until_day,
+                    r.flags.flag,
                     t.hidden,
                     r.queue,
                     s.due_day,
@@ -2673,7 +2824,7 @@ impl<'t, 'c> Index<'t, 'c> {
                     s.last_log_id.as_deref().map(ref_of),
                     s.scheduler,
                     t.created,
-                    r.new_position,
+                    r.flags.new_position,
                     t.freq,
                     crate::store::schema::anki_numeric_id(&card),
                 ])
@@ -3988,6 +4139,92 @@ mod tests {
                 "删了类型：卡全部隐藏"
             );
             assert_note_keys_refresh_restores(t, col);
+        });
+    }
+
+    /// 只写标志键（牌组、暂停、搁置、旗标、新卡位置）只改卡行里那几列：不重算笔记、不重放、不重写统计行，标志沿血统传到
+    /// 继承的卡；同一批里还有作答的照样整张重算。每一步之后与整层重建逐行相同。
+    #[test]
+    fn card_flag_edits_rewrite_only_the_flag_columns() {
+        with(|t, col| {
+            put_cfg(t, col);
+            let (a, b) = script();
+            t.tx(|t| {
+                let mut ix = Index::new(t, col);
+                for s in &a {
+                    land(t, &mut ix, col, 0xa1, s);
+                }
+                for s in &b {
+                    land(t, &mut ix, col, 0xb2, s);
+                }
+                ix.settle()?;
+                Ok(())
+            })
+            .unwrap();
+            let c1 = || Key::Uuid(crate::sync2::id::Id::parse(&card(T1).text()).unwrap());
+            let gen = |t: &Truth<'_>| rows(t.conn(), "SELECT gen FROM cache_gen")[0][0].clone();
+            let logged = |t: &Truth<'_>| {
+                rows(
+                    t.conn(),
+                    "SELECT COUNT(*) FROM cache_log WHERE gen = (SELECT gen FROM cache_gen)",
+                )[0][0]
+                    .clone()
+            };
+            let mut seq = 0;
+            let mut batch = |bodies: Vec<Body4>| -> Settled {
+                t.tx(|t| {
+                    let mut ix = Index::new(t, col);
+                    for b in bodies {
+                        seq += 1;
+                        land(
+                            t,
+                            &mut ix,
+                            col,
+                            0xc3,
+                            &(seq, T0 + DAY + seq as i64, vec![], b),
+                        );
+                    }
+                    ix.settle()
+                })
+                .unwrap()
+            };
+            // 第二张卡继承第一张：改第一张的标志，两行都变。
+            for (key, value, col_name, shown) in [
+                ("suspended", json!(true), "suspended", "1"),
+                ("flag", json!(3), "flag", "3"),
+                ("buried", json!(19_700), "buried_until_day", "19700"),
+                ("newPos", json!(42), "new_position", "42"),
+            ] {
+                let before = gen(t);
+                let did = batch(vec![set(EntKind::Card, c1(), key, value.clone())]);
+                assert_eq!(
+                    (did.cache_notes, did.cache_cards, did.cache_stats),
+                    (0, 2, 0),
+                    "{key}: {did:?}"
+                );
+                assert_eq!(
+                    rows(t.conn(), &format!("SELECT DISTINCT {col_name} FROM cards")),
+                    strs(&[[shown]]),
+                    "{key}"
+                );
+                assert_ne!(gen(t), before, "{key}: the browse session hears of it");
+                assert_eq!(logged(t), "1", "{key}: one note");
+                assert_rebuild_is_identity(t, col);
+                // 同值再写一次：没有行变，什么都不写。
+                let did = batch(vec![set(EntKind::Card, c1(), key, value)]);
+                assert_eq!((did.cache_cards, did.cache_stats), (0, 0), "{key} again");
+                assert_rebuild_is_identity(t, col);
+            }
+            let did = batch(vec![
+                set(EntKind::Card, c1(), "flag", json!(5)),
+                log(0x95, T1, T0 + DAY, 3, "review", 1),
+            ]);
+            assert!(did.cache_stats > 0, "a review replays: {did:?}");
+            assert_eq!(
+                rows(t.conn(), "SELECT DISTINCT flag FROM cards"),
+                strs(&[["5"]])
+            );
+            assert_rebuild_is_identity(t, col);
         });
     }
 

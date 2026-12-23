@@ -1895,40 +1895,47 @@ pub(crate) fn registers_report(edits: &[StoredEdit<'_>]) -> Result<Value, String
     Ok(json!({"regs": regs, "concurrentWithDelete": ids(&ent.concurrent_with_delete())}))
 }
 
-/// 浏览（store/browse.rs）：一条笔记各字段的生效原文（`f/<字段 id>` 键；非字符串记成空串，与 Dart 浏览按需读同值），
-/// 以及各寄存器生效记录 HLC 物理时刻的最大值（Dart `srsEditsModifiedAt` 去掉创建时刻那一项；没有记录 = None）。
-/// [edits] 只给部分字段键时，最后改动时刻只对这些键成立（调用方只在给全部记录时用它）。
-pub(crate) fn note_browse_values(
-    edits: &[StoredEdit<'_>],
-) -> Result<(Vec<(String, String)>, Option<i64>), String> {
-    note_browse_detail(edits).map(|(values, modified, _)| (values, modified))
+/// 浏览与统计要的一条笔记的内容（`store/browse.rs` `Source::contents`）：只看各寄存器的生效写入，不带修改行。
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct NoteContent {
+    /// 各字段的生效原文：(字段 id, 原文)。非字符串记成空串（与 Dart 浏览按需读同值），null 的不在内。
+    pub(crate) values: Vec<(String, String)>,
+    /// 各寄存器生效写入 HLC 物理时刻的最大值（Dart `srsEditsModifiedAt` 去掉创建时刻那一项；没有 = None）。只读了
+    /// 部分键时只对这些键成立（调用方只在读全部键时用它）。
+    pub(crate) modified: Option<i64>,
+    /// 出处寄存器（`source`，`SrsSourceRef.toJson()`；没有 = null，与笔记物化 `note_view` 的 `s` 同值）。
+    pub(crate) source: Value,
 }
 
-/// [note_browse_values] 再加出处寄存器（`source`，`SrsSourceRef.toJson()`；没有 = null，与笔记物化 `note_view` 的
-/// `s` 同值）。[edits] 不含 `source` 键的记录时出处恒为 null。
-pub(crate) fn note_browse_detail(
-    edits: &[StoredEdit<'_>],
-) -> Result<(Vec<(String, String)>, Option<i64>, Value), String> {
-    let parsed = parse_stored(edits)?;
-    let ent = Entity::build(&parsed);
-    let source = ent.value("source").clone();
-    let mut values = Vec::new();
-    let mut modified: Option<i64> = None;
-    for r in &ent.regs {
-        let winner = r.live.first().map(|&i| &parsed[i]);
-        if let Some(e) = winner {
-            modified = Some(modified.map_or(e.physical, |m| m.max(e.physical)));
-        }
-        if let Some(id) = r
-            .key
-            .strip_prefix("f/")
-            .filter(|_| winner.is_some_and(|e| !e.value.is_null()))
-        {
-            let v = winner.and_then(|e| e.value.as_str()).unwrap_or("");
-            values.push((id.to_owned(), v.to_owned()));
+impl NoteContent {
+    /// 一个寄存器的生效写入：规范键、物理时刻、值（[NoteContent::wants_value] 的键才用得到）。
+    pub(crate) fn add(&mut self, key: &str, physical: i64, value: &Value) {
+        self.modified = Some(self.modified.map_or(physical, |m| m.max(physical)));
+        if key == "source" {
+            self.source = value.clone();
+        } else if let Some(id) = key.strip_prefix("f/").filter(|_| !value.is_null()) {
+            let v = value.as_str().unwrap_or("");
+            self.values.push((id.to_owned(), v.to_owned()));
         }
     }
-    Ok((values, modified, source))
+
+    pub(crate) fn wants_value(key: &str) -> bool {
+        key == "source" || key.starts_with("f/")
+    }
+
+    /// 从落库的修改行算（寄存器内核判生效写入）：协议 3 的读法，也是新代直接读索引那条路的对拍基准。
+    #[cfg(test)]
+    pub(crate) fn of_edits(edits: &[StoredEdit<'_>]) -> Result<NoteContent, String> {
+        let parsed = parse_stored(edits)?;
+        let ent = Entity::build(&parsed);
+        let mut out = NoteContent::default();
+        for r in &ent.regs {
+            if let Some(&i) = r.live.first() {
+                out.add(&r.key, parsed[i].physical, &parsed[i].value);
+            }
+        }
+        Ok(out)
+    }
 }
 
 /// 一组卡的血统与标志（store/caches.rs 的血统查询、缓存刷新用）：[cards] 是 (卡 ID, 它的修改记录)，

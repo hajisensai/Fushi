@@ -382,6 +382,11 @@ impl Stages {
     }
 }
 
+/// 旧戳的 HLC 物理时刻（解不开 = 0，同寄存器内核读行 JSON 的 `hlc`）。
+pub(super) fn stamp_physical(s: &HeritageStamp) -> i64 {
+    crate::history::parse_hlc(&s.hlc.text()).map_or(0, |h| h.0)
+}
+
 /// 一个集合的派生索引。
 pub struct Index<'t, 'c> {
     pub(super) t: &'t Truth<'c>,
@@ -642,7 +647,7 @@ impl<'t, 'c> Index<'t, 'c> {
                     .map_err(sql)?;
                 }
                 if !bulk {
-                    // 笔记类型碰过的不经 `touched` 记脏（`cache.rs` [Dirt::touched]），清除在这里直接记。
+                    // 笔记类型与卡碰过的不经 `touched` 记脏（`cache.rs` [Dirt::touched]），清除在这里直接记。
                     self.dirt.entity(*kind as i64, &ent);
                     self.touched.insert((*kind as i64, ent));
                     self.purge_changed = true;
@@ -715,6 +720,8 @@ impl<'t, 'c> Index<'t, 'c> {
                     }
                 }
                 if !bulk {
+                    // 日志改排程与统计：整张重算（卡碰过的不经 `touched` 记脏，`cache.rs` [Dirt::touched]）。
+                    self.dirt.entity(EntKind::Card as i64, &card);
                     self.touched.insert((EntKind::Card as i64, card.clone()));
                 }
                 if add {
@@ -1419,7 +1426,7 @@ impl<'t, 'c> Index<'t, 'c> {
             let (ctx, hlc, physical) = match &w.ed.stamp {
                 Some(s) => {
                     let text = s.hlc.text();
-                    let physical = crate::history::parse_hlc(&text).map_or(0, |h| h.0);
+                    let physical = stamp_physical(s);
                     match class {
                         None => (s.ctx.to_dvv().to_json(), text, physical),
                         Some(c) => (
@@ -1632,6 +1639,8 @@ impl<'t, 'c> Index<'t, 'c> {
     /// `Session::settled_derived`）：一批导入里每条笔记都要读一两次，以前每次都整趟重算缓存层，占导入原生耗时的七成。
     pub fn settle_derived(&mut self) -> Result<Settled, String> {
         self.writing()?;
+        #[cfg(test)]
+        cost::bump(&cost::DERIVED_SETTLES);
         let mut out = Settled::default();
         out.closures = self.settle_closures()?.1;
         let trust = self.weigh_purged(false, &mut out)?;
@@ -1893,6 +1902,8 @@ pub(crate) mod cost {
     use std::thread::LocalKey;
 
     thread_local! {
+        /// 派生索引收尾（[Index::settle_derived]）的次数。
+        pub(crate) static DERIVED_SETTLES: Cell<u64> = const { Cell::new(0) };
         pub(crate) static LINE_BUILDS: Cell<u64> = const { Cell::new(0) };
         pub(crate) static NOTE_LINE_BUILDS: Cell<u64> = const { Cell::new(0) };
         pub(crate) static WRITER_PARSES: Cell<u64> = const { Cell::new(0) };

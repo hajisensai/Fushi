@@ -33,7 +33,6 @@ use serde_json::Value;
 
 use super::browse::G4;
 use super::{profile_of, ref_of, snapshot};
-use crate::registers;
 use crate::store::browse::Source;
 use crate::store::gen4::derive::{Index, Ref};
 use crate::store::gen4::schema::sql;
@@ -193,14 +192,12 @@ pub(crate) fn series_titles(
     }
     if !read.is_empty() {
         let ids: Vec<String> = read.keys().cloned().collect();
-        G4::new(t, col).edits(Some(&ids), &["source".to_owned()], &mut |id, stored| {
-            let (_, _, source) = registers::note_browse_detail(stored)?;
-            let media = media_id(&source);
+        G4::new(t, col).contents(Some(&ids), &["source".to_owned()], &mut |id, c| {
+            let media = media_id(&c.source);
             titled(id, media.as_deref());
             if let Some(key) = read.get(id) {
                 memo.insert((col, id.to_owned()), (key.clone(), media));
             }
-            Ok(())
         })?;
     }
     Ok(out)
