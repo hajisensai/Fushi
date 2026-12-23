@@ -300,7 +300,7 @@
   "db_restore_point_confirm_body": "此后在这台设备上的改动会丢失（已同步到别处的除外）。当前的数据会另存为一个还原点。恢复后 Fushi 会重启。",
   "db_restore_point_confirm_srs": "同一次更新前的复习数据也会一起恢复。",
   "db_restore_point_confirm_title": "恢复保存于 $date 的数据？",
-  "db_restore_point_item_subtitle": "Schema v$from → v$to · $size",
+  "db_restore_point_item_subtitle": "数据库 v$from → v$to · $size",
   "db_restore_point_item_title": "保存于 $date",
   "db_restore_point_rollback_failed": "恢复失败：$error",
   "db_restore_point_rollback_hint": "Fushi 在更新前保存过数据副本。恢复后，这个版本就能重新打开你的资料库。",

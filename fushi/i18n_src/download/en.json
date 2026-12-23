@@ -269,7 +269,7 @@
   "download_task_recheck_hint": "This task finished, but its data in the download backend is incomplete. The files may have been moved or deleted.",
   "download_task_relocate": "Rename / move",
   "download_task_relocate_engine_failed": "Failed, nothing changed: $reason",
-  "download_task_relocate_hint": "Fushi renames/moves through the download engine, so seeding is not interrupted. Renaming in Explorer can never be recovered.",
+  "download_task_relocate_hint": "Fushi renames and moves files through the download engine, so seeding continues. If you rename them outside Fushi (for example in a file manager), they can no longer be seeded.",
   "download_task_relocate_library_failed": "Files moved, but the library still points at the old path: $reason",
   "download_task_relocate_move_title": "Move to folder",
   "download_task_relocate_ok": "Renamed / moved; $rows library entries updated",

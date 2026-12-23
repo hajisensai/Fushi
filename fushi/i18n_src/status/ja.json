@@ -13,7 +13,7 @@
   "status_monitor_frames_hint": "フレームは何かが変化したときにだけ描画されるため、アイドル時に数値が低いのは正常です",
   "status_monitor_image_cache": "画像キャッシュ",
   "status_monitor_image_cache_value": "$mb MB · 使用中 $live",
-  "status_monitor_mark_jank_hint": "Tap to mark the last stutter",
+  "status_monitor_mark_jank_hint": "タップして直前のカクつきをマーク",
   "status_monitor_memory": "メモリ",
   "status_monitor_memory_notes": "サブシステムの計測値",
   "status_monitor_native_heap": "ネイティブヒープ（malloc）",
@@ -50,6 +50,6 @@
   "status_monitor_threads_waiting": "スレッドごとの計測値を待っています…",
   "status_monitor_ui_lag": "UI スレッドの遅延",
   "status_monitor_ui_lag_hint": "1 秒タイマーの発火がどれだけ遅れたか。値が高い場合は UI スレッドがブロックされていました",
-  "status_monitor_unavailable": "N/A",
+  "status_monitor_unavailable": "利用不可",
   "status_monitor_waiting": "最初のサンプルを収集中…"
 }

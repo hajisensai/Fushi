@@ -366,7 +366,6 @@ I18nApplyResult applyI18nOps({
   required List<I18nOp> ops,
   required String locale,
 }) {
-  final bool isZhCn = locale == kI18nZhCnLocale;
   final Map<String, dynamic> current = Map<String, dynamic>.of(json);
   final List<String> log = <String>[];
   final List<int> hitsPerOp = List<int>.filled(ops.length, 0);
@@ -383,7 +382,11 @@ I18nApplyResult applyI18nOps({
           log.add('  skip $locale (key "$key" already exists)');
           continue;
         }
-        final String value = isZhCn ? zhValue : enValue;
+        final String value = addKeyFillValue(
+          locale,
+          enValue: enValue,
+          zhValue: zhValue,
+        );
         current[key] = value;
         hitsPerOp[i] = 1;
         log.add('  add "$key": "$value" -> $locale');
@@ -493,8 +496,8 @@ void _runOps(I18nSource source, I18nCommand command) {
       case AddDomainOp(:final String prefix):
         if (domains.contains(prefix)) {
           stderr.writeln('warning: domain "$prefix" already exists.');
-        } else if (!tables.values.any(
-          (Map<String, String> t) => t.keys.any(
+        } else if (!results.values.any(
+          (I18nApplyResult r) => r.json.keys.any(
             (String k) => k == prefix || k.startsWith('${prefix}_'),
           ),
         )) {
@@ -542,17 +545,20 @@ void _runOps(I18nSource source, I18nCommand command) {
     for (final I18nOp op in ops)
       if (op is AddDomainOp && !domains.contains(op.prefix)) op.prefix,
   ];
-  if (!command.dryRun) {
-    for (final String d in newDomains) {
+  for (final String d in newDomains) {
+    if (!command.dryRun) {
       Directory('${source.rootPath}/$d').createSync(recursive: true);
-      stdout.writeln('  add domain $d');
     }
+    stdout.writeln('  ${command.dryRun ? "would add" : "add"} domain $d');
   }
-  final I18nWriteResult written = source
-      .writeAll(<String, Map<String, dynamic>>{
-        for (final MapEntry<String, I18nApplyResult> r in results.entries)
-          r.key: r.value.json,
-      }, dryRun: command.dryRun);
+  final I18nWriteResult written = source.writeAll(
+    <String, Map<String, dynamic>>{
+      for (final MapEntry<String, I18nApplyResult> r in results.entries)
+        r.key: r.value.json,
+    },
+    dryRun: command.dryRun,
+    extraDomains: command.dryRun ? newDomains : const <String>[],
+  );
   _reportWrite(written, command.dryRun);
 }
 
@@ -571,6 +577,18 @@ void _reportWrite(I18nWriteResult result, bool dryRun) {
   );
 }
 
+/// Placeholder value for a newly `--add`ed key in [locale].
+///
+/// Matches [missingKeyFillValue] so `--add` and no-arg fill follow the same
+/// single rule: Chinese locales (`zh-*`, including `zh-HK`) take [zhValue]
+/// instead of shipping raw English, while every other locale takes [enValue]
+/// until translated.
+String addKeyFillValue(
+  String locale, {
+  required String enValue,
+  required String zhValue,
+}) => locale.startsWith('zh') ? zhValue : enValue;
+
 /// Placeholder value for [key] when [locale] lacks it.
 ///
 /// Only Chinese locales (`zh-*`) may borrow the zh-CN text; every other
@@ -585,10 +603,11 @@ String missingKeyFillValue(
   Map<String, dynamic> zhCnJson,
 ) {
   final String baseValue = baseJson[key] as String? ?? '';
-  if (locale.startsWith('zh')) {
-    return zhCnJson[key] as String? ?? baseValue;
-  }
-  return baseValue;
+  return addKeyFillValue(
+    locale,
+    enValue: baseValue,
+    zhValue: zhCnJson[key] as String? ?? baseValue,
+  );
 }
 
 /// Fill missing keys in every non-base language: Chinese locales from zh-CN,

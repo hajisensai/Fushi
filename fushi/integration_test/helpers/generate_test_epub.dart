@@ -12,9 +12,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'generate_test_image.dart';
+import 'package:fushi_audio/fushi_audio_core.dart'
+    show EpubBuilder, EpubManifestItem, EpubPackage, EpubTocEntry;
 
-// Minimal ZIP implementation for EPUB generation (no external deps).
+import 'generate_test_image.dart';
 
 void main() {
   final epub = EpubGenerator();
@@ -75,88 +76,135 @@ class EpubGenerator {
       'それは期待かもしれないし、不安かもしれない。あるいは、その両方が混ざり合ったものかもしれない。';
 
   Uint8List generate() {
-    final files = <String, Uint8List>{};
-
-    files['mimetype'] = _utf8('application/epub+zip');
-    files['META-INF/container.xml'] = _utf8(_containerXml);
-    files['OEBPS/stylesheet.css'] = _utf8(_stylesheet);
-    files['OEBPS/content.opf'] = _utf8(_buildOpf());
-    files['OEBPS/toc.ncx'] = _utf8(_buildNcx());
-
-    // Chapter 1: Standard Japanese paragraphs (420 markers)
-    files['OEBPS/chapter_01_standard.xhtml'] = _utf8(
-      _buildChapter('第一章　標準テスト', _generateStandard(standardChapterMarkerCount)),
-    );
-
-    // Chapter 2: Very short (5 markers, tests 1-2 page scenarios)
-    files['OEBPS/chapter_02_short.xhtml'] = _utf8(
-      _buildChapter('第二章　短章テスト', _generateShort(5)),
-    );
-
-    // Chapter 3: Mixed images + text (50 markers + inline SVG)
-    files['OEBPS/chapter_03_images.xhtml'] = _utf8(
-      _buildChapter('第三章　画像混在テスト', _generateWithImages(50)),
-    );
-
-    // Chapter 4: Heavy ruby/furigana (100 markers)
-    files['OEBPS/chapter_04_ruby.xhtml'] = _utf8(
-      _buildChapter('第四章　振り仮名テスト', _generateWithRuby(100)),
-    );
-
-    // Chapter 5: Vertical-optimized (100 markers with vertical-friendly content)
-    files['OEBPS/chapter_05_vertical.xhtml'] = _utf8(
-      _buildChapter('第五章　縦書きテスト', _generateStandard(100)),
-    );
-
-    // Chapter 6: Mixed elements - headings, lists, blockquotes (80 markers)
-    files['OEBPS/chapter_06_mixed.xhtml'] = _utf8(
-      _buildChapter('第六章　混合要素テスト', _generateMixed(80)),
-    );
-
-    // Chapter 7: Long chapter (500 markers)
-    files['OEBPS/chapter_07_long.xhtml'] = _utf8(
-      _buildChapter('第七章　長文テスト', _generateStandard(500)),
-    );
-
-    // Chapter 8: JIS mono-ruby (rb/rtc group ruby, 120 markers). Mirrors the
-    // user's TODO-1308 book form (<ruby><rb>貫</rb><rb>禄</rb><rtc><rt>かん</rt>
-    // <rt>ろく</rt></rtc></ruby>) so favorite/jump landing can be measured on the
-    // exact DOM shape where base chars live in <rb> and furigana in <rtc><rt>.
-    files['OEBPS/chapter_08_monoruby.xhtml'] = _utf8(
-      _buildChapter('第八章　連番振り仮名テスト', _generateWithMonoRuby(120)),
-    );
+    // (file stem, title, body). The stem is both the manifest id and the file
+    // name (`<stem>.xhtml`), and the spine / TOC follow this order.
+    final List<({String stem, String title, String body})> chapters =
+        <({String stem, String title, String body})>[
+          (
+            stem: 'chapter_01_standard',
+            title: '第一章　標準テスト',
+            // Standard Japanese paragraphs (420 markers)
+            body: _generateStandard(standardChapterMarkerCount),
+          ),
+          (
+            stem: 'chapter_02_short',
+            title: '第二章　短章テスト',
+            // Very short (5 markers, tests 1-2 page scenarios)
+            body: _generateShort(5),
+          ),
+          (
+            stem: 'chapter_03_images',
+            title: '第三章　画像混在テスト',
+            // Mixed images + text (50 markers + inline SVG)
+            body: _generateWithImages(50),
+          ),
+          (
+            stem: 'chapter_04_ruby',
+            title: '第四章　振り仮名テスト',
+            // Heavy ruby/furigana (100 markers)
+            body: _generateWithRuby(100),
+          ),
+          (
+            stem: 'chapter_05_vertical',
+            title: '第五章　縦書きテスト',
+            // Vertical-optimized (100 markers with vertical-friendly content)
+            body: _generateStandard(100),
+          ),
+          (
+            stem: 'chapter_06_mixed',
+            title: '第六章　混合要素テスト',
+            // Mixed elements - headings, lists, blockquotes (80 markers)
+            body: _generateMixed(80),
+          ),
+          (
+            stem: 'chapter_07_long',
+            title: '第七章　長文テスト',
+            // Long chapter (500 markers)
+            body: _generateStandard(500),
+          ),
+          (
+            stem: 'chapter_08_monoruby',
+            title: '第八章　連番振り仮名テスト',
+            // JIS mono-ruby (rb/rtc group ruby, 120 markers). Mirrors the
+            // user's TODO-1308 book form (<ruby><rb>貫</rb><rb>禄</rb><rtc>
+            // <rt>かん</rt><rt>ろく</rt></rtc></ruby>) so favorite/jump landing
+            // can be measured on the exact DOM shape where base chars live in
+            // <rb> and furigana in <rtc><rt>.
+            body: _generateWithMonoRuby(120),
+          ),
+        ];
+    final List<EpubManifestItem> images = <EpubManifestItem>[];
 
     if (withRealImages) {
       const TestImageGenerator gen = TestImageGenerator();
       int seed = 1;
       final StringBuffer photoOnly = StringBuffer();
       for (int i = 1; i <= photoOnlyCount; i++) {
-        files['OEBPS/images/photo_$i.png'] = gen.pngBytes(seed: seed++);
+        images.add(_png('photo_$i', gen.pngBytes(seed: seed++)));
         photoOnly.writeln(
           '  <div class="illust"><img src="images/photo_$i.png" '
           'alt="挿絵$i"/></div>',
         );
       }
-      files['OEBPS/chapter_09_photo_only.xhtml'] = _utf8(
-        _buildChapter(realImageTitles[0], photoOnly.toString()),
-      );
+      chapters.add((
+        stem: realImageChapters[0],
+        title: realImageTitles[0],
+        body: photoOnly.toString(),
+      ));
 
       final StringBuffer photoText = StringBuffer();
       for (int i = 1; i <= photoTextCount; i++) {
-        files['OEBPS/images/inline_$i.png'] = gen.pngBytes(seed: seed++);
+        images.add(_png('inline_$i', gen.pngBytes(seed: seed++)));
         photoText.writeln(
           '  <div class="illust"><img src="images/inline_$i.png" '
           'alt="挿絵$i"/></div>',
         );
         photoText.write(_generateStandard(25));
       }
-      files['OEBPS/chapter_10_photo_text.xhtml'] = _utf8(
-        _buildChapter(realImageTitles[1], photoText.toString()),
-      );
+      chapters.add((
+        stem: realImageChapters[1],
+        title: realImageTitles[1],
+        body: photoText.toString(),
+      ));
     }
 
-    return _buildZip(files);
+    return EpubBuilder.assemblePackage(
+      EpubPackage(
+        identifier: 'urn:uuid:test-pagination-epub-001',
+        title: 'Pagination Test Book',
+        languageTag: 'ja',
+        author: 'Fushi Test Suite',
+        modified: DateTime.utc(2026),
+        manifest: <EpubManifestItem>[
+          EpubManifestItem(
+            id: 'css',
+            href: 'stylesheet.css',
+            mediaType: 'text/css',
+            bytes: _utf8(_stylesheet),
+          ),
+          for (final c in chapters)
+            EpubManifestItem.xhtml(
+              id: c.stem,
+              href: '${c.stem}.xhtml',
+              xhtml: _buildChapter(c.title, c.body),
+            ),
+          ...images,
+        ],
+        spine: <String>[for (final c in chapters) c.stem],
+        toc: <EpubTocEntry>[
+          for (final c in chapters)
+            EpubTocEntry(title: c.title, href: '${c.stem}.xhtml'),
+        ],
+      ),
+    );
   }
+
+  EpubManifestItem _png(String id, Uint8List bytes) => EpubManifestItem(
+    id: id,
+    href: 'images/$id.png',
+    mediaType: 'image/png',
+    bytes: bytes,
+  );
 
   String _generateStandard(int count) {
     final buf = StringBuffer();
@@ -334,98 +382,6 @@ $body
 </html>''';
   }
 
-  List<String> get _chapterFiles => <String>[
-    'chapter_01_standard',
-    'chapter_02_short',
-    'chapter_03_images',
-    'chapter_04_ruby',
-    'chapter_05_vertical',
-    'chapter_06_mixed',
-    'chapter_07_long',
-    'chapter_08_monoruby',
-    if (withRealImages) ...realImageChapters,
-  ];
-
-  String _buildOpf() {
-    final chapters = _chapterFiles;
-    final List<String> imageItems = <String>[
-      if (withRealImages)
-        for (int i = 1; i <= photoOnlyCount; i++)
-          '    <item id="photo_$i" href="images/photo_$i.png" '
-              'media-type="image/png"/>',
-      if (withRealImages)
-        for (int i = 1; i <= photoTextCount; i++)
-          '    <item id="inline_$i" href="images/inline_$i.png" '
-              'media-type="image/png"/>',
-    ];
-    final items = <String>[
-      ...chapters.map(
-        (c) =>
-            '    <item id="$c" href="$c.xhtml" '
-            'media-type="application/xhtml+xml"/>',
-      ),
-      ...imageItems,
-    ].join('\n');
-    final refs = chapters.map((c) => '    <itemref idref="$c"/>').join('\n');
-    return '''<?xml version="1.0" encoding="UTF-8"?>
-<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
-  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-    <dc:identifier id="uid">urn:uuid:test-pagination-epub-001</dc:identifier>
-    <dc:title>Pagination Test Book</dc:title>
-    <dc:language>ja</dc:language>
-    <dc:creator>Fushi Test Suite</dc:creator>
-    <meta property="dcterms:modified">2026-01-01T00:00:00Z</meta>
-  </metadata>
-  <manifest>
-    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
-    <item id="css" href="stylesheet.css" media-type="text/css"/>
-$items
-  </manifest>
-  <spine toc="ncx">
-$refs
-  </spine>
-</package>''';
-  }
-
-  String _buildNcx() {
-    final titles = [
-      '第一章　標準テスト',
-      '第二章　短章テスト',
-      '第三章　画像混在テスト',
-      '第四章　振り仮名テスト',
-      '第五章　縦書きテスト',
-      '第六章　混合要素テスト',
-      '第七章　長文テスト',
-      '第八章　連番振り仮名テスト',
-      if (withRealImages) ...realImageTitles,
-    ];
-    final files = _chapterFiles;
-    final points = StringBuffer();
-    for (int i = 0; i < titles.length; i++) {
-      points.writeln('''    <navPoint id="nav${i + 1}" playOrder="${i + 1}">
-      <navLabel><text>${titles[i]}</text></navLabel>
-      <content src="${files[i]}.xhtml"/>
-    </navPoint>''');
-    }
-    return '''<?xml version="1.0" encoding="UTF-8"?>
-<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
-  <head>
-    <meta name="dtb:uid" content="urn:uuid:test-pagination-epub-001"/>
-  </head>
-  <docTitle><text>Pagination Test Book</text></docTitle>
-  <navMap>
-${points.toString().trimRight()}
-  </navMap>
-</ncx>''';
-  }
-
-  static const _containerXml = '''<?xml version="1.0" encoding="UTF-8"?>
-<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-  <rootfiles>
-    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
-  </rootfiles>
-</container>''';
-
   static const _stylesheet = '''
 body {
   font-family: serif;
@@ -440,104 +396,4 @@ svg { display: block; margin: 1em auto; max-width: 100%; }
 ''';
 
   Uint8List _utf8(String s) => Uint8List.fromList(utf8.encode(s));
-
-  /// Minimal ZIP builder — stores files uncompressed (EPUB spec allows this).
-  Uint8List _buildZip(Map<String, Uint8List> files) {
-    final buf = BytesBuilder();
-    final centralEntries = <_CentralEntry>[];
-
-    // 'mimetype' must be first and stored uncompressed with no extra fields
-    final orderedKeys = <String>['mimetype'];
-    for (final key in files.keys) {
-      if (key != 'mimetype') orderedKeys.add(key);
-    }
-
-    for (final name in orderedKeys) {
-      final data = files[name]!;
-      final nameBytes = Uint8List.fromList(utf8.encode(name));
-      final offset = buf.length;
-
-      // Local file header
-      buf.add(_u32(0x04034b50)); // signature
-      buf.add(_u16(20)); // version needed
-      buf.add(_u16(0)); // flags
-      buf.add(_u16(0)); // compression: stored
-      buf.add(_u16(0)); // mod time
-      buf.add(_u16(0)); // mod date
-      buf.add(_u32(_crc32(data))); // crc-32
-      buf.add(_u32(data.length)); // compressed size
-      buf.add(_u32(data.length)); // uncompressed size
-      buf.add(_u16(nameBytes.length)); // name length
-      buf.add(_u16(0)); // extra length
-      buf.add(nameBytes);
-      buf.add(data);
-
-      centralEntries.add(
-        _CentralEntry(nameBytes, data.length, _crc32(data), offset),
-      );
-    }
-
-    final centralStart = buf.length;
-    for (final entry in centralEntries) {
-      buf.add(_u32(0x02014b50)); // signature
-      buf.add(_u16(20)); // version made by
-      buf.add(_u16(20)); // version needed
-      buf.add(_u16(0)); // flags
-      buf.add(_u16(0)); // compression
-      buf.add(_u16(0)); // mod time
-      buf.add(_u16(0)); // mod date
-      buf.add(_u32(entry.crc)); // crc-32
-      buf.add(_u32(entry.size)); // compressed size
-      buf.add(_u32(entry.size)); // uncompressed size
-      buf.add(_u16(entry.name.length)); // name length
-      buf.add(_u16(0)); // extra length
-      buf.add(_u16(0)); // comment length
-      buf.add(_u16(0)); // disk number start
-      buf.add(_u16(0)); // internal attrs
-      buf.add(_u32(0)); // external attrs
-      buf.add(_u32(entry.offset)); // relative offset
-      buf.add(entry.name);
-    }
-    final centralEnd = buf.length;
-
-    // End of central directory
-    buf.add(_u32(0x06054b50)); // signature
-    buf.add(_u16(0)); // disk number
-    buf.add(_u16(0)); // central dir disk
-    buf.add(_u16(centralEntries.length)); // entries on this disk
-    buf.add(_u16(centralEntries.length)); // total entries
-    buf.add(_u32(centralEnd - centralStart)); // central dir size
-    buf.add(_u32(centralStart)); // central dir offset
-    buf.add(_u16(0)); // comment length
-
-    return buf.toBytes();
-  }
-
-  Uint8List _u16(int v) => Uint8List.fromList([v & 0xFF, (v >> 8) & 0xFF]);
-
-  Uint8List _u32(int v) => Uint8List.fromList([
-    v & 0xFF,
-    (v >> 8) & 0xFF,
-    (v >> 16) & 0xFF,
-    (v >> 24) & 0xFF,
-  ]);
-
-  int _crc32(Uint8List data) {
-    int crc = 0xFFFFFFFF;
-    for (final byte in data) {
-      crc ^= byte;
-      for (int j = 0; j < 8; j++) {
-        crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320 : crc >> 1;
-      }
-    }
-    return crc ^ 0xFFFFFFFF;
-  }
-}
-
-class _CentralEntry {
-  final Uint8List name;
-  final int size;
-  final int crc;
-  final int offset;
-  _CentralEntry(this.name, this.size, this.crc, this.offset);
 }

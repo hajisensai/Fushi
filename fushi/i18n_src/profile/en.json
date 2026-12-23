@@ -77,7 +77,7 @@
   "profile_create": "Create profile",
   "profile_delete": "Delete",
   "profile_delete_failed": "Couldn't finish deleting the profile",
-  "profile_delete_hosts_shared_srs_library": "This configuration holds the shared review library used by every configuration that has not split off its own library. It can't be deleted.",
+  "profile_delete_hosts_shared_srs_library": "This profile holds the shared review library used by every profile that has not split off its own library. It can't be deleted.",
   "profile_delete_srs_backed_up": "Profile deleted. Its review data was backed up to $path",
   "profile_delete_srs_backup_failed": "Couldn't back up the review data, so the profile was not deleted.",
   "profile_delete_srs_impact": "Its review data will be deleted too: $cards cards and $reviews review records. A backup is saved on this device first.",
