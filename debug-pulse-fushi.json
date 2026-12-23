@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-23T03:44:28Z",
+ "generatedAt": "2026-12-23T05:21:06Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "b84103c33e147e7ccc0e3a902d53aaab7abe943a",
-  "seq": 38979
+  "sha": "5cdd868ddd409f4e7fe5397a3b59bd5c400f7aa1",
+  "seq": 39049
  },
  "builds": [
   {
@@ -13,7 +13,7 @@
    "sha": "4f58131cd7f2eea29300eddc8b32fe9ebf917761",
    "unknown": false,
    "publishedAt": "2026-12-23T03:44:09Z",
-   "testflight": false,
+   "testflight": true,
    "baseSeq": 38853,
    "prs": [
     5495
@@ -140,10 +140,16 @@
   }
  ],
  "pending": {
-  "headSha": "b84103c33e147e7ccc0e3a902d53aaab7abe943a",
-  "headSeq": 38979,
-  "prs": [],
+  "headSha": "5cdd868ddd409f4e7fe5397a3b59bd5c400f7aa1",
+  "headSeq": 39049,
+  "prs": [
+   5506
+  ],
   "direct": [
+   {
+    "sha": "0ae7143cb5e9182a7575ede3f749b22c325172f5",
+    "subject": "chore(readme): refresh development activity chart [skip ci]"
+   },
    {
     "sha": "b84103c33e147e7ccc0e3a902d53aaab7abe943a",
     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
@@ -156,16 +162,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51255157569"
    },
    "windows": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51255157637"
    },
    "macos": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51255157637"
    },
    "ios": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51255157637"
    }
   }
  },
@@ -204,6 +214,15 @@
    "mergedAt": "2026-12-23T02:36:05Z",
    "additions": 66204,
    "deletions": 4778,
+   "labels": []
+  },
+  "5506": {
+   "number": 5506,
+   "title": "第三批：复习库安全重建、手机视频查词手势、新卡「词频 + 等待」顺序",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-23T05:19:47Z",
+   "additions": 23359,
+   "deletions": 1306,
    "labels": []
   }
  }
