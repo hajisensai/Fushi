@@ -646,8 +646,8 @@ extension _FushiSyncServerPairing on FushiSyncServer {
     });
   }
 
-  /// `GET /api/capabilities`：能力表 + 弱 ETag（正文摘要，[weakContentEtag]；gzip 与
-  /// 明文共用），认 `If-None-Match` 条件请求（BUG-5603）。
+  /// `GET /api/capabilities`：能力表，条件请求由 [_conditionalJsonMiddleware] 统一处理
+  /// （BUG-5603）。
   ///
   /// 能力表随 host 的设置 / 装配 / 外部依赖（ffmpeg、模型就绪…）实时变化，没有一个
   /// 能可靠追踪全部来源的版本号，所以版本就是正文本身：每次照常现算，正文没变就回
@@ -657,25 +657,14 @@ extension _FushiSyncServerPairing on FushiSyncServer {
   ///
   /// 唯一随调用方变的键是 [kCapabilitiesCallerPairedPeerKey]（这枚凭据够不够「已配对
   /// 设备」信任级）；ETag 按正文算，不同信任级的调用方各得各的。
-  Future<shelf.Response> _capabilitiesRoute(
-    shelf.Request request,
-    InterconnectCaller caller,
-  ) async {
-    final String body = jsonEncode(<String, Object?>{
-      ...await _modules.capabilities(tlsEnabled: _securityContext != null),
-      if (await caller.asPairedPeer() != null)
-        kCapabilitiesCallerPairedPeerKey: true,
-    });
-    final String etag = weakContentEtag(utf8.encode(body));
-    final Map<String, String> headers = <String, String>{
-      'ETag': etag,
-      'Cache-Control': 'no-cache',
-    };
-    if (ifNoneMatchHits(request.headers['if-none-match'], etag)) {
-      return shelf.Response.notModified(headers: headers);
-    }
-    return jsonRawResponse(body, extraHeaders: headers);
-  }
+  Future<shelf.Response> _capabilitiesRoute(InterconnectCaller caller) async =>
+      jsonRawResponse(
+        jsonEncode(<String, Object?>{
+          ...await _modules.capabilities(tlsEnabled: _securityContext != null),
+          if (await caller.asPairedPeer() != null)
+            kCapabilitiesCallerPairedPeerKey: true,
+        }),
+      );
 
   /// GET /api/host/addresses → `{hostId, deviceName?, addresses:[{url, kind}]}`
   /// （docs/specs/2026-09-28-interconnect-remote-reach.md §1）。

@@ -182,6 +182,10 @@ const int _kGzipOffloadMinBytes = 256 * 1024;
 Future<List<int>> _gzipInIsolate(Uint8List plain) =>
     runIsolateWithRoots(() => gzip.encode(plain), debugName: 'gzip-response');
 
+/// 在一次性 isolate 里算 [plain] 的内容 ETag；顶层函数的理由同 [_gzipInIsolate]。
+Future<String> _etagInIsolate(Uint8List plain) =>
+    runIsolateWithRoots(() => weakContentEtag(plain), debugName: 'json-etag');
+
 /// 请求上下文里标记信任区的键：P2P 隧道监听口进来的请求为 `'p2p'`。
 const String kFushiRequestZone = 'fushi.zone';
 
@@ -1309,6 +1313,7 @@ class FushiSyncServer {
   shelf.Handler _buildHandler() => const shelf.Pipeline()
       .addMiddleware(_requestObserver.middleware())
       .addMiddleware(_gzipTextMiddleware())
+      .addMiddleware(_conditionalJsonMiddleware())
       .addMiddleware(bodyLimitMiddleware())
       .addHandler(_handleRequest);
 
@@ -1495,6 +1500,53 @@ class FushiSyncServer {
     await _screenOcr?.dispose();
     await _stopVideoFingerprintWarmup();
   }
+
+  /// 每条 JSON GET 都是条件请求：200 应答带弱内容 ETag（正文摘要，[weakContentEtag]），
+  /// 请求的 `If-None-Match` 命中就回 304 空体，其余响应头照发。
+  ///
+  /// 收在这一层而不是各 handler：能力表、媒体清单、进度批量、在线源条目、删除墓碑、
+  /// WebDAV 上的设置快照每轮同步都要问一遍，内容多半没变；新加的 GET 端点天然有份。
+  /// 正文每次照常现算，版本就是正文本身，所以不存在「该失效没失效」。不带
+  /// `If-None-Match` 的老 client 照旧拿 200 全文。
+  ///
+  /// 不管的：自己已经带 ETag 的（后台所有者连摘要一起算好的清单体，[_conditionalBody]；
+  /// 导出包的续传验证器）、声明 `no-store` 的（凭据 / 整套设置）、边写边发的流。
+  shelf.Middleware _conditionalJsonMiddleware() =>
+      (shelf.Handler innerHandler) => (shelf.Request request) async {
+        final shelf.Response response = await innerHandler(request);
+        final Map<String, String> headers = response.headers;
+        if (request.method != 'GET' ||
+            response.statusCode != 200 ||
+            !(headers['content-type'] ?? '').toLowerCase().startsWith(
+              'application/json',
+            ) ||
+            headers.containsKey('etag') ||
+            (headers['cache-control'] ?? '').contains('no-store') ||
+            response.context[kShelfIoBufferOutput] == false) {
+          return response;
+        }
+        final BytesBuilder read = BytesBuilder(copy: false);
+        await response.read().forEach(read.add);
+        final Uint8List body = read.takeBytes();
+        final String etag = body.length >= _kGzipOffloadMinBytes
+            ? await _etagInIsolate(body)
+            : weakContentEtag(body);
+        final Map<String, String> conditional = <String, String>{
+          'ETag': etag,
+          // 允许对端缓存，但每次都要带 ETag 回来问（内容随时会变）。
+          'Cache-Control': 'no-cache',
+        };
+        if (ifNoneMatchHits(request.headers['if-none-match'], etag)) {
+          return shelf.Response.notModified(
+            headers: <String, String>{
+              for (final MapEntry<String, String> h in headers.entries)
+                if (!h.key.toLowerCase().startsWith('content-')) h.key: h.value,
+              ...conditional,
+            },
+          );
+        }
+        return response.change(headers: conditional, body: body);
+      };
 
   /// gzip 压缩 JSON/XML 文本响应（`Accept-Encoding: gzip` 内容协商）。
   ///

@@ -1,4 +1,4 @@
-/// 互联聚合 / 刮削元数据的三样可选约定（ETag + 304、回执、按键补拉）：
+/// 互联的三样可选约定（每轮 GET 的 ETag + 304、聚合回执、刮削元数据按键补拉）：
 ///
 /// 真 [FushiSyncServer] + 真 [InterconnectSyncBackend] + 真编排器，中间隔一层会记账的
 /// 代理。代理能把两端裁成旧版本：[_Wire.oldHost] 时 host 收不到新请求头、发不出新应答头，
@@ -26,8 +26,11 @@ import 'package:fushi_engine/sync/aggregate_push_receipt.dart';
 import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart';
 import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
+import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
+import 'package:fushi_engine/sync/online_library_sync.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:fushi_engine/sync/video_metadata_pull_ledger.dart';
 import 'package:fushi_engine/sync/video_metadata_work_target.dart';
@@ -319,12 +322,13 @@ void main() {
   Future<HttpClientResponse> oldClient(
     String method, {
     List<int> body = const <int>[],
+    String path = _aggregate,
   }) async {
     final HttpClient http = HttpClient();
     addTearDown(() => http.close(force: true));
     final HttpClientRequest request = await http.openUrl(
       method,
-      Uri.parse('${wire.base}$_aggregate'),
+      Uri.parse('${wire.base}$path'),
     );
     request.headers.set(
       HttpHeaders.authorizationHeader,
@@ -333,6 +337,144 @@ void main() {
     request.add(body);
     return request.close();
   }
+
+  /// 每轮同步都要整份问一遍的其余 GET：端点路径 → 经 client 读一次、交出可比较的内容。
+  Map<String, Future<Object?> Function()> steadyReads() =>
+      <String, Future<Object?> Function()>{
+        '/api/library/videos': () async => <String>[
+          for (final RemoteVideoInfo v in await backend.listRemoteVideos())
+            '${v.id} ${v.title}',
+        ],
+        '/api/library/audiobooks': () async =>
+            (await backend.listRemoteAudiobooks()).length,
+        '/api/library/books': () async =>
+            (await backend.listRemoteBooks()).length,
+        '/api/library/dictionaries': () async =>
+            (await backend.listRemoteDictionaries()).length,
+        '/api/library/localaudio': () async =>
+            (await backend.listRemoteLocalAudio()).length,
+        kBookProgressBatchPath: () async =>
+            (await backend.remoteBookProgressSnapshot())!.keys.toList(),
+        kProgressOnlyPositionsPath: () async =>
+            (await backend.getProgressOnlyPositions(
+              ProgressOnlyPositionKind.values.first,
+            )).keys.toList(),
+        kOnlineLibraryItemsPath: () async => <String>[
+          for (final OnlineLibraryManifest m in (await backend.getLiveManifests(
+            kOnlineLibraryManifestKind,
+          ))!)
+            m.canonicalJson(),
+        ],
+        '/api/tombstones': () async => <String>[
+          for (final ({String mediaType, String itemKey, int deletedAt}) t
+              in (await backend.getRemoteDeletionTombstones())!)
+            '${t.mediaType} ${t.itemKey} ${t.deletedAt}',
+        ],
+      };
+
+  Future<_Hit> only(String path, Future<Object?> Function() read) async {
+    wire.hits.clear();
+    await read();
+    return wire.take(path).single;
+  }
+
+  group('其余每轮 GET 的 ETag / 304', () {
+    setUp(() async {
+      await _book(host, 'v1');
+      await host.writeSyncDeletionTombstone('video', '消えた', 5);
+    });
+
+    test('新 host × 新 client：内容没变回零正文的 304，结果相同', () async {
+      for (final MapEntry<String, Future<Object?> Function()> e
+          in steadyReads().entries) {
+        final Object? first = await e.value();
+        final _Hit second = await only(e.key, e.value);
+        expect((second.status, second.down), (304, 0), reason: e.key);
+        expect(await e.value(), first, reason: e.key);
+      }
+    });
+
+    test('host 之后写的都收得到（封装写口、裸 SQL），之后又回到 304', () async {
+      final Map<String, Future<Object?> Function()> reads = steadyReads();
+      for (final Future<Object?> Function() read in reads.values) {
+        await read();
+      }
+      await _book(host, 'v2');
+      await host.writeSyncDeletionTombstone('video', 'x', 6);
+      expect(await reads['/api/library/videos']!(), hasLength(2));
+      expect(await reads['/api/tombstones']!(), hasLength(2));
+      await host.customStatement(
+        "UPDATE video_books SET title = 'renamed' WHERE book_uid = 'v2'",
+      );
+      expect(
+        await reads['/api/library/videos']!(),
+        contains(endsWith(' renamed')),
+      );
+      expect(
+        (await only(
+          '/api/library/videos',
+          reads['/api/library/videos']!,
+        )).status,
+        304,
+      );
+    });
+
+    test('304 交出的列表是新的一份：调用方改它不影响下一次', () async {
+      (await backend.listRemoteVideos()).clear();
+      expect(await backend.listRemoteVideos(), hasLength(1));
+    });
+
+    test('旧 host × 新 client：每次整份 200，结果相同', () async {
+      wire.oldHost = true;
+      for (final MapEntry<String, Future<Object?> Function()> e
+          in steadyReads().entries) {
+        final Object? first = await e.value();
+        final _Hit second = await only(e.key, e.value);
+        expect(second.status, 200, reason: e.key);
+        expect(second.down, greaterThan(0), reason: e.key);
+        expect(await e.value(), first, reason: e.key);
+      }
+    });
+
+    for (final bool oldHost in <bool>[false, true]) {
+      test('${oldHost ? '旧' : '新'} host × 旧 client：每次整份 200', () async {
+        wire.oldHost = oldHost;
+        for (final String path in <String>[...steadyReads().keys]) {
+          for (int i = 0; i < 2; i++) {
+            final HttpClientResponse r = await oldClient(
+              'GET',
+              path: path == kProgressOnlyPositionsPath
+                  ? '$path?kind=${ProgressOnlyPositionKind.values.first.wireValue}'
+                  : path,
+            );
+            expect(r.statusCode, 200, reason: path);
+            expect(await _Wire._drain(r), isNotEmpty, reason: path);
+          }
+        }
+      });
+    }
+
+    test('设置快照（WebDAV 上的 JSON 资产）：没变 304，换了内容 200', () async {
+      final String ns = await backend.ensureNamespace('__settings__');
+      Future<Object?> read() async =>
+          jsonEncode(await backend.getJsonAsset('${ns}settings-other.json'));
+      await backend.putJsonAsset(ns, 'settings-other.json', <String, Object?>{
+        'a': 1,
+      });
+      expect(await read(), '{"a":1}');
+      wire.hits.clear();
+      expect(await read(), '{"a":1}');
+      expect((wire.hits.single.status, wire.hits.single.down), (304, 0));
+      await backend.putJsonAsset(ns, 'settings-other.json', <String, Object?>{
+        'a': 2,
+      });
+      expect(await read(), '{"a":2}');
+      wire.oldHost = true;
+      wire.hits.clear();
+      expect(await read(), '{"a":2}');
+      expect(wire.hits.single.status, 200);
+    });
+  });
 
   group('聚合下行 ETag / 304', () {
     test('新 host × 新 client：稳态一轮只有一个零正文的 304', () async {

@@ -296,30 +296,22 @@ mixin _BookEndpoints on _InterconnectSession implements RemoteBookClient {
   /// 让本轮把每本书都当成 host 无记录来判。
   Future<Map<String, RemoteBookProgress>?> remoteBookProgressSnapshot() async {
     await _resolvedForLive();
-    final _HostRequest req = _request(
-      'GET',
-      '$_apiBase$kBookProgressBatchPath',
-    );
-    final _HostReply res = await _send(req);
-    if (res.statusCode == 404 || res.statusCode == 405) {
-      return null;
-    }
-    if (res.statusCode >= 400) {
-      _checkStatus(
-        res.statusCode,
-        'GET $kBookProgressBatchPath',
-        serverReason: res.errorBody,
-      );
-    }
-    _noteLiveWriteSupport(res);
-    return res.decodeObject(
-      (Map<String, dynamic> decoded) => <String, RemoteBookProgress>{
-        for (final MapEntry<String, dynamic> e in decoded.entries)
-          if (e.value is Map)
-            e.key: RemoteBookProgress.fromJson(
-              (e.value as Map).cast<String, Object?>(),
+    return _getConditional<Map<String, RemoteBookProgress>>(
+      kBookProgressBatchPath,
+      (_HostReply res) => res.decodeObject(
+        (Map<String, dynamic> decoded) =>
+            Map<String, RemoteBookProgress>.unmodifiable(
+              <String, RemoteBookProgress>{
+                for (final MapEntry<String, dynamic> e in decoded.entries)
+                  if (e.value is Map)
+                    e.key: RemoteBookProgress.fromJson(
+                      (e.value as Map).cast<String, Object?>(),
+                    ),
+              },
             ),
-      },
+      ),
+      absentOn: const <int>{404, 405},
+      onReply: _noteLiveWriteSupport,
     );
   }
 }

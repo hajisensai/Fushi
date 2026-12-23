@@ -65,6 +65,7 @@ import 'package:fushi/src/media/video/media_server/media_server_book_spec.dart'
 import 'package:fushi/src/media/video/online/anime_source_book_spec.dart';
 import 'package:fushi/src/storage/download_layout.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
+import 'package:fushi/src/utils/misc/bounded_concurrency.dart';
 
 /// 同步的在线漫画运行时（见库注释）。
 bool isSyncableOnlineMangaRuntime(OnlineMangaRuntimeKind runtime) =>
@@ -661,19 +662,21 @@ class AppOnlineLibraryParticipant implements OnlineLibraryParticipant {
       debugPrint('[OnlineLibrary] host apply: $error');
     }
     // 封面要联网：不占着同步状态锁（host 端调用方持锁），放到后台尽力而为。
-    unawaited(runOnlineLibraryFollowUps(result.followUps));
+    unawaited(runCoverFollowUps(result.followUps));
     return result.changed;
   }
 }
 
-/// 依次跑 [OnlineLibraryApplyResult.followUps]（各自已吞错）。
-Future<void> runOnlineLibraryFollowUps(
-  List<Future<void> Function()> followUps,
-) async {
-  for (final Future<void> Function() job in followUps) {
-    await job();
-  }
-}
+/// 跑落地后要联网的封面收尾（各自已吞错）：时间全花在等外网，几张一起等，不逐张排队。
+Future<void> runCoverFollowUps(List<Future<void> Function()> followUps) =>
+    runBoundedTasks<Future<void> Function()>(
+      followUps,
+      maxConcurrent: kCoverFollowUpConcurrency,
+      task: (Future<void> Function() job) => job(),
+    );
+
+/// [runCoverFollowUps] 同时在途的张数。
+const int kCoverFollowUpConcurrency = 6;
 
 Future<List<EpubBookRow>> _onlineBookRows(FushiDatabase db) =>
     (db.select(db.epubBooks)..where(

@@ -1501,7 +1501,7 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             const InterconnectPath.exact('/api/capabilities'),
             InterconnectGate.credential(),
             (InterconnectRequest r, InterconnectCaller caller) =>
-                _capabilitiesRoute(r.raw, caller),
+                _capabilitiesRoute(caller),
             methods: _kGet,
           ),
           _of(

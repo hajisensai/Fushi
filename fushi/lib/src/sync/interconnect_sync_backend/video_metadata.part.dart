@@ -14,6 +14,19 @@ mixin _VideoMetadataEndpoints on _InterconnectSession {
     int? since,
     String? bookUid,
   }) async {
+    final _HostReply? res = await _getVideoMetadata(
+      since: since,
+      bookUid: bookUid,
+    );
+    return res?.decode(decodeVideoMetadataWorks);
+  }
+
+  /// [getRemoteVideoMetadata] 的原始响应体：整轮同步不在本 isolate 解码（首轮可达十几
+  /// MB），交给 [RemoteVideoMetadataLanding]。
+  Future<Uint8List?> getRemoteVideoMetadataBody({int? since}) async =>
+      (await _getVideoMetadata(since: since))?.bodyBytes;
+
+  Future<_HostReply?> _getVideoMetadata({int? since, String? bookUid}) async {
     await _ensureResolved();
     final String query = Uri(
       queryParameters: <String, String>{
@@ -30,31 +43,19 @@ mixin _VideoMetadataEndpoints on _InterconnectSession {
       return null;
     }
     _checkStatus(res.statusCode, 'GET $_videoMetadataPath');
-    return res.decode(_decodeWorks);
+    return res;
   }
 
-  /// 7c：只取 [keys] 这几部作品（host 没有的键不在结果里）。调用方先看能力位
-  /// [HostCapability.videoMetadataByKeys]。
-  Future<List<VideoMetadataWorkEntry>> getRemoteVideoMetadataByKeys(
+  /// 7c：只取 [keys] 这几部作品（host 没有的键不在结果里）的原始响应体，形状同
+  /// [getRemoteVideoMetadataBody]。调用方先看能力位 [HostCapability.videoMetadataByKeys]。
+  Future<Uint8List> getRemoteVideoMetadataBodyByKeys(
     List<VideoMetadataWorkKey> keys,
-  ) => _postMetadataJson('$_videoMetadataPath/works', <String, Object?>{
-    'keys': <Object?>[for (final VideoMetadataWorkKey k in keys) k.toJson()],
-  }, _decodeWorks);
-
-  @remoteJsonParser
-  static List<VideoMetadataWorkEntry> _decodeWorks(Object? decoded) {
-    final List<VideoMetadataWorkEntry> out = <VideoMetadataWorkEntry>[];
-    if (decoded is Map && decoded['works'] is List) {
-      for (final Object? raw in decoded['works'] as List<Object?>) {
-        try {
-          out.add(VideoMetadataWorkEntry.fromJson(raw));
-        } on FormatException {
-          // 单条坏数据跳过，不让整份清单失效。
-        }
-      }
-    }
-    return out;
-  }
+  ) async => (await _postMetadata(
+    '$_videoMetadataPath/works',
+    <String, Object?>{
+      'keys': <Object?>[for (final VideoMetadataWorkKey k in keys) k.toJson()],
+    },
+  )).bodyBytes;
 
   /// 7a：让 host 按 [query] 搜候选（host 自己的 provider / 主源 / 资料语言配置）。
   Future<List<VideoMetadataCandidateEntry>>
@@ -150,6 +151,12 @@ mixin _VideoMetadataEndpoints on _InterconnectSession {
     Map<String, Object?> body,
     T Function(Object? json) parse, {
     String method = 'POST',
+  }) async => (await _postMetadata(path, body, method: method)).decode(parse);
+
+  Future<_HostReply> _postMetadata(
+    String path,
+    Map<String, Object?> body, {
+    String method = 'POST',
   }) async {
     await _ensureResolved();
     final _HostRequest req = _request(method, '$_apiBase$path');
@@ -164,7 +171,7 @@ mixin _VideoMetadataEndpoints on _InterconnectSession {
     if (res.statusCode != 409) {
       _checkStatus(res.statusCode, '$method $path');
     }
-    return res.decode(parse);
+    return res;
   }
 
   /// 只在有待推送的删除时探测一次。老服务端忽略 query，按没有回执处理。
@@ -196,22 +203,23 @@ mixin _VideoMetadataEndpoints on _InterconnectSession {
   Future<List<({String mediaType, String itemKey, int deletedAt})>?>
   getRemoteDeletionTombstones() async {
     await _ensureResolved();
-    final _HostRequest req = _request('GET', '$_apiBase$_tombstonesPath');
-    final _HostReply res = await _send(req);
-    if (res.statusCode == 404) {
-      return null; // 老 host 无删除墓碑端点：降级跳过，不崩。
-    }
-    _checkStatus(res.statusCode, 'GET $_tombstonesPath');
-    return res.decode((Object? decoded) {
-      final List<({String mediaType, String itemKey, int deletedAt})> out =
-          <({String mediaType, String itemKey, int deletedAt})>[];
-      if (decoded is List) {
-        for (final Object? e in decoded) {
-          final parsed = parseDeletionTombstoneJson(e);
-          if (parsed != null) out.add(parsed);
-        }
-      }
-      return out;
-    });
+    // 404 = 老 host 无删除墓碑端点：降级跳过，不崩。
+    return _getConditional<
+      List<({String mediaType, String itemKey, int deletedAt})>
+    >(
+      _tombstonesPath,
+      (_HostReply res) => res.decode(
+        (Object? decoded) =>
+            List<
+              ({String mediaType, String itemKey, int deletedAt})
+            >.unmodifiable(<
+              ({String mediaType, String itemKey, int deletedAt})
+            >[
+              if (decoded is List)
+                for (final Object? e in decoded) ?parseDeletionTombstoneJson(e),
+            ]),
+      ),
+      absentOn: const <int>{404},
+    );
   }
 }

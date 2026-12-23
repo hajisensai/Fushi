@@ -1,8 +1,8 @@
 /// 互联 host 的 HTTP 条件请求：内容 ETag 与 `If-None-Match` 匹配的**唯一**实现。
 ///
-/// 能力表（`/api/capabilities`）与三条同步清单（`/api/library/collections` / `tags` /
-/// `media-links`）都用它：版本就是正文本身，正文没变回 304 空体，client 复用上次的
-/// 结果。client 不解析 ETag，原样回传即可。
+/// host 的每条 JSON GET 都用它（`FushiSyncServer._conditionalJsonMiddleware`；并集清单与
+/// 聚合的摘要在后台所有者里随正文一起算）：版本就是正文本身，正文没变回 304 空体，
+/// client 复用上次的结果。client 不解析 ETag，原样回传即可。
 library;
 
 import 'package:crypto/crypto.dart' show sha256;
