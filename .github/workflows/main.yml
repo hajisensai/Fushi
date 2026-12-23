@@ -293,6 +293,7 @@ jobs:
           packages
           .github/actions
           .github/scripts
+          .github/workflows
         persist-credentials: false
     - name: Pick the suite timing table of the shards
       if: ${{ success() && steps.decide.outputs.full == 'true' }}
@@ -328,6 +329,20 @@ jobs:
       with:
         restore-only: 'true'
         upload-artifact: host-test-libs-linux-x64
+
+    # 托管 runner 排队久时，请 Claude 云端机器来分担全量单测（docs/agent/cloud-units.md）。本 job 自己等
+    # runner 的时长就是队列的实测，不够久就不请。云端只领还在排队的分片，跑绿了写同一个
+    # unit-tests/<i>-of-<n>；没配触发地址、请不来、中途失败，都不影响下面的托管分片（脚本恒退 0）。
+    - name: Ask Claude cloud machines to share the queued unit shards
+      if: ${{ success() && github.event_name == 'pull_request' && steps.decide.outputs.full == 'true' && steps.relevant.outputs.relevant == 'true' && github.event.pull_request.head.repo.fork != true }}
+      env:
+        FUSHI_CI_EFFECT: notify
+        GH_TOKEN: ${{ github.token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        CLOUD_UNITS_FIRE_URL: ${{ vars.CLOUD_UNITS_FIRE_URL }}
+        CLOUD_UNITS_FIRE_TOKEN: ${{ secrets.CLOUD_UNITS_FIRE_TOKEN }}
+        CLOUD_UNITS_MAX: ${{ vars.CLOUD_UNITS_MAX }}
+      run: dart fushi/tool/cloud_units_fire.dart --workflow=.github/workflows/main.yml
 
   # 主机测试库（登记表 native/crates.json 的 host_test_lib：flutter test / dart test 加载的 Rust 库与 C++ 的词典引擎。
   # Dart 侧没有第二份实现，测试找不到库就失败、不 skip），所以 fushi/ 与 packages/ 的测试 job 都要。
