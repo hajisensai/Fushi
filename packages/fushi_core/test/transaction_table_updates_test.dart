@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
@@ -210,7 +209,7 @@ void main() {
 
 Future<void> _writeInOtherIsolate(
   FushiSharedConnection shared,
-) => Isolate.run(() async {
+) => runIsolateWithRoots(() async {
   final FushiDatabase other = await shared.open();
   try {
     await other.transaction(() async {

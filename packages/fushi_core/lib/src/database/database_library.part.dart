@@ -4145,7 +4145,7 @@ Future<int> _writableCollectionId(int id) async {
 /// 同步应用端 / 自动路径的护栏：这些入口只会拿到真合集 id，负 id 说明上游漏了物化。
 void _requirePersistedCollectionId(int id) {
   if (id <= 0) {
-    throw ArgumentError.value(
+    throw ContractError.value(
       id,
       'collectionId',
       'virtual collection must be materialized before writing',
