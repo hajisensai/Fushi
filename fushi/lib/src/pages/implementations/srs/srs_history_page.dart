@@ -1266,7 +1266,9 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage>
       Padding(
         padding: EdgeInsets.only(bottom: tokens.spacing.gap),
         child: SrsSyncSettingsNotice(
-          modules: ref.watch(appProvider).moduleVisibility,
+          modules: ref.watch(
+            appProvider.select((AppModel m) => m.moduleVisibility),
+          ),
         ),
       ),
       // 彻底清除的字节层收尾出错（内核 `scrub_state`）：清除的原文还在磁盘上。

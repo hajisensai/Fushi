@@ -1,5 +1,9 @@
 import 'dart:io';
 
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
+import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:fushi/src/media/music/music_session.dart' show MusicSession;
 import 'package:fushi/src/media/async_file_existence_cache.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/scheduler.dart';
@@ -28,8 +32,8 @@ import 'package:fushi_audio/fushi_audio.dart';
 /// [FushiNowPlayingBar]。
 ///
 /// 退出书籍后台听书时的常驻入口：显示当前书名 + 当前句字幕 + 播放/暂停 + 停止 +
-/// 点击回到书。无活动会话时收起（[SizedBox.shrink]）。监听 [appProvider]（会话起停
-/// 经 AppModel.notifyListeners）与会话自身（cue/播放态变化经 [AudiobookSession]
+/// 点击回到书。无活动会话时收起（[SizedBox.shrink]）。监听 [audiobookHostProvider]
+/// （会话起停）、音乐会话 / 媒体会话归属（互斥让位）与会话自身（cue/播放态变化经 [AudiobookSession]
 /// notifyListeners）。
 ///
 /// reader 在场时也会显示——但 reader 在前台时迷你条挂在首页背后看不到，所以无害；
@@ -68,16 +72,46 @@ class _NowListeningMiniBarState extends ConsumerState<NowListeningMiniBar> {
     _session!.addListener(_onSessionChanged);
   }
 
+  MusicSession? _music;
+  ValueListenable<MediaSessionOwner>? _owner;
+
+  /// 上次 build 时音乐是否正持有媒体会话（本条让位）。
+  bool _musicHolds = false;
+
+  bool _musicHoldsNow() =>
+      (_music?.isActive ?? false) && _owner?.value == MediaSessionOwner.music;
+
+  /// 音乐会话一首歌里通知很多次，只有让位与否翻转才重建。
+  void _onMusicChanged() {
+    if (_musicHoldsNow() != _musicHolds) _onSessionChanged();
+  }
+
+  void _bindMusic(
+    MusicSession? music,
+    ValueListenable<MediaSessionOwner>? owner,
+  ) {
+    if (identical(_music, music) && identical(_owner, owner)) return;
+    _music?.removeListener(_onMusicChanged);
+    _owner?.removeListener(_onMusicChanged);
+    _music = music;
+    _owner = owner;
+    music?.addListener(_onMusicChanged);
+    owner?.addListener(_onMusicChanged);
+  }
+
   @override
   void dispose() {
+    _bindMusic(null, null);
     _session?.removeListener(_onSessionChanged);
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final AppModel appModel = ref.watch(appProvider);
-    final AudiobookSession session = appModel.audiobookHost.audiobookSession;
+    final AppModel appModel = ref.watch(appProvider.notifier);
+    final AudiobookSession session = ref
+        .watch(audiobookHostProvider)
+        .audiobookSession;
     _bindSession(session);
 
     final SessionBookInfo? book = session.book;
@@ -86,8 +120,12 @@ class _NowListeningMiniBarState extends ConsumerState<NowListeningMiniBar> {
       return const SizedBox.shrink();
     }
     // 与音乐迷你条互斥（音乐模块 §7.5）：音乐持有媒体会话时让位给音乐条。
-    if (appModel.musicHost.musicSession.isActive &&
-        appModel.audioCtrl.sessionOwner.value == MediaSessionOwner.music) {
+    _bindMusic(
+      ref.watch(musicHostProvider).musicSession,
+      ref.watch(audioControllerProvider).sessionOwner,
+    );
+    _musicHolds = _musicHoldsNow();
+    if (_musicHolds) {
       return const SizedBox.shrink();
     }
 
@@ -126,7 +164,11 @@ class _NowListeningMiniBarState extends ConsumerState<NowListeningMiniBar> {
           FushiNowPlayingAction(
             icon: FushiIcons.subtitles,
             tooltip: t.floating_lyric_toggle_action,
-            selected: appModel.prefsRepo.showFloatingLyric,
+            selected: ref.watch(
+              preferencesRepositoryProvider.select(
+                (PreferencesRepository p) => p.showFloatingLyric,
+              ),
+            ),
             onPressed: () => _toggleFloatingLyric(appModel),
           ),
         FushiNowPlayingAction(

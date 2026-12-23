@@ -250,7 +250,7 @@ class _AiProviderSettingsSectionState
 
   @override
   Widget build(BuildContext context) {
-    final AppModel appModel = ref.watch(appProvider);
+    final AppModel appModel = ref.watch(appProvider.notifier);
     _appModel = appModel;
     if (!identical(_listenedPrefs, appModel.prefsRepo)) {
       _listenedPrefs?.removeListener(_onPrefsChanged);

@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -263,18 +265,29 @@ class _MangaDiscoveryPageState extends ConsumerState<MangaDiscoveryPage>
     // 过来，本页在库页壳里是 Offstage 保活的，不 watch 就永远停在旧值上
     // （BUG-1431 同因：「来源」里关掉的源必须立刻从这里消失）。
     return MangaSourceCatalog(
-      mokuroEnabled: isMokuroMoeSourceEnabled(ref.watch(appProvider)),
+      mokuroEnabled: ref.watch(
+        appProvider.select((AppModel m) => isMokuroMoeSourceEnabled(m)),
+      ),
       mihonSources: manager == null
           ? const <MangaOnlineSourceRow>[]
           : enabledMangaOnlineSources(manager),
       // 同上 watch 的理由：设置里增删/停用 OPDS 服务器后本节要立刻跟着变，
       // 而本页在库页壳里是 Offstage 保活的。
-      opdsServers: ref
-          .watch(preferencesRepositoryProvider)
-          .discoveryOpdsServers
+      opdsServers: _opdsServers()
           .where((OpdsServerConfig server) => server.enabled)
           .toList(growable: false),
     );
+  }
+
+  /// 配置没有值相等，按编码订阅：清单没变就不重建。
+  List<OpdsServerConfig> _opdsServers() {
+    ref.watch(
+      preferencesRepositoryProvider.select(
+        (PreferencesRepository p) =>
+            encodeOpdsServerConfigs(p.discoveryOpdsServers),
+      ),
+    );
+    return ref.read(preferencesRepositoryProvider).discoveryOpdsServers;
   }
 
   /// 「去『来源』装来源」的去处：宿主给的 [MangaDiscoveryPage.onOpenSources]

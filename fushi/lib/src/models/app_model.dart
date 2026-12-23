@@ -555,6 +555,18 @@ final Provider<ThemeNotifier> themeProvider = Provider<ThemeNotifier>(
   ),
 );
 
+/// 把台词文字套上 [FontTarget.gameLookup] 字体（[AppModel.applyGameTextFont]）。字体清单
+/// 重读（[AppModel.refreshAppFont]）时换一个新函数，依赖方随之重建。
+final Provider<TextStyle? Function(TextStyle? base)> gameTextFontProvider =
+    Provider<TextStyle? Function(TextStyle? base)>((
+      Ref<TextStyle? Function(TextStyle? base)> ref,
+    ) {
+      final AppModel model = ref.watch(appProvider.notifier);
+      ref.watch(appProvider.select((AppModel m) => m._gameLookupFontFamilies));
+      // 闭包而不是方法 tear-off：后者每次都相等，字体换了也不会通知依赖方。
+      return (TextStyle? base) => model.applyGameTextFont(base);
+    });
+
 /// 本代的媒体 / 搜索历史仓库。
 final Provider<MediaHistoryRepository> mediaHistoryProvider =
     Provider<MediaHistoryRepository>(
@@ -976,8 +988,8 @@ class AppModel
     _appDirectory = directory;
   }
 
-  /// Test seam：像 [initialise] 那样把偏好仓库的变更转发成本模型的通知（首页等
-  /// `ref.watch(appProvider)` 的页面靠它在偏好改动后重建）。只接了数据库 / 偏好的
+  /// Test seam：像 [initialise] 那样把偏好仓库的变更转发成本模型的通知（页面经
+  /// `AppModelScope` / `appProvider.select` 靠它在偏好改动后重建）。只接了数据库 / 偏好的
   /// 页面测试要验证「别处改偏好 → 页面跟上」时调用。
   @visibleForTesting
   void forwardPreferenceChangesForTesting() =>
@@ -5736,8 +5748,8 @@ class AppModel
   /// 规格表共用一份，跨页面存活以免来回切页反复 ffprobe。
   ///
   /// **刻意不接 `addListener(notifyListeners)`**：它每探完一个文件就通知一次（滚一屏
-  /// 几十次），转发成 AppModel 的全局通知会让每个 `ref.watch(appProvider)` 的页面
-  /// 跟着重建。消费方走 [videoSpecsProvider] 单独订阅，重建面收敛到卡片子树。
+  /// 几十次），转发成 AppModel 的全局通知会让每个页面都把自己订的状态重算一遍，整体
+  /// 订阅的页面还要跟着重建。消费方走 [videoSpecsProvider] 单独订阅，重建面收敛到卡片子树。
   ///
   /// 实例与**当时那个 [FushiDatabase] 连接**绑定：getter 每次比对身份，`_database`
   /// 被换掉（数据根迁移、切 Profile、恢复备份、`retryInitialise` 都会 close/reopen）

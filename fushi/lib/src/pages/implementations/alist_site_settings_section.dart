@@ -60,7 +60,7 @@ class _AListSiteSettingsSectionState
 
   @override
   Widget build(BuildContext context) {
-    final AppModel appModel = ref.watch(appProvider);
+    final AppModel appModel = ref.watch(appProvider.notifier);
     _appModel = appModel;
     if (!_loaded) {
       _loaded = true;

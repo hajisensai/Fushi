@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:fushi/src/media/async_file_existence_cache.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
@@ -2050,10 +2052,17 @@ class _GalgameMiningOverridesHostState
 
   @override
   Widget build(BuildContext context) {
-    final AppModel app = ref.watch(appProvider);
+    final GalMiningSettings global = ref.watch(
+      appProvider.select((AppModel m) => m.galMiningGlobalSettings),
+    );
+    final GalGameMiningOverrides overrides = ref.watch(
+      preferencesRepositoryProvider.select(
+        (PreferencesRepository p) => p.galMiningOverrides(widget.gameId),
+      ),
+    );
     return GalgameMiningOverridesSection(
-      overrides: app.prefsRepo.galMiningOverrides(widget.gameId),
-      global: app.galMiningGlobalSettings,
+      overrides: overrides,
+      global: global,
       onChanged: (GalGameMiningOverrides next) => unawaited(_save(next)),
     );
   }

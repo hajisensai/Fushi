@@ -198,7 +198,13 @@ class _DownloadLocationSectionState
 
   @override
   Widget build(BuildContext context) {
-    final AppModel app = ref.watch(appProvider);
+    final AppModel app = ref.watch(appProvider.notifier);
+    ref.watch(downloadCenterProvider);
+    final bool isDefaultRoot = ref.watch(
+      preferencesRepositoryProvider.select(
+        (PreferencesRepository p) => p.downloadSaveRootIsDefault,
+      ),
+    );
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final DownloadSaveRootIssue? issue =
         app.downloadCenter.downloadSaveRootIssue;
@@ -226,7 +232,7 @@ class _DownloadLocationSectionState
                   ),
                 ),
               ),
-              if (!app.prefsRepo.downloadSaveRootIsDefault)
+              if (!isDefaultRoot)
                 AdaptiveSettingsRow(
                   key: const ValueKey<String>('downloads.save_root_reset'),
                   title: t.download_save_root_reset,

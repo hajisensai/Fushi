@@ -3812,9 +3812,11 @@ class _LikedMusic extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final AppModel app = ref.watch(appProvider);
-    final MusicPluginFavorites? favorites =
-        app.musicHost.musicSession.favorites;
+    final AppModel app = ref.watch(appProvider.notifier);
+    final MusicPluginFavorites? favorites = ref
+        .watch(musicHostProvider)
+        .musicSession
+        .favorites;
     if (favorites == null) return const SizedBox.shrink();
     return ListenableBuilder(
       listenable: favorites,

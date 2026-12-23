@@ -4690,16 +4690,12 @@ class _LineTracksCardState extends State<_LineTracksCard> {
                           child: Consumer(
                             builder: (_, WidgetRef ref, __) => Text(
                               line.text,
-                              style: ref
-                                  .watch(appProvider)
-                                  .applyGameTextFont(
-                                    Theme.of(
-                                      context,
-                                    ).textTheme.bodyLarge?.copyWith(
-                                      height: 1.5,
-                                      color: quoteForeground,
-                                    ),
-                                  ),
+                              style: ref.watch(gameTextFontProvider)(
+                                Theme.of(context).textTheme.bodyLarge?.copyWith(
+                                  height: 1.5,
+                                  color: quoteForeground,
+                                ),
+                              ),
                             ),
                           ),
                         ),
@@ -4865,14 +4861,12 @@ extension on _LineTracksCardState {
                         child: Consumer(
                           builder: (_, WidgetRef ref, _) => Text(
                             line.text,
-                            style: ref
-                                .watch(appProvider)
-                                .applyGameTextFont(
-                                  context.fushiType.titleMedium.copyWith(
-                                    height: 1.5,
-                                    color: apple.label,
-                                  ),
-                                ),
+                            style: ref.watch(gameTextFontProvider)(
+                              context.fushiType.titleMedium.copyWith(
+                                height: 1.5,
+                                color: apple.label,
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -5491,11 +5485,9 @@ class _TexthookerLine extends ConsumerWidget {
     // 台词字体在**行级**解析一次再传给每个 [_WordSpan]：一行有几十个词，若每个词
     // 各自 watch(appProvider)，AppModel 每次 notifyListeners 都会把整行逐词重建。
     // 样式与命中度量必须同源——字宽变了命中矩形要跟着变，否则点击位置和看到的字错开。
-    final TextStyle? wordStyle = ref
-        .watch(appProvider)
-        .applyGameTextFont(
-          Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.6),
-        );
+    final TextStyle? wordStyle = ref.watch(gameTextFontProvider)(
+      Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.6),
+    );
     // M3E 分段列表（[FushiGroupedListItem] 同口径）：每句一格分段卡，组首尾 24 /
     // 内侧 4 圆角、行间 2px 缝；悬停 / 按下 / 选中时内侧角弹簧形变，选中底
     // secondaryContainer。卡片自己就是焦点站点（键 / 焦点 id 不变）。Apple 维持

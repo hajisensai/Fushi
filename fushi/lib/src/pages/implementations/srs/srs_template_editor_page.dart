@@ -697,7 +697,9 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage>
   /// 可视化页看结果（结果仍只进草稿）。AI 模块关着时没有这个按钮。
   FushiToolbarItem? get _aiItem {
     if (_type == null ||
-        !isAiModuleEnabled(ref.watch(appProvider).moduleVisibility)) {
+        !isAiModuleEnabled(
+          ref.watch(appProvider.select((AppModel m) => m.moduleVisibility)),
+        )) {
       return null;
     }
     return FushiToolbarItem(
@@ -1068,7 +1070,7 @@ class _SrsTemplateEditorPageState extends ConsumerState<SrsTemplateEditorPage>
       ctx,
     );
     final bool aiEnabled = isAiModuleEnabled(
-      ref.watch(appProvider).moduleVisibility,
+      ref.watch(appProvider.select((AppModel m) => m.moduleVisibility)),
     );
     return Column(
       key: const ValueKey<String>('srs-template-visual'),

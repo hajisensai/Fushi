@@ -1119,9 +1119,11 @@ class _AppleMusicTopPicks extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final AppModel app = ref.watch(appProvider);
-    final MusicPluginFavorites? favorites =
-        app.musicHost.musicSession.favorites;
+    final AppModel app = ref.watch(appProvider.notifier);
+    final MusicPluginFavorites? favorites = ref
+        .watch(musicHostProvider)
+        .musicSession
+        .favorites;
     Widget build(List<MusicPluginLikeState> likes) {
       final List<Widget> cards = _cards(context, ref, app, likes);
       if (cards.isEmpty) return const SizedBox.shrink();

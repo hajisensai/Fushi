@@ -18,6 +18,7 @@ library;
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/models/theme_notifier.dart' show ThemeNotifier;
 import 'package:fushi_anki/fushi_anki_core.dart' show MiningRequestOverrides;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -395,6 +396,23 @@ _DesktopScreenOcrSession? _activeDesktopScreenOcr;
 DesktopSystemBallActionTarget desktopSystemBallActionTarget =
     const DesktopSystemBallActionTarget();
 
+/// 应用内球画出来的偏好。本宿主常驻在整个应用上面：别处改设置不该让它重画；
+/// 下发给原生系统球的部分由偏好监听（`_onPrefsChanged`）逐项比较。
+Object _inAppBallViewOf(PreferencesRepository prefs) {
+  return (
+    prefs.floatingBallInApp,
+    <String>[
+      for (final FloatingBallScope scope in FloatingBallScope.values)
+        prefs.floatingBallButtons(scope).join(','),
+    ].join('|'),
+    prefs.floatingBallDock,
+    prefs.floatingBallVerticalFraction,
+    prefs.floatingBallShowLabels,
+    prefs.floatingBallSize,
+    prefs.floatingBallIdleOpacity,
+  );
+}
+
 class AppFloatingBallHost extends ConsumerStatefulWidget {
   const AppFloatingBallHost({super.key});
 
@@ -626,8 +644,14 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
     _pushScreenOcrOptions();
     // 「应用内显示」开关一变，应用外球让不让位跟着变。
     _pushSystemBallYield();
-    if (mounted) setState(() {});
+    final PreferencesRepository? prefs = _prefs;
+    if (mounted && prefs != null && _inAppBallViewOf(prefs) != _drawnView) {
+      setState(() {});
+    }
   }
+
+  /// 上次 build 画的 [_inAppBallViewOf]。
+  Object? _drawnView;
 
   /// 「关闭悬浮球」留下的临时关闭态（[_systemBallClosed] / [_dismissed]）只在
   /// 「自动恢复」覆盖那颗球时才成立；选项改成不再恢复它，就按新选项把这次关闭
@@ -2059,12 +2083,26 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
   @override
   Widget build(BuildContext context) {
     // 挂在根组件的正常界面里（初始化完成后才建），偏好已装载。
-    final AppModel appModel = ref.watch(appProvider);
-    final PreferencesRepository prefs = appModel.prefsRepo;
+    final AppModel appModel = ref.watch(appProvider.notifier);
+    final PreferencesRepository prefs = ref.watch(
+      appProvider.select((AppModel m) => m.prefsRepo),
+    );
+    _drawnView = ref.watch(
+      preferencesRepositoryProvider.select(_inAppBallViewOf),
+    );
+    final bool einkMode = ref.watch(
+      themeProvider.select((ThemeNotifier theme) => theme.einkMode),
+    );
+    // 「AI」按钮随模块开关出没（[_aiModuleEnabled]）。
+    ref.watch(
+      appProvider.select(
+        (AppModel m) => m.moduleVisibility.isEnabled(ModuleId.ai),
+      ),
+    );
     _syncSystemBallAppearance(
       Theme.of(context).colorScheme,
-      eink: isEinkTheme(context) || appModel.themeNotifier.einkMode,
-      animate: !appModel.themeNotifier.einkMode && fushiMotionEnabled(context),
+      eink: isEinkTheme(context) || einkMode,
+      animate: !einkMode && fushiMotionEnabled(context),
     );
     _attachPrefs(prefs);
     _flushExternalLookup();
@@ -2145,7 +2183,7 @@ class _AppFloatingBallHostState extends ConsumerState<AppFloatingBallHost>
               actions: actions,
               dock: ReaderFloatingBallDock.decode(prefs.floatingBallDock),
               verticalFraction: prefs.floatingBallVerticalFraction,
-              animate: !appModel.themeNotifier.einkMode,
+              animate: !einkMode,
               showLabels: prefs.floatingBallShowLabels,
               ballSize: prefs.floatingBallSize,
               idleOpacity: prefs.floatingBallIdleOpacity,

@@ -2654,9 +2654,8 @@ class PreferencesRepository extends ChangeNotifier
   ///
   /// **刻意不 [notifyListeners]**（与本类多数 setter 不同，这是有意的例外）：遮蔽模式
   /// 只被视频页字幕层与视频设置面板读取，而 [AppModel] 把本仓库的通知转成全局广播
-  /// （`prefsRepo.addListener(notifyListeners)`，且 `BasePageState.appModel` 是
-  /// `ref.watch(appProvider)`）——每个 watch 者、包括当前路由下方仍挂载的首页/书架整棵
-  /// 树都会跟着重建一次。B / Shift+B / H 是播放中的高频快捷键，为一个字幕开关重建整个
+  /// （`prefsRepo.addListener(notifyListeners)`）——整体订阅它的页面（阅读器、查词页等，见
+  /// `AppModelScope.everything`）会跟着重建一次，其余页面也要重算自己订的状态。B / Shift+B / H 是播放中的高频快捷键，为一个字幕开关重建整个
   /// app 正是「切换遮罩模式好卡」的主要成本。两个读取方各有自己的刷新路径：视频页
   /// `_setSubtitleObscureMode` 的 setState、设置面板 `_segmented` 的
   /// `settingsContext.refresh()`。**新增读取方必须自带刷新**，别在这里加回广播。

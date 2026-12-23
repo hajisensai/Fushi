@@ -31,7 +31,7 @@ class RecommendedPackDownloadMiniBar extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final AppModel appModel = ref.watch(appProvider);
+    final AppModel appModel = ref.watch(appProvider.notifier);
     final RecommendedPackDownloadController controller =
         appModel.recommendedPackDownloadController;
     return RecommendedPackDownloadMiniBarView(
