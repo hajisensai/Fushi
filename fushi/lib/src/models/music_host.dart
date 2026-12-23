@@ -42,6 +42,7 @@ import 'package:fushi/src/media/music/apple_music/apple_music_account.dart';
 import 'package:fushi/src/media/music/apple_music/apple_music_favorites.dart';
 import 'package:fushi/src/media/music/server/music_server_playback_reporter.dart';
 import 'package:fushi/src/media/music/server/music_server_track_ref.dart';
+import 'package:fushi_engine/media/music/library/music_library_projection.dart';
 import 'package:fushi_engine/media/music/server/music_server.dart'
     show
         MusicServerBrowser,
@@ -259,6 +260,7 @@ class MusicHost extends ChangeNotifier
       ),
       capabilitiesOf: (MusicPlayItem item) =>
           musicBackendCapabilitiesFor(backendRoutes, item),
+      refreshOnEnqueue: _withLatestLoudness,
       gaplessEnabled: () => _prefsRepo.musicGapless,
       replayGainEnabled: () => _prefsRepo.musicReplayGain,
       baseSettings: _musicBaseOutputSettings,
@@ -686,6 +688,16 @@ class MusicHost extends ChangeNotifier
   Future<void> setMusicLoudnessScan(bool value) async {
     await _prefsRepo.setMusicLoudnessScan(value);
     if (value) unawaited(musicLoudness.schedule());
+  }
+
+  /// 曲库页的行不为测响度重建，手上的可能是测完之前的：入队时从行读缓存补。
+  MusicPlayItem _withLatestLoudness(MusicPlayItem item) {
+    final MusicTrackRow? row = _context.isDatabaseReady
+        ? MusicLibraryProjection.of(
+            _context.database,
+          ).latest?.trackByUid[item.trackUid]
+        : null;
+    return row == null ? item : item.withLibraryLoudness(row);
   }
 
   /// 音乐输出偏好（设计 §7.4）。直接读偏好：音乐会话首次播放才建，那时偏好早已装载；

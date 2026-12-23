@@ -23,7 +23,9 @@ library;
 import 'package:drift/drift.dart'
     show ResultSetImplementation, TableUpdateQuery;
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:fushi/src/utils/misc/reload_triggers.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/music/library/music_library_projection.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_repository.dart'
     show TrackingMediaType;
 import 'package:fushi_engine/privacy/media_lock.dart';
@@ -77,19 +79,26 @@ Stream<MediaLockSnapshot> watchMediaLockSnapshot(FushiDatabase db) {
   });
 }
 
-Stream<void> _lockReloadTriggers(FushiDatabase db) async* {
-  yield null;
-  yield* db.tableUpdates(
-    TableUpdateQuery.onAllTables(<ResultSetImplementation<dynamic, dynamic>>[
-      db.mediaLockedFlags,
-      db.mediaCollectionItems,
-      // 上锁专辑新扫进来的曲目（[MediaVisibility.hidesMusicTrack]）。
-      db.musicTracks,
-      db.musicRemoteTracks,
-      db.musicPlayEvents,
-    ]),
-  );
-}
+/// 音乐库只看改得动锁的那部分：曲目归属（上锁专辑新扫进来的曲目，
+/// [MediaVisibility.hidesMusicTrack]）；远程曲目与播放事件只在有上锁插件时才参与反查
+/// （`collectLockedPluginMusic`）。测响度、改标题、播放一首都不重读。
+Stream<void> _lockReloadTriggers(FushiDatabase db) => reloadTriggers(
+  <Stream<Object?>>[
+    db.tableUpdates(
+      TableUpdateQuery.onAllTables(<ResultSetImplementation<dynamic, dynamic>>[
+        db.mediaLockedFlags,
+        db.mediaCollectionItems,
+      ]),
+    ),
+    MusicLibraryProjection.of(db).deltas().where(
+      (MusicLibraryDelta? d) =>
+          d == null ||
+          d.memberTrackUids.isNotEmpty ||
+          (d.remoteTracksChanged || d.playEventsChanged) &&
+              db.lockedMusicPluginIds().isNotEmpty,
+    ),
+  ],
+);
 
 /// 一份显示口径：哪些作品此刻要从列表里拿掉。
 ///

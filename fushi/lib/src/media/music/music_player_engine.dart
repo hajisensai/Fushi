@@ -256,9 +256,11 @@ class MusicPlayerEngine extends ChangeNotifier {
     bool Function()? replayGainEnabled,
     MusicOutputSettings Function()? baseSettings,
     MusicBackendCapabilities Function(MusicPlayItem item)? capabilitiesOf,
+    MusicPlayItem Function(MusicPlayItem item)? refreshOnEnqueue,
     Random? random,
   }) : _backendFactory = backendFactory,
        _capabilitiesOf = capabilitiesOf,
+       _refreshOnEnqueue = refreshOnEnqueue,
        _gaplessEnabled = gaplessEnabled ?? (() => true),
        _replayGainEnabled = replayGainEnabled ?? (() => true),
        _baseSettings = baseSettings ?? (() => _kDefaultBaseSettings),
@@ -273,6 +275,16 @@ class MusicPlayerEngine extends ChangeNotifier {
 
   /// 曲目所属后端的能力（`MusicRoutingBackend` 的路由表）；null = 只有默认链路。
   final MusicBackendCapabilities Function(MusicPlayItem item)? _capabilitiesOf;
+
+  /// 入队时补上曲库里比播放项新的数据（页面建好之后才测出来的响度；页面不为它重建）。
+  final MusicPlayItem Function(MusicPlayItem item)? _refreshOnEnqueue;
+
+  List<MusicPlayItem> _refreshed(List<MusicPlayItem> items) {
+    final MusicPlayItem Function(MusicPlayItem item)? refresh =
+        _refreshOnEnqueue;
+    return refresh == null ? items : items.map(refresh).toList();
+  }
+
   final bool Function() _gaplessEnabled;
   final bool Function() _replayGainEnabled;
 
@@ -745,7 +757,7 @@ class MusicPlayerEngine extends ChangeNotifier {
   /// 排第一，其余打乱。
   @startsPlayback
   Future<void> playQueue(
-    List<MusicPlayItem> items, {
+    List<MusicPlayItem> requested, {
     int? startIndex,
     MusicQueueContext context = MusicQueueContext.mixed,
     bool shuffle = false,
@@ -753,7 +765,8 @@ class MusicPlayerEngine extends ChangeNotifier {
     bool resume = true,
     bool play = true,
   }) async {
-    if (items.isEmpty) return;
+    if (requested.isEmpty) return;
+    final List<MusicPlayItem> items = _refreshed(requested);
     final int? start = startIndex?.clamp(0, items.length - 1);
     // 自管队列的原项记录（电台在旧队列第几格）只对旧队列有意义：整队替换前丢掉，否则
     // [_openCurrent] 里的 [_restoreExternalRoot] 会拿旧下标把旧电台写进新队列。
@@ -1173,8 +1186,9 @@ class MusicPlayerEngine extends ChangeNotifier {
   /// 下一首；最后一首已经放完停下（[_ended]）时直接接着放追加的第一首。自管队列 / 空队列
   /// 时无操作。
   @startsPlayback
-  Future<void> appendToQueue(List<MusicPlayItem> items) async {
-    if (items.isEmpty || _queue.isEmpty || externalQueue) return;
+  Future<void> appendToQueue(List<MusicPlayItem> requested) async {
+    if (requested.isEmpty || _queue.isEmpty || externalQueue) return;
+    final List<MusicPlayItem> items = _refreshed(requested);
     final bool wasLast = _index == _queue.length - 1;
     _queue = <MusicPlayItem>[..._queue, ...items];
     _original = <MusicPlayItem>[..._original, ...items];
@@ -1306,7 +1320,7 @@ class MusicPlayerEngine extends ChangeNotifier {
     if (playing == null) return;
     final Set<String> uids = <String>{playing.trackUid};
     final List<MusicPlayItem> incoming = <MusicPlayItem>[
-      for (final MusicPlayItem item in items)
+      for (final MusicPlayItem item in _refreshed(items))
         if (uids.add(item.trackUid)) item,
     ];
     if (incoming.isEmpty) return;

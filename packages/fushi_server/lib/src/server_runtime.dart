@@ -15,6 +15,7 @@ import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/managed_file_keeper.dart';
 import 'package:fushi_engine/media/library_enrichment/library_enrichment.dart';
 import 'package:fushi_engine/media/torrent/bt_site_legacy_migration.dart';
+import 'package:fushi_engine/media/music/library/music_library_projection.dart';
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/utils/net/app_proxy.dart';
@@ -81,6 +82,7 @@ class ServerRuntime {
       await managedFiles.stop();
       // 书库行读缓存（互联 host 清单在用）随库连接撤掉：停表级监听、关流。
       VideoLibraryProjection.release(db);
+      MusicLibraryProjection.release(db);
       await db.close();
       await log.close();
     } finally {

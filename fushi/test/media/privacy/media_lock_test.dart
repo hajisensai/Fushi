@@ -506,6 +506,46 @@ void main() {
       await pumpEventQueue();
       expect(seen, hasLength(count), reason: '上锁口径没变，不重发');
     });
+
+    test('快照流：上锁专辑新扫进来的曲目、改归属到上锁专辑的曲目都跟上', () async {
+      MediaLockSnapshot? last;
+      final sub = watchMediaLockSnapshot(
+        db,
+      ).listen((MediaLockSnapshot s) => last = s);
+      addTearDown(sub.cancel);
+      bool hidden(String uid) =>
+          MediaVisibility.fromSnapshot(last!).hidesMusicTrack(uid);
+      await db.setMediaLocked(TagHostKind.musicAlbum, 'locked', true);
+      await pumpEventQueue();
+      for (final (String uid, String album) in <(String, String)>[
+        ('new', 'locked'),
+        ('other', 'open'),
+      ]) {
+        await db
+            .into(db.musicTracks)
+            .insert(
+              MusicTracksCompanion.insert(
+                trackUid: uid,
+                path: StoredPath.external('/m/$uid.flac'),
+                title: uid,
+                albumUid: Value<String?>(album),
+                fileMtimeAt: 1,
+                fileSize: 1,
+                addedAt: 1,
+              ),
+            );
+      }
+      await pumpEventQueue();
+      expect(hidden('new'), isTrue);
+      expect(hidden('other'), isFalse);
+      await (db.update(
+        db.musicTracks,
+      )..where((t) => t.trackUid.equals('other'))).write(
+        const MusicTracksCompanion(albumUid: Value<String?>('locked')),
+      );
+      await pumpEventQueue();
+      expect(hidden('other'), isTrue);
+    });
   });
 
   group('解锁对话框', () {

@@ -5,13 +5,13 @@ library;
 import 'dart:async';
 import 'dart:io' show FileSystemEntity;
 
-import 'package:drift/drift.dart'
-    show ResultSetImplementation, TableUpdateQuery;
+import 'package:drift/drift.dart' show TableUpdateQuery;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/models/library_landing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/music/music_folder_playlist.dart';
+import 'package:fushi_engine/media/music/library/music_library_projection.dart';
 import 'package:fushi_engine/media/music/music_cover_source.dart';
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
@@ -118,6 +118,8 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/misc/coalesced_async_runner.dart';
+import 'package:fushi/src/utils/screen_visibility_aware.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
@@ -404,7 +406,9 @@ class MusicLibraryPage extends ConsumerStatefulWidget {
 }
 
 class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
-    with StateResourceScope<MusicLibraryPage> {
+    with
+        StateResourceScope<MusicLibraryPage>,
+        ScreenVisibilityAware<MusicLibraryPage> {
   MusicLibrarySection _section = MusicLibrarySection.albums;
 
   /// 「我的」组（曲库）上次停留的分区：在推荐页时点组页签回到这里。
@@ -675,31 +679,25 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     }
     if (widget.snapshotLoader == null && _app.isDatabaseReady) {
       final FushiDatabase db = _app.database;
-      // 表级变更流（不是 drift .watch()：长驻页面订阅 watch 会在 dispose 时挂死测试）。
+      // 曲库的行走共用的读缓存（首份也由它触发首载）；本页看不见时暂停，露出时补齐。
+      _libraryRows = ownSubscription(
+        MusicLibraryProjection.of(db).watch().listen(
+          _onLibraryRows,
+          // 失败已由读缓存记日志，下一次写入再试。
+          onError: (Object _, StackTrace _) {},
+        ),
+      );
+      // 专辑上锁 / 解除上锁：看不见时也立刻重读，露出来的第一帧不能还列着它。
       ownSubscription(
         db
-            .tableUpdates(
-              TableUpdateQuery.onAllTables(
-                <ResultSetImplementation<Object?, Object?>>[
-                  db.musicTracks,
-                  db.musicAlbums,
-                  db.musicPlaylists,
-                  db.musicPlaylistEntries,
-                  db.musicRemoteTracks,
-                  db.musicDiscSources,
-                  db.musicPlayEvents,
-                  // 专辑上锁 / 解除上锁。
-                  db.mediaLockedFlags,
-                ],
-              ),
-            )
-            .listen((_) => unawaited(_reload())),
+            .tableUpdates(TableUpdateQuery.onTable(db.mediaLockedFlags))
+            .listen((_) => _reloadVisibility()),
       );
       // 解锁 / 重新隐藏上锁的作品。
       listenTo(MediaLockSession.instance.unlocked, _onLockSessionChanged);
     }
     // 首载起跑就撤不回来（只认 mounted），放在同步装配全部完成之后（BUG-5604）。
-    unawaited(_reload());
+    if (_libraryRows == null) unawaited(_reload());
     unawaited(_reloadServerAlbums());
     unawaited(_reloadOnlineSources());
   }
@@ -713,7 +711,22 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
       });
       _publishSearchInputs();
     }
+    _reloadVisibility();
+  }
+
+  /// 上锁判据变了：在途那轮是按旧判据算的，作废它再重读。
+  void _reloadVisibility() {
+    _visibilityEpoch++;
     unawaited(_reload());
+  }
+
+  @override
+  void onScreenVisibilityChanged({required bool visible}) {
+    if (visible) {
+      _libraryRows?.resume();
+    } else {
+      _libraryRows?.pause();
+    }
   }
 
   @override
@@ -726,55 +739,90 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     super.dispose();
   }
 
-  int _libraryRevision = 0;
-  Future<void> _reload() async {
-    final int revision = ++_libraryRevision;
+  /// 曲库行读缓存的订阅；测试注入快照 / 库没就绪时没有。
+  StreamSubscription<MusicLibraryRows>? _libraryRows;
+
+  /// 当前（或在途那轮）快照按哪一版行算的，见 [MusicLibraryRows.libraryRevision] /
+  /// [MusicLibraryRows.recentRevision]。
+  int _shownLibraryRevision = -1;
+  int _shownRecentRevision = -1;
+
+  int _visibilityEpoch = 0;
+  late final CoalescedAsyncRunner _libraryReload = CoalescedAsyncRunner(
+    _loadLibrary,
+  );
+
+  void _onLibraryRows(MusicLibraryRows rows) {
+    if (rows.libraryRevision != _shownLibraryRevision) {
+      unawaited(_reload());
+    } else if (rows.recentRevision != _shownRecentRevision) {
+      // 只是又放了一首：曲库本身没变，只换「继续收听」那一排。
+      _shownRecentRevision = rows.recentRevision;
+      setState(() => _recentTracks = _recentTracksOf(rows, _visibility));
+    }
+    // 其余（测响度）不影响任何画面；起播时由引擎取最新的响度。
+  }
+
+  /// 重算曲库快照（单飞 + 尾沿：在途期间再触发只补一轮）。
+  Future<void> _reload() => _libraryReload.trigger();
+
+  Future<void> _loadLibrary() async {
+    if (!mounted) return;
+    final int epoch = _visibilityEpoch;
     final Future<MusicLibrarySnapshot> Function()? loader =
         widget.snapshotLoader;
-    final FushiDatabase? db = loader == null && _app.isDatabaseReady
-        ? _app.database
-        : null;
-    final MusicLibrarySnapshot raw = loader != null
-        ? await loader()
-        : db != null
-        ? await MusicLibrarySnapshot.load(db)
-        : MusicLibrarySnapshot.empty;
-    if (!mounted ||
-        revision != _libraryRevision ||
-        db != null &&
-            (!_app.isDatabaseReady || !identical(db, _app.database))) {
+    if (loader != null || !_app.isDatabaseReady) {
+      final MusicLibrarySnapshot snap = loader == null
+          ? MusicLibrarySnapshot.empty
+          : await loader();
+      if (mounted) {
+        _showLibrary(snap, MediaVisibility.all, const <MusicTrackRow>[]);
+      }
       return;
     }
-    final List<MusicTrackRow> recent = db != null
-        ? await db.listRecentlyPlayedMusicTracks(limit: 40)
-        : const <MusicTrackRow>[];
-    // 先取曲库再取锁，避免扫描刚提交时用旧的可见性展示新条目。
+    final FushiDatabase db = _app.database;
+    final MusicLibraryLoad load = await loadMusicLibrary(db);
+    // 在途期间上锁判据变了：这份作废，尾沿那轮会按新判据重算。
     if (!mounted ||
-        revision != _libraryRevision ||
-        db != null &&
-            (!_app.isDatabaseReady || !identical(db, _app.database))) {
+        epoch != _visibilityEpoch ||
+        !_app.isDatabaseReady ||
+        !identical(db, _app.database)) {
       return;
     }
-    final MediaVisibility visibility = db != null
-        ? await MediaVisibility.load(db)
-        : MediaVisibility.all;
-    if (!mounted || revision != _libraryRevision) return;
-    final MusicLibrarySnapshot snap = raw.withoutAlbums(
-      visibility.hidesMusicAlbum,
+    _shownLibraryRevision = load.rows.libraryRevision;
+    _shownRecentRevision = load.rows.recentRevision;
+    _showLibrary(
+      load.snapshot,
+      load.visibility,
+      _recentTracksOf(load.rows, load.visibility),
     );
-    final Set<String> seen = <String>{};
+  }
+
+  void _showLibrary(
+    MusicLibrarySnapshot snap,
+    MediaVisibility visibility,
+    List<MusicTrackRow> recent,
+  ) {
     setState(() {
       _localSnapshot = snap;
       _visibility = visibility;
       _snapshot = _mergeDevices(snap);
-      _recentTracks = <MusicTrackRow>[
-        for (final MusicTrackRow t in recent)
-          if (t.albumUid == null || !visibility.hidesMusicAlbum(t.albumUid!))
-            if (seen.add(t.albumUid ?? 'track:${t.trackUid}')) t,
-      ].take(13).toList();
+      _recentTracks = recent;
     });
     _publishSearchInputs();
     unawaited(_resolveDiscArt(snap));
+  }
+
+  static List<MusicTrackRow> _recentTracksOf(
+    MusicLibraryRows rows,
+    MediaVisibility visibility,
+  ) {
+    final Set<String> seen = <String>{};
+    return <MusicTrackRow>[
+      for (final MusicTrackRow t in rows.recentTracks)
+        if (t.albumUid == null || !visibility.hidesMusicAlbum(t.albumUid!))
+          if (seen.add(t.albumUid ?? 'track:${t.trackUid}')) t,
+    ].take(13).toList();
   }
 
   /// 识别快照里各专辑的盘面扫描图（后台 isolate 列目录，按目录缓存）。
@@ -949,6 +997,8 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     if (!mounted) return;
     unawaited(_reloadOnlineSources());
     unawaited(_reloadServerAlbums());
+    // 加进曲库的服务器曲目此刻能不能播看服务器配置，那不在库表里。
+    unawaited(_reload());
   }
 
   /// 「⋯ › 已移除的曲目」：从音乐库移除过的本地曲目（墓碑，拍板台 IDeN5PYaI7）在这里

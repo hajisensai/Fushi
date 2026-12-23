@@ -2,16 +2,15 @@
 /// 排在同一条队列里，可播放 / 随机播放 / 改名 / 导出 `.m3u8` / 删除，每行可「从这个歌单
 /// 移除」、可从行尾把手拖拽重排。
 ///
-/// 条目解析见 `loadMusicPlaylistItems`（解析不到的条目跳过、不删）；表级变更流驱动重读
-/// （与曲库页同一做法，不订阅 drift `.watch()`）。
+/// 条目解析见 `loadMusicPlaylistItems`（解析不到的条目跳过、不删）；曲库行读缓存
+/// （`MusicLibraryProjection`，与曲库页共用）报变了就重读。
 library;
 
 import 'dart:async';
 
-import 'package:drift/drift.dart'
-    show ResultSetImplementation, TableUpdateQuery;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/music/library/music_library_projection.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -53,6 +52,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/screen_visibility_aware.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 推入一个本地歌单页。
@@ -93,7 +93,8 @@ typedef _PlaylistData = ({
 class _MusicLocalPlaylistPageState extends ConsumerState<MusicLocalPlaylistPage>
     with
         MediaVisibilityDependent<MusicLocalPlaylistPage>,
-        StateResourceScope<MusicLocalPlaylistPage> {
+        StateResourceScope<MusicLocalPlaylistPage>,
+        ScreenVisibilityAware<MusicLocalPlaylistPage> {
   late Future<_PlaylistData> _data = _load();
   _PlaylistData? _shown;
 
@@ -103,32 +104,44 @@ class _MusicLocalPlaylistPageState extends ConsumerState<MusicLocalPlaylistPage>
   void initState() {
     super.initState();
     if (widget.itemsLoader == null && _app.isDatabaseReady) {
-      final FushiDatabase db = _app.database;
-      ownSubscription(
-        db
-            .tableUpdates(
-              TableUpdateQuery.onAllTables(
-                <ResultSetImplementation<Object?, Object?>>[
-                  db.musicPlaylists,
-                  db.musicPlaylistEntries,
-                  db.musicRemoteTracks,
-                  db.musicTracks,
-                ],
-              ),
-            )
-            .listen((_) {
-              if (!mounted) return;
-              setState(() {
-                _data = _load();
-              });
-            }),
+      _libraryRows = ownSubscription(
+        MusicLibraryProjection.of(_app.database).watch().listen(
+          (MusicLibraryRows rows) {
+            // null = 在途那次读还没记版本：它随后记下的不会比这份旧，不用再读一遍。
+            final int? loaded = _loadedRevision;
+            if (loaded == null || rows.libraryRevision == loaded) return;
+            _reload();
+          },
+          // 失败已由读缓存记日志，下一次写入再试。
+          onError: (Object _, StackTrace _) {},
+        ),
       );
+    }
+  }
+
+  /// 曲库行读缓存的订阅（只当「变了没有」的信号：条目可能指向已软删 / 不在音乐库里的曲目，
+  /// 内容仍由 [_load] 读）；本页看不见时暂停，露出时补齐。
+  StreamSubscription<MusicLibraryRows>? _libraryRows;
+
+  /// [_data] 是在哪一版曲库之后读的；没读成为 -1（下一份快照会再读）。
+  int? _loadedRevision;
+
+  @override
+  void onScreenVisibilityChanged({required bool visible}) {
+    if (visible) {
+      _libraryRows?.resume();
+    } else {
+      _libraryRows?.pause();
     }
   }
 
   /// 解锁 / 重新上锁 / 专辑上锁状态变了：重读（上锁专辑的曲目不列、不播）。
   @override
-  void onMediaVisibilityChanged() => setState(() => _data = _load());
+  void onMediaVisibilityChanged() => _reload();
+
+  void _reload() => setState(() {
+    _data = _load();
+  });
 
   Future<_PlaylistData> _load() async {
     final Future<List<MusicPlaylistItem>> Function()? loader =
@@ -140,11 +153,18 @@ class _MusicLocalPlaylistPageState extends ConsumerState<MusicLocalPlaylistPage>
         albums: const <String, MusicAlbumRow>{},
       );
     }
-    return _playlistData(
-      _app.database,
-      widget.playlist.playlistUid,
-      mediaVisibility,
-    );
+    final FushiDatabase db = _app.database;
+    final MediaVisibility visibility = mediaVisibility;
+    // 先记版本再读：读的过程中又变了，下一份快照会触发重读。
+    try {
+      _loadedRevision = (await MusicLibraryProjection.of(
+        db,
+      ).current()).libraryRevision;
+    } on Object {
+      _loadedRevision = -1;
+      rethrow;
+    }
+    return _playlistData(db, widget.playlist.playlistUid, visibility);
   }
 
   /// 拖拽重排：先在页面上挪好（不等重读，免得松手后跳回原位），再写库。只列出解析得到的
@@ -173,11 +193,7 @@ class _MusicLocalPlaylistPageState extends ConsumerState<MusicLocalPlaylistPage>
         msg: musicPlaylistErrorText(e),
         severity: ToastSeverity.error,
       );
-      if (mounted) {
-        setState(() {
-          _data = _load();
-        });
-      }
+      if (mounted) _reload();
     }
   }
 
@@ -354,16 +370,12 @@ Future<_PlaylistData> _playlistData(
     uid,
     hiddenTrack: mediaVisibility.hidesMusicTrack,
   );
-  final Map<String, MusicAlbumRow> albums = <String, MusicAlbumRow>{};
-  for (final MusicPlaylistItem i in items) {
-    if (i.entry case MusicLocalEntry(:final MusicTrackRow track)) {
-      final String? a = track.albumUid;
-      if (a != null && !albums.containsKey(a)) {
-        final MusicAlbumRow? row = await db.getMusicAlbum(a);
-        if (row != null) albums[a] = row;
-      }
-    }
-  }
+  final Map<String, MusicAlbumRow> albums = await db
+      .listMusicAlbumsByUid(<String>{
+        for (final MusicPlaylistItem i in items)
+          if (i.entry case MusicLocalEntry(:final MusicTrackRow track))
+            ?track.albumUid,
+      });
   return (
     playlist: await db.getMusicPlaylist(uid),
     items: items,
