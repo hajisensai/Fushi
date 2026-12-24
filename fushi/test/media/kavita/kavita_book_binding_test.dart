@@ -216,17 +216,17 @@ void main() {
       expect((await db.getEpubBook('Plain'))!.sourceMetadata, isNull);
     });
 
-    test('recordSync stamps push/pull and keeps identity', () async {
+    test('confirmAgreed stamps push/pull and keeps identity', () async {
       await _insertBook(db, 'Have', meta: _binding().encode());
       final KavitaBookService svc = KavitaBookService(
         db: db,
         tempRoot: tmp,
         nowMs: () => 1234,
       );
-      await svc.bindings.recordSync(
+      await svc.bindings.confirmAgreed(
         'Have',
+        7,
         pushed: true,
-        page: 7,
         bookScrollId: 'a',
       );
       final KavitaBookBinding b = (await svc.bindings.bindingFor('Have'))!;
@@ -235,7 +235,7 @@ void main() {
       expect(b.lastPulledAt, isNull);
       expect(b.bookScrollId, 'a');
       expect(b.chapterId, 43011);
-      await svc.bindings.recordSync('Have', pulled: true);
+      await svc.bindings.confirmAgreed('Have', 7);
       expect((await svc.bindings.bindingFor('Have'))!.lastPulledAt, 1234);
     });
   });

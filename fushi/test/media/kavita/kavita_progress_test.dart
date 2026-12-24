@@ -20,7 +20,7 @@ void main() {
           (0, null, null, KavitaSyncAction.none, '服务器只有书首'),
           (null, 4, null, KavitaSyncAction.pushLocal, '只有本机有'),
           (null, 0, null, KavitaSyncAction.none, '本机只有书首'),
-          (5, 5, 1, KavitaSyncAction.none, '同一页'),
+          (5, 5, 1, KavitaSyncAction.inSync, '同一页'),
           (12, 5, 5, KavitaSyncAction.adoptServer, '只有服务器离开了一致的页'),
           (5, 8, 5, KavitaSyncAction.pushLocal, '只有本机离开了一致的页'),
           (12, 8, 5, KavitaSyncAction.conflict, '两侧都离开了一致的页'),
@@ -341,7 +341,7 @@ void main() {
           expect(pushedPages(h.log), isEmpty);
 
           // 用户选择保留本地 -> 标记已裁决 -> 再翻页即推。
-          sync.acceptServerState(agreedPage: 1, ruledPage: 9);
+          sync.acceptRuling(ruledPage: 9);
           sync.reportPage(3);
           async.elapse(const Duration(seconds: 11));
           async.flushMicrotasks();

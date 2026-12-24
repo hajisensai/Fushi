@@ -174,6 +174,9 @@ class _Server {
       .length;
 }
 
+/// 取章表请求发出得比任何记账都晚：手里这份服务器状态是新的。
+const int _later = 1 << 60;
+
 void main() {
   late FushiDatabase db;
   late InMemoryKavitaMangaSyncStampStore stamps;
@@ -566,6 +569,8 @@ void main() {
             raw: const <String, Object?>{'pages': 10, 'pagesRead': 0},
           ),
         ],
+        fetchedAt: _later,
+        stamps: InMemoryKavitaMangaSyncStampStore(),
       );
       expect((await state())!.readAt, isNotNull);
     });
@@ -680,6 +685,7 @@ void main() {
           ],
           stamps: stamps,
           nowMs: () => _base + _min,
+          fetchedAt: _later,
         );
         final MangaChapterStateRow row = (await db.getMangaChapterState(
           bookUid: _uid,
@@ -992,6 +998,8 @@ void main() {
             raw: const <String, Object?>{'pages': 10, 'pagesRead': 4},
           ),
         ],
+        fetchedAt: _later,
+        stamps: InMemoryKavitaMangaSyncStampStore(),
       );
       expect(written, 0);
       expect(sources(), <String>['KavitaMangaSync.reconcile']);
@@ -1098,6 +1106,8 @@ void main() {
             raw: const <String, Object?>{'pages': 10, 'pagesRead': 4},
           ),
         ],
+        fetchedAt: _later,
+        stamps: InMemoryKavitaMangaSyncStampStore(),
       );
       expect(written, 0);
       expect(await db.getMangaChapterStates(_uid), isEmpty);
@@ -1139,6 +1149,8 @@ void main() {
           ch('3', 10, 10),
         ],
         nowMs: () => _base,
+        fetchedAt: _later,
+        stamps: InMemoryKavitaMangaSyncStampStore(),
       );
       expect(written, 2);
       expect(
@@ -1177,6 +1189,8 @@ void main() {
         bookUid: _uid,
         chapters: <OnlineMangaChapter>[ch('2', 10, 4), ch('3', 10, 10)],
         nowMs: () => _base,
+        fetchedAt: _later,
+        stamps: InMemoryKavitaMangaSyncStampStore(),
       );
       expect(
         (await db.getMangaChapterState(
@@ -1235,6 +1249,8 @@ void main() {
         bookUid: _uid,
         chapters: chapters,
         nowMs: () => _base,
+        fetchedAt: _later,
+        stamps: InMemoryKavitaMangaSyncStampStore(),
       );
       expect(written, count - 1);
       final Map<String, MangaChapterStateRow> states = await db
@@ -1330,9 +1346,10 @@ void main() {
         chapters: chapters,
         stamps: pref,
         nowMs: () => _base,
+        fetchedAt: _later,
       );
-      expect(reads, 1, reason: '逐章 stampOf 时每章整份解码一次');
-      reads = 0;
+      expect(reads, 2, reason: '整本读一次、登记基线合成一次；逐章 stampOf 时每章整份解码一次');
+      reads = writes = 0;
       await alignKavitaMangaChapterMarks(
         db: db,
         stamps: pref,
@@ -1347,7 +1364,9 @@ void main() {
       expect(writes, 1, reason: '逐章 record 时每章一次读改写偏好');
       expect(reads, 1);
       expect(pref.stampOf(_uid, chapters.first.key), (at: _base, page: 9));
-      expect(pref.stampsOfBook(_uid), hasLength(50));
+      // 对账把 300 章都登记过了，标已读只改其中 50 章。
+      expect(pref.stampsOfBook(_uid), hasLength(count));
+      expect(pref.stampOf(_uid, chapters.last.key), (at: _base, page: 4));
       expect(pref.stampsOfBook('other'), isEmpty);
     });
   });

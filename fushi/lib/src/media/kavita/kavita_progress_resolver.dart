@@ -1,4 +1,4 @@
-/// Kavita 进度同步的唯一判定（纯函数，无 IO）。打开时的裁决、后台对账、推送前校验、删本地
+/// Kavita 进度同步的唯一判定。打开时的裁决、后台对账、推送前校验、删本地
 /// 副本前的判定都走 [resolveKavitaProgress]，不各写一份。
 ///
 /// 归属规则：**默认不认**。服务器停着的页只有等于「两侧上次一致的页」才算没被别的设备动
@@ -12,8 +12,13 @@
 library;
 
 enum KavitaSyncAction {
-  /// 两侧一致（或都没有进度）：什么都不做。
+  /// 没有要做的：两侧都没有进度；作为用户的答复时 = 看过、没选。
   none,
+
+  /// 两侧停在同一页：这一页就是新的「一致的页」，必须记下来（同
+  /// [resolveKavitaProgress] 的 `agreedPage`）。不记，之后别的设备翻回旧基线那一页就会被
+  /// 当成没动过。
+  inSync,
 
   /// 采用服务器进度（跳到服务器页）。
   adoptServer,
@@ -45,13 +50,47 @@ KavitaSyncAction resolveKavitaProgress({
         ? KavitaSyncAction.adoptServer
         : KavitaSyncAction.none;
   }
-  if (serverPage == localPage) return KavitaSyncAction.none;
+  if (serverPage == localPage) return KavitaSyncAction.inSync;
   if (serverPage == agreed) return KavitaSyncAction.pushLocal;
   // 服务器被重置回第 0 页（网页端「标为未读」）：不静默丢本机进度，也问用户。
   if (localPage == agreed && serverPage > 0) {
     return KavitaSyncAction.adoptServer;
   }
   return KavitaSyncAction.conflict;
+}
+
+/// 一次裁决的结论。[asked] = 冲突弹窗真的给用户看过；没有弹窗入口、弹窗没弹成都不算，
+/// 那时 [action] 仍是 [KavitaSyncAction.conflict]。
+typedef KavitaRuling = ({KavitaSyncAction action, bool asked});
+
+/// 按 [resolveKavitaProgress] 判，是冲突才用 [ask] 问用户。
+Future<KavitaRuling> ruleKavitaProgress({
+  required int? serverPage,
+  required int? localPage,
+  required int? agreedPage,
+  required Future<KavitaSyncAction> Function()? ask,
+}) async {
+  final KavitaSyncAction action = resolveKavitaProgress(
+    serverPage: serverPage,
+    localPage: localPage,
+    agreedPage: agreedPage,
+  );
+  if (action != KavitaSyncAction.conflict || ask == null) {
+    return (action: action, asked: false);
+  }
+  try {
+    return (
+      action: switch (await ask()) {
+        final KavitaSyncAction a &&
+            (KavitaSyncAction.adoptServer || KavitaSyncAction.pushLocal) =>
+          a,
+        _ => KavitaSyncAction.none,
+      },
+      asked: true,
+    );
+  } on Object {
+    return (action: action, asked: false);
+  }
 }
 
 /// 一章读到哪算「读完」：最后一页（0 起：`page >= pages - 1`）。

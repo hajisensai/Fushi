@@ -48,9 +48,10 @@ class KavitaProgressTarget {
 bool isKavitaPageCountMismatch({required int? server, required int local}) =>
     server != null && local > 0 && server != local;
 
-/// 推送成功回调：页号 + 本地时刻，供调用方记进绑定 / 本地进度戳。
+/// 推送成功回调：页号 + 本地时刻，供调用方记进绑定 / 本地进度戳。返回的记账跑完这次推送才
+/// 算落定（[RemoteProgressOwnership.settled]）：重开的会话等到它，读到的就是新基线。
 typedef KavitaPushedCallback =
-    void Function(int page, String? bookScrollId, int pushedAtMs);
+    FutureOr<void> Function(int page, String? bookScrollId, int pushedAtMs);
 
 class KavitaProgressSync {
   KavitaProgressSync({
@@ -98,7 +99,9 @@ class KavitaProgressSync {
   final List<Duration> retryBackoff;
   final KavitaPushedCallback? onPushed;
 
-  /// 拒绝推送时回调，参数是服务器当前进度。
+  /// 服务器停着的页不是本机认得的、这次没推时回调，参数是服务器当前进度。调用方据此当场
+  /// 问用户，再用 [acceptRuling] / [adoptServerPage] 让本会话恢复推送；不处理则每次翻页都会
+  /// 再核对、再被拒。
   final void Function(KavitaProgress server)? onServerNewer;
 
   /// 推送前核对发现页数对不上时回调一次，参数是服务器的页数；此后本实例不再推。
@@ -139,6 +142,9 @@ class KavitaProgressSync {
   /// 用户此刻停着的页（翻过之后）。
   int? _currentPage;
   bool _needsMarkRead = false;
+
+  /// 会话开着时裁决过几次：推送读服务器的途中来了新裁决，手里那一页就不作数了。
+  int _rulings = 0;
   int _failures = 0;
   Timer? _timer;
 
@@ -152,23 +158,35 @@ class KavitaProgressSync {
   int get failureCount => _failures;
 
   /// 两侧上次一致的页：本会话期间确认的比接手时的基线新。
-  int? get _agreedNow => _ownership.confirmedPage ?? _agreed;
+  int? get agreedPage => _ownership.confirmedPage ?? _agreed;
 
   /// 本会话期间已有写入被服务器确认：开章时读到的两侧状态都过时了。
   bool get hasConfirmed => _ownership.confirmedPage != null;
 
-  /// [page] 两侧已经一致、且记过账，不必再推。
-  bool _alreadyAgreed(int page) =>
-      page == (_ownership.confirmedPage ?? (_ruled == null ? _agreed : null));
+  /// [page] 两侧已经一致、且记过账，不必再推。用户裁决过可以覆盖服务器的，服务器此刻不在
+  /// 一致的页上，照推。
+  bool _alreadyAgreed(int page) => _ruled == null && page == agreedPage;
 
-  /// 迟到的拉取对账完成（开章时按离线放行、随后探针带回了服务器进度）：参数同构造。用户
-  /// 没翻过页的待推（[offerLocalPage] 交来的）由对账结论取代。
-  void acceptServerState({
-    int? agreedPage,
-    int? ruledPage,
-    int? overwriteOnTurn,
-  }) {
-    _agreed = agreedPage;
+  /// 读到两侧都停在 [page]：它就是一致的页。
+  void confirmInSync(int page) {
+    _ownership.confirmAgreed(page);
+    acceptRuling();
+  }
+
+  /// 本机改停到服务器的 [page]（采用服务器）：阅读器跳过去后报回来的这一页不是翻页。
+  void adoptServerPage(int page) {
+    confirmInSync(page);
+    _dropPending();
+    _needsMarkRead = false;
+    _turned = false;
+    _restingPage = page;
+    _currentPage = page;
+  }
+
+  /// 会话开着时对账有了结论，参数同构造；都不给 = 没谈拢。用户没翻过页的待推
+  /// （[offerLocalPage] 交来的）由结论取代。
+  void acceptRuling({int? ruledPage, int? overwriteOnTurn}) {
+    _rulings++;
     _ruled = ruledPage;
     _overwriteOnTurn = overwriteOnTurn;
     if (_pendingUnturned) _dropPending();
@@ -241,6 +259,9 @@ class KavitaProgressSync {
     return _pushes.trigger();
   }
 
+  Future<KavitaProgress> _readServer() =>
+      _api.getProgress(target.chapterId, totalPages: target.totalPages);
+
   Future<bool> _flushOnce() async {
     _timer?.cancel();
     _timer = null;
@@ -251,6 +272,7 @@ class KavitaProgressSync {
     final int? page = _pendingPage;
     if (page == null && !_needsMarkRead) return !superseded;
     final String? scrollId = _pendingScrollId;
+    final int rulings = _rulings;
     try {
       if (!_pageCountVerified) {
         final int? serverPages = await _api.getPageCount(target.chapterId);
@@ -267,10 +289,8 @@ class KavitaProgressSync {
         }
         _pageCountVerified = true;
       }
-      final KavitaProgress server = await _api.getProgress(
-        target.chapterId,
-        totalPages: target.totalPages,
-      );
+      KavitaProgress server = await _readServer();
+      if (rulings != _rulings) return await _flushOnce(); // 按新裁决重来。
       if (page != null) {
         final int? serverPage = server.recordedPage;
         if (serverPage != page) {
@@ -279,7 +299,7 @@ class KavitaProgressSync {
                     serverPage: serverPage,
                     localPage: page,
                     // 用户裁决过可以覆盖的那一页，与一致的页同等对待。
-                    agreedPage: serverPage == _ruled ? _ruled : _agreedNow,
+                    agreedPage: serverPage == _ruled ? _ruled : agreedPage,
                   ) !=
                   KavitaSyncAction.pushLocal) {
             // 别的设备动过：这一页不推，之后每次也都重新核对。
@@ -307,17 +327,20 @@ class KavitaProgressSync {
           page: page,
           totalPages: target.totalPages,
         );
-        onPushed?.call(page, scrollId, _nowMs());
-      } else if (!isKavitaChapterFinished(
-        page: server.pageNum,
-        totalPages: target.totalPages,
-      )) {
-        // 只剩补标已读，而服务器已经不在末页：别的设备动过，不标。
-        _needsMarkRead = false;
-        onServerNewer?.call(server);
-        return false;
+        await onPushed?.call(page, scrollId, _nowMs());
+        // 答复可能过了很久才到，期间别的设备写过也不知道：标已读之前再读一次。
+        if (_needsMarkRead) {
+          server = await _readServer();
+          if (rulings != _rulings) return await _flushOnce();
+        }
       }
       if (_needsMarkRead) {
+        if (server.recordedPage != (page ?? agreedPage)) {
+          // 服务器已经不在本机推的末页：别的设备动过，不标。
+          _needsMarkRead = false;
+          onServerNewer?.call(server);
+          return false;
+        }
         await _api.markChaptersRead(
           seriesId: target.seriesId,
           chapterIds: <int>[target.chapterId],

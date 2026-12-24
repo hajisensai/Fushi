@@ -1426,6 +1426,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
         });
         return;
       }
+      final int fetchedAt = DateTime.now().millisecondsSinceEpoch;
       final OnlineMangaLibraryEntry updated = await service.refreshFromSource(
         bookKey: bookKey,
         entry: entry,
@@ -1440,6 +1441,7 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
                 bookUid: row.uid,
                 chapters: updated.chapters,
                 stamps: _kavitaStamps(),
+                fetchedAt: fetchedAt,
               ) >
               0) {
         reconciled = await _readChapterStates(row);

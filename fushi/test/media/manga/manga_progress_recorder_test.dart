@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/manga_spread_model.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_progress_recorder.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/manga/manga_progress_store.dart';
 
 final class _Host implements MangaProgressHost {
   @override
@@ -20,7 +21,7 @@ final class _Host implements MangaProgressHost {
   @override
   bool get progressIsContinuous => true;
   @override
-  List<MangaSpreadEntry> get progressSpreads => const <MangaSpreadEntry>[];
+  List<MangaSpreadEntry> progressSpreads = const <MangaSpreadEntry>[];
   @override
   int get progressPageCount => 10;
   @override
@@ -43,7 +44,8 @@ final class _Host implements MangaProgressHost {
   @override
   void reportTrackingProgress() => reports++;
   @override
-  void followProgressLanding(int page, double fraction) {}
+  void followProgressLanding(int page, double fraction) => followed.add(page);
+  final List<int> followed = <int>[];
 }
 
 void main() {
@@ -173,5 +175,36 @@ void main() {
       await recorder.saveCurrentChapter();
       expect((await chapterA())?.lastPage, 0);
     });
+  });
+
+  test('跟到别处写进来的页，双页展开停在那一屏的首页：不算翻页，不把存的页改掉', () async {
+    host
+      ..progressSpreads = const <MangaSpreadEntry>[
+        MangaSpreadEntry(<int>[0, 1]),
+        MangaSpreadEntry(<int>[2, 3]),
+        MangaSpreadEntry(<int>[4, 5]),
+      ]
+      ..position = (0, 0.0);
+    await recorder.persist(0, 0);
+    await MangaProgressStore(db).adoptChapters(
+      bookUid: 'u',
+      writes: <MangaChapterStateWrite>[
+        (
+          chapterKey: 'a',
+          lastPage: 3,
+          pageCount: 10,
+          readAt: null,
+          clearRead: false,
+        ),
+      ],
+    );
+    await pumpEventQueue();
+    expect(host.followed, <int>[3]);
+    host.position = (2, 0.0);
+    await recorder.saveCurrentChapter();
+    expect(
+      (await db.getMangaChapterState(bookUid: 'u', chapterKey: 'a'))?.lastPage,
+      3,
+    );
   });
 }

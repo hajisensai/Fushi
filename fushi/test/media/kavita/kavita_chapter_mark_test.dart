@@ -112,7 +112,7 @@ void main() {
           localPage: pos.sectionIndex,
           agreedPage: b.lastPushedPage,
         ),
-        KavitaSyncAction.none,
+        KavitaSyncAction.inSync,
       );
     });
 

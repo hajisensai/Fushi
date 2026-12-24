@@ -402,10 +402,10 @@ class KavitaBookService {
   /// 本地可能已被阅读器 / 互联对端 / 标记操作改写，用候选阶段的快照做决定会把那些
   /// 更新盖掉。阅读器正开着这本书（[KavitaOpenBooks.isOpen]）时整本跳过——位置归
   /// 阅读器自己的同步会话管。阅读器存进度、互联落地不走这把锁，所以写入是进度仓的
-  /// 比较后写入（[kavitaServerProgressWrite]）：「决策时读到的那一行」在写入时必须仍是
+  /// 比较后写入（[KavitaBookBindingStore.adoptServerPage]）：「决策时读到的那一行」在写入时必须仍是
   /// 现行值，否则放弃（下个窗口重判）。
   ///
-  /// 时间戳规则见 [kavitaServerProgressWrite]。返回是否写入。
+  /// 时间戳规则见 [KavitaBookBindingStore.adoptServerPage]。返回是否写入。
   Future<bool> adoptServerProgress({
     required String bookKey,
     required KavitaProgress remote,
@@ -425,22 +425,25 @@ class KavitaBookService {
     );
     if (binding == null) return false;
     final ReaderPositionRow? local = await _db.getReaderPosition(row.uid);
-    if (decide(binding, local) != KavitaSyncAction.adoptServer) {
-      return false;
+    switch (decide(binding, local)) {
+      case KavitaSyncAction.adoptServer:
+        final int lastSection = row.chapterCount > 0 ? row.chapterCount - 1 : 0;
+        return bindings.adoptServerPage(
+          row,
+          page: remote.pageNum.clamp(0, lastSection),
+          serverAt: serverAt,
+          decidedAgainst: local,
+        );
+      case KavitaSyncAction.inSync:
+        if (binding.lastPushedPage != remote.pageNum) {
+          await bindings.confirmAgreed(bookKey, remote.pageNum);
+        }
+        return false;
+      case KavitaSyncAction.none:
+      case KavitaSyncAction.pushLocal:
+      case KavitaSyncAction.conflict:
+        return false;
     }
-    final int lastSection = row.chapterCount > 0 ? row.chapterCount - 1 : 0;
-    final int page = remote.pageNum.clamp(0, lastSection);
-    final ReaderProgressOutcome outcome = await ReaderProgressStore(_db).commit(
-      kavitaServerProgressWrite(
-        bookUid: row.uid,
-        page: page,
-        serverAt: serverAt,
-        decidedAgainst: local,
-      ),
-    );
-    if (!outcome.written) return false;
-    await bindings.recordSync(bookKey, pulled: true, page: page);
-    return true;
   });
 
   /// 章节在服务器上被手动标已读 / 未读后，对齐本地副本（没有本地副本就什么都不做）。
@@ -465,20 +468,7 @@ class KavitaBookService {
     if (row == null) return;
     final int sections = row.chapterCount > 0 ? row.chapterCount : totalPages;
     final int page = read && sections > 0 ? sections - 1 : 0;
-    if (row.uid.isNotEmpty) {
-      // 标未读且本来没位置 = 已经是未读，不凭空造一行。
-      await ReaderProgressStore(_db).commit(
-        LocalProgressWrite(
-          bookUid: row.uid,
-          sectionIndex: page,
-          normCharOffset: 0,
-          charAnchor: ReaderCharAnchor.none,
-          onlyIfPresent: !read,
-          atMs: _nowMs(),
-        ),
-      );
-    }
-    await bindings.recordSync(bookKey, pulled: true, page: page);
+    await bindings.landServerMark(row, page: page, read: read);
   });
 
   /// 可被清理的缓存副本（未固定、且没有用户数据）的 bookKey 列表。设置页「清理缓存」
@@ -939,10 +929,10 @@ class KavitaBookService {
       );
       if (sync.pageCountMismatched) return _Settled.never;
       if (!pushed) return _Settled.notNow;
-      await bindings.recordSync(
+      await bindings.confirmAgreed(
         row.bookKey,
+        local.sectionIndex,
         pushed: true,
-        page: local.sectionIndex,
       );
       return _Settled.yes;
     } finally {

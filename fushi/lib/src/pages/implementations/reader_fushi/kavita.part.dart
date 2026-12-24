@@ -18,7 +18,10 @@ extension _ReaderKavitaExtension on _ReaderFushiPageState {
         apiFor: KavitaApiRegistry.instance.apiFor,
         promptConflict:
             (KavitaProgress server, ReaderPositionRow? local) async {
-              if (!mounted || local == null) return KavitaSyncAction.none;
+              // 弹不出来不算用户看过。
+              if (!mounted || local == null) {
+                throw StateError('reader is gone');
+              }
               return showKavitaProgressConflictDialog(
                 context,
                 localSection: local.sectionIndex,

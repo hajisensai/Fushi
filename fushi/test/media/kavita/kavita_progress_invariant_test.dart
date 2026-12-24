@@ -3,7 +3,11 @@
 // 1. 别的设备写上去、本机没见过的进度，没经用户裁决不会被本机覆盖；
 // 2. 本机独有的进度（服务器上没有、也不是两侧上次一致的那一页）不会被静默盖掉或删除。
 //
+// 只会拒推的实现也能满足上面两条，所以另有一组：只有本机一台设备、写入的答复没丢过，
+// 从不弹冲突，最后本机读到哪服务器就停在哪。
+//
 // 判定由测试自己的账（[_Oracle]）做，不读实现里的任何基线。
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -45,16 +49,31 @@ class _Kavita {
   void Function()? deviceRead;
 
   /// 本机的写入落了、答复也送到了。
-  void Function()? deviceWriteConfirmed;
+  void Function(int raw)? deviceWriteConfirmed;
 
   int _clock = DateTime.utc(2026, 12).millisecondsSinceEpoch;
 
   /// 换算成页下标（停在末页 = 总页数 - 1）。
-  int get index => raw >= pages ? pages - 1 : raw;
+  int get index => indexOf(raw);
+  int indexOf(int raw) => raw >= pages ? pages - 1 : raw;
 
+  /// 同真 Kavita：写同一页直接返回（时刻不动）；没有记录时写 0 也不建记录。
   void write(int value) {
+    if (value == raw) return;
     raw = value;
     modifiedAt = _clock += 1000;
+  }
+
+  /// 给了时，本机推的下一页照样落库，答复扣住不发，直到 [releaseReply]。
+  Completer<void>? _held;
+  bool holdNext = false;
+  bool get replyPending => _held != null;
+  bool get holding => holdNext || replyPending;
+
+  void releaseReply() {
+    holdNext = false;
+    _held?.complete();
+    _held = null;
   }
 
   KavitaApi _api = _dead;
@@ -97,21 +116,25 @@ class _Kavita {
         case '/api/Reader/progress':
           final Map<String, Object?> body =
               jsonDecode(r.body) as Map<String, Object?>;
-          _deviceWrite(body['pageNum']! as int);
+          await _deviceWrite(body['pageNum']! as int);
         case '/api/Reader/mark-multiple-read':
-          _deviceWrite(pages);
+          await _deviceWrite(pages);
         case '/api/Reader/mark-multiple-unread':
-          _deviceWrite(0);
+          await _deviceWrite(0);
       }
       return http.Response('', 200);
     }),
   );
 
-  void _deviceWrite(int value) {
+  Future<void> _deviceWrite(int value) async {
     beforeDeviceWrite?.call(value);
     write(value);
     if (net == _Net.losesReply) throw http.ClientException('reply lost');
-    deviceWriteConfirmed?.call();
+    if (holdNext) {
+      holdNext = false;
+      await (_held = Completer<void>()).future;
+    }
+    deviceWriteConfirmed?.call(value);
   }
 }
 
@@ -127,10 +150,11 @@ class _Oracle {
           foreign = null;
         }
       }
-      ..deviceWriteConfirmed = () {
+      ..deviceWriteConfirmed = (int raw) {
         // 推完末页接着标已读是同一次读完：推的那一页与末页都算一致。
-        agreed = <int>{if (server.raw == server.pages) ...agreed, server.index};
-        foreign = null;
+        agreed = <int>{if (raw == server.pages) ...agreed, server.indexOf(raw)};
+        // 答复迟到时别的设备可能已经又写过。
+        if (server.index == server.indexOf(raw)) foreign = null;
       };
   }
 
@@ -173,9 +197,16 @@ class _Oracle {
   }
 
   void foreignWrite(int raw) {
+    if (raw == server.raw) return;
     server.write(raw);
     // 与一致页 / 刚裁决过的页同值的，不带新进度。
-    foreign = agreed.contains(server.index) || raw == ruled ? null : raw;
+    // （停在末页与标已读是同一页）。
+    final int? seen = ruled;
+    foreign =
+        agreed.contains(server.index) ||
+            (seen != null && server.indexOf(seen) == server.index)
+        ? null
+        : raw;
   }
 
   void userRules() {
@@ -184,7 +215,8 @@ class _Oracle {
   }
 
   void userTurned() {
-    if (dismissed != null && dismissed == server.raw) userRules();
+    final int? seen = dismissed;
+    if (seen != null && server.indexOf(seen) == server.index) userRules();
     dismissed = null;
   }
 
@@ -233,10 +265,13 @@ abstract class _Device {
   /// 书不开着时的后台动作；返回本地副本是否还在。
   Future<bool> housekeep(Random random) async => true;
   int get localPages;
-  void refreshList() {}
+  Future<void> refreshList() async {}
 }
 
 const String _uid = 'uid-manga';
+
+/// 只有答复扣着时才真的等满。
+const Duration _pullTimeout = Duration(milliseconds: 20);
 
 class _Manga extends _Device {
   _Manga(super.server, this.db, this._pages) : _known = null;
@@ -294,10 +329,32 @@ class _Manga extends _Device {
   @override
   int get localPages => _pages;
   @override
-  void refreshList() {
+  Future<void> refreshList() async {
+    if (server.net == _Net.offline) return;
     _pages = server.pages;
     _known = server.index;
+    server.deviceRead?.call();
+    await reconcile(
+      server.raw,
+      fetchedAt: DateTime.now().millisecondsSinceEpoch,
+    );
   }
+
+  /// 作品页刷新：取章表时服务器停在 [pagesRead]。
+  Future<void> reconcile(int pagesRead, {required int fetchedAt}) =>
+      reconcileKavitaChapterStates(
+        db: db,
+        bookUid: _uid,
+        chapters: <OnlineMangaChapter>[
+          OnlineMangaChapter(
+            key: '201',
+            name: 'c',
+            raw: <String, Object?>{'pages': _pages, 'pagesRead': pagesRead},
+          ),
+        ],
+        stamps: stamps,
+        fetchedAt: fetchedAt,
+      );
 
   @override
   Future<int?> local() async => (await db.getMangaChapterState(
@@ -319,9 +376,11 @@ class _Manga extends _Device {
       promptConflict: (_, _) => prompt(),
       reachability: reach,
       debounce: Duration.zero,
+      pullTimeout: _pullTimeout,
     );
     session!.onLateAdopt = (_) => true;
-    await session!.lateReconcileDone;
+    // 答复扣着时探针也在等它。
+    if (!server.replyPending) await session!.lateReconcileDone;
   }
 
   @override
@@ -337,8 +396,9 @@ class _Manga extends _Device {
 
   @override
   Future<void> close() async {
-    await session!.close();
-    session = null;
+    final Future<void> closed = session!.close();
+    session = null; // 答复扣着时关书只是放手，此刻就能重开。
+    await closed;
   }
 
   @override
@@ -428,6 +488,7 @@ class _Epub extends _Device {
       promptConflict: (_, _) => prompt(),
       reachability: reach,
       debounce: Duration.zero,
+      pullTimeout: _pullTimeout,
     );
   }
 
@@ -446,8 +507,9 @@ class _Epub extends _Device {
 
   @override
   Future<void> close() async {
-    await session!.close();
-    session = null;
+    final Future<void> closed = session!.close();
+    session = null; // 答复扣着时关书只是放手，此刻就能重开。
+    await closed;
   }
 
   KavitaBookService _service() => KavitaBookService(
@@ -495,18 +557,84 @@ class _Epub extends _Device {
   }
 }
 
-Future<void> _run(_Device device, Random random, {required bool grows}) async {
+/// [alone]：只有本机一台设备、答复最多迟到、不会丢。
+Future<void> _run(
+  _Device device,
+  Random random, {
+  required bool grows,
+  bool alone = false,
+}) async {
   final _Kavita server = device.server;
   final _Oracle oracle = _Oracle(server);
   Future<void> idle() => pumpEventQueue(times: 30);
+  bool asked = false;
+
+  Future<void> open(int answer) async {
+    final int? before = await device.local();
+    asked = false;
+    oracle.log.add('open (local $before, answer $answer)');
+    await device.open(() async {
+      asked = true;
+      oracle.log.add('    asked about ${server.raw}/${server.pages}');
+      if (alone) {
+        oracle._violation ??= '只有本机一台设备、答复没丢过，却弹了冲突';
+      }
+      switch (answer) {
+        case 0:
+          oracle.userRules();
+          return KavitaSyncAction.adoptServer;
+        case 1:
+          oracle.userRules();
+          return KavitaSyncAction.pushLocal;
+        case 2:
+          oracle.dismissed = server.raw;
+          return KavitaSyncAction.none;
+        default:
+          throw StateError('dialog failed');
+      }
+    });
+    await idle();
+    oracle.localReplaced(before, await device.local(), asked: asked);
+  }
+
+  Future<void> close() async {
+    oracle.log.add('close');
+    final Future<void> closed = device.close();
+    // 答复扣着时关书只是放手，不等它。
+    if (server.holding) {
+      unawaited(closed);
+    } else {
+      await closed;
+    }
+    await idle();
+    oracle.sessionEnded();
+  }
+
+  Future<void> release() async {
+    if (!server.holding) return;
+    oracle.log.add('reply arrives');
+    final int? before = await device.local();
+    asked = false;
+    server.releaseReply();
+    await idle();
+    oracle.localReplaced(before, await device.local(), asked: asked);
+  }
 
   for (int step = 0; step < 40; step++) {
     oracle.check();
-    final int op = random.nextInt(100);
+    // 单设备时答复一扣住就只翻页、关书、重开、放行：这正是要测的重叠。
+    final int op = switch (alone && server.replyPending) {
+      false => random.nextInt(100),
+      true when device.isOpen => 36 + random.nextInt(46),
+      true => random.nextInt(6) == 0 ? 36 : 72,
+    };
     if (op < 14) {
-      server.net = _Net.values[random.nextInt(_Net.values.length)];
+      server.net = alone
+          ? (random.nextInt(4) == 0 ? _Net.offline : _Net.online)
+          : _Net.values[random.nextInt(_Net.values.length)];
       oracle.log.add('net ${server.net.name}');
     } else if (op < 32) {
+      if (alone) continue;
       // 偏向少数几页：同值相撞才是难的情形。
       final int raw = random.nextBool()
           ? <int>[0, 2, 3, device.localPages, server.pages][random.nextInt(5)]
@@ -516,6 +644,13 @@ Future<void> _run(_Device device, Random random, {required bool grows}) async {
     } else if (op < 36 && grows) {
       if (server.pages < 14) server.pages += 2;
       oracle.log.add('server grows to ${server.pages}');
+    } else if (op < 42) {
+      if (server.holding) {
+        await release();
+      } else {
+        oracle.log.add('next reply is held');
+        server.holdNext = true;
+      }
     } else if (device.isOpen && op < 72) {
       final int page = random.nextBool()
           ? <int>[2, 3, device.localPages - 1][random.nextInt(3)]
@@ -524,46 +659,26 @@ Future<void> _run(_Device device, Random random, {required bool grows}) async {
       oracle.log.add('turn $page');
       oracle.userTurned();
       oracle.local = page;
+      asked = false;
       await device.turn(page);
       await idle();
+      // 推送被挡下时当场问，选了采用服务器本地就会变。
+      oracle.localReplaced(page, await device.local(), asked: asked);
       if (server.net == _Net.online && server.index == page) {
         oracle.localReplaced(page, page, asked: false);
       }
     } else if (device.isOpen) {
-      oracle.log.add('close');
-      await device.close();
-      await idle();
-      oracle.sessionEnded();
+      await close();
       if (random.nextInt(4) == 0) {
+        await release();
         oracle.log.add('restart');
         server.restartApp();
         device.reach = KavitaReachability();
       }
-    } else if (op < 76) {
-      final int? before = await device.local();
-      bool asked = false;
-      final int answer = random.nextInt(4);
-      oracle.log.add('open (local $before, answer $answer)');
-      await device.open(() async {
-        asked = true;
-        oracle.log.add('    asked about ${server.raw}/${server.pages}');
-        switch (answer) {
-          case 0:
-            oracle.userRules();
-            return KavitaSyncAction.adoptServer;
-          case 1:
-            oracle.userRules();
-            return KavitaSyncAction.pushLocal;
-          case 2:
-            oracle.dismissed = server.raw;
-            return KavitaSyncAction.none;
-          default:
-            throw StateError('dialog failed');
-        }
-      });
-      await idle();
-      oracle.localReplaced(before, await device.local(), asked: asked);
+    } else if (op < 78) {
+      await open(random.nextInt(4));
     } else if (op < 82) {
+      await release();
       final bool read = random.nextBool();
       oracle.log.add('user marks ${read ? 'read' : 'unread'}');
       oracle.marking = true;
@@ -575,10 +690,13 @@ Future<void> _run(_Device device, Random random, {required bool grows}) async {
         oracle.agreed = <int>{server.index, ?oracle.local};
         oracle.foreign = null;
       }
-    } else if (op < 86) {
+    } else if (op < 89) {
       oracle.log.add('list refreshed');
-      device.refreshList();
+      final int? before = await device.local();
+      await device.refreshList();
+      oracle.localReplaced(before, await device.local(), asked: false);
     } else {
+      await release();
       oracle.log.add('housekeeping');
       final int? before = await device.local();
       final bool kept = await device.housekeep(random);
@@ -595,13 +713,22 @@ Future<void> _run(_Device device, Random random, {required bool grows}) async {
       oracle.localReplaced(before, await device.local(), asked: false);
     }
   }
-  if (device.isOpen) await device.close();
-  await idle();
+  await release();
+  if (device.isOpen) await close();
   oracle.check();
+  if (!alone) return;
+  // 联网后再开关一次：本机读到哪，服务器就停在哪。
+  server.net = _Net.online;
+  device.reach = KavitaReachability();
+  await open(3);
+  await close();
+  oracle.check();
+  expect(server.index, await device.local() ?? 0, reason: '$oracle');
 }
 
 void main() {
-  const int seeds = 200;
+  // 改动归属规则时加种子跑：--dart-define=KAVITA_SEEDS=1000。
+  const int seeds = int.fromEnvironment('KAVITA_SEEDS', defaultValue: 300);
 
   Future<void> sweep(
     Future<void> Function(FushiDatabase db, Random random) body,
@@ -616,6 +743,7 @@ void main() {
       } on TestFailure catch (e) {
         broken.add('seed $seed: ${e.message}');
       } finally {
+        await pumpEventQueue(times: 100); // 迟到的记账落完再关库。
         await db.close();
       }
     }
@@ -632,7 +760,7 @@ void main() {
       final _Manga device = await _Manga.create(_Kavita(6), db);
       await _run(device, random, grows: true);
     });
-  }, timeout: const Timeout(Duration(minutes: 3)));
+  }, timeout: const Timeout(Duration(minutes: 10)));
 
   test('EPUB：任意操作序列（含后台对账、清理）都不静默丢任何一侧的进度', () async {
     final Directory tmp = Directory.systemTemp.createTempSync('kavita_inv_');
@@ -641,7 +769,18 @@ void main() {
       final _Epub device = await _Epub.create(_Kavita(6), db, tmp);
       await _run(device, random, grows: false);
     });
-  }, timeout: const Timeout(Duration(minutes: 3)));
+  }, timeout: const Timeout(Duration(minutes: 10)));
+
+  test('只有本机一台设备、答复不丢：从不弹冲突，进度最终推上去', () async {
+    final Directory tmp = Directory.systemTemp.createTempSync('kavita_inv_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    await sweep((FushiDatabase db, Random random) async {
+      final _Device device = random.nextBool()
+          ? await _Manga.create(_Kavita(6), db)
+          : await _Epub.create(_Kavita(6), db, tmp);
+      await _run(device, random, grows: false, alone: true);
+    });
+  }, timeout: const Timeout(Duration(minutes: 10)));
 
   group('复审给出的具体序列', () {
     late FushiDatabase db;
@@ -704,6 +843,213 @@ void main() {
         await device.close();
         expect(server.raw, other);
         expect(asked, isTrue);
+      });
+    }
+
+    test('刷新作品页写进来的服务器页就是一致的页：网页端标未读要问，不会被推回', () async {
+      final _Kavita server = _Kavita(40)..write(15);
+      final _Manga device = await _Manga.create(server, db);
+      await device.refreshList();
+      expect(await device.local(), 15);
+      server.write(0);
+      bool asked = false;
+      await device.open(() async {
+        asked = true;
+        return KavitaSyncAction.none;
+      });
+      await pumpEventQueue();
+      await device.close();
+      expect(server.raw, 0);
+      expect(asked, isTrue);
+    });
+
+    test('刷新作品页写进来的页本机没读过：别的设备读得更远时直接采用，不弹冲突', () async {
+      final _Kavita server = _Kavita(40)..write(15);
+      final _Manga device = await _Manga.create(server, db);
+      await device.refreshList();
+      server.write(30);
+      bool asked = false;
+      await device.open(() async {
+        asked = true;
+        return KavitaSyncAction.none;
+      });
+      await device.close();
+      expect(await device.local(), 30);
+      expect(asked, isFalse);
+    });
+
+    test('取章表之后本机又推过：迟到的章表是旧的，不当成一致', () async {
+      final _Kavita server = _Kavita(40);
+      final _Manga device = await _Manga.create(server, db);
+      await device.open(() async => KavitaSyncAction.none);
+      await device.turn(5);
+      await pumpEventQueue();
+      final int fetchedAt = DateTime.now().millisecondsSinceEpoch;
+      await device.turn(9);
+      await pumpEventQueue();
+      await device.close();
+      expect(server.raw, 9);
+      // 章表是停在第 5 页时取的；本机此刻又离线翻回第 5 页。
+      server.net = _Net.offline;
+      await device.open(() async => KavitaSyncAction.none);
+      await device.turn(5);
+      await device.close();
+      await device.reconcile(5, fetchedAt: fetchedAt);
+      expect(device.stamps.stampOf(_uid, '201')?.page, 9);
+    });
+
+    test('用户选了 Kavita 那一页时正有一次推送在核对：不能再把选之前的页推上去', () async {
+      final _Kavita server = _Kavita(6);
+      final _Manga device = await _Manga.create(server, db);
+      int asks = 0;
+      await device.open(() async {
+        asks++;
+        return KavitaSyncAction.adoptServer;
+      });
+      server.holdNext = true;
+      await device.turn(5); // 末页：答复到了还要标已读。
+      await pumpEventQueue();
+      await device.turn(2);
+      await pumpEventQueue();
+      server
+        ..write(3)
+        ..releaseReply();
+      await pumpEventQueue();
+      expect((asks, server.raw, await device.local()), (1, 3, 3));
+      await device.close();
+      expect(server.raw, 3);
+    });
+
+    test('后台对账看到两侧同页就记成一致（EPUB 第 542 条种子）', () async {
+      final Directory tmp = Directory.systemTemp.createTempSync('kavita_inv_');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final _Kavita server = _Kavita(6);
+      final _Epub device = await _Epub.create(server, db, tmp);
+      await device.open(() async => KavitaSyncAction.none);
+      await device.turn(2);
+      await pumpEventQueue();
+      server.net = _Net.offline;
+      await device.turn(5);
+      await pumpEventQueue();
+      await device.close();
+      server
+        ..net = _Net.online
+        ..write(5);
+      await KavitaProgressRefresher().refresh(
+        db: db,
+        servers: <KavitaServerConfig>[_config()],
+        apiFor: (_) => server.api,
+        force: true,
+      );
+      server.write(2);
+      device.reach = KavitaReachability();
+      await device.open(() async => KavitaSyncAction.none);
+      await pumpEventQueue();
+      await device.close();
+      expect(server.raw, 2, reason: '别的设备翻回第 2 页，本机没再动过');
+      expect(await device.local(), 2);
+    });
+
+    for (final bool manga in <bool>[true, false]) {
+      final String kind = manga ? '漫画' : 'EPUB';
+      Future<_Device> create(_Kavita server) async {
+        if (manga) return _Manga.create(server, db);
+        final Directory tmp = Directory.systemTemp.createTempSync(
+          'kavita_inv_',
+        );
+        addTearDown(() => tmp.deleteSync(recursive: true));
+        return _Epub.create(server, db, tmp);
+      }
+
+      test('$kind：推送的答复丢了、又翻了页：当场问一次，选本机后本会话接着推', () async {
+        final _Kavita server = _Kavita(20);
+        final _Device device = await create(server);
+        int asks = 0;
+        await device.open(() async {
+          asks++;
+          return KavitaSyncAction.pushLocal;
+        });
+        server.net = _Net.losesReply;
+        await device.turn(5);
+        await pumpEventQueue();
+        server.net = _Net.online;
+        await device.turn(7);
+        await pumpEventQueue();
+        expect(asks, 1);
+        expect(server.raw, 7);
+        await device.turn(9);
+        await pumpEventQueue();
+        await device.close();
+        expect(asks, 1);
+        expect(server.raw, 9);
+      });
+
+      test('$kind：读书期间别的设备写了进度：当场问，选 Kavita 就落到那一页', () async {
+        final _Kavita server = _Kavita(20);
+        final _Device device = await create(server);
+        int asks = 0;
+        await device.open(() async {
+          asks++;
+          return KavitaSyncAction.adoptServer;
+        });
+        await device.turn(3);
+        await pumpEventQueue();
+        server.write(12);
+        await device.turn(4);
+        await pumpEventQueue();
+        expect(asks, 1);
+        expect(await device.local(), 12);
+        await device.turn(13);
+        await pumpEventQueue();
+        await device.close();
+        expect(asks, 1);
+        expect(server.raw, 13);
+      });
+
+      test('$kind：当场弹窗关掉不选：两边不动，接着翻页才算选了本机', () async {
+        final _Kavita server = _Kavita(20);
+        final _Device device = await create(server);
+        int asks = 0;
+        await device.open(() async {
+          asks++;
+          return KavitaSyncAction.none;
+        });
+        await device.turn(3);
+        await pumpEventQueue();
+        server.write(12);
+        await device.turn(4);
+        await pumpEventQueue();
+        expect((asks, server.raw, await device.local()), (1, 12, 4));
+        await device.turn(6);
+        await pumpEventQueue();
+        await device.close();
+        expect((asks, server.raw), (1, 6));
+      });
+
+      test('$kind：关书时推送还没答复就重开：等它落定再读，不误弹', () async {
+        final _Kavita server = _Kavita(20);
+        final _Device device = await create(server);
+        bool asked = false;
+        Future<KavitaSyncAction> prompt() async {
+          asked = true;
+          return KavitaSyncAction.none;
+        }
+
+        await device.open(prompt);
+        server.holdNext = true;
+        await device.turn(5);
+        await pumpEventQueue();
+        await device.turn(7);
+        await pumpEventQueue();
+        unawaited(device.close());
+        final Future<void> reopened = device.open(prompt);
+        await pumpEventQueue();
+        server.releaseReply();
+        await reopened;
+        await pumpEventQueue();
+        await device.close();
+        expect(asked, isFalse);
+        expect(server.raw, 7);
       });
     }
   });

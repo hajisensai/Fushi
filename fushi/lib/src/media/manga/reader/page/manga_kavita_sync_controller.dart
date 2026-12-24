@@ -126,7 +126,10 @@ class MangaKavitaSyncController {
             ),
             promptConflict:
                 (KavitaProgress server, MangaChapterStateRow local) async {
-                  if (!_host.kavitaHostAlive) return KavitaSyncAction.none;
+                  // 弹不出来不算用户看过。
+                  if (!_host.kavitaHostAlive) {
+                    throw StateError('manga reader is gone');
+                  }
                   return showKavitaProgressConflictDialog(
                     _host.kavitaHostContext,
                     localSection: local.lastPage,
@@ -141,6 +144,7 @@ class MangaKavitaSyncController {
       _session = session;
       session?.onLateAdopt = (int page) =>
           _acceptLateAdopt(session, payloadAtOpen, page);
+      session?.onRuledAdopt = noteLanding;
       return session?.adoptedPage;
     } on Exception catch (e, stack) {
       ErrorLogService.instance.log('MangaFushiPage.attachKavitaSync', e, stack);
@@ -176,6 +180,7 @@ class MangaKavitaSyncController {
         ? session.pageCount
         : payload.images.length;
     if (!isKavitaChapterFinished(page: page, totalPages: total)) {
+      _landingPage = page;
       unawaited(_nav.jumpToPage(page + 1));
     }
     return true;

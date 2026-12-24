@@ -456,6 +456,14 @@ final class MangaProgressRecorder {
         ? mangaCharOffsetToWebtoonFraction(landed.fraction)
         : 0;
     session.follow(landed);
+    // 双页展开跳过去停在那一屏的首页：和开章落点一样，不是用户翻的。
+    final List<MangaSpreadEntry> spreads = _host.progressSpreads;
+    final int shown = spreads.isEmpty
+        ? landed.page
+        : spreads[mangaSpreadIndexForPage(spreads, landed.page)]
+              .pageIndices
+              .first;
+    _landingPage = shown == landed.page ? null : shown;
     _lastSavedPage = landed.page;
     _lastSavedFraction = landedFraction;
     _host.followProgressLanding(landed.page, landedFraction);

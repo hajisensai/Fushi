@@ -4,7 +4,7 @@
 /// 页码或标已读 / 未读后，首页「继续」卡与书架进度条在下次开书前一直显示旧值。
 /// 这里在两个界面出现 / 回前台时，对最近用过的若干本绑定书做一次**静默**对账：
 /// 拉服务器进度，用与打开时同一个决策（[resolveKavitaProgress]），**只处理
-/// adoptServer**——写本地阅读位置并记同步戳；冲突 / 推本地 / 无需动作一律不碰，
+/// adoptServer**（写本地阅读位置并记同步戳）与两侧同页（只记一致的页）；冲突 / 推本地一律不碰，
 /// 留给开书时的 attach（那里有冲突对话框与推送）。
 ///
 /// 采用写入由 [KavitaBookService.adoptServerProgress] 完成：在服务锁内按最新状态
@@ -155,6 +155,7 @@ class KavitaProgressRefresher {
       :int? serverPages,
     ) = await pullKavitaEpubProgress(
       api,
+      ownership,
       chapterId: binding.chapterId,
       chapterCount: row.chapterCount,
     ).timeout(pullTimeout);
