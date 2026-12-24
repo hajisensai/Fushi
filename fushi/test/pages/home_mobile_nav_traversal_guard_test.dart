@@ -1,6 +1,8 @@
-import 'dart:io';
+import 'package:analyzer/dart/ast/ast.dart' show Expression, FunctionBody;
+import 'package:flutter_test/flutter_test.dart';
 
-import 'package:test/test.dart';
+import '../helpers/dart_decl_ast.dart'
+    show DartSource, callsNamed, namedArgumentIn;
 
 /// TODO-713 守卫：首页移动端布局（[_HomePageState._buildMobileLayout]）的
 /// body 与 bottomNavigationBar 必须各自被 [FocusTraversalGroup] 隔离。
@@ -13,17 +15,14 @@ void main() {
   test(
     'mobile layout isolates body and bottom-nav with FocusTraversalGroup',
     () {
-      final String source = File(
+      final DartSource ast = DartSource.library(
         'lib/src/pages/implementations/home_page.dart',
-      ).readAsStringSync();
-
-      final int mobileStart = source.indexOf('Widget _buildMobileLayout()');
-      expect(mobileStart, isNonNegative, reason: '应存在 _buildMobileLayout');
-
-      // 截取 _buildMobileLayout 到下一个方法（buildBody）之间的片段。
-      final int mobileEnd = source.indexOf('Widget buildBody()', mobileStart);
-      expect(mobileEnd, greaterThan(mobileStart));
-      final String mobileBody = source.substring(mobileStart, mobileEnd);
+      );
+      final FunctionBody mobileBodyNode = ast.body(
+        '_buildMobileLayout',
+        owner: '_HomePageState',
+      );
+      final String mobileBody = ast.code(mobileBodyNode);
 
       // body 与 bottomNavigationBar 两处都必须包 FocusTraversalGroup。
       expect(
@@ -32,7 +31,7 @@ void main() {
         reason: '移动端 body 必须被 FocusTraversalGroup 隔离（TODO-713）',
       );
       expect(
-        'FocusTraversalGroup('.allMatches(mobileBody).length,
+        callsNamed(mobileBodyNode, 'FocusTraversalGroup').length,
         greaterThanOrEqualTo(2),
         reason:
             '移动端 body 与 bottomNavigationBar 各需一个 '
@@ -42,18 +41,22 @@ void main() {
       // 见 `ListenableBuilder(listenable: _appleChrome ...)`），但从
       // `bottomNavigationBar:` 到真正的底栏 `adaptiveBottomBar(` 之间必须有一个
       // FocusTraversalGroup 把整条底栏包成闭合遍历块。
-      final int navStart = mobileBody.indexOf('bottomNavigationBar:');
-      expect(navStart, isNonNegative, reason: '移动端应有 bottomNavigationBar');
-      final int barStart = mobileBody.indexOf('adaptiveBottomBar(', navStart);
-      expect(
-        barStart,
-        greaterThan(navStart),
-        reason: '底栏应由 adaptiveBottomBar 构建',
+      final Expression bottomNavExpr = namedArgumentIn(
+        mobileBodyNode,
+        'bottomNavigationBar',
       );
       expect(
-        mobileBody
-            .substring(navStart, barStart)
-            .contains('FocusTraversalGroup('),
+        callsNamed(bottomNavExpr, 'adaptiveBottomBar'),
+        isNotEmpty,
+        reason: '底栏应由 adaptiveBottomBar 构建',
+      );
+      final bool wrapsBottomBar =
+          callsNamed(bottomNavExpr, 'FocusTraversalGroup').any(
+            (Expression group) =>
+                callsNamed(group, 'adaptiveBottomBar').isNotEmpty,
+          );
+      expect(
+        wrapsBottomBar,
         isTrue,
         reason: '移动端 bottomNavigationBar 必须被 FocusTraversalGroup 隔离（TODO-713）',
       );

@@ -1,6 +1,38 @@
 import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        AstNode,
+        Expression,
+        FunctionBody,
+        GuardedPattern,
+        SwitchCase,
+        SwitchMember,
+        SwitchPatternCase;
+import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/dart_decl_ast.dart'
+    show DartSource, namedArgumentIn, nodesOf, sameCode;
+
+SwitchMember _switchCaseFor(AstNode scope, String patternSource) {
+  final List<SwitchMember> found = <SwitchMember>[
+    for (final SwitchMember member in nodesOf<SwitchMember>(scope))
+      if (switch (member) {
+        SwitchPatternCase(:final GuardedPattern guardedPattern) => sameCode(
+          guardedPattern.toSource(),
+          patternSource,
+        ),
+        SwitchCase(:final Expression expression) => sameCode(
+          expression.toSource(),
+          patternSource,
+        ),
+        _ => false,
+      })
+        member,
+  ];
+  expect(found, hasLength(1), reason: 'switch case $patternSource 应恰有 1 处');
+  return found.single;
+}
 
 /// TODO-079 源码守卫：主页把字幕拖到视频卡，必须走「直接挂到命中卡的现有视频书」
 /// 路径（[attachSubtitleToVideoBook] / `_attachSubtitleToVideoCard`），**不得**回退到
@@ -37,15 +69,20 @@ void main() {
   });
 
   test('attachToVideoCard does NOT re-import via VideoImportDialog', () {
-    final String src = page.readAsStringSync();
-
-    // 找到 attachToVideoCard 这一 case 到下一个 case 之间的代码块，断言里面不调用
+    final DartSource pageAst = DartSource.library(
+      'lib/src/pages/implementations/home_video_page.dart',
+    );
+    final FunctionBody dropBody = pageAst.body(
+      '_handleVideoDrop',
+      owner: '_HomeVideoPageState',
+    );
+    // 按 AST 定位 attachToVideoCard 这一 switch 分支，断言里面不调用
     // _openVideoImportPrefilled（那是旧的重复导入 bug 路径）。
-    final int start = src.indexOf('case DropIntent.attachToVideoCard:');
-    expect(start, greaterThan(-1));
-    final int next = src.indexOf('case DropIntent.', start + 1);
-    expect(next, greaterThan(start));
-    final String block = src.substring(start, next);
+    final SwitchMember attachCase = _switchCaseFor(
+      dropBody,
+      'DropIntent.attachToVideoCard',
+    );
+    final String block = pageAst.code(attachCase);
     expect(
       block.contains('_openVideoImportPrefilled('),
       isFalse,
@@ -119,9 +156,6 @@ void main() {
 
   test('两个挂载入口的失败都可见，且文案同源', () {
     final String videoPage = page.readAsStringSync();
-    final String homePage = File(
-      'lib/src/pages/implementations/home_page.dart',
-    ).readAsStringSync();
 
     // 主页视频卡拖放：结果一律经共享映射变成 SnackBar。
     expect(
@@ -132,11 +166,19 @@ void main() {
     expect(videoPage.contains('showSnackBar('), isTrue);
 
     // 字幕搜索页安装到「已存在视频」：不能只在 attached 时做事、失败静默。
-    final int at = homePage.indexOf('attachSubtitleToVideoBook(');
-    expect(at, greaterThan(-1));
-    final String tail = homePage.substring(at, at + 900);
+    final DartSource homeAst = DartSource.library(
+      'lib/src/pages/implementations/home_page.dart',
+    );
+    final FunctionBody openSearchBody = homeAst.body(
+      '_openVideoDiscoverySubtitleSearch',
+      owner: '_HomePageState',
+    );
+    final String onInstalled = homeAst.code(
+      namedArgumentIn(openSearchBody, 'onInstalled'),
+    );
+    expect(onInstalled, contains('attachSubtitleToVideoBook('));
     expect(
-      tail.contains('subtitleAttachMessage('),
+      onInstalled.contains('subtitleAttachMessage('),
       isTrue,
       reason: '安装入口的失败必须呈现给用户，而不是只在成功时刷新库',
     );

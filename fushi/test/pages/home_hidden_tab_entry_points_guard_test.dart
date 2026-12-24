@@ -1,6 +1,39 @@
 import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:analyzer/dart/ast/ast.dart'
+    show
+        AstNode,
+        CompilationUnit,
+        Expression,
+        FunctionBody,
+        GuardedPattern,
+        MethodInvocation,
+        SwitchCase,
+        SwitchMember,
+        SwitchPatternCase;
+import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/dart_decl_ast.dart' show DartSource, nodesOf, sameCode;
+
+SwitchMember _switchCaseFor(AstNode scope, String patternSource) {
+  final List<SwitchMember> found = <SwitchMember>[
+    for (final SwitchMember member in nodesOf<SwitchMember>(scope))
+      if (switch (member) {
+        SwitchPatternCase(:final GuardedPattern guardedPattern) => sameCode(
+          guardedPattern.toSource(),
+          patternSource,
+        ),
+        SwitchCase(:final Expression expression) => sameCode(
+          expression.toSource(),
+          patternSource,
+        ),
+        _ => false,
+      })
+        member,
+  ];
+  expect(found, hasLength(1), reason: 'switch case $patternSource 应恰有 1 处');
+  return found.single;
+}
 
 /// 「功能模块」把「下载」/「查词」tab 关掉后，`_selectTab` 会拒绝切到隐藏 tab
 /// （`if (!_activeTabs().contains(tab)) return;`）。这条守卫钉住**所有指向这两个
@@ -21,6 +54,9 @@ import 'package:test/test.dart';
 void main() {
   final File file = File('lib/src/pages/implementations/home_page.dart');
   final String source = file.readAsStringSync().replaceAll('\r\n', '\n');
+  final DartSource ast = DartSource.library(
+    'lib/src/pages/implementations/home_page.dart',
+  );
 
   setUpAll(() {
     expect(file.existsSync(), isTrue, reason: '守卫语料文件必须存在：${file.path}');
@@ -29,15 +65,7 @@ void main() {
   // 2026-09-27 起「下载」模块改名「浏览」：出口改名 _popToBrowseTab / _openBrowseTab，
   // 目标从整数下标换成 BrowseTab 枚举（+ 下载页签内的任务 / 订阅段）。
   test('① _popToBrowseTab 先判可达再 popUntil（绝不先毁导航栈再发现去不了）', () {
-    final int body = source.indexOf('bool _popToBrowseTab(');
-    expect(
-      body,
-      greaterThan(0),
-      reason: 'popUntil + 切浏览 tab 必须收口在唯一出口 _popToBrowseTab',
-    );
-    final int end = source.indexOf('\n  }', source.indexOf(') {', body));
-    expect(end, greaterThan(body));
-    final String fn = source.substring(body, end);
+    final String fn = ast.bodyCode('_popToBrowseTab', owner: '_HomePageState');
 
     final int gate = fn.indexOf('if (!_browseReachable) return false;');
     final int pop = fn.indexOf('popUntil');
@@ -110,10 +138,8 @@ void main() {
           'pushed route，只切 tab 的话 tab 在底下换了、用户还停在详情页上，'
           '看起来什么都没发生。内联在 home 里的发现页已在栈顶，popUntil 是 no-op。',
     );
-    final int external = source.indexOf('void _onExternalBrowseRequest() {');
-    expect(external, greaterThan(0), reason: '小组件深链的浏览页落地点应存在');
-    final String externalFn = source
-        .substring(external, source.indexOf('\n  }', external))
+    final String externalFn = ast
+        .bodyCode('_onExternalBrowseRequest', owner: '_HomePageState')
         .replaceAll(RegExp(r'\s+'), ' ');
     expect(
       externalFn.contains('_popToBrowseTab( request.tab,'),
@@ -158,24 +184,23 @@ void main() {
   test(
     '③ 查词的三条全局入口都走 _revealDictionary，没有裸 _selectTab(HomeTab.dictionaries)',
     () {
-      // 全文里 `_selectTab(HomeTab.dictionaries)` 只允许出现一次，且必须落在
+      // 全库里 `_selectTab(HomeTab.dictionaries)` 只允许出现一次，且必须落在
       // _revealDictionary 的「tab 可见」分支里。别处出现即是绕过落地面的裸切 tab。
-      final int revealStart = source.indexOf('void _revealDictionary({');
-      // 取**函数体**的右花括号，不是参数表的 `}) {`——签名换行之后 '\n  }' 会先
-      // 命中后者，把整个函数体压成零长度区间。
-      final int revealEnd = source.indexOf(
-        '\n  }',
-        source.indexOf(') {', revealStart),
+      final FunctionBody revealBody = ast.body(
+        '_revealDictionary',
+        owner: '_HomePageState',
       );
-      expect(revealStart, greaterThan(0));
-      final List<int> bare = <int>[];
-      for (
-        int i = source.indexOf('_selectTab(HomeTab.dictionaries)');
-        i >= 0;
-        i = source.indexOf('_selectTab(HomeTab.dictionaries)', i + 1)
-      ) {
-        bare.add(i);
-      }
+      final List<MethodInvocation> bare = <MethodInvocation>[
+        for (final CompilationUnit unit in ast.units)
+          for (final MethodInvocation call in nodesOf<MethodInvocation>(unit))
+            if (call.methodName.name == '_selectTab' &&
+                call.argumentList.arguments.length == 1 &&
+                sameCode(
+                  call.argumentList.arguments.single.toSource(),
+                  'HomeTab.dictionaries',
+                ))
+              call,
+      ];
       expect(
         bare.length,
         1,
@@ -185,7 +210,9 @@ void main() {
             '_revealDictionary。',
       );
       expect(
-        bare.single > revealStart && bare.single < revealEnd,
+        bare.single.root == revealBody.root &&
+            bare.single.offset >= revealBody.offset &&
+            bare.single.end <= revealBody.end,
         isTrue,
         reason: '唯一一处必须在 _revealDictionary 的「tab 可见」分支里',
       );
@@ -194,11 +221,14 @@ void main() {
       // ignored 而不是 handled —— handled 会把按键认领掉，同一物理键上绑的
       // universal / global 动作再也收不到它，于是「关掉查词后 Ctrl+F 既不开页、
       // 也不再冒泡」，变成一个吃键的黑洞。
+      final FunctionBody shortcutBody = ast.body(
+        '_executeShortcutAction',
+        owner: '_HomePageState',
+      );
       for (final String action in <String>['homeTabDict', 'homeFocusSearch']) {
-        final int caseAt = source.indexOf('case ShortcutAction.$action:');
-        expect(caseAt, greaterThan(0), reason: '$action 分支应存在');
-        final int caseEnd = source.indexOf('      case ', caseAt + 1);
-        final String branch = source.substring(caseAt, caseEnd);
+        final String branch = ast.code(
+          _switchCaseFor(shortcutBody, 'ShortcutAction.$action'),
+        );
         expect(
           branch.contains('ModuleId.lookup') &&
               branch.contains('KeyEventResult.ignored'),
@@ -212,14 +242,9 @@ void main() {
         );
       }
       // 桌面悬浮字幕点词 / 剪贴板 mainTab 分区一条。
-      expect(source.contains('void _onHomeDictionaryTabRequested() {'), isTrue);
-      final int handler = source.indexOf(
-        'void _onHomeDictionaryTabRequested() {',
-      );
-      final int handlerEnd = source.indexOf('\n  }', handler);
       expect(
-        source
-            .substring(handler, handlerEnd)
+        ast
+            .bodyCode('_onHomeDictionaryTabRequested', owner: '_HomePageState')
             .contains('_revealDictionary(carryingPendingLookup: true'),
         isTrue,
         reason:
@@ -233,11 +258,10 @@ void main() {
   );
 
   test('③ _revealDictionary：tab 在切 tab、tab 不在推独立路由且不叠第二份', () {
-    final int body = source.indexOf('void _revealDictionary({');
-    expect(body, greaterThan(0));
-    // 同上：跳过多行参数表的 `}) {`，从函数体的开花括号开始找收尾。
-    final int end = source.indexOf('\n  }', source.indexOf(') {', body));
-    final String fn = source.substring(body, end);
+    final String fn = ast.bodyCode(
+      '_revealDictionary',
+      owner: '_HomePageState',
+    );
 
     expect(
       fn.contains('_activeTabs().contains(HomeTab.dictionaries)'),
