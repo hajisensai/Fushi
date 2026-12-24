@@ -402,13 +402,21 @@ void main() {
       TextDirection direction = TextDirection.ltr,
     }) async {
       await tester.pumpWidget(
-        Align(
-          alignment: Alignment.topLeft,
-          child: SizedBox(
-            width: width,
-            child: _CountingRichText(
-              text: TextSpan(text: text, style: const TextStyle(fontSize: 16)),
-              textDirection: direction,
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: SingleChildScrollView(
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: width,
+                child: _CountingRichText(
+                  text: TextSpan(
+                    text: text,
+                    style: const TextStyle(fontSize: 16),
+                  ),
+                  textDirection: direction,
+                ),
+              ),
             ),
           ),
         ),
