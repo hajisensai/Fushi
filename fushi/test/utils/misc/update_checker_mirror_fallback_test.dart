@@ -191,7 +191,10 @@ void main() {
         officialR2UrlForUpdateAsset(official)!,
         official,
       ]);
-      expect(plan.candidates.where(isGitHubMirrorUrl), isEmpty);
+      expect(
+        plan.candidates.where((String u) => !UpdateOrigin.of(u).trusted),
+        isEmpty,
+      );
       expect(plan.pinnedUrl, isNull);
       expect(plan.preferenceUnavailable, isTrue);
     });

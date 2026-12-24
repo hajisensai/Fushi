@@ -557,6 +557,12 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     policy: PrefPolicy.unscoped,
     kind: PrefKind.state,
   ),
+  PrefKey<String>(
+    'update_manifest_signed_at',
+    defaultValue: '',
+    policy: PrefPolicy.unscoped,
+    kind: PrefKind.state,
+  ),
   // ── 固定键：不随 Profile 的本安装状态、凭据 ──────────────────────────────
   // qBittorrent WebUI 连接配置：{host, port, username, password} JSON，密码明文。
   PrefKey<String>(

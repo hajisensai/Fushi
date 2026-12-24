@@ -43,6 +43,7 @@ on:
       - 'tool/publish_update_manifest.sh'
       - 'tool/publish_debug_pulse.sh'
       - 'tool/merge_update_manifest.py'
+      - 'tool/sign_update_manifest.py'
       - 'tool/gen_debug_pulse.py'
       - 'tool/feedback_mark_released.sh'
       - 'tool/bump_rolling_release_tag.sh'
@@ -513,6 +514,7 @@ jobs:
         ARTIFACTS_DIR: fushi/build/release-artifacts
         ASSET_GLOB: fushi-*.apk
         PLATFORM_LABEL: android
+        UPDATE_MANIFEST_SIGNING_KEY: ${{ secrets.UPDATE_MANIFEST_SIGNING_KEY }}
       run: bash tool/publish_update_manifest.sh
 
     # 调试版流水线收尾刷新（出包结果）：紧跟清单发布，always()——前面任何一步失败也刷新，

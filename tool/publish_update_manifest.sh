@@ -34,6 +34,11 @@
 #   ARTIFACTS_DIR     dir holding the built release assets for THIS platform
 #   ASSET_GLOB        glob (relative to ARTIFACTS_DIR) of this platform's assets
 #   PLATFORM_LABEL    short label for the commit message (android|desktop)
+#
+# Optional env:
+#   UPDATE_MANIFEST_SIGNING_KEY  P-256 private key (PEM). When set, the manifest
+#                     is also published as <name>.signed.json, the only file
+#                     clients with built-in public keys accept (BUG-6456).
 set -euo pipefail
 
 : "${CHANNEL:?CHANNEL required}"
@@ -332,6 +337,19 @@ while :; do
   fi
 
   git -C "$WORK_DIR" add "$MANIFEST_FILE"
+
+  # Same commit as the manifest it covers. Only the fushi-family file is signed:
+  # the retired hibiki clients cannot verify anything.
+  SIGNED_MANIFEST_FILE="${MANIFEST_FILE%.json}.signed.json"
+  if [ -n "${UPDATE_MANIFEST_SIGNING_KEY:-}" ]; then
+    python3 "$SCRIPT_DIR/sign_update_manifest.py" sign "$WORK_DIR/$MANIFEST_FILE"
+    git -C "$WORK_DIR" add "$SIGNED_MANIFEST_FILE"
+  elif [ -f "$WORK_DIR/$SIGNED_MANIFEST_FILE" ]; then
+    # Publishing unsigned now would freeze every verifying client on the old
+    # signed manifest without anyone noticing.
+    echo "::error title=Manifest signing key missing::$SIGNED_MANIFEST_FILE is published but UPDATE_MANIFEST_SIGNING_KEY is empty."
+    exit 1
+  fi
   if git -C "$WORK_DIR" diff --cached --quiet; then
     echo "Manifest $MANIFEST_FILE already up to date; nothing to push."
     break
@@ -362,6 +380,15 @@ while :; do
         # 不阻塞发布，但必须响：唤醒断了 = 这一版永远不会被镜像，而镜像 job 自己那条
         # 「published 6h 仍未就位就报错」的兜底也醒不过来。
         echo "::error title=Mirror wake-up failed::无法 dispatch mirror-releases.yml（$DOWNLOAD_TAG）。这一版不会被自动镜像，需人工跑一次。"
+      fi
+    else
+      # 测试版 / 调试版的包不镜像，清单推完就可以放上官网。正式版不在这里发：要等上面那条
+      # workflow 把包镜像完，由它的最后一个 job 发。失败不挡发布，官网留着上一份清单。
+      # OFFICIAL_MANIFEST_DISPATCH 是离线测试的替身，CI 不设。
+      if ! GH_TOKEN="$GITHUB_TOKEN" "${OFFICIAL_MANIFEST_DISPATCH:-gh}" \
+          workflow run publish-official-manifest.yml \
+          --repo "$REPO" --ref "${GITHUB_REF_NAME:-develop}" -f channel="$CHANNEL"; then
+        echo "::error title=Official manifest not updated::无法 dispatch publish-official-manifest.yml（$CHANNEL）。官网仍是上一份清单，需人工跑一次。"
       fi
     fi
     break
