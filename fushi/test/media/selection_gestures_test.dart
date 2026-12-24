@@ -365,6 +365,161 @@ void main() {
     });
   });
 
+  group('边拖边滚（KWNTa51odc）', () {
+    const int count = 60;
+    late MediaSelectionController selection;
+    late ScrollController scroll;
+
+    /// 可滚动的长列表：每张卡高 100，一屏（600）放 6 张。
+    Future<void> pumpList(WidgetTester tester) async {
+      selection = MediaSelectionController()
+        ..setVisibleOrder(
+          loose: <String>[for (int i = 0; i < count; i++) 'card-$i'],
+          collections: const <int>[],
+        );
+      scroll = ScrollController();
+      addTearDown(scroll.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SelectionDragArea(
+              enabled: true,
+              onDragBegin: selection.beginRangeDrag,
+              onDragUpdate: selection.updateRangeDrag,
+              onDragEnd: selection.endRangeDrag,
+              onBoxSelectBegin: selection.beginBoxSelect,
+              onBoxSelectUpdate: selection.updateBoxSelect,
+              child: ListView.builder(
+                controller: scroll,
+                itemCount: count,
+                itemExtent: 100,
+                itemBuilder: (BuildContext _, int i) => Align(
+                  alignment: Alignment.topLeft,
+                  child: SelectionSlotTarget(
+                    slot: SelectionSlot.loose('card-$i'),
+                    child: const SizedBox(
+                      width: 200,
+                      height: 80,
+                      child: ColoredBox(color: Colors.blue),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    Set<String> cards(int first, int last) => <String>{
+      for (int i = first; i <= last; i++) 'card-$i',
+    };
+
+    Future<void> wheel(WidgetTester tester, Offset at, double dy) async {
+      await tester.sendEventToBinding(
+        PointerScrollEvent(position: at, scrollDelta: Offset(0, dy)),
+      );
+      await tester.pump();
+      await tester.pump();
+    }
+
+    testWidgets('滚轮滚动后已框住的不掉，新滚进来的被框住，滚回去退选', (WidgetTester tester) async {
+      await pumpList(tester);
+      const Offset pointer = Offset(100, 250);
+      final TestGesture gesture = await tester.startGesture(
+        const Offset(400, 110),
+        kind: PointerDeviceKind.mouse,
+      );
+      await gesture.moveTo(pointer);
+      await tester.pump();
+      expect(selection.looseKeys, cards(1, 2));
+
+      // 鼠标不动，只滚滚轮：滚过好几屏，起手那几张已被列表回收。
+      for (int i = 0; i < 6; i++) {
+        await wheel(tester, pointer, 300);
+      }
+      expect(scroll.offset, 1800);
+      expect(selection.looseKeys, cards(1, 20));
+
+      // 鼠标再动一下也不掉。
+      await gesture.moveTo(const Offset(100, 260));
+      await tester.pump();
+      expect(selection.looseKeys, cards(1, 20));
+
+      // 往回滚：框缩短，离开框的退选。
+      for (int i = 0; i < 5; i++) {
+        await wheel(tester, pointer, -300);
+      }
+      expect(selection.looseKeys, cards(1, 5));
+
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(selection.looseKeys, cards(1, 5));
+      expect(selection.isRangeDragging, isFalse);
+    });
+
+    testWidgets('滚动与鼠标移动落在同一帧里也不错位', (WidgetTester tester) async {
+      await pumpList(tester);
+      final TestGesture gesture = await tester.startGesture(
+        const Offset(400, 110),
+        kind: PointerDeviceKind.mouse,
+      );
+      await gesture.moveTo(const Offset(100, 250));
+      await tester.pump();
+      await tester.sendEventToBinding(
+        const PointerScrollEvent(
+          position: Offset(100, 250),
+          scrollDelta: Offset(0, 300),
+        ),
+      );
+      // 列表还没重排，鼠标先动了。
+      await gesture.moveTo(const Offset(100, 255));
+      expect(selection.looseKeys, cards(1, 2));
+      await tester.pump();
+      await tester.pump();
+      expect(selection.looseKeys, cards(1, 5));
+      await gesture.up();
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('框拖到底边，页面自动往下滚并接着框', (WidgetTester tester) async {
+      await pumpList(tester);
+      final TestGesture gesture = await tester.startGesture(
+        const Offset(400, 110),
+        kind: PointerDeviceKind.mouse,
+      );
+      // 已拖出列表底边：按贴着底边算。
+      await gesture.moveTo(const Offset(100, 640));
+      for (int i = 0; i < 60; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(scroll.offset, greaterThan(200));
+      expect(selection.looseKeys, containsAll(cards(1, 7)));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      final double stopped = scroll.offset;
+      await tester.pump(const Duration(seconds: 1));
+      expect(scroll.offset, stopped, reason: '松手后不再滚');
+    });
+
+    testWidgets('长按扫选拖到底边自动滚动，区间接到指针下的卡', (WidgetTester tester) async {
+      await pumpList(tester);
+      final TestGesture gesture = await tester.startGesture(
+        const Offset(100, 140),
+      );
+      await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+      expect(selection.looseKeys, cards(1, 1));
+      await gesture.moveTo(const Offset(100, 590));
+      for (int i = 0; i < 60; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(scroll.offset, greaterThan(200));
+      expect(selection.looseKeys, containsAll(cards(1, 7)));
+      await gesture.up();
+      await tester.pumpAndSettle();
+    });
+  });
+
   group('修饰键判定', () {
     testWidgets('按住 Shift 时点击 = 区间扩选，否则普通切换', (WidgetTester tester) async {
       expect(selectionTapKind(), SelectionTapKind.toggle);
