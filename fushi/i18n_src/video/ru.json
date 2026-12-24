@@ -813,6 +813,8 @@
   "video_setting_double_tap_subtitle": "Субтитры",
   "video_setting_double_tap_toggles_playback": "Двойное касание видео — воспроизведение/пауза",
   "video_setting_double_tap_toggles_playback_hint": "На сенсорных экранах двойное касание середины видео (или любого места, если перемотка двойным касанием выключена) переключает воспроизведение",
+  "video_setting_double_tap_zone": "Double-tap zone width",
+  "video_setting_double_tap_zone_hint": "How much of the picture each side takes; double-tap the middle to play or pause",
   "video_setting_drag_seek_sensitivity": "Чувствительность перемотки жестом",
   "video_setting_drag_seek_sensitivity_high": "Высокая",
   "video_setting_drag_seek_sensitivity_hint": "Длительность перемотки при полном свайпе по экрану: Низкая — около 45 с, Средняя — около 90 с, Высокая — около 180 с. Не зависит от длительности видео. Только для сенсорного управления; мышь и клавиатура не затрагиваются.",

@@ -813,6 +813,8 @@
   "video_setting_double_tap_subtitle": "Sous-titre",
   "video_setting_double_tap_toggles_playback": "Double toucher la vidéo pour lecture/pause",
   "video_setting_double_tap_toggles_playback_hint": "Sur écran tactile, un double toucher au centre de la vidéo (ou n'importe où si l'avance par double toucher est désactivée) bascule la lecture",
+  "video_setting_double_tap_zone": "Double-tap zone width",
+  "video_setting_double_tap_zone_hint": "How much of the picture each side takes; double-tap the middle to play or pause",
   "video_setting_drag_seek_sensitivity": "Sensibilité du glisser pour avancer",
   "video_setting_drag_seek_sensitivity_high": "Haut",
   "video_setting_drag_seek_sensitivity_hint": "Jusqu'où un glissement pleine largeur avance sur un écran tactile : Bas environ 45s, Moyen environ 90s, Haut environ 180s. Indépendant de la durée totale de la vidéo. Glissement tactile uniquement ; la recherche à la souris et au clavier n'est pas affectée.",

@@ -813,6 +813,8 @@
   "video_setting_double_tap_subtitle": "Legenda",
   "video_setting_double_tap_toggles_playback": "Toque duplo no vídeo para reproduzir/pausar",
   "video_setting_double_tap_toggles_playback_hint": "Em telas sensíveis ao toque, tocar duas vezes no meio do vídeo (ou em qualquer lugar quando a busca por toque duplo estiver desligada) alterna a reprodução",
+  "video_setting_double_tap_zone": "Double-tap zone width",
+  "video_setting_double_tap_zone_hint": "How much of the picture each side takes; double-tap the middle to play or pause",
   "video_setting_drag_seek_sensitivity": "Sensibilidade do arrastar para buscar",
   "video_setting_drag_seek_sensitivity_high": "Alto",
   "video_setting_drag_seek_sensitivity_hint": "Quanto um arraste de tela inteira busca em tela de toque: Baixo ~45s, Médio ~90s, Alto ~180s. Independente da duração total do vídeo. Apenas arraste por toque; busca com mouse e teclado não é afetada.",

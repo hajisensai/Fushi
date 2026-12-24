@@ -813,6 +813,8 @@
   "video_setting_double_tap_subtitle": "Subtitle",
   "video_setting_double_tap_toggles_playback": "Double-tap video to play/pause",
   "video_setting_double_tap_toggles_playback_hint": "On touch screens, double-tapping the middle of the video (or anywhere when double-tap seek is off) toggles playback",
+  "video_setting_double_tap_zone": "Double-tap zone width",
+  "video_setting_double_tap_zone_hint": "How much of the picture each side takes; double-tap the middle to play or pause",
   "video_setting_drag_seek_sensitivity": "Drag-to-seek sensitivity",
   "video_setting_drag_seek_sensitivity_high": "High",
   "video_setting_drag_seek_sensitivity_hint": "How much time a full-width swipe covers: Low about 45s, Medium about 90s, High about 180s.",

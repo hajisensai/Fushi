@@ -813,6 +813,8 @@
   "video_setting_double_tap_subtitle": "Phụ đề",
   "video_setting_double_tap_toggles_playback": "Chạm hai lần vào video để phát/tạm dừng",
   "video_setting_double_tap_toggles_playback_hint": "Trên màn hình cảm ứng, chạm hai lần vào giữa video (hoặc bất kỳ đâu khi tắt tua bằng chạm hai lần) sẽ bật/tắt phát",
+  "video_setting_double_tap_zone": "Double-tap zone width",
+  "video_setting_double_tap_zone_hint": "How much of the picture each side takes; double-tap the middle to play or pause",
   "video_setting_drag_seek_sensitivity": "Độ nhạy kéo để tua",
   "video_setting_drag_seek_sensitivity_high": "Cao",
   "video_setting_drag_seek_sensitivity_hint": "Khoảng tua khi vuốt toàn chiều rộng trên màn hình cảm ứng: Thấp khoảng 45 giây, Trung bình khoảng 90 giây, Cao khoảng 180 giây. Không phụ thuộc vào tổng thời lượng video. Chỉ áp dụng kéo cảm ứng; chuột và bàn phím không bị ảnh hưởng.",

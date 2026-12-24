@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:fushi/src/controls/control_layout_cli.dart';
 import 'package:fushi/src/media/video/video_asbplayer_config.dart';
 import 'package:fushi/src/media/video/video_danmaku_model.dart';
+import 'package:fushi/src/media/video/video_double_tap_zone.dart';
 import 'package:fushi/src/media/video/video_horizontal_seek_gesture.dart';
 import 'package:fushi/src/media/video/video_immersive_mode.dart';
 import 'package:fushi/src/media/video/video_playlist_order.dart';
@@ -548,6 +549,32 @@ SettingsDestination buildVideoDestination() {
             },
             defaultValue: VideoAsbplayerConfig.defaults.doubleTapSeekSeconds,
           ),
+          // 双击快进区宽度（拍板 3g6YdW5W91-rest）。双击快进关着时没有分区，置灰；
+          // 播放页里改时画面上把左右两块闪一下（[VideoDoubleTapZoneFlash]）。
+          SettingsSegmentedItem<int>(
+            id: 'video.playback.double_tap_zone',
+            title: t.video_setting_double_tap_zone,
+            subtitle: t.video_setting_double_tap_zone_hint,
+            icon: FushiIcons.touch,
+            video: VideoPlacement(group: VideoGroup.playback, order: 91),
+            enabled: (SettingsContext settingsContext) =>
+                currentVideoAsbConfig(settingsContext).doubleTapSeekSeconds !=
+                0,
+            options: <SettingsSegmentOption<int>>[
+              for (final int percent in kVideoDoubleTapZonePercents)
+                SettingsSegmentOption<int>(value: percent, label: '$percent%'),
+            ],
+            selected: (SettingsContext settingsContext) =>
+                currentVideoAsbConfig(settingsContext).doubleTapZonePercent,
+            onChanged: (SettingsContext settingsContext, int value) async {
+              await commitVideoAsbConfig(
+                settingsContext,
+                (VideoAsbplayerConfig c) =>
+                    c.copyWith(doubleTapZonePercent: value),
+              );
+            },
+            defaultValue: VideoAsbplayerConfig.defaults.doubleTapZonePercent,
+          ),
           // 鼠标单击画面是否切换播放/暂停（默认开 = 旧行为），对应桌面控制条主题的
           // `playAndPauseOnTap`。关掉后单击只唤醒/收起控制条；空格键、控制条按钮、
           // 右键菜单的播放/暂停是独立入口，不受影响。
@@ -579,7 +606,7 @@ SettingsDestination buildVideoDestination() {
             title: t.video_setting_double_tap_toggles_playback,
             subtitle: t.video_setting_double_tap_toggles_playback_hint,
             icon: FushiIcons.touch,
-            video: VideoPlacement(group: VideoGroup.playback, order: 91),
+            video: VideoPlacement(group: VideoGroup.playback, order: 92),
             value: (SettingsContext settingsContext) =>
                 currentVideoAsbConfig(settingsContext).doubleTapTogglesPlayback,
             onChanged: (SettingsContext settingsContext, bool value) async {
@@ -599,7 +626,7 @@ SettingsDestination buildVideoDestination() {
             title: t.video_setting_subtitle_lookup_trigger,
             subtitle: t.video_setting_subtitle_lookup_trigger_hint,
             icon: FushiIcons.touch,
-            video: VideoPlacement(group: VideoGroup.playback, order: 92),
+            video: VideoPlacement(group: VideoGroup.playback, order: 93),
             options: <SettingsSegmentOption<VideoSubtitleLookupTrigger>>[
               SettingsSegmentOption<VideoSubtitleLookupTrigger>(
                 value: VideoSubtitleLookupTrigger.tap,

@@ -813,6 +813,8 @@
   "video_setting_double_tap_subtitle": "Ondertitel",
   "video_setting_double_tap_toggles_playback": "Dubbeltik op video om af te spelen/pauzeren",
   "video_setting_double_tap_toggles_playback_hint": "Op aanraakschermen schakelt dubbeltikken in het midden van de video (of overal als dubbeltik-zoeken uit staat) het afspelen om",
+  "video_setting_double_tap_zone": "Double-tap zone width",
+  "video_setting_double_tap_zone_hint": "How much of the picture each side takes; double-tap the middle to play or pause",
   "video_setting_drag_seek_sensitivity": "Sleep-naar-zoek gevoeligheid",
   "video_setting_drag_seek_sensitivity_high": "Hoog",
   "video_setting_drag_seek_sensitivity_hint": "Hoe ver één volledige veeg zoekt op een touchscreen: Laag ca. 45s, Gemiddeld ca. 90s, Hoog ca. 180s. Onafhankelijk van de totale videolengte. Alleen touchsleep; muis- en toetsenbordzoeken worden niet beïnvloed.",

@@ -630,6 +630,15 @@ extension _VideoLayout on _VideoFushiPageState {
                             events: _doubleTapRipple,
                           ),
                         ),
+                        // 改「双击区域宽度」时把左右两块闪一下。
+                        Positioned.fill(
+                          child: VideoDoubleTapZoneFlash(
+                            percent: _asbConfig.doubleTapZonePercent,
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.primary.withValues(alpha: 0.32),
+                          ),
+                        ),
                         // mini 档自绘 chrome：顶部拖动带 + 退出钮、居中大三键。
                         // 非 mini 档两者都返回 SizedBox.shrink()，零开销。
                         _buildMiniWindowTopChrome(),

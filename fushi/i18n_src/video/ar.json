@@ -813,6 +813,8 @@
   "video_setting_double_tap_subtitle": "الترجمة",
   "video_setting_double_tap_toggles_playback": "النقر المزدوج على الفيديو للتشغيل/الإيقاف المؤقت",
   "video_setting_double_tap_toggles_playback_hint": "على الشاشات اللمسية، يؤدي النقر المزدوج في منتصف الفيديو (أو في أي مكان عند إيقاف التقديم بالنقر المزدوج) إلى تبديل التشغيل",
+  "video_setting_double_tap_zone": "Double-tap zone width",
+  "video_setting_double_tap_zone_hint": "How much of the picture each side takes; double-tap the middle to play or pause",
   "video_setting_drag_seek_sensitivity": "حساسية السحب للتقديم",
   "video_setting_drag_seek_sensitivity_high": "عالية",
   "video_setting_drag_seek_sensitivity_hint": "المدة التي يقفزها سحب بعرض الشاشة الكامل على شاشة اللمس: منخفضة حوالي 45 ثانية، متوسطة حوالي 90 ثانية، عالية حوالي 180 ثانية. مستقل عن طول الفيديو. للسحب باللمس فقط؛ لا يتأثر التنقل بالفأرة ولوحة المفاتيح.",

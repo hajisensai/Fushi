@@ -813,6 +813,8 @@
   "video_setting_double_tap_subtitle": "자막",
   "video_setting_double_tap_toggles_playback": "비디오를 두 번 탭하여 재생/일시정지",
   "video_setting_double_tap_toggles_playback_hint": "터치 화면에서 비디오 가운데(두 번 탭 탐색이 꺼져 있으면 아무 곳이나)를 두 번 탭하면 재생이 전환됩니다",
+  "video_setting_double_tap_zone": "Double-tap zone width",
+  "video_setting_double_tap_zone_hint": "How much of the picture each side takes; double-tap the middle to play or pause",
   "video_setting_drag_seek_sensitivity": "드래그 탐색 감도",
   "video_setting_drag_seek_sensitivity_high": "높음",
   "video_setting_drag_seek_sensitivity_hint": "터치 화면에서 전체 너비 스와이프 시 탐색 범위: 낮음 약 45초, 보통 약 90초, 높음 약 180초. 동영상 전체 길이와 무관합니다. 터치 드래그만 해당; 마우스 및 키보드 탐색에는 영향 없음.",

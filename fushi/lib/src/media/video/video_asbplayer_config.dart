@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:fushi/src/media/video/subtitle_touch_lookup.dart';
+import 'package:fushi/src/media/video/video_double_tap_zone.dart';
 import 'package:fushi/src/media/video/video_horizontal_seek_gesture.dart';
 
 class VideoAsbplayerConfig {
@@ -17,6 +18,8 @@ class VideoAsbplayerConfig {
     required this.volumeSwipeGesture,
     required this.holdSeekForwardSpeed,
     required this.subtitleLookupTrigger,
+    this.doubleTapZonePercent = kVideoDoubleTapZoneDefaultPercent,
+    this.subtitleBrowserSwipeGesture = true,
   });
 
   /// 双击「字幕跳句」哨兵值（TODO-173/BUG-231）：[doubleTapSeekSeconds] 取此值时，
@@ -132,6 +135,15 @@ class VideoAsbplayerConfig {
   /// 本字段。手势归属见 [SubtitleTouchLookup]。
   final VideoSubtitleLookupTrigger subtitleLookupTrigger;
 
+  /// 双击快退 / 快进区每侧占画面宽度的百分比，取值见 [kVideoDoubleTapZonePercents]
+  /// （拍板 3g6YdW5W91-rest，默认 33 = 原来写死的三等分）。[doubleTapSeekSeconds] 为 0
+  /// （双击快进关着）时没有分区，本字段不生效。竖滑调亮度 / 音量的分区不跟它变。
+  final int doubleTapZonePercent;
+
+  /// 移动端在画面中间三分之一上滑打开全屏字幕浏览器（拍板 3g6YdW5W91-rest 的手势 4-a）。
+  /// 默认 true；关掉后竖滑亮度 / 音量恢复左右各占一半。
+  final bool subtitleBrowserSwipeGesture;
+
   VideoAsbplayerConfig copyWith({
     num? seekSeconds,
     num? longSeekSeconds,
@@ -145,6 +157,8 @@ class VideoAsbplayerConfig {
     bool? volumeSwipeGesture,
     bool? holdSeekForwardSpeed,
     VideoSubtitleLookupTrigger? subtitleLookupTrigger,
+    int? doubleTapZonePercent,
+    bool? subtitleBrowserSwipeGesture,
   }) {
     return VideoAsbplayerConfig(
       seekSeconds: seekSeconds ?? this.seekSeconds,
@@ -162,6 +176,9 @@ class VideoAsbplayerConfig {
       holdSeekForwardSpeed: holdSeekForwardSpeed ?? this.holdSeekForwardSpeed,
       subtitleLookupTrigger:
           subtitleLookupTrigger ?? this.subtitleLookupTrigger,
+      doubleTapZonePercent: doubleTapZonePercent ?? this.doubleTapZonePercent,
+      subtitleBrowserSwipeGesture:
+          subtitleBrowserSwipeGesture ?? this.subtitleBrowserSwipeGesture,
     );
   }
 
@@ -178,6 +195,8 @@ class VideoAsbplayerConfig {
     'volumeSwipeGesture': volumeSwipeGesture,
     'holdSeekForwardSpeed': holdSeekForwardSpeed,
     'subtitleLookupTrigger': subtitleLookupTrigger.name,
+    'doubleTapZonePercent': doubleTapZonePercent,
+    'subtitleBrowserSwipeGesture': subtitleBrowserSwipeGesture,
   };
 
   static String encode(VideoAsbplayerConfig config) =>
@@ -234,6 +253,17 @@ class VideoAsbplayerConfig {
         subtitleLookupTrigger: VideoSubtitleLookupTrigger.fromName(
           raw['subtitleLookupTrigger'],
         ),
+        // 旧档没有本键 / 不在档位表里 → 33%，既有三等分原样保留。
+        doubleTapZonePercent: switch (raw['doubleTapZonePercent']) {
+          final int value when kVideoDoubleTapZonePercents.contains(value) =>
+            value,
+          _ => defaults.doubleTapZonePercent,
+        },
+        subtitleBrowserSwipeGesture:
+            switch (raw['subtitleBrowserSwipeGesture']) {
+              final bool value => value,
+              _ => defaults.subtitleBrowserSwipeGesture,
+            },
       );
     } catch (_) {
       return defaults;

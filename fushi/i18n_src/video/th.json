@@ -813,6 +813,8 @@
   "video_setting_double_tap_subtitle": "คำบรรยาย",
   "video_setting_double_tap_toggles_playback": "แตะวิดีโอสองครั้งเพื่อเล่น/หยุด",
   "video_setting_double_tap_toggles_playback_hint": "บนหน้าจอสัมผัส การแตะสองครั้งที่กลางวิดีโอ (หรือที่ใดก็ได้เมื่อปิดการแตะสองครั้งเพื่อกรอ) จะสลับการเล่น",
+  "video_setting_double_tap_zone": "Double-tap zone width",
+  "video_setting_double_tap_zone_hint": "How much of the picture each side takes; double-tap the middle to play or pause",
   "video_setting_drag_seek_sensitivity": "ความไวการลากเพื่อเลื่อน",
   "video_setting_drag_seek_sensitivity_high": "สูง",
   "video_setting_drag_seek_sensitivity_hint": "ระยะที่การปัดเต็มจอเลื่อนบนหน้าจอสัมผัส: ต่ำ ประมาณ 45 วินาที กลาง ประมาณ 90 วินาที สูง ประมาณ 180 วินาที ไม่ขึ้นกับความยาวรวมของวิดีโอ สำหรับการลากบนหน้าจอสัมผัสเท่านั้น เมาส์และคีย์บอร์ดไม่ได้รับผลกระทบ",

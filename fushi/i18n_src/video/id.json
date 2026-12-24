@@ -813,6 +813,8 @@
   "video_setting_double_tap_subtitle": "Subtitel",
   "video_setting_double_tap_toggles_playback": "Ketuk dua kali video untuk putar/jeda",
   "video_setting_double_tap_toggles_playback_hint": "Di layar sentuh, mengetuk dua kali bagian tengah video (atau di mana saja saat lompat dengan ketuk dua kali nonaktif) mengalihkan pemutaran",
+  "video_setting_double_tap_zone": "Double-tap zone width",
+  "video_setting_double_tap_zone_hint": "How much of the picture each side takes; double-tap the middle to play or pause",
   "video_setting_drag_seek_sensitivity": "Sensitivitas geser untuk seek",
   "video_setting_drag_seek_sensitivity_high": "Tinggi",
   "video_setting_drag_seek_sensitivity_hint": "Seberapa jauh satu gesekan layar penuh mencari di layar sentuh: Rendah sekitar 45 detik, Sedang sekitar 90 detik, Tinggi sekitar 180 detik. Tidak tergantung pada durasi total video. Hanya geser sentuh; pencarian dengan mouse dan keyboard tidak terpengaruh.",

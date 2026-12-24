@@ -813,6 +813,8 @@
   "video_setting_double_tap_subtitle": "Sottotitolo",
   "video_setting_double_tap_toggles_playback": "Doppio tocco sul video per riproduci/pausa",
   "video_setting_double_tap_toggles_playback_hint": "Sui touchscreen, un doppio tocco al centro del video (o ovunque se la ricerca con doppio tocco è disattivata) avvia o mette in pausa la riproduzione",
+  "video_setting_double_tap_zone": "Double-tap zone width",
+  "video_setting_double_tap_zone_hint": "How much of the picture each side takes; double-tap the middle to play or pause",
   "video_setting_drag_seek_sensitivity": "Sensibilità ricerca a trascinamento",
   "video_setting_drag_seek_sensitivity_high": "Alta",
   "video_setting_drag_seek_sensitivity_hint": "Quanto avanza uno scorrimento a tutto schermo su un touch screen: Bassa circa 45s, Media circa 90s, Alta circa 180s. Indipendente dalla durata totale del video. Solo trascinamento touch; mouse e tastiera non sono influenzati.",

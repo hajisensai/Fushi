@@ -813,6 +813,8 @@
   "video_setting_double_tap_subtitle": "Untertitel",
   "video_setting_double_tap_toggles_playback": "Doppeltippen aufs Video für Wiedergabe/Pause",
   "video_setting_double_tap_toggles_playback_hint": "Auf Touchscreens schaltet Doppeltippen in die Videomitte (oder überall, wenn Doppeltipp-Spulen aus ist) die Wiedergabe um",
+  "video_setting_double_tap_zone": "Double-tap zone width",
+  "video_setting_double_tap_zone_hint": "How much of the picture each side takes; double-tap the middle to play or pause",
   "video_setting_drag_seek_sensitivity": "Wischempfindlichkeit beim Spulen",
   "video_setting_drag_seek_sensitivity_high": "Hoch",
   "video_setting_drag_seek_sensitivity_hint": "Wie weit ein vollständiger Wisch auf dem Touchscreen spult: Niedrig ca. 45s, Mittel ca. 90s, Hoch ca. 180s. Unabhängig von der Gesamtlänge des Videos. Nur Touch-Wischen; Maus- und Tastatursteuerung sind nicht betroffen.",

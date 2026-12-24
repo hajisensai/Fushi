@@ -813,6 +813,8 @@
   "video_setting_double_tap_subtitle": "Altyazı",
   "video_setting_double_tap_toggles_playback": "Oynatmak/duraklatmak için videoya çift dokun",
   "video_setting_double_tap_toggles_playback_hint": "Dokunmatik ekranlarda videonun ortasına (veya çift dokunarak sarma kapalıyken herhangi bir yere) çift dokunmak oynatmayı açıp kapatır",
+  "video_setting_double_tap_zone": "Double-tap zone width",
+  "video_setting_double_tap_zone_hint": "How much of the picture each side takes; double-tap the middle to play or pause",
   "video_setting_drag_seek_sensitivity": "Sürükleyerek ileri sarma hassasiyeti",
   "video_setting_drag_seek_sensitivity_high": "Yüksek",
   "video_setting_drag_seek_sensitivity_hint": "Dokunmatik ekranda tam genişlikli bir kaydırmanın ne kadar ileri sardığı: Düşük yaklaşık 45 sn, Orta yaklaşık 90 sn, Yüksek yaklaşık 180 sn. Videonun toplam süresinden bağımsızdır. Yalnızca dokunmatik sürükleme; fare ve klavye ile ileri sarma etkilenmez.",

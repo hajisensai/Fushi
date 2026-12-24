@@ -242,20 +242,21 @@ void main() {
         isTrue,
         reason: '配置 0=关时必须早返回 false（交回平台分流，不分区）',
       );
-      // 用本地坐标拿 dx + 宽度做三等分（globalToLocal）。
+      // 用本地坐标拿 dx + 宽度分区（globalToLocal）。
       expect(
         body.contains('globalToLocal(globalPosition).dx'),
         isTrue,
         reason: '必须用 globalToLocal 把双击点换本地 dx',
       );
       expect(
-        body.contains('width / 3') && body.contains('width * 2 / 3'),
+        body.contains('resolveVideoDoubleTapZone(') &&
+            body.contains('percent: _asbConfig.doubleTapZonePercent'),
         isTrue,
-        reason: '必须按可视区宽度三等分（左/中/右）',
+        reason: '分区必须走纯函数 resolveVideoDoubleTapZone 并读用户选的宽度',
       );
       // 中带落空 → 交回平台分流。
       expect(
-        body.contains('if (!left && !right) return false;'),
+        body.contains('if (zone == VideoDoubleTapZone.center) return false;'),
         isTrue,
         reason: '中带（既非左也非右）必须返回 false 交回平台分流',
       );

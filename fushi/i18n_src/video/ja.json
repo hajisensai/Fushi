@@ -813,6 +813,8 @@
   "video_setting_double_tap_subtitle": "字幕",
   "video_setting_double_tap_toggles_playback": "ダブルタップで再生/一時停止",
   "video_setting_double_tap_toggles_playback_hint": "タッチ画面で動画の中央をダブルタップ（ダブルタップでのシークがオフのときはどこでも）すると再生/一時停止を切り替えます",
+  "video_setting_double_tap_zone": "Double-tap zone width",
+  "video_setting_double_tap_zone_hint": "How much of the picture each side takes; double-tap the middle to play or pause",
   "video_setting_drag_seek_sensitivity": "ドラッグシーク感度",
   "video_setting_drag_seek_sensitivity_high": "高",
   "video_setting_drag_seek_sensitivity_hint": "タッチスクリーンで画面幅いっぱいをスワイプした時のシーク量: 低 約45秒、中 約90秒、高 約180秒。動画の全体の長さには依存しません。タッチドラッグのみ対象で、マウスとキーボードのシークには影響しません。",

@@ -813,6 +813,8 @@
   "video_setting_double_tap_subtitle": "字幕",
   "video_setting_double_tap_toggles_playback": "雙擊畫面播放/暫停",
   "video_setting_double_tap_toggles_playback_hint": "觸控螢幕雙擊畫面中間（或關閉雙擊快退快進時的任意位置）切換播放/暫停",
+  "video_setting_double_tap_zone": "双击区域宽度",
+  "video_setting_double_tap_zone_hint": "左右每侧占画面的比例，中间双击是播放/暂停",
   "video_setting_drag_seek_sensitivity": "拖動調進度靈敏度",
   "video_setting_drag_seek_sensitivity_high": "高",
   "video_setting_drag_seek_sensitivity_hint": "觸屏橫向滑動調進度時，劃過整屏寬度對應的時長：低約 45 秒、中約 90 秒、高約 180 秒。與影片總長無關。只影響觸屏拖動，滑鼠和鍵盤調進度不受影響。",

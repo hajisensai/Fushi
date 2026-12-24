@@ -813,6 +813,8 @@
   "video_setting_double_tap_subtitle": "Subtítulo",
   "video_setting_double_tap_toggles_playback": "Doble toque en el vídeo para reproducir/pausar",
   "video_setting_double_tap_toggles_playback_hint": "En pantallas táctiles, el doble toque en el centro del vídeo (o en cualquier parte si el salto con doble toque está desactivado) alterna la reproducción",
+  "video_setting_double_tap_zone": "Double-tap zone width",
+  "video_setting_double_tap_zone_hint": "How much of the picture each side takes; double-tap the middle to play or pause",
   "video_setting_drag_seek_sensitivity": "Sensibilidad de arrastre para buscar",
   "video_setting_drag_seek_sensitivity_high": "Alta",
   "video_setting_drag_seek_sensitivity_hint": "Cuánto busca un deslizamiento completo del ancho de pantalla en pantalla táctil: Baja unos 45s, Media unos 90s, Alta unos 180s. Independiente de la duración total del vídeo. Solo arrastre táctil; la búsqueda con ratón y teclado no se afecta.",

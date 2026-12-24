@@ -394,6 +394,7 @@ import 'package:fushi/src/media/video/video_resource_check.dart';
 import 'package:fushi/src/media/video/video_long_press_speed_badge.dart';
 import 'package:fushi/src/media/video/video_long_press_session_detector.dart';
 import 'package:fushi/src/media/video/video_double_tap_center_action.dart';
+import 'package:fushi/src/media/video/video_double_tap_zone.dart';
 import 'package:fushi/src/media/video/video_horizontal_seek_gesture.dart';
 import 'package:fushi/src/media/video/video_seek_indicator_label.dart';
 import 'package:fushi_engine/media/video/series_playback_prefs.dart';
@@ -15226,7 +15227,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       return;
     }
     // TODO-173/BUG-231: 双击左/右区先尝试快进/快退（或跳上/下一句）。落在左 / 右
-    // 区（且双击行为已开启）则在此早返回。未锁定或 full 模式下，中带（中间 1/3）
+    // 区（且双击行为已开启）则在此早返回。未锁定或 full 模式下，中带
     // 落空继续走下方平台分流，保留 BUG-221 的双击暂停（移动）/ 全屏（桌面）。
     final bool doubleTapHandled = _handleDoubleTapSeek(
       controlsContext,
@@ -15314,12 +15315,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   }
 
   /// 双击左 / 右区快退 / 快进（TODO-173/BUG-231）。返回 true=已处理（左 / 右区），
-  /// 调用方应早返回、不再走平台默认的暂停 / 全屏；false=落在中带（中间 1/3）或功能
+  /// 调用方应早返回、不再走平台默认的暂停 / 全屏；false=落在中带或功能
   /// 关闭，调用方继续走 BUG-221 的暂停 / 全屏分流。
   ///
   /// 用 [_videoControlsContext] 的 [RenderBox] 把双击点 [globalPosition] 换成本地坐标
   /// 拿 dx 与可视区宽度（`globalToLocal`），按
-  /// 三等分判定：左 1/3 → 后退、右 1/3 → 前进、中间 1/3 → 中带（保留暂停 / 全屏）。
+  /// 每侧宽度（[VideoAsbplayerConfig.doubleTapZonePercent]，默认三等分）判定：左侧 →
+  /// 后退、右侧 → 前进、中间 → 中带（保留暂停 / 全屏）。
   /// [VideoAsbplayerConfig.doubleTapSeekSeconds]：0=关（整体跳过分区）、3/5/10=相对
   /// seek 该秒数、[VideoAsbplayerConfig.kDoubleTapSubtitle]=跳上 / 下一句。
   bool _handleDoubleTapSeek(
@@ -15333,10 +15335,14 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final double width = renderObject.size.width;
     if (width <= 0) return false;
     final double localDx = renderObject.globalToLocal(globalPosition).dx;
-    final bool left = localDx < width / 3;
-    final bool right = localDx > width * 2 / 3;
-    if (!left && !right) return false; // 中带：落空，交回平台分流。
-    final bool forward = right;
+    final VideoDoubleTapZone zone = resolveVideoDoubleTapZone(
+      dx: localDx,
+      width: width,
+      percent: _asbConfig.doubleTapZonePercent,
+    );
+    // 中带：落空，交回平台分流。
+    if (zone == VideoDoubleTapZone.center) return false;
+    final bool forward = zone == VideoDoubleTapZone.forward;
     // MD3 Expressive：提示改成被点那一侧的涟漪（[VideoM3eDoubleTapRipple]），
     // 取代 OSD 文字条；Apple 保持 OSD（[_VideoChromeSkin.doubleTapFeedback]）。
     void feedback(String label) => _chromeSkin.doubleTapFeedback(
