@@ -20,9 +20,9 @@ class _AttributedTestBinding extends AutomatedTestWidgetsFlutterBinding
 void main() {
   _AttributedTestBinding.ensureInitialized();
 
-  testWidgets('FushiFrameAttribution 能在非生产 binding 上记录要帧来源且静置页零空闲帧 (BUG-5583)', (
-    WidgetTester tester,
-  ) async {
+  testWidgets(
+    'FushiFrameAttribution 能在非生产 binding 上记录要帧来源且静置页零空闲帧 (BUG-5583)',
+    (WidgetTester tester) async {
     UiActivityProbe.install();
     await tester.pumpWidget(
       MaterialApp(
