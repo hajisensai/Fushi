@@ -67,7 +67,7 @@ function build(root, n) {
     window: win,
     __fushiContainer: () => container,
     // 阅读位置锚点（BUG-6410）在切片之外；真行为由 popup_reading_anchor_chrome_test 验。
-    __fushiYieldReadingAnchor: () => {},
+    __fushiBeginReadingJump: () => {},
     __fushiAnchorJumpTarget: () => {},
   };
   ctx.globalThis = ctx;
