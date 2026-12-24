@@ -57,6 +57,10 @@ void main() {
         '只量命中长度（ruby 吸附判定、手柄查词模式算选区右端）：不建弹窗、不记查词历史，'
         '没有任何呈现给用户的结果，自然也不朗读；真正呈现结果的那次查词由发起它的表面'
         '自己声明。',
+    'lib/src/pages/implementations/video_fushi/subtitle_browser.part.dart':
+        '全屏字幕浏览器的制卡卡片：拖选例句里的词时查一次，只为量出词的范围、取回制卡字段，'
+        '不弹查词窗；视频台词可能正在播，出声会盖在上面。在列表里点字查词走共用的查词浮层，'
+        '由 dictionary_page_mixin 按偏好朗读。',
     '../packages/fushi_engine/lib/sync/lookup_query.dart':
         '不是查词表面：FushiRemoteLookupService 上「只要完整结果」的简写扩展'
         '（searchDictionary → lookup），调用它的表面各自声明接不接朗读。',

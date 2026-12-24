@@ -633,9 +633,9 @@ void main() {
         p.stderr.transform(utf8.decoder).listen(heard.add);
         unawaited(p.stdout.drain<void>());
         await untilReal(at().existsSync, what: '推送没到信箱');
+        await untilReal(() => heard.isNotEmpty, what: '推送没说过在发');
         await Future<void>.delayed(const Duration(seconds: 1));
         final int before = heard.length;
-        expect(before, greaterThan(0));
         await Future<void>.delayed(const Duration(seconds: 7));
         expect(heard, hasLength(before));
         await l.end(p);

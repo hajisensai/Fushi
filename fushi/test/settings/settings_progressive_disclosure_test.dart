@@ -38,6 +38,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/pump_real_until.dart';
+import '../helpers/real_until.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/theme_fixture.dart';
 
@@ -409,7 +411,10 @@ void main() {
       expect(debounce.isVisible(c), isTrue);
       await tester.runAsync(() async {
         appModel.prefsRepo.toggleAutoSearchEnabled();
-        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await untilReal(
+          () => !appModel.prefsRepo.autoSearchEnabled,
+          what: '自动搜索没关掉',
+        );
       });
       expect(debounce.isVisible(c), isFalse);
 
@@ -535,7 +540,10 @@ void main() {
 
       await tester.runAsync(() async {
         ReaderFushiSource.instance.toggleVolumePageTurningEnabled();
-        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await untilReal(
+          () => !ReaderFushiSource.instance.volumePageTurningEnabled,
+          what: '音量键翻页没关掉',
+        );
       });
       expect(invertVol.isVisible(c), isFalse);
     });
@@ -723,24 +731,22 @@ void main() {
         expect(entry.subPagePath, isEmpty);
 
         openSettingsSearchEntry(navigator.currentState!, entry);
-        await _settle(tester);
+        await pumpRealUntil(
+          tester,
+          () =>
+              SettingsSearchReveal.pendingItemId == null &&
+              find.text(target.$3()).evaluate().isNotEmpty,
+          what: '搜索结果没展开定位到 ${target.$2}',
+          pumpStep: const Duration(milliseconds: 200),
+        );
+        await tester.pumpAndSettle();
 
+        expect(SettingsSearchReveal.pendingItemId, isNull);
         expect(find.text(target.$3()), findsOneWidget);
         expect(find.byType(SettingsRevealTarget), findsOneWidget);
-        expect(SettingsSearchReveal.pendingItemId, isNull);
       });
     }
   });
-}
-
-Future<void> _settle(WidgetTester tester) async {
-  for (int i = 0; i < 6; i++) {
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 20)),
-    );
-    await tester.pump(const Duration(milliseconds: 200));
-  }
-  await tester.pumpAndSettle();
 }
 
 Future<SettingsContext> _pumpContext(
