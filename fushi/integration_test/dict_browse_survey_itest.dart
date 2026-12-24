@@ -15,6 +15,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import 'package:window_manager/window_manager.dart';
 
 import 'helpers/focus_driver.dart';
 import 'helpers/observe_capture.dart';
@@ -361,6 +362,42 @@ JSON.stringify((function () {
               find.byKey(const ValueKey<String>('dict_browse_match_button')),
             ),
           });
+          // 切换词条时连拍正文：看有没有一闪而过的底色、替代字体。
+          final List<HeadwordGroup> groups = c.groups
+              .where((HeadwordGroup g) => g.dictionaryName == dict)
+              .toList();
+          if (groups.isNotEmpty) {
+            for (final HeadwordRow row in groups.first.rows.take(2)) {
+              final Stopwatch since = Stopwatch()..start();
+              final Future<void> opening = c.openRow(dict, row);
+              final List<int> at = <int>[];
+              for (int i = 0; i < 14; i++) {
+                await tester.pump(const Duration(milliseconds: 16));
+                if (articleView.evaluate().isEmpty) continue;
+                final DictionaryPopupWebViewState s = tester.state(
+                  articleView.first,
+                );
+                final List<int>? bytes = await s.debugCaptureWebView();
+                if (bytes == null) continue;
+                at.add(since.elapsedMilliseconds);
+                File(
+                  p.join(
+                    observeScreenshotDir().path,
+                    '$id-5-switch-${row.rank}-${i.toString().padLeft(2, '0')}.png',
+                  ),
+                ).writeAsBytesSync(bytes);
+              }
+              await opening;
+              record(id, 'switch', <String, Object?>{'key': row.key, 'at': at});
+            }
+          }
+          // 窄屏：顶部的分类与检索栏。
+          final Size original = await windowManager.getSize();
+          await windowManager.setSize(const Size(430, 900));
+          await settle(20);
+          await captureFlutterFrame(tester, '$id-6-narrow', settle: false);
+          await windowManager.setSize(original);
+          await settle(20);
           if (parts.length > 2 && parts[2] == 'keep') continue;
           await appModel.dictionaryMaintenance.deleteDictionary(added.first);
           await settle(20);
