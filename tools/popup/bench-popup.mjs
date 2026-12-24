@@ -3,8 +3,8 @@
  * 首次弹窗 JS 解析/编译耗时基准（#5574）。
  *
  * 对比：
- *   1. 单文件拼装产物（`fushi/assets/popup/popup.js`，一次 `vm.Script` 编译）
- *   2. 多文件按序加载（逐模块 `vm.Script` 编译）
+ *   1. 单文件拼装产物（`fushi/assets/popup/popup.js`，一次 `vm.compileFunction` 编译）
+ *   2. 多文件按序加载（逐模块 `vm.compileFunction` 编译）
  *
  * 用法：
  *   node tools/popup/bench-popup.mjs [iterations=30]
@@ -38,13 +38,17 @@ function measureCompile(fn) {
   return { mean, p50, p90 };
 }
 
+let compiledCount = 0;
+
 const single = measureCompile((i) => {
-  new vm.Script(bundleSource, { filename: `popup.bundle.${i}.js` });
+  const fn = vm.compileFunction(bundleSource, [], { filename: `popup.bundle.${i}.js` });
+  if (typeof fn === 'function') compiledCount += 1;
 });
 
 const multi = measureCompile((i) => {
   for (const mod of moduleSources) {
-    new vm.Script(mod.source, { filename: `${mod.name}.${i}.js` });
+    const fn = vm.compileFunction(mod.source, [], { filename: `${mod.name}.${i}.js` });
+    if (typeof fn === 'function') compiledCount += 1;
   }
 });
 
@@ -52,4 +56,4 @@ const fmt = (n) => `${n.toFixed(2)}ms`;
 console.log(`Popup JS V8 compile benchmark (iterations=${iterations}, modules=${moduleSources.length}, total=${Buffer.byteLength(bundleSource, 'utf8')} bytes):`);
 console.log(`  assembled single-file : p50=${fmt(single.p50)} p90=${fmt(single.p90)} mean=${fmt(single.mean)}`);
 console.log(`  multi-file sequential : p50=${fmt(multi.p50)} p90=${fmt(multi.p90)} mean=${fmt(multi.mean)}`);
-console.log(`  delta (single - multi): p50=${fmt(single.p50 - multi.p50)} mean=${fmt(single.mean - multi.mean)}`);
+console.log(`  delta (single - multi): p50=${fmt(single.p50 - multi.p50)} mean=${fmt(single.mean - multi.mean)} (compiled=${compiledCount})`);
