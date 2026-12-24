@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/models/app_model.dart';
 
+import '../../helpers/source_guard.dart';
 import '../../helpers/test_platform_services.dart';
 
 /// BUG-2646：安卓的目录选择器（`ACTION_OPEN_DOCUMENT_TREE`）必须带起点。
@@ -83,10 +84,12 @@ void main() {
     expect(matches, isNotEmpty, reason: 'MainActivity 仍应有目录选择入口');
     for (final RegExpMatch m in matches) {
       final String variable = m.group(1)!;
-      final int launch = src.indexOf('startActivityForResult($variable', m.end);
-      expect(launch, isNonNegative, reason: '$variable 必须被启动');
+      final String beforeLaunch = src
+          .substring(m.end)
+          .split('startActivityForResult($variable')
+          .first;
       expect(
-        src.substring(m.end, launch),
+        beforeLaunch,
         contains('applyTreeInitialLocation($variable,'),
         reason: '$variable 启动前必须设起点，裸 intent 在部分 ROM 停在空的「最近」',
       );
@@ -100,9 +103,10 @@ void main() {
 
   test('applyTreeInitialLocation always sets EXTRA_INITIAL_URI', () {
     final String src = File(mainActivityPath).readAsStringSync();
-    final int start = src.indexOf('private void applyTreeInitialLocation(');
-    expect(start, isNonNegative);
-    final String body = src.substring(start, src.indexOf('\n    }\n', start));
+    final String body = methodBody(
+      src,
+      'private void applyTreeInitialLocation(',
+    );
     expect(body, contains('DocumentsContract.EXTRA_INITIAL_URI'));
     expect(body, contains('"com.android.externalstorage.documents"'));
     // 算不出共享存储 docId 时必须退回内部存储根，而不是跳过设置。
@@ -120,9 +124,7 @@ void main() {
     final String src = File(
       'lib/src/pages/implementations/download_location_section.dart',
     ).readAsStringSync();
-    final int start = src.indexOf('Future<void> _change(');
-    expect(start, isNonNegative);
-    final String body = src.substring(start, src.indexOf('\n  }\n', start));
+    final String body = methodBody(src, 'Future<void> _change(');
     expect(body, contains('pickRealDirectoryPath('));
     expect(body, contains('initialDirectory:'));
   });

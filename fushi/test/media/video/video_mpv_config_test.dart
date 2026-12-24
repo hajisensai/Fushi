@@ -5,6 +5,8 @@ import 'package:fushi/src/media/video/video_mpv_config.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_source.dart'
     show BlurayEdlSegment, buildBlurayEdlUri;
 
+import '../../helpers/source_guard.dart';
+
 void main() {
   group('parseMpvConf', () {
     test('parses key=value, ignores comments/blank', () {
@@ -167,12 +169,7 @@ keep-open=yes
           final String src = File(
             'lib/src/media/video/video_player_controller.dart',
           ).readAsStringSync();
-          String body(String signature) {
-            final int start = src.indexOf(signature);
-            expect(start, isNonNegative, reason: signature);
-            final int end = src.indexOf('\n  }\n', start);
-            return src.substring(start, end);
-          }
+          String body(String signature) => methodBody(src, signature);
 
           expect(
             body('Future<void> setSpeed(double rate)'),
@@ -778,22 +775,19 @@ keep-open=yes
       final String src = File(
         'lib/src/media/video/video_player_controller.dart',
       ).readAsStringSync();
-      final int select = src.indexOf(
+      final String selectBody = methodBody(
+        src,
         // BUG-3276 起签名多了命名参数 timingInput，只锚方法名。
         'Future<bool> selectEmbeddedGraphicTrack(',
-      );
-      final String selectBody = src.substring(
-        select,
-        src.indexOf('\n  }\n', select),
       );
       expect(
         selectBody.contains('buildGraphicSubtitleSeekPrerollProperties('),
         isTrue,
       );
-      final int off = src.indexOf(
+      final String offBody = methodBody(
+        src,
         'Future<void> selectSubtitleTrack(SubtitleTrack track)',
       );
-      final String offBody = src.substring(off, src.indexOf('\n  }\n', off));
       expect(
         offBody.contains('buildDefaultSubtitleSeekPrerollProperties()'),
         isTrue,

@@ -334,9 +334,9 @@ void main() {
       final String source = File(
         'lib/src/settings/master_detail_settings_sheet.dart',
       ).readAsStringSync();
-      final String headerSource = source.substring(
-        source.indexOf('class FushiSettingsSubPageHeader'),
-        source.indexOf('class FushiMasterDetailSettingsSheet'),
+      final String headerSource = balancedBlockFrom(
+        source,
+        anchorIndex(source, 'class FushiSettingsSubPageHeader'),
       );
 
       expect(headerSource, contains('Theme.of(context).textTheme.titleMedium'));
@@ -583,12 +583,10 @@ void main() {
     final String source = File(
       'lib/src/media/audiobook/reader_quick_settings_sheet.dart',
     ).readAsStringSync();
-    final int tocIndex = source.indexOf('class _InBookTocRow');
-    expect(tocIndex, isNonNegative, reason: 'Missing _InBookTocRow class');
-    final int nextClassIndex = source.indexOf('class ', tocIndex + 1);
-    final String tocSource = nextClassIndex >= 0
-        ? source.substring(tocIndex, nextClassIndex)
-        : source.substring(tocIndex);
+    final String tocSource = balancedBlockFrom(
+      source,
+      anchorIndex(source, 'class _InBookTocRow'),
+    );
 
     // 2026-10 导航重做：TOC 行委托给 ReaderTocRow（reader_navigation_widgets.dart）
     // 渲染章节名，行数上限是它的 titleMaxLines 常量。
@@ -706,12 +704,23 @@ String _withoutSharedIconButton(String source) {
   return source.replaceAll('FushiIconButton(', 'FushiSharedIconControl(');
 }
 
-String _between(String source, Object start, Object end) {
-  final int startIndex = start is int ? start : source.indexOf(start as String);
-  final int endIndex = end is int
-      ? end
-      : source.indexOf(end as String, startIndex);
-  expect(startIndex, isNonNegative, reason: 'Missing source marker: $start');
-  expect(endIndex, isNonNegative, reason: 'Missing source marker: $end');
-  return source.substring(startIndex, endIndex);
+String _between(String source, String start, Object end) {
+  final List<String> fromStart = source.split(start);
+  expect(
+    fromStart.length,
+    greaterThanOrEqualTo(2),
+    reason: 'Missing source marker: $start',
+  );
+  final String tail = fromStart.sublist(1).join(start);
+  if (end is int) {
+    return tail;
+  }
+  final String endMarker = end as String;
+  final List<String> beforeEnd = tail.split(endMarker);
+  expect(
+    beforeEnd.length,
+    greaterThanOrEqualTo(2),
+    reason: 'Missing source marker: $endMarker',
+  );
+  return start + beforeEnd.first;
 }

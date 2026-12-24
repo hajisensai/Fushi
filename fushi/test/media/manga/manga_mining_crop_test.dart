@@ -300,16 +300,10 @@ void main() {
       ).readAsStringSync(),
     );
 
-    String onMineBody() {
-      final int start = flat.indexOf(
-        'Future<MinePopupResult>mine(Map<String,String>fields,{AnkiNoteHandle?overwriteNote,})async{',
-      );
-      expect(start, isNonNegative);
-      return flat.substring(
-        start,
-        flat.indexOf('Future<void>_recordMinedCount'),
-      );
-    }
+    String onMineBody() => methodBody(
+      flat,
+      'Future<MinePopupResult>mine(Map<String,String>fields,{AnkiNoteHandle?overwriteNote,})async{',
+    );
 
     test('覆盖项与制卡页在第一个 await 之前同步读出', () {
       final String body = onMineBody();
@@ -336,13 +330,9 @@ void main() {
         ),
         isTrue,
       );
-      final int start = flat.indexOf(
+      final String panels = methodBody(
+        flat,
         'Future<List<Rect>>_miningPanels(intpageIndex)async{',
-      );
-      expect(start, isNonNegative);
-      final String panels = flat.substring(
-        start,
-        flat.indexOf('Future<Rect?>_autoPanelCropRect', start),
       );
       expect(panels.contains('_isStripPage(pageIndex)'), isTrue);
       expect(panels.contains('_mode.'), isFalse);
@@ -393,13 +383,9 @@ void main() {
     });
 
     test('漫画页覆写高级制卡分区，只提供图片分区', () {
-      final int start = flat.indexOf(
+      final String body = methodBody(
+        flat,
         'Future<AdvancedMiningSections>buildAdvancedMiningSections(',
-      );
-      expect(start, isNonNegative);
-      final String body = flat.substring(
-        start,
-        flat.indexOf('bool_isStripPage(intpageIndex)'),
       );
       expect(
         body.contains('mangaImage:AdvancedMiningMangaImageSection('),

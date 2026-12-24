@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../helpers/source_corpus.dart';
+import '../../helpers/source_guard.dart';
 
 /// BUG-2782：「默认缩放」偏好（`manga_zoom_percent`）只能由设置项写。
 ///
@@ -40,10 +41,7 @@ void main() {
     final String bridge = File(
       'lib/src/media/manga/reader/page/manga_webview_bridge.dart',
     ).readAsStringSync();
-    final int handler = bridge.indexOf("handlerName: 'onMangaZoomChanged'");
-    expect(handler, greaterThan(0));
-    final int next = bridge.indexOf('addJavaScriptHandler(', handler);
-    return bridge.substring(handler, next);
+    return enclosingCallOf(bridge, "handlerName: 'onMangaZoomChanged'").text;
   }
 
   String settingsSource() => File(
@@ -54,11 +52,7 @@ void main() {
     final String page = File(
       'lib/src/media/manga/reader/manga_fushi_page.dart',
     ).readAsStringSync().replaceAll('\r\n', '\n');
-    final int start = page.indexOf(
-      'void webViewHostZoomReported(int percent) {',
-    );
-    expect(start, greaterThan(0));
-    return page.substring(start, page.indexOf('\n  }', start));
+    return methodBody(page, 'void webViewHostZoomReported(int percent) {');
   }
 
   test('漫画页的缩放回调不再持久化', () {
@@ -67,13 +61,11 @@ void main() {
     final String body = hostZoomBody();
     // 会话倍率归 MangaReaderSettingsController（L4 第三轮 2/2）：页面只转交。
     expect(body, contains('_settings.noteZoomReported(percent)'));
-    final String note = settingsSource().substring(
-      settingsSource().indexOf('bool noteZoomReported(int percent) {'),
+    final String note = methodBody(
+      settingsSource(),
+      'bool noteZoomReported(int percent) {',
     );
-    expect(
-      note.substring(0, note.indexOf('\n  }')),
-      contains('_zoomPercent = percent'),
-    );
+    expect(note, contains('_zoomPercent = percent'));
     for (final String code in <String>[handler, body, note]) {
       expect(code, isNot(contains('Persist')));
       expect(code, isNot(contains('setMangaZoomPercent')));
