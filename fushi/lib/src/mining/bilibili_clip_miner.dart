@@ -24,9 +24,12 @@ library;
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fushi/src/mining/public_media_relay.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
     show kBilibiliCdnReferer;
 import 'package:fushi_engine/utils/net/app_http.dart';
+import 'package:fushi_engine/utils/net/public_net_guard.dart'
+    show isPublicNetUrl;
 import 'package:http/http.dart' as http;
 
 /// 一个视频分 P 的身份：切片要用的 `cid` 与用来当 Anki 视频名的标题。
@@ -80,10 +83,17 @@ class BilibiliClipRequest {
     required this.cueSentence,
     required this.documentTitle,
     this.httpHeaders = kBilibiliMediaHttpHeaders,
-  });
+    Future<void> Function()? release,
+  }) : _release = release;
 
-  /// 句子音频的 ffmpeg 输入（audio-only DASH URL）。
+  /// 句子音频的 ffmpeg 输入：服务端自己解析出来的是 audio-only DASH URL；对端随请求带来的
+  /// 是只连公网的本机中继地址（[PublicMediaRelay]）。
   final String audioSource;
+
+  final Future<void> Function()? _release;
+
+  /// 裁完音频后必须调用：收掉这次请求开的中继（没开就什么都不做）。
+  Future<void> release() async => _release?.call();
 
   /// 取 [audioSource] 时必须带的请求头（防盗链 Referer），经
   /// `ImmersionMiningRequest.mediaSourceHttpHeaders` 下发给 ffmpeg。
@@ -226,11 +236,14 @@ class BilibiliClipMiner {
   BilibiliClipMiner({
     BilibiliJsonFetcher? fetchJson,
     DateTime Function()? now,
+    PublicMediaRelayOpener openRelay = PublicMediaRelay.open,
     this.ttl = const Duration(minutes: 3),
   }) : _fetchJson = fetchJson ?? _defaultFetchJson,
+       _openRelay = openRelay,
        _now = now ?? DateTime.now;
 
   final BilibiliJsonFetcher _fetchJson;
+  final PublicMediaRelayOpener _openRelay;
   final DateTime Function() _now;
   final Duration ttl;
   final Map<String, _CachedStreams> _cache = <String, _CachedStreams>{};
@@ -265,6 +278,10 @@ class BilibiliClipMiner {
 
   /// 番剧（PGC）制卡：音轨已由**扩展在页面主世界里**解析好，这里只挑流 + 组装，不发网络请求。
   ///
+  /// 响应体来自对端（任一已配对设备 / 网页脚本），里面的音轨地址不可信：不是公网 http(s) 地址
+  /// （本机路径、`file://`、内网）就抛 [StateError]；过了的也不直接交给 ffmpeg，而是给一条
+  /// 只连公网的本机中继（BUG-6446）。不用 B 站域名白名单：PCDN 域名会轮换（BUG-2730）。
+  ///
   /// 稿件也走这里（反馈 Atbl_kOuZK）：扩展在页面里取回的 `x/player/playurl` 响应体顶层键是
   /// `data`，[parseBilibiliPgcPlayurlResponse] 两个键都认。服务端匿名请求会被 B 站风控
   /// HTTP 412，页面自己的请求带着用户会话不会。
@@ -273,7 +290,7 @@ class BilibiliClipMiner {
   /// 分集），标题也只有扩展带上来的页面标题——它就是用户此刻看到的那个。
   /// 响应体里没有可裁音轨（未登录 / 大会员过期 / 接口改版）时抛 [StateError]，由调用方收敛成
   /// 制卡失败：这条路的 `requireAudio` 是 true，静默出一张没有音频的卡更糟。
-  BilibiliClipRequest buildPgcRequest({
+  Future<BilibiliClipRequest> buildPgcRequest({
     required String playurlBody,
     required int startMs,
     required int endMs,
@@ -281,15 +298,26 @@ class BilibiliClipMiner {
     required String sentence,
     String? cueSentence,
     String? documentTitle,
-  }) {
+  }) async {
     final BilibiliPlayStreams? streams = parseBilibiliPgcPlayurlResponse(
       playurlBody,
     );
     if (streams == null) {
       throw StateError('bilibili pgc playurl has no DASH audio');
     }
+    final Uri? audioUri = Uri.tryParse(streams.audioUrl);
+    if (audioUri == null || !isPublicNetUrl(audioUri)) {
+      throw StateError('bilibili playurl audio is not a public http(s) url');
+    }
+    final PublicMediaRelay relay = await _openRelay(
+      audioUri,
+      kBilibiliMediaHttpHeaders,
+    );
     return BilibiliClipRequest(
-      audioSource: streams.audioUrl,
+      audioSource: relay.url,
+      // 防盗链头由中继向上游带，ffmpeg 只连本机。
+      httpHeaders: const <String, String>{},
+      release: relay.close,
       clipStartMs: startMs,
       clipEndMs: endMs,
       fields: fields,

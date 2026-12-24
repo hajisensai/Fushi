@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:test/test.dart';
 import 'package:fushi/src/mining/bilibili_clip_miner.dart';
+import 'package:fushi/src/mining/public_media_relay.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
 
 /// bilibili 句子音频链路的解析层测试（纯离线，不打网络）。
@@ -14,6 +15,20 @@ import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
 ///   1. 音轨是 audio-only DASH 分片（`.m4s`），ffmpeg 可直接 `-ss/-t` 裁，产出真 AAC；
 ///   2. 未登录也拿得到最高档音轨（视频轨才受清晰度限制）——所以这条路只解析音轨。
 void main() {
+  // 页面带来的音轨经一次性本机中继交给 ffmpeg（BUG-6446）：记下中继的上游地址与请求头。
+  final List<(Uri, Map<String, String>)> relayed =
+      <(Uri, Map<String, String>)>[];
+  setUp(relayed.clear);
+  Future<PublicMediaRelay> openRelay(
+    Uri target,
+    Map<String, String> headers,
+  ) async {
+    relayed.add((target, headers));
+    final PublicMediaRelay relay = await PublicMediaRelay.open(target, headers);
+    addTearDown(relay.close);
+    return relay;
+  }
+
   const String viewBody = '''
 {"code":0,"message":"OK","data":{
   "bvid":"BV1Este6wExx","aid":117191437455648,"cid":41473934959,
@@ -186,13 +201,14 @@ void main() {
   });
 
   group('BilibiliClipMiner.buildPgcRequest', () {
-    test('用扩展回传的响应体挑音轨，一行网络请求都不发', () {
+    test('用扩展回传的响应体挑音轨，不发解析请求', () async {
       // 番剧的音轨是扩展在页面主世界里取的（要带 SESSDATA），服务端只挑流：
       // 这里若真的去打网络，说明又把「服务端匿名请求」那条老路走回来了。
       final BilibiliClipMiner miner = BilibiliClipMiner(
         fetchJson: (Uri uri) async => throw StateError('pgc 不该打网络'),
+        openRelay: openRelay,
       );
-      final BilibiliClipRequest req = miner.buildPgcRequest(
+      final BilibiliClipRequest req = await miner.buildPgcRequest(
         playurlBody: pgcPlayurlBody,
         startMs: 61000,
         endMs: 64500,
@@ -200,9 +216,10 @@ void main() {
         sentence: '正道ではなく邪道',
         documentTitle: '从零开始的异世界生活 第13话',
       );
-      expect(req.audioSource, 'https://cdn/pgc-audio-30280.m4s');
+      expect(relayed.single.$1, Uri.parse('https://cdn/pgc-audio-30280.m4s'));
+      expect(req.audioSource, startsWith('http://127.0.0.1:'));
       expect(
-        req.httpHeaders['Referer'],
+        relayed.single.$2['Referer'],
         'https://www.bilibili.com/',
         reason: 'BUG-2730：番剧音轨同样落在防盗链节点上',
       );
@@ -211,12 +228,12 @@ void main() {
       expect(req.documentTitle, '从零开始的异世界生活 第13话');
     });
 
-    test('没有可裁音轨就抛，不静默出一张没声音的卡', () {
+    test('没有可裁音轨就抛，不静默出一张没声音的卡', () async {
       final BilibiliClipMiner miner = BilibiliClipMiner(
         fetchJson: (Uri uri) async => null,
       );
-      expect(
-        () => miner.buildPgcRequest(
+      await expectLater(
+        miner.buildPgcRequest(
           playurlBody: '{"code":0,"result":{"dash":{"audio":[]}}}',
           startMs: 0,
           endMs: 1,
@@ -227,11 +244,12 @@ void main() {
       );
     });
 
-    test('页面标题缺失 → null（不伪造标题，交由服务端回落）', () {
+    test('页面标题缺失 → null（不伪造标题，交由服务端回落）', () async {
       final BilibiliClipMiner miner = BilibiliClipMiner(
         fetchJson: (Uri uri) async => null,
+        openRelay: openRelay,
       );
-      final BilibiliClipRequest req = miner.buildPgcRequest(
+      final BilibiliClipRequest req = await miner.buildPgcRequest(
         playurlBody: pgcPlayurlBody,
         startMs: 0,
         endMs: 1,
@@ -239,6 +257,41 @@ void main() {
         sentence: 's',
       );
       expect(req.documentTitle, isNull);
+    });
+
+    test('音轨地址指到本机文件 / 内网：不开中继、不交给 ffmpeg（BUG-6446）', () async {
+      for (final String url in <String>[
+        r'C:\Users\me\private.m4a',
+        '/home/me/private.m4a',
+        'file:///home/me/private.m4a',
+        'http://127.0.0.1:8080/x',
+        'http://192.168.1.1/x',
+        'http://[::ffff:192.168.1.1]/x',
+        'http://router.local/x',
+        'concat:/home/me/a.mp3',
+      ]) {
+        await expectLater(
+          BilibiliClipMiner(openRelay: openRelay).buildPgcRequest(
+            playurlBody: jsonEncode(<String, Object?>{
+              'code': 0,
+              'data': <String, Object?>{
+                'dash': <String, Object?>{
+                  'audio': <Object?>[
+                    <String, Object?>{'baseUrl': url, 'bandwidth': 1},
+                  ],
+                },
+              },
+            }),
+            startMs: 0,
+            endMs: 5000,
+            fields: const <String, String>{},
+            sentence: '',
+          ),
+          throwsStateError,
+          reason: url,
+        );
+      }
+      expect(relayed, isEmpty);
     });
   });
 
@@ -252,8 +305,9 @@ void main() {
           fetches++;
           return null;
         },
+        openRelay: openRelay,
       );
-      final BilibiliClipRequest req = miner.buildPgcRequest(
+      final BilibiliClipRequest req = await miner.buildPgcRequest(
         playurlBody: playurlBody,
         startMs: 1000,
         endMs: 2000,
@@ -262,7 +316,7 @@ void main() {
         documentTitle: '页面标题',
       );
       expect(
-        req.audioSource,
+        '${relayed.single.$1}',
         parseBilibiliPlayurlResponse(playurlBody)!.audioUrl,
       );
       expect(req.documentTitle, '页面标题');
@@ -300,7 +354,7 @@ void main() {
   });
 
   group('BilibiliClipMiner 防盗链头（BUG-2730）', () {
-    test('白名单外的新 PCDN 域名也带 -referer：Referer 来自请求声明，不靠 host 猜', () {
+    test('白名单外的新 PCDN 域名也带 -referer：Referer 来自请求声明，不靠 host 猜', () async {
       // 实测 B 站把音轨分到 `b-<id>.edge.mountaintoys.cn:4483` 这种 PCDN 节点时，
       // 旧的按 host 白名单推 Referer 漏掉它 → ffmpeg 不带 Referer → 403 →
       // required audio missing。PCDN 域名会轮换，这里故意用一个任何白名单都不认的域名。
@@ -311,22 +365,28 @@ void main() {
         isFalse,
         reason: '前提：这个域名不在白名单里',
       );
-      final BilibiliClipRequest req = BilibiliClipMiner().buildPgcRequest(
-        playurlBody: jsonEncode(<String, Object?>{
-          'code': 0,
-          'result': <String, Object?>{
-            'dash': <String, Object?>{
-              'audio': <Object?>[
-                <String, Object?>{'baseUrl': url, 'bandwidth': 1},
-              ],
-            },
-          },
-        }),
-        startMs: 0,
-        endMs: 1000,
-        fields: const <String, String>{},
-        sentence: 's',
-      );
+      final BilibiliClipRequest req =
+          await BilibiliClipMiner(
+            fetchJson: (Uri uri) async =>
+                uri.path.contains('web-interface/view')
+                ? viewBody
+                : jsonEncode(<String, Object?>{
+                    'code': 0,
+                    'data': <String, Object?>{
+                      'dash': <String, Object?>{
+                        'audio': <Object?>[
+                          <String, Object?>{'baseUrl': url, 'bandwidth': 1},
+                        ],
+                      },
+                    },
+                  }),
+          ).buildRequest(
+            bvid: 'BV1Este6wExx',
+            startMs: 0,
+            endMs: 1000,
+            fields: const <String, String>{},
+            sentence: 's',
+          );
       final List<String> args = buildFfmpegRemoteInputArgs(
         req.audioSource,
         httpHeaders: req.httpHeaders,
