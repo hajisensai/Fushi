@@ -26,7 +26,7 @@ void main() {
       final String? range = request.headers.value('range');
       final int start = range == null
           ? 0
-          : int.parse(RegExp(r'bytes=(\d+)-').firstMatch(range)!.group(1)!);
+          : int.parse(range.substring('bytes='.length).split('-').first);
       request.response
         ..statusCode = range == null ? 200 : 206
         ..contentLength = track.length - start

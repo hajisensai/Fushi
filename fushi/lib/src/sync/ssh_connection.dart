@@ -35,6 +35,12 @@ class SshHostKeyChangedException implements Exception {
       'SSH host key of $host:$port changed: trusted $trusted, got $offered';
 }
 
+/// 对端没走完密钥交换就声称登录成功：主机密钥没验过，这条连接不能用。
+class SshHostKeyNotVerifiedException extends SSHHostkeyError
+    implements Exception {
+  SshHostKeyNotVerifiedException() : super('Server skipped the key exchange');
+}
+
 /// 本次运行里被拒的主机密钥（`host:port` → 拒绝原因），重新信任后移除。扫描等后台流程只
 /// 留下一句错误文本，用户手动重扫之后靠它拿到要确认的指纹。
 final Map<String, SshHostKeyChangedException> _refused =
@@ -124,7 +130,7 @@ Future<SSHClient> connectSsh({
     await client.authenticated;
     final String? verified = offered;
     if (verified == null) {
-      throw SSHHostkeyError('Server skipped the key exchange');
+      throw SshHostKeyNotVerifiedException();
     }
     if (trusted == null) await trustSshHostKey(db, host, port, verified);
     return client;

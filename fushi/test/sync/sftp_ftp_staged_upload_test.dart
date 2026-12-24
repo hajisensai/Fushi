@@ -27,7 +27,6 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/models/local_audio_db_entry.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/manga_sync_package.dart';
-import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi_engine/sync/sync_root_folder.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:path/path.dart' as p;
@@ -611,7 +610,7 @@ void main() {
         );
 
         const String root = '/$kSyncRootFolderName';
-        final String audiobookPath = '$folder/$kLegacySyncAudiobookAssetName';
+        const String audiobookPath = '$folder/$kLegacySyncAudiobookAssetName';
         const String dictPath =
             '$root/$kSyncDictionaryNamespace/JMdict.hibikidict';
         const String localAudioPath =

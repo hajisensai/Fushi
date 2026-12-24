@@ -486,7 +486,7 @@ class UpdateChecker {
       if (installUnattended) {
         _downloadAndInstall(
           context,
-          asset!,
+          asset,
           version,
           updater,
           customProxy: customProxy,
