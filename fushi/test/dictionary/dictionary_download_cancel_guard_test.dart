@@ -8,6 +8,7 @@ import 'package:analyzer/dart/ast/ast.dart'
         SimpleIdentifier;
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/ast_receiver.dart' show receiverOf;
 import '../helpers/dart_decl_ast.dart'
     show DartSource, DeclKind, namedArgumentOf, nodesOf;
 
@@ -15,9 +16,9 @@ List<MethodInvocation> _dictionaryDownloadCalls(DartSource ast) =>
     <MethodInvocation>[
       for (final CompilationUnit unit in ast.units)
         for (final MethodInvocation call in nodesOf<MethodInvocation>(unit))
-          if (call.methodName.name == 'download' &&
-              call.target is SimpleIdentifier &&
-              (call.target! as SimpleIdentifier).name == 'DictionaryDownloader')
+          if (receiverOf(call) case SimpleIdentifier(
+            name: 'DictionaryDownloader',
+          ) when call.methodName.name == 'download')
             call,
     ];
 
