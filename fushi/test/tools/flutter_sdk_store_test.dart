@@ -421,7 +421,7 @@ void main() {
   });
 
   group('Android 补丁引擎（BUG-6484）', () {
-    final String version = '1.0.0-eng1-probe-1';
+    const String version = '1.0.0-eng1-probe-1';
     late String artifacts;
     late String out;
     late List<String> fetched;
