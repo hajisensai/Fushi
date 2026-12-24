@@ -170,7 +170,6 @@ test/lookup/overlay_mine_reply_notice_test.dart	1
 test/lookup/overlay_resize_wiring_guard_test.dart	1
 test/lookup/overlay_touch_side_swipe_close_test.dart	1
 test/lookup/pre_mine_sentence_edit_test.dart	1
-test/media/audiobook/audio_image_mask_reveal_test.dart	4
 test/media/audiobook/audio_reference_import_guard_test.dart	1
 test/media/audiobook/audiobook_background_resync_test.dart	8
 test/media/audiobook/audiobook_clip_dynamic_divergence_guard_test.dart	2
@@ -230,7 +229,6 @@ test/media/manga/manga_json_writeback_test.dart	1
 test/media/manga/manga_latin_ocr_word_gap_bug4127_test.dart	1
 test/media/manga/manga_mining_crop_test.dart	3
 test/media/manga/manga_ocr_pipeline_wiring_guard_test.dart	1
-test/media/manga/manga_page_fit_test.dart	4
 test/media/manga/manga_page_long_press_js_test.dart	1
 test/media/manga/manga_page_turn_zoom_reset_js_test.dart	1
 test/media/manga/manga_pan_ownership_test.dart	2
@@ -264,7 +262,6 @@ test/media/video/metadata/video_scrape_title_candidates_test.dart	1
 test/media/video/metadata/video_scrape_ui_isolate_offload_guard_test.dart	1
 test/media/video/player_decoded_subtitle_cues_test.dart	6
 test/media/video/real_path_directory_picker_test.dart	1
-test/media/video/seek_tracker_guard_test.dart	4
 test/media/video/separated_audio_fallback_test.dart	2
 test/media/video/session/video_episode_session_guard_test.dart	1
 test/media/video/subtitle_cue_load_failure_test.dart	2
@@ -307,7 +304,6 @@ test/media/video/video_subtitle_pos_dodge_test.dart	2
 test/media/video/video_subtitle_restore_plan_test.dart	1
 test/media/video/video_subtitle_sidecar_autoload_guard_test.dart	1
 test/media/video/video_volume_persist_static_test.dart	2
-test/media/video/video_youtube_subtitle_track_guard_test.dart	4
 test/media/video/web_mine_return_state_test.dart	1
 test/media/video/web_video_bridge_test.dart	1
 test/media/video/web_video_glue_main_video_test.dart	1

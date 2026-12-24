@@ -706,12 +706,22 @@ void main() {
       expect(plain, contains('var FIT_IMAGES = false;'));
     });
 
+    String jsSection(String document, String startMarker, String endMarker) {
+      expect(document, contains(startMarker));
+      final String after = document
+          .split(startMarker)
+          .sublist(1)
+          .join(startMarker);
+      expect(after, contains(endMarker));
+      return '$startMarker${after.split(endMarker).first}';
+    }
+
     Future<void> runHarness(String document, String harness) async {
-      final int from = document.indexOf('  var FIT_IMAGES = ');
-      final int to = document.indexOf('  function _layoutSource(page){');
-      expect(from, greaterThan(0));
-      expect(to, greaterThan(from));
-      final String section = document.substring(from, to);
+      final String section = jsSection(
+        document,
+        '  var FIT_IMAGES = ',
+        '  function _layoutSource(page){',
+      );
       final String script = harness.replaceFirst('/*SECTION*/', section);
       final Directory dir = Directory.systemTemp.createTempSync('manga-fit-');
       try {
@@ -761,28 +771,7 @@ void main() {
     );
 
     test('_refitPage asks for layout width x dpr x zoom tier', () async {
-      final String document = doc(fit: true);
-      final int from = document.indexOf('  var FIT_IMAGES = ');
-      final int to = document.indexOf('  function _layoutSource(page){');
-      expect(from, greaterThan(0));
-      expect(to, greaterThan(from));
-      final String section = document.substring(from, to);
-      final String script = _harness.replaceFirst('/*SECTION*/', section);
-      final Directory dir = Directory.systemTemp.createTempSync('manga-fit-');
-      try {
-        final File file = File('${dir.path}/verify.js')
-          ..writeAsStringSync(script);
-        final ProcessResult result = await Process.run('node', <String>[
-          file.path,
-        ], runInShell: Platform.isWindows);
-        expect(
-          result.exitCode,
-          0,
-          reason: '${result.stdout}\n${result.stderr}',
-        );
-      } finally {
-        dir.deleteSync(recursive: true);
-      }
+      await runHarness(doc(fit: true), _harness);
     });
 
     test(
@@ -790,28 +779,7 @@ void main() {
       () async {
         // 双击放大 / 缩回落定后换 `fit=` 档：直接改在屏 async 图的 src，新图到货那一帧
         // 还没解码，整页露底色黑闪。必须先离屏 decode() 再换，换上去的那张同步解码。
-        final String document = doc(fit: true);
-        final int from = document.indexOf('  var FIT_IMAGES = ');
-        final int to = document.indexOf('  function _layoutSource(page){');
-        expect(from, greaterThan(0));
-        expect(to, greaterThan(from));
-        final String section = document.substring(from, to);
-        final String script = _swapHarness.replaceFirst('/*SECTION*/', section);
-        final Directory dir = Directory.systemTemp.createTempSync('manga-fit-');
-        try {
-          final File file = File('${dir.path}/verify.js')
-            ..writeAsStringSync(script);
-          final ProcessResult result = await Process.run('node', <String>[
-            file.path,
-          ], runInShell: Platform.isWindows);
-          expect(
-            result.exitCode,
-            0,
-            reason: '${result.stdout}\n${result.stderr}',
-          );
-        } finally {
-          dir.deleteSync(recursive: true);
-        }
+        await runHarness(doc(fit: true), _swapHarness);
       },
     );
 
@@ -930,11 +898,11 @@ void main() {
     /// 跑排版段（FIT 常量 … 首排版 + resize 监听），比 [runHarness] 多带 `_layoutSource`、
     /// `_layoutSourceBox`、`_inspectSource` 与开卷首排版。
     Future<void> runLayoutHarness(String document, String harness) async {
-      final int from = document.indexOf('  var FIT_IMAGES = ');
-      final int to = document.indexOf('  function _recenterPan(){');
-      expect(from, greaterThan(0));
-      expect(to, greaterThan(from));
-      final String section = document.substring(from, to);
+      final String section = jsSection(
+        document,
+        '  var FIT_IMAGES = ',
+        '  function _recenterPan(){',
+      );
       final String script = harness.replaceFirst('/*SECTION*/', section);
       final Directory dir = Directory.systemTemp.createTempSync('manga-fit-');
       try {
