@@ -300,8 +300,7 @@ Dictionary browse (`server.dictionary.headwords.search` / `server.dictionary.art
 same engine code as the app (`packages/fushi_engine/lib/dictionary/dictionary_browse_ops.dart`).
 Both hosts apply the active profile’s hidden key prefixes to searches. Exact article reads retain D17 semantics. A missing article index returns 409 (headword_index_not_ready). Server startup
 runs the same dictionary backfills as the app (`dictionary_startup_backfill.dart`); building
-missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` switch, which is
-off while browse is being reworked.
+missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` switch (on).
 
 <!-- BEGIN GENERATED: server-app-op-parity -->
 | 操作 | 状态 | 说明 |

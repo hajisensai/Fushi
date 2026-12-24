@@ -519,7 +519,9 @@ std::shared_ptr<const HeadwordBrowser::Loaded> HeadwordBrowser::load(const std::
 HeadwordIndexState HeadwordBrowser::state(const std::string& dict) const {
   DictionaryQuery::TermDictRef ref;
   if (!query_.term_dict_ref(dict, ref)) return HeadwordIndexState::Unsupported;
-  return load(dict) ? HeadwordIndexState::Ready : HeadwordIndexState::Missing;
+  if (load(dict)) return HeadwordIndexState::Ready;
+  // Yomitan 这类词典永远不会有索引，不能报成「还没建好」。
+  return headword_index::supports(*ref.index) ? HeadwordIndexState::Missing : HeadwordIndexState::Unsupported;
 }
 
 std::vector<HeadwordGroup> HeadwordBrowser::search(std::string_view query, HeadwordMatch match,

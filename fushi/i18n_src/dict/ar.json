@@ -35,7 +35,6 @@
   "dict_browse_hidden_prefixes_none": "None",
   "dict_browse_hidden_prefixes_title": "Hide headwords starting with",
   "dict_browse_index_building": "Building the headword index…",
-  "dict_browse_index_building_names": "Still indexing: ${names}",
   "dict_browse_load_failed": "Couldn't load this. Try again.",
   "dict_browse_match_exact": "Exact",
   "dict_browse_match_prefix": "Starts with",
