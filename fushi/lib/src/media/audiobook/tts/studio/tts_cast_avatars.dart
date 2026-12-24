@@ -18,6 +18,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/book_reactions.dart';
 import 'package:fushi/src/reader/illustration_aspect_probe.dart';
 import 'package:fushi/src/reader/reader_collection_volumes.dart'
     show openImportedEpubForPeek;
@@ -96,17 +97,25 @@ Map<int, ImageProvider> ttsCastAvatarImages(
   required String book,
   required int section,
   required List<String> volumes,
-}) => <int, ImageProvider>{
-  for (final MapEntry<String, int> e in agents.entries)
-    if (ttsCastAvatarFile(
-          dir,
-          cast
-              .avatarAt(e.key, book: book, section: section, volumes: volumes)
-              ?.file,
-        )
-        case final File file)
-      e.value: resizedFileImage(file),
-};
+}) {
+  final Map<int, ImageProvider> portraits = <int, ImageProvider>{};
+  final Map<BookReaction, ImageProvider> reactions =
+      <BookReaction, ImageProvider>{};
+  for (final MapEntry<String, int> e in agents.entries) {
+    final String? name = cast
+        .avatarAt(e.key, book: book, section: section, volumes: volumes)
+        ?.file;
+    final File? file = ttsCastAvatarFile(dir, name);
+    if (file == null) continue;
+    portraits[e.value] = resizedFileImage(file);
+    // 同目录可选原作截图，例如 123.png.smile.png。不借用其他角色的图。
+    for (final BookMood mood in BookMood.values) {
+      final File? shot = ttsCastAvatarFile(dir, '$name.${mood.name}.png');
+      if (shot != null) reactions[(e.value, mood)] = resizedFileImage(shot);
+    }
+  }
+  return BookPortraits(portraits, reactions);
+}
 
 /// 系列里的一卷。
 typedef TtsCastVolume = ({String bookKey, String title});
