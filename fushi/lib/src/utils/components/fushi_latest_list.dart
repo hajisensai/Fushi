@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 离最新一条多近（逻辑像素）算「停在最新」。
 const double kFushiLatestFollowSlop = 48;
@@ -60,7 +61,8 @@ class FushiLatestList extends StatefulWidget {
   State<FushiLatestList> createState() => _FushiLatestListState();
 }
 
-class _FushiLatestListState extends State<FushiLatestList> {
+class _FushiLatestListState extends State<FushiLatestList>
+    with StateResourceScope<FushiLatestList> {
   /// 已建出来的条目（渲染对象挂上 / 摘下时自己登记）。
   final Set<_RenderLatestItem> _items = <_RenderLatestItem>{};
 
@@ -70,28 +72,24 @@ class _FushiLatestListState extends State<FushiLatestList> {
   @override
   void initState() {
     super.initState();
-    widget.controller._list = this;
+    _bindController();
   }
 
   @override
   void didUpdateWidget(FushiLatestList oldWidget) {
     super.didUpdateWidget(oldWidget);
     _slots = null;
-    if (!identical(oldWidget.controller, widget.controller)) {
-      if (identical(oldWidget.controller._list, this)) {
-        oldWidget.controller._list = null;
-      }
-      widget.controller._list = this;
-    }
+    if (!identical(oldWidget.controller, widget.controller)) _bindController();
   }
 
-  @override
-  void dispose() {
-    // 换皮肤等场合新列表先挂上、旧的后卸：只摘自己。
-    if (identical(widget.controller._list, this)) {
-      widget.controller._list = null;
-    }
-    super.dispose();
+  void _bindController() {
+    final FushiLatestListController controller = widget.controller;
+    // 同一槽位：换控制器时先从旧的上摘下来。换皮肤等场合新列表先挂上、旧的后卸，
+    // 所以只摘自己。
+    onTeardown(() {
+      if (identical(controller._list, this)) controller._list = null;
+    }, slot: 'controller');
+    controller._list = this;
   }
 
   Object? get _latestId =>
