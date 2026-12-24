@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// Source-scan guards for BUG-214: the Android floating lyric/subtitle strip
 /// lookup regressed in 0.5.0 (commit 0248a0260, "rewrite PopupDict from Java to
 /// Kotlin"). The Kotlin rewrite migrated the system PROCESS_TEXT entry points to
@@ -37,17 +39,7 @@ void main() {
         'the tapped charIndex', () {
       final String service = read('FloatingLyricService.java');
 
-      final int startIndex = service.indexOf('private void handleTap');
-      expect(
-        startIndex,
-        isNonNegative,
-        reason: 'handleTap is the strip tap handler',
-      );
-      // Inspect only the handleTap body so unrelated comments elsewhere do
-      // not satisfy the assertions.
-      final int endIndex = service.indexOf('private int getCharIndexAt');
-      expect(endIndex, greaterThan(startIndex));
-      final String handleTap = service.substring(startIndex, endIndex);
+      final String handleTap = methodBody(service, 'private void handleTap');
 
       expect(
         handleTap,
@@ -147,10 +139,7 @@ void main() {
           reason: 'anchor must be in screen (overlay) coordinate space',
         );
 
-        final int startIndex = service.indexOf('private void handleTap');
-        final int endIndex = service.indexOf('private Rect glyphScreenRect');
-        expect(endIndex, greaterThan(startIndex));
-        final String handleTap = service.substring(startIndex, endIndex);
+        final String handleTap = methodBody(service, 'private void handleTap');
         expect(
           handleTap,
           contains('PopupDictFlutterActivity.EXTRA_ANCHOR_LEFT'),

@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 void main() {
   final File sourceFile = File(
     '../packages/flutter_inappwebview_linux/linux/in_app_webview/in_app_webview.cc',
@@ -18,18 +20,20 @@ void main() {
   });
 
   test('WPE imported pixels are copied with the actual row stride', () {
-    final int importStart = source.indexOf(
-      'GBytes* pixels = wpe_buffer_import_to_pixels(buffer, &error);',
-    );
-    final int nextBufferHandler = source.indexOf(
+    const String importLine =
+        'GBytes* pixels = wpe_buffer_import_to_pixels(buffer, &error);';
+    final int importStart = anchorIndex(source, importLine);
+    final int nextBufferHandler = anchorIndex(
+      source,
       'if (!buffer_handled)',
-      importStart + 1,
+      from: importStart + 1,
     );
-
-    expect(importStart, isNonNegative);
     expect(nextBufferHandler, greaterThan(importStart));
 
-    final String pixelImport = source.substring(importStart, nextBufferHandler);
+    final String pixelImport = source
+        .split(importLine)[1]
+        .split('if (!buffer_handled)')
+        .first;
     expect(
       pixelImport,
       contains('const size_t source_stride = size / buf_height;'),
@@ -60,17 +64,10 @@ void main() {
   });
 
   test('WPE pointer-up excludes the released button from event modifiers', () {
-    final int handlerStart = source.indexOf(
+    final String wpePointerHandler = methodBody(
+      source,
       'void InAppWebView::SetPointerButton(',
-    );
-    final int legacyPath = source.indexOf(
-      '#elif defined(HAVE_WPE_BACKEND_LEGACY)',
-      handlerStart,
-    );
-    expect(handlerStart, isNonNegative);
-    expect(legacyPath, greaterThan(handlerStart));
-
-    final String wpePointerHandler = source.substring(handlerStart, legacyPath);
+    ).split('#elif defined(HAVE_WPE_BACKEND_LEGACY)').first;
     final int pointerUp = wpePointerHandler.indexOf(
       'case WpePointerEventKind::Up:',
     );
