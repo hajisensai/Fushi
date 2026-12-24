@@ -33,6 +33,7 @@ SettingsCustomItem overlayColorSettingItem({
   required int Function(ThemeData theme) themedColor,
   required Future<void> Function(SettingsContext context, int value) commit,
   bool Function(SettingsContext context)? visible,
+  String? visibleParentId,
   bool enableAlpha = false,
 }) {
   return SettingsCustomItem(
@@ -40,6 +41,7 @@ SettingsCustomItem overlayColorSettingItem({
     icon: icon,
     searchTitle: title,
     visible: visible,
+    visibleParentId: visibleParentId,
     // 「恢复默认」= 回到跟随主题；收在详情页的「恢复本页默认」里，行内不再画
     // 已改过标记。
     reset: SettingsCustomReset(

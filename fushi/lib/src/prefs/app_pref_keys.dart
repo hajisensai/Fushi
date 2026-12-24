@@ -345,9 +345,24 @@ const PrefKey<bool> kAudiobookVisualizerRandomPref = PrefKey<bool>(
   kind: PrefKind.setting,
 );
 
+/// 制卡「作品名标签挂在分类标签下」的本安装出厂判定（`nested` = 新装默认开启，
+/// `flat` = 存量老用户升级保留关闭，空串 = 尚未判定）。
+///
+/// 描述这台设备这次安装的出厂基线，不得随备份 / 推荐包 / 同步 / Profile 快照出境；
+/// 恢复带设置的备份时由 [PrefPolicy.installScopedLocal] 策略自动清除，下次启动按恢复后的
+/// 数据重判。实际开关仍落在 `kAnkiSettingsPrefKey`（`:popup` 独立进程直读它），本键只由
+/// 主进程启动判定读写，不抬跨进程水位。
+const PrefKey<String> kAnkiTagNestTitleInstallDefaultPref = PrefKey<String>(
+  'anki_tag_nest_title_install_default',
+  defaultValue: '',
+  policy: PrefPolicy.installScopedLocal,
+  kind: PrefKind.state,
+);
+
 /// app 侧固定键与键族的登记（见文件头）。
 final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   for (final LibraryLanding landing in LibraryLanding.values) landing.key,
+  kAnkiTagNestTitleInstallDefaultPref,
   kDesktopCloseToTrayPref,
   kLearningAudioDuckOthersPref,
   kSrsRebuildAskedPref,

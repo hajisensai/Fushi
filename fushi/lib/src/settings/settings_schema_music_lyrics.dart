@@ -520,9 +520,9 @@ SettingsDestination buildMusicLyricsDestination() => SettingsDestination(
                 in lyricVisualizerBackgrounds)
               SettingsSegmentOption<String>(value: b.id, label: b.label()),
           ],
-          selected: (SettingsContext c) => lyricVisualizerBackgroundOf(
-            _prefs(c).musicVisualizerBackground,
-          ).id,
+          selected: (SettingsContext c) =>
+              lyricVisualizerBackgroundOf(_prefs(c).musicVisualizerBackground)
+                  .id,
           onChanged: (SettingsContext c, String value) =>
               _prefs(c).setMusicVisualizerBackground(value),
           defaultValue: lyricVisualizerFluidBackgroundId,
@@ -576,6 +576,9 @@ SettingsDestination buildMusicLyricsDestination() => SettingsDestination(
           title: t.music_visualizer_subtitle_content,
           subtitle: t.music_visualizer_subtitle_content_hint,
           icon: FushiIcons.subtitles,
+          visibleParentId: 'music.visualizer_subtitle_hide',
+          visible: (SettingsContext c) =>
+              !_prefs(c).musicVisualizerSubtitleHide,
           options: <SettingsSegmentOption<LyricVisualizerSubtitleContent>>[
             SettingsSegmentOption<LyricVisualizerSubtitleContent>(
               value: LyricVisualizerSubtitleContent.translation,
@@ -598,15 +601,19 @@ SettingsDestination buildMusicLyricsDestination() => SettingsDestination(
               LyricVisualizerSubtitleContent.fromPref(
                 _prefs(c).musicVisualizerSubtitleContent,
               ),
-          onChanged:
-              (SettingsContext c, LyricVisualizerSubtitleContent value) =>
-                  _prefs(c).setMusicVisualizerSubtitleContent(value.prefValue),
+          onChanged: (
+            SettingsContext c,
+            LyricVisualizerSubtitleContent value,
+          ) => _prefs(c).setMusicVisualizerSubtitleContent(value.prefValue),
           defaultValue: LyricVisualizerSubtitleContent.defaultContent,
         ),
         SettingsSliderItem(
           id: 'music.visualizer_subtitle_font_scale',
           title: t.music_visualizer_subtitle_font_scale,
           icon: FushiIcons.textFields,
+          visibleParentId: 'music.visualizer_subtitle_hide',
+          visible: (SettingsContext c) =>
+              !_prefs(c).musicVisualizerSubtitleHide,
           min: kLyricVisualizerMinFontScale * 100,
           max: kLyricVisualizerMaxFontScale * 100,
           divisions: 25,
@@ -616,15 +623,18 @@ SettingsDestination buildMusicLyricsDestination() => SettingsDestination(
           label: (double v) => '${v.round()}%',
           value: (SettingsContext c) =>
               _prefs(c).musicVisualizerSubtitleFontScale * 100,
-          onChanged: (SettingsContext c, double v) => _prefs(
-            c,
-          ).setMusicVisualizerSubtitleFontScale((v / 10).round() / 10),
+          onChanged: (SettingsContext c, double v) =>
+              _prefs(c)
+                  .setMusicVisualizerSubtitleFontScale((v / 10).round() / 10),
         ),
         SettingsSegmentedItem<LyricVisualizerSubtitleFont>(
           id: 'music.visualizer_subtitle_font',
           dropdown: true,
           title: t.music_visualizer_subtitle_font,
           icon: FushiIcons.font,
+          visibleParentId: 'music.visualizer_subtitle_hide',
+          visible: (SettingsContext c) =>
+              !_prefs(c).musicVisualizerSubtitleHide,
           options: <SettingsSegmentOption<LyricVisualizerSubtitleFont>>[
             SettingsSegmentOption<LyricVisualizerSubtitleFont>(
               value: LyricVisualizerSubtitleFont.inherit,
@@ -776,9 +786,8 @@ Future<void> _setBackdropKind(
       unawaited(_music(c).musicVideoAutoMatch.schedule());
     case MusicLyricsBackdropKind.fluid:
       await prefs.setMusicLyricsMvBackdrop(false);
-      if (MusicLyricsBackdropStyle.fromPref(
-        prefs.musicLyricsBackdropStyle,
-      ).isStill) {
+      if (MusicLyricsBackdropStyle.fromPref(prefs.musicLyricsBackdropStyle)
+          .isStill) {
         await prefs.clearMusicLyricsBackdropStyle();
       }
     case MusicLyricsBackdropKind.cover:

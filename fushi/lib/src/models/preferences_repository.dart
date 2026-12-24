@@ -3676,9 +3676,13 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 记住每部作品上次手动转到的方向（默认关）。
-  bool get videoRememberOrientation =>
-      prefOf<bool>('video_remember_orientation', false);
+  /// 记住每部作品上次手动转到的方向（默认开）。
+  static const bool videoRememberOrientationDefault = true;
+
+  bool get videoRememberOrientation => prefOf<bool>(
+    'video_remember_orientation',
+    videoRememberOrientationDefault,
+  );
 
   Future<void> setVideoRememberOrientation(bool value) async {
     await setPref('video_remember_orientation', value);

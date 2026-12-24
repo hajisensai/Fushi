@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi_audio/fushi_audio.dart' show kDefaultReadingIdleTimeout;
 import 'package:fushi/src/controls/control_layout_cli.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/text_leads_page_stop.dart';
@@ -11,6 +12,8 @@ import 'package:fushi/src/pages/implementations/home_page.dart';
 import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi/src/reader/continuous_chapter_turn_resistance.dart';
 import 'package:fushi/src/reader/page_turn_animation.dart';
+import 'package:fushi/src/reader/reader_chrome_floating.dart'
+    show kDefaultAutoHideChromeMillis;
 import 'package:fushi/src/reader/reader_control_layout.dart';
 import 'package:fushi/src/reader/reader_control_layout_editor.dart';
 import 'package:fushi/src/reader/reader_page_spread.dart';
@@ -27,6 +30,8 @@ import 'package:fushi/src/settings/settings_actions.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
+import 'package:fushi/src/settings/settings_page_reset.dart'
+    show settingsSectionModifiedSummary;
 import 'package:fushi/src/stats/reader_study_clock_start_mode.dart';
 import 'package:fushi/src/utils/adaptive/fushi_fold_posture.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -35,38 +40,44 @@ import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/volume_key_channel.dart';
 import 'package:material_ui/material_ui.dart';
 
-SettingsDestination buildReadingDestination() {
-  bool isVertical(SettingsContext c) =>
-      c.readerSource.readerWritingMode.startsWith('vertical');
-  // 「竖排比例字距」只在会真的下发 vpal 的平台显示（Linux 上不发，见 VerticalGlyphFeatures）。
-  bool vpalApplies(SettingsContext c) =>
-      isVertical(c) && VerticalGlyphFeatures.supportsProportional();
-  // 「单双页」只在翻页(paginated)模式生效：CSS multicol 列模型只存在于
-  // _paginatedLayoutCss，连续(continuous)滚动与 VN 模式恒单页（resolveReaderSpreadLayout）。
-  // 故非翻页模式下把该项隐藏，避免用户改了没反应、误判「功能坏了」。
-  bool isPaginated(SettingsContext c) =>
-      c.readerSource.readerViewMode == ReaderViewMode.paginated;
-  // 「中缝折痕」只在本次排版实际一屏两页时有效果（与正文 CSS 同一判据
-  // resolveReaderSpreadLayout）。「自动」看窗口尺寸与折叠状态，所以把当前窗口算进去
-  // （读 MediaQuery，姿态 / 尺寸变化时宿主重建）。
-  bool pageCreaseApplies(SettingsContext c) {
-    final ReaderFushiSource source = c.readerSource;
-    return resolveReaderSpreadLayout(
-      preference: source.readerPageSpread,
-      viewMode: source.readerViewMode,
-      writingMode: source.readerWritingMode,
-      hasFoldSpine: FushiFoldState.of(c.context).hasSpine,
-      window: MediaQuery.sizeOf(c.context),
-    ).isDouble;
-  }
+bool _isVertical(SettingsContext c) =>
+    c.readerSource.readerWritingMode.startsWith('vertical');
 
-  bool isContinuous(SettingsContext c) =>
-      c.readerSource.readerViewMode == ReaderViewMode.continuous;
-  bool isVisualNovel(SettingsContext c) =>
-      c.readerSource.readerViewMode == ReaderViewMode.vn;
-  bool isVisualNovelSentenceMode(SettingsContext c) =>
-      isVisualNovel(c) &&
-      c.readerSource.readerVisualNovelScreenMode == 'sentences';
+/// 「竖排比例字距」只在会真的下发 vpal 的平台显示（Linux 上不发，见 [VerticalGlyphFeatures]）。
+bool _vpalApplies(SettingsContext c) =>
+    _isVertical(c) && VerticalGlyphFeatures.supportsProportional();
+
+// 「单双页」只在翻页(paginated)模式生效：CSS multicol 列模型只存在于
+// _paginatedLayoutCss，连续(continuous)滚动与 VN 模式恒单页（resolveReaderSpreadLayout）。
+// 故非翻页模式下把该项隐藏，避免用户改了没反应、误判「功能坏了」。
+bool _isPaginated(SettingsContext c) =>
+    c.readerSource.readerViewMode == ReaderViewMode.paginated;
+
+// 「中缝折痕」只在本次排版实际一屏两页时有效果（与正文 CSS 同一判据
+// resolveReaderSpreadLayout）。「自动」看窗口尺寸与折叠状态，所以把当前窗口算进去
+// （读 MediaQuery，姿态 / 尺寸变化时宿主重建）。
+bool _pageCreaseApplies(SettingsContext c) {
+  final ReaderFushiSource source = c.readerSource;
+  return resolveReaderSpreadLayout(
+    preference: source.readerPageSpread,
+    viewMode: source.readerViewMode,
+    writingMode: source.readerWritingMode,
+    hasFoldSpine: FushiFoldState.of(c.context).hasSpine,
+    window: MediaQuery.sizeOf(c.context),
+  ).isDouble;
+}
+
+bool _isContinuous(SettingsContext c) =>
+    c.readerSource.readerViewMode == ReaderViewMode.continuous;
+
+bool _isVisualNovel(SettingsContext c) =>
+    c.readerSource.readerViewMode == ReaderViewMode.vn;
+
+bool _isVisualNovelSentenceMode(SettingsContext c) =>
+    _isVisualNovel(c) &&
+    c.readerSource.readerVisualNovelScreenMode == 'sentences';
+
+SettingsDestination buildReadingDestination() {
   return SettingsDestination(
     id: SettingsDestinationId.reading,
     title: t.settings_destination_reading,
@@ -86,6 +97,7 @@ SettingsDestination buildReadingDestination() {
             title: t.reader_view_mode_label,
             icon: FushiIcons.readerMode,
             controlBelow: true,
+            defaultValue: ReaderViewMode.paginated,
             // TODO-725：翻页/滚动从「外观」迁到「布局与显示」组（用户最直指的
             // 「滚动/翻页应放进布局与显示」）。仅改展示分类/排序，onChanged 不变。
             reader: const ReaderPlacement(group: ReaderGroup.layout, order: 0),
@@ -140,6 +152,7 @@ SettingsDestination buildReadingDestination() {
             title: t.reader_writing_direction,
             icon: FushiIcons.textVertical,
             controlBelow: true,
+            defaultValue: 'vertical-rl',
             // 当前书正按「跟随原书」决定排版方向时，这一项此刻不生效：置灰并说明。
             enabled: (SettingsContext c) =>
                 !c.readerSource.readerWritingModeFromBook,
@@ -171,7 +184,8 @@ SettingsDestination buildReadingDestination() {
             title: t.reader_vert_text_orient,
             icon: FushiIcons.textHorizontal,
             controlBelow: true,
-            visible: isVertical,
+            defaultValue: 'mixed',
+            visible: _isVertical,
             reader: const ReaderPlacement(group: ReaderGroup.layout, order: 15),
             options: <SettingsSegmentOption<String>>[
               SettingsSegmentOption<String>(
@@ -198,6 +212,7 @@ SettingsDestination buildReadingDestination() {
             subtitle: t.settings_reading_furigana_mode_hint,
             icon: FushiIcons.language,
             controlBelow: true,
+            defaultValue: 'off',
             reader: const ReaderPlacement(group: ReaderGroup.layout, order: 14),
             // 四态：Off / Toggle / Hidden（对齐 Hoshi Reader iOS）+ Dimmed
             // （2026-09-12 用户追加的「显示但淡」）。
@@ -231,134 +246,13 @@ SettingsDestination buildReadingDestination() {
           ),
         ],
       ),
-      // 分页与跨页：单双页 / 中缝折痕作用于一章内的文字分栏；跨页模式 / 方向作用于整页插图章节的配对，
-      // 两者互相独立，所以放在一起、各自说明。
-      SettingsSection(
-        id: 'reading.section.pages',
-        presentation: SettingsSectionPresentation.alwaysExpanded,
-        title: t.settings_reading_section_pages,
-        items: <SettingsItem>[
-          // 「单双页」：同一章内的文字排成一栏还是两栏，仅翻页模式生效（isPaginated
-          // 门控）。id / 持久化 key（page_columns）/ ReaderPlacement 沿用旧「每页列数」。
-          SettingsSegmentedItem<ReaderPageSpread>(
-            id: 'reading_display.page_columns',
-            title: t.reader_page_spread,
-            subtitle: t.reader_page_spread_subtitle,
-            icon: FushiIcons.viewColumn,
-            visible: isPaginated,
-            controlBelow: true,
-            reader: const ReaderPlacement(group: ReaderGroup.layout, order: 8),
-            defaultValue: ReaderPageSpread.auto,
-            options: <SettingsSegmentOption<ReaderPageSpread>>[
-              SettingsSegmentOption<ReaderPageSpread>(
-                value: ReaderPageSpread.auto,
-                label: t.reader_page_spread_auto,
-              ),
-              SettingsSegmentOption<ReaderPageSpread>(
-                value: ReaderPageSpread.single,
-                label: t.reader_page_spread_single,
-              ),
-              SettingsSegmentOption<ReaderPageSpread>(
-                value: ReaderPageSpread.double,
-                label: t.reader_page_spread_double,
-              ),
-            ],
-            selected: (SettingsContext c) => c.readerSource.readerPageSpread,
-            onChanged: (SettingsContext c, ReaderPageSpread v) async {
-              await c.readerSource.setReaderPageSpread(v);
-              notifyReaderLayoutChanged(c);
-            },
-          ),
-          // 中缝折痕：一屏两页（单双页 = 双页，或「自动」解析成双页）时在两页
-          // 之间画书脊阴影。纯 CSS，热下发不重排。只在真能生效时露出（pageCreaseApplies）。
-          SettingsSwitchItem(
-            id: 'reading_display.page_crease',
-            title: t.reader_page_crease,
-            subtitle: t.reader_page_crease_subtitle,
-            icon: FushiIcons.books,
-            visible: pageCreaseApplies,
-            reader: const ReaderPlacement(group: ReaderGroup.layout, order: 9),
-            value: (SettingsContext c) => c.readerSource.readerPageCrease,
-            onChanged: (SettingsContext c, bool v) async {
-              await c.readerSource.setReaderPageCrease(v);
-              notifyReaderSettingsChanged(c);
-            },
-          ),
-          SettingsSegmentedItem<String>(
-            id: 'reading_display.spread_mode',
-            title: t.spread_mode,
-            subtitle: t.settings_reading_spread_mode_hint,
-            icon: FushiIcons.books,
-            controlBelow: true,
-            reader: const ReaderPlacement(group: ReaderGroup.layout, order: 6),
-            options: <SettingsSegmentOption<String>>[
-              SettingsSegmentOption<String>(
-                value: 'off',
-                label: t.spread_off,
-                tooltip: t.spread_off,
-              ),
-              SettingsSegmentOption<String>(
-                value: 'on',
-                label: t.spread_on,
-                tooltip: t.spread_on,
-              ),
-              SettingsSegmentOption<String>(
-                value: 'auto',
-                label: t.spread_auto,
-                tooltip: t.spread_auto,
-              ),
-            ],
-            selected: (SettingsContext c) => c.readerSource.readerSpreadMode,
-            onChanged: (SettingsContext c, String v) async {
-              await c.readerSource.setReaderSpreadMode(v);
-              notifyReaderLayoutChanged(c);
-            },
-          ),
-          SettingsSegmentedItem<String>(
-            id: 'reading_display.spread_direction',
-            title: t.spread_direction,
-            icon: FushiIcons.swap,
-            controlBelow: true,
-            visible: (SettingsContext c) =>
-                c.readerSource.readerSpreadMode != 'off',
-            enabled: (SettingsContext c) =>
-                !c.readerSource.readerSpreadDirectionFromBook,
-            subtitleBuilder: (SettingsContext c) =>
-                c.readerSource.readerSpreadDirectionFromBook
-                ? t.reader_book_layout_from_book
-                : null,
-            reader: const ReaderPlacement(group: ReaderGroup.layout, order: 7),
-            // label 用本地化全称（从右到左/从左到右），不再用只有排版从业者
-            // 认识的 RTL/LTR 缩写；分段条过宽时设置行按
-            // [settingsSegmentedPlacement] 自己换形态（独占一行，再放不下收成
-            // 菜单）。
-            options: <SettingsSegmentOption<String>>[
-              SettingsSegmentOption<String>(
-                value: 'rtl',
-                label: t.spread_direction_rtl,
-                tooltip: t.spread_direction_rtl,
-              ),
-              SettingsSegmentOption<String>(
-                value: 'ltr',
-                label: t.spread_direction_ltr,
-                tooltip: t.spread_direction_ltr,
-              ),
-            ],
-            selected: (SettingsContext c) =>
-                c.readerSource.readerSpreadDirection,
-            onChanged: (SettingsContext c, String v) async {
-              await c.readerSource.setReaderSpreadDirection(v);
-              notifyReaderLayoutChanged(c);
-            },
-          ),
-        ],
-      ),
+      _readingPagesSection(),
       // VN 模式专属设置，仅 VN 模式出现。
       SettingsSection(
         id: 'reading.section.visual_novel',
         presentation: SettingsSectionPresentation.alwaysExpanded,
         title: t.settings_reading_section_visual_novel,
-        visible: isVisualNovel,
+        visible: _isVisualNovel,
         items: <SettingsItem>[
           SettingsSliderItem(
             id: 'reading_vn.reveal_speed',
@@ -368,9 +262,10 @@ SettingsDestination buildReadingDestination() {
             max: 120,
             divisions: 24,
             step: 5,
+            defaultValue: 45,
             titleReadout: true,
             commitOnRelease: true,
-            visible: isVisualNovel,
+            visible: _isVisualNovel,
             reader: const ReaderPlacement(group: ReaderGroup.layout, order: 23),
             value: (SettingsContext c) =>
                 c.readerSource.readerVisualNovelRevealSpeed.toDouble(),
@@ -386,7 +281,8 @@ SettingsDestination buildReadingDestination() {
             title: t.reader_vn_screen_mode,
             icon: FushiIcons.viewAgenda,
             controlBelow: true,
-            visible: isVisualNovel,
+            defaultValue: 'block',
+            visible: _isVisualNovel,
             reader: const ReaderPlacement(group: ReaderGroup.layout, order: 24),
             options: <SettingsSegmentOption<String>>[
               SettingsSegmentOption<String>(
@@ -411,10 +307,11 @@ SettingsDestination buildReadingDestination() {
             id: 'reading_vn.sentences_per_screen',
             title: t.reader_vn_sentences_per_screen,
             icon: FushiIcons.numberedList,
-            visible: isVisualNovelSentenceMode,
+            visible: _isVisualNovelSentenceMode,
             min: 1,
             max: 12,
             step: 1,
+            defaultValue: 1,
             reader: const ReaderPlacement(group: ReaderGroup.layout, order: 25),
             value: (SettingsContext c) =>
                 c.readerSource.readerVisualNovelSentencesPerScreen.toDouble(),
@@ -430,7 +327,8 @@ SettingsDestination buildReadingDestination() {
             id: 'reading_vn.preserve_dialogue',
             title: t.reader_vn_preserve_dialogue,
             icon: FushiIcons.quote,
-            visible: isVisualNovelSentenceMode,
+            defaultValue: false,
+            visible: _isVisualNovelSentenceMode,
             reader: const ReaderPlacement(group: ReaderGroup.layout, order: 26),
             value: (SettingsContext c) =>
                 c.readerSource.readerVisualNovelPreserveDialogue,
@@ -443,7 +341,8 @@ SettingsDestination buildReadingDestination() {
             id: 'reading_vn.click_advance',
             title: t.reader_vn_click_advance,
             icon: FushiIcons.touch,
-            visible: isVisualNovel,
+            defaultValue: false,
+            visible: _isVisualNovel,
             reader: const ReaderPlacement(
               group: ReaderGroup.behavior,
               order: 20,
@@ -459,7 +358,8 @@ SettingsDestination buildReadingDestination() {
             id: 'reading_vn.merge_spoken_sentence',
             title: t.reader_vn_merge_spoken_sentence,
             icon: FushiIcons.audio,
-            visible: isVisualNovel,
+            defaultValue: false,
+            visible: _isVisualNovel,
             reader: const ReaderPlacement(
               group: ReaderGroup.audiobook,
               order: 0,
@@ -480,7 +380,7 @@ SettingsDestination buildReadingDestination() {
             subtitle: t.audiobook_page_end_hint,
             icon: FushiIcons.link,
             controlBelow: true,
-            visible: isVisualNovel,
+            visible: _isVisualNovel,
             reader: const ReaderPlacement(
               group: ReaderGroup.audiobook,
               order: 1,
@@ -555,6 +455,7 @@ SettingsDestination buildReadingDestination() {
             // 抬到 128 给低视力/大屏用户留足空间（128px 已是任何屏上的超大字）。
             max: 128,
             step: 1,
+            defaultValue: 22,
             reader: const ReaderPlacement(group: ReaderGroup.layout, order: 1),
             value: (SettingsContext c) => c.readerSource.readerFontSize,
             format: (double v) => '${v.round()}',
@@ -573,6 +474,7 @@ SettingsDestination buildReadingDestination() {
             min: 100,
             max: 900,
             step: 100,
+            defaultValue: 400,
             reader: const ReaderPlacement(group: ReaderGroup.layout, order: 2),
             value: (SettingsContext c) => c.readerSource.readerFontWeight,
             format: (double v) => '${v.round()}',
@@ -588,6 +490,7 @@ SettingsDestination buildReadingDestination() {
             min: 1,
             max: 3,
             step: 0.1,
+            defaultValue: 1.65,
             reader: const ReaderPlacement(group: ReaderGroup.layout, order: 3),
             value: (SettingsContext c) => c.readerSource.readerLineHeight,
             format: (double v) => v.toStringAsFixed(2),
@@ -605,6 +508,7 @@ SettingsDestination buildReadingDestination() {
             min: 0,
             max: 10,
             step: 1,
+            defaultValue: 0,
             reader: const ReaderPlacement(group: ReaderGroup.layout, order: 4),
             value: (SettingsContext c) => c.readerSource.readerTextIndentation,
             format: (double v) => '${v.round()}',
@@ -622,6 +526,7 @@ SettingsDestination buildReadingDestination() {
             min: 0,
             max: 3,
             step: 0.1,
+            defaultValue: 0,
             reader: const ReaderPlacement(group: ReaderGroup.layout, order: 20),
             value: (SettingsContext c) => c.readerSource.readerParagraphSpacing,
             format: (double v) => '${v.toStringAsFixed(1)}em',
@@ -637,6 +542,7 @@ SettingsDestination buildReadingDestination() {
             title: t.reader_text_justify,
             subtitle: t.settings_reading_text_justify_hint,
             icon: FushiIcons.alignJustify,
+            defaultValue: false,
             reader: const ReaderPlacement(group: ReaderGroup.layout, order: 16),
             value: (SettingsContext c) =>
                 c.readerSource.readerEnableTextJustification,
@@ -670,77 +576,7 @@ SettingsDestination buildReadingDestination() {
           ),
         ],
       ),
-      // 页边距单独成组：四个值都是百分比（左右 = vw / 上下 = vh），与字体排版是两类调整。
-      SettingsSection(
-        id: 'reading.section.margins',
-        presentation: SettingsSectionPresentation.alwaysExpanded,
-        title: t.settings_reading_section_margins,
-        items: <SettingsItem>[
-          // TODO-362（PR#3 响应式页边距）：四个边距都是百分比（左右 = vw / 上下 = vh），
-          // 默认左右各 2%、上下 0%。范围 0~50%，禁止负值（负值与百分比语义冲突，且
-          // CSS padding 不接受负值）。格式带 `%` 提示用户这是百分比。
-          SettingsStepperItem(
-            id: 'reading_display.margin_top',
-            title: t.margin_top,
-            icon: FushiIcons.borderTop,
-            min: 0,
-            max: 50,
-            step: 1,
-            reader: const ReaderPlacement(group: ReaderGroup.layout, order: 10),
-            value: (SettingsContext c) => c.readerSource.readerMarginTop,
-            format: (double v) => '${v.round()}%',
-            onChanged: (SettingsContext c, double v) {
-              c.readerSource.setReaderMarginTop(v);
-              notifyReaderSettingsChanged(c);
-            },
-          ),
-          SettingsStepperItem(
-            id: 'reading_display.margin_bottom',
-            title: t.margin_bottom,
-            icon: FushiIcons.borderBottom,
-            min: 0,
-            max: 50,
-            step: 1,
-            reader: const ReaderPlacement(group: ReaderGroup.layout, order: 11),
-            value: (SettingsContext c) => c.readerSource.readerMarginBottom,
-            format: (double v) => '${v.round()}%',
-            onChanged: (SettingsContext c, double v) {
-              c.readerSource.setReaderMarginBottom(v);
-              notifyReaderSettingsChanged(c);
-            },
-          ),
-          SettingsStepperItem(
-            id: 'reading_display.margin_left',
-            title: t.margin_left,
-            icon: FushiIcons.borderLeft,
-            min: 0,
-            max: 50,
-            step: 1,
-            reader: const ReaderPlacement(group: ReaderGroup.layout, order: 12),
-            value: (SettingsContext c) => c.readerSource.readerMarginLeft,
-            format: (double v) => '${v.round()}%',
-            onChanged: (SettingsContext c, double v) {
-              c.readerSource.setReaderMarginLeft(v);
-              notifyReaderSettingsChanged(c);
-            },
-          ),
-          SettingsStepperItem(
-            id: 'reading_display.margin_right',
-            title: t.margin_right,
-            icon: FushiIcons.borderRight,
-            min: 0,
-            max: 50,
-            step: 1,
-            reader: const ReaderPlacement(group: ReaderGroup.layout, order: 13),
-            value: (SettingsContext c) => c.readerSource.readerMarginRight,
-            format: (double v) => '${v.round()}%',
-            onChanged: (SettingsContext c, double v) {
-              c.readerSource.setReaderMarginRight(v);
-              notifyReaderSettingsChanged(c);
-            },
-          ),
-        ],
-      ),
+      _readingMarginsSection(),
       // 翻页与手势：输入方式、动画、章节衔接，以及三个翻页方向反转开关（并在末尾，反转的对象
       // 就是前面这些输入）。
       SettingsSection(
@@ -807,6 +643,7 @@ SettingsDestination buildReadingDestination() {
             min: ReaderSettings.minSwipePageTurnSensitivity,
             max: ReaderSettings.maxSwipePageTurnSensitivity,
             divisions: 25,
+            defaultValue: ReaderSettings.defaultSwipePageTurnSensitivity,
             // 拖动只跟手预览、松手提交一次：逐 tick 写穿会每帧写库 + 推正文
             // WebView 重注样式 / 重建阅读器页，Android 上压着平台视图拖动掉帧。
             commitOnRelease: true,
@@ -830,11 +667,12 @@ SettingsDestination buildReadingDestination() {
             title: t.wheel_page_turn_interval,
             // 滚动模式的滚轮是无极滚动、不翻页（install.js 的 CONTINUOUS_WHEEL_SCROLL 段），
             // 「翻页间隔」在那里无从谈起；分页与 VN 仍按它限速。
-            visible: (SettingsContext c) => !isContinuous(c),
+            visible: (SettingsContext c) => !_isContinuous(c),
             icon: FushiIcons.mouse,
             min: 150,
             max: 1000,
             divisions: 17,
+            defaultValue: 450,
             // 拖动只跟手预览、松手提交一次：逐 tick 写穿会每帧写库 + 推正文
             // WebView 重注样式 / 重建阅读器页，Android 上压着平台视图拖动掉帧。
             commitOnRelease: true,
@@ -858,6 +696,7 @@ SettingsDestination buildReadingDestination() {
             // VolumeKeyChannel 仅 Android 实现，桌面隐藏此项（TODO-1155）。
             visible: (_) => hostPlatform.isAndroid,
             icon: FushiIcons.volumeUp,
+            defaultValue: true,
             reader: const ReaderPlacement(
               group: ReaderGroup.behavior,
               order: 1,
@@ -879,9 +718,9 @@ SettingsDestination buildReadingDestination() {
             id: 'reading_controls.page_turn_animation',
             title: t.page_turn_animation,
             icon: FushiIcons.animation,
-            enabled: isPaginated,
+            enabled: _isPaginated,
             subtitleBuilder: (SettingsContext c) =>
-                isPaginated(c) ? null : t.page_turn_animation_paginated_only,
+                _isPaginated(c) ? null : t.page_turn_animation_paginated_only,
             defaultValue: ReaderSettings.defaultPageTurnAnimation,
             reader: const ReaderPlacement(
               group: ReaderGroup.behavior,
@@ -919,9 +758,9 @@ SettingsDestination buildReadingDestination() {
             id: 'reading_controls.page_turn_animation_speed',
             title: t.page_turn_animation_speed,
             icon: FushiIcons.speed,
-            enabled: isPaginated,
+            enabled: _isPaginated,
             subtitleBuilder: (SettingsContext c) =>
-                isPaginated(c) ? null : t.page_turn_animation_paginated_only,
+                _isPaginated(c) ? null : t.page_turn_animation_paginated_only,
             defaultValue: ReaderSettings.defaultPageTurnAnimationSpeed,
             reader: const ReaderPlacement(
               group: ReaderGroup.behavior,
@@ -954,9 +793,9 @@ SettingsDestination buildReadingDestination() {
             title: t.page_turn_follow_drag,
             icon: FushiIcons.swipe,
             enabled: (SettingsContext c) =>
-                isPaginated(c) &&
+                _isPaginated(c) &&
                 c.readerSource.pageTurnAnimation.isDirectional,
-            subtitleBuilder: (SettingsContext c) => isPaginated(c)
+            subtitleBuilder: (SettingsContext c) => _isPaginated(c)
                 ? t.page_turn_follow_drag_description
                 : t.page_turn_animation_paginated_only,
             defaultValue: ReaderSettings.defaultPageTurnFollowDrag,
@@ -978,7 +817,7 @@ SettingsDestination buildReadingDestination() {
             title: t.reader_continuous_turn_resistance,
             subtitle: t.reader_continuous_turn_resistance_description,
             icon: FushiIcons.swipe,
-            visible: isContinuous,
+            visible: _isContinuous,
             defaultValue: ContinuousChapterTurnResistance.standard,
             reader: const ReaderPlacement(
               group: ReaderGroup.behavior,
@@ -1018,7 +857,8 @@ SettingsDestination buildReadingDestination() {
             title: t.reader_continuous_seamless_chapters,
             subtitle: t.reader_continuous_seamless_chapters_description,
             icon: FushiIcons.link,
-            visible: isContinuous,
+            defaultValue: false,
+            visible: _isContinuous,
             reader: const ReaderPlacement(
               group: ReaderGroup.behavior,
               order: 17,
@@ -1038,6 +878,7 @@ SettingsDestination buildReadingDestination() {
             title: t.reader_tap_lookup_enabled,
             subtitle: t.reader_tap_lookup_description,
             icon: FushiIcons.touch,
+            defaultValue: true,
             reader: const ReaderPlacement(
               group: ReaderGroup.behavior,
               order: 0,
@@ -1052,7 +893,12 @@ SettingsDestination buildReadingDestination() {
           SettingsSwitchItem(
             id: 'reading_controls.invert_volume_buttons',
             title: t.invert_volume_buttons,
+            visibleParentId: 'reading_controls.volume_page_turning',
+            visible: (SettingsContext c) =>
+                hostPlatform.isAndroid &&
+                c.readerSource.volumePageTurningEnabled,
             icon: FushiIcons.swapVert,
+            defaultValue: false,
             reader: const ReaderPlacement(
               group: ReaderGroup.behavior,
               order: 2,
@@ -1068,6 +914,7 @@ SettingsDestination buildReadingDestination() {
             id: 'reading_controls.invert_swipe_direction',
             title: t.invert_swipe_direction,
             icon: FushiIcons.swipe,
+            defaultValue: true,
             reader: const ReaderPlacement(
               group: ReaderGroup.behavior,
               order: 3,
@@ -1084,6 +931,7 @@ SettingsDestination buildReadingDestination() {
             id: 'reading_controls.reverse_arrow_page_turn',
             title: t.reverse_arrow_page_turn,
             icon: FushiIcons.swap,
+            defaultValue: false,
             reader: const ReaderPlacement(
               group: ReaderGroup.behavior,
               order: 4,
@@ -1097,449 +945,652 @@ SettingsDestination buildReadingDestination() {
           ),
         ],
       ),
-      // 工具栏：样式、显隐行为与按钮布局；「恢复默认」动作行紧跟布局编辑器。
-      SettingsSection(
-        id: 'reading.section.toolbar',
-        presentation: SettingsSectionPresentation.alwaysExpanded,
-        title: t.settings_reading_section_toolbar,
-        items: <SettingsItem>[
-          // 工具栏样式（2026-10，M3 Expressive toolbars）：悬浮（默认，胶囊浮在正文
-          // 上、随点击显隐、正文满屏）/ 贴边（整宽实体条，给依赖旧形态的用户）。
-          // 两种样式的预留高不同 → 走重锚通道。
-          SettingsSegmentedItem<String>(
-            id: 'reading_controls.toolbar_style',
-            title: t.reader_toolbar_style_title,
-            subtitle: t.reader_toolbar_style_hint,
-            icon: FushiIcons.viewAgenda,
-            reader: const ReaderPlacement(
-              group: ReaderGroup.behavior,
-              order: 11,
-            ),
-            options: <SettingsSegmentOption<String>>[
-              SettingsSegmentOption<String>(
-                value: 'floating',
-                label: t.reader_toolbar_style_floating,
-                icon: FushiIcons.pictureInPicture,
-              ),
-              SettingsSegmentOption<String>(
-                value: 'docked',
-                label: t.reader_toolbar_style_docked,
-                icon: FushiIcons.webAsset,
-              ),
-            ],
-            selected: (SettingsContext c) =>
-                c.appModel.prefsRepo.readerToolbarStyle,
-            onChanged: (SettingsContext c, String value) async {
-              await c.appModel.prefsRepo.setReaderToolbarStyle(value);
-              notifyReaderChromeReanchored(c);
-            },
-          ),
-          // TODO-975 决策#2：顶部进度悬浮开关（点击唤出 + 自动收起 + 不占正文位置）。
-          // 仅当进度本身开启时显示。切换改变预留高 → 走重锚通道。
-          // TODO-1029：「悬浮控制栏」开关（原「点击空白处隐藏控制栏」）紧挨「悬浮阅读
-          // 进度」分到一起——两个悬浮类开关相邻。持久化 key（tap_empty_hide_chrome）、
-          // 运行时行为（TODO-975 决策#3：同时把底栏切到悬浮模式）不变，仅改显示名 +
-          // 面板/设置页位置（order 11→18，紧随 top_progress_floating=17）。
-          SettingsSwitchItem(
-            id: 'reading_controls.tap_empty_hide_chrome',
-            title: t.tap_empty_hide_chrome,
-            subtitle: t.settings_reading_floating_chrome_hint,
-            icon: FushiIcons.fullscreen,
-            reader: const ReaderPlacement(
-              group: ReaderGroup.behavior,
-              order: 18,
-            ),
-            value: (SettingsContext settingsContext) =>
-                settingsContext.readerSource.tapEmptyToHideChrome,
-            onChanged: (SettingsContext settingsContext, bool value) {
-              settingsContext.readerSource.toggleTapEmptyToHideChrome();
-              // TODO-975 决策#3：此开关现同时把底栏切到悬浮模式，改变底栏预留高 →
-              // 走重锚通道（连续模式滚动保位）。
-              notifyReaderChromeReanchored(settingsContext);
-            },
-          ),
-          // TODO-975 决策#1：悬浮 chrome 唤出后自动收起的时长（秒，顶部/底栏共用）。
-          // 仅当存在任一悬浮 chrome（顶部进度悬浮 或 点空白隐藏=底栏悬浮）时显示。
-          // 纯时长不改预留高 → 走 settings 刷新即可，无需重锚。
-          SettingsSliderItem(
-            id: 'reading_controls.auto_hide_chrome_duration',
-            titleReadout: true,
-            title: t.reader_auto_hide_chrome_duration,
-            icon: FushiIcons.timer,
-            min: 1,
-            max: 10,
-            divisions: 9,
-            visible: (SettingsContext c) => c.readerSource.tapEmptyToHideChrome,
-            // 拖动只跟手预览、松手提交一次：逐 tick 写穿会每帧写库 + 推正文
-            // WebView 重注样式 / 重建阅读器页，Android 上压着平台视图拖动掉帧。
-            commitOnRelease: true,
-            reader: const ReaderPlacement(
-              group: ReaderGroup.behavior,
-              order: 19,
-            ),
-            value: (SettingsContext settingsContext) =>
-                settingsContext.readerSource.autoHideChromeMillis / 1000.0,
-            label: (double value) => '${value.round()}s',
-            onChanged: (SettingsContext settingsContext, double value) {
-              settingsContext.readerSource.setAutoHideChromeMillis(
-                (value * 1000).round(),
-              );
-              notifyReaderChromeChanged(settingsContext);
-            },
-          ),
-          SettingsSwitchItem(
-            id: 'reading_controls.status_footer_persistent',
-            title: t.reader_status_persistent,
-            subtitle: t.reader_status_persistent_subtitle,
-            icon: FushiIcons.pin,
-            visible: (SettingsContext c) => c.readerSource.tapEmptyToHideChrome,
-            reader: const ReaderPlacement(
-              group: ReaderGroup.behavior,
-              order: 29,
-            ),
-            value: (SettingsContext c) => c.readerSource.statusFooterPersistent,
-            onChanged: (SettingsContext c, bool value) {
-              c.readerSource.toggleStatusFooterPersistent();
-              notifyReaderChromeReanchored(c);
-            },
-          ),
-          // 关掉顶栏和底栏，由应用内悬浮球接管（返回 / 设置 / 开回栏固定在球上）。
-          // 偏好只在应用内悬浮球开着时生效（readerToolbarsHidden），所以拨开时球若
-          // 关着就一并打开（setHideReaderToolbars）；球后来被关掉则栏自动回来，
-          // 副标题说明原因。改变栏的占位 → 走重锚通道。
-          SettingsSwitchItem(
-            id: 'reading_controls.hide_toolbars',
-            title: t.reader_toolbars_hide,
-            icon: FushiIcons.webAssetOff,
-            subtitleBuilder: (SettingsContext c) =>
-                c.readerSource.hideToolbars &&
-                    !c.appModel.prefsRepo.floatingBallInApp
-                ? t.reader_toolbars_hide_ball_off
-                : t.reader_toolbars_hide_subtitle,
-            reader: const ReaderPlacement(
-              group: ReaderGroup.behavior,
-              order: 21,
-            ),
-            value: (SettingsContext c) => c.readerSource.hideToolbars,
-            onChanged: (SettingsContext c, bool value) async {
-              await setHideReaderToolbars(c.appModel, value);
-              notifyReaderChromeReanchored(c);
-            },
-          ),
-          // 纯位置镜像（左右手布局偏好，与翻页方向无关），跟工具栏放一起。
-          SettingsSwitchItem(
-            id: 'reading_display.reverse_reader_bottom_bar',
-            title: t.reverse_reader_bottom_bar,
-            subtitle: t.settings_reading_reverse_bottom_bar_hint,
-            icon: FushiIcons.swap,
-            reader: const ReaderPlacement(
-              group: ReaderGroup.behavior,
-              // order 13：behavior 组内已用 0-9/11/12（10 在 listening），取末位
-              // 空号，避免与 volume_page_turning_speed(6)/keep_screen_awake(7) 撞号。
-              order: 13,
-            ),
-            value: (SettingsContext c) =>
-                c.appModel.prefsRepo.reverseReaderBottomBar,
-            onChanged: (SettingsContext c, bool value) {
-              c.appModel.prefsRepo.toggleReverseReaderBottomBar();
-              notifyReaderChromeChanged(c);
-            },
-          ),
-          // 工具栏按钮布局编辑器已收进独立子页（反馈 JONk4qmF8V：自定义布局集中管理，
-          // 「设置 › 外观 › 自定义布局」链到同一子页）。编辑器 item 本身保留
-          // ReaderPlacement，阅读器快捷面板照旧直接出现编辑器。
-          SettingsNavigationItem(
-            id: 'reading_controls.open_toolbar_layout',
-            title: t.reader_control_editor_title,
-            subtitle: t.settings_custom_layouts_reader_toolbar_hint,
-            icon: FushiIcons.dashboardCustomize,
-            child: buildReaderToolbarLayoutDestination,
-          ),
-        ],
-      ),
-      // 读数与屏幕：阅读时屏幕上显示哪些读数、是否常亮。
-      SettingsSection(
-        id: 'reading.section.chrome',
-        presentation: SettingsSectionPresentation.alwaysExpanded,
-        title: t.settings_reading_section_display,
-        items: <SettingsItem>[
-          SettingsSwitchItem(
-            id: 'reading_controls.show_top_progress_bar',
-            title: t.show_top_progress_bar,
-            icon: FushiIcons.dataUsage,
-            reader: const ReaderPlacement(
-              group: ReaderGroup.behavior,
-              order: 12,
-            ),
-            value: (SettingsContext settingsContext) =>
-                settingsContext.readerSource.showTopProgressBar,
-            onChanged: (SettingsContext settingsContext, bool value) {
-              settingsContext.readerSource.toggleShowTopProgressBar();
-              // TODO-975 需求 A：开/关顶部进度改变了喂 WebView 的预留高（关进度回收
-              // 18px），走重锚通道保住连续模式滚动位置。
-              notifyReaderChromeReanchored(settingsContext);
-            },
-          ),
-          // 常驻页眉 / 页脚（反馈 JONk4qmF8V）：左中右槽位拖放，内容默认全空。
-          SettingsNavigationItem(
-            id: 'reading_controls.open_status_bar',
-            title: t.reader_status_bar_title,
-            subtitle: t.reader_status_bar_subtitle,
-            icon: FushiIcons.viewAgenda,
-            child: buildReaderStatusBarDestination,
-          ),
-          // 读数胶囊（底部右下角）的各段开关 + 常驻开关。开关段数会改变读数是否整条
-          // 不画（四段都关时回收预留），常驻会改变悬浮态预留 → 都走重锚通道。
-          SettingsSwitchItem(
-            id: 'reading_controls.show_reading_timer',
-            title: t.reader_timer_show,
-            icon: FushiIcons.timer,
-            reader: const ReaderPlacement(
-              group: ReaderGroup.behavior,
-              order: 26,
-            ),
-            value: (SettingsContext c) => c.readerSource.showReadingTimer,
-            onChanged: (SettingsContext c, bool value) {
-              c.readerSource.toggleShowReadingTimer();
-              notifyReaderChromeReanchored(c);
-            },
-          ),
-          SettingsSwitchItem(
-            id: 'reading_controls.show_session_chars',
-            title: t.reader_status_show_session_chars,
-            icon: FushiIcons.textFields,
-            reader: const ReaderPlacement(
-              group: ReaderGroup.behavior,
-              order: 27,
-            ),
-            value: (SettingsContext c) => c.readerSource.showSessionChars,
-            onChanged: (SettingsContext c, bool value) {
-              c.readerSource.toggleShowSessionChars();
-              notifyReaderChromeReanchored(c);
-            },
-          ),
-          SettingsSwitchItem(
-            id: 'reading_controls.show_chars_per_hour',
-            title: t.reader_status_show_chars_per_hour,
-            icon: FushiIcons.speed,
-            reader: const ReaderPlacement(
-              group: ReaderGroup.behavior,
-              order: 28,
-            ),
-            value: (SettingsContext c) => c.readerSource.showCharsPerHour,
-            onChanged: (SettingsContext c, bool value) {
-              c.readerSource.toggleShowCharsPerHour();
-              notifyReaderChromeReanchored(c);
-            },
-          ),
-          SettingsSwitchItem(
-            id: 'reading_controls.keep_screen_awake',
-            title: t.keep_screen_awake,
-            icon: FushiIcons.lightbulb,
-            reader: const ReaderPlacement(
-              group: ReaderGroup.behavior,
-              order: 7,
-            ),
-            value: (SettingsContext settingsContext) =>
-                settingsContext.readerSource.keepScreenAwake,
-            onChanged: setKeepScreenAwake,
-          ),
-        ],
-      ),
-      // 低频的排版微调与图片处理，默认折叠。
-      SettingsSection(
-        id: 'reading.section.advanced_typography',
-        presentation: SettingsSectionPresentation.collapsed,
-        title: t.settings_reading_section_advanced,
-        items: <SettingsItem>[
-          SettingsSwitchItem(
-            id: 'reading_display.prioritize_reader_styles',
-            title: t.reader_reader_styles,
-            subtitle: t.settings_reading_prioritize_book_styles_hint,
-            icon: FushiIcons.ankiCard,
-            reader: const ReaderPlacement(group: ReaderGroup.layout, order: 19),
-            value: (SettingsContext c) =>
-                c.readerSource.readerPrioritizeReaderStyles,
-            onChanged: (SettingsContext c, bool value) async {
-              await c.readerSource.setReaderPrioritizeReaderStyles(value);
-              notifyReaderLayoutChanged(c);
-            },
-          ),
-          SettingsSwitchItem(
-            id: 'reading_display.vert_kerning',
-            title: t.reader_vert_kerning,
-            subtitle: t.settings_reading_vert_kerning_hint,
-            icon: FushiIcons.spaceBar,
-            visible: isVertical,
-            reader: const ReaderPlacement(group: ReaderGroup.layout, order: 17),
-            value: (SettingsContext c) =>
-                c.readerSource.readerEnableVerticalFontKerning,
-            onChanged: (SettingsContext c, bool value) {
-              c.readerSource.setReaderEnableVerticalFontKerning(value);
-              notifyReaderSettingsChanged(c);
-            },
-          ),
-          SettingsSwitchItem(
-            id: 'reading_display.font_vpal',
-            title: t.reader_font_vpal,
-            subtitle: t.settings_reading_vpal_hint,
-            icon: FushiIcons.formatShapes,
-            visible: vpalApplies,
-            reader: const ReaderPlacement(group: ReaderGroup.layout, order: 18),
-            value: (SettingsContext c) => c.readerSource.readerEnableFontVPAL,
-            onChanged: (SettingsContext c, bool value) {
-              c.readerSource.setReaderEnableFontVPAL(value);
-              notifyReaderSettingsChanged(c);
-            },
-          ),
-          // TODO-861④（移植 Hoshi `f286108`）：图片防剧透模糊。加 `blurred` 类需重跑
-          // 分页脚本（非纯 CSS），故走结构 reload（notifyReaderLayoutChanged）。
-          SettingsSwitchItem(
-            id: 'reading_display.blur_images',
-            title: t.reader_blur_images,
-            subtitle: t.settings_reading_blur_images_hint,
-            icon: FushiIcons.blur,
-            reader: const ReaderPlacement(group: ReaderGroup.layout, order: 21),
-            value: (SettingsContext c) => c.readerSource.readerBlurImages,
-            onChanged: (SettingsContext c, bool value) async {
-              await c.readerSource.setReaderBlurImages(value);
-              notifyReaderLayoutChanged(c);
-            },
-          ),
-          // TODO-1128（受限方案 A）：把 0 字符单图 spine 章并入相邻正文章连续显示，
-          // 不再各占一页/一条目录。结构性布局键（改虚拟页映射 + 注入章 DOM），故走
-          // notifyReaderLayoutChanged（重建 spread map + 重排）。**默认开**
-          // （ReaderSettings.mergeImagePages 的 `_get` 真值就是 true）——旧注释写
-          // 「默认关」已过期。
-          SettingsSwitchItem(
-            id: 'reading_display.merge_image_pages',
-            title: t.reader_merge_image_pages,
-            subtitle: t.reader_merge_image_pages_subtitle,
-            icon: FushiIcons.collection,
-            reader: const ReaderPlacement(group: ReaderGroup.layout, order: 22),
-            value: (SettingsContext c) => c.readerSource.readerMergeImagePages,
-            onChanged: (SettingsContext c, bool value) async {
-              await c.readerSource.setReaderMergeImagePages(value);
-              notifyReaderLayoutChanged(c);
-            },
-          ),
-          SettingsSegmentedItem<String>(
-            id: 'reading_display.render_engine',
-            title: t.reader_render_engine,
-            subtitle: t.reader_render_engine_hint,
-            icon: FushiIcons.formatShapes,
-            defaultValue: 'webview',
-            reader: const ReaderPlacement(group: ReaderGroup.layout, order: 30),
-            options: <SettingsSegmentOption<String>>[
-              SettingsSegmentOption<String>(
-                value: 'fushi_layout',
-                label: t.reader_render_engine_fushi_layout,
-              ),
-              SettingsSegmentOption<String>(
-                value: 'webview',
-                label: t.reader_render_engine_webview,
-              ),
-            ],
-            selected: (SettingsContext c) => c.readerSource.readerRenderEngine,
-            onChanged: (SettingsContext c, String value) async {
-              await c.readerSource.setReaderRenderEngine(value);
-              notifyReaderLayoutChanged(c);
-            },
-          ),
-          SettingsSegmentedItem<String>(
-            id: 'reading_display.popup_render_engine',
-            title: t.reader_popup_render_engine,
-            subtitle: t.reader_popup_render_engine_hint,
-            icon: FushiIcons.ankiCard,
-            defaultValue: 'webview',
-            options: <SettingsSegmentOption<String>>[
-              SettingsSegmentOption<String>(
-                value: 'fushi_layout',
-                label: t.reader_render_engine_fushi_layout,
-              ),
-              SettingsSegmentOption<String>(
-                value: 'webview',
-                label: t.reader_render_engine_webview,
-              ),
-            ],
-            selected: (SettingsContext c) => c.readerSource.popupRenderEngine,
-            onChanged: (SettingsContext c, String value) async {
-              await c.readerSource.setPopupRenderEngine(value);
-              notifyReaderSettingsChanged(c);
-            },
-          ),
-          SettingsSwitchItem(
-            id: 'reading_display.typography_kihon_hanmen',
-            title: t.reader_typography_kihon_hanmen,
-            subtitle: t.reader_typography_kihon_hanmen_hint,
-            icon: FushiIcons.spaceBar,
-            reader: const ReaderPlacement(group: ReaderGroup.layout, order: 31),
-            value: (SettingsContext c) =>
-                c.readerSource.readerTypographyKihonHanmen,
-            onChanged: (SettingsContext c, bool value) async {
-              await c.readerSource.setReaderTypographyKihonHanmen(value);
-              notifyReaderLayoutChanged(c);
-            },
-          ),
-          SettingsSwitchItem(
-            id: 'reading_display.typography_hanging_punctuation',
-            title: t.reader_typography_hanging_punctuation,
-            subtitle: t.reader_typography_hanging_punctuation_hint,
-            icon: FushiIcons.formatShapes,
-            reader: const ReaderPlacement(group: ReaderGroup.layout, order: 32),
-            value: (SettingsContext c) =>
-                c.readerSource.readerTypographyHangingPunctuation,
-            onChanged: (SettingsContext c, bool value) async {
-              await c.readerSource.setReaderTypographyHangingPunctuation(value);
-              notifyReaderLayoutChanged(c);
-            },
-          ),
-          SettingsSwitchItem(
-            id: 'reading_display.typography_harmonize_fonts',
-            title: t.reader_typography_harmonize_fonts,
-            subtitle: t.reader_typography_harmonize_fonts_hint,
-            icon: FushiIcons.formatShapes,
-            reader: const ReaderPlacement(group: ReaderGroup.layout, order: 33),
-            value: (SettingsContext c) =>
-                c.readerSource.readerTypographyHarmonizeFonts,
-            onChanged: (SettingsContext c, bool value) async {
-              await c.readerSource.setReaderTypographyHarmonizeFonts(value);
-              notifyReaderLayoutChanged(c);
-            },
-          ),
-          SettingsSegmentedItem<String>(
-            id: 'reading_display.typography_punctuation_style',
-            title: t.reader_typography_punctuation_style,
-            subtitle: t.reader_typography_punctuation_style_hint,
-            icon: FushiIcons.spaceBar,
-            defaultValue: 'normal',
-            reader: const ReaderPlacement(group: ReaderGroup.layout, order: 34),
-            options: <SettingsSegmentOption<String>>[
-              SettingsSegmentOption<String>(
-                value: 'normal',
-                label: t.reader_typography_punctuation_normal,
-              ),
-              SettingsSegmentOption<String>(
-                value: 'kaiming',
-                label: t.reader_typography_punctuation_kaiming,
-              ),
-              SettingsSegmentOption<String>(
-                value: 'fullwidth',
-                label: t.reader_typography_punctuation_fullwidth,
-              ),
-            ],
-            selected: (SettingsContext c) =>
-                c.readerSource.readerTypographyPunctuationStyle,
-            onChanged: (SettingsContext c, String value) async {
-              await c.readerSource.setReaderTypographyPunctuationStyle(value);
-              notifyReaderLayoutChanged(c);
-            },
-          ),
-        ],
-      ),
+      _readingToolbarSection(),
+      _readingChromeSection(),
+      _readingAdvancedTypographySection(),
     ],
   );
 }
+
+// 分页与跨页：单双页 / 中缝折痕作用于一章内的文字分栏；跨页模式 / 方向作用于整页插图章节的配对，
+// 两者互相独立，所以放在一起、各自说明。
+SettingsSection _readingPagesSection() => SettingsSection(
+  id: 'reading.section.pages',
+  presentation: SettingsSectionPresentation.collapsed,
+  title: t.settings_reading_section_pages,
+  summaryBuilder: (SettingsContext c) =>
+      settingsSectionModifiedSummary(_readingPagesSection(), c),
+  items: <SettingsItem>[
+    // 「单双页」：同一章内的文字排成一栏还是两栏，仅翻页模式生效（_isPaginated
+    // 门控）。id / 持久化 key（page_columns）/ ReaderPlacement 沿用旧「每页列数」。
+    SettingsSegmentedItem<ReaderPageSpread>(
+      id: 'reading_display.page_columns',
+      title: t.reader_page_spread,
+      subtitle: t.reader_page_spread_subtitle,
+      icon: FushiIcons.viewColumn,
+      visible: _isPaginated,
+      controlBelow: true,
+      reader: const ReaderPlacement(group: ReaderGroup.layout, order: 8),
+      defaultValue: ReaderPageSpread.auto,
+      options: <SettingsSegmentOption<ReaderPageSpread>>[
+        SettingsSegmentOption<ReaderPageSpread>(
+          value: ReaderPageSpread.auto,
+          label: t.reader_page_spread_auto,
+        ),
+        SettingsSegmentOption<ReaderPageSpread>(
+          value: ReaderPageSpread.single,
+          label: t.reader_page_spread_single,
+        ),
+        SettingsSegmentOption<ReaderPageSpread>(
+          value: ReaderPageSpread.double,
+          label: t.reader_page_spread_double,
+        ),
+      ],
+      selected: (SettingsContext c) => c.readerSource.readerPageSpread,
+      onChanged: (SettingsContext c, ReaderPageSpread v) async {
+        await c.readerSource.setReaderPageSpread(v);
+        notifyReaderLayoutChanged(c);
+      },
+    ),
+    // 中缝折痕：一屏两页（单双页 = 双页，或「自动」解析成双页）时在两页
+    // 之间画书脊阴影。纯 CSS，热下发不重排。只在真能生效时露出（_pageCreaseApplies）。
+    SettingsSwitchItem(
+      id: 'reading_display.page_crease',
+      title: t.reader_page_crease,
+      subtitle: t.reader_page_crease_subtitle,
+      icon: FushiIcons.books,
+      defaultValue: false,
+      visible: _pageCreaseApplies,
+      reader: const ReaderPlacement(group: ReaderGroup.layout, order: 9),
+      value: (SettingsContext c) => c.readerSource.readerPageCrease,
+      onChanged: (SettingsContext c, bool v) async {
+        await c.readerSource.setReaderPageCrease(v);
+        notifyReaderSettingsChanged(c);
+      },
+    ),
+    SettingsSegmentedItem<String>(
+      id: 'reading_display.spread_mode',
+      title: t.spread_mode,
+      subtitle: t.settings_reading_spread_mode_hint,
+      icon: FushiIcons.books,
+      controlBelow: true,
+      defaultValue: 'off',
+      reader: const ReaderPlacement(group: ReaderGroup.layout, order: 6),
+      options: <SettingsSegmentOption<String>>[
+        SettingsSegmentOption<String>(
+          value: 'off',
+          label: t.spread_off,
+          tooltip: t.spread_off,
+        ),
+        SettingsSegmentOption<String>(
+          value: 'on',
+          label: t.spread_on,
+          tooltip: t.spread_on,
+        ),
+        SettingsSegmentOption<String>(
+          value: 'auto',
+          label: t.spread_auto,
+          tooltip: t.spread_auto,
+        ),
+      ],
+      selected: (SettingsContext c) => c.readerSource.readerSpreadMode,
+      onChanged: (SettingsContext c, String v) async {
+        await c.readerSource.setReaderSpreadMode(v);
+        notifyReaderLayoutChanged(c);
+      },
+    ),
+    SettingsSegmentedItem<String>(
+      id: 'reading_display.spread_direction',
+      title: t.spread_direction,
+      icon: FushiIcons.swap,
+      controlBelow: true,
+      defaultValue: 'rtl',
+      visibleParentId: 'reading_display.spread_mode',
+      visible: (SettingsContext c) => c.readerSource.readerSpreadMode != 'off',
+      enabled: (SettingsContext c) =>
+          !c.readerSource.readerSpreadDirectionFromBook,
+      subtitleBuilder: (SettingsContext c) =>
+          c.readerSource.readerSpreadDirectionFromBook
+          ? t.reader_book_layout_from_book
+          : null,
+      reader: const ReaderPlacement(group: ReaderGroup.layout, order: 7),
+      // label 用本地化全称（从右到左/从左到右），不再用只有排版从业者
+      // 认识的 RTL/LTR 缩写；分段条过宽时设置行按
+      // [settingsSegmentedPlacement] 自己换形态（独占一行，再放不下收成
+      // 菜单）。
+      options: <SettingsSegmentOption<String>>[
+        SettingsSegmentOption<String>(
+          value: 'rtl',
+          label: t.spread_direction_rtl,
+          tooltip: t.spread_direction_rtl,
+        ),
+        SettingsSegmentOption<String>(
+          value: 'ltr',
+          label: t.spread_direction_ltr,
+          tooltip: t.spread_direction_ltr,
+        ),
+      ],
+      selected: (SettingsContext c) => c.readerSource.readerSpreadDirection,
+      onChanged: (SettingsContext c, String v) async {
+        await c.readerSource.setReaderSpreadDirection(v);
+        notifyReaderLayoutChanged(c);
+      },
+    ),
+  ],
+);
+
+// 页边距单独成组：四个值都是百分比（左右 = vw / 上下 = vh），与字体排版是两类调整。
+SettingsSection _readingMarginsSection() => SettingsSection(
+  id: 'reading.section.margins',
+  presentation: SettingsSectionPresentation.collapsed,
+  title: t.settings_reading_section_margins,
+  summaryBuilder: (SettingsContext c) =>
+      settingsSectionModifiedSummary(_readingMarginsSection(), c),
+  items: <SettingsItem>[
+    // TODO-362（PR#3 响应式页边距）：四个边距都是百分比（左右 = vw / 上下 = vh），
+    // 默认左右各 2%、上下 0%。范围 0~50%，禁止负值（负值与百分比语义冲突，且
+    // CSS padding 不接受负值）。格式带 `%` 提示用户这是百分比。
+    SettingsStepperItem(
+      id: 'reading_display.margin_top',
+      title: t.margin_top,
+      icon: FushiIcons.borderTop,
+      min: 0,
+      max: 50,
+      step: 1,
+      defaultValue: ReaderSettings.defaultMarginTopPercent,
+      reader: const ReaderPlacement(group: ReaderGroup.layout, order: 10),
+      value: (SettingsContext c) => c.readerSource.readerMarginTop,
+      format: (double v) => '${v.round()}%',
+      onChanged: (SettingsContext c, double v) {
+        c.readerSource.setReaderMarginTop(v);
+        notifyReaderSettingsChanged(c);
+      },
+    ),
+    SettingsStepperItem(
+      id: 'reading_display.margin_bottom',
+      title: t.margin_bottom,
+      icon: FushiIcons.borderBottom,
+      min: 0,
+      max: 50,
+      step: 1,
+      defaultValue: ReaderSettings.defaultMarginBottomPercent,
+      reader: const ReaderPlacement(group: ReaderGroup.layout, order: 11),
+      value: (SettingsContext c) => c.readerSource.readerMarginBottom,
+      format: (double v) => '${v.round()}%',
+      onChanged: (SettingsContext c, double v) {
+        c.readerSource.setReaderMarginBottom(v);
+        notifyReaderSettingsChanged(c);
+      },
+    ),
+    SettingsStepperItem(
+      id: 'reading_display.margin_left',
+      title: t.margin_left,
+      icon: FushiIcons.borderLeft,
+      min: 0,
+      max: 50,
+      step: 1,
+      defaultValue: ReaderSettings.defaultMarginLeftPercent,
+      reader: const ReaderPlacement(group: ReaderGroup.layout, order: 12),
+      value: (SettingsContext c) => c.readerSource.readerMarginLeft,
+      format: (double v) => '${v.round()}%',
+      onChanged: (SettingsContext c, double v) {
+        c.readerSource.setReaderMarginLeft(v);
+        notifyReaderSettingsChanged(c);
+      },
+    ),
+    SettingsStepperItem(
+      id: 'reading_display.margin_right',
+      title: t.margin_right,
+      icon: FushiIcons.borderRight,
+      min: 0,
+      max: 50,
+      step: 1,
+      defaultValue: ReaderSettings.defaultMarginRightPercent,
+      reader: const ReaderPlacement(group: ReaderGroup.layout, order: 13),
+      value: (SettingsContext c) => c.readerSource.readerMarginRight,
+      format: (double v) => '${v.round()}%',
+      onChanged: (SettingsContext c, double v) {
+        c.readerSource.setReaderMarginRight(v);
+        notifyReaderSettingsChanged(c);
+      },
+    ),
+  ],
+);
+
+// 工具栏：样式、显隐行为与按钮布局；「恢复默认」动作行紧跟布局编辑器。
+SettingsSection _readingToolbarSection() => SettingsSection(
+  id: 'reading.section.toolbar',
+  presentation: SettingsSectionPresentation.collapsed,
+  title: t.settings_reading_section_toolbar,
+  summaryBuilder: (SettingsContext c) =>
+      settingsSectionModifiedSummary(_readingToolbarSection(), c),
+  items: <SettingsItem>[
+    // 工具栏样式（2026-10，M3 Expressive toolbars）：悬浮（默认，胶囊浮在正文
+    // 上、随点击显隐、正文满屏）/ 贴边（整宽实体条，给依赖旧形态的用户）。
+    // 两种样式的预留高不同 → 走重锚通道。
+    SettingsSegmentedItem<String>(
+      id: 'reading_controls.toolbar_style',
+      title: t.reader_toolbar_style_title,
+      subtitle: t.reader_toolbar_style_hint,
+      icon: FushiIcons.viewAgenda,
+      defaultValue: 'floating',
+      reader: const ReaderPlacement(group: ReaderGroup.behavior, order: 11),
+      options: <SettingsSegmentOption<String>>[
+        SettingsSegmentOption<String>(
+          value: 'floating',
+          label: t.reader_toolbar_style_floating,
+          icon: FushiIcons.pictureInPicture,
+        ),
+        SettingsSegmentOption<String>(
+          value: 'docked',
+          label: t.reader_toolbar_style_docked,
+          icon: FushiIcons.webAsset,
+        ),
+      ],
+      selected: (SettingsContext c) => c.appModel.prefsRepo.readerToolbarStyle,
+      onChanged: (SettingsContext c, String value) async {
+        await c.appModel.prefsRepo.setReaderToolbarStyle(value);
+        notifyReaderChromeReanchored(c);
+      },
+    ),
+    // TODO-975 决策#2：顶部进度悬浮开关（点击唤出 + 自动收起 + 不占正文位置）。
+    // 仅当进度本身开启时显示。切换改变预留高 → 走重锚通道。
+    // TODO-1029：「悬浮控制栏」开关（原「点击空白处隐藏控制栏」）紧挨「悬浮阅读
+    // 进度」分到一起——两个悬浮类开关相邻。持久化 key（tap_empty_hide_chrome）、
+    // 运行时行为（TODO-975 决策#3：同时把底栏切到悬浮模式）不变，仅改显示名 +
+    // 面板/设置页位置（order 11→18，紧随 top_progress_floating=17）。
+    SettingsSwitchItem(
+      id: 'reading_controls.tap_empty_hide_chrome',
+      title: t.tap_empty_hide_chrome,
+      subtitle: t.settings_reading_floating_chrome_hint,
+      icon: FushiIcons.fullscreen,
+      defaultValue: true,
+      reader: const ReaderPlacement(group: ReaderGroup.behavior, order: 18),
+      value: (SettingsContext settingsContext) =>
+          settingsContext.readerSource.tapEmptyToHideChrome,
+      onChanged: (SettingsContext settingsContext, bool value) {
+        settingsContext.readerSource.toggleTapEmptyToHideChrome();
+        // TODO-975 决策#3：此开关现同时把底栏切到悬浮模式，改变底栏预留高 →
+        // 走重锚通道（连续模式滚动保位）。
+        notifyReaderChromeReanchored(settingsContext);
+      },
+    ),
+    // TODO-975 决策#1：悬浮 chrome 唤出后自动收起的时长（秒，顶部/底栏共用）。
+    // 仅当存在任一悬浮 chrome（顶部进度悬浮 或 点空白隐藏=底栏悬浮）时显示。
+    // 纯时长不改预留高 → 走 settings 刷新即可，无需重锚。
+    SettingsSliderItem(
+      id: 'reading_controls.auto_hide_chrome_duration',
+      titleReadout: true,
+      title: t.reader_auto_hide_chrome_duration,
+      icon: FushiIcons.timer,
+      min: 1,
+      max: 10,
+      divisions: 9,
+      defaultValue: kDefaultAutoHideChromeMillis / 1000.0,
+      visibleParentId: 'reading_controls.tap_empty_hide_chrome',
+      visible: (SettingsContext c) => c.readerSource.tapEmptyToHideChrome,
+      // 拖动只跟手预览、松手提交一次：逐 tick 写穿会每帧写库 + 推正文
+      // WebView 重注样式 / 重建阅读器页，Android 上压着平台视图拖动掉帧。
+      commitOnRelease: true,
+      reader: const ReaderPlacement(group: ReaderGroup.behavior, order: 19),
+      value: (SettingsContext settingsContext) =>
+          settingsContext.readerSource.autoHideChromeMillis / 1000.0,
+      label: (double value) => '${value.round()}s',
+      onChanged: (SettingsContext settingsContext, double value) {
+        settingsContext.readerSource.setAutoHideChromeMillis(
+          (value * 1000).round(),
+        );
+        notifyReaderChromeChanged(settingsContext);
+      },
+    ),
+    SettingsSwitchItem(
+      id: 'reading_controls.status_footer_persistent',
+      title: t.reader_status_persistent,
+      subtitle: t.reader_status_persistent_subtitle,
+      icon: FushiIcons.pin,
+      defaultValue: true,
+      visibleParentId: 'reading_controls.tap_empty_hide_chrome',
+      visible: (SettingsContext c) => c.readerSource.tapEmptyToHideChrome,
+      reader: const ReaderPlacement(group: ReaderGroup.behavior, order: 29),
+      value: (SettingsContext c) => c.readerSource.statusFooterPersistent,
+      onChanged: (SettingsContext c, bool value) {
+        c.readerSource.toggleStatusFooterPersistent();
+        notifyReaderChromeReanchored(c);
+      },
+    ),
+    // 关掉顶栏和底栏，由应用内悬浮球接管（返回 / 设置 / 开回栏固定在球上）。
+    // 偏好只在应用内悬浮球开着时生效（readerToolbarsHidden），所以拨开时球若
+    // 关着就一并打开（setHideReaderToolbars）；球后来被关掉则栏自动回来，
+    // 副标题说明原因。改变栏的占位 → 走重锚通道。
+    SettingsSwitchItem(
+      id: 'reading_controls.hide_toolbars',
+      title: t.reader_toolbars_hide,
+      icon: FushiIcons.webAssetOff,
+      defaultValue: false,
+      subtitleBuilder: (SettingsContext c) =>
+          c.readerSource.hideToolbars && !c.appModel.prefsRepo.floatingBallInApp
+          ? t.reader_toolbars_hide_ball_off
+          : t.reader_toolbars_hide_subtitle,
+      reader: const ReaderPlacement(group: ReaderGroup.behavior, order: 21),
+      value: (SettingsContext c) => c.readerSource.hideToolbars,
+      onChanged: (SettingsContext c, bool value) async {
+        await setHideReaderToolbars(c.appModel, value);
+        notifyReaderChromeReanchored(c);
+      },
+    ),
+    // 纯位置镜像（左右手布局偏好，与翻页方向无关），跟工具栏放一起。
+    SettingsSwitchItem(
+      id: 'reading_display.reverse_reader_bottom_bar',
+      title: t.reverse_reader_bottom_bar,
+      subtitle: t.settings_reading_reverse_bottom_bar_hint,
+      icon: FushiIcons.swap,
+      defaultValue: false,
+      reader: const ReaderPlacement(
+        group: ReaderGroup.behavior,
+        // order 13：behavior 组内已用 0-9/11/12（10 在 listening），取末位
+        // 空号，避免与 volume_page_turning_speed(6)/keep_screen_awake(7) 撞号。
+        order: 13,
+      ),
+      value: (SettingsContext c) => c.appModel.prefsRepo.reverseReaderBottomBar,
+      onChanged: (SettingsContext c, bool value) {
+        c.appModel.prefsRepo.toggleReverseReaderBottomBar();
+        notifyReaderChromeChanged(c);
+      },
+    ),
+    // 工具栏按钮布局编辑器已收进独立子页（反馈 JONk4qmF8V：自定义布局集中管理，
+    // 「设置 › 外观 › 自定义布局」链到同一子页）。编辑器 item 本身保留
+    // ReaderPlacement，阅读器快捷面板照旧直接出现编辑器。
+    SettingsNavigationItem(
+      id: 'reading_controls.open_toolbar_layout',
+      title: t.reader_control_editor_title,
+      subtitle: t.settings_custom_layouts_reader_toolbar_hint,
+      icon: FushiIcons.dashboardCustomize,
+      child: buildReaderToolbarLayoutDestination,
+    ),
+  ],
+);
+
+// 读数与屏幕：阅读时屏幕上显示哪些读数、是否常亮。
+SettingsSection _readingChromeSection() => SettingsSection(
+  id: 'reading.section.chrome',
+  presentation: SettingsSectionPresentation.collapsed,
+  title: t.settings_reading_section_display,
+  summaryBuilder: (SettingsContext c) =>
+      settingsSectionModifiedSummary(_readingChromeSection(), c),
+  items: <SettingsItem>[
+    SettingsSwitchItem(
+      id: 'reading_controls.show_top_progress_bar',
+      title: t.show_top_progress_bar,
+      icon: FushiIcons.dataUsage,
+      defaultValue: true,
+      reader: const ReaderPlacement(group: ReaderGroup.behavior, order: 12),
+      value: (SettingsContext settingsContext) =>
+          settingsContext.readerSource.showTopProgressBar,
+      onChanged: (SettingsContext settingsContext, bool value) {
+        settingsContext.readerSource.toggleShowTopProgressBar();
+        // TODO-975 需求 A：开/关顶部进度改变了喂 WebView 的预留高（关进度回收
+        // 18px），走重锚通道保住连续模式滚动位置。
+        notifyReaderChromeReanchored(settingsContext);
+      },
+    ),
+    // 常驻页眉 / 页脚（反馈 JONk4qmF8V）：左中右槽位拖放，内容默认全空。
+    SettingsNavigationItem(
+      id: 'reading_controls.open_status_bar',
+      title: t.reader_status_bar_title,
+      subtitle: t.reader_status_bar_subtitle,
+      icon: FushiIcons.viewAgenda,
+      child: buildReaderStatusBarDestination,
+    ),
+    // 读数胶囊（底部右下角）的各段开关 + 常驻开关。开关段数会改变读数是否整条
+    // 不画（四段都关时回收预留），常驻会改变悬浮态预留 → 都走重锚通道。
+    SettingsSwitchItem(
+      id: 'reading_controls.show_reading_timer',
+      title: t.reader_timer_show,
+      icon: FushiIcons.timer,
+      defaultValue: true,
+      reader: const ReaderPlacement(group: ReaderGroup.behavior, order: 26),
+      value: (SettingsContext c) => c.readerSource.showReadingTimer,
+      onChanged: (SettingsContext c, bool value) {
+        c.readerSource.toggleShowReadingTimer();
+        notifyReaderChromeReanchored(c);
+      },
+    ),
+    SettingsSwitchItem(
+      id: 'reading_controls.show_session_chars',
+      title: t.reader_status_show_session_chars,
+      icon: FushiIcons.textFields,
+      defaultValue: false,
+      reader: const ReaderPlacement(group: ReaderGroup.behavior, order: 27),
+      value: (SettingsContext c) => c.readerSource.showSessionChars,
+      onChanged: (SettingsContext c, bool value) {
+        c.readerSource.toggleShowSessionChars();
+        notifyReaderChromeReanchored(c);
+      },
+    ),
+    SettingsSwitchItem(
+      id: 'reading_controls.show_chars_per_hour',
+      title: t.reader_status_show_chars_per_hour,
+      icon: FushiIcons.speed,
+      defaultValue: false,
+      reader: const ReaderPlacement(group: ReaderGroup.behavior, order: 28),
+      value: (SettingsContext c) => c.readerSource.showCharsPerHour,
+      onChanged: (SettingsContext c, bool value) {
+        c.readerSource.toggleShowCharsPerHour();
+        notifyReaderChromeReanchored(c);
+      },
+    ),
+    SettingsSwitchItem(
+      id: 'reading_controls.keep_screen_awake',
+      title: t.keep_screen_awake,
+      icon: FushiIcons.lightbulb,
+      defaultValue: true,
+      reader: const ReaderPlacement(group: ReaderGroup.behavior, order: 7),
+      value: (SettingsContext settingsContext) =>
+          settingsContext.readerSource.keepScreenAwake,
+      onChanged: setKeepScreenAwake,
+    ),
+  ],
+);
+
+// 低频的排版微调与图片处理，默认折叠。
+SettingsSection _readingAdvancedTypographySection() => SettingsSection(
+  id: 'reading.section.advanced_typography',
+  presentation: SettingsSectionPresentation.collapsed,
+  title: t.settings_reading_section_advanced,
+  summaryBuilder: (SettingsContext c) =>
+      settingsSectionModifiedSummary(_readingAdvancedTypographySection(), c),
+  items: <SettingsItem>[
+    SettingsSwitchItem(
+      id: 'reading_display.prioritize_reader_styles',
+      title: t.reader_reader_styles,
+      subtitle: t.settings_reading_prioritize_book_styles_hint,
+      icon: FushiIcons.ankiCard,
+      defaultValue: true,
+      reader: const ReaderPlacement(group: ReaderGroup.layout, order: 19),
+      value: (SettingsContext c) => c.readerSource.readerPrioritizeReaderStyles,
+      onChanged: (SettingsContext c, bool value) async {
+        await c.readerSource.setReaderPrioritizeReaderStyles(value);
+        notifyReaderLayoutChanged(c);
+      },
+    ),
+    SettingsSwitchItem(
+      id: 'reading_display.vert_kerning',
+      title: t.reader_vert_kerning,
+      subtitle: t.settings_reading_vert_kerning_hint,
+      icon: FushiIcons.spaceBar,
+      defaultValue: false,
+      visible: _isVertical,
+      reader: const ReaderPlacement(group: ReaderGroup.layout, order: 17),
+      value: (SettingsContext c) =>
+          c.readerSource.readerEnableVerticalFontKerning,
+      onChanged: (SettingsContext c, bool value) {
+        c.readerSource.setReaderEnableVerticalFontKerning(value);
+        notifyReaderSettingsChanged(c);
+      },
+    ),
+    SettingsSwitchItem(
+      id: 'reading_display.font_vpal',
+      title: t.reader_font_vpal,
+      subtitle: t.settings_reading_vpal_hint,
+      icon: FushiIcons.formatShapes,
+      defaultValue: false,
+      visible: _vpalApplies,
+      reader: const ReaderPlacement(group: ReaderGroup.layout, order: 18),
+      value: (SettingsContext c) => c.readerSource.readerEnableFontVPAL,
+      onChanged: (SettingsContext c, bool value) {
+        c.readerSource.setReaderEnableFontVPAL(value);
+        notifyReaderSettingsChanged(c);
+      },
+    ),
+    // TODO-861④（移植 Hoshi `f286108`）：图片防剧透模糊。加 `blurred` 类需重跑
+    // 分页脚本（非纯 CSS），故走结构 reload（notifyReaderLayoutChanged）。
+    SettingsSwitchItem(
+      id: 'reading_display.blur_images',
+      title: t.reader_blur_images,
+      subtitle: t.settings_reading_blur_images_hint,
+      icon: FushiIcons.blur,
+      defaultValue: false,
+      reader: const ReaderPlacement(group: ReaderGroup.layout, order: 21),
+      value: (SettingsContext c) => c.readerSource.readerBlurImages,
+      onChanged: (SettingsContext c, bool value) async {
+        await c.readerSource.setReaderBlurImages(value);
+        notifyReaderLayoutChanged(c);
+      },
+    ),
+    // TODO-1128（受限方案 A）：把 0 字符单图 spine 章并入相邻正文章连续显示，
+    // 不再各占一页/一条目录。结构性布局键（改虚拟页映射 + 注入章 DOM），故走
+    // notifyReaderLayoutChanged（重建 spread map + 重排）。**默认开**
+    // （ReaderSettings.mergeImagePages 的 `_get` 真值就是 true）——旧注释写
+    // 「默认关」已过期。
+    SettingsSwitchItem(
+      id: 'reading_display.merge_image_pages',
+      title: t.reader_merge_image_pages,
+      subtitle: t.reader_merge_image_pages_subtitle,
+      icon: FushiIcons.collection,
+      defaultValue: true,
+      reader: const ReaderPlacement(group: ReaderGroup.layout, order: 22),
+      value: (SettingsContext c) => c.readerSource.readerMergeImagePages,
+      onChanged: (SettingsContext c, bool value) async {
+        await c.readerSource.setReaderMergeImagePages(value);
+        notifyReaderLayoutChanged(c);
+      },
+    ),
+    SettingsSegmentedItem<String>(
+      id: 'reading_display.render_engine',
+      title: t.reader_render_engine,
+      subtitle: t.reader_render_engine_hint,
+      icon: FushiIcons.formatShapes,
+      defaultValue: 'webview',
+      reader: const ReaderPlacement(group: ReaderGroup.layout, order: 30),
+      options: <SettingsSegmentOption<String>>[
+        SettingsSegmentOption<String>(
+          value: 'fushi_layout',
+          label: t.reader_render_engine_fushi_layout,
+        ),
+        SettingsSegmentOption<String>(
+          value: 'webview',
+          label: t.reader_render_engine_webview,
+        ),
+      ],
+      selected: (SettingsContext c) => c.readerSource.readerRenderEngine,
+      onChanged: (SettingsContext c, String value) async {
+        await c.readerSource.setReaderRenderEngine(value);
+        notifyReaderLayoutChanged(c);
+      },
+    ),
+    SettingsSegmentedItem<String>(
+      id: 'reading_display.popup_render_engine',
+      title: t.reader_popup_render_engine,
+      subtitle: t.reader_popup_render_engine_hint,
+      icon: FushiIcons.ankiCard,
+      defaultValue: 'webview',
+      options: <SettingsSegmentOption<String>>[
+        SettingsSegmentOption<String>(
+          value: 'fushi_layout',
+          label: t.reader_render_engine_fushi_layout,
+        ),
+        SettingsSegmentOption<String>(
+          value: 'webview',
+          label: t.reader_render_engine_webview,
+        ),
+      ],
+      selected: (SettingsContext c) => c.readerSource.popupRenderEngine,
+      onChanged: (SettingsContext c, String value) async {
+        await c.readerSource.setPopupRenderEngine(value);
+        notifyReaderSettingsChanged(c);
+      },
+    ),
+    SettingsSwitchItem(
+      id: 'reading_display.typography_kihon_hanmen',
+      title: t.reader_typography_kihon_hanmen,
+      subtitle: t.reader_typography_kihon_hanmen_hint,
+      icon: FushiIcons.spaceBar,
+      defaultValue: true,
+      reader: const ReaderPlacement(group: ReaderGroup.layout, order: 31),
+      value: (SettingsContext c) => c.readerSource.readerTypographyKihonHanmen,
+      onChanged: (SettingsContext c, bool value) async {
+        await c.readerSource.setReaderTypographyKihonHanmen(value);
+        notifyReaderLayoutChanged(c);
+      },
+    ),
+    SettingsSwitchItem(
+      id: 'reading_display.typography_hanging_punctuation',
+      title: t.reader_typography_hanging_punctuation,
+      subtitle: t.reader_typography_hanging_punctuation_hint,
+      icon: FushiIcons.formatShapes,
+      defaultValue: true,
+      reader: const ReaderPlacement(group: ReaderGroup.layout, order: 32),
+      value: (SettingsContext c) =>
+          c.readerSource.readerTypographyHangingPunctuation,
+      onChanged: (SettingsContext c, bool value) async {
+        await c.readerSource.setReaderTypographyHangingPunctuation(value);
+        notifyReaderLayoutChanged(c);
+      },
+    ),
+    SettingsSwitchItem(
+      id: 'reading_display.typography_harmonize_fonts',
+      title: t.reader_typography_harmonize_fonts,
+      subtitle: t.reader_typography_harmonize_fonts_hint,
+      icon: FushiIcons.formatShapes,
+      defaultValue: true,
+      reader: const ReaderPlacement(group: ReaderGroup.layout, order: 33),
+      value: (SettingsContext c) =>
+          c.readerSource.readerTypographyHarmonizeFonts,
+      onChanged: (SettingsContext c, bool value) async {
+        await c.readerSource.setReaderTypographyHarmonizeFonts(value);
+        notifyReaderLayoutChanged(c);
+      },
+    ),
+    SettingsSegmentedItem<String>(
+      id: 'reading_display.typography_punctuation_style',
+      title: t.reader_typography_punctuation_style,
+      subtitle: t.reader_typography_punctuation_style_hint,
+      icon: FushiIcons.spaceBar,
+      defaultValue: 'normal',
+      reader: const ReaderPlacement(group: ReaderGroup.layout, order: 34),
+      options: <SettingsSegmentOption<String>>[
+        SettingsSegmentOption<String>(
+          value: 'normal',
+          label: t.reader_typography_punctuation_normal,
+        ),
+        SettingsSegmentOption<String>(
+          value: 'kaiming',
+          label: t.reader_typography_punctuation_kaiming,
+        ),
+        SettingsSegmentOption<String>(
+          value: 'fullwidth',
+          label: t.reader_typography_punctuation_fullwidth,
+        ),
+      ],
+      selected: (SettingsContext c) =>
+          c.readerSource.readerTypographyPunctuationStyle,
+      onChanged: (SettingsContext c, String value) async {
+        await c.readerSource.setReaderTypographyPunctuationStyle(value);
+        notifyReaderLayoutChanged(c);
+      },
+    ),
+  ],
+);
 
 /// 「反转底栏前进后退按钮」：作用于有声书底栏，所以放在「听书 › 播放」。
 ///
@@ -1551,6 +1602,7 @@ SettingsItem buildInvertAudiobookSkipDirectionItem() {
     title: t.invert_audiobook_skip_direction,
     subtitle: t.settings_listening_invert_skip_hint,
     icon: FushiIcons.swapCircle,
+    defaultValue: false,
     reader: const ReaderPlacement(group: ReaderGroup.behavior, order: 5),
     value: (SettingsContext settingsContext) =>
         settingsContext.readerSource.invertAudiobookSkipDirection,
@@ -1576,6 +1628,7 @@ List<SettingsItem> buildStudyClockItems() {
       min: PreferencesRepository.readingIdleTimeoutMinutesMin.toDouble(),
       max: PreferencesRepository.readingIdleTimeoutMinutesMax.toDouble(),
       step: 1,
+      defaultValue: kDefaultReadingIdleTimeout.inMinutes.toDouble(),
       value: (SettingsContext c) =>
           c.appModel.prefsRepo.readingIdleTimeoutMinutes.toDouble(),
       format: (double value) => '${value.round()} min',
@@ -1592,6 +1645,7 @@ List<SettingsItem> buildStudyClockItems() {
       subtitle: t.reading_stats_clock_start_mode_hint,
       icon: FushiIcons.playCircle,
       controlBelow: true,
+      defaultValue: kDefaultReaderStudyClockStartMode,
       options: <SettingsSegmentOption<ReaderStudyClockStartMode>>[
         SettingsSegmentOption<ReaderStudyClockStartMode>(
           value: ReaderStudyClockStartMode.manual,

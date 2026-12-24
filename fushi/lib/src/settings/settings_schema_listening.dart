@@ -32,6 +32,8 @@ import 'package:fushi/src/settings/overlay_color_setting_item.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
+import 'package:fushi/src/settings/settings_page_reset.dart'
+    show settingsSectionModifiedSummary;
 import 'package:fushi/src/settings/settings_schema_reading.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
@@ -71,6 +73,7 @@ SettingsDestination buildListeningDestination() {
             title: t.audiobook_background_play,
             subtitle: t.audiobook_background_play_hint,
             icon: FushiIcons.playCircle,
+            defaultValue: false,
             value: (SettingsContext settingsContext) =>
                 settingsContext.appModel.prefsRepo.audiobookBackgroundPlay,
             onChanged: (SettingsContext settingsContext, bool value) async {
@@ -84,6 +87,7 @@ SettingsDestination buildListeningDestination() {
             title: t.show_media_notification,
             subtitle: t.show_media_notification_hint,
             icon: FushiIcons.notifications,
+            defaultValue: true,
             value: (SettingsContext settingsContext) =>
                 settingsContext.appModel.prefsRepo.showMediaNotification,
             onChanged: (SettingsContext settingsContext, bool value) async {
@@ -102,6 +106,7 @@ SettingsDestination buildListeningDestination() {
             title: t.volume_key_sentence_nav,
             subtitle: t.settings_listening_volume_key_nav_hint,
             icon: FushiIcons.skipNext,
+            defaultValue: true,
             // VolumeKeyChannel 仅 Android 实现，桌面隐藏此项（TODO-1155）。
             visible: (_) => hostPlatform.isAndroid,
             reader: const ReaderPlacement(
@@ -145,6 +150,7 @@ SettingsDestination buildListeningDestination() {
             title: t.audiobook_relisten_normal_speed,
             subtitle: t.audiobook_relisten_normal_speed_hint,
             icon: FushiIcons.replay,
+            defaultValue: true,
             value: (SettingsContext settingsContext) =>
                 settingsContext.prefs.audiobookRelistenNormalSpeed,
             onChanged: (SettingsContext settingsContext, bool value) async {
@@ -257,118 +263,8 @@ SettingsDestination buildListeningDestination() {
           ),
         ],
       ),
-      // 素材与转录：下载后配对字幕 / 正文的素材目录，以及没有字幕时的自动转录。
-      SettingsSection(
-        // 模块门由 destination 统一判；分区上留一道，防止单独引用分区时放开。
-        requiresModules: const <ModuleId>[ModuleId.listening],
-        id: 'listening.section.materials',
-        presentation: SettingsSectionPresentation.alwaysExpanded,
-        title: t.settings_listening_section_materials,
-        items: <SettingsItem>[
-          // 有声书素材库：按作品身份命名的字幕/正文目录。下载完成后据此配齐
-          // 「正文 + 字幕 + 音频」，配不齐时由用户在导入框里手动补。
-          SettingsActionItem(
-            id: 'listening.audiobook_material_library',
-            title: t.audiobook_material_library,
-            subtitle: t.audiobook_material_library_hint,
-            icon: FushiIcons.dictionary,
-            // CLI：加 / 删素材目录（代替目录选择器），每次都重扫并回报认出几部作品。
-            cli: SettingsCliAction(
-              params: const <SettingsCliParam>[
-                SettingsCliParam(
-                  'add',
-                  help: '要加入的素材目录（绝对路径）',
-                  required: false,
-                  path: true,
-                ),
-                SettingsCliParam(
-                  'remove',
-                  help: '要移除的素材目录（与列表里的写法一致）',
-                  required: false,
-                ),
-              ],
-              run: (SettingsContext c, Map<String, String> args) =>
-                  editAudiobookMaterialDirs(
-                    c.appModel,
-                    add: args['add'],
-                    remove: args['remove'],
-                  ),
-            ),
-            onTap: (SettingsContext settingsContext) async {
-              await showAppDialog<void>(
-                context: settingsContext.context,
-                builder: (_) => AudiobookMaterialLibraryDialog(
-                  appModel: settingsContext.appModel,
-                ),
-              );
-              settingsContext.refresh();
-            },
-          ),
-          // 总开关：没有字幕的有声书下载完成后自动转录入库（默认开；关 = 一律
-          // 不自动转录，不下模型、不跑推理）。有正文就转完对齐；没有正文要再开
-          // 下面的子开关（见 routeTranscribeAudiobookPlan）。
-          // 本机没有设备端 ASR 的平台这两条开关没有意义，不显示。
-          SettingsSwitchItem(
-            id: 'listening.audiobook_auto_transcribe',
-            title: t.audiobook_auto_transcribe,
-            subtitle: t.audiobook_auto_transcribe_align_hint,
-            icon: FushiIcons.voice,
-            defaultValue: true,
-            visible: (_) => isAsrSupported,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.audiobookAutoTranscribe,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.prefsRepo
-                  .setAudiobookAutoTranscribe(value: value);
-              settingsContext.refresh();
-            },
-          ),
-          // 子开关：没有正文（EPUB / 文本）的下载也转录成独立字幕书（默认关：没有
-          // 正文时字幕书质量差）。只在总开关开时生效，总开关关时置灰。
-          SettingsSwitchItem(
-            id: 'listening.audiobook_auto_transcribe_without_text',
-            title: t.audiobook_auto_transcribe_without_text,
-            subtitle: t.audiobook_auto_transcribe_without_text_hint,
-            icon: FushiIcons.voice,
-            defaultValue: false,
-            visible: (_) => isAsrSupported,
-            enabled: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.audiobookAutoTranscribe,
-            value: (SettingsContext settingsContext) => settingsContext
-                .appModel
-                .prefsRepo
-                .audiobookAutoTranscribeWithoutText,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.prefsRepo
-                  .setAudiobookAutoTranscribeWithoutText(value: value);
-              settingsContext.refresh();
-            },
-          ),
-          // 子开关：书架「导入文件夹」/ 本地书籍来源扫描时，书配上了有声书音频却没有
-          // 字幕，就排转录、转完对齐到这本书（默认关）。只在总开关开时生效，总开关
-          // 关时置灰。网络来源与 iOS 书签来源不转录（见
-          // folderImportSourceCanTranscribe）。设备本地偏好。
-          SettingsSwitchItem(
-            id: 'listening.audiobook_folder_import_transcribe',
-            title: t.audiobook_folder_import_transcribe,
-            subtitle: t.audiobook_folder_import_transcribe_hint,
-            icon: FushiIcons.voice,
-            defaultValue: false,
-            visible: (_) => isAsrSupported,
-            enabled: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.audiobookAutoTranscribe,
-            value: (SettingsContext settingsContext) => settingsContext
-                .appModel
-                .prefsRepo
-                .audiobookFolderImportTranscribe,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.prefsRepo
-                  .setAudiobookFolderImportTranscribe(value: value);
-              settingsContext.refresh();
-            },
-          ),
-        ],
-      ),
+      // 素材与转录：下载后配对字幕 / 正文的素材目录，以及没有字幕时的自动转录。默认收起。
+      _listeningMaterialsSection(),
       // 悬浮字幕：总开关 + 常用行为独立成组；外观 / 排版另起一组默认折叠
       // （与 galgame 台词浮窗「窗口与可读性」同构——两者是同一个原生窗类）。
       SettingsSection(
@@ -383,6 +279,7 @@ SettingsDestination buildListeningDestination() {
             title: t.show_floating_lyric,
             subtitle: t.floating_lyric_hint,
             icon: FushiIcons.subtitles,
+            defaultValue: false,
             // 有原生后端的平台都要看得到这个开关（Android overlay / Windows
             // floating_lyric_window.cpp / macOS FushiFloatingLyric.swift）——当年只放
             // Android 时桌面用户找不到它，被当成「功能坏了 / 要权限」（TODO-038）。
@@ -408,6 +305,7 @@ SettingsDestination buildListeningDestination() {
             title: t.floating_lyric_visible_lines,
             subtitle: t.floating_lyric_visible_lines_hint,
             icon: Icons.format_line_spacing_outlined,
+            visibleParentId: 'listening.floating_lyric',
             visible: _floatingLyricOn,
             defaultValue: PreferencesRepository.floatingLyricVisibleLinesDefault
                 .toDouble(),
@@ -438,7 +336,9 @@ SettingsDestination buildListeningDestination() {
             id: 'listening.floating_lyric_font_size',
             title: t.floating_lyric_font_size,
             icon: FushiIcons.fontSize,
+            visibleParentId: 'listening.floating_lyric',
             visible: _floatingLyricOn,
+            defaultValue: 20.0,
             min: 8,
             max: 64,
             step: 1,
@@ -462,7 +362,9 @@ SettingsDestination buildListeningDestination() {
             title: t.floating_lyric_click_lookup,
             subtitle: t.floating_lyric_click_lookup_hint,
             icon: FushiIcons.touch,
+            visibleParentId: 'listening.floating_lyric',
             visible: _floatingLyricOn,
+            defaultValue: true,
             value: (SettingsContext settingsContext) =>
                 settingsContext.appModel.prefsRepo.floatingLyricClickLookup,
             onChanged: (SettingsContext settingsContext, bool value) async {
@@ -475,310 +377,439 @@ SettingsDestination buildListeningDestination() {
       ),
       // 分区级只判模块门；平台与「悬浮字幕开没开」由每一项自己的 visible 判，项全不可见时
       // 分区整个被过滤掉。
-      SettingsSection(
-        // 模块门由 destination 统一判；分区上留一道，防止单独引用分区时放开。
-        requiresModules: const <ModuleId>[ModuleId.listening],
-        id: 'listening.section.floating_lyric_appearance',
-        presentation: SettingsSectionPresentation.collapsed,
-        title: t.floating_lyric_appearance_section,
-        items: <SettingsItem>[
-          // 字体只有桌面原生窗（Windows DirectWrite / macOS TextKit）吃；Android
-          // TextView 用系统字体。
-          SettingsNavigationItem(
-            id: 'listening.floating_lyric_font',
-            title: t.floating_lyric_font,
-            subtitle: t.floating_lyric_font_hint,
-            icon: FushiIcons.font,
-            showIcon: true,
-            visible: _floatingLyricDesktopOn,
-            onTap: (SettingsContext settingsContext) async {
-              await pushSettingsPage(
-                settingsContext,
-                (_) => const CustomFontsPage(target: FontTarget.floatingLyric),
-              );
-              await settingsContext.appModel.audiobookHost.audiobookSession
-                  .applyFloatingLyricStyle();
-              settingsContext.refresh();
-            },
-          ),
-          SettingsSwitchItem(
-            id: 'listening.floating_lyric_vertical',
-            title: t.floating_lyric_vertical,
-            subtitle: t.floating_lyric_vertical_hint,
-            icon: FushiIcons.textVertical,
-            // 竖排只有 Windows 原生窗实现（macOS 后端没有竖排排版）。
-            visible: _floatingLyricVerticalOn,
-            defaultValue: false,
-            value: (SettingsContext c) =>
-                c.appModel.prefsRepo.floatingLyricVertical,
-            onChanged: (SettingsContext c, bool value) =>
-                _commitFloatingLyricStyle(
-                  c,
-                  () => c.appModel.prefsRepo.setFloatingLyricVertical(value),
-                ),
-          ),
-          SettingsSwitchItem(
-            id: 'listening.floating_lyric_bold',
-            title: t.gal_hook_text_bold,
-            subtitle: t.settings_listening_floating_bold_hint,
-            icon: FushiIcons.bold,
-            visible: _floatingLyricDesktopOn,
-            defaultValue: true,
-            value: (SettingsContext c) =>
-                c.appModel.prefsRepo.floatingLyricBold,
-            onChanged: (SettingsContext c, bool value) =>
-                _commitFloatingLyricStyle(
-                  c,
-                  () => c.appModel.prefsRepo.setFloatingLyricBold(value),
-                ),
-          ),
-          SettingsSliderItem(
-            id: 'listening.floating_lyric_line_height',
-            title: t.gal_hook_text_line_height,
-            subtitle: t.gal_hook_text_line_height_hint,
-            icon: FushiIcons.lineSpacing,
-            visible: _floatingLyricDesktopOn,
-            defaultValue: PreferencesRepository.floatingLyricLineHeightDefault,
-            min: PreferencesRepository.floatingLyricLineHeightMin,
-            max: PreferencesRepository.floatingLyricLineHeightMax,
-            divisions: 24,
-            step: 0.05,
-            titleReadout: true,
-            label: (double value) => '${value.toStringAsFixed(2)}×',
-            value: (SettingsContext c) =>
-                c.appModel.prefsRepo.floatingLyricLineHeight,
-            onChanged: (SettingsContext c, double value) =>
-                _commitFloatingLyricStyle(
-                  c,
-                  () => c.appModel.prefsRepo.setFloatingLyricLineHeight(value),
-                ),
-          ),
-          SettingsSliderItem(
-            id: 'listening.floating_lyric_letter_spacing',
-            title: t.gal_hook_text_letter_spacing,
-            subtitle: t.gal_hook_text_letter_spacing_hint,
-            icon: FushiIcons.spaceBar,
-            visible: _floatingLyricDesktopOn,
-            defaultValue: 0,
-            min: PreferencesRepository.floatingLyricLetterSpacingMin,
-            max: PreferencesRepository.floatingLyricLetterSpacingMax,
-            divisions: 28,
-            step: 0.5,
-            titleReadout: true,
-            label: (double value) => '${value.toStringAsFixed(1)} px',
-            value: (SettingsContext c) =>
-                c.appModel.prefsRepo.floatingLyricLetterSpacing,
-            onChanged: (SettingsContext c, double value) =>
-                _commitFloatingLyricStyle(
-                  c,
-                  () =>
-                      c.appModel.prefsRepo.setFloatingLyricLetterSpacing(value),
-                ),
-          ),
-          SettingsSegmentedItem<int>(
-            id: 'listening.floating_lyric_text_alignment',
-            title: t.gal_hook_text_alignment,
-            icon: FushiIcons.alignJustify,
-            visible: _floatingLyricDesktopOn,
-            defaultValue: 0,
-            options: <SettingsSegmentOption<int>>[
-              SettingsSegmentOption<int>(
-                value: 0,
-                label: t.gal_hook_text_alignment_center,
+      _listeningFloatingLyricAppearanceSection(),
+    ],
+  );
+}
+
+SettingsSection _listeningMaterialsSection() {
+  return SettingsSection(
+    // 模块门由 destination 统一判；分区上留一道，防止单独引用分区时放开。
+    requiresModules: const <ModuleId>[ModuleId.listening],
+    id: 'listening.section.materials',
+    presentation: SettingsSectionPresentation.collapsed,
+    title: t.settings_listening_section_materials,
+    summaryBuilder: (SettingsContext c) =>
+        settingsSectionModifiedSummary(_listeningMaterialsSection(), c),
+    items: <SettingsItem>[
+      // 有声书素材库：按作品身份命名的字幕/正文目录。下载完成后据此配齐
+      // 「正文 + 字幕 + 音频」，配不齐时由用户在导入框里手动补。
+      SettingsActionItem(
+        id: 'listening.audiobook_material_library',
+        title: t.audiobook_material_library,
+        subtitle: t.audiobook_material_library_hint,
+        icon: FushiIcons.dictionary,
+        // CLI：加 / 删素材目录（代替目录选择器），每次都重扫并回报认出几部作品。
+        cli: SettingsCliAction(
+          params: const <SettingsCliParam>[
+            SettingsCliParam(
+              'add',
+              help: '要加入的素材目录（绝对路径）',
+              required: false,
+              path: true,
+            ),
+            SettingsCliParam(
+              'remove',
+              help: '要移除的素材目录（与列表里的写法一致）',
+              required: false,
+            ),
+          ],
+          run: (SettingsContext c, Map<String, String> args) =>
+              editAudiobookMaterialDirs(
+                c.appModel,
+                add: args['add'],
+                remove: args['remove'],
               ),
-              SettingsSegmentOption<int>(
-                value: 1,
-                label: t.gal_hook_text_alignment_left,
-              ),
-            ],
-            selected: (SettingsContext c) =>
-                c.appModel.prefsRepo.floatingLyricTextAlignment,
-            onChanged: (SettingsContext c, int value) =>
-                _commitFloatingLyricStyle(
-                  c,
-                  () =>
-                      c.appModel.prefsRepo.setFloatingLyricTextAlignment(value),
-                ),
+        ),
+        onTap: (SettingsContext settingsContext) async {
+          await showAppDialog<void>(
+            context: settingsContext.context,
+            builder: (_) => AudiobookMaterialLibraryDialog(
+              appModel: settingsContext.appModel,
+            ),
+          );
+          settingsContext.refresh();
+        },
+      ),
+      // 总开关：没有字幕的有声书下载完成后自动转录入库（默认开；关 = 一律
+      // 不自动转录，不下模型、不跑推理）。有正文就转完对齐；没有正文要再开
+      // 下面的子开关（见 routeTranscribeAudiobookPlan）。
+      // 本机没有设备端 ASR 的平台这两条开关没有意义，不显示。
+      SettingsSwitchItem(
+        id: 'listening.audiobook_auto_transcribe',
+        title: t.audiobook_auto_transcribe,
+        subtitle: t.audiobook_auto_transcribe_align_hint,
+        icon: FushiIcons.voice,
+        defaultValue: true,
+        visible: (_) => isAsrSupported,
+        value: (SettingsContext settingsContext) =>
+            settingsContext.appModel.prefsRepo.audiobookAutoTranscribe,
+        onChanged: (SettingsContext settingsContext, bool value) async {
+          await settingsContext.appModel.prefsRepo.setAudiobookAutoTranscribe(
+            value: value,
+          );
+          settingsContext.refresh();
+        },
+      ),
+      // 子开关：没有正文（EPUB / 文本）的下载也转录成独立字幕书（默认关：没有
+      // 正文时字幕书质量差）。只在总开关开时生效，总开关关时隐藏。
+      SettingsSwitchItem(
+        id: 'listening.audiobook_auto_transcribe_without_text',
+        title: t.audiobook_auto_transcribe_without_text,
+        subtitle: t.audiobook_auto_transcribe_without_text_hint,
+        icon: FushiIcons.voice,
+        defaultValue: false,
+        visibleParentId: 'listening.audiobook_auto_transcribe',
+        visible: (SettingsContext settingsContext) =>
+            isAsrSupported &&
+            settingsContext.appModel.prefsRepo.audiobookAutoTranscribe,
+        value: (SettingsContext settingsContext) => settingsContext
+            .appModel
+            .prefsRepo
+            .audiobookAutoTranscribeWithoutText,
+        onChanged: (SettingsContext settingsContext, bool value) async {
+          await settingsContext.appModel.prefsRepo
+              .setAudiobookAutoTranscribeWithoutText(value: value);
+          settingsContext.refresh();
+        },
+      ),
+      // 子开关：书架「导入文件夹」/ 本地书籍来源扫描时，书配上了有声书音频却没有
+      // 字幕，就排转录、转完对齐到这本书（默认关）。只在总开关开时生效，总开关
+      // 关时隐藏。网络来源与 iOS 书签来源不转录（见
+      // folderImportSourceCanTranscribe）。设备本地偏好。
+      SettingsSwitchItem(
+        id: 'listening.audiobook_folder_import_transcribe',
+        title: t.audiobook_folder_import_transcribe,
+        subtitle: t.audiobook_folder_import_transcribe_hint,
+        icon: FushiIcons.voice,
+        defaultValue: false,
+        visibleParentId: 'listening.audiobook_auto_transcribe',
+        visible: (SettingsContext settingsContext) =>
+            isAsrSupported &&
+            settingsContext.appModel.prefsRepo.audiobookAutoTranscribe,
+        value: (SettingsContext settingsContext) =>
+            settingsContext.appModel.prefsRepo.audiobookFolderImportTranscribe,
+        onChanged: (SettingsContext settingsContext, bool value) async {
+          await settingsContext.appModel.prefsRepo
+              .setAudiobookFolderImportTranscribe(value: value);
+          settingsContext.refresh();
+        },
+      ),
+    ],
+  );
+}
+
+SettingsSection _listeningFloatingLyricAppearanceSection() {
+  return SettingsSection(
+    // 模块门由 destination 统一判；分区上留一道，防止单独引用分区时放开。
+    requiresModules: const <ModuleId>[ModuleId.listening],
+    id: 'listening.section.floating_lyric_appearance',
+    presentation: SettingsSectionPresentation.collapsed,
+    title: t.floating_lyric_appearance_section,
+    summaryBuilder: (SettingsContext c) => settingsSectionModifiedSummary(
+      _listeningFloatingLyricAppearanceSection(),
+      c,
+    ),
+    items: <SettingsItem>[
+      // 字体只有桌面原生窗（Windows DirectWrite / macOS TextKit）吃；Android
+      // TextView 用系统字体。
+      SettingsNavigationItem(
+        id: 'listening.floating_lyric_font',
+        title: t.floating_lyric_font,
+        subtitle: t.floating_lyric_font_hint,
+        icon: FushiIcons.font,
+        showIcon: true,
+        visibleParentId: 'listening.floating_lyric',
+        visible: _floatingLyricDesktopOn,
+        onTap: (SettingsContext settingsContext) async {
+          await pushSettingsPage(
+            settingsContext,
+            (_) => const CustomFontsPage(target: FontTarget.floatingLyric),
+          );
+          await settingsContext.appModel.audiobookHost.audiobookSession
+              .applyFloatingLyricStyle();
+          settingsContext.refresh();
+        },
+      ),
+      SettingsSwitchItem(
+        id: 'listening.floating_lyric_vertical',
+        title: t.floating_lyric_vertical,
+        subtitle: t.floating_lyric_vertical_hint,
+        icon: FushiIcons.textVertical,
+        // 竖排只有 Windows 原生窗实现（macOS 后端没有竖排排版）。
+        visibleParentId: 'listening.floating_lyric',
+        visible: _floatingLyricVerticalOn,
+        defaultValue: false,
+        value: (SettingsContext c) =>
+            c.appModel.prefsRepo.floatingLyricVertical,
+        onChanged: (SettingsContext c, bool value) => _commitFloatingLyricStyle(
+          c,
+          () => c.appModel.prefsRepo.setFloatingLyricVertical(value),
+        ),
+      ),
+      SettingsSwitchItem(
+        id: 'listening.floating_lyric_bold',
+        title: t.gal_hook_text_bold,
+        subtitle: t.settings_listening_floating_bold_hint,
+        icon: FushiIcons.bold,
+        visibleParentId: 'listening.floating_lyric',
+        visible: _floatingLyricDesktopOn,
+        defaultValue: true,
+        value: (SettingsContext c) => c.appModel.prefsRepo.floatingLyricBold,
+        onChanged: (SettingsContext c, bool value) => _commitFloatingLyricStyle(
+          c,
+          () => c.appModel.prefsRepo.setFloatingLyricBold(value),
+        ),
+      ),
+      SettingsSliderItem(
+        id: 'listening.floating_lyric_line_height',
+        title: t.gal_hook_text_line_height,
+        subtitle: t.gal_hook_text_line_height_hint,
+        icon: FushiIcons.lineSpacing,
+        visibleParentId: 'listening.floating_lyric',
+        visible: _floatingLyricDesktopOn,
+        defaultValue: PreferencesRepository.floatingLyricLineHeightDefault,
+        min: PreferencesRepository.floatingLyricLineHeightMin,
+        max: PreferencesRepository.floatingLyricLineHeightMax,
+        divisions: 24,
+        step: 0.05,
+        titleReadout: true,
+        label: (double value) => '${value.toStringAsFixed(2)}×',
+        value: (SettingsContext c) =>
+            c.appModel.prefsRepo.floatingLyricLineHeight,
+        onChanged: (SettingsContext c, double value) =>
+            _commitFloatingLyricStyle(
+              c,
+              () => c.appModel.prefsRepo.setFloatingLyricLineHeight(value),
+            ),
+      ),
+      SettingsSliderItem(
+        id: 'listening.floating_lyric_letter_spacing',
+        title: t.gal_hook_text_letter_spacing,
+        subtitle: t.gal_hook_text_letter_spacing_hint,
+        icon: FushiIcons.spaceBar,
+        visibleParentId: 'listening.floating_lyric',
+        visible: _floatingLyricDesktopOn,
+        defaultValue: 0,
+        min: PreferencesRepository.floatingLyricLetterSpacingMin,
+        max: PreferencesRepository.floatingLyricLetterSpacingMax,
+        divisions: 28,
+        step: 0.5,
+        titleReadout: true,
+        label: (double value) => '${value.toStringAsFixed(1)} px',
+        value: (SettingsContext c) =>
+            c.appModel.prefsRepo.floatingLyricLetterSpacing,
+        onChanged: (SettingsContext c, double value) =>
+            _commitFloatingLyricStyle(
+              c,
+              () => c.appModel.prefsRepo.setFloatingLyricLetterSpacing(value),
+            ),
+      ),
+      SettingsSegmentedItem<int>(
+        id: 'listening.floating_lyric_text_alignment',
+        title: t.gal_hook_text_alignment,
+        icon: FushiIcons.alignJustify,
+        visibleParentId: 'listening.floating_lyric',
+        visible: _floatingLyricDesktopOn,
+        defaultValue: 0,
+        options: <SettingsSegmentOption<int>>[
+          SettingsSegmentOption<int>(
+            value: 0,
+            label: t.gal_hook_text_alignment_center,
           ),
-          SettingsSliderItem(
-            id: 'listening.floating_lyric_text_padding',
-            title: t.gal_hook_text_padding,
-            subtitle: t.gal_hook_text_padding_hint,
-            icon: FushiIcons.formatShapes,
-            visible: _floatingLyricDesktopOn,
-            defaultValue: PreferencesRepository.floatingLyricTextPaddingDefault
-                .toDouble(),
-            min: 0,
-            max: PreferencesRepository.floatingLyricTextPaddingMax.toDouble(),
-            divisions: PreferencesRepository.floatingLyricTextPaddingMax ~/ 2,
-            step: 2,
-            titleReadout: true,
-            label: (double value) => '${value.round()} px',
-            value: (SettingsContext c) =>
-                c.appModel.prefsRepo.floatingLyricTextPadding.toDouble(),
-            onChanged: (SettingsContext c, double value) =>
-                _commitFloatingLyricStyle(
-                  c,
-                  () => c.appModel.prefsRepo.setFloatingLyricTextPadding(
-                    value.round(),
-                  ),
-                ),
-          ),
-          _floatingLyricColorItem(
-            id: 'listening.floating_lyric_color_text',
-            visible: _floatingLyricOn,
-            title: t.gal_hook_text_color,
-            icon: FushiIcons.textFields,
-            role: FloatingLyricColorRole.text,
-          ),
-          _floatingLyricColorItem(
-            id: 'listening.floating_lyric_color_current',
-            title: t.floating_lyric_current_line_color,
-            icon: FushiIcons.lightbulb,
-            role: FloatingLyricColorRole.current,
-            visible: _floatingLyricDesktopOn,
-          ),
-          _floatingLyricColorItem(
-            id: 'listening.floating_lyric_color_background',
-            visible: _floatingLyricOn,
-            title: t.gal_hook_text_background_color,
-            icon: FushiIcons.blur,
-            role: FloatingLyricColorRole.background,
-          ),
-          // TODO-576: 悬浮字幕/歌词条「背景透明度」自定义（0..100%，默认 70=更不挡
-          // 视野）。
-          _floatingLyricPercentItem(
-            id: 'listening.floating_lyric_bg_opacity',
-            visible: _floatingLyricOn,
-            title: t.floating_lyric_bg_opacity,
-            icon: Icons.gradient_outlined,
-            value: (SettingsContext c) =>
-                c.appModel.prefsRepo.floatingLyricBgOpacity,
-            write: (SettingsContext c, int v) =>
-                c.appModel.prefsRepo.setFloatingLyricBgOpacity(v),
-          ),
-          // TODO-370: 悬浮字幕「文字透明度」+「按钮底色透明度」自定义（0..100%，
-          // 100=保持现观感）。
-          _floatingLyricPercentItem(
-            id: 'listening.floating_lyric_text_opacity',
-            visible: _floatingLyricOn,
-            title: t.floating_lyric_text_opacity,
-            icon: Icons.opacity_outlined,
-            value: (SettingsContext c) =>
-                c.appModel.prefsRepo.floatingLyricTextOpacity,
-            write: (SettingsContext c, int v) =>
-                c.appModel.prefsRepo.setFloatingLyricTextOpacity(v),
-          ),
-          _floatingLyricPercentItem(
-            id: 'listening.floating_lyric_context_opacity',
-            title: t.floating_lyric_context_opacity,
-            subtitle: t.floating_lyric_context_opacity_hint,
-            icon: FushiIcons.blurLinear,
-            visible: _floatingLyricDesktopOn,
-            value: (SettingsContext c) =>
-                c.appModel.prefsRepo.floatingLyricContextOpacity,
-            write: (SettingsContext c, int v) =>
-                c.appModel.prefsRepo.setFloatingLyricContextOpacity(v),
-          ),
-          _floatingLyricPercentItem(
-            id: 'listening.floating_lyric_button_bg_opacity',
-            visible: _floatingLyricOn,
-            title: t.floating_lyric_button_bg_opacity,
-            icon: Icons.smart_button_outlined,
-            value: (SettingsContext c) =>
-                c.appModel.prefsRepo.floatingLyricButtonBgOpacity,
-            write: (SettingsContext c, int v) =>
-                c.appModel.prefsRepo.setFloatingLyricButtonBgOpacity(v),
-          ),
-          SettingsSliderItem(
-            id: 'listening.floating_lyric_outline_width',
-            title: t.gal_hook_text_outline_width,
-            subtitle: t.gal_hook_text_outline_width_hint,
-            icon: FushiIcons.outline,
-            visible: _floatingLyricDesktopOn,
-            defaultValue: 0,
-            min: 0,
-            max: PreferencesRepository.floatingLyricOutlineWidthMax,
-            divisions: 24,
-            step: 0.25,
-            titleReadout: true,
-            label: (double value) => '${value.toStringAsFixed(2)} px',
-            value: (SettingsContext c) =>
-                c.appModel.prefsRepo.floatingLyricOutlineWidth,
-            onChanged: (SettingsContext c, double value) =>
-                _commitFloatingLyricStyle(
-                  c,
-                  () =>
-                      c.appModel.prefsRepo.setFloatingLyricOutlineWidth(value),
-                ),
-          ),
-          _floatingLyricColorItem(
-            id: 'listening.floating_lyric_color_outline',
-            title: t.gal_hook_text_outline_color,
-            icon: FushiIcons.outlineColor,
-            role: FloatingLyricColorRole.outline,
-            visible: _floatingLyricDesktopOn,
-            enableAlpha: true,
-          ),
-          // TODO-708 P2: 悬浮字幕/歌词条「圆角半径」自定义（dp，0=直角）。
-          SettingsStepperItem(
-            id: 'listening.floating_lyric_corner_radius',
-            title: t.floating_lyric_corner_radius,
-            subtitle: t.floating_lyric_corner_radius_hint,
-            icon: Icons.rounded_corner_outlined,
-            visible: _floatingLyricOn,
-            defaultValue: PreferencesRepository.floatingLyricCornerRadiusDefault
-                .toDouble(),
-            min: 0,
-            max: 48,
-            step: 2,
-            value: (SettingsContext settingsContext) => settingsContext
-                .appModel
-                .prefsRepo
-                .floatingLyricCornerRadius
-                .toDouble(),
-            format: (double value) => '${value.round()}',
-            onChanged: (SettingsContext settingsContext, double value) async {
-              await settingsContext.appModel.prefsRepo
-                  .setFloatingLyricCornerRadius(value.round());
-              await settingsContext.appModel.audiobookHost.audiobookSession
-                  .applyFloatingLyricStyle();
-              settingsContext.refresh();
-            },
-          ),
-          // TODO-708 P2: 悬浮字幕/歌词条「宽度」自定义（dp，0=平台默认宽 / Windows
-          // 拖角缩放后的宽度）。0 显示为「自动」，其余 200..1200 逐 40 dp 步进。
-          SettingsStepperItem(
-            id: 'listening.floating_lyric_width',
-            title: t.floating_lyric_width,
-            subtitle: t.floating_lyric_width_hint,
-            icon: Icons.width_normal_outlined,
-            visible: _floatingLyricOn,
-            min: 0,
-            max: 1200,
-            step: 40,
-            value: (SettingsContext settingsContext) => settingsContext
-                .appModel
-                .prefsRepo
-                .floatingLyricWidth
-                .toDouble(),
-            format: (double value) =>
-                value.round() == 0 ? t.audio_panel_auto : '${value.round()}',
-            onChanged: (SettingsContext settingsContext, double value) async {
-              // 0=自动；其余夹到 [200,1200]（<200 的步进值向上取到 200，保持哨兵语义只在 0）。
-              final int rounded = value.round();
-              final int width = rounded <= 0
-                  ? 0
-                  : (rounded < 200 ? 200 : rounded);
-              await settingsContext.appModel.prefsRepo.setFloatingLyricWidth(
-                width,
-              );
-              await settingsContext.appModel.audiobookHost.audiobookSession
-                  .applyFloatingLyricStyle();
-              settingsContext.refresh();
-            },
+          SettingsSegmentOption<int>(
+            value: 1,
+            label: t.gal_hook_text_alignment_left,
           ),
         ],
+        selected: (SettingsContext c) =>
+            c.appModel.prefsRepo.floatingLyricTextAlignment,
+        onChanged: (SettingsContext c, int value) => _commitFloatingLyricStyle(
+          c,
+          () => c.appModel.prefsRepo.setFloatingLyricTextAlignment(value),
+        ),
+      ),
+      SettingsSliderItem(
+        id: 'listening.floating_lyric_text_padding',
+        title: t.gal_hook_text_padding,
+        subtitle: t.gal_hook_text_padding_hint,
+        icon: FushiIcons.formatShapes,
+        visibleParentId: 'listening.floating_lyric',
+        visible: _floatingLyricDesktopOn,
+        defaultValue: PreferencesRepository.floatingLyricTextPaddingDefault
+            .toDouble(),
+        min: 0,
+        max: PreferencesRepository.floatingLyricTextPaddingMax.toDouble(),
+        divisions: PreferencesRepository.floatingLyricTextPaddingMax ~/ 2,
+        step: 2,
+        titleReadout: true,
+        label: (double value) => '${value.round()} px',
+        value: (SettingsContext c) =>
+            c.appModel.prefsRepo.floatingLyricTextPadding.toDouble(),
+        onChanged: (SettingsContext c, double value) =>
+            _commitFloatingLyricStyle(
+              c,
+              () => c.appModel.prefsRepo.setFloatingLyricTextPadding(
+                value.round(),
+              ),
+            ),
+      ),
+      _floatingLyricColorItem(
+        id: 'listening.floating_lyric_color_text',
+        visible: _floatingLyricOn,
+        title: t.gal_hook_text_color,
+        icon: FushiIcons.textFields,
+        role: FloatingLyricColorRole.text,
+      ),
+      _floatingLyricColorItem(
+        id: 'listening.floating_lyric_color_current',
+        title: t.floating_lyric_current_line_color,
+        icon: FushiIcons.lightbulb,
+        role: FloatingLyricColorRole.current,
+        visible: _floatingLyricDesktopOn,
+      ),
+      _floatingLyricColorItem(
+        id: 'listening.floating_lyric_color_background',
+        visible: _floatingLyricOn,
+        title: t.gal_hook_text_background_color,
+        icon: FushiIcons.blur,
+        role: FloatingLyricColorRole.background,
+      ),
+      // TODO-576: 悬浮字幕/歌词条「背景透明度」自定义（0..100%，默认 70=更不挡
+      // 视野）。
+      _floatingLyricPercentItem(
+        id: 'listening.floating_lyric_bg_opacity',
+        visible: _floatingLyricOn,
+        title: t.floating_lyric_bg_opacity,
+        icon: Icons.gradient_outlined,
+        defaultValue: 70,
+        value: (SettingsContext c) =>
+            c.appModel.prefsRepo.floatingLyricBgOpacity,
+        write: (SettingsContext c, int v) =>
+            c.appModel.prefsRepo.setFloatingLyricBgOpacity(v),
+      ),
+      // TODO-370: 悬浮字幕「文字透明度」+「按钮底色透明度」自定义（0..100%，
+      // 100=保持现观感）。
+      _floatingLyricPercentItem(
+        id: 'listening.floating_lyric_text_opacity',
+        visible: _floatingLyricOn,
+        title: t.floating_lyric_text_opacity,
+        icon: Icons.opacity_outlined,
+        defaultValue: 100,
+        value: (SettingsContext c) =>
+            c.appModel.prefsRepo.floatingLyricTextOpacity,
+        write: (SettingsContext c, int v) =>
+            c.appModel.prefsRepo.setFloatingLyricTextOpacity(v),
+      ),
+      _floatingLyricPercentItem(
+        id: 'listening.floating_lyric_context_opacity',
+        title: t.floating_lyric_context_opacity,
+        subtitle: t.floating_lyric_context_opacity_hint,
+        icon: FushiIcons.blurLinear,
+        visible: _floatingLyricDesktopOn,
+        defaultValue: PreferencesRepository.floatingLyricContextOpacityDefault
+            .toDouble(),
+        value: (SettingsContext c) =>
+            c.appModel.prefsRepo.floatingLyricContextOpacity,
+        write: (SettingsContext c, int v) =>
+            c.appModel.prefsRepo.setFloatingLyricContextOpacity(v),
+      ),
+      _floatingLyricPercentItem(
+        id: 'listening.floating_lyric_button_bg_opacity',
+        visible: _floatingLyricOn,
+        title: t.floating_lyric_button_bg_opacity,
+        icon: Icons.smart_button_outlined,
+        defaultValue: 100,
+        value: (SettingsContext c) =>
+            c.appModel.prefsRepo.floatingLyricButtonBgOpacity,
+        write: (SettingsContext c, int v) =>
+            c.appModel.prefsRepo.setFloatingLyricButtonBgOpacity(v),
+      ),
+      SettingsSliderItem(
+        id: 'listening.floating_lyric_outline_width',
+        title: t.gal_hook_text_outline_width,
+        subtitle: t.gal_hook_text_outline_width_hint,
+        icon: FushiIcons.outline,
+        visibleParentId: 'listening.floating_lyric',
+        visible: _floatingLyricDesktopOn,
+        defaultValue: 0,
+        min: 0,
+        max: PreferencesRepository.floatingLyricOutlineWidthMax,
+        divisions: 24,
+        step: 0.25,
+        titleReadout: true,
+        label: (double value) => '${value.toStringAsFixed(2)} px',
+        value: (SettingsContext c) =>
+            c.appModel.prefsRepo.floatingLyricOutlineWidth,
+        onChanged: (SettingsContext c, double value) =>
+            _commitFloatingLyricStyle(
+              c,
+              () => c.appModel.prefsRepo.setFloatingLyricOutlineWidth(value),
+            ),
+      ),
+      _floatingLyricColorItem(
+        id: 'listening.floating_lyric_color_outline',
+        title: t.gal_hook_text_outline_color,
+        icon: FushiIcons.outlineColor,
+        role: FloatingLyricColorRole.outline,
+        visible: _floatingLyricDesktopOn,
+        enableAlpha: true,
+      ),
+      // TODO-708 P2: 悬浮字幕/歌词条「圆角半径」自定义（dp，0=直角）。
+      SettingsStepperItem(
+        id: 'listening.floating_lyric_corner_radius',
+        title: t.floating_lyric_corner_radius,
+        subtitle: t.floating_lyric_corner_radius_hint,
+        icon: Icons.rounded_corner_outlined,
+        visibleParentId: 'listening.floating_lyric',
+        visible: _floatingLyricOn,
+        defaultValue: PreferencesRepository.floatingLyricCornerRadiusDefault
+            .toDouble(),
+        min: 0,
+        max: 48,
+        step: 2,
+        value: (SettingsContext settingsContext) => settingsContext
+            .appModel
+            .prefsRepo
+            .floatingLyricCornerRadius
+            .toDouble(),
+        format: (double value) => '${value.round()}',
+        onChanged: (SettingsContext settingsContext, double value) async {
+          await settingsContext.appModel.prefsRepo.setFloatingLyricCornerRadius(
+            value.round(),
+          );
+          await settingsContext.appModel.audiobookHost.audiobookSession
+              .applyFloatingLyricStyle();
+          settingsContext.refresh();
+        },
+      ),
+      // TODO-708 P2: 悬浮字幕/歌词条「宽度」自定义（dp，0=平台默认宽 / Windows
+      // 拖角缩放后的宽度）。0 显示为「自动」，其余 200..1200 逐 40 dp 步进。
+      SettingsStepperItem(
+        id: 'listening.floating_lyric_width',
+        title: t.floating_lyric_width,
+        subtitle: t.floating_lyric_width_hint,
+        icon: Icons.width_normal_outlined,
+        visibleParentId: 'listening.floating_lyric',
+        visible: _floatingLyricOn,
+        defaultValue: PreferencesRepository.floatingLyricWidthDefault
+            .toDouble(),
+        min: 0,
+        max: 1200,
+        step: 40,
+        value: (SettingsContext settingsContext) =>
+            settingsContext.appModel.prefsRepo.floatingLyricWidth.toDouble(),
+        format: (double value) =>
+            value.round() == 0 ? t.audio_panel_auto : '${value.round()}',
+        onChanged: (SettingsContext settingsContext, double value) async {
+          // 0=自动；其余夹到 [200,1200]（<200 的步进值向上取到 200，保持哨兵语义只在 0）。
+          final int rounded = value.round();
+          final int width = rounded <= 0 ? 0 : (rounded < 200 ? 200 : rounded);
+          await settingsContext.appModel.prefsRepo.setFloatingLyricWidth(width);
+          await settingsContext.appModel.audiobookHost.audiobookSession
+              .applyFloatingLyricStyle();
+          settingsContext.refresh();
+        },
       ),
     ],
   );
@@ -854,13 +885,16 @@ SettingsStepperItem _floatingLyricPercentItem({
   required Future<void> Function(SettingsContext c, int value) write,
   String? subtitle,
   required bool Function(SettingsContext c) visible,
+  double? defaultValue,
 }) {
   return SettingsStepperItem(
     id: id,
     title: title,
     subtitle: subtitle,
     icon: icon,
+    visibleParentId: 'listening.floating_lyric',
     visible: visible,
+    defaultValue: defaultValue,
     min: 0,
     max: 100,
     step: 5,
@@ -885,6 +919,7 @@ SettingsCustomItem _floatingLyricColorItem({
     id: id,
     title: title,
     icon: icon,
+    visibleParentId: 'listening.floating_lyric',
     visible: visible,
     enableAlpha: enableAlpha,
     followThemeValue: PreferencesRepository.floatingLyricColorFollowTheme,
@@ -923,8 +958,9 @@ List<SettingsItem> buildListeningReminderItems() {
       icon: FushiIcons.timer,
       dropdown: true,
       defaultValue: kListeningReminderMinutesDefault,
-      // 开关关着时档位不生效：置灰但照旧显示所选值。
-      enabled: (SettingsContext c) =>
+      // 开关关着时档位不生效：直接隐藏，只在开启提醒时露出。
+      visibleParentId: 'general.listening_reminder',
+      visible: (SettingsContext c) =>
           c.appModel.prefsRepo.listeningReminderEnabled,
       options: <SettingsSegmentOption<int>>[
         for (final int minutes in kListeningReminderMinutesChoices)

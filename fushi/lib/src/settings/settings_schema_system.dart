@@ -38,6 +38,8 @@ import 'package:fushi/src/settings/settings_actions.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
+import 'package:fushi/src/settings/settings_page_reset.dart'
+    show settingsSectionModifiedSummary;
 import 'package:fushi/src/diagnostics/video_diag_export.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/stats/study_diag_export.dart';
@@ -239,6 +241,7 @@ SettingsDestination buildSystemDestination() {
             ],
             selected: _selectedUpdateChannel,
             onChanged: setUpdateChannel,
+            defaultValue: 'stable',
           ),
           SettingsSegmentedItem<String>(
             id: 'system.update_download_source',
@@ -261,6 +264,7 @@ SettingsDestination buildSystemDestination() {
               await c.appModel.prefsRepo.setUpdateDownloadSource(value);
               c.refresh();
             },
+            defaultValue: updateDownloadSourceAutomatic,
           ),
           // TODO-898：手动「立即检查更新」。分区已被 platformSupportsUpdateCheck()
           // 网关，按钮全平台可见（不能自装的平台仍可「检查→打开发布页」）。
@@ -281,6 +285,7 @@ SettingsDestination buildSystemDestination() {
             title: t.update_never_remind,
             subtitle: t.settings_system_update_never_remind_hint,
             icon: Icons.notifications_off_outlined,
+            defaultValue: false,
             value: (SettingsContext settingsContext) =>
                 settingsContext.appModel.prefsRepo.updateNeverRemind,
             onChanged: (SettingsContext settingsContext, bool value) async {
@@ -295,6 +300,7 @@ SettingsDestination buildSystemDestination() {
             title: t.update_auto_install,
             subtitle: t.settings_system_update_auto_install_hint,
             icon: Icons.download_done_outlined,
+            defaultValue: false,
             visible: (_) => platformSupportsInAppInstall(),
             value: (SettingsContext settingsContext) =>
                 settingsContext.appModel.prefsRepo.updateAutoInstall,
@@ -307,352 +313,11 @@ SettingsDestination buildSystemDestination() {
           ),
         ],
       ),
-      // v101 统一更新提醒。四个域各一个开关 + 系统通知总开关。
-      //
-      // 各域开关**不经 `AppUpdatesHost.feed`**，直接读写类型化键
-      // [updateFeedEnabledPref]（登记在 `kUpdateFeedEnabledPrefs`）：读写这些键
-      // 只有这一个入口，service 也只按同一把键读，不另开读写方法；走 service
-      // 等于给纯偏好项挂上整条 DB 依赖。
-      // **例外是「系统通知」总开关**：它的显示值要合并系统权限状态、打开时要
-      // 申请权限，这两件事只有 service 知道（BUG-2498）。所以渲染系统页的
-      // widget 测试必须 `wireDatabaseForTesting`——`AppUpdatesHost.feed` 首次访问
-      // 会解引用数据库。
-      SettingsSection(
-        id: 'system.section.update_notifications',
-        title: t.updates_notify_section,
-        items: <SettingsItem>[
-          // 按枚举穷举派生：新增更新域漏了开关会编译失败，不会静默少一行。
-          // 展示顺序显式给（[_updateNotifyOrder]），不随枚举的追加顺序漂：
-          // 枚举只能往末尾追加（分组通知 id 用 index），「应用新版」要排最后。
-          for (final UpdateFeedKind kind in _updateNotifyKindsInDisplayOrder)
-            if (_updateNotifyToggle(kind) case (
-              final String title,
-              final String hint,
-              final IconData icon,
-            ))
-              SettingsSwitchItem(
-                id: 'system.updates.${kind.dbValue}',
-                title: title,
-                subtitle: hint,
-                icon: icon,
-                value: (SettingsContext settingsContext) => settingsContext
-                    .appModel
-                    .prefsRepo
-                    .get(updateFeedEnabledPref(kind)),
-                onChanged: (SettingsContext settingsContext, bool value) async {
-                  await settingsContext.appModel.prefsRepo.set(
-                    updateFeedEnabledPref(kind),
-                    value,
-                  );
-                  settingsContext.refresh();
-                },
-              ),
-          // 显示值 = 偏好开 && 系统已授权；打开 = 唯一会弹系统权限框的地方
-          // （BUG-2498：启动期不再申请，申请只跟着用户这一下）。
-          SettingsSwitchItem(
-            id: 'system.updates.system_notifications',
-            title: t.updates_system_notifications,
-            subtitle: t.updates_system_notifications_hint,
-            icon: Icons.notifications_active_outlined,
-            value: (SettingsContext settingsContext) => settingsContext
-                .appModel
-                .appUpdates
-                .feed
-                .systemNotificationsActive,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              final UpdateFeedService feed =
-                  settingsContext.appModel.appUpdates.feed;
-              if (value) {
-                await feed.enableSystemNotifications();
-              } else {
-                await feed.disableSystemNotifications();
-              }
-              settingsContext.refresh();
-            },
-          ),
-          SettingsSwitchItem(
-            id: 'system.review_app_badge',
-            requiresModules: reviewBadgeModules,
-            applicability: reviewBadgeApplicability,
-            title: t.srs_review_app_badge,
-            subtitle: t.srs_review_app_badge_hint,
-            icon: FushiIcons.notifications,
-            defaultValue: false,
-            value: (SettingsContext c) => effectiveReviewBadge(
-              SettingApplicabilityInputs(
-                modules: c.appModel.moduleVisibility,
-                prefs: c.prefs,
-              ),
-              c.prefs.get(kReviewAppBadgePref),
-            ),
-            onChanged: (SettingsContext c, bool value) async {
-              final PreferencesRepository prefs = c.prefs;
-              // 用户确认权限期间可能已关掉复习模块，不让晚到的授权重新打开它。
-              bool available() => effectiveReviewBadge(
-                SettingApplicabilityInputs(
-                  modules: c.appModel.moduleVisibility,
-                  prefs: prefs,
-                ),
-                true,
-              );
-              if (!available()) return;
-              final bool allowed =
-                  value && await HomeWidgetChannel().requestReviewBadge();
-              if (!available()) return;
-              await prefs.set(kReviewAppBadgePref, allowed);
-              c.refresh();
-            },
-          ),
-          // 开发者回复了我提交的反馈：移动端后台检查 / 桌面运行中定时检查 → 系统通知。
-          // 关 = 撤掉后台任务（应用内提示与红点照常）。开的时候若系统还没授权就顺手
-          // 申请——这是用户的显式动作，与上一行同口径（BUG-2498）。
-          SettingsSwitchItem(
-            id: 'system.updates.feedback_replies',
-            title: t.feedback_reply_notify_setting,
-            subtitle: t.feedback_reply_notify_setting_hint,
-            icon: FushiIcons.forum,
-            value: (SettingsContext settingsContext) =>
-                feedbackReplyNotificationsEnabled(
-                  settingsContext.appModel.prefsRepo,
-                ),
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              final FeedbackReplyAlerts alerts = settingsContext.ref.read(
-                feedbackReplyAlertsProvider,
-              );
-              await alerts.setEnabled(value);
-              if (value && await alerts.systemNotifier.ensureReady()) {
-                // 刚授权的话，iOS 远程推送此刻才登记得上（未授权时 sync 不登记）。
-                if (await alerts.systemNotifier.requestPermission()) {
-                  await alerts.syncPush();
-                }
-              }
-              settingsContext.refresh();
-            },
-          ),
-        ],
-      ),
-      // 「后台任务」：不打扰用户、自己在后台跑的维护动作。与上面的提醒分开——
-      // 关提醒不停补集 / 更新，关这里也不影响提醒。
-      SettingsSection(
-        id: 'system.section.background_tasks',
-        presentation: SettingsSectionPresentation.alwaysExpanded,
-        title: t.settings_system_section_background,
-        items: <SettingsItem>[
-          // Windows：关闭按钮 / Alt+F4 收进托盘继续运行（默认关 = 关闭即退出）。
-          // 托盘图标始终在，菜单里有「退出 Fushi」；安装器的关闭不受影响。
-          SettingsSwitchItem(
-            id: 'system.desktop_close_to_tray',
-            title: t.desktop_tray_close_to_tray,
-            subtitle: t.desktop_tray_close_to_tray_hint,
-            icon: FushiIcons.close,
-            defaultValue: false,
-            visible: (_) => hostPlatform.isWindows,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.desktopCloseToTray,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.prefsRepo.setDesktopCloseToTray(
-                value,
-              );
-              DesktopTray.instance.setCloseToTray(value);
-              settingsContext.refresh();
-            },
-          ),
-          // 媒体库在线作品自动补新集（默认开）：与上面的「番剧新集提醒」分开——
-          // 关提醒不停补集，关这里不影响订阅下载的提醒。
-          SettingsSwitchItem(
-            id: 'system.updates.video_library_auto_update',
-            title: t.updates_video_library_auto_update,
-            subtitle: t.updates_video_library_auto_update_hint,
-            icon: FushiIcons.libraryAdd,
-            defaultValue: true,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.videoLibraryAutoUpdate,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.prefsRepo
-                  .setVideoLibraryAutoUpdate(value);
-              settingsContext.refresh();
-            },
-          ),
-          // 扩展后台自动更新（默认关）：启动时把签名未变的漫画 / 视频扩展装成
-          // 仓库新版；碰过在线源的进程里推迟到下次启动。只在有 Mihon 宿主且
-          // 合规允许在线源的平台出现。
-          SettingsSwitchItem(
-            id: 'system.updates.extension_auto_update',
-            title: t.updates_extension_auto_update,
-            subtitle: t.updates_extension_auto_update_hint,
-            icon: FushiIcons.sync,
-            defaultValue: false,
-            visible: (_) =>
-                OnlineSourceKind.manga.isAvailable ||
-                OnlineSourceKind.anime.isAvailable,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.mihonExtensionAutoUpdate,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await settingsContext.appModel.prefsRepo
-                  .setMihonExtensionAutoUpdate(value);
-              settingsContext.refresh();
-            },
-          ),
-        ],
-      ),
-      SettingsSection(
-        id: 'system.section.network',
-        presentation: SettingsSectionPresentation.collapsed,
-        title: t.section_network,
-        items: <SettingsItem>[
-          // 全应用唯一的代理项：自动 = env > 系统代理 > 直连；直连 = 明确禁用；
-          // 手动 = 下方地址与可选认证。持久化地址键 `update_custom_proxy` 是历史遗留，
-          // 冻结不改；旧安装若已有地址且还没有模式键，会自动投影成手动模式。
-          SettingsSegmentedItem<String>(
-            id: 'system.network_proxy_mode',
-            title: t.network_proxy_mode_label,
-            subtitle: t.settings_system_proxy_mode_hint,
-            icon: FushiIcons.server,
-            options: <SettingsSegmentOption<String>>[
-              SettingsSegmentOption<String>(
-                value: kProxyModeAuto,
-                label: t.network_proxy_mode_auto,
-                icon: Icons.sync_outlined,
-                tooltip: t.network_proxy_mode_auto_hint,
-              ),
-              SettingsSegmentOption<String>(
-                value: kProxyModeDirect,
-                label: t.network_proxy_mode_direct,
-                icon: Icons.link_off_outlined,
-                tooltip: t.network_proxy_mode_direct_hint,
-              ),
-              SettingsSegmentOption<String>(
-                value: kProxyModeManual,
-                label: t.network_proxy_mode_manual,
-                icon: FushiIcons.settings,
-                tooltip: t.network_proxy_mode_manual_hint,
-              ),
-            ],
-            selected: (SettingsContext c) =>
-                c.appModel.prefsRepo.networkProxyMode,
-            onChanged: (SettingsContext c, String value) async {
-              await c.appModel.setNetworkProxyMode(value);
-              resetSyncHttpClient();
-              c.refresh();
-            },
-          ),
-          SettingsTextItem(
-            id: 'system.network_proxy',
-            title: t.network_proxy_label,
-            subtitle: t.network_proxy_address_hint,
-            icon: FushiIcons.server,
-            placeholder: t.network_proxy_hint,
-            keyboardType: TextInputType.url,
-            visible: (SettingsContext c) =>
-                c.appModel.prefsRepo.networkProxyMode == kProxyModeManual,
-            value: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.updateCustomProxy,
-            onChanged: (SettingsContext settingsContext, String value) async {
-              final String trimmed = value.trim();
-              await settingsContext.appModel.setUpdateCustomProxy(trimmed);
-              // 云同步的共享 client 在首次使用时就把代理解析结果固化进 findProxy 了，
-              // 不丢弃它，用户改完代理仍走旧出口——那等于这条设置对同步不生效
-              // （BUG-1348）。更新检查每次新建 client，不受影响。
-              resetSyncHttpClient();
-              // 非空且无法归一成合法 host:port → 提示（仍保存原串，运行时忽略）。
-              if (trimmed.isNotEmpty &&
-                  normalizeUserProxyHostPort(trimmed) == null) {
-                final BuildContext ctx = settingsContext.context;
-                if (!ctx.mounted) return;
-                ScaffoldMessenger.of(ctx).showSnackBar(
-                  FushiSnackBar(content: Text(t.network_proxy_invalid)),
-                );
-              }
-            },
-          ),
-          SettingsTextItem(
-            id: 'system.network_proxy_username',
-            title: t.network_proxy_username,
-            // 认证的作用面必须说清：凭据是 dart:io `HttpClient.authenticateProxy`
-            // 的 407 应答，只覆盖 app 自己发的 HTTP 出站。内置 torrent 引擎的 C ABI
-            // （`ht_apply_proxy`）只接 type/host/port，libtorrent 的
-            // `settings_pack::proxy_username/password` 根本没被导出，凭据到不了
-            // P2P 那一侧；不写出来用户会以为「开了 P2P 走代理」就连上了。
-            subtitle: t.network_proxy_credentials_scope_hint,
-            icon: FushiIcons.person,
-            visible: (SettingsContext c) =>
-                c.appModel.prefsRepo.networkProxyMode == kProxyModeManual,
-            value: (SettingsContext c) =>
-                c.appModel.prefsRepo.networkProxyUsername,
-            onChanged: (SettingsContext c, String value) async {
-              await c.appModel.prefsRepo.setNetworkProxyUsername(value.trim());
-              resetSyncHttpClient();
-            },
-          ),
-          SettingsTextItem(
-            id: 'system.network_proxy_password',
-            title: t.network_proxy_password,
-            icon: Icons.password_outlined,
-            secret: true,
-            visible: (SettingsContext c) =>
-                c.appModel.prefsRepo.networkProxyMode == kProxyModeManual,
-            value: (SettingsContext c) =>
-                c.appModel.prefsRepo.networkProxyPassword,
-            onChanged: (SettingsContext c, String value) async {
-              await c.appModel.prefsRepo.setNetworkProxyPassword(value);
-              resetSyncHttpClient();
-            },
-          ),
-          // GitHub 加速镜像（ghproxy 等第三方反代）是直连失败后的兜底，不是代理出口，
-          // 但同属「请求从哪儿走」，放在网络分区。默认开（中国网络的更新 / 词典下载靠
-          // 它）；关掉只剩直连与 jsDelivr——安全软件拦截镜像域名、或不愿请求经第三方
-          // 代理的用户用（拍板台 0E-r9q489Y）。读取端是请求时现读的闭包，不必重建 client。
-          SettingsSwitchItem(
-            id: 'system.network_github_mirrors',
-            title: t.network_github_mirrors_label,
-            subtitle: t.network_github_mirrors_hint,
-            icon: FushiIcons.cloudDownload,
-            defaultValue: true,
-            value: (SettingsContext c) =>
-                c.appModel.prefsRepo.gitHubMirrorsEnabled,
-            onChanged: (SettingsContext c, bool value) async {
-              await c.appModel.prefsRepo.setGitHubMirrorsEnabled(value);
-              c.refresh();
-            },
-          ),
-          // P2P（torrent）传输单独列出：**默认直连**，用户明确改档才跟上面的
-          // 全局出口。三档：direct 直连；proxy 全代理（可能降速，且不少代理
-          // 服务商禁止 BT 流量：限速/警告/封号）；mixed 混合——tracker 经代理、
-          // DHT 与 peer 直连，节点获取范围最大，但真实 IP 暴露给 DHT/peer/
-          // tracker（连通性工具，非隐私工具）。副标题就是警告。只对内置引擎
-          // 生效；外接 qBittorrent 的代理在它自己的 WebUI 里配，这里不越权改
-          // 用户的 qB 设置。
-          SettingsSegmentedItem<String>(
-            id: 'system.network_proxy_p2p',
-            title: t.network_proxy_p2p_label,
-            subtitle: t.network_proxy_p2p_warning,
-            icon: Icons.swap_vert_outlined,
-            options: <SettingsSegmentOption<String>>[
-              SettingsSegmentOption<String>(
-                value: 'direct',
-                label: t.network_proxy_p2p_mode_direct,
-                icon: Icons.link_off_outlined,
-              ),
-              SettingsSegmentOption<String>(
-                value: 'proxy',
-                label: t.network_proxy_p2p_mode_proxy,
-                icon: FushiIcons.server,
-              ),
-              SettingsSegmentOption<String>(
-                value: 'mixed',
-                label: t.network_proxy_p2p_mode_mixed,
-                icon: Icons.alt_route_outlined,
-              ),
-            ],
-            selected: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.p2pProxyMode,
-            onChanged: (SettingsContext settingsContext, String value) async {
-              await settingsContext.appModel.setP2pProxyMode(value);
-              settingsContext.refresh();
-            },
-          ),
-        ],
-      ),
+      // v101 统一更新提醒：低频通知粒度，默认收起。
+      _systemUpdateNotificationsSection(),
+      // 「后台任务」：不打扰用户、自己在后台跑的维护动作。默认收起。
+      _systemBackgroundTasksSection(),
+      _systemNetworkSection(),
       // 「隐私」：会让数据离开这台设备的开关集中放一处。
       SettingsSection(
         id: 'system.section.privacy',
@@ -665,6 +330,8 @@ SettingsDestination buildSystemDestination() {
             title: t.usage_stats_enabled,
             subtitle: t.settings_system_usage_stats_hint,
             icon: Icons.query_stats_outlined,
+            // 故意不声明 defaultValue：声明了就会进「恢复本页默认」（默认全选），把
+            // 用户关掉的统计重新打开。出厂开着的隐私授权类开关不参与批量恢复。
             visible: _usageStatsVisible,
             value: (SettingsContext settingsContext) =>
                 settingsContext.appModel.prefsRepo.usageStatsEnabled,
@@ -691,6 +358,7 @@ SettingsDestination buildSystemDestination() {
             title: t.feedback_crash_auto_send_setting,
             subtitle: t.feedback_crash_auto_send_setting_hint,
             icon: FushiIcons.error,
+            defaultValue: false,
             value: (SettingsContext settingsContext) =>
                 CrashReporter.instance.autoSend,
             onChanged: (SettingsContext settingsContext, bool value) async {
@@ -700,151 +368,7 @@ SettingsDestination buildSystemDestination() {
           ),
         ],
       ),
-      SettingsSection(
-        id: 'system.section.diagnostics',
-        presentation: SettingsSectionPresentation.collapsed,
-        title: t.settings_destination_diagnostics,
-        // 错误 / 调试日志的实时条数与「调试日志」行的显隐：本分组自己订阅两个日志
-        // 服务。此前由宿主页整页 setState，调试日志开着时每条 debugPrint 都把整页
-        // 设置行重建一遍。
-        liveListenable: (_) => Listenable.merge(<Listenable>[
-          ErrorLogService.instance,
-          DebugLogService.instance,
-        ]),
-        items: <SettingsItem>[
-          // 标题里的实时条数走 titleBuilder（渲染时求值）。写成构造期插值会把整棵
-          // schema 变成「每次 setState 都得重建才能刷新计数」的状态载体——那正是
-          // 全量重建的成因之一（见 settings_destination.dart 的 titleBuilder 注释）。
-          SettingsNavigationItem(
-            id: 'diagnostics.error_log',
-            title: t.error_log_label(n: 0),
-            titleBuilder: (_) =>
-                t.error_log_label(n: ErrorLogService.instance.entries.length),
-            icon: Icons.report_problem_outlined,
-            builder: (_) =>
-                const ErrorLogPage(sendWithFeedback: openFeedbackWithLogs),
-          ),
-          // TODO-607 P0-3：崩溃转储（native minidump）。仅 Windows 显示——native
-          // 端只在 Windows runner 经 SetUnhandledExceptionFilter 写 .dmp，移动端无此
-          // 机制（仿 wgc_capture_log 的 isWindows 门控）。让纯 native 闪退（嵌套查词
-          // 把进程带崩等，错误日志里看不到）有可上传的二进制证据。
-          SettingsNavigationItem(
-            id: 'diagnostics.crash_dumps',
-            // 同上走 titleBuilder——这一行的计数还要同步扫目录，构造期算等于每次
-            // setState 都做一次磁盘 IO。
-            title: t.crash_dump_label(n: 0),
-            titleBuilder: (_) => t.crash_dump_label(
-              n: CrashDumpLocator.listCurrentPlatformDumps().length,
-            ),
-            icon: Icons.bug_report_outlined,
-            visible: (_) => hostPlatform.isWindows,
-            builder: (_) => const CrashDumpPage(),
-          ),
-          // 用户 2026-11-16：「加一个状态检测，在 app 内看 CPU 占用、内存占用，检测卡顿」。
-          // 页面打开 / 悬浮小窗开着时才采样，见 status_monitor.dart。
-          SettingsNavigationItem(
-            id: 'diagnostics.status_monitor',
-            title: t.settings_status_monitor_title,
-            subtitle: t.settings_status_monitor_hint,
-            icon: FushiIcons.speed,
-            builder: (_) => const StatusMonitorPage(),
-          ),
-          // 用户 2026-11-29：卡顿黑匣子（默认开）——常驻记录卡顿与卡顿前的操作，随反馈附带。
-          // 见 jank_black_box.dart。
-          SettingsSwitchItem(
-            id: 'diagnostics.jank_black_box',
-            title: t.settings_jank_black_box_title,
-            subtitle: t.settings_jank_black_box_hint,
-            icon: FushiIcons.history,
-            value: (_) => JankBlackBox.instance.enabled,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await JankBlackBox.instance.setEnabled(value);
-              settingsContext.refresh();
-            },
-          ),
-          // 深度归因（默认关，用户拍板）：记慢任务 / 慢帧的起点调用点，有 CPU 开销。
-          SettingsSwitchItem(
-            id: 'diagnostics.jank_deep_attribution',
-            title: t.settings_jank_deep_attribution_title,
-            subtitle: t.settings_jank_deep_attribution_hint,
-            icon: FushiIcons.manageSearch,
-            visible: (_) => JankBlackBox.instance.enabled,
-            value: (_) => JankBlackBox.instance.deepAttribution,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await JankBlackBox.instance.setDeepAttribution(value);
-              settingsContext.refresh();
-            },
-          ),
-          SettingsNavigationItem(
-            id: 'diagnostics.debug_log',
-            title: t.debug_log_title(count: 0),
-            titleBuilder: (_) => t.debug_log_title(
-              count: DebugLogService.instance.entries.length,
-            ),
-            icon: Icons.terminal_outlined,
-            visible: (_) =>
-                DebugLogService.instance.enabled ||
-                DebugLogService.instance.entries.isNotEmpty,
-            builder: (_) =>
-                const DebugLogPage(sendWithFeedback: openFeedbackWithLogs),
-          ),
-          SettingsSwitchItem(
-            id: 'diagnostics.debug_log_enabled',
-            title: t.debug_log_toggle,
-            subtitle: t.settings_system_debug_log_hint,
-            icon: Icons.rule_outlined,
-            value: (_) => DebugLogService.instance.enabled,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await DebugLogService.instance.setEnabled(value);
-              settingsContext.refresh();
-            },
-          ),
-          // 用户 2026-09-12：导出统计诊断日志排查阅读速度异常。正文 = 头信息 +
-          // 最近会话快照（字/时一列）+ StudyClock / 阅读器账本 / 有声书恢复流水；
-          // 桌面弹保存对话框、移动端走系统分享（saveLogToFile 内部分流）。
-          SettingsActionItem(
-            id: 'diagnostics.study_diag_export',
-            title: t.settings_study_diag_export,
-            subtitle: t.settings_study_diag_export_hint,
-            icon: Icons.save_alt_outlined,
-            cli: SettingsCliAction(
-              params: _kDiagExportParams,
-              run: (SettingsContext c, Map<String, String> args) async =>
-                  _writeDiagExport(args, await _buildStudyDiagLog(c.appModel)),
-            ),
-            onTap: _exportStudyDiagLog,
-          ),
-          // 用户 2026-09-22：「视频模块加入日志用于分析视频为什么卡顿、查词为什么
-          // 卡」。与统计诊断流水（永远开着、密度低）不同，这套是 mpv 级别的详尽日志
-          // ——每秒一行帧耗时汇总 + 每秒一行 libmpv 属性快照 + libmpv 自己的 verbose
-          // log-file，常开会白白吃 IO，所以默认关闭、复现期才打开。
-          SettingsSwitchItem(
-            id: 'diagnostics.video_diag_log_enabled',
-            title: t.settings_video_diag_toggle,
-            subtitle: t.settings_video_diag_toggle_hint,
-            icon: Icons.videocam_outlined,
-            value: (_) => VideoDiagLog.instance.enabled,
-            onChanged: (SettingsContext settingsContext, bool value) async {
-              await VideoDiagLog.instance.setEnabled(value);
-              settingsContext.refresh();
-            },
-          ),
-          SettingsActionItem(
-            id: 'diagnostics.video_diag_export',
-            title: t.settings_video_diag_export,
-            subtitle: t.settings_video_diag_export_hint,
-            icon: Icons.save_alt_outlined,
-            // 开关关着也留着导出：复现完先关掉再导出是很自然的顺序，此时流水仍在
-            // （[VideoDiagLog.setEnabled] 只停止记录、不清空）。
-            cli: SettingsCliAction(
-              params: _kDiagExportParams,
-              run: (SettingsContext c, Map<String, String> args) async =>
-                  _writeDiagExport(args, await _buildVideoDiagLog(c.appModel)),
-            ),
-            onTap: _exportVideoDiagLog,
-          ),
-        ],
-      ),
+      _systemDiagnosticsSection(),
       SettingsSection(
         id: 'system.section.about',
         presentation: SettingsSectionPresentation.alwaysExpanded,
@@ -999,6 +523,523 @@ SettingsDestination buildSystemDestination() {
 /// 安装统计心跳（updates/usage_heartbeat.dart）只在发心跳的平台出现；它原本住在
 /// 「更新」分区、受该分区的 [platformSupportsUpdateCheck] 门控，挪进「隐私」后
 /// 两个条件一起下放到行上（开关与「查看字段」行共用）。
+SettingsSection _systemUpdateNotificationsSection() {
+  // v101 统一更新提醒。四个域各一个开关 + 系统通知总开关。
+  //
+  // 各域开关**不经 `AppUpdatesHost.feed`**，直接读写类型化键
+  // [updateFeedEnabledPref]（登记在 `kUpdateFeedEnabledPrefs`）：读写这些键
+  // 只有这一个入口，service 也只按同一把键读，不另开读写方法；走 service
+  // 等于给纯偏好项挂上整条 DB 依赖。
+  // **例外是「系统通知」总开关**：它的显示值要合并系统权限状态、打开时要
+  // 申请权限，这两件事只有 service 知道（BUG-2498）。所以渲染系统页的
+  // widget 测试必须 `wireDatabaseForTesting`——`AppUpdatesHost.feed` 首次访问
+  // 会解引用数据库。
+  return SettingsSection(
+    id: 'system.section.update_notifications',
+    presentation: SettingsSectionPresentation.collapsed,
+    title: t.updates_notify_section,
+    summaryBuilder: (SettingsContext c) =>
+        settingsSectionModifiedSummary(_systemUpdateNotificationsSection(), c),
+    items: <SettingsItem>[
+      // 按枚举穷举派生：新增更新域漏了开关会编译失败，不会静默少一行。
+      // 展示顺序显式给（[_updateNotifyOrder]），不随枚举的追加顺序漂：
+      // 枚举只能往末尾追加（分组通知 id 用 index），「应用新版」要排最后。
+      for (final UpdateFeedKind kind in _updateNotifyKindsInDisplayOrder)
+        if (_updateNotifyToggle(kind) case (
+          final String title,
+          final String hint,
+          final IconData icon,
+        ))
+          SettingsSwitchItem(
+            id: 'system.updates.${kind.dbValue}',
+            title: title,
+            subtitle: hint,
+            icon: icon,
+            defaultValue: true,
+            value: (SettingsContext settingsContext) => settingsContext
+                .appModel
+                .prefsRepo
+                .get(updateFeedEnabledPref(kind)),
+            onChanged: (SettingsContext settingsContext, bool value) async {
+              await settingsContext.appModel.prefsRepo.set(
+                updateFeedEnabledPref(kind),
+                value,
+              );
+              settingsContext.refresh();
+            },
+          ),
+      // 显示值 = 偏好开 && 系统已授权；打开 = 唯一会弹系统权限框的地方
+      // （BUG-2498：启动期不再申请，申请只跟着用户这一下）。
+      SettingsSwitchItem(
+        id: 'system.updates.system_notifications',
+        title: t.updates_system_notifications,
+        subtitle: t.updates_system_notifications_hint,
+        icon: Icons.notifications_active_outlined,
+        value: (SettingsContext settingsContext) =>
+            settingsContext.appModel.appUpdates.feed.systemNotificationsActive,
+        onChanged: (SettingsContext settingsContext, bool value) async {
+          final UpdateFeedService feed =
+              settingsContext.appModel.appUpdates.feed;
+          if (value) {
+            await feed.enableSystemNotifications();
+          } else {
+            await feed.disableSystemNotifications();
+          }
+          settingsContext.refresh();
+        },
+      ),
+      SettingsSwitchItem(
+        id: 'system.review_app_badge',
+        requiresModules: reviewBadgeModules,
+        applicability: reviewBadgeApplicability,
+        title: t.srs_review_app_badge,
+        subtitle: t.srs_review_app_badge_hint,
+        icon: FushiIcons.notifications,
+        defaultValue: false,
+        value: (SettingsContext c) => effectiveReviewBadge(
+          SettingApplicabilityInputs(
+            modules: c.appModel.moduleVisibility,
+            prefs: c.prefs,
+          ),
+          c.prefs.get(kReviewAppBadgePref),
+        ),
+        onChanged: (SettingsContext c, bool value) async {
+          final PreferencesRepository prefs = c.prefs;
+          // 用户确认权限期间可能已关掉复习模块，不让晚到的授权重新打开它。
+          bool available() => effectiveReviewBadge(
+            SettingApplicabilityInputs(
+              modules: c.appModel.moduleVisibility,
+              prefs: prefs,
+            ),
+            true,
+          );
+          if (!available()) return;
+          final bool allowed =
+              value && await HomeWidgetChannel().requestReviewBadge();
+          if (!available()) return;
+          await prefs.set(kReviewAppBadgePref, allowed);
+          c.refresh();
+        },
+      ),
+      // 开发者回复了我提交的反馈：移动端后台检查 / 桌面运行中定时检查 → 系统通知。
+      // 关 = 撤掉后台任务（应用内提示与红点照常）。开的时候若系统还没授权就顺手
+      // 申请——这是用户的显式动作，与上一行同口径（BUG-2498）。
+      SettingsSwitchItem(
+        id: 'system.updates.feedback_replies',
+        title: t.feedback_reply_notify_setting,
+        subtitle: t.feedback_reply_notify_setting_hint,
+        icon: FushiIcons.forum,
+        defaultValue: true,
+        value: (SettingsContext settingsContext) =>
+            feedbackReplyNotificationsEnabled(
+              settingsContext.appModel.prefsRepo,
+            ),
+        onChanged: (SettingsContext settingsContext, bool value) async {
+          final FeedbackReplyAlerts alerts = settingsContext.ref.read(
+            feedbackReplyAlertsProvider,
+          );
+          await alerts.setEnabled(value);
+          if (value && await alerts.systemNotifier.ensureReady()) {
+            // 刚授权的话，iOS 远程推送此刻才登记得上（未授权时 sync 不登记）。
+            if (await alerts.systemNotifier.requestPermission()) {
+              await alerts.syncPush();
+            }
+          }
+          settingsContext.refresh();
+        },
+      ),
+    ],
+  );
+}
+
+SettingsSection _systemBackgroundTasksSection() {
+  // 「后台任务」：不打扰用户、自己在后台跑的维护动作。与上面的提醒分开——
+  // 关提醒不停补集 / 更新，关这里也不影响提醒。
+  return SettingsSection(
+    id: 'system.section.background_tasks',
+    presentation: SettingsSectionPresentation.collapsed,
+    title: t.settings_system_section_background,
+    summaryBuilder: (SettingsContext c) =>
+        settingsSectionModifiedSummary(_systemBackgroundTasksSection(), c),
+    items: <SettingsItem>[
+      // Windows：关闭按钮 / Alt+F4 收进托盘继续运行（默认关 = 关闭即退出）。
+      // 托盘图标始终在，菜单里有「退出 Fushi」；安装器的关闭不受影响。
+      SettingsSwitchItem(
+        id: 'system.desktop_close_to_tray',
+        title: t.desktop_tray_close_to_tray,
+        subtitle: t.desktop_tray_close_to_tray_hint,
+        icon: FushiIcons.close,
+        defaultValue: false,
+        visible: (_) => hostPlatform.isWindows,
+        value: (SettingsContext settingsContext) =>
+            settingsContext.appModel.prefsRepo.desktopCloseToTray,
+        onChanged: (SettingsContext settingsContext, bool value) async {
+          await settingsContext.appModel.prefsRepo.setDesktopCloseToTray(value);
+          DesktopTray.instance.setCloseToTray(value);
+          settingsContext.refresh();
+        },
+      ),
+      // 媒体库在线作品自动补新集（默认开）：与上面的「番剧新集提醒」分开——
+      // 关提醒不停补集，关这里不影响订阅下载的提醒。
+      SettingsSwitchItem(
+        id: 'system.updates.video_library_auto_update',
+        title: t.updates_video_library_auto_update,
+        subtitle: t.updates_video_library_auto_update_hint,
+        icon: FushiIcons.libraryAdd,
+        defaultValue: true,
+        value: (SettingsContext settingsContext) =>
+            settingsContext.appModel.prefsRepo.videoLibraryAutoUpdate,
+        onChanged: (SettingsContext settingsContext, bool value) async {
+          await settingsContext.appModel.prefsRepo.setVideoLibraryAutoUpdate(
+            value,
+          );
+          settingsContext.refresh();
+        },
+      ),
+      // 扩展后台自动更新（默认关）：启动时把签名未变的漫画 / 视频扩展装成
+      // 仓库新版；碰过在线源的进程里推迟到下次启动。只在有 Mihon 宿主且
+      // 合规允许在线源的平台出现。
+      SettingsSwitchItem(
+        id: 'system.updates.extension_auto_update',
+        title: t.updates_extension_auto_update,
+        subtitle: t.updates_extension_auto_update_hint,
+        icon: FushiIcons.sync,
+        defaultValue: false,
+        visible: (_) =>
+            OnlineSourceKind.manga.isAvailable ||
+            OnlineSourceKind.anime.isAvailable,
+        value: (SettingsContext settingsContext) =>
+            settingsContext.appModel.prefsRepo.mihonExtensionAutoUpdate,
+        onChanged: (SettingsContext settingsContext, bool value) async {
+          await settingsContext.appModel.prefsRepo.setMihonExtensionAutoUpdate(
+            value,
+          );
+          settingsContext.refresh();
+        },
+      ),
+    ],
+  );
+}
+
+SettingsSection _systemNetworkSection() {
+  return SettingsSection(
+    id: 'system.section.network',
+    presentation: SettingsSectionPresentation.collapsed,
+    title: t.section_network,
+    summaryBuilder: (SettingsContext c) =>
+        settingsSectionModifiedSummary(_systemNetworkSection(), c),
+    items: <SettingsItem>[
+      // 全应用唯一的代理项：自动 = env > 系统代理 > 直连；直连 = 明确禁用；
+      // 手动 = 下方地址与可选认证。持久化地址键 `update_custom_proxy` 是历史遗留，
+      // 冻结不改；旧安装若已有地址且还没有模式键，会自动投影成手动模式。
+      SettingsSegmentedItem<String>(
+        id: 'system.network_proxy_mode',
+        title: t.network_proxy_mode_label,
+        subtitle: t.settings_system_proxy_mode_hint,
+        icon: FushiIcons.server,
+        defaultValue: kProxyModeAuto,
+        options: <SettingsSegmentOption<String>>[
+          SettingsSegmentOption<String>(
+            value: kProxyModeAuto,
+            label: t.network_proxy_mode_auto,
+            icon: Icons.sync_outlined,
+            tooltip: t.network_proxy_mode_auto_hint,
+          ),
+          SettingsSegmentOption<String>(
+            value: kProxyModeDirect,
+            label: t.network_proxy_mode_direct,
+            icon: Icons.link_off_outlined,
+            tooltip: t.network_proxy_mode_direct_hint,
+          ),
+          SettingsSegmentOption<String>(
+            value: kProxyModeManual,
+            label: t.network_proxy_mode_manual,
+            icon: FushiIcons.settings,
+            tooltip: t.network_proxy_mode_manual_hint,
+          ),
+        ],
+        selected: (SettingsContext c) => c.appModel.prefsRepo.networkProxyMode,
+        onChanged: (SettingsContext c, String value) async {
+          await c.appModel.setNetworkProxyMode(value);
+          resetSyncHttpClient();
+          c.refresh();
+        },
+      ),
+      SettingsTextItem(
+        id: 'system.network_proxy',
+        title: t.network_proxy_label,
+        subtitle: t.network_proxy_address_hint,
+        icon: FushiIcons.server,
+        placeholder: t.network_proxy_hint,
+        keyboardType: TextInputType.url,
+        visibleParentId: 'system.network_proxy_mode',
+        visible: (SettingsContext c) =>
+            c.appModel.prefsRepo.networkProxyMode == kProxyModeManual,
+        value: (SettingsContext settingsContext) =>
+            settingsContext.appModel.prefsRepo.updateCustomProxy,
+        onChanged: (SettingsContext settingsContext, String value) async {
+          final String trimmed = value.trim();
+          await settingsContext.appModel.setUpdateCustomProxy(trimmed);
+          // 云同步的共享 client 在首次使用时就把代理解析结果固化进 findProxy 了，
+          // 不丢弃它，用户改完代理仍走旧出口——那等于这条设置对同步不生效
+          // （BUG-1348）。更新检查每次新建 client，不受影响。
+          resetSyncHttpClient();
+          // 非空且无法归一成合法 host:port → 提示（仍保存原串，运行时忽略）。
+          if (trimmed.isNotEmpty &&
+              normalizeUserProxyHostPort(trimmed) == null) {
+            final BuildContext ctx = settingsContext.context;
+            if (!ctx.mounted) return;
+            ScaffoldMessenger.of(ctx).showSnackBar(
+              FushiSnackBar(content: Text(t.network_proxy_invalid)),
+            );
+          }
+        },
+      ),
+      SettingsTextItem(
+        id: 'system.network_proxy_username',
+        title: t.network_proxy_username,
+        // 认证的作用面必须说清：凭据是 dart:io `HttpClient.authenticateProxy`
+        // 的 407 应答，只覆盖 app 自己发的 HTTP 出站。内置 torrent 引擎的 C ABI
+        // （`ht_apply_proxy`）只接 type/host/port，libtorrent 的
+        // `settings_pack::proxy_username/password` 根本没被导出，凭据到不了
+        // P2P 那一侧；不写出来用户会以为「开了 P2P 走代理」就连上了。
+        subtitle: t.network_proxy_credentials_scope_hint,
+        icon: FushiIcons.person,
+        visibleParentId: 'system.network_proxy_mode',
+        visible: (SettingsContext c) =>
+            c.appModel.prefsRepo.networkProxyMode == kProxyModeManual,
+        value: (SettingsContext c) => c.appModel.prefsRepo.networkProxyUsername,
+        onChanged: (SettingsContext c, String value) async {
+          await c.appModel.prefsRepo.setNetworkProxyUsername(value.trim());
+          resetSyncHttpClient();
+        },
+      ),
+      SettingsTextItem(
+        id: 'system.network_proxy_password',
+        title: t.network_proxy_password,
+        icon: Icons.password_outlined,
+        secret: true,
+        visibleParentId: 'system.network_proxy_mode',
+        visible: (SettingsContext c) =>
+            c.appModel.prefsRepo.networkProxyMode == kProxyModeManual,
+        value: (SettingsContext c) => c.appModel.prefsRepo.networkProxyPassword,
+        onChanged: (SettingsContext c, String value) async {
+          await c.appModel.prefsRepo.setNetworkProxyPassword(value);
+          resetSyncHttpClient();
+        },
+      ),
+      // GitHub 加速镜像（ghproxy 等第三方反代）是直连失败后的兜底，不是代理出口，
+      // 但同属「请求从哪儿走」，放在网络分区。默认开（中国网络的更新 / 词典下载靠
+      // 它）；关掉只剩直连与 jsDelivr——安全软件拦截镜像域名、或不愿请求经第三方
+      // 代理的用户用（拍板台 0E-r9q489Y）。读取端是请求时现读的闭包，不必重建 client。
+      SettingsSwitchItem(
+        id: 'system.network_github_mirrors',
+        title: t.network_github_mirrors_label,
+        subtitle: t.network_github_mirrors_hint,
+        icon: FushiIcons.cloudDownload,
+        defaultValue: true,
+        value: (SettingsContext c) => c.appModel.prefsRepo.gitHubMirrorsEnabled,
+        onChanged: (SettingsContext c, bool value) async {
+          await c.appModel.prefsRepo.setGitHubMirrorsEnabled(value);
+          c.refresh();
+        },
+      ),
+      // P2P（torrent）传输单独列出：**默认直连**，用户明确改档才跟上面的
+      // 全局出口。三档：direct 直连；proxy 全代理（可能降速，且不少代理
+      // 服务商禁止 BT 流量：限速/警告/封号）；mixed 混合——tracker 经代理、
+      // DHT 与 peer 直连，节点获取范围最大，但真实 IP 暴露给 DHT/peer/
+      // tracker（连通性工具，非隐私工具）。副标题就是警告。只对内置引擎
+      // 生效；外接 qBittorrent 的代理在它自己的 WebUI 里配，这里不越权改
+      // 用户的 qB 设置。
+      SettingsSegmentedItem<String>(
+        id: 'system.network_proxy_p2p',
+        title: t.network_proxy_p2p_label,
+        subtitle: t.network_proxy_p2p_warning,
+        icon: Icons.swap_vert_outlined,
+        defaultValue: 'direct',
+        options: <SettingsSegmentOption<String>>[
+          SettingsSegmentOption<String>(
+            value: 'direct',
+            label: t.network_proxy_p2p_mode_direct,
+            icon: Icons.link_off_outlined,
+          ),
+          SettingsSegmentOption<String>(
+            value: 'proxy',
+            label: t.network_proxy_p2p_mode_proxy,
+            icon: FushiIcons.server,
+          ),
+          SettingsSegmentOption<String>(
+            value: 'mixed',
+            label: t.network_proxy_p2p_mode_mixed,
+            icon: Icons.alt_route_outlined,
+          ),
+        ],
+        selected: (SettingsContext settingsContext) =>
+            settingsContext.appModel.prefsRepo.p2pProxyMode,
+        onChanged: (SettingsContext settingsContext, String value) async {
+          await settingsContext.appModel.setP2pProxyMode(value);
+          settingsContext.refresh();
+        },
+      ),
+    ],
+  );
+}
+
+SettingsSection _systemDiagnosticsSection() {
+  return SettingsSection(
+    id: 'system.section.diagnostics',
+    presentation: SettingsSectionPresentation.collapsed,
+    title: t.settings_destination_diagnostics,
+    summaryBuilder: (SettingsContext c) =>
+        settingsSectionModifiedSummary(_systemDiagnosticsSection(), c),
+    // 错误 / 调试日志的实时条数与「调试日志」行的显隐：本分组自己订阅两个日志
+    // 服务。此前由宿主页整页 setState，调试日志开着时每条 debugPrint 都把整页
+    // 设置行重建一遍。
+    liveListenable: (_) => Listenable.merge(<Listenable>[
+      ErrorLogService.instance,
+      DebugLogService.instance,
+    ]),
+    items: <SettingsItem>[
+      // 标题里的实时条数走 titleBuilder（渲染时求值）。写成构造期插值会把整棵
+      // schema 变成「每次 setState 都得重建才能刷新计数」的状态载体——那正是
+      // 全量重建的成因之一（见 settings_destination.dart 的 titleBuilder 注释）。
+      SettingsNavigationItem(
+        id: 'diagnostics.error_log',
+        title: t.error_log_label(n: 0),
+        titleBuilder: (_) =>
+            t.error_log_label(n: ErrorLogService.instance.entries.length),
+        icon: Icons.report_problem_outlined,
+        builder: (_) =>
+            const ErrorLogPage(sendWithFeedback: openFeedbackWithLogs),
+      ),
+      // TODO-607 P0-3：崩溃转储（native minidump）。仅 Windows 显示——native
+      // 端只在 Windows runner 经 SetUnhandledExceptionFilter 写 .dmp，移动端无此
+      // 机制（仿 wgc_capture_log 的 isWindows 门控）。让纯 native 闪退（嵌套查词
+      // 把进程带崩等，错误日志里看不到）有可上传的二进制证据。
+      SettingsNavigationItem(
+        id: 'diagnostics.crash_dumps',
+        // 同上走 titleBuilder——这一行的计数还要同步扫目录，构造期算等于每次
+        // setState 都做一次磁盘 IO。
+        title: t.crash_dump_label(n: 0),
+        titleBuilder: (_) => t.crash_dump_label(
+          n: CrashDumpLocator.listCurrentPlatformDumps().length,
+        ),
+        icon: Icons.bug_report_outlined,
+        visible: (_) => hostPlatform.isWindows,
+        builder: (_) => const CrashDumpPage(),
+      ),
+      // 用户 2026-11-16：「加一个状态检测，在 app 内看 CPU 占用、内存占用，检测卡顿」。
+      // 页面打开 / 悬浮小窗开着时才采样，见 status_monitor.dart。
+      SettingsNavigationItem(
+        id: 'diagnostics.status_monitor',
+        title: t.settings_status_monitor_title,
+        subtitle: t.settings_status_monitor_hint,
+        icon: FushiIcons.speed,
+        builder: (_) => const StatusMonitorPage(),
+      ),
+      // 用户 2026-11-29：卡顿黑匣子（默认开）——常驻记录卡顿与卡顿前的操作，随反馈附带。
+      // 见 jank_black_box.dart。
+      SettingsSwitchItem(
+        id: 'diagnostics.jank_black_box',
+        title: t.settings_jank_black_box_title,
+        subtitle: t.settings_jank_black_box_hint,
+        icon: FushiIcons.history,
+        value: (_) => JankBlackBox.instance.enabled,
+        onChanged: (SettingsContext settingsContext, bool value) async {
+          await JankBlackBox.instance.setEnabled(value);
+          settingsContext.refresh();
+        },
+      ),
+      // 深度归因（默认关，用户拍板）：记慢任务 / 慢帧的起点调用点，有 CPU 开销。
+      SettingsSwitchItem(
+        id: 'diagnostics.jank_deep_attribution',
+        title: t.settings_jank_deep_attribution_title,
+        subtitle: t.settings_jank_deep_attribution_hint,
+        icon: FushiIcons.manageSearch,
+        defaultValue: false,
+        visible: (_) => JankBlackBox.instance.enabled,
+        value: (_) => JankBlackBox.instance.deepAttribution,
+        onChanged: (SettingsContext settingsContext, bool value) async {
+          await JankBlackBox.instance.setDeepAttribution(value);
+          settingsContext.refresh();
+        },
+      ),
+      SettingsNavigationItem(
+        id: 'diagnostics.debug_log',
+        title: t.debug_log_title(count: 0),
+        titleBuilder: (_) =>
+            t.debug_log_title(count: DebugLogService.instance.entries.length),
+        icon: Icons.terminal_outlined,
+        visible: (_) =>
+            DebugLogService.instance.enabled ||
+            DebugLogService.instance.entries.isNotEmpty,
+        builder: (_) =>
+            const DebugLogPage(sendWithFeedback: openFeedbackWithLogs),
+      ),
+      SettingsSwitchItem(
+        id: 'diagnostics.debug_log_enabled',
+        title: t.debug_log_toggle,
+        subtitle: t.settings_system_debug_log_hint,
+        icon: Icons.rule_outlined,
+        defaultValue: false,
+        value: (_) => DebugLogService.instance.enabled,
+        onChanged: (SettingsContext settingsContext, bool value) async {
+          await DebugLogService.instance.setEnabled(value);
+          settingsContext.refresh();
+        },
+      ),
+      // 用户 2026-09-12：导出统计诊断日志排查阅读速度异常。正文 = 头信息 +
+      // 最近会话快照（字/时一列）+ StudyClock / 阅读器账本 / 有声书恢复流水；
+      // 桌面弹保存对话框、移动端走系统分享（saveLogToFile 内部分流）。
+      SettingsActionItem(
+        id: 'diagnostics.study_diag_export',
+        title: t.settings_study_diag_export,
+        subtitle: t.settings_study_diag_export_hint,
+        icon: Icons.save_alt_outlined,
+        cli: SettingsCliAction(
+          params: _kDiagExportParams,
+          run: (SettingsContext c, Map<String, String> args) async =>
+              _writeDiagExport(args, await _buildStudyDiagLog(c.appModel)),
+        ),
+        onTap: _exportStudyDiagLog,
+      ),
+      // 用户 2026-09-22：「视频模块加入日志用于分析视频为什么卡顿、查词为什么
+      // 卡」。与统计诊断流水（永远开着、密度低）不同，这套是 mpv 级别的详尽日志
+      // ——每秒一行帧耗时汇总 + 每秒一行 libmpv 属性快照 + libmpv 自己的 verbose
+      // log-file，常开会白白吃 IO，所以默认关闭、复现期才打开。
+      SettingsSwitchItem(
+        id: 'diagnostics.video_diag_log_enabled',
+        title: t.settings_video_diag_toggle,
+        subtitle: t.settings_video_diag_toggle_hint,
+        icon: Icons.videocam_outlined,
+        defaultValue: false,
+        value: (_) => VideoDiagLog.instance.enabled,
+        onChanged: (SettingsContext settingsContext, bool value) async {
+          await VideoDiagLog.instance.setEnabled(value);
+          settingsContext.refresh();
+        },
+      ),
+      SettingsActionItem(
+        id: 'diagnostics.video_diag_export',
+        title: t.settings_video_diag_export,
+        subtitle: t.settings_video_diag_export_hint,
+        icon: Icons.save_alt_outlined,
+        // 开关关着也留着导出：复现完先关掉再导出是很自然的顺序，此时流水仍在
+        // （[VideoDiagLog.setEnabled] 只停止记录、不清空）。
+        cli: SettingsCliAction(
+          params: _kDiagExportParams,
+          run: (SettingsContext c, Map<String, String> args) async =>
+              _writeDiagExport(args, await _buildVideoDiagLog(c.appModel)),
+        ),
+        onTap: _exportVideoDiagLog,
+      ),
+    ],
+  );
+}
+
+/// 安装统计心跳（updates/usage_heartbeat.dart）只在发心跳的平台出现；它原本住在
+/// 「更新」分区、受该分区的 [platformSupportsUpdateCheck] 门控，挪进「隐私」后
+/// 两个条件一起下放到行上（开关与「查看字段」行共用）。
 bool _usageStatsVisible(SettingsContext _) =>
     platformSupportsUpdateCheck() && platformSendsUsageHeartbeat();
 
@@ -1043,6 +1084,7 @@ SettingsItem buildFocusNavigationItem() {
     title: t.focus_navigation_enabled,
     subtitle: t.focus_navigation_enabled_hint,
     icon: Icons.gamepad_outlined,
+    defaultValue: false,
     value: (SettingsContext settingsContext) =>
         settingsContext.appModel.prefsRepo.experimentalFocusNavigationEnabled,
     onChanged: (SettingsContext settingsContext, bool value) async {
@@ -1060,6 +1102,7 @@ SettingsItem buildLowMemoryModeItem() {
     title: t.low_memory_mode,
     subtitle: t.low_memory_mode_hint,
     icon: FushiIcons.chip,
+    defaultValue: false,
     value: (SettingsContext settingsContext) =>
         settingsContext.appModel.prefsRepo.lowMemoryMode,
     onChanged: (SettingsContext settingsContext, bool value) async {
