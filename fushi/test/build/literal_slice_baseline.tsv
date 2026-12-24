@@ -118,9 +118,6 @@ test/helpers/scratch_root_reach.dart	1
 test/helpers/source_guard.dart	2
 test/helpers/storage_derivation_scan.dart	1
 test/helpers/web_ctl_fakes.dart	1
-test/ios/info_plist_file_sharing_guard_test.dart	1
-test/ios/info_plist_media_permission_guard_test.dart	1
-test/ios/uiscene_startup_guard_test.dart	1
 test/leaderboard/leaderboard_service_test.dart	1
 test/lookup/advanced_mining_handoff_test.dart	1
 test/lookup/browser_extension_auto_refresh_guard_test.dart	2
@@ -316,8 +313,6 @@ test/media/video/web_video_shaders_test.dart	2
 test/media/video/web_video_subtitle_generation_test.dart	1
 test/media/video/web_video_unified_player_test.dart	1
 test/media/video/youtube_external_audio_before_play_guard_test.dart	1
-test/migration/bug_1505_import_failure_no_force_restart_test.dart	1
-test/migration/migration_importer_test.dart	3
 test/mining/advanced_mining/confirm_mine_choices_test.dart	1
 test/mining/gal_helper_bundled_as_plain_files_test.dart	3
 test/mining/gal_hook_launch_outcome_and_encoding_test.dart	1
@@ -344,14 +339,7 @@ test/mining/remote_mining_bilibili_branch_guard_test.dart	1
 test/mining/remote_mining_image_mode_test.dart	1
 test/mining/video_mine_delegate_guard_test.dart	3
 test/model_assets/model_asset_provisioning_guard_test.dart	2
-test/models/app_font_init_covers_refresh_guard_test.dart	1
 test/models/dictionary_download_error_surfacing_guard_test.dart	1
-test/models/dictionary_multi_archive_import_test.dart	3
-test/models/fushi_api_key_seed_on_enable_test.dart	2
-test/models/game_stream_button_profile_test.dart	1
-test/models/local_audio_binding_slots_test.dart	3
-test/models/open_media_audio_handler_nonblocking_guard_test.dart	1
-test/models/theme_system_accent_test.dart	1
 test/native/gal_overlay_topmost_guard_static_test.dart	2
 test/native/inappwebview_orphan_hwnd_guard_static_test.dart	1
 test/native/linux_gamescope_overlay_guard_static_test.dart	4
