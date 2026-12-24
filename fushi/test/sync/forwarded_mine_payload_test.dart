@@ -225,6 +225,26 @@ void main() {
       expect(ForwardedMinePayload.fromJson(off.toJson()).nsfwCover, isFalse);
     });
 
+    test('要遮住的封面不走旧主机认识的键（旧主机不落没遮的原图），新主机读得到', () {
+      final Uint8List cover = Uint8List.fromList(<int>[1, 2, 3]);
+      Map<String, dynamic> wire({required bool nsfw}) => ForwardedMinePayload(
+        rawPayloadJson: '{}',
+        sentence: 's',
+        nsfwCover: nsfw,
+        coverBytes: cover,
+        coverExt: 'jpg',
+      ).toJson();
+      expect(wire(nsfw: true).containsKey('coverBase64'), isFalse);
+      expect(wire(nsfw: false).containsKey('nsfwCoverBase64'), isFalse);
+      for (final bool nsfw in <bool>[true, false]) {
+        final ForwardedMinePayload back = ForwardedMinePayload.fromJson(
+          wire(nsfw: nsfw),
+        );
+        expect(back.nsfwCover, nsfw);
+        expect(back.coverBytes, cover);
+      }
+    });
+
     test('toJson 省略空的可选字段（体积/向后兼容）', () {
       const ForwardedMinePayload p = ForwardedMinePayload(
         rawPayloadJson: '{}',

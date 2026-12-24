@@ -12,7 +12,8 @@ import 'package:fushi_anki/fushi_anki_core.dart';
 /// 互不影响契约。
 ///
 /// 媒体的四个来源（见 `docs` / 映射结论）：
-/// * [coverBase64]      ← `context.coverPath`（EPUB 封面 / 视频 GIF·帧·截图临时文件）
+/// * [coverBase64]      ← `context.coverPath`（EPUB 封面 / 视频 GIF·帧·截图临时文件；要遮住的走
+///   `nsfwCoverBase64`，见 [nsfwCover]）
 /// * [sentenceAudioBase64] ← `context.sasayakiAudioPath`（有声书裁句 / 视频音频临时文件）
 /// * [wordAudioBase64]  ← `fields['audio']` 为**本地文件**时的单词发音（`http(s)` URL 时
 ///   不搬字节，原样留在 [rawPayloadJson] 由服务端下载）
@@ -95,7 +96,9 @@ class ForwardedMinePayload {
   final int? clipStartMs;
   final int? clipEndMs;
 
-  /// [AnkiMiningContext.nsfwCover]：封面要遮住。只在 true 时上 wire。
+  /// [AnkiMiningContext.nsfwCover]：封面要遮住。只在 true 时上 wire，封面字节随之改走
+  /// `nsfwCoverBase64`：不认识遮图标签的旧主机也就不认识这个键，落下的是没有图的卡，而不是
+  /// 没遮的原图。
   final bool nsfwCover;
 
   final Uint8List? coverBytes;
@@ -137,7 +140,8 @@ class ForwardedMinePayload {
     if (clipStartMs != null) 'clipStartMs': clipStartMs,
     if (clipEndMs != null) 'clipEndMs': clipEndMs,
     if (nsfwCover) 'nsfwCover': true,
-    if (coverBytes != null) 'coverBase64': base64Encode(coverBytes!),
+    if (coverBytes case final Uint8List cover)
+      (nsfwCover ? 'nsfwCoverBase64' : 'coverBase64'): base64Encode(cover),
     if (coverExt != null) 'coverExt': coverExt,
     if (synchronizedVideo) 'synchronizedVideo': true,
     if (originalSentenceAudioMissed) 'originalSentenceAudioMissed': true,
@@ -193,7 +197,9 @@ class ForwardedMinePayload {
       clipStartMs: (json['clipStartMs'] as num?)?.toInt(),
       clipEndMs: (json['clipEndMs'] as num?)?.toInt(),
       nsfwCover: json['nsfwCover'] == true,
-      coverBytes: tryDecodeBase64(json['coverBase64']),
+      coverBytes: tryDecodeBase64(
+        json['nsfwCoverBase64'] ?? json['coverBase64'],
+      ),
       coverExt: sanitizeExt(json['coverExt']),
       sentenceAudioBytes: tryDecodeBase64(json['sentenceAudioBase64']),
       sentenceAudioExt: sanitizeExt(json['sentenceAudioExt']),
