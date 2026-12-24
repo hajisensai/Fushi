@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 
 /// BUG-3048：移动端划词后翻页，选择高亮与两端手柄留在新页面上。
 ///
@@ -14,13 +15,22 @@ import '../helpers/reader_engine_sources.dart';
 /// 输入意图不清选区；真实连续滚动保护拖选，显式分页 / DOM 替换强制结束拖选。
 /// 行为回归见 reader_selection_viewport_behavior_test.{dart,js}，此处只守卫接线。
 void main() {
+  String jsMethod(String js, String signature) {
+    final int start = js.indexOf(signature);
+    expect(start, greaterThanOrEqualTo(0), reason: '找不到 $signature');
+    return balancedBlockFrom(
+      js,
+      start,
+      lexicon: SourceLexicon.js,
+      what: signature,
+    );
+  }
+
   test('shell 区分强制失效与滚动，完整清理仍委托 selection', () {
     final String js = readerEngineModeJs(ReaderViewMode.paginated);
-    final int start = js.indexOf('_clearSelectionOnViewportChange: function');
-    expect(start, greaterThan(0), reason: '换视口收口必须存在');
-    final String body = js.substring(
-      start,
-      js.indexOf('reapplyImageLateAnchor: function', start),
+    final String body = jsMethod(
+      js,
+      '_clearSelectionOnViewportChange: function',
     );
     expect(body, contains('window.fushiSelection'));
     expect(body, contains('s.clearSelectionOnViewportChange();'));
@@ -36,12 +46,7 @@ void main() {
 
   test('capture 输入意图只清恢复锚，不清选区', () {
     final String js = readerEngineModeJs(ReaderViewMode.paginated);
-    final int start = js.indexOf('noteUserScroll: function');
-    expect(start, greaterThan(0));
-    final String body = js.substring(
-      start,
-      js.indexOf('_clearSelectionOnViewportChange: function', start),
-    );
+    final String body = jsMethod(js, 'noteUserScroll: function');
     expect(
       body,
       isNot(contains('this._clearSelectionOnViewportChange(')),
@@ -51,12 +56,7 @@ void main() {
 
   test('分页所有程序化落点共用 setPagePosition，实际位移后强制清理', () {
     final String js = readerEngineModeJs(ReaderViewMode.paginated);
-    final int start = js.indexOf('setPagePosition: function');
-    expect(start, greaterThan(0));
-    final String body = js.substring(
-      start,
-      js.indexOf('registerSnapScroll: function', start),
-    );
+    final String body = jsMethod(js, 'setPagePosition: function');
     expect(body, contains('var before = this.getPagePosition(context);'));
     expect(body, contains('if (this.getPagePosition(context) !== before)'));
     expect(
@@ -73,12 +73,7 @@ void main() {
 
   test('分页 paginate 的两个方向在 limit 后才进入统一落点收口', () {
     final String js = readerEngineModeJs(ReaderViewMode.paginated);
-    final int start = js.indexOf('paginate: function(direction)');
-    expect(start, greaterThan(0));
-    final String body = js.substring(
-      start,
-      js.indexOf('getFirstVisibleCharOffset: function', start),
-    );
+    final String body = jsMethod(js, 'paginate: function(direction)');
     // 翻页动画：两个方向的落点都由 adjacentPageStep 算出、经 turnPageAnimated 落位
     // （不支持动画时内部退回 setPagePosition，清选区等收口照旧在 setPagePosition 一处）；
     // 到头（step 为 null）先 return "limit"。卷页提交是唯一另一条落位，也走
@@ -111,12 +106,7 @@ void main() {
 
   test('连续 shell 的 paginate：只在真的滚动了才清选区', () {
     final String js = readerEngineModeJs(ReaderViewMode.continuous);
-    final int start = js.indexOf('paginate: function(direction)');
-    expect(start, greaterThan(0));
-    final String body = js.substring(
-      start,
-      js.indexOf('getFirstVisibleCharOffset: function', start),
-    );
+    final String body = jsMethod(js, 'paginate: function(direction)');
     expect(
       body,
       contains('if (moved) this._clearSelectionOnViewportChange(true);'),
@@ -126,12 +116,7 @@ void main() {
 
   test('原生连续 scroll 仍走拖选保护，不能强制清理', () {
     final String js = readerEngineModeJs(ReaderViewMode.continuous);
-    final int start = js.indexOf('_onContinuousViewportScroll: function');
-    expect(start, greaterThan(0));
-    final String body = js.substring(
-      start,
-      js.indexOf('_writeContinuousScroll: function', start),
-    );
+    final String body = jsMethod(js, '_onContinuousViewportScroll: function');
     expect(body, contains('position !== previous'));
     expect(body, contains('this._clearSelectionOnViewportChange();'));
     expect(body, isNot(contains('this._clearSelectionOnViewportChange(true)')));
@@ -139,12 +124,7 @@ void main() {
 
   test('VN 所有 renderScreen 在替换旧节点前完整清理，不复用滚动保护', () {
     final String js = readerEngineModeJs(ReaderViewMode.vn);
-    final int start = js.indexOf('renderScreen: function');
-    expect(start, greaterThan(0));
-    final String body = js.substring(
-      start,
-      js.indexOf('centerScreenInk: function', start),
-    );
+    final String body = jsMethod(js, 'renderScreen: function');
     final int clear = body.indexOf('selection.clearSelection();');
     expect(clear, greaterThan(0));
     expect(body, isNot(contains('clearSelectionOnViewportChange')));
