@@ -284,9 +284,10 @@ int resolveGraphemeRectHit(
     if (!r.isEmpty && r.contains(point)) return (index: i, rect: r);
   }
 
-  // 字缝 / 行尾：容差是半字宽，行带宽的一半是它的上界。
+  // 字缝 / 行尾：容差是半字宽，另以一个行高封顶——行带很宽，不封顶就排除不掉远处的行。
+  // 只有宽过两倍行高的单个字形（如 ﷽）会因此少吃一点裙边。
   double tolerance2(Rect r) {
-    final double t = math.max(r.width / 2, minTolerance);
+    final double t = math.max(math.min(r.width / 2, r.height), minTolerance);
     return t * t;
   }
 
