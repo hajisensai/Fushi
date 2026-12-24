@@ -3406,6 +3406,15 @@ mixin _FushiDbVideoDomain
             ]))
           .get();
 
+  /// 全部下载任务已装好的字幕行，一次读完（不逐任务查）。
+  Future<List<VideoDownloadJobSubtitleRow>>
+  getPlacedVideoDownloadJobSubtitles() =>
+      (select(videoDownloadJobSubtitles)..where(
+            ($VideoDownloadJobSubtitlesTable t) =>
+                t.status.equals(VideoDownloadJobSubtitleStatus.placed),
+          ))
+          .get();
+
   Stream<List<VideoDownloadJobSubtitleRow>> watchVideoDownloadJobSubtitles(
     String jobId,
   ) =>

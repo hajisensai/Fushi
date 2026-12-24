@@ -4058,6 +4058,154 @@ void main() {
       expect(await environment.database.allVideoBooks(), isEmpty);
     });
 
+    /// 整季包 E01 + E02 已入库，用户在库里连文件删掉 E02。
+    Future<Map<int, VideoDownloadJobFileRow>> seedPackWithoutE02() async {
+      await seedDownloadedJob(<String, String>{
+        'Show.S01E01.mkv': 'pack one',
+        'Show.S01E02.mkv': 'pack two',
+      });
+      expect(
+        (await runUntilSettled()).lifecycle,
+        VideoDownloadJobLifecycle.completed,
+      );
+      await File(inLibrary(e02)).delete();
+      for (final VideoBookRow book
+          in await environment.database.allVideoBooks()) {
+        if (rootRegistry.localPathOrEmpty(book.videoPath) == inLibrary(e02)) {
+          await environment.database.deleteVideoBook(book.bookUid);
+        }
+      }
+      await reconcileVideoDownloadJobsAfterLocalDelete(
+        database: environment.database,
+        deletedPaths: <String>{inLibrary(e02)},
+        pipeline: environment.service,
+      );
+      return <int, VideoDownloadJobFileRow>{
+        for (final VideoDownloadJobFileRow row
+            in await environment.database.getVideoDownloadJobFiles(jobId))
+          row.episode!: row,
+      };
+    }
+
+    Future<File> seedSubtitle({
+      required String owner,
+      required int fileId,
+      required String relative,
+      required String status,
+    }) async {
+      final File file = File(inLibrary(relative));
+      await file.writeAsString(relative);
+      await environment.database.upsertVideoDownloadJobSubtitle(
+        VideoDownloadJobSubtitlesCompanion.insert(
+          subtitleId: '$owner:$fileId',
+          jobId: owner,
+          jobFileId: Value<int?>(fileId),
+          provider: 'jimaku',
+          finalPath: Value<StoredPath?>(rootRegistry.toStored(file.path)),
+          status: Value<String>(status),
+          createdAt: 1,
+          updatedAt: 1,
+        ),
+      );
+      return file;
+    }
+
+    test('整季包里删掉的一集原位又有了新文件（没有任务记着它）：删整季包不带走新文件与字幕', () async {
+      final Map<int, VideoDownloadJobFileRow> rows = await seedPackWithoutE02();
+      expect(rows[2]!.status, VideoDownloadJobFileStatus.skipped);
+      await seedLibraryEpisode(e02, 'mine now');
+      final File e01Subtitle = await seedSubtitle(
+        owner: jobId,
+        fileId: rows[1]!.id,
+        relative: e01.replaceAll('.mkv', '.ja.srt'),
+        status: VideoDownloadJobSubtitleStatus.placed,
+      );
+      final File e02Subtitle = await seedSubtitle(
+        owner: jobId,
+        fileId: rows[2]!.id,
+        relative: e02.replaceAll('.mkv', '.ja.srt'),
+        status: VideoDownloadJobSubtitleStatus.placed,
+      );
+
+      await environment.service.deleteJob(jobId, deleteFiles: true);
+
+      await expectInLibrary(e02, 'mine now');
+      expect(await e02Subtitle.exists(), isTrue);
+      expect(await File(inLibrary(e01)).exists(), isFalse);
+      expect(await e01Subtitle.exists(), isFalse);
+    });
+
+    test('手动选的字幕没下成：同名位置上用户原有的字幕不算本任务的', () async {
+      await seedDownloadedJob(<String, String>{'Show.S01E01.mkv': 'mine'});
+      expect(
+        (await runUntilSettled()).lifecycle,
+        VideoDownloadJobLifecycle.completed,
+      );
+      final File subtitle = await seedSubtitle(
+        owner: jobId,
+        fileId: (await environment.database.getVideoDownloadJobFiles(
+          jobId,
+        )).single.id,
+        relative: e01.replaceAll('.mkv', '.ja.srt'),
+        status: VideoDownloadJobSubtitleStatus.unavailable,
+      );
+
+      await environment.service.deleteJob(jobId, deleteFiles: true);
+
+      expect(await File(inLibrary(e01)).exists(), isFalse);
+      expect(await subtitle.exists(), isTrue);
+    });
+
+    test('两条任务的同一集（不同封装）共用一份字幕：删一条不带走另一条的字幕', () async {
+      await seedDownloadedJob(<String, String>{'Show.S01E01.mkv': 'mine'});
+      expect(
+        (await runUntilSettled()).lifecycle,
+        VideoDownloadJobLifecycle.completed,
+      );
+      final String mp4 = e01.replaceAll('.mkv', '.mp4');
+      final String shared = e01.replaceAll('.mkv', '.ja.srt');
+      await seedLibraryEpisode(mp4, 'other');
+      await environment.insertJob(
+        jobId: 'mp4-job',
+        stage: VideoDownloadJobStage.scrape,
+        lifecycle: VideoDownloadJobLifecycle.completed,
+        torrentHash: 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',
+      );
+      await environment.database.upsertVideoDownloadJobFile(
+        VideoDownloadJobFilesCompanion.insert(
+          jobId: 'mp4-job',
+          backendFileIndex: const Value<int?>(0),
+          originalRelativePath: mp4,
+          currentRelativePath: mp4,
+          targetRelativePath: Value<String?>(mp4),
+          finalAbsolutePath: Value<StoredPath?>(
+            rootRegistry.toStored(inLibrary(mp4)),
+          ),
+          kind: const Value<String>('video'),
+          status: const Value<String>(VideoDownloadJobFileStatus.imported),
+          createdAt: 1,
+          updatedAt: 1,
+        ),
+      );
+      for (final String owner in <String>[jobId, 'mp4-job']) {
+        await seedSubtitle(
+          owner: owner,
+          fileId: (await environment.database.getVideoDownloadJobFiles(
+            owner,
+          )).single.id,
+          relative: shared,
+          status: VideoDownloadJobSubtitleStatus.placed,
+        );
+      }
+
+      await environment.service.deleteJob(jobId, deleteFiles: true);
+      expect(await File(inLibrary(e01)).exists(), isFalse);
+      expect(await File(inLibrary(shared)).exists(), isTrue);
+
+      await environment.service.deleteJob('mp4-job', deleteFiles: true);
+      expect(await File(inLibrary(shared)).exists(), isFalse);
+    });
+
     test('整季包里删掉的一集已由别的任务重新下好：删整季包不带走它', () async {
       await seedDownloadedJob(<String, String>{
         'Show.S01E01.mkv': 'pack one',
