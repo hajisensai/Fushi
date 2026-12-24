@@ -145,7 +145,7 @@ import 'package:fushi/src/media/video/video_library_overview.dart'
     show formatVideoPosition;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
-    show shellRedesignActive, shellShape;
+    show shellRedesignActive;
 import 'package:fushi/src/utils/components/fushi_cover_block.dart'
     show FushiShadowBleedViewport;
 import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
@@ -2067,7 +2067,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
                 )
             ? FushiStaggeredEntrance(
                 index: 0,
-                child: _buildOnboardingCard(tokens, appModel),
+                child: _buildOnboardingCard(appModel),
               )
             : null;
         int fullIndexOf(List<HomeWidgetItem> full, int visibleIndex) =>
@@ -3132,25 +3132,22 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
 
   /// 「新手引导」卡：一句说明 + 「继续新手引导」主按钮，标题行尾是「不再显示」。
   /// 走完向导（[AppModel.onboardingFinished]）且库里有了内容后自己消失。
-  Widget _buildOnboardingCard(FushiDesignTokens tokens, AppModel appModel) {
-    return _sectionCard(
-      tokens,
+  Widget _buildOnboardingCard(AppModel appModel) {
+    return HomeWidgetFrame(
       key: const ValueKey<String>('home-onboarding-card'),
       title: t.onboarding_title,
       icon: FushiIcons.flag,
-      trailing: <Widget>[
-        FushiIconButton(
-          key: const ValueKey<String>('home-onboarding-card-dismiss'),
-          icon: FushiIcons.close,
-          tooltip: t.home_onboarding_card_dismiss,
-          onTap: () async {
-            await appModel.prefsRepo.setOnboardingHomeCardDismissed(
-              value: true,
-            );
-            if (mounted) setState(() {});
-          },
-        ),
-      ],
+      dense: false,
+      shrinkWrap: true,
+      trailing: FushiIconButton(
+        key: const ValueKey<String>('home-onboarding-card-dismiss'),
+        icon: FushiIcons.close,
+        tooltip: t.home_onboarding_card_dismiss,
+        onTap: () async {
+          await appModel.prefsRepo.setOnboardingHomeCardDismissed(value: true);
+          if (mounted) setState(() {});
+        },
+      ),
       child: HomeEmptyState(
         stateKey: 'home-onboarding-card-body',
         icon: FushiIcons.flag,
@@ -4772,96 +4769,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 系统同款的 scroll edge 渐隐（外壳 [_appleChrome]），桌面没有底栏，都不加。
   Widget _homeBottomFade(BuildContext context, double inset, Widget child) =>
       _DashboardChromeSkin.of(context).bottomFade(inset, child);
-
-  // ── 共享外壳 ────────────────────────────────────────────────────────────
-
-  /// [_sectionCard] 的内边距。
-  double _sectionCardInset(FushiDesignTokens tokens) => tokens.spacing.gap + 4;
-
-  /// 统一的分区卡：标题行（可选前导图标 + 标题 + 可选右侧控件）+ 可选 header +
-  /// 内容，套 group 底色圆角。2026-10-10 起首页每个分区都带标题。
-  Widget _sectionCard(
-    FushiDesignTokens tokens, {
-    Key? key,
-    String? title,
-    IconData? icon,
-    required Widget child,
-    Widget? header,
-    List<Widget> trailing = const <Widget>[],
-  }) {
-    // eink：group 面层塌缩成页面底色，分区卡的边界全没了，整页读成一根连续的列；
-    // 补 1px 描边（FushiCard 同款）。
-    final bool eink = isEinkTheme(context);
-    // 分区卡底色与圆角按设计系统（[_DashboardSkin.sectionCard]）。
-    final ({Color color, BorderRadius radius}) card = _DashboardSkin.of(
-      context,
-    ).sectionCard(context, tokens);
-    final String? label = title;
-    final Widget? titleText = label == null
-        ? null
-        : Row(
-            children: <Widget>[
-              if (icon != null) ...<Widget>[
-                FushiIcon(
-                  icon,
-                  size: 18,
-                  color: tokens.type.sectionLabel.color,
-                ),
-                SizedBox(width: tokens.spacing.gap / 2),
-              ],
-              Expanded(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: tokens.type.sectionLabel,
-                ),
-              ),
-            ],
-          );
-    return DecoratedBox(
-      key: key,
-      decoration: ShapeDecoration(
-        color: card.color,
-        shape: shellShape(
-          context,
-          card.radius,
-          side: eink
-              ? BorderSide(color: tokens.surfaces.outline)
-              : BorderSide.none,
-        ),
-      ),
-      child: Padding(
-        padding: EdgeInsets.all(_sectionCardInset(tokens)),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            if (titleText != null) ...<Widget>[
-              if (trailing.isEmpty)
-                titleText
-              else
-                Row(
-                  children: <Widget>[
-                    Expanded(child: titleText),
-                    for (final Widget w in trailing) ...<Widget>[
-                      SizedBox(width: tokens.spacing.gap),
-                      w,
-                    ],
-                  ],
-                ),
-              if (header != null) ...<Widget>[
-                SizedBox(height: tokens.spacing.gap),
-                Align(alignment: Alignment.centerLeft, child: header),
-              ],
-              SizedBox(height: tokens.spacing.gap),
-            ],
-            child,
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 /// 已迁移只读态的首屏常驻引导（Fushi 迁移 P1-4）：数据已导出，引导用户改用
@@ -5032,12 +4939,6 @@ sealed class _DashboardSkin implements FushiSkinStyle {
   /// 「继续」封面缺图时的占位底色。
   Color coverFallbackFill(BuildContext context, FushiDesignTokens tokens);
 
-  /// 分区卡底色与圆角。
-  ({Color color, BorderRadius radius}) sectionCard(
-    BuildContext context,
-    FushiDesignTokens tokens,
-  );
-
   /// 迷你列表行文字走的系统字号度量（Apple）；null = M3E 字阶。
   FushiAppleMetrics? miniRowSystemMetrics(BuildContext context);
 
@@ -5064,12 +4965,6 @@ final class _DashboardMaterialSkin extends _DashboardSkin {
   @override
   Color coverFallbackFill(BuildContext context, FushiDesignTokens tokens) =>
       tokens.surfaces.card;
-
-  @override
-  ({Color color, BorderRadius radius}) sectionCard(
-    BuildContext context,
-    FushiDesignTokens tokens,
-  ) => (color: tokens.surfaces.group, radius: kHomeWidgetCardRadius);
 
   @override
   FushiAppleMetrics? miniRowSystemMetrics(BuildContext context) => null;
@@ -5102,17 +4997,6 @@ final class _DashboardAppleSkin extends _DashboardSkin {
   @override
   Color coverFallbackFill(BuildContext context, FushiDesignTokens tokens) =>
       fushiNeutralBlockColor(context);
-
-  /// 内容层是实色——分区卡用 secondarySystemGroupedBackground（不是半透明的 group
-  /// 令牌）+ inset grouped 圆角（iOS ≈ 24 / 桌面 12），与 FushiCard 同口径。
-  @override
-  ({Color color, BorderRadius radius}) sectionCard(
-    BuildContext context,
-    FushiDesignTokens tokens,
-  ) => (
-    color: appleColorsOf(context).secondaryGroupedBackground,
-    radius: FushiAppleMetrics.of(context).groupBorderRadius,
-  );
 
   @override
   FushiAppleMetrics? miniRowSystemMetrics(BuildContext context) =>

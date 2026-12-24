@@ -144,6 +144,8 @@ class HomeWidgetFrame extends StatelessWidget {
     this.semanticLabel,
     this.bare = false,
     this.titleInset = 0,
+    this.trailing,
+    this.shrinkWrap = false,
   });
 
   final String title;
@@ -170,6 +172,13 @@ class HomeWidgetFrame extends StatelessWidget {
   /// 小标题起始侧再让开多少：[bare] 时标题顶着格子角，编辑首页时要给角标让位。
   final double titleInset;
 
+  /// 小标题行尾的控件（「新手引导」的关闭钮）；行高随它长高。
+  final Widget? trailing;
+
+  /// true = 高度随内容（网格外、不受格子高度约束的卡：「新手引导」）；false = 内容
+  /// 撑满格子。
+  final bool shrinkWrap;
+
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
@@ -194,10 +203,13 @@ class HomeWidgetFrame extends StatelessWidget {
       dense: dense,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: shrinkWrap ? MainAxisSize.min : MainAxisSize.max,
         children: <Widget>[
           if (showHeader) ...<Widget>[
-            SizedBox(
-              height: headerHeight,
+            ConstrainedBox(
+              constraints: trailing == null
+                  ? BoxConstraints.tightFor(height: headerHeight)
+                  : BoxConstraints(minHeight: headerHeight),
               child: Row(
                 children: <Widget>[
                   AnimatedContainer(
@@ -222,12 +234,13 @@ class HomeWidgetFrame extends StatelessWidget {
                       style: headerStyle,
                     ),
                   ),
+                  ?trailing,
                 ],
               ),
             ),
             SizedBox(height: skin.headerGap),
           ],
-          Expanded(child: child),
+          if (shrinkWrap) child else Expanded(child: child),
         ],
       ),
     );
@@ -623,7 +636,7 @@ final class _FrameMaterialSkin extends _FrameSkin {
     required Color? muted,
   }) => null;
 
-  /// 与原 `_sectionCard` 同口径（墨水屏描边）。
+  /// 墨水屏的 group 面层塌成页面底色，靠 1px 描边分出卡的边界。
   @override
   Widget sectionCard(
     BuildContext context, {
