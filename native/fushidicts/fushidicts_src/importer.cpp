@@ -354,8 +354,8 @@ ProcessedFile process_term_bank(const std::string& content, const ZSTD_CDict* cd
     uint64_t offset = processed.data.size();
     uint32_t blob_size = static_cast<uint32_t>(processed.glossaries[glossary_hash].size());
     std::string_view expr = term.expression;
-    std::string_view reading = term.reading.empty() ? expr : term.reading;
-    std::string_view definition_tags = term.definition_tags.value_or("");
+    std::string_view reading = term.reading.empty() ? expr : term.reading.view();
+    std::string_view definition_tags = term.definition_tags ? term.definition_tags->view() : std::string_view{};
 
     if (expr.size() > std::numeric_limits<uint16_t>::max()) {
       FUSHI_LOGW("expression too long (%zu bytes), skipping entry", expr.size());
@@ -490,11 +490,11 @@ ProcessedFile process_meta_bank(const std::string& content, bool preparse) {
 // KANJIDIC-derived key names; missing keys are tolerated. Defined at global
 // scope so its glz::meta specialization is not in an anonymous namespace.
 struct KanjiStats {
-  std::optional<std::string_view> radical;
-  std::optional<std::string_view> rad;
-  std::optional<std::string_view> kangxi_radical;
-  std::optional<std::string_view> strokes;
-  std::optional<std::string_view> stroke_count;
+  std::optional<JsonText> radical;
+  std::optional<JsonText> rad;
+  std::optional<JsonText> kangxi_radical;
+  std::optional<JsonText> strokes;
+  std::optional<JsonText> stroke_count;
 };
 
 template <>
@@ -507,7 +507,7 @@ struct glz::meta<KanjiStats> {
 namespace {
 
 // Parse the raw stats blob for radical (string) and stroke count (uint16).
-void extract_kanji_stats(std::string_view stats_json, std::string_view& radical_out, uint16_t& strokes_out) {
+void extract_kanji_stats(std::string_view stats_json, JsonText& radical_out, uint16_t& strokes_out) {
   radical_out = {};
   strokes_out = 0;
   if (stats_json.empty()) {
@@ -519,11 +519,11 @@ void extract_kanji_stats(std::string_view stats_json, std::string_view& radical_
     return;
   }
   if (stats.radical.has_value() && !stats.radical->empty()) {
-    radical_out = *stats.radical;
+    radical_out = std::move(*stats.radical);
   } else if (stats.rad.has_value() && !stats.rad->empty()) {
-    radical_out = *stats.rad;
+    radical_out = std::move(*stats.rad);
   } else if (stats.kangxi_radical.has_value() && !stats.kangxi_radical->empty()) {
-    radical_out = *stats.kangxi_radical;
+    radical_out = std::move(*stats.kangxi_radical);
   }
   std::string_view strokes_str;
   if (stats.strokes.has_value()) {
@@ -658,7 +658,7 @@ ProcessedFile process_kanji_bank(const std::string& content) {
       processed.glossaries.emplace(meanings_hash, compressed);
     }
 
-    std::string_view radical;
+    JsonText radical;
     uint16_t strokes = 0;
     extract_kanji_stats(kanji.stats.str, radical, strokes);
     if (radical.size() > std::numeric_limits<uint8_t>::max()) {
@@ -2472,7 +2472,7 @@ SimpleDictSink open_simple_dict(const std::string& title, const std::string& out
   std::filesystem::create_directories(dict_path);
 
   Index index;
-  index.title = sink.title;
+  index.title = std::string_view(sink.title);
   index.format = 3;
   {
     std::string index_buf;

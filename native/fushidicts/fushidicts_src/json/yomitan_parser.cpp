@@ -3,55 +3,68 @@
 #include <string_view>
 #include <variant>
 
+JsonText JsonText::from_raw(std::string_view raw) {
+  if (raw.contains('\\')) {
+    std::string quoted;
+    quoted.reserve(raw.size() + 2);
+    quoted.append("\"").append(raw).append("\"");
+    auto decoded = std::make_unique<std::string>();
+    if (!glz::read_json(*decoded, quoted)) {
+      JsonText text(*decoded);
+      text.owned_ = std::move(decoded);
+      return text;
+    }
+  }
+  return JsonText(raw);
+}
+
 template <>
 struct glz::meta<Index> {
   using T = Index;
   static constexpr auto value =
-      object("title", glz::raw_string<&T::title>, "revision", glz::raw_string<&T::revision>, "format", &T::format,
-             "isUpdatable", &T::isUpdatable, "indexUrl", glz::raw_string<&T::indexUrl>, "downloadUrl",
-             glz::raw_string<&T::downloadUrl>, "sourceLanguage", &T::sourceLanguage, "targetLanguage",
-             &T::targetLanguage);
+      object("title", &T::title, "revision", &T::revision, "format", &T::format, "isUpdatable", &T::isUpdatable,
+             "indexUrl", &T::indexUrl, "downloadUrl", &T::downloadUrl, "sourceLanguage", &T::sourceLanguage,
+             "targetLanguage", &T::targetLanguage);
 };
 
 template <>
 struct glz::meta<Term> {
   using T = Term;
   static constexpr auto value =
-      array(glz::raw_string<&T::expression>, glz::raw_string<&T::reading>, glz::raw_string<&T::definition_tags>,
-            glz::raw_string<&T::rules>, &T::score, &T::glossary, &T::sequence, glz::raw_string<&T::term_tags>);
+      array(&T::expression, &T::reading, &T::definition_tags, &T::rules, &T::score, &T::glossary, &T::sequence,
+            &T::term_tags);
 };
 
 template <>
 struct glz::meta<Meta> {
   using T = Meta;
-  static constexpr auto value = array(glz::raw_string<&T::expression>, glz::raw_string<&T::mode>, &T::data);
+  static constexpr auto value = array(&T::expression, &T::mode, &T::data);
 };
 
 template <>
 struct glz::meta<Kanji> {
   using T = Kanji;
   // [character, onyomi, kunyomi, tags, meanings[], stats{}]
-  static constexpr auto value = array(glz::raw_string<&T::character>, glz::raw_string<&T::onyomi>,
-                                      glz::raw_string<&T::kunyomi>, glz::raw_string<&T::tags>, &T::meanings, &T::stats);
+  static constexpr auto value =
+      array(&T::character, &T::onyomi, &T::kunyomi, &T::tags, &T::meanings, &T::stats);
 };
 
 template <>
 struct glz::meta<Tag> {
   using T = Tag;
-  static constexpr auto value =
-      array(glz::raw_string<&T::name>, glz::raw_string<&T::category>, &T::order, glz::raw_string<&T::notes>, &T::score);
+  static constexpr auto value = array(&T::name, &T::category, &T::order, &T::notes, &T::score);
 };
 
 namespace internal {
-// 读侧的 Index：前六个键与 Index 同型（零拷贝 raw_string），语言字段先收原始 JSON，
+// 读侧的 Index：前六个键与 Index 同型，语言字段先收原始 JSON，
 // 由 parse_index 只在它是非空字符串时落进 Index（Index 的 meta 只管写盘）。
 struct RawIndex {
-  std::string_view title;
+  JsonText title;
   int format = 3;
-  std::string_view revision;
+  JsonText revision;
   bool isUpdatable = false;
-  std::string_view indexUrl;
-  std::string_view downloadUrl;
+  JsonText indexUrl;
+  JsonText downloadUrl;
   glz::raw_json_view sourceLanguage;
   glz::raw_json_view targetLanguage;
 };
@@ -62,13 +75,13 @@ struct FrequencyValue {
 };
 
 struct RawFrequencyFlat {
-  std::optional<std::string_view> reading;
+  std::optional<JsonText> reading;
   int value;
   std::optional<std::string> display_value;
 };
 
 struct RawFrequency {
-  std::optional<std::string_view> reading;
+  std::optional<JsonText> reading;
   std::variant<int, FrequencyValue> frequency;
 };
 
@@ -82,16 +95,16 @@ struct PitchesArray {
 };
 
 struct RawPitch {
-  std::string_view reading;
+  JsonText reading;
   std::vector<PitchesArray> pitches;
 };
 
 struct TranscriptionsArray {
-  std::string_view ipa;
+  JsonText ipa;
 };
 
 struct RawIPA {
-  std::string_view reading;
+  JsonText reading;
   std::vector<TranscriptionsArray> transcriptions;
 };
 };
@@ -100,10 +113,9 @@ template <>
 struct glz::meta<internal::RawIndex> {
   using T = internal::RawIndex;
   static constexpr auto value =
-      object("title", glz::raw_string<&T::title>, "revision", glz::raw_string<&T::revision>, "format", &T::format,
-             "isUpdatable", &T::isUpdatable, "indexUrl", glz::raw_string<&T::indexUrl>, "downloadUrl",
-             glz::raw_string<&T::downloadUrl>, "sourceLanguage", &T::sourceLanguage, "targetLanguage",
-             &T::targetLanguage);
+      object("title", &T::title, "revision", &T::revision, "format", &T::format, "isUpdatable", &T::isUpdatable,
+             "indexUrl", &T::indexUrl, "downloadUrl", &T::downloadUrl, "sourceLanguage", &T::sourceLanguage,
+             "targetLanguage", &T::targetLanguage);
 };
 
 template <>
@@ -133,20 +145,19 @@ struct glz::meta<internal::PitchesArray> {
 template <>
 struct glz::meta<internal::RawPitch> {
   using T = internal::RawPitch;
-  static constexpr auto value = object("reading", glz::raw_string<&T::reading>, "pitches", &T::pitches);
+  static constexpr auto value = object("reading", &T::reading, "pitches", &T::pitches);
 };
 
 template <>
 struct glz::meta<internal::TranscriptionsArray> {
   using T = internal::TranscriptionsArray;
-  static constexpr auto value = object("ipa", glz::raw_string<&T::ipa>);
+  static constexpr auto value = object("ipa", &T::ipa);
 };
 
 template <>
 struct glz::meta<internal::RawIPA> {
   using T = internal::RawIPA;
-  static constexpr auto value =
-      object("reading", glz::raw_string<&T::reading>, "transcriptions", &T::transcriptions);
+  static constexpr auto value = object("reading", &T::reading, "transcriptions", &T::transcriptions);
 };
 
 namespace {
@@ -167,12 +178,12 @@ bool yomitan_parser::parse_index(std::string_view content, Index& out) {
       error) {
     return false;
   }
-  out.title = raw.title;
+  out.title = std::move(raw.title);
   out.format = raw.format;
-  out.revision = raw.revision;
+  out.revision = std::move(raw.revision);
   out.isUpdatable = raw.isUpdatable;
-  out.indexUrl = raw.indexUrl;
-  out.downloadUrl = raw.downloadUrl;
+  out.indexUrl = std::move(raw.indexUrl);
+  out.downloadUrl = std::move(raw.downloadUrl);
   out.sourceLanguage = optional_language(raw.sourceLanguage.str);
   out.targetLanguage = optional_language(raw.targetLanguage.str);
   return true;
@@ -222,7 +233,7 @@ bool yomitan_parser::parse_frequency(std::string_view content, ParsedFrequency& 
   auto error =
       glz::read<glz::opts{.error_on_unknown_keys = false, .error_on_missing_keys = true}>(parsed_flat, content);
   if (!error) {
-    out.reading = parsed_flat.reading.value_or("");
+    out.reading = std::move(parsed_flat.reading).value_or(JsonText{});
     out.value = parsed_flat.value;
     out.display_value = parsed_flat.display_value.value_or(std::to_string(parsed_flat.value));
     return true;
@@ -237,7 +248,7 @@ bool yomitan_parser::parse_frequency(std::string_view content, ParsedFrequency& 
   if (!error) {
     out.value = val;
     out.display_value = std::to_string(val);
-    out.reading = "";
+    out.reading = {};
     return true;
   }
 
@@ -249,7 +260,7 @@ bool yomitan_parser::parse_frequency(std::string_view content, ParsedFrequency& 
     return false;
   }
 
-  out.reading = parsed.reading.value_or("");
+  out.reading = std::move(parsed.reading).value_or(JsonText{});
   if (std::holds_alternative<int>(parsed.frequency)) {
     int freq = std::get<int>(parsed.frequency);
     out.value = freq;
@@ -279,7 +290,7 @@ bool yomitan_parser::parse_pitch(std::string_view content, ParsedPitch& out) {
     return std::get<std::vector<int>>(*value);
   };
 
-  out.reading = parsed.reading;
+  out.reading = std::move(parsed.reading);
   for (auto& pitch : parsed.pitches) {
     ParsedAccent accent{.nasal = to_number_array(pitch.nasal), .devoice = to_number_array(pitch.devoice)};
     if (std::holds_alternative<int>(pitch.position)) {
@@ -299,8 +310,11 @@ bool yomitan_parser::parse_ipa(std::string_view content, ParsedPitch& out) {
     return false;
   }
 
-  out.reading = parsed.reading;
-  out.transcriptions = parsed.transcriptions | std::views::transform(&internal::TranscriptionsArray::ipa) |
-                       std::ranges::to<std::vector>();
+  out.reading = std::move(parsed.reading);
+  out.transcriptions.clear();
+  out.transcriptions.reserve(parsed.transcriptions.size());
+  for (auto& transcription : parsed.transcriptions) {
+    out.transcriptions.push_back(std::move(transcription.ipa));
+  }
   return true;
 }
