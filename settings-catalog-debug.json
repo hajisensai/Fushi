@@ -13,7 +13,7 @@
   "windows",
   "macos"
  ],
- "count": 1032,
+ "count": 1035,
  "settings": [
   {
    "key": "appearance.language",
@@ -677,7 +677,7 @@
    },
    "description": {
     "en": "Off every time the app starts. Turning it on asks for your passcode or system verification.",
-    "zh-CN": "每次启动 app 都会关闭；打开时要输入口令或通过系统验证。"
+    "zh-CN": "每次启动 Fushi 都会关闭；打开时要输入口令或通过系统验证。"
    },
    "default": false,
    "userOnly": true
@@ -795,7 +795,7 @@
    },
    "description": {
     "en": "Covers of titles marked NSFW (title menu › Privacy; games also follow Adult title), and of everything in an NSFW collection, are blurred in the library and on Continue cards.",
-    "zh-CN": "标为 NSFW 的作品（作品菜单 › 隐私；游戏也认编辑页的「成人向」）以及 NSFW 合集里的全部作品，封面在库页和「继续」卡上模糊显示。"
+    "zh-CN": "标为 NSFW 的作品（作品菜单 › 隐私；游戏也会同步编辑页的「成人向」）以及 NSFW 合集里的全部作品，封面在媒体库和「继续」卡片上会模糊显示。"
    },
    "default": true
   },
@@ -1544,7 +1544,7 @@
    "type": "text",
    "title": {
     "en": "Library layout",
-    "zh-CN": "库页布局"
+    "zh-CN": "媒体库布局"
    },
    "path": {
     "en": "Appearance › Layout",
@@ -1576,7 +1576,7 @@
    },
    "description": {
     "en": "How color blocks sit on library pages. Does not apply to the cover grid.",
-    "zh-CN": "库页色块怎么摆。封面网格不受影响。"
+    "zh-CN": "媒体库色块的排列方式，不影响封面网格。"
    },
    "options": [
     {
@@ -1636,7 +1636,7 @@
    },
    "description": {
     "en": "Continuous-curvature corners, like app icons",
-    "zh-CN": "连续曲率圆角，像应用图标那样"
+    "zh-CN": "更圆润平滑的圆角，类似系统应用图标的边角效果"
    },
    "default": true
   },
@@ -5459,7 +5459,7 @@
    },
    "description": {
     "en": "Shape of the bottom bar: flat, thumb dial or camera-style mode strip",
-    "zh-CN": "底栏的外形：平铺 / 拇指转盘 / 相机模式条"
+    "zh-CN": "底栏的外观样式：平铺 / 扇形转盘 / 滑动标签条"
    },
    "options": [
     {
@@ -5473,14 +5473,14 @@
      "value": "dial",
      "label": {
       "en": "Thumb dial",
-      "zh-CN": "拇指转盘"
+      "zh-CN": "扇形转盘（拇指转盘）"
      }
     },
     {
      "value": "modeStrip",
      "label": {
       "en": "Mode strip",
-      "zh-CN": "相机模式条"
+      "zh-CN": "滑动标签条（相机模式条）"
      }
     }
    ],
@@ -5843,8 +5843,8 @@
     "zh-CN": "悬浮球 › 截屏识字"
    },
    "description": {
-    "en": "Follows the OCR engine in Settings › Models › OCR by default. Built-in OCR is fastest on horizontal on-screen text, vertical text needs the local model, and Google Lens uploads the whole screenshot. If the followed local model isn't downloaded yet, built-in OCR is used.",
-    "zh-CN": "默认跟随「设置 → 模型 → OCR」里的引擎。设备自带识别横排界面文字最快；竖排要用本地模型；Google Lens 会上传整张截图。跟随的本地模型还没下载时先用设备自带。"
+    "en": "Follows the OCR engine in Settings › On-device models › OCR by default. Built-in OCR is fastest on horizontal on-screen text, vertical text needs the local model, and Google Lens uploads the whole screenshot. If the followed local model isn't downloaded yet, built-in OCR is used.",
+    "zh-CN": "默认跟随「设置 › 本机模型 › OCR」里的引擎。设备自带识别横排界面文字最快；竖排要用本地模型；Google Lens 会上传整张截图。跟随的本地模型还没下载时先用设备自带。"
    },
    "options": [
     {
@@ -6757,7 +6757,7 @@
    },
    "path": {
     "en": "Floating ball › Other pages",
-    "zh-CN": "悬浮球 › 其它页面"
+    "zh-CN": "悬浮球 › 其他页面"
    },
    "default": true
   },
@@ -6771,7 +6771,7 @@
    },
    "path": {
     "en": "Floating ball › Other pages",
-    "zh-CN": "悬浮球 › 其它页面"
+    "zh-CN": "悬浮球 › 其他页面"
    },
    "default": false,
    "platforms": [
@@ -6788,7 +6788,7 @@
    },
    "path": {
     "en": "Floating ball › Other pages",
-    "zh-CN": "悬浮球 › 其它页面"
+    "zh-CN": "悬浮球 › 其他页面"
    },
    "default": true
   },
@@ -6802,7 +6802,7 @@
    },
    "path": {
     "en": "Floating ball › Other pages",
-    "zh-CN": "悬浮球 › 其它页面"
+    "zh-CN": "悬浮球 › 其他页面"
    },
    "default": true,
    "platforms": [
@@ -6820,7 +6820,7 @@
    },
    "path": {
     "en": "Floating ball › Other pages",
-    "zh-CN": "悬浮球 › 其它页面"
+    "zh-CN": "悬浮球 › 其他页面"
    },
    "default": true,
    "platforms": [
@@ -6838,7 +6838,7 @@
    },
    "path": {
     "en": "Floating ball › Other pages",
-    "zh-CN": "悬浮球 › 其它页面"
+    "zh-CN": "悬浮球 › 其他页面"
    },
    "default": false
   },
@@ -6852,7 +6852,7 @@
    },
    "path": {
     "en": "Floating ball › Other pages",
-    "zh-CN": "悬浮球 › 其它页面"
+    "zh-CN": "悬浮球 › 其他页面"
    },
    "default": false
   },
@@ -6866,7 +6866,7 @@
    },
    "path": {
     "en": "Floating ball › Other pages",
-    "zh-CN": "悬浮球 › 其它页面"
+    "zh-CN": "悬浮球 › 其他页面"
    },
    "default": true
   },
@@ -6880,7 +6880,7 @@
    },
    "path": {
     "en": "Floating ball › Other pages",
-    "zh-CN": "悬浮球 › 其它页面"
+    "zh-CN": "悬浮球 › 其他页面"
    },
    "default": true
   },
@@ -7075,7 +7075,7 @@
    },
    "description": {
     "en": "Use the writing direction and page order the book itself declares (EPUB page-progression-direction / primary-writing-mode). Books that declare nothing use the settings below.",
-    "zh-CN": "竖排 / 横排与翻页方向取书本自带的元数据（EPUB page-progression-direction / primary-writing-mode）；书里没写的用下方设置。"
+    "zh-CN": "优先按电子书自带的竖排 / 横排和翻页方向排版；书中未指定时使用下方设置。"
    },
    "default": true
   },
@@ -7145,7 +7145,7 @@
    "type": "choice",
    "title": {
     "en": "Furigana display",
-    "zh-CN": "振假名显示"
+    "zh-CN": "注音显示（振假名）"
    },
    "path": {
     "en": "Reading › Mode & direction",
@@ -7818,7 +7818,7 @@
    "type": "choice",
    "title": {
     "en": "Chapter turn resistance",
-    "zh-CN": "切章阻尼"
+    "zh-CN": "切章拉动阻力（切章阻尼）"
    },
    "path": {
     "en": "Reading › Page turning & gestures",
@@ -8005,7 +8005,7 @@
    "type": "bool",
    "title": {
     "en": "Keep readouts when controls hide",
-    "zh-CN": "收起控制栏时保留读数"
+    "zh-CN": "收起控制栏时保留进度与计时"
    },
    "path": {
     "en": "Reading › Toolbar",
@@ -8059,7 +8059,7 @@
    },
    "path": {
     "en": "Reading › Readouts and screen",
-    "zh-CN": "阅读 › 读数与屏幕"
+    "zh-CN": "阅读 › 阅读信息与屏幕"
    },
    "default": true
   },
@@ -8073,7 +8073,7 @@
    },
    "path": {
     "en": "Reading › Readouts and screen",
-    "zh-CN": "阅读 › 读数与屏幕"
+    "zh-CN": "阅读 › 阅读信息与屏幕"
    },
    "default": true
   },
@@ -8087,7 +8087,7 @@
    },
    "path": {
     "en": "Reading › Readouts and screen",
-    "zh-CN": "阅读 › 读数与屏幕"
+    "zh-CN": "阅读 › 阅读信息与屏幕"
    },
    "default": false
   },
@@ -8101,7 +8101,7 @@
    },
    "path": {
     "en": "Reading › Readouts and screen",
-    "zh-CN": "阅读 › 读数与屏幕"
+    "zh-CN": "阅读 › 阅读信息与屏幕"
    },
    "default": false
   },
@@ -8115,7 +8115,7 @@
    },
    "path": {
     "en": "Reading › Readouts and screen",
-    "zh-CN": "阅读 › 读数与屏幕"
+    "zh-CN": "阅读 › 阅读信息与屏幕"
    },
    "default": true
   },
@@ -8143,7 +8143,7 @@
    "type": "bool",
    "title": {
     "en": "Font kerning (vertical)",
-    "zh-CN": "字偶间距（纵排）"
+    "zh-CN": "竖排字符紧排（字偶间距）"
    },
    "path": {
     "en": "Reading › Advanced",
@@ -8161,7 +8161,7 @@
    "type": "bool",
    "title": {
     "en": "VPAL (vertical alt)",
-    "zh-CN": "VPAL 纵排替代"
+    "zh-CN": "竖排标点紧凑（VPAL）"
    },
    "path": {
     "en": "Reading › Advanced",
@@ -8169,7 +8169,7 @@
    },
    "description": {
     "en": "Use the font's proportional vertical widths (OpenType vpal) for tighter punctuation.",
-    "zh-CN": "启用字体的竖排比例字宽（OpenType vpal），标点更紧凑"
+    "zh-CN": "启用字体的竖排标点挤压特性（OpenType vpal），让句号、括号等间距更自然"
    },
    "default": false
   },
@@ -8443,7 +8443,7 @@
    },
    "description": {
     "en": "Audio jumps at least this far (dragging the progress bar, tapping a sentence, chapter jumps) offer a return-to-position pill",
-    "zh-CN": "音频一次跳转至少这么远（拖进度、点句、跳章）才出现「返回原位置」胶囊"
+    "zh-CN": "单次跳转超过该时长（如拖动进度条、点选句子或切章）时，显示「返回原位置」悬浮按钮"
    },
    "options": [
     {
@@ -9667,7 +9667,7 @@
    },
    "description": {
     "en": "Show a double-width spread page on its own",
-    "zh-CN": "见开き页单独占一屏显示"
+    "zh-CN": "双页跨页图单独占一屏显示"
    },
    "default": true
   },
@@ -10302,7 +10302,7 @@
    },
    "description": {
     "en": "Sound keeps playing after you leave the app or lock the screen; the picture comes back when you return",
-    "zh-CN": "切出 app 或锁屏后声音继续播放，回来时画面恢复"
+    "zh-CN": "切出应用或锁屏后声音继续播放，回来时画面恢复"
    },
    "default": false,
    "platforms": [
@@ -10524,7 +10524,7 @@
    "type": "bool",
    "title": {
     "en": "Sigmoid upscaling",
-    "zh-CN": "S形上采样"
+    "zh-CN": "柔和放大（S 形上采样）"
    },
    "path": {
     "en": "Video › Picture and subtitles › Picture and quality › Image quality",
@@ -10532,7 +10532,7 @@
    },
    "description": {
     "en": "Sigmoid-curve upscaling reduces ringing but costs GPU. Off by default for performance; turn on if you want sharper upscaling.",
-    "zh-CN": "S 形曲线上采样可减少振铃，但会增加显卡负担。为性能默认关闭；想要更锐利的放大画质可开启。"
+    "zh-CN": "放大画面时可减少边缘重影与锐化光晕（振铃），画质更自然，但会增加显卡负担。为兼顾性能默认关闭，追求更锐利画质时可开启。"
    },
    "default": false
   },
@@ -10542,7 +10542,7 @@
    "type": "bool",
    "title": {
     "en": "Debanding",
-    "zh-CN": "去色带"
+    "zh-CN": "消除色彩断层（去色带）"
    },
    "path": {
     "en": "Video › Picture and subtitles › Picture and quality › Image quality",
@@ -10556,7 +10556,7 @@
    "type": "bool",
    "title": {
     "en": "Dithering",
-    "zh-CN": "抖动"
+    "zh-CN": "平滑色彩过渡（抖动）"
    },
    "path": {
     "en": "Video › Picture and subtitles › Picture and quality › Image quality",
@@ -10570,7 +10570,7 @@
    "type": "bool",
    "title": {
     "en": "Motion interpolation",
-    "zh-CN": "运动插帧"
+    "zh-CN": "画面补帧更流畅（运动插帧）"
    },
    "path": {
     "en": "Video › Picture and subtitles › Picture and quality › Image quality",
@@ -10584,7 +10584,7 @@
    "type": "bool",
    "title": {
     "en": "Deinterlace",
-    "zh-CN": "去隔行"
+    "zh-CN": "消除老片横纹（去隔行）"
    },
    "path": {
     "en": "Video › Picture and subtitles › Picture and quality › Image quality",
@@ -10598,7 +10598,7 @@
    "type": "bool",
    "title": {
     "en": "Linear downscaling",
-    "zh-CN": "线性降采样"
+    "zh-CN": "高分辨率清晰缩小（线性降采样）"
    },
    "path": {
     "en": "Video › Picture and subtitles › Picture and quality › Image quality",
@@ -11040,7 +11040,7 @@
    "type": "choice",
    "title": {
     "en": "Main subtitle anchor",
-    "zh-CN": "主字幕锚定"
+    "zh-CN": "主字幕对齐位置（锚定）"
    },
    "path": {
     "en": "Video › Picture and subtitles › Subtitles › Position",
@@ -11680,7 +11680,7 @@
    "type": "bool",
    "title": {
     "en": "Normalize downmix loudness",
-    "zh-CN": "下混响度归一化"
+    "zh-CN": "多声道平衡音量（下混响度归一化）"
    },
    "path": {
     "en": "Video › Audio",
@@ -11702,7 +11702,7 @@
    },
    "description": {
     "en": "Send AC-3, E-AC-3, TrueHD and DTS-HD untouched to your receiver or soundbar so it decodes them (Atmos included). Only turn on if that device supports these formats — otherwise there may be no sound. While passing through, set the volume on the receiver: Fushi's volume and mute can't act on these streams, so at any speed other than 1×, below full volume or when muted, Fushi decodes them itself for the time being (the receiver's Atmos / DTS indicator goes off). When off, Fushi always decodes them and 5.1 / 7.1 still play as surround.",
-    "zh-CN": "把 AC-3 / E-AC-3 / TrueHD / DTS-HD 原样交给功放或回音壁解码（含 Atmos）。仅在设备支持这些格式时打开，否则可能无声。直通时请在功放上调音量：应用内音量与静音作用不到这些码流，所以倍速不为 1×、音量未满或静音时会临时改由 Fushi 解码（功放上的 Atmos / DTS 标识随之熄灭）。关闭时始终由 Fushi 解码，5.1 / 7.1 照样环绕输出。"
+    "zh-CN": "将杜比 / DTS 原始音频（AC-3 / E-AC-3 / TrueHD / DTS-HD，含全景声 Atmos）直接交给功放或回音壁解码，仅在音响设备支持时开启，否则可能无声。\n直通时请通过功放调节音量；当倍速不为 1×、调低应用内音量或静音时，将临时改由 Fushi 解码（功放上的 Atmos / DTS 标识会熄灭）。关闭时始终由 Fushi 解码，5.1 / 7.1 仍会保持环绕声输出。"
    },
    "default": false
   },
@@ -12184,7 +12184,7 @@
    },
    "description": {
     "en": "0 = follow the source (the stream is copied when possible); any other value re-encodes the video at that bitrate",
-    "zh-CN": "0 = 跟随源（能直接复制码流就不重编码）；其它值会把视频重编码到该码率"
+    "zh-CN": "设为 0 时优先保留原画质直接截取（无损、速度最快）；填写其他数值则按该码率重新压缩视频"
    },
    "min": 0,
    "max": 100000,
@@ -12222,7 +12222,7 @@
    },
    "description": {
     "en": "The other source is used as a fallback when the primary source has no exact match or is unavailable.",
-    "zh-CN": "主源没有唯一精确命中或不可用时，自动用另一个源兜底。"
+    "zh-CN": "主资料源没有精确匹配或不可用时，自动改用另一个资料源补充。"
    },
    "options": [
     {
@@ -12270,7 +12270,7 @@
    },
    "description": {
     "en": "Preferred language for TMDB fallback and supplementary details. MAL uses the titles and text supplied by MAL.",
-    "zh-CN": "TMDB 兜底及补充资料的首选语言；MAL 使用其提供的标题和原始文本。"
+    "zh-CN": "TMDB 补充资料时的首选语言；MAL 使用其提供的标题和原始文本。"
    },
    "default": ""
   },
@@ -12938,7 +12938,7 @@
    },
    "description": {
     "en": "Fade between tracks; no longer bit-perfect, and turned off automatically with exclusive output.",
-    "zh-CN": "曲目之间交叉淡入淡出；开启后不再 bit-perfect，独占输出时自动停用。"
+    "zh-CN": "曲目之间平滑淡入淡出；开启后不再原声直出（Bit-perfect），独占输出时自动停用。"
    },
    "min": 0.0,
    "max": 12.0,
@@ -13020,7 +13020,7 @@
    },
    "description": {
     "en": "Album gain when playing an album in order, track gain otherwise",
-    "zh-CN": "整张专辑顺序播放用专辑增益，其它情况用单曲增益"
+    "zh-CN": "整张专辑顺序播放用专辑增益，其他情况用单曲增益"
    },
    "default": true
   },
@@ -13058,7 +13058,7 @@
    },
    "description": {
     "en": "EBU R128 scan in the background. Results are stored in the library; your files are not modified.",
-    "zh-CN": "后台做 EBU R128 测量，结果只存进曲库，不改动你的文件。"
+    "zh-CN": "在后台自动测量歌曲响度（EBU R128 标准）以平衡不同歌曲的音量；结果仅保存在曲库中，不修改原文件。"
    },
    "default": true
   },
@@ -13086,7 +13086,7 @@
    "type": "bool",
    "title": {
     "en": "Exclusive (bit-perfect) output",
-    "zh-CN": "独占（bit-perfect）输出"
+    "zh-CN": "独占原声输出（Bit-perfect）"
    },
    "path": {
     "en": "Music › Audio output",
@@ -13094,7 +13094,7 @@
    },
    "description": {
     "en": "Bypass the system mixer so the DAC gets the source samples unchanged. Other apps are silent while music plays.",
-    "zh-CN": "绕过系统混音，让 DAC 收到原样的源样本。播放音乐时其他程序没有声音。"
+    "zh-CN": "绕过系统混音，将原始音频数据直接输出给解码器（DAC）以获得最高保真度。开启后播放音乐时其他程序会静音。"
    },
    "default": false
   },
@@ -13159,7 +13159,7 @@
    "type": "secret",
    "title": {
     "en": "AcoustID API key",
-    "zh-CN": "AcoustID API key"
+    "zh-CN": "AcoustID API 密钥"
    },
    "path": {
     "en": "Music › Library identification",
@@ -13399,7 +13399,7 @@
    },
    "path": {
     "en": "Music › Lyrics › Lyrics › Elsewhere",
-    "zh-CN": "音乐 › 歌词 › 歌词 › 其它位置"
+    "zh-CN": "音乐 › 歌词 › 歌词 › 其他位置"
    },
    "description": {
     "en": "Show the current lyric line in a floating always-on-top window while music plays",
@@ -13417,7 +13417,7 @@
    },
    "path": {
     "en": "Music › Lyrics › Lyrics › Elsewhere",
-    "zh-CN": "音乐 › 歌词 › 歌词 › 其它位置"
+    "zh-CN": "音乐 › 歌词 › 歌词 › 其他位置"
    },
    "description": {
     "en": "Show the current line as the subtitle of the media notification and lock screen",
@@ -14227,7 +14227,7 @@
    "type": "secret",
    "title": {
     "en": "SteamGridDB API key",
-    "zh-CN": "SteamGridDB API key"
+    "zh-CN": "SteamGridDB API 密钥"
    },
    "path": {
     "en": "Game › Info sources",
@@ -14366,7 +14366,7 @@
    },
    "description": {
     "en": "Which mouse button looks up the word under the pointer. Independent of the switch above: you can turn tap-lookup off and still look up with a side button.",
-    "zh-CN": "用哪个鼠标键查指针底下的词。与上面的开关正交：可以关掉单击查词，仍用侧键查。"
+    "zh-CN": "选择用哪个鼠标按键查鼠标悬停处的词。与上方「单击查词」互不影响：关闭单击查词后，仍可使用侧键查词。"
    },
    "options": [
     {
@@ -15388,6 +15388,71 @@
    "default": false
   },
   {
+   "key": "lookup.dict_browse_open_mode",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "When opening the dictionary page",
+    "zh-CN": "打开词典页时"
+   },
+   "path": {
+    "en": "Lookup › Browse",
+    "zh-CN": "查词 › 翻阅"
+   },
+   "description": {
+    "en": "Phones only. On wider screens, switch at the top of the dictionary page.",
+    "zh-CN": "只对手机生效；电脑端在词典页顶部直接切换。"
+   },
+   "options": [
+    {
+     "value": "lookup",
+     "label": {
+      "en": "Look up",
+      "zh-CN": "查词"
+     }
+    },
+    {
+     "value": "browse",
+     "label": {
+      "en": "Browse",
+      "zh-CN": "翻阅"
+     }
+    }
+   ],
+   "default": "lookup"
+  },
+  {
+   "key": "lookup.dict_browse_default_dictionary",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Default dictionary",
+    "zh-CN": "默认词典"
+   },
+   "path": {
+    "en": "Lookup › Browse",
+    "zh-CN": "查词 › 翻阅"
+   }
+  },
+  {
+   "key": "lookup.dict_browse_vertical_enabled",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Show vertical dictionaries vertically",
+    "zh-CN": "竖排词典按竖排显示"
+   },
+   "path": {
+    "en": "Lookup › Browse",
+    "zh-CN": "查词 › 翻阅"
+   },
+   "description": {
+    "en": "Dictionaries set to vertical text read top to bottom, right to left, a full screen high.",
+    "zh-CN": "设为竖排的词典在阅读区整屏高、从右到左阅读。"
+   },
+   "default": true
+  },
+  {
    "key": "lookup.auto_search",
    "kind": "value",
    "type": "bool",
@@ -15411,7 +15476,7 @@
    "type": "number",
    "title": {
     "en": "Auto search debounce delay",
-    "zh-CN": "自动搜索防抖延迟"
+    "zh-CN": "自动搜索触发延迟（防抖）"
    },
    "path": {
     "en": "Lookup › Lookup page",
@@ -15733,7 +15798,7 @@
    "type": "bool",
    "title": {
     "en": "Show expression tags",
-    "zh-CN": "显示表达标签"
+    "zh-CN": "显示词条标签（表达标签）"
    },
    "path": {
     "en": "Lookup › Entry display",
@@ -15777,7 +15842,7 @@
    },
    "description": {
     "en": "Combine ranks from several frequency dictionaries into one harmonic mean",
-    "zh-CN": "把多本词频词典的排名合成一个调和平均值显示"
+    "zh-CN": "综合多本词频词典的排名算出一个综合频次（调和平均，更侧重高频排名）"
    },
    "default": true
   },
@@ -16108,7 +16173,7 @@
    },
    "description": {
     "en": "Give the browser-extension lookup popup its own max size instead of following the in-app popup",
-    "zh-CN": "让浏览器扩展查词弹窗使用独立最大尺寸，而非跟随 app 内查词弹窗"
+    "zh-CN": "让浏览器扩展查词弹窗使用独立最大尺寸，而非跟随 Fushi 内的查词弹窗"
    },
    "default": false
   },
@@ -16367,7 +16432,7 @@
    },
    "description": {
     "en": "What the lookup popup does once the card is saved. Playback resumes only if the lookup paused it.",
-    "zh-CN": "卡片收下后查词弹窗怎么处理。只有查词时暂停了播放，才会继续播放。"
+    "zh-CN": "制卡完成后如何处理查词弹窗。只有查词时暂停了播放，才会自动继续播放。"
    },
    "options": [
     {
@@ -16408,7 +16473,7 @@
    },
    "description": {
     "en": "What the lookup popup does once the card is saved.",
-    "zh-CN": "卡片收下后查词弹窗怎么处理。"
+    "zh-CN": "制卡完成后如何处理查词弹窗。"
    },
    "options": [
     {
@@ -16442,7 +16507,7 @@
    },
    "description": {
     "en": "What the lookup popup does once the card is saved. Playback resumes only if the lookup paused it.",
-    "zh-CN": "卡片收下后查词弹窗怎么处理。只有查词时暂停了播放，才会继续播放。"
+    "zh-CN": "制卡完成后如何处理查词弹窗。只有查词时暂停了播放，才会自动继续播放。"
    },
    "options": [
     {
@@ -16483,7 +16548,7 @@
    },
    "description": {
     "en": "What the lookup popup does once the card is saved. Playback resumes only if the lookup paused it.",
-    "zh-CN": "卡片收下后查词弹窗怎么处理。只有查词时暂停了播放，才会继续播放。"
+    "zh-CN": "制卡完成后如何处理查词弹窗。只有查词时暂停了播放，才会自动继续播放。"
    },
    "options": [
     {
@@ -16524,7 +16589,7 @@
    },
    "description": {
     "en": "What the lookup popup does once the card is saved.",
-    "zh-CN": "卡片收下后查词弹窗怎么处理。"
+    "zh-CN": "制卡完成后如何处理查词弹窗。"
    },
    "options": [
     {
@@ -16558,7 +16623,7 @@
    },
    "description": {
     "en": "What the lookup popup does once the card is saved.",
-    "zh-CN": "卡片收下后查词弹窗怎么处理。"
+    "zh-CN": "制卡完成后如何处理查词弹窗。"
    },
    "options": [
     {
@@ -16632,7 +16697,7 @@
    },
    "description": {
     "en": "Give the app-external pop-out lookup window its own max size instead of following the in-app popup",
-    "zh-CN": "让 app 外弹出查词窗使用独立最大尺寸，而非跟随 app 内查词弹窗"
+    "zh-CN": "让应用外弹出查词窗使用独立最大尺寸，而非跟随应用内查词弹窗"
    },
    "default": false
   },
@@ -16692,7 +16757,7 @@
    "type": "bool",
    "title": {
     "en": "Texthooker (receive text)",
-    "zh-CN": "文本钩子（接收文本）"
+    "zh-CN": "外部文本接收（Texthooker）"
    },
    "path": {
     "en": "Lookup › Text hooks",
@@ -16710,7 +16775,7 @@
    "type": "text",
    "title": {
     "en": "Text endpoint URLs",
-    "zh-CN": "文本端点地址"
+    "zh-CN": "文本接收地址（WebSocket）"
    },
    "path": {
     "en": "Lookup › Text hooks",
@@ -17096,7 +17161,7 @@
    },
    "description": {
     "en": "When you look up on-screen OCR text in a video without a subtitle track (such as galgame playthroughs or hardsubs), cut audio around the paused position. It may catch half a sentence or someone else's line; adjust it in advanced card creation.",
-    "zh-CN": "画面 OCR 查词但视频没有字幕轨（如 galgame 实况、硬字幕）时，从暂停位置附近截一段音频。可能截到半句或别人的台词，可在高级制卡里调整。"
+    "zh-CN": "画面 OCR 查词但视频没有字幕轨（如 Galgame 实况、硬字幕）时，从暂停位置附近截一段音频。可能截到半句或别人的台词，可在高级制卡里调整。"
    },
    "options": [
     {
@@ -17157,7 +17222,7 @@
    },
    "description": {
     "en": "When the audiobook is playing faster or slower than 1×, the sentence audio on the card is time-stretched to the same speed with pitch preserved. Applies to audiobook mining; TTS word audio on cards follows the fallback voice speed.",
-    "zh-CN": "有声书以非 1 倍速播放时，卡片的句子音频按同一倍率变速不变调；对有声书制卡生效；卡片的 TTS 单词发音按「兜底发音倍速」变速。"
+    "zh-CN": "有声书以非 1 倍速播放时，卡片的句子音频按同一倍率变速不变调（仅对有声书制卡生效）；卡片的 TTS 单词发音按「备选发音倍速」变速。"
    },
    "default": true
   },
@@ -17793,11 +17858,11 @@
    "type": "action",
    "title": {
     "en": "Fallback voice",
-    "zh-CN": "兜底声音"
+    "zh-CN": "备选朗读声音"
    },
    "path": {
     "en": "Card creation › Pronunciation fallback",
-    "zh-CN": "制卡 › 发音兜底"
+    "zh-CN": "制卡 › 备选发音（TTS 兜底）"
    },
    "description": {
     "en": "Voice used to generate word audio when none is found",
@@ -17818,11 +17883,11 @@
    "type": "action",
    "title": {
     "en": "Fallback voices by language",
-    "zh-CN": "按语言指定兜底声音"
+    "zh-CN": "按语言指定备选声音"
    },
    "path": {
     "en": "Card creation › Pronunciation fallback",
-    "zh-CN": "制卡 › 发音兜底"
+    "zh-CN": "制卡 › 备选发音（TTS 兜底）"
    },
    "description": {
     "en": "Language choices take priority. Unknown or unassigned languages use the general setting. Missing presets must be reselected.",
@@ -17848,11 +17913,11 @@
    "type": "number",
    "title": {
     "en": "Fallback voice speed",
-    "zh-CN": "兜底发音倍速"
+    "zh-CN": "备选发音倍速"
    },
    "path": {
     "en": "Card creation › Pronunciation fallback",
-    "zh-CN": "制卡 › 发音兜底"
+    "zh-CN": "制卡 › 备选发音（TTS 兜底）"
    },
    "description": {
     "en": "Playback speed of TTS word pronunciations (pitch preserved), independent of audiobook speed.",
@@ -17931,7 +17996,7 @@
    },
    "description": {
     "en": "Ask in one sentence and the assistant does it in the app; every change can be undone",
-    "zh-CN": "一句话让 AI 代办 app 里的操作；每个改动都能撤销"
+    "zh-CN": "一句话让 AI 代办 Fushi 里的操作；每个改动都能撤销"
    },
    "hint": "对话页只在界面里开；命令行用 fushi_cli ai ask \"<一句话>\""
   },
@@ -18596,7 +18661,7 @@
    },
    "description": {
     "en": "Versions from this source are tried first; others are still used when it is missing. Blu-ray includes BDRip and Remux.",
-    "zh-CN": "优先挑这种片源的版本，没有时照常用其它版本。蓝光含 BDRip / Remux。"
+    "zh-CN": "优先挑这种片源的版本，没有时照常用其他版本。蓝光含 BDRip / Remux。"
    },
    "options": [
     {
@@ -19283,7 +19348,7 @@
    },
    "description": {
     "en": "Requires an AniDB account, its UDP API key and a registered client. Uploads only file size and hash; the UDP login is encrypted.",
-    "zh-CN": "需要 AniDB 账号、该账号的 UDP API Key 和已注册客户端，仅提交文件大小与哈希；UDP 登录全程加密。"
+    "zh-CN": "需要 AniDB 账号、该账号的 UDP API 密钥和已注册客户端，仅提交文件大小与哈希；UDP 登录全程加密。"
    },
    "default": true
   },
@@ -19322,7 +19387,7 @@
    "type": "secret",
    "title": {
     "en": "AniDB UDP API key",
-    "zh-CN": "AniDB UDP API Key"
+    "zh-CN": "AniDB UDP API 密钥"
    },
    "path": {
     "en": "Online services › Metadata sources › AniDB",
@@ -19330,7 +19395,7 @@
    },
    "description": {
     "en": "You choose this key yourself; AniDB does not generate it. Sign in to AniDB, open anidb.net/user/setting → Account → UDP API Key, set any string of letters and digits and save, then enter the same string here. Fushi uses it to encrypt the login; the key itself is never sent.",
-    "zh-CN": "Key 由你自己设定，不是 AniDB 生成的：登录 AniDB 后打开 anidb.net/user/setting → Account（账户）→ UDP API Key，设一串字母数字并保存，再把同一串填到这里。Fushi 用它加密登录，Key 本身不会发出。"
+    "zh-CN": "密钥由你自己设定，不是 AniDB 生成的：登录 AniDB 后打开 anidb.net/user/setting › Account（账户）› UDP API Key，设一串字母数字并保存，再把同一串填到这里。Fushi 用它加密登录，密钥本身不会发出。"
    },
    "secret": true,
    "userOnly": true
@@ -19408,7 +19473,7 @@
    "type": "secret",
    "title": {
     "en": "Custom TMDB API key",
-    "zh-CN": "自定义 TMDB API Key"
+    "zh-CN": "自定义 TMDB API 密钥"
    },
    "path": {
     "en": "Online services › Metadata sources › TMDB",
@@ -19435,7 +19500,7 @@
    },
    "description": {
     "en": "Register an app at Rakuten Web Service to get both values. Stored on this device only; never backed up or synced.",
-    "zh-CN": "在楽天ウェブサービス注册应用后获得这两项。只保存在本设备，不进备份和同步。"
+    "zh-CN": "在乐天网页服务（Rakuten Web Service）注册应用后获得这两项。只保存在本设备，不进备份和同步。"
    },
    "secret": true,
    "userOnly": true
@@ -19454,7 +19519,7 @@
    },
    "description": {
     "en": "Register an app at Rakuten Web Service to get both values. Stored on this device only; never backed up or synced.",
-    "zh-CN": "在楽天ウェブサービス注册应用后获得这两项。只保存在本设备，不进备份和同步。"
+    "zh-CN": "在乐天网页服务（Rakuten Web Service）注册应用后获得这两项。只保存在本设备，不进备份和同步。"
    },
    "secret": true,
    "userOnly": true
@@ -19831,7 +19896,7 @@
    },
    "description": {
     "en": "With an API key, username and password are not needed",
-    "zh-CN": "填了 API key 就不需要用户名和密码"
+    "zh-CN": "填了 API 密钥就不需要用户名和密码"
    },
    "runnable": true,
    "params": [
@@ -20685,7 +20750,7 @@
    },
    "description": {
     "en": "Sync portable preferences across devices; device paths, window layout and external tool connections stay on each device.",
-    "zh-CN": "让可移植的偏好设置跨设备同步；本机路径、窗口布局和外部工具连接留在各自设备上。"
+    "zh-CN": "在设备间同步通用的软件设置；本机路径、窗口布局和外部工具连接留在各自设备上。"
    },
    "default": false
   },
@@ -21042,7 +21107,7 @@
    },
    "description": {
     "en": "Merge the backup's portable preferences too, keeping whichever side changed each setting more recently. Device paths, window layout, platform-only options and external tool connections are never imported.",
-    "zh-CN": "合并导入时也把备份里可移植的偏好设置并进来，每一项取最近修改的一方。本机路径、窗口布局、平台专属选项和外部工具连接不会被导入。"
+    "zh-CN": "合并导入时也把备份里通用的软件设置并进来，每一项取最近修改的一方。本机路径、窗口布局、平台专属选项和外部工具连接不会被导入。"
    },
    "default": false
   },
@@ -21518,7 +21583,7 @@
    },
    "description": {
     "en": "Paired devices can add this device as an AI provider. Requests run with the providers set up here; API keys never leave this device, and usage counts against them.",
-    "zh-CN": "已配对设备可以把本机添加为 AI 提供商。请求用本机配置的提供商执行，API Key 不离开本机，费用记在本机的账户上。"
+    "zh-CN": "已配对设备可以把本机添加为 AI 提供商。请求用本机配置的提供商执行，API 密钥不离开本机，费用记在本机的账号上。"
    },
    "default": true
   },
@@ -21583,7 +21648,7 @@
    "type": "bool",
    "title": {
     "en": "Sign in to my account automatically",
-    "zh-CN": "自动登录我的账户"
+    "zh-CN": "自动登录我的账号"
    },
    "path": {
     "en": "Fushi Interconnect › Devices › Host service › Paired devices can…",
@@ -21609,7 +21674,7 @@
    },
    "description": {
     "en": "Paired devices marked as yours get the servers and plugins you choose below, including their passwords and API keys, over the encrypted connection.",
-    "zh-CN": "标为「我的设备」的已配对设备会经加密连接收到你在下面勾选的服务器（含账号密码与 API key）和插件。"
+    "zh-CN": "标为「我的设备」的已配对设备会经加密连接收到你在下面勾选的服务器（含账号密码与 API 密钥）和插件。"
    },
    "default": true
   },
@@ -21941,7 +22006,7 @@
    },
    "description": {
     "en": "Receive the host's external service settings and API keys over the encrypted channel. Requires TLS.",
-    "zh-CN": "经加密通道接收主机的外部服务设定与 API key。需启用 TLS。"
+    "zh-CN": "经加密通道接收主机的外部服务设定与 API 密钥。需启用 TLS。"
    },
    "default": true
   },
@@ -21995,7 +22060,7 @@
    },
    "description": {
     "en": "When this device has no Fushi account, sign in with a paired device's account automatically.",
-    "zh-CN": "本机没有 Fushi 账户时，自动使用已配对设备的账户登录。"
+    "zh-CN": "本机没有 Fushi 账号时，自动使用已配对设备的账号登录。"
    },
    "default": true
   },
@@ -22168,7 +22233,7 @@
    "type": "action",
    "title": {
     "en": "Recover library",
-    "zh-CN": "恢复书库"
+    "zh-CN": "恢复媒体库"
    },
    "path": {
     "en": "Storage › Database maintenance",
@@ -22961,7 +23026,7 @@
    },
    "description": {
     "en": "Once a day, sends an anonymous install ID, version and platform to fushi.moe to count active users. No account, library or reading content.",
-    "zh-CN": "每天一次向 fushi.moe 发送匿名的安装 ID、版本与平台信息，用于统计活跃用户。不含账户、书库或阅读内容。"
+    "zh-CN": "每天一次向 fushi.moe 发送匿名的安装 ID、版本与平台信息，用于统计活跃用户。不含账号、媒体库或阅读内容。"
    },
    "default": true
   },
@@ -23051,7 +23116,7 @@
    },
    "description": {
     "en": "Page credits, segment open/close, audiobook resume and jump trace, for troubleshooting reading-speed anomalies. Saved as a text file.",
-    "zh-CN": "翻页入账、段开封、有声书恢复与跳页流水，用于排查阅读速度异常。保存为文本文件。"
+    "zh-CN": "导出详细的阅读计时、翻页、有声书恢复与跳页记录日志（文本文件），用于排查阅读速度或时长统计异常。"
    },
    "runnable": true,
    "params": [
@@ -23263,7 +23328,7 @@
    },
    "description": {
     "en": "Adds the Lapis note type and a Lapis deck to Anki, then selects them as the mining target.",
-    "zh-CN": "向 Anki 添加 Lapis 笔记类型和 Lapis 卡组，并选为制卡目标。"
+    "zh-CN": "向 Anki 添加 Lapis 笔记类型和 Lapis 牌组，并选为制卡目标。"
    },
    "runnable": true
   },
@@ -23352,7 +23417,7 @@
    "type": "choice",
    "title": {
     "en": "Mining target",
-    "zh-CN": "挖词目标"
+    "zh-CN": "制卡目标"
    },
    "path": {
     "en": "Card creation › Anki › Anki",
@@ -23434,7 +23499,7 @@
    "kind": "value",
    "type": "secret",
    "title": {
-    "en": "API Key",
+    "en": "API key",
     "zh-CN": "API 密钥"
    },
    "path": {
@@ -23604,7 +23669,7 @@
    },
    "description": {
     "en": "Rewrites the learning order of a deck's new cards so common words come first. Review cards are never touched.",
-    "zh-CN": "把卡组里新卡的学习顺序改成常见词在前，绝不碰复习卡。"
+    "zh-CN": "把牌组里新卡的学习顺序改成常见词在前，绝不碰复习卡。"
    },
    "runnable": true,
    "params": [
@@ -23649,7 +23714,7 @@
    },
    "description": {
     "en": "Rewrites the learning order of a deck's new cards so common words come first. Review cards are never touched.",
-    "zh-CN": "把卡组里新卡的学习顺序改成常见词在前，绝不碰复习卡。"
+    "zh-CN": "把牌组里新卡的学习顺序改成常见词在前，绝不碰复习卡。"
    },
    "runnable": true,
    "destructive": true,
@@ -23757,21 +23822,21 @@
    },
    "description": {
     "en": "Which decks are searched when checking whether a card already exists. AnkiConnect only; AnkiDroid always searches the whole collection.",
-    "zh-CN": "查询「这个词是否已经有卡」时搜索哪些卡组。仅 AnkiConnect（桌面 Anki）生效；AnkiDroid 始终整库查重。"
+    "zh-CN": "查询「这个词是否已经有卡」时搜索哪些牌组。仅 AnkiConnect（桌面 Anki）生效；AnkiDroid 始终整库查重。"
    },
    "options": [
     {
      "value": "deck",
      "label": {
       "en": "Selected deck (and its subdecks)",
-      "zh-CN": "所选卡组（含子卡组）"
+      "zh-CN": "所选牌组（含子牌组）"
      }
     },
     {
      "value": "deckRoot",
      "label": {
       "en": "Root deck (all subdecks)",
-      "zh-CN": "根卡组（含全部子卡组）"
+      "zh-CN": "根牌组（含全部子牌组）"
      }
     },
     {
@@ -23798,7 +23863,7 @@
    },
    "description": {
     "en": "Which already-made cards the green ✓ can overwrite",
-    "zh-CN": "绿色 ✓ 能覆写哪些已制卡片"
+    "zh-CN": "点击已制卡标记（绿色对勾）时，允许更新哪些已有卡片"
    },
    "options": [
     {
@@ -23850,7 +23915,7 @@
    },
    "description": {
     "en": "Records how many characters into the book each card was mined in the MiscInfo field (Lapis), or in a field named MiscInfo / Source on other note types; nothing is written when there is none. Not added as a tag.",
-    "zh-CN": "把制卡时读到全书第几个字写进 MiscInfo 字段（Lapis）；其它笔记类型写进映射里名为 MiscInfo / Source 的字段，没有就不写。不会再作为标签添加。"
+    "zh-CN": "把制卡时读到全书第几个字写进 MiscInfo 字段（Lapis）；其他笔记类型写进映射里名为 MiscInfo / Source 的字段，没有就不写。不会再作为标签添加。"
    },
    "default": false
   },
@@ -24213,8 +24278,8 @@
     "zh-CN": "制卡 › Anki › Lapis 卡片样式"
    },
    "description": {
-    "en": "Overwrite the Lapis note type in Anki with the version bundled in Fushi and clear every customisation here.",
-    "zh-CN": "用 Fushi 内置版本覆盖 Anki 里的 Lapis 卡型（样式与正反面模板），并清空这里的全部客制化。"
+    "en": "Overwrite the Lapis note type in Anki with the version bundled in Fushi and clear every customization here.",
+    "zh-CN": "用 Fushi 内置的 Lapis 模板覆盖 Anki 中的现有版本（样式与正反面模板），并清空此处的所有自定义修改。"
    },
    "runnable": true,
    "destructive": true
@@ -25193,7 +25258,7 @@
    "type": "number",
    "title": {
     "en": "Max upload slots",
-    "zh-CN": "最大上传槽位"
+    "zh-CN": "最大同时上传数（上传槽位）"
    },
    "path": {
     "en": "Downloads › Engine and seeding",
@@ -25330,7 +25395,7 @@
    },
    "description": {
     "en": "Off means Jimaku is skipped even when an API key is saved.",
-    "zh-CN": "关闭后即使已填 API key 也不再搜索 Jimaku。"
+    "zh-CN": "关闭后即使已填 API 密钥也不再搜索 Jimaku。"
    },
    "default": true
   },
@@ -25348,7 +25413,7 @@
    },
    "description": {
     "en": "Get a free API key at jimaku.cc/account",
-    "zh-CN": "在 jimaku.cc/account 免费获取 API key"
+    "zh-CN": "在 jimaku.cc/account 免费获取 API 密钥"
    },
    "secret": true,
    "userOnly": true
@@ -25493,7 +25558,7 @@
    },
    "description": {
     "en": "Off means SubDL is skipped even when an API key is saved.",
-    "zh-CN": "关闭后即使已填 API key 也不再搜索 SubDL。"
+    "zh-CN": "关闭后即使已填 API 密钥也不再搜索 SubDL。"
    },
    "default": true
   },
@@ -25511,7 +25576,7 @@
    },
    "description": {
     "en": "Get a free API key at subdl.com/panel/api",
-    "zh-CN": "在 subdl.com/panel/api 免费获取 API key"
+    "zh-CN": "在 subdl.com/panel/api 免费获取 API 密钥"
    },
    "secret": true,
    "userOnly": true
@@ -26226,7 +26291,7 @@
    "type": "bool",
    "title": {
     "en": "Anti-clipping limiter",
-    "zh-CN": "防削波限幅器"
+    "zh-CN": "防破音保护（防削波限幅器）"
    },
    "path": {
     "en": "Music › Audio effects",
