@@ -1102,6 +1102,18 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     return referenced.any((String path) => p.isWithin(key, path));
   }
 
+  /// 把视频放到 [path] 会不会与同目录里别的行的文件（[referenced]）撞名：同名就是覆盖它，
+  /// 只差扩展名则两部视频抢同一批 sidecar 字幕（按主干匹配，忽略大小写）。
+  bool _clashesWithOthers(String path, Set<String> referenced) {
+    final String dir = platformPathKey(p.dirname(path));
+    final String stem = p.basenameWithoutExtension(path).toLowerCase();
+    return referenced.any(
+      (String other) =>
+          p.equals(p.dirname(other), dir) &&
+          p.basenameWithoutExtension(other).toLowerCase() == stem,
+    );
+  }
+
   /// 删除 [row] 的 client 上传副本；不是上传副本的一个字节都不动。
   ///
   /// 目录归它独占时整个删掉（连字幕、备份一起）。旧目录名会撞名，目录里还有别的视频时
@@ -1135,8 +1147,9 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
 
   /// 接收 client 上传的单文件视频并注册进 host 视频库（client→host live push）。
   ///
-  /// 落盘目录按 [id] 确定（[_uploadedVideoDirName]），已有副本则沿用它的目录（旧目录
-  /// 与别的视频撞名时才搬去新目录、收掉旧副本），故重复上传同一视频不留孤儿；
+  /// 落盘目录按 [id] 确定（[_uploadedVideoDirName]），已有副本则沿用它的目录——字幕就在
+  /// 旁边，不能换地方；只有新文件会与同目录里别的视频撞名（[_clashesWithOthers]）才
+  /// 放去新目录。换了位置就收掉旧视频文件，故重复上传同一视频不留孤儿；
   /// `upsertVideoBook` 幂等按 bookUid 覆盖同一行。封面 best-effort 抽取，与建行解耦
   /// （绝不挡上传落库）。
   @override
@@ -1152,18 +1165,22 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
       final Directory? previousDir = previous == null
           ? null
           : _uploadedCopyDirOf(previous);
-      final bool keepsDir =
+      final Set<String> referenced = previousDir == null
+          ? const <String>{}
+          : await _localPathsReferencedByOthers(id);
+      final String fileName = _uploadedVideoFileName(originalFileName, id);
+      final Directory destDir =
           previousDir != null &&
-          !_anyWithin(previousDir, await _localPathsReferencedByOthers(id));
-      final Directory destDir = keepsDir
+              !_clashesWithOthers(
+                p.join(previousDir.path, fileName),
+                referenced,
+              )
           ? previousDir
           : Directory(
               p.join(_uploadedVideoRoot.path, _uploadedVideoDirName(id)),
             );
       await destDir.create(recursive: true);
-      final File dest = File(
-        p.join(destDir.path, _uploadedVideoFileName(originalFileName, id)),
-      );
+      final File dest = File(p.join(destDir.path, fileName));
       await _moveFileInto(videoFile, dest);
       // client 的视频 id 就是身份：同 id 重传覆盖同一行（入库单一入口的本地落点语义）。
       (await VideoLibraryIntake(_db).admitLocalFiles(<LocalVideoFileAdmission>[
@@ -1183,17 +1200,14 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
         ),
       ])).single.admittedOrThrow;
       if (previous == null || previousDir == null) return;
-      if (!keepsDir) {
-        await _deleteUploadedVideoCopy(previous);
-        return;
-      }
-      // 沿用目录但换了文件名：旧视频文件没人指着了；旧字幕可能还是这一行的当前字幕，留着。
+      // 换了位置：只收旧视频文件。旧字幕可能还是这一行的当前字幕（主机上补的、远端播放时
+      // 设的默认字幕，client 手里没有），留着。
       final String oldPath = rootRegistry.localPathOrEmpty(previous.videoPath);
       if (platformPathKey(oldPath) != platformPathKey(dest.path)) {
         await _db.flushCommitsToDisk();
         await deleteLocalVideoFiles(
           candidates: <String>[oldPath],
-          stillReferenced: const <String>{},
+          stillReferenced: referenced,
         );
       }
     });

@@ -134,18 +134,62 @@ void main() {
     expect(uploads.listSync(), isEmpty);
   });
 
-  test('旧目录与别的视频共用时重传搬去自己的目录，旧副本收掉，另一部不受影响', () async {
-    await seedLegacy(idA, 'frieren.mkv', 'A');
+  /// [video] 旁的一份字幕，登记成 [id] 的当前字幕（主机上补的，client 没有）。
+  Future<File> seedSubtitle(String id, File video) async {
+    final File sub = File(p.setExtension(video.path, '.ja.srt'))
+      ..writeAsStringSync('ja');
+    await db.updateVideoBookSubtitleSource(
+      id,
+      StoredSubtitleSource.file(rootRegistry.toStored(sub.path)),
+    );
+    return sub;
+  }
+
+  Future<void> expectSubtitleStillThere(String id, File sub) async {
+    expect(sub.existsSync(), isTrue);
+    expect(
+      (await db.getVideoBookByBookUid(id))!.subtitleSource,
+      StoredSubtitleSource.file(rootRegistry.toStored(sub.path)),
+    );
+  }
+
+  test('旧目录与别的视频共用时重传留在原位：主机上的字幕还在，另一部不受影响', () async {
+    final File a = await seedLegacy(idA, 'frieren.mkv', 'A');
+    final File sub = await seedSubtitle(idA, a);
     final File b = await seedLegacy(idB, 'kusuriya.mkv', 'B');
 
     await upload(idA, 'frieren.mkv', 'A2');
 
     final File now = await fileOf(idA);
-    expect(p.equals(now.parent.path, b.parent.path), isFalse);
+    expect(p.equals(now.path, a.path), isTrue);
     expect(now.readAsStringSync(), 'A2');
     expect(b.readAsStringSync(), 'B');
-    expect(filesUnderUploads(), <String>['frieren.mkv', 'kusuriya.mkv']);
+    await expectSubtitleStillThere(idA, sub);
+
+    await svc.videos.deleteVideo(idA);
+    expect(filesUnderUploads(), <String>['kusuriya.mkv']);
   });
+
+  for (final String clashing in <String>['kusuriya.mkv', 'kusuriya.mp4']) {
+    test('重传的新文件名会与共用目录里另一部撞上（$clashing）：放去自己的目录，'
+        '只收旧视频、不删字幕', () async {
+      final File a = await seedLegacy(idA, 'frieren.mkv', 'A');
+      final File sub = await seedSubtitle(idA, a);
+      final File b = await seedLegacy(idB, 'kusuriya.mkv', 'B');
+
+      await upload(idA, clashing, 'A2');
+
+      final File now = await fileOf(idA);
+      expect(p.equals(now.parent.path, b.parent.path), isFalse);
+      expect(now.readAsStringSync(), 'A2');
+      expect(b.readAsStringSync(), 'B');
+      expect(a.existsSync(), isFalse);
+      await expectSubtitleStillThere(idA, sub);
+
+      await svc.videos.deleteVideo(idB);
+      await expectSubtitleStillThere(idA, sub);
+    });
+  }
 
   test('主机用户自己的原片不在上传目录里：重传、删除都不碰它', () async {
     final File own = File(p.join(tmp.path, 'own.mkv'))
