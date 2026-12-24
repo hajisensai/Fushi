@@ -179,7 +179,9 @@ docker compose logs fushi-server # 首次启动打印 admin_token；配对时 PI
   `FUSHI_SYNC_PORT`），保存即生效，再到「配对」页生成链接。
 - **密钥**：`FUSHI_*` 环境变量（OpenSubtitles / SubDL / Jimaku / AniDB / Bangumi / Plex 等）写进 `.env`
   （已 git-ignore），优先于服务端里存的值；不要写进镜像或 Dockerfile。
-- **更新**：`git pull` 后 `docker compose up -d --build`（或拉新的预构建镜像）。容器里的应用内远程更新被拒，
+- **更新**：`git pull` 后 `docker compose up -d --build`（或拉新的预构建镜像）。用 `docker-compose.bundle.yml`、
+  没设 `FUSHI_SERVER_TAG` 时要先 `docker compose -f docker-compose.bundle.yml build --no-cache` 再 `up -d`：
+  Docker 看不出有新 release，`up -d --build` 会一直用缓存里下载好的旧版。容器里的应用内远程更新被拒，
   启动时也不做换包收尾（见「远程更新」）。新版升级过数据库后不能换回旧镜像（旧版拒开更高 schema 的库），
   换版前备份 `/config`。
 - **NAS**：Unraid 模板 `docker/unraid/fushi-server.xml`（需要预构建镜像）；Synology / TrueNAS SCALE 的做法见
