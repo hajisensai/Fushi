@@ -196,7 +196,7 @@ Rect paragraphRangeGlobalRect(
 }
 
 /// 按局部坐标在一组字素簇矩形里反查命中的下标：先精确包含，miss 时在半字宽 /
-/// [minTolerance] 欧氏容差内取最近字；空矩形跳过，无命中返回 -1。
+/// [minTolerance] 欧氏容差（[_squaredHitTolerance]）内取最近字；空矩形跳过，无命中返回 -1。
 int resolveGraphemeRectHit(
   List<Rect> graphemeRects,
   Offset point, {
@@ -214,8 +214,7 @@ int resolveGraphemeRectHit(
     if (r.isEmpty) continue;
     final double distance = _squaredDistanceToRect(r, point);
     if (distance >= bestDistance) continue;
-    final double tolerance = (r.width / 2).clamp(minTolerance, double.infinity);
-    if (distance <= tolerance * tolerance) {
+    if (distance <= _squaredHitTolerance(r, minTolerance)) {
       bestDistance = distance;
       bestIndex = i;
     }
@@ -284,25 +283,19 @@ int resolveGraphemeRectHit(
     if (!r.isEmpty && r.contains(point)) return (index: i, rect: r);
   }
 
-  // 字缝 / 行尾：容差是半字宽，另以一个行高封顶——行带很宽，不封顶就排除不掉远处的行。
-  // 只有宽过两倍行高的单个字形（如 ﷽）会因此少吃一点裙边。
-  double tolerance2(Rect r) {
-    final double t = math.max(math.min(r.width / 2, r.height), minTolerance);
-    return t * t;
-  }
-
+  // 字缝 / 行尾：行带的容差是带内任一字位容差的上界，够不着就整段跳过。
   ({int index, Rect rect})? best;
   double bestDistance = double.infinity;
   bool reachable(Rect band) {
     final double d = _squaredDistanceToRect(band, point);
-    return d < bestDistance && d <= tolerance2(band);
+    return d < bestDistance && d <= _squaredHitTolerance(band, minTolerance);
   }
 
   for (final int i in near(reachable)) {
     final Rect r = rectAt(i);
     if (r.isEmpty) continue;
     final double d = _squaredDistanceToRect(r, point);
-    if (d < bestDistance && d <= tolerance2(r)) {
+    if (d < bestDistance && d <= _squaredHitTolerance(r, minTolerance)) {
       bestDistance = d;
       best = (index: i, rect: r);
     }
@@ -312,6 +305,14 @@ int resolveGraphemeRectHit(
 
 /// [hitParagraphGrapheme] 逐字量的叶段大小。
 const int _kGraphemeHitLeaf = 8;
+
+/// 点在字形盒外多远仍算点中这个字（平方）：半字宽，不低于 [minTolerance]，并以一个行高
+/// 封顶（正常字形半宽到不了一个行高；不封顶的话，一整行的行带会把容差放大到半行宽，
+/// [hitParagraphGrapheme] 就排除不掉远处的行）。
+double _squaredHitTolerance(Rect r, double minTolerance) {
+  final double t = math.max(math.min(r.width / 2, r.height), minTolerance);
+  return t * t;
+}
 
 double _squaredDistanceToRect(Rect r, Offset point) {
   final double dx = point.dx.clamp(r.left, r.right) - point.dx;
