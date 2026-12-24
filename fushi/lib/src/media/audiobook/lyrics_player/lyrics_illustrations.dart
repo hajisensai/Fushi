@@ -411,6 +411,14 @@ class LyricsIllustrationController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 顺着播放走过的插图：「图片模糊」开着时揭开并回写宿主，与正文音频跨过插图时揭开
+  /// 遮罩（`__fushiRevealBlurredBetween`）同一语义——模糊防的是**没听到**的剧透，不能
+  /// 把刚听到的图也锁住（BUG-6449：开着模糊时插图卡从不弹出）。不记为已看过：缩略图
+  /// 的「新插图」提示点照常出现。模糊关着时没有遮罩可揭，不写。
+  void _revealPlayedThrough(String key) {
+    if (_blurImages && _revealed.add(key)) onReveal?.call(key);
+  }
+
   bool _rememberSeen(int index) {
     if (isLocked(index)) return false;
     final String key = _items[index].key;
@@ -568,7 +576,7 @@ class LyricsIllustrationController extends ChangeNotifier {
   ///
   /// 顺着播（音频前进且不超过 [kLyricsIllustrationNaturalAdvance]）新走过插图时，
   /// 插图位换成新走过的**第一张**（连续几张彩页一起走过时从第一张看起，后面的
-  /// 用「下一张」翻）。跳跃式的 seek 只更新已听到范围；往回 seek 把超出范围的
+  /// 用「下一张」翻）；「图片模糊」开着时走过的这几张同时揭开（[_revealPlayedThrough]）。跳跃式的 seek 只更新已听到范围；往回 seek 把超出范围的
   /// 插图收回封面。
   ///
   /// 返回 true = 这一次是「顺着播新走过插图」并换上了它（[autoOpenCard] 时卡已
@@ -591,11 +599,12 @@ class LyricsIllustrationController extends ChangeNotifier {
       for (int i = previous + 1; i <= next; i++) {
         if (natural) {
           _skipped.remove(_items[i].key);
+          _revealPlayedThrough(_items[i].key);
         } else if (lastMs != null && !_seen.contains(_items[i].key)) {
           _skipped.add(_items[i].key);
         }
       }
-      if (natural && !isLocked(previous + 1)) {
+      if (natural) {
         _shown = previous + 1;
         _cardOpen = autoOpenCard;
         revealed = true;
