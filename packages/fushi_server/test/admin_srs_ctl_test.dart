@@ -262,13 +262,21 @@ void main() {
     );
     expect(code, 200);
     expect(decks['decks'], isNotEmpty);
-    // cookie 通道（WebUI）同样认。
+    // cookie 通道（WebUI）同样认：先登录换会话。
+    final HttpClientRequest login = await http.postUrl(
+      Uri.parse('http://127.0.0.1:${server.port}/login'),
+    );
+    login
+      ..followRedirects = false
+      ..write('token=${Uri.encodeQueryComponent(kToken)}');
+    final HttpClientResponse signedIn = await login.close();
+    await signedIn.drain<void>();
     final HttpClientRequest req = await http.getUrl(
       Uri.parse('http://127.0.0.1:${server.port}/api/admin/srs/conflicts'),
     );
     req.headers.set(
       HttpHeaders.cookieHeader,
-      adminSetCookieValue(kToken, secure: false).split(';').first,
+      signedIn.headers.value(HttpHeaders.setCookieHeader)!.split(';').first,
     );
     expect((await req.close()).statusCode, 200);
   });

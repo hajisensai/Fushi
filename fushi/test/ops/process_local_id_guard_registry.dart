@@ -122,6 +122,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'media_sources primary key of rows inserted in this import',
   'lib/src/ops/settings_index.dart#settingsIndexVirtuals':
       'static catalog of virtual settings ids',
+  // WebUI 登录会话：随表落盘，重启后同一个键仍指同一个会话。
+  '../packages/fushi_server/lib/src/admin/admin_sessions.dart#AdminSessions._expiry':
+      'HMAC of a random session value, persisted in admin_sessions.json',
   '../packages/fushi_server/lib/src/admin/admin_context.dart#AdminContext._environment':
       'process environment variable names',
   '../packages/fushi_server/lib/src/admin/subtitle_provider_settings.dart#SubtitleProviderSettingsUpdate._writes':

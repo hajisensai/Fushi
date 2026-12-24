@@ -217,7 +217,7 @@ main{grid-column:1;padding:4px 16px 48px}
 <button class="icon-button" id="btn-menu" type="button" title="菜单"><span class="msr-slot" data-fushi-icon="menu"></span></button>
 <div class="ttl"><h1 id="page-title">状态</h1><span id="devname"></span></div>
 <button class="icon-button" id="btn-theme" type="button"><span class="msr-slot" data-fushi-icon="contrast"></span></button>
-<form method="post" action="/logout"><button class="icon-button" type="submit" title="退出"><span class="msr-slot" data-fushi-icon="logout"></span></button></form>
+<form method="post" action="/logout" id="logout-form"><button class="icon-button" type="submit" title="退出"><span class="msr-slot" data-fushi-icon="logout"></span></button></form>
 </header>
 <main id="main">
 
@@ -568,8 +568,14 @@ document.addEventListener('click', guard(async (e)=>{
   el.value = v; el.dispatchEvent(new Event('input', {bubbles:true})); el.dispatchEvent(new Event('change', {bubbles:true})); el.focus();
 }));
 const REASON_TEXT = {not_running:T('互联服务没在运行'), no_reachable_address:T('没有能放进链接的地址：配对链接只收 HTTPS 地址或 P2P 隧道。请开启 TLS、在「设置 › 远程访问」填写 HTTPS 公网地址，或开启 P2P 隧道'), disabled:T('订阅已停用，请先启用'), unrecognized:T('无法识别这个站点：可以粘贴它的解析规则后再添加'), timedOut:T('站点响应超时'), ruleRequestFailed:T('按解析规则打不开站点的搜索页：请检查地址，或登录 Cookie 是否已过期'), ruleMatchedNothing:T('按解析规则在搜索页上没解析出任何结果：请检查规则里的选择器，或站点是否需要登录 Cookie'), invalidUrl:T('地址无效'), insecureHttp:T('这是明文 HTTP 地址：请改用 HTTPS，或勾选「允许明文 HTTP」')};
+// 脚本的请求只从这两个函数出去，都带 X-Fushi-Admin：服务端据此认出是本页发的（明文 HTTP 下浏览器不发
+// Sec-Fetch-Site，反代又可能改掉 Host），漏掉一处就会被 403。
+const OWN_HEADER = 'X-Fushi-Admin';
+const ownFetch = (url, opts={}) => fetch(url, {...opts, headers:{...opts.headers, [OWN_HEADER]:'1'}});
+function ownXhr(){ const x = new XMLHttpRequest(), open = x.open; x.open = (...a)=>{ open.apply(x, a); x.setRequestHeader(OWN_HEADER, '1'); }; return x; }
+$('#logout-form').onsubmit = (e)=>{ e.preventDefault(); ownFetch('/logout', {method:'POST'}).finally(()=>location.reload()); };
 async function api(path, opts){
-  const r = await fetch('/api/admin/'+path, Object.assign({headers:{'Content-Type':'application/json'}}, opts||{}));
+  const r = await ownFetch('/api/admin/'+path, Object.assign({headers:{'Content-Type':'application/json'}}, opts||{}));
   if (r.status===401){ location.reload(); throw new Error('unauthorized'); }
   const j = await r.json().catch(()=>({}));
   if (!r.ok) throw new Error(REASON_TEXT[j.reason] || j.error || ('HTTP '+r.status));
@@ -897,7 +903,7 @@ async function uploadOne(file, lib, sub, row){
   if (off >= file.size && file.size>0){ row.querySelector('.st').textContent=T('已存在'); row.querySelector('.progress > i').style.width='100%'; return; }
   while (off < file.size){
     const end = Math.min(off+CHUNK, file.size);
-    const r = await fetch('/api/admin/'+q, {method:'PUT', headers:{'Content-Range':`bytes ${off}-${end-1}/${file.size}`,'Content-Type':'application/octet-stream'}, body:file.slice(off,end)});
+    const r = await ownFetch('/api/admin/'+q, {method:'PUT', headers:{'Content-Range':`bytes ${off}-${end-1}/${file.size}`,'Content-Type':'application/octet-stream'}, body:file.slice(off,end)});
     const j = await r.json().catch(()=>({}));
     if (!r.ok) throw new Error(j.error||('HTTP '+r.status));
     off = j.received;
@@ -905,7 +911,7 @@ async function uploadOne(file, lib, sub, row){
     row.querySelector('.st').textContent = fmtBytes(off)+' / '+fmtBytes(file.size);
     if (j.complete) break;
   }
-  if (file.size===0){ await fetch('/api/admin/'+q,{method:'PUT',headers:{'Content-Range':'bytes 0-0/0'},body:new Blob([])}); }
+  if (file.size===0){ await ownFetch('/api/admin/'+q,{method:'PUT',headers:{'Content-Range':'bytes 0-0/0'},body:new Blob([])}); }
   row.querySelector('.st').textContent=T('完成');
   row.querySelector('.progress > i').style.width='100%';
 }
@@ -1813,7 +1819,7 @@ $('#btn-po-refresh').onclick = guard(async()=>{ await loadProgressOnly(); toast(
 // 导入：PUT 整个文件（XHR 才有上传进度），文件名放 ?filename= 让服务端按扩展名认格式。
 function uploadDictionary(file, onProgress){
   return new Promise((resolve, reject)=>{
-    const x = new XMLHttpRequest();
+    const x = ownXhr();
     x.open('PUT', '/api/admin/dictionaries?filename='+encodeURIComponent(file.name));
     x.setRequestHeader('Content-Type', 'application/octet-stream');
     x.upload.onprogress = (ev)=>{ if(ev.lengthComputable) onProgress(ev.loaded/ev.total); };
