@@ -11,5 +11,5 @@
 - **[x] ① 已修复** — 弹窗：开关类在 `renderPopup` 开头就挂；扫描改成可在块边界停下的扫描器、每片最多 8 ms，位置条全部扫完再写；粘顶偏移只写在标题上；高亮用 `StaticRange`、量几何复用一个活 `Range`；滚动时先读后写，小地图滑块用 `transform`；总目录菜单立即打开，没建好的行先占位、后台加急补齐后整行替换；小地图对未渲染的段改量段的占位框，预热完再重画；修正函数名并由 `popup_settings_injection.dart` 注入总开关。引擎：新 blob 攒小批并行压缩、按到达顺序写出（`util/parallel_batch.hpp`，最多 4 线程）；键号改按文件顺序编、折叠分批并行、排序改自然归并。
 - **[x] ② 已加自动化测试** — `fushi/test/dictionary/popup_toc_search_test.js` 的 `testPerformanceContracts`（分步扫描与一次扫完同结果且不写 DOM、粘顶偏移不写容器、StaticRange、活 Range 与样式读取次数）、`testMenuOpensBeforeBuild`、`testMinimapSkipsUnrenderedContent`；`dict_browse_and_toc_hidden_guard_test.dart`（函数名与开关注入）；引擎由既有 `headword_index_test`（导入与补建逐字节一致）、`headword_index_memory_test`、`import_memory_bound_test` 覆盖。
 - **实测**（Chrome，渲染刚完就点总目录，旧 → 新，点开耗时 / 之后单次最长卡住）：take 2398 → 34 ms / 无长任务；取る 3164 → 33 ms / 183 ms；neko 349 → 40 ms / 55 ms。全部行补齐要 5.3 / 3.4 / 0.4 秒，补齐后的菜单与旧版逐行相同。
-- **备注**：两个功能开关（`kPopupTocSearchFeatureEnabled` / `kDictBrowseFeatureEnabled`）仍为关，是否重新开放由所有者定。
+- **备注**：两个功能开关（`kPopupTocSearchFeatureEnabled` / `kDictBrowseFeatureEnabled`）已随本次提速重新打开。
   - 引擎产物格式不变：三本真实 MDX（77 万 / 123 万 / 400 万条）新旧产物逐文件逐字节相同。

@@ -75,7 +75,7 @@ void main() {
       '../packages/fushi_server/lib/src/self_update',
     ))
       rel(f),
-    // 所有消费 GitHub release JSON 的文件（changelog / whats_new 页 / 预发布徽标 …）。
+    // 所有消费 GitHub release JSON 的文件（whats_new 页 / 预发布徽标 …）。
     for (final MapEntry<String, _Scan> e in scans.entries)
       if (_consumesReleaseJson(e.value)) e.key,
   }..removeWhere((String p) => p.endsWith('updates/release_model.dart'));
@@ -85,7 +85,6 @@ void main() {
     expect(
       updateScope,
       containsAll(<String>[
-        'lib/src/pages/implementations/changelog_page.dart',
         'lib/src/pages/implementations/whats_new_page.dart',
         '../packages/fushi_server/lib/src/self_update/server_release.dart',
       ]),

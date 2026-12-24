@@ -16,7 +16,6 @@
   "tag_manage_merge_action": "Unisci in…",
   "tag_manage_merge_confirm": "Tutto ciò che ha il tag “$from” avrà invece il tag “$to”, poi “$from” verrà eliminato.",
   "tag_manage_merge_done": "Unito in “$name”",
-  "tag_manage_merge_selected": "Unisci selezionati",
   "tag_manage_merge_title": "Unisci “$name” in",
   "tag_manage_rename": "Rinomina e colora",
   "tag_manage_reorder_hint": "Trascina la maniglia per riordinare",

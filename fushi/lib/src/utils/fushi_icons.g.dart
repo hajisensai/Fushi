@@ -836,6 +836,12 @@ abstract final class FushiIcons {
     fontFamily: kFushiSymbolsFontFamily,
   );
 
+  /// 清除图片（封面 / 横幅，不删条目）：Symbols `hide_image`（取代 Icons.hide_image_outlined / Icons.hide_image）
+  static const IconData imageClear = IconData(
+    0xf022,
+    fontFamily: kFushiSymbolsFontFamily,
+  );
+
   /// 深色：Symbols `dark_mode`（取代 Icons.dark_mode_outlined / Icons.dark_mode）
   static const IconData darkMode = IconData(
     0xe51c,
@@ -1946,6 +1952,7 @@ abstract final class FushiIcons {
     'file': file,
     'image': image,
     'imageSearch': imageSearch,
+    'imageClear': imageClear,
     'darkMode': darkMode,
     'lightMode': lightMode,
     'brightnessAuto': brightnessAuto,
@@ -2463,6 +2470,7 @@ abstract final class FushiIcons {
     0xf001: IconData(0xf001, fontFamily: kFushiSymbolsFilledFontFamily),
     0xf013: IconData(0xf013, fontFamily: kFushiSymbolsFilledFontFamily),
     0xf01f: IconData(0xf01f, fontFamily: kFushiSymbolsFilledFontFamily),
+    0xf022: IconData(0xf022, fontFamily: kFushiSymbolsFilledFontFamily),
     0xf02e: IconData(0xf02e, fontFamily: kFushiSymbolsFilledFontFamily),
     0xf02f: IconData(0xf02f, fontFamily: kFushiSymbolsFilledFontFamily),
     0xf053: IconData(0xf053, fontFamily: kFushiSymbolsFilledFontFamily),
@@ -2676,7 +2684,7 @@ kFushiSymbolAppleMap = <int, (IconData, IconData)>{
     CupertinoIcons.plus_rectangle_on_rectangle,
     CupertinoIcons.plus_rectangle_fill_on_rectangle_fill,
   ),
-  0xe43f: (CupertinoIcons.photo, CupertinoIcons.photo_fill),
+  0xe43f: (CupertinoIcons.search_circle, CupertinoIcons.search_circle_fill),
   0xe518: (CupertinoIcons.sun_max, CupertinoIcons.sun_max_fill),
   0xe51c: (CupertinoIcons.moon, CupertinoIcons.moon_fill),
   0xe55c: (CupertinoIcons.location_fill, CupertinoIcons.location_fill),
@@ -2915,6 +2923,10 @@ kFushiSymbolAppleMap = <int, (IconData, IconData)>{
     CupertinoIcons.checkmark_shield_fill,
   ),
   0xf01f: (CupertinoIcons.headphones, CupertinoIcons.headphones),
+  0xf022: (
+    CupertinoIcons.rectangle_badge_xmark,
+    CupertinoIcons.rectangle_fill_badge_xmark,
+  ),
   0xf02e: (
     CupertinoIcons.person_crop_circle,
     CupertinoIcons.person_crop_circle_fill,

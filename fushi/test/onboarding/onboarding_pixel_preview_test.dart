@@ -102,7 +102,7 @@ void main() {
               const OnboardingTutorialItem(
                 icon: FushiIcons.settings,
                 title: '改快捷键',
-                description: '设置 → 快捷键 → 全局（应用外）。',
+                description: '设置 › 通用 › 快捷键 › 全局（应用外）。',
               ),
             ],
           ),

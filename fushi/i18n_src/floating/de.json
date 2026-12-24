@@ -54,7 +54,6 @@
   "floating_ball_tap_action_expand": "Schaltflächen öffnen",
   "floating_ball_tap_action_hint": "Außerhalb der App führt Tippen auf den eingeklappten Ball die gewählte Aktion sofort aus; lange drücken öffnet die Schaltflächen",
   "floating_dict_close": "Schließen",
-  "floating_dict_title": "Wörterbuch",
   "floating_lyric_appearance_section": "Darstellung der schwebenden Untertitel",
   "floating_lyric_bg_opacity": "Hintergrund-Deckkraft des schwebenden Untertitels",
   "floating_lyric_button_bg_opacity": "Deckkraft des Hintergrunds der schwebenden Untertitel-Tasten",

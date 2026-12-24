@@ -9,7 +9,6 @@
   "delete_disclosure_audio_source_files": "Оригинальные аудиофайлы, которые вы импортировали",
   "delete_disclosure_audiobook_book_kept": "Сама книга и прогресс чтения",
   "delete_disclosure_audiobook_files": "Аудио и синхронизированные субтитры, скопированные Fushi в собственное хранилище",
-  "delete_disclosure_audiobook_source_kept": "Оригинальные аудиофайлы, которые вы импортировали",
   "delete_disclosure_book_audiobook": "Аудио и синхронизированные субтитры прикреплённой аудиокниги, если есть",
   "delete_disclosure_book_extracted": "Файлы книги, извлечённые Fushi в собственное хранилище",
   "delete_disclosure_book_records": "Прогресс чтения, закладки, теги и данные субтитров",

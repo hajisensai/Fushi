@@ -16,7 +16,6 @@
   "tag_manage_merge_action": "Gabungkan ke…",
   "tag_manage_merge_confirm": "Semua yang bertag “$from” akan diberi tag “$to”, lalu “$from” dihapus.",
   "tag_manage_merge_done": "Digabungkan ke “$name”",
-  "tag_manage_merge_selected": "Gabungkan yang dipilih",
   "tag_manage_merge_title": "Gabungkan “$name” ke",
   "tag_manage_rename": "Ganti nama dan warna",
   "tag_manage_reorder_hint": "Seret pegangan untuk mengurutkan ulang",

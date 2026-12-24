@@ -8,7 +8,6 @@
   "tts_substitutions_add": "Добавить замену",
   "tts_substitutions_add_name": "Добавить чтение имени",
   "tts_substitutions_delete": "Удалить",
-  "tts_substitutions_edit": "Изменить",
   "tts_substitutions_empty": "Замен пока нет",
   "tts_substitutions_enabled": "Включено",
   "tts_substitutions_evidence_official": "официальный источник ${host}",

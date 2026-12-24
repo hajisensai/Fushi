@@ -16,7 +16,6 @@
   "tag_manage_merge_action": "合并到…",
   "tag_manage_merge_confirm": "所有带「$from」的条目会改为「$to」，随后删除「$from」。",
   "tag_manage_merge_done": "已合并到「$name」",
-  "tag_manage_merge_selected": "合并所选",
   "tag_manage_merge_title": "把「$name」合并到",
   "tag_manage_rename": "重命名与颜色",
   "tag_manage_reorder_hint": "拖动把手调整顺序",

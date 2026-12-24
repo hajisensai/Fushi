@@ -1038,7 +1038,12 @@ class FushiSearchField extends StatelessWidget {
     this.leading,
     this.autofocus = false,
     this.keyboardType = TextInputType.text,
+    this.hideAssistWhenFilled = false,
   });
+
+  /// 有内容时收起输入辅助钮（移动端粘贴 / 桌面屏幕键盘），位置让给输入框；清空后
+  /// 回来。窄屏上一行还要放别的动作时用，两套设计系统同一语义。
+  final bool hideAssistWhenFilled;
 
   /// 软键盘类型。地址栏传 [TextInputType.url]：移动端给出带「/」「.」的网址键盘，
   /// 且不对网址做自动更正 / 首字母大写（[TextInputType.url] 下 autocorrect 关闭）。
@@ -1126,7 +1131,9 @@ class FushiSearchField extends StatelessWidget {
             }
           },
         ),
-      if (inputSuffix != null) inputSuffix,
+      if (inputSuffix != null &&
+          !(hideAssistWhenFilled && value.text.isNotEmpty))
+        inputSuffix,
       for (final Widget action in trailing)
         large
             ? ConstrainedBox(

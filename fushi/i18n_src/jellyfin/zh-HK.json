@@ -14,7 +14,7 @@
   "jellyfin_route_switched": "已切換到 $url",
   "jellyfin_route_url": "線路地址",
   "jellyfin_route_verify_failed": "$url 上的伺服器不接受當前登入，可能不是同一台伺服器，或登入已過期：$reason",
-  "jellyfin_routes_hint": "為這台伺服器新增其它訪問地址（局域網 / 公網 / 反代），隨時切換；登入狀態在每條線路上通用。",
+  "jellyfin_routes_hint": "為這台伺服器新增其他訪問地址（局域網 / 公網 / 反代），隨時切換；登入狀態在每條線路上通用。",
   "jellyfin_routes_title": "線路",
   "jellyfin_server_rejected_client": "伺服器 $url 拒絕了本應用程式的存取（HTTP $code）。該伺服器可能只允許特定用戶端，請聯絡伺服器管理員。伺服器說明：$reason",
   "jellyfin_server_unreachable": "無法連接伺服器 $url：$reason",

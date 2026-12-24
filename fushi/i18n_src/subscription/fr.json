@@ -12,13 +12,6 @@
   "subscription_edit_title": "Modifier l'abonnement",
   "subscription_edit_title_exclude": "Le titre ne doit pas contenir",
   "subscription_edit_title_include": "Le titre doit contenir",
-  "subscription_error_backend_missing": "Aucun moteur de téléchargement n'est lié à cet abonnement. Vérifiez les paramètres de téléchargement.",
-  "subscription_error_config_invalid": "Les réglages de cet abonnement sont invalides. Supprimez-le et abonnez-vous à nouveau.",
-  "subscription_error_generic": "Échec de la dernière vérification",
-  "subscription_error_provider_failed": "Le site de ressources est injoignable. Nouvelle tentative à la prochaine vérification.",
-  "subscription_error_provider_missing": "Le site de ressources de cet abonnement n'est pas configuré sur cet appareil",
-  "subscription_error_rules_invalid": "Les règles de version sont incomplètes. Modifiez l'abonnement pour les compléter.",
-  "subscription_error_target_source_missing": "La bibliothèque où cet abonnement enregistre n'existe plus. Modifiez l'abonnement pour en choisir une.",
   "subscription_fulfilled_chip": "Téléchargé, désactivé",
   "subscription_history_title": "Historique des correspondances",
   "subscription_item_status_discovered": "En attente",
@@ -47,9 +40,5 @@
   "subscription_sort_created": "Date d'ajout",
   "subscription_sort_last_checked": "Dernière vérification",
   "subscription_sort_last_matched": "Dernière correspondance",
-  "subscription_stale_chip": "Aucune mise à jour depuis $period",
-  "subscription_time_in_days": "dans $n jours",
-  "subscription_time_in_hours": "dans $n h",
-  "subscription_time_in_minutes": "dans $n min",
-  "subscription_time_soon": "bientôt"
+  "subscription_stale_chip": "Aucune mise à jour depuis $period"
 }

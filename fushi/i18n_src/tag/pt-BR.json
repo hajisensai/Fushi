@@ -16,7 +16,6 @@
   "tag_manage_merge_action": "Mesclar em…",
   "tag_manage_merge_confirm": "Tudo marcado com “$from” passará a ser marcado com “$to”, e então “$from” é excluída.",
   "tag_manage_merge_done": "Mesclada em “$name”",
-  "tag_manage_merge_selected": "Mesclar selecionadas",
   "tag_manage_merge_title": "Mesclar “$name” em",
   "tag_manage_rename": "Renomear e colorir",
   "tag_manage_reorder_hint": "Arraste a alça para reordenar",

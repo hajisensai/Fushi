@@ -12,13 +12,6 @@
   "subscription_edit_title": "Modifica abbonamento",
   "subscription_edit_title_exclude": "Il titolo non deve contenere",
   "subscription_edit_title_include": "Il titolo deve contenere",
-  "subscription_error_backend_missing": "Nessun backend di download è associato a questa iscrizione. Controlla le impostazioni di download.",
-  "subscription_error_config_invalid": "Le impostazioni di questa iscrizione non sono valide. Eliminala e iscriviti di nuovo.",
-  "subscription_error_generic": "Ultimo controllo non riuscito",
-  "subscription_error_provider_failed": "Impossibile raggiungere il sito delle risorse. Si riproverà al prossimo controllo.",
-  "subscription_error_provider_missing": "Il sito delle risorse per questa iscrizione non è configurato su questo dispositivo",
-  "subscription_error_rules_invalid": "Le regole di versione sono incomplete. Modifica l'iscrizione per completarle.",
-  "subscription_error_target_source_missing": "La libreria in cui questa iscrizione salva non esiste più. Modifica l'iscrizione per sceglierne una.",
   "subscription_fulfilled_chip": "Scaricato, disattivato",
   "subscription_history_title": "Cronologia delle corrispondenze",
   "subscription_item_status_discovered": "In attesa",
@@ -47,9 +40,5 @@
   "subscription_sort_created": "Data di aggiunta",
   "subscription_sort_last_checked": "Ultimo controllo",
   "subscription_sort_last_matched": "Ultima corrispondenza",
-  "subscription_stale_chip": "Nessun aggiornamento da $period",
-  "subscription_time_in_days": "tra $n giorni",
-  "subscription_time_in_hours": "tra $n h",
-  "subscription_time_in_minutes": "tra $n min",
-  "subscription_time_soon": "a breve"
+  "subscription_stale_chip": "Nessun aggiornamento da $period"
 }

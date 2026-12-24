@@ -150,7 +150,6 @@
   "anki_lapis_backup_done": "Template salvato: $path",
   "anki_lapis_backup_done_pruned": "Backup in $path ($count vecchi backup eliminati dalla politica 90 giorni / mantieni 10)",
   "anki_lapis_backup_failed": "Backup fallito: $error",
-  "anki_lapis_custom_css": "CSS personalizzato",
   "anki_lapis_custom_css_hint": "Aggiunto al foglio di stile Lapis in una sezione utente protetta.",
   "anki_lapis_font_scale": "Scala font carte",
   "anki_lapis_font_scale_hint": "Scala tutte le dimensioni font Lapis; ha effetto tramite \"Applica stile ad Anki\".",

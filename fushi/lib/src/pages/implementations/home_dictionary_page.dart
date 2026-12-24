@@ -1556,6 +1556,10 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     final _LookupPageSkin skin = _LookupPageSkin.of(context);
     final double horizontalPadding = tokens.spacing.page;
     final bool searching = _searchRegionFocused || _hasActiveQuery;
+    // 窄屏有查询时这一行要让给输入框：词典管理、清空历史与输入辅助钮先收起（清空
+    // 输入即回来），「翻阅」与「收起键盘」共用一个位置（打字时只有后者有用）。否则
+    // 输入框只剩三四个字宽，看不到自己输入了什么。
+    final bool compactSearching = !wide && _hasActiveQuery;
     return Padding(
       padding: EdgeInsets.fromLTRB(
         horizontalPadding,
@@ -1587,31 +1591,35 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                 // 页面顶部的独立搜索栏：MD3 是 56 高的 M3 SearchBar；Apple iOS
                 // 档是 44 高的大标题下搜索栏（kFushiAppleSearchBarHeight）。
                 size: FushiSearchFieldSize.large,
+                hideAssistWhenFilled: !wide,
                 // MD3：SearchBar 尾部一枚 tonal 圆钮直达词典管理（导入 / 排序 /
                 // 启用），收进搜索栏的 trailing 槽（48 触控区，按钮本体 40）。
                 // 墨水屏不铺 tonal 底。Apple 下没有这枚钮（与原来一致）。
                 trailing: <Widget>[
                   if (_showsHideKeyboardButton) _buildHideKeyboardButton(),
-                  ...skin.searchBarManageButton(
-                    () => FushiIconButton(
-                      key: const ValueKey<String>(
-                        'home_dictionary_manage_button',
+                  if (!compactSearching)
+                    ...skin.searchBarManageButton(
+                      () => FushiIconButton(
+                        key: const ValueKey<String>(
+                          'home_dictionary_manage_button',
+                        ),
+                        tooltip: t.dictionaries,
+                        icon: FushiIcons.dictionary,
+                        backgroundColor: isEinkTheme(context)
+                            ? null
+                            : Theme.of(context).colorScheme.secondaryContainer,
+                        enabledColor: isEinkTheme(context)
+                            ? null
+                            : Theme.of(
+                                context,
+                              ).colorScheme.onSecondaryContainer,
+                        constraints: const BoxConstraints.tightFor(
+                          width: 40,
+                          height: 40,
+                        ),
+                        onTap: appModel.showDictionaryMenu,
                       ),
-                      tooltip: t.dictionaries,
-                      icon: FushiIcons.dictionary,
-                      backgroundColor: isEinkTheme(context)
-                          ? null
-                          : Theme.of(context).colorScheme.secondaryContainer,
-                      enabledColor: isEinkTheme(context)
-                          ? null
-                          : Theme.of(context).colorScheme.onSecondaryContainer,
-                      constraints: const BoxConstraints.tightFor(
-                        width: 40,
-                        height: 40,
-                      ),
-                      onTap: appModel.showDictionaryMenu,
                     ),
-                  ),
                 ],
               ),
             ),
@@ -1633,20 +1641,22 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
               ),
             ),
           ),
-          // 窄屏：查词页的「翻阅 ↗」带当前词推入翻阅候选页（spec §7.1）。
-          if (kDictBrowseFeatureEnabled && !wide)
+          // 窄屏：查词页的「翻阅」带当前词推入翻阅候选页（spec §7.1）。
+          if (kDictBrowseFeatureEnabled &&
+              !wide &&
+              !(compactSearching && _showsHideKeyboardButton))
             Padding(
               padding: EdgeInsetsDirectional.only(
                 start: tokens.spacing.gap / 2,
               ),
-              child: FushiTextButton(
+              child: FushiIconButton(
                 key: const ValueKey<String>('home_dictionary_browse_button'),
-                onPressed: () =>
-                    _browse.openCompactList(query: _controller.text),
-                child: Text('${t.dict_browse_mode_browse} ↗'),
+                tooltip: t.dict_browse_mode_browse,
+                icon: FushiIcons.books,
+                onTap: () => _browse.openCompactList(query: _controller.text),
               ),
             ),
-          if (_hidesCompactPageHeader(context))
+          if (!compactSearching && _hidesCompactPageHeader(context))
             FushiIconButton(
               key: const ValueKey<String>('home_dictionary_search_row_clear'),
               tooltip: t.clear_dictionary_title,

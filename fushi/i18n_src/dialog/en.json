@@ -34,5 +34,5 @@
   "dialog_stash": "Stash",
   "dialog_stop": "Stop",
   "dialog_title_dictionary_clear": "Clear all dictionaries?",
-  "dialog_title_dictionary_delete": "Delete 『$name』?"
+  "dialog_title_dictionary_delete": "Delete \"$name\"?"
 }

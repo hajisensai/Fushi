@@ -150,7 +150,6 @@
   "anki_lapis_backup_done": "Modèle sauvegardé : $path",
   "anki_lapis_backup_done_pruned": "Sauvegardé dans $path ($count anciennes sauvegardes élaguées par la politique 90 jours / 10 max)",
   "anki_lapis_backup_failed": "Sauvegarde échouée : $error",
-  "anki_lapis_custom_css": "CSS personnalisé",
   "anki_lapis_custom_css_hint": "Ajouté à la feuille de style Lapis dans une section utilisateur protégée.",
   "anki_lapis_font_scale": "Échelle de police de la carte",
   "anki_lapis_font_scale_hint": "Met à l'échelle toutes les tailles de police Lapis ; prend effet via « Appliquer le style à Anki ».",

@@ -84,7 +84,6 @@
   "library_organize_history_undo_run": "Diesen Durchlauf rückgängig machen",
   "library_organize_no_provider": "Weise zuerst unter Einstellungen › KI der Bibliotheksordnung einen KI-Anbieter zu",
   "library_organize_nothing": "Nichts zu ordnen",
-  "library_organize_over_budget": "Die heutigen automatischen Ordnungsanfragen sind aufgebraucht; es geht morgen weiter",
   "library_organize_progress": "Wird analysiert… Stapel $done/$total",
   "library_organize_proposal_accept": "Annehmen",
   "library_organize_proposal_applied": "Erledigt",

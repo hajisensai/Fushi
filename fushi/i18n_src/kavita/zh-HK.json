@@ -1,5 +1,5 @@
 {
-  "kavita_api_key_hint": "Kavita：用戶設定 > 帳戶 > API 金鑰",
+  "kavita_api_key_hint": "Kavita：用戶設定 › 帳戶 › API 金鑰",
   "kavita_api_key_label": "API 金鑰",
   "kavita_book_cache_clear": "清理快取的書",
   "kavita_book_cache_cleared": "已清理 ${count} 本快取書",
@@ -27,7 +27,6 @@
   "kavita_book_remove_download_kept": "閱讀進度未能同步到伺服器，已保留為快取副本",
   "kavita_books_empty": "此伺服器上沒有 EPUB 書籍",
   "kavita_books_search_hint": "搜尋書籍",
-  "kavita_books_servers_label": "伺服器",
   "kavita_browse_libraries_empty": "此伺服器上沒有漫畫庫",
   "kavita_browse_series_empty": "此庫中沒有漫畫",
   "kavita_connect_failed": "連線失敗：${reason}",
@@ -49,7 +48,6 @@
   "kavita_settings_hint": "在自建 Kavita 伺服器上閱讀漫畫和書籍，支援串流閱讀、下載和雙向閱讀進度同步。Kavita 的 OPDS 仍可作為僅下載的後備途徑。",
   "kavita_settings_title": "Kavita 伺服器",
   "kavita_source_name": "Kavita",
-  "kavita_source_subtitle": "從你的 Kavita 伺服器線上閱讀漫畫",
   "kavita_sync_section_mismatch": "這本書的閱讀進度不會與 Kavita 同步：伺服器上有 ${server} 個章節，本機副本有 ${local} 個",
   "kavita_url_hint": "例如 http://192.168.1.10:5000",
   "kavita_url_http_optin_required": "需要在下方允許明文 HTTP",

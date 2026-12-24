@@ -92,7 +92,6 @@
   "import_step_reading": "파일 읽는 중…",
   "import_step_reading_idb": "책 정보 읽는 중…",
   "import_step_saving": "기록 저장 중…",
-  "import_subtitle_source_local": "로컬 파일",
   "import_subtitle_source_transcribe": "음성 인식",
   "import_supported_formats": "지원 형식",
   "import_theme": "테마 가져오기",

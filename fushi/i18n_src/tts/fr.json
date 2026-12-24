@@ -8,7 +8,6 @@
   "tts_substitutions_add": "Ajouter une substitution",
   "tts_substitutions_add_name": "Ajouter la lecture d'un nom",
   "tts_substitutions_delete": "Supprimer",
-  "tts_substitutions_edit": "Modifier",
   "tts_substitutions_empty": "Aucune substitution pour l'instant",
   "tts_substitutions_enabled": "Activée",
   "tts_substitutions_evidence_official": "source officielle ${host}",

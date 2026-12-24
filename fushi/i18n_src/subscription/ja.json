@@ -12,13 +12,6 @@
   "subscription_edit_title": "サブスクリプションを編集",
   "subscription_edit_title_exclude": "タイトルに含まない",
   "subscription_edit_title_include": "タイトルに含む",
-  "subscription_error_backend_missing": "この購読にはダウンロードバックエンドが紐付いていません。ダウンロード設定を確認してください。",
-  "subscription_error_config_invalid": "この購読の設定が無効です。削除してもう一度購読してください。",
-  "subscription_error_generic": "前回のチェックに失敗しました",
-  "subscription_error_provider_failed": "リソースサイトに接続できませんでした。次回のチェックで再試行します。",
-  "subscription_error_provider_missing": "この購読のリソースサイトがこのデバイスで設定されていません",
-  "subscription_error_rules_invalid": "バージョンのルールが不完全です。購読を編集して入力してください。",
-  "subscription_error_target_source_missing": "この購読の保存先ライブラリがなくなりました。購読を編集して選び直してください。",
   "subscription_fulfilled_chip": "ダウンロード済み、オフにしました",
   "subscription_history_title": "マッチ履歴",
   "subscription_item_status_discovered": "保留中",
@@ -47,9 +40,5 @@
   "subscription_sort_created": "追加日",
   "subscription_sort_last_checked": "最終チェック日",
   "subscription_sort_last_matched": "最終一致日",
-  "subscription_stale_chip": "$period 更新なし",
-  "subscription_time_in_days": "$n 日後",
-  "subscription_time_in_hours": "$n 時間後",
-  "subscription_time_in_minutes": "$n 分後",
-  "subscription_time_soon": "まもなく"
+  "subscription_stale_chip": "$period 更新なし"
 }

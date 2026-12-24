@@ -301,7 +301,7 @@ lib/src/settings/settings_schema_music.dart	40
 lib/src/settings/settings_schema_reading.dart	16
 lib/src/settings/settings_schema_services.dart	34
 lib/src/settings/settings_schema_study_goals.dart	22
-lib/src/settings/settings_schema_system.dart	43
+lib/src/settings/settings_schema_system.dart	42
 lib/src/settings/settings_schema_video.dart	90
 lib/src/settings/settings_schema_web_browser.dart	21
 lib/src/settings/storage_usage_actions.dart	9

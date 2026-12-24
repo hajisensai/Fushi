@@ -12,13 +12,6 @@
   "subscription_edit_title": "编辑订阅",
   "subscription_edit_title_exclude": "标题排除",
   "subscription_edit_title_include": "标题必须包含",
-  "subscription_error_backend_missing": "这条订阅没有绑定下载后端，请检查下载设置",
-  "subscription_error_config_invalid": "订阅配置无效，请删除后重新订阅",
-  "subscription_error_generic": "上次检查失败",
-  "subscription_error_provider_failed": "资源站访问失败，下次检查时会自动重试",
-  "subscription_error_provider_missing": "这台设备上没有配置这条订阅的资源站",
-  "subscription_error_rules_invalid": "版本规则不完整，请编辑订阅补全",
-  "subscription_error_target_source_missing": "这条订阅要存入的视频库已不存在，请编辑订阅重新选择",
   "subscription_fulfilled_chip": "已下载，自动关闭",
   "subscription_history_title": "匹配历史",
   "subscription_item_status_discovered": "待处理",
@@ -47,9 +40,5 @@
   "subscription_sort_created": "添加时间",
   "subscription_sort_last_checked": "最近检查",
   "subscription_sort_last_matched": "最近命中",
-  "subscription_stale_chip": "超过$period未更新",
-  "subscription_time_in_days": "$n 天后",
-  "subscription_time_in_hours": "$n 小时后",
-  "subscription_time_in_minutes": "$n 分钟后",
-  "subscription_time_soon": "即将"
+  "subscription_stale_chip": "超过$period未更新"
 }

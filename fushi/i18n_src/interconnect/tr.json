@@ -195,7 +195,6 @@
   "interconnect_profile_reason_https": "Yapılandırma aktarımı ana makineye HTTPS bağlantısı gerektirir. Bağlantının HTTPS kullanması için ana makineyle yeniden eşleştirin.",
   "interconnect_profile_reason_pairing": "Ana makine yalnızca eşleştirilmiş bir cihazdan yapılandırma aktarımı kabul ediyor. Bu cihazı ana makineyle yeniden eşleştirin, ardından tekrar deneyin.",
   "interconnect_profile_reason_unavailable": "Ana makinenin henüz paylaşacak yapılandırması yok. Önce bir cihazdan ona yapılandırma yükleyin.",
-  "interconnect_profile_section": "Yapılandırma dosyası",
   "interconnect_profile_unsupported": "Eşleştirilmiş ana makine yapılandırma aktarımı sunmuyor (HTTPS ve daha yeni bir sürüm gerekir).",
   "interconnect_profile_upload": "Yapılandırmayı ana makineye yükle",
   "interconnect_profile_upload_desc": "Bu cihazın etkin yapılandırmasını eşleştirilmiş ana makineye gönderir; orada yeni bir yapılandırma olarak eklenir.",

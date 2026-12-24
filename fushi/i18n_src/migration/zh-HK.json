@@ -1,6 +1,5 @@
 {
   "migration_batch_core_label": "設定、進度與統計",
-  "migration_batch_done": "$batch 已導出",
   "migration_batch_running": "正在導出 $batch…",
   "migration_download_fushi": "下載 Fushi",
   "migration_export_done": "導出完成。打開 Fushi 完成導入與校驗。",
@@ -31,6 +30,5 @@
   "migration_start": "開始遷移",
   "migration_target_missing": "尚未安裝 Fushi。請先安裝 Fushi，再回到這裡。",
   "migration_uninstall_button": "解除安裝 Hibiki",
-  "migration_uninstall_prompt": "遷移完成。解除安裝舊版 Hibiki？",
-  "migration_uninstall_still_installed": "舊版 Hibiki 仍安裝在設備上，可隨時解除安裝。"
+  "migration_uninstall_prompt": "遷移完成。解除安裝舊版 Hibiki？"
 }
