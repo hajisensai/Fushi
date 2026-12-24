@@ -1,12 +1,42 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-24T18:08:29Z",
+ "generatedAt": "2026-12-24T19:09:03Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "811fcb466b76eaf2fda7c6a1dbe07462c88223dc",
   "seq": 39774
  },
  "builds": [
+  {
+   "seq": 39774,
+   "version": "3.4.2",
+   "sha": "811fcb466b76eaf2fda7c6a1dbe07462c88223dc",
+   "unknown": false,
+   "publishedAt": "2026-12-24T19:08:47Z",
+   "testflight": false,
+   "baseSeq": 39764,
+   "prs": [
+    5802,
+    5800
+   ],
+   "direct": [],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51626694102"
+    },
+    "windows": {
+     "state": "ok"
+    },
+    "macos": {
+     "state": "ok"
+    },
+    "ios": {
+     "state": "ok"
+    }
+   }
+  },
   {
    "seq": 39764,
    "version": "3.4.2",
@@ -75,7 +105,7 @@
    "sha": "5d3e552731d32ccf2e0fda92f1d9ce1386f5fb4c",
    "unknown": false,
    "publishedAt": "2026-12-24T17:25:17Z",
-   "testflight": true,
+   "testflight": false,
    "baseSeq": 39550,
    "prs": [
     5655,
@@ -97,13 +127,16 @@
      "state": "ok"
     },
     "windows": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51568356087"
     },
     "macos": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51568356087"
     },
     "ios": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51568356087"
     }
    }
   },
@@ -182,34 +215,7 @@
    }
   }
  ],
- "pending": {
-  "headSha": "811fcb466b76eaf2fda7c6a1dbe07462c88223dc",
-  "headSeq": 39774,
-  "prs": [
-   5802,
-   5800
-  ],
-  "direct": [],
-  "truncated": false,
-  "platforms": {
-   "android": {
-    "state": "built",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51626694102"
-   },
-   "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51626693890"
-   },
-   "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51626693890"
-   },
-   "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51626693890"
-   }
-  }
- },
+ "pending": null,
  "prs": {
   "5622": {
    "number": 5622,
