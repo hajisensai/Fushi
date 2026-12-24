@@ -345,9 +345,11 @@ void main() {
           resolveLinuxOrtLibraryPath(
             environment: const <String, String>{},
             executablePath: '/opt/fushi/fushi',
+            // 上游用宿主的路径分隔符拼候选：测试在 Windows 上跑时按 `/` 归一再比。
             fileExists: (String path) =>
-                path == '/opt/fushi/lib/libonnxruntime.so.1',
-          ),
+                path.replaceAll(r'\', '/') ==
+                '/opt/fushi/lib/libonnxruntime.so.1',
+          ).replaceAll(r'\', '/'),
           '/opt/fushi/lib/libonnxruntime.so.1',
         );
         expect(
