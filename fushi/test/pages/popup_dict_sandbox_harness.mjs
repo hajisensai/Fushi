@@ -1343,6 +1343,28 @@ try {
       })()`);
       assert.deepEqual(r.map((v) => v.replace(/\\+$/, '')), want, `page background: ${name} (${JSON.stringify(r)})`);
     }
+    // 纸面清掉后：靠混合模式去底的图改成真透明；深色下写死的纯蓝链接提亮，浅色块里的不动；换回浅色还原。
+    const r = await driver.evalOnPage(page(LOCKED), `(async () => {
+      const host = document.createElement('div');
+      host.innerHTML = '<div style="background:#1e1e1e;color:#eee"><img id="ink" style="mix-blend-mode:screen;filter:invert(1)">' +
+        '<img id="plain"><a id="blue" href="#x" style="color:#00f">1</a><a id="sky" href="#x" style="color:#6cf">2</a>' +
+        '<p style="background:#fff"><a id="paper" href="#x" style="color:#00f">3</a></p></div>';
+      document.body.replaceChildren(host);
+      const cleared = [];
+      const read = () => ['ink', 'plain'].map((id) => getComputedStyle(document.getElementById(id)).filter.replace(/"/g, ''))
+        .concat(['blue', 'sky', 'paper'].map((id) => getComputedStyle(document.getElementById(id)).color));
+      __dictClearPageBackground(host, 'dark', cleared);
+      const dark = read();
+      __dictRestorePageBackground(cleared);
+      return { dark, back: read(), defs: document.querySelectorAll('#fushi-dict-screen').length };
+    })()`);
+    const blue = 'rgb(0, 0, 255)';
+    const sky = 'rgb(102, 204, 255)';
+    assert.deepEqual(r, {
+      dark: ['invert(1) url(#fushi-dict-screen)', 'none', 'rgb(153, 153, 255)', sky, blue],
+      back: ['invert(1)', 'none', blue, sky, blue],
+      defs: 1,
+    }, `blended images and dark links (${JSON.stringify(r)})`);
     passed++;
   }
 

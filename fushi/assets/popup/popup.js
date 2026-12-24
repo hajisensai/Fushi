@@ -6612,21 +6612,34 @@ function __dictSandboxHostTheme(host) {
 // 换主题时用 __dictRestorePageBackground 还原再重算。
 function __dictClearPageBackground(container, theme, cleared) {
     if (!container || (theme !== 'dark' && theme !== 'light')) return;
+    const set = (node, prop, value) => {
+        cleared.push({
+            node, prop,
+            value: node.style.getPropertyValue(prop),
+            priority: node.style.getPropertyPriority(prop),
+        });
+        node.style.setProperty(prop, value, 'important');
+    };
+    const rgba = (value) => {
+        const c = /^rgba?\(\s*([\d.]+)[, ]+([\d.]+)[, ]+([\d.]+)(?:\s*[,\/]\s*([\d.]+))?/.exec(value || '');
+        return c && [Number(c[1]), Number(c[2]), Number(c[3]), c[4] === undefined ? 1 : Number(c[4])];
+    };
+    const luminance = (c) => [0.2126, 0.7152, 0.0722].reduce((sum, k, i) => {
+        const v = c[i] / 255;
+        return sum + k * (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+    }, 0);
+    let bare = false;
     const visit = (node, depth) => {
         const style = getComputedStyle(node);
         if (style.display === 'none') return;
-        const m = /^rgba?\(\s*([\d.]+)[, ]+([\d.]+)[, ]+([\d.]+)(?:\s*[,\/]\s*([\d.]+))?/.exec(style.backgroundColor || '');
-        if (m && (m[4] === undefined || Number(m[4]) > 0) && (style.backgroundImage || 'none') === 'none') {
-            const rgb = [Number(m[1]), Number(m[2]), Number(m[3])];
+        const m = rgba(style.backgroundColor);
+        if (m && m[3] > 0 && (style.backgroundImage || 'none') === 'none') {
+            const rgb = m.slice(0, 3);
             const max = Math.max(...rgb);
             const min = Math.min(...rgb);
             if (max - min <= 24 && (theme === 'dark' ? max <= 72 : min >= 232)) {
-                cleared.push({
-                    node,
-                    value: node.style.getPropertyValue('background-color'),
-                    priority: node.style.getPropertyPriority('background-color'),
-                });
-                node.style.setProperty('background-color', 'transparent', 'important');
+                set(node, 'background-color', 'transparent');
+                bare = true;
             }
         }
         if (depth >= 6) return;
@@ -6643,12 +6656,55 @@ function __dictClearPageBackground(container, theme, cleared) {
     for (const child of container.children) {
         if (!/^(style|script|link|meta|template|iframe)$/i.test(child.localName)) visit(child, 0);
     }
+    // 先读完再写，免得反复重算样式。
+    const writes = [];
+    // 笔顺图这类白底（深色下反相成黑底）的图靠 mix-blend-mode 融进纸面；纸面清掉就没有可混的底，露出
+    // 一个个方块。改成按明暗算透明度，底真的透掉。
+    if (bare) {
+        for (const img of container.querySelectorAll('img')) {
+            const style = getComputedStyle(img);
+            const blend = style.mixBlendMode;
+            if (blend !== 'multiply' && blend !== 'screen') continue;
+            const own = style.filter && style.filter !== 'none' ? style.filter + ' ' : '';
+            writes.push([img, 'filter', own + 'url(#fushi-dict-' + blend + ')']);
+        }
+    }
+    if (writes.length && !document.getElementById('fushi-dict-multiply')) {
+        const matrix = (k, base) => '1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 ' +
+            [0.2126, 0.7152, 0.0722].map((v) => v * k).join(' ') + ' 0 ' + base;
+        const holder = document.createElement('div');
+        holder.innerHTML = '<svg aria-hidden="true" width="0" height="0" style="position:absolute">' +
+            [['multiply', matrix(-1.25, 1.25)], ['screen', matrix(1.25, 0)]].map(([id, values]) =>
+                '<filter id="fushi-dict-' + id + '" color-interpolation-filters="sRGB">' +
+                '<feColorMatrix type="matrix" values="' + values + '"/>' +
+                // 图外（滤镜区比图大一圈）与图里本来就透明的地方保持透明。
+                '<feComposite in2="SourceGraphic" operator="in"/></filter>').join('') + '</svg>';
+        document.documentElement.appendChild(holder.firstChild);
+    }
+    // 词典把链接写死成浏览器默认的纯蓝、又没配深色的，在深色底上看不见：保留色相、提亮。落在自己的
+    // 浅色块上的不动。
+    if (theme === 'dark') {
+        const onLight = (node) => {
+            for (let n = node; n && n !== container; n = n.parentElement) {
+                const bg = rgba(getComputedStyle(n).backgroundColor);
+                if (bg && bg[3] >= 0.25) return luminance(bg) > 0.35;
+            }
+            return false;
+        };
+        for (const link of container.querySelectorAll('a[href]')) {
+            const c = rgba(getComputedStyle(link).color);
+            if (!c || c[3] === 0 || luminance(c) >= 0.15 || onLight(link)) continue;
+            const lift = (v) => Math.round(v + (255 - v) * 0.6);
+            writes.push([link, 'color', 'rgba(' + [lift(c[0]), lift(c[1]), lift(c[2]), c[3]].join(',') + ')']);
+        }
+    }
+    for (const [node, prop, value] of writes) set(node, prop, value);
 }
 
 function __dictRestorePageBackground(cleared) {
     for (const item of cleared.splice(0)) {
-        if (item.value) item.node.style.setProperty('background-color', item.value, item.priority);
-        else item.node.style.removeProperty('background-color');
+        if (item.value) item.node.style.setProperty(item.prop, item.value, item.priority);
+        else item.node.style.removeProperty(item.prop);
     }
 }
 

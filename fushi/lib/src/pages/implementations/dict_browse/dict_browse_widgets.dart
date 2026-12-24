@@ -289,7 +289,7 @@ class DictBrowseRowTile extends StatelessWidget {
         child: FushiListItem(
           density: FushiListDensity.compact,
           selected: selected,
-          selectedShape: FushiListItemSelectedShape.pill,
+          selectedShape: FushiListItemSelectedShape.tonalPill,
           title: Text(label),
           subtitle: subtitle == null ? null : Text(subtitle!),
           onTap: onTap,
@@ -807,7 +807,7 @@ class DictBrowseSidebar extends StatelessWidget {
           child: FushiListItem(
             key: ValueKey<String>('dict_browse_nav:${p.name}'),
             selected: panel == p,
-            selectedShape: FushiListItemSelectedShape.pill,
+            selectedShape: FushiListItemSelectedShape.tonalPill,
             density: FushiListDensity.compact,
             leading: Icon(icon, size: 20),
             title: Text(label),
