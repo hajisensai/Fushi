@@ -99,7 +99,11 @@ class _RevealWhenSelected extends StatefulWidget {
 class _RevealWhenSelectedState extends State<_RevealWhenSelected> {
   void _reveal() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(FushiFocusScroll.ensureVisible(context));
+      if (!mounted) return;
+      // 窄屏里候选页被词条页盖着时整页不排版，滚不了。
+      final RenderObject? box = context.findRenderObject();
+      if (box is! RenderBox || !box.hasSize) return;
+      unawaited(FushiFocusScroll.ensureVisible(context));
     });
   }
 

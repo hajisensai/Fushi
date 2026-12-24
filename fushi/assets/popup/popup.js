@@ -6187,7 +6187,22 @@ const __dictSandboxPendingStatic = new WeakMap();
 // 整条阅读里还在等沙箱的正文容器（__fushiArticleTrackBody 藏着它们，好了才亮出来）。
 const __dictSandboxPendingWrappers = new WeakSet();
 
+// 切换词条时留在上面的上一条正文（__fushiArticleHold）；新正文亮出来的同一刻撤掉，中间不留空白。
+let __fushiArticleHeld = null;
+
+function __fushiArticleReleaseHeld() {
+    const held = __fushiArticleHeld;
+    if (!held) return;
+    __fushiArticleHeld = null;
+    clearTimeout(held.timer);
+    held.layer.remove();
+}
+
 function __fushiArticleShowBody(wrapper) {
+    // 上一条自己的兜底计时器也会走到这里，它不算「新正文好了」。
+    if (__fushiArticleHeld && wrapper.isConnected && !__fushiArticleHeld.layer.contains(wrapper)) {
+        __fushiArticleReleaseHeld();
+    }
     const wasPending = __dictSandboxPendingWrappers.delete(wrapper);
     if (wrapper.style?.visibility === 'hidden') wrapper.style.visibility = '';
     // 沙箱没起来，静态副本就是正文：等着的锚点落到它上面。
@@ -10251,6 +10266,64 @@ function __fushiArticleTrackBody(wrapper) {
     };
     queueMicrotask(prepare);
 }
+
+// 换词条：宿主在重渲染之前调。把正显示着的正文原样挪到一层覆盖里（位置、滚动不变），新的一条在
+// 下面备好再撤（__fushiArticleReleaseHeld）——不然每次切换都先空白半秒。frame 换父节点会重新加载，
+// 只有 moveBefore 不会；没有它的内核（WebKit、旧 Chromium）遇到沙箱正文就不留，照旧先空白。
+let __fushiArticleRenderedVertical = null;
+window.__fushiArticleHold = function () {
+    const state = window.__fushiArticle;
+    const container = state && __fushiContainer();
+    if (!container) return;
+    const sameLayout = __fushiArticleRenderedVertical === state.vertical;
+    __fushiArticleRenderedVertical = state.vertical;
+    const settle = () => {
+        // 这次没有要等的正文（空结果、出错）：不能把上一条一直盖在上面。
+        const waiting = [...__fushiArticleBodies].some(
+            (body) => body.isConnected && body.style.visibility === 'hidden');
+        if (!waiting) __fushiArticleReleaseHeld();
+    };
+    if (__fushiArticleHeld) {
+        // 连着切换、上一次还没好：留在上面的仍是最后一条看得见的。
+        clearTimeout(__fushiArticleHeld.timer);
+        __fushiArticleHeld.timer = setTimeout(__fushiArticleReleaseHeld, 3500);
+        queueMicrotask(settle);
+        return;
+    }
+    const framed = !!container.querySelector('iframe');
+    if (!sameLayout || !container.firstChild || !container.querySelector('.glossary-content') ||
+        (framed && typeof container.moveBefore !== 'function')) {
+        return;
+    }
+    const body = container.querySelector('.glossary-content');
+    const at = body.getBoundingClientRect();
+    const left = container.scrollLeft, top = container.scrollTop;
+    const width = container.offsetWidth, height = container.offsetHeight;
+    const layer = document.createElement('div');
+    layer.className = 'fushi-article-held';
+    layer.setAttribute('aria-hidden', 'true');
+    layer.inert = true;
+    layer.style.cssText = 'position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:1';
+    // 同一个 id：词典样式与阅读样式都按 #entries-container 写。真容器在文档里排在前面，按 id 找到的仍是它。
+    const copy = container.cloneNode(false);
+    copy.style.cssText += `;position:absolute;left:0;top:0;margin:0;box-sizing:border-box;` +
+        `width:${width}px;height:${height}px;max-width:none;max-height:none;min-height:0`;
+    layer.appendChild(copy);
+    document.body.appendChild(layer);
+    while (container.firstChild) {
+        if (framed) copy.moveBefore(container.firstChild, null);
+        else copy.appendChild(container.firstChild);
+    }
+    copy.scrollLeft = left;
+    copy.scrollTop = top;
+    // 按正文本身对回原位：页面可能有 zoom（按比例折算），外边距合并在覆盖层里也不一样。
+    const now = body.getBoundingClientRect();
+    const ratio = width > 0 ? copy.getBoundingClientRect().width / width || 1 : 1;
+    copy.style.left = `${(at.left - now.left) / ratio}px`;
+    copy.style.top = `${(at.top - now.top) / ratio}px`;
+    __fushiArticleHeld = { layer, timer: setTimeout(__fushiArticleReleaseHeld, 3500) };
+    queueMicrotask(settle);
+};
 
 // 换主题：还原再按新主题重算。
 function __fushiArticleSyncBackgrounds() {
@@ -14680,6 +14753,8 @@ window.__fushiSetArticle = function (options) {
     const root = document.documentElement;
     if (!opts) {
         window.__fushiArticle = null;
+        __fushiArticleReleaseHeld();
+        __fushiArticleRenderedVertical = null;
         window.__fushiArticleHeldAnchor = null;
         __fushiArticleZoomObserver?.disconnect();
         __fushiArticleZoomObserver = null;

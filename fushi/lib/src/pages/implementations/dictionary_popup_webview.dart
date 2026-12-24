@@ -2997,6 +2997,7 @@ JSON.stringify((function(){
     final String beforeRenderJs = isLoadMore
         ? 'window.updatePopupIncremental();'
         : '''
+          window.__fushiArticleHold && window.__fushiArticleHold();
           window.__fushiResetPopupScroll();
           window.__fushiPendingScrollTop = ${pendingScrollTop.toStringAsFixed(1)};
           // BUG-297 / TODO-393：换词复用常驻热槽 WebView 时只重注入 lookupEntries 不重载

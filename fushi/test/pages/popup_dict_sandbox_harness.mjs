@@ -1461,6 +1461,65 @@ try {
     passed++;
   }
 
+  step('33');
+  // 33. 切换词条没有空白：上一条留在原位（连同滚动位置）直到新的一条亮出来，任何一帧都恰好看得见
+  //     一条；连着切几次也一样；新的一条没有正文时上一条立刻撤掉。
+  {
+    const r = await driver.evalOnPage(page(LOCKED), `(async () => {
+      const tick = () => new Promise((f) => requestAnimationFrame(f));
+      const root = document.createElement('div');
+      root.id = 'entries-container';
+      document.body.replaceChildren(root);
+      const show = (word, script, vertical) => {
+        window.__fushiSetArticle({ dictionary: 'D', vertical });
+        window.__fushiArticleHold();
+        root.innerHTML = '';
+        if (!word) return;
+        root.appendChild(createGlossarySection('D', [{ content: '<div id="' + word + '">' +
+          '<p>本文本文本文</p>'.repeat(120) + '</div>' + (script ? '<script>void 0</script>' : ''),
+          definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+      };
+      const bodies = () => [...document.querySelectorAll('.glossary-content')].filter((n) => {
+        const shown = n.querySelector('iframe') || n.querySelector('p');
+        return shown && getComputedStyle(shown).visibility === 'visible' && shown.getBoundingClientRect().height > 0;
+      });
+      const held = () => document.querySelector('.fushi-article-held');
+      const out = {};
+      for (const [name, script, vertical] of [['script', true, true], ['plain', false, false]]) {
+        const counts = new Set();
+        show('a', script, vertical);
+        for (let i = 0; i < 60; i++) await tick();
+        const first = bodies()[0];
+        const scroller = vertical ? root : document.scrollingElement;
+        if (vertical) scroller.scrollLeft = -300; else scroller.scrollTop = 300;
+        await tick();
+        const before = first.getBoundingClientRect();
+        show('b', script, vertical);
+        window.scrollTo(0, 0);
+        const after = first.getBoundingClientRect();
+        const kept = !!held() && held().contains(first);
+        for (let i = 0; i < 90; i++) {
+          if (i === 1 || i === 3) show('c' + i, script, vertical);
+          await tick();
+          counts.add(bodies().length);
+        }
+        out[name] = { kept, moved: Math.round(Math.abs(after.left - before.left) + Math.abs(after.top - before.top)),
+          scrolled: Math.round(Math.abs(vertical ? before.right - innerWidth : before.top)) > 100,
+          counts: [...counts], left: !!held(), old: first.isConnected };
+        show('', script, vertical);
+        await tick();
+        out[name].empty = !!held();
+      }
+      window.__fushiSetArticle(null);
+      return out;
+    })()`);
+    assert.deepEqual(r.script, { kept: true, moved: 0, scrolled: true, counts: [1], left: false, old: false, empty: false }, JSON.stringify(r));
+    // 没有脚本、字体已就绪的词典当场就亮出来，用不着留。
+    assert.deepEqual([r.plain.counts, r.plain.left, r.plain.empty], [[1], false, false], JSON.stringify(r));
+    assert.equal(r.plain.moved, 0, JSON.stringify(r));
+    passed++;
+  }
+
   step('done');
 } finally {
   clearTimeout(watchdog);
