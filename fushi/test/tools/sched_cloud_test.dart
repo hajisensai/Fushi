@@ -263,6 +263,147 @@ void main() {
     }, timeout: const Timeout(Duration(minutes: 2)));
   }, testOn: 'linux');
 
+  // 2026-12-24：没有父提交的快照每次都整棵重传（188 MB），连接总被掐断。
+  group('快照只传和基准不同的部分', () {
+    const int files = 150;
+
+    String project(String name) {
+      final String dir = '${tmp.path}/$name';
+      Directory(dir).createSync();
+      git(<String>['init', '--quiet'], at: dir);
+      for (int i = 0; i < files; i++) {
+        File('$dir/f$i').writeAsStringSync('$i\n');
+      }
+      return dir;
+    }
+
+    String treeOf(String dir) {
+      git(<String>['add', '--all'], at: dir);
+      return git(<String>['write-tree'], at: dir);
+    }
+
+    /// Everything the repository was sent: objects it had already count again
+    /// when a pack brings them once more.
+    int stored(String at) {
+      final Map<String, int> n = <String, int>{
+        for (final String l in git(<String>[
+          'count-objects',
+          '-v',
+        ], at: at).split('\n'))
+          l.split(': ').first: int.tryParse(l.split(': ').last) ?? 0,
+      };
+      return n['count']! + n['in-pack']!;
+    }
+
+    String inBox(String rev) => git(<String>['rev-parse', rev], at: mailbox());
+
+    test('第二份、另一台机器的第一份都只传改动；机器那头也只取改动', () async {
+      final String dir = project('src');
+      final CloudBox one = end('one');
+      final CloudBox two = end('two');
+      final String first = treeOf(dir);
+      await one.publishSnapshot('claude/cloud-1-code', first, at: dir);
+      final int whole = stored(mailbox());
+      expect(whole, greaterThan(files));
+
+      final String machine = '${tmp.path}/machine';
+      git(<String>['init', '--quiet', '--bare', machine]);
+      void take(String branch) => git(<String>[
+        'fetch',
+        '--quiet',
+        '--no-tags',
+        mailbox(),
+        '+refs/heads/$branch:refs/cloud/$branch',
+      ], at: machine);
+      take('claude/cloud-1-code');
+      final int had = stored(machine);
+
+      File('$dir/f0').writeAsStringSync('changed\n');
+      final String second = treeOf(dir);
+      await one.publishSnapshot('claude/cloud-1-code', second, at: dir);
+      await two.publishSnapshot('claude/cloud-2-code', second, at: dir);
+      expect(stored(mailbox()) - whole, lessThan(12));
+      expect(inBox('claude/cloud-1-code^{tree}'), second);
+      expect(inBox('claude/cloud-2-code^{tree}'), second);
+      expect(inBox('claude/cloud-1-code^'), inBox(kCloudBaseBranch));
+
+      take('claude/cloud-1-code');
+      expect(stored(machine) - had, lessThan(12));
+    });
+
+    test('几台同时要第一份：基准只传一次', () async {
+      final String dir = project('src');
+      final String tree = treeOf(dir);
+      await Future.wait(<Future<void>>[
+        for (int k = 1; k <= 4; k++)
+          end('m$k').publishSnapshot('claude/cloud-$k-code', tree, at: dir),
+      ]);
+      expect(stored(mailbox()), lessThan(files * 2));
+    });
+
+    test('离基准太远就往前挪，新基准接在旧的后面；旧快照不留在历史里', () async {
+      final String dir = project('src');
+      final CloudBox box = CloudBox(
+        repo: '${tmp.path}/pc.git',
+        remote: mailbox(),
+        scratch: tmp,
+        baseDrift: 3,
+      );
+      Future<void> send() =>
+          box.publishSnapshot('claude/cloud-1-code', treeOf(dir), at: dir);
+      await send();
+      final String base = inBox(kCloudBaseBranch);
+      for (int i = 0; i < 3; i++) {
+        File('$dir/f$i').writeAsStringSync('changed\n');
+        await send();
+      }
+      expect(inBox(kCloudBaseBranch), base);
+      File('$dir/f3').writeAsStringSync('changed\n');
+      final int before = stored(mailbox());
+      await send();
+      expect(inBox('$kCloudBaseBranch^'), base);
+      expect(stored(mailbox()) - before, lessThan(12));
+      expect(
+        git(<String>[
+          'rev-list',
+          '--count',
+          'claude/cloud-1-code',
+        ], at: mailbox()),
+        '3',
+      );
+    });
+
+    test('另一份检出没有基准：取一次，之后照样只传改动', () async {
+      final String a = project('a');
+      await end('pc').publishSnapshot('claude/cloud-1-code', treeOf(a), at: a);
+      final String base = inBox(kCloudBaseBranch);
+      final int before = stored(mailbox());
+      final String b = project('b');
+      File('$b/f1').writeAsStringSync('other\n');
+      await end('pc').publishSnapshot('claude/cloud-1-code', treeOf(b), at: b);
+      expect(inBox(kCloudBaseBranch), base);
+      expect(stored(mailbox()) - before, lessThan(12));
+    });
+
+    test('推不上去时，报错带着 git 说的原因', () async {
+      final CloudBox box = CloudBox(
+        repo: '${tmp.path}/pc.git',
+        remote: '${tmp.path}/nowhere.git',
+        scratch: tmp,
+      );
+      await expectLater(
+        box.git(<String>['fetch', box.remote]),
+        throwsA(
+          isA<CloudBoxError>().having(
+            (CloudBoxError e) => e.message,
+            'message',
+            contains('does not appear to be a git repository'),
+          ),
+        ),
+      );
+    });
+  });
+
   group('本机这一端', () {
     Future<void> say(CloudBox box, CloudOut out) async => box.publish(
       cloudBranch(1, CloudLeg.outbox),

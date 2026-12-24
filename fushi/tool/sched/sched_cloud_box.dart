@@ -14,7 +14,9 @@
 //                           longer listed is over or was given up: the
 //                           machine ends it.
 //   claude/cloud-<k>-code   the scheduler's: the tree of the snapshot the
-//                           machine is to fetch.
+//                           machine is to fetch, a child of
+//                           `claude/cloud-base` (the one exception to "without
+//                           a parent", see [CloudBox.publishSnapshot]).
 //   claude/cloud-<k>-out    the machine's: `state.json` = who it is and how
 //                           its calls ended ([CloudOut]), `<call>/000001.o`
 //                           ... the output so far (`.o` stdout, `.e`
@@ -68,6 +70,14 @@ String cloudBranch(int machine, CloudLeg leg) =>
 
 /// The compiled native libraries a machine leaves for the next one.
 const String kCloudNativeBranch = 'claude/cloud-native';
+
+/// The commit every snapshot is a child of ([CloudBox.publishSnapshot]).
+const String kCloudBaseBranch = 'claude/cloud-base';
+
+/// More files than this that differ from the base: the base moves on, so
+/// that what each push carries stays small (327 files were 0.6 MB on
+/// 2026-12-24).
+const int kCloudBaseDrift = 1000;
 
 const String kCloudStateFile = 'state.json';
 
@@ -218,6 +228,7 @@ class CloudBox {
     required this.remote,
     required this.scratch,
     this.ceiling = const Duration(seconds: 90),
+    this.baseDrift = kCloudBaseDrift,
   });
 
   final String repo;
@@ -228,6 +239,9 @@ class CloudBox {
 
   /// The most one git command may take ([publishTree]'s push has its own).
   final Duration ceiling;
+
+  /// [kCloudBaseDrift].
+  final int baseDrift;
 
   final StepProcesses _steps = StepProcesses();
   int _seq = 0;
@@ -251,13 +265,18 @@ class CloudBox {
     String? index,
     String? at,
     Duration? within,
+    Map<String, String> environment = const <String, String>{},
   }) async {
     if (at == null) await _ensure();
     final Process p = await _steps.start(
       'git',
       args,
       workingDirectory: at ?? repo,
-      environment: <String, String>{..._env, 'GIT_INDEX_FILE': ?index},
+      environment: <String, String>{
+        ..._env,
+        ...environment,
+        'GIT_INDEX_FILE': ?index,
+      },
     );
     try {
       if (input != null) p.stdin.add(utf8.encode(input));
@@ -280,9 +299,15 @@ class CloudBox {
       );
     }
     if (done.result.exitCode != 0) {
+      // The last lines: git's very last one is often only "the remote end
+      // hung up", with what happened above it.
+      final List<String> lines = <String>[
+        for (final String l in const LineSplitter().convert(err))
+          if (l.trim().isNotEmpty) l.trim(),
+      ];
       throw CloudBoxError(
         'git ${args.first} failed (${done.result.exitCode}): '
-        '${err.split('\n').last}',
+        '${lines.skip(lines.length > 3 ? lines.length - 3 : 0).join(' | ')}',
       );
     }
     return '${done.result.stdout}';
@@ -369,17 +394,115 @@ class CloudBox {
     }
   }
 
-  /// Makes [branch] a parentless commit of [tree], an object of the
-  /// repository at [at] ([repo]).
-  Future<void> publishTree(
+  /// Makes [branch] a commit of [tree], an object of the repository at [at],
+  /// such that only what differs from [kCloudBaseBranch] travels.
+  ///
+  /// git leaves out what the other side has only along parents: a parentless
+  /// commit is sent whole, 188 MB each time and to each machine, and a push
+  /// of that size was cut off again and again (BUG-6440). A child of a commit
+  /// the mailbox has is sent as the difference, and so is what the machine
+  /// fetches. Not a child of the snapshot before it: that would keep every
+  /// snapshot there ever was. Only the bases stay, and those are few.
+  Future<void> publishSnapshot(
     String branch,
     String tree, {
+    required String at,
+    Duration? within,
+  }) async {
+    final String base = await _alone(() => _baseFor(tree, at, within));
+    await publishTree(branch, tree, parent: base, at: at, within: within);
+  }
+
+  /// One at a time per mailbox: the machines' first snapshots come together,
+  /// and the base is to be sent once.
+  Future<T> _alone<T>(Future<T> Function() work) {
+    final Future<T> mine = (_baseTails[remote] ?? Future<void>.value()).then(
+      (_) => work(),
+    );
+    _baseTails[remote] = mine.then<void>((_) {}, onError: (Object _) {});
+    return mine;
+  }
+
+  static final Map<String, Future<void>> _baseTails = <String, Future<void>>{};
+
+  /// The base's tip, an object of the repository at [at], no further than
+  /// [baseDrift] files from [tree].
+  Future<String> _baseFor(String tree, String at, Duration? within) async {
+    // Kept there: nothing else holds the commit against a gc.
+    const String kept = 'refs/fushi-cloud/base';
+    final String listed = await git(<String>[
+      'ls-remote',
+      remote,
+      'refs/heads/$kCloudBaseBranch',
+    ], at: at);
+    final String tip = listed.split('\t').first.trim();
+    if (tip.isNotEmpty) {
+      if (!await _has(tip, at)) {
+        await git(
+          <String>[
+            'fetch',
+            '--quiet',
+            '--no-tags',
+            '--no-write-fetch-head',
+            remote,
+            '+refs/heads/$kCloudBaseBranch:$kept',
+          ],
+          at: at,
+          within: within,
+        );
+      }
+      final String differing = await git(<String>[
+        'diff-tree',
+        '-r',
+        '--name-only',
+        tip,
+        tree,
+      ], at: at);
+      if ('\n'.allMatches(differing).length <= baseDrift) return tip;
+    }
+    final String next = await publishTree(
+      kCloudBaseBranch,
+      tree,
+      parent: tip.isEmpty ? null : tip,
+      expect: tip,
+      at: at,
+      within: within,
+    );
+    await git(<String>['update-ref', kept, next], at: at);
+    return next;
+  }
+
+  /// Whether [commit] is in the repository at [at] -- without a partial
+  /// clone asking its own remote for it, which has never heard of it.
+  Future<bool> _has(String commit, String at) async {
+    try {
+      await git(
+        <String>['cat-file', '-e', '$commit^{tree}'],
+        at: at,
+        environment: const <String, String>{'GIT_NO_LAZY_FETCH': '1'},
+      );
+      return true;
+    } on CloudBoxError {
+      return false;
+    }
+  }
+
+  /// Makes [branch] a commit of [tree], an object of the repository at [at]
+  /// ([repo]), without a parent unless [parent] is given. Returns the commit.
+  Future<String> publishTree(
+    String branch,
+    String tree, {
+    String? parent,
     String? expect,
     String? at,
     Duration? within,
   }) async {
     final String commit = (await git(
-      <String>['commit-tree', tree],
+      <String>[
+        'commit-tree',
+        tree,
+        if (parent != null) ...<String>['-p', parent],
+      ],
       at: at,
       input: '$branch\n',
     )).trim();
@@ -397,6 +520,7 @@ class CloudBox {
       at: at,
       within: within,
     );
+    return commit;
   }
 
   Future<void> close() => _steps.close();
