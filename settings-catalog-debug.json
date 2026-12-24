@@ -1407,6 +1407,72 @@
    "default": "system"
   },
   {
+   "key": "appearance.pure_black_dark",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Pure black dark",
+    "zh-CN": "纯黑深色背景"
+   },
+   "path": {
+    "en": "Appearance › Theme",
+    "zh-CN": "外观 › 主题"
+   },
+   "description": {
+    "en": "Use true black backgrounds in dark mode (OLED)",
+    "zh-CN": "深色模式下页面底为纯黑，适合 OLED 屏"
+   },
+   "default": false
+  },
+  {
+   "key": "appearance.glass_material",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Glass quality",
+    "zh-CN": "玻璃画质"
+   },
+   "path": {
+    "en": "Appearance › Theme",
+    "zh-CN": "外观 › 主题"
+   },
+   "description": {
+    "en": "Only affects floating controls such as buttons, bars and menus; text and video stay the same. Higher levels look closer to the system effect and use more power. Solid is used automatically in e-ink mode and when the system's Reduce Transparency is on.",
+    "zh-CN": "只影响按钮、栏和菜单这类悬浮控件，正文和视频画面不变。档位越高越接近系统效果，也越耗电；墨水屏和系统「降低透明度」下自动用实色。"
+   },
+   "options": [
+    {
+     "value": "off",
+     "label": {
+      "en": "Solid",
+      "zh-CN": "实色"
+     }
+    },
+    {
+     "value": "minimal",
+     "label": {
+      "en": "Minimal",
+      "zh-CN": "精简"
+     }
+    },
+    {
+     "value": "standard",
+     "label": {
+      "en": "Standard",
+      "zh-CN": "标准"
+     }
+    },
+    {
+     "value": "premium",
+     "label": {
+      "en": "Premium",
+      "zh-CN": "高级"
+     }
+    }
+   ],
+   "default": "minimal"
+  },
+  {
    "key": "appearance.reader_paper_light",
    "kind": "value",
    "type": "text",
@@ -1415,8 +1481,8 @@
     "zh-CN": "浅色阅读纸色"
    },
    "path": {
-    "en": "Appearance › Theme",
-    "zh-CN": "外观 › 主题"
+    "en": "Appearance › Reading paper",
+    "zh-CN": "外观 › 阅读纸色"
    },
    "options": [
     {
@@ -1448,8 +1514,8 @@
     "zh-CN": "深色阅读纸色"
    },
    "path": {
-    "en": "Appearance › Theme",
-    "zh-CN": "外观 › 主题"
+    "en": "Appearance › Reading paper",
+    "zh-CN": "外观 › 阅读纸色"
    },
    "options": [
     {
@@ -1473,22 +1539,106 @@
    "help": "follow | gray-theme | dark-theme | black-theme"
   },
   {
-   "key": "appearance.pure_black_dark",
+   "key": "appearance.shell_content_layout",
+   "kind": "value",
+   "type": "text",
+   "title": {
+    "en": "Library layout",
+    "zh-CN": "库页布局"
+   },
+   "path": {
+    "en": "Appearance › Layout",
+    "zh-CN": "外观 › 界面布局"
+   },
+   "options": [
+    {
+     "value": "collage",
+     "label": {}
+    },
+    {
+     "value": "grid",
+     "label": {}
+    }
+   ],
+   "default": "collage"
+  },
+  {
+   "key": "appearance.shell_block_arrangement",
+   "kind": "value",
+   "type": "text",
+   "title": {
+    "en": "Block arrangement",
+    "zh-CN": "色块摆放"
+   },
+   "path": {
+    "en": "Appearance › Layout",
+    "zh-CN": "外观 › 界面布局"
+   },
+   "description": {
+    "en": "How color blocks sit on library pages. Does not apply to the cover grid.",
+    "zh-CN": "库页色块怎么摆。封面网格不受影响。"
+   },
+   "options": [
+    {
+     "value": "aligned",
+     "label": {}
+    },
+    {
+     "value": "staggered",
+     "label": {}
+    },
+    {
+     "value": "scattered",
+     "label": {}
+    }
+   ],
+   "default": "aligned"
+  },
+  {
+   "key": "appearance.shell_rail_style",
+   "kind": "value",
+   "type": "text",
+   "title": {
+    "en": "Sidebar style",
+    "zh-CN": "侧栏样式"
+   },
+   "path": {
+    "en": "Appearance › Layout",
+    "zh-CN": "外观 › 界面布局"
+   },
+   "options": [
+    {
+     "value": "standard",
+     "label": {}
+    },
+    {
+     "value": "notch",
+     "label": {}
+    },
+    {
+     "value": "spine",
+     "label": {}
+    }
+   ],
+   "default": "standard"
+  },
+  {
+   "key": "appearance.shell_smooth_corners",
    "kind": "value",
    "type": "bool",
    "title": {
-    "en": "Pure black dark",
-    "zh-CN": "纯黑深色背景"
+    "en": "Smooth corners",
+    "zh-CN": "平滑圆角"
    },
    "path": {
-    "en": "Appearance › Theme",
-    "zh-CN": "外观 › 主题"
+    "en": "Appearance › Layout",
+    "zh-CN": "外观 › 界面布局"
    },
    "description": {
-    "en": "Use true black backgrounds in dark mode (OLED)",
-    "zh-CN": "深色模式下页面底为纯黑，适合 OLED 屏"
+    "en": "Continuous-curvature corners, like app icons",
+    "zh-CN": "连续曲率圆角，像应用图标那样"
    },
-   "default": false
+   "default": true
   },
   {
    "key": "appearance.eink_mode",
@@ -1499,8 +1649,8 @@
     "zh-CN": "墨水屏模式"
    },
    "path": {
-    "en": "Appearance › Theme",
-    "zh-CN": "外观 › 主题"
+    "en": "Appearance › E-ink",
+    "zh-CN": "外观 › 墨水屏"
    },
    "description": {
     "en": "Pure black-and-white theme with no animations and line-style highlights, for e-ink displays",
@@ -1517,8 +1667,8 @@
     "zh-CN": "墨水屏全刷"
    },
    "path": {
-    "en": "Appearance › Theme",
-    "zh-CN": "外观 › 主题"
+    "en": "Appearance › E-ink",
+    "zh-CN": "外观 › 墨水屏"
    },
    "description": {
     "en": "While reading novels or manga, do a full e-ink refresh every few page turns to clear ghosting",
@@ -1586,8 +1736,8 @@
     "zh-CN": "全刷方式"
    },
    "path": {
-    "en": "Appearance › Theme",
-    "zh-CN": "外观 › 主题"
+    "en": "Appearance › E-ink",
+    "zh-CN": "外观 › 墨水屏"
    },
    "description": {
     "en": "Auto uses the e-reader's own full refresh when supported (Onyx BOOX, Rockchip-based readers, Nook / Tolino) and briefly flashes the screen black otherwise. Choose Black flash if Auto has no effect on your device.",
@@ -1612,156 +1762,6 @@
    "default": "auto"
   },
   {
-   "key": "appearance.glass_material",
-   "kind": "value",
-   "type": "choice",
-   "title": {
-    "en": "Glass quality",
-    "zh-CN": "玻璃画质"
-   },
-   "path": {
-    "en": "Appearance › Theme",
-    "zh-CN": "外观 › 主题"
-   },
-   "description": {
-    "en": "Only affects floating controls such as buttons, bars and menus; text and video stay the same. Higher levels look closer to the system effect and use more power. Solid is used automatically in e-ink mode and when the system's Reduce Transparency is on.",
-    "zh-CN": "只影响按钮、栏和菜单这类悬浮控件，正文和视频画面不变。档位越高越接近系统效果，也越耗电；墨水屏和系统「降低透明度」下自动用实色。"
-   },
-   "options": [
-    {
-     "value": "off",
-     "label": {
-      "en": "Solid",
-      "zh-CN": "实色"
-     }
-    },
-    {
-     "value": "minimal",
-     "label": {
-      "en": "Minimal",
-      "zh-CN": "精简"
-     }
-    },
-    {
-     "value": "standard",
-     "label": {
-      "en": "Standard",
-      "zh-CN": "标准"
-     }
-    },
-    {
-     "value": "premium",
-     "label": {
-      "en": "Premium",
-      "zh-CN": "高级"
-     }
-    }
-   ],
-   "default": "minimal"
-  },
-  {
-   "key": "appearance.shell_content_layout",
-   "kind": "value",
-   "type": "text",
-   "title": {
-    "en": "Library layout",
-    "zh-CN": "库页布局"
-   },
-   "path": {
-    "en": "Appearance › Theme",
-    "zh-CN": "外观 › 主题"
-   },
-   "options": [
-    {
-     "value": "collage",
-     "label": {}
-    },
-    {
-     "value": "grid",
-     "label": {}
-    }
-   ],
-   "default": "collage"
-  },
-  {
-   "key": "appearance.shell_block_arrangement",
-   "kind": "value",
-   "type": "text",
-   "title": {
-    "en": "Block arrangement",
-    "zh-CN": "色块摆放"
-   },
-   "path": {
-    "en": "Appearance › Theme",
-    "zh-CN": "外观 › 主题"
-   },
-   "description": {
-    "en": "How color blocks sit on library pages. Does not apply to the cover grid.",
-    "zh-CN": "库页色块怎么摆。封面网格不受影响。"
-   },
-   "options": [
-    {
-     "value": "aligned",
-     "label": {}
-    },
-    {
-     "value": "staggered",
-     "label": {}
-    },
-    {
-     "value": "scattered",
-     "label": {}
-    }
-   ],
-   "default": "aligned"
-  },
-  {
-   "key": "appearance.shell_rail_style",
-   "kind": "value",
-   "type": "text",
-   "title": {
-    "en": "Sidebar style",
-    "zh-CN": "侧栏样式"
-   },
-   "path": {
-    "en": "Appearance › Theme",
-    "zh-CN": "外观 › 主题"
-   },
-   "options": [
-    {
-     "value": "standard",
-     "label": {}
-    },
-    {
-     "value": "notch",
-     "label": {}
-    },
-    {
-     "value": "spine",
-     "label": {}
-    }
-   ],
-   "default": "standard"
-  },
-  {
-   "key": "appearance.shell_smooth_corners",
-   "kind": "value",
-   "type": "bool",
-   "title": {
-    "en": "Smooth corners",
-    "zh-CN": "平滑圆角"
-   },
-   "path": {
-    "en": "Appearance › Theme",
-    "zh-CN": "外观 › 主题"
-   },
-   "description": {
-    "en": "Continuous-curvature corners, like app icons",
-    "zh-CN": "连续曲率圆角，像应用图标那样"
-   },
-   "default": true
-  },
-  {
    "key": "appearance.second_screen_mode",
    "kind": "value",
    "type": "choice",
@@ -1770,8 +1770,8 @@
     "zh-CN": "第二块屏幕"
    },
    "path": {
-    "en": "Appearance › Theme",
-    "zh-CN": "外观 › 主题"
+    "en": "Appearance › Second screen",
+    "zh-CN": "外观 › 第二块屏"
    },
    "description": {
     "en": "Show controls and dictionary on a connected second screen, such as the bottom screen of a dual-screen handheld.",
@@ -1811,8 +1811,8 @@
     "zh-CN": "查词结果显示在"
    },
    "path": {
-    "en": "Appearance › Theme",
-    "zh-CN": "外观 › 主题"
+    "en": "Appearance › Second screen",
+    "zh-CN": "外观 › 第二块屏"
    },
    "description": {
     "en": "Where words you look up on the main screen show while the second screen is in use",
@@ -2635,10 +2635,6 @@
    "path": {
     "en": "Appearance › Background and scaling",
     "zh-CN": "外观 › 背景与缩放"
-   },
-   "description": {
-    "en": "Scales the whole interface (text, icons and controls together).",
-    "zh-CN": "整体缩放应用界面（文字、图标、控件一起）。"
    },
    "min": 0.3,
    "max": 3.0,

@@ -65,19 +65,19 @@ How to read this:
 | `appearance.theme` | Theme | 主题 | Theme | choice | `system-theme`, `m3-baseline`, `m3-indigo`, `m3-blue`, `m3-teal`, `m3-green`, `m3-yellow`, `m3-orange`, `m3-red`, `m3-pink`, `m3-neutral` | `system-theme` |  |
 | `appearance.custom_themes.cli.themes` | Theme | 主题 | Theme › Theme | list |  |  |  |
 | `appearance.brightness` | Dark mode | 深色模式 | Theme | choice | `light`, `system`, `dark` | `system` |  |
-| `appearance.reader_paper_light` | Light reading paper | 浅色阅读纸色 | Theme | text | `follow`, `ecru-theme`, `water-theme`, `eyecare-theme` | `follow` | follow \| ecru-theme \| water-theme \| eyecare-theme |
-| `appearance.reader_paper_dark` | Dark reading paper | 深色阅读纸色 | Theme | text | `follow`, `gray-theme`, `dark-theme`, `black-theme` | `follow` | follow \| gray-theme \| dark-theme \| black-theme |
 | `appearance.pure_black_dark` | Pure black dark | 纯黑深色背景 | Theme | bool |  | `false` | Use true black backgrounds in dark mode (OLED) |
-| `appearance.eink_mode` | E-ink mode | 墨水屏模式 | Theme | bool |  | `false` | Pure black-and-white theme with no animations and line-style highlights, for e-ink displays |
-| `appearance.eink_full_refresh_interval` | E-ink full refresh | 墨水屏全刷 | Theme | choice | `0`, `1`, `2`, `3`, `5`, `10`, `20` | `0` | While reading novels or manga, do a full e-ink refresh every few page turns to clear ghosting |
-| `appearance.eink_full_refresh_method` | Full refresh method | 全刷方式 | Theme | choice | `auto`, `flash` | `auto` | Auto uses the e-reader's own full refresh when supported (Onyx BOOX, Rockchip-based readers, Nook / Tolino) and briefly flashes the screen black otherwise. Choose Black flash if Auto has no effect on your device. |
 | `appearance.glass_material` | Glass quality | 玻璃画质 | Theme | choice | `off`, `minimal`, `standard`, `premium` | `minimal` | Only affects floating controls such as buttons, bars and menus; text and video stay the same. Higher levels look closer to the system effect and use more power. Solid is used automatically in e-ink mode and when the system's Reduce Transparency is on. |
-| `appearance.shell_content_layout` | Library layout | 库页布局 | Theme | text | `collage`, `grid` | `collage` |  |
-| `appearance.shell_block_arrangement` | Block arrangement | 色块摆放 | Theme | text | `aligned`, `staggered`, `scattered` | `aligned` | How color blocks sit on library pages. Does not apply to the cover grid. |
-| `appearance.shell_rail_style` | Sidebar style | 侧栏样式 | Theme | text | `standard`, `notch`, `spine` | `standard` |  |
-| `appearance.shell_smooth_corners` | Smooth corners | 平滑圆角 | Theme | bool |  | `true` | Continuous-curvature corners, like app icons |
-| `appearance.second_screen_mode` | Second screen | 第二块屏幕 | Theme | choice | `auto`, `always`, `off` | `auto` | Show controls and dictionary on a connected second screen, such as the bottom screen of a dual-screen handheld. |
-| `appearance.second_screen_lookup_screen` | Lookups open on | 查词结果显示在 | Theme | choice | `bottom`, `top` | `bottom` | Where words you look up on the main screen show while the second screen is in use |
+| `appearance.reader_paper_light` | Light reading paper | 浅色阅读纸色 | Reading paper | text | `follow`, `ecru-theme`, `water-theme`, `eyecare-theme` | `follow` | follow \| ecru-theme \| water-theme \| eyecare-theme |
+| `appearance.reader_paper_dark` | Dark reading paper | 深色阅读纸色 | Reading paper | text | `follow`, `gray-theme`, `dark-theme`, `black-theme` | `follow` | follow \| gray-theme \| dark-theme \| black-theme |
+| `appearance.shell_content_layout` | Library layout | 库页布局 | Layout | text | `collage`, `grid` | `collage` |  |
+| `appearance.shell_block_arrangement` | Block arrangement | 色块摆放 | Layout | text | `aligned`, `staggered`, `scattered` | `aligned` | How color blocks sit on library pages. Does not apply to the cover grid. |
+| `appearance.shell_rail_style` | Sidebar style | 侧栏样式 | Layout | text | `standard`, `notch`, `spine` | `standard` |  |
+| `appearance.shell_smooth_corners` | Smooth corners | 平滑圆角 | Layout | bool |  | `true` | Continuous-curvature corners, like app icons |
+| `appearance.eink_mode` | E-ink mode | 墨水屏模式 | E-ink | bool |  | `false` | Pure black-and-white theme with no animations and line-style highlights, for e-ink displays |
+| `appearance.eink_full_refresh_interval` | E-ink full refresh | 墨水屏全刷 | E-ink | choice | `0`, `1`, `2`, `3`, `5`, `10`, `20` | `0` | While reading novels or manga, do a full e-ink refresh every few page turns to clear ghosting |
+| `appearance.eink_full_refresh_method` | Full refresh method | 全刷方式 | E-ink | choice | `auto`, `flash` | `auto` | Auto uses the e-reader's own full refresh when supported (Onyx BOOX, Rockchip-based readers, Nook / Tolino) and briefly flashes the screen black otherwise. Choose Black flash if Auto has no effect on your device. |
+| `appearance.second_screen_mode` | Second screen | 第二块屏幕 | Second screen | choice | `auto`, `always`, `off` | `auto` | Show controls and dictionary on a connected second screen, such as the bottom screen of a dual-screen handheld. |
+| `appearance.second_screen_lookup_screen` | Lookups open on | 查词结果显示在 | Second screen | choice | `bottom`, `top` | `bottom` | Where words you look up on the main screen show while the second screen is in use |
 | `appearance.page_backdrop.preset` | Style | 样式 | Background and scaling › Page background › Style | text | `plain`, `confetti`, `mesh`, `arc`, `wave`, `sunny`, `custom` | `mesh` | 背景预设；custom 需先用 config backdrop-image 导入图片 |
 | `appearance.page_backdrop.strength` | Intensity | 强度 | Background and scaling › Page background › Style | choice | `subtle`, `standard`, `strong` | `standard` | How bold the decoration is |
 | `appearance.page_backdrop.blur` | Blur | 模糊 | Background and scaling › Page background › Custom image | choice | `none`, `light`, `heavy` | `none` |  |
@@ -97,7 +97,7 @@ How to read this:
 | `appearance.page_backdrop.module.games.preset` | Style | 样式 | Background and scaling › Page background › Per-module backdrops › Game › Style | text | `follow`, `plain`, `confetti`, `mesh`, `arc`, `wave`, `sunny`, `custom` | `follow` | 背景预设，或 follow = Follow global；custom 需先用 config backdrop-image 导入图片 |
 | `appearance.page_backdrop.module.web.preset` | Style | 样式 | Background and scaling › Page background › Per-module backdrops › Browser › Style | text | `follow`, `plain`, `confetti`, `mesh`, `arc`, `wave`, `sunny`, `custom` | `follow` | 背景预设，或 follow = Follow global；custom 需先用 config backdrop-image 导入图片 |
 | `appearance.page_backdrop.module.settings.preset` | Style | 样式 | Background and scaling › Page background › Per-module backdrops › Settings › Style | text | `follow`, `plain`, `confetti`, `mesh`, `arc`, `wave`, `sunny`, `custom` | `follow` | 背景预设，或 follow = Follow global；custom 需先用 config backdrop-image 导入图片 |
-| `appearance.app_ui_scale` | UI size | 界面大小 | Background and scaling | number | 0.3 – 3.0 | `1.0` | Scales the whole interface (text, icons and controls together). |
+| `appearance.app_ui_scale` | UI size | 界面大小 | Background and scaling | number | 0.3 – 3.0 | `1.0` |  |
 | `appearance.font_catalog.cli.fonts` | Font library | 字体库 | Fonts › Font library | list |  |  |  |
 | `appearance.font_catalog.cli.target.appUi` | Font library · appUi | 字体库 · appUi | Fonts › Font library | text |  |  | 该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空 |
 | `appearance.font_catalog.cli.target.body` | Font library · body | 字体库 · body | Fonts › Font library | text |  |  | 该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空 |
