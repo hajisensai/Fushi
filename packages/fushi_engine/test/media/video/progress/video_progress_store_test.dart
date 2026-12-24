@@ -463,7 +463,8 @@ void main() {
       expect(seen, <Set<String>?>[
         <String>{'from-isolate'},
       ]);
-    });
+      // 磁盘上建整库再起 isolate 写，慢盘的机器上会超过默认 30 秒。
+    }, timeout: const Timeout(Duration(minutes: 2)));
 
     test('changes：日志重装后说不清是哪些，按全部发一次', () async {
       final List<VideoProgressChange> seen = <VideoProgressChange>[];
