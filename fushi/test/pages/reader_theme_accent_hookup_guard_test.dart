@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// 自定义主题「未接入颜色」补齐的源码守卫（2026-09 审计）：
 /// - 词典弹窗配色不再拿阅读器纸色当 seed 重造 ColorScheme（那样弹窗里的按钮 /
 ///   查到词高亮 / 描边全由纸色派生，与用户主题色脱钩），用 app 真实 ColorScheme；
@@ -47,12 +49,7 @@ void main() {
   test('词典弹窗：chrome.part 仍然只是把当前取值喂给那个纯函数', () {
     // 上一条搬去了纯函数，这条守住「决策没有偷偷搬回 chrome.part」——
     // 两条一起才等价于原先那一条的覆盖面。
-    final int start = chrome.indexOf('void _syncDictionaryTheme()');
-    expect(start, greaterThanOrEqualTo(0));
-    final String body = chrome.substring(
-      start,
-      chrome.indexOf('\n  }\n', start),
-    );
+    final String body = methodBody(chrome, 'void _syncDictionaryTheme()');
     expect(
       body.contains('resolveDictionaryPopupTheme('),
       isTrue,
@@ -80,11 +77,7 @@ void main() {
     final String page = File(
       'lib/src/pages/implementations/reader_fushi_page.dart',
     ).readAsStringSync();
-    final int start = chrome.indexOf('void _syncDictionaryTheme()');
-    final String body = chrome.substring(
-      start,
-      chrome.indexOf('\n  }\n', start),
-    );
+    final String body = methodBody(chrome, 'void _syncDictionaryTheme()');
     // 只在歌词模式下喂封面 scheme；普通阅读传 null，弹窗颜色不变。
     expect(
       body.contains(

@@ -1,5 +1,6 @@
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
 import 'reader_fushi_page_source_corpus.dart';
 
 /// 开书/跨章性能守卫（阅读器渐进重建 phase1）：`_prepareSentenceAudioCuesJson` 不得
@@ -32,9 +33,10 @@ void main() {
     expect(injectStart, greaterThan(prepStart));
   });
 
-  final String prepBody = prepStart >= 0 && injectStart > prepStart
-      ? src.substring(prepStart, injectStart)
-      : src;
+  final String prepBody = methodBody(
+    src,
+    'Future<String?> _prepareSentenceAudioCuesJson() async {',
+  );
 
   test('① prepare 复用全书 cue 缓存，不再每章先清缓存', () {
     expect(
@@ -55,17 +57,21 @@ void main() {
   });
 
   test('② 缓存生命周期 = 音频槽绑定：detach 块失效、prime 重灌', () {
-    final int slotStart = src.indexOf(
+    final String slotBody = methodBody(
+      src,
       'Future<void> _resolveAudioSlot({bool forceReload = false})',
     );
-    final int attachStart = src.indexOf(
-      'Future<void> _attachExistingSession(AudiobookSession session)',
-    );
-    expect(slotStart, greaterThanOrEqualTo(0));
-    expect(attachStart, greaterThan(slotStart));
-    final String slotBody = src.substring(slotStart, attachStart);
     expect(
-      slotBody.contains('_audioCues.clear();'),
+      slotBody.contains('_detachAudioSlotFromReader(session);'),
+      isTrue,
+      reason: '换源必须经 _detachAudioSlotFromReader 释放旧音频槽',
+    );
+    final String detachBody = methodBody(
+      src,
+      'void _detachAudioSlotFromReader(',
+    );
+    expect(
+      detachBody.contains('_audioCues.clear();'),
       isTrue,
       reason: 'detach 旧音频槽时必须失效 cue 缓存（换音频源后不得用旧 cue）',
     );

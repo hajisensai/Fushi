@@ -237,7 +237,7 @@ void main() {
       final List<String> infos = launcher
           .split('SessionBookInfo(')
           .skip(1)
-          .map((String s) => s.substring(0, s.indexOf('audioFiles:')))
+          .map((String s) => s.split('audioFiles:').first)
           .toList();
       expect(
         infos,
@@ -622,9 +622,8 @@ void main() {
 /// 从 [start] 标记切到其后的第一个 [end] 标记（与
 /// `reader_stats_pure_duration_guard_static_test.dart` 同范式）。
 String _functionSource(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
+  final int startIndex = anchorIndex(source, start);
+  final String tail = source.substring(startIndex + start.length);
+  expect(tail, contains(end), reason: 'Missing end marker: $end');
+  return start + tail.split(end).first;
 }

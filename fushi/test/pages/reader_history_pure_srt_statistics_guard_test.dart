@@ -53,11 +53,9 @@ void main() {
     });
 
     test('单删字幕书：统计勾选受判据门控', () {
-      final int start = books.indexOf('Future<void> _confirmDeleteSrtBook(');
-      expect(start, isNonNegative);
-      final String body = books.substring(
-        start,
-        books.indexOf('\n  }\n', start),
+      final String body = methodBody(
+        books,
+        'Future<void> _confirmDeleteSrtBook(',
       );
       expect(
         compactCode(body),
@@ -80,13 +78,9 @@ void main() {
           ),
         ),
       );
-      final int start = books.indexOf(
+      final String body = methodBody(
+        books,
         'Future<bool> _selectionHasStatisticsTarget(',
-      );
-      expect(start, isNonNegative);
-      final String body = books.substring(
-        start,
-        books.indexOf('\n  }\n', start),
       );
       expect(body, contains('srtBookOffersStatisticsDeletion('));
     });

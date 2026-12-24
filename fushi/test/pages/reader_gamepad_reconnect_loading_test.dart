@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// BUG-438 / TODO-889：手柄重连后阅读器无限 loading。
 ///
 /// 根因链（investigator 已定位 file:line）：
@@ -35,12 +37,8 @@ void main() {
       'android/app/src/main/java/app/fushi/reader/MainActivity.java',
     ).readAsStringSync();
 
-    String didChangeMetricsBody() {
-      final int start = readerSrc.indexOf('void didChangeMetrics()');
-      expect(start, isNonNegative, reason: '找不到 didChangeMetrics');
-      final int end = readerSrc.indexOf('void didChangeAppLifecycleState');
-      return readerSrc.substring(start, end > start ? end : readerSrc.length);
-    }
+    String didChangeMetricsBody() =>
+        methodBody(readerSrc, 'void didChangeMetrics()');
 
     test(
       'didChangeMetrics no longer calls _syncPageSize via raw postFrame',
@@ -105,16 +103,9 @@ void main() {
           isTrue,
           reason: 'MainActivity 必须 override onConfigurationChanged 重应用焦点框抑制',
         );
-        final int resumeStart = mainActivitySrc.indexOf(
+        final String resumeBody = methodBody(
+          mainActivitySrc,
           'protected void onResume()',
-        );
-        expect(resumeStart, isNonNegative, reason: '找不到 onResume');
-        final int resumeEnd = mainActivitySrc.indexOf(
-          'private void resumePendingInstall',
-        );
-        final String resumeBody = mainActivitySrc.substring(
-          resumeStart,
-          resumeEnd > resumeStart ? resumeEnd : mainActivitySrc.length,
         );
         expect(
           resumeBody.contains('disableSystemFocusHighlight()'),

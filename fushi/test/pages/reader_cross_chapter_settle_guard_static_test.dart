@@ -37,18 +37,19 @@ void main() {
   /// 断言只落在该函数上。
   List<String> settleBodies(String src) {
     final List<String> bodies = <String>[];
+    final String searchable = maskJsComments(src);
     int from = 0;
     while (true) {
-      final int start = src.indexOf('_settleAndNotify: function(', from);
+      final int start = searchable.indexOf('_settleAndNotify: function(', from);
       if (start < 0) break;
-      final int end = src.indexOf('restoreProgress:', start);
-      expect(
-        end,
-        greaterThan(start),
-        reason: '_settleAndNotify 之后应紧跟 restoreProgress（用于界定函数体范围）',
+      final String block = balancedBlockFrom(
+        src,
+        start,
+        lexicon: SourceLexicon.js,
+        what: '_settleAndNotify',
       );
-      bodies.add(src.substring(start, end));
-      from = end;
+      bodies.add(block);
+      from = start + block.length;
     }
     return bodies;
   }
@@ -146,9 +147,11 @@ void main() {
       greaterThan(start),
       reason: '跨章收尾应在 _onRestoreComplete 里延后一帧执行',
     );
-    final int end = src.indexOf('\n    });', postFrame);
-    expect(end, greaterThan(postFrame));
-    final String block = src.substring(postFrame, end);
+    final String block = balancedBlockFrom(
+      src,
+      postFrame,
+      what: 'addPostFrameCallback 收尾块',
+    );
 
     // 收尾内容仍在（挪帧不等于删功能）。
     for (final String call in <String>[
