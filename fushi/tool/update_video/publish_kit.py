@@ -14,6 +14,7 @@
   bilibili     title / intro / notes（素材、BGM 署名）/ links
   xiaohongshu  title / body / topics
   douyin       title / body / topics
+3D 短片的分镜（film3d/）直接能用：每页 / 每个功能一张图文；片子短，简介里不出章节。
 图文每张对应一个 clip 段：stillAt 指定取第几秒（缺省取中点），skipOn 含平台名就跳过。
 
 平台规则写成检查，不靠记性：小红书 2026-12-09 首帖因正文写了别的平台名、配图带网址被判违规。
@@ -47,6 +48,7 @@ RIVALS = {
 # 口径（2026-12-11 所有者定）：iOS 只写「TestFlight 下载」，不提公测；不在应用商店上架。
 WORDING = {"公测": "不提「公测」，写「iPhone / iPad 可以在 TestFlight 下载」",
            "应用商店": "没有上架应用商店", "苹果商店": "没有上架应用商店", "App Store": "没有上架 App Store"}
+FILM3D_FONTS = {"regular": "C:/Windows/Fonts/MiSans-Regular.otf", "bold": "C:/Windows/Fonts/msyhbd.ttc"}
 RULES = {
     "bilibili": {"title": 80, "body": 2000, "own": None, "strict": False},
     "xiaohongshu": {"title": 20, "body": 1000, "own": "小红书", "strict": True},
@@ -215,7 +217,20 @@ def post_md(title: str, body: str, topics: list[str]) -> str:
     return f"# {title}\n\n{body}\n\n话题：{' '.join('#' + t for t in topics)}\n"
 
 
+def from_film3d(spec: dict) -> dict:
+    """3D 短片的分镜（film3d/）→ 这里要的样子：每页 / 每个功能一张图文，画面取原始录屏。"""
+    beat = float(spec["bgm"]["beat"])
+    segments = [
+        {"type": "clip", "file": s["src"], "from": s["from"], "to": s["from"] + float(s.get("beats", 9.6)) * beat,
+         "tag": s["tag"], "caption": s["caption"], **{k: s[k] for k in ("stillAt", "on") if k in s}}
+        for s in [*spec["pages"], spec["lookup"], *spec["features"]]
+    ]
+    return {"fonts": FILM3D_FONTS, "accent": "#7C4DFF", **spec, "segments": segments}
+
+
 def build(spec: dict, clips: Path, video: Path, vertical: Path | None, out: Path) -> list[str]:
+    if "features" in spec:
+        spec = from_film3d(spec)
     pub = spec.get("publish")
     if not pub:
         raise SpecError("分镜没有 publish 段，照 template.json 补上")
@@ -227,7 +242,7 @@ def build(spec: dict, clips: Path, video: Path, vertical: Path | None, out: Path
     tmp = out / "_frame.png"
 
     cov = pub["cover"]
-    frame = grab(clips / cov["clip"], float(cov["at"]), tmp)
+    frame = grab(clips / cov["clip"] if "clip" in cov else video, float(cov["at"]), tmp)  # 不写 clip 就从成片里取
     for path, w, h in (("bilibili/cover-16x9.jpg", 1920, 1080), ("bilibili/cover-4x3.jpg", 1440, 1080),
                        ("xiaohongshu/01.jpg", 1080, 1440), ("douyin/cover.jpg", 1080, 1920)):
         make_cover(p, frame, cov["headline"], cov["accent"], float(cov.get("focus", 0.5)), w, h).save(

@@ -1,0 +1,37 @@
+{
+  "bgm": {"file": "bgm.m4a", "first": 0.116, "beat": 0.48},
+  "posters": "posters",
+  "icon": "icon.png",
+  "titles": ["番剧", "漫画", "小说", "音乐"],
+  "wall": {"word": "都在这儿", "line": "追番看漫听歌，顺手学日语"},
+  "pages": [
+    {"src": "clips/uv-library.mp4", "from": 0.1, "beats": 7, "scroll": {"area": [330, 90, 1897, 1080], "fixed": [[1818, 977, 1896, 1056]]}, "tag": "番剧", "caption": "追到哪集都记得，点开接着看"},
+    {"src": "clips/uv-library.mp4", "from": 4.45, "beats": 6.5, "scroll": {"area": [330, 90, 1897, 1080], "fixed": [[1818, 977, 1896, 1056]]}, "tag": "漫画", "caption": "收进书架，随手就能翻"},
+    {"src": "clips/uv-library.mp4", "from": 8.65, "beats": 6.5, "scroll": {"area": [330, 90, 1897, 1080], "fixed": [[1818, 977, 1896, 1056]]}, "tag": "小说", "caption": "原版轻小说，点开直接读"}
+  ],
+  "lookup": {"src": "clips/uv-video.mp4", "from": 4.4, "tag": "视频", "caption": "点一下字幕，就查到了", "word": "薬屋", "reading": "くすりや", "meaning": "药店，药铺", "click": [328, 925], "clickBeat": 2.95},
+  "features": [
+    {"src": "clips/uv-lyrics.mp4", "from": 9.2, "beats": 6.2, "audio": {"gain": 0, "duck": 60}, "stillAt": 12.4, "tag": "歌词", "caption": "唱到哪句，歌词跟到哪句"},
+    {"src": "clips/uv-srs.mp4", "from": 4.4, "beats": 5.8, "scroll": {"area": [0, 215, 1890, 1080]}, "tag": "复习", "caption": "记得牢不牢，一看就知道"},
+    {"src": "clips/uv-voiced.mp4", "from": 18.06, "beats": 7.8, "audio": {"gain": 3, "duck": 13}, "tag": "有声漫画", "caption": "漫画自己念给你听"}
+  ],
+  "outro": {"word": "Fushi", "line": "看什么，就学什么"},
+  "sfx": [
+    {"at": "titles.0", "sound": "pop", "gain": -9},
+    {"at": "titles.1", "sound": "pop", "gain": -9, "pitch": 2},
+    {"at": "titles.2", "sound": "pop", "gain": -9, "pitch": 4},
+    {"at": "titles.3", "sound": "pop", "gain": -9, "pitch": 7},
+    {"at": "wall+0.3", "sound": "flutter", "gain": -11, "len": 2.0},
+    {"at": "wall+0.8", "sound": "settle", "gain": -9},
+    {"at": "drop", "sound": "riser", "gain": -8, "len": 1.2},
+    {"at": "drop", "sound": "impact", "gain": -6, "duck": 2},
+    {"at": "pages.1-0.2", "sound": "slide", "gain": -12, "pan": -0.7},
+    {"at": "pages.2-0.2", "sound": "slide", "gain": -12, "pan": -0.7},
+    {"at": "lookup-0.2", "sound": "slide", "gain": -12, "pan": -0.7},
+    {"at": "lookup+2.95", "sound": "click", "gain": -8},
+    {"at": "lookup+5.4", "sound": "chime", "gain": -11, "duck": 1.5},
+    {"at": "outro+2.7", "sound": "flutter", "gain": -9, "len": 1.8},
+    {"at": "outro+5.0", "sound": "reveal", "gain": -8, "len": 1.2},
+    {"at": "outro+7.2", "sound": "chime", "gain": -9}
+  ]
+}
