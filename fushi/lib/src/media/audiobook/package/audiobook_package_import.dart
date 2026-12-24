@@ -815,13 +815,25 @@ Future<void> _writeJournal(Directory undo, Map<String, Object?> journal) async {
   await part.rename(p.join(undo.path, 'journal.json'));
 }
 
+/// 撤销日志；没有这份文件为 null，内容坏了抛 [FormatException]。
 Future<Map<String, Object?>?> _readJournal(Directory undo) async {
   final File file = File(p.join(undo.path, 'journal.json'));
   if (!await file.exists()) return null;
-  return Map<String, Object?>.from(
-    jsonDecode(await file.readAsString()) as Map<Object?, Object?>,
+  final Object? raw = jsonDecode(await file.readAsString());
+  return parseUntrusted(
+    'audiobook package undo journal',
+    raw,
+    (Object? json) => Map<String, Object?>.from(json as Map<Object?, Object?>),
   );
 }
+
+/// 日志里的一个数组（没有这一项为空）；不是数组抛 [FormatException]。
+List<Object?> _journalList(Map<String, Object?> journal, String key) =>
+    parseUntrusted(
+      'audiobook package undo journal $key',
+      journal[key],
+      (Object? json) => (json as List<Object?>?) ?? const <Object?>[],
+    );
 
 /// 按 [journal] 放回。[force] = 没做完的导入 / 撤销（失败回滚、启动时恢复）：做到哪步放到哪步，
 /// 可以重来；false = 用户撤销一次做完的导入，这本书之后又被改过就一点都不动。
@@ -860,7 +872,13 @@ Future<MediaPackageUndoResult> _revert(
         (!await db.canUndoBookInsert(
               bookKey,
               uid: '${journal['uid']}',
-              importedAt: (journal['importedAt'] as num?)?.toInt() ?? -1,
+              importedAt:
+                  parseUntrusted(
+                    'audiobook package undo journal importedAt',
+                    journal['importedAt'],
+                    (Object? json) => (json as num?)?.toInt(),
+                  ) ??
+                  -1,
               withAudiobook: true,
             ) ||
             await AudiobookRepository(db).readPositionMs(bookKey) > 0);
@@ -880,8 +898,7 @@ Future<MediaPackageUndoResult> _revert(
       await _writeJournal(undo, journal);
     }
     await stopMangaVolumePlayback(host, bookKey);
-    for (final Object? entry
-        in (journal['series'] as List<Object?>?) ?? const <Object?>[]) {
+    for (final Object? entry in _journalList(journal, 'series')) {
       if (entry is! Map) continue;
       kept.addAll(
         await revertPackageSeries(
@@ -934,8 +951,7 @@ Future<MediaPackageUndoResult> _revert(
     }
     await deleteUnusedCastAvatars(
       host,
-      ((journal['avatarFiles'] as List<Object?>?) ?? const <Object?>[])
-          .whereType<String>(),
+      _journalList(journal, 'avatarFiles').whereType<String>(),
       await _avatarLayers(host, bookKey),
     );
   }
