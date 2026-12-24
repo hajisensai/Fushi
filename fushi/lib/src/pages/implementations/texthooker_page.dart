@@ -141,6 +141,7 @@ import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:fushi_engine/srs/srs_lookup_events.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart'
     show SettingsFieldGroup;
+import 'package:fushi/src/utils/components/fushi_latest_list.dart';
 
 // Cupertino（iOS 27 / macOS 27）捕获工作台：外观独立成 part，业务状态与动作
 // 仍只在 [_TexthookerPageState] 一处（两套外观摆放同一份数据与回调）。
@@ -246,7 +247,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
   SharedLookupPopupHost? _ownedPopupHost;
 
   DictionaryPopupController get _popup => _popupHost.controller;
-  final ScrollController _scroll = ScrollController();
+  final FushiLatestListController _scroll = FushiLatestListController();
 
   /// 本平台能不能跑 hook 注入 / 捕获 / 窗口绑定（只有 Windows）。非 Windows 桌面
   /// 只用本页看外部 WebSocket texthooker 推来的台词，所有 hook 控件隐藏。判据只在
@@ -712,11 +713,6 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     // 消除本页此前「每次点词 replaceStack 冷建 WebView」的高延迟（对齐 home_dictionary_page）。
     schedulePostFrame((_) {
       if (mounted) _seedWarmPopup();
-      // 跟随实时开着且进页前已有台词时，首帧后定位到最新一行——列表视口高度
-      // 有限（筛选 chips/线程下拉占位后更矮），不定位则最新台词可能在视口外。
-      if (mounted && _followLive && _scroll.hasClients) {
-        _scroll.jumpTo(_scroll.position.maxScrollExtent);
-      }
       _maybeScheduleCaptureSetupDialog();
       // BUG-1799：进页也复核一次——卡可能是在别的页面制的、随后在 Anki 里被删掉，
       // 那种路径不经过本页的前台切换事件。
@@ -1751,15 +1747,6 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     );
   }
 
-  /// 列表当前是否停在（接近）底部。检查发生在新行触发 rebuild 之前，故 maxScrollExtent
-  /// 反映的是加入新行前的内容——用户真在底部时 pixels≈maxScrollExtent 返回 true，手动
-  /// 滚离底部时返回 false。无 clients（首帧）视作在底部（允许首次跟随）。
-  bool _isNearBottom() {
-    if (!_scroll.hasClients) return true;
-    final ScrollPosition position = _scroll.position;
-    return position.maxScrollExtent - position.pixels <= 80;
-  }
-
   void _onLines() {
     if (!mounted) return;
     final List<TexthookerLineEntry> lines = TexthookerService.instance.entries;
@@ -1769,7 +1756,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     _lastObservedLineId = latestId;
     // 跟随开着但用户手动滚离底部时不硬拽回底部（否则打断上翻回看）；此时累积未读，
     // 露出「未读 N」胶囊供一键回到最新。
-    final bool follow = _followLive && _isNearBottom();
+    final bool follow = _followLive && _scroll.atLatest;
     final ({String lineId, int charIndex})? autoLookup =
         receivedNewLine && follow ? _autoLookupTargetFor(lines.last) : null;
     setState(() {
@@ -1779,18 +1766,11 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
       if (receivedNewLine) _autoLookupTarget = autoLookup;
     });
     _maybeScheduleCaptureSetupDialog();
-    if (!receivedNewLine || !follow) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scroll.hasClients) {
-        _scroll.jumpTo(_scroll.position.maxScrollExtent);
-      }
-      if (autoLookup == null) return;
-      // 跳底改了视口偏移，新句的屏幕位置要到下一帧布局后才成立：在那一帧之后取矩形。
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _runAutoLookup(autoLookup),
-      );
-      WidgetsBinding.instance.ensureVisualUpdate();
-    });
+    if (autoLookup == null) return;
+    // 列表停在最新时新句当帧就排在底部（[FushiLatestList]）：布局之后取它的矩形。
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _runAutoLookup(autoLookup),
+    );
   }
 
   /// 新句到达时是否自动查词、从哪个字起查（反馈 q9Jcu_Zr2_）。
@@ -2007,11 +1987,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
   /// 未读胶囊点击：滚到最新一行并清零未读计数。
   void _jumpToLatestAndClearUnread() {
     setState(() => _unreadLines = 0);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scroll.hasClients) {
-        _scroll.jumpTo(_scroll.position.maxScrollExtent);
-      }
-    });
+    _scroll.showLatest(context);
   }
 
   @override
@@ -2940,14 +2916,14 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
                     // 换线程 / 换筛选时重开进场窗口；实时追加的新行在窗口外，
                     // 瞬间出现（不拖影）。
                     replayKey: (selectedTextThreadKey, _lineFilter),
-                    child: ListView.builder(
+                    child: FushiLatestList(
                       controller: _scroll,
+                      follow: _followLive,
+                      staggered: true,
                       padding: const EdgeInsets.all(8),
                       itemCount: visibleLines.length,
-                      itemBuilder: fushiStaggeredItemBuilder((
-                        BuildContext context,
-                        int i,
-                      ) {
+                      idAt: (int i) => visibleLines[i].id,
+                      itemBuilder: (BuildContext context, int i) {
                         final _LineRowModel row = _lineRowModel(
                           visibleLines[i],
                         );
@@ -2979,7 +2955,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
                           onCopy: (TexthookerLineEntry _) =>
                               _appModel.copyToClipboard(row.displayText),
                         );
-                      }),
+                      },
                     ),
                   ),
           ),
@@ -3278,13 +3254,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
       _followLive = value;
       if (value) _unreadLines = 0;
     });
-    if (value) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_scroll.hasClients) {
-          _scroll.jumpTo(_scroll.position.maxScrollExtent);
-        }
-      });
-    }
+    if (value) _scroll.showLatest(context);
   }
 
   void _setLineFilter(TexthookerLineFilter filter) {
