@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 void main() {
   test('HomePage injects the real discovery service and action ports', () {
     final String source = File(
@@ -58,13 +60,13 @@ void main() {
     expect(subscriptionStart, greaterThan(resourceSearchStart));
     expect(subtitleSearchStart, greaterThan(subscriptionStart));
 
-    final String resourceSearch = source.substring(
-      resourceSearchStart,
-      subscriptionStart,
+    final String resourceSearch = methodBody(
+      source,
+      'Future<void> _openVideoDiscoveryResourceSearch(',
     );
-    final String subscription = source.substring(
-      subscriptionStart,
-      subtitleSearchStart,
+    final String subscription = methodBody(
+      source,
+      'Future<void> _openVideoDiscoverySubscription(',
     );
     for (final String entryPoint in <String>[resourceSearch, subscription]) {
       final int pageConstruction = entryPoint.indexOf('Page(');

@@ -5,17 +5,15 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 void main() {
   final String source = File(
     'lib/src/pages/implementations/video_fushi/controls_theme.part.dart',
   ).readAsStringSync();
 
-  String centerBarBody() {
-    final int start = source.indexOf('List<Widget> _m3eCenterControlsBar(');
-    expect(start, isNonNegative);
-    final int end = source.indexOf('\n  }\n', start);
-    return source.substring(start, end);
-  }
+  String centerBarBody() =>
+      methodBody(source, 'List<Widget> _m3eCenterControlsBar(');
 
   test('desktop theme passes desktop: true, mobile theme desktop: false', () {
     expect(
@@ -34,9 +32,8 @@ void main() {
 
   test('desktop / mini density return an empty center row', () {
     final String body = centerBarBody();
-    final int guard = body.indexOf('return const <Widget>[];');
-    expect(guard, isNonNegative);
-    final String condition = body.substring(0, guard);
+    expect(body, contains('return const <Widget>[];'));
+    final String condition = body.split('return const <Widget>[];').first;
     expect(condition, contains('desktop'));
     expect(condition, contains('!_controlsDensity.showBottomButtonBar'));
   });

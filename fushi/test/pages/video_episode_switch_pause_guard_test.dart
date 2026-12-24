@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// BUG-823 守卫：本地换集前必须先 pause 旧 controller，杜绝过渡期双音轨。
 ///
 /// 本地播放列表换集走 `pushReplacement` 到兄弟集单视频页。Flutter 语义下旧路由要等
@@ -23,24 +25,11 @@ void main() {
   setUpAll(() {
     expect(episodePart.existsSync(), isTrue);
     final String src = episodePart.readAsStringSync().replaceAll('\r\n', '\n');
-    final int start = src.indexOf('Future<void> _switchEpisode(');
-    expect(start, isNonNegative, reason: '找不到 _switchEpisode 方法');
-    // 方法体终点锚：下一个 `\n  /// ` 文档注释（_showEpisodeList 前）。
-    final int end = src.indexOf('\n  /// ', start);
-    expect(end, greaterThan(start), reason: '找不到 _switchEpisode 方法体终点');
-    switchBody = src.substring(start, end);
+    switchBody = methodBody(src, 'Future<void> _switchEpisode(');
     // 远端单条目多集的原地换流（[_RemoteStreamPlayerDriver.switchEpisodeInPage] 调它）。
-    final int remoteStart = src.indexOf(
+    remoteSwitchBody = methodBody(
+      src,
       'Future<void> _switchRemoteEpisodeInPage(',
-    );
-    expect(
-      remoteStart,
-      isNonNegative,
-      reason: '找不到 _switchRemoteEpisodeInPage',
-    );
-    remoteSwitchBody = src.substring(
-      remoteStart,
-      src.indexOf('\n  }\n', remoteStart),
     );
   });
 

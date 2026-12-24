@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 import '../../tool/i18n_source.dart';
 
@@ -29,37 +30,11 @@ void main() {
     genSrc = generated.readAsStringSync();
   });
 
-  String bottomBarHelper() {
-    final int start = src.indexOf('Widget _centeredBottomControlBar(');
-    expect(
-      start,
-      greaterThanOrEqualTo(0),
-      reason: 'shared bottom bar helper must exist',
-    );
-    final int end = src.indexOf('Widget _seekLabelButton(', start);
-    expect(
-      end,
-      greaterThan(start),
-      reason: '_centeredBottomControlBar should close normally',
-    );
-    return src.substring(start, end);
-  }
+  String bottomBarHelper() =>
+      methodBody(src, 'Widget _centeredBottomControlBar(');
 
-  String bottomSlotButtonBuilder() {
-    final int start = src.indexOf('Widget _buildBottomSlotButton(');
-    expect(
-      start,
-      greaterThanOrEqualTo(0),
-      reason: 'bottom slot button builder must exist',
-    );
-    final int end = src.indexOf('Widget _plainSlotButton(', start);
-    expect(
-      end,
-      greaterThan(start),
-      reason: '_buildBottomSlotButton should close normally',
-    );
-    return src.substring(start, end);
-  }
+  String bottomSlotButtonBuilder() =>
+      methodBody(src, 'Widget _buildBottomSlotButton(');
 
   const List<String> tooltipKeys = <String>[
     'video_bottom_seek_back',

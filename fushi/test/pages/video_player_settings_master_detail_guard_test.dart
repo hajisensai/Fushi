@@ -9,29 +9,13 @@ import 'video_fushi_page_source_corpus.dart';
 /// 同款 master-detail（`VideoQuickSettingsSheet` + 桌面 `FushiDialogFrame(900)` /
 /// 移动 `adaptiveModalSheet`）。防回归退回旧的黑底单列 StatefulBuilder/ChoiceChip。
 String _between(String source, String start, String end) {
-  final int s = source.indexOf(start);
-  expect(s, isNonNegative, reason: 'missing marker: $start');
-  final int e = source.indexOf(end, s);
-  expect(e, isNonNegative, reason: 'missing marker: $end');
-  return source.substring(s, e);
+  final int s = anchorIndex(source, start);
+  final String tail = source.substring(s + start.length);
+  expect(tail, contains(end), reason: 'missing marker: $end');
+  return start + tail.split(end).first;
 }
 
-String _member(String source, String start) {
-  final int s = source.indexOf(start);
-  expect(s, isNonNegative, reason: 'missing marker: $start');
-  final List<int> ends = <int>[
-    source.indexOf('\n  Widget ', s + start.length),
-    source.indexOf('\n  Future', s + start.length),
-    source.indexOf('\n  void ', s + start.length),
-    source.indexOf('\n  Alignment ', s + start.length),
-    source.indexOf('\n  String ', s + start.length),
-    source.indexOf('\n  bool ', s + start.length),
-  ].where((int i) => i > s).toList();
-  final int e = ends.isEmpty
-      ? source.length
-      : ends.reduce((int a, int b) => a < b ? a : b);
-  return source.substring(s, e);
-}
+String _member(String source, String start) => methodBody(source, start);
 
 void main() {
   test('video player settings uses the shared master-detail sheet', () {
