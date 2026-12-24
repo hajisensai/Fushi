@@ -24,6 +24,10 @@ import 'package:fushi/src/focus/webview_key_bridge.dart'
 import 'package:fushi/src/media/manga/cookie/manga_web_view_environment.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart';
+import 'package:fushi/src/ocr/system_ocr_error_text.dart'
+    show systemOcrLanguageUnavailableMessage;
+import 'package:fushi/src/ocr/system_ocr_setup_dialog.dart'
+    show showSystemOcrSetupDialog;
 import 'package:fushi/src/pages/implementations/popup_body_static_layer.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_lookup.dart';
 import 'package:fushi/src/reader/reader_host_hover_lookup.dart';
@@ -1127,11 +1131,26 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
       return;
     }
     final SystemOcrPageResult result;
+    final String language = _prefs.screenOcrLanguage;
     try {
       result = await const MethodChannelSystemOcr().recognize(
         bytes,
-        language: _prefs.screenOcrLanguage,
+        language: language,
       );
+    } on SystemOcrUnavailableException catch (error) {
+      if (error.reason == kSystemOcrModelUnavailableReason) {
+        if (mounted) {
+          unawaited(showSystemOcrSetupDialog(context, language: language));
+        }
+      } else {
+        FushiToast.show(
+          msg: error.reason == kSystemOcrLanguageUnavailableReason
+              ? systemOcrLanguageUnavailableMessage(language)
+              : t.floating_ball_ocr_failed,
+          severity: ToastSeverity.error,
+        );
+      }
+      return;
     } on Exception catch (error, stack) {
       ErrorLogService.instance.log('WebBrowserTabView.ocr', error, stack);
       if (!mounted) return;

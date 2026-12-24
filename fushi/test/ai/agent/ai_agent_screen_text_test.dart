@@ -3,8 +3,13 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/floating_ball/app_floating_ball_host.dart'
+    show pendingSystemOcrSetup;
 import 'package:fushi/src/ocr/screen_text_capture.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart';
+import 'package:fushi/src/ocr/system_ocr_error_text.dart'
+    show systemOcrLanguageUnavailableMessage;
+import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/ai/agent/ai_agent_conversation_controller.dart';
 import 'package:fushi/src/pages/implementations/ai_agent_screen_text.dart';
 import 'package:fushi_engine/ai/agent/agent_session.dart';
@@ -432,6 +437,43 @@ void main() {
       await tester.pumpAndSettle();
       expect(attachment.text, isNull);
       expect(find.byKey(kAiAgentScreenTextChipKey), findsNothing);
+    });
+
+    testWidgets('缺语言包（LANGUAGE_UNAVAILABLE）弹带语言名的安装引导，不触发 Android 模型配置', (
+      WidgetTester tester,
+    ) async {
+      final GlobalKey<NavigatorState> navKey = GlobalKey<NavigatorState>();
+      FushiToast.navigatorKey = navKey;
+      pendingSystemOcrSetup.value = false;
+      addTearDown(() {
+        FushiToast.navigatorKey = GlobalKey<NavigatorState>();
+        pendingSystemOcrSetup.value = false;
+      });
+      final AiAgentScreenTextAttachment attachment =
+          AiAgentScreenTextAttachment(
+            language: () => 'hi',
+            capture: ({bool keepImage = false, bool recognize = true}) async =>
+                const ScreenTextCaptureResult(
+                  ScreenTextCaptureStatus.unavailable,
+                  reason: kSystemOcrLanguageUnavailableReason,
+                ),
+          );
+      addTearDown(attachment.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navKey,
+          home: Scaffold(body: controls(attachment)),
+        ),
+      );
+      await tester.tap(find.byKey(kAiAgentAttachScreenTextKey));
+      await tester.pump();
+
+      expect(pendingSystemOcrSetup.value, isFalse);
+      expect(
+        find.text(systemOcrLanguageUnavailableMessage('hi')),
+        findsOneWidget,
+      );
+      await tester.pump(const Duration(seconds: 5));
     });
   });
 }

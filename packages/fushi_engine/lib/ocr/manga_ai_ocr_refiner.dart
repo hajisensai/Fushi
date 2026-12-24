@@ -806,6 +806,7 @@ bool isSuspectMangaOcrText(String text, {String? language}) {
   final bool hasLatin = runes.any(_isLatinLetter);
   final bool hasCjk = runes.any(_isCjkOrKana);
   final bool hasHangul = runes.any(_isHangul);
+  final bool hasDevanagari = runes.any(_isDevanagari);
   switch (lang) {
     case 'ja' || 'zh':
       // 「OK」「TV」「NG」「Ｈ」这类 ≤3 字母的大写 / 全角缩写在中日文里本来就常见。
@@ -820,6 +821,9 @@ bool isSuspectMangaOcrText(String text, {String? language}) {
       return false;
     case 'ko':
       return hasLatin && !hasHangul;
+    case 'hi' || 'mr' || 'ne' || 'sa':
+      if (hasCjk || hasHangul) return true;
+      return hasLatin && !hasDevanagari && !_isShortCapsAbbreviation(runes);
     default:
       return _latinScriptLanguages.contains(lang) && (hasCjk || hasHangul);
   }
@@ -869,6 +873,9 @@ bool _isHangul(int rune) =>
     (rune >= 0xAC00 && rune <= 0xD7AF) ||
     (rune >= 0x1100 && rune <= 0x11FF) ||
     (rune >= 0x3130 && rune <= 0x318F);
+
+bool _isDevanagari(int rune) =>
+    (rune >= 0x0900 && rune <= 0x097F) || (rune >= 0xA8E0 && rune <= 0xA8FF);
 
 /// 解析模型回复：`{"blocks":[{"id":n,"text":"..."}]}`，只收 1..[count] 的编号。
 /// 整体形状不对返回 null；单条坏的跳过。

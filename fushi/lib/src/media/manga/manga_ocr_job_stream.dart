@@ -148,6 +148,13 @@ Stream<MangaOcrBackgroundEvent> mangaOcrBackgroundEvents(MangaOcrJobSpec spec) {
 MangaOcrJobFollower? mangaOcrJobFollower(MangaOcrJobSpec spec) {
   final MangaAiOcrRefiner? refiner = spec.engines.aiRefinerFactory?.call();
   if (refiner == null) return null;
+  if (spec.engine == MangaOcrEngineId.googleLens ||
+      spec.engine == MangaOcrEngineId.systemOcr) {
+    refiner.context = MangaAiOcrContext(
+      language: spec.lensLanguage,
+      title: spec.volumeTitle,
+    );
+  }
   return MangaAiOcrJobFollower(
     imageDirPath: spec.imageDirPath,
     refiner: refiner,

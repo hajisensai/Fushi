@@ -5,18 +5,25 @@ library;
 
 import 'package:characters/characters.dart';
 
-/// 空格分词脚本（拉丁 / 希腊 / 西里尔 / 亚美尼亚 / 希伯来 / 阿拉伯 / 格鲁吉亚）的字母或
-/// ASCII 数字。与 `native/fushidicts/fushidicts_src/scan/word_scan.cpp` 的
-/// `is_space_delimited_letter` 同一组脚本：引擎不在两个这类字母之间切词。
+/// 空格分词脚本（拉丁 / 希腊 / 西里尔 / 亚美尼亚 / 希伯来 / 阿拉伯 / 格鲁吉亚 /
+/// 天城文）的 Unicode Script 类。这些文字以空格切词，OCR 行尾不带空格时必须在行界补空格。
+const String _spaceDelimitedScripts =
+    r'\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}'
+    r'\p{Script=Armenian}\p{Script=Hebrew}\p{Script=Arabic}'
+    r'\p{Script=Georgian}\p{Script=Devanagari}';
+
+/// 空格分词脚本的字母或 ASCII 数字。
 final RegExp _spaceDelimitedWordChar = RegExp(
-  r'^[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}'
-  r'\p{Script=Armenian}\p{Script=Hebrew}\p{Script=Arabic}'
-  r'\p{Script=Georgian}0-9]',
+  '^[$_spaceDelimitedScripts'
+  '0-9]',
   unicode: true,
 );
 
-/// 拉丁文句内标点（逗号、句号、右引号 / 右括号……）后面紧接下一行的词时同样隔一个空格。
-final RegExp _wordGapPunctuation = RegExp(r"""^[.,!?;:…'"’”)\]]$""");
+/// 空格分词脚本的句内标点（逗号、句号、天城文句号 `।` / `॥`、右引号 / 右括号……）
+/// 后面紧接下一行的词时同样隔一个空格。
+final RegExp _wordGapPunctuation = RegExp(
+  r"""^[.,!?;:…'"’”)\]\u0964\u0965]$""",
+);
 
 /// 反馈 vXYKPudf7U：OCR 文本 [before] 与 [after] 相接处（换行 / 相邻文本块）是否是一个
 /// 词间空格。OCR 的 `lines` 按行给、行尾不带空格；日文直接拼接无缝，拉丁文却是「行尾词 +
@@ -38,9 +45,8 @@ bool mangaOcrNeedsWordGap(String before, String after) {
 /// 空格分词脚本的**字母**（不含数字）：断字判定专用。数字区间 `1990-1995` 不是断词，
 /// 用 [mangaOcrNeedsWordGap] 那套含数字的字符集会把连字符误删。
 final RegExp _spaceDelimitedLetterOnly = RegExp(
-  r'^(?=\p{Letter})[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}'
-  r'\p{Script=Armenian}\p{Script=Hebrew}\p{Script=Arabic}'
-  r'\p{Script=Georgian}]',
+  r'^(?=\p{Letter})['
+  '$_spaceDelimitedScripts]',
   unicode: true,
 );
 

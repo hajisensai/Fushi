@@ -814,7 +814,7 @@ final class MangaReaderOcrController {
             FushiToast.show(
               msg:
                   '${t.manga_ocr_wizard_failed}: '
-                  '${mangaOcrRunErrorMessage(error)}',
+                  '${mangaOcrRunErrorMessage(error, language: _prefs.mangaOcrLensLanguage)}',
               severity: ToastSeverity.error,
             );
           },
@@ -1101,7 +1101,9 @@ final class MangaReaderOcrController {
     _streamFailureNotified = true;
     if (_showSystemOcrSetupFor(engine, error)) return;
     FushiToast.show(
-      msg: '${t.manga_ocr_wizard_failed}: ${mangaOcrRunErrorMessage(error)}',
+      msg:
+          '${t.manga_ocr_wizard_failed}: '
+          '${mangaOcrRunErrorMessage(error, language: _prefs.mangaOcrLensLanguage)}',
       severity: ToastSeverity.error,
     );
   }

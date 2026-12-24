@@ -85,6 +85,26 @@ void main() {
     expect(ocrBlockSentenceAt(block, indexOf(block, '公')), '我们去公园散步吧！');
   });
 
+  test(
+    'Hindi (Devanagari): wrapped lines get a space, danda splits sentences',
+    () {
+      const String block =
+          'मैं कल\nबाज़ार गया। तुम कहाँ\nजा रहे हो॥ आज अच्छा दिन है।';
+      expect(
+        ocrBlockSentenceAt(block, indexOf(block, 'बाज़ार')),
+        'मैं कल बाज़ार गया।',
+      );
+      expect(
+        ocrBlockSentenceAt(block, indexOf(block, 'जा')),
+        'तुम कहाँ जा रहे हो॥',
+      );
+      expect(
+        ocrBlockSentenceAt(block, indexOf(block, 'दिन')),
+        'आज अच्छा दिन है।',
+      );
+    },
+  );
+
   test('out-of-range index and empty block return null', () {
     expect(ocrBlockSentenceAt('', 0), isNull);
     expect(ocrBlockSentenceAt('あいう', -1), isNull);
@@ -159,6 +179,14 @@ void main() {
       expect(
         ocrBlockContinuationAfterLine(block, lineEnd: block.indexOf('\n')),
         ' weather today',
+      );
+    });
+
+    test('Devanagari: a wrapped line resumes with one space', () {
+      const String block = 'मैं कल\nबाज़ार गया।';
+      expect(
+        ocrBlockContinuationAfterLine(block, lineEnd: block.indexOf('\n')),
+        ' बाज़ार गया।',
       );
     });
 

@@ -574,6 +574,13 @@ void main() {
       );
     });
 
+    test('天城文（印地语）：按词分写，空格保留且行间接缝补空格', () {
+      expect(
+        applyMangaAiOcrText(horizontal('नमस्ते'), 'मैं कल\nबाज़ार  गया।').lines,
+        <String>['मैं कल बाज़ार गया।'],
+      );
+    });
+
     test('日文：假名 / 汉字之间的空白去掉，拉丁词贴着日文也去掉', () {
       expect(applyMangaAiOcrText(block('x'), 'ありがとう ございます').lines, <String>[
         'ありがとうございます',

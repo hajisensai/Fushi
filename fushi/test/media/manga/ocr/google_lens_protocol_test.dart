@@ -380,6 +380,9 @@ void main() {
     'normalizeLensLanguage keeps primary subtags and falls back otherwise',
     () {
       expect(normalizeLensLanguage('en'), 'en');
+      expect(normalizeLensLanguage('hi'), 'hi');
+      expect(normalizeLensLanguage('hi-IN'), 'hi');
+      expect(normalizeLensLanguage('HI_Deva'), 'hi');
       expect(normalizeLensLanguage('pt-BR'), 'pt');
       expect(normalizeLensLanguage('zh_Hans'), 'zh');
       expect(normalizeLensLanguage('EN'), 'en');
@@ -391,6 +394,26 @@ void main() {
       expect(normalizeLensLanguage(null, fallback: 'en'), 'en');
     },
   );
+
+  test('Hindi is selectable in OCR recognition language options', () {
+    expect(kGoogleLensLanguageOptions, contains(('hi', 'हिन्दी')));
+  });
+
+  test('Hindi multi-line paragraph joins lines with a word space', () {
+    final List<GoogleLensParagraph> result = GoogleLensProtocol.decodeResponse(
+      makeGoogleLensFixture(
+        firstWord: 'मैं ',
+        secondWord: 'कल',
+        centerY: 0.3,
+        secondLineText: 'बाज़ार गया।',
+        secondLineCenterY: 0.7,
+      ),
+      language: 'hi',
+      imageWidth: 1000,
+      imageHeight: 1000,
+    );
+    expect(result.single.sentence, 'मैं कल बाज़ार गया।');
+  });
 }
 
 bool _containsBytes(Uint8List source, List<int> needle) {

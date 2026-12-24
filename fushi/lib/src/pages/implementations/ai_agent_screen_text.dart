@@ -23,7 +23,9 @@ import 'package:fushi/src/floating_ball/app_floating_ball_host.dart'
     show pendingSystemOcrSetup;
 import 'package:fushi/src/ocr/screen_text_capture.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart'
-    show kSystemOcrModelUnavailableReason;
+    show kSystemOcrLanguageUnavailableReason, kSystemOcrModelUnavailableReason;
+import 'package:fushi/src/ocr/system_ocr_error_text.dart'
+    show systemOcrLanguageUnavailableMessage;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -57,7 +59,8 @@ class AiAgentScreenTextAttachment extends ChangeNotifier {
   AiAgentScreenTextAttachment({
     AiAgentScreenCapture? capture,
     required String Function() language,
-  }) : _capture =
+  }) : _language = language,
+       _capture =
            capture ??
            (({bool keepImage = false, bool recognize = true}) =>
                captureScreenText(
@@ -66,6 +69,7 @@ class AiAgentScreenTextAttachment extends ChangeNotifier {
                  language: language(),
                ));
 
+  final String Function() _language;
   final AiAgentScreenCapture _capture;
 
   String? _text;
@@ -177,6 +181,11 @@ class AiAgentScreenTextAttachment extends ChangeNotifier {
           // Android ML Kit 模型没就绪：与悬浮球截屏识字同一出口，直接带用户去
           // 配模型（BUG-2906），不只丢一句「不可用」。
           pendingSystemOcrSetup.value = true;
+        } else if (result.reason == kSystemOcrLanguageUnavailableReason) {
+          FushiToast.show(
+            msg: systemOcrLanguageUnavailableMessage(_language()),
+            severity: ToastSeverity.error,
+          );
         } else {
           FushiToast.show(msg: t.ai_agent_screen_text_unavailable);
         }

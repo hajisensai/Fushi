@@ -21,6 +21,8 @@ library;
 
 import 'dart:async';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:fushi_platform/fushi_channels.dart';
 
@@ -447,6 +449,16 @@ class MethodChannelSystemOcr
       // 或本机压根没有 GMS）不是「这张图识别失败」：调用方据此该提示等待或换引擎，
       // 而不是让用户去怀疑图片。原生侧用 MODEL_UNAVAILABLE 把它单独标出来。
       if (error.code == 'MODEL_UNAVAILABLE') {
+        // Apple Vision 没有可经 Google Play 服务下载的独立模型，原生侧报
+        // MODEL_UNAVAILABLE 仅表示当前系统版本的 Vision 不支持所选语言（例如
+        // macOS < 15 / iOS < 18 的印地语或尼泊尔语 / 梵语）；归到语言不可用，
+        // 避免误弹 Android 的 Play 服务配置窗或提示「本机 ONNX 模型未下载」。
+        if (defaultTargetPlatform == TargetPlatform.iOS ||
+            defaultTargetPlatform == TargetPlatform.macOS) {
+          throw const SystemOcrUnavailableException(
+            kSystemOcrLanguageUnavailableReason,
+          );
+        }
         throw const SystemOcrUnavailableException(
           kSystemOcrModelUnavailableReason,
         );

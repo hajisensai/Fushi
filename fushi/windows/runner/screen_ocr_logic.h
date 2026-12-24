@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -34,11 +35,26 @@ struct RectD {
 // ── OCR 结果整形 ───────────────────────────────────────────────────────────
 
 // Windows OCR 把日文 / 中文按词（常常是逐字）拆成 OcrWord，OcrLine.Text 在每个词之间
-// 插空格（「日 本 語」）。行文本自己拼：交界两侧都是非 ASCII（CJK）时直接相连，否则
-// 插一个空格（英文单词、日英混排的边界保留空格）。按交界字符而不是整词判断，
-// 「AI技術」「技術AI」这种混写词也拼得对。UTF-16 代理对的两个单元都 >= 0x80，
-// 按非 ASCII 处理（扩展区汉字正是 CJK）。
-inline bool IsAsciiUnit(wchar_t unit) { return unit < 0x80; }
+// 插空格（「日 本 語」）。行文本自己拼：交界两侧都是无空格分词脚本（中日文 / 假名 /
+// 全角标点 / 泰老缅高棉 / 扩展区汉字）时直接相连，否则插一个空格（拉丁、天城文、谚文、
+// 西里尔等空格分词脚本，以及日英混排边界都保留空格）。按交界字符而不是整词判断，
+// 「AI技術」「技術AI」这种混写词也拼得对。
+inline bool IsSpaceFreeScriptUnit(wchar_t unit) {
+  const uint32_t c = static_cast<uint32_t>(unit);
+  return (c >= 0x2E80 && c <= 0x30FF) ||  // CJK 部首 / 标点 / 平片假名
+         (c >= 0x3100 && c <= 0x312F) ||  // 注音符号
+         (c >= 0x3190 && c <= 0x31FF) ||  // 汉文 / 扩展假名（排除谚文 3130-318F）
+         (c >= 0x3200 && c <= 0x9FFF) ||  // 圈符 / CJK 扩展 A / 汉字
+         (c >= 0xF900 && c <= 0xFAFF) ||  // CJK 兼容汉字
+         (c >= 0xFE10 && c <= 0xFE1F) ||  // 竖排标点
+         (c >= 0xFE30 && c <= 0xFE6F) ||  // CJK 兼容形式 / 小写变体
+         (c >= 0xFF00 && c <= 0xFFEF) ||  // 全角 / 半角形式
+         (c >= 0x0E00 && c <= 0x0EFF) ||  // 泰文 / 老挝文
+         (c >= 0x1000 && c <= 0x109F) ||  // 缅甸文
+         (c >= 0x1780 && c <= 0x17FF) ||  // 高棉文
+         (c >= 0xD800 && c <= 0xDFFF) ||  // Windows UTF-16 代理对（扩展区汉字等）
+         (c >= 0x20000 && c <= 0x3FFFF);  // UTF-32（Linux）扩展区汉字
+}
 
 inline bool IsSpaceUnit(wchar_t unit) {
   return unit == L' ' || unit == L'\t' || unit == L'\r' || unit == L'\n' ||
@@ -55,7 +71,7 @@ inline bool NeedsSpaceBetween(const std::wstring& previous,
   if (IsSpaceUnit(tail) || IsSpaceUnit(head)) {
     return false;
   }
-  return IsAsciiUnit(tail) || IsAsciiUnit(head);
+  return !(IsSpaceFreeScriptUnit(tail) && IsSpaceFreeScriptUnit(head));
 }
 
 // 同时记下每个词在拼好的行文本里的起点（UTF-16 码元下标，与 Dart String 下标同口径）；

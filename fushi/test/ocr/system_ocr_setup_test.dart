@@ -5,11 +5,16 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart';
+import 'package:fushi/src/ocr/system_ocr_error_text.dart';
 import 'package:fushi/src/ocr/system_ocr_setup_dialog.dart';
+import 'package:fushi/src/utils/components/content_language_picker.dart'
+    show contentLanguageLabelOf;
 import 'package:fushi/src/utils/components/fushi_text_selection.dart'
     show FushiSelectableText;
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
@@ -266,21 +271,66 @@ void main() {
       expect(calls.single.method, 'openPlayServicesSettings');
     });
 
-    test('recognize 报 MODEL_UNAVAILABLE → 带模型未就绪原因的异常', () async {
-      handle((MethodCall call) async {
-        throw PlatformException(code: 'MODEL_UNAVAILABLE');
-      });
-      const MethodChannelSystemOcr ocr = MethodChannelSystemOcr(
-        channel: channel,
-      );
-      await expectLater(
-        ocr.recognize(Uint8List(4), language: 'ja'),
-        throwsA(
-          isA<SystemOcrUnavailableException>().having(
-            (SystemOcrUnavailableException e) => e.reason,
-            'reason',
-            kSystemOcrModelUnavailableReason,
+    test(
+      'recognize 报 MODEL_UNAVAILABLE → Android 归模型未就绪，Apple 归语言不可用',
+      () async {
+        handle((MethodCall call) async {
+          throw PlatformException(code: 'MODEL_UNAVAILABLE');
+        });
+        const MethodChannelSystemOcr ocr = MethodChannelSystemOcr(
+          channel: channel,
+        );
+        await expectLater(
+          ocr.recognize(Uint8List(4), language: 'ja'),
+          throwsA(
+            isA<SystemOcrUnavailableException>().having(
+              (SystemOcrUnavailableException e) => e.reason,
+              'reason',
+              kSystemOcrModelUnavailableReason,
+            ),
           ),
+        );
+
+        for (final TargetPlatform apple in const <TargetPlatform>[
+          TargetPlatform.iOS,
+          TargetPlatform.macOS,
+        ]) {
+          debugDefaultTargetPlatformOverride = apple;
+          try {
+            await expectLater(
+              ocr.recognize(Uint8List(4), language: 'hi'),
+              throwsA(
+                isA<SystemOcrUnavailableException>().having(
+                  (SystemOcrUnavailableException e) => e.reason,
+                  'reason',
+                  kSystemOcrLanguageUnavailableReason,
+                ),
+              ),
+            );
+          } finally {
+            debugDefaultTargetPlatformOverride = null;
+          }
+        }
+      },
+    );
+
+    test('systemOcrLanguageUnavailableMessage 统一归一化语言并给出引导文案', () {
+      expect(
+        systemOcrLanguageUnavailableMessage(' hi '),
+        t.floating_ball_ocr_language_pack_missing(
+          language: contentLanguageLabelOf('hi'),
+        ),
+      );
+      expect(
+        systemOcrLanguageUnavailableMessage(''),
+        t.floating_ball_ocr_language_pack_missing(
+          language: contentLanguageLabelOf('ja'),
+        ),
+      );
+      expect(
+        systemOcrLanguageUnavailableMessage(null),
+        t.floating_ball_ocr_language_pack_missing(
+          language: contentLanguageLabelOf('ja'),
         ),
       );
     });
