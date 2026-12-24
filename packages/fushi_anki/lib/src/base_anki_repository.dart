@@ -924,4 +924,135 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
     final AnkiSettings settings = await loadSettings();
     return settings.selectedNoteType?.name ?? settings.selectedNoteTypeName;
   }
+
+  /// 将拉取到的牌组与笔记类型写入设置并返回统一的 [AnkiFetchResult.success]。
+  @protected
+  Future<AnkiFetchResult> persistFetchedConfiguration({
+    required List<AnkiDeck> decks,
+    required List<AnkiNoteType> noteTypes,
+  }) async {
+    final AnkiSettings updated = await updateSettings((AnkiSettings current) {
+      final AnkiDeck selectedDeck = selectDeckAfterFetch(decks, current);
+      final AnkiNoteType selectedNoteType = selectNoteTypeAfterFetch(
+        noteTypes,
+        current,
+      );
+      return current.copyWith(
+        selectedDeckId: selectedDeck.id,
+        selectedDeckName: selectedDeck.name,
+        selectedNoteTypeId: selectedNoteType.id,
+        selectedNoteTypeName: selectedNoteType.name,
+        availableDecks: decks,
+        availableNoteTypes: noteTypes,
+        fieldMappings: fieldMappingsAfterFetch(selectedNoteType, current),
+      );
+    });
+    return AnkiFetchResult.success(
+      decks: updated.availableDecks,
+      noteTypes: updated.availableNoteTypes,
+    );
+  }
+
+  /// 解析覆写 / 制卡请求中的原始 JSON payload；格式非法时返回统一的 failure outcome。
+  @protected
+  ({AnkiMiningPayload? payload, MineOutcome? failure}) parseMiningPayload(
+    String rawPayloadJson,
+  ) {
+    try {
+      final Map<String, dynamic> json = Map<String, dynamic>.from(
+        jsonDecode(rawPayloadJson) as Map,
+      );
+      return (payload: AnkiMiningPayload.fromJson(json), failure: null);
+    } catch (e, stack) {
+      return (
+        payload: null,
+        failure: MineOutcome.failure(
+          'Invalid card data (payload parse failed): $e',
+          error: e,
+          stackTrace: stack,
+        ),
+      );
+    }
+  }
+
+  /// 解析制卡 payload 并按本次制卡方案覆盖（[AnkiSettings.forRequest]）确定目标牌组
+  /// 与笔记类型。
+  ///
+  /// 解析失败时沿用既有判定次序：设置里根本没有牌组时返回 [MineOutcome.notConfigured]，
+  /// 否则返回 payload 解析失败；目标牌组或笔记类型缺失时返回 [MineOutcome.notConfigured]。
+  @protected
+  ({
+    AnkiMiningPayload? payload,
+    AnkiSettings? settings,
+    AnkiDeck? deck,
+    AnkiNoteType? noteType,
+    MineOutcome? failure,
+  })
+  prepareMiningTarget(AnkiSettings loaded, String rawPayloadJson) {
+    final ({AnkiMiningPayload? payload, MineOutcome? failure}) parsed =
+        parseMiningPayload(rawPayloadJson);
+    if (parsed.failure != null) {
+      if (resolveSelectedDeck(loaded) == null) {
+        return (
+          payload: null,
+          settings: null,
+          deck: null,
+          noteType: null,
+          failure: const MineOutcome.notConfigured(),
+        );
+      }
+      return (
+        payload: null,
+        settings: null,
+        deck: null,
+        noteType: null,
+        failure: parsed.failure,
+      );
+    }
+    final AnkiMiningPayload payload = parsed.payload!;
+    final AnkiSettings settings = loaded.forRequest(payload.overrides);
+    final AnkiDeck? deck = resolveTargetDeck(settings, payload);
+    if (deck == null) {
+      return (
+        payload: null,
+        settings: null,
+        deck: null,
+        noteType: null,
+        failure: const MineOutcome.notConfigured(),
+      );
+    }
+    final AnkiNoteType? noteType = settings.selectedNoteType;
+    if (noteType == null) {
+      return (
+        payload: null,
+        settings: null,
+        deck: null,
+        noteType: null,
+        failure: const MineOutcome.notConfigured(),
+      );
+    }
+    return (
+      payload: payload,
+      settings: settings,
+      deck: deck,
+      noteType: noteType,
+      failure: null,
+    );
+  }
+
+  /// 组装某次制卡或覆写要写入的最终标签（含 `fushi` / 分类 / 书名 / 合集标签）。
+  @protected
+  List<String> buildNoteTagsForContext(
+    List<String> userTags,
+    AnkiSettings settings,
+    AnkiMiningContext context,
+  ) => buildNoteTags(
+    userTags,
+    source: context.source,
+    includeHibiki: settings.tagIncludeHibiki,
+    includeCategory: settings.tagIncludeCategory,
+    nestTitleUnderCategory: settings.tagNestTitleUnderCategory,
+    titleTag: context.bookTitleTag,
+    collectionTag: context.collectionTag,
+  );
 }

@@ -86,6 +86,44 @@ Future<AnkiLocalAudio> materializeAnkiWordAudio(
   }
 }
 
+/// 下载远端单词音频并写入 Anki 媒体暂存目录（`fushi_audio_<sha>.<ext>`）。
+///
+/// 走应用代理出口（BUG-1498），非 200 不落盘（HBK-AUDIT-019），按响应 Content-Type /
+/// URL 路径解析真实扩展名（HBK-AUDIT-062），sha256 卸到后台 isolate（BUG-933）。
+Future<({File? file, String? httpFailureReason})>
+downloadRemoteAudioToStagingFile(
+  String url, {
+  required String Function(int statusCode, String url) httpFailureReason,
+}) async {
+  final HttpClient client = createAnkiRemoteMediaHttpClient();
+  try {
+    final HttpClientRequest request = await client.getUrl(Uri.parse(url));
+    final HttpClientResponse response = await request.close();
+    if (response.statusCode != 200) {
+      await response.drain<void>();
+      return (
+        file: null,
+        httpFailureReason: httpFailureReason(response.statusCode, url),
+      );
+    }
+    final List<int> bytes = await response.fold<List<int>>(
+      <int>[],
+      (List<int> a, List<int> b) => a..addAll(b),
+    );
+    final File staged = await _writeHashed(
+      bytes,
+      sourceName: url,
+      fallbackExtension: ankiAudioExtensionFor(
+        response.headers.contentType,
+        url,
+      ),
+    );
+    return (file: staged, httpFailureReason: null);
+  } finally {
+    client.close();
+  }
+}
+
 /// 下载音频的扩展名：先看 Content-Type，再看 URL 路径，最后退回 mp3。
 String ankiAudioExtensionFor(ContentType? contentType, String url) {
   switch (contentType?.mimeType) {
