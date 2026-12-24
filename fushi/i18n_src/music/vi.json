@@ -819,6 +819,7 @@
   "music_visualizer_ai_theme_generating": "Đang tạo chủ đề cho bài hát này…",
   "music_visualizer_ai_theme_none": "Bài hát này chưa có chủ đề AI. Màu sắc lấy từ ảnh bìa.",
   "music_visualizer_ai_theme_open_settings": "Mở cài đặt AI",
+  "music_visualizer_ai_theme_protected": "This song is locked or opened with temporary access, so Fushi doesn't send it to AI on its own. Generate sends its title, artist, and lyrics to your AI provider.",
   "music_visualizer_ai_theme_regenerate": "Tạo lại",
   "music_visualizer_ai_theme_revert": "Hoàn tác thay đổi gần nhất",
   "music_visualizer_assets_add": "Thêm ảnh",

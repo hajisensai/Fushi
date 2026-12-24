@@ -15,6 +15,7 @@ import 'package:fushi/src/media/music/lyrics/visualizer/ai_theme/lyric_visualize
 import 'package:fushi/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_sheet.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_store.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
+import 'package:fushi/src/media/privacy/music_track_privacy.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyric_visualizer_view.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_player.dart'
     show FushiPlaybackClock;
@@ -97,6 +98,16 @@ class _Clock implements FushiPlaybackClock {
   Duration get duration => const Duration(minutes: 4);
 }
 
+/// 普通曲目：可以自动发、可以落盘。
+Future<MusicTrackPrivacy> _open(LyricVisualizerAiThemeTrack _) async =>
+    MusicTrackPrivacy.ofSource('/m/a.flac', isPluginLocked: null);
+
+/// 上锁专辑里的曲目。
+final MusicTrackPrivacy _locked = MusicTrackPrivacy.ofSource(
+  '/m/a.flac',
+  isPluginLocked: null,
+).withLibraryLocks(null, trackUid: 'a', albumUid: null);
+
 void main() {
   late Directory dir;
   late LyricVisualizerAiThemeStore store;
@@ -155,10 +166,13 @@ void main() {
       AiProviderConfig? provider,
       bool auto = false,
       bool ai = true,
+      Future<MusicTrackPrivacy> Function(LyricVisualizerAiThemeTrack)?
+      privacyOf,
     }) => LyricVisualizerAiThemeController(
       resolveProvider: () => provider,
       autoGenerate: () => auto,
       aiEnabled: () => ai,
+      privacyOf: privacyOf ?? _open,
       store: store,
       generator: gen.call,
       nowMs: () => 42,
@@ -316,6 +330,7 @@ void main() {
               resolveProvider: () => _provider,
               autoGenerate: () => false,
               aiEnabled: () => true,
+              privacyOf: _open,
               store: failingStore,
               generator: gen.call,
               nowMs: () => 42,
@@ -349,6 +364,7 @@ void main() {
             resolveProvider: () => _provider,
             autoGenerate: () => true,
             aiEnabled: () => true,
+            privacyOf: _open,
             store: failingStore,
             generator: gen.call,
           );
@@ -420,9 +436,139 @@ void main() {
       expect(gen.snippets.single, isEmpty);
       expect(c.current, _theme(0x101010));
     });
+
+    test('BUG-6488：上锁的歌不自动发给 AI，手动点生成才发，主题照常落盘', () async {
+      final _Gen gen = _Gen();
+      final LyricVisualizerAiThemeController c = make(
+        gen,
+        provider: _provider,
+        auto: true,
+        privacyOf: (_) async => _locked,
+      );
+      addTearDown(c.dispose);
+      await c.attach(a);
+      expect(gen.calls, 0);
+      expect(c.status, LyricVisualizerAiThemeStatus.idle);
+      expect(c.autoBlocked, isTrue);
+      expect(await c.generate(), isTrue);
+      expect(gen.calls, 1);
+      expect((await store.load('a')).current, _theme(0x101010));
+    });
+
+    test('BUG-6488：判不出来的歌（无路径 / 判定抛错）也不自动发', () async {
+      final _Gen gen = _Gen();
+      final LyricVisualizerAiThemeController c = make(
+        gen,
+        provider: _provider,
+        auto: true,
+        privacyOf: (_) async => throw const FileSystemException('locks'),
+      );
+      addTearDown(c.dispose);
+      await c.attach(a);
+      expect(gen.calls, 0);
+      expect(c.autoBlocked, isTrue);
+    });
+
+    test('BUG-6488：歌词还没定论时上了锁 → 歌词到了也不自动发', () async {
+      final _Gen gen = _Gen();
+      bool locked = false;
+      final LyricVisualizerAiThemeController c = make(
+        gen,
+        provider: _provider,
+        auto: true,
+        privacyOf: (LyricVisualizerAiThemeTrack t) async =>
+            locked ? _locked : await _open(t),
+      );
+      addTearDown(c.dispose);
+      await c.attach(
+        const LyricVisualizerAiThemeTrack(uid: 'a', lyricsResolved: false),
+      );
+      expect(c.autoBlocked, isFalse);
+      locked = true;
+      await c.attach(a);
+      expect(gen.calls, 0);
+      expect(c.autoBlocked, isTrue);
+    });
+
+    test('BUG-6488：判定期间换了歌：不替后一首发，也不把前一首的结论套上去', () async {
+      final _Gen gen = _Gen();
+      final Completer<MusicTrackPrivacy> slow = Completer<MusicTrackPrivacy>();
+      final LyricVisualizerAiThemeController c = make(
+        gen,
+        provider: _provider,
+        auto: true,
+        privacyOf: (LyricVisualizerAiThemeTrack t) => t.uid == 'a'
+            ? slow.future
+            : Future<MusicTrackPrivacy>.value(_locked),
+      );
+      addTearDown(c.dispose);
+      final Future<void> first = c.attach(a);
+      await c.attach(b);
+      slow.complete(await _open(a));
+      await first;
+      expect(gen.calls, 0);
+      expect(c.autoBlocked, isTrue);
+    });
+
+    test('BUG-6488：临时授权的歌手动生成的主题只在内存里，不落盘、也不读旧缓存', () async {
+      await store.save(
+        'a',
+        LyricVisualizerAiThemeRecord.empty.replacedWith(_theme(7), nowMs: 1),
+      );
+      final _Gen gen = _Gen();
+      final LyricVisualizerAiThemeController c = make(
+        gen,
+        provider: _provider,
+        auto: true,
+        privacyOf: (_) async => MusicTrackPrivacy.unknown,
+      );
+      addTearDown(c.dispose);
+      await c.attach(a);
+      expect(c.current, isNull);
+      expect(await c.generate(), isTrue);
+      await c.attach(b);
+      await c.attach(a);
+      expect(c.current, _theme(0x101010), reason: '本次会话里换歌回来还在');
+      expect((await store.load('a')).current, _theme(7));
+      expect((await store.load('b')).isEmpty, isTrue);
+    });
   });
 
   group('界面', () {
+    testWidgets('BUG-6488 面板：受保护的歌说明不会自动发送', (WidgetTester tester) async {
+      for (final bool protected in <bool>[true, false]) {
+        final LyricVisualizerAiThemeController c =
+            LyricVisualizerAiThemeController(
+              resolveProvider: () => _provider,
+              autoGenerate: () => false,
+              aiEnabled: () => true,
+              privacyOf: (LyricVisualizerAiThemeTrack t) async =>
+                  protected ? _locked : await _open(t),
+              store: _FailingStore(),
+              generator: _Gen().call,
+            );
+        addTearDown(c.dispose);
+        await c.attach(const LyricVisualizerAiThemeTrack(uid: 'a'));
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: LyricVisualizerAiThemePanel(
+                key: ValueKey<bool>(protected),
+                controller: c,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(
+            const ValueKey<String>('music_visualizer_ai_theme_protected'),
+          ),
+          protected ? findsOneWidget : findsNothing,
+        );
+      }
+    });
+
     testWidgets('面板：没提供商时点生成出提示与「打开 AI 设置」', (WidgetTester tester) async {
       int opened = 0;
       final LyricVisualizerAiThemeController c =
@@ -430,6 +576,7 @@ void main() {
             resolveProvider: () => null,
             autoGenerate: () => false,
             aiEnabled: () => true,
+            privacyOf: _open,
             store: store,
             generator: _Gen().call,
             openAiSettings: (BuildContext _) async => opened++,
@@ -472,6 +619,7 @@ void main() {
             resolveProvider: () => _provider,
             autoGenerate: () => false,
             aiEnabled: () => true,
+            privacyOf: _open,
             store: store,
             generator: gen.call,
           );
@@ -503,6 +651,7 @@ void main() {
             resolveProvider: () => _provider,
             autoGenerate: () => true,
             aiEnabled: () => true,
+            privacyOf: _open,
             store: _FailingStore(),
             generator: gen.call,
           );
@@ -554,6 +703,7 @@ void main() {
             resolveProvider: () => null,
             autoGenerate: () => false,
             aiEnabled: () => true,
+            privacyOf: _open,
             store: store,
             generator: _Gen().call,
           );

@@ -33,9 +33,11 @@ Future<Directory> srsDonationPendingRoot() =>
     AppPaths.areaDirectory(AppStorageArea.srsDonationPending);
 
 /// 这次捐赠带上内容文件（词与查词数据）：加密给 [recipient]（app 内常量），[excludedDeckIds] 里的牌组只留卡片 id。
+/// [currentExcludedDeckIds] 现读名单：导出 / 上传途中名单又改过的，这份密文不再上传。
 typedef SrsDonationContentPlan = ({
   String recipient,
   List<String> excludedDeckIds,
+  List<String> Function() currentExcludedDeckIds,
 });
 
 /// 导出并上传。成功返回服务端状态；失败抛异常（[SrsDonationHttpException] 或导出错误），
@@ -87,7 +89,7 @@ Future<SrsDonationStatus> runSrsDonation({
       content: contentFile,
       currentExclusions: () => srsDonationExclusionsDigest(
         store,
-        content?.excludedDeckIds ?? const <String>[],
+        content?.currentExcludedDeckIds() ?? const <String>[],
       ),
       counts: counts,
       appVersion: appVersion,

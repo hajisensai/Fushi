@@ -819,6 +819,7 @@
   "music_visualizer_ai_theme_generating": "Membuat tema untuk lagu ini…",
   "music_visualizer_ai_theme_none": "Lagu ini belum memiliki tema AI. Warna diambil dari sampul.",
   "music_visualizer_ai_theme_open_settings": "Buka pengaturan AI",
+  "music_visualizer_ai_theme_protected": "This song is locked or opened with temporary access, so Fushi doesn't send it to AI on its own. Generate sends its title, artist, and lyrics to your AI provider.",
   "music_visualizer_ai_theme_regenerate": "Buat ulang",
   "music_visualizer_ai_theme_revert": "Urungkan perubahan terakhir",
   "music_visualizer_assets_add": "Tambah gambar",

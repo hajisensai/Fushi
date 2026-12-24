@@ -819,6 +819,7 @@
   "music_visualizer_ai_theme_generating": "この曲のテーマを生成中…",
   "music_visualizer_ai_theme_none": "この曲にはまだ AI テーマがありません。配色はジャケットから取得しています。",
   "music_visualizer_ai_theme_open_settings": "AI 設定を開く",
+  "music_visualizer_ai_theme_protected": "この曲はロック中、または一時的な許可で再生しているため、自動では AI に送りません。「生成」を押したときだけ、曲名・アーティスト・歌詞を AI プロバイダーに送ります。",
   "music_visualizer_ai_theme_regenerate": "再生成",
   "music_visualizer_ai_theme_revert": "前回の変更を元に戻す",
   "music_visualizer_assets_add": "画像を追加",

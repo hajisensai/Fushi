@@ -819,6 +819,7 @@
   "music_visualizer_ai_theme_generating": "جارٍ توليد سمة لهذه الأغنية…",
   "music_visualizer_ai_theme_none": "لا توجد لهذه الأغنية سمة ذكاء اصطناعي بعد. الألوان مأخوذة من الغلاف.",
   "music_visualizer_ai_theme_open_settings": "فتح إعدادات الذكاء الاصطناعي",
+  "music_visualizer_ai_theme_protected": "This song is locked or opened with temporary access, so Fushi doesn't send it to AI on its own. Generate sends its title, artist, and lyrics to your AI provider.",
   "music_visualizer_ai_theme_regenerate": "إعادة التوليد",
   "music_visualizer_ai_theme_revert": "التراجع عن آخر تغيير",
   "music_visualizer_assets_add": "إضافة صور",

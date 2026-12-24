@@ -20,6 +20,7 @@ import 'package:fushi_engine/media/music/server/music_server.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/privacy/music_track_privacy.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_remote_tracks.dart';
 import 'package:fushi/src/media/music/server/music_server_downloads.dart'
@@ -111,7 +112,7 @@ Future<bool> musicAddItemsToLocalPlaylist(
   final List<MusicRemoteTracksCompanion> remote =
       <MusicRemoteTracksCompanion>[];
   for (final MusicPlayItem item in items) {
-    if (isTransientMusicPath(item.path)) continue;
+    if (!MusicTrackPrivacy.pathMayLeaveTrace(item.path)) continue;
     final MusicRemoteTracksCompanion? r = musicRemoteTrackCompanionOf(item);
     if (r != null) {
       if (!musicRemoteTracksAvailable) continue;

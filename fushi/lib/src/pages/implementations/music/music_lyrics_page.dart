@@ -807,6 +807,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   late final LyricVisualizerAiThemeController _aiTheme =
       LyricVisualizerAiThemeController.forPrefs(
         appModelNoUpdate.prefsRepo,
+        database: () => appModelNoUpdate.database,
         openAiSettings: pushAiSettingsPage,
       );
 
@@ -924,6 +925,8 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       offsetMs: _offsetMs,
       playing: _engine.isPlaying,
       trackUid: item?.trackUid ?? '',
+      trackPath: item?.path,
+      albumUid: item?.albumUid,
       tunings: prefs.musicVisualizerTunings,
       fontScale: prefs.musicVisualizerFontScale,
       intensity: LyricVisualizerIntensity.fromPref(

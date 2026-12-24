@@ -819,6 +819,7 @@
   "music_visualizer_ai_theme_generating": "กำลังสร้างธีมสำหรับเพลงนี้…",
   "music_visualizer_ai_theme_none": "เพลงนี้ยังไม่มีธีม AI สีมาจากปก",
   "music_visualizer_ai_theme_open_settings": "เปิดการตั้งค่า AI",
+  "music_visualizer_ai_theme_protected": "This song is locked or opened with temporary access, so Fushi doesn't send it to AI on its own. Generate sends its title, artist, and lyrics to your AI provider.",
   "music_visualizer_ai_theme_regenerate": "สร้างใหม่",
   "music_visualizer_ai_theme_revert": "เลิกทำการเปลี่ยนแปลงล่าสุด",
   "music_visualizer_assets_add": "เพิ่มรูปภาพ",

@@ -544,7 +544,6 @@ class MusicHost extends ChangeNotifier
           path: path,
         ),
     onlineEnabled: () => _prefsRepo.musicLyricsOnline,
-    isLockedPlugin: (String id) => musicPluginManager.isLocked(id),
     serverLyrics: (String trackUid, String path) async {
       final MusicServerResolvedTrack? ref = await musicServerTracks.resolve(
         trackUid: trackUid,
