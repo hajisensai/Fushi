@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/browse_page.dart';
 
+import '../helpers/source_guard.dart';
+
 /// PR #1735：来源 ↔ 扩展共用一份内容域（`_onlineDomain`）。二级标签越界横滑接力
 /// 时若按「往后首段 / 往前末段」改这份共享域，被拖那一页的二级 TabController 会
 /// 在拖动途中被改下标，而 TabBarView 拖动中不跟随跳页，标签条与页面就此错位。
@@ -43,10 +45,7 @@ void main() {
     final String source = File(
       'lib/src/pages/implementations/browse_page.dart',
     ).readAsStringSync();
-    final int start = source.indexOf('void _handOffFrom(BrowseTab from');
-    expect(start, greaterThanOrEqualTo(0), reason: '找不到 _handOffFrom');
-    final int end = source.indexOf('\n  }\n', start);
-    final String body = source.substring(start, end);
+    final String body = methodBody(source, 'void _handOffFrom(BrowseTab from');
 
     final int decision = body.indexOf(
       'browseHandOffRealignsSections(from, _controllerTabs[target])',
@@ -55,7 +54,11 @@ void main() {
     expect(decision, greaterThanOrEqualTo(0), reason: '接力必须经决策函数');
     expect(setState, greaterThan(decision), reason: '决策必须在改二级状态之前');
 
-    final String earlyReturn = body.substring(decision, setState);
+    final String earlyReturn = body
+        .split('browseHandOffRealignsSections(from, _controllerTabs[target])')
+        .last
+        .split('setState(')
+        .first;
     expect(
       earlyReturn.contains('controller.animateTo(target);') &&
           earlyReturn.contains('return;'),

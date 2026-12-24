@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
 
 import '../helpers/dart_decl_ast.dart' show DartSource, hasStatement;
+import '../helpers/source_guard.dart';
 
 /// TODO-501 guard: when swipe-to-close is disabled, nested dictionary popups
 /// still need a visible, focusable X that pops only the current layer.
@@ -219,14 +220,7 @@ void main() {
     // 点所有弹窗外清整栈（保留热槽 + 会话收尾恢复播放/清草稿/收回焦点）。
     // 取 _onDismissBarrierTap 方法体（到下一个方法 _handleSubtitleLookupTap 之前），
     // 精确断言 barrier 分支清整栈，且不串到 back/Esc 逐层退回的 _handleBackOrExit。
-    final int barrierStart = video.indexOf('void _onDismissBarrierTap(');
-    expect(barrierStart, greaterThanOrEqualTo(0), reason: 'barrier 方法存在');
-    final int barrierEnd = video.indexOf(
-      'Future<int> _handleSubtitleLookupTap(',
-      barrierStart,
-    );
-    expect(barrierEnd, greaterThan(barrierStart));
-    final String barrierBody = video.substring(barrierStart, barrierEnd);
+    final String barrierBody = methodBody(video, 'void _onDismissBarrierTap(');
 
     expect(
       barrierBody,
@@ -457,17 +451,16 @@ void main() {
       final String js = read('assets/popup/popup.js');
       // 取 .glossary-content 分支体（到下一个分支 .entry 卡片判定之前）。
       // BUG-2460 起该分支也覆盖汉字卡片正文（.kanji-card-value / -meanings）。
-      final int start = js.indexOf(
-        "if (target?.closest('.glossary-content, .kanji-card-value, .kanji-card-meanings')) {",
+      final String branch = balancedBlockFrom(
+        js,
+        anchorIndex(
+          js,
+          "if (target?.closest('.glossary-content, .kanji-card-value, .kanji-card-meanings')) {",
+          lexicon: SourceLexicon.js,
+        ),
+        lexicon: SourceLexicon.js,
+        what: 'glossary-content 分支',
       );
-      expect(
-        start,
-        greaterThanOrEqualTo(0),
-        reason: 'glossary-content branch present',
-      );
-      final int end = js.indexOf("if (target?.closest('.entry')", start);
-      expect(end, greaterThan(start));
-      final String branch = js.substring(start, end);
 
       // 有子弹窗时该分支发 tapOutside（关后代），而非只走 selectText。
       final RegExp gated = RegExp(

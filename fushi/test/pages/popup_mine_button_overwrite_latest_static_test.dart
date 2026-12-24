@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 // TODO-270 D: tri-state mine button — "overwrite the latest mined card".
 //
 // After a successful mine that returns a real backend note id (AnkiConnect
@@ -27,24 +29,22 @@ void main() {
     // several earlier buttons, so a bare first-occurrence search swallows
     // unrelated handlers into `onclickBody` and makes the ordering assertions
     // below read the wrong text.
-    final int mineButtonIdx = source.indexOf("const mineButton = el('button'");
-    expect(
-      mineButtonIdx,
-      greaterThanOrEqualTo(0),
-      reason: 'mine button construction not found',
+    final int mineButtonIdx = anchorIndex(
+      source,
+      "const mineButton = el('button'",
+      lexicon: SourceLexicon.js,
     );
-    final int onclickIdx = source.indexOf(
-      'onclick: async () => {',
-      mineButtonIdx,
+    onclickBody = balancedBlockFrom(
+      source,
+      anchorIndex(
+        source,
+        'onclick: async () => {',
+        from: mineButtonIdx,
+        lexicon: SourceLexicon.js,
+      ),
+      lexicon: SourceLexicon.js,
+      what: 'mineButton onclick',
     );
-    expect(
-      onclickIdx,
-      greaterThanOrEqualTo(0),
-      reason: 'mine button onclick handler not found',
-    );
-    final int end = source.indexOf('return mineButton;', onclickIdx);
-    expect(end, greaterThan(onclickIdx));
-    onclickBody = source.substring(onclickIdx, end);
   });
 
   test('a separate updateEntry path overwrites an existing note by id', () {
@@ -119,10 +119,12 @@ void main() {
       reason: 'a helper must decide whether a word is the editable latest',
     );
     // setMineState gates the green state on isLatestEditable, not just on mined.
-    final int setStateIdx = source.indexOf('const setMineState =');
-    expect(setStateIdx, greaterThanOrEqualTo(0));
-    final int setStateEnd = source.indexOf('const mineButton =', setStateIdx);
-    final String setStateBody = source.substring(setStateIdx, setStateEnd);
+    final String setStateBody = balancedBlockFrom(
+      source,
+      anchorIndex(source, 'const setMineState =', lexicon: SourceLexicon.js),
+      lexicon: SourceLexicon.js,
+      what: 'setMineState',
+    );
     expect(
       setStateBody.contains('isLatestEditable('),
       isTrue,

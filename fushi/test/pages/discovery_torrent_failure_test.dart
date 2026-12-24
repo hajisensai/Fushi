@@ -22,6 +22,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/source_guard.dart';
 
 /// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
 /// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
@@ -214,12 +215,7 @@ void main() {
     final String page = File(
       'lib/src/pages/implementations/media_discovery_page.dart',
     ).readAsStringSync();
-    final int downloadStart = page.indexOf('Future<void> _download(');
-    expect(downloadStart, isNonNegative);
-    final String download = page.substring(
-      downloadStart,
-      page.indexOf('\n  }\n', downloadStart),
-    );
+    final String download = methodBody(page, 'Future<void> _download(');
     // 页面只管「解析中」状态；不得再自带一份会吞掉阶段信息的 catch。
     expect(download, contains('startDiscoveryItemDownload('));
     expect(download, isNot(contains('catch')));
@@ -227,11 +223,9 @@ void main() {
     final String actions = File(
       'lib/src/pages/implementations/download_actions.dart',
     ).readAsStringSync();
-    final String enqueue = actions.substring(
-      actions.indexOf(
-        'Future<GenericPushOutcome> enqueueSelectedDiscoveryTorrent',
-      ),
-      actions.indexOf('String genericPushMessage'),
+    final String enqueue = methodBody(
+      actions,
+      'Future<GenericPushOutcome> enqueueSelectedDiscoveryTorrent',
     );
     expect(enqueue, contains('on Exception catch (error, stack)'));
     expect(

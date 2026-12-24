@@ -16,12 +16,7 @@ void main() {
     File('lib/src/pages/implementations/home_page.dart').readAsStringSync(),
   );
 
-  String bodyOf(String signature) {
-    final int start = home.indexOf(signature);
-    expect(start, isNot(-1), reason: '找不到 $signature');
-    final int end = home.indexOf('Future<', start + signature.length);
-    return home.substring(start, end == -1 ? home.length : end);
-  }
+  String bodyOf(String signature) => methodBody(home, signature);
 
   test('BUG-2694 入口门不再因 AI 未指派 / 下载 runtime 没起而隐藏入口', () {
     final int start = home.indexOf('boolget_canAiAcquire=>');
@@ -50,9 +45,11 @@ void main() {
   });
 
   test('互联 host 的 AI 助手与首页入口同一模块门：AI 模块关闭回「已关闭」', () {
-    final String assembly = File(
-      'lib/src/media/video/acquisition/app_video_acquisition_assembly.dart',
-    ).readAsStringSync().replaceAll(RegExp(r'\s+'), '');
+    final String assembly = compactCode(
+      File(
+        'lib/src/media/video/acquisition/app_video_acquisition_assembly.dart',
+      ).readAsStringSync(),
+    );
     final int start = assembly.indexOf('videoAcquireBlocker:');
     expect(start, isNot(-1));
     final int disabled = assembly.indexOf(
@@ -66,7 +63,10 @@ void main() {
     expect(disabled, greaterThan(start));
     expect(noProvider, greaterThan(disabled));
     expect(
-      assembly.substring(start, disabled),
+      assembly
+          .substring(anchorIndex(assembly, 'videoAcquireBlocker:'))
+          .split('returnkHostAssistantReasonDisabled;')
+          .first,
       contains('!isAiModuleEnabled(host.moduleVisibility)'),
       reason: '模块关闭必须先于「没配提供商」判出，否则对端被引向已隐藏的设置页。',
     );

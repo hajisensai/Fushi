@@ -12,6 +12,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 
+import '../helpers/source_guard.dart';
+
 void main() {
   test('让位选择器覆盖 ♪、音频源菜单与已制卡 ✓', () {
     final List<String> parts = kPopupOwnedContextMenuSelector
@@ -41,10 +43,11 @@ void main() {
 
   test('选择器的 ✓ 判据与 popup.js bindMinedCardManageTriggers 一致', () {
     final String js = File('assets/popup/popup.js').readAsStringSync();
-    final int start = js.indexOf('function bindMinedCardManageTriggers(');
-    expect(start, greaterThanOrEqualTo(0));
-    final int end = js.indexOf('\nfunction ', start + 1);
-    final String body = js.substring(start, end);
+    final String body = methodBody(
+      js,
+      'function bindMinedCardManageTriggers(',
+      lexicon: SourceLexicon.js,
+    );
     expect(
       body,
       contains("button.dataset.mined === '1' && button.dataset.mining !== '1'"),
@@ -53,11 +56,10 @@ void main() {
     // 手势本身（含 contextmenu）在共享的 bindPopupSecondaryActionTriggers 里，
     // ✓ 只给出判据；判据经 isActive 也管右键拦不拦。
     expect(body, contains('bindPopupSecondaryActionTriggers(button'));
-    final int helper = js.indexOf('function bindPopupSecondaryActionTriggers(');
-    expect(helper, greaterThanOrEqualTo(0));
-    final String helperBody = js.substring(
-      helper,
-      js.indexOf('\nfunction ', helper + 1),
+    final String helperBody = methodBody(
+      js,
+      'function bindPopupSecondaryActionTriggers(',
+      lexicon: SourceLexicon.js,
     );
     expect(helperBody, contains("addEventListener('contextmenu'"));
     expect(helperBody, contains('if (!active()) return;'));

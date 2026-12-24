@@ -39,6 +39,7 @@ import '../helpers/test_sfnt.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/fixed_popup_dictionary_entry.dart';
+import '../helpers/source_guard.dart';
 
 /// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
 /// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
@@ -162,7 +163,11 @@ void main() {
             '依此顺序着色）',
       );
       expect(
-        composed.substring(entriesMarker, tailMarker),
+        composed
+            .split('window.lookupEntries =')
+            .last
+            .split('window.dictionaryStyles =')
+            .first,
         contains('語'),
         reason: '词条内容必须真的进了整帧，不是空壳',
       );
@@ -978,13 +983,9 @@ void main() {
       final String webview = File(
         'lib/src/pages/implementations/dictionary_popup_webview.dart',
       ).readAsStringSync();
-      final int jsonAt = webview.indexOf(
+      final String body = methodBody(
+        webview,
         'static String dictionaryStylesJson()',
-      );
-      expect(jsonAt, greaterThanOrEqualTo(0));
-      final String body = webview.substring(
-        jsonAt,
-        webview.indexOf('\n  }', jsonAt),
       );
       expect(
         body,

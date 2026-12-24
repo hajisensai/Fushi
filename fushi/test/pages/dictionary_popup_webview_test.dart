@@ -385,7 +385,11 @@ void main() {
       final int afterDefAt = pushBody.indexOf('final String afterEntriesJs =');
       expect(afterDefAt, greaterThanOrEqualTo(0));
       expect(
-        pushBody.substring(afterDefAt, evalAt),
+        pushBody
+            .split('final String afterEntriesJs =')
+            .last
+            .split(RegExp(r'_controller!\s*\.evaluateJavascript\(\s*source:'))
+            .first,
         contains(r'$beforeRenderJs'),
         reason:
             'beforeRenderJs（renderPopup / updatePopupIncremental）属于'
@@ -923,13 +927,14 @@ void main() {
             '判成滑动关闭（症状①）。',
       );
       // 与 LongPress / VerticalDrag 并列在同一个 gestureRecognizers 集合里。
-      final int setStart = source.indexOf(
-        'gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{',
+      final String setBody = balancedBlockFrom(
+        source,
+        anchorIndex(
+          source,
+          'gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{',
+        ),
+        what: 'gestureRecognizers',
       );
-      expect(setStart, greaterThanOrEqualTo(0));
-      final int setEnd = source.indexOf('},', setStart);
-      expect(setEnd, greaterThan(setStart));
-      final String setBody = source.substring(setStart, setEnd);
       expect(setBody.contains('LongPressGestureRecognizer'), isTrue);
       expect(setBody.contains('VerticalDragGestureRecognizer'), isTrue);
       expect(

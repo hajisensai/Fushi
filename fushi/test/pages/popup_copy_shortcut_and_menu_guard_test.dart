@@ -38,15 +38,18 @@ void main() {
     test('showMenu 之前就发起 _selectedTextAcrossFrames', () {
       // 菜单走统一右键菜单 showFushiContextMenu，不变式不变：
       // 选区快照必须在 await 菜单之前发起。
-      final int menuIdx = code.indexOf(
-        'showFushiContextMenu<_PopupContextMenuAction>',
+      final String menuBody = methodBody(
+        code,
+        'Future<void> _showWindowsContextMenu',
       );
-      expect(menuIdx, greaterThan(0), reason: 'Windows 右键菜单入口必须还在');
-
-      final int ctxIdx = code.indexOf('Future<void> _showWindowsContextMenu');
-      expect(ctxIdx, greaterThan(0));
-
-      final String beforeMenu = code.substring(ctxIdx, menuIdx);
+      expect(
+        menuBody,
+        contains('showFushiContextMenu<_PopupContextMenuAction>'),
+        reason: 'Windows 右键菜单入口必须还在',
+      );
+      final String beforeMenu = menuBody
+          .split('showFushiContextMenu<_PopupContextMenuAction>')
+          .first;
       expect(
         beforeMenu.contains('_selectedTextAcrossFrames()'),
         isTrue,
@@ -110,15 +113,13 @@ void main() {
       // 只守结构：平台事实只在 desktopShouldHandleCopyGesture 里判一次。它**不**证明
       // macOS 上这层收得到 ⌘C——AppKitView 的 FocusNode 不进焦点链（BUG-3131），
       // macOS 能复制靠宿主分派（下一组「宿主复制入口」+ 阅读器守卫）。
-      final int guardedIdx = code.indexOf('final Widget guardedWebView = ');
-      expect(
-        guardedIdx,
-        greaterThan(0),
-        reason: 'guardedWebView 必须是单一赋值（不再按平台分支各写一份）',
+      final int guardedIdx = anchorIndex(
+        code,
+        'final Widget guardedWebView = ',
       );
-      final int end = code.indexOf('return LayoutBuilder(', guardedIdx);
-      expect(end, greaterThan(guardedIdx));
-      final String guarded = code.substring(guardedIdx, end);
+      final String tail = code.substring(guardedIdx);
+      expect(tail, contains('return LayoutBuilder('));
+      final String guarded = tail.split('return LayoutBuilder(').first;
       expect(guarded.contains('onKeyEvent: _handleDesktopCopyKey'), isTrue);
       expect(
         guarded.contains('isWindowsPlatform'),
