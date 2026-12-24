@@ -6,6 +6,7 @@ import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_dictiona
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_reader.dart';
 import 'package:fushi/src/models/dictionary_page_mode.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_group.dart';
+import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_search_bar.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_results.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_view.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_widgets.dart';
@@ -1079,15 +1080,14 @@ void main() {
     await tester.pumpAndSettle();
     for (final HeadwordMatch m in HeadwordMatch.values) {
       expect(
-        find.byKey(ValueKey<String>('dict_browse_match_${m.name}')),
-        findsOneWidget,
+        find.text(dictBrowseMatchLabel(m)),
+        // 当前这一种在框里和菜单里各有一份。
+        m == HeadwordMatch.prefix ? findsNWidgets(2) : findsOneWidget,
         reason: m.name,
       );
     }
     expect(find.text(t.dict_browse_match_pattern_hint), findsNothing);
-    await tester.tap(
-      find.byKey(const ValueKey<String>('dict_browse_match_exact')),
-    );
+    await tester.tap(find.text(t.dict_browse_match_exact).last);
     await tester.pumpAndSettle();
     expect(c.match, HeadwordMatch.exact);
     c.setQuery('く');
@@ -1296,9 +1296,7 @@ void main() {
     expect(find.text(t.dict_browse_category_kanji), findsNothing);
     await tester.tap(button);
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.byKey(const ValueKey<String>('dict_browse_category:kanji')),
-    );
+    await tester.tap(find.text(DictBrowseGroups.labelOf('kanji')).last);
     await tester.pumpAndSettle();
     expect(s.controller.readyDictionaries.map((d) => d.name), <String>['漢字源']);
     expect(s.controller.indexDictionary, '漢字源', reason: '索引栏跟着换到这一类');
@@ -1337,9 +1335,7 @@ void main() {
       find.byKey(const ValueKey<String>('dict_browse_scope_button')),
     );
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.byKey(const ValueKey<String>('dict_browse_scope_example')),
-    );
+    await tester.tap(find.text(t.dict_browse_scope_example).last);
     await tester.pumpAndSettle();
     expect(engine.log.last, 'search:聞く:prefix:DAIJIRIN:example');
     expect(find.text('話を聞く'), findsOneWidget);
