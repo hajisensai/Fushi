@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,6 +15,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/test_platform_services.dart';
 
 /// BUG-2586：在线服务 → AniDB 行的状态曾按「用户名 / 密码 / 客户端名 / 客户端
@@ -162,14 +164,19 @@ void main() {
   });
 
   test('status row must not re-derive readiness from individual pref keys', () {
-    final String source = File(
+    final DartSource ast = DartSource.library(
       'lib/src/settings/settings_schema_services.dart',
-    ).readAsStringSync();
-    final int start = source.indexOf("id: 'services.metadata.configure'");
-    final int end = source.indexOf('child: () => SettingsDestination(', start);
-    expect(start, greaterThan(0));
-    expect(end, greaterThan(start));
-    final String subtitleBuilder = source.substring(start, end);
+    );
+    final Expression item = callsNamed(ast.unit, 'SettingsNavigationItem')
+        .singleWhere(
+          (Expression e) => sameCode(
+            namedArgumentsOf(e)['id']?.toSource() ?? '',
+            "'services.metadata.configure'",
+          ),
+        );
+    final Expression? subtitleExpr = namedArgumentsOf(item)['subtitleBuilder'];
+    expect(subtitleExpr, isNotNull);
+    final String subtitleBuilder = ast.code(subtitleExpr!);
     expect(subtitleBuilder, contains('anidbHashReady'));
     for (final String key in <String>[
       'kVideoAniDbUsernamePref',
