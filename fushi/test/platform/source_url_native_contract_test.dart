@@ -3,8 +3,6 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:xml/xml.dart';
 
-import '../helpers/source_guard.dart';
-
 import 'package:fushi/src/anki/ankimobile_repository.dart'
     show fushiAnkiFetchCallback, fushiAnkiSuccessCallback;
 import 'package:fushi/src/media/video/subtitle/subtitle_generate_link.dart';
@@ -13,6 +11,8 @@ import 'package:fushi/src/platform/incoming_fushi_link.dart';
 import 'package:fushi/src/platform/source_url_channel.dart';
 import 'package:fushi_engine/sync/interconnect_host_addresses.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
+
+import '../helpers/source_guard.dart';
 
 /// 每类外部链接一条真实样例（由各自的生成端 / 解析器的格式造出）。switch 穷尽
 /// [FushiIncomingLinkKind]：新增一类链接不补样例就编不过，host 也就逃不出下面的对齐。
