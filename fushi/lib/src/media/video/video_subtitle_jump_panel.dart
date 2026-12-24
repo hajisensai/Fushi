@@ -2759,7 +2759,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
                     ),
                   ),
                 FushiAnimatedSize(
-                  duration: FushiMotion.medium,
+                  duration: fushiMotionDuration(context, FushiMotion.medium),
                   curve: FushiMotion.standard,
                   alignment: Alignment.topCenter,
                   child: _searchOpen
@@ -3679,7 +3679,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
           ),
           // 搜索：展开成 M3E 搜索栏（收起时不占高度）。
           FushiAnimatedSize(
-            duration: FushiMotion.medium,
+            duration: fushiMotionDuration(context, FushiMotion.medium),
             curve: FushiMotion.standard,
             alignment: Alignment.topCenter,
             child: _searchOpen
