@@ -123,6 +123,9 @@ Future<Object?> _headwordsSearch(
   final HeadwordMatch match = HeadwordMatch.values.byName(
     args.text(DictionaryOps.searchMatch) ?? HeadwordMatch.prefix.name,
   );
+  final HeadwordScope scope = HeadwordScope.values.byName(
+    args.text(DictionaryOps.searchScope) ?? HeadwordScope.headword.name,
+  );
   final int limit = math.min(
     args.integer(DictionaryOps.searchLimit) ?? DictionaryOps.defaultLimit,
     DictionaryOps.maxLimit,
@@ -157,6 +160,7 @@ Future<Object?> _headwordsSearch(
           dictionaries: <String>[
             for (final DictionaryBrowseTarget d in ready) d.name,
           ],
+          scope: scope,
           match: match,
           rowsPerDictionary: limit,
           hiddenKeyPrefixes: host.hiddenKeyPrefixes(),
@@ -167,6 +171,7 @@ Future<Object?> _headwordsSearch(
       };
   return <String, Object?>{
     'query': query,
+    'scope': scope.name,
     'match': match.name,
     'dictionaries': <Map<String, Object?>>[
       for (final HeadwordGroup g in result.groups)
@@ -183,13 +188,21 @@ Future<Object?> _headwordsSearch(
                 'records': r.recordCount,
                 if (r.isAlias) 'alias': true,
                 if (r.viaAlias case final String via) 'via': via,
+                if (r.title case final String title) 'title': title,
+                if (r.text case final String text) 'text': text,
               },
           ],
         },
     ],
     'notReady': <String>[
       for (final DictionaryBrowseTarget d in targets)
-        if (states[d.name] != HeadwordIndexState.ready) d.name,
+        if (states[d.name] == HeadwordIndexState.missing) d.name,
+    ],
+    // 点名要查、却不支持翻阅的（Yomitan 词典）；没点名时跳过它们是常态，不列。
+    'notBrowsable': <String>[
+      if (asked.isNotEmpty)
+        for (final DictionaryBrowseTarget d in targets)
+          if (states[d.name] == HeadwordIndexState.unsupported) d.name,
     ],
   };
 }
@@ -213,6 +226,13 @@ Future<Object?> _articleGet(
   final bool withHtml = args.boolean(DictionaryOps.articleHtml) ?? false;
   final Map<String, HeadwordIndexState> states =
       await FushiDicts.headwordStates(<String>[dictionary.name]);
+  if (states[dictionary.name] == HeadwordIndexState.unsupported) {
+    throw CtlFailure(
+      409,
+      'dictionary_not_browsable',
+      '「${dictionary.displayName}」不支持翻阅（只有 MDX / StarDict / DSL 词典可以）',
+    );
+  }
   if (states[dictionary.name] != HeadwordIndexState.ready) {
     throw CtlFailure(
       409,

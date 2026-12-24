@@ -68,6 +68,10 @@ struct Index {
   std::optional<std::string> targetLanguage;
 };
 
+// 词典目录 [dir] 是不是「简单词典」（MDX / StarDict / DSL 导入的）：它们没有版本号，导入端写空
+// revision；Yomitan 的 index.json 必有。读不了 index.json 时 false。
+bool is_simple_dict(const std::string& dir);
+
 struct Term {
   JsonText expression;
   JsonText reading;

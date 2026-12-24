@@ -566,13 +566,30 @@ abstract final class FushiDicts {
   /// 作用域里到达的查询拿到空结果。
   static Future<T> withMappingsReleased<T>(Future<T> Function() body) async {
     _replaySpec = null;
-    await _EngineClient.instance.request<void>(const _CmdHold());
+    _releaseScopes++;
     try {
-      return await body();
+      await _EngineClient.instance.request<void>(const _CmdHold());
+      try {
+        return await body();
+      } finally {
+        await _EngineClient.instance.request<void>(const _CmdUnhold());
+      }
     } finally {
-      await _EngineClient.instance.request<void>(const _CmdUnhold());
+      if (--_releaseScopes == 0) {
+        _releaseScopesIdle?.complete();
+        _releaseScopesIdle = null;
+      }
     }
   }
+
+  static int _releaseScopes = 0;
+  static Completer<void>? _releaseScopesIdle;
+
+  /// 没有任何 [withMappingsReleased] 作用域时完成（现在就没有则立即完成）。被作用域推迟的
+  /// 维护（各报告的 `deferred`）等它之后接着做。
+  static Future<void> whenMappingsUsable() => _releaseScopes == 0
+      ? Future<void>.value()
+      : (_releaseScopesIdle ??= Completer<void>()).future;
 
   /// 让引擎丢掉原始结果缓存。正常情况下缓存已按引擎实例代次失效，这里给「查词
   /// 结果缓存整体失效」的调用点（词典元数据变更）一个对称的入口。
@@ -733,8 +750,12 @@ abstract final class FushiDicts {
   // 配置；spec 待决 D17）——检索 / 窗口 / 分段 / 付録都排除，[headwordRecords] 与查词不
   // 受影响。只是查询参数，不改索引、不触发重建；同一份配置在原生侧按（词典, 前缀表）缓存。
 
-  /// 按 [dictionaries] 的顺序逐本检索键表（前方 / 完全一致；后方 / 部分一致属第 3 批，
-  /// 现在返回空），每本一组，每组最多 [rowsPerDictionary] 行。只含索引就绪且有命中的
+  /// [scope]：在词头里找（默认），或在词典自带的某一栏里找（慣用句 / 用例 / ……，哪本有
+  /// 哪几栏见 [headwordTraits]；没有这一栏的词典不出组）。那些栏的行带 [HeadwordRow.text]
+  /// 与 [HeadwordRow.anchor]，查询词用空格分开时取都命中的。
+  ///
+  /// 按 [dictionaries] 的顺序逐本检索键表（前方 / 完全 / 后方 / 部分一致、通配），
+  /// 每本一组，每组最多 [rowsPerDictionary] 行。只含索引就绪且有命中的
   /// 词典——要提示「正在建立索引」另调 [headwordStates]。
   ///
   /// [channel]（见 [HeadwordSearchChannel]）：给了就是「同通道新请求取代旧请求」——发出
@@ -743,6 +764,7 @@ abstract final class FushiDicts {
   static Future<HeadwordSearchResult> headwordSearch(
     String query, {
     required List<String> dictionaries,
+    HeadwordScope scope = HeadwordScope.headword,
     HeadwordMatch match = HeadwordMatch.prefix,
     int rowsPerDictionary = 50,
     Map<String, List<String>> hiddenKeyPrefixes =
@@ -756,6 +778,7 @@ abstract final class FushiDicts {
     return _content<HeadwordSearchResult>(
       _CmdHeadwordSearch(
         query: query,
+        scope: scope.code,
         match: match.code,
         dictionaries: List<String>.of(dictionaries),
         hidden: anyHidden
@@ -806,7 +829,7 @@ abstract final class FushiDicts {
 
   /// 原始键 [key] 在 [dictionary] 键表里的 rank（别名给规范行；规范行被隐藏时给顶替它的
   /// 代表别名；[key] 自己被隐藏时仍给它的 rank，从它开窗口落到其后第一个可见行）。
-  /// null = 没有这个键 / 不可翻阅。桥、书签、历史、`entry://` 用它定位。
+  /// null = 没有这个键（含付録键）/ 不可翻阅。桥、书签、历史、`entry://` 用它定位。
   static Future<int?> headwordLocate(
     String dictionary,
     String key, {
@@ -823,7 +846,7 @@ abstract final class FushiDicts {
     _CmdHeadwordSections(dictionary, List<String>.of(hiddenKeyPrefixes)),
   );
 
-  /// 付録：`:` 开头的特殊键按组分好（组间按组名字节序，组内按页号）。
+  /// 付録按组分好（目录页在前，其余按词典文件里的先后；组内按页号）。
   static Future<List<SpecialKeyGroup>> headwordSpecialKeys(
     String dictionary, {
     List<String> hiddenKeyPrefixes = const <String>[],
@@ -831,16 +854,24 @@ abstract final class FushiDicts {
     _CmdHeadwordSpecialKeys(dictionary, List<String>.of(hiddenKeyPrefixes)),
   );
 
-  /// [key] 的全部记录的释义（解压后的 HTML），按记录偏移序；别名键给目标内容。经
+  /// [key] 的全部记录的释义（HTML），按记录偏移序；别名键给目标内容。经
   /// `key.index` 精确定位，不需要 `headwords.index`、不受隐藏前缀影响——但词典要在
   /// 引擎里、索引就绪（[headwordStates] 为 ready）。
   static Future<List<String>> headwordRecords(String dictionary, String key) =>
       _content<List<String>>(_CmdHeadwordRecords(dictionary, key));
 
-  /// 「关于」：导入时从 MDX 头部 Description 写出的 `description.html`（HTML）。存量
-  /// 词典、非 MDX、头部没有 Description 时为 null（spec §3.8：存量的要重新导入才有）。
+  /// 「关于」：导入时从 MDX 头部 Description 写出的
+  /// `description.html`（HTML）。空串 = 词典本来就没有简介；null = 不认识这本，或它是
+  /// 开始保留简介之前导入的（spec §3.8：重新导入才有）。
   static Future<String?> headwordDescription(String dictionary) =>
       _content<String?>(_CmdHeadwordDescription(dictionary));
+
+  /// 每本词典随包声明的翻阅特征（能检索哪几栏、是不是竖排），键与 [dictionaries] 相同。
+  static Future<Map<String, HeadwordTraits>> headwordTraits(
+    List<String> dictionaries,
+  ) => _content<Map<String, HeadwordTraits>>(
+    _CmdHeadwordTraits(List<String>.of(dictionaries)),
+  );
 
   /// 每本词典能不能翻阅（[HeadwordIndexState]），键与 [dictionaries] 相同。
   static Future<Map<String, HeadwordIndexState>> headwordStates(
@@ -849,9 +880,19 @@ abstract final class FushiDicts {
     _CmdHeadwordStates(List<String>.of(dictionaries)),
   );
 
+  /// 把 [dictDir] 标成「声明了竖排」（[HeadwordTraits.vertical]），与导入端认出
+  /// `settings.ini` 的 `direction = vertical` 时写的是同一个文件。目录不在或已经标过就不动，
+  /// 返回这次有没有写。原生侧打开词典时读一次并缓存，所以要在装载它之前写。
+  static Future<bool> declareVertical(String dictDir) async {
+    final File flag = File('$dictDir/$kVerticalTextFlagFile');
+    if (!await Directory(dictDir).exists() || await flag.exists()) return false;
+    await flag.writeAsString('1', flush: true);
+    return true;
+  }
+
   /// 给已导入的词典补建 `headwords.index`（原生 `fushidicts_ensure_headword_index`；新导入
   /// 的由导入端写好，这里只处理存量 / 失效的）。建好后同一引擎下一次翻阅调用即可用，
-  /// 不重载引擎。不是简单词典（Yomitan 等）的报 [HeadwordIndexOutcome.unsupported]、
+  /// 不重载引擎。没有词条记录的（频率 / 音高等）报 [HeadwordIndexOutcome.unsupported]、
   /// 只看第一条记录就返回。
   ///
   /// 逐本在引擎 isolate 起的维护 isolate 里跑（大辞林约 10 s、峰值私有内存约 185 MiB）；
@@ -1753,6 +1794,9 @@ class FushiRedirectFlagReport {
       if (e.value < 0) e.key,
   ];
 }
+
+/// 词典目录里的竖排标记文件，存在即是（原生 `headword_browser.hpp` 的 `kVerticalFlagFile`）。
+const String kVerticalTextFlagFile = 'vertical_text.flag';
 
 /// [FushiDicts.ensureHeadwordIndexes] 的后台 isolate debugName。
 const String kHeadwordIndexIsolateName = 'fushi-dict-headword-index';

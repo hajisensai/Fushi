@@ -26,6 +26,7 @@
 - 复习（SRS）同步 v2：Rust 胖核心持有操作日志与复习重放（`native/fushi_fsrs/src/sync2/`、`src/store/sync2/`），传输在 `packages/fushi_engine/lib/srs/sync2/`；**旧同步引擎与旧定时备份已删除**（守卫 `fushi/test/build/srs_sync_v1_removed_guard_test.dart`）。结构、存储位置 / 加密 / 时间线 / 冲突中心与已知缺口见 [docs/agent/subsystem-map.md](subsystem-map.md) 与设计 `docs/specs/2026-10-25-srs-sync-v2-design.md`。
 - galgame 制卡：Flutter 侧 `fushi/lib/src/lookup/` + `fushi/lib/src/mining/galgame_*`，C++ hook 在 `native/galgame_hook/`；构建期随包与进程隔离见 [docs/agent/subsystem-map.md](subsystem-map.md)。
 - 浏览器扩展：`tools/browser-extension/`（注意是根级 `tools/`，与 `tool/` 不同目录）。
+- 查词弹窗脚本：只改 `tools/popup/src/`；`fushi/assets/popup/popup.js` 和两份扩展 `vendor/popup.js` 是拼装 / 同步出来的产物（[tools/popup/README.md](../../tools/popup/README.md)）。
 - 动画刮削上游参考：`references/ShokoServer/`（官方 ShokoServer git submodule，只作只读架构参考，不参与本仓构建/运行）；Aniyomi / Mihon 扩展适配参考：`references/mangayomi/`（kodjodevf/mangayomi git submodule，同一 M-Extension-Server sidecar 血统，只读，看它的 `lib/eval/mihon/service.dart` 与 `lib/services/get_video_list.dart`）。
 - 工具脚本归属：根 `tool/` = `setup_worktree.ps1` / `bootstrap.ps1` / `native_libs.ps1`（旧 worktree 测试报缺 `fushi_compute` / `fushi_fsrs` / `fushi_web_core` 库时跑它）/ `bug.dart` / `check_release_policy.ps1`；`fushi/tool/` = `i18n_sync.dart` / `run_windows_itest.ps1` / `comprehensive_test_runner.dart` / `pre_push_check.dart`（可选本地预检，不是推送门）/ `update_suite_timings.dart`（刷新单测分片耗时）。（[细则](rules-detail.md#工具脚本归属)）
 - 审查报告：`docs/reviews/YYYY-MM-DD-project-review.md`；已复现回归：`docs/REGRESSION_BUGS.md`（本地，不入库）；测试证据：`.codex-test/`（不入库）。

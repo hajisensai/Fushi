@@ -69,6 +69,9 @@ int main() {
       {"term_bank_1.json", term_bank_with_img()},
       {"img/sun.png", sun_png},
       {"audio/hi.ogg", audio_ogg},
+      {"img/\xE5\x8F\xA3 1.png", "TABLE"},
+      {"img/50%25.png", "PERCENT"},
+      {"img/50%.png", "PLAIN"},
   };
 
   std::string zip_path = fushi_test::write_zip("media", files);
@@ -81,9 +84,9 @@ int main() {
                    r.errors.empty() ? "(no error)" : r.errors.front().c_str());
       ++g_fail;
     } else {
-      // Both media files must be counted.
-      if (r.media_count != 2) {
-        std::fprintf(stderr, "FAIL media_count: got %zu want 2\n",
+      // Every media file must be counted.
+      if (r.media_count != 5) {
+        std::fprintf(stderr, "FAIL media_count: got %zu want 5\n",
                      r.media_count);
         ++g_fail;
       }
@@ -115,6 +118,17 @@ int main() {
       if (std::string(png_back.begin(), png_back.end()) != sun_png) {
         fail("backslash media path did not normalize to the same blob");
       }
+
+      // 引用是 URL：百分号编码的文件名要解码后再找；资源名里真有 `%` 时原名优先，坏转义原样。
+      const auto text = [&](const char* path) {
+        const std::vector<char> bytes = q.get_media_file(r.title, path);
+        return std::string(bytes.begin(), bytes.end());
+      };
+      if (text("img/%E5%8F%A3%201.png") != "TABLE") fail("percent-encoded media path");
+      if (text("img\\%e5%8f%a3%201.png") != "TABLE") fail("percent-encoded backslash media path");
+      if (text("img/50%25.png") != "PERCENT") fail("a literal %XX name wins over its decoded form");
+      if (text("img/50%.png") != "PLAIN") fail("a dangling % is kept as is");
+      if (!text("img/%E5%8F.png").empty()) fail("an unknown encoded path is a miss");
 
       // Miss: an unknown path must return an empty buffer, not crash.
       std::vector<char> miss = q.get_media_file(r.title, "img/missing.png");

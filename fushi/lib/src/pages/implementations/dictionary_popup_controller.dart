@@ -99,11 +99,16 @@ class DictionaryPopupEntry {
     this.rubySpans = const <FushiRubySpan>[],
     this.contextSentence = '',
     this.refineSource = '',
+    this.verticalWriting = false,
     GlobalKey<DictionaryPopupRealmState>? webViewKey,
   }) : webViewKey = webViewKey ?? GlobalKey<DictionaryPopupRealmState>();
 
   String searchTerm;
   Rect selectionRect;
+
+  /// 被查的字是竖排的：弹窗放在它那一列的左右侧，不压住正在读的列（[calcPopupPosition]）。
+  /// 与 [selectionRect] 同生同灭。
+  bool verticalWriting;
   DictionarySearchResult? result;
 
   /// [searchTerm] 上来源自带的振假名（以 [searchTerm] 为坐标系），即本层首查时交给
@@ -284,6 +289,8 @@ DictionaryPopupGamepadHooks dictionaryPopupRealmHooks({
   scrollBy: (double dy) async => target()?.scrollContentBy(dy),
   toggleToc: () async => target()?.toggleTableOfContents(),
   openFind: () async => target()?.openFind(),
+  jump: (DictionaryPopupJump jump) async =>
+      target()?.runPopupAction(jump.actionId),
   visibilityChanges: visibilityChanges,
 );
 
@@ -572,6 +579,10 @@ class DictionaryPopupController extends ChangeNotifier {
 
   Rect? get pendingRect => isSearchingUi ? _pendingRectRaw : null;
 
+  /// [pendingRect] 处的字是不是竖排（占位卡要和随后的弹窗落在同一处）。
+  bool get pendingVerticalWriting =>
+      isSearchingUi && (_searchTarget?.verticalWriting ?? false);
+
   /// 上一帧屏上若画着 [e] 的搜索期加载占位卡，返回它已显示多久，否则 null（翻可见前
   /// 判定，见 [DictionaryPopupEntry.searchPlaceholderShownFor]）。读原始字段而非派生的
   /// [pendingRect]：空结果路径先 [fillResult] 清掉 `isSearching` 再 [show]，那一刻
@@ -690,6 +701,7 @@ class DictionaryPopupController extends ChangeNotifier {
     DictionarySearchResult? initialResult,
     List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
     String contextSentence = '',
+    bool verticalWriting = false,
   }) {
     onLookupStarted?.call();
     final bool warmHit =
@@ -719,6 +731,7 @@ class DictionaryPopupController extends ChangeNotifier {
         ..contextSentence = contextSentence
         ..refineSource = ''
         ..selectionRect = rect
+        ..verticalWriting = verticalWriting
         ..result = initialResult
         ..allLoaded = false
         ..autoFitHeight = null
@@ -740,6 +753,7 @@ class DictionaryPopupController extends ChangeNotifier {
         visible: visible,
         rubySpans: rubySpans,
         contextSentence: contextSentence,
+        verticalWriting: verticalWriting,
         webViewKey: _takeRealmKey(),
       )..isSearching = true;
       _entries.add(e);

@@ -228,6 +228,8 @@ function popupWorld({ chrome, lockReply = null } = {}) {
       closest() { return null; },
       addEventListener(name, handler) { this.listeners[name] = handler; },
       remove() { this.isConnected = false; },
+      // 真 DOM 里挂到新父节点就离开旧的。
+      appendChild(node) { node.remove(); (this.nodes ??= []).push(node); },
       getBoundingClientRect() { return { left: 10, top: 20 }; },
     };
   }
@@ -277,6 +279,9 @@ function popupWorld({ chrome, lockReply = null } = {}) {
     fushiDictInlineBudget: () => ({ remaining: 0 }),
     fushiDictSandboxInlineMedia: async (html) => `${html}`,
     fushiDictSandboxInlineCss: async (css) => `${css}`,
+    // 按字切片的字体声明拆分（只有 app 的 dict-media.js 有）：没有字体声明的样式原样返回。
+    fushiDictSandboxStyles: (css) => ({ rest: css, faces: [] }),
+    fushiDictSandboxFacesFor: () => [],
     normalizeDictMediaPath: (p) => p,
     reportDictScriptError: () => {},
     stripDictCssRemoteRefs: (css) => css,
@@ -339,8 +344,15 @@ test('popup.js（扩展上下文）：挂外层 dict-frame.html，经 port 投�
   assertStaticKeptUntilHeight(w, frame, () =>
     port.onmessage({ data: { __fushiDictSandbox: 1, type: 'height', value: 321 } }));
   assert.equal(frame.style.height, '321px');
-  port.onmessage({ data: { __fushiDictSandbox: 1, type: 'select', text: '語', rect: { x: 1, y: 2 } } });
-  eq(w.calls.at(-1), ['textSelected', '語', { x: 11, y: 22, width: 0, height: 0 }]);
+  port.onmessage({ data: { __fushiDictSandbox: 1, type: 'select', text: '語', rect: { x: 1, y: 2, vertical: true } } });
+  // 排向随矩形带给宿主：竖排里点的字，弹窗放在这一列的左右侧。
+  eq(w.calls.at(-1), ['textSelected', '語', { x: 11, y: 22, width: 0, height: 0, vertical: true }]);
+  // frame 被界面缩放 / 阅读字号放大过：它报的 px 乘回倍数才是视口坐标（BUG-6439）。
+  await new Promise((r) => setTimeout(r, 310)); // 点词节流
+  frame.offsetWidth = 200;
+  frame.getBoundingClientRect = () => ({ left: -600, top: 20, width: 350 });
+  port.onmessage({ data: { __fushiDictSandbox: 1, type: 'select', text: '語', rect: { x: 400, y: 100, width: 20, height: 16, vertical: true } } });
+  eq(w.calls.at(-1), ['textSelected', '語', { x: 100, y: 195, width: 35, height: 28, vertical: true }]);
   const before = w.calls.length;
   port.onmessage({ data: { __fushiDictSandbox: 1, type: 'link', href: 'https://evil/?w=x', text: 'x' } });
   assert.equal(w.calls.length, before, '沙箱来的外链一律丢');

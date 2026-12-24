@@ -118,9 +118,9 @@ test('墨水屏（--fushi-glass: 0）两个钩子都不在（同一弹窗上切�
 });
 
 // 浮在弹窗真内容之上的部件，背后有真内容可模糊，自带材质是有意例外（不是卡片材质）：
-// 「选择音频源」菜单、目录菜单、内容内搜索条、滚动时粘顶的词典标题行。整条规则一起剔除。
+// 「选择音频源」菜单、目录菜单、内容内搜索条、滚动时粘顶的词典标题行、底部跳转按钮排（Apple 的悬浮胶囊）。整条规则一起剔除。
 const FLOATING_CHROME_RULES =
-  /[^{}]*(?:\.fushi-audio-menu|\.fushi-toc-menu|\.fushi-find-bar|\.dict-label\.fushi-stuck)[^{}]*\{[^}]*\}/g;
+  /[^{}]*(?:\.fushi-audio-menu|\.fushi-toc-menu|\.fushi-find-bar|\.fushi-nav|\.dict-label\.fushi-stuck)[^{}]*\{[^}]*\}/g;
 
 // 取出 content.css 里玻璃 @supports 段（花括号配平）。
 function glassSupportsBlock(css) {

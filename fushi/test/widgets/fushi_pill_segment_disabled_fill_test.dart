@@ -56,4 +56,35 @@ void main() {
     );
     expect(fills, isNot(contains(theme.colorScheme.primary)));
   });
+
+  testWidgets('柔和样式：选中段是 secondaryContainer，轨道不铺底', (
+    WidgetTester tester,
+  ) async {
+    final ThemeData theme = ThemeData(colorSchemeSeed: Colors.teal);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: theme,
+        home: Scaffold(
+          body: Center(
+            child: FushiPillSegmentedButton<int>(
+              tonal: true,
+              segments: const <ButtonSegment<int>>[
+                ButtonSegment<int>(value: 0, label: Text('A')),
+                ButtonSegment<int>(value: 1, label: Text('B')),
+              ],
+              selected: const <int>{0},
+              onSelectionChanged: (Set<int> _) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final List<Color?> fills = tester
+        .widgetList<AnimatedContainer>(find.byType(AnimatedContainer))
+        .map((AnimatedContainer c) => (c.decoration as ShapeDecoration?)?.color)
+        .toList();
+    expect(fills, contains(theme.colorScheme.secondaryContainer));
+    expect(fills, isNot(contains(theme.colorScheme.primary)));
+  });
 }

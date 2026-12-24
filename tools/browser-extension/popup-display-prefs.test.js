@@ -94,6 +94,7 @@ function appTheme(overrides) {
     '--fushi-dedup-pitch': '1',
     '--fushi-harmonic-frequency': '1',
     '--fushi-expression-tags': '0',
+    '--fushi-popup-nav': '1',
     '--fushi-collapse-dicts': '1',
     '--fushi-compact-glossaries': '0',
     '--fushi-auto-expand-rows': '1',
@@ -123,6 +124,7 @@ test('解码器把 app 下发的显示偏好落到 popup.js 读的同名全局�
   assert.strictEqual(w.deduplicatePitchAccents, true);
   assert.strictEqual(w.harmonicFrequency, true);
   assert.strictEqual(w.showExpressionTags, true);
+  assert.strictEqual(w.popupNavButtons, true);
   assert.strictEqual(w.collapseDictionaries, true);
   assert.strictEqual(w.compactGlossaries, true);
   assert.strictEqual(w.autoExpandRows, 3);
@@ -138,6 +140,7 @@ test('旧 app（缺键）与坏数据：按关 / 未设处理，名单归空，�
   const w = realm.window;
   assert.strictEqual(w.harmonicFrequency, false);
   assert.strictEqual(w.collapseDictionaries, false);
+  assert.strictEqual(w.popupNavButtons, false, '旧 app 不下发 → 不出按钮排');
   assert.strictEqual(w.autoExpandRows, undefined);
   assert.strictEqual(w.collapsedDictionaryNames.length, 0);
   assert.strictEqual(w.expandedDictionaryNames.length, 0);

@@ -204,6 +204,11 @@ void main() {
       expect(repo.popupMaxHeight, kLookupPopupDefaultHeight);
     });
 
+    test('popupNavButtons / popupMiningSchemeDetails default to on', () {
+      expect(repo.popupNavButtons, true);
+      expect(repo.popupMiningSchemeDetails, true);
+    });
+
     test('popupInstantScroll defaults to false (smooth/animated scroll)', () {
       // TODO-076: instant (no-animation) jump scrolling is an e-ink opt-in,
       // so a fresh / never-toggled install must default to smooth scrolling.

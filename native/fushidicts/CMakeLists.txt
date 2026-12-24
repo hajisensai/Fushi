@@ -78,6 +78,7 @@ add_library(fushidicts STATIC
     fushidicts_src/hash/key_index.cpp
     fushidicts_src/hash/dict_index.cpp
     fushidicts_src/hash/headword_index.cpp
+    fushidicts_src/hash/search_scopes.cpp
     fushidicts_src/importer.cpp
     fushidicts_src/memory/memory.cpp
     fushidicts_src/zip/zip.cpp
@@ -98,6 +99,7 @@ add_library(fushidicts STATIC
     fushidicts_src/lookup.cpp
     fushidicts_src/tokenize.cpp
     fushidicts_src/util/redirect_glossary.cpp
+    fushidicts_src/util/scope_sources.cpp
 )
 
 target_compile_features(fushidicts PUBLIC

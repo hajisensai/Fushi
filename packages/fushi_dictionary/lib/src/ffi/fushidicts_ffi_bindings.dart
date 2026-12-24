@@ -781,6 +781,9 @@ final class FfiHeadwordRow extends Struct {
   external int recordCount;
   @Int32()
   external int flags;
+  external Pointer<Utf8> text;
+  external Pointer<Utf8> anchor;
+  external Pointer<Utf8> title;
 }
 
 final class FfiHeadwordRows extends Struct {
@@ -843,6 +846,8 @@ final class FfiSpecialKeyGroup extends Struct {
   external Pointer<FfiSpecialKeyPage> pages;
   @Int32()
   external int count;
+  @Int32()
+  external int contents;
 }
 
 final class FfiSpecialKeyGroups extends Struct {
@@ -855,6 +860,7 @@ typedef _HeadwordSearchNative =
     FfiHeadwordGroups Function(
       Pointer<Void> handle,
       Pointer<Utf8> query,
+      Int32 scope,
       Int32 match,
       Pointer<Pointer<Utf8>> dicts,
       Int32 dictCount,
@@ -868,6 +874,7 @@ typedef HeadwordSearchDart =
     FfiHeadwordGroups Function(
       Pointer<Void> handle,
       Pointer<Utf8> query,
+      int scope,
       int match,
       Pointer<Pointer<Utf8>> dicts,
       int dictCount,
@@ -943,6 +950,10 @@ typedef _HeadwordStateNative =
     Int32 Function(Pointer<Void> handle, Pointer<Utf8> dict);
 typedef HeadwordStateDart =
     int Function(Pointer<Void> handle, Pointer<Utf8> dict);
+typedef _HeadwordTraitsNative =
+    Uint32 Function(Pointer<Void> handle, Pointer<Utf8> dict);
+typedef HeadwordTraitsDart =
+    int Function(Pointer<Void> handle, Pointer<Utf8> dict);
 typedef _HeadwordDescriptionNative =
     Pointer<Utf8> Function(Pointer<Void> handle, Pointer<Utf8> dict);
 typedef HeadwordDescriptionDart =
@@ -1003,6 +1014,9 @@ class FushidictsHeadwordBindings {
       state = lib.lookupFunction<_HeadwordStateNative, HeadwordStateDart>(
         'fushidicts_headword_state',
       ),
+      traits = lib.lookupFunction<_HeadwordTraitsNative, HeadwordTraitsDart>(
+        'fushidicts_headword_traits',
+      ),
       description = lib
           .lookupFunction<_HeadwordDescriptionNative, HeadwordDescriptionDart>(
             'fushidicts_headword_description',
@@ -1024,6 +1038,7 @@ class FushidictsHeadwordBindings {
   final HeadwordRecordsDart records;
   final FreeStructDart<FfiHeadwordRecords> freeRecords;
   final HeadwordStateDart state;
+  final HeadwordTraitsDart traits;
   final HeadwordDescriptionDart description;
   final _FreeStringDart freeString;
 }
@@ -1041,6 +1056,7 @@ const List<String> _kHeadwordSymbols = <String>[
   'fushidicts_headword_records',
   'fushidicts_free_headword_records',
   'fushidicts_headword_state',
+  'fushidicts_headword_traits',
   'fushidicts_headword_description',
 ];
 

@@ -91,7 +91,7 @@ final class DictBrowseAnchorLink extends DictBrowseLink {
   String toString() => 'DictBrowseAnchorLink(#$anchor)';
 }
 
-/// `entry://X`、`entry://X#id`、`bword://X`、相对键 `X`：指向词条 X（可带锚点）。
+/// `entry://X`、`entry://X#id`、`bword://X`、相对键 `X`、`?query=X`：指向词条 X（可带锚点）。
 final class DictBrowseEntryLink extends DictBrowseLink {
   const DictBrowseEntryLink(this.key, {this.anchor});
 

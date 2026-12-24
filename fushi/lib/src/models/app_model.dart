@@ -4759,6 +4759,11 @@ class AppModel
       }
     }
 
+    await _guardInitIo(
+      'carry-over-vertical-dicts',
+      dictionaryMaintenance.carryOverVerticalDictionaries(),
+    );
+
     // TODO-1260：内部对每本词典的资源目录做 exists() 探测（数据根派生），同样叠超时。
     ErrorLogService.instance.markInitStep(
       'rebuild-dict-paths（词典资源目录 exists + 物化探测）',
