@@ -140,6 +140,9 @@ add_fushi_test(excluded_dictionaries_lookup_test excluded_dictionaries_lookup_te
 # index.json 的 sourceLanguage / targetLanguage 写回导入输出目录（app / 服务端从输出目录读
 # 语言给词典管理按语言分组）；不带语言的源输出逐字节不变，非字符串 / 空串当缺席。
 add_fushi_test(index_language_roundtrip_test index_language_roundtrip_test.cpp)
+# BUG-6454：Yomitan 各 bank 与 index.json 里的 JSON 转义（\uXXXX、\"、\/）入库前解码，
+# 写回输出 index.json 时只转义一次。
+add_fushi_test(yomitan_json_escapes_test yomitan_json_escapes_test.cpp)
 # BUG-1665: an MDX @@@LINK= redirect entry (definition bytes copied from its
 # lemma at import) must collapse into the lemma at lookup time, so the popup
 # header / mined Anki term is the dictionary form, not the inflected surface.

@@ -458,8 +458,8 @@ void DictionaryQuery::add_dict(const std::string& path, DictionaryType type, std
     if (glz::read_json(index, index_buf)) {
       return;
     }
-    // Index::title is a std::string_view into index_buf (glaze parses strings
-    // zero-copy). It MUST be copied into the owned dict.name *before* index_buf
+    // Index::title usually points into index_buf (JsonText is zero-copy unless the
+    // JSON has escapes). It MUST be copied into the owned dict.name *before* index_buf
     // leaves this scope. Reading index.title after the buffer was freed was a
     // use-after-free: the recycled heap chunk had its leading bytes overwritten
     // by an allocator free-list pointer, so dict.name became
