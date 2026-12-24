@@ -436,7 +436,8 @@ def main() -> None:
         print("Nothing to mirror into " + path + "; left untouched.")
         return
 
-    with open(path, "w", encoding="utf-8") as f:
+    # Same bytes on every OS: the signature covers them exactly.
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, ensure_ascii=False, indent=2)
         f.write("\n")
     print(

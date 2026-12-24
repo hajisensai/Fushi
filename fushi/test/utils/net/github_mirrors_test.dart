@@ -35,7 +35,10 @@ void main() {
         urls.last,
         'https://raw.githubusercontent.com/bloc97/Anime4K/master/glsl/a.glsl',
       );
-      expect(urls.where(isGitHubMirrorUrl), isEmpty);
+      expect(
+        urls.where((String u) => kGitHubMirrorPrefixes.any(u.startsWith)),
+        isEmpty,
+      );
     });
 
     test('读取器请求时现读：重新打开立即恢复镜像候选', () {
@@ -47,14 +50,6 @@ void main() {
       expect(
         gitHubMirrorCandidates(direct),
         hasLength(1 + kGitHubMirrorPrefixes.length),
-      );
-    });
-
-    test('isGitHubMirrorUrl 分档不受开关影响（仍认得出镜像 URL）', () {
-      gitHubMirrorsEnabledReader = () => false;
-      expect(
-        isGitHubMirrorUrl('${kGitHubMirrorPrefixes.first}https://github.com/x'),
-        isTrue,
       );
     });
   });

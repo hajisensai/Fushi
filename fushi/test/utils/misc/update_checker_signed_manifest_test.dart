@@ -209,6 +209,30 @@ void main() {
     expect(tags(result.releases), <String>['v9.0.0']);
   });
 
+  test('官网与 GitHub 同一口径：要验签，不收未签名的清单，旧签名算重放', () async {
+    final String official = officialManifestUrl(signedUrl)!;
+    final signed = await fetch(
+      direct: <String, String>{official: _signed(_manifest('9.0.0'), at: 2000)},
+    );
+    expect(
+      (await offered(signed.releases, current: '1.0.0'))!.metadataTrusted,
+      isTrue,
+    );
+    expect(signedManifestFloor(stored, UpdateChannel.stable), 2000);
+
+    final String unsigned = officialManifestUrl(kStableManifestUrl)!;
+    for (final Map<String, String> bad in <Map<String, String>>[
+      <String, String>{unsigned: _manifest('9.0.0')},
+      <String, String>{official: _manifest('9.0.0')},
+      <String, String>{official: _signed(_manifest('9.0.0'), seed: 9)},
+      <String, String>{official: _signed(_manifest('8.0.0'), at: 1000)},
+    ]) {
+      final result = await fetch(direct: bad);
+      expect(result.releases, isEmpty, reason: '$bad');
+      expect(result.asked, isNot(contains(unsigned)));
+    }
+  });
+
   test('接受过新清单后，重放旧的签名清单不采用；重签的旧版本可以', () async {
     await fetch(
       direct: <String, String>{

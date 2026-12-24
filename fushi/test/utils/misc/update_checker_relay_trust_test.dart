@@ -9,9 +9,10 @@ import 'package:fushi/src/utils/adaptive/legacy_design_compat.dart';
 import 'package:fushi/src/utils/misc/platform_updater.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
 import 'package:fushi_engine/updates/release_model.dart';
+import 'package:fushi_engine/updates/update_manifest_signature.dart';
 import 'package:material_ui/material_ui.dart';
 
-// BUG-6474：清单签名启用之前，第三方镜像给的更新信息只够提示「有新版」——地址必须指向本仓库
+// BUG-6474：可信来源（GitHub 直连、官网）都取不到时才用第三方镜像，它给的更新信息只够提示「有新版」——地址必须指向本仓库
 // release、不自动安装、不当提权哈希的依据，包也不再经镜像下载。启用之后见
 // update_checker_signed_manifest_test.dart。
 
@@ -29,15 +30,17 @@ Map<String, dynamic> _asset({String name = _name, String url = _url}) =>
       kAssetMetadataTrustedKey: true,
     };
 
-String _manifest([List<Map<String, dynamic>>? assets]) =>
-    jsonEncode(<String, dynamic>{
-      'schemaVersion': kUpdateManifestSchemaVersion,
-      'version': '9.0.0',
-      'tag': 'v9.0.0',
-      'prerelease': false,
-      'notes': '',
-      'assets': assets ?? <Map<String, dynamic>>[_asset()],
-    });
+String _manifest([
+  List<Map<String, dynamic>>? assets,
+  String version = '9.0.0',
+]) => jsonEncode(<String, dynamic>{
+  'schemaVersion': kUpdateManifestSchemaVersion,
+  'version': version,
+  'tag': 'v$version',
+  'prerelease': false,
+  'notes': '',
+  'assets': assets ?? <Map<String, dynamic>>[_asset()],
+});
 
 String _apiRelease({String? page}) => jsonEncode(<String, dynamic>{
   'tag_name': 'v9.0.0',
@@ -51,20 +54,39 @@ String _apiRelease({String? page}) => jsonEncode(<String, dynamic>{
   ],
 });
 
+const String api = 'https://api.github.com/repos/$kGitHubRepo/releases/latest';
+const String latest = kStableReleasesLatestUrl;
+
 void main() {
-  /// 直连按 [direct] 应答，每个镜像前缀都按 [mirror] 应答；返回 Windows 选中的包。
+  /// 直连按 [direct] 应答，每个镜像前缀都按 [mirror] 应答，官网按 [official] 应答（键都是
+  /// GitHub 直链），各自等 [directDelay] / [officialDelay]；返回 Windows 选中的包。
   Future<({List<Map<String, dynamic>> releases, UpdateAsset? asset})> check({
     Map<String, String> direct = const <String, String>{},
     Map<String, String> mirror = const <String, String>{},
+    Map<String, String> official = const <String, String>{},
+    Duration directDelay = Duration.zero,
+    Duration officialDelay = Duration.zero,
+    String current = '1.0.0',
+    void Function(String url)? onRequest,
   }) async {
+    final Map<String, String> site = <String, String>{
+      for (final MapEntry<String, String> e in official.entries)
+        officialManifestUrl(e.key)!: e.value,
+    };
     final List<Map<String, dynamic>> releases =
         await UpdateChecker.fetchReleasesForChannelForTest(
-          _FakeHttpClient((String url) {
+          _FakeHttpClient((String url) async {
+            onRequest?.call(url);
+            if (Uri.parse(url).host == 'fushi.moe') {
+              await Future<void>.delayed(officialDelay);
+              return site[url];
+            }
             for (final String prefix in updateCheckProxyPrefixes) {
               if (url.startsWith(prefix)) {
                 return mirror[url.substring(prefix.length)];
               }
             }
+            await Future<void>.delayed(directDelay);
             return direct[url];
           }),
           UpdateChannel.stable,
@@ -73,16 +95,13 @@ void main() {
     final UpdateReleaseSelection? selection =
         await selectUpdateReleaseForCurrentPlatform(
           releases,
-          currentVersion: '1.0.0',
+          currentVersion: current,
           channel: UpdateChannel.stable,
           updater: WindowsUpdater(),
         );
     return (releases: releases, asset: selection?.asset);
   }
 
-  const String api =
-      'https://api.github.com/repos/$kGitHubRepo/releases/latest';
-  const String latest = kStableReleasesLatestUrl;
   const String redirect = '302 https://x/releases/tag/v9.0.0';
 
   test('直连给的清单 / API / 302 可信，镜像给的都不可信，印记不能自带', () async {
@@ -99,6 +118,111 @@ void main() {
       final UpdateAsset? viaMirror = (await check(mirror: answer)).asset;
       expect(viaMirror!.url, viaDirect.url, reason: source);
       expect(viaMirror.metadataTrusted, isFalse, reason: source);
+    }
+  });
+
+  group('官网（fushi.moe）给的清单', () {
+    const String site = kStableManifestUrl;
+
+    test('GitHub 连不上、官网可用：按可信处理，可自动安装、包可走镜像', () async {
+      final UpdateAsset asset = (await check(
+        official: <String, String>{site: _manifest()},
+      )).asset!;
+      expect(asset.metadataTrusted, isTrue);
+      expect(asset.sha256Digest, _digest);
+      expect(mayDownloadViaRelay(asset, WindowsUpdater()), isTrue);
+    });
+
+    test('第三方镜像更快，官网也可用：等官网，不退化成只提示', () async {
+      final UpdateAsset asset = (await check(
+        official: <String, String>{site: _manifest()},
+        officialDelay: const Duration(milliseconds: 60),
+        mirror: <String, String>{site: _manifest()},
+      )).asset!;
+      expect(asset.metadataTrusted, isTrue);
+    });
+
+    test('只有第三方镜像可用：仍只提示', () async {
+      final UpdateAsset asset = (await check(
+        mirror: <String, String>{site: _manifest()},
+      )).asset!;
+      expect(asset.metadataTrusted, isFalse);
+    });
+
+    test('官网把请求转去别的主机：不算官网，不跟过去', () async {
+      final List<String> asked = <String>[];
+      final result = await check(
+        official: <String, String>{
+          site: '302 https://evil.example/latest.json',
+        },
+        direct: <String, String>{
+          'https://evil.example/latest.json': _manifest(),
+        },
+        onRequest: asked.add,
+      );
+      expect(result.releases, isEmpty);
+      expect(asked, contains(officialManifestUrl(site)));
+      expect(asked, isNot(contains('https://evil.example/latest.json')));
+    });
+
+    test('官网清单比 GitHub 旧：两边都通用 GitHub 的；只剩官网时不降级', () async {
+      final Map<String, String> stale = <String, String>{
+        site: _manifest(null, '8.0.0'),
+      };
+      final result = await check(
+        direct: <String, String>{site: _manifest()},
+        directDelay: const Duration(milliseconds: 60),
+        official: stale,
+      );
+      expect(result.releases.single['tag_name'], 'v9.0.0');
+      expect((await check(official: stale, current: '9.0.0')).asset, isNull);
+    });
+
+    test('只收本体三个通道的清单与签名版；测试版的包不去官网下', () {
+      expect(
+        officialManifestUrl(kDebugManifestUrl),
+        'https://fushi.moe/releases/v/update-manifest/'
+        'latest-debug-fushi.json?src=r2',
+      );
+      expect(
+        officialManifestUrl(signedManifestUrl(kStableManifestUrl)),
+        'https://fushi.moe/releases/v/update-manifest/'
+        'latest-stable-fushi.signed.json?src=r2',
+      );
+      expect(officialManifestUrl(kDebugPulseUrl), isNull);
+      expect(officialManifestUrl(kLegacyStableManifestUrl), isNull);
+      expect(
+        updateDownloadUrls(
+          'https://github.com/hajisensai/Fushi/releases/download/'
+          'fushi-debug-rolling/fushi-9.0.0-debug.5-windows-setup.exe',
+        ).where((String u) => UpdateOrigin.of(u) == UpdateOrigin.official),
+        isEmpty,
+      );
+    });
+  });
+
+  test('来源按协议与主机精确匹配，认不出的一律不可信', () {
+    for (final String url in <String>[
+      kStableManifestUrl,
+      api,
+      latest,
+      officialManifestUrl(kStableManifestUrl)!,
+    ]) {
+      expect(UpdateOrigin.of(url).trusted, isTrue, reason: url);
+    }
+    for (final String url in <String>[
+      for (final String prefix in updateCheckProxyPrefixes)
+        '$prefix$kStableManifestUrl',
+      'http://fushi.moe/a.json',
+      'https://fushi.moe:8443/a.json',
+      'https://fushi.moe@evil.example/a.json',
+      'https://fushi.moe.evil.example/a.json',
+      'https://www.fushi.moe/a.json',
+      'https://evilfushi.moe/a.json',
+      'https://raw.githubusercontent.com.evil.example/a.json',
+      'a',
+    ]) {
+      expect(UpdateOrigin.of(url).trusted, isFalse, reason: url);
     }
   });
 
@@ -298,19 +422,20 @@ class _FakeUpdater extends PackageManagedUpdater {
 class _FakeHttpClient implements HttpClient {
   _FakeHttpClient(this.answer);
 
-  final String? Function(String url) answer;
+  final Future<String?> Function(String url) answer;
 
   @override
   Future<HttpClientRequest> getUrl(Uri url) async =>
-      _FakeRequest(answer(url.toString()));
+      _FakeRequest(this, await answer(url.toString()));
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _FakeRequest implements HttpClientRequest {
-  _FakeRequest(this.answer);
+  _FakeRequest(this.client, this.answer);
 
+  final _FakeHttpClient client;
   final String? answer;
 
   @override
@@ -319,8 +444,14 @@ class _FakeRequest implements HttpClientRequest {
   @override
   bool followRedirects = true;
 
+  /// 与真 [HttpClient] 一样，[followRedirects] 开着时跟到重定向的目标。
   @override
-  Future<HttpClientResponse> close() async => _FakeResponse(answer);
+  Future<HttpClientResponse> close() async {
+    final String? to = answer;
+    return to != null && to.startsWith('302 ') && followRedirects
+        ? (await client.getUrl(Uri.parse(to.substring(4)))).close()
+        : _FakeResponse(to);
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

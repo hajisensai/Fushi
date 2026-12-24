@@ -433,7 +433,7 @@ void main() {
 
   group('manifest candidate fallback (direct-first + mirror prefixes)', () {
     test(
-      'beta manifest URL candidates: direct first, then gh proxy prefixes',
+      'beta manifest URL candidates: direct, fushi.moe, then gh proxy prefixes',
       () {
         final List<String> urls = updateCheckUrls(
           manifestUrlForChannel(UpdateChannel.beta)!,
@@ -443,7 +443,8 @@ void main() {
           kBetaManifestUrl,
           reason: 'direct raw must be first',
         );
-        for (final String u in urls.skip(1)) {
+        expect(urls[1], officialManifestUrl(kBetaManifestUrl));
+        for (final String u in urls.skip(2)) {
           expect(
             u.endsWith(kBetaManifestUrl),
             isTrue,

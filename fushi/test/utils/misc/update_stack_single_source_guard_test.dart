@@ -80,6 +80,46 @@ void main() {
       if (_consumesReleaseJson(e.value)) e.key,
   }..removeWhere((String p) => p.endsWith('updates/release_model.dart'));
 
+  test('哪些更新来源可信只由 UpdateOrigin 定义，消费端都从它派生', () {
+    const String home = 'lib/src/utils/misc/update_checker_net.dart';
+    final Iterable<SourceFile> sources = libFiles.where(
+      (SourceFile f) => updateScope.contains(f.path.replaceAll(r'\', '/')),
+    );
+    expect(sources.map((SourceFile f) => f.path), contains(home));
+
+    // 盖可信印记的唯一关口：只许传来源的结论；写死 true 只有验签通过那一处。
+    final List<String> stamps = <String>[
+      for (final SourceFile f in sources)
+        for (final RegExpMatch m in RegExp(
+          r'\btrusted:\s*([^,)\n]+)',
+        ).allMatches(f.text))
+          if (f.path != home) m.group(1)!,
+    ];
+    expect(stamps.where((String s) => s == 'true'), hasLength(1));
+    expect(
+      stamps.where((String s) => s != 'true'),
+      everyElement(endsWith('.origin.trusted')),
+    );
+    expect(stamps.length, greaterThan(3));
+
+    // 别处不许自己认主机 / 镜像前缀来判断可信。
+    final List<String> hosts = <String>[
+      for (final SourceFile f in sources)
+        if (f.path != home &&
+            RegExp(
+              r'\bisGitHubMirrorUrl\b|fushi\.moe/releases|UpdateOrigin\.\w+\(trusted',
+            ).hasMatch(f.text))
+          f.path,
+    ];
+    expect(hosts, isEmpty);
+    expect(
+      RegExp(
+        r'\(trusted: true\)',
+      ).allMatches(libFiles.firstWhere((SourceFile f) => f.path == home).text),
+      hasLength(2),
+    );
+  });
+
   test('fixture sanity: the scanned sets are not empty', () {
     expect(updateScope.length, greaterThan(20));
     expect(

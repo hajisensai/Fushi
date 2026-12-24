@@ -51,13 +51,34 @@ GitHub 默认分支是 `develop`（用户 2026-11-25 拍板：开发分支才是
 - 服务端 `hajisensai/fushi-server`：`release-server.yml` 的 plan step 把同名变量交给 `tool/server_release_plan.py`，暂停时 auto 不再挑「develop 新提交 → debug」，app 正式版 / beta 的服务端候选照常。注意可复用 workflow 的 `vars` 取的是**调用方**仓的变量，所以要连服务端 debug 一起停，得在 fushi-server 上另设同名变量（`--repo hajisensai/fushi-server`）；只在本仓设时服务端 debug 照发（它不进五端 app 的更新通道，不影响测试版试用）。
 - 守卫：`fushi/test/build/release_debug_pause_guard_test.dart`（每处引用必须是 `!(vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true' && (github.event_name == 'push' || github.event.inputs.channel == 'debug'))` 整体表达式、哪些 job 挡哪些不挡、服务端暂停判断排在 formal / beta 之后）、`tool/check_release_policy.ps1`（同一表达式与出现次数）、`tool/server_release_plan_test.py`。
 
+### 更新清单的三个来源（BUG-6474）
+
+客户端按这个顺序取 `latest-<channel>-fushi.json`：
+
+1. GitHub 直连（`raw.githubusercontent.com`，`update-manifest` 分支）；
+2. 官网 `https://fushi.moe/releases/v/update-manifest/<文件>?src=r2`；
+3. 第三方 GitHub 镜像。
+
+三路同时请求，前两路都失败才用第 3 路。前两路可信：可以自动安装，包哈希可当 Windows 提权凭据，包可以经镜像下载（按哈希校验）。第 3 路只提示有新版。官网那路不跟随跳转，转去别的主机就当没取到。GitHub 与官网前后脚都答时用 GitHub 的；只有官网答时可能比 GitHub 旧，效果只是晚一点看到新版，不会降级。「哪些来源可信」只写在 `update_checker_net.dart` 的 `UpdateOrigin`。
+
+官网那份存在 R2 桶 `fushi-releases` 的 `releases/update-manifest/` 下，走官网 Worker 现成的版本化路由，不用改 Worker 就能取到。只有 `.github/workflows/publish-official-manifest.yml` 写它，规则在 `tool/publish_official_manifest.mjs`：
+
+- **正式版**：`mirror-releases.yml` 把包镜像成功后，由它的最后一个 job 发。逐个确认清单里的包能从官网取到、大小一致，才换清单；超过 300 MB、本来就不镜像的包不等。镜像被跳过（如超出 8 GB 预算）时，官网继续给上一版清单。
+- **beta / debug**：`publish_update_manifest.sh` 推完清单后 dispatch。这两个通道的包不在官网，客户端按 tag 形状知道，不会去官网下包，只从 GitHub 或镜像下。
+- **不倒退**：每次都读分支最新提交，同一通道串行；官网现有的发布序号或签名时刻更新时不覆盖。读不到官网现状、签名对不上清单，都直接失败、留着旧清单。
+- **撤回坏版本**：改完 `update-manifest` 分支后，再运行 `gh workflow run publish-official-manifest.yml -f channel=<stable|beta|debug> -f allow_rollback=true`。
+- 用的是 `mirror-releases.yml` 已有的 `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID`，没有新 secret。
+
+把测试版的包也镜像上去目前没做：一次 debug 发布六个包约 1.6 GB（2026-12-25 的清单），正式版留两版已占约 4 GB，免费额度 10 GB、预算线 8 GB。
+
 ### 更新清单签名（BUG-6456）
 
 更新清单会经第三方 GitHub 镜像取回。配了签名私钥后，`tool/publish_update_manifest.sh` 在同一个提交里多写一份 `latest-<channel>-fushi.signed.json`（`tool/sign_update_manifest.py`，ECDSA P-256）：`payload` 是清单原始字节的 base64，`signedAt` 是签名时刻，`signature` 覆盖两者。未签名的 `latest-<channel>-fushi.json` 照常发，给没有内置公钥的旧客户端。
 
-客户端公钥在 `packages/fushi_engine/lib/updates/update_manifest_signature.dart` 的 `kUpdateManifestPublicKeys`。**列表为空（现状）= 不验签**：第三方镜像给的清单只用来提示有新版，不自动安装、包不走镜像（BUG-6474）。非空时：
+客户端公钥在 `packages/fushi_engine/lib/updates/update_manifest_signature.dart` 的 `kUpdateManifestPublicKeys`。**列表为空（现状）= 不验签**，按上一节的来源定可信。非空时三个来源一律要验签，GitHub 直连与官网也不例外：
 
 - 只认签名清单，每个镜像候选各自验签；验签通过就是可信的，自动安装和经镜像下载包都恢复；各通道记住接受过的最新 `signedAt`（偏好 `update_manifest_signed_at`），更早的一律不收，镜像不能重放旧清单。新装的客户端没有记录，挡不住第一次就拿到旧清单，版本比较仍不会让它装回比自己旧的版本，但镜像能让它装上比自己新、却已被撤回或不是最新的版本。
+- 官网同样只认 `.signed.json`，未签名的那份不看。
 - 取不到签名清单时只回退**直连**的 GitHub API，不走镜像，也不走 302 跳转（拿不到哈希）。
 - 没有公布 SHA-256 的包不提供安装。
 
@@ -74,12 +95,12 @@ python3 tool/sign_update_manifest.py public-key update-manifest.pem
 python3 tool/sign_update_manifest.py public-key update-manifest-spare.pem
 ```
 
-4. 等 debug、beta、stable 各发过一次，确认 `update-manifest` 分支上三个 `latest-<channel>-fushi.signed.json` 都在。发正式版的那个提交必须已带签名脚本（`main` 要到正式版发布后才从 `develop` 同步），否则只更新未签名的那份。不想等正式版，就照下面「手工改清单」的命令给现有的 `latest-stable-fushi.json` 签一份提交上去。还没有签名清单的通道，新客户端只能靠直连 GitHub API 更新。
+4. 等 debug、beta、stable 各发过一次，确认 `update-manifest` 分支上三个 `latest-<channel>-fushi.signed.json` 都在。发正式版的那个提交必须已带签名脚本（`main` 要到正式版发布后才从 `develop` 同步），否则只更新未签名的那份。不想等正式版，就照下面「手工改清单」的命令给现有的 `latest-stable-fushi.json` 签一份提交上去，再运行 `gh workflow run publish-official-manifest.yml -f channel=stable` 放上官网。还没有签名清单的通道，新客户端只能靠直连 GitHub API 更新。
 5. 把两把公钥加进 `kUpdateManifestPublicKeys`，随下一版发出。主用私钥丢了或泄露，把 secret 换成备用那把就行；两把都丢时，已装的客户端只能靠直连 GitHub API 更新。此后装了新版的客户端才受保护。
 
 - **换钥匙**：先把新公钥加进列表（新旧并存）发一版，等用户升上来，再换 secret；等各通道的 `.signed.json` 都由新私钥签过，最后删旧公钥。secret 里的私钥不在这份列表里时，发布脚本直接报错。
 - **启用后不能删 secret**：分支上已有 `.signed.json` 而私钥为空时发布会失败，否则验签的客户端会停在旧清单上而没人发现。
-- **手工改清单（撤回坏版本）**：改完必须重签并一起提交，否则验签的客户端看不到：
+- **手工改清单（撤回坏版本）**：改完必须重签并一起提交，否则验签的客户端看不到；官网那份按上一节的命令另外更新：
   `UPDATE_MANIFEST_SIGNING_KEY="$(cat update-manifest.pem)" python3 tool/sign_update_manifest.py sign latest-stable-fushi.json`
   如果是用 `git revert` 把清单和 `.signed.json` 一起退回旧提交，先删掉 `.signed.json` 再签：内容相同的清单不会重签，而旧的签名时刻会被客户端当成重放拒收。
 

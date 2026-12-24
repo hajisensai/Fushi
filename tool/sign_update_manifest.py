@@ -80,7 +80,9 @@ def sign(manifest_path: str, pem: str) -> None:
         sys.exit("signing key is not in the client's kUpdateManifestPublicKeys")
 
     with open(manifest_path, "rb") as f:
-        manifest = f.read()
+        # A Windows checkout may hold CRLF while git stores (and serves) LF; the
+        # payload must be the published bytes.
+        manifest = f.read().replace(b"\r\n", b"\n")
     payload = base64.b64encode(manifest).decode()
     out = re.sub(r"\.json$", ".signed.json", manifest_path)
     previous = _load(out)

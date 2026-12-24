@@ -42,6 +42,59 @@ List<String> get updateCheckProxyPrefixes => activeGitHubMirrorPrefixes;
 /// 让下载引擎继续回退 GitHub；不带它会由官网 302 到 GitHub，和后续直连候选重复。
 const String _kOfficialUpdateMirrorHost = 'fushi.moe';
 
+/// 更新清单在官网的位置：`tool/publish_official_manifest.mjs` 写到 R2 键
+/// `releases/$kOfficialManifestTag/<文件名>`，Worker 的版本化路由原样吐出来。
+const String kOfficialManifestTag = 'update-manifest';
+
+/// 检查更新时能从官网取到的清单文件：本体产品族的三个通道与它们的签名版。
+final RegExp _kOfficialManifestPattern = RegExp(
+  r'^https://raw\.githubusercontent\.com/hajisensai/fushi/update-manifest/'
+  r'(latest-(?:stable|beta|debug)-fushi(?:\.signed)?\.json)$',
+);
+
+/// 清单的 GitHub 直链 → 官网地址；不是官网收录的文件 → null。
+@visibleForTesting
+String? officialManifestUrl(String url) {
+  final String? file = _kOfficialManifestPattern.firstMatch(url)?.group(1);
+  return file == null
+      ? null
+      : 'https://$_kOfficialUpdateMirrorHost/releases/v/'
+            '$kOfficialManifestTag/$file?src=r2';
+}
+
+/// 更新信息从哪来。「哪些来源可信」全 app 只在这里写一次：竞速分档、自动安装、提权哈希、能否
+/// 经镜像下载包都从 [trusted] 派生（守卫 `update_stack_single_source_guard_test.dart`）。
+enum UpdateOrigin {
+  /// GitHub 直连。
+  github(trusted: true),
+
+  /// 官网 fushi.moe，内容由本仓库的发布流程写入。
+  official(trusted: true),
+
+  /// 其余一切，主要是第三方 GitHub 镜像：TLS 只证明「这是那个镜像」，正文它想怎么改都行。
+  thirdParty(trusted: false);
+
+  const UpdateOrigin({required this.trusted});
+
+  final bool trusted;
+
+  /// 按地址的协议与主机精确匹配，认不出的一律当第三方。
+  static UpdateOrigin of(String url) {
+    final Uri? uri = Uri.tryParse(url);
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.port != 443 ||
+        uri.userInfo.isNotEmpty) {
+      return thirdParty;
+    }
+    return switch (uri.host) {
+      'github.com' || 'api.github.com' || 'raw.githubusercontent.com' => github,
+      _kOfficialUpdateMirrorHost => official,
+      _ => thirdParty,
+    };
+  }
+}
+
 /// 官网 R2 实际收录的 tag 形状：只有正式版 `vX.Y.Z`。
 ///
 /// `mirror-releases.yml` 按 release 的 isPrerelease 跳过所有预发布（beta 的
@@ -223,12 +276,14 @@ String? _selectedProxyCandidate(String preference, String directUrl) {
 
 /// **纯函数**：为一个 GitHub API / 直链 [url] 生成按优先级排序的候选 URL 列表。
 ///
-/// 顺序：① 直连 [url] 本身（有 VPN / 系统代理时最快、最权威）→ ② 每个
-/// [updateCheckProxyPrefixes] 套在直连前（GFW 兜底）。逐个尝试，任一成功即整体成功
-/// （见 [fetchFirstSuccessfulBody]）。直连只出现一次、候选无重复。
+/// 顺序：① 直连 [url] 本身（有 VPN / 系统代理时最快、最权威）→ ② 更新清单在官网的副本
+/// （[officialManifestUrl]，只有清单有）→ ③ 每个 [updateCheckProxyPrefixes] 套在直连前
+/// （GFW 兜底）。③ 不可信，前两个都失败才用（见 [raceFirstSuccessfulBody]）。
+/// 直连只出现一次、候选无重复。
 List<String> updateCheckUrls(String url) {
   return <String>[
     url,
+    ?officialManifestUrl(url),
     for (final String prefix in updateCheckProxyPrefixes) '$prefix$url',
   ];
 }
@@ -240,9 +295,8 @@ List<String> updateCheckUrls(String url) {
 /// 实测吞吐派片（BUG-5673）。
 const Duration _kCheckDirectTieBreakWindow = Duration(milliseconds: 500);
 
-/// 检查阶段胜出的响应。[viaRelay] = 正文来自第三方中转镜像：TLS 只证明「这是那个镜像」，正文里的
-/// 版本、地址、哈希都可能是它改的（BUG-6474）。
-typedef UpdateCheckResponse = ({String body, bool viaRelay});
+/// 检查阶段胜出的响应与它的来源：不可信来源给的版本、地址、哈希都可能是它改的（BUG-6474）。
+typedef UpdateCheckResponse = ({String body, UpdateOrigin origin});
 
 /// **可注入核心**：对 [urls] **全部候选并发**调用 [fetch]，返回**第一个合法成功**（非
 /// null）的响应体；全部失败才返回 null。这是更新检查可达性的真正逻辑（BUG-277 把它从原
@@ -271,26 +325,26 @@ Future<UpdateCheckResponse?> fetchFirstSuccessfulBody(
 }
 
 /// 一个合法成功的并发候选（检查阶段竞速用）。[url] = 被抓的候选；[body] = 响应体；[isDirect] = 该候选是否直连（[url] ==
-/// 候选列表首项，tie-break 直连优先用）；[isRelay] = 该候选是否中转镜像（分档用）。
+/// 候选列表首项，tie-break 直连优先用）；[origin] = 来源（分档用）。
 class _UpdateCheckOutcome {
   const _UpdateCheckOutcome({
     required this.url,
     required this.body,
     required this.isDirect,
-    required this.isRelay,
+    required this.origin,
   });
 
   final String url;
   final String body;
   final bool isDirect;
-  final bool isRelay;
+  final UpdateOrigin origin;
 
-  UpdateCheckResponse get response => (body: body, viaRelay: isRelay);
+  UpdateCheckResponse get response => (body: body, origin: origin);
 }
 
 /// **并发竞速取首个合法成功响应（TODO-821 核心）**。对 [urls] 里**所有**候选并发调用
 /// [fetch]，语义见 [fetchFirstSuccessfulBody]：第一个合法成功（非 null body）的**首选档**
-/// 候选（非 [isGitHubMirrorUrl]）触发裁决——直连立即胜出，其它首选档再等
+/// 候选（[UpdateOrigin.trusted]）触发裁决——直连立即胜出，其它首选档再等
 /// [_kCheckDirectTieBreakWindow] 做直连优先 tie-break。**中转镜像只在首选档全部失败后
 /// 才有资格胜出**（用户 2026-10-18 拍板），成功得再早也只是先记下。失败候选（null /
 /// 抛异常）经 [onFailure] 记录、不参与裁决、不中断其他候选。全失败 → null。
@@ -320,7 +374,7 @@ Future<UpdateCheckResponse?> raceFirstSuccessfulBody(
 
   // 首选档还没出结果的候选数；归零且首选档无一成功时，中转镜像才有资格胜出。
   int pendingPrimary = urls
-      .where((String url) => !isGitHubMirrorUrl(url))
+      .where((String url) => UpdateOrigin.of(url).trusted)
       .length;
   var primarySucceeded = false;
 
@@ -332,7 +386,7 @@ Future<UpdateCheckResponse?> raceFirstSuccessfulBody(
   void admit(_UpdateCheckOutcome outcome) {
     succeeded.add(outcome);
     if (decided.isCompleted) return;
-    if (outcome.isRelay) {
+    if (!outcome.origin.trusted) {
       if (relayUnlocked()) decide();
       return;
     }
@@ -352,7 +406,7 @@ Future<UpdateCheckResponse?> raceFirstSuccessfulBody(
 
   Future<void> attempt(String url) async {
     final bool isDirect = url == directUrl;
-    final bool isRelay = isGitHubMirrorUrl(url);
+    final UpdateOrigin origin = UpdateOrigin.of(url);
     try {
       final String? body = await fetch(url);
       if (body != null) {
@@ -361,7 +415,7 @@ Future<UpdateCheckResponse?> raceFirstSuccessfulBody(
             url: url,
             body: body,
             isDirect: isDirect,
-            isRelay: isRelay,
+            origin: origin,
           ),
         );
         return;
@@ -370,7 +424,7 @@ Future<UpdateCheckResponse?> raceFirstSuccessfulBody(
     } catch (e) {
       onFailure?.call(hostLabelForUpdateUrl(url), e);
     } finally {
-      if (!isRelay) primarySettled();
+      if (origin.trusted) primarySettled();
     }
   }
 
@@ -398,7 +452,7 @@ UpdateCheckResponse? _selectCheckRaceWinner(
     if (outcome.isDirect) return outcome.response;
   }
   for (final _UpdateCheckOutcome outcome in succeeded) {
-    if (!outcome.isRelay) return outcome.response;
+    if (outcome.origin.trusted) return outcome.response;
   }
   return succeeded.first.response;
 }

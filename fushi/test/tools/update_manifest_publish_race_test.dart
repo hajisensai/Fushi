@@ -142,6 +142,31 @@ void main() {
     });
   });
 
+  test(
+    'beta/debug wake the fushi.moe publisher after the push landed',
+    () async {
+      final _Fixture fx = await _Fixture.create();
+      addTearDown(fx.dispose);
+      final ProcessResult r = await fx.publish(
+        label: 'android',
+        artifactsSubdir: 'art_android',
+        assetGlob: 'fushi-*.apk',
+      );
+      expect(r.exitCode, 0, reason: _io(r));
+      expect(
+        File(p.join(fx.root.path, 'dispatch.log')).readAsStringSync(),
+        startsWith(
+          'workflow run publish-official-manifest.yml --repo owner/repo --ref ',
+        ),
+      );
+      // The stub copied what the branch held at dispatch time.
+      expect(
+        File(p.join(fx.root.path, 'at_dispatch.json')).readAsStringSync(),
+        await fx.show(_Fixture.manifest),
+      );
+    },
+  );
+
   test('sequential same-tag publishes preserve both platform assets', () async {
     final _Fixture fx = await _Fixture.create();
     addTearDown(fx.dispose);
@@ -583,7 +608,20 @@ class _Fixture {
     // not decide these fixtures.
     final File clientKeysFile = File(p.join(root.path, 'client_keys.dart'))
       ..writeAsStringSync(clientKeys.map((String k) => "'$k',").join('\n'));
+    // Stands in for `gh`: records the dispatch and what the branch held then.
+    final File dispatch = File(p.join(root.path, 'dispatch.sh'))
+      ..writeAsStringSync(
+        '#!/usr/bin/env bash\n'
+        'cd "\$(dirname "\$0")"\n'
+        'echo "\$*" > dispatch.log\n'
+        'git --git-dir=origin.git show update-manifest:$manifest '
+        '> at_dispatch.json\n',
+      );
+    if (!Platform.isWindows) {
+      await Process.run('chmod', <String>['+x', dispatch.path]);
+    }
     final Map<String, String> env = <String, String>{
+      'OFFICIAL_MANIFEST_DISPATCH': dispatch.path.replaceAll(r'\', '/'),
       // The script's 3s production backoff is politeness toward a real GitHub
       // remote; this fixture pushes to a local bare repo. Keep the retry
       // semantics (re-fetch tip, re-merge, never clobber) and drop the wait.

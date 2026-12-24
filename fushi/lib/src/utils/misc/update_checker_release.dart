@@ -575,7 +575,7 @@ class UpdateChecker {
     }
   }
 
-  /// 多镜像回退的更新检查请求（BUG-277）。生成「直连 + 各 gh 代理前缀」候选列表
+  /// 多镜像回退的更新检查请求（BUG-277）。生成「直连 + 官网 + 各 gh 代理前缀」候选列表
   /// （[updateCheckUrls]），交给可注入核心 [fetchFirstSuccessfulBody] 逐个尝试：任一
   /// 返回 HTTP 200 即整体成功，单点不可达/超时自动回退下一个，全失败才返回 null。
   /// 每个候选带 [kUpdatePerAttemptTimeout] 整体超时，避免坏镜像拖垮整轮检查。
@@ -646,6 +646,11 @@ class UpdateChecker {
   ) async {
     Future<String?> attempt() async {
       final HttpClientRequest request = await client.getUrl(Uri.parse(url));
+      // 官网的信任只到 fushi.moe 本身：它把请求转去别处（Worker 出错时会 302 到 GitHub）就算
+      // 没取到，不跟过去。
+      if (UpdateOrigin.of(url) == UpdateOrigin.official) {
+        request.followRedirects = false;
+      }
       for (final MapEntry<String, String> e in headers.entries) {
         request.headers.set(e.key, e.value);
       }
@@ -755,7 +760,7 @@ class UpdateChecker {
           in (jsonDecode(response.body) as List<dynamic>)
               .whereType<Map<String, dynamic>>())
         if (releaseMatchesUpdateChannel(release, channel))
-          admitFetchedRelease(release, trusted: !response.viaRelay),
+          admitFetchedRelease(release, trusted: response.origin.trusted),
     ];
   }
 
@@ -796,7 +801,7 @@ class UpdateChecker {
       if (!releaseMatchesUpdateChannel(release, channel)) continue;
       final Map<String, dynamic> admitted = admitFetchedRelease(
         release,
-        trusted: !response.viaRelay,
+        trusted: response.origin.trusted,
       );
       // 地址全都不在本仓库的清单不可用，照「没拿到清单」走后面的回退。
       if ((admitted['assets'] as List<dynamic>).isEmpty) continue;
@@ -888,7 +893,7 @@ class UpdateChecker {
         repo: redirect.repo,
       );
       if (releaseMatchesUpdateChannel(release, UpdateChannel.stable)) {
-        return admitFetchedRelease(release, trusted: !redirect.viaRelay);
+        return admitFetchedRelease(release, trusted: redirect.origin.trusted);
       }
     }
     return _fetchStableReleaseViaApi(client);
@@ -911,7 +916,7 @@ class UpdateChecker {
     if (!releaseMatchesUpdateChannel(release, UpdateChannel.stable)) {
       return null;
     }
-    return admitFetchedRelease(release, trusted: !response.viaRelay);
+    return admitFetchedRelease(release, trusted: response.origin.trusted);
   }
 
   /// 逐候选（[updateCheckUrls]：直连优先 + 各 gh 代理前缀兜底）请求
@@ -947,7 +952,7 @@ class UpdateChecker {
         return _StableRedirectTag(
           repo: repo,
           tag: tag.body,
-          viaRelay: tag.viaRelay,
+          origin: tag.origin,
         );
       }
     }
@@ -1928,8 +1933,8 @@ bool isOwnReleaseAssetUrl(String name, String url) {
 ///
 /// * 丢掉下载地址不在本仓库 release 上的资产，发布页地址同样只认本仓库——这些字段来自网络，
 ///   决定用户装什么、打开哪个网页；
-/// * 给每个资产盖上来源印记（[kAssetMetadataTrustedKey]）。[trusted] = 响应来自直连 GitHub，或清单
-///   已验签；第三方镜像转述的为 false，此后只提示、不自动安装，见 [UpdateAsset.metadataTrusted]
+/// * 给每个资产盖上来源印记（[kAssetMetadataTrustedKey]）。[trusted] = 响应的来源可信
+///   （[UpdateOrigin.trusted]），或清单已验签；第三方镜像转述的为 false，此后只提示、不自动安装，见 [UpdateAsset.metadataTrusted]
 ///   的各个读取处。漏经本关口的 release 没有印记，按不可信处理。
 @visibleForTesting
 Map<String, dynamic> admitFetchedRelease(
@@ -1970,12 +1975,12 @@ class _StableRedirectTag {
   const _StableRedirectTag({
     required this.repo,
     required this.tag,
-    required this.viaRelay,
+    required this.origin,
   });
 
   final String repo;
   final String tag;
-  final bool viaRelay;
+  final UpdateOrigin origin;
 }
 
 @visibleForTesting

@@ -381,6 +381,15 @@ while :; do
         # 「published 6h 仍未就位就报错」的兜底也醒不过来。
         echo "::error title=Mirror wake-up failed::无法 dispatch mirror-releases.yml（$DOWNLOAD_TAG）。这一版不会被自动镜像，需人工跑一次。"
       fi
+    else
+      # 测试版 / 调试版的包不镜像，清单推完就可以放上官网。正式版不在这里发：要等上面那条
+      # workflow 把包镜像完，由它的最后一个 job 发。失败不挡发布，官网留着上一份清单。
+      # OFFICIAL_MANIFEST_DISPATCH 是离线测试的替身，CI 不设。
+      if ! GH_TOKEN="$GITHUB_TOKEN" "${OFFICIAL_MANIFEST_DISPATCH:-gh}" \
+          workflow run publish-official-manifest.yml \
+          --repo "$REPO" --ref "${GITHUB_REF_NAME:-develop}" -f channel="$CHANNEL"; then
+        echo "::error title=Official manifest not updated::无法 dispatch publish-official-manifest.yml（$CHANNEL）。官网仍是上一份清单，需人工跑一次。"
+      fi
     fi
     break
   fi
