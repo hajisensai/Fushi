@@ -3,8 +3,8 @@
  * 首次弹窗 JS 解析/编译耗时基准（#5574）。
  *
  * 对比：
- *   1. 单文件拼装产物（`fushi/assets/popup/popup.js`，一次 `vm.Script` 编译）
- *   2. 多文件按序加载（逐模块 `vm.Script` 编译）
+ *   1. 单文件拼装产物（`fushi/assets/popup/popup.js`，一次 `vm.compileFunction` 编译）
+ *   2. 多文件按序加载（逐模块 `vm.compileFunction` 编译）
  *
  * 用法：
  *   node tools/popup/bench-popup.mjs [iterations=30]
@@ -42,14 +42,14 @@ function measureCompile(fn) {
 let compiledCount = 0;
 
 const single = measureCompile((i) => {
-  const script = new vm.Script(bundleSource, { filename: `popup.bundle.${i}.js` });
-  if (script) compiledCount += 1;
+  const fn = vm.compileFunction(bundleSource, [], { filename: `popup.bundle.${i}.js` });
+  if (typeof fn === 'function') compiledCount += 1;
 });
 
 const multi = measureCompile((i) => {
   for (const mod of moduleSources) {
-    const script = new vm.Script(mod.source, { filename: `${mod.name}.${i}.js` });
-    if (script) compiledCount += 1;
+    const fn = vm.compileFunction(mod.source, [], { filename: `${mod.name}.${i}.js` });
+    if (typeof fn === 'function') compiledCount += 1;
   }
 });
 
