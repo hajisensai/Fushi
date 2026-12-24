@@ -876,6 +876,7 @@ mixin AnkiNoteComposer {
     '{sentence-audio}',
     '{source-link}',
     '{clip-timestamp}',
+    '{subtitle-timings}',
     '{document-title}',
   ];
 

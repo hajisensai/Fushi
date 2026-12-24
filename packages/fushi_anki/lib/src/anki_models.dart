@@ -1214,7 +1214,11 @@ enum AnkiMiningSource {
 /// wire 形状见 [toJson]。某条流没开、没有字幕或窗内没有重叠 cue 时对应字段为 null，
 /// 渲染成空串。
 class SubtitleTrackTexts {
-  const SubtitleTrackTexts({this.primary, this.secondary});
+  const SubtitleTrackTexts({
+    this.primary,
+    this.secondary,
+    this.cues = const <SubtitleCueTiming>[],
+  });
 
   /// 主字幕流（字幕设置里的「主字幕」）在制卡句时间窗内的原文。
   final String? primary;
@@ -1222,24 +1226,47 @@ class SubtitleTrackTexts {
   /// 副字幕流在制卡句时间窗内的原文。
   final String? secondary;
 
-  /// 两条都没有内容：调用方据此不带这份载体（wire 上整键省略）。
+  /// 制卡句附近（时间窗前后各放宽一段）每一句字幕的起止，按出现顺序，供
+  /// `{subtitle-timings}` 用。取的是主字幕流，没有主字幕才取副字幕流。
+  ///
+  /// 比片段宽是有意的：取字幕时最终片段区间还没定（首尾留白、「高级制卡」挪过的起止）。
+  /// 制卡引擎定下区间后用 [AnkiHandlebarRenderer.encodeSubtitleTimings] 裁进片段、换成相对
+  /// 秒数写进 [AnkiMiningContext.subtitleTimings]，之后的载体（转发 / 暂存 / 草稿）不再带它。
+  final List<SubtitleCueTiming> cues;
+
+  /// 什么都没有：调用方据此不带这份载体（wire 上整键省略）。
   bool get isEmpty =>
-      (primary?.isEmpty ?? true) && (secondary?.isEmpty ?? true);
+      (primary?.isEmpty ?? true) &&
+      (secondary?.isEmpty ?? true) &&
+      cues.isEmpty;
+
+  /// 只留两侧原文；都没有内容时回 null。
+  SubtitleTrackTexts? get withoutCues =>
+      ofStored(primary: primary, secondary: secondary);
 
   /// wire 形状（转发 payload / 暂存 meta / 回看草稿共用）：`{"primary": ..., "secondary": ...}`，
-  /// 空的一侧省略。
-  Map<String, String> toJson() => <String, String>{
+  /// 空的一侧省略；有逐句时间时加 `"cues": [{text, startMs, endMs}]`（播放器轴毫秒）。
+  Map<String, Object> toJson() => <String, Object>{
     if (primary case final String p when p.isNotEmpty) 'primary': p,
     if (secondary case final String s when s.isNotEmpty) 'secondary': s,
+    if (cues.isNotEmpty)
+      'cues': <Map<String, Object>>[
+        for (final SubtitleCueTiming cue in cues) cue.toJson(),
+      ],
   };
 
   /// 从持久化的两列（网页档队列 `web_mine_queue`、收藏句 / 收藏词的 `primary_subtitle` /
   /// `secondary_subtitle`）还原：空串当没有，两侧都没有内容时回 null（v187 之前的存量行）。
   /// 各表的读取点都经它，不各拼一份。
-  static SubtitleTrackTexts? ofStored({String? primary, String? secondary}) {
+  static SubtitleTrackTexts? ofStored({
+    String? primary,
+    String? secondary,
+    List<SubtitleCueTiming> cues = const <SubtitleCueTiming>[],
+  }) {
     final SubtitleTrackTexts texts = SubtitleTrackTexts(
       primary: primary == null || primary.isEmpty ? null : primary,
       secondary: secondary == null || secondary.isEmpty ? null : secondary,
+      cues: cues,
     );
     return texts.isEmpty ? null : texts;
   }
@@ -1249,25 +1276,80 @@ class SubtitleTrackTexts {
     if (json is! Map) return null;
     final Object? primary = json['primary'];
     final Object? secondary = json['secondary'];
-    final SubtitleTrackTexts texts = SubtitleTrackTexts(
-      primary: primary is String && primary.isNotEmpty ? primary : null,
-      secondary: secondary is String && secondary.isNotEmpty ? secondary : null,
+    return ofStored(
+      primary: primary is String ? primary : null,
+      secondary: secondary is String ? secondary : null,
+      cues: SubtitleCueTiming.listFromJson(json['cues']),
     );
-    return texts.isEmpty ? null : texts;
   }
 
   @override
   bool operator ==(Object other) =>
       other is SubtitleTrackTexts &&
       other.primary == primary &&
-      other.secondary == secondary;
+      other.secondary == secondary &&
+      other.cues.length == cues.length &&
+      Iterable<int>.generate(
+        cues.length,
+      ).every((int i) => other.cues[i] == cues[i]);
 
   @override
-  int get hashCode => Object.hash(primary, secondary);
+  int get hashCode => Object.hash(primary, secondary, Object.hashAll(cues));
 
   @override
   String toString() =>
-      'SubtitleTrackTexts(primary: $primary, secondary: $secondary)';
+      'SubtitleTrackTexts(primary: $primary, secondary: $secondary, '
+      'cues: $cues)';
+}
+
+/// 一句字幕在**播放器轴**上的起止（毫秒，已计入字幕延迟）。[SubtitleTrackTexts.cues] 的元素。
+class SubtitleCueTiming {
+  const SubtitleCueTiming({
+    required this.text,
+    required this.startMs,
+    required this.endMs,
+  });
+
+  final String text;
+  final int startMs;
+  final int endMs;
+
+  Map<String, Object> toJson() => <String, Object>{
+    'text': text,
+    'startMs': startMs,
+    'endMs': endMs,
+  };
+
+  /// [toJson] 的列表版的逆：不是列表回空表，坏条目（缺文本 / 时刻、区间非正）跳过。
+  static List<SubtitleCueTiming> listFromJson(Object? json) =>
+      <SubtitleCueTiming>[
+        if (json is List)
+          for (final Object? e in json)
+            if (e is Map)
+              if ((e['text'], e['startMs'], e['endMs']) case (
+                final String text,
+                final num start,
+                final num end,
+              ) when text.trim().isNotEmpty && end > start)
+                SubtitleCueTiming(
+                  text: text,
+                  startMs: start.round(),
+                  endMs: end.round(),
+                ),
+      ];
+
+  @override
+  bool operator ==(Object other) =>
+      other is SubtitleCueTiming &&
+      other.text == text &&
+      other.startMs == startMs &&
+      other.endMs == endMs;
+
+  @override
+  int get hashCode => Object.hash(text, startMs, endMs);
+
+  @override
+  String toString() => 'SubtitleCueTiming($startMs-$endMs $text)';
 }
 
 class AnkiMiningContext {
@@ -1290,6 +1372,7 @@ class AnkiMiningContext {
     this.charPositionText,
     this.clipStartMs,
     this.clipEndMs,
+    this.subtitleTimings = '',
     this.sourceLink,
     this.sourceUrl,
   });
@@ -1372,6 +1455,11 @@ class AnkiMiningContext {
   final int? clipStartMs;
   final int? clipEndMs;
 
+  /// `{subtitle-timings}` 的成品值：片段内逐句字幕的 `[{"text","start","end"}]` JSON（秒，
+  /// 相对导出片段开头），由制卡引擎在片段区间定下后算好
+  /// （[AnkiHandlebarRenderer.encodeSubtitleTimings]）。没有字幕时间的来源为空串。
+  final String subtitleTimings;
+
   /// Portable card origin; survives media upload and backend forwarding.
   final CardSourceLink? sourceLink;
 
@@ -1403,6 +1491,7 @@ class AnkiMiningContext {
     charPositionText: charPositionText,
     clipStartMs: clipStartMs,
     clipEndMs: clipEndMs,
+    subtitleTimings: subtitleTimings,
     sourceLink: value,
     sourceUrl: sourceUrl,
   );
@@ -1439,6 +1528,7 @@ class AnkiMiningContext {
     charPositionText: charPositionText,
     clipStartMs: clipStartMs,
     clipEndMs: clipEndMs,
+    subtitleTimings: subtitleTimings,
     sourceLink: sourceLink,
     sourceUrl: sourceUrl,
   );
@@ -1479,6 +1569,7 @@ enum AnkiHandlebar {
   documentTitle('{document-title}'),
   sourceLink('{source-link}'),
   clipTimestamp('{clip-timestamp}'),
+  subtitleTimings('{subtitle-timings}'),
   cardImage('{card-image}'),
   cardVideo('{card-video}'),
   bookCover('{book-cover}', deprecatedAlias: true),
@@ -1624,6 +1715,8 @@ class AnkiHandlebarRenderer {
         return renderSourceLink(context);
       case AnkiHandlebar.clipTimestamp:
         return formatClipTimestamp(context.clipStartMs, context.clipEndMs);
+      case AnkiHandlebar.subtitleTimings:
+        return context.subtitleTimings;
       // {card-image} 是通用图片键（书籍封面 / 视频 GIF 共用，语义中性、名副其实）：
       // 阅读器场景 coverPath 是书籍封面，视频场景 coverPath 是 GIF/降级帧（见 video
       // lookup_mining）。这是 Lapis Picture 字段的默认映射（TODO-1298）。
@@ -1737,6 +1830,37 @@ class AnkiHandlebarRenderer {
     if (startMs == null || endMs == null) return '';
     if (endMs <= startMs) return '';
     return '${_clipClockToken(startMs)} - ${_clipClockToken(endMs)}';
+  }
+
+  /// [cues]（播放器轴毫秒）→ `{subtitle-timings}` 的 JSON：`[{"text","start","end"}]`，`start` /
+  /// `end` 是相对片段开头的秒数（毫秒精度），裁到片段 `[clipStartMs, clipEndMs)` 内；完全落在
+  /// 片段外的句子不写。片段区间非正或一句都没有时是空串。
+  ///
+  /// 文本里的 `<` `>` `&` 写成 `\u003c` 这类 JSON 转义：字段值是 HTML，这样无论模板把它放进
+  /// 标签内容还是 `<script>`，原样 `JSON.parse` 都得到原文，不会被当成标签。
+  static String encodeSubtitleTimings(
+    List<SubtitleCueTiming> cues, {
+    required int clipStartMs,
+    required int clipEndMs,
+  }) {
+    final List<Map<String, Object>> lines = <Map<String, Object>>[
+      for (final SubtitleCueTiming cue in cues)
+        if ((
+              cue.startMs > clipStartMs ? cue.startMs : clipStartMs,
+              cue.endMs < clipEndMs ? cue.endMs : clipEndMs,
+            )
+            case (final int start, final int end) when end > start)
+          <String, Object>{
+            'text': cue.text,
+            'start': (start - clipStartMs) / 1000,
+            'end': (end - clipStartMs) / 1000,
+          },
+    ];
+    if (lines.isEmpty) return '';
+    return jsonEncode(lines)
+        .replaceAll('<', r'\u003c')
+        .replaceAll('>', r'\u003e')
+        .replaceAll('&', r'\u0026');
   }
 
   /// 毫秒偏移 → `HH:MM:SS`（截断到秒；负值钳到 0）。

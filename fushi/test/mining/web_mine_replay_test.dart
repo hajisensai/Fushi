@@ -176,6 +176,9 @@ void main() {
     // 音频回取窗 = 播放时长 + 150 ms，起点比 t0 早 lead = 150 ms。
     expect(cap.audioLeadMs, 150);
     expect(cap.clipDurationMs, audio.lastBackMs);
+    // 片段开头 = 开播那一刻的播放位置（seek 到 9700）再往前 150 ms 的音频提前量。
+    expect(cap.clipWindow!.startMs, inInclusiveRange(9550, 9650));
+    expect(cap.clipWindow!.endMs - cap.clipWindow!.startMs, cap.clipDurationMs);
     expect(cap.cover, isNotNull, reason: '中点封面照截，合片段失败时兜底');
   });
 

@@ -2,7 +2,8 @@ import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart'
     show joinMinedSentences;
 import 'package:fushi/src/media/video/video_simultaneous_cues.dart'
     show joinSimultaneousCueText, simultaneousCueGroup;
-import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
+import 'package:fushi_anki/fushi_anki_core.dart'
+    show SubtitleCueTiming, SubtitleTrackTexts;
 import 'package:fushi_audio/fushi_audio.dart' show AudioCue;
 
 // 「制卡句时间窗内某条字幕流的原文」的唯一取法（反馈 di6Ket2Np7：主字幕、副字幕分别映射到
@@ -49,7 +50,38 @@ String? subtitleStreamTextInWindow({
   return text.isEmpty ? null : text;
 }
 
-/// 主 / 副两条字幕流在同一个播放器轴窗内的原文；两条都没有内容时回 null。
+/// 逐句时间（[SubtitleTrackTexts.cues]）比制卡句窗前后各多取的一段。取字幕时最终片段区间还没定
+/// （首尾留白、「高级制卡」把起止往外挪），多取的部分由制卡引擎按最终区间裁掉。
+const int kSubtitleCueTimingMarginMs = 60000;
+
+/// [cues]（一条字幕流，字幕文件坐标）在播放器轴窗附近（前后各 [kSubtitleCueTimingMarginMs]）每一句
+/// 的起止，换到播放器轴。没有正文的 cue 不算；窗非正回空表。
+List<SubtitleCueTiming> subtitleCueTimingsAround({
+  required List<AudioCue> cues,
+  required int delayMs,
+  required int windowStartMs,
+  required int windowEndMs,
+}) {
+  if (windowEndMs <= windowStartMs) return const <SubtitleCueTiming>[];
+  final int from = windowStartMs - kSubtitleCueTimingMarginMs;
+  final int to = windowEndMs + kSubtitleCueTimingMarginMs;
+  return <SubtitleCueTiming>[
+    for (final AudioCue cue in cues)
+      if (!cue.isRenderOnly &&
+          cue.text.trim().isNotEmpty &&
+          cue.endMs > cue.startMs &&
+          cue.startMs + delayMs < to &&
+          cue.endMs + delayMs > from)
+        SubtitleCueTiming(
+          text: cue.text.trim(),
+          startMs: cue.startMs + delayMs,
+          endMs: cue.endMs + delayMs,
+        ),
+  ];
+}
+
+/// 主 / 副两条字幕流在同一个播放器轴窗内的原文，外加附近的逐句时间（取主字幕流，它附近没有字幕
+/// 才取副字幕流）；什么都没有时回 null。
 SubtitleTrackTexts? subtitleTrackTextsInWindow({
   required List<AudioCue> primaryCues,
   required int primaryDelayMs,
@@ -58,7 +90,21 @@ SubtitleTrackTexts? subtitleTrackTextsInWindow({
   required int windowStartMs,
   required int windowEndMs,
 }) {
+  final List<SubtitleCueTiming> primaryTimings = subtitleCueTimingsAround(
+    cues: primaryCues,
+    delayMs: primaryDelayMs,
+    windowStartMs: windowStartMs,
+    windowEndMs: windowEndMs,
+  );
   final SubtitleTrackTexts texts = SubtitleTrackTexts(
+    cues: primaryTimings.isNotEmpty
+        ? primaryTimings
+        : subtitleCueTimingsAround(
+            cues: secondaryCues,
+            delayMs: secondaryDelayMs,
+            windowStartMs: windowStartMs,
+            windowEndMs: windowEndMs,
+          ),
     primary: subtitleStreamTextInWindow(
       cues: primaryCues,
       delayMs: primaryDelayMs,

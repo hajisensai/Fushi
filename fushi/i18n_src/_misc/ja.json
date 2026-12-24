@@ -557,6 +557,7 @@
   "handlebar_sentence_furigana": "原文の振り仮名付きの文",
   "handlebar_sentence_reading": "原文の文の読み",
   "handlebar_source_link": "ソースリンク",
+  "handlebar_subtitle_timings": "クリップ内の字幕ごとの時刻（JSON）",
   "handlebar_video_clip": "Video Clip (GIF)",
   "harmonic_frequency": "語彙頻度集約",
   "health_match_summary": "一致 $pct%",

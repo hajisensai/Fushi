@@ -557,6 +557,7 @@
   "handlebar_sentence_furigana": "Sentence with source furigana",
   "handlebar_sentence_reading": "Sentence reading from the source",
   "handlebar_source_link": "ลิงก์ต้นทาง",
+  "handlebar_subtitle_timings": "Subtitle line timings (JSON)",
   "handlebar_video_clip": "Video Clip (GIF)",
   "harmonic_frequency": "รวมความถี่คำ",
   "health_match_summary": "ตรงกัน $pct%",

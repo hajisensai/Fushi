@@ -2052,6 +2052,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           cueSentence: row.cueSentence,
           // 入队时冻结的主 / 副字幕原文（v187 列），不按重放这一刻的字幕轨重取。
           subtitleTracks: row.subtitleTracks,
+          providedClipWindow: cap.clipWindow,
           documentTitle: title,
           source: AnkiMiningSource.video,
           bookTitleTag: _appModel.prefsRepo.autoAddBookNameToTags

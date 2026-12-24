@@ -1273,7 +1273,7 @@ class ImmersionMiningEngine {
       sourceLink: sourceLink,
       sentence: req.sentence,
       cueSentence: req.cueSentence,
-      subtitleTracks: req.subtitleTracks,
+      subtitleTracks: req.subtitleTracks?.withoutCues,
       documentTitle: req.documentTitle,
       sourceUrl: req.sourceUrl,
       coverPath: coverPath,
@@ -1291,6 +1291,11 @@ class ImmersionMiningEngine {
       // 到那里自然渲染成空串；书籍根本不进本引擎，见 AnkiMiningContext 的字段注释。
       clipStartMs: req.clipStartMs,
       clipEndMs: req.clipEndMs,
+      subtitleTimings: AnkiHandlebarRenderer.encodeSubtitleTimings(
+        req.subtitleTracks?.cues ?? const <SubtitleCueTiming>[],
+        clipStartMs: req.providedClipWindow?.startMs ?? req.clipStartMs,
+        clipEndMs: req.providedClipWindow?.endMs ?? req.clipEndMs,
+      ),
     );
 
     return _PreparedCard.ready(

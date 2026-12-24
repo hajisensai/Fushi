@@ -39,6 +39,7 @@ class ForwardedMinePayload {
     this.charPositionText,
     this.clipStartMs,
     this.clipEndMs,
+    this.subtitleTimings = '',
     this.coverBytes,
     this.coverExt,
     this.sentenceAudioBytes,
@@ -94,6 +95,10 @@ class ForwardedMinePayload {
   final int? clipStartMs;
   final int? clipEndMs;
 
+  /// `AnkiMiningContext.subtitleTimings`：`{subtitle-timings}` 的成品值（发送端定下片段后算好）。
+  /// 空串不上 wire；旧版本对端不发 = 空串，占位符渲染成空。
+  final String subtitleTimings;
+
   final Uint8List? coverBytes;
 
   /// 封面原文件扩展名（不含点，如 `jpg`/`gif`/`png`），供服务端命名临时文件、保留容器类型。
@@ -132,6 +137,7 @@ class ForwardedMinePayload {
     if (charPositionText != null) 'charPositionText': charPositionText,
     if (clipStartMs != null) 'clipStartMs': clipStartMs,
     if (clipEndMs != null) 'clipEndMs': clipEndMs,
+    if (subtitleTimings.isNotEmpty) 'subtitleTimings': subtitleTimings,
     if (coverBytes != null) 'coverBase64': base64Encode(coverBytes!),
     if (coverExt != null) 'coverExt': coverExt,
     if (synchronizedVideo) 'synchronizedVideo': true,
@@ -187,6 +193,7 @@ class ForwardedMinePayload {
       charPositionText: json['charPositionText'] as String?,
       clipStartMs: (json['clipStartMs'] as num?)?.toInt(),
       clipEndMs: (json['clipEndMs'] as num?)?.toInt(),
+      subtitleTimings: json['subtitleTimings'] as String? ?? '',
       coverBytes: tryDecodeBase64(json['coverBase64']),
       coverExt: sanitizeExt(json['coverExt']),
       sentenceAudioBytes: tryDecodeBase64(json['sentenceAudioBase64']),

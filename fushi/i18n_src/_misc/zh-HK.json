@@ -557,6 +557,7 @@
   "handlebar_sentence_furigana": "句子振假名（來自原文）",
   "handlebar_sentence_reading": "句子讀音（來自原文）",
   "handlebar_source_link": "來源連結",
+  "handlebar_subtitle_timings": "片段內逐句字幕時間（JSON）",
   "handlebar_video_clip": "Video Clip (GIF)",
   "harmonic_frequency": "詞頻聚合",
   "health_match_summary": "配對 $pct%",

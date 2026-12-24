@@ -44,6 +44,7 @@ class WebMineReplayCapture {
     this.frames = const <WebMineReplayFrame>[],
     this.audioLeadMs = 0,
     this.clipDurationMs = 0,
+    this.clipStartMs = 0,
   });
 
   final Uint8List? audio;
@@ -52,6 +53,14 @@ class WebMineReplayCapture {
   final List<WebMineReplayFrame> frames;
   final int audioLeadMs;
   final int clipDurationMs;
+
+  /// 片段开头对应的播放器轴时刻（毫秒）：开播那一刻的播放位置减去 [audioLeadMs]。
+  final int clipStartMs;
+
+  /// 片段在播放器轴上的真实区间；没录到东西时 null。
+  ({int startMs, int endMs})? get clipWindow => clipDurationMs > 0
+      ? (startMs: clipStartMs, endMs: clipStartMs + clipDurationMs)
+      : null;
 }
 
 /// 网页播放器自动制卡的逐句重放：seek 到 cue 前 [preRollMs] → 播 → cue 中点截帧 →
@@ -144,6 +153,7 @@ class WebMineReplayRunner {
       );
     }
     final DateTime t0 = _now();
+    final int startedAtMs = host.positionMs ?? target;
 
     Uint8List? cover;
     final List<WebMineReplayFrame> frames = <WebMineReplayFrame>[];
@@ -222,6 +232,7 @@ class WebMineReplayRunner {
       frames: frames,
       audioLeadMs: audio == null ? 0 : audioLeadMs,
       clipDurationMs: clipDurationMs,
+      clipStartMs: startedAtMs - (audio == null ? 0 : audioLeadMs),
     );
   }
 

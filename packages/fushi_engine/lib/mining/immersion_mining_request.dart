@@ -418,6 +418,7 @@ class ImmersionMiningRequest {
     this.remoteAudioClipper,
     this.cachedMediaSnapshot,
     this.mediaTimeOffsetMs = 0,
+    this.providedClipWindow,
     this.stageNote,
   });
 
@@ -631,6 +632,11 @@ class ImmersionMiningRequest {
   /// 远端流与本地文件为 0（两轴重合）。
   final int mediaTimeOffsetMs;
 
+  /// 直接给媒体字节的来源（扩展录屏 / 网页重放录音）那份片段**实际**截取的区间（播放器轴毫秒）。
+  /// 它比字幕窗 `[clipStartMs, clipEndMs)` 宽（录制有提前量和尾巴）。null = 片段就是字幕窗本身，
+  /// 即引擎自己裁的那些来源。`{subtitle-timings}` 的秒数相对它的开头。
+  final ({int startMs, int endMs})? providedClipWindow;
+
   /// 非 null = **只准备媒体、不落卡**：引擎照常抽好封面与句子音频、组好
   /// [AnkiMiningContext]，然后交给它而不是 Anki 后端（「看完再制卡」把这一张先暂存进
   /// 队列，看完再统一写入）。它必须在返回前把 context 里的媒体文件拷走——引擎的临时
@@ -686,6 +692,7 @@ class ImmersionMiningRequest {
         clipFormat: clipFormat,
         fieldsMediaReady: fieldsMediaReady,
         mediaTimeOffsetMs: snapshot.zeroMs,
+        providedClipWindow: providedClipWindow,
         stageNote: stageNote,
       );
 
@@ -769,6 +776,7 @@ class ImmersionMiningRequest {
     remoteAudioClipper: remoteAudioClipper,
     cachedMediaSnapshot: cachedMediaSnapshot,
     mediaTimeOffsetMs: mediaTimeOffsetMs,
+    providedClipWindow: providedClipWindow,
     stageNote: stageNote,
   );
 }

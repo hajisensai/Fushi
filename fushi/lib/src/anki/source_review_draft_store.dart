@@ -429,6 +429,8 @@ class SourceReviewDraftStore {
         'charPositionText': context.charPositionText,
         'clipStartMs': context.clipStartMs,
         'clipEndMs': context.clipEndMs,
+        if (context.subtitleTimings.isNotEmpty)
+          'subtitleTimings': context.subtitleTimings,
         'sourceLink': context.sourceLink?.toUri().toString(),
         'sourceUrl': context.sourceUrl,
       };
@@ -461,6 +463,7 @@ class SourceReviewDraftStore {
       charPositionText: json['charPositionText'] as String?,
       clipStartMs: json['clipStartMs'] as int?,
       clipEndMs: json['clipEndMs'] as int?,
+      subtitleTimings: json['subtitleTimings'] as String? ?? '',
       sourceLink: link,
       // 旧草稿没有这个键 → null（与改版前一致）。
       sourceUrl: json['sourceUrl'] as String?,

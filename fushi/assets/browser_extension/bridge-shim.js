@@ -186,6 +186,7 @@ window.fushiImmediateMineRequest = function (popupSelectionText, options) {
   // 主字幕原文（`{primary-subtitle}`）：与入队路同一个来源（fushiMineContext）。
   if (ctx && ctx.primarySubtitle) body.primarySubtitle = ctx.primarySubtitle;
   if (ctx && ctx.secondarySubtitle) body.secondarySubtitle = ctx.secondarySubtitle;
+  if (!pageOrigin && ctx && ctx.subtitleCues && ctx.subtitleCues.length) body.subtitleCues = ctx.subtitleCues;
   // 当前解码帧（不是截屏，见 frame-capture.js 文件头）。DRM 页面取不到 → 不带图，
   // 照旧出纯文本卡，绝不改用截屏兜底。
   var frame = (!pageOrigin && typeof fushiCaptureCurrentFrame === 'function')
