@@ -211,7 +211,7 @@ Future<void> _sceneUvHome(_Ctx c) async {
   );
 }
 
-/// 媒体库：小说 → 漫画 → 视频三页的封面网格，每页停一会儿、能滚就往下滚一段。
+/// 媒体库：视频 → 漫画 → 小说三页的封面网格，每页停一会儿、能滚就往下滚一段。
 Future<void> _sceneUvLibrary(_Ctx c) async {
   final WidgetTester tester = c.tester;
   await _uvSeedLibrary(c);
@@ -224,11 +224,12 @@ Future<void> _sceneUvLibrary(_Ctx c) async {
     tester.element(find.byType(MaterialApp).first),
   ).invalidate(fushiBooksProvider(JapaneseLanguage.instance));
   // 视频页先切到「系列」海报墙：录制中途再切会看到分区跳变。
-  await _showOverviewTab(tester, HomeTab.video);
+  // 三页都先进一遍，封面解码完再开录；番剧观众最多，录像从视频页开始。
+  HomePage.debugSelectTab!(HomeTab.books);
   await _hold(tester, const Duration(milliseconds: 1500));
   HomePage.debugSelectTab!(HomeTab.manga);
   await _hold(tester, const Duration(milliseconds: 1500));
-  HomePage.debugSelectTab!(HomeTab.books);
+  await _showOverviewTab(tester, HomeTab.video);
   final RecordingWindow window = await _resizeClient(tester, _kUvSceneSize);
   await _hold(tester, const Duration(milliseconds: 3500));
   final (
@@ -242,9 +243,9 @@ Future<void> _sceneUvLibrary(_Ctx c) async {
   );
   cursor.hide();
   for (final HomeTab tab in <HomeTab>[
-    HomeTab.books,
-    HomeTab.manga,
     HomeTab.video,
+    HomeTab.manga,
+    HomeTab.books,
   ]) {
     HomePage.debugSelectTab!(tab);
     await _hold(tester, const Duration(milliseconds: 1600));
