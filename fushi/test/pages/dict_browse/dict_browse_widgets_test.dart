@@ -1246,7 +1246,23 @@ void main() {
     expect(s.groups.category, 'lang:ja');
     expect(s.controller.readyDictionaries.map((d) => d.name), <String>['大辞林']);
     expect(s.controller.indexDictionary, '大辞林');
-    await tester.tap(find.text(t.dict_browse_category_kanji));
+    // 窄屏只露当前这一类，点开才列全部，不会被切掉。
+    final Finder button = find.byKey(
+      const ValueKey<String>('dict_browse_category_button'),
+    );
+    expect(
+      find.descendant(
+        of: button,
+        matching: find.text(DictBrowseGroups.labelOf('lang:ja')),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text(t.dict_browse_category_kanji), findsNothing);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('dict_browse_category:kanji')),
+    );
     await tester.pumpAndSettle();
     expect(s.controller.readyDictionaries.map((d) => d.name), <String>['漢字源']);
     expect(s.controller.indexDictionary, '漢字源', reason: '索引栏跟着换到这一类');

@@ -1378,6 +1378,89 @@ try {
     passed++;
   }
 
+  step('31');
+  // 31. 切换词条不闪：整条阅读从挂上到定稿，每一帧看得见的正文都没有词典的整页底色，竖排的 frame
+  //     不与静态副本并排露面；没有脚本的词典同样清底色，换主题跟着重算。
+  {
+    const page31 = (script) => '<style>.page{background-color:#1e1e1e;color:#eee}</style>' +
+      `<div class="page"><p>本文</p></div>${script ? '<script>void 0</script>' : ''}`;
+    const r = await driver.evalOnPage(page(LOCKED), `(async () => {
+      const frameTick = () => new Promise((f) => requestAnimationFrame(f));
+      const root = document.documentElement;
+      root.setAttribute('data-theme', 'dark');
+      const out = {};
+      for (const [name, html, vertical] of ${JSON.stringify([
+        ['script', page31(true), true], ['plain', page31(false), false]])}) {
+        window.__fushiSetArticle({ dictionary: 'D', vertical });
+        const host = document.createElement('div');
+        host.id = 'entries-container';
+        const seen = new Set();
+        host.appendChild(createGlossarySection('D', [{ content: html,
+          definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+        document.body.replaceChildren(host);
+        for (let i = 0; i < 90; i++) {
+          await frameTick();
+          const visible = (node) => node && getComputedStyle(node).visibility === 'visible';
+          const pageEl = host.querySelector('.page');
+          const frame = host.querySelector('iframe.dict-script-sandbox');
+          if (visible(pageEl)) seen.add('static:' + getComputedStyle(pageEl).backgroundColor.replace(/ /g, ''));
+          if (visible(frame)) seen.add(visible(pageEl) ? 'both' : 'frame');
+        }
+        out[name] = [...seen];
+        if (name === 'plain') {
+          root.setAttribute('data-theme', 'light');
+          await frameTick(); await frameTick();
+          out.light = getComputedStyle(host.querySelector('.page')).backgroundColor.replace(/ /g, '');
+        }
+      }
+      window.__fushiSetArticle(null);
+      root.removeAttribute('data-theme');
+      return out;
+    })()`);
+    assert.deepEqual(r, { script: ['frame'], plain: ['static:rgba(0,0,0,0)'], light: 'rgb(30,30,30)' }, JSON.stringify(r));
+    passed++;
+  }
+
+  step('32');
+  // 32. 字体不闪：这条用到的词典字体 400 ms 后才到，正文等它换好了才露面；字体要不来时 1 秒封顶。
+  {
+    const content = '<p class="s">abc</p><script>void 0</script>';
+    const r = await driver.evalOnPage(page(LOCKED, {
+      D: '@font-face{font-family:Used;src:url("css/fonts/used.woff")}.s{font-family:Used}' }), `(async () => {
+      const real = window.fetchDictMediaInline;
+      const out = {};
+      for (const delay of [400, 5000]) {
+        let asked = 0;
+        window.fetchDictMediaInline = async (url) => {
+          if (!String(url).endsWith('.woff')) return real(url);
+          asked = asked || performance.now();
+          await new Promise((f) => setTimeout(f, delay));
+          return real(url);
+        };
+        window.__fushiSetArticle({ dictionary: 'D', vertical: false });
+        const host = document.createElement('div');
+        host.id = 'entries-container';
+        host.appendChild(createGlossarySection('D', [{ content: ${JSON.stringify(content)},
+          definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+        document.body.replaceChildren(host);
+        let shown = 0;
+        for (let i = 0; i < 400 && !shown; i++) {
+          await new Promise((f) => requestAnimationFrame(f));
+          const node = host.querySelector('iframe.dict-script-sandbox') || host.querySelector('.s');
+          if (node && getComputedStyle(node).visibility === 'visible') shown = performance.now();
+        }
+        out[delay] = { asked: asked > 0, waited: Math.round(shown - asked), frame: !!host.querySelector('iframe') };
+      }
+      window.fetchDictMediaInline = real;
+      window.__fushiSetArticle(null);
+      return out;
+    })()`);
+    const [late, never] = [r[400], r[5000]];
+    assert.ok(late.asked && late.frame && late.waited >= 380 && late.waited < 900, JSON.stringify(r));
+    assert.ok(never.asked && never.frame && never.waited < 1600, JSON.stringify(r));
+    passed++;
+  }
+
   step('done');
 } finally {
   clearTimeout(watchdog);

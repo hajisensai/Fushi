@@ -31,6 +31,7 @@
   "dict_browse_category_pair": "${first}–${second}",
   "dict_browse_category_pronunciation": "Pronunciation",
   "dict_browse_category_thesaurus": "Thesaurus",
+  "dict_browse_category_title": "Dictionary category",
   "dict_browse_change_dictionary": "換詞典",
   "dict_browse_collapse_reader": "顯示列表",
   "dict_browse_default_dictionary": "預設詞典",

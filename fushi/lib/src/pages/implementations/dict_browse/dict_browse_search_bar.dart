@@ -119,9 +119,10 @@ class _RevealWhenSelectedState extends State<_RevealWhenSelected> {
   Widget build(BuildContext context) => widget.child;
 }
 
-/// 窄屏顶部的词典分类条。只有一类时不画，把位置留空。
-class DictBrowseCategoryBar extends StatelessWidget {
-  const DictBrowseCategoryBar({
+/// 窄屏顶部的词典分类：「英语・日语 ▾」，点开选。分类名长短差得多、数量不定，窄屏平铺放不下
+/// （会被切掉、看不见选中的是哪个），所以只显示当前这一类。只有一类时不画。
+class DictBrowseCategoryButton extends StatelessWidget {
+  const DictBrowseCategoryButton({
     required this.categories,
     required this.selected,
     required this.onSelected,
@@ -132,16 +133,42 @@ class DictBrowseCategoryBar extends StatelessWidget {
   final String selected;
   final ValueChanged<String> onSelected;
 
+  Future<void> _pick(BuildContext context) async {
+    final String? picked = await showFushiActionMenu<String>(
+      context: context,
+      title: t.dict_browse_category_title,
+      actions: <FushiMenuAction<String>>[
+        for (final String id in categories)
+          FushiMenuAction<String>(
+            key: ValueKey<String>('dict_browse_category:$id'),
+            value: id,
+            icon: id == selected ? FushiIcons.check : FushiIcons.dictionary,
+            label: DictBrowseGroups.labelOf(id),
+          ),
+      ],
+    );
+    if (picked != null) onSelected(picked);
+  }
+
   @override
   Widget build(BuildContext context) => categories.length < 2
       ? const SizedBox.shrink()
-      : DictBrowseScrollingSegments<String>(
-          key: const ValueKey<String>('dict_browse_category_bar'),
-          values: categories,
-          selected: selected,
-          labelOf: DictBrowseGroups.labelOf,
-          keyOf: (String id) => 'dict_browse_category:$id',
-          onSelected: onSelected,
+      : FushiTextButton(
+          key: const ValueKey<String>('dict_browse_category_button'),
+          onPressed: () => unawaited(_pick(context)),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Flexible(
+                child: Text(
+                  DictBrowseGroups.labelOf(selected),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const Icon(FushiIcons.expandMore, size: 18),
+            ],
+          ),
         );
 }
 

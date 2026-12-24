@@ -5390,7 +5390,29 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
   }
   // 与父页面 __dictSandboxMaxHeight 同一个上限：超过才由 frame 自己滚。
   var maxFrameHeight = document.documentElement.hasAttribute('data-fushi-article') ? 200000 : 20000;
+  // 第一次报高度就是父页面把 frame 亮出来的时刻：等这一屏用到的词典字体换好再报，不然先画一遍
+  // 替代字体、再整段跳成词典字体。字体迟迟不来（1 秒）就不等了。
+  var fontsSettled = false;
+  var onSettled = null;
+  function whenFontsSettled(done) {
+    var over = false;
+    var finish = function () { if (!over) { over = true; done(); } };
+    if (!document.fonts) { finish(); return; }
+    setTimeout(finish, 1000);
+    // 不等 document.fonts.ready：frame 还没露面时 Chromium 不走渲染，它迟迟不完成。
+    // 连着两次都没有在加载才算好——「加载失败 = 用得上」的登记（fontWanted）夹在两次之间。
+    var idle = 0;
+    var check = function () {
+      if (over) return;
+      void document.documentElement.offsetHeight; // 排版才知道要用哪些字体
+      idle = pendingFonts > 0 || document.fonts.status === 'loading' ? 0 : idle + 1;
+      if (idle >= 2) finish();
+      else setTimeout(check, idle ? 0 : 10);
+    };
+    check();
+  }
   function reportHeight() {
+    if (!fontsSettled) return;
     var root = document.documentElement;
     var height = Math.ceil(Math.max(root.scrollHeight, document.body ? document.body.scrollHeight : 0));
     var vertical = isVertical();
@@ -5421,7 +5443,11 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     if (scroller.scrollLeft !== before) event.preventDefault();
   }, { passive: false });
   document.addEventListener('DOMContentLoaded', function () {
-    reportHeight();
+    whenFontsSettled(function () {
+      fontsSettled = true;
+      reportHeight();
+      if (onSettled) onSettled();
+    });
     try {
       var ro = new ResizeObserver(reportHeight);
       ro.observe(document.documentElement);
@@ -5720,55 +5746,6 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     post({ type: 'select', text: data.slice(start, end),
            rect: { x: event.clientX, y: event.clientY, width: 0, height: 0 } });
   });
-  // 词典给整条正文铺的「纸面」底色（物書堂转换版深色下是 #1e1e1e，也有写白底的）：弹窗 / 阅读区
-  // 自己有背景，同明暗的中性底色叠上去就是一块突兀的方框，竖排时是一根柱子。只清掉包住全部正文的
-  // 那几层；里面的标签、例句块是版式的一部分，不动。明暗与宿主相反的底（只有浅色的词典配黑字）
-  // 必须留着，清了字就看不见。
-  var pageBackgrounds = [];
-  function rgbaOf(value) {
-    var m = /^rgba?\\(\\s*([\\d.]+)[, ]+([\\d.]+)[, ]+([\\d.]+)(?:\\s*[,\\/]\\s*([\\d.]+))?/.exec(value || '');
-    return m ? { max: Math.max(+m[1], +m[2], +m[3]), min: Math.min(+m[1], +m[2], +m[3]),
-                 a: m[4] === undefined ? 1 : +m[4] } : null;
-  }
-  function clearPageBackground() {
-    pageBackgrounds.forEach(function (item) {
-      if (item.value) item.el.style.setProperty('background-color', item.value, item.priority);
-      else item.el.style.removeProperty('background-color');
-    });
-    pageBackgrounds = [];
-    var theme = document.documentElement.getAttribute('data-theme');
-    if (!document.body || (theme !== 'dark' && theme !== 'light')) return;
-    var visit = function (el, depth) {
-      var style = getComputedStyle(el);
-      if (style.display === 'none') return;
-      var bg = rgbaOf(style.backgroundColor);
-      if (bg && bg.a > 0 && bg.max - bg.min <= 24 && (style.backgroundImage || 'none') === 'none' &&
-          (theme === 'dark' ? bg.max <= 72 : bg.min >= 232)) {
-        pageBackgrounds.push({ el: el, value: el.style.getPropertyValue('background-color'),
-                               priority: el.style.getPropertyPriority('background-color') });
-        el.style.setProperty('background-color', 'transparent', 'important');
-      }
-      if (depth >= 6) return;
-      // 只沿「唯一的内容子元素」往里走：分岔之后就是正文里的块了。
-      var only = null;
-      for (var node = el.firstChild; node; node = node.nextSibling) {
-        if (node.nodeType === 3 && /\\S/.test(node.data)) return;
-        if (node.nodeType !== 1 || /^(style|script|link|meta|br|template)$/i.test(node.localName)) continue;
-        if (only) return;
-        only = node;
-      }
-      if (only) visit(only, depth + 1);
-    };
-    for (var c = document.body.firstElementChild; c; c = c.nextElementSibling) {
-      if (!/^(style|script|link|meta|template)$/i.test(c.localName)) visit(c, 0);
-    }
-  }
-  document.addEventListener('DOMContentLoaded', function () {
-    clearPageBackground();
-    new MutationObserver(clearPageBackground)
-      .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-  });
-  window.addEventListener('load', clearPageBackground);
   // 词典翻阅的整条阅读（宿主在 <html data-fushi-article> 上标了呈现）：竖排时 frame 的高度
   // 由父页面钉成整屏，这里报内容宽度让 frame 横向撑开、滚轮交给父页面横向翻页；锚点跳转
   // 由父页面请求、这里回报目标在 frame 里的位置（父页面看不见沙箱内部）。查词弹窗不走这段。
@@ -5858,7 +5835,9 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
       }
       var channel = typeof MessageChannel === 'function' ? new MessageChannel() : null;
       if (channel) channel.port1.onmessage = anchorRequest;
-      post({ type: 'articleReady' }, channel ? [channel.port2] : []);
+      // 排在第一个高度之后：frame 还是 0 高时问锚点，父页面滚不到位。
+      onSettled = function () { post({ type: 'articleReady' }, channel ? [channel.port2] : []); };
+      if (fontsSettled) onSettled();
     });
     if (articleMode === 'vertical') {
       window.addEventListener('wheel', function (event) {
@@ -6205,8 +6184,28 @@ function __dictSandboxOnMessage(event) {
 // 那里——它是这条释义的兜底，与「桥没锁定 → 只留静态内容」同一口径。
 const __dictSandboxPendingStatic = new WeakMap();
 
+// 整条阅读里还在等沙箱的正文容器（__fushiArticleTrackBody 藏着它们，好了才亮出来）。
+const __dictSandboxPendingWrappers = new WeakSet();
+
+function __fushiArticleShowBody(wrapper) {
+    const wasPending = __dictSandboxPendingWrappers.delete(wrapper);
+    if (wrapper.style?.visibility === 'hidden') wrapper.style.visibility = '';
+    // 沙箱没起来，静态副本就是正文：等着的锚点落到它上面。
+    const anchor = wasPending && !wrapper.querySelector?.('iframe') && window.__fushiArticlePendingAnchor;
+    if (anchor) window.__fushiArticleScrollTo(anchor);
+}
+
+function __dictSandboxIsPending(node) {
+    for (let at = node; at; at = at.parentElement) {
+        if (__dictSandboxPendingWrappers.has(at)) return true;
+    }
+    return false;
+}
+
 function __dictSandboxKeepStatic(frame, wrapper) {
     __dictSandboxPendingStatic.set(frame, [...wrapper.childNodes]);
+    // 竖排整条阅读的 frame 一挂上就是整屏高，不等报高度就会和静态副本并排露出来。
+    frame.style.visibility = 'hidden';
     wrapper.appendChild(frame);
 }
 
@@ -6215,6 +6214,8 @@ function __dictSandboxReveal(frame) {
     if (!nodes) return;
     __dictSandboxPendingStatic.delete(frame);
     for (const node of nodes) node.remove();
+    frame.style.visibility = '';
+    if (frame.parentElement) __fushiArticleShowBody(frame.parentElement);
 }
 
 // 沙箱消息的统一处理：app 内 srcdoc 沙箱（window message，上面按 event.source 认 frame）
@@ -6588,6 +6589,69 @@ function __dictSandboxHostTheme(host) {
 
 // 沙箱独立运行。只接收父 frame 的明暗枚举；保留词典脚本状态和原始规则，
 // 新插入的样式与 media 属性也能在后续主题变化时重新求值。
+// 词典给整条正文铺的「纸面」底色（物書堂转换版深色下是 #1e1e1e，也有写白底的）：弹窗 / 阅读区
+// 自己有背景，同明暗的中性底色叠上去就是一块突兀的方框，竖排时是一根柱子。只清掉包住全部正文的
+// 那几层；里面的标签、例句块是版式的一部分，不动。明暗与宿主相反的底（只有浅色的词典配黑字）
+// 必须留着，清了字就看不见。
+// 沙箱文档（container = body）与整条阅读里直接放在主文档的正文共用这一份。清掉的记进 cleared，
+// 换主题时用 __dictRestorePageBackground 还原再重算。
+function __dictClearPageBackground(container, theme, cleared) {
+    if (!container || (theme !== 'dark' && theme !== 'light')) return;
+    const visit = (node, depth) => {
+        const style = getComputedStyle(node);
+        if (style.display === 'none') return;
+        const m = /^rgba?\(\s*([\d.]+)[, ]+([\d.]+)[, ]+([\d.]+)(?:\s*[,\/]\s*([\d.]+))?/.exec(style.backgroundColor || '');
+        if (m && (m[4] === undefined || Number(m[4]) > 0) && (style.backgroundImage || 'none') === 'none') {
+            const rgb = [Number(m[1]), Number(m[2]), Number(m[3])];
+            const max = Math.max(...rgb);
+            const min = Math.min(...rgb);
+            if (max - min <= 24 && (theme === 'dark' ? max <= 72 : min >= 232)) {
+                cleared.push({
+                    node,
+                    value: node.style.getPropertyValue('background-color'),
+                    priority: node.style.getPropertyPriority('background-color'),
+                });
+                node.style.setProperty('background-color', 'transparent', 'important');
+            }
+        }
+        if (depth >= 6) return;
+        // 只沿「唯一的内容子元素」往里走：分岔之后就是正文里的块了。
+        let only = null;
+        for (const child of node.childNodes) {
+            if (child.nodeType === 3 && /\S/.test(child.data)) return;
+            if (child.nodeType !== 1 || /^(style|script|link|meta|br|template)$/i.test(child.localName)) continue;
+            if (only) return;
+            only = child;
+        }
+        if (only) visit(only, depth + 1);
+    };
+    for (const child of container.children) {
+        if (!/^(style|script|link|meta|template|iframe)$/i.test(child.localName)) visit(child, 0);
+    }
+}
+
+function __dictRestorePageBackground(cleared) {
+    for (const item of cleared.splice(0)) {
+        if (item.value) item.node.style.setProperty('background-color', item.value, item.priority);
+        else item.node.style.removeProperty('background-color');
+    }
+}
+
+// 注入沙箱文档，排在辅助脚本之前：第一个高度报出去（父页面据此把 frame 亮出来）时底色已经清好。
+function __dictSandboxPageBackgroundRuntime(clear, restore) {
+    const cleared = [];
+    const sync = () => {
+        restore(cleared);
+        clear(document.body, document.documentElement.getAttribute('data-theme'), cleared);
+    };
+    document.addEventListener('DOMContentLoaded', () => {
+        sync();
+        new MutationObserver(sync)
+            .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    });
+    window.addEventListener('load', sync);
+}
+
 function __dictSandboxThemeRuntime(theme, rewrite) {
     const originals = new WeakMap();
     function apply(node) {
@@ -6735,6 +6799,8 @@ function __dictSandboxDocument(bodyHtml, dictCss, host, resourceBase = null, sto
         '<script>(' + __dictSandboxThemeRuntime.toString() + ')(' +
         JSON.stringify(theme) + ',' + rewriteDictScheme.toString() + ');</script>' +
         __dictSandboxStorageScript(storage) +
+        '<script>(' + __dictSandboxPageBackgroundRuntime.toString() + ')(' +
+        __dictClearPageBackground.toString() + ',' + __dictRestorePageBackground.toString() + ');</script>' +
         `<script>${DICT_SANDBOX_HELPER_JS}</script>` +
         `</head><body>${bodyHtml}</body></html>`;
 }
@@ -6835,8 +6901,12 @@ function mountDictScriptSandbox(wrapper, html, dictName) {
         __dictSandboxMountExtensionFrame(wrapper, html, dictName, extensionFrameUrl);
         return;
     }
+    __dictSandboxPendingWrappers.add(wrapper);
     fushiLockBridge().then(async (locked) => {
-        if (!locked) return;
+        if (!locked) {
+            __fushiArticleShowBody(wrapper);
+            return;
+        }
         let body = await __dictSandboxInlineScripts(dictSandboxHtml(html, dictName, true), dictName);
         // BUG-6132：图片 / 样式表（连同其中的字体）也先在父侧经桥取回内联，与扩展那条路同名同序
         // （app 的 dict-media.js 走 getDictAsset 桥）。Windows 上隔离进程里的沙箱 frame 启动期
@@ -6873,7 +6943,10 @@ function mountDictScriptSandbox(wrapper, html, dictName) {
         __dictSandboxEnsureListener();
         __dictSandboxFrames.add(frame);
         __dictSandboxKeepStatic(frame, wrapper);
-    }).catch((error) => reportDictScriptError(dictName, 'sandbox', error));
+    }).catch((error) => {
+        __fushiArticleShowBody(wrapper);
+        reportDictScriptError(dictName, 'sandbox', error);
+    });
 }
 
 // 把文本节点里的裸 URL 换成 <a>——直接建节点，不拼 HTML 串再解析。
@@ -10145,6 +10218,50 @@ function __fushiApplyGlossaryEmpty(content, empty) {
 // 词典翻阅的整条阅读：这条词条的记录按 BUG-6046 的同一判据全被收起时，阅读区不能只剩
 // 空白——放一行「本条无可显示的内容」（文案由宿主随 __fushiSetArticle 下发）；有记录
 // 后来又显示出来（脚本晚填内容）就撤掉。查词弹窗不走这段。
+// 整条阅读里直接画在主文档的词典正文（没有脚本的词典；有脚本的在沙箱载好前先垫的静态副本）也要
+// 清整页底色，而且要赶在第一次绘制之前——不然切换词条时那根柱子会闪一下。
+const __fushiArticleBodies = new Set();
+const __fushiArticleClearedBackgrounds = [];
+
+// 正文先藏着（占位不变），底色清好、字体就绪再一次亮出来：没有脚本的词典等主文档的字体；有脚本的
+// 等沙箱（__dictSandboxReveal）。沙箱起不来或迟迟不报，就亮出静态副本兜底。
+function __fushiArticleTrackBody(wrapper) {
+    if (!window.__fushiArticle) return;
+    __fushiArticleBodies.add(wrapper);
+    const sandboxed = __dictSandboxPendingWrappers.has(wrapper);
+    wrapper.style.visibility = 'hidden';
+    setTimeout(() => __fushiArticleShowBody(wrapper), sandboxed ? 3000 : 1000);
+    const prepare = () => {
+        if (!__fushiArticleBodies.has(wrapper)) return;
+        // 还没挂进文档就取不到样式：等到要画的那一帧（rAF 在绘制之前）。
+        if (!wrapper.isConnected) {
+            requestAnimationFrame(prepare);
+            return;
+        }
+        __dictClearPageBackground(
+            wrapper, document.documentElement.getAttribute('data-theme'), __fushiArticleClearedBackgrounds);
+        if (sandboxed) return;
+        void wrapper.offsetHeight; // 排版才知道要用哪些字体
+        if (!document.fonts || document.fonts.status !== 'loading') {
+            __fushiArticleShowBody(wrapper);
+            return;
+        }
+        const show = () => __fushiArticleShowBody(wrapper);
+        document.fonts.ready.then(show, show);
+    };
+    queueMicrotask(prepare);
+}
+
+// 换主题：还原再按新主题重算。
+function __fushiArticleSyncBackgrounds() {
+    __dictRestorePageBackground(__fushiArticleClearedBackgrounds);
+    const theme = document.documentElement.getAttribute('data-theme');
+    for (const wrapper of __fushiArticleBodies) {
+        if (wrapper.isConnected) __dictClearPageBackground(wrapper, theme, __fushiArticleClearedBackgrounds);
+        else __fushiArticleBodies.delete(wrapper);
+    }
+}
+
 function __fushiArticleSyncEmpty() {
     const state = window.__fushiArticle;
     const container = document.getElementById('entries-container');
@@ -10337,6 +10454,7 @@ function createGlossarySection(dictName, contents, dictIdx, entryIdx, totalDicts
                         wrapper.replaceChildren(dictHtmlFragment(content, dictName));
                     }
                     parent.appendChild(wrapper);
+                    __fushiArticleTrackBody(wrapper);
                 } else {
                     renderStructuredContent(parent, content, null, dictName);
                 }
@@ -14544,6 +14662,7 @@ html.fushi-article-vertical #entries-container iframe.dict-script-sandbox {
 // vh 不随 <html> 的 zoom（界面大小 × 词典字号，Ctrl+滚轮还会就地改）缩放：竖排的整屏高要除回去，
 // 不然界面缩小时正文只占上面一截。
 let __fushiArticleZoomObserver = null;
+let __fushiArticleThemeObserver = null;
 function __fushiArticleSyncPageZoom() {
     const root = document.documentElement;
     const zoom = String(__fushiPopupContentZoom());
@@ -14564,6 +14683,10 @@ window.__fushiSetArticle = function (options) {
         window.__fushiArticleHeldAnchor = null;
         __fushiArticleZoomObserver?.disconnect();
         __fushiArticleZoomObserver = null;
+        __fushiArticleThemeObserver?.disconnect();
+        __fushiArticleThemeObserver = null;
+        __dictRestorePageBackground(__fushiArticleClearedBackgrounds);
+        __fushiArticleBodies.clear();
         root.classList.remove('fushi-article', 'fushi-article-vertical');
         __fushiArticleSyncListeners();
         __fushiArticleSyncEmpty();
@@ -14583,6 +14706,13 @@ window.__fushiSetArticle = function (options) {
         (document.head || root).appendChild(style);
     }
     root.classList.add('fushi-article');
+    // 上一条的正文已经（或马上）换掉，不留着它们。
+    __fushiArticleClearedBackgrounds.length = 0;
+    __fushiArticleBodies.clear();
+    if (!__fushiArticleThemeObserver && typeof MutationObserver === 'function') {
+        __fushiArticleThemeObserver = new MutationObserver(__fushiArticleSyncBackgrounds);
+        __fushiArticleThemeObserver.observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+    }
     root.classList.toggle('fushi-article-vertical', window.__fushiArticle.vertical);
     root.style.setProperty('--fushi-article-scale', String(window.__fushiArticle.scale));
     __fushiArticleSyncPageZoom();
@@ -14784,7 +14914,8 @@ window.__fushiArticleScrollTo = function (id) {
     const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(anchorId)
         : anchorId.replace(/["\\]/g, '\\$&');
     const local = container.querySelector(`[id="${escaped}"], [name="${escaped}"]`);
-    if (local) {
+    // 还在等沙箱的静态副本马上要撤掉，跳到它上面等于没跳：留给沙箱（__fushiArticlePendingAnchor）。
+    if (local && !__dictSandboxIsPending(local)) {
         window.__fushiArticlePendingAnchor = null;
         if (!__fushiArticleRevealElement(local) && typeof local.scrollIntoView === 'function') {
             local.scrollIntoView({ block: 'start', inline: 'start' });

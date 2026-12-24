@@ -565,10 +565,12 @@ class _DictBrowseCompactListPageState extends State<DictBrowseCompactListPage>
                   else
                     const SizedBox(width: 8),
                   Expanded(
-                    child: DictBrowseCategoryBar(
-                      categories: s.groups.categories(),
-                      selected: s.groups.category,
-                      onSelected: s.setCategory,
+                    child: Center(
+                      child: DictBrowseCategoryButton(
+                        categories: s.groups.categories(),
+                        selected: s.groups.category,
+                        onSelected: s.setCategory,
+                      ),
                     ),
                   ),
                   FushiIconButton(
