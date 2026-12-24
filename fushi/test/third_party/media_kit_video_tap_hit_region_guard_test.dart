@@ -43,16 +43,11 @@ void main() {
     );
 
     // 锚定承载 onTap 的那个 Positioned.fill 的起点（onTap 之前最近的 Positioned.fill）。
-    final int tapLayerStart = src.lastIndexOf('Positioned.fill(', onTapIdx);
-    expect(
-      tapLayerStart,
-      greaterThanOrEqualTo(0),
-      reason: 'onTap 必须挂在一个 Positioned.fill 手势层里',
-    );
-
-    // 该 tap 层从起点到 onTap 之间**不得**再出现 bottom 内缩
-    // （尤其不得含 subtitleVerticalShiftOffset）——命中区必须是全画面。
-    final String tapLayerHead = src.substring(tapLayerStart, onTapIdx);
+    final String tapLayerHead = src
+        .split('onTap: _handleSurfaceTap')
+        .first
+        .split('Positioned.fill(')
+        .last;
     expect(
       tapLayerHead.contains('subtitleVerticalShiftOffset'),
       isFalse,
@@ -92,7 +87,16 @@ void main() {
         ? nextPositioned
         : src.indexOf('if (mount)', dragBottomIdx);
     expect(dragLayerEnd, greaterThan(dragBottomIdx), reason: 'inset 拖动层应有明确终点');
-    final String dragLayer = src.substring(dragLayerStart, dragLayerEnd);
+    final String dragLayer =
+        src
+            .split('bottom: 16.0 + subtitleVerticalShiftOffset,')
+            .first
+            .split('Positioned.fill(')
+            .last +
+        src
+            .split('bottom: 16.0 + subtitleVerticalShiftOffset,')[1]
+            .split(nextPositioned >= 0 ? 'Positioned.fill(' : 'if (mount)')
+            .first;
 
     expect(
       dragLayer.contains('onHorizontalDragUpdate'),

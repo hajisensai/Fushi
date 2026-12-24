@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import '../helpers/source_guard.dart';
 import '../helpers/workspace_pubspec.dart';
 
 /// BUG-1644 source-scan guard: the vendored `media_kit_video` Windows ANGLE
@@ -183,21 +184,9 @@ void main() {
     });
 
     test('the process-wide device is not released per instance', () {
-      final int cleanUp = managerCode.indexOf(
+      final String body = methodBody(
+        managerCode,
         'void ANGLESurfaceManager::CleanUp',
-      );
-      expect(
-        cleanUp,
-        isNonNegative,
-        reason: 'expected a CleanUp definition in angle_surface_manager.cc',
-      );
-      final int nextFunction = managerCode.indexOf(
-        '\nbool ANGLESurfaceManager::',
-        cleanUp,
-      );
-      final String body = managerCode.substring(
-        cleanUp,
-        nextFunction < 0 ? managerCode.length : nextFunction,
       );
       expect(
         body.contains('d3d_11_device_->Release()'),
@@ -292,21 +281,9 @@ void main() {
       // (Anime4K / upscalers) and the scale/cscale filters silently stop
       // applying. Hardware rendering must be retried on the upstream display
       // first; losing zero-copy is far cheaper than losing the GPU pipeline.
-      final int create = managerCode.indexOf(
+      final String body = methodBody(
+        managerCode,
         'void ANGLESurfaceManager::Create()',
-      );
-      expect(
-        create,
-        isNonNegative,
-        reason: 'expected a Create() definition in angle_surface_manager.cc',
-      );
-      final int nextFunction = managerCode.indexOf(
-        '\nvoid ANGLESurfaceManager::CleanUp',
-        create,
-      );
-      final String body = managerCode.substring(
-        create,
-        nextFunction < 0 ? managerCode.length : nextFunction,
       );
       expect(
         body.contains('RetryOnUpstreamEGLDisplay()'),

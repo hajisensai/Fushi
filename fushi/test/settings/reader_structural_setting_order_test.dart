@@ -23,8 +23,7 @@ void main() {
   String itemOf(String id) {
     final int start = source.indexOf("id: '$id'");
     expect(start, greaterThanOrEqualTo(0), reason: 'missing settings item $id');
-    final int end = source.indexOf("id: '", start + 1);
-    return source.substring(start, end < 0 ? source.length : end);
+    return source.split("id: '$id'")[1].split("id: '").first;
   }
 
   for (final (String id, String setter) in <(String, String)>[
@@ -65,7 +64,10 @@ void main() {
     while (at >= 0) {
       final int lineStart = source.lastIndexOf('\n', at - 1);
       final int prevStart = source.lastIndexOf('\n', lineStart - 1);
-      final String previous = source.substring(prevStart + 1, lineStart).trim();
+      final String previous = source
+          .replaceRange(lineStart, source.length, '')
+          .replaceRange(0, prevStart + 1, '')
+          .trim();
       if (previous.startsWith('c.readerSource.set')) {
         offenders.add(previous);
       }

@@ -9,6 +9,7 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
 import '../helpers/glass_unwrap.dart';
+import '../helpers/source_guard.dart';
 
 void main() {
   Widget buildSubject(Widget child) {
@@ -25,13 +26,13 @@ void main() {
     final String source = File(
       'lib/src/utils/components/fushi_material_components.dart',
     ).readAsStringSync();
-    final String logPanel = source.substring(
-      source.indexOf('class FushiLogPanel'),
-      source.indexOf('class FushiEditorPanel'),
+    final String logPanel = balancedBlockFrom(
+      source,
+      anchorIndex(source, 'class _FushiLogPanelState'),
     );
-    final String editorPanel = source.substring(
-      source.indexOf('class FushiEditorPanel'),
-      source.indexOf('class FushiPopupSurface'),
+    final String editorPanel = balancedBlockFrom(
+      source,
+      anchorIndex(source, 'class FushiEditorPanel'),
     );
 
     expect(logPanel, contains('tokens.type.metadata.copyWith'));
