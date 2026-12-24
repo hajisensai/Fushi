@@ -746,7 +746,9 @@ if ($DryRun) {
             Add-Content -LiteralPath $commandLog `
               -Value "[itest] screenshot saved: $shotPath"
           }
-          if ($Visible) {
+          # A cloaked window (FUSHI_TEST_CLOAKED) is not on screen: a screen grab
+          # would only photograph the user's desktop.
+          if ($Visible -and [string]::IsNullOrEmpty($env:FUSHI_TEST_CLOAKED)) {
             $screenPath = Join-Path $Paths.screenshotDir `
               ("shot-{0:D2}-screen.png" -f $shotCount)
             [void](Save-WindowShot -Handle $shotHandle -Path $screenPath -ScreenGrab)

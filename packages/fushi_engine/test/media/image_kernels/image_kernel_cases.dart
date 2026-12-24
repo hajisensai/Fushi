@@ -200,7 +200,8 @@ Map<String, String Function()> imageKernelCases(ImageKernelResize resize) {
         coverDHashOfImage(synthImage(w, h, ch, w * 7 + h + ch));
   }
 
-  // ---- 端到端：漫画卡图裁切（解码 / 编码仍是 package:image） ----
+  // ---- 端到端：漫画卡图裁切 / 打码（解码、缩放、编码都是原生） ----
+  // PNG 无损：摘要取解码后的像素，与压缩器的字节无关。JPEG 有损，摘要取编码字节。
   final Uint8List jpg = img.encodeJpg(
     synthImage(900, 1300, 3, 42),
     quality: 90,
@@ -228,17 +229,19 @@ Map<String, String Function()> imageKernelCases(ImageKernelResize resize) {
       quality: 85,
     )!.bytes,
   );
-  cases['crop/png/mosaic'] = () => _sha(
-    cropMangaPage(
-      png,
-      left: 0.05,
-      top: 0.05,
-      right: 0.95,
-      bottom: 0.95,
-      maxLongEdge: 300,
-      quality: 90,
-      mosaic: regionSets[1],
-    )!.bytes,
+  cases['crop/png/mosaic/pixels'] = () => _shaImage(
+    img.decodePng(
+      cropMangaPage(
+        png,
+        left: 0.05,
+        top: 0.05,
+        right: 0.95,
+        bottom: 0.95,
+        maxLongEdge: 300,
+        quality: 90,
+        mosaic: regionSets[1],
+      )!.bytes,
+    )!,
   );
   cases['mosaic/encoded/jpg'] = () =>
       _sha(mosaicEncodedImage(jpg, regionSets[0])!.bytes);

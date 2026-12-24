@@ -124,11 +124,13 @@ tools: Read, Grep, Glob, Bash, PowerShell
 | 发布通道、版本号、默认分支、崩溃符号、BUG / 反馈回填 | [release.md](docs/agent/release.md) |
 | 原生库登记表、各 Rust 内核、Rust 本地循环 | [native-libs.md](docs/agent/native-libs.md) |
 | Apple 签名与证书 | [apple-signing.md](docs/agent/apple-signing.md) |
+| UI 性能全自动检测、优化前后对比 | [ui-perf.md](docs/agent/ui-perf.md) |
 | 模拟器集成测试 / 焦点驱动 / AnkiDroid / 测试素材 | [integration-testing.md](docs/agent/integration-testing.md) |
 | 持续审查与报告格式 | [review-process.md](docs/agent/review-process.md) |
 | 快捷键 / 鼠标事件丢失、焦点所有权 | [focus-ownership.md](docs/agent/focus-ownership.md) |
 | reader_fushi 构成与调试 | [reader-debugging.md](docs/agent/reader-debugging.md) |
 | Computer Use 巡检与真实像素证据 | [computer-use-testing.md](docs/agent/computer-use-testing.md) |
+| 版本更新视频、录屏装置、各平台发布包 | [release-video.md](docs/agent/release-video.md) |
 | Windows app 外打开视频 | [external-video-open.md](docs/agent/external-video-open.md) |
 | 快捷键 / 手柄 / 鼠标绑定盘点 | [shortcuts-inventory.md](docs/agent/shortcuts-inventory.md) |
 | 第二块屏（双屏伴屏、游戏串流副屏、手柄查词模式） | [second-screen.md](docs/agent/second-screen.md) |

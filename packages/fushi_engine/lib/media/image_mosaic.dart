@@ -13,7 +13,6 @@ import 'dart:typed_data';
 
 import 'package:fushi_anki/fushi_anki_core.dart' show MiningMosaicRegion;
 import 'package:fushi_compute/fushi_compute.dart';
-import 'package:fushi_engine/media/image_kernels.dart';
 import 'package:image/image.dart' as img;
 import 'package:fushi_core/fushi_core.dart'
     show ContractError, runIsolateWithRoots;
@@ -143,25 +142,52 @@ MosaicEncodedImage? mosaicEncodedImage(
   int jpegQuality = 92,
 }) {
   if (bytes.isEmpty) return null;
+  final FushiComputeImage kernel = FushiComputeImage.instance;
   try {
     // 原生解码（已转正，与漫画裁切同一坐标系）。
-    final ({img.Image image, FfcImageFormat format})? decoded =
-        decodeImageWithFormat(bytes);
-    if (decoded == null) return null;
-    final img.Image out = applyMosaicToImage(decoded.image, regions);
+    final FfcDecodedImage? decoded = kernel.decode(bytes);
+    if (decoded == null || decoded.width <= 0 || decoded.height <= 0) {
+      return null;
+    }
     final bool png = decoded.format == FfcImageFormat.png;
-    return MosaicEncodedImage(
-      bytes: png
-          ? img.encodePng(out)
-          : img.encodeJpg(out, quality: jpegQuality.clamp(1, 100)),
-      isPng: png,
-    );
-  } on Exception catch (_) {
+    Uint8List pixels = decoded.pixels;
+    int channels = decoded.channels;
+    if (regions.isNotEmpty) {
+      pixels = channels == 4
+          ? Uint8List.fromList(pixels)
+          : kernel.toRgba8(pixels, channels, decoded.width, decoded.height);
+      channels = 4;
+      applyMosaicRgba(pixels, decoded.width, decoded.height, regions);
+    }
+    final Uint8List? encoded;
+    if (png) {
+      encoded = kernel.rawToPng(
+        pixels,
+        width: decoded.width,
+        height: decoded.height,
+        channels: channels,
+      );
+    } else {
+      final Uint8List rgba = channels == 4
+          ? pixels
+          : kernel.toRgba8(pixels, channels, decoded.width, decoded.height);
+      encoded = kernel.rgbaFitJpeg(
+        rgba,
+        width: decoded.width,
+        height: decoded.height,
+        dstWidth: decoded.width,
+        dstHeight: decoded.height,
+        quality: jpegQuality.clamp(1, 100),
+      );
+    }
+    if (encoded == null) return null;
+    return MosaicEncodedImage(bytes: encoded, isPng: png);
+  } on Exception {
     return null;
   }
 }
 
-/// [mosaicEncodedImage] 的后台 isolate 变体（整图解码 + 编码是纯 Dart CPU 重活）。
+/// [mosaicEncodedImage] 的后台 isolate 变体（整图解码 + 编码是同步的 CPU 重活）。
 Future<MosaicEncodedImage?> mosaicEncodedImageAsync(
   Uint8List bytes,
   List<MiningMosaicRegion> regions, {

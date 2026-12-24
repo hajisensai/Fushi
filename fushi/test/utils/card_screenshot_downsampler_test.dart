@@ -101,6 +101,26 @@ void main() {
       });
     }
 
+    test('PNG 模式大图缩放走原生编码并保留 alpha 透明通道', () {
+      final img.Image semiTransparent = img.Image(
+        width: 2000,
+        height: 1000,
+        numChannels: 4,
+      );
+      img.fill(semiTransparent, color: img.ColorRgba8(30, 140, 220, 96));
+      final Uint8List out = downsampleCardScreenshot(
+        Uint8List.fromList(img.encodePng(semiTransparent)),
+        maxLongEdge: 500,
+        encoding: CardScreenshotEncoding.png,
+      );
+      expect(cardScreenshotEncodingOf(out), CardScreenshotEncoding.png);
+      final img.Image decoded = img.decodePng(out)!;
+      expect((decoded.width, decoded.height), (500, 250));
+      expect(decoded.numChannels, 4);
+      final img.Pixel center = decoded.getPixel(250, 125);
+      expect((center.r, center.g, center.b, center.a), (30, 140, 220, 96));
+    });
+
     test('leaves a small screenshot untouched (returns the same bytes)', () {
       final Uint8List small = jpegOf(800, 450);
       final Uint8List out = downsampleCardScreenshot(small);

@@ -293,7 +293,7 @@ Future<void> _sceneUvVoiced(_Ctx c) async {
     () => key('manga-audio-workbench-primary').evaluate().isNotEmpty,
     what: '有声漫画工作台就绪',
   );
-  final PhysicalRect rect = await _resizeClient(tester, _kUvSceneSize);
+  final RecordingWindow window = await _resizeClient(tester, _kUvSceneSize);
   await _hold(tester, const Duration(milliseconds: 2000));
 
   final (
@@ -302,7 +302,7 @@ Future<void> _sceneUvVoiced(_Ctx c) async {
     SitePreviewCursor cursor,
   ) = await c.begin(
     'uv-voiced',
-    rect,
+    window,
     const Offset(900, 500),
   );
   try {

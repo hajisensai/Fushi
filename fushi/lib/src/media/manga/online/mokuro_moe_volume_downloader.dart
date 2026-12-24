@@ -21,7 +21,18 @@ library;
 import 'dart:async';
 import 'dart:io';
 
-import 'package:archive/archive_io.dart';
+import 'package:fushi_compute/fushi_compute.dart'
+    show
+        FfcArchiveException,
+        FfcArchiveExtractStats,
+        FfcArchiveFailure,
+        FfcArchiveFormat,
+        FfcArchiveInfo,
+        FfcArchiveProgress,
+        FfcCancelFlag,
+        NativeCallCancelled,
+        ffcArchiveExtractSync,
+        ffcArchiveProbeSync;
 import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 import 'package:fushi_engine/foundation/engine_paths.dart'
     show appScratchDirectory;
@@ -33,8 +44,6 @@ import 'package:fushi_engine/media/manga/manga_importer.dart';
 import 'package:fushi/src/media/manga/download/mokuro_volume_download.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_client.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
-import 'package:fushi_engine/utils/archive/native_zip.dart';
-import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 
 /// 两次字节进度事件之间至少累积的字节数（避免大 CBZ 每 chunk 一事件淹没 UI）。
@@ -61,14 +70,18 @@ class MokuroMoeVolumeDownloader implements MokuroVolumeDownloader {
   final int progressByteInterval;
 
   bool _cancelled = false;
+  FfcCancelFlag? _activeExtractCancel;
 
   // BUG-1498：同 mokuro_moe_client，改走统一装配点补齐 GUI 系统代理。
   static HttpClient _defaultClient() => createAppHttpClient();
 
-  /// 请求中止当前 run：下载循环在下个 chunk 处、阶段切换处检查并抛
+  /// 请求中止当前 run：下载循环在下个 chunk 处、解包循环经原生取消标志、阶段切换处检查并抛
   /// [MokuroMoeDownloadCancelled]；`.part` 保留。
   @override
-  void cancel() => _cancelled = true;
+  void cancel() {
+    _cancelled = true;
+    _activeExtractCancel?.cancel();
+  }
 
   /// 一卷的确定性 staging 目录（`<根>/<系列>/<卷>/`，跨次运行可续传）。
   Directory stagingDirectoryFor({
@@ -193,12 +206,10 @@ class MokuroMoeVolumeDownloader implements MokuroVolumeDownloader {
       await _extractInIsolate(
         zipPath: cbzFile.path,
         destDirPath: extractDir.path,
-        onBytes: _throttled(
-          (int received) => controller.add(
-            MokuroMoeVolumeDownloadEvent(
-              stage: MokuroMoeDownloadStage.extracting,
-              receivedBytes: received,
-            ),
+        onBytes: (int received) => controller.add(
+          MokuroMoeVolumeDownloadEvent(
+            stage: MokuroMoeDownloadStage.extracting,
+            receivedBytes: received,
           ),
         ),
       );
@@ -323,7 +334,7 @@ class MokuroMoeVolumeDownloader implements MokuroVolumeDownloader {
         // 无 expectedBytes 可比，直接用 zip 解析判卷：能解析就转正；不能则删掉
         // 重下一次。
         await response.drain<void>();
-        if (_zipParses(part.path)) {
+        if (await _zipParses(part.path)) {
           _finalizeCbz(part, target);
           return;
         }
@@ -391,7 +402,7 @@ class MokuroMoeVolumeDownloader implements MokuroVolumeDownloader {
           totalBytes: total,
         ),
       );
-      if (!_zipParses(part.path)) {
+      if (!await _zipParses(part.path)) {
         // 坏档不可信（续传基底错位/传输损坏），删掉避免下次在坏偏移上加码。
         try {
           part.deleteSync();
@@ -409,80 +420,78 @@ class MokuroMoeVolumeDownloader implements MokuroVolumeDownloader {
     part.renameSync(target.path);
   }
 
-  /// zip 中央目录可解析且至少有一个 entry（不解压，仅结构校验）。
-  static bool _zipParses(String path) {
-    InputFileStream? input;
-    try {
-      input = InputFileStream(path);
-      final Archive archive = ZipDecoder().decodeBuffer(input);
-      return archive.files.isNotEmpty;
-    } catch (_) {
-      return false;
-    } finally {
-      input?.closeSync();
-    }
-  }
+  /// zip 中央目录可解析且至少有一个未加密文件条目（不解压，仅结构校验；后台 isolate）。
+  static Future<bool> _zipParses(String path) =>
+      runIsolateWithRoots(() => _zipParsesSync(path));
 
-  /// 把逐 chunk 字节回报聚成累计值再按 [progressByteInterval] 节流。
-  void Function(int chunkBytes) _throttled(void Function(int received) emit) {
-    int received = 0;
-    int lastEmitted = 0;
-    return (int chunkBytes) {
-      received += chunkBytes;
-      if (received - lastEmitted >= progressByteInterval) {
-        emit(received);
-        lastEmitted = received;
-      }
-    };
-  }
-
-  /// 后台 isolate 解包（[runIsolateJobWithRoots]：带根，进度、原错误对象经共享回信信封；与 backup_service
-  /// `_extractEntriesStreaming` 同一份）。
+  /// 后台 isolate 原生流式解包（`ffcArchiveExtractSync`）：自带 zip-slip 校验，
+  /// 进度通过共享原生内存定时轮询，支持通过 [FfcCancelFlag] 即时取消。
   Future<void> _extractInIsolate({
     required String zipPath,
     required String destDirPath,
-    required void Function(int chunkBytes) onBytes,
-  }) => runIsolateJobWithRoots<(String, String), void>(
-    _extractCbzWorker,
-    (zipPath, destDirPath),
-    onProgress: (Object? bytes) => onBytes(bytes! as int),
-    debugName: 'mokuro-moe-extract',
-  );
-}
-
-/// 后台 isolate 入口：重开 zip、逐 entry 校验路径（防穿越）后流式落盘，逐块回报字节。
-void _extractCbzWorker(
-  (String, String) request,
-  void Function(Object? progress) emit,
-) {
-  final (String zipPath, String destDirPath) = request;
-  InputFileStream? input;
-  try {
-    input = InputFileStream(zipPath);
-    final Archive archive = ZipDecoder().decodeBuffer(input);
-    for (final ArchiveFile file in archive.files) {
-      if (!file.isFile) continue;
-      final List<String> segments = _safeEntrySegments(file.name);
-      final String dest = p.joinAll(<String>[destDirPath, ...segments]);
-      extractZipEntryToFile(file, dest, onBytes: emit);
+    required void Function(int receivedBytes) onBytes,
+  }) async {
+    final FfcCancelFlag cancel = FfcCancelFlag.create();
+    final FfcArchiveProgress progress = FfcArchiveProgress.create();
+    if (_cancelled) cancel.cancel();
+    _activeExtractCancel = cancel;
+    int lastEmitted = 0;
+    final Timer poll = Timer.periodic(const Duration(milliseconds: 200), (_) {
+      final int bytes = progress.bytes;
+      if (bytes - lastEmitted >= progressByteInterval) {
+        lastEmitted = bytes;
+        onBytes(bytes);
+      }
+    });
+    try {
+      final FfcArchiveExtractStats stats = await _spawnExtractCbz(
+        zipPath: zipPath,
+        destDirPath: destDirPath,
+        cancelAddress: cancel.address,
+        progressAddress: progress.address,
+      );
+      if (stats.bytes - lastEmitted >= progressByteInterval) {
+        onBytes(stats.bytes);
+      }
+    } on NativeCallCancelled {
+      throw const MokuroMoeDownloadCancelled();
+    } on FfcArchiveException catch (error) {
+      if (error.failure == FfcArchiveFailure.unsafeEntry) {
+        throw StateError('zip entry escapes destination: $error');
+      }
+      rethrow;
+    } finally {
+      _activeExtractCancel = null;
+      poll.cancel();
+      progress.dispose();
+      cancel.dispose();
     }
-  } finally {
-    input?.closeSync();
   }
 }
 
-/// zip entry 名 → 安全相对路径段。含 `..` / 绝对路径 / 盘符的 entry 一律拒绝
-/// （zip 路径穿越红线）。
-List<String> _safeEntrySegments(String entryName) {
-  if (isRootedPath(entryName)) {
-    throw StateError('zip entry uses absolute path: $entryName');
+/// 后台 isolate：原生探测 ZIP 中央目录是否合法且含未加密文件条目。
+bool _zipParsesSync(String path) {
+  try {
+    final FfcArchiveInfo info = ffcArchiveProbeSync(path);
+    return info.format == FfcArchiveFormat.zip &&
+        !info.encryption.isEncrypted &&
+        info.entryCount > 0;
+  } on Exception {
+    return false;
   }
-  final List<String> segments = entryName
-      .split(RegExp(r'[\\/]+'))
-      .where((String s) => s.isNotEmpty && s != '.')
-      .toList();
-  if (segments.isEmpty || hasParentSegment(entryName)) {
-    throw StateError('zip entry escapes destination: $entryName');
-  }
-  return segments;
 }
+
+/// 后台 isolate：调用原生 `ffcArchiveExtractSync` 流式解包（只捕获可跨 isolate 传递的标量）。
+Future<FfcArchiveExtractStats> _spawnExtractCbz({
+  required String zipPath,
+  required String destDirPath,
+  required int cancelAddress,
+  required int progressAddress,
+}) => runIsolateWithRoots(
+  () => ffcArchiveExtractSync(
+    zipPath,
+    destDirPath,
+    cancel: FfcCancelFlag.attach(cancelAddress),
+    progress: FfcArchiveProgress.attach(progressAddress),
+  ),
+);

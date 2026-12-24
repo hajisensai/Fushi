@@ -86,12 +86,14 @@ Future<void> _uvPress(
 
 bool _uvLibrarySeeded = false;
 
-/// 首页 / 外观段要有内容：播种与官网全貌同一套公有领域书库（只做一次）。
+/// 首页 / 外观 / 媒体库段要有内容：播种书库（只做一次），媒体库布局用封面网格
+/// （所有者 2026-12-24 定：对外视频里不用拼贴布局）。
 Future<void> _uvSeedLibrary(_Ctx c) async {
   if (_uvLibrarySeeded) return;
   _uvLibrarySeeded = true;
   expect(_kLibrary, isNotEmpty, reason: '首页 / 外观段需要 SITE_PREVIEW_LIBRARY');
   await seedSitePreviewLibrary(c.appModel, Directory(_kLibrary));
+  await c.appModel.themeNotifier.setShellContentLayout(ShellContentLayout.grid);
   final ProviderContainer container = ProviderScope.containerOf(
     c.tester.element(find.byType(MaterialApp).first),
   );
@@ -115,7 +117,7 @@ Future<void> _sceneUvHome(_Ctx c) async {
   final FocusDriver driver = FocusDriver(tester);
   await _uvSeedLibrary(c);
   HomePage.debugSelectTab!(HomeTab.home);
-  final PhysicalRect rect = await _resizeClient(tester, _kUvSceneSize);
+  final RecordingWindow window = await _resizeClient(tester, _kUvSceneSize);
   await _hold(tester, const Duration(milliseconds: 2500));
   final (
     SitePreviewRecording rec,
@@ -123,7 +125,7 @@ Future<void> _sceneUvHome(_Ctx c) async {
     SitePreviewCursor cursor,
   ) = await c.begin(
     'uv-home',
-    rect,
+    window,
     const Offset(1100, 640),
   );
   await _hold(tester, const Duration(milliseconds: 1500));
@@ -209,12 +211,114 @@ Future<void> _sceneUvHome(_Ctx c) async {
   );
 }
 
+/// 逛书库时每页往下滚的距离（逻辑像素）。
+const double _kUvLibraryScroll = 520;
+
+/// 当前页可命中的、内容最长的竖向滚动区；没有返回 null。
+ScrollPosition? _visibleVerticalScroll() {
+  ScrollPosition? longest;
+  for (final Element e in find.byType(Scrollable).hitTestable().evaluate()) {
+    final ScrollPosition pos =
+        ((e as StatefulElement).state as ScrollableState).position;
+    if (pos.axis == Axis.vertical &&
+        pos.hasContentDimensions &&
+        pos.maxScrollExtent > (longest?.maxScrollExtent ?? 0)) {
+      longest = pos;
+    }
+  }
+  return longest;
+}
+
+/// 媒体库：视频 → 漫画 → 小说三页的封面网格，每页停一会儿、能滚就往下滚一段。
+Future<void> _sceneUvLibrary(_Ctx c) async {
+  final WidgetTester tester = c.tester;
+  await _uvSeedLibrary(c);
+  // 系列合集拆开，每卷各占一格，网格才铺得满（与用户解散合集同一接口，书架不会再自动归回去）。
+  final FushiDatabase db = c.appModel.database;
+  for (final MediaCollectionRow row in await db.getAllMediaCollections()) {
+    await db.deleteMediaCollection(row.id);
+  }
+  ProviderScope.containerOf(
+    tester.element(find.byType(MaterialApp).first),
+  ).invalidate(fushiBooksProvider(JapaneseLanguage.instance));
+  // 视频页先切到「系列」海报墙：录制中途再切会看到分区跳变。
+  // 三页都先进一遍，封面解码完再开录；番剧观众最多，录像从视频页开始。
+  HomePage.debugSelectTab!(HomeTab.books);
+  await _hold(tester, const Duration(milliseconds: 1500));
+  HomePage.debugSelectTab!(HomeTab.manga);
+  await _hold(tester, const Duration(milliseconds: 1500));
+  await _showOverviewTab(tester, HomeTab.video);
+  final RecordingWindow window = await _resizeClient(tester, _kUvSceneSize);
+  // 按录制尺寸把三页都滚到底再滚回来：下方几行的封面首次建出来要解码，录制中才做会掉帧。
+  for (final HomeTab tab in <HomeTab>[
+    HomeTab.books,
+    HomeTab.manga,
+    HomeTab.video,
+  ]) {
+    HomePage.debugSelectTab!(tab);
+    await _hold(tester, const Duration(milliseconds: 1200));
+    final ScrollPosition? grid = _visibleVerticalScroll();
+    if (grid == null) continue;
+    for (final double to in <double>[
+      math.min(grid.maxScrollExtent, _kUvLibraryScroll * 1.5),
+      0,
+    ]) {
+      unawaited(
+        grid.animateTo(
+          to,
+          duration: const Duration(milliseconds: 1500),
+          curve: Curves.easeInOutCubic,
+        ),
+      );
+      await _hold(tester, const Duration(milliseconds: 2000));
+    }
+  }
+  await _hold(tester, const Duration(milliseconds: 1500));
+  final (
+    SitePreviewRecording rec,
+    SitePreviewTimeline tl,
+    SitePreviewCursor cursor,
+  ) = await c.begin(
+    'uv-library',
+    window,
+    const Offset(1300, 700),
+  );
+  cursor.hide();
+  for (final HomeTab tab in <HomeTab>[
+    HomeTab.video,
+    HomeTab.manga,
+    HomeTab.books,
+  ]) {
+    HomePage.debugSelectTab!(tab);
+    await _hold(tester, const Duration(milliseconds: 1600));
+    final ScrollPosition? grid = _visibleVerticalScroll();
+    if (grid != null) {
+      unawaited(
+        grid.animateTo(
+          math.min(grid.maxScrollExtent, _kUvLibraryScroll),
+          duration: const Duration(milliseconds: 1800),
+          curve: Curves.easeInOutCubic,
+        ),
+      );
+    }
+    await _hold(tester, const Duration(milliseconds: 2600));
+  }
+  await c.end(
+    'uv-library',
+    rec,
+    tl,
+    cursor,
+    posterMs: 1200,
+    outSize: _kUvSceneSize,
+  );
+}
+
 /// 两套设计：M3E 色块首页 / 书架 → 在书架上切 Apple（iOS 27 玻璃）→ 书架 / 首页。
 Future<void> _sceneUvApple(_Ctx c) async {
   final WidgetTester tester = c.tester;
   await _uvSeedLibrary(c);
   HomePage.debugSelectTab!(HomeTab.home);
-  final PhysicalRect rect = await _resizeClient(tester, _kUvSceneSize);
+  final RecordingWindow window = await _resizeClient(tester, _kUvSceneSize);
   await _hold(tester, const Duration(milliseconds: 3000));
   final ThemeNotifier theme = c.appModel.themeNotifier;
   final (
@@ -223,7 +327,7 @@ Future<void> _sceneUvApple(_Ctx c) async {
     SitePreviewCursor cursor,
   ) = await c.begin(
     'uv-apple',
-    rect,
+    window,
     const Offset(1500, 900),
   );
   cursor.hide();
@@ -300,7 +404,7 @@ Future<void> _sceneUvManga(_Ctx c) async {
           .isNotEmpty,
       what: '漫画阅读页就绪',
     );
-    final PhysicalRect rect = await _resizeClient(tester, _kUvSceneSize);
+    final RecordingWindow window = await _resizeClient(tester, _kUvSceneSize);
     await _hold(tester, const Duration(milliseconds: 2500));
     final dynamic reader = tester.state(find.byType(MangaFushiPage));
     final Finder webView = find.descendant(
@@ -345,7 +449,7 @@ Future<void> _sceneUvManga(_Ctx c) async {
       SitePreviewCursor cursor,
     ) = await c.begin(
       'uv-manga',
-      rect,
+      window,
       const Offset(700, 700),
     );
     await _hold(tester, const Duration(milliseconds: 1200));
@@ -402,7 +506,7 @@ Future<void> _sceneUvPaste(_Ctx c) async {
       (e! as Map<String, Object?>)['text']! as String,
   ].join();
   HomePage.debugSelectTab!(HomeTab.books);
-  final PhysicalRect rect = await _resizeClient(tester, _kUvSceneSize);
+  final RecordingWindow window = await _resizeClient(tester, _kUvSceneSize);
   await _hold(tester, const Duration(milliseconds: 2000));
   final (
     SitePreviewRecording rec,
@@ -410,7 +514,7 @@ Future<void> _sceneUvPaste(_Ctx c) async {
     SitePreviewCursor cursor,
   ) = await c.begin(
     'uv-paste',
-    rect,
+    window,
     const Offset(1100, 600),
   );
   await _hold(tester, const Duration(milliseconds: 1000));
@@ -478,10 +582,10 @@ Future<void> _sceneUvPaste(_Ctx c) async {
   await _hold(tester, const Duration(seconds: 1));
 }
 
-/// 音乐：在线音源（内置 YouTube）搜到的真歌，封面与逐行歌词由 app 自己拉（LRCLIB），
+/// 音乐：内置 YouTube 音源搜到的真歌，封面与逐行歌词由 app 自己拉（LRCLIB），声音放本地同一首，
 /// 连着放几段、每段换一种全屏歌词动画。素材夹具 `uv.json` 的 `music`：
-/// `{query, videoId, audio, startMs, stepMs, modes}`；`audio` 是同一首的本地音频，
-/// 只给后期混音（录屏本身无声），与 app 在放的位置逐段对齐。
+/// `{query, videoId, audio, startMs, stepMs, modes}`；`audio` 是同一首的本地音频，app 放它，
+/// 后期也用它混音（录屏本身无声），与 app 在放的位置逐段对齐。
 Future<void> _sceneUvLyrics(_Ctx c) async {
   expect(_kUv, isNotEmpty, reason: 'uv-lyrics 需要 SITE_PREVIEW_UV');
   final WidgetTester tester = c.tester;
@@ -504,12 +608,23 @@ Future<void> _sceneUvLyrics(_Ctx c) async {
     (MusicServerTrack t) => t.id == m['videoId'],
     orElse: () => fail('YouTube 搜索结果里没有 ${m['videoId']}：${hits.tracks}'),
   );
-  final MusicPlayItem item = musicServerPlayItem(yt, track);
+  // 曲目信息来自搜索，声音放夹具里的同一首：YouTube 会按网络出口要求登录验证（取流全被拒），
+  // 录制不能依赖它。歌词仍由 app 自己按曲目信息在线匹配。
+  final MusicPlayItem online = musicServerPlayItem(yt, track);
+  final MusicPlayItem item = MusicPlayItem(
+    trackUid: 'site-preview-${track.id}',
+    path: audio,
+    title: online.title,
+    artist: online.artist,
+    album: online.album,
+    durationMs: online.durationMs,
+    coverPath: online.coverPath,
+  );
   final MusicPlayerEngine engine = c.appModel.musicHost.musicSession.engine;
 
   final String userMode = c.appModel.prefsRepo.musicVisualizerMode;
   final bool userRandom = c.appModel.prefsRepo.musicVisualizerRandom;
-  final PhysicalRect rect = await _resizeClient(tester, _kUvSceneSize);
+  final RecordingWindow window = await _resizeClient(tester, _kUvSceneSize);
   try {
     await c.appModel.prefsRepo.setMusicVisualizerRandom(false);
     await engine.playQueue(<MusicPlayItem>[item]);
@@ -518,7 +633,7 @@ Future<void> _sceneUvLyrics(_Ctx c) async {
       tester,
       () => engine.position > const Duration(seconds: 1),
       timeout: const Duration(seconds: 60),
-      what: '在线曲目起播',
+      what: '曲目起播',
     );
     await engine.seek(Duration(milliseconds: startMs - 3000));
     unawaited(
@@ -549,7 +664,7 @@ Future<void> _sceneUvLyrics(_Ctx c) async {
       SitePreviewCursor cursor,
     ) = await c.begin(
       'uv-lyrics',
-      rect,
+      window,
       const Offset(1300, 700),
     );
     cursor.hide();
@@ -692,7 +807,7 @@ Future<void> _sceneUvSrsCard(_Ctx c) async {
   final int cards = (cfg['cards'] as int?) ?? 2;
   final ProviderContainer container = ProviderScope.containerOf(c.nav.context);
   final SrsDbStore store = (await container.read(srsStoreProvider.future))!;
-  final PhysicalRect rect = await _resizeClient(tester, _kUvSceneSize);
+  final RecordingWindow window = await _resizeClient(tester, _kUvSceneSize);
   // 录屏只有画面：复习页翻面自动播放的卡片音频（句子原声 / 片段）经这层照常播放，同时记下
   // 开播时刻和文件，成片按原时刻把同一份音频混回去（compose.py 的 audioCues）。
   final List<(DateTime, String)> played = <(DateTime, String)>[];
@@ -732,7 +847,7 @@ Future<void> _sceneUvSrsCard(_Ctx c) async {
     SitePreviewCursor cursor,
   ) = await c.begin(
     'uv-srs-card',
-    rect,
+    window,
     Offset(_kUvSceneSize.width - 220, _kUvSceneSize.height - 160),
   );
   cursor.hide();
