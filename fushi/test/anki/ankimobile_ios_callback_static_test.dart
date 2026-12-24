@@ -1,6 +1,9 @@
 import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_guard.dart';
 
 void main() {
   test('iOS declares Fushi and Anki URL schemes for AnkiMobile callbacks', () {
@@ -32,18 +35,19 @@ void main() {
     final String src = File('ios/Runner/AppDelegate.swift').readAsStringSync();
 
     // 方法通道的 case 只许分发给带时序门的 helper——不许在这里直接读剪贴板。
-    const String caseAnchor = 'case "consumeInfoForAddingPasteboard":';
-    final int caseStart = src.indexOf(caseAnchor);
-    expect(caseStart, greaterThan(-1), reason: '锚点漂移，守卫失效');
-    final int caseEnd = src.indexOf(
-      'case "beginMediaImportBackgroundTask":',
-      caseStart,
+    final String handler = maskComments(
+      methodBody(src, 'ankiMobileChannel.setMethodCallHandler'),
     );
-    expect(caseEnd, greaterThan(caseStart), reason: '找不到下一个 case，截取失败');
-    final String caseBody = src.substring(
-      caseStart + caseAnchor.length,
-      caseEnd,
+    final RegExpMatch? caseMatch = RegExp(
+      r'case\s+"consumeInfoForAddingPasteboard"\s*:(.*?)(?=\b(?:case|default)\b)',
+      dotAll: true,
+    ).firstMatch(handler);
+    expect(
+      caseMatch,
+      isNotNull,
+      reason: '找不到 consumeInfoForAddingPasteboard 分支',
     );
+    final String caseBody = caseMatch!.group(1)!;
     // 自检：截出来的必须真是那个 case 的 body，否则下面两条断言都变成空转。
     expect(caseBody.trim(), isNotEmpty, reason: '截出的 case body 是空的');
     expect(
@@ -82,12 +86,11 @@ void main() {
 
     expect(src, contains('"notActive"'));
 
-    const String anchor = 'let work = DispatchWorkItem {';
-    final int at = src.indexOf(anchor);
-    expect(at, greaterThan(-1), reason: '找不到超时 DispatchWorkItem，锚点失效');
-    final int end = src.indexOf('\n', at + anchor.length);
-    final String body = src.substring(at, end);
-    // 自检：截出来的必须真是那一行，否则下面的断言变空转。
+    final String fnBody = maskComments(
+      methodBody(src, 'private static func consumeAnkiMobilePasteboard('),
+    );
+    final String body = methodBody(fnBody, 'let work = DispatchWorkItem');
+    // 自检：截出来的必须真是闭包体，否则下面的断言变空转。
     expect(body.trim(), isNotEmpty);
     expect(
       body,
@@ -133,15 +136,16 @@ void main() {
   });
 
   test('AnkiMobile 回跳与别的入站链接同一机制：初始化完成前只入队，就绪后再读制卡仓库', () {
-    final main = File('lib/main.dart').readAsStringSync();
-    final vm = File('lib/src/anki/anki_view_model.dart').readAsStringSync();
+    final DartSource mainAst = DartSource.library('lib/main.dart');
+    final String main = mainAst.code(mainAst.unit);
+    final String vm = File(
+      'lib/src/anki/anki_view_model.dart',
+    ).readAsStringSync();
     // 待发队列确认送达与 infoForAdding 往返都要读由偏好派生的制卡仓库：冷启动由回跳
     // 拉起时偏好还没装载，先记进队列，根组件进入正常界面（_syncShellIntegrations）时排空。
     expect(main, contains('_pendingAnkiMobileDeliveries.add(expression)'));
     expect(main, contains('_pendingAnkiMobileInfoReturn ??= trigger'));
-    final int sync = main.indexOf('void _syncShellIntegrations()');
-    expect(sync, greaterThan(0));
-    final String syncBody = main.substring(sync, sync + 2000);
+    final String syncBody = mainAst.bodyCode('_syncShellIntegrations');
     expect(syncBody, contains('_drainAnkiMobileDeliveries()'));
     expect(syncBody, contains('_consumeAnkiMobileInfoReturn(infoReturn)'));
     // 制卡仓库不再按「偏好装载了没有」改道。

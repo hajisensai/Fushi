@@ -11,6 +11,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/anki/anki_media_dedup_runner.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 class _TempDirRunner extends AnkiMediaDedupRunner {
   _TempDirRunner(super.repository, this._dir);
 
@@ -283,16 +285,11 @@ void main() {
   });
 
   test('源码守卫：启动自动路径本身不得直接真删', () {
-    final String source = File(
+    final DartSource ast = DartSource.library(
       'lib/src/pages/implementations/home_page.dart',
-    ).readAsStringSync();
-    final int autoStart = source.indexOf(
-      'Future<void> _maybeAutoDedupAnkiMedia',
     );
-    final int reviewStart = source.indexOf('Future<void> _reviewAutoDedupPlan');
-    expect(autoStart, greaterThan(0));
-    expect(reviewStart, greaterThan(autoStart));
-    final String autoBody = source.substring(autoStart, reviewStart);
+    final String autoBody = ast.bodyCode('_maybeAutoDedupAnkiMedia');
+    final String reviewBody = ast.bodyCode('_reviewAutoDedupPlan');
     // 真删只能出现在「用户点了查看 → 确认弹窗」之后的 _reviewAutoDedupPlan 里。
     // 无论旧拼写 runNow(dryRun: false) 还是进度包装
     // runAnkiMediaDedupWithProgress(..., dryRun: false)，自动路径正文一律不得
@@ -303,7 +300,7 @@ void main() {
     expect(
       RegExp(
         r'showAnkiMediaDedupPlanDialog\(\s*context,\s*plan\b',
-      ).hasMatch(source.substring(reviewStart)),
+      ).hasMatch(reviewBody),
       isTrue,
     );
   });
