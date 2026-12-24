@@ -449,7 +449,7 @@ void main() {
       expect(
         js,
         contains(
-          "const FUSHI_POPUP_ACTIONS = ['mine', 'next', 'prev', 'audio', 'toc', 'find'];",
+          "const FUSHI_POPUP_ACTIONS = ['mine', 'next', 'prev', 'audio', 'toc', 'find',",
         ),
       );
     });

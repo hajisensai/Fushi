@@ -3420,11 +3420,9 @@ async function updateEntry(note, expression, reading, frequencies, pitches, rule
 async function minedCardAction(expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, openChooser, miningOverrides, buttonLabel) {
     const fields = await buildMinePayload(
         expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, miningOverrides);
-    return await __fushiPopupBridge.callHandler(
-        'minedCardAction', fields,
-        buttonLabel
-            ? { openChooser: openChooser === true, buttonLabel }
-            : { openChooser: openChooser === true });
+    const intent = { openChooser: openChooser === true };
+    if (buttonLabel) intent.buttonLabel = buttonLabel;
+    return await __fushiPopupBridge.callHandler('minedCardAction', fields, intent);
 }
 
 // BUG-3492：卡还在后台写入 Anki（按钮显示「已加入」）时的覆盖请求。宿主收下后排到那次
@@ -3543,12 +3541,11 @@ function bindPopupSecondaryActionTriggers(button, { isActive, isOpen, open }) {
 // 未制卡（+）时不拦，原生菜单照常——除了带详情的方案按钮的**触屏**长按（拍板台 pr5389b）：
 // 触屏没有悬停，长按把「这颗按钮做什么」的提示钉住，松手不制卡，再点一下才制。
 function bindMinedCardManageTriggers(button, openManage) {
-    const mined = () => button.dataset.mined === '1';
     const touch = (e) => !!e && (e.pointerType === 'touch' || e.pointerType === 'pen');
     bindPopupSecondaryActionTriggers(button, {
-        isActive: (e) => button.dataset.mining !== '1' &&
-            (mined() || (touch(e) && __fushiTipDetailsOf(button) !== null)),
-        open: () => (mined() ? openManage() : __fushiShowButtonTip(button, { pinned: true })),
+        isActive: (e) => (button.dataset.mined === '1' && button.dataset.mining !== '1') ||
+            (button.dataset.mining !== '1' && touch(e) && __fushiTipDetailsOf(button) !== null),
+        open: () => (button.dataset.mined === '1' ? openManage() : __fushiShowButtonTip(button, { pinned: true })),
     });
 }
 

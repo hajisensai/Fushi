@@ -22,12 +22,16 @@ void main() {
       // return.
       expect(src.contains('async function minedCardAction('), isTrue);
       // 第二个桥参数是手势意图（PR #2980 审查：右键 / 长按 = openChooser，必须弹选择单）。
+      // 同一个参数对象另带触发按钮的名字（多制卡方案，面板据此写明是哪颗按钮）。
       expect(
         compactCode(src).contains(
-          compactCode(
-            "callHandler('minedCardAction', fields, "
-            '{ openChooser: openChooser === true });',
-          ),
+          compactCode('const intent = { openChooser: openChooser === true };'),
+        ),
+        isTrue,
+      );
+      expect(
+        compactCode(src).contains(
+          compactCode("callHandler('minedCardAction', fields, intent);"),
         ),
         isTrue,
       );
