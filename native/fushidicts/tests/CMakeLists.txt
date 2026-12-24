@@ -380,6 +380,9 @@ add_test(NAME redirect_row_rules_lookup_test
 add_fushi_test(mdx_key_rules_source_gate_test mdx_key_rules_source_gate_test.cpp
     "${CMAKE_CURRENT_SOURCE_DIR}" "${FUSHI_SRC}")
 
+# BUG-6452：DSL 一张卡片的多个词头各自可查，词头与释义里的反斜杠转义还原。
+add_fushi_test(dsl_headwords_test dsl_headwords_test.cpp)
+
 # --- TODO-892: malformed-DEFLATE / null-decompressor / breadcrumb guards ---
 # zip_malformed_deflate_test includes <libdeflate.h> (to forge a real deflate
 # stream) + "zip/zip.hpp" + the public importer header. fushidicts links

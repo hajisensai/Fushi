@@ -2189,6 +2189,17 @@ std::string read_dsl_file_as_utf8(const std::string& dsl_path) {
   return std::string(reinterpret_cast<char*>(raw.data() + start), raw.size() - start);
 }
 
+// DSL 转义：反斜杠去掉、后一个字符按字面保留（`\(`、`\{`、`\\` …）。末尾落单的反斜杠原样留着。
+std::string unescape_dsl(std::string_view text) {
+  std::string out;
+  out.reserve(text.size());
+  for (size_t i = 0; i < text.size(); i++) {
+    if (text[i] == '\\' && i + 1 < text.size()) i++;
+    out += text[i];
+  }
+  return out;
+}
+
 ImportResult import_dsl(const std::string& dsl_path, const std::string& output_dir) {
   std::string content = read_dsl_file_as_utf8(dsl_path);
   if (content.empty()) {
@@ -2197,19 +2208,22 @@ ImportResult import_dsl(const std::string& dsl_path, const std::string& output_d
 
   std::string title;
   std::vector<SimpleEntry> entries;
-  std::string current_headword;
+  // 连续几行词头共用下面的释义，提交时每个词头各写一条。
+  std::vector<std::string> current_headwords;
   std::string current_definition;
 
   auto flush_entry = [&]() {
-    if (!current_headword.empty() && !current_definition.empty()) {
+    if (!current_definition.empty()) {
       while (!current_definition.empty() &&
              (current_definition.back() == '\n' || current_definition.back() == '\r' ||
               current_definition.back() == ' ')) {
         current_definition.pop_back();
       }
-      entries.push_back({current_headword, current_definition});
+      for (auto& headword : current_headwords) {
+        entries.push_back({std::move(headword), current_definition});
+      }
     }
-    current_headword.clear();
+    current_headwords.clear();
     current_definition.clear();
   };
 
@@ -2241,8 +2255,8 @@ ImportResult import_dsl(const std::string& dsl_path, const std::string& output_d
         current_definition += line.substr(start);
       }
     } else {
-      flush_entry();
-      current_headword = line;
+      if (!current_definition.empty()) flush_entry();
+      current_headwords.push_back(unescape_dsl(line));
     }
   }
   flush_entry();
@@ -2251,14 +2265,14 @@ ImportResult import_dsl(const std::string& dsl_path, const std::string& output_d
     title = fushi::fs_to_utf8(fushi::fs_path(dsl_path).stem());
   }
 
-  // Strip DSL markup: remove [tag] markers, handle \[ \] escapes, convert [m] to indent
+  // Strip DSL markup: remove [tag] markers, handle backslash escapes, convert [m] to indent
   for (auto& e : entries) {
     std::string& def = e.definition;
     std::string cleaned;
     cleaned.reserve(def.size());
     size_t i = 0;
     while (i < def.size()) {
-      if (def[i] == '\\' && i + 1 < def.size() && (def[i + 1] == '[' || def[i + 1] == ']')) {
+      if (def[i] == '\\' && i + 1 < def.size()) {
         cleaned += def[i + 1];
         i += 2;
         continue;
