@@ -14,7 +14,10 @@ import 'package:fushi/src/media/music/music_session.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/asr_host/asr_host.dart' show isAsrSupported;
 import 'package:fushi/src/pages/implementations/music/music_local_playlist_page.dart';
+import 'package:fushi/src/pages/implementations/music/music_subtitle_actions.dart'
+    show musicSubtitleAsrSupported;
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_list.dart'
     show MusicPlaylistDragHandle;
@@ -148,9 +151,13 @@ void main() {
     dir.deleteSync(recursive: true);
   });
 
-  Future<void> pumpPage(WidgetTester tester) async {
+  Future<void> pumpPage(WidgetTester tester, {double width = 1000}) async {
     LocaleSettings.setLocale(AppLocale.en);
-    await tester.binding.setSurfaceSize(const Size(1000, 1400));
+    // 页头的宽窄判据读窗口真实尺寸，不是测试画布。
+    tester.view.physicalSize = Size(width, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.binding.setSurfaceSize(Size(width, 1400));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
       UncontrolledProviderScope(
@@ -209,6 +216,42 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('手机宽度：只平铺播放 / 随机，其余收进「⋯」且都点得到', (WidgetTester tester) async {
+    musicSubtitleAsrSupported = () => true;
+    addTearDown(() => musicSubtitleAsrSupported = () => isAsrSupported);
+    await pumpPage(tester, width: 390);
+    Finder flat(String id) =>
+        find.byKey(ValueKey<String>('music_local_playlist_$id'));
+    const List<String> collapsed = <String>[
+      'subtitles',
+      'importFolder',
+      'rename',
+      'export',
+      'delete',
+    ];
+    expect(flat('play'), findsOneWidget);
+    expect(flat('shuffle'), findsOneWidget);
+    for (final String id in collapsed) {
+      expect(flat(id), findsNothing, reason: id);
+    }
+    await tester.tap(flat('more'));
+    await tester.pumpAndSettle();
+    for (final String id in collapsed) {
+      expect(
+        find.byKey(ValueKey<String>('music-menu-action-$id')),
+        findsOneWidget,
+        reason: id,
+      );
+    }
+    await tester.tap(
+      find.byKey(const ValueKey<String>('music-menu-action-rename')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(t.music_action_playlist_name), findsWidgets);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('有曲目时「导出 .m3u8」可点', (WidgetTester tester) async {
     await pumpPage(tester);
     final Finder export = find.byKey(
@@ -217,6 +260,7 @@ void main() {
     for (final String id in <String>[
       'play',
       'shuffle',
+      'importFolder',
       'rename',
       'export',
       'delete',

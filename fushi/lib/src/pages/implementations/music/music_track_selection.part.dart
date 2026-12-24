@@ -174,7 +174,7 @@ Future<void> musicQueueEntries(
   );
 }
 
-/// 多选态的底部动作条：已选数 + 全选 / 接着播 / 加入队列 / 加入歌单 / 从歌单移除 /
+/// 多选态的底部动作条：已选数 + 全选 / 接着播 / 加入队列 / 加入歌单 / 生成字幕 / 从歌单移除 /
 /// 从音乐库移除 / 退出。纯图标（文字进 tooltip 与无障碍名称），走共享
 /// [FushiBottomActionBar]；null 回调的动作不出现（选空时动作按钮禁用，见 [count]）。
 class MusicTrackSelectionBar extends StatelessWidget {
@@ -186,6 +186,7 @@ class MusicTrackSelectionBar extends StatelessWidget {
     this.onPlayNext,
     this.onAddToQueue,
     this.onAddToPlaylist,
+    this.onGenerateSubtitles,
     this.onRemoveFromPlaylist,
     this.onRemoveFromLibrary,
   });
@@ -196,6 +197,9 @@ class MusicTrackSelectionBar extends StatelessWidget {
   final VoidCallback? onPlayNext;
   final VoidCallback? onAddToQueue;
   final VoidCallback? onAddToPlaylist;
+
+  /// 为选中的曲目批量生成字幕（已生成的跳过）；列表里没有能生成的曲目时为 null。
+  final VoidCallback? onGenerateSubtitles;
   final VoidCallback? onRemoveFromPlaylist;
   final VoidCallback? onRemoveFromLibrary;
 
@@ -248,6 +252,13 @@ class MusicTrackSelectionBar extends StatelessWidget {
             FushiIcons.playlist,
             t.music_action_add_to_playlist,
             onAddToPlaylist,
+          ),
+        if (onGenerateSubtitles != null)
+          action(
+            'music-selection-generate-subtitles',
+            FushiIcons.subtitles,
+            t.music_subtitle_generate,
+            onGenerateSubtitles,
           ),
         if (onRemoveFromPlaylist != null)
           action(

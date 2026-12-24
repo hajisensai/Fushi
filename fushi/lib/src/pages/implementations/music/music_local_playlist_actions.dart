@@ -15,6 +15,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/music/library/music_playlist_sort.dart';
 import 'package:fushi_engine/media/music/server/music_server.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -61,7 +62,7 @@ class MusicLocalPlaylistEditor implements MusicPlaylistEditor {
   Future<List<MusicPlaylistTarget>> editablePlaylists() async {
     final Map<String, int> counts = await db.countMusicPlaylistEntries();
     return <MusicPlaylistTarget>[
-      for (final MusicPlaylistRow p in await db.listMusicPlaylists())
+      for (final MusicPlaylistRow p in await listMusicPlaylistsSorted(db))
         if (p.rulesJson == null)
           MusicPlaylistTarget(
             id: p.playlistUid,

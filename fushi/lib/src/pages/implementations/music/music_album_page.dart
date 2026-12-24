@@ -30,6 +30,7 @@ import 'package:fushi/src/media/selection/selection_gestures.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/music/music_album_dlsite_section.dart';
 import 'package:fushi/src/pages/implementations/music/music_cover.dart';
+import 'package:fushi/src/pages/implementations/music/music_detail_actions.dart';
 import 'package:fushi/src/pages/implementations/music/music_disc_actions.dart';
 
 import 'package:fushi/src/pages/implementations/music/music_server_pages.dart'
@@ -40,6 +41,10 @@ import 'package:fushi/src/pages/implementations/music/music_server_pages.dart'
         musicBrowseScaffold,
         musicDetailHeroGap;
 
+import 'package:fushi/src/pages/implementations/music/music_subtitle_actions.dart'
+    show
+        musicSubtitleGenerationAvailableForEntries,
+        openMusicEntriesSubtitleGenerateSheet;
 import 'package:fushi/src/pages/implementations/music/music_track_actions.dart'
     show MusicItemMenu, MusicMenuAction;
 import 'package:fushi/src/pages/implementations/music/music_track_list.dart';
@@ -260,6 +265,23 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage>
               ),
             )
           : null,
+      onGenerateSubtitles:
+          db &&
+              musicSubtitleGenerationAvailableForEntries(<MusicLibraryEntry>[
+                for (final MusicTrackRow t in tracks) MusicLocalEntry(t),
+              ])
+          ? () => unawaited(
+              _runBatch(
+                (List<MusicLibraryEntry> picked) =>
+                    openMusicEntriesSubtitleGenerateSheet(
+                      context: context,
+                      appModel: app,
+                      entries: picked,
+                      title: t.music_selection_count(n: picked.length),
+                    ),
+              ),
+            )
+          : null,
       onRemoveFromLibrary: db
           ? () => unawaited(
               _runBatch(
@@ -413,34 +435,29 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage>
           ),
         ),
     ];
-    final List<Widget> actions = <Widget>[
-      for (final MusicAlbumCommand cmd in musicAlbumCommands(
-        disc: disc,
-        tracks: tracks,
-        databaseReady: _app.isDatabaseReady,
-      ))
-        FushiPressScale(
-          child: cmd.action == MusicAlbumMenuAction.play
-              ? FushiFilledButton.icon(
-                  size: FushiButtonSize.m,
-                  key: ValueKey<String>(cmd.key),
-                  onPressed: _busy
-                      ? null
-                      : () => unawaited(_runAlbumAction(cmd.action)),
-                  icon: FushiIcon(cmd.icon),
-                  label: Text(cmd.label),
-                )
-              : FushiFilledButton.tonalIcon(
-                  size: FushiButtonSize.m,
-                  key: ValueKey<String>(cmd.key),
-                  onPressed: _busy
-                      ? null
-                      : () => unawaited(_runAlbumAction(cmd.action)),
-                  icon: FushiIcon(cmd.icon),
-                  label: Text(cmd.label),
-                ),
-        ),
-    ];
+    final List<MusicAlbumCommand> commands = musicAlbumCommands(
+      disc: disc,
+      tracks: tracks,
+      databaseReady: _app.isDatabaseReady,
+    );
+    final List<Widget> actions = musicDetailActions(
+      context,
+      keyOf: (MusicMenuAction a) => ValueKey<String>(
+        commands.firstWhere((MusicAlbumCommand c) => c.action.name == a.id).key,
+      ),
+      moreKey: const ValueKey<String>('music_album_more'),
+      actions: <MusicMenuAction>[
+        for (final MusicAlbumCommand cmd in commands)
+          MusicMenuAction(
+            id: cmd.action.name,
+            label: cmd.label,
+            icon: cmd.icon,
+            run: (_) => _runAlbumAction(cmd.action),
+          ),
+      ],
+      errorText: (Object e) => t.music_action_failed(error: '$e'),
+      enabled: !_busy,
+    );
     final bool notImported = disc != null && tracks.isEmpty;
 
     final Widget header = MusicDetailHero(
