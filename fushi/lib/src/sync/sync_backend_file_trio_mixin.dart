@@ -7,12 +7,10 @@ import 'package:fushi_engine/sync/ttu_models.dart';
 /// 原语。此处把三个 get* 实现一次，各后端只保留一个 [readJsonById] 原语。
 ///
 /// 只合并**读取**：写入三件套（updateProgressFile/updateStatsFile/
-/// updateAudioBookFile）在各后端真实分叉——上传/删除**次序**不同（webdav/ftp/
-/// dropbox/onedrive 是 upload-then-delete，HBK-AUDIT-048；sftp/interconnect 是
-/// delete-then-upload），加锁前置也不同（ftp 走 `_opLock.withLock`、sftp 走
-/// `_guarded` 且删除要 SFTP 连接句柄、GoogleDriveHandler 是合并单调用
-/// `_uploadJson(fileId:)`）。弥合这些差异需要 3 个以上钩子会看不懂，故写入侧保留
-/// 各后端 override，绝不在此悄悄统一次序。
+/// updateAudioBookFile）各后端一律先传新文件、成功后才删被取代的旧文件（HBK-AUDIT-048，
+/// GoogleDriveHandler 是按 id 原地更新的单调用），但删除原语与加锁前置不同（ftp 走
+/// `_opLock.withLock`、sftp 走 `_guarded` 且删除要连接句柄），弥合需要 3 个以上钩子会
+/// 看不懂，故写入侧保留各后端 override。
 ///
 /// 无 `on` 约束，因此非 [SyncBackend] 子类的 [GoogleDriveHandler] 也能 mix in。
 mixin SyncBackendFileTrioMixin {

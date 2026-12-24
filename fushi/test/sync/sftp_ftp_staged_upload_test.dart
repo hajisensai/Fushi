@@ -13,16 +13,23 @@ import 'package:dartssh2/dartssh2.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/source_library/source_file_system.dart';
 import 'package:fushi/src/sync/cloud_book_content_names.dart';
 import 'package:fushi/src/sync/ftp_sync_backend.dart';
 import 'package:fushi/src/sync/sftp_sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi/src/sync/sync_manager.dart';
+import 'package:fushi/src/sync/sync_orchestrator.dart';
+import 'package:fushi/src/sync/sync_remote_listing.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/models/local_audio_db_entry.dart';
+import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/manga_sync_package.dart';
+import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi_engine/sync/sync_root_folder.dart';
+import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:path/path.dart' as p;
 
 /// 两种协议共用的远端：绝对路径 → 内容，外加故障开关。
@@ -42,6 +49,10 @@ class _Remote {
   /// 完全不允许改名。
   bool refuseRename = false;
 
+  /// 改名成功的改前 / 改后路径，按先后。
+  final List<String> renamedFrom = <String>[];
+  final List<String> published = <String>[];
+
   bool rename(String from, String to) {
     if (refuseRename || (refuseOverwrite && files.containsKey(to))) {
       return false;
@@ -49,6 +60,8 @@ class _Remote {
     final List<int>? content = files.remove(from);
     if (content == null) return false;
     files[to] = content;
+    renamedFrom.add(from);
+    published.add(to);
     return true;
   }
 
@@ -144,7 +157,29 @@ class _MemorySftpFile implements SftpFile {
   final String path;
 
   @override
-  Future<void> writeBytes(Uint8List data, {int offset = 0}) async {
+  Stream<Uint8List> read({
+    int? length,
+    int offset = 0,
+    void Function(int bytesRead)? onProgress,
+    int chunkSize = 16 * 1024,
+    int maxPendingRequests = 64,
+  }) async* {
+    final List<int> content = remote.files[path]!;
+    yield Uint8List.fromList(
+      content.sublist(
+        offset,
+        length == null ? content.length : offset + length,
+      ),
+    );
+  }
+
+  @override
+  Future<void> writeBytes(
+    Uint8List data, {
+    int offset = 0,
+    int chunkSize = 32 * 1024,
+    int maxPendingRequests = 64,
+  }) async {
     final List<int> content = remote.files[path]!;
     final int? drop = remote.dropAfterBytes;
     if (drop != null && content.length + data.length > drop) {
@@ -169,7 +204,8 @@ class _MemorySftpFile implements SftpFile {
 
 // ── FTP ───────────────────────────────────────────────────────────────
 
-/// 只会同步后端用到的那几条命令的 FTP 服务端（被动模式，明文）。
+/// 只会用到的那几条命令的 FTP 服务端（被动模式，明文）。登录后是协议默认的 ASCII 模式：
+/// 收发都改写换行（行尾 CRLF 存成 LF、取的时候再换回来），与 Unix 上的真实服务器一致。
 class _FtpServer {
   _FtpServer(this.remote, this._control) {
     _control.listen(_serve);
@@ -192,6 +228,7 @@ class _FtpServer {
     void reply(String line) => socket.write('$line\r\n');
     String cwd = '/';
     String renameFrom = '';
+    bool ascii = true;
     ServerSocket? passive;
     String abs(String path) => p.posix.normalize(p.posix.join(cwd, path));
 
@@ -209,7 +246,10 @@ class _FtpServer {
         switch (cmd) {
           case 'USER':
             reply('331 password');
-          case 'PASS' || 'TYPE':
+          case 'PASS':
+            reply('230 ok');
+          case 'TYPE':
+            ascii = arg.toUpperCase() == 'A';
             reply('200 ok');
           case 'PWD':
             reply('257 "$cwd"');
@@ -241,7 +281,19 @@ class _FtpServer {
           case 'STOR':
             final Socket data = await passive!.first;
             reply('150 go');
-            reply(await _receive(data, abs(arg)));
+            reply(await _receive(data, abs(arg), ascii: ascii));
+          case 'RETR':
+            final List<int>? content = remote.files[abs(arg)];
+            if (content == null) {
+              reply('550 no');
+              break;
+            }
+            final Socket data = await passive!.first;
+            reply('150 go');
+            data.add(ascii ? _toNetworkLines(content) : content);
+            await data.close();
+            await Future<void>.delayed(const Duration(milliseconds: 400));
+            reply('226 done');
           case 'MLSD':
             final Socket data = await passive!.first;
             reply('150 go');
@@ -267,7 +319,21 @@ class _FtpServer {
     }
   }
 
-  Future<String> _receive(Socket data, String path) async {
+  static List<int> _toNetworkLines(List<int> content) => <int>[
+    for (final int b in content) ...b == 10 ? const <int>[13, 10] : <int>[b],
+  ];
+
+  static List<int> _toUnixLines(List<int> content) => <int>[
+    for (int i = 0; i < content.length; i++)
+      if (content[i] != 13 || i + 1 == content.length || content[i + 1] != 10)
+        content[i],
+  ];
+
+  Future<String> _receive(
+    Socket data,
+    String path, {
+    required bool ascii,
+  }) async {
     data.done.ignore();
     final List<int> content = remote.files[path] = <int>[];
     final int? drop = remote.dropAfterBytes;
@@ -281,6 +347,7 @@ class _FtpServer {
       }
     }
     await data.close();
+    if (ascii) remote.files[path] = _toUnixLines(content);
     if (remote.loseTailBytes > 0) {
       content.length = content.length - remote.loseTailBytes;
     }
@@ -333,7 +400,15 @@ void main() {
         temp = Directory.systemTemp.createTempSync('fushi_staged_upload');
         source = File(p.join(temp.path, 'src'))
           ..writeAsBytesSync(
-            List<int>.generate(3 << 20, (int i) => (i * 7) % 251),
+            // 夹着 CRLF：传输模式不对的话这里会被改写。
+            List<int>.generate(
+              3 << 20,
+              (int i) => switch (i % 1000) {
+                0 => 13,
+                1 => 10,
+                _ => (i * 7) % 251,
+              },
+            ),
           );
         if (protocol == 'SFTP') {
           final _MemorySftp sftp = _MemorySftp(remote);
@@ -419,6 +494,181 @@ void main() {
         });
       });
 
+      test('上次换文件时断线留下的旧文件，下次传成功就清掉', () async {
+        remote.refuseOverwrite = false;
+        await upload();
+        final String staged = p.posix.basename(remote.renamedFrom.single);
+        final String leftover =
+            '$folder/${staged.replaceFirst('.part', '.old')}';
+        remote.files[leftover] = <int>[1, 2, 3];
+        await upload();
+        expect(remote.files.keys, <String>['$folder/書.manga.zip']);
+      });
+
+      test('换进度文件：新的没传上去时旧的还在；同名重写不会删掉刚传的', () async {
+        TtuProgress progress(double at) => TtuProgress(
+          dataId: 1,
+          exploredCharCount: 10,
+          progress: at,
+          lastBookmarkModified: 1000,
+        );
+        Future<void> update(String? fileId, TtuProgress value) =>
+            backend.updateProgressFile(
+              folderId: folderId,
+              fileId: fileId,
+              progress: value,
+            );
+        Future<String?> remoteId() async =>
+            (await backend.listSyncFiles(folderId)).progress?.id;
+
+        await update(null, progress(0.25));
+        final String old = (await remoteId())!;
+        final String oldPath = p.posix.join('/', old);
+        remote.dropAfterBytes = 3;
+        await expectLater(update(old, progress(0.5)), throwsRetryable);
+        expect(remote.files, contains(oldPath));
+
+        await update(old, progress(0.5));
+        expect(remote.files, isNot(contains(oldPath)));
+        expect(remote.files, hasLength(1));
+
+        await update(await remoteId(), progress(0.5));
+        expect(remote.files, hasLength(1));
+      });
+
+      test('旧版本留下的残缺有声书包 / 本地音频库 / 词典：同步时按原名重传，完整的不再传', () async {
+        remote.refuseOverwrite = false;
+        const String title = '書';
+        final File track = File(p.join(temp.path, 'track.mp3'))
+          ..writeAsBytesSync(List<int>.generate(9000, (int i) => i * 31 % 251));
+        final File srt = File(p.join(temp.path, 'a.srt'))
+          ..writeAsStringSync('1\n00:00:00,000 --> 00:00:01,000\nx\n');
+        await db.insertEpubBook(
+          EpubBooksCompanion.insert(
+            bookKey: title,
+            title: title,
+            epubPath: '',
+            extractDir: null,
+            chapterCount: 1,
+            chaptersJson: '[]',
+            importedAt: 1,
+          ),
+        );
+        await db.upsertAudiobook(
+          AudiobooksCompanion.insert(
+            bookKey: title,
+            audioPathsJson: Value<List<StoredPath>?>(
+              rootRegistry.toStoredAll(<String>[track.path]),
+            ),
+            alignmentFormat: 'srt',
+            alignmentPath: rootRegistry.toStored(srt.path),
+          ),
+        );
+        await db.upsertSrtBook(
+          SrtBooksCompanion.insert(
+            uid: 'srtbook_epub_$title',
+            title: title,
+            srtPath: rootRegistry.toStored(srt.path),
+            importedAt: 1,
+            bookKey: const Value<String>(title),
+          ),
+        );
+        final Directory dicts = Directory(p.join(temp.path, 'dicts'));
+        final Directory dict = Directory(p.join(dicts.path, 'JMdict'))
+          ..createSync(recursive: true);
+        for (final String f in <String>[
+          'index.json',
+          'blobs.bin',
+          'key.index',
+        ]) {
+          File(p.join(dict.path, f)).writeAsStringSync('{}');
+        }
+        await db.upsertDictionaryMeta(
+          DictionaryMetadataCompanion.insert(
+            name: 'JMdict',
+            formatKey: 'yomichan',
+            order: 0,
+            type: const Value<String>('term'),
+            metadataJson: const Value<String>('{}'),
+            hiddenLanguagesJson: const Value<String>('[]'),
+            collapsedLanguagesJson: const Value<String>('[]'),
+          ),
+        );
+        final File audioDb = File(p.join(temp.path, 'lib.db'))
+          ..writeAsBytesSync(List<int>.generate(9000, (int i) => i * 17 % 251));
+        final Directory scratch = Directory(p.join(temp.path, 'scratch'))
+          ..createSync();
+        final SyncOrchestrator orchestrator = SyncOrchestrator(
+          db: db,
+          backend: backend,
+          dictionaryResourceRoot: dicts,
+          audioDatabaseRoot: scratch,
+          tempDir: scratch,
+          enabled: const <SyncToggle>{},
+          localAudioEntries: <LocalAudioDbEntry>[
+            LocalAudioDbEntry(path: audioDb.path, displayName: 'lib'),
+          ],
+        );
+
+        const String root = '/$kSyncRootFolderName';
+        final String audiobookPath = '$folder/$kLegacySyncAudiobookAssetName';
+        const String dictPath =
+            '$root/$kSyncDictionaryNamespace/JMdict.hibikidict';
+        const String localAudioPath =
+            '$root/$kSyncLocalAudioNamespace/lib.fushiaudiolib';
+        remote.dirs.addAll(<String>[
+          p.posix.dirname(dictPath),
+          p.posix.dirname(localAudioPath),
+        ]);
+        for (final String path in <String>[
+          audiobookPath,
+          dictPath,
+          localAudioPath,
+        ]) {
+          remote.files[path] = List<int>.filled(3000, 0x50);
+        }
+
+        Future<List<String>> round() async {
+          remote.published.clear();
+          final SyncRunReport report = SyncRunReport();
+          final SyncFileTrio seen = await backend.listSyncFiles(folderId);
+          await orchestrator.syncAudiobookPackages(
+            await backend.findOrCreateRootFolder(),
+            report,
+            bookFolderNames: BookFolderListingObservations()
+              ..record(folderId, seen.fileNames!, sizes: seen.fileSizes),
+          );
+          await orchestrator.syncDictionaries(
+            report,
+            direction: SyncAssetDirection.upload,
+          );
+          await orchestrator.syncLocalAudioSources(
+            report,
+            direction: SyncAssetDirection.upload,
+          );
+          expect(report.errors, isEmpty);
+          return <String>[
+            for (final String path in remote.published)
+              if (!path.endsWith('.fushiaudioid')) path,
+          ];
+        }
+
+        // FTP 不能按偏移读，词典包又是压缩的、大小没有可比的，认不出来。
+        final List<String> repaired = <String>[
+          audiobookPath,
+          if (protocol == 'SFTP') dictPath,
+          localAudioPath,
+        ];
+        expect(await round(), repaired);
+        for (final String path in repaired) {
+          expect(
+            ZipDecoder().decodeBytes(remote.files[path]!).files,
+            isNotEmpty,
+          );
+        }
+        expect(await round(), isEmpty);
+      });
+
       test('旧版本留下的残缺漫画包：同步时重传成完整的；完整的不再传', () async {
         const String title = '書';
         await db.insertEpubBook(
@@ -462,4 +712,36 @@ void main() {
       });
     });
   }
+
+  test('FTP 来源库：取下来的文件与服务器上逐字节一致', () async {
+    const String path = '/本/書.epub';
+    final List<int> content = List<int>.generate(
+      5000,
+      (int i) => i % 10 == 0 ? 10 : i % 251,
+    );
+    final _Remote remote = _Remote()
+      ..dirs.add('/本')
+      ..files[path] = content;
+    final _FtpServer server = await _FtpServer.start(remote);
+    addTearDown(server.close);
+    final Directory temp = Directory.systemTemp.createTempSync('fushi_ftp_src');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final FushiDatabase db = FushiDatabase.forTesting(
+      DatabaseConnection(NativeDatabase.memory()),
+    );
+    addTearDown(db.close);
+    final NetworkSourceFileSystem fs = NetworkSourceFileSystem(
+      NetworkSourceConfig(
+        transport: 'ftp',
+        host: '127.0.0.1',
+        port: server.port,
+        username: '',
+      ),
+      db: db,
+    );
+    addTearDown(fs.close);
+
+    final String local = await fs.copyToLocal(path, temp.path);
+    expect(File(local).readAsBytesSync(), content);
+  });
 }
