@@ -4,10 +4,12 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/source_library/source_file_system.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/webdav_ops.dart';
+import 'package:fushi_core/fushi_core.dart';
 
 /// 目录标签自带 `xmlns:D`，不存在的属性是一对空标签放在 404 的 propstat 里。
 const String _rclone =
@@ -173,6 +175,8 @@ void main() {
     });
 
     final String base = 'http://127.0.0.1:${server.port}';
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
     final NetworkSourceFileSystem fs = NetworkSourceFileSystem(
       NetworkSourceConfig(
         transport: 'webdav',
@@ -180,6 +184,7 @@ void main() {
         port: server.port,
         username: '',
       ),
+      db: db,
     );
     addTearDown(fs.close);
     final List<SourceFileEntry> files = await fs.listFiles(
