@@ -609,7 +609,6 @@ void main() {
       expect(switchOn(tester), isTrue, reason: '仍同意提供，只是要按新名单重传');
       // 结果 toast 的定时器走完。
       await tester.pump(const Duration(seconds: 10));
-      await tester.pumpAndSettle();
     });
 
     testWidgets('[$ds] 捐赠页：服务端上是旧格式时状态行说明可更新替换', (WidgetTester tester) async {

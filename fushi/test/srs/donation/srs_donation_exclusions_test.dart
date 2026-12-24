@@ -18,6 +18,7 @@ import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi_engine/srs/apkg/srs_donation_export.dart';
 import 'package:fushi_engine/srs/srs_browse_ops.dart';
+import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -163,6 +164,7 @@ void main() {
   group('真复习库', () {
     late SrsDbStore store;
     late PreferencesRepository prefs;
+    late String note;
     late String card;
 
     setUp(() async {
@@ -171,7 +173,7 @@ void main() {
       store = s;
       prefs = PreferencesRepository(db);
       await prefs.loadFromDb();
-      final String note = await s.createNote(
+      note = await s.createNote(
         noteTypeId: s.lapisNoteTypeId,
         fieldsById: <String, String>{
           srsLapisFieldId(kSrsTestProfile, 'Expression'): '食べる',
@@ -213,12 +215,13 @@ void main() {
 
     test('导出 / 上传途中又排除了牌组：按旧名单加密的那份不再上传', () async {
       await store.answer(card, 3);
+      final String deck = (await store.cardsOfNote(note)).single.deckId;
       for (final bool changed in <bool>[false, true]) {
         seen.clear();
         List<String> decks = const <String>[];
         respond = (http.Request r) async {
           // .revlog 已收下、内容文件还没传：用户这时又排除了一个牌组。
-          if (changed) decks = const <String>['deck-x'];
+          if (changed) decks = <String>[deck];
           return http.Response(_donated, 200);
         };
         await runSrsDonation(
