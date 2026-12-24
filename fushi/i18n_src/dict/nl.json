@@ -79,6 +79,7 @@
   "dict_browse_scope_idiom": "Idioms",
   "dict_browse_scope_kanji": "Kanji",
   "dict_browse_scope_meaning": "Meanings",
+  "dict_browse_scope_title": "Search in",
   "dict_browse_search_hint": "Search headwords",
   "dict_browse_search_prompt": "Type a word to search the headwords of this group",
   "dict_browse_search_prompt_scope": "Type a word to search: ${scope}",

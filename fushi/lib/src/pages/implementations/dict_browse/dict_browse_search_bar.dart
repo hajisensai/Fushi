@@ -5,16 +5,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/focus/fushi_focus_scroll.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_controller.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_group.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_action_menu.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
-import 'package:fushi/src/utils/misc/platform_utils.dart'
-    show HorizontalDragScrollable;
 
 String dictBrowseMatchLabel(HeadwordMatch match) => switch (match) {
   HeadwordMatch.prefix => t.dict_browse_match_prefix,
@@ -36,95 +32,70 @@ String dictBrowseScopeLabel(HeadwordScope scope) => switch (scope) {
   HeadwordScope.compound => t.dict_browse_scope_compound,
 };
 
-/// 放不下就横向滚动的单选分段，选中的那段自己滚进可视区。外观全归
-/// [adaptiveSegmentedButton]（M3E 胶囊 / Apple 分段），这里只管滚动。
-class DictBrowseScrollingSegments<T extends Object> extends StatelessWidget {
-  const DictBrowseScrollingSegments({
+/// 「当前值 ▾」，点开菜单单选。选项数量与长短不定、栏又窄，平铺会被切断、看不见选中的是
+/// 哪个，所以只显示当前这一个。外观全归 [FushiTextButton] 与 [showFushiActionMenu]（两套
+/// 设计系统各自的样子），这里只管拼装。
+class _PickerButton<T extends Object> extends StatelessWidget {
+  const _PickerButton({
+    required this.buttonKey,
+    required this.title,
     required this.values,
     required this.selected,
     required this.labelOf,
-    required this.keyOf,
+    required this.itemKeyOf,
+    required this.icon,
     required this.onSelected,
-    super.key,
   });
 
+  final String buttonKey;
+  final String title;
   final List<T> values;
   final T selected;
   final String Function(T value) labelOf;
+  final String Function(T value) itemKeyOf;
 
-  /// 每段文字的 key（测试与焦点定位用）。
-  final String Function(T value) keyOf;
+  /// 菜单里没选中的项用的图标（选中的是勾）。
+  final IconData icon;
   final ValueChanged<T> onSelected;
 
+  Future<void> _pick(BuildContext context) async {
+    final T? picked = await showFushiActionMenu<T>(
+      context: context,
+      title: title,
+      actions: <FushiMenuAction<T>>[
+        for (final T v in values)
+          FushiMenuAction<T>(
+            key: ValueKey<String>(itemKeyOf(v)),
+            value: v,
+            icon: v == selected ? FushiIcons.check : icon,
+            label: labelOf(v),
+          ),
+      ],
+    );
+    if (picked != null) onSelected(picked);
+  }
+
   @override
-  Widget build(BuildContext context) => HorizontalDragScrollable(
-    child: SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: adaptiveSegmentedButton<T>(
-        context: context,
-        segments: <ButtonSegment<T>>[
-          for (final T v in values)
-            ButtonSegment<T>(
-              value: v,
-              label: _RevealWhenSelected(
-                key: ValueKey<String>(keyOf(v)),
-                selected: v == selected,
-                child: Text(labelOf(v), maxLines: 1, softWrap: false),
-              ),
-            ),
-        ],
-        selected: <T>{selected},
-        onSelectionChanged: (Set<T> v) {
-          if (v.isNotEmpty) onSelected(v.first);
-        },
-      ),
+  Widget build(BuildContext context) => FushiTextButton(
+    key: ValueKey<String>(buttonKey),
+    onPressed: () => unawaited(_pick(context)),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Flexible(
+          child: Text(
+            labelOf(selected),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        const Icon(FushiIcons.expandMore, size: 18),
+      ],
     ),
   );
 }
 
-class _RevealWhenSelected extends StatefulWidget {
-  const _RevealWhenSelected({
-    required this.selected,
-    required this.child,
-    super.key,
-  });
-
-  final bool selected;
-  final Widget child;
-
-  @override
-  State<_RevealWhenSelected> createState() => _RevealWhenSelectedState();
-}
-
-class _RevealWhenSelectedState extends State<_RevealWhenSelected> {
-  void _reveal() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      // 窄屏里候选页被词条页盖着时整页不排版，滚不了。
-      final RenderObject? box = context.findRenderObject();
-      if (box is! RenderBox || !box.hasSize) return;
-      unawaited(FushiFocusScroll.ensureVisible(context));
-    });
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.selected) _reveal();
-  }
-
-  @override
-  void didUpdateWidget(_RevealWhenSelected oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.selected && !oldWidget.selected) _reveal();
-  }
-
-  @override
-  Widget build(BuildContext context) => widget.child;
-}
-
-/// 窄屏顶部的词典分类：「英语・日语 ▾」，点开选。分类名长短差得多、数量不定，窄屏平铺放不下
-/// （会被切掉、看不见选中的是哪个），所以只显示当前这一类。只有一类时不画。
+/// 窄屏顶部的词典分类：「英语・日语 ▾」。只有一类时不画。
 class DictBrowseCategoryButton extends StatelessWidget {
   const DictBrowseCategoryButton({
     required this.categories,
@@ -137,74 +108,27 @@ class DictBrowseCategoryButton extends StatelessWidget {
   final String selected;
   final ValueChanged<String> onSelected;
 
-  Future<void> _pick(BuildContext context) async {
-    final String? picked = await showFushiActionMenu<String>(
-      context: context,
-      title: t.dict_browse_category_title,
-      actions: <FushiMenuAction<String>>[
-        for (final String id in categories)
-          FushiMenuAction<String>(
-            key: ValueKey<String>('dict_browse_category:$id'),
-            value: id,
-            icon: id == selected ? FushiIcons.check : FushiIcons.dictionary,
-            label: DictBrowseGroups.labelOf(id),
-          ),
-      ],
-    );
-    if (picked != null) onSelected(picked);
-  }
-
   @override
   Widget build(BuildContext context) => categories.length < 2
       ? const SizedBox.shrink()
-      : FushiTextButton(
-          key: const ValueKey<String>('dict_browse_category_button'),
-          onPressed: () => unawaited(_pick(context)),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Flexible(
-                child: Text(
-                  DictBrowseGroups.labelOf(selected),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              const Icon(FushiIcons.expandMore, size: 18),
-            ],
-          ),
+      : _PickerButton<String>(
+          buttonKey: 'dict_browse_category_button',
+          title: t.dict_browse_category_title,
+          values: categories,
+          selected: selected,
+          labelOf: DictBrowseGroups.labelOf,
+          itemKeyOf: (String id) => 'dict_browse_category:$id',
+          icon: FushiIcons.dictionary,
+          onSelected: onSelected,
         );
 }
 
-/// 检索栏底部条：匹配方式「前方 ▾」+ 检索范围（词头 / 惯用语 / 例句……）+ 收键盘。
+/// 检索栏底部条：匹配方式「前方 ▾」+ 检索范围「词头 ▾」+ 收键盘。
 /// 当前词典只能检索词头时不画范围。
 class DictBrowseSearchBar extends StatelessWidget {
   const DictBrowseSearchBar({required this.controller, super.key});
 
   final DictBrowseController controller;
-
-  Future<void> _pickMatch(BuildContext context) async {
-    final HeadwordMatch? picked = await showFushiActionMenu<HeadwordMatch>(
-      context: context,
-      title: t.dict_browse_match_title,
-      actions: <FushiMenuAction<HeadwordMatch>>[
-        for (final HeadwordMatch m in <HeadwordMatch>[
-          HeadwordMatch.prefix,
-          HeadwordMatch.exact,
-          HeadwordMatch.suffix,
-          HeadwordMatch.contains,
-          HeadwordMatch.pattern,
-        ])
-          FushiMenuAction<HeadwordMatch>(
-            key: ValueKey<String>('dict_browse_match_${m.name}'),
-            value: m,
-            icon: m == controller.match ? FushiIcons.check : FushiIcons.search,
-            label: dictBrowseMatchLabel(m),
-          ),
-      ],
-    );
-    if (picked != null) controller.setMatch(picked);
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -217,29 +141,35 @@ class DictBrowseSearchBar extends StatelessWidget {
       child: Padding(
         key: const ValueKey<String>('dict_browse_search_bar'),
         padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
-        // 范围条跟在匹配方式后面；窄栏放不下时整条换到下一行，不截断。
         child: Wrap(
           spacing: 4,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: <Widget>[
-            FushiTextButton(
-              key: const ValueKey<String>('dict_browse_match_button'),
-              onPressed: () => unawaited(_pickMatch(context)),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  Text(dictBrowseMatchLabel(controller.match), maxLines: 1),
-                  const Icon(FushiIcons.expandMore, size: 18),
-                ],
-              ),
+            _PickerButton<HeadwordMatch>(
+              buttonKey: 'dict_browse_match_button',
+              title: t.dict_browse_match_title,
+              values: const <HeadwordMatch>[
+                HeadwordMatch.prefix,
+                HeadwordMatch.exact,
+                HeadwordMatch.suffix,
+                HeadwordMatch.contains,
+                HeadwordMatch.pattern,
+              ],
+              selected: controller.match,
+              labelOf: dictBrowseMatchLabel,
+              itemKeyOf: (HeadwordMatch m) => 'dict_browse_match_${m.name}',
+              icon: FushiIcons.search,
+              onSelected: controller.setMatch,
             ),
             if (scopes.length > 1)
-              DictBrowseScrollingSegments<HeadwordScope>(
-                key: const ValueKey<String>('dict_browse_scopes'),
+              _PickerButton<HeadwordScope>(
+                buttonKey: 'dict_browse_scope_button',
+                title: t.dict_browse_scope_title,
                 values: scopes,
                 selected: controller.scope,
                 labelOf: dictBrowseScopeLabel,
-                keyOf: (HeadwordScope s) => 'dict_browse_scope_${s.name}',
+                itemKeyOf: (HeadwordScope v) => 'dict_browse_scope_${v.name}',
+                icon: FushiIcons.search,
                 onSelected: controller.setScope,
               ),
             if (keyboard)

@@ -79,6 +79,7 @@
   "dict_browse_scope_idiom": "惯用语",
   "dict_browse_scope_kanji": "汉字",
   "dict_browse_scope_meaning": "释义",
+  "dict_browse_scope_title": "检索范围",
   "dict_browse_search_hint": "检索词头",
   "dict_browse_search_prompt": "输入要检索的词，在本组词典的词头里找",
   "dict_browse_search_prompt_scope": "输入要检索的词，在「${scope}」里找",

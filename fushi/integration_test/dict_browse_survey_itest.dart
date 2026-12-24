@@ -401,6 +401,34 @@ JSON.stringify((function () {
   const t0 = performance.now(), log = [];
   let last = null;
   window.__surveyBlank = log;
+  // 时间花在哪：宿主推来（hold）→ frame 挂上 → frame 的每条消息 / 每次桥调用 → 亮出。
+  const mark = (name) => log.push([Math.round(performance.now() - t0), name]);
+  if (!window.__surveyHooked) {
+    window.__surveyHooked = true;
+    const hold = window.__fushiArticleHold;
+    window.__fushiArticleHold = function () { window.__surveyMark('push'); return hold.apply(this, arguments); };
+    const bridge = window.flutter_inappwebview, call = bridge.callHandler;
+    bridge.callHandler = function (name, arg) {
+      const label = name + ' ' + String((arg && arg.url) || '').slice(-28);
+      window.__surveyMark('>' + label);
+      const result = call.apply(this, arguments);
+      if (result && result.then) result.then(() => window.__surveyMark('<' + label), () => {});
+      return result;
+    };
+    addEventListener('message', (e) => {
+      const d = e.data || {};
+      if (d.type) window.__surveyMark('msg:' + d.type + (d.url ? ' ' + String(d.url).slice(-28) : ''));
+    }, true);
+    new MutationObserver((list) => {
+      for (const m of list) for (const n of m.addedNodes) {
+        if (n.nodeName === 'IFRAME') window.__surveyMark('frame ' + Math.round((n.srcdoc || '').length / 1024) + 'KB');
+      }
+    }).observe(document.body, { childList: true, subtree: true });
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) window.__surveyMark('longtask ' + Math.round(e.duration));
+    }).observe({ entryTypes: ['longtask'] });
+  }
+  window.__surveyMark = mark;
   let ticks = 0;
   const timer = setInterval(() => {
     ticks++;

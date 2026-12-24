@@ -391,12 +391,10 @@ class DictBrowseReaderState extends State<DictBrowseReader>
     return Stack(
       children: <Widget>[
         Positioned.fill(
-          // 换词条时正文淡入上移：入场包装按词条换 key 重挂（WebView 带 GlobalKey，随之
-          // 搬家而不是重建；不用 AnimatedSwitcher——新旧两份会同时持有那个 GlobalKey）。
+          // 入场只在阅读区第一次出现时播。换词条不播：此刻 WebView 里还是上一条（新的一条
+          // 备好才换，见 popup.js __fushiArticleHold），再淡入一遍就是把旧正文闪一下。
           child: FushiStaggeredEntrance(
-            key: ValueKey<String>(
-              'dict_browse_article_entrance:${article.serial}',
-            ),
+            key: const ValueKey<String>('dict_browse_article_entrance'),
             index: 0,
             child: KeyedSubtree(
               key: const ValueKey<String>('dict_browse_article_webview'),

@@ -630,7 +630,7 @@ void main() {
     expect(host.lastOnSwipe, isNull, reason: '竖排时左右滑只滚动');
   });
 
-  testWidgets('L7：换词条时正文按词条重新入场（同一个 WebView 搬家，不重复）', (
+  testWidgets('换词条不重播入场：上一条还留在 WebView 里，正文一帧都不变淡、不挪位', (
     WidgetTester tester,
   ) async {
     final PreferencesRepository prefs = await openMemoryPrefs(tester: tester);
@@ -648,23 +648,28 @@ void main() {
     );
     await tester.runAsync(() => c.openHeadword('DAIJIRIN', 'きく'));
     await tester.pumpAndSettle();
-    final int first = c.article!.serial;
-    expect(
-      find.byKey(ValueKey<String>('dict_browse_article_entrance:$first')),
-      findsOneWidget,
+    final Finder body = find.byKey(
+      const ValueKey<String>('dict_browse_article_webview'),
     );
+    final Rect at = tester.getRect(body);
     await tester.runAsync(c.goNext);
-    await tester.pump();
-    expect(
-      find.byKey(
-        ValueKey<String>('dict_browse_article_entrance:${c.article!.serial}'),
-      ),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey<String>('dict_browse_article_webview')),
-      findsOneWidget,
-    );
+    for (int i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(tester.getRect(body), at, reason: '第 $i 帧');
+      final Iterable<double> opacities = <double>[
+        ...tester
+            .widgetList<Opacity>(
+              find.ancestor(of: body, matching: find.byType(Opacity)),
+            )
+            .map((Opacity o) => o.opacity),
+        ...tester
+            .widgetList<FadeTransition>(
+              find.ancestor(of: body, matching: find.byType(FadeTransition)),
+            )
+            .map((FadeTransition f) => f.opacity.value),
+      ];
+      expect(opacities, everyElement(1.0), reason: '第 $i 帧');
+    }
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
@@ -1064,7 +1069,7 @@ void main() {
     );
     expect(tester.takeException(), isNull);
     expect(
-      find.byKey(const ValueKey<String>('dict_browse_scopes')),
+      find.byKey(const ValueKey<String>('dict_browse_scope_button')),
       findsNothing,
       reason: '这组词典只能检索词头',
     );
@@ -1326,7 +1331,15 @@ void main() {
     await tester.pumpWidget(_app(DictBrowseWideView(session: s, host: host)));
     await tester.pumpAndSettle();
     s.controller.setQuery('聞く');
-    await tester.tap(find.text(t.dict_browse_scope_example));
+    // 检索范围是下拉：平时只显示当前这一种。
+    expect(find.text(t.dict_browse_scope_example), findsNothing);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('dict_browse_scope_button')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('dict_browse_scope_example')),
+    );
     await tester.pumpAndSettle();
     expect(engine.log.last, 'search:聞く:prefix:DAIJIRIN:example');
     expect(find.text('話を聞く'), findsOneWidget);

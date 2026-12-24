@@ -79,6 +79,7 @@
   "dict_browse_scope_idiom": "Idioms",
   "dict_browse_scope_kanji": "Kanji",
   "dict_browse_scope_meaning": "Meanings",
+  "dict_browse_scope_title": "Search in",
   "dict_browse_search_hint": "搜尋詞頭",
   "dict_browse_search_prompt": "輸入要搜尋的詞，在本組詞典的詞頭裏找",
   "dict_browse_search_prompt_scope": "Type a word to search: ${scope}",
