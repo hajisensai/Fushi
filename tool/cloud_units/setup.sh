@@ -37,6 +37,16 @@ step "Flutter $version"
 # (test/media/novel/lnreader_fetch_bridge_test.dart).
 getent hosts localhost. > /dev/null || echo '127.0.0.1 localhost.' >> /etc/hosts
 
+# native/fushidicts is C++23 (std::ranges::to): gcc 14, this image has 13. Its
+# build script takes gcc-14 by itself where there is one, as on hosted runners.
+if ! command -v gcc-14 > /dev/null || ! command -v g++-14 > /dev/null; then
+  # One unreachable extra source must not cost the packages of the others.
+  apt-get update -qq || true
+  apt-get install -y -qq --no-install-recommends \
+    gcc-14 g++-14 libstdc++-14-dev > /dev/null
+fi
+step "$(g++-14 --version | sed -n 1p)"
+
 # Some suites drive a real Chrome, and skip or fail without one: hosted runners
 # have it, this image does not. Google's package host is not on the default
 # network, its "Chrome for Testing" bucket (the same builds, one fixed version)
