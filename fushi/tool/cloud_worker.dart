@@ -130,6 +130,7 @@ class CloudWorker {
     String? nativeTip = _nativeTip;
     int failures = 0;
     while (true) {
+      bool failed = false;
       try {
         final Map<String, String> tips = await box.tips();
         nativeTip = tips[nativeBranch];
@@ -138,19 +139,30 @@ class CloudWorker {
           await _take(await box.fetch(cloudBranch(machine, CloudLeg.inbox)));
           inTip = tip;
         }
+      } on Object catch (e) {
+        failed = true;
+        log('mailbox read: $e');
+      }
+      // A slow ls-remote can consume the whole heartbeat interval. Even
+      // when it failed, send buffered output and exits before the next read.
+      try {
         final bool ended = _calls.values.any((_Call c) => c.over && !c.told);
         if (_dirty ||
             ended ||
             _sincePush.elapsed >= (_busy ? beat : idleBeat)) {
           await _push();
         }
-        failures = 0;
       } on Object catch (e) {
+        failed = true;
+        log('mailbox write: $e');
+      }
+      if (failed) {
         failures++;
-        log('mailbox: $e');
         // The scheduler took this machine for gone long ago.
         if (failures > 60) break;
         await Future<void>.delayed(const Duration(seconds: 5));
+      } else {
+        failures = 0;
       }
       if (_busy) {
         _idle.reset();

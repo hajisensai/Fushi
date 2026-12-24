@@ -76,6 +76,7 @@ void main() {
   CloudWorker worker(
     String name, {
     Duration idle = const Duration(seconds: 5),
+    bool failRead = false,
     Map<String, String> environment = const <String, String>{},
   }) {
     final String home = '${tmp.path}/home-$name';
@@ -83,7 +84,9 @@ void main() {
     final String checkout = '${tmp.path}/box-$name';
     git(<String>['clone', '--quiet', mailbox(), checkout]);
     return CloudWorker(
-      box: CloudBox(repo: checkout, remote: 'origin', scratch: tmp),
+      box: failRead
+          ? _ReadFailureBox(repo: checkout, remote: 'origin', scratch: tmp)
+          : CloudBox(repo: checkout, remote: 'origin', scratch: tmp),
       home: home,
       scripts: '${Directory.current.path}/tool/dist_test',
       idleFor: idle,
@@ -119,6 +122,23 @@ void main() {
   }
 
   group('机器与信箱（Linux，机器端用 bash 与 /proc）', () {
+    test(
+      'a failed poll does not suppress the pending ready heartbeat',
+      () async {
+        final CloudLink l = link();
+        await l.offer();
+        final CloudWorker w = worker(
+          'failed-read',
+          failRead: true,
+          idle: const Duration(seconds: 1),
+        );
+        final Future<bool> served = w.serve();
+        expect(await served, isTrue);
+        final _ReadFailureBox box = w.box as _ReadFailureBox;
+        expect(box.sentWhileOffline, isTrue);
+      },
+    );
+
     test('一台机器接连做几件活：输出、错误输出、退出码、标准输入都原样回来', () async {
       final CloudLink l = link();
       await l.offer();
@@ -1181,4 +1201,34 @@ class _Machine implements SchedRemote {
 
   @override
   Object? noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// The first read claims the slot. Every poll after that fails, while
+/// publishing still works. The final closed message is not a heartbeat.
+class _ReadFailureBox extends CloudBox {
+  _ReadFailureBox({
+    required super.repo,
+    required super.remote,
+    required super.scratch,
+  });
+  bool claimed = false;
+  bool sentWhileOffline = false;
+  @override
+  Future<Map<String, String>> tips() async {
+    if (claimed) throw CloudBoxError('ls-remote timed out');
+    return super.tips();
+  }
+
+  @override
+  Future<void> publish(
+    String branch,
+    Map<String, String> files, {
+    String? expect,
+  }) async {
+    await super.publish(branch, files, expect: expect);
+    final CloudOut? out = CloudOut.decode(await read(files[kCloudStateFile]!));
+    if (claimed && out != null && !out.closed && out.hello.isNotEmpty)
+      sentWhileOffline = true;
+    claimed = true;
+  }
 }
