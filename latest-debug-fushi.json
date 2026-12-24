@@ -8,13 +8,13 @@
   "notes": "Automated desktop debug-channel build from develop @ 1ca8801. Push releases are always prerelease and never Latest.",
   "assets": [
     {
-      "name": "fushi-3.4.2-debug.39544-636907b-debug.apk",
-      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.39544-636907b-debug.apk",
-      "releaseSequence": 39544,
-      "tag": "v3.4.2-debug.39544+636907b",
-      "version": "3.4.2-debug.39544",
+      "name": "fushi-3.4.2-debug.39550-1346116-debug.apk",
+      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.39550-1346116-debug.apk",
+      "releaseSequence": 39550,
+      "tag": "v3.4.2-debug.39550+1346116",
+      "version": "3.4.2-debug.39550",
       "size": 307041401,
-      "sha256": "55a56dd0dac8edbfe7d9e375c95b5562c49a53339f853e3cf448afb3677b8e0d",
+      "sha256": "d66e4bc829b51f53f003dd88e3d9c26290a228b2691f41e61c6654ac7abf6854",
       "dbSchemaVersion": 191
     },
     {
