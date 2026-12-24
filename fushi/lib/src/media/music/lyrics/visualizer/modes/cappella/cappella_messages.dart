@@ -8,6 +8,7 @@ library;
 
 import 'dart:math' as math;
 
+import 'package:fushi/src/media/music/lyrics/visualizer/book_reactions.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart'
     show LyricVisualizerIllustration;
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_runtime.dart';
@@ -262,7 +263,7 @@ double cappellaSeededUnit(List<Object> parts) =>
 int _pickSticker(int poolSize, List<Object> parts) =>
     (cappellaSeededUnit(parts) * poolSize).floor() % poolSize;
 
-/// TTML 演唱者 → 发送者（folia `createCappellaAgentSenderResolver`）：少于两位演唱者返回
+/// TTML 演唱者 → 发送者（folia `createCappellaAgentSenderResolver`）：歌曲少于两位演唱者返回
 /// null；第一位出现的演唱者在右侧，其余在左侧轮流取头像。
 ///
 /// [leadAgents] 非空（有声书）时右侧是他们，其余在左；头像一律按 agent 下标取——下标全书
@@ -276,7 +277,7 @@ Map<int, CappellaSender>? cappellaAgentSenders(
     final int? a = l.agent;
     if (a != null && !ids.contains(a)) ids.add(a);
   }
-  if (ids.length < 2) return null;
+  if (ids.isEmpty || (leadAgents == null && ids.length < 2)) return null;
   if (leadAgents != null) {
     return <int, CappellaSender>{
       for (final int id in ids)
@@ -312,6 +313,7 @@ List<CappellaMessage> buildCappellaMessages({
   required CappellaSequencing sequencing,
   required bool showEmo,
   required int stickerPoolSize,
+  Map<BookReaction, int> bookStickers = const <BookReaction, int>{},
   Set<int>? leadAgents,
   List<String> speakerNames = const <String>[],
   List<LyricVisualizerIllustration> illustrations =
@@ -332,7 +334,9 @@ List<CappellaMessage> buildCappellaMessages({
       ),
     ),
   ];
-  final bool emoOn = showEmo && stickerPoolSize > 0;
+  final bool book = leadAgents != null;
+  final bool emoOn = !book && showEmo && stickerPoolSize > 0;
+  int lastReactionMs = -10000;
   if (lines.isEmpty) {
     if (emoOn) {
       messages.add(
@@ -469,6 +473,36 @@ List<CappellaMessage> buildCappellaMessages({
     }
     sinceRandomEmo++;
 
+    // 有声书不按时间戳抽签。只在说话人明确且台词没有跨到下一句时插图。
+    if (book &&
+        showEmo &&
+        bookStickers.isNotEmpty &&
+        !line.isInterlude &&
+        agentSender != null &&
+        line.endMs - lastReactionMs >= 10000 &&
+        (next == null || next.startMs >= line.endMs) &&
+        sequencing.maxRandomEmoRatio > 0 &&
+        sinceRandomEmo >= sequencing.minLinesBetweenRandomEmos) {
+      final BookMood? mood = BookMood.of(line.text);
+      final int? index = mood == null
+          ? null
+          : bookStickers[(line.agent!, mood)];
+      if (index != null && index >= 0 && index < stickerPoolSize) {
+        messages.add(
+          CappellaMessage(
+            id: 'book-reaction-${line.startMs}-$i',
+            kind: CappellaMessageKind.emo,
+            sender: agentSender,
+            line: line,
+            stickerIndex: index,
+            activationStartMs: line.endMs,
+            activationEndMs: math.max(line.endMs + 80, effectiveEnd),
+          ),
+        );
+        lastReactionMs = line.endMs;
+        sinceRandomEmo = 0;
+      }
+    }
     final bool canAppendEmo =
         !line.isInterlude &&
         emoOn &&

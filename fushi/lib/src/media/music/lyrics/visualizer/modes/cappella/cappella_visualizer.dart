@@ -11,6 +11,7 @@ import 'package:fushi_music/fushi_music.dart' show LyricAgent;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/book_reactions.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_frame.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_cover.dart';
@@ -174,6 +175,35 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
 
   /// initState 跑完前（缓存命中时图会同步回调）只记下、不 setState。
   bool _ready = false;
+  BookPortraits? _portraits;
+  final Map<BookReaction, LyricVisualizerImageLoader> _shots =
+      <BookReaction, LyricVisualizerImageLoader>{};
+
+  void _loadReactions(BookPortraits? portraits) {
+    if (identical(_portraits, portraits)) return;
+    _portraits = portraits;
+    for (final LyricVisualizerImageLoader loader in _shots.values) {
+      loader
+        ..removeListener(_assetsChanged)
+        ..dispose();
+    }
+    _shots.clear();
+    if (portraits == null) return;
+    for (final MapEntry<BookReaction, ImageProvider> shot
+        in portraits.reactions.entries) {
+      // 先读缓存再挂监听，避免同步命中时在构建过程中重入。
+      _shots[shot.key] = LyricVisualizerImageLoader()
+        ..loadProvider(
+          ResizeImage(
+            shot.value,
+            width: 320,
+            height: 320,
+            policy: ResizeImagePolicy.fit,
+          ),
+        )
+        ..addListener(_assetsChanged);
+    }
+  }
 
   @override
   void initState() {
@@ -217,6 +247,7 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
     _agentImages
       ..removeListener(_poolChanged)
       ..dispose();
+    _loadReactions(null);
     _scene.dispose();
     super.dispose();
   }
@@ -233,6 +264,7 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
           : null,
     );
     final bool customEmoji =
+        widget.context.leadAgents == null &&
         tuning.flag(kCappellaTuningShowEmo, true) &&
         tuning.choice(kCappellaTuningEmojiSource, kCappellaEmojiBuiltin) ==
             kCappellaEmojiCustom;
@@ -276,7 +308,20 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
       c.tuning,
       _emojiPack.length,
     );
-    final int pool = customEmoji ? _emojiPack.length : kCappellaStickerCount;
+    final bool book = c.leadAgents != null;
+    final Map<int, ImageProvider> portraits = c.agentImages;
+    _loadReactions(
+      book && showEmo && portraits is BookPortraits ? portraits : null,
+    );
+    final List<BookReaction> ready = <BookReaction>[
+      for (final BookReaction key in _shots.keys)
+        if (_shots[key]!.image != null) key,
+    ];
+    final int pool = book
+        ? ready.length
+        : customEmoji
+        ? _emojiPack.length
+        : kCappellaStickerCount;
     final String title = cappellaTitleText(c);
     if (!identical(_illustrationsFor, c.illustrations)) {
       _illustrationsFor = c.illustrations;
@@ -292,6 +337,7 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
       showEmo,
       title,
       pool,
+      _portraits,
       c.leadAgents,
       c.illustrations,
     );
@@ -303,6 +349,9 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
         sequencing: cappellaIntensityConfig(intensity).sequencing,
         showEmo: showEmo,
         stickerPoolSize: pool,
+        bookStickers: <BookReaction, int>{
+          for (int i = 0; i < ready.length; i++) ready[i]: i,
+        },
         leadAgents: c.leadAgents,
         speakerNames: c.leadAgents == null
             ? const <String>[]
@@ -323,7 +372,13 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
       fontWeight: c.theme?.fontWeight ?? kCappellaBubbleFontWeight,
       fontFamily: c.theme?.fontFamily,
       avatarPool: _avatarPack,
-      emojiPool: customEmoji ? _emojiPack : null,
+      emojiPool: book
+          ? CappellaFixedImagePool([
+              for (final BookReaction key in ready) _shots[key]!.image,
+            ])
+          : customEmoji
+          ? _emojiPack
+          : null,
       illustrationPool: _illustrations,
       lockedIllustrations: c.lockedIllustrations,
       agentImagePool: c.agentImages.isEmpty ? null : _agentImages,

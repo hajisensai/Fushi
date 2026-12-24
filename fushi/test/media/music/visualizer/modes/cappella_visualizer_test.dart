@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/media/music/lyrics/visualizer/book_reactions.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_assets.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_frame.dart';
@@ -101,7 +102,7 @@ void main() {
   group('有声书说话人', () {
     // 0 旁白、1 认不出的台词、2 太郎、3 花子。
     const List<int> agents = <int>[0, 3, 3, 2, 0, 3];
-    LyricTimeline book() => LyricTimeline(
+    LyricTimeline book([String? phrase]) => LyricTimeline(
       format: 'audiobook',
       agents: const <LyricAgent>[
         LyricAgent(id: 'n'),
@@ -117,7 +118,7 @@ void main() {
             agent: agents[i],
             syllables: <LyricSyllable>[
               LyricSyllable(
-                text: 'せりふ$i',
+                text: phrase ?? 'せりふ$i',
                 startMs: i * 2000,
                 endMs: i * 2000 + 2000,
               ),
@@ -125,6 +126,95 @@ void main() {
           ),
       ],
     );
+    test('书中只显示当前角色明确匹配的表情，不随机补图', () {
+      List<CappellaMessage> reactions(
+        String text, {
+        bool enabled = true,
+        int agent = 3,
+      }) =>
+          buildCappellaMessages(
+                lines: buildCappellaLines(
+                  LyricVisualizerRuntime(book(text)).lines,
+                ),
+                titleText: 'book',
+                sequencing: cappellaIntensityConfig(
+                  LyricVisualizerIntensity.normal,
+                ).sequencing,
+                showEmo: enabled,
+                stickerPoolSize: 2,
+                leadAgents: const <int>{2},
+                bookStickers: <BookReaction, int>{(agent, BookMood.smile): 1},
+              )
+              .where((CappellaMessage m) => m.kind == CappellaMessageKind.emo)
+              .toList();
+      final CappellaMessage reaction = reactions('「うん、可愛い。」').single;
+      expect(reaction.stickerIndex, 1);
+      expect(reaction.line!.agent, 3);
+      expect(reaction.activationStartMs, reaction.line!.endMs);
+      expect(reactions('さすが仙台さん。'), isEmpty);
+      expect(reactions('可愛くない'), isEmpty);
+      expect(reactions('可愛い？'), isEmpty);
+      expect(reactions('悲しい'), isEmpty);
+      expect(reactions('ありがとう', agent: 7), isEmpty);
+      expect(reactions('ありがとう', enabled: false), isEmpty);
+      expect(BookMood.of('「あはは！」'), BookMood.laugh);
+      expect(BookMood.of('寂しい'), BookMood.sad);
+      expect(BookMood.of('むかつく'), BookMood.angry);
+    });
+    testWidgets('表情图解码后可见，切换到没有图的章节不残留', (WidgetTester tester) async {
+      final FakeVisualizerClock clock = FakeVisualizerClock()
+        ..positionMs = 4100;
+      final LyricTimeline timeline = book('「可愛い」');
+      Widget app(Map<BookReaction, ImageProvider> images) => MaterialApp(
+        home: CappellaVisualizer(
+          context:
+              visualizerContextFor(
+                cappellaVisualizerEntry,
+                clock: clock,
+                timeline: timeline,
+              ).copyWith(
+                leadAgents: const <int>{2},
+                agentImages: BookPortraits(
+                  const <int, ImageProvider>{},
+                  images,
+                ),
+              ),
+        ),
+      );
+      Iterable<String> stickers() => tester
+          .widgetList<CustomPaint>(find.byType(CustomPaint))
+          .map((CustomPaint p) => p.painter)
+          .whereType<CappellaPainter>()
+          .single
+          .scene
+          .visibleIds
+          .where(
+            (String id) =>
+                id.startsWith('book-reaction-') || id.startsWith('emo-'),
+          );
+      final MemoryImage image = MemoryImage(kTransparentPng);
+      await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+      await tester.runAsync(
+        () => precacheImage(
+          ResizeImage(
+            image,
+            width: 320,
+            height: 320,
+            policy: ResizeImagePolicy.fit,
+          ),
+          tester.element(find.byType(SizedBox).last),
+        ),
+      );
+      await tester.pumpWidget(
+        app(<BookReaction, ImageProvider>{(3, BookMood.smile): image}),
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(stickers(), hasLength(1));
+      await tester.pumpWidget(app(const <BookReaction, ImageProvider>{}));
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(stickers(), isEmpty);
+    });
+
     List<CappellaMessage> messagesOf(Set<int>? lead) => buildCappellaMessages(
       lines: buildCappellaLines(LyricVisualizerRuntime(book()).lines),
       titleText: 't',
