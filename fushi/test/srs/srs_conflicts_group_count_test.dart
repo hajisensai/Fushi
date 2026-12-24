@@ -3,10 +3,11 @@
 // 5 秒内没响应、被看门狗 0x8BADF00D 杀掉（三份崩溃栈都停在 _sameCount → _heldGroup）。
 // 修法：组条数在加载时一趟数完（srsSameGroupCounts），build 只查表。
 import 'dart:collection';
-import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/srs/srs_conflict_groups.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// 记录被遍历了多少个元素的 Iterable：用来断言「只扫一趟」。
 class _CountingIterable extends IterableBase<String> {
@@ -74,18 +75,19 @@ void main() {
   });
 
   test('冲突页 build 路径不再扫列表数同类条数（守卫）', () {
-    final String src = File(
+    final DartSource ast = DartSource.library(
       'lib/src/pages/implementations/srs/srs_conflicts_page.dart',
-    ).readAsStringSync();
-    final RegExpMatch? sameCount = RegExp(
-      r'int _sameCount\(String group\)[^;]*;',
-    ).firstMatch(src);
-    expect(sameCount, isNotNull);
-    expect(sameCount![0], isNot(contains('.where(')));
-    expect(sameCount[0], contains('_sameCounts['));
-    final int body = src.indexOf('Widget _buildBody(BuildContext context)');
-    final int end = src.indexOf('\nclass ', body);
-    expect(body, greaterThan(0));
-    expect(src.substring(body, end), isNot(contains('.where(')));
+    );
+    final String sameCount = ast.bodyCode(
+      '_sameCount',
+      owner: '_SrsConflictsPageState',
+    );
+    expect(sameCount, isNot(contains('.where(')));
+    expect(sameCount, contains('_sameCounts['));
+    final String body = ast.bodyCode(
+      '_buildBody',
+      owner: '_SrsConflictsPageState',
+    );
+    expect(body, isNot(contains('.where(')));
   });
 }

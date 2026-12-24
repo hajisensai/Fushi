@@ -12,7 +12,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:path/path.dart' as p;
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/app_model_init_source.dart';
 
@@ -61,13 +61,15 @@ void main() {
     // 主入口经 _runInitialisation 委托给 _initialiseOnce；逐跳核对后只看真正跑的步骤体。
     final String steps = appModelInitSteps(src, AppModelInitEntry.main);
     final int openDb = steps.indexOf("label: 'main',");
+    final int sweep = steps.indexOf(
+      'EpubImporter.ensureImportResidueSwept(_database)',
+    );
     final int done = steps.indexOf("debugPrint('[Fushi] init: DONE');");
     expect(openDb, isNonNegative);
     expect(done, greaterThan(openDb));
-    final String afterOpen = steps.substring(openDb, done);
     expect(
-      afterOpen,
-      contains('EpubImporter.ensureImportResidueSwept(_database)'),
+      sweep,
+      allOf(greaterThan(openDb), lessThan(done)),
       reason: '残留清扫要挂在 app 启动开库之后，不能只等下一次导入',
     );
   });

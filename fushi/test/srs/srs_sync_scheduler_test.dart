@@ -2793,13 +2793,9 @@ void main() {
   });
 
   test('接线守卫：常规同步每条通道 orchestrator.run() 之后调通道后置步骤', () {
-    final String src = File(
+    final String body = DartSource.library(
       'lib/src/sync/sync_auto_trigger.dart',
-    ).readAsStringSync();
-    final int fn = src.indexOf('Future<SyncRunReport?> _runSyncChannelInner(');
-    expect(fn, greaterThanOrEqualTo(0));
-    final int end = src.indexOf('\n}\n', fn);
-    final String body = src.substring(fn, end);
+    ).bodyCode('_runSyncChannelInner');
     final int run = body.indexOf('await orchestrator.run()');
     final int hook = body.indexOf('syncChannelPostRunHook');
     expect(run, greaterThanOrEqualTo(0));
