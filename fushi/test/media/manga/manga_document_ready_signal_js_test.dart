@@ -5,6 +5,8 @@ import 'package:fushi/src/media/manga/manga_overlay_html.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
+import '../../helpers/source_guard.dart';
+
 /// BUG-5495（反馈 eMhRJkkQOW / wMp05jI72s / p8PxXVb-xH）：窗口文档要在脚本跑完时
 /// 自报 generation，而不是只等 `onLoadStop`——后者跟着 load 事件，要等首屏 eager
 /// 页图全部经 `shouldInterceptRequest` 取完、转码完，Android 上动辄超过 10 秒，
@@ -83,10 +85,8 @@ const window2={__mangaDocumentGeneration: 3, flutter_inappwebview:{}};
           .contains('_host.webViewHostDocumentReady(controller)'),
       isTrue,
     );
-    final int ready = page.indexOf('Future<void> webViewHostDocumentReady(');
-    expect(ready, greaterThan(0));
     expect(
-      page.substring(ready, page.indexOf('\n  }', ready)),
+      methodBody(page, 'Future<void> webViewHostDocumentReady('),
       contains('await _nav.window.markReady(controller);'),
       reason: '就绪信号与 onLoadStop 走同一个收尾入口',
     );
@@ -94,15 +94,12 @@ const window2={__mangaDocumentGeneration: 3, flutter_inappwebview:{}};
     final String window = File(
       'lib/src/media/manga/reader/page/manga_window_document_loader.dart',
     ).readAsStringSync().replaceAll('\r\n', '\n');
-    final int markReady = window.indexOf(
-      'Future<void> markReady(InAppWebViewController controller) async {',
-    );
-    expect(markReady, greaterThan(0));
     expect(
-      window
-          .substring(markReady, window.indexOf('\n  }', markReady))
-          .contains('_gate.claimReady('),
-      isTrue,
+      methodBody(
+        window,
+        'Future<void> markReady(InAppWebViewController controller) async {',
+      ),
+      contains('_gate.claimReady('),
       reason: '两路信号必须经认领去重，不能各跑一遍收尾',
     );
   });

@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:test/test.dart';
 import 'package:fushi_engine/media/manga/panel_detection.dart';
 
+import '../../helpers/source_guard.dart';
+
 /// 分镜检测的两条资源不变式（PR #1591 审查）。
 ///
 /// 1. **整页解码不得落在 UI isolate**：`img.decodeImage` + 640×640 letterbox 是
@@ -23,11 +25,8 @@ void main() {
     'lib/src/media/manga/reader/manga_fushi_page.dart',
   );
 
-  String bodyOf(String source, String signature) {
-    final int at = source.indexOf(signature);
-    expect(at, isNonNegative, reason: signature);
-    return source.substring(at, source.indexOf('\n  }\n', at));
-  }
+  String bodyOf(String source, String signature) =>
+      methodBody(source, signature);
 
   test('分镜检测的解码与预处理不在 UI isolate 上做', () {
     final String source = navigatorFile.readAsStringSync();
@@ -126,10 +125,10 @@ void main() {
     // 高级制卡 / 一键裁到分镜只看模型是否已下载：检测器本身不能再看导航开关，
     // 导航开关的门控只留在翻页调用方。
     final String source = navigatorFile.readAsStringSync();
-    final int start = source.indexOf('Future<PanelDetector?> ensureDetector()');
-    expect(start, isNonNegative);
-    final int end = source.indexOf('Future<PanelDetectionResult> detect(');
-    final String body = source.substring(start, end);
+    final String body = methodBody(
+      source,
+      'Future<PanelDetector?> ensureDetector()',
+    );
     expect(body.contains('mangaPanelNavigation'), isFalse);
     expect(body.contains('_active'), isFalse);
     // 「模型不可用」要缓存（工厂每次都对整份模型算 sha256），并随下载修订号失效。

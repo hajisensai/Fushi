@@ -212,19 +212,14 @@ test/media/collection_add_failure_test.dart	1
 test/media/discovery/game_localization_filter_test.dart	1
 test/media/drag_drop/drag_drop_platform_guard_test.dart	1
 test/media/import/book_format_whitelist_sync_guard_test.dart	1
-test/media/import/import_inbox_test.dart	2
 test/media/import/ios_import_directory_staging_test.dart	1
 test/media/import/saf_file_provenance_test.dart	1
 test/media/import/saf_tree_initial_location_test.dart	3
 test/media/import/srt_book_attach_epub_test.dart	1
 test/media/manga/android_cloudflare_proxy_boundary_test.dart	1
 test/media/manga/audio/manga_audio_playback_ocr_guard_test.dart	1
-test/media/manga/manga_bubble_focus_js_test.dart	2
-test/media/manga/manga_bubble_zoom_js_test.dart	2
-test/media/manga/manga_chapter_crossing_test.dart	2
 test/media/manga/manga_chapter_switch_reload_guard_test.dart	1
 test/media/manga/manga_default_zoom_single_writer_guard_test.dart	3
-test/media/manga/manga_document_ready_signal_js_test.dart	2
 test/media/manga/manga_image_actions_unified_guard_test.dart	1
 test/media/manga/manga_json_writeback_test.dart	1
 test/media/manga/manga_latin_ocr_word_gap_bug4127_test.dart	1
@@ -233,9 +228,6 @@ test/media/manga/manga_ocr_pipeline_wiring_guard_test.dart	1
 test/media/manga/manga_page_fit_test.dart	4
 test/media/manga/manga_page_long_press_js_test.dart	1
 test/media/manga/manga_page_turn_zoom_reset_js_test.dart	1
-test/media/manga/manga_pan_ownership_test.dart	2
-test/media/manga/manga_panel_detection_offload_guard_test.dart	2
-test/media/manga/manga_reader_mode_split_wiring_guard_test.dart	2
 test/media/manga/manga_reader_transforms_js_test.dart	5
 test/media/manga/manga_stats_dwell_guard_test.dart	1
 test/media/manga/manga_swipe_follow_js_test.dart	1
@@ -253,7 +245,6 @@ test/media/metadata/scrape_all_entry_guard_test.dart	1
 test/media/mobile_clip_export_silent_hang_guard_test.dart	1
 test/media/novel/web/web_novel_library_isolate_guard_test.dart	1
 test/media/shelf_sort_test.dart	3
-test/media/sources/reader_fushi_source_test.dart	2
 test/media/torrent/embedded_torrent_android_runtime_test.dart	1
 test/media/torrent/torrent_disk_flush_order_guard_test.dart	1
 test/media/torrent/torrent_json_utf8_guard_test.dart	1
