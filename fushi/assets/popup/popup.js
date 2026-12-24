@@ -9335,6 +9335,7 @@ function fushiPopupMatchAction(cfg, pressed, inputMatches) {
 // 文档滚动元素即可。
 window.fushiPopupScrollBy = function(dy) {
     const el = document.scrollingElement || document.documentElement;
+    __fushiYieldReadingAnchor();
     el.scrollBy(0, dy);
     return true;
 };
@@ -9603,6 +9604,7 @@ window.fushiPopupBuildMinePayloadFor = async function(expression, reading) {
         }
         const target = entries[index];
         if (!target) return;
+        __fushiYieldReadingAnchor();
         if (index === 0) {
             scrollOwnSurfacesToTop(target);
         } else if (target.scrollIntoView) {
@@ -11519,6 +11521,7 @@ window.__fushiResetPopupScroll = function() {
     // renderPopup，灯箱（挂在词条容器之外）否则一直盖在新会话上（反馈 GmLVWNpQKc）。
     closeImageLightbox();
     window.__fushiPendingScrollTop = 0;
+    __fushiYieldReadingAnchor();
     window.scrollTo(0, 0);
     const el = document.scrollingElement || document.documentElement;
     if (el) el.scrollTop = 0;
@@ -11531,6 +11534,7 @@ function __fushiApplyPendingScrollTop(isFinal) {
     const el = document.scrollingElement || document.documentElement;
     if (!el) return;
     if (!isFinal && (el.scrollHeight - el.clientHeight) < y) return;
+    __fushiYieldReadingAnchor();
     el.scrollTop = y;
     window.__fushiPendingScrollTop = 0;
 }
@@ -12041,7 +12045,7 @@ function __fushiRelazyForWidthChange() {
     });
     __fushiReleasedLazy.clear();
     if (!relazied) return;
-    __fushiRelazySettling = true;
+    __fushiSetRelazySettling(true);
     __fushiHoldReadingAnchor();
     clearTimeout(__fushiRelazyTimer);
     const generation = window._renderGeneration;
@@ -12054,19 +12058,45 @@ function __fushiRelazyForWidthChange() {
 function __fushiResetRelazy() {
     __fushiReleasedLazy.clear();
     __fushiRelazyWidth = window.innerWidth || 0;
-    __fushiRelazySettling = false;
     __fushiReadingAnchor = null;
-    clearTimeout(__fushiReadingAnchorTimer);
+    __fushiCancelReadingAnchorCapture();
+    __fushiSetRelazySettling(false);
     clearTimeout(__fushiRelazyTimer);
 }
 
-// 阅读位置锚点：滚动停下后记住视口顶端那一小段内容与它的屏幕位置。改宽后上方内容先按旧高度
-// 占位、再一段段换成真实高度，浏览器自带的滚动锚定遇到多列重铺改 top 就失效，所以自己守住它。
-let __fushiReadingAnchor = null; // { el, top }
+// 阅读位置锚点：滚动停下后记住视口顶端那一小段内容与它离滚动容器顶边的距离。改宽后上方内容先按
+// 旧高度占位、再一段段换成真实高度，浏览器自带的滚动锚定遇到多列重铺改 top 就失效，所以自己守住它。
+//
+// 守位期间「谁在滚」只看滚动位置：我们每次补偿后记下落点（at），下次看到的位置不是它，就是别人
+// 滚的——手柄、目录 / 查找跳转、宿主脚本、惯性、拖滚动条，不必逐个认识来源。别人一滚就放手，
+// 等滚动真正停下再按新位置重新记。守着时关掉浏览器自带的锚定，免得它挪的位置被当成别人滚的。
+// 补偿是瞬时滚动，会打断刚发起、还没动第一帧的平滑滚动（那时位置还没变，看不出来），所以主动
+// 跳转的入口另外显式调用 __fushiYieldReadingAnchor。
+let __fushiReadingAnchor = null; // { el, top, scroller, at }；at 为 null = 改宽后还没量过落点
+let __fushiReadingAnchorPending = null; // 滚动还没停稳、锚点待重新记时为这一次的令牌
 let __fushiReadingAnchorTimer = null;
 let __fushiReadingAnchorRaf = 0;
+
+function __fushiScrollerTop(scroller) {
+    return __fushiIsDocScroller(scroller) ? 0 : scroller.getBoundingClientRect().top;
+}
+function __fushiSetReadingAnchor(anchor) {
+    __fushiReadingAnchor = anchor;
+    __fushiSyncNativeScrollAnchoring();
+}
+function __fushiSyncNativeScrollAnchoring() {
+    const container = __fushiContainer();
+    if (!container || !container.style) return;
+    const value = __fushiRelazySettling && __fushiReadingAnchor ? 'none' : '';
+    if ((container.style.overflowAnchor || '') !== value) container.style.overflowAnchor = value;
+}
+function __fushiSetRelazySettling(settling) {
+    __fushiRelazySettling = settling;
+    __fushiSyncNativeScrollAnchoring();
+}
 function __fushiCaptureReadingAnchor() {
-    __fushiReadingAnchor = null;
+    __fushiCancelReadingAnchorCapture();
+    __fushiSetReadingAnchor(null);
     const root = __fushiContainer();
     const rootNode = __fushiRootNode();
     const scroller = __fushiPopupScroller();
@@ -12077,18 +12107,71 @@ function __fushiCaptureReadingAnchor() {
     for (const dy of [4, 40, 80, 120, 200]) {
         const el = rootNode.elementFromPoint(box.left + Math.min(60, box.width / 4), line + dy);
         if (!el || !root.contains(el) || el === root || el.closest('summary') || !el.closest('.glossary-content, .entry-header')) continue;
-        __fushiReadingAnchor = { el, top: el.getBoundingClientRect().top };
+        const top = el.getBoundingClientRect().top - __fushiScrollerTop(scroller);
+        __fushiSetReadingAnchor({ el, top, scroller, at: scroller.scrollTop });
         return;
     }
 }
+function __fushiCancelReadingAnchorCapture() {
+    clearTimeout(__fushiReadingAnchorTimer);
+    __fushiReadingAnchorPending = null;
+}
+// 每次滚动都重新计时；静止够久之后还要真的走过两帧仍没有新的滚动才算停下——主线程忙的时候
+// 平滑滚动的下一步只是还没轮到，光看时间会把半路当成终点。
+function __fushiScheduleReadingAnchor() {
+    __fushiCancelReadingAnchorCapture();
+    const token = {};
+    __fushiReadingAnchorPending = token;
+    __fushiReadingAnchorTimer = setTimeout(() => {
+        const settled = () => {
+            if (__fushiReadingAnchorPending === token) __fushiCaptureReadingAnchor();
+        };
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => requestAnimationFrame(settled));
+        else settled();
+    }, LAZY_WARM_SCROLL_QUIET_MS);
+}
+// 放手：不再把阅读位置拉回原处，等滚动停下按新位置重新记。
+function __fushiReleaseReadingAnchor() {
+    if (__fushiReadingAnchor) __fushiSetReadingAnchor(null);
+    __fushiScheduleReadingAnchor();
+}
+// 要主动滚动内容的入口在滚之前调用。预热也一并让路，平滑滚动途中不往同一帧里塞排版。
+function __fushiYieldReadingAnchor() {
+    if (!__fushiLazyEntriesSupported) return;
+    __fushiReleaseReadingAnchor();
+    __fushiLastScrollAt = performance.now();
+}
+// 守位期间滚动位置是不是被别人动过。内容变矮时浏览器会把位置夹到底，那不是滚动。
+function __fushiReadingAnchorMovedByOthers(anchor) {
+    const now = anchor.scroller.scrollTop;
+    if (anchor.at === null || Math.abs(now - anchor.at) < 0.5) {
+        anchor.at = now;
+        return false;
+    }
+    const clamped = now < anchor.at && now >= anchor.scroller.scrollHeight - anchor.scroller.clientHeight - 1.5;
+    if (clamped) anchor.at = now;
+    return !clamped;
+}
 function __fushiRestoreReadingAnchor() {
     const anchor = __fushiReadingAnchor;
-    if (!anchor || !__fushiRelazySettling || !anchor.el.isConnected) return;
-    const delta = anchor.el.getBoundingClientRect().top - anchor.top;
-    if (Math.abs(delta) >= 0.5) __fushiScrollByVisual(delta);
+    if (!anchor || !__fushiRelazySettling) return;
+    if (__fushiReadingAnchorMovedByOthers(anchor)) {
+        __fushiReleaseReadingAnchor();
+        return;
+    }
+    // 锚点被折起 / 筛掉 / 移出文档：没有盒子，位置读出来全是 0，照着补偿会逐帧漂走。就地换一个。
+    if (!anchor.el.isConnected || anchor.el.getClientRects().length === 0) {
+        __fushiCaptureReadingAnchor();
+        return;
+    }
+    const delta = anchor.el.getBoundingClientRect().top - __fushiScrollerTop(anchor.scroller) - anchor.top;
+    if (Math.abs(delta) < 0.5) return;
+    __fushiScrollByVisual(delta);
+    anchor.at = anchor.scroller.scrollTop;
 }
-// 宽度变化到预热补齐之间逐帧守着；用户自己一滚就放手，按新位置重新记。
+// 宽度变化到预热补齐之间逐帧守着。
 function __fushiHoldReadingAnchor() {
+    if (__fushiReadingAnchor) __fushiReadingAnchor.at = null; // 改宽本身就会挪动滚动位置，落点重新量
     if (__fushiReadingAnchorRaf) return;
     const tick = () => {
         __fushiReadingAnchorRaf = 0;
@@ -12098,20 +12181,17 @@ function __fushiHoldReadingAnchor() {
     };
     __fushiReadingAnchorRaf = requestAnimationFrame(tick);
 }
-function __fushiScheduleReadingAnchor() {
-    clearTimeout(__fushiReadingAnchorTimer);
-    __fushiReadingAnchorTimer = setTimeout(__fushiCaptureReadingAnchor, LAZY_WARM_SCROLL_QUIET_MS);
+function __fushiOnReadingScroll() {
+    if (!__fushiLazyEntriesSupported) return;
+    // 守着时自己的补偿也会发 scroll 事件，落点没变就不算滚动。
+    if (__fushiRelazySettling && __fushiReadingAnchor && !__fushiReadingAnchorMovedByOthers(__fushiReadingAnchor)) return;
+    __fushiReleaseReadingAnchor();
 }
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function' && __fushiLazyEntriesSupported) {
-    window.addEventListener('scroll', () => {
-        if (!__fushiRelazySettling) __fushiScheduleReadingAnchor();
-    }, { capture: true, passive: true });
-    // 守着锚点时的滚动事件大多是自己发的，用户意图只看输入事件。
+    // 手指 / 滚轮 / 按键一来就放手，不等它真的滚动，免得手感上被拽一下。
     for (const type of ['wheel', 'touchmove', 'pointerdown', 'keydown']) {
         window.addEventListener(type, () => {
-            if (!__fushiRelazySettling) return;
-            __fushiReadingAnchor = null;
-            __fushiScheduleReadingAnchor();
+            if (__fushiRelazySettling) __fushiReleaseReadingAnchor();
         }, { capture: true, passive: true });
     }
 }
@@ -12135,6 +12215,7 @@ const LAZY_WARM_SCROLL_QUIET_MS = 200;
 let __fushiLastScrollAt = 0;
 let __fushiWarmId = 0; // 改宽会重新起一轮预热，旧的一轮就此停下
 function __fushiNoteScroll() {
+    __fushiOnReadingScroll();
     // 守阅读位置时的滚动是补偿、不是用户在滑，不该让预热停下来等。
     if (__fushiRelazySettling && __fushiReadingAnchor) return;
     __fushiLastScrollAt = performance.now();
@@ -12166,7 +12247,9 @@ function __fushiWarmLazyContent(generation) {
             setTimeout(() => schedule(step), LAZY_WARM_SCROLL_QUIET_MS - sinceScroll);
             return;
         }
-        if (__fushiTocMenuWaiting()) { setTimeout(() => schedule(step), LAZY_WARM_SCROLL_QUIET_MS); return; }
+        // 滚动刚停、新位置还没记下：先不放开内容，否则记下的是被顶歪之后的位置。
+        const anchorPending = __fushiRelazySettling && __fushiReadingAnchorPending;
+        if (anchorPending || __fushiTocMenuWaiting()) { setTimeout(() => schedule(step), LAZY_WARM_SCROLL_QUIET_MS); return; }
         let budget = LAZY_WARM_CHARS_PER_STEP;
         while (budget > 0) {
             const entryEl = root.querySelector(':scope > .entry.fushi-lazy-entry');
@@ -12184,7 +12267,7 @@ function __fushiWarmLazyContent(generation) {
             const chunk = root.querySelector('.fushi-lazy-chunk');
             if (!chunk) {
                 // 最后一批段的高度在下一帧才报上来，那次重铺仍要保住阅读位置。
-                setTimeout(() => { if (warmId === __fushiWarmId) __fushiRelazySettling = false; }, LAZY_WARM_SCROLL_QUIET_MS);
+                setTimeout(() => { if (warmId === __fushiWarmId) __fushiSetRelazySettling(false); }, LAZY_WARM_SCROLL_QUIET_MS);
                 if (__fushiIsTocFeatureEnabled()) __fushiTocRefreshMinimap();
                 return;
             }
@@ -12252,7 +12335,9 @@ function scheduleMasonry() {
         masonryDirtyBodies.clear();
         if (generation !== window._renderGeneration) return;
         layoutMasonry(all ? undefined : dirty);
-        __fushiRestoreReadingAnchor();
+        if (__fushiRelazySettling) __fushiRestoreReadingAnchor();
+        // 没在守位时内容自己变了高度（展开词典、图片到位）：锚点离顶边的距离过期了，重新记。
+        else if (__fushiReadingAnchor) __fushiScheduleReadingAnchor();
         // 铺完复报高度（容器高度已由 masonry 改写），让宿主给弹窗重新定尺。
         // 尾批在途（首发与末发 popupRendered 之间）的中间高度不报：那些帧的高度
         // 每帧都变，宿主每收一次就重定尺一次弹窗——这就是「弹窗高度反复变」的抖动
@@ -13865,6 +13950,7 @@ function scrollPopupToElementOffset(element, offsetY) {
         ? container : (document.scrollingElement || document.documentElement);
     const viewportTop = scroller === (document.scrollingElement || document.documentElement)
         ? 0 : scroller.getBoundingClientRect().top;
+    __fushiYieldReadingAnchor();
     scroller.scrollTop += element.getBoundingClientRect().top + offsetY - viewportTop;
 }
 
@@ -14277,6 +14363,7 @@ window.__fushiArticlePage = function (dir) {
         scroller.scrollBy({ left: -forward * step, behavior: 'auto' });
     } else {
         const step = Math.max(1, Math.round((window.innerHeight || scroller.clientHeight) * 0.9));
+        __fushiYieldReadingAnchor();
         scroller.scrollBy({ top: forward * step, behavior: 'auto' });
     }
 };
@@ -14432,6 +14519,7 @@ window.__fushiArticleScrollTo = function (id) {
     if (local) {
         window.__fushiArticlePendingAnchor = null;
         if (!__fushiArticleRevealElement(local) && typeof local.scrollIntoView === 'function') {
+            __fushiYieldReadingAnchor();
             local.scrollIntoView({ block: 'start', inline: 'start' });
         }
         return true;
@@ -16047,6 +16135,7 @@ function __fushiTocScrollTo(target, offset, opts) {
     if (align) delta = rect.top - view.top - Math.max(top, (view.bottom - view.top) / 3);
     delta /= __fushiTocScrollUnit(scroller);
     if (Math.abs(delta) < 1) return;
+    __fushiYieldReadingAnchor();
     const behavior = __fushiPopupReducedMotion() || (opts && opts.instant) ? 'auto' : 'smooth';
     const host = __fushiIsDocScroller(scroller) ? window : scroller;
     if (typeof host.scrollBy === 'function') {
