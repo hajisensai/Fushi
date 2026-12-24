@@ -193,9 +193,10 @@ int _skipMediumWrappers(List<String> segments, int from) {
       .toList(growable: false);
   if (segments.isEmpty) return (release: '', volume: null);
   final int index = discFolderSegmentIndex(segments);
+  final String? folder = segments.elementAtOrNull(index);
   return (
     release: segments.take(index).join('/').toLowerCase(),
-    volume: discVolumeNumber(segments[index]),
+    volume: folder == null ? null : discVolumeNumber(folder),
   );
 }
 
