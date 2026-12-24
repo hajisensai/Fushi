@@ -1253,7 +1253,7 @@ try {
       '<div style="display:contents"><div class="capped" style="writing-mode:vertical-rl;font-size:16px;line-height:2">' +
       '<div id="late"></div>' + '前の語釈。'.repeat(900) + '<p id="t9" style="margin:0">目標</p>' +
       '後の語釈。'.repeat(1200) + '</div></div><script>setTimeout(function () { parent.postMessage({ __fushiDictSandbox: 1, type: "error",' +
-      'message: "body:" + document.querySelector(".capped").offsetHeight + ":" + innerHeight }, "*"); }, 600);' +
+      'message: "body:" + document.querySelector(".capped").offsetHeight + ":" + innerHeight + ":" + getComputedStyle(document.documentElement).overflowX }, "*"); }, 600);' +
       'setTimeout(function () {' +
       'document.getElementById("late").textContent = new Array(400).join("遅れて来た。"); }, 1200);</script>';
     const r = await driver.evalOnPage(page(LOCKED), `(async () => {
@@ -1298,6 +1298,7 @@ try {
     })()`);
     assert.ok(r.height > r.view * 0.94 && r.height <= r.view,
       `the vertical frame fills the viewport whatever the interface zoom (${JSON.stringify(r)})`);
+    assert.ok(/body:\d+:\d+:hidden/.test(r.body), `only the reader itself scrolls sideways, the frame does not (${JSON.stringify(r)})`);
     const capped = /body:(\d+):(\d+)/.exec(r.body);
     assert.ok(capped && Math.abs(capped[1] - capped[2]) <= 10,
       `a height cap in the dictionary's own stylesheet does not shorten the columns (${JSON.stringify(r)})`);

@@ -1225,7 +1225,20 @@ class DictionaryPopupWebViewState
 
   bool _selectionVertical = false;
 
-  /// 取走最近一次点词（`textSelected`）的排向：被点的字是竖排时，从它弹出的查词窗放在那一
+  /// 被点的字 / 链接的框（WebView 自己的坐标），顺带记下它的排向（[takeSelectionVertical]）。
+  Rect _takeWireRect(List<dynamic> args, int index) {
+    final Object? raw = args.length > index ? args[index] : null;
+    _selectionVertical = raw is Map && raw['vertical'] == true;
+    if (raw is! Map) return Rect.zero;
+    return Rect.fromLTWH(
+      (raw['x'] as num?)?.toDouble() ?? 0,
+      (raw['y'] as num?)?.toDouble() ?? 0,
+      (raw['width'] as num?)?.toDouble() ?? 1,
+      (raw['height'] as num?)?.toDouble() ?? 1,
+    );
+  }
+
+  /// 取走最近一次点词 / 点链接的排向：被点的字是竖排时，从它弹出的查词窗放在那一
   /// 列的左右侧。取一次就清掉——不经点词弹出的查词（右键「查词」等）不沿用上一次的。
   bool takeSelectionVertical() {
     final bool vertical = _selectionVertical;
@@ -4704,18 +4717,7 @@ JSON.stringify((function(){
           if (args.isNotEmpty && args[0] is String) {
             final text = args[0] as String;
             if (text.isNotEmpty) {
-              Rect localRect = Rect.zero;
-              _selectionVertical = false;
-              if (args.length > 1 && args[1] is Map) {
-                final r = args[1] as Map;
-                localRect = Rect.fromLTWH(
-                  (r['x'] as num?)?.toDouble() ?? 0,
-                  (r['y'] as num?)?.toDouble() ?? 0,
-                  (r['width'] as num?)?.toDouble() ?? 1,
-                  (r['height'] as num?)?.toDouble() ?? 1,
-                );
-                _selectionVertical = r['vertical'] == true;
-              }
+              final Rect localRect = _takeWireRect(args, 1);
               widget.host.selection?.onTextSelected?.call(
                 text,
                 localRect,
@@ -4753,16 +4755,7 @@ JSON.stringify((function(){
           if (args.isNotEmpty) {
             final text = args[0].toString();
             if (text.isNotEmpty) {
-              Rect localRect = Rect.zero;
-              if (args.length > 1 && args[1] is Map) {
-                final r = args[1] as Map;
-                localRect = Rect.fromLTWH(
-                  (r['x'] as num?)?.toDouble() ?? 0,
-                  (r['y'] as num?)?.toDouble() ?? 0,
-                  (r['width'] as num?)?.toDouble() ?? 1,
-                  (r['height'] as num?)?.toDouble() ?? 1,
-                );
-              }
+              final Rect localRect = _takeWireRect(args, 1);
               widget.host.selection?.onLinkClick?.call(text, localRect);
             }
           }
@@ -4845,16 +4838,7 @@ JSON.stringify((function(){
           if (args.isEmpty) return null;
           final String href = '${args[0] ?? ''}';
           final String text = args.length > 1 ? '${args[1] ?? ''}' : '';
-          Rect localRect = Rect.zero;
-          if (args.length > 2 && args[2] is Map) {
-            final Map<Object?, Object?> r = args[2] as Map;
-            localRect = Rect.fromLTWH(
-              (r['x'] as num?)?.toDouble() ?? 0,
-              (r['y'] as num?)?.toDouble() ?? 0,
-              (r['width'] as num?)?.toDouble() ?? 1,
-              (r['height'] as num?)?.toDouble() ?? 1,
-            );
-          }
+          final Rect localRect = _takeWireRect(args, 2);
           if (href.isNotEmpty) {
             widget.host.reading?.onEntryLink?.call(href, text, localRect);
           }
@@ -4871,7 +4855,8 @@ JSON.stringify((function(){
         ErrorLogService.instance,
         () {
           final DictionaryArticlePresentation? article = widget.article;
-          if (args.isEmpty || article == null || article.vertical) {
+          // 竖排的页面自己不发左右滑；竖排词典里的横排附录照样能滑。
+          if (args.isEmpty || article == null) {
             return null;
           }
           final num? dir = args[0] is num ? args[0] as num : null;

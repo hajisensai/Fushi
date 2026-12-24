@@ -5501,7 +5501,9 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     var vertical = isVertical();
     var viewport = !vertical && isViewportBound();
     if (vertical) {
-      root.style.overflowX = 'auto';
+      // 整条阅读的 frame 已撑到内容全宽，横向滚动归父页面；这里再留 auto，缩放取整差不到 1px 就
+      // 会多出一条滚动条。
+      root.style.overflowX = articleMode === 'vertical' ? 'hidden' : 'auto';
     } else if (viewport || height > maxFrameHeight) {
       root.style.overflowY = 'auto';
     } else {
@@ -5551,7 +5553,7 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
   });
   function rectOf(x, y, element) {
     var r = element ? element.getBoundingClientRect() : null;
-    return r ? { x: r.left, y: r.top, width: r.width, height: r.height }
+    return r ? { x: r.left, y: r.top, width: r.width, height: r.height, vertical: /^(?:vertical|sideways)/.test(getComputedStyle(element).writingMode || '') }
              : { x: x, y: y, width: 0, height: 0 };
   }
   // 点中的那个字的框，带上它是不是竖排：竖排时宿主把弹窗放在这一列的左右侧，不压住正在读的列。
@@ -6475,14 +6477,16 @@ function __dictSandboxHandleMessage(frame, data, ports) {
     if (now - __dictSandboxLastAction < 300) return;
     __dictSandboxLastAction = now;
 
-    const frameRect = frame.getBoundingClientRect();
+    const frameRect = typeof __fushiClientRect === 'function' ? __fushiClientRect(frame) : frame.getBoundingClientRect();
+    // frame 报的是它自己的 px；界面缩放、阅读字号都把整个 frame 放大过，要乘回去才是视口坐标（BUG-6439）。
+    const scale = frameRect.width > 0 && frame.offsetWidth > 0 ? frameRect.width / frame.offsetWidth : 1;
     const raw = data.rect && typeof data.rect === 'object' ? data.rect : {};
     const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
     const rect = {
-        x: frameRect.left + num(raw.x),
-        y: frameRect.top + num(raw.y),
-        width: num(raw.width),
-        height: num(raw.height),
+        x: frameRect.left + num(raw.x) * scale,
+        y: frameRect.top + num(raw.y) * scale,
+        width: num(raw.width) * scale,
+        height: num(raw.height) * scale,
         vertical: raw.vertical === true,
     };
     const bridge = window.flutter_inappwebview;
@@ -7079,7 +7083,7 @@ function __dictSandboxDocument(bodyHtml, dictCss, host, resourceBase = null, sto
     const article = __fushiArticleState();
     const articleMode = article ? (article.vertical ? 'vertical' : 'horizontal') : '';
     const articleCss = articleMode === 'vertical'
-        ? '<style data-fushi-vertical media="not all">html{writing-mode:vertical-rl;height:100%;overflow-x:auto;overflow-y:hidden;}body{height:100%;}</style>'
+        ? '<style data-fushi-vertical media="not all">html{writing-mode:vertical-rl;height:100%;overflow:hidden;}body{height:100%;overflow:visible;}</style>'
         : '';
     return '<!doctype html><html' + (theme ? ` data-theme="${theme}"` : '') +
         (articleMode ? ` data-fushi-article="${articleMode}"` : '') +
@@ -7423,8 +7427,7 @@ function renderStructuredContent(parent, node, language = null, dictName = null,
                 const query = node.href.indexOf('?') >= 0
                     ? new URLSearchParams(node.href.substring(node.href.indexOf('?'))).get('query') || linkVisibleBaseText(element)
                     : linkVisibleBaseText(element);
-                const rect = element.getBoundingClientRect();
-                const box = { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
+                const box = __fushiLinkRect(element);
                 // 词典翻阅：交原始 href 给宿主按键路由，查询词作退路（与 handleGlossaryAnchorClick 同一口径）。
                 if (__fushiArticleState()) {
                     __fushiPopupBridge.callHandler('onEntryLink', node.href, query, box);
@@ -12259,6 +12262,12 @@ function __fushiClientRect(element){
         ? sel.clientRectOf(element)
         : element.getBoundingClientRect();
 }
+// 被点链接的框，带上它的排向（竖排的弹窗放在这一列的左右侧）。
+function __fushiLinkRect(anchor){
+    const rect = __fushiClientRect(anchor);
+    return { x: rect.left, y: rect.top, width: rect.width, height: rect.height,
+        vertical: /^(?:vertical|sideways)/.test(getComputedStyle(anchor).writingMode || '') };
+}
 function __fushiPopupContentZoom(){
     var host = window.__fushiRoot && window.__fushiRoot.host;
     var raw = (host && host.style && host.style.zoom) ||
@@ -14772,23 +14781,11 @@ function handleGlossaryAnchorClick(event, anchor) {
     // 词典翻阅：交原始 href（可见基字文本作退路：键在本词典里解不出时按它查词）给宿主
     // 按键路由（spec §6.2）。
     if (__fushiArticleState() && href) {
-        const linkRect = anchor.getBoundingClientRect();
-        __fushiPopupBridge.callHandler('onEntryLink', href, linkVisibleBaseText(anchor), {
-            x: linkRect.left,
-            y: linkRect.top,
-            width: linkRect.width,
-            height: linkRect.height,
-        });
+        __fushiPopupBridge.callHandler('onEntryLink', href, linkVisibleBaseText(anchor), __fushiLinkRect(anchor));
         return;
     }
     if (!query) return;
-    const rect = anchor.getBoundingClientRect();
-    __fushiPopupBridge.callHandler('onLinkClick', query, {
-        x: rect.left,
-        y: rect.top,
-        width: rect.width,
-        height: rect.height,
-    });
+    __fushiPopupBridge.callHandler('onLinkClick', query, __fushiLinkRect(anchor));
 }
 
 function __fushiPopupClick(e) {

@@ -9,6 +9,7 @@ import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_controll
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_widgets.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_presentation.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_deferred_loading.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -274,7 +275,7 @@ class DictBrowseReaderState extends State<DictBrowseReader>
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   _buildToolbar(context, article, inlineFont: inlineFont),
-                  AnimatedSize(
+                  FushiAnimatedSize(
                     duration: fushiMotionDuration(context, FushiMotion.medium),
                     curve: FushiMotion.standard,
                     alignment: Alignment.topCenter,
