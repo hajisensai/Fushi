@@ -87,6 +87,7 @@ void main() {
         '    if (options.assistHosted &&\n'
         '        schedCloudCounts(heavyOffloadConfig(Platform.environment, _toolApp)))\n'
         "      kSchedAssistCloudEnv: '1',\n"
+        "    if (cloud) kSchedNoCloudEnv: '',\n"
         '    if (greenOutput != null) kGreenUnitOutputEnv: greenOutput,\n'
         '  },',
       ),

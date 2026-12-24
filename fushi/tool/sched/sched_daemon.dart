@@ -2381,6 +2381,10 @@ class SchedDaemon {
           measuredMb: _measuredOn(n.name),
           standby: n.remote.standby,
           cloud: n.remote is SchedWakeable,
+          coming: switch (n.remote) {
+            final SchedWakeable w => w.coming,
+            _ => false,
+          },
           speed: _liveSpeed(n.name, now),
           healthy: n.healthy,
           unhealthyWhy: n.healthy ? null : n.unhealthyWhy,

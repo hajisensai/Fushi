@@ -493,7 +493,11 @@ const int kSchedProtocol = 1;
 ///
 /// 59: a changed workers config takes effect node by node instead of once no
 /// remote task runs (BUG-6427). Wire unchanged.
-const int kSchedGeneration = 59;
+///
+/// 60: an analyze of the whole app leaves this machine to the cloud machines
+/// too, and long work waits a few minutes for one that was asked for instead
+/// of starting here. Wire unchanged.
+const int kSchedGeneration = 60;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

@@ -94,6 +94,7 @@ import '../test_flow/dist_plan.dart'
         DistSuiteQueue,
         DistUnit,
         distChunkBudgetMs,
+        kDistAppPackage,
         kDistMaxBatchWall,
         kDistProbeWall;
 import '../test_flow/heavy_budget.dart' show kLightSlotBase;
@@ -676,7 +677,9 @@ String? _unitBar(
 ///    none is up: nobody waits for it here, and the hosted shard it stands in
 ///    for starts sooner or later.
 ///  - Any other job of tests runs here until one is up, and keeps its last
-///    [kSchedCloudSpareMs].
+///    [kSchedCloudSpareMs]. One with [kSchedCloudWaitMs] or more left waits
+///    for a machine that is coming ([SchedNode.coming]).
+///  - So does an analyze of the whole app; any other analyze goes by price.
 ///
 /// Null when no cloud machine could take the unit (its platform, a program it
 /// needs, it failed there).
@@ -686,15 +689,30 @@ String? _sparedBar(
   SchedNode node,
   List<SchedNode> nodes,
 ) {
-  if (!node.local || !job.cloudOk || job.kind != SchedJobKind.test) return null;
-  if (!job.assistHosted &&
-      job.pending.fold<int>(0, (int s, SchedUnit u) => s + u.weightMs) <=
-          kSchedCloudSpareMs) {
-    return null;
+  if (!node.local || !job.cloudOk) return null;
+  final int left = job.pending.fold<int>(
+    0,
+    (int s, SchedUnit u) => s + u.weightMs,
+  );
+  final bool waits;
+  switch (job.kind) {
+    case SchedJobKind.test:
+      if (!job.assistHosted && left <= kSchedCloudSpareMs) return null;
+      waits = left >= kSchedCloudWaitMs;
+    case SchedJobKind.analyze:
+      if (job.memScope != kDistAppPackage) return null;
+      waits = true;
+    case SchedJobKind.itest || SchedJobKind.build || SchedJobKind.other:
+      return null;
   }
   for (final SchedNode n in nodes) {
     if (n.cloud &&
-        _nodeBar(job, n, now: !job.assistHosted) == null &&
+        _nodeBar(
+              job,
+              n,
+              now: !job.assistHosted && !(waits && n.coming && !n.healthy),
+            ) ==
+            null &&
         _unitBar(job, unit, n) == null) {
       return 'left to ${n.name}, a cloud machine';
     }

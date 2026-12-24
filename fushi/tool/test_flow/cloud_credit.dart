@@ -1,6 +1,7 @@
-/// Whether what cloud machines ran of a unit may count as the hosted shard's
+/// Whether what cloud machines ran may count: of a unit, as the hosted shard's
 /// result (tool/local_gate.dart --assist-hosted posts it, with the owner's
-/// sign-in; docs/agent/cloud-units.md).
+/// sign-in), and of the merge gate, as its own ([cloudUnproven],
+/// [cloudAnalyzeUnproven]); docs/agent/cloud-units.md.
 ///
 /// A batch that ends with exit code 0 is not proof enough: a test may have
 /// skipped itself because the machine lacks what it needs (a browser, a
@@ -8,7 +9,9 @@
 /// machine ran must have an event log that reaches its end, in which every
 /// test that began also ended, and well; and it may have skipped only what
 /// GitHub's own shard skipped too (suite_timings.dart readHostedSkips). A
-/// unit with anything else in it is not counted, and GitHub runs it.
+/// unit with anything else in it is not counted, and GitHub runs it; the merge
+/// gate runs just those suites again without a cloud machine, whose results
+/// then stand. So a cloud machine can only ever say green, never red.
 library;
 
 import 'dart:convert';
@@ -65,36 +68,145 @@ CloudCredit cloudCredit(
     }
     ran = true;
     final Object? paths = entry['paths'];
-    why.addAll(
-      _batchBars(
+    why.addAll(<String>{
+      for (final List<String> w in _batchBars(
         File('${dir.path}/batch-${entry['batch']}.$node.jsonl'),
         <String>{
           if (paths is List<Object?>)
             for (final Object? p in paths) '$p',
         },
         skippedByHosted,
-      ),
-    );
+      ).values)
+        ...w,
+    });
   }
   return CloudCredit(ran: ran, why: why);
 }
 
-List<String> _batchBars(
+/// What of a dist_test run in [dir] rests on a cloud machine's word alone.
+class CloudUnproven {
+  const CloudUnproven({
+    required this.used,
+    required this.ran,
+    required this.why,
+  });
+  const CloudUnproven.none()
+    : used = false,
+      ran = false,
+      why = const <String, List<String>>{};
+
+  /// A cloud machine was given some of it, whatever came of that.
+  final bool used;
+
+  /// The last fair run of some suite was a cloud machine's.
+  final bool ran;
+
+  /// Those of these suites that are not proven green there, and why.
+  final Map<String, List<String>> why;
+}
+
+/// Reads a run of the merge gate, green or red: every suite whose last fair
+/// run was on a cloud machine must be shown to have passed there, a red
+/// batch's other suites included.
+CloudUnproven cloudUnproven(
+  Directory dir, {
+  required Map<String, Set<String>>? skippedByHosted,
+}) {
+  final File batches = File('${dir.path}/batches.jsonl');
+  bool used = false;
+  // Suite -> why not (empty: proven), of the suites last run by a cloud machine.
+  final Map<String, List<String>> cloud = <String, List<String>>{};
+  for (final String line
+      in batches.existsSync() ? batches.readAsLinesSync() : <String>[]) {
+    if (line.trim().isEmpty) continue;
+    final Object? entry;
+    try {
+      entry = jsonDecode(line);
+    } on FormatException {
+      continue;
+    }
+    if (entry is! Map<String, Object?>) continue;
+    final String node = '${entry['node']}';
+    final bool there = kCloudNodeName.hasMatch(node);
+    used |= there;
+    final Object? outcome = entry['outcome'];
+    if (entry['purpose'] == 'rerun' ||
+        (outcome != 'ok' && outcome != 'failed')) {
+      continue;
+    }
+    final Object? paths = entry['paths'];
+    final Set<String> suites = <String>{
+      if (paths is List<Object?>)
+        for (final Object? p in paths) '$p',
+    };
+    if (!there) {
+      suites.forEach(cloud.remove);
+      continue;
+    }
+    final Map<String, List<String>> bars = _batchBars(
+      File('${dir.path}/batch-${entry['batch']}.$node.jsonl'),
+      suites,
+      skippedByHosted,
+      red: outcome == 'failed',
+    );
+    for (final String s in suites) {
+      cloud[s] = bars[s] ?? const <String>[];
+    }
+  }
+  return CloudUnproven(
+    used: used,
+    ran: cloud.isNotEmpty,
+    why: <String, List<String>>{
+      for (final MapEntry<String, List<String>> e in cloud.entries)
+        if (e.value.isNotEmpty) e.key: e.value,
+    },
+  );
+}
+
+/// Why the [output] of a `dist_test --analyze` that ended with [exitCode] on
+/// [node] does not show the code to be clean; null when it does, or when
+/// [node] is no cloud machine. A red there, one ended for its memory and a log
+/// without the analyzer's own summary are all the same: it runs again
+/// elsewhere.
+String? cloudAnalyzeUnproven(String node, int exitCode, String output) {
+  if (!kCloudNodeName.hasMatch(node)) return null;
+  if (exitCode != 0) return 'exit $exitCode';
+  return RegExp(r'^No issues found!', multiLine: true).hasMatch(output)
+      ? null
+      : 'no summary of the analyzer';
+}
+
+/// What keeps each of the [suites] of one batch from counting. [red]: the
+/// batch failed, so its log ends without success; its suites are judged one
+/// by one all the same.
+Map<String, List<String>> _batchBars(
   File events,
   Set<String> suites,
-  Map<String, Set<String>>? skippedByHosted,
-) {
-  if (!events.existsSync()) return <String>['no event log ${events.path}'];
+  Map<String, Set<String>>? skippedByHosted, {
+  bool red = false,
+}) {
+  final Map<String, List<String>> why = <String, List<String>>{};
+  void bar(String? suite, String text) {
+    // Whose it is is not known: everyone's.
+    for (final String s in suite == null ? suites : <String>{suite}) {
+      why.putIfAbsent(s, () => <String>[]).add(text);
+    }
+  }
+
+  if (!events.existsSync()) {
+    bar(null, 'no event log ${events.path}');
+    return why;
+  }
   final Map<int, String?> suiteOf = <int, String?>{};
   final Map<int, ({String? suite, String name})> open =
       <int, ({String? suite, String name})>{};
   final Set<String> seen = <String>{};
-  final List<String> why = <String>[];
   bool ended = false;
   void close() {
-    if (!ended) why.add('the event log of ${suites.length} suites is cut off');
+    if (!ended)
+      bar(null, 'the event log of ${suites.length} suites is cut off');
     for (final ({String? suite, String name}) t in open.values) {
-      why.add('${t.suite}: "${t.name}" never ended');
+      bar(t.suite, '${t.suite}: "${t.name}" never ended');
     }
     suiteOf.clear();
     open.clear();
@@ -136,19 +248,19 @@ List<String> _batchBars(
         seen.add(suite);
         final Map<Object?, Object?> done = event;
         if (done['result'] != 'success') {
-          why.add('$suite: "${t.name}" ended as ${done['result']}');
+          bar(suite, '$suite: "${t.name}" ended as ${done['result']}');
         } else if (done['skipped'] == true &&
             done['hidden'] != true &&
             skippedByHosted?[suite]?.contains(t.name) != true) {
-          why.add('$suite: "${t.name}" was skipped');
+          bar(suite, '$suite: "${t.name}" was skipped');
         }
       case {'type': 'done', 'success': final Object? success}:
-        ended = success == true;
+        ended = success == true || (red && success == false);
     }
   }
   close();
   for (final String s in suites) {
-    if (!seen.contains(s)) why.add('$s: not in the event log');
+    if (!seen.contains(s)) bar(s, '$s: not in the event log');
   }
   return why;
 }

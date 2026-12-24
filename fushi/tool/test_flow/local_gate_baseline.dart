@@ -114,6 +114,27 @@ class GateDistRun {
     for (final String s in requested)
       if (!suites.containsKey(s) && !leftToCi.contains(s)) s,
   ];
+
+  /// This run with [later], a second run of the suites [again], in place of
+  /// what it said about those.
+  GateDistRun replaced(Set<String> again, GateDistRun later) => GateDistRun(
+    suites: <String, GateSuiteRun>{
+      for (final MapEntry<String, GateSuiteRun> e in suites.entries)
+        if (!again.contains(e.key)) e.key: e.value,
+      ...later.suites,
+    },
+    reruns: <String, List<GateSuiteRun>>{
+      for (final MapEntry<String, List<GateSuiteRun>> e in reruns.entries)
+        if (!again.contains(e.key)) e.key: e.value,
+      ...later.reruns,
+    },
+    noFairRun: <String>{...noFairRun.difference(again), ...later.noFairRun},
+    leftToCi: <String>{...leftToCi.difference(again), ...later.leftToCi},
+    unplaceable: <String>{
+      ...unplaceable.difference(again),
+      ...later.unplaceable,
+    },
+  );
 }
 
 final RegExp _leftToCiLine = RegExp(
