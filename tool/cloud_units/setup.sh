@@ -93,6 +93,22 @@ fi
 bash "$here/toolchain.sh"
 step "C++ toolchain"
 
+# Same verified installer and toolchain as the Linux build image. No sudo,
+# shell profile writes or implicit choice of the current stable release.
+if ! command -v cargo >/dev/null || ! command -v rustc >/dev/null; then
+  pins="$here/../linux/Dockerfile"
+  release=$(sed -n 's/^ARG RUSTUP_VERSION=//p' "$pins")
+  sha=$(sed -n 's/^ARG RUSTUP_SHA256=//p' "$pins")
+  channel=$(sed -nE 's/^channel = "([^"]+)".*/\1/p' "$here/../../rust-toolchain.toml")
+  [ "$(uname -m)" = x86_64 ] && [ -n "$channel" ] || exit 1
+  curl --proto '=https' --tlsv1.2 -fsSL -o "$base/rustup-init" \
+    "https://static.rust-lang.org/rustup/archive/$release/x86_64-unknown-linux-gnu/rustup-init"
+  echo "$sha  $base/rustup-init" | sha256sum -c -
+  chmod +x "$base/rustup-init"
+  "$base/rustup-init" -y --no-modify-path --profile minimal --component rustfmt --default-toolchain "$channel"
+  step "$(cargo --version)"
+fi
+
 # Fills the pub cache, the patched-package and SDK stores and the vendored
 # binary cache; a later commit only fetches what differs.
 bash "$here/prepare.sh" deps "$base/seed"

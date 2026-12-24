@@ -2,7 +2,7 @@
 // docs/agent/cloud-units.md): takes a place among the machines the
 // scheduler asked for, then runs what it is sent -- the same worker scripts
 // an ssh worker runs -- one job after another, until nothing came for a
-// while. Started by tool/cloud_worker/start.sh, inside a Claude cloud
+// while. Started by tool/cloud_worker/start.sh, inside a cloud
 // session that only waits for it.
 //
 //   dart tool/cloud_worker.dart --box=<checkout of the mailbox>
@@ -386,7 +386,15 @@ class CloudWorker {
         await _bash(
           r'''
 printf 'flutter=%s\n' "$(flutter --version 2> /dev/null | sed -n 's/^Flutter \([^ ]*\).*/\1/p' | sed -n 1p)"
-awk '/^MemTotal:/ { printf "mem_total_mb=%d\n", $2 / 1024 }' /proc/meminfo
+# /proc/meminfo can report the host's total instead of the container's
+# allowance. The scheduler applies its memory budget share to this number.
+limit=max
+if [ -r /sys/fs/cgroup/memory.max ]; then read -r limit < /sys/fs/cgroup/memory.max; fi
+awk -v limit="$limit" '/^MemTotal:/ {
+  total = $2 / 1024
+  if (limit ~ /^[0-9]+$/ && limit / 1048576 < total) total = limit / 1048576
+  printf "mem_total_mb=%d\n", total
+}' /proc/meminfo
 printf 'prepare_missing=%s\n' "$(bash "$1/worker_prepare.sh" --missing 2> /dev/null < /dev/null)"
 ''',
           <String>[scripts],

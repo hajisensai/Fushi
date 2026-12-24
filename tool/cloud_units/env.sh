@@ -9,7 +9,7 @@ fi
 export FUSHI_CLOUD_BASE
 export FUSHI_CLOUD_FLUTTER="${FUSHI_CLOUD_FLUTTER:-$FUSHI_CLOUD_BASE/flutter}"
 export FUSHI_CLOUD_PACKAGES="${FUSHI_CLOUD_PACKAGES:-$FUSHI_CLOUD_BASE/seed/.dart_tool/package_config.json}"
-export PATH="$FUSHI_CLOUD_FLUTTER/bin:$FUSHI_CLOUD_BASE/bin:$PATH"
+export PATH="$FUSHI_CLOUD_FLUTTER/bin:$FUSHI_CLOUD_BASE/bin:${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 if [ -x "$FUSHI_CLOUD_BASE/bin/google-chrome" ]; then
   export CHROME_PATH="${CHROME_PATH:-$FUSHI_CLOUD_BASE/bin/google-chrome}"
 fi

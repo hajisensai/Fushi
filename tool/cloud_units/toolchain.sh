@@ -27,9 +27,23 @@ for tool in gcc-14 g++-14 cmake ninja; do
           ;;
         cmake|ninja)
           mkdir -p "$FUSHI_CLOUD_BASE/bin"
-          python3 -m pip install --only-binary=:all: --no-deps \
-            --target "$FUSHI_CLOUD_BASE/tools/$tool" "$tool"
-          binary="$FUSHI_CLOUD_BASE/tools/$tool/$tool/data/bin/$tool"
+          destination="$FUSHI_CLOUD_BASE/tools/$tool"
+          if python3 -m pip --version > /dev/null 2>&1; then
+            installer=(python3 -m pip)
+          else
+            installer=(uv pip)
+          fi
+          # Ninja's wheel installs a native script into bin/, while CMake's
+          # bin/cmake is a Python entry point requiring the target on sys.path.
+          if [ "$tool" = ninja ]; then
+            requirement=ninja==1.13.2
+            binary="$destination/bin/ninja"
+          else
+            requirement=cmake==4.5.1
+            binary="$destination/cmake/data/bin/cmake"
+          fi
+          "${installer[@]}" install --only-binary=:all: --no-deps \
+            --target "$destination" "$requirement"
           ln -sfn "$binary" "$FUSHI_CLOUD_BASE/bin/$tool"
           ;;
       esac
