@@ -708,7 +708,11 @@ host 开关三道门；开关关着回 403，能力位 `liveLibrary.profileTrans
 
 `PUT /api/admin/upload?library=<id>&path=Season1/ep01.mkv`，body 是一段字节，头
 `Content-Range: bytes <start>-<end>/<total>`。服务端追加到 `<目标>.part`，`start` 必须等于
-已收字节数（否则 409），收齐 `total` 后原子改名。`GET` 同 URL 返回 `{"received": n}` 供断点续传。
+已收字节数（否则 409），收齐 `total` 就原子改名（直接覆盖同名旧文件），不等正文流结束。
+`GET` 同 URL 返回 `{"received": n}` 供断点续传；还没落地时另带 `"partial": true`，`n` 比实际收到的少 1：补传这个字节就会落地，
+所以收满却没改名的 `.part`（服务进程恰好在那一刻被杀）不会被当成已经传完。`.part` 已经不短于 `total` 时也可以从 0 重传。
+同一个目标的几路上传排队写，后到的轮到时偏移对不上就 409：重新 `GET` 再接着传。一段的正文 60 秒没来任何字节回 408，
+已收的部分保留。
 路径不得逃出库根（400）；累计超 `upload_quota_bytes` 拒收（413）。传完记得扫描库。
 `GET /api/admin/upload/folders?library=<id>` 返回库根下两层内已有的子目录 `{"folders": ["Show", "Show/Season1"]}`
 （跳过隐藏目录、不跟符号链接），WebUI 子目录框用它做建议。

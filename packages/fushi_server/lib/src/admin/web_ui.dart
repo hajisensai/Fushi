@@ -894,7 +894,9 @@ async function uploadOne(file, lib, sub, row){
   const q = `upload?library=${encodeURIComponent(lib)}&path=${encodeURIComponent(rel)}`;
   const st = await api(q);
   let off = st.received || 0;
-  if (off >= file.size && file.size>0){ row.querySelector('.st').textContent=T('已存在'); row.querySelector('.progress > i').style.width='100%'; return; }
+  // 没落地的 .part 比这个文件还长：是别的文件留下的，从头传。
+  if (st.partial && off >= file.size) off = 0;
+  else if (off >= file.size && file.size>0){ row.querySelector('.st').textContent=T('已存在'); row.querySelector('.progress > i').style.width='100%'; return; }
   while (off < file.size){
     const end = Math.min(off+CHUNK, file.size);
     const r = await fetch('/api/admin/'+q, {method:'PUT', headers:{'Content-Range':`bytes ${off}-${end-1}/${file.size}`,'Content-Type':'application/octet-stream'}, body:file.slice(off,end)});
