@@ -61,12 +61,7 @@ void main() {
     expect(patch.existsSync(), isTrue, reason: 'media_kit 补丁路径变了，同步更新本守卫');
     final String source = patch.readAsStringSync();
 
-    String body(String signature) {
-      final int start = source.indexOf(signature);
-      expect(start, isNonNegative, reason: '补丁里找不到 $signature');
-      final int end = source.indexOf('\n  }\n', start);
-      return source.substring(start, end);
-    }
+    String body(String signature) => methodBody(source, signature);
 
     final String getAsync = body('Future<String> getPropertyAsync(');
     expect(getAsync, contains('_queuePropertyRead('));
@@ -121,20 +116,13 @@ void main() {
       'mpv.mpv_hook_continue(',
     ];
 
-    ({int start, int end}) span(String signature, String closing) {
-      final int start = source.indexOf(signature);
-      expect(start, isNonNegative, reason: '补丁里找不到 $signature');
-      return (start: start, end: source.indexOf(closing, start));
-    }
-
     for (final String method in <String>[
       'Future<void> _handler(',
       'Future<void> _runHook(',
       'Future<void> _runOnLoadHook(',
       'Future<void> _runOnUnloadHook(',
     ]) {
-      final ({int start, int end}) s = span(method, '\n  }\n');
-      final String body = source.substring(s.start, s.end);
+      final String body = methodBody(source, method);
       if (method == 'Future<void> _handler(') {
         // 切片必须盖住整个分发函数（含末尾的钩子分支），否则后面的断言是空壳。
         expect(body, contains('MPV_EVENT_HOOK'));
@@ -150,30 +138,29 @@ void main() {
     }
 
     // 钩子注册 / 放行只许在辅助 isolate 的顶层函数里。
-    final List<({int start, int end})> offThread = <({int start, int end})>[
-      span('void _hookAddLoadUnload(', '\n}\n'),
-      span('void _hookContinue(', '\n}\n'),
+    final List<String> offThread = <String>[
+      methodBody(source, 'void _hookAddLoadUnload('),
+      methodBody(source, 'void _hookContinue('),
     ];
     for (final String call in <String>[
       'mpv.mpv_hook_add(',
       'mpv.mpv_hook_continue(',
     ]) {
-      int at = source.indexOf(call);
-      expect(at, isNonNegative, reason: '补丁里找不到 $call');
-      while (at >= 0) {
-        expect(
-          offThread.any(
-            (({int start, int end}) r) => at > r.start && at < r.end,
-          ),
-          isTrue,
-          reason: '$call 会拿 mpv 内核锁，只能经 compute 在辅助 isolate 里调',
-        );
-        at = source.indexOf(call, at + 1);
-      }
+      final int total = RegExp(RegExp.escape(call)).allMatches(source).length;
+      expect(total, greaterThan(0), reason: '补丁里找不到 $call');
+      final int allowed = offThread.fold<int>(
+        0,
+        (int sum, String fn) =>
+            sum + RegExp(RegExp.escape(call)).allMatches(fn).length,
+      );
+      expect(
+        allowed,
+        total,
+        reason: '$call 会拿 mpv 内核锁，只能经 compute 在辅助 isolate 里调',
+      );
     }
-    final ({int start, int end}) d = span('Future<void> dispose(', '\n  }\n');
     expect(
-      source.substring(d.start, d.end),
+      methodBody(source, 'Future<void> dispose('),
       contains('_offThreadNativeCalls'),
       reason: '销毁句柄前必须等辅助 isolate 上的钩子放行跑完',
     );
@@ -191,28 +178,17 @@ void main() {
         '../ci/patches/hosted/media_kit-1.2.6/lib/src/player/native/player/real.dart',
       ).readAsStringSync(),
     );
-    final int helper = source.indexOf('void _terminateDestroy(');
-    expect(
-      helper,
-      isNonNegative,
-      reason: '补丁里找不到辅助 isolate 的 _terminateDestroy',
-    );
-    final int helperEnd = source.indexOf('\n}\n', helper);
+    final String helperBody = methodBody(source, 'void _terminateDestroy(');
     const String call = 'mpv.mpv_terminate_destroy(';
-    int at = source.indexOf(call);
-    expect(at, isNonNegative, reason: '补丁里找不到 $call');
-    while (at >= 0) {
-      expect(
-        at > helper && at < helperEnd,
-        isTrue,
-        reason: '$call 会阻塞到 mpv 内核线程退出，只能经 compute 在辅助 isolate 里调',
-      );
-      at = source.indexOf(call, at + 1);
-    }
+    final int total = RegExp(RegExp.escape(call)).allMatches(source).length;
+    expect(total, greaterThan(0), reason: '补丁里找不到 $call');
+    expect(
+      RegExp(RegExp.escape(call)).allMatches(helperBody).length,
+      total,
+      reason: '$call 会阻塞到 mpv 内核线程退出，只能经 compute 在辅助 isolate 里调',
+    );
 
-    final int d = source.indexOf('Future<void> dispose(');
-    expect(d, isNonNegative);
-    final String dispose = source.substring(d, source.indexOf('\n  }\n', d));
+    final String dispose = methodBody(source, 'Future<void> dispose(');
     expect(dispose, contains('compute('));
     expect(dispose, contains('_terminateDestroy,'));
     // 销毁仍须排在辅助 isolate 上的钩子放行 / 截帧之后。
@@ -233,13 +209,9 @@ void main() {
         'lib/src/media/video/video_player_controller.dart',
       ).readAsStringSync(),
     );
-    final int at = controller.indexOf(
+    final String capture = methodBody(
+      controller,
       'Future<OcrRgbaImage?> captureFrameWithSubtitles(',
-    );
-    expect(at, isNonNegative, reason: '找不到 captureFrameWithSubtitles');
-    final String capture = controller.substring(
-      at,
-      controller.indexOf('\n  }\n', at),
     );
     expect(capture, contains('_captureNativeFrame('));
     expect(
@@ -258,11 +230,10 @@ void main() {
         '../ci/patches/hosted/media_kit-1.2.6/lib/src/player/native/player/real.dart',
       ).readAsStringSync(),
     );
-    final int s = patch.indexOf(
+    final String screenshot = methodBody(
+      patch,
       'Future<NativeScreenshotResult> screenshotWithResult(',
     );
-    expect(s, isNonNegative, reason: '补丁里找不到 screenshotWithResult(');
-    final String screenshot = patch.substring(s, patch.indexOf('\n  }\n', s));
     expect(screenshot, contains('compute('));
     expect(
       screenshot,
@@ -282,11 +253,8 @@ void main() {
         '../ci/patches/hosted/media_kit-1.2.6/lib/src/player/native/player/real.dart',
       ).readAsStringSync(),
     );
-    String slice(String signature, String closing) {
-      final int s = patch.indexOf(signature);
-      expect(s, isNonNegative, reason: '补丁里找不到 $signature');
-      return patch.substring(s, patch.indexOf(closing, s));
-    }
+    String slice(String signature, String closing) =>
+        methodBody(patch, signature);
 
     final String screenshot = slice(
       'Future<NativeScreenshotResult> screenshotWithResult(',

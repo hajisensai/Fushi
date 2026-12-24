@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// 源码守卫：PGS 等**图形内封字幕**的处理（BUG-122）。
@@ -106,13 +107,9 @@ void main() {
       reason: '按钮应触发整轨 OCR',
     );
     // 本地入口：取数与控制器逐句时间表同一口径，再交共用流程。
-    final int local = src.indexOf(
+    final String localBody = methodBody(
+      src,
       'Future<void> _generateSubtitleFromGraphicTrack(',
-    );
-    expect(local, greaterThan(-1));
-    final String localBody = src.substring(
-      local,
-      src.indexOf('\n  }\n', local),
     );
     expect(
       RegExp(
@@ -122,13 +119,9 @@ void main() {
     );
     expect(localBody.contains('_runGraphicTrackOcr('), isTrue);
     // 取数口径：图形轨 + 可解码编码（PGS / VobSub / DVB）+ 控制器推导出的输入。
-    final int inputAt = src.indexOf(
+    final String inputBody = methodBody(
+      src,
       'GraphicSubtitleTimingInput? _graphicTrackOcrInput(',
-    );
-    expect(inputAt, greaterThan(-1));
-    final String inputBody = src.substring(
-      inputAt,
-      src.indexOf('\n  }\n', inputAt),
     );
     expect(
       inputBody.contains('graphicSubtitleTrackOcrSupportsCodec(source.codec)'),
@@ -138,9 +131,7 @@ void main() {
       inputBody.contains('controller.graphicSubtitleTimingInputForTrack('),
       isTrue,
     );
-    final int method = src.indexOf('Future<void> _runGraphicTrackOcr(');
-    expect(method, greaterThan(-1));
-    final String body = src.substring(method, src.indexOf('\n  }\n', method));
+    final String body = methodBody(src, 'Future<void> _runGraphicTrackOcr(');
     // 取整轨载荷（带编码的抽轨 / host 整轨）→ 按轨头解码 → 识别（AI 重读与漫画同一
     // 引擎装配）→ SRT。
     for (final String step in <String>[
@@ -180,11 +171,10 @@ void main() {
       isTrue,
       reason: '远端字幕轨行下应有整轨 OCR 按钮',
     );
-    final int at = src.indexOf(
+    final String body = methodBody(
+      src,
       'GraphicSubtitleTimingInput? _remoteGraphicTrackOcrInput(',
     );
-    expect(at, greaterThan(-1));
-    final String body = src.substring(at, src.indexOf('\n  }\n', at));
     // 互联：下载 host 抽好的整轨，绝不读整片流（判据与取数在字幕来源端点上）。
     expect(body.contains('sources.fetchesGraphicTracksFromHost'), isTrue);
     expect(body.contains('sources.graphicTrackTiming('), isTrue);
@@ -209,10 +199,10 @@ void main() {
       body.indexOf('sources.graphicTrackTiming('),
       lessThan(body.indexOf('controller.graphicSubtitleTimingInputForTrack(')),
     );
-    final int run = src.indexOf(
+    final String runBody = methodBody(
+      src,
       'Future<void> _generateSubtitleFromRemoteGraphicTrack(',
     );
-    final String runBody = src.substring(run, src.indexOf('\n  }\n', run));
     expect(runBody.contains('_runGraphicTrackOcr('), isTrue);
     expect(
       runBody.contains('_applyRemoteSubtitle(controller, target)'),

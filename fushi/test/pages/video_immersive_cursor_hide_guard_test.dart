@@ -50,10 +50,7 @@ void main() {
       isTrue,
       reason: '应有光标隐藏统一胜出层构造器',
     );
-    final int start = src.indexOf('Widget _buildCursorOverlay()');
-    final int end = src.indexOf('Widget _buildVideoSideActionRail(', start);
-    expect(end, greaterThan(start));
-    final String body = src.substring(start, end);
+    final String body = methodBody(src, 'Widget _buildCursorOverlay()');
     expect(
       body.contains('valueListenable: _cursorHidden'),
       isTrue,
@@ -96,14 +93,10 @@ void main() {
     // TODO-364：光标隐藏逻辑从 _markControlsVisible 收敛进唯一派生函数
     // _applyControlsVisibilityFromMediaKit（控制条不可见且无 overlay 即隐藏光标，
     // 镜像 media_kit 的 hideMouseOnControlsRemoval，2s 由 media_kit 自己的 Timer 触发并推送）。
-    final int markIdx = src.indexOf(
-      'void _applyControlsVisibilityFromMediaKit() {',
+    final String mark = methodBody(
+      src,
+      'void _applyControlsVisibilityFromMediaKit()',
     );
-    final int markEnd = src.indexOf(
-      'void _markControlsVisible(bool visible) {',
-      markIdx,
-    );
-    final String mark = src.substring(markIdx, markEnd);
     expect(
       mark.contains('_setCursorHidden(!visible && !_hasVideoOverlay)'),
       isTrue,
@@ -143,12 +136,7 @@ void main() {
     );
 
     // 解锁沉浸时立即唤回光标。
-    final int lockIdx = src.indexOf('void _toggleImmersiveLock() {');
-    final int lockEnd = src.indexOf(
-      'VideoImmersiveMode get _videoImmersiveMode',
-      lockIdx,
-    );
-    final String lock = src.substring(lockIdx, lockEnd);
+    final String lock = methodBody(src, 'void _toggleImmersiveLock()');
     expect(
       lock.contains('_setCursorHidden(false)'),
       isTrue,
@@ -161,14 +149,10 @@ void main() {
     // BUG-371：字幕列表是 push-aside 侧栏，不再纳入控制条可见性派生门控 gated
     // （控制条在被挤窄的画面上仍可用），但**光标**仍要在字幕列表打开时保持可见——靠
     // _hasVideoOverlay（含 _subtitleListVisible）+ 前置胜出层光标覆盖，而非靠 gated。
-    final int markIdx = src.indexOf(
-      'void _applyControlsVisibilityFromMediaKit() {',
+    final String mark = methodBody(
+      src,
+      'void _applyControlsVisibilityFromMediaKit()',
     );
-    final int markEnd = src.indexOf(
-      'void _markControlsVisible(bool visible) {',
-      markIdx,
-    );
-    final String mark = src.substring(markIdx, markEnd);
     expect(
       mark.contains('_setCursorHidden(!visible && !_hasVideoOverlay)'),
       isTrue,
@@ -199,19 +183,10 @@ void main() {
     // 那会误把 theme builder 切进来。改为先定位 IgnorePointer 闭合处
     // (AdaptiveVideoControls)，再向前找**最近**的 `return ListenableBuilder(`，
     // 精确锚定 IgnorePointer 自己那层 ListenableBuilder。
-    final int end = src.indexOf('child: AdaptiveVideoControls(state),');
-    expect(
-      end,
-      greaterThanOrEqualTo(0),
-      reason: 'IgnorePointer 块应闭合到 AdaptiveVideoControls',
-    );
-    final int start = src.lastIndexOf('return ListenableBuilder(', end);
-    expect(
-      start,
-      greaterThanOrEqualTo(0),
-      reason: '需有 media_kit controls 的 IgnorePointer ListenableBuilder',
-    );
-    final String block = src.substring(start, end);
+    final String block = enclosingCallOf(
+      src,
+      'child: AdaptiveVideoControls(state),',
+    ).text;
     expect(
       block.contains('_subtitleListVisible'),
       isFalse,
