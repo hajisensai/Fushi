@@ -33,6 +33,11 @@ void main() {
       UiPerfVerdict.noise,
       reason: '分开了但差得太少',
     );
+    expect(
+      verdictOf(<double>[23, 34, 45]),
+      UiPerfVerdict.noise,
+      reason: '分开了但差值没超过自己的波动',
+    );
   });
 
   test('启动次数不够不下判定', () {

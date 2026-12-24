@@ -392,7 +392,8 @@ Future<void> _scrollScenarios(WidgetTester tester, List<HomeTab> tabs) async {
     final ({Offset at, ScrollPosition position})? target = _scrollTarget(
       tester,
     );
-    if (target == null) throw StateError('nothing to scroll on ${tab.name}');
+    // 内容一屏放得下的页面没有滚动场景；基线有而现在没有时由对比报告列为「量不到」。
+    if (target == null) continue;
     final Offset at = target.at;
     await tester.sendEventToBinding(mouse.hover(at));
     await _wait(200);

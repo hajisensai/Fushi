@@ -13,7 +13,8 @@ const int kUiPerfMinLaunches = 3;
 const double kUiPerfRelativeFloor = 0.15;
 
 /// 参与判定的指标 → 中位数至少变化多少才算数（毫秒或帧数）。全部是越小越好。
-/// 不在表里的指标（`frames`）只展示：操作期间出帧多不是坏事。
+/// 不在表里的指标不判：操作期间出帧多（`frames`）不是坏事；`rasterTotal` 随出帧数走，
+/// UI 线程变慢、少出了帧，它反而变小。
 const Map<String, double> kUiPerfAbsoluteFloor = <String, double>{
   'homeMs': 150,
   'settleMs': 50,
@@ -23,7 +24,6 @@ const Map<String, double> kUiPerfAbsoluteFloor = <String, double>{
   'buildTotal': 10,
   'rasterP90': 1,
   'rasterMax': 4,
-  'rasterTotal': 10,
   'stallMax': 20,
   'peakMb': 100,
   'decodeP90': 10,
@@ -81,8 +81,9 @@ double? _absoluteFloor(String scenario, String metric) =>
     ? kUiPerfIdleFramesFloor
     : kUiPerfAbsoluteFloor[metric];
 
-/// 判定一个指标。三个条件同时成立才算变化：两侧样本完全不重叠（最差的一次也比对面
-/// 最好的一次好）、中位数差超过绝对下限、超过相对下限。
+/// 判定一个指标。四个条件同时成立才算变化：两侧样本完全不重叠（最差的一次也比对面
+/// 最好的一次好）、中位数差超过绝对下限、超过相对下限、超过任一侧自己的波动范围。
+/// 一次要判几百项，只看「不重叠」总有几项碰巧分开。
 UiPerfVerdict uiPerfVerdict(
   List<double> base,
   List<double> head, {
@@ -99,6 +100,9 @@ UiPerfVerdict uiPerfVerdict(
   }
   double min(List<double> v) => v.reduce((double x, double y) => x < y ? x : y);
   double max(List<double> v) => v.reduce((double x, double y) => x > y ? x : y);
+  if (change <= math.max(max(base) - min(base), max(head) - min(head))) {
+    return UiPerfVerdict.noise;
+  }
   if (min(head) > max(base)) return UiPerfVerdict.worse;
   if (max(head) < min(base)) return UiPerfVerdict.better;
   return UiPerfVerdict.noise;
