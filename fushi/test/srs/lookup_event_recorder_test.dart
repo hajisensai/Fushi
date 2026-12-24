@@ -261,25 +261,46 @@ void main() {
 
     test('查词串从点中处起，可能取到句尾之后：起点能定出来', () {
       expect(
-        lookupEventContextFor(from('鯨を食べた。', 900), '食べた。次の文'),
+        lookupEventContextFor(from('鯨を食べた。', 900), '食べた。次の文', matchedLength: 3),
         const SrsLookupContext(sentence: '鯨を食べた。', offset: 2, shownMs: 900),
+      );
+    });
+
+    test('只重合句尾几个字、装不下命中的词：是另输的词，不记', () {
+      expect(lookupEventContextFor(from('犬だ'), 'だれ', matchedLength: 2), isNull);
+      expect(
+        lookupEventContextFor(from('犬だ'), 'だれ', matchedLength: 1),
+        const SrsLookupContext(sentence: '犬だ', offset: 1),
+        reason: '命中的词整个在句里，后面的字是句外多取的',
+      );
+      expect(
+        lookupEventContextFor(from('犬だ'), 'だれ', matchedLength: 0),
+        isNull,
+        reason: '不知道命中多长就不认越过句尾的',
       );
     });
 
     test('句里不止一处：不猜起点', () {
       expect(
-        lookupEventContextFor(from('犬と犬'), '犬'),
+        lookupEventContextFor(from('犬と犬'), '犬', matchedLength: 1),
         const SrsLookupContext(sentence: '犬と犬'),
       );
     });
 
     test('对不上的句子（另输的词）、过长的文本、没有句子：不记', () {
-      expect(lookupEventContextFor(from('鯨を見た'), '猫'), isNull);
       expect(
-        lookupEventContextFor(from('猫' * (kLookupEventMaxSentence + 1)), '猫'),
+        lookupEventContextFor(from('鯨を見た'), '猫', matchedLength: 1),
         isNull,
       );
-      expect(lookupEventContextFor(null, '猫'), isNull);
+      expect(
+        lookupEventContextFor(
+          from('猫' * (kLookupEventMaxSentence + 1)),
+          '猫',
+          matchedLength: 1,
+        ),
+        isNull,
+      );
+      expect(lookupEventContextFor(null, '猫', matchedLength: 1), isNull);
     });
   });
 

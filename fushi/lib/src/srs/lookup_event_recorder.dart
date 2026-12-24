@@ -171,8 +171,14 @@ const int kLookupEventMaxSentence = 1000;
 typedef LookupSentence = ({String sentence, int? shownMs});
 
 /// 把宿主给的语境 [from] 配到这次查词 [query]（交给引擎的那串，从点中处起、可能一直取到句尾之后）上。宿主的「当前句」
-/// 可能与这次查词无关（在搜索框里另输的词）：[query] 在句里对不上就不记。
-SrsLookupContext? lookupEventContextFor(LookupSentence? from, String query) {
+/// 可能与这次查词无关（在搜索框里另输的词）：[query] 在句里对不上就不记。[matchedLength] 是引擎在 [query] 开头命中的
+/// 长度（[DictionarySearchResult.bestLength]）：越过句尾的查询串，句里剩下的部分要装得下整个命中的词才算从这句取的
+/// ——只重合句尾一两个字是另一个词。
+SrsLookupContext? lookupEventContextFor(
+  LookupSentence? from,
+  String query, {
+  required int matchedLength,
+}) {
   final String sentence = from?.sentence.trim() ?? '';
   final String term = query.trim();
   if (sentence.isEmpty ||
@@ -183,7 +189,11 @@ SrsLookupContext? lookupEventContextFor(LookupSentence? from, String query) {
   final List<int> hits = <int>[];
   for (int at = 0; at < sentence.length && hits.length < 2; at++) {
     final String rest = sentence.substring(at);
-    if (rest.startsWith(term) || term.startsWith(rest)) hits.add(at);
+    final bool pastEnd =
+        matchedLength > 0 &&
+        rest.length >= matchedLength &&
+        term.startsWith(rest);
+    if (pastEnd || rest.startsWith(term)) hits.add(at);
   }
   if (hits.isEmpty) return null;
   final int? shownMs = from!.shownMs;
@@ -258,7 +268,11 @@ final class LookupEventRecorder {
       atMs: at < 0 ? 0 : at,
       openedMono: _clock.monotonicMs(),
       result: result,
-      context: lookupEventContextFor(sentence?.call(), result.searchTerm),
+      context: lookupEventContextFor(
+        sentence?.call(),
+        result.searchTerm,
+        matchedLength: result.bestLength,
+      ),
     );
   }
 
