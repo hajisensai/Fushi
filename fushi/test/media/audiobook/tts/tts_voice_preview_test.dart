@@ -34,6 +34,8 @@ class _BrokenLocalServices extends Fake implements TtsServices {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
   test('本机打不开音频：不怪语音服务，真实原因进日志', () async {
