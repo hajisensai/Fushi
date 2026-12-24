@@ -8,14 +8,6 @@ import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
 import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
-String _section(String src, String startToken, String endToken) {
-  final int start = src.indexOf(startToken);
-  expect(start, greaterThanOrEqualTo(0), reason: '缺少 $startToken');
-  final int end = src.indexOf(endToken, start);
-  expect(end, greaterThan(start), reason: '$startToken 后缺少 $endToken');
-  return src.substring(start, end);
-}
-
 /// TODO-101 锁定 / 沉浸模式的源码守卫。
 ///
 /// media_kit 跑不了 headless，全屏路由 + 控制条 hover / 点击都无法在 widget 测试里真实
@@ -43,15 +35,10 @@ void main() {
       reason: '锁定态必须是 ValueNotifier，否则全屏下锁屏按钮 / 快捷键翻不动',
     );
     // 沉浸态侧栏层（解锁口所在）必须监听 _immersiveLocked：它在 Listenable.merge 里。
-    final String rail = _section(
-      src,
-      'Widget _buildVideoSideActionRail(',
-      'Widget _buildVideoSideRailFor(',
-    );
-    final int mergeIdx = rail.indexOf('Listenable.merge(<Listenable>[');
-    expect(mergeIdx, greaterThanOrEqualTo(0));
+    final String rail = methodBody(src, 'Widget _buildVideoSideActionRail(');
+    final String mergeCall = enclosingCallOf(rail, '<Listenable>[').text;
     expect(
-      rail.substring(mergeIdx, rail.indexOf(']),', mergeIdx)),
+      mergeCall,
       contains('_immersiveLocked,'),
       reason: '锁定态层未监听 _immersiveLocked（全屏路由不随页面 setState 重建，BUG-120）',
     );
@@ -244,16 +231,15 @@ void main() {
   });
 
   test('④ 沉浸态解锁口挂在 controls Stack 的沉浸布局侧栏里（2026-10-25 沉浸布局）', () {
-    final String railBody = _section(
+    final String railBody = methodBody(
       src,
       'Widget _buildVideoSideActionRail(',
-      'Widget _buildVideoSideRailFor(',
     );
-    final int lockedIdx = railBody.indexOf('if (_immersiveLocked.value)');
-    expect(lockedIdx, greaterThanOrEqualTo(0), reason: 'rail gate 必须单独处理沉浸锁态');
-    final int afterLocked = railBody.indexOf('if (!controlsVisible', lockedIdx);
-    expect(afterLocked, greaterThan(lockedIdx));
-    final String lockedBranch = railBody.substring(lockedIdx, afterLocked);
+    final String lockedBranch = balancedBlockFrom(
+      railBody,
+      anchorIndex(railBody, 'if (_immersiveLocked.value)'),
+      what: '沉浸锁定态侧栏分支',
+    );
     // 沉浸态屏幕上只剩沉浸布局：左右两条侧栏都按沉浸布局渲染，不读普通布局。
     expect(
       lockedBranch.contains('_immersiveControlLayout'),
@@ -271,10 +257,9 @@ void main() {
       reason: '沉浸锁定态不得再渲染普通布局的侧栏按钮',
     );
     // 锁按钮在沉浸布局里恒在（模型必选），渲染时不受 _shouldRenderControlItem 影响。
-    final String items = _section(
+    final String items = methodBody(
       src,
       'List<VideoControlItem> _immersiveRailItems(',
-      'Widget _buildVideoSideRailFor(',
     );
     expect(
       items.contains('item == VideoImmersiveItem.immersiveLock ||'),
@@ -282,11 +267,7 @@ void main() {
       reason: '锁按钮（唯一退出口）不得被渲染门控过滤掉',
     );
     // 侧栏里的锁按钮在锁定态画成带圆底的解锁钮，点击退出锁定。
-    final String railFor = _section(
-      src,
-      'Widget _buildVideoSideRailFor(',
-      'EdgeInsets _mergeRailSafeAreaPadding(',
-    );
+    final String railFor = methodBody(src, 'Widget _buildVideoSideRailFor(');
     expect(
       compactCode(railFor),
       contains(
@@ -322,10 +303,9 @@ void main() {
     // ——自动淡出由 _lockButtonVisible 驱动（hover 期间由 _lockButtonHovered 顶住，根除
     // hover 即消失）。沉浸布局（2026-10-25）之后沉浸态整层侧栏（含锁按钮）由
     // _withImmersiveLockAutoHide 统一管显隐。
-    final String sideBody = _section(
+    final String sideBody = methodBody(
       src,
       'Widget _withImmersiveLockAutoHide({required Widget child})',
-      'Widget _buildVideoSideActionRail(',
     );
     expect(
       sideBody.contains('_lockButtonVisible.value'),
@@ -354,13 +334,7 @@ void main() {
     );
     // 退出仍可达：_pokeLockButton 不被锁 gate（与 _markControlsVisible 区分），故沉浸态
     // 解锁按钮淡出后仍能唤回；Esc / Shift+L 另有专门用例钉死。
-    final int pokeIdx = src.indexOf('void _pokeLockButton()');
-    expect(pokeIdx, greaterThanOrEqualTo(0), reason: '缺侧边锁按钮唤回方法');
-    // _pokeLockButton 抽到 controls_visibility.part 后是该 extension 末个成员，
-    // 用方法自身的 2 空格闭合作段终点（不再依赖紧随的下一个 void 成员）。
-    final int pokeEnd = src.indexOf('\n  }', pokeIdx);
-    expect(pokeEnd, greaterThan(pokeIdx));
-    final String pokeBody = src.substring(pokeIdx, pokeEnd);
+    final String pokeBody = methodBody(src, 'void _pokeLockButton()');
     expect(
       pokeBody.contains('_immersiveLocked.value'),
       isFalse,

@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
 /// TODO-127 视频控制条清理源码守卫（随 TODO-274 控制条数据化重构刷新）。
@@ -19,32 +21,16 @@ import 'video_fushi_page_source_corpus.dart';
 void main() {
   final String src = readVideoFushiSource();
 
-  /// 桌面 + 移动两套 controls 主题方法体。TODO-590 batch11：两套主题已搬到
-  /// controls_theme.part.dart（合并语料末段，_desktopControlsTheme 紧接 _mobileControlsTheme）。
-  /// 起点用桌面主题**完整签名**（避免命中主壳里 `MaterialDesktopVideoControlsThemeData` 的
-  /// 注释 / 类型引用），终点用 part 顶格 extension 闭合 `\n}`——它紧随末方法 _mobileControlsTheme，
-  /// 恰夹住两套 controls 主题 + 其 topButtonBar/bottomBar。
-  String controlsThemes() {
-    final int start = src.indexOf(
-      'MaterialDesktopVideoControlsThemeData _desktopControlsTheme(',
-    );
-    final int end = src.indexOf('\n}', start);
-    expect(start, greaterThanOrEqualTo(0), reason: '需有桌面 controls 主题起点');
-    expect(
-      end,
-      greaterThan(start),
-      reason: '需有 part 顶格 extension 闭合作为 controls 段终点',
-    );
-    return src.substring(start, end);
-  }
+  /// 桌面 + 移动两套 controls 主题方法体。
+  String controlsThemes() =>
+      '${methodBody(src, 'MaterialDesktopVideoControlsThemeData _desktopControlsTheme(')}\n'
+      '${methodBody(src, 'MaterialVideoControlsThemeData _mobileControlsTheme(')}';
 
   group('① 控制条无着色器对比按钮（保留 C / 右键 / _toggleShaderCompare）', () {
-    String actionCallback(String field, String nextField) {
-      final int start = src.indexOf('$field:');
-      expect(start, greaterThanOrEqualTo(0), reason: '缺 $field 回调');
-      final int end = src.indexOf('$nextField:', start);
-      expect(end, greaterThan(start), reason: '缺 $field 回调终点 $nextField');
-      return src.substring(start, end);
+    String actionCallback(String field) {
+      final List<String> values = namedArgumentValues(src, field);
+      expect(values, hasLength(1), reason: '应恰好有一个 $field 回调');
+      return values.single;
     }
 
     test('控制条不含 Icons.compare 按钮', () {
@@ -61,7 +47,7 @@ void main() {
         isTrue,
         reason: '_toggleShaderCompare 方法必须保留（右键菜单 + 快捷键引用）',
       );
-      final String callback = actionCallback('toggleShaderCompare', 'volumeUp');
+      final String callback = actionCallback('toggleShaderCompare');
       final int gate = callback.indexOf('_runWhenImmersiveAllowsShortcuts');
       final int toggle = callback.indexOf('_toggleShaderCompare()');
       expect(
@@ -78,30 +64,12 @@ void main() {
   });
 
   group('② 音轨 / 字幕源菜单可滚动（TODO-274 迁到 side panel）', () {
-    String panelBody(String startSig) {
-      final int start = src.indexOf(startSig);
-      expect(start, greaterThanOrEqualTo(0), reason: '需有 $startSig');
-      // 各 side-panel builder 方法体到下一个方法/builder 之前。用 `\n  Widget ` /
-      // `\n  Future` / `\n  void ` 作为下一成员边界的近似终点（取最近者）。
-      final List<int> ends = <int>[
-        src.indexOf('\n  Widget ', start + startSig.length),
-        src.indexOf('\n  Future', start + startSig.length),
-        src.indexOf('\n  void ', start + startSig.length),
-        src.indexOf('\n  List<', start + startSig.length),
-        src.indexOf('\n  double ', start + startSig.length),
-      ].where((int i) => i > start).toList();
-      final int end = ends.isEmpty
-          ? src.length
-          : ends.reduce((a, b) => a < b ? a : b);
-      return src.substring(start, end);
-    }
-
     // TODO-1351：音轨/字幕轨切换从「外面浮的轨切换侧栏」收进设置面板对应 tab
     // （音频轨→「音频」分类、字幕轨→「字幕」分类顶部），浮动侧栏（audioTracks /
     // subtitleSources kind + builder）已删；轨切换区仍由页面构建（功能不丢），列表用
     // Column of ListTile，外层设置面板 SingleChildScrollView 负责滚动（长列表不裁底）。
     test('音轨切换收进设置面板「音频」分类（TODO-1351，取代浮动音轨侧栏）', () {
-      final String show = sourceMember(src, 'void _showAudioTrackMenu(');
+      final String show = methodBody(src, 'void _showAudioTrackMenu(');
       expect(
         show,
         contains("initialCategory: 'audio'"),
@@ -122,7 +90,8 @@ void main() {
         isNot(contains('_VideoSidePanelKind.audioTracks')),
         reason: '浮动音轨侧栏（kind）已删',
       );
-      final String body = panelBody(
+      final String body = methodBody(
+        src,
         'Widget _buildAudioTrackSettingsSection(VideoPlayerController',
       );
       // 玻璃重设计：行控件走共享 FushiListTileControl（ListTile 的设计系统分派版）。
@@ -141,7 +110,7 @@ void main() {
         isTrue,
         reason: '字幕轨菜单改为把设置面板开在「字幕」分类',
       );
-      final String showPlayerSettings = sourceMember(
+      final String showPlayerSettings = methodBody(
         src,
         'void _showPlayerSettings(',
       );
@@ -182,14 +151,18 @@ void main() {
         isNot(contains('_VideoSidePanelKind.subtitleSources')),
         reason: '浮动字幕源侧栏（kind）已删',
       );
-      final String body = panelBody('Widget _buildPlayerSubtitleTrackRows(');
+      final String body = methodBody(
+        src,
+        'Widget _buildPlayerSubtitleTrackRows(',
+      );
       expect(
         body.contains('_driver.subtitleRoute.primarySourceRows('),
         isTrue,
         reason: '字幕轨切换区含字幕源行（收进面板不丢功能）',
       );
       expect(
-        panelBody(
+        methodBody(
+          src,
           'List<Widget> _libraryPrimarySubtitleRows(',
         ).contains('for (final SubtitleSource source in _menuSubtitleSources)'),
         isTrue,
@@ -217,7 +190,7 @@ void main() {
         isTrue,
         reason: 'BUG-325：倍速入口须接收触发 slot（sourceSlot）以让浮层跟随按钮',
       );
-      final String show = sourceMember(src, speedMenuSig);
+      final String show = methodBody(src, speedMenuSig);
       expect(
         RegExp(
           r'_toggleControlPopover\(\s*_VideoControlPopoverKind\.speed',
@@ -247,20 +220,4 @@ void main() {
       );
     });
   });
-}
-
-String sourceMember(String src, String startSig) {
-  final int start = src.indexOf(startSig);
-  expect(start, greaterThanOrEqualTo(0), reason: '需有 $startSig');
-  final List<int> ends = <int>[
-    src.indexOf('\n  Widget ', start + startSig.length),
-    src.indexOf('\n  Future', start + startSig.length),
-    src.indexOf('\n  void ', start + startSig.length),
-    src.indexOf('\n  List<', start + startSig.length),
-    src.indexOf('\n  double ', start + startSig.length),
-  ].where((int i) => i > start).toList();
-  final int end = ends.isEmpty
-      ? src.length
-      : ends.reduce((int a, int b) => a < b ? a : b);
-  return src.substring(start, end);
 }
