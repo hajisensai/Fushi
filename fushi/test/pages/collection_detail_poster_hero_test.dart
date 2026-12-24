@@ -221,7 +221,7 @@ void main() {
     final Rect search = tester.getRect(
       find.byKey(const ValueKey<String>('collection_detail_search')),
     );
-    expect((stats.center.dy - search.center.dy).abs(), lessThan(8));
+    expect(stats.center.dy, moreOrLessEquals(search.center.dy, epsilon: 1));
     expect(
       find.descendant(
         of: header,
