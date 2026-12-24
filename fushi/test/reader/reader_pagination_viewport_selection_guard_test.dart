@@ -56,7 +56,10 @@ void main() {
 
   test('分页所有程序化落点共用 setPagePosition，实际位移后强制清理', () {
     final String js = readerEngineModeJs(ReaderViewMode.paginated);
-    final String body = jsMethod(js, 'setPagePosition: function');
+    final String body = <String>[
+      jsMethod(js, 'setPagePosition: function'),
+      jsMethod(js, '_setPagePositionNow: function'),
+    ].join('\n');
     expect(body, contains('var before = this.getPagePosition(context);'));
     expect(body, contains('if (this.getPagePosition(context) !== before)'));
     expect(
@@ -73,7 +76,10 @@ void main() {
 
   test('分页 paginate 的两个方向在 limit 后才进入统一落点收口', () {
     final String js = readerEngineModeJs(ReaderViewMode.paginated);
-    final String body = jsMethod(js, 'paginate: function(direction)');
+    final String body = <String>[
+      jsMethod(js, 'paginate: function(direction)'),
+      jsMethod(js, 'adjacentPageStep: function(direction)'),
+    ].join('\n');
     // 翻页动画：两个方向的落点都由 adjacentPageStep 算出、经 turnPageAnimated 落位
     // （不支持动画时内部退回 setPagePosition，清选区等收口照旧在 setPagePosition 一处）；
     // 到头（step 为 null）先 return "limit"。卷页提交是唯一另一条落位，也走
