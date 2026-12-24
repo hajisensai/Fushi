@@ -333,6 +333,25 @@ void main() {
       expect(at(other, 'dict/k1').existsSync(), isFalse);
       unawaited(building.then((_) {}, onError: (Object _) {}));
     }, timeout: const Timeout(Duration(minutes: 3)));
+
+    test('闲够了也不走：有活要来；那之后没活来才走（BUG-6491）', () async {
+      final CloudLink l = link();
+      await l.offer();
+      final CloudWorker w = worker('a', idle: const Duration(seconds: 6));
+      bool gone = false;
+      final Future<bool> served = w.serve().whenComplete(() => gone = true);
+      await up(l);
+      final Stopwatch since = Stopwatch()..start();
+      l.expect();
+      await l.settled();
+      while (since.elapsed < const Duration(seconds: 10)) {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        await l.look();
+      }
+      expect(gone, isFalse, reason: said.join('\n'));
+      expect((await call(l, 'echo ok')).out, 'ok\n');
+      unawaited(served);
+    }, timeout: const Timeout(Duration(minutes: 2)));
   }, testOn: 'linux');
 
   group('本机这一端', () {
@@ -345,7 +364,9 @@ void main() {
       DateTime? at,
       String boot = '0123456789abcdef',
       Map<String, String> hello = const <String, String>{},
+      Duration? leavesIn,
     }) => CloudOut(
+      leavesIn: leavesIn,
       hello: hello,
       boot: boot,
       beat: beat,
@@ -382,6 +403,95 @@ void main() {
       final _Machine m = _Machine();
       await over(link(), m).ready(0, snapshot, log: said.add);
       expect(m.readied, 1);
+    });
+
+    Future<CloudIn?> inbox() async {
+      final CloudBox box = end('reader');
+      final String branch = cloudBranch(1, CloudLeg.inbox);
+      if ((await box.tips())[branch] == null) return null;
+      return CloudIn.decode(
+        await box.read((await box.fetch(branch))[kCloudStateFile]!),
+      );
+    }
+
+    test('有活要来：快走的机器被告知先别走，还早的、在干活的不去说（BUG-6491）', () async {
+      final CloudLink l = link();
+      final CloudSchedRemote node = over(l, _Machine());
+      Future<void> hears(CloudOut out) async {
+        await say(end('cloud'), out);
+        await l.look();
+        node.expect();
+        await l.settled();
+      }
+
+      await hears(machine(beat: 1, leavesIn: const Duration(minutes: 19)));
+      expect(await inbox(), isNull);
+      await hears(machine(beat: 2));
+      expect(await inbox(), isNull);
+      await hears(machine(beat: 3, leavesIn: const Duration(seconds: 10)));
+      expect((await inbox())?.stay, kCloudStay);
+    });
+
+    test('快照要送几分钟：开始送之前就告诉机器（BUG-6491）', () async {
+      await say(end('cloud'), machine(leavesIn: const Duration(seconds: 10)));
+      final CloudLink l = link();
+      await over(l, _Machine()).ready(0, snapshot, log: said.add);
+      await l.settled();
+      expect((await inbox())?.stay, kCloudStay);
+    });
+
+    test('按它自己说的该走了：给活之前先看一眼（BUG-6491）', () async {
+      await say(end('cloud'), machine(leavesIn: Duration.zero));
+      final CloudLink l = link();
+      final _Machine m = _Machine();
+      final CloudSchedRemote node = over(l, m);
+      expect((await node.probe()).reachable, isTrue);
+      await say(
+        end('cloud'),
+        CloudOut(
+          boot: '0123456789abcdef',
+          beat: 2,
+          atMs: DateTime.now().millisecondsSinceEpoch,
+          closed: true,
+        ),
+      );
+      await expectLater(
+        node.ready(0, snapshot, log: said.add),
+        throwsA(isA<SchedRemoteFailure>()),
+      );
+      expect(m.readied, 0);
+    });
+
+    test('机器收工与派活撞在一起：信箱只认一个，收件箱变过就走不成（BUG-6491）', () async {
+      final CloudBox pc = end('pc');
+      final CloudBox cloud = end('cloud');
+      final String inBranch = cloudBranch(1, CloudLeg.inbox);
+      final String outBranch = cloudBranch(1, CloudLeg.outbox);
+      const CloudIn asked = CloudIn(wake: '0123456789abcdef');
+      Future<void> write(CloudIn want) async => pc.publish(
+        inBranch,
+        <String, String>{kCloudStateFile: await pc.store(want.encode())},
+      );
+      Future<bool> leaves(String? tip) async => cloud.leave(
+        1,
+        inTip: tip,
+        read: asked,
+        said: <String, String>{kCloudStateFile: await cloud.store('{}')},
+      );
+
+      await write(asked);
+      final String tip = (await cloud.tips())[inBranch]!;
+      await write(const CloudIn(wake: '0123456789abcdef', stay: kCloudStay));
+      expect(await leaves(tip), isFalse);
+      Map<String, String> tips = await cloud.tips();
+      expect(tips[outBranch], isNull, reason: '没走成就什么也没说');
+      expect((await inbox())!.stay, kCloudStay, reason: '派来的活还在');
+
+      expect(await leaves(tips[inBranch]), isTrue);
+      tips = await cloud.tips();
+      expect(tips[outBranch], isNotNull);
+      final CloudIn left = (await inbox())!;
+      expect((left.left, left.wake), (true, asked.wake));
     });
 
     test('机器收工了，或从没来过：说是没有机器，不说是连不上', () async {
@@ -459,6 +569,95 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 500));
       await say(cloud, machine(beat: 2, boot: 'f' * 16));
       expect((await r).code, 255);
+    });
+
+    group('快照发到一半（BUG-6496）', () {
+      late String repo;
+      late CloudLink l;
+
+      /// 信箱收下推送要等到 [open]；[at] 在推送到了那里时出现。
+      File at() => File('${tmp.path}/at');
+      File open() => File('${tmp.path}/open');
+      Future<Process> send() async {
+        final String commit = git(<String>['rev-parse', 'HEAD'], at: repo);
+        final Process p = await l.start('git', <String>[
+          'push',
+          '--progress',
+          'cloud@cloud-1:fushi-dist/x',
+          '+$commit:refs/dist/t',
+        ], workingDirectory: repo);
+        await p.stdin.close();
+        return p;
+      }
+
+      setUp(() async {
+        repo = '${tmp.path}/repo';
+        git(<String>['init', '--quiet', repo]);
+        git(<String>['config', 'user.name', 't'], at: repo);
+        git(<String>['config', 'user.email', 't@localhost'], at: repo);
+        File('$repo/a.txt').writeAsStringSync('一');
+        git(<String>['add', '.'], at: repo);
+        git(<String>['commit', '--quiet', '-m', '一'], at: repo);
+        l = link(gone: const Duration(seconds: 20));
+        await say(end('cloud'), machine());
+        await l.look();
+        final String hook = '${mailbox()}/hooks/pre-receive';
+        File(hook).writeAsStringSync(
+          '#!/bin/sh\n'
+          'while read -r _ _ ref; do case "\$ref" in *-code)\n'
+          'touch "${at().path.replaceAll(r'\', '/')}"\n'
+          'i=0; while [ ! -e "${open().path.replaceAll(r'\', '/')}" ] '
+          '&& [ \$i -lt 600 ]; do sleep 0.1; i=\$((i + 1)); done;; '
+          'esac; done\n',
+        );
+        if (!Platform.isWindows) {
+          Process.runSync('chmod', <String>['+x', hook]);
+        }
+        addTearDown(() => open().createSync());
+      });
+
+      test('停得掉：停下时本机这一端也没有推送在跑了', () async {
+        final Process p = await send();
+        await untilReal(at().existsSync, what: '推送没到信箱');
+        final Stopwatch took = Stopwatch()..start();
+        await l.end(p);
+        expect(await p.exitCode, -1);
+        expect(took.elapsed, lessThan(const Duration(seconds: 15)));
+        await p.stdout.drain<void>();
+        await p.stderr.drain<void>();
+      });
+
+      test('git 没说有进展就不说在发：挂死的推送看得出来', () async {
+        final Process p = await send();
+        final List<String> heard = <String>[];
+        p.stderr.transform(utf8.decoder).listen(heard.add);
+        unawaited(p.stdout.drain<void>());
+        await untilReal(at().existsSync, what: '推送没到信箱');
+        await Future<void>.delayed(const Duration(seconds: 1));
+        final int before = heard.length;
+        expect(before, greaterThan(0));
+        await Future<void>.delayed(const Duration(seconds: 7));
+        expect(heard, hasLength(before));
+        await l.end(p);
+      });
+
+      test('机器收工了，发到一半的也马上结束，不等推完', () async {
+        final Process p = await send();
+        final Future<String> err = p.stderr.transform(utf8.decoder).join();
+        unawaited(p.stdout.drain<void>());
+        await untilReal(at().existsSync, what: '推送没到信箱');
+        await say(
+          end('cloud'),
+          CloudOut(
+            boot: '0123456789abcdef',
+            beat: 2,
+            atMs: DateTime.now().millisecondsSinceEpoch,
+            closed: true,
+          ),
+        );
+        expect(await p.exitCode.timeout(const Duration(seconds: 15)), 255);
+        expect(await err, contains('the cloud machine ended'));
+      });
     });
 
     test('快照挂在信箱里已有的那份上，只传差异，历史不变长（BUG-6439）', () async {

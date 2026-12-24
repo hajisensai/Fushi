@@ -1559,6 +1559,43 @@ if ($env:FAIL -eq $crate) { throw "no such luck" }
         self.assertTrue((self.store / "native/fushi_b").exists())
 
 
+class FsrsVariantsTest(unittest.TestCase):
+    """fushi_fsrs is compiled twice (plain and with the id audit), nearly all of it one thread of fat LTO: both
+    cargo runs go at the same time."""
+
+    # Says it started, waits for the other to have, and stops the script there.
+    CARGO = """#!/usr/bin/env bash
+case "$*" in *id_audit*) me=audit; other=plain ;; *) me=plain; other=audit ;; esac
+touch "$SEEN/$me"
+for _ in $(seq 1 100); do
+  [ -e "$SEEN/$other" ] && { touch "$SEEN/$me-saw-$other"; exit 3; }
+  sleep 0.1
+done
+exit 3
+"""
+
+    def test_both_are_compiled_at_the_same_time(self) -> None:
+        bash = shutil.which("bash")
+        if bash is None:
+            self.skipTest("no bash on this host")
+        with tempfile.TemporaryDirectory(prefix="native-fsrs-") as tmp:
+            crate = Path(tmp) / "native" / "fushi_fsrs"
+            crate.mkdir(parents=True)
+            for script in (ROOT / "native" / "fushi_fsrs").glob("*.sh"):
+                shutil.copy2(script, crate / script.name)
+            (Path(tmp) / "bin").mkdir()
+            (Path(tmp) / "bin" / "cargo").write_text(self.CARGO, encoding="utf-8", newline="\n")
+            (Path(tmp) / "bin" / "cargo").chmod(0o755)
+            (Path(tmp) / "seen").mkdir()
+            done = run(
+                [bash, "-c", 'export PATH="$PWD/bin:$PATH" SEEN="$PWD/seen"; bash native/fushi_fsrs/build_linux_so.sh'],
+                Path(tmp), check=False, env=clean_env(FUSHI_FSRS_ID_AUDIT_VARIANT="1"),
+            )
+            self.assertNotEqual(done.returncode, 0)
+            seen = {f.name for f in (Path(tmp) / "seen").iterdir()}
+            self.assertIn("plain-saw-audit", seen, (done.stdout + done.stderr).decode("utf-8", "replace"))
+
+
 class HostStaleTest(FixtureTest):
     """`host-stale`: the one check every local entry point runs before loading the host libraries.
 

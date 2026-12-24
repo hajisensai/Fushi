@@ -6,7 +6,61 @@
 
 ## 1. 用法与规则
 
-- **本机重活一律经 `heavy.dart`（2026-10-01 用户拍板「测试不能影响我正常用电脑、也不能互相冲突」）**：`flutter test` / `flutter analyze` / `flutter build` / `gradlew` / `run_windows_itest.ps1` 在 `fushi/` 下写成 `dart tool/heavy.dart -- <原命令>`（`fushi/android/` 下是 `dart ../tool/heavy.dart -- ...`）。**用 `dart` 直接跑、不加 `run`**：`dart run` 会先跑整个 workspace 的 build hooks 去 GitHub 下 pdfium。`pre_push_check.dart`、`flutter_test_failures.dart` 自己就是调度器客户端，不用再包。
+- **本机重活自动进调度器，敲原命令就行**（2026-10-01 用户拍板「测试不能影响我正常用电脑、也不能互相冲突」；2026-12-25 拍板「应该进调度器的自动进」）。什么算重活只登记在 `fushi/tool/test_flow/heavy_commands.dart`（`kHeavyCommands` 命令、`kHeavyScripts` 脚本）；`heavy.dart` 的记账分类直接用它，hook 读的 `tool/claude_hooks/heavy_commands.json` 与下面两张表由 `dart tool/gen_heavy_commands.dart` 从它生成。加一个重活命令或脚本：改这一个文件，再跑一次生成；没登记、或登记成「自己进」却没接调度器的脚本，`fushi/test/tools/heavy_commands_test.dart` 会红。
+  - **代理敲的命令**：hook `tool/claude_hooks/require_heavy_lease.mjs` 在命令词前面补上 `node <hook 目录>/heavy_exec.mjs`，别的（`cd`、环境变量前缀、管道、重定向、同一行的其他命令）一字不动；子代理的另带 `--wait-max-min=10`。`heavy_exec.mjs` 在运行时按当前目录找到所在 checkout 的 `heavy.dart` 去跑，目录、环境、输入输出、退出码都不变；不在本仓库里、CI、`FUSHI_HEAVY=off`、已经在调度器作业内、没 pub get 过的 checkout，就地直接跑。只有一种情况仍会拒绝：同一条命令别的用户级 hook 也要改写（`bash_static_path_rewriter.py` 处理的行首赋值 / 多余的 `cd`、`subagent_wait_slice.mjs` 处理的 `timeout`）——并行的 hook 只有一份改写生效，这时给出改写好的命令让代理重发。
+  - **脚本**：自己 `source` `tool/heavy_enter.sh` / `tool/heavy_enter.ps1` 进调度器，不靠 hook；手敲、被别的脚本调、在 CI 里都是同一条路。`tool/native_libs.*` 只在真有库要编时才进，备好的直接过。
+  - **自己敲**：`dart tool/heavy.dart -- <原命令>`（在 `fushi/` 下；`fushi/android/` 下是 `dart ../tool/heavy.dart -- ...`）照旧可用，写选项时也用它。**用 `dart` 直接跑、不加 `run`**：`dart run` 会先跑整个 workspace 的 build hooks 去 GitHub 下 pdfium。`pre_push_check.dart`、`flutter_test_failures.dart` 自己就是调度器客户端，不用再包。
+  - **原生编译（`native` 类）不排队**：cargo / cmake / ctest / 备原生库在本机立即开始，不占测试槽、不等内存，只记账、限内存、随作业一起收尾——它以前就直接跑，进调度器不该让它变慢，而且备库是在别的作业排队之前做的，让它排队会等自己。整套原生测试（`tool/rust_test.sh <crate>` 不带过滤、`tool/cpp_test.sh`、`native/<crate>` 下不带过滤的 `cargo test`）有空闲的云端 Linux 机器就去那边编和跑，没有就在本机立即跑。`--here` 只在本机。
+
+<!-- heavy-commands:begin（由 fushi/tool/gen_heavy_commands.dart 生成，勿手改） -->
+
+| 命令 | 记账类别 | 直接敲原命令时 |
+|---|---|---|
+| `flutter test` | test | 改写进调度器 |
+| `dart test` | test | 改写进调度器 |
+| `flutter / dart analyze` | analyze | 改写进调度器 |
+| `flutter / dart build` | build | 改写进调度器 |
+| `flutter / dart run` | build | 不改写 |
+| `gradlew / gradle / xcodebuild` | build | 改写进调度器 |
+| `cargo build / b / test / t / bench / nextest / ndk` | native | 改写进调度器；build / b 不带 -r / --release / --profile=release、test / t / nextest 带名字过滤且不带 -r的不动 |
+| `cmake --build` | native | 改写进调度器 |
+| `ctest` | native | 改写进调度器；带 -R 等定向参数的不动 |
+
+| 脚本 | 怎么进调度器 | 说明 |
+|---|---|---|
+| `tool/native_libs.ps1` | 自己进 | enters only for what it has to compile |
+| `tool/native_libs.sh` | 自己进 | enters only for what it has to compile |
+| `tool/rust_test.sh` | 自己进 | a whole Rust suite; with a name filter it is an edit loop and just runs |
+| `tool/cpp_test.sh` | 自己进 | the whole C++ dictionary suite |
+| `native/*/build_*.ps1` | 由外层带进；单独敲时 hook 改写 | one crate, started by tool/native_libs.ps1 |
+| `native/*/build_*.sh` | 由外层带进；单独敲时 hook 改写 | one crate, started by tool/native_libs.sh, a worker or Xcode |
+| `native/*/build.sh` | 由外层带进；单独敲时 hook 改写 | one crate |
+| `native/*/tests/run_*.bat` | 由外层带进；单独敲时 hook 改写 | the C++ suite with MSVC |
+| `native/*/tests/run_all.sh` | 由外层带进；单独敲时 hook 改写 | the C++ suite, started by tool/cpp_test.sh |
+| `native/*/tools/build_distribution.ps1` | 由外层带进；单独敲时 hook 改写 | the hook helper |
+| `fushi/ios/build_*.sh` | 由外层带进；单独敲时 hook 改写 | an Xcode phase of a flutter build |
+| `fushi/macos/bundle_fushi_aacs.sh` | 由外层带进；单独敲时 hook 改写 | an Xcode phase of a flutter build |
+| `fushi/tool/run_windows_itest.ps1` | 自己进 | an integration test on this desktop |
+| `fushi/tool/design_preview/render_previews.*` | 自己进 | a flutter test that renders pages |
+| `fushi/tool/ios_background_download_host.sh` | 自己进 | an integration test on a simulator |
+| `fushi/integration_test/support/run_sim_touch_itest.sh` | 自己进 | an integration test on a simulator |
+| `fushi/integration_test/support/fake_ankimobile/run_sim_itest.sh` | 自己进 | an integration test on a simulator |
+| `tool/run_game_stream_android_qa.ps1` | 自己进 | builds and installs an Android test app |
+| `ci/comprehensive-test.ps1` | 自己进 | every test of the app |
+| `tool/remote_adapt/build_packages.ps1` | 自己进 | calls heavy.dart |
+| `ci/*integration-test.sh` | 自己进 | its flutter build; the emulator it starts stays |
+| `ci/emulator-test.sh` | 自己进 | its flutter build; the emulator it starts stays |
+| `script/build_and_run.sh` | 自己进 | its flutter build; the app it launches stays |
+| `tool/analyze_standalone.sh` | 自己进 | dart analyze of every standalone package |
+| `fushi/integration_test/support/*/run_probe.sh` | 自己进 | a probe on a simulator |
+| `packages/fushi_server/tool/build_linux_bundle.sh` | 只在没有调度器的地方跑 | CI, or inside a container |
+| `fushi/tool/dist_test/worker_*.sh` | 只在没有调度器的地方跑 | a dist worker |
+| `tool/linux/*_in_docker.sh` | 只在没有调度器的地方跑 | inside a container |
+| `tool/linux/build_bundle.sh` | 只在没有调度器的地方跑 | inside a container (/src), or CI |
+| `.github/scripts/run_windows_only_tests.sh` | 只在没有调度器的地方跑 | CI |
+
+<!-- heavy-commands:end -->
+
 - **heavy 自己的选项写在 `--` 前**：
   - `--wait-max-min=N`：从提交到**第一批开跑**最多等 N 分钟（默认 0 = 一直排到放行，用户 2026-10-03 拍板「应该丢进队列，而不是直接停掉放弃」）；超时或调度器已预测等不完都退 75，**绝不照跑**。`pre_push_check` 的同义选项是 `--gate-timeout-min=N`，`flutter_test_failures` 同名。
   - `--max-minutes=N`（默认 120，0 = 不限）：整段运行的上限，到点杀树退 124；外包的作业由客户端自己收尾（停远端批次、放锁）后退 124。
@@ -68,7 +122,7 @@
 - **远端槽归本机、不归某个守护进程**（代数 29，`fushi/tool/sched/sched_remote_claims.dart`）：一个远端槽（按 host + checkout 路径定键）的 tenure、是否持锁、已推 / 已 prepare 的提交、最近一次使用与使用者，只记在 `<heavyStateDir>/remote-slots-2/<节点>-<哈希>.{a,b}.json`（代数 31 从 `remote-slots/` 挪来：代数 31 的 shim 步骤带 `as <tenure>`，与发裸步骤的代数 30 及以前的守护进程不共用 tenure）（两份交替写，每份带序号与 sha256 校验和，读取取最新的完整一份，写到一半崩溃也只丢这一次写、不会把记录写空；`sched_machine_record.dart`）；谁**此刻**在用由同名 `.lock` 上的 OS 排他锁说了算（`SchedRemoteSlotClaim`）。认领只覆盖一次使用：批次从 `ready()` 拿到 → 任务结束时守护进程 `yieldSlot()` 放（每个远端任务结束都走 `_finishTask` 这一处）；预推、空闲释放只在自己那一段里认领。批与批之间不占认领，本机别的守护进程随即以**同一个 tenure** 接着用（远端锁本来就写着它，不用重拿、不等 15 分钟陈旧），读记录即知 warm / have。别的守护进程正在用的槽（`SchedRemote.inUseElsewhere`，每轮随本机外来占用一起读）放进 `SchedNode.busySlots` 绕开、**不退避**；放置后、拿槽前被别人抢先认领回 `taken`（不算失败、不退避、单元退回）。`busy` 只剩「本机调度器都不认识的 run」（别的机器、本机代数 29 以前的守护进程），消息里写明。空闲释放（`release(idleFor:)`）与退出时的 `close()` 不放别的守护进程刚用过（10 分钟内）的槽；守护进程死掉时 OS 锁随之释放，记录留给下一个。2026-12-04 起因：每个守护进程各记一份 tenure、提交即给所有槽预推拿锁、空闲 10 分钟才放，共用守护进程撞到的 471 次 busy 里 58 个 run id 有 51 个是本机私有守护进程的 tenure（单个 run id 被撞 55 次），self-mac 两槽占用率 0.02。锁丢了（含步骤卡死）一律以原 tenure 重拿，远端若仍以它持锁即认作自己的，不会撞上本机自己留下的锁。**正常续租与接管不可信状态分开**：锁丢过（`lost()`），或读到的记录还标着「在用」（`inUse`，它的守护进程没放就没了）时，这个槽按冷处理（held / warm / have 清空），重拿时走**回收**：trusted 发 `worker_slot.sh take <checkout> <tenure> 0 reclaim`（owner 是自己也先跑 `worker_kill.sh` 收掉上一步留下的进程），shim 在 `lock` 成功后先发 `kill <slot>`，确认收完才 checkout / 跑；kill 失败则这次拿槽算失败，下次再回收；`worker_slot.sh` 回收时没有 `worker_kill.sh` 或它退非 0 都以 2 拒绝、锁仍归自己，新拿锁时 `worker_kill.sh` 退非 0 则放掉刚拿的锁再拒绝（2026-12-04 #4869 复审：同 tenure 重拿时 worker 只 touch 锁，下一批与卡死步骤的残留进程并排跑）。**远端没确认结束的一步也走回收**（代数 38，BUG-5980）：批次（或 prepare）的 ssh 退 255 且没有退出行、远端被信号杀、或本调度器 kill 了但 `worker_kill.sh` / shim `kill` 没答 0 时，远端可能还在跑（掉线的 `worker_run.sh` 要等心跳写失败、最多 30 s 才停），槽记为 `unsettled`（写进本机槽记录，带哪个调度器、哪一步）；本机**任一**守护进程下一次 `ready()` 这个槽先以原 tenure 回收（warm / have 不清、不重新 prepare），成功才清；`run()` 在 `unsettled` 时直接拒。放锁（`finish` / `drop`）后清掉——下一次是新锁，新锁本来就先收残留。2026-12-08 起因：t1932 掉线 23 ms 后 t1936 在同一槽开跑；第 37 代及以前的守护进程不认这一项，靠远端 `wp_claim` 判 busy(75) 兜底（BUG-5973）。日志与远端消息里槽一律按 worker 的编号写 `节点#N`（从 1 数，`sched_model.dart` `schedSlotLabel`，守护进程与 `sched_remote_ssh.dart` 同用）。
 - **checkout 当缓存、锁长期持有**（`sched_remote_ssh.dart`）：每个远端槽的 checkout 锁由守护进程以一个 tenure id 拿一次（shim `lock <slot> <id> 0` / trusted `worker_slot.sh take`，从不等），**跨批次、跨作业一直持有**（批间可被别的机器接走，见下条）；空闲 10 分钟或守护进程退出 / 退休 / 配置重载时 `finish` / `drop` 放掉。**哪些槽持着锁按本机的槽记录算**（`SchedRemote.heldSlots`：自己认领着的槽看内存里的状态，没认领的读 `remote-slots-2/` 记录——本机任一守护进程拿的锁都算，在拿锁处登记，`ready()` 与预推都算），守护进程的空闲释放、退出、重载都按它来，且不放别的守护进程 10 分钟内用过的槽；只被预推拿过、从没跑任务的槽从第一次看到持有起算空闲（2026-11-30 前守护进程自己另记一份、只在任务开跑时登记，这种槽要等 worker 侧 15 分钟陈旧接管，继任者期间只收到 busy）。锁心跳只由在 checkout 上干活的脚本给，所以批与批之间超过 8 分钟没确认就先以自己的 tenure 再 `take` 一次续上（worker 15 分钟无心跳即接管）。锁丢了就重拿、该槽按冷处理。
 - **批间可让出**（代数 31，BUG-5831，`worker_slot.sh` `take ... handover`）：守护进程拿锁时一律声明可让出（trusted 的 `take` 带 `handover`；shim 的 `lock <slot> <tenure> 0 handover`，老 shim 回 `usage: lock` 就退回不带它的老锁、本守护进程不再问），锁目录里留 `handover` 标记。别的协调端（另一台机器）来拿时，标记在、没有活着的 holder、且锁的心跳已有 `HOLDER_GRACE`（120 秒）没动，就当场接管（照样先跑 `worker_kill.sh` 收残留），不再等原主人 10 分钟空闲释放或 15 分钟陈旧。安全靠每一步都核对 tenure：trusted 每条命令前的 owner 检查，shim 的步骤一律发 `as <tenure> prepare|run|analyze|build ...`，锁已归别人就以 `slot is not locked by <tenure>` 拒绝（只认非空 owner 的老检查会让本机的批次跑在别人的 checkout 上）；每一步核对通过时顺带刷新心跳，所以一批的各步之间不会被接走。动工作树的步骤从第一条命令起就是 holder：checkout 是 `worker_prepare.sh <commit>` 在 `worker_watch.sh` 下的第一个阶段（不再是 shim 的 `quiet_step` / trusted 单独的 checkout 步，那两处在 watch 之外、最长 15 分钟没有活 holder），trusted 的 prepare 也带 owner 检查；每个 worker 脚本（watch、`wp_work_begin`）先写 holder、再核对锁归调用方传入的 `DIST_TENURE`（`worker_proc.sh` `wp_claim`），对不上以 `slot is not locked by` 退 2，不再按「开始时的 owner」认主人。接管一方先把锁目录 `mv` 成 `lock.aside.<pid>`，在挪走的那份上判 owner / 心跳 / holder，不符就放回（`try_lock` / `takeable`）：两边的先后顺序保证总有一方看见另一方。新建锁（mkdir）与挪走—判断—放回整套都在接管者共用的 `take.lock` 的 flock 下串行（经 perl 的 flock 拿，fd 9；Git for Windows 没有 flock(1)，perl 在 macOS / Linux / Git Bash 上都有，一套实现），主人的步骤不进它；被占时来者判 busy，持有者无论怎么结束内核都立刻放锁，没有 pid 文件、没有判死。过渡期（BUG-5836）：代数 ≤30 的调度器发的是旧版 `worker_slot.sh`，不认 `take.lock`；全部调度器升到 31 之前，trusted 节点上还有一个毫秒级窗口，旧接管者的 `mkdir` 可能落在新接管者挪开判断的空位上，进而杀掉原主人的活工作。放回是不合并的改名，锁位上已有锁就两份都原样留着、绝不吞掉；接管者挪走后死掉留下的 aside，由下一个接管者在锁位空时放回原主人。推送（`git-receive-pack`）不核对 tenure：它只写本 run 自己的 `refs/dist/<tenure>`、对象和 `refs/dist/base`（下次推送的协商提示），不碰工作树 / HEAD / 锁，丢了锁的 run 下一步 `as` 就被拒（见 `worker_shim.sh` `cmd_receive` 注释）。批次开跑时发现锁已被接走：没跑、不算单元的失败（`SchedRemoteResult.infraKind` = busy，按 busy 退避，槽按冷处理）。不带 `handover` 的续租撤回标记（代数 30 及以前的协调端拿的锁照旧只按陈旧接管）。选这条、不选「每批拿锁、批完即放」：实测本机日志里 shim 节点一次 `lock` 平均 6.6 秒（205 次），远端批次中位数 14～45 秒，shim 节点（self-linux / self-mac / wight-win）6958 个批次里 2743 个与上一批相隔 5 秒～8 分钟——每批拿放会让这些批次各多付一次拿锁（约 5 小时），而批间可让出只在真有别的机器来拿时才付冷启动。取不到 `worker_kill.sh`（没装或退非 0）时 `take` 一律以 2 拒绝（新拿的锁随即放掉，回收则锁仍归自己），调度器记为 `leftovers`：该槽按 busy 退避，不算单元的失败。
-- **推送去重与预推**：每个槽记本 tenure 已推过的快照提交（`have`）与已 checkout + prepare 的提交（`warm`）；`ready()` 只在缺这个提交时推（强推到 `refs/dist/<tenure>`，外加 `refs/dist/base`）、只在不 warm 时重新 checkout + `worker_prepare.sh`（依赖没变约 1～2 秒）。作业一提交，守护进程就给**策略认为能接这个作业的**远端节点（`sched_policy.dart` `schedFeasibleNodes`，与放置同一套可行性：健康、作业 nodes、允许远端、Flutter 版本、cannotPrepare、单元的平台 / 能力 / avoid，不看槽空不空）的每个槽**预推**快照（`prefetch`），批次轮到时不用再等推送；接不了的节点不推、也不为它锁槽。快照 = HEAD + 未提交改动，密钥按 HEAD（`dist_snapshot.dart`）。
+- **推送去重与预推**：每个槽记本 tenure 已推过的快照提交（`have`）与已 checkout + prepare 的提交（`warm`）；`ready()` 只在缺这个提交时推（强推到 `refs/dist/<tenure>`，外加 `refs/dist/base`）、只在不 warm 时重新 checkout + `worker_prepare.sh`（依赖没变约 1～2 秒）。作业一提交，守护进程就给**策略认为能接这个作业的**远端节点（`sched_policy.dart` `schedFeasibleNodes`，与放置同一套可行性：健康、作业 nodes、允许远端、Flutter 版本、cannotPrepare、单元的平台 / 能力 / avoid，不看槽空不空）的每个槽**预推**快照（`prefetch`），批次轮到时不用再等推送；接不了的节点不推、也不为它锁槽。**预推给批次让路、作废就不推**（代数 68，BUG-6496）：派到槽上的批次（`ready`）先于还在排队的预推，在途的预推若是别的快照就停下、过后补推；提交它的作业已经结束就不推了。**准备中的批次停得掉**：取消、被抢先跑完时，`kill` 对推快照 / 准备 / 还在排队的批次同样生效，当场放名额；准备在对面可能没停的，这个槽记为未了结，下一批先清掉再用。发往云端机器的快照只有 git 报了进展才算有动静，机器收工、换了或失联时随即结束。快照 = HEAD + 未提交改动，密钥按 HEAD（`dist_snapshot.dart`）。
 - **worker 侧进程树**：作业脚本的子进程一律经 `worker_proc.sh` `wp_spawn` 起在**自己的进程组**里（组号 = 子进程 pid），子进程结束后 `wp_reap` 收掉组里剩下的（工具没停的 flutter_tester、它起的守护进程），trap / `worker_kill.sh` 按组杀；子进程已死而组还在时 `worker_kill.sh` 照样收（内核不会把在用的组号分给新进程）。2026-12-02 前子进程用裸 `&` 起、留在脚本（或 ssh 登录 shell）的组里，`kill -- -<子进程>` 什么也打不到，只能杀到动手那一刻收集到的进程树：self-linux 上一个父进程已是 init 的 flutter_tester 留了一天半（0.9 GB）。守卫 `dist_worker_watch_test.dart`（工作脚本不准用裸 `&` + `$!` 起子进程）。
 - **批次临时根放节点声明的 scratch 目录**（BUG-5971 / BUG-5982，`worker_run.sh`）：每批的 TMPDIR 在 `<scratch>/fushi-dist-<uid>-<checkout 哈希>/tmp-<pid>`，不在 checkout 里，也不凭 `$TMPDIR` / `/tmp` 猜。scratch 依次取 `DIST_SCRATCH_DIR`、节点主人写在 `~/.fushi-dist/scratch-dir` 第一行的路径、`/var/tmp`（Windows 为本用户 `%TEMP%`）。开工前检查：目录存在、Linux 上不是 tmpfs / ramfs、可用空间不少于 `DIST_SCRATCH_MIN_MB`（默认 6144），挂载带配额时再以本账户 `fallocate` 试占；不满足就 `error: scratch ...` 退 2（换节点），不让测试撞配额。self-linux 的 /tmp 是带 usrquota 的 tmpfs，kernel .dill 曾撞配额（2026-12-08）。
 - **worker 侧**（`fushi/tool/dist_test/worker_*.sh`）：会话绑定、停滞上限、陈旧锁接管、多份原生库缓存不变，见 [dist 规格](../specs/2026-10-24-distributed-unit-tests.md)「worker 上的活绑定会话与进展」。`worker_slot.sh` 是新设计里 checkout 锁的唯一实现（拿锁 / 心跳 / 接管 / 批间让出 / 宿主程序探测），**不是过渡层**，调度器的 `sched_remote_ssh.dart` 是它唯一的调用方；现在只有 `take` / `drop` / `exes`（票队列与 `yield` 已删；`[waitSeconds]` 参数接受但忽略，是给旧 shim 的兼容，见 §8 登记表）。

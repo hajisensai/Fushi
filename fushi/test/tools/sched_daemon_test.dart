@@ -432,6 +432,100 @@ void main() {
       expect(at(next, 'cloud-3').prepareMs, greaterThanOrEqualTo(80));
     });
 
+    test('a native suite is told at once of a cloud machine that is free now, '
+        'and of no other', () async {
+      final _FakeCloud one = _FakeCloud('cloud-1')
+        ..exes = <String>{'cargo'}
+        ..away = true;
+      final _FakeRemote other = _FakeRemote('r1')..exes = <String>{'cargo'};
+      final SchedDaemon d = await startDaemon(
+        place: schedPlace,
+        remotes: <SchedRemote>[one, other],
+      );
+      final SchedClient c = await SchedClient.connect(
+        purpose: 'heavy$kSchedCloudPurposeSuffix',
+        environment: env(),
+      );
+      clients.add(c);
+      Future<Set<String>> free() async {
+        final Stopwatch sw = Stopwatch()..start();
+        final List<Set<String>> where = await c.placeable(
+          const SchedPlaceableRequest(
+            kind: SchedJobKind.native,
+            works: <SchedWork>[
+              SchedNativeWork(crate: 'fushi_a', suite: NativeSuite.shards),
+            ],
+            capMb: 16384,
+            flutterVersion: '3.50.0',
+          ),
+        );
+        expect(sw.elapsed, lessThan(const Duration(seconds: 1)));
+        return where.single;
+      }
+
+      // Not there: nothing to wait for.
+      expect(await free(), isEmpty);
+      one.away = false;
+      d.debugProbeAll();
+      await _until(
+        () => d
+            .debugWorld()
+            .nodes
+            .where((SchedNode n) => n.capabilities.contains('cargo'))
+            .isNotEmpty,
+      );
+      await _until(
+        () => d
+            .debugWorld()
+            .nodes
+            .firstWhere((SchedNode n) => n.cloud)
+            .capabilities
+            .contains('cargo'),
+      );
+      expect(await free(), <String>{'cloud-1'});
+      for (int i = 0; i < 4; i++) {
+        collect(c.submit(jobReq(1, localAllowed: false)));
+      }
+      await _until(() => one.running.isNotEmpty);
+      expect(await free(), isEmpty);
+    });
+
+    test('a cloud machine is told of work for it that waits or runs there, '
+        'and of none (BUG-6491)', () async {
+      final _FakeCloud one = _FakeCloud('cloud-1');
+      final SchedDaemon d = await startDaemon(
+        place: schedPlace,
+        remotes: <SchedRemote>[one],
+      );
+      d.debugProbeAll();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(one.expected, 0);
+      final SchedClient c = await SchedClient.connect(
+        purpose: 'dist_test$kSchedCloudPurposeSuffix',
+        environment: env(),
+      );
+      clients.add(c);
+      // Two jobs, one place there: one runs, one waits.
+      collect(c.submit(jobReq(1, localAllowed: false)));
+      collect(c.submit(jobReq(1, localAllowed: false)));
+      await _until(() => one.running.isNotEmpty);
+      expect(one.expected, greaterThan(0));
+      final int before = one.expected;
+      d.debugProbeAll();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(one.expected, greaterThan(before));
+      one.finish(0, exitCode: 0);
+      await _until(() => one.running.isNotEmpty);
+      one.finish(0, exitCode: 0);
+      await _until(
+        () => d.debugWorld().running.isEmpty && d.debugWorld().jobs.isEmpty,
+      );
+      final int idle = one.expected;
+      d.debugProbeAll();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(one.expected, idle);
+    });
+
     test('cloud machines are asked for one by one, each counting for the next '
         '(BUG-6451)', () async {
       Future<int> asked(int minutes) async {
@@ -4058,6 +4152,26 @@ void main() {
       await _until(() => here.whereType<SchedRunLocal>().isNotEmpty);
       expect(p.statusLines().join('\n'), contains(': job on '));
       expect(here.whereType<SchedRunLocal>().single.units, <int>[0]);
+      // Native work starts here at once: the shared daemon may not know it.
+      const SchedNativeWork suite = SchedNativeWork(
+        crate: 'fushi_a',
+        suite: NativeSuite.shards,
+      );
+      expect(
+        await c.placeable(
+          const SchedPlaceableRequest(
+            kind: SchedJobKind.native,
+            works: <SchedWork>[suite],
+            capMb: 1000,
+            flutterVersion: '3.50.0',
+          ),
+        ),
+        <Set<String>>[<String>{}],
+      );
+      final List<SchedJobEvent> native = collect(
+        c.submit(jobReq(1, kind: SchedJobKind.native, work: suite)),
+      );
+      await _until(() => native.whereType<SchedRunLocal>().isNotEmpty);
     });
 
     test('no shared daemon: the released one is started first; one that '
@@ -4586,6 +4700,12 @@ class _FakeCloud extends _FakeRemote implements SchedWakeable {
   @override
   bool get coming => false;
 
+  /// Times it was told that work for it is there.
+  int expected = 0;
+
+  @override
+  void expect() => expected++;
+
   /// Not there until it is asked for, and then on its way.
   bool away = false;
   int asked = 0;
@@ -4788,6 +4908,7 @@ class _FakeRemote implements SchedRemote {
   Future<void> prefetch(
     SchedSnapshot snapshot, {
     required void Function(String line) log,
+    bool Function()? wanted,
   }) async {
     prefetched.add(snapshot.commit);
     held.add(0);

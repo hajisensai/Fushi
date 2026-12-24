@@ -45,6 +45,7 @@ String schedCloudConfigPath(String workersConfig) =>
 /// The host executables of a machine that tool/cloud_units/setup.sh set up
 /// (measured 2026-12-23): what is planned with until one has answered.
 const Set<String> kSchedCloudExpects = <String>{
+  'cargo',
   'chrome',
   'dbus-daemon',
   'ffmpeg',
@@ -58,6 +59,11 @@ abstract interface class SchedWakeable {
   /// worth it (sched_policy.dart schedWorthAsking). Called often; asks for the
   /// machine unless it was asked for just now.
   void wanted(Duration waiting, {required void Function(String line) log});
+
+  /// It is there, and work for it waits here or is on its way: it must not
+  /// leave for having nothing to do. Called often; it is told only when it
+  /// would leave otherwise.
+  void expect();
 
   /// It is not there yet, but has just been asked for (or is, as soon as
   /// anything waits): worth waiting for. False again once it is late, so that
@@ -312,8 +318,15 @@ class CloudLink {
   final Future<Map<String, String>> Function() _tips;
 
   final Map<String, _CloudCall> _calls = <String, _CloudCall>{};
+
+  /// Snapshots on their way to the mailbox: no call of the machine's yet,
+  /// but for the machine that was up when they set out, and over with it.
+  final Set<_CloudCall> _sending = <_CloudCall>{};
   final Stopwatch _sinceBeat = Stopwatch();
   String? _outTip;
+
+  /// The machine was told to stay ([CloudIn.stay]); since when.
+  final Stopwatch _sinceStay = Stopwatch();
   CloudOut? _out;
   String? _wake;
   Timer? _timer;
@@ -334,6 +347,29 @@ class CloudLink {
     final CloudOut? o = _out;
     if (o == null || o.closed || o.protocol != kCloudBoxProtocol) return null;
     return _sinceBeat.elapsed < gone ? o : null;
+  }
+
+  /// Work for the machine waits here or is on its way ([SchedWakeable.expect]):
+  /// says so when it would leave before the next time this is asked. Every
+  /// push of the `in` branch says it, so work that is given keeps it too.
+  void expect() {
+    if (_closed || _calls.isNotEmpty) return;
+    final Duration? leaves = up?.leavesIn;
+    if (leaves == null) return;
+    const Duration margin = kCloudStay;
+    if (leaves - _sinceBeat.elapsed > margin) return;
+    if (_sinceStay.isRunning && _sinceStay.elapsed < kCloudStay ~/ 2) return;
+    _sinceStay
+      ..reset()
+      ..start();
+    _publish();
+  }
+
+  /// It would have left by now for all it last said: look before giving it
+  /// anything.
+  bool get mayHaveLeft {
+    final Duration? leaves = up?.leavesIn;
+    return leaves != null && _sinceBeat.elapsed >= leaves;
   }
 
   /// Why there is none.
@@ -387,11 +423,24 @@ class CloudLink {
         for (final _CloudCall c in _calls.values.toList()) {
           await _deliver(c, said, files);
         }
+        for (final _CloudCall c in _sending.toList()) {
+          if (said.boot != c.boot) c.lost(_replaced);
+        }
       }
     }
-    if (up != null) return;
+    if (up == null) _lost();
+  }
+
+  static const String _replaced = 'another cloud machine took its place';
+
+  /// There is no machine: nothing on its way to it or going on there comes
+  /// to anything any more.
+  void _lost() {
     for (final _CloudCall c in _calls.values.toList()) {
       _finish(c, 255, 'fushi-cloud: $downWhy');
+    }
+    for (final _CloudCall c in _sending.toList()) {
+      c.lost(downWhy);
     }
   }
 
@@ -401,7 +450,7 @@ class CloudLink {
     Map<String, String> files,
   ) async {
     if (said.boot != c.boot) {
-      _finish(c, 255, 'fushi-cloud: another cloud machine took its place');
+      _finish(c, 255, 'fushi-cloud: $_replaced');
       return;
     }
     if (!said.exits.containsKey(c.id)) {
@@ -440,7 +489,7 @@ class CloudLink {
   }
 
   void _watch() {
-    if (_calls.isEmpty || _closed) {
+    if ((_calls.isEmpty && _sending.isEmpty) || _closed) {
       _timer?.cancel();
       _timer = null;
       return;
@@ -452,10 +501,7 @@ class CloudLink {
         look()
             .catchError((Object _) {
               // The mailbox was not reached: the machine's silence counts.
-              if (up != null) return;
-              for (final _CloudCall c in _calls.values.toList()) {
-                _finish(c, 255, 'fushi-cloud: $downWhy');
-              }
+              if (up == null) _lost();
             })
             .whenComplete(() => _looking = false),
       );
@@ -485,6 +531,9 @@ class CloudLink {
             CloudIn(
               wake: _wake,
               calls: <String>[for (final _CloudCall c in calls) c.id],
+              stay: calls.isNotEmpty || _sinceStay.isRunning
+                  ? kCloudStay
+                  : Duration.zero,
             ).encode(),
           ),
         };
@@ -527,20 +576,22 @@ class CloudLink {
     if (executable == 'git') {
       return _CloudCall(
         '',
-        (_CloudCall c) => unawaited(_sendCode(c, arguments, workingDirectory!)),
+        (_CloudCall c) => c.sent = _sendCode(c, arguments, workingDirectory!),
       );
     }
     return _CloudCall(arguments.last, _submit);
   }
 
-  /// SshSchedRemote's way to end one ([SchedProcessKill]).
+  /// SshSchedRemote's way to end one ([SchedProcessKill]). Nothing of it
+  /// runs here any more when this returns.
   Future<void> end(Process p) async {
-    if (p is! _CloudCall || p.over) return;
+    if (p is! _CloudCall) return;
     if (_calls.containsKey(p.id)) {
       _finish(p, -1);
     } else {
       p.finish(-1);
     }
+    await p.sent;
   }
 
   void _submit(_CloudCall c) {
@@ -566,10 +617,31 @@ class CloudLink {
     List<String> arguments,
     String repoRoot,
   ) async {
-    // The first one carries the whole tree: said while it goes, since a
-    // push that is silent for kDistPushStall is ended.
-    Timer? alive;
+    final CloudOut? o = up;
+    if (o == null || _closed) {
+      c.lost(downWhy);
+      return;
+    }
+    c.boot = o.boot;
+    _sending.add(c);
+    _watch();
+    // The first one carries the whole tree. What git says of how far it got
+    // is passed on, and only that: a push that is silent for kDistPushStall
+    // is ended. (Until 2026-12-25 a timer said it was going on whatever git
+    // did, and pushes that hung held 16 machines for 23 minutes, BUG-6496.)
+    final Stopwatch since = Stopwatch();
+    void going() {
+      if (since.isRunning && since.elapsed < const Duration(seconds: 5)) {
+        return;
+      }
+      since
+        ..reset()
+        ..start();
+      c.said('fushi-cloud: sending the snapshot\n', error: true);
+    }
+
     try {
+      going();
       final String checkout = arguments
           .firstWhere((String a) => a.contains(':') && !a.startsWith('+'))
           .split(':')
@@ -581,10 +653,6 @@ class CloudLink {
       final String commit = spec.first;
       final String ref = spec.last;
       final String branch = cloudBranch(machine, CloudLeg.code);
-      alive = Timer.periodic(
-        const Duration(seconds: 20),
-        (_) => c.said('fushi-cloud: sending the snapshot\n', error: true),
-      );
       final String tree = (await box.git(<String>[
         'rev-parse',
         '$commit^{tree}',
@@ -594,12 +662,15 @@ class CloudLink {
         tree,
         at: repoRoot,
         within: const Duration(minutes: 30),
+        stop: c.exitCode,
+        heard: going,
       );
       c
         ..command = schedCloudReceive(
           checkout: checkout,
           branch: branch,
           commit: commit,
+          tree: tree,
           ref: ref,
         )
         ..input = await box.git(<String>[
@@ -613,13 +684,18 @@ class CloudLink {
         ..said('fushi-cloud: sending the snapshot: $e\n', error: true)
         ..finish(1);
     } finally {
-      alive?.cancel();
+      _sending.remove(c);
+      _watch();
     }
   }
 
   Future<void> close() async {
     for (final _CloudCall c in _calls.values.toList()) {
       _finish(c, 255, 'fushi-cloud: closed');
+    }
+    for (final _CloudCall c in _sending.toList()) {
+      c.lost('closed');
+      await c.sent;
     }
     await _tail;
     _closed = true;
@@ -633,6 +709,7 @@ String schedCloudReceive({
   required String checkout,
   required String branch,
   required String commit,
+  required String tree,
   required String ref,
 }) =>
     '''
@@ -641,6 +718,8 @@ box=\$FUSHI_CLOUD_BOX
 git -C "\$box" fetch --quiet --no-tags origin '+refs/heads/$branch:refs/cloud/$branch'
 cd "\$HOME/$checkout"
 git fetch --quiet --no-tags "\$box" '+refs/cloud/$branch:refs/dist/received'
+have=\$(git rev-parse 'refs/dist/received^{tree}')
+[ "\$have" = $tree ] || { echo "the mailbox has the files of \$have, not $tree" >&2; exit 1; }
 got=\$(git hash-object -t commit -w --stdin)
 [ "\$got" = $commit ] || { echo "the snapshot arrived as \$got, not $commit" >&2; exit 1; }
 grep -qx $commit .git/shallow 2> /dev/null || echo $commit >> .git/shallow
@@ -675,6 +754,14 @@ class _CloudCall implements Process {
   final Completer<int> _exit = Completer<int>();
 
   bool get over => _exit.isCompleted;
+
+  /// A snapshot: done with once nothing of the push runs here any more.
+  Future<void>? sent;
+
+  void lost(String why) {
+    said('fushi-cloud: $why\n', error: true);
+    finish(255);
+  }
 
   void said(String text, {required bool error}) {
     if (over) return;
@@ -773,8 +860,18 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
   SchedRemote? _node;
   String? _boot;
 
-  /// ready() until yieldSlot(): the node in between stays the one it was.
-  bool _inUse = false;
+  /// ready() until yieldSlot(). One object for each use: a use's end is not
+  /// the next one's, which may have begun while the last let the machine go.
+  Object? _use;
+
+  /// [_use] is on [_node], which stays the one it is until the use's end.
+  bool _onNode = false;
+
+  /// The use that was told to stop ([kill]).
+  Object? _stopped;
+
+  /// What the last use pushed is out ([yieldSlot]).
+  Future<void>? _settling;
   bool _waking = false;
 
   /// Since when work waits for this machine and none was there, and when the
@@ -842,7 +939,7 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
       return SchedProbe(reachable: false, why: '${link.downWhy}${_asked()}');
     }
     _answered(up);
-    if (up.boot != _boot && !_inUse) {
+    if (up.boot != _boot && !_onNode) {
       if (_boot case final String was) forget(_config(was));
       _boot = up.boot;
       _node = make(_config(up.boot));
@@ -856,10 +953,22 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
     SchedSnapshot snapshot, {
     required void Function(String line) log,
   }) async {
+    final Object use = _use = Object();
+    // The last use lets the slot go first.
+    await _settling;
+    _onNode = false;
     // That the node is healthy is on record for every scheduler here: this
     // one may have only just started and not have looked yet.
     String? why;
-    if (_node == null || link.up?.boot != _boot) why = (await probe()).why;
+    if (_node == null || link.up?.boot != _boot || link.mayHaveLeft) {
+      why = (await probe()).why;
+    }
+    if (identical(_stopped, use)) {
+      throw SchedRemoteFailure(
+        SchedRemoteFailureKind.other,
+        'stopped before it was sent',
+      );
+    }
     final SchedRemote? node = _node;
     if (node == null || link.up?.boot != _boot) {
       throw SchedRemoteFailure(
@@ -867,17 +976,35 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
         why ?? link.downWhy,
       );
     }
-    _inUse = true;
-    await node.ready(slot, snapshot, log: log);
+    _onNode = true;
+    // The snapshot is on its way for minutes, and no call says so yet.
+    link.expect();
+    try {
+      await node.ready(slot, snapshot, log: log);
+    } on SchedRemoteFailure catch (f) {
+      if (link.up?.boot == _boot) rethrow;
+      // Whatever the step came to, it is not about this machine any more.
+      throw SchedRemoteFailure(
+        SchedRemoteFailureKind.gone,
+        '${link.up == null ? link.downWhy : CloudLink._replaced}: ${f.message}',
+      );
+    }
   }
 
   @override
   Future<void> prefetch(
     SchedSnapshot snapshot, {
     required void Function(String line) log,
+    bool Function()? wanted,
   }) async {
     if (link.up?.boot != _boot) return;
-    await _node?.prefetch(snapshot, log: log);
+    link.expect();
+    final String? boot = _boot;
+    await _node?.prefetch(
+      snapshot,
+      log: log,
+      wanted: () => link.up?.boot == boot && (wanted?.call() ?? true),
+    );
   }
 
   @override
@@ -900,7 +1027,10 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
   );
 
   @override
-  Future<void> kill(int slot) async => _node?.kill(slot);
+  Future<void> kill(int slot) async {
+    _stopped = _use;
+    await _node?.kill(slot);
+  }
 
   @override
   Future<String> updateScripts() async =>
@@ -908,13 +1038,17 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
 
   @override
   Future<void> yieldSlot(int slot) async {
+    final Object? use = _use;
     try {
       // Before another scheduler here may use the machine: a push of ours
       // that lands after its first would take its calls off the list.
-      await link.settled();
+      await (_settling = link.settled());
       await _node?.yieldSlot(slot);
     } finally {
-      _inUse = false;
+      if (identical(_use, use)) {
+        _use = null;
+        _onNode = false;
+      }
     }
   }
 
@@ -930,6 +1064,11 @@ class CloudSchedRemote implements SchedRemote, SchedWakeable {
   Future<void>? _closing;
 
   // ----------------------------------------------------------------- wake
+
+  @override
+  void expect() {
+    if (_closing == null) link.expect();
+  }
 
   ({int askedMs, int tries, String? why}) _read() {
     try {

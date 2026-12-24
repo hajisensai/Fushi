@@ -461,8 +461,9 @@ abstract class SchedClient {
   Future<SchedStatus> status();
 
   /// For each of [request]'s works, the other machines that could run it
-  /// at all (sched_policy.dart schedRemoteCandidates); empty sets when the
-  /// scheduler is off.
+  /// at all (sched_policy.dart schedRemoteCandidates); of native work, the
+  /// cloud machine that would start it now, answered at once. Empty sets when
+  /// the scheduler is off.
   Future<List<Set<String>>> placeable(SchedPlaceableRequest request);
 
   /// Closes the session (cancels whatever is left).
@@ -1483,6 +1484,7 @@ class _PrivateScopeClient implements SchedClient {
   @override
   SchedJobHandle submit(SchedJobRequest r) {
     if (!schedJobMayGoElsewhere(r)) return _own.submit(r);
+    if (r.kind == SchedJobKind.native) return _own.submit(schedJobHereOnly(r));
     return _DeferredJob(
       'd${++_seq}',
       _link.link().then((SchedDelegateHello h) {
@@ -1516,7 +1518,12 @@ class _PrivateScopeClient implements SchedClient {
 
   @override
   Future<List<Set<String>>> placeable(SchedPlaceableRequest r) async {
-    final SchedClient? shared = (await _link.link()).client;
+    // Native work starts here at once: it does not wait for a session with
+    // the shared daemon, which may have to be started and, released earlier,
+    // may not know the kind.
+    final SchedClient? shared = r.kind == SchedJobKind.native
+        ? null
+        : (await _link.link()).client;
     if (shared == null) {
       return <Set<String>>[for (final SchedWork _ in r.works) <String>{}];
     }

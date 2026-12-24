@@ -373,6 +373,26 @@ class _LockLost implements Exception {
   final String message;
 }
 
+/// Told to stop before or while it was at it ([_Work.stopped]).
+class _Stopped implements Exception {
+  const _Stopped();
+}
+
+/// A ready() or a prefetch on a slot.
+class _Work {
+  _Work({this.push});
+
+  /// A prefetch: the commit it pushes. Null: a ready().
+  final String? push;
+
+  bool stopped = false;
+
+  /// Its step going on here now, if it is one that may be ended (a take may
+  /// not: the lock it asked for would be held there under a tenure nobody
+  /// here knows).
+  Process? process;
+}
+
 class _Slot {
   _Slot(this.index, this.claim);
 
@@ -418,6 +438,15 @@ class _Slot {
   /// The kill of the run in flight (kill(), or the run's own timeout /
   /// stall): completes with whether the far end confirmed it. One per run.
   Future<bool>? killing;
+
+  /// What the slot's queue ([tail]) is at.
+  _Work? work;
+
+  /// The daemon's ready(), queued or going on.
+  _Work? readying;
+
+  /// ready() calls in the queue: a prefetch lets them go first.
+  int readiesQueued = 0;
 
   /// Serializes ready / prefetch / release on this slot.
   Future<void> tail = Future<void>.value();
@@ -666,6 +695,11 @@ class SshSchedRemote implements SchedRemote {
     '${_label(s)}: node closed',
   );
 
+  SchedRemoteFailure _stoppedFailure(_Slot s) => SchedRemoteFailure(
+    SchedRemoteFailureKind.other,
+    '${_label(s)}: stopped while it was getting ready',
+  );
+
   bool get _shim => config.kind == DistWorkerKind.sshShim;
 
   _Slot _slot(int slot) {
@@ -787,6 +821,7 @@ class SshSchedRemote implements SchedRemote {
     String? input,
     Duration? stallAfter,
     bool onceStreaming = false,
+    _Work? work,
     required Duration ceiling,
   }) => _bounded(
     distSshExecutable(),
@@ -794,6 +829,7 @@ class SshSchedRemote implements SchedRemote {
     input: input,
     stallAfter: stallAfter,
     onceStreaming: onceStreaming,
+    work: work,
     ceiling: ceiling,
   );
 
@@ -805,23 +841,50 @@ class SshSchedRemote implements SchedRemote {
     String? workingDirectory,
     Duration? stallAfter,
     bool onceStreaming = false,
+    _Work? work,
     required Duration ceiling,
   }) async {
+    if (work != null && work.stopped) throw const _Stopped();
     final Process p = await _start(
       executable,
       args,
       environment: environment,
       workingDirectory: workingDirectory,
     );
-    await _feed(p, input);
-    return collectDistProcess(
-      p,
-      stallAfter: stallAfter,
-      onceStreaming: onceStreaming,
-      ceiling: ceiling,
-      kill: () => _end(p),
-      afterExit: () => _end(p),
-    );
+    work?.process = p;
+    try {
+      await _feed(p, input);
+      if (work != null && work.stopped) unawaited(_end(p));
+      return await collectDistProcess(
+        p,
+        stallAfter: stallAfter,
+        onceStreaming: onceStreaming,
+        ceiling: ceiling,
+        kill: () => _end(p),
+        afterExit: () => _end(p),
+      );
+    } finally {
+      work?.process = null;
+    }
+  }
+
+  /// Ends [w]: it throws [_Stopped] where it is, or before its next step.
+  void _stop(_Work w) {
+    w.stopped = true;
+    final Process? p = w.process;
+    if (p != null) {
+      unawaited(
+        _end(p).catchError((Object _) {
+          // Already gone.
+        }),
+      );
+    }
+  }
+
+  /// Ends the push of a prefetch [s] is at, unless it is of [but].
+  void _stopPush(_Slot s, {String? but}) {
+    final _Work? w = s.work;
+    if (w != null && w.push != null && w.push != but) _stop(w);
   }
 
   Future<void> _feed(Process p, String? input) async {
@@ -938,17 +1001,30 @@ class SshSchedRemote implements SchedRemote {
   }) {
     final _Slot s = _slot(slot);
     if (_closed) return Future<void>.error(_closedFailure(s));
+    final _Work w = s.readying = _Work();
+    s.readiesQueued++;
+    // A batch does not wait for snapshots nothing runs of yet (BUG-6496).
+    _stopPush(s, but: snapshot.commit);
     return _serial(s, () async {
+      s.readiesQueued--;
       if (_closed) throw _closedFailure(s);
+      if (w.stopped) throw _stoppedFailure(s);
       if (!_enter(s)) {
         throw SchedRemoteFailure(SchedRemoteFailureKind.taken, _inUseWhy(s));
       }
-      s.inUse = true;
+      s
+        ..inUse = true
+        ..work = w;
       try {
         await _readyLoop(s, snapshot, log);
+      } on _Stopped {
+        throw _stoppedFailure(s);
       } finally {
+        s.work = null;
         _save(s);
       }
+    }).whenComplete(() {
+      if (identical(s.readying, w)) s.readying = null;
     });
   }
 
@@ -1290,9 +1366,12 @@ class SshSchedRemote implements SchedRemote {
         ],
         workingDirectory: snapshot.repoRoot,
         environment: <String, String>{'GIT_SSH_COMMAND': sshCommand},
+        work: s.work,
         stallAfter: kDistPushStall,
         ceiling: kDistPrepareCeiling,
       );
+    } on _Stopped {
+      rethrow;
     } on Object catch (e) {
       throw SchedRemoteFailure(
         SchedRemoteFailureKind.other,
@@ -1305,6 +1384,7 @@ class SshSchedRemote implements SchedRemote {
       '${watch.elapsed.inSeconds}s)\n${r.stdout}'
       '${distCollapseProgress('${r.stderr}')}',
     );
+    if (r.exitCode != 0 && (s.work?.stopped ?? false)) throw const _Stopped();
     if (done.stalled || done.overran) {
       throw SchedRemoteFailure(
         SchedRemoteFailureKind.unreachable,
@@ -1402,8 +1482,11 @@ class SshSchedRemote implements SchedRemote {
         remote,
         stallAfter: kDistPrepareStall,
         onceStreaming: true,
+        work: s.work,
         ceiling: kDistPrepareCeiling,
       );
+    } on _Stopped {
+      rethrow;
     } on Object catch (e) {
       throw SchedRemoteFailure(
         SchedRemoteFailureKind.other,
@@ -1422,6 +1505,11 @@ class SshSchedRemote implements SchedRemote {
       '${watch.elapsed.inSeconds}s)\n${said.out}${r.stderr}',
     );
     final String where = '$step on ${_label(s)}';
+    if (said.marked == null && (s.work?.stopped ?? false)) {
+      // Only its end here is known to be over: the next take ends the rest.
+      _unsettle(s..lost(), '$where: stopped');
+      throw const _Stopped();
+    }
     if (done.stalled || done.overran) {
       // Whatever the far end did with the lock, it is not to be trusted.
       s.lost();
@@ -1481,27 +1569,40 @@ class SshSchedRemote implements SchedRemote {
   Future<void> prefetch(
     SchedSnapshot snapshot, {
     required void Function(String line) log,
+    bool Function()? wanted,
   }) async {
     if (_closed) return;
+    // Its turn on one slot; true: another one, behind the batch that is
+    // getting ready there.
+    Future<bool> turn(_Slot s) async {
+      if (_closed || !(wanted?.call() ?? true)) return false;
+      if (s.readiesQueued > 0) return true;
+      // Claimed already: by this scheduler's batch (ready() until
+      // yieldSlot()), whose claim stays. Else claimed for this push
+      // only -- never kept, so a prefetch does not keep the slot from
+      // the other schedulers here.
+      final bool mine = s.claim.claimed;
+      if (!mine && !_enter(s)) {
+        log('prefetch to ${_inUseWhy(s)}; skipped');
+        return false;
+      }
+      s.work = _Work(push: snapshot.commit);
+      try {
+        await _prefetchSlot(s, snapshot, log);
+        return false;
+      } on _Stopped {
+        return true;
+      } finally {
+        s.work = null;
+        mine ? _save(s) : _leave(s);
+      }
+    }
+
     await Future.wait(<Future<void>>[
       for (final _Slot s in _slots)
-        _serial(s, () async {
-          if (_closed) return;
-          // Claimed already: by this scheduler's batch (ready() until
-          // yieldSlot()), whose claim stays. Else claimed for this push
-          // only -- never kept, so a prefetch does not keep the slot from
-          // the other schedulers here.
-          final bool mine = s.claim.claimed;
-          if (!mine && !_enter(s)) {
-            log('prefetch to ${_inUseWhy(s)}; skipped');
-            return;
-          }
-          try {
-            await _prefetchSlot(s, snapshot, log);
-          } finally {
-            mine ? _save(s) : _leave(s);
-          }
-        }),
+        () async {
+          while (await _serial(s, () => turn(s))) {}
+        }(),
     ]);
   }
 
@@ -2092,6 +2193,20 @@ class SshSchedRemote implements SchedRemote {
                     '${work.build.request.map(shellQuote).join(' ')}',
           input: '',
         );
+      case SchedNativeWork():
+        if (_shim) {
+          throw DistWorkerError('a native suite never goes through the shim');
+        }
+        // A cold crate registry downloads: the prepare environment.
+        final String env = _envWords(config.prepareEnv);
+        return (
+          remote:
+              '${_prefix(s)}${_ownerCheck(tenure)}'
+              '$cap${env.isEmpty ? '' : 'env $env '}'
+              '${_trustedScript(s, 'worker_native.sh')} '
+              '${work.request.map(shellQuote).join(' ')}',
+          input: '',
+        );
     }
   }
 
@@ -2160,7 +2275,15 @@ class SshSchedRemote implements SchedRemote {
   @override
   Future<void> kill(int slot) async {
     final _Slot s = _slot(slot);
-    if (!s.running) return;
+    if (!s.running) {
+      final _Work? w = s.readying;
+      if (w == null) return;
+      // Getting ready, or in the queue for it: it does not go on, and it
+      // does not wait for a push that is ahead of it either (BUG-6496).
+      _stop(w);
+      _stopPush(s);
+      return;
+    }
     s.killed = true;
     // Not started yet: run() sees killed before or right after it starts.
     if (s.process == null) return;
@@ -2370,7 +2493,7 @@ SchedProbe schedProbeOf(Map<String, String> hello, {bool shim = false}) {
       final int mb? when mb > 0 => mb,
       _ => null,
     },
-    executables: schedExesOf(hello['exes']),
+    executables: schedExesOf(hello['exes'], shim: shim),
     scripts: shim ? SchedWorkerScripts.fromHello(hello) : null,
     prepareMissing: switch (hello['prepare_missing']) {
       final String m when m.trim().isNotEmpty => m.trim(),

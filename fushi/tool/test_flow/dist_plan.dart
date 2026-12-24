@@ -107,6 +107,10 @@ class DistHostExecutable {
   final List<List<String>> markers;
 }
 
+/// The capability a whole native test suite asks for (sched_work.dart
+/// SchedNativeWork).
+const String kDistCargo = 'cargo';
+
 /// Every host executable a test may need. The class of tests this keeps
 /// right: a suite that starts one is sent only to nodes whose probe found
 /// it (2026-11-30: a node script test started node on wight-mac, which has
@@ -114,6 +118,7 @@ class DistHostExecutable {
 /// registry complete: every program a test starts by name is either here or
 /// in [kDistBaselinePrograms].
 const List<DistHostExecutable> kDistHostExecutables = <DistHostExecutable>[
+  DistHostExecutable(capability: kDistCargo, programs: <String>{'cargo'}),
   DistHostExecutable(
     capability: 'node',
     programs: <String>{'node', 'node.exe', 'nodejs'},

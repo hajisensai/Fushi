@@ -685,7 +685,7 @@ void main() {
       );
       expect(
         libs,
-        contains("Get-NativeCrateList -Filter @('--android-local')"),
+        contains("Select-NativeCrates -Filter @('--android-local')"),
       );
       expect(libs, contains("'build-env'"));
     });

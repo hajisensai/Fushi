@@ -8,6 +8,9 @@
 # 3. 测试打印 BG_DL_GO_BACKGROUND 时把「设置」拉到前台（本 app 进后台），BG_SECONDS 秒后切回；
 # 4. 统计后台窗口内服务器发出的字节：native 应持续在发，dio（对照组）应基本停住。
 set -u
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../tool/heavy_enter.sh"
+heavy_enter "${BASH_SOURCE[0]}" "$@"
+
 UDID=${1:?udid}
 KIND=${2:-native}
 PORT=${BG_DL_PORT:-8765}

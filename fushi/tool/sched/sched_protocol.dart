@@ -530,7 +530,13 @@ const int kSchedProtocol = 1;
 /// the job are done with it sooner (BUG-6450). A cloud machine is asked for
 /// while the work that waits keeps it busy longer than it takes to come and
 /// get ready (BUG-6451). Wire unchanged.
-const int kSchedGeneration = 67;
+///
+/// 68: a cloud machine is told of work on its way to it, says when it would
+/// leave, and leaves only if its inbox still is what it read (BUG-6491).
+/// Native work (cargo, cmake, ctest) is a kind of its own, which starts here
+/// at once and is booked; a whole suite of it goes to a cloud machine that is
+/// free now (`placeable` says so at once, BUG-6493). Message fields unchanged.
+const int kSchedGeneration = 68;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

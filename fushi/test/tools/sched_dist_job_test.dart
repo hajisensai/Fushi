@@ -548,6 +548,7 @@ void main() {
           SchedJobKind.test || SchedJobKind.itest => HeavyKind.test,
           SchedJobKind.analyze => HeavyKind.analyze,
           SchedJobKind.build => HeavyKind.build,
+          SchedJobKind.native => HeavyKind.native,
           SchedJobKind.other => HeavyKind.other,
         };
         expect(

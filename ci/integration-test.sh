@@ -20,6 +20,8 @@
 # remaining targets; failures are collected and reported in the final summary.
 set -uo pipefail
 
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../tool/heavy_enter.sh"
+
 ADB="${ADB:-$(command -v adb 2>/dev/null || echo /d/android_sdk/platform-tools/adb)}"
 EMULATOR="${EMULATOR:-$(command -v emulator 2>/dev/null || echo /d/android_sdk/emulator/emulator)}"
 FLUTTER="${FLUTTER:-$(command -v flutter 2>/dev/null || echo /d/flutter_sdk/flutter_extracted/flutter/bin/flutter)}"
@@ -138,7 +140,7 @@ cd "$REPO_ROOT/fushi"
 # ── Build once ──
 if [ "$SKIP_BUILD" = false ]; then
   echo ">>> Building debug APK (once)..."
-  if ! "$FLUTTER" build apk --debug; then
+  if ! heavy_run "$FLUTTER" build apk --debug; then
     echo ">>> FAIL: build failed." >&2
     exit 1
   fi

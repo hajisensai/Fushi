@@ -23,6 +23,7 @@ import '../../tool/sched/sched_remote.dart';
 import '../../tool/sched/sched_remote_claims.dart';
 import '../../tool/sched/sched_remote_ssh.dart';
 import '../../tool/sched/sched_work.dart';
+import '../helpers/real_until.dart';
 import '../../tool/test_flow/dist_plan.dart';
 import '../../tool/sched/sched_worker_config.dart';
 import '../../tool/sched/sched_worker_scripts.dart';
@@ -157,6 +158,7 @@ class _Transport {
 
   _Reply Function(_Call call) reply;
   final List<_Call> calls = <_Call>[];
+  final List<_FakeProcess> live = <_FakeProcess>[];
 
   /// Batches (`run ...`) whose stdout stays open after they exit.
   bool holdRunStdout = false;
@@ -199,6 +201,7 @@ class _Transport {
         }),
       );
     });
+    live.add(p);
     return p;
   }
 
@@ -352,6 +355,130 @@ void main() {
         'prepare 1 $_b',
       ]);
       expect(node.warmCommit(0), _b);
+    },
+  );
+
+  group(
+    'getting ready can be stopped, and waits for no prefetch (BUG-6496)',
+    () {
+      final Matcher stopped = throwsA(
+        isA<SchedRemoteFailure>().having(
+          (SchedRemoteFailure f) => f.message,
+          'message',
+          contains('stopped while it was getting ready'),
+        ),
+      );
+      setUp(
+        () => node = make(
+          const DistWorkerConfig(
+            name: 'friend',
+            kind: DistWorkerKind.sshShim,
+            platform: DistPlatform.linux,
+            host: 'u@friend',
+          ),
+        ),
+      );
+
+      /// Pushes of [commit] never end by themselves.
+      void hang(String commit) =>
+          t.reply = (_Call c) =>
+              c.isGit && c.args.any((String a) => a.startsWith('+$commit:'))
+              ? (out: '', err: '', exit: null)
+              : _happy(c);
+      Future<void> pushing(int n) => untilReal(
+        () => t.pushes.length == n,
+        what: '${t.pushes.length} push(es), not $n',
+      );
+
+      test('a kill while the snapshot is being pushed ends the push', () async {
+        hang(_a);
+        final Future<void> ready = node.ready(0, _snapA, log: log);
+        final Future<void> ended = expectLater(ready, stopped);
+        await pushing(1);
+        await node.kill(0);
+        await ended;
+        await node.yieldSlot(0);
+        // The slot is as good as before.
+        await node.ready(0, _snapB, log: log);
+        expect(node.warmCommit(0), _b);
+      });
+
+      test('a kill while it prepares ends the prepare, and the next batch '
+          'first ends what is left of it there', () async {
+        t.reply = (_Call c) => !c.isGit && c.step.startsWith('prepare ')
+            ? (out: '', err: '', exit: null)
+            : _happy(c);
+        final Future<void> ended = expectLater(
+          node.ready(0, _snapA, log: log),
+          stopped,
+        );
+        await untilReal(
+          () => t.where('prepare').isNotEmpty,
+          what: 'no prepare',
+        );
+        await node.kill(0);
+        await ended;
+        await node.yieldSlot(0);
+        expect(node.warmCommit(0), isNull);
+        t.reply = _happy;
+        await node.ready(0, _snapB, log: log);
+        expect(t.where('kill'), hasLength(1));
+      });
+
+      test(
+        'a kill while it waits behind a push of the same snapshot',
+        () async {
+          hang(_a);
+          bool wanted = true;
+          final Future<void> prefetch = node.prefetch(
+            _snapA,
+            log: log,
+            wanted: () => wanted,
+          );
+          await pushing(1);
+          final Future<void> ended = expectLater(
+            node.ready(0, _snapA, log: log),
+            stopped,
+          );
+          wanted = false;
+          await node.kill(0);
+          await ended;
+          await prefetch;
+        },
+      );
+
+      test(
+        'ready goes ahead of the prefetches, which are made up for',
+        () async {
+          hang(_a);
+          final Future<void> first = node.prefetch(_snapA, log: log);
+          await pushing(1);
+          bool wanted = true;
+          final Future<void> dropped = node.prefetch(
+            _snapA,
+            log: log,
+            wanted: () => wanted,
+          );
+          final Future<void> ready = node.ready(0, _snapB, log: log);
+          await ready;
+          expect(node.warmCommit(0), _b);
+          wanted = false;
+          t.reply = _happy;
+          await dropped;
+          // The one that gave way may be at its push again since before that.
+          await pushing(3);
+          for (final _FakeProcess p in t.live) {
+            p.exit(0);
+          }
+          await first;
+          expect(
+            t.pushes.map(
+              (_Call c) => c.args.any((String a) => a.startsWith('+$_b:')),
+            ),
+            <bool>[false, true, false],
+          );
+        },
+      );
     },
   );
 

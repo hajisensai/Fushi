@@ -1,0 +1,518 @@
+// What counts as a heavy command, in one place. Everything else that has to
+// know derives from it:
+//   * tool/heavy.dart books a run by its [HeavyCommand.kind]
+//     (heavy_budget.dart classifyHeavyCommand);
+//   * the Claude Code hook tool/claude_hooks/require_heavy_lease.mjs sends a
+//     bare one through the scheduler; it reads heavy_commands.json, which
+//     `dart tool/gen_heavy_commands.dart` writes from here;
+//   * the table in docs/agent/heavy-lease.md, written by the same tool;
+//   * test/tools/heavy_commands_test.dart: the two above are current, and no
+//     script in the repository starts one of these commands without being in
+//     [kHeavyScripts] -- which says how it gets to the scheduler.
+//
+// Plain data, no imports but the kinds.
+import 'heavy_budget.dart' show HeavyKind;
+
+/// A tool whose runs are heavy.
+class HeavyCommand {
+  const HeavyCommand({
+    required this.exe,
+    required this.kind,
+    this.verbs = const <String>{},
+    this.firstArg,
+    this.hook = true,
+    this.targetedVerbs = const <String>{},
+    this.devVerbs = const <String>{},
+    this.valueOptions = const <String>{},
+    this.releaseOptions = const <String>{},
+    this.targetedOptions = const <String>{},
+  });
+
+  /// Its names, without directory or `.exe` / `.bat` / `.cmd`.
+  final Set<String> exe;
+  final HeavyKind kind;
+
+  /// Its first word that is no option must be one of these; empty: any.
+  final Set<String> verbs;
+
+  /// Its very first argument must be this.
+  final String? firstArg;
+
+  /// The hook reroutes a bare run (false: heavy.dart only books it so).
+  final bool hook;
+
+  /// Of [verbs]: with a name filter, and none of [releaseOptions], the run is
+  /// one step of an edit loop -- seconds of work -- and is left alone.
+  /// [valueOptions] take the next word as their value (so it is no filter).
+  /// [devVerbs] are such a step without a filter: an incremental, unoptimized
+  /// build.
+  final Set<String> targetedVerbs;
+  final Set<String> devVerbs;
+  final Set<String> valueOptions;
+  final Set<String> releaseOptions;
+
+  /// With any of these it is such a step, or no run at all.
+  final Set<String> targetedOptions;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'exe': _sorted(exe),
+    'kind': kind.name,
+    'verbs': _sorted(verbs),
+    'firstArg': firstArg,
+    'targetedVerbs': _sorted(targetedVerbs),
+    'devVerbs': _sorted(devVerbs),
+    'valueOptions': _sorted(valueOptions),
+    'releaseOptions': _sorted(releaseOptions),
+    'targetedOptions': _sorted(targetedOptions),
+  };
+}
+
+List<String> _sorted(Set<String> s) => s.toList()..sort();
+
+const List<HeavyCommand> kHeavyCommands = <HeavyCommand>[
+  HeavyCommand(
+    exe: <String>{'flutter'},
+    verbs: <String>{'test'},
+    kind: HeavyKind.test,
+  ),
+  HeavyCommand(
+    exe: <String>{'dart'},
+    verbs: <String>{'test'},
+    kind: HeavyKind.test,
+  ),
+  // `dart analyze` starts the same analysis server as `flutter analyze`: on
+  // fushi/ that is 20-40 GB of commit. Four of them left behind by ended
+  // sessions took the machine to 191/192 GB (2026-11-29).
+  HeavyCommand(
+    exe: <String>{'flutter', 'dart'},
+    verbs: <String>{'analyze'},
+    kind: HeavyKind.analyze,
+  ),
+  HeavyCommand(
+    exe: <String>{'flutter', 'dart'},
+    verbs: <String>{'build'},
+    kind: HeavyKind.build,
+  ),
+  HeavyCommand(
+    exe: <String>{'flutter', 'dart'},
+    verbs: <String>{'run'},
+    kind: HeavyKind.build,
+    hook: false,
+  ),
+  HeavyCommand(
+    exe: <String>{'gradlew', 'gradle', 'xcodebuild'},
+    kind: HeavyKind.build,
+  ),
+  HeavyCommand(
+    exe: <String>{'cargo'},
+    verbs: <String>{'build', 'b', 'test', 't', 'bench', 'nextest', 'ndk'},
+    kind: HeavyKind.native,
+    targetedVerbs: <String>{'test', 't', 'nextest'},
+    devVerbs: <String>{'build', 'b'},
+    valueOptions: <String>{
+      '--manifest-path',
+      '-p',
+      '--package',
+      '--exclude',
+      '-F',
+      '--features',
+      '--target',
+      '--target-dir',
+      '--profile',
+      '--cargo-profile',
+      '-j',
+      '--jobs',
+      '--test',
+      '--bin',
+      '--example',
+      '--bench',
+      '--color',
+      '--message-format',
+      '--config',
+      '--test-threads',
+      '--skip',
+      '--format',
+      '-Z',
+    },
+    releaseOptions: <String>{'-r', '--release', '--profile=release'},
+  ),
+  HeavyCommand(
+    exe: <String>{'cmake'},
+    firstArg: '--build',
+    kind: HeavyKind.native,
+  ),
+  HeavyCommand(
+    exe: <String>{'ctest'},
+    kind: HeavyKind.native,
+    targetedOptions: <String>{
+      '-R',
+      '--tests-regex',
+      '-I',
+      '--tests-information',
+      '-N',
+      '--show-only',
+      '--version',
+      '--help',
+    },
+  ),
+];
+
+/// How the heavy work of a script gets to the scheduler.
+enum HeavyScriptEntry {
+  /// It enters by itself (tool/heavy_enter.sh / .ps1, or heavy.dart in its
+  /// own code): started by hand or by another tool, with or without a hook.
+  self,
+
+  /// A step of one that does. Started on its own by an agent, the hook
+  /// reroutes it like a command.
+  inner,
+
+  /// Runs only where there is no scheduler: CI, a container, a dist worker
+  /// (which is the scheduler's own far end).
+  elsewhere,
+
+  /// Its heavy words are not runs of its own: text, fixtures, or a list of
+  /// commands that reach heavy.dart one by one.
+  text,
+}
+
+/// A script (a path from the repository root; `*` is any run of characters
+/// but `/`) that starts one of [kHeavyCommands].
+class HeavyScript {
+  const HeavyScript(this.path, this.entry, this.why, {this.kind});
+
+  final String path;
+  final HeavyScriptEntry entry;
+  final String why;
+
+  /// What heavy.dart books it as; null: it never gets there as a whole.
+  final HeavyKind? kind;
+
+  bool matches(String repoPath) => heavyPathMatches(path, repoPath);
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'path': path,
+    'kind': kind?.name,
+  };
+}
+
+const List<HeavyScript> kHeavyScripts = <HeavyScript>[
+  // --------------------------------------------------------------- native
+  HeavyScript(
+    'tool/native_libs.ps1',
+    HeavyScriptEntry.self,
+    'enters only for what it has to compile',
+    kind: HeavyKind.native,
+  ),
+  HeavyScript(
+    'tool/native_libs.sh',
+    HeavyScriptEntry.self,
+    'enters only for what it has to compile',
+    kind: HeavyKind.native,
+  ),
+  HeavyScript(
+    'tool/rust_test.sh',
+    HeavyScriptEntry.self,
+    'a whole Rust suite; with a name filter it is an edit loop and just runs',
+    kind: HeavyKind.native,
+  ),
+  HeavyScript(
+    'tool/cpp_test.sh',
+    HeavyScriptEntry.self,
+    'the whole C++ dictionary suite',
+    kind: HeavyKind.native,
+  ),
+  HeavyScript(
+    'native/*/build_*.ps1',
+    HeavyScriptEntry.inner,
+    'one crate, started by tool/native_libs.ps1',
+    kind: HeavyKind.native,
+  ),
+  HeavyScript(
+    'native/*/build_*.sh',
+    HeavyScriptEntry.inner,
+    'one crate, started by tool/native_libs.sh, a worker or Xcode',
+    kind: HeavyKind.native,
+  ),
+  HeavyScript(
+    'native/*/build.sh',
+    HeavyScriptEntry.inner,
+    'one crate',
+    kind: HeavyKind.native,
+  ),
+  HeavyScript(
+    'native/*/tests/run_*.bat',
+    HeavyScriptEntry.inner,
+    'the C++ suite with MSVC',
+    kind: HeavyKind.native,
+  ),
+  HeavyScript(
+    'native/*/tests/run_all.sh',
+    HeavyScriptEntry.inner,
+    'the C++ suite, started by tool/cpp_test.sh',
+    kind: HeavyKind.native,
+  ),
+  HeavyScript(
+    'native/*/tools/build_distribution.ps1',
+    HeavyScriptEntry.inner,
+    'the hook helper',
+    kind: HeavyKind.native,
+  ),
+  HeavyScript(
+    'native/*/tools/*.py',
+    HeavyScriptEntry.text,
+    'print a verification plan',
+  ),
+  HeavyScript('native/*/tests/*.py', HeavyScriptEntry.text, 'fixtures'),
+  HeavyScript(
+    'native/*/tests/fixtures/*/generate.py',
+    HeavyScriptEntry.text,
+    'named in a comment',
+  ),
+  HeavyScript(
+    'fushi/ios/build_*.sh',
+    HeavyScriptEntry.inner,
+    'an Xcode phase of a flutter build',
+  ),
+  HeavyScript(
+    'fushi/macos/bundle_fushi_aacs.sh',
+    HeavyScriptEntry.inner,
+    'an Xcode phase of a flutter build',
+  ),
+  HeavyScript(
+    'tool/gen_srs_kernel_ops.sh',
+    HeavyScriptEntry.text,
+    'one test by name: a targeted run',
+  ),
+  HeavyScript(
+    'tool/native_crates.py',
+    HeavyScriptEntry.text,
+    'checks what the build scripts say',
+  ),
+  HeavyScript('tool/native_crates_test.py', HeavyScriptEntry.text, 'fixtures'),
+  // ------------------------------------------------------------- the app
+  HeavyScript(
+    'fushi/tool/run_windows_itest.ps1',
+    HeavyScriptEntry.self,
+    'an integration test on this desktop',
+    kind: HeavyKind.build,
+  ),
+  HeavyScript(
+    'fushi/tool/design_preview/render_previews.*',
+    HeavyScriptEntry.self,
+    'a flutter test that renders pages',
+    kind: HeavyKind.test,
+  ),
+  HeavyScript(
+    'fushi/tool/ios_background_download_host.sh',
+    HeavyScriptEntry.self,
+    'an integration test on a simulator',
+    kind: HeavyKind.build,
+  ),
+  HeavyScript(
+    'fushi/integration_test/support/run_sim_touch_itest.sh',
+    HeavyScriptEntry.self,
+    'an integration test on a simulator',
+    kind: HeavyKind.build,
+  ),
+  HeavyScript(
+    'fushi/integration_test/support/fake_ankimobile/run_sim_itest.sh',
+    HeavyScriptEntry.self,
+    'an integration test on a simulator',
+    kind: HeavyKind.build,
+  ),
+  HeavyScript(
+    'tool/run_game_stream_android_qa.ps1',
+    HeavyScriptEntry.self,
+    'builds and installs an Android test app',
+    kind: HeavyKind.build,
+  ),
+  HeavyScript(
+    'ci/comprehensive-test.ps1',
+    HeavyScriptEntry.self,
+    'every test of the app',
+    kind: HeavyKind.build,
+  ),
+  HeavyScript(
+    'tool/remote_adapt/build_packages.ps1',
+    HeavyScriptEntry.self,
+    'calls heavy.dart',
+  ),
+  HeavyScript(
+    'ci/*integration-test.sh',
+    HeavyScriptEntry.self,
+    'its flutter build; the emulator it starts stays',
+  ),
+  HeavyScript(
+    'ci/emulator-test.sh',
+    HeavyScriptEntry.self,
+    'its flutter build; the emulator it starts stays',
+  ),
+  HeavyScript(
+    'script/build_and_run.sh',
+    HeavyScriptEntry.self,
+    'its flutter build; the app it launches stays',
+  ),
+  HeavyScript(
+    'tool/analyze_standalone.sh',
+    HeavyScriptEntry.self,
+    'dart analyze of every standalone package',
+    kind: HeavyKind.analyze,
+  ),
+  HeavyScript(
+    'fushi/integration_test/support/*/run_probe.sh',
+    HeavyScriptEntry.self,
+    'a probe on a simulator',
+    kind: HeavyKind.build,
+  ),
+  // --------------------------------------------------- where there is none
+  HeavyScript(
+    'packages/fushi_server/tool/build_linux_bundle.sh',
+    HeavyScriptEntry.elsewhere,
+    'CI, or inside a container',
+  ),
+  HeavyScript(
+    'fushi/tool/dist_test/worker_*.sh',
+    HeavyScriptEntry.elsewhere,
+    'a dist worker',
+  ),
+  HeavyScript(
+    'tool/linux/*_in_docker.sh',
+    HeavyScriptEntry.elsewhere,
+    'inside a container',
+  ),
+  HeavyScript(
+    'tool/linux/build_bundle.sh',
+    HeavyScriptEntry.elsewhere,
+    'inside a container (/src), or CI',
+  ),
+  HeavyScript(
+    '.github/scripts/run_windows_only_tests.sh',
+    HeavyScriptEntry.elsewhere,
+    'CI',
+  ),
+  // ----------------------------------------------------------------- text
+  HeavyScript(
+    'tool/dvd/platforms/make_xcframeworks.sh',
+    HeavyScriptEntry.text,
+    'xcodebuild only packs what is built',
+  ),
+  HeavyScript(
+    'fushi/android/gradlew.bat',
+    HeavyScriptEntry.text,
+    'gradle itself',
+  ),
+  HeavyScript('ci/ios_sdk_test.py', HeavyScriptEntry.text, 'fixtures'),
+  HeavyScript(
+    'fushi/tool/android_dart_symbols.sh',
+    HeavyScriptEntry.text,
+    'names the gradle plugin in a message',
+  ),
+  HeavyScript(
+    'tool/ci_reuse_pr_results.py',
+    HeavyScriptEntry.text,
+    'names of CI steps',
+  ),
+  HeavyScript(
+    'tool/mihon/pack_gradle_dep_cache.py',
+    HeavyScriptEntry.text,
+    'names the gradle cache',
+  ),
+  HeavyScript(
+    'docs/design/*/generate-implementation-spec.mjs',
+    HeavyScriptEntry.text,
+    'prints the command',
+  ),
+  HeavyScript(
+    'fushi/test/pages/*.mjs',
+    HeavyScriptEntry.text,
+    'named in a message',
+  ),
+  HeavyScript(
+    'native/*/tests/vectors/*/tools/*.py',
+    HeavyScriptEntry.text,
+    'named in a message',
+  ),
+  HeavyScript(
+    'tool/bootstrap.*',
+    HeavyScriptEntry.text,
+    'prints what to run next; compiles through tool/native_libs.*',
+  ),
+  HeavyScript(
+    'tool/setup_worktree.ps1',
+    HeavyScriptEntry.text,
+    'compiles through tool/native_libs.ps1',
+  ),
+  HeavyScript(
+    'tool/check_release_policy.ps1',
+    HeavyScriptEntry.text,
+    'checks the workflows',
+  ),
+  HeavyScript(
+    'tool/claude_hooks/*',
+    HeavyScriptEntry.text,
+    'the hook and its tests',
+  ),
+  HeavyScript(
+    'tool/reader_pitch_headless/*.mjs',
+    HeavyScriptEntry.text,
+    'say how to make their input',
+  ),
+];
+
+/// The script a shell runs (`bash x.sh`, `powershell -File x.ps1`), or
+/// [argv]'s own command: with `/`, and where its arguments start.
+({String path, int args})? heavyScriptOperand(List<String> argv) {
+  if (argv.isEmpty) return null;
+  String name(String p) => p
+      .replaceAll(r'\', '/')
+      .split('/')
+      .last
+      .toLowerCase()
+      .replaceFirst(RegExp(r'\.(exe|cmd|bat)$'), '');
+  final String exe = name(argv.first);
+  final bool posix = const <String>{'bash', 'sh'}.contains(exe);
+  final bool powershell = const <String>{'powershell', 'pwsh'}.contains(exe);
+  if (!posix && !powershell) {
+    return (path: argv.first.replaceAll(r'\', '/'), args: 1);
+  }
+  for (int i = 1; i < argv.length; i++) {
+    final String a = argv[i].toLowerCase();
+    if (posix && a.startsWith('-')) {
+      if (a.contains('c')) return null;
+      continue;
+    }
+    if (powershell && a.startsWith('-')) {
+      if (a == '-command' || a == '-c' || a.startsWith('-enc')) return null;
+      if (a == '-executionpolicy' || a == '-ep') i++;
+      continue;
+    }
+    return (path: argv[i].replaceAll(r'\', '/'), args: i + 1);
+  }
+  return null;
+}
+
+/// The entry of [kHeavyScripts] with a kind that [path] (with `/`) names.
+/// Absolute, from the repository root or from a directory inside it
+/// (`tool/run_windows_itest.ps1` in fushi/): as much of it as there is.
+HeavyScript? heavyScriptAt(String path) {
+  final List<String> parts = path
+      .split('/')
+      .where((String p) => p.isNotEmpty && p != '.' && p != '..')
+      .toList();
+  if (parts.isEmpty) return null;
+  for (final HeavyScript s in kHeavyScripts) {
+    if (s.kind == null) continue;
+    final List<String> want = s.path.split('/');
+    final int n = parts.length < want.length ? parts.length : want.length;
+    final String tail = want.sublist(want.length - n).join('/');
+    if (heavyPathMatches(tail, parts.sublist(parts.length - n).join('/'))) {
+      return s;
+    }
+  }
+  return null;
+}
+
+bool heavyPathMatches(String pattern, String path) => RegExp(
+  '^${pattern.split('*').map(RegExp.escape).join('[^/]*')}\$',
+).hasMatch(path);

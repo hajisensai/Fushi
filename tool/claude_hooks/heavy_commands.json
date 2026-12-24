@@ -1,0 +1,199 @@
+{
+  "generated": "by fushi/tool/gen_heavy_commands.dart from fushi/tool/test_flow/heavy_commands.dart",
+  "commands": [
+    {
+      "exe": [
+        "flutter"
+      ],
+      "kind": "test",
+      "verbs": [
+        "test"
+      ],
+      "firstArg": null,
+      "targetedVerbs": [],
+      "devVerbs": [],
+      "valueOptions": [],
+      "releaseOptions": [],
+      "targetedOptions": []
+    },
+    {
+      "exe": [
+        "dart"
+      ],
+      "kind": "test",
+      "verbs": [
+        "test"
+      ],
+      "firstArg": null,
+      "targetedVerbs": [],
+      "devVerbs": [],
+      "valueOptions": [],
+      "releaseOptions": [],
+      "targetedOptions": []
+    },
+    {
+      "exe": [
+        "dart",
+        "flutter"
+      ],
+      "kind": "analyze",
+      "verbs": [
+        "analyze"
+      ],
+      "firstArg": null,
+      "targetedVerbs": [],
+      "devVerbs": [],
+      "valueOptions": [],
+      "releaseOptions": [],
+      "targetedOptions": []
+    },
+    {
+      "exe": [
+        "dart",
+        "flutter"
+      ],
+      "kind": "build",
+      "verbs": [
+        "build"
+      ],
+      "firstArg": null,
+      "targetedVerbs": [],
+      "devVerbs": [],
+      "valueOptions": [],
+      "releaseOptions": [],
+      "targetedOptions": []
+    },
+    {
+      "exe": [
+        "gradle",
+        "gradlew",
+        "xcodebuild"
+      ],
+      "kind": "build",
+      "verbs": [],
+      "firstArg": null,
+      "targetedVerbs": [],
+      "devVerbs": [],
+      "valueOptions": [],
+      "releaseOptions": [],
+      "targetedOptions": []
+    },
+    {
+      "exe": [
+        "cargo"
+      ],
+      "kind": "native",
+      "verbs": [
+        "b",
+        "bench",
+        "build",
+        "ndk",
+        "nextest",
+        "t",
+        "test"
+      ],
+      "firstArg": null,
+      "targetedVerbs": [
+        "nextest",
+        "t",
+        "test"
+      ],
+      "devVerbs": [
+        "b",
+        "build"
+      ],
+      "valueOptions": [
+        "--bench",
+        "--bin",
+        "--cargo-profile",
+        "--color",
+        "--config",
+        "--example",
+        "--exclude",
+        "--features",
+        "--format",
+        "--jobs",
+        "--manifest-path",
+        "--message-format",
+        "--package",
+        "--profile",
+        "--skip",
+        "--target",
+        "--target-dir",
+        "--test",
+        "--test-threads",
+        "-F",
+        "-Z",
+        "-j",
+        "-p"
+      ],
+      "releaseOptions": [
+        "--profile=release",
+        "--release",
+        "-r"
+      ],
+      "targetedOptions": []
+    },
+    {
+      "exe": [
+        "cmake"
+      ],
+      "kind": "native",
+      "verbs": [],
+      "firstArg": "--build",
+      "targetedVerbs": [],
+      "devVerbs": [],
+      "valueOptions": [],
+      "releaseOptions": [],
+      "targetedOptions": []
+    },
+    {
+      "exe": [
+        "ctest"
+      ],
+      "kind": "native",
+      "verbs": [],
+      "firstArg": null,
+      "targetedVerbs": [],
+      "devVerbs": [],
+      "valueOptions": [],
+      "releaseOptions": [],
+      "targetedOptions": [
+        "--help",
+        "--show-only",
+        "--tests-information",
+        "--tests-regex",
+        "--version",
+        "-I",
+        "-N",
+        "-R"
+      ]
+    }
+  ],
+  "scripts": [
+    {
+      "path": "native/*/build_*.ps1",
+      "kind": "native"
+    },
+    {
+      "path": "native/*/build_*.sh",
+      "kind": "native"
+    },
+    {
+      "path": "native/*/build.sh",
+      "kind": "native"
+    },
+    {
+      "path": "native/*/tests/run_*.bat",
+      "kind": "native"
+    },
+    {
+      "path": "native/*/tests/run_all.sh",
+      "kind": "native"
+    },
+    {
+      "path": "native/*/tools/build_distribution.ps1",
+      "kind": "native"
+    }
+  ]
+}

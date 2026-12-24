@@ -19,6 +19,8 @@
 #   ADB, FLUTTER, DEVICE, PKG, ANKI_APK_URL
 set -euo pipefail
 
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../tool/heavy_enter.sh"
+
 ADB="${ADB:-$(command -v adb 2>/dev/null || echo /d/android_sdk/platform-tools/adb)}"
 FLUTTER="${FLUTTER:-$(command -v flutter 2>/dev/null || echo /d/flutter_sdk/flutter_extracted/flutter/bin/flutter)}"
 DEVICE="${DEVICE:-emulator-5554}"
@@ -55,7 +57,7 @@ fi
 # --- 4. Build the debug APK ---
 if [ "$SKIP_BUILD" = false ]; then
   echo ">>> Building debug APK..."
-  $FLUTTER build apk --debug --target-platform android-x64
+  heavy_run $FLUTTER build apk --debug --target-platform android-x64
 fi
 
 # --- 5. Pre-install with all runtime perms granted, then verify the grant ---
