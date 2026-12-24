@@ -6,7 +6,6 @@ test/android/notification_small_icon_guard_test.dart	6
 test/anki/anki_dict_media_embed_test.dart	1
 test/anki/anki_media_dedup_auto_test.dart	1
 test/anki/anki_native_createmodel_guard_test.dart	1
-test/anki/ankimobile_info_return_coordinator_test.dart	3
 test/anki/ankimobile_ios_callback_static_test.dart	1
 test/anki/ankimobile_wiring_static_test.dart	1
 test/anki/delegating_capability_probe_pairing_test.dart	1
@@ -95,12 +94,9 @@ test/dictionary/dictionary_download_cancel_guard_test.dart	2
 test/dictionary/dictionary_rename_popup_guard_test.dart	1
 test/dictionary/fushidicts_ios_packaging_guard_test.dart	2
 test/dictionary/mdx_block_bounds_guard_test.dart	2
-test/dictionary/popup_apple_design_layer_guard_test.dart	3
-test/dictionary/popup_conjugation_description_guard_test.dart	3
 test/dictionary/popup_instant_scroll_guard_test.dart	1
 test/dictionary/popup_instant_scroll_step_guard_test.dart	5
 test/dictionary/popup_native_title_tooltip_guard_test.dart	2
-test/dictionary/popup_render_signal_guard_test.dart	3
 test/dictionary/remote_dictionary_order_axis_test.dart	1
 test/epub/epub_book_utils_test.dart	1
 test/epub/import_residue_startup_sweep_test.dart	1
@@ -317,7 +313,6 @@ test/media/video/web_video_subtitle_generation_test.dart	1
 test/media/video/web_video_unified_player_test.dart	1
 test/media/video/youtube_external_audio_before_play_guard_test.dart	1
 test/migration/bug_1505_import_failure_no_force_restart_test.dart	1
-test/migration/migration_importer_test.dart	3
 test/mining/advanced_mining/confirm_mine_choices_test.dart	1
 test/mining/gal_helper_bundled_as_plain_files_test.dart	3
 test/mining/gal_hook_launch_outcome_and_encoding_test.dart	1
@@ -346,10 +341,8 @@ test/mining/video_mine_delegate_guard_test.dart	3
 test/model_assets/model_asset_provisioning_guard_test.dart	2
 test/models/app_font_init_covers_refresh_guard_test.dart	1
 test/models/dictionary_download_error_surfacing_guard_test.dart	1
-test/models/dictionary_multi_archive_import_test.dart	3
 test/models/fushi_api_key_seed_on_enable_test.dart	2
 test/models/game_stream_button_profile_test.dart	1
-test/models/local_audio_binding_slots_test.dart	3
 test/models/open_media_audio_handler_nonblocking_guard_test.dart	1
 test/models/theme_system_accent_test.dart	1
 test/native/gal_overlay_topmost_guard_static_test.dart	2

@@ -8,6 +8,8 @@ import 'package:fushi/src/migration/migration_manifest.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../helpers/source_guard.dart';
+
 void main() {
   late Directory tmp;
   const MigrationImporter importer = MigrationImporter();
@@ -126,32 +128,35 @@ void main() {
       'lib/src/migration/migration_importer.dart',
     ).readAsStringSync();
 
-    final int manifestFsIdx = src.indexOf('on FileSystemException catch');
+    final List<String> fromFs = src.split('on FileSystemException catch');
     expect(
-      manifestFsIdx,
-      greaterThan(-1),
+      fromFs.length,
+      greaterThanOrEqualTo(2),
       reason: '没有 FileSystemException 专门分支＝权限错误又会被吞成「清单损坏」',
     );
-
-    final int corruptIdx = src.indexOf(r"'清单损坏: $e'");
+    final List<String> beforeCorrupt = fromFs
+        .sublist(1)
+        .join('on FileSystemException catch')
+        .split(r"'清单损坏: $e'");
     expect(
-      corruptIdx,
-      greaterThan(manifestFsIdx),
+      beforeCorrupt.length,
+      greaterThanOrEqualTo(2),
       reason: 'catch-all 必须排在专门分支之后，否则专门分支永远够不着',
     );
-
     expect(
-      src.substring(manifestFsIdx, corruptIdx),
+      beforeCorrupt.first,
       contains('无法读取'),
       reason:
           '读失败的文案必须说「无法读取」，不能说「损坏」——'
           '后者会把用户推去重新导出 11GB，而重导多少次都一样',
     );
-
     // 归档校验同样要兜住：不兜的话异常炸穿整个 scan，连「哪批出问题」都丢了。
     expect(
-      src.indexOf('on FileSystemException catch', corruptIdx),
-      greaterThan(corruptIdx),
+      beforeCorrupt
+          .sublist(1)
+          .join(r"'清单损坏: $e'")
+          .contains('on FileSystemException catch'),
+      isTrue,
       reason: 'verifyArchive 也必须有 FileSystemException 兜底',
     );
   });
@@ -189,11 +194,14 @@ void main() {
       final String src = File(
         'lib/src/pages/implementations/migration_import_page.dart',
       ).readAsStringSync();
-      final int beginIdx = src.indexOf('appModel.beginBackupImport()');
-      expect(beginIdx, greaterThan(-1));
-      final int catchIdx = src.indexOf('} catch (e, st) {', beginIdx);
-      expect(catchIdx, greaterThan(beginIdx));
-      final String masked = src.substring(beginIdx, catchIdx);
+      final List<String> fromBegin = src.split('appModel.beginBackupImport()');
+      expect(fromBegin.length, greaterThanOrEqualTo(2));
+      final List<String> beforeCatch = fromBegin
+          .sublist(1)
+          .join('appModel.beginBackupImport()')
+          .split('} catch (e, st) {');
+      expect(beforeCatch.length, greaterThanOrEqualTo(2));
+      final String masked = beforeCatch.first;
 
       // 遮罩期内每一处 setState 前面都必须先判 mounted。
       for (final Match m in RegExp(r'setState\(').allMatches(masked)) {
@@ -232,10 +240,10 @@ void main() {
       final String src = File(
         'lib/src/pages/implementations/home_dashboard_page.dart',
       ).readAsStringSync();
-      // 锚不带尾随空格：条件长到被 dart format 折行后，紧跟的是换行而非空格。
-      final int idx = src.indexOf('if (!_importDone &&');
-      expect(idx, greaterThan(-1), reason: 'banner 显示条件的形状变了，更新这条守卫');
-      final String cond = src.substring(idx, src.indexOf(') {', idx));
+      final String cond = enclosingCall(
+        src,
+        anchorIndex(src, 'if (!_importDone &&') + 'if ('.length,
+      ).text;
       expect(
         cond,
         contains('_legacyInstalled'),

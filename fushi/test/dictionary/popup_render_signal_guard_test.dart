@@ -97,10 +97,11 @@ void main() {
       test('⑤ scheduleRenderTail 是真宏任务原语（MessageChannel / setTimeout 回落）', () {
         // 守的回归：原语被改成同步直调 / 微任务（Promise.then / queueMicrotask）→
         // 尾批重新压回首屏关键路径或饿死渲染，早发优化整体失效。
-        final int idxDef = js.indexOf('function scheduleRenderTail(');
-        expect(idxDef, greaterThan(-1), reason: 'scheduleRenderTail 原语缺失');
-        final int idxDefEnd = js.indexOf('\n}', idxDef);
-        final String defBody = js.substring(idxDef, idxDefEnd);
+        final String defBody = methodBody(
+          js,
+          'function scheduleRenderTail(',
+          lexicon: SourceLexicon.js,
+        );
         expect(
           defBody.contains('postMessage('),
           isTrue,
@@ -154,19 +155,11 @@ void main() {
         // 停在 true，updatePopupIncremental 永远走全量回退。
         // 渐进渲染下「尾批收尾」收敛成唯一终态函数 finishRemainingEntries——
         // 正常跑完、被 generation 取消、建块抛错三条路径都从它出信号。
-        final int idxFinish = js.indexOf('const finishRemainingEntries = (');
-        expect(
-          idxFinish,
-          greaterThan(idxEarly),
-          reason: '尾批终态收尾函数 finishRemainingEntries 缺失（早发之后）',
+        final String finishBody = methodBody(
+          afterEarly,
+          'const finishRemainingEntries = (',
+          lexicon: SourceLexicon.js,
         );
-        final int idxFinishEnd = js.indexOf('\n    };', idxFinish);
-        expect(
-          idxFinishEnd,
-          greaterThan(idxFinish),
-          reason: 'finishRemainingEntries 函数体边界无法定位',
-        );
-        final String finishBody = js.substring(idxFinish, idxFinishEnd);
         expect(
           finishBody.contains('_firePopupRendered();'),
           isTrue,
@@ -276,10 +269,17 @@ void main() {
           reason: '标脏必须出现在同一路径的 scheduleMasonry() 之前',
         );
         // 反向：追加路径不得回落成全量重铺。
-        final int block = code.indexOf('state.body.appendChild(section)');
-        expect(block, greaterThan(-1), reason: '逐块追加锚点漂了');
+        final List<String> fromBlock = code.split(
+          'state.body.appendChild(section)',
+        );
+        expect(fromBlock.length, greaterThanOrEqualTo(2), reason: '逐块追加锚点漂了');
+        final List<String> beforeDirty = fromBlock
+            .sublist(1)
+            .join('state.body.appendChild(section)')
+            .split('markMasonryDirty(state.body)');
+        expect(beforeDirty.length, greaterThanOrEqualTo(2));
         expect(
-          code.substring(block, dirty).contains('scheduleMasonryAll('),
+          beforeDirty.first.contains('scheduleMasonryAll('),
           isFalse,
           reason: '逐块追加与标脏之间不得夹一次全量重铺',
         );
@@ -311,11 +311,14 @@ void main() {
               '<style> 元素只许在 ensureDictionaryStyle 里构造一处，'
               '实际有 ${styleNodes.length} 处',
         );
-        final int primitive = code.indexOf('function ensureDictionaryStyle(');
-        final int primitiveEnd = code.indexOf('\n}', primitive);
+        final String blockBody = methodBody(
+          code,
+          'function ensureDictionaryStyle(',
+          lexicon: SourceLexicon.js,
+        );
         expect(
-          styleNodes.single.start,
-          inInclusiveRange(primitive, primitiveEnd),
+          "el('style'".allMatches(blockBody).length,
+          1,
           reason: '唯一那处 <style> 构造必须落在 ensureDictionaryStyle 函数体内',
         );
       });
