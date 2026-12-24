@@ -622,12 +622,10 @@ test/reader/chapter_jump_late_load_reanchor_test.dart	1
 test/reader/chapter_text_map_test.dart	1
 test/reader/chrome_click_only_toggle_test.dart	3
 test/reader/continuous_progress_text_index_test.dart	1
-test/reader/continuous_seamless_chapters_test.dart	4
 test/reader/continuous_vertical_scrollbar_height_test.dart	1
 test/reader/dismiss_dict_pointer_and_focus_guard_test.dart	5
 test/reader/favorite_jump_char_anchor_inbook_guard_test.dart	1
 test/reader/favorite_jump_text_fallback_bug876_test.dart	1
-test/reader/favorite_sentence_lookup_state_guard_test.dart	4
 test/reader/floating_lyric_context_free_guard_test.dart	2
 test/reader/floating_lyric_quick_font_size_style_guard_test.dart	1
 test/reader/font_targets_wiring_guard_test.dart	1
@@ -640,12 +638,10 @@ test/reader/paged_hint_anchor_not_passed_guard_test.dart	1
 test/reader/popup_dict_masonry_guard_test.dart	6
 test/reader/pr914_merge_redirect_anchor_test.dart	1
 test/reader/progress_reanchor_retry_guard_test.dart	1
-test/reader/reader_audio_coordinate_contract_test.dart	4
 test/reader/reader_audiobook_restore_highlight_replay_guard_test.dart	2
 test/reader/reader_chapter_path_index_test.dart	1
 test/reader/reader_character_anchor_rect_test.dart	1
 test/reader/reader_chrome_floating_test.dart	1
-test/reader/reader_chrome_focus_guard_728_test.dart	4
 test/reader/reader_chrome_inset_metrics_guard_static_test.dart	3
 test/reader/reader_context_selection_regression_guard_test.dart	1
 test/reader/reader_continuous_user_scroll_anchor_behavior_test.dart	1
@@ -673,7 +669,6 @@ test/reader/reader_mouse_drag_scroll_guard_static_test.dart	1
 test/reader/reader_mouse_paging_boundary_guard_static_test.dart	1
 test/reader/reader_page_crease_css_test.dart	1
 test/reader/reader_paginate_js_guard_static_test.dart	1
-test/reader/reader_pagination_scripts_test.dart	4
 test/reader/reader_pagination_viewport_selection_guard_test.dart	7
 test/reader/reader_panels_redesign_test.dart	1
 test/reader/reader_pointer_seek_focus_reclaim_test.dart	1
@@ -711,7 +706,6 @@ test/reader/sentence_audio_ruby_wrap_behavior_test.dart	1
 test/reader/spread_chrome_escape_guard_test.dart	1
 test/reader/spread_page_turn_input_test.dart	1
 test/reader/swipe_page_turn_no_animation_test.dart	2
-test/reader/vn_blank_tap_chrome_reveal_bug1195_test.dart	4
 test/reader/vn_blank_tap_hittest_guard_test.dart	1
 test/reader/vn_measure_box_restore_progress_behavior_test.dart	2
 test/reader/vn_non_sasayaki_follow_guard_test.dart	1

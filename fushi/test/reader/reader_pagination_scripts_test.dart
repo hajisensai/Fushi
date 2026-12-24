@@ -10,6 +10,7 @@ import 'package:fushi/src/reader/reader_pagination_scripts.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 
 import '../helpers/reader_engine_sources.dart';
+import '../helpers/source_guard.dart';
 
 void main() {
   group('ReaderPaginationScripts.didScroll', () {
@@ -232,10 +233,15 @@ void main() {
     final String continuous = readerEngineModeJs(ReaderViewMode.continuous);
 
     test('continuous paginate actually scrolls before reporting scrolled', () {
-      final String body = _between(
+      final String body = balancedBlockFrom(
         continuous,
-        'paginate: function(direction) {',
-        '  getFirstVisibleCharOffset: function() {',
+        anchorIndex(
+          continuous,
+          'paginate: function(direction) {',
+          lexicon: SourceLexicon.js,
+        ),
+        lexicon: SourceLexicon.js,
+        what: 'continuous paginate',
       );
 
       // 试滚走连续模式唯一原语（与滚轮共用）；原语本身沿书写轴真的 scrollBy 一步。
@@ -255,10 +261,15 @@ void main() {
     });
 
     test('continuous vertical visible-char sampling uses viewport width', () {
-      final String body = _between(
+      final String body = balancedBlockFrom(
         continuous,
-        'getFirstVisibleCharOffset: function() {',
-        '  // BUG-162:',
+        anchorIndex(
+          continuous,
+          'getFirstVisibleCharOffset: function() {',
+          lexicon: SourceLexicon.js,
+        ),
+        lexicon: SourceLexicon.js,
+        what: 'getFirstVisibleCharOffset',
       );
 
       expect(body, contains('window.innerWidth - pr - 2'));
@@ -269,10 +280,15 @@ void main() {
       // BUG-461: 连续 scrollToCharOffset 增加可选 endCharOffset（句尾区间对齐）后签名变为
       // (charOffset, endCharOffset)；TODO-1229 又加第三参 hintScroll（<=0 章首区保位）。
       // 竖排分支仍按视口右沿锚句首（与横排句尾对齐、章首区保位均正交）。
-      final String body = _between(
+      final String body = balancedBlockFrom(
         continuous,
-        'scrollToCharOffset: function(charOffset, endCharOffset, hintScroll) {',
-        '  // BUG-162:',
+        anchorIndex(
+          continuous,
+          'scrollToCharOffset: function(charOffset, endCharOffset, hintScroll) {',
+          lexicon: SourceLexicon.js,
+        ),
+        lexicon: SourceLexicon.js,
+        what: 'scrollToCharOffset',
       );
 
       expect(body, contains('window.innerWidth - pr'));
@@ -395,23 +411,28 @@ void main() {
       'continuous calculateProgress is char-precise (countCharsBeforeViewport, '
       'not whole-node in/out) — TODO-736 A-1',
       () {
-        final int idx = continuous.indexOf('calculateProgress: function() {');
-        expect(idx, greaterThanOrEqualTo(0));
-        final int end = continuous.indexOf('\n  },', idx);
-        final String body = continuous.substring(
-          idx,
-          end < 0 ? continuous.length : end,
+        final String body = balancedBlockFrom(
+          continuous,
+          anchorIndex(
+            continuous,
+            'calculateProgress: function() {',
+            lexicon: SourceLexicon.js,
+          ),
+          lexicon: SourceLexicon.js,
+          what: 'calculateProgress',
         );
         // BUG-2903：分子经章内文本索引 + 二分（_charsBeforeEdge）求，跨边节点仍逐字
         // countCharsBeforeViewport。
         expect(body, contains('this._charsBeforeEdge('));
-        final int edgeIdx = continuous.indexOf(
-          '_charsBeforeEdge: function(vertical, edge) {',
-        );
-        expect(edgeIdx, greaterThanOrEqualTo(0));
-        final String edgeBody = continuous.substring(
-          edgeIdx,
-          continuous.indexOf('\n  },', edgeIdx),
+        final String edgeBody = balancedBlockFrom(
+          continuous,
+          anchorIndex(
+            continuous,
+            '_charsBeforeEdge: function(vertical, edge) {',
+            lexicon: SourceLexicon.js,
+          ),
+          lexicon: SourceLexicon.js,
+          what: '_charsBeforeEdge',
         );
         expect(
           edgeBody,
@@ -433,15 +454,15 @@ void main() {
       'continuous getFirstVisibleCharOffset falls back to '
       'firstVisibleCharOffsetByScan instead of returning -1 (TODO-736 A-2)',
       () {
-        // 取连续 shell 的 getFirstVisibleCharOffset 方法体（到下一个 scrollToCharOffset 之前）。
-        final int idx = continuous.lastIndexOf(
-          'getFirstVisibleCharOffset: function() {',
-        );
-        expect(idx, greaterThanOrEqualTo(0));
-        final int end = continuous.indexOf('scrollToCharOffset: function', idx);
-        final String body = continuous.substring(
-          idx,
-          end < 0 ? continuous.length : end,
+        final String body = balancedBlockFrom(
+          continuous,
+          anchorIndex(
+            continuous,
+            'getFirstVisibleCharOffset: function() {',
+            lexicon: SourceLexicon.js,
+          ),
+          lexicon: SourceLexicon.js,
+          what: 'getFirstVisibleCharOffset',
         );
         expect(
           body,
@@ -467,12 +488,4 @@ void main() {
       },
     );
   });
-}
-
-String _between(String source, String start, String end) {
-  final int startIndex = source.indexOf(start);
-  expect(startIndex, isNonNegative, reason: 'Missing start marker: $start');
-  final int endIndex = source.indexOf(end, startIndex + start.length);
-  expect(endIndex, isNonNegative, reason: 'Missing end marker: $end');
-  return source.substring(startIndex, endIndex);
 }

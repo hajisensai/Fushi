@@ -45,11 +45,7 @@ void main() {
   });
 
   test('_toggleChrome only flips chrome + insets + focus reclaim', () {
-    final int start = chrome.indexOf('void _toggleChrome()');
-    expect(start, isNonNegative);
-    final int end = chrome.indexOf('\n  }', start);
-    expect(end, greaterThan(start));
-    final String body = maskComments(chrome.substring(start, end));
+    final String body = methodBody(chrome, 'void _toggleChrome()');
     expect(body, contains('_showChrome = !_showChrome'));
     expect(body, contains('_applyChromeInsets()'));
     // 底栏是本页自己的 chrome，不是压在页上的覆盖层：必须用自证的 chromeToggled，
@@ -72,11 +68,7 @@ void main() {
     ).readAsStringSync();
     // 判据已抽成顶层纯函数 readerCanOwnFocus（页面的 _canOwnReaderFocus 只做委托）；
     // 其 switch 以两格缩进的 `}` 收尾，切片仍覆盖全部 case。
-    final int start = page.indexOf('bool readerCanOwnFocus(');
-    expect(start, isNonNegative);
-    final int end = page.indexOf('\n  }', start);
-    expect(end, greaterThan(start));
-    final String body = maskComments(page.substring(start, end));
+    final String body = methodBody(page, 'bool readerCanOwnFocus(');
 
     final int chromeCase = body.indexOf(
       'case FocusReclaimCause.chromeToggled:',
@@ -92,14 +84,11 @@ void main() {
       reason: 'chromeToggled 必须在自己的分支里 return，不得 fall-through 到严格组',
     );
     // chromeToggled 分支体：到下一个 case 为止，必须是无条件 return true。
-    final int chromeBodyStart =
-        chromeCase + 'case FocusReclaimCause.chromeToggled:'.length;
-    final int nextCase = body.indexOf(
-      'case FocusReclaimCause.',
-      chromeBodyStart,
-    );
-    expect(nextCase, greaterThan(chromeBodyStart));
-    final String branch = body.substring(chromeBodyStart, nextCase).trim();
+    final String branch = switchCaseBody(
+      body,
+      'case FocusReclaimCause.chromeToggled:',
+      nextLabels: const <String>['case FocusReclaimCause.'],
+    ).replaceFirst('case FocusReclaimCause.chromeToggled:', '').trim();
     expect(
       branch,
       'return true;',
@@ -110,11 +99,7 @@ void main() {
   });
 
   test('top-progress tap GestureDetector has no Focus wrapper', () {
-    final int start = chrome.indexOf('Widget _buildTopProgressBar()');
-    expect(start, isNonNegative);
-    final int end = chrome.indexOf('// ── Theme Colors', start);
-    expect(end, greaterThan(start));
-    final String body = maskComments(chrome.substring(start, end));
+    final String body = methodBody(chrome, 'Widget _buildTopProgressBar()');
     expect(body, contains('HitTestBehavior.opaque'));
     // TODO-975：挤压态仍 onTap:_toggleChrome；悬浮态点进度条立即收起
     // （_handleFloatingChromeReveal）。两者都不是 focus 节点 —— 仍是纯指针面。
