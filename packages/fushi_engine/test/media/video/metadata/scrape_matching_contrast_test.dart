@@ -3,13 +3,14 @@
 //
 // 每个样本从协调器的公开入口跑完整一轮刮削，把资料源请求序列、落库的作品 / 身份 / 分集绑定、
 // 说明文案与挂起原因编码整份快照下来，和 `scrape_matching_contrast_expected.dart` 逐行比。
-// 那份期望值取自拆分前的协调器（见该文件头），不是新模块的输出：改匹配规则时按规则改期望，
+// 那份期望值取自拆分前的协调器，之后只在改规则时逐条改（见该文件头），不是新模块的输出：改匹配规则时按规则改期望，
 // 不要拿当前输出整份覆盖。
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/collections/collection_section_loader.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/metadata/anidb_ed2k.dart';
 import 'package:fushi_engine/media/video/metadata/anidb_hash_identity_service.dart';
@@ -879,6 +880,780 @@ void main() {
       );
     });
   });
+
+  // 下面两组是修规则时写的行为断言（BUG-6445 / BUG-6446），期望值直接写在用例里。
+  group('目录季号', () {
+    Future<void> scrapeDirectory(
+      String folder,
+      VideoMetadataProviderKind provider,
+      List<VideoMetadataSeason> seasons, {
+      String file = '[Sub] Show',
+      String title = 'Show',
+    }) async {
+      final SourceLibraryRow source = await h.library(
+        <_FileSpec>[_FileSpec('$file - 01.mkv'), _FileSpec('$file - 02.mkv')],
+        playlist: title,
+        folder: folder,
+      );
+      await h.scrape(
+        source,
+        primary: provider,
+        confirmed: _lookup(provider, '60', _tv),
+        title: title,
+        providers: <_Provider>[
+          _Provider(provider, <VideoMetadataWork>[
+            _work(provider, '60', title: title, seasons: seasons),
+          ]),
+        ],
+      );
+    }
+
+    final List<VideoMetadataSeason> threeSeasons = <VideoMetadataSeason>[
+      _season(0, const <_Ep>[(1, 'Extra A', null), (2, 'Extra B', null)]),
+      for (int season = 1; season <= 5; season++)
+        _season(season, <_Ep>[
+          (season * 10 + 1, 'S$season A', null),
+          (season * 10 + 2, 'S$season B', null),
+        ]),
+    ];
+
+    for (final VideoMetadataProviderKind provider
+        in <VideoMetadataProviderKind>[_bangumi, _mal, _anidb]) {
+      for (final String folder in <String>[
+        'Show Season 2',
+        'Show/Season 2',
+        'Show/S02',
+        'Show 第2季',
+        'Show Season 2/Disc 1',
+      ]) {
+        test('单条目 ${provider.name}：$folder', () async {
+          await scrapeDirectory(folder, provider, _plainSeason(2));
+          expect(await h.bindings(), <String>[
+            'S2E1 Chapter 1 ← book-0',
+            'S2E2 Chapter 2 ← book-1',
+          ]);
+        });
+      }
+    }
+
+    test('AniDB 续季带特典：主季改到目录季号，特典季不动', () async {
+      await scrapeDirectory('Show Season 2', _anidb, <VideoMetadataSeason>[
+        ..._plainSeason(2),
+        _season(0, const <_Ep>[(950, 'Extra', null)]),
+      ]);
+      expect(await h.bindings(), <String>[
+        'S0E1 Extra ← null',
+        'S2E1 Chapter 1 ← book-0',
+        'S2E2 Chapter 2 ← book-1',
+      ]);
+    });
+
+    for (final (String folder, int season) in <(String, int)>[
+      ('Show Season 2', 2),
+      ('Show/Season 2', 2),
+      ('Show/Season 00', 0),
+      ('Show/Season 1', 1),
+      ('Show', 1),
+      ('Show 2', 2),
+    ]) {
+      test('TMDB 主源：$folder → 第 $season 季', () async {
+        await scrapeDirectory(folder, _tmdb, threeSeasons);
+        expect(await h.boundKeys(), <String>[
+          'S${season}E1 ← book-0',
+          'S${season}E2 ← book-1',
+        ]);
+      });
+    }
+
+    test('目录名里的数字是作品名的一部分，不当季号', () async {
+      await scrapeDirectory(
+        'Babylon 5',
+        _tmdb,
+        threeSeasons,
+        file: 'Ep',
+        title: 'Babylon 5',
+      );
+      expect(await h.boundKeys(), <String>['S1E1 ← book-0', 'S1E2 ← book-1']);
+    });
+
+    test('目录名像季号、资料里没有这一季：整部作品只有一个目录时按第 1 季', () async {
+      await scrapeDirectory(
+        'The 4th Season',
+        _tmdb,
+        _plainSeason(2),
+        title: 'The 4th Season',
+      );
+      expect(await h.boundKeys(), <String>['S1E1 ← book-0', 'S1E2 ← book-1']);
+    });
+
+    test('文件名季号优先于目录季号', () async {
+      await scrapeDirectory(
+        'Show Season 2',
+        _tmdb,
+        threeSeasons,
+        file: 'Show S01',
+      );
+      expect(await h.boundKeys(), <String>['S1E1 ← book-0', 'S1E2 ← book-1']);
+    });
+
+    test('一个合集里几个季目录各归各季；资料里没有的那一季不抢第 1 季', () async {
+      final SourceLibraryRow source = await h.library(const <_FileSpec>[
+        _FileSpec('Season 1/01.mkv'),
+        _FileSpec('Season 2/01.mkv'),
+        _FileSpec('Season 7/02.mkv'),
+      ], playlist: 'Show');
+      await h.scrape(
+        source,
+        primary: _tmdb,
+        confirmed: _lookup(_tmdb, '60', _tv),
+        providers: <_Provider>[
+          _Provider(_tmdb, <VideoMetadataWork>[
+            _work(_tmdb, '60', seasons: threeSeasons),
+          ]),
+        ],
+      );
+      expect(await h.boundKeys(), <String>['S1E1 ← book-0', 'S2E1 ← book-1']);
+    });
+
+    test('识别词偏移与目录季号同时生效', () async {
+      final SourceLibraryRow source = await h.library(
+        const <_FileSpec>[_FileSpec('[Sub] Show - 13.mkv')],
+        playlist: 'Show',
+        folder: 'Show Season 2',
+      );
+      await h.scrape(
+        source,
+        primary: _bangumi,
+        confirmed: _lookup(_bangumi, '60', _tv),
+        words: r'Show -  <> \.mkv >> EP-12',
+        providers: <_Provider>[
+          _Provider(_bangumi, <VideoMetadataWork>[
+            _work(_bangumi, '60', seasons: _plainSeason(2)),
+          ]),
+        ],
+      );
+      expect(await h.boundKeys(), <String>['S2E1 ← book-0']);
+    });
+  });
+
+  group('续作不与 TMDB 整季重复', () {
+    final List<_Ep> wholeSeason = <_Ep>[
+      (81, 'Departure', '2024-01-05'),
+      (82, 'Crossroads', '2024-01-12'),
+      (83, 'Reunion', '2024-01-19'),
+      (84, 'Winter', '2024-10-04'),
+      (85, 'Spring', '2024-10-11'),
+    ];
+    final List<VideoMetadataSeason> sequel = <VideoMetadataSeason>[
+      _season(1, const <_Ep>[
+        (301, 'Winter', '2024-10-04'),
+        (302, 'Spring', '2024-10-11'),
+      ]),
+    ];
+    const List<String> bound = <String>[
+      'S1E1 Winter ← book-0',
+      'S1E2 Spring ← book-1',
+    ];
+    const String slicedSequel =
+        '[{"anidb_id":100,"mal_id":43,"themoviedb_id":{"tv":7},'
+        '"season":{"tvdb":2,"tmdb":1},"episode_offset":{"tmdb":3},'
+        '"type":"TV"}]';
+
+    Future<void> scrapeSequel(
+      SourceLibraryRow source, {
+      VideoMetadataProviderKind primary = _anidb,
+      String? fribb = slicedSequel,
+    }) => h.scrape(
+      source,
+      primary: primary,
+      confirmed: _lookup(primary, primary == _anidb ? '100' : '43', _tv),
+      fribb: fribb,
+      providers: <_Provider>[
+        _Provider(primary, <VideoMetadataWork>[
+          _work(
+            primary,
+            primary == _anidb ? '100' : '43',
+            seasons: sequel,
+            extraIds: const <(String, String)>[('tmdb', '7')],
+          ),
+        ]),
+        _Provider(_tmdb, <VideoMetadataWork>[
+          _work(
+            _tmdb,
+            '7',
+            seasons: <VideoMetadataSeason>[_season(1, wholeSeason)],
+          ),
+        ]),
+      ],
+    );
+
+    const List<_FileSpec> plain = <_FileSpec>[
+      _FileSpec('[Sub] Show - 01.mkv'),
+      _FileSpec('[Sub] Show - 02.mkv'),
+    ];
+    const List<_FileSpec> absolute = <_FileSpec>[
+      _FileSpec('[Sub] Show - 04.mkv'),
+      _FileSpec('[Sub] Show - 05.mkv'),
+    ];
+
+    for (final VideoMetadataProviderKind primary in <VideoMetadataProviderKind>[
+      _anidb,
+      _mal,
+    ]) {
+      for (final (String name, String? fribb) in <(String, String?)>[
+        ('映射表给了切片', slicedSequel),
+        ('没有映射表，靠集名与播出日认出位置', null),
+      ]) {
+        test('${primary.name} 续作条目：$name', () async {
+          await scrapeSequel(
+            await h.library(plain, playlist: 'Show'),
+            primary: primary,
+            fribb: fribb,
+          );
+          expect(await h.bindings(), bound);
+          // 每一集挂的是自己那条 TMDB 分集，不是同号的首季分集。
+          expect(await h.episodeIds('tmdb'), <String>['84', '85']);
+        });
+      }
+    }
+
+    test('文件按 TMDB 整季的集号命名也落到同一行', () async {
+      await scrapeSequel(await h.library(absolute, playlist: 'Show'));
+      expect(await h.bindings(), bound);
+    });
+
+    test('库里已有的重复空集重刮后清掉，观看进度与书目不变', () async {
+      final SourceLibraryRow source = await h.library(<_FileSpec>[
+        _FileSpec('[Sub] Show - 04.mkv', hash: _id(1, '1', 'Winter')),
+        _FileSpec('[Sub] Show - 05.mkv', hash: _id(2, '2', 'Spring')),
+      ], playlist: 'Show');
+      // 修前刮出来的样子：续作两集压在首季前两集上，整季五集都在。
+      await h.store(
+        source,
+        _work(
+          _tmdb,
+          '7',
+          seasons: <VideoMetadataSeason>[_season(1, wholeSeason)],
+        ),
+      );
+      expect(await h.boundKeys(), <String>['S1E4 ← book-0', 'S1E5 ← book-1']);
+      await h.db.customStatement(
+        "UPDATE video_progress SET position_ms = 4321 WHERE video_uid = 'book-0'",
+      );
+      await scrapeSequel(source);
+      expect(await h.bindings(), bound);
+      final VideoBookRow book = (await h.db.getVideoBookByBookUid('book-0'))!;
+      expect(book.lastPositionMs, 4321);
+      expect(
+        (await h.db.allVideoBooks()).map((VideoBookRow b) => b.bookUid),
+        unorderedEquals(<String>['book-0', 'book-1']),
+      );
+    });
+
+    test('用户钉在旧编号上的分集跟着换算，不丢绑定', () async {
+      final SourceLibraryRow source = await h.library(plain, playlist: 'Show');
+      await h.db.setVideoEpisodeBindingOverride(
+        'book-1',
+        seasonNumber: 1,
+        episodeNumber: 4,
+      );
+      await scrapeSequel(source);
+      expect(await h.boundKeys(), <String>['S1E1 ← book-1']);
+      final VideoEpisodeBindingOverrideRow pin = (await h.db
+          .getVideoEpisodeBindingOverride('book-1'))!;
+      expect((pin.seasonNumber, pin.episodeNumber), (1, 4));
+    });
+
+    test('主条目是带特典的续季、合集里还有首季：季号各自唯一（BUG-6397）', () async {
+      final SourceLibraryRow source = await h.library(const <_FileSpec>[
+        _FileSpec('Show S01E01.mkv'),
+        _FileSpec('Show S02E01.mkv'),
+        _FileSpec('Show S02E02.mkv'),
+      ], playlist: 'Show');
+      await h.scrape(
+        source,
+        confirmed: _lookup(_anidb, '101', _tv),
+        fribb: _fribbCours,
+        providers: <_Provider>[
+          _Provider(_anidb, <VideoMetadataWork>[
+            _work(
+              _anidb,
+              '100',
+              episodeCount: 3,
+              seasons: <VideoMetadataSeason>[
+                _season(1, wholeSeason.sublist(0, 3)),
+              ],
+            ),
+            _work(
+              _anidb,
+              '101',
+              title: 'Show 2nd Season',
+              episodeCount: 2,
+              seasons: <VideoMetadataSeason>[
+                ...sequel,
+                _season(0, const <_Ep>[(950, 'Extra', null)]),
+              ],
+            ),
+          ]),
+        ],
+      );
+      expect(await h.bindings(), <String>[
+        'S0E1 Extra ← null',
+        'S1E1 Departure ← book-0',
+        'S1E2 Crossroads ← null',
+        'S1E3 Reunion ← null',
+        'S2E1 Winter ← book-1',
+        'S2E2 Spring ← book-2',
+      ]);
+    });
+  });
+  // #5764 审查指出的回归与缺口。
+  group('季号来源与位置证据', () {
+    List<VideoMetadataSeason> named(
+      int seasons,
+      int count,
+      String Function(int season, int episode) title,
+    ) => <VideoMetadataSeason>[
+      for (int s = 1; s <= seasons; s++)
+        _season(s, <_Ep>[
+          for (int e = 1; e <= count; e++) (s * 100 + e, title(s, e), null),
+        ]),
+    ];
+
+    Future<void> scrapeTmdb(
+      String folder,
+      List<VideoMetadataSeason> seasons, {
+      String words = '',
+    }) async {
+      final SourceLibraryRow source = await h.library(
+        const <_FileSpec>[_FileSpec('[Sub] Show - 01.mkv')],
+        playlist: 'Show',
+        folder: folder,
+      );
+      await h.scrape(
+        source,
+        primary: _tmdb,
+        confirmed: _lookup(_tmdb, '60', _tv),
+        words: words,
+        providers: <_Provider>[
+          _Provider(_tmdb, <VideoMetadataWork>[
+            _work(_tmdb, '60', originalTitle: '剧名', seasons: seasons),
+          ]),
+        ],
+      );
+    }
+
+    for (final (String folder, String expected) in <(String, String)>[
+      // 作品目录外面的归档目录：数字不是这部作品的季号。
+      ('2024年第2季度/Show', 'S1E1 ← book-0'),
+      ('2024年第2季/Show', 'S1E1 ← book-0'),
+      ('2024 Season 2/Show', 'S1E1 ← book-0'),
+      ('Part 2/Show', 'S1E1 ← book-0'),
+      ('第2期/Show', 'S1E1 ← book-0'),
+      // 文件直接放在季度目录里。
+      ('2024年第2季度', 'S1E1 ← book-0'),
+      // 季目录里再套盘目录 / 画质目录 / 同名目录：数字仍是这部作品的。
+      ('Show Season 2/Disc 1', 'S2E1 ← book-0'),
+      ('Show/Season 2/[1080p]', 'S2E1 ← book-0'),
+      ('Show Season 2/Show', 'S2E1 ← book-0'),
+      // 换一批写法：同样是「别的东西的第 2」。
+      ('2024年第2季', 'S1E1 ← book-0'),
+      ('第2期', 'S1E1 ← book-0'),
+      ('Part 2', 'S1E1 ← book-0'),
+      ('Best Anime S02', 'S1E1 ← book-0'),
+      ('Winter Picks Season 2', 'S1E1 ← book-0'),
+      ('2nd Season', 'S1E1 ← book-0'),
+      ('Season 2/Show', 'S1E1 ← book-0'),
+      ('Backup III/Show', 'S1E1 ← book-0'),
+      ('Batch 2', 'S1E1 ← book-0'),
+      ('2024年第2季/Disc 1', 'S1E1 ← book-0'),
+      ('Other Season 3/Show Season 2', 'S2E1 ← book-0'),
+      ('2024年第3季/Show/Season 2', 'S2E1 ← book-0'),
+      ('Show/第2季 [1080p]', 'S2E1 ← book-0'),
+      // 目录是译名、文件是罗马字：资料里有这个译名才认。
+      ('剧名 第2季', 'S2E1 ← book-0'),
+      ('剧名/Season 2', 'S2E1 ← book-0'),
+      ('剧名 2', 'S2E1 ← book-0'),
+      ('别的剧 第2季', 'S1E1 ← book-0'),
+      ('别的剧 2', 'S1E1 ← book-0'),
+    ]) {
+      test('TMDB 主源：$folder → $expected', () async {
+        await scrapeTmdb(folder, named(3, 2, (int s, int e) => 'T$s-$e'));
+        expect(await h.boundKeys(), <String>[expected]);
+      });
+    }
+
+    test('MAL 主源、已确认首季：归档目录的数字不带出续作', () async {
+      final SourceLibraryRow source = await h.library(
+        const <_FileSpec>[_FileSpec('[Sub] Show - 01.mkv')],
+        playlist: 'Show',
+        folder: '2024年第2季度/Show',
+      );
+      await h.scrape(
+        source,
+        primary: _mal,
+        confirmed: _lookup(_mal, '42', _tv),
+        fribb: _fribbCours,
+        providers: <_Provider>[
+          _Provider(_mal, <VideoMetadataWork>[
+            for (final String id in <String>['42', '43'])
+              _work(
+                _mal,
+                id,
+                episodeCount: 3,
+                seasons: named(1, 3, (_, int e) => 'M$id-$e'),
+              ),
+          ]),
+        ],
+      );
+      expect(await h.bindings(), <String>[
+        'S1E1 M42-1 ← book-0',
+        'S1E2 M42-2 ← null',
+        'S1E3 M42-3 ← null',
+      ]);
+    });
+
+    test('识别词偏移 + 目录季号，TMDB 把几季排成一季 → 按第 1 季', () async {
+      await scrapeTmdb(
+        'Show 2nd Season',
+        named(1, 5, (int s, int e) => 'T$s-$e'),
+        words: r'Show -  <> \.mkv >> EP+3',
+      );
+      expect(await h.boundKeys(), <String>['S1E4 ← book-0']);
+    });
+
+    for (final (String name, String Function(int) title)
+        in <(String, String Function(int))>[
+          ('Chapter 1', (int e) => 'Chapter $e'),
+          ('第一話', (int e) => '第${'一二三'[e - 1]}話'),
+          ('#1', (int e) => '#$e'),
+          ('第1回', (int e) => '第$e回'),
+          ('Part A', (int e) => 'Part ${'ABC'[e - 1]}'),
+          (
+            'Mission: One',
+            (int e) => 'Mission: ${<String>['One', 'Two', 'Three'][e - 1]}',
+          ),
+          ('其之壹', (int e) => '其之${'壹贰叁'[e - 1]}'),
+        ]) {
+      for (final (int tmdbSeasons, List<String> ids) in <(int, List<String>)>[
+        (2, <String>['101', '102', '103', '201', '202', '203']),
+        // TMDB 还没收第 2 季：编号集名在候选池里各只有一个，也不能算首季就是它。
+        (1, <String>['101', '102', '103']),
+      ]) {
+        for (final bool dated in <bool>[false, true]) {
+          test('各季重复的编号式集名「$name」不当位置证据：TMDB $tmdbSeasons 季'
+              '${dated ? '，播出日差 3 天' : ''}', () async {
+            List<VideoMetadataSeason> withDates(
+              List<VideoMetadataSeason> seasons, {
+              required int firstYear,
+              required int earlier,
+            }) => <VideoMetadataSeason>[
+              for (final VideoMetadataSeason season in seasons)
+                season.copyWith(
+                  episodes: <VideoMetadataEpisode>[
+                    for (final VideoMetadataEpisode episode in season.episodes)
+                      episode.copyWith(
+                        airDate: dated
+                            ? DateTime.utc(
+                                firstYear + season.seasonNumber,
+                                1,
+                                10 + episode.episodeNumber * 7 - earlier,
+                              ).toIso8601String().substring(0, 10)
+                            : null,
+                      ),
+                  ],
+                ),
+            ];
+
+            final SourceLibraryRow source = await h.library(
+              const <_FileSpec>[_FileSpec('[Sub] Show - 01.mkv')],
+              playlist: 'Show',
+              folder: 'Show Season 2',
+            );
+            await h.scrape(
+              source,
+              primary: _bangumi,
+              confirmed: _lookup(_bangumi, '60', _tv),
+              providers: <_Provider>[
+                _Provider(_bangumi, <VideoMetadataWork>[
+                  _work(
+                    _bangumi,
+                    '60',
+                    extraIds: const <(String, String)>[('tmdb', '7')],
+                    seasons: withDates(
+                      named(1, 3, (_, int e) => title(e)),
+                      firstYear: 2021,
+                      earlier: 3,
+                    ),
+                  ),
+                ]),
+                _Provider(_tmdb, <VideoMetadataWork>[
+                  _work(
+                    _tmdb,
+                    '7',
+                    seasons: withDates(
+                      named(tmdbSeasons, 3, (_, int e) => title(e)),
+                      firstYear: 2020,
+                      earlier: 0,
+                    ),
+                  ),
+                ]),
+              ],
+            );
+            expect(await h.boundKeys(), <String>['S2E1 ← book-0']);
+            // 首季的分集 id 留在首季，不贴到第 2 季上。
+            expect((await h.episodeIds('tmdb')).take(3), <String>[
+              '101',
+              '102',
+              '103',
+            ]);
+            expect(await h.bindings(), hasLength(6));
+            if (tmdbSeasons == 2) expect(await h.episodeIds('tmdb'), ids);
+          });
+        }
+      }
+    }
+
+    test('多出来的集先扣住，逐集核对后没被别季用掉的才补回', () async {
+      final SourceLibraryRow source = await h.library(const <_FileSpec>[
+        _FileSpec('Show S01E01.mkv'),
+        _FileSpec('Show S02E01.mkv'),
+      ], playlist: 'Show');
+      await h.scrape(
+        source,
+        primary: _mal,
+        confirmed: _lookup(_mal, '42', _tv),
+        // 映射表只说两条属于同一部剧，没说各在哪一段。
+        fribb:
+            '[{"anidb_id":100,"mal_id":42,"themoviedb_id":{"tv":7},"type":"TV"},'
+            '{"anidb_id":101,"mal_id":43,"themoviedb_id":{"tv":7},"type":"TV"}]',
+        providers: <_Provider>[
+          _Provider(_mal, <VideoMetadataWork>[
+            _work(
+              _mal,
+              '42',
+              episodeCount: 2,
+              extraIds: const <(String, String)>[('tmdb', '7')],
+              seasons: <VideoMetadataSeason>[
+                _season(1, const <_Ep>[
+                  (11, 'Departure', null),
+                  (12, 'Crossroads', null),
+                ]),
+              ],
+            ),
+            _work(
+              _mal,
+              '43',
+              episodeCount: 1,
+              seasons: <VideoMetadataSeason>[
+                _season(1, const <_Ep>[(21, 'Winter', null)]),
+              ],
+            ),
+          ]),
+          _Provider(_tmdb, <VideoMetadataWork>[
+            _work(
+              _tmdb,
+              '7',
+              seasons: <VideoMetadataSeason>[
+                _season(1, const <_Ep>[
+                  (81, 'Departure', null),
+                  (82, 'Crossroads', null),
+                  (83, 'Winter', null),
+                  (84, 'Omake', null),
+                ]),
+              ],
+            ),
+          ]),
+        ],
+      );
+      expect(await h.bindings(), <String>[
+        'S1E1 Departure ← book-0',
+        'S1E2 Crossroads ← null',
+        'S1E4 Omake ← null',
+        'S2E1 Winter ← book-1',
+      ]);
+      expect(await h.episodeIds('tmdb'), <String>['81', '82', '84', '83']);
+    });
+
+    test('只补不删的一轮：旧行只有一个身份命中、另一个是别的集 → 不删', () async {
+      final SourceLibraryRow source = await h.library(const <_FileSpec>[
+        _FileSpec('Show S01E01.mkv'),
+        _FileSpec('Show S02E01.mkv'),
+      ], playlist: 'Show');
+      List<VideoMetadataSeason> cour(String name) =>
+          named(1, 3, (_, int e) => '$name $e');
+      final VideoMetadataWork stored = _work(
+        _mal,
+        '42',
+        seasons: named(
+          2,
+          3,
+          (int s, int e) => '${s == 1 ? 'First' : 'Second'} $e',
+        ),
+      );
+      // 旧版刮出来的样子：第 2 季各集还带着首季同号集的 TMDB id。
+      await h.store(
+        source,
+        stored.copyWith(
+          seasons: <VideoMetadataSeason>[
+            for (final VideoMetadataSeason season in stored.seasons)
+              season.copyWith(
+                episodes: <VideoMetadataEpisode>[
+                  for (final VideoMetadataEpisode episode in season.episodes)
+                    episode.copyWith(
+                      ids: <VideoMetadataId>[
+                        ...episode.ids,
+                        VideoMetadataId(
+                          type: 'tmdb',
+                          value: '${80 + episode.episodeNumber}',
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+          ],
+        ),
+      );
+      await h.scrape(
+        source,
+        primary: _mal,
+        confirmed: _lookup(_mal, '42', _tv),
+        fribb: _fribbCours,
+        providers: <_Provider>[
+          _Provider(
+            _mal,
+            <VideoMetadataWork>[
+              _work(
+                _mal,
+                '42',
+                episodeCount: 3,
+                extraIds: const <(String, String)>[('tmdb', '7')],
+                seasons: cour('First'),
+              ),
+              _work(_mal, '43', episodeCount: 3, seasons: cour('Second')),
+            ],
+            episodesDown: const <String>{'43'},
+          ),
+          _Provider(_tmdb, <VideoMetadataWork>[
+            _work(
+              _tmdb,
+              '7',
+              seasons: <VideoMetadataSeason>[
+                _season(1, <_Ep>[
+                  for (int e = 1; e <= 3; e++) (80 + e, 'First $e', null),
+                  (84, 'Second 1', null),
+                ]),
+              ],
+            ),
+          ]),
+        ],
+      );
+      expect(await h.bindings(), <String>[
+        'S1E1 First 1 ← book-0',
+        'S1E2 First 2 ← null',
+        'S1E3 First 3 ← null',
+        'S2E1 Second 1 ← book-1',
+        'S2E2 Second 2 ← null',
+        'S2E3 Second 3 ← null',
+      ]);
+    });
+
+    for (final String folder in <String>['Show 2', 'Show Season 2']) {
+      test('MAL 主源、映射表没有季号信息：$folder 的资料与文件同在第 2 季', () async {
+        final SourceLibraryRow source = await h.library(
+          const <_FileSpec>[_FileSpec('[Sub] Show - 01.mkv')],
+          playlist: 'Show',
+          folder: folder,
+        );
+        await h.scrape(
+          source,
+          primary: _mal,
+          confirmed: _lookup(_mal, '43', _tv),
+          fribb:
+              '[{"anidb_id":100,"mal_id":42,"themoviedb_id":{"tv":7},"type":"TV"},'
+              '{"anidb_id":101,"mal_id":43,"themoviedb_id":{"tv":7},"type":"TV"}]',
+          providers: <_Provider>[
+            _Provider(_mal, <VideoMetadataWork>[
+              for (final String id in <String>['42', '43'])
+                _work(
+                  _mal,
+                  id,
+                  episodeCount: 3,
+                  seasons: named(1, 3, (_, int e) => 'M$id-$e'),
+                ),
+            ]),
+          ],
+        );
+        expect(await h.boundKeys(), <String>['S2E1 ← book-0']);
+      });
+    }
+
+    test('MAL 条目本身就叫「Babylon 5」：目录末尾的数字不当季号', () async {
+      final SourceLibraryRow source = await h.library(
+        const <_FileSpec>[_FileSpec('[Sub] B5 - 01.mkv')],
+        playlist: 'Show',
+        folder: 'Babylon 5',
+      );
+      await h.scrape(
+        source,
+        primary: _mal,
+        confirmed: _lookup(_mal, '42', _tv),
+        fribb: _fribbCours,
+        providers: <_Provider>[
+          _Provider(_mal, <VideoMetadataWork>[
+            _work(
+              _mal,
+              '42',
+              title: 'Babylon 5',
+              episodeCount: 3,
+              seasons: named(1, 3, (_, int e) => 'B$e'),
+            ),
+          ]),
+        ],
+      );
+      expect(await h.boundKeys(), <String>['S1E1 ← book-0']);
+    });
+
+    test('钉死的分集换过编号后，对话框与分栏读到的是现在的位置', () async {
+      final SourceLibraryRow source = await h.library(
+        const <_FileSpec>[_FileSpec('[Sub] Show - 01.mkv')],
+        playlist: 'Show',
+        folder: 'Show Season 2',
+      );
+      // 用户在旧卡片上钉的是 TMDB 编号 S1E4。
+      await h.db.setVideoEpisodeBindingOverride(
+        'book-0',
+        seasonNumber: 1,
+        episodeNumber: 4,
+      );
+      await h.scrape(
+        source,
+        primary: _mal,
+        confirmed: _lookup(_mal, '43', _tv),
+        fribb: _fribbCours,
+        providers: <_Provider>[
+          _Provider(_mal, <VideoMetadataWork>[
+            _work(
+              _mal,
+              '43',
+              episodeCount: 3,
+              extraIds: const <(String, String)>[('tmdb', '7')],
+              seasons: named(1, 3, (_, int e) => 'Second $e'),
+            ),
+          ]),
+          _Provider(_tmdb, <VideoMetadataWork>[
+            _work(_tmdb, '7', seasons: named(1, 6, (_, int e) => 'T$e')),
+          ]),
+        ],
+      );
+      expect(await h.boundKeys(), <String>['S2E1 ← book-0']);
+      final VideoBookRow book = (await h.db.getVideoBookByBookUid('book-0'))!;
+      expect(
+        await loadCollectionGroupKeysForVideos(h.db, <VideoBookRow>[book]),
+        <String, String>{'book-0': 's2'},
+      );
+    });
+  });
 }
 
 /// 资料源上的一集：(id，0 = 没有, 集名, 播出日)。
@@ -1093,6 +1868,7 @@ class _Harness {
     String? relations,
     String words = '',
     AiVideoIdentityAdvisor? advisor,
+    String title = 'Show',
   }) async {
     for (final _Provider provider in providers) {
       provider.log = log;
@@ -1127,12 +1903,44 @@ class _Harness {
           )
         : await coordinator.rescrapeWorkWithLookup(
             source: source,
-            workTitle: 'Show',
+            workTitle: title,
             lookup: confirmed,
             cancellationToken: token,
             onProgress: (_) {},
           );
   }
+
+  /// 全部分集行 `S季E集 集名 ← 文件`，按季集号排。
+  Future<List<String>> bindings() async => <String>[
+    for (final (int season, VideoMetadataEpisodeRow row) in await _episodes())
+      'S${season}E${row.episodeNumber} ${row.title} ← ${row.bookUid}',
+  ];
+
+  /// 只列绑了文件的分集 `S季E集 ← 文件`。
+  Future<List<String>> boundKeys() async => <String>[
+    for (final (int season, VideoMetadataEpisodeRow row) in await _episodes())
+      if (row.bookUid != null)
+        'S${season}E${row.episodeNumber} ← ${row.bookUid}',
+  ];
+
+  /// 各分集在 [provider] 的 id，按季集号排。
+  Future<List<String>> episodeIds(String provider) async => <String>[
+    for (final (_, VideoMetadataEpisodeRow row) in await _episodes())
+      for (final VideoMetadataProviderIdentityRow id
+          in await db.getVideoMetadataProviderIdentities(episodeId: row.id))
+        if (id.provider == provider) id.externalId,
+  ];
+
+  Future<List<(int, VideoMetadataEpisodeRow)>> _episodes() async =>
+      <(int, VideoMetadataEpisodeRow)>[
+        for (final VideoMetadataWorkRow work
+            in await db.getAllVideoMetadataWorks())
+          for (final VideoMetadataSeasonRow season
+              in await db.getVideoMetadataSeasons(work.id))
+            for (final VideoMetadataEpisodeRow row
+                in await db.getVideoMetadataEpisodes(season.id))
+              (season.seasonNumber, row),
+      ];
 
   static VideoMetadataHttpClient _client(String body) =>
       VideoMetadataHttpClient(
@@ -1196,7 +2004,12 @@ class _Harness {
 /// 固定资料的资料源：搜索返回同形态的全部作品，按 id 直取。
 class _Provider
     implements VideoMetadataProvider, VideoMetadataEpisodeAliasProvider {
-  _Provider(this.providerKind, this.works, {this.unlisted = const <String>{}});
+  _Provider(
+    this.providerKind,
+    this.works, {
+    this.unlisted = const <String>{},
+    this.episodesDown = const <String>{},
+  });
 
   @override
   final VideoMetadataProviderKind providerKind;
@@ -1204,6 +2017,9 @@ class _Provider
 
   /// 能按 id 直取、标题搜索里不出现的作品。
   final Set<String> unlisted;
+
+  /// 作品拿得到、分集拉取失败的作品 id。
+  final Set<String> episodesDown;
   late List<String> log;
 
   VideoMetadataWork? _find(VideoMetadataLookup lookup) => works
@@ -1246,17 +2062,28 @@ class _Provider
   @override
   Future<List<VideoMetadataSeason>> fetchSeasons(
     VideoMetadataLookup lookup,
-  ) async => _find(lookup)?.seasons ?? const <VideoMetadataSeason>[];
+  ) async {
+    _checkEpisodes(lookup);
+    return _find(lookup)?.seasons ?? const <VideoMetadataSeason>[];
+  }
+
+  void _checkEpisodes(VideoMetadataLookup lookup) {
+    if (!episodesDown.contains(lookup.externalId)) return;
+    throw const VideoMetadataNetworkException('episodes unavailable');
+  }
 
   @override
   Future<List<VideoMetadataEpisode>> fetchEpisodes(
     VideoMetadataLookup lookup, {
     required int seasonNumber,
-  }) async => <VideoMetadataEpisode>[
-    for (final VideoMetadataSeason season
-        in _find(lookup)?.seasons ?? const <VideoMetadataSeason>[])
-      if (season.seasonNumber == seasonNumber) ...season.episodes,
-  ];
+  }) async {
+    _checkEpisodes(lookup);
+    return <VideoMetadataEpisode>[
+      for (final VideoMetadataSeason season
+          in _find(lookup)?.seasons ?? const <VideoMetadataSeason>[])
+        if (season.seasonNumber == seasonNumber) ...season.episodes,
+    ];
+  }
 
   @override
   Future<Map<int, List<String>>> fetchEpisodeTitleAliases(

@@ -45,14 +45,15 @@ Future<bool> pinVideoEpisodeBinding({
     );
     return false;
   }
-  final VideoEpisodeBindingOverrideRow? existing = await database
-      .getVideoEpisodeBindingOverride(bookUid);
+  final (int, int)? pinned = (await database.getPinnedVideoEpisodes(<String>[
+    bookUid,
+  ]))[bookUid];
   final List<VideoMetadataEpisodeRow> bound = await database
       .getVideoMetadataEpisodesByBook(bookUid);
   if (!context.mounted) return false;
   (int, int)? initial;
-  if (existing != null) {
-    initial = (existing.seasonNumber, existing.episodeNumber);
+  if (pinned != null) {
+    initial = pinned;
   } else if (bound.firstOrNull case final VideoMetadataEpisodeRow row) {
     final VideoMetadataSeasonRow? season = seasons
         .where((VideoMetadataSeasonRow s) => s.id == row.seasonId)
@@ -64,7 +65,7 @@ Future<bool> pinVideoEpisodeBinding({
     builder: (BuildContext context) => _VideoEpisodeBindingDialog(
       episodesBySeason: episodesBySeason,
       initial: initial,
-      canClear: existing != null,
+      canClear: pinned != null,
     ),
   );
   if (picked == null || !context.mounted) return false;

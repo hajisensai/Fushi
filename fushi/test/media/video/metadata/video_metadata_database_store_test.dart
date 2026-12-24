@@ -553,6 +553,73 @@ void main() {
     );
   });
 
+  test('同一集换了编号：只补不删的一轮一行都不删，资料取全的一轮清掉旧编号', () async {
+    VideoMetadataEpisode episode(int number, String id) => VideoMetadataEpisode(
+      seasonNumber: 1,
+      episodeNumber: number,
+      title: 'Episode $id',
+      ids: <VideoMetadataId>[VideoMetadataId(type: 'tmdb', value: id)],
+    );
+    VideoMetadataWork show(List<VideoMetadataEpisode> episodes) =>
+        VideoMetadataWork(
+          provider: VideoMetadataProviderKind.anidb,
+          kind: VideoMetadataMediaKind.tv,
+          title: 'Show',
+          ids: const <VideoMetadataId>[
+            VideoMetadataId(type: 'anidb', value: '200'),
+          ],
+          seasons: <VideoMetadataSeason>[
+            VideoMetadataSeason(
+              seasonNumber: 1,
+              title: 'Season 1',
+              episodes: episodes,
+            ),
+          ],
+        );
+    Future<Map<int, String?>> episodeBooks() async {
+      final VideoMetadataWorkRow stored =
+          (await database.getAllVideoMetadataWorks()).single;
+      final VideoMetadataSeasonRow season =
+          (await database.getVideoMetadataSeasons(stored.id)).single;
+      return <int, String?>{
+        for (final VideoMetadataEpisodeRow row
+            in await database.getVideoMetadataEpisodes(season.id))
+          row.episodeNumber: row.bookUid,
+      };
+    }
+
+    await store.apply(
+      localWork,
+      show(<VideoMetadataEpisode>[
+        episode(3, '903'),
+        episode(4, '904'),
+        episode(5, '905'),
+      ]),
+      episodeOverrides: const <String, (int, int)>{'movie-1': (1, 5)},
+    );
+    // 904 / 905 改到第 1 / 2 集；文件仍指着第 5 集；903 本轮没提到。
+    await store.apply(
+      localWork,
+      show(<VideoMetadataEpisode>[episode(1, '904'), episode(2, '905')]),
+      episodeOverrides: const <String, (int, int)>{'movie-1': (1, 5)},
+      seasonEpisodesAuthoritative: false,
+    );
+    expect(await episodeBooks(), <int, String?>{
+      1: null,
+      2: null,
+      3: null,
+      4: null,
+      5: 'movie-1',
+    });
+    await store.apply(
+      localWork,
+      show(<VideoMetadataEpisode>[episode(1, '904'), episode(2, '905')]),
+      episodeOverrides: const <String, (int, int)>{'movie-1': (1, 2)},
+    );
+    expect(await episodeBooks(), <int, String?>{1: null, 2: 'movie-1'});
+    expect(await database.getVideoBookByBookUid('movie-1'), isNotNull);
+  });
+
   test('作品季集人物角色和职员扩展字段完整落库', () async {
     final PersistedVideoMetadata persisted = await store.apply(
       localWork,

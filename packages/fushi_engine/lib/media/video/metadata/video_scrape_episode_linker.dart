@@ -141,7 +141,7 @@ Map<int, List<TmdbEpisodeMatchSource>> collectEmptySeasonAnidbSources(
   for (final VideoBookRow member in localWork.members) {
     final AnidbFileIdentity? identity = evidence.identities[member.bookUid];
     final int? epno = anidbIdentityRegularEpisode(identity);
-    final (int, int)? key = localEpisodeKeyFor(member, episodeOverrides);
+    final (int, int)? key = localEpisodeKeyFor(member, episodeOverrides)?.key;
     if (identity == null || epno == null || key == null) continue;
     if (!emptySeasons.contains(key.$1)) continue;
     (result[key.$1] ??= <int, TmdbEpisodeMatchSource>{})[epno] =
@@ -334,7 +334,7 @@ VideoScrapeAppliedAnidbLinks applyAnidbEpisodeLinks(
       if (extra == null || extraKey == null) continue;
       final (int, int)? primaryKey =
           linkFor(identity.episodeNumber)?.cardKey ??
-          localEpisodeKeyFor(member, result);
+          localEpisodeKeyFor(member, result)?.key;
       if (extraKey == primaryKey) continue;
       (additional[member.bookUid] ??=
           <(int, int), AnidbEpisodeXref>{})[extraKey] = AnidbEpisodeXref(
@@ -379,7 +379,7 @@ VideoScrapeAppliedAnidbLinks applyAnidbEpisodeLinks(
       episodeNumber: identity.episodeNumber,
       matchRating: link.rating.name,
     );
-    final (int, int)? current = localEpisodeKeyFor(member, result);
+    final (int, int)? current = localEpisodeKeyFor(member, result)?.key;
     if (current == cardKey) continue;
     corrected++;
     result = <String, (int, int)>{...result, member.bookUid: cardKey};

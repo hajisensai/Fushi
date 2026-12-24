@@ -403,7 +403,12 @@ Future<ExitCode> subsSearch(
   }
   final SubsSearchSpec spec = SubsSearchSpec(
     query: query,
-    season: season ?? parsed?.season,
+    season:
+        season ??
+        parsed?.season ??
+        (videoPath == null
+            ? null
+            : localEpisodeOfPath(videoPath)?.statedSeason),
     episode: episode ?? parsed?.episode,
     languages: splitLanguages(sub['language'] as List<String>),
     videoPath: videoPath,

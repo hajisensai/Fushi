@@ -44,7 +44,7 @@ Map<String, (int, int)> resolveAbsoluteEpisodeOverrides({
     final (int, int)? key = localEpisodeKeyFor(
       member,
       const <String, (int, int)>{},
-    );
+    )?.key;
     if (key != null && key.$1 == season.seasonNumber) {
       locals[member.bookUid] = key.$2;
     }
