@@ -497,7 +497,7 @@ How to read this:
 | `video.library.metadata_identifier_words` | Identifier words | 识别词 | Library and scraping | action |  |  | Rewrite, block or offset titles before they are matched |
 | `video.library.scrape_records_clear_all` | Clear all scrape records | 清理全部刮削记录 | Library and scraping | action |  |  | Remove all video scrape metadata, optionally together with the NFO and image files Fushi generated. · *destructive* |
 | `video.player.mpv_lua_scripts_import` | Import Lua scripts | 导入 Lua 脚本 | Advanced | action |  |  | Every .lua file in the mpv_scripts folder loads when a video plays. Deleting a script takes effect the next time you open a video. |
-| `video.player.mpv_lua_scripts_list` | video.player.mpv_lua_scripts_list | video.player.mpv_lua_scripts_list | Advanced | list |  |  |  |
+| `video.player.mpv_lua_scripts_list` | video.player.mpv_lua_scripts_list | video.player.mpv_lua_scripts_list | Advanced | list |  |  | *user only* |
 | `video.player.mpv_lua_scripts_dir` | Copy scripts folder path | 复制脚本目录路径 | Advanced | action |  |  |  |
 | `video.player.quality_entry` | video.player.quality_entry | video.player.quality_entry |  | action |  |  |  |
 | `video.player.speed` | Playback speed | 播放速度 |  | number |  |  |  |
@@ -511,7 +511,7 @@ How to read this:
 | `video.player.shader_tier` | Quality enhancement | 画质增强 | video.player.shaders | text | `off`, `low`, `medium`, `high`, `ultra` | `low` | 一键选档：缺的 Anime4K 着色器先下载，再启用（custom = 手工勾选，只读） |
 | `video.player.mpv_shader_dir` | Choose mpv folder | 选择 mpv 目录 | video.player.shaders | text |  |  | 本机 mpv 配置 / 着色器目录（绝对路径；空串 = 自动找） |
 | `video.player.shader_discover` | Import from local mpv | 从本机 mpv 导入 | video.player.shaders | action |  |  | Search local mpv automatically, or choose an mpv folder when none is found. |
-| `video.player.mpv_raw` | video.player.mpv_raw | video.player.mpv_raw |  | text |  |  | 多行 mpv.conf 文本（key=value，每行一条） |
+| `video.player.mpv_raw` | video.player.mpv_raw | video.player.mpv_raw |  | text |  |  | 多行 mpv.conf 文本（key=value，每行一条） · *user only* |
 | `video.player.mpv_reset` | Reset all | 全部恢复默认 |  | action |  |  |  |
 | `video.danmaku.font_scale` | Font size | 字号 |  | number | 0.5 – 2.0 | `1.0` | Scale the danmaku text size. |
 | `video.danmaku.opacity` | Opacity | 不透明度 |  | number | 0.1 – 1.0 | `1.0` | Overall danmaku transparency. |
@@ -788,7 +788,7 @@ How to read this:
 | `card_creation.anki.cli.connect_port_auto_fix` | Switch to a free port | 换一个空闲端口 | Anki › AnkiConnect | action |  |  | Picks a free port and writes it to both Fushi and the AnkiConnect add-on config. Restart Anki to apply. · *only on windows, macos* |
 | `card_creation.anki.cli.connect_addon_install` | Install AnkiConnect | 安装 AnkiConnect | Anki › AnkiConnect | action |  |  | Downloads AnkiConnect from AnkiWeb and hands it to the running Anki. Anki will ask you to confirm, then advise a restart. · *only on windows* |
 | `card_creation.anki.cli.desktop_auto_launch` | Launch Anki when Fushi starts | 启动 Fushi 时自动启动 Anki | Anki › AnkiConnect | bool |  | `false` | If AnkiConnect on this computer isn't responding when Fushi starts, open Anki desktop automatically. |
-| `card_creation.anki.cli.desktop_executable` | Anki program | Anki 程序路径 | Anki › AnkiConnect | text |  |  | Not set. The system's default Anki will be used. |
+| `card_creation.anki.cli.desktop_executable` | Anki program | Anki 程序路径 | Anki › AnkiConnect | text |  |  | Not set. The system's default Anki will be used. · *user only* |
 | `card_creation.anki.cli.desktop_executable_detect` | Detect from running Anki | 从运行中的 Anki 检测 | Anki › AnkiConnect | action |  |  | *only on windows* |
 | `card_creation.anki.cli.desktop_launch` | Launch Anki now | 立即启动 Anki | Anki › AnkiConnect | action |  |  |  |
 | `card_creation.anki.cli.deck` | Deck | 牌组 | Anki › Deck | text |  |  | 牌组名（先用 fetch 刷新牌组列表） |

@@ -12440,6 +12440,7 @@
     "en": "Video › Advanced",
     "zh-CN": "视频 › 高级"
    },
+   "userOnly": true,
    "listOps": [
     "ls",
     "add",
@@ -12721,6 +12722,7 @@
     "zh-CN": "视频"
    },
    "default": "",
+   "userOnly": true,
    "help": "多行 mpv.conf 文本（key=value，每行一条）"
   },
   {
@@ -23590,7 +23592,8 @@
     "en": "Not set. The system's default Anki will be used.",
     "zh-CN": "未设置，将使用系统默认的 Anki。"
    },
-   "default": ""
+   "default": "",
+   "userOnly": true
   },
   {
    "key": "card_creation.anki.cli.desktop_executable_detect",
