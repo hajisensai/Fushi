@@ -159,15 +159,19 @@ class _VideoSubtitleBrowserHostState extends State<VideoSubtitleBrowserHost>
     if (drag != null) {
       _reveal.value = drag;
     } else {
-      final double target = controller.isOpen ? 1 : 0;
-      if (_reveal.value != target) {
-        final Duration full = fushiMotionDuration(
-          context,
-          controller.isOpen ? FushiMotion.medium : FushiMotion.short,
-        );
+      final double rest = _reveal.value;
+      if (controller.isOpen && rest < 1) {
         _reveal.animateTo(
-          target,
-          duration: full * (target - _reveal.value).abs(),
+          1,
+          duration:
+              fushiMotionDuration(context, FushiMotion.medium) * (1 - rest),
+          curve: FushiMotion.standard,
+        );
+      } else if (!controller.isOpen && rest > 0) {
+        // 往回走（不是 animateTo(0)）：到底时状态才是 dismissed，页面据此拆掉。
+        _reveal.animateBack(
+          0,
+          duration: fushiMotionDuration(context, FushiMotion.short) * rest,
           curve: FushiMotion.standard,
         );
       }

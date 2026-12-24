@@ -489,9 +489,9 @@ class VideoPortraitPane extends StatelessWidget {
               child: Container(
                 width: 32,
                 height: 4,
-                decoration: BoxDecoration(
+                decoration: ShapeDecoration(
                   color: Theme.of(context).colorScheme.outline,
-                  borderRadius: BorderRadius.circular(2),
+                  shape: const StadiumBorder(),
                 ),
               ),
             ),

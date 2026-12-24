@@ -87,10 +87,8 @@ class VideoSubtitleBrowserView extends StatelessWidget {
   );
 
   Widget _cardSlot(BuildContext context, {required bool side}) {
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    final Radius radius = Radius.circular(
-      FushiDesignTokens.of(context).radii.sheet,
-    );
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    final Radius radius = Radius.circular(tokens.radii.sheet);
     final Widget? content = card;
     return AnimatedSwitcher(
       duration: fushiMotionDuration(context, FushiMotion.medium),
@@ -108,11 +106,12 @@ class VideoSubtitleBrowserView extends StatelessWidget {
           ? const SizedBox.shrink()
           : Material(
               key: content.key,
-              color: cs.surfaceContainerHigh,
+              // 页面底色是唯一恒实心的一档：卡片盖在列表上不能透。
+              color: tokens.surfaces.page,
               clipBehavior: Clip.antiAlias,
               // 描边让墨水屏（各层表面同色）也分得出卡片。
               shape: RoundedRectangleBorder(
-                side: BorderSide(color: cs.outlineVariant),
+                side: BorderSide(color: tokens.surfaces.outline),
                 borderRadius: side
                     ? BorderRadius.horizontal(left: radius)
                     : BorderRadius.vertical(top: radius),

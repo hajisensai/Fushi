@@ -127,7 +127,7 @@ extension _VideoSubtitleBrowser on _VideoFushiPageState {
               key: ObjectKey(_subtitleBrowserMineSession),
               initialRange: mine,
               fontFamily: appModel.subtitleFontFamily,
-              fontSize: 15 * _videoUiScale,
+              textScale: _videoUiScale,
               lookup: _matchSubtitleBrowserWord,
               previewBuilder:
                   (

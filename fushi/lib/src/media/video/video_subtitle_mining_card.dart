@@ -57,7 +57,7 @@ class VideoSubtitleMiningCard extends StatefulWidget {
     required this.onMine,
     required this.onClose,
     this.fontFamily,
-    this.fontSize = 15,
+    this.textScale = 1,
     super.key,
   });
 
@@ -76,7 +76,9 @@ class VideoSubtitleMiningCard extends StatefulWidget {
   onMine;
   final VoidCallback onClose;
   final String? fontFamily;
-  final double fontSize;
+
+  /// 例句字号相对主题正文字号的倍数（播放页的界面缩放）。
+  final double textScale;
 
   @override
   State<VideoSubtitleMiningCard> createState() =>
@@ -297,7 +299,9 @@ class _VideoSubtitleMiningCardState extends State<VideoSubtitleMiningCard> {
       text: cue.text,
       style: subtitleTranscriptTextStyle(
         color: cs.onSurface,
-        fontSize: widget.fontSize,
+        fontSize:
+            (Theme.of(context).textTheme.bodyLarge?.fontSize ?? 16) *
+            widget.textScale,
         selected: false,
         fontFamily: widget.fontFamily,
       ),

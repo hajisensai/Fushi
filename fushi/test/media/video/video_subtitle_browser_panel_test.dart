@@ -48,7 +48,7 @@ void main() {
                     title: 'Subtitles',
                     emptyHint: 'empty',
                     width: width,
-                    safeInsets: insets,
+                    safeAreaInsets: insets,
                     browser: VideoSubtitleBrowserConfig(
                       onBack: () => backs++,
                       onMineCue: (AudioCue cue, int _) =>

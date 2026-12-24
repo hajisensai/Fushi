@@ -70,9 +70,20 @@ void main() {
     expect(press(5, 5).canMoveLast(1), isFalse);
   });
 
-  test('同时显示的两行算一句', () {
+  test('同一 ASS 样式同时显示的两行算一句', () {
+    const SubtitleCueStyle style = SubtitleCueStyle(fontName: 'A');
+    AudioCue styled(int start, int end, String text) => _cue(start, end, text)
+      ..markup = SubtitleMarkup(
+        plainText: text,
+        spans: const <SubtitleSpan>[],
+        cueStyle: style,
+      );
     final List<SubtitleBrowserSentence> grouped = subtitleBrowserSentences(
-      <AudioCue>[_cue(0, 1000, '甲'), _cue(0, 1000, '乙'), _cue(2000, 3000, '丙')],
+      <AudioCue>[
+        styled(0, 1000, '甲'),
+        styled(0, 1000, '乙'),
+        styled(2000, 3000, '丙'),
+      ],
     );
     expect(grouped.length, 2);
     expect(grouped.first.cues.length, 2);

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -30,7 +31,9 @@ void main() {
       subtitleBrowserSwipeGesture: false,
     );
     expect(
-      VideoAsbplayerConfig.decode(off.encode()).subtitleBrowserSwipeGesture,
+      VideoAsbplayerConfig.decode(
+        jsonEncode(off.toJson()),
+      ).subtitleBrowserSwipeGesture,
       isFalse,
     );
   });

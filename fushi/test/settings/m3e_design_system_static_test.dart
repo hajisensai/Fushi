@@ -1081,6 +1081,11 @@ class AnotherPopupPart {
           'text + timestamp rows as video-subsystem content; row/timestamp '
           'font size scales with appUiScale, not ordinary page chrome '
           '(same content rationale as the allowlisted subtitle overlay).',
+      'lib/src/media/video/video_subtitle_mining_card.dart':
+          'Mining card of the full-screen subtitle browser (decision '
+          '3g6YdW5W91-rest): fontSize: is the example sentence itself, passed '
+          'to the allowlisted subtitle_transcript_text -- same content '
+          'rationale as video_subtitle_jump_panel.',
       'lib/src/media/video/video_portrait_layout.dart':
           'Portrait study layout (decision P9AS-fvjJh): fontSize: is the '
           'current subtitle cue itself, passed in from the user subtitle '
@@ -2015,6 +2020,9 @@ class AnotherPopupPart {
       'lib/src/pages/implementations/srs/srs_review_gesture_diagram.dart':
           <String>{'surfaceContainerLow', 'surfaceContainerHighest'},
       'lib/src/media/video/video_portrait_layout.dart': <String>{'fontSize:'},
+      'lib/src/media/video/video_subtitle_mining_card.dart': <String>{
+        'fontSize:',
+      },
       'lib/src/pages/implementations/video_fushi/portrait.part.dart': <String>{
         'fontSize:',
       },
