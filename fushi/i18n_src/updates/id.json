@@ -2,8 +2,6 @@
   "updates_center_empty": "Belum ada pembaruan",
   "updates_center_empty_hint": "Anime yang dilanggan, bab manga, ekstensi, dan rilis aplikasi muncul di sini.",
   "updates_center_title": "Pembaruan",
-  "updates_check_now": "Periksa pembaruan sekarang",
-  "updates_checking": "Memeriksa...",
   "updates_extension_auto_update": "Perbarui ekstensi otomatis di latar belakang",
   "updates_extension_auto_update_failed": "Perlu pembaruan manual: $reason",
   "updates_extension_auto_update_hint": "On launch, install newer versions of manga and video extensions whose signature hasn't changed. If online sources were already opened, it waits until the next launch.",

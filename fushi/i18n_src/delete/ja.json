@@ -9,7 +9,6 @@
   "delete_disclosure_audio_source_files": "インポートした元の音声ファイル",
   "delete_disclosure_audiobook_book_kept": "書籍本体とその読書進捗",
   "delete_disclosure_audiobook_files": "Fushiが内部ストレージにコピーした音声と同期字幕",
-  "delete_disclosure_audiobook_source_kept": "インポートした元の音声ファイル",
   "delete_disclosure_book_audiobook": "オーディオブックの音声と同期字幕（ある場合）",
   "delete_disclosure_book_extracted": "Fushiが内部ストレージに展開した書籍ファイル",
   "delete_disclosure_book_records": "読書の進捗、ブックマーク、タグ、字幕データ",

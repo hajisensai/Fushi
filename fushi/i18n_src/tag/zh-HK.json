@@ -16,7 +16,6 @@
   "tag_manage_merge_action": "合併到…",
   "tag_manage_merge_confirm": "所有帶「$from」的項目會改為「$to」，隨後刪除「$from」。",
   "tag_manage_merge_done": "已合併到「$name」",
-  "tag_manage_merge_selected": "合併所選",
   "tag_manage_merge_title": "把「$name」合併到",
   "tag_manage_rename": "重新命名與顏色",
   "tag_manage_reorder_hint": "拖曳把手調整次序",

@@ -16,7 +16,6 @@
   "tag_manage_merge_action": "Merge into…",
   "tag_manage_merge_confirm": "Everything tagged “$from” will be tagged “$to” instead, then “$from” is deleted.",
   "tag_manage_merge_done": "Merged into “$name”",
-  "tag_manage_merge_selected": "Merge selected",
   "tag_manage_merge_title": "Merge “$name” into",
   "tag_manage_rename": "Rename and color",
   "tag_manage_reorder_hint": "Drag the handle to reorder",

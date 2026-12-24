@@ -24,7 +24,7 @@
   "card_exported_no_deck": "カードをエクスポートしました。",
   "card_exported_note_type_fallback": "ノートタイプ「${name}」はここにないため、通常のノートタイプを使いました。",
   "card_mined_no_sentence_captured": "カードを作成しましたが、文がキャプチャされませんでした（単語を再選択するか、このテキストには認識可能な文がありません）。",
-  "card_mined_unmapped_sentence_field": "カードを作成しましたが、Anki のノートタイプに文にマッピングされたフィールドがありません。設定 → 「Lapis デッキ作成」を使用するか、{sentence} にフィールドをマッピングしてください。",
+  "card_mined_unmapped_sentence_field": "カードを作成しましたが、Anki のノートタイプに文にマッピングされたフィールドがありません。「設定 › カード作成」の「Lapis デッキを作成」を使用するか、{sentence} にフィールドをマッピングしてください。",
   "card_mined_unmapped_sentence_field_review": "カードを作成しましたが、その Fushi 復習のノートタイプには文に割り当てられたフィールドがありません。設定の「カード作成先」で、そのノートタイプのいずれかのフィールドを {sentence} に割り当ててください。",
   "card_mined_without_sentence_audio": "カードを作成しましたが、今回の選択範囲では例文の音声が見つかりませんでした。",
   "card_mining_pending": "カードを追加中…",

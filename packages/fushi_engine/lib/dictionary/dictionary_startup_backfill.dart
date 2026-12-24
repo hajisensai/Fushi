@@ -25,11 +25,11 @@ import 'package:path/path.dart' as p;
 /// 词典翻阅（MDX 翻阅 UI 与启动期后台补建 `headwords.index`）功能开关——app 与无头服务端
 /// 共用这一个。
 ///
-/// 暂时关闭（2026-12-18，BUG-6244）：翻阅功能体验与后台建索引性能问题待重做后再开放；关闭时
+/// 2026-12-18 因后台建索引太慢关过（BUG-6244），建索引提速后重新打开（BUG-6378）。关闭时
 /// app 隐藏所有 UI 入口与设置项，两个宿主都不在启动期补建键表，app 也不在查词后拉取翻阅桥
 /// 候选。翻阅的两个只读操作（`dictionary.headwords.search` / `dictionary.article.get` 与服务端
 /// 的 `server.` 同名操作）不受它影响：新导入的简单词典导入时就写好键表，照常可检索。
-const bool kDictBrowseFeatureEnabled = false;
+const bool kDictBrowseFeatureEnabled = true;
 
 /// 补写的哪一步。
 enum DictionaryBackfillStep {

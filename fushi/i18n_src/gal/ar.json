@@ -183,6 +183,5 @@
   "gal_mining_image_mode": "صورة بطاقة اللعبة البصرية",
   "gal_mining_image_mode_screenshot": "لقطة شاشة",
   "gal_mining_image_mode_video_clip": "مقطع فيديو",
-  "gal_mining_image_mode_video_clip_hint": "يسجّل نافذة اللعبة منذ ظهور السطر حتى إنشاء البطاقة، ممزوجًا بصوت الجملة. يعود إلى صورة متحركة أو لقطة شاشة إذا لم يبدأ التسجيل أو التُقط أقل من إطارين.",
   "gal_mining_still_format": "صيغة لقطة بطاقة اللعبة"
 }

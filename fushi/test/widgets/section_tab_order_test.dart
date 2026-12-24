@@ -25,6 +25,10 @@ class _MemoryStore implements SectionTabOrderStore {
     writes.add(next);
     ids = next;
   }
+
+  @override
+  Listenable changesOf(Set<String> orderKeys) =>
+      const AlwaysStoppedAnimation<double>(0);
 }
 
 const List<LibrarySectionTab<String>> _tabs = <LibrarySectionTab<String>>[

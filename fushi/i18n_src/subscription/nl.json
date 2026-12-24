@@ -12,13 +12,6 @@
   "subscription_edit_title": "Abonnement bewerken",
   "subscription_edit_title_exclude": "Titel mag niet bevatten",
   "subscription_edit_title_include": "Titel moet bevatten",
-  "subscription_error_backend_missing": "Er is geen downloadbackend aan dit abonnement gekoppeld. Controleer de downloadinstellingen.",
-  "subscription_error_config_invalid": "De instellingen van dit abonnement zijn ongeldig. Verwijder het en abonneer opnieuw.",
-  "subscription_error_generic": "Laatste controle mislukt",
-  "subscription_error_provider_failed": "De bronsite kon niet worden bereikt. Bij de volgende controle wordt het opnieuw geprobeerd.",
-  "subscription_error_provider_missing": "De bronsite voor dit abonnement is op dit apparaat niet ingesteld",
-  "subscription_error_rules_invalid": "De versieregels zijn onvolledig. Bewerk het abonnement om ze aan te vullen.",
-  "subscription_error_target_source_missing": "De bibliotheek waarin dit abonnement opslaat is weg. Bewerk het abonnement om er een te kiezen.",
   "subscription_fulfilled_chip": "Gedownload, uitgeschakeld",
   "subscription_history_title": "Overeenkomstgeschiedenis",
   "subscription_item_status_discovered": "Wachtend",
@@ -47,9 +40,5 @@
   "subscription_sort_created": "Datum toegevoegd",
   "subscription_sort_last_checked": "Laatst gecontroleerd",
   "subscription_sort_last_matched": "Laatste match",
-  "subscription_stale_chip": "Geen updates gedurende $period",
-  "subscription_time_in_days": "over $n dagen",
-  "subscription_time_in_hours": "over $n u",
-  "subscription_time_in_minutes": "over $n min",
-  "subscription_time_soon": "binnenkort"
+  "subscription_stale_chip": "Geen updates gedurende $period"
 }

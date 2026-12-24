@@ -40,8 +40,6 @@
   "browser_extension_prepare_button": "Chuẩn bị tệp tiện ích mở rộng",
   "browser_extension_prepare_hint": "Khởi động máy chủ tra cứu và giải nén tiện ích mở rộng cục bộ; đường dẫn thư mục được sao chép vào bộ nhớ tạm.",
   "browser_extension_reinstall_button": "Chuẩn bị lại / làm mới tệp",
-  "browser_extension_server_off": "Máy chủ tra cứu tắt",
-  "browser_extension_server_on": "Máy chủ tra cứu bật",
   "browser_extension_signing_key_pending": "The extension's signing key could not be moved back yet. Restart Fushi and try again.",
   "browser_extension_status_connected": "Tiện ích mở rộng đã kết nối",
   "browser_extension_status_lost": "Tiện ích đã ngắt kết nối",

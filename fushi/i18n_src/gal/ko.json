@@ -183,6 +183,5 @@
   "gal_mining_image_mode": "갈게 카드 이미지",
   "gal_mining_image_mode_screenshot": "스크린샷",
   "gal_mining_image_mode_video_clip": "동영상 클립",
-  "gal_mining_image_mode_video_clip_hint": "대사가 나타난 순간부터 카드를 만들 때까지 게임 창을 녹화하고 문장 오디오와 합칩니다. 녹화가 시작되지 않았거나 캡처된 프레임이 2개 미만이면 애니메이션 이미지 또는 스크린샷으로 대체됩니다.",
   "gal_mining_still_format": "게임 카드 스크린샷 형식"
 }

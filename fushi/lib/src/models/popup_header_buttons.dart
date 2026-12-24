@@ -7,10 +7,10 @@ import 'package:fushi_core/fushi_core.dart' show PrefKey, PrefKind, PrefPolicy;
 
 /// 查词弹窗目录（TOC）与内容内搜索（Find）功能开关。
 ///
-/// 暂时隐藏：首次打开遍历 DOM 构建目录导致卡顿，且粘顶标题栏在多列 masonry 滚动时错位
-/// 遮挡正文（BUG-6244）；关闭时隐藏顶栏/词条头/设置入口、停用快捷键触发，JS 侧同步不
-/// 执行目录扫描与位置条注入。
-const bool kPopupTocSearchFeatureEnabled = false;
+/// 2026-12-18 因建目录卡顿关过（BUG-6244），扫描改成分片、菜单不等建完就开后重新打开
+/// （BUG-6378）。关闭时隐藏顶栏/词条头/设置入口、停用快捷键触发，JS 侧同步不执行目录扫描
+/// 与位置条注入。
+const bool kPopupTocSearchFeatureEnabled = true;
 
 /// 查词弹窗词条头上的按钮（拍板台 b1JDe8McbS：「按钮可自定义与排序，含高级制卡、音频」）。
 ///

@@ -150,7 +150,6 @@
   "anki_lapis_backup_done": "Đã sao lưu mẫu: $path",
   "anki_lapis_backup_done_pruned": "Đã sao lưu tại $path (đã dọn $count bản sao lưu cũ theo chính sách 90 ngày / giữ 10)",
   "anki_lapis_backup_failed": "Sao lưu thất bại: $error",
-  "anki_lapis_custom_css": "CSS tùy chỉnh",
   "anki_lapis_custom_css_hint": "Được thêm vào bảng kiểu Lapis trong phần người dùng được bảo vệ.",
   "anki_lapis_font_scale": "Tỷ lệ chữ trên thẻ",
   "anki_lapis_font_scale_hint": "Thay đổi tỷ lệ tất cả cỡ chữ Lapis; có hiệu lực khi \"Áp dụng kiểu lên Anki\".",

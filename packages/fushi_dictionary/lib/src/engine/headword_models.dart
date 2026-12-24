@@ -26,7 +26,8 @@ enum HeadwordIndexState {
   /// 不必重载引擎）。翻阅里显示「正在建立索引」。
   missing(1),
 
-  /// 引擎里没有这本释义词典（未装载 / 不是释义词典）。
+  /// 不能翻阅：引擎里没有这本释义词典（未装载 / 不是释义词典），或它不是简单词典
+  /// （Yomitan 等，本来就不建索引）。
   unsupported(2);
 
   const HeadwordIndexState(this.code);

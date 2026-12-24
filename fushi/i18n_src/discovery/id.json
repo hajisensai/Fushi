@@ -64,7 +64,6 @@
   "discovery_download_challenge_required": "Situs memerlukan verifikasi manusia",
   "discovery_download_queued": "Ditambahkan ke unduhan",
   "discovery_empty": "Tidak ada hasil",
-  "discovery_enter_query_hint": "Masukkan kata kunci untuk mencari",
   "discovery_filter_hide_suspected_manga": "Sembunyikan dugaan manga",
   "discovery_filter_hide_zero_seeders": "Sembunyikan tanpa seed",
   "discovery_game_type_all": "Semua",
@@ -127,8 +126,6 @@
   "discovery_source_add_hint_no_host": "No extension host on this platform: use built-in sources or connect a server",
   "discovery_source_add_hint_server": "Hubungkan server",
   "discovery_source_add_title": "Tambah sumber",
-  "discovery_source_capability_browsable": "Jelajahi folder atau cari",
-  "discovery_source_capability_search_only": "Hanya cari",
   "discovery_source_chip_browsable": "Dapat dijelajahi",
   "discovery_source_chip_pinned": "Disematkan",
   "discovery_source_chip_preset": "Bawaan",
@@ -144,7 +141,5 @@
   "discovery_sources_order_caption": "Yang disematkan lebih dulu, lalu sesuai urutan Anda",
   "discovery_sources_settings_hint": "Sumber bawaan mana yang berpartisipasi dalam pencarian Semua sumber halaman Jelajahi. Memilih satu sumber di dropdown sumber selalu berfungsi, bahkan saat dinonaktifkan di sini.",
   "discovery_sources_settings_title": "Sumber pencarian",
-  "discovery_sources_unavailable": "Semua sumber tidak tersedia",
-  "discovery_torrent_failed": "Gagal menambahkan tugas torrent",
-  "discovery_torrent_pushed": "Tugas torrent ditambahkan"
+  "discovery_sources_unavailable": "Semua sumber tidak tersedia"
 }

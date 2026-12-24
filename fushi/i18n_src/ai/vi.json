@@ -230,7 +230,6 @@
   "ai_mcp_token_issued_title": "Token ghép nối mới",
   "ai_media_acquire_ai_failed": "AI hiện không khả dụng; kết quả lấy từ văn bản gốc của bạn, sắp xếp theo seeder.",
   "ai_media_acquire_download": "Tải xuống",
-  "ai_media_acquire_entry": "Tải bằng AI",
   "ai_media_acquire_hint": "Hãy nói với AI cần tải gì, ví dụ tiêu đề kèm phiên bản bạn muốn",
   "ai_media_acquire_no_results": "Không tìm thấy gì. Hãy thử tiêu đề khác, hoặc kiểm tra các nguồn đã được bật.",
   "ai_media_acquire_others": "Kết quả khác",

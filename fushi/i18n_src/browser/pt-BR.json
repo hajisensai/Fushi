@@ -40,8 +40,6 @@
   "browser_extension_prepare_button": "Preparar arquivos da extensão",
   "browser_extension_prepare_hint": "Inicia o servidor de consulta e descompacta a extensão localmente; o caminho da pasta é copiado para a área de transferência.",
   "browser_extension_reinstall_button": "Preparar novamente / atualizar arquivos",
-  "browser_extension_server_off": "Servidor de consulta desligado",
-  "browser_extension_server_on": "Servidor de consulta ligado",
   "browser_extension_signing_key_pending": "The extension's signing key could not be moved back yet. Restart Fushi and try again.",
   "browser_extension_status_connected": "Extensão conectada",
   "browser_extension_status_lost": "Extensão desconectada",

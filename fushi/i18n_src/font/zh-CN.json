@@ -32,7 +32,7 @@
   "font_library_details": "详情",
   "font_library_empty_message": "导入字体文件、拖放到此处，或添加系统字体与推荐字体。",
   "font_library_empty_title": "字体库还是空的",
-  "font_library_faces_count": "$n 个字面",
+  "font_library_faces_count": "$n 种字重",
   "font_library_filter_all": "全部",
   "font_library_filter_chinese": "中文",
   "font_library_filter_imported": "已导入",

@@ -384,7 +384,7 @@
             android:foregroundServiceType="dataSync"/>
         <service android:name=".FloatingDictTile"
             android:exported="true"
-            android:label="Dictionary"
+            android:label="@string/quick_tile_dictionary"
             android:icon="@drawable/ic_stat_fushi"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>

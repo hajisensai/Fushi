@@ -40,8 +40,6 @@
   "browser_extension_prepare_button": "تجهيز ملفات الإضافة",
   "browser_extension_prepare_hint": "يبدأ خادم البحث ويفك ضغط الإضافة محلياً؛ يتم نسخ مسار المجلد إلى الحافظة.",
   "browser_extension_reinstall_button": "إعادة التجهيز / تحديث الملفات",
-  "browser_extension_server_off": "خادم البحث متوقف",
-  "browser_extension_server_on": "خادم البحث يعمل",
   "browser_extension_signing_key_pending": "The extension's signing key could not be moved back yet. Restart Fushi and try again.",
   "browser_extension_status_connected": "الإضافة متصلة",
   "browser_extension_status_lost": "انقطع اتصال الإضافة",

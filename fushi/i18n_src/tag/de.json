@@ -16,7 +16,6 @@
   "tag_manage_merge_action": "Zusammenführen in…",
   "tag_manage_merge_confirm": "Alles, was mit „$from“ getaggt ist, wird stattdessen mit „$to“ getaggt, danach wird „$from“ gelöscht.",
   "tag_manage_merge_done": "In „$name“ zusammengeführt",
-  "tag_manage_merge_selected": "Auswahl zusammenführen",
   "tag_manage_merge_title": "„$name“ zusammenführen in",
   "tag_manage_rename": "Umbenennen und Farbe",
   "tag_manage_reorder_hint": "Zum Umsortieren den Griff ziehen",

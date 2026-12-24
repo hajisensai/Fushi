@@ -84,7 +84,6 @@
   "library_organize_history_undo_run": "이번 실행 되돌리기",
   "library_organize_no_provider": "먼저 설정 › AI에서 라이브러리 정리에 AI 제공자를 지정하세요",
   "library_organize_nothing": "정리할 항목 없음",
-  "library_organize_over_budget": "오늘의 자동 정리 요청을 모두 사용했습니다. 내일 이어서 진행합니다",
   "library_organize_progress": "분석 중… 배치 $done/$total",
   "library_organize_proposal_accept": "수락",
   "library_organize_proposal_applied": "완료",

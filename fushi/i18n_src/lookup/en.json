@@ -1,7 +1,7 @@
 {
   "lookup_accessibility_permission_granted": "Accessibility permission granted",
   "lookup_accessibility_permission_hint": "Without permission, the shortcut only looks up the current clipboard text.",
-  "lookup_accessibility_permission_missing": "Accessibility permission not granted yet. Enable Fushi under Privacy & Security > Accessibility, then try again.",
+  "lookup_accessibility_permission_missing": "Accessibility permission not granted yet. Enable Fushi under Privacy & Security › Accessibility, then try again.",
   "lookup_accessibility_permission_request": "Grant Accessibility permission for app-external lookup",
   "lookup_after_mining_books": "After creating a card in novels",
   "lookup_after_mining_close": "Close popup",

@@ -16,7 +16,6 @@
   "tag_manage_merge_action": "Şununla birleştir…",
   "tag_manage_merge_confirm": "“$from” etiketli her şey bunun yerine “$to” olarak etiketlenecek, ardından “$from” silinecek.",
   "tag_manage_merge_done": "“$name” ile birleştirildi",
-  "tag_manage_merge_selected": "Seçilenleri birleştir",
   "tag_manage_merge_title": "“$name” şununla birleştirilsin",
   "tag_manage_rename": "Yeniden adlandır ve renklendir",
   "tag_manage_reorder_hint": "Yeniden sıralamak için tutamacı sürükleyin",

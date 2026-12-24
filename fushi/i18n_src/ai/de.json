@@ -230,7 +230,6 @@
   "ai_mcp_token_issued_title": "Neues Kopplungstoken",
   "ai_media_acquire_ai_failed": "Die KI ist gerade nicht verfügbar; die Ergebnisse stammen aus deinem ursprünglichen Text, nach Seedern sortiert.",
   "ai_media_acquire_download": "Herunterladen",
-  "ai_media_acquire_entry": "KI-Download",
   "ai_media_acquire_hint": "Sag der KI, was heruntergeladen werden soll, z. B. einen Titel plus eine gewünschte Version",
   "ai_media_acquire_no_results": "Nichts gefunden. Probiere einen anderen Titel oder prüfe, ob Quellen aktiviert sind.",
   "ai_media_acquire_others": "Weitere Ergebnisse",

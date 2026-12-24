@@ -64,7 +64,6 @@
   "discovery_download_challenge_required": "O site exige verificação humana",
   "discovery_download_queued": "Adicionado aos downloads",
   "discovery_empty": "Sem resultados",
-  "discovery_enter_query_hint": "Digite uma palavra-chave para buscar",
   "discovery_filter_hide_suspected_manga": "Ocultar suspeitos de mangá",
   "discovery_filter_hide_zero_seeders": "Ocultar sem seeders",
   "discovery_game_type_all": "Todos",
@@ -127,8 +126,6 @@
   "discovery_source_add_hint_no_host": "No extension host on this platform: use built-in sources or connect a server",
   "discovery_source_add_hint_server": "Conectar um servidor",
   "discovery_source_add_title": "Adicionar fonte",
-  "discovery_source_capability_browsable": "Navegar por pastas ou pesquisar",
-  "discovery_source_capability_search_only": "Somente pesquisa",
   "discovery_source_chip_browsable": "Navegável",
   "discovery_source_chip_pinned": "Fixada",
   "discovery_source_chip_preset": "Integrada",
@@ -144,7 +141,5 @@
   "discovery_sources_order_caption": "Fixadas primeiro, depois na sua ordem",
   "discovery_sources_settings_hint": "Quais fontes integradas participam da busca Todas as fontes na página Descobrir. Escolher uma fonte individual no dropdown sempre funciona, mesmo quando está desligada aqui.",
   "discovery_sources_settings_title": "Fontes de descoberta",
-  "discovery_sources_unavailable": "Todas as fontes estão indisponíveis",
-  "discovery_torrent_failed": "Falha ao adicionar tarefa de torrent",
-  "discovery_torrent_pushed": "Tarefa de torrent adicionada"
+  "discovery_sources_unavailable": "Todas as fontes estão indisponíveis"
 }

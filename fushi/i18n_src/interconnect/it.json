@@ -195,7 +195,6 @@
   "interconnect_profile_reason_https": "Il trasferimento della configurazione richiede una connessione HTTPS all'host. Accoppia di nuovo l'host in modo che la connessione usi HTTPS.",
   "interconnect_profile_reason_pairing": "L'host accetta il trasferimento della configurazione solo da un dispositivo accoppiato. Accoppia di nuovo questo dispositivo con l'host, poi riprova.",
   "interconnect_profile_reason_unavailable": "L'host non ha ancora una configurazione da condividere. Caricane prima una da un dispositivo.",
-  "interconnect_profile_section": "File di configurazione",
   "interconnect_profile_unsupported": "L'host abbinato non offre il trasferimento della configurazione (richiede HTTPS e una versione più recente).",
   "interconnect_profile_upload": "Carica configurazione sull'host",
   "interconnect_profile_upload_desc": "Invia la configurazione attiva di questo dispositivo all'host abbinato, dove viene aggiunta come nuova configurazione.",

@@ -230,7 +230,6 @@
   "ai_mcp_token_issued_title": "Nuovo token di accoppiamento",
   "ai_media_acquire_ai_failed": "L'IA non è disponibile al momento; i risultati derivano dal testo originale, ordinati per seeder.",
   "ai_media_acquire_download": "Scarica",
-  "ai_media_acquire_entry": "Download con IA",
   "ai_media_acquire_hint": "Dì all'IA cosa scaricare, ad es. un titolo più l'eventuale versione che vuoi",
   "ai_media_acquire_no_results": "Nessun risultato. Prova un altro titolo, o controlla che le fonti siano attive.",
   "ai_media_acquire_others": "Altri risultati",

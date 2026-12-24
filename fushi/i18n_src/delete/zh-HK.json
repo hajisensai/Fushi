@@ -9,7 +9,6 @@
   "delete_disclosure_audio_source_files": "你導入時選擇的原始音頻檔案",
   "delete_disclosure_audiobook_book_kept": "書籍本身和它的閱讀進度",
   "delete_disclosure_audiobook_files": "Fushi 復製到自己存儲目錄裡的音頻和對齊字幕",
-  "delete_disclosure_audiobook_source_kept": "你導入時選擇的原始音頻檔案",
   "delete_disclosure_book_audiobook": "配套有聲書的音頻和對齊字幕（如果有）",
   "delete_disclosure_book_extracted": "Fushi 解壓到自己存儲目錄裡的書籍檔案",
   "delete_disclosure_book_records": "閱讀進度、書簽、標簽和字幕數據",

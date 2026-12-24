@@ -183,6 +183,5 @@
   "gal_mining_image_mode": "Imagem do cartão de galgame",
   "gal_mining_image_mode_screenshot": "Captura de tela",
   "gal_mining_image_mode_video_clip": "Videoclipe",
-  "gal_mining_image_mode_video_clip_hint": "Grava a janela do jogo desde o momento em que a fala aparece até você minerar o cartão, misturada com o áudio da frase. Usa uma imagem animada ou captura de tela quando a gravação não foi iniciada ou menos de 2 quadros foram capturados.",
   "gal_mining_still_format": "Formato de captura de tela do cartão de jogo"
 }

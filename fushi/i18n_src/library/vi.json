@@ -84,7 +84,6 @@
   "library_organize_history_undo_run": "Hoàn tác lượt chạy này",
   "library_organize_no_provider": "Hãy chỉ định nhà cung cấp AI cho Sắp xếp thư viện trong Cài đặt › AI trước",
   "library_organize_nothing": "Không có gì để sắp xếp",
-  "library_organize_over_budget": "Đã dùng hết lượt yêu cầu sắp xếp tự động hôm nay; sẽ tiếp tục vào ngày mai",
   "library_organize_progress": "Đang phân tích… lô $done/$total",
   "library_organize_proposal_accept": "Chấp nhận",
   "library_organize_proposal_applied": "Đã thực hiện",

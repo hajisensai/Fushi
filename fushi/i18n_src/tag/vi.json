@@ -16,7 +16,6 @@
   "tag_manage_merge_action": "Gộp vào…",
   "tag_manage_merge_confirm": "Mọi thứ được gắn nhãn “$from” sẽ được gắn nhãn “$to” thay thế, sau đó “$from” bị xóa.",
   "tag_manage_merge_done": "Đã gộp vào “$name”",
-  "tag_manage_merge_selected": "Gộp mục đã chọn",
   "tag_manage_merge_title": "Gộp “$name” vào",
   "tag_manage_rename": "Đổi tên và màu",
   "tag_manage_reorder_hint": "Kéo tay cầm để sắp xếp lại",

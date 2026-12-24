@@ -62,7 +62,7 @@
   "leaderboard_error_too_many_attempts": "嘗試次數過多，請重新獲取驗證碼。",
   "leaderboard_error_too_many_devices": "這個帳户登入的裝置已達上限。請在已登入的裝置上（帳户 → 已登入裝置）解綁舊裝置。",
   "leaderboard_error_unknown": "伺服器出錯（${detail}）",
-  "leaderboard_error_unknown_account": "該帳户已在其它裝置刪除，或本裝置已被解綁。",
+  "leaderboard_error_unknown_account": "該帳户已在其他裝置刪除，或本裝置已被解綁。",
   "leaderboard_friends_add": "發送申請",
   "leaderboard_friends_add_hint": "好友碼",
   "leaderboard_friends_added": "已成為好友",

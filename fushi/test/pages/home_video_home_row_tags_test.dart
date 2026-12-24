@@ -426,14 +426,15 @@ void main() {
       isNull,
       reason: 'host 只下发名字，本机没这条标签时不得凭空造颜色（走 chip 默认色）',
     );
-    // 渲染层：只有借到颜色的那条画同色方点。
+    // 渲染层：只有借到颜色的那条按该色染底（方点在卡片窄时让位给标签名）。
     final Finder swatches = find.descendant(
       of: tagRow,
       matching: find.byWidgetPredicate(
         (Widget w) =>
             w is DecoratedBox &&
             w.decoration is BoxDecoration &&
-            (w.decoration as BoxDecoration).color == const Color(knownColor),
+            (w.decoration as BoxDecoration).color ==
+                const Color(knownColor).withValues(alpha: 0.20),
       ),
     );
     expect(swatches, findsOneWidget);

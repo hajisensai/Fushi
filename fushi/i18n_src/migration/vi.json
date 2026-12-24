@@ -1,6 +1,5 @@
 {
   "migration_batch_core_label": "Cài đặt, tiến trình & thống kê",
-  "migration_batch_done": "Đã xuất $batch",
   "migration_batch_running": "Đang xuất $batch…",
   "migration_download_fushi": "Tải Fushi",
   "migration_export_done": "Xuất hoàn tất. Mở Fushi để nhập và xác minh.",
@@ -31,6 +30,5 @@
   "migration_start": "Bắt đầu di chuyển",
   "migration_target_missing": "Fushi chưa được cài đặt. Cài đặt Fushi trước, rồi quay lại đây.",
   "migration_uninstall_button": "Gỡ cài đặt Hibiki",
-  "migration_uninstall_prompt": "Di chuyển hoàn tất. Gỡ cài đặt ứng dụng Hibiki cũ?",
-  "migration_uninstall_still_installed": "Hibiki vẫn còn cài đặt. Bạn có thể gỡ bất cứ lúc nào."
+  "migration_uninstall_prompt": "Di chuyển hoàn tất. Gỡ cài đặt ứng dụng Hibiki cũ?"
 }
