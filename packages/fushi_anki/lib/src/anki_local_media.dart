@@ -52,34 +52,16 @@ Future<AnkiLocalAudio> materializeAnkiWordAudio(
             ? AnkiLocalAudio.file(file)
             : const AnkiLocalAudio.none();
       case AnkiAudioRefKind.remoteUrl:
-        final HttpClient client = createAnkiRemoteMediaHttpClient();
-        try {
-          final HttpClientRequest request = await client.getUrl(Uri.parse(ref));
-          final HttpClientResponse response = await request.close();
-          if (response.statusCode != 200) {
-            await response.drain<void>();
-            return AnkiLocalAudio.failed(
-              httpFailureReason(response.statusCode, ref),
-            );
-          }
-          final List<int> bytes = await response.fold<List<int>>(
-            <int>[],
-            (List<int> a, List<int> b) => a..addAll(b),
-          );
-          return AnkiLocalAudio.file(
-            await _writeHashed(
-              bytes,
-              sourceName: ref,
-              fallbackExtension: ankiAudioExtensionFor(
-                response.headers.contentType,
-                ref,
-              ),
+        final ({File? file, String? httpFailureReason}) remote =
+            await downloadRemoteAudioToStagingFile(
+              ref,
+              httpFailureReason: httpFailureReason,
               cacheDir: cacheDir,
-            ),
-          );
-        } finally {
-          client.close();
-        }
+            );
+        final File? file = remote.file;
+        return file == null
+            ? AnkiLocalAudio.failed(remote.httpFailureReason!)
+            : AnkiLocalAudio.file(file);
     }
   } on Exception catch (e) {
     return AnkiLocalAudio.failed(errorReason(e, ref));
@@ -94,13 +76,14 @@ Future<({File? file, String? httpFailureReason})>
 downloadRemoteAudioToStagingFile(
   String url, {
   required String Function(int statusCode, String url) httpFailureReason,
+  Directory? cacheDir,
 }) async {
   final HttpClient client = createAnkiRemoteMediaHttpClient();
   try {
     final HttpClientRequest request = await client.getUrl(Uri.parse(url));
     final HttpClientResponse response = await request.close();
     if (response.statusCode != 200) {
-      await response.drain<void>();
+      // 错误响应体不读：finally 里强制断开，对端拖着不发完也不会卡住制卡。
       return (
         file: null,
         httpFailureReason: httpFailureReason(response.statusCode, url),
@@ -117,10 +100,11 @@ downloadRemoteAudioToStagingFile(
         response.headers.contentType,
         url,
       ),
+      cacheDir: cacheDir,
     );
     return (file: staged, httpFailureReason: null);
   } finally {
-    client.close();
+    client.close(force: true);
   }
 }
 

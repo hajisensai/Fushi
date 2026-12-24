@@ -183,7 +183,11 @@ class AnkiRepository extends BaseAnkiRepository {
         );
       }
 
-      return persistFetchedConfiguration(decks: decks, noteTypes: noteTypes);
+      // 必须 await：写设置抛错要落进下面的 catch，不能带着异常逃出去。
+      return await persistFetchedConfiguration(
+        decks: decks,
+        noteTypes: noteTypes,
+      );
     } on PlatformException catch (e) {
       // TODO-292: carry the stable channel error code (e.g.
       // ANKI_COLLECTION_UNAVAILABLE) back to the UI so it can map a known

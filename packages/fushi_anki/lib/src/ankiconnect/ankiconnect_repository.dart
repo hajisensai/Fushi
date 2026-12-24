@@ -620,7 +620,11 @@ class AnkiConnectRepository extends BaseAnkiRepository {
           AnkiNoteType(id: i, name: modelNames[i], fields: fieldLists[i]),
       ];
 
-      return persistFetchedConfiguration(decks: decks, noteTypes: noteTypes);
+      // 必须 await：写设置抛错要落进下面的 catch，不能带着异常逃出去。
+      return await persistFetchedConfiguration(
+        decks: decks,
+        noteTypes: noteTypes,
+      );
     } on AnkiConnectException catch (e) {
       return AnkiFetchResult.error(e.message);
     } catch (e) {
