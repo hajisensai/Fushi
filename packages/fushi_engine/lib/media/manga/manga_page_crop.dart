@@ -4,7 +4,7 @@
 /// `bakeOrientation` 之后原页图的 0..1 归一化矩形。所以「所在分镜」与用户框选都能
 /// 原样落进来，不必关心屏幕上的旋转 / 拆页 / 裁边。
 ///
-/// 解码 + 裁切 + 缩放 + 编码是纯 Dart 的同步大循环（一张 2000×3000 的页数百毫秒），
+/// 解码 + 裁切 + 缩放 + 编码是一次同步原生调用链（一张 2000×3000 的页数百毫秒），
 /// 宿主一律经 [cropMangaPageAsync] / [mangaPageOrientedSizeAsync] 送进后台 isolate。
 library;
 
@@ -160,7 +160,7 @@ MangaPageCropResult? cropMangaPage(
     } else {
       outWidth = rect.width;
       outHeight = rect.height;
-      outPixels = _cropTightPixels(
+      outPixels = cropTightPixels(
         pagePixels,
         srcWidth: decoded.width,
         channels: channels,
@@ -201,28 +201,6 @@ MangaPageCropResult? cropMangaPage(
   } on Exception {
     return null;
   }
-}
-
-Uint8List _cropTightPixels(
-  Uint8List src, {
-  required int srcWidth,
-  required int channels,
-  required int x,
-  required int y,
-  required int width,
-  required int height,
-}) {
-  final int srcStride = srcWidth * channels;
-  final int dstStride = width * channels;
-  if (x == 0 && width == srcWidth) {
-    return Uint8List.sublistView(src, y * srcStride, (y + height) * srcStride);
-  }
-  final Uint8List out = Uint8List(height * dstStride);
-  for (int row = 0; row < height; row++) {
-    final int srcOff = (y + row) * srcStride + x * channels;
-    out.setRange(row * dstStride, (row + 1) * dstStride, src, srcOff);
-  }
-  return out;
 }
 
 /// [cropMangaPage] 的后台 isolate 变体。顶层函数：闭包只捕获参数，不会把宿主的

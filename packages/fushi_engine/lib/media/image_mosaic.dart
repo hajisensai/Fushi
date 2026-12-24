@@ -187,7 +187,7 @@ MosaicEncodedImage? mosaicEncodedImage(
   }
 }
 
-/// [mosaicEncodedImage] 的后台 isolate 变体（整图解码 + 编码是纯 Dart CPU 重活）。
+/// [mosaicEncodedImage] 的后台 isolate 变体（整图解码 + 编码是同步的 CPU 重活）。
 Future<MosaicEncodedImage?> mosaicEncodedImageAsync(
   Uint8List bytes,
   List<MiningMosaicRegion> regions, {

@@ -28,10 +28,12 @@ import 'package:fushi_compute/fushi_compute.dart'
 import 'package:shelf/shelf.dart' as shelf;
 
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/media/image_kernels.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart';
-import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
+import 'package:fushi_core/fushi_core.dart'
+    show NativeLibraryUnavailableError, runIsolateWithRoots;
 
 /// 互联路径与 capabilities 键（wire 冻结）。
 const String kScreenOcrPath = '/api/ocr/screen';
@@ -245,7 +247,6 @@ _DecodedFrame? _decodeFrame(
   final FushiComputeImage kernel = FushiComputeImage.instance;
   final ({int width, int height, FfcImageFormat format})? info = kernel.probe(
     bytes,
-    orient: false,
   );
   if (info == null ||
       info.width <= 0 ||
@@ -256,7 +257,9 @@ _DecodedFrame? _decodeFrame(
   if (region != null && !region.fitsIn(info.width, info.height)) {
     return null;
   }
-  final FfcDecodedImage? decoded = kernel.decode(bytes, orient: false);
+  // 按 EXIF 方向转正（probe 与 decode 同口径）：区域坐标、返回的宽高和识别像素都以摆正后的
+  // 截图为准。
+  final FfcDecodedImage? decoded = kernel.decode(bytes);
   if (decoded == null || decoded.width <= 0 || decoded.height <= 0) {
     return null;
   }
@@ -267,7 +270,7 @@ _DecodedFrame? _decodeFrame(
   int height = imageHeight;
   if (region != null) {
     if (!region.fitsIn(imageWidth, imageHeight)) return null;
-    pixels = _cropTightPixels(
+    pixels = cropTightPixels(
       pixels,
       srcWidth: imageWidth,
       channels: decoded.channels,
@@ -309,28 +312,6 @@ _DecodedFrame? _decodeFrame(
     imageWidth: imageWidth,
     imageHeight: imageHeight,
   );
-}
-
-Uint8List _cropTightPixels(
-  Uint8List src, {
-  required int srcWidth,
-  required int channels,
-  required int x,
-  required int y,
-  required int width,
-  required int height,
-}) {
-  final int srcStride = srcWidth * channels;
-  final int dstStride = width * channels;
-  if (x == 0 && width == srcWidth) {
-    return Uint8List.sublistView(src, y * srcStride, (y + height) * srcStride);
-  }
-  final Uint8List out = Uint8List(height * dstStride);
-  for (int row = 0; row < height; row++) {
-    final int srcOff = (y + row) * srcStride + x * channels;
-    out.setRange(row * dstStride, (row + 1) * dstStride, src, srcOff);
-  }
-  return out;
 }
 
 /// 截屏识字的 host 侧：持有一个常驻文字图会话，处理 [kScreenOcrPath]。
@@ -583,8 +564,12 @@ class ScreenOcrHost {
       );
     } on FormatException catch (e) {
       return shelf.Response(400, body: e.message);
-    } on Exception catch (e) {
-      // 外部引擎（网络 / 对方服务）失败：502 让对端说清是引擎失败。本机模型的异常照旧上抛。
+    } on NativeLibraryUnavailableError {
+      // 原生库是硬依赖，缺了不是引擎的错：原样上抛（BUG-5813）。
+      rethrow;
+    } on Object catch (e) {
+      // 外部引擎（网络 / 对方服务）失败：502 让对端说清是引擎失败。对方返回的内容不合预期时抛的
+      // 是 Error（TypeError / RangeError），所以不能只接 Exception。本机模型的异常照旧上抛。
       if (engine == null) rethrow;
       return _jsonError(502, <String, String>{
         'reason': 'engine_failed',

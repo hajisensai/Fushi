@@ -379,6 +379,26 @@ void main() {
       );
     });
 
+    // 对方返回的 JSON 形状不对时解析抛的是 Error，不是 Exception。
+    test('engine parse Error also answers 502 engine_failed', () async {
+      final _FakeEngine engine = _FakeEngine(_lensPage)
+        ..error = RangeError.index(3, <int>[]);
+      final ScreenOcrHost host = ScreenOcrHost(
+        service: _FakeService(_twoLines),
+        workDir: work,
+        externalEngine: () => engine,
+      );
+      addTearDown(host.dispose);
+
+      final shelf.Response res = await host.handle(_post(_png(8, 8)));
+      expect(res.statusCode, 502);
+      expect(
+        (jsonDecode(await res.readAsString())
+            as Map<String, dynamic>)['reason'],
+        'engine_failed',
+      );
+    });
+
     test('selector returning null falls back to local models', () async {
       final _FakeService local = _FakeService(_twoLines);
       final ScreenOcrHost host = ScreenOcrHost(
@@ -423,6 +443,33 @@ void main() {
       }
       expect(service.sessions, hasLength(1));
       expect(service.textImagesOnlyFlags, <bool>[true]);
+    });
+
+    test('a JPEG with EXIF orientation is read upright', () async {
+      final _FakeService service = _FakeService(_twoLines);
+      final ScreenOcrHost host = ScreenOcrHost(service: service, workDir: work);
+      addTearDown(host.dispose);
+
+      final img.Image stored = img.Image(width: 64, height: 32);
+      stored.exif.imageIfd.orientation = 6; // 顺时针 90°：摆正后 32×64。
+      final Uint8List frame = img.encodeJpg(stored);
+
+      final shelf.Response whole = await host.handle(_post(frame));
+      expect(whole.statusCode, 200);
+      final Map<String, dynamic> json =
+          jsonDecode(await whole.readAsString()) as Map<String, dynamic>;
+      expect((json['width'], json['height']), (32, 64));
+
+      // 区域按摆正后的坐标系：y 可以到 64，x 不能超过 32。
+      final shelf.Response inside = await host.handle(
+        _post(frame, query: '?region=0,40,32,24'),
+      );
+      expect(inside.statusCode, 200);
+      expect(service.sessions.single.sizes, <(int, int)>[(32, 64), (32, 24)]);
+      final shelf.Response outside = await host.handle(
+        _post(frame, query: '?region=40,0,24,32'),
+      );
+      expect(outside.statusCode, 400);
     });
 
     test('region crops the frame and shifts boxes back', () async {

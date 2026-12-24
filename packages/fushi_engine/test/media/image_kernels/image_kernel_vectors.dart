@@ -5,6 +5,12 @@
 //
 // 例外：标了「由 Rust 解码生成」的几条（输入是 JPEG 字节，结果取决于解码器）在 2026-10-18
 // JPEG 解码搬进 Rust 后用新实现重新生成；纯算术内核与 PNG 输入的条目不受影响、未改动。
+//
+// 2026-12-25 卡图编码也换成原生（PR #5712）：
+// - `crop/png/mosaic` 原来钉的是 PNG 字节，改成钉解码后的像素 `crop/png/mosaic/pixels`；期望值由
+//   换编码器之前的实现（package:image 编码）录得，新实现逐位相同。
+// - 标了「原生编码生成」的三条 JPEG 重录。换编码器前后尺寸相同；对无损参考图的均方根误差
+//   （0..255）旧 / 新：panel 6.996 / 6.997、full-nosize 7.144 / 7.137、mosaic 3.198 / 3.199。
 const Map<String, String> kImageKernelVectors = <String, String>{
   'resize/nearest/1ch/97x61->40x33':
       '318bf2f64ca0fef805856fa384009f72f2e42403c196dbeaa2772881feaa1be5',
@@ -246,17 +252,17 @@ const Map<String, String> kImageKernelVectors = <String, String>{
   'dhash/2ch/31x17': 'e7de983b77e7dcb9',
   'dhash/3ch/5x4': '22008a002a00a200',
   'dhash/3ch/9x8': '75e7debc7be7ce5d',
-  // 由 Rust 解码生成（JPEG 输入）；与旧 Dart 解码的差异见 PR #2330。
+  // 由 Rust 解码（差异见 PR #2330）、原生编码生成。
   'crop/jpg/panel':
-      '011010107e46b25d36de8d7ebd1dc16d042fe42a46531435a55ef00f43fefbd5',
-  // 由 Rust 解码生成（JPEG 输入）；与旧 Dart 解码的差异见 PR #2330。
+      '55d8222e1b8613e383d155d66df981a27a0e5916e36ac6ad08ce716ab16d8398',
+  // 由 Rust 解码（差异见 PR #2330）、原生编码生成。
   'crop/jpg/full-nosize':
-      '609d1a8ec055aebf35a135d33a98d008e1697466e4329526c340e93e88f854fc',
-  'crop/png/mosaic':
-      '20f16c2351587d0160346cdd2f92965a47297b662b0763793d8ce5f7079e59bc',
-  // 由 Rust 解码生成（JPEG 输入）；与旧 Dart 解码的差异见 PR #2330。
+      '8098e51a366acd15aa2f17b23d16bd69924254374a17e735e4aac5acdaf88d77',
+  'crop/png/mosaic/pixels':
+      '7e22b32ebf3f11e0e3538ebfba89f557817694b013af6317e88b575024dbbae9',
+  // 由 Rust 解码（差异见 PR #2330）、原生编码生成。
   'mosaic/encoded/jpg':
-      'acfac142cd89651a880e1b79ead2b7e269d44c951f313a453148b9d186808157',
+      '9461225484fd355f843a0d9fa3a58d02412cbba2825f8ae7220cc91dbef13ca3',
   // 由 Rust 解码生成（JPEG 输入）；与旧 Dart 解码的差异见 PR #2330。
   'panel/bytes/jpg':
       '19c76e7c12cda1167fbae595af72358ea93fe698d42428c1c4285ae0812228b0',
