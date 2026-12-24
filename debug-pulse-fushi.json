@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-24T04:23:30Z",
+ "generatedAt": "2026-12-24T04:46:16Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "083320be65a1b280c145644e1f120be90d63f72c",
@@ -12,7 +12,7 @@
    "version": "3.4.2",
    "sha": "636907b690b49b939a82811155b6dc3de9d4e3eb",
    "unknown": false,
-   "publishedAt": "2026-12-24T04:23:18Z",
+   "publishedAt": "2026-12-24T04:46:00Z",
    "testflight": false,
    "baseSeq": 39239,
    "prs": [
@@ -30,16 +30,13 @@
      "state": "ok"
     },
     "windows": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51501465508"
+     "state": "ok"
     },
     "macos": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51501465508"
+     "state": "ok"
     },
     "ios": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51501465508"
+     "state": "ok"
     }
    }
   },
@@ -78,55 +75,15 @@
    "unknown": false,
    "publishedAt": "2026-12-23T23:28:54Z",
    "testflight": true,
-   "baseSeq": 39131,
+   "baseSeq": 39135,
    "prs": [
-    5528,
-    5581
+    5528
    ],
-   "direct": [
-    {
-     "sha": "cdde696a517cb88933ac9ab876da95ddab850d6d",
-     "subject": "chore(bugs): settle BUG numbers and rebuild index on 436e17eb1 [skip ci]"
-    }
-   ],
+   "direct": [],
    "truncated": false,
    "platforms": {
     "android": {
      "state": "ok"
-    },
-    "windows": {
-     "state": "ok"
-    },
-    "macos": {
-     "state": "ok"
-    },
-    "ios": {
-     "state": "ok"
-    }
-   }
-  },
-  {
-   "seq": 39131,
-   "version": "3.4.2",
-   "sha": "436e17eb1eb139bc9d7b11f015a0f8bc3623b5a2",
-   "unknown": false,
-   "publishedAt": "2026-12-23T10:09:57Z",
-   "testflight": true,
-   "baseSeq": 39070,
-   "prs": [
-    5514
-   ],
-   "direct": [
-    {
-     "sha": "384c7fd393022614181cab651e005a9faca08cfd",
-     "subject": "chore(bugs): settle BUG numbers and rebuild index on c07a997d4 [skip ci]"
-    }
-   ],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51295024262"
     },
     "windows": {
      "state": "ok"
@@ -171,15 +128,6 @@
   }
  },
  "prs": {
-  "5514": {
-   "number": 5514,
-   "title": "第四批集成：8 个 PR 按审查意见修完合入（字幕工作台、原盘归档、原速重听、站点验证等）",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-23T09:12:35Z",
-   "additions": 40509,
-   "deletions": 2615,
-   "labels": []
-  },
   "5528": {
    "number": 5528,
    "title": "sched: 测试优先交给 Claude 云端机器，并替 GitHub 跑单测分片",
@@ -187,15 +135,6 @@
    "mergedAt": "2026-12-23T22:04:17Z",
    "additions": 4288,
    "deletions": 36,
-   "labels": []
-  },
-  "5581": {
-   "number": 5581,
-   "title": "ci: 手动触发平台编译时可以只编一个平台",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-23T17:03:35Z",
-   "additions": 39,
-   "deletions": 2,
    "labels": []
   },
   "5616": {
