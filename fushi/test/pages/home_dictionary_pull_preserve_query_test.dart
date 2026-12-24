@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart'
+    show Expression, FunctionBody, IfStatement;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,7 +19,14 @@ import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 
-import '../helpers/dart_decl_ast.dart' show DartSource;
+import '../helpers/dart_decl_ast.dart'
+    show
+        DartSource,
+        callsNamed,
+        hasStatement,
+        namedArgumentOf,
+        nodesOf,
+        sameCode;
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
@@ -222,31 +231,48 @@ void main() {
   });
 
   test('back while a dictionary query is active clears the query directly', () {
-    final String src = read(
+    final DartSource dictAst = DartSource.library(
       'lib/src/pages/implementations/home_dictionary_page.dart',
     );
-
-    final int popScopeStart = src.indexOf('return PopScope(');
-    final int desktopLayoutStart = src.indexOf('child: DesktopContentLayout(');
-    expect(popScopeStart, isNonNegative);
-    expect(desktopLayoutStart, greaterThan(popScopeStart));
-    final String popScope = src.substring(popScopeStart, desktopLayoutStart);
+    final FunctionBody buildPageFor = dictAst.body(
+      '_buildPageFor',
+      owner: '_HomeDictionaryPageState',
+    );
+    final List<Expression> popScopes = callsNamed(buildPageFor, 'PopScope');
+    expect(popScopes, hasLength(1), reason: '_buildPageFor 应恰有一处 PopScope');
+    final Expression? onPop = namedArgumentOf(
+      popScopes.single,
+      'onPopInvokedWithResult',
+    );
+    expect(onPop, isNotNull, reason: 'PopScope 必须提供 onPopInvokedWithResult');
+    final String onPopCode = dictAst.code(onPop!);
 
     expect(
-      popScope,
+      onPopCode,
       isNot(contains('else if (_searchFocusNode.hasFocus)')),
       reason:
           'Home dictionary result state keeps search input focused; back '
           'from an active query should clear the query instead of only '
           'leaving input mode.',
     );
-    final int clearBranch = popScope.indexOf('else if (_hasActiveQuery)');
-    expect(clearBranch, isNonNegative);
-    expect(popScope.substring(clearBranch), contains('_clearSearch();'));
+    final List<IfStatement> clearBranches = <IfStatement>[
+      for (final IfStatement stmt in nodesOf<IfStatement>(onPop))
+        if (sameCode(stmt.expression.toSource(), '_hasActiveQuery')) stmt,
+    ];
+    expect(
+      clearBranches,
+      hasLength(1),
+      reason: 'PopScope 回调里应恰有一条 _hasActiveQuery 分支',
+    );
+    expect(
+      hasStatement(clearBranches.single.thenStatement, '_clearSearch();'),
+      isTrue,
+      reason: '_hasActiveQuery 分支必须直接调用 _clearSearch();',
+    );
   });
 
   test('home dictionary result pull release clears the search query', () {
-    final String src = read(
+    final DartSource dictAst = DartSource.library(
       'lib/src/pages/implementations/home_dictionary_page.dart',
     );
     final String webViewSrc = read(
@@ -254,31 +280,30 @@ void main() {
     );
 
     expect(
-      src,
+      dictAst.declarationCode(
+        '_clearSearch',
+        owner: '_HomeDictionaryPageState',
+      ),
       contains('void _clearSearch()'),
       reason:
           'The page can still clear from explicit second back/navigation '
           'paths.',
     );
 
-    final int resultBodyStart = src.indexOf('Widget _buildSearchResultBody()');
-    final int pushPopupStart = src.indexOf('Future<int> _pushNestedPopup(');
-    expect(resultBodyStart, isNonNegative);
-    expect(pushPopupStart, greaterThan(resultBodyStart));
-    final String resultBody = src.substring(resultBodyStart, pushPopupStart);
+    final String resultBody = dictAst.bodyCode(
+      '_buildSearchResultBody',
+      owner: '_HomeDictionaryPageState',
+    );
 
     expect(
       resultBody,
       contains('onTopPullReleased: _clearSearchFromResultPull'),
     );
 
-    final int clearFromPullStart = src.indexOf(
-      'void _clearSearchFromResultPull()',
+    final String clearFromPull = dictAst.bodyCode(
+      '_clearSearchFromResultPull',
+      owner: '_HomeDictionaryPageState',
     );
-    final int buildStart = src.indexOf('// ── build');
-    expect(clearFromPullStart, isNonNegative);
-    expect(buildStart, greaterThan(clearFromPullStart));
-    final String clearFromPull = src.substring(clearFromPullStart, buildStart);
     // TODO-931：常驻热槽使 entries 永不空，pull-clear 判据改用 hasVisiblePopup（隐藏热槽不算）。
     // 共用查词宿主（design-shared-lookup-webview）：只看本页自己的会话。
     expect(
@@ -313,30 +338,35 @@ void main() {
     // BUG-1327：判据收口到 shouldShowLookupDismissBarrier，并额外接对话框门控
     // （对话框期间浮层挂在根 Overlay 会把落在对话框上的点击吃掉）。原意图不变：
     // 遮罩只为「可见弹窗 / 搜索中」而挂，不是结果区的通用手势捕手。
+    final String popupLayers = dictAst.bodyCode(
+      'buildSharedLookupPopupLayers',
+      owner: '_HomeDictionaryPageState',
+    );
     expect(
-      resultBody,
+      popupLayers,
       contains('shouldShowLookupDismissBarrier('),
       reason:
           'The outside-tap shield should exist only for visible popup state, '
           'not as a general result-body gesture catcher.',
     );
-    expect(resultBody, contains('hasVisiblePopup: _hasVisiblePopup'));
-    expect(resultBody, contains('isSearching: _popup.isSearchingUi'));
+    expect(popupLayers, contains('hasVisiblePopup: _hasVisiblePopup'));
+    expect(popupLayers, contains('isSearching: _popup.isSearchingUi'));
     expect(
-      resultBody,
+      popupLayers,
       contains('hiddenByDialog: lookupPopupHiddenByDialog'),
       reason: 'BUG-1327：对话框打开期间必须连遮罩一起撤，否则对话框点不动且一点就关栈。',
     );
   });
 
   test('home dictionary search field exposes a focused clear affordance', () {
-    final String src = read(
+    final DartSource dictAst = DartSource.library(
       'lib/src/pages/implementations/home_dictionary_page.dart',
     );
 
-    final String searchHeader = DartSource(
-      src,
-    ).bodyCode('_buildSearchHeader', owner: '_HomeDictionaryPageState');
+    final String searchHeader = dictAst.bodyCode(
+      '_buildSearchHeader',
+      owner: '_HomeDictionaryPageState',
+    );
 
     expect(
       searchHeader,
@@ -347,20 +377,31 @@ void main() {
     );
     expect(searchHeader, contains('onClear: _clearSearch'));
 
-    final int clearSearchStart = src.indexOf('void _clearSearch()');
-    final int pullClearStart = src.indexOf('void _clearSearchFromResultPull()');
-    expect(clearSearchStart, isNonNegative);
-    expect(pullClearStart, greaterThan(clearSearchStart));
-    final String clearSearch = src.substring(clearSearchStart, pullClearStart);
+    final String clearSearch = dictAst.bodyCode(
+      '_clearSearch',
+      owner: '_HomeDictionaryPageState',
+    );
+    final String resetQuery = dictAst.bodyCode(
+      '_resetQuery',
+      owner: '_HomeDictionaryPageState',
+    );
 
-    expect(clearSearch, contains('_debounceTimer?.cancel();'));
-    expect(clearSearch, contains('_controller.clear();'));
-    expect(clearSearch, contains('_result = null;'));
+    expect(clearSearch, contains('_resetQuery();'));
+    expect(resetQuery, contains('_debounceTimer?.cancel();'));
+    expect(resetQuery, contains('_controller.clear();'));
+    expect(resetQuery, contains('_result = null;'));
     // BUG-2687：聚焦走 _focusSearchField（没焦点就聚焦、有焦点就再要一次键盘），
     // 光 requestFocus 在焦点已在框里时是空操作，键盘收起后就弹不回来。
     expect(clearSearch, contains('_focusSearchField();'));
     expect(
       clearSearch,
+      isNot(contains('_searchFocusNode.unfocus()')),
+      reason:
+          'Clearing text is still input mode; focus should stay in the '
+          'search box where possible.',
+    );
+    expect(
+      resetQuery,
       isNot(contains('_searchFocusNode.unfocus()')),
       reason:
           'Clearing text is still input mode; focus should stay in the '
