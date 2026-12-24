@@ -211,6 +211,24 @@ Future<void> _sceneUvHome(_Ctx c) async {
   );
 }
 
+/// 逛书库时每页往下滚的距离（逻辑像素）。
+const double _kUvLibraryScroll = 520;
+
+/// 当前页可命中的、内容最长的竖向滚动区；没有返回 null。
+ScrollPosition? _visibleVerticalScroll() {
+  ScrollPosition? longest;
+  for (final Element e in find.byType(Scrollable).hitTestable().evaluate()) {
+    final ScrollPosition pos =
+        ((e as StatefulElement).state as ScrollableState).position;
+    if (pos.axis == Axis.vertical &&
+        pos.hasContentDimensions &&
+        pos.maxScrollExtent > (longest?.maxScrollExtent ?? 0)) {
+      longest = pos;
+    }
+  }
+  return longest;
+}
+
 /// 媒体库：视频 → 漫画 → 小说三页的封面网格，每页停一会儿、能滚就往下滚一段。
 Future<void> _sceneUvLibrary(_Ctx c) async {
   final WidgetTester tester = c.tester;
@@ -231,7 +249,31 @@ Future<void> _sceneUvLibrary(_Ctx c) async {
   await _hold(tester, const Duration(milliseconds: 1500));
   await _showOverviewTab(tester, HomeTab.video);
   final RecordingWindow window = await _resizeClient(tester, _kUvSceneSize);
-  await _hold(tester, const Duration(milliseconds: 3500));
+  // 按录制尺寸把三页都滚到底再滚回来：下方几行的封面首次建出来要解码，录制中才做会掉帧。
+  for (final HomeTab tab in <HomeTab>[
+    HomeTab.books,
+    HomeTab.manga,
+    HomeTab.video,
+  ]) {
+    HomePage.debugSelectTab!(tab);
+    await _hold(tester, const Duration(milliseconds: 1200));
+    final ScrollPosition? grid = _visibleVerticalScroll();
+    if (grid == null) continue;
+    for (final double to in <double>[
+      math.min(grid.maxScrollExtent, _kUvLibraryScroll * 1.5),
+      0,
+    ]) {
+      unawaited(
+        grid.animateTo(
+          to,
+          duration: const Duration(milliseconds: 1500),
+          curve: Curves.easeInOutCubic,
+        ),
+      );
+      await _hold(tester, const Duration(milliseconds: 2000));
+    }
+  }
+  await _hold(tester, const Duration(milliseconds: 1500));
   final (
     SitePreviewRecording rec,
     SitePreviewTimeline tl,
@@ -249,20 +291,11 @@ Future<void> _sceneUvLibrary(_Ctx c) async {
   ]) {
     HomePage.debugSelectTab!(tab);
     await _hold(tester, const Duration(milliseconds: 1600));
-    ScrollPosition? grid;
-    for (final Element e in find.byType(Scrollable).hitTestable().evaluate()) {
-      final ScrollPosition pos =
-          ((e as StatefulElement).state as ScrollableState).position;
-      if (pos.axis == Axis.vertical &&
-          pos.hasContentDimensions &&
-          pos.maxScrollExtent > (grid?.maxScrollExtent ?? 0)) {
-        grid = pos;
-      }
-    }
+    final ScrollPosition? grid = _visibleVerticalScroll();
     if (grid != null) {
       unawaited(
         grid.animateTo(
-          math.min(grid.maxScrollExtent, 520),
+          math.min(grid.maxScrollExtent, _kUvLibraryScroll),
           duration: const Duration(milliseconds: 1800),
           curve: Curves.easeInOutCubic,
         ),
