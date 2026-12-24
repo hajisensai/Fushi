@@ -125,7 +125,6 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
-import 'package:fushi/src/utils/misc/coalesced_async_runner.dart';
 import 'package:fushi/src/utils/screen_visibility_aware.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -788,7 +787,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
   int _shownRecentRevision = -1;
 
   int _visibilityEpoch = 0;
-  late final CoalescedAsyncRunner _libraryReload = CoalescedAsyncRunner(
+  late final CoalescedAsyncRunner<void> _libraryReload = CoalescedAsyncRunner(
     _loadLibrary,
   );
 

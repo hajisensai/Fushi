@@ -91,6 +91,171 @@ const VideoDownloadBackendTarget _expectedTarget = VideoDownloadBackendTarget(
 );
 
 void main() {
+  group('运行期间到来的唤醒（BUG-6454）', () {
+    test('最后一次查库落空、本轮还没收尾时入队的任务，由补的一轮接着处理', () async {
+      final _ClaimHookDatabase database = _ClaimHookDatabase();
+      final _PipelineEnvironment environment =
+          await _PipelineEnvironment.create(
+            backend: _FakeTorrentBackend(
+              snapshots: <TorrentSnapshot>[
+                _downloadingSnapshot(progress: 0.25),
+              ],
+            ),
+            database: database,
+          );
+      addTearDown(environment.close);
+      database.afterClaim = (int call, VideoDownloadJobRow? row) async {
+        if (call != 1) return;
+        expect(row, isNull, reason: '本轮已查到没有任务');
+        await environment.insertJob(
+          jobId: 'late',
+          stage: VideoDownloadJobStage.download,
+        );
+        environment.service.wake();
+      };
+
+      environment.service.wake();
+      await untilReal(
+        () => database.claimed.contains('late'),
+        what: '间隙里入队的任务被领取（轮询间隔是 1 小时，只能靠唤醒）',
+      );
+      expect(database.maxConcurrentClaims, 1, reason: '不并行开第二轮');
+    });
+
+    test('一轮处理满 8 条的过程中来的唤醒同样补一轮', () async {
+      final _ClaimHookDatabase database = _ClaimHookDatabase();
+      final _PipelineEnvironment environment =
+          await _PipelineEnvironment.create(
+            backend: _FakeTorrentBackend(
+              snapshots: <TorrentSnapshot>[
+                _downloadingSnapshot(progress: 0.25),
+              ],
+            ),
+            database: database,
+          );
+      addTearDown(environment.close);
+      for (int i = 0; i < 8; i++) {
+        await environment.insertJob(
+          jobId: 'job-$i',
+          stage: VideoDownloadJobStage.download,
+          torrentHash: '$i' * 40,
+        );
+      }
+      database.afterClaim = (int call, VideoDownloadJobRow? row) async {
+        if (call != 8) return;
+        expect(row, isNotNull);
+        await environment.insertJob(
+          jobId: 'late',
+          stage: VideoDownloadJobStage.download,
+        );
+        environment.service.wake();
+      };
+
+      environment.service.wake();
+      await untilReal(
+        () => database.claimed.contains('late'),
+        what: '第 8 条处理中入队的任务被领取',
+      );
+      expect(database.maxConcurrentClaims, 1);
+    });
+
+    test('没有新唤醒就不再多跑；多次唤醒只补一轮', () async {
+      final _ClaimHookDatabase database = _ClaimHookDatabase();
+      final _PipelineEnvironment environment =
+          await _PipelineEnvironment.create(
+            backend: _FakeTorrentBackend(snapshots: const <TorrentSnapshot>[]),
+            database: database,
+          );
+      addTearDown(environment.close);
+      database.afterClaim = (int call, VideoDownloadJobRow? row) async {
+        if (call != 1) return;
+        for (int i = 0; i < 5; i++) {
+          environment.service.wake();
+        }
+      };
+
+      environment.service.wake();
+      await untilReal(() => database.claimCalls >= 2, what: '补的一轮');
+      await environment.service.stop();
+      expect(database.claimCalls, 2);
+    });
+
+    for (final bool dispose in <bool>[false, true]) {
+      test('${dispose ? 'dispose' : 'stop'} 之后不补轮，也不再被唤醒', () async {
+        final _ClaimHookDatabase database = _ClaimHookDatabase();
+        final _PipelineEnvironment environment =
+            await _PipelineEnvironment.create(
+              backend: _FakeTorrentBackend(
+                snapshots: const <TorrentSnapshot>[],
+              ),
+              database: database,
+            );
+        addTearDown(environment.close);
+        late final Future<void> stopped;
+        database.afterClaim = (int call, VideoDownloadJobRow? row) async {
+          environment.service.wake();
+          stopped = dispose
+              ? environment.service.dispose()
+              : environment.service.stop();
+          environment.service.wake();
+        };
+
+        environment.service.wake();
+        await untilReal(() => database.claimCalls == 1, what: '第一轮查库');
+        await pumpEventQueue();
+        await stopped;
+        environment.service.wake();
+        await pumpEventQueue();
+        expect(database.claimCalls, 1);
+      });
+    }
+
+    test('一轮抛错：错误照常上抛，期间来的唤醒仍补一轮，之后不卡死', () async {
+      final _ClaimHookDatabase database = _ClaimHookDatabase();
+      final _PipelineEnvironment environment =
+          await _PipelineEnvironment.create(
+            backend: _FakeTorrentBackend(
+              snapshots: <TorrentSnapshot>[
+                _downloadingSnapshot(progress: 0.25),
+              ],
+            ),
+            database: database,
+          );
+      addTearDown(environment.close);
+      final List<Object> errors = <Object>[];
+      database.afterClaim = (int call, VideoDownloadJobRow? row) async {
+        if (call != 1) return;
+        await environment.insertJob(
+          jobId: 'late',
+          stage: VideoDownloadJobStage.download,
+        );
+        environment.service.wake();
+        throw StateError('claim failed');
+      };
+
+      runZonedGuarded(
+        () => environment.service.wake(),
+        (Object error, StackTrace _) => errors.add(error),
+      );
+      await untilReal(
+        () => database.claimed.contains('late') && errors.isNotEmpty,
+        what: '出错那一轮期间入队的任务被领取，错误上抛',
+      );
+      expect(errors.single, isA<StateError>());
+
+      await environment.insertJob(
+        jobId: 'after',
+        stage: VideoDownloadJobStage.download,
+        torrentHash: 'a' * 40,
+      );
+      environment.service.wake();
+      await untilReal(
+        () => database.claimed.contains('after'),
+        what: '出错之后仍能被唤醒',
+      );
+    });
+  });
+
   test('持久化详情不依赖运行中的下载服务或后端', () async {
     final _FakeTorrentBackend backend = _FakeTorrentBackend(
       snapshots: <TorrentSnapshot>[_downloadingSnapshot(progress: 0.25)],
@@ -7788,6 +7953,43 @@ Future<VideoDownloadJobRow> _waitForJob(
   return found!;
 }
 
+/// 在「查库已得出结果、管线还没拿到」的那一刻插入动作的库：唤醒撞上一轮收尾的
+/// 间隙由此精确复现，不靠等待。
+final class _ClaimHookDatabase extends FushiDatabase {
+  _ClaimHookDatabase() : super.forTesting(NativeDatabase.memory());
+
+  Future<void> Function(int call, VideoDownloadJobRow? row)? afterClaim;
+  int claimCalls = 0;
+  int _concurrentClaims = 0;
+  int maxConcurrentClaims = 0;
+  final List<String> claimed = <String>[];
+
+  @override
+  Future<VideoDownloadJobRow?> claimNextVideoDownloadJob({
+    required String workerId,
+    required int nowAt,
+    required int leaseDurationMs,
+  }) async {
+    final int call = ++claimCalls;
+    _concurrentClaims++;
+    if (_concurrentClaims > maxConcurrentClaims) {
+      maxConcurrentClaims = _concurrentClaims;
+    }
+    try {
+      final VideoDownloadJobRow? row = await super.claimNextVideoDownloadJob(
+        workerId: workerId,
+        nowAt: nowAt,
+        leaseDurationMs: leaseDurationMs,
+      );
+      if (row != null) claimed.add(row.jobId);
+      await afterClaim?.call(call, row);
+      return row;
+    } finally {
+      _concurrentClaims--;
+    }
+  }
+}
+
 class _PipelineEnvironment {
   _PipelineEnvironment._({
     required this.database,
@@ -7830,10 +8032,9 @@ class _PipelineEnvironment {
     AutomaticSubtitleAligner? subtitleAligner,
     Future<int?> Function()? defaultTargetSourceId,
     DateTime Function()? now,
+    FushiDatabase? database,
   }) async {
-    final FushiDatabase database = FushiDatabase.forTesting(
-      NativeDatabase.memory(),
-    );
+    database ??= FushiDatabase.forTesting(NativeDatabase.memory());
     final Directory root = await Directory.systemTemp.createTemp(
       'fushi-pipeline-service-',
     );

@@ -129,6 +129,7 @@ export 'src/storage/write_residue.dart';
 export 'src/utils/backup_retention.dart';
 export 'src/utils/backup_schedule.dart';
 export 'src/utils/cert_fingerprint.dart';
+export 'src/utils/coalesced_async_runner.dart';
 export 'src/utils/file_content_identity.dart';
 export 'src/utils/fushi_debug_print.dart';
 export 'src/utils/language_tag.dart';

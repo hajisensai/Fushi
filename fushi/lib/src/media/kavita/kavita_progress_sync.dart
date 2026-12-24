@@ -14,6 +14,7 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi_core/fushi_core.dart' show CoalescedAsyncRunner;
 import 'package:fushi_engine/media/kavita/kavita_api.dart';
 import 'package:fushi_engine/media/kavita/kavita_models.dart';
 
@@ -89,7 +90,11 @@ class KavitaProgressSync {
   bool _needsMarkRead = false;
   int _failures = 0;
   Timer? _timer;
-  Future<bool>? _inFlight;
+
+  /// 推送的执行器：在途时来的 [flush]（关书 / 关章）在本次之后把期间翻到的页也推掉。
+  late final CoalescedAsyncRunner<bool> _pushes = CoalescedAsyncRunner<bool>(
+    _flushOnce,
+  );
   bool _disposed = false;
 
   bool get hasPending => _pendingPage != null || _needsMarkRead;
@@ -131,10 +136,11 @@ class KavitaProgressSync {
     });
   }
 
-  /// 立即把待推进度推出去；返回是否已无待推（无事可做也算成功）。
+  /// 立即把待推进度推出去；返回是否已无待推（无事可做也算成功）。已有推送在途时，
+  /// 等它结束后再推一次最新的待推页，两次都结束才返回。
   Future<bool> flush() {
     if (_disposed && !hasPending) return Future<bool>.value(true);
-    return _inFlight ??= _flushOnce().whenComplete(() => _inFlight = null);
+    return _pushes.trigger();
   }
 
   Future<bool> _flushOnce() async {
