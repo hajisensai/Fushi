@@ -140,8 +140,7 @@ SettingsDestination buildMusicDestination() {
                 },
             icon: FushiIcons.playlist,
             defaultValue: false,
-            visible: (SettingsContext c) =>
-                c.appModel.prefsRepo.musicCrossfadeMs > 0,
+            visible: (SettingsContext c) => c.prefs.musicCrossfadeMs > 0,
             // 交叉淡入开启但处于独占 / 硬件直出时置灰，原因见副标题。
             enabled: (SettingsContext c) =>
                 musicCrossfadeAvailability(
@@ -220,7 +219,7 @@ SettingsSection _musicLoudnessSection() => SettingsSection(
       title: t.music_replaygain_preamp_title,
       subtitle: t.settings_music_replaygain_preamp_hint,
       icon: FushiIcons.volumeUp,
-      visible: (SettingsContext c) => c.appModel.prefsRepo.musicReplayGain,
+      visible: (SettingsContext c) => c.prefs.musicReplayGain,
       min: -15,
       max: 15,
       divisions: 30,

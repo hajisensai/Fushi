@@ -1043,7 +1043,7 @@ SettingsDestination buildLookupDestination() {
             subtitle: t.texthooker_urls_hint,
             icon: FushiIcons.link,
             visible: (SettingsContext settingsContext) =>
-                settingsContext.appModel.prefsRepo.texthookerEnabled,
+                settingsContext.prefs.texthookerEnabled,
             placeholder: TexthookerWsClient.defaultUrls.join(', '),
             keyboardType: TextInputType.url,
             debounce: const Duration(milliseconds: 800),
@@ -1177,7 +1177,7 @@ SettingsSection _lookupPageSection() => SettingsSection(
       subtitle: t.settings_lookup_debounce_hint,
       icon: Icons.timer_outlined,
       visible: (SettingsContext settingsContext) =>
-          settingsContext.appModel.prefsRepo.autoSearchEnabled,
+          settingsContext.prefs.autoSearchEnabled,
       integer: true,
       min: 0,
       suffixText: t.unit_milliseconds,

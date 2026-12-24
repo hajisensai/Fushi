@@ -3076,7 +3076,7 @@ SettingsSection _videoSubtitleListeningSection() => SettingsSection(
       subtitle: t.video_setting_subtitle_obscure_reveal_hint,
       icon: Icons.visibility_outlined,
       visible: (SettingsContext settingsContext) =>
-          settingsContext.appModel.prefsRepo.videoSubtitleObscureMode !=
+          settingsContext.prefs.videoSubtitleObscureMode !=
           VideoSubtitleObscureMode.none,
       video: VideoPlacement(
         group: VideoGroup.subtitle,
@@ -3131,10 +3131,7 @@ SettingsSection _videoSubtitleListeningSection() => SettingsSection(
       subtitle: t.video_setting_secondary_subtitle_obscure_reveal_hint,
       icon: Icons.visibility_outlined,
       visible: (SettingsContext settingsContext) =>
-          settingsContext
-              .appModel
-              .prefsRepo
-              .videoSecondarySubtitleObscureMode !=
+          settingsContext.prefs.videoSecondarySubtitleObscureMode !=
           VideoSubtitleObscureMode.none,
       video: VideoPlacement(
         group: VideoGroup.subtitle,
@@ -3196,7 +3193,7 @@ SettingsSection _videoSubtitleHardsubSection() => SettingsSection(
       subtitle: t.video_setting_subtitle_mask_mode_hint,
       icon: FushiIcons.subtitleMask,
       visible: (SettingsContext settingsContext) =>
-          settingsContext.appModel.prefsRepo.videoSubtitleMask.enabled,
+          settingsContext.prefs.videoSubtitleMask.enabled,
       video: VideoPlacement(
         group: VideoGroup.subtitle,
         order: 152,
@@ -3229,7 +3226,7 @@ SettingsSection _videoSubtitleHardsubSection() => SettingsSection(
       title: t.video_setting_subtitle_mask_style,
       icon: FushiIcons.blur,
       visible: (SettingsContext settingsContext) =>
-          settingsContext.appModel.prefsRepo.videoSubtitleMask.enabled,
+          settingsContext.prefs.videoSubtitleMask.enabled,
       video: VideoPlacement(
         group: VideoGroup.subtitle,
         order: 153,
@@ -3265,7 +3262,7 @@ SettingsSection _videoSubtitleHardsubSection() => SettingsSection(
       title: t.video_setting_subtitle_mask_strength,
       icon: FushiIcons.opacity,
       visible: (SettingsContext settingsContext) =>
-          settingsContext.appModel.prefsRepo.videoSubtitleMask.enabled,
+          settingsContext.prefs.videoSubtitleMask.enabled,
       video: VideoPlacement(
         group: VideoGroup.subtitle,
         order: 154,
@@ -3300,7 +3297,7 @@ SettingsSection _videoSubtitleHardsubSection() => SettingsSection(
         section: t.video_setting_subtitle_mask,
       ),
       visible: (SettingsContext c) =>
-          c.appModel.prefsRepo.videoSubtitleMask.enabled &&
+          c.prefs.videoSubtitleMask.enabled &&
           videoQuickSettingsHostOf(c)?.onEnterSubtitleMaskEdit != null,
       // 控制通道：直接给画面比例矩形（0..1，越界自动钳回画面内）。
       cli: SettingsCliAction(
