@@ -3257,9 +3257,6 @@ class AnotherPopupPart {
     final String dialog = File(
       'lib/src/utils/misc/show_app_dialog.dart',
     ).readAsStringSync();
-    final String sheet = File(
-      'lib/src/utils/adaptive/adaptive_widgets.dart',
-    ).readAsStringSync();
     final String menu = File(
       'lib/src/utils/components/fushi_material_components.dart',
     ).readAsStringSync();
@@ -3394,9 +3391,17 @@ class AnotherPopupPart {
     final String managerEmptyState = dictionaryManagerAst.declarationCode(
       '_buildEmptyCategoryRow',
     );
-    final String managerTile =
-        '${dictionaryManagerAst.declarationCode('_buildDictionaryTile')}\n'
-        '${dictionaryManagerAst.declarationCode('_buildDictionaryGroupCard')}';
+    // 一行词典由这些方法合画（本地行 / 远端行 / 分组卡 / 行尾按钮），禁止型断言
+    // 要覆盖全部，不只是 _buildDictionaryTile 自己。
+    final String managerTile = <String>[
+      '_buildDictionaryTile',
+      '_rowSubtitle',
+      '_buildRemoteDictionaryTile',
+      '_buildRemoteVisibilityButton',
+      '_buildDictionaryGroupCard',
+      '_buildDictionaryVisibilityButton',
+      '_buildDictionaryCollapseButton',
+    ].map(dictionaryManagerAst.declarationCode).join('\n');
     // TODO-422：词典行尾的三点菜单已改为独立删除按钮，词典管理界面剩下的
     // FushiOverflowMenu 在 MD3 动作条的溢出菜单 _buildOverflowMenu 里，
     // 仍守卫它用共享 MD3 原语（FushiOverflowMenu，而非裸 PopupMenuButton）。
@@ -3635,13 +3640,20 @@ class AnotherPopupPart {
   });
 
   test('shortcut action rows use shared M3E list and tag chips', () {
-    // _ActionTile + _MouseChip are the whole action_tile part (shortcut
-    // settings refactor).
-    final String tileSource = _astWidget(
+    // These types are the whole action_tile part (shortcut settings refactor);
+    // the chips are drawn by the private widgets below _ActionTile, so the
+    // bans have to cover them too.
+    final String tileSource = _astTypes(
       DartSource.library(
         'lib/src/pages/implementations/shortcut_settings_page.dart',
       ),
-      '_ActionTile',
+      <String>[
+        '_ActionTile',
+        '_ActionTileState',
+        '_MouseChip',
+        '_BindingRemoveButton',
+        '_InputIconChip',
+      ],
     );
 
     expect(tileSource, contains('FushiListItem('));
@@ -4001,9 +4013,13 @@ class AnotherPopupPart {
     final String searchHeader = homeDictAst.declarationCode(
       '_buildSearchHeader',
     );
-    final String historyList = homeDictAst.declarationCode(
+    // 历史行真正由 _buildMaterialHistoryRow 画，行外边距 / 间距的禁止型断言
+    // 必须连它一起扫。
+    final String historyList = <String>[
       '_buildDictionaryHistory',
-    );
+      '_buildMaterialHistoryRow',
+      '_historyRowData',
+    ].map(homeDictAst.declarationCode).join('\n');
 
     for (final String section in <String>[searchHeader, historyList]) {
       expect(section, contains('FushiDesignTokens.of(context)'));
