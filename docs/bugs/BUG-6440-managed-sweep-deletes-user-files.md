@@ -1,0 +1,17 @@
+## BUG-6440 · 对账扫描把用户自己的有声书、恢复前的有声书、登记成来源的书库目录当孤儿删掉
+- **报告**：2026-12-24（[#5715](https://github.com/hajisensai/Fushi/issues/5715)、[#5716](https://github.com/hajisensai/Fushi/issues/5716)、[#5717](https://github.com/hajisensai/Fushi/issues/5717)，读代码发现）
+- **真实性**：✅ 真 bug，三条是同一个根因：回收器用「库里按 `fushi-root:` 文本查不到」当「没人要、可以删」。
+  - 桌面老安装（flat 布局）的 documents 根就是用户的「文档」，`packages/fushi_engine/lib/foundation/managed_file_keeper.dart` 的未登记扫描把用户自己的 `Audiobooks` 里的内容全收走。
+  - `packages/fushi_core/lib/src/database/stored_path_rewrite.dart` 登记来源时把受管区域里的路径改判成 `fushi-src:`，账本引用随之释放；回收前核对只认 `fushi-root:` 文本，于是删掉整批书。
+  - 覆盖恢复 / 回滚只换数据库文件，替换前才入库的有声书在新库里没有登记，首轮对账就删，「撤销替换」只剩库行。
+- **[x] ① 已修复** — ① 根与用户共享（`StorageRootTable.scopeOf` 非空）时只收名字能证明是 Fushi 派生的持久目录；② 登记来源不改判受管区域里的文件；③ 回收前核对再按本机位置比一遍（`fushi-src:` / `fushi-ext:`、Windows 与 macOS 的大小写），含来源根的目录一律不删；④ 替换前的库还保留着时（覆盖前快照、回滚前还原点、服务端 `pre-restore` 目录，最长 30 天），替换之前就在盘上的条目先留着。
+- **[x] ② 已加自动化测试** — `packages/fushi_engine/test/foundation/managed_file_keeper_test.dart`（共享根、整库替换、登记来源、权威核对四条）、`packages/fushi_core/test/restore_points_test.dart`、`fushi/test/sync/overwrite_snapshot_recovery_test.dart`、`packages/fushi_server/test/server_backup_test.dart`。
+- **复审补修（2026-12-25）**：上面第一版只在根与用户共享时按名字判归属，别处仍把「落在有声书区域里」当成「是 Fushi 放的」。真正的根因是归属没有证明：
+  - `packages/fushi_core/lib/src/database/managed_file_ledger.dart` 的 `_classify` 把按引用导入的用户原件（`Documents\audiobooks\My Book\01.mp3`）登记成受管文件，删书时永久删掉；旧目录模式记下的用户文件夹（`audio_root`）整目录删；来源登记过又删掉的同理。
+  - 「8 位十六进制」会命中用户按日期命名的目录（`20240315`）。
+  - 专属根下把有声书文件夹登记成来源后，来源里没入库的目录仍被当孤儿收走。
+  - 回收前核对拿「文本 + `/`」拼目录前缀，Windows 上 `fushi-ext:` 的值是反斜杠，永远认不出；按长度截前缀时 Dart（UTF-16）与 SQLite（码点）计长不同，路径里有 emoji 也认不出。
+  - 同一机制的另外两处：共享根上的 `game_covers` 扫描会收走用户同名文件夹里的图片；有声书文件夹登记成来源后，`discardIntoManagedReclaim` 判成「不归账本」，调用方随即就地删，可能删到来源里的原件。
+  - 修法：归属只认一个判据 `provenAudiobookUnit`（派生持久目录名且至少含一个字母、同步安装的 `rev-*` 版本目录、回收墓碑），登记、登记来源时改判、扫孤儿、回收前复核四处共用，任何布局一样；存量账本在第一次回收前把证明不了的条目清掉，只删账本行、不碰磁盘。早期同步平铺在书名目录里的书在手机与无头服务端照旧随书删除，桌面上与用户的文件夹分不开，留在盘上。
+  - 测试：`managed_file_keeper_test.dart`「用户的原件」两组（共享根、专属根）、同步安装、早期平铺、共享根扫描、整库替换（改成注入时刻，Windows 上也真的跑断言）；`packages/fushi_core/test/migration_v183/d3_managed_files_test.dart`「目录里面的值写成根外路径」一组。
+- **备注**：没有在真机上复测。

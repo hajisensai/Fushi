@@ -515,7 +515,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // bool（默认 false）：作品页「完成后自动识别」chip——章节下载任务入队时写进
   // `manga_download_jobs.auto_ocr`，下载完成钩子据此起整卷 OCR（设计稿 2026-09-12 §5）。
   'manga_download_auto_ocr',
-  'manga_external_mokuro_path',
   // bool（默认 false）：「导入后自动识别文字」——新入库的漫画卷自动排整卷 OCR
   // （拍板 xermqKZnVP，manga_import_auto_ocr.dart）。
   'manga_import_auto_ocr',

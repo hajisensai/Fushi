@@ -425,12 +425,21 @@ void main() {
         raw.close();
       }
 
+      expect(store().libraryReplacedAt(), isNull, reason: '还没替换过库');
       final RestorePoint before = (await store().rollback(
         <RestorePointRollbackPlan>[RestorePointRollbackPlan(target: target)],
       )).single;
       expect(markerIn(dbPath()), 'old');
       expect(File('${before.snapshotPath}-wal').lengthSync(), greaterThan(32));
       expect(before.kind, RestorePointKind.preRollback);
+      // 受管文件回收器据此留住替换之前才入库的内容；过了保留期就不再留。
+      expect(store().libraryReplacedAt(), before.createdAt);
+      expect(
+        store().libraryReplacedAt(
+          now: before.createdAt.add(const Duration(days: 31)),
+        ),
+        isNull,
+      );
       await store().rollback(<RestorePointRollbackPlan>[
         RestorePointRollbackPlan(target: before),
       ]);

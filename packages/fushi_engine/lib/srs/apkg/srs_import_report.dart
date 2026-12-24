@@ -193,6 +193,10 @@ class SrsImportReport {
   /// 参数校验不过、没写参数的预设：预设名 → 原因。
   final Map<String, String> invalidParams = <String, String>{};
 
+  /// fushi-ext 里类型不对、没写进来的牌组设置：牌组全名 → 设置键（`srsFushiExtDeckValueValid`）。
+  final Map<String, List<String>> invalidDeckSettings =
+      <String, List<String>>{};
+
   final List<SrsImportRemovedItem> removedInSource = <SrsImportRemovedItem>[];
 
   /// 来源时刻晚于本机可信时间 10 分钟以上、没导入排程的卡（来源卡片数字 id）。
@@ -244,6 +248,7 @@ class SrsImportReport {
         e.key: e.value.wire,
     },
     'invalidParams': invalidParams,
+    'invalidDeckSettings': invalidDeckSettings,
     'removedInSource': <Map<String, Object?>>[
       for (final SrsImportRemovedItem r in removedInSource) r.toJson(),
     ],

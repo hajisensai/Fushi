@@ -893,6 +893,7 @@
   "srs_import_report_fsrs": "プリセット「$preset」には $alg パラメータが含まれていました。そのデッキは現在、Fushi のデフォルトである RWKV（各カードを今どれだけ覚えているかで復習を並べる）を使います。$alg パラメータは保持されています。$alg を使い続けるには、下の「FSRS を維持」を選ぶか、デッキ設定 › アルゴリズムで切り替えてください",
   "srs_import_report_fushi_restored": "SRS 復習履歴を復元しました：$n 件",
   "srs_import_report_future": "$n 枚のカードは未来の時刻を持つため、スケジュールなしでインポートしました",
+  "srs_import_report_invalid_deck_settings": "Deck \"$deck\": some settings were invalid and were not imported",
   "srs_import_report_invalid_params": "プリセット「$preset」：パラメータが無効なためインポートしませんでした",
   "srs_import_report_keep_fsrs": "FSRS を維持",
   "srs_import_report_lapis_decks_renamed": "Fushi Card に名前を変更：$n 個のデッキ",

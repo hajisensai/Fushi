@@ -187,8 +187,6 @@ dependency_overrides:
     path: .dart_tool/fushi_patched/archive
   audio_service:
     path: .dart_tool/fushi_patched/audio_service
-  dartssh2:
-    path: .dart_tool/fushi_patched/dartssh2
   file_picker:
     path: .dart_tool/fushi_patched/file_picker
   flutter_inappwebview_ios:
@@ -201,6 +199,8 @@ dependency_overrides:
     path: .dart_tool/fushi_patched/flutter_webrtc
   fluttertoast:
     path: .dart_tool/fushi_patched/fluttertoast
+  ftpconnect:
+    path: .dart_tool/fushi_patched/ftpconnect
   gamepads_darwin:
     path: .dart_tool/fushi_patched/gamepads_darwin
   gamepads_linux:

@@ -296,7 +296,7 @@ Future<ImmersionMineAttempt> mineImmersionPayload(
       // 番剧：音轨是扩展在页面里解析好回传的，这里不发任何网络请求（见 buildPgcRequest）。
       // 稿件：服务端自己用 bvid 查 cid 再取 playurl（未登录也拿得到最高档音轨）。
       bi = usePagePlayurl
-          ? _bilibiliClipMiner.buildPgcRequest(
+          ? await _bilibiliClipMiner.buildPgcRequest(
               playurlBody: payload.clipSourcePlayurlBody!,
               startMs: payload.clipStartMs!,
               endMs: payload.clipEndMs!,
@@ -331,56 +331,62 @@ Future<ImmersionMineAttempt> mineImmersionPayload(
         mediaUnavailable: true,
       );
     }
-    final ImmersionMiningResult biRes = await ImmersionMiningEngine().mine(
-      ImmersionMiningRequest(
-        fields: bi.fields,
-        // 只解析音轨：封面走 providedCoverBytes（扩展的解码帧）。
-        mediaSource: null,
-        audioSource: bi.audioSource,
-        // B 站 CDN 防盗链：流解析层声明的 Referer 随请求下发给 ffmpeg，不靠按 host 猜
-        // （PCDN 域名会轮换，白名单漏一个就 403 → required audio missing）。
-        mediaSourceHttpHeaders: bi.httpHeaders,
-        clipStartMs: bi.clipStartMs,
-        clipEndMs: bi.clipEndMs,
-        sentence: bi.sentence,
-        cueSentence: bi.cueSentence,
-        subtitleTracks: payload.subtitleTracks,
-        documentTitle: bi.documentTitle,
-        sourceUrl: payload.sourceUrl,
-        source: AnkiMiningSource.video,
-        providedCoverBytes: payload.screenshotBytes,
-        // 与 buildImmersionRequest 的非 Netflix 来源同名：媒体库里一眼看得出这张图
-        // 是网页解码帧那条路来的。字节由扩展直接给、不经我们编码，恒 JPEG。
-        providedCoverName: payload.screenshotBytes == null
-            ? null
-            : 'web_shot.jpg',
-        // 有真实音频源 → 缺音频即失败（与 YouTube、app 内一致），不出无声卡。
-        requireAudio: true,
-        omitAudio: media.omitAudio,
-        omitCover: media.omitCover,
-        coverMosaic: media.coverMosaic,
-        // 这里**不**下发动图格式与「动图 vs 静态帧」偏好，不是漏了：这条路
-        // mediaSource 恒为 null（封面走扩展的解码帧字节），于是引擎里那三个封面来源
-        // 闭包全部前置守卫失败——抽动图与抽起点帧都要求有 src，抽当前帧要求
-        // stillFallback（服务端路径没有前台播放器）。加上 providedCoverBytes 非空时
-        // 引擎在 `if (coverPath == null)` 之前就已把封面写好，那段阶梯整段不被求值。
-        // 两个参数无论传什么都到不了任何求值点，传了只会稀释按段切片的源码守卫
-        // （守卫用「YouTube 段 → Netflix 锚点」切窗，本段夹在中间，多一份同名字面量
-        // 会让「删掉 YouTube 那份真正生效的」照样绿）。
-        //
-        // stillFormat 相反，**必须**留着：providedCoverBytes 那条短路会按它
-        // 归一化编码（immersion_mining_engine.dart 的 cardScreenshotEncodingFor），
-        // 用户选的静图格式在这条路上是真生效的。
-        stillFormat: settings.stillFormat,
-      ),
-      compression: compression,
-      tempDir: scratchSessionDirectory().path,
-      repo: repo,
-      onFailure: (String s) => ErrorLogService.instance.logDiagnostic(
-        'Anki.mineImmersion.bilibili.extract',
-        s,
-      ),
-    );
+    final ImmersionMiningResult biRes;
+    try {
+      biRes = await ImmersionMiningEngine().mine(
+        ImmersionMiningRequest(
+          fields: bi.fields,
+          // 只解析音轨：封面走 providedCoverBytes（扩展的解码帧）。
+          mediaSource: null,
+          audioSource: bi.audioSource,
+          // B 站 CDN 防盗链：流解析层声明的 Referer 随请求下发给 ffmpeg，不靠按 host 猜
+          // （PCDN 域名会轮换，白名单漏一个就 403 → required audio missing）。
+          mediaSourceHttpHeaders: bi.httpHeaders,
+          clipStartMs: bi.clipStartMs,
+          clipEndMs: bi.clipEndMs,
+          sentence: bi.sentence,
+          cueSentence: bi.cueSentence,
+          subtitleTracks: payload.subtitleTracks,
+          documentTitle: bi.documentTitle,
+          sourceUrl: payload.sourceUrl,
+          source: AnkiMiningSource.video,
+          providedCoverBytes: payload.screenshotBytes,
+          // 与 buildImmersionRequest 的非 Netflix 来源同名：媒体库里一眼看得出这张图
+          // 是网页解码帧那条路来的。字节由扩展直接给、不经我们编码，恒 JPEG。
+          providedCoverName: payload.screenshotBytes == null
+              ? null
+              : 'web_shot.jpg',
+          // 有真实音频源 → 缺音频即失败（与 YouTube、app 内一致），不出无声卡。
+          requireAudio: true,
+          omitAudio: media.omitAudio,
+          omitCover: media.omitCover,
+          coverMosaic: media.coverMosaic,
+          // 这里**不**下发动图格式与「动图 vs 静态帧」偏好，不是漏了：这条路
+          // mediaSource 恒为 null（封面走扩展的解码帧字节），于是引擎里那三个封面来源
+          // 闭包全部前置守卫失败——抽动图与抽起点帧都要求有 src，抽当前帧要求
+          // stillFallback（服务端路径没有前台播放器）。加上 providedCoverBytes 非空时
+          // 引擎在 `if (coverPath == null)` 之前就已把封面写好，那段阶梯整段不被求值。
+          // 两个参数无论传什么都到不了任何求值点，传了只会稀释按段切片的源码守卫
+          // （守卫用「YouTube 段 → Netflix 锚点」切窗，本段夹在中间，多一份同名字面量
+          // 会让「删掉 YouTube 那份真正生效的」照样绿）。
+          //
+          // stillFormat 相反，**必须**留着：providedCoverBytes 那条短路会按它
+          // 归一化编码（immersion_mining_engine.dart 的 cardScreenshotEncodingFor），
+          // 用户选的静图格式在这条路上是真生效的。
+          stillFormat: settings.stillFormat,
+        ),
+        compression: compression,
+        tempDir: scratchSessionDirectory().path,
+        repo: repo,
+        onFailure: (String s) => ErrorLogService.instance.logDiagnostic(
+          'Anki.mineImmersion.bilibili.extract',
+          s,
+        ),
+      );
+    } finally {
+      // 页面带来的音轨走一次性中继，裁完就收。
+      await bi.release();
+    }
     if (biRes.aborted) {
       return ImmersionMineAborted(
         'Anki.mineImmersion.bilibili',

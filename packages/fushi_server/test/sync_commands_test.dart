@@ -9,17 +9,23 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show Value;
+import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/aggregate_push_receipt.dart';
 import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart';
 import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
+import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/interconnect_host_addresses.dart';
+import 'package:fushi_engine/sync/interconnect_host_runtime.dart';
+import 'package:fushi_engine/sync/interconnect_owner_devices.dart';
 import 'package:fushi_server/src/commands/sync_commands.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import '../../fushi_engine/test/support/host_test_assembly.dart';
 import 'command_harness.dart';
 
 const StatCalendar _kCal = StatCalendar(
@@ -68,6 +74,25 @@ StudySegmentsCompanion _segment(String uid, int minutes) {
     chars: const Value<int>(500),
     updatedAt: end.millisecondsSinceEpoch,
   );
+}
+
+/// 不开 P2P 的宿主。
+class _NoP2p implements InterconnectP2pHostPort {
+  @override
+  Future<bool> ensure() async => false;
+  @override
+  void hostListen(int port) {}
+  @override
+  void hostStop() {}
+  @override
+  String? hostPeer(int remotePort) => null;
+  @override
+  List<InterconnectHostAddress> hostAddresses({required bool tls}) =>
+      const <InterconnectHostAddress>[];
+  @override
+  Future<void> restart() async {}
+  @override
+  Future<void> release() async {}
 }
 
 void main() {
@@ -436,6 +461,94 @@ void main() {
         ),
       );
       c.close();
+    });
+  });
+
+  group('sync pair', () {
+    late FushiDatabase hostDb;
+    late InterconnectHostRuntime host;
+    late String url;
+    late String fingerprint;
+
+    setUp(() async {
+      hostDb = FushiDatabase.forTesting(NativeDatabase.memory());
+      host = InterconnectHostRuntime(
+        database: () => hostDb,
+        p2p: _NoP2p(),
+        p2pEnabled: () async => false,
+        p2pEndpointFailureText: () => null,
+        onP2pChanged: () {},
+        onPairedPeersChanged: () {},
+      );
+      final Directory hostDir = Directory(p.join(tmp.path, 'host'))
+        ..createSync();
+      final InterconnectHostTls tls = await InterconnectHostTls.load(
+        dataDir: hostDir.path,
+      );
+      fingerprint = tls.fingerprintSha256;
+      final FushiSyncServer server = partialSyncServer(
+        syncDataDir: hostDir.path,
+        port: 0,
+        token: 'shared',
+        pairedPeerCredentialsProvider: host.loadPairedPeerCredentials,
+        onPeerPaired: host.persistPairedPeer,
+        onPairRequest: (FushiPairRequest _) async => true,
+        lanRequiresPinProvider: () async => false,
+        securityContext: tls.securityContext,
+        hostFingerprint: fingerprint,
+      );
+      await host.start(server);
+      url = 'https://127.0.0.1:${server.port}';
+    });
+
+    tearDown(() async {
+      await host.stop();
+      await hostDb.close();
+    });
+
+    Future<int> pair() =>
+        sync(<String>['pair', url, '--fingerprint', fingerprint]);
+
+    Future<MapEntry<String, String>> hostPeer() async =>
+        (await host.loadPairedPeerCredentials()).entries.single;
+
+    SyncPeerCredentialStore store() =>
+        SyncPeerCredentialStore.under(paths.support);
+
+    test('BUG-6445 配对时证明设备钥匙；主机移除后、重复配对时都配得回来', () async {
+      expect(await pair(), 0, reason: '$err');
+      final MapEntry<String, String> first = await hostPeer();
+      final InterconnectOwnerDeviceStore owners = InterconnectOwnerDeviceStore(
+        hostDb,
+      );
+      final String? key = (await owners.deviceKeyFingerprints())[first.key];
+      expect(key, isNotNull);
+
+      // 主机移除后，本机的凭据作废，靠设备钥匙证明是同一台。
+      expect(await host.revokePeer(first.key), isTrue);
+      expect(await pair(), 0, reason: '$err');
+      expect((await hostPeer()).key, first.key);
+      expect((await owners.deviceKeyFingerprints())[first.key], key);
+
+      // 主机那行还在、本机凭据丢了：同样靠设备钥匙。
+      await store().save(<SyncPeerCredential>[]);
+      expect(await pair(), 0, reason: '$err');
+      expect((await store().find(url))!.token, (await hostPeer()).value);
+    });
+
+    test('BUG-6445 旧版本配对过（主机没记设备钥匙）：带旧凭据证明，直接重配即可', () async {
+      expect(await pair(), 0, reason: '$err');
+      final MapEntry<String, String> first = await hostPeer();
+      final InterconnectOwnerDeviceStore owners = InterconnectOwnerDeviceStore(
+        hostDb,
+      );
+      await owners.setDeviceKeyFingerprint(first.key, null);
+
+      expect(await pair(), 0, reason: '$err');
+      final MapEntry<String, String> second = await hostPeer();
+      expect(second.key, first.key);
+      expect(second.value, isNot(first.value));
+      expect(await owners.deviceKeyFingerprints(), contains(first.key));
     });
   });
 

@@ -573,6 +573,22 @@ class RestorePointStore {
     return out;
   }
 
+  /// 最近一次整库替换（回滚 / 用还原点替换）的时刻：主库最新一份「回滚前」还原点的拍摄时刻。
+  /// 那份点已被修剪、或比 [within] 更早时为 null。
+  DateTime? libraryReplacedAt({
+    Duration within = const Duration(days: 30),
+    DateTime? now,
+  }) {
+    final DateTime oldest = (now ?? DateTime.now()).subtract(within);
+    for (final RestorePoint point in list(
+      database: RestorePointDatabase.fushi,
+    )) {
+      if (point.kind != RestorePointKind.preRollback) continue;
+      return point.createdAt.isBefore(oldest) ? null : point.createdAt;
+    }
+    return null;
+  }
+
   /// [list] 跳过的、元数据在却读不出来（坏了，或更新的版本写的）的还原点目录。没有元数据的是没写完
   /// 的残留，永远还原不了，不算。[root] 不存在 = 没有；列不出来就抛。
   List<String> unreadablePointDirectories() {

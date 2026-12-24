@@ -333,7 +333,7 @@ kUnscopedListings = <String, UnscopedListing>{
   ),
   'fushi/tool/sched/sched_batch_logs.dart': (sites: 2, reason: _toolRuntime),
   'fushi/tool/sched/sched_remote_claims.dart': (sites: 1, reason: _toolRuntime),
-  'fushi/tool/cloud_worker.dart': (sites: 2, reason: _toolRuntime),
+  'fushi/tool/cloud_worker.dart': (sites: 3, reason: _toolRuntime),
   'fushi/tool/sched/sched_remote_nodes.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/site_previews/fetch_library_fixtures.dart': (
     sites: 1,
@@ -358,6 +358,12 @@ kUnscopedListings = <String, UnscopedListing>{
   'fushi/tool/test_flow/heavy_analyze_path.dart': (
     sites: 2,
     reason: _toolRuntime,
+  ),
+  'fushi/tool/test_flow/heavy_analyze_split.dart': (
+    sites: 1,
+    reason:
+        '_holdsDart 递归列 heavyAnalyzeParts 列出的 fushi/ 顶层目录（同一文件里追得到根、'
+        '已声明 fushi/*/** 的那处交进来的）；被测时另有临时目录',
   ),
   'fushi/tool/test_flow/heavy_result_cache.dart': (
     sites: 1,

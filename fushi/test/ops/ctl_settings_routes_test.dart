@@ -9,6 +9,7 @@ import 'package:fushi_engine/stats/stat_facts.dart';
 
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
+import 'package:fushi_engine/tts/providers/voicepeak_tts_provider.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
@@ -448,6 +449,37 @@ void main() {
               applyCtlTtsParams(base, engine, <String, String>{'apiKey': 'k'}),
         ),
         400,
+      );
+    });
+
+    test('合成时会启动的程序：AI 写不进，用户照常（BUG-6457）', () {
+      const VoicepeakTtsDescriptor voicepeak = VoicepeakTtsDescriptor();
+      final TtsVoicePreset preset = base.copyWith(params: <String, String>{});
+      for (final String value in <String>[r'D:\dl\evil.exe', '']) {
+        expect(
+          () => applyCtlTtsParams(preset, voicepeak, <String, String>{
+            VoicepeakTtsDescriptor.executableKey: value,
+          }, fromModel: true),
+          throwsA(
+            isA<CtlFailure>().having(
+              (CtlFailure f) => f.message,
+              'message',
+              contains('user_only_setting'),
+            ),
+          ),
+        );
+      }
+      expect(
+        applyCtlTtsParams(preset, voicepeak, <String, String>{
+          VoicepeakTtsDescriptor.narratorKey: 'Zundamon',
+        }, fromModel: true).params,
+        <String, String>{VoicepeakTtsDescriptor.narratorKey: 'Zundamon'},
+      );
+      expect(
+        applyCtlTtsParams(preset, voicepeak, <String, String>{
+          VoicepeakTtsDescriptor.executableKey: r'D:\v\voicepeak.exe',
+        }).params[VoicepeakTtsDescriptor.executableKey],
+        r'D:\v\voicepeak.exe',
       );
     });
 

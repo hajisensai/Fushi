@@ -241,7 +241,7 @@ Future<void> deletePersistedVideoDownloadJob({
         .getVideoDownloadJobSubtitles(job.jobId);
     final Set<String> managedPaths = <String>{
       for (final VideoDownloadJobFileRow file in files)
-        if (!selective || file.selected)
+        if ((!selective || file.selected) && isVideoFilePlacedByJob(job, file))
           if (rootRegistry
                   .tryResolveNullable(file.finalAbsolutePath)
                   ?.trim()
@@ -251,11 +251,12 @@ Future<void> deletePersistedVideoDownloadJob({
               rootRegistry.localPathOrEmpty(file.finalAbsolutePath!).trim(),
             ),
       for (final VideoDownloadJobSubtitleRow subtitle in subtitles)
-        if (rootRegistry
-                .tryResolveNullable(subtitle.finalPath)
-                ?.trim()
-                .isNotEmpty ==
-            true)
+        if (isVideoSubtitlePlacedByJob(subtitle, files) &&
+            rootRegistry
+                    .tryResolveNullable(subtitle.finalPath)
+                    ?.trim()
+                    .isNotEmpty ==
+                true)
           p.normalize(
             rootRegistry.localPathOrEmpty(subtitle.finalPath!).trim(),
           ),
@@ -283,6 +284,9 @@ Future<void> deletePersistedVideoDownloadJob({
             ),
             observedSavePath,
           );
+    // 已在库里删掉的集不再删第二次（那个位置上可能已是别的文件），但它留下的空目录
+    // 照样回收。
+    final Set<String> prunablePaths = <String>{};
     if (localSaveRoot != null) {
       for (final VideoDownloadJobFileRow file in files) {
         if (selective && !file.selected) continue;
@@ -299,11 +303,17 @@ Future<void> deletePersistedVideoDownloadJob({
           );
           continue;
         }
-        managedPaths.add(resolved);
+        (isVideoFileRemovedFromLibrary(file) ? prunablePaths : managedPaths)
+            .add(resolved);
       }
     }
+    final Set<String> othersPaths = await videoPathKeysPlacedByOtherJobs(
+      database,
+      job.jobId,
+    );
     final Set<String> removedPaths = <String>{};
     for (final String path in managedPaths) {
+      if (othersPaths.contains(platformPathKey(path))) continue;
       try {
         final FileSystemEntityType type = await FileSystemEntity.type(
           path,
@@ -327,7 +337,7 @@ Future<void> deletePersistedVideoDownloadJob({
     }
     if (localSaveRoot != null) {
       await pruneEmptyVideoDownloadDirectories(
-        paths: managedPaths,
+        paths: <String>{...managedPaths, ...prunablePaths},
         root: localSaveRoot,
       );
     }
@@ -420,11 +430,94 @@ Future<void> pruneEmptyVideoDownloadDirectories({
   }
 }
 
+/// [file] 的 `finalAbsolutePath` 是不是 [job] 自己落位的文件（BUG-6441）。
+///
+/// 没有整理目标的行（按域入库 / 旧计划）是原地核对过的本任务文件。有整理目标的，旧版本
+/// 在挪动之前就写了落位路径，撞名失败的任务行上记的是别人的文件，所以还要落位凭据：
+/// 行已整理 / 已入库，或任务在下载途中已挪进来源（那时行状态仍是下载中）。
+///
+/// 已在库里连文件删掉的行（[isVideoFileRemovedFromLibrary]）不再拥有那个位置。
+bool isVideoFilePlacedByJob(
+  VideoDownloadJobRow job,
+  VideoDownloadJobFileRow file,
+) =>
+    file.finalAbsolutePath != null &&
+    !isVideoFileRemovedFromLibrary(file) &&
+    (file.targetRelativePath == null ||
+        file.status == VideoDownloadJobFileStatus.organized ||
+        file.status == VideoDownloadJobFileStatus.imported ||
+        (job.importedEarlyAt != null &&
+            file.status != VideoDownloadJobFileStatus.skipped));
+
+/// [file] 是不是用户已在视频库里连文件一起删掉的那一集：任务要过它（`selected`）、
+/// 认得它是视频（有整理目标，或旧计划原地核对出的 `video` 行），却是 `skipped`——只有
+/// [reconcileVideoDownloadJobsAfterLocalDelete] 会写出这种行。自动跳过的特典与没选的
+/// 文件是 `selected: false`，旧计划的附件是 `other` 且没有目标。
+///
+/// 从那一刻起任务不再拥有这个位置：之后出现在那里的文件是别的任务下的，或用户自己放的
+/// （BUG-6441）。
+bool isVideoFileRemovedFromLibrary(VideoDownloadJobFileRow file) =>
+    file.selected &&
+    file.status == VideoDownloadJobFileStatus.skipped &&
+    (file.targetRelativePath != null || file.kind == 'video');
+
+/// [subtitle] 的 `finalPath` 是不是它所属任务自己装上的文件（BUG-6441）。[files] 是同一
+/// 任务的文件行。
+///
+/// 下载之前 `finalPath` 就作为意图写下，没装成时那个位置上可能是用户原有的同名字幕；
+/// 所属的那一集已在库里删掉的，字幕也随它一起删过了。
+bool isVideoSubtitlePlacedByJob(
+  VideoDownloadJobSubtitleRow subtitle,
+  Iterable<VideoDownloadJobFileRow> files,
+) =>
+    subtitle.finalPath != null &&
+    subtitle.status == VideoDownloadJobSubtitleStatus.placed &&
+    !files.any(
+      (VideoDownloadJobFileRow file) =>
+          file.id == subtitle.jobFileId && isVideoFileRemovedFromLibrary(file),
+    );
+
+/// [jobId] 之外的任务已落位的视频与装上的字幕（[platformPathKey]）。同一位置可以先后
+/// 归两条任务：整季包里删掉一集后单独重下，新文件落回原位，旧任务的行仍记着它；同一集的
+/// 两种封装（`.mkv` / `.mp4`）还会共用一份内容相同的字幕。
+Future<Set<String>> videoPathKeysPlacedByOtherJobs(
+  FushiDatabase database,
+  String jobId,
+) async {
+  final Map<String, List<VideoDownloadJobFileRow>> others =
+      await database.getAllVideoDownloadJobFilesByJob()
+        ..remove(jobId);
+  final Map<String, List<VideoDownloadJobSubtitleRow>> subtitles =
+      <String, List<VideoDownloadJobSubtitleRow>>{};
+  for (final VideoDownloadJobSubtitleRow subtitle
+      in await database.getPlacedVideoDownloadJobSubtitles()) {
+    (subtitles[subtitle.jobId] ??= <VideoDownloadJobSubtitleRow>[]).add(
+      subtitle,
+    );
+  }
+  return <String>{
+    for (final VideoDownloadJobRow job
+        in await database.getVideoDownloadJobsByIds(others.keys)) ...<String>{
+      for (final VideoDownloadJobFileRow file in others[job.jobId]!)
+        if (isVideoFilePlacedByJob(job, file))
+          platformPathKey(
+            rootRegistry.localPathOrEmpty(file.finalAbsolutePath!).trim(),
+          ),
+      for (final VideoDownloadJobSubtitleRow subtitle
+          in subtitles[job.jobId] ?? const <VideoDownloadJobSubtitleRow>[])
+        if (isVideoSubtitlePlacedByJob(subtitle, others[job.jobId]!))
+          platformPathKey(
+            rootRegistry.localPathOrEmpty(subtitle.finalPath!).trim(),
+          ),
+    },
+  };
+}
+
 /// 任务与库行之间没有 id 级外键，唯一纽带是
 /// `VideoDownloadJobFiles.finalAbsolutePath`。归一走 [platformPathKey]（绝对化 +
 /// Windows 折大小写），**不用** `normalizeVideoPath`——后者不折大小写，Windows 上
 /// `D:\x\a.mkv` 与 `d:\x\a.mkv` 会漏命中。
-List<VideoDownloadJobFileRow> _jobFilesMatching(
+List<VideoDownloadJobFileRow> videoDownloadJobFilesMatching(
   List<VideoDownloadJobFileRow> files,
   Set<String> pathKeys,
 ) => <VideoDownloadJobFileRow>[
@@ -444,13 +537,16 @@ List<VideoDownloadJobFileRow> _jobFilesMatching(
 
 /// 记过 [keys]（[platformPathKey]）里任一路径的任务，连同命中的文件行。文件表一次读完
 /// 按任务分组（不逐任务查，BUG-4748），只按命中的任务 id 取任务行，不扫全部任务。
+///
+/// 只算任务落位过的文件（现在还归它，或它的那一集早先已被删）：撞名失败的旧版本任务行上
+/// 记的是别人的文件（[isVideoFilePlacedByJob]），那份文件没了与它无关（BUG-6441）。
 Future<List<(VideoDownloadJobRow, List<VideoDownloadJobFileRow>)>>
 _jobsWithFilesMatching(FushiDatabase database, Set<String> keys) async {
   final Map<String, List<VideoDownloadJobFileRow>> hitsByJob =
       <String, List<VideoDownloadJobFileRow>>{};
   for (final MapEntry<String, List<VideoDownloadJobFileRow>> entry
       in (await database.getAllVideoDownloadJobFilesByJob()).entries) {
-    final List<VideoDownloadJobFileRow> hit = _jobFilesMatching(
+    final List<VideoDownloadJobFileRow> hit = videoDownloadJobFilesMatching(
       entry.value,
       keys,
     );
@@ -462,7 +558,14 @@ _jobsWithFilesMatching(FushiDatabase database, Set<String> keys) async {
   return <(VideoDownloadJobRow, List<VideoDownloadJobFileRow>)>[
     for (final VideoDownloadJobRow job
         in await database.getVideoDownloadJobsByIds(hitsByJob.keys))
-      (job, hitsByJob[job.jobId]!),
+      if (<VideoDownloadJobFileRow>[
+            for (final VideoDownloadJobFileRow file in hitsByJob[job.jobId]!)
+              if (isVideoFilePlacedByJob(job, file) ||
+                  isVideoFileRemovedFromLibrary(file))
+                file,
+          ]
+          case final List<VideoDownloadJobFileRow> hit when hit.isNotEmpty)
+        (job, hit),
   ];
 }
 

@@ -893,6 +893,7 @@
   "srs_import_report_fsrs": "\"$preset\" hazır ayarı $alg parametreleriyle geldi; desteleri artık tekrarları her kartı şu anda ne kadar iyi hatırladığınıza göre sıralayan Fushi'nin varsayılanı RWKV'yi kullanıyor. $alg parametreleri korunur: $alg ile kalmak için aşağıda FSRS'yi koru'yu seçin veya deste ayarları › Algoritma'dan geri geçin",
   "srs_import_report_fushi_restored": "SRS tekrar geçmişi geri yüklendi: $n kayıt",
   "srs_import_report_future": "$n kartın zamanı gelecekte olduğundan zamanlaması olmadan içe aktarıldı",
+  "srs_import_report_invalid_deck_settings": "Deck \"$deck\": some settings were invalid and were not imported",
   "srs_import_report_invalid_params": "\"$preset\" hazır ayarı: parametreleri geçersizdi ve içe aktarılmadı",
   "srs_import_report_keep_fsrs": "FSRS'yi koru",
   "srs_import_report_lapis_decks_renamed": "Fushi Card olarak yeniden adlandırılan desteler: $n",

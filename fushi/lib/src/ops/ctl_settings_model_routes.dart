@@ -1155,6 +1155,7 @@ class _CtlModelState {
                 'required': spec.required,
                 if (spec.defaultValue != null) 'default': spec.defaultValue,
                 if (spec.choices.isNotEmpty) 'choices': spec.choices,
+                if (spec.execTarget) 'userOnly': true,
               },
           ],
         },
@@ -1246,6 +1247,7 @@ class _CtlModelState {
       descriptor,
       input.values,
       secretSources: input.secretKeys,
+      fromModel: call.fromModel,
     );
     await store.savePresets(<TtsVoicePreset>[...presets, preset]);
     if (call.optBool('use') == true) {
@@ -1268,6 +1270,7 @@ class _CtlModelState {
       descriptor,
       input.values,
       secretSources: input.secretKeys,
+      fromModel: call.fromModel,
     );
     final String? name = call.optString('name');
     if (name != null) updated = updated.copyWith(name: name);

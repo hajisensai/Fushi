@@ -90,6 +90,41 @@ Object? _withEmptySteps(Object? view, Map<String, Object?> vector) {
   };
 }
 
+/// 向量生成之后改了的语义（BUG-6458 / BUG-6473）：类型不符的值 = 没写过。旧实现在这里抛类型错误，一个坏值就让
+/// 整棵牌组树、整批笔记类型打不开。返回把这些值换成 null（没写过）的同一份输入，两份的物化视图必须相同。
+Map<String, Object?> _withMistypedValuesUnset(Map<String, Object?> v) {
+  Object? unset(Object? key, Object? value) => switch (key) {
+    SrsFieldKeys.name ||
+    SrsFieldKeys.css ||
+    SrsFieldKeys.termField ||
+    SrsFieldKeys.noteType ||
+    SrsFieldKeys.noteDeck => value is String ? value : null,
+    SrsFieldKeys.deckRetention => value is num ? value : null,
+    SrsFieldKeys.deckMaxInterval => value is int ? value : null,
+    // 字段 / 模板定义是整份快照：只有类型不符的那几项算没写。
+    final String k
+        when value is Map &&
+            (k.startsWith('fieldDef/') || k.startsWith('tmplDef/')) =>
+      <Object?, Object?>{
+        for (final MapEntry<Object?, Object?> e in value.entries)
+          e.key: switch (e.key) {
+            'name' || 'front' || 'back' => e.value is String ? e.value : null,
+            'ord' || 'ankiNum' => e.value is int ? e.value : null,
+            _ => e.value,
+          },
+      },
+    _ => value,
+  };
+  return <String, Object?>{
+    ...v,
+    'edits': <Object?>[
+      for (final Object? j in v['edits']! as List<Object?>)
+        if (_map(jsonDecode(j! as String)) case final Map<String, Object?> e)
+          jsonEncode(<String, Object?>{...e, 'v': unset(e['f'], e['v'])}),
+    ],
+  };
+}
+
 /// 向量里寄存器 [key] 的生效值：`expect.regs` 里胜出的记录 id 在 `edits` 里的值。同一 id 的重复修改（向量里
 /// 故意造的 dup，值可以不同）按内核规则「同 ID 留最后一条」（registers.rs 文件头）取 `edits` 里最后一条。
 /// 没有这个键或没有胜出者时返回 `null`。
@@ -498,6 +533,7 @@ void main() {
     int unsetAdjusted = 0;
     int deletedPendingAdjusted = 0;
     int noopAdjusted = 0;
+    final Map<Object?, int> mistyped = <Object?, int>{};
     for (final Map<String, Object?> v in ofKind(<String>{
       'note',
       'notetype',
@@ -506,6 +542,19 @@ void main() {
       'edits',
     })) {
       final Map<String, Object?> e = _map(v['expect']);
+      // `edits` 是坏数据（记录本身解不开），照旧要报错；别的错误都是值的类型不符。
+      if (_isError(e) && v['kind'] != 'edits') {
+        final Map<String, Object?> got = _runEntity(v);
+        final Map<String, Object?> want = _runEntity(
+          _withMistypedValuesUnset(v),
+        );
+        // 冲突按原值判（折叠口径不变，坏值与好值并存仍是冲突），所以只比视图，不比寄存器与由它得出的待裁决。
+        String viewOf(Map<String, Object?> r) =>
+            jsonEncode(_map(r['view'])..remove('pending'));
+        expect(viewOf(got), viewOf(want), reason: jsonEncode(v));
+        mistyped[v['kind']] = (mistyped[v['kind']] ?? 0) + 1;
+        continue;
+      }
       if (_isError(e)) {
         expect(
           () => _runEntity(v),
@@ -534,6 +583,8 @@ void main() {
       checked++;
     }
     expect(checked, greaterThan(1200));
+    // BUG-6458 / BUG-6473 语义偏离的向量条数（旧实现抛类型错误的，全部在内）。
+    expect(mistyped, <Object?, int>{'note': 10, 'notetype': 9, 'deck': 7});
     // BUG-3987 语义偏离实际改动的向量条数（全部来自 null 的 f/ fieldDef/ tmplDef/ fieldDesc/）。
     expect(unsetAdjusted, 33);
     // BUG-5881 语义偏离实际改动的向量条数（已删、有字段冲突、没有与删除并发的修改的笔记）。

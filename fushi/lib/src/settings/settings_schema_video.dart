@@ -1389,6 +1389,9 @@ SettingsDestination buildVideoDestination() {
           // 只列文件名）+ 输入边界说明。"貌似用不了"在这里变成"哪个脚本报了什么"。
           SettingsCustomItem(
             id: 'video.player.mpv_lua_scripts_list',
+            // 脚本随播放器执行、能起外部程序：AI 要导入只能走要确认的那个动作
+            // （`video.player.mpv_lua_scripts_import`）。
+            execTarget: true,
             video: VideoPlacement(
               group: VideoGroup.mpv,
               order: 215,
@@ -1709,6 +1712,9 @@ SettingsDestination buildVideoDestination() {
           // 原始 mpv.conf 多行逃生口（高级）。
           SettingsCustomItem(
             id: 'video.player.mpv_raw',
+            // 原始配置不过滤任何键：打开 ytdl 再给 ytdl_hook-ytdl_path 就能让播放器启动
+            // 指定的程序，log-file / stream-record 这类键还能往任意路径写文件。
+            execTarget: true,
             visible: videoHostVisible,
             video: VideoPlacement(
               group: VideoGroup.mpv,

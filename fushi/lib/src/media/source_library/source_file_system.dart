@@ -26,7 +26,8 @@ import 'dart:typed_data';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter/foundation.dart';
 import 'package:ftpconnect/ftpconnect.dart';
-import 'package:fushi_core/fushi_core.dart' show createScratchTempSync;
+import 'package:fushi_core/fushi_core.dart'
+    show FushiDatabase, createScratchTempSync;
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 
@@ -38,7 +39,9 @@ import 'package:fushi_engine/media/video/external_video.dart'
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi/src/media/alist/alist_api_client.dart';
 import 'package:fushi/src/media/alist/alist_source_url.dart';
+import 'package:fushi/src/sync/ftp_connection.dart';
 import 'package:fushi/src/sync/sftp_range_read.dart';
+import 'package:fushi/src/sync/ssh_connection.dart';
 import 'package:fushi/src/sync/sync_asset_range_reader.dart';
 import 'package:fushi/src/sync/webdav_ops.dart';
 
@@ -103,9 +106,16 @@ class NetworkSourceConfig {
 /// [close]。SFTP/FTP 远端路径统一用正斜杠拼接（[_joinRemote]），WebDAV 直接以完整
 /// URL（PROPFIND 返回的 href）作路径，二者都与本地平台分隔符无关。
 class NetworkSourceFileSystem implements SourceFileSystem, SourceByteReader {
-  NetworkSourceFileSystem(this.config, {this.onDirectoryListed});
+  NetworkSourceFileSystem(
+    this.config, {
+    required this.db,
+    this.onDirectoryListed,
+  });
 
   final NetworkSourceConfig config;
+
+  /// SFTP 主机密钥的信任记录所在的库。
+  final FushiDatabase db;
 
   /// 同 [LocalSourceFileSystem.onDirectoryListed]：每开始列一个远端目录回调一次。
   final SourceListingProgressCallback? onDirectoryListed;
@@ -178,16 +188,18 @@ class NetworkSourceFileSystem implements SourceFileSystem, SourceByteReader {
     _ssh = null;
     final String? key = config.privateKey;
     final String? pass = config.password;
-    _ssh = SSHClient(
-      await SSHSocket.connect(config.host, config.port),
+    final ({SSHClient ssh, SftpClient sftp}) connection = await connectSftp(
+      db: db,
+      host: config.host,
+      port: config.port,
       username: config.username,
-      onPasswordRequest: (pass != null && pass.isNotEmpty) ? () => pass : null,
+      password: (pass != null && pass.isNotEmpty) ? pass : null,
       identities: (key != null && key.isNotEmpty)
           ? SSHKeyPair.fromPem(key)
           : null,
     );
-    _sftp = await _ssh!.sftp();
-    return _sftp!;
+    _ssh = connection.ssh;
+    return _sftp = connection.sftp;
   }
 
   /// SFTP 区间读（流播用）：`[start, end]` 闭区间，[end] 为 null 或越过文件尾时截到
@@ -325,35 +337,17 @@ class NetworkSourceFileSystem implements SourceFileSystem, SourceByteReader {
     if (_ftp != null && _ftpConnected) {
       return _ftp!;
     }
-    _ftp = FTPConnect(
-      config.host,
+    final ({FTPConnect client, String home}) connection = await connectFtp(
+      host: config.host,
       port: config.port,
-      user: config.username,
-      pass: config.password ?? '',
-      securityType: config.useTls ? SecurityType.ftps : SecurityType.ftp,
-      timeout: 30,
+      username: config.username,
+      password: config.password,
+      useTls: config.useTls,
     );
-    final bool ok = await _ftp!.connect();
-    if (!ok) {
-      _ftp = null;
-      throw const FileSystemException('FTP authentication failed');
-    }
+    _ftp = connection.client;
+    _ftpHome = connection.home;
     _ftpConnected = true;
-    try {
-      _ftpHome = _normalizeFtpDir(await _ftp!.currentDirectory());
-    } catch (_) {
-      _ftpHome = '/';
-    }
     return _ftp!;
-  }
-
-  static String _normalizeFtpDir(String raw) {
-    String dir = raw.trim();
-    if (dir.length >= 2 && dir.startsWith('"') && dir.endsWith('"')) {
-      dir = dir.substring(1, dir.length - 1);
-    }
-    dir = dir.replaceAll(RegExp(r'/+$'), '');
-    return dir.isEmpty ? '/' : dir;
   }
 
   /// 把可能相对的远端路径锚定为绝对路径（FTP 递归需绝对路径，避免 cwd 漂移）。
@@ -844,12 +838,8 @@ class NetworkSourceFileSystem implements SourceFileSystem, SourceByteReader {
       _alistHttp?.close();
     } catch (_) {}
     _alistHttp = null;
-    try {
-      _sftp?.close();
-    } catch (_) {}
-    try {
-      _ssh?.close();
-    } catch (_) {}
+    _sftp?.close().ignore();
+    _ssh?.close().ignore();
     _sftp = null;
     _ssh = null;
     if (_ftp != null && _ftpConnected) {

@@ -7,10 +7,12 @@ import 'package:ftpconnect/ftpconnect.dart';
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
 import 'package:fushi_engine/sync/sync_asset_store.dart';
+import 'package:fushi/src/sync/ftp_connection.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend_file_trio_mixin.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_root_migration.dart';
+import 'package:fushi/src/sync/sync_staged_upload.dart';
 import 'package:fushi/src/sync/sync_utils.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
@@ -62,7 +64,8 @@ int? ftpMdtmReplyToMs(String message) {
 final RegExp _kMdtmReply = RegExp(r'^(?:213[ -])?\s*(\d{14})(?:\.(\d+))?$');
 
 class FtpSyncBackend extends SyncBackend
-    with SyncFolderCache, SyncBackendFileTrioMixin, SyncAssetStoreDefaults {
+    with SyncFolderCache, SyncBackendFileTrioMixin, SyncAssetStoreDefaults
+    implements StagedUploadStore {
   FtpSyncBackend._();
   static final FtpSyncBackend instance = FtpSyncBackend._();
 
@@ -91,17 +94,6 @@ class FtpSyncBackend extends SyncBackend
     return trimmed.isEmpty ? '/$name' : '$trimmed/$name';
   }
 
-  /// Normalize a PWD reply into a clean directory path (strip surrounding
-  /// quotes and trailing slashes; fall back to '/').
-  static String _normalizeFtpDir(String raw) {
-    var dir = raw.trim();
-    if (dir.length >= 2 && dir.startsWith('"') && dir.endsWith('"')) {
-      dir = dir.substring(1, dir.length - 1);
-    }
-    dir = dir.replaceAll(RegExp(r'/+$'), '');
-    return dir.isEmpty ? '/' : dir;
-  }
-
   final _opLock = AsyncMutex();
   FTPConnect? _client;
   String? _host;
@@ -110,6 +102,9 @@ class FtpSyncBackend extends SyncBackend
   String? _password;
   bool _useTls = false;
   bool _connected = false;
+
+  /// 上传临时名里的设备标识（[stagedUploadName]）。
+  String _deviceId = '';
 
   // Collision-proof temp-file naming (HBK-AUDIT-087). A millisecond timestamp
   // is not unique: two ops in the same ms — or a second isolate/app instance
@@ -132,23 +127,6 @@ class FtpSyncBackend extends SyncBackend
   }
 
   // ── Auth ──────────────────────────────────────────────────────────
-
-  /// Normalize stored credentials for an FTP login. Only the host is truly
-  /// required; an empty/null username means anonymous FTP (`anonymous` with an
-  /// empty password), and a server that needs a username but no password is
-  /// honored too. Centralized so [testConnection] and [_connect] behave
-  /// identically instead of the old split where the widget test passed empty
-  /// creds through but [_connect] hard-rejected them (BUG-1016).
-  @visibleForTesting
-  static ({String user, String pass}) ftpLoginCredentials(
-    String? username,
-    String? password,
-  ) {
-    final String user = (username == null || username.isEmpty)
-        ? 'anonymous'
-        : username;
-    return (user: user, pass: password ?? '');
-  }
 
   @override
   Future<bool> get isAuthenticated async => _host != null;
@@ -173,6 +151,7 @@ class FtpSyncBackend extends SyncBackend
     _username = user;
     _password = pass;
     _useTls = tls;
+    _deviceId = await repo.getOrCreateDeviceId();
 
     await _connect();
     await _disconnect();
@@ -207,6 +186,7 @@ class FtpSyncBackend extends SyncBackend
     _username = user;
     _password = pass;
     _useTls = await repo.isFtpTlsEnabled();
+    _deviceId = await repo.getOrCreateDeviceId();
     return true;
   }
 
@@ -322,7 +302,7 @@ class FtpSyncBackend extends SyncBackend
           if (!coverExists) {
             final tmpFile = await _writeTempFile(coverData, 'cover');
             try {
-              await _client!.uploadFile(tmpFile, sRemoteName: coverName);
+              await _storeStaged(tmpFile, coverName);
             } finally {
               await _deleteTempFile(tmpFile);
             }
@@ -354,8 +334,18 @@ class FtpSyncBackend extends SyncBackend
           await _client!.changeDirectory(folderId);
           final entries = await _client!.listDirectoryContent();
           final files = entries
-              .where((e) => e.type == FTPEntryType.file)
-              .map((e) => SyncFileRef(id: '$folderId/${e.name}', name: e.name))
+              .where(
+                (e) =>
+                    e.type == FTPEntryType.file && !isStagedUploadName(e.name),
+              )
+              .map(
+                (e) => SyncFileRef(
+                  id: '$folderId/${e.name}',
+                  name: e.name,
+                  // ftpconnect 把「服务器没给大小」也报成 0，只能当作不知道。
+                  sizeBytes: e.size == 0 ? null : e.size,
+                ),
+              )
               .toList();
 
           return syncFileTrioFromFiles(files);
@@ -388,7 +378,7 @@ class FtpSyncBackend extends SyncBackend
     await _uploadJsonImpl(folderId, fileName, progress.toJson());
     // Upload-then-delete: keep the old file until the new one is uploaded
     // so a failed upload never loses the only copy (HBK-AUDIT-048).
-    if (fileId != null) await _deleteRemoteFileImpl(fileId);
+    await _deleteReplaced(fileId, by: '$folderId/$fileName');
   });
 
   @override
@@ -405,7 +395,7 @@ class FtpSyncBackend extends SyncBackend
       stats.map((s) => s.toJson()).toList(),
     );
     // Upload-then-delete (HBK-AUDIT-048).
-    if (fileId != null) await _deleteRemoteFileImpl(fileId);
+    await _deleteReplaced(fileId, by: '$folderId/$fileName');
   });
 
   @override
@@ -421,7 +411,7 @@ class FtpSyncBackend extends SyncBackend
     );
     await _uploadJsonImpl(folderId, fileName, audioBook.toJson());
     // Upload-then-delete (HBK-AUDIT-048).
-    if (fileId != null) await _deleteRemoteFileImpl(fileId);
+    await _deleteReplaced(fileId, by: '$folderId/$fileName');
   });
 
   // ── Content file sync ─────────────────────────────────────────────
@@ -436,14 +426,7 @@ class FtpSyncBackend extends SyncBackend
     await _ensureConnected();
     try {
       await _client!.changeDirectory(folderId);
-      await _client!.uploadFile(
-        file,
-        sRemoteName: fileName,
-        onProgress: onProgress != null
-            ? (percent, received, total) =>
-                  onProgress(percent / 100.0, received)
-            : null,
-      );
+      await _storeStaged(file, fileName, onProgress: onProgress);
     } catch (e) {
       if (e is SyncBackendError || e is SyncAuthError) rethrow;
       _resetConnection();
@@ -555,7 +538,9 @@ class FtpSyncBackend extends SyncBackend
         await _ensureConnected();
         try {
           await _client!.changeDirectory(namespaceId);
-          final entries = await _client!.listDirectoryContent();
+          final List<FTPEntry> entries = (await _client!.listDirectoryContent())
+              .where((FTPEntry e) => !isStagedUploadName(e.name))
+              .toList();
           // 修改时间不用 LIST / MLSD 的日期：LIST 对新文件只精确到分钟、时区不定，ftpconnect
           // 对 MLSD 的 modify 也按本机时区解析。改为逐个 MDTM（RFC 3659：秒级、UTC）。
           // 每个文件一次控制连接往返，目录大时跳过（调用方需要单个文件的时间时走
@@ -575,6 +560,7 @@ class FtpSyncBackend extends SyncBackend
                   id: '$namespaceId/${e.name}',
                   name: e.name,
                   isFolder: e.type == FTPEntryType.dir,
+                  sizeBytes: e.type == FTPEntryType.file ? e.size : null,
                   modifiedAt: mtimes[e.name],
                 ),
               )
@@ -741,21 +727,15 @@ class FtpSyncBackend extends SyncBackend
     required String password,
     required bool useTls,
   }) async {
-    final ({String user, String pass}) creds = ftpLoginCredentials(
-      username,
-      password,
-    );
-    final client = FTPConnect(
-      host,
-      port: port,
-      user: creds.user,
-      pass: creds.pass,
-      securityType: useTls ? SecurityType.ftps : SecurityType.ftp,
-      timeout: 15,
-    );
     try {
-      final ok = await client.connect();
-      if (!ok) throw SyncAuthError('FTP authentication failed');
+      final FTPConnect client = (await connectFtp(
+        host: host,
+        port: port,
+        username: username,
+        password: password,
+        useTls: useTls,
+        timeoutSeconds: 15,
+      )).client;
       await client.disconnect();
     } on FTPConnectException catch (e) {
       throw SyncBackendError('FTP connection failed: ${e.message}');
@@ -771,32 +751,17 @@ class FtpSyncBackend extends SyncBackend
     if (_host == null) {
       throw SyncAuthError('FTP credentials not set');
     }
-    final ({String user, String pass}) creds = ftpLoginCredentials(
-      _username,
-      _password,
-    );
-    _client = FTPConnect(
-      _host!,
-      port: _port,
-      user: creds.user,
-      pass: creds.pass,
-      securityType: _useTls ? SecurityType.ftps : SecurityType.ftp,
-      timeout: 30,
-    );
     try {
-      final ok = await _client!.connect();
-      if (!ok) {
-        _client = null;
-        throw SyncAuthError('FTP authentication failed');
-      }
+      final ({FTPConnect client, String home}) connection = await connectFtp(
+        host: _host!,
+        port: _port,
+        username: _username,
+        password: _password,
+        useTls: _useTls,
+      );
+      _client = connection.client;
+      _homeDir = connection.home;
       _connected = true;
-      // Anchor all paths under the login directory rather than the raw server
-      // root. Best-effort: if PWD fails, fall back to '/' (legacy behavior).
-      try {
-        _homeDir = _normalizeFtpDir(await _client!.currentDirectory());
-      } catch (_) {
-        _homeDir = '/';
-      }
     } on FTPConnectException catch (e) {
       _client = null;
       _connected = false;
@@ -902,10 +867,7 @@ class FtpSyncBackend extends SyncBackend
     final tmpFile = await _writeTempFile(bytes, 'ftp_ul');
     try {
       await _client!.changeDirectory(folderId);
-      final ok = await _client!.uploadFile(tmpFile, sRemoteName: fileName);
-      if (!ok) {
-        throw SyncBackendError('Failed to upload: $folderId/$fileName');
-      }
+      await _storeStaged(tmpFile, fileName);
     } catch (e) {
       if (e is SyncBackendError || e is SyncAuthError) rethrow;
       _resetConnection();
@@ -913,6 +875,51 @@ class FtpSyncBackend extends SyncBackend
     } finally {
       await _deleteTempFile(tmpFile);
     }
+  }
+
+  /// 所有写入的唯一出口：把 [file] 传成当前目录下的 [fileName]——先传临时名、核对大小，
+  /// 再改名（见 sync_staged_upload.dart）。调用方须持 [_opLock]、已连接并已切到目录。
+  Future<void> _storeStaged(
+    File file,
+    String fileName, {
+    SyncTransferProgress? onProgress,
+  }) async {
+    final FTPConnect client = _client!;
+    final String staged = stagedUploadName(_deviceId, fileName);
+    final int length = await file.length();
+    if (!await client.uploadFile(
+      file,
+      sRemoteName: staged,
+      onProgress: onProgress != null
+          ? (percent, received, total) => onProgress(percent / 100.0, received)
+          : null,
+    )) {
+      throw SyncBackendError('Failed to upload: $fileName', isRetryable: true);
+    }
+    // -1 = 服务器不支持 SIZE，只能信它的传输完成应答。
+    final int written = await client.sizeFile(staged);
+    if (written != -1 && written != length) {
+      await client.deleteFile(staged);
+      throw SyncBackendError(
+        'FTP upload incomplete: $fileName ($written / $length bytes)',
+        isRetryable: true,
+      );
+    }
+    final bool published = await publishStagedUpload(
+      staged: staged,
+      target: fileName,
+      rename: client.rename,
+      remove: client.deleteFile,
+    );
+    if (!published) {
+      await client.deleteFile(staged);
+      throw SyncBackendError('FTP rename failed: $fileName', isRetryable: true);
+    }
+  }
+
+  /// 新文件 [by] 传好之后删掉被它取代的 [fileId]。同名时刚传的就是它，不能删。
+  Future<void> _deleteReplaced(String? fileId, {required String by}) async {
+    if (fileId != null && fileId != by) await _deleteRemoteFileImpl(fileId);
   }
 
   Future<void> _deleteRemoteFileImpl(String fileId) async {

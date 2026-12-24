@@ -47,12 +47,59 @@ void main() {
     // 第 7..27 天每周一份：第 1 周桶最新 = 168h；同周更旧的 180h 删。
     expect(kept, contains('h168'));
     expect(gone, contains('h180'));
-    // 第 28..89 天每月一份：第 1 个月桶（30..59 天）最新 = 720h。
-    expect(kept, contains('h720'));
-    expect(gone, contains('h732'));
+    // 第 28..89 天每月一份：桶是 30 个 UTC 天，这段里第一个桶的最新一份 = 1272h（53 天）。
+    expect(kept, contains('h1272'));
+    expect(gone, contains('h1284'));
     // 超过 90 天的全删。
     expect(gone, contains('h${100 * 24}'));
     expect(kept.length, lessThan(25));
+  });
+
+  // BUG-6442：真实使用是「写一份、修剪一次」反复来，一次性给满 120 天的列表看不出周档 /
+  // 月档攒不攒得下来。
+  test('每天写一份、修剪一次，跑一年：每周档、每月档始终都有', () {
+    Set<int> blocks(List<DateTime> kept, DateTime at, int days) => <int>{
+      for (final DateTime t in kept) at.difference(t).inDays ~/ days,
+    };
+
+    void simulate(
+      BackupRetentionPolicy policy,
+      void Function(List<DateTime> kept, DateTime at) check,
+    ) {
+      List<DateTime> kept = <DateTime>[];
+      for (int day = 0; day < 365; day++) {
+        final DateTime at = now.add(Duration(days: day));
+        // 本地 / UTC 的 DateTime 混着来：桶只看绝对时刻。
+        kept.insert(0, day.isEven ? at : at.toLocal());
+        final List<DateTime> doomed = planBackupRetention<DateTime>(
+          kept,
+          timestampOf: (DateTime t) => t,
+          now: at,
+          policy: policy,
+        );
+        kept = <DateTime>[
+          for (final DateTime t in kept)
+            if (!doomed.contains(t)) t,
+        ];
+        if (day >= 90) check(kept, at);
+      }
+    }
+
+    simulate(kRestorePointScheduledRetention, (
+      List<DateTime> kept,
+      DateTime at,
+    ) {
+      expect(blocks(kept, at, 1), containsAll(<int>[0, 1, 2, 3, 4, 5, 6]));
+      expect(blocks(kept, at, 7), containsAll(<int>[0, 1, 2, 3]));
+      expect(blocks(kept, at, 30), <int>{0, 1, 2});
+      expect(kept.length, lessThanOrEqualTo(13));
+    });
+    // 云端副本的参数：7 天每天 + 4 周每周，没有月档。
+    simulate(
+      const BackupRetentionPolicy(keepMinimum: 1, dailyDays: 7, weeklyWeeks: 4),
+      (List<DateTime> kept, DateTime at) =>
+          expect(blocks(kept, at, 7), <int>{0, 1, 2, 3}),
+    );
   });
 
   test('总大小上限从最旧的删起，最新一份与受保护的那份不删', () {

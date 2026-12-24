@@ -893,6 +893,7 @@
   "srs_import_report_fsrs": "A predefinição \"$preset\" veio com parâmetros $alg; seus baralhos agora usam o padrão do Fushi, RWKV, que organiza as revisões pelo quanto você lembra de cada cartão agora. Os parâmetros $alg são mantidos: para continuar no $alg, escolha Manter FSRS abaixo ou volte em configurações do baralho › Algoritmo",
   "srs_import_report_fushi_restored": "Histórico de revisões SRS restaurado: $n entradas",
   "srs_import_report_future": "$n cartões têm horários no futuro e foram importados sem agendamento",
+  "srs_import_report_invalid_deck_settings": "Deck \"$deck\": some settings were invalid and were not imported",
   "srs_import_report_invalid_params": "Predefinição \"$preset\": os parâmetros eram inválidos e não foram importados",
   "srs_import_report_keep_fsrs": "Manter FSRS",
   "srs_import_report_lapis_decks_renamed": "Renomeados para Fushi Card: $n baralhos",

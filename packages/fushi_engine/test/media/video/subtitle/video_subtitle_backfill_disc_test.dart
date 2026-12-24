@@ -84,7 +84,7 @@ void main() {
     expect(first.outcome, SubtitleBackfillOutcome.installed);
     expect(
       first.installedPath,
-      p.join(managed.path, 'disc-disc_book_2.ja.srt'),
+      p.join(managed.path, '${managedDiscSubtitleStem('disc/book:2')}.ja.srt'),
     );
     expect(File(first.installedPath!).existsSync(), isTrue);
     expect(
@@ -157,9 +157,37 @@ void main() {
     });
   });
 
-  test('托管文件名只留安全字符', () {
-    expect(managedDiscSubtitleStem('a/b\\c:d e'), 'disc-a_b_c_d_e');
-    expect(managedDiscSubtitleStem(''), 'disc-unknown');
+  test('托管文件名只留安全字符，长度有上限', () {
+    expect(
+      managedDiscSubtitleStem('a/b\\c:d e'),
+      matches(RegExp(r'^disc-a_b_c_d_e_[0-9a-f]{8}$')),
+    );
+    expect(managedDiscSubtitleStem('あ' * 300).length, lessThan(80));
+  });
+
+  test('两张标题字数相同的日文盘：给第一张补过字幕，第二张照样补得上（BUG-6471）', () async {
+    final String path = await discEpisodePath();
+    SubtitleBackfillTarget of(String uid) => SubtitleBackfillTarget(
+      bookUid: uid,
+      videoPath: path,
+      media: media(),
+      explicitLanguage: 'ja',
+      managedSubtitleDirectory: managed.path,
+    );
+    final VideoSubtitleBackfillService service = VideoSubtitleBackfillService(
+      registry: VideoSubtitleRegistry(<VideoSubtitleProvider>[
+        _Provider(returnsCandidate: true),
+      ]),
+    );
+    final SubtitleBackfillResult first = await service.backfill(
+      of('video/葬送のフリーレン 01'),
+    );
+    final SubtitleBackfillResult second = await service.backfill(
+      of('video/薬屋のひとりごと 01'),
+    );
+    expect(first.outcome, SubtitleBackfillOutcome.installed);
+    expect(second.outcome, SubtitleBackfillOutcome.installed);
+    expect(second.installedPath, isNot(first.installedPath));
   });
 }
 

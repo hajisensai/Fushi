@@ -140,6 +140,9 @@ add_fushi_test(excluded_dictionaries_lookup_test excluded_dictionaries_lookup_te
 # index.json 的 sourceLanguage / targetLanguage 写回导入输出目录（app / 服务端从输出目录读
 # 语言给词典管理按语言分组）；不带语言的源输出逐字节不变，非字符串 / 空串当缺席。
 add_fushi_test(index_language_roundtrip_test index_language_roundtrip_test.cpp)
+# BUG-6454：Yomitan 各 bank 与 index.json 里的 JSON 转义（\uXXXX、\"、\/）入库前解码，
+# 写回输出 index.json 时只转义一次。
+add_fushi_test(yomitan_json_escapes_test yomitan_json_escapes_test.cpp "${FUSHI_SRC}")
 # BUG-1665: an MDX @@@LINK= redirect entry (definition bytes copied from its
 # lemma at import) must collapse into the lemma at lookup time, so the popup
 # header / mined Anki term is the dictionary form, not the inflected surface.
@@ -380,6 +383,9 @@ add_test(NAME redirect_row_rules_lookup_test
 add_fushi_test(mdx_key_rules_source_gate_test mdx_key_rules_source_gate_test.cpp
     "${CMAKE_CURRENT_SOURCE_DIR}" "${FUSHI_SRC}")
 
+# BUG-6452：DSL 一张卡片的多个词头各自可查，词头与释义里的反斜杠转义还原。
+add_fushi_test(dsl_headwords_test dsl_headwords_test.cpp)
+
 # --- TODO-892: malformed-DEFLATE / null-decompressor / breadcrumb guards ---
 # zip_malformed_deflate_test includes <libdeflate.h> (to forge a real deflate
 # stream) + "zip/zip.hpp" + the public importer header. fushidicts links
@@ -477,6 +483,10 @@ add_fushi_test(mdx_streaming_blocks_test mdx_streaming_blocks_test.cpp
 add_fushi_test(mdx_v1_container_test mdx_v1_container_test.cpp
     "${FUSHI_SRC}/mdx"
     "${FUSHI_ROOT}/fushidicts_external/libdeflate")
+# BUG-6453：声明 GBK / Big5 等编码、内容不是 UTF-8 的 .mdx 导入要失败并说明编码，不能
+# 把原始字节当 UTF-8 入库还报成功；内容本来就是合法 UTF-8（纯 ASCII）的照常导入。
+add_fushi_test(mdx_legacy_encoding_test mdx_legacy_encoding_test.cpp
+    "${FUSHI_ROOT}/fushidicts_external/libdeflate")
 # import_breadcrumb_test includes "util/import_breadcrumb.hpp" rooted at
 # fushidicts_src/.
 add_fushi_test(import_breadcrumb_test import_breadcrumb_test.cpp
@@ -544,3 +554,14 @@ add_fushi_test(headword_index_memory_test headword_index_memory_test.cpp
 if(WIN32)
   target_link_libraries(headword_index_memory_test PRIVATE psapi)
 endif()
+
+# Every test executable, including the ones declared without add_fushi_test,
+# links terminate_report.cpp: an exception escaping main() prints itself instead
+# of ending a Release MSVC run with 0xc0000409 and no output.
+get_property(_fushi_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+foreach(_target IN LISTS _fushi_targets)
+  get_target_property(_type ${_target} TYPE)
+  if(_type STREQUAL "EXECUTABLE")
+    target_sources(${_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/terminate_report.cpp")
+  endif()
+endforeach()

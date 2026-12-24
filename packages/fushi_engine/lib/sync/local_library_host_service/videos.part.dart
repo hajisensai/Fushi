@@ -1069,23 +1069,77 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     }
   }
 
-  /// 删除 client 上传副本目录——当且仅当该行的 `videoPath` 确实落在本 host 的
-  /// `<uploadedVideoRoot>/<safeUid>/` 之内。
-  ///
-  /// host 用户自己导入的原片不在这个目录下，所以这条 [p.isWithin] 判据就是
-  /// 「这些字节是 app 自己搬进来的」的证明；判据不成立时一个字节都不动。
-  Future<void> _deleteUploadedVideoCopy(VideoBookRow row) async {
-    final Directory root = _uploadedVideoRoot;
-    final Directory owned = Directory(
-      p.join(root.path, _sanitizeVideoIdForPath(row.bookUid)),
-    );
-    if (!await owned.exists()) return;
-    if (!p.isWithin(owned.path, rootRegistry.localPathOrEmpty(row.videoPath))) {
-      return;
+  /// [row] 的上传副本所在目录：`videoPath` 落在本 host 给这个 id 用的目录里才有，否则
+  /// null。host 用户自己导入的原片不在这些目录下，所以这条 [p.isWithin] 判据就是
+  /// 「这些字节是 app 自己搬进来的」的证明。旧版本建的目录（[_legacyUploadedVideoDirName]）
+  /// 继续认。
+  Directory? _uploadedCopyDirOf(VideoBookRow row) {
+    final String videoPath = rootRegistry.localPathOrEmpty(row.videoPath);
+    for (final String name in <String>[
+      _uploadedVideoDirName(row.bookUid),
+      _legacyUploadedVideoDirName(row.bookUid),
+    ]) {
+      final String dir = p.join(_uploadedVideoRoot.path, name);
+      if (p.isWithin(dir, videoPath)) return Directory(dir);
     }
+    return null;
+  }
+
+  /// 库里除 [exceptUid] 外的行还指着的本机文件（[platformPathKey]）。
+  Future<Set<String>> _localPathsReferencedByOthers(String exceptUid) async {
+    final VideoLibraryFileReferences all = await VideoBookRepository(
+      _db,
+    ).readFileReferences();
+    return VideoLibraryFileReferences(<VideoBookRow>[
+      for (final VideoBookRow row in all.library)
+        if (row.bookUid != exceptUid) row,
+    ], all.settings).protectedLocalPaths();
+  }
+
+  /// [referenced]（[platformPathKey]）里有没有文件在 [dir] 之内。
+  bool _anyWithin(Directory dir, Set<String> referenced) {
+    final String key = platformPathKey(dir.path);
+    return referenced.any((String path) => p.isWithin(key, path));
+  }
+
+  /// 把视频放到 [path] 会不会与同目录里别的行的文件（[referenced]）撞名：同名就是覆盖它，
+  /// 只差扩展名则两部视频抢同一批 sidecar 字幕（按主干匹配，忽略大小写）。
+  bool _clashesWithOthers(String path, Set<String> referenced) {
+    final String dir = platformPathKey(p.dirname(path));
+    final String stem = p.basenameWithoutExtension(path).toLowerCase();
+    return referenced.any(
+      (String other) =>
+          p.equals(p.dirname(other), dir) &&
+          p.basenameWithoutExtension(other).toLowerCase() == stem,
+    );
+  }
+
+  /// 删除 [row] 的 client 上传副本；不是上传副本的一个字节都不动。
+  ///
+  /// 目录归它独占时整个删掉（连字幕、备份一起）。旧目录名会撞名，目录里还有别的视频时
+  /// 只删它自己那份视频与字幕。
+  Future<void> _deleteUploadedVideoCopy(VideoBookRow row) async {
+    final Directory? owned = _uploadedCopyDirOf(row);
+    if (owned == null || !await owned.exists()) return;
     try {
+      final Set<String> referenced = await _localPathsReferencedByOthers(
+        row.bookUid,
+      );
       await _db.flushCommitsToDisk();
-      await owned.delete(recursive: true);
+      if (!_anyWithin(owned, referenced)) {
+        await owned.delete(recursive: true);
+        return;
+      }
+      final String videoPath = rootRegistry.localPathOrEmpty(row.videoPath);
+      // 两行撞到同一个文件（同名上传互相覆盖过）：文件还归另一行。
+      if (referenced.contains(platformPathKey(videoPath))) return;
+      await deleteLocalVideoFiles(
+        candidates: <String>[
+          videoPath,
+          ...await localVideoSidecarSubtitleCandidates(<String>[videoPath]),
+        ],
+        stillReferenced: referenced,
+      );
     } catch (_) {
       // best-effort：目录被占用等失败不影响 DB 已删。
     }
@@ -1093,9 +1147,11 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
 
   /// 接收 client 上传的单文件视频并注册进 host 视频库（client→host live push）。
   ///
-  /// 落盘目录按 [id] 确定（`<uploadedVideoRoot>/<safeUid>/`），故重复上传同一视频
-  /// 覆盖同一副本、不留孤儿；`upsertVideoBook` 幂等按 bookUid 覆盖同一行。封面 best-effort
-  /// 抽取，与建行解耦（绝不挡上传落库）。
+  /// 落盘目录按 [id] 确定（[_uploadedVideoDirName]），已有副本则沿用它的目录——字幕就在
+  /// 旁边，不能换地方；只有新文件会与同目录里别的视频撞名（[_clashesWithOthers]）才
+  /// 放去新目录。换了位置就收掉旧视频文件，故重复上传同一视频不留孤儿；
+  /// `upsertVideoBook` 幂等按 bookUid 覆盖同一行。封面 best-effort 抽取，与建行解耦
+  /// （绝不挡上传落库）。
   @override
   Future<void> importVideo(
     File videoFile, {
@@ -1104,14 +1160,27 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
     String? originalFileName,
   }) async {
     _assertSafeVideoId(id);
-    final Directory root = _uploadedVideoRoot;
     await _runExclusive(() async {
-      final String safeUid = _sanitizeVideoIdForPath(id);
-      final Directory destDir = Directory(p.join(root.path, safeUid));
+      final VideoBookRow? previous = await _db.getVideoBookByBookUid(id);
+      final Directory? previousDir = previous == null
+          ? null
+          : _uploadedCopyDirOf(previous);
+      final Set<String> referenced = previousDir == null
+          ? const <String>{}
+          : await _localPathsReferencedByOthers(id);
+      final String fileName = _uploadedVideoFileName(originalFileName, id);
+      final Directory destDir =
+          previousDir != null &&
+              !_clashesWithOthers(
+                p.join(previousDir.path, fileName),
+                referenced,
+              )
+          ? previousDir
+          : Directory(
+              p.join(_uploadedVideoRoot.path, _uploadedVideoDirName(id)),
+            );
       await destDir.create(recursive: true);
-      final File dest = File(
-        p.join(destDir.path, _uploadedVideoFileName(originalFileName, id)),
-      );
+      final File dest = File(p.join(destDir.path, fileName));
       await _moveFileInto(videoFile, dest);
       // client 的视频 id 就是身份：同 id 重传覆盖同一行（入库单一入口的本地落点语义）。
       (await VideoLibraryIntake(_db).admitLocalFiles(<LocalVideoFileAdmission>[
@@ -1130,6 +1199,17 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
           ),
         ),
       ])).single.admittedOrThrow;
+      if (previous == null || previousDir == null) return;
+      // 换了位置：只收旧视频文件。旧字幕可能还是这一行的当前字幕（主机上补的、远端播放时
+      // 设的默认字幕，client 手里没有），留着。
+      final String oldPath = rootRegistry.localPathOrEmpty(previous.videoPath);
+      if (platformPathKey(oldPath) != platformPathKey(dest.path)) {
+        await _db.flushCommitsToDisk();
+        await deleteLocalVideoFiles(
+          candidates: <String>[oldPath],
+          stillReferenced: referenced,
+        );
+      }
     });
     // 封面 best-effort，与建行解耦：抽帧走 ffmpeg 慢，失败留空占位（移动端无 ffmpeg
     // 返 null），绝不让封面失败使整个上传报错。
@@ -1741,16 +1821,27 @@ Future<String> _freeBackupPath(String path) async {
 }
 
 /// 校验视频 id 不含路径穿越字符（`..` / `\`）。id 允许 `/`（bookUid 形如
-/// `video/xxx`），落盘前经 [_sanitizeVideoIdForPath] 压平。
+/// `video/xxx`），落盘前经 [_uploadedVideoDirName] 压平。
 void _assertSafeVideoId(String id) {
   if (id.isEmpty || id.contains('..') || id.contains('\\')) {
     throw ArgumentError.value(id, 'id', 'unsafe video id');
   }
 }
 
-/// 把视频 id 压成单层安全目录名（`/` → `_`，其余非白名单字符 → `_`）。
+/// 把视频 id 压成单层安全文件名段（`/` → `_`，其余非白名单字符 → `_`）。不同 id 会压成
+/// 同名（日文标题只剩下划线个数），单独用不能当身份。
 String _sanitizeVideoIdForPath(String id) =>
     id.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+
+/// 上传视频的目录名：可读前缀（截到 60 字符）+ id 全串的哈希，不同 id 不共用目录。
+String _uploadedVideoDirName(String id) {
+  final String safe = _sanitizeVideoIdForPath(id);
+  return '${safe.length > 60 ? safe.substring(0, 60) : safe}'
+      '_${fnv1a32Hex(utf8.encode(id))}';
+}
+
+/// 旧版本的目录名（没有哈希，会撞名）：只用来认出已落盘的副本，不再新建。
+String _legacyUploadedVideoDirName(String id) => _sanitizeVideoIdForPath(id);
 
 /// 上传视频落盘文件名：优先保留上传方原始 basename 的扩展名（media_kit 依赖扩展名
 /// 判容器）；basename 缺失/不安全时回退 `<safeUid>.mp4`。

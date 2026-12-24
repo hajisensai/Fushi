@@ -68,11 +68,21 @@ class WorkScopedAnkiSettingsStore implements AnkiSettingsStore {
     );
     final String? liveRaw = await live.read();
     final AnkiSettings liveSettings = _decode(liveRaw);
+    // 写入前的生效值，按**这次写入的清单**表示：刷新牌组列表时同一个牌组的 id 会换代
+    // （BUG-6451），拿旧清单的 id 去比，没动过的牌组会被当成「改了」拆进绑定组合。
+    final Map<String, String> before = ProfileKeys.ankiSettingsToMap(
+      ProfileKeys.mapToAnkiSettings(
+        overrides ?? ProfileKeys.ankiSettingsToMap(liveSettings),
+        liveSettings.copyWith(
+          availableDecks: wanted.availableDecks,
+          availableNoteTypes: wanted.availableNoteTypes,
+        ),
+      ),
+    );
     // 绑定配置还没接管 Anki 设置、这次写入也没改配置拥有的字段（只改了 AnkiConnect 地址之类
     // 的设备本地字段，或读时迁移的回写）：照旧写 live，不把此刻的全局牌组固化进作品配置——
     // 否则这份配置从此钉在这一刻的全局牌组上、不再跟随 live。
-    if (overrides == null &&
-        _sameMap(wantedOwned, ProfileKeys.ankiSettingsToMap(liveSettings))) {
+    if (overrides == null && _sameMap(wantedOwned, before)) {
       await live.write(json);
       return;
     }
@@ -82,14 +92,7 @@ class WorkScopedAnkiSettingsStore implements AnkiSettingsStore {
     // 与 [read] 给出去的同一口径（[ProfileKeys.mapToAnkiSettings] 把接管的字段叠在 live 上、
     // 缺的字段补成它的缺省）：拿裸 overrides 比，存量快照缺的字段会被当成「改了」顺手写进
     // 组合（还可能把本在继承的叶子拆进最高层）。
-    await _scope.writeAnki(
-      wantedOwned,
-      base: ProfileKeys.ankiSettingsToMap(
-        overrides == null
-            ? liveSettings
-            : ProfileKeys.mapToAnkiSettings(overrides, liveSettings),
-      ),
-    );
+    await _scope.writeAnki(wantedOwned, base: before);
     final String merged = jsonEncode(
       ProfileKeys.mapToAnkiSettings(
         ProfileKeys.ankiSettingsToMap(liveSettings),

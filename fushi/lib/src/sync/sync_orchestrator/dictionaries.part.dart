@@ -255,6 +255,39 @@ extension _SyncOrchestratorDictionaries on SyncOrchestrator {
         for (final DictionaryMetaRow d in local.rows.values)
           if (!remoteNames.contains(d.name) && local.canPush(d.name)) d,
     ];
+    // 远端有、但只有半个的包（旧版本 SFTP / FTP 传一半断线留下的，BUG-6447）按原名重传。
+    final Map<String, String> repairAssetNames = <String, String>{};
+    if (direction.pushes) {
+      for (final AssetEntry e in remote) {
+        if (e.isFolder || !_isDictionaryAsset(e.name)) continue;
+        final String name = _stripDictionaryAssetSuffix(e.name);
+        final DictionaryMetaRow? row = local.rows[name];
+        if (row == null ||
+            repairAssetNames.containsKey(name) ||
+            !local.canPush(name)) {
+          continue;
+        }
+        try {
+          if (!await isTruncatedRemotePackage(
+            _backend,
+            assetId: e.id,
+            remoteBytes: e.sizeBytes,
+          )) {
+            continue;
+          }
+        } catch (error) {
+          // 查不了的（没有读权限等）记这一个、按完好算，其余词典包照常。
+          _noteDimensionError(
+            report,
+            'verify remote package "${e.name}"',
+            error,
+          );
+          continue;
+        }
+        toPush.add(row);
+        repairAssetNames[name] = e.name;
+      }
+    }
     final List<AssetEntry> toPull = <AssetEntry>[
       if (direction.pulls)
         for (final AssetEntry e in remote)
@@ -286,7 +319,7 @@ extension _SyncOrchestratorDictionaries on SyncOrchestrator {
         );
         await _backend.putAsset(
           ns,
-          '${d.name}$_dictionaryAssetSuffix',
+          repairAssetNames[d.name] ?? '${d.name}$_dictionaryAssetSuffix',
           tmp,
           onProgress: (double f, [int? b]) => _emit(
             SyncPhase.dictionaries,

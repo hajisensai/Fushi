@@ -281,6 +281,75 @@ void main() {
       expect(await db.getVideoDownloadJob('job'), isNotNull);
     });
 
+    test('撞名失败的旧任务行记着别人的路径：那份文件被删，任务和它下好的文件都留着（BUG-6441）', () async {
+      final File v1 = touch('e1.mkv');
+      final File downloaded = File(p.join(tmp.path, 'incoming', 'e1.v2.mkv'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('v2');
+      await insertJob(
+        'v2',
+        lifecycle: VideoDownloadJobLifecycle.needsAttention,
+      );
+      await db.updateVideoDownloadJob(
+        'v2',
+        VideoDownloadJobsCompanion(
+          observedSavePath: Value<StoredPath?>(
+            rootRegistry.toStored(downloaded.parent.path),
+          ),
+        ),
+      );
+      final int now = DateTime.now().millisecondsSinceEpoch;
+      await db.upsertVideoDownloadJobFile(
+        VideoDownloadJobFilesCompanion.insert(
+          jobId: 'v2',
+          backendFileIndex: const Value<int?>(0),
+          originalRelativePath: 'e1.v2.mkv',
+          currentRelativePath: 'e1.v2.mkv',
+          targetRelativePath: const Value<String?>('e1.mkv'),
+          finalAbsolutePath: Value<StoredPath?>(rootRegistry.toStored(v1.path)),
+          kind: const Value<String>('video'),
+          status: const Value<String>(VideoDownloadJobFileStatus.downloaded),
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      v1.deleteSync();
+
+      await reconcileVideoDownloadJobsAfterLocalDelete(
+        database: db,
+        deletedPaths: <String>{v1.path},
+      );
+
+      expect(await db.getVideoDownloadJob('v2'), isNotNull);
+      expect(downloaded.existsSync(), isTrue);
+      expect(
+        (await db.getVideoDownloadJobFiles('v2')).single.status,
+        VideoDownloadJobFileStatus.downloaded,
+      );
+    });
+
+    test('早先删过的一集又被删一次：和其余集一起删光时任务仍整条删除', () async {
+      final File e1 = touch('e1.mkv');
+      final File e2 = touch('e2.mkv');
+      await insertJob('job', lifecycle: VideoDownloadJobLifecycle.completed);
+      await insertFile('job', e1, index: 0);
+      await insertFile('job', e2, index: 1);
+      await reconcileVideoDownloadJobsAfterLocalDelete(
+        database: db,
+        deletedPaths: <String>{e1.path},
+      );
+      expect(await db.getVideoDownloadJob('job'), isNotNull);
+
+      e1.deleteSync();
+      e2.deleteSync();
+      await reconcileVideoDownloadJobsAfterLocalDelete(
+        database: db,
+        deletedPaths: <String>{e1.path, e2.path},
+      );
+
+      expect(await db.getVideoDownloadJob('job'), isNull);
+    });
+
     test('大小写不同的路径仍然命中同一条文件行（Windows）', () async {
       final File e1 = touch('Ep01.mkv');
       await insertJob('job', lifecycle: VideoDownloadJobLifecycle.active);

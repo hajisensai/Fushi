@@ -3263,6 +3263,69 @@ void main() {
         expect(back.edits['settingFromTheFuture'], isNull);
       });
 
+      test('类型不对的设置丢掉并记进报告，对的照旧，牌组树照常打开（BUG-6458）', () async {
+        final Uint8List pkg = withExtValues(
+          await exported(<String, Object?>{SrsFieldKeys.deckMaxInterval: 123}),
+          (Map<String, Object?> v) => v
+            ..[SrsFieldKeys.deckRetention] = '0.9'
+            ..[SrsFieldKeys.deckLimits] = <String, Object?>{'new': '20'}
+            ..[SrsFieldKeys.deckNewOrder] = 7
+            ..[SrsFieldKeys.deckAlgorithm] = <String, Object?>{'alg': 1},
+        );
+        final SrsDbStore other = await openTestStore(
+          profileUid: kProfile2,
+          deviceId: 'b',
+          now: () => t,
+        );
+        final SrsImportReport report = await importInto(other, pkg);
+        expect(report.notesAdded, 1);
+        expect(report.invalidDeckSettings.keys, <String>['D']);
+        expect(
+          report.invalidDeckSettings['D'],
+          unorderedEquals(<String>[
+            SrsFieldKeys.deckRetention,
+            SrsFieldKeys.deckLimits,
+            SrsFieldKeys.deckNewOrder,
+            SrsFieldKeys.deckAlgorithm,
+          ]),
+        );
+        final SrsDeckView back = (await other
+            .deckTree())[srsImportedDeckId(kProfile2, 'D')]!;
+        expect(back.maxIntervalDays, 123);
+        expect(back.edits[SrsFieldKeys.deckNewOrder], isNull);
+      });
+
+      test('库里已有的坏值（旧版导入或别的设备同步来的）：按没写过读，牌组照常可用', () async {
+        final SrsDbStore s = await openTestStore(
+          profileUid: kProfile,
+          deviceId: 'a',
+          now: () => t,
+        );
+        final String bad = await s.createDeck('Bad');
+        final String good = await s.createDeck('Good');
+        await s.editFields(SrsEntityKind.deck, bad, <String, Object?>{
+          SrsFieldKeys.deckRetention: '0.9',
+          SrsFieldKeys.deckLimits: <String, Object?>{'new': 'x', 'review': 50},
+          SrsFieldKeys.deckMaxInterval: <Object?>[],
+        });
+        final SrsDeckTree tree = await s.deckTree();
+        expect(tree[good]!.name, 'Good');
+        expect(tree[bad]!.desiredRetention, 0.8);
+        expect(tree[bad]!.newPerDay, 20);
+        expect(tree[bad]!.reviewsPerDay, 50);
+        expect(tree[bad]!.maxIntervalDays, 36500);
+        // 写命令也要拼整棵牌组树：建笔记、删掉坏牌组都得成。
+        await s.createNote(
+          noteTypeId: s.lapisNoteTypeId,
+          deckId: bad,
+          fieldsById: <String, String>{
+            srsLapisFieldId(kProfile, 'Expression'): '聞く',
+          },
+        );
+        await s.deleteDeck(bad);
+        expect((await s.deckTree())[bad], isNull);
+      });
+
       test('导入开关：新卡顺序归牌组预设，自动优化归 FSRS 参数', () async {
         final Uint8List pkg = await exported(<String, Object?>{
           SrsFieldKeys.deckNewOrder: SrsNewCardOrder.position.wire,

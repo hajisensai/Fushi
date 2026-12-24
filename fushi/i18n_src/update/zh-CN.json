@@ -13,6 +13,7 @@
   "update_channel_stable": "稳定版",
   "update_check_failed": "检查更新失败",
   "update_checking_now": "正在检查更新…",
+  "update_confirm_on_device": "这次只有第三方镜像返回了新版本信息，请在本机上手动更新。",
   "update_connecting": "正在连接更新源…",
   "update_debug_channel": "调试更新通道",
   "update_debug_channel_warning": "调试通道的构建可能不稳定。使用风险自负。",

@@ -170,6 +170,47 @@ void main() {
       }
     });
 
+    test('AI 不能把网络共享上的 exe 登记成游戏；用户与别的媒体照常（BUG-6457）', () async {
+      final CtlRoute import = routes.singleWhere(
+        (CtlRoute r) =>
+            r.method == 'POST' && r.pattern == '/api/admin/library/import',
+      );
+      // 放行的调用走到后面的写库门、读假 ref 时才停下：以此区分「被这道门拒」与「放行」。
+      Future<bool> refused(
+        String path, {
+        String? kind,
+        bool fromModel = true,
+      }) async {
+        try {
+          await import.invoke(
+            CtlCall(
+              method: 'POST',
+              path: import.pattern,
+              fromModel: fromModel,
+              body: <String, Object?>{
+                'paths': <String>[path],
+                if (kind != null) 'kind': kind,
+              },
+            ),
+          );
+        } on CtlFailure catch (e) {
+          expect(e.message, contains('network_share_not_for_model'));
+          return true;
+        } on UnsupportedError {
+          return false;
+        }
+        return false;
+      }
+
+      expect(await refused(r'\\evil\share\game.exe'), isTrue);
+      expect(await refused(r'\\evil\share\GAME.EXE'), isTrue);
+      expect(await refused(r'\\evil\share\pkg', kind: 'game'), isTrue);
+      expect(await refused(r'\\nas\books\a.epub'), isFalse);
+      expect(await refused(r'\\nas\anime', kind: 'video'), isFalse);
+      expect(await refused(r'D:\games\game.exe'), isFalse);
+      expect(await refused(r'\\nas\games\game.exe', fromModel: false), isFalse);
+    }, testOn: 'windows');
+
     test('条目路由按编码后的键匹配，id 里的 / 不拆段', () {
       final CtlRoute open = routes.singleWhere(
         (CtlRoute r) => r.pattern.endsWith('/open'),

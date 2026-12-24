@@ -13,6 +13,7 @@
   "update_channel_stable": "Stabil",
   "update_check_failed": "Update-Prüfung fehlgeschlagen",
   "update_checking_now": "Suche nach Updates…",
+  "update_confirm_on_device": "Only a third-party mirror answered the update check. Start this update on the device itself.",
   "update_connecting": "Verbinde…",
   "update_debug_channel": "Debug-Update-Kanal",
   "update_debug_channel_warning": "Debug-Kanal-Builds können instabil sein. Verwendung auf eigene Gefahr.",

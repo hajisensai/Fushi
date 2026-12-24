@@ -33,6 +33,11 @@ class _CredentialFieldSpec {
 /// 「测试连接」的结果：[message] 是界面 snackbar 文案，CLI 另回 [ok]。
 typedef _CredentialTestResult = ({bool ok, String message});
 
+_CredentialTestResult _connectionFailed(Object error) => (
+  ok: false,
+  message: '${t.sync_connection_failed}: ${friendlySyncErrorDetail(error)}',
+);
+
 /// Shared scaffold for the WebDAV / FTP / SFTP credential forms: owns the
 /// [TextEditingController] lifecycle, the load-once gate, the fire-and-forget
 /// save with [ErrorLogService] logging (HBK-AUDIT-162), and the test-connection
@@ -76,8 +81,10 @@ class _CredentialConfigWidget extends StatefulWidget {
 
   /// Probes the backend with the raw controller texts (+ switch value) and
   /// returns the outcome (the message is the snackbar text). Must handle its
-  /// own errors.
+  /// own errors, except [SshHostKeyChangedException]: only the caller knows
+  /// whether there is a user to ask.
   final Future<_CredentialTestResult> Function(
+    FushiDatabase db,
     List<String> texts,
     bool switchValue,
   )
@@ -178,16 +185,26 @@ class _CredentialConfigWidgetState extends State<_CredentialConfigWidget>
     }
   }
 
+  Future<_CredentialTestResult> _runTest() async {
+    final FushiDatabase db = widget.settingsContext.appModel.database;
+    try {
+      return await withSshHostKeyPrompt(
+        context: context,
+        db: db,
+        run: () => widget.runTest(db, _texts, _switchValue),
+      );
+    } on SshHostKeyChangedException catch (e) {
+      return _connectionFailed(e);
+    }
+  }
+
   Future<void> _testConnection() async {
     if (_isTesting || !mounted) return;
     setState(() => _isTesting = true);
     try {
       await _saveCredentials();
       if (!mounted) return;
-      final _CredentialTestResult result = await widget.runTest(
-        _texts,
-        _switchValue,
-      );
+      final _CredentialTestResult result = await _runTest();
       if (mounted) _showSnackBar(context, result.message);
     } finally {
       if (mounted) setState(() => _isTesting = false);
@@ -307,6 +324,7 @@ SettingsCliAction _credentialCliAction({
   )
   save,
   required Future<_CredentialTestResult> Function(
+    FushiDatabase db,
     List<String> texts,
     bool switchValue,
   )
@@ -355,6 +373,7 @@ Future<Map<String, Object?>> _runCredentialConfigCli(
   )
   save,
   required Future<_CredentialTestResult> Function(
+    FushiDatabase db,
     List<String> texts,
     bool switchValue,
   )
@@ -398,7 +417,12 @@ Future<Map<String, Object?>> _runCredentialConfigCli(
     'saved': changed,
   };
   if (test) {
-    final _CredentialTestResult outcome = await runTest(texts, switchValue);
+    _CredentialTestResult outcome;
+    try {
+      outcome = await runTest(repo.database, texts, switchValue);
+    } on SshHostKeyChangedException catch (e) {
+      outcome = _connectionFailed(e);
+    }
     result['test'] = <String, Object?>{
       'ok': outcome.ok,
       'message': outcome.message,
@@ -455,6 +479,7 @@ class _WebDavConfigWidget extends StatelessWidget {
   }
 
   static Future<_CredentialTestResult> _runTest(
+    FushiDatabase db,
     List<String> texts,
     bool _,
   ) async {
@@ -751,6 +776,7 @@ class _FtpConfigWidget extends StatelessWidget {
   }
 
   static Future<_CredentialTestResult> _runTest(
+    FushiDatabase db,
     List<String> texts,
     bool useTls,
   ) async {
@@ -765,10 +791,7 @@ class _FtpConfigWidget extends StatelessWidget {
       );
       return (ok: true, message: t.sync_connection_success);
     } catch (e) {
-      return (
-        ok: false,
-        message: '${t.sync_connection_failed}: ${friendlySyncErrorDetail(e)}',
-      );
+      return _connectionFailed(e);
     }
   }
 
@@ -856,13 +879,15 @@ class _SftpConfigWidget extends StatelessWidget {
   }
 
   static Future<_CredentialTestResult> _runTest(
+    FushiDatabase db,
     List<String> texts,
     bool _,
   ) async {
     try {
       final String pass = texts[3];
       final String key = texts[4].trim();
-      await SftpSyncBackend.instance.testConnection(
+      final String hostKey = await SftpSyncBackend.instance.testConnection(
+        db: db,
         // 与 _save 同口径，避免「测试通过、保存后连不上」的错位。
         host: normalizeUrlInput(texts[0]),
         port: int.tryParse(texts[1].trim()) ?? 22,
@@ -870,12 +895,11 @@ class _SftpConfigWidget extends StatelessWidget {
         password: pass.isEmpty ? null : pass,
         privateKey: key.isEmpty ? null : key,
       );
-      return (ok: true, message: t.sync_connection_success);
+      return (ok: true, message: '${t.sync_connection_success}\n$hostKey');
+    } on SshHostKeyChangedException {
+      rethrow;
     } catch (e) {
-      return (
-        ok: false,
-        message: '${t.sync_connection_failed}: ${friendlySyncErrorDetail(e)}',
-      );
+      return _connectionFailed(e);
     }
   }
 

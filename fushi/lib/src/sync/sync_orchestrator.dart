@@ -6,7 +6,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:flutter/foundation.dart'
-    show debugPrint, mapEquals, visibleForTesting;
+    show debugPrint, mapEquals, setEquals, visibleForTesting;
 import 'package:fushi/src/sync/shared_plugin_store.dart';
 import 'package:fushi/src/sync/interconnect_role.dart'
     show kInterconnectClientApplicability, loadSyncApplicabilityInputs;
@@ -30,6 +30,7 @@ import 'package:fushi/src/sync/peer_book_tombstone_alias.dart';
 import 'package:fushi_engine/models/local_audio_content_id.dart';
 import 'package:fushi_engine/sync/audiobook_position_layout.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
+import 'package:fushi_engine/sync/collection_settled_tombstones.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:fushi_engine/sync/video_metadata_pull_ledger.dart';
 import 'package:fushi_engine/sync/video_metadata_work_target.dart';
@@ -123,6 +124,7 @@ import 'package:fushi/src/sync/sync_progress.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_resource_locks.dart';
 import 'package:fushi/src/sync/sync_state_apply_lock.dart';
+import 'package:fushi/src/sync/sync_truncated_package.dart';
 import 'package:fushi_engine/sync/sync_reserved_namespaces.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi_engine/sync/online_novel_book.dart';
@@ -2305,6 +2307,37 @@ class SyncOrchestrator {
                 in locals)
               if (!remoteLibs.any((_CloudLocalAudio r) => same(l, r))) l,
         ];
+    // 云上有、但只有半个的库包（旧版本 SFTP / FTP 传一半断线留下的，BUG-6447）按原名重传。
+    final Map<LocalAudioDbEntry, _CloudLocalAudio> toRepair =
+        <LocalAudioDbEntry, _CloudLocalAudio>{};
+    if (direction.pushes) {
+      for (final ({LocalAudioDbEntry entry, String? contentId}) l in locals) {
+        for (final _CloudLocalAudio r in remoteLibs) {
+          if (!same(l, r)) continue;
+          try {
+            if (!await isTruncatedRemotePackage(
+              _backend,
+              assetId: r.asset.id,
+              remoteBytes: r.asset.sizeBytes,
+              storedBytes: await File(l.entry.path).length(),
+            )) {
+              continue;
+            }
+          } catch (e) {
+            // 查不了的（没有读权限等）记这一个、按完好算，其余库包照常。
+            _noteDimensionError(
+              report,
+              'verify remote package "${r.asset.name}"',
+              e,
+            );
+            continue;
+          }
+          toPush.add(l);
+          toRepair[l.entry] = r;
+          break;
+        }
+      }
+    }
     final List<_CloudLocalAudio> toPull = <_CloudLocalAudio>[
       if (direction.pulls)
         for (final _CloudLocalAudio r in remoteLibs)
@@ -2335,10 +2368,10 @@ class SyncOrchestrator {
       final File dbFile = File(d.path);
       File? tmp;
       try {
-        final String base = uniqueLocalAudioDisplayName(
-          d.displayName,
-          takenBases,
-        );
+        final _CloudLocalAudio? broken = toRepair[d];
+        final String base =
+            broken?.base ??
+            uniqueLocalAudioDisplayName(d.displayName, takenBases);
         takenBases.add(base);
         tmp = _tmpFile(_localAudioAssetSuffix);
         await _packages.exportLocalAudioPackage(
@@ -2351,7 +2384,7 @@ class SyncOrchestrator {
         );
         await _backend.putAsset(
           ns,
-          '$base$_localAudioAssetSuffix',
+          broken?.asset.name ?? '$base$_localAudioAssetSuffix',
           tmp,
           onProgress: (double f, [int? b]) => _emit(
             SyncPhase.localAudio,
@@ -2465,7 +2498,8 @@ class SyncOrchestrator {
   ///
   /// [bookFolderNames] 是同轮书阶段对各书文件夹列举所见（jHQpTfjrNB）：里面已经有
   /// 包名（新名或 Hibiki 旧名）的书直接跳过，不再每本每轮 1–2 次 HEAD；没列过 /
-  /// 没看见的照旧实时探针确认后再决定上传。
+  /// 没看见的照旧实时探针确认后再决定上传。列举看见、但只有半个的包按原名重传
+  /// （旧版本 SFTP / FTP 传一半断线留下的，BUG-6447）。
   Future<void> syncAudiobookPackages(
     String root,
     SyncRunReport report, {
@@ -2473,8 +2507,8 @@ class SyncOrchestrator {
   }) async {
     // 立刻换掉上一阶段最后一本书的进度行：建工作集要读 DB 与探音频文件。
     _emitPhaseStart(SyncPhase.audiobooks);
-    final List<({EpubBookRow book, SrtBookRow srt})> work =
-        await _localAudiobookPushSet(report);
+    final List<({EpubBookRow book, SrtBookRow srt, AudiobookRow audiobook})>
+    work = await _localAudiobookPushSet(report);
     final int total = work.length;
     for (int i = 0; i < total; i++) {
       final EpubBookRow book = work[i].book;
@@ -2496,15 +2530,27 @@ class SyncOrchestrator {
         // 先认新名，再回落 Hibiki 时代的旧名：漏认旧名会把「云上已有有声书」
         // 判成没有，于是重新上传一份新名资产，同一本书在云上留下两份包。
         final Set<String>? seen = bookFolderNames?.namesOf(folderId);
+        String assetName = kSyncAudiobookAssetName;
         if (seen != null &&
             (seen.contains(kSyncAudiobookAssetName) ||
                 seen.contains(kLegacySyncAudiobookAssetName))) {
-          continue;
+          if (!seen.contains(assetName)) {
+            assetName = kLegacySyncAudiobookAssetName;
+          }
+          if (!await isTruncatedRemotePackage(
+            _backend,
+            assetId: '$folderId/$assetName',
+            remoteBytes: bookFolderNames?.sizeOf(folderId, assetName),
+            storedBytes: await _audiobookAudioBytes(work[i].audiobook),
+          )) {
+            continue;
+          }
+        } else {
+          final AssetEntry? existing =
+              await _backend.findAsset(folderId, kSyncAudiobookAssetName) ??
+              await _backend.findAsset(folderId, kLegacySyncAudiobookAssetName);
+          if (existing != null) continue;
         }
-        final AssetEntry? existing =
-            await _backend.findAsset(folderId, kSyncAudiobookAssetName) ??
-            await _backend.findAsset(folderId, kLegacySyncAudiobookAssetName);
-        if (existing != null) continue;
 
         tmp = _tmpFile('.fushiaudio');
         await _packages.exportAudioDatabasePackage(
@@ -2514,7 +2560,7 @@ class SyncOrchestrator {
         );
         await _backend.putAsset(
           folderId,
-          kSyncAudiobookAssetName,
+          assetName,
           tmp,
           onProgress: (double f, [int? b]) => _emit(
             SyncPhase.audiobooks,
@@ -2525,7 +2571,7 @@ class SyncOrchestrator {
             fileBytes: b,
           ),
         );
-        bookFolderNames?.noteUploaded(folderId, kSyncAudiobookAssetName);
+        bookFolderNames?.noteUploaded(folderId, assetName);
         report.audiobooksExported++;
       } catch (e) {
         _noteDimensionError(report, 'audiobook "${book.title}"', e);
@@ -2535,6 +2581,18 @@ class SyncOrchestrator {
     }
   }
 
+  /// [audiobook] 会原样（不压缩）存进有声书包的音频总字节数。
+  Future<int> _audiobookAudioBytes(AudiobookRow audiobook) async {
+    int total = 0;
+    for (final String path in await resolveAudiobookAudioFiles(
+      audioPathsJson: audiobook.audioPathsJson,
+      audioRoot: rootRegistry.tryResolveNullable(audiobook.audioRoot),
+    )) {
+      total += await File(path).length();
+    }
+    return total;
+  }
+
   /// [syncAudiobookPackages] 的工作集：本地书架上确有完整有声书、可以打包上传的书，
   /// 按 `getAllEpubBooks()` 的顺序。纯本地判定，不碰远端。
   ///
@@ -2542,15 +2600,14 @@ class SyncOrchestrator {
   ///   `ensureBookFolder` 塌到同步根，把包撒进 fushi-data/）。
   /// - 只看行在不在会把音频已断链的有声书打成零音频包推上云，之后远端「已有」，
   ///   这本书永远不再补传（与互联 BUG-2551 同判据），所以还要探音频文件。
-  Future<List<({EpubBookRow book, SrtBookRow srt})>> _localAudiobookPushSet(
-    SyncRunReport report,
-  ) async {
+  Future<List<({EpubBookRow book, SrtBookRow srt, AudiobookRow audiobook})>>
+  _localAudiobookPushSet(SyncRunReport report) async {
     final Map<String, AudiobookRow> audiobookByKey = <String, AudiobookRow>{
       for (final AudiobookRow ab in await _db.getAllAudiobooks())
         if (ab.bookKey.isNotEmpty) ab.bookKey: ab,
     };
-    final List<({EpubBookRow book, SrtBookRow srt})> work =
-        <({EpubBookRow book, SrtBookRow srt})>[];
+    final List<({EpubBookRow book, SrtBookRow srt, AudiobookRow audiobook})>
+    work = <({EpubBookRow book, SrtBookRow srt, AudiobookRow audiobook})>[];
     if (audiobookByKey.isEmpty) return work;
     for (final EpubBookRow book in await _db.getAllEpubBooks()) {
       final AudiobookRow? ab = audiobookByKey[book.bookKey];
@@ -2567,7 +2624,7 @@ class SyncOrchestrator {
         )) {
           continue;
         }
-        work.add((book: book, srt: srt));
+        work.add((book: book, srt: srt, audiobook: ab));
       } catch (e) {
         _noteDimensionError(report, 'audiobook "${book.title}"', e);
       }

@@ -14,9 +14,10 @@
 /// - 全函数：任何失败都进返回值，绝不抛。调用方是 fire-and-forget 的刮削回调。
 library;
 
+import 'dart:convert' show utf8;
 import 'dart:io';
 
-import 'package:fushi_core/fushi_core.dart' show fushiDebugPrint;
+import 'package:fushi_core/fushi_core.dart' show fnv1a32Hex, fushiDebugPrint;
 import 'package:fushi_audio/fushi_audio_core.dart' show decodeTextBytes;
 import 'package:path/path.dart' as p;
 
@@ -699,14 +700,18 @@ String sidecarPathFor(
   );
 }
 
-/// 原盘成员托管字幕文件名的主干：`disc-<bookUid 安全化>`。纯函数。
+/// 原盘成员托管字幕文件名的主干：`disc-<bookUid 可读前缀>_<bookUid 全串哈希>`。纯函数。
 ///
 /// 托管目录（`video_subtitles/`）是扁平副本池，主干带上 bookUid 才不会两张盘的
 /// `00001.mpls` 撞名；只留 sidecar 后缀白名单的字符集，避免 bookUid 里的分隔符
-/// 写出子目录。
+/// 写出子目录。日文标题压完只剩下划线个数，所以身份靠哈希，前缀只给人看。
+///
+/// 旧版本的主干没有哈希，从文件名认不出是哪张盘的，不按名字认领；已登记成
+/// `subtitleSource` 的旧文件照那条路径继续算「已有字幕」、照常播放。
 String managedDiscSubtitleStem(String bookUid) {
   final String safe = bookUid.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
-  return 'disc-${safe.isEmpty ? 'unknown' : safe}';
+  return 'disc-${safe.length > 60 ? safe.substring(0, 60) : safe}'
+      '_${fnv1a32Hex(utf8.encode(bookUid))}';
 }
 
 /// 原盘成员托管字幕文件名：`<主干>.<lang><ext>`（[managedDiscSubtitleStem]）。纯函数。

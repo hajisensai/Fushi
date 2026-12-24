@@ -23,7 +23,7 @@ const String kInterconnectOwnerDevicePeersPref =
 /// `pairing/interconnect_device_key.dart`）。每次（重新）配对按本次是否验签通过显式重写。
 const String kInterconnectPeerDeviceKeysPref = 'interconnect_peer_device_keys';
 
-/// 与当前配对记录分离。仅保留已验证的设备公钥指纹，空字符串表示旧端没有设备钥匙。
+/// 与当前配对记录分离。仅保留已验证的设备公钥指纹；没有设备钥匙的设备不留记录。
 const String kRetiredInterconnectPeerKeysPref =
     'interconnect_retired_device_keys';
 
@@ -126,6 +126,9 @@ class InterconnectOwnerDeviceStore {
   }
 
   /// 在配对写事务内读取。格式异常时不得当作尚未登记。
+  ///
+  /// 旧版本吊销没有设备钥匙的设备时写过空字符串（BUG-6445）：没有东西可核对，当作没登记，
+  /// 下一次保存时一并清掉。
   Future<Map<String, String>> retiredDeviceKeys() async {
     final String? raw = await _db.getPref(kRetiredInterconnectPeerKeysPref);
     if (raw == null) return <String, String>{};
@@ -134,7 +137,8 @@ class InterconnectOwnerDeviceStore {
         data.values.any((Object? value) => value is! String)) {
       throw const FormatException('Invalid retired peer records');
     }
-    return Map<String, String>.from(data);
+    return Map<String, String>.from(data)
+      ..removeWhere((String _, String key) => key.isEmpty);
   }
 
   /// 只在持有数据库写锁的配对或撤销操作内调用。

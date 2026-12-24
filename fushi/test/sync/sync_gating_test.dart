@@ -22,9 +22,13 @@ FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
 /// so we can observe which sync channels each gate opens. Unrelated members
 /// throw so an accidental code-path change fails loudly.
 class _RecordingExportBackend implements SyncBackend {
-  _RecordingExportBackend({this.remoteFiles = const SyncFileTrio()});
+  _RecordingExportBackend({
+    this.remoteFiles = const SyncFileTrio(),
+    this.remoteStats = const <TtuStatistics>[],
+  });
 
   final SyncFileTrio remoteFiles;
+  final List<TtuStatistics> remoteStats;
 
   int updateStatsCalls = 0;
   int updateProgressCalls = 0;
@@ -66,7 +70,7 @@ class _RecordingExportBackend implements SyncBackend {
   }
 
   @override
-  Future<List<TtuStatistics>> getStatsFile(String fileId) async => const [];
+  Future<List<TtuStatistics>> getStatsFile(String fileId) async => remoteStats;
 
   @override
   Future<void> updateAudioBookFile({
@@ -322,6 +326,45 @@ void main() {
         expect(backend.lastStatsFileId, 'remote-stats');
       },
     );
+
+    // 按文件名寻址的后端「传新删旧」，同一份统计重写时新旧同名，会把刚传的删掉。
+    test('远端已经是同一份统计：导出进度时不重写', () async {
+      final FushiDatabase db = _memDb();
+      addTearDown(db.close);
+      final EpubBookRow book = await _seedBookWithPosition(db);
+
+      final _RecordingExportBackend backend = _RecordingExportBackend(
+        remoteFiles: const SyncFileTrio(
+          statistics: SyncFileRef(id: 'remote-stats', name: 'statistics.json'),
+        ),
+        remoteStats: <TtuStatistics>[
+          TtuStatistics(
+            title: 'Book',
+            dateKey: '2026-06-03',
+            charactersRead: 50,
+            readingTimeSec: 60,
+            minReadingSpeed: 0,
+            altMinReadingSpeed: 0,
+            lastReadingSpeed: 0,
+            maxReadingSpeed: 0,
+            lastStatisticModified: 1000,
+          ),
+        ],
+      );
+
+      final SyncBookResult result = await SyncManager(db: db, backend: backend)
+          .syncBook(
+            book: book,
+            direction: SyncDirection.exportToTtu,
+            syncStats: true,
+            statsSyncMode: StatisticsSyncMode.merge,
+            syncAudioBook: false,
+          );
+
+      expect(result.direction, SyncResult.exported);
+      expect(backend.updateProgressCalls, 1);
+      expect(backend.updateStatsCalls, 0);
+    });
 
     test(
       'syncContent:true imports remote metadata without downloading files',

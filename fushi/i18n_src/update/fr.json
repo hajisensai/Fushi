@@ -13,6 +13,7 @@
   "update_channel_stable": "Stable",
   "update_check_failed": "échec de la vérification des mises à jour",
   "update_checking_now": "Vérification des mises à jour…",
+  "update_confirm_on_device": "Only a third-party mirror answered the update check. Start this update on the device itself.",
   "update_connecting": "Connexion…",
   "update_debug_channel": "Canal de mise à jour de débogage",
   "update_debug_channel_warning": "Les builds du canal de débogage peuvent être instables. Utilisez-les à vos risques et périls.",

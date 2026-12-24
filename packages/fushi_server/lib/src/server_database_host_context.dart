@@ -8,16 +8,19 @@ import 'package:fushi_engine/sync/interconnect_owner_devices.dart'
     show interconnectOwnershipPrefDefs;
 import 'package:fushi_engine/sync/local_audio_library_store.dart'
     show kLocalAudioDbsPrefKey;
+import 'package:fushi_engine/sync/pairing/interconnect_device_key.dart'
+    show kInterconnectDevicePrivateKeyPrefKey;
 import 'package:fushi_server/src/server_paths.dart';
 
 /// 服务端的偏好键登记表：服务端自己存的路径类键（本地音频库清单——与 app 同一份声明）、
-/// 视频归档标记的同步账本（设备本地），
+/// 视频归档标记的同步账本（设备本地）、互联配对的设备归属与本机设备钥匙，
 /// 加第 3 批已退役的键族——客户端经 host 写进服务端库的这些键由同一个 v183 段搬走，
 /// `z99/verify` 照样要能断言它们零行。其余键服务端按默认策略处理。
 final PrefKeyRegistry kFushiServerPrefRegistry = PrefKeyRegistry(<PrefKeyDef>[
   kLocalAudioDbsPrefKey,
   kVideoArchiveMarksPrefKey,
   ...interconnectOwnershipPrefDefs,
+  kInterconnectDevicePrivateKeyPrefKey,
   ...kV183RetiredPrefKeyFamilies,
 ]);
 

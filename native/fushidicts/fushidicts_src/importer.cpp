@@ -46,6 +46,7 @@
 #include "util/fs_utf8.hpp"
 #include "util/import_breadcrumb.hpp"
 #include "util/redirect_glossary.hpp"
+#include "util/single_byte_encoding.hpp"
 #include "util/term_rules_flag.hpp"
 #include "zip/zip.hpp"
 
@@ -354,8 +355,8 @@ ProcessedFile process_term_bank(const std::string& content, const ZSTD_CDict* cd
     uint64_t offset = processed.data.size();
     uint32_t blob_size = static_cast<uint32_t>(processed.glossaries[glossary_hash].size());
     std::string_view expr = term.expression;
-    std::string_view reading = term.reading.empty() ? expr : term.reading;
-    std::string_view definition_tags = term.definition_tags.value_or("");
+    std::string_view reading = term.reading.empty() ? expr : term.reading.view();
+    std::string_view definition_tags = term.definition_tags ? term.definition_tags->view() : std::string_view{};
 
     if (expr.size() > std::numeric_limits<uint16_t>::max()) {
       FUSHI_LOGW("expression too long (%zu bytes), skipping entry", expr.size());
@@ -490,11 +491,11 @@ ProcessedFile process_meta_bank(const std::string& content, bool preparse) {
 // KANJIDIC-derived key names; missing keys are tolerated. Defined at global
 // scope so its glz::meta specialization is not in an anonymous namespace.
 struct KanjiStats {
-  std::optional<std::string_view> radical;
-  std::optional<std::string_view> rad;
-  std::optional<std::string_view> kangxi_radical;
-  std::optional<std::string_view> strokes;
-  std::optional<std::string_view> stroke_count;
+  std::optional<JsonText> radical;
+  std::optional<JsonText> rad;
+  std::optional<JsonText> kangxi_radical;
+  std::optional<JsonText> strokes;
+  std::optional<JsonText> stroke_count;
 };
 
 template <>
@@ -507,7 +508,7 @@ struct glz::meta<KanjiStats> {
 namespace {
 
 // Parse the raw stats blob for radical (string) and stroke count (uint16).
-void extract_kanji_stats(std::string_view stats_json, std::string_view& radical_out, uint16_t& strokes_out) {
+void extract_kanji_stats(std::string_view stats_json, JsonText& radical_out, uint16_t& strokes_out) {
   radical_out = {};
   strokes_out = 0;
   if (stats_json.empty()) {
@@ -519,11 +520,11 @@ void extract_kanji_stats(std::string_view stats_json, std::string_view& radical_
     return;
   }
   if (stats.radical.has_value() && !stats.radical->empty()) {
-    radical_out = *stats.radical;
+    radical_out = std::move(*stats.radical);
   } else if (stats.rad.has_value() && !stats.rad->empty()) {
-    radical_out = *stats.rad;
+    radical_out = std::move(*stats.rad);
   } else if (stats.kangxi_radical.has_value() && !stats.kangxi_radical->empty()) {
-    radical_out = *stats.kangxi_radical;
+    radical_out = std::move(*stats.kangxi_radical);
   }
   std::string_view strokes_str;
   if (stats.strokes.has_value()) {
@@ -658,7 +659,7 @@ ProcessedFile process_kanji_bank(const std::string& content) {
       processed.glossaries.emplace(meanings_hash, compressed);
     }
 
-    std::string_view radical;
+    JsonText radical;
     uint16_t strokes = 0;
     extract_kanji_stats(kanji.stats.str, radical, strokes);
     if (radical.size() > std::numeric_limits<uint8_t>::max()) {
@@ -2160,6 +2161,31 @@ std::string sanitize_title(const std::string& raw) {
   return title;
 }
 
+// DSL 头部行（`#NAME "…"`）里 [directive] 的值，去掉两边的空白和引号；不是这一行返回空。
+std::string dsl_header_value(std::string_view line, std::string_view directive) {
+  if (!line.starts_with(directive)) return {};
+  line.remove_prefix(directive.size());
+  constexpr std::string_view kPadding = " \t\r\"";
+  const size_t first = line.find_first_not_of(kPadding);
+  if (first == std::string_view::npos) return {};
+  return std::string(line.substr(first, line.find_last_not_of(kPadding) - first + 1));
+}
+
+// 没有 BOM 的 .dsl 声明的代码页（`#SOURCE_CODE_PAGE "Cyrillic"`）；没写为空。声明在词条之前的 # 行里。
+std::string dsl_code_page(std::string_view content) {
+  constexpr std::string_view kDirective = "#SOURCE_CODE_PAGE";
+  while (!content.empty()) {
+    const size_t eol = content.find('\n');
+    const std::string_view line = content.substr(0, eol);
+    if (!line.empty() && line[0] != '#' && line[0] != '\r') return {};
+    if (line.starts_with(kDirective)) return dsl_header_value(line, kDirective);
+    if (eol == std::string_view::npos) return {};
+    content.remove_prefix(eol + 1);
+  }
+  return {};
+}
+
+// 读不到文件返回空；编码认不出就抛异常（原样当 UTF-8 入库会「导入成功但全是乱码」）。
 std::string read_dsl_file_as_utf8(const std::string& dsl_path) {
   std::ifstream file(fushi::fs_path(dsl_path), std::ios::binary | std::ios::ate);
   if (!file.is_open()) return {};
@@ -2180,36 +2206,63 @@ std::string read_dsl_file_as_utf8(const std::string& dsl_path) {
     return result;
   }
 
-  // UTF-8 BOM: EF BB BF — skip it
-  size_t start = 0;
-  if (raw.size() >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF) {
-    start = 3;
-  }
+  const std::string_view content(reinterpret_cast<const char*>(raw.data()), raw.size());
+  // UTF-8 BOM: EF BB BF — skip it. 写明了是 UTF-8，坏了个别字节也照读。
+  if (content.starts_with("\xEF\xBB\xBF")) return std::string(content.substr(3));
+  if (utf8::is_valid(content.begin(), content.end())) return std::string(content);
 
-  return std::string(reinterpret_cast<char*>(raw.data() + start), raw.size() - start);
+  // 老 Lingvo 词典是单字节代码页，头部写着是哪一个；没写就不猜（猜错还是乱码）。
+  const std::string code_page = dsl_code_page(content);
+  if (const auto* table = fushi::single_byte_encoding::table_for(code_page)) {
+    return fushi::single_byte_encoding::to_utf8(content, *table);
+  }
+  throw std::runtime_error(
+      code_page.empty()
+          ? std::string("unsupported text encoding; save the .dsl dictionary as UTF-8 or UTF-16 and import it again")
+          : "unsupported text encoding \"" + code_page +
+                "\"; save the .dsl dictionary as UTF-8 or UTF-16 and import it again");
+}
+
+// DSL 转义：反斜杠去掉、后一个字符按字面保留（`\(`、`\{`、`\\` …）。末尾落单的反斜杠原样留着。
+std::string unescape_dsl(std::string_view text) {
+  std::string out;
+  out.reserve(text.size());
+  for (size_t i = 0; i < text.size(); i++) {
+    if (text[i] == '\\' && i + 1 < text.size()) i++;
+    out += text[i];
+  }
+  return out;
 }
 
 ImportResult import_dsl(const std::string& dsl_path, const std::string& output_dir) {
-  std::string content = read_dsl_file_as_utf8(dsl_path);
+  std::string content;
+  try {
+    content = read_dsl_file_as_utf8(dsl_path);
+  } catch (const std::exception& e) {
+    return {.success = false, .errors = {std::string("DSL parse error: ") + e.what()}};
+  }
   if (content.empty()) {
     return {.success = false, .errors = {"failed to open or read DSL file"}};
   }
 
   std::string title;
   std::vector<SimpleEntry> entries;
-  std::string current_headword;
+  // 连续几行词头共用下面的释义，提交时每个词头各写一条。
+  std::vector<std::string> current_headwords;
   std::string current_definition;
 
   auto flush_entry = [&]() {
-    if (!current_headword.empty() && !current_definition.empty()) {
+    if (!current_definition.empty()) {
       while (!current_definition.empty() &&
              (current_definition.back() == '\n' || current_definition.back() == '\r' ||
               current_definition.back() == ' ')) {
         current_definition.pop_back();
       }
-      entries.push_back({current_headword, current_definition});
+      for (auto& headword : current_headwords) {
+        entries.push_back({std::move(headword), current_definition});
+      }
     }
-    current_headword.clear();
+    current_headwords.clear();
     current_definition.clear();
   };
 
@@ -2222,13 +2275,7 @@ ImportResult import_dsl(const std::string& dsl_path, const std::string& output_d
 
     if (line[0] == '#') {
       if (line.starts_with("#NAME")) {
-        title = line.substr(5);
-        while (!title.empty() && (title.front() == ' ' || title.front() == '\t' || title.front() == '"')) {
-          title.erase(title.begin());
-        }
-        while (!title.empty() && (title.back() == ' ' || title.back() == '\t' || title.back() == '"')) {
-          title.pop_back();
-        }
+        title = dsl_header_value(line, "#NAME");
       }
       continue;
     }
@@ -2241,8 +2288,8 @@ ImportResult import_dsl(const std::string& dsl_path, const std::string& output_d
         current_definition += line.substr(start);
       }
     } else {
-      flush_entry();
-      current_headword = line;
+      if (!current_definition.empty()) flush_entry();
+      current_headwords.push_back(unescape_dsl(line));
     }
   }
   flush_entry();
@@ -2251,14 +2298,14 @@ ImportResult import_dsl(const std::string& dsl_path, const std::string& output_d
     title = fushi::fs_to_utf8(fushi::fs_path(dsl_path).stem());
   }
 
-  // Strip DSL markup: remove [tag] markers, handle \[ \] escapes, convert [m] to indent
+  // Strip DSL markup: remove [tag] markers, handle backslash escapes, convert [m] to indent
   for (auto& e : entries) {
     std::string& def = e.definition;
     std::string cleaned;
     cleaned.reserve(def.size());
     size_t i = 0;
     while (i < def.size()) {
-      if (def[i] == '\\' && i + 1 < def.size() && (def[i + 1] == '[' || def[i + 1] == ']')) {
+      if (def[i] == '\\' && i + 1 < def.size()) {
         cleaned += def[i + 1];
         i += 2;
         continue;
@@ -2472,7 +2519,7 @@ SimpleDictSink open_simple_dict(const std::string& title, const std::string& out
   std::filesystem::create_directories(dict_path);
 
   Index index;
-  index.title = sink.title;
+  index.title = std::string_view(sink.title);
   index.format = 3;
   {
     std::string index_buf;

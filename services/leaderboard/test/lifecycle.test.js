@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { JPEG, call, coverJpeg, entry, makeEnv, registerUser } from './harness.js';
+import { BASE, JPEG, ambiguousJpeg, call, coverJpeg, entry, jpegHeader, makeEnv, pngHeader, registerUser } from './harness.js';
 
 const NOW = Date.UTC(2026, 8, 30, 12);
 const done = { finishedAt: NOW - 1000, finishedDate: '2026-09-30' };
@@ -26,6 +26,53 @@ describe('头像与封面', () => {
     expect(img.res.headers.get('Cache-Control')).toContain('immutable');
     // 官网年度总结把头像画进 canvas：必须允许跨源读。
     expect(img.res.headers.get('Access-Control-Allow-Origin')).toBe('*');
+  });
+
+  it('头像：按文件头里的宽高拒收超大图与读不出宽高的图，不写 R2、不换现有头像（BUG-6459）', async () => {
+    const env = makeEnv();
+    const u = await registerUser(env, 'tom', { now: NOW });
+    const put = (bytes) => call(env, 'PUT', '/v1/me/avatar', { key: u.key, account: u.id, body: bytes, now: NOW });
+    const kept = await put(jpegHeader(512, 512));
+    expect(kept.status).toBe(200);
+    for (const bytes of [pngHeader(20000, 20000), pngHeader(513, 10), pngHeader(10, 513), jpegHeader(16000, 16000), jpegHeader(0, 10), JPEG.slice(0, 12), ambiguousJpeg(16000)]) {
+      const r = await put(bytes);
+      expect([r.status, r.data.error]).toEqual([415, 'bad_image_dimensions']);
+    }
+    expect([...env.MEDIA.store.keys()]).toEqual([kept.data.avatar.slice(5)]);
+    expect((await put(pngHeader(384, 384))).status).toBe(200);
+  });
+
+  it('出图：检查上线前存进 R2 的超大图不再发出去，旧边缘缓存也不命中（BUG-6459）', async () => {
+    const env = makeEnv();
+    const u = await registerUser(env, 'tom', { now: NOW });
+    const { data } = await call(env, 'PUT', '/v1/me/avatar', { key: u.key, account: u.id, body: JPEG, now: NOW });
+    const key = data.avatar.slice(5);
+    const edge = new Map();
+    const prev = Object.getOwnPropertyDescriptor(globalThis, 'caches');
+    globalThis.caches = {
+      default: {
+        match: async (k) => edge.get(k)?.clone(),
+        put: async (k, res) => { edge.set(k, res); },
+      },
+    };
+    try {
+      for (const bytes of [pngHeader(20000, 20000), ambiguousJpeg(16000), new Uint8Array([1, 2, 3])]) {
+        edge.clear();
+        // 旧版本按路径存的缓存条目。
+        edge.set(`${BASE}${data.avatar}`, new Response(bytes));
+        await env.MEDIA.put(key, bytes, { httpMetadata: { contentType: 'image/png' } });
+        expect((await call(env, 'GET', data.avatar, { now: NOW })).status).toBe(404);
+        // 拒绝的结论也进缓存：第二次不再读 R2。
+        await env.MEDIA.put(key, JPEG);
+        expect((await call(env, 'GET', data.avatar, { now: NOW })).status).toBe(404);
+      }
+      edge.clear();
+      const ok = await call(env, 'GET', data.avatar, { now: NOW });
+      expect([ok.status, ok.res.headers.get('Content-Type')]).toEqual([200, 'image/jpeg']);
+    } finally {
+      if (prev) Object.defineProperty(globalThis, 'caches', prev);
+      else delete globalThis.caches;
+    }
   });
 
   it('封面：只有在架的人能传，先到先得', async () => {
@@ -82,6 +129,21 @@ describe('管理端', () => {
     const env2 = makeEnv();
     expect((await call(env2, 'GET', '/admin/api/reports', { headers: basic('admin', 'nope'), now: NOW })).status).toBe(401);
     expect((await call(env2, 'GET', '/admin/api/reports', { headers: basic('admin', 'pw'), now: NOW })).status).toBe(200);
+  });
+
+  it('清头像：删掉对象与引用；没有头像不报错；要管理员凭据；账户不存在 404', async () => {
+    const env = makeEnv();
+    const u = await registerUser(env, 'tom', { now: NOW });
+    await call(env, 'PUT', '/v1/me/avatar', { key: u.key, account: u.id, body: JPEG, now: NOW });
+    const clear = (id, headers = basic('admin', 'pw')) =>
+      call(env, 'POST', `/admin/api/accounts/${id}/clear-avatar`, { headers, now: NOW });
+    expect((await clear(u.id, {})).status).toBe(401);
+    expect(env.MEDIA.store.size).toBe(1);
+    expect((await clear(u.id)).data).toEqual({ ok: true, cleared: true });
+    expect(env.MEDIA.store.size).toBe(0);
+    expect(env.DB.raw.prepare('SELECT avatar_key, hidden FROM accounts WHERE id = ?1').get(u.id)).toEqual({ avatar_key: null, hidden: 0 });
+    expect((await clear(u.id)).data).toEqual({ ok: true, cleared: false });
+    expect((await clear('nope')).status).toBe(404);
   });
 
   it('合并：别名与书架迁到目标作品，同一用户两边都有时合并为一行', async () => {

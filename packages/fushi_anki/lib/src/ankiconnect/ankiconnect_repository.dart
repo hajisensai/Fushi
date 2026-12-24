@@ -600,24 +600,31 @@ class AnkiConnectRepository extends BaseAnkiRepository {
         return AnkiFetchResult.error(connectionError);
       }
 
-      final deckNames = await service.getDeckNames();
-      final modelNames = await service.getModelNames();
+      final Map<String, int> deckIds = await service.getDeckNamesAndIds();
+      final Map<String, int> modelIds = await service.getModelNamesAndIds();
 
-      if (deckNames.isEmpty || modelNames.isEmpty) {
+      if (deckIds.isEmpty || modelIds.isEmpty) {
         return const AnkiFetchResult.error(
           'No Anki decks or note types found.',
         );
       }
 
-      final decks = <AnkiDeck>[];
-      for (var i = 0; i < deckNames.length; i++) {
-        decks.add(AnkiDeck(id: i, name: deckNames[i]));
-      }
+      // 必须是 Anki 的真实 id：列表下标会随牌组增删整体错位，刷新后选中项变成
+      // 相邻的另一个（BUG-6451）。
+      final decks = <AnkiDeck>[
+        for (final MapEntry<String, int> e in deckIds.entries)
+          AnkiDeck(id: e.value, name: e.key),
+      ];
 
+      final List<String> modelNames = modelIds.keys.toList();
       final fieldLists = await service.getModelFieldsMany(modelNames);
       final noteTypes = <AnkiNoteType>[
         for (var i = 0; i < modelNames.length; i++)
-          AnkiNoteType(id: i, name: modelNames[i], fields: fieldLists[i]),
+          AnkiNoteType(
+            id: modelIds[modelNames[i]]!,
+            name: modelNames[i],
+            fields: fieldLists[i],
+          ),
       ];
 
       final updated = await updateSettings((current) {

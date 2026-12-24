@@ -25,14 +25,14 @@ void main() {
 
     test('单候选 → 退化跑那一个（无并发开销，单请求行为不变）', () async {
       var count = 0;
-      final String? body = await raceFirstSuccessfulBody(
+      final UpdateCheckResponse? body = await raceFirstSuccessfulBody(
         <String>['only'],
         fetch: (String url) async {
           count += 1;
           return 'BODY($url)';
         },
       );
-      expect(body, 'BODY(only)');
+      expect(body?.body, 'BODY(only)');
       expect(count, 1);
     });
 
@@ -56,7 +56,7 @@ void main() {
     test('胜出=合法响应而非最先返回：镜像快速失败(null)不赢慢但成功的直连', () async {
       const String direct = 'https://api.github.com/x';
       const String mirror = 'https://ghfast.top/$direct';
-      final String? body = await raceFirstSuccessfulBody(
+      final UpdateCheckResponse? body = await raceFirstSuccessfulBody(
         <String>[direct, mirror],
         fetch: (String url) async {
           if (url == mirror) {
@@ -68,13 +68,17 @@ void main() {
           return 'DIRECT-OK';
         },
       );
-      expect(body, 'DIRECT-OK', reason: '镜像快速 403(null) 不具胜出资格；直连虽慢但合法成功 → 胜出');
+      expect(
+        body?.body,
+        'DIRECT-OK',
+        reason: '镜像快速 403(null) 不具胜出资格；直连虽慢但合法成功 → 胜出',
+      );
     });
 
     test('直连在 tie-break 窗口内成功 → 直连优先（即便镜像先到）', () async {
       const String direct = 'https://api.github.com/x';
       const String mirror = 'https://ghfast.top/$direct';
-      final String? body = await raceFirstSuccessfulBody(
+      final UpdateCheckResponse? body = await raceFirstSuccessfulBody(
         <String>[direct, mirror],
         fetch: (String url) async {
           if (url == mirror) {
@@ -86,7 +90,7 @@ void main() {
           return 'DIRECT-OK';
         },
       );
-      expect(body, 'DIRECT-OK', reason: '直连在 tie-break 窗口内成功 → 直连优先');
+      expect(body?.body, 'DIRECT-OK', reason: '直连在 tie-break 窗口内成功 → 直连优先');
     });
 
     test('直连明显慢于镜像（超出 tie-break 窗口）→ 仍等直连，中转不抢', () {
@@ -106,8 +110,8 @@ void main() {
             await Future<void>.delayed(const Duration(seconds: 2));
             return 'DIRECT-OK';
           },
-        ).then((String? b) {
-          body = b;
+        ).then((UpdateCheckResponse? b) {
+          body = b?.body;
           done = true;
         });
         async.elapse(const Duration(milliseconds: 600));
@@ -136,8 +140,8 @@ void main() {
             await Future<void>.delayed(const Duration(seconds: 1));
             throw StateError('direct blocked');
           },
-        ).then((String? b) {
-          body = b;
+        ).then((UpdateCheckResponse? b) {
+          body = b?.body;
           done = true;
         });
         async.elapse(const Duration(milliseconds: 1010));
@@ -149,7 +153,7 @@ void main() {
 
     test('全部候选失败 → null（onFailure 记每一条）', () async {
       final List<String> failed = <String>[];
-      final String? body = await raceFirstSuccessfulBody(
+      final UpdateCheckResponse? body = await raceFirstSuccessfulBody(
         <String>['a', 'b', 'c'],
         fetch: (_) async => null,
         onFailure: (String host, Object? error) => failed.add(host),
@@ -180,8 +184,8 @@ void main() {
             await Future<void>.delayed(const Duration(seconds: 8));
             return null;
           },
-        ).then((String? b) {
-          body = b;
+        ).then((UpdateCheckResponse? b) {
+          body = b?.body;
           done = true;
         });
         // 推进 1.1s：直连成功胜出，无需等任何镜像的 8s 超时。

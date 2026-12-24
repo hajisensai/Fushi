@@ -893,6 +893,7 @@
   "srs_import_report_fsrs": "Voorinstelling \"$preset\" had $alg-parameters; de decks ervan gebruiken nu de standaard van Fushi, RWKV, dat herhalingen in de wachtrij zet op basis van hoe goed je elke kaart nu onthoudt. De $alg-parameters blijven bewaard: om bij $alg te blijven, kies je hieronder FSRS behouden of zet je het terug in deckinstellingen › Algoritme",
   "srs_import_report_fushi_restored": "SRS-herhalingsgeschiedenis hersteld: $n items",
   "srs_import_report_future": "$n kaarten hebben tijden in de toekomst en zijn zonder planning geïmporteerd",
+  "srs_import_report_invalid_deck_settings": "Deck \"$deck\": some settings were invalid and were not imported",
   "srs_import_report_invalid_params": "Voorinstelling \"$preset\": de parameters waren ongeldig en zijn niet geïmporteerd",
   "srs_import_report_keep_fsrs": "FSRS behouden",
   "srs_import_report_lapis_decks_renamed": "Hernoemd naar Fushi Card: $n decks",

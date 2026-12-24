@@ -184,6 +184,7 @@ void main() {
       expect(updateCheckUrls(official), <String>[official]);
       final UpdateDownloadPlan plan = resolveUpdateDownloadPlan(
         official,
+        allowRelays: true,
         preference: mirrorSource,
       );
       expect(plan.candidates, <String>[
@@ -195,9 +196,35 @@ void main() {
       expect(plan.preferenceUnavailable, isTrue);
     });
 
+    test('不许走镜像：候选只剩官网 R2 与直连，钉住镜像算「没用上」（BUG-6455）', () {
+      final String mirror = updateDownloadSourceForProxy(
+        updateCheckProxyPrefixes.first,
+      );
+      final UpdateDownloadPlan plan = resolveUpdateDownloadPlan(
+        official,
+        allowRelays: false,
+        preference: mirror,
+      );
+      expect(plan.candidates, <String>[
+        officialR2UrlForUpdateAsset(official)!,
+        official,
+      ]);
+      expect(plan.pinnedUrl, isNull);
+      expect(plan.preferenceUnavailable, isTrue);
+      expect(
+        resolveUpdateDownloadPlan(
+          official,
+          allowRelays: false,
+          preference: updateDownloadSourceGitHub,
+        ).pinnedUrl,
+        official,
+      );
+    });
+
     test('自动：不钉候选，也不算「没用上所选来源」', () {
       final UpdateDownloadPlan plan = resolveUpdateDownloadPlan(
         official,
+        allowRelays: true,
         preference: updateDownloadSourceAutomatic,
       );
       expect(plan.pinnedUrl, isNull);
@@ -215,6 +242,7 @@ void main() {
       }.entries) {
         final UpdateDownloadPlan plan = resolveUpdateDownloadPlan(
           official,
+          allowRelays: true,
           preference: pair.key,
         );
         expect(plan.pinnedUrl, pair.value, reason: pair.key);
@@ -222,7 +250,10 @@ void main() {
         expect(plan.preferenceUnavailable, isFalse, reason: pair.key);
         expect(
           plan.candidates.toSet(),
-          resolveUpdateDownloadPlan(official).candidates.toSet(),
+          resolveUpdateDownloadPlan(
+            official,
+            allowRelays: true,
+          ).candidates.toSet(),
           reason: '选源只重排、不删候选',
         );
       }
@@ -233,6 +264,7 @@ void main() {
       // 只是静默退回自动顺序：UI 零提示，用户以为自己锁定了 Cloudflare。
       final UpdateDownloadPlan plan = resolveUpdateDownloadPlan(
         legacyRepo,
+        allowRelays: true,
         preference: updateDownloadSourceCloudflare,
       );
       expect(plan.pinnedUrl, isNull);
@@ -256,6 +288,7 @@ void main() {
           'fushi-debug-rolling/fushi-2.9.0-debug.16720-windows-setup.exe';
       final UpdateDownloadPlan plan = resolveUpdateDownloadPlan(
         debugAsset,
+        allowRelays: true,
         preference: updateDownloadSourceCloudflare,
       );
       expect(plan.pinnedUrl, isNull);
@@ -266,6 +299,7 @@ void main() {
     test('已下线的镜像前缀同样算「没用上所选来源」', () {
       final UpdateDownloadPlan plan = resolveUpdateDownloadPlan(
         official,
+        allowRelays: true,
         preference: 'proxy:https://dead.invalid/',
       );
       expect(plan.pinnedUrl, isNull);
@@ -276,7 +310,7 @@ void main() {
   group('fetchFirstSuccessfulBody (并发竞速选最快活源，注入 fetcher)', () {
     test('直连合法成功 → 直连胜出（候选并发发起，不再串行逐个等）', () async {
       final List<String> attempted = <String>[];
-      final String? body = await fetchFirstSuccessfulBody(
+      final UpdateCheckResponse? body = await fetchFirstSuccessfulBody(
         <String>['a', 'b', 'c'],
         fetch: (String url) async {
           attempted.add(url);
@@ -284,7 +318,7 @@ void main() {
         },
       );
       // TODO-821：胜出条件=合法响应；直连('a',首项)成功 → 直连优先 tie-break 胜出。
-      expect(body, 'BODY(a)', reason: '直连合法成功 → 直连优先胜出');
+      expect(body?.body, 'BODY(a)', reason: '直连合法成功 → 直连优先胜出');
       // 并发语义：全部候选都被并发发起（不再串行「首个成功后跳过 b/c」）。
       expect(
         attempted,
@@ -295,7 +329,7 @@ void main() {
 
     test('直连+部分镜像失败时，唯一合法成功的候选胜出（并发全发起）', () async {
       final List<String> attempted = <String>[];
-      final String? body = await fetchFirstSuccessfulBody(
+      final UpdateCheckResponse? body = await fetchFirstSuccessfulBody(
         <String>['a', 'b', 'c'],
         fetch: (String url) async {
           attempted.add(url);
@@ -304,7 +338,7 @@ void main() {
         },
       );
       // 'c' 是唯一合法成功者 → 它胜出（直连 'a' 失败，不触发 tie-break）。
-      expect(body, 'BODY(c)');
+      expect(body?.body, 'BODY(c)');
       expect(
         attempted,
         unorderedEquals(<String>['a', 'b', 'c']),
@@ -314,7 +348,7 @@ void main() {
 
     test('直连抛异常不终止竞速：唯一合法成功的镜像胜出（异常不冒泡）', () async {
       final List<String> attempted = <String>[];
-      final String? body = await fetchFirstSuccessfulBody(
+      final UpdateCheckResponse? body = await fetchFirstSuccessfulBody(
         <String>['a', 'b'],
         fetch: (String url) async {
           attempted.add(url);
@@ -323,13 +357,13 @@ void main() {
         },
       );
       // 直连 'a' 抛异常（失败）→ 不参与裁决；'b' 合法成功胜出。
-      expect(body, 'BODY(b)');
+      expect(body?.body, 'BODY(b)');
       expect(attempted, unorderedEquals(<String>['a', 'b']));
     });
 
     test('全部候选失败才返回 null（整体失败）', () async {
       final List<String> attempted = <String>[];
-      final String? body = await fetchFirstSuccessfulBody(
+      final UpdateCheckResponse? body = await fetchFirstSuccessfulBody(
         <String>['a', 'b', 'c'],
         fetch: (String url) async {
           attempted.add(url);
@@ -365,12 +399,12 @@ void main() {
 
     test('成功的候选不会触发 onFailure', () async {
       final List<String> failedHosts = <String>[];
-      final String? body = await fetchFirstSuccessfulBody(
+      final UpdateCheckResponse? body = await fetchFirstSuccessfulBody(
         <String>['a', 'b'],
         fetch: (String url) async => url == 'a' ? null : 'ok',
         onFailure: (String host, Object? error) => failedHosts.add(host),
       );
-      expect(body, 'ok');
+      expect(body?.body, 'ok');
       expect(failedHosts, <String>[hostLabelForUpdateUrl('a')]);
     });
   });

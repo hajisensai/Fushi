@@ -13,6 +13,7 @@
   "update_channel_stable": "Estável",
   "update_check_failed": "Falha ao verificar atualizações",
   "update_checking_now": "Verificando atualizações…",
+  "update_confirm_on_device": "Only a third-party mirror answered the update check. Start this update on the device itself.",
   "update_connecting": "Conectando…",
   "update_debug_channel": "Canal de Atualização de Depuração",
   "update_debug_channel_warning": "Builds do canal de depuração podem ser instáveis. Use por sua conta e risco.",

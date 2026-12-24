@@ -103,6 +103,10 @@ kV183StatePrefFamilyDispositions = <String, StatePrefFamilyDisposition>{
     '刮削元数据的拉取账：一条互联通道一个键、设备本地（作品记在值里，键数不随作品增长），'
     '丢了只会重新拉一次。',
   ),
+  'sync_collections_settled_tombstones__': StatePrefFamilyDisposition(
+    StatePrefFamilyFate.keptInPreferences,
+    '已裁决过的合集墓碑：一条同步通道一个键、设备本地（墓碑记在值里，基线追上就出账）。',
+  ),
   'media_source_secret_': StatePrefFamilyDisposition(
     StatePrefFamilyFate.keptInPreferences,
     '来源凭据：登记为凭据（不进备份 / 快照 / 同步、控制口打码）。凭据该不该挪进系统'
@@ -111,5 +115,9 @@ kV183StatePrefFamilyDispositions = <String, StatePrefFamilyDisposition>{
   '*_book_series_merge_declined_v1': StatePrefFamilyDisposition(
     StatePrefFamilyFate.keptInPreferences,
     '追番「不合并」名单：一个追踪站点一个键（有上界），值是本机系列卡 id，设备本地。',
+  ),
+  'ssh_known_host|': StatePrefFamilyDisposition(
+    StatePrefFamilyFate.keptInPreferences,
+    '已信任的 SSH 主机密钥指纹（BUG-6448）：一台服务器一个键、设备本地，不随内容实体增长。',
   ),
 };

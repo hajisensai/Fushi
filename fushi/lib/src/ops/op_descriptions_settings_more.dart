@@ -126,10 +126,16 @@ List<OpDescription> _profileOps(OpDescribeKit kit) => <OpDescription>[
     pattern: '/api/admin/profiles/import',
     summary:
         'Import a profile file as a new profile, or over an existing one '
-        '(into). Undo deletes the new profile / restores the overwritten one.',
+        '(into). The file carries a whole set of settings, including ones the '
+        'app executes (raw mpv config). Undo deletes the new profile / '
+        'restores the overwritten one.',
     risk: OpRisk.write,
+    // 文件里装的是整套设置，含 app 之后会执行的那些（原始 mpv 配置……）：逐项的
+    // execTarget 行只许用户改，不能换成「导入一个文件」就绕过去。切换 / 绑定 Profile
+    // 不用再确认：外来内容只能从这里进库，进来的都是用户点过头的。
+    confirm: true,
     params: const <OpParam>[
-      OpParam.readPath(
+      OpParam.execTarget(
         'path',
         description: 'Absolute path of the profile JSON file.',
         required: true,
@@ -1272,9 +1278,13 @@ List<OpDescription> _modelOps(OpDescribeKit kit) => <OpDescription>[
         'backend',
         description: 'irodori torch backend (default by GPU).',
       ),
-      OpParam.writePath(
+      // 装完就从这里启动：除了先确认，也不许模型装到网络共享上。
+      OpParam(
         'dir',
+        OpParamType.string,
         description: 'gpt-sovits / irodori absolute install directory.',
+        role: OpParamRole.writePath,
+        modelGuard: networkShareNotForModel,
       ),
     ],
     undo: settingsModelDownloadUndo(kit, cancel: false),
@@ -1297,11 +1307,13 @@ List<OpDescription> _modelOps(OpDescribeKit kit) => <OpDescription>[
     summary:
         'Point the local GPT-SoVITS engine at an existing package directory '
         '(gpt-sovits only; nothing is copied). Undo restores the previous '
-        'directory.',
+        'directory. Programs in that directory are run later, so the user '
+        'confirms first.',
     risk: OpRisk.write,
+    confirm: true,
     params: const <OpParam>[
       ..._modelRef,
-      OpParam.readPath(
+      OpParam.execTarget(
         'dir',
         description: 'Absolute path of the GPT-SoVITS package.',
         required: true,

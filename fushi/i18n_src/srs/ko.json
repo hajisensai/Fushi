@@ -893,6 +893,7 @@
   "srs_import_report_fsrs": "프리셋 \"$preset\"에는 $alg 매개변수가 있었습니다. 해당 덱은 이제 Fushi 기본값인 RWKV를 사용하며, 각 카드를 지금 얼마나 잘 기억하는지에 따라 복습을 배치합니다. $alg 매개변수는 보존됩니다: $alg를 계속 쓰려면 아래에서 FSRS 유지를 선택하거나 덱 설정 › 알고리즘에서 되돌리세요",
   "srs_import_report_fushi_restored": "SRS 복습 기록 복원: $n건",
   "srs_import_report_future": "카드 $n장은 시각이 미래로 되어 있어 일정 없이 가져왔습니다",
+  "srs_import_report_invalid_deck_settings": "Deck \"$deck\": some settings were invalid and were not imported",
   "srs_import_report_invalid_params": "프리셋 \"$preset\": 매개변수가 유효하지 않아 가져오지 않았습니다",
   "srs_import_report_keep_fsrs": "FSRS 유지",
   "srs_import_report_lapis_decks_renamed": "Fushi Card로 이름 변경: 덱 $n개",

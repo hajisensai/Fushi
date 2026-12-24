@@ -6,16 +6,19 @@ import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter/foundation.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi/src/sync/sftp_range_read.dart';
+import 'package:fushi/src/sync/ssh_connection.dart';
 import 'package:fushi/src/sync/sync_asset_range_reader.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend_file_trio_mixin.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_root_migration.dart';
+import 'package:fushi/src/sync/sync_staged_upload.dart';
 import 'package:fushi/src/sync/sync_utils.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 
 /// SFTP v3 `ATTRS.mtime`（uint32，Unix 纪元**秒**，与时区无关）→ UTC 毫秒。
 /// 服务器没带 ACMODTIME 标志时为 null。上传不 setstat，mtime 就是服务器写入时刻。
@@ -24,7 +27,7 @@ int? sftpMtimeToMs(int? mtimeSeconds) =>
 
 class SftpSyncBackend extends SyncBackend
     with SyncFolderCache, SyncBackendFileTrioMixin, SyncAssetStoreDefaults
-    implements SyncAssetRangeReader {
+    implements SyncAssetRangeReader, StagedUploadStore {
   SftpSyncBackend._() : _connectOverride = null;
   static final SftpSyncBackend instance = SftpSyncBackend._();
 
@@ -50,6 +53,12 @@ class SftpSyncBackend extends SyncBackend
   String? _username;
   String? _password;
   String? _privateKey;
+
+  /// 上传临时名里的设备标识（[stagedUploadName]）。
+  String _deviceId = '';
+
+  /// 主机密钥的信任记录所在的库，与凭据同时取得。
+  FushiDatabase? _db;
 
   // ── Auth ──────────────────────────────────────────────────────────
 
@@ -83,6 +92,8 @@ class SftpSyncBackend extends SyncBackend
     _username = user;
     _password = pass;
     _privateKey = key;
+    _deviceId = await repo.getOrCreateDeviceId();
+    _db = repo.database;
 
     await _ensureConnected();
   }
@@ -116,6 +127,8 @@ class SftpSyncBackend extends SyncBackend
     _username = user;
     _password = pass;
     _privateKey = key;
+    _deviceId = await repo.getOrCreateDeviceId();
+    _db = repo.database;
     return true;
   }
 
@@ -218,10 +231,18 @@ class SftpSyncBackend extends SyncBackend
     final entries = await sftp.listdir(folderId);
     final files = entries
         .where(
-          (e) => !e.attr.isDirectory && e.filename != '.' && e.filename != '..',
+          (e) =>
+              !e.attr.isDirectory &&
+              e.filename != '.' &&
+              e.filename != '..' &&
+              !isStagedUploadName(e.filename),
         )
         .map(
-          (e) => SyncFileRef(id: '$folderId/${e.filename}', name: e.filename),
+          (e) => SyncFileRef(
+            id: '$folderId/${e.filename}',
+            name: e.filename,
+            sizeBytes: e.attr.size,
+          ),
         )
         .toList();
 
@@ -240,12 +261,12 @@ class SftpSyncBackend extends SyncBackend
     required TtuProgress progress,
   }) => _guarded(() async {
     final sftp = await _ensureConnected();
-    if (fileId != null) await _deleteIfExists(sftp, fileId);
     final fileName = progressFileName(
       progress.lastBookmarkModified,
       progress.progress,
     );
     await _uploadJson(sftp, folderId, fileName, progress.toJson());
+    await _deleteReplaced(sftp, fileId, by: '$folderId/$fileName');
   });
 
   @override
@@ -255,7 +276,6 @@ class SftpSyncBackend extends SyncBackend
     required List<TtuStatistics> stats,
   }) => _guarded(() async {
     final sftp = await _ensureConnected();
-    if (fileId != null) await _deleteIfExists(sftp, fileId);
     final fileName = statisticsFileName(stats);
     await _uploadJson(
       sftp,
@@ -263,6 +283,7 @@ class SftpSyncBackend extends SyncBackend
       fileName,
       stats.map((s) => s.toJson()).toList(),
     );
+    await _deleteReplaced(sftp, fileId, by: '$folderId/$fileName');
   });
 
   @override
@@ -272,12 +293,12 @@ class SftpSyncBackend extends SyncBackend
     required TtuAudioBook audioBook,
   }) => _guarded(() async {
     final sftp = await _ensureConnected();
-    if (fileId != null) await _deleteIfExists(sftp, fileId);
     final fileName = audioBookFileName(
       audioBook.lastAudioBookModified,
       audioBook.playbackPositionSec,
     );
     await _uploadJson(sftp, folderId, fileName, audioBook.toJson());
+    await _deleteReplaced(sftp, fileId, by: '$folderId/$fileName');
   });
 
   // ── Content file sync ─────────────────────────────────────────────
@@ -290,27 +311,14 @@ class SftpSyncBackend extends SyncBackend
     SyncTransferProgress? onProgress,
   }) => _guarded(() async {
     final sftp = await _ensureConnected();
-    final remotePath = '$folderId/$fileName';
     final length = await file.length();
-
-    final handle = await sftp.open(
-      remotePath,
-      mode:
-          SftpFileOpenMode.create |
-          SftpFileOpenMode.write |
-          SftpFileOpenMode.truncate,
+    await _writeStaged(
+      sftp,
+      '$folderId/$fileName',
+      file.openRead(),
+      length: length,
+      onProgress: onProgress,
     );
-    try {
-      int offset = 0;
-      await for (final chunk in file.openRead()) {
-        final bytes = Uint8List.fromList(chunk);
-        await handle.writeBytes(bytes, offset: offset);
-        offset += bytes.length;
-        if (length > 0) onProgress?.call(offset / length, offset);
-      }
-    } finally {
-      await handle.close();
-    }
   });
 
   @override
@@ -381,7 +389,12 @@ class SftpSyncBackend extends SyncBackend
         final sftp = await _ensureConnected();
         final entries = await sftp.listdir(namespaceId);
         return entries
-            .where((e) => e.filename != '.' && e.filename != '..')
+            .where(
+              (e) =>
+                  e.filename != '.' &&
+                  e.filename != '..' &&
+                  !isStagedUploadName(e.filename),
+            )
             .map(
               (e) => AssetEntry(
                 id: '$namespaceId/${e.filename}',
@@ -494,7 +507,10 @@ class SftpSyncBackend extends SyncBackend
 
   // ── Test connection ───────────────────────────────────────────────
 
-  Future<void> testConnection({
+  /// 用给定凭据连一次；成功返回服务器主机密钥的指纹（界面上给用户核对）。密钥与记下的
+  /// 不一致时抛 [SshHostKeyChangedException]，由界面问用户要不要改信。
+  Future<String> testConnection({
+    required FushiDatabase db,
     required String host,
     required int port,
     required String username,
@@ -505,28 +521,26 @@ class SftpSyncBackend extends SyncBackend
       throw SyncAuthError('Either password or private key is required');
     }
 
-    SSHClient? client;
     try {
-      client = SSHClient(
-        await SSHSocket.connect(host, port),
+      final ({SSHClient ssh, SftpClient sftp}) connection = await connectSftp(
+        db: db,
+        host: host,
+        port: port,
         username: username,
-        onPasswordRequest: password != null ? () => password : null,
+        password: password,
         identities: privateKey != null ? _parseIdentities(privateKey) : null,
       );
-      // Verify the connection is usable by opening an SFTP session.
-      final sftp = await client.sftp();
-      sftp.close();
+      unawaited(connection.ssh.close());
+      return (await trustedSshHostKey(db, host, port))!;
+    } on SshHostKeyChangedException {
+      rethrow;
     } on SSHAuthFailError {
       throw SyncAuthError('Authentication failed');
-    } on SSHAuthAbortError {
-      throw SyncAuthError('Authentication aborted');
     } on SocketException catch (e) {
       throw SyncBackendError('Connection failed: ${e.message}');
     } catch (e) {
       if (e is SyncAuthError || e is SyncBackendError) rethrow;
       throw SyncBackendError('Connection failed: $e');
-    } finally {
-      client?.close();
     }
   }
 
@@ -560,20 +574,21 @@ class SftpSyncBackend extends SyncBackend
     }
 
     try {
-      _sshClient = SSHClient(
-        await SSHSocket.connect(_host!, _port ?? 22),
+      final ({SSHClient ssh, SftpClient sftp}) connection = await connectSftp(
+        db: _db!,
+        host: _host!,
+        port: _port ?? 22,
         username: _username!,
-        onPasswordRequest: _password != null ? () => _password! : null,
+        password: _password,
         identities: _privateKey != null ? _parseIdentities(_privateKey!) : null,
       );
-      _sftpClient = await _sshClient!.sftp();
-      return _sftpClient!;
+      _sshClient = connection.ssh;
+      return _sftpClient = connection.sftp;
+    } on SshHostKeyChangedException catch (e) {
+      throw SyncAuthError('$e', kind: SyncAuthFailureKind.hostKeyChanged);
     } on SSHAuthFailError {
       _disconnect();
       throw SyncAuthError('Authentication failed');
-    } on SSHAuthAbortError {
-      _disconnect();
-      throw SyncAuthError('Authentication aborted');
     } on SocketException catch (e) {
       _disconnect();
       throw SyncBackendError(
@@ -588,16 +603,9 @@ class SftpSyncBackend extends SyncBackend
   }
 
   void _disconnect() {
-    try {
-      _sftpClient?.close();
-    } catch (_) {
-      /* best-effort: failure is non-critical here */
-    }
-    try {
-      _sshClient?.close();
-    } catch (_) {
-      /* best-effort: failure is non-critical here */
-    }
+    // 连接多半已经断了：关闭失败无关紧要，也不等对端回应。
+    _sftpClient?.close().ignore();
+    _sshClient?.close().ignore();
     _sftpClient = null;
     _sshClient = null;
   }
@@ -691,6 +699,16 @@ class SftpSyncBackend extends SyncBackend
     }
   }
 
+  /// 新文件 [by] 传好之后删掉被它取代的 [fileId]——先删后传的话，上传失败会让远端一份
+  /// 不剩（BUG-6447）。同名时刚传的就是它，不能删。
+  Future<void> _deleteReplaced(
+    SftpClient sftp,
+    String? fileId, {
+    required String by,
+  }) async {
+    if (fileId != null && fileId != by) await _deleteIfExists(sftp, fileId);
+  }
+
   Future<dynamic> _downloadJson(String fileId) async =>
       jsonDecode(utf8.decode(await _downloadBytes(fileId)));
 
@@ -723,22 +741,83 @@ class SftpSyncBackend extends SyncBackend
     await _writeBytes(sftp, path, bytes);
   }
 
-  Future<void> _writeBytes(
+  Future<void> _writeBytes(SftpClient sftp, String path, Uint8List bytes) =>
+      _writeStaged(
+        sftp,
+        path,
+        Stream<List<int>>.value(bytes),
+        length: bytes.length,
+      );
+
+  /// 所有写入的唯一出口：先写临时名、核对大小，再改名成 [path]（见
+  /// sync_staged_upload.dart）。
+  Future<void> _writeStaged(
     SftpClient sftp,
     String path,
-    Uint8List bytes,
-  ) async {
-    final handle = await sftp.open(
-      path,
+    Stream<List<int>> source, {
+    required int length,
+    SyncTransferProgress? onProgress,
+  }) async {
+    final int slash = path.lastIndexOf('/');
+    final String staged =
+        path.substring(0, slash + 1) +
+        stagedUploadName(_deviceId, path.substring(slash + 1));
+    final SftpFile handle = await sftp.open(
+      staged,
       mode:
           SftpFileOpenMode.create |
           SftpFileOpenMode.write |
           SftpFileOpenMode.truncate,
     );
     try {
-      await handle.writeBytes(bytes);
-    } finally {
-      await handle.close();
+      try {
+        int offset = 0;
+        await for (final List<int> chunk in source) {
+          final Uint8List bytes = Uint8List.fromList(chunk);
+          await handle.writeBytes(bytes, offset: offset);
+          offset += bytes.length;
+          if (length > 0) onProgress?.call(offset / length, offset);
+        }
+      } finally {
+        await handle.close();
+      }
+      final int? written = (await sftp.stat(staged)).size;
+      if (written != null && written != length) {
+        throw SyncBackendError(
+          'SFTP upload incomplete: $path ($written / $length bytes)',
+          isRetryable: true,
+        );
+      }
+      SftpStatusError? refused;
+      final bool published = await publishStagedUpload(
+        staged: staged,
+        target: path,
+        rename: (String from, String to) async {
+          try {
+            await sftp.rename(from, to);
+            return true;
+          } on SftpStatusError catch (e) {
+            refused = e;
+            return false;
+          }
+        },
+        remove: (String p) => _deleteIfExists(sftp, p),
+      );
+      if (!published) {
+        throw SyncBackendError(
+          'SFTP rename failed: $path ($refused)',
+          isRetryable: true,
+        );
+      }
+    } catch (_) {
+      // 连接还活着的失败（磁盘配额满、改名被拒）不把半截文件留给用户占空间；断线时这里
+      // 必然也失败，留下的由下一次重传覆盖。
+      try {
+        await sftp.remove(staged);
+      } catch (_) {
+        /* best-effort: failure is non-critical here */
+      }
+      rethrow;
     }
   }
 }

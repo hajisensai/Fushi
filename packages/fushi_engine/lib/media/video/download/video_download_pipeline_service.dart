@@ -2416,6 +2416,16 @@ class VideoDownloadPipelineService
     VideoDownloadBackendTorrentFate backendTorrent =
         const VideoDownloadBackendTorrentFate.removed();
     if (torrentId.isNotEmpty) {
+      // 后端删数据按种子自己的文件表删，分不出哪一份已归别的任务、哪一集早已从库里
+      // 删掉（原位上可能已是别的文件）；有这样的文件就只摘种子，其余交给下面的精确
+      // 路径删除。
+      final bool sharesFiles =
+          deleteFiles &&
+          (persistedFiles.any(isVideoFileRemovedFromLibrary) ||
+              videoDownloadJobFilesMatching(
+                persistedFiles,
+                await videoPathKeysPlacedByOtherJobs(database, job.jobId),
+              ).isNotEmpty);
       VideoDownloadBackendBinding? binding;
       try {
         binding = await _resolveBackend(job);
@@ -2435,7 +2445,8 @@ class VideoDownloadPipelineService
           torrentId,
           // 选择下载任务共用整颗合集 torrent。后端 deleteFiles 会删除合集下
           // 全部文件；这里只移除后端任务，选中卷由下面的精确路径删除负责。
-          deleteFiles: deleteFiles && deleteBackendPayload && !selective,
+          deleteFiles:
+              deleteFiles && deleteBackendPayload && !selective && !sharesFiles,
         );
       }
     }

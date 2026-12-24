@@ -21,6 +21,8 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_page_update.dart';
 import 'package:fushi_engine/utils/net/app_proxy.dart';
 import 'package:fushi_cli/cli_output.dart';
+import 'package:fushi_server/src/backup/server_backup.dart'
+    show serverLibraryReplacedAt;
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/host_bindings.dart';
 import 'package:fushi_server/src/self_update/server_update_recovery.dart';
@@ -53,6 +55,7 @@ class ServerRuntime {
        managedFiles = ManagedFileKeeper(
          db,
          areas: kServerStorageAreas.managedAreas,
+         replacedLibraryAt: () => serverLibraryReplacedAt(paths.dataDir),
        );
 
   final ServerConfig config;

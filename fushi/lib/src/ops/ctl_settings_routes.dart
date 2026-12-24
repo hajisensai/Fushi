@@ -268,7 +268,9 @@ void refuseModelUserOnlyListWrite(
   required SettingsItem? item,
 }) {
   if (!call.fromModel || isModelWritableSetting(key, item)) return;
-  throw CtlFailure.rejected('「$title」只能由用户自己改（用户亲手写的内容）；请用户在设置页或 fushi_cli 里改');
+  throw CtlFailure.rejected(
+    '「$title」只能由用户自己改（用户亲手写的内容 / app 会执行的脚本）；请用户在设置页或 fushi_cli 里改',
+  );
 }
 
 /// [refuseModelCredentialEndpointWrite] 守的是哪种写入。
@@ -292,7 +294,7 @@ Future<Object?> _setSetting(OpContext context, CtlCall call) async {
   }
   if (call.fromModel && !isModelWritableSetting(entry.key, entry.item)) {
     throw CtlFailure.rejected(
-      '「${entry.title}」只能由用户自己改（授权开关 / 凭据 / 带凭据服务的地址：'
+      '「${entry.title}」只能由用户自己改（授权开关 / 凭据 / app 会启动的程序 / 带凭据服务的地址：'
       '改地址会把已存的凭据发去新地址）；请用户在设置页或 fushi_cli 里改',
     );
   }

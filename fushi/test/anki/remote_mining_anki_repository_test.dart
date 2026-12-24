@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -298,7 +299,38 @@ void main() {
       expect(sender.captured!.charPositionText, isNull);
     });
 
-    test('http 单词音频不搬字节（留给服务端下载）', () async {
+    test('http 单词音频在本机下载后随载荷发出（地址可能只有本机够得着，BUG-6446）', () async {
+      final HttpServer source = await HttpServer.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      addTearDown(() => source.close(force: true));
+      source.listen((HttpRequest r) {
+        r.response
+          ..headers.contentType = ContentType('audio', 'ogg')
+          ..add(<int>[1, 2, 3])
+          ..close();
+      });
+      final _FakeSender sender = _FakeSender(<String, dynamic>{
+        'result': 'success',
+      });
+      final RemoteMiningAnkiRepository repo = RemoteMiningAnkiRepository(
+        license: MiningChainLicense.forTesting,
+        local: _FakeLocal(),
+        client: sender,
+      );
+      await repo.mineEntry(
+        rawPayloadJson: jsonEncode(<String, dynamic>{
+          'expression': '猫',
+          'audio': 'http://127.0.0.1:${source.port}/cat',
+        }),
+        context: const AnkiMiningContext(sentence: ''),
+      );
+      expect(sender.captured!.wordAudioBytes, <int>[1, 2, 3]);
+      expect(sender.captured!.wordAudioExt, 'ogg');
+    });
+
+    test('http 单词音频本机下不到：URL 留在载荷里交给主机', () async {
       final _FakeSender sender = _FakeSender(<String, dynamic>{
         'result': 'success',
       });
@@ -313,6 +345,7 @@ void main() {
               for (final ({String dictionary, String path}) _ in requests) null,
             ],
         fileByteLoader: (String p) async => null,
+        remoteAudioDownloader: (String url) async => null,
       );
       await repo.mineEntry(
         rawPayloadJson: jsonEncode(<String, dynamic>{

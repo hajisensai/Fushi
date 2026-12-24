@@ -1369,6 +1369,8 @@ class AppModel
         final ManagedFileKeeper keeper = ManagedFileKeeper(
           session.database,
           areas: kAppStorageAreas.managedAreas,
+          replacedLibraryAt: () =>
+              BackupRestoreService.libraryReplacedAt(_databaseDirectory.path),
         )..start();
         // 存储页的受管区域占用读这一代的账本（BUG-5818）。
         StorageUsageService.shared.attachManagedLedger(keeper.storageView);

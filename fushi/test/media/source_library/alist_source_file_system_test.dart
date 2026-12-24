@@ -13,9 +13,11 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/alist/alist_source_url.dart';
 import 'package:fushi/src/media/source_library/source_file_system.dart';
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:path/path.dart' as p;
 
 class _FakeAListServer {
@@ -200,6 +202,12 @@ class _FakeAListServer {
   }
 }
 
+FushiDatabase _testDb() {
+  final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+  addTearDown(db.close);
+  return db;
+}
+
 void main() {
   late _FakeAListServer fake;
   late Directory tmp;
@@ -224,6 +232,7 @@ void main() {
       username: '',
       baseUrl: fake.origin,
     ),
+    db: _testDb(),
   );
 
   test(
@@ -335,6 +344,7 @@ void main() {
           password: 'pw',
           baseUrl: fake.origin,
         ),
+        db: _testDb(),
       );
       try {
         await fs.listFiles(

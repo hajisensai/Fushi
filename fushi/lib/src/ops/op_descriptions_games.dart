@@ -51,14 +51,16 @@ List<OpDescription> describeGameOps(OpDescribeKit kit) {
     String pattern,
     String summary,
     List<OpParam> params,
-    OpUndo undo,
-  ) => OpDescription(
+    OpUndo undo, {
+    bool confirm = false,
+  }) => OpDescription(
     id: id,
     method: method,
     pattern: pattern,
     summary: summary,
     params: params,
     risk: OpRisk.write,
+    confirm: confirm,
     undo: undo,
   );
   OpDescription irreversible(
@@ -707,12 +709,14 @@ List<OpDescription> describeGameOps(OpDescribeKit kit) {
       '/api/admin/game/games/:id/details',
       'Edit game details: exe path, working directory, launch arguments, '
           'summary, tags, developer, rating, review, release date, NSFW flag. '
-          'Only the given fields change; list fields to empty in clear.',
+          'Only the given fields change; list fields to empty in clear. It '
+          'can change which program the game starts, so the user confirms '
+          'first.',
       const <OpParam>[
         _gameIdParam,
-        OpParam.readPath('exePath', description: 'Absolute exe path.'),
-        OpParam.readPath('workdir', description: 'Working directory.'),
-        OpParam.string('launchArgs', description: 'Launch arguments.'),
+        OpParam.execTarget('exePath', description: 'Absolute exe path.'),
+        OpParam.execTarget('workdir', description: 'Working directory.'),
+        OpParam.execTarget('launchArgs', description: 'Launch arguments.'),
         OpParam.string('summary', description: 'Summary text.'),
         OpParam.string('tags', description: 'Tags, comma separated.'),
         OpParam.string('developer', description: 'Developer.'),
@@ -739,6 +743,7 @@ List<OpDescription> describeGameOps(OpDescribeKit kit) {
         },
         readEntry: _detailFields,
       ),
+      confirm: true,
     ),
     // 不可逆：从库移除条目（磁盘上的游戏文件不动）；没有「按原 id 加回」的路由，
     // 刮削资料与封面关联随条目一起丢失，选了 deleteStatistics 时统计也删除。

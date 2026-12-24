@@ -176,6 +176,31 @@ void main() {
       expect(result.availableDecks, hasLength(1));
     });
 
+    test('BUG-6451：快照里是旧下标、清单已换成真实 id，按名字对回', () {
+      const current = AnkiSettings(
+        availableDecks: [
+          AnkiDeck(id: 1, name: 'Default'),
+          AnkiDeck(id: 1700000000001, name: 'Japanese'),
+        ],
+        availableNoteTypes: [
+          AnkiNoteType(id: 1600000000001, name: 'Basic', fields: ['Front']),
+          AnkiNoteType(id: 1600000000002, name: 'Vocab', fields: ['Word']),
+        ],
+      );
+
+      final result = ProfileKeys.mapToAnkiSettings(const {
+        'selectedDeckId': '1',
+        'selectedDeckName': 'Japanese',
+        'selectedNoteTypeId': '1',
+        'selectedNoteTypeName': 'Vocab',
+        'fieldMappings': '{"Word":"{expression}"}',
+      }, current);
+
+      expect(result.selectedDeckId, 1700000000001);
+      expect(result.selectedNoteTypeId, 1600000000002);
+      expect(result.fieldMappings, {'Word': '{expression}'});
+    });
+
     test('empty strings yield null for optional fields', () {
       final map = {
         'selectedDeckId': '',

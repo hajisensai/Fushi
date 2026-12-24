@@ -5,7 +5,7 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart'
-    show LogicalKeyboardKey, MethodCall, SystemChannels;
+    show LogicalKeyboardKey, MethodCall, MethodChannel, SystemChannels;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart' hide testWidgets;
 import 'package:flutter_test/flutter_test.dart' as ft show testWidgets;
@@ -49,6 +49,38 @@ Map<String, dynamic> _account(String id, String nick, int disc) =>
       'discriminator': disc,
       'avatar': null,
     };
+
+/// 一张真能解开的 [width]×[height] 全黑灰度 PNG。
+Uint8List _grayPng(int width, int height) {
+  List<int> u32(int v) => <int>[
+    v >> 24 & 255,
+    v >> 16 & 255,
+    v >> 8 & 255,
+    v & 255,
+  ];
+  int crc(List<int> bytes) {
+    int c = 0xffffffff;
+    for (final int b in bytes) {
+      c ^= b;
+      for (int k = 0; k < 8; k++) {
+        c = c.isOdd ? 0xedb88320 ^ (c >> 1) : c >> 1;
+      }
+    }
+    return c ^ 0xffffffff;
+  }
+
+  List<int> chunk(String type, List<int> data) {
+    final List<int> body = <int>[...ascii.encode(type), ...data];
+    return <int>[...u32(data.length), ...body, ...u32(crc(body))];
+  }
+
+  return Uint8List.fromList(<int>[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, //
+    ...chunk('IHDR', <int>[...u32(width), ...u32(height), 8, 0, 0, 0, 0]),
+    ...chunk('IDAT', zlib.encode(Uint8List((width + 1) * height))),
+    ...chunk('IEND', const <int>[]),
+  ]);
+}
 
 /// 假排行榜服务端：按路径回固定形状；各测试改字段制造错误。
 class _FakeServer {
@@ -239,6 +271,17 @@ class _FakeServer {
 
 void main() {
   late Directory root;
+  late Directory imageCache;
+  setUpAll(() async {
+    // AppCachedHttpImage 构造即起磁盘缓存管理器，要 path_provider 应答。
+    imageCache = await Directory.systemTemp.createTemp('lb-ui-image-cache-');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          (MethodCall call) async => imageCache.path,
+        );
+  });
+  tearDownAll(() => imageCache.delete(recursive: true));
 
   // 每条用例末尾摘树并等页面起的落盘写完，tearDown 才删得掉 root（BUG-5913）。
   void testWidgets(String description, WidgetTesterCallback body) =>
@@ -1688,6 +1731,87 @@ void main() {
         )
         .size;
     expect(sizeOf(_otherId), greaterThan(sizeOf(_selfId)));
+  });
+
+  testWidgets('头像与封面按上限解码，不按图片声明的尺寸（BUG-6459）', (WidgetTester tester) async {
+    final LeaderboardService service = await activeService(tester);
+    // 真实 zone 里建树：磁盘缓存管理器会排一个 10 秒后的清理，不能留给假时钟。
+    await tester.runAsync(
+      () => tester.pumpWidget(
+        wrap(
+          service,
+          Column(
+            children: <Widget>[
+              LeaderboardAvatar(
+                account: LeaderboardAccount.fromJson(<String, dynamic>{
+                  ..._account(_otherId, 'Other', 7),
+                  'avatar': '/img/a/x.png',
+                }),
+              ),
+              LeaderboardCover(
+                work: LeaderboardWork.fromJson(const <String, dynamic>{
+                  'id': 'w1',
+                  'kind': 'book',
+                  'title': 'w1',
+                  'author': '',
+                  'nsfw': false,
+                  'cover': 'https://img.example/huge.png',
+                }),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    for (final (Type owner, int side) in <(Type, int)>[
+      (LeaderboardAvatar, kLeaderboardAvatarSize),
+      (LeaderboardCover, 720),
+    ]) {
+      final ImageProvider image = tester
+          .widget<Image>(
+            find.descendant(
+              of: find.byType(owner),
+              matching: find.byType(Image),
+            ),
+          )
+          .image;
+      expect(image, isA<LeaderboardMediaImage>(), reason: '$owner');
+      final LeaderboardMediaImage resized = image as LeaderboardMediaImage;
+      expect(resized.maxSourcePixels, lessThan(4097 * 4097), reason: '$owner');
+      expect(resized.policy, ResizeImagePolicy.fit, reason: '$owner');
+      expect(resized.width, inInclusiveRange(1, side), reason: '$owner');
+      expect(resized.height, inInclusiveRange(1, side), reason: '$owner');
+    }
+  });
+
+  testWidgets('原图像素数超限的 PNG 在解像素之前就报错，没超过的照常缩小（BUG-6459）', (
+    WidgetTester tester,
+  ) async {
+    await tester.runAsync(() async {
+      Future<ImageInfo> load(Uint8List bytes) {
+        final Completer<ImageInfo> done = Completer<ImageInfo>();
+        LeaderboardMediaImage(
+              MemoryImage(bytes),
+              limit: const Size(40, 40),
+              maxSourcePixels: 100 * 100,
+            )
+            .resolve(ImageConfiguration.empty)
+            .addListener(
+              ImageStreamListener(
+                (ImageInfo info, bool _) => done.complete(info),
+                onError: (Object e, StackTrace? _) => done.completeError(e),
+              ),
+            );
+        return done.future;
+      }
+
+      final ImageInfo ok = await load(_grayPng(100, 50));
+      expect((ok.image.width, ok.image.height), (40, 20));
+      await expectLater(
+        load(_grayPng(101, 100)),
+        throwsA(isA<LeaderboardImageTooLarge>()),
+      );
+    });
   });
 
   testWidgets('从首页 push 进来：现行页头，返回键在最左、昵称#编号进副标题、头像按钮在末位', (

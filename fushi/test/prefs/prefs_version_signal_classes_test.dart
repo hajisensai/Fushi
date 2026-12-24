@@ -12,6 +12,7 @@ import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/aggregate_push_receipt.dart';
+import 'package:fushi_engine/sync/collection_settled_tombstones.dart';
 import 'package:fushi_engine/sync/video_metadata_pull_ledger.dart';
 import 'package:fushi_engine/sync/aggregate_sync_service.dart';
 
@@ -79,11 +80,12 @@ void main() {
     }
   });
 
-  test('按通道分槽的键族（互联 host 的账、刮削元数据的账）：写入不抬水位', () {
+  test('按通道分槽的键族（互联 host 的账、刮削元数据的账、已裁决的合集墓碑）：写入不抬水位', () {
     for (final SyncChannelScope scope in SyncChannelScope.all) {
       for (final String key in <String>[
         aggregateHostLedgerPrefKey(scope),
         videoMetadataPullLedgerPrefKey(scope),
+        collectionSettledTombstonesPrefKey(scope),
       ]) {
         expect(kFushiPrefRegistry.lookup(key), isA<PrefKeyFamily<String>>());
         expect(signals(key), isFalse, reason: key);

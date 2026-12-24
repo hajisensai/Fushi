@@ -94,7 +94,12 @@ import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_playback_settings_store.dart';
 import 'package:fushi_engine/media/video/stream_video_sync.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
-    show videoBookDiscTitlePath, videoBookEpisodePath;
+    show
+        VideoLibraryFileReferences,
+        deleteLocalVideoFiles,
+        localVideoSidecarSubtitleCandidates,
+        videoBookDiscTitlePath,
+        videoBookEpisodePath;
 import 'package:fushi_engine/media/video/video_member_file.dart'
     show hasLocalMediaFile;
 import 'package:fushi_engine/sync/online_novel_book.dart';

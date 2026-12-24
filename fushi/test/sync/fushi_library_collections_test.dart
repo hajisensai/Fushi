@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show DatabaseConnection, Value;
@@ -15,7 +16,7 @@ import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/host_manifest_bodies.dart';
-import 'package:fushi/src/sync/sync_backend.dart' show syncChannelScopeOf;
+import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -932,11 +933,13 @@ void main() {
   group('离线移出晚同步：基线更新的另一端不复活（host 存 publishedAt）', () {
     late FushiSyncServer server;
     late FushiDatabase hostDb;
+    late _CountingCollectionsHostService hostSvc;
     const String token = 'collections-published-token';
     late String base;
 
     setUp(() async {
       hostDb = memDb();
+      hostSvc = _CountingCollectionsHostService(buildSvc(hostDb));
       server = partialSyncServer(
         syncDataDir: Directory.systemTemp
             .createTempSync('hbk_coll_published')
@@ -944,7 +947,7 @@ void main() {
         port: 0,
         token: token,
         allowLan: false,
-        libraryService: buildSvc(hostDb),
+        libraryModules: hostSvc.modules,
       );
       await server.start();
       base = 'http://127.0.0.1:${server.port}';
@@ -956,8 +959,10 @@ void main() {
         Future<void>.delayed(const Duration(milliseconds: 3));
 
     /// 一个真实互联 client：自己的 DB + backend + orchestrator，同步一轮走
-    /// GET → merge → 落库 → POST 全链路。
-    Future<Future<void> Function()> client(FushiDatabase db) async {
+    /// GET → merge → 落库 → POST 全链路。`pushFails` = 这一轮预期推送报错。
+    Future<Future<void> Function({bool pushFails})> client(
+      FushiDatabase db,
+    ) async {
       final SyncRepository repo = SyncRepository(db);
       await repo.setFushiClientUrls(<FushiClientUrl>[
         FushiClientUrl(url: base, enabled: true),
@@ -976,9 +981,16 @@ void main() {
         tempDir: Directory.systemTemp,
         enabled: const <SyncToggle>{SyncToggle.favorites},
       );
-      return () async {
+      return ({bool pushFails = false}) async {
         final SyncRunReport report = SyncRunReport();
-        await orch.runKinds(report, const <SyncKindId>{SyncKindId.collections});
+        final Future<void> round = orch.runKinds(report, const <SyncKindId>{
+          SyncKindId.collections,
+        });
+        if (pushFails) {
+          await expectLater(round, throwsA(isA<SyncBackendError>()));
+          return;
+        }
+        await round;
         expect(report.errors, isEmpty);
       };
     }
@@ -1114,6 +1126,282 @@ void main() {
       );
       expect(hostDead.deletedPublishedAt!, greaterThan(hostDead.deletedAt!));
     });
+
+    // ── BUG-6443：client 自己发布的墓碑由 host 盖戳，必晚于 client 基线 ──
+    Future<int> idOf(FushiDatabase db, String name) async =>
+        (await db.getMediaCollectionByNaturalKey(name, 'playlist'))!.id;
+
+    Future<void> seedHost(String name, List<String> members) async {
+      final int id = await hostDb.createMediaCollection(
+        name,
+        collectionType: 'playlist',
+      );
+      for (final String m in members) {
+        await hostDb.addToCollection(id, MediaKind.video, m);
+      }
+      await tick();
+    }
+
+    test('BUG-6443 移出 → 同步 → 加回 → 同步：加回的成员留下', () async {
+      await seedHost('S', <String>['v1', 'v2']);
+      final FushiDatabase aDb = memDb();
+      final Future<void> Function({bool pushFails}) syncA = await client(aDb);
+      await syncA();
+      await tick();
+
+      // 同一成员来回两次：第二次移出是一条新墓碑，不得被第一次的账挡下。
+      for (int round = 0; round < 2; round++) {
+        await aDb.removeFromCollection(
+          await idOf(aDb, 'S'),
+          MediaKind.video,
+          'v2',
+        );
+        await tick();
+        await syncA();
+        expect(await membersOf(hostDb, 'S'), <String>['v1']);
+        await tick();
+
+        await aDb.addToCollection(await idOf(aDb, 'S'), MediaKind.video, 'v2');
+        await tick();
+        await syncA();
+        expect(await membersOf(aDb, 'S'), <String>['v1', 'v2']);
+        expect(await membersOf(hostDb, 'S'), <String>['v1', 'v2']);
+        await tick();
+      }
+
+      // 稳态：不再推送，账已出清。
+      final int posts = hostSvc.mergePosts;
+      await syncA();
+      await tick();
+      await syncA();
+      expect(hostSvc.mergePosts, posts);
+      expect(await membersOf(aDb, 'S'), <String>['v1', 'v2']);
+      expect(
+        await SyncRepository(aDb).getSettledCollectionTombstones(
+          SyncChannelScope.forBackendType(SyncBackendType.fushiServer),
+        ),
+        isEmpty,
+      );
+    });
+
+    test('BUG-6443 删合集 → 同步 → 同名重建 → 同步：重建的合集与成员留下', () async {
+      await seedHost('D', <String>['d1']);
+      final FushiDatabase aDb = memDb();
+      final Future<void> Function({bool pushFails}) syncA = await client(aDb);
+      await syncA();
+      await tick();
+
+      await aDb.deleteMediaCollection(await idOf(aDb, 'D'));
+      await tick();
+      await syncA();
+      expect(await membersOf(hostDb, 'D'), isNull);
+      await tick();
+
+      final int rebuilt = await aDb.createMediaCollection(
+        'D',
+        collectionType: 'playlist',
+      );
+      await aDb.addToCollection(rebuilt, MediaKind.video, 'd9');
+      await tick();
+      await syncA();
+      expect(await membersOf(aDb, 'D'), <String>['d9']);
+      expect(await membersOf(hostDb, 'D'), <String>['d9']);
+    });
+
+    test('BUG-6443 移出已推到 host 但回包丢了：加回后仍留下', () async {
+      await seedHost('S', <String>['v1', 'v2']);
+      final FushiDatabase aDb = memDb();
+      final Future<void> Function({bool pushFails}) syncA = await client(aDb);
+      await syncA();
+      await tick();
+
+      await aDb.removeFromCollection(
+        await idOf(aDb, 'S'),
+        MediaKind.video,
+        'v2',
+      );
+      await tick();
+      hostSvc.afterNextPost = () async => throw StateError('response lost');
+      await syncA(pushFails: true);
+      expect(await membersOf(hostDb, 'S'), <String>['v1']);
+      await tick();
+
+      await aDb.addToCollection(await idOf(aDb, 'S'), MediaKind.video, 'v2');
+      await tick();
+      await syncA();
+      expect(await membersOf(aDb, 'S'), <String>['v1', 'v2']);
+      expect(await membersOf(hostDb, 'S'), <String>['v1', 'v2']);
+    });
+
+    test('BUG-6443 加回的推送失败一次：下一轮仍不被旧墓碑移出', () async {
+      await seedHost('S', <String>['v1', 'v2']);
+      final FushiDatabase aDb = memDb();
+      final Future<void> Function({bool pushFails}) syncA = await client(aDb);
+      await syncA();
+      await tick();
+      await aDb.removeFromCollection(
+        await idOf(aDb, 'S'),
+        MediaKind.video,
+        'v2',
+      );
+      await tick();
+      await syncA();
+      await tick();
+
+      await aDb.addToCollection(await idOf(aDb, 'S'), MediaKind.video, 'v2');
+      await tick();
+      hostSvc.beforeNextPost = () async => throw StateError('host refused');
+      await syncA(pushFails: true);
+      expect(await membersOf(hostDb, 'S'), <String>['v1']);
+      await tick();
+      await syncA();
+      expect(await membersOf(aDb, 'S'), <String>['v1', 'v2']);
+      expect(await membersOf(hostDb, 'S'), <String>['v1', 'v2']);
+    });
+
+    // 单台 client 随机交错「加 / 移 / 删 / 重建 / 同步 / 推送失败 / 回包丢失」：没有别人
+    // 动过这个合集，每轮之后本机必须恰好是用户最后的意思，成功的一轮之后 host 也是。
+    for (int seed = 0; seed < 4; seed++) {
+      test('BUG-6443 随机交错的本机操作不被自己的旧墓碑撤销（seed $seed）', () async {
+        final math.Random random = math.Random(seed);
+        await seedHost('S', <String>['v1', 'v2']);
+        final FushiDatabase aDb = memDb();
+        final Future<void> Function({bool pushFails}) syncA = await client(aDb);
+        await syncA();
+        await tick();
+
+        Set<String>? wanted = <String>{'v1', 'v2'}; // null = 没有这个合集。
+        // 删除还没送到 host 就重建会丢掉那次删除（重建清本地哨兵），是另一个问题，不混进来。
+        bool deletionPending = false;
+        final List<String> log = <String>[];
+        for (int step = 0; step < 50; step++) {
+          final String member = 'v${1 + random.nextInt(3)}';
+          switch (random.nextInt(10)) {
+            case < 3 when !deletionPending:
+              if (wanted == null) {
+                await aDb.createMediaCollection(
+                  'S',
+                  collectionType: 'playlist',
+                );
+              }
+              await aDb.addToCollection(
+                await idOf(aDb, 'S'),
+                MediaKind.video,
+                member,
+              );
+              wanted = <String>{...?wanted, member};
+              log.add('add $member');
+            case 3 || 4 when wanted != null && wanted.contains(member):
+              await aDb.removeFromCollection(
+                await idOf(aDb, 'S'),
+                MediaKind.video,
+                member,
+              );
+              wanted = wanted.difference(<String>{member});
+              if (wanted.isEmpty) wanted = null; // 移空自删。
+              log.add('remove $member');
+            case 5 when wanted != null:
+              await aDb.deleteMediaCollection(await idOf(aDb, 'S'));
+              wanted = null;
+              deletionPending = true;
+              log.add('delete');
+            case final int op when op >= 6:
+              await tick();
+              final int posts = hostSvc.mergePosts;
+              Future<void> fail() async => throw StateError('push failed');
+              if (op == 6) hostSvc.beforeNextPost = fail;
+              if (op == 7) hostSvc.afterNextPost = fail;
+              bool pushed = true;
+              try {
+                await syncA();
+              } on SyncBackendError {
+                pushed = false;
+              }
+              if (hostSvc.mergePosts == posts) {
+                hostSvc.beforeNextPost = null;
+                hostSvc.afterNextPost = null;
+              }
+              if (pushed || op == 7) deletionPending = false;
+              log.add('sync${pushed ? '' : ' (op $op failed)'}');
+              expect(
+                (await membersOf(aDb, 'S'))?.toSet(),
+                wanted,
+                reason: log.join(' | '),
+              );
+              if (pushed) {
+                expect(
+                  (await membersOf(hostDb, 'S'))?.toSet(),
+                  wanted,
+                  reason: 'host: ${log.join(' | ')}',
+                );
+              }
+          }
+          await tick();
+        }
+      });
+    }
+
+    test('BUG-6443 第三台设备赶在 A 收到回包前送进的墓碑，对 A 仍是新闻', () async {
+      await seedHost('S', <String>['v1', 'v2', 'v3']);
+      await seedHost('D', <String>['d1']);
+      final FushiDatabase aDb = memDb();
+      final FushiDatabase cDb = memDb();
+      final Future<void> Function({bool pushFails}) syncA = await client(aDb);
+      final Future<void> Function({bool pushFails}) syncC = await client(cDb);
+      await syncA();
+      await syncC();
+      await tick();
+
+      // C 离线移出 v3、删掉 D；A 移出 v2。C 的那一轮整个落在 host 并完 A 的 POST 之后、
+      // A 收到回包之前：把 A 的基线推到回包时刻就会漏掉这两条。
+      await cDb.removeFromCollection(
+        await idOf(cDb, 'S'),
+        MediaKind.video,
+        'v3',
+      );
+      await cDb.deleteMediaCollection(await idOf(cDb, 'D'));
+      await aDb.removeFromCollection(
+        await idOf(aDb, 'S'),
+        MediaKind.video,
+        'v2',
+      );
+      await tick();
+      hostSvc.afterNextPost = () async {
+        await tick();
+        await syncC();
+        await tick();
+      };
+      await syncA();
+      expect(await membersOf(aDb, 'S'), <String>['v1', 'v3']);
+      expect(await membersOf(aDb, 'D'), <String>['d1']);
+      await tick();
+
+      await aDb.addToCollection(await idOf(aDb, 'S'), MediaKind.video, 'v2');
+      await tick();
+      await syncA();
+      expect(await membersOf(aDb, 'S'), <String>[
+        'v1',
+        'v2',
+      ], reason: 'A 自己加回的 v2 留下，C 移出的 v3 生效');
+      expect(await membersOf(aDb, 'D'), isNull, reason: 'C 的删除生效');
+      await tick();
+
+      // C 收到加回的 v2 后自己再移出同一成员：是另一条墓碑，对 A 照样生效。
+      await syncC();
+      expect(await membersOf(cDb, 'S'), <String>['v1', 'v2']);
+      await tick();
+      await cDb.removeFromCollection(
+        await idOf(cDb, 'S'),
+        MediaKind.video,
+        'v2',
+      );
+      await tick();
+      await syncC();
+      await tick();
+      await syncA();
+      expect(await membersOf(aDb, 'S'), <String>['v1']);
+      expect(await membersOf(hostDb, 'S'), <String>['v1']);
+    });
   });
 }
 
@@ -1126,6 +1414,10 @@ class _CountingCollectionsHostService extends DelegatingLibraryHostService {
   final LocalLibraryHostService _local;
 
   int mergePosts = 0;
+
+  /// 下一次合集 POST 并入 host 之前 / 之后跑一次（抛错 = 这次 POST 失败）。
+  Future<void> Function()? beforeNextPost;
+  Future<void> Function()? afterNextPost;
 
   /// 交给 server 的模块表：库服务与报文体模块换成带计数的这两层，其余模块原样。
   late final LibraryHostModules modules = replaceLibraryModules(
@@ -1161,9 +1453,23 @@ class _CountingManifestBodies implements HostManifestBodyHost {
     HostedManifestKind<CanonicalJsonManifest> kind,
     Uint8List body, {
     String? encodingName,
-  }) {
-    if (kind is CollectionsManifestKind) _owner.mergePosts++;
-    return _inner.mergeManifestBody(kind, body, encodingName: encodingName);
+  }) async {
+    if (kind is! CollectionsManifestKind) {
+      return _inner.mergeManifestBody(kind, body, encodingName: encodingName);
+    }
+    _owner.mergePosts++;
+    final Future<void> Function()? before = _owner.beforeNextPost;
+    final Future<void> Function()? after = _owner.afterNextPost;
+    _owner.beforeNextPost = null;
+    _owner.afterNextPost = null;
+    await before?.call();
+    final HostManifestMergeResult result = await _inner.mergeManifestBody(
+      kind,
+      body,
+      encodingName: encodingName,
+    );
+    await after?.call();
+    return result;
   }
 
   @override
