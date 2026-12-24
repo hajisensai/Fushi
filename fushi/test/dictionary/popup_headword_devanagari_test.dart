@@ -16,8 +16,9 @@ void main() {
     'wrapExpressionInlineKanji keeps Devanagari words intact and preserves CJK cells',
     () {
       final String popupJs = File('assets/popup/popup.js').readAsStringSync();
-      const String startMarker = 'const _EXPR_DEVA_RUN_RE =';
-      const String endMarker = 'function createEntryHeader(';
+      const String startMarker =
+          'function wrapExpressionInlineKanji(container) {';
+      const String endMarker = '\nfunction createEntryHeader(entry, idx) {';
       final int start = popupJs.indexOf(startMarker);
       final int end = popupJs.indexOf(endMarker, start);
       expect(start, greaterThanOrEqualTo(0));
@@ -143,6 +144,7 @@ console.log(JSON.stringify({
   zwnj: runCase(std, 'क्\u200Cष'),
   phrase: runCase(std, 'हिन्दी भाषा'),
   danda: runCase(std, 'नमस्ते।'),
+  arabic: runCase(std, 'كتاب'),
   japanese: runCase(std, '置かない'),
   combiningStd: runCase(std, 'e\u0301a'),
   combiningFallback: runCase(fb, 'e\u0301a'),
@@ -223,6 +225,14 @@ console.log(JSON.stringify({
           'tap': 'नमस्ते।',
         },
         <String, Object?>{'text': '।', 'index': 6, 'kanji': false, 'tap': '।'},
+      ]);
+      expect(out['arabic'], <Map<String, Object?>>[
+        <String, Object?>{
+          'text': 'كتاب',
+          'index': 0,
+          'kanji': false,
+          'tap': 'كتاب',
+        },
       ]);
 
       // Japanese inline kanji & kana suffix lookup remains unchanged.
