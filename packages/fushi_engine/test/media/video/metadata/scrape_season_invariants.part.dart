@@ -31,10 +31,13 @@ const Set<String> _traded = <String>{
   '无作品名：分卷|tmdb|原本绑错',
   '裸数字：归档|tmdb|原本绑错',
   '裸数字：归档|bangumi|原本绑错',
-  // 首刮暂按第 1 季绑上了；基线一个文件都没绑过，条目换成首季后也就碰巧「没绑错」。放进来的
-  // 首季文件占回第 1 集，另两个文件没有谁来抢，还停在暂按的位置上。
+  // 条目换成首季后，第 2 季的文件本该都不绑；基线恰好让第 1 集的给放进来的那个挤掉，缩写目录
+  // 则一个都没绑过。现在首刮就暂按第 1 季绑上，季号结论相同时先绑上的不让位。换成让位，归档
+  // 目录（说的就是首季）原来绑对的会被一个 v2 挤掉，两种目录只有名字不同。
+  '译名+季|bangumi|加入首季同集',
   '缩写+季|bangumi|加入首季同集',
   '缩写/季目录|bangumi|加入首季同集',
+  '收藏夹/季目录|bangumi|加入首季同集',
   '祖父：缩写+季|bangumi|加入首季同集',
 };
 
@@ -122,6 +125,29 @@ extension on _Harness {
       line.split(' ← ')[1]: line.split(' ← ')[0],
   };
 
+  /// `文件 → 匹配评级`，没有评级的不列。
+  Future<Map<String, String>> ratings() async => <String, String>{
+    for (final QueryRow row
+        in await db
+            .customSelect(
+              'SELECT book_uid, anidb_match_rating FROM video_metadata_episodes '
+              'WHERE book_uid IS NOT NULL AND anidb_match_rating IS NOT NULL',
+            )
+            .get())
+      row.read<String>('book_uid'): row.read<String>('anidb_match_rating'),
+  };
+
+  /// 把现有绑定都标成「文件自己的 AniDB 身份逐集核对过」。
+  Future<void> markVerified(Iterable<String> uids) async {
+    for (final String uid in uids) {
+      await db.customStatement(
+        "UPDATE video_metadata_episodes SET anidb_match_rating = 'title' "
+        'WHERE book_uid = ?',
+        <Object?>[uid],
+      );
+    }
+  }
+
   /// 本轮的季号说明。
   List<String> get seasonNotes => <String>[
     for (final String note in notes)
@@ -202,6 +228,97 @@ void _seasonInvariants(_Harness Function() harness) {
           test(_eventKey(layout, primary, event), () async {
             await _runSeasonEvent(harness(), layout, primary, event);
           });
+        }
+      }
+    }
+  });
+}
+
+/// 用户指定的、文件自己的 AniDB 身份核对过的绑定，不论目录怎么写、之后放进来什么、刮几轮，
+/// 位置和评级都不变。库里全绑在首季：每个资料源的主源条目都有它。
+void _lockedInvariants(_Harness Function() harness) {
+  group('undecided：指定与核对过的绑定任何一轮都不丢不降级', () {
+    for (final _MatrixLayout layout in _matrixLayouts) {
+      for (final VideoMetadataProviderKind primary in _matrixPrimaries) {
+        for (final bool pinned in <bool>[false, true]) {
+          test(
+            '${layout.name}|${primary.name}|${pinned ? '指定' : '核对过'}',
+            () async {
+              final _Harness h = harness();
+              final SourceLibraryRow source = await h.library(
+                <_FileSpec>[
+                  for (int e = 1; e <= 3; e++)
+                    _FileSpec('${layout.folder}/${layout.file}0$e.mkv'),
+                ],
+                playlist: 'Show',
+                folder: '',
+              );
+              final Map<String, (int, int)> keys = <String, (int, int)>{
+                for (int e = 1; e <= 3; e++) 'book-${e - 1}': (1, e),
+              };
+              await h.storeWith(
+                source,
+                _work(
+                  primary,
+                  primary == _anidb ? '100' : '42',
+                  seasons: <VideoMetadataSeason>[
+                    _season(1, <_Ep>[
+                      for (int e = 1; e <= 3; e++) (100 + e, 'T1-$e', null),
+                    ]),
+                  ],
+                ),
+                keys,
+              );
+              if (pinned) {
+                for (final MapEntry<String, (int, int)> pin in keys.entries) {
+                  await h.db.setVideoEpisodeBindingOverride(
+                    pin.key,
+                    seasonNumber: pin.value.$1,
+                    episodeNumber: pin.value.$2,
+                  );
+                }
+              } else {
+                await h.markVerified(keys.keys);
+              }
+              final Future<void> Function(
+                SourceLibraryRow, {
+                String? fribb,
+                bool automatic,
+              })
+              scrape = _eventScrape(h, primary);
+              final List<List<String>> batches = <List<String>>[
+                <String>[],
+                <String>['Show/[Sub] Show - 01v2.mkv'],
+                <String>[
+                  'Show/[Sub] Show - 02.mkv',
+                  'Show/[Sub] Show - 03.mkv',
+                ],
+                <String>['AoT Season 2/[Sub] Show - 01.mkv'],
+                <String>['${layout.folder}/${layout.file}04.mkv'],
+              ];
+              int added = 0;
+              for (final List<String> batch in batches) {
+                for (final String file in batch) {
+                  await h.addFile(source, 'added-${added++}', file);
+                }
+                for (int round = 0; round < 2; round++) {
+                  await scrape(source);
+                  final Map<String, String> placed = await h.placed();
+                  final Map<String, String> ratings = await h.ratings();
+                  for (int e = 1; e <= 3; e++) {
+                    final String uid = 'book-${e - 1}';
+                    final String reason = '$batch 第 $round 轮 $placed $ratings';
+                    expect(placed[uid], 'S1E$e', reason: reason);
+                    expect(
+                      ratings[uid],
+                      pinned ? kUserVerifiedMatchRating : 'title',
+                      reason: reason,
+                    );
+                  }
+                }
+              }
+            },
+          );
         }
       }
     }
@@ -298,16 +415,8 @@ Future<void> _runSeasonEvent(
     for (int e = 1; e <= 3; e++)
       if (!touched.contains('book-${e - 1}')) e,
   ];
-  // 一集只能绑一个文件。两个文件同是那一集（归档目录说的就是首季，又放进首季第 1 集的 v2）时，
-  // 绑哪个都对，前提是没绑上的那个有说明。
-  bool placedRight(int e) {
-    final String? at = after['book-${e - 1}'];
-    return at == truth(e) ||
-        (at == null && e == 1 && after['added'] == truth(1));
-  }
-
   final String right = <String>[
-    for (final int e in judged) placedRight(e) ? '1' : '0',
+    for (final int e in judged) after['book-${e - 1}'] == truth(e) ? '1' : '0',
   ].join();
   final String? dump = Platform.environment['SEASON_MATRIX_DUMP'];
   if (dump != null) {
@@ -330,10 +439,7 @@ Future<void> _runSeasonEvent(
     for (final int e in judged) {
       final String uid = 'book-${e - 1}';
       if (!absent && before[uid] == truth(e)) {
-        expect(placedRight(e), isTrue, reason: '动了别的文件，$uid 跟着变：$state');
-        if (after[uid] == null) {
-          expect(notes.single, contains('1 个要占的那一集已经有别的文件'));
-        }
+        expect(after[uid], truth(e), reason: '动了别的文件，$uid 跟着变：$state');
       }
     }
   }
@@ -536,17 +642,11 @@ void _seasonRegressions(_Harness Function() harness) {
       await tmdb(source);
       expect(await harness().placed(), right);
       await harness().addFile(source, 'v2', 'Show/[Sub] Show - 01v2.mkv');
-      await tmdb(source);
-      expect(
-        await harness().placed(),
-        allOf(contains('book-1'), hasLength(12)),
-      );
-      expect(
-        (await harness().placed())..removeWhere(
-          (String uid, String _) => uid == 'v2' || uid == 'book-0',
-        ),
-        <String, String>{...right}..remove('book-0'),
-      );
+      for (int round = 0; round < 2; round++) {
+        await tmdb(source);
+        expect(await harness().placed(), right);
+        expect(harness().seasonNotes.single, contains('其中 1 集另有文件写明是它'));
+      }
       await harness().removeFile('v2');
       await tmdb(source);
       expect(await harness().placed(), right);
@@ -668,7 +768,7 @@ void _seasonRegressions(_Harness Function() harness) {
       }
     });
 
-    test('review-yield 后放进来的首季文件占回第 1 集，猜的让位并说明', () async {
+    test('review-yield 季号结论相同时先绑上的不让位，一起放进来时写明的优先', () async {
       final SourceLibraryRow source = await library(<String>[
         for (int e = 1; e <= 4; e++) '${short}0$e.mkv',
       ]);
@@ -678,18 +778,289 @@ void _seasonRegressions(_Harness Function() harness) {
       for (int round = 0; round < 2; round++) {
         await tmdb(source);
         expect(await harness().placed(), <String, String>{
-          'first': 'S1E1',
-          for (int e = 2; e <= 4; e++) 'book-${e - 1}': 'S1E$e',
+          for (int e = 1; e <= 4; e++) 'book-${e - 1}': 'S1E$e',
         });
         expect(
           harness().seasonNotes.single,
-          allOf(
-            contains('4 个文件里 '),
-            contains('3 个暂按第 1 季'),
-            contains('1 个要占的那一集已经有别的文件、未绑定'),
-          ),
+          allOf(contains('4 个文件暂按第 1 季'), contains('其中 1 集另有文件')),
         );
       }
+      final _Harness fresh = await _Harness.create();
+      addTearDown(fresh.dispose);
+      final SourceLibraryRow same = await fresh.library(
+        <_FileSpec>[
+          for (int e = 1; e <= 4; e++) _FileSpec('${short}0$e.mkv'),
+          const _FileSpec('Show/[Sub] Show - 01.mkv'),
+        ],
+        playlist: 'Show',
+        folder: '',
+      );
+      for (int round = 0; round < 2; round++) {
+        await tmdb(same, on: fresh);
+        expect(await fresh.placed(), <String, String>{
+          'book-4': 'S1E1',
+          for (int e = 2; e <= 4; e++) 'book-${e - 1}': 'S1E$e',
+        });
+        expect(
+          fresh.seasonNotes.single,
+          allOf(contains('3 个暂按第 1 季'), contains('1 个要占的那一集已经有别的文件、未绑定')),
+        );
+      }
+    });
+
+    for (final (String name, int size) in <(String, int)>[
+      ('一起', 3),
+      ('逐个', 1),
+    ]) {
+      test('review-keep 核对过的绑定不因$name放进来的首季文件丢掉或降级', () async {
+        final SourceLibraryRow source = await library(<String>[
+          for (int e = 1; e <= 3; e++) '${archive}0$e.mkv',
+        ]);
+        await tmdb(source);
+        await harness().markVerified(<String>['book-0', 'book-1', 'book-2']);
+        final Map<String, String> right = <String, String>{
+          for (int e = 1; e <= 3; e++) 'book-${e - 1}': 'S1E$e',
+        };
+        for (int from = 1; from <= 3; from += size) {
+          for (int e = from; e < from + size; e++) {
+            await harness().addFile(
+              source,
+              'first-$e',
+              'Show/[Sub] Show - 0$e.mkv',
+            );
+          }
+          for (int round = 0; round < 2; round++) {
+            await tmdb(source);
+            expect(await harness().placed(), right);
+            expect(await harness().ratings(), <String, String>{
+              for (final String uid in right.keys) uid: 'title',
+            });
+            expect(harness().seasonNotes, isEmpty);
+          }
+        }
+      });
+    }
+
+    test('review-keep 核对过的特典、集号与文件名不同的绑定也留着', () async {
+      final SourceLibraryRow source = await library(<String>[
+        for (int e = 1; e <= 3; e++) '${archive}0$e.mkv',
+      ]);
+      const Map<String, (int, int)> keys = <String, (int, int)>{
+        'book-0': (0, 1),
+        'book-1': (1, 5),
+        'book-2': (3, 2),
+      };
+      await harness().storeWith(
+        source,
+        _work(
+          _tmdb,
+          '60',
+          seasons: seasons('T', const <int, int>{0: 2, 1: 12, 2: 12, 3: 12}),
+        ),
+        keys,
+      );
+      await harness().markVerified(keys.keys);
+      for (int round = 0; round < 2; round++) {
+        await tmdb(source);
+        expect(await harness().placed(), <String, String>{
+          'book-0': 'S0E1',
+          'book-1': 'S1E5',
+          'book-2': 'S3E2',
+        });
+        expect(await harness().ratings(), hasLength(3));
+      }
+    });
+
+    test('review-keep 卡片换过编号时，核对过的绑定换到同一集并留着评级', () async {
+      final SourceLibraryRow source = await library(<String>[
+        'Show/[Sub] Show - 01.mkv',
+        'Show/[Sub] Show - 04.mkv',
+      ]);
+      const Map<String, (int, int)> keys = <String, (int, int)>{
+        'book-0': (1, 1),
+        'book-1': (1, 4),
+      };
+      await harness().storeWith(
+        source,
+        _work(_mal, '42', seasons: seasons('old', const <int, int>{1: 6})),
+        keys,
+      );
+      await harness().markVerified(keys.keys);
+      for (int round = 0; round < 2; round++) {
+        await mal(source, tmdb: const <int, int>{1: 6});
+        expect(await harness().placed(), <String, String>{
+          'book-0': 'S1E1',
+          'book-1': 'S2E1',
+        });
+        expect(await harness().ratings(), <String, String>{
+          'book-0': 'title',
+          'book-1': 'title',
+        });
+      }
+    });
+
+    test('review-votes 同一集的 v2 不是另一票', () async {
+      final SourceLibraryRow source = await library(<String>[
+        'Show/[Sub] Show - 01.mkv',
+        '${short}01.mkv',
+        '${short}02.mkv',
+      ]);
+      const Map<String, String> right = <String, String>{
+        'book-0': 'S1E1',
+        'book-2': 'S1E2',
+      };
+      await tmdb(source);
+      expect(await harness().placed(), right);
+      await harness().addFile(source, 'v2', '${short}01v2.mkv');
+      await tmdb(source);
+      expect(await harness().placed(), right);
+    });
+
+    test('review-votes 落不落得进续作也按集数，不按文件数', () async {
+      final SourceLibraryRow source = await library(<String>[
+        '${short}01.mkv',
+        '${short}02.mkv',
+        '${short}03.mkv',
+        '${short}03v2.mkv',
+        '${short}03v3.mkv',
+      ]);
+      await mal(source, firstCount: 24, sequelEpisodes: 2, sequelCount: 2);
+      expect(await harness().placed(), <String, String>{
+        'book-0': 'S2E1',
+        'book-1': 'S2E2',
+      });
+    });
+
+    test('review-rename 换成另一部作品：旧作品各季的条目 id 不留下', () async {
+      final SourceLibraryRow source = await library(<String>[
+        for (int e = 1; e <= 3; e++) 'Show Season 2/[Sub] Show - 0$e.mkv',
+      ]);
+      await mal(source);
+      Future<void> other() => harness().scrape(
+        source,
+        primary: _mal,
+        confirmed: _lookup(_mal, '99', _tv),
+        fribb: 'not json',
+        providers: <_Provider>[
+          _Provider(_mal, <VideoMetadataWork>[
+            _work(
+              _mal,
+              '99',
+              episodeCount: 3,
+              seasons: seasons('X', const <int, int>{1: 3}),
+            ),
+          ]),
+        ],
+      );
+      for (int round = 0; round < 3; round++) {
+        await other();
+        // 资料没取全的一轮不删行，旧作品的空集要等取全了才清。
+        expect(
+          (await harness().bindings()).where(
+            (String row) => !row.endsWith('← null'),
+          ),
+          <String>[for (int e = 1; e <= 3; e++) 'S2E$e X1-$e ← book-${e - 1}'],
+        );
+        expect(
+          await harness().db
+              .customSelect(
+                "SELECT external_id FROM video_metadata_provider_identities "
+                "WHERE external_id IN ('42', '43')",
+              )
+              .get(),
+          isEmpty,
+        );
+      }
+    });
+
+    test('review-rename 换成别的资料源、说不清是不是同一部：只清那个源留下的季条目', () async {
+      final SourceLibraryRow source = await library(<String>[
+        'Show Season 2/[Sub] Show - 01.mkv',
+      ]);
+      const Map<String, (int, int)> keys = <String, (int, int)>{
+        'book-0': (2, 1),
+      };
+      await harness().storeWith(
+        source,
+        _work(
+          _tmdb,
+          '60',
+          seasons: <VideoMetadataSeason>[
+            for (final VideoMetadataSeason season in seasons(
+              'T',
+              const <int, int>{1: 1, 2: 1},
+            ))
+              season.copyWith(
+                ids: <VideoMetadataId>[
+                  VideoMetadataId(
+                    type: 'mal',
+                    value: '4${season.seasonNumber}',
+                  ),
+                  VideoMetadataId(
+                    type: 'tmdb',
+                    value: '600${season.seasonNumber}',
+                  ),
+                ],
+              ),
+          ],
+        ),
+        keys,
+      );
+      await VideoMetadataDatabaseStore(harness().db).apply(
+        (await VideoSourceWorkPlanner(harness().db).plan(source)).single,
+        _work(_mal, '99', seasons: seasons('X', const <int, int>{1: 1})),
+        seasonEpisodesAuthoritative: false,
+        episodeOverrides: keys,
+      );
+      expect(<String>[
+        for (final QueryRow row
+            in await harness().db
+                .customSelect(
+                  'SELECT external_id FROM video_metadata_provider_identities '
+                  'WHERE season_id IS NOT NULL ORDER BY external_id',
+                )
+                .get())
+          row.read<String>('external_id'),
+      ], isNot(anyElement(startsWith('4'))));
+      expect(
+        await harness().db
+            .customSelect(
+              "SELECT 1 FROM video_metadata_provider_identities "
+              "WHERE external_id = '6002'",
+            )
+            .get(),
+        hasLength(1),
+      );
+    });
+
+    test('review-lapsed 续作从映射表消失后新加的一集有说明，恢复后绑上', () async {
+      final SourceLibraryRow source = await library(<String>[
+        'Show/[Sub] Show - 01.mkv',
+        'Show Season 2/[Sub] Show - 01.mkv',
+        'Show Season 2/[Sub] Show - 02.mkv',
+      ]);
+      await mal(source);
+      final Map<String, String> before = await harness().placed();
+      expect(before, hasLength(3));
+      await harness().addFile(
+        source,
+        'added',
+        'Show Season 2/[Sub] Show - 03.mkv',
+      );
+      for (final String fribb in <String>[_fribbShow, _fribbShow, 'not json']) {
+        await mal(source, fribb: fribb);
+        expect(await harness().placed(), before);
+        expect(
+          harness().notes.where((String note) => note.contains('暂未绑定')).single,
+          allOf(contains('第 2 季的资料这一轮没拿到'), contains('1 个新文件')),
+        );
+      }
+      await mal(source);
+      expect(await harness().placed(), <String, String>{
+        ...before,
+        'added': 'S2E3',
+      });
+      expect(harness().notes.join(), isNot(contains('暂未绑定')));
     });
 
     test('review-title 只有第 2 季的合集，映射表打不开的一轮不把首季的集名盖上去', () async {
@@ -828,17 +1199,37 @@ void _seasonBatches({
     required bool early,
   }) => tmdb(source, on: h);
   // 首季 24 集、续作 12 集。[late] 是集数补上之前资料源说的。
-  _BatchScrape onMal({int? late = 12, int first = 24}) =>
+  _BatchScrape onMal({int? late = 12, int first = 24, int sequel = 12}) =>
       (_Harness h, SourceLibraryRow source, {required bool early}) => mal(
         source,
         on: h,
         firstCount: first,
-        sequelEpisodes: 12,
-        sequelCount: early ? late : 12,
+        sequelEpisodes: sequel,
+        sequelCount: early ? late : sequel,
       );
+
+  // 两边季号结论相同的同一集：一起放进来归写明的那个，分开放归先绑上的那个。
+  const Map<String, Set<int>> shared = <String, Set<int>>{
+    '撞号：归档目录只有第 1 集撞上': <int>{1},
+    '撞号：归档目录后几集里撞上一集': <int>{5},
+    '撞号：首季只有零星两集': <int>{1, 2},
+    '撞号：首季的集数正好是续季的一半': <int>{1, 2, 3, 4, 5, 6},
+  };
 
   final List<(String, _BatchScrape, List<String>, Map<String, String>)> cases =
       <(String, _BatchScrape, List<String>, Map<String, String>)>[
+        (
+          '撞号：首季的集数正好是续季的一半',
+          onTmdb,
+          <String>[...run(show, 1, 6), ...run(aot, 1, 12)],
+          <String, String>{...at(show, 1, 6, 1), ...at(aot, 7, 12, 1)},
+        ),
+        (
+          '越界：续作装得下一半多',
+          onMal(sequel: 13, late: 13),
+          run(best, 1, 24),
+          at(best, 1, 13, 2),
+        ),
         (
           '撞号：归档目录只有第 1 集撞上',
           onTmdb,
@@ -916,6 +1307,7 @@ void _seasonBatches({
         files.sublist(0, files.length - 1),
         files.sublist(files.length - 1),
       ],
+      '逐个按序': chunks(files, 1),
       '倒着分批': chunks(files.reversed.toList(), 5),
       '打乱分批': chunks(shuffled, 4),
     };
@@ -929,6 +1321,15 @@ void _seasonBatches({
           Map<String, String> expected,
         )
         in cases) {
+      final Set<String> contested = <String>{
+        for (final int e in shared[name] ?? const <int>{}) 'S1E$e',
+      };
+      // 共占的那几集不写是哪个文件。
+      Map<String, String> settled(Map<String, String> placed) =>
+          <String, String>{
+            for (final MapEntry<String, String> e in placed.entries)
+              contested.contains(e.value) ? '有人占着 ${e.value}' : e.key: e.value,
+          };
       Future<(Map<String, String>, List<String>)> put(
         List<List<String>> batches,
       ) async {
@@ -945,6 +1346,7 @@ void _seasonBatches({
         };
         // 资料源最后一轮才说准集数；一次放齐的从头就准。
         await scrape(h, source, early: batches.length > 1);
+        Map<String, String> last = await h.placed();
         for (int i = 1; i < batches.length; i++) {
           for (final String file in batches[i]) {
             final String uid = 'more-${names.length}';
@@ -952,6 +1354,18 @@ void _seasonBatches({
             await h.addFile(source, uid, file);
           }
           await scrape(h, source, early: i < batches.length - 1);
+          final Map<String, String> now = await h.placed();
+          for (final MapEntry<String, String> e in last.entries) {
+            // 先绑上的只会跟着整个目录换季，不会让给别的文件。
+            if (contested.contains(e.value) && now[e.key] == null) {
+              expect(
+                now.values,
+                isNot(contains(e.value)),
+                reason: '${names[e.key]} 让出了 ${e.value}',
+              );
+            }
+          }
+          last = now;
         }
         return (
           <String, String>{
@@ -973,8 +1387,12 @@ void _seasonBatches({
           final (Map<String, String> placed, List<String> said) = await put(
             order.value,
           );
-          expect(placed, whole, reason: '${order.key}：$said');
-          expect(said, notes, reason: order.key);
+          expect(settled(placed), settled(whole), reason: '${order.key}：$said');
+          if (placed.entries.every(
+            (MapEntry<String, String> e) => whole[e.key] == e.value,
+          )) {
+            expect(said, notes, reason: order.key);
+          }
         }
       });
     }

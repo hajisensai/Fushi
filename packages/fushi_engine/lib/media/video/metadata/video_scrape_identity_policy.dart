@@ -15,7 +15,7 @@ import 'package:fushi_engine/media/video/metadata/anime_offline_identity_resolve
 import 'package:fushi_engine/media/video/metadata/mal_video_metadata_provider.dart'
     show hasIncompleteMalCredits;
 import 'package:fushi_engine/media/video/metadata/tmdb_episode_matcher.dart'
-    show TmdbEpisodeMatchRating;
+    show isVerifiedVideoMatchRating;
 import 'package:fushi_engine/media/video/metadata/video_metadata_database_store.dart'
     show kUserVerifiedMatchRating, localEpisodeKeyFor;
 import 'package:fushi_engine/media/video/metadata/video_metadata_merge.dart'
@@ -484,9 +484,13 @@ class VideoSeasonEvidence {
 /// 现有数据里只有 [verified] 能和「当时没证据、暂按的」区分开；季号是核对目录名得来还是暂按
 /// 得来，库里没有记。以后记了，就在 [heldVideoSeasons] 里并进 [verified]，判定规则不用动。
 class VideoHeldSeason {
-  const VideoHeldSeason(this.season, {this.verified = false});
+  const VideoHeldSeason(this.season, this.episode, {this.verified = false});
 
+  /// 只有 [verified] 的可能是 0（特典）。
   final int season;
+  final int episode;
+
+  (int, int) get key => (season, episode);
 
   /// 这个文件自己的 AniDB 身份与那一集逐集对上过（集名 / 播出日）。
   final bool verified;
@@ -494,7 +498,7 @@ class VideoHeldSeason {
 
 /// 把库里的绑定（[FushiDatabase.getScrapedVideoBindings]）读成判定要用的季号。
 ///
-/// 特典季不算：它说明不了目录是第几季。用户指定过的也不算：指定还在时走
+/// 特典季只留核对过的：没核对的说明不了目录是第几季。用户指定过的不算：指定还在时走
 /// [VideoSeasonEvidence.pins]，已经撤掉的不该再留着。
 Map<String, VideoHeldSeason> heldVideoSeasons(
   Map<String, List<ScrapedVideoBinding>> bindings,
@@ -502,23 +506,51 @@ Map<String, VideoHeldSeason> heldVideoSeasons(
   final Map<String, VideoHeldSeason> held = <String, VideoHeldSeason>{};
   bindings.forEach((String uid, List<ScrapedVideoBinding> rows) {
     for (final ScrapedVideoBinding row in rows) {
-      if (row.season <= 0 || row.rating == kUserVerifiedMatchRating) continue;
-      final bool verified = switch (row.rating) {
-        null => false,
-        final String rating =>
-          rating != TmdbEpisodeMatchRating.none.name &&
-              rating != TmdbEpisodeMatchRating.firstAvailable.name,
-      };
+      final bool verified = isVerifiedVideoMatchRating(row.rating);
+      if ((row.season <= 0 && !verified) ||
+          row.rating == kUserVerifiedMatchRating) {
+        continue;
+      }
+      final VideoHeldSeason next = VideoHeldSeason(
+        row.season,
+        row.episode,
+        verified: verified,
+      );
       final VideoHeldSeason? current = held[uid];
-      if (current == null ||
-          (verified && !current.verified) ||
-          (verified == current.verified && row.season < current.season)) {
-        held[uid] = VideoHeldSeason(row.season, verified: verified);
+      if (current == null || _heldOrder(next) < _heldOrder(current)) {
+        held[uid] = next;
       }
     }
   });
   return held;
 }
+
+/// 位置不能动、而且现在就绑在那里的文件 → 所在的正片季：AniDB 身份核对过的，和指定的位置已经
+/// 生效的（指定到资料里没有的季从没绑上，不算）。
+Map<String, int> lockedVideoSeasons(
+  Map<String, List<ScrapedVideoBinding>> bindings,
+  Map<String, VideoHeldSeason> held,
+  Map<String, (int, int)> pins,
+) => <String, int>{
+  for (final MapEntry<String, List<ScrapedVideoBinding>> entry
+      in bindings.entries)
+    if (pins[entry.key] case (final int season, _))
+      if (season > 0 &&
+          entry.value.any((ScrapedVideoBinding row) => row.season == season))
+        entry.key: season,
+  for (final MapEntry<String, VideoHeldSeason> entry in held.entries)
+    if (!pins.containsKey(entry.key) &&
+        entry.value.verified &&
+        entry.value.season > 0)
+      entry.key: entry.value.season,
+};
+
+/// 一个文件绑着几集时先看哪条：核对过的在前，正片在特典前，再按季集。
+int _heldOrder(VideoHeldSeason held) =>
+    (held.verified ? 0 : 1000000000) +
+    (held.season > 0 ? 0 : 100000000) +
+    held.season * 10000 +
+    held.episode;
 
 /// [judgeVideoSeasons] 的结果。
 typedef VideoSeasonJudgement = ({
@@ -541,12 +573,12 @@ typedef OpenSeasonGroup = ({
   /// 跟着结论走的文件：再除去自己核对过分集的。
   Set<String> movable,
 
-  /// 过半的文件和合集里别的文件抢第 1 季的同一集。
+  /// 过半的集和合集里别的文件抢第 1 季的同一集。
   bool contested,
 });
 
-/// 映射表对一个目录的线索怎么说：true = 按线索，false = 按没写季号折算。[fits] 是每个文件的
-/// 集号落不落得进线索上那一季，[contested] 见 [OpenSeasonGroup.contested]。
+/// 映射表对一个目录的线索怎么说：true = 按线索，false = 按没写季号折算。[fits] 是目录里
+/// 每个集号落不落得进线索上那一季（同一集有几个版本只算一次），[contested] 见 [OpenSeasonGroup.contested]。
 ///
 /// 一个目录只有一个结论，不逐文件拆开，而且总有结论——留着不判就得去问上一轮绑在哪，同一批
 /// 文件分几次加入、集数先后得知就会得出不同的结果：
@@ -575,7 +607,7 @@ bool judgeMappedSeason(Iterable<bool> fits, {required bool contested}) {
 ///    | 用户指定的季集 | 只管那个文件 | 用户 |
 ///    | 文件自己的 AniDB 身份核对过的绑定 | 只管那个文件 | 文件哈希 |
 ///    | 跨站映射表里有 / 没有那一季 | 整个目录 | 映射表 + 各季集数（[judgeMappedSeason]） |
-///    | 和合集里别的文件抢第 1 季的同一集：过半 → 按线索，不到一半 → 第 1 季 | 整个目录 | 合集里现有的文件 |
+///    | 和合集里别的文件抢第 1 季的同一集：过半的集 → 按线索，不到一半 → 第 1 季 | 整个目录 | 合集里现有的文件 |
 ///    | 库里已有的绑定 | 只管那个文件 | 上一轮 |
 ///    | 都没有 → 第 1 季 | 整个目录 | 缺省 |
 ///
@@ -586,6 +618,8 @@ bool judgeMappedSeason(Iterable<bool> fits, {required bool contested}) {
 /// 上一轮的绑定可能只是猜的，只在目录级一条证据都没有时让那个文件待在原处，不替同目录的别的
 /// 文件作证。这时结论仍会受历史影响：过半撞号绑到第 2 季之后，把撞号的文件移走，原来的留在
 /// 第 2 季，此后再加进来的按第 1 季。库里没有记那次绑定凭的是什么，分不出来。
+///
+/// 过半一律按集数算，不按文件数：同一集的 v2 不是另一份证据。
 ///
 /// 未定的不管暂按哪一季都要发说明，见 [videoSeasonNotes]。
 VideoSeasonJudgement judgeVideoSeasons(
@@ -681,10 +715,13 @@ VideoSeasonJudgement judgeVideoSeasons(
       for (final String uid in uids)
         if (!evidence.pins.containsKey(uid)) uid,
     };
-    final int clashes = voters
-        .where((String uid) => claims[fileKeys[uid]!.episode]!.length > 1)
+    final Set<int> episodes = <int>{
+      for (final String uid in voters) fileKeys[uid]!.episode,
+    };
+    final int clashes = episodes
+        .where((int episode) => claims[episode]!.length > 1)
         .length;
-    final bool contested = clashes * 2 > voters.length;
+    final bool contested = clashes * 2 > episodes.length;
     final Set<String> movable = <String>{};
     for (final String uid in uids) {
       final VideoHeldSeason? held = evidence.held[uid];
@@ -692,7 +729,7 @@ VideoSeasonJudgement judgeVideoSeasons(
       if (!verified && voters.contains(uid)) movable.add(uid);
       keys[uid] = fileKeys[uid]!.leaveUndecided(
         verified || clashes == 0
-            ? held?.season ?? 1
+            ? math.max(1, held?.season ?? 1)
             : contested
             ? group.$2
             : 1,
@@ -706,15 +743,18 @@ VideoSeasonJudgement judgeVideoSeasons(
 }
 
 /// 未定的季号线索最后按什么处理的说明，一个目录一条。[boundKeyOf] 给出文件最终绑到的
-/// (季, 集)，没绑上返回 null；[yielded] 是那一集已经被别的文件占了的，同样没绑上；[settled] 是
-/// 绑定已由文件身份 / 用户指定决定的文件，不需要说明。
+/// (季, 集)，没绑上返回 null；[yielded] 是那一集已经被别的文件占了的，同样没绑上；[holding] 是
+/// 占着的那一集另有确定是它的文件、因为先绑上而没动的；[settled] 是绑定已由文件身份 / 用户指定
+/// 决定的文件，不需要说明。[seasonsKnown] 为 false 时这一轮有季没拿到，没有分集可绑只是暂时的。
 List<SourceScrapeIssue> videoSeasonNotes({
   required VideoSourceScrapeWork work,
   required String title,
   required Map<String, LocalEpisodeKey> keys,
   required (int, int)? Function(VideoBookRow member) boundKeyOf,
   Set<String> yielded = const <String>{},
+  Set<String> holding = const <String>{},
   Set<String> settled = const <String>{},
+  bool seasonsKnown = true,
 }) {
   final Map<(String, int), List<VideoBookRow>> groups =
       <(String, int), List<VideoBookRow>>{};
@@ -737,6 +777,7 @@ List<SourceScrapeIssue> videoSeasonNotes({
               ? '要占的那一集已经有别的文件、未绑定'
               : switch (boundKeyOf(member)) {
                   (final int season, _) => '暂按第 $season 季',
+                  null when !seasonsKnown => '那一季的资料这一轮没拿到、未绑定',
                   null => '资料里没有对应的分集、未绑定',
                 };
           outcomes[outcome] = (outcomes[outcome] ?? 0) + 1;
@@ -745,12 +786,18 @@ List<SourceScrapeIssue> videoSeasonNotes({
             ? outcomes.keys.single
             // 顺序不随文件放进来的先后变。
             : '里 ${(outcomes.keys.toList()..sort()).map((String key) => '${outcomes[key]} 个$key').join('；')}';
+        final int held = group.value
+            .where((VideoBookRow member) => holding.contains(member.bookUid))
+            .length;
+        final String rivals = held == 0
+            ? ''
+            : '。其中 $held 集另有文件写明是它，先绑上的没有动，后放进来的未绑定';
         return SourceScrapeIssue(
           workTitle: work.title,
           path: rootRegistry.tryResolveNullable(group.value.first.videoPath),
           message:
               '目录「${group.key.$1}」写着第 ${group.key.$2} 季，但核对不出它说的是不是「$title」的季号：'
-              '${group.value.length} 个文件$outcome。不对的话请在分集里手动指定，之后重刮不再改。',
+              '${group.value.length} 个文件$outcome$rivals。不对的话请在分集里手动指定，之后重刮不再改。',
         );
       }(),
   ];
@@ -795,17 +842,24 @@ Map<String, (int, int)> videoScrapeFileKeyOverrides(
 
 /// 单条目资料源（一个 id = 一季）的条目是本地的第几季。合集里几季都有时，条目标题写着季号
 /// 的按标题，没写的按最早那一季。null = 本地没写季号。
+///
+/// [locked] = 用户指定或 AniDB 身份核对过、而且现在就绑着的文件 → 所在季（[lockedVideoSeasons]）。
+/// 有它就只看它：条目当时就是那一季，改算成别的季，这些绑定会连同那一季一起消失。
 int? videoScrapeEntrySeason(
   VideoSourceScrapeWork work,
   VideoNameInfo filename,
   Map<String, LocalEpisodeKey> fileKeys,
-  VideoMetadataWork entry,
-) {
+  VideoMetadataWork entry, {
+  Map<String, int> locked = const <String, int>{},
+}) {
   final Set<int> seasons = <int>{
-    for (final LocalEpisodeKey key in fileKeys.values)
-      if (key.season > 0) key.season,
+    if (locked.isNotEmpty)
+      ...locked.values
+    else
+      for (final LocalEpisodeKey key in fileKeys.values)
+        if (key.season > 0) key.season,
   };
-  if (seasons.length > 1) {
+  if (locked.isNotEmpty || seasons.length > 1) {
     final int? own = inferredVideoWorkSeason(entry);
     return seasons.contains(own) ? own : seasons.reduce(math.min);
   }

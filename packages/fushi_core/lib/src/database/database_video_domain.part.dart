@@ -4,7 +4,7 @@
 part of 'database.dart';
 
 /// 一个文件的一条刮削绑定：绑在第几季，凭什么绑的（`anidb_match_rating`）。
-typedef ScrapedVideoBinding = ({int season, String? rating});
+typedef ScrapedVideoBinding = ({int season, int episode, String? rating});
 
 typedef _BoundVideoEpisode = ({
   int workId,
@@ -1301,6 +1301,7 @@ mixin _FushiDbVideoDomain
       if (!scraped.contains(row.workId)) continue;
       (bindings[row.bookUid] ??= <ScrapedVideoBinding>[]).add((
         season: row.season,
+        episode: row.episode,
         rating: row.rating,
       ));
     }

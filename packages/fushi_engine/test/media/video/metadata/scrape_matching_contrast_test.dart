@@ -8,7 +8,7 @@
 import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart' show QueryRow, Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/collections/collection_section_loader.dart';
@@ -68,6 +68,7 @@ void main() {
 
   _seasonEvidenceMatrix(() => h);
   _seasonInvariants(() => h);
+  _lockedInvariants(() => h);
   _seasonRegressions(() => h);
 
   void contrast(String name, Future<void> Function() run) {
