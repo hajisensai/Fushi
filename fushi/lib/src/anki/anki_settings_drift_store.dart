@@ -9,10 +9,22 @@
 /// entry point 下一次 [BaseAnkiRepository.loadSettings] 都拿到最新值。
 library;
 
+import 'dart:convert';
+
 import 'package:fushi/src/models/preference_keys.dart';
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
+import 'package:fushi/src/prefs/app_pref_keys.dart'
+    show kAnkiTagNestTitleInstallDefaultPref;
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+/// [kAnkiTagNestTitleInstallDefaultPref] 的落盘取值：新装默认开启层级标签。
+const String kAnkiTagNestTitleInstallDefaultNested = 'nested';
+
+/// [kAnkiTagNestTitleInstallDefaultPref] 的落盘取值：存量老用户保留平级标签。
+const String kAnkiTagNestTitleInstallDefaultFlat = 'flat';
 
 /// Drift 实现：值以 [PrefCodec] 字符串形态存在 [kAnkiSettingsPrefKey] 一行里。
 class DriftAnkiSettingsStore implements AnkiSettingsStore {
@@ -81,4 +93,67 @@ Future<bool> migrateAnkiSettingsFromSharedPreferences(
     kAnkiSettingsPrefKey,
     PrefCodec.encode(legacy),
   );
+}
+
+/// 制卡「作品名标签挂在分类标签下」（[AnkiSettings.tagNestTitleUnderCategory]）的
+/// 一次性出厂判定：
+///
+/// - **全新安装**（无老用户偏好信号、尚无 `anki_settings` 行、无制卡历史）：在 Drift 里
+///   以 `INSERT OR IGNORE` 写入仅开启 `tagNestTitleUnderCategory: true` 的初始
+///   [AnkiSettings]，并记判定为 [kAnkiTagNestTitleInstallDefaultNested]。必须在
+///   [installDriftAnkiSettingsStore]（SP 迁移）之后、`ensureDefaultProfile`（首份默认
+///   Profile 快照）之前运行，使默认 Profile、新建 Profile 与 `:popup` 独立进程都拿到
+///   一致的 `true`。
+/// - **老用户升级**（任一老用户信号命中：已落盘 `first_time_setup` /
+///   `onboarding_completed` / `last_selected_deck` / `last_selected_model`、已有
+///   `anki_settings` 行，或存在 `mined_sentences` / `pending_mine_queue`）：不改任何
+///   Anki 设置，只记判定为 [kAnkiTagNestTitleInstallDefaultFlat]，保留平级标签习惯。
+/// - **幂等**：标记非空时立即返回；用户事后手动关掉开关也不会在下次启动被翻回。
+/// - **[freshOnboardingPackImport]**：新手引导导入推荐包后重启时，忽略包带来的偏好信号，
+///   只认已有 `anki_settings` 与制卡历史（与 `settleSrsMiningTargetInstallDefault` 同口径）。
+Future<void> settleAnkiTagNestTitleInstallDefault({
+  required FushiDatabase database,
+  required PreferencesRepository prefs,
+  bool freshOnboardingPackImport = false,
+}) async {
+  if (prefs.get(kAnkiTagNestTitleInstallDefaultPref).isNotEmpty) {
+    return;
+  }
+  final bool prefSignal =
+      prefs.containsKey('first_time_setup') ||
+      prefs.containsKey('onboarding_completed') ||
+      prefs.containsKey('last_selected_deck') ||
+      prefs.containsKey('last_selected_model');
+  final bool hasAnkiSettings =
+      await database.getPref(kAnkiSettingsPrefKey) != null;
+  final bool existingUser =
+      (!freshOnboardingPackImport && prefSignal) ||
+      hasAnkiSettings ||
+      await _hasAnkiMiningHistory(database);
+  if (!existingUser) {
+    final String encoded = PrefCodec.encode(
+      jsonEncode(const AnkiSettings(tagNestTitleUnderCategory: true).toJson()),
+    );
+    await database.insertPrefIfAbsent(kAnkiSettingsPrefKey, encoded);
+  }
+  await prefs.set(
+    kAnkiTagNestTitleInstallDefaultPref,
+    existingUser
+        ? kAnkiTagNestTitleInstallDefaultFlat
+        : kAnkiTagNestTitleInstallDefaultNested,
+  );
+  // `insertPrefIfAbsent`（及未挂登记表的库写判定键）会直接在库层抬高跨进程水位
+  // `prefs_version`；一次性启动判定结束后统一同步本进程缓存水位，避免下次
+  // `refreshFromDbIfChanged` 误判成其他进程改过而白重载。
+  await prefs.core.syncVersionWatermark();
+}
+
+Future<bool> _hasAnkiMiningHistory(FushiDatabase database) async {
+  return (await database
+          .customSelect(
+            'SELECT EXISTS(SELECT 1 FROM mined_sentences) '
+            'OR EXISTS(SELECT 1 FROM pending_mine_queue) AS used',
+          )
+          .getSingle())
+      .read<bool>('used');
 }

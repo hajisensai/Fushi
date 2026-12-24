@@ -4581,6 +4581,17 @@ class AppModel
     // 客户端）。两步都必须早于下面任何 loadSettings（ensureDefaultProfile 会快照
     // Anki 设置），否则读到的是 SP 那份进程内旧缓存（反馈 fiwDIpFep7）。
     await installDriftAnkiSettingsStore(() => _database);
+    // 推荐包回执是设备本地文件、不随备份恢复消失：据它认出「新用户在引导里导入了推荐包」。
+    final bool freshOnboardingPackImport = await RecommendedPackTutorialState(
+      appDirectory,
+    ).hasImportReceipt;
+    // 制卡「作品名标签挂在分类标签下」出厂默认：新装默认开、老用户升级保留关。
+    // 必须在 SP 迁移之后、ensureDefaultProfile 快照默认 Profile 之前跑。
+    await settleAnkiTagNestTitleInstallDefault(
+      database: _database,
+      prefs: loadedPrefs,
+      freshOnboardingPackImport: freshOnboardingPackImport,
+    );
     StartupTimeline.mark('anki-settings-store');
     await platformServices.init();
     final BaseAnkiRepository ankiRepo = platformServices.createAnkiRepository();
@@ -4646,11 +4657,8 @@ class AppModel
       AudiobookStateStore(_database),
     );
     // 「挖词目标」出厂默认：新装 Fushi 复习、老用户照旧 Anki 且复习模块保持关（不提醒）。
-    // 推荐包回执是设备本地文件、不随备份恢复消失：据它认出「新用户在引导里导入了推荐包」。
     await loadedPrefs.settleSrsMiningTargetInstallDefault(
-      freshOnboardingPackImport: await RecommendedPackTutorialState(
-        appDirectory,
-      ).hasImportReceipt,
+      freshOnboardingPackImport: freshOnboardingPackImport,
     );
     // 旧内置 BT 站（#2563 删除）→ 用户 BT 站：老用户首次启动迁一次，新装不迁。
     // 必须在首页首帧写 first_time_setup 之前判、在任何消费方读 btSites 之前跑。
