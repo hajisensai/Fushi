@@ -24,6 +24,7 @@ import '../../tool/sched/sched_model.dart';
 import '../../tool/sched/sched_policy.dart';
 import '../../tool/sched/sched_remote.dart' show SchedRemoteEntry;
 import '../../tool/sched/sched_remote_cloud.dart';
+import '../../tool/sched/sched_work.dart' show SchedAnalyzeWork;
 import '../../tool/sched/sched_worker_config.dart' show DistWorkerConfig;
 import '../../tool/test_flow/dist_plan.dart' show DistPlatform, kDistAppPackage;
 import '../helpers/real_until.dart';
@@ -768,8 +769,12 @@ void main() {
         );
       });
 
-      test('全量 analyze 让给云端，只查几个文件的照旧看价钱', () {
-        SchedJob analyze(String scope, {bool cloudOk = true}) => SchedJob(
+      test('全量 analyze 不派给云端也不为它等：云端内存放不下；整个目录的让给云端；别的照旧看价钱', () {
+        SchedJob analyze(
+          String scope, {
+          bool cloudOk = true,
+          bool appPart = false,
+        }) => SchedJob(
           id: 's/a',
           session: 's',
           kind: SchedJobKind.analyze,
@@ -782,18 +787,30 @@ void main() {
           memMb: 1000,
           capMb: 1000,
           memScope: scope,
+          appPart: appPart,
           flutterVersion: '1.0.0',
         );
         final SchedJob whole = analyze(kDistAppPackage);
-        expect(at(whole), <String>{'cloud-1'});
-        expect(at(whole, up: false, coming: true), isEmpty);
-        expect(at(whole, up: false), <String>{kSchedLocalNode});
-        expect(at(analyze(kDistAppPackage, cloudOk: false)), <String>{
+        expect(at(whole), <String>{kSchedLocalNode});
+        expect(at(whole, up: false, coming: true), <String>{kSchedLocalNode});
+        const String some = '$kDistAppPackage:0123abcd';
+        expect(at(analyze(some)), <String>{kSchedLocalNode});
+        final SchedJob part = analyze(some, appPart: true);
+        expect(at(part), <String>{'cloud-1'});
+        expect(at(part, up: false, coming: true), isEmpty);
+        expect(at(part, up: false), <String>{kSchedLocalNode});
+        expect(at(analyze(some, appPart: true, cloudOk: false)), <String>{
           kSchedLocalNode,
         });
-        expect(at(analyze('$kDistAppPackage:0123abcd')), <String>{
-          kSchedLocalNode,
-        });
+        SchedAnalyzeWork work(List<String> paths, [String dir = 'fushi']) =>
+            SchedAnalyzeWork(dir: dir, options: const <String>[], paths: paths);
+        expect(work(<String>['fushi/lib']).appPart, isTrue);
+        expect(work(<String>['fushi/test_driver']).appPart, isTrue);
+        expect(work(const <String>[]).appPart, isFalse);
+        expect(work(<String>['fushi/lib/src']).appPart, isFalse);
+        expect(work(<String>['fushi/lib', 'fushi/test']).appPart, isFalse);
+        expect(work(<String>['fushi/a.dart']).appPart, isFalse);
+        expect(work(<String>['packages/a/lib'], 'packages/a').appPart, isFalse);
       });
 
       test('很短的活、云端跑不了的活、没说可以上云的活仍在本机', () {
@@ -868,18 +885,14 @@ void main() {
         'dist_test$kSchedCloudPurposeSuffix',
       );
       final String gate = File('tool/local_gate.dart').readAsStringSync();
-      // The tests, the analyze, and the analyze's own parameter. A merge
-      // base's run (it excuses a red) and a second run never say so.
+      // The tests, and the analyze of a part of the app. A merge base's run
+      // (it excuses a red), a second run and the analyze of the whole app
+      // never say so.
       expect(
         RegExp(
           r'\bcloud: \w+',
         ).allMatches(gate).map((Match m) => m[0]).toList(),
-        <String>[
-          'cloud: onCloud',
-          'cloud: cloud',
-          'cloud: onCloud',
-          'cloud: false',
-        ],
+        <String>['cloud: onCloud', 'cloud: part'],
       );
     });
 

@@ -3377,7 +3377,7 @@ void main() {
       },
     );
 
-    test('an analyze of the whole app asks a cloud machine for what one took, '
+    test('an analyze of lib asks a cloud machine for what one took, '
         'not for all it had free at the probe', () async {
       final _FakeCloud r = _FakeCloud('cloud-1')
         ..memTotalMb = 16087
@@ -3396,7 +3396,7 @@ void main() {
             kind: SchedJobKind.analyze,
             work: const SchedAnalyzeWork(
               options: <String>[],
-              paths: <String>[],
+              paths: <String>['fushi/lib'],
             ),
             bookMb: 19456,
             capMb: 16384,

@@ -150,6 +150,16 @@ class SchedAnalyzeWork extends SchedWork {
   /// distAnalyzeScope).
   String get memScope => distAnalyzeScope(dir, paths);
 
+  /// Whether it is one whole top-level directory of the app: minutes of work
+  /// and gigabytes, as a part of the merge gate's analyze is
+  /// (test_flow/heavy_analyze_split.dart).
+  bool get appPart =>
+      dir == kDistAppPackage &&
+      paths.length == 1 &&
+      _appDirectory.hasMatch(paths.single);
+
+  static final RegExp _appDirectory = RegExp('^$kDistAppPackage/[a-z0-9_]+\$');
+
   /// The command as it runs, and where (logs).
   String get label => '${analyze.command.join(' ')} (in $dir/)';
 

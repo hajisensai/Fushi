@@ -578,6 +578,11 @@ String? _nodeBar(SchedJob job, SchedNode node, {required bool now}) {
   }
   final String? limit = _memoryLimitBar(job, node);
   if (limit != null) return limit;
+  if (node.cloud &&
+      job.kind == SchedJobKind.analyze &&
+      job.memScope == kDistAppPackage) {
+    return kSchedCloudNoWholeAnalyze;
+  }
   final String? key = job.prepareKey;
   if (now && key != null && node.cannotPrepare.contains(key)) {
     return 'cannot prepare $key';
@@ -679,7 +684,9 @@ String? _unitBar(
 ///  - Any other job of tests runs here until one is up, and keeps its last
 ///    [kSchedCloudSpareMs]. One with [kSchedCloudWaitMs] or more left waits
 ///    for a machine that is coming ([SchedNode.coming]).
-///  - So does an analyze of the whole app; any other analyze goes by price.
+///  - So does an analyze of a whole directory of the app ([SchedJob.appPart]);
+///    any other goes by price, and that of the whole app never goes to one
+///    ([kSchedCloudNoWholeAnalyze]).
 ///
 /// Null when no cloud machine could take the unit (its platform, a program it
 /// needs, it failed there).
@@ -700,7 +707,7 @@ String? _sparedBar(
       if (!job.assistHosted && left <= kSchedCloudSpareMs) return null;
       waits = left >= kSchedCloudWaitMs;
     case SchedJobKind.analyze:
-      if (job.memScope != kDistAppPackage) return null;
+      if (!job.appPart) return null;
       waits = true;
     case SchedJobKind.itest || SchedJobKind.build || SchedJobKind.other:
       return null;
@@ -1426,6 +1433,7 @@ SchedJob _jobWith(
   priority: j.priority,
   assistHosted: j.assistHosted,
   cloudOk: j.cloudOk,
+  appPart: j.appPart,
 );
 
 SchedJob _jobStarted(SchedJob j, SchedPlacement p) {

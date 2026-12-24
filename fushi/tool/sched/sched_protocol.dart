@@ -501,7 +501,10 @@ const int kSchedProtocol = 1;
 ///
 /// 61: a snapshot goes to a cloud machine as what differs from one the
 /// mailbox has, not whole every time (BUG-6439). Wire unchanged.
-const int kSchedGeneration = 61;
+///
+/// 62: an analyze of the whole app goes to no cloud machine, it does not fit;
+/// one of a whole directory of it leaves this machine to them. Wire unchanged.
+const int kSchedGeneration = 62;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

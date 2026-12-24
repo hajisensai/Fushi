@@ -165,6 +165,7 @@ import 'test_flow/cloud_credit.dart';
 import 'test_flow/dist_plan.dart' show distSuiteExcludedWhole;
 import 'test_flow/gh.dart' show kLocalGateDefaultRepo;
 import 'test_flow/git_bash.dart';
+import 'test_flow/heavy_analyze_split.dart' show heavyAnalyzeParts;
 import 'test_flow/heavy_offload.dart' show heavyOffloadConfig;
 import 'test_flow/hosted_queue.dart';
 import 'test_flow/suite_timings.dart' show kSuiteTimingsPath, readHostedSkips;
@@ -826,6 +827,29 @@ GateVerdict judgeDistAnalyze(int exitCode, String output) {
   return GateVerdict.pass('flutter analyze clean ($verdict)');
 }
 
+/// What `dist_test --analyze` of each part of the app ([parts], by directory)
+/// says of the whole of it: clean, when every part ran to its end and is.
+/// Null when any is not, for whatever reason: then the app is analyzed whole
+/// without a cloud machine, and that run is the result.
+GateVerdict? judgeAnalyzeParts(
+  Map<String, ({int exitCode, String output})> parts,
+) {
+  if (parts.isEmpty) return null;
+  final List<String> where = <String>[];
+  for (final MapEntry<String, ({int exitCode, String output})> e
+      in parts.entries) {
+    final String node = gateAnalyzeNode(e.value.output);
+    if (cloudAnalyzeUnproven(node, e.value.exitCode, e.value.output) != null ||
+        !judgeDistAnalyze(e.value.exitCode, e.value.output).ok) {
+      return null;
+    }
+    where.add('${e.key}: $node');
+  }
+  return GateVerdict.pass(
+    'flutter analyze clean in ${parts.length} parts (${where.join(', ')})',
+  );
+}
+
 /// `node --test`'s verdict: exit 0 and at least one test ran.
 GateVerdict judgeNodeTests(int exitCode, String output) {
   final RegExpMatch? tests = RegExp(
@@ -1467,15 +1491,21 @@ bool gateHeadUsesShared(
   String toolDir, {
   SchedReleased? Function(String toolDir) released = schedReadReleased,
 }) {
-  final File record = File('$toolDir/$kSchedGenerationFile');
-  final SchedReleased? head = record.existsSync()
-      ? schedParseGenerationRecord(record.readAsStringSync())
-      : null;
+  final SchedReleased? head = _gateHeadScheduler(toolDir);
   final SchedReleased? now = released(toolDir);
   return head != null &&
       now != null &&
       head.generation >= _kCloudClientGeneration &&
       head.generation < now.generation;
+}
+
+/// The scheduler of the commit whose tool directory is [toolDir]; null when it
+/// says none.
+SchedReleased? _gateHeadScheduler(String toolDir) {
+  final File record = File('$toolDir/$kSchedGenerationFile');
+  return record.existsSync()
+      ? schedParseGenerationRecord(record.readAsStringSync())
+      : null;
 }
 
 /// Whether cloud machines may run tests and the analyze of a merge gate run:
@@ -2618,35 +2648,53 @@ Future<int> _gate(LocalGateOptions o) async {
         });
         await Future.wait(<Future<void>>[
           item('analyze', (File log) async {
-            Future<_Ran> analyze({required bool cloud}) {
-              _fresh('${logs.path}/dist-analyze');
+            Future<_Ran> analyze({String? part}) {
+              // The run's logs outlive the throwaway worktree.
+              final String out =
+                  '${logs.path}/dist-analyze${part == null ? '' : '-$part'}';
+              _fresh(out);
               return _runDistTest(
                 o,
                 dart,
-                <String>[
-                  '--analyze',
-                  // The run's logs outlive the throwaway worktree.
-                  '--output-dir=${logs.path}/dist-analyze',
-                ],
+                <String>['--analyze', ?part, '--output-dir=$out'],
                 cwd: app,
-                log: log,
-                cloud: cloud,
+                log: part == null
+                    ? log
+                    : File('${logs.path}/analyze-$part.log'),
+                cloud: part != null,
               );
             }
 
-            _Ran r = await analyze(cloud: onCloud);
-            final String? unproven = cloudAnalyzeUnproven(
-              gateAnalyzeNode(r.output),
-              r.exitCode,
-              r.output,
-            );
-            if (unproven != null) {
+            // The whole app at once takes more memory than a cloud machine
+            // has, each of its directories does not (heavy_analyze_split.dart:
+            // together they report what the whole run does).
+            final List<String>? parts =
+                onCloud &&
+                    assistReachesCloud(
+                      _gateHeadScheduler('$app/tool'),
+                      schedReadReleased('$_toolApp/tool'),
+                    )
+                ? heavyAnalyzeParts(app)
+                : null;
+            if (parts != null) {
+              final List<_Ran> ran = await Future.wait(<Future<_Ran>>[
+                for (final String p in parts) analyze(part: p),
+              ]);
+              final GateVerdict? clean =
+                  judgeAnalyzeParts(<String, ({int exitCode, String output})>{
+                    for (int i = 0; i < parts.length; i++)
+                      parts[i]: (
+                        exitCode: ran[i].exitCode,
+                        output: ran[i].output,
+                      ),
+                  });
+              if (clean != null) return clean;
               stdout.writeln(
-                '  [analyze] not proven clean on a cloud machine ($unproven), '
-                'again without one',
+                '  [analyze] not every part proven clean, the whole app again '
+                'without a cloud machine',
               );
-              r = await analyze(cloud: false);
             }
+            final _Ran r = await analyze();
             final GateVerdict v = judgeDistAnalyze(r.exitCode, r.output);
             if (v.ok) return v;
             final List<AnalyzerDiagnostic> head = parseAnalyzerDiagnostics(

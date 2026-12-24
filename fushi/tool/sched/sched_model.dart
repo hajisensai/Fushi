@@ -154,16 +154,23 @@ const int kSchedCloudSpareMs = 20000;
 /// With at least this left to run, a job of tests that a cloud machine could
 /// take waits for one that is coming ([SchedNode.coming]) instead of starting
 /// here: one is there about 3 and ready about 5 minutes after it was asked
-/// for (measured 2026-12-24). An analyze of the whole app always does: it took
-/// the owner's machine 24 to 29 minutes, a cloud machine 6.
+/// for (measured 2026-12-24). An analyze of a whole directory of the app
+/// ([SchedJob.appPart]) always does.
 const int kSchedCloudWaitMs = 300000;
 
-/// What an analyze of the whole app is estimated to take on a cloud machine
-/// before that very machine has measured it: 11462 MB at its peak there
-/// (2026-12-24), and some room. They are all alike and each is new, so the
-/// room of the last probe, all of a 16 GB machine, would be asked for every
-/// time, and a few MB less free than at the probe turned it away.
+/// What an analyze is estimated to take on a cloud machine before that very
+/// machine has measured it, at most: `lib`, the most of what fits there, took
+/// 11462 MB (2026-12-24), and some room. They are all alike and each is new,
+/// so the room of the last probe, all of a 16 GB machine, would be asked for
+/// every time, and a few MB less free than at the probe turned it away.
 const int kSchedCloudAnalyzeMb = 12800;
+
+/// Why no cloud machine gets an analyze of the whole app: they have 16 GB, and
+/// it is killed there past 13.4 GB (2026-12-24, once on a real one and twice
+/// on its like; the heap limit of the VM changes nothing). `lib` alone
+/// took 11.5 GB there, so an analyze of some paths may still go.
+const String kSchedCloudNoWholeAnalyze =
+    'an analyze of the whole app takes more memory than a cloud machine has';
 
 /// Assistance may use spare capacity but never outrank foreground work.
 int schedServiceRank(SchedPriority priority, bool assist) =>
@@ -753,11 +760,16 @@ class SchedJob {
     this.priority = SchedPriority.normal,
     this.assistHosted = false,
     this.cloudOk = false,
+    this.appPart = false,
   });
 
   /// Its results stay on this machine, so a cloud machine may find them
   /// ([kSchedCloudPurposeSuffix]).
   final bool cloudOk;
+
+  /// An analyze of one whole directory of the app (SchedAnalyzeWork.appPart):
+  /// it leaves this machine to the cloud machines.
+  final bool appPart;
 
   final String id;
 

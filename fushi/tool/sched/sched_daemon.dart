@@ -66,7 +66,6 @@ import '../test_flow/dist_plan.dart'
         DistPlatform,
         DistSpeed,
         distHostPlatform,
-        kDistAppPackage,
         kDistCoverageProcessCost,
         kDistRestartManager;
 import '../test_flow/bounded_log.dart';
@@ -264,6 +263,9 @@ class _Session {
   final Set<String> jobs = <String>{};
   bool gone = false;
 }
+
+/// SchedJob.appPart of a job of [work].
+bool _isAppPart(SchedWork? work) => work is SchedAnalyzeWork && work.appPart;
 
 /// What a job of [work] is measured and booked under (SchedJob.memScope):
 /// an analyze's, from what it analyzes (SchedAnalyzeWork.memScope); a
@@ -1707,6 +1709,7 @@ class SchedDaemon {
         memScope: _memScopeOf(work),
         flutterVersion: ask.flutterVersion,
         cloudOk: ask.session.cloudOk,
+        appPart: _isAppPart(work),
       );
 
   /// A request that could not be handled gets a definite end.
@@ -2497,7 +2500,6 @@ class SchedDaemon {
     if (!measured &&
         n.remote is SchedWakeable &&
         j.kind == SchedJobKind.analyze &&
-        j.memScope == kDistAppPackage &&
         admission > kSchedCloudAnalyzeMb) {
       admission = kSchedCloudAnalyzeMb;
     }
@@ -2579,6 +2581,7 @@ class SchedDaemon {
       priority: j.priority,
       assistHosted: j.assistHosted,
       cloudOk: j.cloudOk,
+      appPart: _isAppPart(j.work),
       memShortWhy: <String, String>{
         ...room.why,
         for (final MapEntry<String, _MemShort> e in j.memShort.entries)

@@ -695,6 +695,48 @@ void main() {
     expect(assistReachesCloud(now, null), isFalse);
   });
 
+  test('分块的 analyze：每块都证明干净才算，一块不行就整个重跑（BUG-6440）', () {
+    const String clean = 'No issues found! (ran in 9.0s)\n';
+    ({int exitCode, String output}) on(
+      String node, {
+      int exitCode = 0,
+      String said = clean,
+    }) => (
+      exitCode: exitCode,
+      output: '${said}DIST ANALYZE: ran on $node in 9s -> exit $exitCode\n',
+    );
+    const ({int exitCode, String output}) here = (exitCode: 0, output: clean);
+    final GateVerdict? v = judgeAnalyzeParts(
+      <String, ({int exitCode, String output})>{
+        'lib': on('cloud-3'),
+        'test': on('self-linux'),
+        'tool': here,
+      },
+    );
+    expect(v!.ok, isTrue);
+    expect(v.summary, contains('lib: cloud-3'));
+    for (final ({int exitCode, String output}) bad
+        in <({int exitCode, String output})>[
+          on('cloud-3', exitCode: 247, said: ''),
+          on('cloud-3', said: ''),
+          on('cloud-3', exitCode: 1, said: '2 issues found.\n'),
+          on('self-linux', exitCode: 1, said: '2 issues found.\n'),
+          (exitCode: 1, output: ''),
+        ]) {
+      expect(
+        judgeAnalyzeParts(<String, ({int exitCode, String output})>{
+          'lib': here,
+          'test': bad,
+        }),
+        isNull,
+      );
+    }
+    expect(
+      judgeAnalyzeParts(const <String, ({int exitCode, String output})>{}),
+      isNull,
+    );
+  });
+
   group('judgeDistAnalyze', () {
     test('exit 0 and -> exit 0 is green', () {
       expect(
