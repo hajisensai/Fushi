@@ -10,10 +10,14 @@
 /// [id] 的具体形态由各后端定义（Google Drive fileId、路径式后端的路径等），
 /// 调用方只把它原样传回同一后端的下载/更新原语。
 class SyncFileRef {
-  const SyncFileRef({required this.id, required this.name});
+  const SyncFileRef({required this.id, required this.name, this.sizeBytes});
 
   final String id;
   final String name;
+
+  /// 远端文件的字节数；只有 SFTP / FTP 的 `listSyncFiles` 会给，其余为 null。旧版本只在
+  /// 这两个后端上会留下传了一半的书文件（BUG-6447），补传据此认出它们。
+  final int? sizeBytes;
 
   factory SyncFileRef.fromJson(Map<String, dynamic> json) =>
       SyncFileRef(id: json['id'] as String, name: json['name'] as String);
@@ -27,6 +31,7 @@ class SyncFileTrio {
     this.statistics,
     this.audioBook,
     this.fileNames,
+    this.fileSizes = const <String, int>{},
   });
 
   final SyncFileRef? progress;
@@ -42,6 +47,9 @@ class SyncFileTrio {
   /// 没有快照的后端（WebDAV / OneDrive / FTP / SFTP）每本书每轮多付 1–3 次往返。
   /// 名字与三件套同源（同一次回包），不引入任何需要被信任的中间结论。
   final Set<String>? fileNames;
+
+  /// 同一次列举里知道大小的文件：文件名 → 字节数（见 [SyncFileRef.sizeBytes]）。
+  final Map<String, int> fileSizes;
 }
 
 /// 单本书云同步的方向判定（[SyncManager] 内部决策结果，不落盘）。

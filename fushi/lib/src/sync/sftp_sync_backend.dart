@@ -11,6 +11,7 @@ import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend_file_trio_mixin.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_root_migration.dart';
+import 'package:fushi/src/sync/sync_staged_upload.dart';
 import 'package:fushi/src/sync/sync_utils.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
@@ -51,6 +52,9 @@ class SftpSyncBackend extends SyncBackend
   String? _password;
   String? _privateKey;
 
+  /// 上传临时名里的设备标识（[stagedUploadName]）。
+  String _deviceId = '';
+
   // ── Auth ──────────────────────────────────────────────────────────
 
   @override
@@ -83,6 +87,7 @@ class SftpSyncBackend extends SyncBackend
     _username = user;
     _password = pass;
     _privateKey = key;
+    _deviceId = await repo.getOrCreateDeviceId();
 
     await _ensureConnected();
   }
@@ -116,6 +121,7 @@ class SftpSyncBackend extends SyncBackend
     _username = user;
     _password = pass;
     _privateKey = key;
+    _deviceId = await repo.getOrCreateDeviceId();
     return true;
   }
 
@@ -218,10 +224,18 @@ class SftpSyncBackend extends SyncBackend
     final entries = await sftp.listdir(folderId);
     final files = entries
         .where(
-          (e) => !e.attr.isDirectory && e.filename != '.' && e.filename != '..',
+          (e) =>
+              !e.attr.isDirectory &&
+              e.filename != '.' &&
+              e.filename != '..' &&
+              !isStagedUploadName(e.filename),
         )
         .map(
-          (e) => SyncFileRef(id: '$folderId/${e.filename}', name: e.filename),
+          (e) => SyncFileRef(
+            id: '$folderId/${e.filename}',
+            name: e.filename,
+            sizeBytes: e.attr.size,
+          ),
         )
         .toList();
 
@@ -290,27 +304,14 @@ class SftpSyncBackend extends SyncBackend
     SyncTransferProgress? onProgress,
   }) => _guarded(() async {
     final sftp = await _ensureConnected();
-    final remotePath = '$folderId/$fileName';
     final length = await file.length();
-
-    final handle = await sftp.open(
-      remotePath,
-      mode:
-          SftpFileOpenMode.create |
-          SftpFileOpenMode.write |
-          SftpFileOpenMode.truncate,
+    await _writeStaged(
+      sftp,
+      '$folderId/$fileName',
+      file.openRead(),
+      length: length,
+      onProgress: onProgress,
     );
-    try {
-      int offset = 0;
-      await for (final chunk in file.openRead()) {
-        final bytes = Uint8List.fromList(chunk);
-        await handle.writeBytes(bytes, offset: offset);
-        offset += bytes.length;
-        if (length > 0) onProgress?.call(offset / length, offset);
-      }
-    } finally {
-      await handle.close();
-    }
   });
 
   @override
@@ -381,7 +382,12 @@ class SftpSyncBackend extends SyncBackend
         final sftp = await _ensureConnected();
         final entries = await sftp.listdir(namespaceId);
         return entries
-            .where((e) => e.filename != '.' && e.filename != '..')
+            .where(
+              (e) =>
+                  e.filename != '.' &&
+                  e.filename != '..' &&
+                  !isStagedUploadName(e.filename),
+            )
             .map(
               (e) => AssetEntry(
                 id: '$namespaceId/${e.filename}',
@@ -723,22 +729,83 @@ class SftpSyncBackend extends SyncBackend
     await _writeBytes(sftp, path, bytes);
   }
 
-  Future<void> _writeBytes(
+  Future<void> _writeBytes(SftpClient sftp, String path, Uint8List bytes) =>
+      _writeStaged(
+        sftp,
+        path,
+        Stream<List<int>>.value(bytes),
+        length: bytes.length,
+      );
+
+  /// 所有写入的唯一出口：先写临时名、核对大小，再改名成 [path]（见
+  /// sync_staged_upload.dart）。
+  Future<void> _writeStaged(
     SftpClient sftp,
     String path,
-    Uint8List bytes,
-  ) async {
-    final handle = await sftp.open(
-      path,
+    Stream<List<int>> source, {
+    required int length,
+    SyncTransferProgress? onProgress,
+  }) async {
+    final int slash = path.lastIndexOf('/');
+    final String staged =
+        path.substring(0, slash + 1) +
+        stagedUploadName(_deviceId, path.substring(slash + 1));
+    final SftpFile handle = await sftp.open(
+      staged,
       mode:
           SftpFileOpenMode.create |
           SftpFileOpenMode.write |
           SftpFileOpenMode.truncate,
     );
     try {
-      await handle.writeBytes(bytes);
-    } finally {
-      await handle.close();
+      try {
+        int offset = 0;
+        await for (final List<int> chunk in source) {
+          final Uint8List bytes = Uint8List.fromList(chunk);
+          await handle.writeBytes(bytes, offset: offset);
+          offset += bytes.length;
+          if (length > 0) onProgress?.call(offset / length, offset);
+        }
+      } finally {
+        await handle.close();
+      }
+      final int? written = (await sftp.stat(staged)).size;
+      if (written != null && written != length) {
+        throw SyncBackendError(
+          'SFTP upload incomplete: $path ($written / $length bytes)',
+          isRetryable: true,
+        );
+      }
+      SftpStatusError? refused;
+      final bool published = await publishStagedUpload(
+        staged: staged,
+        target: path,
+        rename: (String from, String to) async {
+          try {
+            await sftp.rename(from, to);
+            return true;
+          } on SftpStatusError catch (e) {
+            refused = e;
+            return false;
+          }
+        },
+        remove: (String p) => _deleteIfExists(sftp, p),
+      );
+      if (!published) {
+        throw SyncBackendError(
+          'SFTP rename failed: $path ($refused)',
+          isRetryable: true,
+        );
+      }
+    } catch (_) {
+      // 连接还活着的失败（磁盘配额满、改名被拒）不把半截文件留给用户占空间；断线时这里
+      // 必然也失败，留下的由下一次重传覆盖。
+      try {
+        await sftp.remove(staged);
+      } catch (_) {
+        /* best-effort: failure is non-critical here */
+      }
+      rethrow;
     }
   }
 }

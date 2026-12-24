@@ -100,6 +100,9 @@ SyncFileTrio syncFileTrioFromFiles(
   fileNames: complete
       ? <String>{for (final SyncFileRef f in files) f.name}
       : null,
+  fileSizes: <String, int>{
+    for (final SyncFileRef f in files) f.name: ?f.sizeBytes,
+  },
 );
 
 int? _syncFileTimestamp(String fileName) {
