@@ -320,6 +320,59 @@ void main() {
       expect((await r).code, 255);
     });
 
+    test('快照挂在信箱里已有的那份上，只传差异，历史不变长（BUG-6439）', () async {
+      final String repo = '${tmp.path}/repo';
+      git(<String>['init', '--quiet', repo]);
+      git(<String>['config', 'user.name', 't'], at: repo);
+      git(<String>['config', 'user.email', 't@localhost'], at: repo);
+      String snapshot(String text) {
+        File('$repo/a.txt').writeAsStringSync(text);
+        git(<String>['add', '.'], at: repo);
+        git(<String>['commit', '--quiet', '-m', text], at: repo);
+        return git(<String>['rev-parse', 'HEAD^{tree}'], at: repo);
+      }
+
+      final CloudBox box = end('here');
+      Future<List<String>> send(int machine, String tree) async {
+        final String branch = cloudBranch(machine, CloudLeg.code);
+        await box.publishSnapshot(
+          branch,
+          tree,
+          at: repo,
+          within: const Duration(minutes: 1),
+        );
+        final String tip = (await box.tips())[branch]!;
+        expect(git(<String>['rev-parse', '$tip^{tree}'], at: repo), tree);
+        return git(<String>['rev-list', tip], at: repo).split('\n');
+      }
+
+      final List<String> first = await send(1, snapshot('一'));
+      expect(first, hasLength(1), reason: '信箱里还没有快照，整份传');
+      final String base = first.single;
+      expect((await send(1, snapshot('二'))).skip(1), <String>[base]);
+      expect((await send(1, snapshot('三'))).skip(1), <String>[base]);
+      expect((await send(2, snapshot('四'))).skip(1), <String>[
+        base,
+      ], reason: '新机器用别的机器那份');
+
+      // 本机没有信箱里那份（别处推的，或已被清掉）：整份传，不报错。
+      final String other = '${tmp.path}/other';
+      git(<String>['init', '--quiet', other]);
+      git(<String>['config', 'user.name', 't'], at: other);
+      git(<String>['config', 'user.email', 't@localhost'], at: other);
+      File('$other/b.txt').writeAsStringSync('五');
+      git(<String>['add', '.'], at: other);
+      git(<String>['commit', '--quiet', '-m', '五'], at: other);
+      await box.publishSnapshot(
+        cloudBranch(1, CloudLeg.code),
+        git(<String>['rev-parse', 'HEAD^{tree}'], at: other),
+        at: other,
+        within: const Duration(minutes: 1),
+      );
+      final String tip = (await box.tips())[cloudBranch(1, CloudLeg.code)]!;
+      expect(git(<String>['rev-list', tip], at: other), tip);
+    });
+
     test('刚启动时看到的旧状态不算机器在', () async {
       final CloudLink l = link();
       await say(
