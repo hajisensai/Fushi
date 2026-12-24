@@ -50,6 +50,38 @@ Map<String, dynamic> _account(String id, String nick, int disc) =>
       'avatar': null,
     };
 
+/// 一张真能解开的 [width]×[height] 全黑灰度 PNG。
+Uint8List _grayPng(int width, int height) {
+  List<int> u32(int v) => <int>[
+    v >> 24 & 255,
+    v >> 16 & 255,
+    v >> 8 & 255,
+    v & 255,
+  ];
+  int crc(List<int> bytes) {
+    int c = 0xffffffff;
+    for (final int b in bytes) {
+      c ^= b;
+      for (int k = 0; k < 8; k++) {
+        c = c.isOdd ? 0xedb88320 ^ (c >> 1) : c >> 1;
+      }
+    }
+    return c ^ 0xffffffff;
+  }
+
+  List<int> chunk(String type, List<int> data) {
+    final List<int> body = <int>[...ascii.encode(type), ...data];
+    return <int>[...u32(data.length), ...body, ...u32(crc(body))];
+  }
+
+  return Uint8List.fromList(<int>[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, //
+    ...chunk('IHDR', <int>[...u32(width), ...u32(height), 8, 0, 0, 0, 0]),
+    ...chunk('IDAT', zlib.encode(Uint8List((width + 1) * height))),
+    ...chunk('IEND', const <int>[]),
+  ]);
+}
+
 /// 假排行榜服务端：按路径回固定形状；各测试改字段制造错误。
 class _FakeServer {
   final List<http.Request> requests = <http.Request>[];
@@ -1743,12 +1775,43 @@ void main() {
             ),
           )
           .image;
-      expect(image, isA<ResizeImage>(), reason: '$owner');
-      final ResizeImage resized = image as ResizeImage;
+      expect(image, isA<LeaderboardMediaImage>(), reason: '$owner');
+      final LeaderboardMediaImage resized = image as LeaderboardMediaImage;
+      expect(resized.maxSourcePixels, lessThan(4097 * 4097), reason: '$owner');
       expect(resized.policy, ResizeImagePolicy.fit, reason: '$owner');
       expect(resized.width, inInclusiveRange(1, side), reason: '$owner');
       expect(resized.height, inInclusiveRange(1, side), reason: '$owner');
     }
+  });
+
+  testWidgets('原图像素数超限的 PNG 在解像素之前就报错，没超过的照常缩小（BUG-6459）', (
+    WidgetTester tester,
+  ) async {
+    await tester.runAsync(() async {
+      Future<ImageInfo> load(Uint8List bytes) {
+        final Completer<ImageInfo> done = Completer<ImageInfo>();
+        LeaderboardMediaImage(
+              MemoryImage(bytes),
+              limit: const Size(40, 40),
+              maxSourcePixels: 100 * 100,
+            )
+            .resolve(ImageConfiguration.empty)
+            .addListener(
+              ImageStreamListener(
+                (ImageInfo info, bool _) => done.complete(info),
+                onError: (Object e, StackTrace? _) => done.completeError(e),
+              ),
+            );
+        return done.future;
+      }
+
+      final ImageInfo ok = await load(_grayPng(100, 50));
+      expect((ok.image.width, ok.image.height), (40, 20));
+      await expectLater(
+        load(_grayPng(101, 100)),
+        throwsA(isA<LeaderboardImageTooLarge>()),
+      );
+    });
   });
 
   testWidgets('从首页 push 进来：现行页头，返回键在最左、昵称#编号进副标题、头像按钮在末位', (
