@@ -3,14 +3,18 @@
 // probes asked for real -- in this session and in one that enforces
 // RedirectionGuard, as wight-win's does -- and what a red batch's errors say
 // of the node (tool/sched/sched_exes.dart).
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/sched/sched_client.dart';
 import '../../tool/sched/sched_exes.dart';
+import '../../tool/sched/sched_launch.dart';
 import '../../tool/sched/sched_model.dart';
 import '../../tool/sched/sched_protocol.dart';
+import '../../tool/sched/sched_work.dart';
 import '../../tool/test_flow/dist_plan.dart';
 import '../../tool/test_flow/git_bash.dart';
 import '../helpers/redirection_guard.dart';
@@ -108,6 +112,92 @@ void main() {
       ],
     );
     expect(schedUnitsKnownTo(units, kSchedGeneration), units);
+  });
+
+  // A branch's private client hands its jobs to the released, older daemon
+  // over the delegate wire: that one would place such a unit nowhere.
+  test('jobs and later units go to an older daemon without them', () async {
+    final Directory heavy = Directory.systemTemp.createTempSync('old_sched_');
+    addTearDown(() => heavy.deleteSync(recursive: true));
+    final ServerSocket server = await ServerSocket.bind(
+      InternetAddress.loopbackIPv4,
+      0,
+    );
+    addTearDown(server.close);
+    File('${heavy.path}/sched/endpoint.json')
+      ..parent.createSync()
+      ..writeAsStringSync(
+        jsonEncode(
+          SchedEndpoint(
+            port: server.port,
+            pid: pid,
+            proto: kSchedProtocol,
+            generation: 68,
+            token: 't',
+            hash: 'h',
+          ).toJson(),
+        ),
+      );
+    final StreamController<Map<String, Object?>> got =
+        StreamController<Map<String, Object?>>();
+    server.listen((Socket s) {
+      final SchedWire w = SchedWire(s);
+      w.messages.listen((Map<String, Object?> m) {
+        if (m['t'] == 'hello') {
+          w.send(<String, Object?>{
+            't': 'welcome',
+            'session': 's',
+            'pid': pid,
+            'generation': 68,
+            'delegate': kSchedDelegateProtocol,
+          });
+        } else if (m['units'] != null) {
+          got.add(m);
+        }
+      });
+    });
+    final SchedClient c = (await SchedDelegateLink(
+      heavyDir: heavy,
+      toolDir: null,
+      environment: const <String, String>{},
+      distConfig: null,
+    ).link()).client!;
+    addTearDown(c.close);
+    const SchedUnit unit = SchedUnit(
+      id: 0,
+      path: 'test/a_test.dart',
+      weightMs: 1,
+      capabilities: <String>{'dir-links', 'node'},
+    );
+    final SchedJobHandle job = c.submit(
+      SchedJobRequest(
+        kind: SchedJobKind.test,
+        label: 'j',
+        cwd: heavy.path,
+        worktreeRoot: null,
+        units: const <SchedUnit>[unit],
+        work: const SchedTestWork(package: 'fushi'),
+        localBookMb: 1,
+        localCapMb: 1,
+        localAllowed: false,
+        worktreeExclusive: false,
+        snapshot: SchedSnapshot(
+          repoRoot: heavy.path,
+          commit: 'c',
+          base: 'b',
+          tree: 't',
+        ),
+      ),
+    );
+    job.more(const <SchedUnit>[unit]);
+    final List<Map<String, Object?>> sent = await got.stream.take(2).toList();
+    for (final Map<String, Object?> m in sent) {
+      expect(
+        ((m['units']! as List<Object?>).single! as Map)['capabilities'],
+        <String>['node'],
+        reason: '${m['t']}',
+      );
+    }
   });
 
   group('the probes themselves', () {

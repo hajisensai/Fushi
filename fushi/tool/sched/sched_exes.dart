@@ -1,7 +1,7 @@
 // Which host executables a node has (node, ffmpeg, python, a headless
 // Chrome ...) and what the system lets its session do (follow its own
-// directory links, DPAPI, WMI): measured by the node's probe, never typed into the workers
-// config. The registry is tool/test_flow/dist_plan.dart
+// directory links, DPAPI, WMI): measured by the node's probe, never typed
+// into the workers config. The registry is tool/test_flow/dist_plan.dart
 // kDistHostExecutables (the same one the test scan derives a suite's
 // requirement from); this machine is probed here when the daemon starts, a
 // remote node by worker_slot.sh `exes` with the arguments of

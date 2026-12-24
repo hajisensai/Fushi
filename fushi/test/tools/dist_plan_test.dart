@@ -110,8 +110,8 @@ void main() {
     test('directory links, DPAPI and WMI, by the code that uses them', () {
       expect(
         caps(
-          "void main() { Li"
-          "nk(a).createSync(b); }",
+          'void main() { Li'
+          'nk(a).createSync(b); }',
         ),
         <String>{'dir-links'},
       );
@@ -153,7 +153,7 @@ void main() {
       );
       expect(
         caps(
-          "// Li"
+          '// Li'
           "nk(a)\nvoid main() { print('Li"
           "nk(a)'); }",
         ),

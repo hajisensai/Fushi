@@ -1866,7 +1866,8 @@ void main() {
       Future<SchedClient> two() async {
         bad = _FakeRemote('bad', platform: DistPlatform.windows)
           ..memTotalMb = 65536
-          ..exes = <String>{'dir-links'};
+          // Only it has node: a unit that needs it can only go there.
+          ..exes = <String>{'dir-links', 'node'};
         good = _FakeRemote('good', platform: DistPlatform.windows)
           ..memTotalMb = 65536
           ..exes = <String>{'dir-links'}
@@ -1916,7 +1917,9 @@ void main() {
           (SchedNode x) => x.name == 'bad',
         );
         expect(after.healthy, isTrue);
-        expect(after.capabilities, isEmpty, reason: 'its probe said it had it');
+        expect(after.capabilities, <String>{
+          'node',
+        }, reason: 'its probe said it had dir-links');
         expect(d.statusLines().join('\n'), contains('lacks dir-links'));
 
         bad.says.clear();
@@ -1940,7 +1943,9 @@ void main() {
             jobReq(
               0,
               localAllowed: false,
-              unitList: <SchedUnit>[unit(0), unit(1)],
+              unitList: <SchedUnit>[
+                unit(0, needs: const <String>{'node'}),
+              ],
             ),
           ),
         );
