@@ -285,7 +285,15 @@ export function entry(kind, refs, title, extra = {}) {
   return { kind, refs, title, author: '', chars: 0, ms: 0, ...extra };
 }
 
-export const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46]);
+export const JPEG = jpegHeader(384, 384);
+
+/** 只有文件头的 JPEG：SOI + APP0 + 声明了宽高的 SOF0（没有像素数据，解不开）。 */
+export function jpegHeader(width, height) {
+  return new Uint8Array([
+    0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0,
+    0xff, 0xc0, 0, 17, 8, height >> 8, height & 0xff, width >> 8, width & 0xff, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1,
+  ]);
+}
 
 // 真 JPEG 构造器（封面哈希测试用）：独立模块，免得 node 直接跑的生成脚本把 worker.js 一起拉进来。
 export { coverJpeg, withExifOrientation } from './jpeg.js';

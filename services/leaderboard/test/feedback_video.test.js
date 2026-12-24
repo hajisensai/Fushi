@@ -224,7 +224,7 @@ describe('视频配额池', () => {
     // 普通池不受影响：同一条反馈的截图照传、别人的头像照传。
     expect((await withTicket(env, 'PUT', `/v1/feedback/${f.id}/attachments/s0`, f.ticket, { body: PNG })).status).toBe(201);
     const u = await registerUser(env, 'avatar', { now: NOW });
-    const av = await call(env, 'PUT', '/v1/me/avatar', { key: u.key, account: u.id, body: PNG, now: NOW });
+    const av = await call(env, 'PUT', '/v1/me/avatar', { key: u.key, account: u.id, body: pngHeader(320, 320), now: NOW });
     expect(av.status).toBeLessThan(300);
     expect(mediaBytes(env)).toBe(2 * PNG.length);
   });

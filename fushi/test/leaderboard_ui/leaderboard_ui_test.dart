@@ -5,7 +5,7 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart'
-    show LogicalKeyboardKey, MethodCall, SystemChannels;
+    show LogicalKeyboardKey, MethodCall, MethodChannel, SystemChannels;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart' hide testWidgets;
 import 'package:flutter_test/flutter_test.dart' as ft show testWidgets;
@@ -239,6 +239,17 @@ class _FakeServer {
 
 void main() {
   late Directory root;
+  late Directory imageCache;
+  setUpAll(() async {
+    // AppCachedHttpImage 构造即起磁盘缓存管理器，要 path_provider 应答。
+    imageCache = await Directory.systemTemp.createTemp('lb-ui-image-cache-');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          (MethodCall call) async => imageCache.path,
+        );
+  });
+  tearDownAll(() => imageCache.delete(recursive: true));
 
   // 每条用例末尾摘树并等页面起的落盘写完，tearDown 才删得掉 root（BUG-5913）。
   void testWidgets(String description, WidgetTesterCallback body) =>
@@ -1688,6 +1699,56 @@ void main() {
         )
         .size;
     expect(sizeOf(_otherId), greaterThan(sizeOf(_selfId)));
+  });
+
+  testWidgets('头像与封面按上限解码，不按图片声明的尺寸（BUG-6459）', (WidgetTester tester) async {
+    final LeaderboardService service = await activeService(tester);
+    // 真实 zone 里建树：磁盘缓存管理器会排一个 10 秒后的清理，不能留给假时钟。
+    await tester.runAsync(
+      () => tester.pumpWidget(
+        wrap(
+          service,
+          Column(
+            children: <Widget>[
+              LeaderboardAvatar(
+                account: LeaderboardAccount.fromJson(<String, dynamic>{
+                  ..._account(_otherId, 'Other', 7),
+                  'avatar': '/img/a/x.png',
+                }),
+              ),
+              LeaderboardCover(
+                work: LeaderboardWork.fromJson(const <String, dynamic>{
+                  'id': 'w1',
+                  'kind': 'book',
+                  'title': 'w1',
+                  'author': '',
+                  'nsfw': false,
+                  'cover': 'https://img.example/huge.png',
+                }),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    for (final (Type owner, int side) in <(Type, int)>[
+      (LeaderboardAvatar, kLeaderboardAvatarSize),
+      (LeaderboardCover, 720),
+    ]) {
+      final ImageProvider image = tester
+          .widget<Image>(
+            find.descendant(
+              of: find.byType(owner),
+              matching: find.byType(Image),
+            ),
+          )
+          .image;
+      expect(image, isA<ResizeImage>(), reason: '$owner');
+      final ResizeImage resized = image as ResizeImage;
+      expect(resized.policy, ResizeImagePolicy.fit, reason: '$owner');
+      expect(resized.width, inInclusiveRange(1, side), reason: '$owner');
+      expect(resized.height, inInclusiveRange(1, side), reason: '$owner');
+    }
   });
 
   testWidgets('从首页 push 进来：现行页头，返回键在最左、昵称#编号进副标题、头像按钮在末位', (

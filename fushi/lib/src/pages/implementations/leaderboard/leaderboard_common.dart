@@ -337,6 +337,18 @@ Uri? leaderboardShareBase(WidgetRef ref) {
   return client?.baseUrl;
 }
 
+/// 封面解码上限：最大的一处是分享卡（约 110 逻辑像素宽、导出再放大）。
+const Size _coverDecodeLimit = Size(480, 720);
+
+/// 别人上传 / 外部图床的图：解码尺寸封顶在 [limit] 内（只缩不放，保持比例），一张声明成上万像素的图
+/// 不会按原尺寸进图片缓存（BUG-6459）。
+ImageProvider _boundedMediaImage(String url, Size limit) => ResizeImage(
+  AppCachedHttpImage(url),
+  width: limit.width.round(),
+  height: limit.height.round(),
+  policy: ResizeImagePolicy.fit,
+);
+
 /// 圆形头像：有图走应用代理的磁盘缓存图片，没图 / 加载失败退回昵称首字。
 /// [onTap] 非空时可聚焦、可用 Enter / 手柄 A 触发。
 class LeaderboardAvatar extends ConsumerWidget {
@@ -382,7 +394,11 @@ class LeaderboardAvatar extends ConsumerWidget {
         child: url == null
             ? fallback
             : Image(
-                image: AppCachedHttpImage(url),
+                // 与上传时裁的边长一致：大西瓜页会把头像再放大，按显示尺寸解会发糊。
+                image: _boundedMediaImage(
+                  url,
+                  const Size.square(kLeaderboardAvatarSize * 1.0),
+                ),
                 fit: BoxFit.cover,
                 errorBuilder: (BuildContext _, Object __, StackTrace? ___) =>
                     fallback,
@@ -455,7 +471,7 @@ class _LeaderboardCoverState extends ConsumerState<LeaderboardCover> {
     Widget image = url == null
         ? placeholder
         : Image(
-            image: AppCachedHttpImage(url),
+            image: _boundedMediaImage(url, _coverDecodeLimit),
             fit: BoxFit.cover,
             width: width,
             height: height,

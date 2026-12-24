@@ -1,4 +1,4 @@
-// 头像 / 作品封面缩略图：客户端先缩好再传（头像 ≤384px、封面 ≤300px JPEG）。头像只验魔数与大小；
+// 头像 / 作品封面缩略图：客户端先缩好再传（头像 ≤384px、封面 ≤300px JPEG）。头像只验魔数、大小与文件头里的宽高；
 // 封面还要解码算 dHash（cover_hash.js），候选按服务端哈希归并。
 // R2 key 带时间戳版本号（a/<account>-<ts>.jpg），出图可设 immutable 长缓存，换图即换 key。
 
@@ -16,6 +16,7 @@ import {
   voteStatements,
 } from './cover_votes.js';
 import { verifiedCoverHash } from './cover_hash.js';
+import { acceptableDimensions, imageDimensions } from './feedback_guard.js';
 
 /**
  * 对象 key：<前缀>/<属主>-<随机>-<时刻>.<ext>。随机段不能省——同一毫秒两人抢传同一作品
@@ -28,6 +29,11 @@ function objectKey(prefix, owner, now, ext) {
 // 客户端上传前已缩好（头像 ≤384px 且按本上限逐级降质量、封面 ≤ 300px JPEG，一般 10–60KB）；上限留余量但不给存大图的机会。
 export const AVATAR_MAX_BYTES = 64 * 1024;
 export const COVER_MAX_BYTES = 96 * 1024;
+/**
+ * 头像单边上限（客户端恒传 ≤ 384 的正方形，留余量）。只限字节不够：几十 KB 的 PNG 能声明上万像素见方，
+ * 解码要几百 MB 内存，会让每个看到这个头像的人的 App 闪退（BUG-6459）。
+ */
+export const AVATAR_MAX_SIDE = 512;
 
 /** 按魔数判图片类型；不认识返回 null。 */
 export function sniffImage(bytes) {
@@ -61,6 +67,9 @@ export async function putImage(env, key, bytes, kind, now) {
 
 export async function setAvatar(env, account, bytes, now) {
   const kind = requireImage(bytes);
+  if (!acceptableDimensions(imageDimensions(bytes, kind.ext), AVATAR_MAX_SIDE)) {
+    throw new HttpError(415, 'bad_image_dimensions');
+  }
   const key = objectKey('a', account.id, now, kind.ext);
   await putImage(env, key, bytes, kind, now);
   await env.DB.prepare('UPDATE accounts SET avatar_key = ?2 WHERE id = ?1').bind(account.id, key).run();
