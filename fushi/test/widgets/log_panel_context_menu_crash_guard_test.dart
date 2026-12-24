@@ -285,9 +285,10 @@ void main() {
     // 能让下面两条**要求型**断言只靠注释里的同名文字就绿。掩码等长，故先掩码再
     // 按下标切片与直接切原文完全等价。
     final String code = maskComments(source);
-    final String panel = code.substring(
-      code.indexOf('class _FushiLogPanelState'),
-      code.indexOf('class _LogSelectionScrollController'),
+    final String panel = balancedBlockFrom(
+      code,
+      anchorIndex(code, 'class _FushiLogPanelState'),
+      what: 'class _FushiLogPanelState',
     );
 
     for (final String banned in <String>[

@@ -27,6 +27,7 @@ import 'package:test/test.dart';
 
 import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_corpus.dart';
+import '../../helpers/source_guard.dart';
 
 /// 返回 `GlassContainer(` 调用的实参文本（括号配平）。
 List<({int line, String args})> _glassContainerCalls(String source) {
@@ -166,15 +167,10 @@ Widget build(BuildContext context) {
     final String source = File(
       'lib/src/utils/adaptive/adaptive_platform.dart',
     ).readAsStringSync();
-    final int start = source.indexOf(
-      'bool Function() debugShaderFilterSupported',
-    );
-    final int end = source.indexOf('/// 当前上下文是否走「玻璃」', start);
-    expect(start, isNonNegative);
-    final String body = source.substring(
-      start,
-      end > start ? end : source.length,
-    );
+    final String init =
+        initializerExpression(source, 'debugShaderFilterSupported') ?? '';
+    final String body =
+        '$init\n${methodBody(source, 'FushiGlassMaterial glassMaterialOf(')}';
     expect(body, contains('ImageFilter.isShaderFilterSupported'));
     for (final String banned in <String>[
       'TargetPlatform',
