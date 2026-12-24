@@ -16,6 +16,7 @@
 library;
 
 import 'package:fushi_engine/media/music/server/music_server.dart';
+import 'package:fushi_engine/media/video/youtube_search.dart';
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart';
 
 /// YouTube 音源曲目播放路径的 scheme。
