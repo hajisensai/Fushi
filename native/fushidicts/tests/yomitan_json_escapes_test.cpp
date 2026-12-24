@@ -19,6 +19,7 @@
 #include "fushidicts/query.hpp"
 #include "import_fixture.hpp"
 #include "legacy_index_env.hpp"
+#include "util/fs_utf8.hpp"
 
 namespace {
 
@@ -122,7 +123,10 @@ int main() {
   const std::string dir = import_dict(root + "/new", "yomitan_escapes_new");
   if (!dir.empty()) {
     check_queries("new", dir);
-    std::ifstream in(std::filesystem::path(dir) / "index.json", std::ios::binary);
+    // 词典目录名是解码后的标题（含「猫」）：UTF-8 路径必须走 fs_path。直接拿 std::string 构造
+    // std::filesystem::path，在 Windows 上按 ANSI 代码页解码，解不出就抛异常、进程无声中止。
+    std::ifstream in(fushi::fs_path(dir) / "index.json", std::ios::binary);
+    check(in.is_open(), "index.json must be readable at " + dir);
     const std::string index((std::istreambuf_iterator<char>(in)), {});
     check_eq("written index.json", index,
              R"({"title":"猫 \"A/B\"","format":3,"revision":"rév\u00011","isUpdatable":true,)"

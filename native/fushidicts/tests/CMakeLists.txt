@@ -142,7 +142,7 @@ add_fushi_test(excluded_dictionaries_lookup_test excluded_dictionaries_lookup_te
 add_fushi_test(index_language_roundtrip_test index_language_roundtrip_test.cpp)
 # BUG-6454：Yomitan 各 bank 与 index.json 里的 JSON 转义（\uXXXX、\"、\/）入库前解码，
 # 写回输出 index.json 时只转义一次。
-add_fushi_test(yomitan_json_escapes_test yomitan_json_escapes_test.cpp)
+add_fushi_test(yomitan_json_escapes_test yomitan_json_escapes_test.cpp "${FUSHI_SRC}")
 # BUG-1665: an MDX @@@LINK= redirect entry (definition bytes copied from its
 # lemma at import) must collapse into the lemma at lookup time, so the popup
 # header / mined Anki term is the dictionary form, not the inflected surface.
@@ -554,3 +554,14 @@ add_fushi_test(headword_index_memory_test headword_index_memory_test.cpp
 if(WIN32)
   target_link_libraries(headword_index_memory_test PRIVATE psapi)
 endif()
+
+# Every test executable, including the ones declared without add_fushi_test,
+# links terminate_report.cpp: an exception escaping main() prints itself instead
+# of ending a Release MSVC run with 0xc0000409 and no output.
+get_property(_fushi_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+foreach(_target IN LISTS _fushi_targets)
+  get_target_property(_type ${_target} TYPE)
+  if(_type STREQUAL "EXECUTABLE")
+    target_sources(${_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/terminate_report.cpp")
+  endif()
+endforeach()
