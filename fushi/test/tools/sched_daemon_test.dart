@@ -393,7 +393,7 @@ void main() {
     test('getting ready is measured, from nothing and from another commit '
         'apart, and kept over a restart (BUG-6450)', () async {
       final _FakeCloud one = _FakeCloud('cloud-1')
-        ..readyTakes = const Duration(milliseconds: 400);
+        ..readyTakes = const Duration(milliseconds: 1500);
       SchedNode at(SchedDaemon d, String node) =>
           d.debugWorld().nodes.firstWhere((SchedNode n) => n.name == node);
       final SchedDaemon d = await startDaemon(
@@ -408,12 +408,14 @@ void main() {
       Future<void> batch() async {
         collect(c.submit(jobReq(1, localAllowed: false)));
         await _until(() => one.running.isNotEmpty);
+        // A suite of 1 s: getting ready does not make the node look slow.
+        expect(at(d, 'cloud-1').speed, lessThan(1.4));
         one.finish(0, exitCode: 0);
         await _until(() => one.running.isEmpty);
       }
 
       await batch();
-      expect(at(d, 'cloud-2').freshPrepareMs, inInclusiveRange(350, 5000));
+      expect(at(d, 'cloud-2').freshPrepareMs, inInclusiveRange(1400, 9000));
       expect(at(d, 'cloud-2').prepareMs, isNull);
       one
         ..warmOf = ((int _) => 'another')
@@ -426,7 +428,7 @@ void main() {
       final SchedDaemon next = await startDaemon(
         remotes: <SchedRemote>[_FakeCloud('cloud-3')],
       );
-      expect(at(next, 'cloud-3').freshPrepareMs, greaterThanOrEqualTo(350));
+      expect(at(next, 'cloud-3').freshPrepareMs, greaterThanOrEqualTo(1400));
       expect(at(next, 'cloud-3').prepareMs, greaterThanOrEqualTo(80));
     });
 
