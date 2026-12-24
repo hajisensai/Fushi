@@ -49,7 +49,7 @@ Hibiki 的 Flutter 多平台主应用：日语 EPUB 阅读器，集成划词查�
 - `AudiobookImportDialog` / `BookImportDialog` -- 导入对话框。
 - `FloatingLyricChannel` -- 悬浮歌词通道。
 - `LyricsModeHtml` -- 歌词模式 HTML 生成。
-- `visualizer/audiobook_lyric_timeline.dart` -- 歌词模式的全屏歌词动画（默认群唱聊天气泡）：把当前章的 cue 换成音乐动画宿主 `MusicLyricVisualizerView` 的时间轴，说话人只取选角表（`TtsCast`），没有选角按引号分旁白 / 台词；右侧主角按章定、可多位，在制作台「台词」页指定（`TtsCast.leads`），没指定时自动取本章叙述者或台词最多的角色。角色头像在制作台选角表的行首设（上传或从书中插画框选），一人可多张，每张从某卷某章起用、播到哪章用已到起点里最靠后的一张，只有一张时全系列都用；与声音同样分本书 / 系列两层（`TtsCast.avatarAt`、`packages/fushi_engine/lib/tts/cast/cast_avatar.dart`），图片在 `<support>/tts_cast/avatars/`（`tts/studio/tts_cast_avatars.dart`）；没设的用样式自己的自动头像。书中插画按歌词页同一把尺（`lyrics_illustrations.dart`）作为图片消息插进群唱气泡流，其余样式弹插图卡。
+- `visualizer/audiobook_lyric_timeline.dart` -- 歌词模式的全屏歌词动画（默认群唱聊天气泡）：把当前章的 cue 换成音乐动画宿主 `MusicLyricVisualizerView` 的时间轴，说话人只取选角表（`TtsCast`），没有选角按引号分旁白 / 台词；右侧主角按章定、可多位，在制作台「台词」页指定（`TtsCast.leads`），没指定时自动取本章叙述者或台词最多的角色。角色头像在制作台选角表的行首设（上传或从书中插画框选），一人可多张，每张从某卷某章起用、播到哪章用已到起点里最靠后的一张，只有一张时全系列都用；与声音同样分本书 / 系列两层（`TtsCast.avatarAt`、`packages/fushi_engine/lib/tts/cast/cast_avatar.dart`），图片在 `<support>/tts_cast/avatars/`（`tts/studio/tts_cast_avatars.dart`）；没设的用样式自己的自动头像。有声书的群唱只在说话人明确、台词命中短句规则、且该头像旁有对应截图时才插表情（不用「自定义表情包」设置）：截图现在只能手动放，与头像同目录、文件名是「头像文件名.表情.png」，表情取 `smile` / `laugh` / `sad` / `angry`（如 `1766600000000000.png.smile.png`，`music/lyrics/visualizer/book_reactions.dart`）；头像文件名是保存时的时间戳，重设头像后要按新名字重放。书中插画按歌词页同一把尺（`lyrics_illustrations.dart`）作为图片消息插进群唱气泡流，其余样式弹插图卡。
 - `SasayakiRematch` -- 重新匹配。
 - `TextToEpub` -- 文本转 EPUB。
 

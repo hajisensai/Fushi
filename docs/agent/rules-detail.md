@@ -22,7 +22,8 @@
   - **不许丢的裁字规矩**：这些控件与 Apple 件一样随系统字号长高、只给最小高；分段单行放不下先折两行（不拆词）、仍放不下才横向滚动，不许定高裁字或省略（`shared_components_text_clipping_matrix_test.dart`、`fushi_solid_segments_text_scale_test.dart`）。带倒计时的确认框按整段倒计时里最宽的文字定排布，归零时按键不移位（`fushi_confirm_countdown_alert_layout_test.dart`）。
 - **封面放大进详情，不做「任意处横拖返回」（同日，pr5496-gesture 选 b）**：从封面卡进详情用 `FushiZoomPageRoute` + `FushiZoomLayer`；页面返回手势只有系统自带的边缘侧滑 / 预测返回，不加整页横拖、不加下拉缩回。
 - **书架封面铺满书皮、允许裁边（同日，pr5496-cover 选 a，推翻 TODO-552 的「不裁切」）**：`_bookCardCoverFit` 是 `BoxFit.cover`，等比不变形；封面区恒为书封比例，常见 2:3 封面上下合计只裁约 5%。
-- **合集页单栏平铺（同日，pr5496-collection 选 a）**；**首页「复习」卡保留主题色铺底、Apple 外观跟随系统时强调色跟系统（同日，pr5496-look 选 a）**。
+- **合集页单栏平铺（同日，pr5496-collection 选 a）**；**Apple 外观跟随系统时强调色跟系统（同日，pr5496-look 选 a）**。
+- **首页「复习」卡不铺主题色底，与其他卡同一卡面（用户 2026-12-24 改口，推翻同日 pr5496-look 选 a 里「保留铺底」那一半；PR #5697）**：整块主题色刺眼，主题色只给小处；不恢复 `HomeWidgetFrame` 的铺底开关。
 
 ## 分段选择用设计系统组件
 
