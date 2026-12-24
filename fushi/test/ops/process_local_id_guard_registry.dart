@@ -91,6 +91,15 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // WebUI 内容页（#5051）：media_sources 行按库主键索引。
   '../packages/fushi_server/lib/src/admin/admin_library_contents.dart#_OriginResolver._sources':
       'media_sources rows keyed by their database id',
+  // 按句存储：编一章时的对照表，键是句子的渲染键 / 声音预设 id，编完就丢。
+  'lib/src/media/audiobook/tts/studio/tts_chapter_build.dart#TtsChapterBuilder._stable':
+      'persisted TTS voice preset ids',
+  'lib/src/media/audiobook/tts/studio/tts_chapter_build.dart#TtsChapterBuild._segments':
+      'content hash of a rendered sentence, stored in the chapter manifest',
+  'lib/src/media/audiobook/tts/studio/tts_chapter_build.dart#TtsChapterBuild._legacy':
+      'content hash of a rendered sentence, stored in the chapter manifest',
+  'lib/src/media/audiobook/tts/studio/tts_chapter_build.dart#TtsChapterBuild._gains':
+      'persisted TTS voice preset ids',
   // 有声书制作台（#5060）：声音预设 id（持久化的设置值）→ 该预设支持的演出指令。
   'lib/src/media/audiobook/tts/studio/tts_render_keying.dart#TtsRenderKeying._support':
       'persisted TTS voice preset ids',

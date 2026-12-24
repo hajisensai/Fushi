@@ -24,7 +24,8 @@ typedef PackageSeriesMember = ({String bookKey, bool created});
 
 /// 把 [incoming]（头像已经换成本机写法的系列档案；null = 包里读不出来）与 [members] 并进
 /// 本机的系列。[title] 是本机没有对应系列时新建合集用的名字。[order] 由系列现有的书给出
-/// 包里的先后（只含本机的书）；不给就按 [members] 的顺序。返回撤销日志条目（已加进 [journal]）。
+/// 包里的先后（只含本机的书）；不给就按 [members] 的顺序。[onJournal] 在每一步动手之前调
+/// （日志已记好那一步），调用方在里面把日志落盘，进程中途被杀也撤得回来。返回撤销日志条目（已加进 [journal]）。
 Future<Map<String, Object?>> importPackageSeries(
   AudioProductionHost host, {
   required String title,
@@ -33,6 +34,7 @@ Future<Map<String, Object?>> importPackageSeries(
   required CastAvatarImport avatars,
   required List<Map<String, Object?>> journal,
   Future<List<String>> Function(List<String> seriesBooks)? order,
+  Future<void> Function()? onJournal,
 }) async {
   final FushiDatabase db = host.database;
   final SeriesCastStore store = seriesCastStoreFor(host);
@@ -60,6 +62,7 @@ Future<Map<String, Object?>> importPackageSeries(
     seriesKey = '$kSeriesKeyCollectionPrefix$id';
   }
   entry['seriesKey'] = seriesKey;
+  await onJournal?.call();
   final int? collection = seriesCollectionId(seriesKey);
   final Map<String, String> joining = <String, String>{};
   for (final PackageSeriesMember m in members) {
@@ -70,15 +73,12 @@ Future<Map<String, Object?>> importPackageSeries(
       if (row == null) continue;
       joining[bookKey] = row.uid.isNotEmpty ? row.uid : bookKey;
     } else {
-      await store.link(bookKey, seriesKey);
       linksAdded.add(bookKey);
+      await onJournal?.call();
+      await store.link(bookKey, seriesKey);
     }
   }
   if (collection != null) {
-    await db.addAllToCollection(collection, <CollectionMemberAddition>[
-      for (final String entryKey in joining.values)
-        CollectionMemberAddition.of(MediaKind.epub, entryKey),
-    ]);
     collectionAdds.addAll(<Map<String, Object?>>[
       for (final MapEntry<String, String> e in joining.entries)
         <String, Object?>{
@@ -86,6 +86,11 @@ Future<Map<String, Object?>> importPackageSeries(
           'entryKey': e.value,
           'bookKey': e.key,
         },
+    ]);
+    await onJournal?.call();
+    await db.addAllToCollection(collection, <CollectionMemberAddition>[
+      for (final String entryKey in joining.values)
+        CollectionMemberAddition.of(MediaKind.epub, entryKey),
     ]);
   }
   final List<String> seriesBooks = await seriesMemberBooks(host, seriesKey);
@@ -120,6 +125,8 @@ Future<Map<String, Object?>> importPackageSeries(
       installed = avatars.usedBy(merged);
       // 图片先落盘、档案后存：先登记，中途抛出撤销也删得掉。
       entry['avatarFiles'] = installed;
+      entry['after'] = jsonDecode(jsonEncode(profile.toJson()));
+      await onJournal?.call();
       await avatars.install(installed);
     });
   } catch (_) {
@@ -193,10 +200,15 @@ Future<List<String>> revertPackageSeries(
           jsonEncode(_withoutUpdated(profile.toJson())) ==
           jsonEncode(_withoutUpdated(Map<String, Object?>.from(after)));
       final SeriesCastProfile? previous = SeriesCastProfile.fromJson(before);
+      // 还没并进去、或已经放回过（撤销中途被杀后重来）：内容就是导入之前那份。
+      final bool restored =
+          previous != null &&
+          jsonEncode(_withoutUpdated(profile.toJson())) ==
+              jsonEncode(_withoutUpdated(previous.toJson()));
       if (untouched && !keepsMember && previous != null) {
         profile.assignFrom(previous);
       } else {
-        if (!untouched) kept.add(seriesKey);
+        if (!untouched && !restored) kept.add(seriesKey);
         profile.members.removeWhere(deletedBooks.contains);
       }
     });

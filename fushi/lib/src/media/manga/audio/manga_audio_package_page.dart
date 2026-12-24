@@ -9,13 +9,10 @@
 library;
 
 import 'dart:async';
-import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/foundation/engine_paths.dart'
-    show appScratchDirectory;
 import 'package:fushi_engine/tts/manga_audio/manga_audio_package.dart'
     show
         MangaAudioPackagePart,
@@ -42,6 +39,7 @@ import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
 import 'package:fushi/src/media/manga/audio/manga_audio_package_export.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_package_import.dart';
 import 'package:fushi/src/media/package/media_package_io.dart';
+import 'package:fushi/src/media/package/media_package_page_parts.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_package_tasks.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart'
     show isLocalMangaVolume;
@@ -53,11 +51,7 @@ import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
     show showFushiConfirmDialog;
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
-import 'package:fushi/src/utils/components/fushi_press_scale.dart';
-import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
-import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/fushi_share.dart';
@@ -99,6 +93,7 @@ String mangaAudioPackageErrorText(String? code) => switch (code) {
   'audio_invalid' ||
   'content_mismatch' => t.manga_audio_package_error_mismatch,
   'package_corrupt' => t.manga_audio_package_error_corrupt,
+  'no_space' => t.audiobook_package_error_no_space,
   'busy' => t.manga_audio_package_error_busy,
   'export_running' => t.manga_audio_package_error_export_running,
   'import_running' => t.manga_audio_package_error_importing,
@@ -107,14 +102,6 @@ String mangaAudioPackageErrorText(String? code) => switch (code) {
   'conflict' => t.manga_audio_package_result_skipped,
   _ => t.manga_audio_package_error_generic(code: code ?? 'internal'),
 };
-
-String _appLabel(AppModel appModel) {
-  try {
-    return 'fushi ${appModel.packageInfo.version}';
-  } on Object {
-    return 'fushi';
-  }
-}
 
 /// 打开导出页：[bookKey] 这一卷，属于某个系列时列出系列里的卷供多选。
 Future<void> openMangaAudioPackageExportPage(
@@ -316,7 +303,13 @@ class _MangaAudioPackageExportPageState
         outPath = '$outPath$kMangaAudioPackageExtension';
       }
     } else {
-      outPath = p.join((await _shareStagingDir()).path, fileName);
+      outPath = p.join(
+        (await mediaPackageShareStagingDir(
+          AppStorageArea.mangaAudioShareTemp,
+          _tasks,
+        )).path,
+        fileName,
+      );
     }
     if (!mounted) return;
     if (_tasks.activeExportTo(outPath) != null) {
@@ -355,7 +348,7 @@ class _MangaAudioPackageExportPageState
         run: (MangaAudioPackageTask task) => runMangaAudioPackageExport(
           plan,
           outputPath: out,
-          appLabel: _appLabel(widget.appModel),
+          appLabel: mediaPackageAppLabel(widget.appModel),
           onProgress: task.report,
           cancel: task.cancelToken,
         ),
@@ -393,32 +386,6 @@ class _MangaAudioPackageExportPageState
     }
   }
 
-  /// 移动端分享用的暂存目录：每次导出一个新子目录。导出任务离开本页照跑，同一根下
-  /// 别的导出可能还在写 `.part`，所以只清掉没有导出在写的旧子目录，不整根删。
-  Future<Directory> _shareStagingDir() async {
-    final Directory root = appScratchDirectory(
-      AppStorageArea.mangaAudioShareTemp,
-    );
-    final List<String> writing = <String>[
-      for (final MangaAudioPackageTask task in _tasks.tasks)
-        if (task.kind == MangaAudioPackageTaskKind.export && !task.isTerminal)
-          task.path,
-    ];
-    if (await root.exists()) {
-      await for (final FileSystemEntity e in root.list()) {
-        if (writing.any(
-          (String path) => p.equals(e.path, path) || p.isWithin(e.path, path),
-        )) {
-          continue;
-        }
-        await e.delete(recursive: true);
-      }
-    }
-    return Directory(
-      p.join(root.path, '${DateTime.now().microsecondsSinceEpoch}'),
-    ).create(recursive: true);
-  }
-
   String _subtitle(_ExportCandidate c) {
     if (c.busy) return t.manga_audio_package_volume_busy;
     if (c.audioLines case final int lines) {
@@ -440,14 +407,14 @@ class _MangaAudioPackageExportPageState
       body: candidates == null
           ? const Center(child: FushiCircularProgressIndicator())
           : Builder(
-              builder: (BuildContext context) => _PackagePageBody(
+              builder: (BuildContext context) => MediaPackagePageBody(
                 sections: <Widget>[
                   FushiInlineNotice(
                     key: const ValueKey<String>('$k-hint'),
                     severity: FushiNoticeSeverity.info,
                     message: t.manga_audio_package_export_hint,
                   ),
-                  AdaptiveSettingsSection(
+                  MediaPackageSection(
                     key: const ValueKey<String>('$k-volumes'),
                     title: _seriesTitle == null
                         ? null
@@ -469,7 +436,7 @@ class _MangaAudioPackageExportPageState
                         ),
                     ],
                   ),
-                  _TaskFooter(
+                  MediaPackageTaskFooter(
                     keyPrefix: k,
                     task: task,
                     tasks: _tasks,
@@ -702,7 +669,7 @@ class _MangaAudioPackageImportPageState
     };
     final Widget body;
     if (_planError != null) {
-      body = _PackagePageBody(
+      body = MediaPackagePageBody(
         sections: <Widget>[
           FushiInlineNotice(
             key: const ValueKey<String>('$k-error'),
@@ -714,9 +681,9 @@ class _MangaAudioPackageImportPageState
     } else if (plan == null) {
       body = const Center(child: FushiCircularProgressIndicator());
     } else {
-      body = _PackagePageBody(
+      body = MediaPackagePageBody(
         sections: <Widget>[
-          AdaptiveSettingsSection(
+          MediaPackageSection(
             key: const ValueKey<String>('$k-volumes'),
             title: p.basename(widget.path),
             children: <Widget>[
@@ -737,7 +704,7 @@ class _MangaAudioPackageImportPageState
           ),
           for (final MangaAudioPackageSeries s in plan.manifest.series)
             if (s.title.isNotEmpty)
-              AdaptiveSettingsSection(
+              MediaPackageSection(
                 key: ValueKey<String>('$k-series-${s.id}'),
                 children: <Widget>[
                   AdaptiveSettingsRow(
@@ -751,7 +718,7 @@ class _MangaAudioPackageImportPageState
             (MangaPackageImportVolumePlan v) =>
                 v.match.kind == MangaPackageMatchKind.conflict,
           ))
-            AdaptiveSettingsSection(
+            MediaPackageSection(
               key: const ValueKey<String>('$k-options'),
               children: <Widget>[
                 AdaptiveSettingsSwitchRow(
@@ -778,7 +745,7 @@ class _MangaAudioPackageImportPageState
                 voices: missingVoices.join('、'),
               ),
             ),
-          _TaskFooter(
+          MediaPackageTaskFooter(
             keyPrefix: k,
             task: task,
             tasks: _tasks,
@@ -797,101 +764,6 @@ class _MangaAudioPackageImportPageState
       masthead: true,
       title: t.manga_audio_package_import,
       body: body,
-    );
-  }
-}
-
-// ─────────────────────────────────────────────────────────────────────────
-// 共用版面
-// ─────────────────────────────────────────────────────────────────────────
-
-/// 页面正文：各块错峰进场。
-class _PackagePageBody extends StatelessWidget {
-  const _PackagePageBody({required this.sections});
-
-  final List<Widget> sections;
-
-  @override
-  Widget build(BuildContext context) => FushiEntranceScope(
-    child: ListView.separated(
-      padding: EdgeInsets.only(
-        top: 8 + MediaQuery.paddingOf(context).top,
-        bottom: 24 + bottomSafeInsetOf(context),
-        left: 16,
-        right: 16,
-      ),
-      itemCount: sections.length,
-      separatorBuilder: (BuildContext context, int index) =>
-          const SizedBox(height: 12),
-      itemBuilder: fushiStaggeredItemBuilder(
-        (BuildContext context, int index) => sections[index],
-      ),
-    ),
-  );
-}
-
-/// 主按钮 + 任务进度 / 取消。
-class _TaskFooter extends StatelessWidget {
-  const _TaskFooter({
-    required this.keyPrefix,
-    required this.task,
-    required this.tasks,
-    required this.runningLabel,
-    required this.actionLabel,
-    required this.actionIcon,
-    required this.onAction,
-  });
-
-  final String keyPrefix;
-  final MangaAudioPackageTask? task;
-  final MangaAudioPackageTasks tasks;
-  final String runningLabel;
-  final String actionLabel;
-  final IconData actionIcon;
-  final VoidCallback? onAction;
-
-  @override
-  Widget build(BuildContext context) {
-    final MangaAudioPackageTask? task = this.task;
-    final bool running = task != null && !task.isTerminal;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        if (running) ...<Widget>[
-          Text(runningLabel, style: Theme.of(context).textTheme.bodyMedium),
-          const SizedBox(height: 8),
-          FushiLinearProgressIndicator(
-            key: ValueKey<String>('$keyPrefix-progress'),
-            value: task.progress,
-          ),
-          const SizedBox(height: 12),
-        ],
-        Row(
-          mainAxisAlignment: MainAxisAlignment.end,
-          children: <Widget>[
-            if (running && task.cancelToken.isCancelled == false)
-              FushiPressScale(
-                enabled: !task.committing,
-                child: FushiTextButton(
-                  key: ValueKey<String>('$keyPrefix-cancel'),
-                  onPressed: task.committing ? null : () => tasks.cancel(task),
-                  child: Text(t.cancel),
-                ),
-              ),
-            const SizedBox(width: 8),
-            FushiPressScale(
-              enabled: onAction != null,
-              child: FushiFilledButton.icon(
-                key: ValueKey<String>('$keyPrefix-action'),
-                onPressed: onAction,
-                icon: FushiIcon(actionIcon),
-                label: Text(actionLabel),
-              ),
-            ),
-          ],
-        ),
-      ],
     );
   }
 }

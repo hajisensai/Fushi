@@ -2604,10 +2604,13 @@ mixin _FushiDbContentMisc
 /// 删除前在同一事务中检查真实入库身份和会被连带清除的用户数据。
 /// 书架投影可能把已有 EPUB 折叠到字幕书卡下，不参与此处判断。
 extension BookInsertUndoChecks on FushiDatabase {
+  /// [withAudiobook]：这次导入连有声书一起装的（有声书包），有声书登记不算使用痕迹，由调用方
+  /// 自己判它之后有没有改过。
   Future<bool> canUndoBookInsert(
     String bookKey, {
     required String uid,
     required int importedAt,
+    bool withAudiobook = false,
   }) async {
     if (uid.isEmpty || bookKey.isEmpty) return false;
     final EpubBookRow? current = await getEpubBook(bookKey);
@@ -2621,18 +2624,19 @@ extension BookInsertUndoChecks on FushiDatabase {
     return await getReaderPosition(uid) == null &&
         // 移除书会同时清除音频登记和字幕配对。两张表分别查键即可，
         // 撤销前不需要把可能很大的音频对齐数据读进内存。
-        await (selectOnly(audiobooks)
-                  ..addColumns([audiobooks.bookKey])
-                  ..where(audiobooks.bookKey.equals(bookKey))
-                  ..limit(1))
-                .getSingleOrNull() ==
-            null &&
-        await (selectOnly(srtBooks)
-                  ..addColumns([srtBooks.bookKey])
-                  ..where(srtBooks.bookKey.equals(bookKey))
-                  ..limit(1))
-                .getSingleOrNull() ==
-            null &&
+        (withAudiobook ||
+            await (selectOnly(audiobooks)
+                          ..addColumns([audiobooks.bookKey])
+                          ..where(audiobooks.bookKey.equals(bookKey))
+                          ..limit(1))
+                        .getSingleOrNull() ==
+                    null &&
+                await (selectOnly(srtBooks)
+                          ..addColumns([srtBooks.bookKey])
+                          ..where(srtBooks.bookKey.equals(bookKey))
+                          ..limit(1))
+                        .getSingleOrNull() ==
+                    null) &&
         await (select(bookmarks)
                   ..where((t) => t.bookUid.equals(uid))
                   ..limit(1))

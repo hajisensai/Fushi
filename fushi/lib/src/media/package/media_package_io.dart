@@ -16,7 +16,13 @@ import 'package:archive/archive_io.dart';
 import 'package:fushi_compute/fushi_compute.dart'
     show FfcSha256Hasher, ffcCrc32, ffcSha256Bytes, ffcSha256File;
 import 'package:fushi_core/fushi_core.dart'
-    show runIsolateJobWithRoots, runIsolateWithRoots, scratchSessionDirectory;
+    show
+        NotEnoughSpaceException,
+        SpaceNeed,
+        ensureFreeSpace,
+        runIsolateJobWithRoots,
+        runIsolateWithRoots,
+        scratchSessionDirectory;
 import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:fushi_engine/utils/archive/media_package.dart';
@@ -167,12 +173,22 @@ Future<void> extractMediaPackageZip({
   required String outputDir,
   void Function(int deltaBytes)? onBytes,
   MediaPackageCancelToken? cancel,
-}) => _runWorker<(String, String)>(
-  _unzipWorker,
-  (zipPath, outputDir),
-  onBytes: onBytes,
-  cancel: cancel,
-);
+}) async {
+  // 声明的总大小先和剩余空间比；解的时候实际字节越过声明就中止（[ZipExtractionCap]），
+  // 所以谎报大小的包也写不满磁盘。
+  final int declared = await mediaPackageUncompressedBytes(zipPath);
+  try {
+    ensureFreeSpace(<SpaceNeed>[SpaceNeed(p.dirname(outputDir), declared)]);
+  } on NotEnoughSpaceException {
+    throw const MediaPackageException('no_space', '磁盘空间不够，解不开这个包');
+  }
+  await _runWorker<(String, String, int)>(
+    _unzipWorker,
+    (zipPath, outputDir, declared),
+    onBytes: onBytes,
+    cancel: cancel,
+  );
+}
 
 /// 包里所有文件条目的解压后总字节（读中央目录，不解压）。
 Future<int> mediaPackageUncompressedBytes(String zipPath) =>
@@ -189,29 +205,45 @@ Future<int> mediaPackageUncompressedBytes(String zipPath) =>
       }
     });
 
-/// 只读包里名为 [name] 的文本条目（不解包）；不是 zip / 没有这一条 / 不是 UTF-8 都是 null。
-Future<String?> readMediaPackageText(String zipPath, String name) =>
-    runIsolateWithRoots(() {
-      final InputFileStream input;
-      try {
-        input = InputFileStream(zipPath);
-      } on Object {
-        return null;
+/// 包里一份 JSON 最大这么多字节：几十万句的选角表也远不到，再大只可能是坏包。
+const int kMediaPackageMaxTextBytes = 64 << 20;
+
+/// 只读包里名为 [name] 的文本条目（不解包）；不是 zip / 没有这一条 / 不是 UTF-8 / 超过
+/// [maxBytes]（按实际解出的字节算）都是 null。
+Future<String?> readMediaPackageText(
+  String zipPath,
+  String name, {
+  int maxBytes = kMediaPackageMaxTextBytes,
+}) => runIsolateWithRoots(() {
+  final InputFileStream input;
+  try {
+    input = InputFileStream(zipPath);
+  } on Object {
+    return null;
+  }
+  try {
+    final Archive archive = ZipDecoder().decodeBuffer(input);
+    for (final ArchiveFile f in archive.files) {
+      if (f.isFile && f.name == name) {
+        final OutputStream out = OutputStream();
+        writeZipEntryStreaming(
+          f,
+          out,
+          cap: ZipExtractionCap(
+            maxTotalBytes: maxBytes,
+            maxEntryBytes: maxBytes,
+          ),
+        );
+        return utf8.decode(out.getBytes());
       }
-      try {
-        final Archive archive = ZipDecoder().decodeBuffer(input);
-        for (final ArchiveFile f in archive.files) {
-          if (f.isFile && f.name == name) {
-            return utf8.decode(f.content as List<int>);
-          }
-        }
-        return null;
-      } on Object {
-        return null;
-      } finally {
-        input.closeSync();
-      }
-    });
+    }
+    return null;
+  } on Object {
+    return null;
+  } finally {
+    input.closeSync();
+  }
+});
 
 /// 核对解到 [stagingDir] 里的 [groupDir]（包内目录）与包清单记的 [files] 是否一致：
 /// 数量、字节、整体摘要。目录不存在为 false。
@@ -481,10 +513,14 @@ void _zipWorker(
 
 /// 解包的工作端：`(zipPath, outputDir)`。
 void _unzipWorker(
-  (String, String) request,
+  (String, String, int) request,
   void Function(Object? progress) emit,
 ) {
-  final (String zipPath, String outputDir) = request;
+  final (String zipPath, String outputDir, int declared) = request;
+  final ZipExtractionCap cap = ZipExtractionCap(
+    maxTotalBytes: declared,
+    maxEntryBytes: declared,
+  );
   InputFileStream? input;
   try {
     Directory(outputDir).createSync(recursive: true);
@@ -495,7 +531,13 @@ void _unzipWorker(
       if (!isSafeMediaPackagePath(file.name)) continue;
       final String? target = zipEntryOutputPath(outputDir, file.name);
       if (target == null) continue;
-      extractZipEntryToFile(file, target, onBytes: emit, verifyCrc32: true);
+      extractZipEntryToFile(
+        file,
+        target,
+        onBytes: emit,
+        verifyCrc32: true,
+        cap: cap,
+      );
     }
   } finally {
     input?.closeSync();

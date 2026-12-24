@@ -19,6 +19,7 @@ import 'package:fushi_engine/tts/package/audiobook_package.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:fushi_engine/tts/tts_pronunciation.dart';
+import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:fushi_engine/utils/archive/media_package.dart';
 import 'package:fushi_engine/utils/misc/safe_file_name.dart';
 import 'package:path/path.dart' as p;
@@ -26,6 +27,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/audiobook/tts/cast/cast_avatar_origins.dart';
 import 'package:fushi/src/media/audiobook/tts/cast/cast_avatar_package.dart';
 import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_ai_editing.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_set.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart';
@@ -51,6 +53,7 @@ String? audiobookPackageBusy(
 }) {
   final TtsRenderJob? job = renderQueue.latestFor(bookKey);
   if (job != null && !job.isTerminal) return 'busy';
+  if (ttsCastAiEditing(bookKey)) return 'busy';
   final MangaAudioPackageTask? task = packages.claimingVolume(
     bookKey,
     except: except,
@@ -65,7 +68,7 @@ String? audiobookPackageBusy(
 String audiobookPackageBusyMessage(String code) => switch (code) {
   'import_running' => '这本书正在导入有声书包，等它结束',
   'export_running' => '这本书正在导出有声书包，等它结束',
-  _ => '这本书正在制作有声书，等它结束或先取消',
+  _ => '这本书正在制作有声书或标注说话人，等它结束或先取消',
 };
 
 /// 判定时就读好的导出内容。
@@ -101,19 +104,18 @@ Future<AudiobookPackageExportPlan> planAudiobookPackageExport(
   if (BookFormat.parseOrEpub(book.format) != BookFormat.epub) {
     throw MediaPackageException('not_epub', '「${book.title}」不是 EPUB 书');
   }
-  final AudiobookIdentityRows? rows = await loadAudiobookIdentityRows(
+  final Audiobook? audiobook = await AudiobookRepository(
+    db,
+  ).registrationForBook(bookKey);
+  final SrtBookRow? srtBook = (await loadAudiobookIdentityRows(
     db,
     audiobookIdForBook(bookKey),
-  );
-  final AudiobookRow? audiobook = rows?.audiobooksRow;
-  final SrtBookRow? srtBook = rows?.srtBook;
+  ))?.srtBook;
   if (audiobook == null || srtBook == null) {
     throw MediaPackageException('no_audio', '「${book.title}」还没有有声书');
   }
-  if (!await audiobookAudioIsIntact(
-    audioPathsJson: audiobook.audioPathsJson,
-    audioRoot: rootRegistry.tryResolveNullable(audiobook.audioRoot),
-  )) {
+  final List<String> audio = audiobook.audioPaths ?? const <String>[];
+  if (audio.isEmpty || !audio.every((String f) => File(f).existsSync())) {
     throw MediaPackageException('missing_audio', '「${book.title}」有音频文件缺失');
   }
   if (busy(bookKey) case final String code) {
@@ -121,6 +123,39 @@ Future<AudiobookPackageExportPlan> planAudiobookPackageExport(
   }
   return AudiobookPackageExportPlan._(book: book, srtBookUid: srtBook.uid);
 }
+
+/// 在任务表里起一个导出。[resultOf] 改写任务结果（控制通道换成条目键）。目标文件或这本书已被
+/// 占用时同步抛 [MediaPackageException]。
+MangaAudioPackageTask startAudiobookPackageExport(
+  AudioProductionHost host,
+  AudiobookPackageExportPlan plan, {
+  required MangaAudioPackageTasks tasks,
+  required TtsTextRulesStore rules,
+  required List<TtsVoicePreset> voices,
+  required String outputPath,
+  required String appLabel,
+  Map<String, Object?> Function(Map<String, Object?> result)? resultOf,
+}) => tasks.start(
+  kind: MangaAudioPackageTaskKind.export,
+  path: outputPath,
+  claims: <String>{mangaPackageBookClaim(plan.bookKey)},
+  run: (MangaAudioPackageTask task) async {
+    final Map<String, Object?> result = await runAudiobookPackageExport(
+      host,
+      plan,
+      rules: rules,
+      runId: task.id.value,
+      outputPath: outputPath,
+      appLabel: appLabel,
+      voiceNames: <String, String>{
+        for (final TtsVoicePreset v in voices) v.id: v.name,
+      },
+      onProgress: task.report,
+      cancel: task.cancelToken,
+    );
+    return resultOf?.call(result) ?? result;
+  },
+);
 
 class _ManifestWriter implements MediaPackageManifestWriter {
   const _ManifestWriter(this.template);
@@ -179,6 +214,7 @@ Future<Map<String, Object?>> runAudiobookPackageExport(
       srtBookUid: plan.srtBookUid,
       outputFile: audio,
       bookKey: bookKey,
+      relativePaths: true,
     );
     cancel?.throwIfCancelled();
 
@@ -229,6 +265,8 @@ Future<Map<String, Object?>> runAudiobookPackageExport(
       createdAt: DateTime.now().millisecondsSinceEpoch,
       app: appLabel,
       title: plan.book.title,
+      epubTitle:
+          (await loadEpubForStudio(db, bookKey))?.book.title ?? plan.book.title,
       author: plan.book.author,
       content: content,
       generated: existing.isGenerated,

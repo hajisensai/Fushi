@@ -8,6 +8,7 @@ import 'package:fushi_core/fushi_core.dart'
 import 'package:fushi/src/ai/agent/ai_agent_toolbox.dart'
     show redactAiAgentArgs;
 
+import 'package:fushi/src/ops/ctl_audiobook_package_routes.dart';
 import 'package:fushi/src/ops/ctl_ai_agent_routes.dart';
 import 'package:fushi/src/ops/ctl_web_routes.dart';
 import 'package:fushi/src/ops/ctl_web_search_routes.dart';
@@ -134,6 +135,7 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ...buildSrsMinedImportCtlRoutes(context),
     ...buildTtsCtlRoutes(context),
     ..._routesOf(buildTtsStudioOps(kit)),
+    ..._routesOf(buildAudiobookPackageOps(kit)),
     ...buildBookMetadataCtlRoutes(context),
     ...buildMediaLinksCtlRoutes(context),
     ...buildDiscCtlRoutes(context),

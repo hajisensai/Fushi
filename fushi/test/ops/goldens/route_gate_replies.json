@@ -62,6 +62,10 @@
     "modulesOff": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）",
     "both": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）"
   },
+  "GET /api/admin/audiobook-packages/tasks/:id": {
+    "modulesOff": "422 rejected 书架模块已在设置里关闭",
+    "both": "422 rejected 书架模块已在设置里关闭"
+  },
   "GET /api/admin/book/scrape": {
     "modulesOff": "422 rejected 「在线服务」模块已在设置里关闭，不能联网刮削",
     "both": "422 rejected 「在线服务」模块已在设置里关闭，不能联网刮削"
@@ -441,6 +445,10 @@
   "GET /api/admin/web/history": {
     "modulesOff": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）",
     "both": "422 rejected 「浏览器」模块已关闭（设置 › 功能模块）"
+  },
+  "POST /api/admin/audiobook-packages/tasks/:id/cancel": {
+    "modulesOff": "422 rejected 书架模块已在设置里关闭",
+    "both": "422 rejected 书架模块已在设置里关闭"
   },
   "POST /api/admin/book/collections/:id/scrape-art": {
     "modulesOff": "422 rejected 「在线服务」模块已在设置里关闭，不能联网刮削",

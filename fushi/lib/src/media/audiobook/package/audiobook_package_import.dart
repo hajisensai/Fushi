@@ -3,21 +3,28 @@
 /// - [planAudiobookPackageImport]：只读清单，按书名 + 正文摘要认本机同一本，列出会替换什么、
 ///   缺哪些声音、有哪些本机没有的读法规则；
 /// - [runAudiobookPackageImport]：解包到暂存 → 核对摘要 → 备份本机这本现有的有声书 → 落库
-///   （之后不可取消）。落库中途失败按同一份日志放回，不留半成品；
+///   （之后不可取消）。每一步动手之前先把日志落盘；中途失败按同一份日志放回，不留半成品；
 /// - [revertAudiobookPackageImport]：删掉这次新建的书，或放回被替换的有声书、选角表、未配音
-///   记录；系列与读法规则也放回。导入之后又被改过的不覆盖。
+///   记录；系列与读法规则也放回。导入之后又被改过（新建的书已经读过、做过书签……）的不覆盖；
+/// - [recoverAudiobookPackageImports]：应用启动时把上一个进程没做完的导入 / 撤销收完。
 ///
 /// 日志与被替换的旧有声书在 `<db>/audiobook_package/_undo/<runId>/`，只留最近
 /// [kAudiobookPackageUndoKeep] 次。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show sha1;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/epub/book_title_conflict.dart'
+    show DuplicatePolicy;
 import 'package:fushi_engine/epub/epub_image_index_cache.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
+import 'package:fushi_engine/media/audiobook/audiobook_chapter_manifest.dart';
+import 'package:fushi_engine/media/import/epub_backed_srt_book.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/tts/cast/cast_avatar_package.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
@@ -36,19 +43,28 @@ import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart'
 import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
-    show
-        audiobookRegistrationRevision,
-        captureAudiobookRegistration,
-        restoreAudiobookRegistration;
-import 'package:fushi/src/media/manga/audio/manga_audio_package_tasks.dart'
-    show mangaPackageBookClaim, mangaPackageContentClaim;
+    show captureAudiobookRegistration, restoreAudiobookRegistration;
+import 'package:fushi/src/media/manga/audio/manga_audio_package_tasks.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart'
+    show stopMangaVolumePlayback;
 import 'package:fushi/src/media/package/media_package_io.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// 撤销日志只留最近这么多次（被替换的有声书整份存着，占地方）。
 const int kAudiobookPackageUndoKeep = 3;
 
 /// 撤销目录里被替换下来的那份有声书。
 const String _kPreviousAudio = 'previous.fushiaudio';
+
+/// 日志的 `phase`：落库没做完 / 做完了可以撤销 / 正在撤销 / 撤销完只差删目录。
+const String _kImporting = 'importing';
+const String _kDone = 'done';
+const String _kReverting = 'reverting';
+const String _kReverted = 'reverted';
+
+/// 判本机这本书被什么占着（原因码）；`except` = 不算这个任务自己。
+typedef AudiobookPackageBusy =
+    String? Function(String bookKey, {MangaAudioPackageTask? except});
 
 enum AudiobookPackageImportAction {
   /// 本机没有这本书：连正文一起导入。
@@ -180,7 +196,8 @@ Future<AudiobookPackageImportPlan> planAudiobookPackageImport(
     bookKey: bookKey,
     localTitle: shown == null ? null : (await db.getEpubBook(shown))?.title,
     replacesAudio:
-        bookKey != null && await db.getAudiobookByBookKey(bookKey) != null,
+        bookKey != null &&
+        await AudiobookRepository(db).registrationForBook(bookKey) != null,
     replacesCast:
         bookKey != null && await ttsCastStoreFor(host).exists(bookKey),
     busy: bookKey == null ? null : busy(bookKey),
@@ -198,11 +215,15 @@ Future<({String? same, String? sameTitle})> _matchLocal(
   AudioProductionHost host,
   AudiobookPackageManifest manifest,
 ) async {
-  final String title = manifest.title.trim();
+  // 导入后的书名取自 EPUB，导出端书架上的书名可能带后缀或改过：两个都参与粗筛。
+  final Set<String> titles = <String>{
+    manifest.title.trim(),
+    manifest.epubTitle.trim(),
+  };
   String? sameTitle;
   for (final EpubBookRow row in await host.database.getAllEpubBooks()) {
     if (BookFormat.parseOrEpub(row.format) != BookFormat.epub) continue;
-    if (!row.title.trim().startsWith(title)) continue;
+    if (!titles.any(row.title.trim().startsWith)) continue;
     final CastAvatarOrigin? origin = await castAvatarOriginOf(
       host,
       row.bookKey,
@@ -210,7 +231,7 @@ Future<({String? same, String? sameTitle})> _matchLocal(
     if (origin?.content == manifest.content) {
       return (same: row.bookKey, sameTitle: sameTitle);
     }
-    if (row.title.trim() == title) sameTitle ??= row.bookKey;
+    if (titles.contains(row.title.trim())) sameTitle ??= row.bookKey;
   }
   return (same: null, sameTitle: sameTitle);
 }
@@ -231,22 +252,30 @@ Future<AudiobookPackageRules> _newRules(
   List<TtsPronunciationRule> fresh(TtsTextRuleKind kind) {
     final Object? rules = raw is Map ? raw[kind.name] : null;
     if (rules is! List) return const <TtsPronunciationRule>[];
-    // 同一个写法本机已有规则时以本机的为准。
-    final Set<String> known = <String>{
-      for (final TtsPronunciationRule r in store.load(kind)) r.written,
-    };
-    return <TtsPronunciationRule>[
-      for (final Object? r in rules)
-        if (TtsPronunciationRule.fromJson(r)
-            case final TtsPronunciationRule rule when known.add(rule.written))
-          rule,
-    ];
+    return _unknownRules(store, kind, <TtsPronunciationRule>[
+      for (final Object? r in rules) ?TtsPronunciationRule.fromJson(r),
+    ]);
   }
 
   return (
     pronunciation: fresh(TtsTextRuleKind.pronunciation),
     preSynthesis: fresh(TtsTextRuleKind.preSynthesis),
   );
+}
+
+/// [rules] 里本机现在没有的；同一个写法本机已有规则时以本机的为准。
+List<TtsPronunciationRule> _unknownRules(
+  TtsTextRulesStore store,
+  TtsTextRuleKind kind,
+  List<TtsPronunciationRule> rules,
+) {
+  final Set<String> known = <String>{
+    for (final TtsPronunciationRule r in store.load(kind)) r.written,
+  };
+  return <TtsPronunciationRule>[
+    for (final TtsPronunciationRule r in rules)
+      if (known.add(r.written)) r,
+  ];
 }
 
 /// 按 [plan] 导入时要占住的书。
@@ -329,9 +358,7 @@ Future<Map<String, Object?>> runAudiobookPackageImport(
     try {
       result = await import.commit(onCreated);
     } catch (e, stack) {
-      // 半途失败：按同一份日志放回，再报错。
-      await import.saveJournal();
-      await _revert(host, rules, undo, import.journal, force: true);
+      await _rollBack(host, rules, staging, undo, import.journal, e, stack);
       if (e is FormatException || e is SyncAssetPackageIncompleteException) {
         Error.throwWithStackTrace(
           MediaPackageException('package_corrupt', '包里的内容不完整：$e'),
@@ -340,8 +367,12 @@ Future<Map<String, Object?>> runAudiobookPackageImport(
       }
       rethrow;
     }
-    await import.saveJournal();
-    await _pruneUndo(host, keep: runId);
+    try {
+      await _pruneUndo(host, keep: runId);
+    } on Object catch (e, stack) {
+      // 清旧撤销记录失败不影响这次导入。
+      ErrorLogService.instance.log('AudiobookPackage.pruneUndo', e, stack);
+    }
     return <String, Object?>{'runId': runId, ...result};
   } catch (_) {
     if (!committed && await undo.exists()) await undo.delete(recursive: true);
@@ -351,7 +382,68 @@ Future<Map<String, Object?>> runAudiobookPackageImport(
   }
 }
 
-/// 一次导入的落库。每一步动手之前先把前态记进 [journal]，撤销与失败回滚用同一份。
+/// 落库半途失败（[error]）：按日志放回。放不回去时抛 `rollback_failed`，日志留着，用户可以再点
+/// 撤销，下次启动也会接着放（[recoverAudiobookPackageImports]）。
+Future<void> _rollBack(
+  AudioProductionHost host,
+  TtsTextRulesStore rules,
+  Directory staging,
+  Directory undo,
+  Map<String, Object?> journal,
+  Object error,
+  StackTrace stack,
+) async {
+  try {
+    // 失败常因为磁盘满：先把暂存腾出来。
+    if (await staging.exists()) await staging.delete(recursive: true);
+    await _revert(host, rules, undo, journal, force: true);
+  } on Object catch (e, revertStack) {
+    ErrorLogService.instance
+      ..log('AudiobookPackage.import', error, stack)
+      ..log('AudiobookPackage.rollBack', e, revertStack);
+    Error.throwWithStackTrace(
+      MediaPackageException(
+        'rollback_failed',
+        '导入失败（$error），原来的内容也没能全部放回（$e）；下次启动会接着放回',
+      ),
+      stack,
+    );
+  }
+}
+
+/// 在任务表里起一个导入（任务 id 就是撤销用的 runId）。同一个包或同一本书已被占用时同步抛
+/// [MediaPackageException]。
+MangaAudioPackageTask startAudiobookPackageImport(
+  AudioProductionHost host,
+  AudiobookPackageImportPlan plan, {
+  required MangaAudioPackageTasks tasks,
+  required TtsTextRulesStore rules,
+  required bool addRules,
+  required AudiobookPackageBusy busy,
+  Map<String, Object?> Function(Map<String, Object?> result)? resultOf,
+}) => tasks.start(
+  kind: MangaAudioPackageTaskKind.import,
+  path: plan.packagePath,
+  claims: audiobookPackageImportClaims(plan),
+  run: (MangaAudioPackageTask task) async {
+    final Map<String, Object?> result = await runAudiobookPackageImport(
+      host,
+      plan,
+      rules: rules,
+      runId: task.id.value,
+      addRules: addRules,
+      busy: (String bookKey) => busy(bookKey, except: task),
+      onProgress: task.report,
+      onCommit: task.markCommitting,
+      onCreated: task.claimVolume,
+      cancel: task.cancelToken,
+    );
+    return resultOf?.call(result) ?? result;
+  },
+);
+
+/// 一次导入的落库。每一步动手之前先把前态与要做的事记进 [journal] 并落盘（进程随时可能被杀），
+/// 撤销、失败回滚与启动时的恢复用同一份。
 class _Import {
   _Import(
     this.host,
@@ -370,30 +462,35 @@ class _Import {
   final bool addRules;
   final Map<String, Object?> journal = <String, Object?>{};
 
-  Future<void> saveJournal() async {
-    final File part = File(p.join(undo.path, 'journal.json.part'));
-    await part.writeAsString(jsonEncode(journal), flush: true);
-    await part.rename(p.join(undo.path, 'journal.json'));
-  }
+  Future<void> saveJournal() => _writeJournal(undo, journal);
 
   Future<void> backUp() async {
     final String? bookKey = plan.bookKey;
     if (bookKey == null) return;
     final FushiDatabase db = host.database;
-    final AudiobookIdentityRows? rows = await loadAudiobookIdentityRows(
+    // 只剩配对行、没有 audiobooks 行的书也有有声书（按身份认）。
+    final Audiobook? current = await AudiobookRepository(
+      db,
+    ).registrationForBook(bookKey);
+    if (current == null) return;
+    Future<SrtBookRow?> paired() async => (await loadAudiobookIdentityRows(
       db,
       audiobookIdForBook(bookKey),
-    );
-    final AudiobookRow? row = rows?.audiobooksRow;
-    final SrtBookRow? srt = rows?.srtBook;
-    if (row == null ||
-        srt == null ||
-        !await audiobookAudioIsIntact(
-          audioPathsJson: row.audioPathsJson,
-          audioRoot: rootRegistry.tryResolveNullable(row.audioRoot),
-        )) {
-      return;
+    ))?.srtBook;
+    SrtBookRow? srt = await paired();
+    if (srt == null) {
+      // 旧库里缺配对行的有声书：备份按配对行打包，先补上（装新的那一步本来也会建）。
+      await writeEpubBackedSrtBook(
+        db: db,
+        bookKey: bookKey,
+        title: plan.localTitle ?? plan.manifest.title,
+        author: null,
+        srtPath: current.alignmentPath,
+        audioPaths: current.audioPaths ?? const <String>[],
+      );
+      srt = (await paired())!;
     }
+    // 有文件缺了也备份：其余的照样要能放回。
     await SyncAssetPackageService(db: db).exportAudioDatabasePackage(
       srtBookUid: srt.uid,
       outputFile: File(p.join(undo.path, _kPreviousAudio)),
@@ -404,7 +501,11 @@ class _Import {
   /// 暂存里的一份 JSON；没有这一份为 null，内容坏了抛 [FormatException]。
   Future<Object?> _read(String name) async {
     final File file = File(p.join(staging.path, name));
-    return await file.exists() ? jsonDecode(await file.readAsString()) : null;
+    if (!await file.exists()) return null;
+    if (await file.length() > kMediaPackageMaxTextBytes) {
+      throw FormatException('$name 过大');
+    }
+    return jsonDecode(utf8.decode(await file.readAsBytes()));
   }
 
   Future<Map<String, Object?>> commit(
@@ -415,25 +516,38 @@ class _Import {
     final Object? seriesJson = await _read(AudiobookPackagePaths.series);
     final Object? voicingJson = await _read(AudiobookPackagePaths.voicing);
 
+    final TtsCastStore casts = ttsCastStoreFor(host);
+    final CastVoicingStore voicings = ttsVoicingStoreFor(host);
+    journal['phase'] = _kImporting;
     final bool created = plan.bookKey == null;
     final String bookKey;
     if (plan.bookKey case final String key) {
       bookKey = key;
-      journal['before'] = await captureAudiobookRegistration(db, key);
     } else {
+      // 同名书的正文丢了时，默认策略会就地恢复那一本；这里必须真的新建，撤销才不会删掉它。
       bookKey = await EpubImporter.importFromPath(
         db: db,
         filePath: _path(AudiobookPackagePaths.epub),
-        fileName: '${plan.manifest.title}.epub',
+        fileName: '${plan.manifest.epubTitle}.epub',
+        policy: const DuplicatePolicy.suffix(restoreMissing: false),
       );
-      onCreated?.call(bookKey);
+      final EpubBookRow row = (await db.getEpubBook(bookKey))!;
+      journal
+        ..['uid'] = row.uid
+        ..['importedAt'] = row.importedAt;
     }
     journal
       ..['bookKey'] = bookKey
-      ..['created'] = created;
-    await host.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
-      bookKey,
-    ]);
+      ..['created'] = created
+      ..['before'] = await captureAudiobookRegistration(db, bookKey)
+      ..['beforeRevision'] = await _audioFingerprint(db, bookKey)
+      ..['castBefore'] = await casts.exists(bookKey)
+          ? (await casts.load(bookKey)).toJson()
+          : null
+      ..['voicingBefore'] = (await voicings.load(bookKey)).toJson();
+    await saveJournal();
+    if (created) onCreated?.call(bookKey);
+    await stopMangaVolumePlayback(host, bookKey);
 
     // 音频、时间轴、封面与各章清单：整套换过去，失败时旧的一套原样还在。
     await SyncAssetPackageService(db: db).importAudioDatabasePackage(
@@ -442,14 +556,7 @@ class _Import {
       bookKeyOverride: bookKey,
       stopPlayback: true,
     );
-    journal['revision'] = await audiobookRegistrationRevision(db, bookKey);
-
-    final TtsCastStore casts = ttsCastStoreFor(host);
-    final CastVoicingStore voicings = ttsVoicingStoreFor(host);
-    journal['castBefore'] = await casts.exists(bookKey)
-        ? (await casts.load(bookKey)).toJson()
-        : null;
-    journal['voicingBefore'] = (await voicings.load(bookKey)).toJson();
+    journal['revision'] = await _audioFingerprint(db, bookKey);
 
     final TtsCast? cast = castJson == null ? null : TtsCast.fromJson(castJson);
     final SeriesCastProfile? series = SeriesCastProfile.fromJson(seriesJson);
@@ -471,16 +578,20 @@ class _Import {
         ..addAll(local);
     }
 
+    if (cast != null) localize(cast.avatars);
+    final List<String> used = cast == null
+        ? const <String>[]
+        : avatars.usedBy(<CastAvatars>[cast.avatars]);
+    journal
+      ..['avatarFiles'] = used
+      ..['castAfter'] = cast?.toJson();
+    await saveJournal();
     if (cast == null) {
       await casts.delete(bookKey);
     } else {
-      localize(cast.avatars);
-      final List<String> used = avatars.usedBy(<CastAvatars>[cast.avatars]);
-      journal['avatarFiles'] = used;
       await avatars.install(used);
       await casts.save(bookKey, cast);
     }
-    journal['castAfter'] = cast?.toJson();
     await voicings.save(bookKey, CastVoicingLedger.fromJson(voicingJson));
 
     if (plan.manifest.seriesTitle case final String title) {
@@ -495,28 +606,47 @@ class _Import {
         avatars: avatars,
         journal: entries,
         order: (List<String> books) => _order(books, bookKey),
+        onJournal: saveJournal,
       );
     }
 
-    if (addRules && plan.newRuleCount > 0) {
-      journal['rules'] = <String, Object?>{};
-      Future<void> add(
-        TtsTextRuleKind kind,
-        List<TtsPronunciationRule> fresh,
-      ) async {
-        if (fresh.isEmpty) return;
-        (journal['rules']! as Map<String, Object?>)[kind.name] = <Object?>[
-          for (final TtsPronunciationRule r in fresh) r.toJson(),
-        ];
-        await rules.save(kind, <TtsPronunciationRule>[
-          ...rules.load(kind),
-          ...fresh,
+    int rulesAdded = 0;
+    if (addRules) {
+      final Map<TtsTextRuleKind, List<TtsPronunciationRule>> fresh =
+          <TtsTextRuleKind, List<TtsPronunciationRule>>{
+            TtsTextRuleKind.pronunciation: _unknownRules(
+              rules,
+              TtsTextRuleKind.pronunciation,
+              plan.newRules.pronunciation,
+            ),
+            TtsTextRuleKind.preSynthesis: _unknownRules(
+              rules,
+              TtsTextRuleKind.preSynthesis,
+              plan.newRules.preSynthesis,
+            ),
+          };
+      journal['rules'] = <String, Object?>{
+        for (final MapEntry<TtsTextRuleKind, List<TtsPronunciationRule>> e
+            in fresh.entries)
+          e.key.name: <Object?>[
+            for (final TtsPronunciationRule r in e.value) r.toJson(),
+          ],
+      };
+      await saveJournal();
+      for (final MapEntry<TtsTextRuleKind, List<TtsPronunciationRule>> e
+          in fresh.entries) {
+        if (e.value.isEmpty) continue;
+        await rules.save(e.key, <TtsPronunciationRule>[
+          ...rules.load(e.key),
+          ...e.value,
         ]);
+        rulesAdded += e.value.length;
       }
-
-      await add(TtsTextRuleKind.pronunciation, plan.newRules.pronunciation);
-      await add(TtsTextRuleKind.preSynthesis, plan.newRules.preSynthesis);
     }
+    // 先让库里的改动落盘，再说「做完了」。
+    await db.flushCommitsToDisk();
+    journal['phase'] = _kDone;
+    await saveJournal();
     return <String, Object?>{
       'bookKey': bookKey,
       'title': (await db.getEpubBook(bookKey))?.title ?? plan.manifest.title,
@@ -524,7 +654,7 @@ class _Import {
       'replacedAudio': plan.replacesAudio,
       'replacedCast': plan.replacesCast,
       'lines': plan.manifest.lines,
-      'rulesAdded': addRules ? plan.newRuleCount : 0,
+      'rulesAdded': rulesAdded,
     };
   }
 
@@ -556,33 +686,133 @@ class _Import {
 Future<Directory> _audiobookRoot(String bookKey) async =>
     (await AudiobookStorage.persistDirOf(bookKey)).parent;
 
-/// 撤销一次导入。[busy] 判本机这本书现在能不能动。
+/// 撤销一次导入。撤销期间在 [tasks] 里占住这本书，标注 / 制作 / 导出 / 播放替换都插不进来。
 Future<MediaPackageUndoResult> revertAudiobookPackageImport(
   AudioProductionHost host,
   String runId, {
   required TtsTextRulesStore rules,
-  required String? Function(String bookKey) busy,
+  required MangaAudioPackageTasks tasks,
+  required AudiobookPackageBusy busy,
 }) async {
   final Directory undo = _undoDir(host, runId);
   final Map<String, Object?>? journal = await _readJournal(undo);
-  if (journal == null) {
-    return (status: 'superseded', message: '这次导入的撤销记录已不在（已撤销或已清理）');
+  if (journal == null || journal['phase'] == _kReverted) {
+    return _undoGone;
   }
-  final String bookKey = '${journal['bookKey']}';
-  if (busy(bookKey) case final String code) {
-    return (status: 'failed', message: audiobookPackageBusyMessage(code));
+  try {
+    return await _claimed(tasks, undo, journal, (
+      MangaAudioPackageTask task,
+    ) async {
+      if (busy('${journal['bookKey']}', except: task) case final String code) {
+        throw MediaPackageException(code, audiobookPackageBusyMessage(code));
+      }
+      // 占到之后重读：等的工夫别处可能已经撤销过。
+      final Map<String, Object?>? now = await _readJournal(undo);
+      if (now == null || now['phase'] == _kReverted) return _undoGone;
+      return _revert(host, rules, undo, now, force: now['phase'] != _kDone);
+    });
+  } on MediaPackageException catch (e) {
+    return (status: 'failed', message: e.message);
   }
-  return _revert(host, rules, undo, journal, force: false);
+}
+
+const MediaPackageUndoResult _undoGone = (
+  status: 'superseded',
+  message: '这次导入的撤销记录已不在（已撤销或已清理）',
+);
+
+/// 在任务表里占住日志里那本书跑 [body]（不可取消）；已被占用时抛 [MediaPackageException]。
+Future<T> _claimed<T>(
+  MangaAudioPackageTasks tasks,
+  Directory undo,
+  Map<String, Object?> journal,
+  Future<T> Function(MangaAudioPackageTask task) body,
+) {
+  final Completer<T> done = Completer<T>();
+  tasks.start(
+    kind: MangaAudioPackageTaskKind.import,
+    path: undo.path,
+    claims: <String>{
+      if (journal['bookKey'] case final String key) mangaPackageBookClaim(key),
+    },
+    run: (MangaAudioPackageTask task) async {
+      task.markCommitting();
+      try {
+        done.complete(await body(task));
+      } on Object catch (e, stack) {
+        done.completeError(e, stack);
+        rethrow;
+      }
+      return const <String, Object?>{};
+    },
+  );
+  return done.future;
+}
+
+/// 应用启动时调一次：上一个进程没做完的导入 / 撤销按日志放回，清掉没人用的暂存目录。返回放回了
+/// 几次（书架要重读）。放不回去的记进错误日志，日志留着，下次再试。
+Future<int> recoverAudiobookPackageImports(
+  AudioProductionHost host, {
+  required TtsTextRulesStore rules,
+  required MangaAudioPackageTasks tasks,
+}) async {
+  final Directory root = audiobookPackageRoot(host);
+  if (!await root.exists()) return 0;
+  bool running(String runId) => tasks.byId(runId)?.isTerminal == false;
+  int recovered = 0;
+  await for (final FileSystemEntity e in root.list()) {
+    final String name = p.basename(e.path);
+    for (final String prefix in const <String>['.import-', '.export-']) {
+      if (e is Directory &&
+          name.startsWith(prefix) &&
+          !running(name.substring(prefix.length))) {
+        await e.delete(recursive: true);
+      }
+    }
+  }
+  final Directory undos = Directory(p.join(root.path, '_undo'));
+  if (!await undos.exists()) return recovered;
+  final List<FileSystemEntity> runs = await undos.list().toList();
+  for (final Directory undo in runs.whereType<Directory>()) {
+    if (running(p.basename(undo.path))) continue;
+    try {
+      final Map<String, Object?>? journal = await _readJournal(undo);
+      // 没有日志 = 还没开始落库就被杀了；撤销完的只差删目录。
+      if (journal == null || journal['phase'] == _kReverted) {
+        await undo.delete(recursive: true);
+      } else if (journal['phase'] != _kDone) {
+        await _claimed(
+          tasks,
+          undo,
+          journal,
+          (MangaAudioPackageTask _) =>
+              _revert(host, rules, undo, journal, force: true),
+        );
+        recovered++;
+      }
+    } on Object catch (e, stack) {
+      ErrorLogService.instance.log('AudiobookPackage.recover', e, stack);
+    }
+  }
+  return recovered;
+}
+
+Future<void> _writeJournal(Directory undo, Map<String, Object?> journal) async {
+  final File part = File(p.join(undo.path, 'journal.json.part'));
+  await part.writeAsString(jsonEncode(journal), flush: true);
+  await part.rename(p.join(undo.path, 'journal.json'));
 }
 
 Future<Map<String, Object?>?> _readJournal(Directory undo) async {
   final File file = File(p.join(undo.path, 'journal.json'));
   if (!await file.exists()) return null;
-  final Object? raw = jsonDecode(await file.readAsString());
-  return raw is Map ? Map<String, Object?>.from(raw) : null;
+  return Map<String, Object?>.from(
+    jsonDecode(await file.readAsString()) as Map<Object?, Object?>,
+  );
 }
 
-/// 按 [journal] 放回。[force] = 导入自己失败后的回滚：不看之后有没有改过，做到哪步放到哪步。
+/// 按 [journal] 放回。[force] = 没做完的导入 / 撤销（失败回滚、启动时恢复）：做到哪步放到哪步，
+/// 可以重来；false = 用户撤销一次做完的导入，这本书之后又被改过就一点都不动。
 Future<MediaPackageUndoResult> _revert(
   AudioProductionHost host,
   TtsTextRulesStore store,
@@ -593,32 +823,54 @@ Future<MediaPackageUndoResult> _revert(
   final FushiDatabase db = host.database;
   final TtsCastStore casts = ttsCastStoreFor(host);
   final CastVoicingStore voicings = ttsVoicingStoreFor(host);
-  final Object? rawKey = journal['bookKey'];
-  if (rawKey is String) {
-    final String bookKey = rawKey;
-    final bool castSaved = journal.containsKey('castAfter');
-    if (!force) {
-      final Object? now = await casts.exists(bookKey)
-          ? (await casts.load(bookKey)).toJson()
-          : null;
-      if (await audiobookRegistrationRevision(db, bookKey) !=
-              journal['revision'] ||
-          jsonEncode(now) != jsonEncode(journal['castAfter'])) {
-        return (status: 'superseded', message: '导入之后这本书的有声书或选角又被改过，没有覆盖');
-      }
-    }
-    await host.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
-      bookKey,
-    ]);
+  // 导入之后被改过、没有放回的部分。
+  final List<String> kept = <String>[];
+  if (journal['bookKey'] case final String bookKey) {
     final bool created = journal['created'] == true;
+    final EpubBookRow? row = await db.getEpubBook(bookKey);
+    final String? revision = await _audioFingerprint(db, bookKey);
+    final String? castNow = await casts.exists(bookKey)
+        ? jsonEncode((await casts.load(bookKey)).toJson())
+        : null;
+    String? encoded(String key) =>
+        journal[key] == null ? null : jsonEncode(journal[key]);
+    // 新建的书：读过、做过书签、听过、改过样式……就不能连书一起删。
+    final bool used =
+        created &&
+        row != null &&
+        (!await db.canUndoBookInsert(
+              bookKey,
+              uid: '${journal['uid']}',
+              importedAt: (journal['importedAt'] as num?)?.toInt() ?? -1,
+              withAudiobook: true,
+            ) ||
+            await AudiobookRepository(db).readPositionMs(bookKey) > 0);
+    final bool edited =
+        !force &&
+        (revision != journal['revision'] || castNow != encoded('castAfter'));
+    if (used || edited) {
+      if (force) {
+        // 没做完就已经被用起来了：留着，不再当作没做完。
+        journal['phase'] = _kDone;
+        await _writeJournal(undo, journal);
+      }
+      return (status: 'superseded', message: '导入之后这本书又被用过或改过，没有覆盖');
+    }
+    if (!force) {
+      journal['phase'] = _kReverting;
+      await _writeJournal(undo, journal);
+    }
+    await stopMangaVolumePlayback(host, bookKey);
     for (final Object? entry
         in (journal['series'] as List<Object?>?) ?? const <Object?>[]) {
       if (entry is! Map) continue;
-      await revertPackageSeries(
-        host,
-        Map<String, Object?>.from(entry),
-        keptBooks: const <String>{},
-        deletedBooks: <String>{if (created) bookKey},
+      kept.addAll(
+        await revertPackageSeries(
+          host,
+          Map<String, Object?>.from(entry),
+          keptBooks: const <String>{},
+          deletedBooks: <String>{if (created) bookKey},
+        ),
       );
     }
     if (created) {
@@ -627,7 +879,6 @@ Future<MediaPackageUndoResult> _revert(
       ).deleteAudiobookIdentity(audiobookIdForBook(bookKey));
       await casts.delete(bookKey);
       await voicings.save(bookKey, CastVoicingLedger());
-      final EpubBookRow? row = await db.getEpubBook(bookKey);
       if (row != null) {
         await db.deleteEpubBook(bookKey);
         await deleteEpubImageIndexCache(
@@ -635,16 +886,27 @@ Future<MediaPackageUndoResult> _revert(
         );
       }
     } else {
-      if (journal.containsKey('revision')) {
+      // 还是导入前那一份（没换过、或上一次已经放回过）就不用动；换上包里那份之后又被改过的留着。
+      final Object? installed = journal['revision'];
+      if (revision == journal['beforeRevision']) {
+        // 不用动。
+      } else if (installed != null && revision != installed) {
+        kept.add(bookKey);
+      } else {
         await _restoreAudio(host, undo, bookKey, journal['before']);
       }
-      if (castSaved || journal.containsKey('castBefore')) {
-        final Object? before = journal['castBefore'];
-        before == null
-            ? await casts.delete(bookKey)
-            : await casts.save(bookKey, TtsCast.fromJson(before));
+      if (journal.containsKey('castAfter') &&
+          castNow != encoded('castBefore')) {
+        if (castNow != encoded('castAfter')) {
+          kept.add(bookKey);
+        } else {
+          final Object? before = journal['castBefore'];
+          before == null
+              ? await casts.delete(bookKey)
+              : await casts.save(bookKey, TtsCast.fromJson(before));
+        }
       }
-      if (journal.containsKey('voicingBefore')) {
+      if (!kept.contains(bookKey)) {
         await voicings.save(
           bookKey,
           CastVoicingLedger.fromJson(journal['voicingBefore']),
@@ -662,7 +924,7 @@ Future<MediaPackageUndoResult> _revert(
   if (addedRules is Map) {
     for (final TtsTextRuleKind kind in TtsTextRuleKind.values) {
       final Object? added = addedRules[kind.name];
-      if (added is! List) continue;
+      if (added is! List || added.isEmpty) continue;
       final Set<String> gone = <String>{
         for (final Object? r in added) jsonEncode(r),
       };
@@ -672,10 +934,50 @@ Future<MediaPackageUndoResult> _revert(
       ]);
     }
   }
-  // 撤销记录与备份只有这一份：撤回的内容先落盘再删。
+  // 撤销记录与备份只有这一份：撤回的内容先落盘再删。先标成「撤销完」，删到一半被杀也不会拿着
+  // 残缺的备份再放一遍。
   await db.flushCommitsToDisk();
+  journal['phase'] = _kReverted;
+  await _writeJournal(undo, journal);
   await undo.delete(recursive: true);
-  return (status: 'done', message: '已撤销导入');
+  return kept.isEmpty
+      ? (status: 'done', message: '已撤销导入')
+      : (status: 'partial', message: '已撤销导入；之后又被改过的部分（系列设置等）保留现状');
+}
+
+/// 这本书现在的有声书是哪一份：时间轴、各音频文件的名字与大小、各章清单。不看所在目录——每次
+/// 安装都换一个版本目录，按路径比会把「撤销后一次导入、又回到前一次那份」当成被改过。没有有声书
+/// 为 null。
+Future<String?> _audioFingerprint(FushiDatabase db, String bookKey) async {
+  final Audiobook? book = await AudiobookRepository(
+    db,
+  ).registrationForBook(bookKey);
+  if (book == null) return null;
+  final List<Object?> audio = <Object?>[];
+  for (final String path in book.audioPaths ?? const <String>[]) {
+    final File file = File(path);
+    final File chapter = File(audiobookChapterManifestOf(path));
+    audio.add(<Object?>[
+      p.basename(path),
+      await file.exists() ? await file.length() : null,
+      await chapter.exists() ? await chapter.readAsString() : null,
+    ]);
+  }
+  final String content = jsonEncode(<Object?>[
+    book.alignmentFormat,
+    audio,
+    for (final AudioCueRow c in await db.getCuesForBook(bookKey))
+      <Object?>[
+        c.chapterHref,
+        c.sentenceIndex,
+        c.textFragmentId,
+        c.cueText,
+        c.startMs,
+        c.endMs,
+        c.audioFileIndex,
+      ],
+  ]);
+  return '${sha1.convert(utf8.encode(content))}';
 }
 
 /// 放回被替换的有声书。
@@ -696,11 +998,23 @@ Future<void> _restoreAudio(
       audioDatabaseRoot: await _audiobookRoot(bookKey),
       bookKeyOverride: bookKey,
       stopPlayback: true,
+      keepMissing: true,
     );
-  } else if (snapshot['exists'] == true) {
-    // 导入之前音频就已经缺了，没有备份：只放回登记。
-    await restoreAudiobookRegistration(db, bookKey, snapshot);
-    return;
+    final Audiobook? restored = await AudiobookRepository(
+      db,
+    ).registrationForBook(bookKey);
+    if (snapshot['exists'] == true &&
+        (restored?.audioPaths ?? const <String>[]).isEmpty) {
+      // 导入之前就一个音频都找不到（目录登记、盘没接上）：把原来的登记写回去，对齐文件用刚放回的。
+      final Map<String, Object?> now = await captureAudiobookRegistration(
+        db,
+        bookKey,
+      );
+      await restoreAudiobookRegistration(db, bookKey, <String, Object?>{
+        ...snapshot,
+        'storedAlignmentPath': now['storedAlignmentPath'],
+      });
+    }
   } else {
     await AudiobookRepository(
       db,
@@ -744,6 +1058,8 @@ Future<void> _pruneUndo(
       );
   for (final (_, Directory run) in runs.skip(kAudiobookPackageUndoKeep - 1)) {
     final Map<String, Object?>? journal = await _readJournal(run);
+    // 没做完的那次还要靠它放回，不能清。
+    if (journal != null && journal['phase'] != _kDone) continue;
     await run.delete(recursive: true);
     if (journal == null || journal['castBefore'] == null) continue;
     await deleteUnusedCastAvatars(

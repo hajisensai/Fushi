@@ -9,6 +9,8 @@ import 'package:fushi_asr_core/asr_core.dart';
 import 'package:fushi/src/asr_host/asr_host.dart';
 import 'package:fushi/src/media/audiobook/asr_transcribe_sheet.dart';
 import 'package:fushi/src/media/audiobook/audiobook_file_order_section.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_package_tasks.dart';
+import 'package:fushi/src/media/audiobook/package/audiobook_package_export_section.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audiobook_m4b_export_section.dart';
 import 'package:fushi/src/media/audiobook/book_import_dialog.dart'
     show ImportMatchOptionsCard;
@@ -133,6 +135,26 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
   /// 「导出有声书」进行中（导出分组 [AudiobookM4bExportSection] 回报；导出时锁住
   /// 换字幕 / 删除）。
   bool _exporting = false;
+
+  final MangaAudioPackageTasks _packages = MangaAudioPackageTasks.instance;
+
+  /// 这本书正在导出 / 导入有声书包（不论从哪起的）：不能删 / 换这份有声书。
+  bool get _packing => _packages.claimingVolume(widget.bookKey) != null;
+
+  void _onPackages() {
+    if (mounted) setState(() {});
+  }
+
+  /// 正在导出 / 导入包时提示并返回 true。
+  bool _refusedWhilePacking() {
+    if (!_packing) return false;
+    FushiToast.show(
+      msg: t.audiobook_package_error_busy,
+      severity: ToastSeverity.error,
+    );
+    return true;
+  }
+
   Future<AudiobookHealth>? _healthFuture;
 
   int _searchWindow = EpubSrtMatcher.defaultSearchWindow;
@@ -179,7 +201,14 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
     _referenceOriginal =
         isDesktopPlatform &&
         (widget.prefs?.audiobookImportReferenceOriginal ?? false);
+    _packages.addListener(_onPackages);
     _initExisting();
+  }
+
+  @override
+  void dispose() {
+    _packages.removeListener(_onPackages);
+    super.dispose();
   }
 
   // 进度 ValueNotifier 由 ImportFlowMixin.dispose() 释放（无本地 dispose
@@ -248,7 +277,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
   /// （`_patchingAudio = true`）——否则已有完整有声书时只读视图会静默丢弃拖入值。
   /// 纯解析交给 [resolveAudiobookDialogDrop]。
   void _handleDialogDrop(List<String> paths, Offset _) {
-    if (importing) return;
+    if (importing || _refusedWhilePacking()) return;
     final DroppedFiles files = classifyDroppedFiles(paths);
     final AudiobookDialogDropResult r = resolveAudiobookDialogDrop(files);
     if (r.isEmpty) return;
@@ -307,7 +336,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
               FushiSheetAction.other(
                 child: adaptiveDialogAction(
                   context: context,
-                  onPressed: importing || _exporting
+                  onPressed: importing || _exporting || _packing
                       ? null
                       : () => _enterReplaceSubtitleMode(existing),
                   child: Text(t.audio_panel_pick_new_subtitle),
@@ -317,7 +346,9 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
                 child: adaptiveDialogAction(
                   context: context,
                   isDestructiveAction: true,
-                  onPressed: importing || _exporting ? null : _removeAudiobook,
+                  onPressed: importing || _exporting || _packing
+                      ? null
+                      : _removeAudiobook,
                   child: Text(t.audiobook_delete),
                 ),
               ),
@@ -384,6 +415,14 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
               ),
             ],
             SizedBox(height: tokens.spacing.gap),
+            if (_hasEpub) ...<Widget>[
+              AudiobookPackageExportSection(
+                bookKey: widget.bookKey,
+                keyPrefix: 'audiobook-attached-package',
+                enabled: !importing && !_exporting,
+              ),
+              SizedBox(height: tokens.spacing.gap),
+            ],
             _buildExportSection(),
           ],
         );
@@ -816,6 +855,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
   // ── 导入 ─────────────────────────────────────────────────────────────────────
 
   Future<void> _doImport() async {
+    if (_refusedWhilePacking()) return;
     if (!_hasAudioSource || (!widget.audioOnly && _alignmentPath == null)) {
       // 选了音频但缺对齐文件（走到这里 [_hasAudioSource] 为真就必然是这种情形）：
       // 交给点对齐文件行的同一条路，它自己按本机能否转录分流成「字幕来源」选择或
@@ -1243,6 +1283,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
   }
 
   Future<void> _removeAudiobook() async {
+    if (_refusedWhilePacking()) return;
     final NavigatorState outerNavigator = Navigator.of(
       context,
       rootNavigator: true,

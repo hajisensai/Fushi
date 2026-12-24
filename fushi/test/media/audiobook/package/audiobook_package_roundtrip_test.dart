@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -10,6 +11,7 @@ import 'package:fushi/src/media/audiobook/package/audiobook_package_export.dart'
 import 'package:fushi/src/media/audiobook/package/audiobook_package_import.dart';
 import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_ai_editing.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_avatars.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_set.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_encode.dart';
@@ -18,8 +20,13 @@ import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_actions.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
 import 'package:fushi/src/media/package/media_package_io.dart';
 import 'package:fushi/src/models/audiobook_session_host.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_package_tasks.dart';
+import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/ops/ctl_audiobook_package_routes.dart';
+import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi_audio/fushi_audio.dart';
+import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
@@ -29,12 +36,21 @@ import 'package:fushi_engine/tts/package/audiobook_package.dart';
 import 'package:fushi_engine/tts/render/tts_pause.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/tts_pronunciation.dart';
+import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
 class _Session implements AudiobookSession {
+  /// 还要失败几次（模拟落库与回滚途中出错）。
+  int failures = 0;
+
   @override
-  Future<void> stopIfPlayingAny(Iterable<String> bookKeys) async {}
+  Future<void> stopIfPlayingAny(Iterable<String> bookKeys) async {
+    if (failures > 0) {
+      failures--;
+      throw StateError('session');
+    }
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -42,7 +58,7 @@ class _Session implements AudiobookSession {
 
 class _SessionHost implements AudiobookSessionHost {
   @override
-  final AudiobookSession audiobookSession = _Session();
+  final _Session audiobookSession = _Session();
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -68,7 +84,7 @@ class _Device implements AudioProductionHost {
   Directory get databaseDirectory => Directory(p.join(root.path, 'db'));
 
   @override
-  final AudiobookSessionHost audiobookHost = _SessionHost();
+  final _SessionHost audiobookHost = _SessionHost();
 
   /// 换到这台设备：书与有声书的落盘位置都跟着换。
   void use() {
@@ -209,8 +225,10 @@ void main() {
   late _Device source;
   late _Device target;
   late String sourceBook;
+  late MangaAudioPackageTasks tasks;
 
   setUp(() async {
+    tasks = MangaAudioPackageTasks();
     tmp = await Directory.systemTemp.createTemp('audiobook_pkg_');
     source = _Device(Directory(p.join(tmp.path, 'a'))..createSync());
     target = _Device(Directory(p.join(tmp.path, 'b'))..createSync());
@@ -321,7 +339,8 @@ void main() {
         target,
         runId,
         rules: target.rules,
-        busy: (String _) => null,
+        tasks: tasks,
+        busy: (String _, {MangaAudioPackageTask? except}) => null,
       );
 
   List<String> avatarFiles() {
@@ -534,5 +553,438 @@ void main() {
         ),
       ),
     );
+  });
+
+  File journalOf(String runId) => File(
+    p.join(audiobookPackageRoot(target).path, '_undo', runId, 'journal.json'),
+  );
+
+  /// 把日志改成「做到 [phase] 时进程被杀」。
+  void killedAt(String runId, String phase) {
+    final File file = journalOf(runId);
+    file.writeAsStringSync(
+      jsonEncode(
+        (jsonDecode(file.readAsStringSync()) as Map<String, Object?>)
+          ..['phase'] = phase,
+      ),
+    );
+  }
+
+  Future<int> recover() =>
+      recoverAudiobookPackageImports(target, rules: target.rules, tasks: tasks);
+
+  /// 本机已有同一本书和自己的一版有声书。
+  Future<String> localBook() async {
+    final String book = await _importBook(target, _title, 'メロスは激怒した');
+    await _render(target, book, 5);
+    return book;
+  }
+
+  const List<List<int>> mine = <List<int>>[
+    <int>[5, 0, 7],
+    <int>[5, 1, 7],
+  ];
+
+  test('同名原书的正文丢了：另建一本，撤销不删原书', () async {
+    final String path = await export();
+    final String old = await _importBook(target, _title, 'メロスは激怒した');
+    final EpubBookRow row = (await target.database.getEpubBook(old))!;
+    await Directory(
+      rootRegistry.localPathOrEmpty(row.extractDir),
+    ).delete(recursive: true);
+
+    final Map<String, Object?> result = await runImport(
+      await planImport(path, asNew: true),
+      'n1',
+    );
+    expect(result['bookKey'], isNot(old));
+    expect((await undo('n1')).status, 'done');
+    expect((await target.database.getEpubBook(old))!.uid, row.uid);
+    expect(
+      await target.database.getEpubBook(result['bookKey']! as String),
+      isNull,
+    );
+  });
+
+  test('新建的书已经读过：撤销不连书一起删', () async {
+    final String book =
+        (await runImport(await planImport(await export()), 'n2'))['bookKey']!
+            as String;
+    final EpubBookRow row = (await target.database.getEpubBook(book))!;
+    await target.database
+        .into(target.database.readerPositions)
+        .insert(
+          ReaderPositionsCompanion.insert(
+            bookUid: row.uid,
+            sectionIndex: 1,
+            normCharOffset: 3,
+            updatedAt: 1,
+          ),
+        );
+    expect((await undo('n2')).status, 'superseded');
+    expect(await target.database.getEpubBook(book), isNotNull);
+    expect(await target.database.getAudiobookByBookKey(book), isNotNull);
+  });
+
+  test('导入做到一半被杀：启动时放回原样，恢复到一半再被杀也能重来', () async {
+    final String path = await export();
+    final String book = await localBook();
+    await runImport(await planImport(path), 'k1');
+    killedAt('k1', 'importing');
+    final Directory saved = Directory(p.join(tmp.path, 'saved'))..createSync();
+    for (final FileSystemEntity e in journalOf('k1').parent.listSync()) {
+      (e as File).copySync(p.join(saved.path, p.basename(e.path)));
+    }
+    final Directory staging = Directory(
+      p.join(audiobookPackageRoot(target).path, '.import-k1'),
+    )..createSync();
+
+    for (int round = 0; round < 2; round++) {
+      expect(await recover(), 1);
+      expect(await _audioBytes(target, book), mine);
+      expect(await ttsCastStoreFor(target).exists(book), isFalse);
+      expect(avatarFiles(), isEmpty);
+      expect(journalOf('k1').parent.existsSync(), isFalse);
+      expect(staging.existsSync(), isFalse);
+      // 库已经放回、撤销目录还没删时被杀。
+      journalOf('k1').parent.createSync(recursive: true);
+      for (final FileSystemEntity e in saved.listSync()) {
+        (e as File).copySync(
+          p.join(journalOf('k1').parent.path, p.basename(e.path)),
+        );
+      }
+    }
+    killedAt('k1', 'reverted');
+    expect(await recover(), 0);
+    expect(journalOf('k1').parent.existsSync(), isFalse);
+    expect(await _audioBytes(target, book), mine);
+  });
+
+  test('做完的导入启动时不动', () async {
+    final String book =
+        (await runImport(await planImport(await export()), 'k2'))['bookKey']!
+            as String;
+    expect(await recover(), 0);
+    expect(await target.database.getEpubBook(book), isNotNull);
+    expect((await undo('k2')).status, 'done');
+  });
+
+  test('原来的有声书缺一个文件：撤销放回其余的，缺的照旧是缺', () async {
+    final String path = await export();
+    final String book = await localBook();
+    final Audiobook before = (await AudiobookRepository(
+      target.database,
+    ).registrationForBook(book))!;
+    File(before.audioPaths![1]).deleteSync();
+
+    await runImport(await planImport(path), 'm1');
+    expect((await undo('m1')).status, 'done');
+    final Audiobook after = (await AudiobookRepository(
+      target.database,
+    ).registrationForBook(book))!;
+    expect(after.audioPaths, hasLength(2));
+    expect(File(after.audioPaths!.first).readAsBytesSync(), mine.first);
+    expect(File(after.audioPaths![1]).existsSync(), isFalse);
+    expect(await target.database.getCuesForBook(book), hasLength(2));
+  });
+
+  test('导入失败又放不回去：报 rollback_failed，之后还能重试放回', () async {
+    final String path = await export();
+    final String book = await localBook();
+    target.audiobookHost.audiobookSession.failures = 2;
+    await expectLater(
+      runImport(await planImport(path), 'f1'),
+      throwsA(
+        isA<MediaPackageException>().having(
+          (MediaPackageException e) => e.code,
+          'code',
+          'rollback_failed',
+        ),
+      ),
+    );
+    expect((await undo('f1')).status, 'done');
+    expect(await _audioBytes(target, book), mine);
+    expect(journalOf('f1').parent.existsSync(), isFalse);
+  });
+
+  test('书被别的任务占着：不撤销', () async {
+    final String book =
+        (await runImport(await planImport(await export()), 'o1'))['bookKey']!
+            as String;
+    final Completer<Map<String, Object?>> gate =
+        Completer<Map<String, Object?>>();
+    final MangaAudioPackageTask other = tasks.start(
+      kind: MangaAudioPackageTaskKind.export,
+      path: 'elsewhere',
+      claims: <String>{mangaPackageBookClaim(book)},
+      run: (MangaAudioPackageTask _) => gate.future,
+    );
+    expect((await undo('o1')).status, 'failed');
+    await expectLater(
+      runTtsCastAiEdit(book, () async {}, packages: tasks),
+      throwsA(isA<TtsCastPackageBusy>()),
+    );
+    gate.complete(const <String, Object?>{});
+    await other.whenDone;
+    await runTtsCastAiEdit(book, () async {
+      expect(ttsCastAiEditing(book), isTrue);
+    }, packages: tasks);
+    expect(ttsCastAiEditing(book), isFalse);
+    expect((await undo('o1')).status, 'done');
+  });
+
+  test('系列在导入之后又改过：系列留着，报 partial', () async {
+    final String book =
+        (await runImport(await planImport(await export()), 's1'))['bookKey']!
+            as String;
+    final String seriesKey = (await resolveSeriesKey(target, book))!;
+    await seriesCastStoreFor(target).update(seriesKey, (
+      SeriesCastProfile profile,
+    ) {
+      profile.voices.byCharacter['太郎'] = 'mine';
+    });
+    expect((await undo('s1')).status, 'partial');
+    expect(await target.database.getEpubBook(book), isNull);
+    expect(
+      (await seriesCastStoreFor(
+        target,
+      ).load(seriesKey)).voices.byCharacter['太郎'],
+      'mine',
+    );
+  });
+
+  test('导出端书名带后缀：再次导入认得出是同一本', () async {
+    source.use();
+    sourceBook = await _importBook(source, _title, 'セリヌンティウス');
+    await _render(source, sourceBook, 2);
+    expect(
+      (await source.database.getEpubBook(sourceBook))!.title,
+      isNot(_title),
+    );
+    final String path = await export();
+    final String book =
+        (await runImport(await planImport(path), 'd1'))['bookKey']! as String;
+    final AudiobookPackageImportPlan again = await planImport(path);
+    expect(again.action, AudiobookPackageImportAction.useExisting);
+    expect(again.bookKey, book);
+  });
+
+  test('包里不带导出设备的路径；过大的清单不读', () async {
+    final String path = await export();
+    final Archive outer = ZipDecoder().decodeBytes(
+      File(path).readAsBytesSync(),
+    );
+    final Archive inner = ZipDecoder().decodeBytes(
+      outer.findFile(AudiobookPackagePaths.audio)!.content as List<int>,
+    );
+    for (final ArchiveFile f in <ArchiveFile>[...outer.files, ...inner.files]) {
+      if (!f.name.endsWith('.json')) continue;
+      expect(
+        utf8.decode(f.content as List<int>),
+        isNot(contains(p.basename(tmp.path))),
+        reason: f.name,
+      );
+    }
+    expect(
+      await readMediaPackageText(
+        path,
+        AudiobookPackagePaths.manifest,
+        maxBytes: 16,
+      ),
+      isNull,
+    );
+  });
+
+  group('操作 audiobook.package.*', () {
+    final MangaAudioPackageTasks tasks = MangaAudioPackageTasks.instance;
+    late _Device device;
+    bool booksOn = true;
+    String? busyCode;
+
+    setUp(() {
+      device = target;
+      booksOn = true;
+      busyCode = null;
+    });
+
+    FushiOp op(OpSpec spec) => buildAudiobookPackageOpsFor(
+      AudiobookPackageOpsDeps(
+        gates: OpGates.fake(
+          moduleOn: (ModuleId m) => m != ModuleId.books || booksOn,
+        ),
+        host: () => device,
+        rules: () => device.rules,
+        voices: () => const <TtsVoicePreset>[],
+        busy: (String _, {MangaAudioPackageTask? except}) => busyCode,
+        tasks: () => tasks,
+        appLabel: () => 'test',
+      ),
+    ).singleWhere((FushiOp o) => o.id == spec.id);
+
+    /// 按操作目录那样执行：返回结果与撤销（没有撤销的操作为 null）。
+    Future<(Map<String, Object?>, Future<OpUndoOutcome> Function()?)> run(
+      OpSpec spec,
+      Map<String, Object?> args, {
+      Map<String, String> params = const <String, String>{},
+    }) async {
+      final FushiOp o = op(spec);
+      final bool get = spec.method == 'GET';
+      final OpArgs call = o.parse(
+        CtlCall(
+          method: spec.method,
+          path: o.route.pattern,
+          params: params,
+          query: get
+              ? args.map(
+                  (String k, Object? v) => MapEntry<String, String>(k, '$v'),
+                )
+              : const <String, String>{},
+          body: get ? const <String, Object?>{} : args,
+        ),
+      );
+      final OpUndo? undo = o.undo;
+      final Map<String, Object?> before =
+          await undo?.capture?.call(call) ?? const <String, Object?>{};
+      final Map<String, Object?> result =
+          jsonDecode(jsonEncode(await o.route.invoke(call)))
+              as Map<String, Object?>;
+      if (undo == null) return (result, null);
+      final Map<String, Object?> payload =
+          jsonDecode(jsonEncode(undo.record(call, before, result).payload))
+              as Map<String, Object?>;
+      return (result, () => undo.revert(payload));
+    }
+
+    Matcher failure(int status, [String? code]) => throwsA(
+      isA<CtlFailure>()
+          .having((CtlFailure f) => f.status, 'status', status)
+          .having(
+            (CtlFailure f) => f.code,
+            'code',
+            code == null ? anything : equals(code),
+          ),
+    );
+
+    test('导出 → 看包 → 导入 → 撤销；替换要明说', () async {
+      source.use();
+      device = source;
+      final String out = p.join(tmp.path, 'op');
+      final (Map<String, Object?> exported, _) = await run(
+        AudiobookPackageOps.export,
+        <String, Object?>{'key': 'book:$sourceBook', 'out': out, 'wait': true},
+      );
+      expect(exported['status'], 'done', reason: '$exported');
+      final String file = '$out$kAudiobookPackageExtension';
+      expect(File(file).existsSync(), isTrue);
+
+      target.use();
+      device = target;
+      final (Map<String, Object?> plan, _) = await run(
+        AudiobookPackageOps.plan,
+        <String, Object?>{'file': file},
+      );
+      expect(plan['action'], 'create');
+      expect(plan['needsConfirm'], isFalse);
+
+      final (
+        Map<String, Object?> first,
+        Future<OpUndoOutcome> Function()? undo,
+      ) = await run(AudiobookPackageOps.importPackage, <String, Object?>{
+        'file': file,
+        'wait': true,
+      });
+      expect(first['status'], 'done', reason: '$first');
+      final String key =
+          (first['result']! as Map<String, Object?>)['key']! as String;
+      final String book = key.substring('book:'.length);
+      expect(await target.database.getEpubBook(book), isNotNull);
+
+      // 已经有有声书了：不带 replace 不动，带了才换。
+      await expectLater(
+        run(AudiobookPackageOps.importPackage, <String, Object?>{
+          'file': file,
+          'wait': true,
+        }),
+        failure(409, 'audiobook_package_replaces'),
+      );
+      final (
+        Map<String, Object?> second,
+        Future<OpUndoOutcome> Function()? undoSecond,
+      ) = await run(AudiobookPackageOps.importPackage, <String, Object?>{
+        'file': file,
+        'replace': true,
+        'wait': true,
+      });
+      expect(second['status'], 'done', reason: '$second');
+      expect((await undoSecond!()).status, OpUndoStatus.done);
+      expect(await target.database.getEpubBook(book), isNotNull);
+
+      expect((await undo!()).status, OpUndoStatus.done);
+      expect(await target.database.getEpubBook(book), isNull);
+    });
+
+    test('audiobook.package.import：导入后又改过选角，撤销判 superseded 不覆盖', () async {
+      final (
+        Map<String, Object?> done,
+        Future<OpUndoOutcome> Function()? undo,
+      ) = await run(AudiobookPackageOps.importPackage, <String, Object?>{
+        'file': await export(),
+        'wait': true,
+      });
+      final String book =
+          ((done['result']! as Map<String, Object?>)['key']! as String)
+              .substring('book:'.length);
+      await ttsCastStoreFor(target).update(book, (TtsCast cast) {
+        cast.voices['メロス'] = 'edited';
+      });
+      expect((await undo!()).status, OpUndoStatus.superseded);
+      expect(
+        (await ttsCastStoreFor(target).load(book)).voices['メロス'],
+        'edited',
+      );
+    });
+
+    test('参数与错误：键不对、相对路径、坏包、被占用、没有的任务、模块关', () async {
+      final String file = await export();
+      await expectLater(
+        run(AudiobookPackageOps.export, <String, Object?>{
+          'key': 'video:1',
+          'out': p.join(tmp.path, 'x'),
+        }),
+        failure(400),
+      );
+      await expectLater(
+        run(AudiobookPackageOps.plan, <String, Object?>{'file': 'x.zip'}),
+        failure(400),
+      );
+      final File junk = File(p.join(tmp.path, 'junk.zip'))
+        ..writeAsStringSync('nope');
+      await expectLater(
+        run(AudiobookPackageOps.plan, <String, Object?>{'file': junk.path}),
+        failure(422, 'audiobook_package_package_invalid'),
+      );
+      await expectLater(
+        run(
+          AudiobookPackageOps.task,
+          const <String, Object?>{},
+          params: const <String, String>{'id': 'none'},
+        ),
+        failure(404),
+      );
+      await _importBook(target, _title, 'メロスは激怒した');
+      busyCode = 'busy';
+      await expectLater(
+        run(AudiobookPackageOps.importPackage, <String, Object?>{
+          'file': file,
+          'replace': true,
+        }),
+        failure(409, 'audiobook_package_busy'),
+      );
+      booksOn = false;
+      await expectLater(
+        run(AudiobookPackageOps.plan, <String, Object?>{'file': file}),
+        failure(422),
+      );
+    });
   });
 }

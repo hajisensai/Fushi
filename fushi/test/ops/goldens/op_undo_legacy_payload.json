@@ -1,4 +1,10 @@
 {
+  "audiobook.package.import": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
   "backup.auto.run": {
     "empty": "superseded",
     "snapshot": "superseded",

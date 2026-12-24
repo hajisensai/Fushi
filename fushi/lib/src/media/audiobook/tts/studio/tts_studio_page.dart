@@ -38,6 +38,8 @@ import 'package:fushi/src/asr_host/asr_host.dart' show isAsrSupported;
 import 'package:fushi/src/focus/fushi_focus_scroll.dart';
 import 'package:fushi/src/media/audiobook/tts/cast/cast_substitutions_page.dart';
 import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
+import 'package:fushi/src/media/audiobook/package/audiobook_package_export_section.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_ai_editing.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audiobook_m4b_export_section.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_annotator.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_avatar_picker.dart';
@@ -248,14 +250,17 @@ class _TtsStudioPageState extends State<TtsStudioPage>
     setState(() => _resolvingReferents = true);
     String message;
     try {
-      final CastNameReferentSummary done = await runTtsCastNameReferents(
-        settings: await SettingMap.load(),
-        cast: _cast,
-        plan: plan,
-        table: series.substitutions,
-        roster: series.roster,
-        ask: asker.ask,
-        commit: _updateCast,
+      final CastNameReferentSummary done = await runTtsCastAiEdit(
+        widget.bookKey,
+        () async => runTtsCastNameReferents(
+          settings: await SettingMap.load(),
+          cast: _cast,
+          plan: plan,
+          table: series.substitutions,
+          roster: series.roster,
+          ask: asker.ask,
+          commit: _updateCast,
+        ),
       );
       message = done.failure == null
           ? t.tts_name_referents_done(
@@ -263,6 +268,8 @@ class _TtsStudioPageState extends State<TtsStudioPage>
               asked: done.asked,
             )
           : t.tts_name_referents_failed(code: done.failure!);
+    } on TtsCastPackageBusy {
+      message = t.audiobook_package_error_busy;
     } on AiChatFailure catch (e) {
       message = t.tts_name_referents_failed(code: aiFailureText(e.message));
     } on FormatException {
@@ -2811,11 +2818,22 @@ class _TtsStudioPageState extends State<TtsStudioPage>
         _hasAudiobook || job?.status == TtsRenderJobStatus.done;
     if (!available || _loaded == null) return const SizedBox.shrink();
     // 流程与「已附加有声书」对话框共用（[AudiobookM4bExportSection]）。
-    return AudiobookM4bExportSection(
-      database: widget.appModel.database,
-      bookKey: widget.bookKey,
-      keyPrefix: 'tts-studio-export',
-      title: _bookTitle,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        AudiobookPackageExportSection(
+          bookKey: widget.bookKey,
+          keyPrefix: 'tts-studio-package',
+          enabled: job == null || job.isTerminal,
+        ),
+        const SizedBox(height: 12),
+        AudiobookM4bExportSection(
+          database: widget.appModel.database,
+          bookKey: widget.bookKey,
+          keyPrefix: 'tts-studio-export',
+          title: _bookTitle,
+        ),
+      ],
     );
   }
 

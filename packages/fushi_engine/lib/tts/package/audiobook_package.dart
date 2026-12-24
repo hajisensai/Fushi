@@ -52,6 +52,7 @@ class AudiobookPackageManifest {
     required this.createdAt,
     required this.app,
     required this.title,
+    required this.epubTitle,
     required this.author,
     required this.content,
     required this.generated,
@@ -66,6 +67,9 @@ class AudiobookPackageManifest {
   final int createdAt;
   final String app;
   final String title;
+
+  /// EPUB 里写的书名：导入后本机的书名取它，[title] 是导出端书架上的（可能带 ` (2)` 或改过名）。
+  final String epubTitle;
   final String? author;
 
   /// EPUB 正文摘要：同名书是不是同一本靠它认。
@@ -97,6 +101,7 @@ class AudiobookPackageManifest {
         createdAt: createdAt,
         app: app,
         title: title,
+        epubTitle: epubTitle,
         author: author,
         content: content,
         generated: generated,
@@ -115,6 +120,7 @@ class AudiobookPackageManifest {
     'app': app,
     'book': <String, Object?>{
       'title': title,
+      'epubTitle': epubTitle,
       'author': ?author,
       'content': content,
     },
@@ -159,6 +165,7 @@ class AudiobookPackageManifest {
     final MediaPackageFiles? files = MediaPackageFiles.fromJson(raw['files']);
     if (book is! Map || audio is! Map || files == null) throw invalid;
     final Object? title = book['title'];
+    final Object? epubTitle = book['epubTitle'];
     final Object? author = book['author'];
     final Object? content = book['content'];
     if (title is! String || title.trim().isEmpty) throw invalid;
@@ -170,6 +177,9 @@ class AudiobookPackageManifest {
       createdAt: count(raw['createdAt']),
       app: '${raw['app'] ?? ''}',
       title: title,
+      epubTitle: epubTitle is String && epubTitle.trim().isNotEmpty
+          ? epubTitle
+          : title,
       author: author is String && author.isNotEmpty ? author : null,
       content: content,
       generated: audio['generated'] == true,
