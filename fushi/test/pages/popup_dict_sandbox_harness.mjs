@@ -1346,6 +1346,38 @@ try {
     passed++;
   }
 
+  step('30');
+  // 30. 整条阅读：两万多 px 的大词条也按内容撑高，不在 frame 里再滚一层；不套查词弹窗的词典卡片。
+  {
+    const content = '<div style="height:26000px">長い</div><script>void 0</script>';
+    const r = await driver.evalOnPage(page(LOCKED), `(async () => {
+      const wait = (ms) => new Promise((f) => setTimeout(f, ms));
+      const card = document.createElement('style');
+      card.textContent = 'html .glossary-group { background: #1e242b; border: 1px solid; border-radius: 24px; padding: 16px; }';
+      document.head.appendChild(card);
+      const out = {};
+      for (const article of [false, true]) {
+        window.__fushiSetArticle(article ? { dictionary: 'D', vertical: false } : null);
+        const host = document.createElement('div');
+        host.id = 'entries-container';
+        host.appendChild(createGlossarySection('D', [{ content: ${JSON.stringify(content)},
+          definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+        document.body.replaceChildren(host);
+        const height = () => parseFloat(host.querySelector('iframe.dict-script-sandbox')?.style.height) || 0;
+        for (let i = 0; i < 250 && height() < 20000; i++) await wait(20);
+        const group = getComputedStyle(host.querySelector('.glossary-group'));
+        out[article] = [height(), group.backgroundColor.replace(/ /g, ''), group.borderTopWidth, group.borderTopLeftRadius, group.paddingLeft];
+      }
+      window.__fushiSetArticle(null);
+      card.remove();
+      return out;
+    })()`);
+    assert.deepEqual(r.false, [20000, 'rgb(30,36,43)', '1px', '24px', '16px'], JSON.stringify(r));
+    assert.ok(r.true[0] >= 26000, JSON.stringify(r));
+    assert.deepEqual(r.true.slice(1), ['rgba(0,0,0,0)', '0px', '0px', '0px'], JSON.stringify(r));
+    passed++;
+  }
+
   step('done');
 } finally {
   clearTimeout(watchdog);

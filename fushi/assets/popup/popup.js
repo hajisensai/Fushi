@@ -5388,6 +5388,8 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     }
     return false;
   }
+  // 与父页面 __dictSandboxMaxHeight 同一个上限：超过才由 frame 自己滚。
+  var maxFrameHeight = document.documentElement.hasAttribute('data-fushi-article') ? 200000 : 20000;
   function reportHeight() {
     var root = document.documentElement;
     var height = Math.ceil(Math.max(root.scrollHeight, document.body ? document.body.scrollHeight : 0));
@@ -5395,7 +5397,7 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     var viewport = !vertical && isViewportBound();
     if (vertical) {
       root.style.overflowX = 'auto';
-    } else if (viewport || height > 20000) {
+    } else if (viewport || height > maxFrameHeight) {
       root.style.overflowY = 'auto';
     } else {
       root.style.overflowY = 'hidden';
@@ -6226,6 +6228,12 @@ function __dictSandboxVerticalHeight() {
     return Math.round(Math.max(240 / z, Math.min(viewport * 0.6, 640 / z)));
 }
 
+// 沙箱 frame 的高度上限：防内容按 vh 定高、和 frame 互相撑。整条阅读放宽——大词条（ウィズダム英和
+// 的 take 两万多 px）封在里面会内外各滚一次、多出一条滚动条。
+function __dictSandboxMaxHeight() {
+    return window.__fushiArticle ? 200000 : 20000;
+}
+
 // ports：随消息转交的 MessagePort（只有 app 内 srcdoc 沙箱的 articleReady 会带，见
 // __fushiArticleFrameMessage）；扩展的两层 frame 由中继逐字段重建消息，不转交 port。
 function __dictSandboxHandleMessage(frame, data, ports) {
@@ -6242,7 +6250,7 @@ function __dictSandboxHandleMessage(frame, data, ports) {
             const target = vertical || viewport ? __dictSandboxVerticalHeight() : height;
             frame.toggleAttribute('data-vertical', vertical);
             frame.toggleAttribute('data-viewport', viewport);
-            frame.style.height = `${Math.max(0, Math.min(target, 20000))}px`;
+            frame.style.height = `${Math.max(0, Math.min(target, __dictSandboxMaxHeight()))}px`;
             if (typeof data.empty === 'boolean') {
                 const content = frame.closest('.glossary-content');
                 if (content) __fushiApplyGlossaryEmpty(content, data.empty);
@@ -6265,7 +6273,7 @@ function __dictSandboxHandleMessage(frame, data, ports) {
         window.__fushiArticleHeldAnchor = null;
         if (__fushiArticleRevealFramePoint(frame, data)) return;
         const y = Number(data.y);
-        if (Number.isFinite(y)) scrollPopupToElementOffset(frame, Math.max(0, Math.min(y, 20000)));
+        if (Number.isFinite(y)) scrollPopupToElementOffset(frame, Math.max(0, Math.min(y, __dictSandboxMaxHeight())));
         return;
     }
     if (data.type === 'asset') {
@@ -6719,6 +6727,8 @@ function __dictSandboxDocument(bodyHtml, dictCss, host, resourceBase = null, sto
         `<meta http-equiv="Content-Security-Policy" content="${DICT_SANDBOX_CSP}">` +
         (resourceBase ? `<base href="${escapeHtmlAttribute(resourceBase)}">` : '') +
         '<style>html,body{margin:0;padding:0;background:transparent;overflow-x:auto;overflow-y:hidden;}' +
+        // frame 的 color-scheme 恒为 normal（见上），不写颜色的滚动条在深色界面里是一条白槽。
+        ':where(html){scrollbar-width:thin;scrollbar-color:rgba(128,128,128,0.5) transparent;}' +
         `body{color:${color};font:${font};word-break:break-word;}</style>` +
         `<style>${escapeStyle(dictCss)}</style>` +
         articleCss +
@@ -14502,6 +14512,14 @@ document.addEventListener('scroll', function (event) {
 const __FUSHI_ARTICLE_STYLE = `
 html.fushi-article #entries-container .entry-header,
 html.fushi-article #entries-container summary.dict-label { display: none !important; }
+/* 阅读区就是书页，不套查词弹窗的词典卡片。 */
+html.fushi-article #entries-container .glossary-group {
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: none !important;
+    box-shadow: none !important;
+}
 html.fushi-article #fushi-article-empty { padding: 24px 16px; opacity: 0.7; text-align: center; }
 html.fushi-article #entries-container { zoom: var(--fushi-article-scale, 1); }
 /* 竖排从右沿起笔：留出书页的天头地脚与订口，不贴着边。 */
