@@ -618,6 +618,11 @@ String? _scopeBar(SchedJob job, SchedNode node) {
   if (node.cloud && !job.cloudOk) {
     return 'a cloud machine, and a commit status may come of this job';
   }
+  if (node.cloud &&
+      job.kind == SchedJobKind.analyze &&
+      job.memScope == kDistAppPackage) {
+    return 'not on a cloud machine: $kSchedCloudWholeAnalyze';
+  }
   return null;
 }
 
@@ -679,7 +684,8 @@ String? _unitBar(
 ///  - Any other job of tests runs here until one is up, and keeps its last
 ///    [kSchedCloudSpareMs]. One with [kSchedCloudWaitMs] or more left waits
 ///    for a machine that is coming ([SchedNode.coming]).
-///  - So does an analyze of the whole app; any other analyze goes by price.
+///  - So does an analyze of directories of the app ([SchedJob.analyzesTrees]);
+///    any other analyze goes by price.
 ///
 /// Null when no cloud machine could take the unit (its platform, a program it
 /// needs, it failed there).
@@ -700,7 +706,7 @@ String? _sparedBar(
       if (!job.assistHosted && left <= kSchedCloudSpareMs) return null;
       waits = left >= kSchedCloudWaitMs;
     case SchedJobKind.analyze:
-      if (job.memScope != kDistAppPackage) return null;
+      if (!job.analyzesTrees) return null;
       waits = true;
     case SchedJobKind.itest || SchedJobKind.build || SchedJobKind.other:
       return null;

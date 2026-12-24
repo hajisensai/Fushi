@@ -2502,8 +2502,7 @@ class SchedDaemon {
     if (!measured &&
         n.remote is SchedWakeable &&
         j.kind == SchedJobKind.analyze &&
-        (j.memScope == kDistAppPackage ||
-            distAnalyzeScopeParent(j.memScope ?? '') == kDistAppPackage) &&
+        distAnalyzeScopeParent(j.memScope ?? '') == kDistAppPackage &&
         admission > kSchedCloudAnalyzeMb) {
       admission = kSchedCloudAnalyzeMb;
     }
@@ -2578,6 +2577,13 @@ class SchedDaemon {
       capMb: j.localCapMb,
       memMeasured: j.memMeasured,
       memScope: j.memScope,
+      analyzesTrees: switch (j.work) {
+        SchedAnalyzeWork(:final String dir, :final List<String> paths) =>
+          dir == kDistAppPackage &&
+              paths.isNotEmpty &&
+              !paths.any((String p) => p.endsWith('.dart')),
+        _ => false,
+      },
       light: j.light,
       worktreeExclusive: j.worktreeExclusive,
       flutterVersion: j.flutterVersion,

@@ -509,7 +509,9 @@ const int kSchedProtocol = 1;
 /// 63: a scheduler that only just started looks for a cloud machine before it
 /// says there is none, and that there is none counts against neither the node
 /// nor the units. A batch the OOM killer ended says what its memory key needs
-/// at least, and the cloud machines go by each other's peaks. Wire unchanged.
+/// at least, and the cloud machines go by each other's peaks. None of them
+/// takes an analyze of the whole app at once; its directories go there as it
+/// did. Wire unchanged.
 const int kSchedGeneration = 63;
 
 /// The delegate wire's version: the part of the protocol

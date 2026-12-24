@@ -838,8 +838,12 @@ void main() {
         );
       });
 
-      test('全量 analyze 让给云端，只查几个文件的照旧看价钱', () {
-        SchedJob analyze(String scope, {bool cloudOk = true}) => SchedJob(
+      test('按目录拆开的 analyze 让给云端；整仓的装不下，不去也不等；只查几个文件的看价钱', () {
+        SchedJob analyze(
+          String scope, {
+          bool cloudOk = true,
+          bool trees = false,
+        }) => SchedJob(
           id: 's/a',
           session: 's',
           kind: SchedJobKind.analyze,
@@ -852,18 +856,22 @@ void main() {
           memMb: 1000,
           capMb: 1000,
           memScope: scope,
+          analyzesTrees: trees,
           flutterVersion: '1.0.0',
         );
+        const String scope = '$kDistAppPackage:0123abcd';
+        final SchedJob part = analyze(scope, trees: true);
+        expect(at(part), <String>{'cloud-1'});
+        expect(at(part, up: false, coming: true), isEmpty);
+        expect(at(part, up: false), <String>{kSchedLocalNode});
+        expect(at(analyze(scope, trees: true, cloudOk: false)), <String>{
+          kSchedLocalNode,
+        });
         final SchedJob whole = analyze(kDistAppPackage);
-        expect(at(whole), <String>{'cloud-1'});
-        expect(at(whole, up: false, coming: true), isEmpty);
-        expect(at(whole, up: false), <String>{kSchedLocalNode});
-        expect(at(analyze(kDistAppPackage, cloudOk: false)), <String>{
-          kSchedLocalNode,
-        });
-        expect(at(analyze('$kDistAppPackage:0123abcd')), <String>{
-          kSchedLocalNode,
-        });
+        expect(at(whole), <String>{kSchedLocalNode});
+        expect(at(whole, up: false, coming: true), <String>{kSchedLocalNode});
+        expect(schedFeasibleNodes(whole, <SchedNode>[cloudNode()]), isEmpty);
+        expect(at(analyze(scope)), <String>{kSchedLocalNode});
       });
 
       test('很短的活、云端跑不了的活、没说可以上云的活仍在本机', () {

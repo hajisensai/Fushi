@@ -3404,39 +3404,46 @@ void main() {
       },
     );
 
-    test('an analyze of the whole app asks a cloud machine for what one took, '
-        'not for all it had free at the probe', () async {
-      final _FakeCloud r = _FakeCloud('cloud-1')
-        ..memTotalMb = 16087
-        ..memIdleMb = 15177;
-      await startDaemon(place: schedPlace, remotes: <SchedRemote>[r]);
-      final SchedClient c = await SchedClient.connect(
-        purpose: 'dist_test$kSchedCloudPurposeSuffix',
-        environment: env(),
-      );
-      clients.add(c);
-      final List<SchedJobEvent> ev = collect(
-        c.submit(
-          jobReq(
-            1,
-            localAllowed: false,
-            kind: SchedJobKind.analyze,
-            work: const SchedAnalyzeWork(
-              options: <String>[],
-              paths: <String>[],
+    test(
+      'an analyze of a part of the app asks a cloud machine for what one took, '
+      'not for all it had free at the probe',
+      () async {
+        final _FakeCloud r = _FakeCloud('cloud-1')
+          ..memTotalMb = 16087
+          ..memIdleMb = 15177;
+        final SchedDaemon d = await startDaemon(
+          place: schedPlace,
+          remotes: <SchedRemote>[r],
+        );
+        final SchedClient c = await SchedClient.connect(
+          purpose: 'dist_test$kSchedCloudPurposeSuffix',
+          environment: env(),
+        );
+        clients.add(c);
+        final List<SchedJobEvent> ev = collect(
+          c.submit(
+            jobReq(
+              1,
+              localAllowed: false,
+              kind: SchedJobKind.analyze,
+              work: const SchedAnalyzeWork(
+                options: <String>[],
+                paths: <String>['fushi/lib'],
+              ),
+              bookMb: 19456,
+              capMb: 16384,
             ),
-            bookMb: 19456,
-            capMb: 16384,
           ),
-        ),
-      );
-      await _until(() => r.running.isNotEmpty);
-      expect(r.memoryAsked.single!.needMb, kSchedCloudAnalyzeMb);
-      r.finish(r.running.keys.single, exitCode: 0);
-      await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
-    });
+        );
+        await _until(() => r.running.isNotEmpty);
+        expect(r.memoryAsked.single!.needMb, kSchedCloudAnalyzeMb);
+        expect(d.debugWorld().jobs.single.analyzesTrees, isTrue);
+        r.finish(r.running.keys.single, exitCode: 0);
+        await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+      },
+    );
 
-    test('一台云端机器内存不够，其余的都不再接整仓 analyze；拆开的照接', () async {
+    test('一台云端机器内存不够，其余的也不再接同一份 analyze；别的份照接', () async {
       _FakeCloud cloud(String name) => _FakeCloud(name)
         ..memTotalMb = 16087
         ..memBudgetShare = (num: 9, den: 10)
@@ -3462,7 +3469,11 @@ void main() {
       );
       const SchedAnalyzeWork lib = SchedAnalyzeWork(
         options: <String>[],
-        paths: <String>['lib'],
+        paths: <String>['fushi/lib'],
+      );
+      const SchedAnalyzeWork test = SchedAnalyzeWork(
+        options: <String>[],
+        paths: <String>['fushi/test'],
       );
       List<SchedJobEvent> analyze(SchedAnalyzeWork w) => collect(
         c.submit(
@@ -3476,7 +3487,7 @@ void main() {
           ),
         ),
       );
-      final List<SchedJobEvent> ev = analyze(whole);
+      final List<SchedJobEvent> ev = analyze(lib);
       await _until(() => rs.any((_FakeCloud r) => r.running.isNotEmpty));
       rs
           .firstWhere((_FakeCloud r) => r.running.isNotEmpty)
@@ -3491,18 +3502,19 @@ void main() {
         await c.placeable(
           const SchedPlaceableRequest(
             kind: SchedJobKind.analyze,
-            works: <SchedWork>[whole, lib],
+            works: <SchedWork>[whole, lib, test],
             capMb: 16384,
             flutterVersion: '3.50.0',
           ),
         ),
         <Set<String>>[
           <String>{},
+          <String>{},
           <String>{'cloud-1', 'cloud-2'},
         ],
       );
 
-      final List<SchedJobEvent> part = analyze(lib);
+      final List<SchedJobEvent> part = analyze(test);
       await _until(() => rs.any((_FakeCloud r) => r.running.isNotEmpty));
       final _FakeCloud on = rs.firstWhere(
         (_FakeCloud r) => r.running.isNotEmpty,
